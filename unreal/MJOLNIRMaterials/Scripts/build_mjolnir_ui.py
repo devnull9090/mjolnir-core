@@ -837,7 +837,11 @@ def max_players_row(bp, parent):
     sets MaxPlayersValue, enables the steps and shows the row to the host
     only. Returns the row's events."""
     row = widget(bp, unreal.HorizontalBox, "MaxPlayersRow", parent)
-    gap(row, bottom=6)
+    # The menu's buttons draw their panel 7 in from the sides and 4 from the
+    # top and bottom (the room their focus pips take); a row button draws 2
+    # in all round. The row gives up the difference, so its minus and plus
+    # end where the buttons above and below it do, the same gap apart.
+    row.get_editor_property("slot").set_padding(unreal.Margin(5, 2, 5, 8))
     for key, text in (("MaxPlayersDown", "-"), ("MaxPlayers", None), ("MaxPlayersUp", "+")):
         button = widget(bp, unreal.Button, key, "MaxPlayersRow")
         row_button_style(button, padding=(20, 14, 20, 14) if text is None else (22, 14, 22, 14))
@@ -1195,7 +1199,10 @@ def player_card_panel(bp):
             ("PlayerCardReport", "REPORT PLAYER", "pcard_report", False),
             ("PlayerCardClose", "CLOSE", "pcard_close", False))):
         btn = widget(bp, unreal.Button, key, actions.get_name())
-        button_style(btn, primary=primary, padding=(30, 15, 30, 15))
+        # Three to a row of 920, each is 297 wide: REPORT PLAYER is 244 in
+        # the font MJOLNIRLobby sets, so 30 either side pushed it past the
+        # button and off centre.
+        button_style(btn, primary=primary, padding=(16, 15, 16, 15))
         lbl = widget(bp, unreal.TextBlock, key + "Label", btn.get_name())
         text_style(lbl, label, 22, GOLD if primary else WHITE)
         lbl.get_editor_property("slot").set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_CENTER)
