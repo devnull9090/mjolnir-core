@@ -5,6 +5,17 @@
 -- without Unreal so tools/tests/test_ui_polish.lua can cover them directly.
 -- Every Unreal call is guarded and degrades silently on older UI containers
 -- that lack new widgets.
+--
+-- Why the motion is posed from Lua (CLAUDE.md, "Lua last"): the engine's own
+-- route is a widget animation cooked into each screen, and a published UI
+-- container has none, so a mods release would move nothing until a runtime
+-- release caught up; the vote bar also follows a clock the host corrects each
+-- second and may hold. So a pump poses them, and is held to this:
+--   * it runs only while a track or a moving vote bar exists, and schedules
+--     nothing otherwise (a held or finished vote is drawn once);
+--   * tracks last a quarter second at most; the vote bar steps at 30 Hz;
+--   * a pose makes no closure and no table: methods are called through
+--     pcall with the widget, and each track keeps one vector it reuses.
 
 local M = {}
 
@@ -38,6 +49,9 @@ M.HOVER_DURATION = 0.11
 M.PREVIEW_DURATION = 0.14
 M.PULSE_DURATION = 0.20
 M.HOVER_SHIFT = 7.0
+M.ADOPT_AGAIN = 1.0      -- a screen adopted twice within this is adopted once
+M.TRACK_STEP_MS = 16     -- the pump while a track runs
+M.VOTE_STEP_MS = 33      -- the pump while only the vote bar drains
 
 local function clamp01(p)
     if p < 0 then return 0 elseif p > 1 then return 1 end
@@ -102,6 +116,20 @@ function M.cueForEvent(event)
     end
     return "Select"
 end
+
+--- False for a button whose cooked widget binds OnHovered alone
+--- (build_mjolnir_ui.py: the vote tiles, the post-game tabs, Discord and the
+--- lobby card's tiles). A hover there is a sound and never a pose, since no
+--- un-hover would come to undo it.
+function M.hoverMoves(key)
+    if type(key) ~= "string" then return false end
+    return not (key == "Discord" or key == "MapTile" or key == "ModeTile" or key == "RulesButton"
+        or key:find("^Vote%d") ~= nil or key:find("^Tab%d") ~= nil)
+end
+
+--- A screen's own way out: after one of these the screen is gone, so a later
+--- Escape is not its back-out.
+local CLOSES = { back = true, cancel = true, lobby = true }
 
 -------------------------------------------------------------------------------
 -- Native Halo font role tables (pure)
@@ -420,7 +448,7 @@ function M.new(deps)
     local lastHoverAt = -10
     local lastBackAt = -10
     local tracks = {}          -- key -> animation track
-    local adopted = {}         -- widget address -> true (fonts applied once)
+    local adopted = {}         -- widget address -> when it was last adopted
     local trackedScreens = {}  -- key -> { screen = w, wasActive = bool }
     local backKeyBound = false
     local voteState = nil      -- { screen, left, leftAt, total, held, barWidth, lastTick }
@@ -578,24 +606,31 @@ function M.new(deps)
         local w = tr.widget
         if not valid(w) then return false end
         local e = tr.back and easeOutBack(p) or easeOutCubic(p)
+        -- One vector a track, filled again for each call: the struct is read
+        -- as the call is made.
+        local v = tr.vec
+        if not v then
+            v = { X = 0, Y = 0 }
+            tr.vec = v
+        end
         if tr.tx0 ~= nil or tr.ty0 ~= nil then
-            local x = (tr.tx0 or 0) + ((tr.tx1 or 0) - (tr.tx0 or 0)) * e
-            local y = (tr.ty0 or 0) + ((tr.ty1 or 0) - (tr.ty0 or 0)) * e
-            pcall(function() w:SetRenderTranslation({ X = x, Y = y }) end)
+            v.X = (tr.tx0 or 0) + ((tr.tx1 or 0) - (tr.tx0 or 0)) * e
+            v.Y = (tr.ty0 or 0) + ((tr.ty1 or 0) - (tr.ty0 or 0)) * e
+            pcall(w.SetRenderTranslation, w, v)
         end
         if tr.a0 ~= nil then
-            local a = tr.a0 + (tr.a1 - tr.a0) * clamp01(easeOutCubic(p))
-            pcall(function() w:SetRenderOpacity(a) end)
+            pcall(w.SetRenderOpacity, w, tr.a0 + (tr.a1 - tr.a0) * clamp01(easeOutCubic(p)))
         end
         if tr.sx0 ~= nil or tr.sy0 ~= nil then
-            local sx = (tr.sx0 or 1) + ((tr.sx1 or 1) - (tr.sx0 or 1)) * e
-            local sy = (tr.sy0 or 1) + ((tr.sy1 or 1) - (tr.sy0 or 1)) * e
-            pcall(function() w:SetRenderScale({ X = sx, Y = sy }) end)
+            v.X = (tr.sx0 or 1) + ((tr.sx1 or 1) - (tr.sx0 or 1)) * e
+            v.Y = (tr.sy0 or 1) + ((tr.sy1 or 1) - (tr.sy0 or 1)) * e
+            pcall(w.SetRenderScale, w, v)
         end
         if tr.pulse then
             -- Smooth up-and-settle tactile bounce (1.0 -> 1.0 + amp -> 1.0)
-            local s = 1 + tr.pulse * math.sin(math.pi * clamp01(p))
-            pcall(function() w:SetRenderScale({ X = s, Y = s }) end)
+            v.X = 1 + tr.pulse * math.sin(math.pi * clamp01(p))
+            v.Y = v.X
+            pcall(w.SetRenderScale, w, v)
         end
         return true
     end
@@ -654,7 +689,7 @@ function M.new(deps)
             pcall(function() btn:SetRenderTransformPivot({ X = 0.5, Y = 0.5 }) end)
             local k = trackKey(btn, "hover_scale")
             local existing = tracks[k]
-            local curS = 1.0
+            local curS
             if existing then
                 local p = clamp01((t - existing.at) / existing.dur)
                 curS = existing.sx0 + (existing.sx1 - existing.sx0) * easeOutCubic(p)
@@ -673,7 +708,7 @@ function M.new(deps)
         local t = now()
         local k = trackKey(target, "hover")
         local existing = tracks[k]
-        local curX = 0
+        local curX
         if existing then
             local p = clamp01((t - existing.at) / existing.dur)
             curX = existing.tx0 + (existing.tx1 - existing.tx0) * easeOutCubic(p)
@@ -717,16 +752,22 @@ function M.new(deps)
             voteState = nil
             return
         end
-        local prevTick = voteState and voteState.screen == screen and voteState.lastTick or nil
-        voteState = {
-            screen = screen,
-            left = opts.left or 0,
-            leftAt = opts.leftAt or now(),
-            total = math.max(1, opts.total or 20),
-            held = opts.held == true,
-            barWidth = opts.barWidth or 900,
-            lastTick = prevTick,
-        }
+        local vs = voteState
+        if not (vs and vs.screen == screen) then
+            -- The bar and its spark, found once: an older container has no spark.
+            vs = { screen = screen, vec = { X = 0, Y = 0 } }
+            local okF, fill = pcall(function() return screen.VoteBarFillSize end)
+            vs.fill = okF and valid(fill) and fill or nil
+            local okS, spark = pcall(function() return screen.VoteBarSpark end)
+            vs.spark = okS and valid(spark) and spark or nil
+            voteState = vs
+        end
+        vs.left = opts.left or 0
+        vs.leftAt = opts.leftAt or now()
+        vs.total = math.max(1, opts.total or 20)
+        vs.held = opts.held == true
+        vs.barWidth = opts.barWidth or 900
+        vs.settled = false
         self.ensureFrameHook()
     end
 
@@ -758,6 +799,11 @@ function M.new(deps)
         return false
     end
 
+    local function screenKey(screen)
+        local okA, addr = pcall(function() return screen:GetAddress() end)
+        return okA and addr or screen
+    end
+
     local function armBackSound()
         if backKeyBound or deps.noKeyBind then return backKeyBound end
         local reg = deps.registerKeyBind or RegisterKeyBind
@@ -778,14 +824,29 @@ function M.new(deps)
     function self.adopt(screen, classPath)
         if not valid(screen) then return end
         local kind = M.screenKind(classPath)
-        local okA, addr = pcall(function() return screen:GetAddress() end)
-        local key = okA and addr or screen
-        if not adopted[key] then
-            adopted[key] = true
-            self.applyFonts(screen, kind)
+        local key = screenKey(screen)
+        local t = now()
+        -- The lobby is adopted by whoever pushed it, by adoptLobby and by the
+        -- watch for new lobbies, all within a tenth of a second: one of those
+        -- opens it. Only the last second is remembered, so a later widget at
+        -- the same address is a new screen, with its fonts still to set.
+        for k, at in pairs(adopted) do
+            if t - at > M.ADOPT_AGAIN then adopted[k] = nil end
         end
-        trackedScreens[key] = { screen = screen, wasActive = true }
+        for k, entry in pairs(trackedScreens) do
+            if not valid(entry.screen) then trackedScreens[k] = nil end
+        end
+        local again = adopted[key] ~= nil
+        adopted[key] = t
+        local entry = trackedScreens[key]
+        if entry then
+            entry.screen, entry.wasActive = screen, true
+        else
+            trackedScreens[key] = { screen = screen, wasActive = true }
+        end
         armBackSound()
+        if again then return end
+        self.applyFonts(screen, kind)
         local played = self.sound("Open")
         self.animateEnter(screen, kind)
         if not loggedInit then
@@ -804,7 +865,7 @@ function M.new(deps)
         local hoverKey = event:match("^btn_hover:(.+)$")
         if hoverKey then
             self.sound("Hover")
-            self.hoverButton(screen, hoverKey, true, kind)
+            if M.hoverMoves(hoverKey) then self.hoverButton(screen, hoverKey, true, kind) end
             return true
         end
         local unhoverKey = event:match("^btn_unhover:(.+)$")
@@ -815,6 +876,10 @@ function M.new(deps)
 
         local cue = M.cueForEvent(event)
         if cue then self.sound(cue) end
+        if CLOSES[event] and valid(screen) then
+            local entry = trackedScreens[screenKey(screen)]
+            if entry then entry.wasActive = false end
+        end
 
         if valid(screen) then
             if event:find("^vote:(%d+)$") then
@@ -851,42 +916,51 @@ function M.new(deps)
         end
 
         local vs = voteState
-        if vs then
+        if vs and not vs.settled then
             if not valid(vs.screen) then
                 voteState = nil
             else
                 local left = vs.left
                 if not vs.held then left = math.max(0, left - (t - vs.leftAt)) end
-                local frac = clamp01(left / vs.total)
-                local width = math.floor(vs.barWidth * frac + 0.5)
-                pcall(function() vs.screen.VoteBarFillSize:SetWidthOverride(width) end)
-                local okSp, spark = pcall(function() return vs.screen.VoteBarSpark end)
-                if okSp and valid(spark) then
+                local width = math.floor(vs.barWidth * clamp01(left / vs.total) + 0.5)
+                local moved = width ~= vs.width
+                if moved then
+                    vs.width = width
+                    if vs.fill then pcall(vs.fill.SetWidthOverride, vs.fill, width) end
+                end
+                local spark = vs.spark
+                if spark then
                     local shown = not vs.held and width > 6
-                    pcall(function()
-                        spark:SetVisibility(shown and 3 or 1)
-                        if shown then
-                            spark:SetRenderTranslation({ X = width - 48, Y = 0 })
-                            local late = left <= 5.0
-                            local breath = late and (0.75 + 0.25 * math.sin(t * 14.0)) or 0.92
-                            spark:SetRenderOpacity(breath)
+                    if shown ~= vs.sparkShown then
+                        vs.sparkShown = shown
+                        pcall(spark.SetVisibility, spark, shown and 3 or 1)
+                    end
+                    if shown then
+                        if moved then
+                            vs.vec.X = width - 48
+                            pcall(spark.SetRenderTranslation, spark, vs.vec)
                         end
-                    end)
+                        local breath = left <= 5.0 and (0.75 + 0.25 * math.sin(t * 14.0)) or 0.92
+                        if breath ~= vs.breath then
+                            vs.breath = breath
+                            pcall(spark.SetRenderOpacity, spark, breath)
+                        end
+                    end
                 end
                 local sec = math.ceil(left)
                 if not vs.held and sec >= 1 and sec <= 5 and sec ~= vs.lastTick then
                     vs.lastTick = sec
                     self.sound("Tick")
                 end
-                if left <= 0 and not vs.held then
-                    voteState = nil
-                end
+                -- A held vote, or one that has run out, is drawn once: the
+                -- next trackVote (the host's clock, a release) wakes it.
+                if vs.held or left <= 0 then vs.settled = true end
             end
         end
     end
 
     function self.busy()
-        return next(tracks) ~= nil or voteState ~= nil
+        return next(tracks) ~= nil or (voteState ~= nil and not voteState.settled)
     end
 
     local function settleAllTracks()
@@ -916,16 +990,18 @@ function M.new(deps)
         end
     end
 
-    --- Arm the self-pausing game-thread animation pump (~60fps while tracks or
-    --- vote countdown are active, 0.00ms when idle). Works identically on the
-    --- Frontend (where BP_MeteoritePlayerController_C does not exist) and in-game.
+    --- Arm the self-pausing game-thread animation pump: every 16 ms while a
+    --- track runs, every 33 ms while only the vote bar drains, and not at all
+    --- otherwise. Works identically on the Frontend (where
+    --- BP_MeteoritePlayerController_C does not exist) and in-game.
     function self.ensureFrameHook()
         if deps.noFrameHook then return true end
         if pump.scheduled then return true end
         local sched = deps.schedule or ExecuteInGameThreadWithDelay
         if type(sched) ~= "function" then return false end
         pump.scheduled = true
-        local ok = pcall(sched, 16, stepPump)
+        local voteOnly = next(tracks) == nil and voteState ~= nil and not voteState.settled
+        local ok = pcall(sched, voteOnly and M.VOTE_STEP_MS or M.TRACK_STEP_MS, stepPump)
         if not ok then
             pump.scheduled = false
             return false

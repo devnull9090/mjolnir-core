@@ -36,13 +36,34 @@ end
 local MOD_DIR = modDirectory()
 local Json = dofile(MOD_DIR .. "\\Scripts\\json.lua")
 local UI = dofile(MOD_DIR .. "\\Scripts\\ui.lua")
-UI.polish = (function(m)
-    return m and m.new and m.new({
+--- A module that only dresses the screens (ui_polish.lua, player_card.lua),
+--- held so that nothing in it can take a screen down: a call that fails, or
+--- names something the module lacks, does nothing and answers false.
+function UI.guarded(inner)
+    return setmetatable({}, { __index = function(self, name)
+        local fn = type(inner) == "table" and inner[name] or nil
+        local guard = type(fn) ~= "function" and function() return false end or function(...)
+            local ok, result = pcall(fn, ...)
+            if ok then return result end
+            -- Said once: a pose that fails would fail on every frame.
+            if not rawget(self, "failed") then
+                rawset(self, "failed", true)
+                UI.log("lobby dressing: " .. tostring(name) .. ": " .. tostring(result))
+            end
+            return false
+        end
+        rawset(self, name, guard)
+        return guard
+    end })
+end
+UI.polish = UI.guarded((function(ok, m)
+    if not ok then UI.log("ui_polish.lua did not load: " .. tostring(m)) end
+    return ok and type(m) == "table" and m.new and m.new({
         valid = UI.valid,
         playerController = UI.playerController,
         log = UI.log,
-    }) or {}
-end)(dofile(MOD_DIR .. "\\Scripts\\ui_polish.lua"))
+    }) or nil
+end)(pcall(dofile, MOD_DIR .. "\\Scripts\\ui_polish.lua")))
 local Net = dofile(MOD_DIR .. "\\Scripts\\net.lua")
 local BuildLine = dofile(MOD_DIR .. "\\Scripts\\buildline.lua")
 local SquadPanel = dofile(MOD_DIR .. "\\Scripts\\squadpanel.lua")
@@ -1462,8 +1483,10 @@ local function drawLobby()
     local teams = mode and mode.teams
     setText(Lobby.PlayersHeading, "PLAYERS  /  " .. tostring(#roster))
     setText(Lobby.MatchFormat, Pick.format(mode))
+    -- The player card is in UI containers built with MJOLNIRLobby 0.37.0 or
+    -- later: an older one has nothing to open, so it is not offered.
     setText(Lobby.TeamHint, (teams and "Teams are assigned by the game when the match starts." or "Every Spartan for themselves.")
-        .. "  Right-click a player for profile.")
+        .. (Pick.has(Lobby, "PlayerCard") and "  Right-click a player for profile." or ""))
     -- A fireteam client sees the host's choice; only the host changes it or
     -- starts the game.
     local host = Net.isHost()
@@ -4609,8 +4632,9 @@ local function kick(player, why, code)
     return ok
 end
 
-Pick.playerCard = (function(m)
-    return m and m.new and m.new({
+Pick.playerCard = UI.guarded((function(ok, m)
+    if not ok then log("player_card.lua did not load: " .. tostring(m)) end
+    return ok and type(m) == "table" and m.new and m.new({
         valid = UI.valid,
         alive = alive,
         log = log,
@@ -4637,7 +4661,7 @@ Pick.playerCard = (function(m)
             if UI.polish and UI.polish.sound then UI.polish.sound("Open") end
         end,
     }) or nil
-end)(dofile(MOD_DIR .. "\\Scripts\\player_card.lua"))
+end)(pcall(dofile, MOD_DIR .. "\\Scripts\\player_card.lua")))
 
 --- The host, starting `code`: send every guest without it back to their own
 --- menu (Live.lacking and those still deciding or downloading), since one
