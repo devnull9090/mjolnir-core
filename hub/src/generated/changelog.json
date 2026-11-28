@@ -83,6 +83,27 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.62.3",
+      "tag": "mods-v0.62.3",
+      "title": "Long game type names fit on the map select",
+      "date": "2026-11-28",
+      "summary": "On the map select, a long game type name such as Pelican Warfare no longer runs into the description beside it.",
+      "body": "### Fixed\n\nIn MJOLNIRLobby 0.38.3.\n\n- **Game type name over its description.** The game type card under the\n  map preview held the name to a fixed width, so PELICAN WARFARE ran into\n  the description next to it. The name now takes the room it needs, with\n  a gap before the description. Short names look as they did.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Game type name over its description. The game type card under the map preview held the name to a fixed width, so PELICAN WARFARE ran into the description next to it. The name now takes the room it needs, with a gap before the description. Short names look as they did."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.62.3",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.3.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.3"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.62.2",
       "tag": "mods-v0.62.2",
       "title": "Pelican Warfare's map offers only Pelican Warfare",
