@@ -98,6 +98,54 @@ do
     Settings.reset()
 end
 
+-- PRIMARY and SECONDARY WEAPON: MAP DEFAULT writes nothing, so the map's kit
+-- stands and a line from before the options means the same. A named weapon
+-- is the variant's own trait value, which the loader writes after the kit.
+do
+    Settings.reset()
+    local primary, secondary = Settings.option("primary_weapon"), Settings.option("secondary_weapon")
+    eq(primary.page, 3, "PRIMARY WEAPON on the ITEMS page")
+    eq(Settings.text(primary), "MAP DEFAULT", "the map's primary by default")
+    eq(Settings.text(secondary), "MAP DEFAULT", "the map's secondary by default")
+    assert(not Settings.variantLine():find("_weapon", 1, true), "MAP DEFAULT writes no key")
+    Settings.step(primary, 1)
+    eq(Settings.text(primary), "NONE", "then NONE")
+    assert((";" .. Settings.variantLine() .. ";"):find(";trait.primary_weapon=255;", 1, true), "NONE is 255")
+    Settings.step(primary, 1)
+    Settings.step(primary, 1)
+    eq(Settings.text(primary), "BATTLE RIFLE", "then the weapons in the game's order")
+    Settings.step(secondary, -1)
+    eq(Settings.text(secondary), "SENTINEL BEAM", "back from MAP DEFAULT is the last weapon")
+    local named = Settings.variantLine()
+    assert((";" .. named .. ";"):find(";trait.primary_weapon=1;", 1, true), "the battle rifle's place: " .. named)
+    assert((";" .. named .. ";"):find(";trait.secondary_weapon=16;", 1, true), "the sentinel beam's place: " .. named)
+    eq(table.concat(Settings.changes("slayer"), "|"), "PRIMARY WEAPON: BATTLE RIFLE|SECONDARY WEAPON: SENTINEL BEAM",
+        "the lobby card names both")
+    local kept = Settings.save()
+    Settings.reset()
+    eq(table.concat(Settings.describe(named, "slayer"), "|"),
+        "PRIMARY WEAPON: BATTLE RIFLE|SECONDARY WEAPON: SENTINEL BEAM", "a client reads them back")
+    Settings.load(kept)
+    eq(Settings.variantLine(), named, "named weapons save and load")
+    -- The loader hands both to the variant as fields.
+    local fields = VariantSettings.forMode(VariantSettings.parse(named), "slayer")
+    eq(fields["trait.primary_weapon"], 1, "the loader keeps the primary")
+    eq(fields["trait.secondary_weapon"], 16, "and the secondary")
+    Settings.reset()
+
+    -- Each weapon's value is its place in the game's multiplayer weapon list.
+    local list = {}
+    local array = read("defs/level/palette-map.json"):match('"trait_weapons":%s*%[(.-)%]')
+    for name in assert(array, "trait_weapons in palette-map.json"):gmatch('"([%w_]+)"') do list[#list + 1] = name end
+    assert(#list >= #Settings.WEAPONS, "the game's weapon list")
+    local seen = {}
+    for _, w in ipairs(Settings.WEAPONS) do
+        eq(list[w.value + 1], w.type, w.text .. "'s place in the weapon list")
+        assert(not seen[w.value], w.text .. " listed twice")
+        seen[w.value] = true
+    end
+end
+
 -- Vehicle sets: a team's counts show, count and travel only while its set
 -- is CUSTOM, and a client reads them back.
 Settings.reset()

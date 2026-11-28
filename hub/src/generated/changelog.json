@@ -41,6 +41,33 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.61.0",
+      "tag": "mods-v0.61.0",
+      "title": "Choose the starting weapons",
+      "date": "2026-11-28",
+      "summary": "A host can now name the weapons everyone spawns with, as Halo 2's game types could. A game setting changed in the moment before starting a match now reaches the whole fireteam.",
+      "body": "### Added\n\nIn MJOLNIRLobby 0.36.0.\n\n- **PRIMARY WEAPON and SECONDARY WEAPON in GAME SETTINGS.** Halo 2's own\n  host options, on the ITEMS page. MAP DEFAULT, the default, leaves a weapon\n  to the map: an SMG on most Halo 2 maps, and on a Halo 1 map whatever\n  STARTING EQUIPMENT gives. NONE takes it away. Or pick one of 16 weapons,\n  from the assault rifle and battle rifle to the energy sword and sentinel\n  beam, and every player spawns with it on any map. Battle rifle starts on\n  Lockout, shotguns only on Blood Gulch.\n\n### Fixed\n\nIn MJOLNIRLobby 0.36.0.\n\n- **Settings changed just before the start.** The fireteam got the host's\n  game settings a moment after each change, not with the start itself. A\n  host who changed one and started at once played with the new setting\n  while everyone else played with the old one: with STARTING EQUIPMENT set\n  to GENERIC that way, the host spawned with an assault rifle and pistol\n  and the others with the map's own weapons. The start now carries the\n  settings too. Everyone needs this version for it; with an older host or\n  guest a match starts as it did before.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "PRIMARY WEAPON and SECONDARY WEAPON in GAME SETTINGS. Halo 2's own host options, on the ITEMS page. MAP DEFAULT, the default, leaves a weapon to the map: an SMG on most Halo 2 maps, and on a Halo 1 map whatever STARTING EQUIPMENT gives. NONE takes it away. Or pick one of 16 weapons, from the assault rifle and battle rifle to the energy sword and sentinel beam, and every player spawns with it on any map. Battle rifle starts on Lockout, shotguns only on Blood Gulch."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Settings changed just before the start. The fireteam got the host's game settings a moment after each change, not with the start itself. A host who changed one and started at once played with the new setting while everyone else played with the old one: with STARTING EQUIPMENT set to GENERIC that way, the host spawned with an assault rifle and pistol and the others with the map's own weapons. The start now carries the settings too. Everyone needs this version for it; with an older host or guest a match starts as it did before."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.61.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.61.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.61.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.60.0",
       "tag": "mods-v0.60.0",
       "title": "Maps hand out their own starting weapons",

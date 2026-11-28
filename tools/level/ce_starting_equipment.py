@@ -42,6 +42,11 @@ multiplayer spawn count. `grenade_kinds` keeps what the tag says.
 CE's own menu says of the two: custom, "You will start the game with the
 weapon set that the map designers custom tailored for it"; generic, "Use the
 generic starting weapons across all maps."
+
+A protected map (Yoyorast Island: most tags read as class `ztpt`, path
+`<zteam>`) is refused in one line and writes nothing: its tags' classes and
+paths are scrambled, so no weapon read from it would have a name. The
+conversion carries on without a kit (convert_ce_map.sh).
 """
 import json
 import os
@@ -78,8 +83,11 @@ class Map:
         return address - self.magic
 
     def text(self, address):
+        """The string at `address`, or "" for one outside the file (a
+        protected map points some of its tag names nowhere)."""
         at = self.off(address)
-        return self.d[at:self.d.index(b"\0", at)].decode("latin1")
+        end = self.d.find(b"\0", at) if 0 <= at < len(self.d) else -1
+        return self.d[at:end].decode("latin1") if end >= 0 else ""
 
     def block(self, at):
         """A block reference at file offset `at`: (count, file offset)."""
@@ -109,6 +117,12 @@ def collection(m, tag):
 
 def read(path):
     m = Map(path)
+    # A protected map scrambles its tags' classes and paths. Nothing read
+    # past this point would be a weapon's name, so it is refused whole: a kit
+    # written from it would name tags that do not exist.
+    cls = m.tags[m.scenario][0] if m.scenario in m.tags else None
+    if cls != "scnr":
+        raise ValueError(f"a protected map (its scenario reads as class {cls!r}): no starting equipment can be read")
     scenario = m.off(m.tags[m.scenario][2])
     count, at = m.block(scenario + 0x390)
     entries = []
@@ -148,7 +162,10 @@ def read(path):
 def main():
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
-    out = read(sys.argv[1])
+    try:
+        out = read(sys.argv[1])
+    except ValueError as error:
+        sys.exit(f"{os.path.basename(sys.argv[1])}: {error}")
     text = json.dumps(out, indent=1) + "\n"
     if len(sys.argv) == 3:
         with open(os.path.join(sys.argv[2], "starting_equipment.json"), "w", encoding="utf-8") as f:
