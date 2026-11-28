@@ -41,6 +41,27 @@
     {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
+      "version": "0.25.3",
+      "tag": "launcher-v0.25.3",
+      "title": "Tools icon",
+      "date": "2026-11-28",
+      "summary": "The Tools entry in the sidebar now shows a wrench instead of a broken outline.",
+      "body": "### Fixed\n\n- **Tools icon.** The sidebar's Tools icon was drawn as an open curve with two\n  loose strokes and did not look like anything. It is now a wrench, in the same\n  line weight as the other sidebar icons.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Tools icon. The sidebar's Tools icon was drawn as an open curve with two loose strokes and did not look like anything. It is now a wrench, in the same line weight as the other sidebar icons."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.25.3",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.3.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.25.3"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
       "version": "0.25.2",
       "tag": "launcher-v0.25.2",
       "title": "Join links to private games",
@@ -58,6 +79,27 @@
       "path": "/changelog/launcher/0.25.2",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.2.md",
       "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.25.2"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.62.3",
+      "tag": "mods-v0.62.3",
+      "title": "Long game type names fit on the map select",
+      "date": "2026-11-28",
+      "summary": "On the map select, a long game type name such as Pelican Warfare no longer runs into the description beside it.",
+      "body": "### Fixed\n\nIn MJOLNIRLobby 0.38.3.\n\n- **Game type name over its description.** The game type card under the\n  map preview held the name to a fixed width, so PELICAN WARFARE ran into\n  the description next to it. The name now takes the room it needs, with\n  a gap before the description. Short names look as they did.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Game type name over its description. The game type card under the map preview held the name to a fixed width, so PELICAN WARFARE ran into the description next to it. The name now takes the room it needs, with a gap before the description. Short names look as they did."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.62.3",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.3.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.3"
     },
     {
       "product": "mods",
