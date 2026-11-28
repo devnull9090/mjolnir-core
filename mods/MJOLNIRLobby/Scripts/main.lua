@@ -2618,6 +2618,10 @@ function onFindEvent(event)
     if handler then handler() end
 end
 
+-- For share.lua, which is made outside this block: the screen's footer line,
+-- its details panel and its own join.
+Pick.find = { note = findNote, show = showGame, join = joinGame }
+
 end
 
 local LOBBY_EVENTS = {
@@ -4712,10 +4716,10 @@ Pick.share = UI.guarded((function(ok, m)
             -- after a few seconds.
             ExecuteInGameThreadWithDelay(6000, function() listingStatus = nil end)
         end,
-        findNote = findNote,
+        findNote = Pick.find.note,
         found = Found,
-        show = showGame,
-        join = joinGame,
+        show = Pick.find.show,
+        join = Pick.find.join,
         sound = function(cue) if UI.polish and UI.polish.sound then UI.polish.sound(cue) end end,
     }) or nil
 end)(pcall(dofile, MOD_DIR .. "\\Scripts\\share.lua")))

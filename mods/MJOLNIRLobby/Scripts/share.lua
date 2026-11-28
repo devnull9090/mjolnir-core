@@ -30,7 +30,9 @@ M.MASK_DOTS = 8             -- the cooked row's `ShareDot<i>`: a code's eight ch
 
 --- The row's words for what Games.share() returns. Pure, for the tests:
 --- caption, the code to show (nil keeps it hidden), action, and whether the
---- dots and the eye are shown.
+--- dots and the eye are shown. A code on show takes the caption's place:
+--- the menu is not wide enough for both and COPY (build_mjolnir_ui.py,
+--- share_row).
 ---   revealed   the host pressed the eye
 ---   flash      "copied", "failed" or nil: a copy made in the last seconds
 ---   waiting    a copy is waiting for the code
@@ -38,7 +40,7 @@ function M.words(share, revealed, flash, waiting)
     local private = share.kind == "private"
     local out = { caption = private and "JOIN CODE" or "SHARE LINK", dots = false, eye = false }
     if share.state == "ready" then
-        out.action = flash == "copied" and "COPIED" or (flash == "failed" and "COPY FAILED" or "COPY")
+        out.action = flash == "copied" and "COPIED" or (flash == "failed" and "FAILED" or "COPY")
         if private then
             out.eye = true
             out.code = revealed and share.code or nil
@@ -54,6 +56,13 @@ function M.words(share, revealed, flash, waiting)
     return out
 end
 
+--- Everything M.new needs from main.lua. One missing (a function scoped
+--- where main.lua could not see it, say) turns the whole module off with a
+--- line in the log, where it would otherwise fail on a player's click:
+--- tools/tests/test_lobby_startup.lua holds main.lua to this list.
+M.DEPS = { "games", "valid", "alive", "has", "setText", "setShown", "getLobby", "getFind", "clock", "log",
+    "lobbyNote", "findNote", "found", "show", "join" }
+
 --- deps: {
 ---   games       games.lua's module (share, invite, copy, find, parseCode, showCode)
 ---   valid, alive, has          widget checks (UI.valid, alive, Pick.has)
@@ -68,6 +77,12 @@ end
 ---   sound(cue)                 the menu's sounds, optional
 --- }
 function M.new(deps)
+    for _, name in ipairs(M.DEPS) do
+        if deps[name] == nil then
+            if deps.log then deps.log("share.lua: main.lua gave it no `" .. name .. "`; share links and join codes are off") end
+            return nil
+        end
+    end
     local self = {}
     local games = deps.games
     local revealed = false        -- a private code is on screen
@@ -142,6 +157,7 @@ function M.new(deps)
         local words = M.words(share, revealed, flash, copyWanted ~= nil or showWanted)
         put(lobby, "ShareRow", "shown", true)
         put(lobby, "ShareCaption", "text", words.caption)
+        put(lobby, "ShareCaption", "shown", words.code == nil)
         put(lobby, "ShareAction", "text", words.action)
         put(lobby, "ShareValue", "text", words.code and games.showCode(words.code) or "")
         put(lobby, "ShareValue", "shown", words.code ~= nil)
