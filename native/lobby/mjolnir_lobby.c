@@ -6970,6 +6970,51 @@ __declspec(dllexport) int mjolnir_lobby_connection_get(void *L) {
     return 1;
 }
 
+/* Lua: mjolnir_clipboard_set(text) -> true once `text` (UTF-8, under 2 KB) is
+   on the Windows clipboard, nil when it could not be put there. For a game's
+   share link (games.lua, Games.copy): Unreal gives Blueprint and Lua no
+   clipboard, so this is the one way a button in the lobby can copy.
+
+   The clipboard wants an owner window: emptied with none, it refuses the
+   data that follows. The game's own window is not ours to name, so the owner
+   is a message-only window of this thread, made on the first copy. */
+#pragma comment(lib, "user32.lib")
+#define CLIPBOARD_CAP 2048
+__declspec(dllexport) int mjolnir_clipboard_set(void *L) {
+    static char text[CLIPBOARD_CAP];
+    static HWND owner;
+    size_t length = 0;
+    int done = 0;
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    if (lc_take_string(&f, 1, text, sizeof text, &length) && length > 0 && length < sizeof text) {
+        int wide = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)length, NULL, 0);
+        HGLOBAL block = wide > 0 ? GlobalAlloc(GMEM_MOVEABLE, ((size_t)wide + 1) * sizeof(wchar_t)) : NULL;
+        wchar_t *out = block ? (wchar_t *)GlobalLock(block) : NULL;
+        if (out) {
+            MultiByteToWideChar(CP_UTF8, 0, text, (int)length, out, wide);
+            out[wide] = 0;
+            GlobalUnlock(block);
+            if (!owner || !IsWindow(owner))
+                owner = CreateWindowExW(0, L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+            /* One try: another program holding the clipboard is rare, and the
+               game thread does not wait on it. The button says it failed. */
+            if (owner && OpenClipboard(owner)) {
+                done = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, block) != NULL;
+                CloseClipboard();
+            }
+        }
+        /* Set, the block is the clipboard's. */
+        if (block && !done) GlobalFree(block);
+    }
+    if (done)
+        lc_push_bool(&f, 1);
+    else
+        lc_push_nil(&f);
+    lc_end(&f);
+    return 1;
+}
+
 /* Lua: mjolnir_audio_bind_to(world, subsystem) -> the reply text. */
 __declspec(dllexport) int mjolnir_audio_bind_to(void *L) {
     lc_frame f;
