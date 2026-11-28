@@ -127,9 +127,10 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
         }
       />
 
-      <article className="overflow-hidden rounded-2xl border border-border bg-surface">
-        <MapCover src={coverUrl} code={l.map_code} priority />
-        <div className="flex flex-col gap-5 p-5 sm:p-6">
+      {/* The picture beside the facts on a wide screen, so Join is in view without scrolling. */}
+      <article className="overflow-hidden rounded-2xl border border-border bg-surface sm:flex">
+        <MapCover src={coverUrl} code={l.map_code} priority className="sm:w-2/5 sm:shrink-0 sm:!aspect-auto" />
+        <div className="flex min-w-0 flex-1 flex-col gap-5 p-5 sm:p-6">
           <div className="flex flex-wrap items-center gap-2">
             {l.state === "in_game" ? (
               <Pill tone="gold">Match under way</Pill>
