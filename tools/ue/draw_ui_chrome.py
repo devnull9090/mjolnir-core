@@ -346,7 +346,38 @@ def draw_current_pill() -> Image.Image:
     return img
 
 
+def draw_eye(shut: bool = False) -> Image.Image:
+    """64x64 eye glyph for a field that hides what it holds (the lobby's join
+    code, FIND GAMES' code box): an almond outline and an iris, or the same
+    struck through. Drawn at four times the size and scaled down, so its
+    curves are smooth; near-white, for the widget to tint."""
+    scale = 4
+    size = 64 * scale
+    ink = (222, 242, 252, 255)
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    cx, cy = size / 2.0, size / 2.0
+    half_w, half_h = 26 * scale, 14 * scale
+    steps = 48
+    upper = [(cx + half_w * (i / steps * 2 - 1), cy - half_h * math.cos((i / steps * 2 - 1) * math.pi / 2))
+             for i in range(steps + 1)]
+    lower = [(x, 2 * cy - y) for x, y in reversed(upper)]
+    d.line(upper + lower + [upper[0]], fill=ink, width=3 * scale, joint="curve")
+    iris = 8 * scale
+    d.ellipse((cx - iris, cy - iris, cx + iris, cy + iris), outline=ink, width=3 * scale)
+    pupil = 3 * scale
+    d.ellipse((cx - pupil, cy - pupil, cx + pupil, cy + pupil), fill=ink)
+    if shut:
+        # A clear gap either side of the stroke, so it reads over the outline.
+        a, b = (cx - 21 * scale, cy + 21 * scale), (cx + 21 * scale, cy - 21 * scale)
+        d.line((a, b), fill=(0, 0, 0, 0), width=9 * scale)
+        d.line((a, b), fill=ink, width=3 * scale)
+    return img.resize((64, 64), Image.Resampling.LANCZOS)
+
+
 ASSETS = {
+    "EyeOpen": draw_eye,
+    "EyeShut": lambda: draw_eye(shut=True),
     "PanelGlass": draw_panel_glass,
     "PanelModal": lambda: draw_panel_glass(top_alpha=246, bot_alpha=252),
     "PanelSubtle": draw_panel_subtle,

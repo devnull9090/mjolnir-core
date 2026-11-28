@@ -708,6 +708,14 @@ export interface Lobby {
   created_at: string;
 }
 
+/** A game found by its join code or id (GET /lobbies/{key}). */
+export interface SharedLobby extends Lobby {
+  /** A private game: in no listing, found only by its code. */
+  unlisted: boolean;
+  /** Its join code, or null on a game registered before codes. */
+  code: string | null;
+}
+
 export interface LobbyQuery {
   map?: string;
   game_type?: string;

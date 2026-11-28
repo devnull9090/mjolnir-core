@@ -1512,6 +1512,9 @@ local function drawLobby()
         pcall(function() Lobby.Start:SetIsEnabled(true) end)
     end
     setText(Lobby.ListingLabel, Games.isPublic() and "PUBLIC GAME" or "PRIVATE GAME")
+    -- The share link or join code under it (share.lua; a UI container with
+    -- ShareRow): the host's, and a public game's guests'.
+    if Pick.share then Pick.share.drawLobby() end
     -- MAX PLAYERS: a runtime pack from before it has no such row, and the
     -- fireteam stays at FIRETEAM_SIZE.
     setShown(Lobby.MaxPlayersRow, host)
@@ -2266,8 +2269,11 @@ local function showGame(g)
 end
 
 --- The details show the row under the mouse, else the chosen game.
+--- The game the details panel shows: the row under the mouse, else the
+--- game a join code or a link led to (Found.byCode: a private game is in no
+--- list), else the chosen row.
 local function shownGame()
-    return Found.hovered or Found.chosen
+    return Found.hovered or Found.byCode or Found.chosen
 end
 
 local function emptyText()
@@ -2355,7 +2361,7 @@ function openFindGames()
         return
     end
     Found.table, Found.chosen, Found.hovered, Found.mapFilter = nil, nil, nil, nil
-    Found.note, Found.statusShown, Found.focused = nil, nil, false
+    Found.note, Found.statusShown, Found.focused, Found.byCode = nil, nil, false, nil
     loadFindPrefs()
     indexMaps()
     -- The last list at once, if there is one, while the new one loads.
@@ -2366,6 +2372,8 @@ function openFindGames()
         if alive(Find) then showGame(shownGame()) end
     end)
     pcall(function() Find.Refresh:SetFocus() end)
+    -- JOIN WITH CODE (share.lua; a UI container with CodeBar).
+    if Pick.share then Pick.share.findOpened() end
 end
 
 local function joinGame(g)
@@ -2428,7 +2436,7 @@ local function joinGame(g)
 end
 
 local function joinChosen()
-    joinGame(Found.chosen)
+    joinGame(Found.byCode or Found.chosen)
 end
 
 -------------------------------------------------------------------------------
@@ -2460,19 +2468,26 @@ function joinWanted()
     Found.wanted = nil
     if os.time() - wanted.at > JOIN_LINK_TTL then return end
     if not alive(Find) then
-        log("join link: FIND GAMES was closed before " .. wanted.lobby .. " was found")
+        log("join link: FIND GAMES was closed before the game was found")
         return
     end
     for _, g in ipairs(Found.all) do
         if g.id == wanted.lobby then
-            log("join link: joining " .. tostring(g.name or g.host) .. " (" .. wanted.lobby .. ")")
+            log("join link: joining the listed game " .. tostring(g.name or g.host))
             Found.chosen, Found.hovered = g, nil
             drawFind()
             joinGame(g)
             return
         end
     end
-    log("join link: " .. wanted.lobby .. " is not listed")
+    -- Not listed: a private game, which only its link or code finds, or a
+    -- link that carries a join code. The hub looks it up (share.lua).
+    if Pick.share and Games.parseCode(wanted.lobby) then
+        log("join link: not in the list; asking the hub for it")
+        Pick.share.joinKey(wanted.lobby, "That game has ended or is no longer listed.")
+        return
+    end
+    log("join link: that game is not listed")
     findNote("That game has ended or is no longer listed.")
 end
 
@@ -2492,14 +2507,14 @@ function pickUpJoin(hookEvents)
     end
     local age = os.time() - at
     if age > JOIN_LINK_TTL then
-        log(string.format("join link: %s is %d s old; dropped", lobby, age))
+        log(string.format("join link: a link %d s old; dropped", age))
         return
     end
     if not hasFindGames() then
         log("join link: the installed UI container has no FIND GAMES")
         return
     end
-    log("join link: looking for " .. lobby)
+    log("join link: looking for the game a link named")
     pcall(hookEvents)
     Found.wanted = { lobby = lobby, at = at }
     if alive(Find) then
@@ -2563,6 +2578,10 @@ local FIND_EVENTS = {
     join = joinChosen,
     quickjoin = quickJoin,
     refresh = refreshFind,
+    -- JOIN WITH CODE (share.lua).
+    code_join = function() if Pick.share then Pick.share.joinTyped() end end,
+    code_commit = function() if Pick.share then Pick.share.committed() end end,
+    code_show = function() if Pick.share then Pick.share.toggleTyped() end end,
     back = function() pcall(function() Find:DeactivateWidget() end) end,
 }
 
@@ -2583,7 +2602,8 @@ function onFindEvent(event)
     if verb then
         local g = Found.games[(tonumber(arg) or -1) + 1]
         if verb == "game" and g then
-            Found.chosen = g
+            -- A row picked: no longer the game a code led to.
+            Found.chosen, Found.byCode = g, nil
             drawFind()
         elseif verb == "hover" and g then
             Found.hovered = g
@@ -2597,6 +2617,10 @@ function onFindEvent(event)
     local handler = FIND_EVENTS[event]
     if handler then handler() end
 end
+
+-- For share.lua, which is made outside this block: the screen's footer line,
+-- its details panel and its own join.
+Pick.find = { note = findNote, show = showGame, join = joinGame }
 
 end
 
@@ -2651,6 +2675,10 @@ local LOBBY_EVENTS = {
         Games.setPublic(not Games.isPublic())
         drawLobby()
     end,
+    -- The share row under it (share.lua): copy the link, show or hide a
+    -- private game's join code.
+    share_copy = function() if Pick.share then Pick.share.copy() end end,
+    share_show = function() if Pick.share then Pick.share.toggleShow() end end,
     -- MAX PLAYERS: - and + step it; the row's middle steps up, and wraps
     -- from the most to the fewest.
     maxdown = function()
@@ -2985,6 +3013,8 @@ local function adoptLobby(screen)
         if Pick.playerCard.armRightClick then Pick.playerCard.armRightClick() end
         if Pick.playerCard.close then Pick.playerCard.close() end
     end
+    -- A join code shown the last time the lobby was up is hidden again.
+    if Pick.share then Pick.share.lobbyOpened() end
     -- The cooked footer warns, in gold, that the mods are not running; the
     -- status lines below replace it, in the footer's usual grey.
     pcall(function()
@@ -4663,6 +4693,37 @@ Pick.playerCard = UI.guarded((function(ok, m)
     }) or nil
 end)(pcall(dofile, MOD_DIR .. "\\Scripts\\player_card.lua")))
 
+--- The lobby's share row and FIND GAMES' JOIN WITH CODE (share.lua), behind
+--- UI.guarded like the player card: a failure there is logged once and the
+--- screens carry on without it.
+Pick.share = UI.guarded((function(ok, m)
+    if not ok then log("share.lua did not load: " .. tostring(m)) end
+    return ok and type(m) == "table" and m.new and m.new({
+        games = Games,
+        valid = UI.valid,
+        alive = alive,
+        has = Pick.has,
+        setText = setText,
+        setShown = setShown,
+        getLobby = function() return Lobby end,
+        getFind = function() return Find end,
+        clock = os.clock,
+        log = log,
+        lobbyNote = function(text)
+            if not alive(Lobby) then return end
+            setText(Lobby.Status, text)
+            -- The listing's own line comes back with the lobby's next draw
+            -- after a few seconds.
+            ExecuteInGameThreadWithDelay(6000, function() listingStatus = nil end)
+        end,
+        findNote = Pick.find.note,
+        found = Found,
+        show = Pick.find.show,
+        join = Pick.find.join,
+        sound = function(cue) if UI.polish and UI.polish.sound then UI.polish.sound(cue) end end,
+    }) or nil
+end)(pcall(dofile, MOD_DIR .. "\\Scripts\\share.lua")))
+
 --- The host, starting `code`: send every guest without it back to their own
 --- menu (Live.lacking and those still deciding or downloading), since one
 --- left in the fireteam holds everyone's start. How many were sent back.
@@ -4816,6 +4877,19 @@ openHostMenu = function()
         { label = "BANNED PLAYERS", description = "Unban a player.", onClick = bansScreen },
     }
     if listing then table.insert(buttons, 3, listing) end
+    -- The game's share link (a public game's, or a private one's whose host
+    -- made a join code in the lobby), to bring more players in mid-match.
+    local copyLabel = Pick.share and Pick.share.copyLabel() or nil
+    if type(copyLabel) == "string" then
+        table.insert(buttons, listing and 4 or 3, { label = copyLabel,
+            description = "Copy this match's link to the clipboard. Paste it into Discord, and players join through it."
+                .. " A private match's link works only for the players you give it to.",
+            onClick = function()
+                closeHostMenu()
+                local done = Pick.share.copyNow()
+                Games.notice(done and "Link copied. Paste it into Discord." or "Could not copy the link.")
+            end })
+    end
     hostMenuOpen = UI.push({
         layout = hostLayout,
         title = "HOST MENU",

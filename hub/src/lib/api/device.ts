@@ -99,7 +99,7 @@ function randomDeviceCode(): string {
  * localhost, where the request origin is what a developer running both
  * halves locally actually wants.
  */
-function siteUrl(c: Ctx): string {
+export function siteUrl(c: Ctx): string {
   const origin = new URL(c.req.url).origin;
   if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return origin;
   return process.env.SITE_URL ?? c.env.SITE_URL ?? origin;
