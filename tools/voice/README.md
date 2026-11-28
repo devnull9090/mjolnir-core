@@ -1,10 +1,39 @@
-# Voice pipeline (Pelican Warfare's Cortana and announcer)
+# Voice pipeline (Pelican Warfare's AI companion and announcer)
 
-Local voice models trained on the games' own dialogue, used to speak lines the
-games never recorded. **Generated audio, training data and model weights never
-go in the repository or a release without the owner's say-so.** The scripts
-here are tooling only. Everything they produce stays under `D:/hce-voice`, the
-local voice workspace, or under `out/` (gitignored).
+Pelican Warfare's dialogue uses original synthetic voices from ElevenLabs (no
+recordings of game performers are used). **Generated audio, API keys (`.env`),
+datasets and model weights never go in the repository.** The scripts here are
+tooling only. Everything they produce stays under `D:/hce-voice`, the local
+voice workspace, or under `out/` (gitignored).
+
+## Quick path: ElevenLabs (current voices)
+
+Store `ELEVENLABS_API_KEY` in the gitignored `.env` at the repository root (or
+in the environment), then render all lines from `warfare_lines.txt` at 48 kHz
+uncompressed PCM (`pcm_48000`) with Eleven v4 inline delivery tags, silence
+trimming and loudness levelling (-18 dBFS calm, -14 dBFS shouted):
+
+```
+D:/hce-voice/envs/qwen3/Scripts/python.exe tools/voice/say_elevenlabs.py ^
+    --out D:/hce-voice/game/warfare-elevenlabs ^
+    --raw D:/hce-voice/takes/elevenlabs
+D:/hce-voice/envs/qwen3/Scripts/python.exe tools/voice/transcribe.py D:/hce-voice/game/warfare-elevenlabs
+python tools/voice/voice_catalog.py D:/hce-voice/game/warfare-elevenlabs/manifest.tsv
+```
+
+Default ElevenLabs library voices (`--ai-voice` / `--announcer-voice`):
+- AI companion (`ai` -> `cortana_*`): [Emma — Wry, Gritty Hero](https://elevenlabs.io/voices/dmWfLQZJq7wNPv9WmtiM) (`dmWfLQZJq7wNPv9WmtiM`)
+- Announcer (`announcer` -> `announcer_*`): [David — The Movie Trailer](https://elevenlabs.io/voices/laTmoAT4stwoPzthxjZT) (`laTmoAT4stwoPzthxjZT`)
+
+Use `--only <name> ... --seed <N>` to re-roll individual takes, then cook into
+chunk 950 (section 4 below).
+
+---
+
+## Legacy local pipeline (Qwen3-TTS)
+
+Local voice models (fine-tuned or VoiceDesign via `design_voice.py`), kept for
+reference.
 
 ## 1. Collect a voice
 

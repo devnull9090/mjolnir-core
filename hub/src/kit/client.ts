@@ -49,6 +49,7 @@ import type {
   ReportReason,
   ReportedPlayer,
   ReportSubject,
+  SharedLobby,
   User,
   UserProfile,
 } from "./types";
@@ -326,6 +327,15 @@ export class HubClient {
       },
     });
     return r.lobbies;
+  }
+
+  /** A live game by its join code or its id: what a share link leads to. */
+  async getLobby(key: string): Promise<SharedLobby> {
+    const r = await this.call<{ lobby: SharedLobby }>({
+      method: "GET",
+      path: `/lobbies/${encodeURIComponent(key)}`,
+    });
+    return r.lobby;
   }
 
   /** What joining a listed game takes. Signed in. */

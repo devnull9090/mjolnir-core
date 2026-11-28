@@ -320,6 +320,33 @@ function Warfare.new(deps)
     -- On the host, every rider's cabin exit (2 seated -> 7 exiting, 3 falling
     -- or 4 canopy) once an insertion, for the feed (onJump).
     local seated, jumped = {}, {}
+    -- Local canopy pulls announced to the host, host-published cosmetic drop
+    -- stages (0/2/3/4/5) sent to clients, and remote riders' cosmetic state
+    -- (relayed via MJOLNIR|wstage|<seat>|<stage> / MJOLNIR|wchute|<seat>, or
+    -- inferred from sustained slow sink rate on the host for older peers).
+    local chuteInstance, canopyNotified, remoteChutes, remoteFall, hostPublished = nil, {}, {}, {}, {}
+    local function cosmeticStage(stage)
+        if stage == 2 or stage == 7 then return 2 end
+        if stage == 3 or stage == 4 or stage == 5 then return stage end
+        return 0
+    end
+    function self.remoteCanopy(index)
+        if type(index) ~= "number" or index < 0 or index > 15 then return end
+        local p = self.snapshot and self.snapshot.players and self.snapshot.players[index]
+        if p and p.localUser >= 0 then return end
+        remoteChutes[index] = { heard = true, stage = 4, unit = p and p.unit or nil }
+    end
+    function self.remoteStage(index, stage)
+        if type(index) ~= "number" or index < 0 or index > 15 then return end
+        if stage ~= 0 and stage ~= 2 and stage ~= 3 and stage ~= 4 and stage ~= 5 then return end
+        local p = self.snapshot and self.snapshot.players and self.snapshot.players[index]
+        if p and p.localUser >= 0 then return end
+        if stage == 0 then
+            remoteChutes[index] = nil
+        else
+            remoteChutes[index] = { heard = true, stage = stage, unit = p and p.unit or nil }
+        end
+    end
     if deps.Instruments then self.instruments = deps.Instruments.new() end
     if deps.Countdown then self.countdown = deps.Countdown.new() end
     -- With no teammate to watch while waiting, the view looks over the three
@@ -380,6 +407,7 @@ function Warfare.new(deps)
         hideMarkers()
         if self.canopy then self.canopy.hide() end
         if self.input then self.input.clear() end
+        chuteInstance, canopyNotified, remoteChutes, remoteFall, hostPublished = nil, {}, {}, {}, {}
     end
 
     -- Require two advancing samples before trusting a file found on disk.
@@ -437,6 +465,79 @@ function Warfare.new(deps)
             end
             if accepted then
                 local snap = self.snapshot
+                if chuteInstance ~= snap.instance then
+                    chuteInstance, canopyNotified, remoteChutes, remoteFall, hostPublished = snap.instance, {}, {}, {}, {}
+                end
+                local simT = snap.rate and snap.rate > 0 and (snap.tick / snap.rate) or now
+                for index = 0, 15 do
+                    local p = snap.players[index]
+                    local eff = 0
+                    if not p then
+                        canopyNotified[index], remoteChutes[index], remoteFall[index] = nil, nil, nil
+                    elseif p.localUser >= 0 then
+                        if p.stage == 4 and canopyNotified[index] ~= p.unit then
+                            canopyNotified[index] = p.unit
+                            if deps.onCanopy then pcall(deps.onCanopy, index) end
+                        elseif p.stage ~= 4 then
+                            canopyNotified[index] = nil
+                        end
+                        remoteChutes[index], remoteFall[index] = nil, nil
+                        eff = p.stage
+                    elseif snap.host == 1 then
+                        canopyNotified[index] = nil
+                        local active = p.stage == 2 or p.stage == 7 or p.stage == 3 or p.stage == 4
+                        if not active then
+                            remoteChutes[index], remoteFall[index] = nil, nil
+                        else
+                            if remoteChutes[index] and remoteChutes[index].unit and remoteChutes[index].unit ~= p.unit then
+                                remoteChutes[index] = nil
+                            end
+                            if p.stage == 3 then
+                                if remoteChutes[index] and not remoteChutes[index].unit then
+                                    remoteChutes[index].unit = p.unit
+                                end
+                                local f = remoteFall[index]
+                                if not f or f.unit ~= p.unit then
+                                    remoteFall[index] = { unit = p.unit, since = simT, lastT = simT, lastZ = p.z, slow = 0 }
+                                elseif not remoteChutes[index] then
+                                    local dt = simT - f.lastT
+                                    if dt >= 0.25 then
+                                        local sink = (f.lastZ - p.z) / dt
+                                        -- Freefall is >= 27 m/s past 2.2 s; canopy settles at 10.5-18.5 m/s.
+                                        if simT - f.since >= 2.2 and sink >= 4.0 and sink <= 22.0 then
+                                            f.slow = f.slow + 1
+                                            if f.slow >= 2 then remoteChutes[index] = { inferred = true, stage = 4, unit = p.unit } end
+                                        else
+                                            f.slow = 0
+                                        end
+                                        f.lastT, f.lastZ = simT, p.z
+                                    end
+                                end
+                            else
+                                remoteFall[index] = nil
+                            end
+                        end
+                        local rc = remoteChutes[index]
+                        eff = (p.stage == 3 and rc and (not rc.unit or rc.unit == p.unit)) and 4 or p.stage
+                    else
+                        -- On a client, native warfare_core leaves remote players at stage 0:
+                        -- keep the host-replicated cosmetic stage while the player's unit stands.
+                        canopyNotified[index], remoteFall[index] = nil, nil
+                        local rc = remoteChutes[index]
+                        if rc then
+                            if not rc.unit then rc.unit = p.unit
+                            elseif rc.unit ~= p.unit then remoteChutes[index] = nil end
+                        end
+                    end
+                    if snap.host == 1 and deps.onStage then
+                        local cs = cosmeticStage(eff)
+                        local prevSent = hostPublished[index] or 0
+                        if cs ~= prevSent then
+                            hostPublished[index] = cs
+                            pcall(deps.onStage, index, cs)
+                        end
+                    end
+                end
                 if snap.host == 1 and deps.onJump then
                     if jumped.instance ~= snap.instance then seated, jumped = {}, { instance = snap.instance } end
                     for index, p in pairs(snap.players) do
@@ -477,7 +578,7 @@ function Warfare.new(deps)
             self.input.tick(not match.over and s or nil, pc, hidden)
             if self.input.frame then self.input.frame(now) end
         end
-        if self.canopy then self.canopy.tick(match, not match.over and s or nil, pc, now) end
+        if self.canopy then self.canopy.tick(match, not match.over and s or nil, pc, now, remoteChutes) end
         if hidden then hideMarkers(); return changed end
         pcall(function()
             local world = line.worldOf(pc)

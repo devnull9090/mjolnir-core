@@ -2,10 +2,14 @@
 """gen_ce_level's netgame equipment: the game types that place a pickup, the
 sets they share with the spawn points, respawn times and the starting kits.
 Run from tools/level: python -m unittest test_netgame_items."""
+import os
+import struct
+import tempfile
 import unittest
 
 import add_netgame
 import build_weapon_respawn
+import ce_starting_equipment
 import gen_ce_level as g
 
 WEAPONS = ["assault_rifle", "battle_rifle", "smg", "magnum", "sniper_rifle", "shotgun", "rocket_launcher",
@@ -147,6 +151,54 @@ class Generic(unittest.TestCase):
         # Halo 2's staging names none; a weapon the game has nothing for is none either.
         self.assertIsNone(g.generic_kit(None, resolve, WEAPONS, (2, 0)))
         self.assertIsNone(g.generic_kit([{"asset": "w/c4", "tag_class": "weap"}], resolve, WEAPONS, (2, 0)))
+
+
+def ce_map(tags, scenario=0):
+    """The least of a CE cache file the kit reader opens: a header, a tag
+    index and `tags`, a list of (class, path or None for a name pointing
+    outside the file, body)."""
+    tag_off, magic = 0x800, 0x40440000
+    index = tag_off + 0x28
+    names_at = index + len(tags) * 0x20
+    names, bodies, entries = b"", b"", []
+    for cls, path, _ in tags:
+        entries.append([cls, names_at + len(names) if path is not None else 0x7FFF0000])
+        names += (path or "").encode("latin1") + b"\0"
+    bodies_at = names_at + len(names)
+    table = b""
+    for i, (entry, (_, _, body)) in enumerate(zip(entries, tags)):
+        cls, name_at = entry
+        table += struct.pack("<4s4s4sIII8x", cls[::-1].encode("latin1"), b"\xff" * 4, b"\xff" * 4, 0xE1740000 + i,
+                             name_at + magic if name_at < 0x7FFF0000 else name_at, bodies_at + len(bodies) + magic)
+        bodies += body
+    head = b"daeh" + b"\0" * 12 + struct.pack("<I", tag_off)
+    head += b"\0" * (tag_off - len(head))
+    head += struct.pack("<IIII", index + magic, 0xE1740000 + scenario, 0, len(tags)) + b"\0" * (0x28 - 16)
+    return head + table + names + bodies
+
+
+class ProtectedMaps(unittest.TestCase):
+    def read(self, data):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "test.map")
+            with open(path, "wb") as f:
+                f.write(data)
+            return ce_starting_equipment.read(path)
+
+    def test_a_plain_map_reads(self):
+        out = self.read(ce_map([("scnr", "levels\\test\\test", b"\0" * 0x400)]))
+        self.assertEqual(out["starting_equipment"], [])
+
+    def test_a_scrambled_scenario_is_refused_in_words(self):
+        # Yoyorast Island: most tags read as class `ztpt`, path `<zteam>`.
+        with self.assertRaisesRegex(ValueError, "protected map"):
+            self.read(ce_map([("ztpt", "<zteam>", b"\0" * 0x400)]))
+
+    def test_a_tag_name_outside_the_file_does_not_stop_the_read(self):
+        with self.assertRaisesRegex(ValueError, "protected map"):
+            self.read(ce_map([("ztpt", None, b"\0" * 0x400), ("bitm", "<zteam>", b"")]))
+        out = self.read(ce_map([("scnr", "levels\\test\\test", b"\0" * 0x400), ("bitm", None, b"")]))
+        self.assertEqual(out["starting_equipment"], [])
 
 
 class WeaponRespawn(unittest.TestCase):

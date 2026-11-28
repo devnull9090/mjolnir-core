@@ -35,6 +35,8 @@ local modules = {
     modes = Modes,
     presence = { init = function() end, registerModes = function() end },
     class_lifetime = { new = function() return function() end end },
+    ui_polish = { new = function() return {} end },
+    player_card = { new = function() return { armRightClick = function() end } end },
     gametype = { new = function() return {} end },
     postgame = { new = function() return {} end },
     games = {
@@ -53,6 +55,10 @@ local modules = {
     net = { on = function() end, toClients = function() calls[#calls+1] = "starting message" end },
     json = { encode = function() return "{}" end },
 }
+-- share.lua's own list of what it needs, and what main.lua hands it.
+local shareNeeds = dofile("mods/MJOLNIRLobby/Scripts/share.lua").DEPS
+local shareDeps
+modules.share = { new = function(deps) shareDeps = deps; return {} end }
 local env = setmetatable({
     print = function() end,
     dofile = function(path)
@@ -76,6 +82,16 @@ local env = setmetatable({
 }, { __index = _G })
 assert(loadfile("mods/MJOLNIRLobby/Scripts/main.lua", "t", env))()
 eq(#queued, 1, "one deferred initializer")
+-- Every function share.lua calls is one main.lua could see where it made
+-- the module: FIND GAMES' own are local to a block, and were nil outside it.
+eq(type(shareDeps), "table", "main.lua makes the share module")
+for _, name in ipairs(shareNeeds) do
+    checks = checks + 1
+    assert(shareDeps[name] ~= nil, "main.lua hands share.lua no `" .. name .. "`")
+end
+for _, name in ipairs({ "lobbyNote", "findNote", "show", "join", "getLobby", "getFind", "setText", "setShown" }) do
+    eq(type(shareDeps[name]), "function", "share.lua's " .. name)
+end
 local function upvalue(fn, name, replace)
     for i=1,100 do
         local key, value = debug.getupvalue(fn, i)

@@ -226,6 +226,8 @@ local Markers = dofile(MOD_DIR .. "\\Scripts\\markers.lua").new({
     pumpFlight = WarfareSnapshot and function() end or package.loadlib(warfareDll, "mjolnir_warfare_pump"),
     warfareJump = function(index) if WarfareJump.request then WarfareJump.request(index) end end,
     warfareJumped = function(index, team) if WarfareJump.jumped then WarfareJump.jumped(index, team) end end,
+    warfareCanopy = function(index) if WarfareJump.chute then WarfareJump.chute(index) end end,
+    warfareStage = function(index, stage) if WarfareJump.stage then WarfareJump.stage(index, stage) end end,
     warfareSite = function(i, owner, previous, site) if WarfareSites.changed then WarfareSites.changed(i, owner, previous, site) end end,
     flightBlocked = function() return Chat.inputActive() or (Tactical and Tactical.open) end,
     -- The snapshot straight from the lobby DLL (lua_channel.h); the file only
@@ -436,7 +438,7 @@ local function findBipeds()
     -- needs each player's team once (a client's board put every other player
     -- under AWAITING ASSIGNMENT, two PCs, 2026-11-07), and a team is read from
     -- the biped (refreshNames).
-    local where = mode.family == "king" or mode.family == "juggernaut"
+    local where = mode.family == "king" or mode.family == "juggernaut" or mode.family == "warfare"
     if not (where or mode.teams) then return end
     local t = now()
     if t < (Match.nextBipedCheck or 0) then return end
@@ -445,8 +447,8 @@ local function findBipeds()
     local missing = false
     for index, p in pairs(Match.players) do
         if p.name and not p.left and not p.bot and not p.dead then
-            local other = index ~= LOCAL_PLAYER
-            if (where and other and not (p.biped and controllerOf(p.biped) == index)) or (mode.teams and not p.team) then
+            local needBiped = mode.family == "warfare" or (where and index ~= LOCAL_PLAYER)
+            if (needBiped and not (p.biped and controllerOf(p.biped) == index)) or (mode.teams and not p.team) then
                 missing = true
                 break
             end
@@ -1027,6 +1029,15 @@ local function drain()
                 outgoing[#outgoing + 1] = inc
             end
         end
+        -- A fireteam client can hear the host's relayed player_spawn (which
+        -- carries no actor) before its own incident arrives: keep the local
+        -- biped handle even when the duplicate incident itself is skipped.
+        if not Match.over and not inc.relayed and inc.name == "player_spawn"
+            and type(inc.cause) == "number" and inc.cause >= 0 and inc.biped then
+            stats(inc.cause).biped = inc.biped
+            stats(inc.cause).left = false
+            setTeam(stats(inc.cause), bipedTeam(inc.biped))
+        end
         if not skip and not Match.over then MedalBook.add(inc) end
         -- After the end the tallies are final: the round the game resets in
         -- place behind the standings must not score.
@@ -1239,6 +1250,16 @@ local function animate(t)
         end)
     elseif wasShowing then
         setVisible(Feed.Callout, false)
+    end
+    if Match.boardOpenAt and boardShown and Board and Board:IsValid() then
+        local bp = math.min(1, math.max(0, (t - Match.boardOpenAt) / 0.12))
+        local e = 1 - (1 - bp) * (1 - bp) * (1 - bp)
+        local sc = 0.972 + 0.028 * e
+        pcall(function()
+            Board.Panel:SetRenderOpacity(e)
+            Board.Panel:SetRenderScale({ X = sc, Y = sc })
+        end)
+        if bp >= 1 then Match.boardOpenAt = nil end
     end
     local busy = Anim.busy(a, t)
     if not (busy or a.wasBusy) then return end
@@ -1693,6 +1714,53 @@ local function applyFonts(w)
     end
 end
 
+local BOARD_FONT_ROLES = {
+    { "BoardLabel", "Oxanium", "Bold", 140 },
+    { "Title", "Oxanium", "SemiBold", 60 },
+    { "Subtitle", "Oxanium", "Medium", 70 },
+    { "NameH", "Oxanium", "Bold", 110 },
+    { "ScoreH", "Oxanium", "Bold", 110 },
+    { "KillsH", "Oxanium", "Bold", 110 },
+    { "DeathsH", "Oxanium", "Bold", 110 },
+    { "PlayerCount", "Oxanium", "Medium", 80 },
+    { "BoardHint", "Oxanium", "Medium", 80 },
+    { "Marker", "Oxanium", "Bold", 90, 20 },
+    { "Name", "NormativePro", "Medium", 0, 20 },
+    { "Score", "Oxanium", "SemiBold", 25, 20 },
+    { "Kills", "Oxanium", "Regular", 20, 20 },
+    { "Deaths", "Oxanium", "Regular", 20, 20 },
+}
+
+local function applyBoardFonts(w)
+    local fonts = {}
+    for _, role in ipairs(BOARD_FONT_ROLES) do
+        local name, family, face, spacing, count = role[1], role[2], role[3], role[4], role[5]
+        if fonts[family] == nil then fonts[family] = Icons.font(family) or false end
+        local font = fonts[family]
+        if font then
+            if count then
+                for i = 0, count - 1 do
+                    local block = w[name .. i]
+                    pcall(function()
+                        local size = block.Font.Size
+                        if type(size) ~= "number" then return end
+                        block:SetFont({ FontObject = font, TypefaceFontName = FName(face), Size = size,
+                            LetterSpacing = spacing, SkewAmount = 0, OutlineSettings = { OutlineSize = 0 } })
+                    end)
+                end
+            else
+                local block = w[name]
+                pcall(function()
+                    local size = block.Font.Size
+                    if type(size) ~= "number" then return end
+                    block:SetFont({ FontObject = font, TypefaceFontName = FName(face), Size = size,
+                        LetterSpacing = spacing, SkewAmount = 0, OutlineSettings = { OutlineSize = 0 } })
+                end)
+            end
+        end
+    end
+end
+
 local function ensureWidgets()
     if Feed and Feed:IsValid() and Board and Board:IsValid() then return end
     if now() < nextWidgetTry then return end
@@ -1722,6 +1790,7 @@ local function ensureWidgets()
         Board = createWidget(BOARD_CLASS, 45)
         -- A new board is filled from the model, as the feed is.
         if Board then
+            applyBoardFonts(Board)
             setVisible(Board, false)
             boardDirty = true
         end
@@ -2054,7 +2123,10 @@ local function tick()
     end
     if held ~= boardShown then
         boardShown = held
-        if held then boardDirty = true end
+        if held then
+            boardDirty = true
+            Match.boardOpenAt = now()
+        end
         setVisible(Board, held and not HudHidden)
         if Feed and Feed:IsValid() then setVisible(Feed.MatchScore, not held and Match.variant ~= "forge") end
     end
@@ -2166,7 +2238,7 @@ Hitches.listen(Bench.frame)
 --- the feed (MJOLNIR|wjumped|<Red|Blue>|<name>, ClientMessage), the way a
 --- team chat line goes.
 do
-    local JUMP_ASK, JUMP_LINE = "MJOLNIR|wjump|", "MJOLNIR|wjumped|"
+    local JUMP_ASK, JUMP_LINE, CHUTE_MSG, STAGE_MSG = "MJOLNIR|wjump|", "MJOLNIR|wjumped|", "MJOLNIR|wchute|", "MJOLNIR|wstage|"
     local remoteJump = package.loadlib(warfareDll, "mjolnir_warfare_remote_jump")
     local function jumperTeam(name)
         if not (Match and name) then return nil end
@@ -2183,9 +2255,38 @@ do
         local pc = playerController()
         if pc then pcall(function() pc:ServerExecRPC(JUMP_ASK .. tostring(index)) end) end
     end
-    --- On the host, from the RPC hook: true when `text` was a jump request.
+    --- Tell the host that this client's local rider opened their parachute.
+    function WarfareJump.chute(index)
+        if not (Match and not Match.host and type(index) == "number" and index >= 0 and index <= 15) then return end
+        local pc = playerController()
+        if pc then pcall(function() pc:ServerExecRPC(CHUTE_MSG .. tostring(index)) end) end
+    end
+    --- Broadcast a player's cosmetic drop stage (0/2/3/4/5) from host to clients:
+    --- native warfare_core only steps remote players on the host, so clients
+    --- otherwise see every other player stuck at stage 0.
+    function WarfareJump.stage(index, stage)
+        if not (Match and Match.host and type(index) == "number" and index >= 0 and index <= 15) then return end
+        local msg = STAGE_MSG .. tostring(index) .. "|" .. tostring(stage)
+        local kind = FName("MJOLNIR")
+        for _, pc in ipairs(Relay.controllers()) do
+            pcall(function() pc:ClientMessage(msg, kind, 0) end)
+        end
+    end
+    --- On the host, from the RPC hook: true when `text` was a jump or chute message.
     function WarfareJump.take(text)
-        if type(text) ~= "string" or text:sub(1, #JUMP_ASK) ~= JUMP_ASK then return false end
+        if type(text) ~= "string" then return false end
+        if text:sub(1, #CHUTE_MSG) == CHUTE_MSG then
+            local index = text:match("^MJOLNIR|wchute|(%d+)$")
+            local seat = index and tonumber(index)
+            if seat and seat >= 0 and seat <= 15 then
+                ExecuteInGameThread(function()
+                    if not (Match and Match.host and Match.warfare) then return end
+                    if Match.warfare.remoteCanopy then Match.warfare.remoteCanopy(seat) end
+                end)
+            end
+            return true
+        end
+        if text:sub(1, #JUMP_ASK) ~= JUMP_ASK then return false end
         local index = text:match("^MJOLNIR|wjump|(%d+)$")
         if index and remoteJump then
             ExecuteInGameThread(function()
@@ -2213,9 +2314,28 @@ do
         if Scoreboard.team(stats(LOCAL_PLAYER).team) == side then line(side, name) end
         Log("warfare: " .. tostring(name) .. " (" .. side .. ") jumped; told " .. sent .. " teammate(s)")
     end
-    --- On a client, from the relay: true when `text` was a jump line.
+    --- On a client, from the relay: true when `text` was a jump, stage or chute line.
     function WarfareJump.heard(text)
-        if type(text) ~= "string" or text:sub(1, #JUMP_LINE) ~= JUMP_LINE then return false end
+        if type(text) ~= "string" then return false end
+        if text:sub(1, #STAGE_MSG) == STAGE_MSG then
+            local index, st = text:match("^MJOLNIR|wstage|(%d+)|(%d+)$")
+            local seat, stage = index and tonumber(index), st and tonumber(st)
+            if seat and stage and seat >= 0 and seat <= 15 and Match and not Match.host
+                and Match.warfare and Match.warfare.remoteStage then
+                Match.warfare.remoteStage(seat, stage)
+            end
+            return true
+        end
+        if text:sub(1, #CHUTE_MSG) == CHUTE_MSG then
+            local index = text:match("^MJOLNIR|wchute|(%d+)$")
+            local seat = index and tonumber(index)
+            if seat and seat >= 0 and seat <= 15 and Match and not Match.host
+                and Match.warfare and Match.warfare.remoteCanopy then
+                Match.warfare.remoteCanopy(seat)
+            end
+            return true
+        end
+        if text:sub(1, #JUMP_LINE) ~= JUMP_LINE then return false end
         local side, name = text:match("^MJOLNIR|wjumped|(%a+)|(.*)$")
         if side and Match and not Match.host then line(side, name) end
         return true
