@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Badge, GAME_TYPE_NAMES, RefreshIcon, type Lobby, type MapListing } from "@mjolnir/hub-kit";
+import { Badge, GAME_TYPE_NAMES, HubError, RefreshIcon, type Lobby, type MapListing } from "@mjolnir/hub-kit";
 import { HUB_SITE, hubClient } from "../hub/client";
 import { usePreflight } from "../launch/preflight";
 import type { Library } from "../hub/library";
@@ -432,10 +432,24 @@ function JoinPanel({
     let live = true;
     setGame(null);
     setPhase({ kind: "looking" });
-    hubClient.listLobbies().then(
-      (lobbies) => {
+    hubClient
+      .listLobbies()
+      // A private game is in no list: only its own lookup finds it, by the
+      // id or join code the link carries. One the hub does not know (404) has
+      // ended; any other failure there is no reason to stop.
+      .then(async (lobbies) => {
+        const listed = lobbies.find((l) => l.id === lobby);
+        if (listed) return listed;
+        try {
+          return await hubClient.getLobby(lobby);
+        } catch (e) {
+          if (e instanceof HubError && e.status === 404) return null;
+          throw e;
+        }
+      })
+      .then(
+      (found) => {
         if (!live) return;
-        const found = lobbies.find((l) => l.id === lobby) ?? null;
         setGame(found);
         if (!found) setPhase({ kind: "gone" });
         else if (handedOver.current !== lobby) {
