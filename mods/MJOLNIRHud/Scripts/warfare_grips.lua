@@ -39,11 +39,13 @@ function Grips.holster(body, user)
         end
     end
     pcall(held,body)
-    pcall(function()
-        local gameplay=StaticFindObject("/Script/Engine.Default__GameplayStatics")
-        local controller=gameplay:GetPlayerController(body,user)
-        if valid(controller) and controller:IsLocalController() then held(controller.Pawn) end
-    end)
+    if type(user) == "number" and user >= 0 then
+        pcall(function()
+            local gameplay=StaticFindObject("/Script/Engine.Default__GameplayStatics")
+            local controller=gameplay:GetPlayerController(body,user)
+            if valid(controller) and controller:IsLocalController() then held(controller.Pawn) end
+        end)
+    end
     return hidden
 end
 
@@ -220,12 +222,14 @@ function Grips.start(body, pc, user, actor, now)
         if not valid(mathLib) or not valid(ik) or not chute:DoesSocketExist(FName("grip_l"))
             or not chute:DoesSocketExist(FName("grip_r")) then return end
         bind(body,"BPC_SkeletalMesh_C",chute,mathLib,ik,rigs)
-        local gameplay = StaticFindObject("/Script/Engine.Default__GameplayStatics")
-        local controller = gameplay:GetPlayerController(body,user)
-        if valid(controller) and controller:IsLocalController()
-            and bind(controller.Pawn,"BPC_FP_SkeletalMesh_C",chute,mathLib,ik,rigs,EYE) then
-            local measured, reason = pcall(reportGripProjection, controller, chute)
-            if not measured then print("[MJOLNIR PWR] FP grip projection unavailable: " .. tostring(reason)) end
+        if type(user) == "number" and user >= 0 then
+            local gameplay = StaticFindObject("/Script/Engine.Default__GameplayStatics")
+            local controller = gameplay:GetPlayerController(body,user)
+            if valid(controller) and controller:IsLocalController()
+                and bind(controller.Pawn,"BPC_FP_SkeletalMesh_C",chute,mathLib,ik,rigs,EYE) then
+                local measured, reason = pcall(reportGripProjection, controller, chute)
+                if not measured then print("[MJOLNIR PWR] FP grip projection unavailable: " .. tostring(reason)) end
+            end
         end
     end)
     if ok and #rigs > 0 then return { rigs=rigs, lib=mathLib, start=now, next=now } end

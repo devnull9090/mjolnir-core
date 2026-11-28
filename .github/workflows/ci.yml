@@ -54,6 +54,8 @@ jobs:
       - name: Test multiplayer HUD and team presentation
         run: |
           lua5.4 tools/tests/test_multiplayer_ui.lua
+          lua5.4 tools/tests/test_ui_polish.lua
+          lua5.4 tools/tests/test_player_card.lua
           lua5.4 tools/tests/test_flycam_shots.lua
           lua5.4 tools/tests/test_lobby_startup.lua
           lua5.4 tools/tests/test_hill_marker.lua
@@ -102,6 +104,12 @@ jobs:
 
       - name: Test the lobby DLL channels in memory (hub calls, connection, held world)
         run: lua5.4 tools/tests/test_games_memory.lua
+
+      - name: Test share links and join codes (a private game stays out of every public path)
+        run: lua5.4 tools/tests/test_games_share.lua
+
+      - name: Test the lobby's share row and FIND GAMES' join by code
+        run: lua5.4 tools/tests/test_share_row.lua
 
       - name: Test kill floors
         run: lua5.4 tools/tests/test_kill_floor.lua
@@ -340,6 +348,8 @@ jobs:
         run: python -m unittest discover -s tools/level -p test_clad_materials.py
       - name: Release loss guard tests
         run: python -m unittest discover -s tools/level -p test_release_loss.py
+      - name: Bot repack water tests
+        run: python -m unittest discover -s tools/level -p test_add_bots.py
 
       - name: Check Forge packs and maps for colliding and z-fighting pieces
         run: python -m unittest discover -s tools/forge -p test_check_overlaps.py

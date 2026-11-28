@@ -420,3 +420,16 @@ h.open()
 eq(#h.screens, 0, "no map cannot open picker")
 
 print("Game type picker: families, variant buttons, previews, explicit selection, cancellation, stale events, host/map changes and compatibility passed")
+
+-- A map with a game type of its own opens on it (modes.lua, Modes.own).
+do
+    local Modes = dofile("mods/MJOLNIRLobby/Scripts/modes.lua")
+    local king = { id = "koth" }
+    local own = { id = "warfare", maps = { PWR = true } }
+    assert(Modes.own({ king, own }, "PWR") == own, "the map's own game type")
+    assert(Modes.own({ king, own }, "BGL") == nil, "not on another map")
+    assert(Modes.first({ king, own }, "PWR") == own, "a map opens on its own game type")
+    assert(Modes.first({ king, own }, "BGL") == king, "any other map opens on the first offered")
+    assert(Modes.first({}, "BGL") == nil, "no game types, none chosen")
+    print("map's own game type: 5 checks passed")
+end

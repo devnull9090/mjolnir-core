@@ -39,6 +39,162 @@
   ],
   "releases": [
     {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.25.2",
+      "tag": "launcher-v0.25.2",
+      "title": "Join links to private games",
+      "date": "2026-11-28",
+      "summary": "A join link to a private game now opens it, instead of saying the game has ended.",
+      "body": "### Fixed\n\n- **Links to private games.** MJOLNIR mods 0.62.0 lets a host share a link\n  to a private game. The launcher looked every link's game up in the public\n  list first, and a private game is in no list, so it stopped there with\n  \"That game has ended or is no longer listed\". It now asks the hub for the\n  game the link names. Links to public games, and join codes typed into FIND\n  GAMES, already worked.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Links to private games. MJOLNIR mods 0.62.0 lets a host share a link to a private game. The launcher looked every link's game up in the public list first, and a private game is in no list, so it stopped there with \"That game has ended or is no longer listed\". It now asks the hub for the game the link names. Links to public games, and join codes typed into FIND GAMES, already worked."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.25.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.25.2"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.62.2",
+      "tag": "mods-v0.62.2",
+      "title": "Pelican Warfare's map offers only Pelican Warfare",
+      "date": "2026-11-28",
+      "summary": "Picking the Pelican Warfare map could start it as plain King of the Hill, which left every player at a black screen. The map now offers only its own game type.",
+      "body": "### Fixed\n\nIn MJOLNIRLobby 0.38.2.\n\n- **Black screen on Pelican Warfare.** A host who switched to the Pelican\n  Warfare map from another map got King of the Hill as the game type, and\n  the picker offered King, Crazy King and Team King beside Pelican Warfare.\n  The map is built for Pelican Warfare alone: started as anything else,\n  the match loaded and everyone sat at a black screen. A map that has a\n  game type made for it now offers that game type and no other, and opens\n  on it whatever was being played before.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Black screen on Pelican Warfare. A host who switched to the Pelican Warfare map from another map got King of the Hill as the game type, and the picker offered King, Crazy King and Team King beside Pelican Warfare. The map is built for Pelican Warfare alone: started as anything else, the match loaded and everyone sat at a black screen. A map that has a game type made for it now offers that game type and no other, and opens on it whatever was being played before."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.62.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.2"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.62.1",
+      "tag": "mods-v0.62.1",
+      "title": "The lobby no longer says a downloaded map is missing",
+      "date": "2026-11-28",
+      "summary": "After a map finished downloading in the lobby, the line at the bottom still said it was not on this PC. It now clears.",
+      "body": "### Fixed\n\nIn MJOLNIRLobby 0.38.1.\n\n- **\"THIS MAP IS NOT ON THIS PC\" after the download.** When the host picked\n  a map you did not have, you downloaded it in the lobby and it installed,\n  but the line at the bottom of the lobby kept saying the map was not on\n  this PC. Nothing was wrong: the map was in and the match started. The\n  line was simply never replaced, so it read as if the download had failed\n  and had to be done again. It now goes back to the lobby's usual line as\n  soon as the map is in.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "\"THIS MAP IS NOT ON THIS PC\" after the download. When the host picked a map you did not have, you downloaded it in the lobby and it installed, but the line at the bottom of the lobby kept saying the map was not on this PC. Nothing was wrong: the map was in and the match started. The line was simply never replaced, so it read as if the download had failed and had to be done again. It now goes back to the lobby's usual line as soon as the map is in."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.62.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.62.0",
+      "tag": "mods-v0.62.0",
+      "title": "Share links and join codes",
+      "date": "2026-11-28",
+      "summary": "Copy a link to your public game for Discord, or give friends a join code for a private one. The menus get new panels and a player card.",
+      "body": "### Added\n\nIn MJOLNIRLobby 0.38.0. The lobby row and the code box need CE runtime\n1.29.0 or newer, which the launcher installs with this update.\n\n- **SHARE LINK for public games.** The lobby has a new row under PUBLIC\n  GAME. Press it and a link to your game is on the clipboard, ready to\n  paste into Discord. The link opens a page on mjolnircore.com that shows\n  the game and has one Join button, which starts MJOLNIR and takes the\n  player in, downloading the map first if they lack it. Guests of a public\n  game have the row too, and in a match the HOST MENU has COPY SHARE LINK.\n- **JOIN CODE for private games.** A private game stays private: it is in\n  no list, and nothing about it leaves your PC until you ask for a code.\n  Press the row to get one. The code is shown as dots until you press the\n  eye, so it is safe to have on screen while you stream, and pressing the\n  row copies the link without showing it. Anyone you give the link or the\n  code to can join, in the lobby or once the match is under way. A private\n  game with a code is still never listed in FIND GAMES, never shown in\n  Discord, and its matches stay out of the public match history.\n- **JOIN WITH CODE in FIND GAMES.** Type a code, or paste a share link, and\n  press JOIN. What you type is hidden until you press the eye.\n- **A code that got out is easy to end.** Switch the game to PUBLIC and back\n  to PRIVATE, and the old code and link stop working.\n\n### Changed\n\nIn MJOLNIRLobby 0.37.0 and MJOLNIRHud 0.26.0, which shipped inside 0.61.1\nwithout a note of their own.\n\n- **The game's own fonts and menu sounds.** MJOLNIR's menus and the Tab\n  scoreboard now use Halo: Campaign Evolved's fonts, and play its menu\n  sounds for hover, select, back, tabs and votes.\n- **Short motion.** Screens ease in as they open, buttons respond to the\n  mouse, and the post-game vote bar drains smoothly.\n- **New panels and a player card, with CE runtime 1.29.0.** The lobby, map\n  and game type pickers, FIND GAMES, game settings, the scoreboard and the\n  post-game screen are redrawn in the game's own glass style. Click or\n  right-click a player in the lobby for their card: hub avatar, career\n  record, VIEW PROFILE and REPORT PLAYER, and KICK and BAN for the host.\n\n### Fixed\n\nIn MJOLNIRLobby 0.38.0.\n\n- **A link to a game that is not in the list.** A join link for a game that\n  FIND GAMES does not list used to say the game had ended. The game is now\n  looked up directly, which is how a private game's link works.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "SHARE LINK for public games. The lobby has a new row under PUBLIC GAME. Press it and a link to your game is on the clipboard, ready to paste into Discord. The link opens a page on mjolnircore.com that shows the game and has one Join button, which starts MJOLNIR and takes the player in, downloading the map first if they lack it. Guests of a public game have the row too, and in a match the HOST MENU has COPY SHARE LINK.",
+            "JOIN CODE for private games. A private game stays private: it is in no list, and nothing about it leaves your PC until you ask for a code. Press the row to get one. The code is shown as dots until you press the eye, so it is safe to have on screen while you stream, and pressing the row copies the link without showing it. Anyone you give the link or the code to can join, in the lobby or once the match is under way. A private game with a code is still never listed in FIND GAMES, never shown in Discord, and its matches stay out of the public match history.",
+            "JOIN WITH CODE in FIND GAMES. Type a code, or paste a share link, and press JOIN. What you type is hidden until you press the eye.",
+            "A code that got out is easy to end. Switch the game to PUBLIC and back to PRIVATE, and the old code and link stop working."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "The game's own fonts and menu sounds. MJOLNIR's menus and the Tab scoreboard now use Halo: Campaign Evolved's fonts, and play its menu sounds for hover, select, back, tabs and votes.",
+            "Short motion. Screens ease in as they open, buttons respond to the mouse, and the post-game vote bar drains smoothly.",
+            "New panels and a player card, with CE runtime 1.29.0. The lobby, map and game type pickers, FIND GAMES, game settings, the scoreboard and the post-game screen are redrawn in the game's own glass style. Click or right-click a player in the lobby for their card: hub avatar, career record, VIEW PROFILE and REPORT PLAYER, and KICK and BAN for the host."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "A link to a game that is not in the list. A join link for a game that FIND GAMES does not list used to say the game had ended. The game is now looked up directly, which is how a private game's link works."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.62.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.61.1",
+      "tag": "mods-v0.61.1",
+      "title": "Parachutes visible for every player in Pelican Warfare",
+      "date": "2026-11-28",
+      "summary": "Parachutes now appear reliably for every player in Pelican Warfare, including other players in flight and joiners after respawning.",
+      "body": "### Changed\n\nIn MJOLNIRHud 0.26.1.\n\n- **New Pelican Warfare voices.** Updated the voice line catalog for the new ElevenLabs companion and match announcer lines shipping in Pelican Warfare 0.1.4.\n\n### Fixed\n\nIn MJOLNIRHud 0.26.1.\n\n- **Other players' parachutes were invisible.** You could see another player slow down under canopy, but neither their parachute pack nor their canopy showed up on your screen. The host now shares each rider's drop state so everyone sees teammates' and enemies' packs, canopies, hand grips, and landing pack drops.\n- **Joiners lost their own parachute after respawning.** Fireteam clients sometimes dropped their local spawn actor when the host's spawn relay arrived first, leaving respawn drops with no visible pack or canopy. The HUD now retains local spawn actors and refreshes active player bodies in Pelican Warfare.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "New Pelican Warfare voices. Updated the voice line catalog for the new ElevenLabs companion and match announcer lines shipping in Pelican Warfare 0.1.4."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Other players' parachutes were invisible. You could see another player slow down under canopy, but neither their parachute pack nor their canopy showed up on your screen. The host now shares each rider's drop state so everyone sees teammates' and enemies' packs, canopies, hand grips, and landing pack drops.",
+            "Joiners lost their own parachute after respawning. Fireteam clients sometimes dropped their local spawn actor when the host's spawn relay arrived first, leaving respawn drops with no visible pack or canopy. The HUD now retains local spawn actors and refreshes active player bodies in Pelican Warfare."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.61.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.61.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.61.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.61.0",
+      "tag": "mods-v0.61.0",
+      "title": "Choose the starting weapons",
+      "date": "2026-11-28",
+      "summary": "A host can now name the weapons everyone spawns with, as Halo 2's game types could. A game setting changed in the moment before starting a match now reaches the whole fireteam.",
+      "body": "### Added\n\nIn MJOLNIRLobby 0.36.0.\n\n- **PRIMARY WEAPON and SECONDARY WEAPON in GAME SETTINGS.** Halo 2's own\n  host options, on the ITEMS page. MAP DEFAULT, the default, leaves a weapon\n  to the map: an SMG on most Halo 2 maps, and on a Halo 1 map whatever\n  STARTING EQUIPMENT gives. NONE takes it away. Or pick one of 16 weapons,\n  from the assault rifle and battle rifle to the energy sword and sentinel\n  beam, and every player spawns with it on any map. Battle rifle starts on\n  Lockout, shotguns only on Blood Gulch.\n\n### Fixed\n\nIn MJOLNIRLobby 0.36.0.\n\n- **Settings changed just before the start.** The fireteam got the host's\n  game settings a moment after each change, not with the start itself. A\n  host who changed one and started at once played with the new setting\n  while everyone else played with the old one: with STARTING EQUIPMENT set\n  to GENERIC that way, the host spawned with an assault rifle and pistol\n  and the others with the map's own weapons. The start now carries the\n  settings too. Everyone needs this version for it; with an older host or\n  guest a match starts as it did before.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "PRIMARY WEAPON and SECONDARY WEAPON in GAME SETTINGS. Halo 2's own host options, on the ITEMS page. MAP DEFAULT, the default, leaves a weapon to the map: an SMG on most Halo 2 maps, and on a Halo 1 map whatever STARTING EQUIPMENT gives. NONE takes it away. Or pick one of 16 weapons, from the assault rifle and battle rifle to the energy sword and sentinel beam, and every player spawns with it on any map. Battle rifle starts on Lockout, shotguns only on Blood Gulch."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Settings changed just before the start. The fireteam got the host's game settings a moment after each change, not with the start itself. A host who changed one and started at once played with the new setting while everyone else played with the old one: with STARTING EQUIPMENT set to GENERIC that way, the host spawned with an assault rifle and pistol and the others with the map's own weapons. The start now carries the settings too. Everyone needs this version for it; with an older host or guest a match starts as it did before."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.61.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.61.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.61.0"
+    },
+    {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
       "version": "0.60.0",

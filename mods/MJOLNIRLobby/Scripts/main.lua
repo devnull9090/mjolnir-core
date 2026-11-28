@@ -36,6 +36,34 @@ end
 local MOD_DIR = modDirectory()
 local Json = dofile(MOD_DIR .. "\\Scripts\\json.lua")
 local UI = dofile(MOD_DIR .. "\\Scripts\\ui.lua")
+--- A module that only dresses the screens (ui_polish.lua, player_card.lua),
+--- held so that nothing in it can take a screen down: a call that fails, or
+--- names something the module lacks, does nothing and answers false.
+function UI.guarded(inner)
+    return setmetatable({}, { __index = function(self, name)
+        local fn = type(inner) == "table" and inner[name] or nil
+        local guard = type(fn) ~= "function" and function() return false end or function(...)
+            local ok, result = pcall(fn, ...)
+            if ok then return result end
+            -- Said once: a pose that fails would fail on every frame.
+            if not rawget(self, "failed") then
+                rawset(self, "failed", true)
+                UI.log("lobby dressing: " .. tostring(name) .. ": " .. tostring(result))
+            end
+            return false
+        end
+        rawset(self, name, guard)
+        return guard
+    end })
+end
+UI.polish = UI.guarded((function(ok, m)
+    if not ok then UI.log("ui_polish.lua did not load: " .. tostring(m)) end
+    return ok and type(m) == "table" and m.new and m.new({
+        valid = UI.valid,
+        playerController = UI.playerController,
+        log = UI.log,
+    }) or nil
+end)(pcall(dofile, MOD_DIR .. "\\Scripts\\ui_polish.lua")))
 local Net = dofile(MOD_DIR .. "\\Scripts\\net.lua")
 local BuildLine = dofile(MOD_DIR .. "\\Scripts\\buildline.lua")
 local SquadPanel = dofile(MOD_DIR .. "\\Scripts\\squadpanel.lua")
@@ -218,6 +246,14 @@ modesFor = function(map)
             out[#out + 1] = mode
         end
     end
+    -- A map with a game type made for it offers that and nothing else: the
+    -- map lists the engine it runs on (King of the Hill, for Pelican
+    -- Warfare's), not game types it can be played with (modes.lua, Modes.own).
+    local own = {}
+    for _, mode in ipairs(out) do
+        if mode.maps and mode.maps[map.code] then own[#own + 1] = mode end
+    end
+    if #own > 0 then return own end
     return out
 end
 end
@@ -237,8 +273,8 @@ local VARIANT_SETTINGS_FILE = LOADER_DIR .. "\\variant_settings.txt"
 --- The game settings line MJOLNIRLevelLoader patches into the next variant
 --- it stages (docs/host_game_settings.md); "" for the variant's own rules.
 --- Written by the host as it starts a game, by a fireteam client from the
---- host's lobby message, and cleared by games.lua on a join from FIND GAMES
---- until the host's line arrives.
+--- host's lobby message and again from its "starting", and cleared by
+--- games.lua on a join from FIND GAMES until the host's line arrives.
 local function writeVariantSettings(line)
     line = line or ""
     if (readFile(VARIANT_SETTINGS_FILE) or "") == line then return end
@@ -340,14 +376,17 @@ local function startGame(map, mode)
     -- The same id where a client keeps it: a host's load that outlasts the
     -- loader's guard reaches its own travel, whose slot names only the engine.
     MODES.writeChoice(LOADER_DIR, map.code, mode.id)
-    -- The host's game settings, which the loader patches into the variant;
-    -- the fireteam got the same line with the lobby (broadcastLobby).
-    writeVariantSettings(Settings.variantLine())
+    -- The host's game settings, which the loader patches into the variant.
+    local settings = Settings.variantLine()
+    writeVariantSettings(settings)
     writeTeamGame(mode.teams)
     -- A guest without the map leaves rather than hold everyone's start. The
     -- third field is the exact game type: every start says it, a post-game
-    -- vote's too, whose winner no lobby message carries.
-    pcall(Net.toClients, "starting", map.code, (MapLive.release(map.code) or {}).id or "", mode.id)
+    -- vote's too, whose winner no lobby message carries. The fourth is the
+    -- settings line as it stands now: the lobby message carries it too, but
+    -- only on the lobby's poll, so a setting changed in the moment before
+    -- the start reached the host's own variant and nobody else's (#471).
+    pcall(Net.toClients, "starting", map.code, (MapLive.release(map.code) or {}).id or "", mode.id, settings)
     -- Online through the start, even alone: the game can go public later.
     -- FORGE is never public, and stays as shipped.
     Games.hosting(not mode.forge)
@@ -682,6 +721,7 @@ local function pushScreen(classPath)
     setText(screen.Watermark, BuildLine.text(MODS_DIR))
     -- The emblem opens the site (Pick.openSite); it is cooked unclickable.
     pcall(function() screen.LogoButton:SetVisibility(0) end)
+    UI.polish.adopt(screen, classPath)
     return screen
 end
 
@@ -835,6 +875,13 @@ end)
 Net.on("starting", function(f)
     if Net.isHost() or not f[1] then return end
     MODES.follow(LOADER_DIR, f[1], f[3], log)
+    -- The host's settings as the match starts, empty for the variant's own
+    -- rules. A host from before the field sends none: the line from its
+    -- last lobby message stands.
+    if f[4] then
+        writeVariantSettings(f[4])
+        clientRules = f[4]
+    end
     local mode = MODES.byId(f[3])
     if mode then writeTeamGame(mode.teams) end
     local have = false
@@ -1147,6 +1194,7 @@ local function hook()
         local okE, event = pcall(function() return name:get():ToString() end)
         if not okE then return end
         ExecuteInGameThread(function()
+            if UI.polish.onEvent(Dl.screen, event, "download") then return end
             local handler = EVENTS[event]
             if handler then
                 local ok, err = pcall(handler)
@@ -1220,7 +1268,7 @@ local function defaultGame()
     chosen = chosen or maps[1]
     if not chosen then return nil, nil end
     local modes = modesFor(chosen)
-    local mode = modes[1]
+    local mode = MODES.first(modes, chosen.code)
     for _, m in ipairs(modes) do
         if m.id == modeId then mode = m end
     end
@@ -1443,7 +1491,10 @@ local function drawLobby()
     local teams = mode and mode.teams
     setText(Lobby.PlayersHeading, "PLAYERS  /  " .. tostring(#roster))
     setText(Lobby.MatchFormat, Pick.format(mode))
-    setText(Lobby.TeamHint, teams and "Teams are assigned by the game when the match starts." or "Every Spartan for themselves.")
+    -- The player card is in UI containers built with MJOLNIRLobby 0.37.0 or
+    -- later: an older one has nothing to open, so it is not offered.
+    setText(Lobby.TeamHint, (teams and "Teams are assigned by the game when the match starts." or "Every Spartan for themselves.")
+        .. (Pick.has(Lobby, "PlayerCard") and "  Right-click a player for profile." or ""))
     -- A fireteam client sees the host's choice; only the host changes it or
     -- starts the game.
     local host = Net.isHost()
@@ -1469,6 +1520,9 @@ local function drawLobby()
         pcall(function() Lobby.Start:SetIsEnabled(true) end)
     end
     setText(Lobby.ListingLabel, Games.isPublic() and "PUBLIC GAME" or "PRIVATE GAME")
+    -- The share link or join code under it (share.lua; a UI container with
+    -- ShareRow): the host's, and a public game's guests'.
+    if Pick.share then Pick.share.drawLobby() end
     -- MAX PLAYERS: a runtime pack from before it has no such row, and the
     -- fireteam stays at FIRETEAM_SIZE.
     setShown(Lobby.MaxPlayersRow, host)
@@ -1502,14 +1556,36 @@ local function drawLobby()
             titleOf(map), pct and string.format(" (%d%%)", pct) or "")
     end
     if status ~= "" and status ~= listingStatus then setText(Lobby.Status, status) end
+    -- A line that no longer holds gives way to the lobby's resting line. A
+    -- guest has no listing line to replace it, so "THIS MAP IS NOT ON THIS
+    -- PC" stayed up after the download had finished and the map was in
+    -- (two PCs, 2026-11-28): players read it as the download having failed.
+    if status == "" and listingStatus and listingStatus ~= "" then
+        setText(Lobby.Status, host and "INVITE FRIENDS TO YOUR FIRETEAM   /   START GAME WHEN EVERYONE IS READY"
+            or "THE HOST PICKS THE MAP AND GAME TYPE   /   THE GAME STARTS WHEN THE HOST IS READY")
+    end
     listingStatus = status
+    local okMine, mineName = pcall(function()
+        local pc = UI.playerController()
+        return UI.valid(pc) and pc.PlayerState:GetPlayerName():ToString() or nil
+    end)
+    local mine = okMine and mineName or nil
+    local cardSlots = {}
     for _, group in ipairs({ "FFA", "Red", "Blue", "Unassigned" }) do
         local members = {}
         for _, player in ipairs(roster) do
             if (not teams and group == "FFA") or (teams and player.team == group) then
                 -- The hub account, once known (docs/player_identity.md).
                 local hub = Identity.lookup(player.name)
-                members[#members + 1] = { name = hub and hub.name or player.name, id = hub and hub.id }
+                local isLocal = mine ~= nil and player.name == mine
+                members[#members + 1] = {
+                    name = hub and hub.name or player.name,
+                    rawName = player.name,
+                    id = hub and hub.id,
+                    reports = hub and hub.reports or 0,
+                    isLocal = isLocal,
+                    isHost = host and isLocal,
+                }
             end
         end
         setShown(Lobby[group .. "Roster"], (group == "FFA" and not teams) or
@@ -1519,6 +1595,17 @@ local function drawLobby()
         setText(Lobby[group .. "Heading"], title .. "  /  " .. tostring(#members))
         for i = 0, ROSTER_ROWS - 1 do
             local member = members[i + 1]
+            if member then
+                cardSlots[group .. ":" .. i] = {
+                    name = member.rawName,
+                    hubName = member.name,
+                    userId = member.id,
+                    reports = member.reports,
+                    group = group,
+                    isLocal = member.isLocal,
+                    isHost = member.isHost,
+                }
+            end
             setText(Lobby[group .. "Player" .. i], member and member.name or "")
             setShown(Lobby[group .. "Player" .. i], member ~= nil)
             -- A UI container with hub avatars has a row around the name: it
@@ -1529,6 +1616,9 @@ local function drawLobby()
                 Report.showAvatar(Lobby[group .. "PlayerAvatar" .. i], member and member.id)
             end
         end
+    end
+    if Pick.playerCard and Pick.playerCard.setRoster then
+        Pick.playerCard.setRoster(cardSlots)
     end
 end
 
@@ -1630,10 +1720,15 @@ end
 local function pickMap(map)
     if not map then return end
     local keep
-    for _, m in ipairs(modesFor(map)) do
+    local modes = modesFor(map)
+    for _, m in ipairs(modes) do
         if Pick.mode and m.id == Pick.mode.id then keep = m end
     end
-    Pick.map, Pick.mode = map, keep or modesFor(map)[1]
+    -- Coming from another map, a map with a game type of its own opens on
+    -- it, whatever was being played (MODES.own); the game type in hand is
+    -- kept otherwise, and when picking among this map's own.
+    local arrived = not (Pick.map and Pick.map.code == map.code)
+    Pick.map, Pick.mode = map, (arrived and MODES.own(modes, map.code)) or keep or MODES.first(modes, map.code)
     drawSelect()
 end
 
@@ -2195,8 +2290,11 @@ local function showGame(g)
 end
 
 --- The details show the row under the mouse, else the chosen game.
+--- The game the details panel shows: the row under the mouse, else the
+--- game a join code or a link led to (Found.byCode: a private game is in no
+--- list), else the chosen row.
 local function shownGame()
-    return Found.hovered or Found.chosen
+    return Found.hovered or Found.byCode or Found.chosen
 end
 
 local function emptyText()
@@ -2284,7 +2382,7 @@ function openFindGames()
         return
     end
     Found.table, Found.chosen, Found.hovered, Found.mapFilter = nil, nil, nil, nil
-    Found.note, Found.statusShown, Found.focused = nil, nil, false
+    Found.note, Found.statusShown, Found.focused, Found.byCode = nil, nil, false, nil
     loadFindPrefs()
     indexMaps()
     -- The last list at once, if there is one, while the new one loads.
@@ -2295,6 +2393,8 @@ function openFindGames()
         if alive(Find) then showGame(shownGame()) end
     end)
     pcall(function() Find.Refresh:SetFocus() end)
+    -- JOIN WITH CODE (share.lua; a UI container with CodeBar).
+    if Pick.share then Pick.share.findOpened() end
 end
 
 local function joinGame(g)
@@ -2357,7 +2457,7 @@ local function joinGame(g)
 end
 
 local function joinChosen()
-    joinGame(Found.chosen)
+    joinGame(Found.byCode or Found.chosen)
 end
 
 -------------------------------------------------------------------------------
@@ -2389,19 +2489,26 @@ function joinWanted()
     Found.wanted = nil
     if os.time() - wanted.at > JOIN_LINK_TTL then return end
     if not alive(Find) then
-        log("join link: FIND GAMES was closed before " .. wanted.lobby .. " was found")
+        log("join link: FIND GAMES was closed before the game was found")
         return
     end
     for _, g in ipairs(Found.all) do
         if g.id == wanted.lobby then
-            log("join link: joining " .. tostring(g.name or g.host) .. " (" .. wanted.lobby .. ")")
+            log("join link: joining the listed game " .. tostring(g.name or g.host))
             Found.chosen, Found.hovered = g, nil
             drawFind()
             joinGame(g)
             return
         end
     end
-    log("join link: " .. wanted.lobby .. " is not listed")
+    -- Not listed: a private game, which only its link or code finds, or a
+    -- link that carries a join code. The hub looks it up (share.lua).
+    if Pick.share and Games.parseCode(wanted.lobby) then
+        log("join link: not in the list; asking the hub for it")
+        Pick.share.joinKey(wanted.lobby, "That game has ended or is no longer listed.")
+        return
+    end
+    log("join link: that game is not listed")
     findNote("That game has ended or is no longer listed.")
 end
 
@@ -2421,14 +2528,14 @@ function pickUpJoin(hookEvents)
     end
     local age = os.time() - at
     if age > JOIN_LINK_TTL then
-        log(string.format("join link: %s is %d s old; dropped", lobby, age))
+        log(string.format("join link: a link %d s old; dropped", age))
         return
     end
     if not hasFindGames() then
         log("join link: the installed UI container has no FIND GAMES")
         return
     end
-    log("join link: looking for " .. lobby)
+    log("join link: looking for the game a link named")
     pcall(hookEvents)
     Found.wanted = { lobby = lobby, at = at }
     if alive(Find) then
@@ -2492,6 +2599,10 @@ local FIND_EVENTS = {
     join = joinChosen,
     quickjoin = quickJoin,
     refresh = refreshFind,
+    -- JOIN WITH CODE (share.lua).
+    code_join = function() if Pick.share then Pick.share.joinTyped() end end,
+    code_commit = function() if Pick.share then Pick.share.committed() end end,
+    code_show = function() if Pick.share then Pick.share.toggleTyped() end end,
     back = function() pcall(function() Find:DeactivateWidget() end) end,
 }
 
@@ -2512,7 +2623,8 @@ function onFindEvent(event)
     if verb then
         local g = Found.games[(tonumber(arg) or -1) + 1]
         if verb == "game" and g then
-            Found.chosen = g
+            -- A row picked: no longer the game a code led to.
+            Found.chosen, Found.byCode = g, nil
             drawFind()
         elseif verb == "hover" and g then
             Found.hovered = g
@@ -2526,6 +2638,10 @@ function onFindEvent(event)
     local handler = FIND_EVENTS[event]
     if handler then handler() end
 end
+
+-- For share.lua, which is made outside this block: the screen's footer line,
+-- its details panel and its own join.
+Pick.find = { note = findNote, show = showGame, join = joinGame }
 
 end
 
@@ -2580,6 +2696,10 @@ local LOBBY_EVENTS = {
         Games.setPublic(not Games.isPublic())
         drawLobby()
     end,
+    -- The share row under it (share.lua): copy the link, show or hide a
+    -- private game's join code.
+    share_copy = function() if Pick.share then Pick.share.copy() end end,
+    share_show = function() if Pick.share then Pick.share.toggleShow() end end,
     -- MAX PLAYERS: - and + step it; the row's middle steps up, and wraps
     -- from the most to the fewest.
     maxdown = function()
@@ -2626,7 +2746,7 @@ local SELECT_EVENTS = {
                             for _, m in ipairs(modesFor(map)) do
                                 if m.id == modeId then Pick.mode = m end
                             end
-                            Pick.mode = Pick.mode or modesFor(map)[1]
+                            Pick.mode = Pick.mode or MODES.first(modesFor(map), map.code)
                         end
                     end
                     drawSelect()
@@ -2693,8 +2813,8 @@ end
 -- on the right. Every change is saved at once and reaches the fireteam with
 -- the next lobby message.
 
-local SELECTED_PAGE = { R = 0.12, G = 0.32, B = 0.43, A = 0.85 }
-local NORMAL_PAGE = { R = 0.025, G = 0.06, B = 0.09, A = 0.28 }
+local SELECTED_PAGE = { R = 3.2, G = 4.2, B = 4.8, A = 1 }
+local NORMAL_PAGE = { R = 1, G = 1, B = 1, A = 1 }
 
 local function settingsOptions()
     return Settings.page(Tweak.page, Game.mode and Game.mode.id)
@@ -2709,8 +2829,14 @@ local function drawSettings()
         local name = Settings.PAGES[i + 1]
         setShown(s["Page" .. i], name ~= nil)
         if name then
+            local active = i + 1 == Tweak.page
             setText(s["Page" .. i .. "Label"], name)
-            pcall(function() s["Page" .. i]:SetBackgroundColor(i + 1 == Tweak.page and SELECTED_PAGE or NORMAL_PAGE) end)
+            pcall(function() s["Page" .. i]:SetBackgroundColor(active and SELECTED_PAGE or NORMAL_PAGE) end)
+            pcall(function()
+                s["Page" .. i .. "Label"]:SetColorAndOpacity({
+                    SpecifiedColor = active and Pick.GOLD or WHITE, ColorUseRule = 0 })
+            end)
+            pcall(function() s["Page" .. i .. "Mark"]:SetVisibility(active and 3 or 2) end)
         end
     end
     local options = settingsOptions()
@@ -2783,6 +2909,13 @@ end
 
 --- One event from a screen: "start", "map:3", "hover:3", "mode:1" ...
 local function onScreenEvent(isLobby, event, source)
+    local activeScreen = (isLobby == true and Lobby) or (isLobby == false and Select)
+        or (isLobby == "find" and Find) or (isLobby == "settings" and Tweak.screen)
+        or (isLobby == "gametype" and source) or nil
+    local screenKind = (isLobby == true and "lobby") or (isLobby == false and "mapselect")
+        or (isLobby == "find" and "findgames") or (isLobby == "settings" and "settings")
+        or (isLobby == "gametype" and "gametype") or nil
+    if UI.polish.onEvent(activeScreen, event, screenKind) then return end
     if event == "logo" then
         local screens = { [true] = { Lobby, "lobby" }, [false] = { Select, "map-select" },
             find = { Find, "find-games" }, settings = { Tweak.screen, "game-settings" },
@@ -2794,6 +2927,9 @@ local function onScreenEvent(isLobby, event, source)
     if isLobby == "gametype" then return Pick.gameType.onEvent(event, source) end
     if isLobby == "find" then return onFindEvent(event) end
     if isLobby == "settings" then return onSettingsEvent(event) end
+    if isLobby == true and Pick.playerCard and Pick.playerCard.onEvent and Pick.playerCard.onEvent(event) then
+        return
+    end
     local verb, index = event:match("^(%a+):(%d+)$")
     if verb then
         local i = tonumber(index) + 1
@@ -2893,6 +3029,13 @@ local function adoptLobby(screen)
     hookScreenEvents()
     setText(Lobby.Watermark, BuildLine.text(MODS_DIR))
     pcall(function() Lobby.LogoButton:SetVisibility(0) end)
+    UI.polish.adopt(Lobby, LOBBY_CLASS)
+    if Pick.playerCard then
+        if Pick.playerCard.armRightClick then Pick.playerCard.armRightClick() end
+        if Pick.playerCard.close then Pick.playerCard.close() end
+    end
+    -- A join code shown the last time the lobby was up is hidden again.
+    if Pick.share then Pick.share.lobbyOpened() end
     -- The cooked footer warns, in gold, that the mods are not running; the
     -- status lines below replace it, in the footer's usual grey.
     pcall(function()
@@ -3634,6 +3777,10 @@ local function drawVote()
                 Post.voteBar = width
                 pcall(function() s.VoteBarFillSize:SetWidthOverride(width) end)
             end
+            UI.polish.trackVote(s, { active = true, left = left, leftAt = os.clock(),
+                total = VOTE_SECONDS, held = v.held == true, barWidth = BAR })
+        else
+            UI.polish.trackVote(s, nil)
         end
         Post.voteCountdown = countdown
     end
@@ -3778,6 +3925,7 @@ function Report.draw()
     local s, rep_ = Post.screen, Post.report
     local panel = s.Report
     if not UI.valid(panel) then return end
+    setShown(s.ReportBackdrop, rep_ ~= nil)
     setShown(panel, rep_ ~= nil)
     if not rep_ then return end
     local p = rep_.player
@@ -3893,6 +4041,7 @@ local function hookPostGame()
             if not okE then return end
             ExecuteInGameThread(function()
                 local okH, err = pcall(function()
+                    if UI.polish.onEvent(Post and Post.screen, event, "postgame") then return end
                     local v = Post and Post.vote
                     local index = tonumber(event:match("^vote:(%d+)$") or "")
                     if event == "logo" then
@@ -4534,6 +4683,68 @@ local function kick(player, why, code)
     return ok
 end
 
+Pick.playerCard = UI.guarded((function(ok, m)
+    if not ok then log("player_card.lua did not load: " .. tostring(m)) end
+    return ok and type(m) == "table" and m.new and m.new({
+        valid = UI.valid,
+        alive = alive,
+        log = log,
+        getLobby = function() return Lobby end,
+        isHost = Net.isHost,
+        showAvatar = Report.showAvatar,
+        launchUrl = Pick.launch,
+        hubCall = Games.call,
+        explain = Games.explain,
+        remotePlayers = remotePlayers,
+        kick = kick,
+        ban = function(player, rp)
+            if not (player and player.name) then return false end
+            loadBans()[string.lower(player.name)] = { name = player.name, at = os.time() }
+            saveBans()
+            if rp then return kick(rp, "You were banned by the host.") end
+            return true
+        end,
+        delay = ExecuteInGameThreadWithDelay,
+        onOpenCard = function(widget)
+            if UI.polish and UI.polish.previewPop then UI.polish.previewPop(widget) end
+        end,
+        onRightClickOpen = function()
+            if UI.polish and UI.polish.sound then UI.polish.sound("Open") end
+        end,
+    }) or nil
+end)(pcall(dofile, MOD_DIR .. "\\Scripts\\player_card.lua")))
+
+--- The lobby's share row and FIND GAMES' JOIN WITH CODE (share.lua), behind
+--- UI.guarded like the player card: a failure there is logged once and the
+--- screens carry on without it.
+Pick.share = UI.guarded((function(ok, m)
+    if not ok then log("share.lua did not load: " .. tostring(m)) end
+    return ok and type(m) == "table" and m.new and m.new({
+        games = Games,
+        valid = UI.valid,
+        alive = alive,
+        has = Pick.has,
+        setText = setText,
+        setShown = setShown,
+        getLobby = function() return Lobby end,
+        getFind = function() return Find end,
+        clock = os.clock,
+        log = log,
+        lobbyNote = function(text)
+            if not alive(Lobby) then return end
+            setText(Lobby.Status, text)
+            -- The listing's own line comes back with the lobby's next draw
+            -- after a few seconds.
+            ExecuteInGameThreadWithDelay(6000, function() listingStatus = nil end)
+        end,
+        findNote = Pick.find.note,
+        found = Found,
+        show = Pick.find.show,
+        join = Pick.find.join,
+        sound = function(cue) if UI.polish and UI.polish.sound then UI.polish.sound(cue) end end,
+    }) or nil
+end)(pcall(dofile, MOD_DIR .. "\\Scripts\\share.lua")))
+
 --- The host, starting `code`: send every guest without it back to their own
 --- menu (Live.lacking and those still deciding or downloading), since one
 --- left in the fireteam holds everyone's start. How many were sent back.
@@ -4687,6 +4898,19 @@ openHostMenu = function()
         { label = "BANNED PLAYERS", description = "Unban a player.", onClick = bansScreen },
     }
     if listing then table.insert(buttons, 3, listing) end
+    -- The game's share link (a public game's, or a private one's whose host
+    -- made a join code in the lobby), to bring more players in mid-match.
+    local copyLabel = Pick.share and Pick.share.copyLabel() or nil
+    if type(copyLabel) == "string" then
+        table.insert(buttons, listing and 4 or 3, { label = copyLabel,
+            description = "Copy this match's link to the clipboard. Paste it into Discord, and players join through it."
+                .. " A private match's link works only for the players you give it to.",
+            onClick = function()
+                closeHostMenu()
+                local done = Pick.share.copyNow()
+                Games.notice(done and "Link copied. Paste it into Discord." or "Could not copy the link.")
+            end })
+    end
     hostMenuOpen = UI.push({
         layout = hostLayout,
         title = "HOST MENU",
@@ -4921,7 +5145,7 @@ local AUTO = {
         end
         local map = mapByCode(string.upper(args[1] or ""))
         if not map then return autoState({ result = "error no installed map " .. tostring(args[1]) }) end
-        local mode = modeById(map, args[2] or "slayer") or modesFor(map)[1]
+        local mode = modeById(map, args[2] or "slayer") or MODES.first(modesFor(map), map.code)
         if not mode then return autoState({ result = "error no mode for " .. map.code }) end
         Game.map, Game.mode = map, mode
         saveGame()
