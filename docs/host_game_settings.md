@@ -187,7 +187,12 @@ for the settings they need.
 2. The host writes it to `MJOLNIRLevelLoader\variant_settings.txt` as it
    starts a game; fireteam clients get it as the third field of the `lobby`
    message and write the same file. A host from before settings sends no
-   third field, which clears it. A join from FIND GAMES writes the listing's
+   third field, which clears it. The `lobby` message goes out on the
+   lobby's poll, so the host sends the line once more as the fourth field
+   of `starting` (MJOLNIRLobby 0.35.1): a setting changed in the moment
+   before the start used to reach the host's variant alone. A host from
+   before that sends no fourth field, and the client keeps the line it
+   has. A join from FIND GAMES writes the listing's
    `settings` instead, or clears the file when the listing has none (below).
 3. On every machine the level loader patches the line into its copy of
    `variants/<mode>.mglo` (`variant_settings.lua`, keeping only that game
