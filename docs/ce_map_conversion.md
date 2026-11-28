@@ -1145,8 +1145,13 @@ scenario alone.
 Not done: Halo 2's own starting weapon choices (a named primary and
 secondary weapon) are not in GAME SETTINGS, and neither are CE's weapon sets,
 which also change a generic kit (Classic Rockets starts everyone with a
-rocket launcher); FORGE, which runs the sandbox engine's own variant, spawns
-its usual kit; and bots keep the weapons their squads were baked with.
+rocket launcher); and bots keep the weapons their squads were baked with.
+
+FORGE runs the sandbox engine's own variant, which the loader does not
+patch. A FORGE player still spawns with the kit baked into the scenario's
+first starting profile, the one most of the map's game types share: on Blood
+Gulch (2026-11-28) a plasma pistol and no grenades. The host's STARTING
+EQUIPMENT choice does not reach it.
 
 ### Health packs
 
