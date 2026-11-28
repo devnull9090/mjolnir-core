@@ -873,6 +873,89 @@ def max_players_row(bp, parent):
             ("MaxPlayersUp", "OnClicked", "maxup")]
 
 
+SHARE_DOTS = 8   # a join code's characters (MJOLNIRLobby share.lua's MASK_DOTS)
+
+
+def eye_icons(bp, key, parent, size):
+    """The two eye glyphs of a field that hides what it holds, one over the
+    other in a `size` square: `<key>EyeOpen` (shown: press to show) and
+    `<key>EyeShut` (struck through, collapsed until Lua swaps them)."""
+    if not (CHROME.get("EyeOpen") and CHROME.get("EyeShut")):
+        fail("the eye glyphs are not imported (tools/ue/draw_ui_chrome.py)")
+    box = sized(bp, key + "EyeSize", parent, width=size, height=size)
+    stack = widget(bp, unreal.Overlay, key + "Eyes", box.get_name())
+    for name, tex, shown in ((key + "EyeOpen", "EyeOpen", True), (key + "EyeShut", "EyeShut", False)):
+        image = widget(bp, unreal.Image, name, stack.get_name())
+        image.set_brush_from_texture(CHROME[tex], False)
+        image.set_color_and_opacity(unreal.LinearColor(*WHITE))
+        slot = image.get_editor_property("slot")
+        slot.set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_FILL)
+        slot.set_vertical_alignment(unreal.VerticalAlignment.V_ALIGN_FILL)
+        image.set_visibility(unreal.SlateVisibility.HIT_TEST_INVISIBLE if shown
+                             else unreal.SlateVisibility.COLLAPSED)
+    return box
+
+
+def share_row(bp, parent):
+    """The game's share link or join code, under PRIVATE / PUBLIC GAME
+    (MJOLNIRLobby share.lua). The row is collapsed until Lua shows it, so a
+    Lobby from before it never draws a button that does nothing.
+
+    `Share` copies the link (MJ_Event("share_copy")) and holds
+    `ShareCaption` (SHARE LINK, or JOIN CODE for a private game),
+    `ShareValue` (a private game's code, only while its host shows it),
+    `ShareMask` (eight dots in its place: people stream their lobbies) and
+    `ShareAction` at the right (COPY, COPIED, GET CODE). `ShareShow` is the
+    eye (MJ_Event("share_show")), for a private game. Sized and padded as
+    the MAX PLAYERS row under it. Returns the row's events."""
+    row = widget(bp, unreal.HorizontalBox, "ShareRow", parent)
+    row.get_editor_property("slot").set_padding(unreal.Margin(5, 2, 5, 8))
+    row.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    button = widget(bp, unreal.Button, "Share", "ShareRow")
+    row_button_style(button, padding=(20, 14, 20, 14))
+    fill(button, 1)
+    inner = widget(bp, unreal.HorizontalBox, "ShareInner", "Share")
+    inner.get_editor_property("slot").set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_FILL)
+    caption = widget(bp, unreal.TextBlock, "ShareCaption", "ShareInner")
+    text_style(caption, "SHARE LINK", 19, ACCENT)
+    middle(caption)
+    value = widget(bp, unreal.TextBlock, "ShareValue", "ShareInner")
+    text_style(value, "", 24, WHITE)
+    value.get_editor_property("slot").set_padding(unreal.Margin(14, 0, 0, 0))
+    middle(value)
+    value.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    # The hidden code: two groups of four dots, as the code is read.
+    mask = widget(bp, unreal.HorizontalBox, "ShareMask", "ShareInner")
+    mask.get_editor_property("slot").set_padding(unreal.Margin(14, 0, 0, 0))
+    middle(mask)
+    mask.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    for i in range(SHARE_DOTS):
+        box = sized(bp, f"ShareDot{i}Size", "ShareMask", width=9, height=9)
+        box.get_editor_property("slot").set_padding(
+            unreal.Margin(0, 0, 12 if i == SHARE_DOTS // 2 - 1 else 5, 0))
+        middle(box)
+        rounded(widget(bp, unreal.Border, f"ShareDot{i}", box.get_name()), 4.5, (0.62, 0.76, 0.85, 0.9))
+    # The action takes the rest of the row and sits at its right edge.
+    action = widget(bp, unreal.TextBlock, "ShareAction", "ShareInner")
+    text_style(action, "COPY", 16, GREY)
+    action.set_editor_property("justification", unreal.TextJustify.RIGHT)
+    fill(action, 1)
+    middle(action)
+    # The row holds a line of the value's size whether or not one is shown,
+    # so it is as tall as MAX PLAYERS with a code hidden, shown or absent.
+    # An empty block has no width and a line's height.
+    strut = widget(bp, unreal.TextBlock, "ShareStrut", "ShareInner")
+    text_style(strut, "", 24, WHITE)
+    strut.set_visibility(unreal.SlateVisibility.HIT_TEST_INVISIBLE)
+    middle(strut)
+    eye = widget(bp, unreal.Button, "ShareShow", "ShareRow")
+    row_button_style(eye, padding=(16, 0, 16, 0))
+    eye.get_editor_property("slot").set_padding(unreal.Margin(6, 0, 0, 0))
+    eye.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    middle(eye_icons(bp, "Share", "ShareShow", 30))
+    return [("Share", "OnClicked", "share_copy"), ("ShareShow", "OnClicked", "share_show")]
+
+
 LOBBY_TILE = (404, 227)   # the lobby's map and game type pictures: 16:9, two across the card
 RULE_ROWS = 5             # lines of the lobby card's game settings, two settings a line
 
@@ -922,7 +1005,7 @@ def tile_words(bp, key, kicker_name, kicker, title_name, line_name, line_color):
 def build_lobby():
     """The host's lobby: the map and game type, the players, START,
     INVITE FRIENDS (the game's own Friends screen, cross-platform), PRIVATE /
-    PUBLIC GAME and MAX PLAYERS."""
+    PUBLIC GAME, the game's share link or join code, and MAX PLAYERS."""
     name = "WBP_MJOLNIRLobby"
     bp = fresh_widget(name, unreal.CommonActivatableWidget)
     screen_canvas(bp)
@@ -950,6 +1033,7 @@ def build_lobby():
         gap(menu_button(bp, key, label, "Menu", size=25, events=events, padding=(34, 15, 34, 15)), bottom=6)
         events.append((key, "OnClicked", key.lower()))
         if key == "Listing":
+            events += share_row(bp, "Menu")
             events += max_players_row(bp, "Menu")
 
     # The card: the map and the game type side by side, then the game
@@ -1825,11 +1909,60 @@ def slim_scroll(scroll, name):
         unreal.log_warning(f"MJOLNIR UI: {name} scroll bar style: {e}")
 
 
+DETAILS_WIDTH = 640            # FIND GAMES' details panel, inside its padding
+PANEL_SIDES = 32 + 32          # a panel's own left and right padding
+
+
+def code_bar(bp, events):
+    """JOIN WITH CODE, over FIND GAMES' details panel and as wide, on the
+    filter chips' line (MJOLNIRLobby share.lua; collapsed until Lua shows it,
+    so a Lobby from before it draws no dead box).
+
+    `CodeBox` is an EditableTextBox that hides what is typed: a join code is
+    a private game's key, and players stream. `CodeShow` is its eye
+    (MJ_Event("code_show")), `CodeJoin` joins (MJ_Event("code_join")). The
+    box's OnTextCommitted is MJ_Event("code_commit"); Lua joins on it only
+    while the box still has the keyboard, which is Enter and not a click
+    elsewhere."""
+    size = sized(bp, "CodeBarSize", "Root", width=DETAILS_WIDTH + PANEL_SIDES)
+    place(size, (0.94, 0.205), (1.0, 0.0))
+    bar = widget(bp, unreal.HorizontalBox, "CodeBar", size.get_name())
+    bar.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    field = widget(bp, unreal.Border, "CodeField", "CodeBar")
+    if CHROME.get("PanelSubtle"):
+        field.set_editor_property("background", box_brush(CHROME["PanelSubtle"], (0.08, 0.12, 0.08, 0.12)))
+        field.set_editor_property("brush_color", unreal.LinearColor(1.0, 1.0, 1.0, 1.0))
+    else:
+        rounded(field, 8, (0.005, 0.018, 0.03, 0.82))
+    field.set_editor_property("padding", unreal.Margin(16, 0, 4, 0))
+    fill(field, 1)
+    row = widget(bp, unreal.HorizontalBox, "CodeRow", field.get_name())
+    row.get_editor_property("slot").set_vertical_alignment(unreal.VerticalAlignment.V_ALIGN_CENTER)
+    box = widget(bp, unreal.EditableTextBox, "CodeBox", row.get_name())
+    box.set_editor_property("hint_text", unreal.Text("JOIN WITH CODE"))
+    box.set_editor_property("is_password", True)
+    box.set_editor_property("clear_keyboard_focus_on_commit", False)
+    text_input_style(box, 21)
+    fill(box, 1)
+    middle(box)
+    eye = widget(bp, unreal.Button, "CodeShow", row.get_name())
+    flat_style(eye, (0, 0, 0, 0), (0.12, 0.32, 0.43, 0.8), (0.20, 0.48, 0.60, 0.95), padding=(10, 8, 10, 8))
+    middle(eye)
+    eye_icons(bp, "Code", "CodeShow", 28)
+    join = widget(bp, unreal.Button, "CodeJoin", "CodeBar")
+    row_button_style(join, padding=(24, 10, 24, 10))
+    join.get_editor_property("slot").set_padding(unreal.Margin(8, 0, 0, 0))
+    label = widget(bp, unreal.TextBlock, "CodeJoinLabel", "CodeJoin")
+    text_style(label, "JOIN", 21, WHITE)
+    events += [("CodeBox", "OnTextCommitted", "code_commit"), ("CodeShow", "OnClicked", "code_show"),
+               ("CodeJoin", "OnClicked", "code_join")]
+
+
 def build_find_games():
     """Public games from the hub as a server table: filter chips, sortable
     columns, rows that line up, and the chosen game's details with JOIN and
-    QUICK JOIN (docs/multiplayer_servers.md). MJOLNIRLobby fills every text
-    and colour.
+    QUICK JOIN (docs/multiplayer_servers.md), and JOIN WITH CODE over the
+    details. MJOLNIRLobby fills every text and colour.
 
     Names an older MJOLNIRLobby relies on are kept (Game<i>, Game<i>Label,
     GameKicker, GameTitle, GameDetails, Join, Refresh, Back, Empty, Status),
@@ -1866,6 +1999,7 @@ def build_find_games():
             text.get_editor_property("slot").set_padding(unreal.Margin(12, 0, 0, 0))
             middle(text)
         events.append((chip.get_name(), "OnClicked", f"filter:{key.lower()}"))
+    code_bar(bp, events)
 
     # The table.
     table = panel(bp, "ListPanel", "Root", padding=(16, 16, 16, 16))
@@ -1962,7 +2096,7 @@ def build_find_games():
     # The chosen game.
     details = panel(bp, "Details", "Root")
     place(details, (0.94, 0.265), (1.0, 0.0))
-    sized(bp, "DetailsSize", "Details", width=640)
+    sized(bp, "DetailsSize", "Details", width=DETAILS_WIDTH)
     widget(bp, unreal.VerticalBox, "DetailsStack", "DetailsSize")
     top_rule(bp, "DetailsRule", "DetailsStack")
     # The kicker, title and host beside the map's screenshot, which adds no
