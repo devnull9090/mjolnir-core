@@ -169,7 +169,8 @@ function Markers.new(deps)
                 Countdown = deps.WarfareCountdown, Spectate = deps.WarfareSpectate, log = deps.log,
                 Voice = deps.WarfareVoice, voiceIO = deps.voiceIO,
                 controls = deps.flightControls, pumpFlight = deps.pumpFlight, blocked = deps.flightBlocked,
-                requestJump = deps.warfareJump, onJump = deps.warfareJumped, onSite = deps.warfareSite })
+                requestJump = deps.warfareJump, onJump = deps.warfareJumped,
+                onCanopy = deps.warfareCanopy, onStage = deps.warfareStage, onSite = deps.warfareSite })
             deps.log("warfare markers: " .. match.warfare.start(match.code) .. " site(s)")
         end
     end
