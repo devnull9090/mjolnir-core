@@ -23,7 +23,7 @@ We play every Saturday at this time, so if you can't make this one, come to the 
 
 ### Before you join
 
-1. **Open the [launcher](/download) early and let it update, with the game closed.** It updates itself to 0.25.2 first, then brings your mods to 0.62.2 and the CE runtime to 1.29.1 (about 370 MB). 45 maps were updated this morning; if you have them all, that's about 2 GB.
+1. **Open the [launcher](/download) early and let it update, with the game closed.** It updates itself to 0.25.3 first, then brings your mods to 0.62.3 and the CE runtime to 1.29.1 (about 370 MB). 45 maps were updated this morning; if you have them all, that's about 2 GB.
 2. **Update Pelican Warfare to 0.1.4** (about 690 MB). The new waves and Covenant need the new map and the new mods together.
 3. **Start the game from the launcher, not from Steam.** Since mods 0.55.0, a game with third-party mods in its folder can't join or host public multiplayer. The launcher moves those mods aside while you play; Steam doesn't.
 
@@ -99,7 +99,7 @@ The [mods 0.62.0 changelog](/changelog/mods/0.62.0) has the rest. Private links 
 - **Slower captures.** A neutral zone takes 15 seconds instead of 8, and an enemy's zone 30.
 
 - **Everyone sees your parachute.** Other players' packs and canopies were invisible, and joiners could lose their own after respawning. Both are fixed ([0.61.1](/changelog/mods/0.61.1)).
-- **Only its own game type.** Switching to the map from another one could start it as King of the Hill, which left everyone at a black screen. The map now offers Pelican Warfare and nothing else ([0.62.2](/changelog/mods/0.62.2)).
+- **Only its own game type.** Switching to the map from another one could start it as King of the Hill, which left everyone at a black screen. The map now offers Pelican Warfare and nothing else ([0.62.2](/changelog/mods/0.62.2)), and its long name no longer runs into the description on the map select ([0.62.3](/changelog/mods/0.62.3)).
 
 Map 0.1.4 carries new companion and announcer lines. Map 0.1.3 also draws the distant mountains in pieces the game can skip when you're not looking at them, which saves up to about 2.5 ms a frame on a GTX 1080 Ti looking out from the centre.
 
@@ -145,9 +145,9 @@ The [docs](/docs) now have search, sections and 43 more pages, and an audit fixe
 
 | Product | Now at | Notes |
 | --- | --- | --- |
-| Code mods | [0.62.2](/changelog/mods/0.62.2) | From 0.54.0, through [0.54.1](/changelog/mods/0.54.1), [0.55.0](/changelog/mods/0.55.0), [0.56.0](/changelog/mods/0.56.0), [0.57.0](/changelog/mods/0.57.0), [0.57.1](/changelog/mods/0.57.1), [0.58.0](/changelog/mods/0.58.0), [0.59.0](/changelog/mods/0.59.0) to [0.59.3](/changelog/mods/0.59.3), [0.60.0](/changelog/mods/0.60.0), [0.61.0](/changelog/mods/0.61.0), [0.61.1](/changelog/mods/0.61.1), [0.62.0](/changelog/mods/0.62.0) and [0.62.1](/changelog/mods/0.62.1) |
+| Code mods | [0.62.3](/changelog/mods/0.62.3) | From 0.54.0, through [0.54.1](/changelog/mods/0.54.1), [0.55.0](/changelog/mods/0.55.0), [0.56.0](/changelog/mods/0.56.0), [0.57.0](/changelog/mods/0.57.0), [0.57.1](/changelog/mods/0.57.1), [0.58.0](/changelog/mods/0.58.0), [0.59.0](/changelog/mods/0.59.0) to [0.59.3](/changelog/mods/0.59.3), [0.60.0](/changelog/mods/0.60.0), [0.61.0](/changelog/mods/0.61.0), [0.61.1](/changelog/mods/0.61.1), [0.62.0](/changelog/mods/0.62.0), [0.62.1](/changelog/mods/0.62.1) and [0.62.2](/changelog/mods/0.62.2) |
 | CE runtime | 1.29.1 | From 1.24.0. The new menus and the player card. The launcher installs it |
-| Launcher | [0.25.2](/changelog/launcher/0.25.2) | From 0.24.1. A new Home screen, and join links to private games |
+| Launcher | [0.25.3](/changelog/launcher/0.25.3) | From 0.24.1. A new Home screen, and join links to private games ([0.25.2](/changelog/launcher/0.25.2)) |
 | Pelican Warfare | 0.1.4 | From 0.1.1. Waves, moving zones, the Covenant, new voice lines |
 | 45 maps | | Starting weapons and game-type pickups, 28 November |
 | CLI | [0.13.0](/changelog/cli/0.13.0) | No change this week |
