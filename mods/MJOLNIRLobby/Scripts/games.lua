@@ -7,6 +7,14 @@
 -- joining someone else or leaving the game takes it off: the first two at
 -- once, the last when its heartbeat goes stale.
 --
+-- Every game the hub registers gets a join code and a share page
+-- (mjolnircore.com/join/<code>): a public host copies the link for Discord.
+-- A private host can ask for a code too (Games.invite): the game then
+-- registers UNLISTED, which no listing, Discord activity or match history
+-- ever shows, and only the code leads to. Nothing about a private game
+-- reaches the hub until its host asks. The code and the link never go to
+-- the log, the status line or the chat.
+--
 -- FIND GAMES lists public games. JOIN asks the hub for the chosen game's
 -- connection string and hands it to the game's own "join game" handler
 -- (Steam's, or the Xbox app's invite handler), so the join runs exactly as an
@@ -19,6 +27,9 @@
 -- nothing here sees it.
 
 local Games = {}
+
+--- Where a game's share page lives, for a link made from a code alone.
+Games.SHARE_BASE = "https://mjolnircore.com/join/"
 
 local HEARTBEAT_SECONDS = 30
 local REPLY_TIMEOUT = 20      -- seconds before a hub call counts as failed
@@ -41,8 +52,13 @@ local Host = {
     generation = 0,   -- invalidates asynchronous responses after a session change
     confirmed = nil, -- last successful registration/heartbeat
     world = nil,     -- current world identity, also on clients
-    id = nil,         -- the hub's listing, while listed
+    id = nil,         -- the hub's registration, while there is one
     token = nil,
+    listed = nil,     -- how it is registered: "public", or "unlisted" (a private game's join code)
+    invite = false,   -- a private host asked for a join code (Games.invite)
+    code = nil,       -- the registration's join code, and its share page
+    link = nil,
+    shareWhy = nil,   -- why there is no link or code, for the lobby
     busy = false,     -- a register or heartbeat in flight
     nextBeat = 0,
     status = "",      -- one line for the lobby's footer
@@ -253,10 +269,22 @@ local function explain(status, data)
     return (data and (data.message or data.error)) or ("The hub answered " .. tostring(status) .. ".")
 end
 
+--- How the game should be registered with the hub now: "public" (listed in
+--- FIND GAMES), "unlisted" (a private game whose host asked for a join code),
+--- or nil (a private game the hub knows nothing of).
+local function wanted()
+    if Host.public then return "public" end
+    if Host.invite then return "unlisted" end
+    return nil
+end
+
 --- Whether the native half refuses the game's own leave of its lobby. A
 --- match started with the host alone leaves it about a minute in, and
---- nobody could join; a public game keeps it, whoever is in it. Off for a
---- private game, and before joining another (the game must leave then).
+--- nobody could join; a public game keeps it, whoever is in it, and so does
+--- a private one with a join code out (a join by connection string into a
+--- private match under way was turned away until this was on; two PCs,
+--- 2026-11-28). Off for a private game without one, and before joining
+--- another (the game must leave then).
 local keeping = nil
 local function keepLobby(on)
     on = on and true or false
@@ -577,10 +605,20 @@ local function unlist(why)
         hub("DELETE", "/lobbies/" .. id, { token = token }, function(status)
             if status ~= 200 and status ~= 404 then log("games: could not take the listing down (" .. status .. ")") end
         end)
-        log("games: unlisted (" .. why .. ")")
+        log("games: " .. (Host.listed == "unlisted" and "join code withdrawn" or "unlisted") .. " (" .. why .. ")")
     end
-    Host.id, Host.token = nil, nil
+    -- The code dies with the registration: the next one gets a new code.
+    Host.id, Host.token, Host.listed, Host.code, Host.link = nil, nil, nil, nil, nil
     noteListing(nil)
+end
+
+--- The page that shares a registered game, from the hub's reply: its own
+--- link when that is a plain web address, else one made from the code.
+local function shareLink(data)
+    local url = data.share_url
+    if type(url) == "string" and #url <= 200 and url:match("^https?://[%w%.%-:]+/join/[%w%-]+$") then return url end
+    local code = Session.validCode(data.code)
+    return code and (Games.SHARE_BASE .. code) or nil
 end
 
 local function beat()
@@ -588,6 +626,11 @@ local function beat()
     if not (info and info.map_code and info.game_type) then return end
     local conn = connectionString()
     local now = os.time()
+    local want = wanted()
+    local unlisted = want == "unlisted"
+    -- What a private host with a join code reads where a public one reads
+    -- "listed": the same facts, never the code.
+    local missing = unlisted and "No join code" or "Not listed"
     if not conn then
         -- The game has no online lobby. A match started alone used to play
         -- offline (2026-10-02); Games.hosting keeps a host online now, but a
@@ -599,13 +642,14 @@ local function beat()
         Host.nextBeat = now + 5
         Host.noLobbySince = Host.noLobbySince or now
         if info.in_game then
-            setStatus("Not listed: this match is offline. HOST MENU > RETURN TO LOBBY brings your game back online.")
+            setStatus(missing .. ": this match is offline. HOST MENU > RETURN TO LOBBY brings your game back online.")
         elseif Host.lobbySeen and now - Host.noLobbySince >= LOBBY_LOST_SECONDS then
-            setStatus("Not listed: your game went offline. Start a match, then HOST MENU > RETURN TO LOBBY"
+            setStatus(missing .. ": your game went offline. Start a match, then HOST MENU > RETURN TO LOBBY"
                 .. " brings it back online (or restart the game).")
         else
-            setStatus("Not listed yet: waiting for your game's online lobby...")
+            setStatus(missing .. " yet: waiting for your game's online lobby...")
         end
+        Host.shareWhy = "Waiting for your game's online lobby."
         return
     end
     Host.lobbySeen, Host.noLobbySince = true, nil
@@ -632,6 +676,9 @@ local function beat()
             -- first (docs/live_map_install.md). A hub from before ignores it.
             map_release_id = info.map_release_id,
             map_version = info.map_version,
+            -- A private game with a join code: registered, in no listing.
+            -- Only sent when true, so a public host's request is as before.
+            unlisted = unlisted or nil,
         }, function(status, data)
             if generation ~= Host.generation then
                 -- The host became private or joined another session while
@@ -643,22 +690,45 @@ local function beat()
             end
             Host.busy = false
             if status == 201 and data and data.id then
-                if not Host.public then
-                    -- Switched back to private while the request was out.
-                    Host.id, Host.token = data.id, data.token
-                    unlist("private")
+                if wanted() ~= want then
+                    -- Public, private or the code changed while the request was out.
+                    Host.id, Host.token, Host.listed = data.id, data.token, want
+                    unlist("changed while registering")
+                    Host.nextBeat = 0
                     return
                 end
-                Host.id, Host.token = data.id, data.token
+                -- A hub from before join codes ignores `unlisted` and would
+                -- list a private game for everyone: unless the reply says it
+                -- is unlisted and carries a code, the row comes down at once.
+                if unlisted and not (data.unlisted == true and Session.validCode(data.code)) then
+                    Host.id, Host.token, Host.listed = data.id, data.token, want
+                    unlist("the hub does not make join codes yet")
+                    Host.invite = false
+                    Host.shareWhy = "Join codes are not available yet. Try again later."
+                    keepLobby(wanted() ~= nil)
+                    setStatus("PRIVATE: only your fireteam and invited friends can join")
+                    return
+                end
+                Host.id, Host.token, Host.listed = data.id, data.token, want
+                Host.code, Host.link = Session.validCode(data.code), shareLink(data)
+                -- A hub from before codes lists a public game with no link.
+                Host.shareWhy = not Host.link and "Share links are not available yet." or nil
                 Host.confirmed = os.time()
-                noteListing(data.id)
+                -- listing.txt is what makes MJOLNIRHud report a match to the
+                -- public history: never for a private game.
+                if not unlisted then noteListing(data.id) end
                 Host.nextBeat = os.time() + HEARTBEAT_SECONDS
-                setStatus("PUBLIC: listed in FIND GAMES")
-                log("games: listed " .. info.map_code .. " " .. info.game_type)
+                setStatus(unlisted and "PRIVATE: join code ready. Only players you give it to can join."
+                    or "PUBLIC: listed in FIND GAMES")
+                log("games: " .. (unlisted and "join code made for " or "listed ") .. info.map_code .. " " .. info.game_type)
             else
                 Host.nextBeat = os.time() + HEARTBEAT_SECONDS
-                setStatus("Not listed: " .. explain(status, data))
-                log("games: listing failed (" .. status .. ")")
+                local why = explain(status, data)
+                if unlisted then why = (why:gsub("to use public games", "to make a join code")
+                    :gsub("for public games", "for join codes")) end
+                Host.shareWhy = why
+                setStatus(missing .. ": " .. why)
+                log("games: " .. (unlisted and "join code" or "listing") .. " failed (" .. status .. ")")
             end
         end)
         return
@@ -680,28 +750,38 @@ local function beat()
         Host.confirmed = status == 200 and os.time() or nil
         Host.nextBeat = os.time() + HEARTBEAT_SECONDS
         if status == 200 then
-            setStatus("PUBLIC: listed in FIND GAMES")
+            setStatus(unlisted and "PRIVATE: join code ready. Only players you give it to can join."
+                or "PUBLIC: listed in FIND GAMES")
         elseif status == 404 then
-            -- Swept, or replaced by a listing from another session: list again.
-            Host.id, Host.token = nil, nil
+            -- Swept, or replaced by a registration from another session:
+            -- register again, under a new code.
+            Host.id, Host.token, Host.listed, Host.code, Host.link = nil, nil, nil, nil, nil
             noteListing(nil)
             Host.nextBeat = 0
         elseif status ~= 200 then
-            setStatus("Listing not updated: " .. explain(status, data))
+            setStatus((unlisted and "Join code not renewed: " or "Listing not updated: ") .. explain(status, data))
         end
     end)
 end
 
---- Once a second: keep the listing in step with the host's choice.
+--- Once a second: keep the registration in step with the host's choice.
 local function tick()
-    if not Host.public then
+    local want = wanted()
+    if not want then
         if Host.id then unlist("private") end
         return
     end
+    -- Registered one way and wanted the other (public, or private with a
+    -- code): a new registration, so a private game's code never becomes a
+    -- public game's link or the other way round.
+    if Host.id and Host.listed ~= want then
+        unlist(want == "public" and "now public" or "now private")
+        Host.nextBeat = 0
+    end
     if Host.busy or os.time() < Host.nextBeat then return end
     if not Net.isHost() then
-        -- Joined someone else's game: this one is not ours to list.
-        Host.public = false
+        -- Joined someone else's game: this one is not ours to register.
+        Host.public, Host.invite = false, false
         keepLobby(false)
         unlist("no longer the host")
         setStatus("")
@@ -747,7 +827,12 @@ function Games.setPublic(on, auto)
     if not auto then Host.chosen = true end
     local wasPublic = Host.public
     Host.public = on and true or false
-    if wasPublic and not Host.public then unlist("private") end
+    -- A private game's join code is asked for, each time: going public or
+    -- private withdraws the one that was out.
+    Host.invite, Host.shareWhy = false, nil
+    if (wasPublic and not Host.public) or (Host.id and Host.listed ~= wanted()) then
+        unlist(Host.public and "now public" or "private")
+    end
     Host.nextBeat = 0
     keepLobby(Host.public)
     local inMatch = Host.inMatch and Host.inMatch()
@@ -757,6 +842,69 @@ function Games.setPublic(on, auto)
         setStatus(inMatch and "PRIVATE: out of FIND GAMES. Everyone here stays; nobody new can join."
             or "PRIVATE: only your fireteam and invited friends can join")
     end
+end
+
+--- A private host asks for a join code (`on`), or withdraws it: the game
+--- registers unlisted on the next tick, and its lobby stays open to joins by
+--- connection string the way a public game's does. true, or false and why
+--- (the mod check, a public game, not the host).
+function Games.invite(on)
+    if not on then
+        if Host.invite then
+            Host.invite, Host.shareWhy = false, nil
+            if Host.id and Host.listed == "unlisted" then unlist("join code withdrawn") end
+            keepLobby(wanted() ~= nil)
+            if not Host.public then setStatus("PRIVATE: only your fireteam and invited friends can join") end
+        end
+        return true
+    end
+    if Host.public then return false, "A public game has a share link, not a join code." end
+    if not Net.isHost() then return false, "Only the host can make a join code." end
+    local why = gated()
+    if why then
+        Host.shareWhy = why
+        return false, why
+    end
+    if Host.invite then return true end
+    Host.invite, Host.shareWhy = true, nil
+    Host.nextBeat = 0
+    keepLobby(true)
+    setStatus("PRIVATE: making a join code...")
+    return true
+end
+
+--- What the lobby's share row has to show, as { kind, state, code, link, why }:
+---   kind   "public" (a share link to copy) or "private" (a join code, kept
+---          hidden until its host shows it); nil for a player with nothing
+---          to share (a guest of a private game)
+---   state  "ready" (link is set, and code when the hub gave one), "pending"
+---          (being made), "none" (a private host has not asked), or "failed"
+---          (`why` says why)
+function Games.share()
+    if not Net.isHost() then
+        -- A guest of a public game shares it too: the code its host sends
+        -- with the public session, once the hub's list confirms the game.
+        local p = guest and publicPresence
+        local code = p and guest.code
+        if not code then return {} end
+        return { kind = "public", state = "ready", code = code, link = Games.SHARE_BASE .. code }
+    end
+    local want = wanted()
+    local kind = Host.public and "public" or "private"
+    if want and Host.id and Host.listed == want and Host.link then
+        return { kind = kind, state = "ready", code = Host.code, link = Host.link }
+    end
+    if Host.shareWhy then return { kind = kind, state = "failed", why = Host.shareWhy } end
+    return { kind = kind, state = want and "pending" or "none" }
+end
+
+--- Put `text` on the Windows clipboard (the native half's
+--- mjolnir_clipboard_set; Unreal gives Lua none): true once it is there.
+function Games.copy(text)
+    local set = export("mjolnir_clipboard_set")
+    if not (set and type(text) == "string" and #text > 0 and #text < 2048) then return false end
+    local ok, done = pcall(set, text)
+    return ok and done == true
 end
 
 --- A host's lobby opens PUBLIC: MULTIPLAYER lists the game in FIND GAMES
@@ -813,6 +961,48 @@ function Games.list(done)
     end)
 end
 
+--- What a player typed or pasted, as what the hub looks up: a join code in
+--- any case, with or without its dash or spaces; a share link ending in one;
+--- or a lobby id, which a link may carry instead. nil when it is none of them.
+function Games.parseCode(text)
+    if type(text) ~= "string" then return nil end
+    local s = (text:gsub("^%s+", ""):gsub("%s+$", ""))
+    if s:find("/", 1, true) then
+        -- A link: what follows its last slash, less a query or fragment.
+        s = (s:gsub("[?#].*$", ""):gsub("/+$", ""))
+        s = s:match("([^/]*)$") or ""
+    end
+    local code = Session.validCode((s:upper():gsub("[%s%-]", "")))
+    if code then return code end
+    if #s == 36 and s:match("^%x+%-%x+%-%x+%-%x+%-%x+$") then return s:lower() end
+    return nil
+end
+
+--- A join code as people read it: K7QF-2M9X.
+function Games.showCode(code)
+    if not Session.validCode(code) then return "" end
+    return code:sub(1, 4) .. "-" .. code:sub(5)
+end
+
+--- A live game by its join code or lobby id, listed or not (a private game
+--- is found no other way): done(lobby), a row as FIND GAMES lists them with
+--- `unlisted` and `code` besides, or done(nil, why).
+function Games.find(key, done)
+    key = Games.parseCode(key)
+    if not key then return done(nil, "That is not a join code.") end
+    hub("GET", "/lobbies/" .. key, nil, function(status, data)
+        if status == 200 and data and type(data.lobby) == "table" and Session.validId(data.lobby.id) then
+            done(data.lobby)
+        elseif status == 404 then
+            done(nil, "No game has that code. It may have ended.")
+        elseif status == 429 then
+            done(nil, "Too many wrong codes. Try again in an hour.")
+        else
+            done(nil, explain(status, data))
+        end
+    end)
+end
+
 --- Join a listed game: done(true) once the join is under way, or
 --- done(false, why).
 function Games.join(lobby, done)
@@ -830,8 +1020,8 @@ function Games.join(lobby, done)
             done(false, explain(status, data))
             return
         end
-        if Host.public then
-            Host.public = false
+        if Host.public or Host.invite or Host.id then
+            Host.public, Host.invite = false, false
             unlist("joining another game")
         end
         -- The game leaves its own lobby to join the host's, and stays in the
@@ -919,8 +1109,10 @@ local function presenceTick()
         if now >= nextPresenceBroadcast then
             nextPresenceBroadcast = now + 5
             local p = publicPresence
+            -- The fifth field, the public game's join code, lets a guest
+            -- copy its share link; an older Lobby reads the first four.
             Net.toClients("publicsession", p and p.id or "", p and p.joinable and "1" or "0",
-                p and p.players or 0, p and p.maxPlayers or 0)
+                p and p.players or 0, p and p.maxPlayers or 0, p and Host.code or "")
         end
     else
         guest:check(now, function(done)
