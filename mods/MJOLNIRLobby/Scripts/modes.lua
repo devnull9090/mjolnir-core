@@ -114,6 +114,24 @@ function Modes.register(mode)
     return true
 end
 
+--- The game type made for the map `code`, of those offered there (`list`):
+--- one whose descriptor names the maps it is for (`maps`). A map with one is
+--- built around it (Pelican Warfare's map lists King of the Hill only because
+--- that is the engine its own game type runs on, and under plain King its
+--- players sat at a black screen; two PCs, 2026-11-28). nil for most maps.
+function Modes.own(list, code)
+    for _, mode in ipairs(list) do
+        if mode.maps and mode.maps[code] then return mode end
+    end
+    return nil
+end
+
+--- The game type a map opens on when nothing was chosen for it: its own,
+--- else the first offered.
+function Modes.first(list, code)
+    return Modes.own(list, code) or list[1]
+end
+
 --- The insertion point for `id`, or nil for a game type this Lobby lacks.
 function Modes.slot(id)
     local mode = Modes.byId(id)
