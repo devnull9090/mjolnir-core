@@ -2882,6 +2882,10 @@
           "map_version": {
             "type": "string",
             "maxLength": 40
+          },
+          "unlisted": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
@@ -3055,6 +3059,31 @@
           "map_release_id",
           "map_version",
           "created_at"
+        ]
+      },
+      "SharedLobby": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Lobby"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "unlisted": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "unlisted",
+              "code"
+            ]
+          }
         ]
       },
       "MatchReport": {
@@ -9889,7 +9918,7 @@
           "lobbies"
         ],
         "summary": "List a game in the lobby browser",
-        "description": "Registers the caller's game and returns a per-lobby token the host proves on every heartbeat and on removal. A host has one listed game: registering again replaces the previous one. Needs the `lobbies:write` scope.",
+        "description": "Registers the caller's game and returns a per-lobby token the host proves on every heartbeat and on removal. A host has one registered game: registering again replaces the previous one. The reply carries the game's join code and its share page. `unlisted` registers a private game: its code and share page work, and no listing shows it. Needs the `lobbies:write` scope.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -9918,13 +9947,25 @@
                     },
                     "stale_seconds": {
                       "type": "number"
+                    },
+                    "unlisted": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "share_url": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "id",
                     "token",
                     "heartbeat_seconds",
-                    "stale_seconds"
+                    "stale_seconds",
+                    "unlisted",
+                    "code",
+                    "share_url"
                   ]
                 }
               }
@@ -10166,6 +10207,67 @@
           },
           "404": {
             "description": "No such game, or not its host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lobbies/{key}": {
+      "get": {
+        "tags": [
+          "lobbies"
+        ],
+        "summary": "A live game by its join code or its id",
+        "description": "What a share link or a typed join code leads to: the game's listing fields, whether it is private (`unlisted`), and its code. A code is taken in any case, with or without its dash. Wrong lookups are counted per address.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The game.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "lobby": {
+                      "$ref": "#/components/schemas/SharedLobby"
+                    }
+                  },
+                  "required": [
+                    "lobby"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No live game has that code or id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes.",
             "content": {
               "application/json": {
                 "schema": {

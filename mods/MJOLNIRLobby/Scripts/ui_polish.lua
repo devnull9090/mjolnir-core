@@ -164,6 +164,12 @@ local SCREEN_FONTS = {
         { "MaxPlayersValue", "Oxanium", "Bold", 40 },
         { "MaxPlayersDownLabel", "Oxanium", "Bold", 0 },
         { "MaxPlayersUpLabel", "Oxanium", "Bold", 0 },
+        -- The share row (share.lua): as MAX PLAYERS, whose height it shares
+        -- through ShareStrut, an empty line of the value's font.
+        { "ShareCaption", "Oxanium", "Bold", 100 },
+        { "ShareValue", "Oxanium", "Bold", 60 },
+        { "ShareStrut", "Oxanium", "Bold", 60 },
+        { "ShareAction", "Oxanium", "Bold", 110 },
         { "MapKicker", "Oxanium", "Bold", 130 },
         { "ModeKicker", "Oxanium", "Bold", 130 },
         { "RulesKicker", "Oxanium", "Bold", 130 },
@@ -298,6 +304,7 @@ local SCREEN_FONTS = {
         { "InfoVersionValue", "Oxanium", "Medium", 35 },
         { "JoinLabel", "Oxanium", "Bold", 90 },
         { "QuickJoinLabel", "Oxanium", "Bold", 85 },
+        { "CodeJoinLabel", "Oxanium", "Bold", 90 },
         { "RefreshLabel", "Oxanium", "SemiBold", 80 },
         { "BackLabel", "Oxanium", "SemiBold", 80 },
         { "Empty", "NormativePro", "Regular", 0 },

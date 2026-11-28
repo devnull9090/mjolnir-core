@@ -94,6 +94,8 @@ hides the main menu beneath, and Back (Escape, B) pops them
   INVITE FRIENDS, CHANGE MAP, GAME TYPE (opens the current map's mode
   picker), GAME SETTINGS (host only, since mods-v0.16.0;
   [host_game_settings.md](host_game_settings.md)), PRIVATE / PUBLIC GAME,
+  the game's SHARE LINK or a private game's JOIN CODE (MJOLNIRLobby 0.38.0;
+  [multiplayer_servers.md](multiplayer_servers.md)),
   MAX PLAYERS (2 to 16, host only;
   [fireteam_join_and_cap.md](fireteam_join_and_cap.md)), FIND GAMES and BACK,
   and a card with what the game will be. Since mods-v0.39.0 (with CE
@@ -370,8 +372,10 @@ v0.23.1, PR #179 and #181). FIND GAMES lists the hub's games, not Steam
 lobbies. The session join was verified on two PCs on 2026-10-01 (03fae037).
 Match chat shipped in the match HUD, not the lobby service (mods-v0.27.0,
 PR #200). Discord Rich Presence and public-session Join Game are implemented
-through local IPC ([discord_presence.md](discord_presence.md)). Still not
-built: join codes (JOIN PRIVATE) and Steam lobbies.
+through local IPC ([discord_presence.md](discord_presence.md)). Share links
+for public games and join codes for private ones came with MJOLNIRLobby
+0.38.0 ([multiplayer_servers.md](multiplayer_servers.md), "Share links and
+join codes"). Still not built: Steam lobbies.
 
 - **A lobby service of our own** (Cloudflare, beside the hub), since Game Pass
   and Store players have no Steam. Planned shape: a game list, join codes, the
