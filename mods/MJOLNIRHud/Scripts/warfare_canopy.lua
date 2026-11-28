@@ -109,7 +109,7 @@ function Canopy.new(bipedAt, grips)
         self.drops[#self.drops + 1] = { actor = actor, index = index, expires = now + PACK_SECONDS }
     end
 
-    function self.tick(match, snapshot, pc, now)
+    function self.tick(match, snapshot, pc, now, remoteChutes)
         if not snapshot or snapshot.phase == 3 then self.hide(); return end
         if instance ~= snapshot.instance then self.hide(); instance = snapshot.instance end
         for i = #self.drops, 1, -1 do
@@ -121,7 +121,14 @@ function Canopy.new(bipedAt, grips)
         end
         for index = 0, 15 do
             local p, item = snapshot.players[index], self.actors[index]
-            local stage = p and p.localUser >= 0 and p.stage
+            local stage = p and p.stage
+            if p and p.localUser < 0 and remoteChutes then
+                local rc = remoteChutes[index]
+                if rc and (not rc.unit or rc.unit == p.unit) then
+                    if rc.stage and (snapshot.host == 0 or stage == 3) then stage = rc.stage
+                    elseif stage == 3 then stage = 4 end
+                end
+            end
             local wearing = stage == 2 or stage == 7 or stage == 3 or stage == 4
             local body
             if wearing or (item and stage == 5) then

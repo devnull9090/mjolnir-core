@@ -108,4 +108,46 @@ local misses=lookups.SM_PWR_ParachuteV2
 tick(4,20); tick(5,21); tick(4,22)
 assert(lookups.SM_PWR_ParachuteV2==misses and #view.drops==0)
 snapshot.phase=3; tick(4,23); assert(next(view.actors)==nil)
-print("Warfare rigs: real biped, seated pack, canopy, grips, one grounded pack, cap, expiry, respawn, legacy fallback and teardown passed")
+
+-- Remote players (localUser == -1) wear the pack while seated/falling, open the
+-- canopy when remoteChutes names their unit, and drop the pack on landing.
+available={SM_PWR_ParachuteV2=true,SM_PWR_ParachutePackV2=true}
+local remote = {stage=2,localUser=-1,unit=777}
+local rSnap = {phase=1,instance="2",players={[1]=remote}}
+local beforeRemote = #spawned
+local gripsUsers = {}
+local rGrips = {
+    start=function(_,_,user) gripsUsers[#gripsUsers+1]=user; return {} end,
+    frame=nothing,
+    holster=function(_,user) gripsUsers[#gripsUsers+1]=user; return {} end,
+    unholster=nothing,
+    stop=nothing,
+}
+local rView = Canopy.new(function() return {},vehicle,biped end, rGrips)
+rView.tick({players={}}, rSnap, {}, 30)
+local rPack = spawned[beforeRemote+1]
+assert(rPack and rPack.StaticMeshComponent.mesh.name=="SM_PWR_ParachutePackV2", "remote seated rider wears pack")
+remote.stage = 3
+rView.tick({players={}}, rSnap, {}, 30.5, {})
+assert(#spawned == beforeRemote+1, "remote rider in freefall keeps pack without canopy")
+rView.tick({players={}}, rSnap, {}, 31.0, {[1]={heard=true, unit=777}})
+local rCanopy = spawned[beforeRemote+2]
+assert(rCanopy and rCanopy.StaticMeshComponent.mesh.name=="SM_PWR_ParachuteV2", "remote rider opens canopy on relay")
+assert(gripsUsers[1]==-1 and gripsUsers[2]==-1, "remote grips receive localUser -1")
+remote.stage = 5
+rView.tick({players={}}, rSnap, {}, 32.0, {})
+assert(rCanopy.destroyed and rPack.detached and #rView.drops==1, "remote landing drops pack and clears canopy")
+-- On a client (host == 0), native stage stays 0 for remote players; host-replicated stage drives pack, canopy and landing drop.
+local hostRider = {stage=0,localUser=-1,unit=888}
+local cSnap = {phase=1,host=0,instance="3",players={[0]=hostRider}}
+local beforeClient = #spawned
+rView.tick({players={}}, cSnap, {}, 40.0, {[0]={heard=true, stage=2, unit=888}})
+local cPack = spawned[beforeClient+1]
+assert(cPack and cPack.StaticMeshComponent.mesh.name=="SM_PWR_ParachutePackV2", "client attaches host pack via wstage 2")
+rView.tick({players={}}, cSnap, {}, 41.0, {[0]={heard=true, stage=4, unit=888}})
+local cCanopy = spawned[beforeClient+2]
+assert(cCanopy and cCanopy.StaticMeshComponent.mesh.name=="SM_PWR_ParachuteV2", "client attaches host canopy via wstage 4")
+rView.tick({players={}}, cSnap, {}, 42.0, {[0]={heard=true, stage=5, unit=888}})
+assert(cCanopy.destroyed and cPack.detached, "client drops host pack and clears canopy via wstage 5")
+rView.hide()
+print("Warfare rigs: real biped, seated pack, canopy, grips, one grounded pack, cap, expiry, respawn, legacy fallback, remote canopy and teardown passed")
