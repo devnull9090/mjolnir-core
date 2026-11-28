@@ -12,10 +12,24 @@ import { LogIn } from "lucide-react";
 
 export const LAUNCHER_LINK_TITLE = "Opens the MJOLNIR launcher (0.13.0 or newer)";
 
-/** Join a listed game: the launcher starts the game and joins it. */
-export function JoinButton({ lobbyId, full = false }: { lobbyId: string; full?: boolean }) {
-  const shape =
-    "inline-flex min-h-9 items-center gap-1.5 px-3 rounded-lg text-sm font-semibold whitespace-nowrap";
+/**
+ * Join a game by its lobby id: the launcher starts the game and joins it.
+ * `large` is the one button of a share page (/join/<code>).
+ */
+export function JoinButton({
+  lobbyId,
+  full = false,
+  size = "small",
+}: {
+  lobbyId: string;
+  full?: boolean;
+  size?: "small" | "large";
+}) {
+  const large = size === "large";
+  const shape = large
+    ? "inline-flex min-h-12 items-center gap-2 px-6 rounded-xl text-base font-bold whitespace-nowrap"
+    : "inline-flex min-h-9 items-center gap-1.5 px-3 rounded-lg text-sm font-semibold whitespace-nowrap";
+  const icon = large ? "w-4 h-4" : "w-3.5 h-3.5";
   if (full) {
     return (
       <span
@@ -23,7 +37,7 @@ export function JoinButton({ lobbyId, full = false }: { lobbyId: string; full?: 
         title="This game is full."
         className={`${shape} border border-border text-text-dim cursor-not-allowed`}
       >
-        <LogIn aria-hidden className="w-3.5 h-3.5" />
+        <LogIn aria-hidden className={icon} />
         Full
       </span>
     );
@@ -32,10 +46,10 @@ export function JoinButton({ lobbyId, full = false }: { lobbyId: string; full?: 
     <a
       href={`mjolnir://join/${encodeURIComponent(lobbyId)}`}
       title={`${LAUNCHER_LINK_TITLE} and joins this game.`}
-      className={`${shape} bg-gold/10 text-gold hover:bg-gold/20 transition-colors`}
+      className={`${shape} ${large ? "bg-gold text-background hover:brightness-110" : "bg-gold/10 text-gold hover:bg-gold/20"} transition-all`}
     >
-      <LogIn aria-hidden className="w-3.5 h-3.5" />
-      Join
+      <LogIn aria-hidden className={icon} />
+      {large ? "Join game" : "Join"}
     </a>
   );
 }
