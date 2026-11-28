@@ -43,7 +43,7 @@ eq(w.code, nil, "a public game shows no code")
 eq(w.dots, false, "and hides nothing")
 eq(w.eye, false, "and has no eye")
 eq(Share.words({ kind = "public", state = "pending" }, false, nil, false).action, "GETTING LINK", "public, pending")
-eq(Share.words({ kind = "public", state = "ready" }, false, "failed", false).action, "COPY FAILED", "clipboard busy")
+eq(Share.words({ kind = "public", state = "ready" }, false, "failed", false).action, "FAILED", "clipboard busy")
 
 -- Fake widgets.
 local writes = 0
@@ -133,6 +133,14 @@ local function onScreenNowhere(secret, label)
     for _, line in ipairs(logs) do ok(not line:find(secret, 1, true), label .. ": in the log") end
 end
 
+-- A dependency main.lua failed to hand over turns the module off, and says so.
+do
+    local said
+    local off = Share.new({ games = games, log = function(line) said = line end })
+    eq(off, nil, "no module without what it needs")
+    ok(said and said:find("gave it no `valid`", 1, true), "and the log names the first one missing: " .. tostring(said))
+end
+
 -- A UI container from before the row: nothing is drawn, nothing fails.
 theLobby = screen({ "Status" })
 share.drawLobby()
@@ -184,11 +192,13 @@ eq(lobby.ShareAction.text, "COPY", "COPIED fades")
 share.toggleShow()
 eq(lobby.ShareValue.text, "K7QF-2M9X", "shown as people read it")
 eq(shown(lobby.ShareValue), true, "on screen")
+eq(shown(lobby.ShareCaption), false, "in the caption's place: both do not fit")
 eq(shown(lobby.ShareMask), false, "no dots")
 eq(shown(lobby.ShareEyeShut), true, "struck through: press to hide")
 eq(shown(lobby.ShareEyeOpen), false, "not the open eye")
 share.toggleShow()
 eq(lobby.ShareValue.text, "", "hidden again, and gone from the widget")
+eq(shown(lobby.ShareCaption), true, "the caption is back")
 eq(shown(lobby.ShareMask), true, "dots again")
 
 -- A new code is never shown because the old one was.
@@ -265,7 +275,7 @@ eq(shown(lobby.ShareValue), false, "the eye does nothing for a public game")
 -- The clipboard held by another program.
 clipboardWorks = false
 share.copy()
-eq(lobby.ShareAction.text, "COPY FAILED", "a copy that failed says so")
+eq(lobby.ShareAction.text, "FAILED", "a copy that failed says so")
 clipboardWorks = true
 -- Still being listed: copied when the link arrives.
 state = { kind = "public", state = "pending" }

@@ -903,11 +903,18 @@ def share_row(bp, parent):
 
     `Share` copies the link (MJ_Event("share_copy")) and holds
     `ShareCaption` (SHARE LINK, or JOIN CODE for a private game),
-    `ShareValue` (a private game's code, only while its host shows it),
+    `ShareValue` (a private game's code, only while its host shows it; Lua
+    hides the caption then, since both do not fit the menu's width),
     `ShareMask` (eight dots in its place: people stream their lobbies) and
     `ShareAction` at the right (COPY, COPIED, GET CODE). `ShareShow` is the
     eye (MJ_Event("share_show")), for a private game. Sized and padded as
-    the MAX PLAYERS row under it. Returns the row's events."""
+    the MAX PLAYERS row under it. Returns the row's events.
+
+    Widths, measured in game with the fonts MJOLNIRLobby sets
+    (ui_polish.lua): the menu leaves a row 460, the eye and its gap take
+    78, and the button's own padding and edge 48, so a private row has 334
+    for JOIN CODE (144), the gap (10), the dots (82) and COPIED (about 88).
+    A code on show is 182 wide: it cannot sit beside the caption."""
     row = widget(bp, unreal.HorizontalBox, "ShareRow", parent)
     row.get_editor_property("slot").set_padding(unreal.Margin(5, 2, 5, 8))
     row.set_visibility(unreal.SlateVisibility.COLLAPSED)
@@ -918,23 +925,25 @@ def share_row(bp, parent):
     inner.get_editor_property("slot").set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_FILL)
     caption = widget(bp, unreal.TextBlock, "ShareCaption", "ShareInner")
     text_style(caption, "SHARE LINK", 19, ACCENT)
+    # The gap after it is the caption's own, so the code starts at the
+    # caption's place when Lua hides the caption to show it.
+    caption.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 10, 0))
     middle(caption)
     value = widget(bp, unreal.TextBlock, "ShareValue", "ShareInner")
     text_style(value, "", 24, WHITE)
-    value.get_editor_property("slot").set_padding(unreal.Margin(14, 0, 0, 0))
     middle(value)
     value.set_visibility(unreal.SlateVisibility.COLLAPSED)
     # The hidden code: two groups of four dots, as the code is read.
     mask = widget(bp, unreal.HorizontalBox, "ShareMask", "ShareInner")
-    mask.get_editor_property("slot").set_padding(unreal.Margin(14, 0, 0, 0))
     middle(mask)
     mask.set_visibility(unreal.SlateVisibility.COLLAPSED)
     for i in range(SHARE_DOTS):
-        box = sized(bp, f"ShareDot{i}Size", "ShareMask", width=9, height=9)
+        box = sized(bp, f"ShareDot{i}Size", "ShareMask", width=7, height=7)
+        last = i == SHARE_DOTS - 1
         box.get_editor_property("slot").set_padding(
-            unreal.Margin(0, 0, 12 if i == SHARE_DOTS // 2 - 1 else 5, 0))
+            unreal.Margin(0, 0, 0 if last else (8 if i == SHARE_DOTS // 2 - 1 else 3), 0))
         middle(box)
-        rounded(widget(bp, unreal.Border, f"ShareDot{i}", box.get_name()), 4.5, (0.62, 0.76, 0.85, 0.9))
+        rounded(widget(bp, unreal.Border, f"ShareDot{i}", box.get_name()), 3.5, (0.62, 0.76, 0.85, 0.9))
     # The action takes the rest of the row and sits at its right edge.
     action = widget(bp, unreal.TextBlock, "ShareAction", "ShareInner")
     text_style(action, "COPY", 16, GREY)
@@ -948,8 +957,10 @@ def share_row(bp, parent):
     text_style(strut, "", 24, WHITE)
     strut.set_visibility(unreal.SlateVisibility.HIT_TEST_INVISIBLE)
     middle(strut)
+    # As wide as the MAX PLAYERS row's plus under it (71.7 with its font):
+    # the glyph's 30, the button's edge of 8, and this padding.
     eye = widget(bp, unreal.Button, "ShareShow", "ShareRow")
-    row_button_style(eye, padding=(16, 0, 16, 0))
+    row_button_style(eye, padding=(16.85, 0, 16.85, 0))
     eye.get_editor_property("slot").set_padding(unreal.Margin(6, 0, 0, 0))
     eye.set_visibility(unreal.SlateVisibility.COLLAPSED)
     middle(eye_icons(bp, "Share", "ShareShow", 30))
@@ -1924,7 +1935,8 @@ def code_bar(bp, events):
     box's OnTextCommitted is MJ_Event("code_commit"); Lua joins on it only
     while the box still has the keyboard, which is Enter and not a click
     elsewhere."""
-    size = sized(bp, "CodeBarSize", "Root", width=DETAILS_WIDTH + PANEL_SIDES)
+    # As tall as the filter chips on its line (56 with the fonts Lua sets).
+    size = sized(bp, "CodeBarSize", "Root", width=DETAILS_WIDTH + PANEL_SIDES, height=56)
     place(size, (0.94, 0.205), (1.0, 0.0))
     bar = widget(bp, unreal.HorizontalBox, "CodeBar", size.get_name())
     bar.set_visibility(unreal.SlateVisibility.COLLAPSED)
