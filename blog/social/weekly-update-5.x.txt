@@ -1,0 +1,5 @@
+Weekly update 5: 45 maps now spawn you with their original starting weapons, Pelican Warfare gets reinforcement waves and Covenant drops, and maps draw properly without ray tracing.
+
+Playtest Saturday, 6 PM MST: twitch.tv/devnull9090
+
+https://mjolnircore.com/blog/weekly-update-5
