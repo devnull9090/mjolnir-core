@@ -44,6 +44,40 @@ local SCORES = {
 -- Map options: what the map variant may place (variant.rs MAP_FLAGS).
 local MAP_GRENADES, MAP_POWERUPS, MAP_DEFAULT = 1, 8, 31
 
+-- Starting weapons: the values of the variant's primary and secondary weapon
+-- traits. A weapon is its place in the game's multiplayer weapon list (the
+-- multiplayer globals' object type list; `trait_weapons` in
+-- defs/level/palette-map.json, which tools/tests/test_game_settings.lua
+-- holds this table to), 254 leaves the weapon to the map's starting profile
+-- and 255 is no weapon (docs/re/megalo_engine.md, "What a player spawns
+-- holding"). The two weapons of the list that no level places are left out.
+local WEAPON_MAP, WEAPON_NONE = 254, 255
+Settings.WEAPONS = {
+    { value = 0, type = "assault_rifle", text = "ASSAULT RIFLE" },
+    { value = 1, type = "battle_rifle", text = "BATTLE RIFLE" },
+    { value = 2, type = "smg", text = "SMG" },
+    { value = 3, type = "magnum", text = "MAGNUM" },
+    { value = 4, type = "sniper_rifle", text = "SNIPER RIFLE" },
+    { value = 5, type = "shotgun", text = "SHOTGUN" },
+    { value = 6, type = "rocket_launcher", text = "ROCKET LAUNCHER" },
+    { value = 7, type = "plasma_rifle", text = "PLASMA RIFLE" },
+    { value = 8, type = "plasma_rifle_red", text = "BRUTE PLASMA RIFLE" },
+    { value = 9, type = "plasma_pistol", text = "PLASMA PISTOL" },
+    { value = 10, type = "needler", text = "NEEDLER" },
+    { value = 11, type = "needle_rifle", text = "NEEDLE RIFLE" },
+    { value = 13, type = "fuel_rod_gun", text = "FUEL ROD GUN" },
+    { value = 14, type = "beam_rifle", text = "BEAM RIFLE" },
+    { value = 15, type = "energy_sword", text = "ENERGY SWORD" },
+    { value = 16, type = "sentinel_gun", text = "SENTINEL BEAM" },
+}
+
+--- MAP DEFAULT, NONE, then every weapon.
+local function weaponChoices()
+    local out = { { value = WEAPON_MAP, text = "MAP DEFAULT" }, { value = WEAPON_NONE, text = "NONE" } }
+    for _, w in ipairs(Settings.WEAPONS) do out[#out + 1] = { value = w.value, text = w.text } end
+    return out
+end
+
 Settings.OPTIONS = {
     {
         id = "score", page = 1,
@@ -107,6 +141,20 @@ Settings.OPTIONS = {
         choices = choices({ 0, 1 }, function(v) return v == 1 and "GENERIC" or "CUSTOM" end), default = 0,
         help = "CUSTOM: the weapons the map's designers gave each game type. GENERIC: an assault rifle, a pistol "
             .. "and grenades on every Halo 1 map; a Halo 2 map keeps its own.",
+    },
+    {
+        -- Halo 2's starting weapons: either one named by the host in place
+        -- of the map's. MJOLNIRLevelLoader writes the map's kit into the
+        -- variant first and the host's line after it, so a named weapon
+        -- wins over CUSTOM and GENERIC alike.
+        id = "primary_weapon", page = 3, label = "PRIMARY WEAPON",
+        choices = weaponChoices(), default = WEAPON_MAP,
+        help = "The weapon every player spawns holding. MAP DEFAULT: the map's own starting weapon.",
+    },
+    {
+        id = "secondary_weapon", page = 3, label = "SECONDARY WEAPON",
+        choices = weaponChoices(), default = WEAPON_MAP,
+        help = "The second weapon every player spawns with. MAP DEFAULT: the map's own, which on many maps is none.",
     },
     {
         id = "grenades", page = 3, label = "GRENADES ON MAP",
@@ -270,6 +318,12 @@ function Settings.variantLine()
     -- Written only when GENERIC: a loader from before the key refuses a
     -- line that carries it, and CUSTOM is what a line without it means.
     if Settings.value(Settings.option("start_equipment")) == 1 then f.kit = 1 end
+    -- A named starting weapon is the variant's own trait value. MAP DEFAULT
+    -- writes nothing: the map's kit, or GENERIC's, then stands.
+    for _, slot in ipairs({ "primary_weapon", "secondary_weapon" }) do
+        local weapon = Settings.value(Settings.option(slot))
+        if weapon ~= WEAPON_MAP then f["trait." .. slot] = weapon end
+    end
     -- Each team's vehicle set, and its counts when it is CUSTOM.
     for _, team in ipairs({ "red", "blue" }) do
         local set = Settings.value(Settings.option("vehicles." .. team))
@@ -323,6 +377,8 @@ function Settings.describe(line, mode)
     values.bot_type = f.bot_type
     values.bot_level = f.bot_level
     values.start_equipment = f.kit == 1 and 1 or 0
+    values.primary_weapon = f["trait.primary_weapon"]
+    values.secondary_weapon = f["trait.secondary_weapon"]
     if f["trait.shields"] then values.shields = f["trait.shields"] == 1 and 0 or 1 end
     if f["trait.camo"] then values.invisible = f["trait.camo"] ~= 0 and 1 or 0 end
     if f.map_flags then
