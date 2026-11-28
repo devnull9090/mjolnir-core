@@ -1548,6 +1548,14 @@ local function drawLobby()
             titleOf(map), pct and string.format(" (%d%%)", pct) or "")
     end
     if status ~= "" and status ~= listingStatus then setText(Lobby.Status, status) end
+    -- A line that no longer holds gives way to the lobby's resting line. A
+    -- guest has no listing line to replace it, so "THIS MAP IS NOT ON THIS
+    -- PC" stayed up after the download had finished and the map was in
+    -- (two PCs, 2026-11-28): players read it as the download having failed.
+    if status == "" and listingStatus and listingStatus ~= "" then
+        setText(Lobby.Status, host and "INVITE FRIENDS TO YOUR FIRETEAM   /   START GAME WHEN EVERYONE IS READY"
+            or "THE HOST PICKS THE MAP AND GAME TYPE   /   THE GAME STARTS WHEN THE HOST IS READY")
+    end
     listingStatus = status
     local okMine, mineName = pcall(function()
         local pc = UI.playerController()
