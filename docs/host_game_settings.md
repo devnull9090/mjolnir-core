@@ -154,7 +154,8 @@ Megalo script or user options; **data** = new tag data in the runtime pack;
 | Weapon sets (snipers only etc.) | data: remap tables in the object type list we ship, selected by the variant's weapon set | needs RE of where the sim applies the remap |
 | Vehicle set, per team (CE's default, none, one type, custom 0-4) | data + patch: Megalo labels on the map's vehicles and object filters appended at match start (ce_map_conversion.md, "Vehicle sets") | built 2026-10-08 |
 | Vehicle respawn time | respawn is baked at conversion (30-40 s) | |
-| Starting equipment | patch (spawn weapon traits) | encoding unverified |
+| Starting equipment | data + patch: the map's kit is baked into the scenario's starting profile and the loader sets the weapon and grenade traits at match start (ce_map_conversion.md, "Starting equipment") | built and verified 2026-11-28: STARTING EQUIPMENT, CUSTOM (the map's, the default) or GENERIC (CE's assault rifle, pistol and grenades on a CE map) |
+| Starting weapons | patch: `trait.primary_weapon` and `trait.secondary_weapon` on the settings line, written only for a named weapon or NONE; the loader writes them after the map's kit | built and verified 2026-11-28 (MJOLNIRLobby 0.36.0): PRIMARY WEAPON and SECONDARY WEAPON, MAP DEFAULT (the default), NONE or one of 16 weapons |
 | FF shields-only / explosives-only, Race | none without major work | |
 
 ## Design
@@ -187,7 +188,12 @@ for the settings they need.
 2. The host writes it to `MJOLNIRLevelLoader\variant_settings.txt` as it
    starts a game; fireteam clients get it as the third field of the `lobby`
    message and write the same file. A host from before settings sends no
-   third field, which clears it. A join from FIND GAMES writes the listing's
+   third field, which clears it. The `lobby` message goes out on the
+   lobby's poll, so the host sends the line once more as the fourth field
+   of `starting` (MJOLNIRLobby 0.35.1): a setting changed in the moment
+   before the start used to reach the host's variant alone. A host from
+   before that sends no fourth field, and the client keeps the line it
+   has. A join from FIND GAMES writes the listing's
    `settings` instead, or clears the file when the listing has none (below).
 3. On every machine the level loader patches the line into its copy of
    `variants/<mode>.mglo` (`variant_settings.lua`, keeping only that game

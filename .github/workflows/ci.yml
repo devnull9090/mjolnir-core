@@ -330,6 +330,8 @@ jobs:
           python -m unittest discover -s tools/level -p test_ce_place_vehicles.py
       - name: Spawn set tests
         run: python -m unittest discover -s tools/level -p test_spawn_sets.py
+      - name: Netgame equipment tests
+        run: python -m unittest discover -s tools/level -p test_netgame_items.py
       - name: Baked river water pack tests
         run: python -m unittest discover -s tools/level -p test_add_flux_state.py
       - name: Wwise bank tests
@@ -340,6 +342,8 @@ jobs:
         run: python -m unittest discover -s tools/level -p test_clad_materials.py
       - name: Release loss guard tests
         run: python -m unittest discover -s tools/level -p test_release_loss.py
+      - name: Bot repack water tests
+        run: python -m unittest discover -s tools/level -p test_add_bots.py
 
       - name: Check Forge packs and maps for colliding and z-fighting pieces
         run: python -m unittest discover -s tools/forge -p test_check_overlaps.py

@@ -244,8 +244,8 @@ local VARIANT_SETTINGS_FILE = LOADER_DIR .. "\\variant_settings.txt"
 --- The game settings line MJOLNIRLevelLoader patches into the next variant
 --- it stages (docs/host_game_settings.md); "" for the variant's own rules.
 --- Written by the host as it starts a game, by a fireteam client from the
---- host's lobby message, and cleared by games.lua on a join from FIND GAMES
---- until the host's line arrives.
+--- host's lobby message and again from its "starting", and cleared by
+--- games.lua on a join from FIND GAMES until the host's line arrives.
 local function writeVariantSettings(line)
     line = line or ""
     if (readFile(VARIANT_SETTINGS_FILE) or "") == line then return end
@@ -347,14 +347,17 @@ local function startGame(map, mode)
     -- The same id where a client keeps it: a host's load that outlasts the
     -- loader's guard reaches its own travel, whose slot names only the engine.
     MODES.writeChoice(LOADER_DIR, map.code, mode.id)
-    -- The host's game settings, which the loader patches into the variant;
-    -- the fireteam got the same line with the lobby (broadcastLobby).
-    writeVariantSettings(Settings.variantLine())
+    -- The host's game settings, which the loader patches into the variant.
+    local settings = Settings.variantLine()
+    writeVariantSettings(settings)
     writeTeamGame(mode.teams)
     -- A guest without the map leaves rather than hold everyone's start. The
     -- third field is the exact game type: every start says it, a post-game
-    -- vote's too, whose winner no lobby message carries.
-    pcall(Net.toClients, "starting", map.code, (MapLive.release(map.code) or {}).id or "", mode.id)
+    -- vote's too, whose winner no lobby message carries. The fourth is the
+    -- settings line as it stands now: the lobby message carries it too, but
+    -- only on the lobby's poll, so a setting changed in the moment before
+    -- the start reached the host's own variant and nobody else's (#471).
+    pcall(Net.toClients, "starting", map.code, (MapLive.release(map.code) or {}).id or "", mode.id, settings)
     -- Online through the start, even alone: the game can go public later.
     -- FORGE is never public, and stays as shipped.
     Games.hosting(not mode.forge)
@@ -843,6 +846,13 @@ end)
 Net.on("starting", function(f)
     if Net.isHost() or not f[1] then return end
     MODES.follow(LOADER_DIR, f[1], f[3], log)
+    -- The host's settings as the match starts, empty for the variant's own
+    -- rules. A host from before the field sends none: the line from its
+    -- last lobby message stands.
+    if f[4] then
+        writeVariantSettings(f[4])
+        clientRules = f[4]
+    end
     local mode = MODES.byId(f[3])
     if mode then writeTeamGame(mode.teams) end
     local have = false
