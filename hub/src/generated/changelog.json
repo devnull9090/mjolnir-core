@@ -39,6 +39,77 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.61.0",
+      "tag": "mods-v0.61.0",
+      "title": "Choose the starting weapons",
+      "date": "2026-11-28",
+      "summary": "A host can now name the weapons everyone spawns with, as Halo 2's game types could. A game setting changed in the moment before starting a match now reaches the whole fireteam.",
+      "body": "### Added\n\nIn MJOLNIRLobby 0.36.0.\n\n- **PRIMARY WEAPON and SECONDARY WEAPON in GAME SETTINGS.** Halo 2's own\n  host options, on the ITEMS page. MAP DEFAULT, the default, leaves a weapon\n  to the map: an SMG on most Halo 2 maps, and on a Halo 1 map whatever\n  STARTING EQUIPMENT gives. NONE takes it away. Or pick one of 16 weapons,\n  from the assault rifle and battle rifle to the energy sword and sentinel\n  beam, and every player spawns with it on any map. Battle rifle starts on\n  Lockout, shotguns only on Blood Gulch.\n\n### Fixed\n\nIn MJOLNIRLobby 0.36.0.\n\n- **Settings changed just before the start.** The fireteam got the host's\n  game settings a moment after each change, not with the start itself. A\n  host who changed one and started at once played with the new setting\n  while everyone else played with the old one: with STARTING EQUIPMENT set\n  to GENERIC that way, the host spawned with an assault rifle and pistol\n  and the others with the map's own weapons. The start now carries the\n  settings too. Everyone needs this version for it; with an older host or\n  guest a match starts as it did before.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "PRIMARY WEAPON and SECONDARY WEAPON in GAME SETTINGS. Halo 2's own host options, on the ITEMS page. MAP DEFAULT, the default, leaves a weapon to the map: an SMG on most Halo 2 maps, and on a Halo 1 map whatever STARTING EQUIPMENT gives. NONE takes it away. Or pick one of 16 weapons, from the assault rifle and battle rifle to the energy sword and sentinel beam, and every player spawns with it on any map. Battle rifle starts on Lockout, shotguns only on Blood Gulch."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Settings changed just before the start. The fireteam got the host's game settings a moment after each change, not with the start itself. A host who changed one and started at once played with the new setting while everyone else played with the old one: with STARTING EQUIPMENT set to GENERIC that way, the host spawned with an assault rifle and pistol and the others with the map's own weapons. The start now carries the settings too. Everyone needs this version for it; with an older host or guest a match starts as it did before."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.61.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.61.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.61.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.60.0",
+      "tag": "mods-v0.60.0",
+      "title": "Maps hand out their own starting weapons",
+      "date": "2026-11-28",
+      "summary": "A converted map can now give players the starting weapons and grenades its original map did, per game type, instead of an assault rifle everywhere.",
+      "body": "### Added\n\nIn MJOLNIRLevelLoader 0.22.0 and MJOLNIRLobby 0.35.0.\n\n- **Starting weapons from the map.** Halo 1 and Halo 2 maps say what a\n  player spawns holding, and Halo 1's say it per game type: an SMG on most\n  Halo 2 maps, a plasma rifle on Midship and Waterworks, a battle rifle and\n  SMG on Tombstone; on Blood Gulch an assault rifle and pistol in CTF and a\n  plasma pistol in everything else. A map whose pack carries that now spawns\n  you with it, with the original's grenades. A host's own game settings\n  still apply on top.\n- **STARTING EQUIPMENT in GAME SETTINGS.** Halo 1's own host option, on\n  the ITEMS page. CUSTOM, the default, is the kit the map's designers gave\n  each game type, which is what Halo 1's standard Slayer, CTF and King\n  played. GENERIC is the kit of its \"Pro\" game types: an assault rifle, a\n  pistol and grenades on every Halo 1 map. A Halo 2 map keeps its own kit.\n- Nothing changes on a map whose pack does not carry a starting kit: you\n  spawn with the assault rifle, as before. The map packs that carry kits are\n  released separately.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Starting weapons from the map. Halo 1 and Halo 2 maps say what a player spawns holding, and Halo 1's say it per game type: an SMG on most Halo 2 maps, a plasma rifle on Midship and Waterworks, a battle rifle and SMG on Tombstone; on Blood Gulch an assault rifle and pistol in CTF and a plasma pistol in everything else. A map whose pack carries that now spawns you with it, with the original's grenades. A host's own game settings still apply on top.",
+            "STARTING EQUIPMENT in GAME SETTINGS. Halo 1's own host option, on the ITEMS page. CUSTOM, the default, is the kit the map's designers gave each game type, which is what Halo 1's standard Slayer, CTF and King played. GENERIC is the kit of its \"Pro\" game types: an assault rifle, a pistol and grenades on every Halo 1 map. A Halo 2 map keeps its own kit.",
+            "Nothing changes on a map whose pack does not carry a starting kit: you spawn with the assault rifle, as before. The map packs that carry kits are released separately."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.60.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.60.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.60.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.25.1",
+      "tag": "launcher-v0.25.1",
+      "title": "Account menu shows over Home again",
+      "date": "2026-11-27",
+      "summary": "The account menu at the top right opens over the new Home screen again instead of behind it.",
+      "body": "### Fixed\n\n- **The account menu was hidden on Home.** In 0.25.0, clicking your name at\n  the top right opened the account menu behind the Home screen's banner, so\n  only its top edge showed and Refresh from Discord, Manage keys and Sign out\n  could not be reached. The menu now opens on top of every screen.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "The account menu was hidden on Home. In 0.25.0, clicking your name at the top right opened the account menu behind the Home screen's banner, so only its top edge showed and Refresh from Discord, Manage keys and Sign out could not be reached. The menu now opens on top of every screen."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.25.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.25.1"
+    },
+    {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
       "version": "0.25.0",
