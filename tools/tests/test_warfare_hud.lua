@@ -313,3 +313,101 @@ eq(applied.time_limit, 0); eq(applied.respawn_seconds, 5); eq(applied.suicide_se
 eq(applied.betrayal_seconds, 0); eq(applied.lives, 0); eq(applied.team_lives, 0); eq(applied.respawn_growth, 0)
 eq(applied.team_scoring, nil, "no team scoring transformation")
 print("Warfare settings: descriptor options and structural rules survive incompatible persisted settings")
+
+-- Remote parachute relay, host-to-client cosmetic stage broadcast, and fallback sink-rate inference.
+do
+    local announced, stagesSent, seenRemote = {}, {}, {}
+    local rawSnap
+    local canopySpy = {
+        new = function()
+            return {
+                tick = function(_, s, _, _, rc)
+                    if s and rc and rc[1] then seenRemote[#seenRemote + 1] = rc[1].heard and "heard" or "inferred" end
+                end,
+                hide = function() end,
+            }
+        end,
+    }
+    local w = Warfare.new({
+        Hill = { parse = function() return {{x=0,y=0,z=0},{x=1,y=0,z=0},{x=2,y=0,z=0}} end,
+                 field = function() return { hide = function() end } end },
+        readLevel = function() return "" end,
+        readSnapshot = function() return rawSnap end,
+        bipedAt = function() end,
+        Canopy = canopySpy,
+        onCanopy = function(idx) announced[#announced + 1] = idx end,
+        onStage = function(idx, st) stagesSent[#stagesSent + 1] = idx .. ":" .. st end,
+    })
+    w.start("PWR")
+    local function mk(tick, ms, p0stage, p1stage, p1z)
+        return table.concat({
+            "warfare-state 3", "ready 1", "status 2", "host 1", "instance 77",
+            "tick " .. tick, "sampled_ms " .. ms, "layout 3", "insertion_seconds 60",
+            "phase 1", "elapsed_ticks 100", "rate 60", "connected 2", "score 0 0", "owner 0 0 0",
+            "globals 1 100 20571 60 2 0 0 0 0 0 0 0",
+            "player 0 0 " .. p0stage .. " 0 0 0 400 101",
+            "player 1 1 " .. p1stage .. " -1 10 0 " .. p1z .. " 202",
+        }, "\n") .. "\n"
+    end
+    local match = { code = "PWR", variant = "warfare", teams = { [0] = 0, [1] = 0 }, players = {} }
+    local function step(t, tick, ms, p0s, p1s, p1z)
+        rawSnap = mk(tick, ms, p0s, p1s, p1z)
+        w.tick(match, t, {}, true, 0, "PWR")
+    end
+    step(1.0, 60, 1000, 3, 3, 500)
+    step(1.6, 96, 1600, 4, 3, 480)
+    eq(#announced, 1, "local canopy deploy announces once")
+    eq(announced[1], 0)
+    eq(stagesSent[1], "0:4", "host broadcasts own canopy stage to clients")
+    eq(stagesSent[2], "1:3", "host broadcasts remote falling stage to clients")
+    step(2.2, 132, 2200, 4, 3, 455)
+    eq(#announced, 1, "does not re-announce same descent")
+    w.remoteCanopy(1)
+    step(2.8, 168, 2800, 4, 3, 445)
+    eq(seenRemote[#seenRemote], "heard", "relayed remote canopy reaches canopy renderer immediately")
+    eq(stagesSent[#stagesSent], "1:4", "host broadcasts remote canopy open to other clients")
+    -- Landing clears remote canopy; a second descent without relay infers canopy from slow sink past 2.2 s.
+    step(3.4, 204, 3400, 5, 5, 40)
+    seenRemote = {}
+    step(4.0, 240, 4000, 0, 3, 500)
+    step(4.6, 276, 4600, 0, 3, 490)
+    step(5.2, 312, 5200, 0, 3, 470) -- freefall: 33 m/s
+    step(5.8, 348, 5800, 0, 3, 445) -- freefall: 42 m/s
+    eq(#seenRemote, 0, "fast freefall must not trigger canopy inference")
+    step(6.4, 384, 6400, 0, 3, 435) -- slow #1 (16.7 m/s, 2.4 s in)
+    eq(#seenRemote, 0, "needs two consecutive slow samples")
+    step(7.0, 420, 7000, 0, 3, 425) -- slow #2 (16.7 m/s, 3.0 s in)
+    eq(seenRemote[#seenRemote], "inferred", "sustained slow sink infers open canopy for un-updated peers")
+    -- Client retains host-replicated stage even though native remote stage stays 0.
+    local clientSeen = nil
+    local cw = Warfare.new({
+        Hill = { parse = function() return {{x=0,y=0,z=0},{x=1,y=0,z=0},{x=2,y=0,z=0}} end,
+                 field = function() return { hide = function() end } end },
+        readLevel = function() return "" end,
+        readSnapshot = function() return rawSnap end,
+        bipedAt = function() end,
+        Canopy = { new = function() return { tick = function(_, s, _, _, rc)
+            if s and rc and rc[0] then clientSeen = rc[0].stage end
+        end, hide = function() end } end },
+    })
+    cw.start("PWR")
+    local function mkClient(tick, ms, p0unit)
+        return table.concat({
+            "warfare-state 3", "ready 1", "status 2", "host 0", "instance 88",
+            "tick " .. tick, "sampled_ms " .. ms, "layout 3", "insertion_seconds 60",
+            "phase 1", "elapsed_ticks 100", "rate 60", "connected 2", "score 0 0", "owner 0 0 0",
+            "globals 1 100 20571 60 2 0 0 0 0 0 0 0",
+            "player 0 0 0 -1 0 0 400 " .. p0unit,
+            "player 1 1 2 0 10 0 400 202",
+        }, "\n") .. "\n"
+    end
+    rawSnap = mkClient(60, 1000, 101); cw.tick(match, 1.0, {}, true, 1, "PWR")
+    rawSnap = mkClient(96, 1600, 101); cw.tick(match, 1.6, {}, true, 1, "PWR")
+    cw.remoteStage(0, 4)
+    rawSnap = mkClient(132, 2200, 101); cw.tick(match, 2.2, {}, true, 1, "PWR")
+    eq(clientSeen, 4, "client keeps host-replicated canopy stage despite native stage 0")
+    clientSeen = nil
+    rawSnap = mkClient(168, 2800, 999); cw.tick(match, 2.8, {}, true, 1, "PWR")
+    eq(clientSeen, nil, "client clears replicated stage when remote unit respawns")
+    print("Warfare remote canopy: local announcement, host stage broadcast, client retention and sink-rate fallback passed")
+end

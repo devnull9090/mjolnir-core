@@ -316,10 +316,13 @@ come from Megalo's published site state, never from rendered positions.
 relative Z offset and uniform scale 4.1166 from the canopy build metadata.
 It disables collision and shadows and attaches once to an existing validated
 cached biped. Unreal follows the attachment without a Lua movement loop.
-Only native stage 4 displays it; landing, death, missing/stale state and map
-exit hide it. Native drop stages currently exist for owning local players,
-so remote canopy visibility needs a verified replicated stage channel before
-it can be claimed. The cosmetic asset is optional for gameplay.
+Only native stage 4 displays the canopy for local riders; landing, death,
+missing/stale state and map exit hide it. Clients report local parachute pulls
+to the host (`MJOLNIR|wchute|<seat>`, with a fallback sink-rate check past
+2.2 s of freefall for older peers), and the host broadcasts each rider's
+cosmetic drop stage (`MJOLNIR|wstage|<seat>|<stage>`) so both the host and
+every client render remote packs, canopies, 3P grips and landing pack drops.
+The cosmetic asset is optional for gameplay.
 
 A loaded mesh is held only as a handle. Once no parachute uses it, the garbage
 collector frees it, so a dead handle is loaded again. Before that fix, a
