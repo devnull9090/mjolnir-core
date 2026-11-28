@@ -634,14 +634,19 @@ def rule(bp, name, parent, color=LINE, height=1, fade=False):
 
 
 def chrome_button_style(button, idle_key, hover_key, press_key, padding=(36, 16, 36, 16),
-                        margin=(0.09, 0.22, 0.09, 0.22)):
-    """Apply 9-slice Halo UNSC chrome button brushes."""
+                        margin=(0.09, 0.22, 0.09, 0.22), disabled_key="BtnDisabled", disabled_tint=None):
+    """Apply 9-slice Halo UNSC chrome button brushes. `disabled_key` is the
+    texture a disabled button draws, tinted by `disabled_tint` when given: it
+    must be one drawn as far in from its edges as the others, or the button
+    changes size as it is disabled."""
     style = button.get_editor_property("widget_style")
-    for state, key in (("normal", idle_key), ("hovered", hover_key),
-                       ("pressed", press_key), ("disabled", "BtnDisabled")):
+    for state, key in (("normal", idle_key), ("hovered", hover_key), ("pressed", press_key)):
         tex = CHROME.get(key)
         if tex:
             style.set_editor_property(state, box_brush(tex, margin))
+    tex = CHROME.get(disabled_key)
+    if tex:
+        style.set_editor_property("disabled", box_brush(tex, margin, tint=disabled_tint or (1.0, 1.0, 1.0, 1.0)))
     style.set_editor_property("normal_padding", unreal.Margin(*padding))
     style.set_editor_property("pressed_padding",
                               unreal.Margin(padding[0], padding[1] + 1, padding[2], max(0, padding[3] - 1)))
@@ -653,8 +658,12 @@ def row_button_style(button, padding=(20, 10, 20, 10)):
     chips and compact steppers (no protruding pips, lights up cleanly under
     Lua's SetBackgroundColor selection multiplier)."""
     if CHROME.get("RowCyanIdle"):
+        # Disabled, a row is its own idle panel dimmed: BtnDisabled is drawn
+        # 7 in from the sides, a row 2, so a disabled step (the plus at the
+        # most players) stood 5 short of the buttons around it.
         chrome_button_style(button, "RowCyanIdle", "RowCyanHover", "RowCyanPress",
-                            padding=padding, margin=(0.06, 0.16, 0.06, 0.16))
+                            padding=padding, margin=(0.06, 0.16, 0.06, 0.16),
+                            disabled_key="RowCyanIdle", disabled_tint=(0.55, 0.6, 0.65, 0.5))
         return
     flat_style(button, (0.025, 0.06, 0.09, 0.42), (0.12, 0.32, 0.43, 0.8),
                (0.20, 0.48, 0.60, 0.95), padding=padding)
@@ -1615,7 +1624,9 @@ def build_game_type_select(icons):
     for i in range(GAME_TYPE_VARIANTS):
         key = f"Variant{i}"
         button = widget(bp, unreal.Button, key, variants.get_name())
-        row_button_style(button, padding=(22, 14, 22, 14))
+        # A tile's name, line and mark take 84 in the fonts MJOLNIRLobby sets:
+        # with 14 above and below that was 112 in a row of 106.
+        row_button_style(button, padding=(22, 10, 22, 10))
         fill(button, 1)
         button.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 12, 0))
         button.set_visibility(unreal.SlateVisibility.COLLAPSED)
