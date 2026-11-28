@@ -1961,8 +1961,10 @@ def code_bar(bp, events):
     flat_style(eye, (0, 0, 0, 0), (0.12, 0.32, 0.43, 0.8), (0.20, 0.48, 0.60, 0.95), padding=(10, 8, 10, 8))
     middle(eye)
     eye_icons(bp, "Code", "CodeShow", 28)
+    # 8 above and below a 36-high label, with the button's edge of 4, is the
+    # bar's 56: at 10 the button asked for 60 and was squeezed.
     join = widget(bp, unreal.Button, "CodeJoin", "CodeBar")
-    row_button_style(join, padding=(24, 10, 24, 10))
+    row_button_style(join, padding=(24, 8, 24, 8))
     join.get_editor_property("slot").set_padding(unreal.Margin(8, 0, 0, 0))
     label = widget(bp, unreal.TextBlock, "CodeJoinLabel", "CodeJoin")
     text_style(label, "JOIN", 21, WHITE)
