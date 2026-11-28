@@ -39,6 +39,27 @@
   ],
   "releases": [
     {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.25.2",
+      "tag": "launcher-v0.25.2",
+      "title": "Join links to private games",
+      "date": "2026-11-28",
+      "summary": "A join link to a private game now opens it, instead of saying the game has ended.",
+      "body": "### Fixed\n\n- **Links to private games.** MJOLNIR mods 0.62.0 lets a host share a link\n  to a private game. The launcher looked every link's game up in the public\n  list first, and a private game is in no list, so it stopped there with\n  \"That game has ended or is no longer listed\". It now asks the hub for the\n  game the link names. Links to public games, and join codes typed into FIND\n  GAMES, already worked.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Links to private games. MJOLNIR mods 0.62.0 lets a host share a link to a private game. The launcher looked every link's game up in the public list first, and a private game is in no list, so it stopped there with \"That game has ended or is no longer listed\". It now asks the hub for the game the link names. Links to public games, and join codes typed into FIND GAMES, already worked."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.25.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.25.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.25.2"
+    },
+    {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
       "version": "0.62.0",
