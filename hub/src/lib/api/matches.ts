@@ -866,11 +866,16 @@ export function registerMatchRoutes(app: OpenAPIHono<ApiEnv>) {
       }
       // A listing still up must be the caller's. One already swept proves
       // nothing either way.
-      const lobby = await c.env.DB.prepare(`SELECT host_user_id FROM lobbies WHERE id = ?1`)
+      const lobby = await c.env.DB.prepare(`SELECT host_user_id, unlisted FROM lobbies WHERE id = ?1`)
         .bind(body.lobby_id)
-        .first<{ host_user_id: string }>();
+        .first<{ host_user_id: string; unlisted: number }>();
       if (lobby && lobby.host_user_id !== auth.user.id) {
         return c.json({ error: "forbidden", message: "Not this listing's host." }, 403);
+      }
+      // A private game with a join code has a row too, and stays out of the
+      // public history whatever its host's game sends.
+      if (lobby && lobby.unlisted === 1) {
+        return c.json({ error: "forbidden", message: "A private game's matches are not public." }, 403);
       }
       const id = crypto.randomUUID();
       await c.env.DB.batch(reportStatements(c.env.DB, id, auth.user.id, body));
