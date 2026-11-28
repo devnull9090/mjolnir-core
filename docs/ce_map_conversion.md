@@ -1100,6 +1100,21 @@ How it reaches the game:
    settings line, and only then: a line without the key means CUSTOM, so an
    older loader still reads it. A Halo 2 map has no generic kit and keeps
    its own.
+
+   Halo 2's own choice is there too (MJOLNIRLobby 0.36.0): PRIMARY WEAPON
+   and SECONDARY WEAPON, each MAP DEFAULT, NONE or a weapon of the game's
+   multiplayer weapon list. A named weapon travels as the variant's own
+   trait value (`trait.primary_weapon`, `trait.secondary_weapon`: the
+   weapon's place in the list, 255 for none), and MAP DEFAULT writes
+   nothing. The loader needed no change: it writes the kit first and the
+   host's line after it, so a named weapon replaces the kit's on any map,
+   CUSTOM or GENERIC, with a kit or without. Seen on two PCs (2026-11-28):
+   Lockout, whose kit is an SMG, with a battle rifle and a magnum; Blood
+   Gulch CTF, whose kit is an assault rifle and a pistol, with NONE and a
+   shotgun, each player holding the shotgun alone. The other thirteen
+   weapons were each spawned with once, alone on Lockout, two a match: every
+   value gave the weapon the option names. Place 13, FUEL ROD GUN, is the
+   game's `flak_cannon` tag.
 5. **The variant.** The shipped variants still name the assault rifle, so a
    map without a kit plays as before. When a match starts,
    MJOLNIRLevelLoader writes the traits of the kit for the game's family into
@@ -1142,11 +1157,16 @@ takes the weapons, equipment, vehicle times, sets and kits of a freshly
 generated level, keeps everything else the pack ships, and rebakes the
 scenario alone.
 
-Not done: Halo 2's own starting weapon choices (a named primary and
-secondary weapon) are not in GAME SETTINGS, and neither are CE's weapon sets,
-which also change a generic kit (Classic Rockets starts everyone with a
-rocket launcher); FORGE, which runs the sandbox engine's own variant, spawns
-its usual kit; and bots keep the weapons their squads were baked with.
+Not done: CE's weapon sets are not in GAME SETTINGS, which also change a
+generic kit (Classic Rockets starts everyone with a rocket launcher); Halo
+2's "random" starting weapon is not offered, the value being untried; and
+bots keep the weapons their squads were baked with.
+
+FORGE runs the sandbox engine's own variant, which the loader does not
+patch. A FORGE player still spawns with the kit baked into the scenario's
+first starting profile, the one most of the map's game types share: on Blood
+Gulch (2026-11-28) a plasma pistol and no grenades. The host's STARTING
+EQUIPMENT choice does not reach it.
 
 ### Health packs
 
