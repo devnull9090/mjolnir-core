@@ -95,7 +95,7 @@ class WaterPreservationTests(unittest.TestCase):
 
             args = argparse.Namespace(work=str(root / "work"), out=str(root / "out"),
                 paks=str(paks), version="0.3.0-beta.1", version_bump="minor",
-                bake_only=False, sign=False, runtime="^1.16.0")
+                bake_only=False, sign=False, runtime="^1.16.0", replace=[])
             with patch.object(add_bots, "run", side_effect=run), patch.object(
                 add_bots, "packages", return_value=["BSP.uasset", "map-scenario.uasset", "map-scenario.ubulk"]):
                 result = add_bots.one(str(source), args, {"count": 15})
