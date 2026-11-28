@@ -5659,13 +5659,16 @@ static void post_join_state(int open) {
     }
     if (!((const unsigned **)update)[LOBBY_UPDATE_LOCK] && !flags_text[0]) return;
     hr = post(lobby, (void *)owner, update, NULL, NULL);
-    fireteam_log("lobby: %s for %p: lock %s, _flags %s: 0x%08lx", open ? "made public" : "made private", lobby,
+    fireteam_log("lobby: %s for %p: lock %s, _flags %s: 0x%08lx", open ? "opened to joins" : "closed to joins", lobby,
                  ((const unsigned **)update)[LOBBY_UPDATE_LOCK] ? (lock ? "locked" : "open") : "left",
                  flags_text[0] ? flags_text : "left", (unsigned long)hr);
 }
 
-/* native\keep_lobby.txt: "1" while the host's game is public (games.lua), so the
-   game cannot leave its lobby (a match started alone would); "0" otherwise.
+/* native\keep_lobby.txt: "1" while the host's game is open to joins by
+   connection string (games.lua): a public game, or a private one whose host
+   made a join code. The game then cannot leave its lobby (a match started
+   alone would); "0" otherwise. "Open" here is about joining, not about being
+   listed: only a public game is in FIND GAMES.
    A second number, 1 in a match: making the game public opens its lobby at
    once, and making it private mid-match closes it again (post_join_state).
    Private in the menu changes nothing there: the game posts no update on the
@@ -5690,8 +5693,8 @@ __declspec(dllexport) int mjolnir_keep_lobby(void *L) {
     }
     InterlockedExchange(&join_in_progress, jip ? 1 : 0);
     if (!jip) fireteam_log("login: joins into a match under way are off (join_in_progress.txt)");
-    fireteam_log("lobby: keep while public: %s; a host alone: %s", value ? "yes" : "no", online_alone());
-    if (value) fireteam_log("PreLogin (joins into a public match under way): %s", hook_pre_login_slots());
+    fireteam_log("lobby: kept open to joins: %s; a host alone: %s", value ? "yes" : "no", online_alone());
+    if (value) fireteam_log("PreLogin (joins into an open match under way): %s", hook_pre_login_slots());
     if (was != (value ? 1 : 0) && (value || in_match)) {
         __try {
             post_join_state(value != 0);

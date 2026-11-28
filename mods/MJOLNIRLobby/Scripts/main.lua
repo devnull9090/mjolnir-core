@@ -2473,7 +2473,7 @@ function joinWanted()
     end
     for _, g in ipairs(Found.all) do
         if g.id == wanted.lobby then
-            log("join link: joining " .. tostring(g.name or g.host) .. "'s listed game")
+            log("join link: joining the listed game " .. tostring(g.name or g.host))
             Found.chosen, Found.hovered = g, nil
             drawFind()
             joinGame(g)
