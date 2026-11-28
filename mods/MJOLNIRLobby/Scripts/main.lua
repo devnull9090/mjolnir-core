@@ -246,6 +246,14 @@ modesFor = function(map)
             out[#out + 1] = mode
         end
     end
+    -- A map with a game type made for it offers that and nothing else: the
+    -- map lists the engine it runs on (King of the Hill, for Pelican
+    -- Warfare's), not game types it can be played with (modes.lua, Modes.own).
+    local own = {}
+    for _, mode in ipairs(out) do
+        if mode.maps and mode.maps[map.code] then own[#own + 1] = mode end
+    end
+    if #own > 0 then return own end
     return out
 end
 end
@@ -1260,7 +1268,7 @@ local function defaultGame()
     chosen = chosen or maps[1]
     if not chosen then return nil, nil end
     local modes = modesFor(chosen)
-    local mode = modes[1]
+    local mode = MODES.first(modes, chosen.code)
     for _, m in ipairs(modes) do
         if m.id == modeId then mode = m end
     end
@@ -1712,10 +1720,15 @@ end
 local function pickMap(map)
     if not map then return end
     local keep
-    for _, m in ipairs(modesFor(map)) do
+    local modes = modesFor(map)
+    for _, m in ipairs(modes) do
         if Pick.mode and m.id == Pick.mode.id then keep = m end
     end
-    Pick.map, Pick.mode = map, keep or modesFor(map)[1]
+    -- Coming from another map, a map with a game type of its own opens on
+    -- it, whatever was being played (MODES.own); the game type in hand is
+    -- kept otherwise, and when picking among this map's own.
+    local arrived = not (Pick.map and Pick.map.code == map.code)
+    Pick.map, Pick.mode = map, (arrived and MODES.own(modes, map.code)) or keep or MODES.first(modes, map.code)
     drawSelect()
 end
 
@@ -2733,7 +2746,7 @@ local SELECT_EVENTS = {
                             for _, m in ipairs(modesFor(map)) do
                                 if m.id == modeId then Pick.mode = m end
                             end
-                            Pick.mode = Pick.mode or modesFor(map)[1]
+                            Pick.mode = Pick.mode or MODES.first(modesFor(map), map.code)
                         end
                     end
                     drawSelect()
@@ -5132,7 +5145,7 @@ local AUTO = {
         end
         local map = mapByCode(string.upper(args[1] or ""))
         if not map then return autoState({ result = "error no installed map " .. tostring(args[1]) }) end
-        local mode = modeById(map, args[2] or "slayer") or modesFor(map)[1]
+        local mode = modeById(map, args[2] or "slayer") or MODES.first(modesFor(map), map.code)
         if not mode then return autoState({ result = "error no mode for " .. map.code }) end
         Game.map, Game.mode = map, mode
         saveGame()

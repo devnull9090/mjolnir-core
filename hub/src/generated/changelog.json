@@ -62,6 +62,27 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.62.2",
+      "tag": "mods-v0.62.2",
+      "title": "Pelican Warfare's map offers only Pelican Warfare",
+      "date": "2026-11-28",
+      "summary": "Picking the Pelican Warfare map could start it as plain King of the Hill, which left every player at a black screen. The map now offers only its own game type.",
+      "body": "### Fixed\n\nIn MJOLNIRLobby 0.38.2.\n\n- **Black screen on Pelican Warfare.** A host who switched to the Pelican\n  Warfare map from another map got King of the Hill as the game type, and\n  the picker offered King, Crazy King and Team King beside Pelican Warfare.\n  The map is built for Pelican Warfare alone: started as anything else,\n  the match loaded and everyone sat at a black screen. A map that has a\n  game type made for it now offers that game type and no other, and opens\n  on it whatever was being played before.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Black screen on Pelican Warfare. A host who switched to the Pelican Warfare map from another map got King of the Hill as the game type, and the picker offered King, Crazy King and Team King beside Pelican Warfare. The map is built for Pelican Warfare alone: started as anything else, the match loaded and everyone sat at a black screen. A map that has a game type made for it now offers that game type and no other, and opens on it whatever was being played before."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.62.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.2"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.62.1",
       "tag": "mods-v0.62.1",
       "title": "The lobby no longer says a downloaded map is missing",
