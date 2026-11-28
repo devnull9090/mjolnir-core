@@ -1526,8 +1526,12 @@ def build_map_select():
     widget(bp, unreal.VerticalBox, "ModeTrayStack", "ModeTray")
     caption_size = sized(bp, "ModeCaptionSize", "ModeTrayStack", height=84)
     caption = widget(bp, unreal.HorizontalBox, "ModeCaption", caption_size.get_name())
-    tag_size = sized(bp, "ModeTagSize", caption.get_name(), width=300)
+    # At least 300 wide, wider for a long name (PELICAN WARFARE), which would
+    # otherwise draw over the description beside it.
+    tag_size = widget(bp, unreal.SizeBox, "ModeTagSize", caption.get_name())
+    tag_size.set_min_desired_width(300)
     middle(tag_size)
+    tag_size.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 24, 0))
     tag = widget(bp, unreal.VerticalBox, "ModeTag", tag_size.get_name())
     mode_name = widget(bp, unreal.TextBlock, "ModeName", tag.get_name())
     text_style(mode_name, "", 26, WHITE)
