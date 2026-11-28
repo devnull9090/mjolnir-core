@@ -239,4 +239,108 @@ check(pumpedLobby.Header.alpha == 1, "pump settles Header to alpha 1")
 check(pumpedLobby.MenuSize.alpha == 1, "pump settles MenuSize to alpha 1")
 check(not pumped.busy() and #scheduled == 0, "pump stops rescheduling when idle")
 
+-- One adoption a screen: the lobby is adopted by pushScreen, by adoptLobby and
+-- by the watch for new lobbies, all within a tenth of a second.
+local LOBBY_PATH = "/Game/MJOLNIR/UI/WBP_MJOLNIRLobby.WBP_MJOLNIRLobby_C"
+local cues, clock2, jobs = {}, 100.0, {}
+local q = Polish.new({
+    valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
+    clock = function() return clock2 end,
+    noKeyBind = true,
+    loadAsset = function(path) return fakeFonts[path] end,
+    playSound = function(cue) cues[#cues + 1] = cue return true end,
+    schedule = function(ms, fn) jobs[#jobs + 1] = { ms = ms, fn = fn } end,
+})
+local opened = fakeWidget()
+opened.Title = fakeWidget(72)
+opened.Header = fakeWidget()
+opened.bIsActive = true
+q.adopt(opened, LOBBY_PATH)
+check(#cues == 1 and cues[1] == "Open" and opened.Header.alpha == 0, "the first adoption opens the screen")
+clock2 = clock2 + 0.1
+opened.Header.alpha = 0.5   -- as the entrance stands a tenth of a second in
+q.adopt(opened, LOBBY_PATH)
+q.adopt(opened, LOBBY_PATH)
+check(#cues == 1, "a screen adopted again within a moment plays Open once")
+check(opened.Header.alpha == 0.5, "and its entrance is not started again")
+-- A later widget at the same address is a new screen: its fonts are set.
+clock2 = clock2 + 2.0
+opened.Title.fontSet = nil
+q.adopt(opened, LOBBY_PATH)
+check(#cues == 2 and opened.Title.fontSet ~= nil, "the same address a while later is adopted afresh, fonts and all")
+
+-- A button the widget binds OnHovered alone on: the sound, and no pose that
+-- nothing would undo.
+check(Polish.hoverMoves("Start") and Polish.hoverMoves("Page0") and Polish.hoverMoves("PlayerCardKick"),
+    "buttons with an un-hover move")
+for _, key in ipairs({ "Vote0", "Tab2", "Discord", "MapTile", "ModeTile", "RulesButton" }) do
+    check(not Polish.hoverMoves(key), key .. " has no un-hover: a sound only")
+end
+local function drain()   -- run the pump until it stops by itself
+    local n = 0
+    while #jobs > 0 and n < 400 do
+        clock2 = clock2 + 0.05
+        table.remove(jobs, 1).fn()
+        n = n + 1
+    end
+end
+drain()
+local tiles = fakeWidget()
+tiles.Vote0 = fakeWidget()
+tiles.DiscordLabel = fakeWidget()
+clock2 = clock2 + 5.0
+check(q.onEvent(tiles, "btn_hover:Vote0", "postgame") == true and cues[#cues] == "Hover", "a vote tile's hover is heard")
+clock2 = clock2 + 1.0
+check(q.onEvent(tiles, "btn_hover:Discord", "lobby") == true, "Discord's hover is consumed")
+clock2 = clock2 + 1.0
+q.frame(clock2)
+check(tiles.Vote0.sx == 1 and tiles.DiscordLabel.tx == 0, "neither is left enlarged or shifted")
+
+-- The vote bar: a held vote is drawn once and the pump stops; the bar alone
+-- steps at 30 Hz; a frame with nothing changed writes nothing.
+drain()
+check(not q.busy() and #jobs == 0, "nothing runs with no track and no vote")
+local vote = fakeWidget()
+vote.VoteBarFillSize = fakeWidget()
+vote.VoteBarSpark = fakeWidget()
+local widths = 0
+local setWidth = vote.VoteBarFillSize.SetWidthOverride
+vote.VoteBarFillSize.SetWidthOverride = function(self, v) widths = widths + 1 return setWidth(self, v) end
+q.trackVote(vote, { active = true, left = 12, leftAt = clock2, total = 20, held = false, barWidth = 900 })
+check(#jobs == 1 and jobs[1].ms == Polish.VOTE_STEP_MS, "the vote bar alone steps at 33 ms")
+table.remove(jobs, 1).fn()
+check(widths == 1 and vote.VoteBarFillSize.width == 540, "the bar is drawn")
+check(#jobs == 1 and q.busy(), "a draining bar keeps the pump")
+table.remove(jobs, 1).fn()   -- the same instant: the width has not changed
+check(widths == 1, "an unchanged width is not written again")
+q.trackVote(vote, { active = true, left = 12, leftAt = clock2, total = 20, held = true, barWidth = 900 })
+check(#jobs == 1, "a held vote is drawn once")
+table.remove(jobs, 1).fn()
+check(vote.VoteBarSpark.vis == 1, "its spark is hidden")
+check(not q.busy() and #jobs == 0, "and the pump stops for as long as it is held")
+q.trackVote(vote, { active = true, left = 11, leftAt = clock2, total = 20, held = false, barWidth = 900 })
+check(q.busy() and #jobs == 1, "the release wakes it")
+q.trackVote(vote, nil)
+drain()
+check(not q.busy() and #jobs == 0, "a vote that ended leaves nothing running")
+
+-- A screen left by its own BACK is not what a later Escape backs out of.
+local escCues = {}
+local e = Polish.new({
+    valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
+    clock = function() return clock2 end,
+    noFrameHook = true,
+    noKeyBind = true,
+    loadAsset = function() return nil end,
+    playSound = function(cue) escCues[#escCues + 1] = cue return true end,
+})
+local left = fakeWidget()
+left.bIsActive = true
+e.adopt(left, LOBBY_PATH)
+e.onEvent(left, "back", "lobby")
+left.bIsActive = false
+local before = #escCues
+clock2 = clock2 + 30
+check(e.onEscapeKey() == false and #escCues == before, "Escape after BACK closed the screen plays nothing")
+
 print(string.format("UI polish: %d checks passed", checks))

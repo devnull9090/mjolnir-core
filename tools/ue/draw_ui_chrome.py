@@ -460,7 +460,7 @@ def main():
         dest = args.out / f"{name}.png"
         img.save(dest, "PNG")
         rendered[name] = img
-        print(f"wrote {dest.relative_to(OUT.parents[3])} ({img.width}x{img.height})")
+        print(f"wrote {dest} ({img.width}x{img.height})")
 
     if args.sheet:
         cols = 4
