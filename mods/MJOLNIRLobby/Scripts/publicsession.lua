@@ -10,13 +10,21 @@ function Session.validId(id)
     return type(id) == "string" and #id >= 1 and #id <= 64 and id:match("^[A-Za-z0-9%-]+$") ~= nil
 end
 
+--- Join codes, as the hub makes them (hub/src/lib/api/lobby.ts): eight
+--- characters with no look-alikes (no 0 or O, no 1, I or L). `code` when it
+--- is one, else nil.
+function Session.validCode(code)
+    if type(code) == "string" and #code == 8 and code:match("^[A-HJKMNP-Z2-9]+$") then return code end
+    return nil
+end
+
 function Session.new()
     return setmetatable({ generation = 0 }, Session)
 end
 
 function Session:clear()
     self.generation = self.generation + 1
-    self.id, self.received, self.checked, self.listing = nil, nil, nil, nil
+    self.id, self.received, self.checked, self.listing, self.code = nil, nil, nil, nil, nil
     self.checking, self.nextCheck = false, 0
 end
 
@@ -52,6 +60,8 @@ function Session:receive(fields, now)
     self.pending, self.pendingUntil = nil, nil
     self.received = now
     self.joinable = fields[2] == "1"
+    -- The public game's join code (a host from before codes sends none).
+    self.code = Session.validCode(fields[5])
     self.players = tonumber(fields[3])
     self.maxPlayers = tonumber(fields[4])
 end
