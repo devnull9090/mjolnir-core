@@ -1111,7 +1111,10 @@ How it reaches the game:
    CUSTOM or GENERIC, with a kit or without. Seen on two PCs (2026-11-28):
    Lockout, whose kit is an SMG, with a battle rifle and a magnum; Blood
    Gulch CTF, whose kit is an assault rifle and a pistol, with NONE and a
-   shotgun, each player holding the shotgun alone.
+   shotgun, each player holding the shotgun alone. The other thirteen
+   weapons were each spawned with once, alone on Lockout, two a match: every
+   value gave the weapon the option names. Place 13, FUEL ROD GUN, is the
+   game's `flak_cannon` tag.
 5. **The variant.** The shipped variants still name the assault rifle, so a
    map without a kit plays as before. When a match starts,
    MJOLNIRLevelLoader writes the traits of the kit for the game's family into
