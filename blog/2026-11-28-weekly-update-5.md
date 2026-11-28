@@ -1,13 +1,15 @@
-# Weekly update 5: maps hand out their own starting weapons, the Covenant join Pelican Warfare, and Saturday's playtest
+# Weekly update 5: maps hand out their own starting weapons, share links and new menus, the Covenant join Pelican Warfare, and Saturday's playtest
 
 **Author:** MJOLNIR Core
-**Summary:** 45 maps now spawn you with the weapons their original did, per game type. Pelican Warfare gains reinforcement waves, moving zones and Covenant drops, and maps draw properly on cards without ray tracing. Join Saturday's playtest and help us test it all.
+**Summary:** 45 maps now spawn you with the weapons their original did. Share a link to your game or a join code for a private one, in redrawn menus. Pelican Warfare gains waves, moving zones and Covenant drops. Join Saturday's playtest.
 **Tags:** weekly-update, multiplayer, maps, performance
 **Image:** /blog-images/weekly-update-5/featured.jpg
 
 The converted maps now play the way their originals did from the first spawn. Blood Gulch Slayer starts you with a plasma pistol, Lockout with an SMG, and Tombstone with a battle rifle and an SMG. That went out this morning across 45 maps.
 
 Pelican Warfare got its second round: reinforcement waves, zones that move each match, and Covenant Spirits that drop squads into the fight. We also spent the week on a slower test PC with a GTX 1080 Ti, and fixed a run of problems that only show on cards without hardware ray tracing.
+
+Then, this afternoon, the menus changed: the lobby and its screens are redrawn in the game's own style, a public game has a link you can paste into Discord, and a private game can have a join code.
 
 Most of it has only run on our two test PCs, and none of it has had a full lobby of real players yet. Saturday's playtest is where we find out.
 
@@ -21,8 +23,8 @@ We play every Saturday at this time, so if you can't make this one, come to the 
 
 ### Before you join
 
-1. **Open the [launcher](/download) early and let it update.** It updates itself to 0.25.1 first, then brings your mods to 0.60.0 and the CE runtime to 1.27.0 (about 370 MB). 45 maps were updated this morning; if you have them all, that's about 2 GB.
-2. **Update Pelican Warfare to 0.1.3** (about 690 MB). The new waves and Covenant need the new map and the new mods together.
+1. **Open the [launcher](/download) early and let it update, with the game closed.** It updates itself to 0.25.2 first, then brings your mods to 0.62.2 and the CE runtime to 1.29.1 (about 370 MB). 45 maps were updated this morning; if you have them all, that's about 2 GB.
+2. **Update Pelican Warfare to 0.1.4** (about 690 MB). The new waves and Covenant need the new map and the new mods together.
 3. **Start the game from the launcher, not from Steam.** Since mods 0.55.0, a game with third-party mods in its folder can't join or host public multiplayer. The launcher moves those mods aside while you play; Steam doesn't.
 
 ### What to test
@@ -36,8 +38,12 @@ We'll start with Pelican Warfare, then play Blood Gulch, Lockout and Tombstone.
 5. **Halo 2 maps' own kits.** On Lockout you should spawn with an SMG, and battle rifles should be lying where Halo 2 put them, not assault rifles. Take a battle rifle and keep it: a new one should appear in its spot within about a minute. On Tombstone you should spawn with a battle rifle and an SMG.
 6. **CTF layouts.** On Wizard, Derelict, Infinity, Prisoner and Longest, CTF places its own weapons, separate from Slayer's. On Wizard, CTF should start you with a shotgun and Slayer with a plasma pistol, and the weapons lying around should differ between the two.
 7. **No ray tracing? We want you.** If your graphics card has no hardware ray tracing (a GTX 10-series, for example), or you play at Low or Medium: maps like Battle Creek and Gemini should be lit, not black. Your weapon should be lit, the flashlight should light the dark without whiting out the screen, and Death Island's beach should look like sand, not white.
-8. **Finding the game.** The host's game should be listed in FIND GAMES and on the launcher's new Home screen under public games. Join from either.
+8. **Finding the game.** The host's game should be listed in FIND GAMES and on the launcher's new Home screen under public games. Join from either. We'll also post the game's share link in Discord: click it, press Join game on the page, and the launcher should take you in.
 9. **Your current name.** If you changed your Discord name, use Refresh from Discord in the launcher's account menu (your name, top right). Your new name should show in the match within five minutes, without restarting the game.
+10. **The new menus.** The lobby, map and game type pickers, FIND GAMES, game settings, the scoreboard and the post-game screen have a new look, with the game's own fonts and menu sounds. Tell us about text that doesn't fit its box, a button that looks off, or a sound that's too loud. Click or right-click a player in the lobby: their card should show their hub picture and record.
+11. **Share links and join codes.** Host a private game, press JOIN CODE in the lobby, and send the copied link to a friend: they should get in, and your game should not appear in FIND GAMES. The code should show as dots until you press the eye. In FIND GAMES, typing a code into JOIN WITH CODE should join too.
+12. **Choose the starting weapons.** In GAME SETTINGS on the ITEMS page, set PRIMARY WEAPON to battle rifle on any map. Everyone, joiners included, should spawn with one.
+13. **Downloading a map in the lobby.** If the host picks a map you don't have, DOWNLOAD MAP should install it without leaving the game, and the lobby should stop saying the map is missing once it's in.
 
 Weekly update 4's list still stands for anything we didn't reach last week, above all the four Halo 2 remasters with a full lobby. It's in [weekly update 4](/blog/weekly-update-4).
 
@@ -50,6 +56,7 @@ Until this week, every converted map spawned you with an assault rifle and four 
 - **Most Halo 2 maps** start you with an SMG. Midship and Waterworks give a plasma rifle, and Tombstone a battle rifle and an SMG.
 - **Halo 1 maps** give each game type its own kit. Blood Gulch gives an assault rifle and a pistol in CTF, and a plasma pistol and no grenades in everything else. That's what Halo 1's standard Slayer did; the assault rifle and pistol everywhere came from its "Pro" game types.
 - **STARTING EQUIPMENT**, Halo 1's own host option, is back in GAME SETTINGS on the ITEMS page. CUSTOM, the default, is each map's own kit. GENERIC gives an assault rifle, a pistol and grenades on every Halo 1 map. Halo 2 maps keep their own kit either way.
+- **PRIMARY WEAPON and SECONDARY WEAPON**, Halo 2's host options, are on the same page. MAP DEFAULT leaves a weapon to the map, NONE takes it away, or pick one of 16 weapons and everyone spawns with it on any map: battle rifle starts on Lockout, shotguns only on Blood Gulch ([0.61.0](/changelog/mods/0.61.0)).
 
 Three more things came along with it, all from the original maps' own data:
 
@@ -63,6 +70,22 @@ Three more things came along with it, all from the original maps' own data:
 
 The update covers 45 maps: 25 Halo 2 maps, the 19 Halo 1 maps and Coldsnap. Night Lockout and Yoyorast Island still start you with the assault rifle for now. A host's own game settings still apply on top of a map's kit. The [mods 0.60.0 changelog](/changelog/mods/0.60.0) has the details.
 
+## Share links, join codes and new menus
+
+This went out on Saturday afternoon, a few hours before the playtest.
+
+- **SHARE LINK.** A public game's lobby has a new row under PUBLIC GAME. Press it and a link to your game is on your clipboard. Paste it into Discord: it opens a page that shows the game, with one Join button that starts MJOLNIR and takes the player in, downloading the map first if they lack it. Guests have the row too, and in a match it's COPY SHARE LINK in the HOST MENU.
+- **JOIN CODE.** A private game stays private: it's in no list, and nothing about it leaves your PC until you ask for a code. Press the row to get one. The code shows as dots until you press the eye, so it's safe on screen while you stream, and pressing the row copies the link without showing it. To end a code that got out, switch the game to PUBLIC and back.
+- **JOIN WITH CODE.** FIND GAMES has a box for a code or a pasted link. What you type is hidden until you press the eye.
+- **New menus.** The lobby and the screens around it are redrawn in the game's own glass style, with its fonts and menu sounds.
+- **A player card.** Click or right-click a player in the lobby for their hub picture, career record, profile and a report button. The host also gets KICK and BAN.
+
+![The lobby's join code row, with the code hidden](/blog-images/weekly-update-5/join-code.jpg)
+
+*A private game's join code in the lobby, hidden until you press the eye.*
+
+The [mods 0.62.0 changelog](/changelog/mods/0.62.0) has the rest. Private links need launcher 0.25.2, which the launcher installs by itself.
+
 ## Pelican Warfare: waves, moving zones and the Covenant
 
 [Pelican Warfare](/blog/pelican-warfare) came out last Saturday. This week it became a longer fight:
@@ -75,7 +98,10 @@ The update covers 45 maps: 25 Halo 2 maps, the 19 Halo 1 maps and Coldsnap. Nigh
 - **Voices.** An AI companion talks you through the warmup, the drop and Covenant contacts, and an announcer calls the zones. Both are original synthetic voices.
 - **Slower captures.** A neutral zone takes 15 seconds instead of 8, and an enemy's zone 30.
 
-Map 0.1.3 also draws the distant mountains in pieces the game can skip when you're not looking at them, which saves up to about 2.5 ms a frame on a GTX 1080 Ti looking out from the centre.
+- **Everyone sees your parachute.** Other players' packs and canopies were invisible, and joiners could lose their own after respawning. Both are fixed ([0.61.1](/changelog/mods/0.61.1)).
+- **Only its own game type.** Switching to the map from another one could start it as King of the Hill, which left everyone at a black screen. The map now offers Pelican Warfare and nothing else ([0.62.2](/changelog/mods/0.62.2)).
+
+Map 0.1.4 carries new companion and announcer lines. Map 0.1.3 also draws the distant mountains in pieces the game can skip when you're not looking at them, which saves up to about 2.5 ms a frame on a GTX 1080 Ti looking out from the centre.
 
 ![Pelican Warfare's valley from the air](/blog-images/pelican-warfare/valley.webp)
 
@@ -119,10 +145,10 @@ The [docs](/docs) now have search, sections and 43 more pages, and an audit fixe
 
 | Product | Now at | Notes |
 | --- | --- | --- |
-| Code mods | [0.60.0](/changelog/mods/0.60.0) | From 0.54.0, through [0.54.1](/changelog/mods/0.54.1), [0.55.0](/changelog/mods/0.55.0), [0.56.0](/changelog/mods/0.56.0), [0.57.0](/changelog/mods/0.57.0), [0.57.1](/changelog/mods/0.57.1), [0.58.0](/changelog/mods/0.58.0) and [0.59.0](/changelog/mods/0.59.0) to [0.59.3](/changelog/mods/0.59.3) |
-| CE runtime | 1.27.0 | From 1.24.0. The launcher installs it |
-| Launcher | [0.25.1](/changelog/launcher/0.25.1) | From 0.24.1. A new Home screen |
-| Pelican Warfare | 0.1.3 | From 0.1.1. Waves, moving zones, the Covenant |
+| Code mods | [0.62.2](/changelog/mods/0.62.2) | From 0.54.0, through [0.54.1](/changelog/mods/0.54.1), [0.55.0](/changelog/mods/0.55.0), [0.56.0](/changelog/mods/0.56.0), [0.57.0](/changelog/mods/0.57.0), [0.57.1](/changelog/mods/0.57.1), [0.58.0](/changelog/mods/0.58.0), [0.59.0](/changelog/mods/0.59.0) to [0.59.3](/changelog/mods/0.59.3), [0.60.0](/changelog/mods/0.60.0), [0.61.0](/changelog/mods/0.61.0), [0.61.1](/changelog/mods/0.61.1), [0.62.0](/changelog/mods/0.62.0) and [0.62.1](/changelog/mods/0.62.1) |
+| CE runtime | 1.29.1 | From 1.24.0. The new menus and the player card. The launcher installs it |
+| Launcher | [0.25.2](/changelog/launcher/0.25.2) | From 0.24.1. A new Home screen, and join links to private games |
+| Pelican Warfare | 0.1.4 | From 0.1.1. Waves, moving zones, the Covenant, new voice lines |
 | 45 maps | | Starting weapons and game-type pickups, 28 November |
 | CLI | [0.13.0](/changelog/cli/0.13.0) | No change this week |
 | Tag editor | [0.25.0](/changelog/tag-editor/0.25.0) | No change this week |
