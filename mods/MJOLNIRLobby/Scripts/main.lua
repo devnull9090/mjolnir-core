@@ -1742,6 +1742,14 @@ local function openMapSelect()
         log("map select: could not push " .. SELECT_CLASS)
         return
     end
+    -- A UI container from before 2026-11-28 holds the game type's name to a
+    -- fixed 300 wide, so a long one (PELICAN WARFARE) drew over the
+    -- description: let it grow, with a gap before the description.
+    pcall(function()
+        Select.ModeTagSize:ClearWidthOverride()
+        Select.ModeTagSize:SetMinDesiredWidth(300)
+        Select.ModeTagSize.Slot:SetPadding({ Left = 0, Top = 0, Right = 24, Bottom = 0 })
+    end)
     drawSelect()
     -- The chosen map's row in view (the middle of the list), wherever it is.
     for i, map in ipairs(Pick.shown or {}) do
