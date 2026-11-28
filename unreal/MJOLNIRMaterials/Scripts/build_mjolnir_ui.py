@@ -1521,11 +1521,15 @@ def build_game_type_select(icons):
     for i in range(GAME_TYPE_BUTTONS):
         key = f"Mode{i}"
         button = widget(bp, unreal.Button, key, "ModeList")
-        row_button_style(button, padding=(20, 10, 20, 10))
+        # The row is 88 high. Its two lines (26 and 16 points in the fonts
+        # MJOLNIRLobby sets, Oxanium over Normative Pro) take 74, which a
+        # box of 68 spilt out of at the bottom. The box is 74 with 7 above
+        # and below, so the mark and the icon sit in the middle of the row.
+        row_button_style(button, padding=(20, 7, 20, 7))
         gap(button, bottom=8 if i < GAME_TYPE_BUTTONS - 1 else 0)
         if i >= 6:
             button.set_visibility(unreal.SlateVisibility.COLLAPSED)
-        row_size = sized(bp, key + "Size", key, height=68)
+        row_size = sized(bp, key + "Size", key, height=74)
         unpadded(row_size)
         row_size.get_editor_property("slot").set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_FILL)
         row = widget(bp, unreal.HorizontalBox, key + "Row", row_size.get_name())
@@ -1544,6 +1548,10 @@ def build_game_type_select(icons):
         words = widget(bp, unreal.VerticalBox, key + "Words", row.get_name())
         fill(words, 1)
         middle(words)
+        # A line's box has more room over its capitals than under its
+        # baseline (10 over the name, 5 under the line below it), so the
+        # words drawn 2 higher leave the same 15 above and below them.
+        words.set_render_translation(unreal.Vector2D(0.0, -2.0))
         label = widget(bp, unreal.TextBlock, key + "Label", words.get_name())
         text_style(label, "", 26, WHITE)
         label.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
