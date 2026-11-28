@@ -62,6 +62,27 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.62.1",
+      "tag": "mods-v0.62.1",
+      "title": "The lobby no longer says a downloaded map is missing",
+      "date": "2026-11-28",
+      "summary": "After a map finished downloading in the lobby, the line at the bottom still said it was not on this PC. It now clears.",
+      "body": "### Fixed\n\nIn MJOLNIRLobby 0.38.1.\n\n- **\"THIS MAP IS NOT ON THIS PC\" after the download.** When the host picked\n  a map you did not have, you downloaded it in the lobby and it installed,\n  but the line at the bottom of the lobby kept saying the map was not on\n  this PC. Nothing was wrong: the map was in and the match started. The\n  line was simply never replaced, so it read as if the download had failed\n  and had to be done again. It now goes back to the lobby's usual line as\n  soon as the map is in.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "\"THIS MAP IS NOT ON THIS PC\" after the download. When the host picked a map you did not have, you downloaded it in the lobby and it installed, but the line at the bottom of the lobby kept saying the map was not on this PC. Nothing was wrong: the map was in and the match started. The line was simply never replaced, so it read as if the download had failed and had to be done again. It now goes back to the lobby's usual line as soon as the map is in."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.62.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.62.0",
       "tag": "mods-v0.62.0",
       "title": "Share links and join codes",
