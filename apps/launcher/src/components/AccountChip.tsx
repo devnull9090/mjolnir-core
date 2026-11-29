@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ActionButton, useHub } from "@mjolnir/hub-kit";
 import { HUB_SITE } from "../hub/client";
+import DevLogsDialog from "./DevLogsDialog";
 
 /**
  * Who the launcher is signed in as, and how to change that. In the header on
@@ -10,12 +11,15 @@ import { HUB_SITE } from "../hub/client";
  * Browse Hub detail.
  *
  * Signed in, the header shows only the avatar and name; keys and sign-out sit
- * in a menu behind it, so the header is not a row of small links.
+ * in a menu behind it, so the header is not a row of small links. The menu
+ * also sends the game's logs to the developers (DevLogsDialog), which needs
+ * the sign-in.
  */
 export default function AccountChip() {
   const { user, ready, signIn, signOut, openUrl, refreshUser } = useHub();
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [sendingLogs, setSendingLogs] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
   // "Refresh from Discord" is a fresh Discord sign-in on the website (the hub
@@ -144,6 +148,17 @@ export default function AccountChip() {
             role="menuitem"
             onClick={() => {
               setOpen(false);
+              setSendingLogs(true);
+            }}
+            title="Zip your game's MJOLNIR logs and send them to the developers, to help fix a bug"
+            className="w-full text-left px-3 py-2 text-sm text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer"
+          >
+            Send developer logs
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
               signOut();
             }}
             title="Forget this account on this machine"
@@ -153,6 +168,7 @@ export default function AccountChip() {
           </button>
         </div>
       )}
+      {sendingLogs && <DevLogsDialog onClose={() => setSendingLogs(false)} />}
     </div>
   );
 }

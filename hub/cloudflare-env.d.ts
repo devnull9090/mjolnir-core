@@ -2,7 +2,7 @@
  * Bindings from wrangler.jsonc plus deployed secrets, as seen by
  * getCloudflareContext(). Keep in step with src/lib/api/bindings.ts.
  */
-import type { Ai, D1Database, Fetcher, R2Bucket, Vectorize } from "@cloudflare/workers-types";
+import type { Ai, D1Database, Fetcher, R2Bucket, SendEmail, Vectorize } from "@cloudflare/workers-types";
 
 declare global {
   interface CloudflareEnv {
@@ -17,6 +17,9 @@ declare global {
     DISCORD_CLIENT_SECRET?: string;
     DISCORD_PUBLIC_KEY?: string;
     JWT_SECRET?: string;
+    EMAIL?: SendEmail;
+    ADMIN_NOTIFY_EMAILS?: string;
+    NOTIFY_FROM?: string;
   }
 }
 

@@ -46,7 +46,7 @@ const Err = (description: string) => ({
  * there is no crash scope, and asking for one would turn away every launcher
  * signed in before it existed.
  */
-async function requireSignedIn(c: Ctx, bucket: string, limit: number) {
+export async function requireSignedIn(c: Ctx, bucket: string, limit: number) {
   const auth = await authenticate(c);
   if (!auth) throw new HTTPException(401, { res: c.json({ error: "unauthenticated" }, 401) });
   if (auth.user.role !== "admin" && !(await rateLimit(c, auth.subject, bucket, limit))) {
@@ -179,7 +179,7 @@ function isZip(bytes: Uint8Array): boolean {
 }
 
 /** The request body, refused past `max` before and after reading it. */
-async function readUpload(c: Ctx, max: number): Promise<Uint8Array> {
+export async function readUpload(c: Ctx, max: number): Promise<Uint8Array> {
   const declared = Number(c.req.header("content-length") ?? 0);
   if (declared > max) {
     throw new HTTPException(413, { res: c.json({ error: "too_large", message: `At most ${max} bytes.` }, 413) });

@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter};
 mod changelog;
 mod chunk_numbers;
 mod crash;
+mod devlogs;
 mod discord_launch;
 mod forge_packs;
 mod forge_shaders;
@@ -2319,6 +2320,8 @@ pub fn run() {
             crash::crash_send_dump,
             crash::crash_decline_dump,
             crash::crash_dismiss,
+            devlogs::dev_logs_preview,
+            devlogs::dev_logs_send,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

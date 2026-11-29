@@ -59,9 +59,14 @@ jobs:
           DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
           DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          # Who the hub's admin notices go to (src/lib/api/notify.ts), comma
+          # separated. Left out while the repository secret is unset: no mail.
+          ADMIN_NOTIFY_EMAILS: ${{ secrets.ADMIN_NOTIFY_EMAILS }}
         run: |
           jq -n '{DISCORD_CLIENT_ID: env.DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET: env.DISCORD_CLIENT_SECRET,
-                  DISCORD_PUBLIC_KEY: env.DISCORD_PUBLIC_KEY, JWT_SECRET: env.JWT_SECRET}' > "$RUNNER_TEMP/secrets.json"
+                  DISCORD_PUBLIC_KEY: env.DISCORD_PUBLIC_KEY, JWT_SECRET: env.JWT_SECRET}
+                 + (if (env.ADMIN_NOTIFY_EMAILS // "") != "" then {ADMIN_NOTIFY_EMAILS: env.ADMIN_NOTIFY_EMAILS} else {} end)' \
+            > "$RUNNER_TEMP/secrets.json"
           pnpm exec wrangler versions secret bulk "$RUNNER_TEMP/secrets.json" --message "Secrets for the deploy of ${GITHUB_SHA::8}"
           rm -f "$RUNNER_TEMP/secrets.json"
 
