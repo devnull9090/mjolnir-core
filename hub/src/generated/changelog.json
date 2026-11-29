@@ -41,6 +41,27 @@
     {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
+      "version": "0.26.0",
+      "tag": "launcher-v0.26.0",
+      "title": "Send your game's logs to the developers in one click",
+      "date": "2026-11-29",
+      "summary": "The account menu can now zip your game's MJOLNIR logs and send them to the developers, to help track down disconnects, crashes and other bugs.",
+      "body": "### Added\n\n- **Send developer logs.** In the account menu, beside Sign out. It shows\n  exactly which logs will go and what is in them, takes an optional note about\n  what happened, then zips and uploads them with a progress bar. Only the hub's\n  admins can read them, and they are kept for 90 days. Your Windows user name is\n  taken out of file paths before anything leaves your PC. Players are asked for\n  these after a playtest, when a bug only shows in the logs of the players who\n  saw it.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Send developer logs. In the account menu, beside Sign out. It shows exactly which logs will go and what is in them, takes an optional note about what happened, then zips and uploads them with a progress bar. Only the hub's admins can read them, and they are kept for 90 days. Your Windows user name is taken out of file paths before anything leaves your PC. Players are asked for these after a playtest, when a bug only shows in the logs of the players who saw it."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.26.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.26.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.26.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
       "version": "0.25.3",
       "tag": "launcher-v0.25.3",
       "title": "Tools icon",

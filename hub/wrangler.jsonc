@@ -51,6 +51,18 @@
       "remote": true
     }
   ],
+  // Mail to the admins (src/lib/api/notify.ts): today, a notice when a
+  // player sends developer logs from the launcher. Cloudflare Email Service,
+  // sending from the mjolnircore.com domain. The recipients are the
+  // ADMIN_NOTIFY_EMAILS secret (deploy-hub.yml), never this file. `remote`:
+  // local dev reaches the real binding only with MJ_REMOTE_BINDINGS=1, and
+  // the code carries on without it.
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "remote": true
+    }
+  ],
   "vars": {
     "SITE_URL": "https://mjolnircore.com",
     // Content uploads must carry a verifiable author signature: the
@@ -61,6 +73,8 @@
     "REQUIRE_SIGNED_UPLOADS": "1",
     // The mods bucket's public host. A release download redirects here
     // rather than streaming the archive through the Worker.
-    "MODS_PUBLIC_URL": "https://user-content.mjolnircore.com"
+    "MODS_PUBLIC_URL": "https://user-content.mjolnircore.com",
+    // The admin notices' sender (notify.ts).
+    "NOTIFY_FROM": "hub@mjolnircore.com"
   }
 }
