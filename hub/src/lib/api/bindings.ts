@@ -1,4 +1,4 @@
-import type { Ai, D1Database, Fetcher, R2Bucket, Vectorize } from "@cloudflare/workers-types";
+import type { Ai, D1Database, Fetcher, R2Bucket, SendEmail, Vectorize } from "@cloudflare/workers-types";
 
 /**
  * Worker bindings and secrets the API runs against, matching wrangler.jsonc
@@ -30,6 +30,13 @@ export interface HubBindings {
   MODS_PUBLIC_URL?: string;
   /** Discord snowflake of the account the OAuth callback seats as admin. */
   SUPER_ADMIN_DISCORD_ID?: string;
+  /** Cloudflare Email Service: mail to the admins (notify.ts). Optional,
+   *  because local dev connects it only with MJ_REMOTE_BINDINGS=1. */
+  EMAIL?: SendEmail;
+  /** Secret: who the admin notices go to, comma separated. Never in the repo. */
+  ADMIN_NOTIFY_EMAILS?: string;
+  /** The notices' sender, on the hub's domain (notify.ts DEFAULT_FROM when unset). */
+  NOTIFY_FROM?: string;
 }
 
 /** Hono type parameter: bindings plus per-request variables. */

@@ -414,6 +414,26 @@ export interface CrashReport {
   created_at: string;
 }
 
+/** Developer logs one player sent from the launcher. Admin-only. */
+export interface LogReport {
+  id: string;
+  user: { id: string; name: string; username: string };
+  /** The player's own words: what happened, and roughly when. */
+  note: string | null;
+  launcher_version: string | null;
+  file_count: number;
+  /** The files' bytes before zipping. */
+  raw_bytes: number | null;
+  /** The sender's offset from UTC in minutes, east positive: their logs are local time. */
+  utc_offset_minutes: number | null;
+  /** The sender's clock when sending, as they read it. */
+  sent_local: string | null;
+  /** Size of the stored zip; null until it is uploaded. */
+  bundle_bytes: number | null;
+  has_bundle: boolean;
+  created_at: string;
+}
+
 /** One field edit as a release's changes.json declares it. */
 export interface DeclaredField {
   field: string;

@@ -16,6 +16,7 @@ import type {
   BenchReport,
   BenchSummaryRow,
   CrashSignature,
+  LogReport,
   BannedPlayer,
   Comment,
   ConflictPair,
@@ -643,6 +644,17 @@ export class HubClient {
   /** Where a browser signed in as an admin downloads a report's bundle or full dump. */
   crashFileUrl(id: string, file: "bundle" | "dump"): string {
     return this.absolute(`${PREFIX}/admin/crash-reports/${encodeURIComponent(id)}/${file}`);
+  }
+
+  /** Developer logs players sent from the launcher, newest first. Admins only. */
+  async listLogReports(query: { before?: string; limit?: number } = {}): Promise<LogReport[]> {
+    const r = await this.call<{ reports: LogReport[] }>({ method: "GET", path: "/admin/log-reports", query });
+    return r.reports;
+  }
+
+  /** Where a browser signed in as an admin downloads a player's log zip. */
+  logReportFileUrl(id: string): string {
+    return this.absolute(`${PREFIX}/admin/log-reports/${encodeURIComponent(id)}/bundle`);
   }
 
   // ── Identity ────────────────────────────────────────────────────────
