@@ -239,6 +239,10 @@ jobs:
         shell: pwsh
         run: .\native\lobby\test-medals.ps1
 
+      - name: Test join in progress (a rejoining player waits or the stale machine is retired)
+        shell: pwsh
+        run: .\native\lobby\test-jip.ps1
+
       - name: Build mjolnir_frame_times.dll
         shell: pwsh
         run: .\native\frame_times\build.ps1

@@ -3152,6 +3152,7 @@ static unsigned char *watch_globals;
 static unsigned char *sim_game_globals(void);
 static void inject_players(void);
 static int inject_needed(void);
+static void jip_watch_tick(void);
 
 static void seats_tick(void);
 static void client_teams_tick(void);
@@ -3202,6 +3203,10 @@ static void __fastcall hook_main_tick(void) {
     if (jip_host_auto && ++inject_ticks % 30 == 0) {
         __try {
             seats_tick();
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        __try {
+            jip_watch_tick();
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
         __try {
@@ -3880,6 +3885,8 @@ static void hook_end_check_once(unsigned char *sim) {
     fireteam_log("game: end-of-match test %s (%d matches)", end_check_trampoline ? "hooked" : "not found", hits);
 }
 
+#include "jip_core.h"
+
 /* Join in progress, host side: put a joiner's players into the running game.
    A Blam game's machines and players come from its options at game start
    (sim 0x20f530: machine mask G+0x26c, 6-byte machine ids G+0x270 per peer,
@@ -3890,7 +3897,13 @@ static void hook_end_check_once(unsigned char *sim) {
    adds the joiner's machine (machine id 0x4d15a0, machine table 0x183a00),
    fills each of its players' option entries the way the pre-game handler
    does (0x55b2c0), creates them with player-new's join-in-progress flag set
-   and republishes the players parameter; on the simulation thread. */
+   and republishes the players parameter; on the simulation thread.
+   Measured on two PCs on 2026-11-29 (CU4 1121610), the simulation now does
+   this by itself: a joiner's machine went into the live table and its player
+   onto it in the same second, and a player who dropped and came back was
+   reattached, with the inject idle (49 of the 52 player-new calls in that
+   PC's log had returned -1). So the inject acts only on what the live table
+   lacks (jip_core.h), and never rewrites what the simulation put there. */
 typedef char(__fastcall *player_new_t)(int index, unsigned char *options, char joined_in_progress);
 typedef void(__fastcall *machines_update_t)(unsigned mask, unsigned char *identifiers);
 typedef void(__fastcall *machine_id_t)(unsigned char *peer, unsigned char *identifier);
@@ -3917,23 +3930,140 @@ static void log_game_players(const char *when, unsigned char *g) {
     fireteam_log("inject: %s: machines %05x, players%s", when, *(unsigned *)(g + 0x26c), at ? line : " none");
 }
 
-/* 1 when a hosted session in the in-game life cycle has a peer whose
-   membership players are not in the running game (simulation thread). */
+/* The live machine table (TLS +0xf0), which the machine-table update 0x183a00
+   writes and the simulation maintains from the session itself: mask +4,
+   identifiers +8 (JIP_ID_BYTES per peer index), the local machine's
+   identifier valid at +0x6e and its index at +0x78. NULL off the simulation
+   thread. jip_core.h says why the inject reads this and not the options copy. */
+static unsigned char *live_machines(void) {
+    return sim_tls_slot(0xf0);
+}
+
+/* A bit per machine index a live player is on (player records 0x4b0 apart in
+   the players table, TLS +0x30; in use when the salt at +0 is set; machine
+   index at +0x1a, -1 while detached). */
+static unsigned live_players_mask(void) {
+    unsigned char *players = sim_tls_slot(0x30);
+    unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
+    unsigned mask = 0;
+    for (int p = 0; data && p < 16; p++) {
+        unsigned char *record = data + (size_t)p * 0x4b0;
+        short machine = *(short *)(record + 0x1a);
+        if (*(unsigned short *)record && machine >= 0 && machine < JIP_PEERS) mask |= 1u << machine;
+    }
+    return mask;
+}
+
+/* The host's own machine in the live table; -1 if unknown. For the log. */
+static int host_machine_index(void) {
+    unsigned char *live = live_machines();
+    if (!live || !live[0x6e]) return -1;
+    int index = *(int *)(live + 0x78);
+    return index >= 0 && index < JIP_PEERS ? index : -1;
+}
+
+/* Appends to a fixed line buffer, dropping what does not fit. */
+static void line_add(char *line, size_t size, size_t *at, const char *format, ...) {
+    if (*at >= size) return;
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(line + *at, size - *at, format, args);
+    va_end(args);
+    if (n > 0) *at = *at + (size_t)n < size ? *at + (size_t)n : size;
+}
+
+/* One line with every machine the session or the game knows: each peer's
+   identifier, the options copy (G +0x26c/+0x270), the live table, and which
+   machine each live player is on (-1: detached). Written when the inject
+   adds or waits, which is when a playtest's log needs it. */
+static void log_machine_state(const char *why, unsigned char *session, unsigned char *g) {
+    char line[1400];
+    size_t at = 0;
+    unsigned peers = *(unsigned *)(session + 0x5c), options = *(unsigned *)(g + 0x26c);
+    unsigned char *live = live_machines();
+    unsigned live_mask = live ? *(unsigned *)(live + 4) : 0;
+    line_add(line, sizeof line, &at, "inject: machines (%s): peers %05x, options %05x, live %05x, host machine %d;",
+             why, peers, options, live_mask, host_machine_index());
+    for (int i = 0; i < JIP_PEERS; i++) {
+        unsigned bit = 1u << i;
+        if (!((peers | options | live_mask) & bit)) continue;
+        line_add(line, sizeof line, &at, " %d:", i);
+        if (peers & bit) {
+            unsigned char id[16] = {0};
+            machine_id(session + 0x60 + i * 0x128, id);
+            line_add(line, sizeof line, &at, " peer %08x %04x", *(unsigned *)id, *(unsigned short *)(id + 4));
+        }
+        if (options & bit) {
+            unsigned char *id = g + 0x270 + i * JIP_ID_BYTES;
+            line_add(line, sizeof line, &at, " options %08x %04x", *(unsigned *)id, *(unsigned short *)(id + 4));
+        }
+        if (live_mask & bit) {
+            unsigned char *id = live + 8 + i * JIP_ID_BYTES;
+            line_add(line, sizeof line, &at, " live %08x %04x", *(unsigned *)id, *(unsigned short *)(id + 4));
+        }
+    }
+    unsigned char *players = sim_tls_slot(0x30);
+    unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
+    line_add(line, sizeof line, &at, "; players");
+    for (int p = 0; data && p < 16; p++) {
+        unsigned char *record = data + (size_t)p * 0x4b0;
+        if (*(unsigned short *)record) line_add(line, sizeof line, &at, " %d@%d", p, *(short *)(record + 0x1a));
+    }
+    fireteam_log("%s", line);
+}
+
+/* A machine-state line whenever the hosted session's peers, the live machines
+   or the machines with a player on them change (checked every 30 ticks): what
+   the simulation does by itself as players join, leave and come back, beside
+   what the inject does. A playtest's log then shows every join and leave. */
+static void jip_watch_tick(void) {
+    if (!life_cycle || life_cycle[0] != 3 || !sim_sessions) return;
+    unsigned char *g = sim_game_globals();
+    if (!g || !g[1]) return;
+    unsigned char *live = live_machines();
+    if (!live) return;
+    unsigned char *session = NULL;
+    for (int si = 0; si < 2; si++) {
+        unsigned char *s = *sim_sessions + si * 0x5b9e8;
+        if (*(int *)(s + 0x5b460) == 6 && *(unsigned *)(s + 0x5c)) session = s;
+    }
+    if (!session) return;
+    static unsigned last_peers, last_live, last_with;
+    static unsigned char *last_g;
+    unsigned peers = *(unsigned *)(session + 0x5c), live_mask = *(unsigned *)(live + 4);
+    unsigned with_player = live_players_mask();
+    if (g == last_g && peers == last_peers && live_mask == last_live && with_player == last_with) return;
+    last_g = g;
+    last_peers = peers;
+    last_live = live_mask;
+    last_with = with_player;
+    log_machine_state("changed", session, g);
+}
+
+/* 1 when a hosted session in the in-game life cycle has a member whose peer
+   has no live machine, or no live player on its machine (simulation thread).
+   From the live table, not the options copy: the copy never learns that the
+   simulation took a player back, and asked for the inject twice a second for
+   the rest of the match (#489). */
 static int inject_needed(void) {
     if (!life_cycle || life_cycle[0] != 3 || !sim_sessions) return 0;
     unsigned char *g = sim_game_globals();
     if (!g || !g[1]) return 0;
+    unsigned char *live = live_machines();
+    if (!live) return 0;
+    unsigned live_mask = *(unsigned *)(live + 4), with_player = live_players_mask();
     for (int si = 0; si < 2; si++) {
         unsigned char *s = *sim_sessions + si * 0x5b9e8;
         if (*(int *)(s + 0x5b460) != 6) continue;
-        unsigned missing = *(unsigned *)(s + 0x5c) & ~*(unsigned *)(g + 0x26c);
+        unsigned peers = *(unsigned *)(s + 0x5c);
         unsigned members = *(unsigned *)(s + 0x140c);
-        for (int p = 0; missing && p < 16; p++) {
+        for (int p = 0; p < 16; p++) {
             unsigned char *member = s + 0x1410 + p * 0xb0;
             int peer = *(int *)(member + 0xc);
-            if ((members & (1u << p)) && peer >= 0 && peer < 17 && (missing & (1u << peer)) &&
-                *(int *)(member + 0x1c) != -1)
-                return 1;
+            if (!(members & (1u << p)) || peer < 0 || peer >= JIP_PEERS || !(peers & (1u << peer)) ||
+                *(int *)(member + 0x1c) == -1)
+                continue;
+            if (!(live_mask & (1u << peer)) || !(with_player & (1u << peer))) return 1;
         }
     }
     return 0;
@@ -4440,46 +4570,69 @@ static void inject_players(void) {
         fireteam_log("inject: no session hosted here");
         return;
     }
-    log_game_players("before", g);
-    unsigned peers = *(unsigned *)(session + 0x5c), machines = *(unsigned *)(g + 0x26c);
+    unsigned char *live = live_machines();
+    if (!live) {
+        fireteam_log("inject: no live machine table");
+        return;
+    }
+    unsigned peers = *(unsigned *)(session + 0x5c);
     unsigned members = *(unsigned *)(session + 0x140c);
-    int added = 0;
-    for (int peer = 0; peer < 17; peer++) {
-        if (!(peers & (1u << peer)) || (machines & (1u << peer))) continue;
-        /* A player whose game dropped and who joins again before the host
-           has timed out their old connection is two peers with one machine
-           identifier. Added as a second machine, the simulation closed every
-           other connection and disbanded the session: the playtest's mass
-           disconnect (2026-10-24 18:39, machine 4 = machine 3's 0f78fe2c,
-           #233). The new peer waits until the old machine has gone; the
-           inject check runs again every 30 ticks. */
+    unsigned live_mask = *(unsigned *)(live + 4), with_player = live_players_mask();
+    int added = 0, acted = 0;
+    for (int peer = 0; peer < JIP_PEERS; peer++) {
+        if (!(peers & (1u << peer))) continue;
         unsigned char fresh[16] = {0}; /* the writer copies up to 8 bytes */
         machine_id(session + 0x60 + peer * 0x128, fresh);
-        int twin = -1;
-        for (int q = 0; q < 17; q++) {
-            if (q != peer && (machines & (1u << q)) && memcmp(g + 0x270 + q * 6, fresh, 6) == 0) twin = q;
-        }
-        if (twin >= 0) {
-            static DWORD said[17];
+        /* Decided from the live table (jip_core.h). A player whose game
+           dropped and who joins again before the host has timed out their old
+           connection is two peers with one machine identifier; added as a
+           second machine, the simulation closed every other connection and
+           disbanded the session (2026-10-24 18:39, #233). That new peer waits
+           until the simulation drops the old machine; the check runs again
+           every 30 ticks. */
+        enum jip_need need = jip_peer_need(live_mask, live + 8, with_player, peer, fresh);
+        if (need == JIP_NOTHING) continue;
+        if (need == JIP_WAIT) {
+            static DWORD said[JIP_PEERS];
             if (GetTickCount() - said[peer] > 15000) {
                 said[peer] = GetTickCount();
                 fireteam_log("inject: peer %d is machine %d again (%08x %04x); waiting for its old connection to close",
-                             peer, twin, *(unsigned *)fresh, *(unsigned short *)(fresh + 4));
+                             peer, jip_find_twin(live_mask, live + 8, peer, fresh), *(unsigned *)fresh,
+                             *(unsigned short *)(fresh + 4));
+                log_machine_state("waiting", session, g);
             }
             continue;
         }
-        unsigned char *id = g + 0x270 + peer * 6;
-        memcpy(id, fresh, 6);
-        machines |= 1u << peer;
-        *(unsigned *)(g + 0x26c) = machines;
-        machines_update(machines, g + 0x270);
-        fireteam_log("inject: machine %d added (%08x %04x)", peer, *(unsigned *)id, *(unsigned short *)(id + 4));
+        if (!acted++) log_game_players("before", g);
+        if (need == JIP_MACHINE) {
+            /* The live table plus this machine: never one built from the
+               options copy, which would drop the machines the simulation put
+               back itself and detach their players (#489). */
+            log_machine_state("adding", session, g);
+            unsigned char ids[JIP_IDS_BYTES + 16] = {0}; /* the update reads 8 bytes from +0x5e */
+            unsigned mask = jip_next_table(live_mask, live + 8, peer, fresh, ids);
+            machines_update(mask, ids);
+            live_mask = *(unsigned *)(live + 4);
+            fireteam_log("inject: machine %d added (%08x %04x)", peer, *(unsigned *)fresh, *(unsigned short *)(fresh + 4));
+        } else {
+            fireteam_log("inject: machine %d (%08x %04x) is in the game already, with no player on it", peer,
+                         *(unsigned *)fresh, *(unsigned short *)(fresh + 4));
+        }
+        /* The options copy follows this machine, as it always has (the log
+           and the players list read it); its stale entries are left alone. */
+        unsigned char *id = g + 0x270 + peer * JIP_ID_BYTES;
+        memcpy(id, fresh, JIP_ID_BYTES);
+        *(unsigned *)(g + 0x26c) |= 1u << peer;
         for (int p = 0; p < 16; p++) {
             unsigned char *member = session + 0x1410 + p * 0xb0;
             if (!(members & (1u << p)) || *(int *)(member + 0xc) != peer || *(int *)(member + 0x1c) == -1) continue;
             unsigned char *entry = g + 0x2e0 + p * 0xb0;
             if (entry[0]) {
-                fireteam_log("inject: player %d's options entry is taken", p);
+                static DWORD taken_said[16];
+                if (GetTickCount() - taken_said[p] > 15000) {
+                    taken_said[p] = GetTickCount();
+                    fireteam_log("inject: player %d's options entry is taken", p);
+                }
                 continue;
             }
             memset(entry, 0, 0xb0);
@@ -4500,11 +4653,17 @@ static void inject_players(void) {
         }
     }
     if (!added) {
-        fireteam_log("inject: no new player to add (peers %05x, machines %05x, members %05x)", peers, machines, members);
+        static DWORD none_said;
+        if (acted && GetTickCount() - none_said > 15000) {
+            none_said = GetTickCount();
+            fireteam_log("inject: no new player to add (peers %05x, live %05x, with a player %05x, members %05x)",
+                         peers, live_mask, live_players_mask(), members);
+        }
         return;
     }
     publish_players(session, g);
     log_game_players("after", g);
+    log_machine_state("after", session, g);
 }
 
 static int inject_prepare(void);
