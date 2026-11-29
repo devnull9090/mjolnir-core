@@ -60,6 +60,28 @@
       "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.26.0"
     },
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.62.4",
+      "tag": "mods-v0.62.4",
+      "title": "A player who drops and rejoins keeps playing",
+      "date": "2026-11-29",
+      "summary": "A player who drops out of a match and joins again is no longer knocked out when someone else joins after them, and the host's log no longer fills with false \"waiting\" lines.",
+      "body": "### Fixed\n\nIn MJOLNIRLobby 0.38.4.\n\n- **Rejoined players knocked out by the next joiner.** When a player\n  dropped and came back mid-match, the game put them back on their own,\n  but the host's join-in-progress code kept an old list of machines from\n  the start of the match. The next time anyone joined, it rewrote the\n  game's live list from that old one and dropped the returned player: they\n  died and could not respawn. It now works from the game's live list and\n  only ever adds to it.\n- **\"Waiting for its old connection\" for a whole match.** The same old\n  list made the host log a rejoining player as waiting until the match\n  ended, while they were in fact back in, with more join lines several\n  times a second. Those lines are gone, and the host now logs one line\n  each time a player joins, leaves or comes back, which helps when reading\n  a playtest's logs.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Rejoined players knocked out by the next joiner. When a player dropped and came back mid-match, the game put them back on their own, but the host's join-in-progress code kept an old list of machines from the start of the match. The next time anyone joined, it rewrote the game's live list from that old one and dropped the returned player: they died and could not respawn. It now works from the game's live list and only ever adds to it.",
+            "\"Waiting for its old connection\" for a whole match. The same old list made the host log a rejoining player as waiting until the match ended, while they were in fact back in, with more join lines several times a second. Those lines are gone, and the host now logs one line each time a player joins, leaves or comes back, which helps when reading a playtest's logs."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.62.4",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.4.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.4"
+    },
+    {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
       "version": "0.25.3",
