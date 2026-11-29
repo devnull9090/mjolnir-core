@@ -5160,6 +5160,205 @@
           "created_at"
         ]
       },
+      "LogReportCreated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "bundle_upload": {
+            "$ref": "#/components/schemas/LogUpload"
+          }
+        },
+        "required": [
+          "id",
+          "bundle_upload"
+        ]
+      },
+      "LogUpload": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "PUT"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "description": "A path under /api/v1; send the key."
+          },
+          "max_bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "url",
+          "max_bytes"
+        ]
+      },
+      "LogReportCreate": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The player's own words: what happened, and roughly when."
+          },
+          "launcher_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "raw_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "The files' bytes before zipping."
+          },
+          "utc_offset_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": -840,
+            "maximum": 840,
+            "description": "The sender's offset from UTC, east positive: their logs are in local time."
+          },
+          "sent_local": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sender's clock when sending, as they read it."
+          },
+          "bundle_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 67108864
+          },
+          "bundle_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "file_count",
+          "bundle_bytes",
+          "bundle_sha256"
+        ]
+      },
+      "LogBundleStored": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha256",
+          "bytes"
+        ]
+      },
+      "LogReport": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "username"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "launcher_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file_count": {
+            "type": "integer"
+          },
+          "raw_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "utc_offset_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sent_local": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bundle_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "has_bundle": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user",
+          "note",
+          "launcher_version",
+          "file_count",
+          "raw_bytes",
+          "utc_offset_minutes",
+          "sent_local",
+          "bundle_bytes",
+          "has_bundle",
+          "created_at"
+        ]
+      },
       "BenchReport": {
         "type": "object",
         "properties": {
@@ -12006,6 +12205,284 @@
             },
             "required": true,
             "name": "file",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The zip."
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admins only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/log-reports": {
+      "post": {
+        "tags": [
+          "logs"
+        ],
+        "summary": "Announce a zip of developer logs",
+        "description": "The launcher's \"Send developer logs\": what it is about to upload. Upload the zip where `bundle_upload` says. Any signed-in key.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogReportCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Announced.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogReportCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/log-reports/{id}/bundle": {
+      "put": {
+        "tags": [
+          "logs"
+        ],
+        "summary": "Upload a developer-log zip",
+        "description": "The zip `POST /log-reports` announced: its SHA-256 must match `bundle_sha256`. At most 64 MiB. Sending it again answers 200 without storing it twice.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/zip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogBundleStored"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a zip, or not the one announced.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such report of yours.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/log-reports": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Developer logs players sent (admin)",
+        "description": "Newest first. `before` (a `created_at`) pages back.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 40
+            },
+            "required": false,
+            "name": "before",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reports.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reports": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LogReport"
+                      }
+                    }
+                  },
+                  "required": [
+                    "reports"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admins only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/log-reports/{id}/bundle": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Download a developer-log zip (admin)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
             "in": "path"
           }
         ],

@@ -8,8 +8,8 @@
  * else so nobody stares at a wall of 403s.
  *
  * Admins additionally get the user directory: every registered account
- * with its Discord ID, findable by ID or name, the launcher's crash reports
- * and players' /bench runs.
+ * with its Discord ID, findable by ID or name, the launcher's crash reports,
+ * the developer logs players sent and players' /bench runs.
  *
  * One tab a desk, so the page is not one long scroll; the URL's hash names
  * the tab (/moderation#crashes), and a tab's data loads when it opens
@@ -26,9 +26,10 @@ import { formatBytes } from "@mjolnir/hub-kit";
 import { PlayerReports } from "./PlayerReports";
 import { Releases } from "./Releases";
 import { Crashes } from "./Crashes";
+import { Logs } from "./Logs";
 import { Benches } from "./Benches";
 
-type Tab = "gallery" | "releases" | "players" | "hidden" | "reports" | "users" | "crashes" | "benchmarks";
+type Tab = "gallery" | "releases" | "players" | "hidden" | "reports" | "users" | "crashes" | "logs" | "benchmarks";
 
 const TABS: { key: Tab; label: string; admin?: boolean }[] = [
   { key: "gallery", label: "Gallery" },
@@ -38,6 +39,7 @@ const TABS: { key: Tab; label: string; admin?: boolean }[] = [
   { key: "reports", label: "Reports" },
   { key: "users", label: "Users", admin: true },
   { key: "crashes", label: "Crashes", admin: true },
+  { key: "logs", label: "Logs", admin: true },
   { key: "benchmarks", label: "Benchmarks", admin: true },
 ];
 
@@ -488,6 +490,9 @@ export default function ModerationPage() {
 
             {/* ── Crash reports from the launcher (admins) ── */}
             {isAdmin && active === "crashes" && <Crashes client={client} onError={setBanner} />}
+
+            {/* ── Developer logs players sent from the launcher (admins) ── */}
+            {isAdmin && active === "logs" && <Logs client={client} onError={setBanner} />}
 
             {/* ── Players' /bench runs (admins) ── */}
             {isAdmin && active === "benchmarks" && <Benches client={client} onError={setBanner} />}
