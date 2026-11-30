@@ -567,7 +567,12 @@ on. The bake's `waves.tiers` makes a pool per tier of three Spirits' worth (one
 per site), `wave_t<tier>_<fork>_<seat>`, standing by the first place held; the
 host places a free fork of the wave's tier, sends its squads to the chosen
 spot's task (`ai_set_task <squad> mjolnir_bots koth_hill_<place>`), loads them
-into the Spirit and calls the tier's `wave_vitality_t<tier>`. A fork is the
+into the Spirit and, when the map has one, calls the tier's
+`wave_vitality_t<tier>`. The bake writes that script only for a tier whose
+vitality changes (PWR 0.1.4: tiers 1-3, none for tier 0), so once a world the
+host asks quietly which tiers have one (`warfare_wave_vitality_call`) and logs
+them on its `waves:` line; a tier without one is not called, and the HS failure
+log keeps its four lines for real failures. A fork is the
 site's it was sent to until its squads are dead. A site whose Spirit is still
 out waits; with no Spirit at all the wave is skipped, as the pools stand away
 from every site.

@@ -738,6 +738,14 @@ static int warfare_wave_tier(int n, int tiers) {
     return t < tiers ? t : tiers - 1;
 }
 
+/* Whether a wave of `tier` calls its wave_vitality_t<tier>: only when the
+ * map has that script. The bake writes one only for a tier whose vitality
+ * changes (PWR 0.1.4: tiers 1-3, none for 0); `scripts` has bit t set for
+ * each tier the host found one for (looked for once a world). */
+static int warfare_wave_vitality_call(unsigned scripts, int tier) {
+    return tier >= 0 && tier < WARFARE_WAVE_TIERS && (scripts >> tier & 1u);
+}
+
 /* Which wave the combat clock is in: 0 before the first, then 1, 2, ... */
 static int warfare_wave_index(int combat_seconds) {
     if (combat_seconds < WARFARE_WAVE_FIRST) return 0;
