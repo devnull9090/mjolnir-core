@@ -257,17 +257,87 @@ landing at the first real ground contact:
   tick rate;
 - a pull 0.4 s out still dies;
 - a pull 4 s out lands.
-- a joiner under canopy lands on the host (`test_remote_landing`).
+- a joiner under canopy lands on the host (`test_remote_landing`);
+- a joiner's relayed pull lands them, and one 0.4 s out still dies
+  (`test_relayed_canopy`);
+- the host holds a copy that falls away, and never one the joiner flies
+  (`test_hold`).
 - On two PCs (2026-11-24), a joiner pulled at 3 s and landed under canopy on
   its own screen. The host's copy stayed in freefall throughout and logged
   the landing (stage 3 to 5) with no splat, and the joiner lived. A joiner
   with no pull died on impact, from the engine, with its own HUD saying the
   warning, the yell and the splat line.
 
-The splat is judged from the body's own last airborne sink, not the host's
-simulation of the descent. The host is told only of a joiner's cabin jump,
-never their parachute pull, so its controller copy stays in freefall; judged
-from that, every joiner died on landing (caught in review before release).
+The sink a contact is judged at is `warfare_landing_sink`. In freefall it is
+the body's own last airborne sink, not the host's simulation of the descent:
+before a joiner's pull reaches the host its controller copy is still in
+freefall, and judged from that every joiner died on landing (caught in review
+before release, 2026-11-24). Under canopy the controller's sink counts too,
+and the gentler of the two wins.
+
+**Joiners far from the host (#490).** In the playtest of 2026-11-28 the host
+was about 200 ms away, and joiners who pulled the chute died anyway, saying
+they kept falling as if there were none. On two PCs (2026-11-29, clumsy on
+the joiner):
+- **A steady 200 ms** changed nothing. The joiner's canopy flew its body
+  (16 m/s down, 21 m/s forward) and the host landed it.
+- **200 ms plus 250 ms bursts** reproduced it. Once the host detached the
+  joiner, its copy of the body stopped taking the joiner's updates and fell
+  ballistically, x frozen, speeding up past 100 m/s. The joiner's own copy
+  was corrected to it, so their canopy slowed nothing. The engine killed the
+  body on impact; the host never logged a splat.
+- **A host write sticks.** One `object_set_velocity` from the host's console
+  changed its copy's fall at once.
+
+Since Lobby 0.38.5 and HUD 0.26.3 the host does two things:
+- **It hears the pull.** The joiner's HUD already sent
+  `MJOLNIR|wchute|<seat>` when its own descent opened. The host's HUD now
+  passes it to `mjolnir_warfare_remote_canopy`, which opens the host's copy
+  of that descent.
+- **It flies a descent that falls away** (`warfare_watch_remote`, `WF_HOLD`).
+  It measures its copy's sink over windows of at least 0.5 s that close only
+  on a tick bringing a new height, so bursts don't alias. Two windows in a
+  row more than 10 m/s faster than the fastest descent a joiner can fly mean
+  the host has the body. The fastest descent is the host's own model of that
+  freefall or canopy, plus what full forward throttle adds: 8 m/s in
+  freefall, 2.5 under canopy. From then until landing it writes the model's velocity
+  on its copy, and the joiner, corrected to it, comes down under the canopy.
+  The first second after the host's canopy opens is not counted. The joiner
+  cannot steer while held, and the host logs `falls away from its descent`
+  and `HELD`. A descent the joiner is flying never trips it: steady lag,
+  bursty samples and the slowdown after a late pull are covered by
+  `test_hold`, which replays the heights recorded on the two PCs.
+
+With the fix on the host only (PC 3 on mods 0.62.3, 2026-11-29):
+- **Bursts, pulled at 1 s or at 5 s:** the host took over within about 2 s
+  and landed the joiner at canopy speed (`HELD`).
+- **Steady lag, then bursts 10 s into the canopy:** the host took over about
+  3 s after the bursts began, and the joiner lived.
+- **Bursts, no pull:** the host flew it as a freefall, and the joiner died on
+  impact.
+- **Steady 200 ms or no lag:** the host never took over, and the joiner
+  steered to a normal landing.
+
+The rules for the relayed presses (`warfare_remote_pull`,
+`warfare_remote_jump_counts`):
+- a pull that arrives while the host still has the rider seated waits for
+  the host's own exit;
+- a pull opens the canopy once the host's copy is out of the cabin;
+- a pull is dropped for any other stage, or if it names a different body;
+- a jump request counts only while seated, so a late one never opens a
+  canopy;
+- either waits for a tick whose sample the step takes: a body seen in bursts
+  jumps metres in one tick, reads faster than `warfare_finite_sample` allows,
+  and a press taken on that tick was lost.
+
+A relayed pull can only save: a pull in the last fraction of a second leaves
+the controller above the limit too, so it still dies, as it does for a local
+player (`test_relayed_canopy`). The gentler-of-two landing rule is a guard
+against a single bursty sample reading as freefall; the two-PC runs did not
+show that happen. A host on an older DLL ignores the pull and judges from the
+samples alone, as before. The host's fireteam.log stage lines carry
+`fall_sink`, `canopy_sink`, `SPLAT` and `HELD`, so a playtest log shows which
+one decided a death.
 
 Before 2026-11-24 the chute opened itself near 76 m; the user asked for the
 fall to be the player's responsibility. Bots are AI bipeds, not players, and
