@@ -64,6 +64,9 @@ typedef struct {
      * WARFARE_WAIT_MAX_SECONDS (waited). */
     int fresh;
     float wait_origin[2], waited;
+    /* declined: this life chose to play from home (walked out of its wait, or
+     * took a vehicle), so no reinforcement Pelican boards it (#492). */
+    int declined;
     /* fall_sink: the body's own sink (m/s) at the last airborne sample with a
      * velocity. With no canopy it decides a splat (warfare_landing_sink). */
     float fall_sink;
@@ -563,7 +566,7 @@ static void warfare_step(warfare_player *p, const warfare_sample *s, int phase,
         p->carrier = s->parent; p->elapsed = 0; p->protected_fall = 1; o->flags |= WF_PROTECT;
     }
     if (sortie->boarding && !p->saw_insertion && on_foot && sortie->id >= p->next_sortie
-        && (sortie->id == 0 || warfare_waiting_at_home(s))) {
+        && (sortie->id == 0 || (warfare_waiting_at_home(s) && !p->declined))) {
         /* A waiting body keeps its weapon lowered for the ride: it comes
          * back on landing, as for every rider. */
         if (p->stage == WF_WAITING) o->flags |= WF_UNSHIELD;
@@ -586,13 +589,24 @@ static void warfare_step(warfare_player *p, const warfare_sample *s, int phase,
     }
     /* Walked off or drove away first: this life plays from home, and a later
      * walk back to base is not a wait. */
-    if (p->stage == WF_GROUND && p->fresh && (s->parent != WARFARE_NONE || !warfare_waiting_at_home(s))) p->fresh = 0;
+    if (p->stage == WF_GROUND && p->fresh && (s->parent != WARFARE_NONE || !warfare_waiting_at_home(s))) {
+        p->fresh = 0;
+        if (s->parent != WARFARE_NONE) p->declined = 1; /* a vehicle is a choice; a sample away from home may not be */
+    }
     if (p->stage == WF_WAITING) {
         p->last_phase = phase;
         p->waited += dt;
-        if (s->parent != WARFARE_NONE || p->waited > WARFARE_WAIT_MAX_SECONDS
-            || hypotf(s->position[0] - p->wait_origin[0], s->position[1] - p->wait_origin[1]) > WARFARE_WAIT_MOVE)
-            warfare_end_wait(p, o); /* in a vehicle, timed out, or walking: play from home */
+        /* In a vehicle or walking: this life plays from home, and no later
+         * Pelican takes it (the status line said MOVE TO PLAY FROM BASE). The
+         * cap only ends a wait nobody chose to leave: the next Pelican still
+         * boards a body that stood there. */
+        int walked = hypotf(s->position[0] - p->wait_origin[0], s->position[1] - p->wait_origin[1]) > WARFARE_WAIT_MOVE;
+        if (s->parent != WARFARE_NONE || walked) {
+            p->declined = 1;
+            warfare_end_wait(p, o);
+        } else if (p->waited > WARFARE_WAIT_MAX_SECONDS) {
+            warfare_end_wait(p, o);
+        }
         return;
     }
     p->last_phase = phase;
