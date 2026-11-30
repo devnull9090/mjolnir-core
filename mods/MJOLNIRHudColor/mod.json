@@ -2,5 +2,49 @@
   "version": "0.1.0",
   "summary": "Recolor Halo Campaign Evolved's Unreal Engine 5 HUD and menu theme at runtime with built-in presets or any hex color, without tag edits or recooking.",
   "category": "tools",
-  "slug": "mjolnir-hud-color"
+  "slug": "mjolnir-hud-color",
+  "settings": [
+    {
+      "key": "preset",
+      "type": "select",
+      "label": "Theme preset",
+      "description": "Built-in palette, or pick Custom Color to choose any hex color below.",
+      "section": "Appearance",
+      "default": "amber",
+      "options": [
+        { "value": "amber", "label": "Amber (Halo 3 / ODST)" },
+        { "value": "emerald", "label": "Emerald (Classic CE)" },
+        { "value": "crimson", "label": "Crimson (Banished)" },
+        { "value": "violet", "label": "Violet (Covenant)" },
+        { "value": "white", "label": "Tactical Monochrome" },
+        { "value": "default", "label": "Shipped Cyan (Default)" },
+        { "value": "custom", "label": "Custom Color…" }
+      ]
+    },
+    {
+      "key": "custom_color",
+      "type": "color",
+      "label": "Custom HUD color",
+      "description": "Derives a matching 6-shade HUD and menu theme from one sRGB hex color.",
+      "section": "Appearance",
+      "default": "#F5A623",
+      "visible_when": { "key": "preset", "equals": "custom" }
+    },
+    {
+      "key": "recolor_menus",
+      "type": "boolean",
+      "label": "Recolor frontend & pause menus",
+      "description": "Turn off to keep the main menu cyan and only recolor the in-game HUD.",
+      "section": "Scope & Controls",
+      "default": true
+    },
+    {
+      "key": "enable_hotkey",
+      "type": "boolean",
+      "label": "F5 preset cycle hotkey",
+      "description": "Press F5 in game to cycle through built-in presets.",
+      "section": "Scope & Controls",
+      "default": true
+    }
+  ]
 }

@@ -56,6 +56,7 @@ jobs:
           lua5.4 tools/tests/test_multiplayer_ui.lua
           lua5.4 tools/tests/test_ui_polish.lua
           lua5.4 tools/tests/test_hud_color.lua
+          lua5.4 tools/tests/test_mod_settings.lua
           lua5.4 tools/tests/test_player_card.lua
           lua5.4 tools/tests/test_flycam_shots.lua
           lua5.4 tools/tests/test_lobby_startup.lua
@@ -263,6 +264,10 @@ jobs:
       - name: Build mjolnir_bridge.dll
         shell: pwsh
         run: .\native\bridge\build.ps1
+
+      - name: Test native mod settings header
+        shell: pwsh
+        run: .\native\include\test-mod-settings.ps1
 
       - uses: actions/upload-artifact@v4
         with:

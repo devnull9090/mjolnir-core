@@ -90,6 +90,7 @@ native/flycam/obj/
 mods/MJOLNIRBridge/native/*.dll
 native/test_input/obj/
 native/bridge/obj/
+native/include/obj/
 
 # Match history files the HUD and Lobby write at runtime (docs/match_stats.md).
 mods/MJOLNIRHud/match_*.json

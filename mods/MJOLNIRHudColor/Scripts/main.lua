@@ -1,15 +1,16 @@
 -- MJOLNIR HUD Color
 --
--- Reference UE4SS Lua mod demonstrating how to recolor Halo Campaign Evolved's
--- Unreal Engine 5 menus and in-game HUD at runtime without touching Blam CHUD
--- tags or recooking Unreal assets.
---
--- Edit DEFAULT_THEME below to any built-in preset ("amber", "emerald",
--- "crimson", "violet", "white", "default") or any sRGB hex color ("#FF6600").
+-- Reference UE4SS Lua mod demonstrating BOTH:
+--   1. Recoloring Halo Campaign Evolved's Unreal Engine 5 menus and in-game HUD
+--      at runtime without touching Blam CHUD tags or recooking Unreal assets.
+--   2. Consuming per-mod settings configured in the MJOLNIR Launcher via
+--      ModSettings (`ue4ss/mjolnir-settings/MJOLNIRHudColor.json`, declared by
+--      the `"settings"` schema in `mod.json`).
 --
 -- In-game controls:
---   F5                                 cycle built-in presets
+--   F5                                 cycle built-in presets (when enabled)
 --   mjolnir_hud_color <preset|#RRGGBB> switch live in the UE console
+--   mjolnir_hud_color reload           re-read launcher settings from disk
 --   mjolnir_hud_color_cycle            cycle to the next preset
 --
 -- Event-driven only (CLAUDE.md, "Lua last"): no per-frame polling loop. Colors
@@ -17,9 +18,16 @@
 -- menu activates, and on grenade swap.
 
 local Palette = require("palette")
+local ModSettings = require("ModSettings")
 
--- Change this single line to set your startup HUD & menu color.
-local DEFAULT_THEME = "amber"
+local MOD_ID = "MJOLNIRHudColor"
+
+local SETTING_DEFAULTS = {
+    preset = "amber",
+    custom_color = "#F5A623",
+    recolor_menus = true,
+    enable_hotkey = true,
+}
 
 local METUI_MPC_PATH = "/Game/UI/Shared/Material_Parameter_Collections/MPC_MetUI_ColorLibrary.MPC_MetUI_ColorLibrary"
 local HALOUI_MPC_PATH = "/HaloUI/Assets/MPCs/MPC_HaloUI_ColorLibrary.MPC_HaloUI_ColorLibrary"
@@ -30,9 +38,12 @@ local CLASS_HUD_MAIN = "/Game/UI/Hud/WBP_HUD_Main.WBP_HUD_Main_C"
 local HOOK_CLIENT_RESTART = "/Script/Engine.PlayerController:ClientRestart"
 local HOOK_MAIN_MENU = CLASS_MAIN_MENU .. ":BP_OnActivated"
 local HOOK_PAUSE_MENU = CLASS_PAUSE_MENU .. ":BP_OnActivated"
-local HOOK_GRENADE_SWAP = "/Game/UI/Hud/GrenadeCradle/WBP_GrenadeCradle.WBP_GrenadeCradle_C:OnGrenadeSwapAnimMiddlePoint"
+local HOOK_GRENADE_SWAP =
+    "/Game/UI/Hud/GrenadeCradle/WBP_GrenadeCradle.WBP_GrenadeCradle_C:OnGrenadeSwapAnimMiddlePoint"
 
-local activeTheme = assert(Palette.resolve(DEFAULT_THEME))
+local settings = ModSettings.merge(SETTING_DEFAULTS, nil)
+local lastConfigRaw = nil
+local activeTheme = Palette.PRESETS.amber
 
 -- Cached engine handles (re-resolved only if invalid).
 local cache = {
@@ -62,6 +73,30 @@ end
 
 local function valid(obj)
     return obj ~= nil and obj:IsValid()
+end
+
+local function themeFromSettings(cfg)
+    local spec = cfg.preset
+    if type(spec) == "string" and spec:lower() == "custom" then
+        spec = cfg.custom_color
+    end
+    local theme = Palette.resolve(spec)
+    return theme or Palette.PRESETS.amber
+end
+
+--- Re-read `ue4ss/mjolnir-settings/MJOLNIRHudColor.json`.
+--- Only updates `activeTheme` when `force` is true or the file contents changed
+--- on disk, so in-game `F5` / console choices stay active until the user saves
+--- a new configuration in the launcher.
+local function syncSettingsFromDisk(force)
+    local loaded, raw = ModSettings.load(MOD_ID, SETTING_DEFAULTS)
+    local changed = force or (lastConfigRaw == nil) or (raw ~= lastConfigRaw)
+    lastConfigRaw = raw
+    settings = loaded
+    if changed then
+        activeTheme = themeFromSettings(settings)
+    end
+    return changed
 end
 
 local function cachedFind(slot, path)
@@ -108,6 +143,15 @@ local function getWorld()
     return nil
 end
 
+local function isInGameplayWorld()
+    local world = getWorld()
+    if not world then
+        return false
+    end
+    local ok, fn = pcall(function() return world:GetFullName() end)
+    return ok and type(fn) == "string" and fn:find("/Frontend/", 1, true) == nil
+end
+
 local function pickColor(theme, role, orig)
     if theme.isDefault and orig then
         return Palette.withAlpha(orig, orig.A)
@@ -130,6 +174,9 @@ local function applyMpcs(theme)
         return 0
     end
 
+    -- When recolor_menus is off, keep the Frontend world's MPC at shipped cyan.
+    local effective = (settings.recolor_menus or isInGameplayWorld()) and theme or Palette.PRESETS.default
+
     local updated = 0
     local function applyOne(slot, path, entries)
         local mpc = loadAsset(slot, path)
@@ -148,7 +195,7 @@ local function applyMpcs(theme)
                     origMpcParams[key] = orig
                 end
             end
-            local col = pickColor(theme, entry.role, orig)
+            local col = pickColor(effective, entry.role, orig)
             if col then
                 local ok = pcall(function()
                     kml:SetVectorParameterValue(world, mpc, FName(entry.param), col)
@@ -204,7 +251,9 @@ local function applyTextStyles(theme)
             origTextStyles[fullName] = record
         end
 
-        local target = pickColor(theme, record.role, record.orig)
+        local isHudStyle = fullName:find("/UI/Hud/", 1, true) ~= nil
+        local effective = (settings.recolor_menus or isHudStyle) and theme or Palette.PRESETS.default
+        local target = pickColor(effective, record.role, record.orig)
         if not target then
             return
         end
@@ -314,9 +363,11 @@ local function applyImagesAndHudMaterials(theme)
         if valid(img) then
             local okName, imgName = pcall(function() return img:GetFullName() end)
             if okName and isLiveInstance(imgName) then
+                local isHudWidget = imgName:find("WBP_HUD_Main_C_", 1, true) ~= nil
+
                 -- Layer 3: in-game HUD material instances (promoting static HUD
                 -- MaterialInstanceConstants to per-widget MIDs on first touch).
-                if imgName:find("WBP_HUD_Main_C_", 1, true) then
+                if isHudWidget then
                     pcall(function()
                         local res = img.Brush.ResourceObject
                         if not valid(res) then
@@ -336,6 +387,8 @@ local function applyImagesAndHudMaterials(theme)
                     end)
                 end
 
+                local effective = (settings.recolor_menus or isHudWidget) and theme or Palette.PRESETS.default
+
                 -- Layer 4a: direct Image.ColorAndOpacity tints (e.g. SquadLeaderIcon,
                 -- VoiceIcon, WarningIcon, Countdown brackets/dashes).
                 local recTint = origImageTint[imgName]
@@ -353,7 +406,7 @@ local function applyImagesAndHudMaterials(theme)
                     end
                 end
                 if recTint then
-                    local target = pickColor(theme, recTint.role, recTint.orig)
+                    local target = pickColor(effective, recTint.role, recTint.orig)
                     if target then
                         local okSet = pcall(function() img:SetColorAndOpacity(target) end)
                         if okSet then
@@ -378,7 +431,7 @@ local function applyImagesAndHudMaterials(theme)
                     end
                 end
                 if recBrush then
-                    local target = pickColor(theme, recBrush.role, recBrush.orig)
+                    local target = pickColor(effective, recBrush.role, recBrush.orig)
                     if target then
                         local okSet = pcall(function()
                             img.Brush.TintColor.SpecifiedColor = target
@@ -428,6 +481,7 @@ local function scheduleApply(delayMs, reason)
     applyScheduled = true
     ExecuteInGameThreadWithDelay(delayMs, function()
         applyScheduled = false
+        syncSettingsFromDisk(false)
         applyTheme(activeTheme, reason)
     end)
 end
@@ -462,6 +516,7 @@ local function watchBlueprintClass(classPath, activateHook, reason, delayMs, onR
                 if activateHook then
                     registerOnceHook(activateHook, reason, delayMs)
                 end
+                syncSettingsFromDisk(false)
                 applyTheme(activeTheme, reason)
             end)
         end)
@@ -469,6 +524,11 @@ local function watchBlueprintClass(classPath, activateHook, reason, delayMs, onR
 end
 
 local function setThemeFromSpec(spec)
+    if type(spec) == "string" and spec:lower() == "reload" then
+        syncSettingsFromDisk(true)
+        applyTheme(activeTheme, "reload")
+        return true
+    end
     local theme, err = Palette.resolve(spec)
     if not theme then
         log(err)
@@ -531,22 +591,32 @@ local function registerHooks()
         registerOnceHook(HOOK_GRENADE_SWAP, "grenade_swap", 50)
     end)
 
-    -- Hotkey: F5 cycles built-in presets (F6-F9 belong to MJOLNIRFlyCam).
+    -- Hotkey: F5 cycles built-in presets when enabled in launcher settings
+    -- (F6-F9 belong to MJOLNIRFlyCam).
     pcall(function()
         if Key and Key.F5 and RegisterKeyBind then
             RegisterKeyBind(Key.F5, {}, function()
-                ExecuteInGameThread(cyclePreset)
+                ExecuteInGameThread(function()
+                    if settings.enable_hotkey then
+                        cyclePreset()
+                    end
+                end)
             end)
         end
     end)
 
-    -- Console commands for live experimentation.
+    -- Console commands for live experimentation and config reload.
     pcall(function()
         RegisterConsoleCommandHandler("mjolnir_hud_color", function(full, params, ar)
             local arg = (params and params[1]) or (type(full) == "string" and full:match("^%S+%s+(%S+)"))
             if not arg or arg == "" then
-                local msg = string.format("Active theme: '%s'. Presets: %s (or any #RRGGBB hex)",
-                    activeTheme.name, table.concat(Palette.PRESET_ORDER, ", "))
+                local msg = string.format(
+                    "Active theme: '%s' (recolor_menus=%s, f5=%s). "
+                        .. "Usage: mjolnir_hud_color <preset|#RRGGBB|reload> | Presets: %s",
+                    activeTheme.name,
+                    tostring(settings.recolor_menus),
+                    tostring(settings.enable_hotkey),
+                    table.concat(Palette.PRESET_ORDER, ", "))
                 log(msg)
                 if ar then pcall(function() ar:Log(msg) end) end
                 return true
@@ -566,9 +636,17 @@ local function registerHooks()
     end)
 end
 
+syncSettingsFromDisk(true)
+
 ExecuteInGameThreadWithDelay(2000, function()
     registerHooks()
+    syncSettingsFromDisk(false)
     applyTheme(activeTheme, "startup")
 end)
 
-log("Loaded (default theme: " .. activeTheme.name .. "; F5 to cycle, `mjolnir_hud_color <preset|#RRGGBB>` in console).")
+log(
+    "Loaded (theme: "
+        .. activeTheme.name
+        .. "; configure in launcher My Mods -> Settings, F5 to cycle, "
+        .. "or `mjolnir_hud_color <preset|#RRGGBB|reload>`)."
+)
