@@ -197,6 +197,53 @@ Movement remains on the owning simulation
 peer; the host controls the named transports. Late joins and later
 respawns board the next reinforcement wave from the home base.
 
+### Warmup on the neutral base
+
+Warmup puts each player on their own spot in front of the third base, the
+citadel at the top of the map (site `citadel_plateau`), not beside a team's
+home. Before map 0.1.5 every player was teleported onto one flag,
+`pwr_warmup`, beside the red home.
+
+- **Where the spots come from.** `plan_warmup_spots.py --scene <physics dir>`
+  reads a compiled collision scene, the input of `mjolnir level collision`.
+  It lays an 8 m lattice over the base's front court. Every base is the same
+  kit, so the court is the site plus the policy's `home_apron_offset_m`, as it
+  is for the homes. A point is kept only where:
+  - the floor under it is the court's own (129.73 m, within 5 cm);
+  - it has headroom;
+  - nothing stands within 3 m between 0.3 m and 2.4 m above the floor.
+
+  The 16 nearest points are kept, one per player, nearest first. On the
+  collision maps 0.1.2 to 0.1.5 share, they form a 4 × 4 square: x ±4 and
+  ±12 m, y 628 to 652 m. The planner measures the nearest wall in a biped's
+  height at 17.48 m or more from every spot.
+  How map 0.1.5 was built: [pwr_map_0.1.5.md](pwr_map_0.1.5.md).
+- **How they are baked.** `--write` stores them in `layout.json` as
+  `warmup_spots_m`, as support floors. `prepare_runtime.py` bakes them as
+  `pwr_warmup_1` to `pwr_warmup_16`, 0.8 m up and facing out as `pwr_warmup`
+  does, after every other `pwr_` flag so no existing flag changes index.
+  `generate_warfare_layout.py` gives the DLL their positions
+  (`warfare_warmup_spots`).
+- **How a spot is picked.** When the DLL checks the map, it counts which spots
+  the scenario has, matching positions within 0.05 m as for the guarded
+  markers. It uses only the leading run: `pwr_warmup_k` counts only when
+  every spot before it is there too. A player in warmup goes to spot
+  `slot mod count` (`warfare_warmup_spot`), where `slot` is their slot in the
+  simulation's player table. Sixteen players therefore get sixteen spots.
+  Each machine teleports its own player (`WF_WARMUP` is owner authority). If
+  two machines ever numbered a player differently, each player would still
+  land on a spot; at worst two would share one.
+- **Older maps and older DLLs.** A map baked before the spots has none, so
+  everyone warms up on `pwr_warmup` as before. A spot name the scenario does
+  not resolve falls back to `pwr_warmup` in the same call. The spots are not
+  part of the map guard, and `pwr_warmup` did not move. An older DLL on a
+  newer map, or a newer DLL on an older map, both still play. The log line
+  `PWR accepted (layout 3, 16 of 16 warmup spots)` says how many spots the map
+  has.
+
+Plan the spots again whenever the citadel or its collision changes: run the
+planner on the new `physics/` folder, regenerate the header and rebake.
+
 Global number slots are phase 0, phase age in ticks 1, rules magic 20571
 at 2, the clock 3, connected count before combat and the defeat clock from
 combat on 4, scratch 5–6, Red/Blue

@@ -847,7 +847,47 @@ static void test_hold(void) {
            "locals never are\n", "the second after the canopy");
 }
 
+/* Warmup spreads players over the neutral base: one spot per player slot,
+ * found in the scenario by position, never part of the map guard. */
+static void test_warmup_spots(void) {
+    assert(WARFARE_WARMUP_SPOTS == WARFARE_PLAYERS); /* PWR bakes one per player */
+    unsigned all = 0;
+    for (int spot = 0; spot < WARFARE_WARMUP_SPOTS; spot++) {
+        assert(warfare_warmup_flag(warfare_warmup_spots[spot]) == 1u << spot);
+        assert(warfare_layout_flag(warfare_warmup_spots[spot]) == 0); /* not a guarded marker */
+        float stale[3]; memcpy(stale, warfare_warmup_spots[spot], sizeof stale); stale[2] += 0.1f;
+        assert(warfare_warmup_flag(stale) == 0);
+        for (int other = 0; other < spot; other++) {
+            float dx = warfare_warmup_spots[spot][0] - warfare_warmup_spots[other][0];
+            float dy = warfare_warmup_spots[spot][1] - warfare_warmup_spots[other][1];
+            assert(dx * dx + dy * dy >= 4.0f); /* two bipeds never share a spot */
+        }
+        all |= warfare_warmup_flag(warfare_warmup_spots[spot]);
+    }
+    for (int marker = 0; marker < WARFARE_LAYOUT_MARKERS; marker++)
+        assert(warfare_warmup_flag(warfare_layout_markers[marker]) == 0);
+    assert(warfare_warmup_spot_count(all) == WARFARE_WARMUP_SPOTS);
+    /* A map baked before the spots: none found, everyone on pwr_warmup. */
+    assert(warfare_warmup_spot_count(0) == 0);
+    for (int slot = 0; slot < WARFARE_PLAYERS; slot++) assert(warfare_warmup_spot(slot, 0) == -1);
+    /* A gap ends the run: pwr_warmup_7 is not used without pwr_warmup_6. */
+    assert(warfare_warmup_spot_count(0x1fu | 1u << 6) == 5);
+    assert(warfare_warmup_spot(7, 5) == 2);
+    /* Every slot its own spot when the map has them all. */
+    unsigned used = 0;
+    for (int slot = 0; slot < WARFARE_PLAYERS; slot++) {
+        int spot = warfare_warmup_spot(slot, WARFARE_WARMUP_SPOTS);
+        assert(spot >= 0 && spot < WARFARE_WARMUP_SPOTS && !(used & 1u << spot));
+        used |= 1u << spot;
+    }
+    assert(warfare_warmup_spot(-1, WARFARE_WARMUP_SPOTS) == -1);
+    assert(warfare_warmup_spot(WARFARE_PLAYERS, WARFARE_WARMUP_SPOTS) == -1);
+    printf("warmup: %d spots, one per slot, old map falls back to pwr_warmup, outside the guard\n",
+           WARFARE_WARMUP_SPOTS);
+}
+
 int main(void) {
+    test_warmup_spots();
     test_paths();
     test_waiting();
     test_remote_landing();
