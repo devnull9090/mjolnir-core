@@ -7758,7 +7758,7 @@
           "media"
         ],
         "summary": "Submit a screenshot or video to a mod's gallery",
-        "description": "multipart/form-data with `file` (png/jpeg/webp ≤ 8 MiB, or mp4/webm ≤ 64 MiB) and `alt_text` (required — every item ships with a description). Any signed-in account may submit; the item stays `pending` and invisible to others until a moderator approves it. Moderator submissions publish immediately.",
+        "description": "Raw bytes (`application/octet-stream` with `alt_text` query param) or multipart/form-data with `file` and `alt_text` (png/jpeg/webp ≤ 8 MiB, or mp4/webm ≤ 64 MiB; `alt_text` required — every item ships with a description). Any signed-in account may submit; the item stays `pending` and invisible to others until a moderator approves it. Moderator submissions publish immediately.",
         "parameters": [
           {
             "schema": {
@@ -7767,10 +7767,27 @@
             "required": true,
             "name": "slug",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "Required when uploading raw bytes (omit when using multipart/form-data)."
+            },
+            "required": false,
+            "description": "Required when uploading raw bytes (omit when using multipart/form-data).",
+            "name": "alt_text",
+            "in": "query"
           }
         ],
         "requestBody": {
           "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
             "multipart/form-data": {
               "schema": {
                 "type": "object",
@@ -7891,7 +7908,7 @@
           "media"
         ],
         "summary": "Add a preview to a tool (moderators)",
-        "description": "multipart/form-data with `file` (png/jpeg/webp ≤ 8 MiB, or mp4/webm ≤ 64 MiB) and `alt_text` (required — every item ships with a description). Moderators only, and the item publishes immediately: there is no queue for a gallery only moderators can write to.",
+        "description": "Raw bytes (`application/octet-stream` with `alt_text` query param) or multipart/form-data with `file` and `alt_text` (png/jpeg/webp ≤ 8 MiB, or mp4/webm ≤ 64 MiB; `alt_text` required — every item ships with a description). Moderators only, and the item publishes immediately: there is no queue for a gallery only moderators can write to.",
         "parameters": [
           {
             "schema": {
@@ -7900,10 +7917,27 @@
             "required": true,
             "name": "slug",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "Required when uploading raw bytes (omit when using multipart/form-data)."
+            },
+            "required": false,
+            "description": "Required when uploading raw bytes (omit when using multipart/form-data).",
+            "name": "alt_text",
+            "in": "query"
           }
         ],
         "requestBody": {
           "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
             "multipart/form-data": {
               "schema": {
                 "type": "object",
