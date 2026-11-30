@@ -1,6 +1,6 @@
 {
-  "version": "1.0.2",
-  "summary": "Core runtime initialization and UEHelpers utility library. Required by all MJOLNIR mods.",
+  "version": "1.1.0",
+  "summary": "Core runtime initialization, UEHelpers, and shared ModSettings config reader library. Required by all MJOLNIR mods.",
   "category": "framework",
   "default": true
 }
