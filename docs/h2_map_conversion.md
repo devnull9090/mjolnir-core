@@ -343,10 +343,11 @@ units and axes, so every later step reads them unchanged:
   world's +Z, the axis in
   Unreal's axes beside it (`.motion.json`); the level's decor entry carries
   them as `motion`, and MJOLNIRLevelLoader turns the actor about the pivot.
-  Every other machine's motion (doors, lifts, Triplicate's train, Backwash's
-  monitor) is left out as before, listed in staging's notes: still, a
-  closed gate or a parked train would block a way Halo 2 opens. A lift's
-  push does not need its motion; see the next item.
+  A machine that opens or runs in several parts (doors, Triplicate's train)
+  becomes machines of the simulation's own (see "A door" under "Props that
+  move and break" below). One whose motion does not decode (Backwash's
+  monitor) is left out, listed in staging's notes. A lift's push does not
+  need its motion; see the next item.
 - **Lifts, jump pads and vents.** Halo 2 pushes through physics model
   phantoms (`crate::h2::phantom`): shapes nothing collides with, each with a
   phantom type (accelerations and top speeds along a render model marker's
@@ -388,11 +389,27 @@ units and axes, so every later step reads them unchanged:
     uncompressed copy and object-space frames the resource carries;
   - a collision model holding the part's own Halo 2 collision BSP, which
     staging writes as `collision/<part>.bsp.json` and `mjolnir level
-    machine-collision` packs with its Havok MOPP. Bipeds meet a machine's
-    collision model, not its physics model's shapes: a player dropped on an
-    arm built of physics boxes alone fell through it;
-  - a physics model of boxes over the part's triangles, for what moves
-    through Havok (the elevator's lift phantom goes with it);
+    machine-collision` packs with its Havok MOPP. The simulation's own
+    line tests use it (what projectiles hit);
+  - a physics model of boxes lying in the part's own collision faces
+    (`h2_machines.slabs`): what players and vehicles stand on and bump
+    into. A machine with a collision model and no physics model let a
+    player walk straight through it, and where the physics model left a
+    hole a player fell through though the collision model was whole
+    (Containment's gate ramp, #496). Each face that is a rectangle is one
+    box whose top is the face, turned with it (the convex transform's
+    rotation i, j and k are the box's own axes) and reaching up to 0.25 wu
+    in behind it, less where the part is thinner; any other face is bands
+    inside its outline (half as high on a face players stand on), so no box
+    stands proud of the part, and the notches the bands leave along a
+    face's slanting edges hold no disc of radius over 0.12 wu on a
+    walkable face or 0.16 wu elsewhere, on every Halo 2 door and gear
+    converted so far (a Spartan's capsule radius is 0.175 wu). A part needing more
+    than 400 boxes keeps the grid (Zanzibar's big wheel). A grid of
+    axis-aligned boxes over the triangles, which this replaced, stood up to
+    a cell above every slope: a ramp was a stair of 0.25 wu (76 cm) risers
+    that players could not walk up and wheels bumped down. The elevator's
+    lift phantom goes with it;
   - a model, and a gear machine whose "position transition time" is the
     rate 1 / period (the engine reads it as a rate: 40 ran the antennas 40
     times a second, aliased into a seven-second wobble). The engine shows a
@@ -453,7 +470,7 @@ units and axes, so every later step reads them unchanged:
   node exactly, turning and sliding at once (`h2_machines.pose_resource`:
   codec 3 with the root's rotation and translation both animated, so a
   ramp swinging about its hinge is one machine); its collision is the
-  node's own BSP, its physics boxes cover the BSP's triangles. Each machine
+  node's own BSP, its physics boxes lie in the BSP's faces. Each machine
   stands on a grid about the door's origin, 0.05 wu (15 cm) apart, every
   machine of a map on a cell of its own.
 
