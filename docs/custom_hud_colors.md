@@ -99,27 +99,33 @@ UE5's `FLinearColor` expects **linear-light** RGB in `[0, 1]`, while hex colors 
 
 [`mods/MJOLNIRHudColor`](../mods/MJOLNIRHudColor/) implements all four layers cleanly and ships as an opt-in reference mod.
 
+### Configure from the Launcher (recommended)
+
+`MJOLNIRHudColor` uses the generic [Mod Settings API](mod_settings_api.md). Once installed in **My Mods**, click **Settings** on the `MJOLNIRHudColor` card to configure it visually without editing any Lua files:
+
+- **Theme preset** — choose `amber`, `emerald`, `crimson`, `violet`, `white`, `custom`, or `default` (shipped cyan).
+- **Custom base color** — appears when **Theme preset** is set to `Custom hex color...`, with a color swatch picker and `#RRGGBB` input.
+- **Recolor menus** — toggle whether main/pause/frontend menus are recolored or kept in shipped cyan while only the in-game HUD changes.
+- **Enable F5 preset cycling** — toggle the in-game `F5` shortcut on or off.
+
+Changes save to `<game_binaries>/ue4ss/mjolnir-settings/MJOLNIRHudColor.json` (outside the signed mod folder) and apply automatically on startup, level travel, menu open, or immediately in-game via `mjolnir_hud_color reload`.
+
 ### Install and try it locally
 
-1. Copy `mods/MJOLNIRHudColor` into `<install>/Meteorite/Binaries/Win64/ue4ss/Mods/MJOLNIRHudColor`.
+1. Copy `mods/MJOLNIRHudColor` into `<install>/Meteorite/Binaries/Win64/ue4ss/Mods/MJOLNIRHudColor` (or `WinGDK` on Xbox Game Pass).
 2. Add `MJOLNIRHudColor : 1` to `ue4ss/Mods/mods.txt` **above** the `; Built-in keybinds` / `Keybinds : 1` line.
-3. Launch Halo Campaign Evolved. The main menu and in-game HUD start in the `amber` preset.
+3. Launch Halo Campaign Evolved, or open **My Mods → MJOLNIRHudColor → Settings** in the launcher to pick your theme or custom hex color before launching.
 
 ### Live controls
 
 | Control | What it does |
 |---|---|
-| `F5` | Cycle built-in presets (`amber` → `emerald` → `crimson` → `violet` → `white` → `default`) |
+| `F5` | Cycle built-in presets (`amber` → `emerald` → `crimson` → `violet` → `white` → `default`) when enabled in Settings |
 | `mjolnir_hud_color <preset>` | Switch to a named preset in the `~` console (e.g. `mjolnir_hud_color emerald`) |
 | `mjolnir_hud_color #RRGGBB` | Derive a full 6-shade theme live from any hex color (e.g. `mjolnir_hud_color #FF6600`) |
 | `mjolnir_hud_color default` | Restore the exact original shipped cyan values without restarting |
+| `mjolnir_hud_color reload` | Re-read `ue4ss/mjolnir-settings/MJOLNIRHudColor.json` immediately after editing settings in the launcher |
 | `mjolnir_hud_color_cycle` | Cycle to the next preset from the console |
-
-To set your own startup color permanently, change one line near the top of [`mods/MJOLNIRHudColor/Scripts/main.lua`](../mods/MJOLNIRHudColor/Scripts/main.lua):
-
-```lua
-local DEFAULT_THEME = "#FF6600" -- or any preset name
-```
 
 ---
 
@@ -129,18 +135,20 @@ local DEFAULT_THEME = "#FF6600" -- or any preset name
 
 ```text
 mods/MJOLNIRHudColor/
-├── mod.json               # version, summary, category, optional slug
+├── mod.json               # version, summary, category, slug, and "settings" schema
 └── Scripts/
+    ├── ModSettings.lua    # shared zero-dependency settings loader (byte-identical to MJOLNIRCore's copy)
     ├── palette.lua        # pure Lua (zero UE4SS globals) — unit tested in CI
     └── main.lua           # thin UE4SS runtime: hooks, commands, and applies
 ```
 
-Four patterns worth copying into any UE4SS Lua mod you write:
+Five patterns worth copying into any UE4SS Lua mod you write:
 
 1. **Event-driven, never a per-frame loop.** `main.lua` has no tick loop. It applies once at startup, on `/Script/Engine.PlayerController:ClientRestart` (new `UWorld`), via `NotifyOnNewObject` when `WBP_MainMenu_C`, `WBP_PauseMenu_C`, or `WBP_HUD_Main_C` spawns, and on `WBP_GrenadeCradle_C:OnGrenadeSwapAnimMiddlePoint` when grenades swap.
 2. **Use `NotifyOnNewObject` for Blueprint classes.** `RegisterHook` on a `/Game/...` Blueprint function fails at startup if that package has not loaded yet. `NotifyOnNewObject` succeeds upfront and lets you bind `BP_OnActivated` or sibling widget hooks lazily once the package is in memory.
 3. **Snapshot originals before mutating.** Recording each touched parameter's shipped linear RGBA on first sight lets you switch themes repeatedly (even after the original cyan is gone) and restore `default` cleanly.
-4. **Keep pure logic separate and unit-tested.** Because `palette.lua` uses no UE4SS globals, [`tools/tests/test_hud_color.lua`](../tools/tests/test_hud_color.lua) runs it directly under plain Lua 5.4 in CI.
+4. **Declare settings in `mod.json`, store values outside the mod directory.** Using the [Mod Settings API](mod_settings_api.md) (`ModSettings.lua` for Lua or `native/include/mjolnir_mod_settings.h` for native C DLLs) gives players a native UI in the launcher while keeping signed mod folders clean and update-safe.
+5. **Keep pure logic separate and unit-tested.** Because `palette.lua` and `ModSettings.lua` use no UE4SS globals, [`tools/tests/test_hud_color.lua`](../tools/tests/test_hud_color.lua) and [`tools/tests/test_mod_settings.lua`](../tools/tests/test_mod_settings.lua) run them directly under plain Lua 5.4 in CI.
 
 ### What this mod intentionally leaves alone
 

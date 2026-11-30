@@ -254,13 +254,15 @@ native half is built from `native/blam_console`; see [`docs/blam_console.md`](do
 
 ### MJOLNIRHudColor
 Reference opt-in UE4SS Lua mod that recolors Halo Campaign Evolved's Unreal Engine 5 menus and
-in-game HUD at runtime without touching Blam `chud` tags or recooking assets. Press `F5` to cycle
-built-in presets (`amber`, `emerald`, `crimson`, `violet`, `white`, `default`), or run
-`mjolnir_hud_color <preset|#RRGGBB>` in the console. See
-[`docs/custom_hud_colors.md`](docs/custom_hud_colors.md).
+in-game HUD at runtime without touching Blam `chud` tags or recooking assets. Configure presets,
+custom `#RRGGBB` colors, menu recoloring, and hotkey behavior directly from **My Mods → Settings**
+in the launcher, press `F5` to cycle presets, or run `mjolnir_hud_color <preset|#RRGGBB|reload>`
+in the console. See [`docs/custom_hud_colors.md`](docs/custom_hud_colors.md) and
+[`docs/mod_settings_api.md`](docs/mod_settings_api.md).
 
 ### MJOLNIRCore
-Core framework initialization and `UEHelpers` utility library.
+Core framework initialization, `UEHelpers`, and the canonical `ModSettings.lua` settings loader
+([`docs/mod_settings_api.md`](docs/mod_settings_api.md)).
 
 > **A mod that calls a MJOLNIR-only helper must ship its own `Scripts/UEHelpers.lua`.**
 > `require("UEHelpers")` searches the mod's own `Scripts/` first and UE4SS's `Mods/shared/`
