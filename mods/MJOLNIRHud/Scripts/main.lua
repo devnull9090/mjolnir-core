@@ -2257,6 +2257,8 @@ Hitches.listen(Bench.frame)
 do
     local JUMP_ASK, JUMP_LINE, CHUTE_MSG, STAGE_MSG = "MJOLNIR|wjump|", "MJOLNIR|wjumped|", "MJOLNIR|wchute|", "MJOLNIR|wstage|"
     local remoteJump = package.loadlib(warfareDll, "mjolnir_warfare_remote_jump")
+    -- Absent from a lobby DLL older than 0.38.5: the pull is then only drawn.
+    local remotePull = package.loadlib(warfareDll, "mjolnir_warfare_remote_canopy")
     local function jumperTeam(name)
         if not (Match and name) then return nil end
         for _, p in pairs(Match.players) do
@@ -2290,6 +2292,8 @@ do
         end
     end
     --- On the host, from the RPC hook: true when `text` was a jump or chute message.
+    --- A pull opens the host's copy of that descent too (remotePull), so its
+    --- landing is judged under canopy (#490), and draws the canopy.
     function WarfareJump.take(text)
         if type(text) ~= "string" then return false end
         if text:sub(1, #CHUTE_MSG) == CHUTE_MSG then
@@ -2297,8 +2301,13 @@ do
             local seat = index and tonumber(index)
             if seat and seat >= 0 and seat <= 15 then
                 ExecuteInGameThread(function()
-                    if not (Match and Match.host and Match.warfare) then return end
-                    if Match.warfare.remoteCanopy then Match.warfare.remoteCanopy(seat) end
+                    if not (Match and Match.host) then return end
+                    if remotePull then
+                        local ok, held = pcall(remotePull, seat)
+                        Log("warfare: player " .. seat .. " pulled the parachute "
+                            .. ((ok and held) and "(the host's descent opens too)" or "(ignored: not a remote rider in the air)"))
+                    end
+                    if Match.warfare and Match.warfare.remoteCanopy then Match.warfare.remoteCanopy(seat) end
                 end)
             end
             return true

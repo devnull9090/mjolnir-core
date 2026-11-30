@@ -62,6 +62,28 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.62.6",
+      "tag": "mods-v0.62.6",
+      "title": "Parachutes hold for players far from the host",
+      "date": "2026-11-29",
+      "summary": "In Pelican Warfare, a parachute now slows a joiner on a poor connection, where they used to keep falling and die on impact.",
+      "body": "### Fixed\n\nIn MJOLNIRLobby 0.38.5 and MJOLNIRHud 0.26.3. They take effect when the\nhost has them.\n\n- **Falling as if there were no parachute.** With the host far away and\n  the connection uneven, the host's copy of a joiner's body could stop\n  taking the joiner's movement once it left the Pelican. It then fell as a\n  dead weight, faster and faster, and pulled the joiner's own view down\n  with it, so the canopy opened on their screen but slowed nothing and they\n  died on impact. The host now hears when a joiner pulls the parachute. If\n  its copy of a falling or gliding joiner drops well faster than the\n  descent should, the host flies that descent down under the canopy itself.\n  While it does, that joiner cannot steer; they land where the canopy\n  carries them. A joiner on a good connection steers as before.\n- **Landing judged under the canopy.** The host now judges a joiner's\n  landing with their parachute open, as it does for its own players, rather\n  than from how fast it last saw the body move. A pull in the last moment\n  before the ground is still fatal.\n\nThe host's log now records, for every landing, the speeds it was judged at\nand whether the host flew the descent, so a playtest log shows why a player\ndied.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Falling as if there were no parachute. With the host far away and the connection uneven, the host's copy of a joiner's body could stop taking the joiner's movement once it left the Pelican. It then fell as a dead weight, faster and faster, and pulled the joiner's own view down with it, so the canopy opened on their screen but slowed nothing and they died on impact. The host now hears when a joiner pulls the parachute. If its copy of a falling or gliding joiner drops well faster than the descent should, the host flies that descent down under the canopy itself. While it does, that joiner cannot steer; they land where the canopy carries them. A joiner on a good connection steers as before.",
+            "Landing judged under the canopy. The host now judges a joiner's landing with their parachute open, as it does for its own players, rather than from how fast it last saw the body move. A pull in the last moment before the ground is still fatal."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.62.6",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.6.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.6"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.62.5",
       "tag": "mods-v0.62.5",
       "title": "Captures and deaths show once on joiners",

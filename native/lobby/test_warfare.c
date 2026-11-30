@@ -672,10 +672,187 @@ static void test_remote_landing(void) {
     printf("remote landing: a joiner under canopy lands on the host; one in freefall splats\n");
 }
 
+/* A joiner's pull relayed to the host (#490). The host's samples of a remote
+ * body can come in bursts: still for several ticks, then the whole gap in one
+ * tick, so the last airborne sample can read far faster than the canopy.
+ * With the pull relayed the host's copy is under canopy and lands them;
+ * without it that one sample is a splat (a guard: the two-PC runs died of a
+ * ballistic body instead, test_hold). A pull just before the ground is still
+ * fatal. */
+static void test_relayed_canopy(void) {
+    warfare_player p; warfare_sample s; warfare_output o;
+    for (int relayed = 0; relayed <= 1; relayed++) {
+        warfare_player_reset(&p); s = sample(91); s.remote = 1; s.local_user = -1;
+        p.unit = s.unit; p.stage = WF_FALLING; p.protected_fall = 1; p.saw_insertion = 1; p.departure_z = 550;
+        s.position[2] = 450;
+        for (int n = 0; n < 120; n++) { s.velocity[2] = -54; step(&p, &s, 1, 10, 0, &o); }
+        step(&p, &s, 1, 10, relayed, &o); /* the relayed pull, a press while falling */
+        assert(p.stage == (relayed ? WF_CANOPY : WF_FALLING));
+        for (int n = 0; n < 600; n++) {
+            s.velocity[2] = n % 12 == 11 ? -16.0f * 12 : 0; /* 16 m/s, one update in 12 ticks */
+            step(&p, &s, 1, 10, 0, &o);
+        }
+        assert(p.stage == (relayed ? WF_CANOPY : WF_FALLING) && p.fall_sink > 150);
+        s.support_world = 1; memset(s.velocity, 0, sizeof s.velocity);
+        step(&p, &s, 1, 13, 0, &o);
+        assert(relayed ? !(o.flags & WF_SPLAT) : (o.flags & WF_SPLAT) != 0);
+        for (int n = 0; n < 30 && p.stage != WF_LANDED; n++) {
+            step(&p, &s, 1, 13, 0, &o);
+            assert(!(o.flags & WF_SPLAT));
+        }
+        assert(p.stage == WF_LANDED && !p.protected_fall);
+    }
+    /* Pulled 0.4 s from the ground after a long freefall: the canopy has not
+     * slowed the controller below the limit, nor the body. */
+    warfare_player_reset(&p); s = sample(92); s.remote = 1; s.local_user = -1;
+    p.unit = s.unit; p.stage = WF_FALLING; p.protected_fall = 1; p.saw_insertion = 1; p.departure_z = 550;
+    s.position[2] = 450;
+    for (int n = 0; n < 600; n++) { s.velocity[2] = -54; step(&p, &s, 1, 10, 0, &o); }
+    step(&p, &s, 1, 10, 1, &o); assert(p.stage == WF_CANOPY);
+    for (int n = 0; n < 23; n++) step(&p, &s, 1, 10, 0, &o);
+    assert(warfare_landing_sink(&p) > WARFARE_SPLAT_SINK);
+    s.support_world = 1; memset(s.velocity, 0, sizeof s.velocity);
+    step(&p, &s, 1, 13, 0, &o);
+    assert(p.stage == WF_LANDED && (o.flags & WF_SPLAT));
+    /* Under canopy the gentler of the two decides, both ways round. */
+    warfare_player_reset(&p); p.stage = WF_CANOPY; p.air_initialized = 1;
+    p.fall_sink = 60; p.air_velocity[2] = -16; assert(warfare_landing_sink(&p) == 16);
+    p.fall_sink = 12; assert(warfare_landing_sink(&p) == 12);
+    p.stage = WF_FALLING; p.fall_sink = 60; assert(warfare_landing_sink(&p) == 60);
+    /* What the host does with the relayed presses. */
+    assert(warfare_remote_pull(WF_FALLING, 7, 7) == WF_PULL_TAKE);
+    assert(warfare_remote_pull(WF_EXITING, 7, 7) == WF_PULL_TAKE);
+    assert(warfare_remote_pull(WF_SEATED, 7, 7) == WF_PULL_HOLD); /* ahead of the host's own exit */
+    assert(warfare_remote_pull(WF_FALLING, 7, 8) == WF_PULL_DROP); /* another body: a respawn */
+    assert(warfare_remote_pull(WF_FALLING, WARFARE_NONE, WARFARE_NONE) == WF_PULL_DROP);
+    int over[] = {WF_GROUND, WF_BOARDING, WF_CANOPY, WF_LANDED, WF_FAILED, WF_WAITING};
+    for (int k = 0; k < (int)(sizeof over / sizeof *over); k++) assert(warfare_remote_pull(over[k], 7, 7) == WF_PULL_DROP);
+    assert(warfare_remote_jump_counts(WF_SEATED));
+    assert(!warfare_remote_jump_counts(WF_EXITING) && !warfare_remote_jump_counts(WF_FALLING)
+           && !warfare_remote_jump_counts(WF_CANOPY));
+    printf("relayed canopy: a joiner's pull lands them through bursty samples, a pull 0.4s out still splats, "
+           "a pull waits for the host's exit and never outlives its body\n");
+}
+
+/* The host's copy of a joiner's descent, as heights (descent seconds, metres)
+ * joined linearly. The host sees a new height every `burst` ticks at 60 Hz
+ * and steps its copy as the runtime does, its velocity samples the height
+ * change per tick (a burst can read implausibly fast, and the step rejects
+ * it). The joiner's pull reaches it at `open_at` (negative: never). Returns the second the host first held the descent (-1: never);
+ * *steady is cleared if a held descent ever went a tick without WF_HOLD. */
+typedef struct { float t, z; } height_point;
+static float height_at(const height_point *pts, int n, float t) {
+    if (t <= pts[0].t) return pts[0].z;
+    for (int k = 1; k < n; k++)
+        if (t <= pts[k].t) return pts[k-1].z + (pts[k].z - pts[k-1].z) * (t - pts[k-1].t) / (pts[k].t - pts[k-1].t);
+    return pts[n-1].z;
+}
+static float hold_trace(warfare_player *p, const height_point *pts, int n, int burst, float open_at,
+                        int remote, int *steady) {
+    const float dt = 1.0f / 60.0f;
+    warfare_sample s = sample(93); warfare_output o;
+    s.remote = remote; s.local_user = remote ? -1 : 0; s.position[2] = pts[0].z;
+    p->unit = s.unit; p->stage = WF_EXITING; p->protected_fall = 1; p->saw_insertion = 1;
+    step(p, &s, 1, 10, 0, &o); assert(p->stage == WF_FALLING && !p->hold);
+    float first = -1, seen = pts[0].z;
+    int pending = 0;
+    *steady = 1;
+    for (int k = 1; k * dt <= pts[n-1].t; k++) {
+        float t = k * dt;
+        float z = k % burst == 0 ? height_at(pts, n, t) : seen;
+        s.velocity[2] = (z - seen) / dt; s.position[2] = z; seen = z;
+        /* As the runtime does, the pull waits for a sample the step takes. */
+        pending |= open_at >= 0 && k == (int)ceilf(open_at / dt);
+        int usable = warfare_finite_sample(&s);
+        step(p, &s, 1, 10, usable && pending, &o);
+        if (usable) pending = 0;
+        assert(p->stage == WF_FALLING || p->stage == WF_CANOPY);
+        if (o.flags & WF_HOLD) { if (first < 0) first = t; }
+        else if (first >= 0 && o.flags) *steady = 0; /* no flags: a sample rejected as implausible */
+        assert(!(o.flags & WF_HOLD) || (o.flags & WF_VELOCITY));
+    }
+    return first;
+}
+
+/* The host flies a joiner's descent once its copy falls away (#490). The
+ * traces are the host's copy of the joiner on two PCs, 2026-11-29: with 200
+ * ms and 250 ms bursts it fell ballistically from the exit; with a steady
+ * 200 ms the joiner's canopy flew it, and the host must never touch that. */
+static void test_hold(void) {
+    warfare_player p; int steady;
+    /* Bursts: exit 551 m, joiner's pull 2.8 s, relayed at 3.0 s. */
+    static const height_point ballistic[] = {
+        {0, 551}, {2.2f, 530.5f}, {3.3f, 495.7f}, {4.5f, 447.7f}, {5.7f, 350.5f}, {6.9f, 270.9f}, {8.1f, 177.1f}};
+    int nb = (int)(sizeof ballistic / sizeof *ballistic);
+    for (int burst = 1; burst <= 15; burst += 14) {
+        warfare_player_reset(&p);
+        float held = hold_trace(&p, ballistic, nb, burst, 3.0f, 1, &steady);
+        assert(held > 4.0f && held < 6.5f && steady && p.stage == WF_CANOPY);
+        /* The next exit is a new descent. */
+        float again = hold_trace(&p, (const height_point[]){{0, 551}, {1.0f, 545}}, 2, 1, -1, 1, &steady);
+        assert(again < 0 && !p.hold);
+        /* A local player's copy is its own and never held. */
+        warfare_player_reset(&p);
+        assert(hold_trace(&p, ballistic, nb, burst, 3.0f, 0, &steady) < 0);
+    }
+    /* Steady 200 ms: the joiner's canopy, pulled 1.1 s out, opened on the host
+     * 0.2 s later, then 16.75 m/s to the ground; and the same with the host's
+     * updates in 250, 300 and 500 ms bursts. */
+    static const height_point glide[] = {
+        {0, 551.5f}, {1.9f, 526.45f}, {2.9f, 508.45f}, {3.9f, 491.3f}, {4.9f, 474.5f}, {26.6f, 111}};
+    int ng = (int)(sizeof glide / sizeof *glide);
+    int bursts[] = {1, 15, 18, 30};
+    for (int k = 0; k < 4; k++) {
+        warfare_player_reset(&p);
+        assert(hold_trace(&p, glide, ng, bursts[k], 1.3f, 1, &steady) < 0 && p.stage == WF_CANOPY);
+    }
+    /* The joiner's own controller, pulled after 5 s of freefall, decelerates
+     * before the host hears of it (0.5 s later): never held. */
+    warfare_player own; warfare_player_reset(&own);
+    warfare_sample s = sample(94); warfare_output o;
+    own.unit = s.unit; own.stage = WF_EXITING; own.protected_fall = 1; own.saw_insertion = 1; s.position[2] = 551;
+    height_point flown[200]; int nf = 0; float z = 551;
+    for (int k = 0; k <= 60 * 20 && nf < 200; k++) {
+        step(&own, &s, 1, 10, k == 300, &o);
+        if (o.flags & WF_VELOCITY) z += o.velocity[2] / 60.0f;
+        s.position[2] = z;
+        if (k % 6 == 0) { flown[nf].t = k / 60.0f; flown[nf].z = z; nf++; }
+    }
+    assert(own.stage == WF_CANOPY && nf >= 150);
+    for (int k = 0; k < 4; k++) {
+        warfare_player_reset(&p);
+        assert(hold_trace(&p, flown, nf, bursts[k], 5.5f, 1, &steady) < 0);
+    }
+    /* The same holding forward all the way (freefall 63 m/s, canopy 18.5, the
+     * fastest a joiner flies), pulled after 10 s of freefall: never held. */
+    warfare_player_reset(&own); s = sample(95);
+    own.unit = s.unit; own.stage = WF_EXITING; own.protected_fall = 1; own.saw_insertion = 1;
+    s.position[2] = 640; s.forward_input = 1; nf = 0; z = 640;
+    for (int k = 0; k <= 60 * 20 && nf < 200; k++) {
+        step(&own, &s, 1, 10, k == 600, &o);
+        if (o.flags & WF_VELOCITY) z += o.velocity[2] / 60.0f;
+        s.position[2] = z;
+        if (k % 6 == 0) { flown[nf].t = k / 60.0f; flown[nf].z = z; nf++; }
+    }
+    assert(own.stage == WF_CANOPY && nf >= 150);
+    for (int k = 0; k < 4; k++) {
+        warfare_player_reset(&p);
+        assert(hold_trace(&p, flown, nf, bursts[k], 10.5f, 1, &steady) < 0);
+    }
+    /* No pull at all and a ballistic copy: held in freefall, and still a
+     * freefall (the hold flies the host's model, it opens nothing). */
+    warfare_player_reset(&p);
+    assert(hold_trace(&p, ballistic, nb, 1, -1, 1, &steady) > 0 && p.stage == WF_FALLING);
+    printf("hold: a ballistic host copy is held to the ground from %s; a joiner's own canopy, bursty or late, never is; "
+           "locals never are\n", "the second after the canopy");
+}
+
 int main(void) {
     test_paths();
     test_waiting();
     test_remote_landing();
+    test_relayed_canopy();
+    test_hold();
     test_waves();
     test_remote_rider();
     test_reinforcements();
