@@ -39,6 +39,27 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.63.3",
+      "tag": "mods-v0.63.3",
+      "title": "A guard against the most common joiner crash",
+      "date": "2026-11-30",
+      "summary": "The Lobby now guards against the crash players who joined someone else's game hit most often, a few seconds into a new map.",
+      "body": "### Fixed\n\nIn MJOLNIRLobby 0.38.7.\n\n- **A joiner's game crashing a few seconds into a map.** This was the most\n  common crash in the reports players send from the launcher: four reports\n  from three players, all joiners, three of them from the 2026-11-28\n  playtest. To the host and everyone else it looked like the player\n  dropping. Early in each map, a joiner's game walks a list of game\n  objects, and the crash came from one that had already been destroyed but\n  was still on the list. Why it was left on the list is not yet known for\n  certain. The Lobby now notices when one of those objects is destroyed\n  while still listed, and takes it off before the walk reaches it. On two\n  PCs, a destroyed object planted on the list was taken off and the walk\n  ran normally; without the guard, the same test crashed exactly as the\n  reports did.\n\nThe host's and the joiner's `fireteam.log` now count these objects at every\nmap change. If one ever has to be taken off, the log names the code that put\nit on the list, so the next playtest's logs can show where they come from.\nThe guard is for the Steam build; the Game Pass build has not been tested.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "A joiner's game crashing a few seconds into a map. This was the most common crash in the reports players send from the launcher: four reports from three players, all joiners, three of them from the 2026-11-28 playtest. To the host and everyone else it looked like the player dropping. Early in each map, a joiner's game walks a list of game objects, and the crash came from one that had already been destroyed but was still on the list. Why it was left on the list is not yet known for certain. The Lobby now notices when one of those objects is destroyed while still listed, and takes it off before the walk reaches it. On two PCs, a destroyed object planted on the list was taken off and the walk ran normally; without the guard, the same test crashed exactly as the reports did."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.63.3",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.3.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.3"
+    },
+    {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
       "version": "0.27.0",

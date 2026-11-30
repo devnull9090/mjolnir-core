@@ -101,6 +101,7 @@ note's opening, not from a full read.
 | [game_modes.md](game_modes.md), [custom_game_types.md](custom_game_types.md) | Which modes run, and writing new ones. |
 | [re/forge_engine.md](re/forge_engine.md), [re/map_variant_format.md](re/map_variant_format.md) | Forge in the simulation and the map variant format. |
 | [re/medals.md](re/medals.md), [re/restored_cheats.md](re/restored_cheats.md), [re/lift_push.md](re/lift_push.md), [re/client_sound_roles.md](re/client_sound_roles.md) | Smaller mechanisms, each traced once. |
+| [re/world_listener_guard.md](re/world_listener_guard.md) | The BlamEngine world tracker's listener set, the joiner crash at `exe+0x7b8516a` (#262) and the guard against it. |
 
 ### Tags and files
 
