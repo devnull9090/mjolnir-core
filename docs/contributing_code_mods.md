@@ -23,9 +23,12 @@ exchange, every player who installs one knows a human read every line.
 1. **Fork and branch.** Your mod lives at `mods/<YourModName>/` following
    the layout of the existing mods (`Scripts/main.lua`, plus a `mod.json`
    declaring `version`, `summary` and `category` — the release workflow
-   fails without all three). `slug` and `default` are optional; see
-   [Shipping by default](#shipping-by-default) before reaching for the
-   latter.
+   fails without all three). `slug`, `default`, and `settings` are
+   optional; see [Shipping by default](#shipping-by-default) before
+   reaching for `default`, and [`mod_settings_api.md`](mod_settings_api.md)
+   to expose launcher-configurable settings (color pickers, dropdowns,
+   toggles, numbers, strings) readable from Lua (`ModSettings.lua`) or
+   native C (`native/include/mjolnir_mod_settings.h`).
 2. **Lint and test clean.** CI runs luacheck over `mods/` and
    `signatures/` but only reports; the release workflow runs the same
    check and treats warnings as fatal, so run it locally first. CI also

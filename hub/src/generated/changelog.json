@@ -41,6 +41,29 @@
     {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
+      "version": "0.27.0",
+      "tag": "launcher-v0.27.0",
+      "title": "Configure script mods directly from My Mods",
+      "date": "2026-11-29",
+      "summary": "Script mods can now open a built-in Settings panel right inside My Mods with color pickers, dropdowns, toggles, sliders and text fields.",
+      "body": "### Added\n\n- **Per-mod Settings panel in My Mods.** Any installed code mod that declares settings in its manifest now gets a **Settings** button on its card. The launcher renders color pickers (swatch + `#RRGGBB` hex input), dropdowns, toggle switches, numeric sliders with units, text inputs, grouped sections, conditional fields, per-field resets, and **Reset defaults** automatically — no custom launcher UI needed per mod.\n- **Update-safe, signature-preserving storage.** Your choices are saved outside the mod's install folder under `ue4ss/mjolnir-settings/`, so configured mods keep their verified **signed** badge and updating a mod never resets your settings.\n- **Mod author documentation.** See the new [Mod Settings API guide](/docs/guides/mod-settings-api) for declaring settings in `mod.json` and reading them from UE4SS Lua or native C DLL mods.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Per-mod Settings panel in My Mods. Any installed code mod that declares settings in its manifest now gets a Settings button on its card. The launcher renders color pickers (swatch + #RRGGBB hex input), dropdowns, toggle switches, numeric sliders with units, text inputs, grouped sections, conditional fields, per-field resets, and Reset defaults automatically — no custom launcher UI needed per mod.",
+            "Update-safe, signature-preserving storage. Your choices are saved outside the mod's install folder under ue4ss/mjolnir-settings/, so configured mods keep their verified signed badge and updating a mod never resets your settings.",
+            "Mod author documentation. See the new Mod Settings API guide for declaring settings in mod.json and reading them from UE4SS Lua or native C DLL mods."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.27.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.27.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.27.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
       "version": "0.26.0",
       "tag": "launcher-v0.26.0",
       "title": "Send your game's logs to the developers in one click",
@@ -62,8 +85,8 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
-      "version": "0.62.6",
-      "tag": "mods-v0.62.6",
+      "version": "0.63.1",
+      "tag": "mods-v0.63.1",
       "title": "Parachutes hold for players far from the host",
       "date": "2026-11-29",
       "summary": "In Pelican Warfare, a parachute now slows a joiner on a poor connection, where they used to keep falling and die on impact.",
@@ -77,9 +100,32 @@
           ]
         }
       ],
-      "path": "/changelog/mods/0.62.6",
-      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.6.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.6"
+      "path": "/changelog/mods/0.63.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.63.0",
+      "tag": "mods-v0.63.0",
+      "title": "Custom HUD and menu colors, plus shared Mod Settings support",
+      "date": "2026-11-29",
+      "summary": "Adds the opt-in MJOLNIRHudColor mod to recolor Halo's HUD and menus live from the launcher or in game, and shared settings loading in MJOLNIRCore.",
+      "body": "### Added\n\n- **MJOLNIRHudColor 0.1.0 (opt-in).** Install from **My Mods** to recolor Halo Campaign Evolved's Unreal Engine 5 menus and in-game HUD at runtime without touching Blam tags or recooking assets. Configure presets (`Amber`, `Emerald`, `Crimson`, `Violet`, `Tactical Monochrome`, `Shipped Cyan`) or pick any custom hex color directly inside MJOLNIR Launcher 0.27.0's **My Mods → Settings** panel, toggle menu recoloring on or off, press `F5` in game to cycle presets, or run `mjolnir_hud_color <preset|#RRGGBB|reload>` in the console. Gameplay warning colors and your Accessibility Settings stay untouched.\n- **MJOLNIRCore 1.1.0.** Adds the shared, zero-dependency `ModSettings.lua` helper so any UE4SS Lua code mod can read player settings saved by the launcher across both Steam and Xbox Game Pass installs, alongside the new companion C header for native DLL mods.\n- **New modding guides.** Published [Customizing HUD and Menu Colors](/docs/guides/custom-hud-colors) and the [Mod Settings API guide](/docs/guides/mod-settings-api).",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "MJOLNIRHudColor 0.1.0 (opt-in). Install from My Mods to recolor Halo Campaign Evolved's Unreal Engine 5 menus and in-game HUD at runtime without touching Blam tags or recooking assets. Configure presets (Amber, Emerald, Crimson, Violet, Tactical Monochrome, Shipped Cyan) or pick any custom hex color directly inside MJOLNIR Launcher 0.27.0's My Mods → Settings panel, toggle menu recoloring on or off, press F5 in game to cycle presets, or run mjolnirhudcolor <preset|#RRGGBB|reload> in the console. Gameplay warning colors and your Accessibility Settings stay untouched.",
+            "MJOLNIRCore 1.1.0. Adds the shared, zero-dependency ModSettings.lua helper so any UE4SS Lua code mod can read player settings saved by the launcher across both Steam and Xbox Game Pass installs, alongside the new companion C header for native DLL mods.",
+            "New modding guides. Published Customizing HUD and Menu Colors and the Mod Settings API guide."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.63.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.0"
     },
     {
       "product": "mods",

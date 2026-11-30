@@ -58,6 +58,7 @@ mjolnir-core/
 │   ├── MJOLNIRCTF/              # Experience-framework game mode and CTF arena in a custom world
 │   ├── MJOLNIRTagProbe/         # Read loaded Blam tag assets in game
 │   ├── MJOLNIRBridge/           # Remote control: run Lua & console commands from outside
+│   ├── MJOLNIRHudColor/         # Example code mod: recolor UE5 HUD & menu theme at runtime
 │   └── MJOLNIRBlamConsole/      # The classic Blam console at the Unreal console, with help
 ├── signatures/                  # UE4SS AOB scan overrides for HCE
 ├── native/                      # C sources: the mods' native DLLs (built at release), FName trampoline, probes
@@ -251,8 +252,17 @@ UE4SS console and in an on-screen panel (`blam_overlay off` hides it). `help <pr
 with signatures, marking the 425 functions and 217 globals the release build compiled out. The
 native half is built from `native/blam_console`; see [`docs/blam_console.md`](docs/blam_console.md).
 
+### MJOLNIRHudColor
+Reference opt-in UE4SS Lua mod that recolors Halo Campaign Evolved's Unreal Engine 5 menus and
+in-game HUD at runtime without touching Blam `chud` tags or recooking assets. Configure presets,
+custom `#RRGGBB` colors, menu recoloring, and hotkey behavior directly from **My Mods → Settings**
+in the launcher, press `F5` to cycle presets, or run `mjolnir_hud_color <preset|#RRGGBB|reload>`
+in the console. See [`docs/custom_hud_colors.md`](docs/custom_hud_colors.md) and
+[`docs/mod_settings_api.md`](docs/mod_settings_api.md).
+
 ### MJOLNIRCore
-Core framework initialization and `UEHelpers` utility library.
+Core framework initialization, `UEHelpers`, and the canonical `ModSettings.lua` settings loader
+([`docs/mod_settings_api.md`](docs/mod_settings_api.md)).
 
 > **A mod that calls a MJOLNIR-only helper must ship its own `Scripts/UEHelpers.lua`.**
 > `require("UEHelpers")` searches the mod's own `Scripts/` first and UE4SS's `Mods/shared/`
