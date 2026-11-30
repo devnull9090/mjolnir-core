@@ -245,6 +245,10 @@ jobs:
         shell: pwsh
         run: .\native\lobby\test-jip.ps1
 
+      - name: Test the world listener guard (a destroyed listener leaves its tracker before a pass, #262)
+        shell: pwsh
+        run: .\native\lobby\test-listener-guard.ps1
+
       - name: Build mjolnir_frame_times.dll
         shell: pwsh
         run: .\native\frame_times\build.ps1
