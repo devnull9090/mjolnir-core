@@ -4,7 +4,7 @@
 #define MJOLNIR_WARFARE_LAYOUT_H
 #define WARFARE_MAGIC 20569
 #define WARFARE_LAYOUT_REVISION 3
-#define WARFARE_LAYOUT_SHA256 "40677664a1a711fb11aad60717de4ab920169a91f4b534b9d0ead5301b436662"
+#define WARFARE_LAYOUT_SHA256 "6ce524fc21d09a3a7a5411b2e202bafc3fc4fad5ee33a5a0fba47a0f9db77e9b"
 #define WARFARE_METRES_PER_WU 3.048f
 #define WARFARE_INSERTION_SECONDS 60.0f
 #define WARFARE_FORCED_EXIT_SECONDS 54.0f
@@ -62,5 +62,28 @@ static const float warfare_layout_markers[WARFARE_LAYOUT_MARKERS][3] = {
     {-232.0f, -156.0f, 111.034342f}, /* capture_a */
     {0.0f, 510.0f, 130.42744f}, /* capture_b */
     {240.0f, -170.0f, 113.464621f}, /* capture_c */
+};
+/* Warmup player starts: flag pwr_warmup_<k + 1> at row k, from
+ * warmup_spots_m (plan_warmup_spots.py). Not guarded: a map without them
+ * warms everyone up on pwr_warmup. */
+#define WARFARE_WARMUP_SPOT_MAX 16
+#define WARFARE_WARMUP_SPOTS 16
+static const float warfare_warmup_spots[WARFARE_WARMUP_SPOT_MAX][3] = {
+    {-4.0f, 636.0f, 130.5349f},
+    {4.0f, 636.0f, 130.5349f},
+    {-4.0f, 644.0f, 130.5349f},
+    {4.0f, 644.0f, 130.5349f},
+    {-4.0f, 628.0f, 130.5349f},
+    {4.0f, 628.0f, 130.5349f},
+    {-12.0f, 636.0f, 130.5349f},
+    {12.0f, 636.0f, 130.5349f},
+    {-12.0f, 644.0f, 130.5349f},
+    {12.0f, 644.0f, 130.5349f},
+    {-4.0f, 652.0f, 130.5349f},
+    {4.0f, 652.0f, 130.5349f},
+    {-12.0f, 628.0f, 130.5349f},
+    {12.0f, 628.0f, 130.5349f},
+    {-12.0f, 652.0f, 130.5349f},
+    {12.0f, 652.0f, 130.5349f},
 };
 #endif

@@ -61,6 +61,19 @@ class RuntimeContract(unittest.TestCase):
             self.assertFalse(carrier.get("set"), "MP hide flags also prevent named HS creation")
         self.assertEqual(runtime.apply(prepared), prepared)
 
+    def test_warmup_spots_are_named_flags_after_the_old_ones(self):
+        prepared = runtime.apply(converted_fixture())
+        flags = [f for f in prepared["blam"]["cutscene_flags"] if f["name"].startswith("pwr_")]
+        spots = layout.WARMUP_SPOTS
+        self.assertEqual(len(spots), 16)
+        # The twelve original flags keep their order; the spots follow them.
+        self.assertEqual(flags[0]["name"], "pwr_warmup")
+        self.assertEqual([f["name"] for f in flags[12:]], [f"pwr_warmup_{k}" for k in range(1, 17)])
+        for spot, f in zip(spots, flags[12:]):
+            self.assertEqual(f["pos"], layout.ue([spot[0], spot[1], spot[2]+.8]))
+            self.assertEqual(f["yaw"], flags[0]["yaw"])
+        self.assertEqual(runtime.apply(prepared), prepared)
+
     def test_ground_vehicle_names_preserve_placement_and_respawn_fields(self):
         source=converted_fixture()
         source["blam"]["vehicles"]=[{"type":"warthog","pos":[-70000,0,3680],"yaw":0,
