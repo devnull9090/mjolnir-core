@@ -88,12 +88,17 @@ enum {
     SCAN_SEGMENT_DECODE,
     SCAN_AI_UNIT_TEAM,
     SCAN_LIFT_SET_VELOCITY,
+    SCAN_LG_ADD,
+    SCAN_LG_REMOVE,
+    SCAN_LG_WALK,
+    SCAN_LG_WALK5,
     SCAN_COUNT
 };
 static void scans_start(void);
 static int scan_ready(int id);
 static int scans_ready_all(void);
 static unsigned char *scan_get(int id, int *hits);
+static void lg_travel_note(void); /* listener_guard.h */
 
 /* The directory this DLL sits in, with a trailing backslash. Every export
    asks for it first, so this also starts the code searches' worker thread
@@ -2367,6 +2372,7 @@ static void __fastcall hook_pre_client_travel(void *pc, struct fstring *url, int
     char text[200];
     fstring_text(url, text, sizeof text);
     fireteam_log("travel: PreClientTravel \"%s\" type %d seamless %u", text, travel_type, seamless);
+    lg_travel_note();
     real_pre_client_travel(pc, url, travel_type, seamless);
 }
 
@@ -6383,6 +6389,8 @@ __declspec(dllexport) int mjolnir_scans_start(void *L) {
     return 0;
 }
 
+#include "listener_guard.h"
+
 __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     (void)L;
     LONGLONG started = qpc_now();
@@ -6447,6 +6455,8 @@ __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     fireteam_log("world NotifyBeginPlay (held for a joiner's Blam game): %s", hook_notify_begin_play_slots());
     fireteam_log("Blam shell commands (logged with their callers): %s", hook_shell_commands());
     fireteam_log("PreClientTravel (a client's Blam start): %s", hook_pre_client_travel_slots());
+    fireteam_log("world listeners (one destroyed in its tracker leaves before it is called, #262): %s",
+                 hook_listener_guard());
     fireteam_log("setup: the fireteam and session hooks took %.2f ms on the game thread", qpc_ms(started));
     return 0;
 }
@@ -7397,6 +7407,10 @@ static struct scan scans[SCAN_COUNT] = {
     SCAN_SIM(SCAN_SEGMENT_DECODE, "segment decode", SEGMENT_DECODE, SEGMENT_DECODE_MASK),
     SCAN_SIM(SCAN_AI_UNIT_TEAM, "unit team store", AI_UNIT_TEAM, NULL),
     SCAN_SIM(SCAN_LIFT_SET_VELOCITY, "object_set_velocity", LIFT_SET_VELOCITY, LIFT_SET_VELOCITY_MASK),
+    SCAN_EXE(SCAN_LG_ADD, "world tracker add", LG_ADD, NULL),
+    SCAN_EXE(SCAN_LG_REMOVE, "world tracker remove", LG_REMOVE, NULL),
+    SCAN_EXE(SCAN_LG_WALK, "world tracker update pass", LG_WALK, NULL),
+    SCAN_EXE(SCAN_LG_WALK5, "world tracker slot-5 pass", LG_WALK5, NULL),
 };
 #undef SCAN_SIM
 #undef SCAN_EXE
