@@ -17,6 +17,7 @@ mod links;
 mod local_builds;
 mod maps;
 mod minidump;
+mod mod_settings;
 mod preflight;
 mod tools;
 mod transfer;
@@ -46,6 +47,7 @@ pub struct ModEntry {
     pub enabled: bool,
     pub description: String,
     pub version: String,
+    pub has_settings: bool,
 }
 
 /// Game installation info
@@ -787,12 +789,14 @@ fn parse_mods_txt(mods_dir: &Path) -> Vec<ModEntry> {
                 // Try to read description from the mod's main.lua
                 let description = read_mod_description(mods_dir, &name);
                 let version = read_mod_version(mods_dir, &name);
+                let has_settings = mod_settings::has_settings(mods_dir, &name);
 
                 entries.push(ModEntry {
                     name,
                     enabled,
                     description,
                     version,
+                    has_settings,
                 });
             }
         }
@@ -872,6 +876,7 @@ pub(crate) fn list_script_mods(mods_dir: &Path) -> Vec<ModEntry> {
             enabled: mods_dir.join(&name).join("enabled.txt").is_file(),
             description: read_mod_description(mods_dir, &name),
             version: read_mod_version(mods_dir, &name),
+            has_settings: mod_settings::has_settings(mods_dir, &name),
             name,
         })
         .collect();
@@ -2314,6 +2319,9 @@ pub fn run() {
             code_mods_status,
             code_mods_install,
             code_mods_install_defaults,
+            mod_settings::get_mod_settings,
+            mod_settings::save_mod_settings,
+            mod_settings::reset_mod_settings,
             changelog::fetch_changelog,
             crash::crash_list,
             crash::crash_send,
