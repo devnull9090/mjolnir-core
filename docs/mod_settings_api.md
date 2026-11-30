@@ -1,9 +1,11 @@
-# Mod Settings API (Launcher, Lua, and Native)
+# Mod Settings API (Launcher UI, Lua, and Native C)
 
-**Goal:** expose user-configurable settings (color pickers, dropdowns, toggles, sliders, text inputs) for any code mod in the MJOLNIR Launcher's **My Mods** view, and read those values from UE4SS Lua or a native C DLL
+**Goal:** give any code mod a native configuration UI inside the MJOLNIR Launcher's **My Mods** page — color pickers, dropdowns, toggles, sliders, and text fields — with zero custom React code, and read those values from UE4SS Lua or a native C DLL
 **Reference implementation:** [`mods/MJOLNIRHudColor`](../mods/MJOLNIRHudColor/)
 
-Instead of asking players to edit Lua files or remember console commands, any code mod can declare a `"settings"` schema in its `mod.json`. The launcher automatically renders a **Settings** panel on that mod's card in **My Mods**, validates input, and writes a flat JSON file that both Lua mods and native C DLLs can read without extra dependencies.
+Instead of asking players to edit Lua files or remember console commands, any code mod can declare a `"settings"` array in its `mod.json`. The launcher automatically adds a **Settings** button to that mod's card in **My Mods**, renders all controls dynamically, validates every value, and writes a flat JSON file that both Lua mods and native C DLLs can read with zero external dependencies.
+
+![MJOLNIRHudColor settings panel open inside the MJOLNIR Launcher's My Mods view, showing the Theme preset dropdown, conditional Custom HUD color picker, toggle switches, and signed badge](images/mod-settings/my-mods-hud-color.png)
 
 ---
 
@@ -19,7 +21,7 @@ Where `<game_binaries>` is `Meteorite/Binaries/Win64` on Steam and `Meteorite/Bi
 
 Keeping user settings outside the mod's install directory enforces two invariants:
 
-1. **Signed mod integrity stays intact.** The launcher verifies every installed code mod's `tree_digest` against its Ed25519-signed release manifest. Writing user config inside `ue4ss/Mods/<ModId>/` would immediately mark the mod as `modified`.
+1. **Signed mod integrity stays intact.** The launcher verifies every installed code mod's `tree_digest` against its Ed25519-signed release manifest. Writing user config inside `ue4ss/Mods/<ModId>/` would immediately mark the mod red (`modified`). Notice in the screenshot above that `MJOLNIRHudColor` keeps its blue `signed` shield even after customizing its settings.
 2. **Mod updates never wipe player choices.** Updating or reinstalling `<ModId>` replaces `ue4ss/Mods/<ModId>/` while leaving `ue4ss/mjolnir-settings/<ModId>.json` untouched.
 
 ### On-disk JSON format
@@ -39,94 +41,197 @@ Every settings file uses a flat, primitive-only JSON object:
 ```
 
 - `schema_version` is currently `1`.
-- `values` maps each setting `id` to a JSON primitive (`string`, `boolean`, or `number` — never nested objects or arrays).
+- `values` maps each setting `key` to a JSON primitive (`string`, `boolean`, or `number` — never nested objects or arrays).
 - The launcher writes atomically via a `.tmp` file and rename ([`apps/launcher/src-tauri/src/mod_settings.rs`](../apps/launcher/src-tauri/src/mod_settings.rs)).
 
 ---
 
-## 1. Declaring `"settings"` in `mod.json`
+## 1. Building your mod's UI inside the Launcher (`mod.json`)
 
-Add a top-level `"settings"` array to your mod's `mod.json`. Here is [`mods/MJOLNIRHudColor/mod.json`](../mods/MJOLNIRHudColor/mod.json):
+You do **not** need to write any React, TypeScript, or Rust code to give your mod a native settings panel in the launcher. Add a top-level `"settings"` array to `mods/<YourMod>/mod.json` and the launcher renders the full UI automatically.
+
+![All five built-in Mod Settings API control types rendered inside a launcher mod card: select dropdown, conditional color picker, boolean toggle, numeric sliders with units, and text input](images/mod-settings/all-control-types.png)
+
+### What the launcher renders for you automatically
+
+As soon as a mod's `mod.json` declares at least one entry in `"settings"`:
+
+- **Settings toggle button:** The launcher sets `has_settings: true` on the mod's row in **My Mods** and shows a **Settings** / **Close** button ([`Library.tsx`](../apps/launcher/src/components/Library.tsx)).
+- **Section grouping:** Contiguous fields sharing a `"section"` string are grouped automatically under uppercase section headers (`APPEARANCE`, `CAMERA & MOVEMENT`, `LABELS`).
+- **Conditional fields (`visible_when`):** Fields with `"visible_when": { "key": "<other_key>", "equals": <value> }` appear or hide dynamically as the player interacts with the panel — ideal for revealing a custom color picker or advanced sliders only when relevant.
+- **Per-field reset:** Any field whose value differs from its `"default"` shows a gold `reset` link right beside its label.
+- **Footer actions:** Every panel displays the exact storage path (`ue4ss/mjolnir-settings/<ModId>.json`), **Reset defaults**, **Save settings** (enabled whenever changes are pending), and a **Saved** confirmation.
+
+### Supported field types
+
+| `type` | JSON value | Launcher control | Type-specific properties & Rust validation |
+|---|---|---|---|
+| `"color"` | `"#RRGGBB"` string | Color swatch picker + monospace hex input | Accepts `#RGB` or `#RRGGBB` (with or without `#`), normalized to uppercase `#RRGGBB` |
+| `"select"` | `string` | Obsidian-and-gold dropdown (`Select`) | `options`: array of `{ "value": string, "label": string }`; saved value must match a declared option |
+| `"boolean"` | `boolean` | Pill toggle switch | Strict boolean |
+| `"number"` | `number` | Range slider (when both `min` & `max` are set) + numeric input + optional `unit` suffix | Optional `min`, `max`, `step`, `unit` (e.g. `"u/s"`, `"°"`, `"%"`); rejects NaN/infinity and clamps to `[min, max]` |
+| `"string"` | `string` | Text input | Optional `placeholder`, `max_length` (defaults to `256` characters) |
+
+### Common field properties
+
+Every object in `"settings"` accepts these properties (mirrored in [`mod_settings.rs`](../apps/launcher/src-tauri/src/mod_settings.rs) and [`types.ts`](../apps/launcher/src/components/mod-settings/types.ts)):
+
+| Property | Required | Description |
+|---|---|---|
+| `"key"` | Yes | Setting identifier (1–64 chars: ASCII alphanumeric, `_`, `-`, `.`) — the exact key your Lua or C mod reads from `values`. Must be unique within the mod. |
+| `"type"` | Yes | One of `"color"`, `"select"`, `"boolean"`, `"number"`, `"string"`. |
+| `"label"` | Yes | Human-readable label shown beside the control. |
+| `"default"` | Yes | Default primitive value matching `"type"`. |
+| `"description"` | No | Helper text displayed underneath the label. |
+| `"section"` | No | Optional group heading (e.g. `"Appearance"`, `"Scope & Controls"`). Contiguous fields with the same `"section"` render under one header. |
+| `"visible_when"` | No | `{ "key": "<other_key>", "equals": <primitive> }` — shows the field in the launcher only when `<other_key>` currently equals that value. |
+
+### UI Cookbook: Recipe 1 — Preset dropdown + conditional color picker
+
+This is the exact [`mods/MJOLNIRHudColor/mod.json`](../mods/MJOLNIRHudColor/mod.json) schema that powers the first screenshot above. Notice how `"custom_color"` stays hidden while the player picks a built-in preset, and reveals the color swatch + hex input the instant they choose `"custom"`:
 
 ```json
 {
   "version": "0.1.0",
-  "summary": "Recolor Halo Campaign Evolved's menus and in-game HUD at runtime with presets or any hex color",
-  "category": "tweaks",
+  "summary": "Recolor Halo Campaign Evolved's Unreal Engine 5 HUD and menu theme at runtime with built-in presets or any hex color, without tag edits or recooking.",
+  "category": "tools",
   "slug": "mjolnir-hud-color",
   "settings": [
     {
-      "id": "preset",
+      "key": "preset",
       "type": "select",
       "label": "Theme preset",
-      "description": "Choose a built-in HUD/menu color theme, pick Custom for any hex color, or Default to keep the shipped Halo cyan.",
+      "description": "Built-in palette, or pick Custom Color to choose any hex color below.",
       "section": "Appearance",
       "default": "amber",
       "options": [
-        { "value": "amber", "label": "Amber (Classic Gold)" },
-        { "value": "emerald", "label": "Emerald (Tactical Green)" },
-        { "value": "crimson", "label": "Crimson (Red)" },
-        { "value": "violet", "label": "Violet (Purple)" },
-        { "value": "white", "label": "White (Monochrome)" },
-        { "value": "custom", "label": "Custom hex color..." },
-        { "value": "default", "label": "Default (Shipped Cyan)" }
+        { "value": "amber", "label": "Amber (Halo 3 / ODST)" },
+        { "value": "emerald", "label": "Emerald (Classic CE)" },
+        { "value": "crimson", "label": "Crimson (Banished)" },
+        { "value": "violet", "label": "Violet (Covenant)" },
+        { "value": "white", "label": "Tactical Monochrome" },
+        { "value": "default", "label": "Shipped Cyan (Default)" },
+        { "value": "custom", "label": "Custom Color…" }
       ]
     },
     {
-      "id": "custom_color",
+      "key": "custom_color",
       "type": "color",
-      "label": "Custom base color",
-      "description": "Any #RRGGBB hex color. A full 6-shade palette (base, accent, highlight, muted, deep) is derived automatically.",
+      "label": "Custom HUD color",
+      "description": "Derives a matching 6-shade HUD and menu theme from one sRGB hex color.",
       "section": "Appearance",
-      "default": "#FF8C19",
-      "visible_when": { "field": "preset", "equals": "custom" }
+      "default": "#F5A623",
+      "visible_when": { "key": "preset", "equals": "custom" }
     },
     {
-      "id": "recolor_menus",
+      "key": "recolor_menus",
       "type": "boolean",
-      "label": "Recolor menus",
-      "description": "Also apply the theme to the main menu, pause menu, and frontend screens. Turn off to recolor only the in-game HUD.",
-      "section": "Behavior",
+      "label": "Recolor frontend & pause menus",
+      "description": "Turn off to keep the main menu cyan and only recolor the in-game HUD.",
+      "section": "Scope & Controls",
       "default": true
     },
     {
-      "id": "enable_hotkey",
+      "key": "enable_hotkey",
       "type": "boolean",
-      "label": "Enable F5 preset cycling",
-      "description": "Allow pressing F5 in-game to cycle through built-in presets on the fly.",
-      "section": "Behavior",
+      "label": "F5 preset cycle hotkey",
+      "description": "Press F5 in game to cycle through built-in presets.",
+      "section": "Scope & Controls",
       "default": true
     }
   ]
 }
 ```
 
-### Supported field types
+### UI Cookbook: Recipe 2 — Sliders with units, toggles, and text inputs
 
-| `type` | JSON value | Launcher control | Type-specific properties & validation |
-|---|---|---|---|
-| `"color"` | `"#RRGGBB"` string | Color swatch picker + hex input | Normalized to uppercase `#RRGGBB` (`#RGB` expands to `#RRGGBB`) |
-| `"select"` | `string` | Dropdown select | `options`: array of `{ "value": string, "label": string }`; value must match an option |
-| `"boolean"` | `boolean` | Toggle switch | — |
-| `"number"` | `number` | Range slider (when `min` & `max` are set) + numeric input | Optional `min`, `max`, `step`; finite numbers clamped to `[min, max]` |
-| `"string"` | `string` | Text input | Optional `placeholder`, `max_length` (defaults to 256) |
+This schema produces the five-control card in the second screenshot above, demonstrating `"number"` sliders with `"unit"`, `"string"` with `"placeholder"` / `"max_length"`, `"boolean"`, `"select"`, and `"color"`:
 
-### Common field properties
+```json
+{
+  "version": "1.0.0",
+  "summary": "Example code mod declaring all five Mod Settings API field types.",
+  "category": "tools",
+  "settings": [
+    {
+      "key": "profile",
+      "type": "select",
+      "label": "Display style",
+      "description": "Preset layout style, or choose Custom to unlock accent color customization.",
+      "section": "Appearance",
+      "default": "tactical",
+      "options": [
+        { "value": "tactical", "label": "Tactical (Compact)" },
+        { "value": "classic", "label": "Classic CE" },
+        { "value": "custom", "label": "Custom…" }
+      ]
+    },
+    {
+      "key": "accent_color",
+      "type": "color",
+      "label": "Accent color",
+      "description": "Primary highlight color in sRGB hex (#RRGGBB). Shown when Display style is Custom.",
+      "section": "Appearance",
+      "default": "#52C5D8",
+      "visible_when": { "key": "profile", "equals": "custom" }
+    },
+    {
+      "key": "show_telemetry",
+      "type": "boolean",
+      "label": "Show live telemetry overlay",
+      "description": "Render speed, coordinates, and camera pitch in the upper-left corner.",
+      "section": "Camera & Movement",
+      "default": true
+    },
+    {
+      "key": "move_speed",
+      "type": "number",
+      "label": "Base flight speed",
+      "description": "Movement velocity in Unreal units per second before Shift/Ctrl modifiers.",
+      "section": "Camera & Movement",
+      "default": 1800,
+      "min": 200,
+      "max": 5000,
+      "step": 100,
+      "unit": "u/s"
+    },
+    {
+      "key": "fov_scale",
+      "type": "number",
+      "label": "Camera FOV",
+      "description": "Horizontal field of view while free-cam is active.",
+      "section": "Camera & Movement",
+      "default": 90,
+      "min": 60,
+      "max": 120,
+      "step": 1,
+      "unit": "°"
+    },
+    {
+      "key": "watermark",
+      "type": "string",
+      "label": "Custom screenshot tag",
+      "description": "Optional short label stamped onto captured overlays (up to 32 characters).",
+      "section": "Labels",
+      "default": "",
+      "placeholder": "e.g. B30 Cinema Pass",
+      "max_length": 32
+    }
+  ]
+}
+```
 
-- **`id`** *(required)*: alphanumeric + `_` / `-` identifier matching what your mod reads.
-- **`type`** *(required)*: one of `"color"`, `"select"`, `"boolean"`, `"number"`, `"string"`.
-- **`label`** *(required)*: human-readable label displayed in the launcher.
-- **`default`** *(required)*: default primitive value matching `type`.
-- **`description`** *(optional)*: helper text displayed beneath the control.
-- **`section`** *(optional)*: groups related settings under a shared heading in the panel.
-- **`visible_when`** *(optional)*: `{ "field": "<other_id>", "equals": <primitive> }` — hides the control in the launcher unless `<other_id>` currently equals that value.
+### Launcher implementation files
 
-### Launcher components and Tauri commands
+For reference (or when contributing a new generic control type):
 
-The launcher UI is completely schema-driven — mod authors never need to edit launcher code to add settings for a new mod:
+- **Rust schema, validation, and Tauri IPC:** [`apps/launcher/src-tauri/src/mod_settings.rs`](../apps/launcher/src-tauri/src/mod_settings.rs) (`get_mod_settings`, `save_mod_settings`, `reset_mod_settings`)
+- **Shared TS schema types & helpers:** [`apps/launcher/src/components/mod-settings/types.ts`](../apps/launcher/src/components/mod-settings/types.ts)
+- **DRY control renderer:** [`apps/launcher/src/components/mod-settings/SettingControl.tsx`](../apps/launcher/src/components/mod-settings/SettingControl.tsx)
+- **Panel container:** [`apps/launcher/src/components/mod-settings/ModSettingsPanel.tsx`](../apps/launcher/src/components/mod-settings/ModSettingsPanel.tsx)
+- **My Mods integration:** [`apps/launcher/src/components/Library.tsx`](../apps/launcher/src/components/Library.tsx)
 
-- **Rust backend** ([`apps/launcher/src-tauri/src/mod_settings.rs`](../apps/launcher/src-tauri/src/mod_settings.rs)): exposes `get_mod_settings`, `save_mod_settings`, and `reset_mod_settings`, validates `mod_id` against path traversal, normalizes every value against the schema, and sets `has_settings: true` on `ModEntry` whenever a mod's `mod.json` declares a non-empty `"settings"` array.
-- **React components** ([`apps/launcher/src/components/mod-settings/`](../apps/launcher/src/components/mod-settings/)): `ModSettingsPanel.tsx` and `SettingControl.tsx` render the collapsible **Settings** panel directly on any script mod card in **My Mods** ([`Library.tsx`](../apps/launcher/src/components/Library.tsx)), with per-field reset, **Reset defaults**, and **Save changes**.
+Most mods never need to edit the launcher at all. If a future mod genuinely requires a reusable control type that the five built-in types cannot express (for example, a keybind capture input), extend `SettingType` / `SettingField` in `mod_settings.rs` and `types.ts` and add a single `case` branch in `SettingControl.tsx` so every mod can reuse it.
 
 ---
 
@@ -143,18 +248,18 @@ local ModSettings = require("ModSettings")
 
 local SETTING_DEFAULTS = {
     preset        = "amber",
-    custom_color  = "#FF8C19",
+    custom_color  = "#F5A623",
     recolor_menus = true,
     enable_hotkey = true,
 }
 
 local lastRaw = nil
-local settings = {}
+local settings = ModSettings.merge(SETTING_DEFAULTS, nil)
 
 local function syncSettings()
     local loaded, raw = ModSettings.load("MyModName", SETTING_DEFAULTS)
     if raw == lastRaw and next(settings) ~= nil then
-        return false -- unchanged on disk
+        return false -- unchanged on disk; preserve any in-game runtime override
     end
     lastRaw = raw
     settings = loaded
@@ -165,7 +270,7 @@ end
 ### API summary (`ModSettings.lua`)
 
 - `ModSettings.load(modId, defaults, opts)` → `values, rawText, resolvedPath`
-  - Resolves `<game_binaries>/ue4ss/mjolnir-settings/<modId>.json` automatically on both Steam (`Win64`) and Xbox Game Pass (`WinGDK`) using the script's own path via `debug.getinfo`.
+  - Resolves `<game_binaries>\ue4ss\mjolnir-settings\<modId>.json` automatically on both Steam (`Win64`) and Xbox Game Pass (`WinGDK`) using the caller's source path via `debug.getinfo`.
   - Parses the JSON without external dependencies, merges only keys present in `defaults` whose runtime type matches (`type(v) == type(default)`), and falls back cleanly to `defaults` if the file is missing, empty, or corrupt.
   - Returns the raw file string as `rawText` (or `""` if no file exists) so mods can detect on-disk edits cheaply without clobbering runtime overrides.
 - `ModSettings.configPath(modId, scriptPath)` → resolved path string (or `nil`).
@@ -177,7 +282,7 @@ end
 
 Do **not** poll the settings file on a tick or timer loop. Re-check `ModSettings.load` only at natural lifecycle boundaries — startup, `PlayerController:ClientRestart`, menu/HUD open hooks, and an optional console `reload` command (e.g. `mjolnir_hud_color reload`). That way, players can even change a setting in the launcher while the game is running and pick it up on the next screen transition or console reload with zero per-frame overhead.
 
-> **PR capability checklist:** Because `ModSettings.lua` reads `<ue4ss>/mjolnir-settings/<ModId>.json` via `io.open`, remember to check the **File I/O** capability box and note read-only settings loading in your code-mod pull request ([`contributing_code_mods.md`](contributing_code_mods.md)).
+> **PR capability checklist:** Because `ModSettings.lua` reads `<ue4ss>\mjolnir-settings\<ModId>.json` via `io.open`, remember to check the **File I/O** capability box and note read-only settings loading in your code-mod pull request ([`contributing_code_mods.md`](contributing_code_mods.md)).
 
 ---
 
@@ -234,11 +339,20 @@ Unit tests live in [`native/include/test_mod_settings.c`](../native/include/test
 
 ---
 
-## Testing your mod's settings locally
+## 4. Testing your mod's settings locally
 
 1. Add your `"settings"` array to `mods/<YourMod>/mod.json`.
-2. Add your mod to `tools/tests/test_mod_settings.lua` if you ship a copy of `ModSettings.lua`, and run:
+2. If your mod is Lua, copy `mods/MJOLNIRCore/Scripts/ModSettings.lua` into `mods/<YourMod>/Scripts/ModSettings.lua` and add `<YourMod>` to [`tools/tests/test_mod_settings.lua`](../tools/tests/test_mod_settings.lua), then run:
    ```powershell
    lua tools/tests/test_mod_settings.lua
    ```
-3. Run the launcher in dev mode (`cd apps/launcher && pnpm tauri dev`), open **My Mods**, click **Settings** on your mod's card, and confirm your controls render, save to `ue4ss/mjolnir-settings/<YourMod>.json`, and reload cleanly in-game.
+3. If your mod has a native C DLL, test the header with:
+   ```powershell
+   .\native\include\test-mod-settings.ps1
+   ```
+4. Preview your UI live in the launcher (`cd apps/launcher && pnpm tauri dev`), open **My Mods**, click **Settings** on your mod's card, tweak each control, click **Save settings**, and verify `<game_binaries>\ue4ss\mjolnir-settings\<YourMod>.json` updates and loads cleanly in-game.
+5. Run the launcher Rust settings tests if you touched the schema backend:
+   ```powershell
+   cd apps/launcher/src-tauri
+   cargo test --lib mod_settings
+   ```

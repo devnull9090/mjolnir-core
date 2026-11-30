@@ -166,10 +166,12 @@ export function SettingControl({
         );
       case "select":
         return (
-          <div className="min-w-[210px]">
+          <div className="flex justify-end">
             <Select
               id={id}
               size="sm"
+              align="right"
+              className="w-56"
               value={typeof value === "string" ? value : String(defaultValue)}
               options={field.options ?? []}
               disabled={disabled}

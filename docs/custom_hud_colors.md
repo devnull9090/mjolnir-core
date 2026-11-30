@@ -103,12 +103,14 @@ UE5's `FLinearColor` expects **linear-light** RGB in `[0, 1]`, while hex colors 
 
 `MJOLNIRHudColor` uses the generic [Mod Settings API](mod_settings_api.md). Once installed in **My Mods**, click **Settings** on the `MJOLNIRHudColor` card to configure it visually without editing any Lua files:
 
-- **Theme preset** — choose `amber`, `emerald`, `crimson`, `violet`, `white`, `custom`, or `default` (shipped cyan).
-- **Custom base color** — appears when **Theme preset** is set to `Custom hex color...`, with a color swatch picker and `#RRGGBB` input.
-- **Recolor menus** — toggle whether main/pause/frontend menus are recolored or kept in shipped cyan while only the in-game HUD changes.
-- **Enable F5 preset cycling** — toggle the in-game `F5` shortcut on or off.
+![MJOLNIRHudColor settings panel inside the MJOLNIR Launcher's My Mods view](images/mod-settings/my-mods-hud-color.png)
 
-Changes save to `<game_binaries>/ue4ss/mjolnir-settings/MJOLNIRHudColor.json` (outside the signed mod folder) and apply automatically on startup, level travel, menu open, or immediately in-game via `mjolnir_hud_color reload`.
+- **Theme preset** — choose a built-in palette (`Amber`, `Emerald`, `Crimson`, `Violet`, `Tactical Monochrome`), `Shipped Cyan (Default)`, or `Custom Color…`.
+- **Custom HUD color** — appears automatically when **Theme preset** is set to `Custom Color…`, with a color swatch picker and `#RRGGBB` input.
+- **Recolor frontend & pause menus** — turn off to keep menus in shipped cyan while only recoloring the in-game HUD.
+- **F5 preset cycle hotkey** — toggle the in-game `F5` shortcut on or off.
+
+Changes save to `<game_binaries>/ue4ss/mjolnir-settings/MJOLNIRHudColor.json` (outside the signed mod folder, so the mod stays `signed`) and apply automatically on startup, level travel, menu open, or immediately in-game via `mjolnir_hud_color reload`.
 
 ### Install and try it locally
 
