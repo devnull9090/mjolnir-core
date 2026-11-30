@@ -18,8 +18,10 @@ def load_layout(path=None):
         raise ValueError("Warfare requires two home/flight teams and three captures")
     points=list(doc["homes_m"].values())+doc["captures_m"]+[doc["warmup_m"]]
     points += [r[k] for r in doc["flights_m"].values() for k in ("start","end")]
+    spots=doc.get("warmup_spots_m") or []
+    points += spots
     if any(len(p)!=3 or not all(math.isfinite(float(v)) for v in p) for p in points):
         raise ValueError("Runtime positions must be finite metre-space triples")
     return SimpleNamespace(TITLE=doc.get("title","Pelican Warfare"),PROTOCOL=doc["protocol"],REVISION=doc["layout_revision"],
-        HOMES=doc["homes_m"],CAPTURES=doc["captures_m"],WARMUP=doc["warmup_m"],FLIGHTS=doc["flights_m"],
+        HOMES=doc["homes_m"],CAPTURES=doc["captures_m"],WARMUP=doc["warmup_m"],WARMUP_SPOTS=spots,FLIGHTS=doc["flights_m"],
         CAPTURE_RADIUS=float(doc["capture_radius_m"]),METRES_PER_WU=3.048,ue=ue,document=lambda:doc)

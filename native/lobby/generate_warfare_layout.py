@@ -12,6 +12,11 @@ ROOT = Path(__file__).resolve().parents[2]
 MAX_CANDIDATES = 6
 # Transport route points after the start (plan_transport_routes.py MAX_POINTS).
 ROUTE_POINTS = 6
+# Warmup player starts (plan_warmup_spots.py): one per player at most,
+# warfare_core.h WARFARE_PLAYERS.
+MAX_WARMUP_SPOTS = 16
+# Spots closer than this would put two bipeds in each other.
+WARMUP_SPOT_GAP_M = 2.0
 MANIFEST = ROOT / "levels/warfare/pwr/layout.json"
 HEADER = Path(__file__).with_name("warfare_layout.h")
 
@@ -40,6 +45,21 @@ def marker_points(data):
         point = vector(value, "capture"); point[2] += 1.2
         markers.append(("capture_"+label, point))
     return markers
+
+
+def warmup_spots(data):
+    """Each warmup spot's flag position (support floor + 0.8 m, as `warmup`'s).
+
+    Not part of the map guard: a map baked before the spots existed must
+    still be accepted, and then warms everyone up on `pwr_warmup`."""
+    spots = data.get("warmup_spots_m") or []
+    if not isinstance(spots, list) or len(spots) > MAX_WARMUP_SPOTS:
+        raise ValueError(f"warmup_spots_m lists at most {MAX_WARMUP_SPOTS} spots")
+    points = []
+    for value in spots:
+        point = vector(value, "warmup spot"); point[2] += .8
+        points.append(point)
+    return points
 
 
 def validate(data):
@@ -111,6 +131,14 @@ def validate(data):
     for name, point in markers:
         if any(not play[0][i] < point[i] < play[1][i] for i in range(3)):
             raise ValueError(name + " marker is outside the play volume")
+    spots = warmup_spots(data)
+    for k, point in enumerate(spots):
+        if any(not play[0][i] < point[i] < play[1][i] for i in range(3)):
+            raise ValueError("warmup spot is outside the play volume")
+        if any(math.dist(point, other) < WARMUP_SPOT_GAP_M for other in spots[:k]):
+            raise ValueError(f"warmup spots must be at least {WARMUP_SPOT_GAP_M} m apart")
+        if any(math.dist(point, marker) < .05 for _, marker in markers):
+            raise ValueError("a warmup spot must not sit on a guarded marker")
     return data
 
 
@@ -198,6 +226,18 @@ def generate(data):
               "static const float warfare_layout_markers[WARFARE_LAYOUT_MARKERS][3] = {"]
     for name, point in markers:
         lines.append("    " + vec(point) + ", /* " + name + " */")
+    # Warmup player starts, flags pwr_warmup_1..N in this order (prepare_runtime.py).
+    spots = warmup_spots(data)
+    rows = spots + [[0.0, 0.0, 0.0]] * (MAX_WARMUP_SPOTS - len(spots))
+    lines += ["};",
+              "/* Warmup player starts: flag pwr_warmup_<k + 1> at row k, from",
+              " * warmup_spots_m (plan_warmup_spots.py). Not guarded: a map without them",
+              " * warms everyone up on pwr_warmup. */",
+              f"#define WARFARE_WARMUP_SPOT_MAX {MAX_WARMUP_SPOTS}",
+              f"#define WARFARE_WARMUP_SPOTS {len(spots)}",
+              "static const float warfare_warmup_spots[WARFARE_WARMUP_SPOT_MAX][3] = {"]
+    for row in rows:
+        lines.append("    " + vec(row) + ",")
     lines += ["};", "#endif", ""]
     return "\n".join(lines)
 
