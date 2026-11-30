@@ -33,6 +33,11 @@ static volatile LONG warfare_enabled, warfare_action, warfare_recheck;
  * the host's handle of the unit that was seated when it was asked, consumed
  * by the next simulation tick. */
 static volatile LONG warfare_remote_jump[WARFARE_PLAYERS];
+/* A remote rider's parachute pull, relayed to the host the same way
+ * (mjolnir_warfare_remote_canopy, from MJOLNIR|wchute|): the host's handle of
+ * the unit, held until the host's copy has left the cabin, so a pull that
+ * outruns the host's own exit still opens its canopy. */
+static volatile LONG warfare_remote_canopy[WARFARE_PLAYERS];
 typedef struct {
     uint64_t instance, updated_ms;
     uint32_t unit;
@@ -726,7 +731,7 @@ static warfare_inventory warfare_kits[WARFARE_PLAYERS];
  * places the biped, and a client's clearance alone snapped back five times in
  * two seconds until the host's state timed out (two copies, 2026-11-19). */
 #define WF_HOST_AUTHORITY (WF_BOARD | WF_EXIT | WF_CLEAR_CABIN | WF_PROTECT | WF_UNPROTECT | WF_LOWER_WEAPON | WF_RAISE_WEAPON \
-                           | WF_WAKE | WF_SPLAT | WF_SHIELD | WF_UNSHIELD)
+                           | WF_WAKE | WF_SPLAT | WF_SHIELD | WF_UNSHIELD | WF_HOLD)
 #define WF_OWNER_AUTHORITY (WF_VELOCITY | WF_HOME | WF_WARMUP | WF_CLEAR_CABIN | WF_WAKE)
 
 /* A reinforcement rider's seat: their own (roster) seat unless a teammate
@@ -834,7 +839,8 @@ static void warfare_apply(unsigned char *tls, const warfare_sample all[WARFARE_P
                  hs_player, s->team == 0 ? "red" : "blue", seat[rank]);
         warfare_hs(line);
     }
-    if ((out->flags & WF_VELOCITY) && s->parent == WARFARE_NONE) {
+    /* WF_HOLD: the host flies a remote rider's descent (warfare_watch_remote). */
+    if ((out->flags & (WF_VELOCITY | WF_HOLD)) && s->parent == WARFARE_NONE) {
         float local[3];
         if (!warfare_velocity_frame((const float *)(unit + 0x50), (const float *)(unit + 0x5c), out->velocity, local)) return;
         snprintf(line, sizeof line, "(object_set_velocity (player_get %d) %.5f %.5f %.5f)",
@@ -1235,9 +1241,22 @@ static void warfare_tick_inner(void) {
         warfare_sample *sample = &s.sample[i];
         int jump = action && sample->local_user == 0;
         if (sample->remote) {
-            LONG asked = InterlockedExchange(&warfare_remote_jump[i], 0);
-            jump = asked != 0 && (uint32_t)asked == sample->unit;
-        }
+            /* A relayed press waits for a tick whose sample the step takes: a
+             * joiner's body seen in bursts jumps metres in one tick, reads
+             * faster than warfare_finite_sample allows, and a press taken
+             * then was lost with it. */
+            int usable = warfare_finite_sample(sample);
+            int stage = warfare.player[i].stage;
+            LONG asked = usable ? InterlockedExchange(&warfare_remote_jump[i], 0) : 0;
+            jump = asked != 0 && (uint32_t)asked == sample->unit && warfare_remote_jump_counts(stage);
+            LONG pulled = warfare_remote_canopy[i];
+            int pull = pulled && usable ? warfare_remote_pull(stage, (uint32_t)pulled, sample->unit) : WF_PULL_HOLD;
+            if (pulled && pull != WF_PULL_HOLD) InterlockedCompareExchange(&warfare_remote_canopy[i], 0, pulled);
+            if (pulled && pull == WF_PULL_TAKE) {
+                jump = 1;
+                fireteam_log("warfare: player %d opens the canopy the joiner pulled (host stage %d)", i, stage);
+            }
+        } else warfare_remote_canopy[i] = 0;
         if (sample->valid && sample->local_user >= 0 && sample->local_user < 2) {
             const warfare_controls *c = &controls[sample->local_user];
             if (c->instance == instance && c->unit == sample->unit && controls_read_ms - c->updated_ms <= 350) {
@@ -1251,15 +1270,21 @@ static void warfare_tick_inner(void) {
                 }
             }
         }
+        int held = warfare.player[i].hold;
         warfare_step(&warfare.player[i], sample, player_phase, sortie, dt, jump, &out);
+        if (!held && warfare.player[i].hold)
+            fireteam_log("warfare: player %d falls away from its descent on the host (%.1f m/s, the descent %.1f); "
+                         "the host flies it to the ground", i, warfare.player[i].body_sink, -warfare.player[i].air_velocity[2]);
         if ((out.flags & WF_BOARD) && player_phase == 2) warfare_reinforcement_seat(&s, i);
         warfare_apply(tls, s.sample, i, &out, s.host);
         s.stage[i] = warfare.player[i].stage;
         s.steering[i] = warfare.player[i].steering;
         s.braking[i] = warfare.player[i].braking;
-        if (before != s.stage[i]) fireteam_log("warfare: player %d local %d state %d -> %d support=%d clear=%d velocity_valid=%d vz=%.2f parent=%08x gapped_ticks=%d", i,
+        if (before != s.stage[i]) fireteam_log("warfare: player %d local %d state %d -> %d support=%d clear=%d velocity_valid=%d vz=%.2f parent=%08x gapped_ticks=%d fall_sink=%.1f canopy_sink=%.1f%s%s", i,
             s.sample[i].local_user, before, s.stage[i], s.sample[i].support_world, s.sample[i].carrier_clear,
-            s.sample[i].velocity_valid, s.sample[i].velocity[2], s.sample[i].parent, warfare.gapped_ticks);
+            s.sample[i].velocity_valid, s.sample[i].velocity[2], s.sample[i].parent, warfare.gapped_ticks,
+            warfare.player[i].fall_sink, -warfare.player[i].air_velocity[2], (out.flags & WF_SPLAT) ? " SPLAT" : "",
+            warfare.player[i].hold ? " HELD" : "");
     }
     warfare_tactical_tick(tls, &s);
     warfare_waves(&s);
@@ -1350,6 +1375,37 @@ __declspec(dllexport) int mjolnir_warfare_remote_jump(void *L) {
         unit = p->unit;
         ReleaseSRWLockShared(&warfare_snapshot_lock);
         if (queued) InterlockedExchange(&warfare_remote_jump[index], (LONG)unit);
+    }
+    lc_push_bool(&f, queued);
+    lc_end(&f);
+    return 1;
+}
+
+/* On the host: a remote rider opened their parachute (MJOLNIR|wchute|<index>,
+ * sent once their own machine's descent reaches the canopy). The host's copy
+ * of that descent opens too, so a hold flies the canopy, not a freefall
+ * (warfare_watch_remote), and its landing is judged under canopy
+ * (warfare_landing_sink), not from samples of the body alone (#490).
+ * Taken while the rider is seated or out of the cabin before a canopy; the
+ * tick holds it until the host's copy has left the cabin. Returns true when
+ * held. */
+__declspec(dllexport) int mjolnir_warfare_remote_canopy(void *L) {
+    lc_frame f;
+    if (!warfare_enabled || !lc_begin(&f, L)) return 0;
+    long long index = lc_take_integer(&f, 1, -1);
+    int queued = 0;
+    uint32_t unit = WARFARE_NONE;
+    if (index >= 0 && index < WARFARE_PLAYERS) {
+        AcquireSRWLockShared(&warfare_snapshot_lock);
+        const warfare_sample *p = &warfare_published.sample[index];
+        int stage = warfare_published.stage[index];
+        queued = warfare_published.ready && warfare_published.host
+            && (warfare_published.globals[0] == 1 || warfare_published.globals[0] == 2)
+            && p->valid && p->remote
+            && (stage == WF_SEATED || stage == WF_EXITING || stage == WF_FALLING);
+        unit = p->unit;
+        ReleaseSRWLockShared(&warfare_snapshot_lock);
+        if (queued) InterlockedExchange(&warfare_remote_canopy[index], (LONG)unit);
     }
     lc_push_bool(&f, queued);
     lc_end(&f);

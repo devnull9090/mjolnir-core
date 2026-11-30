@@ -29,7 +29,10 @@ enum warfare_command {
      * the death is this explicit one, decided on the host at first contact. */
     WF_SPLAT = 2048,
     /* A waiting body cannot take damage, and can again once it stops waiting. */
-    WF_SHIELD = 4096, WF_UNSHIELD = 8192
+    WF_SHIELD = 4096, WF_UNSHIELD = 8192,
+    /* On the host: fly a remote rider's descent, writing WF_VELOCITY's
+     * velocity on the host's copy of the body (warfare_watch_remote). */
+    WF_HOLD = 16384
 };
 typedef struct {
     uint32_t unit, parent;
@@ -62,9 +65,15 @@ typedef struct {
     int fresh;
     float wait_origin[2], waited;
     /* fall_sink: the body's own sink (m/s) at the last airborne sample with a
-     * velocity, which is what decides a splat: the host never sees a
-     * joiner's parachute pull, only the body slowing. */
+     * velocity. With no canopy it decides a splat (warfare_landing_sink). */
     float fall_sink;
+    /* The host's watch over a remote rider's body (warfare_watch_remote):
+     * the height and time a window started at, the sink it measured, how
+     * many windows in a row outran the descent, when the canopy opened
+     * (descent seconds), the height last tick, and whether the host now
+     * flies the descent. */
+    float watch_z, watch_age, body_sink, opened_at, watch_prev_z;
+    int watch_valid, outrun, hold;
 } warfare_player;
 typedef struct { unsigned flags; float velocity[3]; } warfare_output;
 /* One Pelican flight a player can ride: the insertion (phase 1) or a team's
@@ -352,6 +361,77 @@ static float warfare_terrain(float x, float y, int ceiling) {
  * warfare_voice.lua uses the same figure for "I tried to warn you". */
 #define WARFARE_SPLAT_SINK 20.0f
 
+/* The sink a first ground contact is judged at. In freefall it is the speed
+ * the body itself was last seen falling at, not the controller's: on the host
+ * a joiner's controller stays in freefall until their pull is relayed, and
+ * deciding from it killed every joiner on landing (review, 2026-11-24).
+ * Under canopy the controller's own sink counts too, and the gentler of the
+ * two wins. On the host a joiner's canopy is opened by their relayed pull
+ * (mjolnir_warfare_remote_canopy), and its samples of that body can come in
+ * bursts: still for several ticks, then the whole gap in one, so a single
+ * sample could read as freefall. That is a guard; the two-PC runs for #490
+ * (2026-11-29) died of a ballistic body, not of this. A pull can only save
+ * this way: one in the last fraction of a second leaves the controller above
+ * the limit too, as it does locally. */
+static float warfare_landing_sink(const warfare_player *p) {
+    float sink = p->fall_sink;
+    if (p->stage == WF_CANOPY && p->air_initialized && isfinite(p->air_velocity[2]))
+        sink = fminf(sink, fmaxf(0, -p->air_velocity[2]));
+    return sink;
+}
+
+/* On the host, a remote rider's relayed presses (warfare_runtime.h). A jump
+ * request counts only while the host has them seated, so a late one never
+ * opens a canopy. A pull (`pulled`, the unit it named) waits while they are
+ * still seated on the host, opens the canopy once they are out of the cabin
+ * and is dropped for any other stage or a different unit. */
+enum { WF_PULL_HOLD, WF_PULL_TAKE, WF_PULL_DROP };
+static int warfare_remote_jump_counts(int stage) { return stage == WF_SEATED; }
+static int warfare_remote_pull(int stage, uint32_t pulled, uint32_t unit) {
+    if (pulled != unit || unit == WARFARE_NONE) return WF_PULL_DROP;
+    if (stage == WF_EXITING || stage == WF_FALLING) return WF_PULL_TAKE;
+    return stage == WF_SEATED ? WF_PULL_HOLD : WF_PULL_DROP;
+}
+
+/* The host flies a remote rider's descent once its copy of the body falls
+ * away from the descent model. A joiner's machine owns its body's movement
+ * while its updates keep coming; when they come in bursts the host's copy can
+ * stop taking them and fall ballistically, freezing x, with the joiner's own
+ * copy corrected to it. The canopy then slowed nothing and the engine killed
+ * the body on impact (two PCs, 200 ms plus 250 ms bursts, 2026-11-29, #490).
+ * Measured over windows long enough to ride out a burst; a window right after
+ * the host's canopy opens is not counted (its model may lead the body). Once
+ * it fires the host holds the descent to the ground: while it writes it
+ * cannot tell whether the joiner has its body back, and letting go falls
+ * ballistically again. The joiner cannot steer meanwhile. */
+#define WARFARE_WATCH_WINDOW 0.5f
+#define WARFARE_OUTRUN_MARGIN 10.0f
+#define WARFARE_OUTRUN_WINDOWS 2
+#define WARFARE_OPEN_SETTLE 1.0f
+static void warfare_watch_remote(warfare_player *p, const warfare_sample *s, float dt) {
+    if (!p->watch_valid) {
+        p->watch_z = p->watch_prev_z = s->position[2]; p->watch_age = 0; p->outrun = 0; p->watch_valid = 1; return;
+    }
+    p->watch_age += dt;
+    /* A window closes only on a tick that brought a new height, so it spans
+     * whole updates: fixed windows over 300 ms bursts read 1.2 times the
+     * speed of a joiner holding forward, and tripped. */
+    int moved = s->position[2] != p->watch_prev_z;
+    p->watch_prev_z = s->position[2];
+    if (p->watch_age < WARFARE_WATCH_WINDOW || !moved) return;
+    p->body_sink = (p->watch_z - s->position[2]) / p->watch_age;
+    p->watch_z = s->position[2]; p->watch_age = 0;
+    /* The host's model flies no input; a joiner holding forward falls up to
+     * this much faster (warfare_air_motion: 8 m/s more in freefall, 2.5 more
+     * under canopy), so the fastest legitimate descent is the reference. */
+    float model = p->air_initialized ? fmaxf(0, -p->air_velocity[2]) : 0;
+    float fastest = model + (p->stage == WF_CANOPY ? 2.5f : 8.0f);
+    int settling = p->stage == WF_CANOPY && p->elapsed - p->opened_at < WARFARE_OPEN_SETTLE;
+    if (!settling && isfinite(p->body_sink) && p->body_sink > fastest + WARFARE_OUTRUN_MARGIN) p->outrun++;
+    else p->outrun = 0;
+    if (p->outrun >= WARFARE_OUTRUN_WINDOWS) p->hold = 1;
+}
+
 static void warfare_air_motion(warfare_player *p, const warfare_sample *s, float dt, warfare_output *o) {
     int canopy = p->stage == WF_CANOPY;
     if (!p->air_initialized) {
@@ -524,6 +604,7 @@ static void warfare_step(warfare_player *p, const warfare_sample *s, int phase,
     if (p->stage == WF_EXITING) {
         if (s->parent == WARFARE_NONE && s->carrier_clear) {
             p->stage = WF_FALLING; p->elapsed = 0; p->departure_z = s->position[2]; p->fall_sink = 0;
+            p->watch_valid = p->outrun = p->hold = 0; p->body_sink = p->opened_at = 0;
             o->flags |= WF_WAKE;
             /* Clear of a Pelican still out of sight beyond the play area (a
              * jump while it waits there): home, by the biped's own machine. */
@@ -561,6 +642,7 @@ static void warfare_step(warfare_player *p, const warfare_sample *s, int phase,
     if (p->stage == WF_FALLING && p->elapsed >= 0.25f && p->deploy_requested) {
         p->stage = WF_CANOPY;
         p->deploy_requested = 0;
+        p->opened_at = p->elapsed;
     }
     /* Real world support plus continuous sampled motion is required. This
      * rejects an airborne pause, stale samples, and a detached Pelican deck. */
@@ -569,13 +651,9 @@ static void warfare_step(warfare_player *p, const warfare_sample *s, int phase,
      * contact lands anyone: a joiner stayed under canopy on the ground two
      * minutes until the descent timeout sent them home (2026-11-23). */
     int grounded = s->support_world && s->carrier_clear && p->departure_z - s->position[2] > 3.0f;
-    /* The first real contact decides it, from the speed the body itself was
-     * last seen falling at. Not the controller's sink: on the host a joiner's
-     * descent is never told of their pull (only the cabin jump is relayed),
-     * so its controller stays in freefall while the body hangs under canopy;
-     * deciding from it killed every joiner on landing (review, 2026-11-24). */
+    /* The first real contact decides it (warfare_landing_sink). */
     if (!s->support_world && s->velocity_valid && isfinite(s->velocity[2])) p->fall_sink = fmaxf(0, -s->velocity[2]);
-    if (grounded && p->fall_sink > WARFARE_SPLAT_SINK) {
+    if (grounded && warfare_landing_sink(p) > WARFARE_SPLAT_SINK) {
         warfare_ready_weapon(p, o);
         o->flags |= WF_SPLAT | WF_UNPROTECT; p->protected_fall = 0; p->stage = WF_LANDED; return;
     }
@@ -591,7 +669,12 @@ static void warfare_step(warfare_player *p, const warfare_sample *s, int phase,
     }
     /* A real contact always wins over the velocity controller, including
      * during the short stable-support window and on slopes. */
-    if (!s->support_world) warfare_air_motion(p, s, dt, o);
+    if (s->support_world) { p->watch_valid = 0; return; } /* a window spans air only */
+    warfare_air_motion(p, s, dt, o);
+    if (s->remote) {
+        warfare_watch_remote(p, s, dt);
+        if (p->hold) o->flags |= WF_HOLD;
+    }
 }
 
 /* Covenant waves (docs/pelican_warfare_waves.md section 4). The map's bake
