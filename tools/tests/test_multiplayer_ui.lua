@@ -648,6 +648,66 @@ for i = 0, 2 do if relayHost.board["Name" .. i].text == "Charlie" then charlieKi
 eq(charlieKills, "1")
 print("Multiplayer UI: the feed's relay to fireteam clients")
 
+-- A capture reaches a fireteam client three ways: its own handler, the host's
+-- feed and the level loader's sound relay (a capture is a medal). It is one
+-- capture: one line and one point, whatever order the copies come in. The
+-- third copy used to slip past and count again (#486, #487: a joiner saw
+-- "captured the Blue flag" twice and Red at 4 with TO WIN 3).
+local function captureLines(h)
+    local n = 0
+    for i = 0, 6 do
+        local tail = h.feed["FeedTail" .. i].text
+        if h.feed["FeedEdge" .. i].visibility == 3 and tostring(tail):find("captured the", 1, true) then n = n + 1 end
+    end
+    return n
+end
+local COPY = {
+    own = function(h) h.burst({ { "flag_scored", 1, -1, 0 } }) end,
+    feed = function(h) hear(h, "MJOLNIR|feed|flag_scored,1,-1,0,0,") end,
+    sound = function(h) hear(h, "MJOLNIR|event|flag_scored|1|0|-1") end,
+}
+local function ctfJoiner()
+    local c = runHUD("ctf", true)
+    c.teams[0] = "Red"; c.teams[1] = "Blue"
+    c.incident("player_spawn", 0, -1, 0); c.incident("player_spawn", 1, -1, 0)
+    return c
+end
+for _, order in ipairs({ { "own", "feed", "sound" }, { "own", "sound", "feed" }, { "feed", "own", "sound" },
+    { "feed", "sound", "own" }, { "sound", "own", "feed" }, { "sound", "feed", "own" } }) do
+    local c = ctfJoiner()
+    for _, source in ipairs(order) do COPY[source](c) end
+    local what = table.concat(order, ", ")
+    eq(captureLines(c), 1, what)
+    eq(c.feed.ScoreRightValue.text, "1", what)
+    eq(c.board.Score2.text, "1", what)
+end
+-- Two real captures close together are two, even when the window splits
+-- their copies: the first's record has aged out when the second's feed copy
+-- comes, but the second's has not. At the moments a client saw them (the
+-- harness moves 1.1 s a message, too slow for six copies in one window).
+local seenAt = {}
+local function seen(source, at)
+    return Relay.seen(seenAt, { name = "flag_scored", cause = 1, effect = -1, at = at, source = source })
+end
+eq(seen("own", 0), false); eq(seen("own", 1.1), false)
+eq(seen("feed", 2.2), true); eq(seen("feed", 3.3), true)
+eq(seen("sound", 3.4), true, "the second capture's sound copy")
+eq(seen("sound", 4.0), false, "a third sound copy is a third capture")
+-- A joiner's own death and the host's kill line for it are one death, even
+-- when the kill comes a round trip later at a distant host's ping: no
+-- "Alpha died" before the kill line.
+local far = runHUD("slayer", true)
+far.burst({ { "death", -1, 0, 0 } })
+hear(far, "MJOLNIR|feed|kill,2,0,0,0,;death,2,0,0,0,")
+assert(feedRow(far, "Charlie", "Alpha"), "the kill line")
+eq(feedRow(far, "Alpha", "died"), nil, "no second line for the same death")
+-- A death with no kill at all still gets its line on a client, a little later.
+local fell = runHUD("slayer", true)
+fell.burst({ { "death", -1, 0, 0, { damage = DT .. "FallingDamage" } } })
+fell.poll()
+assert(feedRow(fell, "Alpha", "fell to their death"), "a client's fall")
+print("Multiplayer UI: one capture or death from several sources counts once")
+
 -- Medals the DLL settles (Scripts/medals.lua): the local player's sniper headshot
 -- comes up as SNIPER HEADSHOT, the plain headshot that came with it hidden;
 -- it is the earner's callout, not a feed line; and it crosses to the
