@@ -19,11 +19,12 @@ physics model and animation graph, whose nodes and Havok layouts agree):
   frames the resource carries (`turn_resource`);
 - collision model: the part's own Halo 2 collision BSP (staged by
   `mjolnir cache stage` as `collision/<part>.bsp.json`), packed with its
-  Havok MOPP by `mjolnir level machine-collision`. Bipeds meet a machine's
-  collision model, not its physics model's shapes;
-- physics model: boxes over the part's collision triangles (`boxes`), for
-  what moves through Havok (vehicles, grenades); the elevator's lift
-  phantom goes with it;
+  Havok MOPP by `mjolnir level machine-collision`;
+- physics model: boxes lying in the part's own collision faces (`slabs`).
+  Players, vehicles and grenades meet only these (the collision model
+  serves the simulation's own line tests), so a box that stood proud of a
+  face was what a player stood on, and a hole in them was a hole in the
+  part. The elevator's lift phantom goes with it;
 - machine: a gear running its position from 0 to 1 at 1 / period, as Halo
   2's does. The engine stores the "position transition time" as that rate.
 
@@ -287,22 +288,291 @@ def boxes(triangles, cell=0.25, limit=200):
         cell *= 1.5
 
 
+# Physics model shapes that lie in a mesh's own faces (`slabs`).
+# How far a slab reaches in behind its face, at most (wu); less where the
+# part is thinner.
+SLAB_DEPTH = 0.25
+# Band height across a face that is not a rectangle (wu), at least three
+# bands a face: a triangle's bands cover (k - 1) / k of it, and the part
+# left is notches along its slanting edges. A face players stand on (its
+# normal within 45 degrees of up) gets bands half as high, so no notch in
+# it holds a foot (0.35 left 0.23 wu holes in Triplicate's train tops).
+SLAB_BAND = 0.35
+# At most this many boxes a part (the boxes block holds 1024); past it the
+# bands widen, and past that the grid (`boxes`).
+SLAB_LIMIT = 400
+# The donor box's Havok convex radius: a shell round the box, so a slab's
+# half extents stop this short of the face.
+SLAB_RADIUS = 0.0164
+IDENTITY = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
+
+
+def _sub(a, b):
+    return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def _unit(a):
+    n = math.sqrt(_dot(a, a))
+    return [c / n for c in a] if n > 1e-12 else None
+
+
+def _hull2(pts):
+    """Convex hull of 2D points, counter-clockwise (monotone chain)."""
+    pts = sorted(set((round(x, 6), round(y, 6)) for x, y in pts))
+    if len(pts) < 3:
+        return pts
+
+    def turn(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and turn(lower[-2], lower[-1], p) <= 1e-12:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and turn(upper[-2], upper[-1], p) <= 1e-12:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _area2(poly):
+    """Area of a simple 2D polygon (shoelace)."""
+    return abs(sum(poly[i][0] * poly[i - 1][1] - poly[i - 1][0] * poly[i][1] for i in range(len(poly)))) / 2
+
+
+def _min_rect_axis(hull):
+    """(cos, sin) of the direction of the smallest rectangle round a convex
+    2D polygon, which has a side along one of its edges."""
+    best, axis = None, (1.0, 0.0)
+    for i in range(len(hull)):
+        ex, ey = hull[i][0] - hull[i - 1][0], hull[i][1] - hull[i - 1][1]
+        length = math.hypot(ex, ey)
+        if length < 1e-9:
+            continue
+        c, s = ex / length, ey / length
+        xs = [p[0] * c + p[1] * s for p in hull]
+        ys = [p[1] * c - p[0] * s for p in hull]
+        area = (max(xs) - min(xs)) * (max(ys) - min(ys))
+        if best is None or area < best - 1e-12:
+            best, axis = area, (c, s)
+    return axis
+
+
+def _section(poly, y, eps=1e-7):
+    """(x0, x1) where the line at height y crosses a convex 2D polygon; a
+    corner within `eps` of the line counts as on it."""
+    xs = []
+    for i in range(len(poly)):
+        (x0, y0), (x1, y1) = poly[i - 1], poly[i]
+        if abs(y1 - y) <= eps:
+            xs.append(x1)
+        elif abs(y0 - y) > eps and (y0 - y) * (y1 - y) < 0:
+            xs.append(x0 + (y - y0) / (y1 - y0) * (x1 - x0))
+    return (min(xs), max(xs)) if xs else None
+
+
+def _bands(poly, band):
+    """Rectangles inside a convex 2D polygon: one, if a rectangle fills it;
+    else bands across its height, each only as wide as the polygon is at
+    both of its edges, which a convex polygon contains (so no band reaches
+    outside the face)."""
+    ys = [p[1] for p in poly]
+    lo, hi = min(ys), max(ys)
+    area = _area2(poly)
+
+    # Each band's width is read a hair inside its edges: a rectangle's
+    # sides, turned square, still lean by a rounding step, and read at the
+    # very top they met in a point, so the top band was dropped (a 0.3 wu
+    # hole at the top of Containment's ramp that players fell through).
+    hair = 1e-4
+
+    def cut(k):
+        out = []
+        for i in range(k):
+            y0, y1 = lo + (hi - lo) * i / k, lo + (hi - lo) * (i + 1) / k
+            a, b = _section(poly, y0 + hair), _section(poly, y1 - hair)
+            # Narrower than the shell, a band would reach past the face.
+            if a and b and min(a[1], b[1]) - max(a[0], b[0]) > 2 * SLAB_RADIUS:
+                out.append((max(a[0], b[0]), min(a[1], b[1]), y0, y1))
+        return out
+
+    whole = cut(1)
+    if whole and (whole[0][1] - whole[0][0]) * (hi - lo) >= 0.98 * area:
+        return whole
+    return cut(max(3, math.ceil((hi - lo) / band - 1e-9)))
+
+
+def _faces(tris):
+    """The mesh's faces: (unit normal, [triangle index]) for each connected
+    run of coplanar triangles (corners shared), so two coplanar bars of a
+    gate stay two faces and nothing spans the gap between them."""
+    planes = []
+    for i, t in enumerate(tris):
+        n = _unit(_cross(_sub(t[1], t[0]), _sub(t[2], t[0])))
+        if n is None:
+            continue
+        d = _dot(n, t[0])
+        for g in planes:
+            if _dot(n, g[0]) > 0.9995 and abs(d - g[1]) < 0.01:
+                g[2].append(i)
+                break
+        else:
+            planes.append([n, d, [i]])
+    out = []
+    for n, _, idx in planes:
+        parent = {i: i for i in idx}
+
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        owner = {}
+        for i in idx:
+            for p in tris[i]:
+                key = tuple(round(c, 4) for c in p)
+                if key in owner:
+                    parent[find(i)] = find(owner[key])
+                else:
+                    owner[key] = i
+        runs = {}
+        for i in idx:
+            runs.setdefault(find(i), []).append(i)
+        out += [(n, run) for run in runs.values()]
+    return out
+
+
+def _ray_hit(origin, direction, tris, skip):
+    """Distance along `direction` to the nearest triangle not in `skip`."""
+    best = None
+    for i, (a, b, c) in enumerate(tris):
+        if i in skip:
+            continue
+        e1, e2 = _sub(b, a), _sub(c, a)
+        p = _cross(direction, e2)
+        det = _dot(e1, p)
+        if abs(det) < 1e-12:
+            continue
+        s = _sub(origin, a)
+        u = _dot(s, p) / det
+        if u < -1e-6 or u > 1 + 1e-6:
+            continue
+        q = _cross(s, e1)
+        v = _dot(direction, q) / det
+        if v < -1e-6 or u + v > 1 + 1e-6:
+            continue
+        t = _dot(e2, q) / det
+        # A face's back-to-back twin (t = 0) counts: the slab stays thin.
+        if t > -1e-6 and (best is None or t < best):
+            best = t
+    return best
+
+
+def slabs(triangles, depth=SLAB_DEPTH, band=SLAB_BAND, limit=SLAB_LIMIT):
+    """Boxes that lie in a mesh's own faces (world units, outward winding):
+    each box's top in the face, reaching `depth` in behind it (less where
+    the part is thinner), turned with it (`axes`: the box's x, y and z, z
+    the face's normal). A rectangular face is one box; any other face is
+    bands inside its outline (`_bands`), per triangle where the face is not
+    convex. Nothing stands proud of the mesh. A rectangle is covered whole;
+    another face loses notches along its slanting edges, none holding a
+    disc of radius over 0.12 wu on a face players stand on or 0.16 wu
+    elsewhere, on any Halo 2 door or gear converted so far (a Spartan's
+    capsule radius is 0.175 wu). Players and vehicles stand on these
+    boxes alone (a machine with only its collision model let a player walk
+    through it), and a grid of boxes over a ramp (`boxes`) was a stair of
+    0.25 wu risers they could not walk up (#496). Bands widen until there
+    are at most `limit` boxes; past that, the grid (Zanzibar's big wheel)."""
+    tris = [(triangles[i:i + 3], triangles[i + 3:i + 6], triangles[i + 6:i + 9])
+            for i in range(0, len(triangles), 9)]
+    faces = _faces(tris)
+    for _ in range(5):
+        out = []
+        for n, run in faces:
+            u = _unit(_cross(n, [0.0, 0.0, 1.0])) or _unit(_cross(n, [1.0, 0.0, 0.0]))
+            v = _cross(n, u)
+            o = tris[run[0]][0]
+
+            def flat(p):
+                d = _sub(p, o)
+                return (_dot(d, u), _dot(d, v))
+
+            area = sum(_area2([flat(p) for p in tris[i]]) for i in run)
+            hull = _hull2([flat(p) for i in run for p in tris[i]])
+            pieces = [hull] if _area2(hull) <= area * 1.02 else [_hull2([flat(p) for p in tris[i]]) for i in run]
+            for poly in pieces:
+                if len(poly) < 3:
+                    continue
+                c, s = _min_rect_axis(poly)
+                ax = [u[k] * c + v[k] * s for k in range(3)]
+                ay = [v[k] * c - u[k] * s for k in range(3)]
+                turned = [(x * c + y * s, y * c - x * s) for x, y in poly]
+                for x0, x1, y0, y1 in _bands(turned, band / 2 if n[2] > 0.7 else band):
+                    mid = [(x0 + x1) / 2, (y0 + y1) / 2]
+
+                    def at(fx, fy):
+                        return [o[k] + ax[k] * fx + ay[k] * fy for k in range(3)]
+
+                    # In as far as the part allows: rays in from the band's
+                    # middle and halfway to its corners.
+                    reach = depth
+                    back = [-c_ for c_ in n]
+                    for fx, fy in [mid] + [((mid[0] + x) / 2, (mid[1] + y) / 2) for x in (x0, x1) for y in (y0, y1)]:
+                        hit = _ray_hit(at(fx, fy), back, tris, set(run))
+                        if hit is not None:
+                            reach = min(reach, 0.9 * hit)
+                    reach = max(reach, 0.02)
+                    top = at(*mid)
+                    out.append({"center": [top[k] - n[k] * reach / 2 for k in range(3)],
+                                "half": [max((x1 - x0) / 2 - SLAB_RADIUS, 0.002),
+                                         max((y1 - y0) / 2 - SLAB_RADIUS, 0.002),
+                                         max(reach / 2 - SLAB_RADIUS, 0.002)],
+                                "axes": [ax, ay, list(n)]})
+        if len(out) <= limit:
+            return out
+        band *= 2
+    return boxes(triangles, limit=limit)
+
+
+def box_reach(b):
+    """How far a box reaches from its centre along x, y and z, its convex
+    radius included."""
+    axes = b.get("axes") or IDENTITY
+    return [sum(abs(axes[r][k]) * (b["half"][r] + SLAB_RADIUS) for r in range(3)) for k in range(3)]
+
+
 def physics_args(box_list):
     """new-tag arguments that make the donor physics model the boxes, in
     one list both its rigid bodies use (the donor's platform mopp and lift
-    phantom go unused)."""
+    phantom go unused). A box's `axes` (its x, y and z) are the convex
+    transform's rotation i, j and k; a box without them is square to the
+    root."""
     n = len(box_list)
     args = ["--resize", f"boxes={n}", "--resize", f"list shapes={n}"]
-    lo = [min(b["center"][k] - b["half"][k] for b in box_list) for k in range(3)]
-    hi = [max(b["center"][k] + b["half"][k] for b in box_list) for k in range(3)]
+    lo = [min(b["center"][k] - box_reach(b)[k] for b in box_list) for k in range(3)]
+    hi = [max(b["center"][k] + box_reach(b)[k] for b in box_list) for k in range(3)]
     for k, b in enumerate(box_list):
         (cx, cy, cz), (hx, hy, hz) = b["center"], b["half"]
         args += ["--set", f"boxes[{k}].base.material=#0",
                  "--set", f"boxes[{k}].base.volume={8 * hx * hy * hz:.6f}",
                  "--set", f"boxes[{k}].half extents=({hx:.5f}, {hy:.5f}, {hz:.5f})",
                  "--set", f"boxes[{k}].havok w half extents={hx:.5f}",
-                 "--set", f"boxes[{k}].convex transform shape.translation=({cx:.5f}, {cy:.5f}, {cz:.5f})",
-                 "--set", f"list shapes[{k}].shape reference.shape type=box",
+                 "--set", f"boxes[{k}].convex transform shape.translation=({cx:.5f}, {cy:.5f}, {cz:.5f})"]
+        for name, axis in zip("ijk", b.get("axes") or IDENTITY):
+            args += ["--set", f"boxes[{k}].convex transform shape.rotation {name}="
+                              f"({axis[0]:.6f}, {axis[1]:.6f}, {axis[2]:.6f})"]
+        args += ["--set", f"list shapes[{k}].shape reference.shape type=box",
                  "--set", f"list shapes[{k}].shape reference.shape=#{k}",
                  "--set", f"list shapes[{k}].num child shapes={n}"]
     radius = max(math.dist((0, 0, 0), (x, y, z)) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2]))
@@ -458,7 +728,7 @@ def main():
                 run("new-tag", "--group", "collision_model", "--from", DONOR, "--to", tag, "--payload", coll,
                     "--out-dir", a.out, "--name", name("C"))
                 tris = json.load(open(os.path.join(a.staging, e["collision"]), encoding="utf-8"))["triangles"]
-                pargs = physics_args(boxes(tris))
+                pargs = physics_args(slabs(tris))
                 sets = os.path.join(work, f"{k}.sets")
                 # Hundreds of boxes outgrow a command line (Zanzibar's wheel).
                 open(sets, "w", encoding="utf-8").write("\n".join(v for f, v in zip(pargs[::2], pargs[1::2]) if f == "--set"))

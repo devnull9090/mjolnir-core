@@ -47,8 +47,8 @@ from ce_machines import CONTROL_DONOR
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ce_scripts"))
 import ce_scenario  # noqa: E402
-from h2_machines import (DONOR, DONOR_CLASS, boxes, matrix_quat, mesh_list_edits, physics_args,  # noqa: E402
-                         pose_resource, write_actor_container)
+from h2_machines import (DONOR, DONOR_CLASS, matrix_quat, mesh_list_edits, physics_args, pose_resource,  # noqa: E402
+                         slabs, write_actor_container)
 
 # wu between a placement's machines (15 cm), on a grid about its origin.
 SPACING = 0.05
@@ -202,12 +202,13 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
             run("level", "machine-collision", base + ".bsp.json", "--donor", DONOR, "--out", base + ".coll")
             run("new-tag", "--group", "collision_model", "--from", DONOR, "--to", tag, "--payload", base + ".coll",
                 "--out-dir", out, "--name", name("C"))
-            # Physics boxes over the BSP's own triangles (a box over its
-            # bounds filled a barred gate's gaps and a ramp's whole swing),
+            # Physics boxes lying in the BSP's own faces (a box over its
+            # bounds filled a barred gate's gaps and a ramp's whole swing; a
+            # grid of boxes made a ramp a stair no one could walk up, #496),
             # in the root's space at rest: under the platform.
             tris = np.array(ce_scenario.triangles(ce_scenario.read_bsp(base + ".bsp.json")), dtype=float).reshape(-1, 3)
             tris = tris @ rest[:3, :3].T + np.array(platform_t)
-            pargs = physics_args(boxes(tris.reshape(-1).tolist()))
+            pargs = physics_args(slabs(tris.reshape(-1).tolist()))
             sets = base + ".sets"
             open(sets, "w", encoding="utf-8").write("\n".join(v for f, v in zip(pargs[::2], pargs[1::2]) if f == "--set"))
             resizes = [x for f, v in zip(pargs[::2], pargs[1::2]) if f == "--resize" for x in (f, v)]
