@@ -573,9 +573,11 @@ fn placements<'c>(
     // scenery carrying the turn (`h2_motion`), which
     // tools/level/merge_ce_scene.py gives a mesh of its own for the level
     // loader to turn; its collision stays at rest (the simulation cannot
-    // move it). Any other machine (a door, a lift, Triplicate's train) is
-    // left out, as before: still, with its collision, a closed gate or a
-    // parked train would block a way Halo 2 opens.
+    // move it). Any other machine whose opening animation decodes (a door,
+    // a platform, Triplicate's train) is staged as a door (`h2_door`, below),
+    // whose parts become machines of the simulation's own. One whose motion
+    // cannot be decoded is left out: still, with its collision, a closed
+    // gate would block a way Halo 2 opens.
     for (kind_block, palette_block, size, group) in
         [(0x50usize, 0x58usize, 0x5Cusize, "scen"), (0x328, 0x330, 0x4C, "bloc"), (0xA8, 0xB0, 0x48, "mach"), (0xB8, 0xC0, 0x44, "ctrl")]
     {
