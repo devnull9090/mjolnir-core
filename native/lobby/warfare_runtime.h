@@ -69,9 +69,11 @@ static struct {
     int clock_seconds, clock_tick, parked[2];
     /* Covenant waves (warfare_waves): looked for once a world; per site its
      * place (marker order); the map's tiers, forks per tier and squads per
-     * fork; and the site each fork was last sent to (-1 free). */
+     * fork; the tiers with a vitality script (bit per tier); and the site
+     * each fork was last sent to (-1 free). */
     int wave_probed, wave_off, wave_place[WARFARE_SITES];
     int wave_tiers, wave_forks, wave_seats, wave_fork_site[WARFARE_WAVE_TIERS][WARFARE_WAVE_FORKS];
+    unsigned wave_vitality;
     int wave_last_seconds, wave_last_target, wave_count;
     /* The Covenant count last written to each site marker (-1 none yet). */
     int contest[WARFARE_SITES];
@@ -494,13 +496,13 @@ static int warfare_wave_living(int tier, int fork, int k) {
 
 /* Covenant waves, on the host in combat. The map bakes a pool of squads per
  * tier, each pool `forks` Spirits' worth (one per seat): wave_t<tier>_<fork>_<k>.
- * Once a world the host counts them; then on each wave time
- * (warfare_wave_due) it takes the tier for the wave number
- * (warfare_wave_tier: the waves get harder), picks the site
- * (warfare_wave_target), places a free fork of that tier, sends its squads to
- * the site's chosen spot (its task koth_hill_<place>), loads them into the
- * site's Spirit and calls the tier's wave_vitality_t<tier>. Nothing runs
- * between wave times but the due check. */
+ * Once a world the host counts them and looks for each tier's
+ * wave_vitality_t<tier>; then on each wave time (warfare_wave_due) it takes
+ * the tier for the wave number (warfare_wave_tier: the waves get harder),
+ * picks the site (warfare_wave_target), places a free fork of that tier,
+ * sends its squads to the site's chosen spot (its task koth_hill_<place>),
+ * loads them into the site's Spirit and, when the map has one, calls the
+ * tier's vitality script. Nothing runs between wave times but the due check. */
 static void warfare_waves(const warfare_snapshot *s) {
     if (!s->host || s->globals[0] != 2 || warfare.wave_off) return;
     int seconds = s->globals[3];
@@ -520,8 +522,23 @@ static void warfare_waves(const warfare_snapshot *s) {
         warfare.wave_tiers = t; warfare.wave_forks = f; warfare.wave_seats = k;
         for (int a = 0; a < WARFARE_WAVE_TIERS; a++)
             for (int b = 0; b < WARFARE_WAVE_FORKS; b++) warfare.wave_fork_site[a][b] = -1;
-        fireteam_log("warfare: waves: %d tier(s) of %d fork(s) of %d squad(s); spots A koth_hill_%d, B koth_hill_%d, C koth_hill_%d%s",
-                     t, f, k, warfare.wave_place[0], warfare.wave_place[1], warfare.wave_place[2],
+        /* The bake writes a tier's vitality script only when it changes
+         * vitality, so ask quietly which tiers have one: a missing tier is an
+         * answer, not an HS failure for the log. Nothing is placed yet, so
+         * running a script here raises no one. */
+        char tiers_vital[3 * WARFARE_WAVE_TIERS + 8] = "none";
+        size_t said = 0;
+        warfare.wave_vitality = 0;
+        for (int a = 0; a < t; a++) {
+            char line[64];
+            int value = 0;
+            snprintf(line, sizeof line, "(wave_vitality_t%d)", a);
+            if (!warfare_hs_value(line, &value)) continue;
+            warfare.wave_vitality |= 1u << a;
+            said += (size_t)snprintf(tiers_vital + said, sizeof tiers_vital - said, "%s%d", said ? " " : "", a);
+        }
+        fireteam_log("warfare: waves: %d tier(s) of %d fork(s) of %d squad(s), vitality for tier(s) %s; spots A koth_hill_%d, B koth_hill_%d, C koth_hill_%d%s",
+                     t, f, k, tiers_vital, warfare.wave_place[0], warfare.wave_place[1], warfare.wave_place[2],
                      t > 0 && f > 0 && k > 0 ? "" : "; this map has none, so no waves");
         if (t <= 0 || f <= 0 || k <= 0) { warfare.wave_off = 1; return; }
     }
@@ -604,9 +621,10 @@ static void warfare_waves(const warfare_snapshot *s) {
     }
     /* The tier's vitality (the bake's wave_vitality_t<tier>; a Megalo match
      * plays at Normal). Maximum only, so a hurt survivor is not healed. A tier
-     * without one has no script: the call fails and nothing changes. */
+     * the bake wrote no script for keeps its normal vitality and is not
+     * called, so a failure the log does show is a real one. */
     int tough = 0;
-    if (placed > 0) {
+    if (placed > 0 && warfare_wave_vitality_call(warfare.wave_vitality, tier)) {
         snprintf(line, sizeof line, "(wave_vitality_t%d)", tier);
         tough = warfare_hs(line);
     }
