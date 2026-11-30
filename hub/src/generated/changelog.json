@@ -62,6 +62,28 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.62.5",
+      "tag": "mods-v0.62.5",
+      "title": "Captures and deaths show once on joiners",
+      "date": "2026-11-29",
+      "summary": "A player who joined someone else's game no longer sees a flag capture twice or counts it as two points, and a death no longer shows two feed lines.",
+      "body": "### Fixed\n\nIn MJOLNIRHud 0.26.2.\n\n- **A capture counted twice on joiners.** A joiner hears its own flag\n  capture three ways: from its own game, from the host's feed, and from\n  the host's sound relay. The HUD dropped only the second copy, so the\n  third drew \"captured the flag\" again and added a second point to its\n  board, which is how a joiner's board could show Red at 4 with 3 to win.\n  Each copy now counts once, whatever order they arrive in; seen on two\n  PCs with all three copies arriving.\n- **\"Died\" and then the kill line for one death.** On a joiner, its own\n  death can arrive before the host's kill line for it. From a host far\n  away that took longer than the HUD waited, so the joiner saw \"X died\"\n  and then \"Y killed X\". A joiner now waits longer for the kill line\n  before saying a player just died.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "A capture counted twice on joiners. A joiner hears its own flag capture three ways: from its own game, from the host's feed, and from the host's sound relay. The HUD dropped only the second copy, so the third drew \"captured the flag\" again and added a second point to its board, which is how a joiner's board could show Red at 4 with 3 to win. Each copy now counts once, whatever order they arrive in; seen on two PCs with all three copies arriving.",
+            "\"Died\" and then the kill line for one death. On a joiner, its own death can arrive before the host's kill line for it. From a host far away that took longer than the HUD waited, so the joiner saw \"X died\" and then \"Y killed X\". A joiner now waits longer for the kill line before saying a player just died."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.62.5",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.62.5.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.62.5"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.62.4",
       "tag": "mods-v0.62.4",
       "title": "A player who drops and rejoins keeps playing",
