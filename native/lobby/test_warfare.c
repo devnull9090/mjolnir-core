@@ -628,12 +628,34 @@ static void test_waiting(void) {
     assert(p.stage == WF_GROUND && (o.flags & WF_UNSHIELD) && (o.flags & WF_RAISE_WEAPON));
     s.position[0] -= 2.5f; warfare_step(&p, &s, 2, &away, dt, 0, &o);
     assert(p.stage == WF_GROUND && !(o.flags & WF_SHIELD));
-    /* A vehicle ends it. */
+    /* Walked off but still at home: no Pelican takes this life, this wave or
+     * a later one (#492: players who moved were boarded anyway). */
+    warfare_sortie due; warfare_reinforcement_sortie(50, 60, 30, &due);
+    for (int n = 0; n < 120; n++) {
+        warfare_step(&p, &s, 2, &due, dt, 0, &o);
+        assert(p.stage == WF_GROUND && !(o.flags & WF_BOARD));
+    }
+    warfare_reinforcement_sortie(95, 60, 30, &due); /* parked for wave 2 */
+    for (int n = 0; n < 120; n++) {
+        warfare_step(&p, &s, 2, &due, dt, 0, &o);
+        assert(p.stage == WF_GROUND && !(o.flags & WF_BOARD));
+    }
+    /* The next life is boarded again. */
+    s.unit = 90; warfare_step(&p, &s, 2, &due, dt, 0, &o);
+    assert(p.stage == WF_BOARDING && (o.flags & WF_BOARD) && !p.declined);
+    /* A vehicle ends it, and back on foot at home the Pelican still leaves it. */
     waiting_spawn(&p, &s, 82);
     warfare_step(&p, &s, 2, &away, dt, 0, &o); assert(p.stage == WF_WAITING);
     s.parent = 99; warfare_step(&p, &s, 2, &away, dt, 0, &o);
-    assert(p.stage == WF_GROUND && (o.flags & WF_UNSHIELD));
-    /* So does the cap, if the Pelican never comes. */
+    assert(p.stage == WF_GROUND && (o.flags & WF_UNSHIELD) && p.declined);
+    s.parent = WARFARE_NONE;
+    warfare_reinforcement_sortie(50, 60, 30, &due);
+    for (int n = 0; n < 60; n++) {
+        warfare_step(&p, &s, 2, &due, dt, 0, &o);
+        assert(p.stage == WF_GROUND && !(o.flags & WF_BOARD));
+    }
+    /* So does the cap, if the Pelican never comes; but nobody chose to leave,
+     * so when it does park it boards the body that stood there. */
     waiting_spawn(&p, &s, 83);
     warfare_step(&p, &s, 2, &away, dt, 0, &o);
     int ended = 0;
@@ -641,7 +663,9 @@ static void test_waiting(void) {
         warfare_step(&p, &s, 2, &away, dt, 0, &o);
         if (o.flags & WF_UNSHIELD) ended = 1;
     }
-    assert(ended && p.stage == WF_GROUND);
+    assert(ended && p.stage == WF_GROUND && !p.declined);
+    warfare_step(&p, &s, 2, &due, dt, 0, &o);
+    assert(p.stage == WF_BOARDING && (o.flags & WF_BOARD));
     /* The match ending, or a new warmup. */
     waiting_spawn(&p, &s, 84);
     warfare_step(&p, &s, 2, &away, dt, 0, &o); assert(p.stage == WF_WAITING);
@@ -660,7 +684,8 @@ static void test_waiting(void) {
     warfare_step(&p, &s, 2, &none, dt, 0, &o); assert(p.stage == WF_GROUND && !(o.flags & WF_SHIELD));
     waiting_spawn(&p, &s, 88); s.support_world = 0;
     warfare_step(&p, &s, 2, &away, dt, 0, &o); assert(p.stage == WF_WAITING && (o.flags & WF_SHIELD));
-    printf("waiting: shield on a fresh home spawn, off by boarding, walking, vehicle, cap, match end, warmup, client seat\n");
+    printf("waiting: shield on a fresh home spawn, off by boarding, walking, vehicle, cap, match end, warmup, client seat; "
+           "walking or driving off declines every later Pelican, the cap does not\n");
 }
 
 /* The host never sees a joiner's parachute pull (only the cabin jump is

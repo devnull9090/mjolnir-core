@@ -92,7 +92,12 @@ on three game copies.
   seconds) and is boarded while their team's Pelican is parked at
   `pwr_<team>_flight_start`. Only a player still waiting where they spawned is
   taken: on foot within 40 m of the home flag. Someone who walked off or took a
-  vehicle is never pulled out. Every machine checks "parked" itself (the
+  vehicle is never pulled out, for the rest of that life (since Lobby 0.38.8,
+  #492). Walking more than 2 m out of the wait, or getting into a vehicle,
+  marks the life as declined, so no later Pelican boards it even back at home.
+  Before that, a player who stepped off but stayed near the flag was boarded
+  when the Pelican parked. The 75 s cap on a wait is not a choice, so a body
+  that stood there is still taken. The next life boards as usual. Every machine checks "parked" itself (the
   transport near its flight start), so a client never tries to board a Pelican
   that is not there. Late joiners and players not admitted at roster lock take
   the next wave. A seat is allocated at boarding (late joiners have no roster
@@ -159,6 +164,24 @@ on three game copies.
     nobody stays invulnerable.
   - **Not yet shown.** Spectating a real teammate (the run's two players were on opposite
     teams). There is still no key to cycle teammates.
+  - **Why the view is jumpy (#492, measured 2026-11-30).**
+    - **The setup:** PC 1 waited at the red base and spectated PC 3's player,
+      with the team test dropped for the run. A probe logged the view target
+      and the watched body at 30 Hz.
+    - **Far away:** with PC 3's player at the blue base, 1.2 km off, its actor
+      on PC 1 never moved in 10 s, though the simulation had it walking about
+      30 m. Lag made no difference.
+    - **Nearby:** teleported 11 m from PC 1, the same actor moved every frame,
+      with the camera 5 m behind it.
+    - **The cause:** the game stops updating actors its own player can't see,
+      as it does with machines. Un-hiding the body by hand doesn't change
+      that. The waiting player's body stands at home, usually far from the
+      teammate being watched, so the view jumps whenever the game happens to
+      update that actor.
+    - **What won't help:** smoothing the camera, since there is no movement to
+      smooth. The fix has to make the game update the watched body. Moving
+      the simulation's view to the teammate, or hooking how the game hides and
+      updates actors, are the two routes; neither is done yet.
 
 Verified 2026-11-22: solo (board on respawn, parked countdown, departure on the
 minute, forced exit mid-map, re-park, parked jump with an immediate fall) and on
