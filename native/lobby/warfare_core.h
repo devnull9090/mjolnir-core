@@ -254,6 +254,36 @@ static unsigned warfare_layout_flag(const float position[3]) {
     return found;
 }
 
+/* Warmup player starts (warfare_layout.h warfare_warmup_spots): the spots
+ * whose flag the baked scenario has, matched by position as the guard is. A
+ * map baked before them has none, and still passes the guard. */
+static unsigned warfare_warmup_flag(const float position[3]) {
+    unsigned found = 0;
+    for (int spot = 0; spot < WARFARE_WARMUP_SPOTS; spot++) {
+        const float *wanted = warfare_warmup_spots[spot];
+        int match = 1;
+        for (int k = 0; k < 3; k++) if (!isfinite(position[k]) || fabsf(position[k] - wanted[k]) > 0.05f) match = 0;
+        if (match) found |= 1u << spot;
+    }
+    return found;
+}
+
+/* How many spots the map can be sent to: flag pwr_warmup_<k> is used only
+ * when the map has every spot before it too, so names stay in step. */
+static int warfare_warmup_spot_count(unsigned found) {
+    int count = 0;
+    while (count < WARFARE_WARMUP_SPOTS && (found >> count & 1u)) count++;
+    return count;
+}
+
+/* The warmup spot for a player's absolute slot: its own spot when the map
+ * has one per player, shared in turn when it has fewer. -1: none, so the
+ * one pwr_warmup flag (a map baked before the spots). */
+static int warfare_warmup_spot(int slot, int count) {
+    if (slot < 0 || slot >= WARFARE_PLAYERS || count <= 0) return -1;
+    return slot % count;
+}
+
 /* HaloScript player_get takes a rank in the valid player data array, not
  * an absolute slot. Dead players and unassigned teams still occupy ranks. */
 static int warfare_hs_rank(const warfare_sample all[WARFARE_PLAYERS], int absolute) {

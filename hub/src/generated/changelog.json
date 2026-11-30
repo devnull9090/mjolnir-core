@@ -85,6 +85,28 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.63.2",
+      "tag": "mods-v0.63.2",
+      "title": "Pelican Warfare warmup spreads players over the top base",
+      "date": "2026-11-29",
+      "summary": "In Pelican Warfare's warmup, players now wait on their own spots in front of the base at the top of the map, instead of all landing on one point.",
+      "body": "### Changed\n\nIn MJOLNIRLobby 0.38.6, with Pelican Warfare map 0.1.5.\n\n- **Warmup on the top base.** Warmup used to drop every player on the\n  same point beside the red base, stacked on top of each other. On map\n  0.1.5 each player gets a spot of their own on the court in front of the\n  base at the top of the map, sixteen spots 8 m apart, one per player.\n  They were placed from the map's collision, on open floor with nothing\n  standing near them.\n- **Older maps still work.** On map 0.1.4 or older, warmup is the same as\n  before, beside the red base. A player whose mods are not updated also\n  warms up there on 0.1.5.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Warmup on the top base. Warmup used to drop every player on the same point beside the red base, stacked on top of each other. On map 0.1.5 each player gets a spot of their own on the court in front of the base at the top of the map, sixteen spots 8 m apart, one per player. They were placed from the map's collision, on open floor with nothing standing near them.",
+            "Older maps still work. On map 0.1.4 or older, warmup is the same as before, beside the red base. A player whose mods are not updated also warms up there on 0.1.5."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.63.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.2"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.63.1",
       "tag": "mods-v0.63.1",
       "title": "Parachutes hold for players far from the host",
