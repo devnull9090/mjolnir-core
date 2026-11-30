@@ -107,6 +107,11 @@ local SCORE_TRACK = 320  -- a score bar's full width (build_mjolnir_ui.py SCORE_
 --- line names its victim within this long: the incidents of one death arrive
 --- together, in no promised order.
 local DEATH_GRACE = 0.4
+--- On a fireteam client the death can come from its own handler while the
+--- kill line comes from the host's relay a round trip later: from a host
+--- ~200 ms away that passed 0.4 s, and one death drew "X died" and then the
+--- kill line (#486).
+local DEATH_GRACE_CLIENT = 1.5
 
 --- The local player's absolute index: 0 on the host, the joiner's own slot on
 --- a fireteam client. Refreshed each tick from the local controller's
@@ -1023,6 +1028,17 @@ local function drain()
         end
         if not skip and Relay.carried(inc.name) then
             skip = Relay.seen(Match.recent, inc)
+            -- Which sources bring copies of what, once a match each: a
+            -- playtest's log then shows how a client hears its incidents.
+            if skip then
+                local from = inc.source or (inc.relayed and "feed" or "own")
+                local said = Match.recent.dropped or {}
+                Match.recent.dropped = said
+                if not said[inc.name .. "|" .. from] then
+                    said[inc.name .. "|" .. from] = true
+                    Log("relay: " .. inc.name .. " came again from " .. from .. " (one incident, taken once)")
+                end
+            end
             -- A medal crosses once settled (below); a capture as it comes.
             if not skip and not inc.relayed and Match.host and not Match.over
                 and (Relay.raw(inc.name) or not MedalBook.known(inc.name)) then
@@ -1086,11 +1102,12 @@ local function drain()
     -- Deaths no kill or suicide line explained: a fall, the guardians.
     local t = now()
     local keep = {}
+    local grace = Match.host and DEATH_GRACE or DEATH_GRACE_CLIENT
     for _, d in ipairs(Match.deaths) do
         local p = stats(d.victim)
-        local explained = p.lastLine and p.lastLine >= d.at - DEATH_GRACE
+        local explained = p.lastLine and p.lastLine >= d.at - grace
         if not explained then
-            if t - d.at >= DEATH_GRACE then
+            if t - d.at >= grace then
                 local kind = Icons.damageType(d.damage)
                 local glyph, words = "Skull", "died"
                 if kind == "FallingDamage" then
