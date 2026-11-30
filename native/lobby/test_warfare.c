@@ -536,6 +536,18 @@ static void test_waves(void) {
     assert(warfare_wave_tier(1, 4) == 0 && warfare_wave_tier(3, 4) == 0 && warfare_wave_tier(4, 4) == 1);
     assert(warfare_wave_tier(9, 4) == 2 && warfare_wave_tier(10, 4) == 3 && warfare_wave_tier(40, 4) == 3);
     assert(warfare_wave_tier(5, 1) == 0 && warfare_wave_tier(0, 4) == 0 && warfare_wave_tier(3, 0) == 0);
+    /* Vitality: called only for a tier the map has a script for. PWR 0.1.4
+     * bakes tiers 1-3 (no wave_vitality_t0), so its first three waves skip it. */
+    unsigned pwr = 1u << 1 | 1u << 2 | 1u << 3;
+    assert(!warfare_wave_vitality_call(pwr, 0));
+    assert(warfare_wave_vitality_call(pwr, 1) && warfare_wave_vitality_call(pwr, 2) && warfare_wave_vitality_call(pwr, 3));
+    assert(!warfare_wave_vitality_call(pwr, 4) && !warfare_wave_vitality_call(pwr, WARFARE_WAVE_TIERS - 1));
+    for (int t = 0; t < WARFARE_WAVE_TIERS; t++) {
+        assert(!warfare_wave_vitality_call(0, t));       /* a map without any */
+        assert(warfare_wave_vitality_call(~0u, t));      /* a map with every one */
+        assert(warfare_wave_vitality_call(pwr, warfare_wave_tier(3 * t + 1, 4)) == (t >= 1));
+    }
+    assert(!warfare_wave_vitality_call(~0u, -1) && !warfare_wave_vitality_call(~0u, WARFARE_WAVE_TIERS));
     assert(warfare_wave_size(0, 16) == 16 && warfare_wave_size(WARFARE_WAVE_CAP - 2, 16) == 2);
     assert(warfare_wave_size(WARFARE_WAVE_CAP, 4) == 0 && warfare_wave_size(WARFARE_WAVE_CAP + 8, 4) == 0 && warfare_wave_size(0, 0) == 0);
     /* A piloted Spirit is home within 40 m in plan of where it came in, at any height. */
