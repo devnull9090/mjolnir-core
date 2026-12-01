@@ -150,9 +150,10 @@ def tags(props, machines, code, paks, cli, staging_sounds=None):
         tag = "\\".join(["objects", "mjolnir", code.lower(), t["leaf"], t["leaf"]])
         base = tag_base(code, t["leaf"])
         # The crate's origin is the prop's foot, its shape standing on it, as
-        # a fusion coil's is: the death blast starts at the crate's origin,
-        # and from inside its own body (Lockout's power modules have their
-        # origin at their middle) it hurt nothing round it (2026-12-01).
+        # a fusion coil's is. What bullets hit is crate_space_a's collision
+        # model, which stands 0.72 wu up from the crate's origin: from a power
+        # module's middle (Lockout's origin) it covered the module's top half
+        # and the air above it, from its foot most of the module.
         # gen_ce_level.py lowers the crate by `foot` and raises the drawn
         # prop by as much.
         args = [sys.executable, os.path.join(HERE, "physics_prop_tags.py"), "--paks", paks, "--out", machines,
