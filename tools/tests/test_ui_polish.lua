@@ -28,6 +28,7 @@ local function fakeWidget(size)
     function w:IsValid() return self._valid end
     function w:GetAddress() return self._addr end
     function w:SetFont(f) self.fontSet = f end
+    function w:SetClipping(c) self.clip = c end
     function w:SetRenderTranslation(v) self.tx, self.ty = v.X, v.Y end
     function w:SetRenderScale(v) self.sx, self.sy = v.X, v.Y end
     function w:SetRenderOpacity(a) self.alpha = a end
@@ -268,6 +269,24 @@ clock2 = clock2 + 2.0
 opened.Title.fontSet = nil
 q.adopt(opened, LOBBY_PATH)
 check(#cues == 2 and opened.Title.fontSet ~= nil, "the same address a while later is adopted afresh, fonts and all")
+
+-- The lobby card's rule labels clip to their own bounds, so a long label
+-- gives way (an ellipsis) instead of running under its value (#494); other
+-- screens' blocks are left alone.
+clock2 = clock2 + 2.0
+local card = fakeWidget()
+card.bIsActive = true
+for i = 0, 9 do card["Rule" .. i .. "Label"] = fakeWidget(19); card["Rule" .. i .. "Value"] = fakeWidget(19) end
+q.adopt(card, LOBBY_PATH)
+local clipped = 0
+for i = 0, 9 do if card["Rule" .. i .. "Label"].clip == Polish.CLIP_TO_BOUNDS then clipped = clipped + 1 end end
+check(clipped == 10, "all ten rule labels clip to their bounds: " .. clipped)
+check(card.Rule6Value.clip == nil, "their values keep their clipping")
+local other = fakeWidget()
+other.bIsActive = true
+other.Rule0Label = fakeWidget(19)
+q.adopt(other, "/Game/UI/MJOLNIR/WBP_MJOLNIRGameSettings.WBP_MJOLNIRGameSettings_C")
+check(other.Rule0Label.clip == nil, "another screen's blocks are left alone")
 
 -- A button the widget binds OnHovered alone on: the sound, and no pose that
 -- nothing would undo.

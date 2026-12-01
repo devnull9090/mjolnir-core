@@ -1113,7 +1113,10 @@ def build_lobby():
     none.set_visibility(unreal.SlateVisibility.COLLAPSED)
     # Two columns of RULE_ROWS lines, `Rule<i>` (column A's 0-4, B's 5-9):
     # a label that gives way (an ellipsis) to its value, so a long value
-    # (ROCKET WARTHOGS) is never cut. Lua shows the lines it fills.
+    # (ROCKET WARTHOGS) is never cut. Lua shows the lines it fills. The label
+    # clips to its own bounds: a text block's ellipsis is applied at its clip
+    # rect, and with its column's a long label ran under its value (#494;
+    # MJOLNIRLobby's ui_polish.lua sets the same on containers cooked before).
     grid = widget(bp, unreal.HorizontalBox, "RulesGrid", "RulesBox")
     gap(grid, top=10)
     grid.set_visibility(unreal.SlateVisibility.COLLAPSED)
@@ -1129,6 +1132,7 @@ def build_lobby():
             label = widget(bp, unreal.TextBlock, f"Rule{i}Label", line.get_name())
             text_style(label, "", 19, GREY)
             label.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
+            label.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
             fill(label, 1)
             middle(label)
             value = widget(bp, unreal.TextBlock, f"Rule{i}Value", line.get_name())

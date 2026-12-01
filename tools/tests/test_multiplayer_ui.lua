@@ -16,6 +16,15 @@ eq(rows[1].team, "Red"); eq(rows[1].total, 3)
 eq(rows[2].player.index, 4); eq(rows[3].player.index, 1)
 eq(rows[4].team, "Blue"); eq(rows[6].team, "Unassigned")
 eq(rows[7].player.index, 0)
+-- A team row's kills and deaths are its players', those who left included,
+-- as the team's score keeps what they earned (#495).
+local quit = player(3, "Red", 5, 0, 4)
+quit.left = true
+rows = model.rows({ player(4, "Red", 3, 0, 2), player(1, "Red", 9, 0, 1), player(7, "Blue", 20, 0, 6), quit },
+    model.modes.team_slayer, { Red = 17, Blue = 20 })
+eq(rows[1].team, "Red"); eq(rows[1].count, 2); eq(rows[1].kills, 17); eq(rows[1].deaths, 7)
+eq(rows[4].team, "Blue"); eq(rows[4].kills, 20); eq(rows[4].deaths, 6)
+eq(#rows, 5)
 -- Both empty teams remain legible. Unknown/non-player teams are never Red.
 eq(#model.rows({}, model.modes.ctf, {}), 2)
 eq(model.team("None"), nil); eq(model.team("Green"), nil)
@@ -366,13 +375,13 @@ for mode, line in pairs({ juggernaut = "is the Juggernaut", stalker = "is the St
 end
 
 local ctf = runHUD("ctf")
-eq(ctf.board.Name0.text, "RED TEAM  /  0")
-eq(ctf.board.Name2.text, "AWAITING ASSIGNMENT  /  3")
+eq(ctf.board.Name0.text, "RED TEAM  /  0 PLAYERS")
+eq(ctf.board.Name2.text, "AWAITING ASSIGNMENT  /  3 PLAYERS")
 ctf.teams[0] = "Red"; ctf.teams[1] = "Blue"
 ctf.incident("player_spawn", 0, -1, 0); ctf.incident("player_spawn", 1, -1, 0)
 ctf.incident("flag_scored", 1, -1, 0)
 eq(ctf.board.ScoreH.text, "CAPTURES")
-eq(ctf.board.Name2.text, "BLUE TEAM  /  1"); eq(ctf.board.Score2.text, "1")
+eq(ctf.board.Name2.text, "BLUE TEAM  /  1 PLAYER"); eq(ctf.board.Score2.text, "1")
 eq(ctf.board.Name3.text, "Bravo"); eq(ctf.board.Marker3.text, "YOU")
 eq(ctf.board.Score3.text, "1")
 eq(ctf.feed.ScoreLeftValue.text, "0"); eq(ctf.feed.ScoreRightValue.text, "1")
@@ -405,6 +414,11 @@ slayer.teams[0] = "Red"; slayer.teams[1] = "Blue"
 slayer.poll()
 eq(slayer.board.ScoreH.text, "SCORE"); eq(slayer.board.Score0.text, "1")
 eq(slayer.board.Score1.text, "1"); eq(slayer.board.Kills1.text, "1")
+-- The team rows carry their players' kills and deaths (#495).
+eq(slayer.board.Kills0.text, "1"); eq(slayer.board.Deaths0.text, "0")
+-- An empty team shows its zeros rather than blanks.
+eq(slayer.board.Name2.text, "BLUE TEAM  /  0 PLAYERS")
+eq(slayer.board.Kills2.text, "0"); eq(slayer.board.Deaths2.text, "0")
 slayer.teams[0] = "Blue"; slayer.incident("player_spawn", 0, -1, 0)
 eq(slayer.board.Score0.text, "1") -- earned team point stays Red after a switch
 slayer.incident("player_quit", 0, -1, 0)
@@ -780,18 +794,18 @@ local seated = runHUD("team_slayer", true)
 seated.teams[0] = "Red"; seated.teams[1] = "Blue"; seated.teams[2] = "Green"
 for i = 0, 2 do seated.incident("player_spawn", i, -1, 0) end
 seated.hold(true)
-assert(boardHas(seated, "AWAITING ASSIGNMENT  /  1"), "the client's own read leaves seat 2 unassigned")
+assert(boardHas(seated, "AWAITING ASSIGNMENT  /  1 PLAYER"), "the client's own read leaves seat 2 unassigned")
 hear(seated, "MJOLNIR|teams|0R;1B;2R")
 seated.hold(true)
-assert(boardHas(seated, "RED TEAM  /  2"), "the host's roster puts seat 2 on Red")
-assert(not boardHas(seated, "AWAITING ASSIGNMENT  /  1"), "and nobody waits")
+assert(boardHas(seated, "RED TEAM  /  2 PLAYERS"), "the host's roster puts seat 2 on Red")
+assert(not boardHas(seated, "AWAITING ASSIGNMENT  /  1 PLAYER"), "and nobody waits")
 seated.incident("player_spawn", 2, -1, 0)
 for _ = 1, 2 do seated.poll() end
-assert(boardHas(seated, "RED TEAM  /  2"), "a later read of the component does not undo it")
+assert(boardHas(seated, "RED TEAM  /  2 PLAYERS"), "a later read of the component does not undo it")
 -- The host takes no roster, its own included.
 hear(teamHost, "MJOLNIR|teams|0B;1B;2B")
 teamHost.hold(true)
-assert(boardHas(teamHost, "RED TEAM  /  1"), "the host keeps its own reads")
+assert(boardHas(teamHost, "RED TEAM  /  1 PLAYER"), "the host keeps its own reads")
 print("Multiplayer UI: a fireteam client takes each seat's team from the host")
 
 -- An older UI container (no feed rows): the lines go to its six text lines,

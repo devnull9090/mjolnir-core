@@ -412,6 +412,17 @@ local SCREEN_FONTS = {
     },
 }
 
+--- Text blocks that clip to their own bounds, by screen ({ prefix, suffix,
+--- count } as in SCREEN_FONTS). A text block gives way with an ellipsis at
+--- its clip rect, and one that inherits its clipping has its parent's: the
+--- lobby card's rule labels had their column's, so a long label ran under
+--- its value ("SECONDARY WEAPON" under "BATTLE RIFLE", #494) instead of
+--- giving way. build_mjolnir_ui.py cooks the same from now on.
+local SCREEN_CLIPS = {
+    lobby = { { "Rule", "Label", 10 } },
+}
+M.CLIP_TO_BOUNDS = 1 -- EWidgetClipping::ClipToBounds
+
 local ENTRANCE_ZONES = {
     lobby = { "MenuSize", "Card", "Roster", "FooterBarWrap" },
     mapselect = { "ListPanel", "Details", "Actions", "FooterBarWrap" },
@@ -561,6 +572,19 @@ function M.new(deps)
         applyRoleList(screen, COMMON_FONTS)
         if kind and SCREEN_FONTS[kind] then
             applyRoleList(screen, SCREEN_FONTS[kind])
+        end
+    end
+
+    --- Clip SCREEN_CLIPS' text blocks to their own bounds, so their ellipsis
+    --- works (once, when the screen is adopted).
+    function self.applyClips(screen, kind)
+        if not valid(screen) then return end
+        for _, role in ipairs(kind and SCREEN_CLIPS[kind] or {}) do
+            local prefix, suffix, count = role[1], role[2], role[3]
+            for i = 0, count - 1 do
+                local okB, block = pcall(function() return screen[prefix .. i .. suffix] end)
+                if okB and valid(block) then pcall(function() block:SetClipping(M.CLIP_TO_BOUNDS) end) end
+            end
         end
     end
 
@@ -854,6 +878,7 @@ function M.new(deps)
         armBackSound()
         if again then return end
         self.applyFonts(screen, kind)
+        self.applyClips(screen, kind)
         local played = self.sound("Open")
         self.animateEnter(screen, kind)
         if not loggedInit then

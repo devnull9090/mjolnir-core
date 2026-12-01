@@ -1384,9 +1384,11 @@ local function drawBoard()
             local team = entry.team or (p and mode.teams and Scoreboard.team(p.team))
             local tint = TEAM_COLORS[team]
             local you = p and p.index == LOCAL_PLAYER
+            -- A team row says how many players it has in words: a bare
+            -- number beside the scores read as one (#495).
             local name = p and (p.display or p.name or ("Player " .. tostring(p.index + 1))) or
                 ((team == "Unassigned" and "AWAITING ASSIGNMENT" or string.upper(team) .. " TEAM") ..
-                    "  /  " .. tostring(entry.count))
+                    "  /  " .. tostring(entry.count) .. (entry.count == 1 and " PLAYER" or " PLAYERS"))
             setText(Board["Name" .. i], name)
             -- The hub avatar; a board from an older UI container has none.
             local okA, image = pcall(function() return Board["Avatar" .. i] end)
@@ -1402,8 +1404,9 @@ local function drawBoard()
             local dead = p and p.dead
             setText(Board["Marker" .. i], dead and "DEAD" or (you and "YOU" or ""))
             setText(Board["Score" .. i], p and (mode.teamOnlyScore and "-" or tostring(score(p))) or (entry.total and tostring(entry.total) or ""))
-            setText(Board["Kills" .. i], p and tostring(p.kills) or "")
-            setText(Board["Deaths" .. i], p and tostring(p.deaths) or "")
+            -- A team row: its players' totals, those who left included (#495).
+            setText(Board["Kills" .. i], p and tostring(p.kills) or (entry.kills and tostring(entry.kills) or ""))
+            setText(Board["Deaths" .. i], p and tostring(p.deaths) or (entry.deaths and tostring(entry.deaths) or ""))
             local color = you and ROW_YOU or ((i % 2 == 0) and ROW_EVEN or ROW_ODD)
             if tint then color = { R = tint.R, G = tint.G, B = tint.B, A = entry.team and 0.24 or (you and 0.20 or 0.06) } end
             pcall(function()
