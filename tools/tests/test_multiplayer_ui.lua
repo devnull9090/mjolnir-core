@@ -545,7 +545,7 @@ eq(f["FeedEdge" .. feedRow(kills, "Bravo", "Charlie")].translation.Y, -48)
 eq(f["FeedEdge" .. feedRow(kills, "Charlie", "Alpha")].translation.Y, -96)
 -- A medal arrives before the kill that earned it, in the same tick; the feed
 -- lists it after the kill, and the local player's comes up in the middle.
-kills.burst({ { "multikill_x2", 1, -1, 0 }, { "Kill", 1, 0, 0, { damage = DT .. "AssaultRifle" } } })
+kills.burst({ { "multikill_x2", 1, 0, 0 }, { "Kill", 1, 0, 0, { damage = DT .. "AssaultRifle" } } })
 local medalRow, killRow = feedRow(kills, "Bravo", "Double Kill"), feedRow(kills, "Bravo", "Alpha")
 assert(medalRow and killRow, "the medal and the kill")
 eq(f.Callout.visibility, 3); eq(f.CalloutTitle.text, "DOUBLE KILL")
@@ -556,6 +556,13 @@ eq(f.Callout.visibility, 1)
 -- Lines leave after six seconds; past six on screen, the oldest goes at once.
 for _ = 1, 6 do kills.poll() end
 for i = 0, 6 do assert(f["FeedEdge" .. i].visibility ~= 3, "row " .. i .. " after its time") end
+-- Against AI (#491): a Pelican Warfare wave's AI is no player (index -1).
+-- A grenade into a squad gives no medal line and no callout (the kill lines
+-- for an AI victim were never shown); every row expired just above.
+kills.burst({ { "multikill_x2", 1, -1, 0 }, { "headshot_kill", 1, -1, 0 }, { "Kill", 1, -1, 0 },
+    { "Kill", 1, -1, 0 } })
+for i = 0, 6 do assert(f["FeedEdge" .. i].visibility ~= 3, "no line for AI kills: row " .. i) end
+eq(f.Callout.visibility, 1)
 local many = {}
 for _ = 1, 8 do many[#many + 1] = { "Kill", 0, 2, 0, { damage = DT .. "Shotgun" } } end
 kills.burst(many)
@@ -739,11 +746,11 @@ assert(medalWire:find("|feed|kill,1,2,0,1,SniperRifle;sniper_headshot_kill,1,2,0
 assert(not medalWire:find("[|;]headshot_kill,"), "the hidden headshot stays home: " .. medalWire)
 -- A client shows a relayed feed medal as a line.
 local medalJoiner = runHUD("slayer", true)
-hear(medalJoiner, "MJOLNIR|feed|kill,2,0,0,0,;multikill_x2,2,-1,0,0,")
+hear(medalJoiner, "MJOLNIR|feed|kill,2,0,0,0,;multikill_x2,2,0,0,0,")
 assert(feedRow(medalJoiner, "Charlie", "Double Kill"), "the relayed Double Kill")
 -- The results carry each player's medals to the post-game screen: a line
 -- after the player's, most earned first, and none for a player without any.
-medalHost.burst({ { "headshot_kill", 1, 2, 0 }, { "multikill_x2", 1, -1, 0 },
+medalHost.burst({ { "headshot_kill", 1, 2, 0 }, { "multikill_x2", 1, 2, 0 },
     { "Kill", 1, 2, 0, { damage = DT .. "Pistol" } } })
 medalHost.burst({ { "headshot_kill", 1, 0, 0 }, { "Kill", 1, 0, 0, { damage = DT .. "Pistol" } } })
 medalHost.incident("round_over", -1, -1, 0)

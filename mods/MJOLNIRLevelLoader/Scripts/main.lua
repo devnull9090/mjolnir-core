@@ -2502,6 +2502,10 @@ local function playEvent(name, cause, value, effect)
         Log(string.format("incident %s (cause %s, effect %s, value %s)%s", name, tostring(cause),
             tostring(effect), tostring(value), heard and "" or ": no sound"))
     end
+    -- A multi-kill or a spree is its killer's alone, never "nobody's, so
+    -- everyone's": an AI's multi-kill in a Pelican Warfare wave (cause -1)
+    -- was announced to every player (#491).
+    if (name:find("^multikill_x") or name:find("_in_a_row$")) and cause ~= LOCAL_PLAYER then return end
     if personalEvent(name) and not isLocal(cause, effect) then return end
     if START_EVENT_SET[name] then
         if Current.announced then return end
