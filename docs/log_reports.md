@@ -53,8 +53,10 @@ join strings in any of them; only Windows user paths, which are masked.
 
 **Size limits:**
 - **Per file:** the last 48 MiB, cut at a line start. `fireteam.log` only
-  grows: 17 MB after a few weeks on the dev PC, about 0.4 MB an evening, so
-  48 MiB reaches back well past a playtest a player is asked about days later.
+  grows: 17 MB after a few weeks on the dev PC, about 0.4 MB an evening before
+  the `net:` lines (about 0.3 MB more an hour of multiplayer since
+  MJOLNIRLobby 0.38.9), so 48 MiB still reaches back well past a playtest a
+  player is asked about days later.
 - **In all:** 256 MiB, the smallest files first, so a huge log is cut rather
   than a small one dropped.
 - **Typical send:** the dev PC's 32 files, 37 MB, zip to 2.6 MB in under
@@ -70,6 +72,79 @@ join strings in any of them; only Windows user paths, which are masked.
 The clock matters because the mods' logs are local time with no date or zone.
 To line a host's `fireteam.log` up with a joiner's, convert both with their
 offsets.
+
+## Reading a drop in `fireteam.log`
+
+Since MJOLNIRLobby 0.38.9 (#498), `fireteam.log` follows every other device
+in the game's PlayFab Party network, which carries all of a match's traffic.
+The lines start with `net:`, and their logic is `native/lobby/net_stats_core.h`.
+
+| Line | When | What it says |
+| --- | --- | --- |
+| `net: peer 2: relay connection, endpoints 42,43,44, entity 4537…` | once per device | its number for this network; relay or direct; its Party endpoints (the Blam transport uses one per channel); the PlayFab entity, the same id the `lobby:` member lines use |
+| `net: relay 23 ms; packets out 1061 (retried 6, 0.6%), in 1023, dropped 6; sends queued 0, timed out 0 (last 10 s)` | every 10 s | the whole network over the window: Party's relay round trip and protocol packets. Retries and drops are for all peers together |
+| `net: peer 2 avg rtt 210 ms; in 1007 msgs, last 0.00 s ago; out queued 0 active 0, timed out 0, canceled 0` | every 10 s | per device: messages it sent us in the window, how long ago the last one came, and our sends to it that are waiting, in flight, timed out or canceled |
+| `net: peer 2 quiet 3.2 s; out queued 0 active 0, timed out 0` | each second, every 5 s after 10 s | a device that had been talking has sent nothing on any endpoint for 3 s or more; up to 60 s, then one last line |
+| `net: peer 2: now a relay connection` | on a change | Party moved the device to its relay (or to a direct connection) |
+| `net: peer 2 heard again after 5.2 s quiet` | once | the end of a silence of 3 s or more, even one that fell between two checks |
+| `party: RemoteDeviceLeftNetwork (17) reason 1 (disconnected) …; net: peer 2, last heard 7.88 s before` | once | Party gives up on a device, with its reason |
+| `close: channel … state 5 reason 9 from …` | each close, at most 12 in 30 s | the simulation closed its channel to a peer. Each close also writes the 10 s lines at once, marked `at a channel close` |
+| `net: Party not pumped for 1.3 s (a hitch or a load); quiet times leave it out` | a stall of 0.5 s or more | messages are timed when the game takes them from Party, so a stall is taken out of the quiet times rather than read as everyone going quiet |
+
+Things to know when reading them:
+
+- **"avg rtt" is Party's own slow average.** On two PCs on 2026-11-30 it
+  stayed at 8 ms through a minute of 200 ms added lag. It read 210 ms on a
+  connection made under that lag, and took more than a minute to come back
+  down. It tells a far peer from a near one, but not a spike. Gaps in
+  `in … msgs` and the quiet lines show a spike.
+- **A host loading a match went quiet for about 2 s** on the fast dev PC,
+  under the 3 s threshold. A slower host can go past it: a quiet spell right
+  as a match starts is most likely the host loading. A new endpoint's pauses
+  in its first 10 s don't count, because a join's handshake pauses for about
+  3 s.
+- **A device that sends little is never "quiet":** another joiner's device,
+  as seen from a joiner, sends nothing when only the host talks to everyone.
+- **Quiet means the whole device.** At a normal match end the simulation
+  closes its channel on purpose, with `reason 10` or `reason 14` on either
+  side (both seen, 2026-11-30). That channel's endpoint then stays silent
+  through the post-game, about 27 s, while the device's other endpoint keeps
+  talking. So a close at a match end is normal, and quiet lines count only a
+  device with nothing on any endpoint. Two match ends with these lines gave
+  no quiet lines on either PC.
+- **What one hard drop looks like** (PC 3's game killed mid-match on
+  2026-11-30, from the host's log):
+  1. `lobby: remove member` comes first.
+  2. Then `close: … reason 9` and a snapshot showing the peer last heard
+     0.61 s before.
+  3. Quiet lines follow, while the simulation retries with
+     `close: … state 3 reason 4` every 2–3 s.
+  4. Party's `RemoteDeviceLeftNetwork` comes 7.9 s after the peer was last
+     heard.
+
+  A connection that was getting worse would instead show retries, drops,
+  queued or timed-out sends and short quiet spells in the minutes before.
+- **What a host dropping looks like from a joiner** (PC 1's game killed
+  mid-match twice, from PC 3's log):
+  1. Quiet lines for the host start at 3 s.
+  2. In the first run, at 11 s Party retried 46 of its 66 packets, and at
+     13 s it moved the dead peer to its relay (`now a relay connection`).
+  3. Party's `RemoteDeviceLeftNetwork` came 21.8 s after the host was last
+     heard in the first run and 9.5 s in the second. The joiner left the
+     lobby at the same moment.
+  4. The simulation then closed its channel with `reason 14` (ownerless),
+     28 s and 16 s after the host was last heard.
+- **Party's counters can start again** (the network's did at that move to
+  the relay); a window then counts from zero.
+- **On one LAN Party connected directly** (`direct connection`), not through
+  its relay. Every run so far was on one LAN. Whether players on different
+  networks get `relay` or `direct` is not known yet: the first playtest log's
+  `net: peer N:` lines will say.
+
+The lines add about 0.3 MB an hour with seven players. A check costs the
+game about 0.5 ms every 10 s, nearly all of it the log write (PC 3, with
+Defender on: 0.40–0.58 ms, Party's part 0.03–0.05 ms). The worst so far is
+logged as `net: a check for N devices took … ms`.
 
 ## Hub API
 
