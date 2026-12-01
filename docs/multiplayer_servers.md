@@ -40,6 +40,11 @@ requires sign-in. See the header comment in `lobby.ts`.
   forwarding. The game opens only UDP 57716+.
   - The exe carries `DirectPeerConnectivity` strings. The game's setting for
     it is unread.
+  - **Not always relays:** two PCs on one LAN got a direct peer connection
+    (2026-11-30, the `net:` lines in [log_reports.md](log_reports.md)). When
+    the host was killed, Party moved the joiner's dead link to the relay
+    after 13 s. Whether players on different networks connect directly is
+    not known yet.
 - The lobby is Private, with no owner migration. **When the host leaves, the
   game ends.** That is the main argument for always-on hosts.
 - Joining needs only the lobby's connection string, which reaches
