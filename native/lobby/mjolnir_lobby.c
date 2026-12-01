@@ -7631,11 +7631,12 @@ __declspec(dllexport) int mjolnir_reply_take(void *L) {
 /* Lua: mjolnir_net_note(text) -> true when written. A `net:` line from
    MJOLNIRLobby into fireteam.log, beside the Party lines (net_stats.h):
    each player's ping as the game measures it (#498). At most one line in
-   five seconds and 400 characters, so a script cannot flood the log. */
+   five seconds and 1,000 characters (cut, not dropped: sixteen players with
+   32-character names come to about 700), so a script cannot flood the log. */
 __declspec(dllexport) int mjolnir_net_note(void *L) {
     lc_frame f;
     if (!lc_begin(&f, L)) return 0;
-    char text[401];
+    char text[1001];
     size_t length = 0;
     int ok = lc_take_string(&f, 1, text, sizeof text, &length);
     static DWORD last;
