@@ -41,5 +41,15 @@ try {
     $p.WaitForExit()
     "editor exit $($p.ExitCode), log $log"
     Select-String -Path $log -Pattern "fork shaders:|fork layouts:|MJOLNIR|Error:|LogPython: Error" | Select-Object -First 30 | ForEach-Object { $_.Line }
-    if ($p.ExitCode -ne 0) { throw "Editor commandlet failed ($($p.ExitCode)); see $log" }
+    if ($p.ExitCode -ne 0) {
+        # A handled engine ensure ends the commandlet with 1 although the
+        # script ran to its end: every Halo 2 sound import ensures on
+        # "Decoder for AudioFormat 'BINKA' not found" and still imports its
+        # waves (2026-12-01). The script's own success line decides then.
+        $done = Select-String -Path $log -Pattern "Python script executed successfully" -Quiet
+        $ensure = Select-String -Path $log -Pattern "Handled ensure" -Quiet
+        $pyError = Select-String -Path $log -Pattern "LogPython: Error" -Quiet
+        if (-not ($done -and $ensure) -or $pyError) { throw "Editor commandlet failed ($($p.ExitCode)); see $log" }
+        "editor exit $($p.ExitCode) from a handled ensure; the script finished"
+    }
 } finally { $lock.ReleaseMutex() }

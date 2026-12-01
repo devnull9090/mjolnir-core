@@ -450,7 +450,43 @@ units and axes, so every later step reads them unchanged:
   healthy orange with the object's `health` function; read as a picture
   its green channel drew the coils green. A prop's `overlay` stencil (the
   crates' MKT1 EMERGENCY FOOD) is drawn as masked paint on the prop: the
-  level's darkening copy loses text that brightens. A door (machine type 1:
+  level's darkening copy loses text that brightens.
+
+  **A fresh conversion makes the props players can destroy** (#497,
+  `tools/level/h2_breakable_props.py`, run by convert_ce_map.sh when it
+  cooks). A prop is one when its tags say Halo 2 moves it and kills it: a
+  crate with one rigid body, no constraints, vitality, and an instant
+  response with flags & 0x81 and an effect. No map is named; on the 25
+  multiplayer maps that is 12 maps, from Lockout's 14 power modules to
+  Waterworks' 39 fusion coils. Each placement leaves the static collision
+  (merge_ce_collision.py `--extra` skip_entries) and the merged meshes
+  (remove_placed_props.py, after the material spec has its slots), its type's
+  mesh is built into the map's mesh container in the prop's own space, its
+  crate tags go into the conversion's `machines` folder as
+  `pakchunk986-MJOLNIRMACH-<CODE>-PROP-<leaf>-<P|H|C>` (so the install and
+  `mjolnir map pack` carry them as they carry the machines), and
+  gen_ce_level.py `--physics-props` places a crate at each prop and writes the
+  level's `dress`. A death with a damage effect (the fusion coil's
+  explosion) blows up as Zanzibar's coils do; a death without one (District
+  and Turf's pallets, Ivory Tower's benches, Headlong's barrel) breaks:
+  destroyed, with no blast (physics_prop_tags.py `--die`). A crate Halo 2
+  moves but never kills (District's 100-odd packing crates, Beaver Creek's
+  rocks) stays static, as before. The upgrade pipeline's `physics_props`
+  (Zanzibar) is unchanged.
+
+  The crate's origin is the prop's foot, whatever the model's: a power
+  module's origin is its middle, so its crate stands 0.41 wu lower than the
+  placement and the loader draws the module that much above it (`dress`
+  `pos`). The death blast starts at the crate's origin. Lockout, checked on
+  PC 1 (2026-12-01): 14 crates of 30 vitality rest where Halo 2 puts the
+  modules, every one drawn as the module, no copy left in the static mesh or
+  collision; a burst from the SMG kills one, it burns and stays charred.
+  Its blast hurt nothing there, but neither did a frag at the player's feet
+  on Lockout (Ivory Tower and Tombstone also; Midship, Turf and Zanzibar
+  took the grenade's damage), so area damage on those maps is a problem of
+  its own, not the props'.
+
+  A door (machine type 1:
   Zanzibar's house gate) opens from its control (the keypad, staged as a
   `ctrl` placement; the two share position group 0). `crate::h2::door`
   reads its render model's nodes (0x48, 0x60 each: parent 0x04, default
