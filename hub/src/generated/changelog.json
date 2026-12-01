@@ -39,6 +39,29 @@
   ],
   "releases": [
     {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.27.1",
+      "tag": "launcher-v0.27.1",
+      "title": "The launcher finds its own updates while it stays open",
+      "date": "2026-12-01",
+      "summary": "Check again now finds a launcher update published after the launcher started, and a launcher left open notices new releases by itself.",
+      "body": "### Fixed\n\n- **Check again finds a new launcher.** A launcher that had been open since before a release said \"Everything is up to date\" until it was restarted: Check again looked for updates to the game, your mods and your tools, but never asked about the launcher itself again. It does now, and the update shows in the list and in the banner at the top.\n- **A launcher left open checks by itself.** It looks for a new launcher again when you come back to its window (at most every 20 minutes) and once an hour, so a release published during a long session shows up without pressing anything.\n- **\"Not now\" is respected, but not forever.** If you dismissed the update banner, those background checks leave it hidden for that version. Pressing Check again lists it again, and a newer release shows the banner again.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Check again finds a new launcher. A launcher that had been open since before a release said \"Everything is up to date\" until it was restarted: Check again looked for updates to the game, your mods and your tools, but never asked about the launcher itself again. It does now, and the update shows in the list and in the banner at the top.",
+            "A launcher left open checks by itself. It looks for a new launcher again when you come back to its window (at most every 20 minutes) and once an hour, so a release published during a long session shows up without pressing anything.",
+            "\"Not now\" is respected, but not forever. If you dismissed the update banner, those background checks leave it hidden for that version. Pressing Check again lists it again, and a newer release shows the banner again."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.27.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.27.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.27.1"
+    },
+    {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
       "version": "0.63.5",

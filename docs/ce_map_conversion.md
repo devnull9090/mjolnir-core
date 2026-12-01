@@ -1157,6 +1157,17 @@ takes the weapons, equipment, vehicle times, sets and kits of a freshly
 generated level, keeps everything else the pack ships, and rebakes the
 scenario alone.
 
+A rebuild through `tools/level/upgrade_ce_map.py` starts from the
+conversion's base level, which predates all of this. So each map in
+`ce_upgrade_maps.json` names its fresh level as `netgame_level`, and the
+rebuild splices those lanes into the base level the same way
+(`add_netgame.splice`, written beside the base level as
+`<stem>.netgame.level.json`). A base level with no starting kit and no
+`netgame_level` stops the rebuild, unless the map says why it has none
+(`no_netgame`: Yoyorast's tags can't be read for its kit, #473). Before
+this, the next rebuild of any of these maps would have shipped without
+kits or pickup sets (#474).
+
 Not done: CE's weapon sets are not in GAME SETTINGS, which also change a
 generic kit (Classic Rockets starts everyone with a rocket launcher); Halo
 2's "random" starting weapon is not offered, the value being untried; and
