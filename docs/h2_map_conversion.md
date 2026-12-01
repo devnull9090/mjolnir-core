@@ -457,7 +457,8 @@ units and axes, so every later step reads them unchanged:
   cooks). A prop is one when its tags say Halo 2 moves it and kills it: a
   crate with one rigid body, no constraints, vitality, and an instant
   response with flags & 0x81 and an effect. No map is named; on the 25
-  multiplayer maps that is 12 maps, from Lockout's 14 power modules to
+  multiplayer maps that is 12 maps (10 of them plain conversions, see
+  below), from Lockout's 14 power modules to
   Waterworks' 39 fusion coils. Each placement leaves the static collision
   (merge_ce_collision.py `--extra` skip_entries) and the merged meshes
   (remove_placed_props.py, after the material spec has its slots), its type's
@@ -471,20 +472,35 @@ units and axes, so every later step reads them unchanged:
   and Turf's pallets, Ivory Tower's benches, Headlong's barrel) breaks:
   destroyed, with no blast (physics_prop_tags.py `--die`). A crate Halo 2
   moves but never kills (District's 100-odd packing crates, Beaver Creek's
-  rocks) stays static, as before. The upgrade pipeline's `physics_props`
-  (Zanzibar) is unchanged.
+  rocks) stays static, as before.
+
+  This is the plain conversion's. Two of the 12 maps ship as remasters
+  through `upgrade_ce_map.py`, which does not take a conversion's breakable
+  props over: Zanzibar keeps its hand-made `physics_props` (every crate
+  Halo 2 moves) on an older conversion, and Containment's expelled cores stay
+  static. The upgrade stops on a conversion whose `props/plan.json` lists
+  types (`breakable_props_guard`): it re-merges the collision with its own
+  skip list and builds its own level, so the props would stand invisible
+  and solid with no crate.
 
   The crate's origin is the prop's foot, whatever the model's: a power
   module's origin is its middle, so its crate stands 0.41 wu lower than the
   placement and the loader draws the module that much above it (`dress`
-  `pos`). The death blast starts at the crate's origin. Lockout, checked on
-  PC 1 (2026-12-01): 14 crates of 30 vitality rest where Halo 2 puts the
-  modules, every one drawn as the module, no copy left in the static mesh or
-  collision; a burst from the SMG kills one, it burns and stays charred.
-  Its blast hurt nothing there, but neither did a frag at the player's feet
-  on Lockout (Ivory Tower and Tombstone also; Midship, Turf and Zanzibar
-  took the grenade's damage), so area damage on those maps is a problem of
-  its own, not the props'.
+  `pos`). What bullets hit is still crate_space_a's collision model, 0.72 wu
+  up from the crate's origin and wider than a coil or a module: from the
+  foot it covers most of a module (from the middle it covered the top half
+  and the air above), but a shot just over a module's top or beside it can
+  miss or hit it. Lockout, checked on PC 1 (2026-12-01): 14 crates of 30
+  vitality rest where Halo 2 puts the modules; each is dressed as the module
+  once the player can see it (the game culls the others), knocked over it
+  stays drawn, and no copy is left in the static mesh or collision. A burst
+  from the SMG kills one; it burns and stays charred. Its blast hurt nothing,
+  but neither did frags at the player's feet on Lockout, Ivory Tower and
+  Tombstone (two throws at one spawn each with the grenade count read
+  before and after, one more throw at another spawn; Lockout on its hub
+  release and on this build), while Midship, Turf and Zanzibar took the
+  grenade's damage:
+  area damage on those three maps is a problem of its own (#526).
 
   A door (machine type 1:
   Zanzibar's house gate) opens from its control (the keypad, staged as a
