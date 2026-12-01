@@ -12,6 +12,14 @@ on:
       - 'defs/hce/tag-definitions.json'
       - '.github/workflows/deploy-hub.yml'
 
+# One deploy at a time. Two merges a minute apart ran two deploys, and the
+# later one changed the Worker while the earlier was setting its secrets:
+# "The Worker was modified concurrently" (2026-12-01). Queued, not
+# cancelled: a newer push waits, and the newest one always deploys.
+concurrency:
+  group: deploy-hub
+  cancel-in-progress: false
+
 jobs:
   deploy:
     name: Build & Deploy
