@@ -90,6 +90,7 @@ The lines start with `net:`, and their logic is `native/lobby/net_stats_core.h`.
 | `party: RemoteDeviceLeftNetwork (17) reason 1 (disconnected) …; net: peer 2, last heard 7.88 s before` | once | Party gives up on a device, with its reason |
 | `close: channel … state 5 reason 9 from …` | each close, at most 12 in 30 s | the simulation closed its channel to a peer. Each close also writes the 10 s lines at once, marked `at a channel close` |
 | `net: Party not pumped for 1.3 s (a hitch or a load); quiet times leave it out` | a stall of 0.5 s or more | messages are timed when the game takes them from Party, so a stall is taken out of the quiet times rather than read as everyone going quiet |
+| `net: game ping: devnull9090 0 ms, venushellstrom 236 ms` | every 10 s of a match with others | each player's ping as the game measures it (`PlayerState.CompressedPing`, kept in steps of 4 ms; the host's own reads 0). It follows lag as it happens, where Party's "avg rtt" does not. From MJOLNIRLobby's Lua (`Live.logPings`) through `mjolnir_net_note`, at most one line in 5 s |
 
 Things to know when reading them:
 

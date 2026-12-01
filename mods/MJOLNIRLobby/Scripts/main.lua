@@ -3381,6 +3381,38 @@ Live.FORCED_TIMEOUT = 1
 --- PC its one trigger would be a false one: a client in the frontend ahead
 --- of a slow host's game state, sent away from a working fireteam.
 Live.STRANDED_WATCH = os.getenv("MJOLNIR_INSTANCE") ~= nil
+--- Each player's ping as the game measures it (PlayerState.CompressedPing,
+--- a quarter of the milliseconds) into fireteam.log every PING_SECONDS
+--- during a match, beside the Party lines (#498). Party's own round-trip
+--- average moves too slowly to show lag: it stayed at 8 ms through a minute
+--- of 200 ms added, while CompressedPing read 59 (236 ms). Lua because the
+--- value lives on the replicated player states; a few reads each time.
+Live.PING_SECONDS = 10
+function Live.logPings()
+    local now = os.clock()
+    if now - (Live.pingAt or -1000) < Live.PING_SECONDS then return end
+    Live.pingAt = now
+    local parts = {}
+    pcall(function()
+        UI.playerController():GetWorld().GameState.PlayerArray:ForEach(function(_, element)
+            local ps = element:get()
+            local okB, bot = pcall(function() return ps.bIsABot end)
+            if okB and bot then return end
+            local okN, name = pcall(function() return ps:GetPlayerName():ToString() end)
+            local okP, ping = pcall(function() return ps.CompressedPing end)
+            if okN and okP and type(ping) == "number" then
+                parts[#parts + 1] = string.format("%s %d ms", name, math.floor(ping) * 4)
+            end
+        end)
+    end)
+    if #parts < 2 then return end -- alone: nobody to measure
+    if Live.pingNote == nil then
+        Live.pingNote = package and package.loadlib and
+            package.loadlib(MOD_DIR .. "\\native\\mjolnir_lobby.dll", "mjolnir_net_note") or false
+    end
+    if Live.pingNote then pcall(Live.pingNote, "game ping: " .. table.concat(parts, ", ")) end
+end
+
 function Live.watchStranded()
     if not Live.STRANDED_WATCH then return end
     local world
@@ -4640,7 +4672,10 @@ local function watchMainMenu()
             -- after is wrong.
             local watched, notWatched = pcall(Live.watchStranded)
             if not watched then log("stranded watch: " .. tostring(notWatched)) end
-            if not inFrontend() then return end
+            if not inFrontend() then
+                pcall(Live.logPings)
+                return
+            end
             -- Retried until they are in: without them the lobby shows but
             -- does nothing. Both return at once when already done.
             pcall(watchNewLobbies)

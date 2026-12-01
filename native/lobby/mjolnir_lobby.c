@@ -7628,6 +7628,32 @@ __declspec(dllexport) int mjolnir_reply_take(void *L) {
     return 2;
 }
 
+/* Lua: mjolnir_net_note(text) -> true when written. A `net:` line from
+   MJOLNIRLobby into fireteam.log, beside the Party lines (net_stats.h):
+   each player's ping as the game measures it (#498). At most one line in
+   five seconds and 1,000 characters (cut, not dropped: sixteen players with
+   32-character names come to about 700), so a script cannot flood the log. */
+__declspec(dllexport) int mjolnir_net_note(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    char text[1001];
+    size_t length = 0;
+    int ok = lc_take_string(&f, 1, text, sizeof text, &length);
+    static DWORD last;
+    DWORD now = GetTickCount();
+    int written = 0;
+    if (ok && text[0] && (!last || now - last >= 5000)) {
+        last = now;
+        for (char *c = text; *c; c++)
+            if (*c == '\r' || *c == '\n') *c = ' ';
+        fireteam_log("net: %s", text);
+        written = 1;
+    }
+    lc_push_bool(&f, written);
+    lc_end(&f);
+    return 1;
+}
+
 /* Lua: mjolnir_team_want(team) -> "on", or why a lobby team cannot reach
    the host (teams_install). team: 0 red, 1 blue, anything else none (a
    free-for-all, or no lobby team). MJOLNIRLobby calls it whenever this
