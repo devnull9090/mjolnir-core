@@ -75,7 +75,7 @@ export default function Updates({ updates }: { updates: UpdatesState }) {
           <ActionButton
             tone="neutral"
             size="sm"
-            onClick={() => void updates.refresh()}
+            onClick={() => void updates.checkAgain()}
             disabled={loading || applying}
           >
             <RefreshIcon className="w-3.5 h-3.5" />
