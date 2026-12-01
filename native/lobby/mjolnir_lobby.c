@@ -92,6 +92,7 @@ enum {
     SCAN_LG_REMOVE,
     SCAN_LG_WALK,
     SCAN_LG_WALK5,
+    SCAN_CHANNEL_CLOSE,
     SCAN_COUNT
 };
 static void scans_start(void);
@@ -986,16 +987,27 @@ static const char *party_error_text(unsigned detail) {
     return text;
 }
 
+#include "net_stats.h"
+
 static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count, const void *const **changes) {
     unsigned err = real_party_start_changes(handle, count, changes);
+    /* The net: lines (net_stats.h), by whichever thread pumps Party. */
+    int net = InterlockedCompareExchange(&ns_busy, 1, 0) == 0;
+    ULONGLONG now = GetTickCount64();
+    if (net) net_stats_pump(now);
     if (err == 0 && count && changes && *changes) {
         for (unsigned i = 0; i < *count; i++) {
             const unsigned *change = (const unsigned *)(*changes)[i];
             if (!change) continue;
             unsigned type = *change;
-            /* Messages and returned buffers come every frame; chat and audio
-               (32 and up) are not the join. */
-            if (type == 21 || type == 22 || type >= 32) continue;
+            /* Messages come every frame: counted per sender, not logged. */
+            if (type == 21) {
+                if (net) net_stats_received((const unsigned char *)change, now);
+                continue;
+            }
+            /* Returned buffers come every frame; chat and audio (32 and up)
+               are not the join. */
+            if (type == 22 || type >= 32) continue;
             /* Why a step failed: the "...Completed" changes carry a result and
                an error detail after the type; LocalUserRemoved a reason after
                its network and local user. */
@@ -1008,6 +1020,12 @@ static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count
             case 7:
                 reason = change[6], has_reason = 1;
                 break;
+            case 13: /* EndpointDestroyed: network, endpoint, then reason and detail at +24 */
+                reason = change[6], detail = change[7], has_reason = 1;
+                break;
+            case 17: /* RemoteDeviceLeftNetwork: reason and detail, then the device at +16 */
+                reason = change[1], detail = change[2], has_reason = 1;
+                break;
             }
             if (test_instance()) {
                 if (type == 10 && result == 0) note_local_endpoint((const unsigned char *)change);
@@ -1016,15 +1034,29 @@ static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count
                     publish_own_endpoints();
                 }
             }
+            /* Why a device or an endpoint went, and when its device was last heard. */
+            const char *why = type == 13 || type == 17 ? party_destroyed_reason(reason) : "";
+            char heard[64] = "";
+            if (net && type == 13) ns_forget_endpoint(&ns_st, *(const uint64_t *)(change + 4));
+            if (net && type == 17) {
+                double heard_s = -1;
+                int peer = ns_device_left(&ns_st, *(const uint64_t *)(change + 4), now, &heard_s);
+                if (peer && heard_s >= 0) snprintf(heard, sizeof heard, "; net: peer %d, last heard %.2f s before", peer, heard_s);
+                else if (peer) snprintf(heard, sizeof heard, "; net: peer %d, never heard", peer);
+            }
             if (has_result && (result || detail))
                 fireteam_log("party: %s (%u) result %u detail 0x%x%s%s", party_change_name(type), type, result, detail,
                              detail ? " " : "", detail ? party_error_text(detail) : "");
             else if (has_reason)
-                fireteam_log("party: %s (%u) reason %u detail 0x%x%s%s", party_change_name(type), type, reason, detail,
-                             detail ? " " : "", detail ? party_error_text(detail) : "");
+                fireteam_log("party: %s (%u) reason %u%s detail 0x%x%s%s%s", party_change_name(type), type, reason, why,
+                             detail, detail ? " " : "", detail ? party_error_text(detail) : "", heard);
             else
                 fireteam_log("party: %s (%u)", party_change_name(type), type);
         }
+    }
+    if (net) {
+        net_stats_tick(handle, now);
+        InterlockedExchange(&ns_busy, 0);
     }
     return err;
 }
@@ -3730,35 +3762,59 @@ __declspec(dllexport) int mjolnir_sim_trace(void *L) {
 /* Channel closes (sim 0x4cfe10: channel, closure reason). A joiner that has
    loaded its game loses the host three seconds later, both sides sending
    connect-closed; this logs every close with its reason, the channel's state
-   (+0x10cc, 5 = established) and the callers. */
+   (+0x10cc, 5 = established) and the callers. Reason 14 is an ownerless
+   channel (0x5225d0, 2026-10-03); the others are not named yet. On for every
+   player since #498, where both mass drops on 2026-11-28 began with a
+   joiner's own connect-closed: each close also has the next Party pump write
+   the net: lines at once (net_stats_snapshot), so the log shows how long
+   each device had been quiet. */
 typedef void(__fastcall *channel_close_t)(unsigned char *channel, int reason);
 static channel_close_t channel_close_trampoline;
 static const unsigned char CHANNEL_CLOSE[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x60, 0x83, 0xB9,
                                               0xCC, 0x10, 0x00, 0x00, 0x05, 0x8B, 0xFA, 0x48, 0x8B, 0xD9, 0x0F, 0x85};
 #define CHANNEL_CLOSE_STOLEN 17
 
+/* At most CLOSE_LINES logged closes in any 30 s, then one line saying the
+   rest are not. */
+#define CLOSE_LINES 12
+static volatile LONG close_window, close_count;
+
 static void __fastcall hook_channel_close(unsigned char *channel, int reason) {
-    char line[32 * 16 + 1];
-    sim_stack(line, sizeof line, 1);
-    int state = -1;
-    __try {
-        state = *(int *)(channel + 0x10cc);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    DWORD now = GetTickCount();
+    LONG window = close_window;
+    if (now - (DWORD)window > 30000 && InterlockedCompareExchange(&close_window, (LONG)now, window) == window)
+        InterlockedExchange(&close_count, 0);
+    LONG n = InterlockedIncrement(&close_count);
+    if (n <= CLOSE_LINES) {
+        char line[32 * 16 + 1];
+        sim_stack(line, sizeof line, 1);
+        int state = -1;
+        __try {
+            state = *(int *)(channel + 0x10cc);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        fireteam_log("close: channel %p state %d reason %d from%s", (void *)channel, state, reason, line);
+        net_stats_snapshot("a channel close");
+    } else if (n == CLOSE_LINES + 1) {
+        fireteam_log("close: more than %d channel closes in 30 s; the rest are not logged", CLOSE_LINES);
     }
-    fireteam_log("close: channel %p state %d reason %d from%s", (void *)channel, state, reason, line);
     channel_close_trampoline(channel, reason);
+}
+
+/* The watch, from the code search (scans_worker); once is enough. */
+static void close_watch_install(void) {
+    if (channel_close_trampoline) return;
+    if (!GetModuleHandleA("HaloSimulation_tag_release.dll")) return;
+    int hits;
+    unsigned char *fn = scan_get(SCAN_CHANNEL_CLOSE, &hits);
+    if (fn) channel_close_trampoline = (channel_close_t)inline_hook(fn, CHANNEL_CLOSE_STOLEN, (void *)hook_channel_close);
+    fireteam_log("close: channel-close watch %s (%d matches)", channel_close_trampoline ? "on" : "failed", hits);
 }
 
 __declspec(dllexport) int mjolnir_sim_watch_close(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
-    if (channel_close_trampoline) return 0;
-    unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
-    if (!sim) return 0;
-    int hits;
-    unsigned char *fn = find_in_module(sim, CHANNEL_CLOSE, NULL, sizeof CHANNEL_CLOSE, 1, &hits);
-    if (fn) channel_close_trampoline = (channel_close_t)inline_hook(fn, CHANNEL_CLOSE_STOLEN, (void *)hook_channel_close);
-    fireteam_log("close: channel-close watch %s (%d matches)", channel_close_trampoline ? "on" : "failed", hits);
+    close_watch_install();
     return 0;
 }
 
@@ -5528,6 +5584,11 @@ __declspec(dllexport) int mjolnir_jip_tick(void *L) {
         if (!main_tick_failed && !install_main_tick(sim)) main_tick_failed = 1;
         sound_trace_arm();
         teams_balance_once();
+        static int close_watch_tried;
+        if (!close_watch_tried) {
+            close_watch_tried = 1;
+            close_watch_install();
+        }
         if (!set_up) {
             set_up = 1;
             fireteam_log("setup: the main tick, sound and teams hooks took %.2f ms on the game thread", qpc_ms(started));
@@ -7411,6 +7472,7 @@ static struct scan scans[SCAN_COUNT] = {
     SCAN_EXE(SCAN_LG_REMOVE, "world tracker remove", LG_REMOVE, NULL),
     SCAN_EXE(SCAN_LG_WALK, "world tracker update pass", LG_WALK, NULL),
     SCAN_EXE(SCAN_LG_WALK5, "world tracker slot-5 pass", LG_WALK5, NULL),
+    SCAN_SIM(SCAN_CHANNEL_CLOSE, "channel close", CHANNEL_CLOSE, NULL),
 };
 #undef SCAN_SIM
 #undef SCAN_EXE
