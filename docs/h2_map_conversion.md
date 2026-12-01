@@ -504,12 +504,13 @@ units and axes, so every later step reads them unchanged:
 
   Midship, converted with this and checked on PC 1 (2026-12-01): its 5
   batteries (vitality 50; a battery's origin is its foot, so its crate stands
-  on the placement) rest where Halo 2 puts them and are drawn as batteries.
-  Plasma rifle bursts from a player start 1.8 wu away took one battery to 58%,
-  then 16%, then killed it. Its blast killed the battery 1.1 wu behind it,
-  which no bolt could reach, and the player (shield and health to 0). Both
-  batteries were thrown about a wu and lie charred, and no copy is left where
-  they stood. Halo 2's battery response lists a threshold of 0.25 and a delay
+  on the placement) rest where Halo 2 puts them, and the two looked at are
+  drawn as batteries. Plasma rifle bursts from a player start 1.8 wu away
+  took one battery to 58%, then 16%, then killed it. Its blast killed the
+  battery 1.1 wu behind it (from 100% to -400% of 50 in the one sample, after
+  two bursts that left it whole) and the player (shield and health to 0).
+  The two were thrown 1.6 and 1.8 wu and lie charred, and no copy is left
+  where they stood. Halo 2's battery response lists a threshold of 0.25 and a delay
   of 5 s, which this does not read: ours blows the moment the crate dies.
 
   A door (machine type 1:
