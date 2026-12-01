@@ -14,10 +14,12 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
 - **`WBP_MJOLNIRScoreboard`**: shown while **Tab** (or the gamepad's View
   button) is held. It has the game type and map, the score to win (or the
   team scores in CTF and Team Slayer), and up to 16 players with score, kills
-  and deaths. Team games have separate Red and Blue sections, with team
-  totals and player counts; players without a reported team appear under
-  Awaiting assignment. Each section is sorted by score. A gold YOU marker
-  identifies the local player in addition to the row highlight.
+  and deaths. Team games have separate Red and Blue sections. Each team's row
+  gives its player count ("RED TEAM / 2 PLAYERS"), its score, and its
+  players' total kills and deaths, still counting players who left (#495).
+  Players without a reported team appear under Awaiting assignment. Each
+  section is sorted by score. A gold YOU marker identifies the local player
+  in addition to the row highlight.
 
 - **`WBP_MJOLNIRChat`**: match chat, above the kill feed (see
   [Chat](#chat) below).

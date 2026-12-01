@@ -130,6 +130,14 @@ function Board.rows(players, mode, totals)
         for _, p in ipairs(sorted) do rows[#rows + 1] = { player = p } end
         return rows
     end
+    -- A team row's kills and deaths are its players' (#495), with those who
+    -- left still counted, as the team's score keeps what they earned.
+    local kills, deaths = {}, {}
+    for _, p in pairs(players) do
+        local team = Board.team(p.team) or "Unassigned"
+        kills[team] = (kills[team] or 0) + (p.kills or 0)
+        deaths[team] = (deaths[team] or 0) + (p.deaths or 0)
+    end
     for _, team in ipairs({ "Red", "Blue", "Unassigned" }) do
         local members = {}
         for _, p in ipairs(sorted) do
@@ -137,7 +145,8 @@ function Board.rows(players, mode, totals)
         end
         if team ~= "Unassigned" or #members > 0 then
             rows[#rows + 1] = { team = team, count = #members,
-                total = team ~= "Unassigned" and ((totals or {})[team] or 0) or nil }
+                total = team ~= "Unassigned" and ((totals or {})[team] or 0) or nil,
+                kills = kills[team] or 0, deaths = deaths[team] or 0 }
             for _, p in ipairs(members) do rows[#rows + 1] = { player = p } end
         end
     end
