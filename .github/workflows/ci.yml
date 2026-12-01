@@ -58,6 +58,7 @@ jobs:
           lua5.4 tools/tests/test_hud_color.lua
           lua5.4 tools/tests/test_mod_settings.lua
           lua5.4 tools/tests/test_player_card.lua
+          lua5.4 tools/tests/test_team_picker.lua
           lua5.4 tools/tests/test_flycam_shots.lua
           lua5.4 tools/tests/test_lobby_startup.lua
           lua5.4 tools/tests/test_hill_marker.lua
@@ -252,6 +253,10 @@ jobs:
       - name: Test the network statistics (per-device lines, quiet endpoints, departures, #498)
         shell: pwsh
         run: .\native\lobby\test-net-stats.ps1
+
+      - name: Test the lobby team picker (teams kept at the start, the desired team sent, #516)
+        shell: pwsh
+        run: .\native\lobby\test-teams.ps1
 
       - name: Build mjolnir_frame_times.dll
         shell: pwsh

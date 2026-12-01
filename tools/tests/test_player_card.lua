@@ -164,4 +164,67 @@ check(pc.onEvent("roster_unhover:FFA:1") == true, "roster_unhover clears hover")
 rmbCallback.fn()
 check(not pc.isOpen() and lobby.PlayerCard.vis == 1, "right-click away closes PlayerCard")
 
+-- A team game's lobby (#516): JOIN on your own card, MOVE on the host's card
+-- for another player; the backdrop still only closes.
+check(Card.teamAction({ isLocal = true }, false, "Red") == "join", "your own card joins")
+check(select(2, Card.teamAction({ isLocal = true }, false, "Red")) == "Blue", "to the other team")
+check(Card.teamAction({ isLocal = false }, true, "Blue") == "move", "the host moves another player")
+check(Card.teamAction({ isLocal = false }, false, "Blue") == nil, "a client cannot move another player")
+check(Card.teamAction({ isLocal = true }, true, nil) == nil, "nothing outside a team game")
+
+lobby.PlayerCardCloseLabel = fakeWidget()
+lobby.RedPlayerBadge0, lobby.BluePlayerBadge0 = fakeWidget(), fakeWidget()
+local hovering = false
+function lobby.PlayerCardClose:IsHovered() return hovering end
+local groups = { DevNull = "Red", SpartanTwo = "Blue" }
+local joined, moved, delayed = {}, {}, {}
+local teamCard = Card.new({
+    valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
+    alive = function() return true end,
+    clock = function() return t end,
+    getLobby = function() return lobby end,
+    isHost = function() return isHost end,
+    teamOf = function(name) return groups[name] end,
+    joinTeam = function(team) joined[#joined + 1] = team; return true end,
+    moveTeam = function(name, team) moved[#moved + 1] = { name = name, team = team }; return true end,
+    delay = function(ms, fn) delayed[#delayed + 1] = fn end,
+    noKeyBind = true,
+})
+teamCard.setRoster({
+    ["Red:0"] = { name = "DevNull", hubName = "devnull", userId = "u-self", group = "Red", isLocal = true, isHost = true },
+    ["Blue:0"] = { name = "SpartanTwo", hubName = "Emile", userId = "u-guest", group = "Blue", isLocal = false },
+})
+check(teamCard.onEvent("roster_click:Red:0") == true, "own card opens in a team game")
+check(lobby.PlayerCardReport.vis == 0 and lobby.PlayerCardReport.enabled == true, "own card shows the team button")
+check(lobby.PlayerCardReportLabel.text == "JOIN BLUE TEAM", "own card offers the other team")
+check(lobby.PlayerCardCloseLabel.text == "CLOSE", "own card keeps CLOSE")
+check(teamCard.onEvent("pcard_report") == true and joined[1] == 1, "JOIN asks for blue")
+check(lobby.PlayerCardStatus.text == "JOINING BLUE TEAM", "the card says so")
+delayed[#delayed]()
+check(not teamCard.isOpen(), "and closes")
+
+check(teamCard.onEvent("roster_click:Blue:0") == true, "the host opens another player's card")
+check(lobby.PlayerCardCloseLabel.text == "MOVE TO RED", "CLOSE becomes the move")
+check(lobby.PlayerCardReportLabel.text == "REPORT PLAYER", "REPORT stays REPORT")
+hovering = false
+check(teamCard.onEvent("pcard_close") == true and #moved == 0, "a backdrop click moves nobody")
+check(not teamCard.isOpen(), "it closes the card")
+teamCard.onEvent("roster_click:Blue:0")
+hovering = true
+check(teamCard.onEvent("pcard_close") == true, "the button's click handled")
+check(#moved == 1 and moved[1].name == "SpartanTwo" and moved[1].team == 0, "the button moves them to red")
+check(not teamCard.isOpen(), "and closes the card")
+
+isHost = false
+teamCard.onEvent("roster_click:Blue:0")
+check(lobby.PlayerCardCloseLabel.text == "CLOSE", "a client's card for another player keeps CLOSE")
+hovering = true
+teamCard.onEvent("pcard_close")
+check(#moved == 1, "and moves nobody")
+groups = {}
+teamCard.onEvent("roster_click:Red:0")
+check(lobby.PlayerCardReport.vis == 1 and lobby.PlayerCardCloseLabel.text == "CLOSE", "no list: the card as before")
+teamCard.close()
+isHost = true
+
 print(string.format("Player card: %d checks passed", checks))
