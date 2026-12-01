@@ -147,12 +147,14 @@ Settings.OPTIONS = {
         -- of the map's. MJOLNIRLevelLoader writes the map's kit into the
         -- variant first and the host's line after it, so a named weapon
         -- wins over CUSTOM and GENERIC alike.
-        id = "primary_weapon", page = 3, label = "PRIMARY WEAPON",
+        -- `card`: the lobby card's shorter label, so a weapon's name fits
+        -- beside it in the card's narrow column (#494).
+        id = "primary_weapon", page = 3, label = "PRIMARY WEAPON", card = "PRIMARY",
         choices = weaponChoices(), default = WEAPON_MAP,
         help = "The weapon every player spawns holding. MAP DEFAULT: the map's own starting weapon.",
     },
     {
-        id = "secondary_weapon", page = 3, label = "SECONDARY WEAPON",
+        id = "secondary_weapon", page = 3, label = "SECONDARY WEAPON", card = "SECONDARY",
         choices = weaponChoices(), default = WEAPON_MAP,
         help = "The second weapon every player spawns with. MAP DEFAULT: the map's own, which on many maps is none.",
     },
@@ -344,16 +346,17 @@ function Settings.variantLine()
 end
 
 --- The settings away from their defaults for game type `mode`, as
---- "LABEL: VALUE" lines (the lobby card's rules). A team's vehicles are
---- named with the team ("RED VEHICLES", "BLUE GHOSTS"), since both pages
---- use the same labels.
+--- "LABEL: VALUE" lines (the lobby card's rules), with an option's shorter
+--- `card` label where it has one. A team's vehicles are named with the team
+--- ("RED VEHICLES", "BLUE GHOSTS"), since both pages use the same labels.
 function Settings.changes(mode)
     local out = {}
     for _, o in ipairs(Settings.OPTIONS) do
         local opt = Settings.option(o.id, mode)
         if opt and shown(opt) and Settings.value(opt) ~= opt.default then
             local team = opt.team or opt.id:match("^vehicles%.(%a+)$")
-            local label = team and (team:upper() .. " " .. (opt.team and opt.label or "VEHICLES")) or opt.label
+            local label = team and (team:upper() .. " " .. (opt.team and opt.label or "VEHICLES"))
+                or opt.card or opt.label
             out[#out + 1] = label .. ": " .. Settings.text(opt)
         end
     end
