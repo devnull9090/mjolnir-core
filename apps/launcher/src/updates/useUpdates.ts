@@ -64,6 +64,13 @@ export interface UpdatesState {
   run: string[];
   applying: boolean;
   refresh: () => Promise<void>;
+  /**
+   * Check again: every source, and the launcher's own update too, which
+   * `refresh` leaves to the updater. A launcher release published after the
+   * launcher started is found here, and one the player dismissed is listed
+   * again (#501).
+   */
+  checkAgain: () => Promise<void>;
   apply: (keys: string[]) => Promise<void>;
 }
 
@@ -300,7 +307,13 @@ export function useUpdates(
     [applying, items, refresh, onApplied],
   );
 
-  return { items, loading, warnings, progress, run, applying, refresh, apply };
+  // updater.recheck is memoised, so this changes identity only with refresh.
+  const recheckLauncher = updater.recheck;
+  const checkAgain = useCallback(async () => {
+    await Promise.all([refresh(), recheckLauncher()]);
+  }, [refresh, recheckLauncher]);
+
+  return { items, loading, warnings, progress, run, applying, refresh, checkAgain, apply };
 }
 
 export const KIND_LABEL: Record<UpdateKind, string> = {
