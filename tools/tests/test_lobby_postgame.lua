@@ -116,6 +116,7 @@ local modules = {
     settings = setmetatable({ variantLine = function() return "" end }, getmetatable(permissive())),
     class_lifetime = { new = function() return function(_, cls) return cls end end },
     gametype = { new = function() return permissive() end },
+    team_picker = dofile("mods/MJOLNIRLobby/Scripts/team_picker.lua"),
 }
 
 local function contents(path)

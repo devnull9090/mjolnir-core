@@ -93,6 +93,7 @@ enum {
     SCAN_LG_WALK,
     SCAN_LG_WALK5,
     SCAN_CHANNEL_CLOSE,
+    SCAN_PROPS_REG,
     SCAN_COUNT
 };
 static void scans_start(void);
@@ -3195,6 +3196,8 @@ static void jip_watch_tick(void);
 static void seats_tick(void);
 static void client_teams_tick(void);
 static void tracker_teams_tick(void);
+static void lobby_team_tick(void);
+static void list_teams_tick(void);
 
 static void __fastcall hook_main_tick(void) {
     if (trace_on) trace_tick();
@@ -3210,6 +3213,8 @@ static void __fastcall hook_main_tick(void) {
     __try {
         client_teams_tick();
         tracker_teams_tick();
+        lobby_team_tick();
+        list_teams_tick();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         static int said;
         if (!said++) fireteam_log("teams: the client and tracker team fixes faulted (%08lx)", GetExceptionCode());
@@ -4418,6 +4423,145 @@ static const char *hook_player_new_install(void) {
     return "hooked";
 }
 
+/* --- The team each player chose in the lobby (#516) -----------------------
+
+   teams_core.h says what the desired team is and why the players list is
+   where it is kept. This half: MJOLNIRLobby tells each machine its own lobby
+   team (mjolnir_team_want), and the session's player-add and
+   player-properties encoders, wrapped in the session's message table (no
+   code patched), write it into the configuration this machine sends the
+   host. Checked on two PCs (2026-11-30): the joiner's player-properties
+   went out with the whole configuration (mask 0x7f) as the match's session
+   formed, and the host's players list had that player's +0x86 set to the
+   team asked for, just before teams_balance ran. The host sends itself
+   nothing, so teams_balance uses the host's own team for its own player.
+   Also checked there: both players on red, then a move to blue between
+   matches (the next match's session took the new team), and a player kicked
+   and joining again in progress (the smaller team, on both PCs, once the
+   host's list followed its game). */
+#include "teams_core.h"
+
+static const unsigned char PROPS_REG[] = {0xC7, 0x80, 0x54, 0x07, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0xC7, 0x80,
+                                          0x58, 0x07, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x0D, 0x00,
+                                          0x00, 0x00, 0x00, 0x48, 0x89, 0x88, 0x60, 0x07, 0x00, 0x00};
+static const unsigned char PROPS_REG_MASK[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                                               1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1};
+typedef char props_reg_fits[sizeof PROPS_REG == TEAMS_PROPS_PATTERN && sizeof PROPS_REG_MASK == sizeof PROPS_REG
+                                ? 1
+                                : -1];
+
+typedef void(__fastcall *message_encode_t)(void *stream, void *size, unsigned char *message);
+static message_encode_t teams_real_add, teams_real_props;
+/* This machine's lobby team: 0 red, 1 blue, -1 none (the game's own 0xff). */
+static volatile LONG teams_wanted = -1;
+static volatile LONG teams_sent = -2;
+
+static void teams_note(const char *message, unsigned char *config, unsigned char *mask) {
+    LONG wanted = InterlockedCompareExchange(&teams_wanted, 0, 0);
+    if (wanted != 0 && wanted != 1) return;
+    /* Only into a team game, as this machine's start wrote it
+       (team_game.txt: the host's START, a client's "starting"): a lobby
+       message still naming the last game type can hand over a team just
+       after a free-for-all's start (two PCs, 2026-11-30). A file, read only
+       when one of these two messages goes out. */
+    if (!lobby_team_game(NULL)) return;
+    if (!teams_mark(config, mask, wanted)) return;
+    if (InterlockedExchange(&teams_sent, wanted) != wanted)
+        fireteam_log("teams: this machine's %s asks the host for team %ld", message, wanted);
+}
+
+static void __fastcall teams_encode_add(void *stream, void *size, unsigned char *message) {
+    __try {
+        teams_note("player-add", message + TEAMS_ADD_CONFIG, NULL);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    teams_real_add(stream, size, message);
+}
+
+static void __fastcall teams_encode_props(void *stream, void *size, unsigned char *message) {
+    __try {
+        teams_note("player-properties", message + TEAMS_PROPS_CONFIG, message + TEAMS_PROPS_MASK);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    teams_real_props(stream, size, message);
+}
+
+/* Wrap the two encoders, once. The table is the session's own (made at
+   startup, before any lobby); its player-properties entry must hold the
+   encoder the code search found, and player-add is wrapped only where its
+   entry is named so. A short reason when it is not on. */
+static const char *teams_install(void) {
+    static const char *state;
+    if (teams_real_props) return "on";
+    if (!GetModuleHandleA("HaloSimulation_tag_release.dll")) return "simulation DLL not loaded";
+    if (!scan_ready(SCAN_PROPS_REG)) return "code search not finished";
+    int hits;
+    unsigned char *at = scan_get(SCAN_PROPS_REG, &hits);
+    long encoder_at, global_at;
+    const char *why = NULL;
+    if (!at) why = "the session's message table was not found";
+    else if (!teams_table_offsets(at, TEAMS_PROPS_GLOBAL_MAX, &encoder_at, &global_at))
+        why = "the message table's code has another shape";
+    else {
+        __try {
+            unsigned char *encoder = at + encoder_at;
+            unsigned char *table = *(unsigned char **)(at + global_at);
+            if (!table) why = "the message table is not made yet";
+            else if (strcmp(*(const char **)(table + TEAMS_PROPS_NAME), "player-properties") ||
+                     *(unsigned char **)(table + TEAMS_PROPS_ENCODER) != encoder)
+                why = "the message table holds something else";
+            else {
+                teams_real_props = (message_encode_t)encoder;
+                InterlockedExchangePointer((void **)(table + TEAMS_PROPS_ENCODER), (void *)teams_encode_props);
+                if (!strcmp(*(const char **)(table + TEAMS_ADD_NAME), "player-add")) {
+                    teams_real_add = *(message_encode_t *)(table + TEAMS_ADD_ENCODER);
+                    InterlockedExchangePointer((void **)(table + TEAMS_ADD_ENCODER), (void *)teams_encode_add);
+                }
+                fireteam_log("teams: a lobby team goes to the host in this machine's player-properties%s",
+                             teams_real_add ? " and player-add" : " (player-add's entry not found)");
+                return "on";
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            why = "the message table was unreadable";
+        }
+    }
+    if (state != why) {
+        state = why;
+        fireteam_log("teams: lobby teams off: %s (%d matches)", why, hits);
+    }
+    return why;
+}
+
+/* A lobby team counts at a match's start only. Once a multiplayer game runs
+   here (simulation thread), this machine asks for no team again: a join in
+   progress goes to the smaller team, and a desired team on it would be
+   honoured by the host's session but not by the players list the joiner is
+   given. On two PCs (2026-11-30) a joiner who came back asking for red, the
+   larger team, was red on the host's board and blue in its own game.
+   MJOLNIRLobby hands the team over again at every start ("starting"). */
+static void lobby_team_tick(void) {
+    if (InterlockedCompareExchange(&teams_wanted, 0, 0) < 0) return;
+    unsigned char *g = sim_game_globals();
+    if (!g || !g[1] || g[0x10] != 3) return;
+    LONG was = InterlockedExchange(&teams_wanted, -1);
+    InterlockedExchange(&teams_sent, -2); /* the next start says what it sends */
+    if (was >= 0)
+        fireteam_log("teams: the match is running: this machine asks for no team now (its lobby team was %s)",
+                     was ? "blue" : "red");
+}
+
+/* The session member for players-list entry `e`: the one with the entry's
+   identifier (+0x12 = member +4); NULL when none. */
+static unsigned char *teams_member(unsigned char *e, unsigned char *session) {
+    unsigned members = *(unsigned *)(session + 0x140c);
+    unsigned long long id = *(unsigned long long *)(e + 0x12);
+    for (int p = 0; p < 16; p++) {
+        unsigned char *member = session + 0x1410 + p * 0xb0;
+        if ((members & (1u << p)) && *(unsigned long long *)(member + 4) == id) return member;
+    }
+    return NULL;
+}
+
 /* The pre-game handler (sim 0x55b2c0) builds the game's player entries from
    the session's members and publishes them as the players parameter, which
    the host's game and every client's are built from. A free-for-all numbers
@@ -4429,7 +4573,9 @@ static const char *hook_player_new_install(void) {
    (#229). A detour just before the publish (sim 0x55b803, `lea rcx,
    [r13+0x44f8]; vzeroupper; call 0x4c1220`) hands the entries (rbp+0x40,
    0xb0 apart, team at +0xa8) and the session (r13) to teams_balance, which
-   puts the players on red and blue in turn. */
+   puts each player on the team they chose in the lobby (their desired
+   team, +0x86; the host's own from mjolnir_team_want) and the rest on red
+   and blue in turn (teams_assign). */
 static const unsigned char PUBLISH_AT[] = {0x83, 0xF9, 0xFF, 0x0F, 0x85, 0xB1, 0xFE, 0xFF, 0xFF, 0x49,
                                            0x8D, 0x8D, 0xF8, 0x44, 0x00, 0x00, 0xC5, 0xF8, 0x77, 0xE8};
 #define PUBLISH_SKIP 9 /* the cmp/jnz before the detoured lea */
@@ -4447,18 +4593,47 @@ static void __fastcall teams_balance(unsigned char *entries, unsigned char *sess
             }
             return;
         }
-        char line[200];
-        size_t at = 0;
-        int k = 0;
-        line[0] = 0;
-        for (int i = 0; i < 16; i++) {
+        unsigned char present[TEAMS_SEATS], *member[TEAMS_SEATS];
+        signed char desired[TEAMS_SEATS], teams[TEAMS_SEATS];
+        LONG mine = InterlockedCompareExchange(&teams_wanted, 0, 0);
+        int own = *(int *)(session + 0x3e04);
+        for (int i = 0; i < TEAMS_SEATS; i++) {
             unsigned char *e = entries + i * 0xb0;
-            if (!e[0]) continue;
-            signed char before = (signed char)e[0xa8];
-            e[0xa8] = (unsigned char)(k++ & 1);
-            at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d", i, before, e[0xa8]);
+            present[i] = e[0] != 0;
+            member[i] = present[i] ? teams_member(e, session) : NULL;
+            desired[i] = present[i] ? (signed char)teams_desired(e[0x86]) : -1;
+            if (member[i] && (mine == 0 || mine == 1) && *(int *)(member[i] + 0xc) == own) desired[i] = (signed char)mine;
         }
-        fireteam_log("teams: the game's players go red and blue in turn:%s", line);
+        int kept = teams_assign(present, desired, teams);
+        char line[240];
+        size_t at = 0;
+        line[0] = 0;
+        for (int i = 0; i < TEAMS_SEATS; i++) {
+            unsigned char *e = entries + i * 0xb0;
+            if (!present[i]) continue;
+            signed char before = (signed char)e[0xa8];
+            e[0xa8] = (unsigned char)teams[i];
+            /* The session assigns teams again once the team variant is in
+               (sim 0x4ba330 -> 0x4bab20), and that assignment reaches the
+               running game as a team change: a valid desired team wins,
+               anyone else goes to the smaller team. The host never sends
+               itself a configuration, so its own player had none, and with
+               the joiner asking for red the session put the host on blue
+               while this list said red (two PCs, 2026-11-30). Every
+               member's team (+0xa8) and the assignment's scratch (+0xa9,
+               which it keeps for a player with no desired team, or when it
+               ignores desired teams) are set to the team given here. A
+               player who asked has that team as their desired team already,
+               so the session's answer is this list's and nothing changes.
+               The desired team itself is left alone: the next match's list
+               would read a written one as a lobby choice. */
+            if (member[i]) member[i][0xa8] = member[i][0xa9] = (unsigned char)teams[i];
+            at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d%s", i, before, teams[i],
+                                   desired[i] >= 0 ? "(lobby)" : "");
+        }
+        fireteam_log("teams: the game's players go on their teams, %d from the lobby and the rest red and blue in "
+                     "turn:%s",
+                     kept, line);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         fireteam_log("teams: the players list was unreadable; teams left as they were");
     }
@@ -4526,6 +4701,65 @@ static void publish_players(unsigned char *session, unsigned char *g) {
     *(unsigned long long *)(session + 0x4528) = 0;
     typedef void(__fastcall * changed_t)(void *);
     (*(changed_t *)*(void **)(session + 0x44f8))(session + 0x44f8);
+}
+
+/* The host, in a running team game: the players list it publishes keeps
+   each player's team as its own game has it (player +0xad), twice a second.
+   Clients take every player's team from that list (client_teams_tick,
+   #350), and the list otherwise keeps the start's teams. A player who left
+   and came back takes their old seat, whose entry still held the team chosen
+   in the lobby, while the game put them on the smaller team: on two PCs
+   (2026-11-30) the host's board had the joiner on blue and the joiner's own
+   game, from the list, on red (#516). The entry, and its session member
+   (team +0xa8, the assignment's scratch +0xa9), take the game's team, and
+   the list is published again. */
+static void list_teams_tick(void) {
+    static unsigned ticks;
+    if (++ticks % 30) return;
+    unsigned char *g = sim_game_globals();
+    if (!g || !g[1] || g[0x10] != 3 || !sim_sessions || !*sim_sessions) return;
+    unsigned char *session = NULL;
+    for (int si = 0; si < 2; si++) {
+        unsigned char *s = *sim_sessions + si * 0x5b9e8;
+        if (*(int *)(s + 0x5b460) == 6 && *(unsigned *)(s + 0x5c)) session = s;
+    }
+    /* A team game as the lobby started it (team_game.txt, then the variant):
+       the session's variant can say teams off in a team game even mid-match
+       (client_teams_tick). Read once a match: it is a file. */
+    if (!session) return;
+    static unsigned long long instance;
+    static int team_game;
+    unsigned long long now = *(unsigned long long *)(g + 0x18);
+    if (now != instance) {
+        instance = now;
+        team_game = lobby_team_game(session);
+        if (team_game) fireteam_log("teams: this team game's players list follows the game's teams");
+    }
+    if (!team_game) return;
+    unsigned char *players = sim_tls_slot(0x30);
+    unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
+    if (!data) return;
+    char line[160];
+    size_t at = 0;
+    line[0] = 0;
+    for (int p = 0; p < 16; p++) {
+        unsigned char *record = data + (size_t)p * 0x4b0;
+        if (!*(unsigned short *)record) continue;
+        int team = (signed char)record[0xad];
+        if (team != 0 && team != 1) continue;
+        unsigned long long id = *(unsigned long long *)(record + 8);
+        for (int e = 0; e < 16; e++) {
+            unsigned char *entry = g + 0x2e0 + e * 0xb0;
+            if (!entry[0] || *(unsigned long long *)(entry + 0x12) != id || entry[0xa8] == team) continue;
+            at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d", e, (signed char)entry[0xa8], team);
+            entry[0xa8] = (unsigned char)team;
+            unsigned char *member = teams_member(entry, session);
+            if (member) member[0xa8] = member[0xa9] = (unsigned char)team;
+        }
+    }
+    if (!at) return;
+    publish_players(session, g);
+    fireteam_log("teams: the players list follows the game's teams again:%s", line);
 }
 
 /* A seat that changes hands keeps nothing of its last player (#236).
@@ -5589,6 +5823,9 @@ __declspec(dllexport) int mjolnir_jip_tick(void *L) {
             close_watch_tried = 1;
             close_watch_install();
         }
+        /* Until it is on: the session's table is made at startup, so this
+           is normally the first try. */
+        if (!teams_real_props) teams_install();
         if (!set_up) {
             set_up = 1;
             fireteam_log("setup: the main tick, sound and teams hooks took %.2f ms on the game thread", qpc_ms(started));
@@ -7391,6 +7628,24 @@ __declspec(dllexport) int mjolnir_reply_take(void *L) {
     return 2;
 }
 
+/* Lua: mjolnir_team_want(team) -> "on", or why a lobby team cannot reach
+   the host (teams_install). team: 0 red, 1 blue, anything else none (a
+   free-for-all, or no lobby team). MJOLNIRLobby calls it whenever this
+   machine's lobby team changes. */
+__declspec(dllexport) int mjolnir_team_want(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    long long asked = lc_take_integer(&f, 1, -1);
+    LONG want = asked == 0 || asked == 1 ? (LONG)asked : -1;
+    LONG was = InterlockedExchange(&teams_wanted, want);
+    const char *state = teams_install();
+    if (was != want)
+        fireteam_log("teams: this machine's lobby team is %s (%s)", want < 0 ? "none" : want ? "blue" : "red", state);
+    lc_push_string(&f, state, strlen(state));
+    lc_end(&f);
+    return 1;
+}
+
 /* Lua: mjolnir_jip_held() -> whether a joined world is held (held_flag). */
 __declspec(dllexport) int mjolnir_jip_held(void *L) {
     lc_frame f;
@@ -7473,6 +7728,7 @@ static struct scan scans[SCAN_COUNT] = {
     SCAN_EXE(SCAN_LG_WALK, "world tracker update pass", LG_WALK, NULL),
     SCAN_EXE(SCAN_LG_WALK5, "world tracker slot-5 pass", LG_WALK5, NULL),
     SCAN_SIM(SCAN_CHANNEL_CLOSE, "channel close", CHANNEL_CLOSE, NULL),
+    SCAN_SIM(SCAN_PROPS_REG, "session message table", PROPS_REG, PROPS_REG_MASK),
 };
 #undef SCAN_SIM
 #undef SCAN_EXE

@@ -50,8 +50,8 @@ int main(void) {
     medals_reset(&s);
     medals_add(&s, "revenge_kill", 4, 1, 20.0);
     medals_add(&s, "headshot_kill", 4, 1, 20.0);
-    medals_add(&s, "5_in_a_row", 4, -1, 20.0);
-    medals_add(&s, "multikill_x2", 4, -1, 20.0);
+    medals_add(&s, "5_in_a_row", 4, 1, 20.0);
+    medals_add(&s, "multikill_x2", 4, 1, 20.0);
     medals_add(&s, "first_blood", 4, 1, 20.0);
     n = settle(20.0, 0.0);
     CHECK(n == 5);
@@ -64,8 +64,8 @@ int main(void) {
     /* Players stay in the order they first earned one. */
     medals_reset(&s);
     medals_add(&s, "headshot_kill", 5, 2, 30.0);
-    medals_add(&s, "multikill_x3", 6, -1, 30.0);
-    medals_add(&s, "multikill_x2", 5, -1, 30.0);
+    medals_add(&s, "multikill_x3", 6, 1, 30.0);
+    medals_add(&s, "multikill_x2", 5, 2, 30.0);
     n = settle(30.0, 0.0);
     CHECK(n == 3 && out[0].cause == 5 && out[1].cause == 5 && out[2].cause == 6);
     CHECK(strcmp(name(0), "multikill_x2") == 0);
@@ -92,11 +92,11 @@ int main(void) {
        spree stands for both its assist spree and the driver's assist. */
     medals_reset(&s);
     medals_add(&s, "assist", 2, 0, 60.0);
-    medals_add(&s, "assist_5x", 2, -1, 60.0);
+    medals_add(&s, "assist_5x", 2, 0, 60.0);
     n = settle(60.0, 0.0);
     CHECK(n == 1 && strcmp(name(0), "assist_5x") == 0);
     medals_add(&s, "driver_assist_gunner", 2, 0, 70.0);
-    medals_add(&s, "assist_5x", 2, -1, 70.0);
+    medals_add(&s, "assist_5x", 2, 0, 70.0);
     medals_add(&s, "wheelman_5x", 2, -1, 70.0);
     n = settle(70.0, 0.0);
     CHECK(n == 1 && strcmp(name(0), "wheelman_5x") == 0);
@@ -107,6 +107,30 @@ int main(void) {
     medals_add(&s, "headshot_kill", 1, 2, 80.0);
     CHECK(settle(80.0, 0.0) == 2);
 
+    /* Against AI (#491): a kill medal with no player victim is not counted
+       (a Pelican Warfare wave: effect -1), a victimless one still is, and a
+       medal against a player in the same moment still counts. */
+    medals_reset(&s);
+    CHECK(!medals_add(&s, "multikill_x2", 3, -1, 40.0));
+    CHECK(!medals_add(&s, "headshot_kill", 3, -1, 40.0));
+    CHECK(!medals_add(&s, "5_in_a_row", 3, -1, 40.0));
+    CHECK(!medals_add(&s, "assist", 3, -1, 40.0));
+    CHECK(!medals_add(&s, "flagcarrier_kill", 3, -1, 40.0));
+    CHECK(medals_add(&s, "flag_scored", 3, -1, 40.0));
+    CHECK(medals_add(&s, "close_call", 3, -1, 40.0));
+    CHECK(medals_add(&s, "koth_spree", 3, -1, 40.0));
+    CHECK(medals_add(&s, "multikill_x3", 3, 5, 40.0));
+    n = settle(41.0, 0.0);
+    CHECK(n == 4);
+    for (int i = 0; i < n; i++) CHECK(strcmp(name(i), "multikill_x2") && strcmp(name(i), "headshot_kill"));
+    /* A lobby bot comes in by its seat: a player for this. */
+    medals_reset(&s);
+    CHECK(medals_add(&s, "multikill_x2", 3, 100, 50.0));
+    /* Every name kept regardless is a medal; the rest need a victim. */
+    for (int i = 0; i < MEDALS_NO_VICTIM_COUNT; i++) CHECK(medals_find(MEDALS_NO_VICTIM[i]) >= 0);
+    CHECK(medals_needs_victim(medals_find("multikill_x10")) && medals_needs_victim(medals_find("revenge_kill")));
+    CHECK(!medals_needs_victim(medals_find("flag_scored")) && !medals_needs_victim(-1));
+
     /* Pending is bounded: past it medals are counted as dropped. */
     medals_reset(&s);
     for (int i = 0; i < MEDALS_PENDING + 5; i++) CHECK(medals_add(&s, "assist", i % 16, 0, 90.0 + i));
@@ -115,15 +139,15 @@ int main(void) {
 
     /* The text Lua reads, and a buffer too small for the second line. */
     medals_reset(&s);
-    medals_add(&s, "multikill_x2", 1, -1, 100.0);
+    medals_add(&s, "multikill_x2", 1, 2, 100.0);
     medals_add(&s, "headshot_kill", 1, 0, 100.0);
     n = settle(100.0, 0.0);
     char text[256];
     size_t len = medals_pack(out, n, text, sizeof text);
-    CHECK(strcmp(text, "multikill_x2|1|-1|Double Kill|Medal|medal|2\nheadshot_kill|1|0|Headshot|Headshot|headshot|1\n") == 0);
+    CHECK(strcmp(text, "multikill_x2|1|2|Double Kill|Medal|medal|2\nheadshot_kill|1|0|Headshot|Headshot|headshot|1\n") == 0);
     CHECK(len == strlen(text));
     len = medals_pack(out, n, text, 50);
-    CHECK(strcmp(text, "multikill_x2|1|-1|Double Kill|Medal|medal|2\n") == 0 && len == strlen(text));
+    CHECK(strcmp(text, "multikill_x2|1|2|Double Kill|Medal|medal|2\n") == 0 && len == strlen(text));
     CHECK(medals_pack(out, n, text, 10) == 0 && text[0] == 0);
 
     printf("medals: %d checks passed\n", checks);
