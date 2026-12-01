@@ -249,6 +249,10 @@ jobs:
         shell: pwsh
         run: .\native\lobby\test-listener-guard.ps1
 
+      - name: Test the network statistics (per-device lines, quiet endpoints, departures, #498)
+        shell: pwsh
+        run: .\native\lobby\test-net-stats.ps1
+
       - name: Build mjolnir_frame_times.dll
         shell: pwsh
         run: .\native\frame_times\build.ps1
