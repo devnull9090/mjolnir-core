@@ -123,9 +123,11 @@ def scaled_shape(dump, k, z0=0.0, bottom=0.0):
     return sets
 
 
-def explode_args(vitality):
+def explode_args(vitality, blast=True):
     """`mjolnir new-tag` arguments that make the model die and blow up after
-    `vitality` damage (None: indestructible, as crate_space_a is).
+    `vitality` damage (None: indestructible, as crate_space_a is). With
+    `blast` False it breaks instead: destroyed, with no effect and no
+    damage (a pallet or a bench, whose Halo 2 death has no damage effect).
 
     crate_space_a's model has no damage info (maximum vitality 0). The Ghost's
     body section is grafted in, trimmed to its death response (instant
@@ -142,6 +144,21 @@ def explode_args(vitality):
         return []
     s = "damage info.damage sections"
     r = f"{s}[0].instant responses"
+    if not blast:
+        # The same section, but it breaks: gone, as Halo 2's pallets and
+        # benches go, with nothing set off round it.
+        return ["--graft", f"{s}=model:ghost-model:{s}", "--keep", f"{s}=0", "--keep", f"{r}=2",
+                "--keep", f"{r}[0].region_transitions=", "--keep", f"{r}[0].response damage transfers=",
+                "--keep", f"{r}[0].seat eject=", "--keep", f"{s}[0].section damage transfers=",
+                "--set", f"damage info.maximum vitality={vitality}", "--set", "damage info.flags=none",
+                "--set", "damage info.indirect damage section=#0",
+                "--set", "model materials[0].damage section=#0", "--set", "materials old[0].damage section=#0",
+                "--set", f"{s}[0].recharge time=0", "--set", f"{s}[0].stun time=0",
+                "--set", f"{r}[0].flags=destroys object",
+                "--set", f"{r}[0].transition effect (generic)=none",
+                "--set", f"{r}[0].transition effect (specific)=none",
+                "--set", f"{r}[0].damage effect.transition damage effect=none",
+                "--set", f"{r}[0].generic effect marker=", "--set", f"{r}[0].specific effect marker="]
     return ["--graft", f"{s}=model:ghost-model:{s}", "--keep", f"{s}=0", "--keep", f"{r}=2",
             "--keep", f"{r}[0].region_transitions=", "--keep", f"{r}[0].response damage transfers=",
             "--keep", f"{r}[0].seat eject=", "--keep", f"{s}[0].section damage transfers=",
@@ -182,6 +199,8 @@ def main():
     ap.add_argument("--mass-scale", type=float, default=0.2)
     ap.add_argument("--explode", type=float, metavar="VITALITY",
                     help="die after this much damage and blow up (a fusion coil: 40, about ten rifle rounds)")
+    ap.add_argument("--die", type=float, metavar="VITALITY",
+                    help="break after this much damage, with no blast (a pallet: 150)")
     ap.add_argument("--name", help="container base name (default: pakchunk996-MJOLNIRPROP-<leaf>)")
     ap.add_argument("--cli", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "target",
                                                   "release", "mjolnir.exe"))
@@ -204,7 +223,9 @@ def main():
     run(a.cli, "new-tag", "--paks", a.paks, "--group", "physics_model", "--from", DONOR, "--to", a.tag,
         "--set-file", set_file, "--out-dir", a.out, "--name", base + "-P")
     run(a.cli, "new-tag", "--paks", a.paks, "--group", "model", "--from", DONOR, "--to", a.tag,
-        "--set", f"physics_model=phmo:{a.tag}", *explode_args(a.explode), "--out-dir", a.out, "--name", base + "-H")
+        "--set", f"physics_model=phmo:{a.tag}",
+        *(explode_args(a.explode) if a.explode else explode_args(a.die, blast=False)),
+        "--out-dir", a.out, "--name", base + "-H")
     bind = [] if a.blueprint.split(".")[0].lower() == DONOR_BLUEPRINT.lower() else ["--asset-reference", a.blueprint]
     run(a.cli, "new-tag", "--paks", a.paks, "--group", "crate", "--from", DONOR + "-crate", "--to", a.tag,
         "--set", f"object.model=hlmt:{a.tag}", "--set", "object.multiplayer object[0].default abandonment time=32767",
