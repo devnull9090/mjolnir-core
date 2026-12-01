@@ -375,11 +375,48 @@ def vehicle_sounds(m):
     return path or None
 
 
+def netgame_level(code, m, level):
+    """`level` with its map's netgame lanes, from `netgame_level` (#474).
+
+    A base level predates the netgame equipment (#464): no starting kit, no
+    pickup sets, every pickup in every game type. Those lanes went into the
+    published packs alone (add_netgame.py), so a rebuild from the base level
+    shipped without them. `netgame_level` is the level gen_ce_level.py writes
+    from a fresh staging (add_netgame.py's --levels), and its lanes are
+    spliced in the way add_netgame.py does it for a pack. A base level that
+    has no starting kit and names no netgame level stops the rebuild, unless
+    the map says why it has none (`no_netgame`). Returns the level's path:
+    the spliced one is written beside the base level, as moved_level does,
+    since the bake reads files beside the level."""
+    with open(level, encoding="utf-8") as f:
+        base = json.load(f)
+    fresh_path = m.get("netgame_level")
+    if not fresh_path:
+        if base.get("starting_equipment") or m.get("no_netgame"):
+            return level
+        sys.exit(f"{code}: {level} has no starting kit or pickup sets, and the map names no netgame_level: a "
+                 "rebuild would ship without them (#474). Point netgame_level at gen_ce_level.py's level for this "
+                 "map, or set no_netgame to the reason it has none")
+    if not os.path.isfile(fresh_path):
+        sys.exit(f"{code}: netgame_level: no {fresh_path}")
+    import add_netgame
+    with open(fresh_path, encoding="utf-8") as f:
+        fresh = json.load(f)
+    spliced, why = add_netgame.splice(base, fresh)
+    if spliced is None:
+        sys.exit(f"{code}: netgame_level {fresh_path} does not fit {level}: {why}")
+    out = level[:-len(".level.json")] + ".netgame.level.json" if level.endswith(".level.json") else level + ".netgame.json"
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(spliced, f, indent=1)
+    print(f"  {code}: netgame lanes from {fresh_path}", flush=True)
+    return out
+
+
 def paths(code, m, work):
     conv = m["conversion"]
     scene = m.get("scene", conv)
     w = os.path.join(work, code)
-    level = m.get("base_level") or os.path.join(conv, m["level"])
+    level = netgame_level(code, m, m.get("base_level") or os.path.join(conv, m["level"]))
     objects = (m.get("objects") or []) + physics_prop_objects(m)
     groups = []
     if m.get("doors") and os.path.exists(m["doors"]):
