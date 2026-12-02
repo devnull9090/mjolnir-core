@@ -319,7 +319,8 @@ units and axes, so every later step reads them unchanged:
   (the room of fusion coils 159 and 160, cluster 39) with that murk, and
   from inside them it fogged their walls above the plane too (the eye under
   the plane). Ascension puts every cluster in its cloud deck, Lockout only
-  the space below the map, Waterworks the river under it (2 of 56),
+  the space below the map, Waterworks two clusters under its plane at z
+  -9.58 (2 of 56, from z -9.2 down to -113),
   Zanzibar, Needle and Dune their water. The staging writes the clusters in
   the fog into `fog.json` with each collision BSP leaf's cluster (sbsp
   0x2C, 8 bytes each), and `split_planar_fog.py` moves every triangle of a
@@ -330,7 +331,7 @@ units and axes, so every later step reads them unchanged:
   fog takes those copies too. A face no leaf claims keeps the fog only
   inside a fog cluster's box. Checked in game on Headlong (PC 1,
   2026-12-01): the coil room is clear, and from under the harbour's water
-  the harbour is as murky as before; the lightmap bake took the same
+  the harbour is still fogged; the lightmap bake took the same
   triangles onto the same pages as without the split, on Headlong and
   Waterworks. CE maps keep their fog under the whole plane
   (docs/ce_map_conversion.md): they were matched to MCC that way. Halo 2
