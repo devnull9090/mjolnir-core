@@ -32,3 +32,28 @@ cannot say, such as which textures were hand-redrawn. A map's name may appear
 in a comment as an example. It must never be a condition in code. Before
 calling a feature done, check that a second map with the same tag data builds
 it too.
+
+## Local reference sources
+
+`reference/` at the root of the main checkout (worktrees do not have it)
+holds other projects, for reading only. Git ignores it; `reference/README.md`
+lists each project and the commit it was taken at.
+
+- **`reference/halo-3`** is a decompilation of retail Halo 3 for the Xbox 360,
+  plus a PC port. Of these sources it is the closest relative of our engine.
+  Look there when you need to know how something works, especially
+  objects, crates, damage responses, Havok physics, devices, scripting (HS),
+  the simulation, networking, and the cache and tag layout. `include/` has
+  the types and `tu/` the code. Its `port/` loads retail Halo 3 maps, which
+  is where to start when we convert Halo 3 maps.
+- **`reference/halo-ce-decomp`** is a decompilation of Halo 1 for the Xbox.
+  It is the reference for Halo 1 maps and their tags.
+
+Halo 3 is still not the Reach engine. Offsets, flag bits, struct layouts and
+HS tables can differ in our build, so check against the game itself (Ghidra
+or a live read) before code depends on them.
+
+Use these sources to understand behaviour, then write our own code. Never
+copy their code, names or comments into this repository, and never cite
+files or line numbers inside them in docs, commits or changelogs. Never
+build or run them on this machine.
