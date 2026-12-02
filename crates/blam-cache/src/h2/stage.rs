@@ -1128,6 +1128,18 @@ fn stage_object_collision(
 /// `fog `: maximum density 0x0C, opaque distance 0x10, opaque depth 0x14
 /// (world units; Ascension's distance is 0: its fog thickens with depth
 /// alone), colour 0x24. Every multiplayer map has at most one plane.
+///
+/// The fog belongs to the clusters the BSP puts in it, not to everything
+/// under the plane: each cluster (0x9C, 0xB0 each) has a planar fog
+/// designator byte at 0x70, 0xFF for none, else the fog plane's index in its
+/// low seven bits (0x80 set on most; the main menu also has plain 0; what the
+/// high bit means is not known). Headlong's plane is its harbour's water
+/// surface, and only the harbour (1 of 65 clusters) is in it, while dry rooms
+/// elsewhere sit under its height; every Ascension cluster is in its cloud
+/// deck. `clusters` lists the clusters in the fog (`cluster_bounds`: their
+/// x, y and z ranges), and `leaf_clusters` each collision BSP leaf's cluster
+/// (sbsp 0x2C, 8 each, i16 at 0x00: the leaves match the collision BSP's one
+/// for one), so tools/level/split_planar_fog.py can find a surface's cluster.
 fn planar_fog(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, notes: &mut Vec<String>) -> Option<Value> {
     let plane = sbsp.root.block(0x64, 0x1C).get(0)?;
     let index = plane.i16(0);
@@ -1138,6 +1150,19 @@ fn planar_fog(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, notes: &mut Vec<Str
     };
     let f = fog.root;
     let [i, j, k] = plane.vec3(0x04);
+    let all = sbsp.root.block(0x9C, 0xB0);
+    let designators: Vec<u8> = all.iter().map(|c| c.u8(0x70)).collect();
+    let clusters: Vec<usize> = (0..designators.len()).filter(|&c| designators[c] != 0xFF && designators[c] & 0x7F == 0).collect();
+    // Their bounds (x, y and z ranges at 0x54), for a surface no leaf claims.
+    let bounds: Vec<Vec<f32>> = clusters
+        .iter()
+        .filter_map(|&c| all.get(c))
+        .map(|c| (0..6).map(|k| c.f32(0x54 + 4 * k)).collect())
+        .collect();
+    let leaf_clusters: Vec<i16> = sbsp.root.block(0x2C, 8).iter().map(|l| l.i16(0)).collect();
+    if clusters.len() < designators.len() {
+        notes.push(format!("planar fog {}: {} of {} clusters are in it", fog.name(), clusters.len(), designators.len()));
+    }
     Some(json!({"planes": [{
         "tag": fog.name(),
         "plane": [i, j, k, plane.f32(0x10)],
@@ -1145,6 +1170,10 @@ fn planar_fog(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, notes: &mut Vec<Str
         "max_density": f.f32(0x0C),
         "opaque_distance": f.f32(0x10),
         "opaque_depth": f.f32(0x14),
+        "clusters": clusters,
+        "cluster_bounds": bounds,
+        "cluster_count": designators.len(),
+        "leaf_clusters": leaf_clusters,
     }]}))
 }
 
