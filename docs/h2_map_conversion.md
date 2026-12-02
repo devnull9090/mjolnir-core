@@ -526,8 +526,12 @@ units and axes, so every later step reads them unchanged:
   Tombstone (two throws at one spawn each with the grenade count read
   before and after, one more throw at another spawn; Lockout on its hub
   release and on this build), while Midship, Turf and Zanzibar took the
-  grenade's damage:
-  area damage on those three maps is a problem of its own (#526).
+  grenade's damage. The cause was not the props: an explosion considers only
+  the first 64 objects whose bounding spheres reach it, and our multiplayer
+  markers (spawn points, teleporters, flag stands, health pack spots) carried
+  a 30 wu sphere each, so where 64 or more stood in reach they filled the list
+  (#526). The runtime's markers are 0.25 wu since #529, which needs no map
+  rebuilt.
 
   Midship, converted with this and checked on PC 1 (2026-12-01): its 5
   batteries (vitality 50; a battery's origin is its foot, so its crate stands
@@ -558,8 +562,10 @@ units and axes, so every later step reads them unchanged:
   off its neighbour 0.6 wu away, threw both, and took the player 3 wu away
   to shield 0 and health 63%. On Foundation, Headlong and Tombstone the
   blast hurt nothing, and frags at the player's feet did nothing on
-  Foundation, Headlong and Colossus either: explosions are dead on Lockout,
-  Ivory Tower, Tombstone, Foundation, Headlong and Colossus (#526).
+  Foundation, Headlong and Colossus either: explosions were dead on Lockout,
+  Ivory Tower, Tombstone, Foundation, Headlong and Colossus, for the marker
+  reason above (#526). With #529's markers installed, a coil on Foundation
+  set off its neighbour and a frag at the player's feet hurt.
   Colossus's six full gas containers stand in two stacks of three at one
   point each (three empty ones share the points), above the ceiling and out
   of reach.
