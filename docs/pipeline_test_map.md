@@ -168,8 +168,9 @@ automation is outside this task's selected workflow. World screenshots need
 `game_screenshot` with `foreground: true`; the default PrintWindow capture
 can show the HUD over a black 3D view.
 
-Launch through Steam, press Enter at the title screen, and wait for
-`MULTIPLAYER is on the main menu` in
+Launch through Steam and wait for
+`MULTIPLAYER is on the main menu` (MJOLNIRLobby presses start at the title
+screen itself) in
 `Meteorite/Binaries/Win64/ue4ss/UE4SS.log`. Host with
 `mjolnir_auto host TST slayer private`, then repeat in CTF using
 `mjolnir_auto host TST ctf private`. Return to the main menu and load the
