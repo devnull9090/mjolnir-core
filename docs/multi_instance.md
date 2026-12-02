@@ -283,9 +283,31 @@ players by slot (0, 1, 2), so every other player is on another team.
   PlayFab lobby, that lobby refuses every join (`JoinLobbyCompleted
   0x89236226`) until both restart, likely because the one account's leave
   takes the host's membership with it. Rejoining needs PC 2.
+- **No joins under way.** A copy that joins a match already running crashes
+  in its world's begin-play before its simulation joins (exe `+0x3560ec6`,
+  reading `0x143c`; the released lobby does the same, 2026-12-02).
+- **A real PC can't join two copies.** A second PC on another account that
+  joins a match two copies play (2026-12-02):
+  - Its simulation join went to the copy that was not hosting: that copy
+    received about one message a second from it for the 14 s it tried, and
+    the host answered nothing. Most likely it files both copies under the
+    account's one identity, because the peer table above exists only in the
+    copies.
+  - After 14 s the second PC gave up and showed "Lost connection to squad
+    leader".
+  - With one copy hosting alone, the same PC joined mid-match: the host made
+    its player and gave it a body. But the PC's screen stayed black with the
+    HUD up, because the host never listed its machine in the session's
+    players. Every earlier join of that PC into PC 1's own game was listed
+    and faded in.
+  - A copy that joined a public copy host's match at its start made the
+    host's join-in-progress code fault about 17,000 times in 7 s, one log
+    line each. PC 1's own game has never logged that fault.
 - `up` re-mirrors each copy, which resets its `fireteam.log` to the Steam
-  install's, and `menu` can answer "at the main menu" from a copy's previous
-  run: wait for the copy's lobby (`connection <n>`) before joining. `down`
+  install's. `launch` deletes a copy's last `UE4SS.log`: before that, a
+  `menu` sent right after a `launch` read the previous run's "MULTIPLAYER is
+  on the main menu" and left the copy on its title screen. Wait for the
+  copy's lobby (`connection <n>`) before joining. `down`
   waits for the copies to exit and 5 s more: a copy launched at once quit
   with no log.
 - The endpoint files in `%LOCALAPPDATA%\MJOLNIR\instances\endpoints` carry

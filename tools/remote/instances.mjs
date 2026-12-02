@@ -261,6 +261,16 @@ function launch(n, extra = []) {
   const win64 = path.join(root, "Meteorite", "Binaries", "Win64");
   const exe = path.join(win64, "HaloCampaignEvolved.exe");
   if (!fs.existsSync(exe)) throw new Error(`no instance ${n} at ${root}: run mirror ${n} first`);
+  // The last run's UE4SS.log still says "MULTIPLAYER is on the main menu"
+  // until the new game replaces it, so a `menu` sent right after a launch
+  // answered at once and left the copy on its title screen (2026-12-02).
+  if (n >= 1) {
+    try {
+      fs.rmSync(path.join(win64, "ue4ss", "UE4SS.log"), { force: true });
+    } catch {
+      // Held open: a copy of this instance is still running.
+    }
+  }
   // The copies' simulations join one another (MJOLNIR_SIM_JOIN=1: each copy
   // gets its own machine identity, docs/multi_instance.md). --separate leaves
   // that out: every copy then follows the host's match in its own simulation.
