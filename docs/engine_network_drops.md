@@ -29,8 +29,9 @@ connected it sends the other side a connect-closed message carrying that
 number. A view is killed with a reason number of its own, stored in the view.
 A view is killed by the machine that decides to, which in a match is usually
 the host, so **a joiner's log alone cannot say why the host let it go**. The
-lobby DLL logs both numbers on every machine, and a joiner also logs the
-reason inside each connect-closed it receives. When a whole lobby drops at
+lobby DLL logs both numbers on every machine (a kill through the setter of a
+view already at mode 0 changes nothing and is not logged), and a joiner also logs
+the reason inside each connect-closed it receives. When a whole lobby drops at
 once, the host's log names the first cause.
 
 ## How the simulation uses it
@@ -89,7 +90,7 @@ on its own.
 | 6 | the other machine dropped its view | the view message handler, through `0x50d050`. Logged by the machine that stays when the other leaves: the host when a client leaves, a client when the host does. | traced, live |
 | 7 | refused change or stalled join | the setter itself, for a change it does not allow (traced); and the world's join code in `0x4f7924`, `0x4fbfe0` and `0x4fc230`, whose exact tests are not worked out (inferred) | traced |
 | 8 | players not acknowledged | `0x4c9989`: a machine's acknowledgement lacks a player this machine has in the game | traced |
-| 9, 10, 11 | replication failed | three checks in the view's update (`0x50c560`) | traced |
+| 9, 10, 11 | replication failed | three checks in the view's update (`0x50c560`), each a flag in the object at the view's `+0x10` (`+0x2da`, `+0x93f1`, `+0xa3e0`) (traced); that the flags mean replication failed is a reading (inferred) | traced |
 | 12, 15 | the number only | `0x547d0d` and `0x50c715`; meanings not worked out | traced |
 
 A view's channel is at `+0x58` **[traced]** (its teardown clears the channel's
@@ -146,7 +147,7 @@ whose link still works, as in the 2026-11-28 drops.
 
 | Question | Why it matters | How to settle it |
 |---|---|---|
-| Is #488's mass drop a reason-8 kill on the host? | It decides the fix: the order in which players are acknowledged, not the network. | A host we control, one client in the game, a second joining mid-match; read the host's `view:` lines at the drop. On game copies this cannot be run yet: a copy joining a match under way crashed in its world's begin-play (2026-12-02) before its simulation joined. Two PCs (`tools/remote/jip-test.mjs` with a copy already in the match) can. |
+| Is #488's mass drop a reason-8 kill on the host? | It decides the fix: the order in which players are acknowledged, not the network. | A host we control, one client in the game, a second joining mid-match; read the host's `view:` lines at the drop. On game copies this cannot be run: a copy joining a match under way crashes in its world's begin-play before its simulation joins (exe `+0x3560ec6`, reading `0x143c`), with the released MJOLNIRLobby 0.38.9 as with 0.38.10 (2026-12-02), so it is a limit of the copies, which share one account. Two PCs (`tools/remote/jip-test.mjs` with a copy already in the match) can. |
 | Did the inactivity check drop the world in #498? | Under bursty lag, two clients going quiet could pass the threshold in a 5-7 player match. | A `5 -> 4` burst whose callers start `s4fccaa s4faf0c` in a host's log at the time of a drop. |
 | What do reasons 12 and 15 mean, and are reasons 3, 5 and 13 still used? | They would be unnamed in a log. | Trace `0x547d0d` and `0x50c715`; search for stores to `+0x3c` that are not immediates. |
 | What are view types 2, 3 and 4? | The world drop handles 2 and 4 only. A host's views of its clients were type 4 and a client's view of its host type 3 **[live]**. | Read where views are made. |
