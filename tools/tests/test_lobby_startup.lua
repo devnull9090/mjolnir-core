@@ -33,8 +33,10 @@ Modes.writeChoice = function(_, code, id) writes.match_variant = code .. " " .. 
 local modules = {
     ui = UI,
     modes = Modes,
-    presence = { init = function() end },
+    presence = { init = function() end, registerModes = function() end },
     class_lifetime = { new = function() return function() end end },
+    ui_polish = { new = function() return {} end },
+    player_card = { new = function() return { armRightClick = function() end } end },
     gametype = { new = function() return {} end },
     postgame = { new = function() return {} end },
     games = {
@@ -42,14 +44,21 @@ local modules = {
         isPublic = function() return false end, status = function() return "" end,
         changed = function() calls[#calls+1] = "changed" end,
         hosting = function(on) calls[#calls+1] = "hosting:" .. tostring(on) end,
+        -- The native half's request files, as games.lua hands them over.
+        put = function(name, text) writes[name] = text; return "memory" end,
+        reply = function() return nil end,
     },
     -- No world index here (MapLive.worlds returns nil: "cannot say").
     maplive = { register = function() calls[#calls+1] = "register"; return true end, release = function() return {} end,
         worlds = function() return nil end },
-    settings = { variantLine = function() return "" end },
+    settings = { variantLine = function() return "" end, registerModes = function() end },
     net = { on = function() end, toClients = function() calls[#calls+1] = "starting message" end },
     json = { encode = function() return "{}" end },
 }
+-- share.lua's own list of what it needs, and what main.lua hands it.
+local shareNeeds = dofile("mods/MJOLNIRLobby/Scripts/share.lua").DEPS
+local shareDeps
+modules.share = { new = function(deps) shareDeps = deps; return {} end }
 local env = setmetatable({
     print = function() end,
     dofile = function(path)
@@ -73,6 +82,16 @@ local env = setmetatable({
 }, { __index = _G })
 assert(loadfile("mods/MJOLNIRLobby/Scripts/main.lua", "t", env))()
 eq(#queued, 1, "one deferred initializer")
+-- Every function share.lua calls is one main.lua could see where it made
+-- the module: FIND GAMES' own are local to a block, and were nil outside it.
+eq(type(shareDeps), "table", "main.lua makes the share module")
+for _, name in ipairs(shareNeeds) do
+    checks = checks + 1
+    assert(shareDeps[name] ~= nil, "main.lua hands share.lua no `" .. name .. "`")
+end
+for _, name in ipairs({ "lobbyNote", "findNote", "show", "join", "getLobby", "getFind", "setText", "setShown" }) do
+    eq(type(shareDeps[name]), "function", "share.lua's " .. name)
+end
 local function upvalue(fn, name, replace)
     for i=1,100 do
         local key, value = debug.getupvalue(fn, i)

@@ -217,24 +217,58 @@ async function listGallery(c: Ctx, owner: GalleryOwner) {
  * where the object lands in the bucket. Who may submit is decided by the
  * route before it gets here, because the two answer it differently and only
  * one of them can answer 403.
+ *
+ * Accepts either a raw binary body (`application/octet-stream`, with `alt_text`
+ * in the query string) or `multipart/form-data` (`file` + `alt_text`). Raw
+ * binary is what the website uses: Cloudflare's Managed WAF inspects
+ * multipart bodies and rejects compressed PNG/JPEG/video bytes as 403s.
  */
 async function submitMedia(
   c: Ctx,
   owner: GalleryOwner,
   user: { id: string; role: string },
   keyPrefix: string,
+  queryAlt?: string,
 ) {
-  const form = await c.req.parseBody();
-  const file = form["file"];
-  const alt = form["alt_text"];
-  if (typeof alt !== "string" || alt.trim().length === 0) {
-    return c.json(
-      { error: "alt_text_required", message: "Describe the file for people who cannot see it." },
-      400,
-    );
-  }
-  if (!(file instanceof File)) {
-    return c.json({ error: "no_file", message: "Attach the image or video as `file`." }, 400);
+  const contentType = (c.req.header("content-type") ?? "").toLowerCase();
+  const isForm =
+    contentType.startsWith("multipart/form-data") ||
+    contentType.startsWith("application/x-www-form-urlencoded");
+
+  let file: Blob;
+  let alt: unknown;
+
+  if (isForm) {
+    const form = await c.req.parseBody();
+    const part = form["file"];
+    alt = form["alt_text"] ?? queryAlt;
+    if (typeof alt !== "string" || alt.trim().length === 0) {
+      return c.json(
+        { error: "alt_text_required", message: "Describe the file for people who cannot see it." },
+        400,
+      );
+    }
+    if (!(part instanceof Blob)) {
+      return c.json({ error: "no_file", message: "Attach the image or video as `file`." }, 400);
+    }
+    file = part;
+  } else {
+    alt = queryAlt;
+    if (typeof alt !== "string" || alt.trim().length === 0) {
+      return c.json(
+        { error: "alt_text_required", message: "Describe the file for people who cannot see it." },
+        400,
+      );
+    }
+    const declared = Number(c.req.header("content-length") ?? 0);
+    if (declared > MAX_VIDEO_BYTES) return c.json({ error: "too_large" }, 413);
+    file = await c.req.raw.blob();
+    if (file.size === 0) {
+      return c.json(
+        { error: "no_file", message: "Send the image or video bytes in the request body." },
+        400,
+      );
+    }
   }
   if (file.size > MAX_VIDEO_BYTES) return c.json({ error: "too_large" }, 413);
 
@@ -273,8 +307,8 @@ async function submitMedia(
   const status = user.role === "user" ? "pending" : "approved";
   const id = crypto.randomUUID();
   const key = `${keyPrefix}/${id}.${type.ext}`;
-  // The File goes to R2 as a Blob: known length (which a bare stream
-  // would lack) and no second in-memory copy of a large video.
+  // Goes to R2 as a Blob: known length (which a bare stream would lack) and
+  // no second in-memory copy of a large video.
   await c.env.MODS_BUCKET.put(key, file as unknown as Parameters<typeof c.env.MODS_BUCKET.put>[1], {
     httpMetadata: { contentType: type.mime },
   });
@@ -294,6 +328,28 @@ async function submitMedia(
     .first();
   return c.json(mediaFromRow(row), 201);
 }
+
+const mediaUploadRequest = {
+  params: z.object({ slug: z.string() }),
+  query: z.object({
+    alt_text: z.string().max(500).optional().openapi({
+      description: "Required when uploading raw bytes (omit when using multipart/form-data).",
+    }),
+  }),
+  body: {
+    content: {
+      "application/octet-stream": {
+        schema: z.any().openapi({ type: "string", format: "binary" }),
+      },
+      "multipart/form-data": {
+        schema: z.object({
+          file: z.any().openapi({ type: "string", format: "binary" }),
+          alt_text: z.string().min(1).max(500),
+        }),
+      },
+    },
+  },
+};
 
 export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
   // ── Media ───────────────────────────────────────────────────────────
@@ -328,24 +384,12 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
       tags: ["media"],
       summary: "Submit a screenshot or video to a mod's gallery",
       description:
-        "multipart/form-data with `file` (png/jpeg/webp ≤ 8 MiB, or " +
-        "mp4/webm ≤ 64 MiB) and `alt_text` (required — every item ships " +
-        "with a description). Any signed-in account may submit; the item " +
-        "stays `pending` and invisible to others until a moderator " +
-        "approves it. Moderator submissions publish immediately.",
-      request: {
-        params: z.object({ slug: z.string() }),
-        body: {
-          content: {
-            "multipart/form-data": {
-              schema: z.object({
-                file: z.any().openapi({ type: "string", format: "binary" }),
-                alt_text: z.string().min(1).max(500),
-              }),
-            },
-          },
-        },
-      },
+        "Raw bytes (`application/octet-stream` with `alt_text` query param) or " +
+        "multipart/form-data with `file` and `alt_text` (png/jpeg/webp ≤ 8 MiB, or " +
+        "mp4/webm ≤ 64 MiB; `alt_text` required — every item ships with a description). " +
+        "Any signed-in account may submit; the item stays `pending` and invisible to " +
+        "others until a moderator approves it. Moderator submissions publish immediately.",
+      request: mediaUploadRequest,
       responses: {
         201: { description: "The stored item, with its moderation status.", content: { "application/json": { schema: MediaSchema } } },
         400: { description: "Missing alt text, unsupported file, or a full gallery.", content: { "application/json": { schema: ErrorSchema } } },
@@ -357,8 +401,9 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
     async (c) => {
       const { user } = await requireScoped(c, "mods:write", "media", 60);
       const { slug } = c.req.valid("param");
+      const { alt_text } = c.req.valid("query");
       const mod = await modBySlug(c, slug);
-      return submitMedia(c, { modId: mod.id, toolSlug: null }, user, `media/${mod.id}`);
+      return submitMedia(c, { modId: mod.id, toolSlug: null }, user, `media/${mod.id}`, alt_text);
     },
   );
 
@@ -396,24 +441,12 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
       tags: ["media"],
       summary: "Add a preview to a tool (moderators)",
       description:
-        "multipart/form-data with `file` (png/jpeg/webp ≤ 8 MiB, or " +
-        "mp4/webm ≤ 64 MiB) and `alt_text` (required — every item ships " +
-        "with a description). Moderators only, and the item publishes " +
-        "immediately: there is no queue for a gallery only moderators can " +
-        "write to.",
-      request: {
-        params: z.object({ slug: z.string() }),
-        body: {
-          content: {
-            "multipart/form-data": {
-              schema: z.object({
-                file: z.any().openapi({ type: "string", format: "binary" }),
-                alt_text: z.string().min(1).max(500),
-              }),
-            },
-          },
-        },
-      },
+        "Raw bytes (`application/octet-stream` with `alt_text` query param) or " +
+        "multipart/form-data with `file` and `alt_text` (png/jpeg/webp ≤ 8 MiB, or " +
+        "mp4/webm ≤ 64 MiB; `alt_text` required — every item ships with a description). " +
+        "Moderators only, and the item publishes immediately: there is no queue for a " +
+        "gallery only moderators can write to.",
+      request: mediaUploadRequest,
       responses: {
         201: { description: "The stored item.", content: { "application/json": { schema: MediaSchema } } },
         400: { description: "Missing alt text, unsupported file, or a full gallery.", content: { "application/json": { schema: ErrorSchema } } },
@@ -426,6 +459,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
     async (c) => {
       const { user } = await requireScoped(c, "mods:write", "media", 60);
       const { slug } = c.req.valid("param");
+      const { alt_text } = c.req.valid("query");
       const owner = toolOwner(c, slug);
       if (user.role === "user") {
         return c.json(
@@ -433,7 +467,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
           403,
         );
       }
-      return submitMedia(c, owner, user, `media/tools/${slug}`);
+      return submitMedia(c, owner, user, `media/tools/${slug}`, alt_text);
     },
   );
 
@@ -471,6 +505,53 @@ export function registerCommunityRoutes(app: OpenAPIHono<ApiEnv>) {
       }
       await c.env.MODS_BUCKET.delete(row.r2_key);
       await c.env.DB.prepare(`DELETE FROM media WHERE id = ?1`).bind(id).run();
+      return c.json({ ok: true }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/media/{id}/cover",
+      tags: ["media"],
+      summary: "Make a screenshot the mod's cover",
+      description:
+        "Moves the screenshot to the front of its mod's gallery, so it becomes " +
+        "the cover (`cover_url`) the hub, launcher and game show. The mod's " +
+        "owner or a moderator. A new upload otherwise goes to the back.",
+      request: { params: z.object({ id: z.string() }) },
+      responses: {
+        200: { description: "Now first.", content: { "application/json": { schema: z.object({ ok: z.boolean() }) } } },
+        400: { description: "A video, or a tool preview.", content: { "application/json": { schema: ErrorSchema } } },
+        401: { description: "Not signed in.", content: { "application/json": { schema: ErrorSchema } } },
+        403: { description: "Not yours.", content: { "application/json": { schema: ErrorSchema } } },
+        404: { description: "No such item.", content: { "application/json": { schema: ErrorSchema } } },
+      },
+    }),
+    async (c) => {
+      const { user } = await requireScoped(c, "mods:write", "media", 60);
+      const { id } = c.req.valid("param");
+      const row = await c.env.DB.prepare(
+        `SELECT media.id, media.mod_id, media.kind, mods.owner_id FROM media
+         LEFT JOIN mods ON mods.id = media.mod_id WHERE media.id = ?1`,
+      )
+        .bind(id)
+        .first<{ id: string; mod_id: string | null; kind: string; owner_id: string | null }>();
+      if (!row) return c.json({ error: "not_found" }, 404);
+      if (!row.mod_id || row.kind === "video") {
+        return c.json({ error: "not_a_cover", message: "Only a mod's screenshot can be its cover." }, 400);
+      }
+      if (row.owner_id !== user.id && user.role === "user") {
+        return c.json({ error: "forbidden" }, 403);
+      }
+      // One below the gallery's lowest: the cover query orders by position.
+      await c.env.DB.prepare(
+        `UPDATE media SET position =
+           (SELECT COALESCE(MIN(position), 0) - 1 FROM media WHERE mod_id = ?2)
+         WHERE id = ?1`,
+      )
+        .bind(id, row.mod_id)
+        .run();
       return c.json({ ok: true }, 200);
     },
   );

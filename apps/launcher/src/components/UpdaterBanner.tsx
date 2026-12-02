@@ -1,9 +1,33 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { check, Update } from "@tauri-apps/plugin-updater";
 
 import { reportTransfer } from "../updates/useTransfers";
 
 export type UpdateStatus = "idle" | "checking" | "available" | "dismissed" | "downloading" | "done" | "error";
+
+/**
+ * A launcher left open checks for its own update again by itself: when its
+ * window comes back into focus, at most this often, and on a slow timer. A
+ * launcher opened before a release otherwise never saw it, not even from
+ * Check again (#501).
+ */
+export const RECHECK_ON_FOCUS_MS = 20 * 60 * 1000;
+export const RECHECK_EVERY_MS = 60 * 60 * 1000;
+
+/**
+ * What a check that found `found` leaves the status at. A background check
+ * (focus, timer) keeps a release the player dismissed dismissed; an explicit
+ * one (Check again) lists it again. Nothing found is "idle".
+ */
+export function statusAfterCheck(
+  found: string | null,
+  explicit: boolean,
+  dismissedVersion: string | null,
+): UpdateStatus {
+  if (!found) return "idle";
+  if (!explicit && found === dismissedVersion) return "dismissed";
+  return "available";
+}
 
 export interface UpdateState {
   update: Update | null;
@@ -20,7 +44,12 @@ export interface UpdateState {
   checkError: string | null;
   handleInstall: () => Promise<void>;
   dismiss: () => void;
-  recheck: () => Promise<void>;
+  /**
+   * Ask the update server again. Explicit by default (Check again): a
+   * release the player dismissed is listed again. `{ explicit: false }` is
+   * a background check, which leaves it dismissed.
+   */
+  recheck: (opts?: { explicit?: boolean }) => Promise<void>;
 }
 
 export function useUpdater(): UpdateState {
@@ -31,30 +60,62 @@ export function useUpdater(): UpdateState {
   const [totalBytes, setTotalBytes] = useState(0);
   const [checkError, setCheckError] = useState<string | null>(null);
 
+  // Read inside the memoised callbacks below, which must not change identity.
+  const statusNow = useRef<UpdateStatus>("idle");
+  statusNow.current = status;
+  const versionNow = useRef<string | null>(null);
+  versionNow.current = version;
+  const dismissedVersion = useRef<string | null>(null);
+  const lastCheck = useRef(0);
+  const checking = useRef(false);
+
   // These are memoised because the update manager keys an effect on their
   // identity: a fresh function every render would re-check for updates on
   // every render, forever.
-  const checkForUpdates = useCallback(async () => {
+  const checkForUpdates = useCallback(async (opts?: { explicit?: boolean }) => {
+    const explicit = opts?.explicit ?? true;
+    // One at a time, and never over an install under way.
+    const busy = statusNow.current === "downloading" || statusNow.current === "done";
+    if (checking.current || busy) return;
+    checking.current = true;
+    lastCheck.current = Date.now();
     try {
-      setStatus("checking");
+      // A background check is silent: the banner and the list keep what
+      // they show until it answers.
+      if (explicit) setStatus("checking");
       const updateResult = await check();
       setCheckError(null);
       if (updateResult) {
         setUpdate(updateResult);
         setVersion(updateResult.version);
-        setStatus("available");
-      } else {
-        setStatus("idle");
       }
+      setStatus(statusAfterCheck(updateResult?.version ?? null, explicit, dismissedVersion.current));
     } catch (err) {
       console.error("Update check failed:", err);
       setCheckError(String(err));
-      setStatus("idle");
+      if (explicit) setStatus("idle");
+    } finally {
+      checking.current = false;
     }
   }, []);
 
   useEffect(() => {
     void checkForUpdates();
+  }, [checkForUpdates]);
+
+  // Left open: again on focus (at most every RECHECK_ON_FOCUS_MS) and every
+  // RECHECK_EVERY_MS, both in the background.
+  useEffect(() => {
+    const background = () => void checkForUpdates({ explicit: false });
+    const onFocus = () => {
+      if (Date.now() - lastCheck.current >= RECHECK_ON_FOCUS_MS) background();
+    };
+    window.addEventListener("focus", onFocus);
+    const timer = window.setInterval(background, RECHECK_EVERY_MS);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(timer);
+    };
   }, [checkForUpdates]);
 
   const handleInstall = useCallback(async () => {
@@ -97,6 +158,7 @@ export function useUpdater(): UpdateState {
   }, [update]);
 
   const dismiss = useCallback(() => {
+    dismissedVersion.current = versionNow.current;
     setStatus("dismissed");
   }, []);
 

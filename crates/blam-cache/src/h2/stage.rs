@@ -127,9 +127,12 @@ pub fn sanitize(name: &str) -> String {
     out.trim_matches('_').to_string()
 }
 
-/// Halo 2's game type enum (player starts, netgame equipment) in the names
-/// halo2ue gives CE's, and Halo 2's own (Headhunter, Juggernaut,
-/// Territories) in names of their own.
+/// Halo 2's game type enum (player starts, netgame equipment, starting
+/// equipment) in the names halo2ue gives CE's, and Halo 2's own
+/// (Headhunter, Juggernaut, Territories, Assault) in names of their own.
+/// The engine reads a slot of 1 or 9 as both CTF and Assault, 12 as every
+/// game, and 13 and 14 alike as every game but those two (halo2.dll
+/// 0x698ff0).
 fn game_type(v: i16) -> String {
     match v {
         0 => "None".into(),
@@ -141,6 +144,7 @@ fn game_type(v: i16) -> String {
         6 => "Headhunter".into(),
         7 => "Juggernaut".into(),
         8 => "Territories".into(),
+        9 => "Assault".into(),
         12 => "AllGames".into(),
         13 => "AllGamesExceptCtf".into(),
         14 => "AllGamesExceptCtfAndRace".into(),
@@ -348,16 +352,108 @@ fn machine_bsp(cache: &Cache, object: &Tag<'_>, dir: &Path, notes: &mut Vec<Stri
     Ok(Some(format!("{stem}.json")))
 }
 
+/// Every collision BSP of a door's collision model, each written as
+/// `collision/<object>.node<n>_<k>.bsp.json` (node-local, as `machine_bsp`
+/// writes a gear's), with the node it hangs on: the parts that move become
+/// machines of their own (tools/level/h2_door_machines.py).
+fn door_bsps(cache: &Cache, object: &Tag<'_>, dir: &Path, notes: &mut Vec<String>) -> Result<Vec<(i16, String)>, Error> {
+    let mut out = Vec::new();
+    let Some(model) = follow(cache, object.root, 0x34, notes) else { return Ok(out) };
+    let Some(coll) = model.root.tagref(0x08).and_then(|r| cache.follow(r)) else { return Ok(out) };
+    for region in coll.root.block(0x1C, 0x0C).iter() {
+        let Some(perm) = region.block(0x04, 0x14).get(0) else { continue };
+        for (k, b) in perm.block(0x04, 0x44).iter().enumerate() {
+            let node = b.i16(0);
+            let col = collision::read(b.at(0x04));
+            let stem = format!("collision/{}.node{}_{}.bsp", sanitize(object.name()), node, k);
+            let bin = dir.join(format!("{stem}.bin"));
+            std::fs::write(&bin, col.to_bin()).map_err(|e| Error::Io(bin.clone(), e))?;
+            let (lo, hi) = col.bounds().unwrap_or(([0.0; 3], [0.0; 3]));
+            let counts: serde_json::Map<String, Value> =
+                ARRAY_ORDER.iter().zip(col.counts()).map(|(n, c)| (n.to_string(), json!(c))).collect();
+            write_json(
+                &dir.join(format!("{stem}.json")),
+                &json!({
+                    "layout": "ce_pc_v7", "source_layout": "h2_mcc", "coordinate_space": "halo_wu_node_local",
+                    "tag_path": coll.name(), "bin": format!("{stem}.bin"), "node": node,
+                    "array_order": ARRAY_ORDER, "counts": counts,
+                    "world_bounds": {"min": lo, "max": hi},
+                }),
+            )?;
+            out.push((node, format!("{stem}.json")));
+        }
+    }
+    Ok(out)
+}
+
 fn summary_materials(meta: &Value) -> usize {
     meta["materials"].as_array().map(|a| a.len()).unwrap_or(0)
 }
 
 /// The item an item collection spawns: its heaviest permutation (16-byte
-/// elements: f32 weight, item tag ref, variant string id).
+/// elements: f32 weight, item tag ref, variant string id). Halo 2 spawns a
+/// collection of one permutation as that item and draws from a longer one
+/// by weight at every spawn (halo2.dll 0x6ab640); the game places one object
+/// per placement, so the likeliest stands in and `collection_permutations`
+/// carries the rest.
 fn collection_item<'a>(cache: &'a Cache, collection: &Tag<'a>, notes: &mut Vec<String>) -> Option<Tag<'a>> {
     let perms = collection.root.block(0x00, 0x10);
     let best = perms.iter().max_by(|a, b| a.f32(0).total_cmp(&b.f32(0)))?;
     follow(cache, best, 0x04, notes)
+}
+
+/// Every permutation of an item or vehicle collection: its object, weight
+/// and (a vehicle's) model variant.
+fn collection_permutations(cache: &Cache, collection: &Tag<'_>, notes: &mut Vec<String>) -> Vec<Value> {
+    collection
+        .root
+        .block(0x00, 0x10)
+        .iter()
+        .filter_map(|p| {
+            let item = follow(cache, p, 0x04, notes)?;
+            let mut v = json!({"asset": item.name(), "tag_class": item.group().name(), "weight": p.f32(0x00)});
+            let variant = collection.file.string(p.u32(0x0C));
+            if !variant.is_empty() {
+                v["variant"] = json!(variant);
+            }
+            Some(v)
+        })
+        .collect()
+}
+
+/// The scenario's starting equipment (+0x128, 0x9C each): what a player
+/// spawns holding, by game type. An entry is its flags (bit 0 no starting
+/// grenades, bit 1 the starting grenades are plasma), four game type slots
+/// (+0x04) and up to six item collections (+0x3C, 8 bytes apart). A player
+/// takes the first entry whose game types include the game's; its primary
+/// weapon is the first collection's and its secondary the next collection
+/// that gives a different weapon, and the game variant's own weapon
+/// settings may replace either (halo2.dll 0x6aa460). The grenades are two
+/// fragmentation grenades before the flags apply (0x68ab10). Every entry is
+/// staged, in the scenario's order, with each collection's permutations.
+fn starting_equipment(cache: &Cache, root: Struct<'_>, notes: &mut Vec<String>) -> Vec<Value> {
+    root.block(0x128, 0x9C)
+        .iter()
+        .map(|e| {
+            let flags = e.u32(0x00);
+            let collections: Vec<Value> = (0..6)
+                .filter_map(|k| {
+                    let collection = follow(cache, e, 0x3C + 8 * k, notes)?;
+                    Some(json!({
+                        "item_collection": collection.name(),
+                        "items": collection_permutations(cache, &collection, notes),
+                    }))
+                })
+                .collect();
+            json!({
+                "game_types": (0..4).map(|k| game_type(e.i16(0x04 + 2 * k))).collect::<Vec<_>>(),
+                "flags": flags,
+                "no_grenades": flags & 1 != 0,
+                "plasma_grenades": flags & 2 != 0,
+                "item_collections": collections,
+            })
+        })
+        .collect()
 }
 
 /// placement.json: player starts, netgame flags, netgame equipment (as
@@ -395,12 +491,29 @@ fn placements<'c>(
         ctf.iter().min_by(|a, b| d(a.1).total_cmp(&d(b.1))).map_or(own, |f| f.0)
     };
 
+    // Netgame equipment (+0x120, 0x90 each): flags (bit 0 levitate, bit 1
+    // destroy the old object when a new one spawns), four game type slots
+    // (+0x04), spawn time in seconds (+0x0E: 0 takes the collection's own
+    // at +0x08, and 0 there takes 30; a negative time never spawns again),
+    // respawn on empty time (+0x10: a vehicle left unmanned away from its
+    // spot this many seconds is replaced), what starts the respawn timer
+    // (+0x12: 0 the item being picked up or moved, 1 the object being
+    // gone), a classification the game variant's vehicle and weapon
+    // settings key on (+0x14: 0 weapon, 1-7 vehicle classes, 8 grenade, 9
+    // powerup), position (+0x40), rotation (+0x4C) and the item or vehicle
+    // collection (+0x58). halo2.dll 0x699a30 runs them, 0x68a7b0 spawns one.
     for e in root.block(0x120, 0x90).iter() {
         let Some(collection) = follow(cache, e, 0x58, &mut notes) else { continue };
         let game_types: Vec<String> = (0..4).map(|k| game_type(e.i16(0x04 + 2 * k))).collect();
         let (pos, rot) = (e.vec3(0x40), e.vec3(0x4C));
         let flags = e.u32(0x00);
         let Some(item) = collection_item(cache, &collection, &mut notes) else { continue };
+        let permutations = collection_permutations(cache, &collection, &mut notes);
+        let timer_starts = match e.i16(0x12) {
+            0 => "OnPickUp".to_string(),
+            1 => "OnBodyDepletion".to_string(),
+            n => format!("Unknown({n})"),
+        };
         if collection.group() == Group::new(b"vehc") {
             // CE's vehicle spawn flags: bits 0-3 default in Slayer, CTF,
             // King and Oddball, bits 8-11 allowed there.
@@ -422,6 +535,11 @@ fn placements<'c>(
                 "pos": pos, "rot": rot,
                 "team": side(pos, e.i16(0x0C)), "h2_team": e.i16(0x0C), "spawn_flags": mask | mask << 8,
                 "spawn_time": e.i16(0x0E), "game_types": game_types,
+                "collection_spawn_time": collection.root.i16(0x08),
+                "respawn_on_empty_time": e.i16(0x10), "respawn_timer_starts": timer_starts,
+                "destroy_existing": flags & 2 != 0,
+                "classification": e.u8(0x14),
+                "collection_permutations": permutations,
             }));
             count(summary, "vehicle");
         } else {
@@ -435,8 +553,11 @@ fn placements<'c>(
                 "team": e.i16(0x0C), "levitate": flags & 1 != 0,
                 "spawn_time": e.i16(0x0E),
                 "collection_spawn_time": collection.root.i16(0x08),
+                "respawn_timer_starts": timer_starts,
+                "destroy_existing": flags & 2 != 0,
                 "classification": e.u8(0x14),
                 "game_types": game_types,
+                "collection_permutations": permutations,
             }));
             count(summary, "netgame_equipment");
         }
@@ -452,11 +573,13 @@ fn placements<'c>(
     // scenery carrying the turn (`h2_motion`), which
     // tools/level/merge_ce_scene.py gives a mesh of its own for the level
     // loader to turn; its collision stays at rest (the simulation cannot
-    // move it). Any other machine (a door, a lift, Triplicate's train) is
-    // left out, as before: still, with its collision, a closed gate or a
-    // parked train would block a way Halo 2 opens.
+    // move it). Any other machine whose opening animation decodes (a door,
+    // a platform, Triplicate's train) is staged as a door (`h2_door`, below),
+    // whose parts become machines of the simulation's own. One whose motion
+    // cannot be decoded is left out: still, with its collision, a closed
+    // gate would block a way Halo 2 opens.
     for (kind_block, palette_block, size, group) in
-        [(0x50usize, 0x58usize, 0x5Cusize, "scen"), (0x328, 0x330, 0x4C, "bloc"), (0xA8, 0xB0, 0x48, "mach")]
+        [(0x50usize, 0x58usize, 0x5Cusize, "scen"), (0x328, 0x330, 0x4C, "bloc"), (0xA8, 0xB0, 0x48, "mach"), (0xB8, 0xC0, 0x44, "ctrl")]
     {
         let palette = root.block(palette_block, 0x28);
         for e in root.block(kind_block, size).iter() {
@@ -489,13 +612,33 @@ fn placements<'c>(
                     "scale": scale, "phantoms": pushes,
                 }));
             }
+            // A machine that is not a one-node gear, of any type (a door 0,
+            // a platform 1, a gear 2 of several parts), whose
+            // `device:position` animation decodes (crate::h2::door:
+            // Zanzibar's house gate, Containment's base gates, Triplicate's
+            // garage gates and train) is staged at rest with its opening,
+            // without collision of its own: tools/level/h2_door_machines.py
+            // makes each of its parts a machine of the simulation's own,
+            // which carries the part's collision.
+            let mut door = false;
             let turn = match group {
                 "mach" => match crate::h2::animation::gear_turn(cache, &object) {
                     Ok(turn) => Some(turn),
-                    Err(why) => {
-                        *skipped.entry(format!("{} (a machine whose motion is not drawn: {why})", object.name())).or_default() += 1;
-                        continue;
-                    }
+                    Err(gear_why) => match crate::h2::door::opening(cache, &object) {
+                        Ok(_) => {
+                            door = true;
+                            None
+                        }
+                        // No motion at all (no animation graph, or none
+                        // for its position: Dune's watchtowers and lights):
+                        // it never moves, so it is scenery, collision and all.
+                        Err(why) if why == "no animation graph" || why == "no device:position animation" => None,
+                        Err(why) => {
+                            let key = format!("{} (a machine whose motion is not drawn: {gear_why}; {why})", object.name());
+                            *skipped.entry(key).or_default() += 1;
+                            continue;
+                        }
+                    },
                 },
                 _ => None,
             };
@@ -506,7 +649,7 @@ fn placements<'c>(
                 s if s == 0.0 || (s - 1.0).abs() < 1e-4 => 1.0,
                 s => s,
             };
-            let collision = stage_object_collision(cache, &object, dir, &mut notes, scale)?;
+            let collision = if door { None } else { stage_object_collision(cache, &object, dir, &mut notes, scale)? };
             let mut entry = json!({
                 "kind": "scenery",
                 "asset": object.name(),
@@ -517,9 +660,108 @@ fn placements<'c>(
             if let Some(c) = collision {
                 entry["collision"] = json!(c);
             }
+            // A device's groups (power 0x34, position 0x36): a control
+            // (Zanzibar's keypad) sets its position group, and the machine
+            // of the same position group (the house gate) opens.
+            if group == "mach" || group == "ctrl" {
+                entry["h2_device"] = json!({"power_group": e.i16(0x34), "position_group": e.i16(0x36)});
+            }
+            // A machine placement's own flags (device 0x38: initially open,
+            // initially off, position reversed...; machine 0x3C: bit 0 does
+            // not operate automatically, bit 5 does not close
+            // automatically). Containment's base gates are doors marked not
+            // to operate automatically: only their switches move them.
+            if group == "mach" {
+                entry["h2_device"]["device_flags"] = json!(e.u32(0x38));
+                entry["h2_device"]["machine_flags"] = json!(e.u32(0x3C));
+            }
+            // A control's press sound (its device "open" sound, 0xDC: the
+            // keypad's button_push).
+            if group == "ctrl" {
+                if let Some(id) = object.root.tagref(0xDC).and_then(|r| cache.follow(r)).and_then(|t| sounds.sound(&t, false)) {
+                    entry["h2_device"]["press_sound"] = json!(id);
+                }
+            }
+            if door {
+                match crate::h2::door::opening(cache, &object) {
+                    Ok(o) => {
+                        let nodes: Vec<Value> = o
+                            .nodes
+                            .iter()
+                            .map(|n| json!({"name": n.name, "parent": n.parent, "t": n.translation, "r": n.rotation}))
+                            .collect();
+                        let poses: Vec<Value> = o
+                            .poses
+                            .iter()
+                            .map(|f| json!(f.iter().map(|(t, r)| json!([t, r])).collect::<Vec<_>>()))
+                            .collect();
+                        // The machine's own behaviour (mach: type 0x11C,
+                        // flags 0x11E, door open time 0x120; device:
+                        // automatic activation radius 0x118), for its
+                        // machines' tags.
+                        let r = object.root;
+                        entry["h2_door"] = json!({
+                            "frames": o.frames, "seconds": o.seconds, "nodes": nodes, "poses": poses,
+                            "machine": {
+                                "type": r.u16(0x11C), "flags": r.u16(0x11E), "door_open_time": r.f32(0x120),
+                                "automatic_radius": r.f32(0x118),
+                            },
+                        });
+                        let bsps = door_bsps(cache, &object, dir, &mut notes)?;
+                        entry["h2_door"]["collision"] =
+                            json!(bsps.iter().map(|(n, p)| json!({"node": n, "bsp": p})).collect::<Vec<_>>());
+                        // Its sounds (mach: open 0xDC, close 0xE4, opened
+                        // 0xEC, closed 0xF4), staged as one-shots.
+                        for (key, off) in [("open", 0xDCusize), ("close", 0xE4), ("opened", 0xEC), ("closed", 0xF4)] {
+                            if let Some(id) = object.root.tagref(off).and_then(|r| cache.follow(r)).and_then(|t| sounds.sound(&t, false)) {
+                                entry["h2_door"]["sounds"][key] = json!(id);
+                            }
+                        }
+                    }
+                    Err(why) => notes.push(format!("{}: its opening not read: {why}", object.name())),
+                }
+            }
             if group != "mach" {
                 if let Some(cc) = change_colors(&object, &e) {
                     entry["change_colors"] = cc;
+                }
+                // What Halo 2 does with it (crate::h2::props): a prop whose
+                // physics model has a moving rigid body is a physics object
+                // (tools/level/upgrade_ce_map.py makes it one); its damage
+                // info's vitality and responses, with the sounds and decals
+                // their effects play (staged as one-shots), say how it
+                // breaks; its functions are what its shaders animate by.
+                if let Some(p) = crate::h2::props::physics(cache, &object) {
+                    entry["h2_physics"] = json!({"mass": p.mass, "motion": p.motion, "bodies": p.bodies, "constraints": p.constraints});
+                }
+                if let Some(d) = crate::h2::props::damage(cache, &object) {
+                    let responses: Vec<Value> = d
+                        .responses
+                        .iter()
+                        .map(|r| {
+                            let mut v = json!({
+                                "section": r.section, "threshold": r.threshold, "flags": r.flags, "delay": r.delay,
+                                "effect": r.effect.as_ref().map(|t| t.name()),
+                                "damage_effect": r.damage_effect.as_ref().map(|t| t.name()),
+                            });
+                            if let Some(fx) = &r.effect {
+                                let snds: Vec<String> = crate::h2::props::references(cache, fx, b"snd!")
+                                    .iter()
+                                    .filter_map(|s| sounds.sound(s, false))
+                                    .collect();
+                                let decals: Vec<&str> =
+                                    crate::h2::props::references(cache, fx, b"deca").iter().map(|t| t.name()).collect();
+                                v["sounds"] = json!(snds);
+                                v["decals"] = json!(decals);
+                            }
+                            v
+                        })
+                        .collect();
+                    entry["h2_damage"] = json!({"vitality": d.vitality, "responses": responses});
+                }
+                let functions = crate::h2::props::functions(&object);
+                if !functions.is_empty() {
+                    entry["h2_functions"] = json!(functions);
                 }
             }
             if let Some(model) = object_model(cache, &object, &mut notes) {
@@ -544,7 +786,7 @@ fn placements<'c>(
             }
             sounds.object(&object, e.vec3(0x08), e.vec3(0x14));
             entries.push(entry);
-            count(summary, match group { "scen" => "scenery", "bloc" => "crate", _ => "machine" });
+            count(summary, match group { "scen" => "scenery", "bloc" => "crate", "ctrl" => "control", _ => "machine" });
         }
     }
 
@@ -635,12 +877,15 @@ fn placements<'c>(
     if !lifts.is_empty() {
         notes.push(format!("{} lift(s)", lifts.len()));
     }
+    let starting = starting_equipment(cache, root, &mut notes);
+    notes.push(format!("{} starting equipment entr{}", starting.len(), if starting.len() == 1 { "y" } else { "ies" }));
     summary.notes.extend(notes);
     Ok(json!({
         "world_unit_meters": 3.048,
         "rotation_convention": "halo_yaw_pitch_roll_radians",
         "entries": entries,
         "player_starts": player_starts,
+        "starting_equipment": starting,
         "netgame_flags": netgame_flags,
         "decals": decals,
         "lifts": lifts,
@@ -883,6 +1128,18 @@ fn stage_object_collision(
 /// `fog `: maximum density 0x0C, opaque distance 0x10, opaque depth 0x14
 /// (world units; Ascension's distance is 0: its fog thickens with depth
 /// alone), colour 0x24. Every multiplayer map has at most one plane.
+///
+/// The fog belongs to the clusters the BSP puts in it, not to everything
+/// under the plane: each cluster (0x9C, 0xB0 each) has a planar fog
+/// designator byte at 0x70, 0xFF for none, else the fog plane's index in its
+/// low seven bits (0x80 set on most; the main menu also has plain 0; what the
+/// high bit means is not known). Headlong's plane is its harbour's water
+/// surface, and only the harbour (1 of 65 clusters) is in it, while dry rooms
+/// elsewhere sit under its height; every Ascension cluster is in its cloud
+/// deck. `clusters` lists the clusters in the fog (`cluster_bounds`: their
+/// x, y and z ranges), and `leaf_clusters` each collision BSP leaf's cluster
+/// (sbsp 0x2C, 8 each, i16 at 0x00: the leaves match the collision BSP's one
+/// for one), so tools/level/split_planar_fog.py can find a surface's cluster.
 fn planar_fog(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, notes: &mut Vec<String>) -> Option<Value> {
     let plane = sbsp.root.block(0x64, 0x1C).get(0)?;
     let index = plane.i16(0);
@@ -893,6 +1150,19 @@ fn planar_fog(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, notes: &mut Vec<Str
     };
     let f = fog.root;
     let [i, j, k] = plane.vec3(0x04);
+    let all = sbsp.root.block(0x9C, 0xB0);
+    let designators: Vec<u8> = all.iter().map(|c| c.u8(0x70)).collect();
+    let clusters: Vec<usize> = (0..designators.len()).filter(|&c| designators[c] != 0xFF && designators[c] & 0x7F == 0).collect();
+    // Their bounds (x, y and z ranges at 0x54), for a surface no leaf claims.
+    let bounds: Vec<Vec<f32>> = clusters
+        .iter()
+        .filter_map(|&c| all.get(c))
+        .map(|c| (0..6).map(|k| c.f32(0x54 + 4 * k)).collect())
+        .collect();
+    let leaf_clusters: Vec<i16> = sbsp.root.block(0x2C, 8).iter().map(|l| l.i16(0)).collect();
+    if clusters.len() < designators.len() {
+        notes.push(format!("planar fog {}: {} of {} clusters are in it", fog.name(), clusters.len(), designators.len()));
+    }
     Some(json!({"planes": [{
         "tag": fog.name(),
         "plane": [i, j, k, plane.f32(0x10)],
@@ -900,6 +1170,10 @@ fn planar_fog(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, notes: &mut Vec<Str
         "max_density": f.f32(0x0C),
         "opaque_distance": f.f32(0x10),
         "opaque_depth": f.f32(0x14),
+        "clusters": clusters,
+        "cluster_bounds": bounds,
+        "cluster_count": designators.len(),
+        "leaf_clusters": leaf_clusters,
     }]}))
 }
 

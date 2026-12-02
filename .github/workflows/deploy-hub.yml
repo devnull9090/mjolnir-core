@@ -12,6 +12,14 @@ on:
       - 'defs/hce/tag-definitions.json'
       - '.github/workflows/deploy-hub.yml'
 
+# One deploy at a time. Two merges a minute apart ran two deploys, and the
+# later one changed the Worker while the earlier was setting its secrets:
+# "The Worker was modified concurrently" (2026-12-01). Queued, not
+# cancelled: a newer push waits, and the newest one always deploys.
+concurrency:
+  group: deploy-hub
+  cancel-in-progress: false
+
 jobs:
   deploy:
     name: Build & Deploy
@@ -59,9 +67,14 @@ jobs:
           DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
           DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          # Who the hub's admin notices go to (src/lib/api/notify.ts), comma
+          # separated. Left out while the repository secret is unset: no mail.
+          ADMIN_NOTIFY_EMAILS: ${{ secrets.ADMIN_NOTIFY_EMAILS }}
         run: |
           jq -n '{DISCORD_CLIENT_ID: env.DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET: env.DISCORD_CLIENT_SECRET,
-                  DISCORD_PUBLIC_KEY: env.DISCORD_PUBLIC_KEY, JWT_SECRET: env.JWT_SECRET}' > "$RUNNER_TEMP/secrets.json"
+                  DISCORD_PUBLIC_KEY: env.DISCORD_PUBLIC_KEY, JWT_SECRET: env.JWT_SECRET}
+                 + (if (env.ADMIN_NOTIFY_EMAILS // "") != "" then {ADMIN_NOTIFY_EMAILS: env.ADMIN_NOTIFY_EMAILS} else {} end)' \
+            > "$RUNNER_TEMP/secrets.json"
           pnpm exec wrangler versions secret bulk "$RUNNER_TEMP/secrets.json" --message "Secrets for the deploy of ${GITHUB_SHA::8}"
           rm -f "$RUNNER_TEMP/secrets.json"
 
@@ -72,3 +85,15 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy
+
+      # Semantic docs search reads a Vectorize index of the docs' chunks. The
+      # Worker fills it from the /docs-search.json it was just deployed with,
+      # and does nothing when the index already holds this build. The site is
+      # live either way (search falls back to keywords), so a failure here is
+      # reported and does not fail the deploy.
+      - name: Sync the docs search index
+        continue-on-error: true
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 600 \
+            --retry 3 --retry-delay 20 --retry-all-errors \
+            -X POST https://mjolnircore.com/api/v1/docs/search/sync

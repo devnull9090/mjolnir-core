@@ -14,10 +14,12 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
 - **`WBP_MJOLNIRScoreboard`**: shown while **Tab** (or the gamepad's View
   button) is held. It has the game type and map, the score to win (or the
   team scores in CTF and Team Slayer), and up to 16 players with score, kills
-  and deaths. Team games have separate Red and Blue sections, with team
-  totals and player counts; players without a reported team appear under
-  Awaiting assignment. Each section is sorted by score. A gold YOU marker
-  identifies the local player in addition to the row highlight.
+  and deaths. Team games have separate Red and Blue sections. Each team's row
+  gives its player count ("RED TEAM / 2 PLAYERS"), its score, and its
+  players' total kills and deaths, still counting players who left (#495).
+  Players without a reported team appear under Awaiting assignment. Each
+  section is sorted by score. A gold YOU marker identifies the local player
+  in addition to the row highlight.
 
 - **`WBP_MJOLNIRChat`**: match chat, above the kill feed (see
   [Chat](#chat) below).
@@ -37,6 +39,7 @@ again for the next match.
 | `/help` | everyone | the list, here |
 | `/players` | everyone | who is in the match |
 | `/bench` | everyone | time this map with and without its foliage (about a minute, camera held) and send it to the hub for the MJOLNIR team ([performance.md](performance.md)); needs the launcher signed in; runs on the player's own machine |
+| `/sounds` (`/mixer`) | everyone | open the sound mixer over the match: a slider for each of the map's sounds, kept for that map on the player's own PC ([sound_mixer.md](sound_mixer.md)); runs on the player's own machine |
 | `/suicide` (`/respawn`) | everyone | kill your player, to respawn when stuck |
 | `/kick <player>` | host | MJOLNIRLobby's kick |
 | `/ban <player>` | host | kick, and keep them out (`bans.json`) |

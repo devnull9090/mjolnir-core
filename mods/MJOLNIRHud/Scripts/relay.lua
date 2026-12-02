@@ -107,27 +107,38 @@ function Relay.decode(text, t)
     return out
 end
 
---- Whether `inc` was already taken: the same incident (name, cause, effect)
---- from another source (the machine's own handler, this relay, the level
---- loader's sound relay) within WINDOW seconds. Two from one source are two
---- incidents (a quick respawn can die twice to the same killer). Records it
---- when not. `recent` is the match's own table.
+--- Whether `inc` was already taken: a copy of an incident (same name, cause
+--- and effect) already taken within WINDOW seconds that this source has not
+--- brought yet. Each source (the machine's own handler, this relay, the level
+--- loader's sound relay) brings one copy of an incident, so a capture can come
+--- three times; two from one source are two incidents (a quick respawn can die
+--- twice to the same killer). A copy that matches nothing is a new incident,
+--- taken and recorded. `recent` is the match's own table.
+---
+--- Each incident taken is one record, marked with every source whose copy it
+--- has had; a copy goes to the oldest record still missing its source. The
+--- earlier way removed a record at its first match, so a capture's third copy
+--- found nothing and was taken again (#486, #487).
 function Relay.seen(recent, inc)
     local key = inc.name .. "|" .. tostring(inc.cause) .. "|" .. tostring(inc.effect)
     if BY_VALUE[inc.name] then key = key .. "|" .. tostring(inc.value) end
     local source = inc.source or (inc.relayed and "feed" or "own")
     local list = recent[key] or {}
     recent[key] = list
+    local match
     for i = #list, 1, -1 do
         local r = list[i]
         if math.abs(inc.at - r.at) >= Relay.WINDOW then
             table.remove(list, i)
-        elseif r.source ~= source then
-            table.remove(list, i)
-            return true
+        elseif not r.from[source] then
+            match = r -- walking back, the last one found is the oldest
         end
     end
-    list[#list + 1] = { at = inc.at, source = source }
+    if match then
+        match.from[source] = true
+        return true
+    end
+    list[#list + 1] = { at = inc.at, from = { [source] = true } }
     return false
 end
 

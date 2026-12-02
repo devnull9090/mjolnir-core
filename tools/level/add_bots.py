@@ -41,7 +41,7 @@ BOTS = os.path.join(REPO, "defs", "level", "bots.json")
 # (landscape, effects, shadow_shell, flux ...).
 BAKE_KEYS = {"schema_version", "name", "title", "author", "description", "canvas", "multiplayer", "variant",
              "game", "modes", "environment", "blam", "decor", "markers", "ctf", "health_pack", "vehicle_sets",
-             "foliage"}
+             "foliage", "starting_equipment"}
 MACHINE = re.compile(r"-MJOLNIRMACH-[A-Z0-9]{3}-")
 
 
@@ -122,7 +122,7 @@ def one(pack, a, defaults):
     z.extractall(unpacked)
     names = z.namelist()
     known = {"mjolnir.json", "signature.json", "docs/README.md", "map/level.json", "map/registration.json",
-             "map/bots.json"}
+             "map/bots.json", "map/vehicle_sounds.json"}
     with open(os.path.join(unpacked, "map", "level.json"), encoding="utf-8") as stream:
         level = json.load(stream)
     water = flux_members(z, level)
@@ -145,6 +145,15 @@ def one(pack, a, defaults):
         index = (blam.get("active_bsps") or [None])[0]
     if index is None:
         sys.exit(f"{code}: the level names no BSP (single_bsp / active_bsps)")
+    # A level's own script compiles beside its level; the pack carries only
+    # the compiled result, so the source comes from this repository, as
+    # add_objectives.py takes it (Yoyorast's gates and buttons, yoy.hsc).
+    script = blam.get("script")
+    if script:
+        source = os.path.join(REPO, "tools", "level", "data", script)
+        if not os.path.exists(source):
+            sys.exit(f"{code}: blam.script {script} is not in tools/level/data")
+        shutil.copyfile(source, os.path.join(w, script))
     bake_file = os.path.join(w, f"{code.lower()}.level.json")
     with open(bake_file, "w", encoding="utf-8") as stream:
         json.dump(bake_level, stream, indent=1)
@@ -210,6 +219,9 @@ def one(pack, a, defaults):
         return None
 
     # Stage the pack as `map pack` reads a conversion folder.
+    replaced = {os.path.basename(f): f for f in a.replace if f"content/{os.path.basename(f)}" in names}
+    for f in replaced:
+        print(f"  replace content/{f} <- {replaced[f]}", flush=True)
     stage = os.path.join(w, "stage")
     os.makedirs(os.path.join(stage, "machines"), exist_ok=True)
     for f in glob.glob(os.path.join(content, "*.utoc")):
@@ -220,10 +232,15 @@ def one(pack, a, defaults):
             continue
         to = os.path.join(stage, "machines") if MACHINE.search(s) else stage
         for e in ("utoc", "ucas"):
-            shutil.copyfile(os.path.join(content, f"{s}.{e}"), os.path.join(to, f"{s}.{e}"))
+            # A rebuilt container (--replace) in place of the pack's own.
+            source = replaced.get(f"{s}.{e}", os.path.join(content, f"{s}.{e}"))
+            shutil.copyfile(source, os.path.join(to, f"{s}.{e}"))
     shutil.copyfile(os.path.join(unpacked, "map", "level.json"), os.path.join(stage, f"{code.lower()}.level.json"))
     shutil.copyfile(os.path.join(unpacked, "map", "registration.json"), os.path.join(stage, f"{code}.registration.json"))
     shutil.copyfile(bots_file, os.path.join(stage, f"{code}.bots.json"))
+    # A custom vehicle's engine sounds (Yoyorast's Mongoose), packed as is.
+    if "map/vehicle_sounds.json" in names:
+        shutil.copyfile(os.path.join(unpacked, "map", "vehicle_sounds.json"), os.path.join(stage, "vehicle_sounds.json"))
     if foliage:
         shutil.copyfile(os.path.join(unpacked, "map", foliage), os.path.join(stage, foliage))
     if os.path.isdir(os.path.join(unpacked, "map", "decals")):
@@ -236,8 +253,14 @@ def one(pack, a, defaults):
 
     os.makedirs(a.out, exist_ok=True)
     archive = os.path.join(a.out, f"{slug}-{version}.mjolnir")
+    runtime = a.runtime
+    if runtime == "keep":
+        dep = next((d for d in manifest.get("deps", []) if d.get("slug") == "mjolnir-ce-runtime"), None)
+        if not dep:
+            sys.exit(f"{code}: --runtime keep, but the pack names no mjolnir-ce-runtime range")
+        runtime = dep["range"]
     cmd = [CLI, "map", "pack", stage, "--code", code, "--version", version, "--slug", slug,
-           "--name", manifest["name"], "--summary", manifest.get("summary", ""), "--runtime", a.runtime,
+           "--name", manifest["name"], "--summary", manifest.get("summary", ""), "--runtime", runtime,
            "--game", m.get("game", "halo1"), "--out", archive]
     if m.get("size"):
         cmd += ["--size", m["size"]]
@@ -259,8 +282,8 @@ def one(pack, a, defaults):
     changed = {n for n in set(old) | set(got) if old.get(n) != got.get(n)}
     if "map/bots.json" not in got:
         sys.exit(f"{code}: the new pack has no map/bots.json")
-    if f"content/{stem}.ucas" not in changed or changed - {f"content/{stem}.ucas", f"content/{stem}.utoc",
-                                                             "map/bots.json"}:
+    may = {f"content/{stem}.ucas", f"content/{stem}.utoc", "map/bots.json"} | {f"content/{f}" for f in replaced}
+    if f"content/{stem}.ucas" not in changed or changed - may:
         sys.exit(f"{code}: the new pack differs from the old in {changed}")
     print(f"  {archive}: {os.path.getsize(archive) / 2 ** 20:.1f} MiB", flush=True)
     return archive
@@ -271,7 +294,11 @@ def main():
     ap.add_argument("packs", nargs="+")
     ap.add_argument("--version", help="the new version (one map); else --version-bump of each pack's")
     ap.add_argument("--version-bump", choices=("major", "minor", "patch"), default="minor")
-    ap.add_argument("--runtime", required=True, help="the runtime pack range with the bot characters")
+    ap.add_argument("--runtime", required=True,
+                    help="the runtime pack range with the bot characters, or `keep` for each pack's own")
+    ap.add_argument("--replace", action="append", default=[], metavar="FILE",
+                    help="a rebuilt container file (.utoc/.ucas) packed in place of the pack's own of that "
+                         "name, in packs that have one (a re-cooked MJOLNIRCOOK-<CODE>); may repeat")
     ap.add_argument("--work", default="C:/haloce/ce_conversions/bots/work")
     ap.add_argument("--out", default="C:/haloce/ce_conversions/bots/packs")
     ap.add_argument("--paks", default=os.environ.get("HCE_PAKS"))

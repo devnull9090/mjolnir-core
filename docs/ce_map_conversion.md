@@ -3,7 +3,9 @@
 **Status:** 2026-10-21. The 19 stock maps and the Custom Edition maps
 Yoyorast Island and Coldsnap convert with the one command below. A converted
 map is hosted from the main menu's MULTIPLAYER entry (MJOLNIRLobby, "Playing
-it"), and kills score and are recorded (two PCs, 2026-10-03).
+it"), and kills score and are recorded (two PCs, 2026-10-03). **Update 2026-11-21:** the same
+script also converts MCC's Halo 2 maps, staged by `mjolnir cache stage` instead of halo2ue
+([h2_map_conversion.md](h2_map_conversion.md)).
 `tools/level/upgrade_ce_map.py` takes a converted map further ("Upgraded
 maps"). First verified in game on 2026-09-30, on Blood Gulch and Sidewinder,
 started from the menu with nothing done by hand: own collision at CE
@@ -22,7 +24,13 @@ tools/level/convert_ce_map.sh maps/bloodgulch.map BGL out/bgl --install
 
 `CODE` is the new scenario's three-character codename. `--install` writes the
 containers into the game and the level file into MJOLNIRLevelLoader; without
-it everything lands in the output folder.
+it everything lands in the output folder. Those containers are loose files: if
+the same map is also installed from the hub, the hub's copy wins (launcher
+0.24.0 and newer). Disable the hub map while testing, or install the build with
+`mjolnir dev install` ([chunk_numbering.md](chunk_numbering.md)).
+
+Step 1 needs `halo2ue-export`, from the separate HalcyonRing project; it is not
+part of this repository. The script finds it through `HALO2UE_EXPORT`.
 
 ### Custom Edition maps
 
@@ -48,7 +56,8 @@ menu name. Three things differ from the stock maps:
 - **Custom vehicles** the tag map does not list are placed by the CE vehicle
   type halo2ue stages (`vehicle_type`): jeep as warthog, tank as scorpion,
   scout as ghost, fighter as banshee, turret as shade (`vehicle_types` in
-  `defs/level/ce-tag-map.json`).
+  `defs/level/ce-tag-map.json`). A custom vehicle can also run as itself,
+  cloned from a shipped one: see [custom_vehicles.md](custom_vehicles.md).
 - **Big BSPs.** Coldsnap's BSP is 35,173 surfaces once its polygons are split
   into triangles, past a definition's 32,767. Where triangles do not fit, the
   split makes quads instead (32,257); see
@@ -622,7 +631,21 @@ from its `BlamPlayerStateComponent` (`BlamAbsolutePlayerIndex`: 0 on the
 host, the joiner's own slot on a fireteam client; 2026-10-01).
 
 The waves are loaded when the level is furnished, and the hook only queues
-the event; a 100 ms game-thread loop plays it. Loading and playing inside
+the event; a 100 ms game-thread loop plays it. Voice lines (the tag's path is
+`sound\dialog\...`, cooked as `sound_dialog_*`) then go through the announcer
+queue (`MJOLNIRLevelLoader/Scripts/announcer.lua`):
+- **Bursts collapse.** A line waits 0.35 s, so a burst can settle. A
+  higher multi-kill or spree replaces a waiting one: one grenade into a
+  squad says "Overkill", not the four lines before it.
+- **One at a time.** Lines play in turn, each for the wave's own `Duration`.
+  The queue never talks over MJOLNIRHud's Warfare voice, because both keep
+  the shared variable `MJOLNIR.voiceUntil`.
+- **Stale lines drop.** A line kept waiting more than 2.5 s is dropped,
+  apart from a game's start and `game_over`.
+- **Effects don't wait.** Respawn ticks, pickups and teleports play at once.
+
+The engine's sound concurrency was not enough on its own: it can stop or
+refuse a sound but not hold one for later. Loading and playing inside
 the hook froze the game on the first teleport. No game-start event is
 raised on a converted map, so the game type's announcement ("Slayer",
 "King of the Hill" and so on) plays once per match, picked by the variant
@@ -917,6 +940,245 @@ spawn flag the simulation needs for a first spawn is the scenery tag's
 (`player_spawn`), not the placement's, so a respawn-only start would need a
 second spawn tag in the runtime pack.
 
+### Pickups by game type
+
+Netgame equipment lists game types the way player starts do, and both games
+place a pickup only in the games it lists. 229 of the 975 pickups on CE's
+stock maps are limited so (Wizard, Derelict, Infinity, Prisoner and Longest
+stack a CTF layout and a layout for everything else on one map), and 9 of
+Halo 2's 1,197. Until 2026-11-28 a converted map placed all of them in every
+game.
+
+The spawn sets' mechanism does it, with nothing new in the variants or the
+loader:
+
+- `gen_ce_level.py` (`item_families`) turns the placement's game types into
+  families. A pickup every family plays with is placed as before.
+- Any other pickup is placed hidden ("hide unless megalo required") under the
+  label of the set its families make, from the same `spawn_set_<k>` pool, and
+  shares a label with spawn points the same families use (`set_label`). The
+  level's `spawn_sets` lists every set, so the loader's standing spawn-set
+  filters place the pickups too. A set may hold `ctf` here: the CTF and
+  Assault variants then get its filter like any other.
+- A pickup no family plays with (CE's Terminator, Halo 2's Territories) is
+  not placed.
+- How the engines read the list: a slot naming the game, 12 every game, 13
+  every game but CTF, 14 every game but CTF and Race. Halo 2 counts Assault
+  as CTF in all of these and reads 14 as 13 (halo2.dll 0x698ff0; CE:
+  halo1.dll 0xaa260c). An entry that lists no game type is placed in none.
+- Filters stay inside the variant's 16 on every stock map with CE's default
+  vehicle sets: the most is Infinity's 14 (CTF and Oddball).
+
+Health packs are spots a script fills, labelled for the script, so a health
+pack limited to some game types (Battle Creek's, Longest's) is still placed
+in all of them.
+
+Respawn times follow the tags: the placement's own, else its collection's,
+else 30 seconds, plus the spread. Halo 2's vehicles are netgame equipment
+too and now take their own times (10 seconds on most, 180 on Containment's
+Scorpions) and their "respawn on empty" time as the abandonment time, where
+they had a flat 30 seconds. A Halo 2 placement with a negative time appears
+once and never again (Uplift's two overshields), which a spawn time of 0 says
+here. Two things the game cannot say per placement are left to its own tags:
+whether the timer starts when the pickup is taken or when it is gone (the
+tag's spawn timer type), and Halo 2's flag that deletes the old object when
+the new one spawns.
+
+The game's battle rifle is the one weapon whose tag differs from the rest
+there: its multiplayer object is of type "ordinary" with the timer starting
+"on death", where every other weapon is of type "weapon" and starts "on
+disturbance". Measured on Lockout (2026-11-28): a sniper rifle taken from its
+spot had a new one there 42 seconds later, its spawn time, while the first
+was still in hand. A battle rifle taken from its spot had none after 90
+seconds in hand; once it was dropped and destroyed, a new one was there
+within 45 seconds. Halo 2 starts the timer of most of its battle rifles on
+pickup.
+
+So the CE runtime pack ships that weapon tag with the other weapons'
+settings. `tools/level/build_weapon_respawn.py` (run by
+`build_ce_runtime.sh`) reads the multiplayer object of every weapon in the
+game's multiplayer weapon list, takes the first that is set up as a weapon as
+its reference, and packs an override of any that is not with the reference's
+type, timer start and default times: `pakchunk990-MJOLNIRWRESPAWN-<type>_P`.
+Today that is the battle rifle alone; nothing names it, so a weapon a later
+update ships half set up is caught the same way. With it installed
+(Lockout, 2026-11-28) a battle rifle taken at 01:46:07 had a new one on its
+spot between 25 and 50 seconds later, its spawn time being 45, while the
+first was still in hand. It is an override of a shipped tag, so a game update
+that changes the battle rifle needs the runtime rebuilt, as for the object
+type list.
+
+A collection of several permutations is drawn from by weight at every spawn
+(Coagulation's two `group_all_powerups`: overshield 90, camouflage 70). One
+placement here is one object, so the likeliest goes in; the staging keeps the
+rest (`collection_permutations`).
+
+### Starting equipment
+
+Both games keep what a player spawns holding in the scenario, by game type
+(CE scnr +0x390, Halo 2 scnr +0x128): each entry lists game types, up to six
+item collections and two flags. Until 2026-11-28 no conversion read it, and
+every map spawned players with the assault rifle and the canvas mission's
+four fragmentation grenades.
+
+What the engines do with it (CE: halo1.dll 0xaa6084 and 0xaa5ef8; Halo 2:
+halo2.dll 0x68ab10 and 0x6aa460):
+
+- A player takes the first entry that lists the game. The weapons are the
+  first collection's and the next collection's that gives a different one, so
+  two at most.
+- The grenades start from a default and the entry's flags change them: bit 0
+  takes them away, bit 1 turns them into plasma grenades. Halo 2's default is
+  two fragmentation grenades. CE's is the globals' grenade list: with the
+  stock globals, the fragmentation maximum, which is 4 up to four players, 2
+  from five to eight and 1 beyond. A variant's traits hold one count for the
+  match, so a CE map gives the middle tier, 2, which is also the globals' own
+  multiplayer spawn count.
+- CE with no entry for the game hands out the first and fifth weapons of its
+  globals' weapon list, the assault rifle and the pistol (Rat Race has no
+  entries at all). Halo 2 has no such rule, and each of its 25 maps has one
+  entry for every game.
+- A game variant can replace either weapon. The map's own kit is the
+  default here, as it is in both games: CE's "custom" starting equipment,
+  Halo 2's "map default".
+- CE's other choice is "generic". Its own menu describes the two: custom,
+  "You will start the game with the weapon set that the map designers custom
+  tailored for it"; generic, "Use the generic starting weapons across all
+  maps." A generic variant (flag 0x20; halo1.dll 0xaa6084) skips the
+  scenario's entries, and the player keeps what the multiplayer biped's own
+  tag carries: the unit's weapons block of `characters\cyborg_mp\cyborg_mp`,
+  an assault rifle and a pistol, with the globals' grenades.
+- Which game types use which: of the 38 variants MCC ships for Halo 1
+  (`halo1/game_variants`, flags at +0x38) six are generic: Classic Slayer Pro,
+  CTF Pro and King Pro, whose menu descriptions end "Start with Pistol, AR
+  and Grenades", Classic Rockets and Snipers, and Team Oddball. Slayer, CTF,
+  King, Oddball, Juggernaut, Race and Assault, and their Classic forms, take
+  the map's kit and say nothing of weapons. So Slayer on Blood Gulch did
+  start with a plasma pistol and no grenades, and CTF there with an assault
+  rifle and a pistol; "Slayer Pro" is where the assault rifle and pistol on
+  every map came from.
+
+Halo 2's kits: the SMG on 22 maps; the plasma rifle on Midship (plasma
+grenades) and Waterworks; the battle rifle and SMG on Tombstone; no grenades
+on Backwash and plasma grenades on Gemini. CE's differ by game on nearly
+every map: Blood Gulch gives CTF the assault rifle and pistol and every
+other game a plasma pistol and no grenades; Wizard gives CTF a shotgun and
+King a needler.
+
+Halo 2 also has "player starting profile" entries (scnr +0xF8) on six maps.
+They are campaign leftovers that multiplayer does not read: Turf's names a
+battle rifle and SMG with 100 grenades of each kind, where its starting
+equipment, and the game, give an SMG.
+
+How it reaches the game:
+
+1. **Staging.** `mjolnir cache stage` writes every Halo 2 entry into
+   `placement.json` (`starting_equipment`, each collection with all its
+   permutations). halo2ue does not stage CE's, so
+   `tools/level/ce_starting_equipment.py` reads the map itself and writes
+   `starting_equipment.json` beside the placements, with the globals'
+   grenade counts and fallback weapons (`convert_ce_map.sh` runs it when it
+   is given a `.map`).
+2. **The level file.** `gen_ce_level.py` (`starting_kits`) writes the
+   level's `starting_equipment`: one kit per entry, with the families that
+   take it (each family keeps the first entry naming it), the weapons through
+   the tag map, the grenade counts, and for CE the fallback kit for the
+   families no entry lists.
+3. **The scenario.** The simulation equips a multiplayer spawn from the
+   scenario's first player starting profile and replaces a weapon only where
+   the variant's traits name one (`0x189b50`: the kit starts as "the map's",
+   the traits override it, profile 0 fills what is left). So `level bake`
+   writes the kit most families take into profile 0: the two weapons, each
+   with its own tag's rounds, and the grenade counts. Every scenario baked
+   before this still carries the canvas mission's profile there (an assault
+   rifle, a plasma rifle and four fragmentation grenades).
+4. **The host's choice.** GAME SETTINGS has CE's STARTING EQUIPMENT option
+   (MJOLNIRLobby 0.35.0): CUSTOM, the default, is the map's kit; GENERIC is
+   CE's generic kit, which `gen_ce_level.py` (`generic_kit`) writes into a CE
+   map's level as `generic_equipment` from the biped's weapons that
+   `ce_starting_equipment.py` staged. GENERIC travels as `kit=1` on the
+   settings line, and only then: a line without the key means CUSTOM, so an
+   older loader still reads it. A Halo 2 map has no generic kit and keeps
+   its own.
+
+   Halo 2's own choice is there too (MJOLNIRLobby 0.36.0): PRIMARY WEAPON
+   and SECONDARY WEAPON, each MAP DEFAULT, NONE or a weapon of the game's
+   multiplayer weapon list. A named weapon travels as the variant's own
+   trait value (`trait.primary_weapon`, `trait.secondary_weapon`: the
+   weapon's place in the list, 255 for none), and MAP DEFAULT writes
+   nothing. The loader needed no change: it writes the kit first and the
+   host's line after it, so a named weapon replaces the kit's on any map,
+   CUSTOM or GENERIC, with a kit or without. Seen on two PCs (2026-11-28):
+   Lockout, whose kit is an SMG, with a battle rifle and a magnum; Blood
+   Gulch CTF, whose kit is an assault rifle and a pistol, with NONE and a
+   shotgun, each player holding the shotgun alone. The other thirteen
+   weapons were each spawned with once, alone on Lockout, two a match: every
+   value gave the weapon the option names. Place 13, FUEL ROD GUN, is the
+   game's `flak_cannon` tag.
+5. **The variant.** The shipped variants still name the assault rifle, so a
+   map without a kit plays as before. When a match starts,
+   MJOLNIRLevelLoader writes the traits of the kit for the game's family into
+   the variant it stages (`VariantSettings.kitSettings`), before the host's
+   own settings: "the map's" (-2) for the profile's kit, and for any other
+   kit its weapons by their place in the game's multiplayer weapon list
+   (`trait_weapons` in `defs/level/palette-map.json`) and the grenade
+   trait's own count. With GENERIC it writes the generic kit's instead. Each
+   machine works this out from the same level file and settings line.
+
+Measured 2026-11-28 on PC 1, on packs `add_netgame.py` made from the
+installed releases:
+
+- Lockout, Slayer: the loader logged "starting kit smg, 2 frag, 0 plasma
+  (the map's starting profile)"; the host spawned holding an SMG with 60
+  rounds loaded and 240 in reserve and two fragmentation grenades, and
+  respawned with the same after a death. With PC 3 joining, each machine's
+  simulation had both players holding an SMG, and the joiner's loader logged
+  the same kit.
+- Tombstone: a battle rifle (36 and 72) and an SMG. Midship: a plasma rifle,
+  no fragmentation and two plasma grenades. Backwash: an SMG and no grenades.
+- Blood Gulch, CTF: the staged variant's traits read 0, 3 and 4, and the host
+  held an assault rifle and a pistol with two fragmentation grenades. Slayer:
+  a plasma pistol and no grenades.
+- Backwash's energy sword, which Halo 2 places in CTF, Slayer, Oddball and
+  Juggernaut, was absent in King and present in Slayer ("spawn sets 1").
+- Wizard, whose tags stack two layouts: CTF placed its 2 assault rifles, 4
+  pistols, 2 plasma rifles, 2 rocket launchers, 2 shotguns and 2 active
+  camouflages, and gave the host a shotgun and no grenades; Slayer placed 1
+  assault rifle, 2 pistols, 2 needlers, 1 plasma rifle, 2 active camouflages
+  and 2 overshields, and gave a plasma pistol and no grenades. Neither placed
+  the other's. That is a set holding `ctf`, filtered beside the CTF variant's
+  own six.
+- The pickups the tag map newly names all came in with Unreal actors of
+  their own: the battle rifle, the red plasma rifle, the needle rifle, the
+  sentinel gun, the ammo box, and battle rifle and shotgun ammo.
+
+`tools/level/add_netgame.py` carries all of this into a published pack: it
+takes the weapons, equipment, vehicle times, sets and kits of a freshly
+generated level, keeps everything else the pack ships, and rebakes the
+scenario alone.
+
+A rebuild through `tools/level/upgrade_ce_map.py` starts from the
+conversion's base level, which predates all of this. So each map in
+`ce_upgrade_maps.json` names its fresh level as `netgame_level`, and the
+rebuild splices those lanes into the base level the same way
+(`add_netgame.splice`, written beside the base level as
+`<stem>.netgame.level.json`). A base level with no starting kit and no
+`netgame_level` stops the rebuild, unless the map says why it has none
+(`no_netgame`: Yoyorast's tags can't be read for its kit, #473). Before
+this, the next rebuild of any of these maps would have shipped without
+kits or pickup sets (#474).
+
+Not done: CE's weapon sets are not in GAME SETTINGS, which also change a
+generic kit (Classic Rockets starts everyone with a rocket launcher); Halo
+2's "random" starting weapon is not offered, the value being untried; and
+bots keep the weapons their squads were baked with.
+
+FORGE runs the sandbox engine's own variant, which the loader does not
+patch. A FORGE player still spawns with the kit baked into the scenario's
+first starting profile, the one most of the map's game types share: on Blood
+Gulch (2026-11-28) a plasma pistol and no grenades. The host's STARTING
+EQUIPMENT choice does not reach it.
+
 ### Health packs
 
 This game ships no health pack (no object, no Unreal asset, none placed in
@@ -954,8 +1216,8 @@ distance), at the same numbers in CU4's decoder.
 
 `tools/level/ce_objectives.py` places CE's `HillFlag` polygons and
 `OddballSpawn` flags as labelled markers and adds `koth` and `oddball` to the
-map's `modes` when it has them. [game_modes.md](game_modes.md), section 3.4,
-has the rules, the tests and what shipping them takes.
+map's `modes` when it has them. King and Oddball ship since mods 0.44.0;
+[game_modes.md](game_modes.md), section 3.4, has the rules and the tests.
 
 ## Playing it
 
@@ -990,7 +1252,8 @@ loading screen (waiting for the player pawn left converted maps black for
 
 `python tools/level/upgrade_ce_map.py <CODE>` takes a converted map through
 the B30 pipeline, for each map in `tools/level/ce_upgrade_maps.json` (TST,
-BGL, DTI, YOY, ICE, SDW, TMB, INF, GPH, BCK, RAT, DCN). Its stages, which
+BGL, DTI, YOY, ICE, SDW, TMB, INF, GPH, BCK, RAT, DCN, and the Halo 2 maps COA,
+CNT, ASC and ZAN). Its stages, which
 `--stages` picks from: `land` (a Landscape from the ground's heights),
 `foliage` (the game's grass and debris), `swap` (B30's own rocks and trees
 for CE's natural scenery), `collision` (their hulls, `b30_collision.py`, in
@@ -1173,6 +1436,8 @@ rebuilds.
   and `--score N --out .../MJOLNIRLevelLoader/variants/slayer.mglo` changes
   the score to win). Without the file the map runs the empty default
   variant: players spawn, nothing scores. `--mode tick` scores every player
-  every tick, a smoke test for the interpreter. Team Slayer, Oddball and
-  King have entries in the lobby's mode list but no variant yet, so the
-  lobby does not offer them.
+  every tick, a smoke test for the interpreter. **Update 2026-11-21:** the mods release
+  now ships seventeen variants: Slayer, Team Slayer, CTF, Assault, King, Crazy
+  King, Team King, Oddball, Team Oddball, Juggernaut, Stalker, Reverse Tag,
+  Race, Team Race, Rally, Team Rally and Pelican Warfare. The lobby offers a
+  game type on a map whose `modes` lists it.

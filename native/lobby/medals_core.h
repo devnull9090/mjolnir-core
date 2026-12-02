@@ -212,10 +212,41 @@ static int medals_find(const char *name) {
     return -1;
 }
 
-/* Takes incident `name` if it is a medal: 1 when taken, 0 otherwise. */
+/* Medals a player earns against other players only (#491). A medal for a
+   kill or an assist names its victim as the incident's effect: in six
+   player-vs-player matches on the hub (2026-11-28/29, 366 kills) every
+   multi-kill, spree, headshot, assist, Avenger, Revenge and the rest had
+   one. Against the AI of a Pelican Warfare wave the effect is -1 (62 of 74
+   kills there, with their headshots and multi-kills), and those medals put
+   a line in everyone's feed. So a medal whose incident should name a victim
+   and names none is not counted. The medals below are kept whatever the
+   effect: earned for something other than a kill (a capture, a hill, a
+   survival, Close Call, which had no victim in those matches), or not known
+   to name one. A lobby bot is a player here: MJOLNIRHud names it by its
+   seat before the medal comes in. */
+static const char *const MEDALS_NO_VICTIM[] = {
+    "flag_scored", "bomb_planted",  "inf_last_man", "infection_survive", "koth_spree",
+    "extermination", "perfection",  "skullamanjaro", "close_call",      "lifesaver",
+    "highjack",    "skyjack",       "second_wind",   "firebird",        "yoink",
+    "showstopper", "wingman_5x",    "wingman_10x",   "wingman_15x",     "wheelman_5x",
+    "wheelman_10x", "wheelman_15x", "driver_assist_gunner", "emp_assist",
+};
+#define MEDALS_NO_VICTIM_COUNT ((int)(sizeof MEDALS_NO_VICTIM / sizeof MEDALS_NO_VICTIM[0]))
+
+/* Whether medal `def` counts only with a victim (an effect of 0 or more). */
+static int medals_needs_victim(int def) {
+    if (def < 0 || def >= MEDALS_COUNT) return 0;
+    for (int i = 0; i < MEDALS_NO_VICTIM_COUNT; i++)
+        if (strcmp(MEDALS_NO_VICTIM[i], MEDALS[def].incident) == 0) return 0;
+    return 1;
+}
+
+/* Takes incident `name` if it is a medal: 1 when taken, 0 otherwise (not a
+   medal, or a kill medal with no player victim). */
 static int medals_add(medals_state *s, const char *name, int cause, int effect, double at) {
     int def = medals_find(name);
     if (def < 0) return 0;
+    if (effect < 0 && medals_needs_victim(def)) return 0;
     if (s->pending_count >= MEDALS_PENDING) {
         s->dropped++;
         return 1;

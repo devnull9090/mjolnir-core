@@ -32,6 +32,37 @@
       "bucket_name": "mjolnir-releases"
     }
   ],
+  // Semantic docs search (src/lib/api/docs-search.ts): Workers AI embeds the
+  // docs' chunks and a query, Vectorize holds the vectors. The index has to
+  // exist before a deploy that names it, or the deploy is refused:
+  //   wrangler vectorize create mjolnir-docs --dimensions=1024 --metric=cosine
+  // 1024 is what @cf/baai/bge-m3 embeds to; another model means another index.
+  // `remote` is read by local dev only: neither has a local simulation, so a
+  // dev session that asks for remote bindings (MJ_REMOTE_BINDINGS=1, see
+  // next.config.ts) reaches the real ones, and any other leaves them unconnected.
+  "ai": {
+    "binding": "AI",
+    "remote": true
+  },
+  "vectorize": [
+    {
+      "binding": "DOCS_INDEX",
+      "index_name": "mjolnir-docs",
+      "remote": true
+    }
+  ],
+  // Mail to the admins (src/lib/api/notify.ts): today, a notice when a
+  // player sends developer logs from the launcher. Cloudflare Email Service,
+  // sending from the mjolnircore.com domain. The recipients are the
+  // ADMIN_NOTIFY_EMAILS secret (deploy-hub.yml), never this file. `remote`:
+  // local dev reaches the real binding only with MJ_REMOTE_BINDINGS=1, and
+  // the code carries on without it.
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "remote": true
+    }
+  ],
   "vars": {
     "SITE_URL": "https://mjolnircore.com",
     // Content uploads must carry a verifiable author signature: the
@@ -40,9 +71,14 @@
     // Lives here rather than as a secret so the policy is visible and
     // deploys atomically with the worker (docs/mod_signing_design.md).
     "REQUIRE_SIGNED_UPLOADS": "1",
+    // The mods bucket's public host. A release download redirects here
+    // rather than streaming the archive through the Worker.
+    "MODS_PUBLIC_URL": "https://user-content.mjolnircore.com",
     // The platform's one super admin, by Discord snowflake. The OAuth
     // callback grants this account the admin role on every login, so the
     // seat survives database resets and works before first sign-in.
-    "SUPER_ADMIN_DISCORD_ID": "867190209217429514"
+    "SUPER_ADMIN_DISCORD_ID": "867190209217429514",
+    // The admin notices' sender (notify.ts).
+    "NOTIFY_FROM": "hub@mjolnircore.com"
   }
 }

@@ -8,7 +8,8 @@ launcher installs them with their dependencies and registers them
 (`apps/launcher/src-tauri/src/maps.rs`), and the 19 classic maps and the CE
 runtime pack are published, the remastered maps as 2.x releases of the same
 listings. The tag editor's map publishing and the Rust cook (Phase 5)
-remain: see [Phases](#phases).
+remain: see [Phases](#phases). **Update 2026-11-21:** Halo 2 maps, Custom Edition
+conversions, Forge maps and Pelican Warfare are published the same way.
 
 Converted Halo CE maps ([ce_map_conversion.md](ce_map_conversion.md)) reach
 players the way texture swaps and tag edits do. Each map is baked ahead of
@@ -51,8 +52,8 @@ content/
   pakchunk986-MJOLNIRMESH-<CODE>_P.ucas
   pakchunk985-MJOLNIRCOOK-<CODE>_P.utoc   the map's cooked CE textures, lightmaps and
   pakchunk985-MJOLNIRCOOK-<CODE>_P.ucas   ambient sounds
-  pakchunk<N>-MJOLNIRLAND-<CODE>_P.utoc   a remastered map's landscape world; it has a
-  pakchunk<N>-MJOLNIRLAND-<CODE>_P.ucas   shader library, so it keeps its chunk number
+  pakchunk<N>-MJOLNIRLAND-<CODE>_P.utoc   a remastered map's landscape world, with a
+  pakchunk<N>-MJOLNIRLAND-<CODE>_P.ucas   shader library the launcher renumbers with it
   pakchunk996-MJOLNIRBANK-<CODE>_P/<id>.bnk   a vehicle's Wwise banks (below), beside
                                               that container's .utoc and .ucas
 map/
@@ -97,7 +98,7 @@ The manifest's map block:
     "vehicles": true,
     "game": "halo1"
   },
-  "compat": { "min_build": "2026.06.26.1097863.1" },
+  "compat": { "min_build": "2026.08.11.1121610.2" },
   "deps": [{ "slug": "mjolnir-ce-runtime", "range": "^1.0.0" }]
 }
 ```
@@ -182,8 +183,8 @@ no error.
 
 ### The CE runtime pack
 
-This pack is published once by us and updated rarely. It holds everything
-converted maps share. `tools/level/build_ce_runtime.sh` builds most of it:
+This pack is published by us and updated when a shared piece changes (1.19.0
+as of mods 0.46.1). It holds everything converted maps share. `tools/level/build_ce_runtime.sh` builds most of it:
 
 | Container | Holds |
 |---|---|
@@ -194,6 +195,9 @@ converted maps share. `tools/level/build_ce_runtime.sh` builds most of it:
 | `pakchunk990-MJOLNIRHPACK_P`, `-HPSPOT_P`, `-HPMESH_P` | the health pack, its spawn spot and its mesh |
 | `pakchunk990-MJOLNIRSPARTAN_P` | the Spartan model with its body material on the body damage section (shipped on the head section, every bullet hit was a headshot) |
 | `pakchunk990-MJOLNIRFLUX_P` | Fluid Flux's infinite sea (`NS_InfiniteSurfaceMesh`) with fixed bounds 10 km tall: the shipped ones are 50 m round Z 0, and a sea far below it (Yoyorast's, -256 m) was culled whole when the top of the view was level. Byte offsets, so it is rebuilt for every game update |
+| `pakchunk980-MJOLNIRFORGEUI-Windows` | the Forge HUD and its glyphs; MJOLNIRForge shows its text panel without it |
+| `pakchunk990-MJOLNIRFORGEMON_P` | Forge's monitor, the editor model the simulation creates; MJOLNIRLobby offers FORGE only with it installed |
+| `pakchunk995-MJOLNIRBOT-<kind>-<level>_P` (15) | the bots' characters, which every map with bots requires (from 1.16.0; [bots.md](bots.md)) |
 | `pakchunk984-MJOLNIRUI-Windows` | the multiplayer screens and HUD widgets ([custom_ui.md](custom_ui.md)) |
 | `pakchunk981-MJOLNIRH2-Windows` | the Halo 2 masters (`/Game/MJOLNIR/H2`, `Scripts/build_h2_materials.py`): `M_H2_PlasmaAlpha`, which converted Halo 2 maps' plasma draws with ([h2_map_conversion.md](h2_map_conversion.md)) |
 | `pakchunk966-MJOLNIRKOTH-Windows` | King's hill materials ([koth_visuals.md](koth_visuals.md)) and the CTF flag's cloth master (`/Game/MJOLNIR/Cloth/M_CE_FlagCloth`, `Scripts/build_flag_cloth.py`), with their shader library: the GPU waves the cloth from the material's Time, so the loader moves nothing per frame. Without it, the loader moves the cloth's strips from Lua |
@@ -229,7 +233,7 @@ writes the one-type script for a list without entry 20
 
 | What | Where |
 |---|---|
-| Map and runtime containers | `Meteorite/Content/Paks`, named by the launcher (`pakchunk{9xx}-MJOLNIRHUB-<slug>-<n>_P`), with `.pak` siblings: a stub, or a vehicle's [banks](#a-vehicles-banks) |
+| Map and runtime containers | `Meteorite/Content/Paks`, named by the launcher (`pakchunk<N>-MJOLNIRHUB-<slug>-<j>_<v>_P`, with `N` from 10000 and `v` from 1000: [chunk_numbering.md](chunk_numbering.md)), with `.pak` siblings: a stub, or a vehicle's [banks](#a-vehicles-banks) |
 | Map data (`map/`) | `Binaries/<Win64\|WinGDK>/ue4ss/MJOLNIRMaps/<CODE>/` |
 | The map list | `ue4ss/MJOLNIRMaps/maps.json`, generated |
 | The registration container | `Paks/pakchunk996-MJOLNIRREG_P.{utoc,ucas,pak}`, generated |
@@ -240,9 +244,12 @@ instead of the legacy texture-only `pakchunk985` name. Local installation and
 archive staging read `materials.spec.json` and reject missing correctly named
 outputs; a stale 985 container cannot substitute for the authored cook.
 
-A container that carries a shader library keeps its own chunk number in
-the name the launcher gives it (`pakchunk988-MJOLNIRHUB-…`), not a load
-order number. UE opens a mounted pak's shader library by the number it
+Before launcher 0.24.0, a container that carried a shader library kept its
+own chunk number in the name the launcher gave it (`pakchunk988-MJOLNIRHUB-…`),
+not a load order number. Launcher 0.24.0 and newer give every container a
+number of its own and rename its shader library to match; only the runtime
+containers listed in `config/fixed_chunks.json` keep their cooked number
+([chunk_numbering.md](chunk_numbering.md)). The reason either is needed: UE opens a mounted pak's shader library by the number it
 reads off the file name (`ShaderCodeLibrary.cpp`, `OnPakFileMounted`), so
 the CE material masters renamed to `pakchunk9NN` would mount without
 their shaders.
@@ -272,13 +279,22 @@ enable or disable. The build is `mjolnir level register`:
 3. write `pakchunk996-MJOLNIRREG_P` and `maps.json`.
 
 The launcher links `blam-pack` for this, so it never runs the CLI. It
-rebuilds only when the set of enabled maps or the game build changed since
-the last rebuild, which it records in `MJOLNIRMaps/.mjolnirhub-registered.json`.
-The game build is a fingerprint of the shipped containers' names, sizes and
-times. Launching the game checks it, so a game update gets a new
-registration before the game reads the old one. A rebuild takes under a
-second. A registration built by hand (`mjolnir level register`, no record)
-is left alone until the launcher has a map to register.
+rebuilds only when the set of enabled maps, a map's `registration.json` or
+the game build changed since the last rebuild, which it records in
+`MJOLNIRMaps/.mjolnirhub-registered.json`. The game build is a fingerprint
+of the shipped containers' names, sizes and times. Launching the game checks
+it, so a game update gets a new registration before the game reads the old
+one. A rebuild takes about a second. A registration built by hand
+(`mjolnir level register`, no record) is left alone until the launcher has a
+map to register.
+
+`maps.json` also carries each map's game types, which come from its
+`level.json`, not its registration. When an update to an installed map
+changes only its level file (new game types, for one), the registration
+stands and the launcher writes `maps.json` alone again. The record keeps the
+size and time of every enabled map's `level.json` for this. A record written
+before launcher 0.24.3 has neither fingerprint, so the first launch after
+that update rebuilds once.
 
 Map folders the launcher writes carry a `.mjolnirhub` marker. It removes
 only those. Uninstalling UE4SS from the launcher also removes the
@@ -297,8 +313,8 @@ edited it, and switched on in `mods.txt`. A map whose code another
 installed map holds is refused.
 
 **Install multiplayer** (the launcher's Multiplayer page,
-`hub::install_multiplayer`) runs this for every official map (`GET
-/maps?official=1`), then materializes and registers once. Maps already at
+`hub::install_multiplayer`) runs this for every official map of a game (`GET
+/maps?official=1&game=<game>`), then materializes and registers once. Maps already at
 their newest release are skipped, so running it again is an update. Since
 launcher 0.14.1 a map whose cache lacks a file its level names (its foliage
 file, `decals/`) is fetched again rather than skipped.
@@ -329,6 +345,15 @@ mjolnir map pack out/bgl --code BGL --version 1.0.0 --sign
   stops if the level places one no container holds. The map would still load,
   with no error and those objects gone, and a PC with the containers loose in its
   Paks folder would never show it, as Yoyorast 2.6.0 and 2.7.0 didn't.
+- A Halo 2 map's turning parts and doors also need the actors that draw them:
+  `pakchunk987-MJOLNIRGEAR-<CODE>_P` and `pakchunk987-MJOLNIRACT-<CODE>_P`,
+  which the conversion writes into `machines/` as well. `map pack` takes them
+  from there, and stops if the level's `gears` or `doors` name a Blueprint
+  (`class`) no container holds: without it the machines turn unseen.
+  Foundation's fans went missing that way in its first plain pack
+  (an unpublished candidate, 2026-12-01; Ivory Tower's and Waterworks' lacked
+  their door actors too), and the loader looked for the fans every 2 s for a
+  minute, 28 ms a look.
 - The tag editor publishes it, as it publishes content mods: it signs the
   archive with the publisher's device key, then creates or updates the hub
   mod and uploads the release (`POST /mods`, `POST /mods/{slug}/releases`,
@@ -396,7 +421,7 @@ official classic, and the catalog metadata (migration 0017). `GET
   - rejects a `code` another mod's listing or held release has (`map_code_taken`).
 - The archive limits are those of any content release. One request
   (`PUT /releases/{id}/archive`) takes up to 90 MiB, under Cloudflare's
-  100 MB request body. A bigger archive, up to 400 MiB, goes up in parts:
+  100 MB request body. A bigger archive, up to 1 GiB, goes up in parts:
   `POST /releases/{id}/archive/multipart`, parts of 5 to 64 MiB, then
   `.../multipart/{upload_id}/complete` joins them. The release's
   `POST /releases/{id}/complete` then scans the stored archive from R2 as a
@@ -485,6 +510,7 @@ scheme, which launcher 0.13.0 and newer register:
    and the launcher show each map's hub cover image (`cover_url`; PR #165
    and #166), and nothing reads a `map/preview.png`.
 
-TST reserves shader chunk **968** for published-launcher compatibility. Older launchers
-classify only `pakchunk9NN-MJOLNIR...` as supported; other map texture-only cooks may
-retain the legacy 985 name, but an authored shader cook must preserve its actual chunk.
+**Before launcher 0.24.0:** TST reserved shader chunk **968**, because older launchers
+classify only `pakchunk9NN-MJOLNIR...` as supported and an authored shader cook had to keep
+its actual chunk. Launcher 0.24.0 and newer accept any number and renumber on install
+([chunk_numbering.md](chunk_numbering.md)).

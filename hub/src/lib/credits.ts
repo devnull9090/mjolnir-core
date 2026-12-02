@@ -55,9 +55,9 @@ const APACHE = "https://www.apache.org/licenses/LICENSE-2.0";
 export const CREDIT_SECTIONS: CreditSection[] = [
   {
     id: "assets",
-    title: "Art and asset packs",
+    title: "Art, audio and asset packs",
     blurb:
-      "Models, textures and materials made by others that are cooked into maps we publish. The game's own assets are not listed: maps refer to those, they do not carry them.",
+      "Models, textures, materials and voices made by others that are cooked into maps we publish. The game's own assets are not listed: maps refer to those, they do not carry them.",
     entries: [
       {
         name: "Namaqualand Environment and Asset Pack",
@@ -81,6 +81,24 @@ export const CREDIT_SECTIONS: CreditSection[] = [
         changes:
           "Used at 2048 pixels; ambient occlusion, roughness and height packed into one map; blended with each wall's original Halo 2 colour map.",
         status: "planned",
+      },
+      {
+        name: "Emma — Wry, Gritty Hero",
+        by: "ElevenLabs Voice Library",
+        url: "https://elevenlabs.io/voices/dmWfLQZJq7wNPv9WmtiM",
+        licence: "ElevenLabs Terms of Service",
+        licenceUrl: "https://elevenlabs.io/terms-of-use",
+        use: "Voices Pelican Warfare's AI companion across warmup, insertion, parachute warnings, Covenant contacts and match-end calls.",
+        status: "shipped",
+      },
+      {
+        name: "David — The Movie Trailer",
+        by: "ElevenLabs Voice Library",
+        url: "https://elevenlabs.io/voices/laTmoAT4stwoPzthxjZT",
+        licence: "ElevenLabs Terms of Service",
+        licenceUrl: "https://elevenlabs.io/terms-of-use",
+        use: "Voices Pelican Warfare's match announcer for the mode title, zone captures, contested calls, victory and defeat.",
+        status: "shipped",
       },
     ],
   },
@@ -258,6 +276,15 @@ export const CREDIT_SECTIONS: CreditSection[] = [
         licenceUrl: "https://openai.com/policies/services-agreement/",
         use: "Redraws the remastered Zanzibar's signs, each from Halo 2's original and the words on it: they are 64 pixels across, too small to read once the walls around them are sharp.",
         status: "planned",
+      },
+      {
+        name: "ElevenLabs",
+        by: "ElevenLabs",
+        url: "https://elevenlabs.io",
+        licence: "ElevenLabs Terms of Service",
+        licenceUrl: "https://elevenlabs.io/terms-of-use",
+        use: "Generates Pelican Warfare's AI companion and match announcer dialogue from original Voice Library voices.",
+        status: "shipped",
       },
       {
         name: "DeepBump",

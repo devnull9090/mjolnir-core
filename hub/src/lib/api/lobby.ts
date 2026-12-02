@@ -10,6 +10,11 @@
  * (docs/fireteam_join_and_cap.md). That comes from /join, to signed-in
  * callers only.
  *
+ * Every registered game also gets a join code: what its share link
+ * (/join/<code>) ends in, and what a player types into FIND GAMES. A private
+ * game whose host asks for a code registers unlisted: no listing reads it,
+ * and only its code leads to it.
+ *
  * Ping is an estimate: before players connect nothing can measure the path
  * between them, so it is the great-circle distance between the caller's
  * and the host's Cloudflare-reported locations at fibre speed, plus a fixed
@@ -21,6 +26,7 @@ import type { Context } from "hono";
 
 import type { ApiEnv } from "./bindings";
 import { authenticate, rateLimit, requireScoped, sha256Hex } from "./auth";
+import { siteUrl } from "./device";
 import { banActiveFor, refuseBanned } from "./players";
 import { ErrorSchema } from "./schemas";
 
@@ -32,6 +38,46 @@ const STALE_SECONDS = 90;
 /** Rows this old are deleted rather than merely hidden. */
 const SWEEP_SECONDS = 600;
 const MAX_LISTED = 100;
+
+/**
+ * Join codes: eight characters from an alphabet with no look-alikes (no 0 or
+ * O, no 1, I or L), so one read aloud or copied off a stream types back in.
+ * 31^8 is about 850 billion codes.
+ */
+const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const CODE_LENGTH = 8;
+/** Wrong codes one address may try in an hour before lookups stop answering. */
+const MISS_LIMIT = 20;
+const MISS_WINDOW_SECONDS = 3600;
+
+export function newJoinCode(): string {
+  const out: string[] = [];
+  while (out.length < CODE_LENGTH) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    for (const b of bytes) {
+      // 248 is 8 x 31: bytes past it would favour the first letters.
+      if (b < 248 && out.length < CODE_LENGTH) out.push(CODE_ALPHABET[b % CODE_ALPHABET.length]);
+    }
+  }
+  return out.join("");
+}
+
+/**
+ * What a player typed or pasted, as a stored code: any case, with or without
+ * the dash or spaces. null when it is not a code (a lobby id, say).
+ */
+export function parseJoinCode(raw: string): string | null {
+  const s = raw.trim().toUpperCase().replace(/[\s-]/g, "");
+  if (s.length !== CODE_LENGTH) return null;
+  for (const ch of s) if (!CODE_ALPHABET.includes(ch)) return null;
+  return s;
+}
+
+/** A code as people read it: K7QF-2M9X. */
+export function showJoinCode(code: string): string {
+  return code.slice(0, CODE_LENGTH / 2) + "-" + code.slice(CODE_LENGTH / 2);
+}
 
 const GAME_TYPE = z.string().regex(/^[a-z_]{1,24}$/);
 const MAP_CODE = z.string().regex(/^[A-Z0-9]{3}$/);
@@ -70,6 +116,11 @@ const LobbyCreateSchema = z
     settings: SETTINGS.optional(),
     map_release_id: MAP_RELEASE_ID.optional(),
     map_version: MAP_VERSION.optional(),
+    /**
+     * A private game: registered so its join code works, and kept out of
+     * every listing.
+     */
+    unlisted: z.boolean().default(false),
   })
   .openapi("LobbyCreate");
 
@@ -115,6 +166,16 @@ const LobbySchema = z
   .openapi("Lobby");
 
 export type Lobby = z.infer<typeof LobbySchema>;
+
+/** A game found by its code or id: the listing's fields, and how to share it. */
+const SharedLobbySchema = LobbySchema.extend({
+  /** A private game, in no listing. */
+  unlisted: z.boolean(),
+  /** Its join code; null on a game a hub from before codes registered. */
+  code: z.string().nullable(),
+}).openapi("SharedLobby");
+
+export type SharedLobby = z.infer<typeof SharedLobbySchema>;
 
 interface Where {
   colo: string | null;
@@ -178,6 +239,89 @@ function sweep(c: Ctx) {
 }
 
 type Db = ApiEnv["Bindings"]["DB"];
+type Place = { latitude: number | null; longitude: number | null };
+
+/** A lobbies row (with `host` and `map_title` joined in) as the API shows it. */
+function lobbyFrom(r: Record<string, unknown>, me: Place): Lobby {
+  return {
+    id: r.id as string,
+    name: r.name as string,
+    host: r.host as string,
+    map_code: r.map_code as string,
+    map_title: (r.map_title as string) ?? null,
+    game_type: r.game_type as string,
+    players: r.players as number,
+    max_players: r.max_players as number,
+    state: r.state as (typeof STATES)[number],
+    client_version: r.client_version as string,
+    platform: (r.platform as string) ?? null,
+    colo: (r.colo as string) ?? null,
+    country: (r.country as string) ?? null,
+    ping_ms: estimatePingMs(me, {
+      latitude: (r.latitude as number) ?? null,
+      longitude: (r.longitude as number) ?? null,
+    }),
+    settings: (r.settings as string) ?? null,
+    map_release_id: (r.map_release_id as string) ?? null,
+    map_version: (r.map_version as string) ?? null,
+    created_at: r.created_at as string,
+  };
+}
+
+/**
+ * A live game by its join code or its id, for the share page and a join by
+ * code: listed or not. An unlisted game's id is as good as its code here,
+ * and nothing gives that id out except this lookup by the code.
+ */
+export async function findLobby(db: Db, key: string, me: Place): Promise<SharedLobby | null> {
+  const code = parseJoinCode(key);
+  const r = await db
+    .prepare(
+      `SELECT l.*, COALESCE(u.display_name, u.discord_username) AS host, ml.title AS map_title
+       FROM lobbies l
+       JOIN users u ON u.id = l.host_user_id
+       LEFT JOIN map_listings ml ON ml.code = l.map_code
+       WHERE ${code ? "l.join_code" : "l.id"} = ?1
+         AND l.last_heartbeat >= datetime('now', ?2)
+         AND NOT ${banActiveFor("l.host_user_id")}`,
+    )
+    .bind(code ?? key, `-${STALE_SECONDS} seconds`)
+    .first<Record<string, unknown>>();
+  if (!r) return null;
+  return { ...lobbyFrom(r, me), unlisted: r.unlisted === 1, code: (r.join_code as string) ?? null };
+}
+
+/**
+ * Guessing is the one way to a private game's code, so wrong lookups are
+ * counted per address (rate_counters, as writes are): past MISS_LIMIT in an
+ * hour, lookups from there stop answering. A right code costs one read.
+ */
+function missKey(who: string): { key: string; windowStart: number } {
+  const now = Math.floor(Date.now() / 1000);
+  const windowStart = now - (now % MISS_WINDOW_SECONDS);
+  return { key: `${who}|lobby_lookup_miss|${windowStart}`, windowStart };
+}
+
+/** Whether `who` (an address) may still look a code up this hour. */
+export async function lookupAllowed(db: Db, who: string): Promise<boolean> {
+  const count = await db
+    .prepare(`SELECT count FROM rate_counters WHERE key = ?1`)
+    .bind(missKey(who).key)
+    .first<number>("count");
+  return (count ?? 0) < MISS_LIMIT;
+}
+
+/** Count a lookup that found nothing. */
+export async function noteLookupMiss(db: Db, who: string): Promise<void> {
+  const { key, windowStart } = missKey(who);
+  await db
+    .prepare(
+      `INSERT INTO rate_counters (key, count, window_start) VALUES (?1, 1, ?2)
+       ON CONFLICT(key) DO UPDATE SET count = count + 1`,
+    )
+    .bind(key, windowStart)
+    .run();
+}
 type LobbyListQuery = {
   map?: string;
   game_type?: string;
@@ -197,7 +341,12 @@ export async function listLobbies(
 ): Promise<z.infer<typeof LobbySchema>[]> {
   // A host banned from matchmaking has its row deleted when banned; this
   // also hides one that re-listed in the moment between.
-  const clauses = [`l.last_heartbeat >= datetime('now', ?1)`, `NOT ${banActiveFor("l.host_user_id")}`];
+  // Never an unlisted game: only its code leads to one (findLobby).
+  const clauses = [
+    `l.last_heartbeat >= datetime('now', ?1)`,
+    `l.unlisted = 0`,
+    `NOT ${banActiveFor("l.host_user_id")}`,
+  ];
   const binds: unknown[] = [`-${STALE_SECONDS} seconds`];
   if (q.map) {
     binds.push(q.map);
@@ -224,29 +373,7 @@ export async function listLobbies(
     .bind(...binds)
     .all();
   return rows.results
-    .map((r) => ({
-      id: r.id as string,
-      name: r.name as string,
-      host: r.host as string,
-      map_code: r.map_code as string,
-      map_title: (r.map_title as string) ?? null,
-      game_type: r.game_type as string,
-      players: r.players as number,
-      max_players: r.max_players as number,
-      state: r.state as (typeof STATES)[number],
-      client_version: r.client_version as string,
-      platform: (r.platform as string) ?? null,
-      colo: (r.colo as string) ?? null,
-      country: (r.country as string) ?? null,
-      ping_ms: estimatePingMs(me, {
-        latitude: (r.latitude as number) ?? null,
-        longitude: (r.longitude as number) ?? null,
-      }),
-      settings: (r.settings as string) ?? null,
-      map_release_id: (r.map_release_id as string) ?? null,
-      map_version: (r.map_version as string) ?? null,
-      created_at: r.created_at as string,
-    }))
+    .map((r) => lobbyFrom(r, me))
     .filter((l) => q.max_ping === undefined || (l.ping_ms !== null && l.ping_ms <= q.max_ping))
     .sort(
       (a, b) =>
@@ -266,8 +393,10 @@ export function registerLobbyRoutes(app: OpenAPIHono<ApiEnv>) {
       summary: "List a game in the lobby browser",
       description:
         "Registers the caller's game and returns a per-lobby token the host proves on " +
-        "every heartbeat and on removal. A host has one listed game: registering again " +
-        "replaces the previous one. Needs the `lobbies:write` scope.",
+        "every heartbeat and on removal. A host has one registered game: registering again " +
+        "replaces the previous one. The reply carries the game's join code and its share " +
+        "page. `unlisted` registers a private game: its code and share page work, and no " +
+        "listing shows it. Needs the `lobbies:write` scope.",
       request: { body: { content: { "application/json": { schema: LobbyCreateSchema } } } },
       responses: {
         201: {
@@ -279,6 +408,11 @@ export function registerLobbyRoutes(app: OpenAPIHono<ApiEnv>) {
                 token: z.string(),
                 heartbeat_seconds: z.number(),
                 stale_seconds: z.number(),
+                /** What was asked: true for a private game, in no listing. */
+                unlisted: z.boolean(),
+                /** The game's join code, and the page that shares it. */
+                code: z.string(),
+                share_url: z.string(),
               }),
             },
           },
@@ -298,39 +432,63 @@ export function registerLobbyRoutes(app: OpenAPIHono<ApiEnv>) {
       const body = c.req.valid("json");
       const id = crypto.randomUUID();
       const token = randomToken();
+      const tokenHash = await sha256Hex(token);
       const where = whereFrom(c);
-      await c.env.DB.batch([
-        c.env.DB.prepare(`DELETE FROM lobbies WHERE host_user_id = ?1`).bind(auth.user.id),
-        c.env.DB.prepare(
-          `INSERT INTO lobbies (id, host_user_id, host_token_hash, name, map_code, game_type,
-             players, max_players, client_version, game_build, platform, connection_string,
-             colo, country, latitude, longitude, settings, map_release_id, map_version)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)`,
-        ).bind(
-          id,
-          auth.user.id,
-          await sha256Hex(token),
-          body.name,
-          body.map_code,
-          body.game_type,
-          Math.min(body.players, body.max_players),
-          body.max_players,
-          body.client_version,
-          body.game_build ?? null,
-          body.platform ?? null,
-          body.connection_string,
-          where.colo,
-          where.country,
-          where.latitude,
-          where.longitude,
-          body.settings ?? null,
-          body.map_release_id ?? null,
-          body.map_version ?? null,
-        ),
-      ]);
+      // A code already in use is drawn again: the unique index refuses it, and
+      // the batch (one transaction) leaves the host's previous game in place.
+      let code = "";
+      for (let attempt = 0; ; attempt++) {
+        code = newJoinCode();
+        try {
+          await c.env.DB.batch([
+            c.env.DB.prepare(`DELETE FROM lobbies WHERE host_user_id = ?1`).bind(auth.user.id),
+            c.env.DB.prepare(
+              `INSERT INTO lobbies (id, host_user_id, host_token_hash, name, map_code, game_type,
+                 players, max_players, client_version, game_build, platform, connection_string,
+                 colo, country, latitude, longitude, settings, map_release_id, map_version,
+                 unlisted, join_code)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                 ?19, ?20, ?21)`,
+            ).bind(
+              id,
+              auth.user.id,
+              tokenHash,
+              body.name,
+              body.map_code,
+              body.game_type,
+              Math.min(body.players, body.max_players),
+              body.max_players,
+              body.client_version,
+              body.game_build ?? null,
+              body.platform ?? null,
+              body.connection_string,
+              where.colo,
+              where.country,
+              where.latitude,
+              where.longitude,
+              body.settings ?? null,
+              body.map_release_id ?? null,
+              body.map_version ?? null,
+              body.unlisted ? 1 : 0,
+              code,
+            ),
+          ]);
+          break;
+        } catch (e) {
+          if (attempt >= 4 || !/UNIQUE constraint failed: lobbies\.join_code/i.test(String(e))) throw e;
+        }
+      }
       sweep(c);
       return c.json(
-        { id, token, heartbeat_seconds: HEARTBEAT_SECONDS, stale_seconds: STALE_SECONDS },
+        {
+          id,
+          token,
+          heartbeat_seconds: HEARTBEAT_SECONDS,
+          stale_seconds: STALE_SECONDS,
+          unlisted: body.unlisted,
+          code,
+          share_url: `${siteUrl(c)}/join/${code}`,
+        },
         201,
       );
     },
@@ -452,6 +610,43 @@ export function registerLobbyRoutes(app: OpenAPIHono<ApiEnv>) {
       );
       sweep(c);
       return c.json({ lobbies }, 200);
+    },
+  );
+
+  // ── Find one ────────────────────────────────────────────────────────
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/lobbies/{key}",
+      tags: ["lobbies"],
+      summary: "A live game by its join code or its id",
+      description:
+        "What a share link or a typed join code leads to: the game's listing fields, whether " +
+        "it is private (`unlisted`), and its code. A code is taken in any case, with or " +
+        "without its dash. Wrong lookups are counted per address.",
+      request: { params: z.object({ key: z.string().min(1).max(64) }) },
+      responses: {
+        200: {
+          description: "The game.",
+          content: { "application/json": { schema: z.object({ lobby: SharedLobbySchema }) } },
+        },
+        404: { description: "No live game has that code or id.", content: { "application/json": { schema: ErrorSchema } } },
+        429: { description: "Too many wrong codes.", content: { "application/json": { schema: ErrorSchema } } },
+      },
+    }),
+    async (c) => {
+      const { key } = c.req.valid("param");
+      const who = c.req.header("cf-connecting-ip") ?? "unknown";
+      if (!(await lookupAllowed(c.env.DB, who))) {
+        return c.json({ error: "rate_limited", message: "Too many wrong codes. Try again in an hour." }, 429);
+      }
+      const lobby = await findLobby(c.env.DB, key, whereFrom(c));
+      if (!lobby) {
+        await noteLookupMiss(c.env.DB, who);
+        return c.json({ error: "not_found", message: "No game has that code. It may have ended." }, 404);
+      }
+      return c.json({ lobby }, 200);
     },
   );
 

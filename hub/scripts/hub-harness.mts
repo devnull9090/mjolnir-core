@@ -80,8 +80,22 @@ export function hub() {
   for (const f of readdirSync(migrations).filter((f) => f.endsWith(".sql")).sort()) {
     sqlite.exec(readFileSync(join(migrations, f), "utf8"));
   }
-  const env = { DB: d1(sqlite), SITE_URL: "http://localhost" };
-  const ctx = { waitUntil() {}, passThroughOnException() {}, props: {} };
+  // More bindings (MODS_BUCKET, EMAIL, ...) can be set on `env` by a test.
+  const env: Record<string, unknown> = { DB: d1(sqlite), SITE_URL: "http://localhost" };
+  // Work a route hands to waitUntil, kept so a test can wait for it (settle).
+  const pending: Promise<unknown>[] = [];
+  const ctx = {
+    waitUntil(p: Promise<unknown>) {
+      pending.push(p);
+    },
+    passThroughOnException() {},
+    props: {},
+  };
+
+  /** Waits for everything handed to waitUntil so far. */
+  async function settle() {
+    while (pending.length) await Promise.allSettled(pending.splice(0));
+  }
 
   /** An account with a launcher key; returns the key. */
   async function account(id: string, role: "user" | "moderator" | "admin" = "user"): Promise<string> {
@@ -109,5 +123,13 @@ export function hub() {
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   }
 
-  return { sqlite, env, account, call };
+  /** A request with a raw body (an upload) or none; the response as it came. */
+  async function raw(method: string, path: string, key: string | null, body?: Uint8Array, contentType?: string) {
+    const headers: Record<string, string> = {};
+    if (key) headers.authorization = `Bearer ${key}`;
+    if (contentType) headers["content-type"] = contentType;
+    return app.request(`/api/v1${path}`, { method, headers, body: body as BodyInit | undefined }, env, ctx as never);
+  }
+
+  return { sqlite, env, account, call, raw, settle };
 }

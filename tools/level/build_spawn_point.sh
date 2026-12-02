@@ -16,7 +16,16 @@
 # - with the assault rifle's multiplayer object block grafted in and retyped;
 # - with its Blam model pointed at the data pad's, because the map variant
 #   skips an object whose model does not resolve, and that model has no
-#   collision.
+#   collision;
+# - with a bounding radius of 0.25 wu in place of the anchor's 30
+#   (MARKER_RADIUS). An explosion's damage search (HaloSimulation 0x679560)
+#   keeps 64 objects whose bounding spheres reach the blast, and each
+#   marker reached 30 wu: where 64 or more of them stood around a blast
+#   they could fill the list, none of them can be damaged, and the players
+#   and props beside it were left out (#526). The markers draw nothing and
+#   collide with nothing, so the sphere only put them in such searches;
+#   teleporters and capture zones test a placement's boundary shape, not
+#   this sphere.
 #
 # The teleporters are built the same way, typed "teleporter sender" (13),
 # "teleporter receiver" (14) and "teleporter 2way" (12): the simulation keeps
@@ -33,10 +42,13 @@
 set -euo pipefail
 out="${1:-.}"
 mjolnir="${MJOLNIR:-target/release/mjolnir}"
+# build_ctf_flag.sh gives its flag stand and health pack spot the same radius.
+MARKER_RADIUS=0.25
 "$mjolnir" new-tag --group scenery --from cinematic_anchor \
   --to 'objects\multi\spawning\player_spawn' \
   --graft "object.multiplayer object=weapon:assault_rifle-weapon:item.object.multiplayer object" \
   --set 'object.model=hlmt:objects\props\unsc\unsc_data_pad\unsc_data_pad' \
+  --set "object.bounding radius=$MARKER_RADIUS" \
   --set "object.multiplayer object[0].type=player spawn location" \
   --set "object.multiplayer object[0].flags=valid initial player spawn" \
   --out-dir "$out" --name pakchunk994-MJOLNIRSPAWN
@@ -47,6 +59,7 @@ for end in sender:TELES:993 receiver:TELER:992 2way:TELE2:991; do
     --to "objects\\multi\\teleporters\\teleporter_$kind" \
     --graft "object.multiplayer object=weapon:assault_rifle-weapon:item.object.multiplayer object" \
     --set 'object.model=hlmt:objects\props\unsc\unsc_data_pad\unsc_data_pad' \
+    --set "object.bounding radius=$MARKER_RADIUS" \
     --set "object.multiplayer object[0].type=teleporter $kind" \
     --set "object.multiplayer object[0].flags=none" \
     --out-dir "$out" --name "pakchunk$chunk-MJOLNIR$tag"

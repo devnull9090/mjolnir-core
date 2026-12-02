@@ -52,7 +52,7 @@ export default function Updates({ updates }: { updates: UpdatesState }) {
     });
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 max-w-5xl mx-auto">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold">
@@ -75,7 +75,7 @@ export default function Updates({ updates }: { updates: UpdatesState }) {
           <ActionButton
             tone="neutral"
             size="sm"
-            onClick={() => void updates.refresh()}
+            onClick={() => void updates.checkAgain()}
             disabled={loading || applying}
           >
             <RefreshIcon className="w-3.5 h-3.5" />

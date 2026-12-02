@@ -11,7 +11,10 @@ For each map in tools/level/ce_upgrade_maps.json, a staging folder
     meshes (986) unless the upgrade built its own, registration.json, and
     for an indoor map (no landscape) its map container (997);
   - from the upgrade's work folder (upgrade_ce_map.py): the map container
-    (pakchunk997-MJOLNIRMAP), the landscape world's container renamed
+    (pakchunk997-MJOLNIRMAP), the map's own tag containers
+    (machine_containers.py: machines, their actors, movable props; the tags
+    in machines/), its `extra_containers` and `vehicle_sounds` (a CE map's
+    scripted devices, a custom vehicle), the landscape world's container renamed
     pakchunk<N>-MJOLNIRLAND-<CODE>_P (`map pack` takes the map's own
     containers by that suffix; the launcher keeps the chunk number of a
     container with a shader library, which this one has), the level file,
@@ -21,6 +24,13 @@ That is exactly what the install stage puts in the game, so the pack plays
 as the tested install does. The shared parts (the trial masters, chunk 983,
 and the water masters, 982) are not a map's: they go in the runtime pack,
 which --runtime makes the maps need. Writes <out>/packs/<slug>-<version>.mjolnir.
+
+A pack that has none of something the release it replaces has is refused and
+removed (release_loss.py: a game type, a lane of the bake, machines, a
+labelled kind of object, a custom vehicle, a `map/` file, a family of
+containers). The release it replaces is the one installed from the hub, or
+--against a pack file when the installed one is itself the faulty one.
+--allow-loss names what is meant to go.
 """
 import argparse
 import glob
@@ -31,6 +41,11 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from machine_containers import extra_containers, extra_pack_path, map_tag_containers, pack_path  # noqa: E402
+from owned_map_cook import verified_owned_cook  # noqa: E402
+from cooked_map_container import cooked_map_container  # noqa: E402
+import release_loss  # noqa: E402
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 CONFIG = os.path.join(HERE, "ce_upgrade_maps.json")
 LAUNCHER = os.path.join(os.environ.get("APPDATA", ""), "com.devnull9090.mjolnir-launcher")
@@ -65,9 +80,33 @@ def stage(code, m, work, out):
     os.makedirs(dst, exist_ok=True)
     w = os.path.join(work, code)
 
-    copy_pair(os.path.join(cache, f"pakchunk985-MJOLNIRCOOK-{code}_P"), dst)
+    # The map's cook as the upgrade refreshed it (upgrade_ce_map.py
+    # refresh_map_cook: textures imported after the conversion, a gate's),
+    # else the hub copy's.
+    # A map with its own cook (`map_mesh_chunk`: Tide's Breath) ships the
+    # verified owned cook, as the install stage installs it.
+    if m.get("map_mesh_chunk"):
+        copy_pair(str(verified_owned_cook(code, m, w)), dst)
+    else:
+        fresh = os.path.join(w, f"pakchunk985-MJOLNIRCOOK-{code}_P")
+        if os.path.exists(fresh + ".utoc"):
+            copy_pair(fresh, dst)
+        elif m.get("conversion_containers"):
+            copy_pair(str(cooked_map_container(m["conversion"], code)), dst)
+        else:
+            copy_pair(os.path.join(cache, f"pakchunk985-MJOLNIRCOOK-{code}_P"), dst)
+    # The bake's native clones of the rocks' materials (`native_rock_materials`).
+    if m.get("native_rock_materials"):
+        copy_pair(os.path.join(w, "bake", f"pakchunk970-MJOLNIRROCK-{code}_P"), dst)
+    # The meshes the install stage installs: the config's, else with
+    # `conversion_containers` or an owned cook the conversion's own (a map
+    # converted again since its hub copy names meshes that copy lacks:
+    # Containment 2.0.0 shipped the classic copy's container, without its
+    # gate parts, 2026-11-18), else the hub copy's.
     if m.get("mesh_container"):
         copy_pair(m["mesh_container"], dst)
+    elif m.get("conversion_containers") or m.get("map_mesh_chunk"):
+        copy_pair(os.path.join(m["conversion"], f"pakchunk986-MJOLNIRMESH-{code}_P"), dst)
     else:
         copy_pair(os.path.join(cache, f"pakchunk986-MJOLNIRMESH-{code}_P"), dst)
     if m.get("indoor"):
@@ -79,9 +118,46 @@ def stage(code, m, work, out):
         copy_pair(os.path.join(w, "bake", f"pakchunk997-MJOLNIRMAP-{code}_P"), dst)
         copy_pair(os.path.join(w, "bake", f"pakchunk{m['chunk']}-MJOLNIRLAND-Windows"), dst,
                   f"pakchunk{m['chunk']}-MJOLNIRLAND-{code}_P")
+    # The map's own tags (its machines, their actors, its movable props), as
+    # the install stage installs them (machine_containers.py). `map pack`
+    # takes the tag containers from machines/.
+    for base, name in map_tag_containers(code, m, m["conversion"]):
+        rel = pack_path(name)
+        os.makedirs(os.path.join(dst, os.path.dirname(rel)), exist_ok=True)
+        copy_pair(base, os.path.join(dst, os.path.dirname(rel)), os.path.basename(rel))
+    # `extra_containers`: what neither the conversion nor the bake makes (a
+    # CE map's scripted devices, a custom vehicle), under their own names and
+    # chunk numbers; and the file a custom vehicle plays and lights by.
+    staged = {os.path.basename(f)[len("pakchunk"):].split("-", 1)[-1][:-len("_P.utoc")]
+              for f in glob.glob(os.path.join(dst, "**", "pakchunk*.utoc"), recursive=True)}
+    for base, _ in extra_containers(m, code, REPO, staged):
+        rel = extra_pack_path(base, code)
+        os.makedirs(os.path.join(dst, os.path.dirname(rel)), exist_ok=True)
+        copy_pair(base, os.path.join(dst, os.path.dirname(rel)), os.path.basename(rel))
+    if m.get("vehicle_sounds"):
+        if not os.path.isfile(m["vehicle_sounds"]):
+            sys.exit(f"{code}: vehicle_sounds: no {m['vehicle_sounds']}")
+        shutil.copyfile(m["vehicle_sounds"], os.path.join(dst, "vehicle_sounds.json"))
     shutil.copyfile(os.path.join(cache, "map", "registration.json"), os.path.join(dst, f"{code}.registration.json"))
+    # The bots' squads as this bake placed them (`map pack` takes
+    # <CODE>.bots.json); a map with no bake of its own (indoor) keeps the hub
+    # copy's. Without it the map would ship with no bots.
+    bots = os.path.join(w, "bake", f"{code}.bots.json")
+    if not os.path.isfile(bots):
+        bots = os.path.join(cache, "map", "bots.json")
+    if os.path.isfile(bots):
+        shutil.copyfile(bots, os.path.join(dst, f"{code}.bots.json"))
+    elif m.get("bots", True):
+        sys.exit(f"{code}: no bots.json in the bake or the hub copy")
 
     level = json.load(open(os.path.join(w, "level.json"), encoding="utf-8"))
+    flux=level.get("flux") or {}
+    for entry in flux.get("domains",[]):
+        if entry.get("playback")!="baked" or not entry.get("state"):
+            raise ValueError("Release map requires baked states for every terrain-backed Flux domain")
+        from flux_heightfield import state_matches, verify_state_files
+        if not state_matches(entry["state"],entry):raise ValueError("Stale terrain-backed Flux state")
+        verify_state_files(w,entry["state"])
     shutil.copyfile(os.path.join(w, "level.json"), os.path.join(dst, f"{code.lower()}.level.json"))
     foliage = (level.get("foliage") or {}).get("file")
     if foliage:
@@ -90,9 +166,51 @@ def stage(code, m, work, out):
     if os.path.isdir(decals) and os.listdir(decals):
         shutil.copytree(decals, os.path.join(dst, "decals"))
     # A river's baked water (level.flux.state), beside the level file.
-    if (level.get("flux") or {}).get("state"):
+    # Only the files the level names, and state.json: a work folder keeps
+    # other water bakes beside them (Battle Creek's height_wet and
+    # velocity_depth_foam), which the hub refuses in a content release.
+    state = (level.get("flux") or {}).get("state")
+    if state:
+        os.makedirs(os.path.join(dst, "flux_state"), exist_ok=True)
+        wanted = {v for v in state.values() if isinstance(v, str) and v.startswith("flux_state/")}
+        for rel in sorted(wanted | {"flux_state/state.json"}):
+            src = os.path.join(w, rel)
+            if not os.path.isfile(src):
+                sys.exit(f"{code}: the level names {rel}, which the work folder lacks")
+            shutil.copyfile(src, os.path.join(dst, rel))
+    # A level with several Flux domains (Pelican Warfare) keeps each domain's state folder.
+    elif any(x.get("state") for x in (level.get("flux") or {}).get("domains", [])):
         shutil.copytree(os.path.join(w, "flux_state"), os.path.join(dst, "flux_state"))
     return inst, dst
+
+
+def replaced(cache, against):
+    """The release a new pack replaces, as its member names and level file:
+    the pack `against`, else the installed hub release in the launcher's
+    cache, whose folder holds the containers and `map/` as the pack does."""
+    if against:
+        return release_loss.pack(against)
+    names = []
+    for root, _, files in os.walk(cache):
+        rel = os.path.relpath(root, cache).replace(os.sep, "/")
+        names += [f if rel == "." else f"{rel}/{f}" for f in files]
+    with open(os.path.join(cache, "map", "level.json"), encoding="utf-8") as f:
+        return names, json.load(f)
+
+
+def refuse_losses(code, archive, old, allowed):
+    """Stop, and remove the archive, when the pack has none of something
+    the release it replaces has and --allow-loss does not name it."""
+    missing = release_loss.lost(*old, *release_loss.pack(archive))
+    meant = [line for line in missing if any(a in line for a in allowed)]
+    for line in meant:
+        print(f"  allowed to go: {line}")
+    missing = [line for line in missing if line not in meant]
+    if missing:
+        os.remove(archive)
+        sys.exit(f"{code}: the pack has none of these, which the release it replaces has:\n  "
+                 + "\n  ".join(missing)
+                 + "\nNothing was packed. Build them into the map, or name each with --allow-loss.")
 
 
 def main():
@@ -104,17 +222,23 @@ def main():
     ap.add_argument("--out", default="C:/haloce/ce_conversions/remastered")
     ap.add_argument("--sign", action="store_true", help="sign with this machine's device key")
     ap.add_argument("--summary", default="", help="the hub card line, for every map")
+    ap.add_argument("--against", help="the pack this release replaces (one map), when the installed one is not it")
+    ap.add_argument("--allow-loss", action="append", default=[], metavar="TEXT",
+                    help="a loss that is meant: a refused line holding this text is let through (repeatable)")
     a = ap.parse_args()
     config = json.load(open(CONFIG, encoding="utf-8"))
     bad = [c for c in a.maps if c not in config]
     if bad:
         sys.exit(f"unknown: {bad}")
+    if a.against and len(a.maps) != 1:
+        sys.exit("--against takes one map")
     if not os.path.exists(CLI):
         sys.exit(f"build the CLI first: cargo build --release -p blam-cli ({CLI})")
     os.makedirs(os.path.join(a.out, "packs"), exist_ok=True)
     for code in a.maps:
         m = config[code]
         inst, dst = stage(code, m, a.work, a.out)
+        old = replaced(os.path.join(LAUNCHER, "hub-cache", inst["release_id"]), a.against)
         archive = os.path.join(a.out, "packs", f"{m['hub']}-{a.version}.mjolnir")
         cmd = [CLI, "map", "pack", dst, "--code", code, "--version", a.version, "--slug", m["hub"],
                "--name", inst.get("name") or m["hub"], "--runtime", a.runtime, "--out", archive]
@@ -127,6 +251,7 @@ def main():
         print(r.stdout.strip())
         if r.returncode:
             sys.exit(f"{code}: map pack failed\n{r.stderr}")
+        refuse_losses(code, archive, old, a.allow_loss)
         print(f"  {archive}: {os.path.getsize(archive) / 2 ** 20:.1f} MiB")
 
 

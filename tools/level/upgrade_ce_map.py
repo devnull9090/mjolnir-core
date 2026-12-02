@@ -35,16 +35,22 @@ then rebuilds the shared registration and menu with `mjolnir level register`.
 Set MJOLNIR to the CLI executable when it is not in this checkout's target.
 """
 import argparse
+from ce_objectives import drop_teleporters, park, settle
 from cooked_map_container import cooked_map_container
 import dev_paks
+from machine_containers import extra_containers, map_tag_containers
 from owned_map_cook import snapshot_owned_cook, verified_owned_cook
+from owned_map_cook import snapshot_owned_cook, verified_owned_cook, flux_bed_requires_mesh, landscape_lod_policy_path, landscape_lod_cook_inputs, render_only_hism_path, render_only_hism_cook_inputs, render_only_pines_path, render_only_pines_cook_inputs, native_grass_pilot_config, native_grass_pilot_cook_inputs
 import glob
 import json
 import math
+import re
 import os
 import shutil
 import subprocess
 import sys
+import time
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -64,7 +70,9 @@ CLIFF_FILL_DIR = [0.75, 0.0, 0.0, 0.0]
 # are detailed already; at the walls' 0.6 they folded, backfaces showing as
 # lavender patches, and even at 0.2 their triplanar rock smeared into
 # streaks down every overhang (Yoyorast, 2026-10-16; 0.06 still streaked).
-TESS = {"disp": 0.6, "cladding": True, "clad_disp": 0.0}
+# With clad_disp 0 their master, M_CE_CladTess, is built untessellated
+# (build_ce_materials.py): tessellating to displace nothing cost ~2 ms.
+TESS ={"disp": 0.6, "cladding": True, "clad_disp": 0.0}
 # Indoor maps (`indoor`: Rat Race's tunnels): no Landscape, no grass or
 # swapped scenery, the conversion's own map container and collision; only
 # the cliffs in the game's rock (and the level file's structures, lights,
@@ -120,7 +128,7 @@ def run(cmd, env=None, cwd=REPO, check=True):
 
 
 def powershell(script, args, env=None):
-    return run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script] + args, env=env, check=False)
+    return run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script] + args, env=env)
 
 
 def bash():
@@ -180,15 +188,52 @@ def generated_mesh(code, m, suffix):
     return f"{root}/{name}.{name}"
 
 
-def moved_level(path, moves, extra=None):
+def moved_level(path, moves, extra=None, groups=None, bots=None, gone=None):
     """`vehicle_moves` ({megalo label: [x, y, z] cm, or {"pos", "yaw"}}): the base level with
     those vehicles placed again, written beside it as <stem>.moved.level.json
     (the bake reads files beside the level). Zanzibar's east Shade spawned
     82 cm from a parapet chunk (an object baked into the terrain, 1.7 m
     tall) that stands on its platform alone: pushed out of it, the turret
     slid off the platform every spawn. It moves to the middle of the clear
-    part of the platform (2026-11-14)."""
-    level = json.load(open(path, encoding="utf-8"))
+    part of the platform (2026-11-14).
+
+    Every teleporter end goes on the eighth team too (ce_objectives.park):
+    conversions made before 2026-11-07 left them on none, team 0, and red
+    respawned on the pads (#346). `bots` (defs/level/bots.json, as
+    add_bots.py gives every hub map) goes in as `blam.bots` when the level
+    has none, so the bake makes the bots' squads, objective and pathfinding
+    and writes <CODE>.bots.json. `gone` (`remove_teleporters`, channel
+    names) takes those teleporters out: a map's design dropped them after
+    its conversion (Proving Ground's two ground pairs, 2026-11-17); the
+    pads' scenery goes with `remove_scenery`.
+
+    King's hills, Oddball's ball spawns and Race's flags are placed from
+    the level's own CE netgame flags (its `markers`), with the modes they
+    allow and the lists MJOLNIRHud reads, and the health pack spots go on
+    the eighth team (ce_objectives.settle). gen_ce_level.py does this for a
+    map converted today; a conversion from before 2026-11-04 has the
+    markers and nothing placed from them, so every remaster built on one
+    shipped without the three game types on 2026-11-18. The base level
+    comes back as it is when nothing changes."""
+    level, parked = park(json.load(open(path, encoding="utf-8")))
+    dropped = 0
+    if gone:
+        try:
+            level, dropped = drop_teleporters(level, gone)
+        except ValueError as e:
+            sys.exit(f"remove_teleporters: {e} in {path}")
+    blam = level.setdefault("blam", {})
+    blam.setdefault("objects", [])
+    try:
+        level, placed = settle(level)
+    except ValueError as e:
+        sys.exit(f"objectives: {e} in {path}")
+    blam = level["blam"]
+    botted = bool(bots) and "bots" not in blam
+    if botted:
+        blam["bots"] = bots
+    if not (moves or extra or groups or parked or botted or dropped or placed):
+        return path
     found = set()
     for v in (level.get("blam") or {}).get("vehicles") or []:
         label = (v.get("set") or {}).get("multiplayer data.megalo label")
@@ -207,6 +252,11 @@ def moved_level(path, moves, extra=None):
     # blown about).
     if extra:
         level.setdefault("blam", {}).setdefault("objects", []).extend(extra)
+    # `doors`' device groups (a Halo 2 door's machines and its control
+    # share one, h2_door_machines.py).
+    if groups:
+        have = {g["name"] for g in level.setdefault("blam", {}).setdefault("device_groups", [])}
+        level["blam"]["device_groups"].extend(g for g in groups if g["name"] not in have)
     out = path[:-len(".level.json")] + ".moved.level.json" if path.endswith(".level.json") else path + ".moved.json"
     text = json.dumps(level, indent=1)
     if not os.path.exists(out) or open(out, encoding="utf-8").read() != text:
@@ -214,13 +264,183 @@ def moved_level(path, moves, extra=None):
     return out
 
 
+# `physics_props`: placed scenery that becomes a physics object of its own,
+# each entry {"asset": the placement's tag path, "crate": the crate tag the
+# simulation moves in its place, "actor_class": that crate's actor Blueprint
+# class, "mesh": the prop's own mesh (built into the map's mesh container, as
+# terrain.json lists it), "terrain": that terrain.json}. The prop's copy
+# merged into the terrain mesh must be gone (remove_placed_props.py, and
+# `mesh_container` naming the container built from it); this places the
+# crates, leaves the prop's collision out of the level, and has the loader
+# draw each crate as the prop (level `dress`). Zanzibar's fusion coils
+# (2026-11-15): a melee or a shot knocks them about.
+PROP_LIFT = 0.02  # world units the crate starts above the prop's origin
+
+
+from prop_lit import (PLAIN_GLOW_BRIGHTNESS, PROP_FUSION, PROP_GLOW, PROP_GLOW_PULSE, PROP_HIDDEN,  # noqa: E402,F401
+                      PROP_LIT, PROP_OVERLAY, prop_lit)
+
+
+def breakable_props_guard(code, m):
+    """Stop on a conversion that made breakable props (convert_ce_map.sh,
+    h2_breakable_props.py: its `props/plan.json` lists types). Their copies
+    are gone from that conversion's merged meshes and its level places their
+    crates, but this pipeline re-merges the collision with its own skip list
+    and builds its own level, so the props would stand invisible and solid
+    with no crate. Upgrading such a conversion has to take its props over
+    first (#497)."""
+    plan = os.path.join(m["conversion"], "props", "plan.json")
+    if os.path.exists(plan) and json.load(open(plan, encoding="utf-8")).get("types"):
+        sys.exit(f"{code}: {m['conversion']} made breakable props ({plan}); upgrade_ce_map.py does not take "
+                 "them over yet, so they would stay solid and unseen (#497)")
+
+
+def physics_props(m):
+    """The map's `physics_props`: a list, or the path of the
+    physics_props.json tools/level/h2_physics_props.py writes from a Halo 2
+    map's own tag data (every crate Halo 2 moves)."""
+    v = m.get("physics_props") or []
+    if isinstance(v, str):
+        return json.load(open(v, encoding="utf-8"))
+    return v
+
+
+def prop_placements(m, asset):
+    """The conversion's placement entries of `asset`, with their indices."""
+    conv = m["conversion"]
+    own = os.path.join(m.get("scene", conv), "staging")
+    st = own if os.path.isdir(os.path.join(own, "models")) else os.path.join(conv, "staging")
+    placement = json.load(open(os.path.join(st, "placement.json"), encoding="utf-8"))
+    return [(n, e) for n, e in enumerate(placement["entries"]) if e.get("asset") == asset]
+
+
+def physics_prop_objects(m):
+    """blam.objects entries: one crate a placed prop. Positions are the level
+    file's Unreal centimetres (Halo world units x 304.8, y flipped); the bake
+    turns only the yaw (ue_yaw_to_blam), so a prop lying on its side starts
+    upright."""
+    out = []
+    for prop in physics_props(m):
+        for _n, e in prop_placements(m, prop["asset"]):
+            x, y, z = e["pos"]
+            yaw = (e.get("rot") or [0, 0, 0])[0]
+            out.append({"tag": prop["crate"], "group": "crates",
+                        "pos": [round(x * 304.8, 1), round(-y * 304.8, 1), round((z + PROP_LIFT) * 304.8, 1)],
+                        "rot": [0, round(-math.degrees(yaw), 2), 0],
+                        "set": dict(prop.get("set") or {})})
+    return out
+
+
+# cm: a Flux coast's haze reaches past its far ocean (stage_assemble).
+COAST_HAZE_CUTOFF = 6000000
+# A Halo 2 planar fog's fill over a remaster (stage_assemble): from the eye,
+# opaque, thin at the plane and thickening fast under it, so the rocks'
+# lower ends fade out over tens of metres as Halo 2's do (Ascension, tuned
+# live 2026-11-17).
+# Cut off where the CE haze is (the map's reach), short of the sky mesh.
+H2_FILL_UNDER_PBR = {"density": 0.01, "falloff": 4.0, "start": 0.0, "max_opacity": 1.0}
+# cm the fill sits under the plane: at the plane it hid the rocks up to
+# their tops; 30 m down they stand out of the cloud sheet and still end in
+# it (Ascension, 2026-11-17).
+H2_FILL_BELOW = 3000.0
+
+BOTS = os.path.join(REPO, "defs", "level", "bots.json")
+
+
+def map_bots(m):
+    """The bots a map bakes: defs/level/bots.json's, unless its entry says
+    `"bots": false` (a map whose floors give the bots no way round)."""
+    if m.get("bots") is False:
+        return None
+    with open(BOTS, encoding="utf-8") as f:
+        return {k: v for k, v in json.load(f).items() if not k.startswith("_")}
+
+
+def script_beside(level):
+    """A level's own script (`blam.script`) compiles beside its level, and
+    the build may read a copy of the level it wrote elsewhere. The source is
+    this repository's (tools/level/data), as add_objectives.py takes it."""
+    with open(level, encoding="utf-8") as f:
+        script = (json.load(f).get("blam") or {}).get("script")
+    if not script:
+        return
+    source = os.path.join(HERE, "data", script)
+    if not os.path.isfile(source):
+        sys.exit(f"blam.script {script} of {level} is not in tools/level/data")
+    dest = os.path.join(os.path.dirname(os.path.abspath(level)), script)
+    with open(source, "rb") as f:
+        text = f.read()
+    have = None
+    if os.path.isfile(dest):
+        with open(dest, "rb") as f:
+            have = f.read()
+    if have != text:
+        with open(dest, "wb") as f:
+            f.write(text)
+
+
+def vehicle_sounds(m):
+    """`vehicle_sounds`: the vehicle_sounds.json a map's custom vehicles
+    play and light by (ce_place_vehicles.py writes it): it goes beside the
+    level file in the install and in the pack. None for a map without."""
+    path = m.get("vehicle_sounds")
+    if path and not os.path.isfile(path):
+        sys.exit(f"vehicle_sounds: no {path}")
+    return path or None
+
+
+def netgame_level(code, m, level):
+    """`level` with its map's netgame lanes, from `netgame_level` (#474).
+
+    A base level predates the netgame equipment (#464): no starting kit, no
+    pickup sets, every pickup in every game type. Those lanes went into the
+    published packs alone (add_netgame.py), so a rebuild from the base level
+    shipped without them. `netgame_level` is the level gen_ce_level.py writes
+    from a fresh staging (add_netgame.py's --levels), and its lanes are
+    spliced in the way add_netgame.py does it for a pack. A base level that
+    has no starting kit and names no netgame level stops the rebuild, unless
+    the map says why it has none (`no_netgame`). Returns the level's path:
+    the spliced one is written beside the base level, as moved_level does,
+    since the bake reads files beside the level."""
+    with open(level, encoding="utf-8") as f:
+        base = json.load(f)
+    fresh_path = m.get("netgame_level")
+    if not fresh_path:
+        if base.get("starting_equipment") or m.get("no_netgame"):
+            return level
+        sys.exit(f"{code}: {level} has no starting kit or pickup sets, and the map names no netgame_level: a "
+                 "rebuild would ship without them (#474). Point netgame_level at gen_ce_level.py's level for this "
+                 "map, or set no_netgame to the reason it has none")
+    if not os.path.isfile(fresh_path):
+        sys.exit(f"{code}: netgame_level: no {fresh_path}")
+    import add_netgame
+    with open(fresh_path, encoding="utf-8") as f:
+        fresh = json.load(f)
+    spliced, why = add_netgame.splice(base, fresh)
+    if spliced is None:
+        sys.exit(f"{code}: netgame_level {fresh_path} does not fit {level}: {why}")
+    out = level[:-len(".level.json")] + ".netgame.level.json" if level.endswith(".level.json") else level + ".netgame.json"
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(spliced, f, indent=1)
+    print(f"  {code}: netgame lanes from {fresh_path}", flush=True)
+    return out
+
+
 def paths(code, m, work):
     conv = m["conversion"]
     scene = m.get("scene", conv)
     w = os.path.join(work, code)
-    level = m.get("base_level") or os.path.join(conv, m["level"])
-    if m.get("vehicle_moves") or m.get("objects"):
-        level = moved_level(level, m.get("vehicle_moves") or {}, m.get("objects"))
+    level = netgame_level(code, m, m.get("base_level") or os.path.join(conv, m["level"]))
+    objects = (m.get("objects") or []) + physics_prop_objects(m)
+    groups = []
+    if m.get("doors") and os.path.exists(m["doors"]):
+        for door in json.load(open(m["doors"], encoding="utf-8")):
+            objects += (door.get("blam") or {}).get("objects") or []
+            groups += (door.get("blam") or {}).get("device_groups") or []
+    if m.get("vehicle_moves") or objects or os.path.isfile(level):
+        level = moved_level(level, m.get("vehicle_moves") or {}, objects, groups, map_bots(m),
+                            m.get("remove_teleporters"))
+        script_beside(level)
     return {"conv": conv, "scene": scene, "work": w, "land": os.path.join(w, "land"),
             "foliage": os.path.join(w, "foliage"), "bake": os.path.join(w, "bake"),
             "level": level, "out_level": os.path.join(w, "level.json")}
@@ -586,6 +806,42 @@ def stage_land(code, m, p):
            "--name", m["landscape"]]
     if m.get("components"):
         cmd += ["--components", str(m["components"])]
+    if m.get("heightfield"):
+        manifest = os.path.abspath(os.path.join(REPO, m["heightfield"]))
+        if not os.path.isfile(manifest):
+            raise FileNotFoundError(f"Master heightfield manifest not found: {manifest}")
+        cmd += ["--heightfield", manifest]
+    if m.get("geology"):
+        geology = os.path.abspath(os.path.join(REPO, m["geology"]))
+        if m.get("landscape") != "LPW" or not m.get("heightfield"):
+            raise ValueError("Geology masks require LPW and an exact runtime heightfield")
+        if not os.path.isfile(geology):
+            raise FileNotFoundError(f"Alpine geology manifest not found: {geology}")
+        cmd += ["--geology", geology]
+    if m.get("surface_detail"):
+        geometry = os.path.abspath(os.path.join(REPO, m["surface_detail"]))
+        if m.get("landscape") != "LPW" or not m.get("heightfield"):
+            raise ValueError("Road surface detail requires LPW and an exact runtime heightfield")
+        if not os.path.isfile(geometry):
+            raise FileNotFoundError(f"Road surface geometry not found: {geometry}")
+        cmd += ["--surface-detail", geometry]
+    if m.get("ecology"):
+        ecology = os.path.abspath(os.path.join(REPO, m["ecology"]))
+        if m.get("landscape") != "LPW" or not m.get("heightfield") or not m.get("geology"):
+            raise ValueError("Ecology requires LPW, exact runtime heightfield and Alpine2 geology")
+        if not os.path.isfile(ecology):
+            raise FileNotFoundError(f"Alpine ecology manifest not found: {ecology}")
+        cmd += ["--ecology", ecology]
+    if m.get("landscape_lift") is not None:
+        lift = float(m["landscape_lift"])
+        if not math.isfinite(lift):
+            raise ValueError("Landscape lift must be finite centimetres")
+        cmd += ["--lift", f"{lift:g}"]
+    if m.get("quad") is not None:
+        quad = float(m["quad"])
+        if not math.isfinite(quad) or quad <= 0:
+            raise ValueError("Landscape quad spacing must be positive finite centimetres")
+        cmd += ["--quad", f"{quad:g}"]
     if m.get("min_z") is not None:
         cmd += ["--min-z", str(m["min_z"])]
     if m.get("ground_also"):
@@ -627,7 +883,30 @@ def stage_land(code, m, p):
                              if l.startswith(("heights", "holes", "settled", "bakes", "seabed"))))
 
 
+# cm under a map's lowest player spawn below which its cliffs take no
+# cladding rocks (stage_foliage).
+CLAD_BELOW_SPAWNS = 3000.0
+
+
 def stage_foliage(code, m, p):
+    pcg_foliage = os.path.join(REPO, m["pcg_foliage"]) if m.get("pcg_foliage") else None
+    if pcg_foliage and not os.path.isfile(pcg_foliage):
+        raise FileNotFoundError(f"Run the UE PCG graph before baking foliage: {pcg_foliage}")
+    if m.get("pcg_foliage_only"):
+        if not pcg_foliage:
+            raise ValueError("PCG-only foliage requires pcg_foliage")
+        import struct
+        from pcg_foliage import read_mjf_groups, merge_foliage
+        read_mjf_groups(pcg_foliage)  # Validate all source sidecars before writing.
+        os.makedirs(p["foliage"], exist_ok=True)
+        destination = os.path.join(p["foliage"], "foliage.json")
+        with open(os.path.join(p["foliage"], "foliage.bin"), "wb") as stream:
+            stream.write(b"MJF3" + struct.pack("<II", 3, 0))
+        with open(destination, "w", encoding="utf-8") as stream:
+            json.dump({"file": "foliage.bin", "groups": []}, stream)
+        result = merge_foliage(destination, pcg_foliage)
+        print(f"  {code}: {result['pcg_instances']} PCG instances; legacy scatter disabled")
+        return
     level = json.load(open(p["level"], encoding="utf-8"))
     cmd = [sys.executable, os.path.join(HERE, "scatter_foliage.py"), os.path.join(p["scene"], "scene.gltf"),
            os.path.join(p["scene"], "materials.spec.json"), os.path.join(p["foliage"], "foliage.json"),
@@ -642,6 +921,12 @@ def stage_foliage(code, m, p):
     if sea is not None:
         cmd += ["--sea", f"{sea:.1f}"]
     cmd += ["--staging", staging(p)]
+    # Cladding only within reach: no rock more than CLAD_BELOW_SPAWNS under
+    # the map's lowest player spawn (its scenario's). Of the remasters only
+    # Ascension's pillars and Gephyrophobia's chasm reach further down.
+    starts = [s["pos"][2] for s in (level.get("blam") or {}).get("player_starts") or [] if s.get("pos")]
+    if starts:
+        cmd += ["--clad-floor", f"{min(starts) - CLAD_BELOW_SPAWNS:.0f}"]
     for name, cls in (m.get("details") or {}).items():
         cmd += ["--detail", f"{name}={cls}"]
     if m.get("foliage_ceiling") is not None:
@@ -663,13 +948,37 @@ def stage_foliage(code, m, p):
     # `foliage_extra`: optional scatter rules (Death Island's sea rocks).
     for rule in m.get("foliage_extra", []):
         cmd += ["--extra", rule]
+    # `remove_scenery`: placed scenery (tag paths) the swap takes out of the
+    # map; the scatter leaves it no clearing.
+    for tag in m.get("remove_scenery", []):
+        cmd += ["--remove-scenery", tag]
     os.makedirs(p["foliage"], exist_ok=True)
     out = run(cmd)
     print("  " + out.strip().splitlines()[-1][:200])
+    if pcg_foliage:
+        merged = run([sys.executable, os.path.join(HERE, "pcg_foliage.py"), "merge",
+                      os.path.join(p["foliage"], "foliage.json"), pcg_foliage])
+        print("  " + merged.strip().splitlines()[-1][:200])
 
 
 def stage_swap(code, m, p):
     data = os.path.join(HERE, "data")
+    tree_recipes = os.path.abspath(os.path.join(REPO, m["tree_recipes"])) if m.get("tree_recipes") else None
+    if tree_recipes and not os.path.isfile(tree_recipes):
+        raise FileNotFoundError(f"Measured tree recipes not found: {tree_recipes}")
+    authored_decor = os.path.join(REPO, m["authored_decor"]) if m.get("authored_decor") else None
+    if m.get("pcg_trees"):
+        selected = os.path.join(REPO, m["pcg_trees"])
+        if not os.path.isfile(selected):
+            raise FileNotFoundError(f"Run the UE PCG graph before swapping trees: {selected}")
+        generated = os.path.join(p["work"], "pcg_authored_decor.json")
+        cmd = [sys.executable, os.path.join(HERE, "pcg_tree_decor.py"), selected,
+               tree_recipes or os.path.join(data, "b30_tree_recipes.json"), generated,
+               "--max-trees", str(m.get("pcg_tree_limit", 1000))]
+        if authored_decor:
+            cmd += ["--base", authored_decor]
+        print("  " + run(cmd).strip())
+        authored_decor = generated
     with open(p["level"], encoding="utf-8") as f:
         sea = sea_height(json.load(f), m)
     # A snow map (`biome: snow`) takes B40's trees and rocks: its own
@@ -686,13 +995,14 @@ def stage_swap(code, m, p):
                   + [f"{token}={rule}" for token, rule in m["instance_swap"].items()])
         print("  " + out.strip().splitlines()[-1][:200])
     out = run([sys.executable, os.path.join(HERE, "scenery_swap.py"), "swap", p["scene"],
-               os.path.join(p["scene"], "materials.spec.json"), os.path.join(data, f"{source}_tree_recipes.json"),
+               os.path.join(p["scene"], "materials.spec.json"), tree_recipes or os.path.join(data, f"{source}_tree_recipes.json"),
                os.path.join(data, f"{source}_scenery_bounds.json"), os.path.join(p["work"], "swap.json"),
                "--rocks", m.get("rocks", "beach"), "--foliage", os.path.join(p["foliage"], "foliage.json"),
                "--staging", swap_staging]
               + (["--biome", m["biome"]] if m.get("biome") else [])
               + (["--tree-variant", m["tree_variant"]] if m.get("tree_variant") else [])
-              + (["--authored-decor", os.path.join(REPO,m["authored_decor"])] if m.get("authored_decor") else [])
+              + [arg for tag in m.get("remove_scenery", []) for arg in ("--remove", tag)]
+              + (["--authored-decor", authored_decor] if authored_decor else [])
               + (["--sea", f"{sea:.1f}"] if sea is not None else []))
     print("  " + out.strip().splitlines()[-1][:200])
     # The grass up to each swapped rock's own hull (the foliage stage left
@@ -702,6 +1012,25 @@ def stage_swap(code, m, p):
         out = run([sys.executable, os.path.join(HERE, "rock_foliage.py"), fol, os.path.join(p["work"], "swap.json"),
                    swap_staging] + (["--biome", m["biome"]] if m.get("biome") else []))
         print(f"  {code}: " + out.strip().splitlines()[-1][:200])
+
+
+def append_authored_collision(extra_path, source_path):
+    """Append a measured terrain tail without erasing swapped scenery hulls."""
+    from heightfield import sha256
+    source_path=os.path.abspath(os.path.join(REPO,source_path))
+    with open(source_path,encoding="utf-8") as stream:source=json.load(stream)
+    if source.get("schema")!="pwr-native-terrain-extra-v1" or source.get("coordinates")!="ce_world_units_z_up":
+        raise ValueError("Authored terrain collision requires explicit native world units")
+    if not source.get("accuracy_pass") or sha256(source["master_manifest"])!=source["master_manifest_sha256"]:
+        raise ValueError("Authored terrain collision failed accuracy or has stale source")
+    if len(source["triangles"])!=len(source["materials"]):raise ValueError("Authored collision material count mismatch")
+    with open(extra_path,encoding="utf-8") as stream:extra=json.load(stream)
+    extra["triangles"].extend(source["triangles"]);extra["materials"].extend(source["materials"])
+    extra["objects"]=int(extra.get("objects",0))+int(source["objects"])
+    extra.setdefault("authored_sources",[]).append({"path":source_path,"sha256":sha256(source_path),
+                                                   "master_manifest_sha256":source["master_manifest_sha256"]})
+    with open(extra_path,"w",encoding="utf-8") as stream:json.dump(extra,stream,separators=(",",":"))
+    return len(source["triangles"])
 
 
 def stage_collision(code, m, p):
@@ -720,9 +1049,18 @@ def stage_collision(code, m, p):
     scene = os.path.join(p["work"], "collision_scene.json")
     sbsp = os.path.join(p["work"], m["sbsp"])
     mjolnir = os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe"))
-    made = run([sys.executable, os.path.join(HERE, "b30_collision.py"), os.path.join(p["foliage"], "foliage.json"),
-                os.path.join(p["foliage"], "foliage.bin"), os.path.join(p["work"], "swap.json"), extra,
-                "--scene", os.path.join(p["scene"], "scene.gltf")]).strip().splitlines()[-1]
+    scenery_command = [sys.executable, os.path.join(HERE, "b30_collision.py"), os.path.join(p["foliage"], "foliage.json"),
+                       os.path.join(p["foliage"], "foliage.bin"), os.path.join(p["work"], "swap.json"), extra,
+                       "--scene", os.path.join(p["scene"], "scene.gltf")]
+    if "collision_hulls" in m:
+        hulls = m["collision_hulls"]
+        if not isinstance(hulls, str) or not hulls.strip():
+            raise ValueError("collision_hulls must name an existing hull cache directory")
+        hulls = os.path.abspath(os.path.join(REPO, hulls))
+        if not os.path.isdir(hulls):
+            raise ValueError("collision_hulls directory does not exist: " + hulls)
+        scenery_command += ["--hulls", hulls]
+    made = run(scenery_command).strip().splitlines()[-1]
     # The wading wall (sea_zone.py, made with the landscape): players stop
     # where the seabed falls away.
     wall = os.path.join(p["work"], "zone", "wall.json")
@@ -732,8 +1070,21 @@ def stage_collision(code, m, p):
         e["materials"] += w["materials"]
         json.dump(e, open(extra, "w", encoding="utf-8"))
         made += f"; wading wall {len(w['triangles'])} triangle(s)"
+    if m.get("authored_collision"):
+        count=append_authored_collision(extra,m["authored_collision"])
+        made+=f"; authored terrain {count} triangle(s)"
+    # A physics prop collides as its crate: its own collision leaves the level.
+    props = [n for prop in physics_props(m) for n, _e in prop_placements(m, prop["asset"])]
+    if props:
+        e = json.load(open(extra, encoding="utf-8"))
+        e["skip_entries"] = sorted(set(e.get("skip_entries") or []) | set(props))
+        json.dump(e, open(extra, "w", encoding="utf-8"))
+        made += f"; {len(props)} physics prop(s) left to their crates"
     run([sys.executable, os.path.join(HERE, "merge_ce_collision.py"), staging(p), scene, "--extra", extra])
-    out = run([mjolnir, "level", "collision", scene, "--out", sbsp, "--own-bsp", "--bsp-index", "0", "--paks", PAKS])
+    command=[mjolnir, "level", "collision", os.path.abspath(scene), "--out", os.path.abspath(sbsp), "--own-bsp", "--bsp-index", "0", "--paks", PAKS]
+    if m.get("authored_collision"):
+        command += ["--receipt",os.path.abspath(os.path.join(p["work"],"native-collision-receipt.json"))]
+    out = run(command)
     placed = [l.strip() for l in out.splitlines() if l.strip().startswith("scenery")]
     print(f"  {code}: {made[:150]}")
     print(f"  {code}: {(placed[-1] if placed else '')[:150]}")
@@ -742,9 +1093,66 @@ def stage_collision(code, m, p):
 def bake_sbsp(m, p):
     """The map's BSP: the collision stage's, else the conversion's own."""
     own = os.path.join(p["work"], m["sbsp"])
+    if m.get("authored_collision"):
+        from heightfield import sha256, load_heightfield
+        def canonical(path):
+            return os.path.normcase(os.path.realpath(os.path.abspath(path)))
+        receipt_path=os.path.join(p["work"],"native-collision-receipt.json")
+        source_path=os.path.join(p["work"],"collision_scene.json")
+        binary_path=os.path.join(p["work"],"collision_scene.bin")
+        extra_path=os.path.join(p["work"],"b30_collision.json")
+        required=(own,receipt_path,source_path,binary_path,extra_path)
+        if any(not os.path.isfile(path) or os.path.getsize(path)==0 for path in required):
+            raise ValueError("Authored terrain requires its upgraded SBSP and complete native collision receipt; core fallback is forbidden")
+        with open(receipt_path,encoding="utf-8") as stream:receipt=json.load(stream)
+        if receipt.get("schema")!="mjolnir-collision-pieces-v1":
+            raise ValueError("Unsupported native collision receipt")
+        for key,expected,hash_key in (("output",own,"output_sha256"),
+                                      ("source_manifest",source_path,"source_manifest_sha256")):
+            if not isinstance(receipt.get(key),str) or canonical(receipt[key])!=canonical(expected):
+                raise ValueError("Native collision receipt path mismatch: "+key)
+            if receipt.get(hash_key)!=sha256(expected):
+                raise ValueError("Native collision receipt hash mismatch: "+key)
+        if receipt.get("source_binary_sha256")!=sha256(binary_path):
+            raise ValueError("Native collision source binary changed after compilation")
+        with open(source_path,encoding="utf-8") as stream:source=json.load(stream)
+        declared_binary=os.path.join(os.path.dirname(source_path),source.get("bin",""))
+        if canonical(declared_binary)!=canonical(binary_path):
+            raise ValueError("Native collision manifest names a different binary")
+        if source.get("counts",{}).get("surfaces")!=receipt.get("source_surfaces"):
+            raise ValueError("Native collision source surface count mismatch")
+        # The actual compiled source manifest/binary hashes are checked above.
+        # Bind their prepared extra input to today's configured terrain export,
+        # including its calibrated master, before a map can be baked.
+        with open(extra_path,encoding="utf-8") as stream:extra=json.load(stream)
+        configured=os.path.abspath(os.path.join(REPO,m["authored_collision"]))
+        inputs=[item for item in extra.get("authored_sources",[])
+                if canonical(item.get("path",""))==canonical(configured)]
+        if len(inputs)!=1 or inputs[0].get("sha256")!=sha256(configured):
+            raise ValueError("Native collision authored terrain input is stale")
+        if not m.get("heightfield"):
+            raise ValueError("Authored terrain collision needs its configured heightfield manifest")
+        field=load_heightfield(os.path.join(REPO,m["heightfield"]))
+        if inputs[0].get("master_manifest_sha256")!=field.manifest_sha256:
+            raise ValueError("Native collision was built from a different terrain master")
+        return own
     return own if os.path.exists(own) else os.path.join(p["conv"], m["sbsp"])
 
 
+def verify_grass_phase(path, mode, started):
+    """A failed build must never fall through to verifying an older clone."""
+    from landscape_grass_pilot import digest, validate_readback
+    if mode not in ("build", "verify"):
+        raise ValueError("Unknown native grass phase")
+    path = Path(path)
+    receipt = path.parent / ("grass-build.readback.json" if mode == "build" else "grass-saved.readback.json")
+    if not receipt.is_file() or receipt.stat().st_mtime < started:
+        raise ValueError("Native grass " + mode + " did not produce a fresh receipt")
+    readback = json.loads(receipt.read_text(encoding="utf-8"))
+    if readback.get("config_sha256") != digest(path) or readback.get("built") is not (mode == "build"):
+        raise ValueError("Native grass receipt belongs to another config or phase")
+    config = json.loads(path.read_text(encoding="utf-8"))
+    validate_readback(config, path.parent, readback, require_saved=mode == "verify")
 def redrawn_manifest(code, p):
     """The manifest of a map's redrawn textures: every `<asset name>.png` in
     `<work>/redrawn` (redraw_texture.py's outputs; its `.raw.png` copies are
@@ -760,13 +1168,198 @@ def redrawn_manifest(code, p):
     return path
 
 
+def swap_redrawn(entries, names, root, keys=("Base", "Map0", "Bump", "SelfIllumMap")):
+    """Point each material entry's textures (`keys`) that name a redrawn
+    texture at its copy under `root` (the landscape's Up/ folder). Returns
+    the count."""
+    swapped = 0
+    for entry in entries:
+        tex = entry.get("textures") if isinstance(entry, dict) else None
+        for key in keys:
+            leaf = str((tex or {}).get(key, "")).rsplit(".", 1)[-1]
+            if leaf in names:
+                tex[key] = f"{root}{leaf}.{leaf}"
+                swapped += 1
+    return swapped
+
+
+def fill_detail(entries, rule, path):
+    """`detail_fill`: give each material entry drawn with a base map alone,
+    whose base map's name holds one of the rule's tokens, the detail map at
+    `path`. Returns the count."""
+    filled = 0
+    for entry in entries:
+        tex = entry.get("textures") if isinstance(entry, dict) else None
+        sc = entry.get("scalars") if isinstance(entry, dict) else None
+        leaf = str((tex or {}).get("Base", "")).rsplit(".", 1)[-1].lower()
+        if (isinstance(sc, dict) and not sc.get("HasPrimary") and "Primary" not in tex
+                and any(tok in leaf for tok in rule["bases"])):
+            tex["Primary"] = path
+            sc["HasPrimary"], sc["PrimaryScale"] = 1.0, float(rule.get("scale", 16))
+            filled += 1
+    return filled
+
+
+def machine_parts_plan(code, m, p):
+    """The map's moving machine parts' cooked material instances
+    (machine_instances.py): the scene's list (h2_physics_props.py
+    --instance-root), each entry finished as assemble finishes a part the
+    loader dresses (the redrawn textures, `detail_fill`), under a folder and
+    a label of their own in the landscape's chunk. Returns the finished
+    file's path, or None for a map whose parts the loader dresses."""
+    src = os.path.join(p["scene"], "machine_instances.json")
+    if not os.path.exists(src):
+        return None
+    plan = json.load(open(src, encoding="utf-8"))
+    if not plan["instances"]:
+        return None
+    if m.get("indoor"):
+        sys.exit(f"{code}: cooked machine parts need the landscape's cook; build its meshes without --instance-root")
+    folder = f"/Game/MJOLNIR/MachineParts/{m['landscape']}"
+    if plan["folder"] != folder:
+        sys.exit(f"{code}: {src} names {plan['folder']}; h2_physics_props.py --instance-root {folder}")
+    entries = plan["instances"]
+    manifest = os.path.join(p["work"], "redrawn", "manifest.json")
+    if m.get("redrawn") and os.path.exists(manifest):
+        names = {t["name"] for t in json.load(open(manifest, encoding="utf-8"))["textures"]}
+        swap_redrawn(entries, names, f"/Game/MJOLNIR/Landscape/{m['landscape']}/Up/")
+    spec = json.load(open(os.path.join(p["conv"], "materials.spec.json"), encoding="utf-8"))
+    for rule in m.get("detail_fill") or []:
+        fill_detail(entries, rule, f"{spec['root']}/Textures/{rule['detail']}.{rule['detail']}")
+    plan["label"] = {"name": f"PAL_MJOLNIR_{m['landscape']}Parts", "chunk": int(m["chunk"])}
+    out = os.path.join(p["work"], "machine_instances.json")
+    # Rewritten only when it changes: the cook stage's check takes a file
+    # newer than the editor's record of building it for a run that did not.
+    text = json.dumps(plan, indent=1)
+    if not os.path.exists(out) or open(out, encoding="utf-8").read() != text:
+        open(out, "w", encoding="utf-8").write(text)
+    return out
+
+
+def map_cook_container(code, m, p):
+    """The container of the map's own cooked packages (its textures and
+    sounds, /Game/MJOLNIR/Maps/<CODE>): the conversion's, or the copy the
+    cook stage refreshed beside the upgrade's work (refresh_map_cook)."""
+    conv = cooked_map_container(p["conv"], code)
+    fresh = os.path.join(p["work"], conv.name)
+    return fresh if os.path.isfile(fresh + ".utoc") else str(conv)
+
+
+def refresh_map_cook(code, m, p):
+    """Textures imported into the map's folder after its conversion cooked
+    (h2_physics_props.py's door parts and stencils) are in this cook's chunk
+    and not in the conversion's container, which the install took: Zanzibar's
+    gate drew textured only beside a test container installed by hand
+    (2026-11-15). When the staged chunk holds everything the conversion's
+    does and more, it becomes the map's container (a copy in the work
+    folder); when it lacks something, the conversion's stays."""
+    conv = cooked_map_container(p["conv"], code)
+    spec_path = os.path.join(p["conv"], "materials.spec.json")
+    if m.get("map_mesh_chunk") or not os.path.isfile(str(conv) + ".utoc") or not os.path.isfile(spec_path):
+        return
+    chunk = json.load(open(spec_path, encoding="utf-8")).get("chunk")
+    staged = os.path.join(STAGED, f"pakchunk{chunk}-Windows")
+    if not chunk or not os.path.isfile(staged + ".utoc"):
+        return
+    import machine_instances
+    old = {f.rsplit("/", 1)[-1] for f in machine_instances.listing(p["conv"], conv.name)}
+    new = {f.rsplit("/", 1)[-1] for f in machine_instances.listing(STAGED, f"pakchunk{chunk}-")}
+    fresh = os.path.join(p["work"], conv.name)
+    if old - new:
+        print(f"  {code}: this cook's pakchunk{chunk} lacks {len(old - new)} package(s) of the conversion's "
+              f"({sorted(old - new)[:3]}...): the conversion's container stays")
+        for e in ("utoc", "ucas"):
+            if os.path.exists(f"{fresh}.{e}"):
+                os.remove(f"{fresh}.{e}")
+        return
+    if new - old:
+        for e in ("utoc", "ucas"):
+            shutil.copyfile(f"{staged}.{e}", f"{fresh}.{e}")
+        print(f"  {code}: {len(new - old)} package(s) cooked since the conversion ({sorted(new - old)[:3]}...): "
+              f"pakchunk{chunk} -> {fresh}")
+
+
+def finish_cliff(code, m, p, cliff):
+    """The landscape's cliff look as the level file carries it: the bake's,
+    with the config's `cliff_look` and `cliff_scalars` and the tessellated
+    copy (cliff_mesh.json, made in the editor stage before the world)."""
+    if not isinstance(cliff, dict):
+        return
+    cliff["fill_dir"] = CLIFF_FILL_DIR
+    # `cliff_look`: entries over the cliffs' look ([base, CE colour, CE
+    # shade, contrast]; null keeps one). Zanzibar's contrast 1.0: at 1.5
+    # the rock's white mineral streaks stood out as hard lights.
+    for i, v in enumerate(m.get("cliff_look") or []):
+        if v is not None and isinstance(cliff.get("look"), list) and i < len(cliff["look"]):
+            cliff["look"][i] = v
+    if m.get("cliff_scalars"):
+        cliff["scalars"] = dict(m["cliff_scalars"])
+    mesh = os.path.join(p["work"], "cliff_mesh.json")
+    if (m.get("tess") is not False or m.get("cliff_uv")) and os.path.exists(mesh):
+        spec = json.load(open(mesh, encoding="utf-8"))
+        # `tess` as an object: the map's own over TESS (Rat Race's
+        # tunnels: a wall pushed 30 cm into a 3 m passage).
+        own = m["tess"] if isinstance(m.get("tess"), dict) else {}
+        cliff["tess"] = dict(TESS, **own, mesh=generated_mesh(code, m, "CliffTess"),
+                             item=spec["item"], slots=spec["slots"])
+
+
+def merge_environment(env, m):
+    """The config's `environment` merged into the level's, a key at a time
+    (skylight.lower, clouds, ...)."""
+    for key, value in (m.get("environment") or {}).items():
+        if isinstance(value, dict) and isinstance(env.get(key), dict):
+            env[key].update(value)
+        else:
+            env[key] = value
+    return env
+
+
+def clad_plan(code, m, p):
+    """The cladding rocks' cooked materials (clad_materials.py), as
+    ce_vehicle_instances_editor.py's file: from the level as assemble will
+    finish it, as far as the rocks' material reads it. Returns the file's
+    path, or None for a map whose rocks keep their own (a shipped cliff
+    material) or that bakes no foliage."""
+    if not m.get("bake_foliage") or m.get("indoor"):
+        return None
+    import clad_materials
+    level = json.load(open(p["level"], encoding="utf-8"))
+    land = json.load(open(os.path.join(p["land"], "landscape.json"), encoding="utf-8"))
+    level["landscape"] = {k: land[k] for k in ("material", "cut", "pbr", "cliff") if k in land}
+    if m.get("sea") is False:
+        level["landscape"]["sea"] = False
+    finish_cliff(code, m, p, level["landscape"].get("cliff"))
+    merge_environment(level.setdefault("environment", {}), m)
+    groups = json.load(open(os.path.join(p["foliage"], "foliage.json"), encoding="utf-8"))["groups"]
+    entries = clad_materials.entries(level, groups, m["landscape"])
+    if not entries:
+        return None
+    plan = {"folder": f"/Game/MJOLNIR/CladMaterials/{m['landscape']}", "overrides": {}, "drop_textures": False,
+            "label": {"name": f"PAL_MJOLNIR_{m['landscape']}Clad", "chunk": int(m["chunk"])},
+            "standins": clad_materials.standins(entries, os.path.join(PROJECT, "Content")), "instances": entries}
+    out = os.path.join(p["work"], "clad_instances.json")
+    # Rewritten only when it changes: the cook stage's check takes a file
+    # newer than the editor's record of building it for a run that did not.
+    text = json.dumps(plan, indent=1)
+    if not os.path.exists(out) or open(out, encoding="utf-8").read() != text:
+        open(out, "w", encoding="utf-8").write(text)
+    return out
+
+
 def stage_editor(code, m, p):
     if m.get("rock_roughness") is not None and not m.get("bake_foliage"):
         sys.exit(f"{code}: rock overrides require bake_foliage")
     if m.get("indoor"):
         print(f"  {code}: indoor, no landscape world")
         return
+    bake_world_path(code, m)
     env = {"MJ_LANDSCAPE": p["land"], "MJ_LANDSCAPE_NAME": m["landscape"], "MJ_LANDSCAPE_CHUNK": str(m["chunk"])}
+    lod_policy = landscape_lod_policy_path(m)
+    exterior_hism = render_only_hism_path(m)
+    exterior_pines = render_only_pines_path(m)
+    grass_pilot = native_grass_pilot_config(m)
+    env["MJ_LANDSCAPE_LOD_POLICY"] = str(lod_policy) if lod_policy else ""
     if m.get("ambient_cubemap"):
         env["MJ_AMBIENT_CUBEMAP"] = json.dumps(m["ambient_cubemap"])
     # `bake_foliage`: the foliage, cladding rocks and swapped scenery placed
@@ -784,9 +1377,18 @@ def stage_editor(code, m, p):
         print("  " + run([sys.executable, os.path.join(HERE, "foliage_bake.py"), p["work"], spec, "--paks", PAKS,
                           "--origin", ",".join(str(v) for v in origin),
                           "--mjolnir", os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe"))]
+                         + (["--pine-cull", ",".join(str(v) for v in m["pine_cull_cm"])] if m.get("pine_cull_cm") else [])
                          + (["--rock-roughness", str(m["rock_roughness"])] if m.get("rock_roughness") is not None else [])
-                         + (["--rock-palette", m["rock_palette"]] if m.get("rock_palette") else [])).strip().splitlines()[-1][:160])
+                         + (["--rock-palette", m["rock_palette"]] if m.get("rock_palette") else [])
+                         + (["--render-only-hism", str(exterior_hism)] if exterior_hism else [])
+                         + (["--render-only-pines", str(exterior_pines)] if exterior_pines else [])).strip().splitlines()[-1][:160])
         env["MJ_FOLIAGE"] = spec
+        # The cladding rocks' cooked materials (clad_materials.py), made by
+        # the world's script once it has imported the landscape textures
+        # they name, and set on the rocks as it bakes them.
+        clad = clad_plan(code, m, p)
+        if clad:
+            env["MJ_CLAD"] = clad
     out = powershell(os.path.join(REPO, "tools", "ue", "editor_cmd.ps1"), ["-Script", "Scripts/build_ce_landscape.py"],
                      env=env)
     # The editor's own log too: its console capture has stopped short of the
@@ -798,7 +1400,32 @@ def stage_editor(code, m, p):
         sys.exit(f"{code}: the landscape world was not built:\n{out[-2000:]}")
     if m.get("bake_foliage") and "landscape foliage:" not in log:
         sys.exit(f"{code}: the world was built without its foliage:\n{out[-2000:]}")
+    if env.get("MJ_CLAD") and "MJOLNIR cladding materials:" not in log:
+        sys.exit(f"{code}: the world's cladding rocks did not take their cooked materials:\n{out[-2000:]}")
+    landscape_lod_cook_inputs(m, p["work"])
+    render_only_hism_cook_inputs(m, p["work"])
+    render_only_pines_cook_inputs(m, p["work"])
+    if grass_pilot:
+        pilot_path, _ = grass_pilot
+        for mode in ("build", "verify"):
+            started = time.time()
+            powershell(os.path.join(REPO, "tools", "ue", "editor_cmd.ps1"),
+                       ["-Script", "Scripts/build_pwr_landscape_grass_pilot.py"]
+                       + (["-AllowRendering", "-StockRenderer"] if mode == "build" else []),
+                       env={"MJ_NATIVE_GRASS_PILOT": str(pilot_path), "MJ_NATIVE_GRASS_MODE": mode})
+            verify_grass_phase(pilot_path, mode, started)
+        native_grass_pilot_cook_inputs(m, p["work"])
     print(f"  {code}: world /Game/Levels/Halo1/Solo/{m['landscape']} built")
+    # The moving machine parts' material instances, cooked beside the world.
+    plan = machine_parts_plan(code, m, p)
+    if plan:
+        powershell(os.path.join(REPO, "tools", "ue", "editor_cmd.ps1"),
+                   ["-Script", "..\\..\\tools\\level\\ce_vehicle_instances_editor.py"], env={"MJ_CE_INSTANCES": plan})
+        n = len(json.load(open(plan, encoding="utf-8"))["instances"])
+        log = open(os.path.join(PROJECT, "Saved_ce_vehicle_instances_editor.log"), encoding="utf-8", errors="replace").read()
+        if f"MJOLNIR vehicle instances: {n} under" not in log:
+            sys.exit(f"{code}: the machine part instances did not build: Saved_ce_vehicle_instances_editor.log")
+        print(f"  {code}: {n} machine part material instance(s)")
 
 
 def build_water():
@@ -810,12 +1437,37 @@ def build_water():
     print("  water masters built")
 
 
-def build_masters():
+def master_material_env(maps=None):
+    """Optional hash-bound PWR surface assets; other maps keep them disabled."""
+    env = {"MJ_PWR_APRON_FIELD": "", "MJ_PWR_PAVING_GRAPHIC": "", "MJ_PWR_PAVING_GRAPHIC_READBACK": ""}
+    for code, config in (maps or {}).items():
+        if config.get("paving_graphic"):
+            if code != "PWR":
+                raise ValueError("Paving graphic is an explicit PWR material option")
+            from pwr_paving_graphic import load_graphic_manifest
+            manifest = Path(REPO, config["paving_graphic"]).resolve()
+            load_graphic_manifest(manifest)
+            env["MJ_PWR_PAVING_GRAPHIC"] = str(manifest)
+            env["MJ_PWR_PAVING_GRAPHIC_READBACK"] = str(manifest.with_name("graphic.editor.json"))
+        if not config.get("apron_geology"):
+            continue
+        if code != "PWR" or not config.get("heightfield"):
+            raise ValueError("Apron geology requires PWR and its runtime heightfield")
+        from alpine_surface_v6 import load_apron_texture
+        from heightfield import load_heightfield
+        field = load_heightfield(os.path.join(REPO, config["heightfield"]))
+        texture, _ = load_apron_texture(os.path.join(REPO, config["apron_geology"]), field.manifest_sha256)
+        env["MJ_PWR_APRON_FIELD"] = str(texture)
+    return env
+
+
+def build_masters(maps=None):
     # M_CE_Plasma's noise: MCC's plasma shield noise volume as an atlas.
     noise = os.path.join(PROJECT, "Saved", "ce_plasma", "T_CE_PlasmaNoise.png")
     run([sys.executable, os.path.join(HERE, "mcc_tags.py"), "--plasma-noise", noise])
-    powershell(os.path.join(REPO, "tools", "ue", "editor_cmd.ps1"), ["-Script", "Scripts/build_ce_materials.py"],
-               env={"MJ_CE_ROOT": "/Game/MJOLNIR/CETrial", "MJ_CE_CHUNK": "983", "MJ_PLASMA_NOISE": noise})
+    env = {"MJ_CE_ROOT": "/Game/MJOLNIR/CETrial", "MJ_CE_CHUNK": "983", "MJ_PLASMA_NOISE": noise,
+           **master_material_env(maps)}
+    powershell(os.path.join(REPO, "tools", "ue", "editor_cmd.ps1"), ["-Script", "Scripts/build_ce_materials.py"], env=env)
     log = open(os.path.join(PROJECT, "Saved_build_ce_materials.log"), encoding="utf-8", errors="replace").read()
     if "trial materials built" not in log or "Traceback" in log:
         sys.exit("the trial masters did not build: see " + os.path.join(PROJECT, "Saved_build_ce_materials.log"))
@@ -864,6 +1516,11 @@ def build_cliffs(maps, ps):
         p = ps[code]
         out = os.path.join(p["work"], "cliff_mesh.json")
         extra = ["--flat", "--conformal", str(uv)] if uv else []
+        # `cliff_smooth` (degrees): the flat copy's normals blended across
+        # folds gentler than that, so a coarse rock's faces stop drawing as
+        # flat triangles of snow and shade (cliff_mesh.smooth_normals).
+        if uv and m.get("cliff_smooth"):
+            extra += ["--smooth", str(m["cliff_smooth"])]
         print("  " + run([sys.executable, os.path.join(HERE, "cliff_mesh.py"), p["level"],
                           os.path.join(p["scene"], "scene.gltf"), out, "--landscape",
                           os.path.join(p["land"], "landscape.json"), "--swap",
@@ -903,10 +1560,15 @@ def build_cliffs(maps, ps):
     # Flux beds (`flux.bed`): the river's ground as Flux's capture alone sees
     # it (flux_bed).
     for code, m in maps.items():
-        if (m.get("flux") or {}).get("bed") and m.get("rivers"):
+        if (m.get("flux") or {}).get("heightfield") or ((m.get("flux") or {}).get("bed") and m.get("rivers")):
             bed = flux_bed(code, m, ps[code])
-            if bed:
+            # Keep the exact bed file for bake provenance. Complete saved
+            # states include their Ground texture and create no capture actor,
+            # so an all-baked map does not need this large invisible mesh asset.
+            if bed and flux_bed_requires_mesh(m):
                 specs.append(f"SM_{code}_FluxBed={bed}")
+            elif bed:
+                print(f"  {code}: baked-only Flux bed retained offline; no capture mesh cooked")
     # The sea's ground (coast `ground_mesh`): CE's scene by its lowest
     # surface, for the coastline's capture alone (flux_coast_ground).
     for code, m in maps.items():
@@ -941,14 +1603,63 @@ def build_cliffs(maps, ps):
         print("  " + line[:160])
 
 
+def cooked_landscape_world(m):
+    pilot = native_grass_pilot_config(m)
+    return pilot[1]['world'] if pilot else f"/Game/Levels/Halo1/Solo/{m['landscape']}/{m['landscape']}"
+
+
+def bake_world_path(code, m):
+    world = cooked_landscape_world(m)
+    source = world.rsplit('/', 1)[-1]
+    expected = '/Game/Levels/Halo1/Solo/' + source + '/' + source
+    if world != expected or len(source) != len(code):
+        raise ValueError('Native world bake requires an equal-length source codename: ' + world + ' -> ' + code)
+    return world
+
+
 def stage_cook(maps):
-    worlds = "+".join(f"/Game/Levels/Halo1/Solo/{m['landscape']}/{m['landscape']}" for m in maps
+    import clad_materials
+    from machine_instances import listing
+    worlds = "+".join(cooked_landscape_world(m) for m in maps
                       if not m.get("indoor"))
+    # The map textures' stand-ins (clad_materials.py: a Halo 1 map's own
+    # textures ship in the hub's container) are never cooked: a grey copy in
+    # any container would draw over the real one.
+    content = os.path.join(PROJECT, "Content")
+    try:
+        never = clad_materials.never_cook_dirs(content)
+    except RuntimeError as e:
+        sys.exit(str(e))
     # StaticMesh too: chunk 983 carries the tessellated cliffs.
+    classes = "Material,MaterialInstanceConstant,StaticMesh"
+    if any(m.get("native_grass_pilot") for m in maps):
+        classes += ",LandscapeGrassType"
+    retarget = {str(Path(REPO, m['retarget_cli']).resolve()) for m in maps if m.get('retarget_cli')}
+    if len(retarget) > 1 or any(not Path(path).is_file() for path in retarget):
+        raise ValueError('Cook requires one existing explicit retarget CLI')
+    snapshots = {str(Path(REPO, m['retarget_snapshot']).resolve()) for m in maps if m.get('retarget_snapshot')}
+    if len(snapshots) > 1 or any(Path(path).exists() for path in snapshots):
+        raise ValueError('Retarget snapshot requires one fresh destination')
     out = powershell(os.path.join(REPO, "tools", "ue", "cook.ps1"),
-                     (["-Map", worlds] if worlds else []) + ["-Classes", "Material,MaterialInstanceConstant,StaticMesh"])
-    if "BUILD SUCCESSFUL" not in out:
+                     (["-Map", worlds] if worlds else []) + ["-Classes", classes]
+                     + (["-NeverCook", "+".join(never)] if never else []),
+                     env={"MJOLNIR_RETARGET": next(iter(retarget), ""),
+                          "MJOLNIR_RETARGET_SNAPSHOT": next(iter(snapshots), ""),
+                          "MJOLNIR_RETARGET_SNAPSHOT_CHUNKS": ','.join(str(m['chunk']) for m in maps) if snapshots else ""})
+    if "BUILD SUCCESSFUL" not in out or "MJOLNIR cook and retarget complete" not in out:
         sys.exit("cook failed:\n" + out[-3000:])
+    if never:
+        # By package path: another map's real texture can share a stand-in's
+        # name (Tide's Breath cooks its own T_levels_b30_bitmaps_cliffs; Death
+        # Island's is a stand-in).
+        leaves = {f"{d[len('/Game/'):]}/{f[:-len('.uasset')]}".lower() for d in never
+                  for f in os.listdir(os.path.join(content, *d[len("/Game/"):].split("/"))) if f.endswith(".uasset")}
+        cooked = {f.replace("\\", "/").split("/Content/", 1)[-1].rsplit(".", 1)[0].lower()
+                  for f in listing(STAGED, "pakchunk")}
+        shipped = sorted(leaves & cooked)
+        if shipped:
+            sys.exit(f"the cook staged map texture stand-ins {shipped}: they would draw over the game's own")
+        print(f"  {len(leaves)} map texture stand-in(s) left out of the cook: {never}")
     log = open(os.path.join(PROJECT, "Saved_cook.log"), encoding="utf-8", errors="replace").read()
     errors = [l for l in log.splitlines() if "error X" in l or ": error" in l]
     if errors:
@@ -959,20 +1670,30 @@ def stage_cook(maps):
 
 
 def stage_bake(code, m, p):
+    # This checkout's CLI and examples: a path to another worktree's build
+    # baked a Halo 2 level with a CLI too old to read its `game` field.
     tool_env = {"HCE_PAKS": PAKS,
-                "MJOLNIR": os.environ.get("MJOLNIR", "C:/haloce/.claude/worktrees/server-list-hosting-d9e78e/target/release/mjolnir.exe"),
-                "EXAMPLES": os.environ.get("EXAMPLES", "C:/haloce/target/debug/examples")}
+                "MJOLNIR": os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe")),
+                "EXAMPLES": os.environ.get("EXAMPLES", os.path.join(REPO, "target", "debug", "examples"))}
+    # Validate collision before clearing an earlier complete bake.
+    sbsp=bake_sbsp(m,p)
+    world = bake_world_path(code, m)
     if os.path.isdir(p["bake"]):
         for f in glob.glob(os.path.join(p["bake"], "*")):
             if os.path.isfile(f):
                 os.remove(f)
-    world = f"/Game/Levels/Halo1/Solo/{m['landscape']}/{m['landscape']}"
     out = run([bash(), "tools/level/bake_editor_world.sh", world, str(m["chunk"]), p["level"].replace("\\", "/"),
-               bake_sbsp(m, p).replace("\\", "/"), code, p["bake"].replace("\\", "/")],
+               sbsp.replace("\\", "/"), code, p["bake"].replace("\\", "/")],
               env=dict(tool_env, MSYS2_ARG_CONV_EXCL="/Game"))
     if not os.path.exists(os.path.join(p["bake"], f"pakchunk997-MJOLNIRMAP-{code}_P.utoc")):
         sys.exit(f"{code}: no map container baked:\n{out[-2000:]}")
     print(f"  {code}: map container baked")
+    if map_bots(m):
+        if not os.path.exists(os.path.join(p["bake"], f"{code}.bots.json")):
+            sys.exit(f"{code}: the bake made no bots ({code}.bots.json):\n{out[-2000:]}")
+        for line in out.splitlines():
+            if line.lstrip().startswith("bots"):
+                print("  " + line.strip())
     if m.get("native_rock_materials"):
         # Editor stand-ins cannot supply the native layered material's cached
         # shader data. Replace only map-owned MICs with full native clones.
@@ -1193,6 +1914,19 @@ def flux_bed(code, m, p, cell=50.0):
     the rock (2026-10-16). The lowest surface is the bed under an overhang
     and a wall's foot rising into it at the canyon's sides. Writes
     <work>/flux_bed.json (cliff_mesh.py's form) and returns its path."""
+    if m["flux"].get("heightfield"):
+        from flux_heightfield import build_capture_bed
+        fx=m["flux"]
+        if fx.get("domains"):
+            domains=[item["domain"] for item in fx["domains"]]
+        else:
+            river=json.load(open(os.path.join(p["work"], "river_mesh.json"), encoding="utf-8"))
+            domains=[flux_spec(code,fx,river,{})["domain"]]
+        out=os.path.join(p["work"], "flux_bed.json")
+        receipt=build_capture_bed(os.path.join(REPO,fx["heightfield"]),domains,out)
+        print(f"  {code}: exact runtime Flux bed: {receipt['vertices']} vertices, "
+              f"{receipt['source_vertex_error_m']:.3g} m source error")
+        return out
     import numpy as np
     from refine_water_gltf import read_accessor
     from build_landscape import raster
@@ -1437,14 +2171,32 @@ def flux_spec(code, fx, river, level):
     return spec
 
 
-def flux_state(code, p, flux):
+def flux_state(code, p, flux, domain_id=None):
     """The river's baked water (MJOLNIRLevelLoader's `mjolnir_flux_bake`,
     run in game once the river has settled): <work>/flux_state, or picked up
     from the game's map folder where the bake wrote it. Kept only when it was
     baked for this domain; the loader checks again and fills the river the old
     way otherwise."""
-    work = os.path.join(p["work"], "flux_state")
-    baked = os.path.join(UE4SS, "MJOLNIRMaps", code, "flux_state")
+    work = os.path.join(p["work"], "flux_state", *([domain_id] if domain_id else []))
+    baked = os.path.join(UE4SS, "MJOLNIRMaps", code, "flux_state", *([domain_id] if domain_id else []))
+    if flux.get("provenance"):
+        from flux_heightfield import state_matches, verify_state_files
+        candidates=sorted((Path(root)/"state.json" for root in (work,baked)
+                           if (Path(root)/"state.json").is_file()), key=lambda path:path.stat().st_mtime, reverse=True)
+        for path in candidates:
+            state=json.loads(path.read_text(encoding="utf-8"))
+            if not state_matches(state,flux): continue
+            root=path.parents[2] if domain_id else path.parents[1]
+            verify_state_files(root,state)
+            if path.parent.resolve()!=Path(work).resolve(): shutil.copytree(path.parent,work,dirs_exist_ok=True)
+            Path(work,"state.json").write_text(json.dumps(state,indent=2)+"\n",encoding="utf-8")
+            # Imported state textures sample with wrap addressing: keep every border's blend
+            # with the opposite edge under the ground (flux_wrap_safe.py).
+            from flux_wrap_safe import make_state_safe
+            make_state_safe(p["work"],state)
+            Path(work,"state.json").write_text(json.dumps(state,indent=2)+"\n",encoding="utf-8")
+            return state
+        return None
     if os.path.exists(os.path.join(baked, "state.json")) and (
             not os.path.exists(os.path.join(work, "state.json"))
             or os.path.getmtime(os.path.join(baked, "state.json")) > os.path.getmtime(os.path.join(work, "state.json"))):
@@ -1461,6 +2213,48 @@ def flux_state(code, p, flux):
         print(f"  {code}: the baked flux state is for another domain; rebake it (mjolnir_flux_bake)")
         return None
     return state
+
+
+def terrain_flux_spec(code, m, p, level):
+    """Explicit, hash-bound domains; existing maps keep the legacy Flux path."""
+    import re
+    from flux_heightfield import provenance
+    fx=m["flux"]
+    if not fx.get("water_geometry"):
+        raise ValueError("Terrain-backed Flux requires water_geometry provenance")
+    manifest=os.path.join(REPO,fx["heightfield"])
+    water=os.path.join(REPO,fx["water_geometry"])
+    bed=os.path.join(p["work"],"flux_bed.json")
+    if fx.get("domains"):
+        entries=json.loads(json.dumps(fx["domains"]))
+    else:
+        river=json.load(open(os.path.join(p["work"],"river_mesh.json"),encoding="utf-8"))
+        entries=[flux_spec(code,fx,river,level)]
+    if not 1<=len(entries)<=8: raise ValueError("Flux needs 1..8 domains")
+    ids=set()
+    for entry in entries:
+        identifier=entry.setdefault("id","main")
+        if not re.fullmatch("[a-z][a-z0-9_]*",identifier) or identifier in ids:
+            raise ValueError("Invalid or duplicate Flux domain id")
+        ids.add(identifier)
+        entry.setdefault("playback",fx.get("playback","baked"))
+        if entry["playback"] not in ("baked","simulate"): raise ValueError("Flux playback must be baked or simulate")
+        entry.setdefault("sources",[])
+        entry["origin"]=(level.get("canvas") or {}).get("origin") or [0,0,0]
+        entry["ground"]=[f"{code.lower()}_flux_bed"]
+        entry["provenance"]=provenance(manifest,water,bed,entry["domain"],entry["sources"],entry.get("simulation"))
+        for key in ("color_preset","surface_vectors","surface_scalars","surface","prime_ms","ocean_wave"):
+            if key in fx: entry.setdefault(key,fx[key])
+        state=flux_state(code,p,entry,identifier)
+        if state: entry["state"]=state
+        elif entry["playback"]=="baked":
+            raise ValueError(f"{code}/{identifier}: matching Flux bake missing; use simulate only for authoring, then bake")
+    if any(entry["playback"]=="simulate" for entry in entries):
+        level.setdefault("decor",[]).append({"id":f"{code.lower()}_flux_bed",
+            "mesh":generated_mesh(code,m,"FluxBed"),"pos":[0,0,0],
+            "materials":[BED_MATERIAL],"capture_only":True,"cast_shadow":False})
+    return {"schema":"mjolnir-flux-v2","domains":entries,
+            "delay_ms":fx.get("delay_ms",4000),"hide":fx.get("hide",[])}
 
 
 def stage_assemble(code, m, p):
@@ -1578,25 +2372,7 @@ def stage_assemble(code, m, p):
         level.setdefault("slot_meshes", []).append({
             "mesh": generated_mesh(code, m, "River"), "item": spec["item"],
             "slots": spec["slots"]})
-    cliff = level["landscape"].get("cliff")
-    if isinstance(cliff, dict):
-        cliff["fill_dir"] = CLIFF_FILL_DIR
-        # `cliff_look`: entries over the cliffs' look ([base, CE colour, CE
-        # shade, contrast]; null keeps one). Zanzibar's contrast 1.0: at 1.5
-        # the rock's white mineral streaks stood out as hard lights.
-        for i, v in enumerate(m.get("cliff_look") or []):
-            if v is not None and isinstance(cliff.get("look"), list) and i < len(cliff["look"]):
-                cliff["look"][i] = v
-        if m.get("cliff_scalars"):
-            cliff["scalars"] = dict(m["cliff_scalars"])
-        mesh = os.path.join(p["work"], "cliff_mesh.json")
-        if (m.get("tess") is not False or m.get("cliff_uv")) and os.path.exists(mesh):
-            spec = json.load(open(mesh, encoding="utf-8"))
-            # `tess` as an object: the map's own over TESS (Rat Race's
-            # tunnels: a wall pushed 30 cm into a 3 m passage).
-            own = m["tess"] if isinstance(m.get("tess"), dict) else {}
-            cliff["tess"] = dict(TESS, **own, mesh=generated_mesh(code, m, "CliffTess"),
-                                 item=spec["item"], slots=spec["slots"])
+    finish_cliff(code, m, p, level["landscape"].get("cliff"))
     # `lumen_chunks`: the terrain's cells (structure_chunks.py), which the
     # loader draws in the terrain's place (MJOLNIRLevelLoader Land.lumenCells).
     cells_dir = os.path.join(p["work"], "lumen_chunks")
@@ -1654,7 +2430,10 @@ def stage_assemble(code, m, p):
                 tex = json.dumps((entry or {}).get("textures", {}) if isinstance(entry, dict) else {}).lower()
                 if any(t in tex for t in tokens):
                     mats[i] = HIDDEN
-    if m.get("flux") and os.path.exists(river):
+    if (m.get("flux") or {}).get("heightfield"):
+        level["flux"] = terrain_flux_spec(code,m,p,level)
+        print(f"  {code}: {len(level['flux']['domains'])} terrain-backed Flux domain(s)")
+    elif m.get("flux") and os.path.exists(river):
         level["flux"] = flux_spec(code, m["flux"], json.load(open(river, encoding="utf-8")), level)
         state = flux_state(code, p, level["flux"])
         if state:
@@ -1752,9 +2531,10 @@ def stage_assemble(code, m, p):
         if m.get("rock_roughness") is not None or m.get("rock_palette"):
             if not m.get("bake_foliage"):
                 sys.exit(f"{code}: rock overrides require bake_foliage")
+        if m.get("bake_foliage"):
             from foliage_bake import runtime_decor
             swapped_decor = runtime_decor(swapped_decor, m.get("rock_roughness"), m.get("rock_palette"))
-            print(f"  {code}: {len(swap['decor']) - len(swapped_decor)} rock MIC(s) kept entirely in the baked world")
+            print(f"  {code}: {len(swap['decor']) - len(swapped_decor)} rock MIC/pine instance(s) kept entirely in the baked world")
         level["decor"] = (level.get("decor") or []) + swapped_decor
         if swap.get("effects"):
             # Over any the level has already (a river's spray).
@@ -1775,15 +2555,18 @@ def stage_assemble(code, m, p):
     # stand-in (2026-10-13).
     if m.get("haze") == "ce" and isinstance(level["landscape"].get("pbr"), dict):
         haze = ce_haze(level, scene_reach(p))
-        # A Flux coast: the haze out past the far ocean (Flux draws it some
-        # 10 km out, the sky mesh is far beyond) and free to thicken there,
-        # so the sea fades into the sky. Cut off at the map's reach and held
-        # to CE's 25%, the far ocean was a flat grey band under a hard
-        # horizon (Yoyorast, 2026-10-15). `haze_color` sets it to the sky's
-        # colour at the horizon.
+        # A Flux coast: the haze out past the far ocean and free to thicken
+        # there, so the sea fades into the sky. Cut off at the map's reach
+        # and held to CE's 25%, the far ocean was a flat grey band under a
+        # hard horizon (Yoyorast, 2026-10-15). Flux's grid draws the sea
+        # 50 km and more out, and past the cutoff it reflects near black: at
+        # 15 km Death Island's horizon had a black line 8 px tall at 4K, 1 px
+        # at 40 km, none at 60 km (2026-11-17). The sky mesh's nearest parts
+        # are 45 to 50 km away, so 60 km hazes its top corners a little.
+        # `haze_color` sets it to the sky's colour at the horizon.
         coast = (m.get("flux") or {}).get("coast") or {}
         if haze and coast:
-            haze["cutoff"] = max(haze["cutoff"], coast.get("haze_cutoff", 1500000))
+            haze["cutoff"] = max(haze["cutoff"], coast.get("haze_cutoff", COAST_HAZE_CUTOFF))
             haze["max_opacity"] = coast.get("haze_opacity", 1.0)
             if coast.get("haze_color"):
                 haze["color"] = list(coast["haze_color"])
@@ -1791,6 +2574,17 @@ def stage_assemble(code, m, p):
         # glow towards the sun: MJOLNIRLevelLoader environment.haze).
         if haze and m.get("haze_look"):
             haze.update(m["haze_look"])
+        # A Halo 2 planar fog's fill (gen_ce_level.h2_fog_fill: a height
+        # fog at the plane, `height`) stays the fog, with the CE haze as its
+        # second layer: Unreal draws one height fog, and the haze had taken
+        # the fill's place, so Ascension's rocks showed their undersides
+        # below the cloud plane (2026-11-17). From the eye, not 1.5 km out:
+        # the remaster's rock wears Unreal's materials, which have no planar
+        # fog of their own as the CE masters do.
+        fill = (level.get("environment") or {}).get("haze")
+        if haze and isinstance(fill, dict) and "height" in fill:
+            haze = dict(fill, **H2_FILL_UNDER_PBR, cutoff=haze["cutoff"], height=fill["height"] - H2_FILL_BELOW,
+                        second={"density": haze["density"], "falloff": haze["falloff"], "height": 0.0})
         if haze:
             level["landscape"]["pbr"]["haze"] = haze
     # `haze` as an object: the height fog itself (MJOLNIRLevelLoader
@@ -1805,12 +2599,7 @@ def stage_assemble(code, m, p):
     level["decor"] += horizon_skirt(code, m, p, level)
     # The level's sky (ce_upgrade_maps.json "environment"): merged into
     # environment, a key at a time (skylight.lower, clouds, ...).
-    env = level.setdefault("environment", {})
-    for key, value in (m.get("environment") or {}).items():
-        if isinstance(value, dict) and isinstance(env.get(key), dict):
-            env[key].update(value)
-        else:
-            env[key] = value
+    env = merge_environment(level.setdefault("environment", {}), m)
     # `weather: "snow"`: falling snow the CE map never had (Ice Fields, in
     # B40's), the game's snow as Coldsnap's is (gen_ce_level.WEATHER_SYSTEMS),
     # kept out from under the map's roofs and caves (weather_roofs).
@@ -1844,21 +2633,31 @@ def stage_assemble(code, m, p):
     # human installation: Zanzibar's hazard stripes, whose name holds
     # "strip", drew as iridescent metal).
     structures = mark_structures(level) if m.get("structure_metal", True) else 0
+    authored_materials = apply_authored_material_overrides(level, m)
+    if authored_materials:
+        print(f"  {code}: {authored_materials} authored material override(s)")
+    # Turning parts whose meshes carry cooked material instances
+    # (machine_parts_plan): nothing for the loader to dress them with. (A
+    # door's parts come from the scene's extra decor, built without
+    # materials the same way.)
+    plan = machine_parts_plan(code, m, p)
+    if plan:
+        cooked = {e["mesh"] for e in json.load(open(plan, encoding="utf-8"))["instances"]}
+        bare = 0
+        for gear in level.get("gears") or []:
+            if str(gear.get("mesh", "")).rsplit(".", 1)[-1] in cooked:
+                gear["materials"] = []
+                bare += 1
+        print(f"  {code}: {bare} turning part(s) wear cooked material instances")
     # The redrawn textures (stage_editor): every Base, Map0 and Bump that names
     # one, at its copy beside the bakes.
     manifest = os.path.join(p["work"], "redrawn", "manifest.json")
     if m.get("redrawn") and os.path.exists(manifest):
         names = {t["name"] for t in json.load(open(manifest, encoding="utf-8"))["textures"]}
         root = f"/Game/MJOLNIR/Landscape/{m['landscape']}/Up/"
-        swapped = 0
-        for item in level.get("decor") or []:
-            for entry in (item.get("materials") or []) if isinstance(item, dict) else []:
-                tex = entry.get("textures") if isinstance(entry, dict) else None
-                for key in ("Base", "Map0", "Bump"):
-                    leaf = str((tex or {}).get(key, "")).rsplit(".", 1)[-1]
-                    if leaf in names:
-                        tex[key] = f"{root}{leaf}.{leaf}"
-                        swapped += 1
+        # The decor, and the turning parts their machines' actors wear.
+        swapped = sum(swap_redrawn(item.get("materials") or [], names, root, ("Base", "Map0", "Bump"))
+                      for item in (level.get("decor") or []) + (level.get("gears") or []) if isinstance(item, dict))
         print(f"  {code}: {swapped} material slot(s) on {len(names)} redrawn texture(s)")
     # `detail_fill`: a detail map for slots the game drew with a base map
     # alone (Halo 2's wheel: a stretched colour map and nothing under it).
@@ -1876,16 +2675,11 @@ def stage_assemble(code, m, p):
             if rule["detail"] not in spec_tex or not any_path:
                 sys.exit(f"{code}: detail_fill names a texture the conversion does not carry: {rule['detail']}")
             path = any_path.rsplit("/", 1)[0] + f"/{rule['detail']}.{rule['detail']}"
-            for item in level.get("decor") or []:
-                for entry in (item.get("materials") or []) if isinstance(item, dict) else []:
-                    tex = entry.get("textures") if isinstance(entry, dict) else None
-                    sc = entry.get("scalars") if isinstance(entry, dict) else None
-                    leaf = str((tex or {}).get("Base", "")).rsplit(".", 1)[-1].lower()
-                    if (isinstance(sc, dict) and not sc.get("HasPrimary") and "Primary" not in tex
-                            and any(tok in leaf for tok in rule["bases"])):
-                        tex["Primary"] = path
-                        sc["HasPrimary"], sc["PrimaryScale"] = 1.0, float(rule.get("scale", 16))
-                        filled += 1
+            # The decor and the turning parts (Zanzibar's wheel, its blades and
+            # flywheels, which the rule was written for).
+            for item in (level.get("decor") or []) + (level.get("gears") or []):
+                if isinstance(item, dict):
+                    filled += fill_detail(item.get("materials") or [], rule, path)
         print(f"  {code}: {filled} slot(s) given a detail map")
     pulses = bake_pulses(level)
     if pulses:
@@ -1927,7 +2721,127 @@ def stage_assemble(code, m, p):
     if baked and level.get("foliage"):
         mark_baked_foliage(level["foliage"], os.path.join(p["work"], "foliage.bin"))
         print(f"  {code}: foliage baked into the world, centre {level['foliage']['centre']}")
+        clad_into_level(code, m, p, level)
+    runtime_decor = append_runtime_decor(level, m)
+    if runtime_decor:
+        print(f"  {code}: {runtime_decor} render-only runtime decor actor(s)")
     keep_translucent_first_slots(code, level)
+    # A turning machine (Halo 2's gears: Zanzibar's flywheels under the grates,
+    # its big wheel) is lit by Unreal as a moving prop is: the CE master drew
+    # the light baked at its rest pose from an object page that came out
+    # black, and a black flywheel turning read as one standing still
+    # (2026-11-15).
+    # `extra_decor`: static meshes a conversion left out (a Halo 2 door drawn
+    # closed: Zanzibar's house gate), written by h2_physics_props.py, lit by
+    # Unreal (they have no lightmap page).
+    # `h2_staging`: a fresh `mjolnir cache stage` of a Halo 2 map, for what
+    # an older conversion's spec lacks: an opaque shader's scrolling base map
+    # (`base_scroll`: Zanzibar's rotating_metal, the drum under the spindle
+    # grate, which Halo 2 turns by scrolling its texture once every 2 s).
+    # Every level slot drawing that base map gets CE's environment scroll.
+    if m.get("h2_staging"):
+        mats = json.load(open(os.path.join(m["h2_staging"], "materials.json"), encoding="utf-8"))
+        scrolls = {}
+        for v in mats.values():
+            sh = (v.get("shader") or {}) if isinstance(v, dict) else {}
+            if sh.get("base_scroll") and sh.get("base_map"):
+                scrolls["T_" + os.path.splitext(sh["base_map"])[0]] = sh["base_scroll"]
+        hit = 0
+        for item in level.get("decor") or []:
+            for entry in (item.get("materials") or []) if isinstance(item, dict) else []:
+                if not isinstance(entry, dict):
+                    continue
+                leaf = str((entry.get("textures") or {}).get("Base", "")).rsplit(".", 1)[-1]
+                bs = scrolls.get(leaf)
+                if bs:
+                    for axis, key in (("u", "BaseUAnim"), ("v", "BaseVAnim")):
+                        if bs.get(axis):
+                            period, reps, phase = bs[axis]
+                            entry.setdefault("vectors", {})[key] = [6, float(period), float(phase), float(reps)]
+                    hit += 1
+        if scrolls:
+            print(f"  {code}: {hit} slot(s) scroll as Halo 2 animates them ({', '.join(sorted(scrolls))})")
+    # `doors`: Halo 2 doors and the controls that open them (doors.json from
+    # h2_physics_props.py), played by the loader (doors.lua).
+    if m.get("doors") and os.path.exists(m["doors"]):
+        level["doors"] = json.load(open(m["doors"], encoding="utf-8"))
+        print(f"  {code}: {len(level['doors'])} door(s) opened by their controls")
+    if m.get("extra_decor"):
+        extra = json.load(open(m["extra_decor"], encoding="utf-8"))
+        # The redrawn textures, as the decor's above (that swap ran before
+        # these were added: the gate keypad's redraw).
+        manifest = os.path.join(p["work"], "redrawn", "manifest.json")
+        names = {t["name"] for t in json.load(open(manifest, encoding="utf-8"))["textures"]}             if m.get("redrawn") and os.path.exists(manifest) else set()
+        for item in extra:
+            for entry in item.get("materials") or []:
+                tex = entry.get("textures") if isinstance(entry, dict) else None
+                for key in ("Base", "Bump", "SelfIllumMap"):
+                    leaf = str((tex or {}).get(key, "")).rsplit(".", 1)[-1]
+                    if leaf in names:
+                        tex[key] = f"/Game/MJOLNIR/Landscape/{m['landscape']}/Up/{leaf}.{leaf}"
+            item["materials"] = [prop_lit(mat, {}) if isinstance(mat, dict) else mat for mat in item.get("materials") or []]
+        # A door's parts are worn by its machines' actors
+        # (h2_door_machines.write_actors), not spawned as decor: each part
+        # carries its mesh and materials for the loader to dress them with.
+        by_id = {item.get("id"): item for item in extra}
+        worn = set()
+        for door in level.get("doors") or []:
+            for part in door.get("parts") or []:
+                item = by_id.get(part.get("id"))
+                if item:
+                    part["mesh"], part["materials"] = item.get("mesh"), item.get("materials")
+                    worn.add(part["id"])
+        extra = [item for item in extra if item.get("id") not in worn]
+        level.setdefault("decor", []).extend(extra)
+        print(f"  {code}: {len(extra)} extra decor mesh(es) ({len(worn)} more worn by machine actors): "
+              f"{', '.join(str(i.get('mesh', '')).split('.')[-1] for i in extra)}")
+    lit_machines = 0
+    for item in level.get("decor") or []:
+        if isinstance(item, dict) and item.get("motion") and isinstance(item.get("materials"), list):
+            item["materials"] = [prop_lit(mat, {}) if isinstance(mat, dict) else mat for mat in item["materials"]]
+            lit_machines += 1
+    if lit_machines:
+        print(f"  {code}: {lit_machines} turning machine mesh(es) lit by Unreal")
+    # `physics_props`: the loader draws each crate as the prop (props.lua):
+    # the prop's mesh with the materials and transform terrain.json gives it.
+    dress = []
+    for prop in physics_props(m):
+        entry = next((t for t in json.load(open(prop["terrain"], encoding="utf-8"))
+                      if t.get("mesh") == prop["mesh"]), None)
+        if not entry:
+            sys.exit(f"{code}: physics prop mesh {prop['mesh']} is not in {prop['terrain']}")
+        dress.append({"actor_class": prop["actor_class"], "mesh": prop["mesh"], "pos": entry.get("pos") or [0, 0, 0],
+                      "scale": entry.get("scale") or 1.0,
+                      "materials": [prop_lit(mat, prop) for mat in entry.get("materials") or []],
+                      # Where its crates start (Unreal cm, as the bake places
+                      # them): props.lua dresses a crate as the prop placed
+                      # nearest where it first appears, so prop types can
+                      # share one crate actor class.
+                      "spawns": [o["pos"] for o in physics_prop_objects(m) if o["tag"] == prop["crate"]],
+                      # Played where the prop dies (props.lua): Niagara
+                      # systems, a decal, Halo 2's own death sounds.
+                      **({"death_fx": prop["death_fx"]} if prop.get("death_fx") else {})})
+    # The redrawn textures, as the decor above: the props drew the
+    # conversion's own low-resolution maps (Zanzibar's coils, 2026-11-15).
+    if dress and m.get("redrawn") and os.path.exists(manifest):
+        names = {t["name"] for t in json.load(open(manifest, encoding="utf-8"))["textures"]}
+        root = f"/Game/MJOLNIR/Landscape/{m['landscape']}/Up/"
+        swapped = 0
+        for look in dress:
+            for entry in look["materials"]:
+                tex = entry.get("textures") if isinstance(entry, dict) else None
+                for key in ("Base", "Map0", "Bump"):
+                    leaf = str((tex or {}).get(key, "")).rsplit(".", 1)[-1]
+                    if leaf in names:
+                        tex[key] = f"{root}{leaf}.{leaf}"
+                        swapped += 1
+        print(f"  {code}: {swapped} physics prop texture(s) on redrawn copies")
+    if dress:
+        level["dress"] = dress
+        print(f"  {code}: {len(dress)} physics prop look(s) for the loader")
+    # `blam.bots` is the bake's input; the shipped level file carries none,
+    # as add_bots.py packs it (the bake's <CODE>.bots.json goes beside it).
+    (level.get("blam") or {}).pop("bots", None)
     json.dump(level, open(p["out_level"], "w", encoding="utf-8"), indent=1)
     print(f"  {code}: level file with {len((level.get('foliage') or {}).get('groups') or [])} foliage group(s), "
           f"{structures} structure slot(s), "
@@ -2367,6 +3281,33 @@ def append_foliage(path, records):
     open(path, "wb").write(bytes(raw))
 
 
+def clad_into_level(code, m, p, level):
+    """The cladding rocks' cooked materials, checked against the finished
+    level: the entries the editor baked (clad_plan, from the level as far as
+    it then stood) must be the ones the finished level gives, or the rocks
+    wear a look the level no longer says. The level file then carries, by
+    group, what the loader needs to leave the rocks as baked."""
+    import clad_materials
+    now = clad_materials.entries(level, level["foliage"]["groups"], m["landscape"])
+    if not now:
+        return
+    path = os.path.join(p["work"], "clad_instances.json")
+    if not os.path.exists(path):
+        sys.exit(f"{code}: the cladding rocks have no cooked materials ({path}): run the editor stage")
+    baked = json.load(open(path, encoding="utf-8"))["instances"]
+
+    def key(e):
+        return (e["group"], e["package"], e["parent"], json.dumps(e["textures"], sort_keys=True),
+                json.dumps(e["vectors"], sort_keys=True))
+    if [key(e) for e in now] != [key(e) for e in baked]:
+        differ = sorted({e["group"] for e in now} ^ {e["group"] for e in baked}
+                        | {a["group"] for a, b in zip(now, baked) if key(a) != key(b)})
+        sys.exit(f"{code}: the finished level gives the cladding groups {differ} another material than the "
+                 f"editor baked: run the editor stage again")
+    level["landscape"]["clad"] = clad_materials.loader_spec(now)
+    print(f"  {code}: {len(now)} cladding group(s) wear cooked materials")
+
+
 def mark_baked_foliage(foliage, path):
     """The level file's foliage, baked into the world by the editor stage
     (foliage_bake.py): `baked` tells the loader to leave every group but the
@@ -2410,6 +3351,115 @@ def bake_pulses(level):
     return n
 
 
+def apply_authored_material_overrides(level, config):
+    """Replace named authored surfaces with complete shipped material instances.
+
+    Match the original base texture and decor ID, rather than a mesh slot
+    number that can change when the source is converted again. Validate all
+    matches before changing the level; unrelated CE maps remain untouched.
+    Optional scalar and RGB/RGBA vector parameters create a loader MID spec
+    whose parent is the shipped instance, preserving its static switches.
+    This only affects the assembled rendering metadata, never collision.
+    """
+    source = config.get("authored_material_overrides")
+    if not source:
+        return 0
+    if not isinstance(source, str):
+        raise ValueError("authored_material_overrides must name a JSON file")
+    path = source if os.path.isabs(source) else os.path.join(REPO, source)
+    with open(path, encoding="utf-8") as stream:
+        document = json.load(stream)
+    if not isinstance(document, dict) or document.get("schema") != "mjolnir-authored-material-overrides-v1":
+        raise ValueError("unsupported authored material override schema")
+    replacements = []
+    claimed = set()
+    rules = document.get("overrides")
+    if not isinstance(rules, list) or not rules:
+        raise ValueError("authored material overrides must contain rules")
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise ValueError("authored material override rules must be objects")
+        decor_id, base, material = (rule.get(key) for key in ("decor_id", "source_base", "material"))
+        if not isinstance(decor_id, str) or not decor_id:
+            raise ValueError("authored material override needs a decor_id")
+        if not all(isinstance(value, str) and value.startswith("/") and "." in value.rsplit("/", 1)[-1]
+                   for value in (base, material)):
+            raise ValueError("authored material overrides need complete source and material object paths")
+        parameters = {}
+        for kind in ("scalars", "vectors"):
+            values = rule.get(kind, {})
+            if not isinstance(values, dict):
+                raise ValueError(f"authored material {kind} must be an object")
+            for name, value in values.items():
+                if not isinstance(name, str) or not name.strip() or "\0" in name:
+                    raise ValueError(f"authored material {kind} needs nonempty parameter names")
+                if kind == "vectors":
+                    if not isinstance(value, list) or len(value) not in (3, 4):
+                        raise ValueError(f"authored material vector {name} needs 3 or 4 components")
+                    components = value
+                else:
+                    components = [value]
+                # UE material parameters are float32. Reject JSON booleans,
+                # NaN/Infinity and values that would overflow at the loader.
+                if any(isinstance(component, bool) or not isinstance(component, (int, float))
+                       or abs(component) > 3.4028234663852886e38 or not math.isfinite(component)
+                       for component in components):
+                    raise ValueError(f"authored material {kind} {name} must contain finite float32 numbers")
+            if values:
+                parameters[kind] = json.loads(json.dumps(values))
+        replacement = {"parent": material, **parameters} if parameters else material
+        matches = []
+        for item in level.get("decor") or []:
+            if not isinstance(item, dict) or item.get("id") != decor_id:
+                continue
+            for index, entry in enumerate(item.get("materials") or []):
+                if isinstance(entry, dict) and (entry.get("textures") or {}).get("Base") == base:
+                    matches.append((item, index))
+        if len(matches) != 1:
+            raise ValueError(f"authored material {decor_id}/{base}: expected one source slot, found {len(matches)}")
+        item, index = matches[0]
+        key = (id(item), index)
+        if key in claimed:
+            raise ValueError(f"authored material slot {decor_id}/{index} is claimed twice")
+        claimed.add(key)
+        replacements.append((item, index, replacement))
+    for item, index, material in replacements:
+        # Keep the shipped layered/static permutation. Only explicitly authored
+        # parameters are copied; old CE texture/scalar parameters do not apply.
+        item["materials"][index] = material
+    return len(replacements)
+
+
+def append_runtime_decor(level, config):
+    """Map-owned distant scenery, outside the baked playable world."""
+    source = config.get("runtime_decor")
+    if not source:
+        return 0
+    with open(os.path.join(REPO, source), encoding="utf-8") as stream:
+        document = json.load(stream)
+    if document.get("schema") != "mjolnir-runtime-decor-v1" or document.get("render_only") is not True:
+        raise ValueError("Runtime decor must explicitly declare render-only scenery")
+    additions = document.get("decor")
+    if not isinstance(additions, list):
+        raise ValueError("Runtime decor requires a decor list")
+    identifiers = {item.get("id") for item in level.get("decor", [])}
+    for item in additions:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"] or item["id"] in identifiers:
+            raise ValueError("Runtime decor has a missing or duplicate id")
+        identifiers.add(item["id"])
+        if not isinstance(item.get("mesh"), str) or not item["mesh"].startswith("/Game/"):
+            raise ValueError("Runtime decor requires a map-owned Game mesh")
+        for key, default in (("pos", [0, 0, 0]), ("rot", [0, 0, 0]), ("scale", [1, 1, 1])):
+            value = item.get(key, default)
+            if not isinstance(value, list) or len(value) != 3 or any(
+                isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+                or (key == "scale" and v <= 0) for v in value
+            ):
+                raise ValueError(f"Runtime decor has an invalid {key}")
+    level.setdefault("decor", []).extend(additions)
+    return len(additions)
+
+
 def mark_structures(level):
     """Point the structure slots at the trial master with SURFACE on."""
     n = 0
@@ -2445,7 +3495,7 @@ def require_game_closed():
         sys.exit("close the game before installing")
 
 
-def local_install_plan(code, m, p, *, shared=True):
+def local_install_plan(code, m, p, *, shared=True, runtime_aliases=None):
     """Validate a fresh local install before any files in the game change.
 
     Use the map-pack data layout so `level register` merges this map with
@@ -2484,8 +3534,20 @@ def local_install_plan(code, m, p, *, shared=True):
         stems += [f"pakchunk990-MJOLNIR{s}_P" for s in ("HPACK", "HPSPOT", "HPMESH", "MOTL")]
     if level.get("flux"):
         stems.append("pakchunk990-MJOLNIRFLUX_P")
+    # A local runtime replacement can retain its package ownership under an
+    # explicit different stem. The caller must verify its asset inventory;
+    # aliases satisfy prerequisites only and are never copied by this plan.
+    aliases = runtime_aliases or {}
+    if not isinstance(aliases, dict) or any(stem not in stems for stem in aliases):
+        raise ValueError("Runtime aliases must name required runtime stems")
+    for stem, alias in aliases.items():
+        if (not isinstance(alias, str) or not alias.startswith("pakchunk")
+                or not alias.endswith("_P") or os.path.basename(alias) != alias):
+            raise ValueError("Runtime alias must be a container stem inside the installed Paks directory")
     for stem in stems:
         candidates = [os.path.join(PAKS, stem)]
+        if stem in aliases:
+            candidates.append(os.path.join(PAKS, aliases[stem]))
         if stem in runtime.get("containers", []):
             index = runtime["containers"].index(stem)
             candidates += dev_paks.hub_containers(PAKS, "mjolnir-ce-runtime", index)
@@ -2495,6 +3557,9 @@ def local_install_plan(code, m, p, *, shared=True):
     data = os.path.join(UE4SS, "MJOLNIRMaps", code)
     files = [(p["out_level"], os.path.join(data, "level.json")),
              (record, os.path.join(data, "registration.json"))]
+    bots = os.path.join(source, f"{code}.bots.json")
+    if os.path.isfile(bots):
+        files.append((bots, os.path.join(data, "bots.json")))
     # Each container goes in as a local build named for the map (dev_paks),
     # so it loads above any hub copy and its shader library gets a number of
     # its own.
@@ -2502,20 +3567,29 @@ def local_install_plan(code, m, p, *, shared=True):
                   (m.get("mesh_container") or os.path.join(p["conv"], f"pakchunk986-MJOLNIRMESH-{code}_P"),
                    f"MJOLNIRMESH-{code}"),
                   (str(verified_owned_cook(code, m, p["work"]) if m.get("map_mesh_chunk")
-                       else cooked_map_container(p["conv"], code)), f"MJOLNIRCOOK-{code}")]
+                       else map_cook_container(code, m, p)), f"MJOLNIRCOOK-{code}")]
     if not m.get("indoor"):
         containers.append((os.path.join(p["bake"], f"pakchunk{m['chunk']}-MJOLNIRLAND-Windows"), f"MJOLNIRLAND-{code}"))
     if m.get("native_rock_materials"):
         containers.append((os.path.join(p["bake"], f"pakchunk970-MJOLNIRROCK-{code}_P"), f"MJOLNIRROCK-{code}"))
+    # `extra_containers`: further map-owned containers, each a local build
+    # named for itself like the rest (machine_containers.extra_containers).
+    containers += extra_containers(m, code, REPO, {name for _, name in containers})
+    containers += map_tag_containers(code, m, p["conv"])
+    if vehicle_sounds(m):
+        files.append((vehicle_sounds(m), os.path.join(data, "vehicle_sounds.json")))
     required += [f"{base}.{e}" for base, _ in containers for e in ("utoc", "ucas")]
     if level.get("foliage"):
         files.append((os.path.join(p["work"], "foliage.bin"), os.path.join(data, "foliage.bin")))
     for f in glob.glob(os.path.join(p["work"], "decals", "*")):
         if os.path.isfile(f):
             files.append((f, os.path.join(data, "decals", os.path.basename(f))))
-    if (level.get("flux") or {}).get("state"):
+    flux=level.get("flux") or {}
+    states=[entry for entry in flux.get("domains",[]) if entry.get("state")]
+    if flux.get("state") or states:
         state_dir = os.path.join(p["work"], "flux_state")
-        required.append(os.path.join(state_dir, "state.json"))
+        required += ([os.path.join(state_dir,entry["id"],"state.json") for entry in states]
+                     if states else [os.path.join(state_dir,"state.json")])
         for root, _, names in os.walk(state_dir):
             for name in names:
                 src = os.path.join(root, name)
@@ -2541,8 +3615,6 @@ def install_local(code, plan):
 
 
 def stage_install(code, m, p):
-    if m.get('map_mesh_chunk'):
-        sys.exit(f'{code}: direct hub install would leave a stale map cook; use the verified map package or preview swap')
     require_game_closed()
     data = os.path.join(UE4SS, "MJOLNIRMaps", code)
     if m.get("indoor"):
@@ -2571,10 +3643,23 @@ def stage_install(code, m, p):
     # containers too. A map converted again since its hub copy (the Halo 2
     # maps) names textures the hub's containers lack: Zanzibar failed 516
     # lookups at load and drew most slots without their detail maps.
-    if m.get("conversion_containers"):
+    if m.get("conversion_containers") or m.get("map_mesh_chunk"):
         if not m.get("mesh_container"):
             builds.append((os.path.join(p["conv"], f"pakchunk986-MJOLNIRMESH-{code}_P"), f"MJOLNIRMESH-{code}"))
-        builds.append((str(cooked_map_container(p["conv"], code)), f"MJOLNIRCOOK-{code}"))
+        # `map_mesh_chunk`: the cook the cook stage verified and snapshot
+        # (owned_map_cook), never the staged one a later cook may replace.
+        cook = verified_owned_cook(code, m, p["work"]) if m.get("map_mesh_chunk") else map_cook_container(code, m, p)
+        builds.append((str(cook), f"MJOLNIRCOOK-{code}"))
+    # `native_rock_materials`: the bake's native clones of the rocks' MICs.
+    if m.get("native_rock_materials"):
+        builds.append((os.path.join(p["bake"], f"pakchunk970-MJOLNIRROCK-{code}_P"), f"MJOLNIRROCK-{code}"))
+    # `extra_containers`: what neither the conversion nor the bake makes
+    # (a CE map's scripted devices, a custom vehicle), and the map's own
+    # tags: its machines, their actors, its movable props
+    # (machine_containers.py: the packs carry the same lists).
+    builds += extra_containers(m, code, REPO, {name for _, name in builds})
+    builds += map_tag_containers(code, m, p["conv"])
+    sounds = vehicle_sounds(m)
     missing = [f"{base}.{e}" for base, _ in builds for e in ("utoc", "ucas") if not os.path.isfile(f"{base}.{e}")]
     if missing:
         sys.exit(f"{code}: install is incomplete:\n  " + "\n  ".join(missing))
@@ -2583,7 +3668,14 @@ def stage_install(code, m, p):
     data = os.path.join(UE4SS, "MJOLNIRMaps", code)
     shutil.copyfile(p["out_level"], os.path.join(data, "level.json"))
     shutil.copyfile(os.path.join(p["work"], "foliage.bin"), os.path.join(data, "foliage.bin"))
-    if os.path.exists(os.path.join(p["work"], "flux_state", "state.json")):
+    # The bots' squads as this bake placed them (MJOLNIRHud): the hub
+    # copy's would name another bake's.
+    bots = os.path.join(p["bake"], f"{code}.bots.json")
+    if os.path.isfile(bots):
+        shutil.copyfile(bots, os.path.join(data, "bots.json"))
+    if sounds:
+        shutil.copyfile(sounds, os.path.join(data, "vehicle_sounds.json"))
+    if glob.glob(os.path.join(p["work"], "flux_state", "**", "state.json"),recursive=True):
         shutil.copytree(os.path.join(p["work"], "flux_state"), os.path.join(data, "flux_state"), dirs_exist_ok=True)
     decals = os.path.join(p["work"], "decals")
     if os.path.isdir(decals) and os.listdir(decals):
@@ -2605,8 +3697,10 @@ def install_shared():
     if os.path.exists(os.path.join(STAGED, "pakchunk982-Windows.utoc")):
         print("  " + run(dev_paks.install_command(cli, PAKS, os.path.join(STAGED, "pakchunk982-Windows"),
                                                   "MJOLNIRWATER")).strip())
-    shutil.copyfile(os.path.join(REPO, "mods", "MJOLNIRLevelLoader", "Scripts", "main.lua"),
-                    os.path.join(UE4SS, "Mods", "MJOLNIRLevelLoader", "Scripts", "main.lua"))
+    # Every loader script (main.lua loads doors.lua, props.lua and the rest
+    # at run time): main.lua alone left a stale doors.lua behind.
+    for f in glob.glob(os.path.join(REPO, "mods", "MJOLNIRLevelLoader", "Scripts", "*.lua")):
+        shutil.copyfile(f, os.path.join(UE4SS, "Mods", "MJOLNIRLevelLoader", "Scripts", os.path.basename(f)))
     print("  trial masters and the loader installed")
 
 
@@ -2620,8 +3714,6 @@ def main():
     install.add_argument("--local-install", action="store_true", help="add the install stage for a fresh local map (no hub)")
     ap.add_argument("--work", default="C:/haloce/ce_conversions/upgrade")
     ap.add_argument("--no-masters", action="store_true", help="skip rebuilding the trial masters in the editor stage")
-    ap.add_argument("--release-beta", action="store_true",
-                    help="TST: use the beta sky/exposure preset; validate required loader features before release")
     a = ap.parse_args()
     with open(CONFIG, encoding="utf-8") as f:
         config = json.load(f)
@@ -2632,31 +3724,11 @@ def main():
     if bad:
         sys.exit(f"unknown: {bad}")
     maps = {c: config[c] for c in a.maps}
+    for c, m in maps.items():
+        breakable_props_guard(c, m)
     if "cook" in stages and any(m.get("map_mesh_chunk") for m in maps.values()):
         if "editor" not in stages or a.no_masters:
             sys.exit("Map-owned generated meshes require editor and cook in the same run; omit --no-masters.")
-    if a.release_beta and "TST" in maps:
-        # The public 0.9.0 loader does not implement physical skylight or
-        # atmosphere_sun. Keep the authored CE sky and convert physical sky
-        # intensity to its legacy units. This preset does not certify release
-        # compatibility: recapture_after_load and authored emitter controls
-        # still require a loader that implements those optional features.
-        m = maps["TST"]
-        m["sky_mesh"] = True
-        # Keep a restrained neutral probe: the legacy water cube at 0.65 washed
-        # the halls blue and overwhelmed the practical ceiling lights.
-        m["ambient_cubemap"] = {"asset": "/Game/MJOLNIR/Maps/TST/Textures/TC_levels_b30_bitmaps_reflection_water",
-                                "intensity": 0.20, "tint": [1.0, 1.0, 1.0, 1.0]}
-        env = m["environment"]
-        env["atmosphere"] = False
-        env["sun"].pop("atmosphere_sun", None)
-        if env["skylight"].pop("physical", False):
-            # Preserve the authored physical intensity with the public loader's
-            # legacy scaling. TST's 4 / 8192 resolves to runtime intensity 4;
-            # passing 4 directly would wash out the cliffs and vegetation.
-            env["skylight"]["intensity"] = env["skylight"].get("intensity", 3.0) / env.get("light_scale", 8192)
-        env["skylight"]["color"] = [0.98, 0.99, 1.0]
-        env["post"]["exposure_bias"] = -0.4
     ps = {c: paths(c, m, a.work) for c, m in maps.items()}
     for p in ps.values():
         os.makedirs(p["work"], exist_ok=True)
@@ -2668,11 +3740,27 @@ def main():
             continue
         print(f"== {stage}", flush=True)
         if stage == "editor" and not a.no_masters:
-            build_masters()
+            build_masters(maps)
             build_water()
             build_cliffs(maps, ps)
         if stage == "cook":
             stage_cook(list(maps.values()))
+            for code, m in maps.items():
+                plan = os.path.join(ps[code]["work"], "machine_instances.json")
+                refresh_map_cook(code, m, ps[code])
+                clad = os.path.join(ps[code]["work"], "clad_instances.json")
+                if os.path.exists(clad) and clad_plan(code, m, ps[code]):
+                    cooked = map_cook_container(code, m, ps[code])
+                    print("  " + run([sys.executable, os.path.join(HERE, "machine_instances.py"), "check", clad,
+                                      "--chunk", str(m["chunk"]),
+                                      "--also", f"{os.path.dirname(str(cooked))}={os.path.basename(str(cooked))}"]
+                                     ).strip().splitlines()[-1])
+                if machine_parts_plan(code, m, ps[code]):
+                    cooked = map_cook_container(code, m, ps[code])
+                    print("  " + run([sys.executable, os.path.join(HERE, "machine_instances.py"), "check", plan,
+                                      "--chunk", str(m["chunk"]),
+                                      "--also", f"{os.path.dirname(str(cooked))}={os.path.basename(str(cooked))}"]
+                                     ).strip().splitlines()[-1])
             for code, m in maps.items():
                 if m.get("map_mesh_chunk"):
                     cli = os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe"))
@@ -2680,13 +3768,9 @@ def main():
                     print(f"  {code}: verified map cook snapshot {snap}")
             continue
         if stage == "install":
-            if not a.local_install and any(m.get("map_mesh_chunk") for m in maps.values()):
-                sys.exit('Map-owned generated meshes require a verified map package or preview swap; direct hub install is unsafe.')
             require_game_closed()
-            plans = {c: local_install_plan(c, m, ps[c], shared=not a.release_beta)
-                     for c, m in maps.items()} if a.local_install else {}
-            if not (a.release_beta and a.local_install):
-                install_shared()
+            plans = {c: local_install_plan(c, m, ps[c]) for c, m in maps.items()} if a.local_install else {}
+            install_shared()
             if a.local_install:
                 for c, plan in plans.items():
                     install_local(c, plan)
