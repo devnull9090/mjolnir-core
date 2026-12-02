@@ -3940,9 +3940,10 @@ static const unsigned char VIEW_KILL[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x
    that is not worked out. 1: a view's channel-closed handler (sim 0x4dc2a0);
    6: the other machine's view message says it has no view of this one;
    7: a mode change the setter refuses, or a join that stopped making
-   progress; 8: a machine acknowledged fewer players than this one has in
-   the game (sim 0x4c9989); 9, 10 and 11: three replication checks in the
-   view's update (sim 0x50c560). */
+   progress (the world's join code; its tests are not worked out);
+   8: a machine acknowledged fewer players than this one has in the game
+   (sim 0x4c9989); 9, 10 and 11: three checks in the view's update (sim
+   0x50c560), read as replication failures but not traced further. */
 static const char *view_reason_name(int reason) {
     switch (reason) {
     case 1: return "its channel closed";
