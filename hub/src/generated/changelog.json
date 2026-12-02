@@ -41,6 +41,28 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.64.1",
+      "tag": "mods-v0.64.1",
+      "title": "Logs say why a player was dropped",
+      "date": "2026-12-02",
+      "summary": "fireteam.log now records why the game let another player go, so a log sent after a drop names the cause.",
+      "body": "### Added\n\nConnection logging in MJOLNIRLobby 0.39.1. It changes nothing in game:\n\n- **Why the game let a player go.** The game keeps a record of each other\n  player in a match, and when it drops one it notes a reason: the\n  connection closed, the other side left, the player list got out of step,\n  and a few more. That reason is now written to `fireteam.log` on every\n  player's PC, along with which connection it was. In the mass drops at the\n  2026-11-28 playtest the logs showed connections closing but not why the\n  host let everyone go; the host's log now says.\n- **Reasons have names.** The log already noted a number when a connection\n  closed. The common ones now come with a few words, such as \"unreachable\"\n  or \"the peer closed it\". When the other player's game closed the\n  connection, the log also gives that game's own reason.\n\nSending your logs from the launcher (**Send developer logs** in the account\nmenu) after a drop gives us these lines. The host's log matters most.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Why the game let a player go. The game keeps a record of each other player in a match, and when it drops one it notes a reason: the connection closed, the other side left, the player list got out of step, and a few more. That reason is now written to fireteam.log on every player's PC, along with which connection it was. In the mass drops at the 2026-11-28 playtest the logs showed connections closing but not why the host let everyone go; the host's log now says.",
+            "Reasons have names. The log already noted a number when a connection closed. The common ones now come with a few words, such as \"unreachable\" or \"the peer closed it\". When the other player's game closed the connection, the log also gives that game's own reason."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.64.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.64.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.64.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.64.0",
       "tag": "mods-v0.64.0",
       "title": "Straight from launch to the main menu",

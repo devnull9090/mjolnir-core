@@ -88,7 +88,10 @@ The lines start with `net:`, and their logic is `native/lobby/net_stats_core.h`.
 | `net: peer 2: now a relay connection` | on a change | Party moved the device to its relay (or to a direct connection) |
 | `net: peer 2 heard again after 5.2 s quiet` | once | the end of a silence of 3 s or more, even one that fell between two checks |
 | `party: RemoteDeviceLeftNetwork (17) reason 1 (disconnected) …; net: peer 2, last heard 7.88 s before` | once | Party gives up on a device, with its reason |
-| `close: channel … state 5 reason 9 from …` | each close, at most 12 in 30 s | the simulation closed its channel to a peer. Each close also writes the 10 s lines at once, marked `at a channel close` |
+| `close: channel … state 5 reason 9 (unreachable) from …` | each close, at most 12 in 30 s | the simulation closed its channel to a peer, with the reason's name where it is known. Each close also writes the 10 s lines at once, marked `at a channel close`. A close with `reason 10 (the peer closed it)` adds `the peer's reason N`, read from the peer's connect-closed (from MJOLNIRLobby 0.39.1) |
+| `view: view … (type 4, channel … state 5) killed in mode 5, reason 1 (its channel closed), at sim+4dc2bc; from …` | each kill, at most 16 in 30 s | the simulation gave up on another machine and says why; the channel is the one the `close:` lines name. The machine that decides is usually the host, so the host's log has the reason. Also writes the 10 s lines at once (from MJOLNIRLobby 0.39.1) |
+| `view: view … mode 5 -> 4 (id 1), at sim+4fccaa; from …` | each mode change, at most 48 in 30 s | a view changed state: a client's view of the host climbs 1 to 5 as it joins; 5 to 4 is a drop back to joining; `5 -> 0 without a reason` is an ordinary teardown when someone leaves |
+| `sim: send connect-closed (size 12) ids … reason 9 (unreachable), from …` | each send, at most 24 in 30 s | the closing side tells the peer why |
 | `net: Party not pumped for 1.3 s (a hitch or a load); quiet times leave it out` | a stall of 0.5 s or more | messages are timed when the game takes them from Party, so a stall is taken out of the quiet times rather than read as everyone going quiet |
 | `net: game ping: devnull9090 0 ms, venushellstrom 236 ms` | every 10 s of a match with others | each player's ping as the game measures it (`PlayerState.CompressedPing`, kept in steps of 4 ms; the host's own reads 0). It follows lag as it happens, where Party's "avg rtt" does not. From MJOLNIRLobby's Lua (`Live.logPings`) through `mjolnir_net_note`, at most one line in 5 s |
 
@@ -141,6 +144,13 @@ Things to know when reading them:
   its relay. Every run so far was on one LAN. Whether players on different
   networks get `relay` or `direct` is not known yet: the first playtest log's
   `net: peer N:` lines will say.
+
+- **The reasons, and where each is set,** are in
+  [Network drops](engine_network_drops.md). Seen on game copies on one PC
+  (2026-12-02): a client's game killed gives the host `close … reason 9`,
+  then `view … killed … reason 1`; a client leaving gives the host
+  `view … killed … reason 6` and `close … reason 14`; the host leaving gives
+  each client `view … killed … reason 6` and `close … reason 17`.
 
 The lines add about 0.3 MB an hour with seven players. A check costs the
 game about 0.5 ms every 10 s, nearly all of it the log write (PC 3, with
