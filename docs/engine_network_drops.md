@@ -69,7 +69,7 @@ code. The rest are logged as bare numbers.
 | 0 | no reason | an ordinary teardown | traced |
 | 4 | connecting took too long | `0x4d0c40`, called from the idle check: a time limit on connecting. The host retries a crashed client every 3 s or so, each try ending in a 4. | traced, live |
 | 7 | set-up took too long | the idle check | traced |
-| 9 | unreachable | the idle check, from the channel's unreachable flag. Logged by the machine left behind, 3 to 14 s after the other one went. | traced, live |
+| 9 | unreachable | the idle check, from the channel's unreachable flag. Logged by the machine left behind, 1 to 14 s after the other one went. | traced, live |
 | 10 | the peer closed it | the message handler, on a connect-closed | traced |
 | 11, 12 | connection lost | the idle check, when the connection under the channel reports itself lost; the connection picks the number | traced |
 | 14 | its owner let go | `0x5225d0` (found 2026-10-03). The host's channel to a client that left the match. | traced, live |

@@ -296,13 +296,15 @@ players by slot (0, 1, 2), so every other player is on another team.
   - After 14 s the second PC gave up and showed "Lost connection to squad
     leader".
   - With one copy hosting alone, the same PC joined mid-match: the host made
-    its player and gave it a body. But the PC's screen stayed black with the
-    HUD up, because the host never listed its machine in the session's
-    players. Every earlier join of that PC into PC 1's own game was listed
-    and faded in.
+    its player and gave it a body. But the PC's screen stayed black with only
+    the HUD drawn. It did so with the released lobby on both games as well.
+    The same join into PC 1's own game, minutes later and on the released
+    mods, faded straight in, so a copy as host is the difference. Why is not
+    known.
   - A copy that joined a public copy host's match at its start made the
     host's join-in-progress code fault about 17,000 times in 7 s, one log
-    line each. PC 1's own game has never logged that fault.
+    line each. PC 1's own game has logged that code's trigger 118 times and
+    never the fault.
 - `up` re-mirrors each copy, which resets its `fireteam.log` to the Steam
   install's. `launch` deletes a copy's last `UE4SS.log`: before that, a
   `menu` sent right after a `launch` read the previous run's "MULTIPLAYER is
