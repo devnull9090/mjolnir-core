@@ -232,6 +232,39 @@ aspect ratios. Flat translucent navy panels, fine cyan rules, regular
 weight type and gold primary actions share the scoreboard's visual style.
 The game's animated background and CommonUI menu stack remain in use.
 
+## Past the title screen
+
+`Scripts/title.lua` (MJOLNIRLobby 0.39.0) takes the game from launch to the
+main menu with no key press. The title screen's start button is the whole
+sign-in: its click event (`WBP_TitleMenu_C`'s
+`BndEvt__..._CommonButtonBaseClicked__DelegateSignature`) logs the player in,
+links a Microsoft account on a first launch, loads settings and opens the main
+menu. The module presses it once a run, when the screen is ready: activated
+and visible, `IsInteractive` set, `IsLoginInProgress` clear, and nothing on
+its layout's `PopupsStack`.
+
+- **Arming.** At module load, not in `initialize`: the title is usually up
+  before the mods load (about 25 s after launch on one PC, 6 s on another).
+  A title already made is checked at once. One made later is caught by
+  `NotifyOnNewObject` on its Blueprint class, which UE4SS accepts before the
+  class loads.
+- **Hooks.** `BP_OnActivated` and `SetIsInteractive` on the title's class,
+  registered once a title exists. Each defers a check to the next game-thread
+  run and returns at once after the press.
+- **Once a run.** A sign-in failure's popup waits for the player, and a
+  sign-out back to the title is theirs to press. The title widget lives on
+  the game instance's UI layout, so a trip back to the frontend makes no new
+  one.
+- **Off switch.** **Skip the title screen** in the launcher's settings for
+  the mod (`mod.json` `settings`, key `skip_title_screen`), saved to
+  `ue4ss\mjolnir-settings\MJOLNIRLobby.json`. With no file, the title is
+  skipped.
+
+Pressing on time matters: a start before sign-in loads the Unreal world with
+no simulation ([game_automation.md](game_automation.md)). The press starts
+the stock sign-in, so `UI.startupReady` still waits for the main menu before
+any host.
+
 ## The main menu's own MULTIPLAYER button
 
 Verified on CU4, 2026-10-02. MULTIPLAYER is a real button of `WBP_MainMenu`,

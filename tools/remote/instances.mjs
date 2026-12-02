@@ -14,7 +14,8 @@
 //                                                    with MJ_OVERLAY=<dir>, that folder's files (laid
 //                                                    out as the install) replace the copy's own
 //   node tools/remote/instances.mjs launch <n>       start instance n (0 = the Steam install itself)
-//   node tools/remote/instances.mjs menu <n>         sign in (no keys) and wait for the MULTIPLAYER main menu
+//   node tools/remote/instances.mjs menu <n>         wait for the MULTIPLAYER main menu (MJOLNIRLobby presses
+//                                                    start itself; this presses it only if that never comes)
 //   node tools/remote/instances.mjs lua <n> <code>   Lua in instance n (or lua <n> @file.lua)
 //   node tools/remote/instances.mjs console <n> <command>
 //   node tools/remote/instances.mjs connection <n>   instance n's PlayFab lobby connection string
@@ -33,7 +34,7 @@ import path from "node:path";
 import process from "node:process";
 import { spawn } from "node:child_process";
 import { paths, setInstall, bridgeCall } from "../mcp/game/game.mjs";
-import { SIGN_IN_LUA } from "./remote.mjs";
+import { SIGN_IN_LUA, SIGN_IN_FALLBACK_MS, MOD_PRESSED } from "./remote.mjs";
 
 const STEAM_APP_ID = "2806050";
 const ROOT = path.join(process.env.LOCALAPPDATA ?? "", "MJOLNIR", "instances");
@@ -80,16 +81,26 @@ async function lua(n, code, timeoutMs = 30_000) {
   return r.body.trim();
 }
 
+/**
+ * Wait for copy n's MULTIPLAYER main menu. MJOLNIRLobby presses start at the
+ * title screen itself; only after SIGN_IN_FALLBACK_MS without the menu does
+ * this press it, with the title menu's own click event (no keys, so no window
+ * focus), for a lobby mod without that (MJ_NO_DEPLOY=1 on an older release).
+ */
 async function menu(n) {
   const log = at(n).ue4ssLog;
-  const ready = () => fs.existsSync(log) && fs.readFileSync(log, "utf8").includes("MULTIPLAYER is on the main menu");
+  const text = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "");
+  const ready = () => text().includes("MULTIPLAYER is on the main menu");
+  for (let waited = 0; waited < SIGN_IN_FALLBACK_MS && !ready(); waited += 1000) await sleep(1000);
+  if (ready()) {
+    return `instance ${n}: at the main menu (${text().includes(MOD_PRESSED) ? "MJOLNIRLobby pressed start" : "no press logged"})`;
+  }
   for (let i = 0; i < 12 && !ready(); i++) {
-    // The title menu's own click event: no keys, so no window focus needed.
     await lua(n, SIGN_IN_LUA, 10_000).catch(() => null);
     for (let j = 0; j < 8 && !ready(); j++) await sleep(1000);
   }
   if (!ready()) throw new Error(`instance ${n}: no main menu`);
-  return `instance ${n}: at the main menu`;
+  return `instance ${n}: at the main menu (start pressed by this tool: the lobby mod did not)`;
 }
 
 async function connection(n) {

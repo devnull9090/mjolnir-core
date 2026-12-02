@@ -41,12 +41,12 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
-      "version": "0.63.6",
-      "tag": "mods-v0.63.6",
+      "version": "0.64.1",
+      "tag": "mods-v0.64.1",
       "title": "Logs say why a player was dropped",
       "date": "2026-12-02",
       "summary": "fireteam.log now records why the game let another player go, so a log sent after a drop names the cause.",
-      "body": "### Added\n\nConnection logging in MJOLNIRLobby 0.38.10. It changes nothing in game:\n\n- **Why the game let a player go.** The game keeps a record of each other\n  player in a match, and when it drops one it notes a reason: the\n  connection closed, the other side left, the player list got out of step,\n  and a few more. That reason is now written to `fireteam.log` on every\n  player's PC, along with which connection it was. In the mass drops at the\n  2026-11-28 playtest the logs showed connections closing but not why the\n  host let everyone go; the host's log now says.\n- **Reasons have names.** The log already noted a number when a connection\n  closed. The common ones now come with a few words, such as \"unreachable\"\n  or \"the peer closed it\". When the other player's game closed the\n  connection, the log also gives that game's own reason.\n\nSending your logs from the launcher (**Send developer logs** in the account\nmenu) after a drop gives us these lines. The host's log matters most.",
+      "body": "### Added\n\nConnection logging in MJOLNIRLobby 0.39.1. It changes nothing in game:\n\n- **Why the game let a player go.** The game keeps a record of each other\n  player in a match, and when it drops one it notes a reason: the\n  connection closed, the other side left, the player list got out of step,\n  and a few more. That reason is now written to `fireteam.log` on every\n  player's PC, along with which connection it was. In the mass drops at the\n  2026-11-28 playtest the logs showed connections closing but not why the\n  host let everyone go; the host's log now says.\n- **Reasons have names.** The log already noted a number when a connection\n  closed. The common ones now come with a few words, such as \"unreachable\"\n  or \"the peer closed it\". When the other player's game closed the\n  connection, the log also gives that game's own reason.\n\nSending your logs from the launcher (**Send developer logs** in the account\nmenu) after a drop gives us these lines. The host's log matters most.",
       "sections": [
         {
           "heading": "Added",
@@ -56,9 +56,30 @@
           ]
         }
       ],
-      "path": "/changelog/mods/0.63.6",
-      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.6.md",
-      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.6"
+      "path": "/changelog/mods/0.64.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.64.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.64.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.64.0",
+      "tag": "mods-v0.64.0",
+      "title": "Straight from launch to the main menu",
+      "date": "2026-12-02",
+      "summary": "The game now goes from launch straight to the main menu, with no key to press at the title screen. Sign-in prompts and errors still show.",
+      "body": "### Added\n\n- **No more PRESS ENTER TO START** (MJOLNIRLobby 0.39.0). As soon as the\n  title screen is ready, the game signs you in and opens the main menu, about\n  seven seconds later, without a key press. Anything the sign-in needs from\n  you still shows, such as a sign-in error, which waits for you as before.\n  After an error, press Enter at the title screen to try again. To keep the\n  title screen, open MJOLNIRLobby's **Settings** in the launcher's\n  **My Mods** and turn off **Skip the title screen**.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "No more PRESS ENTER TO START (MJOLNIRLobby 0.39.0). As soon as the title screen is ready, the game signs you in and opens the main menu, about seven seconds later, without a key press. Anything the sign-in needs from you still shows, such as a sign-in error, which waits for you as before. After an error, press Enter at the title screen to try again. To keep the title screen, open MJOLNIRLobby's Settings in the launcher's My Mods and turn off Skip the title screen."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.64.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.64.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.64.0"
     },
     {
       "product": "launcher",

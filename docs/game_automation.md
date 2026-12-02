@@ -129,10 +129,12 @@ Run on 2026-07-27, in this order, all of it without touching the keyboard:
 5. `game_console` → `stat fps`, dispatched via the Kismet fallback, visible in the next capture.
 6. `game_input` → fire and reload, and the HUD reflected it.
 
-For automated multiplayer or Forge tests after a fresh launch, clear the
-**PRESS ENTER TO START** screen and finish sign-in before issuing
-`mjolnir_auto host`. Wait for `MULTIPLAYER is on the main menu` in the current
-`UE4SS.log`; `tools/remote/jip-test.mjs` also checks `signed_in` before hosting.
+For automated multiplayer or Forge tests after a fresh launch, let sign-in
+finish before issuing `mjolnir_auto host`. MJOLNIRLobby presses start at the
+**PRESS ENTER TO START** screen itself, as soon as the screen takes input
+(`Scripts/title.lua`; it logs `title screen: pressed start`). Wait for
+`MULTIPLAYER is on the main menu` in the current `UE4SS.log`;
+`tools/remote/jip-test.mjs` also checks `signed_in` before hosting.
 Starting from the title screen can load the Unreal world and its pawn while
 the native simulation remains inactive, producing a black scene. This was
 reproduced with an unchanged Roadworks installation on 2026-11-02; signing
@@ -307,16 +309,22 @@ the menus: `state`, `host <CODE> <mode> [private]`, `public on|off`, `join [host
 `download <CODE>` and `install <CODE>`. `host` lists the game publicly unless given `private`,
 and a listed game is joinable by anyone on the hub, so solo tests use `private`.
 
-After every fresh launch, clear **PRESS ENTER TO START** and wait for the stock
-main menu before hosting. A responsive bridge or a signed-in hub identity is
-not sufficient: skipping the stock login/profile initialization can load the
+After every fresh launch, wait for the stock main menu before hosting.
+MJOLNIRLobby presses start at **PRESS ENTER TO START** by itself, once a run,
+unless **Skip the title screen** is off in its launcher settings
+(`ue4ss\mjolnir-settings\MJOLNIRLobby.json`, `"skip_title_screen": false`).
+A responsive bridge or a signed-in hub identity is not sufficient before
+then: skipping the stock login/profile initialization can load the
 Unreal map while the Blam mission never starts. `mjolnir_auto state` must report
 `signed_in=1`; `host` refuses earlier requests without changing the map or
 starting a countdown. The readiness flag survives MJOLNIR menu overlays and
 post-game voting, and resets when the title screen becomes active again.
-For input-free sign-in, `remote.mjs signin` calls the title screen's own click
-event and waits for `MULTIPLAYER is on the main menu`. The two-PC test's
-`signIn()` step performs this prerequisite before hosting.
+`remote.mjs signin`, `pc1.mjs menu` and `instances.mjs menu` wait for
+`MULTIPLAYER is on the main menu`, and say whether MJOLNIRLobby pressed start.
+Only if the menu has not come after 45 s do they press start themselves, with
+the title screen's own click event, and only while the title takes input and
+no sign-in runs. The two-PC tests' `signIn()` steps wait the same way before
+they send keys.
 
 [`tools/remote/remote.mjs`](../tools/remote/remote.mjs) drives a second PC's game through
 [`tools/remote/mjolnir-agent.ps1`](../tools/remote/mjolnir-agent.ps1) running there: status,

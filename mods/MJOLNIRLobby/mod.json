@@ -1,5 +1,15 @@
 {
-  "version": "0.38.10",
+  "version": "0.39.1",
   "summary": "Host and join multiplayer games, download missing maps, and share your map, match stats, and public Join Game through Discord Rich Presence.",
-  "category": "multiplayer"
+  "category": "multiplayer",
+  "settings": [
+    {
+      "key": "skip_title_screen",
+      "type": "boolean",
+      "label": "Skip the title screen",
+      "description": "Go from launch straight to the main menu without pressing a key at PRESS ENTER TO START. Sign-in prompts and errors still show.",
+      "section": "Startup",
+      "default": true
+    }
+  ]
 }
