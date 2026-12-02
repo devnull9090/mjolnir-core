@@ -300,9 +300,11 @@ by script. Tested 2026-10-02 on PC 1, as a second process launched directly
 | `-nullrhi -nosound -unattended` | Yes. No GPU driver loads; reaches the frontend in about 2 min | **No.** `StartCountdown` never returned. The game thread hung (190 s and counting), with about 9 cores busy. |
 | `-RenderOffScreen -nosound -unattended` | Yes | **Yes.** BGL, Slayer under Megalo, HUD hooks armed, one Spartan spawned |
 
-Sign-in without input: call the title screen's own click event,
-`WBP_TitleMenu_C:BndEvt__WBP_TitleMenu_WBP_MeteoriteStandaloneButtonDefault_K2Node_ComponentBoundEvent_1_CommonButtonBaseClicked__DelegateSignature(nil)`.
-Then wait for `MULTIPLAYER is on the main menu`. The account is whatever
+Sign-in needs no input: MJOLNIRLobby presses start at the title screen as
+soon as it is ready (`Scripts/title.lua`, which calls the title screen's own
+click event,
+`WBP_TitleMenu_C:BndEvt__WBP_TitleMenu_WBP_MeteoriteStandaloneButtonDefault_K2Node_ComponentBoundEvent_1_CommonButtonBaseClicked__DelegateSignature(nil)`).
+Wait for `MULTIPLAYER is on the main menu`. The account is whatever
 Steam is signed in as.
 
 Cost at BGL with no players: about 6–7 CPU cores, 55–60% of the GPU's 3D

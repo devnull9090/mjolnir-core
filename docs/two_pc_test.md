@@ -83,8 +83,8 @@ and `remote.mjs shader-caches` moves the shader caches aside for a first run
    - `-Uninstall` removes it all again.
 4. Start the game from Steam. A UE4SS console window opens beside it; that is
    expected.
-5. Sign in at "press start". The main menu should have **MULTIPLAYER** between
-   CAMPAIGN and PLAY CO-OP.
+5. Wait for sign-in: the game skips "press start" by itself. The main menu
+   should have **MULTIPLAYER** between CAMPAIGN and PLAY CO-OP.
 
 ## Phase 1: invite, join, play
 

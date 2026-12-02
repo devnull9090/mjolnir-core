@@ -28,8 +28,9 @@ For a model-to-pack walkthrough, see [Community pack authoring](forge_pack_autho
 
 ## Starting a Forge game
 
-After a fresh launch, press **Enter** at the title screen and wait for sign-in
-to finish and the main menu to appear.
+After a fresh launch, wait for sign-in to finish and the main menu to appear.
+MJOLNIRLobby presses start at the title screen for you; with **Skip the title
+screen** turned off in its launcher settings, press **Enter** there yourself.
 
 1. MULTIPLAYER → HOST GAME, pick a map.
 2. Pick **FORGE** as the game type. It is listed once MJOLNIRForge is

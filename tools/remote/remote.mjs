@@ -27,7 +27,8 @@
 //   node tools/remote/remote.mjs objects [group] [file]    `mjolnir live objects` on PC 2 (agent 11)
 //   node tools/remote/remote.mjs teleport <player> x y z   move that player's biped in PC 2's game (agent 11).
 //                                                          A host can't: each PC owns its own player's position
-//   node tools/remote/remote.mjs signin                    sign in at the title screen with no input
+//   node tools/remote/remote.mjs signin                    wait for the main menu (MJOLNIRLobby presses start
+//                                                          itself; this presses it, with no input, only if not)
 //   node tools/remote/remote.mjs auto state|host CODE mode|join [host]|public on|off
 //                                                          MJOLNIRLobby's mjolnir_auto, and its answer
 //   node tools/remote/remote.mjs probe load|start|snap|mark|stop|dump|clear
@@ -139,10 +140,21 @@ const AGENT_CLI = path.join(REPO, "target", "release", "mjolnir.exe");
 // mod; install-bridge copies it into the game). A test file: no release ships it.
 const TEST_INPUT_DLL = "Mods/MJOLNIRBridge/native/mjolnir_test_input.dll";
 const PROBE_LUA = path.join(REPO, "tools", "remote", "audio-probe.lua");
+/**
+ * The title screen's start, pressed by its own click event (no keys). Only a
+ * fallback now: MJOLNIRLobby presses start itself (Scripts/title.lua), so this
+ * clicks only while the title takes input and no sign-in runs, never on top
+ * of the mod's.
+ */
 export const SIGN_IN_LUA =
-  'local t = FindFirstOf("WBP_TitleMenu_C") if t and t:IsValid() then ' +
+  'local t = FindFirstOf("WBP_TitleMenu_C") if not (t and t:IsValid()) then print("no title menu") ' +
+  'elseif not (t:IsActivated() and t.IsInteractive and not t.IsLoginInProgress) then print("title not taking input") else ' +
   "t:BndEvt__WBP_TitleMenu_WBP_MeteoriteStandaloneButtonDefault_K2Node_ComponentBoundEvent_1_CommonButtonBaseClicked__DelegateSignature(nil) " +
-  'print("clicked") else print("no title menu") end';
+  'print("clicked") end';
+/** How long the tools wait for MJOLNIRLobby's own press before pressing start themselves. */
+export const SIGN_IN_FALLBACK_MS = 45_000;
+/** What MJOLNIRLobby logs when it presses start for the player. */
+export const MOD_PRESSED = "title screen: pressed start";
 const PROBE_LOG = "mjolnir-bridge/audio-probe.log";
 
 /** mjolnir_auto's answer file as an object, or null (reads the file only: safe while the game travels). */
@@ -340,15 +352,23 @@ export const commands = {
     }
   },
   /**
-   * Sign in at the title screen with no input: the title menu's own click
-   * event (docs/multiplayer_servers.md). Keys need the game window in the
-   * foreground, which Windows refuses while PC 2's desktop is locked.
-   * Waits for MJOLNIRLobby's "MULTIPLAYER is on the main menu".
+   * Wait for MJOLNIRLobby's "MULTIPLAYER is on the main menu". The lobby mod
+   * presses start at the title screen itself; after SIGN_IN_FALLBACK_MS
+   * without the menu, this presses it with the title menu's own click event
+   * (docs/multiplayer_servers.md), for a lobby mod without that or with it
+   * turned off. Keys need the game window in the foreground, which Windows
+   * refuses while PC 2's desktop is locked.
    */
   async signin() {
-    const ready = async () => (await call("GET", "/file", { root: "ue4ss", path: "UE4SS.log" })).toString("utf8").includes("MULTIPLAYER is on the main menu");
+    const log = async () => (await call("GET", "/file", { root: "ue4ss", path: "UE4SS.log" })).toString("utf8");
+    const ready = async () => (await log()).includes("MULTIPLAYER is on the main menu");
+    const by = async () => ((await log()).includes(MOD_PRESSED) ? "MJOLNIRLobby pressed start" : "no press logged");
+    for (let waited = 0; waited < SIGN_IN_FALLBACK_MS; waited += 3000) {
+      if (await ready()) return `at the main menu (${await by()})`;
+      await sleep(3000);
+    }
     for (let i = 0; i < 40; i++) {
-      if (await ready()) return "at the main menu";
+      if (await ready()) return "at the main menu (start pressed by this tool: the lobby mod did not)";
       await bridge("lua", SIGN_IN_LUA).catch(() => null);
       await sleep(3000);
     }

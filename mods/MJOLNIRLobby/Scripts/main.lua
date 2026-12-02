@@ -5618,5 +5618,16 @@ do
     local start = package and package.loadlib and package.loadlib(MOD_DIR .. "\\native\\mjolnir_lobby.dll", "mjolnir_scans_start")
     if start then pcall(start) end
 end
+-- Straight past PRESS ENTER TO START (Scripts/title.lua). Armed now, not in
+-- initialize: the title is often up before the mods load, and initialize
+-- waits 5 s. Its settings file is <ue4ss>\mjolnir-settings\MJOLNIRLobby.json.
+-- No local here: the main chunk is at Lua's limit of 200.
+xpcall(function()
+    dofile(MOD_DIR .. "\\Scripts\\title.lua").start({
+        log = log,
+        json = Json,
+        settingsPath = (MODS_DIR:match("^(.*)\\[^\\]*$") or MODS_DIR) .. "\\mjolnir-settings\\MJOLNIRLobby.json",
+    })
+end, function(err) log("title screen: " .. tostring(err)) end)
 ExecuteInGameThreadWithDelay(5000, initialize)
 print("[MJOLNIR Lobby] Module loaded.\n")
