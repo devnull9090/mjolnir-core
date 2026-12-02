@@ -43,6 +43,7 @@ local Rows = dofile(MOD_DIR .. "\\Scripts\\feed.lua")
 local Anim = dofile(MOD_DIR .. "\\Scripts\\anim.lua")
 local Icons = dofile(MOD_DIR .. "\\Scripts\\hudicons.lua")
 local Relay = dofile(MOD_DIR .. "\\Scripts\\relay.lua")
+local Leave = dofile(MOD_DIR .. "\\Scripts\\leave.lua")
 local Hitches = dofile(MOD_DIR .. "\\Scripts\\hitches.lua")
 local Bench = dofile(MOD_DIR .. "\\Scripts\\bench.lua")
 local Chat = dofile(MOD_DIR .. "\\Scripts\\chat.lua")
@@ -600,9 +601,13 @@ local function feedPush(entry)
 end
 
 --- A line about one player: a glyph, the name, and what happened.
+local function lineFor(index, glyph, glyphColor, words, wordsColor)
+    return { glyph = glyph, glyphColor = glyphColor, lead = short(nameOf(index)), leadColor = nameColor(index),
+        leadAvatar = avatarOf(index), tail = words, tailColor = wordsColor or FEED.words, accent = glyphColor, you = index == LOCAL_PLAYER }
+end
+
 local function eventLine(index, glyph, glyphColor, words, wordsColor)
-    feedPush({ glyph = glyph, glyphColor = glyphColor, lead = short(nameOf(index)), leadColor = nameColor(index),
-        leadAvatar = avatarOf(index), tail = words, tailColor = wordsColor or FEED.words, accent = glyphColor, you = index == LOCAL_PLAYER })
+    feedPush(lineFor(index, glyph, glyphColor, words, wordsColor))
 end
 
 local function score(p)
@@ -897,9 +902,48 @@ local function botScoreReached()
 end
 HANDLERS.game_over = function() finishMatch("game over") end
 
+--- Why players left (Scripts/leave.lua): this match's record.
+local function leaveState()
+    Match.leave = Match.leave or Leave.new()
+    return Match.leave
+end
+
+--- The held "left" lines whose reason is known, or whose wait is over. The
+--- host tells its clients each reason it settles.
+local function announceLeaves()
+    for _, d in ipairs(Leave.due(leaveState(), now())) do
+        local kicked = Leave.KICKS[d.why]
+        local line = d.line
+        line.glyph = kicked and "Kicked" or "Left"
+        line.glyphColor = kicked and FEED.kicked or FEED.words
+        line.accent = line.glyphColor
+        line.tail = Leave.words(d.why)
+        feedPush(line)
+        if not d.host then
+            Log(string.format("leave: seat %d %s", d.index, d.why and (d.why .. ", the host says") or "left (no word from the host)"))
+        else
+            Log(string.format("leave: seat %d %s", d.index, d.why or "left (its HUD does not say why)"))
+            if d.why then
+                local msg, kind = Leave.encode(d.index, d.why), FName("MJOLNIR")
+                for _, other in ipairs(Relay.controllers()) do
+                    pcall(function() other:ClientMessage(msg, kind, 0) end)
+                end
+            end
+        end
+    end
+end
+
 HANDLERS.player_quit = function(inc)
     if type(inc.cause) ~= "number" or inc.cause < 0 then return end
-    eventLine(inc.cause, "Left", FEED.words, "left the game")
+    if Bots.isBot(inc.cause) then
+        eventLine(inc.cause, "Left", FEED.words, Leave.PLAIN)
+    else
+        -- The line waits for its reason (Scripts/leave.lua); its name and
+        -- colour are taken now.
+        Leave.quit(leaveState(), inc.cause, now(), Match.host == true, lineFor(inc.cause, "Left", FEED.words, Leave.PLAIN),
+            stats(inc.cause).name)
+        announceLeaves()
+    end
     stats(inc.cause).left = true
     stats(inc.cause).leftName = stats(inc.cause).name
     stats(inc.cause).biped = nil
@@ -1007,9 +1051,10 @@ local function drain()
             held[#held + 1] = inc
             goto continue
         end
-        -- A host ignores the relay it sends (its own ClientMessage hook sees
-        -- it); anyone takes an incident once, from its handler or a relay
-        -- (Scripts/relay.lua).
+        -- A host never takes a relay: it only sends them, and a ClientMessage
+        -- it calls on a client's controller runs on that client, not in its
+        -- own hook. Anyone takes an incident once, from its handler or a
+        -- relay (Scripts/relay.lua).
         local skip = not Match or (inc.relayed and Match.host)
         -- A client with bots in its match hears a bot's kills and deaths
         -- from the host by seat; its own copies name the AI as -1.
@@ -1152,7 +1197,7 @@ local function relayed(text)
     if WarfareJump.heard and WarfareJump.heard(text) then return end
     local teams = Relay.decodeTeams(text)
     if teams then
-        -- The host's own hook sees what it sends: never take it there.
+        -- Only the host sends these; never take one there.
         if Match and Match.host then return end
         HeardTeams = teams
         if applyHeardTeams() then boardDirty = true end
@@ -1445,11 +1490,67 @@ local function isHostWorld(pc)
     return ok and yes == true
 end
 
+--- On the host: the seat whose controller `pc` is, once it is settled (the
+--- seat recorded under that index has the controller's name: a player
+--- joining a match under way reads index 0 for a few seconds). Read in the
+--- RPC itself, as a leaving player's controller may not last the tick.
+local function settledSeat(pc)
+    local index, name
+    pcall(function() index = pc.PlayerState.BlamPlayerStateComponent.BlamAbsolutePlayerIndex end)
+    pcall(function() name = pc.PlayerState:GetPlayerName():ToString() end)
+    local p = type(index) == "number" and index ~= LOCAL_PLAYER and Match.players[index]
+    if p and p.name and p.name == name then return index, name end
+    return nil, index
+end
+
+--- A client's word about its own leaving (Scripts/leave.lua), on the host.
+local function heardLeaveWord(pc, text)
+    if not (Match and Match.host) then return end
+    local index, other = settledSeat(pc)
+    local why = Leave.parseNotice(text)
+    if not index then
+        if why then Log("leave: a leaving notice from seat " .. tostring(other) .. ", not settled yet") end
+        return
+    end
+    if text == Leave.HELLO then
+        if Leave.hello(leaveState(), index, other) then Log("leave: seat " .. index .. "'s HUD says when it leaves") end
+    elseif why then
+        Leave.notice(leaveState(), index, why, now())
+        Log("leave: seat " .. index .. " says it is leaving (" .. why .. ")")
+    end
+end
+
+--- What a client's game says as it leaves a match on purpose: the pause
+--- menu's SAVE AND EXIT ends in EndCampaign, and MJOLNIRLobby leaves with
+--- LeaveGame (a kick, a modded host). The notice goes before the leave.
+local leaveHooked = false
+local function hookLeaving()
+    if leaveHooked then return end
+    leaveHooked = true
+    for _, fn in ipairs({ "EndCampaign", "LeaveGame" }) do
+        local ok = pcall(RegisterHook, "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:" .. fn, function()
+            if not Match or Match.host or Match.over then return end
+            local pc = playerController()
+            local kick = Match.kickedFor and now() - (Match.kickedAt or 0) <= Leave.NOTICE_SECONDS and Match.kickedFor
+            local notice = Leave.noticeText(kick)
+            if pc and pcall(function() pc:ServerExecRPC(notice) end) then
+                Log("leave: told the host this player is leaving (" .. fn .. ", " .. notice .. ")")
+            end
+        end)
+        if not ok then Log("leave: " .. fn .. " not hooked, so that leave reads as a lost connection on the host") end
+    end
+end
+
 local function hookMatchLog()
+    hookLeaving()
     if logHooked then return end
     logHooked = pcall(function()
         RegisterHook("/Script/Engine.PlayerController:ServerExecRPC", function(self, msg)
             local okM, text = pcall(function() return msg:get():ToString() end)
+            if okM and (text == Leave.HELLO or Leave.parseNotice(text)) then
+                heardLeaveWord(self:get(), text)
+                return
+            end
             if okM and Chat.heardSay(self:get(), text) then return end
             if okM and WarfareJump.take and WarfareJump.take(text) then return end
             -- A fireteam player asking for the bots' names (Relay.BOTS_ASK).
@@ -1485,6 +1586,21 @@ local function hookMatchLog()
             if not okK or name ~= "MJOLNIR" then return end
             local okS, text = pcall(function() return s:get():ToString() end)
             if okS and Chat.heardLine(text) then return end
+            -- Why a player left (Scripts/leave.lua): a kick MJOLNIRLobby's
+            -- host sent this client, which its leaving notice will name; and
+            -- the host's word on another player.
+            if okS and Match and not Match.host then
+                local kick = Leave.kickWhy(text)
+                if kick then
+                    Match.kickedFor, Match.kickedAt = kick, now()
+                    return
+                end
+                local index, said = Leave.decode(text)
+                if index then
+                    Leave.heard(leaveState(), index, said, now())
+                    return
+                end
+            end
             if okS and type(text) == "string" and text:sub(1, 14) == "MJOLNIR|match|" and #Told < 8 then
                 Told[#Told + 1] = text
             end
@@ -1516,7 +1632,7 @@ local function matchLogTick(pc)
     MatchLog.tick(Match, Scoreboard, LOCAL_PLAYER, now())
     local told = Told
     Told = {}
-    -- The host's own hook sees the answers it sends its clients.
+    -- The answers are the host's, for its clients: a host takes none.
     if MatchLog.recording() or isHostWorld(pc) then told = {} end
     for _, text in ipairs(told) do
         local ownName = nil
@@ -1527,6 +1643,8 @@ local function matchLogTick(pc)
             Match.claimed = claimed
             -- A private match may go public: ask again now and then.
             Match.nextAsk = now() + (claimed and math.huge or 30)
+            -- The host knows this seat now, so it takes the hello for it.
+            if claimed then pcall(function() pc:ServerExecRPC(Leave.HELLO) end) end
         end
     end
     -- The round clock: a client takes the host's; the host shares its own.
@@ -1547,6 +1665,8 @@ local function matchLogTick(pc)
         and not isHostWorld(pc) then
         Match.nextAsk = now() + MatchLog.ASK_SECONDS
         pcall(function() pc:ServerExecRPC(ASK) end)
+        -- This HUD tells the host when it leaves (Scripts/leave.lua).
+        pcall(function() pc:ServerExecRPC(Leave.HELLO) end)
     end
 end
 
@@ -2103,6 +2223,7 @@ local function tick()
         boardDirty = true
     end
     if Match.joins and #Match.joins > 0 then announceJoins() end
+    if Match.leave and #Match.leave.held > 0 then announceLeaves() end
     -- Before the drain: the host's log is recording by the first incident.
     logSafely("tick", matchLogTick, pc)
     local okChat, errChat = pcall(Chat.tick, Match)
