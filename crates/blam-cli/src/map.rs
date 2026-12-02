@@ -148,12 +148,18 @@ fn containers(dir: &Path, code: &str) -> Result<Vec<PathBuf>> {
             dir.display()
         );
     }
-    // A Halo 2 map's turning parts: a container per tag of each machine
-    // (`machines/pakchunk986-MJOLNIRMACH-<CODE>-<k><g>_P`, tools/level/
-    // h2_machines.py). Without them the parts turn but their collision
-    // stays where it was baked.
+    // A Halo 2 map's turning parts and doors: a container per tag of each
+    // machine (`machines/pakchunk986-MJOLNIRMACH-<CODE>-<k><g>_P`,
+    // tools/level/h2_machines.py, h2_door_machines.py), and the actors that
+    // draw them, all in one container each beside them
+    // (`pakchunk987-MJOLNIRGEAR-<CODE>_P`, `-MJOLNIRACT-<CODE>_P`). Without
+    // the tags the parts turn but their collision stays where it was baked;
+    // without the actors nothing draws the parts. (pack_remastered.py and
+    // pack_local_map.py put the actors beside the map's own containers, which
+    // the loop above takes.)
     let machines = dir.join("machines");
     if machines.is_dir() {
+        let actors = [format!("-MJOLNIRGEAR-{code}_P"), format!("-MJOLNIRACT-{code}_P")];
         let mut more: Vec<PathBuf> = std::fs::read_dir(&machines)?
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| {
@@ -161,9 +167,11 @@ fn containers(dir: &Path, code: &str) -> Result<Vec<PathBuf>> {
                     .and_then(|n| n.to_str())
                     .and_then(|n| n.strip_suffix(".utoc"))
                     .is_some_and(|stem| {
-                        stem.contains(&format!("-MJOLNIRMACH-{code}-")) && stem.ends_with("_P")
+                        (stem.contains(&format!("-MJOLNIRMACH-{code}-")) && stem.ends_with("_P"))
+                            || actors.iter().any(|a| stem.ends_with(a.as_str()))
                     })
             })
+            .filter(|p| !found.iter().any(|f| f.file_name() == p.file_name()))
             .collect();
         more.sort();
         for path in more {
@@ -202,6 +210,31 @@ fn own_machines(level: &serde_json::Value, code: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The Blueprint of each actor the loader looks for to draw a Halo 2 map's
+/// turning parts (`gears[].class`) and doors (`doors[].machines[].class`), as
+/// the lower-case end of its cooked path (`BP_FND_Gear0_C` is
+/// `/bp_fnd_gear0.uasset`). A pack without them loads with no error, its
+/// machines turning unseen: Foundation's fans in its first plain pack (an
+/// unpublished candidate, 2026-12-01; Ivory Tower's and Waterworks' lacked
+/// their door actors too).
+fn level_actors(level: &serde_json::Value) -> BTreeSet<String> {
+    let gears = level.get("gears").and_then(|v| v.as_array()).into_iter().flatten();
+    let doors = level
+        .get("doors")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d.get("machines").and_then(|v| v.as_array()))
+        .flatten();
+    gears
+        .chain(doors)
+        .filter_map(|o| o.get("class")?.as_str())
+        .map(|class| class.strip_suffix("_C").unwrap_or(class))
+        .filter(|name| !name.is_empty())
+        .map(|name| format!("/{}.uasset", name.to_lowercase()))
+        .collect()
+}
+
 /// Those of `wanted` that no path in `files` ends with.
 fn absent<'a>(wanted: &'a BTreeSet<String>, files: &[String]) -> Vec<&'a str> {
     wanted
@@ -211,12 +244,14 @@ fn absent<'a>(wanted: &'a BTreeSet<String>, files: &[String]) -> Vec<&'a str> {
         .collect()
 }
 
-/// Stop the pack if it lacks a machine or control the level places. The map
-/// would still load, with no error, and with those objects simply gone: on
-/// Yoyorast that was every gate, button and shield, and a machine that held the
-/// containers loose in its Paks folder could not tell.
+/// Stop the pack if it lacks a machine or control the level places, or the
+/// actor that draws a turning part or door. The map would still load, with no
+/// error, and with those objects simply gone: on Yoyorast that was every gate,
+/// button and shield, and a machine that held the containers loose in its Paks
+/// folder could not tell.
 fn check_machines(level: &serde_json::Value, code: &str, utocs: &[PathBuf]) -> Result<()> {
-    let wanted = own_machines(level, code);
+    let mut wanted = own_machines(level, code);
+    wanted.extend(level_actors(level));
     if wanted.is_empty() {
         return Ok(());
     }
@@ -234,8 +269,10 @@ fn check_machines(level: &serde_json::Value, code: &str, utocs: &[PathBuf]) -> R
     let missing = absent(&wanted, &files);
     if !missing.is_empty() {
         bail!(
-            "the level places {} machine and control tag(s) no container here holds: {}. Put \
-             the map's -MJOLNIRMACH-{code}- containers in the folder's machines/",
+            "the level places {} machine and control tag(s) or actor(s) no container here \
+             holds: {}. Put the map's -MJOLNIRMACH-{code}- containers and its \
+             pakchunk987-MJOLNIRGEAR-{code}_P and -MJOLNIRACT-{code}_P actors in the folder's \
+             machines/",
             missing.len(),
             missing.join(", ")
         );
@@ -995,5 +1032,64 @@ mod tests {
         let wanted = own_machines(&placed(), "YOY");
         let others = ["objects/mjolnir/yoy/1464-collision_model.uasset".to_string()];
         assert_eq!(absent(&wanted, &others).len(), 2);
+    }
+
+    #[test]
+    fn the_actors_that_draw_gears_and_doors_are_wanted() {
+        let level = serde_json::json!({
+            "gears": [{ "class": "BP_FND_Gear0_C" }, { "class": "BP_FND_Gear1_C" }],
+            "doors": [{ "machines": [{ "class": "BP_WTR_Machine0_C" }] }, { "parts": [] }],
+        });
+        let wanted = level_actors(&level);
+        assert_eq!(
+            wanted.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["/bp_fnd_gear0.uasset", "/bp_fnd_gear1.uasset", "/bp_wtr_machine0.uasset"]
+        );
+        let dir = "../../../meteorite/content/mjolnir/maps/fnd/machines";
+        let held = [format!("{dir}/bp_fnd_gear0.uasset"), format!("{dir}/bp_fnd_gear10.uasset")];
+        assert_eq!(
+            absent(&wanted, &held),
+            ["/bp_fnd_gear1.uasset", "/bp_wtr_machine0.uasset"],
+            "another Blueprint whose name runs on is not this one"
+        );
+        assert!(level_actors(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_conversions_machine_actors_are_packed() {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mjolnir-pack-actors-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(dir.join("machines")).unwrap();
+        let pair = |rel: &str| {
+            for ext in ["utoc", "ucas"] {
+                std::fs::write(dir.join(format!("{rel}.{ext}")), b"x").unwrap();
+            }
+        };
+        pair("pakchunk997-MJOLNIRMAP-FND_P");
+        pair("machines/pakchunk986-MJOLNIRMACH-FND-0C_P");
+        pair("machines/pakchunk987-MJOLNIRGEAR-FND_P");
+        pair("machines/pakchunk987-MJOLNIRACT-FND_P");
+        pair("machines/pakchunk987-MJOLNIRGEAR-ZAN_P");
+        let names: Vec<String> = containers(&dir, "FND")
+            .unwrap()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        let target = dir.canonicalize().unwrap();
+        assert_eq!(target.parent().unwrap(), std::env::temp_dir().canonicalize().unwrap());
+        std::fs::remove_dir_all(target).unwrap();
+        assert_eq!(
+            names,
+            [
+                "pakchunk997-MJOLNIRMAP-FND_P.utoc",
+                "pakchunk986-MJOLNIRMACH-FND-0C_P.utoc",
+                "pakchunk987-MJOLNIRACT-FND_P.utoc",
+                "pakchunk987-MJOLNIRGEAR-FND_P.utoc",
+            ]
+        );
     }
 }

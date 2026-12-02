@@ -99,6 +99,7 @@
       "docs": [
         "engine_reference.md",
         "engine_ai_pathfinding.md",
+        "engine_area_damage.md",
         "engine_research_method.md"
       ]
     },

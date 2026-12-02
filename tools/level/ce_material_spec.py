@@ -1006,8 +1006,11 @@ def main():
             # transparents whose compiled shaders have no fog: `fogged`).
             entry["scalars"].update(fog.get("scalars", {}))
             entry["vectors"].update(fog.get("vectors", {}))
-            # The planar fog (ce_fog.py): the masters that draw it.
-            if leaf.startswith(("M_CE_Environment", "M_CE_Transparent", "M_H2_Billboard")):
+            # The planar fog (ce_fog.py): the masters that draw it, but not
+            # the surfaces of the clusters a Halo 2 BSP keeps out of the fog
+            # (split_planar_fog.py's `__nofog` copies).
+            if leaf.startswith(("M_CE_Environment", "M_CE_Transparent", "M_H2_Billboard")) \
+                    and halo.get("planar_fog", True):
                 entry["vectors"].update(planar)
         # (An object path is a texture of the masters' own: DEFAULT_WHITE.)
         entry["textures"] = {k: v if v.startswith("/") else f"{root}/Textures/{v}.{v}"

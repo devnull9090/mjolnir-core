@@ -246,6 +246,15 @@ if [ "$cook" = "1" ]; then
   # Breakable glass (Halo 2): each sheet `level collision` made breakable gets
   # mesh slots of its own, which the level loader hides when the game breaks it.
   [ -f "$out/$name.sbsp.breakables.json" ] && python "$here/split_breakable_glass.py" "$out/scene_translucent.gltf" "$out/$name.sbsp.breakables.json"
+  # Halo 2's planar fog belongs to the clusters its BSP puts in it, not to
+  # everything under the plane (Headlong's harbour water, not the dry rooms
+  # below its height): the other clusters' surfaces, and the breakable props
+  # standing in them, take copies of their materials without it.
+  if [ "$source_game" = halo2_mcc ]; then
+    fog_props_args=()
+    [ "$breakable" = "1" ] && fog_props_args=(--props "$out/props/plan.json")
+    python "$here/split_planar_fog.py" "$staging" "$out/scene.gltf" "$out/scene_translucent.gltf" "${fog_props_args[@]}"
+  fi
   machine_gltfs=()
   machine_jobs=()
   for g in "$out"/scene_machine_*.gltf; do

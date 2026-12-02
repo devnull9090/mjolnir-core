@@ -308,7 +308,34 @@ units and axes, so every later step reads them unchanged:
   haze below the map, the water of Dune, Needle and Zanzibar) goes to
   `fog.json` as `ce_fog.py` writes a CE map's, so the masters fog what lies
   below the plane by its depth under it and its distance, as CE's planar
-  fog does. Halo 2 draws planar fog per surface only (every opaque
+  fog does. The fog belongs to the clusters the BSP puts in it, not to
+  everything under the plane: each cluster's planar fog designator (byte
+  0x70 of the cluster block, 0xFF for none, else the plane's index in its
+  low seven bits; what its high bit, set on most, means is not known) names
+  the plane it is in. Headlong's plane is its harbour's water surface
+  (olive, 90% at most, opaque a world unit away), and only the harbour, 1
+  of its 65 clusters, is in it; drawn under the whole plane, it filled dry
+  rooms elsewhere whose floors sit a world unit below the water's height
+  (the room of fusion coils 159 and 160, cluster 39) with that murk, and
+  from inside them it fogged their walls above the plane too (the eye under
+  the plane). Ascension puts every cluster in its cloud deck, Lockout only
+  the space below the map, Waterworks two clusters under its plane at z
+  -9.58 (2 of 56, from z -9.2 down to -113),
+  Zanzibar, Needle and Dune their water. The staging writes the clusters in
+  the fog into `fog.json` with each collision BSP leaf's cluster (sbsp
+  0x2C, 8 bytes each), and `split_planar_fog.py` moves every triangle of a
+  cluster outside the fog onto a `<shader>__nofog__lm<k>` copy of its material
+  without the planar fog: its cluster is the leaf the collision BSP finds
+  just in front of it (Headlong: 42,623 of 42,717 triangles out, the
+  harbour's 94 kept), and a breakable prop type standing only outside the
+  fog takes those copies too. A face no leaf claims keeps the fog only
+  inside a fog cluster's box. Checked in game on Headlong (PC 1,
+  2026-12-01): the coil room is clear, and from under the harbour's water
+  the harbour is still fogged; the lightmap bake took the same
+  triangles onto the same pages as without the split, on Headlong and
+  Waterworks. CE maps keep their fog under the whole plane
+  (docs/ce_map_conversion.md): they were matched to MCC that way. Halo 2
+  draws planar fog per surface only (every opaque
   template's `fog_planar` pass; no fog-plane mesh, no full-screen pass), so
   that is all there is to it. The cloud sea MCC shows under Ascension's
   island, wisps drifting through it, is not fog: it is a transparent cloud
