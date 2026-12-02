@@ -7,11 +7,12 @@
 //   node tools/remote/pc1.mjs lua 'print(1)'      (or lua @file.lua)
 //   node tools/remote/pc1.mjs console 'mjolnir_auto state'
 //   node tools/remote/pc1.mjs input '[{"key":"Enter"}]'
-//   node tools/remote/pc1.mjs menu                 sign in (no keys) and wait for the MULTIPLAYER main menu
+//   node tools/remote/pc1.mjs menu                 wait for the MULTIPLAYER main menu (MJOLNIRLobby presses
+//                                                  start itself; this presses it only if that never comes)
 import fs from "node:fs";
 import process from "node:process";
 import { callTool, paths } from "../mcp/game/game.mjs";
-import { SIGN_IN_LUA } from "./remote.mjs";
+import { SIGN_IN_LUA, SIGN_IN_FALLBACK_MS, MOD_PRESSED } from "./remote.mjs";
 
 const text = (r) => (r.content ?? []).map((c) => c.text).join("\n");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -34,13 +35,20 @@ const commands = {
   input: (steps) => callTool("game_input", { steps: JSON.parse(steps) }),
   async menu() {
     const log = paths().ue4ssLog;
-    const ready = () => fs.existsSync(log) && fs.readFileSync(log, "utf8").includes("MULTIPLAYER is on the main menu");
-    for (let i = 0; i < 12 && !ready(); i++) {
-      // The title menu's own click event: no keys, so no window focus needed.
-      await callTool("game_lua", { code: SIGN_IN_LUA, timeout_ms: 10000 });
-      for (let j = 0; j < 8 && !ready(); j++) await sleep(1000);
+    const text = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "");
+    const ready = () => text().includes("MULTIPLAYER is on the main menu");
+    // MJOLNIRLobby presses start at the title screen itself.
+    for (let waited = 0; waited < SIGN_IN_FALLBACK_MS && !ready(); waited += 1000) await sleep(1000);
+    let by = text().includes(MOD_PRESSED) ? "MJOLNIRLobby pressed start" : "no press logged";
+    if (!ready()) {
+      by = "start pressed by this tool: the lobby mod did not";
+      for (let i = 0; i < 12 && !ready(); i++) {
+        // The title menu's own click event: no keys, so no window focus needed.
+        await callTool("game_lua", { code: SIGN_IN_LUA, timeout_ms: 10000 });
+        for (let j = 0; j < 8 && !ready(); j++) await sleep(1000);
+      }
     }
-    return { content: [{ type: "text", text: ready() ? "at the main menu" : "no main menu" }], isError: !ready() };
+    return { content: [{ type: "text", text: ready() ? `at the main menu (${by})` : "no main menu" }], isError: !ready() };
   },
 };
 const [name, ...args] = process.argv.slice(2);
