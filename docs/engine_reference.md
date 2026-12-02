@@ -52,6 +52,7 @@ Written to the standard above:
 | Article | Covers |
 |---|---|
 | [AI pathfinding](engine_ai_pathfinding.md) | Sectors, links, refs and hints; how a ground contact becomes a sector; the instance policy gate; the pathfinding generator. |
+| [Area damage](engine_area_damage.md) | How an explosion finds what it hurts: the sphere search, its 64-object cap, and why an object's bounding radius decides who is left out (#526). |
 
 ## The rest of what we know, by subsystem
 
@@ -123,6 +124,7 @@ note's opening, not from a full read.
 | An `instanced geometry instances` element is 148 bytes; its definition index is the short at `+0x34`, its pathfinding policy the byte at `+0x7c`. | traced, data | [AI pathfinding](engine_ai_pathfinding.md) |
 | `generate_pathfinding` is a stub, so the shipped simulation cannot regenerate pathfinding. The release build points 425 script functions at one shared return-false handler. | traced | [AI pathfinding](engine_ai_pathfinding.md), [re/restored_cheats.md](re/restored_cheats.md) |
 | AI is not placed in a multiplayer game by the stock script functions. | traced, live | [re/ai_in_multiplayer.md](re/ai_in_multiplayer.md) |
+| An explosion considers only the first 64 objects whose bounding spheres reach it. An undamageable object with a large `bounding radius` takes a place in every nearby blast's list. | traced, live | [Area damage](engine_area_damage.md) |
 
 ## Adding an article
 
