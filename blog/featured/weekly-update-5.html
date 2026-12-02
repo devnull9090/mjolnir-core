@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- Reproduce with Chrome headless: --window-size=1200,630 --hide-scrollbars
+ --screenshot=<absolute-output.png> file:///<repo>/blog/featured/weekly-update-5.html
+ Encode the PNG to JPEG at quality 90. Uses no images: the spawn-kit rows are drawn
+ in CSS from the kits in changelog/mods/0.60.0.md, in system fonts. -->
+<html lang="en"><meta charset="utf-8"><title>Weekly update 5 — featured image</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:1200px;height:630px;overflow:hidden;background:#070d13;font-family:Bahnschrift,"Segoe UI",sans-serif;color:#f1f7fb}
+.glow{position:absolute;left:600px;top:10px;width:660px;height:660px;border-radius:50%;background:radial-gradient(circle,#e6c26a1f 0,#e6c26a0a 42%,#070d1300 70%)}
+.panel{position:absolute;left:650px;top:70px;width:498px;height:490px;background:#12202bd9;border:1px solid #9de6f033;border-radius:6px;padding:26px 30px;box-shadow:0 20px 60px #000a}
+.crumb{font-size:12px;letter-spacing:2px;color:#9de6f0}.ptitle{font-size:34px;font-weight:700;margin:4px 0 2px}.pmeta{font-size:11px;letter-spacing:1.4px;color:#a5bdcd;padding-bottom:10px;border-bottom:1px solid #ffffff22}
+.row{display:flex;align-items:center;height:56px;border-bottom:1px solid #ffffff12}.map{width:158px;font-size:17px;letter-spacing:.6px}.map small{display:block;font-size:10px;letter-spacing:1.4px;color:#a5bdcd;margin-top:3px}
+.kit{flex:1;display:flex;gap:6px;flex-wrap:wrap}.w{font-size:12px;letter-spacing:.9px;padding:5px 8px;border-radius:3px;background:#9de6f01f;border:1px solid #9de6f055;color:#d9f4f8}
+.w.g{background:#e6c26a1f;border-color:#e6c26a66;color:#f3dfa8}.w.p{background:#b18cff1f;border-color:#b18cff66;color:#ddd0ff}
+.text{position:absolute;left:52px;top:44px;width:580px}.brand{font-size:16px;letter-spacing:4px;color:#e6c26a}
+.tag{margin-top:64px;font-size:14px;letter-spacing:3px;color:#9de6f0}h1{font-size:68px;line-height:1.02;letter-spacing:-2px;margin:16px 0 22px;font-weight:800}h1 span{color:#e6c26a}
+.sub{font-size:23px;line-height:1.4;color:#d4e1e9}.footer{position:absolute;left:52px;bottom:36px;font-size:12px;letter-spacing:1.8px;color:#a5bdcd}
+</style><body>
+<div class="glow"></div>
+<div class="panel">
+<div class="crumb">SPAWN KIT / FROM THE ORIGINAL MAP</div><div class="ptitle">STARTING EQUIPMENT</div><div class="pmeta">CUSTOM / THE KIT THE MAP'S DESIGNERS GAVE EACH GAME TYPE</div>
+<div class="row"><div class="map">BLOOD GULCH<small>SLAYER</small></div><div class="kit"><span class="w p">PLASMA PISTOL</span></div></div>
+<div class="row"><div class="map">BLOOD GULCH<small>CTF</small></div><div class="kit"><span class="w">ASSAULT RIFLE</span><span class="w">PISTOL</span></div></div>
+<div class="row"><div class="map">LOCKOUT<small>SLAYER</small></div><div class="kit"><span class="w">SMG</span></div></div>
+<div class="row"><div class="map">TOMBSTONE<small>SLAYER</small></div><div class="kit"><span class="w g">BATTLE RIFLE</span><span class="w">SMG</span></div></div>
+<div class="row"><div class="map">MIDSHIP<small>SLAYER</small></div><div class="kit"><span class="w p">PLASMA RIFLE</span></div></div>
+<div class="row" style="border-bottom:0"><div class="map">ANY HALO 1 MAP<small>GENERIC</small></div><div class="kit"><span class="w">ASSAULT RIFLE</span><span class="w">PISTOL</span><span class="w g">GRENADES</span></div></div>
+</div>
+<div class="text"><div class="brand">MJOLNIR / WEEKLY UPDATE 5</div><div class="tag">45 MAPS AND THE COVENANT</div>
+<h1>SPAWN WITH<br><span>THE ORIGINAL.</span></h1><div class="sub">Every map's own starting weapons.<br>Pelican Warfare gets waves and the Covenant.<br>Playtest Saturday, 6 PM MST.</div></div>
+<div class="footer">MJOLNIRCORE.COM/BLOG</div></body></html>

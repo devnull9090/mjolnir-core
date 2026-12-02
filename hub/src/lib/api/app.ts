@@ -25,8 +25,10 @@ import { registerMapRoutes } from "./maps";
 import { registerMatchRoutes } from "./matches";
 import { registerPlayerRoutes } from "./players";
 import { registerCrashRoutes } from "./crashes";
+import { registerLogRoutes } from "./logs";
 import { registerBenchRoutes } from "./benches";
 import { registerForgeRoutes } from "./forge";
+import { registerDocsSearchRoutes } from "./docs-search";
 import { CLIENT_VARY, clientOf, compatible } from "./clients";
 import {
   ErrorSchema,
@@ -453,6 +455,10 @@ app.openapi(
 registerPublishRoutes(app);
 registerForgeRoutes(app);
 
+// ── Docs: semantic search ─────────────────────────────────────────────
+
+registerDocsSearchRoutes(app);
+
 // ── Community: media, ratings, comments ───────────────────────────────
 
 registerCommunityRoutes(app);
@@ -479,6 +485,7 @@ registerMatchRoutes(app);
 registerPlayerRoutes(app);
 // Crash reports from the launcher (docs/crash_reports.md).
 registerCrashRoutes(app);
+registerLogRoutes(app);
 // Frame-time benches players send from the game (docs/performance.md).
 registerBenchRoutes(app);
 

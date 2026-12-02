@@ -191,7 +191,7 @@ changes remove their attached lights. See [Forge utilities](forge.md#pack-lights
 Optional `lift`, `door` and `surfaces` fields provide the additional bounded
 features used by Wide 0.2. See the [utility contract](forge_pack_utilities.md)
 for their schemas and runtime limits, and [material authoring](forge_pack_materials.md)
-for pack-owned glass/portal assets and shader-chunk reservations. A portal
+for pack-owned glass/portal assets and the shader chunk a pack's material container is cooked under. A portal
 surface is visual; native teleporter markers still perform travel.
 
 The archive contains `mjolnir.json`, cooked `.utoc`/`.ucas` pairs under
@@ -208,7 +208,9 @@ published catalog, release version, archive SHA-256 and dependencies. The mod
 detail page displays piece names, dimensions and snap. Choosing the Forge
 category alone does not put an unvalidated archive in the Forge catalog.
 Publishing still uses the existing registered author-key requirements and
-review rules; this work does not deploy the Hub or publish a release.
+review rules. Forge packs are live: the hub lists them at
+[/forge](https://mjolnircore.com/forge), and launcher 0.21.0 or newer installs
+them with the maps and layouts that need them.
 
 ## Build the Foundry content
 

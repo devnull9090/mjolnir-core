@@ -44,17 +44,34 @@ Board.modes = {
     forge = { title = "FORGE", toWin = 25, unit = "kills", stat = "kills", family = "forge" },
 }
 
+-- Extra bundled modes carry their presentation alongside the lobby/loader
+-- descriptor, rather than another parallel hard-coded variant list.
+function Board.registerModes(descriptors)
+    for id, descriptor in pairs(descriptors or {}) do
+        if descriptor.toWin and descriptor.stat and descriptor.family then
+            local mode = {}
+            for k, v in pairs(descriptor) do mode[k] = v end
+            mode.title = string.upper(descriptor.title or descriptor.name or id)
+            Board.modes[id] = mode
+        end
+    end
+end
+
 function Board.team(value)
     if value == "Red" or value == "Blue" then return value end
     return nil
 end
 
 function Board.score(player, mode)
+    if mode.teamOnlyScore then return 0 end
     return player[mode.stat or "kills"] or 0
 end
 
 function Board.totals(match)
-    local mode = Board.modes[match.variant]
+    local mode = match.mode or Board.modes[match.variant]
+    if mode and mode.authoritativeTeams then
+        return { Red = match.teams[0] or 0, Blue = match.teams[1] or 0 }
+    end
     if mode and mode.teams and mode.stat == "objectiveScore" then
         -- A team's score is the sum of its players', as the simulation adds it
         -- up. Those who left are still in the list, with what they earned.
@@ -113,6 +130,14 @@ function Board.rows(players, mode, totals)
         for _, p in ipairs(sorted) do rows[#rows + 1] = { player = p } end
         return rows
     end
+    -- A team row's kills and deaths are its players' (#495), with those who
+    -- left still counted, as the team's score keeps what they earned.
+    local kills, deaths = {}, {}
+    for _, p in pairs(players) do
+        local team = Board.team(p.team) or "Unassigned"
+        kills[team] = (kills[team] or 0) + (p.kills or 0)
+        deaths[team] = (deaths[team] or 0) + (p.deaths or 0)
+    end
     for _, team in ipairs({ "Red", "Blue", "Unassigned" }) do
         local members = {}
         for _, p in ipairs(sorted) do
@@ -120,16 +145,19 @@ function Board.rows(players, mode, totals)
         end
         if team ~= "Unassigned" or #members > 0 then
             rows[#rows + 1] = { team = team, count = #members,
-                total = team ~= "Unassigned" and ((totals or {})[team] or 0) or nil }
+                total = team ~= "Unassigned" and ((totals or {})[team] or 0) or nil,
+                kills = kills[team] or 0, deaths = deaths[team] or 0 }
             for _, p in ipairs(members) do rows[#rows + 1] = { player = p } end
         end
     end
     return rows
 end
 
---- Who won: "RED TEAM WINS", "<name> WINS", or "DRAW" when the lead is
---- shared (or nobody scored).
+--- Who won: "RED TEAM WINS", "<name> WINS", "DRAW" when the lead is shared
+--- (or nobody scored), or the match's own `winnerTitle` when it has one.
 function Board.winner(match)
+    -- A result the scores cannot show (Pelican Warfare's Covenant win).
+    if match.winnerTitle then return match.winnerTitle end
     if match.mode.teams then
         local totals = Board.totals(match)
         if totals.Red == totals.Blue then return "DRAW" end

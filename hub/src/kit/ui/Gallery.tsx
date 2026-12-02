@@ -155,7 +155,7 @@ function toItem(m: Media): GalleryItem {
  * anyone signed in may submit to a mod (and is invited to sign in), while a
  * tool's previews are moderator-only and nobody else is asked. "nobody"
  * turns the flow off entirely — which is what the launcher gets, since its
- * Tauri transport cannot carry FormData yet.
+ * Tauri transport cannot carry binary uploads yet.
  */
 export function MediaGallery({
   owner,
@@ -273,7 +273,7 @@ export function MediaGallery({
 
 /**
  * A mod's community gallery. Upload is off by default because a host's
- * transport must carry FormData to submit — the website's does; the
+ * transport must carry binary bodies to submit — the website's does; the
  * launcher's Tauri bridge does not yet.
  */
 export function ModGallery({

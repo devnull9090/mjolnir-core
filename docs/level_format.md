@@ -4,8 +4,10 @@ The interchange format of the level authoring pipeline: what the Blender exporte
 `mjolnir level bake` turns into a scenario override, and what the `MJOLNIRLevelLoader` UE4SS mod
 reads at runtime. One file describes one custom level.
 
-Custom levels v1 are **map variants**: a shipped campaign scenario's world and BSP stay as the
-canvas, and the level is everything placed on top. That split exists because the Blam simulation
+A level is baked one of two ways. Every published map is a **standalone scenario** with its own
+BSP and world ([map_distribution.md](map_distribution.md)). The older lane, still used for
+authoring and tests, is the **map variant**: a shipped campaign scenario's world and BSP stay as
+the canvas, and the level is everything placed on top. That split exists because the Blam simulation
 collides only with its own world — BSP plus Blam objects — and ignores Unreal geometry entirely
 (verified 2026-08-19, [multiplayer_investigation_notes.md](multiplayer_investigation_notes.md)).
 The format therefore carries two kinds of content:
@@ -99,7 +101,7 @@ map). Author around your own origin in Blender; move the whole level by editing 
       "materials": ["", "/Game/.../MI_Ground.MI_Ground"] }   // slot 0, slot 1, ...
   ],
 
-  "markers": [                       // named points for future game modes; spawns nothing today
+  "markers": [                       // named points; ce_objectives.py turns some into objectives
     { "name": "flag_red", "pos": [0, 0, 0] }
   ]
 }
@@ -109,7 +111,7 @@ map). Author around your own origin in Blender; move the whole level by editing 
 format, but it has fallen behind the keys below and nothing in the repository reads it.
 `mjolnir level validate <file>` checks a file the way the bake reads it (`LevelFile` in
 `crates/blam-cli/src/level.rs`): no unknown keys, one of the 13 canvas scenarios, a slug `name`,
-known palette types, and `scenery` or `crates` objects. The keys a remastered map adds for the
+known palette types, and `scenery`, `crates`, `machines` or `controls` objects. The keys a remastered map adds for the
 loader alone are unknown to it (see *Keys a converted map adds*).
 
 ## Section notes
@@ -307,6 +309,13 @@ elevator room.
 - `cutscene_flags`: `[{ "pos": [x, y, z], "yaw": 0 }]` moves the canvas's first
   cutscene flags to these points, so their names stay valid for
   `player_teleport` / `object_teleport` from the Blam console.
+- `point_sets`: `[{ "name": "ps_way_out", "points": [[x, y, z], ...] }]`
+  replaces the canvas's script point sets, for `blam.script`'s command scripts
+  (`cs_fly_to ps_way_out/p0`). Each is a clone of the canvas set with the
+  longest run of points named `p0`, `p1` ... (the engine finds a point by that
+  name; B40's longest is 14), renamed and moved, as flying points with no
+  sector. A `clear` of "scripting data" keeps them. Pelican Warfare's Spirits
+  leave this way (`levels/warfare/pwr/prepare_runtime.py`).
 
 A `blam.objects`, `vehicles`, `weapons` or `equipment` element also takes `set`:
 fields of the placement, relative to its element
@@ -351,6 +360,39 @@ the bake does not create a collision plane or kill volume. The original level
 JSON is retained in the map archive, so the value reaches the loader. Omit it
 or use `null` to leave the loader's per-map default in effect.
 
+### `blam.pathfinding` — sectors from instanced geometry ([engine_ai_pathfinding.md](engine_ai_pathfinding.md))
+
+```jsonc
+"pathfinding": {
+  "instances": "static",    // which instances get sectors: "static", those whose policy in the BSP is
+                            // static already; "ground", every instance that carries walkable ground
+                            // (the bake sets their policy to static in the --bsp payload)
+  "plane_tolerance": 0.2,   // how far a sector's points may lie from its plane, wu
+  "dent": 0,                // how far a sector's corner may lie inside its convex hull, wu
+  "border": 0,              // how far a border between two sectors may move when straightened, wu
+  "max_corners": 16,        // corners per sector, straight runs not counted
+  "min_ground": 0,          // connected ground smaller than this (wu², in plan) gets no sectors
+  "min_island": 0,          // floor sharing edges with less floor than this (wu²) is left out first:
+                            // rock facets
+  "headroom": 0,            // a floor with another piece of ground less than this (wu) above it is cut
+                            // away there, so a slab or platform on the terrain joins it. 0: never cut
+  "seam_step": 0.1,         // how far apart in height two floors' edges may be for a seam to join them:
+                            // how far a slab may stand above the ground it lies on
+  "water": {                // optional: floor too deep under water gets no sectors
+    "states": ["flux_state/river/state.json"],  // the level's baked Fluid Flux states, relative to this file
+    "max_depth": 0.5        // wu under the surface, judged at each polygon's middle
+  }
+}
+```
+
+Replaces the AI pathfinding of the level's BSP (`single_bsp`, or the first of
+`active_bsps`) with sectors generated from its instanced geometry, for ground
+that lives in instances: a campaign BSP, or a converted terrain. The BSP's
+payload comes from `--bsp <index>=<payload>` or `--pathfinding-bsp <payload>`.
+Firing positions on that BSP are looked up again on the new sectors. With
+`blam.bots` too, the bots stand and fight on this ground instead of the
+shell's.
+
 ### `blam.bots` — AI bots ([bots.md](bots.md))
 
 ```jsonc
@@ -363,6 +405,23 @@ or use `null` to leave the loader's per-map default in effect.
   "spacing": 2.5,                  // firing position grid, wu (widened to fit 2048,
                                    // narrowed to 1 wu for 8 per area)
   "areas": 16,                     // the firing positions' grid of areas
+  "objectives": ["koth_hill"],     // Megalo labels whose objects are places to hold:
+                                   // an area and a task <label>_<spawn order> each
+  "waves": { "squads": 4,          // squads wave_<place>_<k> per place, outside it,
+             "kinds": ["elite_heroic", "grunt_heroic"], // whose first task holds it;
+             "distance": 6 },      // kinds (bots.types names) taken in turn
+  // or, to fill the vehicle that brings them: one squad per troop seat its tag
+  // has (AI seat type passenger, label starting `seats`; tuning_fork: 16)
+  // "waves": { "transport": { "vehicle": "objects\vehicles\covenant\tuning_fork\tuning_fork",
+  //                           "seats": "fork_p" }, "kinds": [...],
+  //   "vitality": "legendary" },  // scripts wave_vitality_<place>: each squad's
+  //                               // character's legendary body and shield
+  // or waves that get harder: a pool per tier of `forks` transports' worth,
+  // squads wave_t<tier>_<fork>_<seat>; a director sends them (ai_set_task) and
+  // calls wave_vitality_t<tier> (legendary vitality times `scale`)
+  // "waves": { "transport": {...}, "forks": 3, "tiers": [
+  //   { "kinds": ["elite_heroic", "grunt_heroic"] },
+  //   { "kinds": ["elite_legendary"], "vitality": "legendary", "scale": 1.25 } ] },
   "types": [                       // kinds of bot, `count` squads each: <name>_<k>
     { "name": "spartan", "character": "objects\\characters\\spartans\\ai\\mjolnir_bot_spartan",
       "weapon": "assault_rifle", "team": "covenant" },
@@ -385,6 +444,12 @@ every area, then `area_0` .. `area_15` sharing the areas out, all with `magic pl
 sight`; MJOLNIRHud orders bots to those sixteen whatever the map has), and one
 `ai user hint data` element with every hint list emptied: the AI reads element
 0 without checking the block has one, and a map that cleared it crashed.
+
+`objectives` makes places to hold ([bots.md](bots.md#places-to-hold)): every
+placed object whose `multiplayer data.megalo label` is listed and whose
+boundary is a cylinder or a sphere gets a zone area after the grid's, firing
+positions inside its boundary, and a task named `<label>_<spawn order>` over
+that one area. `bots.json` lists them under `holds`.
 
 After `single_bsp` it writes the kept BSP's `ai pathfinding data`, generated
 from the `--bsp` payload's collision shell (`blam_sbsp::pathfinding`), and
@@ -416,14 +481,25 @@ and the loader's comments beside each are the reference.
 - Accepted by `level bake` and passed over: `variant` (the Megalo game type the map starts
   with), `modes` (the game types the multiplayer menu offers, listed in the `maps.json` an
   install writes), `vehicle_sets` (CE's vehicle sets, from which the loader picks the labels a
-  game type requires), `spawn_sets` (the hidden spawn points' labels, `spawn_set_<k>`, each
+  game type requires), `starting_equipment` (what a player spawns holding, by family of game types: `families`,
+  up to two `weapons`, `frag_grenades`, `plasma_grenades`, `profile` on the one kit the bake writes
+  into the scenario's first player starting profile, and `traits`, the variant's weapon and grenade
+  traits for that kit, which the loader writes into the staged variant;
+  [ce_map_conversion.md](ce_map_conversion.md), "Starting equipment"; the bake checks it, unlike the
+  other keys here),
+  `generic_equipment` (a CE map's "generic" starting kit, the same shape less `families` and
+  `profile`, which the loader writes instead when the host chooses GENERIC starting equipment),
+  `spawn_sets` (the hidden spawn points' and pickups' labels, `spawn_set_<k>`, each
   with the families it serves: `[{"label": "spawn_set_0", "families": ["king", "oddball",
   "slayer"]}]`; the loader adds a filter for each set the game type's family is in, see
   [ce_map_conversion.md](ce_map_conversion.md), "Spawn sets"), `ctf` (Capture the Flag's look: the flag mesh, its materials, the
   stands), `health_pack` (the CE health pack's look), `koth_hills` (King's hills in rotation order, for
   the HUD's hill line: x, y, z and radius in cm, from `tools/level/ce_objectives.py`), `race_flags`
   (Race's checkpoints by rank, in the same form) and
-  `foliage` (the game's grass, tufts and stones, from a file beside the level).
+  `foliage` (the game's grass, tufts and stones, from a file beside the level). Also `game`
+  (`halo1` or `halo2`: the map select's game filter), `warfare` (`{protocol, layout_revision}`,
+  Pelican Warfare's layout contract), `lifts`, `doors` and `gears` (Halo 2's lifts, part-moving
+  machines and turning parts, from `gen_ce_level.py`), `author` and `description`.
 - Written by `tools/level/upgrade_ce_map.py` for a remastered map, and unknown to
   `level validate` and `level bake`: `landscape` (an Unreal Landscape for the ground), `flux`
   (Fluid Flux over rivers and the sea), `decals` (the game's decal materials), `lights` (CE's
@@ -475,9 +551,7 @@ world's clock); see the loader's `spawnDecorItem`.
 
 ### `markers`
 
-Inert points, carried so game-mode work (see
-[multiplayer_ctf_plan.md](multiplayer_ctf_plan.md)) can consume them later without a format
-change. An authored level names them, following the MapKit convention (`flag_red`, `hill_1`,
+Named points the bake does not place. An authored level names them, following the MapKit convention (`flag_red`, `hill_1`,
 ...); a converted CE map lists its netgame flags as `{ "type", "team", "pos", "yaw" }`
 (`ctf_flag`, `hill`, `oddball`, ..., from `defs/level/ce-tag-map.json`).
 `tools/level/ce_objectives.py` turns `hill`, `oddball` and `race_track` markers into labelled
@@ -527,7 +601,8 @@ Blender (+ addon)                        tools/blender/mjolnir_level
 A map installed from a map pack lives at `ue4ss/MJOLNIRMaps/<CODE>/level.json`, which the loader
 reads in preference to `levels/` ([map_distribution.md](map_distribution.md)).
 
-Launch the canvas mission through the game's own menu (CAMPAIGN → mission select, or the debug
+A standalone map is hosted from MJOLNIRLobby's MULTIPLAYER menu (or `mjolnir_auto host <CODE>
+<mode> private`). Launch a canvas mission through the game's own menu (CAMPAIGN → mission select, or the debug
 map menu — `mjolnir_mission` does not cold-start the simulation on current builds; see the
 2026-08-19 investigation notes). The loader detects the world, spawns decor, reports via
 `mjolnir_level_status`.

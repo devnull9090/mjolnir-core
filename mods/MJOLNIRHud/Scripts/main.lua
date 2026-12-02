@@ -46,18 +46,25 @@ local Relay = dofile(MOD_DIR .. "\\Scripts\\relay.lua")
 local Hitches = dofile(MOD_DIR .. "\\Scripts\\hitches.lua")
 local Bench = dofile(MOD_DIR .. "\\Scripts\\bench.lua")
 local Chat = dofile(MOD_DIR .. "\\Scripts\\chat.lua")
+local TacticalMap = dofile(MOD_DIR .. "\\Scripts\\tactical_map.lua")
+local Tactical
 local Bots = dofile(MOD_DIR .. "\\Scripts\\bots.lua")
 local Bipeds = dofile(MOD_DIR .. "\\Scripts\\bipeds.lua")
 local Roster = dofile(MOD_DIR .. "\\Scripts\\roster.lua")
 local Medals = dofile(MOD_DIR .. "\\Scripts\\medals.lua")
 HubNames.init({ modsDir = MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR })
 local LOADER_DIR = (MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLevelLoader"
+do
+    local ok, modes = pcall(dofile, LOADER_DIR .. "\\Scripts\\mode_descriptors.lua")
+    if ok and type(modes) == "table" then Scoreboard.registerModes(modes) end
+end
 
 local function Log(msg)
     print("[MJOLNIR Hud] " .. tostring(msg) .. "\n")
 end
 local retainUIClass = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua").new({
-    "WBP_MJOLNIRKillFeed", "WBP_MJOLNIRScoreboard", "WBP_MJOLNIRChat",
+    "WBP_MJOLNIRKillFeed", "WBP_MJOLNIRScoreboard", "WBP_MJOLNIRChat", "WBP_MJOLNIRTacticalMap",
+    "WBP_MJOLNIRWarfareZones",
 }, Log)
 -- Every biped actor from here on, before any map makes its pools: the bots and
 -- findBipeds read them without walking the object array (Scripts/bipeds.lua).
@@ -100,6 +107,11 @@ local SCORE_TRACK = 320  -- a score bar's full width (build_mjolnir_ui.py SCORE_
 --- line names its victim within this long: the incidents of one death arrive
 --- together, in no promised order.
 local DEATH_GRACE = 0.4
+--- On a fireteam client the death can come from its own handler while the
+--- kill line comes from the host's relay a round trip later: from a host
+--- ~200 ms away that passed 0.4 s, and one death drew "X died" and then the
+--- kill line (#486).
+local DEATH_GRACE_CLIENT = 1.5
 
 --- The local player's absolute index: 0 on the host, the joiner's own slot on
 --- a fireteam client. Refreshed each tick from the local controller's
@@ -123,6 +135,7 @@ local ROW_YOU = { R = 1.0, G = 0.85, B = 0.35, A = 0.18 }
 local TEAM_COLORS = {
     Red = { R = 1, G = 0.32, B = 0.28, A = 1 },
     Blue = { R = 0.3, G = 0.65, B = 1, A = 1 },
+    Covenant = { R = 0.72, G = 0.36, B = 1, A = 1 },
     Unassigned = { R = 0.5, G = 0.66, B = 0.74, A = 1 },
 }
 -- The feed's colours (Scripts/feed.lua): names, the words of an event line,
@@ -151,12 +164,89 @@ local function readFile(path)
 end
 
 --- What the match marks in the world: the hill, the next flag, the Juggernaut, the flags.
+local warfareDll = (MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll"
+local WarfareSnapshot = package and package.loadlib and package.loadlib(warfareDll, "mjolnir_warfare_snapshot") or nil
+-- Pelican Warfare jumps (filled in after the match helpers, below).
+local WarfareJump = {}
+-- Pelican Warfare zones: the zone bars in the top left and the capture lines in
+-- the feed (filled in with the tactical map, below).
+local WarfareSites = {}
+-- Pelican Warfare's voice (warfare_voice.lua): the waves' catalogue and the
+-- engine calls it plays them with. A line plays at the dialogue slider, as the
+-- loader's announcer does (MJOLNIRLevelLoader gameVolume).
+local VoiceSettings = nil
+local okVoiceLines, VoiceLines = pcall(dofile, MOD_DIR .. "\\Scripts\\warfare_voice_lines.lua")
+local VoiceIO = {
+    lines = okVoiceLines and type(VoiceLines) == "table" and VoiceLines or {},
+    load = function(path)
+        local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        local wave = ksl:LoadAsset_Blocking(ksl:Conv_SoftObjPathToSoftObjRef(ksl:MakeSoftObjectPath(path)))
+        if wave and wave:IsValid() then return wave end
+        return nil
+    end,
+    -- SpawnSound2D rather than PlaySound2D: its component can be stopped
+    -- when a more urgent line cuts in.
+    spawn = function(wave, volume, pc)
+        return StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSound2D(pc, wave, volume, 1.0, 0.0, nil, false, true)
+    end,
+    stop = function(component) if component and component:IsValid() then component:Stop() end end,
+    volume = function()
+        local ok, v = pcall(function()
+            if not (VoiceSettings and VoiceSettings:IsValid()) then
+                VoiceSettings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+            end
+            return VoiceSettings.VolumeMaster * VoiceSettings.VolumeVODialog
+        end)
+        if ok and type(v) == "number" and v == v then return math.max(0, math.min(1, v)) end
+        return 1
+    end,
+    log = function(text) Log(text) end,
+    -- Shared with MJOLNIRLevelLoader's announcer queue (announcer.lua): the
+    -- os.clock time until which a voice is speaking, so the two take turns.
+    floor = function()
+        local ok, v = pcall(function() return rawget(_G, "ModRef"):GetSharedVariable("MJOLNIR.voiceUntil") end)
+        return ok and tonumber(v) or 0
+    end,
+    setFloor = function(t)
+        pcall(function() rawget(_G, "ModRef"):SetSharedVariable("MJOLNIR.voiceUntil", tostring(t)) end)
+    end,
+}
 local Markers = dofile(MOD_DIR .. "\\Scripts\\markers.lua").new({
     Hill = dofile(MOD_DIR .. "\\Scripts\\hill.lua"),
     Waypoint = dofile(MOD_DIR .. "\\Scripts\\waypoint.lua"),
     Race = dofile(MOD_DIR .. "\\Scripts\\race.lua"),
     Juggernaut = dofile(MOD_DIR .. "\\Scripts\\juggernaut.lua"),
     FlagMark = dofile(MOD_DIR .. "\\Scripts\\flagmark.lua"),
+    Warfare = dofile(MOD_DIR .. "\\Scripts\\warfare.lua"),
+    Canopy = dofile(MOD_DIR .. "\\Scripts\\warfare_canopy.lua"),
+    Grips = dofile(MOD_DIR .. "\\Scripts\\warfare_grips.lua"),
+    WarfareInput = dofile(MOD_DIR .. "\\Scripts\\warfare_input.lua"),
+    Instruments = dofile(MOD_DIR .. "\\Scripts\\warfare_instruments.lua"),
+    WarfareCountdown = dofile(MOD_DIR .. "\\Scripts\\warfare_countdown.lua"),
+    WarfareSpectate = dofile(MOD_DIR .. "\\Scripts\\warfare_spectate.lua"),
+    WarfareVoice = dofile(MOD_DIR .. "\\Scripts\\warfare_voice.lua"),
+    voiceIO = VoiceIO,
+    flightControls = package.loadlib(warfareDll, "mjolnir_warfare_controls"),
+    -- With the snapshot export every read is fresh: nothing to pump.
+    pumpFlight = WarfareSnapshot and function() end or package.loadlib(warfareDll, "mjolnir_warfare_pump"),
+    warfareJump = function(index) if WarfareJump.request then WarfareJump.request(index) end end,
+    warfareJumped = function(index, team) if WarfareJump.jumped then WarfareJump.jumped(index, team) end end,
+    warfareCanopy = function(index) if WarfareJump.chute then WarfareJump.chute(index) end end,
+    warfareStage = function(index, stage) if WarfareJump.stage then WarfareJump.stage(index, stage) end end,
+    warfareSite = function(i, owner, previous, site) if WarfareSites.changed then WarfareSites.changed(i, owner, previous, site) end end,
+    flightBlocked = function() return Chat.inputActive() or (Tactical and Tactical.open) end,
+    -- The snapshot straight from the lobby DLL (lua_channel.h); the file only
+    -- for an older DLL. Opening the file right after the DLL rewrote it waited
+    -- ~5 ms on Windows Defender's scan, ~50 ms of each second at the HUD's
+    -- read rate (GTX 1080 Ti test PC, 2026-11-25).
+    readWarfare = function()
+        if WarfareSnapshot then
+            local ok, text = pcall(WarfareSnapshot)
+            if ok and type(text) == "string" then return text end
+        end
+        return readFile((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR)
+            .. "\\MJOLNIRLobby\\native\\warfare_state.txt")
+    end,
     Board = Scoreboard,
     log = Log,
     Roster = PlayerRoster,
@@ -226,7 +316,14 @@ local function loadClass(path)
     return nil
 end
 
+-- One widget made a HUD tick. A join's first tick made the kill feed, the
+-- scoreboard and the chat at once, ~45 ms of a 60 ms tick on PC 3
+-- (2026-11-25). Every caller asks again on a later tick when it gets nil.
+local WidgetBudget = { tick = 0, spent = -1 }
+
 local function createWidget(path, zOrder)
+    if WidgetBudget.spent == WidgetBudget.tick then return nil end
+    WidgetBudget.spent = WidgetBudget.tick
     local cls = loadClass(path)
     local pc = playerController()
     if not cls or not pc then return nil end
@@ -346,7 +443,7 @@ local function findBipeds()
     -- needs each player's team once (a client's board put every other player
     -- under AWAITING ASSIGNMENT, two PCs, 2026-11-07), and a team is read from
     -- the biped (refreshNames).
-    local where = mode.family == "king" or mode.family == "juggernaut"
+    local where = mode.family == "king" or mode.family == "juggernaut" or mode.family == "warfare"
     if not (where or mode.teams) then return end
     local t = now()
     if t < (Match.nextBipedCheck or 0) then return end
@@ -355,8 +452,8 @@ local function findBipeds()
     local missing = false
     for index, p in pairs(Match.players) do
         if p.name and not p.left and not p.bot and not p.dead then
-            local other = index ~= LOCAL_PLAYER
-            if (where and other and not (p.biped and controllerOf(p.biped) == index)) or (mode.teams and not p.team) then
+            local needBiped = mode.family == "warfare" or (where and index ~= LOCAL_PLAYER)
+            if (needBiped and not (p.biped and controllerOf(p.biped) == index)) or (mode.teams and not p.team) then
                 missing = true
                 break
             end
@@ -733,6 +830,12 @@ HANDLERS.player_rejoined = HANDLERS.player_joined
 --- the fireteam back to the lobby with a seamless travel.
 local function finishMatch(how)
     if Match.over then return end
+    -- The incident can beat the next 500 ms native publication. Give the
+    -- final authoritative score a short presentation-only grace period.
+    if Match.mode.family == "warfare" and not Match.warfareEnd then
+        Match.warfareEnd = { how = how, at = now() + 1.5 }
+        return
+    end
     refreshNames()
     local parts = {}
     for index, p in pairs(Match.players) do
@@ -741,6 +844,14 @@ local function finishMatch(how)
     table.sort(parts)
     Log(how .. ": " .. (#parts > 0 and table.concat(parts, ", ") or "no players"))
     Scoreboard.sample(Match, now(), true)
+    -- Pelican Warfare: the Covenant held every zone to the end (warfare.lua
+    -- covenantWon), so neither team won whatever the score.
+    local snapshot = Match.warfare and Match.warfare.snapshot
+    if Match.mode.family == "warfare" and snapshot and snapshot.phase == 3 and snapshot.globals
+        and snapshot.globals[5] == 0 and snapshot.sites and #snapshot.sites == 3
+        and snapshot.sites[1].owner == 3 and snapshot.sites[2].owner == 3 and snapshot.sites[3].owner == 3 then
+        Match.winnerTitle = "THE COVENANT WIN"
+    end
     Match.over = { at = now(), winner = Scoreboard.winner(Match) }
     -- The match's id, which the post-game screen's reports cite: the host's
     -- own record's, or the one the host told this client.
@@ -917,11 +1028,31 @@ local function drain()
         end
         if not skip and Relay.carried(inc.name) then
             skip = Relay.seen(Match.recent, inc)
+            -- Which sources bring copies of what, once a match each: a
+            -- playtest's log then shows how a client hears its incidents.
+            if skip then
+                local from = inc.source or (inc.relayed and "feed" or "own")
+                local said = Match.recent.dropped or {}
+                Match.recent.dropped = said
+                if not said[inc.name .. "|" .. from] then
+                    said[inc.name .. "|" .. from] = true
+                    Log("relay: " .. inc.name .. " came again from " .. from .. " (one incident, taken once)")
+                end
+            end
             -- A medal crosses once settled (below); a capture as it comes.
             if not skip and not inc.relayed and Match.host and not Match.over
                 and (Relay.raw(inc.name) or not MedalBook.known(inc.name)) then
                 outgoing[#outgoing + 1] = inc
             end
+        end
+        -- A fireteam client can hear the host's relayed player_spawn (which
+        -- carries no actor) before its own incident arrives: keep the local
+        -- biped handle even when the duplicate incident itself is skipped.
+        if not Match.over and not inc.relayed and inc.name == "player_spawn"
+            and type(inc.cause) == "number" and inc.cause >= 0 and inc.biped then
+            stats(inc.cause).biped = inc.biped
+            stats(inc.cause).left = false
+            setTeam(stats(inc.cause), bipedTeam(inc.biped))
         end
         if not skip and not Match.over then MedalBook.add(inc) end
         -- After the end the tallies are final: the round the game resets in
@@ -971,11 +1102,12 @@ local function drain()
     -- Deaths no kill or suicide line explained: a fall, the guardians.
     local t = now()
     local keep = {}
+    local grace = Match.host and DEATH_GRACE or DEATH_GRACE_CLIENT
     for _, d in ipairs(Match.deaths) do
         local p = stats(d.victim)
-        local explained = p.lastLine and p.lastLine >= d.at - DEATH_GRACE
+        local explained = p.lastLine and p.lastLine >= d.at - grace
         if not explained then
-            if t - d.at >= DEATH_GRACE then
+            if t - d.at >= grace then
                 local kind = Icons.damageType(d.damage)
                 local glyph, words = "Skull", "died"
                 if kind == "FallingDamage" then
@@ -1017,6 +1149,7 @@ local function applyBotNames()
 end
 
 local function relayed(text)
+    if WarfareJump.heard and WarfareJump.heard(text) then return end
     local teams = Relay.decodeTeams(text)
     if teams then
         -- The host's own hook sees what it sends: never take it there.
@@ -1135,6 +1268,16 @@ local function animate(t)
     elseif wasShowing then
         setVisible(Feed.Callout, false)
     end
+    if Match.boardOpenAt and boardShown and Board and Board:IsValid() then
+        local bp = math.min(1, math.max(0, (t - Match.boardOpenAt) / 0.12))
+        local e = 1 - (1 - bp) * (1 - bp) * (1 - bp)
+        local sc = 0.972 + 0.028 * e
+        pcall(function()
+            Board.Panel:SetRenderOpacity(e)
+            Board.Panel:SetRenderScale({ X = sc, Y = sc })
+        end)
+        if bp >= 1 then Match.boardOpenAt = nil end
+    end
     local busy = Anim.busy(a, t)
     if not (busy or a.wasBusy) then return end
     a.wasBusy = busy
@@ -1225,7 +1368,7 @@ local function drawBoard()
         setText(Board.Subtitle, string.upper(Match.title or Match.code) .. "   /   " ..
             string.format("FIRST TO %d %s", mode.toWin, string.upper(mode.unit)))
     end
-    setText(Board.ScoreH, mode.stat == "captures" and "CAPTURES" or mode.family == "race" and string.upper(mode.unit) or "SCORE")
+    setText(Board.ScoreH, mode.scoreHeading or (mode.stat == "captures" and "CAPTURES" or mode.family == "race" and string.upper(mode.unit) or "SCORE"))
     refreshNames()
     local totals = Scoreboard.totals(Match)
     local rows = Scoreboard.rows(Match.players, mode, totals)
@@ -1241,9 +1384,11 @@ local function drawBoard()
             local team = entry.team or (p and mode.teams and Scoreboard.team(p.team))
             local tint = TEAM_COLORS[team]
             local you = p and p.index == LOCAL_PLAYER
+            -- A team row says how many players it has in words: a bare
+            -- number beside the scores read as one (#495).
             local name = p and (p.display or p.name or ("Player " .. tostring(p.index + 1))) or
                 ((team == "Unassigned" and "AWAITING ASSIGNMENT" or string.upper(team) .. " TEAM") ..
-                    "  /  " .. tostring(entry.count))
+                    "  /  " .. tostring(entry.count) .. (entry.count == 1 and " PLAYER" or " PLAYERS"))
             setText(Board["Name" .. i], name)
             -- The hub avatar; a board from an older UI container has none.
             local okA, image = pcall(function() return Board["Avatar" .. i] end)
@@ -1258,9 +1403,10 @@ local function drawBoard()
             -- yet (joined mid-match) counts as alive.
             local dead = p and p.dead
             setText(Board["Marker" .. i], dead and "DEAD" or (you and "YOU" or ""))
-            setText(Board["Score" .. i], p and tostring(score(p)) or (entry.total and tostring(entry.total) or ""))
-            setText(Board["Kills" .. i], p and tostring(p.kills) or "")
-            setText(Board["Deaths" .. i], p and tostring(p.deaths) or "")
+            setText(Board["Score" .. i], p and (mode.teamOnlyScore and "-" or tostring(score(p))) or (entry.total and tostring(entry.total) or ""))
+            -- A team row: its players' totals, those who left included (#495).
+            setText(Board["Kills" .. i], p and tostring(p.kills) or (entry.kills and tostring(entry.kills) or ""))
+            setText(Board["Deaths" .. i], p and tostring(p.deaths) or (entry.deaths and tostring(entry.deaths) or ""))
             local color = you and ROW_YOU or ((i % 2 == 0) and ROW_EVEN or ROW_ODD)
             if tint then color = { R = tint.R, G = tint.G, B = tint.B, A = entry.team and 0.24 or (you and 0.20 or 0.06) } end
             pcall(function()
@@ -1305,6 +1451,7 @@ local function hookMatchLog()
         RegisterHook("/Script/Engine.PlayerController:ServerExecRPC", function(self, msg)
             local okM, text = pcall(function() return msg:get():ToString() end)
             if okM and Chat.heardSay(self:get(), text) then return end
+            if okM and WarfareJump.take and WarfareJump.take(text) then return end
             -- A fireteam player asking for the bots' names (Relay.BOTS_ASK).
             if okM and text == Relay.BOTS_ASK then
                 local asker = self:get()
@@ -1587,6 +1734,53 @@ local function applyFonts(w)
     end
 end
 
+local BOARD_FONT_ROLES = {
+    { "BoardLabel", "Oxanium", "Bold", 140 },
+    { "Title", "Oxanium", "SemiBold", 60 },
+    { "Subtitle", "Oxanium", "Medium", 70 },
+    { "NameH", "Oxanium", "Bold", 110 },
+    { "ScoreH", "Oxanium", "Bold", 110 },
+    { "KillsH", "Oxanium", "Bold", 110 },
+    { "DeathsH", "Oxanium", "Bold", 110 },
+    { "PlayerCount", "Oxanium", "Medium", 80 },
+    { "BoardHint", "Oxanium", "Medium", 80 },
+    { "Marker", "Oxanium", "Bold", 90, 20 },
+    { "Name", "NormativePro", "Medium", 0, 20 },
+    { "Score", "Oxanium", "SemiBold", 25, 20 },
+    { "Kills", "Oxanium", "Regular", 20, 20 },
+    { "Deaths", "Oxanium", "Regular", 20, 20 },
+}
+
+local function applyBoardFonts(w)
+    local fonts = {}
+    for _, role in ipairs(BOARD_FONT_ROLES) do
+        local name, family, face, spacing, count = role[1], role[2], role[3], role[4], role[5]
+        if fonts[family] == nil then fonts[family] = Icons.font(family) or false end
+        local font = fonts[family]
+        if font then
+            if count then
+                for i = 0, count - 1 do
+                    local block = w[name .. i]
+                    pcall(function()
+                        local size = block.Font.Size
+                        if type(size) ~= "number" then return end
+                        block:SetFont({ FontObject = font, TypefaceFontName = FName(face), Size = size,
+                            LetterSpacing = spacing, SkewAmount = 0, OutlineSettings = { OutlineSize = 0 } })
+                    end)
+                end
+            else
+                local block = w[name]
+                pcall(function()
+                    local size = block.Font.Size
+                    if type(size) ~= "number" then return end
+                    block:SetFont({ FontObject = font, TypefaceFontName = FName(face), Size = size,
+                        LetterSpacing = spacing, SkewAmount = 0, OutlineSettings = { OutlineSize = 0 } })
+                end)
+            end
+        end
+    end
+end
+
 local function ensureWidgets()
     if Feed and Feed:IsValid() and Board and Board:IsValid() then return end
     if now() < nextWidgetTry then return end
@@ -1614,7 +1808,14 @@ local function ensureWidgets()
     end
     if not (Board and Board:IsValid()) then
         Board = createWidget(BOARD_CLASS, 45)
-        if Board then setVisible(Board, false) end
+        -- A new board is filled from the model, as the feed is.
+        if Board then
+            applyBoardFonts(Board)
+            setVisible(Board, false)
+            boardDirty = true
+        end
+        -- Made a tick after the feed (WidgetBudget): ask again next tick.
+        if not Board then nextWidgetTry = now() end
     end
     if Feed and Board then
         Log("kill feed and scoreboard up")
@@ -1655,6 +1856,7 @@ local function ensureFrameHook()
         end
         -- Before the gate below, which may pass only a client's controller on a host.
         if Match then pcall(function() Markers.frame(Match, ctx:get(), t) end) end
+        if WarfareSites.frame then pcall(WarfareSites.frame, t) end
         if t - FrameHook.last < 0.004 or FrameHook.errors >= 10 then return end
         FrameHook.last = t
         local okA, err = pcall(animate, t)
@@ -1671,6 +1873,7 @@ local function ensureFrameHook()
 end
 
 local function endMatch()
+    if Tactical then Tactical.close(true) end
     local okChat, errChat = pcall(Chat.finish)
     if not okChat then Log("chat: " .. tostring(errChat)) end
     if Match and MatchLog.recording() then
@@ -1831,6 +2034,7 @@ pcall(RegisterConsoleCommandHandler, "mjolnir_feed_demo", function(_, _, ar)
 end)
 
 local function tick()
+    WidgetBudget.tick = WidgetBudget.tick + 1
     local pc = playerController()
     local world = pc and pc:GetWorld()
     local code = world and scenarioOf(world)
@@ -1865,7 +2069,7 @@ local function tick()
     refreshLocalPlayer()
     Match.host = isHostWorld(pc)
     pcall(findBipeds)
-    Markers.tick(Match, now(), pc, HudHidden, LOCAL_PLAYER)
+    if Markers.tick(Match, now(), pc, HudHidden, LOCAL_PLAYER, code) then boardDirty = true end
     -- The host finds its fireteam's controllers once, then as they come; a
     -- few seconds in, off the tick that makes the widgets. Its bots start on a
     -- later poll than that search (a FindAllOf, about 25 ms in a match): the
@@ -1903,7 +2107,21 @@ local function tick()
     logSafely("tick", matchLogTick, pc)
     local okChat, errChat = pcall(Chat.tick, Match)
     if not okChat then Log("chat: " .. tostring(errChat)) end
+    if Tactical then
+        local okMap, errMap = pcall(Tactical.tick)
+        if not okMap then Tactical.close(); Log("tactical map: " .. tostring(errMap)) end
+    end
+    if WarfareSites.tick then
+        local okZones, errZones = pcall(WarfareSites.tick, pc)
+        if not okZones then Log("warfare zones: " .. tostring(errZones)) end
+    end
     drain()
+    if Match.warfareEnd and not Match.over then
+        local snapshot = Match.warfare and Match.warfare.snapshot
+        if (snapshot and snapshot.phase == 3) or now() >= Match.warfareEnd.at then
+            finishMatch(Match.warfareEnd.how)
+        end
+    end
     -- The match over time, for the post-game charts (Scoreboard.sample).
     if not Match.over then Scoreboard.sample(Match, now()) end
     publishPresence(presencePlayerKnown and Match or nil, LOCAL_PLAYER)
@@ -1925,7 +2143,10 @@ local function tick()
     end
     if held ~= boardShown then
         boardShown = held
-        if held then boardDirty = true end
+        if held then
+            boardDirty = true
+            Match.boardOpenAt = now()
+        end
         setVisible(Board, held and not HudHidden)
         if Feed and Feed:IsValid() then setVisible(Feed.MatchScore, not held and Match.variant ~= "forge") end
     end
@@ -2030,6 +2251,126 @@ Bench.init({
     end,
 })
 Hitches.listen(Bench.frame)
+--- Pelican Warfare jumps. A fireteam client's rider asks its host to leave
+--- the cabin (MJOLNIR|wjump|<seat>, ServerExecRPC): the host owns
+--- vehicle seats, so only its native code can detach a rider. When any rider
+--- leaves a Pelican the host tells that rider's team, and only that team, in
+--- the feed (MJOLNIR|wjumped|<Red|Blue>|<name>, ClientMessage), the way a
+--- team chat line goes.
+do
+    local JUMP_ASK, JUMP_LINE, CHUTE_MSG, STAGE_MSG = "MJOLNIR|wjump|", "MJOLNIR|wjumped|", "MJOLNIR|wchute|", "MJOLNIR|wstage|"
+    local remoteJump = package.loadlib(warfareDll, "mjolnir_warfare_remote_jump")
+    -- Absent from a lobby DLL older than 0.38.5: the pull is then only drawn.
+    local remotePull = package.loadlib(warfareDll, "mjolnir_warfare_remote_canopy")
+    local function jumperTeam(name)
+        if not (Match and name) then return nil end
+        for _, p in pairs(Match.players) do
+            if p.name == name then return Scoreboard.team(p.team) end
+        end
+        return nil
+    end
+    local function line(side, name)
+        feedPush({ lead = short(name), leadColor = TEAM_COLORS[side] or FEED.name,
+            tail = "jumped from the Pelican", tailColor = FEED.words })
+    end
+    function WarfareJump.request(index)
+        local pc = playerController()
+        if pc then pcall(function() pc:ServerExecRPC(JUMP_ASK .. tostring(index)) end) end
+    end
+    --- Tell the host that this client's local rider opened their parachute.
+    function WarfareJump.chute(index)
+        if not (Match and not Match.host and type(index) == "number" and index >= 0 and index <= 15) then return end
+        local pc = playerController()
+        if pc then pcall(function() pc:ServerExecRPC(CHUTE_MSG .. tostring(index)) end) end
+    end
+    --- Broadcast a player's cosmetic drop stage (0/2/3/4/5) from host to clients:
+    --- native warfare_core only steps remote players on the host, so clients
+    --- otherwise see every other player stuck at stage 0.
+    function WarfareJump.stage(index, stage)
+        if not (Match and Match.host and type(index) == "number" and index >= 0 and index <= 15) then return end
+        local msg = STAGE_MSG .. tostring(index) .. "|" .. tostring(stage)
+        local kind = FName("MJOLNIR")
+        for _, pc in ipairs(Relay.controllers()) do
+            pcall(function() pc:ClientMessage(msg, kind, 0) end)
+        end
+    end
+    --- On the host, from the RPC hook: true when `text` was a jump or chute message.
+    --- A pull opens the host's copy of that descent too (remotePull), so its
+    --- landing is judged under canopy (#490), and draws the canopy.
+    function WarfareJump.take(text)
+        if type(text) ~= "string" then return false end
+        if text:sub(1, #CHUTE_MSG) == CHUTE_MSG then
+            local index = text:match("^MJOLNIR|wchute|(%d+)$")
+            local seat = index and tonumber(index)
+            if seat and seat >= 0 and seat <= 15 then
+                ExecuteInGameThread(function()
+                    if not (Match and Match.host) then return end
+                    if remotePull then
+                        local ok, held = pcall(remotePull, seat)
+                        Log("warfare: player " .. seat .. " pulled the parachute "
+                            .. ((ok and held) and "(the host's descent opens too)" or "(ignored: not a remote rider in the air)"))
+                    end
+                    if Match.warfare and Match.warfare.remoteCanopy then Match.warfare.remoteCanopy(seat) end
+                end)
+            end
+            return true
+        end
+        if text:sub(1, #JUMP_ASK) ~= JUMP_ASK then return false end
+        local index = text:match("^MJOLNIR|wjump|(%d+)$")
+        if index and remoteJump then
+            ExecuteInGameThread(function()
+                if not (Match and Match.host) then return end
+                local ok, queued = pcall(remoteJump, tonumber(index))
+                Log("warfare: player " .. index .. " jump " .. ((ok and queued) and "relayed" or "ignored (not a seated remote rider)"))
+            end)
+        end
+        return true
+    end
+    function WarfareJump.jumped(index, team)
+        if not (Match and Match.host) then return end
+        local side = TEAM_NAMES[team]
+        if not side then return end
+        local name = nameOf(index)
+        local msg = JUMP_LINE .. side .. "|" .. (tostring(name):gsub("[|%c]", ""))
+        local kind = FName("MJOLNIR")
+        local sent = 0
+        for _, pc in ipairs(Relay.controllers()) do
+            local okN, pname = pcall(function() return pc.PlayerState:GetPlayerName():ToString() end)
+            if okN and jumperTeam(pname) == side then
+                if pcall(function() pc:ClientMessage(msg, kind, 0) end) then sent = sent + 1 end
+            end
+        end
+        if Scoreboard.team(stats(LOCAL_PLAYER).team) == side then line(side, name) end
+        Log("warfare: " .. tostring(name) .. " (" .. side .. ") jumped; told " .. sent .. " teammate(s)")
+    end
+    --- On a client, from the relay: true when `text` was a jump, stage or chute line.
+    function WarfareJump.heard(text)
+        if type(text) ~= "string" then return false end
+        if text:sub(1, #STAGE_MSG) == STAGE_MSG then
+            local index, st = text:match("^MJOLNIR|wstage|(%d+)|(%d+)$")
+            local seat, stage = index and tonumber(index), st and tonumber(st)
+            if seat and stage and seat >= 0 and seat <= 15 and Match and not Match.host
+                and Match.warfare and Match.warfare.remoteStage then
+                Match.warfare.remoteStage(seat, stage)
+            end
+            return true
+        end
+        if text:sub(1, #CHUTE_MSG) == CHUTE_MSG then
+            local index = text:match("^MJOLNIR|wchute|(%d+)$")
+            local seat = index and tonumber(index)
+            if seat and seat >= 0 and seat <= 15 and Match and not Match.host
+                and Match.warfare and Match.warfare.remoteCanopy then
+                Match.warfare.remoteCanopy(seat)
+            end
+            return true
+        end
+        if text:sub(1, #JUMP_LINE) ~= JUMP_LINE then return false end
+        local side, name = text:match("^MJOLNIR|wjumped|(%a+)|(.*)$")
+        if side and Match and not Match.host then line(side, name) end
+        return true
+    end
+end
+
 -- Match chat (Scripts/chat.lua): what it needs of the match, read as used.
 Chat.init({
     dir = MOD_DIR,
@@ -2098,6 +2439,62 @@ logSafely("init", MatchLog.init, {
     log = Log,
     version = (readFile(MOD_DIR .. "\\mod.json") or ""):match('"version"%s*:%s*"([^"]+)"'),
 })
+
+do
+    local nativeDir = (MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native"
+    local pump = package.loadlib(nativeDir .. "\\mjolnir_lobby.dll", "mjolnir_warfare_map_pump")
+    Tactical = TacticalMap.new({
+        now=now, log=Log, createWidget=createWidget,
+        match=function() return Match end,
+        hidden=function() return HudHidden end,
+        blocked=Chat.inputActive,
+        localIndex=function() return LOCAL_PLAYER end,
+        pump=pump,
+        read=function() return readFile(nativeDir .. "\\warfare_map.txt") end,
+    })
+    Tactical.bind()
+
+    -- Pelican Warfare's zone bars (Scripts/warfare_zones.lua) and a feed line
+    -- whenever a site changes hands. Every client reads its own snapshot, so
+    -- nothing is relayed.
+    local Hill = dofile(MOD_DIR .. "\\Scripts\\hill.lua")
+    local tiles = dofile(MOD_DIR .. "\\Scripts\\warfare_zones.lua").new({ createWidget = createWidget, inside = Hill.on })
+    function WarfareSites.tick(pc)
+        local w = Match and Match.warfare
+        local at
+        if w and w.snapshot and pc then
+            local pawn = pc.Pawn
+            if pawn and pawn:IsValid() then at = pawn:K2_GetActorLocation() end
+        end
+        tiles.tick(w and not Match.over and w.snapshot or nil, w and (w.spots and w.spots() or w.hills), at, HudHidden, now())
+    end
+    WarfareSites.frame = tiles.frame
+    function WarfareSites.changed(i, owner, previous, site)
+        local letter = string.char(64 + i)
+        local function side(team) return team == 1 and "Red" or team == 2 and "Blue" or team == 3 and "Covenant" or nil end
+        local taker, loser = side(owner), side(previous)
+        if taker == "Covenant" then
+            local color = TEAM_COLORS.Covenant
+            feedPush({ glyph = "Flag", glyphColor = color, lead = "The Covenant", leadColor = color,
+                tail = "took zone " .. letter, tailColor = FEED.words, accent = color })
+        elseif taker then
+            local color = TEAM_COLORS[taker]
+            feedPush({ glyph = "Flag", glyphColor = color, lead = taker .. " team", leadColor = color,
+                tail = "captured zone " .. letter, tailColor = FEED.words, accent = color })
+        elseif loser then
+            -- Back to neutral: the team standing in it took the other's hold away.
+            local by = site and (site.red and not site.blue and "Red" or site.blue and not site.red and "Blue") or nil
+            -- With no team in it, Covenant standing there drained it.
+            local drained = not by and loser ~= "Covenant" and site and site.covenant
+            local color = drained and TEAM_COLORS.Covenant or TEAM_COLORS[by or loser]
+            local tail = by and ((loser == "Covenant" and "cleared zone " or "neutralized zone ") .. letter)
+                or (drained and "was neutralized by the Covenant" or "is neutral again")
+            feedPush({ glyph = "Flag", glyphColor = TEAM_COLORS[loser], lead = by and (by .. " team") or ("Zone " .. letter),
+                leadColor = color, tail = tail, tailColor = FEED.words, accent = color })
+        end
+        Log("warfare: zone " .. letter .. " " .. tostring(loser or "neutral") .. " -> " .. tostring(taker or "neutral"))
+    end
+end
 
 Log("Module loaded.")
 ExecuteInGameThreadWithDelay(5000, poll)

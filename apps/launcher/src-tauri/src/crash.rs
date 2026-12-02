@@ -192,7 +192,7 @@ fn find(id: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("The crash folder {id} is gone"))
 }
 
-fn unix(t: SystemTime) -> u64 {
+pub(crate) fn unix(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -533,6 +533,33 @@ pub fn list() -> Vec<Crash> {
 
 // ─── The log ────────────────────────────────────────────────────────────
 
+/// The UE4SS logs kept beside past crashes (`capture_logs`), as (crash id,
+/// path): the only copies of sessions the game has since overwritten.
+/// Developer logs send them (devlogs.rs).
+pub(crate) fn kept_logs() -> Vec<(String, PathBuf)> {
+    let Ok(entries) = fs::read_dir(store()) else { return vec![] };
+    let mut out: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let id = e.file_name().to_string_lossy().into_owned();
+            let log = e.path().join(SAVED_LOG);
+            (valid_id(&id) && log.is_file()).then_some((id, log))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The game's own log in each `Saved` folder the crash folders sit in
+/// (`Saved\Logs\Meteorite.log`; near empty in Shipping, but cheap).
+pub(crate) fn saved_logs() -> Vec<PathBuf> {
+    crash_roots()
+        .iter()
+        .filter_map(|crashes| crashes.parent().map(|saved| saved.join("Logs").join("Meteorite.log")))
+        .filter(|p| p.is_file())
+        .collect()
+}
+
 fn ue4ss_log() -> Option<PathBuf> {
     let (root, _) = crate::find_game_install()?;
     let log = crate::binaries_dir(&root).join("ue4ss").join("UE4SS.log");
@@ -561,7 +588,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
 }
 
-fn iso8601(secs: u64) -> String {
+pub(crate) fn iso8601(secs: u64) -> String {
     let secs = secs as i64;
     let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
     let t = secs.rem_euclid(86_400);

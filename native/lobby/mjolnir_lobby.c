@@ -31,6 +31,8 @@
 #include <wchar.h>
 #include <intrin.h>
 #include <tlhelp32.h>
+#include <io.h>
+#include <fcntl.h>
 
 typedef void *(__fastcall *fname_ctor_t)(void *self, const wchar_t *name, int find_type, void *unused);
 typedef void *(__fastcall *fweak_ctor_t)(void *self, const void *object);
@@ -86,12 +88,19 @@ enum {
     SCAN_SEGMENT_DECODE,
     SCAN_AI_UNIT_TEAM,
     SCAN_LIFT_SET_VELOCITY,
+    SCAN_LG_ADD,
+    SCAN_LG_REMOVE,
+    SCAN_LG_WALK,
+    SCAN_LG_WALK5,
+    SCAN_CHANNEL_CLOSE,
+    SCAN_PROPS_REG,
     SCAN_COUNT
 };
 static void scans_start(void);
 static int scan_ready(int id);
 static int scans_ready_all(void);
 static unsigned char *scan_get(int id, int *hits);
+static void lg_travel_note(void); /* listener_guard.h */
 
 /* The directory this DLL sits in, with a trailing backslash. Every export
    asks for it first, so this also starts the code searches' worker thread
@@ -979,16 +988,27 @@ static const char *party_error_text(unsigned detail) {
     return text;
 }
 
+#include "net_stats.h"
+
 static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count, const void *const **changes) {
     unsigned err = real_party_start_changes(handle, count, changes);
+    /* The net: lines (net_stats.h), by whichever thread pumps Party. */
+    int net = InterlockedCompareExchange(&ns_busy, 1, 0) == 0;
+    ULONGLONG now = GetTickCount64();
+    if (net) net_stats_pump(now);
     if (err == 0 && count && changes && *changes) {
         for (unsigned i = 0; i < *count; i++) {
             const unsigned *change = (const unsigned *)(*changes)[i];
             if (!change) continue;
             unsigned type = *change;
-            /* Messages and returned buffers come every frame; chat and audio
-               (32 and up) are not the join. */
-            if (type == 21 || type == 22 || type >= 32) continue;
+            /* Messages come every frame: counted per sender, not logged. */
+            if (type == 21) {
+                if (net) net_stats_received((const unsigned char *)change, now);
+                continue;
+            }
+            /* Returned buffers come every frame; chat and audio (32 and up)
+               are not the join. */
+            if (type == 22 || type >= 32) continue;
             /* Why a step failed: the "...Completed" changes carry a result and
                an error detail after the type; LocalUserRemoved a reason after
                its network and local user. */
@@ -1001,6 +1021,12 @@ static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count
             case 7:
                 reason = change[6], has_reason = 1;
                 break;
+            case 13: /* EndpointDestroyed: network, endpoint, then reason and detail at +24 */
+                reason = change[6], detail = change[7], has_reason = 1;
+                break;
+            case 17: /* RemoteDeviceLeftNetwork: reason and detail, then the device at +16 */
+                reason = change[1], detail = change[2], has_reason = 1;
+                break;
             }
             if (test_instance()) {
                 if (type == 10 && result == 0) note_local_endpoint((const unsigned char *)change);
@@ -1009,15 +1035,29 @@ static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count
                     publish_own_endpoints();
                 }
             }
+            /* Why a device or an endpoint went, and when its device was last heard. */
+            const char *why = type == 13 || type == 17 ? party_destroyed_reason(reason) : "";
+            char heard[64] = "";
+            if (net && type == 13) ns_forget_endpoint(&ns_st, *(const uint64_t *)(change + 4));
+            if (net && type == 17) {
+                double heard_s = -1;
+                int peer = ns_device_left(&ns_st, *(const uint64_t *)(change + 4), now, &heard_s);
+                if (peer && heard_s >= 0) snprintf(heard, sizeof heard, "; net: peer %d, last heard %.2f s before", peer, heard_s);
+                else if (peer) snprintf(heard, sizeof heard, "; net: peer %d, never heard", peer);
+            }
             if (has_result && (result || detail))
                 fireteam_log("party: %s (%u) result %u detail 0x%x%s%s", party_change_name(type), type, result, detail,
                              detail ? " " : "", detail ? party_error_text(detail) : "");
             else if (has_reason)
-                fireteam_log("party: %s (%u) reason %u detail 0x%x%s%s", party_change_name(type), type, reason, detail,
-                             detail ? " " : "", detail ? party_error_text(detail) : "");
+                fireteam_log("party: %s (%u) reason %u%s detail 0x%x%s%s%s", party_change_name(type), type, reason, why,
+                             detail, detail ? " " : "", detail ? party_error_text(detail) : "", heard);
             else
                 fireteam_log("party: %s (%u)", party_change_name(type), type);
         }
+    }
+    if (net) {
+        net_stats_tick(handle, now);
+        InterlockedExchange(&ns_busy, 0);
     }
     return err;
 }
@@ -1161,7 +1201,124 @@ static void *playfab(const char *name) {
 
 /* Writes `text` to native\<name>, whole: a temporary file renamed over it, so
    a poll never reads half a reply. */
+/* A reply built in memory: what an export writes to its reply file, or
+   returns to Lua. Cut short at the cap, never overrun. */
+struct text_out {
+    char text[2048];
+    size_t n;
+};
+static void out_printf(struct text_out *o, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int k = vsnprintf(o->text + o->n, sizeof o->text - o->n, format, args);
+    va_end(args);
+    if (k > 0) o->n = o->n + (size_t)k < sizeof o->text ? o->n + (size_t)k : sizeof o->text - 1;
+}
+
+/* Replies a worker thread leaves for Lua to take (mjolnir_reply_take), by
+   name, in place of a reply file: on a PC with Windows Defender's real-time
+   scan, Lua opening a reply file a moment after it was written waited ~5 ms.
+   Bounded: a reply nobody takes (Lua gave up on it) is dropped after
+   MAILBOX_MS, or when the slots are full, the oldest first. */
+#define MAILBOX_SLOTS 32
+#define MAILBOX_MS 60000
+static SRWLOCK mailbox_lock = SRWLOCK_INIT;
+static struct mail {
+    char name[64];
+    char *text;
+    size_t length;
+    ULONGLONG at;
+} mailbox[MAILBOX_SLOTS];
+
+static void mailbox_put(const char *name, const char *text, size_t length) {
+    char *copy = (char *)malloc(length + 1);
+    if (!copy) return;
+    memcpy(copy, text, length);
+    copy[length] = 0;
+    ULONGLONG now = GetTickCount64();
+    AcquireSRWLockExclusive(&mailbox_lock);
+    struct mail *slot = NULL;
+    for (int i = 0; i < MAILBOX_SLOTS; i++) {
+        struct mail *m = &mailbox[i];
+        if (m->text && now - m->at > MAILBOX_MS) {
+            free(m->text);
+            m->text = NULL;
+        }
+        if (m->text && strcmp(m->name, name) == 0) {
+            free(m->text);
+            m->text = NULL;
+        }
+        if (!m->text && !slot) slot = m;
+    }
+    if (!slot) {
+        slot = &mailbox[0];
+        for (int i = 1; i < MAILBOX_SLOTS; i++)
+            if (mailbox[i].at < slot->at) slot = &mailbox[i];
+        free(slot->text);
+    }
+    snprintf(slot->name, sizeof slot->name, "%s", name);
+    slot->text = copy;
+    slot->length = length;
+    slot->at = now;
+    ReleaseSRWLockExclusive(&mailbox_lock);
+}
+
+/* The reply named `name`, now the caller's to free, or NULL. */
+static char *mailbox_take(const char *name, size_t *length) {
+    char *text = NULL;
+    AcquireSRWLockExclusive(&mailbox_lock);
+    for (int i = 0; i < MAILBOX_SLOTS; i++) {
+        struct mail *m = &mailbox[i];
+        if (m->text && strcmp(m->name, name) == 0) {
+            text = m->text;
+            *length = m->length;
+            m->text = NULL;
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&mailbox_lock);
+    return text;
+}
+
+/* Requests Lua hands over in memory (mjolnir_request_put) instead of writing
+   a file beside this DLL, and the replies it has claimed instead of reading
+   a reply file. On a PC with Windows Defender's real-time scan, opening a
+   file a moment after it was written waits ~5 ms for the scan, and every
+   request below was read straight after Lua wrote it.
+
+   A one-shot request is gone once read, as a file read once would be; a
+   kept one (team_game.txt, bot_teams.txt) is served to every read until it
+   is replaced. A claim sends the next reply of that name to the mailbox
+   (mjolnir_reply_take) instead of a file. A tool that writes the request
+   file itself and claims nothing (tools/remote/instances.mjs) gets files, as
+   before. */
+#define REQUEST_SLOTS 32
+#define REQUEST_CAP 65536
+static struct memory_request {
+    char name[64];
+    char *text;
+    size_t length;
+    int keep;
+} requests[REQUEST_SLOTS];
+static char reply_claims[16][64];
+
+static int claimed_reply(const char *name) {
+    int found = 0;
+    AcquireSRWLockExclusive(&mailbox_lock);
+    for (int i = 0; i < 16 && !found; i++)
+        if (reply_claims[i][0] && strcmp(reply_claims[i], name) == 0) {
+            reply_claims[i][0] = 0;
+            found = 1;
+        }
+    ReleaseSRWLockExclusive(&mailbox_lock);
+    return found;
+}
+
 static void write_reply(const char *name, const char *text, size_t length) {
+    if (claimed_reply(name)) {
+        mailbox_put(name, text, length);
+        return;
+    }
     if (!dir[0]) find_dir();
     char path[MAX_PATH], tmp[MAX_PATH];
     snprintf(path, sizeof path, "%s%s", dir, name);
@@ -1171,6 +1328,72 @@ static void write_reply(const char *name, const char *text, size_t length) {
     fwrite(text, 1, length, f);
     fclose(f);
     MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING);
+}
+
+/* A read-only stream over `length` bytes of memory: an anonymous pipe holding
+   the text, so a parser written for a file reads it unchanged. The text
+   fits the pipe's buffer (REQUEST_CAP), so the write never waits. */
+static FILE *memory_stream(const char *text, size_t length) {
+    HANDLE read_end, write_end;
+    if (!CreatePipe(&read_end, &write_end, NULL, (DWORD)length + 1)) return NULL;
+    DWORD wrote = 0;
+    BOOL ok = length == 0 || WriteFile(write_end, text, (DWORD)length, &wrote, NULL);
+    CloseHandle(write_end);
+    if (!ok || wrote != length) {
+        CloseHandle(read_end);
+        return NULL;
+    }
+    int fd = _open_osfhandle((intptr_t)read_end, _O_RDONLY | _O_BINARY);
+    if (fd < 0) {
+        CloseHandle(read_end);
+        return NULL;
+    }
+    FILE *f = _fdopen(fd, "rb");
+    if (!f) _close(fd);
+    return f;
+}
+
+/* Forgets the request `name` held in memory, as deleting its file would. */
+static void drop_request(const char *name) {
+    AcquireSRWLockExclusive(&mailbox_lock);
+    for (int i = 0; i < REQUEST_SLOTS; i++)
+        if (requests[i].text && strcmp(requests[i].name, name) == 0) {
+            free(requests[i].text);
+            requests[i].text = NULL;
+        }
+    ReleaseSRWLockExclusive(&mailbox_lock);
+}
+
+/* The request `name`: what Lua handed over in memory, or the file of that
+   name beside this DLL. NULL when there is neither. */
+static FILE *open_request(const char *name) {
+    char *text = NULL;
+    size_t length = 0;
+    int found = 0;
+    AcquireSRWLockExclusive(&mailbox_lock);
+    for (int i = 0; i < REQUEST_SLOTS && !found; i++) {
+        struct memory_request *r = &requests[i];
+        if (!r->text || strcmp(r->name, name) != 0) continue;
+        found = 1;
+        length = r->length;
+        if (r->keep) {
+            text = (char *)malloc(length ? length : 1);
+            if (text) memcpy(text, r->text, length);
+        } else {
+            text = r->text;
+            r->text = NULL;
+        }
+    }
+    ReleaseSRWLockExclusive(&mailbox_lock);
+    if (found) {
+        FILE *f = text ? memory_stream(text, length) : NULL;
+        free(text);
+        return f;
+    }
+    if (!dir[0]) find_dir();
+    char path[MAX_PATH];
+    snprintf(path, sizeof path, "%s%s", dir, name);
+    return fopen(path, "r");
 }
 
 /* native\lobby_max.txt: the host's MAX PLAYERS (2 to the fireteam size). Kept
@@ -1184,9 +1407,8 @@ typedef long(__stdcall *get_owner_t)(void *, const void **);
 __declspec(dllexport) int mjolnir_lobby_max(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
-    char path[MAX_PATH], out[128];
-    snprintf(path, sizeof path, "%slobby_max.txt", dir);
-    FILE *f = fopen(path, "r");
+    char out[128];
+    FILE *f = open_request("lobby_max.txt");
     unsigned size = 0;
     if (f) {
         if (fscanf(f, "%u", &size) != 1) size = 0;
@@ -1230,9 +1452,7 @@ __declspec(dllexport) int mjolnir_lobby_max(void *L) {
 
 /* The current lobby's connection string, membership lock and size, for a host
    to list its game: "ok <string>\nlock <0|1>\nmax <n>\n", or "none <why>\n". */
-__declspec(dllexport) int mjolnir_lobby_connection(void *L) {
-    (void)L;
-    char out[4600];
+static void lobby_connection_text(char *out, size_t size) {
     void *lobby = current_lobby;
     get_connection_string_t get_connection = (get_connection_string_t)playfab("PFLobbyGetConnectionString");
     get_membership_lock_t get_lock = (get_membership_lock_t)playfab("PFLobbyGetMembershipLock");
@@ -1240,18 +1460,26 @@ __declspec(dllexport) int mjolnir_lobby_connection(void *L) {
     const char *connection = NULL;
     long hr = 0;
     if (!lobby) {
-        snprintf(out, sizeof out, "none no lobby yet\n");
+        snprintf(out, size, "none no lobby yet\n");
     } else if (!get_connection) {
-        snprintf(out, sizeof out, "none PFLobbyGetConnectionString not found\n");
+        snprintf(out, size, "none PFLobbyGetConnectionString not found\n");
     } else if ((hr = get_connection(lobby, &connection)) < 0 || !connection || !connection[0]) {
-        snprintf(out, sizeof out, "none 0x%08lx\n", (unsigned long)hr);
+        snprintf(out, size, "none 0x%08lx\n", (unsigned long)hr);
     } else {
         int lock = -1;
         unsigned max = 0;
         if (get_lock) get_lock(lobby, &lock);
         if (get_max) get_max(lobby, &max);
-        snprintf(out, sizeof out, "ok %s\nlock %d\nmax %u\n", connection, lock, max);
+        snprintf(out, size, "ok %s\nlock %d\nmax %u\n", connection, lock, max);
     }
+}
+
+/* The old route: native\lobby_connection.txt (tools/remote/instances.mjs reads
+   it after calling this). mjolnir_lobby_connection_get returns the text. */
+__declspec(dllexport) int mjolnir_lobby_connection(void *L) {
+    (void)L;
+    char out[4600];
+    lobby_connection_text(out, sizeof out);
     write_reply("lobby_connection.txt", out, strlen(out));
     return 0;
 }
@@ -2177,6 +2405,7 @@ static void __fastcall hook_pre_client_travel(void *pc, struct fstring *url, int
     char text[200];
     fstring_text(url, text, sizeof text);
     fireteam_log("travel: PreClientTravel \"%s\" type %d seamless %u", text, travel_type, seamless);
+    lg_travel_note();
     real_pre_client_travel(pc, url, travel_type, seamless);
 }
 
@@ -2289,9 +2518,13 @@ static void log_blam_game(const char *what, const struct blam_game *g) {
     fireteam_log("%s (engine %p, +40 %p, +50 %p, +60 %p)", what, g->engine, g->at40, g->at50, g->at60);
 }
 
-/* native\jip_held.txt exists while a world is held; games.lua then writes
-   native\jip_map.txt, the held world's package path. */
+/* While a world is held games.lua writes native\jip_map.txt, the held
+   world's package path. It asks mjolnir_jip_held each second; jip_held.txt,
+   which exists while a world is held, stays for an older Lobby (opening it
+   each second cost a scan on a PC with Windows Defender's real-time scan). */
+static volatile LONG jip_held_on;
 static void held_flag(int on) {
+    InterlockedExchange(&jip_held_on, on ? 1 : 0);
     if (!dir[0]) find_dir();
     char path[MAX_PATH];
     snprintf(path, sizeof path, "%sjip_held.txt", dir);
@@ -2302,6 +2535,7 @@ static void held_flag(int on) {
         remove(path);
         snprintf(path, sizeof path, "%sjip_map.txt", dir);
         remove(path);
+        drop_request("jip_map.txt");
     }
 }
 
@@ -2949,16 +3183,21 @@ static volatile LONG end_game_request;
 static void end_game_tick(void);
 static volatile DWORD sim_thread_id;
 static void forge_doors_tick(void);
+static void warfare_tick(void);
+static int warfare_keep_playing(void);
 static void lifts_tick(void);
 static void roster_tick(void);
 static unsigned char *watch_globals;
 static unsigned char *sim_game_globals(void);
 static void inject_players(void);
 static int inject_needed(void);
+static void jip_watch_tick(void);
 
 static void seats_tick(void);
 static void client_teams_tick(void);
 static void tracker_teams_tick(void);
+static void lobby_team_tick(void);
+static void list_teams_tick(void);
 
 static void __fastcall hook_main_tick(void) {
     if (trace_on) trace_tick();
@@ -2974,6 +3213,8 @@ static void __fastcall hook_main_tick(void) {
     __try {
         client_teams_tick();
         tracker_teams_tick();
+        lobby_team_tick();
+        list_teams_tick();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         static int said;
         if (!said++) fireteam_log("teams: the client and tracker team fixes faulted (%08lx)", GetExceptionCode());
@@ -3005,6 +3246,10 @@ static void __fastcall hook_main_tick(void) {
     if (jip_host_auto && ++inject_ticks % 30 == 0) {
         __try {
             seats_tick();
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        __try {
+            jip_watch_tick();
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
         __try {
@@ -3103,6 +3348,7 @@ static void __fastcall hook_main_tick(void) {
     }
     main_tick_trampoline();
     forge_doors_tick();
+    warfare_tick();
 }
 
 /* Move `stolen` bytes of `fn` to a trampoline and jump from `fn` to `hook`. */
@@ -3160,9 +3406,7 @@ __declspec(dllexport) int mjolnir_sim_life_cycle(void *L) {
         fireteam_log("life: unreadable");
         return 0;
     }
-    char path[MAX_PATH];
-    snprintf(path, sizeof path, "%slife_cycle.txt", dir);
-    FILE *f = fopen(path, "r");
+    FILE *f = open_request("life_cycle.txt");
     int wanted = -1;
     if (f) {
         if (fscanf(f, "%d", &wanted) != 1) wanted = -1;
@@ -3523,35 +3767,59 @@ __declspec(dllexport) int mjolnir_sim_trace(void *L) {
 /* Channel closes (sim 0x4cfe10: channel, closure reason). A joiner that has
    loaded its game loses the host three seconds later, both sides sending
    connect-closed; this logs every close with its reason, the channel's state
-   (+0x10cc, 5 = established) and the callers. */
+   (+0x10cc, 5 = established) and the callers. Reason 14 is an ownerless
+   channel (0x5225d0, 2026-10-03); the others are not named yet. On for every
+   player since #498, where both mass drops on 2026-11-28 began with a
+   joiner's own connect-closed: each close also has the next Party pump write
+   the net: lines at once (net_stats_snapshot), so the log shows how long
+   each device had been quiet. */
 typedef void(__fastcall *channel_close_t)(unsigned char *channel, int reason);
 static channel_close_t channel_close_trampoline;
 static const unsigned char CHANNEL_CLOSE[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x60, 0x83, 0xB9,
                                               0xCC, 0x10, 0x00, 0x00, 0x05, 0x8B, 0xFA, 0x48, 0x8B, 0xD9, 0x0F, 0x85};
 #define CHANNEL_CLOSE_STOLEN 17
 
+/* At most CLOSE_LINES logged closes in any 30 s, then one line saying the
+   rest are not. */
+#define CLOSE_LINES 12
+static volatile LONG close_window, close_count;
+
 static void __fastcall hook_channel_close(unsigned char *channel, int reason) {
-    char line[32 * 16 + 1];
-    sim_stack(line, sizeof line, 1);
-    int state = -1;
-    __try {
-        state = *(int *)(channel + 0x10cc);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    DWORD now = GetTickCount();
+    LONG window = close_window;
+    if (now - (DWORD)window > 30000 && InterlockedCompareExchange(&close_window, (LONG)now, window) == window)
+        InterlockedExchange(&close_count, 0);
+    LONG n = InterlockedIncrement(&close_count);
+    if (n <= CLOSE_LINES) {
+        char line[32 * 16 + 1];
+        sim_stack(line, sizeof line, 1);
+        int state = -1;
+        __try {
+            state = *(int *)(channel + 0x10cc);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        fireteam_log("close: channel %p state %d reason %d from%s", (void *)channel, state, reason, line);
+        net_stats_snapshot("a channel close");
+    } else if (n == CLOSE_LINES + 1) {
+        fireteam_log("close: more than %d channel closes in 30 s; the rest are not logged", CLOSE_LINES);
     }
-    fireteam_log("close: channel %p state %d reason %d from%s", (void *)channel, state, reason, line);
     channel_close_trampoline(channel, reason);
+}
+
+/* The watch, from the code search (scans_worker); once is enough. */
+static void close_watch_install(void) {
+    if (channel_close_trampoline) return;
+    if (!GetModuleHandleA("HaloSimulation_tag_release.dll")) return;
+    int hits;
+    unsigned char *fn = scan_get(SCAN_CHANNEL_CLOSE, &hits);
+    if (fn) channel_close_trampoline = (channel_close_t)inline_hook(fn, CHANNEL_CLOSE_STOLEN, (void *)hook_channel_close);
+    fireteam_log("close: channel-close watch %s (%d matches)", channel_close_trampoline ? "on" : "failed", hits);
 }
 
 __declspec(dllexport) int mjolnir_sim_watch_close(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
-    if (channel_close_trampoline) return 0;
-    unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
-    if (!sim) return 0;
-    int hits;
-    unsigned char *fn = find_in_module(sim, CHANNEL_CLOSE, NULL, sizeof CHANNEL_CLOSE, 1, &hits);
-    if (fn) channel_close_trampoline = (channel_close_t)inline_hook(fn, CHANNEL_CLOSE_STOLEN, (void *)hook_channel_close);
-    fireteam_log("close: channel-close watch %s (%d matches)", channel_close_trampoline ? "on" : "failed", hits);
+    close_watch_install();
     return 0;
 }
 
@@ -3600,11 +3868,11 @@ static char __fastcall hook_end_check(unsigned *winner, char *tie, unsigned *rea
                          winner ? (int)*winner : -1, tie ? *tie : -1, at ? teams : " none");
         }
     }
-    if (ends && (*out == 0 || *out == 2) && keep_lobby && join_in_progress) {
+    if (ends && (*out == 0 || *out == 2) && ((keep_lobby && join_in_progress) || warfare_keep_playing())) {
         static DWORD last;
         if (GetTickCount() - last > 30000) {
             last = GetTickCount();
-            fireteam_log("game: the engine would end the match for too few players (reason %u); a public game plays on",
+            fireteam_log("game: the engine would end the match for too few players (reason %u); the joinable/PWR game plays on",
                          *out);
         }
         if (tie) *tie = 0;
@@ -3684,6 +3952,8 @@ static void hook_end_check_once(unsigned char *sim) {
     fireteam_log("game: end-of-match test %s (%d matches)", end_check_trampoline ? "hooked" : "not found", hits);
 }
 
+#include "jip_core.h"
+
 /* Join in progress, host side: put a joiner's players into the running game.
    A Blam game's machines and players come from its options at game start
    (sim 0x20f530: machine mask G+0x26c, 6-byte machine ids G+0x270 per peer,
@@ -3694,7 +3964,13 @@ static void hook_end_check_once(unsigned char *sim) {
    adds the joiner's machine (machine id 0x4d15a0, machine table 0x183a00),
    fills each of its players' option entries the way the pre-game handler
    does (0x55b2c0), creates them with player-new's join-in-progress flag set
-   and republishes the players parameter; on the simulation thread. */
+   and republishes the players parameter; on the simulation thread.
+   Measured on two PCs on 2026-11-29 (CU4 1121610), the simulation now does
+   this by itself: a joiner's machine went into the live table and its player
+   onto it in the same second, and a player who dropped and came back was
+   reattached, with the inject idle (49 of the 52 player-new calls in that
+   PC's log had returned -1). So the inject acts only on what the live table
+   lacks (jip_core.h), and never rewrites what the simulation put there. */
 typedef char(__fastcall *player_new_t)(int index, unsigned char *options, char joined_in_progress);
 typedef void(__fastcall *machines_update_t)(unsigned mask, unsigned char *identifiers);
 typedef void(__fastcall *machine_id_t)(unsigned char *peer, unsigned char *identifier);
@@ -3721,23 +3997,140 @@ static void log_game_players(const char *when, unsigned char *g) {
     fireteam_log("inject: %s: machines %05x, players%s", when, *(unsigned *)(g + 0x26c), at ? line : " none");
 }
 
-/* 1 when a hosted session in the in-game life cycle has a peer whose
-   membership players are not in the running game (simulation thread). */
+/* The live machine table (TLS +0xf0), which the machine-table update 0x183a00
+   writes and the simulation maintains from the session itself: mask +4,
+   identifiers +8 (JIP_ID_BYTES per peer index), the local machine's
+   identifier valid at +0x6e and its index at +0x78. NULL off the simulation
+   thread. jip_core.h says why the inject reads this and not the options copy. */
+static unsigned char *live_machines(void) {
+    return sim_tls_slot(0xf0);
+}
+
+/* A bit per machine index a live player is on (player records 0x4b0 apart in
+   the players table, TLS +0x30; in use when the salt at +0 is set; machine
+   index at +0x1a, -1 while detached). */
+static unsigned live_players_mask(void) {
+    unsigned char *players = sim_tls_slot(0x30);
+    unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
+    unsigned mask = 0;
+    for (int p = 0; data && p < 16; p++) {
+        unsigned char *record = data + (size_t)p * 0x4b0;
+        short machine = *(short *)(record + 0x1a);
+        if (*(unsigned short *)record && machine >= 0 && machine < JIP_PEERS) mask |= 1u << machine;
+    }
+    return mask;
+}
+
+/* The host's own machine in the live table; -1 if unknown. For the log. */
+static int host_machine_index(void) {
+    unsigned char *live = live_machines();
+    if (!live || !live[0x6e]) return -1;
+    int index = *(int *)(live + 0x78);
+    return index >= 0 && index < JIP_PEERS ? index : -1;
+}
+
+/* Appends to a fixed line buffer, dropping what does not fit. */
+static void line_add(char *line, size_t size, size_t *at, const char *format, ...) {
+    if (*at >= size) return;
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(line + *at, size - *at, format, args);
+    va_end(args);
+    if (n > 0) *at = *at + (size_t)n < size ? *at + (size_t)n : size;
+}
+
+/* One line with every machine the session or the game knows: each peer's
+   identifier, the options copy (G +0x26c/+0x270), the live table, and which
+   machine each live player is on (-1: detached). Written when the inject
+   adds or waits, which is when a playtest's log needs it. */
+static void log_machine_state(const char *why, unsigned char *session, unsigned char *g) {
+    char line[1400];
+    size_t at = 0;
+    unsigned peers = *(unsigned *)(session + 0x5c), options = *(unsigned *)(g + 0x26c);
+    unsigned char *live = live_machines();
+    unsigned live_mask = live ? *(unsigned *)(live + 4) : 0;
+    line_add(line, sizeof line, &at, "inject: machines (%s): peers %05x, options %05x, live %05x, host machine %d;",
+             why, peers, options, live_mask, host_machine_index());
+    for (int i = 0; i < JIP_PEERS; i++) {
+        unsigned bit = 1u << i;
+        if (!((peers | options | live_mask) & bit)) continue;
+        line_add(line, sizeof line, &at, " %d:", i);
+        if (peers & bit) {
+            unsigned char id[16] = {0};
+            machine_id(session + 0x60 + i * 0x128, id);
+            line_add(line, sizeof line, &at, " peer %08x %04x", *(unsigned *)id, *(unsigned short *)(id + 4));
+        }
+        if (options & bit) {
+            unsigned char *id = g + 0x270 + i * JIP_ID_BYTES;
+            line_add(line, sizeof line, &at, " options %08x %04x", *(unsigned *)id, *(unsigned short *)(id + 4));
+        }
+        if (live_mask & bit) {
+            unsigned char *id = live + 8 + i * JIP_ID_BYTES;
+            line_add(line, sizeof line, &at, " live %08x %04x", *(unsigned *)id, *(unsigned short *)(id + 4));
+        }
+    }
+    unsigned char *players = sim_tls_slot(0x30);
+    unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
+    line_add(line, sizeof line, &at, "; players");
+    for (int p = 0; data && p < 16; p++) {
+        unsigned char *record = data + (size_t)p * 0x4b0;
+        if (*(unsigned short *)record) line_add(line, sizeof line, &at, " %d@%d", p, *(short *)(record + 0x1a));
+    }
+    fireteam_log("%s", line);
+}
+
+/* A machine-state line whenever the hosted session's peers, the live machines
+   or the machines with a player on them change (checked every 30 ticks): what
+   the simulation does by itself as players join, leave and come back, beside
+   what the inject does. A playtest's log then shows every join and leave. */
+static void jip_watch_tick(void) {
+    if (!life_cycle || life_cycle[0] != 3 || !sim_sessions) return;
+    unsigned char *g = sim_game_globals();
+    if (!g || !g[1]) return;
+    unsigned char *live = live_machines();
+    if (!live) return;
+    unsigned char *session = NULL;
+    for (int si = 0; si < 2; si++) {
+        unsigned char *s = *sim_sessions + si * 0x5b9e8;
+        if (*(int *)(s + 0x5b460) == 6 && *(unsigned *)(s + 0x5c)) session = s;
+    }
+    if (!session) return;
+    static unsigned last_peers, last_live, last_with;
+    static unsigned char *last_g;
+    unsigned peers = *(unsigned *)(session + 0x5c), live_mask = *(unsigned *)(live + 4);
+    unsigned with_player = live_players_mask();
+    if (g == last_g && peers == last_peers && live_mask == last_live && with_player == last_with) return;
+    last_g = g;
+    last_peers = peers;
+    last_live = live_mask;
+    last_with = with_player;
+    log_machine_state("changed", session, g);
+}
+
+/* 1 when a hosted session in the in-game life cycle has a member whose peer
+   has no live machine, or no live player on its machine (simulation thread).
+   From the live table, not the options copy: the copy never learns that the
+   simulation took a player back, and asked for the inject twice a second for
+   the rest of the match (#489). */
 static int inject_needed(void) {
     if (!life_cycle || life_cycle[0] != 3 || !sim_sessions) return 0;
     unsigned char *g = sim_game_globals();
     if (!g || !g[1]) return 0;
+    unsigned char *live = live_machines();
+    if (!live) return 0;
+    unsigned live_mask = *(unsigned *)(live + 4), with_player = live_players_mask();
     for (int si = 0; si < 2; si++) {
         unsigned char *s = *sim_sessions + si * 0x5b9e8;
         if (*(int *)(s + 0x5b460) != 6) continue;
-        unsigned missing = *(unsigned *)(s + 0x5c) & ~*(unsigned *)(g + 0x26c);
+        unsigned peers = *(unsigned *)(s + 0x5c);
         unsigned members = *(unsigned *)(s + 0x140c);
-        for (int p = 0; missing && p < 16; p++) {
+        for (int p = 0; p < 16; p++) {
             unsigned char *member = s + 0x1410 + p * 0xb0;
             int peer = *(int *)(member + 0xc);
-            if ((members & (1u << p)) && peer >= 0 && peer < 17 && (missing & (1u << peer)) &&
-                *(int *)(member + 0x1c) != -1)
-                return 1;
+            if (!(members & (1u << p)) || peer < 0 || peer >= JIP_PEERS || !(peers & (1u << peer)) ||
+                *(int *)(member + 0x1c) == -1)
+                continue;
+            if (!(live_mask & (1u << peer)) || !(with_player & (1u << peer))) return 1;
         }
     }
     return 0;
@@ -3750,9 +4143,7 @@ static int inject_needed(void) {
    loads. */
 static int lobby_team_game(unsigned char *session) {
     if (!dir[0]) find_dir();
-    char path[MAX_PATH];
-    snprintf(path, sizeof path, "%steam_game.txt", dir);
-    FILE *f = fopen(path, "r");
+    FILE *f = open_request("team_game.txt");
     if (f) {
         int c = fgetc(f);
         fclose(f);
@@ -4032,6 +4423,145 @@ static const char *hook_player_new_install(void) {
     return "hooked";
 }
 
+/* --- The team each player chose in the lobby (#516) -----------------------
+
+   teams_core.h says what the desired team is and why the players list is
+   where it is kept. This half: MJOLNIRLobby tells each machine its own lobby
+   team (mjolnir_team_want), and the session's player-add and
+   player-properties encoders, wrapped in the session's message table (no
+   code patched), write it into the configuration this machine sends the
+   host. Checked on two PCs (2026-11-30): the joiner's player-properties
+   went out with the whole configuration (mask 0x7f) as the match's session
+   formed, and the host's players list had that player's +0x86 set to the
+   team asked for, just before teams_balance ran. The host sends itself
+   nothing, so teams_balance uses the host's own team for its own player.
+   Also checked there: both players on red, then a move to blue between
+   matches (the next match's session took the new team), and a player kicked
+   and joining again in progress (the smaller team, on both PCs, once the
+   host's list followed its game). */
+#include "teams_core.h"
+
+static const unsigned char PROPS_REG[] = {0xC7, 0x80, 0x54, 0x07, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0xC7, 0x80,
+                                          0x58, 0x07, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x0D, 0x00,
+                                          0x00, 0x00, 0x00, 0x48, 0x89, 0x88, 0x60, 0x07, 0x00, 0x00};
+static const unsigned char PROPS_REG_MASK[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                                               1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1};
+typedef char props_reg_fits[sizeof PROPS_REG == TEAMS_PROPS_PATTERN && sizeof PROPS_REG_MASK == sizeof PROPS_REG
+                                ? 1
+                                : -1];
+
+typedef void(__fastcall *message_encode_t)(void *stream, void *size, unsigned char *message);
+static message_encode_t teams_real_add, teams_real_props;
+/* This machine's lobby team: 0 red, 1 blue, -1 none (the game's own 0xff). */
+static volatile LONG teams_wanted = -1;
+static volatile LONG teams_sent = -2;
+
+static void teams_note(const char *message, unsigned char *config, unsigned char *mask) {
+    LONG wanted = InterlockedCompareExchange(&teams_wanted, 0, 0);
+    if (wanted != 0 && wanted != 1) return;
+    /* Only into a team game, as this machine's start wrote it
+       (team_game.txt: the host's START, a client's "starting"): a lobby
+       message still naming the last game type can hand over a team just
+       after a free-for-all's start (two PCs, 2026-11-30). A file, read only
+       when one of these two messages goes out. */
+    if (!lobby_team_game(NULL)) return;
+    if (!teams_mark(config, mask, wanted)) return;
+    if (InterlockedExchange(&teams_sent, wanted) != wanted)
+        fireteam_log("teams: this machine's %s asks the host for team %ld", message, wanted);
+}
+
+static void __fastcall teams_encode_add(void *stream, void *size, unsigned char *message) {
+    __try {
+        teams_note("player-add", message + TEAMS_ADD_CONFIG, NULL);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    teams_real_add(stream, size, message);
+}
+
+static void __fastcall teams_encode_props(void *stream, void *size, unsigned char *message) {
+    __try {
+        teams_note("player-properties", message + TEAMS_PROPS_CONFIG, message + TEAMS_PROPS_MASK);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    teams_real_props(stream, size, message);
+}
+
+/* Wrap the two encoders, once. The table is the session's own (made at
+   startup, before any lobby); its player-properties entry must hold the
+   encoder the code search found, and player-add is wrapped only where its
+   entry is named so. A short reason when it is not on. */
+static const char *teams_install(void) {
+    static const char *state;
+    if (teams_real_props) return "on";
+    if (!GetModuleHandleA("HaloSimulation_tag_release.dll")) return "simulation DLL not loaded";
+    if (!scan_ready(SCAN_PROPS_REG)) return "code search not finished";
+    int hits;
+    unsigned char *at = scan_get(SCAN_PROPS_REG, &hits);
+    long encoder_at, global_at;
+    const char *why = NULL;
+    if (!at) why = "the session's message table was not found";
+    else if (!teams_table_offsets(at, TEAMS_PROPS_GLOBAL_MAX, &encoder_at, &global_at))
+        why = "the message table's code has another shape";
+    else {
+        __try {
+            unsigned char *encoder = at + encoder_at;
+            unsigned char *table = *(unsigned char **)(at + global_at);
+            if (!table) why = "the message table is not made yet";
+            else if (strcmp(*(const char **)(table + TEAMS_PROPS_NAME), "player-properties") ||
+                     *(unsigned char **)(table + TEAMS_PROPS_ENCODER) != encoder)
+                why = "the message table holds something else";
+            else {
+                teams_real_props = (message_encode_t)encoder;
+                InterlockedExchangePointer((void **)(table + TEAMS_PROPS_ENCODER), (void *)teams_encode_props);
+                if (!strcmp(*(const char **)(table + TEAMS_ADD_NAME), "player-add")) {
+                    teams_real_add = *(message_encode_t *)(table + TEAMS_ADD_ENCODER);
+                    InterlockedExchangePointer((void **)(table + TEAMS_ADD_ENCODER), (void *)teams_encode_add);
+                }
+                fireteam_log("teams: a lobby team goes to the host in this machine's player-properties%s",
+                             teams_real_add ? " and player-add" : " (player-add's entry not found)");
+                return "on";
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            why = "the message table was unreadable";
+        }
+    }
+    if (state != why) {
+        state = why;
+        fireteam_log("teams: lobby teams off: %s (%d matches)", why, hits);
+    }
+    return why;
+}
+
+/* A lobby team counts at a match's start only. Once a multiplayer game runs
+   here (simulation thread), this machine asks for no team again: a join in
+   progress goes to the smaller team, and a desired team on it would be
+   honoured by the host's session but not by the players list the joiner is
+   given. On two PCs (2026-11-30) a joiner who came back asking for red, the
+   larger team, was red on the host's board and blue in its own game.
+   MJOLNIRLobby hands the team over again at every start ("starting"). */
+static void lobby_team_tick(void) {
+    if (InterlockedCompareExchange(&teams_wanted, 0, 0) < 0) return;
+    unsigned char *g = sim_game_globals();
+    if (!g || !g[1] || g[0x10] != 3) return;
+    LONG was = InterlockedExchange(&teams_wanted, -1);
+    InterlockedExchange(&teams_sent, -2); /* the next start says what it sends */
+    if (was >= 0)
+        fireteam_log("teams: the match is running: this machine asks for no team now (its lobby team was %s)",
+                     was ? "blue" : "red");
+}
+
+/* The session member for players-list entry `e`: the one with the entry's
+   identifier (+0x12 = member +4); NULL when none. */
+static unsigned char *teams_member(unsigned char *e, unsigned char *session) {
+    unsigned members = *(unsigned *)(session + 0x140c);
+    unsigned long long id = *(unsigned long long *)(e + 0x12);
+    for (int p = 0; p < 16; p++) {
+        unsigned char *member = session + 0x1410 + p * 0xb0;
+        if ((members & (1u << p)) && *(unsigned long long *)(member + 4) == id) return member;
+    }
+    return NULL;
+}
+
 /* The pre-game handler (sim 0x55b2c0) builds the game's player entries from
    the session's members and publishes them as the players parameter, which
    the host's game and every client's are built from. A free-for-all numbers
@@ -4043,7 +4573,9 @@ static const char *hook_player_new_install(void) {
    (#229). A detour just before the publish (sim 0x55b803, `lea rcx,
    [r13+0x44f8]; vzeroupper; call 0x4c1220`) hands the entries (rbp+0x40,
    0xb0 apart, team at +0xa8) and the session (r13) to teams_balance, which
-   puts the players on red and blue in turn. */
+   puts each player on the team they chose in the lobby (their desired
+   team, +0x86; the host's own from mjolnir_team_want) and the rest on red
+   and blue in turn (teams_assign). */
 static const unsigned char PUBLISH_AT[] = {0x83, 0xF9, 0xFF, 0x0F, 0x85, 0xB1, 0xFE, 0xFF, 0xFF, 0x49,
                                            0x8D, 0x8D, 0xF8, 0x44, 0x00, 0x00, 0xC5, 0xF8, 0x77, 0xE8};
 #define PUBLISH_SKIP 9 /* the cmp/jnz before the detoured lea */
@@ -4061,18 +4593,47 @@ static void __fastcall teams_balance(unsigned char *entries, unsigned char *sess
             }
             return;
         }
-        char line[200];
-        size_t at = 0;
-        int k = 0;
-        line[0] = 0;
-        for (int i = 0; i < 16; i++) {
+        unsigned char present[TEAMS_SEATS], *member[TEAMS_SEATS];
+        signed char desired[TEAMS_SEATS], teams[TEAMS_SEATS];
+        LONG mine = InterlockedCompareExchange(&teams_wanted, 0, 0);
+        int own = *(int *)(session + 0x3e04);
+        for (int i = 0; i < TEAMS_SEATS; i++) {
             unsigned char *e = entries + i * 0xb0;
-            if (!e[0]) continue;
-            signed char before = (signed char)e[0xa8];
-            e[0xa8] = (unsigned char)(k++ & 1);
-            at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d", i, before, e[0xa8]);
+            present[i] = e[0] != 0;
+            member[i] = present[i] ? teams_member(e, session) : NULL;
+            desired[i] = present[i] ? (signed char)teams_desired(e[0x86]) : -1;
+            if (member[i] && (mine == 0 || mine == 1) && *(int *)(member[i] + 0xc) == own) desired[i] = (signed char)mine;
         }
-        fireteam_log("teams: the game's players go red and blue in turn:%s", line);
+        int kept = teams_assign(present, desired, teams);
+        char line[240];
+        size_t at = 0;
+        line[0] = 0;
+        for (int i = 0; i < TEAMS_SEATS; i++) {
+            unsigned char *e = entries + i * 0xb0;
+            if (!present[i]) continue;
+            signed char before = (signed char)e[0xa8];
+            e[0xa8] = (unsigned char)teams[i];
+            /* The session assigns teams again once the team variant is in
+               (sim 0x4ba330 -> 0x4bab20), and that assignment reaches the
+               running game as a team change: a valid desired team wins,
+               anyone else goes to the smaller team. The host never sends
+               itself a configuration, so its own player had none, and with
+               the joiner asking for red the session put the host on blue
+               while this list said red (two PCs, 2026-11-30). Every
+               member's team (+0xa8) and the assignment's scratch (+0xa9,
+               which it keeps for a player with no desired team, or when it
+               ignores desired teams) are set to the team given here. A
+               player who asked has that team as their desired team already,
+               so the session's answer is this list's and nothing changes.
+               The desired team itself is left alone: the next match's list
+               would read a written one as a lobby choice. */
+            if (member[i]) member[i][0xa8] = member[i][0xa9] = (unsigned char)teams[i];
+            at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d%s", i, before, teams[i],
+                                   desired[i] >= 0 ? "(lobby)" : "");
+        }
+        fireteam_log("teams: the game's players go on their teams, %d from the lobby and the rest red and blue in "
+                     "turn:%s",
+                     kept, line);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         fireteam_log("teams: the players list was unreadable; teams left as they were");
     }
@@ -4140,6 +4701,65 @@ static void publish_players(unsigned char *session, unsigned char *g) {
     *(unsigned long long *)(session + 0x4528) = 0;
     typedef void(__fastcall * changed_t)(void *);
     (*(changed_t *)*(void **)(session + 0x44f8))(session + 0x44f8);
+}
+
+/* The host, in a running team game: the players list it publishes keeps
+   each player's team as its own game has it (player +0xad), twice a second.
+   Clients take every player's team from that list (client_teams_tick,
+   #350), and the list otherwise keeps the start's teams. A player who left
+   and came back takes their old seat, whose entry still held the team chosen
+   in the lobby, while the game put them on the smaller team: on two PCs
+   (2026-11-30) the host's board had the joiner on blue and the joiner's own
+   game, from the list, on red (#516). The entry, and its session member
+   (team +0xa8, the assignment's scratch +0xa9), take the game's team, and
+   the list is published again. */
+static void list_teams_tick(void) {
+    static unsigned ticks;
+    if (++ticks % 30) return;
+    unsigned char *g = sim_game_globals();
+    if (!g || !g[1] || g[0x10] != 3 || !sim_sessions || !*sim_sessions) return;
+    unsigned char *session = NULL;
+    for (int si = 0; si < 2; si++) {
+        unsigned char *s = *sim_sessions + si * 0x5b9e8;
+        if (*(int *)(s + 0x5b460) == 6 && *(unsigned *)(s + 0x5c)) session = s;
+    }
+    /* A team game as the lobby started it (team_game.txt, then the variant):
+       the session's variant can say teams off in a team game even mid-match
+       (client_teams_tick). Read once a match: it is a file. */
+    if (!session) return;
+    static unsigned long long instance;
+    static int team_game;
+    unsigned long long now = *(unsigned long long *)(g + 0x18);
+    if (now != instance) {
+        instance = now;
+        team_game = lobby_team_game(session);
+        if (team_game) fireteam_log("teams: this team game's players list follows the game's teams");
+    }
+    if (!team_game) return;
+    unsigned char *players = sim_tls_slot(0x30);
+    unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
+    if (!data) return;
+    char line[160];
+    size_t at = 0;
+    line[0] = 0;
+    for (int p = 0; p < 16; p++) {
+        unsigned char *record = data + (size_t)p * 0x4b0;
+        if (!*(unsigned short *)record) continue;
+        int team = (signed char)record[0xad];
+        if (team != 0 && team != 1) continue;
+        unsigned long long id = *(unsigned long long *)(record + 8);
+        for (int e = 0; e < 16; e++) {
+            unsigned char *entry = g + 0x2e0 + e * 0xb0;
+            if (!entry[0] || *(unsigned long long *)(entry + 0x12) != id || entry[0xa8] == team) continue;
+            at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d", e, (signed char)entry[0xa8], team);
+            entry[0xa8] = (unsigned char)team;
+            unsigned char *member = teams_member(entry, session);
+            if (member) member[0xa8] = member[0xa9] = (unsigned char)team;
+        }
+    }
+    if (!at) return;
+    publish_players(session, g);
+    fireteam_log("teams: the players list follows the game's teams again:%s", line);
 }
 
 /* A seat that changes hands keeps nothing of its last player (#236).
@@ -4246,46 +4866,69 @@ static void inject_players(void) {
         fireteam_log("inject: no session hosted here");
         return;
     }
-    log_game_players("before", g);
-    unsigned peers = *(unsigned *)(session + 0x5c), machines = *(unsigned *)(g + 0x26c);
+    unsigned char *live = live_machines();
+    if (!live) {
+        fireteam_log("inject: no live machine table");
+        return;
+    }
+    unsigned peers = *(unsigned *)(session + 0x5c);
     unsigned members = *(unsigned *)(session + 0x140c);
-    int added = 0;
-    for (int peer = 0; peer < 17; peer++) {
-        if (!(peers & (1u << peer)) || (machines & (1u << peer))) continue;
-        /* A player whose game dropped and who joins again before the host
-           has timed out their old connection is two peers with one machine
-           identifier. Added as a second machine, the simulation closed every
-           other connection and disbanded the session: the playtest's mass
-           disconnect (2026-10-24 18:39, machine 4 = machine 3's 0f78fe2c,
-           #233). The new peer waits until the old machine has gone; the
-           inject check runs again every 30 ticks. */
+    unsigned live_mask = *(unsigned *)(live + 4), with_player = live_players_mask();
+    int added = 0, acted = 0;
+    for (int peer = 0; peer < JIP_PEERS; peer++) {
+        if (!(peers & (1u << peer))) continue;
         unsigned char fresh[16] = {0}; /* the writer copies up to 8 bytes */
         machine_id(session + 0x60 + peer * 0x128, fresh);
-        int twin = -1;
-        for (int q = 0; q < 17; q++) {
-            if (q != peer && (machines & (1u << q)) && memcmp(g + 0x270 + q * 6, fresh, 6) == 0) twin = q;
-        }
-        if (twin >= 0) {
-            static DWORD said[17];
+        /* Decided from the live table (jip_core.h). A player whose game
+           dropped and who joins again before the host has timed out their old
+           connection is two peers with one machine identifier; added as a
+           second machine, the simulation closed every other connection and
+           disbanded the session (2026-10-24 18:39, #233). That new peer waits
+           until the simulation drops the old machine; the check runs again
+           every 30 ticks. */
+        enum jip_need need = jip_peer_need(live_mask, live + 8, with_player, peer, fresh);
+        if (need == JIP_NOTHING) continue;
+        if (need == JIP_WAIT) {
+            static DWORD said[JIP_PEERS];
             if (GetTickCount() - said[peer] > 15000) {
                 said[peer] = GetTickCount();
                 fireteam_log("inject: peer %d is machine %d again (%08x %04x); waiting for its old connection to close",
-                             peer, twin, *(unsigned *)fresh, *(unsigned short *)(fresh + 4));
+                             peer, jip_find_twin(live_mask, live + 8, peer, fresh), *(unsigned *)fresh,
+                             *(unsigned short *)(fresh + 4));
+                log_machine_state("waiting", session, g);
             }
             continue;
         }
-        unsigned char *id = g + 0x270 + peer * 6;
-        memcpy(id, fresh, 6);
-        machines |= 1u << peer;
-        *(unsigned *)(g + 0x26c) = machines;
-        machines_update(machines, g + 0x270);
-        fireteam_log("inject: machine %d added (%08x %04x)", peer, *(unsigned *)id, *(unsigned short *)(id + 4));
+        if (!acted++) log_game_players("before", g);
+        if (need == JIP_MACHINE) {
+            /* The live table plus this machine: never one built from the
+               options copy, which would drop the machines the simulation put
+               back itself and detach their players (#489). */
+            log_machine_state("adding", session, g);
+            unsigned char ids[JIP_IDS_BYTES + 16] = {0}; /* the update reads 8 bytes from +0x5e */
+            unsigned mask = jip_next_table(live_mask, live + 8, peer, fresh, ids);
+            machines_update(mask, ids);
+            live_mask = *(unsigned *)(live + 4);
+            fireteam_log("inject: machine %d added (%08x %04x)", peer, *(unsigned *)fresh, *(unsigned short *)(fresh + 4));
+        } else {
+            fireteam_log("inject: machine %d (%08x %04x) is in the game already, with no player on it", peer,
+                         *(unsigned *)fresh, *(unsigned short *)(fresh + 4));
+        }
+        /* The options copy follows this machine, as it always has (the log
+           and the players list read it); its stale entries are left alone. */
+        unsigned char *id = g + 0x270 + peer * JIP_ID_BYTES;
+        memcpy(id, fresh, JIP_ID_BYTES);
+        *(unsigned *)(g + 0x26c) |= 1u << peer;
         for (int p = 0; p < 16; p++) {
             unsigned char *member = session + 0x1410 + p * 0xb0;
             if (!(members & (1u << p)) || *(int *)(member + 0xc) != peer || *(int *)(member + 0x1c) == -1) continue;
             unsigned char *entry = g + 0x2e0 + p * 0xb0;
             if (entry[0]) {
-                fireteam_log("inject: player %d's options entry is taken", p);
+                static DWORD taken_said[16];
+                if (GetTickCount() - taken_said[p] > 15000) {
+                    taken_said[p] = GetTickCount();
+                    fireteam_log("inject: player %d's options entry is taken", p);
+                }
                 continue;
             }
             memset(entry, 0, 0xb0);
@@ -4306,11 +4949,17 @@ static void inject_players(void) {
         }
     }
     if (!added) {
-        fireteam_log("inject: no new player to add (peers %05x, machines %05x, members %05x)", peers, machines, members);
+        static DWORD none_said;
+        if (acted && GetTickCount() - none_said > 15000) {
+            none_said = GetTickCount();
+            fireteam_log("inject: no new player to add (peers %05x, live %05x, with a player %05x, members %05x)",
+                         peers, live_mask, live_players_mask(), members);
+        }
         return;
     }
     publish_players(session, g);
     log_game_players("after", g);
+    log_machine_state("after", session, g);
 }
 
 static int inject_prepare(void);
@@ -4443,9 +5092,7 @@ __declspec(dllexport) int mjolnir_sim_script(void *L) {
     if (!dir[0]) find_dir();
     unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (!sim || !install_main_tick(sim)) return 0;
-    char path[MAX_PATH];
-    snprintf(path, sizeof path, "%sscript.txt", dir);
-    FILE *f = fopen(path, "r");
+    FILE *f = open_request("script.txt");
     if (!f) return 0;
     char line[SCRIPT_LINE];
     long long id = -1;
@@ -4676,9 +5323,7 @@ __declspec(dllexport) int mjolnir_bots_teams(void *L) {
     memset(table, 0xFF, sizeof table);
     memset(players, 0xFF, sizeof players);
     int count = 0;
-    char path[MAX_PATH];
-    snprintf(path, sizeof path, "%sbot_teams.txt", dir);
-    FILE *f = fopen(path, "r");
+    FILE *f = open_request("bot_teams.txt");
     if (f) {
         int campaign, multiplayer;
         while (fscanf(f, "%d %d", &campaign, &multiplayer) == 2) {
@@ -5173,6 +5818,14 @@ __declspec(dllexport) int mjolnir_jip_tick(void *L) {
         if (!main_tick_failed && !install_main_tick(sim)) main_tick_failed = 1;
         sound_trace_arm();
         teams_balance_once();
+        static int close_watch_tried;
+        if (!close_watch_tried) {
+            close_watch_tried = 1;
+            close_watch_install();
+        }
+        /* Until it is on: the session's table is made at startup, so this
+           is normally the first try. */
+        if (!teams_real_props) teams_install();
         if (!set_up) {
             set_up = 1;
             fireteam_log("setup: the main tick, sound and teams hooks took %.2f ms on the game thread", qpc_ms(started));
@@ -5206,9 +5859,7 @@ __declspec(dllexport) int mjolnir_jip_tick(void *L) {
     static void *replayed;
     if (!blam_game_running(&g) && waited > JIP_NUDGE_MS && replayed != ws) {
         char map[260] = "", manager_line[64] = "", experience_line[64] = "";
-        char path[MAX_PATH];
-        snprintf(path, sizeof path, "%sjip_map.txt", dir);
-        FILE *f = fopen(path, "r");
+        FILE *f = open_request("jip_map.txt");
         if (f) {
             if (!fgets(map, sizeof map, f)) map[0] = 0;
             if (!fgets(manager_line, sizeof manager_line, f)) manager_line[0] = 0;
@@ -5361,9 +6012,7 @@ static const char *hook_shell_commands(void) {
 __declspec(dllexport) int mjolnir_sim_command(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
-    char path[MAX_PATH];
-    snprintf(path, sizeof path, "%ssim_command.txt", dir);
-    FILE *f = fopen(path, "r");
+    FILE *f = open_request("sim_command.txt");
     int type = -1, subtype = -1;
     if (f) {
         if (fscanf(f, "%d %d", &type, &subtype) != 2) type = -1;
@@ -5398,9 +6047,7 @@ static const char *online_alone(void) {
 __declspec(dllexport) int mjolnir_stay_online(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
-    char path[MAX_PATH];
-    snprintf(path, sizeof path, "%sstay_online.txt", dir);
-    FILE *f = fopen(path, "r");
+    FILE *f = open_request("stay_online.txt");
     int value = 0;
     if (f) {
         if (fscanf(f, "%d", &value) != 1) value = 0;
@@ -5424,9 +6071,7 @@ __declspec(dllexport) int mjolnir_stay_online(void *L) {
 __declspec(dllexport) int mjolnir_host_online(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
-    char path[MAX_PATH];
-    snprintf(path, sizeof path, "%shost_online.txt", dir);
-    FILE *f = fopen(path, "r");
+    FILE *f = open_request("host_online.txt");
     int value = 0;
     if (f) {
         if (fscanf(f, "%d", &value) != 1) value = 0;
@@ -5477,13 +6122,16 @@ static void post_join_state(int open) {
     }
     if (!((const unsigned **)update)[LOBBY_UPDATE_LOCK] && !flags_text[0]) return;
     hr = post(lobby, (void *)owner, update, NULL, NULL);
-    fireteam_log("lobby: %s for %p: lock %s, _flags %s: 0x%08lx", open ? "made public" : "made private", lobby,
+    fireteam_log("lobby: %s for %p: lock %s, _flags %s: 0x%08lx", open ? "opened to joins" : "closed to joins", lobby,
                  ((const unsigned **)update)[LOBBY_UPDATE_LOCK] ? (lock ? "locked" : "open") : "left",
                  flags_text[0] ? flags_text : "left", (unsigned long)hr);
 }
 
-/* native\keep_lobby.txt: "1" while the host's game is public (games.lua), so the
-   game cannot leave its lobby (a match started alone would); "0" otherwise.
+/* native\keep_lobby.txt: "1" while the host's game is open to joins by
+   connection string (games.lua): a public game, or a private one whose host
+   made a join code. The game then cannot leave its lobby (a match started
+   alone would); "0" otherwise. "Open" here is about joining, not about being
+   listed: only a public game is in FIND GAMES.
    A second number, 1 in a match: making the game public opens its lobby at
    once, and making it private mid-match closes it again (post_join_state).
    Private in the menu changes nothing there: the game posts no update on the
@@ -5492,17 +6140,14 @@ static void post_join_state(int open) {
 __declspec(dllexport) int mjolnir_keep_lobby(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
-    char path[MAX_PATH];
-    snprintf(path, sizeof path, "%skeep_lobby.txt", dir);
-    FILE *f = fopen(path, "r");
+    FILE *f = open_request("keep_lobby.txt");
     int value = 0, in_match = 0;
     if (f) {
         if (fscanf(f, "%d %d", &value, &in_match) < 1) value = 0;
         fclose(f);
     }
     LONG was = InterlockedExchange(&keep_lobby, value ? 1 : 0);
-    snprintf(path, sizeof path, "%sjoin_in_progress.txt", dir);
-    f = fopen(path, "r");
+    f = open_request("join_in_progress.txt");
     /* Joins into a public match under way are on unless the file says 0. */
     int jip = 1;
     if (f) {
@@ -5511,8 +6156,8 @@ __declspec(dllexport) int mjolnir_keep_lobby(void *L) {
     }
     InterlockedExchange(&join_in_progress, jip ? 1 : 0);
     if (!jip) fireteam_log("login: joins into a match under way are off (join_in_progress.txt)");
-    fireteam_log("lobby: keep while public: %s; a host alone: %s", value ? "yes" : "no", online_alone());
-    if (value) fireteam_log("PreLogin (joins into a public match under way): %s", hook_pre_login_slots());
+    fireteam_log("lobby: kept open to joins: %s; a host alone: %s", value ? "yes" : "no", online_alone());
+    if (value) fireteam_log("PreLogin (joins into an open match under way): %s", hook_pre_login_slots());
     if (was != (value ? 1 : 0) && (value || in_match)) {
         __try {
             post_join_state(value != 0);
@@ -5532,10 +6177,9 @@ __declspec(dllexport) int mjolnir_join(void *L) {
     char path[MAX_PATH];
     snprintf(path, sizeof path, "%sjoin_reply.txt", dir);
     remove(path);
-    snprintf(path, sizeof path, "%sjoin_request.txt", dir);
     const char *problem = NULL;
     struct join_request *req = (struct join_request *)calloc(1, sizeof *req);
-    FILE *f = fopen(path, "r");
+    FILE *f = open_request("join_request.txt");
     if (!req) {
         problem = "out of memory";
     } else if (!real_online_tick && !real_gdk_tick) {
@@ -5580,6 +6224,8 @@ struct hub_call {
     char *body;
     /* FILE calls: the body is saved as this file in the map covers folder. */
     char save[64];
+    /* From mjolnir_hub_send: the reply goes to the mailbox, not a file. */
+    int memory;
 };
 
 /* <ue4ss>\MJOLNIRMaps\_covers\, where hub screenshots are kept for the
@@ -5624,7 +6270,10 @@ static void hub_reply(const struct hub_call *call, unsigned status, const char *
     if (!text) return;
     memcpy(text, head, (size_t)h);
     memcpy(text + h, body, length);
-    write_reply(name, text, (size_t)h + length);
+    if (call->memory)
+        mailbox_put(name, text, (size_t)h + length);
+    else
+        write_reply(name, text, (size_t)h + length);
     free(text);
 }
 
@@ -5741,24 +6390,24 @@ done:
     return 0;
 }
 
-/* native\hub_request.txt: "<id> <METHOD> <path below /api/v1>", then the JSON
-   body, if any, on the lines after. The call runs on its own thread; the
-   reply lands in native\hub_reply_<id>.txt as "<status>\n<body>", status 0
-   when the hub could not be reached. */
-__declspec(dllexport) int mjolnir_hub_call(void *L) {
-    (void)L;
-    if (!dir[0]) find_dir();
-    char path[MAX_PATH];
-    snprintf(path, sizeof path, "%shub_request.txt", dir);
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
+/* A hub request, "<id> <METHOD> <path below /api/v1>", then the JSON body,
+   if any, on the lines after (`length` bytes of `text`). The call runs on its
+   own thread; the reply, "<status>\n<body>" with status 0 when the hub could
+   not be reached, goes to native\hub_reply_<id>.txt, or to the mailbox under
+   that name for a request from mjolnir_hub_send. */
+static void hub_start(const char *text, size_t length, int memory) {
     struct hub_call *call = (struct hub_call *)calloc(1, sizeof *call);
+    if (!call) return;
+    call->memory = memory;
+    size_t first = 0;
+    while (first < length && text[first] != '\n') first++;
     char line[1200];
-    if (!call || !fgets(line, sizeof line, f) ||
-        sscanf(line, "%39s %7s %1023s %63s", call->id, call->method, call->path, call->save) < 3) {
-        fclose(f);
+    size_t n = first < sizeof line - 1 ? first : sizeof line - 1;
+    memcpy(line, text, n);
+    line[n] = 0;
+    if (sscanf(line, "%39s %7s %1023s %63s", call->id, call->method, call->path, call->save) < 3) {
         free(call);
-        return 0;
+        return;
     }
     /* "<id> FILE <path> <name>": a GET whose body is saved as <name> in the
        covers folder; the name is letters, digits, '_', '-' and '.' only. */
@@ -5769,10 +6418,9 @@ __declspec(dllexport) int mjolnir_hub_call(void *L) {
             ok = (*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || *c == '_' ||
                  *c == '-' || *c == '.';
         if (!ok || strstr(call->save, "..")) {
-            fclose(f);
             hub_error(call, "a file name must be a plain name");
             free(call);
-            return 0;
+            return;
         }
     } else {
         call->save[0] = 0;
@@ -5780,27 +6428,20 @@ __declspec(dllexport) int mjolnir_hub_call(void *L) {
     /* The id names a file beside this DLL. */
     for (const char *c = call->id; *c; c++) {
         if (!((*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z'))) {
-            fclose(f);
             free(call);
-            return 0;
+            return;
         }
     }
     /* The path names an API route, never another host. */
     if (call->path[0] != '/' || call->path[1] == '/' || strstr(call->path, "://")) {
-        fclose(f);
         hub_error(call, "the path must be below the hub API");
         free(call);
-        return 0;
+        return;
     }
-    long start = ftell(f);
-    fseek(f, 0, SEEK_END);
-    long end = ftell(f);
-    if (end > start) {
-        call->body = (char *)calloc(1, (size_t)(end - start) + 1);
-        fseek(f, start, SEEK_SET);
-        if (call->body) fread(call->body, 1, (size_t)(end - start), f);
+    if (first + 1 < length) {
+        call->body = (char *)calloc(1, length - first);
+        if (call->body) memcpy(call->body, text + first + 1, length - first - 1);
     }
-    fclose(f);
     HANDLE thread = CreateThread(NULL, 0, hub_worker, call, 0, NULL);
     if (thread) {
         CloseHandle(thread);
@@ -5809,6 +6450,24 @@ __declspec(dllexport) int mjolnir_hub_call(void *L) {
         free(call->body);
         free(call);
     }
+}
+
+/* The old route: the request in native\hub_request.txt. */
+__declspec(dllexport) int mjolnir_hub_call(void *L) {
+    (void)L;
+    if (!dir[0]) find_dir();
+    char path[MAX_PATH];
+    snprintf(path, sizeof path, "%shub_request.txt", dir);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    long end = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *text = end > 0 ? (char *)malloc((size_t)end) : NULL;
+    size_t length = text ? fread(text, 1, (size_t)end, f) : 0;
+    fclose(f);
+    if (text) hub_start(text, length, 0);
+    free(text);
     return 0;
 }
 
@@ -5831,9 +6490,8 @@ static HANDLE install_process;
 __declspec(dllexport) int mjolnir_map_install(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
-    char path[MAX_PATH], code[8] = "", release[72] = "";
-    snprintf(path, sizeof path, "%smap_install_request.txt", dir);
-    FILE *f = fopen(path, "rb");
+    char code[8] = "", release[72] = "";
+    FILE *f = open_request("map_install_request.txt");
     if (f) {
         /* "<CODE> [<release id>]": the release a host runs, when it differs. */
         if (fscanf(f, "%7s %71s", code, release) < 1) code[0] = 0;
@@ -5957,9 +6615,8 @@ static int launcher_has(const char *feature) {
 __declspec(dllexport) int mjolnir_launcher(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
-    char path[MAX_PATH], verb[16] = "";
-    snprintf(path, sizeof path, "%slauncher_request.txt", dir);
-    FILE *f = fopen(path, "rb");
+    char verb[16] = "";
+    FILE *f = open_request("launcher_request.txt");
     if (f) {
         if (fscanf(f, "%15s", verb) < 1) verb[0] = 0;
         fclose(f);
@@ -6030,13 +6687,13 @@ __declspec(dllexport) int mjolnir_scans_start(void *L) {
     return 0;
 }
 
+#include "listener_guard.h"
+
 __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     (void)L;
     LONGLONG started = qpc_now();
     if (!dir[0]) find_dir();
-    char path[MAX_PATH];
-    snprintf(path, sizeof path, "%sfireteam_request.txt", dir);
-    FILE *req = fopen(path, "r");
+    FILE *req = open_request("fireteam_request.txt");
     if (req) {
         unsigned size = 0;
         if (fscanf(req, "%u", &size) == 1 && size >= 4 && size <= FIRETEAM_MAX) fireteam_size = size;
@@ -6096,6 +6753,8 @@ __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     fireteam_log("world NotifyBeginPlay (held for a joiner's Blam game): %s", hook_notify_begin_play_slots());
     fireteam_log("Blam shell commands (logged with their callers): %s", hook_shell_commands());
     fireteam_log("PreClientTravel (a client's Blam start): %s", hook_pre_client_travel_slots());
+    fireteam_log("world listeners (one destroyed in its tracker leaves before it is called, #262): %s",
+                 hook_listener_guard());
     fireteam_log("setup: the fireteam and session hooks took %.2f ms on the game thread", qpc_ms(started));
     return 0;
 }
@@ -6537,48 +7196,28 @@ static const char *audio_registered(long long impl, long long entry) {
 }
 static const unsigned char AUDIO_WORLD[] = {0x48, 0x83, 0xEC, 0x28, 0x0F, 0xB6, 0x82, 0x3A, 0x01, 0x00, 0x00, 0x04};
 
-__declspec(dllexport) int mjolnir_audio_bind(void *L) {
-    (void)L;
-    if (!dir[0]) find_dir();
-    char path[MAX_PATH], reply_path[MAX_PATH];
-    snprintf(path, sizeof path, "%saudio_bind.txt", dir);
-    snprintf(reply_path, sizeof reply_path, "%saudio_bind_reply.txt", dir);
-    FILE *reply = fopen(reply_path, "w");
-    if (!reply) return 0;
-    unsigned long long world = 0, subsystem = 0;
-    FILE *f = fopen(path, "r");
-    if (f) {
-        char line[200];
-        while (fgets(line, sizeof line, f)) {
-            unsigned long long v;
-            if (sscanf(line, "world %llx", &v) == 1) world = v;
-            if (sscanf(line, "subsystem %llx", &v) == 1) subsystem = v;
-        }
-        fclose(f);
-    }
+/* Binds a joiner's audio world (see games.lua audioBindTick); the reply says
+   how it went. */
+static void audio_bind_run(unsigned long long world, unsigned long long subsystem, struct text_out *reply) {
     unsigned char *exe = (unsigned char *)GetModuleHandleA(NULL);
     if (!world || !subsystem) {
-        fprintf(reply, "error no world/subsystem in audio_bind.txt\n");
-        fclose(reply);
-        return 0;
+        out_printf(reply, "error no world/subsystem\n");
+        return;
     }
     if (!exe_object_play_tramp) {
-        fprintf(reply, "error the object play hook is not installed\n");
-        fclose(reply);
-        return 0;
+        out_printf(reply, "error the object play hook is not installed\n");
+        return;
     }
     /* The bind's own bytes may already be this DLL's trace hook (a jmp). */
     if ((memcmp(exe + 0x754c410, AUDIO_BIND, sizeof AUDIO_BIND) != 0 && !audio_bind_tramp) ||
         memcmp(exe + 0x751be20, AUDIO_WORLD, sizeof AUDIO_WORLD) != 0) {
-        fprintf(reply, "error this is not the CU4 exe the offsets were read from\n");
-        fclose(reply);
-        return 0;
+        out_printf(reply, "error this is not the CU4 exe the offsets were read from\n");
+        return;
     }
     unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (!sim) {
-        fprintf(reply, "error no simulation DLL\n");
-        fclose(reply);
-        return 0;
+        out_printf(reply, "error no simulation DLL\n");
+        return;
     }
     __try {
         /* The sim's own route to the exe's audio interface (sim 0xcdc0, then
@@ -6588,12 +7227,11 @@ __declspec(dllexport) int mjolnir_audio_bind(void *L) {
         long long registry = *(long long *)(exe + 0xd577308);
         long long impl = ((audio_world_t)(exe + 0x751be20))(registry, (long long)world);
         long long block = audio_play_block;
-        fprintf(reply, "registry impl %llx (subsystem+0x30 = %llx) play block %llx\n", impl,
+        out_printf(reply, "registry impl %llx (subsystem+0x30 = %llx) play block %llx\n", impl,
                 (long long)subsystem + 0x30, block);
         if (!block) {
-            fprintf(reply, "error the sim has not asked for an object sound yet (no block captured)\n");
-            fclose(reply);
-            return 0;
+            out_printf(reply, "error the sim has not asked for an object sound yet (no block captured)\n");
+            return;
         }
         /* The listener holding the block keeps the UWorld it listens to at
            +0x78 (0x7b20690 stores it). The block captured last may be an
@@ -6604,24 +7242,21 @@ __declspec(dllexport) int mjolnir_audio_bind(void *L) {
            match's UWorld once bound). */
         long long before = *(long long *)(block + 0x30);
         long long listening = *(long long *)(block - 0x20 + 0x78);
-        fprintf(reply, "block+0x30 before %llx; listener+0x78 %llx (this world %llx)\n", before, listening,
+        out_printf(reply, "block+0x30 before %llx; listener+0x78 %llx (this world %llx)\n", before, listening,
                 (long long)world);
         if (listening && listening != (long long)world) {
-            fprintf(reply, "error the captured block is another world's; waiting for this world's first object sound\n");
-            fclose(reply);
-            return 0;
+            out_printf(reply, "error the captured block is another world's; waiting for this world's first object sound\n");
+            return;
         }
-        fprintf(reply, "block+8 registered with the audio interface: %s\n", audio_registered(impl, block + 8));
+        out_printf(reply, "block+8 registered with the audio interface: %s\n", audio_registered(impl, block + 8));
         if (before) {
-            fprintf(reply, "already bound\n");
-            fclose(reply);
-            return 0;
+            out_printf(reply, "already bound\n");
+            return;
         }
         if (block == audio_bound_block && (long long)world == audio_bound_world) {
-            fprintf(reply, "refused: the game bound this block for this world and has unbound it (the match is "
+            out_printf(reply, "refused: the game bound this block for this world and has unbound it (the match is "
                            "ending); binding it again would leave it registered once it is freed\n");
-            fclose(reply);
-            return 0;
+            return;
         }
         /* What the game's world listener (exe 0x7b249f0) does on a host at
            match start, on its own object, which holds the block at +0x20:
@@ -6634,25 +7269,46 @@ __declspec(dllexport) int mjolnir_audio_bind(void *L) {
            each registering the game's world listener again. */
         static long long forced_block, forced_world;
         if (block == forced_block && (long long)world == forced_world) {
-            fprintf(reply, "already bound (forced on this block before)\n");
-            fclose(reply);
-            return 0;
+            out_printf(reply, "already bound (forced on this block before)\n");
+            return;
         }
         forced_block = block;
         forced_world = (long long)world;
         long long listener = block - 0x20;
-        fprintf(reply, "listener %llx: +0x78 world before %llx\n", listener, *(long long *)(listener + 0x78));
+        out_printf(reply, "listener %llx: +0x78 world before %llx\n", listener, *(long long *)(listener + 0x78));
         ((audio_bind_t)(exe + 0x7b20690))(listener, (long long)world);
         ((audio_bind_t)(exe + 0x7544b80))(block, (long long)world);
-        fprintf(reply, "ok block+0x30 after %llx\n", *(long long *)(block + 0x30));
-        fprintf(reply, "block+8 registered with the audio interface: %s\n", audio_registered(impl, block + 8));
+        out_printf(reply, "ok block+0x30 after %llx\n", *(long long *)(block + 0x30));
+        out_printf(reply, "block+8 registered with the audio interface: %s\n", audio_registered(impl, block + 8));
         sound_trace("audio bind forced on block %llx: +0x30 %llx -> %llx", block, before, *(long long *)(block + 0x30));
         fireteam_log("audio: a joiner's audio world bound (block %llx -> %llx); object sounds reach Wwise now", block,
                      *(long long *)(block + 0x30));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        fprintf(reply, "error exception while binding\n");
+        out_printf(reply, "error exception while binding\n");
     }
-    fclose(reply);
+}
+
+/* The old route: native\audio_bind.txt in, native\audio_bind_reply.txt out.
+   mjolnir_audio_bind_to takes the two addresses and returns the reply. */
+__declspec(dllexport) int mjolnir_audio_bind(void *L) {
+    (void)L;
+    if (!dir[0]) find_dir();
+    char path[MAX_PATH];
+    snprintf(path, sizeof path, "%saudio_bind.txt", dir);
+    unsigned long long world = 0, subsystem = 0;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        char line[200];
+        while (fgets(line, sizeof line, f)) {
+            unsigned long long v;
+            if (sscanf(line, "world %llx", &v) == 1) world = v;
+            if (sscanf(line, "subsystem %llx", &v) == 1) subsystem = v;
+        }
+        fclose(f);
+    }
+    struct text_out reply = {0};
+    audio_bind_run(world, subsystem, &reply);
+    write_reply("audio_bind_reply.txt", reply.text, reply.n);
     return 0;
 }
 
@@ -6767,9 +7423,263 @@ static void sound_trace_arm(void) {
    finds the same module, statics and all, and the install guards skip a
    second install. */
 #include "forge_doors_runtime.h"
+#include "warfare_runtime.h"
 #include "lifts_runtime.h"
 #include "roster_runtime.h"
 #include "medals_runtime.h"
+
+/* Lua: mjolnir_lobby_connection_get() -> the text mjolnir_lobby_connection
+   writes to lobby_connection.txt. */
+__declspec(dllexport) int mjolnir_lobby_connection_get(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    char out[4600];
+    lobby_connection_text(out, sizeof out);
+    lc_push_text(&f, out);
+    lc_end(&f);
+    return 1;
+}
+
+/* Lua: mjolnir_clipboard_set(text) -> true once `text` (UTF-8, under 2 KB) is
+   on the Windows clipboard, nil when it could not be put there. For a game's
+   share link (games.lua, Games.copy): Unreal gives Blueprint and Lua no
+   clipboard, so this is the one way a button in the lobby can copy.
+
+   The clipboard wants an owner window: emptied with none, it refuses the
+   data that follows. The game's own window is not ours to name, so the owner
+   is a message-only window of this thread, made on the first copy. */
+#pragma comment(lib, "user32.lib")
+#define CLIPBOARD_CAP 2048
+__declspec(dllexport) int mjolnir_clipboard_set(void *L) {
+    static char text[CLIPBOARD_CAP];
+    static HWND owner;
+    size_t length = 0;
+    int done = 0;
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    if (lc_take_string(&f, 1, text, sizeof text, &length) && length > 0 && length < sizeof text) {
+        int wide = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)length, NULL, 0);
+        HGLOBAL block = wide > 0 ? GlobalAlloc(GMEM_MOVEABLE, ((size_t)wide + 1) * sizeof(wchar_t)) : NULL;
+        wchar_t *out = block ? (wchar_t *)GlobalLock(block) : NULL;
+        if (out) {
+            MultiByteToWideChar(CP_UTF8, 0, text, (int)length, out, wide);
+            out[wide] = 0;
+            GlobalUnlock(block);
+            if (!owner || !IsWindow(owner))
+                owner = CreateWindowExW(0, L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+            /* One try: another program holding the clipboard is rare, and the
+               game thread does not wait on it. The button says it failed. */
+            if (owner && OpenClipboard(owner)) {
+                done = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, block) != NULL;
+                CloseClipboard();
+            }
+        }
+        /* Set, the block is the clipboard's. */
+        if (block && !done) GlobalFree(block);
+    }
+    if (done)
+        lc_push_bool(&f, 1);
+    else
+        lc_push_nil(&f);
+    lc_end(&f);
+    return 1;
+}
+
+/* Lua: mjolnir_audio_bind_to(world, subsystem) -> the reply text. */
+__declspec(dllexport) int mjolnir_audio_bind_to(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    unsigned long long world = (unsigned long long)lc_take_integer(&f, 1, 0);
+    unsigned long long subsystem = (unsigned long long)lc_take_integer(&f, 1, 0);
+    struct text_out reply = {0};
+    audio_bind_run(world, subsystem, &reply);
+    lc_push_string(&f, reply.text, reply.n);
+    lc_end(&f);
+    return 1;
+}
+
+/* Lua: mjolnir_hub_send(request) -> true once the call is under way, its
+   reply to be taken with mjolnir_reply_take("hub_reply_<id>.txt"); nil for a
+   request too long to take (the caller then uses hub_request.txt). */
+#define HUB_SEND_CAP 65536
+__declspec(dllexport) int mjolnir_hub_send(void *L) {
+    static char text[HUB_SEND_CAP];
+    size_t length = 0;
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    if (!dir[0]) find_dir();
+    if (lc_take_string(&f, 1, text, sizeof text, &length) && length < sizeof text) {
+        hub_start(text, length, 1);
+        lc_push_bool(&f, 1);
+    } else {
+        lc_push_nil(&f);
+    }
+    lc_end(&f);
+    return 1;
+}
+
+/* Lua: mjolnir_request_put(name, text [, reply [, keep]]) -> true once the
+   request is held for open_request, in place of writing the file `name`.
+   `reply` claims the next reply of that name for the mailbox; `keep` serves
+   every read until replaced. nil for a name that is not a plain file name or
+   text over REQUEST_CAP (the caller then writes the file). */
+__declspec(dllexport) int mjolnir_request_put(void *L) {
+    static char text[REQUEST_CAP];
+    char name[64], reply[64];
+    size_t length = 0;
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int named = lc_take_string(&f, 1, name, sizeof name, NULL);
+    int have_text = lc_take_string(&f, 1, text, sizeof text, &length) && length < sizeof text;
+    int claim = lc_take_string(&f, 1, reply, sizeof reply, NULL);
+    int keep = lc_take_bool(&f, 1);
+    for (const char *c = name; *c && named; c++)
+        named = (*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || *c == '_' ||
+                *c == '.';
+    char *copy = named && have_text && name[0] ? (char *)malloc(length ? length : 1) : NULL;
+    if (!copy) {
+        lc_push_nil(&f);
+        lc_end(&f);
+        return 1;
+    }
+    memcpy(copy, text, length);
+    AcquireSRWLockExclusive(&mailbox_lock);
+    struct memory_request *slot = NULL;
+    for (int i = 0; i < REQUEST_SLOTS; i++) {
+        struct memory_request *r = &requests[i];
+        if (r->text && strcmp(r->name, name) == 0) {
+            free(r->text);
+            r->text = NULL;
+        }
+        if (!r->text && !slot) slot = r;
+    }
+    if (slot) {
+        snprintf(slot->name, sizeof slot->name, "%s", name);
+        slot->text = copy;
+        slot->length = length;
+        slot->keep = keep;
+        copy = NULL;
+        if (claim && reply[0]) {
+            int placed = 0;
+            for (int i = 0; i < 16 && !placed; i++)
+                if (strcmp(reply_claims[i], reply) == 0) placed = 1;
+            for (int i = 0; i < 16 && !placed; i++)
+                if (!reply_claims[i][0]) {
+                    snprintf(reply_claims[i], sizeof reply_claims[i], "%s", reply);
+                    placed = 1;
+                }
+        }
+    }
+    ReleaseSRWLockExclusive(&mailbox_lock);
+    int held = copy == NULL;
+    free(copy);
+    /* A kept request replaces its file for good: delete the file, so an
+       older match's copy can never be read in its place. */
+    if (held && keep) {
+        if (!dir[0]) find_dir();
+        char path[MAX_PATH];
+        snprintf(path, sizeof path, "%s%s", dir, name);
+        DeleteFileA(path);
+    }
+    if (held) lc_push_bool(&f, 1); else lc_push_nil(&f);
+    lc_end(&f);
+    return 1;
+}
+
+/* Lua: mjolnir_reply_claim(name) -> true: the next reply of that name goes to
+   the mailbox (for an export that answers without a request, such as
+   mjolnir_map_install_status). */
+__declspec(dllexport) int mjolnir_reply_claim(void *L) {
+    char name[64];
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int ok = lc_take_string(&f, 1, name, sizeof name, NULL) && name[0];
+    if (ok) {
+        AcquireSRWLockExclusive(&mailbox_lock);
+        int placed = 0;
+        for (int i = 0; i < 16 && !placed; i++)
+            if (strcmp(reply_claims[i], name) == 0) placed = 1;
+        for (int i = 0; i < 16 && !placed; i++)
+            if (!reply_claims[i][0]) {
+                snprintf(reply_claims[i], sizeof reply_claims[i], "%s", name);
+                placed = 1;
+            }
+        ok = placed;
+        ReleaseSRWLockExclusive(&mailbox_lock);
+    }
+    if (ok) lc_push_bool(&f, 1); else lc_push_nil(&f);
+    lc_end(&f);
+    return 1;
+}
+
+/* Lua: mjolnir_reply_take(name) -> true and the reply (nil while there is
+   none yet). The copy is made and the lock released before anything is
+   pushed: a Lua error inside a push never returns here. */
+__declspec(dllexport) int mjolnir_reply_take(void *L) {
+    char name[64];
+    size_t length = 0;
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    char *text = lc_take_string(&f, 1, name, sizeof name, NULL) ? mailbox_take(name, &length) : NULL;
+    lc_push_bool(&f, 1);
+    if (text) lc_push_string(&f, text, length); else lc_push_nil(&f);
+    free(text);
+    lc_end(&f);
+    return 2;
+}
+
+/* Lua: mjolnir_net_note(text) -> true when written. A `net:` line from
+   MJOLNIRLobby into fireteam.log, beside the Party lines (net_stats.h):
+   each player's ping as the game measures it (#498). At most one line in
+   five seconds and 1,000 characters (cut, not dropped: sixteen players with
+   32-character names come to about 700), so a script cannot flood the log. */
+__declspec(dllexport) int mjolnir_net_note(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    char text[1001];
+    size_t length = 0;
+    int ok = lc_take_string(&f, 1, text, sizeof text, &length);
+    static DWORD last;
+    DWORD now = GetTickCount();
+    int written = 0;
+    if (ok && text[0] && (!last || now - last >= 5000)) {
+        last = now;
+        for (char *c = text; *c; c++)
+            if (*c == '\r' || *c == '\n') *c = ' ';
+        fireteam_log("net: %s", text);
+        written = 1;
+    }
+    lc_push_bool(&f, written);
+    lc_end(&f);
+    return 1;
+}
+
+/* Lua: mjolnir_team_want(team) -> "on", or why a lobby team cannot reach
+   the host (teams_install). team: 0 red, 1 blue, anything else none (a
+   free-for-all, or no lobby team). MJOLNIRLobby calls it whenever this
+   machine's lobby team changes. */
+__declspec(dllexport) int mjolnir_team_want(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    long long asked = lc_take_integer(&f, 1, -1);
+    LONG want = asked == 0 || asked == 1 ? (LONG)asked : -1;
+    LONG was = InterlockedExchange(&teams_wanted, want);
+    const char *state = teams_install();
+    if (was != want)
+        fireteam_log("teams: this machine's lobby team is %s (%s)", want < 0 ? "none" : want ? "blue" : "red", state);
+    lc_push_string(&f, state, strlen(state));
+    lc_end(&f);
+    return 1;
+}
+
+/* Lua: mjolnir_jip_held() -> whether a joined world is held (held_flag). */
+__declspec(dllexport) int mjolnir_jip_held(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    lc_push_bool(&f, InterlockedCompareExchange(&jip_held_on, 0, 0) != 0);
+    lc_end(&f);
+    return 1;
+}
 
 /* --- The one-time code searches' worker -------------------------------------
 
@@ -6839,6 +7749,12 @@ static struct scan scans[SCAN_COUNT] = {
     SCAN_SIM(SCAN_SEGMENT_DECODE, "segment decode", SEGMENT_DECODE, SEGMENT_DECODE_MASK),
     SCAN_SIM(SCAN_AI_UNIT_TEAM, "unit team store", AI_UNIT_TEAM, NULL),
     SCAN_SIM(SCAN_LIFT_SET_VELOCITY, "object_set_velocity", LIFT_SET_VELOCITY, LIFT_SET_VELOCITY_MASK),
+    SCAN_EXE(SCAN_LG_ADD, "world tracker add", LG_ADD, NULL),
+    SCAN_EXE(SCAN_LG_REMOVE, "world tracker remove", LG_REMOVE, NULL),
+    SCAN_EXE(SCAN_LG_WALK, "world tracker update pass", LG_WALK, NULL),
+    SCAN_EXE(SCAN_LG_WALK5, "world tracker slot-5 pass", LG_WALK5, NULL),
+    SCAN_SIM(SCAN_CHANNEL_CLOSE, "channel close", CHANNEL_CLOSE, NULL),
+    SCAN_SIM(SCAN_PROPS_REG, "session message table", PROPS_REG, PROPS_REG_MASK),
 };
 #undef SCAN_SIM
 #undef SCAN_EXE

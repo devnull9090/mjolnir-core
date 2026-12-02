@@ -24,6 +24,7 @@ import { ActionButton, Badge, ErrorNote, ShieldIcon, Spinner } from "@mjolnir/hu
 
 import SetupPanel from "./SetupPanel";
 import { InstalledPanel } from "./hub/InstalledPanel";
+import { ModSettingsPanel } from "./mod-settings/ModSettingsPanel";
 import type { InstallStatus } from "./GameLocation";
 import type { Library as HubLibrary } from "../hub/library";
 
@@ -32,6 +33,7 @@ interface ModEntry {
   enabled: boolean;
   description: string;
   version: string;
+  has_settings?: boolean;
 }
 
 type Integrity = "not_installed" | "verified" | "modified" | "unverified";
@@ -115,6 +117,7 @@ export default function Library({
   const [toggling, setToggling] = useState(false);
   const [installing, setInstalling] = useState<string | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [expandedSettings, setExpandedSettings] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -204,7 +207,7 @@ export default function Library({
   const available = signed?.mods.filter((m) => m.integrity === "not_installed") ?? [];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 max-w-6xl mx-auto">
       {/* ── What is running at all ── */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -280,47 +283,65 @@ export default function Library({
         <div className="space-y-2">
           {scripts.map((mod) => {
             const fromSet = setById.get(mod.name);
+            const settingsOpen = expandedSettings === mod.name;
             return (
               <div
                 key={mod.name}
-                className={`flex items-center gap-4 p-4 rounded-xl border transition-all duration-200
+                className={`p-4 rounded-xl border transition-all duration-200
                   ${
                     mod.enabled
                       ? "bg-surface-card border-border-subtle"
                       : "bg-surface-primary border-border-subtle/50 opacity-60"
                   }`}
               >
-                <button
-                  onClick={() => toggleScript(mod.name, !mod.enabled)}
-                  aria-label={`${mod.enabled ? "Disable" : "Enable"} ${mod.name}`}
-                  className={`relative w-11 h-6 rounded-full transition-colors duration-200 cursor-pointer shrink-0
-                    ${mod.enabled ? "bg-accent-green" : "bg-surface-hover"}`}
-                >
-                  <span
-                    className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow-md transition-transform duration-200
-                      ${mod.enabled ? "translate-x-5" : "translate-x-0"}`}
-                  />
-                </button>
+                <div className="flex items-center gap-4">
+                  <button
+                    onClick={() => toggleScript(mod.name, !mod.enabled)}
+                    aria-label={`${mod.enabled ? "Disable" : "Enable"} ${mod.name}`}
+                    className={`relative w-11 h-6 rounded-full transition-colors duration-200 cursor-pointer shrink-0
+                      ${mod.enabled ? "bg-accent-green" : "bg-surface-hover"}`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow-md transition-transform duration-200
+                        ${mod.enabled ? "translate-x-5" : "translate-x-0"}`}
+                    />
+                  </button>
 
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-semibold text-sm">{mod.name}</span>
-                    <Badge>v{fromSet?.installed_version || mod.version}</Badge>
-                    <TrustBadge integrity={fromSet?.integrity} />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-sm">{mod.name}</span>
+                      <Badge>v{fromSet?.installed_version || mod.version}</Badge>
+                      <TrustBadge integrity={fromSet?.integrity} />
+                      {fromSet?.update_available && (
+                        <Badge tone="gold">v{fromSet.version} available</Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-text-secondary mt-0.5 truncate">
+                      {fromSet?.summary || mod.description}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {mod.has_settings && (
+                      <ActionButton
+                        size="sm"
+                        tone="neutral"
+                        onClick={() =>
+                          setExpandedSettings((prev) => (prev === mod.name ? null : mod.name))
+                        }
+                      >
+                        {settingsOpen ? "Close" : "Settings"}
+                      </ActionButton>
+                    )}
                     {fromSet?.update_available && (
-                      <Badge tone="gold">v{fromSet.version} available</Badge>
+                      <ActionButton size="sm" onClick={onGoToUpdates}>
+                        Update
+                      </ActionButton>
                     )}
                   </div>
-                  <p className="text-xs text-text-secondary mt-0.5 truncate">
-                    {fromSet?.summary || mod.description}
-                  </p>
                 </div>
 
-                {fromSet?.update_available && (
-                  <ActionButton size="sm" onClick={onGoToUpdates}>
-                    Update
-                  </ActionButton>
-                )}
+                {settingsOpen && mod.has_settings && <ModSettingsPanel modId={mod.name} />}
               </div>
             );
           })}

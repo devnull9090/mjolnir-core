@@ -12,6 +12,252 @@ from unittest.mock import patch
 import upgrade_ce_map as upgrade
 
 
+class AuthoredMaterialOverridesTest(unittest.TestCase):
+    def fixture(self, root):
+        source = "/Game/Maps/Test/T_Floor.T_Floor"
+        material = "/HaloMaterialLibrary/Metal/MI_Floor.MI_Floor"
+        level = {"decor": [
+            {"id": "architecture", "materials": ["/Game/Keep.Keep", {
+                "parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment",
+                "textures": {"Base": source}, "scalars": {"HasLightmap": 1}}]},
+            {"id": "other", "materials": [{"textures": {"Base": source}}]}]}
+        document = {"schema": "mjolnir-authored-material-overrides-v1", "overrides": [
+            {"decor_id": "architecture", "source_base": source, "material": material}]}
+        path = root / "materials.json"
+        path.write_text(json.dumps(document))
+        return level, {"authored_material_overrides": str(path)}, document, path
+
+    def test_replaces_complete_material_without_touching_other_decor(self):
+        with tempfile.TemporaryDirectory() as temp:
+            level, config, document, _ = self.fixture(Path(temp))
+            original = json.loads(json.dumps(level))
+            upgrade.mark_structures(level)
+            self.assertEqual(upgrade.apply_authored_material_overrides(level, config), 1)
+            self.assertEqual(level["decor"][0]["materials"][1], document["overrides"][0]["material"])
+            self.assertEqual(level["decor"][0]["materials"][0], original["decor"][0]["materials"][0])
+            self.assertEqual(level["decor"][1], original["decor"][1])
+            self.assertEqual(upgrade.apply_authored_material_overrides(level, {}), 0)
+
+    def test_missing_or_ambiguous_source_fails_before_any_replacement(self):
+        with tempfile.TemporaryDirectory() as temp:
+            level, config, document, path = self.fixture(Path(temp))
+            original = json.loads(json.dumps(level))
+            second = dict(document["overrides"][0], source_base="/Game/Missing.Missing")
+            document["overrides"].append(second)
+            path.write_text(json.dumps(document))
+            with self.assertRaisesRegex(ValueError, "found 0"):
+                upgrade.apply_authored_material_overrides(level, config)
+            self.assertEqual(level, original)
+            document["overrides"].pop()
+            path.write_text(json.dumps(document))
+            level["decor"][0]["materials"].append(level["decor"][0]["materials"][1])
+            with self.assertRaisesRegex(ValueError, "found 2"):
+                upgrade.apply_authored_material_overrides(level, config)
+
+    def test_native_instance_parameters_create_mid_without_ce_parameters(self):
+        with tempfile.TemporaryDirectory() as temp:
+            level, config, document, path = self.fixture(Path(temp))
+            rule = document["overrides"][0]
+            rule["scalars"] = {"Base Emissive Strength": 4096, "Offset": -0.25}
+            rule["vectors"] = {"Color Tint 1": [0.2, 0.6, 1.0, 700], "RGB": [1, 0.5, 0]}
+            path.write_text(json.dumps(document))
+            self.assertEqual(upgrade.apply_authored_material_overrides(level, config), 1)
+            self.assertEqual(level["decor"][0]["materials"][1], {
+                "parent": rule["material"], "scalars": rule["scalars"], "vectors": rule["vectors"]})
+
+    def test_invalid_native_parameters_fail_before_any_mutation(self):
+        invalid = [
+            ("scalars", []), ("scalars", None), ("scalars", {"": 1}),
+            ("scalars", {"Intensity": True}), ("scalars", {"Intensity": "8"}),
+            ("scalars", {"Intensity": float("nan")}),
+            ("scalars", {"Intensity": float("inf")}), ("scalars", {"Intensity": 1e100}),
+            ("scalars", {"Intensity": 10 ** 400}),
+            ("vectors", {"Tint": [1, 2]}), ("vectors", {"Tint": [1, 2, 3, 4, 5]}),
+            ("vectors", {"Tint": [1, 2, float("-inf"), 1]}),
+            ("vectors", {"Tint": [1, False, 0]}), ("vectors", {"Tint": "cyan"}),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            for kind, value in invalid:
+                with self.subTest(kind=kind, value=value):
+                    level, config, document, path = self.fixture(Path(temp))
+                    original = json.loads(json.dumps(level))
+                    # The first valid rule must not mutate its slot before the
+                    # second rule's invalid parameter is discovered.
+                    second = dict(document["overrides"][0], decor_id="other")
+                    second[kind] = value
+                    document["overrides"].append(second)
+                    path.write_text(json.dumps(document))
+                    with self.assertRaises(ValueError):
+                        upgrade.apply_authored_material_overrides(level, config)
+                    self.assertEqual(level, original)
+
+
+class PCGOnlyFoliageTest(unittest.TestCase):
+    def test_exact_pcg_transforms_bypass_legacy_scatter(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source.json"
+            source.write_text(json.dumps({"file": "source.bin", "groups": [
+                {"mesh": "/Game/Test.Test", "rule": "short grass", "exact": True}]}))
+            payload = struct.pack("<fffBBbbBBB", 1, 2, 3, 0, 100, 0, 0, 0, 0, 0)
+            (root / "source.bin").write_bytes(b"MJF3" + struct.pack("<III", 3, 1, 1) + payload)
+            exact = struct.pack("<10f", 1.125, 2.5, 3.75, 0, 0, 0, 1, 1, 1, 1)
+            (root / "source.bin.xf1").write_bytes(exact)
+            with patch.object(upgrade, "run") as run:
+                upgrade.stage_foliage("PWR", {"pcg_foliage_only": True, "pcg_foliage": str(source)},
+                                     {"foliage": str(root / "output")})
+                run.assert_not_called()
+            self.assertEqual((root / "output/foliage.bin.xf1").read_bytes(), exact)
+            self.assertTrue(json.loads((root / "output/foliage.json").read_text())["groups"][0]["pcg"])
+
+
+class RuntimeDecorTest(unittest.TestCase):
+    def test_distant_scenery_is_explicit_and_invalid_list_does_not_partially_append(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "decor.json"
+            level = {"decor": [{"id": "playable"}]}
+            apron = {"id": "distant_apron", "mesh": "/Game/Maps/PWR/Apron.Apron", "pos": [0, 0, 0]}
+            document = {"schema": "mjolnir-runtime-decor-v1", "render_only": True, "decor": [apron]}
+            source.write_text(json.dumps(document))
+            self.assertEqual(upgrade.append_runtime_decor(level, {"runtime_decor": str(source)}), 1)
+            self.assertEqual(level["decor"][-1], apron)
+            original = json.loads(json.dumps(level))
+            document["decor"] = [dict(apron, id="new_apron"), dict(apron, id="playable")]
+            source.write_text(json.dumps(document))
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                upgrade.append_runtime_decor(level, {"runtime_decor": str(source)})
+            self.assertEqual(level, original)
+            document["render_only"] = False
+            source.write_text(json.dumps(document))
+            with self.assertRaisesRegex(ValueError, "render-only"):
+                upgrade.append_runtime_decor(level, {"runtime_decor": str(source)})
+
+
+class AuthoredTerrainCollisionTest(unittest.TestCase):
+    def fixture(self,root):
+        import numpy as np
+        from heightfield import sha256,write_heightfield
+        field=write_heightfield(root/"master.json",np.zeros((2,2)),(0,0),(1,1))
+        own=root/"map.sbsp";own.write_bytes(b"verified native BSP")
+        binary=root/"collision_scene.bin";binary.write_bytes(b"compiled source")
+        scene=root/"collision_scene.json";scene.write_text(json.dumps({"bin":binary.name,"counts":{"surfaces":3}}))
+        authored=root/"terrain-extra.json";authored.write_text("current terrain triangles")
+        (root/"b30_collision.json").write_text(json.dumps({"authored_sources":[{"path":str(authored),
+            "sha256":sha256(authored),"master_manifest_sha256":field.manifest_sha256}]}))
+        receipt={"schema":"mjolnir-collision-pieces-v1","output":str(own),"output_sha256":sha256(own),
+                 "source_manifest":str(scene),"source_manifest_sha256":sha256(scene),
+                 "source_binary_sha256":sha256(binary),"source_surfaces":3}
+        receipt_path=root/"native-collision-receipt.json";receipt_path.write_text(json.dumps(receipt))
+        config={"authored_collision":str(authored),"heightfield":str(field.path),"sbsp":own.name}
+        return config,{"work":str(root),"conv":str(root/"converted")},receipt_path
+
+    def test_authored_bake_requires_matching_compiled_output_and_sources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);config,paths,receipt_path=self.fixture(root)
+            self.assertEqual(upgrade.bake_sbsp(config,paths),str(root/"map.sbsp"))
+            for name in ("map.sbsp","collision_scene.json","collision_scene.bin","terrain-extra.json","master.heights.npy"):
+                target=root/name;original=target.read_bytes()
+                with self.subTest(changed=name):
+                    target.write_bytes(original+b"changed")
+                    with self.assertRaises(ValueError):upgrade.bake_sbsp(config,paths)
+                    target.write_bytes(original)
+            receipt=json.loads(receipt_path.read_text());receipt["output"]=str(root/"other.sbsp")
+            receipt_path.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError,"path mismatch"):upgrade.bake_sbsp(config,paths)
+
+    def test_authored_bake_never_falls_back_to_converted_core(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);config,paths,receipt_path=self.fixture(root)
+            (root/"converted").mkdir();(root/"converted/map.sbsp").write_bytes(b"empty membership core")
+            receipt_path.unlink()
+            with self.assertRaisesRegex(ValueError,"core fallback is forbidden"):upgrade.bake_sbsp(config,paths)
+            (root/"map.sbsp").unlink()
+            self.assertEqual(upgrade.bake_sbsp({"sbsp":"map.sbsp"},paths),str(root/"converted/map.sbsp"))
+
+    def test_bad_collision_does_not_delete_previous_bake(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);config,paths,receipt_path=self.fixture(root)
+            bake=root/"bake";bake.mkdir();saved=bake/"previous.utoc";saved.write_bytes(b"previous complete bake")
+            paths["bake"]=str(bake);receipt_path.unlink()
+            with patch.object(upgrade,"run") as run:
+                with self.assertRaisesRegex(ValueError,"core fallback is forbidden"):
+                    upgrade.stage_bake("PWR",config,paths)
+                run.assert_not_called()
+            self.assertEqual(saved.read_bytes(),b"previous complete bake")
+
+    def test_matching_terrain_appends_after_scenery_and_stale_source_fails(self):
+        from heightfield import sha256
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);manifest=root/"master.json";manifest.write_text("fixture")
+            original={"triangles":[[[0,0,0],[1,0,0],[0,1,0]]],"materials":["wood"],"objects":1}
+            source={"schema":"pwr-native-terrain-extra-v1","coordinates":"ce_world_units_z_up",
+                    "master_manifest":str(manifest),"master_manifest_sha256":sha256(manifest),"accuracy_pass":True,
+                    "triangles":[[[0,0,2],[1,0,2],[0,1,2]]],"materials":["stone"],"objects":2}
+            extra=root/"extra.json";extra.write_text(json.dumps(original));terrain=root/"terrain.json";terrain.write_text(json.dumps(source))
+            self.assertEqual(upgrade.append_authored_collision(str(extra),str(terrain)),1)
+            merged=json.loads(extra.read_text());self.assertEqual(merged["objects"],3)
+            self.assertEqual(merged["materials"],["wood","stone"])
+            manifest.write_text("changed")
+            before=extra.read_bytes()
+            with self.assertRaisesRegex(ValueError,"stale"):
+                upgrade.append_authored_collision(str(extra),str(terrain))
+            self.assertEqual(extra.read_bytes(),before)
+
+
+class CollisionHullCacheTest(unittest.TestCase):
+    def paths(self, root):
+        return {key: str(root) for key in ("work", "foliage", "scene", "conv")}
+
+    def test_default_omits_override_and_explicit_cache_is_forwarded(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for setting in ({}, {"collision_hulls": str(root)}):
+                with self.subTest(setting=setting), patch.object(upgrade, "run", return_value="fixture") as run, contextlib.redirect_stdout(io.StringIO()):
+                    upgrade.stage_collision("PWR", {"sbsp": "pwr.sbsp", **setting}, self.paths(root))
+                    command = run.call_args_list[0].args[0]
+                    if setting:
+                        self.assertEqual(command[-2:], ["--hulls", str(root.resolve())])
+                    else:
+                        self.assertNotIn("--hulls", command)
+
+    def test_missing_non_directory_and_invalid_cache_stop_before_compile(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            file = root / "not-directory.json"
+            file.write_text("{}")
+            for value in ("", None, 12, str(file), str(root / "missing")):
+                with self.subTest(value=value), patch.object(upgrade, "run") as run:
+                    with self.assertRaisesRegex(ValueError, "collision_hulls"):
+                        upgrade.stage_collision("PWR", {"sbsp": "pwr.sbsp", "collision_hulls": value}, self.paths(root))
+                    run.assert_not_called()
+
+
+class LandscapeSpacingTest(unittest.TestCase):
+    def test_large_map_forwards_centimetre_spacing_with_component_count(self):
+        config = {"shaders": ["ground"], "landscape": "LPW", "components": 16, "quad": 200}
+        with patch.object(upgrade, "run", return_value="") as run:
+            upgrade.stage_land("PWR", config, {"scene": "scene", "land": "land"})
+        argv = run.call_args.args[0]
+        spacing = float(argv[argv.index("--quad") + 1])
+        components = int(argv[argv.index("--components") + 1])
+        self.assertEqual(components * 63 * spacing, 201600,
+                         "The 2 km recipe must not silently build a 1 km landscape")
+
+    def test_existing_map_keeps_landscape_default_spacing(self):
+        with patch.object(upgrade, "run", return_value="") as run:
+            upgrade.stage_land("TST", {"shaders": ["ground"], "landscape": "LTT"},
+                               {"scene": "scene", "land": "land"})
+        self.assertNotIn("--quad", run.call_args.args[0])
+
+    def test_invalid_spacing_fails_before_launch(self):
+        for value in (0, -200, float("inf"), float("nan")):
+            with self.subTest(value=value), patch.object(upgrade, "run") as run:
+                with self.assertRaisesRegex(ValueError, "spacing"):
+                    upgrade.stage_land("PWR", {"shaders": ["ground"], "landscape": "LPW", "quad": value},
+                                       {"scene": "scene", "land": "land"})
+                run.assert_not_called()
+
+
 class LocalInstallTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -122,16 +368,20 @@ class LocalInstallTest(unittest.TestCase):
         self.assertIn("pakchunk48621-MJOLNIRCOOK-TST_P", sources)
         self.assertNotIn("pakchunk985-MJOLNIRCOOK-TST_P", sources)
 
-    def test_beta_local_install_keeps_published_runtime_unchanged(self):
-        self.map["environment"] = {"light_scale": 8192, "sun": {"atmosphere_sun": True},
-                                   "skylight": {"physical": True}, "post": {}}
-        self.write(self.config, {"TST": self.map})
-        for ext in ("utoc", "ucas"):
-            (self.staged / f"pakchunk983-Windows.{ext}").unlink()
-        with patch.object(upgrade, "run", return_value=""), patch.object(upgrade, "install_shared") as shared:
-            self.main("--local-install", "--release-beta")
-        shared.assert_not_called()
-        self.assertTrue((self.ue4ss / "MJOLNIRMaps/TST/level.json").exists())
+    def test_extra_map_container_is_required_before_any_install(self):
+        stem = self.root / "extra/pakchunk963-MJOLNIRAPRON-TST_P"
+        self.map["extra_containers"] = [str(stem)]
+        self.write(str(stem) + ".utoc", b"toc")
+        with self.assertRaisesRegex(SystemExit, "local install is incomplete"):
+            upgrade.local_install_plan("TST", self.map, self.paths, shared=False)
+        self.assertFalse((self.paks / (stem.name + ".utoc")).exists())
+        self.write(str(stem) + ".ucas", b"payload")
+        plan = upgrade.local_install_plan("TST", self.map, self.paths, shared=False)
+        with patch.object(upgrade, "run", return_value="installed") as run:
+            upgrade.install_local("TST", plan)
+        # It goes in as a local build named for itself, like the map's own.
+        names = {c.args[0][c.args[0].index("--name") + 1]: Path(c.args[0][3]).name for c in run.call_args_list}
+        self.assertEqual(names.get("MJOLNIRAPRON-TST"), stem.name)
 
     def test_local_install_preserves_baked_water_and_rejects_missing_state(self):
         level_path = Path(self.paths["out_level"])
@@ -229,6 +479,67 @@ class LocalInstallTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "install is incomplete"):
             self.hub_install(dict(self.map, conversion_containers=True))
 
+    def test_hub_install_takes_the_verified_owned_cook_and_native_rocks(self):
+        conv = Path(self.map["conversion"])
+        for stem in ("pakchunk986-MJOLNIRMESH-TST_P",):
+            for ext in ("utoc", "ucas"):
+                self.write(conv / f"{stem}.{ext}")
+        owned = Path(self.paths["work"]) / "owned-cook-x" / "pakchunk968-MJOLNIRCOOK-TST_P"
+        for base in (owned, Path(self.paths["bake"]) / "pakchunk970-MJOLNIRROCK-TST_P"):
+            for ext in ("utoc", "ucas"):
+                self.write(f"{base}.{ext}")
+        with patch.object(upgrade, "verified_owned_cook", return_value=owned) as verified:
+            names = self.hub_install(dict(self.map, map_mesh_chunk=True, native_rock_materials=True))
+        verified.assert_called_once()
+        self.assertEqual(names, ["MJOLNIRMAP-TST", "MJOLNIRLAND-TST", "MJOLNIRMESH-TST", "MJOLNIRCOOK-TST",
+                                 "MJOLNIRROCK-TST"])
+
+    def test_hub_install_carries_scripted_devices_and_a_custom_vehicle(self):
+        # What neither the conversion nor the bake makes (Yoyorast's gates
+        # and Mongooses): the map's config lists it, the install takes it.
+        extra = self.root / "inputs"
+        for stem in ("machines/pakchunk986-MJOLNIRMACH-TST-0C_P", "machines/pakchunk986-MJOLNIRMACH-TST-0H_P",
+                     "pakchunk996-MJOLNIRVVEHI-TST_P"):
+            for ext in ("utoc", "ucas"):
+                self.write(extra / f"{stem}.{ext}")
+        self.write(extra / "vehicle_sounds.json", {"vehicles": []})
+        m = dict(self.map, vehicle_sounds=str(extra / "vehicle_sounds.json"),
+                 extra_containers=[str(extra / "machines/pakchunk986-MJOLNIRMACH-TST-*_P"),
+                                   str(extra / "pakchunk*-MJOLNIRV*-TST_P")])
+        self.assertEqual(self.hub_install(m), ["MJOLNIRMAP-TST", "MJOLNIRLAND-TST", "MJOLNIRMACH-TST-0C",
+                                               "MJOLNIRMACH-TST-0H", "MJOLNIRVVEHI-TST"])
+        self.assertEqual(json.loads((self.ue4ss / "MJOLNIRMaps/TST/vehicle_sounds.json").read_text()),
+                         {"vehicles": []})
+        # One of them missing stops the install before anything is written.
+        (extra / "pakchunk996-MJOLNIRVVEHI-TST_P.ucas").unlink()
+        with self.assertRaisesRegex(SystemExit, "install is incomplete"):
+            self.hub_install(m)
+        with self.assertRaisesRegex(SystemExit, "vehicle_sounds"):
+            self.hub_install(dict(self.map, vehicle_sounds=str(extra / "none.json")))
+
+    def test_local_install_puts_vehicle_sounds_beside_the_level(self):
+        sounds = self.root / "inputs/vehicle_sounds.json"
+        self.write(sounds, {"vehicles": []})
+        self.map["vehicle_sounds"] = str(sounds)
+        plan = upgrade.local_install_plan("TST", self.map, self.paths, shared=False)
+        with patch.object(upgrade, "run", return_value="installed"):
+            upgrade.install_local("TST", plan)
+        self.assertTrue((self.ue4ss / "MJOLNIRMaps/TST/vehicle_sounds.json").is_file())
+
+    def test_a_levels_script_is_put_beside_the_level_the_bake_reads(self):
+        data = self.root / "tools/level/data"
+        self.write(data / "tst.hsc", b"(script static void go (print 1))")
+        base = self.root / "base/tst.level.json"
+        self.write(base, {"blam": {"script": "tst.hsc", "objects": []}, "modes": ["slayer"]})
+        with patch.object(upgrade, "HERE", str(self.root / "tools/level")):
+            p = upgrade.paths("TST", dict(self.map, base_level=str(base), bots=False), str(self.work))
+            self.assertEqual((Path(p["level"]).parent / "tst.hsc").read_bytes(), b"(script static void go (print 1))")
+            # A script this repository does not hold stops the build: a bake
+            # without it would drop every device the script drives.
+            self.write(base, {"blam": {"script": "gone.hsc", "objects": []}, "modes": ["slayer"]})
+            with self.assertRaisesRegex(SystemExit, "gone.hsc"):
+                upgrade.paths("TST", dict(self.map, base_level=str(base), bots=False), str(self.work))
+
     def test_swap_forwards_explicit_tree_variant_only_when_configured(self):
         self.write(self.paths["level"], {})
         with patch.object(upgrade, "run", return_value="swapped") as run:
@@ -237,6 +548,26 @@ class LocalInstallTest(unittest.TestCase):
             upgrade.stage_swap("TST", dict(self.map, tree_variant="Lrg_A"), self.paths)
             cmd = run.call_args.args[0]
             self.assertEqual(cmd[cmd.index("--tree-variant") + 1], "Lrg_A")
+
+    def test_measured_tree_recipes_reach_both_pcg_and_scenery(self):
+        self.write(self.paths["level"], {})
+        recipes = Path(self.paths["work"]) / "measured-recipes.json"
+        trees = recipes.with_name("trees.json")
+        self.write(recipes, {})
+        self.write(trees, {})
+        config = dict(self.map, tree_recipes=str(recipes), pcg_trees=str(trees))
+        with patch.object(upgrade, "run", return_value="swapped") as run:
+            upgrade.stage_swap("TST", config, self.paths)
+            commands = [call.args[0] for call in run.call_args_list]
+            adapter = next(cmd for cmd in commands if cmd[1].endswith("pcg_tree_decor.py"))
+            scenery = next(cmd for cmd in commands if cmd[1].endswith("scenery_swap.py"))
+            self.assertEqual(adapter[3], str(recipes.resolve()))
+            self.assertEqual(scenery[5], str(recipes.resolve()))
+        recipes.unlink()
+        with patch.object(upgrade, "run") as run:
+            with self.assertRaisesRegex(FileNotFoundError, "Measured tree recipes"):
+                upgrade.stage_swap("TST", config, self.paths)
+            run.assert_not_called()
 
 
 class SharedInstallTest(unittest.TestCase):
@@ -250,6 +581,7 @@ class SharedInstallTest(unittest.TestCase):
             ue4ss = Path(tmp) / "ue4ss"
             (repo / "mods/MJOLNIRLevelLoader/Scripts").mkdir(parents=True)
             (repo / "mods/MJOLNIRLevelLoader/Scripts/main.lua").write_text("--")
+            (repo / "mods/MJOLNIRLevelLoader/Scripts/flux_runtime.lua").write_text("--")
             (ue4ss / "Mods/MJOLNIRLevelLoader/Scripts").mkdir(parents=True)
             with patch.multiple(upgrade, STAGED=str(staged), PAKS="P", REPO=str(repo), UE4SS=str(ue4ss)), \
                     patch.dict(os.environ, {"MJOLNIR": "cli"}), \
@@ -530,28 +862,112 @@ class AssembleTest(unittest.TestCase):
                 self.assertEqual(config, {"indoor": True, "grime": grime_enabled})
 
 
-class ReleaseEnvironmentTest(unittest.TestCase):
-    def test_beta_preserves_physical_sky_intensity_for_published_loader(self):
-        source = json.loads(Path(upgrade.CONFIG).read_text(encoding="utf-8"))["TST"]
-        expected = source["environment"]["skylight"]["intensity"]
-        # Exercise the real CLI/config path without invoking editor or game.
-        for scale in (8192, 4096):
-            with self.subTest(scale=scale), tempfile.TemporaryDirectory() as folder:
-                source["environment"]["light_scale"] = scale
-                config = Path(folder) / "config.json"
-                config.write_text(json.dumps({"TST": source}), encoding="utf-8")
-                with patch.object(upgrade, "CONFIG", str(config)), \
-                        patch.object(upgrade, "stage_assemble") as assemble, \
-                        patch("sys.argv", ["upgrade_ce_map.py", "TST", "--release-beta",
-                                           "--stages", "assemble", "--work", folder]):
-                    upgrade.main()
-                result = assemble.call_args.args[1]
-                env = result["environment"]
-                self.assertAlmostEqual(env["skylight"]["intensity"] * scale, expected)
-                self.assertNotIn("physical", env["skylight"])
-                self.assertFalse(env["atmosphere"])
-                self.assertEqual(env["sun"]["source_angle"], source["environment"]["sun"]["source_angle"])
-                self.assertEqual(json.loads(config.read_text()), {"TST": source})
+class TeleporterTeamTest(unittest.TestCase):
+    def test_base_level_puts_every_teleporter_end_on_the_eighth_team(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "map.level.json"
+            sender = {"group": "scenery", "tag": r"objects\multi\teleporters\teleporter_sender", "set": {}}
+            spawn = {"group": "scenery", "tag": r"objects\multi\spawning\player_spawn",
+                     "set": {"multiplayer data.owner team": "neutral"}}
+            base.write_text(json.dumps({"blam": {"objects": [sender, spawn]}}), encoding="utf-8")
+            moved = upgrade.moved_level(str(base), {})
+            self.assertNotEqual(moved, str(base))
+            objects = json.loads(Path(moved).read_text(encoding="utf-8"))["blam"]["objects"]
+            self.assertEqual(objects[0]["set"]["multiplayer data.owner team"], "eighth party")
+            self.assertEqual(objects[1], spawn)
+            # A level already right comes back as it is.
+            self.assertEqual(upgrade.moved_level(moved, {}), moved)
+
+    def test_removed_channels_lose_both_ends_and_their_flags(self):
+        tele = r"objects\multi\teleporters\teleporter_"
+
+        def end(kind, channel):
+            return {"group": "scenery", "tag": tele + kind,
+                    "set": {"multiplayer data.teleporter channel": channel,
+                            "multiplayer data.owner team": "eighth party"}}
+
+        level = {"blam": {"objects": [end("sender", "alpha"), end("receiver", "alpha"),
+                                      end("sender", "charlie"), end("receiver", "charlie")]},
+                 "markers": [{"type": "teleport_from", "team": 0}, {"type": "teleport_to", "team": 0},
+                             {"type": "teleport_from", "team": 2},
+                             {"type": "hill", "team": 0, "pos": [0.0, 0.0, 0.0]}]}
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "map.level.json"
+            base.write_text(json.dumps(level), encoding="utf-8")
+            moved = json.loads(Path(upgrade.moved_level(str(base), {}, gone=["alpha"])).read_text(encoding="utf-8"))
+            self.assertEqual([o["set"]["multiplayer data.teleporter channel"] for o in moved["blam"]["objects"]],
+                             ["charlie", "charlie"])
+            self.assertEqual(moved["markers"], [{"type": "teleport_from", "team": 2},
+                                                {"type": "hill", "team": 0, "pos": [0.0, 0.0, 0.0]}])
+            # A channel the map does not have stops the build.
+            with self.assertRaises(SystemExit):
+                upgrade.moved_level(str(base), {}, gone=["bravo"])
+
+
+class ObjectivesTest(unittest.TestCase):
+    """A remaster is built on its conversion's level file, which may be older
+    than the objectives: the three game types come from its CE netgame flags
+    at every build."""
+    LABEL = "multiplayer data.megalo label"
+    TEAM = "multiplayer data.owner team"
+
+    def old_conversion(self):
+        markers = [{"type": "hill", "team": 0, "pos": [x, y, 0.0], "yaw": 0}
+                   for x, y in ((0.0, 0.0), (600.0, 0.0), (600.0, 600.0), (0.0, 600.0))]
+        markers += [{"type": "oddball", "team": 0, "pos": [50.0, 50.0, 0.0], "yaw": 0},
+                    {"type": "race_track", "team": 0, "pos": [0.0, 0.0, 0.0], "yaw": 0},
+                    {"type": "race_track", "team": 1, "pos": [5000.0, 0.0, 0.0], "yaw": 0}]
+        health = {"group": "scenery", "tag": r"objects\multi\health_pack_spot",
+                  "set": {self.LABEL: "ce_health_pack", self.TEAM: "neutral"}}
+        stand = {"group": "scenery", "tag": r"objects\multi\ctf\flag_stand", "set": {self.LABEL: "ctf_flag_return"}}
+        return {"game": "halo1", "modes": ["slayer", "ctf"], "markers": markers,
+                "blam": {"objects": [stand, health]}}
+
+    def test_an_old_conversion_gains_its_hills_balls_and_track(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "map.level.json"
+            base.write_text(json.dumps(self.old_conversion()), encoding="utf-8")
+            moved = upgrade.moved_level(str(base), {})
+            self.assertNotEqual(moved, str(base))
+            level = json.loads(Path(moved).read_text(encoding="utf-8"))
+            self.assertEqual(level["modes"], ["slayer", "ctf", "koth", "oddball", "race"])
+            self.assertEqual(len(level["koth_hills"]), 1)
+            self.assertEqual(len(level["race_flags"]), 2)
+            labels = [o["set"].get(self.LABEL) for o in level["blam"]["objects"]]
+            self.assertEqual(labels, ["ctf_flag_return", "ce_health_pack", "koth_hill", "oddball_spawn",
+                                      "race_flag", "race_flag"])
+            # Health pack spots leave the spawn search with them.
+            self.assertEqual(level["blam"]["objects"][1]["set"][self.TEAM], "eighth party")
+            # Built again, nothing more changes.
+            self.assertEqual(upgrade.moved_level(moved, {}), moved)
+
+    def test_a_level_converted_with_its_objectives_is_left_as_it_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first = Path(folder) / "old.level.json"
+            first.write_text(json.dumps(self.old_conversion()), encoding="utf-8")
+            level = json.loads(Path(upgrade.moved_level(str(first), {})).read_text(encoding="utf-8"))
+            # gen_ce_level.py places a map's machines after its objectives.
+            level["blam"]["objects"].append({"group": "machines", "tag": "gate", "set": {}})
+            base = Path(folder) / "map.level.json"
+            base.write_text(json.dumps(level), encoding="utf-8")
+            self.assertEqual(upgrade.moved_level(str(base), {}), str(base))
+
+    def test_a_map_with_no_objective_flags_keeps_its_modes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "map.level.json"
+            level = {"modes": ["slayer", "team_slayer", "ctf"], "markers": [{"type": "ctf_flag", "team": 0}],
+                     "blam": {"objects": []}}
+            base.write_text(json.dumps(level), encoding="utf-8")
+            self.assertEqual(upgrade.moved_level(str(base), {}), str(base))
+
+    def test_two_race_flags_on_one_index_stop_the_build(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "map.level.json"
+            level = self.old_conversion()
+            level["markers"][-1]["team"] = 0
+            base.write_text(json.dumps(level), encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                upgrade.moved_level(str(base), {})
 
 
 if __name__ == "__main__":

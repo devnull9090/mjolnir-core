@@ -414,6 +414,26 @@ export interface CrashReport {
   created_at: string;
 }
 
+/** Developer logs one player sent from the launcher. Admin-only. */
+export interface LogReport {
+  id: string;
+  user: { id: string; name: string; username: string };
+  /** The player's own words: what happened, and roughly when. */
+  note: string | null;
+  launcher_version: string | null;
+  file_count: number;
+  /** The files' bytes before zipping. */
+  raw_bytes: number | null;
+  /** The sender's offset from UTC in minutes, east positive: their logs are local time. */
+  utc_offset_minutes: number | null;
+  /** The sender's clock when sending, as they read it. */
+  sent_local: string | null;
+  /** Size of the stored zip; null until it is uploaded. */
+  bundle_bytes: number | null;
+  has_bundle: boolean;
+  created_at: string;
+}
+
 /** One field edit as a release's changes.json declares it. */
 export interface DeclaredField {
   field: string;
@@ -708,12 +728,83 @@ export interface Lobby {
   created_at: string;
 }
 
+/** A game found by its join code or id (GET /lobbies/{key}). */
+export interface SharedLobby extends Lobby {
+  /** A private game: in no listing, found only by its code. */
+  unlisted: boolean;
+  /** Its join code, or null on a game registered before codes. */
+  code: string | null;
+}
+
 export interface LobbyQuery {
   map?: string;
   game_type?: string;
   version?: string;
   has_space?: boolean;
   max_ping?: number;
+}
+
+// ── Public match history (/api/v1/matches) ───────────────────────────
+
+export type MatchOutcome = "win" | "loss" | "draw";
+export type MatchEndReason = "round_over" | "game_over" | "abandoned";
+
+export interface MatchLinkedUser {
+  id: string;
+  name: string;
+  avatar_url: string | null;
+}
+
+export interface MatchPodiumSeat {
+  index: number;
+  name: string;
+  team: "red" | "blue" | null;
+  score: number;
+  kills: number;
+  deaths: number;
+  place: number;
+  outcome: MatchOutcome | null;
+  user: MatchLinkedUser | null;
+}
+
+export interface MatchSummary {
+  id: string;
+  map_code: string;
+  map_title: string | null;
+  map_slug: string | null;
+  map_cover_url: string | null;
+  game_type: string;
+  team_game: boolean;
+  score_to_win: number | null;
+  started_at: string;
+  ended_at: string;
+  duration_ms: number;
+  end_reason: MatchEndReason;
+  red_score: number | null;
+  blue_score: number | null;
+  winner: string | null;
+  winner_name: string | null;
+  winner_user: MatchLinkedUser | null;
+  player_count: number;
+  event_count: number;
+  host: string;
+  podium: MatchPodiumSeat[];
+}
+
+export interface MatchQuery {
+  map?: string;
+  game_type?: string;
+  player?: string;
+  user?: string;
+  before?: string;
+  limit?: number;
+  /** Only matches with 2+ players where someone scored or killed. */
+  real?: boolean;
+}
+
+export interface MatchList {
+  matches: MatchSummary[];
+  next: string | null;
 }
 
 /** The display names of the game types MJOLNIR's variants implement. */

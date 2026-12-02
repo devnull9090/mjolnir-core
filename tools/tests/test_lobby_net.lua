@@ -144,4 +144,50 @@ eq(Net.toClients("vote", "v"), 2, "no game state: a repeat still sent")
 eq(walks, 5, "no game state: a repeat reuses the fresh walk")
 readable = true
 
+-- What a guest reads out of a message: an empty last field is an empty
+-- string, and a field the host never sent is nil. The settings line the
+-- start carries rests on that (#471): empty is "the variant's own rules",
+-- absent is a host from before the field, whose last lobby line stands.
+local hooks = {}
+local guestPc = {
+    IsValid = function() return true end,
+    IsLocalController = function() return true end,
+    GetWorld = function() return { AuthorityGameMode = { IsValid = function() return false end } } end,
+}
+local guestEngine = {
+    IsValid = function() return true end,
+    GameViewport = { GameInstance = { LocalPlayers = { { PlayerController = guestPc } } } },
+}
+local guestEnv = setmetatable({
+    FindFirstOf = function(class) return class == "GameEngine" and guestEngine or nil end,
+    FindAllOf = function() return {} end,
+    FName = function(s) return s end,
+    print = function() end,
+    RegisterHook = function(name, fn) hooks[name] = fn end,
+    ExecuteInGameThread = function(fn) fn() end,
+}, { __index = _G })
+local Guest = assert(loadfile("mods/MJOLNIRLobby/Scripts/net.lua", "t", guestEnv))()
+eq(Guest.hook(), true, "the guest's hooks")
+eq(Guest.isHost(), false, "a guest is not the host")
+local got
+Guest.on("starting", function(fields) got = fields end)
+local function boxed(text)
+    return { get = function() return { ToString = function() return text end } end }
+end
+local function deliver(text)
+    got = nil
+    hooks["/Script/Engine.PlayerController:ClientMessage"](nil, boxed(text), boxed("MJOLNIR"))
+    return assert(got, "the guest handled " .. tostring(text))
+end
+local sent = #c.received
+eq(Net.toClients("starting", "BGL", "rel", "slayer", "kit=1;time_limit=10"), 2, "a start with settings")
+eq(Net.toClients("starting", "BGL", "rel", "slayer", ""), 2, "a start with the variant's own rules")
+eq(Net.toClients("starting", "BGL", "rel", "slayer"), 2, "a start from before the field")
+local start = deliver(c.received[sent + 1])
+eq(start[1], "BGL", "the map")
+eq(start[3], "slayer", "the game type")
+eq(start[4], "kit=1;time_limit=10", "the settings line comes with the start")
+eq(deliver(c.received[sent + 2])[4], "", "an empty line arrives empty, not missing")
+eq(deliver(c.received[sent + 3])[4], nil, "a start without the field has none")
+
 print("test_lobby_net: ok")

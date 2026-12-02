@@ -8,6 +8,8 @@
 #   CODE   three characters, the new scenario's codename (e.g. BGL)
 #   CE_NATIVE_DETAIL=<facility-detail.gltf> opts TST into a complementary
 #   authored render-only mesh; CE_SURFACE_LIBRARY must name its palette.
+#   FROZEN_HEIGHTFIELD=<runtime-master.json> opts water shore/depth UVs into
+#   verified runtime terrain and local river elevations (pre-offset metres).
 #
 # Steps, each a tool of its own:
 #
@@ -137,6 +139,11 @@ else
       [ -n "${HALO2UE_RESOURCES:-}" ] && exporter_args+=(--resources "$HALO2UE_RESOURCES")
       [ -n "${HALO2UE_REFERENCE_MAPS:-}" ] && exporter_args+=(--reference-maps "$HALO2UE_REFERENCE_MAPS")
       "$exporter" --map "$src" --out "$staging" "${exporter_args[@]}"
+      # halo2ue does not stage the scenario's starting equipment: read it from
+      # the map (what players spawn holding in each game type; a protected map
+      # this cannot read converts without one, and spawns the variant's kit).
+      python "$here/ce_starting_equipment.py" "$src" "$staging" ||
+        echo "  no starting equipment read from $src: players spawn with the variant's own kit" >&2
       ;;
   esac
 fi
@@ -156,15 +163,37 @@ if [ -e "$staging/bsp/collision_1.json" ]; then
   echo "note: $name has more than one BSP; only BSP 0 is converted" >&2
 fi
 
+ue_editor="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
+cook="${CE_COOK:-$([ -x "$ue_editor" ] && echo 1 || echo 0)}"
+
 echo "== 2/6 collision"
 # Halo 2's turning parts (antennas, wheels, fans) as machines of the
 # simulation's own, whose collision turns with them
 # (tools/level/h2_machines.py, containers pakchunk986-MJOLNIRMACH-<CODE>-*):
 # their collision stays out of the BSP.
 machine_args=()
+breakable=0
 if [ "$source_game" = halo2_mcc ]; then
   MJOLNIR="$mjolnir" python "$here/h2_machines.py" "$staging" "$code" "$out/machines" --mjolnir "$mjolnir"
   machine_args=(--sim-machines "$out/machines/machines.json")
+  # The props Halo 2's tags let players destroy (Lockout's power modules,
+  # the fusion coils, pallets: tools/level/h2_breakable_props.py), each a
+  # crate of the simulation's own, its crate tags beside the machines'
+  # (pakchunk986-MJOLNIRMACH-<CODE>-PROP-*). Their collision stays out of the
+  # BSP and their copies out of the merged meshes (step 3); their own meshes
+  # need the cook, so without it they stay static as before.
+  if [ -n "$out" ]; then
+    rm -f -- "$out"/props/*.gltf "$out"/props/*.bin "$out"/props/*.json "$out"/machines/pakchunk986-MJOLNIRMACH-"$code"-PROP-*
+  fi
+  if [ "$cook" = "1" ]; then
+    python "$here/h2_breakable_props.py" plan "$staging" "$out/props" --code "$code"
+    if python -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))['types'] else 1)" "$out/props/plan.json"; then
+      breakable=1
+      machine_args+=(--extra "$out/props/collision.json")
+      python "$here/h2_breakable_props.py" tags "$out/props" "$out/machines" --code "$code" \
+        --paks "$HCE_PAKS" --cli "$mjolnir" --sounds "$staging/sounds_out"
+    fi
+  fi
 fi
 # The scenery's collision models (rocks, trees), as surfaces the Havok MOPP
 # covers, and the surface materials: grass split from sand and dirt, a
@@ -181,11 +210,19 @@ bsp_args=(--bsp-index 0)
 [ "${CANVAS_BSPS:-0}" = "1" ] && bsp_args=()
 rm -f -- "$out/$name.sbsp.breakables.json"
 "$mjolnir" level collision "$collision" --out "$out/$name.sbsp" --own-bsp "${bsp_args[@]}" "${delta_args[@]}"
+# Halo 2's machines that move in parts (doors, platforms, gears of several
+# parts: staging's `h2_door`) as machines of the simulation's own, one a
+# part, their collision with them (tools/level/h2_door_machines.py; their
+# containers beside the turning parts', installed with them). The positions
+# follow the map's move (the transform `level collision` just wrote).
+door_scene_args=()
+if [ "$source_game" = halo2_mcc ]; then
+  MJOLNIR="$mjolnir" python "$here/h2_door_machines.py" "$staging" "$code" "$out/machines"     --transform "$out/$name.sbsp.transform.json" --mjolnir "$mjolnir"
+  door_scene_args=(--doors)
+fi
 
 echo "== 3/6 terrain mesh and materials"
 delta="$(python -c "import json,sys; d=json.load(open(sys.argv[1]))['delta']; print(f'{d[0]*304.8},{-d[1]*304.8},{d[2]*304.8}')" "$out/$name.sbsp.transform.json")"
-ue_editor="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
-cook="${CE_COOK:-$([ -x "$ue_editor" ] && echo 1 || echo 0)}"
 if [ -n "${CE_NATIVE_DETAIL:-}" ]; then
   [ "$code" = "TST" ] || { echo "CE_NATIVE_DETAIL is currently supported for TST only" >&2; exit 2; }
   [ "$cook" = "1" ] || { echo "CE_NATIVE_DETAIL requires CE_COOK=1" >&2; exit 2; }
@@ -202,13 +239,22 @@ if [ "$cook" = "1" ]; then
   # transparent pieces their precision when they shared one.
   # A Halo 2 gear that turns (Ascension's antennas) is a mesh of its own,
   # scene_machine_<k>.gltf, which the level loader turns.
-  [ -n "$out" ] && rm -f -- "$out"/scene_machine_*.gltf "$out"/scene_machine_*.bin "$out"/scene_machine_*.motion.json
+  [ -n "$out" ] && rm -f -- "$out"/scene_machine_*.gltf "$out"/scene_machine_*.bin "$out"/scene_machine_*.motion.json "$out"/scene_machine_*.door.json
   python "$here/merge_ce_scene.py" "$staging" "$out/scene.gltf" --translucent "$out/scene_translucent.gltf" \
     --sky "$out/scene_sky.gltf" --occluders "$out/scene_occluders.gltf" --lights "$out/scene_lights.json" \
-    --machines "$out/scene_machine"
+    --machines "$out/scene_machine" "${door_scene_args[@]}"
   # Breakable glass (Halo 2): each sheet `level collision` made breakable gets
   # mesh slots of its own, which the level loader hides when the game breaks it.
   [ -f "$out/$name.sbsp.breakables.json" ] && python "$here/split_breakable_glass.py" "$out/scene_translucent.gltf" "$out/$name.sbsp.breakables.json"
+  # Halo 2's planar fog belongs to the clusters its BSP puts in it, not to
+  # everything under the plane (Headlong's harbour water, not the dry rooms
+  # below its height): the other clusters' surfaces, and the breakable props
+  # standing in them, take copies of their materials without it.
+  if [ "$source_game" = halo2_mcc ]; then
+    fog_props_args=()
+    [ "$breakable" = "1" ] && fog_props_args=(--props "$out/props/plan.json")
+    python "$here/split_planar_fog.py" "$staging" "$out/scene.gltf" "$out/scene_translucent.gltf" "${fog_props_args[@]}"
+  fi
   machine_gltfs=()
   machine_jobs=()
   for g in "$out"/scene_machine_*.gltf; do
@@ -283,16 +329,59 @@ if [ "$cook" = "1" ]; then
   root="$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['root'])" "$out/materials.spec.json")"
   root="${root%%[[:space:]]}"   # Windows Python ends its lines with CRLF
   leaf="${root##*/}"
+  # The breakable props (step 2) leave the merged meshes, now the spec has
+  # their slots: their triangles collapse to a point (remove_placed_props.py),
+  # so the mesh keeps its slots. Each type's own mesh, in the prop's own space,
+  # goes into the map's mesh container beside the terrain.
+  prop_jobs=()
+  if [ "$breakable" = "1" ]; then
+    asset_args=()
+    while IFS= read -r line; do
+      line="${line%%[[:space:]]}"
+      [ -n "$line" ] && asset_args+=(--asset "$line")
+    done < <(python -c "import json,sys; [print(t['asset']) for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
+    for f in scene scene_translucent; do
+      python "$here/remove_placed_props.py" "$staging" "$out/$f.gltf" "$out/$f.gltf" "${asset_args[@]}" | tail -1
+    done
+    # (The package root is added here: passed to Python as an argument,
+    # Git Bash rewrote /Game/... into a Windows path.)
+    while IFS= read -r line; do
+      line="${line%%[[:space:]]}"
+      [ -n "$line" ] && prop_jobs+=("${line%=*}=$root/${line##*=}")
+    done < <(python -c "import json,sys; [print(f\"{t['gltf']}={t['donor']}={t['mesh']}\") for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
+  fi
   native_detail_args=()
   [ -z "${CE_NATIVE_DETAIL:-}" ] || native_detail_args+=(--native-detail "$CE_NATIVE_DETAIL=basicshapes/cylinder=$root/SM_${leaf}_FacilityDetail")
+  heightfield_args=()
+  [ -z "${FROZEN_HEIGHTFIELD:-}" ] || heightfield_args+=(--heightfield "$FROZEN_HEIGHTFIELD")
+  # The parts of moving machines wear material instances cooked with the
+  # map (tools/level/machine_instances.py), when there is a cook to make them.
+  rm -f "$out/machines/instances.json"
+  if [ "$cook" = "1" ] && [ ${#machine_jobs[@]} -gt 0 ]; then
+    mkdir -p "$out/machines"
+    native_detail_args+=(--machine-instances "$out/machines/instances.json")
+  fi
   MSYS2_ARG_CONV_EXCL="/Game" python "$here/build_terrain_meshes.py" --paks "$HCE_PAKS" \
     --spec "$out/materials.spec.json" --out "$out" --name "$name" --offset "$delta" \
     --fallback "$terrain_material" --examples "$examples" \
-    --container "pakchunk986-MJOLNIRMESH-${code}_P" --placement "$staging/placement.json" "${native_detail_args[@]}" \
+    --container "pakchunk986-MJOLNIRMESH-${code}_P" --placement "$staging/placement.json" "${native_detail_args[@]}" "${heightfield_args[@]}" \
     "$out/scene.gltf=basicshapes/cylinder=$root/SM_${leaf}_Terrain" \
     "$out/scene_translucent.gltf=basicshapes/cone=$root/SM_${leaf}_Translucent" \
     "$out/scene_sky.gltf=basicshapes/sphere=$root/SM_${leaf}_Sky" \
-    "${machine_jobs[@]//MACHINE/$root/SM_${leaf}_Machine}"
+    "${machine_jobs[@]//MACHINE/$root/SM_${leaf}_Machine}" "${prop_jobs[@]}"
+  # Each moving Halo 2 machine's actor wears its part meshes, now they are
+  # placed (h2_door_machines.py actors: B40's elevator Blueprint cloned per
+  # machine, pakchunk987-MJOLNIRACT-<CODE>_P beside the machine tags).
+  # Each turning part's machine actor wears its mesh the same way
+  # (h2_machines.py actors: pakchunk987-MJOLNIRGEAR-<CODE>_P).
+  if [ -f "$out/machines/machines.json" ]; then
+    python "$here/h2_machines.py" actors "$staging" "$out/machines/machines.json" "$out/terrain.json" "$code" \
+      "$out/machines" --transform "$out/$name.sbsp.transform.json" --paks "$HCE_PAKS" --examples "$examples"
+  fi
+  if [ -f "$out/machines/doors.json" ]; then
+    python "$here/h2_door_machines.py" actors "$out/machines/doors.json" "$out/terrain.json" "$code" "$out/machines" \
+      --paks "$HCE_PAKS" --examples "$examples"
+  fi
   # The game's grass, tufts and shore stones on the map's ground
   # (scatter_foliage.py), beside the level file as <name>.foliage.bin; the
   # sea's height is the water mesh's, when the map has one. FOLIAGE=0 leaves
@@ -377,6 +466,10 @@ PY_SURFACE_CHECK
     cp -rf "$staging/sounds_out/." "$out/sounds_out/"
     MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds"       powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
   fi
+  if [ -f "$out/machines/instances.json" ]; then
+    MJ_CE_INSTANCES="$(cygpath -w "$out/machines/instances.json")" powershell -NoProfile -ExecutionPolicy Bypass \
+      -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script ..\\..\\tools\\level\\ce_vehicle_instances_editor.py | grep -E "editor exit|MJOLNIR vehicle instances"
+  fi
   cook_out="$(powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/cook.ps1")")"
   printf '%s\n' "$cook_out"
   # A failed cook leaves the last good one's chunk staged, and copying it
@@ -391,6 +484,10 @@ PY_SURFACE_CHECK
   # ambient sounds) cook into a chunk of their own (ce_material_spec.py
   # cook_chunk), which its map pack ships as MJOLNIRCOOK-<CODE>
   # (docs/map_distribution.md).
+  if [ -f "$out/machines/instances.json" ]; then
+    python "$here/machine_instances.py" check "$out/machines/instances.json" --mjolnir "$mjolnir" \
+      --chunk "$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['chunk'])" "$out/materials.spec.json" | tr -d '\r')"
+  fi
   chunk="$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['chunk'])" "$out/materials.spec.json")"
   chunk="${chunk%%[[:space:]]}"
   staged="$repo/unreal/MJOLNIRMaterials/Saved/StagedBuilds/Windows/Meteorite/Content/Paks"
@@ -414,6 +511,8 @@ echo "== 4/6 level file"
 sound_args=()
 [ -f "$out/sounds_out/sounds.json" ] && sound_args=(--sounds "$out/sounds_out")
 [ -f "$out/machines/machines.json" ] && sound_args+=(--machines "$out/machines/machines.json")
+[ -f "$out/machines/doors.json" ] && sound_args+=(--doors "$out/machines/doors.json")
+[ "$breakable" = "1" ] && sound_args+=(--physics-props "$out/props/physics_props.json")
 # TITLE="Yoyorast Island" names a custom map in the menus (stock maps have
 # theirs in gen_ce_level.py).
 title_args=()
@@ -454,7 +553,7 @@ if [ "$install" = "--install" ]; then
     cp -f "$stub" "$HCE_PAKS/$c.pak"
   done
   # Halo 2's machines (h2_machines.py), each tag a container of its own.
-  for f in "$out"/machines/pakchunk986-MJOLNIRMACH-"${code}"-*_P.utoc; do
+  for f in "$out"/machines/pakchunk986-MJOLNIRMACH-"${code}"-*_P.utoc "$out"/machines/pakchunk987-MJOLNIRACT-"${code}"_P.utoc "$out"/machines/pakchunk987-MJOLNIRGEAR-"${code}"_P.utoc; do
     [ -e "$f" ] || continue
     c="$(basename "$f" .utoc)"
     cp -f "$out/machines/$c.utoc" "$out/machines/$c.ucas" "$HCE_PAKS"/

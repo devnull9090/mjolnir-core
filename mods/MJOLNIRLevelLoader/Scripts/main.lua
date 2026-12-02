@@ -74,8 +74,28 @@ local VehicleSets = dofile(MOD_DIR .. "\\Scripts\\vehicle_sets.lua")
 -- CTF flags and team armour in their team's colours (Teams.init in
 -- initialize, once main.lua's helpers exist).
 local Teams = dofile(MOD_DIR .. "\\Scripts\\teams.lua")
+Teams.descriptors = dofile(MOD_DIR .. "\\Scripts\\mode_descriptors.lua")
+Teams.warfare = dofile(MOD_DIR .. "\\Scripts\\warfare.lua")
+-- The announcer's lines one at a time (playEvent); on Teams, as the file is
+-- at Lua's 200 locals.
+Teams.Announcer = dofile(MOD_DIR .. "\\Scripts\\announcer.lua")
+for id, descriptor in pairs(Teams.descriptors) do
+    Teams.TEAM_GAMES[id] = descriptor.teams
+    VariantSettings.VARIANT_SLOTS[id] = descriptor.slot
+end
 -- A load's steps spread over frames (spawnDecor).
 local Dress = dofile(MOD_DIR .. "\\Scripts\\dress.lua")
+-- What the last map load was doing, line by line on disk, for a crash
+-- (breadcrumbs.lua, tools/crash/analyze.py).
+local Crumbs = dofile(MOD_DIR .. "\\Scripts\\breadcrumbs.lua")
+Crumbs.init(MOD_DIR)
+local LOADER_VERSION = (function()
+    local f = io.open(MOD_DIR .. "\\mod.json", "rb")
+    if not f then return "?" end
+    local text = f:read("*a")
+    f:close()
+    return text:match('"version"%s*:%s*"([^"]+)"') or "?"
+end)()
 
 --- Installed maps live beside the mods, not in this mod's own folder (the
 --- launcher digests that to spot tampering): <ue4ss>\MJOLNIRMaps\<CODE>\,
@@ -241,7 +261,9 @@ local Current = {
     -- one mesh each.
     claimed = {},
     -- Level sounds that follow the game's volume sliders (spawnSounds):
-    -- { comp, gain, category, volume }, kept in step by syncVolumes.
+    -- { comp, gain, category, volume, key, mix }, kept in step by
+    -- syncVolumes; `key` is the sound's tag, its level in the player's own
+    -- mix (mixer.lua).
     volumed = {},
     -- CE material instances told the sun's illuminance (runtimeMaterial),
     -- for `mjolnir_light_scale`.
@@ -250,6 +272,9 @@ local Current = {
     -- source material, shared by every decor piece and foliage group that
     -- asks for the same values.
     scalarMids = {},
+    -- Decor material instances by spec and slot (applyMaterial), shared by
+    -- every piece that asks for the same material and changes it no further.
+    sharedMids = {},
     -- Baked decor pieces (MJDecor_<id>) given scalar instances in this
     -- world, by id: a reload puts back the mesh's own materials on these
     -- alone. A piece fresh from the world has its mesh's own already.
@@ -323,9 +348,11 @@ end
 function Current.lapStart()
     local now = os.clock()
     Current.laps = { at = now, started = now }
+    Crumbs.begin("world load", LOADER_VERSION)
 end
 
 function Current.lap(name)
+    Crumbs.done(name)
     local laps = Current.laps
     if not laps then return end
     local now = os.clock()
@@ -375,11 +402,18 @@ local function resetState()
     Current.soundSet = nil
     Current.sunMids = {}
     Current.scalarMids = {}
+    Current.sharedMids = {}
     Current.bakedMids = {}
     Current.foliageDressed = nil
     Current.rocksHidden = nil
     Current.broken = nil
     Current.breakPreloaded = nil
+    -- Machines and gears are found and dressed again in every world: a
+    -- second match on the same map has the same world name and new actors,
+    -- which the old state took for dressed (bare grid material).
+    Current.doors = nil
+    Current.gears = nil
+    Current.details = nil
     Current.dressGen = Current.dressGen + 1
     Current.dressing = false
     Current.dressQueue = nil
@@ -391,6 +425,7 @@ local function resetState()
     Current.world = nil
     Current.skyRecapture = nil
     Current.fluxPending = nil
+    Current.fluxRuntime = nil
     -- The console variables a level changed (the sun's shadows,
     -- spawnEnvironment) back as the game had them.
     if Current.cvars then
@@ -402,6 +437,8 @@ local function resetState()
         end)
         Current.cvars = nil
     end
+    -- The game's own flashlight back (flashlight.lua): a level raised it to its light scale.
+    if Current.restoreFlashlight then Current.restoreFlashlight() end
     -- The flags and Spartans of the last world (teams.lua).
     Teams.reset()
 end
@@ -410,6 +447,7 @@ local function clearActors()
     -- Reloads keep the world but replace its actors. Invalidate any pending
     -- capture before destroying them, and allow the replacement sky to capture.
     Current.skyRecapture = nil
+    Current.fluxRuntime = nil
     -- A dressing under way stops at its next step; a cleared world counts
     -- as dressed, so the watcher does not dress it again.
     Current.dressGen = Current.dressGen + 1
@@ -430,6 +468,7 @@ local function clearActors()
     Current.broken = nil
     Current.sunMids = {}
     Current.scalarMids = {}
+    Current.sharedMids = {}
     Current.movingSounds = {}
     Current.turning = {}
     Current.claimed = {}
@@ -577,6 +616,7 @@ local function resolveMesh(path)
         Resolved[path] = nil
     end
     if Unresolved[path] then return nil end
+    Crumbs.asset(path)
     -- A soft-path blocking load first: it hands back an object already in
     -- memory in ~0.03 ms and loads one in ~1 ms, where StaticFindObject
     -- took ~21 ms a path, loaded or not. Death Island's terrain resolves 124
@@ -1095,18 +1135,46 @@ local function runtimeMaterial(world, spec, name, target)
     return mid
 end
 
+--- A material spec as text, the same for equal specs: keys sorted.
+local function specKey(v)
+    if type(v) == "table" then
+        local keys = {}
+        for k in pairs(v) do keys[#keys + 1] = k end
+        table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        local parts = {}
+        for n, k in ipairs(keys) do parts[n] = tostring(k) .. "=" .. specKey(v[k]) end
+        return "{" .. table.concat(parts, ",") .. "}"
+    elseif type(v) == "number" then
+        return string.format("%.17g", v)
+    end
+    return string.format("%q", tostring(v))
+end
+
 --- One slot of applyMaterials: entry `i` of a material list made and set,
 --- counted in `st` ({ applied, failed, bounds }). A load sets a spawned
 --- piece's slots one at a time, a slice a frame (spawnDecorItem): CE
 --- terrain is up to 106 runtime materials on one mesh.
-local function applyMaterial(comp, entry, i, world, id, st)
+--- `shared`: the piece changes its materials no further (no pulse, tint or
+--- terrain shadows), so it takes the instance an earlier piece made from the
+--- same spec for the same slot. Every instance is a material of its own to
+--- the renderer: PWR's rocks drew with 1,010 instances (8 once shared), and
+--- hiding them saved 0.5-1.0 ms on a GTX 1080 Ti even looking at the ground.
+local function applyMaterial(comp, entry, i, world, id, st, shared)
     local mat, err
     if type(entry) == "string" and #entry > 0 then
         mat = resolveMesh(entry)
         err = "not found: " .. entry
     elseif type(entry) == "table" then
-        local ok, m, e = pcall(runtimeMaterial, world, entry, string.format("%s_%d", id, i - 1))
-        mat, err = ok and m or nil, ok and e or m
+        -- The slot is in the key: a landscape cut picks slots by number.
+        local key = shared and (specKey(entry) .. "#" .. (i - 1))
+        local have = key and Current.sharedMids[key]
+        if have and have:IsValid() then
+            mat = have
+        else
+            local ok, m, e = pcall(runtimeMaterial, world, entry, string.format("%s_%d", id, i - 1))
+            mat, err = ok and m or nil, ok and e or m
+            if key and mat then Current.sharedMids[key] = mat end
+        end
         -- A machine's moving part is drawn moved by its material (the CE
         -- device masters' World Position Offset), out past the mesh's own
         -- bounds: the spec's bounds_scale keeps the mesh drawn wherever the
@@ -1547,6 +1615,19 @@ local function spawnDecorItem(world, origin, item)
         -- (Effects.flux). Neither Flux's phantom material nor a component
         -- visible in scene captures alone reached its capture.
         if item.capture_only then comp:SetCastShadow(false) end
+        -- The CE sky (the spec's sky sections: SkyFollow) stays out of the
+        -- sky light's captures. The sky light's intensity carries the
+        -- level's light scale, set for a capture without it; a dome with a
+        -- bright horizon, captured, washed every Unreal-lit surface white
+        -- (Death Island's sand, grass and rocks once every map recaptured,
+        -- 2026-11-27). Blood Gulch's dome added nothing to its capture.
+        for _, m in ipairs(type(item.materials) == "table" and item.materials or {}) do
+            if type(m) == "table" and type(m.scalars) == "table" and (tonumber(m.scalars.SkyFollow) or 0) > 0 then
+                comp.bVisibleInReflectionCaptures = false
+                comp.bVisibleInRealTimeSkyCaptures = false
+                break
+            end
+        end
     end)
     if not okSetup then
         pcall(function() actor:K2_DestroyActor() end)
@@ -1580,8 +1661,9 @@ local function spawnDecorItem(world, origin, item)
     end
     if item.materials then
         local st = { applied = 0, failed = 0, bounds = 1.0 }
+        local shared = not item.pulse and not item.tint and not isTerrain(item)
         for i, entry in ipairs(type(item.materials) == "table" and item.materials or {}) do
-            jobs[#jobs + 1] = function(comp) applyMaterial(comp, entry, i, world, id, st) end
+            jobs[#jobs + 1] = function(comp) applyMaterial(comp, entry, i, world, id, st, shared) end
         end
         jobs[#jobs + 1] = function(comp)
             local nApplied, nFailed = materialsDone(comp, id, st)
@@ -1635,7 +1717,7 @@ local function spawnDecorItem(world, origin, item)
         if actor:IsValid() then job(actor.StaticMeshComponent) end
     end
     if Current.dressQueue then
-        Current.dressQueue.add(jobs, run)
+        Current.dressQueue.add(jobs, run, "decor pieces")
     else
         for _, job in ipairs(jobs) do run(job) end
     end
@@ -1717,6 +1799,29 @@ local function spawnEnvironment(world)
                 if type(coast) == "table" then
                     set["r.Lumen.Reflections.MaxRayIntensity"] = tonumber(coast.max_ray) or 2
                 end
+                -- `environment.reflections.depth_thickness`: how thick a
+                -- reflection's screen trace takes what is on screen to be.
+                -- At the engine's 0.005 a ray passing behind a shoreline
+                -- sapling gave up and fell back to the sky: a bright column
+                -- stood in the lake above every tree in front of it (Pelican
+                -- Warfare's headwater, 2026-11-21). At 0.03 the tree is solid
+                -- to the ray and the water mirrors it.
+                local reflections = env.reflections
+                if type(reflections) == "table" and tonumber(reflections.depth_thickness) then
+                    set["r.Lumen.Reflections.HierarchicalScreenTraces.RelativeDepthThickness"] =
+                        tonumber(reflections.depth_thickness)
+                end
+                -- `environment.reflections.trace_radius` (cm): with hardware ray
+                -- tracing, Lumen gives surfaces their lighting cards only within
+                -- the ray tracing culling radius, and the game ships it at -1.
+                -- So no surface had cards: a reflection ray that left the screen
+                -- found the terrain unlit and fell through to the sky, and the
+                -- lake drew a pale column behind every sapling in front of it
+                -- (Pelican Warfare's headwater, 2026-11-23; thickness did not
+                -- help). 300 m cleared it for 0.05-0.09 ms a frame at 4K.
+                if type(reflections) == "table" and tonumber(reflections.trace_radius) then
+                    set["r.RayTracing.Culling.Radius"] = tonumber(reflections.trace_radius)
+                end
                 for name, value in pairs(set) do
                     if Current.cvars[name] == nil then Current.cvars[name] = ks:GetConsoleVariableFloatValue(name) end
                     ks:ExecuteConsoleCommand(world, string.format("%s %g", name, value), getPlayerController())
@@ -1745,8 +1850,18 @@ local function spawnEnvironment(world)
                 c:SetLightColor({ R = sun.color[1], G = sun.color[2], B = sun.color[3], A = 1.0 }, true)
             end
         end)
+    -- The atmosphere's aerial perspective stays off: it hazed the CE sky
+    -- mesh (layers 12 to 150 km out), which CE never fogged, from a froxel
+    -- volume round the view, and the sky's lower part pulsed brighter and
+    -- darker as the player looked up and down (Death Island, 2026-11-17).
+    -- The CE haze (environment.haze) fogs the ground and the sea.
+    -- `environment.aerial_perspective` sets it for a level that wants it.
     if env.atmosphere ~= false then
-        place("__atmosphere", "/Script/Engine.SkyAtmosphere", nil, nil)
+        place("__atmosphere", "/Script/Engine.SkyAtmosphere", nil, function(actor)
+            pcall(function()
+                actor.SkyAtmosphereComponent:SetAerialPespectiveViewDistanceScale(env.aerial_perspective or 0.0)
+            end)
+        end)
     end
     local skylight = env.skylight or {}
     place("__sky", "/Script/Engine.SkyLight", nil, function(actor)
@@ -1830,6 +1945,17 @@ local function spawnEnvironment(world)
             c:SetStartDistance(haze.start or 2500)
             c:SetFogMaxOpacity(0.0)
             c:SetFogInscatteringColor({ R = haze.color[1] * k, G = haze.color[2] * k, B = haze.color[3] * k, A = 1.0 })
+            -- `haze.second` {density, falloff, height cm}: the fog's second
+            -- layer (Unreal draws one height fog): a Halo 2 planar fog's
+            -- fill keeps the CE haze this way (upgrade_ce_map.py).
+            if type(haze.second) == "table" then
+                local s2 = haze.second
+                pcall(function()
+                    c:SetSecondFogDensity(s2.density or 0.0)
+                    c:SetSecondFogHeightFalloff(s2.falloff or 0.02)
+                    c:SetSecondFogHeightOffset((s2.height or 0.0) - (haze.height or 0.0))
+                end)
+            end
             -- `haze.sun` {r, g, b, exponent, start cm}: the haze glows
             -- towards the sun (directional inscattering).
             if type(haze.sun) == "table" then
@@ -1894,6 +2020,13 @@ local function spawnEnvironment(world)
             set("exposure_bias", "AutoExposureBias", (post.exposure_bias or 0.0) - math.log(k, 2))
             set("local_exposure", "LocalExposureHighlightContrastScale", post.local_exposure)
             set("local_exposure", "LocalExposureShadowContrastScale", post.local_exposure)
+            -- The CE masters write ambient occlusion 0 (they hold their own
+            -- ambient in the emissive). Where Lumen cannot run (no hardware
+            -- ray tracing: a GTX 1080 Ti), the renderer multiplies the whole
+            -- pixel, emissive included, by material AO times this fraction,
+            -- and converted levels drew black (Gemini, Battle Creek,
+            -- 2026-11-27). With Lumen it changes nothing (PC 1: 0.1/255).
+            set("ao_static_fraction", "AmbientOcclusionStaticFraction", 0.0)
         end)
     end
     Log("environment spawned (sun/atmosphere/skylight" .. (type(post) == "table" and "/post" or "") .. ")")
@@ -1975,10 +2108,11 @@ local function syncVolumes()
         end
         volumes[v.category] = volumes[v.category] or gameVolume(v.category)
         local volume = volumes[v.category]
-        if volume ~= v.volume and v.comp:IsValid() then
-            v.comp:SetVolumeMultiplier(v.gain * volume)
-            v.volume = volume
-            changed[v.category] = (changed[v.category] or 0) + 1
+        local mix = Current.mix and Current.mix.factor(v.key) or 1.0
+        if (volume ~= v.volume or mix ~= v.mix) and v.comp:IsValid() then
+            v.comp:SetVolumeMultiplier(v.gain * volume * mix)
+            if volume ~= v.volume then changed[v.category] = (changed[v.category] or 0) + 1 end
+            v.volume, v.mix = volume, mix
         end
     end
     for category, n in pairs(changed) do
@@ -2027,14 +2161,14 @@ local function spawnSounds(world)
     end
 
     -- Spawned at the sliders' volume (gameVolume), kept there by syncVolumes.
-    local function keep(key, comp, fade, gain, category, volume, set)
+    local function keep(key, comp, fade, gain, category, volume, set, tag)
         if not (comp and comp:IsValid()) then
             failed = failed + 1
             return
         end
         Current.actors[key] = comp
         Current.volumed[#Current.volumed + 1] = { comp = comp, gain = gain, category = category, volume = volume,
-                                                  set = set, heard = set and false or nil }
+                                                  set = set, heard = set and false or nil, key = tag, mix = 1.0 }
         -- A zoned background starts silent; syncVolumes fades in the set
         -- of the zone the camera is in.
         if set then pcall(function() comp:AdjustVolume(0.0, 0.0, 0) end) end
@@ -2048,6 +2182,8 @@ local function spawnSounds(world)
             -- A CE music loop (class music) follows the music slider.
             local gain, category = s.gain or 1.0, s.category or "ambient"
             local volume = gameVolume(category)
+            local tag = s.source or s.wave
+            local mix = Current.mix and Current.mix.factor(tag) or 1.0
             local set = type(sounds.zones) == "table" and s.set or nil
             -- A loop faded to nothing has to keep playing to be faded back
             -- (PlayWhenSilent, as the moving emitters below).
@@ -2055,9 +2191,9 @@ local function spawnSounds(world)
             -- `pitch`: Halo 2's pitched loops (the humming lights, 5
             -- semitones down).
             local ok, comp = pcall(function()
-                return gs:SpawnSound2D(world, wave, gain * volume, s.pitch or 1.0, 0.0, nil, false, false)
+                return gs:SpawnSound2D(world, wave, gain * volume * mix, s.pitch or 1.0, 0.0, nil, false, false)
             end)
-            keep("__bg" .. i, ok and comp, not set and s.fade_in or nil, gain, category, volume, set)
+            keep("__bg" .. i, ok and comp, not set and s.fade_in or nil, gain, category, volume, set, tag)
         else
             failed = failed + 1
             Log("sound not found: " .. tostring(s.wave))
@@ -2090,12 +2226,14 @@ local function spawnSounds(world)
             end
             local gain, category = s.gain or 1.0, s.category or "ambient"
             local volume = gameVolume(category)
+            local tag = s.source or s.wave
+            local mix = Current.mix and Current.mix.factor(tag) or 1.0
             local ok, comp = pcall(function()
                 return gs:SpawnSoundAtLocation(world, wave,
                     { X = origin[1] + s.pos[1], Y = origin[2] + s.pos[2], Z = origin[3] + s.pos[3] },
-                    { Pitch = 0, Yaw = 0, Roll = 0 }, gain * volume, s.pitch or 1.0, 0.0, att, limit(s), false)
+                    { Pitch = 0, Yaw = 0, Roll = 0 }, gain * volume * mix, s.pitch or 1.0, 0.0, att, limit(s), false)
             end)
-            keep("__snd" .. i, ok and comp, s.fade_in, gain, category, volume)
+            keep("__snd" .. i, ok and comp, s.fade_in, gain, category, volume, nil, tag)
             -- On a machine's moving part (Infinity's beams): moved with it
             -- by moveSounds, as the part's material moves it.
             local m = s.motion
@@ -2308,6 +2446,7 @@ for _, e in ipairs(START_EVENTS) do START_EVENT_SET[e[2]] = true end
 
 local function startEvent()
     local mode = string.lower(tostring(RunningVariant or (Current.level and Current.level.variant) or "slayer"))
+    if Teams.descriptors[mode] then return Teams.descriptors[mode].startEvent end
     for _, e in ipairs(START_EVENTS) do
         if mode:find(e[1], 1, true) then return e[2] end
     end
@@ -2363,6 +2502,10 @@ local function playEvent(name, cause, value, effect)
         Log(string.format("incident %s (cause %s, effect %s, value %s)%s", name, tostring(cause),
             tostring(effect), tostring(value), heard and "" or ": no sound"))
     end
+    -- A multi-kill or a spree is its killer's alone, never "nobody's, so
+    -- everyone's": an AI's multi-kill in a Pelican Warfare wave (cause -1)
+    -- was announced to every player (#491).
+    if (name:find("^multikill_x") or name:find("_in_a_row$")) and cause ~= LOCAL_PLAYER then return end
     if personalEvent(name) and not isLocal(cause, effect) then return end
     if START_EVENT_SET[name] then
         if Current.announced then return end
@@ -2377,7 +2520,43 @@ local function playEvent(name, cause, value, effect)
     -- the value (CTF: the flag's, 0 red or 1 blue), keyed "name:value".
     local waves = (value and EventWaves[name .. ":" .. tostring(value)]) or EventWaves[name]
     if not waves then return end
-    local wave = resolveMesh(waves[math.random(#waves)])
+    local path = waves[math.random(#waves)]
+    -- Voice lines wait their turn (announcer.lua: a burst of multi-kills says
+    -- its best one, and never over another line); effects play at once.
+    if Teams.Announcer.isVoice(path) then
+        Teams.voice = Teams.voice or Teams.Announcer.new({
+            now = os.clock,
+            schedule = function(seconds, fn)
+                ExecuteInGameThreadWithDelay(math.floor(seconds * 1000 + 0.5), function()
+                    local okRun, err = pcall(fn)
+                    if not okRun then Log("announcer: " .. tostring(err)) end
+                end)
+            end,
+            -- One log line per line spoken (a handful a match): it is the
+            -- only sign the queue played, as incidents are logged once a level.
+            play = function(p)
+                local w = resolveMesh(p)
+                local statics = findObject("/Script/Engine.Default__GameplayStatics")
+                local at, gain = getWorld(), gameVolume("announcer")
+                if not (w and statics and at) or gain <= 0 then return nil end
+                pcall(function() statics:PlaySound2D(at, w, gain, 1.0, 0.0, nil, nil, true) end)
+                local okD, seconds = pcall(function() return w.Duration end)
+                seconds = okD and type(seconds) == "number" and seconds > 0 and seconds or 1.5
+                Log(string.format("announcer: %s (%.1f s)", p:match("([^/%.]+)%.[^/]*$") or p, seconds))
+                return seconds
+            end,
+            floor = function()
+                local okF, v = pcall(function() return rawget(_G, "ModRef"):GetSharedVariable(Teams.Announcer.FLOOR) end)
+                return okF and tonumber(v) or 0
+            end,
+            setFloor = function(t)
+                pcall(function() rawget(_G, "ModRef"):SetSharedVariable(Teams.Announcer.FLOOR, tostring(t)) end)
+            end,
+        })
+        Teams.voice.push(name, path)
+        return
+    end
+    local wave = resolveMesh(path)
     local gs = findObject("/Script/Engine.Default__GameplayStatics")
     local world = getWorld()
     -- The announcer follows the dialogue slider (syncVolumes' sliders).
@@ -3121,7 +3300,7 @@ function Foliage.spawnCladding(world, g, group, mesh, raw, pos, size)
         end
     end
     Foliage.cliffGroups[#Foliage.cliffGroups + 1] = { actors = actors, base = group.base, light = group.light,
-        lm = group.lm }
+        lm = group.lm, index = g }
     return pos
 end
 
@@ -3132,6 +3311,7 @@ end
 --- the shore) and `camera` [system] riding with the player's camera (dust
 --- in the air). `mjolnir_effects off` leaves them out until the game closes.
 local Effects = { on = true }
+Effects.Flux = dofile(MOD_DIR .. "\\Scripts\\flux_runtime.lua")
 
 function Effects.spawn(world)
     local fx = Current.level and Current.level.effects
@@ -3566,7 +3746,20 @@ end
 --- targets as EXR (the RG16f height copied into RGBA16f first, which the
 --- engine writes as EXR rather than a clamped PNG), and state.json with the
 --- domain it fits. tools/level/upgrade_ce_map.py ships them.
-function Effects.fluxBake()
+function Effects.fluxAPI()
+    return { Current=Current, modDir=MOD_DIR, findObject=findObject, getWorld=getWorld,
+        delay=ExecuteInGameThreadWithDelay, name=FName, construct=StaticConstructObject,
+        color=Effects.fluxColor, hide=Effects.hideCE, log=Log,
+        class=function(path)
+            local ksl=findObject("/Script/Engine.Default__KismetSystemLibrary")
+            local c=ksl:LoadClassAsset_Blocking(ksl:Conv_SoftClassPathToSoftClassRef(ksl:MakeSoftClassPath(path)))
+            if not (c and c:IsValid()) then error("Flux class missing: "..path) end
+            return c
+        end }
+end
+
+function Effects.fluxBake(id)
+    if Current.fluxRuntime then return Effects.Flux.bake(Effects.fluxAPI(), id) end
     local dom = Current.actors["__flux_domain"]
     local spec = Current.level and Current.level.flux
     if not (dom and dom:IsValid() and type(spec) == "table" and type(spec.domain) == "table") then
@@ -3603,6 +3796,11 @@ end
 
 function Effects.flux(world)
     local spec = Current.level and Current.level.flux
+    if type(spec)=="table" and (spec.playback~=nil or spec.domains~=nil) then
+        -- Imported only on level furnishing/reload, never in a tick loop.
+        Effects.Flux = dofile(MOD_DIR .. "\\Scripts\\flux_runtime.lua")
+        return Effects.Flux.start(Effects.fluxAPI(),world,spec)
+    end
     if type(spec) ~= "table" or (type(spec.domain) ~= "table" and type(spec.coast) ~= "table") then return end
     for _, key in ipairs({ "__flux_domain", "__flux_coast" }) do
         if Current.actors[key] and Current.actors[key]:IsValid() then return end
@@ -3823,6 +4021,8 @@ end
 --- them through TerrainLights; `mjolnir_terrain_lights off` leaves CE's
 --- surfaces out of their reach.
 local Placed = {}
+Placed.flashlight = dofile(MOD_DIR .. "\\Scripts\\flashlight.lua")
+Current.restoreFlashlight = Placed.flashlight.restore
 
 function Placed.lights(world)
     local lights = Current.level and Current.level.lights
@@ -3928,8 +4128,13 @@ function Placed.decals(world)
     Log(string.format("decals: %d placed, %d failed", n, failed))
 end
 
---- The game's foliage quality (Settings > Video, sg.FoliageQuality 0..3):
---- below Epic the grass groups keep one clump in `keep` and every group
+--- The foliage quality, 0..3, from the player's Video settings: the game's
+--- own Geometry quality (BlamGameUserSettings, EVideoQualitySetting VeryLow
+--- 0 .. Ultra 4). The game does not drive the engine's sg.* groups from it
+--- (all read 3 at Medium on PC3), so reading sg.FoliageQuality alone gave a
+--- Medium player the Epic tier (a GTX 1080 Ti at Medium paid 1.73 ms for Death Island's
+--- foliage instead of 0.69, 2026-11-26). sg.FoliageQuality set lower by
+--- hand in the console still wins. Below Epic the grass groups keep one clump in `keep` and every group
 --- culls at `cull` of its distance, so a lower setting pays less for B30's
 --- grass (Blood Gulch's valley: ~2 ms of a 14 ms frame at Epic, 4K).
 --- `still`: no wind at Low and Medium. Swaying grass was half of Death
@@ -3940,11 +4145,19 @@ Foliage.QUALITY = { [0] = { keep = 4, cull = 0.45, still = true }, [1] = { keep 
     [2] = { keep = 2, cull = 0.8 }, [3] = { keep = 1, cull = 1.0 } }
 Foliage.GRASSY = { grass = true, ["short grass"] = true, ["lip grass"] = true, weeds = true, tufts = true }
 
+-- EVideoQualitySetting (VeryLow, Low, Medium, High, Ultra) to a tier.
+Foliage.FROM_GAME = { [0] = 0, [1] = 0, [2] = 1, [3] = 2, [4] = 3 }
 function Foliage.quality()
     local ok, q = pcall(function()
         return findObject("/Script/Engine.Default__KismetSystemLibrary"):GetConsoleVariableIntValue("sg.FoliageQuality")
     end)
-    q = ok and tonumber(q) or 3
+    local sg = ok and tonumber(q) or 3
+    local okG, g = pcall(function()
+        return findObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings():GetGeometryQualitySetting()
+    end)
+    local fromGame = okG and Foliage.FROM_GAME[tonumber(g)]
+    q = math.min(sg, fromGame or 3)
+    Log(string.format("foliage quality %d (game geometry %s, sg.FoliageQuality %d)", q, okG and tostring(g) or "?", sg))
     return Foliage.QUALITY[math.max(0, math.min(3, q))] or Foliage.QUALITY[3]
 end
 
@@ -4051,7 +4264,7 @@ function Foliage.dressBaked(world, foliage, quality)
         pcall(function() comp:SetEvaluateWorldPositionOffset(sway) end)
     end
     if Current.dressQueue then
-        Current.dressQueue.add(work, dressMesh)
+        Current.dressQueue.add(work, dressMesh, "foliage meshes")
     else
         for _, w in ipairs(work) do dressMesh(w) end
     end
@@ -4197,7 +4410,7 @@ function Foliage.spawn(world)
         if group.cliff == true and coloured and rocks[g] then
             pos = pos + size * 19
             Foliage.cliffGroups[#Foliage.cliffGroups + 1] = { actors = rocks[g], base = group.base,
-                light = group.light, lm = group.lm, baked = true }
+                light = group.light, lm = group.lm, baked = true, index = g }
             goto continue
         end
         local mesh = type(group.mesh) == "string" and resolveMesh(group.mesh)
@@ -4359,6 +4572,27 @@ function Land.pbr(set, pbr)
     -- Ice where CE's base map is painted dark (Ice Fields' frozen pond).
     vec("LandIce", pbr.ice)
     vec("LandIceColor", pbr.ice_color)
+    vec("LandAlpine", pbr.alpine)
+    vec("GroundSteep", pbr.steep)
+    vec("RockTint", pbr.rock_tint)
+    -- Optional static road-distance texture. No world scans or per-frame work.
+    local detail = type(pbr.surface_detail) == "table" and pbr.surface_detail
+    local detailTex = detail and type(detail.texture) == "string" and resolveMesh(detail.texture)
+    if detailTex then
+        set.tex("SurfaceData", detailTex)
+        set.vec("SurfaceDataInfo", { R = 1, G = detail.range_cm or 1600, B = 0, A = 0 })
+    else
+        set.vec("SurfaceDataInfo", { R = 0, G = 1600, B = 0, A = 0 })
+    end
+    -- Static terrain/tree-derived material weights; no gameplay or frame loop.
+    local ecology = type(pbr.ecology) == "table" and pbr.ecology
+    local ecologyTex = ecology and type(ecology.texture) == "string" and resolveMesh(ecology.texture)
+    if ecologyTex then
+        set.tex("Ecology", ecologyTex)
+        set.vec("EcologyInfo", { R = 1, G = 0, B = 0, A = 0 })
+    else
+        set.vec("EcologyInfo", { R = 0, G = 0, B = 0, A = 0 })
+    end
     -- Depth: sand and footprint depth (cm), fade distance (cm), ray steps.
     vec("LandParallax", pbr.parallax)
     -- Far sand: strength, where it takes over (cm from, to), scale.
@@ -4393,6 +4627,9 @@ function Land.pbr(set, pbr)
     -- The sea, from the level's water (as GameWet): the rippled band and the
     -- wet edge sit over it.
     local sea = Land.seaHeight()
+    -- Multi-elevation alpine water is authored in the surface masks. Its
+    -- reused ripple textures are snow and must not paint the lower banks.
+    if pbr.sea_enabled == false then sea = nil end
     local band = type(pbr.sea) == "table" and pbr.sea or {}
     set.vec("LandSea", { R = sea or 0, G = band[1] or 150, B = band[2] or 40, A = sea and 1 or 0 })
     return missing
@@ -4451,6 +4688,10 @@ Land.ROCK_B = {
 --- down it from its top and it stands in shade where it meets the ground.
 --- By the sea it is wet as the rock is (`wet` cm over the water).
 function Land.structures(world, spec)
+    -- Before any return: Land.lumenCells writes to these, and a map with no
+    -- structures after one with them (Zanzibar, then Ascension) kept the
+    -- freed instances, which crashed the game (no pcall catches that).
+    Land.structureMids = {}
     local sets = type(spec.structures) == "table" and spec.structures or {}
     if #sets == 0 then return 0 end
     local kml = findObject("/Script/Engine.Default__KismetMaterialLibrary")
@@ -4467,7 +4708,6 @@ function Land.structures(world, spec)
     -- The landscape's edge map: where each wall's top and foot are.
     local edge = type(spec.pbr) == "table" and type(spec.pbr.edge) == "table" and spec.pbr.edge
     local edgeTex = edge and type(edge.texture) == "string" and resolveMesh(edge.texture) or nil
-    Land.structureMids = {}
     local changed = 0
     for si, set in ipairs(sets) do
         local textures = {}
@@ -4588,10 +4828,12 @@ end
 
 --- Spawn the tessellated cliffs (Land.cliffs, cliff.tess): the mesh at the
 --- origin, its sections in `mids`, then the terrain's own cliff slots
---- hidden. Out of Lumen's bounce and casting no shadow, as the terrain
---- mesh (its shadow proxy still casts the cliffs' shadows): the copy's
---- Lumen cards bounced its fill over the whole scene (2026-10-13).
-function Land.tessCliffs(world, tess, mids, terrain, hidden)
+--- hidden. Casting no shadow, as the terrain mesh (its shadow proxy still
+--- casts the cliffs' shadows). Out of Lumen's bounce unless `lit`: in
+--- M_CE_CliffPBR the copy's Lumen cards bounced its fill over the whole
+--- scene (2026-10-13); in the shipped rock there is no fill, and out of
+--- Lumen a canyon's shaded walls drew black (Containment, 2026-11-17).
+function Land.tessCliffs(world, tess, mids, terrain, hidden, lit)
     local mesh = resolveMesh(tess.mesh)
     if not mesh then error("tessellated cliff mesh not found: " .. tostring(tess.mesh)) end
     local key = "__cliff_tess"
@@ -4607,7 +4849,7 @@ function Land.tessCliffs(world, tess, mids, terrain, hidden)
     c:SetStaticMesh(mesh)
     c:SetCollisionEnabled(COLLISION_NONE)
     c:SetCastShadow(false)
-    c:SetAffectDynamicIndirectLighting(false)
+    c:SetAffectDynamicIndirectLighting(lit == true)
     for k, m in ipairs(mids) do c:SetMaterial(k - 1, m) end
     for _, slot in ipairs(tess.slots) do terrain:SetMaterial(slot, hidden) end
 end
@@ -4700,6 +4942,25 @@ function Land.lumenCells(world, level)
     return #spec.cells
 end
 
+--- Whether a cladding group's rocks wear their cooked material as baked
+--- (`clad`: the level's landscape.clad, by foliage group, from
+--- tools/level/clad_materials.py): the world's first rock of the group wears
+--- the material named, and the light scale and lightmap levels are the ones
+--- it was made with. Otherwise (an older world, `mjolnir_light_scale`, the
+--- terrain shadows' lightmap) the group takes a dynamic instance as before.
+function Land.cladBaked(group, clad)
+    local entry = type(clad) == "table" and group.index and clad[tostring(group.index)]
+    if type(entry) ~= "table" or type(entry.object) ~= "string" then return false end
+    if math.abs((tonumber(entry.light_scale) or 1) - lightScale()) > 1e-6 then return false end
+    local lv, want = lightmapSun(), entry.levels
+    if (lv == nil) ~= (type(want) ~= "table") then return false end
+    if lv and (math.abs(lv[1] - want[1]) > 1e-6 or math.abs(lv[2] - want[2]) > 1e-6) then return false end
+    local actor = group.actors and group.actors[1]
+    if not (actor and actor:IsValid()) then return false end
+    local ok, name = pcall(function() return actor.StaticMeshComponent:GetMaterial(0):GetFName():ToString() end)
+    return ok and name == entry.object:match("%.([%w_]+)$")
+end
+
 function Land.cliffs(world, spec)
     local cliff = spec.cliff
     if type(cliff) ~= "table" then return 0 end
@@ -4754,10 +5015,23 @@ function Land.cliffs(world, spec)
         if item and item:IsValid() then
             local mids = {}
             for k = 1, #(tess.slots or {}) do mids[k] = shipped end
-            local ok, err = pcall(Land.tessCliffs, world, tess, mids, item.StaticMeshComponent, hidden)
-            Log("landscape: " .. (ok and string.format("cliffs subdivided (%d section(s)) in the shipped rock", #mids)
+            local ok, err = pcall(Land.tessCliffs, world, tess, mids, item.StaticMeshComponent, hidden, true)
+            Log("landscape: " .. (ok and string.format("cliffs subdivided (%d section(s)) in the shipped rock, in Lumen's scene", #mids)
                 or tostring(err)))
         end
+        -- The cladding rocks keep their meshes' own material, which has no
+        -- CE fill to bounce (spawnCladding left them out of Lumen for
+        -- M_CE_CliffPBR's): back in, or a canyon's shaded rock drew black,
+        -- every ray off it lost (Containment, 2026-11-17).
+        local lit = 0
+        for _, group in ipairs(Foliage.cliffGroups or {}) do
+            for _, actor in ipairs(group.actors or {}) do
+                if actor:IsValid() and pcall(function() actor.StaticMeshComponent:SetAffectDynamicIndirectLighting(true) end) then
+                    lit = lit + 1
+                end
+            end
+        end
+        if lit > 0 then Log(string.format("landscape: %d cladding rock(s) in Lumen's scene (shipped rock)", lit)) end
         return n
     end
     local kml = findObject("/Script/Engine.Default__KismetMaterialLibrary")
@@ -4901,8 +5175,18 @@ function Land.cliffs(world, spec)
     -- the cliff mesh carries in UV2/UV3, which a rock's mesh has not.)
     local cladTess = tess and tess.cladding and resolveMesh(TRIAL_MASTERS .. "M_CE_CladTess.M_CE_CladTess")
     local cladParent = cladTess or parent
+    local cladBaked = 0
     for gi, group in ipairs(Foliage.cliffGroups or {}) do
-        local mid = kml:CreateDynamicMaterialInstance(world, cladParent, FName(string.format("mjolnir_clad_%d", gi)), 0)
+        local mid = nil
+        if Land.cladBaked(group, spec.clad) then
+            -- The world's rocks wear the group's cooked material already
+            -- (tools/level/clad_materials.py): nothing to set, a rock at a
+            -- time, at load (Ascension's 40,390 took 0.5 s).
+            cladBaked = cladBaked + 1
+            if group.baked then group.actors = {} end
+        else
+            mid = kml:CreateDynamicMaterialInstance(world, cladParent, FName(string.format("mjolnir_clad_%d", gi)), 0)
+        end
         if mid and mid:IsValid() then
             for name, tex in pairs(textures) do mid:SetTextureParameterValue(FName(name), tex) end
             local base = type(group.base) == "string" and resolveMesh(group.base)
@@ -4948,7 +5232,7 @@ function Land.cliffs(world, spec)
                 end
             end
             if Current.dressQueue then
-                Current.dressQueue.add(group.actors, dressRock)
+                Current.dressQueue.add(group.actors, dressRock, "cladding rocks")
             else
                 for _, actor in ipairs(group.actors) do dressRock(actor) end
             end
@@ -4957,6 +5241,9 @@ function Land.cliffs(world, spec)
             changed = changed + 1
             Land.cliffMids[#Land.cliffMids + 1] = mid
         end
+    end
+    if cladBaked > 0 then
+        Log(string.format("landscape: %d cladding group(s) as baked", cladBaked))
     end
     return changed
 end
@@ -5054,6 +5341,8 @@ function Land.ground(world, spec)
 end
 
 function Land.apply(world)
+    -- Every load starts with none (Land.structures fills it, maybe not at all).
+    Land.structureMids = {}
     local spec = Current.level and Current.level.landscape
     if type(spec) ~= "table" then return end
     -- An indoor map (upgrade_ce_map.py `indoor`: Rat Race's tunnels): no
@@ -5127,7 +5416,7 @@ function Land.apply(world)
         }
         local function run(job) if land:IsValid() then job() end end
         if Current.dressQueue then
-            Current.dressQueue.add(jobs, run)
+            Current.dressQueue.add(jobs, run, "landscape")
         else
             for _, job in ipairs(jobs) do run(job) end
         end
@@ -5458,8 +5747,8 @@ function Footprints.deformStart(world)
         Footprints.deformHook()
     end
     if Current.dressQueue then
-        Current.dressQueue.add(actors, register)
-        Current.dressQueue.add({ registered }, function(job) job() end)
+        Current.dressQueue.add(actors, register, "deformation")
+        Current.dressQueue.add({ registered }, function(job) job() end, "deformation")
     else
         for _, actor in ipairs(actors) do pcall(register, actor) end
         registered()
@@ -5613,11 +5902,22 @@ end
 --- This opt-in captures the currently rendered sky, including any restored
 --- height haze; it intentionally does not repeat the earlier clear-haze capture.
 --- Capture once after furnishing; no polling or recurring per-frame work.
+---
+--- Every map gets this capture when the sky light cannot capture in real
+--- time: the game's Low and Medium settings turn
+--- r.SkyLight.RealTimeReflectionCapture off, and the sky light then keeps the
+--- one capture made at spawn, before the level drew anything. That capture
+--- is black, and without Lumen (no hardware ray tracing: a GTX 1080 Ti) the
+--- sky light is all that lights the stock first-person weapon and bipeds.
+--- They drew black indoors and out (Battle Creek, 2026-11-27).
 function Current.recaptureSkyAfterDecor(world)
     local level = Current.level
     local env = type(level) == "table" and level.environment
     local settings = type(env) == "table" and env.skylight
-    if type(settings) ~= "table" or settings.recapture_after_load ~= true or Current.skyRecapture then return false end
+    if Current.skyRecapture then return false end
+    if not (type(settings) == "table" and settings.recapture_after_load == true) and Current.realtimeSkyCapture() then
+        return false
+    end
     local sky = Current.actors.__sky
     local function identity(object)
         if not (object and object:IsValid()) then return nil end
@@ -5646,6 +5946,16 @@ function Current.recaptureSkyAfterDecor(world)
         if not captured then Log("post-decor skylight capture: " .. tostring(err)) end
     end)
     return true
+end
+
+--- Whether the sky light captures in real time (see recaptureSkyAfterDecor).
+--- Unknown counts as yes, which keeps the capture opt-in.
+function Current.realtimeSkyCapture()
+    local ok, v = pcall(function()
+        return findObject("/Script/Engine.Default__KismetSystemLibrary")
+            :GetConsoleVariableIntValue("r.SkyLight.RealTimeReflectionCapture")
+    end)
+    return not ok or tonumber(v) ~= 0
 end
 
 --- A run of ours on the game thread, for MJOLNIRHud's hitch log (its
@@ -5699,6 +6009,7 @@ local function spawnDecor(world)
     -- starts, not from the frame before.
     local function step(name, fn, alone)
         steps[#steps + 1] = { name = name, alone = alone, fn = function(deadline)
+            Crumbs.step(name)
             if Current.laps then Current.laps.at = os.clock() end
             local more = fn(deadline)
             Current.lap(name)
@@ -5877,6 +6188,12 @@ local function spawnDecor(world)
         step("waterfalls", function() Effects.waterfalls(world) end)
         step("flux", function() Effects.flux(world) end, true)
         step("lights", function() Placed.lights(world) end)
+        -- The game's flashlight, raised for the level's light scale and exposure (flashlight.lua).
+        step("flashlight", function()
+            local env = Current.level and Current.level.environment
+            local post = type(env) == "table" and type(env.post) == "table" and env.post or {}
+            Placed.flashlight.expose(lightScale(), findObject, Log, post.exposure_bias)
+        end)
         step("decals", function() Placed.decals(world) end)
         step("landscape", function() Land.apply(world) end, true)
         -- What the landscape handed on: its ground, cliffs and components,
@@ -5916,9 +6233,11 @@ local function spawnDecor(world)
             end
         end,
         onDone = function(stats)
+            Crumbs.finish("dressed")
             Current.dressing = false
             Current.furnished = true
             Current.meshScan = nil
+            Log("load timing: queued jobs: " .. Current.dressQueue.report())
             Current.dressQueue = nil
             Current.lapDone(string.format(" over %d frame(s), %.0f ms of it ours, the longest frame's share %.0f ms (%s), "
                 .. "the shortest gap between frames %.1f ms", stats.frames, stats.busy * 1000, stats.longest * 1000,
@@ -5960,6 +6279,7 @@ local function tick()
         if string.upper(worldName):find("SEAMLESSTRAVEL", 1, true) then return end
         Current.lapStart()
         Current.scenario = scenarioOf(world)
+        Crumbs.note("world " .. tostring(worldName) .. ", scenario " .. tostring(Current.scenario))
         if not Current.scenario then return end
         -- The menu has no level. The match is over, so the file that tells
         -- other mods a match runs goes: only the next switch removed it, so
@@ -6080,6 +6400,17 @@ local function updatePulses()
 end
 
 local function watch()
+    -- The player's own level for each of the level's sounds (mixer.lua):
+    -- spawnSounds, syncVolumes and the one-shot modules multiply by it.
+    Current.mix = dofile(MOD_DIR .. "\\Scripts\\mixer.lua").new({
+        Log = Log, Current = Current, Json = Json, getWorld = getWorld, getPlayerController = getPlayerController,
+        getCamera = function()
+            local ok, cam = pcall(function() return getPlayerController().PlayerCameraManager:GetCameraLocation() end)
+            return ok and cam or nil
+        end,
+        applyMix = syncVolumes,
+        retainUIClass = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua").new({ "WBP_MJOLNIRSoundMixer" }, Log),
+    })
     every(1500, "tick", tick)
     -- A 1 s cosine needs ~25 updates a second to read as smooth.
     every(40, "pulses", updatePulses)
@@ -6150,6 +6481,18 @@ local function watch()
     -- clock from the level's load, as the game runs a gear's position from
     -- it: the yaw between the keys at t mod period, the actor swung about
     -- its pivot to it. Its tables are its own, refilled: nothing per run.
+    -- The angle of a ridden part about its machine's axis (below). Out of
+    -- the loop: a closure a machine a run was garbage at 30 Hz.
+    local function partAngle(m)
+        local k = m.axis or { X = 0, Y = 0, Z = 1 }
+        local a, b = m.base:GetActorForwardVector(), m.part:GetForwardVector()
+        if math.abs(a.X * k.X + a.Y * k.Y + a.Z * k.Z) > 0.9 then
+            a, b = m.base:GetActorUpVector(), m.part:GetUpVector()
+        end
+        local ak, bk = a.X * k.X + a.Y * k.Y + a.Z * k.Z, b.X * k.X + b.Y * k.Y + b.Z * k.Z
+        local cross = k.X * (a.Y * b.Z - a.Z * b.Y) + k.Y * (a.Z * b.X - a.X * b.Z) + k.Z * (a.X * b.Y - a.Y * b.X)
+        return math.deg(math.atan(cross, a.X * b.X + a.Y * b.Y + a.Z * b.Z - ak * bk))
+    end
     every(33, "turning machines", function()
         -- Once the world is dressed: its machines are spawned over frames.
         if #Current.turning == 0 or not Current.furnished then return end
@@ -6168,16 +6511,6 @@ local function watch()
             -- the part's; the turn's phase, for the sounds, is fitted to
             -- what the part does, as the simulation runs its gears from its
             -- own clock.
-            local function partAngle()
-                local k = m.axis or { X = 0, Y = 0, Z = 1 }
-                local a, b = m.base:GetActorForwardVector(), m.part:GetForwardVector()
-                if math.abs(a.X * k.X + a.Y * k.Y + a.Z * k.Z) > 0.9 then
-                    a, b = m.base:GetActorUpVector(), m.part:GetUpVector()
-                end
-                local ak, bk = a.X * k.X + a.Y * k.Y + a.Z * k.Z, b.X * k.X + b.Y * k.Y + b.Z * k.Z
-                local cross = k.X * (a.Y * b.Z - a.Z * b.Y) + k.Y * (a.Z * b.X - a.X * b.Z) + k.Z * (a.X * b.Y - a.Y * b.X)
-                return math.deg(math.atan(cross, a.X * b.X + a.Y * b.Y + a.Z * b.Z - ak * bk))
-            end
             if m.actor:IsValid() and m.follow and not m.attached then
                 if not m.seek or now - m.seek > 2 then
                     m.seek = now
@@ -6199,7 +6532,7 @@ local function watch()
                                 Current.claimed[key] = m.entry or true
                                 m.base = a
                                 m.part = a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.StaticMeshComponent"))[1]:get()
-                                m.pose = partAngle()
+                                m.pose = partAngle(m)
                                 break
                             end
                         end
@@ -6207,7 +6540,7 @@ local function watch()
                 end
             elseif m.actor:IsValid() and m.attached and not m.offset and m.part:IsValid() then
                 local h = m.hist
-                local rel = partAngle()
+                local rel = partAngle(m)
                 h[#h + 1] = { now, rel }
                 local lo, hi = rel, rel
                 for _, sm in ipairs(h) do lo, hi = math.min(lo, sm[2]), math.max(hi, sm[2]) end
@@ -6235,6 +6568,41 @@ local function watch()
                     Log(string.format("turning machine phase: %.1f s from the world clock", best))
                 elseif #h > 600 then
                     table.remove(h, 1)
+                end
+            end
+            -- A ridden part that stops while the clock says it turns: the
+            -- simulation keeps turning the machine (its device position
+            -- advances) but the game stops copying its pose to the Unreal
+            -- part (Zanzibar's big wheel and blades under the generator
+            -- grate froze for minutes, 2026-11-15). The mesh then leaves the
+            -- part and turns by the clock from the angle it was left at.
+            -- Looked at twice a second: four vectors a look are garbage too.
+            if m.attached and m.part and now - (m.stallLook or -1) > 0.5 and m.part:IsValid() and m.period < 120 then
+                m.stallLook = now
+                local ok, a = pcall(partAngle, m)
+                if ok then
+                    if not m.still or math.abs(((a - m.still.a) + 540) % 360 - 180) > 0.5 then
+                        m.still = { a = a, t = now }
+                    elseif now - m.still.t > 2.0 then
+                        local function at(t)
+                            local keys = m.keys
+                            for k = 2, #keys do
+                                if t <= keys[k][1] then
+                                    local p, q = keys[k - 1], keys[k]
+                                    return q[1] > p[1] and (p[2] + (q[2] - p[2]) * (t - p[1]) / (q[1] - p[1])) or q[2]
+                                end
+                            end
+                            return keys[#keys][2]
+                        end
+                        local best, bestE = 0, math.huge
+                        for o = 0, m.period, 0.05 do
+                            local e = math.abs(((at((now - o) % m.period) - a) + 540) % 360 - 180)
+                            if e < bestE then best, bestE = o, e end
+                        end
+                        pcall(function() m.actor:K2_DetachFromActor(1, 1, 1) end)
+                        m.attached, m.follow, m.offset, m.yaw, m.still = false, nil, best, nil, nil
+                        Log(string.format("turning machine: its simulation part stopped updating; turned by the clock (%.1f s)", best))
+                    end
                 end
             end
             if m.actor:IsValid() then
@@ -6336,6 +6704,91 @@ local function watch()
             pcall(dressHealthPack, world, actor, hp)
         end
     end)
+    -- Physics props (props.lua): crates the simulation moves, drawn as the
+    -- level's props (Zanzibar's fusion coils). Loaded with the first level
+    -- that has any; kept on Current, as the main chunk is near Lua's 200
+    -- locals.
+    every(1500, "physics props", function()
+        local level = Current.furnished and Current.level
+        if not (level and type(level.dress) == "table" and #level.dress > 0) then return end
+        if not Current.props then
+            Current.props = dofile(MOD_DIR .. "\\Scripts\\props.lua").new({
+                Log = Log, resolveMesh = resolveMesh, findObject = findObject, applyMaterials = applyMaterials,
+                hideAllBut = hideAllBut, getWorld = getWorld, Current = Current, gameVolume = gameVolume,
+                MOBILITY_MOVABLE = MOBILITY_MOVABLE, COLLISION_NONE = COLLISION_NONE,
+            })
+        end
+        Current.props.tick()
+    end)
+    -- A destroyed prop turns charred as it dies, not up to 1.5 s later.
+    every(250, "prop deaths", function()
+        if Current.props then Current.props.deaths() end
+    end)
+    -- Halo 2 machines that move in parts (doors.lua): moved by the
+    -- simulation, drawn by each machine's own actor; the loader only dresses
+    -- the actors' meshes once. Only the door sounds poll.
+    local function doors()
+        local level = Current.furnished and Current.level
+        if not (level and type(level.doors) == "table" and #level.doors > 0) then return nil end
+        if not Current.doors then
+            Current.doors = dofile(MOD_DIR .. "\\Scripts\\doors.lua").new({
+                Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
+                getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+            })
+        end
+        return Current.doors
+    end
+    every(250, "doors", function()
+        local dd = doors()
+        if dd then return dd.tick(os.clock()) end
+        return 1500
+    end, true)
+    -- Halo 2's turning parts worn by their machines' actors (gears.lua):
+    -- dressed once; the loop then wakes only for the sounds they make. A
+    -- level without `gears` (built before them) keeps the turning loop above.
+    local function gears()
+        local level = Current.furnished and Current.level
+        if not (level and type(level.gears) == "table" and #level.gears > 0) then return nil end
+        if not Current.gears then
+            Current.gears = dofile(MOD_DIR .. "\\Scripts\\gears.lua").new({
+                Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
+                getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+            })
+        end
+        return Current.gears
+    end
+    every(250, "gears", function()
+        local gg = gears()
+        if gg then return gg.tick(os.clock()) end
+        return 1500
+    end, true)
+    -- Halo 2's detail sounds (details.lua): one-shots at random times, the
+    -- loop asleep until the next is due.
+    local function details()
+        local env = Current.furnished and Current.level and Current.level.environment
+        if not (type(env) == "table" and type(env.sounds) == "table" and type(env.sounds.details) == "table") then
+            return nil
+        end
+        if not Current.details then
+            Current.details = dofile(MOD_DIR .. "\\Scripts\\details.lua").new({
+                Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
+                getWorld = getWorld, gameVolume = gameVolume,
+                getCamera = function()
+                    local ok, cam = pcall(function() return getPlayerController().PlayerCameraManager:GetCameraLocation() end)
+                    return ok and cam or nil
+                end,
+            })
+        end
+        return Current.details
+    end
+    every(500, "detail sounds", function()
+        local dd = details()
+        if dd then return dd.tick(os.clock()) end
+        return 2000
+    end, true)
+    -- The player's own sound levels (mixer.lua): reads its sliders only
+    -- while its panel is open.
+    every(1000, "sound mix", function() return Current.mix.tick(os.clock()) end, true)
 end
 
 --------------------------------------------------------------------------------
@@ -6721,7 +7174,10 @@ local function multiplayerLevel(code)
     local path = code and levelPathFor(code)
     local raw = path and readFile(path)
     if not raw then return nil end
-    -- Kept for the load that follows (LevelFiles), which reads it again.
+    -- The load's own table when it came first (a join under way), which the
+    -- switch only reads; else decoded and kept for the load that follows.
+    local shared = LevelFiles.shared(path, raw)
+    if shared then return shared.multiplayer == true and shared or nil end
     local ok, level = LevelFiles.decode(path, raw, false)
     if ok and type(level) == "table" and level.multiplayer == true then return level end
     return nil
@@ -6739,6 +7195,7 @@ local GAME_TYPE_SLOTS = { [0] = "slayer", [1] = "ctf", [2] = "team_slayer", [3] 
     [6] = "race" }
 
 local function loadMegaloSwitch()
+    Teams.warfare.init(MOD_DIR, Log, every)
     if not package or not package.loadlib then return end
     local dll = MOD_DIR .. "\\native\\mjolnir_map_registry.dll"
     local on = package.loadlib(dll, "mjolnir_megalo_on")
@@ -6748,6 +7205,11 @@ local function loadMegaloSwitch()
     -- the native half installs it where the simulation's loader reads it at
     -- the next round reset (docs/ce_map_conversion.md).
     local variant = package.loadlib(dll, "mjolnir_megalo_variant")
+    -- The variant as hex: a string read through the DLL's Lua channel ends at
+    -- its first zero byte, and a variant has many (mjolnir_megalo_variant_hex).
+    local VariantHex = package.loadlib(dll, "mjolnir_megalo_variant_hex")
+    local HEX = {}
+    for i = 0, 255 do HEX[string.char(i)] = string.format("%02x", i) end
     -- A FORGE game (MJOLNIRLobby) runs the sandbox engine instead, whose
     -- default variant the load builds itself (docs/re/forge_engine.md).
     local forgeOn = package.loadlib(dll, "mjolnir_forge_on")
@@ -6794,6 +7256,7 @@ local function loadMegaloSwitch()
         -- type<TAB>title", or no file while no multiplayer map runs.
         os.remove(MOD_DIR .. "\\running.txt")
         if not level and not code then
+            Teams.warfare.select(nil, nil)
             -- A travel that names no scenario: the way back to the frontend.
             -- Leave the patches alone. Restoring them under a running Megalo
             -- game froze every fireteam client on its way back to the menu
@@ -6806,6 +7269,7 @@ local function loadMegaloSwitch()
             return
         end
         if not level then
+            Teams.warfare.select(nil, nil)
             off()
             teamArmor(false)
             switched.code = nil
@@ -6815,6 +7279,7 @@ local function loadMegaloSwitch()
         -- client has from match_variant.txt or the travel's slot; else the
         -- map's default.
         local chosen = pending or level.variant
+        Teams.warfare.select(code, chosen, level.warfare)
         switched.code, switched.at = code, os.clock()
         if chosen == "forge" then
             if not forgeOn then
@@ -6861,8 +7326,42 @@ local function loadMegaloSwitch()
             -- simulation loads, so every machine runs the same rules.
             local settingsText = readFile(MOD_DIR .. "\\variant_settings.txt")
             local parsed = VariantSettings.parse(settingsText)
+            -- The map's starting kit, which the source map's tags give per
+            -- game type (level.starting_equipment): the variant's weapon and
+            -- grenade traits for this match's family, written before the
+            -- host's settings so a host's own choice still wins. The level
+            -- file is the same on every machine, so each stages the same
+            -- variant. A map without a kit keeps the variant's own traits.
+            if bytes then
+                local kitMode = (Teams.descriptors[name] or {}).vehicleMode or name
+                -- GENERIC starting equipment (the host's `kit=1`): CE's one
+                -- kit for every map, where the level carries one. A map
+                -- without it (Halo 2 has no such kit) keeps its own.
+                local kit, entry
+                local generic = parsed.kit == 1
+                if generic then kit, entry = VariantSettings.kitTraits(level.generic_equipment) end
+                if not kit then
+                    generic = false
+                    kit, entry = VariantSettings.kitSettings(level.starting_equipment,
+                        VehicleSets.spawnFamily(kitMode, level.game))
+                end
+                if kit then
+                    local patched, why = VariantSettings.apply(bytes, kit)
+                    if patched then
+                        bytes = patched
+                        Log(string.format("multiplayer switch: starting kit %s, %d frag, %d plasma%s",
+                            #(entry.weapons or {}) > 0 and table.concat(entry.weapons, " + ") or "no weapon",
+                            entry.frag_grenades or 0, entry.plasma_grenades or 0,
+                            generic and " (generic, the host's choice)"
+                                or entry.profile and " (the map's starting profile)" or ""))
+                    else
+                        Log("multiplayer switch: starting kit not applied (" .. tostring(why)
+                            .. "); the variant's own weapons stand")
+                    end
+                end
+            end
             if bytes and settingsText and settingsText:match("%S") then
-                local settings = VariantSettings.forMode(parsed, name)
+                local settings = VariantSettings.forMode(parsed, name, Teams.descriptors[name])
                 local patched, why = VariantSettings.apply(bytes, settings)
                 if patched then
                     bytes = patched
@@ -6886,12 +7385,13 @@ local function loadMegaloSwitch()
                     if okL then layout = l end
                 end
                 local choices = VehicleSets.fromSettings(parsed)
-                local spawns = VehicleSets.spawnFilters(level.spawn_sets, name, level.game)
+                local vehicleMode = (Teams.descriptors[name] or {}).vehicleMode or name
+                local spawns = VehicleSets.spawnFilters(level.spawn_sets, vehicleMode, level.game)
                 local okV, out, added, dropped = pcall(function()
                     local wanted = {}
                     for _, f in ipairs(spawns) do wanted[#wanted + 1] = f end
                     if type(level.vehicle_sets) == "table" then
-                        for _, f in ipairs(VehicleSets.filters(level.vehicle_sets, name, choices)) do
+                        for _, f in ipairs(VehicleSets.filters(level.vehicle_sets, vehicleMode, choices)) do
                             wanted[#wanted + 1] = f
                         end
                     end
@@ -6907,11 +7407,23 @@ local function loadMegaloSwitch()
                         .. "); the map's hidden spawn points and vehicles stay hidden")
                 end
             end
+            -- native\variant.mglo is still written: MJOLNIRHud reads the score
+            -- to win and the time limit from it (modeFor). The DLL gets the
+            -- variant as an argument (mjolnir_megalo_variant_hex) instead of
+            -- reading the file straight back; one without that export reads
+            -- the file.
             local staged = bytes and io.open(MOD_DIR .. "\\native\\variant.mglo", "wb")
             if staged then
                 staged:write(bytes)
                 staged:close()
-                variant()
+            end
+            local handed = false
+            if bytes and VariantHex then
+                local okB, kept = pcall(VariantHex, (bytes:gsub(".", HEX)))
+                handed = okB and kept ~= nil
+            end
+            if staged and not handed then variant() end
+            if handed or staged then
                 Log("multiplayer switch: variant " .. name .. " (see native\\map_registry.log)")
                 -- CTF makes each team's flag of its own type, and the blue
                 -- one ships in the CE runtime pack: without it the
@@ -6969,19 +7481,34 @@ local function loadMegaloSwitch()
     -- A player who joins a match under way gets no travel from the host:
     -- MJOLNIRLobby's native half replays the client side of one, which does
     -- not pass through ClientTravelInternal. MJOLNIRLobby leaves the URL in
-    -- join_switch.txt (a console command needs a player controller that a
-    -- held world does not have yet), or it is typed here.
+    -- the shared variable MJOLNIR.join_switch (games.lua; a console command
+    -- needs a player controller that a held world does not have yet), or
+    -- join_switch.txt without shared variables, or it is typed here.
     RegisterConsoleCommandHandler("mjolnir_level_join", function(full)
         local target = tostring(full or ""):match("^%S+%s+(%S+)")
         if target then switchForUrl(target, "join in progress") end
         return true
     end)
+    local joinKey = "MJOLNIR.join_switch"
+    local modRef = rawget(_G, "ModRef")
+    local function takeShared()
+        local value = modRef:GetSharedVariable(joinKey)
+        if type(value) ~= "string" or value == "" then return nil end
+        modRef:SetSharedVariable(joinKey, "")
+        return value
+    end
     every(500, "join switch", function()
-        local path = MOD_DIR .. "\\join_switch.txt"
-        local target = readFile(path)
-        if not target then return end
-        os.remove(path)
-        target = target:match("^%s*(%S+)")
+        local target
+        local shared, value = false, nil
+        if modRef then shared, value = pcall(takeShared) end
+        if shared then
+            target = value
+        else
+            local path = MOD_DIR .. "\\join_switch.txt"
+            target = readFile(path)
+            if target then os.remove(path) end
+        end
+        target = target and target:match("^%s*(%S+)")
         if target then switchForUrl(target, "join in progress") end
     end)
     Log(hooked and "multiplayer switch: armed (levels with \"multiplayer\": true)"
@@ -6992,6 +7519,12 @@ end
 local function initialize()
     -- Kill floors (#234) and Halo 2's lifts (#235), kept on Teams: main.lua
     -- is at Lua's 200 locals. Both run Blam script through sim_script.lua.
+    -- MJOLNIRHud's biped watch (Scripts/bipeds.lua): one NotifyOnNewObject on
+    -- the native ancestor, armed here before any map, so team colours know
+    -- each Spartan as it is made instead of walking every object for them.
+    -- Without MJOLNIRHud, Teams falls back to a scan.
+    local okB, bipedWatch = pcall(dofile, MOD_DIR .. "\\..\\MJOLNIRHud\\Scripts\\bipeds.lua")
+    if okB and type(bipedWatch) == "table" and bipedWatch.arm(Log) then Teams.Bipeds = bipedWatch end
     Teams.Script = dofile(MOD_DIR .. "\\Scripts\\sim_script.lua")
     Teams.Script.init(MOD_DIR)
     Teams.KillFloor = dofile(MOD_DIR .. "\\Scripts\\kill_floor.lua")
@@ -7024,13 +7557,27 @@ local function initialize()
         status()
         return true
     end)
+    -- `/sounds` in chat (MJOLNIRHud) runs this: the sound mixer, opened a
+    -- moment later so the chat box has closed and handed input back first.
+    RegisterConsoleCommandHandler("mjolnir_sounds", function()
+        ExecuteInGameThreadWithDelay(200, function() pcall(Current.mix.toggle) end)
+        return true
+    end)
     RegisterConsoleCommandHandler("mjolnir_level_reload", function()
         reload()
         return true
     end)
-    RegisterConsoleCommandHandler("mjolnir_flux_bake", function()
-        local _, msg = pcall(Effects.fluxBake)
-        Log("flux bake: " .. tostring(msg))
+    RegisterConsoleCommandHandler("mjolnir_flux_bake", function(_, args)
+        ExecuteInGameThread(function()
+            local _, msg = pcall(Effects.fluxBake, args and args[1])
+            Log("flux bake: " .. tostring(msg))
+        end)
+        return true
+    end)
+    RegisterConsoleCommandHandler("mjolnir_flux_status", function()
+        ExecuteInGameThread(function()
+            Log("flux status: " .. Effects.Flux.encode(Effects.Flux.status(Current)))
+        end)
         return true
     end)
     RegisterConsoleCommandHandler("mjolnir_flux_recapture", function()

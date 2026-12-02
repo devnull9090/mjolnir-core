@@ -528,6 +528,8 @@ local function commandCx(isHost)
         botCount = ctx.botCount,
         -- The result comes back a minute later, as system lines.
         bench = function() return ctx.bench(function(said) for _, l in ipairs(said) do systemLine(l) end end) end,
+        -- The Level Loader opens it once the box has closed.
+        sounds = function() ctx.console("mjolnir_sounds"); return {} end,
     }
 end
 
@@ -785,6 +787,12 @@ function Chat.finish()
     hinted = false
     W, rowState = nil, {}
     dirty = true
+end
+
+-- Shared read-only input gate for noninteractive HUD overlays. M must remain
+-- ordinary text while chat/rules have focus, and must not open over pause UI.
+function Chat.inputActive()
+    return open ~= nil or rules.open == true or gameUI == true
 end
 
 --------------------------------------------------------------------------------

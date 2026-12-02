@@ -16,6 +16,7 @@ import type {
   BenchReport,
   BenchSummaryRow,
   CrashSignature,
+  LogReport,
   BannedPlayer,
   Comment,
   ConflictPair,
@@ -30,6 +31,8 @@ import type {
   MapMetadataPatch,
   MapQuery,
   MatchChatLog,
+  MatchList,
+  MatchQuery,
   Media,
   MediaOwner,
   MediaStatus,
@@ -47,6 +50,7 @@ import type {
   ReportReason,
   ReportedPlayer,
   ReportSubject,
+  SharedLobby,
   User,
   UserProfile,
 } from "./types";
@@ -56,9 +60,9 @@ export interface HubRequest {
   /** API path below the version prefix, e.g. `/mods/my-pack/ratings`. */
   path: string;
   query?: Record<string, string | number | undefined>;
-  /** JSON-serialized, except FormData, which goes through as multipart.
-   *  Custom transports that cannot carry FormData should reject it rather
-   *  than stringify it. */
+  /** JSON-serialized, except FormData (multipart) and Blob (raw
+   *  application/octet-stream). Custom transports that cannot carry binary
+   *  bodies should reject them rather than stringify them. */
   body?: unknown;
   /**
    * Bytes-sent progress, 0→1, for uploads big enough to be worth watching.
@@ -87,9 +91,9 @@ export class HubError extends Error {
     this.name = "HubError";
   }
 
-  /** True when signing in would plausibly fix it. */
+  /** True when signing in again would plausibly fix it. */
   get needsAuth(): boolean {
-    return this.status === 401 || this.status === 403;
+    return this.status === 401 || (this.status === 403 && this.code === "insufficient_scope");
   }
 }
 
@@ -124,8 +128,8 @@ function buildPath(req: HubRequest): string {
 
 /**
  * The one thing `fetch` still cannot do: report how much of the body has gone
- * out. Used only when a caller asks for progress on a multipart body, so every
- * other request stays on `fetch`.
+ * out. Used only when a caller asks for progress on a binary or multipart
+ * body, so every other request stays on `fetch`.
  */
 function xhrSend(
   url: string,
@@ -166,21 +170,29 @@ function xhrSend(
 function fetchTransport(options: HubClientOptions): HubTransport {
   const doFetch = options.fetchImpl ?? globalThis.fetch;
   return async (req) => {
-    // FormData sets its own multipart boundary header; JSON declares itself.
+    // FormData sets its own multipart boundary header; Blob goes raw as
+    // application/octet-stream; everything else is JSON.
     const isForm = typeof FormData !== "undefined" && req.body instanceof FormData;
+    const isBlob = typeof Blob !== "undefined" && req.body instanceof Blob;
     const headers: Record<string, string> = {};
-    if (req.body !== undefined && !isForm) headers["Content-Type"] = "application/json";
+    if (isBlob) headers["Content-Type"] = "application/octet-stream";
+    else if (req.body !== undefined && !isForm) headers["Content-Type"] = "application/json";
     if (options.token) headers["Authorization"] = `Bearer ${options.token}`;
 
     const url = `${options.baseUrl ?? ""}${buildPath(req)}`;
-    if (req.onProgress && isForm && typeof XMLHttpRequest !== "undefined") {
+    if (req.onProgress && (isForm || isBlob) && typeof XMLHttpRequest !== "undefined") {
       return xhrSend(url, req, headers, !options.token);
     }
 
     const res = await doFetch(url, {
       method: req.method,
       headers,
-      body: req.body === undefined ? undefined : isForm ? (req.body as FormData) : JSON.stringify(req.body),
+      body:
+        req.body === undefined
+          ? undefined
+          : isForm || isBlob
+            ? (req.body as BodyInit)
+            : JSON.stringify(req.body),
       // Cookie sessions are the website's whole auth story.
       credentials: options.token ? "omit" : "include",
     });
@@ -326,9 +338,37 @@ export class HubClient {
     return r.lobbies;
   }
 
+  /** A live game by its join code or its id: what a share link leads to. */
+  async getLobby(key: string): Promise<SharedLobby> {
+    const r = await this.call<{ lobby: SharedLobby }>({
+      method: "GET",
+      path: `/lobbies/${encodeURIComponent(key)}`,
+    });
+    return r.lobby;
+  }
+
   /** What joining a listed game takes. Signed in. */
   joinLobby(id: string): Promise<{ connection_string: string; map_code: string; game_type: string }> {
     return this.call({ method: "GET", path: `/lobbies/${encodeURIComponent(id)}/join` });
+  }
+
+  // ── Matches ─────────────────────────────────────────────────────────
+
+  /** Recent public matches, newest first. */
+  listMatches(query: MatchQuery = {}): Promise<MatchList> {
+    return this.call({
+      method: "GET",
+      path: "/matches",
+      query: {
+        map: query.map,
+        game_type: query.game_type,
+        player: query.player,
+        user: query.user,
+        before: query.before,
+        limit: query.limit,
+        real: query.real === undefined ? undefined : query.real ? "1" : "0",
+      },
+    });
   }
 
   async listMedia(owner: MediaOwner): Promise<Media[]> {
@@ -343,7 +383,10 @@ export class HubClient {
    * Submit a screenshot or video to a gallery. On a mod it lands as
    * `pending` (check `status` on the result) unless the caller is a
    * moderator; on a tool only moderators may submit at all.
-   * Multipart under the hood — a custom transport must support FormData.
+   * Sent as raw `application/octet-stream` with `alt_text` in the query
+   * string rather than multipart/form-data (Cloudflare's WAF false-positives
+   * on compressed image/video bytes inside multipart forms). A custom
+   * transport must support Blob bodies.
    * `onProgress` reports bytes sent, 0→1, where the transport can measure it.
    */
   uploadMedia(
@@ -352,19 +395,22 @@ export class HubClient {
     altText: string,
     onProgress?: (fraction: number) => void,
   ): Promise<Media> {
-    const form = new FormData();
-    form.set("file", file);
-    form.set("alt_text", altText);
     return this.call({
       method: "POST",
       path: `${galleryPath(owner)}/media`,
-      body: form,
+      query: { alt_text: altText },
+      body: file,
       onProgress,
     });
   }
 
   deleteMedia(id: string): Promise<{ ok: boolean }> {
     return this.call({ method: "DELETE", path: `/media/${encodeURIComponent(id)}` });
+  }
+
+  /** Move a screenshot to the front of its mod's gallery: the new cover. */
+  makeCover(id: string): Promise<{ ok: boolean }> {
+    return this.call({ method: "POST", path: `/media/${encodeURIComponent(id)}/cover` });
   }
 
   /** View beacons; the server folds repeats per viewer per hour. */
@@ -607,6 +653,17 @@ export class HubClient {
   /** Where a browser signed in as an admin downloads a report's bundle or full dump. */
   crashFileUrl(id: string, file: "bundle" | "dump"): string {
     return this.absolute(`${PREFIX}/admin/crash-reports/${encodeURIComponent(id)}/${file}`);
+  }
+
+  /** Developer logs players sent from the launcher, newest first. Admins only. */
+  async listLogReports(query: { before?: string; limit?: number } = {}): Promise<LogReport[]> {
+    const r = await this.call<{ reports: LogReport[] }>({ method: "GET", path: "/admin/log-reports", query });
+    return r.reports;
+  }
+
+  /** Where a browser signed in as an admin downloads a player's log zip. */
+  logReportFileUrl(id: string): string {
+    return this.absolute(`${PREFIX}/admin/log-reports/${encodeURIComponent(id)}/bundle`);
   }
 
   // ── Identity ────────────────────────────────────────────────────────

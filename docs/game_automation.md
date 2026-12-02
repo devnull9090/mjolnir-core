@@ -1,12 +1,6 @@
 # Driving the Game From Outside
 
-**Status:** Working. Verified end to end on 2026-07-27 against
-`2026.06.26.1097863.1-Rel-i343-Meteorite-2606-CU2` (Steam).
-
-> **Build label:** this note is stamped CU2; the installed build is CU4
-> (`2026.08.11.1121610.2-Rel-i343-Meteorite-2607-CU4`). The tools have driven CU4 since
-> 2026-08-18; the Hazards below say what changed. See [`build_lock.md`](build_lock.md) for
-> what else has been re-verified against CU4.
+**Status:** Working on CU4 (`2026.08.11.1121610.2-Rel-i343-Meteorite-2607-CU4`, Steam), which the tools have driven since 2026-08-18. First verified end to end on 2026-07-27 on CU2; the Hazards below say what changed. See [`build_lock.md`](build_lock.md).
 
 Every experiment in this repository used to end at the same place: build the thing, then sit in
 front of the game and type at it. Load a level, alt-tab, run a command, read a number off the
@@ -42,7 +36,8 @@ dangerous.
 node tools/mcp/game/cli.mjs status
 ```
 
-If it says the bridge mod is not installed:
+If it says the bridge mod is not installed, install MJOLNIRBridge from the launcher's **My Mods**
+page (*Available to install*), or from a clone:
 
 ```powershell
 .\scripts\install-bridge.ps1
@@ -104,8 +99,21 @@ bytes 17
 print("hello")
 ```
 
-`request.txt` in, `response.txt` out, and `status.txt` as a heartbeat written about once a
-second. The heartbeat is what makes failures legible: `now` is stamped by the poll thread and
+The message travels over a named pipe, `\\.\pipe\mjolnir-bridge-<pid>`, which
+`native/bridge/mjolnir_bridge.c` serves on a thread of its own (local clients only, one served
+at a time; a caller arriving meanwhile waits its turn). The client writes one message and reads
+one back. A round trip from `game.mjs` takes about 28 ms. The bridge's async loop takes the
+request from the DLL's memory every 25 ms, runs it on the game thread and hands the answer back.
+`game.mjs` and the remote agent (agent 14) use the pipe when the heartbeat names one, and the
+files only when nothing was sent. Once a request is written, a failure is reported, never
+retried, since the request may already have run.
+
+Without the DLL, or for an older client, the transport is files: `request.txt` in,
+`response.txt` out, checked every 100 ms either way, so a file call takes 100-150 ms. That route
+is one caller at a time: two callers writing `request.txt` at once overwrite each other.
+
+`status.txt` is the heartbeat, written about once a second, and its `pipe` line names the pipe
+(`none` without one). The heartbeat is what makes failures legible: `now` is stamped by the poll thread and
 `refreshed` by the game thread, so the gap between them says whether the game is hung, loading,
 or fine. A caller that times out can tell the difference between "the mod is not loaded" and
 "the game thread is busy", which are very different problems.
@@ -233,8 +241,9 @@ builds it. Run `native/test_input/build.ps1`, then `scripts/install-bridge.ps1` 
 If the DLL is missing the tool fails; it never falls back to SendInput by itself. The reply counts
 the simulation's reads during the call: zero means no simulation is running, or the hook is not on
 the object it reads. This route reaches the player only: menus are Unreal widgets and never see it.
-It was built from reading the exe, with an offline test against the exe on disk. Its first run in
-the game is still to come, and that the focus check is the viewport's is inferred, not measured.
+It was built from reading the exe, with an offline test against the exe on disk. It has driven
+the player in real matches since the two-PC run of 2026-11-07, and `tools/bot` plays whole matches
+through it.
 
 **`method: "sendinput"` steals focus, and needs an unlocked machine.** It is for menus and other
 screens that need the real cursor. Posted messages do not work and the window has to be in front.
@@ -312,7 +321,16 @@ event and waits for `MULTIPLAYER is on the main menu`. The two-PC test's
 [`tools/remote/remote.mjs`](../tools/remote/remote.mjs) drives a second PC's game through
 [`tools/remote/mjolnir-agent.ps1`](../tools/remote/mjolnir-agent.ps1) running there: status,
 Lua, console, input, `mjolnir_auto` and files, over the LAN with a token (`MJOLNIR_REMOTE` and
-`MJOLNIR_REMOTE_TOKEN`, or `%USERPROFILE%\.mjolnir-remote.json`).
+`MJOLNIR_REMOTE_TOKEN`, or `%USERPROFILE%\.mjolnir-remote.json`). It also drives the player from
+inside that game (`game-input`), reads its objects (`objects`), moves a player (`teleport`),
+signs in (`signin`) and installs or removes hub mods through the launcher
+(`launcher install|uninstall`); the script's header lists every command.
+
+Two more tools build on these. [`tools/remote/instances.mjs`](../tools/remote/instances.mjs)
+runs two to four copies of the game on one PC, each with its own saves (`game_launch`'s
+`save_suffix`; see [`multi_instance.md`](multi_instance.md) in the repository).
+[`tools/bot/`](../tools/bot/README.md) plays a match as a player, driving the in-game input
+route along the map's navigation mesh.
 
 The agent also brings that PC up to date through its own MJOLNIR launcher (agent 8). Run
 `remote.mjs launcher update` with the game closed. It starts the launcher with WebView2's
@@ -321,7 +339,9 @@ debugging port (bound to 127.0.0.1), opens Updates and presses **Update all**, u
 it updates itself, restarts, then installs the core, the code mods and the hub mods. Progress is
 read from the launcher's `--check-updates`. A launcher older than 0.17.0 can't answer that, so
 for one of those the Updates screen is read until it has updated itself. The script never
-presses Launch, because that moves the bridge and other hand-installed mods aside. Afterwards,
+presses Launch, because a launch puts back the released files of any code mod whose files
+were replaced by hand, undoing a test copy. (Folders whose names start with `MJOLNIR` are never
+set aside.) Afterwards,
 one-off test files go on with `put` and `sync-mods.mjs` as before, and stay until the next
 update. `launcher check` lists what is out of date without changing anything; `launcher status`
 shows the installed version and the last run.

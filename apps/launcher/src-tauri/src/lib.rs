@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter};
 mod changelog;
 mod chunk_numbers;
 mod crash;
+mod devlogs;
 mod discord_launch;
 mod forge_packs;
 mod forge_shaders;
@@ -16,6 +17,7 @@ mod links;
 mod local_builds;
 mod maps;
 mod minidump;
+mod mod_settings;
 mod preflight;
 mod tools;
 mod transfer;
@@ -45,6 +47,7 @@ pub struct ModEntry {
     pub enabled: bool,
     pub description: String,
     pub version: String,
+    pub has_settings: bool,
 }
 
 /// Game installation info
@@ -786,12 +789,14 @@ fn parse_mods_txt(mods_dir: &Path) -> Vec<ModEntry> {
                 // Try to read description from the mod's main.lua
                 let description = read_mod_description(mods_dir, &name);
                 let version = read_mod_version(mods_dir, &name);
+                let has_settings = mod_settings::has_settings(mods_dir, &name);
 
                 entries.push(ModEntry {
                     name,
                     enabled,
                     description,
                     version,
+                    has_settings,
                 });
             }
         }
@@ -871,6 +876,7 @@ pub(crate) fn list_script_mods(mods_dir: &Path) -> Vec<ModEntry> {
             enabled: mods_dir.join(&name).join("enabled.txt").is_file(),
             description: read_mod_description(mods_dir, &name),
             version: read_mod_version(mods_dir, &name),
+            has_settings: mod_settings::has_settings(mods_dir, &name),
             name,
         })
         .collect();
@@ -1694,6 +1700,14 @@ async fn hub_auth_poll() -> Result<serde_json::Value, String> {
         .map_err(|e| format!("Task join error: {e}"))?
 }
 
+/// Re-read the signed-in user from the hub and update the cached copy.
+#[tauri::command]
+async fn hub_refresh_user() -> Result<Option<hub::HubUser>, String> {
+    tauri::async_runtime::spawn_blocking(hub::refresh_user)
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
+}
+
 #[tauri::command]
 fn hub_sign_out() -> Result<(), String> {
     hub::sign_out()
@@ -2299,17 +2313,23 @@ pub fn run() {
             hub_auth_status,
             hub_auth_start,
             hub_auth_poll,
+            hub_refresh_user,
             hub_session_check,
             hub_sign_out,
             code_mods_status,
             code_mods_install,
             code_mods_install_defaults,
+            mod_settings::get_mod_settings,
+            mod_settings::save_mod_settings,
+            mod_settings::reset_mod_settings,
             changelog::fetch_changelog,
             crash::crash_list,
             crash::crash_send,
             crash::crash_send_dump,
             crash::crash_decline_dump,
             crash::crash_dismiss,
+            devlogs::dev_logs_preview,
+            devlogs::dev_logs_send,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

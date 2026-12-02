@@ -113,6 +113,29 @@ export default function CreditsPage() {
             affiliated with or endorsed by any of them, and you need your own copy of the games.
           </p>
           <p>
+            Pelican Warfare&apos;s AI companion and match announcer are inspired by the series&apos; own: Cortana, as
+            performed by Jen Taylor, and the series&apos; multiplayer announcer. They are voiced with original
+            ElevenLabs Voice Library voices (
+            <Link
+              href="https://elevenlabs.io/voices/dmWfLQZJq7wNPv9WmtiM"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-gold hover:underline"
+            >
+              Emma — Wry, Gritty Hero
+            </Link>{" "}
+            and{" "}
+            <Link
+              href="https://elevenlabs.io/voices/laTmoAT4stwoPzthxjZT"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-gold hover:underline"
+            >
+              David — The Movie Trailer
+            </Link>
+            ); neither series performer took part in or endorses them.
+          </p>
+          <p>
             Maps and mods on the Hub are credited to the people who published them, on each one&apos;s own page.
           </p>
         </div>

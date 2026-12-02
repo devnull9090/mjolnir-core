@@ -86,9 +86,11 @@ mods/MJOLNIRFlyCam/native/*.dll
 mods/MJOLNIRFlyCam/native/*.txt
 mods/MJOLNIRFlyCam/native/*.tmp
 native/flycam/obj/
-# Built by native/test_input/build.ps1; never committed
+# Built by native/test_input/build.ps1 and native/bridge/build.ps1; never committed
 mods/MJOLNIRBridge/native/*.dll
 native/test_input/obj/
+native/bridge/obj/
+native/include/obj/
 
 # Match history files the HUD and Lobby write at runtime (docs/match_stats.md).
 mods/MJOLNIRHud/match_*.json
@@ -110,3 +112,8 @@ mods/MJOLNIRHud/discord_match.txt
 /.dream-loop/
 # Locally extracted Blender reference geometry/textures; never redistribute.
 **/.mjolnir-cache/
+
+# Packed base authoring scene and exported Halo texture. See the PWR handoff.
+/levels/warfare/pwr/bases_v1/forerunner_bases.blend
+/levels/warfare/pwr/bases_v1/textures/native-fr-diagonal-orhg.png
+/levels/warfare/pwr/canopy/v2/pwr_insertion.blend

@@ -40,6 +40,11 @@ requires sign-in. See the header comment in `lobby.ts`.
   forwarding. The game opens only UDP 57716+.
   - The exe carries `DirectPeerConnectivity` strings. The game's setting for
     it is unread.
+  - **Not always relays:** two PCs on one LAN got a direct peer connection
+    (2026-11-30, the `net:` lines in [log_reports.md](log_reports.md)). When
+    the host was killed, Party moved the joiner's dead link to the relay
+    after 13 s. Whether players on different networks connect directly is
+    not known yet.
 - The lobby is Private, with no owner migration. **When the host leaves, the
   game ends.** That is the main argument for always-on hosts.
 - Joining needs only the lobby's connection string, which reaches
@@ -48,8 +53,12 @@ requires sign-in. See the header comment in `lobby.ts`.
 
 ## Public games
 
-**Hosting.** The lobby's PRIVATE GAME button switches to PUBLIC GAME (host
-only; every session starts private). While public, `games.lua`:
+**Hosting.** A host's lobby opens as PUBLIC GAME: MULTIPLAYER lists the
+game unless the host already picked PUBLIC or PRIVATE this launch
+(`Games.defaultPublic`), so a private choice holds through matches and back to
+the lobby. The button switches between PUBLIC GAME and PRIVATE GAME (host
+only). FORGE starts private without counting as the host's choice, and the
+mod check can keep the game private. While public, `games.lua`:
 - reads the PlayFab lobby's connection string from the native half;
 - `POST /lobbies` with the map, game type, players, the host's MAX PLAYERS
   (`max_players`), its game settings line (`settings`,
@@ -157,7 +166,9 @@ SteamID64 or XUID after the string.
 A website's `mjolnir://join/<lobby>` link reaches the launcher, which leaves
 the lobby id in `native\pending_join.txt`; once signed in on the menu, FIND
 GAMES opens and joins that game as JOIN would (mods-v0.21.0 and
-launcher-v0.13.0, PR #166).
+launcher-v0.13.0, PR #166). A game the list does not have, which a
+private game never is, is asked of the hub by its id (MJOLNIRLobby 0.38.0;
+"Share links and join codes" below).
 
 **Auth.** Listing needs `lobbies:write`; `/join` needs any signed-in key. The
 native half reads the launcher's key from
@@ -171,8 +182,91 @@ nor join (403), and a banned host's game drops out of the list (PR #172;
 in the running game first, then the join runs as usual
 ([live_map_install.md](live_map_install.md)).
 
-**Not built:** JOIN PRIVATE by short code (an unlisted registration the hub
-maps to the lobby).
+## Share links and join codes
+
+MJOLNIRLobby 0.38.0, with a UI container that has the lobby's `ShareRow` and
+FIND GAMES' `CodeBar` (chunk 984), and hub migration 0028.
+
+**The code.** Every game the hub registers gets a join code: eight characters
+from an alphabet with no look-alikes (no 0 or O, no 1, I or L), shown as
+`K7QF-2M9X`. About 850 billion codes. `POST /lobbies` returns it as `code`,
+with `share_url`, the game's share page. A code lives as long as its
+registration: a new registration (the host went public or private, the hub
+lost the row, the game restarted) gets a new one, and the old link says the
+game has ended.
+
+**The share page**, `mjolnircore.com/join/<code>`. An https link, because
+Discord makes those clickable and shows a card for them, and neither is true
+of `mjolnir://`. The page shows the game (name, host, map, game type,
+players, lobby or match) and one button, which is the launcher hand-off the
+games page already uses: `mjolnir://join/<lobby id>`. It also shows the code,
+for typing into FIND GAMES. It is never indexed and never cached; a link
+whose game is gone says so and points at the games page. The page also takes
+a lobby id in place of a code.
+
+**A public game:** the lobby's row under PUBLIC GAME reads SHARE LINK, and
+pressing it copies the link. A guest of a public game has the row too: the
+host's `publicsession` message carries the code as a fifth field (an older
+Lobby reads the first four). In a match, the HOST MENU has COPY SHARE LINK.
+
+**A private game:** the row reads JOIN CODE. Nothing about a private game
+reaches the hub until its host presses the row or its eye. Then:
+- the game registers with `unlisted: true`. The row exists so the code can
+  lead to the connection string, and nothing lists it: not `GET /lobbies`,
+  the games page, the landing page or the matches page;
+- the host's game does not write `listing.txt`, so the match is never
+  reported, and the hub refuses a match report that names an unlisted row;
+- no Discord session is published for it, and guests are told of none;
+- the lobby stays open to joins by connection string, as a public game's
+  does (`keep_lobby.txt`). Without that a private match under way turns a
+  join away: the game locks its lobby at the start (two PCs, 2026-11-28);
+- the code and the link never go to the log, the status line or the chat.
+
+The code is shown as eight dots until the host presses the eye, because
+people stream their lobbies; COPY copies the link without showing it. A code
+on show takes the caption's place in the row, and is hidden again when the
+code changes or the lobby is reopened. Going public, or private again,
+withdraws the code: a code that got out is ended that way.
+
+**An older hub.** A hub from before 0028 ignores `unlisted` and would list
+the game for everyone. So a private registration is kept only when the reply
+says `unlisted: true` and carries a code; otherwise the game deletes the row
+at once and the row in the lobby says join codes are not available.
+
+**Joining with a code.** FIND GAMES has JOIN WITH CODE over the details
+panel: a box that hides what is typed (joiners stream too), an eye, and
+JOIN. It takes a code in any case, with or without the dash, or a pasted
+share link. Enter joins; clicking elsewhere does not. The game asks the hub
+for `GET /lobbies/{key}`, shows the game in the details panel, and joins it
+through the screen's own join, so a missing map, a full game and another
+version are handled as for any game. A link from the launcher that is not in
+the list (a private game) is looked up the same way.
+
+**Who can join.** Anyone signed in to the launcher who has the code and is
+not banned from matchmaking, until the game is full. The host kicks and bans
+as in any game.
+
+**The hub's side** (`hub/src/lib/api/lobby.ts`):
+- `GET /lobbies/{key}`: a live game by its code or id, listed or not, with
+  `unlisted` and `code`. No sign-in: the share page and Discord's card read
+  it. It never carries the connection string; `/lobbies/{id}/join` still
+  needs a sign-in.
+- An unlisted game's id finds it as its code does. Nothing gives that id out
+  except the lookup by code.
+- Guessing is the only way to a private game's code, so lookups that find
+  nothing are counted per address: after 20 in an hour, lookups from there
+  answer 429, right code or wrong. A lookup that finds a game costs one read
+  and is never counted.
+- Migration 0028 adds `lobbies.unlisted` and `lobbies.join_code` and nothing
+  else, so the hub deployed before it keeps working on the migrated table.
+  It has to be applied before the deploy that reads the columns.
+
+**The clipboard.** Unreal gives Blueprint and Lua none, so the lobby DLL has
+`mjolnir_clipboard_set` (`native/lobby/mjolnir_lobby.c`): the text goes onto
+the Windows clipboard under a message-only window of the game thread.
+
+**Not built:** a code that outlives its registration (a host's standing
+invite), and a way to make a new code without going public and back.
 
 ## Dedicated servers
 

@@ -29,6 +29,12 @@ function Fake.catalogue(path)
         defs[name] = { name = name, title = title, glyph = glyph, colour = colour, class = CLASSES[class],
             rank = tonumber(rank), show = SHOWS[show], hides = list }
     end
+    -- Medals kept with no victim (MEDALS_NO_VICTIM); every other one needs
+    -- an effect of 0 or more (#491).
+    local block = text:match("MEDALS_NO_VICTIM%[%]%s*=%s*(%b{})") or "{}"
+    for name in block:gmatch('"([%w_]+)"') do
+        if defs[name] then defs[name].noVictim = true end
+    end
     return defs
 end
 
@@ -45,6 +51,7 @@ function Fake.new(path)
 
     exports.mjolnir_medal_incident = function(name, cause, effect, at)
         if not defs[name] then return false end
+        if (effect or -1) < 0 and not defs[name].noVictim then return false end
         seq = seq + 1
         pending[#pending + 1] = { def = defs[name], cause = cause, effect = effect, at = at, seq = seq }
         return true
