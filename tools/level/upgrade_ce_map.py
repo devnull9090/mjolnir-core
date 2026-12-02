@@ -281,6 +281,20 @@ from prop_lit import (PLAIN_GLOW_BRIGHTNESS, PROP_FUSION, PROP_GLOW, PROP_GLOW_P
                       PROP_LIT, PROP_OVERLAY, prop_lit)
 
 
+def breakable_props_guard(code, m):
+    """Stop on a conversion that made breakable props (convert_ce_map.sh,
+    h2_breakable_props.py: its `props/plan.json` lists types). Their copies
+    are gone from that conversion's merged meshes and its level places their
+    crates, but this pipeline re-merges the collision with its own skip list
+    and builds its own level, so the props would stand invisible and solid
+    with no crate. Upgrading such a conversion has to take its props over
+    first (#497)."""
+    plan = os.path.join(m["conversion"], "props", "plan.json")
+    if os.path.exists(plan) and json.load(open(plan, encoding="utf-8")).get("types"):
+        sys.exit(f"{code}: {m['conversion']} made breakable props ({plan}); upgrade_ce_map.py does not take "
+                 "them over yet, so they would stay solid and unseen (#497)")
+
+
 def physics_props(m):
     """The map's `physics_props`: a list, or the path of the
     physics_props.json tools/level/h2_physics_props.py writes from a Halo 2
@@ -3710,6 +3724,8 @@ def main():
     if bad:
         sys.exit(f"unknown: {bad}")
     maps = {c: config[c] for c in a.maps}
+    for c, m in maps.items():
+        breakable_props_guard(c, m)
     if "cook" in stages and any(m.get("map_mesh_chunk") for m in maps.values()):
         if "editor" not in stages or a.no_masters:
             sys.exit("Map-owned generated meshes require editor and cook in the same run; omit --no-masters.")

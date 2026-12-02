@@ -1597,6 +1597,60 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root):
               f"{sum(len(r['parts']) for r in out)} part mesh(es) ({lit} lit by Unreal), {len(groups)} device group(s)")
 
 
+# World units a prop's crate starts above where the prop stands, as
+# upgrade_ce_map.py's PROP_LIFT: it settles onto the floor.
+PROP_LIFT = 0.02
+
+
+def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta):
+    """The props Halo 2's tags let players destroy (h2_breakable_props.py):
+    each placement a crate in `blam.objects` (the simulation moves it, and
+    kills it at Halo 2's vitality), and each type a `dress` entry, the look
+    the level loader puts on its crates (props.lua): the prop's mesh, lit by
+    Unreal where it lies (prop_lit.py), the spots its crates start at, and
+    its death look. The prop's mesh is not decor of its own: it was built
+    into the map's mesh container in the prop's own space, so its spawn
+    transform less the map's move (build_terrain_meshes.py --offset) is
+    where it sits on the crate. Its copy in the merged meshes and its
+    collision are already gone (convert_ce_map.sh)."""
+    from prop_lit import prop_lit
+    specs = json.load(open(props_json, encoding="utf-8"))
+    offset = [delta[0] * 304.8, -delta[1] * 304.8, delta[2] * 304.8]
+    by_mesh = {item.get("mesh"): item for item in decor}
+    crates, dress = [], []
+    for spec in specs:
+        item = by_mesh.get(spec["mesh"])
+        if not item:
+            sys.exit(f"physics prop mesh {spec['mesh']} is not in the terrain list")
+        # The crate's origin is the prop's foot (h2_breakable_props.py
+        # `foot`, world units, <= 0): the crate stands that much lower than
+        # the prop's origin, and the prop is drawn that much above the crate's.
+        foot = float(spec.get("foot") or 0.0)
+        spawns = []
+        for n in spec["placements"]:
+            e = placement["entries"][n]
+            x, y, z = e["pos"]
+            pos = to_ue([x, y, z + foot + PROP_LIFT])
+            # The bake turns a crate by its yaw alone: a prop on its side
+            # starts upright, as Zanzibar's coils do.
+            crates.append({"tag": spec["crate"], "group": "crates", "pos": pos,
+                           "rot": [0, yaw_ue(e.get("rot") or [0, 0, 0]), 0], "set": {}})
+            spawns.append(pos)
+        lift = [0.0, 0.0, -foot * 304.8]
+        dress.append({"actor_class": spec["actor_class"], "mesh": spec["mesh"],
+                      "pos": [round(p - o + d, 2) for p, o, d in zip(item.get("pos") or [0, 0, 0], offset, lift)],
+                      "scale": item.get("scale") or 1.0,
+                      "materials": [prop_lit(m, {}) if isinstance(m, dict) else m for m in item.get("materials") or []],
+                      "spawns": spawns,
+                      **({"death_fx": spec["death_fx"]} if spec.get("death_fx") else {})})
+    meshes = {spec["mesh"] for spec in specs}
+    decor[:] = [item for item in decor if item.get("mesh") not in meshes]
+    level["blam"]["objects"] += crates
+    if dress:
+        level["dress"] = dress
+    print(f"  {len(dress)} breakable prop type(s), {len(crates)} crate(s) for the simulation")
+
+
 def machine_sounds(decor, sounds_dir, root):
     """The one-shots a turning machine's animation raises (stage's
     `h2_motion.events`, [seconds, sound] through merge_ce_scene.py and
@@ -1652,6 +1706,9 @@ def main():
                                     "in parts (doors, platforms, gears of several parts), placed with their "
                                     "controls and device groups, the level loader attaching each part's mesh "
                                     "(merge_ce_scene.py --doors) to its machine")
+    ap.add_argument("--physics-props", help="tools/level/h2_breakable_props.py's physics_props.json: the props "
+                                            "Halo 2's tags let players destroy, each placement a crate of the "
+                                            "simulation's own that the level loader draws as the prop (`dress`)")
     ap.add_argument("--scene", help="the merged scene glTF, for the sun's direction "
                                     "(default: scene.gltf beside --terrain)")
     ap.add_argument("--bake", help="lightmap_bake's output, for the lightmap levels in CE's shadow and sun "
@@ -2157,6 +2214,8 @@ def main():
         add_gears(level, decor, gear_actors)
     if a.doors:
         add_doors(level, decor, a.doors, a.sounds, sound_root if a.sounds else None)
+    if a.physics_props:
+        add_physics_props(level, decor, a.physics_props, placement, to_ue, yaw_ue, delta)
     with open(a.out, "w") as f:
         json.dump(level, f, indent=2)
         f.write("\n")

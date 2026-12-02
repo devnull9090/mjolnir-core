@@ -450,7 +450,100 @@ units and axes, so every later step reads them unchanged:
   healthy orange with the object's `health` function; read as a picture
   its green channel drew the coils green. A prop's `overlay` stencil (the
   crates' MKT1 EMERGENCY FOOD) is drawn as masked paint on the prop: the
-  level's darkening copy loses text that brightens. A door (machine type 1:
+  level's darkening copy loses text that brightens.
+
+  **A fresh conversion makes the props players can destroy** (#497,
+  `tools/level/h2_breakable_props.py`, run by convert_ce_map.sh when it
+  cooks). A prop is one when its tags say Halo 2 moves it and kills it: a
+  crate with one rigid body, no constraints, vitality, and an instant
+  response with flags & 0x81 and an effect. No map is named; on the 25
+  multiplayer maps that is 12 maps (10 of them plain conversions, see
+  below), from Lockout's 14 power modules to
+  Waterworks' 39 fusion coils. Each placement leaves the static collision
+  (merge_ce_collision.py `--extra` skip_entries) and the merged meshes
+  (remove_placed_props.py, after the material spec has its slots), its type's
+  mesh is built into the map's mesh container in the prop's own space, its
+  crate tags go into the conversion's `machines` folder as
+  `pakchunk986-MJOLNIRMACH-<CODE>-PROP-<leaf>-<P|H|C>` (so the install and
+  `mjolnir map pack` carry them as they carry the machines), and
+  gen_ce_level.py `--physics-props` places a crate at each prop and writes the
+  level's `dress`. A death with a damage effect (the fusion coil's
+  explosion) blows up as Zanzibar's coils do; a death without one (District
+  and Turf's pallets, Ivory Tower's benches, Headlong's barrel) breaks:
+  destroyed, with no blast (physics_prop_tags.py `--die`). A crate Halo 2
+  moves but never kills (District's 100-odd packing crates, Beaver Creek's
+  rocks) stays static, as before.
+
+  This is the plain conversion's. Two of the 12 maps ship as remasters
+  through `upgrade_ce_map.py`, which does not take a conversion's breakable
+  props over: Zanzibar keeps its hand-made `physics_props` (every crate
+  Halo 2 moves) on an older conversion, and Containment's expelled cores stay
+  static. The upgrade stops on a conversion whose `props/plan.json` lists
+  types (`breakable_props_guard`): it re-merges the collision with its own
+  skip list and builds its own level, so the props would stand invisible
+  and solid with no crate.
+
+  The crate's origin is the prop's foot, whatever the model's: a power
+  module's origin is its middle, so its crate stands 0.41 wu lower than the
+  placement and the loader draws the module that much above it (`dress`
+  `pos`). What bullets hit is still crate_space_a's collision model, 0.72 wu
+  up from the crate's origin and wider than a coil or a module: from the
+  foot it covers most of a module (from the middle it covered the top half
+  and the air above), but a shot just over a module's top or beside it can
+  miss or hit it. Lockout, checked on PC 1 (2026-12-01): 14 crates of 30
+  vitality rest where Halo 2 puts the modules; each is dressed as the module
+  once the player can see it (the game culls the others), knocked over it
+  stays drawn, and no copy is left in the static mesh or collision. A burst
+  from the SMG kills one; it burns and stays charred. Its blast hurt nothing,
+  but neither did frags at the player's feet on Lockout, Ivory Tower and
+  Tombstone (two throws at one spawn each with the grenade count read
+  before and after, one more throw at another spawn; Lockout on its hub
+  release and on this build), while Midship, Turf and Zanzibar took the
+  grenade's damage. The cause was not the props: an explosion considers only
+  the first 64 objects whose bounding spheres reach it, and our multiplayer
+  markers (spawn points, teleporters, flag stands, health pack spots) carried
+  a 30 wu sphere each, so where 64 or more stood in reach they filled the list
+  (#526). The runtime's markers are 0.25 wu since #529, which needs no map
+  rebuilt.
+
+  Midship, converted with this and checked on PC 1 (2026-12-01): its 5
+  batteries (vitality 50; a battery's origin is its foot, so its crate stands
+  on the placement) rest where Halo 2 puts them, and the two looked at are
+  drawn as batteries. Plasma rifle bursts from a player start 1.8 wu away
+  took one battery to 58%, then 16%, then killed it. Its blast killed the
+  battery 1.1 wu behind it (from 100% to -400% of 50 in the one sample, after
+  two bursts that left it whole) and the player (shield and health to 0).
+  The two were thrown 1.6 and 1.8 wu and lie charred, and no copy is left
+  where they stood. Halo 2's battery response lists a threshold of 0.25 and a delay
+  of 5 s, which this does not read: ours blows the moment the crate dies.
+
+  The other eight plain maps with such props, converted with this and
+  checked on PC 1 (2026-12-01; Slayer solo, every crate compared with its
+  placement, one prop shot from the nearest player start or pickup):
+  Colossus's 6 crates and District's 4 rest on their placements, and most
+  others within 0.03 wu. A few settle 0.13-0.17 wu: Ivory Tower's benches,
+  Turf's two pallets, two coils each on Headlong and Waterworks, one on
+  Tombstone, and Foundation's coil 71 onto its stack. Some leave their spot
+  within 3 s of the start and stay where they land (the same 25 s later).
+  On Foundation it is coil 66, 1.47 wu away; Halo 2 places it 0.22 wu above
+  the floor, beside rubble. On Waterworks it is five of the 39: one falls
+  2 wu off a ledge and lands 2.4 wu from its spot, the others 0.44-1.62 wu.
+  Why is not known.
+  Benches and pallets break and vanish: Ivory Tower's bench 78 in one
+  burst, District's pallet 207 in four, Turf's pallet 92 in three. Fusion
+  coils die in one burst and lie charred. On Waterworks a coil's blast set
+  off its neighbour 0.6 wu away, threw both, and took the player 3 wu away
+  to shield 0 and health 63%. On Foundation, Headlong and Tombstone the
+  blast hurt nothing, and frags at the player's feet did nothing on
+  Foundation, Headlong and Colossus either: explosions were dead on Lockout,
+  Ivory Tower, Tombstone, Foundation, Headlong and Colossus, for the marker
+  reason above (#526). With #529's markers installed, a coil on Foundation
+  set off its neighbour and a frag at the player's feet hurt.
+  Colossus's six full gas containers stand in two stacks of three at one
+  point each (three empty ones share the points), above the ceiling and out
+  of reach.
+
+  A door (machine type 1:
   Zanzibar's house gate) opens from its control (the keypad, staged as a
   `ctrl` placement; the two share position group 0). `crate::h2::door`
   reads its render model's nodes (0x48, 0x60 each: parent 0x04, default
