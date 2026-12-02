@@ -12,7 +12,7 @@ it records each time, and how MJOLNIR's lobby DLL writes those reasons to
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
 | Our code | `native/lobby/mjolnir_lobby.c`: `hook_channel_close`, `hook_view_set_mode`, `hook_view_kill`, `hook_sim_send` |
 | Tools | `fireteam.log` (`close:`, `view:` and `sim:` lines), `node tools/remote/instances.mjs log <n>` |
-| Status | Both layers traced; the logging is in the lobby DLL from MJOLNIRLobby 0.38.10. Seen live on game copies on one PC (2026-12-02): a client crashing, a client leaving, the host leaving. Not yet seen: a reason-8 kill, the world's drop to joining, or a peer's reason on a connect-closed. |
+| Status | Both layers traced; the logging is in the lobby DLL from MJOLNIRLobby 0.38.10. Seen live on 2026-12-02, on game copies on one PC and between PC 1 and a second PC: a client crashing, a client leaving, the host leaving, a match ending, and the peer's reason on a connect-closed in both directions. Not yet seen: a reason-8 kill or the world's drop to joining. |
 
 Every claim carries one of four labels, defined in
 [how to research and verify](engine_research_method.md):
@@ -129,6 +129,20 @@ Gulch slayer, 2026-12-02 **[live]**:
 | The host leaves the match | its own view torn down: `mode 5 -> 0 without a reason, at sim+50c291`; session-disband | `view ... killed in mode 5, reason 6`, then `close ... reason 17` |
 | A client leaves the match | `view ... killed in mode 5, reason 6`, then `close ... reason 14` 5 s later | its own view torn down, then `close ... reason 9` |
 
+Then between two PCs, 2026-12-02 **[live]**: a game copy on PC 1 hosting
+Blood Gulch slayer alone, and a second PC on another account joining it
+mid-match:
+
+| Event | Host's log | Second PC's log |
+|---|---|---|
+| The second PC joins mid-match | its player made as joined in progress; no view line (the climb is a direct write) | its view of the host climbs `1 -> 2 -> 3 -> 4 -> 5` in one tick |
+| The host ends the match (END GAME) | its view torn down `without a reason`, `session-disband`, then `close ... reason 14 (its owner let go)` and `send connect-closed ... reason 14` | its view torn down, `leave-session`, then `close ... reason 10 (the peer closed it); the peer's reason 14 (its owner let go)` |
+| The second PC leaves the match | `view ... killed in mode 5, reason 6, at sim+4c96b1`, then `close ... reason 9 (unreachable)` a second later | its own view torn down, then `close ... reason 14` and its connect-closed, which arrived after the host had closed |
+
+Among the copies the same match end ran the other way round: the client's
+channel closed first, with 14, and the host logged `reason 10 ...; the
+peer's reason 14`.
+
 **The host's views of its clients do not go through the setter as they
 climb.** The world's join code writes their mode directly (immediate stores to
 `+0x40` at `0x4f7946`, `0x4fc148`, `0x4fc1d9`, `0x4fc271`, `0x4fc2a3` and
@@ -137,21 +151,21 @@ joined. Every kill and the drop to joining (`0x4fcca5`) do call the setter, so
 the host's log still names each view it lets go. A host-side join timeline
 would need the world's join code hooked or its views read each tick.
 
-**A leaving machine's connect-closed does not arrive.** In both leaves the
-machine that left closed its channel as unreachable (reason 9) or with 17, and
-the other side never logged a close with reason 10: the link under it was
-already gone. The peer's reason shows only when one side closes a channel
-whose link still works, as in the 2026-11-28 drops.
+**A leaving machine's connect-closed does not arrive.** In every leave the
+side that stayed closed its channel as unreachable (reason 9), with 14 or with
+17 on its own, and never logged a close with reason 10: by the time the
+leaving machine sent its connect-closed, the link under it was gone. The
+peer's reason shows when one side closes a channel whose link still works:
+at a match end **[live]**, and as in the 2026-11-28 drops.
 
 ## Open questions
 
 | Question | Why it matters | How to settle it |
 |---|---|---|
-| Is #488's mass drop a reason-8 kill on the host? | It decides the fix: the order in which players are acknowledged, not the network. | A host we control, one client in the game, a second joining mid-match; read the host's `view:` lines at the drop. On game copies this cannot be run: a copy joining a match under way crashes in its world's begin-play before its simulation joins (exe `+0x3560ec6`, reading `0x143c`), with the released MJOLNIRLobby 0.38.9 as with 0.38.10 (2026-12-02), so it is a limit of the copies, which share one account. Two PCs (`tools/remote/jip-test.mjs` with a copy already in the match) can. |
+| Is #488's mass drop a reason-8 kill on the host? | It decides the fix: the order in which players are acknowledged, not the network. | A host we control, one client in the game, a second joining mid-match; read the host's `view:` lines at the drop. That takes three machines on three accounts. It could not be set up on 2026-12-02 with two PCs and game copies, which share one account: a copy joining a match under way crashes in its world's begin-play before its simulation joins (exe `+0x3560ec6`, reading `0x143c`, with the released MJOLNIRLobby 0.38.9 too); and a second PC joining a match that two copies play sent its simulation join to the copy that was not hosting, since both copies carry the account's identity on its side, so the host never answered and the join gave up after 14 s ([multi_instance.md](multi_instance.md)). |
 | Did the inactivity check drop the world in #498? | Under bursty lag, two clients going quiet could pass the threshold in a 5-7 player match. | A `5 -> 4` burst whose callers start `s4fccaa s4faf0c` in a host's log at the time of a drop. |
 | What do reasons 12 and 15 mean, and are reasons 3, 5 and 13 still used? | They would be unnamed in a log. | Trace `0x547d0d` and `0x50c715`; search for stores to `+0x3c` that are not immediates. |
 | What are view types 2, 3 and 4? | The world drop handles 2 and 4 only. A host's views of its clients were type 4 and a client's view of its host type 3 **[live]**. | Read where views are made. |
-| Does the peer's reason read work? | It is the only way a client's log shows why the host closed. Its offsets are checked against the handler and the message decoder (`0x533410`: two 32-bit ids, then a 5-bit reason up to 19) **[traced]**, but no reason-10 close happened in the tests. | The next real drop with a `close ... reason 10` line. |
 
 ## History
 
@@ -160,4 +174,7 @@ whose link still works, as in the 2026-11-28 drops.
 - 2026-12-02: both layers traced in CU4; view reasons, the peer's reason and
   mode changes added to `fireteam.log` (MJOLNIRLobby 0.38.10), and checked on
   three game copies on one PC: a client crash, a client leaving and the host
-  leaving each logged their reasons.
+  leaving each logged their reasons. Later that day, between PC 1 and a
+  second PC: the peer's reason read worked at a match end in both directions,
+  and a real player leaving logged reason 6 on the host. #488's three-machine
+  test could not be set up with two accounts.
