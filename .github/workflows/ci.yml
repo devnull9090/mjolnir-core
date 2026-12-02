@@ -66,6 +66,7 @@ jobs:
           lua5.4 tools/tests/test_flag_marker.lua
           lua5.4 tools/tests/test_markers_players.lua
           lua5.4 tools/tests/test_roster.lua
+          lua5.4 tools/tests/test_leave_reason.lua
           lua5.4 tools/tests/test_match_report.lua
           lua5.4 tools/tests/test_bipeds.lua
           lua5.4 tools/tests/test_bots_scan.lua
