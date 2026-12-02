@@ -137,11 +137,23 @@ mid-match:
 |---|---|---|
 | The second PC joins mid-match | its player made as joined in progress; no view line (the climb is a direct write) | its view of the host climbs `1 -> 2 -> 3 -> 4 -> 5` in one tick |
 | The host ends the match (END GAME) | its view torn down `without a reason`, `session-disband`, then `close ... reason 14 (its owner let go)` and `send connect-closed ... reason 14` | its view torn down, `leave-session`, then `close ... reason 10 (the peer closed it); the peer's reason 14 (its owner let go)` |
-| The second PC leaves the match | `view ... killed in mode 5, reason 6, at sim+4c96b1`, then `close ... reason 9 (unreachable)` a second later | its own view torn down, then `close ... reason 14` and its connect-closed, which arrived after the host had closed |
+| The second PC's game is closed | `view ... killed in mode 5, reason 6, at sim+4c96b1`, then `close ... reason 9 (unreachable)` a second later | its own view torn down, then `close ... reason 14` and its connect-closed, which arrived after the host had closed |
 
-Among the copies the same match end ran the other way round: the client's
-channel closed first, with 14, and the host logged `reason 10 ...; the
-peer's reason 14`.
+The same second PC with PC 1's own game hosting (not a copy), both on this
+lobby, the same day:
+
+| Event | Host's log | Second PC's log |
+|---|---|---|
+| The second PC joins mid-match | its player put in by the inject, no faults; no view line | its view of the host climbs `1 -> 2 -> 3 -> 4 -> 5`; the match fades in |
+| The host ends the match (END GAME) | its view torn down `without a reason`, `session-disband`, then `close ... reason 10 (the peer closed it); the peer's reason 14 (its owner let go)` | its view torn down, `leave-session`, then `close ... reason 14` and `send connect-closed ... reason 14` |
+| The second PC's game is closed | Party reports the device gone about 3 s after it was last heard; then `close ... reason 9 (unreachable)`, `view ... killed in mode 5, reason 1 (its channel closed)`, a `close ... reason 4` every 3 s while it retries, and session-disband 12 s later. The host played on alone. | its network went first: `close ... reason 9 (unreachable)`, then its view killed with reason 1 |
+
+So at a match end either side can close first. Among the copies too, the
+client's channel closed first, with 14. Whichever side closes second, its log
+has the other side's reason. Closing a joiner's game, the same way both times,
+gave the host two different lines: reason 6 when the game tore its view down
+before its network went, and close 9 then kill reason 1 when the network went
+first. The host's reason follows the order the leaving game shuts down in.
 
 **The host's views of its clients do not go through the setter as they
 climb.** The world's join code writes their mode directly (immediate stores to
@@ -176,5 +188,7 @@ at a match end **[live]**, and as in the 2026-11-28 drops.
   three game copies on one PC: a client crash, a client leaving and the host
   leaving each logged their reasons. Later that day, between PC 1 and a
   second PC: the peer's reason read worked at a match end in both directions,
-  and a real player leaving logged reason 6 on the host. #488's three-machine
-  test could not be set up with two accounts.
+  and closing a real player's game logged reason 6 on the host. #488's
+  three-machine test could not be set up with two accounts. With PC 1's own
+  game hosting and this lobby on both PCs, a mid-match join faded in, and the
+  match end and a closed game logged their reasons.

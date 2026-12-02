@@ -298,9 +298,9 @@ players by slot (0, 1, 2), so every other player is on another team.
   - With one copy hosting alone, the same PC joined mid-match: the host made
     its player and gave it a body. But the PC's screen stayed black with only
     the HUD drawn. It did so with the released lobby on both games as well.
-    The same join into PC 1's own game, minutes later and on the released
-    mods, faded straight in, so a copy as host is the difference. Why is not
-    known.
+    The same join into PC 1's own game faded straight in, both on the released
+    mods and later with MJOLNIRLobby 0.39.1's lobby on both PCs, so a copy as
+    host is the difference. Why is not known.
   - A copy that joined a public copy host's match at its start made the
     host's join-in-progress code fault about 17,000 times in 7 s, one log
     line each. PC 1's own game has logged that code's trigger 118 times and
