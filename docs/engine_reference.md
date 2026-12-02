@@ -53,6 +53,7 @@ Written to the standard above:
 |---|---|
 | [AI pathfinding](engine_ai_pathfinding.md) | Sectors, links, refs and hints; how a ground contact becomes a sector; the instance policy gate; the pathfinding generator. |
 | [Area damage](engine_area_damage.md) | How an explosion finds what it hurts: the sphere search, its 64-object cap, and why an object's bounding radius decides who is left out (#526). |
+| [Network drops](engine_network_drops.md) | Why the simulation lets a machine go: channel close reasons, view kill reasons, the world's drop to joining, and the `fireteam.log` lines that name them (#488, #498). |
 
 ## The rest of what we know, by subsystem
 
