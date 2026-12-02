@@ -39,6 +39,27 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.64.0",
+      "tag": "mods-v0.64.0",
+      "title": "Straight from launch to the main menu",
+      "date": "2026-12-02",
+      "summary": "The game now goes from launch straight to the main menu, with no key to press at the title screen. Sign-in prompts and errors still show.",
+      "body": "### Added\n\n- **No more PRESS ENTER TO START** (MJOLNIRLobby 0.39.0). As soon as the\n  title screen is ready, the game signs you in and opens the main menu, about\n  seven seconds later, without a key press. Anything the sign-in needs from\n  you still shows, such as a sign-in error, which waits for you as before.\n  After an error, press Enter at the title screen to try again. To keep the\n  title screen, open MJOLNIRLobby's **Settings** in the launcher's\n  **My Mods** and turn off **Skip the title screen**.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "No more PRESS ENTER TO START (MJOLNIRLobby 0.39.0). As soon as the title screen is ready, the game signs you in and opens the main menu, about seven seconds later, without a key press. Anything the sign-in needs from you still shows, such as a sign-in error, which waits for you as before. After an error, press Enter at the title screen to try again. To keep the title screen, open MJOLNIRLobby's Settings in the launcher's My Mods and turn off Skip the title screen."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.64.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.64.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.64.0"
+    },
+    {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
       "version": "0.27.1",

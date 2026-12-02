@@ -54,6 +54,8 @@ local modules = {
     settings = { variantLine = function() return "" end, registerModes = function() end },
     net = { on = function() end, toClients = function() calls[#calls+1] = "starting message" end },
     json = { encode = function() return "{}" end },
+    -- Armed at module load; its own test is test_title_skip.lua.
+    title = { start = function(env) calls[#calls+1] = "title:" .. tostring(env.settingsPath) end },
 }
 -- share.lua's own list of what it needs, and what main.lua hands it.
 local shareNeeds = dofile("mods/MJOLNIRLobby/Scripts/share.lua").DEPS
@@ -82,6 +84,8 @@ local env = setmetatable({
 }, { __index = _G })
 assert(loadfile("mods/MJOLNIRLobby/Scripts/main.lua", "t", env))()
 eq(#queued, 1, "one deferred initializer")
+-- The title screen skip is armed at load, beside its settings file.
+eq(calls[1] and calls[1]:match("\\mjolnir%-settings\\MJOLNIRLobby%.json$") ~= nil, true, "title skip armed at load")
 -- Every function share.lua calls is one main.lua could see where it made
 -- the module: FIND GAMES' own are local to a block, and were nil outside it.
 eq(type(shareDeps), "table", "main.lua makes the share module")
