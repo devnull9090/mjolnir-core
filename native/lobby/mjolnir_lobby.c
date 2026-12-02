@@ -94,6 +94,8 @@ enum {
     SCAN_LG_WALK5,
     SCAN_CHANNEL_CLOSE,
     SCAN_PROPS_REG,
+    SCAN_VIEW_SET_MODE,
+    SCAN_VIEW_KILL,
     SCAN_COUNT
 };
 static void scans_start(void);
@@ -1073,6 +1075,7 @@ static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count
    The prologue it displaces is 17 bytes of pushes and `sub rsp, 28h`, with
    nothing position-dependent, so the trampoline is a plain copy. */
 typedef unsigned long long(__fastcall *sim_send_t)(void *, void *, unsigned, unsigned, const unsigned char *);
+static const char *close_reason_text(int reason, char *text, size_t size);
 
 static sim_send_t sim_send_trampoline;
 static unsigned char *sim_base;
@@ -1091,9 +1094,11 @@ static const char *sim_message_name(unsigned type) {
 
 static unsigned long long __fastcall hook_sim_send(void *gateway, void *address, unsigned type, unsigned size,
                                                    const unsigned char *data) {
-    /* Every message, at most a few per type every 30 s (some go out each tick).
-       Joins, aborts and refusals carry the session id first (64 bits); a
-       refusal's reason follows at +8. */
+    /* Every message, at most a few per type every 30 s (some go out each tick),
+       but more connect-requests and connect-closeds, so a log counts the
+       rounds of a reconnect. Joins, aborts and refusals carry the session id
+       first (64 bits); a refusal's reason follows at +8. A connect-closed is
+       {the peer's id for the channel, ours, the close reason}. */
     static DWORD window[64];
     static unsigned sent[64];
     if (type < 64 && data) {
@@ -1102,7 +1107,7 @@ static unsigned long long __fastcall hook_sim_send(void *gateway, void *address,
             window[type] = now;
             sent[type] = 0;
         }
-        if (sent[type]++ < 6 || type == 4 || type == 6 || type == 7) {
+        if (sent[type]++ < (type == 0 || type == 3 ? 24u : 6u) || type == 4 || type == 6 || type == 7) {
             unsigned char *caller = (unsigned char *)_ReturnAddress();
             const char *name = sim_message_name(type);
             char label[24];
@@ -1146,7 +1151,14 @@ static unsigned long long __fastcall hook_sim_send(void *gateway, void *address,
                             fireteam_log("sim: join-request carries an identity with first byte %02x at +%u (own %02x)",
                                          data[b], b, sim_identity_flag[1]);
             }
-            if ((type == 4 || type == 6 || type == 7 || type == 1) && size >= 8)
+            if (type == 3 && size >= 12) {
+                char reason_name[48];
+                int reason = *(const int *)(data + 8);
+                fireteam_log("sim: send %s (size %u) ids %08x %08x reason %d%s, from sim+%llx", name, size,
+                             *(const unsigned *)data, *(const unsigned *)(data + 4), reason,
+                             close_reason_text(reason, reason_name, sizeof reason_name),
+                             (unsigned long long)(caller - sim_base));
+            } else if ((type == 4 || type == 6 || type == 7 || type == 1) && size >= 8)
                 fireteam_log("sim: send %s (size %u) session %016llx%s%u, from sim+%llx", name, size,
                              *(const unsigned long long *)data, size >= 12 ? " reason " : " ",
                              size >= 12 ? *(const unsigned *)(data + 8) : 0u, (unsigned long long)(caller - sim_base));
@@ -3351,8 +3363,13 @@ static void __fastcall hook_main_tick(void) {
     warfare_tick();
 }
 
-/* Move `stolen` bytes of `fn` to a trampoline and jump from `fn` to `hook`. */
-static void *inline_hook(unsigned char *fn, size_t stolen, void *hook) {
+/* Move `stolen` bytes of `fn` to a trampoline and jump from `fn` to `hook`:
+   jmp [rip+0] (14 bytes), or with `via_rax` mov rax, imm64; jmp rax (12
+   bytes) for a prologue whose 13th byte starts a relative jump that cannot
+   be moved. rax is free only at a function's entry, where it holds no
+   argument. */
+static void *hook_entry(unsigned char *fn, size_t stolen, void *hook, int via_rax) {
+    if (stolen < (via_rax ? 12u : 14u) || stolen > 32) return NULL;
     unsigned char *tramp = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!tramp) return NULL;
     memcpy(tramp, fn, stolen);
@@ -3365,14 +3382,26 @@ static void *inline_hook(unsigned char *fn, size_t stolen, void *hook) {
     if (!VirtualProtect(fn, stolen, PAGE_EXECUTE_READWRITE, &old)) return NULL;
     unsigned char patch[32];
     memset(patch, 0x90, stolen);
-    patch[0] = 0xFF;
-    patch[1] = 0x25;
-    memset(patch + 2, 0, 4);
-    *(void **)(patch + 6) = hook;
+    if (via_rax) {
+        patch[0] = 0x48;
+        patch[1] = 0xB8;
+        *(void **)(patch + 2) = hook;
+        patch[10] = 0xFF;
+        patch[11] = 0xE0;
+    } else {
+        patch[0] = 0xFF;
+        patch[1] = 0x25;
+        memset(patch + 2, 0, 4);
+        *(void **)(patch + 6) = hook;
+    }
     memcpy(fn, patch, stolen);
     VirtualProtect(fn, stolen, old, &old);
     FlushInstructionCache(GetCurrentProcess(), fn, stolen);
     return tramp;
+}
+
+static void *inline_hook(unsigned char *fn, size_t stolen, void *hook) {
+    return hook_entry(fn, stolen, hook, 0);
 }
 
 /* native\life_cycle.txt: a state to request on the simulation thread, or -1
@@ -3767,53 +3796,279 @@ __declspec(dllexport) int mjolnir_sim_trace(void *L) {
 /* Channel closes (sim 0x4cfe10: channel, closure reason). A joiner that has
    loaded its game loses the host three seconds later, both sides sending
    connect-closed; this logs every close with its reason, the channel's state
-   (+0x10cc, 5 = established) and the callers. Reason 14 is an ownerless
-   channel (0x5225d0, 2026-10-03); the others are not named yet. On for every
-   player since #498, where both mass drops on 2026-11-28 began with a
-   joiner's own connect-closed: each close also has the next Party pump write
-   the net: lines at once (net_stats_snapshot), so the log shows how long
-   each device had been quiet. */
+   (+0x10cc, 5 = established) and the callers. On for every player since
+   #498, where both mass drops on 2026-11-28 began with a joiner's own
+   connect-closed: each close also has the next Party pump write the net:
+   lines at once (net_stats_snapshot), so the log shows how long each device
+   had been quiet. The close sends the peer connect-closed (message 3:
+   {the peer's id for the channel, ours, the reason}) only from state 5. */
 typedef void(__fastcall *channel_close_t)(unsigned char *channel, int reason);
 static channel_close_t channel_close_trampoline;
 static const unsigned char CHANNEL_CLOSE[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x60, 0x83, 0xB9,
                                               0xCC, 0x10, 0x00, 0x00, 0x05, 0x8B, 0xFA, 0x48, 0x8B, 0xD9, 0x0F, 0x85};
 #define CHANNEL_CLOSE_STOLEN 17
 
-/* At most CLOSE_LINES logged closes in any 30 s, then one line saying the
-   rest are not. */
-#define CLOSE_LINES 12
-static volatile LONG close_window, close_count;
+/* What a close reason means, as the CU4 code that passes it shows; NULL
+   where that is not worked out, and the number is logged either way.
+   4: connecting outlasted its limit (sim 0x4d0c40, from the idle check);
+   7: the channel idle check (sim 0x4cfa80) found it still setting up past
+   the time its settings allow; 9: the same check found the channel flagged
+   unreachable; 11 and 12: the connection under it reported itself lost (it
+   picks the number); 10: the peer sent connect-closed; 14: the channel's
+   owner let go of it (0x5225d0, 2026-10-03). */
+static const char *close_reason_name(int reason) {
+    switch (reason) {
+    case 0: return "no reason";
+    case 4: return "connecting took too long";
+    case 7: return "set-up took too long";
+    case 9: return "unreachable";
+    case 10: return "the peer closed it";
+    case 11:
+    case 12: return "connection lost";
+    case 14: return "its owner let go";
+    default: return NULL;
+    }
+}
+
+/* " (name)", or "" when the reason has none. */
+static const char *close_reason_text(int reason, char *text, size_t size) {
+    const char *name = close_reason_name(reason);
+    if (!name) return "";
+    snprintf(text, size, " (%s)", name);
+    return text;
+}
+
+/* At most `limit` lines in any 30 s for each budget, then one line saying
+   the rest are not logged. 1: log this one. */
+struct log_budget {
+    volatile LONG window, count;
+};
+
+static int log_budget_take(struct log_budget *b, LONG limit, const char *what) {
+    DWORD now = GetTickCount();
+    LONG window = b->window;
+    if (now - (DWORD)window > 30000 && InterlockedCompareExchange(&b->window, (LONG)now, window) == window)
+        InterlockedExchange(&b->count, 0);
+    LONG n = InterlockedIncrement(&b->count);
+    if (n == limit + 1) fireteam_log("%s: more than %ld in 30 s; the rest are not logged", what, limit);
+    return n <= limit;
+}
+
+static struct log_budget close_budget;
+
+/* The peer's own reason for the connect-closed that made this close (reason
+   10). The message handler (sim 0x52fa90) holds the decoded message on its
+   stack and tests its first id against the channel's before it closes:
+   mov ecx, [rsp+disp32]; cmp [rax+10C4h], ecx; jne; mov edx, 10;
+   mov rcx, rax; call. The message's decoder (sim 0x533410) writes two
+   32-bit ids and then the reason, so it is at the handler's rsp + disp32 +
+   8, with disp32 read from the handler's own code; the decoder takes 0-19.
+   -1 when the code before `ret` is not that, or the word is not a
+   reason. */
+static int peer_close_reason(const unsigned char *ret, const unsigned char *caller_rsp) {
+    static const unsigned char compare[] = {0x39, 0x88, 0xC4, 0x10, 0x00, 0x00, 0x0F, 0x85};
+    static const unsigned char close10[] = {0xBA, 0x0A, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xC8, 0xE8};
+    const unsigned char *at = ret - 32;
+    int reason = -1;
+    __try {
+        if (at[0] == 0x8B && at[1] == 0x8C && at[2] == 0x24 && !memcmp(at + 7, compare, sizeof compare) &&
+            !memcmp(at + 19, close10, sizeof close10))
+            reason = *(const int *)(caller_rsp + *(const int *)(at + 3) + 8);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        reason = -1;
+    }
+    return reason >= 0 && reason <= 19 ? reason : -1;
+}
 
 static void __fastcall hook_channel_close(unsigned char *channel, int reason) {
-    DWORD now = GetTickCount();
-    LONG window = close_window;
-    if (now - (DWORD)window > 30000 && InterlockedCompareExchange(&close_window, (LONG)now, window) == window)
-        InterlockedExchange(&close_count, 0);
-    LONG n = InterlockedIncrement(&close_count);
-    if (n <= CLOSE_LINES) {
-        char line[32 * 16 + 1];
+    /* Here, not in a helper: the caller's frame starts just above the
+       return address. */
+    int peer = reason == 10 ? peer_close_reason((const unsigned char *)_ReturnAddress(),
+                                                (const unsigned char *)_AddressOfReturnAddress() + 8)
+                            : -1;
+    if (log_budget_take(&close_budget, 12, "close: channel closes")) {
+        char line[32 * 16 + 1], name[48], peer_name[48], peer_text[80] = "";
         sim_stack(line, sizeof line, 1);
         int state = -1;
         __try {
             state = *(int *)(channel + 0x10cc);
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
-        fireteam_log("close: channel %p state %d reason %d from%s", (void *)channel, state, reason, line);
+        if (peer >= 0)
+            snprintf(peer_text, sizeof peer_text, "; the peer's reason %d%s", peer,
+                     close_reason_text(peer, peer_name, sizeof peer_name));
+        fireteam_log("close: channel %p state %d reason %d%s%s from%s", (void *)channel, state, reason,
+                     close_reason_text(reason, name, sizeof name), peer_text, line);
         net_stats_snapshot("a channel close");
-    } else if (n == CLOSE_LINES + 1) {
-        fireteam_log("close: more than %d channel closes in 30 s; the rest are not logged", CLOSE_LINES);
     }
     channel_close_trampoline(channel, reason);
 }
 
-/* The watch, from the code search (scans_worker); once is enough. */
+/* --- Why the simulation lets a machine go (#488, #498) ---------------------
+
+   The simulation keeps a view of each remote machine. Its mode (view +0x40,
+   with an id at +0x44) climbs as the machine joins: 5 is in the game, and
+   the world's drop to joining (sim 0x4fcc20) moves every in-game view from
+   5 to 4. Each mode change goes through one setter (sim 0x50c770 on CU4:
+   view, mode, id). A view that is killed is set to mode 0, and the caller
+   then stores why at view +0x3c, in the instruction right after the call:
+   mov dword [reg+3Ch], imm32. The reason is read from that instruction, so
+   no address here names one. The one caller that stores a register instead
+   (sim 0x50d050: view, reason) is hooked on its own. Each line names the
+   view's channel (+0x58), the one the close: lines name.
+
+   A view is killed by the machine that decides to, usually the host, so a
+   joiner's log alone does not say why the host let it go. */
+typedef void(__fastcall *view_set_mode_t)(unsigned char *view, int mode, int id);
+typedef void(__fastcall *view_kill_t)(unsigned char *view, int reason);
+static view_set_mode_t view_set_mode_trampoline;
+static view_kill_t view_kill_trampoline;
+static unsigned char *view_sim;
+static struct log_budget view_kill_budget, view_mode_budget;
+
+/* The setter's first 12 bytes (push rbx; sub rsp, 20h; mov rbx, rcx;
+   cmp edx, 2) are moved; the jl after them stays, so the hook is the
+   12-byte form and the compare's flags carry over to it. */
+static const unsigned char VIEW_SET_MODE[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B,
+                                              0xD9, 0x83, 0xFA, 0x02, 0x7C, 0x70, 0x75, 0x4D};
+#define VIEW_SET_MODE_STOLEN 12
+static const unsigned char VIEW_KILL[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83,
+                                          0xEC, 0x20, 0x83, 0x79, 0x3C, 0x00, 0x8B, 0xFA};
+#define VIEW_KILL_STOLEN 14
+
+/* What a view's reason means, from the CU4 code that stores it; NULL where
+   that is not worked out. 1: a view's channel-closed handler (sim 0x4dc2a0);
+   6: the other machine's view message says it has no view of this one;
+   7: a mode change the setter refuses, or a join that stopped making
+   progress; 8: a machine acknowledged fewer players than this one has in
+   the game (sim 0x4c9989); 9, 10 and 11: three replication checks in the
+   view's update (sim 0x50c560). */
+static const char *view_reason_name(int reason) {
+    switch (reason) {
+    case 1: return "its channel closed";
+    case 6: return "the other machine dropped its view";
+    case 7: return "refused change or stalled join";
+    case 8: return "players not acknowledged";
+    case 9:
+    case 10:
+    case 11: return "replication failed";
+    default: return NULL;
+    }
+}
+
+/* The reason a setter's caller stores at view +0x3c right after the call:
+   mov dword [reg+3Ch], imm32 ([REX] C7 /0 3C imm32). -1: nothing is stored
+   there (a mode change or a teardown); -2: a register is stored (the view
+   kill, logged by its own hook). */
+static int view_reason_after(const unsigned char *ret) {
+    int reason = -1;
+    __try {
+        const unsigned char *p = ret;
+        if (p[0] >= 0x40 && p[0] <= 0x47) p++; /* REX without W: still a dword */
+        int disp8_no_sib = (p[1] & 0xC0) == 0x40 && (p[1] & 7) != 4 && p[2] == 0x3C;
+        if (p[0] == 0xC7 && (p[1] & 0x38) == 0 && disp8_no_sib) reason = *(const int *)(p + 3);
+        else if (p[0] == 0x89 && disp8_no_sib) reason = -2;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        reason = -1;
+    }
+    return reason;
+}
+
+/* The view's type (+4), its channel (+0x58) and that channel's state. */
+static void view_describe(unsigned char *view, char *text, size_t size) {
+    int type = -1, state = -1;
+    unsigned char *channel = NULL;
+    __try {
+        type = *(int *)(view + 4);
+        channel = *(unsigned char **)(view + 0x58);
+        if (channel) state = *(int *)(channel + 0x10cc);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    snprintf(text, size, "view %p (type %d, channel %p state %d)", (void *)view, type, (void *)channel, state);
+}
+
+static void view_kill_log(unsigned char *view, int was_mode, int reason, const unsigned char *ret) {
+    if (!log_budget_take(&view_kill_budget, 16, "view: kills")) return;
+    char line[32 * 16 + 1], about[112];
+    sim_stack(line, sizeof line, 2);
+    view_describe(view, about, sizeof about);
+    const char *name = view_reason_name(reason);
+    fireteam_log("view: %s killed in mode %d, reason %d%s%s%s, at sim+%llx; from%s", about, was_mode, reason,
+                 name ? " (" : "", name ? name : "", name ? ")" : "", (unsigned long long)(ret - view_sim), line);
+    net_stats_snapshot("a view kill");
+}
+
+static void __fastcall hook_view_set_mode(unsigned char *view, int mode, int id) {
+    const unsigned char *ret = (const unsigned char *)_ReturnAddress();
+    int was_mode = -1, was_id = -1, now_mode = -1, now_id = -1;
+    __try {
+        was_mode = *(int *)(view + 0x40);
+        was_id = *(int *)(view + 0x44);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    view_set_mode_trampoline(view, mode, id);
+    __try {
+        now_mode = *(int *)(view + 0x40);
+        now_id = *(int *)(view + 0x44);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    if (was_mode < 0 || (now_mode == was_mode && now_id == was_id)) return;
+    /* A change the setter refused: it killed the view itself, and that
+       inner call logged the kill. */
+    if (mode != 0 && now_mode == 0) return;
+    if (now_mode == 0) {
+        int reason = view_reason_after(ret);
+        if (reason == -2) return;
+        if (reason >= 0) {
+            view_kill_log(view, was_mode, reason, ret);
+            return;
+        }
+    }
+    if (!log_budget_take(&view_mode_budget, 48, "view: mode changes")) return;
+    char line[32 * 16 + 1], about[112];
+    sim_stack(line, sizeof line, 1);
+    view_describe(view, about, sizeof about);
+    fireteam_log("view: %s mode %d -> %d (id %d)%s, at sim+%llx; from%s", about, was_mode, now_mode, now_id,
+                 now_mode == 0 ? " without a reason" : "", (unsigned long long)(ret - view_sim), line);
+}
+
+static void __fastcall hook_view_kill(unsigned char *view, int reason) {
+    const unsigned char *ret = (const unsigned char *)_ReturnAddress();
+    int mode = -1, set = 1;
+    __try {
+        set = *(int *)(view + 0x3c) != 0;
+        mode = *(int *)(view + 0x40);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    /* It does nothing to a view that already has a reason. */
+    if (!set) view_kill_log(view, mode, reason, ret);
+    view_kill_trampoline(view, reason);
+}
+
+/* The watches, from the code search (scans_worker); once is enough. */
 static void close_watch_install(void) {
-    if (channel_close_trampoline) return;
-    if (!GetModuleHandleA("HaloSimulation_tag_release.dll")) return;
+    unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
+    if (!sim) return;
+    view_sim = sim;
     int hits;
-    unsigned char *fn = scan_get(SCAN_CHANNEL_CLOSE, &hits);
-    if (fn) channel_close_trampoline = (channel_close_t)inline_hook(fn, CHANNEL_CLOSE_STOLEN, (void *)hook_channel_close);
-    fireteam_log("close: channel-close watch %s (%d matches)", channel_close_trampoline ? "on" : "failed", hits);
+    if (!channel_close_trampoline) {
+        unsigned char *fn = scan_get(SCAN_CHANNEL_CLOSE, &hits);
+        if (fn)
+            channel_close_trampoline = (channel_close_t)inline_hook(fn, CHANNEL_CLOSE_STOLEN, (void *)hook_channel_close);
+        fireteam_log("close: channel-close watch %s (%d matches)", channel_close_trampoline ? "on" : "failed", hits);
+    }
+    if (!view_kill_trampoline) {
+        unsigned char *fn = scan_get(SCAN_VIEW_KILL, &hits);
+        if (fn) view_kill_trampoline = (view_kill_t)inline_hook(fn, VIEW_KILL_STOLEN, (void *)hook_view_kill);
+        fireteam_log("view: kill watch %s (%d matches)", view_kill_trampoline ? "on" : "failed", hits);
+    }
+    if (!view_set_mode_trampoline) {
+        unsigned char *fn = scan_get(SCAN_VIEW_SET_MODE, &hits);
+        if (fn)
+            view_set_mode_trampoline =
+                (view_set_mode_t)hook_entry(fn, VIEW_SET_MODE_STOLEN, (void *)hook_view_set_mode, 1);
+        fireteam_log("view: mode watch %s (%d matches)", view_set_mode_trampoline ? "on" : "failed", hits);
+    }
 }
 
 __declspec(dllexport) int mjolnir_sim_watch_close(void *L) {
@@ -7755,6 +8010,8 @@ static struct scan scans[SCAN_COUNT] = {
     SCAN_EXE(SCAN_LG_WALK5, "world tracker slot-5 pass", LG_WALK5, NULL),
     SCAN_SIM(SCAN_CHANNEL_CLOSE, "channel close", CHANNEL_CLOSE, NULL),
     SCAN_SIM(SCAN_PROPS_REG, "session message table", PROPS_REG, PROPS_REG_MASK),
+    SCAN_SIM(SCAN_VIEW_SET_MODE, "view mode setter", VIEW_SET_MODE, NULL),
+    SCAN_SIM(SCAN_VIEW_KILL, "view kill", VIEW_KILL, NULL),
 };
 #undef SCAN_SIM
 #undef SCAN_EXE
