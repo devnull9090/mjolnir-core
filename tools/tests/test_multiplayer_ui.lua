@@ -1005,6 +1005,15 @@ do
     unsettled.incident("player_quit", 2, -1, 0)
     for _ = 1, 3 do unsettled.poll() end
     assert(feedHas(unsettled, "Charlie", "left the game"), "a hello from an unsettled seat counts for nothing")
+
+    local after = runHUD("slayer")
+    for _ = 1, 3 do after.poll() end
+    rpc(after, from(2, "Charlie"), "MJOLNIR|leaves")
+    after.incident("round_over", -1, -1, 0)
+    after.incident("player_quit", 2, -1, 0)
+    -- (No incident is handled once the match is over: the standings are final.)
+    for _ = 1, 3 do after.poll() end
+    assert(not told(after, "MJOLNIR|left|2|lost"), "and no lost connection for the post-game screen")
 end
 
 -- A client: the host's word names a line it holds, up to 6 s; it tells the
