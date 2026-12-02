@@ -41,6 +41,27 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.65.0",
+      "tag": "mods-v0.65.0",
+      "title": "The kill feed says why a player left",
+      "date": "2026-12-02",
+      "summary": "When a player leaves a match, the kill feed now says whether they left, lost their connection, or were kicked by the host.",
+      "body": "### Added\n\n- **Why a player left** (MJOLNIRHud 0.27.0). The kill feed's line for a\n  player leaving used to say \"left the game\" every time. It now says why:\n  - **left the game**: they chose SAVE AND EXIT from the pause menu.\n  - **lost connection**: their game closed or crashed, or their network\n    dropped. This line shows up to 3 seconds after the leave, while the host\n    waits to be sure no word is coming.\n  - **was kicked**, **was banned** or **was removed by the host**: the host\n    sent them back, for example with a kick from the lobby or because they\n    did not have the map.\n\n  Everyone in the match sees the same reason. Both the host and the player\n  who leaves need this version for it. With an older version on either side,\n  the line still says \"left the game\", as before. Bots always do.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Why a player left (MJOLNIRHud 0.27.0). The kill feed's line for a player leaving used to say \"left the game\" every time. It now says why:"
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.65.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.65.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.65.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.64.1",
       "tag": "mods-v0.64.1",
       "title": "Logs say why a player was dropped",

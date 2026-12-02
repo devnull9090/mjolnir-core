@@ -821,6 +821,9 @@ local old = runHUD("slayer", false, nil, nil, nil, true)
 old.incident("Kill", 2, 0, 0, { modifier = 1, damage = DT .. "SniperRifle" })
 eq(old.feed.Line5.text, "Charlie  [Sniper Rifle]  Alpha")
 old.incident("player_quit", 0, -1, 0)
+-- The host holds a quit's line up to 3 s for word of why (Scripts/leave.lua).
+eq(old.feed.Line5.text, "Charlie  [Sniper Rifle]  Alpha")
+for _ = 1, 3 do old.poll() end
 eq(old.feed.Line5.text, "Alpha left the game"); eq(old.feed.Line4.text, "Charlie  [Sniper Rifle]  Alpha")
 old.incident("death", -1, 1, 0)
 eq(old.feed.Respawn.text, "Respawning")
@@ -951,6 +954,87 @@ eq(#ask(1, "Bravo"), 0)       -- the host's own seat (LOCAL_PLAYER) is never han
 eq(#ask(2, "Somebody"), 0)    -- a seat recorded under another name
 eq(ask(2, "Charlie")[1], "MJOLNIR MJOLNIR|match|" .. hostId .. "|1|2|Charlie")
 
+-- Why a player left (Scripts/leave.lua). On the host: a seat's hello, then
+-- its notice or none, names the quit's line and goes to every client.
+do
+    local function from(index, name)
+        return { IsValid = function() return true end, ClientMessage = function() end,
+            PlayerState = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = index },
+                GetPlayerName = function() return { ToString = function() return name end } end } }
+    end
+    local function rpc(h, pc, text)
+        h.hooks["/Script/Engine.PlayerController:ServerExecRPC"](
+            { get = function() return pc end },
+            { get = function() return { ToString = function() return text end } end })
+    end
+    --- The host told its client this, in any order with the relayed quit.
+    local function told(h, text)
+        for _, m in ipairs(h.remote.sent) do if m == "MJOLNIR " .. text then return true end end
+        return false
+    end
+
+    local lost = runHUD("slayer")
+    for _ = 1, 3 do lost.poll() end -- the host finds its fireteam a few seconds in
+    rpc(lost, from(2, "Charlie"), "MJOLNIR|leaves")
+    lost.incident("player_quit", 2, -1, 0)
+    assert(not feedHas(lost, "Charlie"), "the line waits for a notice")
+    for _ = 1, 3 do lost.poll() end
+    assert(feedHas(lost, "Charlie", "lost connection"), "no notice from a HUD that sends them")
+    assert(told(lost, "MJOLNIR|left|2|lost"), "the host tells its clients")
+
+    local left = runHUD("slayer")
+    for _ = 1, 3 do left.poll() end
+    rpc(left, from(2, "Charlie"), "MJOLNIR|leaves")
+    rpc(left, from(2, "Charlie"), "MJOLNIR|leaving")
+    left.incident("player_quit", 2, -1, 0)
+    assert(feedHas(left, "Charlie", "left the game"), "a notice names the quit at once")
+    assert(told(left, "MJOLNIR|left|2|left"), "and why")
+
+    local kicked = runHUD("slayer")
+    for _ = 1, 3 do kicked.poll() end
+    rpc(kicked, from(2, "Charlie"), "MJOLNIR|leaves")
+    rpc(kicked, from(2, "Charlie"), "MJOLNIR|leaving|kicked")
+    kicked.incident("player_quit", 2, -1, 0)
+    local row = feedRow(kicked, "Charlie", "was kicked")
+    assert(row, "the kick's line")
+    assert(kicked.feed["FeedGlyph" .. row].brush.path:find("T_MJHud_Kicked", 1, true), "with the kick's glyph")
+
+    local unsettled = runHUD("slayer")
+    for _ = 1, 3 do unsettled.poll() end
+    rpc(unsettled, from(0, "Charlie"), "MJOLNIR|leaves") -- a joiner reads index 0 for a moment
+    unsettled.incident("player_quit", 2, -1, 0)
+    for _ = 1, 3 do unsettled.poll() end
+    assert(feedHas(unsettled, "Charlie", "left the game"), "a hello from an unsettled seat counts for nothing")
+end
+
+-- A client: the host's word names a line it holds, up to 6 s; it tells the
+-- host as it leaves, naming a kick the host sent it.
+do
+    local function hearIt(h, text)
+        h.hooks["/Script/Engine.PlayerController:ClientMessage"](nil,
+            { get = function() return { ToString = function() return text end } end },
+            { get = function() return { ToString = function() return "MJOLNIR" end } end })
+        h.poll()
+    end
+    local c = runHUD("slayer", true)
+    hearIt(c, "MJOLNIR|feed|player_quit,2,-1,0,0,")
+    assert(not feedHas(c, "Charlie"), "held for the host's word")
+    hearIt(c, "MJOLNIR|left|2|lost")
+    assert(feedHas(c, "Charlie", "lost connection"), "the host's word")
+    hearIt(c, "MJOLNIR|feed|player_quit,0,-1,0,0,")
+    for _ = 1, 4 do c.poll() end
+    assert(not feedHas(c, "Alpha"), "still waiting")
+    c.poll(); c.poll() -- 6.6 s after the quit
+    assert(feedHas(c, "Alpha", "left the game"), "no word: the plain line")
+
+    local leaver = runHUD("slayer", true)
+    leaver.hooks["/Script/BlamEngine.BlamCampaignFlowGameSubsystem:EndCampaign"]()
+    eq(leaver.asked[#leaver.asked], "MJOLNIR|leaving")
+    hearIt(leaver, "MJOLNIR|kick|You were banned by the host.|")
+    leaver.hooks["/Script/BlamEngine.BlamCampaignFlowGameSubsystem:LeaveGame"]()
+    eq(leaver.asked[#leaver.asked], "MJOLNIR|leaving|banned")
+end
+
 -- The host answers a client's question for the match id with nothing to
 -- send while it records nothing; a client asks until it is told, then claims
 -- the seat the host named, once.
@@ -975,7 +1059,8 @@ local askedBefore = #guest.asked
 tell("MJOLNIR|match|" .. hexId .. "|1|1|Bravo")
 for _ = 1, 20 do guest.poll() end
 eq(guest.file("^match_outbox%.txt$"), "claim " .. hexId .. "\n") -- once
-eq(#guest.asked, askedBefore) -- and no more questions
+eq(#guest.asked, askedBefore + 1) -- no more questions, only the hello (Scripts/leave.lua)
+eq(guest.asked[#guest.asked], "MJOLNIR|leaves")
 print("Multiplayer UI: the match log records public matches with positions and claims seats")
 
 -- Winners: a shared lead, or nobody scoring, is a draw.
