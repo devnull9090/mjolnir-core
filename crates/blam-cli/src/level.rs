@@ -313,6 +313,13 @@ pub struct LevelFile {
     /// gears.lua dresses and plays the sounds of; opaque to the bake.
     #[serde(default)]
     pub gears: Option<serde_json::Value>,
+    /// The look the loader's props.lua puts on a prop's crates (a fresh
+    /// Halo 2 conversion's breakable props, tools/level/gen_ce_level.py
+    /// `add_physics_props`; an upgrade's `physics_props`): the prop's mesh,
+    /// materials and death effects; opaque to the bake (the crates
+    /// themselves are `blam.objects`).
+    #[serde(default)]
+    pub dress: Option<serde_json::Value>,
 }
 
 #[derive(Debug, serde::Deserialize)]

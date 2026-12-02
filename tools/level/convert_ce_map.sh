@@ -163,15 +163,37 @@ if [ -e "$staging/bsp/collision_1.json" ]; then
   echo "note: $name has more than one BSP; only BSP 0 is converted" >&2
 fi
 
+ue_editor="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
+cook="${CE_COOK:-$([ -x "$ue_editor" ] && echo 1 || echo 0)}"
+
 echo "== 2/6 collision"
 # Halo 2's turning parts (antennas, wheels, fans) as machines of the
 # simulation's own, whose collision turns with them
 # (tools/level/h2_machines.py, containers pakchunk986-MJOLNIRMACH-<CODE>-*):
 # their collision stays out of the BSP.
 machine_args=()
+breakable=0
 if [ "$source_game" = halo2_mcc ]; then
   MJOLNIR="$mjolnir" python "$here/h2_machines.py" "$staging" "$code" "$out/machines" --mjolnir "$mjolnir"
   machine_args=(--sim-machines "$out/machines/machines.json")
+  # The props Halo 2's tags let players destroy (Lockout's power modules,
+  # the fusion coils, pallets: tools/level/h2_breakable_props.py), each a
+  # crate of the simulation's own, its crate tags beside the machines'
+  # (pakchunk986-MJOLNIRMACH-<CODE>-PROP-*). Their collision stays out of the
+  # BSP and their copies out of the merged meshes (step 3); their own meshes
+  # need the cook, so without it they stay static as before.
+  if [ -n "$out" ]; then
+    rm -f -- "$out"/props/*.gltf "$out"/props/*.bin "$out"/props/*.json "$out"/machines/pakchunk986-MJOLNIRMACH-"$code"-PROP-*
+  fi
+  if [ "$cook" = "1" ]; then
+    python "$here/h2_breakable_props.py" plan "$staging" "$out/props" --code "$code"
+    if python -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))['types'] else 1)" "$out/props/plan.json"; then
+      breakable=1
+      machine_args+=(--extra "$out/props/collision.json")
+      python "$here/h2_breakable_props.py" tags "$out/props" "$out/machines" --code "$code" \
+        --paks "$HCE_PAKS" --cli "$mjolnir" --sounds "$staging/sounds_out"
+    fi
+  fi
 fi
 # The scenery's collision models (rocks, trees), as surfaces the Havok MOPP
 # covers, and the surface materials: grass split from sand and dirt, a
@@ -201,8 +223,6 @@ fi
 
 echo "== 3/6 terrain mesh and materials"
 delta="$(python -c "import json,sys; d=json.load(open(sys.argv[1]))['delta']; print(f'{d[0]*304.8},{-d[1]*304.8},{d[2]*304.8}')" "$out/$name.sbsp.transform.json")"
-ue_editor="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
-cook="${CE_COOK:-$([ -x "$ue_editor" ] && echo 1 || echo 0)}"
 if [ -n "${CE_NATIVE_DETAIL:-}" ]; then
   [ "$code" = "TST" ] || { echo "CE_NATIVE_DETAIL is currently supported for TST only" >&2; exit 2; }
   [ "$cook" = "1" ] || { echo "CE_NATIVE_DETAIL requires CE_COOK=1" >&2; exit 2; }
@@ -300,6 +320,27 @@ if [ "$cook" = "1" ]; then
   root="$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['root'])" "$out/materials.spec.json")"
   root="${root%%[[:space:]]}"   # Windows Python ends its lines with CRLF
   leaf="${root##*/}"
+  # The breakable props (step 2) leave the merged meshes, now the spec has
+  # their slots: their triangles collapse to a point (remove_placed_props.py),
+  # so the mesh keeps its slots. Each type's own mesh, in the prop's own space,
+  # goes into the map's mesh container beside the terrain.
+  prop_jobs=()
+  if [ "$breakable" = "1" ]; then
+    asset_args=()
+    while IFS= read -r line; do
+      line="${line%%[[:space:]]}"
+      [ -n "$line" ] && asset_args+=(--asset "$line")
+    done < <(python -c "import json,sys; [print(t['asset']) for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
+    for f in scene scene_translucent; do
+      python "$here/remove_placed_props.py" "$staging" "$out/$f.gltf" "$out/$f.gltf" "${asset_args[@]}" | tail -1
+    done
+    # (The package root is added here: passed to Python as an argument,
+    # Git Bash rewrote /Game/... into a Windows path.)
+    while IFS= read -r line; do
+      line="${line%%[[:space:]]}"
+      [ -n "$line" ] && prop_jobs+=("${line%=*}=$root/${line##*=}")
+    done < <(python -c "import json,sys; [print(f\"{t['gltf']}={t['donor']}={t['mesh']}\") for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
+  fi
   native_detail_args=()
   [ -z "${CE_NATIVE_DETAIL:-}" ] || native_detail_args+=(--native-detail "$CE_NATIVE_DETAIL=basicshapes/cylinder=$root/SM_${leaf}_FacilityDetail")
   heightfield_args=()
@@ -318,7 +359,7 @@ if [ "$cook" = "1" ]; then
     "$out/scene.gltf=basicshapes/cylinder=$root/SM_${leaf}_Terrain" \
     "$out/scene_translucent.gltf=basicshapes/cone=$root/SM_${leaf}_Translucent" \
     "$out/scene_sky.gltf=basicshapes/sphere=$root/SM_${leaf}_Sky" \
-    "${machine_jobs[@]//MACHINE/$root/SM_${leaf}_Machine}"
+    "${machine_jobs[@]//MACHINE/$root/SM_${leaf}_Machine}" "${prop_jobs[@]}"
   # Each moving Halo 2 machine's actor wears its part meshes, now they are
   # placed (h2_door_machines.py actors: B40's elevator Blueprint cloned per
   # machine, pakchunk987-MJOLNIRACT-<CODE>_P beside the machine tags).
@@ -462,6 +503,7 @@ sound_args=()
 [ -f "$out/sounds_out/sounds.json" ] && sound_args=(--sounds "$out/sounds_out")
 [ -f "$out/machines/machines.json" ] && sound_args+=(--machines "$out/machines/machines.json")
 [ -f "$out/machines/doors.json" ] && sound_args+=(--doors "$out/machines/doors.json")
+[ "$breakable" = "1" ] && sound_args+=(--physics-props "$out/props/physics_props.json")
 # TITLE="Yoyorast Island" names a custom map in the menus (stock maps have
 # theirs in gen_ce_level.py).
 title_args=()
