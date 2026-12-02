@@ -12,7 +12,7 @@ it records each time, and how MJOLNIR's lobby DLL writes those reasons to
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
 | Our code | `native/lobby/mjolnir_lobby.c`: `hook_channel_close`, `hook_view_set_mode`, `hook_view_kill`, `hook_sim_send` |
 | Tools | `fireteam.log` (`close:`, `view:` and `sim:` lines), `node tools/remote/instances.mjs log <n>` |
-| Status | Both layers traced; the logging is in the lobby DLL from MJOLNIRLobby 0.38.10. Seen live on 2026-12-02, on game copies on one PC and between PC 1 and a second PC: a client crashing, a client leaving, the host leaving, a match ending, and the peer's reason on a connect-closed in both directions. Not yet seen: a reason-8 kill or the world's drop to joining. |
+| Status | Both layers traced; the logging is in the lobby DLL from MJOLNIRLobby 0.39.1. Seen live on 2026-12-02, on game copies on one PC and between PC 1 and a second PC: a client crashing, a client leaving, the host leaving, a match ending, and the peer's reason on a connect-closed in both directions. Not yet seen: a reason-8 kill or the world's drop to joining. |
 
 Every claim carries one of four labels, defined in
 [how to research and verify](engine_research_method.md):
@@ -172,7 +172,7 @@ at a match end **[live]**, and as in the 2026-11-28 drops.
 - 2026-11-28: two mass drops in the MintBlitz playtest (#488, #498). The logs
   showed channel closes, but not why the host let the joiners go.
 - 2026-12-02: both layers traced in CU4; view reasons, the peer's reason and
-  mode changes added to `fireteam.log` (MJOLNIRLobby 0.38.10), and checked on
+  mode changes added to `fireteam.log` (MJOLNIRLobby 0.39.1), and checked on
   three game copies on one PC: a client crash, a client leaving and the host
   leaving each logged their reasons. Later that day, between PC 1 and a
   second PC: the peer's reason read worked at a match end in both directions,

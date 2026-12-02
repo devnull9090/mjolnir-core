@@ -20,8 +20,9 @@ room to build.*
 
 ## Choose a place to build
 
-After launching the game, press **Enter** at the title screen and finish
-sign-in. From **Multiplayer → Host Game**, choose a map and **Forge**.
+After launching the game, wait for sign-in to finish and the main menu to
+appear (the title screen is skipped for you). From **Multiplayer → Host Game**,
+choose a map and **Forge**.
 
 For the example below, use **Crossline**: its palette includes
 all original Foundry and Foundry Wide pieces. Find a clear area for the build
