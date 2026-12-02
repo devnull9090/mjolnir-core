@@ -540,6 +540,30 @@ units and axes, so every later step reads them unchanged:
   where they stood. Halo 2's battery response lists a threshold of 0.25 and a delay
   of 5 s, which this does not read: ours blows the moment the crate dies.
 
+  The other eight plain maps with such props, converted with this and
+  checked on PC 1 (2026-12-01; Slayer solo, every crate compared with its
+  placement, one prop shot from the nearest player start or pickup):
+  Colossus's 6 crates and District's 4 rest on their placements, and most
+  others within 0.03 wu. A few settle 0.13-0.17 wu: Ivory Tower's benches,
+  Turf's two pallets, two coils each on Headlong and Waterworks, one on
+  Tombstone, and Foundation's coil 71 onto its stack. Some leave their spot
+  within 3 s of the start and stay where they land (the same 25 s later).
+  On Foundation it is coil 66, 1.47 wu away; Halo 2 places it 0.22 wu above
+  the floor, beside rubble. On Waterworks it is five of the 39: one falls
+  2 wu off a ledge and lands 2.4 wu from its spot, the others 0.44-1.62 wu.
+  Why is not known.
+  Benches and pallets break and vanish: Ivory Tower's bench 78 in one
+  burst, District's pallet 207 in four, Turf's pallet 92 in three. Fusion
+  coils die in one burst and lie charred. On Waterworks a coil's blast set
+  off its neighbour 0.6 wu away, threw both, and took the player 3 wu away
+  to shield 0 and health 63%. On Foundation, Headlong and Tombstone the
+  blast hurt nothing, and frags at the player's feet did nothing on
+  Foundation, Headlong and Colossus either: explosions are dead on Lockout,
+  Ivory Tower, Tombstone, Foundation, Headlong and Colossus (#526).
+  Colossus's six full gas containers stand in two stacks of three at one
+  point each (three empty ones share the points), above the ceiling and out
+  of reach.
+
   A door (machine type 1:
   Zanzibar's house gate) opens from its control (the keypad, staged as a
   `ctrl` placement; the two share position group 0). `crate::h2::door`
