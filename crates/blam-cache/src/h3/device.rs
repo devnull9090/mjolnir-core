@@ -309,6 +309,24 @@ fn motion(cache: &mut Cache, object: u32, dir: &Path, notes: &mut Vec<String>) -
                 let mut v = turn.to_json();
                 if bsps.len() == 1 && bsps[0].0 <= 0 {
                     v["bsp"] = json!(write_bsp(cache, s.coll.unwrap(), bsps[0].1, None, &format!("collision/{stem}.bsp"), dir)?);
+                    // Its triangles in object space (the node rests at the
+                    // origin, unturned), the placement's `collision` as the
+                    // Halo 2 stager writes a prop's: h2_machines.py builds
+                    // the gear's physics from them, and merge_ce_collision.py
+                    // keeps them out of the BSP once the machine has them.
+                    let col = collision::read_bsp(bsps[0].1);
+                    let mut tris: Vec<f32> = Vec::new();
+                    for k in 0..col.surfaces.len() {
+                        let pts = col.polygon(k);
+                        for j in 1..pts.len().saturating_sub(1) {
+                            for p in [pts[0], pts[j], pts[j + 1]] {
+                                tris.extend_from_slice(&p);
+                            }
+                        }
+                    }
+                    let rel = format!("collision/{stem}.json");
+                    write_json(&dir.join(&rel), &json!({"tag_path": s.name, "units": "halo_wu", "triangles": tris, "source": "coll"}))?;
+                    v["h3_collision"] = json!(rel);
                 } else {
                     notes.push(format!("{}: {} collision BSP(s); its collision stays at rest", s.name, bsps.len()));
                 }
@@ -459,7 +477,19 @@ pub fn stage(cache: &mut Cache, placement: &mut Value, dir: &Path, notes: &mut V
         }
         match motions.get(&d.object) {
             Some(Motion::Gear(v)) => {
-                e["h2_motion"] = v.clone();
+                let mut v = v.clone();
+                // The object-space triangles stand for the placement's own
+                // collision only at its tag's size.
+                let scale = e["scale"].as_f64().unwrap_or(1.0);
+                if let Some(c) = v.as_object_mut().and_then(|o| o.remove("h3_collision")) {
+                    if (scale - 1.0).abs() < 1e-4 {
+                        e["collision"] = c;
+                    } else {
+                        notes.push(format!("{}: a gear placed at scale {scale}; its collision is not staged", d.asset));
+                        v.as_object_mut().map(|o| o.remove("bsp"));
+                    }
+                }
+                e["h2_motion"] = v;
                 moving += 1;
             }
             Some(Motion::Door(v)) => {
