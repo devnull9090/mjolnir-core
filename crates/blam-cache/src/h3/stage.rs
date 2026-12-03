@@ -31,7 +31,7 @@ use crate::h2::render::{to_gltf, Gltf, Prim, WU_TO_M};
 use crate::h2::stage::{game_material, sanitize, summary_materials, write_json, Summary};
 use crate::h3::geometry::{Bsp, Mesh, Part};
 use crate::h3::lighting::{self, InstanceLight};
-use crate::h3::{bitmap, collision, decal, geometry, scenario, Cache, Group};
+use crate::h3::{bitmap, collision, decal, geometry, model, scenario, Cache, Group};
 use crate::Error;
 
 /// The page every surface is lit by until the lightmaps are converted, and
@@ -278,8 +278,9 @@ fn stage_render(
     bsp: &Bsp,
     lightmap: Option<u32>,
     dir: &Path,
+    table: &mut Shaders,
     notes: &mut Vec<String>,
-) -> Result<(Value, Vec<Material>), Error> {
+) -> Result<Value, Error> {
     let light = match lightmap.map(|l| lighting::read(cache, l)) {
         Some(Ok(l)) => {
             notes.extend(l.notes.iter().cloned());
@@ -291,20 +292,8 @@ fn stage_render(
         }
         None => None,
     };
-    let mut tex = Textures::default();
-    // One material per distinct shader tag.
-    let mut index: BTreeMap<Option<u32>, usize> = BTreeMap::new();
-    let mut shaders: Vec<Material> = Vec::new();
-    let slots: Vec<usize> = bsp
-        .materials
-        .iter()
-        .map(|&d| {
-            *index.entry(d).or_insert_with(|| {
-                shaders.push(material(cache, d, dir, &mut tex, notes));
-                shaders.len() - 1
-            })
-        })
-        .collect();
+    let slots: Vec<usize> = bsp.materials.iter().map(|&d| table.slot(cache, d, dir, notes)).collect();
+    let shaders = &table.list;
     let drawn_parts = |mesh: &Mesh| -> Vec<(Part, usize)> {
         mesh.parts
             .iter()
@@ -449,10 +438,148 @@ fn stage_render(
     gltf.write(&dir.join("bsp"), "bsp_0", primitives)?;
     pages.sort();
     pages.dedup();
-    Ok((
-        json!({"surfaces": order.len(), "vertices": vertices, "triangles": triangles, "lightmap_pages": pages}),
-        shaders,
-    ))
+    Ok(json!({"surfaces": order.len(), "vertices": vertices, "triangles": triangles, "lightmap_pages": pages}))
+}
+
+/// Every shader staged so far, one material per distinct shader tag, shared
+/// by the BSP and the models so `materials.json` lists them all.
+#[derive(Default)]
+struct Shaders {
+    tex: Textures,
+    index: BTreeMap<Option<u32>, usize>,
+    list: Vec<Material>,
+}
+
+impl Shaders {
+    fn slot(&mut self, cache: &mut Cache, shader: Option<u32>, dir: &Path, notes: &mut Vec<String>) -> usize {
+        if let Some(&i) = self.index.get(&shader) {
+            return i;
+        }
+        let m = material(cache, shader, dir, &mut self.tex, notes);
+        self.list.push(m);
+        self.index.insert(shader, self.list.len() - 1);
+        self.list.len() - 1
+    }
+}
+
+/// Write a render model as `models/<object>[_x<scale>]__<class>.gltf` (glTF
+/// metres, the object's own origin), its meshes in their rest pose, a
+/// primitive per shader; its relative path, or `None` when nothing is
+/// drawn. Placed objects take no lightmap of their own:
+/// tools/level/merge_ce_scene.py lights them from the BSP under them.
+#[allow(clippy::too_many_arguments)]
+fn stage_model(
+    cache: &mut Cache,
+    table: &mut Shaders,
+    mode: u32,
+    object: &str,
+    class: &str,
+    scale: f32,
+    dir: &Path,
+    notes: &mut Vec<String>,
+) -> Result<Option<String>, Error> {
+    let rel = format!("models/{}{}__{class}.gltf", sanitize(object), crate::h2::stage::scale_suffix(scale));
+    let model = match model::read(cache, mode) {
+        Ok(m) => m,
+        Err(e) => {
+            notes.push(format!("{object}: its render model not read: {e}"));
+            return Ok(None);
+        }
+    };
+    for n in model.notes.iter().take(3) {
+        notes.push(format!("{object}: {n}"));
+    }
+    let slots: Vec<usize> = model.materials.iter().map(|&d| table.slot(cache, d, dir, notes)).collect();
+    let shaders = &table.list;
+    let mut order: Vec<usize> = Vec::new();
+    let mut prims: BTreeMap<usize, Prim> = BTreeMap::new();
+    for piece in &model.pieces {
+        let Some(mesh) = model.meshes.get(piece.mesh).filter(|m| !m.vertices.is_empty()) else { continue };
+        let (r, t) = piece.pose;
+        let frame = Frame {
+            scale,
+            axes: std::array::from_fn(|j| std::array::from_fn(|k| r[k][j])),
+            origin: std::array::from_fn(|k| t[k] * scale),
+        };
+        for part in &mesh.parts {
+            let Some(&s) = usize::try_from(part.material).ok().and_then(|m| slots.get(m)) else { continue };
+            if !shaders[s].drawn {
+                continue;
+            }
+            if !prims.contains_key(&s) {
+                order.push(s);
+            }
+            add_part(prims.entry(s).or_default(), mesh, part, frame, shaders[s].base_scale, Uv1::Flat);
+        }
+    }
+    order.retain(|s| !prims[s].indices.is_empty());
+    if order.is_empty() {
+        return Ok(None);
+    }
+    let mut gltf = Gltf::default();
+    let mut primitives = Vec::new();
+    for s in &order {
+        let sh = &shaders[*s];
+        let extras = json!({"halo": {"tag_path": sh.summary["tag_path"], "shader_class": sh.class, "material": sh.key}});
+        let m = gltf.material(&sh.key, sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
+        primitives.push(gltf.primitive(&prims[s], m));
+    }
+    let stem = rel.trim_start_matches("models/").trim_end_matches(".gltf").to_string();
+    gltf.write(&dir.join("models"), &stem, primitives)?;
+    Ok(Some(rel))
+}
+
+/// Each placed object's and the sky's model, staged once per (model,
+/// scale) and named in its entry (`model`), from the render model path the
+/// entry carries. Only what tools/level/merge_ce_scene.py draws (scenery,
+/// crates, machines and controls placed in every game, the sky) is staged.
+fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, dir: &Path, notes: &mut Vec<String>) -> Result<usize, Error> {
+    let modes: BTreeMap<String, u32> = cache
+        .map
+        .tags
+        .iter()
+        .filter(|t| t.group == Group::new(b"mode") && t.offset.is_some())
+        .map(|t| (t.name.clone(), t.datum))
+        .collect();
+    let mut done: BTreeMap<(u32, String, String), Option<String>> = BTreeMap::new();
+    let mut staged = 0;
+    let Some(entries) = placement["entries"].as_array_mut() else { return Ok(0) };
+    for e in entries.iter_mut() {
+        let kind = e["kind"].as_str().unwrap_or("");
+        if !matches!(kind, "scenery" | "sky") {
+            continue;
+        }
+        // Props only: an item the netgame does not place (a pickup
+        // with no multiplayer type) is not drawn as a fixed model.
+        if kind == "scenery" && !matches!(e["tag_class"].as_str(), Some("scen" | "bloc" | "mach" | "ctrl")) {
+            continue;
+        }
+        // A prop of some game types only (the territory, hill and flag
+        // boundary objects) is left out, as the Halo 2 stager leaves its
+        // game-type props: the level draws every model in every game.
+        let every_game = e["game_types"].as_array().is_none_or(|g| g.is_empty() || g.iter().any(|t| t == "AllGames"));
+        if kind == "scenery" && !every_game {
+            continue;
+        }
+        let Some(&mode) = e["render_model"].as_str().and_then(|p| modes.get(p)) else { continue };
+        let object = e["asset"].as_str().unwrap_or("").to_string();
+        let class = if kind == "sky" { "sky".to_string() } else { e["tag_class"].as_str().unwrap_or("scen").to_string() };
+        let scale = e["scale"].as_f64().unwrap_or(1.0) as f32;
+        let key = (mode, object.clone(), format!("{class}{}", crate::h2::stage::scale_suffix(scale)));
+        let rel = match done.get(&key) {
+            Some(r) => r.clone(),
+            None => {
+                let r = stage_model(cache, table, mode, &object, &class, scale, dir, notes)?;
+                done.insert(key, r.clone());
+                r
+            }
+        };
+        if let Some(rel) = rel {
+            e["model"] = json!(rel);
+            staged += 1;
+        }
+    }
+    Ok(staged)
 }
 
 /// Write `bsp/collision_0.json` and its `.bin`; the manifest fields.
@@ -542,10 +669,14 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         summary.notes.push(format!("{skipped} mesh(es) without decoded vertices (first: {})", geometry.notes[0]));
     }
     let mut notes = Vec::new();
-    let (render, shaders) = stage_render(cache, &geometry, lightmap, dir, &mut notes)?;
-    summary.notes.extend(notes);
+    let mut table = Shaders::default();
+    let render = stage_render(cache, &geometry, lightmap, dir, &mut table, &mut notes)?;
 
     let mut placement = scenario::placements(cache)?;
+    let models = stage_models(cache, &mut table, &mut placement, dir, &mut notes)?;
+    notes.push(format!("{models} placed object and sky model(s) staged"));
+    summary.notes.extend(notes);
+    let shaders = &table.list;
     let mut decal_notes = Vec::new();
     placement["decals"] = json!(decal::stage(cache, dir, &mut decal_notes)?);
     summary.notes.extend(decal_notes);
@@ -557,7 +688,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     write_json(&dir.join("placement.json"), &placement)?;
 
     let mut materials = serde_json::Map::new();
-    for sh in &shaders {
+    for sh in shaders {
         materials.entry(sh.key.clone()).or_insert_with(|| {
             json!({"tag_path": sh.summary["tag_path"], "shader_class": sh.class, "alpha_mode": sh.alpha_mode,
                    "double_sided": sh.double_sided, "base_map": sh.base, "shader": sh.summary})

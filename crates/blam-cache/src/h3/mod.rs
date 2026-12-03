@@ -13,6 +13,7 @@ pub mod collision;
 pub mod geometry;
 pub mod decal;
 pub mod lighting;
+pub mod model;
 pub mod scenario;
 pub mod stage;
 

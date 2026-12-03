@@ -96,9 +96,10 @@ pub fn atmosphere(cache: &Cache) -> Option<Tag<'_>> {
     cache.first(Group::new(b"scnr"))?.root.tagref(0x680)
 }
 
-/// The atmosphere's first setting as the sky entry's `lights`,
-/// `outdoor_fog` and `h3_atmosphere` (the Halo 2 stager's vocabulary, read
-/// by tools/level/gen_ce_level.py and ce_material_spec.py).
+/// The atmosphere's first setting's fog as the sky entry's `outdoor_fog`
+/// (the Halo 2 stager's vocabulary, read by tools/level/gen_ce_level.py and
+/// ce_material_spec.py), and its fields as `h3_atmosphere`; the sun is
+/// [`sun`]'s.
 ///
 /// `skya`: settings block at 0x34 (0xA4 each): flags, name 0x04, sun pitch
 /// 0x08 and yaw 0x0C (degrees), colour 0x10, intensity 0x1C, sea level
@@ -106,13 +107,6 @@ pub fn atmosphere(cache: &Cache) -> Option<Tag<'_>> {
 /// 0x2C/0x30, sun phase 0x34, desaturation 0x38, distance bias 0x3C,
 /// maximum fog thickness 0x40, Rayleigh and Mie coefficients 0x44/0x50
 /// (per world unit), sheet density 0x74, wind 0x80, weather effect 0x8C.
-///
-/// The engine turns the angles into the direction towards the sun as
-/// (sin p cos y, sin p sin y, cos p): the pitch is measured from straight
-/// up. The lightmaps agree: their dominant light's azimuth matches the yaw
-/// on Guardian, Zanzibar, Deadlock, Riverworld, Snowbound and Shrine, and
-/// is steeper where the pitch is smaller. CE's sky lights give the
-/// elevation, so the light's pitch is 90 degrees less this one.
 ///
 /// The fog is the scattering at the height players stand at (`height`):
 /// each coefficient times its multiplier, thinned by e^(-(height - sea
@@ -126,12 +120,6 @@ fn atmosphere_entry(cache: &Cache, height: f32, entry: &mut Value) {
     let Some(s) = skya.root.block(0x34, 0xA4).get(0) else { return };
     let (pitch, yaw) = (s.f32(0x08), s.f32(0x0C));
     let color = s.vec3(0x10);
-    entry["lights"] = json!([{
-        "yaw": yaw.to_radians(), "pitch": (90.0 - pitch).to_radians(),
-        "color": [1.0, 1.0, 1.0], "power": 1.0, "diameter": 0.0,
-        "affects_exteriors": true, "affects_interiors": false,
-        "h3_source": "atmosphere sun",
-    }]);
     let sea = s.f32(0x20);
     let thin = |scale: f32| if scale > 0.0 { (-(height - sea) / scale).exp() } else { 1.0 };
     let (rayleigh, mie) = (s.vec3(0x44), s.vec3(0x50));
@@ -152,6 +140,38 @@ fn atmosphere_entry(cache: &Cache, height: f32, entry: &mut Value) {
         "weather": s.tagref(0x8C).map(|t| t.name().to_string()),
         "settings": skya.root.block(0x34, 0xA4).count,
     });
+}
+
+/// The sun the atmosphere scatters, in the terms the Halo 2 stager gives
+/// a sky's lights (yaw and pitch in radians towards the sun, colour,
+/// power), so tools/level/gen_ce_level.py aims the level's sun by it.
+///
+/// Atmosphere tag (`skya`): settings block at +0x34, 0xA4 each: u16 flags,
+/// string id name at +0x04, pitch and yaw in degrees at +0x08 and +0x0C,
+/// colour at +0x10, intensity at +0x1C. A map can list several settings
+/// (one per area); the first is taken. Its pitch and yaw are the sun the
+/// sky's scattering is drawn for: on guardian 56 and 30 degrees, on
+/// zanzibar 40 and 175 (every setting the same), on sandbox's first
+/// (`exterior`) 0 and 320. The pitch is the sun's elevation: the sky
+/// models' sun discs sit at 37 degrees on zanzibar and 3 on sandbox. The
+/// lightmaps' dominant light (examples/h3_sun_check.rs) has the yaw's
+/// azimuth on guardian, zanzibar, deadlock, riverworld, snowbound and
+/// shrine; its elevation is an average with the sky's light and says
+/// little.
+fn sun(atmosphere: &Tag<'_>, entry: &mut Value) {
+    let settings = atmosphere.root.block(0x34, 0xA4);
+    let Some(s) = settings.get(0) else { return };
+    let (pitch, yaw) = (s.f32(0x08), s.f32(0x0C));
+    if !pitch.is_finite() || !yaw.is_finite() {
+        return;
+    }
+    entry["lights"] = json!([{
+        "yaw": yaw.to_radians(), "pitch": pitch.to_radians(),
+        "color": s.vec3(0x10), "power": s.f32(0x1C), "diameter": 0.0,
+        "affects_exteriors": true, "affects_interiors": false,
+        "h3_atmosphere_setting": s.sid(0x04),
+    }]);
+    entry["h3_atmosphere_settings"] = json!(settings.count);
 }
 
 /// An object tag's multiplayer block.
@@ -557,20 +577,26 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
         }
     }
 
-    // The first sky object, at the origin.
+    // The first sky object, at the origin. It is modelled in the world, at
+    // its scale: its near terrain, trees and water ring the map tens of
+    // world units from the origin (`world_scale`, so it is not pushed out
+    // like a backdrop at infinity).
     if let Some(sky) = root.block(0x34, 0x14).get(0).and_then(|s| s.tagref(0x00)) {
         let (render, _, _) = models(&sky);
-        entries.push(json!({
+        let mut entry = json!({
             "kind": "sky", "asset": sky.name(), "tag_class": sky.group().name(), "model": Value::Null,
+            "world_scale": 1.0,
             "render_model": render, "skeletal": false, "origin_offset": [0.0, 0.0, 0.0],
             "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
             "atmosphere": atmosphere(cache).map(|t| t.name().to_string()),
-        }));
+        });
+        if let Some(a) = atmosphere(cache) {
+            sun(&a, &mut entry);
+        }
         let starts: Vec<f32> = player_starts.iter().filter_map(|p| p["pos"][2].as_f64()).map(|z| z as f32).collect();
         let height = if starts.is_empty() { 0.0 } else { starts.iter().sum::<f32>() / starts.len() as f32 };
-        if let Some(last) = entries.last_mut() {
-            atmosphere_entry(cache, height, last);
-        }
+        atmosphere_entry(cache, height, &mut entry);
+        entries.push(entry);
         *counts.entry("sky").or_default() += 1;
     }
 
