@@ -261,7 +261,7 @@ class ForgeMapBuildTests(unittest.TestCase):
         self.assertEqual(MAPS["roadworks"]["dimensions"], [320, 320, 1])
         self.assertEqual(MAPS["roadworks"]["version"], "0.2.0")
         self.assertEqual(MAPS["crossline"]["dimensions"], [96, 160, 1])
-        self.assertEqual(MAPS["crossline"]["version"], "0.3.0")
+        self.assertEqual(MAPS["crossline"]["version"], "0.3.1")
         self.assertTrue(MAPS["crossline"]["vehicles"])
         dependencies = level["blam"]["forge_packs"]
         self.assertEqual([(p["slug"], p["version"], len(p["blocks"])) for p in dependencies],

@@ -102,7 +102,7 @@ cargo run -p blam-sbsp --example forge_canvas -- `
 ```
 
 Use a fresh Paks view containing the game, tested CE runtime, Foundry 0.2.0
-and Foundry Wide 0.2.0. The builder selects **FRB / Crossline 0.3.0** and this
+and Foundry Wide 0.2.0. The builder selects **FRB / Crossline 0.3.1** and this
 README:
 
 ```powershell
