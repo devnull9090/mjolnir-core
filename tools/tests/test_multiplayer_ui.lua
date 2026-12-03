@@ -108,7 +108,9 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
             return { ToString = function() return "EBlamMultiplayerTeam::" .. (teams[index] or "None") end }
         end } }
     end
-    local world = { GetFullName = function() return "World /Game/Levels/Halo1/Solo/DCN/DCN.DCN" end,
+    -- The world the controller is in (setWorld moves it); every class loaded.
+    local worldName, loads = "World /Game/Levels/Halo1/Solo/DCN/DCN.DCN", {}
+    local world = { GetFullName = function() return worldName end,
         AuthorityGameMode = { IsValid = function() return not client end },
         GameState = { PlayerArray = { ForEach = function(_, fn)
             for i, name in ipairs(names) do
@@ -217,7 +219,10 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
             if path:find("KismetSystemLibrary") then
                 return { MakeSoftClassPath = function(_, p) return p end,
                     Conv_SoftClassPathToSoftClassRef = function(_, p) return p end,
-                    LoadClassAsset_Blocking = function(_, p) return { IsValid = function() return true end, path = p } end,
+                    LoadClassAsset_Blocking = function(_, p)
+                        loads[#loads + 1] = p
+                        return { IsValid = function() return true end, path = p }
+                    end,
                     ExecuteConsoleCommand = function(_, _, command) commands[#commands + 1] = command end }
             end
             return { SetInputMode_UIOnlyEx = function(_, _, focus) modes[#modes + 1] = focus and "ui" or "ui-nofocus" end,
@@ -257,9 +262,12 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
         for _, i in ipairs(list) do raise(i[1], i[2], i[3], i[4], i[5]) end
         poll()
     end
-    -- One widget a tick (WidgetBudget): the feed, then the board on a
-    -- second tick at the same moment.
+    -- One setup step a tick (SetupBudget): the incident hook, the name tag
+    -- watch, the feed, then the board, each on a tick of its own at the same
+    -- moment.
     poll()
+    scheduled()
+    scheduled()
     scheduled()
     -- The feed and the board by their class: other parts of the HUD make
     -- widgets too, in an order that depends on the tick.
@@ -274,6 +282,7 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
         hold = function(v) held = v; poll() end,
         written = function() return table.concat(written) end, commands = commands,
         hooks = hooks, asked = asked, remote = remote, binds = binds, widgets = widgets, modes = modes, pumps = pumps,
+        loads = loads, setWorld = function(name) worldName = name end,
         --- The match log's file whose name matches `pattern`, and its name.
         file = function(pattern)
             for path, data in pairs(files) do
@@ -1370,3 +1379,26 @@ eq(cmdClient.asked[#cmdClient.asked], "MJOLNIR|cmd|/suicide") -- not sent: host 
 cmdClient.poll()
 eq(cw2.ChatText9.text, "/kick is for the host.")
 print("Multiplayer UI: slash commands in a match, on the host and a client")
+
+-- The widget classes load in the main menu, once a session, one a poll, after
+-- the menu has had its 5 s: a blocking load at a match's start waits for the
+-- map's own loads (977 ms on a host, 2026-12-02).
+do
+    local menu = runHUD("slayer")
+    local before = #menu.loads
+    menu.setWorld("World /Game/Levels/UI/Frontend/Frontend.Frontend")
+    for _ = 1, 4 do menu.poll() end -- 4.4 s in the menu
+    eq(#menu.loads, before, "the menu's own loads go first")
+    for _ = 1, 12 do menu.poll() end
+    local loaded = {}
+    for i = before + 1, #menu.loads do loaded[#loaded + 1] = menu.loads[i]:match("([%w_]+)_C$") end
+    eq(table.concat(loaded, " "), "WBP_MJOLNIRKillFeed WBP_MJOLNIRScoreboard WBP_MJOLNIRChat WBP_MJOLNIRWarfareZones "
+        .. "WBP_MJOLNIRTacticalMap", "each class once, in order")
+    menu.setWorld("World /Game/Levels/Halo1/Solo/DCN/DCN.DCN")
+    menu.poll()
+    menu.setWorld("World /Game/Levels/UI/Frontend/Frontend.Frontend")
+    local after = #menu.loads
+    for _ = 1, 12 do menu.poll() end
+    eq(#menu.loads, after, "once a session")
+end
+print("Multiplayer UI: the widget classes load in the main menu")
