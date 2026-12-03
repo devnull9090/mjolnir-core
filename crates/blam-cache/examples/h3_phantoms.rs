@@ -22,6 +22,8 @@ fn main() {
                 ty.u32(0), ty.sid(0x08), ty.sid(0x0C), ty.f32(0x18), ty.f32(0x1C), ty.f32(0x20), ty.f32(0x24),
                 ty.f32(0x28), ty.f32(0x2C), ty.f32(0x30), ty.f32(0x34)
             );
+            let f: Vec<String> = (0x38..0x68).step_by(4).map(|k| format!("{k:x}:{}", ty.f32(k))).collect();
+            println!("    tail {}", f.join(" "));
         }
         let mats = r.block(0x64, 0x10);
         for m in r.block(0x64, 1).iter().take(0) { let _ = m; }
