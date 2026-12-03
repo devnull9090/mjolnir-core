@@ -551,7 +551,13 @@ fn names(s: Struct<'_>, off: usize) -> Vec<String> {
 /// `None` when the tag has no compiled shader or its template is not in
 /// the map.
 pub fn shader(_cache: &Cache, tag: &Tag<'_>) -> Option<Shader> {
-    let root = tag.root;
+    render_method(tag.root, &tag.group().name(), tag.name())
+}
+
+/// Read a render method laid out at `root`: a render method tag's root,
+/// or one held inside another tag (a decal system's decals carry their
+/// own). `group` and `name` say whose it is.
+pub fn render_method(root: Struct<'_>, group: &str, name: &str) -> Option<Shader> {
     let compiled = root.block(0x28, 0x84).get(0)?;
     let template = compiled.tagref(0)?;
     let real_names = names(template.root, 0x48);
@@ -605,7 +611,7 @@ pub fn shader(_cache: &Cache, tag: &Tag<'_>) -> Option<Shader> {
         })
         .collect();
 
-    let materials: Vec<String> = match tag.group().name().as_str() {
+    let materials: Vec<String> = match group {
         "rmsh" | "rmfl" => vec![root.sid(0x40).to_string()],
         "rmtr" => (0..4).map(|i| root.sid(0x40 + i * 4).to_string()).collect(),
         _ => Vec::new(),
@@ -640,8 +646,8 @@ pub fn shader(_cache: &Cache, tag: &Tag<'_>) -> Option<Shader> {
         }
     }
     Some(Shader {
-        group: tag.group().name(),
-        name: tag.name().to_string(),
+        group: group.to_string(),
+        name: name.to_string(),
         definition: definition.map(|d| d.name().to_string()).unwrap_or_default(),
         template: template.name().to_string(),
         options,
