@@ -5205,7 +5205,8 @@
         ],
         "yaw": 90,
         "set": {
-          "multiplayer data.spawn time": "30"
+          "multiplayer data.spawn time": "30",
+          "object data.placement flags": "0x0"
         }
       },
       {
@@ -5217,7 +5218,8 @@
         ],
         "yaw": -90,
         "set": {
-          "multiplayer data.spawn time": "30"
+          "multiplayer data.spawn time": "30",
+          "object data.placement flags": "0x0"
         }
       },
       {
@@ -5228,7 +5230,8 @@
           490.0
         ],
         "set": {
-          "multiplayer data.spawn time": "120"
+          "multiplayer data.spawn time": "120",
+          "object data.placement flags": "0x0"
         }
       }
     ],
@@ -5241,7 +5244,8 @@
           490.0
         ],
         "set": {
-          "multiplayer data.spawn time": "30"
+          "multiplayer data.spawn time": "30",
+          "object data.placement flags": "0x0"
         }
       },
       {
@@ -5252,7 +5256,8 @@
           490.0
         ],
         "set": {
-          "multiplayer data.spawn time": "30"
+          "multiplayer data.spawn time": "30",
+          "object data.placement flags": "0x0"
         }
       }
     ],

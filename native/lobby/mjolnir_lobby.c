@@ -96,6 +96,7 @@ enum {
     SCAN_PROPS_REG,
     SCAN_VIEW_SET_MODE,
     SCAN_VIEW_KILL,
+    SCAN_MV_BUILD,
     SCAN_COUNT
 };
 static void scans_start(void);
@@ -3195,6 +3196,8 @@ static volatile LONG end_game_request;
 static void end_game_tick(void);
 static volatile DWORD sim_thread_id;
 static void forge_doors_tick(void);
+static const char *hook_levitate(void);
+static void levitate_tick(void);
 static void warfare_tick(void);
 static int warfare_keep_playing(void);
 static void lifts_tick(void);
@@ -3360,6 +3363,7 @@ static void __fastcall hook_main_tick(void) {
     }
     main_tick_trampoline();
     forge_doors_tick();
+    levitate_tick();
     warfare_tick();
 }
 
@@ -6969,6 +6973,7 @@ __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     fireteam_log("PFLobbyPostUpdate: %s", swap_import("PlayFabMultiplayerWin.dll", "PFLobbyPostUpdate",
                                                       (void *)hook_lobby_post_update, (void **)&real_lobby_post_update));
     fireteam_log("simulation send (join refusals): %s", hook_sim_send_routine());
+    fireteam_log("levitating pickups stay Fixed in the map's own layout (#535): %s", hook_levitate());
     fireteam_log("PartyStartProcessingStateChanges: %s",
                  swap_import("PartyWin.dll", "PartyStartProcessingStateChanges", (void *)hook_party_start_changes,
                              (void **)&real_party_start_changes));
@@ -7679,6 +7684,7 @@ static void sound_trace_arm(void) {
    finds the same module, statics and all, and the install guards skip a
    second install. */
 #include "forge_doors_runtime.h"
+#include "levitate_runtime.h"
 #include "warfare_runtime.h"
 #include "lifts_runtime.h"
 #include "roster_runtime.h"
@@ -8013,6 +8019,7 @@ static struct scan scans[SCAN_COUNT] = {
     SCAN_SIM(SCAN_PROPS_REG, "session message table", PROPS_REG, PROPS_REG_MASK),
     SCAN_SIM(SCAN_VIEW_SET_MODE, "view mode setter", VIEW_SET_MODE, NULL),
     SCAN_SIM(SCAN_VIEW_KILL, "view kill", VIEW_KILL, NULL),
+    SCAN_SIM(SCAN_MV_BUILD, "variant build from the scenario", MV_BUILD, MV_BUILD_MASK),
 };
 #undef SCAN_SIM
 #undef SCAN_EXE

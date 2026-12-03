@@ -687,9 +687,21 @@ opening spawn raises no `player_spawn` (only respawns do), or at the first
   with the at-rest flag cleared, and fall into place. CE places items
   0.001 wu over the floor, and the bake creates objects at rest (placement
   flag `0x20`), so the part of a weapon below its origin stayed in the floor
-  (playtest, 2026-10-03). Levitating powerups (CE's `levitate`, on Battle
-  Creek, Hang 'Em High, Rat Race and Timberland) stay at rest where CE put
-  them.
+  (playtest, 2026-10-03). Levitating pickups (CE's and Halo 2's `levitate`
+  netgame equipment, such as Battle Creek's camouflage or Zanzibar's SMG)
+  keep the at-rest flag at CE's height, and nothing else does.
+
+  At rest alone did not hold them: a multiplayer game makes its objects from
+  the map variant, and the variant built from the scenario leaves every
+  entry's physics Normal, so every levitating pickup fell at the start and
+  Zanzibar's SMG fell out of the world (#535). MJOLNIR Lobby therefore makes
+  each weapon or equipment entry that stands on an at-rest placement Fixed,
+  the variant's own physics mode, once the engine has built it. The pickup
+  floats where the map put it, a player picks it up as usual, and each
+  respawn floats again. A carried one loses its fixed flag, so it falls when
+  dropped. A saved Forge layout keeps the modes it was saved with. Any level
+  that places a pickup above the floor to fall must clear the flag, as
+  Crossline's generator does (`forge-maps/generate.py`).
 
   On sloping ground an item also starts higher by the most the ground rises
   within its reach (`ground_rise`). The reach is the horizontal extent of the
