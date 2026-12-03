@@ -132,10 +132,7 @@ def placement_flags(entry):
 
 def rest_matrices(door):
     """Object-space matrices of every node at the render model's rest pose,
-    where the scene's part meshes are drawn (merge_ce_scene.py --doors).
-    Halo 2's frame 0 is that pose; a Halo 3 door may start elsewhere
-    (Bunkerworld's tunnel doors are modelled open and close at position 0),
-    so each part moves from its rest pose, not from frame 0."""
+    where the scene's part meshes are drawn (merge_ce_scene.py --doors)."""
     out = []
     for nd in door["nodes"]:
         m = np.eye(4)
@@ -147,8 +144,8 @@ def rest_matrices(door):
 
 def moving_parts(door, frames, rest):
     """(node, collision BSP or None) for each machine to build: one a
-    collision BSP, and one a node that moves (or stands away from its rest
-    pose) without collision."""
+    collision BSP, and one a node that moves (or stands away from `rest`,
+    the pose it moves from) without collision."""
     parts = [(c["node"], c["bsp"]) for c in door.get("collision") or []]
     with_collision = {n for n, _ in parts}
     parts += [(n, None) for n in range(len(door["nodes"])) if n not in with_collision
@@ -189,7 +186,13 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
     donor = open(next(os.path.join(dp, f) for dp, _, fs in os.walk(work) for f in fs
                       if f.endswith(".model_animation_graph")), "rb").read()
     built = []
-    rests = rest_matrices(door)
+    # Where each part moves from. A door staged with `"anchor": "rest"`
+    # (Halo 3's, whose animations overlay the rest pose: Bunkerworld's
+    # tunnel doors are modelled open and close at position 0) moves from
+    # the rest pose its mesh is drawn in. Halo 2's move from frame 0, as
+    # they always have: Triplicate's train cars rest turned half round from
+    # their first frame.
+    rests = rest_matrices(door) if door.get("anchor") == "rest" else frames[0]
     parts = moving_parts(door, frames, rests)
     for k, (n, bsp) in enumerate(parts):
         rest = rests[n]
@@ -319,7 +322,12 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
     groups = []
     if machines and grp >= 0 and group not in cache.setdefault("groups", set()):
         cache["groups"].add(group)
-        groups.append({"name": group, "initial_value": 0.0, "flags": 0})
+        # The scenario's own group when the staging names it (Halo 3's
+        # `h3_device_groups`: Bunkerworld's base groups change only once,
+        # flag bit 0, so its shutters stay open); else Halo 2's default.
+        own = (entry.get("h3_device_groups") or {}).get("position") or {}
+        groups.append({"name": group, "initial_value": float(own.get("initial") or 0.0),
+                       "flags": int(own.get("flags") or 0)})
     # Its controls: each control of the same position group becomes B40's
     # switch panel (one tag a map), placed once however many machines share
     # the group. `control` is the first, for the loader (its press sound,

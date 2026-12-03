@@ -71,8 +71,18 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   The door's model writes `_NODE` per vertex, so `merge_ce_scene.py
   --doors` cuts it into parts. Every machine animation on the 27 maps
   decodes: 42 placements move (bunkerworld 8: shutter doors, buttons,
-  tunnel doors; cyberdyne 8; docks 6; spacecamp 6; zanzibar 3). A machine placed for some game types
-  only (deadlock's gate) stays still. The door's sounds are staged by
+  tunnel doors; cyberdyne 8; docks 6; spacecamp 6; zanzibar 3). Device
+  animations are overlays (rotation default * key, translation added),
+  staged as Halo 2's keys are read: whole rotations, translation offsets.
+  An overlay's frame 0 need not be the rest pose (bunkerworld's tunnel
+  doors are modelled open), so `h2_door` says `"anchor": "rest"` and
+  `h2_door_machines.py` moves each part from the rest pose its mesh is drawn
+  in. Halo 2's doors keep moving from frame 0. A device placed for some
+  game types only (deadlock's gate and its switch) is not staged as one.
+  The position group's own initial value and flags go to the simulation's
+  device group (bit 0, can change only once: bunkerworld's base groups,
+  whose shutters stay open and whose automatic tunnel doors are held open
+  after a switch is used). The door's sounds are staged by
   tag path (`h3_sounds`) only: Halo 3 sounds are not converted yet.
 - `manifest.json` says `"source": "halo3_mcc"`, `"game": "halo3"`.
 

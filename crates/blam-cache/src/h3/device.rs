@@ -297,6 +297,11 @@ fn motion(cache: &mut Cache, object: u32, dir: &Path, notes: &mut Vec<String>) -
         format!("{} animated nodes", s.graph_nodes.len())
     } else if !(s.rate > 0.0 && s.rate < 900.0) {
         "no position transition time".into()
+    } else if kind == 1 && s.nodes.iter().find(|n| n.name == s.graph_nodes[0]).is_some_and(|n| n.r[3].abs() < 0.9999) {
+        // An overlay turns the node within its rest rotation; the turn is
+        // read as about the object's own axes, so a node resting turned
+        // takes the door path, which composes the two.
+        "its node rests turned".into()
     } else {
         match turn_from_codec(d, frames as f32, seconds) {
             Ok(turn) => {
@@ -375,7 +380,11 @@ fn motion(cache: &mut Cache, object: u32, dir: &Path, notes: &mut Vec<String>) -
         let path = write_bsp(cache, s.coll.unwrap(), *bsp, Some(*node), &format!("collision/{stem}.node{node}_{k}.bsp"), dir)?;
         collision.push(json!({"node": node, "bsp": path}));
     }
+    // `anchor`: each part moves from its rest pose, where its mesh is
+    // drawn, not from frame 0 (an overlay's frame 0 need not be the rest
+    // pose: bunkerworld's tunnel doors are modelled open).
     let mut door = json!({
+        "anchor": "rest",
         "frames": frames, "seconds": seconds, "nodes": nodes, "poses": poses,
         "machine": {"type": s.kind, "flags": s.flags, "door_open_time": s.door_open_time, "automatic_radius": s.radius},
         "collision": collision,
@@ -421,6 +430,19 @@ pub fn stage(cache: &mut Cache, placement: &mut Value, dir: &Path, notes: &mut V
         };
         used[i] = true;
         let d = &devices[i];
+        // A device of some game types only (Deadlock's gate and its
+        // switch, placed for the objective games) is left still and
+        // unconnected, as its model is left out (crate::h3::stage,
+        // `stage_models`): the level holds one set of machines and
+        // switches for every game, and an unseen gate would close a way
+        // the other games leave open.
+        let every_game = e["game_types"].as_array().is_none_or(|g| g.is_empty() || g.iter().any(|t| t == "AllGames"));
+        if !every_game {
+            if class == "ctrl" || matches!(motions.get(&d.object), Some(Motion::Gear(_) | Motion::Door(_))) {
+                notes.push(format!("{}: a device of some game types only ({}); not staged as one", d.asset, e["game_types"]));
+            }
+            continue;
+        }
         e["h2_device"] = json!({"power_group": d.power_group, "position_group": d.position_group});
         if class == "mach" {
             e["h2_device"]["device_flags"] = json!(d.device_flags);
@@ -434,18 +456,6 @@ pub fn stage(cache: &mut Cache, placement: &mut Value, dir: &Path, notes: &mut V
             if let Some(v) = usize::try_from(g).ok().and_then(|g| groups.get(g)) {
                 e["h3_device_groups"][key] = v.clone();
             }
-        }
-        // A machine of some game types only (Deadlock's gate, placed for
-        // the objective games) is left still, as its model is left out
-        // (crate::h3::stage, `stage_models`): the level holds one set of
-        // machines for every game, and an unseen gate would close a way
-        // the other games leave open.
-        let every_game = e["game_types"].as_array().is_none_or(|g| g.is_empty() || g.iter().any(|t| t == "AllGames"));
-        if !every_game {
-            if matches!(motions.get(&d.object), Some(Motion::Gear(_) | Motion::Door(_))) {
-                notes.push(format!("{}: a machine of some game types only ({}); its motion is not staged", d.asset, e["game_types"]));
-            }
-            continue;
         }
         match motions.get(&d.object) {
             Some(Motion::Gear(v)) => {

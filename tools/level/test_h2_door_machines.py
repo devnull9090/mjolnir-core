@@ -11,6 +11,7 @@ class RestPoseTests(unittest.TestCase):
     # A sliding half door modelled open at y = -1.5 (its rest pose), which
     # an offset of +1 closes at frame 0 and +0.25 opens again by the last.
     door = {
+        "anchor": "rest",
         "nodes": [{"name": "root", "parent": -1, "t": [0, 0, 0], "r": [0, 0, 0, 1]},
                   {"name": "half", "parent": 0, "t": [0, -1.5, 0], "r": [0, 0, 0, 1]}],
         "poses": [[[[0, 0, 0], [0, 0, 0, 1]], [[0, 1.0, 0], [0, 0, 0, 1]]],
