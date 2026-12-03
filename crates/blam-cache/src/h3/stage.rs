@@ -734,8 +734,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             summary.placements.insert(kind.clone(), a.len());
         }
     }
+    // Sounds before the placement is written: the devices' sounds go into
+    // their entries.
+    summary.notes.extend(crate::h3::sound::stage(cache, dir, &mut placement)?);
     write_json(&dir.join("placement.json"), &placement)?;
-    summary.notes.extend(crate::h3::sound::stage(cache, dir)?);
 
     let mut materials = serde_json::Map::new();
     for sh in shaders {
