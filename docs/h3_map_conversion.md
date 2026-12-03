@@ -85,8 +85,10 @@ Distinct tags over the 27 multiplayer maps (2026-12-03):
 
 The blend mode is the compiled shader's (postprocess +0x68: 0 opaque, 1
 additive, 2 multiply, 3 alpha blend, 4 double multiply, 5 premultiplied
-alpha), which pairs one-to-one with the `blend_mode` option; flag bit 1 at
-+0x6C is the alpha test.
+alpha), which pairs one-to-one with the `blend_mode` option. Flag bit 1 at
++0x6C is set on only about half the alpha-tested shaders (94 of the 186
+`rmsh` with `alpha_test` simple, never on one without): the option is the
+test.
 
 ### What converts to what
 
@@ -98,8 +100,9 @@ alpha), which pairs one-to-one with the `blend_mode` option; flag bit 1 at
   model) is two-sided.
 - **Alpha test** cuts on `alpha_test_map`'s alpha. Where that is the base
   map, the base cuts as it is (`MASK`). A stand-in map is one value
-  everywhere: `color_black` (the invisible light quads) cuts everything and
-  the surface is not drawn; a white one cuts nothing. Any other map's alpha
+  everywhere and cuts all or nothing: a surface whose stand-in has alpha
+  below one half is not drawn. (`color_black`, which the `z_invis_lightquad`
+  shaders cut on, is BC1 with alpha 1: it cuts nothing.) Any other map's alpha
   is baked into a copy of the base (`<base>__cut<id>.png`, sampled at the
   base's tiling).
 - **Self-illumination**: the map times `self_illum_color` and
@@ -115,8 +118,11 @@ alpha), which pairs one-to-one with the `blend_mode` option; flag bit 1 at
   authored mask (some alpha below 1), and the tints are not black: facing and
   glancing colours from `normal_specular_tint`/`glancing_specular_tint`
   (two-lobe Phong) or `specular_tint`/`fresnel_color` (Cook-Torrance), times
-  `specular_coefficient`. The bump and primary detail then go in at alpha 1
-  (CE multiplies their alpha into the mask).
+  `specular_coefficient`, at a brightness of `analytical_specular_contribution`
+  + `area_specular_contribution` (at most 1; 0.55 at the defaults most
+  shaders keep). The bump and primary detail then go in at alpha 1 (CE
+  multiplies their alpha into the mask). The mask test is the Halo 2
+  staging's: some alpha below 0.97.
 - **Environment map**: `per_pixel` with a real `environment_map` cube → CE's
   reflection, the cube's faces tinted by `env_tint_color`'s hue, its
   luminance the brightness (at most 1). `dynamic` (1,806 tags) reflects the
@@ -124,14 +130,16 @@ alpha), which pairs one-to-one with the `blend_mode` option; flag bit 1 at
 - **Alpha-blended surfaces the light falls on** (a lit material model, no
   self-illumination: chain-link fences, palm fronds, signs) → `shad` cut at
   half the base's alpha. CE's chicago is unlit and would draw them at full
-  brightness.
+  brightness. Not when a map other than the base scrolls (Chill's
+  waterfall, its colour running down a mask): that stays a chicago, since
+  CE's environment shader scrolls only its base.
 - **Every other transparent `rmsh`, all transparent `rmhg`** → `schi`
   (chicago), two-sided, on CE's framebuffer blend: additive → 3, alpha
   blend → 0, multiply → 1, double multiply → 2, premultiplied → 7. The maps,
   each with its own transform and scroll, chain left to right (CE's map i
   function combines the result so far with map i + 1):
-  - base (tinted by `albedo_color`) doubled by `detail_map`, plus the glow
-    map in its colour;
+  - base (tinted by `albedo_color`) doubled by `detail_map` and
+    `detail_map2`, plus the glow map in its colour;
   - `illum_detail`: glow x `self_illum_detail_map` + base;
   - `plasma`: noise A (in `color_medium` x intensity) x noise B x the alpha
     mask.
@@ -148,8 +156,9 @@ alpha), which pairs one-to-one with the `blend_mode` option; flag bit 1 at
 - **Water** (`rmw`) → `swat`: the static reflection (its `environment_map`)
   added into the frame by a fresnel, `reflection_coefficient` scaling the
   grazing brightness; the ripple map is the first layer of
-  `wave_slope_array` made a normal map (`n = normalize(-sx, -sy, 1)`), under
-  the Halo 2 water's two ripple layers.
+  `wave_slope_array` (r8g8 signed) made a normal map (`n = normalize(-sx,
+  -sy, 1)`, the slopes taken about their mean: as decoded they average about
+  +0.5 on both axes), under the Halo 2 water's two ripple layers.
 - **Terrain** (`rmtr`) → `shad` of CE's blended type (1), which draws its
   primary detail where the base's alpha is high and its secondary where it
   is low. The blend map's red, green, blue and alpha weigh materials 0-3
@@ -205,7 +214,15 @@ object or scenario input or range is not driven by time and stays still.
 - `two_detail`, `detail_blend`, `three_detail_blend` and the change-colour
   albedos are approximated (micro detail, or the base alone); parallax,
   chameleon and the rim fresnel are not drawn.
-- Water: the refraction, foam, water colour and the wave displacement.
+- Water: the refraction, foam, water colour and the wave displacement; the
+  slope array's reading (its signed encoding, and the recentring) is
+  assumed, not checked against the game.
+- Lit alpha-blended surfaces lose their soft alpha (cut at one half), and
+  an opaque surface's scrolling detail or bump stays still (CE scrolls the
+  base only).
+- The `z_invis_lightquad` surfaces (Guardian and others) draw: their alpha
+  test cuts nothing, so the game hides them by something other than the
+  shader.
 - Decals in the BSP only: the scenario's decal system is not read.
 
 ## Not yet done
