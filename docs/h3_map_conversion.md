@@ -56,35 +56,51 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   sandbox's at 3° up and 321°. Guardian's sky has no disc. The colour and
   intensity look like the atmosphere's tint, not the sun's: zanzibar's is
   blue at 7, sandbox's near black at 0.25. Nothing reads them yet.
-- **Devices** (`crate::h3::device`, layouts in
-  [h3_cache_format.md](h3_cache_format.md#devices-machines-and-controls)),
-  in the Halo 2 stager's vocabulary, so `h2_machines.py` and
-  `h2_door_machines.py` build the simulation's machines for them unchanged.
-  Every machine and control entry (`tag_class` `mach`, `ctrl`) carries
-  `h2_device`: power and position groups, a machine's device and machine
-  flags (`h3_device_groups` names the scenario's groups). A gear of one
-  node (zanzibar's wheel) carries `h2_motion`, its turn and node-local
-  collision BSP. Any other machine whose `device:position` animation decodes
-  carries `h2_door`: the render model's nodes and rest pose, every node's
-  pose at every frame, the machine's type, flags, open time and activation
-  radius, and one collision BSP per node (`collision/<object>.node<n>_<k>`).
-  The door's model writes `_NODE` per vertex, so `merge_ce_scene.py
-  --doors` cuts it into parts. Every machine animation on the 27 maps
-  decodes: 42 placements move (bunkerworld 8: shutter doors, buttons,
-  tunnel doors; cyberdyne 8; docks 6; spacecamp 6; zanzibar 3). Device
-  animations are overlays (rotation default * key, translation added),
-  staged as Halo 2's keys are read: whole rotations, translation offsets.
-  An overlay's frame 0 need not be the rest pose (bunkerworld's tunnel
-  doors are modelled open), so `h2_door` says `"anchor": "rest"` and
-  `h2_door_machines.py` moves each part from the rest pose its mesh is drawn
-  in. Halo 2's doors keep moving from frame 0. A device placed for some
-  game types only (deadlock's gate and its switch) is not staged as one.
-  The position group's own initial value and flags go to the simulation's
-  device group (bit 0, can change only once: bunkerworld's base groups,
-  whose shutters stay open and whose automatic tunnel doors are held open
-  after a switch is used). The door's sounds are staged by
-  tag path (`h3_sounds`) only: Halo 3 sounds are not converted yet.
+- **Devices**: machines, doors and controls, see [Devices](#devices).
 - `manifest.json` says `"source": "halo3_mcc"`, `"game": "halo3"`.
+
+## Devices
+
+`crate::h3::device` stages machines and controls in the Halo 2 stager's
+vocabulary, so `h2_machines.py` and `h2_door_machines.py` build the
+simulation's machines for them as they do for Halo 2's. `convert_ce_map.sh`
+runs both for `halo3_mcc`. The tag layouts are in
+[h3_cache_format.md](h3_cache_format.md#devices-machines-and-controls).
+
+- **Every machine and control** (`tag_class` `mach`, `ctrl`; controls are
+  placed now) carries `h2_device`: power and position groups, a machine's
+  device and machine flags, a control's own flags. `h3_device_groups` names
+  the scenario's groups, and `h2_door_machines.py` gives the simulation's
+  device group their initial value and flags. Bit 0 is "can change only
+  once": bunkerworld's base groups, whose shutters stay open and whose
+  automatic tunnel doors are held open once a switch is used.
+- **A gear of one node** (machine type 2: zanzibar's wheel) carries
+  `h2_motion`, its turn and node-local collision BSP, and the placement's
+  `collision` (its triangles in object space) for the gear's physics.
+- **Any other machine whose `device:position` animation decodes** carries
+  `h2_door`: the render model's nodes and rest pose, every node's pose at
+  every frame, the machine's type, flags, open time and activation radius,
+  and one collision BSP per node (`collision/<object>.node<n>_<k>`). The
+  door's model writes `_NODE` per vertex (a skinned vertex's node, a rigid
+  mesh's own), so `merge_ce_scene.py --doors` cuts it into parts.
+- **Overlays.** Device animations are overlays (animation type 1): the key's
+  translation is added to the node's default, its rotation turns the default
+  (default * key). They are staged as Halo 2's keys are read: rotations
+  whole, translations as offsets. An overlay's frame 0 need not be the rest
+  pose (bunkerworld's tunnel doors are modelled open and close at position
+  0), so `h2_door` says `"anchor": "rest"`, and `h2_door_machines.py` moves
+  each part from the rest pose its mesh is drawn in. Halo 2's doors keep
+  moving from frame 0 (Triplicate's train cars rest turned half round from
+  their first frame).
+- **Game-type devices.** A device placed for some game types only
+  (deadlock's gate and its switch) is not staged as one; its model is left
+  out with the other game-type props.
+- **Coverage.** Every machine animation on the 27 MCC maps decodes. 42
+  placements move: bunkerworld 8 (shutter doors, buttons, tunnel doors),
+  cyberdyne 8, docks 6, spacecamp 6, zanzibar 3 (wheel, house gate,
+  barricade), s3d_turf 3, deadlock 2, s3d_waterfall 2, warehouse 2,
+  isolation 1, lockout 1. `examples/h3_device_stage.rs` stages the devices
+  alone and prints what each carries.
 
 ## Not yet done
 
