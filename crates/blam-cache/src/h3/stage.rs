@@ -31,7 +31,7 @@ use crate::h2::render::{to_gltf, Gltf, Prim, WU_TO_M};
 use crate::h2::stage::{game_material, sanitize, summary_materials, write_json, Summary};
 use crate::h3::geometry::{Bsp, Mesh, Part};
 use crate::h3::lighting::{self, InstanceLight};
-use crate::h3::{bitmap, collision, geometry, scenario, Cache, Group};
+use crate::h3::{bitmap, collision, decal, geometry, scenario, Cache, Group};
 use crate::Error;
 
 /// The page every surface is lit by until the lightmaps are converted, and
@@ -545,7 +545,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let (render, shaders) = stage_render(cache, &geometry, lightmap, dir, &mut notes)?;
     summary.notes.extend(notes);
 
-    let placement = scenario::placements(cache)?;
+    let mut placement = scenario::placements(cache)?;
+    let mut decal_notes = Vec::new();
+    placement["decals"] = json!(decal::stage(cache, dir, &mut decal_notes)?);
+    summary.notes.extend(decal_notes);
     for (kind, list) in placement.as_object().into_iter().flatten() {
         if let Some(a) = list.as_array() {
             summary.placements.insert(kind.clone(), a.len());

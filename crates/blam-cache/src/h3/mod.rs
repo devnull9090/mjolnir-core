@@ -11,6 +11,7 @@ pub mod bitmap;
 pub mod cache;
 pub mod collision;
 pub mod geometry;
+pub mod decal;
 pub mod lighting;
 pub mod scenario;
 pub mod stage;
