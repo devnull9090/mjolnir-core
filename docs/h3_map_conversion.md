@@ -70,7 +70,10 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   texture baked over its texture coordinates from them
   (`<sky>__sky_dome.png`), on the lightmap pages' scale (each sample's
   radiance times π through `lighting::page_value`), so the sky stands as
-  bright against the ground as it does in game, and is not fogged again. Where its coordinates tile
+  bright against the ground as it does in game. Its own material does
+  not fog it, but the haze does (see Haze): Guardian's bare dome drew
+  (77, 94, 94) where MCC's sky is about (112, 219, 199), so the samples
+  alone do not carry the atmosphere as MCC shows it. Where its coordinates tile
   (Sandbox's), it is given new ones from each vertex's direction: the sky
   seen from above, zenith at the centre, horizon at half the radius. Every other lit sky surface (a
   shader with a material model and no self-illumination) gets a copy of
@@ -117,7 +120,10 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   texel facing away from it, while the lean keeps a flat texel near its
   baked light and still lets the bump's relief catch it. What the bump
   term leaves of a flat texel (`1 - w + w·cos(lean)`) is divided back out
-  of the page, so flat surfaces draw as before. Guardian's wall glyphs and
+  of the page, so flat surfaces draw as before (Guardian's corridor floor
+  and walls within 1%, its ceiling 5% darker). A master that reads the
+  page without the bump term (the glass diffuse) draws up to a third
+  brighter where the light is most directional. Guardian's wall glyphs and
   panel relief, all in the bump maps, drew flat before this (MCC,
   2026-12-03). Per-vertex-lit instances take theirs from each vertex's own
   coefficients, and their cells on the vertex page are divided the same
@@ -144,8 +150,9 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   air column straight above the players (each coefficient times its height
   scale), the least fog any part of the sky gets. Guardian 0.83, sandbox
   0.74. `ce_material_spec.py` fogs sky materials at that density, except a
-  dome coloured from the sky's own samples (see Sky light), which already
-  show the atmosphere. The engine itself fogs the sky at the setting's
+  dome coloured from the sky's own samples (see Sky light). On a map with
+  the haze, `gen_ce_level.py` then turns every environment material's own
+  fog off, the sky's included, and the haze fogs them all. The engine itself fogs the sky at the setting's
   maximum distance (+0x40, 65536 wu on most maps, Sandbox's first 4000),
   not along the column; that is not modelled. With `fogs_sky`,
   `gen_ce_level.py` also gave the level a `sky_fog`: an Unreal height fog,
@@ -481,6 +488,11 @@ object or scenario input or range is not driven by time and stays still.
   the bounds are not used. Turning Unreal's filmic curve on as well made
   the shade darker and the texture grain stronger. Zanzibar and the other
   maps are not compared.
+- Sandbox's block glyphs (`decor_strip_long_a`, a multiply chicago quad
+  on the walls and floors of the blocks, its UVs on the glyph columns)
+  do not draw: hiding the translucent mesh changes nothing, even looking
+  straight down on a strip. The quads sit a fraction of a millimetre in
+  front of their faces, so depth is not ruled out.
 - Halograms: overlay maps, warp, soft fade, scope blur, `multilayer_additive`
   parallax layers (drawn as the glow map alone) and the change colour.
 - `two_detail`, `detail_blend`, `three_detail_blend` and the change-colour
