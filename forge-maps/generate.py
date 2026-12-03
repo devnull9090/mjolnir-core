@@ -24,6 +24,15 @@ CLEAR_BLOCKS = ["scenery", "machines", "terminals", "controls", "effect scenery"
     "reference frames", "user interface objectives block", "ai user hint data", "scripting data"]
 
 
+def pickup(seconds):
+    """A pickup placed above the deck, which falls into place. The bake
+    creates every placed object at rest, and MJOLNIR Lobby holds an at-rest
+    weapon or equipment where it was placed (CE's levitating pickups), so
+    these clear the flag, as the CE conversions do for every pickup that is
+    not levitating."""
+    return {"multiplayer data.spawn time": str(seconds), "object data.placement flags": "0x0"}
+
+
 def ue(p):
     return [round(p[0] * 100, 4), round(-p[1] * 100, 4), round(p[2] * 100, 4)]
 
@@ -214,9 +223,9 @@ def arena_layout():
             "exit_direction": [0, -sign, 0], "rearm_clearance_m": 3.5})
         cube(level, color + "_base_stripe", (0, sign*70.8, 4.51), (46, .16, .014), COLORS[color])
         level["blam"]["weapons"].append({"type": "battle_rifle", "pos": ue((0, sign*56, 4.9)),
-            "yaw": -sign*90, "set": {"multiplayer data.spawn time": "30"}})
+            "yaw": -sign*90, "set": pickup(30)})
         level["blam"]["equipment"].append({"type": "frag_grenade", "pos": ue((sign*8, sign*64, 4.9)),
-            "set": {"multiplayer data.spawn time": "30"}})
+            "set": pickup(30)})
 
     # Continuous galleries meet the bases along their entire side edges.
     # Their inner rails leave the central crossbridge and base joins open.
@@ -238,7 +247,7 @@ def arena_layout():
     route("ground vehicle corridor", [[0, -72, 0], [0, 72, 0]], 8, "vehicle")
     route("red ground cross-route", [[-40, -72, 0], [40, -72, 0]], 8, "vehicle")
     level["blam"]["weapons"].append({"type": "rocket_launcher", "pos": ue((0, 0, 4.9)),
-        "set": {"multiplayer data.spawn time": "120"}})
+        "set": pickup(120)})
 
     # West lane: automatic doors are useful obstacles, with a walkable
     # bypass to the east. Panels slide along the frame's front, not through

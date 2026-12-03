@@ -286,6 +286,14 @@ class ForgeMapBuildTests(unittest.TestCase):
         self.assertEqual([o["tag"] for o in level["blam"]["forge_objects"]],
                          [generator.SPAWN, generator.TELE+"sender", generator.TELE+"receiver", generator.TELE+"2way"])
 
+    def test_crossline_pickups_fall_into_place(self):
+        # Placed 40 cm over the deck. An at-rest pickup would hang there: MJOLNIR
+        # Lobby holds at-rest weapons and equipment in place (levitating ones).
+        _, _, level, _, _ = crossline_fixture()
+        pickups = level["blam"]["weapons"] + level["blam"]["equipment"]
+        self.assertEqual(len(pickups), 5)
+        self.assertTrue(all(p["set"]["object data.placement flags"] == "0x0" for p in pickups))
+
     def test_crossline_slayer_has_neutral_spawn_scenery_in_common_ground(self):
         _, generator, level, _, _ = crossline_fixture()
         generator.validate(level)
