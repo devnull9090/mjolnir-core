@@ -738,8 +738,8 @@ fn collision_part(donor: &[u8], part: CollisionPart) -> Result<Vec<u8>, Error> {
     let mut file = replace_nested(donor, &edits)?;
 
     let q = mopp::Quant::fit(b.min, b.max);
-    let prims: Vec<(u32, mopp::Aabb)> = (0..collision.surfaces.len())
-        .map(|s| (s as u32, q.box_of(&unpack16::polygon(&collision, s))))
+    let prims: Vec<(u32, mopp::Fixed)> = (0..collision.surfaces.len())
+        .map(|s| (s as u32, q.fixed_of(&unpack16::polygon(&collision, s))))
         .collect();
     let code = build_checked(&prims, "collision model")?;
     let (mut element, _) = transplant::donor_element(&file, &format!("{perm}.mopp_codes"), 0)
@@ -838,10 +838,10 @@ pub fn compile_definition_mopps(
                 }
             }
             let q = mopp::Quant::fit(lo, hi);
-            let prims: Vec<(u32, mopp::Aabb)> = polys
+            let prims: Vec<(u32, mopp::Fixed)> = polys
                 .iter()
                 .enumerate()
-                .map(|(i, p)| (i as u32, q.box_of(p)))
+                .map(|(i, p)| (i as u32, q.fixed_of(p)))
                 .collect();
             let code = build_checked(&prims, &format!("definition {d}"))?;
             let (mut element, _) =
@@ -950,17 +950,13 @@ pub fn instances_of(file: &[u8], d: usize) -> Result<Vec<usize>, Error> {
 /// Build a MOPP and require every primitive to answer a query of its own box,
 /// or the floor has holes in it. Checked here so a bad tree never reaches a
 /// container.
-fn build_checked(prims: &[(u32, mopp::Aabb)], label: &str) -> Result<Vec<u8>, Error> {
-    let code =
-        mopp::build(prims).map_err(|e| Error::Other(format!("{label}: build mopp: {e:?}")))?;
+fn build_checked(prims: &[(u32, mopp::Fixed)], label: &str) -> Result<Vec<u8>, Error> {
+    let code = mopp::build_fixed(prims)
+        .map_err(|e| Error::Other(format!("{label}: build mopp: {e:?}")))?;
     let mut miss = 0;
     for (id, b) in prims {
-        let ql = [b.lo[0] as i32 - 1, b.lo[1] as i32 - 1, b.lo[2] as i32 - 1];
-        let qh = [b.hi[0] as i32 + 1, b.hi[1] as i32 + 1, b.hi[2] as i32 + 1];
-        if !mopp::query_bytes(&code, ql, qh)
-            .map_err(other)?
-            .contains(id)
-        {
+        let q = mopp::Query { lo: b.lo, hi: b.hi };
+        if !mopp::query(&code, &q).map_err(other)?.contains(id) {
             miss += 1;
         }
     }
@@ -985,9 +981,9 @@ fn fit_and_build(
         }
     }
     let q = mopp::Quant::fit(lo, hi);
-    let boxes: Vec<(u32, mopp::Aabb)> = prims
+    let boxes: Vec<(u32, mopp::Fixed)> = prims
         .iter()
-        .map(|(id, l, h)| (*id, q.box_of(&[*l, *h])))
+        .map(|(id, l, h)| (*id, q.fixed_of(&[*l, *h])))
         .collect();
     Ok((build_checked(&boxes, label)?, q))
 }
