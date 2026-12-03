@@ -20,9 +20,18 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   layout as Halo 2's is, with instanced geometry baked into world space on
   the tail. Halo 3's global material names go through the Halo 2 mapping
   onto the materials the game ships.
+- **Prop collision.** Each placed scenery, crate, machine and control that
+  every game places gets its collision model (`coll`, from the object's
+  model) as `collision/<coll>.json`: every region's first permutation, each
+  BSP placed by its node's rest pose, fan-split into triangles and scaled
+  by the placement. `merge_ce_collision.py` adds them to the structure BSP,
+  since the simulation collides with nothing else. Objective markers (one
+  game only) and equipment stay out. Guardian 8 placements (the man
+  cannons, crates), sandbox 122 (the Forge blocks), zanzibar 135.
 - **Render geometry.** Clusters and placed instances in one `bsp_0.gltf`, a
   primitive per shader. Triangles are lists and wind counter-clockwise, as
-  Halo 2's do.
+  Halo 2's do. Mesh parts of type 5 (lightmap only: the light-casting
+  `z_invis_lightquad` quads) are not drawn, as the game skips them.
 - **Materials.** Halo 3 keeps its shader parameter names, so a material is
   built by name (`base_map`, `detail_map`, `bump_map`, `self_illum_map`, each
   with its tiling) and given a CE shader class by its blend mode, group and
@@ -84,13 +93,17 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   (zanzibar, armory, fortress and others); `examples/h3_fog.rs` prints
   every map's. The raw fields stay in `h3_atmosphere`. Patchy fog sheets
   and later settings are not read. Sandbox and Turf come out thick near
-  sea level and dark (dim suns); not checked against MCC.
+  sea level and dark (dim suns); not checked against MCC. Halo 3 fogs its
+  sky object too (a plain grey dome the scattering colours), so the entry
+  carries `fogs_sky` and `sky_density`: one minus the transmission of the
+  air column straight above the players (each coefficient times its height
+  scale), the least fog any part of the sky gets. Guardian 0.83, sandbox
+  0.74. `ce_material_spec.py` fogs sky materials at that density.
 - **Lifts.** Man cannons, lifts and other pushing phantoms
   (`crates/blam-cache/src/h3/phantom.rs`) in the Halo 2 `lifts`
   vocabulary: the shapes whose physics model material names a phantom type
   (MCC's 64-bit shape records), the push towards and along a render model
   marker. Guardian: both man cannons, the minilift and eight small pulls.
-  blue at 7, sandbox's near black at 0.25. Nothing reads them yet.
 - **Sounds.** `sounds_out/sounds.json` and its WAVs are written in the Halo 2
   stager's vocabulary, so `build_ce_sounds.py` and `gen_ce_level.py` take
   them with no Halo 3 code of their own. MCC keeps no sample data in the
@@ -163,7 +176,8 @@ test.
   map, the base cuts as it is (`MASK`). A stand-in map is one value
   everywhere and cuts all or nothing: a surface whose stand-in has alpha
   below one half is not drawn. (`color_black`, which the `z_invis_lightquad`
-  shaders cut on, is BC1 with alpha 1: it cuts nothing.) Any other map's alpha
+  shaders cut on, is BC1 with alpha 1: it cuts nothing. Those quads are
+  lightmap-only mesh parts, left out with the geometry.) Any other map's alpha
   is baked into a copy of the base (`<base>__cut<id>.png`, sampled at the
   base's tiling).
 - **Self-illumination**: the map times `self_illum_color` and
@@ -281,10 +295,6 @@ object or scenario input or range is not driven by time and stays still.
 - Lit alpha-blended surfaces lose their soft alpha (cut at one half), and
   an opaque surface's scrolling detail or bump stays still (CE scrolls the
   base only).
-- The `z_invis_lightquad` surfaces (Guardian and others) draw: their alpha
-  test cuts nothing, so the game hides them by something other than the
-  shader.
-- Decals in the BSP only: the scenario's decal system is not read.
 
 ## Not yet done
 
