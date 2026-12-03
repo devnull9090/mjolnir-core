@@ -24,7 +24,7 @@
 //! rest pose, so it is drawn as it is.
 
 use crate::h3::geometry::{self, Mesh};
-use crate::h3::Cache;
+use crate::h3::{Cache, Struct};
 use crate::Error;
 
 /// A node's transform in model space: rotation (rows) and translation.
@@ -65,6 +65,19 @@ fn compose([x, y, z, w]: [f32; 4], t: [f32; 3], parent: Option<&Pose>) -> Pose {
     }
 }
 
+/// Each node's rest pose in model space, by node index, from a render
+/// model's root.
+pub fn node_poses(root: Struct<'_>) -> Vec<Pose> {
+    let mut poses: Vec<Pose> = Vec::new();
+    for n in root.block(0x30, 0x60).iter() {
+        let q = [n.f32(0x18), n.f32(0x1C), n.f32(0x20), n.f32(0x24)];
+        let parent = usize::try_from(n.i16(0x04)).ok().and_then(|p| poses.get(p));
+        let pose = compose(q, n.vec3(0x0C), parent);
+        poses.push(pose);
+    }
+    poses
+}
+
 /// Read a render model: every region's first permutation, each mesh placed
 /// by its node's rest pose.
 pub fn read(cache: &mut Cache, mode: u32) -> Result<Model, Error> {
@@ -75,13 +88,7 @@ pub fn read(cache: &mut Cache, mode: u32) -> Result<Model, Error> {
     let mut notes = Vec::new();
     let meshes = geometry::meshes(root.at(0x64), &view, &mut notes)?;
     let materials = root.block(0x48, 0x24).iter().map(|m| m.tagref(0).map(|t| t.datum())).collect();
-    let mut poses: Vec<Pose> = Vec::new();
-    for n in root.block(0x30, 0x60).iter() {
-        let q = [n.f32(0x18), n.f32(0x1C), n.f32(0x20), n.f32(0x24)];
-        let parent = usize::try_from(n.i16(0x04)).ok().and_then(|p| poses.get(p));
-        let pose = compose(q, n.vec3(0x0C), parent);
-        poses.push(pose);
-    }
+    let poses = node_poses(root);
     let mut pieces = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for region in root.block(0x0C, 0x10).iter() {

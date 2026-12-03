@@ -113,7 +113,12 @@ def sky_fog(staging):
             return {"scalars": {"FogDensity": fog["max_density"],
                                 "FogStart": fog["start_distance"] * WU_TO_CM,
                                 "FogOpaque": fog["opaque_distance"] * WU_TO_CM},
-                    "vectors": {"FogColor": list(fog["color"]) + [1.0]}}
+                    "vectors": {"FogColor": list(fog["color"]) + [1.0]},
+                    # Halo 3's atmosphere fogs the sky object as any other
+                    # (its dome is a plain lit grey the scattering colours);
+                    # CE's fog leaves the sky out.
+                    "fogs_sky": bool(fog.get("fogs_sky")),
+                    "sky_density": fog.get("sky_density", fog["max_density"])}
     return {}
 
 
@@ -1001,16 +1006,18 @@ def main():
         if halo.get("sky") and sky_origin and leaf.startswith(("M_CE_Transparent", "M_CE_WaterSky")):
             entry["scalars"]["SkyFollow"] = 1.0
             entry["vectors"]["SkyOrigin"] = sky_origin + [0.0]
-        if not halo.get("sky") and s.get("fogged", True):
+        if (not halo.get("sky") or fog.get("fogs_sky")) and s.get("fogged", True):
             # CE fogs the level, not its sky (nor, in a Halo 2 staging, the
             # transparents whose compiled shaders have no fog: `fogged`).
             entry["scalars"].update(fog.get("scalars", {}))
+            if halo.get("sky"):
+                entry["scalars"]["FogDensity"] = fog["sky_density"]
             entry["vectors"].update(fog.get("vectors", {}))
             # The planar fog (ce_fog.py): the masters that draw it, but not
             # the surfaces of the clusters a Halo 2 BSP keeps out of the fog
             # (split_planar_fog.py's `__nofog` copies).
             if leaf.startswith(("M_CE_Environment", "M_CE_Transparent", "M_H2_Billboard")) \
-                    and halo.get("planar_fog", True):
+                    and halo.get("planar_fog", True) and not halo.get("sky"):
                 entry["vectors"].update(planar)
         # (An object path is a texture of the masters' own: DEFAULT_WHITE.)
         entry["textures"] = {k: v if v.startswith("/") else f"{root}/Textures/{v}.{v}"

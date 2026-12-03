@@ -124,6 +124,8 @@ pub fn atmosphere(cache: &Cache) -> Option<Tag<'_>> {
 /// terms as the Halo 2 fog colours are. Thin air (opaque past 2000 world
 /// units) gives no fog. The maximum density stays below the
 /// generator's full-density case so the sky dome is not painted over.
+/// Halo 3 fogs its sky object as well (`fogs_sky`), at most the density of
+/// the air column straight above the player (`sky_density`).
 fn atmosphere_entry(cache: &Cache, height: f32, entry: &mut Value) {
     let Some(skya) = atmosphere(cache) else { return };
     let Some(s) = skya.root.block(0x34, 0xA4).get(0) else { return };
@@ -148,9 +150,17 @@ fn atmosphere_entry(cache: &Cache, height: f32, entry: &mut Value) {
         let lin = if total > 0.0 { sun[k] * (rayleigh_colour[k] + mie_colour[k] * mie_phase) / total } else { 0.0 };
         (lin.clamp(0.0, 1.0)).powf(1.0 / 2.2)
     });
+    // The sky object is fogged too, but the air thins upward: what lies
+    // between the player and the sky is the column above them, each
+    // coefficient times its height scale. Straight up is the least of it,
+    // and that is the sky's fog density.
+    let column: [f32; 3] = std::array::from_fn(|k| rayleigh[k] * kr * s.f32(0x24).max(0.0) + mie[k] * km * s.f32(0x28).max(0.0));
+    let column_luma = 0.2126 * column[0] + 0.7152 * column[1] + 0.0722 * column[2];
+    let sky_density = (1.0 - (-column_luma).exp()).clamp(0.0, 0.95);
     if opaque < 2000.0 {
         entry["outdoor_fog"] = json!({
             "color": fog_colour, "max_density": 0.95, "start_distance": start, "opaque_distance": opaque,
+            "fogs_sky": true, "sky_density": sky_density,
         });
     }
     entry["h3_atmosphere"] = json!({

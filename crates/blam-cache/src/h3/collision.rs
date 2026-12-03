@@ -54,7 +54,7 @@
 //! tag's materials block (+0x464, 0x170 each, name string id first).
 
 use crate::h2::collision::{Collision, TWO_SIDED};
-use crate::h3::{Cache, Group, RStruct};
+use crate::h3::{Cache, Group, RStruct, Struct};
 use crate::Error;
 
 const RESOURCE: &str = "structure_bsp_tag_resources";
@@ -117,8 +117,11 @@ fn index16(v: u16) -> i32 {
     }
 }
 
-/// The collision BSP whose eight blocks start at `bsp` (control data).
-pub fn read_bsp(bsp: RStruct<'_>) -> Collision {
+// The collision BSP's eight blocks, read the same from a resource's
+// control data (the structure BSP) and from tag data (a collision model).
+macro_rules! read_collision_bsp {
+    ($bsp:expr) => {{
+        let bsp = $bsp;
     let mut c = Collision::default();
     for e in bsp.block(0x00, 8).iter() {
         let b = e.bytes(0, 8);
@@ -162,6 +165,18 @@ pub fn read_bsp(bsp: RStruct<'_>) -> Collision {
         c.vertices.push((e.vec3(0), index16(e.u16(12))));
     }
     c
+}};
+}
+
+/// The collision BSP whose eight blocks start at `bsp` (control data).
+pub fn read_bsp(bsp: RStruct<'_>) -> Collision {
+    read_collision_bsp!(bsp)
+}
+
+/// The collision BSP whose eight blocks start at `bsp` in tag data: a
+/// collision model's (`coll`) BSP, at +0x04 of its 0x64-byte element.
+pub fn read_tag_bsp(bsp: Struct<'_>) -> Collision {
+    read_collision_bsp!(bsp)
 }
 
 /// The sbsp's collision materials with their global material names.
@@ -255,4 +270,38 @@ mod tests {
         assert_eq!(signed16(0x9353u16 as i16) as u32, 0x8000_1353);
         assert_eq!(index16(u16::MAX), -1);
     }
+}
+
+/// A collision model's (`coll`) surfaces as a flat triangle list (9 floats
+/// each) in object space: every region's first permutation, each BSP's
+/// polygons placed by its node's rest pose (`poses`, the render model's)
+/// and fan-split. Region 0x10 (name, permutations +0x04), permutation 0x28
+/// (name, BSPs +0x04), BSP 0x64 (i16 node, the eight collision blocks at
+/// +0x04); regions at +0x20 of the tag. Checked on Guardian's man cannons
+/// (one box each).
+pub fn model_triangles(coll: Struct<'_>, poses: &[crate::h3::model::Pose], scale: f32) -> Vec<f32> {
+    let mut tris = Vec::new();
+    for region in coll.block(0x20, 0x10).iter() {
+        let Some(perm) = region.block(0x04, 0x28).get(0) else { continue };
+        for bsp in perm.block(0x04, 0x64).iter() {
+            let pose = usize::try_from(bsp.i16(0)).ok().and_then(|n| poses.get(n)).copied();
+            let c = read_tag_bsp(bsp.at(0x04));
+            for s in 0..c.surfaces.len() {
+                let pts: Vec<[f32; 3]> = c
+                    .polygon(s)
+                    .into_iter()
+                    .map(|v| match pose {
+                        Some((r, t)) => std::array::from_fn(|i| (r[i][0] * v[0] + r[i][1] * v[1] + r[i][2] * v[2] + t[i]) * scale),
+                        None => v.map(|x| x * scale),
+                    })
+                    .collect();
+                for k in 1..pts.len().saturating_sub(1) {
+                    for v in [pts[0], pts[k], pts[k + 1]] {
+                        tris.extend_from_slice(&v);
+                    }
+                }
+            }
+        }
+    }
+    tris
 }
