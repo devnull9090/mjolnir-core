@@ -305,7 +305,7 @@ def h3_display_gain(placement):
     return None if abs(gain - 1.0) < 0.01 else round(1.0 / gain, 4)
 
 
-def h3_haze(placement, to_ue, bounds=None):
+def h3_haze(placement, to_ue):
     """A Halo 3 atmosphere (`skya`, the sky entry's `h3_atmosphere`) as
     `environment.haze`, or None.
 
@@ -323,8 +323,11 @@ def h3_haze(placement, to_ue, bounds=None):
     is half again as thick in blue as in red), so a far surface goes grey
     rather than brown. The opaque CE masters' own fog is turned off by the
     caller's level (upgrade_ce_map.ce_haze does the same for CE maps).
-    Cut off past the map's bounds (cm), short of the sky model, which its
-    own material fogs (`sky_density`). Sandbox's sandstorm, 2026-12-03:
+    No cutoff: Halo 3 scatters in front of its sky object too, and the haze
+    is that. Cut off at the map's bounds (80000 cm on Guardian), it fogged
+    the sky model's near parts and not its dome beyond, so each gap between
+    Guardian's sky branches showed the bare grey dome as a pale shard in
+    the hazed cyan (MCC, 2026-12-03). Sandbox's sandstorm, 2026-12-03:
     without it the dunes stood crisp to the far wall where MCC's fade into
     dark haze 50 world units out."""
     sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
@@ -343,9 +346,6 @@ def h3_haze(placement, to_ue, bounds=None):
     if mie_density <= 0 and ray_density <= 0:
         return None
     sea_cm = to_ue([0.0, 0.0, atm["sea_level"]])[2]
-    reach = 80000.0
-    if bounds:
-        reach = max(reach, math.hypot(bounds["max"][0] - bounds["min"][0], bounds["max"][1] - bounds["min"][1]) * WU_CM)
     # The fog colour is the scattering seen across the sun (90 degrees);
     # towards it the Mie share is brighter by its Henyey-Greenstein phase at
     # 0 over 90 degrees, and Unreal adds the directional colour on top.
@@ -359,7 +359,7 @@ def h3_haze(placement, to_ue, bounds=None):
         "density": mie_density, "falloff": mie_falloff, "height": round(sea_cm, 1),
         "second": {"density": ray_density, "falloff": ray_falloff, "height": round(sea_cm, 1)},
         "start": round(max(fog.get("start_distance", 0.0), 0.0) * WU_CM, 1),
-        "cutoff": round(reach), "max_opacity": round(fog.get("max_density", 0.95), 3),
+        "cutoff": 0, "max_opacity": round(fog.get("max_density", 0.95), 3),
         # The lobe narrows as g grows.
         "sun": [round(c, 6) for c in glow] + [round(2.0 + 12.0 * g, 2), 0.0],
     }
@@ -2338,7 +2338,7 @@ def main():
                         **sky_and_weather(placement, a.staging, to_ue),
                         **({"haze": fill} if (fill := h2_fog_fill(a.staging, to_ue) if source in CACHE_STAGED else None)
                            else {}),
-                        **({"haze": h3} if (h3 := h3_haze(placement, to_ue, world_bounds)) else {}),
+                        **({"haze": h3} if (h3 := h3_haze(placement, to_ue)) else {}),
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,

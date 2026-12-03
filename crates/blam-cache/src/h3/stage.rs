@@ -339,15 +339,36 @@ enum Uv1<'a> {
     Flat,
     /// One coordinate per vertex of the mesh.
     PerVertex(&'a [[f32; 2]]),
+    /// One coordinate per vertex into the light's atlas, which also gives
+    /// each vertex the light its bump map turns against (`_INCIDENT`).
+    Atlas(&'a [[f32; 2]], &'a lighting::Light),
     /// Each triangle's own three, from a per-vertex light page (vertices
-    /// are then not shared between triangles).
-    PerTriangle(&'a mut dyn FnMut([u32; 3]) -> [[f32; 2]; 3]),
+    /// are then not shared between triangles), with each corner's bump
+    /// light (`incident`).
+    PerTriangle(&'a mut dyn FnMut([u32; 3]) -> ([[f32; 2]; 3], [[f32; 3]; 3])),
+}
+
+/// The light a bump map turns against (`lighting::bump_light`), its length
+/// the weight, in Halo axes.
+fn incident(sh: &lighting::Sh, n: [f32; 3]) -> [f32; 3] {
+    let (l, w, _) = lighting::bump_light(sh, n);
+    l.map(|v| v * w)
+}
+
+/// Where a vertex's bump light comes from.
+#[derive(Clone, Copy)]
+enum Light<'a> {
+    None,
+    /// The atlas's coefficients at its lightmap coordinate.
+    Atlas(&'a lighting::Light),
+    /// Already worked out (`incident`, Halo axes).
+    Given([f32; 3]),
 }
 
 /// Add a part's triangles to a primitive, in glTF space.
 fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale: [f32; 2], mut uv1: Uv1<'_>) {
     let mut remap: BTreeMap<u32, u32> = BTreeMap::new();
-    let push = |prim: &mut Prim, i: u32, lm: [f32; 2]| -> u32 {
+    let push = |prim: &mut Prim, i: u32, lm: [f32; 2], light: Light<'_>| -> u32 {
         let next = prim.positions.len() as u32;
         let v = &mesh.vertices[i as usize];
         let (n, tg, b) = (frame.dir(v.normal), frame.dir(v.tangent), frame.dir(v.binormal));
@@ -360,7 +381,13 @@ fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale:
         prim.tangents.push([tg[0], tg[1], tg[2], w]);
         prim.uv0.push([v.uv[0] * base_scale[0], v.uv[1] * base_scale[1]]);
         prim.uv1.push(lm);
-        prim.incident.push([0.0; 3]);
+        // The bump's light; none where the light is unknown.
+        let inc = match light {
+            Light::Atlas(l) => l.at(lm).map_or([0.0; 3], |sh| incident(sh, n)),
+            Light::Given(inc) => inc,
+            Light::None => [0.0; 3],
+        };
+        prim.incident.push(to_gltf(inc));
         prim.order.push(i);
         // The node the vertex hangs on (`_NODE`, for a moving machine's
         // parts): a skinned vertex's first node, a rigid mesh's own node.
@@ -375,22 +402,23 @@ fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale:
     for t in mesh.triangles(part) {
         match &mut uv1 {
             Uv1::PerTriangle(f) => {
-                let lm = f(t);
+                let (lm, inc) = f(t);
                 for (k, &i) in t.iter().enumerate() {
-                    let out = push(prim, i, lm[k]);
+                    let out = push(prim, i, lm[k], Light::Given(inc[k]));
                     prim.indices.push(out);
                 }
             }
-            Uv1::Flat | Uv1::PerVertex(_) => {
+            Uv1::Flat | Uv1::PerVertex(_) | Uv1::Atlas(..) => {
                 for i in t {
-                    let lm = match &uv1 {
-                        Uv1::PerVertex(uv) => uv.get(i as usize).copied().unwrap_or([0.5, 0.5]),
-                        _ => [0.5, 0.5],
+                    let (lm, light) = match &uv1 {
+                        Uv1::PerVertex(uv) => (uv.get(i as usize).copied().unwrap_or([0.5, 0.5]), Light::None),
+                        Uv1::Atlas(uv, light) => (uv.get(i as usize).copied().unwrap_or([0.5, 0.5]), Light::Atlas(light)),
+                        _ => ([0.5, 0.5], Light::None),
                     };
                     let out = match remap.get(&i) {
                         Some(&o) => o,
                         None => {
-                            let o = push(prim, i, lm);
+                            let o = push(prim, i, lm, light);
                             remap.insert(i, o);
                             o
                         }
@@ -477,7 +505,11 @@ fn stage_render(
             if !prims.contains_key(&(s, page)) {
                 order.push((s, page));
             }
-            let uv1 = if page == PAGE_ATLAS { Uv1::PerVertex(&mesh.lightmap_uv) } else { Uv1::Flat };
+            let uv1 = match (page, light.as_ref()) {
+                (PAGE_ATLAS, Some(l)) => Uv1::Atlas(&mesh.lightmap_uv, l),
+                (PAGE_ATLAS, None) => Uv1::PerVertex(&mesh.lightmap_uv),
+                _ => Uv1::Flat,
+            };
             add_part(prims.entry((s, page)).or_default(), mesh, &part, Frame::IDENTITY, shaders[s].base_scale, uv1);
         }
     }
@@ -517,12 +549,22 @@ fn stage_render(
                             a.triangle(t.map(|i| uv[i as usize]), t.map(|i| frame.dir(mesh.vertices[i as usize].normal)));
                         }
                     }
-                    add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::PerVertex(uv));
+                    let uv1 = match light.as_ref() {
+                        Some(l) => Uv1::Atlas(uv, l),
+                        None => Uv1::PerVertex(uv),
+                    };
+                    add_part(prim, mesh, &part, frame, shaders[s].base_scale, uv1);
                 }
                 (PAGE_VERTEX, Some(InstanceLight::Vertices(sh))) => {
                     let page = vpage.as_mut().expect("counted above");
                     let mut cell = |t: [u32; 3]| {
-                        page.triangle(t.map(|i| lighting::irradiance(&sh[i as usize], frame.dir(mesh.vertices[i as usize].normal))))
+                        let n = t.map(|i| frame.dir(mesh.vertices[i as usize].normal));
+                        let sh = t.map(|i| &sh[i as usize]);
+                        let lm = page.triangle(
+                            std::array::from_fn(|k| lighting::irradiance(sh[k], n[k])),
+                            std::array::from_fn(|k| lighting::bump_light(sh[k], n[k]).2),
+                        );
+                        (lm, std::array::from_fn(|k| incident(sh[k], n[k])))
                     };
                     add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::PerTriangle(&mut cell));
                 }
@@ -827,6 +869,14 @@ fn sky_material(light: &sky::SkyLight, sh: &Material, prim: &mut Prim, stem: &st
     m.base = Some(name.clone());
     m.summary["base_map"] = json!(name);
     m.summary["h3_sky"] = json!({"lit": gain});
+    // A transparent (chicago) surface draws its stage maps, not its base:
+    // the lit copy goes there too, or Guardian's fog plane draws its plain
+    // grey mask unlit.
+    for stage in m.summary["tag"]["maps"].as_array_mut().into_iter().flatten() {
+        if stage["map"]["file"].as_str() == Some(base) {
+            stage["map"]["file"] = json!(name);
+        }
+    }
     Some(m)
 }
 

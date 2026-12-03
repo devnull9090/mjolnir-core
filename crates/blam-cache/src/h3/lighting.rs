@@ -53,6 +53,42 @@ pub fn dominant(sh: &Sh) -> [f32; 3] {
     if l < 1e-6 { [0.0, 0.0, 1.0] } else { d.map(|v| v / l) }
 }
 
+/// The furthest the bump's light direction leans off the surface normal.
+pub const BUMP_TILT: f32 = 30.0 * std::f32::consts::PI / 180.0;
+
+/// The light a bump map turns against, for a surface facing `n`: the
+/// direction (the normal leaned towards the dominant light, at most
+/// `BUMP_TILT`), the weight (the directional share of the light), and what
+/// the CE masters' bump term, `mix(1, N.L, weight)`, gives the unbumped
+/// surface. The coefficients are constant plus first order, so the
+/// irradiance is `a + b (n . d)` (luminance), and `b / (a + b)` is the share
+/// of it that turns with the surface. The page is divided by the last value
+/// (`AtlasPage`), so a flat surface keeps its light and only the bump's
+/// slopes move it: Guardian's wall glyphs, which are in its bump map alone.
+pub fn bump_light(sh: &Sh, n: [f32; 3]) -> ([f32; 3], f32, f32) {
+    const A0: f32 = std::f32::consts::PI * 0.282_095;
+    const A1: f32 = 2.0 * std::f32::consts::PI / 3.0 * 0.488_603;
+    let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let a = A0 * luma(sh[0]);
+    let b = [-luma(sh[3]), -luma(sh[1]), luma(sh[2])].map(|v| v * A1);
+    let bl = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
+    if a + bl <= 1e-6 || bl <= 1e-6 {
+        return (n, 0.0, 1.0);
+    }
+    let w = (bl / (a + bl)).clamp(0.0, 1.0);
+    let d = b.map(|v| v / bl);
+    let c = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+    let t = [d[0] - c * n[0], d[1] - c * n[1], d[2] - c * n[2]];
+    let tl = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
+    if tl <= 1e-6 {
+        return (n, w, 1.0);
+    }
+    let tilt = c.clamp(-1.0, 1.0).acos().min(BUMP_TILT);
+    let (s, k) = tilt.sin_cos();
+    let l = [n[0] * k + t[0] / tl * s, n[1] * k + t[1] / tl * s, n[2] * k + t[2] / tl * s];
+    (l, w, 1.0 - w + w * k)
+}
+
 /// How one instance is lit.
 #[derive(Debug, Clone)]
 pub enum InstanceLight {
@@ -217,12 +253,14 @@ pub fn page_value(e: [f32; 3]) -> [u8; 3] {
 /// interpolated across it, the texel's irradiance for that normal.
 pub struct AtlasPage<'a> {
     light: &'a Light,
-    sum: Vec<[f32; 4]>,
+    /// Per texel: summed irradiance (rgb), weight, and summed bump term
+    /// for the unbumped surface (`bump_light`).
+    sum: Vec<[f32; 5]>,
 }
 
 impl<'a> AtlasPage<'a> {
     pub fn new(light: &'a Light) -> Self {
-        AtlasPage { light, sum: vec![[0.0; 4]; light.width * light.height] }
+        AtlasPage { light, sum: vec![[0.0; 5]; light.width * light.height] }
     }
 
     pub fn triangle(&mut self, uv: [[f32; 2]; 3], n: [[f32; 3]; 3]) {
@@ -255,12 +293,15 @@ impl<'a> AtlasPage<'a> {
                 let wgt = if inside { 1.0 } else { 0.05 };
                 let nn: [f32; 3] = std::array::from_fn(|k| bary[0] * n[0][k] + bary[1] * n[1][k] + bary[2] * n[2][k]);
                 let l = (nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]).sqrt().max(1e-6);
-                let e = irradiance(sh, nn.map(|v| v / l));
+                let nn = nn.map(|v| v / l);
+                let e = irradiance(sh, nn);
+                let flat = bump_light(sh, nn).2;
                 let s = &mut self.sum[t];
                 for k in 0..3 {
                     s[k] += e[k] * wgt;
                 }
                 s[3] += wgt;
+                s[4] += flat * wgt;
             }
         }
     }
@@ -270,6 +311,10 @@ impl<'a> AtlasPage<'a> {
     pub fn finish(self) -> (u32, u32, Vec<u8>, [f32; 3]) {
         let (w, h) = (self.light.width, self.light.height);
         let mut e: Vec<Option<[f32; 3]>> = self.sum.iter().map(|s| (s[3] > 0.0).then(|| [s[0] / s[3], s[1] / s[3], s[2] / s[3]])).collect();
+        // What the masters' bump term leaves of a flat texel, divided back
+        // out of the page (in the page's own gamma terms, as the masters
+        // multiply); a page at 1 cannot rise, so there it stays a little dim.
+        let flat: Vec<f32> = self.sum.iter().map(|s| if s[3] > 0.0 { (s[4] / s[3]).clamp(0.25, 1.0) } else { 1.0 }).collect();
         let baked: Vec<[f32; 3]> = e.iter().flatten().copied().collect();
         let mean: [f32; 3] = if baked.is_empty() {
             [1.0; 3]
@@ -305,8 +350,9 @@ impl<'a> AtlasPage<'a> {
         let fill = page_value(mean);
         let rgba = e
             .iter()
-            .flat_map(|c| {
-                let v = c.map(page_value).unwrap_or(fill);
+            .zip(&flat)
+            .flat_map(|(c, f)| {
+                let v = c.map(page_value).unwrap_or(fill).map(|v| (v as f32 / f).round().min(255.0) as u8);
                 [v[0], v[1], v[2], 255]
             })
             .collect();
@@ -322,6 +368,8 @@ pub struct VertexPage {
     pub width: usize,
     pub height: usize,
     cells: Vec<[[f32; 3]; 3]>,
+    /// Each corner's unbumped bump term (`bump_light`), divided back out.
+    flats: Vec<[f32; 3]>,
 }
 
 impl VertexPage {
@@ -330,14 +378,21 @@ impl VertexPage {
     /// A page with room for `triangles` cells.
     pub fn new(triangles: usize) -> Self {
         let rows = triangles.div_ceil(Self::CELLS_PER_ROW).max(1);
-        VertexPage { width: Self::CELLS_PER_ROW * 2, height: (rows * 2).next_power_of_two(), cells: Vec::with_capacity(triangles) }
+        VertexPage {
+            width: Self::CELLS_PER_ROW * 2,
+            height: (rows * 2).next_power_of_two(),
+            cells: Vec::with_capacity(triangles),
+            flats: Vec::with_capacity(triangles),
+        }
     }
 
-    /// Add a triangle's three vertex irradiances; the lightmap coordinate
-    /// of each of its corners.
-    pub fn triangle(&mut self, e: [[f32; 3]; 3]) -> [[f32; 2]; 3] {
+    /// Add a triangle's three vertex irradiances and what the bump term
+    /// leaves of each unbumped (1 for none); the lightmap coordinate of
+    /// each of its corners.
+    pub fn triangle(&mut self, e: [[f32; 3]; 3], flat: [f32; 3]) -> [[f32; 2]; 3] {
         let k = self.cells.len();
         self.cells.push(e);
+        self.flats.push(flat.map(|f| f.clamp(0.25, 1.0)));
         let (cx, cy) = ((k % Self::CELLS_PER_ROW) * 2, (k / Self::CELLS_PER_ROW) * 2);
         let at = |x: usize, y: usize| [(x as f32 + 0.5) / self.width as f32, (y as f32 + 0.5) / self.height as f32];
         [at(cx, cy), at(cx + 1, cy), at(cx, cy + 1)]
@@ -349,10 +404,12 @@ impl VertexPage {
             let i = (y * self.width + x) * 4;
             rgba[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
         };
-        for (k, e) in self.cells.iter().enumerate() {
+        for (k, (e, f)) in self.cells.iter().zip(&self.flats).enumerate() {
             let (cx, cy) = ((k % Self::CELLS_PER_ROW) * 2, (k / Self::CELLS_PER_ROW) * 2);
-            // The page holds encoded values, so the cell is laid out in them.
-            let v = e.map(page_value).map(|c| c.map(|b| b as f32));
+            // The page holds encoded values, so the cell is laid out in them
+            // (the bump's share divided out there, as `AtlasPage` does).
+            let v: [[f32; 3]; 3] =
+                std::array::from_fn(|j| page_value(e[j]).map(|b| (b as f32 / f[j]).round().min(255.0)));
             let d: [u8; 3] = std::array::from_fn(|ch| (v[1][ch] + v[2][ch] - v[0][ch]).round().clamp(0.0, 255.0) as u8);
             let b = |c: [f32; 3]| c.map(|x| x as u8);
             put(cx, cy, b(v[0]));
