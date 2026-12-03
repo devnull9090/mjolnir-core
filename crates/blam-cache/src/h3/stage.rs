@@ -31,7 +31,7 @@ use crate::h2::render::{to_gltf, Gltf, Prim, WU_TO_M};
 use crate::h2::stage::{game_material, sanitize, summary_materials, write_json, Summary};
 use crate::h3::geometry::{Bsp, Mesh, Part};
 use crate::h3::lighting::{self, InstanceLight};
-use crate::h3::{bitmap, collision, decal, geometry, model, scenario, Cache, Group};
+use crate::h3::{bitmap, collision, decal, geometry, model, scenario, shader, Cache, Group};
 use crate::Error;
 
 /// The page every surface is lit by until the lightmaps are converted, and
@@ -59,25 +59,50 @@ struct Material {
 
 /// Staged textures by (bitmap datum, image): the PNG's name, or `None`
 /// when it could not be decoded.
+/// Staged copies too, by (bitmap datum, image, suffix).
 #[derive(Default)]
 struct Textures {
-    done: BTreeMap<(u32, usize), Option<String>>,
+    done: BTreeMap<(u32, usize, String), Option<String>>,
     names: BTreeMap<String, u32>,
+    cubes: BTreeMap<(u32, usize, String), Option<Vec<String>>>,
 }
+
+/// MCC Halo 3 stores a cube's faces in the order MCC Halo 2 does (+X, +Y,
+/// -X, -Y, +Z, -Z): the index of each D3D face (+X, -X, +Y, -Y, +Z, -Z).
+/// Assumed from Halo 2, not yet checked on a Halo 3 cube.
+const CUBE_STORED_FOR_D3D: [usize; 6] = [0, 2, 1, 3, 4, 5];
 
 impl Textures {
     fn stage(&mut self, cache: &mut Cache, bitm: u32, image: usize, dir: &Path, notes: &mut Vec<String>) -> Option<String> {
-        if let Some(done) = self.done.get(&(bitm, image)) {
+        self.stage_mapped(cache, bitm, image, dir, notes, "", &mut |_| {})
+    }
+
+    /// The bitmap's first layer written as a PNG, changed by `f` when
+    /// `suffix` is not empty (and named with it).
+    fn stage_mapped(
+        &mut self,
+        cache: &mut Cache,
+        bitm: u32,
+        image: usize,
+        dir: &Path,
+        notes: &mut Vec<String>,
+        suffix: &str,
+        f: &mut dyn FnMut(&mut Image),
+    ) -> Option<String> {
+        let key = (bitm, image, suffix.to_string());
+        if let Some(done) = self.done.get(&key) {
             return done.clone();
         }
         let path = cache.tag(bitm).map(|t| t.name().to_string()).unwrap_or_default();
         let result = bitmap::decode(cache, bitm, image).and_then(|decoded| {
-            let img = decoded.layers.into_iter().next().ok_or_else(|| Error::Format("no image".into()))?;
+            let mut img = decoded.layers.into_iter().next().ok_or_else(|| Error::Format("no image".into()))?;
+            f(&mut img);
             let stem = sanitize(path.rsplit('\\').next().unwrap_or(&path));
-            let mut name = if image == 0 { format!("{stem}.png") } else { format!("{stem}_{image}.png") };
+            let stem = if image == 0 { stem } else { format!("{stem}_{image}") };
+            let mut name = format!("{stem}{suffix}.png");
             // Two bitmaps with one file name in different folders.
             if self.names.get(&name).is_some_and(|&other| other != bitm) {
-                name = format!("{}_{:04x}.png", name.trim_end_matches(".png"), bitm & 0xFFFF);
+                name = format!("{stem}_{:04x}{suffix}.png", bitm & 0xFFFF);
             }
             write_png(&dir.join("textures").join(&name), &img)?;
             self.names.insert(name.clone(), bitm);
@@ -90,8 +115,70 @@ impl Textures {
                 None
             }
         };
-        self.done.insert((bitm, image), out.clone());
+        self.done.insert(key, out.clone());
         out
+    }
+}
+
+/// The shader conversion's view of the stager.
+struct Staging<'a> {
+    cache: &'a mut Cache,
+    tex: &'a mut Textures,
+    dir: &'a Path,
+    notes: &'a mut Vec<String>,
+}
+
+impl shader::Stager for Staging<'_> {
+    fn texture(&mut self, t: &bitmap::ShaderTexture) -> Option<String> {
+        self.tex.stage(self.cache, t.bitmap_datum?, t.image.max(0) as usize, self.dir, self.notes)
+    }
+    fn mapped(&mut self, t: &bitmap::ShaderTexture, suffix: &str, f: &mut dyn FnMut(&mut Image)) -> Option<String> {
+        self.tex.stage_mapped(self.cache, t.bitmap_datum?, t.image.max(0) as usize, self.dir, self.notes, suffix, f)
+    }
+    fn pixels(&mut self, t: &bitmap::ShaderTexture) -> Option<Image> {
+        bitmap::decode(self.cache, t.bitmap_datum?, t.image.max(0) as usize).ok()?.layers.into_iter().next()
+    }
+    fn cube(&mut self, t: &bitmap::ShaderTexture, gain: [f32; 3]) -> Option<Vec<String>> {
+        let (bitm, image) = (t.bitmap_datum?, t.image.max(0) as usize);
+        let suffix = format!("{:03}{:03}{:03}", (gain[0] * 100.0) as u32, (gain[1] * 100.0) as u32, (gain[2] * 100.0) as u32);
+        let key = (bitm, image, suffix.clone());
+        if let Some(done) = self.tex.cubes.get(&key) {
+            return done.clone();
+        }
+        let result = bitmap::decode(self.cache, bitm, image).and_then(|decoded| {
+            if decoded.kind != 2 || decoded.layers.len() != 6 {
+                return Err(Error::Format(format!("{} is not a cube map", t.bitmap)));
+            }
+            let stem = format!("{}__c{suffix}", sanitize(t.bitmap.rsplit('\\').next().unwrap_or(&t.bitmap)));
+            let mut names = Vec::new();
+            for (k, &f) in CUBE_STORED_FOR_D3D.iter().enumerate() {
+                let mut face = decoded.layers[f].clone();
+                for p in face.rgba.chunks_exact_mut(4) {
+                    for (c, g) in p[..3].iter_mut().zip(gain) {
+                        *c = (*c as f32 * g).round().min(255.0) as u8;
+                    }
+                }
+                let name = format!("{stem}__face{k}.png");
+                write_png(&self.dir.join("textures").join(&name), &face)?;
+                names.push(name);
+            }
+            Ok(names)
+        });
+        let out = match result {
+            Ok(n) => Some(n),
+            Err(e) => {
+                self.notes.push(format!("cube {}: {e}", t.bitmap));
+                None
+            }
+        };
+        self.tex.cubes.insert(key, out.clone());
+        out
+    }
+    fn solid(&mut self, rgba: [u8; 4]) -> Option<String> {
+        let name = format!("h3_solid_{:02x}{:02x}{:02x}{:02x}.png", rgba[0], rgba[1], rgba[2], rgba[3]);
+        let img = Image { width: 4, height: 4, rgba: rgba.repeat(16) };
+        write_png(&self.dir.join("textures").join(&name), &img).ok()?;
+        Some(name)
     }
 }
 
@@ -112,76 +199,25 @@ fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textur
     let path = tag.name().to_string();
     let group = tag.group().name();
     let key = sanitize(path.rsplit('\\').next().unwrap_or(&path));
-    if terrain_note(&group) {
-        notes.push(format!("terrain shader {path}: drawn with its first material only (the blend is not converted)"));
-    }
     let Some(sh) = bitmap::shader(cache, &tag) else {
         notes.push(format!("shader {path} ({group}): parameters not read"));
         return Material { key, summary: json!({"tag_path": path, "shader_class": "shad", "h3_group": group, "shader_type": 0,
             "shader_flags": 0, "base_map": Value::Null, "detail": {}, "bump": {}, "self_illum": {}, "specular": {}}), ..missing() };
     };
-    // A parameter's staged bitmap and its tiling.
-    let mut map = |cache: &mut Cache, names: &[&str]| -> (Option<String>, [f32; 2]) {
-        for n in names {
-            // The engine's stand-in bitmaps (flat grey, a flat normal) are
-            // a parameter left unset.
-            if let Some(b) = sh.texture(n).filter(|b| !b.bitmap.contains("default_bitmaps")) {
-                if let Some(d) = b.bitmap_datum {
-                    if let Some(png) = tex.stage(cache, d, b.image.max(0) as usize, dir, notes) {
-                        return (Some(png), b.scale);
-                    }
-                }
-            }
-        }
-        (None, [1.0, 1.0])
-    };
-    // A terrain shader blends up to four materials by a blend map, each
-    // with its colour in its detail map (the base maps are flat grey on
-    // Guardian's ground). Until the blend is converted, the first
-    // material's detail map stands in as the colour.
-    let terrain = group == "rmtr";
-    let (base, base_scale) = if terrain {
-        map(cache, &["detail_map_m_0", "base_map_m_0", "detail_map_m_1"])
-    } else {
-        map(cache, &["base_map"])
-    };
-    let (detail, detail_scale) = if terrain { (None, [1.0, 1.0]) } else { map(cache, &["detail_map"]) };
-    let (bump, bump_scale) = map(cache, if terrain { &["bump_map_m_0"] } else { &["bump_map"] });
-    let (illum, _) = map(cache, &["self_illum_map"]);
-    let option = |category: &str| sh.option(category).unwrap_or("");
-    let alpha_test = !matches!(option("alpha_test"), "" | "none" | "off");
-    let blend = option("blend_mode");
-    let alpha_mode = if alpha_test {
-        "MASK"
-    } else if matches!(blend, "" | "opaque") {
-        "OPAQUE"
-    } else {
-        "BLEND"
-    };
-    let rel = |s: [f32; 2]| if base_scale[0] != 0.0 { s[0] / base_scale[0] } else { s[0] };
-    let summary = json!({
-        "tag_path": path, "shader_class": "shad", "h3_group": group,
-        "h3_options": sh.options.iter().map(|(c, o)| json!([c, o])).collect::<Vec<_>>(),
-        "h2_material": sh.material,
-        "shader_type": 0,
-        "shader_flags": 0,
-        "base_map": base,
-        "base_map_has_alpha": alpha_test,
-        "detail": {
-            "function": 0,
-            "primary": detail, "primary_scale": rel(detail_scale),
-            "secondary": Value::Null, "secondary_scale": 1.0,
-            "micro": Value::Null, "micro_scale": 1.0, "micro_function": 0,
-        },
-        "bump": {"map": bump, "scale": rel(bump_scale)},
-        "self_illum": {"map": illum, "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": Value::Null},
-        "specular": {"flags": 0, "brightness": 0.0},
-    });
-    Material { key, class: "shad", alpha_mode, double_sided: alpha_mode != "OPAQUE", base, base_scale, drawn: true, summary }
-}
-
-fn terrain_note(group: &str) -> bool {
-    group == "rmtr"
+    // The class, maps and summary by the render method's own fields
+    // (super::shader).
+    let c = shader::convert(&sh, &mut Staging { cache, tex, dir, notes });
+    notes.extend(c.notes);
+    Material {
+        key,
+        class: c.class,
+        alpha_mode: c.alpha_mode,
+        double_sided: c.double_sided,
+        base: c.base,
+        base_scale: c.base_scale,
+        drawn: c.drawn,
+        summary: c.summary,
+    }
 }
 
 /// A frame placing mesh-space geometry in the world.

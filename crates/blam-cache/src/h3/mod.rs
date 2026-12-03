@@ -16,6 +16,7 @@ pub mod lighting;
 pub mod model;
 pub mod phantom;
 pub mod scenario;
+pub mod shader;
 pub mod stage;
 
 use std::collections::HashMap;
