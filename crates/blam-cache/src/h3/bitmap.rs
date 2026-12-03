@@ -157,6 +157,30 @@ pub struct Bitmap {
     pub layers: Vec<Image>,
 }
 
+/// BC2 and BC3 blocks with every colour block put in four-colour order.
+///
+/// These formats always interpolate four colours; only BC1 reads endpoints
+/// in ascending order as three colours and black. The decoder applies BC1's
+/// rule to all three, which blackens such texels (over half of guardian's
+/// lightmap). Swapping the endpoints and each texel's index (0 with 1, 2
+/// with 3) gives the same four colours in the order the decoder expects.
+fn four_colour(data: &[u8]) -> Vec<u8> {
+    let mut out = data.to_vec();
+    for block in out.chunks_exact_mut(16) {
+        let (c0, c1) = (u16::from_le_bytes([block[8], block[9]]), u16::from_le_bytes([block[10], block[11]]));
+        if c0 > c1 {
+            continue;
+        }
+        block[8..10].copy_from_slice(&c1.to_le_bytes());
+        block[10..12].copy_from_slice(&c0.to_le_bytes());
+        for b in &mut block[12..16] {
+            // Equal endpoints: every index names the one colour.
+            *b = if c0 == c1 { 0 } else { *b ^ 0x55 };
+        }
+    }
+    out
+}
+
 /// A DXGI format's short name, for reports.
 pub fn dxgi_name(dxgi: u32) -> &'static str {
     match dxgi {
@@ -318,8 +342,8 @@ fn decode_level(dxgi: u32, w: u32, h: u32, data: &[u8]) -> Result<Vec<u8>, Error
             let r = match dxgi {
                 // BC1 with its one-bit alpha, as D3D samples it.
                 71 | 72 => texture2ddecoder::decode_bc1a(data, bw, bh, &mut out),
-                74 | 75 => texture2ddecoder::decode_bc2(data, bw, bh, &mut out),
-                77 | 78 => texture2ddecoder::decode_bc3(data, bw, bh, &mut out),
+                74 | 75 => texture2ddecoder::decode_bc2(&four_colour(data), bw, bh, &mut out),
+                77 | 78 => texture2ddecoder::decode_bc3(&four_colour(data), bw, bh, &mut out),
                 95 => texture2ddecoder::decode_bc6_unsigned(data, bw, bh, &mut out),
                 96 => texture2ddecoder::decode_bc6_signed(data, bw, bh, &mut out),
                 _ => texture2ddecoder::decode_bc7(data, bw, bh, &mut out),

@@ -1,0 +1,227 @@
+{
+  "schema_version": 1,
+  "comment": "Halo 3 tag paths (as mjolnir cache stage's placement.json names them, forward slashes) -> the level file's friendly type names (defs/level/palette-map.json). Same rules as h2-tag-map.json: each value is a list tried in order, the first type the game has wins, and an empty list drops the placement on purpose. Every weapon, equipment and vehicle tag the 27 MCC multiplayer maps carry is listed (2026-12-03). What the game lacks takes the nearest role: the mauler the shotgun, the spiker the Brute plasma rifle, the carbine the needle rifle, the brute shot and fuel rod the fuel rod gun, the gravity hammer the energy sword, the Spartan laser and missile pod the rocket launcher, the chopper the ghost, the hornet the banshee, the prowler the warthog, every turret the shade. The spike grenade becomes a plasma grenade (both stick) and the firebomb a frag. The red power-up is the overshield and the blue one active camouflage. Deployable equipment, the flamethrower, the mongoose and the yellow custom power-up have no counterpart and are dropped.",
+  "vehicles": {
+    "objects/vehicles/warthog/warthog": [
+      "warthog"
+    ],
+    "objects/vehicles/warthog/warthog_gauss": [
+      "warthog"
+    ],
+    "objects/vehicles/warthog/warthog_troop": [
+      "warthog"
+    ],
+    "objects/vehicles/warthog/warthog_snow": [
+      "warthog"
+    ],
+    "objects/vehicles/warthog/warthog_gauss_snow": [
+      "warthog"
+    ],
+    "objects/vehicles/mauler/mauler": [
+      "warthog"
+    ],
+    "objects/vehicles/ghost/ghost": [
+      "ghost"
+    ],
+    "objects/vehicles/ghost/ghost_snow": [
+      "ghost"
+    ],
+    "objects/vehicles/brute_chopper/brute_chopper": [
+      "ghost"
+    ],
+    "objects/vehicles/scorpion/scorpion": [
+      "scorpion"
+    ],
+    "objects/vehicles/scorpion/scorpion_snow": [
+      "scorpion"
+    ],
+    "objects/vehicles/wraith/wraith": [
+      "wraith"
+    ],
+    "objects/vehicles/wraith/wraith_anti_air": [
+      "wraith"
+    ],
+    "objects/vehicles/banshee/banshee": [
+      "banshee"
+    ],
+    "objects/vehicles/hornet/hornet": [
+      "banshee"
+    ],
+    "objects/vehicles/shade/shade": [
+      "shade"
+    ],
+    "objects/vehicles/mongoose/mongoose": [],
+    "objects/vehicles/mongoose/mongoose_snow": [],
+    "objects/levels/dlc/sidewinder/hornet_lite/hornet_lite": [
+      "banshee"
+    ],
+    "objects/weapons/turret/machinegun_turret/machinegun_turret": [
+      "shade"
+    ],
+    "objects/weapons/turret/plasma_cannon/plasma_cannon": [
+      "shade"
+    ],
+    "objects/weapons/turret/missile_pod/missile_pod": [
+      "shade"
+    ]
+  },
+  "vehicle_types": {},
+  "weapons": {
+    "objects/weapons/rifle/assault_rifle/assault_rifle": [
+      "assault_rifle"
+    ],
+    "objects/weapons/rifle/battle_rifle/battle_rifle": [
+      "battle_rifle",
+      "assault_rifle"
+    ],
+    "objects/weapons/rifle/smg/smg": [
+      "smg",
+      "assault_rifle"
+    ],
+    "objects/weapons/rifle/smg_silenced/smg_silenced": [
+      "smg",
+      "assault_rifle"
+    ],
+    "objects/weapons/pistol/magnum/magnum": [
+      "magnum"
+    ],
+    "objects/weapons/pistol/automag/automag": [
+      "magnum"
+    ],
+    "objects/weapons/pistol/excavator/excavator": [
+      "shotgun"
+    ],
+    "objects/weapons/pistol/needler/needler": [
+      "needler"
+    ],
+    "objects/weapons/pistol/plasma_pistol/plasma_pistol": [
+      "plasma_pistol"
+    ],
+    "objects/weapons/rifle/plasma_rifle/plasma_rifle": [
+      "plasma_rifle"
+    ],
+    "objects/weapons/rifle/plasma_rifle_red/plasma_rifle_red": [
+      "plasma_rifle_red",
+      "plasma_rifle"
+    ],
+    "objects/weapons/rifle/spike_rifle/spike_rifle": [
+      "plasma_rifle_red",
+      "plasma_rifle"
+    ],
+    "objects/weapons/rifle/covenant_carbine/covenant_carbine": [
+      "needle_rifle",
+      "plasma_rifle"
+    ],
+    "objects/weapons/rifle/shotgun/shotgun": [
+      "shotgun",
+      "assault_rifle"
+    ],
+    "objects/weapons/rifle/sniper_rifle/sniper_rifle": [
+      "sniper_rifle"
+    ],
+    "objects/weapons/rifle/beam_rifle/beam_rifle": [
+      "beam_rifle",
+      "sniper_rifle"
+    ],
+    "objects/weapons/support_high/rocket_launcher/rocket_launcher": [
+      "rocket_launcher"
+    ],
+    "objects/weapons/support_high/spartan_laser/spartan_laser": [
+      "rocket_launcher"
+    ],
+    "objects/weapons/support_high/flak_cannon/flak_cannon": [
+      "fuel_rod_gun"
+    ],
+    "objects/weapons/support_low/brute_shot/brute_shot": [
+      "fuel_rod_gun",
+      "rocket_launcher"
+    ],
+    "objects/weapons/support_low/sentinel_gun/sentinel_gun": [
+      "sentinel_gun",
+      "plasma_rifle"
+    ],
+    "objects/weapons/melee/energy_blade/energy_blade": [
+      "energy_sword"
+    ],
+    "objects/weapons/melee/gravity_hammer/gravity_hammer": [
+      "energy_sword"
+    ],
+    "objects/weapons/turret/missile_pod/missile_pod": [
+      "rocket_launcher"
+    ],
+    "objects/weapons/turret/flamethrower/flamethrower": [],
+    "objects/weapons/turret/machinegun_turret/machinegun_turret": [],
+    "objects/weapons/turret/plasma_cannon/plasma_cannon": [],
+    "objects/weapons/multiplayer/flag/flag": [],
+    "objects/weapons/multiplayer/ball/ball": [],
+    "objects/weapons/multiplayer/assault_bomb/assault_bomb": []
+  },
+  "equipment": {
+    "objects/weapons/grenade/frag_grenade/frag_grenade": [
+      "frag_grenade"
+    ],
+    "objects/weapons/grenade/plasma_grenade/plasma_grenade": [
+      "plasma_grenade"
+    ],
+    "objects/weapons/grenade/claymore_grenade/claymore_grenade": [
+      "plasma_grenade"
+    ],
+    "objects/weapons/grenade/firebomb_grenade/firebomb_grenade": [
+      "frag_grenade"
+    ],
+    "objects/multi/powerups/powerup_red/powerup_red": [
+      "overshield"
+    ],
+    "objects/multi/powerups/powerup_blue/powerup_blue": [
+      "active_camouflage"
+    ],
+    "objects/multi/powerups/powerup_yellow/powerup_yellow": [],
+    "objects/powerups/battle_rifle_ammo/br_ammo": [
+      "battle_rifle_ammo"
+    ],
+    "objects/powerups/smg_ammo/smg_ammo": [
+      "ammo_box"
+    ],
+    "objects/powerups/pistol_ammo/pistol_ammo": [
+      "pistol_ammo"
+    ],
+    "objects/powerups/sniper_rifle_ammo/sniper_rifle_ammo": [
+      "sniper_rifle_ammo"
+    ],
+    "objects/powerups/rocket_launcher_ammo/rocket_launcher_ammo": [
+      "rocket_launcher_ammo"
+    ],
+    "objects/powerups/needler_ammo/needler_ammo": [
+      "needler_ammo"
+    ],
+    "objects/powerups/shotgun_ammo/shotgun_ammo": [
+      "shotgun_ammo"
+    ],
+    "objects/powerups/ammo_packs/ammo_large/ammo_large": [
+      "ammo_box"
+    ],
+    "objects/powerups/ammo_packs/ammo_small/ammo_small": [
+      "ammo_box"
+    ],
+    "objects/equipment/autoturret_equipment/autoturret_equipment": [],
+    "objects/equipment/bubbleshield_equipment/bubbleshield_equipment": [],
+    "objects/equipment/gravlift_equipment/gravlift_equipment": [],
+    "objects/equipment/instantcover_equipment/instantcover_equipment": [],
+    "objects/equipment/invincibility_equipment/invincibility_equipment": [],
+    "objects/equipment/invisibility_equipment/invisibility_equipment": [],
+    "objects/equipment/jammer_equipment/jammer_equipment": [],
+    "objects/equipment/powerdrain_equipment/powerdrain_equipment": [],
+    "objects/equipment/regenerator_equipment/regenerator_equipment": [],
+    "objects/equipment/superflare_equipment/superflare_equipment": [],
+    "objects/equipment/tripmine_equipment/tripmine_equipment": [],
+    "objects/equipment/instantcover_equipment/instantcover_equipment_mp": []
+  },
+  "markers": {
+    "CtfFlag": "ctf_flag",
+    "OddballSpawn": "oddball",
+    "HillFlag": "hill",
+    "RaceTrack": "race_track",
+    "TeleportFrom": "teleport_from",
+    "TeleportTo": "teleport_to"
+  }
+}
