@@ -344,7 +344,13 @@ test.
   + `area_specular_contribution` (at most 1; 0.55 at the defaults most
   shaders keep). The bump and primary detail then go in at alpha 1 (CE
   multiplies their alpha into the mask). The mask test is the Halo 2
-  staging's: some alpha below 0.97.
+  staging's: some alpha below 0.97. CE's lobe is Phong power 8, or 32 with
+  its extra-shiny flag (2), which is set when the shader's head-on lobe is
+  16 or more: two-lobe Phong's `normal_specular_power`, or a Cook-Torrance
+  `roughness` r as the power 2 / r^2 - 2. Guardian's walls are power 30.
+  Under the broad lobe their glyph panels lit up whole (the glyphs are in
+  the base map's specular mask), where MCC shows them only inside a small
+  highlight; 64 of its 68 specular materials now take the tight lobe.
 - **Environment map**: `per_pixel` with a real `environment_map` cube → CE's
   reflection, the cube's faces tinted by `env_tint_color`'s hue, its
   luminance the brightness (at most 1). `dynamic` (1,806 tags) reflects the
