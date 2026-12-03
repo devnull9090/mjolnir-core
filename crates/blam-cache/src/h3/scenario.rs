@@ -512,10 +512,6 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
     }
 
     let starting = starting_equipment(root);
-    let decals = root.block(0x348, 0x24).count;
-    if decals > 0 {
-        notes.push(format!("{decals} decal(s) not staged"));
-    }
     let forge: usize = (0..7).map(|k| root.block(0x1E0 + 12 * k, 0x1C).count).sum();
     if forge > 0 {
         notes.push(format!("{forge} Forge palette entr{} not read", if forge == 1 { "y" } else { "ies" }));
