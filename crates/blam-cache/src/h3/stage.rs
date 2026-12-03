@@ -31,7 +31,7 @@ use crate::h2::render::{to_gltf, Gltf, Prim, WU_TO_M};
 use crate::h2::stage::{game_material, sanitize, summary_materials, write_json, Summary};
 use crate::h3::geometry::{Bsp, Mesh, Part};
 use crate::h3::lighting::{self, InstanceLight};
-use crate::h3::{bitmap, collision, decal, device, geometry, model, scenario, Cache, Group};
+use crate::h3::{bitmap, collision, decal, device, geometry, model, scenario, shader, Cache, Group};
 use crate::Error;
 
 /// The page every surface is lit by until the lightmaps are converted, and
@@ -59,25 +59,50 @@ struct Material {
 
 /// Staged textures by (bitmap datum, image): the PNG's name, or `None`
 /// when it could not be decoded.
+/// Staged copies too, by (bitmap datum, image, suffix).
 #[derive(Default)]
 struct Textures {
-    done: BTreeMap<(u32, usize), Option<String>>,
+    done: BTreeMap<(u32, usize, String), Option<String>>,
     names: BTreeMap<String, u32>,
+    cubes: BTreeMap<(u32, usize, String), Option<Vec<String>>>,
 }
+
+/// MCC Halo 3 stores a cube's faces in the order MCC Halo 2 does (+X, +Y,
+/// -X, -Y, +Z, -Z): the index of each D3D face (+X, -X, +Y, -Y, +Z, -Z).
+/// Assumed from Halo 2, not yet checked on a Halo 3 cube.
+const CUBE_STORED_FOR_D3D: [usize; 6] = [0, 2, 1, 3, 4, 5];
 
 impl Textures {
     fn stage(&mut self, cache: &mut Cache, bitm: u32, image: usize, dir: &Path, notes: &mut Vec<String>) -> Option<String> {
-        if let Some(done) = self.done.get(&(bitm, image)) {
+        self.stage_mapped(cache, bitm, image, dir, notes, "", &mut |_| {})
+    }
+
+    /// The bitmap's first layer written as a PNG, changed by `f` when
+    /// `suffix` is not empty (and named with it).
+    fn stage_mapped(
+        &mut self,
+        cache: &mut Cache,
+        bitm: u32,
+        image: usize,
+        dir: &Path,
+        notes: &mut Vec<String>,
+        suffix: &str,
+        f: &mut dyn FnMut(&mut Image),
+    ) -> Option<String> {
+        let key = (bitm, image, suffix.to_string());
+        if let Some(done) = self.done.get(&key) {
             return done.clone();
         }
         let path = cache.tag(bitm).map(|t| t.name().to_string()).unwrap_or_default();
         let result = bitmap::decode(cache, bitm, image).and_then(|decoded| {
-            let img = decoded.layers.into_iter().next().ok_or_else(|| Error::Format("no image".into()))?;
+            let mut img = decoded.layers.into_iter().next().ok_or_else(|| Error::Format("no image".into()))?;
+            f(&mut img);
             let stem = sanitize(path.rsplit('\\').next().unwrap_or(&path));
-            let mut name = if image == 0 { format!("{stem}.png") } else { format!("{stem}_{image}.png") };
+            let stem = if image == 0 { stem } else { format!("{stem}_{image}") };
+            let mut name = format!("{stem}{suffix}.png");
             // Two bitmaps with one file name in different folders.
             if self.names.get(&name).is_some_and(|&other| other != bitm) {
-                name = format!("{}_{:04x}.png", name.trim_end_matches(".png"), bitm & 0xFFFF);
+                name = format!("{stem}_{:04x}{suffix}.png", bitm & 0xFFFF);
             }
             write_png(&dir.join("textures").join(&name), &img)?;
             self.names.insert(name.clone(), bitm);
@@ -90,8 +115,70 @@ impl Textures {
                 None
             }
         };
-        self.done.insert((bitm, image), out.clone());
+        self.done.insert(key, out.clone());
         out
+    }
+}
+
+/// The shader conversion's view of the stager.
+struct Staging<'a> {
+    cache: &'a mut Cache,
+    tex: &'a mut Textures,
+    dir: &'a Path,
+    notes: &'a mut Vec<String>,
+}
+
+impl shader::Stager for Staging<'_> {
+    fn texture(&mut self, t: &bitmap::ShaderTexture) -> Option<String> {
+        self.tex.stage(self.cache, t.bitmap_datum?, t.image.max(0) as usize, self.dir, self.notes)
+    }
+    fn mapped(&mut self, t: &bitmap::ShaderTexture, suffix: &str, f: &mut dyn FnMut(&mut Image)) -> Option<String> {
+        self.tex.stage_mapped(self.cache, t.bitmap_datum?, t.image.max(0) as usize, self.dir, self.notes, suffix, f)
+    }
+    fn pixels(&mut self, t: &bitmap::ShaderTexture) -> Option<Image> {
+        bitmap::decode(self.cache, t.bitmap_datum?, t.image.max(0) as usize).ok()?.layers.into_iter().next()
+    }
+    fn cube(&mut self, t: &bitmap::ShaderTexture, gain: [f32; 3]) -> Option<Vec<String>> {
+        let (bitm, image) = (t.bitmap_datum?, t.image.max(0) as usize);
+        let suffix = format!("{:03}{:03}{:03}", (gain[0] * 100.0) as u32, (gain[1] * 100.0) as u32, (gain[2] * 100.0) as u32);
+        let key = (bitm, image, suffix.clone());
+        if let Some(done) = self.tex.cubes.get(&key) {
+            return done.clone();
+        }
+        let result = bitmap::decode(self.cache, bitm, image).and_then(|decoded| {
+            if decoded.kind != 2 || decoded.layers.len() != 6 {
+                return Err(Error::Format(format!("{} is not a cube map", t.bitmap)));
+            }
+            let stem = format!("{}__c{suffix}", sanitize(t.bitmap.rsplit('\\').next().unwrap_or(&t.bitmap)));
+            let mut names = Vec::new();
+            for (k, &f) in CUBE_STORED_FOR_D3D.iter().enumerate() {
+                let mut face = decoded.layers[f].clone();
+                for p in face.rgba.chunks_exact_mut(4) {
+                    for (c, g) in p[..3].iter_mut().zip(gain) {
+                        *c = (*c as f32 * g).round().min(255.0) as u8;
+                    }
+                }
+                let name = format!("{stem}__face{k}.png");
+                write_png(&self.dir.join("textures").join(&name), &face)?;
+                names.push(name);
+            }
+            Ok(names)
+        });
+        let out = match result {
+            Ok(n) => Some(n),
+            Err(e) => {
+                self.notes.push(format!("cube {}: {e}", t.bitmap));
+                None
+            }
+        };
+        self.tex.cubes.insert(key, out.clone());
+        out
+    }
+    fn solid(&mut self, rgba: [u8; 4]) -> Option<String> {
+        let name = format!("h3_solid_{:02x}{:02x}{:02x}{:02x}.png", rgba[0], rgba[1], rgba[2], rgba[3]);
+        let img = Image { width: 4, height: 4, rgba: rgba.repeat(16) };
+        write_png(&self.dir.join("textures").join(&name), &img).ok()?;
+        Some(name)
     }
 }
 
@@ -112,76 +199,25 @@ fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textur
     let path = tag.name().to_string();
     let group = tag.group().name();
     let key = sanitize(path.rsplit('\\').next().unwrap_or(&path));
-    if terrain_note(&group) {
-        notes.push(format!("terrain shader {path}: drawn with its first material only (the blend is not converted)"));
-    }
     let Some(sh) = bitmap::shader(cache, &tag) else {
         notes.push(format!("shader {path} ({group}): parameters not read"));
         return Material { key, summary: json!({"tag_path": path, "shader_class": "shad", "h3_group": group, "shader_type": 0,
             "shader_flags": 0, "base_map": Value::Null, "detail": {}, "bump": {}, "self_illum": {}, "specular": {}}), ..missing() };
     };
-    // A parameter's staged bitmap and its tiling.
-    let mut map = |cache: &mut Cache, names: &[&str]| -> (Option<String>, [f32; 2]) {
-        for n in names {
-            // The engine's stand-in bitmaps (flat grey, a flat normal) are
-            // a parameter left unset.
-            if let Some(b) = sh.texture(n).filter(|b| !b.bitmap.contains("default_bitmaps")) {
-                if let Some(d) = b.bitmap_datum {
-                    if let Some(png) = tex.stage(cache, d, b.image.max(0) as usize, dir, notes) {
-                        return (Some(png), b.scale);
-                    }
-                }
-            }
-        }
-        (None, [1.0, 1.0])
-    };
-    // A terrain shader blends up to four materials by a blend map, each
-    // with its colour in its detail map (the base maps are flat grey on
-    // Guardian's ground). Until the blend is converted, the first
-    // material's detail map stands in as the colour.
-    let terrain = group == "rmtr";
-    let (base, base_scale) = if terrain {
-        map(cache, &["detail_map_m_0", "base_map_m_0", "detail_map_m_1"])
-    } else {
-        map(cache, &["base_map"])
-    };
-    let (detail, detail_scale) = if terrain { (None, [1.0, 1.0]) } else { map(cache, &["detail_map"]) };
-    let (bump, bump_scale) = map(cache, if terrain { &["bump_map_m_0"] } else { &["bump_map"] });
-    let (illum, _) = map(cache, &["self_illum_map"]);
-    let option = |category: &str| sh.option(category).unwrap_or("");
-    let alpha_test = !matches!(option("alpha_test"), "" | "none" | "off");
-    let blend = option("blend_mode");
-    let alpha_mode = if alpha_test {
-        "MASK"
-    } else if matches!(blend, "" | "opaque") {
-        "OPAQUE"
-    } else {
-        "BLEND"
-    };
-    let rel = |s: [f32; 2]| if base_scale[0] != 0.0 { s[0] / base_scale[0] } else { s[0] };
-    let summary = json!({
-        "tag_path": path, "shader_class": "shad", "h3_group": group,
-        "h3_options": sh.options.iter().map(|(c, o)| json!([c, o])).collect::<Vec<_>>(),
-        "h2_material": sh.material,
-        "shader_type": 0,
-        "shader_flags": 0,
-        "base_map": base,
-        "base_map_has_alpha": alpha_test,
-        "detail": {
-            "function": 0,
-            "primary": detail, "primary_scale": rel(detail_scale),
-            "secondary": Value::Null, "secondary_scale": 1.0,
-            "micro": Value::Null, "micro_scale": 1.0, "micro_function": 0,
-        },
-        "bump": {"map": bump, "scale": rel(bump_scale)},
-        "self_illum": {"map": illum, "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": Value::Null},
-        "specular": {"flags": 0, "brightness": 0.0},
-    });
-    Material { key, class: "shad", alpha_mode, double_sided: alpha_mode != "OPAQUE", base, base_scale, drawn: true, summary }
-}
-
-fn terrain_note(group: &str) -> bool {
-    group == "rmtr"
+    // The class, maps and summary by the render method's own fields
+    // (super::shader).
+    let c = shader::convert(&sh, &mut Staging { cache, tex, dir, notes });
+    notes.extend(c.notes);
+    Material {
+        key,
+        class: c.class,
+        alpha_mode: c.alpha_mode,
+        double_sided: c.double_sided,
+        base: c.base,
+        base_scale: c.base_scale,
+        drawn: c.drawn,
+        summary: c.summary,
+    }
 }
 
 /// A frame placing mesh-space geometry in the world.
@@ -304,6 +340,7 @@ fn stage_render(
     let drawn_parts = |mesh: &Mesh| -> Vec<(Part, usize)> {
         mesh.parts
             .iter()
+            .filter(|p| p.is_drawn())
             .filter_map(|p| usize::try_from(p.material).ok().and_then(|m| slots.get(m)).map(|&s| (*p, s)))
             .filter(|&(_, s)| shaders[s].drawn)
             .collect()
@@ -508,7 +545,7 @@ fn stage_model(
             axes: std::array::from_fn(|j| std::array::from_fn(|k| r[k][j])),
             origin: std::array::from_fn(|k| t[k] * scale),
         };
-        for part in &mesh.parts {
+        for part in mesh.parts.iter().filter(|p| p.is_drawn()) {
             let Some(&s) = usize::try_from(part.material).ok().and_then(|m| slots.get(m)) else { continue };
             if !shaders[s].drawn {
                 continue;
@@ -687,6 +724,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let models = stage_models(cache, &mut table, &mut placement, dir, &mut notes)?;
     notes.push(format!("{models} placed object and sky model(s) staged"));
     summary.notes.extend(notes);
+    stage_object_collision(cache, &mut placement, dir, &mut summary.notes)?;
     let shaders = &table.list;
     let mut decal_notes = Vec::new();
     placement["decals"] = json!(decal::stage(cache, dir, &mut decal_notes)?);
@@ -697,6 +735,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         }
     }
     write_json(&dir.join("placement.json"), &placement)?;
+    summary.notes.extend(crate::h3::sound::stage(cache, dir)?);
 
     let mut materials = serde_json::Map::new();
     for sh in shaders {
@@ -743,4 +782,74 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     });
     write_json(&dir.join("manifest.json"), &manifest)?;
     Ok(summary)
+}
+
+/// Each placed piece of scenery's collision model as `collision/<name>.json`
+/// (object space, world units, scaled by the placement), named in its
+/// entry's `collision`: tools/level/merge_ce_collision.py adds the
+/// triangles to the structure BSP, the simulation's only collision for
+/// them (Guardian's man cannons and crates). Placements for some games
+/// only and equipment stay out.
+fn stage_object_collision(cache: &Cache, placement: &mut Value, dir: &Path, notes: &mut Vec<String>) -> Result<(), Error> {
+    let mut by_name: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    for e in cache.map.tags.iter().filter(|t| t.group == Group::new(b"coll") || t.group == Group::new(b"mode")) {
+        if let Some(t) = cache.tag(e.datum) {
+            by_name.insert(format!("{}.{}", t.name(), t.group().name()), e.datum);
+        }
+    }
+    let mut written: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
+    let (mut placed, mut objects) = (0, 0);
+    for e in placement["entries"].as_array_mut().into_iter().flatten() {
+        // The BSP is the same in every game, so only what every game
+        // places goes in (not King's hill markers or a flag's base), and
+        // only objects that stand (equipment is picked up).
+        let every_game = e["game_types"][0] == "AllGames";
+        let stands = matches!(e["tag_class"].as_str(), Some("scen" | "bloc" | "mach" | "ctrl"));
+        if e["kind"] != "scenery" || !every_game || !stands {
+            continue;
+        }
+        // Devices that move (device::stage marked them) carry their
+        // collision on the simulation machine; in the static BSP it would
+        // stand where the part started.
+        if e.get("h2_door").is_some() || e.get("h2_motion").is_some() {
+            continue;
+        }
+        let Some(coll) = e["collision_model"].as_str().map(str::to_string) else { continue };
+        let scale = match e["scale"].as_f64().unwrap_or(1.0) as f32 {
+            s if s == 0.0 || (s - 1.0).abs() < 1e-4 => 1.0,
+            s => s,
+        };
+        let rel = format!("collision/{}{}.json", sanitize(&coll), crate::h2::stage::scale_suffix(scale));
+        let staged = match written.get(&rel) {
+            Some(r) => r.clone(),
+            None => {
+                let poses = e["render_model"]
+                    .as_str()
+                    .and_then(|m| by_name.get(&format!("{m}.mode")))
+                    .and_then(|&d| cache.tag(d))
+                    .map(|t| crate::h3::model::node_poses(t.root))
+                    .unwrap_or_default();
+                let tris = by_name
+                    .get(&format!("{coll}.coll"))
+                    .and_then(|&d| cache.tag(d))
+                    .map(|t| collision::model_triangles(t.root, &poses, scale))
+                    .unwrap_or_default();
+                let r = if tris.is_empty() {
+                    None
+                } else {
+                    write_json(&dir.join(&rel), &json!({"tag_path": coll, "units": "halo_wu", "triangles": tris}))?;
+                    objects += 1;
+                    Some(rel.clone())
+                };
+                written.insert(rel, r.clone());
+                r
+            }
+        };
+        if let Some(r) = staged {
+            e["collision"] = json!(r);
+            placed += 1;
+        }
+    }
+    notes.push(format!("{placed} scenery placement(s) collide through {objects} staged collision model(s)"));
+    Ok(())
 }

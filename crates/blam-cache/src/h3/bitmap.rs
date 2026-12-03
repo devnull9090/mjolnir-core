@@ -486,6 +486,27 @@ pub struct Shader {
     /// terrain's four in the order of its blended materials (unused ones
     /// empty).
     pub materials: Vec<String>,
+    /// The compiled shader's blend mode (postprocess +0x68) and flags
+    /// (+0x6C; bit 1 is set only on alpha-tested shaders, about half of them:
+    /// the `alpha_test` option is the test).
+    pub blend_mode: u32,
+    pub flags: u32,
+    /// The animated parameters the compiled passes route to real constants.
+    pub animations: Vec<Animation>,
+}
+
+/// An animated parameter routed to a real constant: the constant's name,
+/// what it drives (0 value, 1 colour, 2 uniform scale, 3 scale x, 4 scale
+/// y, 5 translation x, 6 translation y, 7 frame, 8 alpha), its period in
+/// seconds and its function data (read by `super::shader::slide`).
+#[derive(Debug, Clone)]
+pub struct Animation {
+    pub constant: String,
+    pub kind: u32,
+    /// Whether an object or scenario input drives it rather than time.
+    pub driven: bool,
+    pub period: f32,
+    pub function: Vec<u8>,
 }
 
 impl Shader {
@@ -595,6 +616,35 @@ pub fn render_method(root: Struct<'_>, group: &str, name: &str) -> Option<Shader
         "rmtr" => (0..4).map(|i| root.sid(0x40 + i * 4).to_string()).collect(),
         _ => Vec::new(),
     };
+    // The compiled passes' routes (+0x44 passes of three packed u16
+    // ranges: textures, vertex constants, pixel constants, each count << 10
+    // | first; +0x50 routes of 4 bytes: u16 register, u8 animation, u8
+    // target) and the animations they name (+0x5C, 0x24 each: u32 type,
+    // string id input, string id range, f32 period, function data).
+    let animated = compiled.block(0x5C, 0x24);
+    let routes = compiled.block(0x50, 4);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut animations = Vec::new();
+    for pass in compiled.block(0x44, 6).iter() {
+        for range in [pass.u16(2), pass.u16(4)] {
+            let (first, count) = ((range & 0x3FF) as usize, (range >> 10) as usize);
+            for i in first..first + count {
+                let Some(r) = routes.get(i) else { continue };
+                let (param, target) = (r.u8(2) as usize, r.u8(3) as usize);
+                if !seen.insert((param, target)) {
+                    continue;
+                }
+                let Some(a) = animated.get(param) else { continue };
+                animations.push(Animation {
+                    constant: constants.get(target).map(|(n, _)| n.clone()).unwrap_or_else(|| format!("real_{target}")),
+                    kind: a.u32(0),
+                    driven: a.u32(4) != 0 || a.u32(8) != 0,
+                    period: a.f32(0x0C),
+                    function: a.data(0x10).to_vec(),
+                });
+            }
+        }
+    }
     Some(Shader {
         group: group.to_string(),
         name: name.to_string(),
@@ -605,6 +655,9 @@ pub fn render_method(root: Struct<'_>, group: &str, name: &str) -> Option<Shader
         constants,
         material: materials.first().cloned().unwrap_or_default(),
         materials,
+        blend_mode: compiled.u32(0x68),
+        flags: compiled.u32(0x6C),
+        animations,
     })
 }
 

@@ -108,35 +108,67 @@ pub fn atmosphere(cache: &Cache) -> Option<Tag<'_>> {
 /// maximum fog thickness 0x40, Rayleigh and Mie coefficients 0x44/0x50
 /// (per world unit), sheet density 0x74, wind 0x80, weather effect 0x8C.
 ///
-/// The fog is the scattering at the height players stand at (`height`):
-/// each coefficient times its multiplier, thinned by e^(-(height - sea
-/// level) / scale), summed and weighted by luminance; it is opaque (5%
-/// left) at 3 / that many world units, in the setting's colour. Thin air
-/// (opaque past 2000 world units: Zanzibar, Snowbound) gives no fog. The
-/// maximum density stays below the generator's full-density case so the
-/// sky dome is not painted over with the fog's colour.
+/// The fog is the engine's scattering for a surface at the height players
+/// stand at (`height`): the Rayleigh coefficient thins by e^(-h / its
+/// height scale) and the Mie one by e^(-h / its own), h the height above
+/// the sea level (never below it). The stored coefficients already carry
+/// the multipliers: Zanzibar's three settings give one coefficient over
+/// multiplier. The distance bias moves where the fog starts (Guardian's
+/// -20 leaves the first 20 world units clear), and the fog is opaque (5%
+/// left) 3 / the luminance of the summed coefficient further on. Its
+/// colour is what the engine scatters in where the fog is whole, seen
+/// across the sun (phase angle 90 degrees): the sun's colour (the tag's
+/// colour brought to the tag's intensity as luminance) times the Rayleigh
+/// and Mie colour terms (0x5C, 0x68) by their phases, over the summed
+/// coefficients; linear, clamped to 1 and given in display (gamma 2.2)
+/// terms as the Halo 2 fog colours are. Thin air (opaque past 2000 world
+/// units) gives no fog. The maximum density stays below the
+/// generator's full-density case so the sky dome is not painted over.
+/// Halo 3 fogs its sky object as well (`fogs_sky`), at most the density of
+/// the air column straight above the player (`sky_density`).
 fn atmosphere_entry(cache: &Cache, height: f32, entry: &mut Value) {
     let Some(skya) = atmosphere(cache) else { return };
     let Some(s) = skya.root.block(0x34, 0xA4).get(0) else { return };
     let (pitch, yaw) = (s.f32(0x08), s.f32(0x0C));
     let color = s.vec3(0x10);
     let sea = s.f32(0x20);
-    let thin = |scale: f32| if scale > 0.0 { (-(height - sea) / scale).exp() } else { 1.0 };
+    let h = (height - sea).max(0.0);
+    let thin = |scale: f32| if scale > 0.0 { (-h / scale).exp() } else { 1.0 };
     let (rayleigh, mie) = (s.vec3(0x44), s.vec3(0x50));
-    let (kr, km) = (s.f32(0x2C) * thin(s.f32(0x24)), s.f32(0x30) * thin(s.f32(0x28)));
+    let (kr, km) = (thin(s.f32(0x24)), thin(s.f32(0x28)));
     let beta: [f32; 3] = std::array::from_fn(|k| rayleigh[k] * kr + mie[k] * km);
     let luma = 0.2126 * beta[0] + 0.7152 * beta[1] + 0.0722 * beta[2];
-    let opaque = if luma > 0.0 { 3.0 / luma } else { f32::INFINITY };
+    let start = (-s.f32(0x3C)).max(0.0);
+    let opaque = if luma > 0.0 { start + 3.0 / luma } else { f32::INFINITY };
+    let y = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
+    let sun = color.map(|c| if y > 0.0 { c * s.f32(0x1C) / y } else { 0.0 });
+    let (rayleigh_colour, mie_colour) = (s.vec3(0x5C), s.vec3(0x68));
+    let g = s.f32(0x34);
+    let mie_phase = (1.0 - g * g) / (1.0 + g).max(1e-3).powf(1.5);
+    let fog_colour: [f32; 3] = std::array::from_fn(|k| {
+        let total = rayleigh[k] + mie[k];
+        let lin = if total > 0.0 { sun[k] * (rayleigh_colour[k] + mie_colour[k] * mie_phase) / total } else { 0.0 };
+        (lin.clamp(0.0, 1.0)).powf(1.0 / 2.2)
+    });
+    // The sky object is fogged too, but the air thins upward: what lies
+    // between the player and the sky is the column above them, each
+    // coefficient times its height scale. Straight up is the least of it,
+    // and that is the sky's fog density.
+    let column: [f32; 3] = std::array::from_fn(|k| rayleigh[k] * kr * s.f32(0x24).max(0.0) + mie[k] * km * s.f32(0x28).max(0.0));
+    let column_luma = 0.2126 * column[0] + 0.7152 * column[1] + 0.0722 * column[2];
+    let sky_density = (1.0 - (-column_luma).exp()).clamp(0.0, 0.95);
     if opaque < 2000.0 {
         entry["outdoor_fog"] = json!({
-            "color": color, "max_density": 0.95, "start_distance": 0.0, "opaque_distance": opaque,
+            "color": fog_colour, "max_density": 0.95, "start_distance": start, "opaque_distance": opaque,
+            "fogs_sky": true, "sky_density": sky_density,
         });
     }
     entry["h3_atmosphere"] = json!({
         "tag": skya.name(), "setting": s.sid(0x04), "sun_pitch": pitch, "sun_yaw": yaw, "color": color,
         "intensity": s.f32(0x1C), "sea_level": sea, "rayleigh_height": s.f32(0x24), "mie_height": s.f32(0x28),
         "rayleigh_multiplier": s.f32(0x2C), "mie_multiplier": s.f32(0x30), "distance_bias": s.f32(0x3C),
-        "rayleigh": rayleigh, "mie": mie, "height": height, "opaque_distance": opaque,
+        "rayleigh": rayleigh, "mie": mie, "rayleigh_colour": rayleigh_colour, "mie_colour": mie_colour,
+        "sun_colour": sun, "height": height, "opaque_distance": opaque,
         "weather": s.tagref(0x8C).map(|t| t.name().to_string()),
         "settings": skya.root.block(0x34, 0xA4).count,
     });
@@ -406,6 +438,21 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
     let root = scnr.root;
     let mut notes = Vec::new();
     let all = placed(&scnr, &mut notes);
+    // Man cannons, lifts and the like push through their physics model's
+    // phantoms (crate::h3::phantom); the level loader pushes the players.
+    let lifts: Vec<Value> = all
+        .iter()
+        .filter(|p| matches!(p.group, "scen" | "bloc" | "mach" | "ctrl"))
+        .filter_map(|p| {
+            let pushes = super::phantom::lifts(&p.object);
+            (!pushes.is_empty()).then(|| {
+                json!({"asset": p.name, "tag_class": p.group, "pos": p.pos, "rot": p.rot, "scale": p.scale, "phantoms": pushes})
+            })
+        })
+        .collect();
+    if !lifts.is_empty() {
+        notes.push(format!("{} lift(s)", lifts.len()));
+    }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
 
     // Halo 3 spawns by influence too: most spawn points and every vehicle
@@ -616,7 +663,7 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
         "netgame_flags": netgame_flags,
         "h3_respawn_zones": zones,
         "decals": [],
-        "lifts": [],
+        "lifts": lifts,
         "counts": counts,
         "notes": notes,
     }))
