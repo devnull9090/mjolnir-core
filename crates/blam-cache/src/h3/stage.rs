@@ -31,7 +31,7 @@ use crate::h2::render::{to_gltf, Gltf, Prim, WU_TO_M};
 use crate::h2::stage::{game_material, sanitize, summary_materials, write_json, Summary};
 use crate::h3::geometry::{Bsp, Mesh, Part};
 use crate::h3::lighting::{self, InstanceLight};
-use crate::h3::{bitmap, collision, decal, device, geometry, model, scenario, shader, Cache, Group};
+use crate::h3::{bitmap, collision, decal, device, geometry, model, scenario, shader, sky, Cache, Group};
 use crate::Error;
 
 /// The page every surface is lit by until the lightmaps are converted, and
@@ -560,17 +560,175 @@ fn stage_model(
     if order.is_empty() {
         return Ok(None);
     }
+    // A sky is lit by its own light (crate::h3::sky): each surface's
+    // material is a copy coloured by it.
+    let mut own: BTreeMap<usize, Material> = BTreeMap::new();
+    if class == "sky" {
+        if let Some(light) = cache.tag(mode).and_then(|t| sky::SkyLight::read(t.root)) {
+            let stem = sanitize(object.rsplit('\\').next().unwrap_or(object));
+            for s in &order {
+                if let Some(m) = sky_material(&light, &shaders[*s], &prims[s], &stem, dir, notes) {
+                    own.insert(*s, m);
+                }
+            }
+        }
+    }
     let mut gltf = Gltf::default();
     let mut primitives = Vec::new();
     for s in &order {
-        let sh = &shaders[*s];
+        let sh = own.get(s).unwrap_or(&shaders[*s]);
         let extras = json!({"halo": {"tag_path": sh.summary["tag_path"], "shader_class": sh.class, "material": sh.key}});
         let m = gltf.material(&sh.key, sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
         primitives.push(gltf.primitive(&prims[s], m));
     }
     let stem = rel.trim_start_matches("models/").trim_end_matches(".gltf").to_string();
     gltf.write(&dir.join("models"), &stem, primitives)?;
+    table.list.extend(own.into_values());
     Ok(Some(rel))
+}
+
+/// A sky surface's material, lit by the sky's own light: a surface with no
+/// texture of its own (the stager's solid colour: the plain dome) takes
+/// the sky's colour in each direction, baked over its texture coordinates
+/// and left out of the fog (the samples already are the sky as seen); any
+/// other is its base times the probe's light for its faces (their mean,
+/// by area), as a copy of the base. `None` keeps the shader's own.
+fn sky_material(light: &sky::SkyLight, sh: &Material, prim: &Prim, stem: &str, dir: &Path, notes: &mut Vec<String>) -> Option<Material> {
+    let base = sh.base.as_deref()?;
+    let halo = |p: [f32; 3]| [p[0], -p[2], p[1]];
+    let tris: Vec<[usize; 3]> = prim.indices.chunks_exact(3).map(|t| [t[0] as usize, t[1] as usize, t[2] as usize]).collect();
+    let mut m = Material { key: format!("{}__{stem}", sh.key), summary: sh.summary.clone(), base: sh.base.clone(), ..*sh };
+    if base.starts_with("h3_solid_") {
+        let uv_ok = prim.uv0.iter().all(|uv| uv.iter().all(|&c| (-0.001..=1.001).contains(&c)));
+        if !uv_ok {
+            notes.push(format!("{}: sky dome texture coordinates leave 0..1; not coloured by the sky", sh.key));
+            return None;
+        }
+        const SIZE: usize = 512;
+        let mut rgb = vec![[0f32; 3]; SIZE * SIZE];
+        let mut set = vec![false; SIZE * SIZE];
+        for t in &tris {
+            let uv = t.map(|i| [prim.uv0[i][0] * SIZE as f32, prim.uv0[i][1] * SIZE as f32]);
+            let pos = t.map(|i| halo(prim.positions[i]));
+            let (x0, x1) = (uv.iter().map(|p| p[0]).fold(f32::MAX, f32::min), uv.iter().map(|p| p[0]).fold(f32::MIN, f32::max));
+            let (y0, y1) = (uv.iter().map(|p| p[1]).fold(f32::MAX, f32::min), uv.iter().map(|p| p[1]).fold(f32::MIN, f32::max));
+            let den = (uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (uv[1][1] - uv[0][1]);
+            if den.abs() < 1e-9 {
+                continue;
+            }
+            for py in (y0.floor().max(0.0) as usize)..(y1.ceil().min(SIZE as f32) as usize) {
+                for px in (x0.floor().max(0.0) as usize)..(x1.ceil().min(SIZE as f32) as usize) {
+                    let (x, y) = (px as f32 + 0.5, py as f32 + 0.5);
+                    let b1 = ((x - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (y - uv[0][1])) / den;
+                    let b2 = ((uv[1][0] - uv[0][0]) * (y - uv[0][1]) - (x - uv[0][0]) * (uv[1][1] - uv[0][1])) / den;
+                    let b0 = 1.0 - b1 - b2;
+                    if b0 < -1e-4 || b1 < -1e-4 || b2 < -1e-4 {
+                        continue;
+                    }
+                    let p: [f32; 3] = std::array::from_fn(|k| b0 * pos[0][k] + b1 * pos[1][k] + b2 * pos[2][k]);
+                    rgb[py * SIZE + px] = light.radiance(p);
+                    set[py * SIZE + px] = true;
+                }
+            }
+        }
+        // Spread the edges a few texels, so filtering at a seam finds sky.
+        for _ in 0..4 {
+            let was = set.clone();
+            for i in 0..SIZE * SIZE {
+                if was[i] {
+                    continue;
+                }
+                let (x, y) = (i % SIZE, i / SIZE);
+                let near = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)]
+                    .into_iter()
+                    .find(|&(nx, ny)| nx < SIZE && ny < SIZE && was[ny * SIZE + nx]);
+                if let Some((nx, ny)) = near {
+                    rgb[i] = rgb[ny * SIZE + nx];
+                    set[i] = true;
+                }
+            }
+        }
+        let mut img = Image { width: SIZE as u32, height: SIZE as u32, rgba: vec![255; SIZE * SIZE * 4] };
+        for (px, c) in img.rgba.chunks_exact_mut(4).zip(&rgb) {
+            for k in 0..3 {
+                px[k] = (c[k].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+            }
+        }
+        let name = format!("{stem}__sky_dome.png");
+        if let Err(e) = write_png(&dir.join("textures").join(&name), &img) {
+            notes.push(format!("{name}: {e}"));
+            return None;
+        }
+        m.base = Some(name.clone());
+        m.base_scale = [1.0, 1.0];
+        m.summary["base_map"] = json!(name);
+        m.summary["fogged"] = json!(false);
+        m.summary["h3_sky"] = json!("the sky's own colour by direction");
+        return Some(m);
+    }
+    // Only a surface the engine lights takes the probe's light: a shader
+    // with a material model and no glow of its own (a halogram, the sun's
+    // glowing disc and the like keep their colour).
+    let option = |name: &str| {
+        sh.summary["h3_options"].as_array().into_iter().flatten().find(|o| o[0] == name).and_then(|o| o[1].as_str()).map(str::to_string)
+    };
+    let lit_group = matches!(sh.summary["h3_group"].as_str(), Some("rmsh" | "rmtr" | "rmfl"));
+    let glows = option("self_illumination").is_some_and(|s| s != "off");
+    if !lit_group || glows || option("material_model").as_deref() == Some("none") {
+        return None;
+    }
+    // The probe's light for the surface's faces, area-weighted.
+    let (mut sum, mut area) = ([0f32; 3], 0f32);
+    for t in &tris {
+        let p = t.map(|i| halo(prim.positions[i]));
+        let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+        let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+        let c = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        let a = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
+        let n = t.iter().fold([0f32; 3], |acc, &i| {
+            let n = halo(prim.normals[i]);
+            [acc[0] + n[0], acc[1] + n[1], acc[2] + n[2]]
+        });
+        let lit = light.lit(n);
+        for k in 0..3 {
+            sum[k] += lit[k] * a;
+        }
+        area += a;
+    }
+    if area <= 0.0 {
+        return None;
+    }
+    // Only the diffuse share of the light lights the base (the sky's sea:
+    // 0.1, its look mostly the reflection).
+    let diffuse = sh.summary["h3_diffuse_coefficient"].as_f64().map_or(1.0, |c| c.clamp(0.0, 1.0) as f32);
+    let gain = sum.map(|v| (v / area * diffuse).powf(1.0 / 2.2));
+    let src = dir.join("textures").join(base);
+    let mut img = read_png(&src)?;
+    for px in img.rgba.chunks_exact_mut(4) {
+        for k in 0..3 {
+            px[k] = (px[k] as f32 * gain[k]).round().min(255.0) as u8;
+        }
+    }
+    let name = format!("{}__sky_lit.png", base.trim_end_matches(".png"));
+    write_png(&dir.join("textures").join(&name), &img).ok()?;
+    m.base = Some(name.clone());
+    m.summary["base_map"] = json!(name);
+    m.summary["h3_sky"] = json!({"lit": gain});
+    Some(m)
+}
+
+/// A staged PNG, as RGBA8.
+fn read_png(path: &Path) -> Option<Image> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file)).read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let rgba = match (info.color_type, info.bit_depth) {
+        (png::ColorType::Rgba, png::BitDepth::Eight) => buf[..info.buffer_size()].to_vec(),
+        (png::ColorType::Rgb, png::BitDepth::Eight) => buf[..info.buffer_size()].chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        _ => return None,
+    };
+    Some(Image { width: info.width, height: info.height, rgba })
 }
 
 /// Each placed object's and the sky's model, staged once per (model,
