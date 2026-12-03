@@ -783,6 +783,11 @@ Havok builds one collision agent per candidate surface. Counted offline with
 | Ice Fields | 18,339 | 4,943 | 1,303 |
 | Blood Gulch | 5,823 | 1,312 | 268 |
 
+The other outdoor maps' shipped trees, counted the same way, are all below
+Infinity: Battle Creek 5,424, Danger Canyon 8,830, Gephyrophobia 12,981,
+Sidewinder 10,486 and Timberland 9,679. Infinity peaked at half the limit,
+so Death Island is the only released map whose collision had to be rebuilt.
+
 What changed in `mopp.rs`:
 
 - It builds from 24-bit boxes (`Quant::fixed_of`, `build_fixed`).
@@ -811,7 +816,8 @@ definition trees recompiled by `examples/recompile_mopps.rs`, then
 - Havok memory was 762 KB after the first tick, with no failed step.
 - The out-of-memory routine deleted nothing.
 - 28 of 29 placed weapons stood at their spawns. The 29th is the shotgun
-  that falls through a hole in the floor, a separate issue.
+  that starts partly inside a 43-degree slope and falls through it, a
+  separate issue (see the slope lift in `ce_map_conversion.md`).
 - Resting on terrain doesn't prove the new trees answer: definition 0 copies
   the shell, so the shell alone could hold everything up. Rock pieces are not
   in the shell, so two rock tests were made:
