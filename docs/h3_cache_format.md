@@ -1,0 +1,143 @@
+# Halo 3 (MCC) cache files
+
+What `crates/blam-cache/src/h3` reads, as measured on the installed MCC maps
+(`halo3/maps`, build string `Dec 21 2023 22:31:37`). Everything here was read
+off `guardian.map`, and the string id and shared-file parts again on
+`zanzibar.map` and `shared.map`. All values are little-endian. Where a field's
+meaning is a guess it says so.
+
+Status: the container, tag index, names, string ids and the resource system
+are read. Nothing is decoded past the raw bytes of a resource yet (no
+geometry, bitmaps, collision or staging), so `mjolnir cache info` still
+reports no stager for Halo 3.
+
+## Header (0x4000 bytes)
+
+| offset | field |
+|---|---|
+| 0x000 | `head` |
+| 0x004 | version, 13 (every MCC title) |
+| 0x008 | file size (the file is not compressed as a whole) |
+| 0x00C | MCC game index, 2 in the low byte |
+| 0x010 | tag section's virtual offset (same value as section 2's) |
+| 0x014 | tag section size |
+| 0x020 / 0x024 / 0x028 / 0x02C | tag name count, name buffer, buffer size, name index |
+| 0x030 / 0x034 / 0x038 / 0x03C | string id count, string buffer, buffer size, string index |
+| 0x040 / 0x044 | string id set count (10), table of one u32 count per set |
+| 0x0A0 | build date string |
+| 0x0C0 | map name |
+| 0x0E0 | scenario tag path |
+| 0x2E0 | u64 virtual base of the tag section (0x1CCA10000 on guardian) |
+| 0x2E8 | u64 virtual address of the tags header |
+| 0x300.. | six (u64 address, u64 size) tag memory partitions; sizes sum to the tag section |
+| 0x4CC | four u32 section masks: debug, resource, tag, localization |
+| 0x4DC | four (u32 virtual offset, u32 size) sections, same order |
+| 0x3FFC | `foot` |
+
+A section's file offset is its virtual offset plus its mask (wrapping u32).
+On guardian the four sections tile the file exactly from 0x4000 to the end,
+in the order debug, resource, tag, localization. The name and string fields
+at 0x24-0x44 are debug-section virtual offsets, so they take mask 0.
+
+`shared.map` has no tags: every field is zero except the resource section
+(mask 0x4000, virtual offset 0), so its resource data starts right behind the
+header.
+
+## Addresses
+
+The tags header's own fields are 64-bit virtual addresses:
+`file offset = address - base(0x2E0) + tag section file offset`.
+
+Every pointer stored inside tag data (blocks, data references, the index's
+instance addresses) is a u32 holding the address shifted right by two, so
+`address = pointer << 2` in 64 bits, then as above.
+
+## Tags header and index
+
+At the address 0x2E8 gives: u64 group count, u64 groups address, u64 instance
+count, u64 instances address, u64 global tag count, u64 global tags address,
+u64 interop count, u64 interop address, u32 checksum, `tags`.
+
+- Group, 16 bytes: fourcc, parent fourcc, grandparent fourcc, name string id.
+- Instance, 8 bytes: i16 group index, u16 salt, u32 pointer. A datum is
+  `salt << 16 | index`; all 6,915 resource owners on guardian agree with
+  their instance's salt and group.
+- Tag name `i` is at name buffer + u32 `name index[i]` (0xFFFFFFFF = none).
+  Names and strings are stored in the clear.
+
+## String ids
+
+An id is `set << 16 | index` in its low 24 bits. The string table holds set
+0's first `count[0]` strings, then sets 1 to 9 back to back, then the rest of
+set 0 (the map's own strings). So:
+
+- set 0, index below `count[0]`: table index = index;
+- set 0, index at or above it: table index = index + sum of `count[1..]`;
+- set `s` > 0: table index = `count[0]` + sum of `count[1..s]` + index.
+
+Checked: the zone tag's seven resource type names and the group names
+`scenario`, `scenario_structure_bsp` resolve on both maps (the shift is 0x88B
+on both).
+
+## Tag fields
+
+- Block, 12 bytes: u32 count, u32 pointer, u32 zero.
+- Tag reference, 16 bytes: fourcc, 8 zero bytes, datum.
+- Data reference, 20 bytes: u32 size, 8 zero bytes, u32 pointer, u32 zero.
+
+## Resources
+
+Pixels, vertex and index buffers, animation data, sound data and some BSP
+data are not in the tags. Two tags describe where they are.
+
+### `play`: where the bytes are
+
+| offset | block |
+|---|---|
+| +0x00 | codecs (16-byte ids; one on guardian) |
+| +0x0C | shared files, 0x108 each: path [256] (`maps\shared.map`), 8 more bytes |
+| +0x18 | pages, 0x58 each |
+| +0x24, +0x30 | empty on guardian |
+| +0x3C | segments, 0x10 each |
+
+Page: u16 salt, u8 flags, i8 codec index, i16 shared file index (-1 = this
+map), i16 (unknown), u32 offset from the holding file's resource section, u32
+compressed size, u32 uncompressed size, u32 checksum, three 20-byte hashes.
+A page whose two sizes differ is one raw deflate stream (no zlib header).
+
+Segment: i16 primary page, i16 secondary page, i32 offset into the primary
+page's uncompressed bytes, i32 offset into the secondary's, then 0xFFFFFFFF.
+All 6,442 offsets on guardian fall inside their pages. No sizes are recorded,
+so a segment's data runs from its offset to wherever its resource's control
+data says.
+
+### `zone`: what each resource is
+
+| offset | field |
+|---|---|
+| +0x04 | resource types, 0x1C each: 16-byte id, u16s, name string id at +0x18 |
+| +0x10 | interop types |
+| +0x64 | resources, 0x40 each |
+| +0x148 | data reference: every resource's control data, back to back |
+
+Resource:
+
+| offset | field |
+|---|---|
+| +0x00 | owner tag reference (null on unused entries) |
+| +0x10 | u16 salt |
+| +0x12 | i8 resource type index |
+| +0x14 | u32 control data offset in the +0x148 blob, +0x18 its size |
+| +0x20 | u16 flags |
+| +0x22 | i16 segment index |
+| +0x24 | u32 root location (same coding as a fixup value) |
+| +0x28 | block of fixups, 8 bytes each: u32 control offset, u32 value |
+| +0x34 | block of interop locations, 8 bytes each |
+
+A fixup value's top three bits say what its low 29 bits are an offset into:
+1 the control data, 2 the primary page data, 3 the secondary page data.
+
+Types on guardian, by owner group: 0 bitmap textures (`bitm`), 1 render
+geometry (`mode`, `sbsp`, `Lbsp`, `pmdf`), 2 constant buffers (shaders, particles, decals,
+beams), 3 animation
+(`jmad`), 4 sound (`snd!`, no control data), 5 and 6 `sbsp` only.
