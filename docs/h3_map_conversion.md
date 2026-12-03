@@ -68,14 +68,15 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   surface with no texture of its own (Zanzibar's white `constant_color`
   dome, Sandbox's default-albedo `skydome` with no base map) gets a
   texture baked over its texture coordinates from them
-  (`<sky>__sky_dome.png`), scaled so the brightest direction (the sun left
-  out) is white, and is not fogged again. Where its coordinates tile
+  (`<sky>__sky_dome.png`), on the lightmap pages' scale (each sample's
+  radiance times π through `lighting::page_value`), so the sky stands as
+  bright against the ground as it does in game, and is not fogged again. Where its coordinates tile
   (Sandbox's), it is given new ones from each vertex's direction: the sky
   seen from above, zenith at the centre, horizon at half the radius. Every other lit sky surface (a
   shader with a material model and no self-illumination) gets a copy of
   its base (`<base>__sky_lit.png`) brightened by the probe's light on its
-  faces (their mean by area, on the same scale, times its
-  `diffuse_coefficient`). Halograms and glowing surfaces keep their
+  faces (their mean by area times its `diffuse_coefficient`, on the same
+  page scale). Halograms and glowing surfaces keep their
   own colour. The light is one value per surface, so a cloud card lit
   from one side is no brighter there than on the other.
 - **Sun.** The sky entry's `lights` hold one sun from the scenario's
@@ -89,7 +90,12 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   blue at 7, sandbox's near black at 0.25. Nothing reads them yet. The
   lightmaps agree on the azimuth (`examples/h3_sun_check.rs`): their
   dominant light points along the yaw on guardian, zanzibar, deadlock,
-  riverworld, snowbound and shrine.
+  riverworld, snowbound and shrine. A sun under 10° (Sandbox's) is raised
+  to the elevation of the lightmap's summed dominant direction, when that
+  is higher: a sun on the horizon shadows every dune and wall in Unreal,
+  while the baked light shows the ground lit from well above (Sandbox's
+  comes out at 72°). The tag's own pitch stays in `atmosphere_pitch` and
+  the stage notes say so.
 - **Lighting.** The lightmap BSP's spherical harmonic coefficients are
   decoded as the engine reads them (each coefficient a pair of layers,
   `((a.rgb + b.rgb - 0.5) * 2 - 1) * scale * a.a * b.a`) and turned into
@@ -135,6 +141,17 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   dome, planet and distant dunes appear. Guardian's dome
   (`skydome_dark`) was a plain white until its coordinates were replaced,
   so with the fog off it drew white behind the trees.
+- **Haze.** `gen_ce_level.py` (`h3_haze`) gives the level an exponential
+  height fog from the same setting: density from the Mie coefficient's
+  luminance per wu, falloff from the Mie height scale, a second layer from
+  the Rayleigh coefficient and height, the fog height at sea level, the
+  colour the setting's fog colour made linear, and a sun glow from the
+  phase function's `g` (the forward-to-sideways ratio of the scattering).
+  It reaches past the world's bounds. Unreal's fog stops at one channel of
+  extinction, so a coloured haze (Sandbox's brown) comes out greyer than in
+  game. With the haze on, the CE environment materials are not fogged a
+  second time. On Sandbox it gives the sandstorm the map has in MCC, where
+  the old `outdoor_fog` drew nothing near the players.
 - **Lifts.** Man cannons, lifts and other pushing phantoms
   (`crates/blam-cache/src/h3/phantom.rs`) in the Halo 2 `lifts`
   vocabulary: the shapes whose physics model material names a phantom type
@@ -302,7 +319,11 @@ test.
 - **Environment map**: `per_pixel` with a real `environment_map` cube → CE's
   reflection, the cube's faces tinted by `env_tint_color`'s hue, its
   luminance the brightness (at most 1). `dynamic` (1,806 tags) reflects the
-  engine's own probes and has no cube in the tag.
+  engine's own probes and has no cube in the tag; it gets a 64-texel cube
+  baked from the sky's own light samples (`h3_sky_cube__c<tint>__face<k>.png`,
+  on the page scale), tinted by the hue of `env_tint_color`, its brightness
+  that tint's luminance times `environment_map_specular_contribution`
+  (Sandbox's copper trim: orange, 5).
 - **Alpha-blended surfaces the light falls on** (a lit material model, no
   self-illumination: chain-link fences, palm fronds, signs) → `shad` cut at
   half the base's alpha. CE's chicago is unlit and would draw them at full
@@ -356,8 +377,10 @@ test.
   weight become the details (each its detail map, or its base map where the
   detail is unset), and the base is a copy of the blend map
   (`<blend>__blend<a><b>...png`): alpha the first's share of the two, colour
-  every active material's mean base colour by its weight times
-  `global_albedo_tint`. A stand-in blend map (50% grey) weighs them evenly.
+  50% grey (neutral under CE's double multiply) where the two drawn
+  materials lie and a left-out material's mean base colour under its own,
+  times `global_albedo_tint`. When the first material has both a base and
+  a detail map, the detail map is CE's micro detail at its own scale. A stand-in blend map (50% grey) weighs them evenly.
   A terrain with one material draws its base with its detail as CE's.
   A terrain reflects only through its `diffuse_plus_specular` materials: the
   per-pixel reflection is scaled by the largest of their
@@ -438,7 +461,8 @@ object or scenario input or range is not driven by time and stays still.
   not drawn; no model on guardian, zanzibar or sandbox has any. Skinned meshes draw as stored, in the rest pose, and only the
   first permutation of each region is drawn.
 - **Sun, still open.** Only the first atmosphere setting is read. Sandbox's
-  sun is on the horizon (pitch 0), as its sky's disc is. When the entry has
+  sun is on the horizon (pitch 0), as its sky's disc is, and is raised for
+  the shadows (see Sun). When the entry has
   a sun, it replaces the sun `gen_ce_level.py` would derive from the
   lightmap. No outdoor ambient is staged.
 - **Sounds, still open.** Class gains are not converted: the MCC class

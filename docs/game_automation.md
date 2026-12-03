@@ -74,8 +74,10 @@ already running will not see it until it restarts.
 | `mcc_screenshot` | Photograph MCC's window |
 | `match_view` | Put our FlyCam at MCC's camera (position, angles, field of view) and return both frames, ours first |
 
-The MCC tools compare a converted Halo 3 map with the original. They read MCC and never write
-to it, so run MCC with anti-cheat off and walk its player to the spot to compare. `match_view`
+The MCC tools compare a converted Halo 3 map with the original. They only read MCC, so run MCC
+with anti-cheat off and walk its player to the spot to compare. The one write is
+`mjolnir live mcc --goto X Y Z`, which moves the local player's biped so its camera stands at that
+Halo point (the biped then falls from there). `match_view`
 needs our game in a match on the same map. Near objects line up only when both games run the
 same map variant, because Forge variants move the blocks. Distant terrain, skies and fog line up
 regardless. The field of view defaults to 70°, which matched MCC's default on Sandbox's distant

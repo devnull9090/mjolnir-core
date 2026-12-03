@@ -65,6 +65,25 @@ struct Textures {
     done: BTreeMap<(u32, usize, String), Option<String>>,
     names: BTreeMap<String, u32>,
     cubes: BTreeMap<(u32, usize, String), Option<Vec<String>>>,
+    /// The scenario sky's own light, for dynamic environment maps.
+    sky: Option<sky::SkyLight>,
+    sky_cubes: BTreeMap<String, Option<Vec<String>>>,
+}
+
+/// Faces of a sky cube map, in pixels a side.
+const SKY_CUBE: usize = 64;
+
+/// The direction (Halo axes) through texel (u, v) in -1..1 of D3D cube face
+/// `face` (+X, -X, +Y, -Y, +Z, -Z), v down the face.
+fn cube_direction(face: usize, u: f32, v: f32) -> [f32; 3] {
+    match face {
+        0 => [1.0, -v, -u],
+        1 => [-1.0, -v, u],
+        2 => [u, 1.0, v],
+        3 => [u, -1.0, -v],
+        4 => [u, -v, 1.0],
+        _ => [-u, -v, -1.0],
+    }
 }
 
 /// MCC Halo 3 stores a cube's faces in the order MCC Halo 2 does (+X, +Y,
@@ -219,6 +238,34 @@ impl shader::Stager for Staging<'_> {
         };
         self.tex.cubes.insert(key, out.clone());
         out
+    }
+    fn sky_cube(&mut self, gain: [f32; 3]) -> Option<Vec<String>> {
+        let suffix = format!("{:03}{:03}{:03}", (gain[0] * 100.0) as u32, (gain[1] * 100.0) as u32, (gain[2] * 100.0) as u32);
+        if let Some(done) = self.tex.sky_cubes.get(&suffix) {
+            return done.clone();
+        }
+        let light = self.tex.sky.as_ref()?;
+        let mut names = Vec::new();
+        for face in 0..6 {
+            let mut img = Image { width: SKY_CUBE as u32, height: SKY_CUBE as u32, rgba: vec![255; SKY_CUBE * SKY_CUBE * 4] };
+            for (i, px) in img.rgba.chunks_exact_mut(4).enumerate() {
+                let u = ((i % SKY_CUBE) as f32 + 0.5) / SKY_CUBE as f32 * 2.0 - 1.0;
+                let v = ((i / SKY_CUBE) as f32 + 0.5) / SKY_CUBE as f32 * 2.0 - 1.0;
+                // On the dome's scale (sky_material), then tinted.
+                let shown = lighting::page_value(light.radiance(cube_direction(face, u, v)).map(|c| c * std::f32::consts::PI));
+                for k in 0..3 {
+                    px[k] = (shown[k] as f32 * gain[k]).round().min(255.0) as u8;
+                }
+            }
+            let name = format!("h3_sky_cube__c{suffix}__face{face}.png");
+            if write_png(&self.dir.join("textures").join(&name), &img).is_err() {
+                self.tex.sky_cubes.insert(suffix, None);
+                return None;
+            }
+            names.push(name);
+        }
+        self.tex.sky_cubes.insert(suffix, Some(names.clone()));
+        Some(names)
     }
     fn solid(&mut self, rgba: [u8; 4]) -> Option<String> {
         let name = format!("h3_solid_{:02x}{:02x}{:02x}{:02x}.png", rgba[0], rgba[1], rgba[2], rgba[3]);
@@ -711,11 +758,12 @@ fn sky_material(light: &sky::SkyLight, sh: &Material, prim: &mut Prim, stem: &st
                 }
             }
         }
+        // On the lightmap pages' scale: the sky as a white surface lit by
+        // its own radiance from every side (irradiance π L) would be drawn.
         let mut img = Image { width: SIZE as u32, height: SIZE as u32, rgba: vec![255; SIZE * SIZE * 4] };
         for (px, c) in img.rgba.chunks_exact_mut(4).zip(&rgb) {
-            for k in 0..3 {
-                px[k] = (c[k].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
-            }
+            let shown = lighting::page_value(c.map(|v| v * std::f32::consts::PI));
+            px[..3].copy_from_slice(&shown);
         }
         let name = format!("{stem}__sky_dome.png");
         if let Err(e) = write_png(&dir.join("textures").join(&name), &img) {
@@ -764,7 +812,8 @@ fn sky_material(light: &sky::SkyLight, sh: &Material, prim: &mut Prim, stem: &st
     // Only the diffuse share of the light lights the base (the sky's sea:
     // 0.1, its look mostly the reflection).
     let diffuse = sh.summary["h3_diffuse_coefficient"].as_f64().map_or(1.0, |c| c.clamp(0.0, 1.0) as f32);
-    let gain = sum.map(|v| (v / area * diffuse).powf(1.0 / 2.2));
+    // `lit` is irradiance over π: back to irradiance, on the pages' scale.
+    let gain = lighting::page_value(sum.map(|v| v / area * diffuse * std::f32::consts::PI)).map(|v| v as f32 / 255.0);
     let base = base?;
     let src = dir.join("textures").join(base);
     let mut img = read_png(&src)?;
@@ -917,6 +966,54 @@ fn stage_collision(cache: &mut Cache, sbsp: u32, path: &str, dir: &Path, summary
     }))
 }
 
+/// Below this elevation (degrees) the atmosphere's sun cannot be the light
+/// the lightmaps were baked with: it grazes level ground.
+const HORIZON_SUN_PITCH: f32 = 10.0;
+
+/// The sky's sun raised to the lightmap's own elevation when the atmosphere
+/// puts it on the horizon.
+///
+/// The atmosphere's pitch is the sun the sky's scattering is drawn for, and
+/// on most maps the lightmaps were lit from there too (scenario.rs `sun`).
+/// Sandbox's is 0 degrees, a sunset behind its storm, and its dim colour
+/// lights nothing; its lightmaps come from overhead (their dominant light
+/// stands at 72 degrees on the sun's azimuth). As the level's sun, the
+/// horizon left every dune MCC draws lit in the towers' and walls' shadows
+/// half a map long (2026-12-03). The azimuth stays the atmosphere's, which
+/// the lightmaps agree with on every map checked (examples/h3_sun_check.rs);
+/// the elevation becomes the lightmap's average dominant direction.
+fn raise_horizon_sun(cache: &mut Cache, lightmap: u32, placement: &mut Value, notes: &mut Vec<String>) {
+    let Some(entries) = placement["entries"].as_array_mut() else { return };
+    let Some(sky) = entries.iter_mut().find(|e| e["kind"] == "sky") else { return };
+    let Some(light) = sky["lights"].get_mut(0) else { return };
+    let pitch = light["pitch"].as_f64().unwrap_or(1.0) as f32;
+    if pitch.to_degrees() >= HORIZON_SUN_PITCH {
+        return;
+    }
+    let Ok(lit) = lighting::read(cache, lightmap) else { return };
+    let mut sum = [0.0f64; 3];
+    for d in lit.texels.iter().flatten().map(lighting::dominant) {
+        for k in 0..3 {
+            sum[k] += d[k] as f64;
+        }
+    }
+    let n = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+    if n <= 0.0 {
+        return;
+    }
+    let elevation = (sum[2] / n).asin() as f32;
+    if elevation.to_degrees() <= HORIZON_SUN_PITCH {
+        return;
+    }
+    light["pitch"] = json!(elevation);
+    light["atmosphere_pitch"] = json!(pitch);
+    notes.push(format!(
+        "sun: the atmosphere's is at {:.0} degrees, on the horizon; raised to the lightmap's dominant light at {:.0}",
+        pitch.to_degrees(),
+        elevation.to_degrees()
+    ));
+}
+
 /// Stage the map into `dir` (which must not hold an earlier staging).
 pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     for sub in ["bsp", "collision", "models", "textures"] {
@@ -946,9 +1043,14 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     }
     let mut notes = Vec::new();
     let mut table = Shaders::default();
+    // Dynamic environment maps reflect the sky (shader::reflection).
+    table.tex.sky = scenario::sky_render_model(cache).and_then(|t| sky::SkyLight::read(t.root));
     let render = stage_render(cache, &geometry, lightmap, dir, &mut table, &mut notes)?;
 
     let mut placement = scenario::placements(cache)?;
+    if let Some(l) = lightmap {
+        raise_horizon_sun(cache, l, &mut placement, &mut notes);
+    }
     let (moving, doors) = device::stage(cache, &mut placement, dir, &mut notes)?;
     if moving > 0 {
         notes.push(format!("{moving} moving machine placement(s) staged, {doors} of them in parts (h2_door)"));

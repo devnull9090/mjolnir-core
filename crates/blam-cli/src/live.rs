@@ -94,8 +94,13 @@ enum LiveCommand {
     },
     /// Where the local player in the Master Chief Collection's Halo 3 is
     /// looking from (`blam_live::mcc`), as JSON: Halo world units, plus the
-    /// same camera in Unreal centimetres and degrees for FlyCam. Read only.
-    Mcc,
+    /// same camera in Unreal centimetres and degrees for FlyCam. With
+    /// `--goto X Y Z` (Halo world units, the camera's) the player's biped is
+    /// moved there first.
+    Mcc {
+        #[arg(long, num_args = 3, allow_negative_numbers = true, value_names = ["X", "Y", "Z"])]
+        goto: Option<Vec<f32>>,
+    },
     /// The string ids the running game has registered.
     StringIds {
         /// Look one name up (in any spelling the engine would accept).
@@ -167,11 +172,15 @@ pub fn locate_via_table(
 /// x, -y, z times 304.8 (docs/h3_map_conversion.md).
 const WU_CM: f32 = 304.8;
 
-fn mcc(pid: Option<u32>) -> Result<()> {
+fn mcc(pid: Option<u32>, goto: Option<Vec<f32>>) -> Result<()> {
     let process = match pid {
         Some(pid) => blam_live::Process::open(pid)?,
         None => blam_live::mcc::attach()?,
     };
+    if let Some(g) = goto {
+        blam_live::mcc::teleport(&process, [g[0], g[1], g[2]])?;
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     let pose = blam_live::mcc::pose(&process)?;
     let [x, y, z] = pose.eye;
     let [lx, ly, lz] = pose.look;
@@ -189,8 +198,8 @@ fn mcc(pid: Option<u32>) -> Result<()> {
 }
 
 pub fn run(a: LiveArgs) -> Result<()> {
-    if let LiveCommand::Mcc = a.cmd {
-        return mcc(a.pid);
+    if let LiveCommand::Mcc { goto } = a.cmd {
+        return mcc(a.pid, goto);
     }
     let process = match a.pid {
         Some(pid) => blam_live::Process::open(pid)?,
@@ -229,7 +238,7 @@ pub fn run(a: LiveArgs) -> Result<()> {
             map_variant_gate.as_deref(),
             map_variant_reset.as_deref(),
         ),
-        LiveCommand::Arrays | LiveCommand::Mcc => unreachable!("handled before attaching"),
+        LiveCommand::Arrays | LiveCommand::Mcc { .. } => unreachable!("handled before attaching"),
         LiveCommand::StringIds { find, out } => string_ids(&process, attached, find, out),
     }
 }

@@ -279,6 +279,66 @@ def h2_fog_fill(staging, to_ue):
             "color": [round(srgb_to_linear(c), 6) for c in p["color"]]}
 
 
+def h3_haze(placement, to_ue, bounds=None):
+    """A Halo 3 atmosphere (`skya`, the sky entry's `h3_atmosphere`) as
+    `environment.haze`, or None.
+
+    Halo 3 scatters light in the air between every surface and the eye: its
+    particle (Mie) and molecule (Rayleigh) coefficients per world unit, each
+    thinning by e^(-h / its height scale) above the tag's sea level. Unreal's
+    height fog has two layers that thin the same way, so the Mie layer is
+    the fog and the Rayleigh one its second, both anchored at the sea level.
+    The fog's density and falloff are base 2 per 1000 cm, so a coefficient
+    sigma per cm is sigma * 1000 / ln 2 and a height scale s cm a falloff of
+    1000 / (s ln 2). The colour is the scattering's own where it is whole
+    (scenario.rs's `outdoor_fog` colour, made linear), and the glow towards
+    the sun is the Mie phase's forward lobe in the sun's colour. Unreal's fog
+    dims every channel alike where Halo 3's dims blue first (Sandbox's Mie
+    is half again as thick in blue as in red), so a far surface goes grey
+    rather than brown. The opaque CE masters' own fog is turned off by the
+    caller's level (upgrade_ce_map.ce_haze does the same for CE maps).
+    Cut off past the map's bounds (cm), short of the sky model, which its
+    own material fogs (`sky_density`). Sandbox's sandstorm, 2026-12-03:
+    without it the dunes stood crisp to the far wall where MCC's fade into
+    dark haze 50 world units out."""
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    atm = (sky or {}).get("h3_atmosphere")
+    fog = (sky or {}).get("outdoor_fog")
+    if not atm or not fog or not to_ue:
+        return None
+    luma = lambda v: 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    ln2 = math.log(2.0)
+    def layer(beta, scale_wu):
+        sigma_cm = luma(beta) / WU_CM
+        scale_cm = max(scale_wu, 0.01) * WU_CM
+        return round(sigma_cm * 1000.0 / ln2, 5), round(1000.0 / (scale_cm * ln2), 5)
+    mie_density, mie_falloff = layer(atm["mie"], atm["mie_height"])
+    ray_density, ray_falloff = layer(atm["rayleigh"], atm["rayleigh_height"])
+    if mie_density <= 0 and ray_density <= 0:
+        return None
+    sea_cm = to_ue([0.0, 0.0, atm["sea_level"]])[2]
+    reach = 80000.0
+    if bounds:
+        reach = max(reach, math.hypot(bounds["max"][0] - bounds["min"][0], bounds["max"][1] - bounds["min"][1]) * WU_CM)
+    # The fog colour is the scattering seen across the sun (90 degrees);
+    # towards it the Mie share is brighter by its Henyey-Greenstein phase at
+    # 0 over 90 degrees, and Unreal adds the directional colour on top.
+    g = max(min(atm.get("sun_phase", 0.0) or 0.0, 0.95), 0.0)
+    forward = (1 - g * g) / max((1 - g) ** 3, 1e-6) / ((1 - g * g) / (1 + g * g) ** 1.5)
+    mie_share = luma(atm["mie"]) / max(luma(atm["mie"]) + luma(atm["rayleigh"]), 1e-9)
+    color = [srgb_to_linear(c) for c in fog["color"]]
+    glow = [c * (forward - 1.0) * mie_share for c in color]
+    return {
+        "color": [round(c, 6) for c in color],
+        "density": mie_density, "falloff": mie_falloff, "height": round(sea_cm, 1),
+        "second": {"density": ray_density, "falloff": ray_falloff, "height": round(sea_cm, 1)},
+        "start": round(max(fog.get("start_distance", 0.0), 0.0) * WU_CM, 1),
+        "cutoff": round(reach), "max_opacity": round(fog.get("max_density", 0.95), 3),
+        # The lobe narrows as g grows.
+        "sun": [round(c, 6) for c in glow] + [round(2.0 + 12.0 * g, 2), 0.0],
+    }
+
+
 def staging_source(staging):
     """The staging's `source` (halo2ue writes `halo_ce`; a staging from
     before the field existed is a CE one too)."""
@@ -2252,6 +2312,7 @@ def main():
                         **sky_and_weather(placement, a.staging, to_ue),
                         **({"haze": fill} if (fill := h2_fog_fill(a.staging, to_ue) if source in CACHE_STAGED else None)
                            else {}),
+                        **({"haze": h3} if (h3 := h3_haze(placement, to_ue, world_bounds)) else {}),
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,
@@ -2287,6 +2348,15 @@ def main():
         "markers": markers,
         "decor": decor,
     }
+    if h3:
+        # The haze fogs the opaque surfaces now; their masters' own fog
+        # would take them twice. Transparent ones keep theirs (Unreal's fog
+        # only darkens an additive surface).
+        for item in decor:
+            for mat in item.get("materials") or []:
+                if (isinstance(mat, dict) and (mat.get("scalars") or {}).get("FogDensity")
+                        and "/M_CE_Environment" in str(mat.get("parent", ""))):
+                    mat["scalars"]["FogDensity"] = 0.0
     if "koth" in objective_modes:
         level["koth_hills"] = hill_list(objectives)
     if "race" in objective_modes:

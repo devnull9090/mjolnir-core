@@ -26,11 +26,28 @@ fn main() {
         }
         let n = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
         let d = sum.map(|v| v / n);
+        // The strongest directional texels alone: where the sun reaches.
+        let mut all: Vec<[f32; 3]> = light.texels.iter().flatten().map(lighting::dominant).collect();
+        all.sort_by(|a, b| {
+            let m = |v: &[f32; 3]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+            m(b).total_cmp(&m(a))
+        });
+        let mut top = [0.0f64; 3];
+        for v in all.iter().take((all.len() / 50).max(1)) {
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
+            for k in 0..3 {
+                top[k] += (v[k] / l) as f64;
+            }
+        }
+        let tn = (top[0] * top[0] + top[1] * top[1] + top[2] * top[2]).sqrt().max(1e-12);
+        let t = top.map(|v| v / tn);
         println!(
-            "{}: atmosphere pitch {pitch} yaw {yaw}; lightmap dominant azimuth {:.1} elevation {:.1}",
+            "{}: atmosphere pitch {pitch} yaw {yaw}; lightmap dominant azimuth {:.1} elevation {:.1}; strongest 2%: azimuth {:.1} elevation {:.1}",
             cache.map.name,
             d[1].atan2(d[0]).to_degrees(),
-            d[2].asin().to_degrees()
+            d[2].asin().to_degrees(),
+            t[1].atan2(t[0]).to_degrees(),
+            t[2].asin().to_degrees()
         );
     }
 }

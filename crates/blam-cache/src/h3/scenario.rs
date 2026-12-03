@@ -168,7 +168,7 @@ fn atmosphere_entry(cache: &Cache, height: f32, entry: &mut Value) {
         "intensity": s.f32(0x1C), "sea_level": sea, "rayleigh_height": s.f32(0x24), "mie_height": s.f32(0x28),
         "rayleigh_multiplier": s.f32(0x2C), "mie_multiplier": s.f32(0x30), "distance_bias": s.f32(0x3C),
         "rayleigh": rayleigh, "mie": mie, "rayleigh_colour": rayleigh_colour, "mie_colour": mie_colour,
-        "sun_colour": sun, "height": height, "opaque_distance": opaque,
+        "sun_colour": sun, "height": height, "opaque_distance": opaque, "sun_phase": g,
         "weather": s.tagref(0x8C).map(|t| t.name().to_string()),
         "settings": skya.root.block(0x34, 0xA4).count,
     });
@@ -331,6 +331,13 @@ impl Placed<'_> {
 }
 
 /// The render, collision and physics model paths of an object's model.
+/// The render model (`mode`) of the scenario's first sky object.
+pub fn sky_render_model<'a>(cache: &'a Cache) -> Option<Tag<'a>> {
+    let scnr = cache.first(Group::new(b"scnr"))?;
+    let sky = scnr.root.block(0x34, 0x14).get(0).and_then(|s| s.tagref(0x00))?;
+    sky.root.tagref(0x34)?.root.tagref(0x00)
+}
+
 fn models(object: &Tag<'_>) -> (Option<String>, Option<String>, Option<String>) {
     let Some(hlmt) = object.root.tagref(0x34) else { return (None, None, None) };
     let path = |off: usize| hlmt.root.tagref(off).map(|t| t.name().to_string());
