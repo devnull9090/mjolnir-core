@@ -1,6 +1,7 @@
 //! The Master Chief Collection's Halo 3, read so a view of a converted map
-//! can be matched against the original. The one write is `teleport`, which
-//! moves the local player's biped to a point to compare from.
+//! can be matched against the original. The writes are `teleport`, which
+//! moves the local player's biped to a point to compare from, and `face`,
+//! which turns its view.
 //!
 //! MCC loads each game as a module of `MCC-Win64-Shipping.exe`; Halo 3 is
 //! `halo3.dll`. Like our simulation it keeps its per-game tables in Blam
@@ -108,6 +109,38 @@ fn simulation_arrays(p: &Process) -> Result<Vec<Array>> {
     Err(layout("no thread's TLS block holds the actor, object and players arrays: is a game (not the menu) running?".into()))
 }
 
+/// Where a float near `value` sits in the first 0x4000 bytes behind each
+/// pointer of the simulation thread's TLS block: (TLS slot, pointer, address).
+pub fn find_f32(p: &Process, value: f32, tol: f32) -> Result<Vec<(usize, u64, u64)>> {
+    let module = p.module_info(HALO3_DLL).map_err(|_| layout(format!("{HALO3_DLL} is not loaded")))?;
+    let tls = TlsDirectory::read(p, module.base)?;
+    let index = p.u32(tls.index_address)?;
+    let mut hits = Vec::new();
+    for t in p.threads()? {
+        let Ok(slots) = p.u64(t.teb + 0x58) else { continue };
+        let Ok(block) = p.u64(slots + 8 * u64::from(index)) else { continue };
+        let Ok(bytes) = p.read(block, tls.block_size as usize) else { continue };
+        let ptrs: Vec<u64> = bytes.chunks_exact(8).map(|w| u64::from_le_bytes(w.try_into().unwrap())).collect();
+        if !ptrs.iter().any(|&ptr| read_array(p, ptr).is_some_and(|a| a.name == "actor")) {
+            continue;
+        }
+        for (slot, &ptr) in ptrs.iter().enumerate() {
+            if !(0x10000..0x7fff_ffff_ffff).contains(&ptr) {
+                continue;
+            }
+            let Ok(b) = p.read(ptr, 0x4000) else { continue };
+            for (k, w) in b.chunks_exact(4).enumerate() {
+                let v = f32::from_le_bytes(w.try_into().unwrap());
+                if (v - value).abs() < tol {
+                    hits.push((slot, ptr, ptr + 4 * k as u64));
+                }
+            }
+        }
+        break;
+    }
+    Ok(hits)
+}
+
 fn vec3(b: &[u8], o: usize) -> [f32; 3] {
     std::array::from_fn(|k| f32::from_le_bytes(b[o + 4 * k..o + 4 * k + 4].try_into().unwrap()))
 }
@@ -139,6 +172,31 @@ pub fn teleport(p: &Process, eye: [f32; 3]) -> Result<()> {
     let origin = [eye[0], eye[1], eye[2] - EYE_HEIGHT];
     let bytes: Vec<u8> = origin.iter().flat_map(|v| v.to_le_bytes()).collect();
     p.write(object + 0x50, &bytes)
+}
+
+/// Where the first local player's view heading (radians, from +x towards
+/// +y) is kept, past the `players` array's elements. The unit's facing,
+/// aiming and looking vectors are rewritten from it every frame; written
+/// here, the view turns. Found 2026-12-03 on Guardian by searching the
+/// game state for the heading and writing each copy in turn (the other
+/// copies follow this one).
+const CONTROL_YAW: u64 = 0x32CC;
+
+/// Turn the local player's view to heading `yaw` (radians), level. The
+/// heading slot is checked against the view first, so a build with another
+/// layout is refused rather than written into.
+pub fn face(p: &Process, yaw: f32) -> Result<()> {
+    let arrays = simulation_arrays(p)?;
+    let players = arrays.iter().find(|a| a.name == "players").ok_or_else(|| layout("no `players` array".into()))?;
+    let at = players.elements + CONTROL_YAW;
+    let held = f32::from_le_bytes(p.read(at, 4)?.try_into().unwrap());
+    let look = pose(p)?.look;
+    let seen = look[1].atan2(look[0]);
+    let off = (held - seen).rem_euclid(std::f32::consts::TAU);
+    if off.min(std::f32::consts::TAU - off) > 0.02 {
+        return Err(layout(format!("the heading slot holds {held}, not the view's {seen}: another layout")));
+    }
+    p.write(at, &yaw.to_le_bytes())
 }
 
 /// The first local player's view.

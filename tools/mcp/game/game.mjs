@@ -960,9 +960,10 @@ define({
 
 const MCC_PROCESS = "MCC-Win64-Shipping";
 const REPO = path.resolve(HERE, "..", "..", "..");
-// MCC's horizontal field of view, measured against ours on Sandbox's distant
-// tower, sun and planet (2026-12-03, MCC default settings, 1.94 aspect).
-const MCC_FOV = 70;
+// MCC's horizontal field of view (MCC default settings, 1.94 aspect), measured
+// on Guardian by scaling our frame until its edges best matched MCC's
+// (docs/game_automation.md).
+const MCC_FOV = 83;
 
 function mjolnirCli() {
   const candidates = [process.env.MJOLNIR_CLI, path.join(REPO, "target", "release", "mjolnir.exe"),

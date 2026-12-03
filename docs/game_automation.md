@@ -77,11 +77,20 @@ already running will not see it until it restarts.
 The MCC tools compare a converted Halo 3 map with the original. They only read MCC, so run MCC
 with anti-cheat off and walk its player to the spot to compare. The one write is
 `mjolnir live mcc --goto X Y Z`, which moves the local player's biped so its camera stands at that
-Halo point (the biped then falls from there). `match_view`
+Halo point (the biped then falls from there). `--yaw DEGREES` turns the view to that heading,
+level (Halo's, from +x towards +y): it writes the heading MCC keeps 0x32CC past the `players`
+array's elements, after checking that slot holds the current view's heading. A point inside a
+wall or over the edge kills the player; wait for the respawn before the next `--goto`.
+`crates/blam-live/examples/mcc_find_f32.rs` and `mcc_poke_f32.rs` are how that slot was found:
+search MCC's game state for a value, then write each copy and watch the pose. `match_view`
 needs our game in a match on the same map. Near objects line up only when both games run the
 same map variant, because Forge variants move the blocks. Distant terrain, skies and fog line up
-regardless. The field of view defaults to 70°, which matched MCC's default on Sandbox's distant
-tower, sun and planet. From the shell, `node tools/mcp/game/cli.mjs match_view` writes
+regardless. The field of view defaults to 83° horizontal, MCC's default. That was measured on
+Guardian by scaling our frame against MCC's until their edge maps correlated best: a sharp peak
+at 1.00 with 83°, where the earlier 70° (taken from Sandbox's distant tower, sun and planet, all
+near the middle of the frame) needed our frame scaled by 0.79. MCC's window is a little wider
+than ours (800×412 against 800×450 at the same width), so crop ours to MCC's height about its
+centre before comparing pixels. From the shell, `node tools/mcp/game/cli.mjs match_view` writes
 `shot.png` (ours) and `shot-2.png` (MCC).
 
 `game_lua` is the one that matters. Tag values, ammo, pawn state and loaded assets are all
