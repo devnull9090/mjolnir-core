@@ -96,6 +96,34 @@ pub fn atmosphere(cache: &Cache) -> Option<Tag<'_>> {
     cache.first(Group::new(b"scnr"))?.root.tagref(0x680)
 }
 
+/// The sun the atmosphere scatters, in the terms the Halo 2 stager gives
+/// a sky's lights (yaw and pitch in radians towards the sun, colour,
+/// power), so tools/level/gen_ce_level.py aims the level's sun by it.
+///
+/// Atmosphere tag (`skya`): settings block at +0x34, 0xA4 each: u16 flags,
+/// string id name at +0x04, pitch and yaw in degrees at +0x08 and +0x0C,
+/// colour at +0x10, intensity at +0x1C. A map can list several settings
+/// (one per area); the first is taken. Its pitch and yaw are the sun the
+/// sky's scattering is drawn for: on guardian 56 and 30 degrees, on
+/// zanzibar 40 and 175 (every setting the same), on sandbox's first
+/// (`exterior`) 0 and 320. Whether the lightmaps were lit from the same
+/// direction is not checked.
+fn sun(atmosphere: &Tag<'_>, entry: &mut Value) {
+    let settings = atmosphere.root.block(0x34, 0xA4);
+    let Some(s) = settings.get(0) else { return };
+    let (pitch, yaw) = (s.f32(0x08), s.f32(0x0C));
+    if !pitch.is_finite() || !yaw.is_finite() {
+        return;
+    }
+    entry["lights"] = json!([{
+        "yaw": yaw.to_radians(), "pitch": pitch.to_radians(),
+        "color": s.vec3(0x10), "power": s.f32(0x1C), "diameter": 0.0,
+        "affects_exteriors": true, "affects_interiors": false,
+        "h3_atmosphere_setting": s.sid(0x04),
+    }]);
+    entry["h3_atmosphere_settings"] = json!(settings.count);
+}
+
 /// An object tag's multiplayer block.
 #[derive(Debug, Clone, Copy, Default)]
 struct Multiplayer {
@@ -499,15 +527,23 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
         }
     }
 
-    // The first sky object, at the origin.
+    // The first sky object, at the origin. It is modelled in the world, at
+    // its scale: its near terrain, trees and water ring the map tens of
+    // world units from the origin (`world_scale`, so it is not pushed out
+    // like a backdrop at infinity).
     if let Some(sky) = root.block(0x34, 0x14).get(0).and_then(|s| s.tagref(0x00)) {
         let (render, _, _) = models(&sky);
-        entries.push(json!({
+        let mut entry = json!({
             "kind": "sky", "asset": sky.name(), "tag_class": sky.group().name(), "model": Value::Null,
+            "world_scale": 1.0,
             "render_model": render, "skeletal": false, "origin_offset": [0.0, 0.0, 0.0],
             "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
             "atmosphere": atmosphere(cache).map(|t| t.name().to_string()),
-        }));
+        });
+        if let Some(a) = atmosphere(cache) {
+            sun(&a, &mut entry);
+        }
+        entries.push(entry);
         *counts.entry("sky").or_default() += 1;
     }
 

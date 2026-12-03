@@ -11,6 +11,7 @@ pub mod bitmap;
 pub mod cache;
 pub mod collision;
 pub mod geometry;
+pub mod model;
 pub mod scenario;
 pub mod stage;
 
