@@ -55,22 +55,50 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   own sun disc: zanzibar's disc sits at 37° up and azimuth 173°, and
   sandbox's at 3° up and 321°. Guardian's sky has no disc. The colour and
   intensity look like the atmosphere's tint, not the sun's: zanzibar's is
-  blue at 7, sandbox's near black at 0.25. Nothing reads them yet.
+  blue at 7, sandbox's near black at 0.25. Nothing reads them yet. The
+  lightmaps agree on the azimuth (`examples/h3_sun_check.rs`): their
+  dominant light points along the yaw on guardian, zanzibar, deadlock,
+  riverworld, snowbound and shrine.
+- **Lighting.** The lightmap BSP's spherical harmonic coefficients are
+  decoded as the engine reads them (each coefficient a pair of layers,
+  `((a.rgb + b.rgb - 0.5) * 2 - 1) * scale * a.a * b.a`) and turned into
+  the light each surface receives for its own normal
+  (`crates/blam-cache/src/h3/lighting.rs`). Clusters and atlas-lit
+  instances bake onto `h3_lightmap_0.png` through their lightmap
+  coordinates (instances take theirs from the render geometry's
+  per-instance coordinate buffers); instances the map lights per vertex
+  get a page of per-triangle cells, `h3_vertex_light.png`. Guardian: 71
+  clusters and atlas-lit instances, 426 instances per vertex, none flat.
+- **Decals.** Placed decals (scenario +0x348) from their decal systems
+  (`decs`), each decal's own render method giving the base map, its radius
+  times the bitmap's aspect the long side. Multiply decals are baked to
+  black with the darkening as alpha (as Halo 2's), additive ones go to the
+  add material. `gen_ce_level.py` lays each on the nearest surface. 235 of
+  guardian's 237.
+- **Fog.** The sky entry's `outdoor_fog`, from the atmosphere's first
+  setting, as the engine scatters it: the stored coefficients already
+  carry their multipliers; each thins with height above the setting's sea
+  level by its own scale, taken at the players' mean starting height; the
+  distance bias moves the start (guardian's first 20 wu are clear); opaque
+  at 3 / coefficient past that; the colour is the sun's in-scattered light
+  seen across the sun. Maps whose fog is opaque only past 2000 wu get none
+  (zanzibar, armory, fortress and others); `examples/h3_fog.rs` prints
+  every map's. The raw fields stay in `h3_atmosphere`. Patchy fog sheets
+  and later settings are not read. Sandbox and Turf come out thick near
+  sea level and dark (dim suns); not checked against MCC.
+- **Lifts.** Man cannons, lifts and other pushing phantoms
+  (`crates/blam-cache/src/h3/phantom.rs`) in the Halo 2 `lifts`
+  vocabulary: the shapes whose physics model material names a phantom type
+  (MCC's 64-bit shape records), the push towards and along a render model
+  marker. Guardian: both man cannons, the minilift and eight small pulls.
 - `manifest.json` says `"source": "halo3_mcc"`, `"game": "halo3"`.
 
 ## Not yet done
 
-- **Lightmaps.** Halo 3's are spherical harmonic coefficient arrays: a
-  bitmap array at +0xE0 of the lightmap BSP tag, a pair of layers per
-  coefficient. Read off guardian's and zanzibar's atlases, not from a
-  specification: the first layer's colour channels look like chroma and its
-  alpha like luminance; the second layer of each pair is ignored. The
-  clusters are lit by the constant term, scaled so the lit texels average
-  0.6, which discards the map's absolute brightness and clips the brightest
-  texels (16% on guardian, 0.1% on zanzibar). The directional terms are not
-  used, and instance geometry (lit per vertex in the map) draws on a flat
-  page of the atlas's mean. In game the result looks right indoors on
-  guardian; chart placement has not been checked surface by surface.
+- **Lighting, still open.** The baked light is the irradiance for each
+  surface's normal, so normal maps do not see the directional terms, and
+  the page encoding (`lighting::page_value`, exposure 0.6) is a choice, not
+  the engine's tone curve. Probes for objects are not read.
 - **Items.** `defs/level/h3-tag-map.json` names the game type for every
   Halo 3 weapon, pickup and vehicle. What the game lacks takes the nearest
   role (the file's comment lists them); deployable equipment and the
@@ -86,7 +114,8 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   sun is on the horizon (pitch 0), as its sky's disc is. When the entry has
   a sun, it replaces the sun `gen_ce_level.py` would derive from the
   lightmap. No outdoor ambient is staged.
-- **Decals, sounds, fog, machines, effects** are not read.
+- **Sounds, machines, effects** are not read. A lift's push is the tag's;
+  riding one in game is not yet checked.
 - Glass, water, decal and other non-opaque shader families go through the
   one opaque/masked/blended summary; none has a master of its own yet.
 - The steps built on Halo 2's tags (turning machines, doors, breakable
