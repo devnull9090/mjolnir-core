@@ -171,15 +171,18 @@ ue_editor="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor
 cook="${CE_COOK:-$([ -x "$ue_editor" ] && echo 1 || echo 0)}"
 
 echo "== 2/6 collision"
-# Halo 2's turning parts (antennas, wheels, fans) as machines of the
-# simulation's own, whose collision turns with them
-# (tools/level/h2_machines.py, containers pakchunk986-MJOLNIRMACH-<CODE>-*):
-# their collision stays out of the BSP.
+# Halo 2's and Halo 3's turning parts (antennas, wheels, fans: staging's
+# `h2_motion`) as machines of the simulation's own, whose collision turns
+# with them (tools/level/h2_machines.py, containers
+# pakchunk986-MJOLNIRMACH-<CODE>-*): their collision stays out of the BSP.
 machine_args=()
 breakable=0
+case "$source_game" in
+  halo2_mcc|halo3_mcc)
+    MJOLNIR="$mjolnir" python "$here/h2_machines.py" "$staging" "$code" "$out/machines" --mjolnir "$mjolnir"
+    machine_args=(--sim-machines "$out/machines/machines.json") ;;
+esac
 if [ "$source_game" = halo2_mcc ]; then
-  MJOLNIR="$mjolnir" python "$here/h2_machines.py" "$staging" "$code" "$out/machines" --mjolnir "$mjolnir"
-  machine_args=(--sim-machines "$out/machines/machines.json")
   # The props Halo 2's tags let players destroy (Lockout's power modules,
   # the fusion coils, pallets: tools/level/h2_breakable_props.py), each a
   # crate of the simulation's own, its crate tags beside the machines'
@@ -214,16 +217,18 @@ bsp_args=(--bsp-index 0)
 [ "${CANVAS_BSPS:-0}" = "1" ] && bsp_args=()
 rm -f -- "$out/$name.sbsp.breakables.json"
 "$mjolnir" level collision "$collision" --out "$out/$name.sbsp" --own-bsp "${bsp_args[@]}" "${delta_args[@]}"
-# Halo 2's machines that move in parts (doors, platforms, gears of several
-# parts: staging's `h2_door`) as machines of the simulation's own, one a
-# part, their collision with them (tools/level/h2_door_machines.py; their
-# containers beside the turning parts', installed with them). The positions
-# follow the map's move (the transform `level collision` just wrote).
+# Halo 2's and Halo 3's machines that move in parts (doors, platforms,
+# gears of several parts: staging's `h2_door`) as machines of the
+# simulation's own, one a part, their collision with them
+# (tools/level/h2_door_machines.py; their containers beside the turning
+# parts', installed with them). The positions follow the map's move (the
+# transform `level collision` just wrote).
 door_scene_args=()
-if [ "$source_game" = halo2_mcc ]; then
-  MJOLNIR="$mjolnir" python "$here/h2_door_machines.py" "$staging" "$code" "$out/machines"     --transform "$out/$name.sbsp.transform.json" --mjolnir "$mjolnir"
-  door_scene_args=(--doors)
-fi
+case "$source_game" in
+  halo2_mcc|halo3_mcc)
+    MJOLNIR="$mjolnir" python "$here/h2_door_machines.py" "$staging" "$code" "$out/machines"     --transform "$out/$name.sbsp.transform.json" --mjolnir "$mjolnir"
+    door_scene_args=(--doors) ;;
+esac
 
 echo "== 3/6 terrain mesh and materials"
 delta="$(python -c "import json,sys; d=json.load(open(sys.argv[1]))['delta']; print(f'{d[0]*304.8},{-d[1]*304.8},{d[2]*304.8}')" "$out/$name.sbsp.transform.json")"

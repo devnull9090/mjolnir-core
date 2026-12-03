@@ -12,6 +12,7 @@ pub mod cache;
 pub mod collision;
 pub mod geometry;
 pub mod decal;
+pub mod device;
 pub mod lighting;
 pub mod model;
 pub mod scenario;

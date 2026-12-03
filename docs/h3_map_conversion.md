@@ -56,6 +56,24 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   sandbox's at 3° up and 321°. Guardian's sky has no disc. The colour and
   intensity look like the atmosphere's tint, not the sun's: zanzibar's is
   blue at 7, sandbox's near black at 0.25. Nothing reads them yet.
+- **Devices** (`crate::h3::device`, layouts in
+  [h3_cache_format.md](h3_cache_format.md#devices-machines-and-controls)),
+  in the Halo 2 stager's vocabulary, so `h2_machines.py` and
+  `h2_door_machines.py` build the simulation's machines for them unchanged.
+  Every machine and control entry (`tag_class` `mach`, `ctrl`) carries
+  `h2_device`: power and position groups, a machine's device and machine
+  flags (`h3_device_groups` names the scenario's groups). A gear of one
+  node (zanzibar's wheel) carries `h2_motion`, its turn and node-local
+  collision BSP. Any other machine whose `device:position` animation decodes
+  carries `h2_door`: the render model's nodes and rest pose, every node's
+  pose at every frame, the machine's type, flags, open time and activation
+  radius, and one collision BSP per node (`collision/<object>.node<n>_<k>`).
+  The door's model writes `_NODE` per vertex, so `merge_ce_scene.py
+  --doors` cuts it into parts. Every machine animation on the 27 maps
+  decodes: 42 placements move (bunkerworld 8: shutter doors, buttons,
+  tunnel doors; cyberdyne 8; docks 6; spacecamp 6; zanzibar 3). A machine placed for some game types
+  only (deadlock's gate) stays still. The door's sounds are staged by
+  tag path (`h3_sounds`) only: Halo 3 sounds are not converted yet.
 - `manifest.json` says `"source": "halo3_mcc"`, `"game": "halo3"`.
 
 ## Not yet done
@@ -78,7 +96,6 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
 - **Terrain shaders** draw their first material only; the blend map and the
   other materials are not converted.
 - **Models, still open.** Weapons, vehicles and equipment are not staged.
-  Machines (zanzibar's wheel, gate and barricade) draw as still props.
   Instanced meshes inside a model (placed by the model's instance block) are
   not drawn; no model on guardian, zanzibar or sandbox has any. Skinned meshes draw as stored, in the rest pose, and only the
   first permutation of each region is drawn.
@@ -86,10 +103,16 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   sun is on the horizon (pitch 0), as its sky's disc is. When the entry has
   a sun, it replaces the sun `gen_ce_level.py` would derive from the
   lightmap. No outdoor ambient is staged.
-- **Decals, sounds, fog, machines, effects** are not read.
+- **Decals, sounds, fog, effects** are not read.
+- **Devices, still open.** Door and control sounds (no Halo 3 sound
+  staging), the press sound `h2_door_machines.py` gives a control, and
+  isolation's flood door's node scaling (drawn unscaled) are missing.
+  Machines with no `device:position` animation (bunkerworld's door signs)
+  draw as still props with no collision of their own, as every Halo 3 prop
+  does so far.
 - Glass, water, decal and other non-opaque shader families go through the
   one opaque/masked/blended summary; none has a master of its own yet.
-- The steps built on Halo 2's tags (turning machines, doors, breakable
-  props, planar fog) do not run for Halo 3.
+- The steps built on Halo 2's tags (breakable props, planar fog) do not
+  run for Halo 3. Turning machines and doors do (`convert_ce_map.sh`).
 - The lobby's map picker and the hub know two games; a Halo 3 level's
   `game` is `halo3`.

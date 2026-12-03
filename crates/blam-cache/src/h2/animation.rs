@@ -127,7 +127,7 @@ pub fn gear_events<'a>(cache: &'a Cache, machine: &Tag<'a>, period: f32) -> Vec<
 /// axis, at `frames` frames over `period` seconds. Codec 3 stores every
 /// frame (rotation data at 0x20, the node's frame f at 0x20 + 8 f); the
 /// keyframe codecs 4-7 their keys and the frame each falls on.
-fn turn_from_codec(d: &[u8], frames: f32, period: f32) -> Result<Turn, String> {
+pub(crate) fn turn_from_codec(d: &[u8], frames: f32, period: f32) -> Result<Turn, String> {
     let u32_at = |o: usize| d.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
     let codec = *d.first().ok_or("empty codec block")?;
     if !(3..=7).contains(&codec) {

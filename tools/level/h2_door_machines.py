@@ -130,25 +130,41 @@ def placement_flags(entry):
     return out
 
 
-def moving_parts(door, frames):
+def rest_matrices(door):
+    """Object-space matrices of every node at the render model's rest pose,
+    where the scene's part meshes are drawn (merge_ce_scene.py --doors).
+    Halo 2's frame 0 is that pose; a Halo 3 door may start elsewhere
+    (Bunkerworld's tunnel doors are modelled open and close at position 0),
+    so each part moves from its rest pose, not from frame 0."""
+    out = []
+    for nd in door["nodes"]:
+        m = np.eye(4)
+        m[:3, :3] = quat_matrix(nd["r"])
+        m[:3, 3] = nd["t"]
+        out.append(m if nd["parent"] < 0 else out[nd["parent"]] @ m)
+    return out
+
+
+def moving_parts(door, frames, rest):
     """(node, collision BSP or None) for each machine to build: one a
-    collision BSP, and one a node that moves without collision."""
+    collision BSP, and one a node that moves (or stands away from its rest
+    pose) without collision."""
     parts = [(c["node"], c["bsp"]) for c in door.get("collision") or []]
     with_collision = {n for n, _ in parts}
     parts += [(n, None) for n in range(len(door["nodes"])) if n not in with_collision
-              and any(not np.allclose(f[n], frames[0][n], atol=1e-4) for f in frames)]
+              and any(not np.allclose(f[n], rest[n], atol=1e-4) for f in frames)]
     return parts
 
 
-def root_frames(frames, n, origin):
+def root_frames(frames, n, origin, rest):
     """The root's (quaternion, translation) at every frame for node n of a
     machine standing at `origin` (object space): it moves machine-local
-    points as the node moves the object's (node_f rest^-1), shifted to the
-    machine's origin."""
+    points as the node moves the object's (node_f rest^-1, `rest` the
+    node's rest pose matrix), shifted to the machine's origin."""
     shift = np.eye(4)
     shift[:3, 3] = origin
     shift_i = np.linalg.inv(shift)
-    rest_i = np.linalg.inv(frames[0][n])
+    rest_i = np.linalg.inv(rest)
     out = []
     for f in frames:
         m = shift_i @ f[n] @ rest_i @ shift
@@ -173,11 +189,12 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
     donor = open(next(os.path.join(dp, f) for dp, _, fs in os.walk(work) for f in fs
                       if f.endswith(".model_animation_graph")), "rb").read()
     built = []
-    parts = moving_parts(door, frames)
+    rests = rest_matrices(door)
+    parts = moving_parts(door, frames, rests)
     for k, (n, bsp) in enumerate(parts):
-        rest = frames[0][n]
+        rest = rests[n]
         origin = spot(first + k)
-        root = root_frames(frames, n, origin)
+        root = root_frames(frames, n, origin, rest)
         platform_q = matrix_quat(rest[:3, :3])
         platform_t = (rest[:3, 3] - origin).tolist()
         base = os.path.join(work, f"g{k}")

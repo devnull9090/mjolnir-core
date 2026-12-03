@@ -31,7 +31,7 @@ use crate::h2::render::{to_gltf, Gltf, Prim, WU_TO_M};
 use crate::h2::stage::{game_material, sanitize, summary_materials, write_json, Summary};
 use crate::h3::geometry::{Bsp, Mesh, Part};
 use crate::h3::lighting::{self, InstanceLight};
-use crate::h3::{bitmap, collision, decal, geometry, model, scenario, Cache, Group};
+use crate::h3::{bitmap, collision, decal, device, geometry, model, scenario, Cache, Group};
 use crate::Error;
 
 /// The page every surface is lit by until the lightmaps are converted, and
@@ -233,7 +233,14 @@ fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale:
         prim.uv1.push(lm);
         prim.incident.push([0.0; 3]);
         prim.order.push(i);
-        prim.node.push([0.0]);
+        // The node the vertex hangs on (`_NODE`, for a moving machine's
+        // parts): a skinned vertex's first node, a rigid mesh's own node.
+        let node = match mesh.skin.get(i as usize) {
+            Some((nodes, _)) => nodes[0],
+            None if mesh.vertex_type == 1 && mesh.node != 255 => mesh.node as u8,
+            None => 0,
+        };
+        prim.node.push([node as f32]);
         next
     };
     for t in mesh.triangles(part) {
@@ -673,6 +680,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let render = stage_render(cache, &geometry, lightmap, dir, &mut table, &mut notes)?;
 
     let mut placement = scenario::placements(cache)?;
+    let (moving, doors) = device::stage(cache, &mut placement, dir, &mut notes)?;
+    if moving > 0 {
+        notes.push(format!("{moving} moving machine placement(s) staged, {doors} of them in parts (h2_door)"));
+    }
     let models = stage_models(cache, &mut table, &mut placement, dir, &mut notes)?;
     notes.push(format!("{models} placed object and sky model(s) staged"));
     summary.notes.extend(notes);

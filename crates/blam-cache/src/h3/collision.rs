@@ -54,7 +54,7 @@
 //! tag's materials block (+0x464, 0x170 each, name string id first).
 
 use crate::h2::collision::{Collision, TWO_SIDED};
-use crate::h3::{Cache, Group, RStruct};
+use crate::h3::{Cache, Group, RStruct, Struct};
 use crate::Error;
 
 const RESOURCE: &str = "structure_bsp_tag_resources";
@@ -117,11 +117,59 @@ fn index16(v: u16) -> i32 {
     }
 }
 
-/// The collision BSP whose eight blocks start at `bsp` (control data).
-pub fn read_bsp(bsp: RStruct<'_>) -> Collision {
+/// What [`read_bsp`] reads a collision BSP's blocks through: a resource's
+/// control data ([`RStruct`]: the structure BSP's) or a tag's own
+/// ([`Struct`]: an object's collision model, `coll`, whose BSPs are stored
+/// in the same layout).
+pub trait Fields: Sized {
+    fn items(&self, off: usize, size: usize) -> Vec<Self>;
+    fn raw(&self, off: usize, len: usize) -> &[u8];
+    fn u8(&self, off: usize) -> u8;
+    fn u16(&self, off: usize) -> u16;
+    fn i16(&self, off: usize) -> i16;
+    fn u32(&self, off: usize) -> u32;
+    fn f32(&self, off: usize) -> f32;
+    fn vec3(&self, off: usize) -> [f32; 3];
+}
+
+macro_rules! fields {
+    ($t:ident) => {
+        impl Fields for $t<'_> {
+            fn items(&self, off: usize, size: usize) -> Vec<Self> {
+                self.block(off, size).iter().collect()
+            }
+            fn raw(&self, off: usize, len: usize) -> &[u8] {
+                self.bytes(off, len)
+            }
+            fn u8(&self, off: usize) -> u8 {
+                $t::u8(self, off)
+            }
+            fn u16(&self, off: usize) -> u16 {
+                $t::u16(self, off)
+            }
+            fn i16(&self, off: usize) -> i16 {
+                $t::i16(self, off)
+            }
+            fn u32(&self, off: usize) -> u32 {
+                $t::u32(self, off)
+            }
+            fn f32(&self, off: usize) -> f32 {
+                $t::f32(self, off)
+            }
+            fn vec3(&self, off: usize) -> [f32; 3] {
+                $t::vec3(self, off)
+            }
+        }
+    };
+}
+fields!(RStruct);
+fields!(Struct);
+
+/// The collision BSP whose eight blocks start at `bsp`.
+pub fn read_bsp<F: Fields>(bsp: F) -> Collision {
     let mut c = Collision::default();
-    for e in bsp.block(0x00, 8).iter() {
-        let b = e.bytes(0, 8);
+    for e in bsp.items(0x00, 8) {
+        let b = e.raw(0, 8);
         if b.len() < 8 {
             break;
         }
@@ -132,21 +180,21 @@ pub fn read_bsp(bsp: RStruct<'_>) -> Collision {
             child24(((w >> 40) & 0xFF_FFFF) as u32),
         ]);
     }
-    for e in bsp.block(0x0C, 16).iter() {
+    for e in bsp.items(0x0C, 16) {
         c.planes.push([e.f32(0), e.f32(4), e.f32(8), e.f32(12)]);
     }
-    for e in bsp.block(0x18, 8).iter() {
+    for e in bsp.items(0x18, 8) {
         let first = e.u32(4);
         let first = if first > i32::MAX as u32 { -1 } else { first as i32 };
         c.leaves.push((e.u8(0) as u16, e.u16(2).min(i16::MAX as u16) as i16, first));
     }
-    for e in bsp.block(0x24, 4).iter() {
+    for e in bsp.items(0x24, 4) {
         c.bsp2d_references.push([signed16(e.i16(0)), signed16(e.i16(2))]);
     }
-    for e in bsp.block(0x30, 16).iter() {
+    for e in bsp.items(0x30, 16) {
         c.bsp2d_nodes.push(([e.f32(0), e.f32(4), e.f32(8)], signed16(e.i16(12)), signed16(e.i16(14))));
     }
-    for e in bsp.block(0x3C, 12).iter() {
+    for e in bsp.items(0x3C, 12) {
         let p = e.u16(0);
         let plane = (p & 0x7FFF) as u32 | if p & 0x8000 != 0 { 0x8000_0000 } else { 0 };
         let breakable = match e.i16(8) {
@@ -155,10 +203,10 @@ pub fn read_bsp(bsp: RStruct<'_>) -> Collision {
         };
         c.surfaces.push((plane as i32, index16(e.u16(2)), e.u8(10) & 0x0F, breakable, e.i16(4)));
     }
-    for e in bsp.block(0x48, 12).iter() {
+    for e in bsp.items(0x48, 12) {
         c.edges.push(std::array::from_fn(|k| index16(e.u16(k * 2))));
     }
-    for e in bsp.block(0x54, 16).iter() {
+    for e in bsp.items(0x54, 16) {
         c.vertices.push((e.vec3(0), index16(e.u16(12))));
     }
     c
