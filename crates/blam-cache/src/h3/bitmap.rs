@@ -447,6 +447,35 @@ pub fn decode(cache: &mut Cache, datum: u32, image: usize) -> Result<Bitmap, Err
     Ok(Bitmap { width: d.width, height: d.height, kind: d.kind, levels: d.levels, dxgi: d.dxgi, srgb: is_srgb(d.dxgi), layers: out })
 }
 
+/// Every stored level of a 2D image, largest first (a cube or array is
+/// refused). Levels the resource does not hold are left out.
+pub fn decode_levels(cache: &mut Cache, datum: u32, image: usize) -> Result<Vec<Image>, Error> {
+    let index = resource_index(cache, datum, image)?;
+    let view = cache.resource(index)?;
+    let (d, def) = description(&view)?;
+    if d.kind != 0 {
+        return Err(Error::Unsupported(format!("levels of texture type {}", d.kind)));
+    }
+    let (primary, secondary) = (def.data(0), def.data(0x14));
+    let mut out = Vec::new();
+    let (mut w, mut h, mut at) = (d.width, d.height, 0usize);
+    for level in 0..d.levels.max(1) {
+        let size = level_bytes(d.dxgi, w, h)
+            .ok_or_else(|| Error::Unsupported(format!("DXGI format {} ({})", d.dxgi, dxgi_name(d.dxgi))))?;
+        let bytes = if level == 0 && !secondary.is_empty() {
+            secondary.get(..size)
+        } else {
+            let b = primary.get(at..at + size);
+            at += size;
+            b
+        };
+        let Some(bytes) = bytes else { break };
+        out.push(Image { width: w, height: h, rgba: decode_level(d.dxgi, w, h, bytes)? });
+        (w, h) = ((w / 2).max(1), (h / 2).max(1));
+    }
+    Ok(out)
+}
+
 /// One texture parameter of a shader.
 #[derive(Debug, Clone)]
 pub struct ShaderTexture {

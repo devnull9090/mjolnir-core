@@ -405,6 +405,20 @@ test.
   `stone_laminate_detail` 0.22 stored) drew near black where MCC draws tan
   sandstone; found with `match_view` (see `docs/game_automation.md`) and
   `examples/h3_detail_census.rs`.
+- **Faded detail levels.** A bitmap's usage (the tag's first word) of 4,
+  detail map, or 3, detail bump, has its smaller stored levels faded to the
+  bitmap's average: Sandbox's `stone_laminate_detail` keeps three quarters
+  of its variation at 512, a third at 128 and none from 16 down, where a
+  box filter keeps about half at 16. Diffuse and bump bitmaps (usage 0 and
+  2) are plain box filters. Every bitmap measured has a fade factor of 0.5
+  at +0x0C; the usage decides whether the fade happens. For a faded bitmap the stager writes
+  the stored levels as a DDS beside the PNG (the CE import takes it,
+  levels and all, see `docs/ce_map_conversion.md`), with the same sRGB
+  curve, tint or solid alpha as the PNG. A copy whose edit reads other
+  texels (a baked alpha, a terrain blend) keeps Unreal's levels. With
+  Unreal's own levels Sandbox's wall micro detail, a 22 cm repeat, kept its
+  variation at a distance and drew as a grid of dots. Measure a map's
+  bitmaps with `examples/h3_mip_fade.rs`.
 - **Terrain** (`rmtr`) → `shad` of CE's blended type (1), which draws its
   primary detail where the base's alpha is high and its secondary where it
   is low. The blend map's red, green, blue and alpha weigh materials 0-3
@@ -464,10 +478,7 @@ object or scenario input or range is not driven by time and stays still.
   engine's probes (no nearby walls or ground in it).
 - Terrain: materials beyond the two weightiest (Zanzibar's beach, Sandbox's
   tiling floor), each material's own bump (the first's is used) and the
-  blend's sharpness. The micro detail (the first material's detail map, at
-  its own scale against the blend map's: 50 on Sandbox's blocks) shows as
-  a fine grain MCC does not have at the same distance; whether Halo 3
-  tiles a material's detail against its base map's scale is not settled.
+  blend's sharpness.
 - **Placed objects draw without their bump.** An object lit from the
   object page (`merge_ce_scene.py`) carries each vertex's share of the
   light in its incident direction, tilted off the normal, so a bump turns

@@ -25,7 +25,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::h2::bitmap::{write_png, Image};
+use crate::h2::bitmap::{write_dds, write_png, Image};
 use crate::h2::collision::{ARRAY_ORDER, CE_SIZES};
 use crate::h2::render::{to_gltf, Gltf, Prim, WU_TO_M};
 use crate::h2::stage::{game_material, sanitize, summary_materials, write_json, Summary};
@@ -124,6 +124,23 @@ fn encode_srgb(img: &mut Image) {
     }
 }
 
+/// Bitmap usages (the tag's first word) whose stored levels Halo 3 faded
+/// to the bitmap's average as they shrink: 3 detail bump, 4 detail map.
+/// Sandbox's stone_laminate_detail loses all its variation by the 16x16
+/// level, where a box filter keeps about half. Unreal's own mips keep it,
+/// so the detail's 22 cm repeat reads as a grid of dots at a distance.
+const FADED_USAGES: [u32; 2] = [3, 4];
+
+fn faded_levels(cache: &Cache, bitm: u32) -> bool {
+    cache.tag(bitm).is_some_and(|t| FADED_USAGES.contains(&t.root.u32(0)))
+}
+
+/// Whether a staged copy's edit works texel by texel, so it can be made to
+/// every level alike: none, a tint (`__t`) or a solid alpha.
+fn per_texel(suffix: &str) -> bool {
+    suffix.is_empty() || suffix.starts_with("__t") || suffix == "__a255"
+}
+
 /// The bitmap's first layer, as colour when `colour` says it is one.
 fn decode_first(cache: &mut Cache, bitm: u32, image: usize, colour: bool) -> Result<(Image, bool), Error> {
     let curve = cache.tag(bitm).and_then(|t| bitmap::infos(&t).get(image).map(|i| i.curve));
@@ -159,6 +176,7 @@ impl Textures {
         let path = cache.tag(bitm).map(|t| t.name().to_string()).unwrap_or_default();
         let result = decode_first(cache, bitm, image, colour).and_then(|(mut img, encoded)| {
             f(&mut img);
+            let levels_too = per_texel(suffix) && faded_levels(cache, bitm);
             let suffix = if encoded { format!("__srgb{suffix}") } else { suffix.to_string() };
             let suffix = suffix.as_str();
             let stem = sanitize(path.rsplit('\\').next().unwrap_or(&path));
@@ -169,6 +187,19 @@ impl Textures {
                 name = format!("{stem}_{:04x}{suffix}.png", bitm & 0xFFFF);
             }
             write_png(&dir.join("textures").join(&name), &img)?;
+            if levels_too {
+                // The import takes a DDS beside the PNG, mips and all.
+                let mut levels = bitmap::decode_levels(cache, bitm, image)?;
+                for l in &mut levels {
+                    if encoded {
+                        encode_srgb(l);
+                    }
+                    f(l);
+                }
+                if levels.len() > 1 {
+                    write_dds(&dir.join("textures").join(name.replace(".png", ".dds")), &levels)?;
+                }
+            }
             self.names.insert(name.clone(), bitm);
             Ok(name)
         });
