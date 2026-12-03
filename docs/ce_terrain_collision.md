@@ -757,3 +757,78 @@ written for them.
 `validate::two_sided_leaves_unflagged` lists leaves that reach a two-sided
 surface without leaf flag bit 0, which a ray would never look in. It is in the
 `validate` example; conversions do not run it.
+
+## Rescaled trees: Death Island's missing weapons (#523, 2026-12-02)
+
+Death Island lost about a third of its weapons, vehicles and equipment at
+match start. The simulation's Havok memory has a soft limit of 15,099,494
+bytes (90% of 16 MiB), set again at the start of every game. When a step
+reaches it the collide fails, and an out-of-memory routine deletes
+low-priority objects until the step fits; placed map-variant objects are on
+its list. Death Island went from 0.2 MB to 15.08 MB in its first tick, and
+33 placed objects were deleted (the call goes through sim `0x3fceb6`).
+Infinity, with more objects, peaked near 7.4 MB.
+
+**The cause was our MOPP compiler.** It emitted no `Rescale` nodes, so every
+split plane was a byte of the whole tree: a 256th of the definition's extent.
+Death Island's main definition spans its sea floor too (±1,370 wu), which made
+an 11 wu grid. An object's query got every surface within a ~30 wu cube.
+Havok builds one collision agent per candidate surface. Counted offline with
+`examples/object_candidates.rs` at every placement, using a 1 wu box:
+
+| map | candidates before | after | surfaces really touched |
+| --- | --- | --- | --- |
+| Death Island | 263,905 | 4,202 | 390 |
+| Infinity | 17,871 | 3,052 | 563 |
+| Ice Fields | 18,339 | 4,943 | 1,303 |
+| Blood Gulch | 5,823 | 1,312 | 268 |
+
+What changed in `mopp.rs`:
+
+- It builds from 24-bit boxes (`Quant::fixed_of`, `build_fixed`).
+- It zooms into each subtree with `Rescale` (1 to 4 bits at a time, 16 at
+  most) once the subtree fits in half its frame.
+- `choose_split` picks each cut by expected leaf visits. That replaces the
+  median cut. A few huge surfaces (sea floor, outer walls) stretched whichever
+  half they fell in, so queries went down both halves. The cost includes a
+  cut that gives such surfaces a side of their own.
+- Cuts by centre stay within the middle three quarters, to keep the tree
+  shallow, since the engine's query recurses. The cut for oversized surfaces
+  can fall outside that band. The deepest tree measured on these four maps is
+  22 splits, against 14 before.
+
+The trees are about 18% larger: about 100 KB on Death Island.
+
+The rescale arithmetic is the engine's own: the new offset is
+`(byte + old offset) << shift`, and the working box is re-derived from the
+full-precision query at the new shift. `query` mirrors this, and two tests
+hold the compiler to brute force: no overlapping surface is ever missed, and a
+small query in a wide tree stays near the true count.
+
+**In game** (PC 1, the released Death Island container with only its BSP's
+definition trees recompiled by `examples/recompile_mopps.rs`, then
+`ue-iostore` `replace_chunk`):
+- Havok memory was 762 KB after the first tick, with no failed step.
+- The out-of-memory routine deleted nothing.
+- 28 of 29 placed weapons stood at their spawns. The 29th is the shotgun
+  that falls through a hole in the floor, a separate issue.
+- Resting on terrain doesn't prove the new trees answer: definition 0 copies
+  the shell, so the shell alone could hold everything up. Rock pieces are not
+  in the shell, so two rock tests were made:
+  - The player, written above definition 1's rock at (-50.38, 12.61) and
+    nudged, stood at z 8.80 on its 8.79 top, with the shell 3.7 wu below.
+  - A body came to rest at 13.49 on definition 6's top (13.41) at
+    (37.37, -32.65), where neither the shell nor definition 0 has any surface
+    below 14.3.
+
+All six MOPP machines in the simulation (OBB, ray, long ray, ray bundle, AABB
+cast, sphere) have a rescale handler for opcodes `01`-`04`. So ray casts and
+shape casts follow the same trees. The pipeline's own `mjolnir level
+collision` run on Death Island's collision scene gives the same trees and
+counts as the patched container.
+
+Not exercised in game: the structure, breakable, group and cluster trees, and
+the machine and vehicle collision models. They go through the same compiler
+and the same self-check (every surface answers its own box).
+
+Released map packs only change when they are rebuilt with this compiler.
