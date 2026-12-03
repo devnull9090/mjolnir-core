@@ -76,7 +76,9 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   shader with a material model and no self-illumination) gets a copy of
   its base (`<base>__sky_lit.png`) brightened by the probe's light on its
   faces (their mean by area times its `diffuse_coefficient`, on the same
-  page scale). Halograms and glowing surfaces keep their
+  page scale). A transparent sky surface (a chicago) draws its stage maps,
+  not its base, so the lit copy replaces the base in those too, or
+  Guardian's fog plane draws its plain mask unlit. Halograms and glowing surfaces keep their
   own colour. The light is one value per surface, so a cloud card lit
   from one side is no brighter there than on the other.
 - **Sun.** The sky entry's `lights` hold one sun from the scenario's
@@ -106,6 +108,20 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   per-instance coordinate buffers); instances the map lights per vertex
   get a page of per-triangle cells, `h3_vertex_light.png`. Guardian: 71
   clusters and atlas-lit instances, 426 instances per vertex, none flat.
+  Atlas-lit vertices also carry the light their bump turns against
+  (`_INCIDENT`, `lighting::bump_light`). The SH holds a constant and a
+  first-order term only, so the light for a normal is `a + b·(n·d)`, and
+  the directional share `b / (a + b)` is exactly the weight of the masters'
+  `lerp(1, N·L, w)`. The direction is the normal leaned towards the
+  dominant light by at most 30°: the full direction darkened every flat
+  texel facing away from it, while the lean keeps a flat texel near its
+  baked light and still lets the bump's relief catch it. What the bump
+  term leaves of a flat texel (`1 - w + w·cos(lean)`) is divided back out
+  of the page, so flat surfaces draw as before. Guardian's wall glyphs and
+  panel relief, all in the bump maps, drew flat before this (MCC,
+  2026-12-03). Per-vertex-lit instances take theirs from each vertex's own
+  coefficients, and their cells on the vertex page are divided the same
+  way.
 - **Decals.** Placed decals (scenario +0x348) from their decal systems
   (`decs`), each decal's own render method giving the base map, its radius
   times the bitmap's aspect the long side. Multiply decals are baked to
@@ -147,7 +163,13 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   the Rayleigh coefficient and height, the fog height at sea level, the
   colour the setting's fog colour made linear, and a sun glow from the
   phase function's `g` (the forward-to-sideways ratio of the scattering).
-  It reaches past the world's bounds. Unreal's fog stops at one channel of
+  It has no cutoff, so it covers the sky model too, as Halo 3's scattering
+  lies in front of its sky object. Cut off at the map's bounds (80000 cm on
+  Guardian), it fogged the sky model's nearer branches and not the dome
+  beyond them, and every gap between Guardian's sky branches showed the
+  bare grey dome as a pale shard in the hazed cyan, where MCC draws the sky
+  one even pale cyan (2026-12-03; moving the cutoff live past the sky made
+  them go). Unreal's fog stops at one channel of
   extinction, so a coloured haze (Sandbox's brown) comes out greyer than in
   game. With the haze on, the CE environment materials are not fogged a
   second time. On Sandbox it gives the sandstorm the map has in MCC, where
@@ -474,8 +496,8 @@ object or scenario input or range is not driven by time and stays still.
 ## Not yet done
 
 - **Lighting, still open.** The baked light is the irradiance for each
-  surface's normal, so normal maps do not see the directional terms, and
-  the page encoding (`lighting::page_value`, exposure 0.6) is a choice, not
+  surface's normal; bump maps see the directional term only through the
+  leaned incident (see Lighting). The page encoding (`lighting::page_value`, exposure 0.6) is a choice, not
   the engine's tone curve. Probes for objects are not read: players,
   weapons and vehicles get the default Unreal sun (8) and sky light (3) on
   every map, aimed by the atmosphere's sun, so Sandbox's sun 3° up lights
