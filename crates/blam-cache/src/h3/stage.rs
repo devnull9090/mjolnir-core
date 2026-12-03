@@ -333,6 +333,7 @@ fn stage_render(
     let drawn_parts = |mesh: &Mesh| -> Vec<(Part, usize)> {
         mesh.parts
             .iter()
+            .filter(|p| p.is_drawn())
             .filter_map(|p| usize::try_from(p.material).ok().and_then(|m| slots.get(m)).map(|&s| (*p, s)))
             .filter(|&(_, s)| shaders[s].drawn)
             .collect()
@@ -537,7 +538,7 @@ fn stage_model(
             axes: std::array::from_fn(|j| std::array::from_fn(|k| r[k][j])),
             origin: std::array::from_fn(|k| t[k] * scale),
         };
-        for part in &mesh.parts {
+        for part in mesh.parts.iter().filter(|p| p.is_drawn()) {
             let Some(&s) = usize::try_from(part.material).ok().and_then(|m| slots.get(m)) else { continue };
             if !shaders[s].drawn {
                 continue;
@@ -712,6 +713,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let models = stage_models(cache, &mut table, &mut placement, dir, &mut notes)?;
     notes.push(format!("{models} placed object and sky model(s) staged"));
     summary.notes.extend(notes);
+    stage_object_collision(cache, &mut placement, dir, &mut summary.notes)?;
     let shaders = &table.list;
     let mut decal_notes = Vec::new();
     placement["decals"] = json!(decal::stage(cache, dir, &mut decal_notes)?);
@@ -769,4 +771,68 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     });
     write_json(&dir.join("manifest.json"), &manifest)?;
     Ok(summary)
+}
+
+/// Each placed piece of scenery's collision model as `collision/<name>.json`
+/// (object space, world units, scaled by the placement), named in its
+/// entry's `collision`: tools/level/merge_ce_collision.py adds the
+/// triangles to the structure BSP, the simulation's only collision for
+/// them (Guardian's man cannons and crates). Placements for some games
+/// only and equipment stay out.
+fn stage_object_collision(cache: &Cache, placement: &mut Value, dir: &Path, notes: &mut Vec<String>) -> Result<(), Error> {
+    let mut by_name: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    for e in cache.map.tags.iter().filter(|t| t.group == Group::new(b"coll") || t.group == Group::new(b"mode")) {
+        if let Some(t) = cache.tag(e.datum) {
+            by_name.insert(format!("{}.{}", t.name(), t.group().name()), e.datum);
+        }
+    }
+    let mut written: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
+    let (mut placed, mut objects) = (0, 0);
+    for e in placement["entries"].as_array_mut().into_iter().flatten() {
+        // The BSP is the same in every game, so only what every game
+        // places goes in (not King's hill markers or a flag's base), and
+        // only objects that stand (equipment is picked up).
+        let every_game = e["game_types"][0] == "AllGames";
+        let stands = matches!(e["tag_class"].as_str(), Some("scen" | "bloc" | "mach" | "ctrl"));
+        if e["kind"] != "scenery" || !every_game || !stands {
+            continue;
+        }
+        let Some(coll) = e["collision_model"].as_str().map(str::to_string) else { continue };
+        let scale = match e["scale"].as_f64().unwrap_or(1.0) as f32 {
+            s if s == 0.0 || (s - 1.0).abs() < 1e-4 => 1.0,
+            s => s,
+        };
+        let rel = format!("collision/{}{}.json", sanitize(&coll), crate::h2::stage::scale_suffix(scale));
+        let staged = match written.get(&rel) {
+            Some(r) => r.clone(),
+            None => {
+                let poses = e["render_model"]
+                    .as_str()
+                    .and_then(|m| by_name.get(&format!("{m}.mode")))
+                    .and_then(|&d| cache.tag(d))
+                    .map(|t| crate::h3::model::node_poses(t.root))
+                    .unwrap_or_default();
+                let tris = by_name
+                    .get(&format!("{coll}.coll"))
+                    .and_then(|&d| cache.tag(d))
+                    .map(|t| collision::model_triangles(t.root, &poses, scale))
+                    .unwrap_or_default();
+                let r = if tris.is_empty() {
+                    None
+                } else {
+                    write_json(&dir.join(&rel), &json!({"tag_path": coll, "units": "halo_wu", "triangles": tris}))?;
+                    objects += 1;
+                    Some(rel.clone())
+                };
+                written.insert(rel, r.clone());
+                r
+            }
+        };
+        if let Some(r) = staged {
+            e["collision"] = json!(r);
+            placed += 1;
+        }
+    }
+    notes.push(format!("{placed} scenery placement(s) collide through {objects} staged collision model(s)"));
+    Ok(())
 }
