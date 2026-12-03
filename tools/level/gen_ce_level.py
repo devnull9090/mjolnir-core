@@ -142,6 +142,13 @@ VEHICLE_VARIANTS = {}
 # entry Fixed, so it floats where it was put (native/lobby/levitate_core.h).
 NOT_AT_REST = {"object data.placement flags": "0x0"}
 
+
+def pickup_flags(levitate):
+    """The placement-flags override a weapon or equipment placement takes. A
+    levitating pickup keeps the at-rest flag, which MJOLNIR Lobby reads as
+    "hold it here"; every other one clears it and falls into place."""
+    return {} if levitate else dict(NOT_AT_REST)
+
 # Vehicles that start inside the floor at CE's height: Blood Gulch's
 # Banshees on the base roofs and its Scorpions were thrown on their sides
 # (2026-10-01). They start this many wu higher and fall into place (not
@@ -1959,8 +1966,7 @@ def main():
             if section == "weapons":
                 item["yaw"] = yaw_ue(e.get("rot", [0, 0, 0]))
             item["set"] = {"multiplayer data.spawn time": spawn_time(e, len(weapons) + len(equipment))}
-            if lift:
-                item["set"].update(NOT_AT_REST)
+            item["set"].update(pickup_flags(e.get("levitate")))
             if families != all_families(halo2):
                 # Placed hidden under its set's label, as the spawn points
                 # only some game types use are: the loader adds the label's

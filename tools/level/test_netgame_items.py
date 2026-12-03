@@ -67,6 +67,14 @@ class Families(unittest.TestCase):
 
 
 class Respawn(unittest.TestCase):
+    def test_only_a_levitating_pickup_stays_at_rest(self):
+        # MJOLNIR Lobby holds every at-rest weapon and equipment where it was
+        # placed (#535), so the flag must stay on levitating pickups alone.
+        self.assertEqual(g.pickup_flags(True), {})
+        self.assertEqual(g.pickup_flags(False), {"object data.placement flags": "0x0"})
+        g.pickup_flags(False)["object data.placement flags"] = "0x20"
+        self.assertEqual(g.NOT_AT_REST, {"object data.placement flags": "0x0"})
+
     def test_spawn_time(self):
         self.assertEqual(g.spawn_time({"spawn_time": 45, "collection_spawn_time": 0}, 0), "45")
         self.assertEqual(g.spawn_time({"spawn_time": 0, "collection_spawn_time": 60}, 0), "60")

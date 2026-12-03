@@ -321,6 +321,12 @@ A `blam.objects`, `vehicles`, `weapons` or `equipment` element also takes `set`:
 fields of the placement, relative to its element
 (`"multiplayer data.owner team": "neutral"`).
 
+The bake creates every placed object at rest (`object data.placement flags`
+0x20). With `blam.map_variant`, MJOLNIR Lobby holds an at-rest weapon or
+equipment where it is placed, as a levitating pickup (#535). A pickup meant to
+fall into place sets `"object data.placement flags": "0x0"`, as the CE
+conversions and Crossline do.
+
 ### `blam.forge_packs` and `blam.forge_objects`
 
 Both add palette entries without placing objects in the starting layout and
