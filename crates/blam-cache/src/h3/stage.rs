@@ -237,7 +237,7 @@ fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale:
         // parts): a skinned vertex's first node, a rigid mesh's own node.
         let node = match mesh.skin.get(i as usize) {
             Some((nodes, _)) => nodes[0],
-            None if mesh.vertex_type == 1 && mesh.node != 255 => mesh.node as u8,
+            None if mesh.vertex_type == 1 && mesh.node != 255 => mesh.node,
             None => 0,
         };
         prim.node.push([node as f32]);
