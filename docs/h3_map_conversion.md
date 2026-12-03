@@ -66,9 +66,12 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   y terms' signs flipped). Projecting the samples gives the stored floats
   on Zanzibar and Guardian. The samples are the sky as it looks, so a sky
   surface with no texture of its own (Zanzibar's white `constant_color`
-  dome) gets a texture baked over its texture coordinates from them
+  dome, Sandbox's default-albedo `skydome` with no base map) gets a
+  texture baked over its texture coordinates from them
   (`<sky>__sky_dome.png`), scaled so the brightest direction (the sun left
-  out) is white, and is not fogged again. Every other lit sky surface (a
+  out) is white, and is not fogged again. Where its coordinates tile
+  (Sandbox's), it is given new ones from each vertex's direction: the sky
+  seen from above, zenith at the centre, horizon at half the radius. Every other lit sky surface (a
   shader with a material model and no self-illumination) gets a copy of
   its base (`<base>__sky_lit.png`) brightened by the probe's light on its
   faces (their mean by area, on the same scale, times its
@@ -122,7 +125,16 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   dome coloured from the sky's own samples (see Sky light), which already
   show the atmosphere. The engine itself fogs the sky at the setting's
   maximum distance (+0x40, 65536 wu on most maps, Sandbox's first 4000),
-  not along the column; that is not modelled.
+  not along the column; that is not modelled. With `fogs_sky`,
+  `gen_ce_level.py` also gave the level a `sky_fog`: an Unreal height fog,
+  opaque from the opaque distance on, to fill whatever the sky model leaves
+  uncovered. It covered the sky model as well: every Guardian and Sandbox
+  sky seen in game before this was that fog, not the model. A sky entry
+  whose dome was coloured from its samples carries `sky_dome`, and then
+  gets no `sky_fog`. Checked live by switching the fog off: Sandbox's
+  dome, planet and distant dunes appear. Guardian's dome
+  (`skydome_dark`) was a plain white until its coordinates were replaced,
+  so with the fog off it drew white behind the trees.
 - **Lifts.** Man cannons, lifts and other pushing phantoms
   (`crates/blam-cache/src/h3/phantom.rs`) in the Halo 2 `lifts`
   vocabulary: the shapes whose physics model material names a phantom type
