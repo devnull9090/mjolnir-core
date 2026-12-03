@@ -163,6 +163,12 @@ runs both for `halo3_mcc`. The tag layouts are in
   each part from the rest pose its mesh is drawn in. Halo 2's doors keep
   moving from frame 0 (Triplicate's train cars rest turned half round from
   their first frame).
+- **Sounds.** A door's device sounds (open, close, opened, closed) are
+  staged as one-shots into `h2_door.sounds`, and a control's press sound
+  (its device open sound, or failing that its on sound) into
+  `h2_device.press_sound`, the fields Halo 2's stager writes. The loader
+  plays them as it does Halo 2's. Bunkerworld's shutters and tunnel doors
+  have an open sound only; its controls have none.
 - **Game-type devices.** A device placed for some game types only
   (deadlock's gate and its switch) is not staged as one; its model is left
   out with the other game-type props.
@@ -175,8 +181,12 @@ runs both for `halo3_mcc`. The tag layouts are in
 - **Checked in game** (bunkerworld, 2026-12-03): each base's button shows
   "Activate device"; pressing the blue one moved 22 machine parts, the
   shutters 144 cm and the tunnel doors 237 cm, and the button then took no
-  second press (its group changes once). Zanzibar's wheel has not been
-  checked in game.
+  second press (its group changes once). The doors played their open
+  sound. A closed tunnel door blocks: walking into it stopped the player
+  0.2 wu short, and once open the same walk went 4 wu through.
+- **Prop collision checked** on Sandbox's ramps turned a quarter round: the
+  player landed on the slope within 3 cm of the drawn surface at both
+  ends.
 
 ## Shaders
 
@@ -362,7 +372,13 @@ object or scenario input or range is not driven by time and stays still.
 - **Lighting, still open.** The baked light is the irradiance for each
   surface's normal, so normal maps do not see the directional terms, and
   the page encoding (`lighting::page_value`, exposure 0.6) is a choice, not
-  the engine's tone curve. Probes for objects are not read.
+  the engine's tone curve. Probes for objects are not read: players,
+  weapons and vehicles get the default Unreal sun (8) and sky light (3) on
+  every map, aimed by the atmosphere's sun, so Sandbox's sun 3° up lights
+  a weapon side-on and bright. `examples/h3_object_light.rs` prints how
+  bright each map's lightmap is (texels facing the dominant light, top
+  tenth: guardian 3.5, sandbox 10.8, zanzibar 4.0, bunkerworld 1.6), the
+  start of a scale for them.
 - **Items.** `defs/level/h3-tag-map.json` names the game type for every
   Halo 3 weapon, pickup and vehicle. What the game lacks takes the nearest
   role (the file's comment lists them); deployable equipment and the
@@ -378,13 +394,11 @@ object or scenario input or range is not driven by time and stays still.
 - **Sounds, still open.** Class gains are not converted: the MCC class
   tag reads -64 dB on the ambient classes, which cannot be the level they
   play at. Loops scaled by a function (`phantom_power`, `audio`) are skipped,
-  as Halo 2's are. Sounds on controls, on effects and in device scripts are
-  not staged. A one-shot can be staged with `Sounds::sound(tag, false)`.
+  as Halo 2's are. Sounds on effects and in device scripts are not staged.
+  A one-shot can be staged with `Sounds::sound(tag, false)`.
 - **Effects** are not read.
-- **Devices, still open.** Door and control sounds are not played
-  (`h2_door` carries their tag paths as `h3_sounds`, but the sound staging
-  does not yet hand them to the door's machine), nor is the press sound
-  `h2_door_machines.py` gives a control. Isolation's flood door's node
+- **Devices, still open.** A gear's sounds (`h2_motion.h3_sounds`) are not
+  played; Halo 2's gears play none either. Isolation's flood door's node
   scaling is drawn unscaled. Machines with no `device:position` animation
   (bunkerworld's door signs) stay still props; their collision goes into
   the static BSP with the other props', while a moving device's (`h2_door`,

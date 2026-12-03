@@ -506,16 +506,54 @@ impl<'c> Sounds<'c> {
 
 /// Stage the map's scenario and background sound into `dir/sounds_out`;
 /// notes for the summary.
-pub fn stage(cache: &Cache, dir: &Path) -> Result<Vec<String>, Error> {
+pub fn stage(cache: &Cache, dir: &Path, placement: &mut Value) -> Result<Vec<String>, Error> {
     let Some(scnr) = cache.first(Group::new(b"scnr")) else { return Ok(Vec::new()) };
     let sbsp = crate::h3::scenario::structure_bsps(cache).into_iter().next().map(|(s, _)| s);
     let mut sounds = Sounds::new(cache, &dir.join("sounds_out"));
     sounds.scenario(&scnr, sbsp.as_ref());
+    devices(cache, &mut sounds, placement);
     let (staged, mut notes) = sounds.finish()?;
     if staged > 0 {
         notes.push(format!("{staged} sound(s) -> sounds_out/sounds.json"));
     }
     Ok(notes)
+}
+
+/// The devices' sounds as one-shots, in the fields the Halo 2 stager
+/// writes, so `h2_door_machines.py` and the loader play them the same way:
+/// a door's (`h2_door.h3_sounds`, by tag path) into `h2_door.sounds`, and a
+/// control's press sound into `h2_device.press_sound`. A control presses
+/// with its device "open" sound (+0x118), or failing that its "on" sound
+/// (+0x19C).
+fn devices<'c>(cache: &'c Cache, sounds: &mut Sounds<'c>, placement: &mut Value) {
+    let mut by_name: HashMap<(String, Group), u32> = HashMap::new();
+    for e in &cache.map.tags {
+        if e.group == Group::new(b"snd!") || e.group == Group::new(b"ctrl") {
+            if let Some(t) = cache.tag(e.datum) {
+                by_name.insert((t.name().to_string(), e.group), e.datum);
+            }
+        }
+    }
+    let find = |name: &str, g: &[u8; 4]| by_name.get(&(name.to_string(), Group::new(g))).and_then(|&d| cache.tag(d));
+    for e in placement["entries"].as_array_mut().into_iter().flatten() {
+        if let Some(paths) = e.pointer("/h2_door/h3_sounds").and_then(Value::as_object).cloned() {
+            for (key, path) in paths {
+                if let Some(id) = path.as_str().and_then(|p| find(p, b"snd!")).and_then(|t| sounds.sound(&t, false)) {
+                    e["h2_door"]["sounds"][key] = json!(id);
+                }
+            }
+        }
+        if e["tag_class"] == "ctrl" && e.get("h2_device").is_some() {
+            let press = e["asset"]
+                .as_str()
+                .and_then(|a| find(a, b"ctrl"))
+                .and_then(|c| c.root.tagref(0x118).or_else(|| c.root.tagref(0x19C)))
+                .and_then(|t| sounds.sound(&t, false));
+            if let Some(id) = press {
+                e["h2_device"]["press_sound"] = json!(id);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
