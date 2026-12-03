@@ -261,6 +261,12 @@ pub fn convert(sh: &Shader, st: &mut dyn Stager) -> Converted {
     s["h3_options"] = json!(sh.options.iter().map(|(c, o)| json!([c, o])).collect::<Vec<_>>());
     s["h3_blend_mode"] = json!(sh.blend_mode);
     s["h2_material"] = json!(sh.material);
+    // How much of the light a lit material model scatters diffusely (the
+    // rest is its specular and reflection): what lights a sky surface's
+    // base (crate::h3::stage, `sky_material`).
+    if let Some(c) = sh.constant("diffuse_coefficient") {
+        s["h3_diffuse_coefficient"] = json!(c[0]);
+    }
     out
 }
 
