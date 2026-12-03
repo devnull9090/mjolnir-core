@@ -279,6 +279,32 @@ def h2_fog_fill(staging, to_ue):
             "color": [round(srgb_to_linear(c), 6) for c in p["color"]]}
 
 
+# The camera target (log2 screen brightness) our Halo 3 frame matches MCC's
+# at: Guardian's, whose floors drew as MCC's (2026-12-03). Outside the
+# range, a target is taken as no auto exposure (Chill Out's -16.6).
+H3_REFERENCE_TARGET = -4.474
+H3_TARGET_RANGE = (-6.0, -2.0)
+
+
+def h3_display_gain(placement):
+    """The CE masters' `DisplayGain` for a Halo 3 map, or None: its camera's
+    exposure target (the sky entry's `h3_camera`, scenario.rs) against the
+    reference's. Halo 3 adapts the exposure until the screen reaches the
+    target, so a map aiming twice as bright draws twice as bright in linear
+    light, 2^(1/2.2) in the gamma-space colour the masters divide by
+    `DisplayGain`. Sandbox aims at 0.1 to Guardian's 0.045: 1.44 times the
+    colour, against 1.4 measured on its floor and 1.4-2.0 over its surfaces
+    in MCC. A lightmap page cannot pass 1, so this is the only headroom a
+    surface has to be brighter than its albedo. Unreal-lit actors (players,
+    weapons, vehicles) do not take it."""
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    t = ((sky or {}).get("h3_camera") or {}).get("target_log2")
+    if not isinstance(t, (int, float)) or not H3_TARGET_RANGE[0] <= t <= H3_TARGET_RANGE[1]:
+        return None
+    gain = 2.0 ** ((t - H3_REFERENCE_TARGET) / 2.2)
+    return None if abs(gain - 1.0) < 0.01 else round(1.0 / gain, 4)
+
+
 def h3_haze(placement, to_ue, bounds=None):
     """A Halo 3 atmosphere (`skya`, the sky entry's `h3_atmosphere`) as
     `environment.haze`, or None.
@@ -2357,6 +2383,12 @@ def main():
                 if (isinstance(mat, dict) and (mat.get("scalars") or {}).get("FogDensity")
                         and "/M_CE_Environment" in str(mat.get("parent", ""))):
                     mat["scalars"]["FogDensity"] = 0.0
+    gain = h3_display_gain(placement)
+    if gain:
+        for item in decor:
+            for mat in item.get("materials") or []:
+                if isinstance(mat, dict) and "/Game/MJOLNIR/CE/M_CE_" in str(mat.get("parent", "")):
+                    mat.setdefault("scalars", {})["DisplayGain"] = gain
     if "koth" in objective_modes:
         level["koth_hills"] = hill_list(objectives)
     if "race" in objective_modes:
