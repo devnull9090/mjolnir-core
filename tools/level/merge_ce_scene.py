@@ -577,8 +577,11 @@ def main():
             for p in cache[path]:
                 pos = p["pos"] @ r.T + t
                 nrm = p["nrm"] @ rn.T
+                # `incident_share`: the incident direction below holds the
+                # vertex's share of the light, not where it comes from, so a
+                # bump map has nothing to turn against (ce_material_spec.py).
                 halo = {**p["extras"].get("halo", {}), "lightmap_index": "objects",
-                        "lightmap_texture": OBJECT_LIGHTING_PAGE}
+                        "lightmap_texture": OBJECT_LIGHTING_PAGE, "incident_share": True}
                 material = f"{p['material']}__lmobj"
                 nodes = np.unique(p["joint"]) if e["kind"] == "machine" and p["joint"] is not None else []
                 motion = device_motion(e, models[path], int(nodes[0]), r, t) if len(nodes) == 1 else None

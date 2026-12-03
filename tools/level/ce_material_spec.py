@@ -946,6 +946,14 @@ def main():
             # specular stays on the BSP until objects carry one.
             if s.get("h2_template") and halo.get("lightmap_index") == "objects":
                 sc["SpecLightmap"] = 0.0
+            # The same for the bump: an object lit from the page whose
+            # incident direction is its vertex's share of the light, tilted
+            # off the normal (merge_ce_scene.py), has N.L near 0 wherever the
+            # share is low, and a bump there flips each texel between lit
+            # and dark. Sandbox's Forge blocks drew their sides as black
+            # streaks (2026-12-03); with the bump off they match MCC's.
+            if halo.get("incident_share") and sc.get("HasBump"):
+                sc["HasBump"] = 0.0
             sc["SpecBrightness"] = spec.get("brightness", 0.0)
             vec = entry["vectors"]
             vec["SpecPerpendicular"] = list(spec.get("perpendicular_color") or [1, 1, 1]) + [1.0]
