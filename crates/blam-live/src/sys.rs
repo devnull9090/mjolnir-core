@@ -587,9 +587,15 @@ pub use imp::Process;
 impl Process {
     /// Attach to the single running game, or say plainly why we cannot.
     pub fn attach() -> Result<Process> {
-        let mut found = imp::running(crate::GAME_EXE)?;
+        Process::attach_exe(crate::GAME_EXE)
+    }
+
+    /// Attach to the single running copy of `exe` (another game, such as
+    /// the Master Chief Collection: `crate::mcc`).
+    pub fn attach_exe(exe: &str) -> Result<Process> {
+        let mut found = imp::running(exe)?;
         match found.len() {
-            0 => Err(Error::NotRunning(crate::GAME_EXE.to_string())),
+            0 => Err(Error::NotRunning(exe.to_string())),
             1 => Process::open(found.remove(0).pid),
             // Two copies means two tag heaps and no way to tell which the player
             // is looking at, so refuse rather than pick.

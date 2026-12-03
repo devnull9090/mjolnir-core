@@ -92,6 +92,10 @@ enum LiveCommand {
         #[arg(long, value_parser = ["skip", "keep"])]
         map_variant_reset: Option<String>,
     },
+    /// Where the local player in the Master Chief Collection's Halo 3 is
+    /// looking from (`blam_live::mcc`), as JSON: Halo world units, plus the
+    /// same camera in Unreal centimetres and degrees for FlyCam. Read only.
+    Mcc,
     /// The string ids the running game has registered.
     StringIds {
         /// Look one name up (in any spelling the engine would accept).
@@ -159,7 +163,35 @@ pub fn locate_via_table(
     }))
 }
 
+/// World units to Unreal centimetres, as the level converter places a map:
+/// x, -y, z times 304.8 (docs/h3_map_conversion.md).
+const WU_CM: f32 = 304.8;
+
+fn mcc(pid: Option<u32>) -> Result<()> {
+    let process = match pid {
+        Some(pid) => blam_live::Process::open(pid)?,
+        None => blam_live::mcc::attach()?,
+    };
+    let pose = blam_live::mcc::pose(&process)?;
+    let [x, y, z] = pose.eye;
+    let [lx, ly, lz] = pose.look;
+    // Unreal's y runs the other way, so its yaw is Halo's negated.
+    let yaw = (-ly).atan2(lx).to_degrees();
+    let pitch = lz.clamp(-1.0, 1.0).asin().to_degrees();
+    println!(
+        "{}",
+        serde_json::json!({
+            "halo": { "eye": pose.eye, "look": pose.look, "origin": pose.origin },
+            "unreal": { "pos": [x * WU_CM, -y * WU_CM, z * WU_CM], "pitch": pitch, "yaw": yaw },
+        })
+    );
+    Ok(())
+}
+
 pub fn run(a: LiveArgs) -> Result<()> {
+    if let LiveCommand::Mcc = a.cmd {
+        return mcc(a.pid);
+    }
     let process = match a.pid {
         Some(pid) => blam_live::Process::open(pid)?,
         None => blam_live::Process::attach()?,
@@ -197,7 +229,7 @@ pub fn run(a: LiveArgs) -> Result<()> {
             map_variant_gate.as_deref(),
             map_variant_reset.as_deref(),
         ),
-        LiveCommand::Arrays => unreachable!("handled before attaching"),
+        LiveCommand::Arrays | LiveCommand::Mcc => unreachable!("handled before attaching"),
         LiveCommand::StringIds { find, out } => string_ids(&process, attached, find, out),
     }
 }
