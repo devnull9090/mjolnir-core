@@ -361,7 +361,14 @@ test.
   CE's environment shader scrolls only its base.
 - **Every other transparent `rmsh`, all transparent `rmhg`** → `schi`
   (chicago), two-sided, on CE's framebuffer blend: additive → 3, alpha
-  blend → 0, multiply → 1, double multiply → 2, premultiplied → 7. The maps,
+  blend → 0, multiply → 1, double multiply → 2, premultiplied → 7. Halo 3
+  draws transparents with a depth bias; on a render model a chicago is
+  lifted 0.002 wu (about 6 mm) along its normals instead, so an overlay
+  modelled flush with its face, or a millimetre behind it at one edge
+  (Sandbox's block glyph strips), covers it whole. A multiply draws
+  through the masters' scene-colour multiply (ce_map_conversion.md,
+  "Materials (step 3)"), which is in the CE runtime pack, not the
+  map's: those glyphs need a runtime built after 2026-12-03. The maps,
   each with its own transform and scroll, chain left to right (CE's map i
   function combines the result so far with map i + 1):
   - base (tinted by `albedo_color`) doubled by `detail_map` and
@@ -488,11 +495,6 @@ object or scenario input or range is not driven by time and stays still.
   the bounds are not used. Turning Unreal's filmic curve on as well made
   the shade darker and the texture grain stronger. Zanzibar and the other
   maps are not compared.
-- Sandbox's block glyphs (`decor_strip_long_a`, a multiply chicago quad
-  on the walls and floors of the blocks, its UVs on the glyph columns)
-  do not draw: hiding the translucent mesh changes nothing, even looking
-  straight down on a strip. The quads sit a fraction of a millimetre in
-  front of their faces, so depth is not ruled out.
 - Halograms: overlay maps, warp, soft fade, scope blur, `multilayer_additive`
   parallax layers (drawn as the glow map alone) and the change colour.
 - `two_detail`, `detail_blend`, `three_detail_blend` and the change-colour

@@ -450,7 +450,16 @@ Transparent chicago shaders (lights, the teleporter field) work like this:
   blend by alpha);
 - the result is drawn with the shader's framebuffer blend: alpha blend, add,
   or multiply. Subtract, min and max have no Unreal blend mode and fall back
-  to alpha blending;
+  to alpha blending. A multiply (the chicago multiply, the glass tint and
+  the water's background pass) is not Unreal's Modulate blend: the game
+  renders translucency into separate targets and never composites the
+  modulate one, so a Modulate material drew nothing, whichever pass it
+  asked for (Sandbox's block glyphs came back only with
+  `r.SeparateTranslucency 0`, 2026-12-03). It is an opaque-alpha
+  translucent surface that draws the scene colour behind it times the
+  factor, per channel, with Unreal's fog off (the scene behind is fogged
+  already). Other translucent surfaces behind it are not in that scene
+  colour;
 - a shader with no bitmap on any stage (Danger Canyon's and Ice Fields'
   light shaders reference none) draws nothing, as in CE: it is added at a
   zero tint. Drawn with the master's default white map, it was a solid
