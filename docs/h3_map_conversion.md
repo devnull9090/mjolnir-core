@@ -169,6 +169,11 @@ runs both for `halo3_mcc`. The tag layouts are in
   barricade), s3d_turf 3, deadlock 2, s3d_waterfall 2, warehouse 2,
   isolation 1, lockout 1. `examples/h3_device_stage.rs` stages the devices
   alone and prints what each carries.
+- **Checked in game** (bunkerworld, 2026-12-03): each base's button shows
+  "Activate device"; pressing the blue one moved 22 machine parts, the
+  shutters 144 cm and the tunnel doors 237 cm, and the button then took no
+  second press (its group changes once). Zanzibar's wheel has not been
+  checked in game.
 
 ## Shaders
 
@@ -315,9 +320,12 @@ object or scenario input or range is not driven by time and stays still.
 
 ### Open
 
-- Not checked in game: everything above is verified offline only (staging,
-  the material spec, class counts). The specular strength, the reflection
-  brightness and the glass diffuse's darkness most need a look.
+- Checked in game on Guardian and bunkerworld for the overall look (the
+  detail gain, the holograms, the fogged sky). The specular strength, the
+  reflection brightness and the glass diffuse's darkness most need a closer
+  look. Sky cards that are lit and alpha blended (bunkerworld's clouds,
+  trees and river) are cut at half alpha like other lit blends, losing
+  their soft edges.
 - The cube face order is assumed to be MCC Halo 2's (+X, +Y, -X, -Y, +Z,
   -Z stored); no Halo 3 cube's seams have been matched.
 - Of 1,232 time-driven texture translations, 87 use transition,
