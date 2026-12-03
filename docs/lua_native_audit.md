@@ -297,8 +297,22 @@ garbage). The first match of a session read:
   tag watch (about 20 ms: a walk of the object array for the tags already
   made) shared the first tick with the kill feed. `SetupBudget`, which
   already allowed one widget a tick, now gives each of those a tick of its
-  own. The watch waits for the next sweep (a second at most) and still finds
-  every tag made before it.
+  own, in order: the hook, the watch, then the widgets. The widgets come
+  last because they try every tick, for seconds, while the world comes up.
+  The watch still finds every tag made before it.
+
+Then, with 0.27.1 on both PCs:
+
+- **PC 1 hosting public BGL Slayer** (first match of a session): no tick over
+  50 ms. The hook armed in the first tick and the watch in the next one the
+  game ran. That came 1.8 s later, because the game stops ticking Lua while
+  the map finishes loading.
+- **PC 3 joining that match:** no tick over 50 ms. The hook armed in its first
+  tick, the watch 0.11 s later and the widgets 0.35 s later. Its worst HUD
+  tick over the match was 7 ms.
+- **The second match of the session** (back to the lobby, then DRL King): no
+  tick over 50 ms on either PC. The classes were already in memory, so the
+  feed was up 0.13 s after the match started.
 
 ## The load frame (measured and fixed)
 
