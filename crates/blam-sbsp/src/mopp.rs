@@ -503,8 +503,9 @@ pub fn query(code: &[u8], q: &Query) -> Result<Vec<u32>, Error> {
     Ok(out)
 }
 
-/// [`query`] for a tree that carries no `Rescale`, taking the working box
-/// directly. This is what the compiler here produces.
+/// [`query`] with the box given in the tree's top-level bytes. Each byte
+/// stands for its whole range of fixed-point coordinates, so the answer is
+/// the same as a full-precision query over that range, rescales included.
 pub fn query_bytes(code: &[u8], lo: [i32; 3], hi: [i32; 3]) -> Result<Vec<u32>, Error> {
     let q = Query {
         lo: [lo[0] << 16, lo[1] << 16, lo[2] << 16],
@@ -613,50 +614,270 @@ fn terminal(id: u32) -> Vec<u8> {
     }
 }
 
+/// A primitive's box in the tree's 24-bit fixed-point space, as
+/// [`Quant::fixed_of`] gives it, before any byte is taken from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fixed {
+    pub lo: [i32; 3],
+    pub hi: [i32; 3],
+}
+
+impl Fixed {
+    /// The fixed-point box that a byte-space box covers: every coordinate
+    /// whose top eight bits fall inside it.
+    pub fn of_bytes(b: &Aabb) -> Fixed {
+        let lo = |k: usize| (b.lo[k] as i32) << 16;
+        let hi = |k: usize| ((b.hi[k] as i32) << 16) | 0xffff;
+        Fixed {
+            lo: [lo(0), lo(1), lo(2)],
+            hi: [hi(0), hi(1), hi(2)],
+        }
+    }
+}
+
 /// Build a MOPP tree over `prims`, each an index paired with its box in tree
-/// byte space.
-///
-/// The tree is a median-split kd tree. A split node names the highest
-/// coordinate the left subtree reaches and the lowest the right subtree
-/// reaches; the machine's tests are strict, so both planes are padded outwards
-/// by one, which can only add candidates and never drop one.
+/// byte space. A byte box covers its whole byte, so the tree is only as fine
+/// as the bytes it was given; [`build_fixed`] takes full-precision boxes.
 pub fn build(prims: &[(u32, Aabb)]) -> Result<Vec<u8>, BuildError> {
+    let fixed: Vec<(u32, Fixed)> = prims
+        .iter()
+        .map(|(i, b)| (*i, Fixed::of_bytes(b)))
+        .collect();
+    build_fixed(&fixed)
+}
+
+/// The deepest a tree can rescale. The machine compares
+/// `coord >> (16 - shift)`, so at 16 it compares the whole 24-bit coordinate.
+const MAX_SHIFT: u32 = 16;
+
+/// Build a MOPP tree over `prims`, each an index paired with its box in the
+/// tree's 24-bit fixed-point space.
+///
+/// The tree is a kd tree whose cuts [`choose_split`] picks. A split node
+/// names the highest coordinate the left subtree reaches and the lowest the
+/// right subtree reaches, as bytes of the current frame. The machine's tests are strict,
+/// so both planes are padded outwards by one, which can only add candidates
+/// and never drop one.
+///
+/// Whenever a subtree fits in half of its frame or less, a `Rescale` node
+/// zooms the frame onto it, so the subtree's planes are bytes of its own
+/// extent rather than of the whole tree's. Without that, every plane is a
+/// 256th of the tree: on a definition that spans an island and its sea floor
+/// (2,700 wu) that is an 11 wu grid, and each object resting on the terrain
+/// was handed thousands of candidate surfaces. Havok builds a collision
+/// agent for every one.
+pub fn build_fixed(prims: &[(u32, Fixed)]) -> Result<Vec<u8>, BuildError> {
     if prims.is_empty() {
         return Err(BuildError::Empty);
     }
-    let mut work: Vec<(u32, Aabb)> = prims.to_vec();
-    emit(&mut work)
+    let mut work: Vec<(u32, Fixed)> = prims.to_vec();
+    emit(
+        &mut work,
+        BuildFrame {
+            off: [0; 3],
+            shift: 0,
+        },
+    )
 }
 
-fn emit(prims: &mut [(u32, Aabb)]) -> Result<Vec<u8>, BuildError> {
+/// The frame a subtree is compiled in: the offset and shift that the
+/// `Rescale` nodes above it have built up, kept the way the machine keeps
+/// them (see [`Frame::rescale`]).
+#[derive(Debug, Clone, Copy)]
+struct BuildFrame {
+    off: [i32; 3],
+    shift: u32,
+}
+
+impl BuildFrame {
+    /// A fixed-point coordinate as a byte of this frame, derived the way the
+    /// machine derives its working box from the query.
+    fn byte(&self, v: i32, k: usize) -> i32 {
+        (v >> (16 - self.shift)) - self.off[k]
+    }
+
+    /// The machine's `Rescale` by `op` bits about byte `b` of this frame.
+    fn rescale(&self, op: u32, b: [i32; 3]) -> BuildFrame {
+        BuildFrame {
+            off: [
+                (b[0] + self.off[0]) << op,
+                (b[1] + self.off[1]) << op,
+                (b[2] + self.off[2]) << op,
+            ],
+            shift: self.shift + op,
+        }
+    }
+
+    /// The byte box that a set of primitives covers in this frame.
+    fn bounds(&self, prims: &[(u32, Fixed)]) -> ([i32; 3], [i32; 3]) {
+        let mut lo = [i32::MAX; 3];
+        let mut hi = [i32::MIN; 3];
+        for (_, b) in prims {
+            for k in 0..3 {
+                lo[k] = lo[k].min(self.byte(b.lo[k], k));
+                hi[k] = hi[k].max(self.byte(b.hi[k], k));
+            }
+        }
+        (lo, hi)
+    }
+}
+
+/// The largest rescale (1 to 4 bits, opcodes `01`-`04`) about the subtree's
+/// low corner that keeps every primitive inside bytes `0..=254` of the new
+/// frame, and the frame it makes. The top stops at 254 so the left plane's
+/// one-byte padding still fits in a byte.
+fn zoom(
+    prims: &[(u32, Fixed)],
+    f: BuildFrame,
+    lo: [i32; 3],
+    hi: [i32; 3],
+) -> Option<(u32, [u8; 3], BuildFrame)> {
+    if f.shift >= MAX_SHIFT || lo.iter().any(|v| !(0..=255).contains(v)) {
+        return None;
+    }
+    // Not even one bit fits: skip the exact check below.
+    if (0..3).any(|k| (hi[k] - lo[k] + 1) * 2 > 255) {
+        return None;
+    }
+    for op in (1..=4u32.min(MAX_SHIFT - f.shift)).rev() {
+        let g = f.rescale(op, lo);
+        let (nlo, nhi) = g.bounds(prims);
+        if (0..3).all(|k| nlo[k] >= 0 && nhi[k] <= 254) {
+            return Some((op, [lo[0] as u8, lo[1] as u8, lo[2] as u8], g));
+        }
+    }
+    None
+}
+
+/// A typical query's size in bytes of the current frame, for the split cost:
+/// an object's box plus the machine's one-byte slack on each side.
+const QUERY_BYTES: f64 = 2.0;
+
+/// The share of small queries landing in a node that also reach a child with
+/// byte box `lo..=hi`.
+fn reach(lo: [i32; 3], hi: [i32; 3], node: [f64; 3]) -> f64 {
+    (0..3)
+        .map(|k| ((hi[k] - lo[k] + 1) as f64 + QUERY_BYTES) / node[k])
+        .product()
+}
+
+/// Pick the split of a node and order `prims` to match: the first `mid` go
+/// left. Returns the axis the split node tests and `mid`.
+///
+/// The cost of a split is the number of leaves a small query expects to
+/// visit, `n * reach` summed over the two children. The candidates are every
+/// cut of the primitives sorted by centre on each axis, plus one that puts
+/// the surfaces much larger than their neighbours (a sea floor among rocks)
+/// on a side of their own, since in either half they would stretch it across
+/// the node. Cuts by centre are kept within the middle three quarters so the
+/// tree stays shallow, since the engine walks it recursively. The oversized
+/// side is usually small, so that cut can fall outside the band.
+fn choose_split(
+    prims: &mut [(u32, Fixed)],
+    f: BuildFrame,
+    lo: [i32; 3],
+    hi: [i32; 3],
+) -> (usize, usize) {
+    let n = prims.len();
+    let node: [f64; 3] = [0, 1, 2].map(|k| (hi[k] - lo[k] + 1) as f64 + QUERY_BYTES);
+    let bytes = |b: &Fixed| -> ([i32; 3], [i32; 3]) {
+        (
+            [f.byte(b.lo[0], 0), f.byte(b.lo[1], 1), f.byte(b.lo[2], 2)],
+            [f.byte(b.hi[0], 0), f.byte(b.hi[1], 1), f.byte(b.hi[2], 2)],
+        )
+    };
+    let grow = |acc: &mut ([i32; 3], [i32; 3]), b: &([i32; 3], [i32; 3])| {
+        for k in 0..3 {
+            acc.0[k] = acc.0[k].min(b.0[k]);
+            acc.1[k] = acc.1[k].max(b.1[k]);
+        }
+    };
+    let empty = ([i32::MAX; 3], [i32::MIN; 3]);
+    let (cut_lo, cut_hi) = if n < 16 {
+        (1, n - 1)
+    } else {
+        (n / 8, n - n / 8)
+    };
+
+    // (cost, axis, mid, peel)
+    let mut best = (f64::MAX, 0usize, n / 2, false);
+    for axis in 0..3 {
+        prims.sort_by_key(|(_, b)| b.lo[axis] as i64 + b.hi[axis] as i64);
+        let boxes: Vec<_> = prims.iter().map(|(_, b)| bytes(b)).collect();
+        let mut suffix = vec![empty; n + 1];
+        for i in (0..n).rev() {
+            suffix[i] = suffix[i + 1];
+            grow(&mut suffix[i], &boxes[i]);
+        }
+        let mut prefix = empty;
+        for i in 1..n {
+            grow(&mut prefix, &boxes[i - 1]);
+            if i < cut_lo || i > cut_hi {
+                continue;
+            }
+            let cost = i as f64 * reach(prefix.0, prefix.1, node)
+                + (n - i) as f64 * reach(suffix[i].0, suffix[i].1, node);
+            if cost < best.0 {
+                best = (cost, axis, i, false);
+            }
+        }
+    }
+
+    let axis = (0..3).max_by_key(|&k| hi[k] - lo[k]).unwrap_or(0);
+    let wide = hi[axis] - lo[axis];
+    let big = |b: &Fixed| (f.byte(b.hi[axis], axis) - f.byte(b.lo[axis], axis)) * 4 > wide;
+    let peeled = prims.iter().filter(|(_, b)| big(b)).count();
+    if peeled > 0 && peeled < n {
+        let (mut a, mut r) = (empty, empty);
+        for (_, b) in prims.iter() {
+            grow(if big(b) { &mut a } else { &mut r }, &bytes(b));
+        }
+        let cost =
+            peeled as f64 * reach(a.0, a.1, node) + (n - peeled) as f64 * reach(r.0, r.1, node);
+        if cost < best.0 {
+            best = (cost, axis, peeled, true);
+        }
+    }
+
+    let (_, axis, mid, peel) = best;
+    if peel {
+        prims.sort_by_key(|(_, b)| std::cmp::Reverse(big(b)));
+    } else {
+        prims.sort_by_key(|(_, b)| b.lo[axis] as i64 + b.hi[axis] as i64);
+    }
+    (axis, mid)
+}
+
+fn emit(prims: &mut [(u32, Fixed)], f: BuildFrame) -> Result<Vec<u8>, BuildError> {
     if prims.len() == 1 {
         return Ok(terminal(prims[0].0));
     }
+    let (lo, hi) = f.bounds(prims);
+    if let Some((op, b, g)) = zoom(prims, f, lo, hi) {
+        let mut out = vec![op as u8, b[0], b[1], b[2]];
+        out.extend_from_slice(&emit(prims, g)?);
+        return Ok(out);
+    }
     // Split on the axis the group spreads widest, at the median centroid, so
     // the tree stays balanced and the jumps stay small.
-    let mut lo = [255u8; 3];
-    let mut hi = [0u8; 3];
-    for (_, b) in prims.iter() {
-        for k in 0..3 {
-            lo[k] = lo[k].min(b.lo[k]);
-            hi[k] = hi[k].max(b.hi[k]);
-        }
-    }
-    let axis = (0..3)
-        .max_by_key(|&k| hi[k] as i32 - lo[k] as i32)
-        .unwrap_or(0);
-    let centroid = |b: &Aabb| b.lo[axis] as u16 + b.hi[axis] as u16;
-    prims.sort_by_key(|(_, b)| centroid(b));
-    let mid = prims.len() / 2;
+    let (axis, mid) = choose_split(prims, f, lo, hi);
     let (l, r) = prims.split_at_mut(mid);
 
-    let left_max = l.iter().map(|(_, b)| b.hi[axis]).max().unwrap_or(0);
-    let right_min = r.iter().map(|(_, b)| b.lo[axis]).min().unwrap_or(255);
-    let left_max = left_max.saturating_add(1);
-    let right_min = right_min.saturating_sub(1);
+    let left_max = l
+        .iter()
+        .map(|(_, b)| f.byte(b.hi[axis], axis))
+        .max()
+        .unwrap_or(0);
+    let right_min = r
+        .iter()
+        .map(|(_, b)| f.byte(b.lo[axis], axis))
+        .min()
+        .unwrap_or(255);
+    let left_max = (left_max + 1).clamp(0, 255) as u8;
+    let right_min = (right_min - 1).clamp(0, 255) as u8;
 
-    let left = emit(l)?;
-    let right = emit(r)?;
+    let left = emit(l, f)?;
+    let right = emit(r, f)?;
 
     // The four-byte form puts the left child immediately after the node and
     // reaches the right with one byte, which is what most shipped nodes use.
@@ -753,6 +974,31 @@ impl Quant {
             q.hi[k] = ((hi[k] - self.offset[k]) * self.scale) as i32 + 1;
         }
         q
+    }
+
+    /// A polygon's box in the tree's 24-bit fixed-point space, what
+    /// [`build_fixed`] takes. It is one unit wider on each side than the
+    /// points, so float rounding can never leave a surface outside its box.
+    pub fn fixed_of(&self, points: &[[f32; 3]]) -> Fixed {
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for p in points {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let fixed = |v: f32, k: usize, pad: i64| {
+            ((((v - self.offset[k]) * self.scale) as i64) + pad).clamp(0, 0xff_ffff) as i32
+        };
+        Fixed {
+            lo: [
+                fixed(lo[0], 0, -1),
+                fixed(lo[1], 1, -1),
+                fixed(lo[2], 2, -1),
+            ],
+            hi: [fixed(hi[0], 0, 1), fixed(hi[1], 1, 1), fixed(hi[2], 2, 1)],
+        }
     }
 
     /// A polygon's box in tree byte space.
@@ -988,6 +1234,100 @@ mod tests {
             got.len() < all / 4,
             "{} of {all} hits far outside",
             got.len()
+        );
+    }
+
+    /// Small primitives scattered over a tree's whole extent, in fixed point:
+    /// a terrain of 1 wu triangles inside a 2,700 wu box.
+    fn scatter_fixed(n: u32, size: i32) -> Vec<(u32, Fixed)> {
+        let mut seed = 99u64;
+        let mut next = move |range: i32| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) % range as u64) as i32
+        };
+        (0..n)
+            .map(|i| {
+                let lo = [
+                    0x1_0000 + next(0xfd_0000),
+                    0x1_0000 + next(0xfd_0000),
+                    0x1_0000 + next(0x20_0000),
+                ];
+                let hi = [lo[0] + next(size), lo[1] + next(size), lo[2] + next(size)];
+                (i, Fixed { lo, hi })
+            })
+            .collect()
+    }
+
+    fn overlaps(b: &Fixed, q: &Query) -> bool {
+        (0..3).all(|k| b.lo[k] <= q.hi[k] && q.lo[k] <= b.hi[k])
+    }
+
+    /// Against brute force over random boxes: every primitive that overlaps a
+    /// query comes back, through every rescale on the way down.
+    #[test]
+    fn no_overlapping_primitive_is_ever_missed() {
+        for (n, size) in [(2u32, 0x100), (50, 0x1000), (3000, 0x2000), (20_000, 0x800)] {
+            let prims = scatter_fixed(n, size);
+            let code = build_fixed(&prims).unwrap();
+            let mut seed = 7u64;
+            let mut next = move |range: i32| {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                ((seed >> 33) % range as u64) as i32
+            };
+            for _ in 0..400 {
+                let lo = [next(0xff_0000), next(0xff_0000), next(0x22_0000)];
+                let w = next(0x4_0000) + 1;
+                let q = Query {
+                    lo,
+                    hi: [lo[0] + w, lo[1] + w, lo[2] + w],
+                };
+                let got = query(&code, &q).unwrap();
+                for (id, b) in &prims {
+                    if overlaps(b, &q) {
+                        assert!(got.contains(id), "{n} prims: {id} {b:?} missed by {q:?}");
+                    }
+                }
+            }
+            for (id, b) in prims.iter().step_by(13) {
+                let q = Query { lo: b.lo, hi: b.hi };
+                assert!(
+                    query(&code, &q).unwrap().contains(id),
+                    "{id} lost its own box"
+                );
+            }
+        }
+    }
+
+    /// The point of rescaling: a small query in a wide tree is handed about
+    /// the surfaces it touches, not every surface in its 256th of the tree.
+    #[test]
+    fn a_wide_tree_answers_a_small_query_with_few_candidates() {
+        let prims = scatter_fixed(20_000, 0x800);
+        let code = build_fixed(&prims).unwrap();
+        let mut rescales = 0;
+        walk(&code, 0, &mut |d, _| {
+            if let Node::Rescale { .. } = d.node {
+                rescales += 1;
+            }
+        })
+        .unwrap();
+        assert!(rescales > 0, "no rescale in a {}-byte tree", code.len());
+        let (mut cand, mut real) = (0usize, 0usize);
+        for (_, b) in prims.iter().step_by(50) {
+            let q = Query {
+                lo: [b.lo[0] - 0x400, b.lo[1] - 0x400, b.lo[2] - 0x400],
+                hi: [b.lo[0] + 0x400, b.lo[1] + 0x400, b.lo[2] + 0x400],
+            };
+            cand += query(&code, &q).unwrap().len();
+            real += prims.iter().filter(|(_, p)| overlaps(p, &q)).count();
+        }
+        assert!(
+            cand <= real * 4,
+            "{cand} candidates for {real} overlapping primitives"
         );
     }
 
