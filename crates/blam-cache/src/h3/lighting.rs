@@ -1,0 +1,365 @@
+//! A structure BSP's baked light: the lightmap BSP tag's coefficient atlas
+//! and its per-vertex light, decoded to linear spherical harmonics and
+//! evaluated as irradiance.
+//!
+//! Measured on guardian and zanzibar (MCC). The lightmap BSP tag (`Lbsp`):
+//!
+//! | offset | field |
+//! |---|---|
+//! | +0x08 | nine coefficient scales, 0x18 each (two RGB triples; the first float is the scale) |
+//! | +0xE0 | coefficient bitmap: an array of four layer pairs, one pair per coefficient |
+//! | +0xF0 | dominant light bitmap: one layer pair |
+//! | +0x100 | per-vertex light buckets, 16 bytes: i32 vertex buffer index at +0x0C |
+//! | +0x10C | per-cluster entries (unused on the maps measured) |
+//! | +0x118 | per-instance light, 8 bytes: i16 atlas index, i16 bucket, i16 probe |
+//! | +0x124 | per-instance probes (zanzibar: 37) |
+//! | +0x130 | render geometry |
+//!
+//! A coefficient is read from its pair of layers (first, second), all
+//! channels over 0..1: `((first.rgb + second.rgb - 0.5) * 2 - 1) * scale *
+//! first.a * second.a`, one value per colour channel.
+//!
+//! A per-vertex bucket's vertex buffer (declaration 6, stride 20) holds five
+//! packed vectors per vertex: the dominant light direction, then the four
+//! coefficients (red, green, blue). Each is a u32 of four signed bytes
+//! (exponent in the top byte, then blue, green, red when read little
+//! endian), the vector being `bytes / 127 * 2^(exponent / 127 * 31.75)`.
+//!
+//! The coefficients are linear spherical harmonics in the order constant,
+//! y, z, x, the first-order ones with the sign that makes the light's
+//! direction `(-c3, -c1, c2)`.
+
+use crate::h3::bitmap;
+use crate::h3::{Cache, Group, RStruct, ResourceView};
+use crate::Error;
+
+/// Four linear spherical harmonic coefficients, each an RGB triple.
+pub type Sh = [[f32; 3]; 4];
+
+/// Lambertian irradiance of `sh` for a surface facing `n`.
+pub fn irradiance(sh: &Sh, n: [f32; 3]) -> [f32; 3] {
+    // The constant and first-order terms of the clamped cosine lobe
+    // (pi and 2pi/3) times the basis functions' normalisations.
+    const A0: f32 = std::f32::consts::PI * 0.282_095;
+    const A1: f32 = 2.0 * std::f32::consts::PI / 3.0 * 0.488_603;
+    std::array::from_fn(|k| (A0 * sh[0][k] + A1 * (-sh[3][k] * n[0] - sh[1][k] * n[1] + sh[2][k] * n[2])).max(0.0))
+}
+
+/// The direction the light mostly comes from (towards the light).
+pub fn dominant(sh: &Sh) -> [f32; 3] {
+    let luma = |c: [f32; 3]| 0.2127 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let d = [-luma(sh[3]), -luma(sh[1]), luma(sh[2])];
+    let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if l < 1e-6 { [0.0, 0.0, 1.0] } else { d.map(|v| v / l) }
+}
+
+/// How one instance is lit.
+#[derive(Debug, Clone)]
+pub enum InstanceLight {
+    /// From the atlas, by lightmap coordinates of its own (one per vertex
+    /// of its mesh), when they were found.
+    Atlas(Option<Vec<[f32; 2]>>),
+    /// Per vertex, a set of coefficients each.
+    Vertices(Vec<Sh>),
+    /// No light of its own.
+    None,
+}
+
+/// A lightmap BSP's decoded light.
+pub struct Light {
+    pub width: usize,
+    pub height: usize,
+    /// Per texel: the coefficients, or none where the atlas is unused.
+    pub texels: Vec<Option<Sh>>,
+    pub instances: Vec<InstanceLight>,
+    pub notes: Vec<String>,
+}
+
+impl Light {
+    /// The coefficients at a lightmap coordinate (nearest texel), if any.
+    pub fn at(&self, uv: [f32; 2]) -> Option<&Sh> {
+        if self.width == 0 {
+            return None;
+        }
+        let x = ((uv[0] * self.width as f32) as isize).clamp(0, self.width as isize - 1) as usize;
+        let y = ((uv[1] * self.height as f32) as isize).clamp(0, self.height as isize - 1) as usize;
+        self.texels[y * self.width + x].as_ref()
+    }
+}
+
+fn packed(v: u32) -> [f32; 3] {
+    // Each byte is stored offset by 128 (0x80 is zero).
+    let b = |s: u32| (((v >> s) & 0xFF) as f32 - 128.0) / 127.0;
+    let scale = 2f32.powf(b(24) * 127.0 / 4.0);
+    [b(0) * scale, b(8) * scale, b(16) * scale]
+}
+
+/// Decode a vertex buffer of packed per-vertex light (declaration 6).
+fn vertex_light(root: RStruct<'_>, index: i32) -> Option<Vec<Sh>> {
+    let def = root.block(0x18, 12).get(usize::try_from(index).ok()?)?.pointer(0)?;
+    let (count, stride) = (def.u32(0) as usize, def.i16(6).max(0) as usize);
+    let data = def.data(8);
+    if stride < 20 || count.checked_mul(stride)? > data.len() {
+        return None;
+    }
+    Some(
+        data.chunks_exact(stride)
+            .take(count)
+            .map(|v| {
+                let w = |k: usize| packed(u32::from_le_bytes(v[k * 4..k * 4 + 4].try_into().unwrap()));
+                // Each packed vector is one coefficient's (red, green, blue).
+                std::array::from_fn(|i| w(i + 1))
+            })
+            .collect(),
+    )
+}
+
+/// Decode a vertex buffer of lightmap coordinates (declaration 4).
+fn lightmap_uv(root: RStruct<'_>, index: i16) -> Option<Vec<[f32; 2]>> {
+    let def = root.block(0x18, 12).get(usize::try_from(index).ok()?)?.pointer(0)?;
+    let (count, stride) = (def.u32(0) as usize, def.i16(6).max(0) as usize);
+    let data = def.data(8);
+    if stride < 4 || count.checked_mul(stride)? > data.len() {
+        return None;
+    }
+    let unorm = |b: &[u8], o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as f32 / 65535.0;
+    Some(data.chunks_exact(stride).take(count).map(|v| [unorm(v, 0), unorm(v, 2)]).collect())
+}
+
+/// Read the light of lightmap BSP `lightmap`.
+pub fn read(cache: &mut Cache, lightmap: u32) -> Result<Light, Error> {
+    let mut notes = Vec::new();
+    let (scales, coefficients, buckets, instance_refs) = {
+        let tag = cache.tag(lightmap).ok_or_else(|| Error::Format("the lightmap BSP has no data".into()))?;
+        let r = tag.root;
+        let scales: [f32; 9] = std::array::from_fn(|i| r.f32(0x08 + i * 0x18));
+        let coefficients = r.tagref(0xE0).filter(|t| t.group() == Group::new(b"bitm")).map(|t| t.datum());
+        let buckets: Vec<i32> = r.block(0x100, 0x10).iter().map(|b| b.u32(0x0C) as i32).collect();
+        let instance_refs: Vec<(i16, i16)> = r.block(0x118, 0x08).iter().map(|e| (e.i16(0), e.i16(2))).collect();
+        (scales, coefficients, buckets, instance_refs)
+    };
+
+    let (mut width, mut height, mut texels) = (0, 0, Vec::new());
+    if let Some(datum) = coefficients {
+        match bitmap::decode(cache, datum, 0) {
+            Ok(b) if b.layers.len() >= 8 => {
+                width = b.width as usize;
+                height = b.height as usize;
+                let unit = |p: &[u8]| p.iter().map(|&c| c as f32 / 255.0).collect::<Vec<_>>();
+                texels = (0..width * height)
+                    .map(|t| {
+                        let mut sh: Sh = [[0.0; 3]; 4];
+                        let mut lit = false;
+                        for (i, c) in sh.iter_mut().enumerate() {
+                            let f = unit(&b.layers[2 * i].rgba[t * 4..t * 4 + 4]);
+                            let s = unit(&b.layers[2 * i + 1].rgba[t * 4..t * 4 + 4]);
+                            let k = scales[i] * f[3] * s[3];
+                            lit |= f[3] > 0.0;
+                            *c = std::array::from_fn(|ch| ((f[ch] + s[ch] - 0.5) * 2.0 - 1.0) * k);
+                        }
+                        lit.then_some(sh)
+                    })
+                    .collect();
+            }
+            Ok(b) => notes.push(format!("the coefficient bitmap has {} layers, not the eight packed ones", b.layers.len())),
+            Err(e) => notes.push(format!("the coefficient bitmap did not decode: {e}")),
+        }
+    }
+
+    // The atlas-lit instances' own lightmap coordinates: the render
+    // geometry's per-instance block (+0x70, 16 bytes, i16 vertex buffer at
+    // +0x0C). Its entries with a buffer belong to the atlas-lit instances in
+    // order (guardian: 45 of 51 entries, every vertex count matching).
+    let uv_buffers: Vec<i16> = {
+        let tag = cache.tag(lightmap).ok_or_else(|| Error::Format("the lightmap BSP has no data".into()))?;
+        tag.root.at(0x130).block(0x70, 0x10).iter().map(|e| e.i16(0x0C)).filter(|&v| v >= 0).collect()
+    };
+    let view: Option<ResourceView> = cache.resource_of(lightmap, "render_geometry_api_resource_definition")?;
+    let root = view.as_ref().and_then(|v| v.root());
+    let mut decoded = 0;
+    let mut next_uv = 0;
+    let instances = instance_refs
+        .iter()
+        .map(|&(atlas, bucket)| {
+            if bucket >= 0 {
+                if let Some(sh) = root.and_then(|r| buckets.get(bucket as usize).and_then(|&vb| vertex_light(r, vb))) {
+                    decoded += 1;
+                    return InstanceLight::Vertices(sh);
+                }
+            }
+            if atlas >= 0 {
+                let uv = uv_buffers.get(next_uv).and_then(|&vb| root.and_then(|r| lightmap_uv(r, vb)));
+                next_uv += 1;
+                InstanceLight::Atlas(uv)
+            } else {
+                InstanceLight::None
+            }
+        })
+        .collect::<Vec<_>>();
+    let wanted = instance_refs.iter().filter(|r| r.1 >= 0).count();
+    if decoded < wanted {
+        notes.push(format!("{} of {wanted} instances' per-vertex light did not decode", wanted - decoded));
+    }
+    Ok(Light { width, height, texels, instances, notes })
+}
+
+/// How bright a lightmap page is drawn for irradiance `e`: a soft
+/// shoulder (`1 - exp(-e x EXPOSURE)`) so sunlit faces approach white
+/// without clipping, then gamma encoded as the other games' pages are.
+pub const EXPOSURE: f32 = 0.6;
+
+pub fn page_value(e: [f32; 3]) -> [u8; 3] {
+    e.map(|v| ((1.0 - (-v.max(0.0) * EXPOSURE).exp()).powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
+/// The atlas page, baked from the coefficients and the surfaces' own
+/// normals: each triangle drawn in its lightmap coordinates, the normal
+/// interpolated across it, the texel's irradiance for that normal.
+pub struct AtlasPage<'a> {
+    light: &'a Light,
+    sum: Vec<[f32; 4]>,
+}
+
+impl<'a> AtlasPage<'a> {
+    pub fn new(light: &'a Light) -> Self {
+        AtlasPage { light, sum: vec![[0.0; 4]; light.width * light.height] }
+    }
+
+    pub fn triangle(&mut self, uv: [[f32; 2]; 3], n: [[f32; 3]; 3]) {
+        let (w, h) = (self.light.width as f32, self.light.height as f32);
+        let p: [[f32; 2]; 3] = uv.map(|t| [t[0] * w - 0.5, t[1] * h - 0.5]);
+        let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        let lo = |k: usize| p.iter().map(|q| q[k]).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
+        let hi = |k: usize, m: f32| p.iter().map(|q| q[k]).fold(f32::MIN, f32::max).ceil().min(m - 1.0).max(0.0) as usize;
+        let (x0, x1, y0, y1) = (lo(0), hi(0, w), lo(1), hi(1, h));
+        if x1 < x0 || y1 < y0 || (x1 - x0) * (y1 - y0) > 1 << 20 {
+            return;
+        }
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let (px, py) = (x as f32, y as f32);
+                let bary = if area.abs() < 1e-9 {
+                    [1.0 / 3.0; 3]
+                } else {
+                    let e = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (py - a[1]) - (px - a[0]) * (b[1] - a[1]);
+                    [e(p[1], p[2]) / area, e(p[2], p[0]) / area, e(p[0], p[1]) / area]
+                };
+                // Texels a little outside still take the triangle's light,
+                // so the chart's edge texels are filled.
+                if bary.iter().any(|&b| b < -0.25) {
+                    continue;
+                }
+                let t = y * self.light.width + x;
+                let Some(sh) = self.light.texels[t].as_ref() else { continue };
+                let inside = bary.iter().all(|&b| b >= 0.0);
+                let wgt = if inside { 1.0 } else { 0.05 };
+                let nn: [f32; 3] = std::array::from_fn(|k| bary[0] * n[0][k] + bary[1] * n[1][k] + bary[2] * n[2][k]);
+                let l = (nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]).sqrt().max(1e-6);
+                let e = irradiance(sh, nn.map(|v| v / l));
+                let s = &mut self.sum[t];
+                for k in 0..3 {
+                    s[k] += e[k] * wgt;
+                }
+                s[3] += wgt;
+            }
+        }
+    }
+
+    /// The page (RGBA8) and the mean irradiance over its baked texels.
+    /// Texels no triangle reached take their baked neighbours' light.
+    pub fn finish(self) -> (u32, u32, Vec<u8>, [f32; 3]) {
+        let (w, h) = (self.light.width, self.light.height);
+        let mut e: Vec<Option<[f32; 3]>> = self.sum.iter().map(|s| (s[3] > 0.0).then(|| [s[0] / s[3], s[1] / s[3], s[2] / s[3]])).collect();
+        let baked: Vec<[f32; 3]> = e.iter().flatten().copied().collect();
+        let mean: [f32; 3] = if baked.is_empty() {
+            [1.0; 3]
+        } else {
+            std::array::from_fn(|k| baked.iter().map(|c| c[k]).sum::<f32>() / baked.len() as f32)
+        };
+        for _ in 0..4 {
+            let from = e.clone();
+            for y in 0..h {
+                for x in 0..w {
+                    if from[y * w + x].is_some() {
+                        continue;
+                    }
+                    let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+                    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                            continue;
+                        }
+                        if let Some(c) = from[ny as usize * w + nx as usize] {
+                            for k in 0..3 {
+                                sum[k] += c[k];
+                            }
+                            n += 1.0;
+                        }
+                    }
+                    if n > 0.0 {
+                        e[y * w + x] = Some(sum.map(|v| v / n));
+                    }
+                }
+            }
+        }
+        let fill = page_value(mean);
+        let rgba = e
+            .iter()
+            .flat_map(|c| {
+                let v = c.map(page_value).unwrap_or(fill);
+                [v[0], v[1], v[2], 255]
+            })
+            .collect();
+        (w as u32, h as u32, rgba, mean)
+    }
+}
+
+/// A page of per-vertex light: each triangle a 2 x 2 cell whose texels hold
+/// its three vertices' light at three corners and the fourth corner's by
+/// extrapolation, so the bilinear filter, sampled between the texel
+/// centres, gives exactly the light interpolated across the triangle.
+pub struct VertexPage {
+    pub width: usize,
+    pub height: usize,
+    cells: Vec<[[f32; 3]; 3]>,
+}
+
+impl VertexPage {
+    const CELLS_PER_ROW: usize = 1024;
+
+    /// A page with room for `triangles` cells.
+    pub fn new(triangles: usize) -> Self {
+        let rows = triangles.div_ceil(Self::CELLS_PER_ROW).max(1);
+        VertexPage { width: Self::CELLS_PER_ROW * 2, height: (rows * 2).next_power_of_two(), cells: Vec::with_capacity(triangles) }
+    }
+
+    /// Add a triangle's three vertex irradiances; the lightmap coordinate
+    /// of each of its corners.
+    pub fn triangle(&mut self, e: [[f32; 3]; 3]) -> [[f32; 2]; 3] {
+        let k = self.cells.len();
+        self.cells.push(e);
+        let (cx, cy) = ((k % Self::CELLS_PER_ROW) * 2, (k / Self::CELLS_PER_ROW) * 2);
+        let at = |x: usize, y: usize| [(x as f32 + 0.5) / self.width as f32, (y as f32 + 0.5) / self.height as f32];
+        [at(cx, cy), at(cx + 1, cy), at(cx, cy + 1)]
+    }
+
+    pub fn finish(&self) -> Vec<u8> {
+        let mut rgba = vec![0u8; self.width * self.height * 4];
+        let mut put = |x: usize, y: usize, c: [u8; 3]| {
+            let i = (y * self.width + x) * 4;
+            rgba[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        };
+        for (k, e) in self.cells.iter().enumerate() {
+            let (cx, cy) = ((k % Self::CELLS_PER_ROW) * 2, (k / Self::CELLS_PER_ROW) * 2);
+            // The page holds encoded values, so the cell is laid out in them.
+            let v = e.map(page_value).map(|c| c.map(|b| b as f32));
+            let d: [u8; 3] = std::array::from_fn(|ch| (v[1][ch] + v[2][ch] - v[0][ch]).round().clamp(0.0, 255.0) as u8);
+            let b = |c: [f32; 3]| c.map(|x| x as u8);
+            put(cx, cy, b(v[0]));
+            put(cx + 1, cy, b(v[1]));
+            put(cx, cy + 1, b(v[2]));
+            put(cx + 1, cy + 1, d);
+        }
+        rgba
+    }
+}

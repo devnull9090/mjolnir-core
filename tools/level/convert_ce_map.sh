@@ -121,7 +121,7 @@ else
   stager="$("$mjolnir" cache info --field stager "$src" 2>/dev/null | tr -d '\r' || true)"
   case "$stager" in
     blam-cache)
-      echo "== 1/6 staging $src (Halo 2: mjolnir cache stage)"
+      echo "== 1/6 staging $src (mjolnir cache stage)"
       "$mjolnir" cache stage "$src" --out "$staging" --replace
       ;;
     none)
@@ -152,6 +152,10 @@ fi
 # itself, the lightmap solver is CE's radiosity, the foliage follows CE's
 # detail maps) run for Halo 1 only.
 source_game="$(python -c "import json,sys; print(json.load(open(sys.argv[1])).get('source', 'halo_ce'))" "$staging/manifest.json" | tr -d '\r')"
+# Halo 2 and Halo 3 stagings (mjolnir cache stage) share the pipeline's
+# defaults; the steps built on Halo 2's own tags stay Halo 2's.
+cache_staged=0
+case "$source_game" in halo2_mcc|halo3_mcc) cache_staged=1 ;; esac
 name="$(basename "$(cd "$staging" && pwd)")"
 [ "$name" = "staging" ] && name="$(basename "$src" .map)"
 # Custom maps carry spaces and capitals ("Yoyorast Island V2.map"); the name
@@ -273,7 +277,7 @@ if [ "$cook" = "1" ]; then
   lightmaps_args=()
   # Halo 2 keeps its own lightmap pages: the solver is CE's radiosity.
   lightmap_default=auto
-  [ "$source_game" = halo2_mcc ] && lightmap_default=0
+  [ "$cache_staged" = 1 ] && lightmap_default=0
   lightmap_scale="${LIGHTMAP_SCALE:-$lightmap_default}"
   read -r -a lightmap_extra <<< "${LIGHTMAP_ARGS:-}"
   if [ "$lightmap_scale" != "0" ]; then
@@ -306,7 +310,7 @@ if [ "$cook" = "1" ]; then
     # texels), which the bake's default 16x would each take to 2,048: at most
     # 4x keeps them within 512.
     bake_default=""
-    [ "$source_game" = halo2_mcc ] && bake_default="--max-scale 4"
+    [ "$cache_staged" = 1 ] && bake_default="--max-scale 4"
     read -r -a bake_extra <<< "${BAKE_ARGS:-$bake_default}"
     "$examples/lightmap_bake" "$out/scene.gltf" "$size_page" "$out/bake" --ao-rays 64 "${sun_args[@]}" "${bake_extra[@]}" | sed 's/ -> .*//'
   fi
@@ -389,7 +393,7 @@ if [ "$cook" = "1" ]; then
   # Coldsnap's snow in 14 million blades of grass (2026-10-13). Off by
   # default for Halo 2, whose shaders have no CE detail maps to read.
   foliage_default=1
-  [ "$source_game" = halo2_mcc ] && foliage_default=0
+  [ "$cache_staged" = 1 ] && foliage_default=0
   if [ "${FOLIAGE:-$foliage_default}" != "0" ]; then
   sea="$(python -c "import json,sys; w=[e for e in json.load(open(sys.argv[1])) if e['mesh'].split('.')[0].endswith('_Water')]; print(w[0]['pos'][2] if w else '')" "$out/terrain.json")"
   sea="${sea%%[[:space:]]}"

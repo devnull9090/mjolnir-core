@@ -74,7 +74,7 @@ pub struct PackArgs {
     /// The game the map comes from, `halo1` or `halo2`, for the hub's game
     /// filter; the staging manifest's `game` by default (a Halo 2
     /// conversion's says `halo2`), else `halo1`.
-    #[arg(long, value_parser = ["halo1", "halo2"])]
+    #[arg(long, value_parser = ["halo1", "halo2", "halo3"])]
     pub game: Option<String>,
     /// The catalog's size: `small`, `medium` or `large`.
     #[arg(long, value_parser = ["small", "medium", "large"])]
@@ -320,7 +320,7 @@ fn staged_game(dir: &Path) -> Option<String> {
     let bytes = std::fs::read(dir.join("staging").join("manifest.json")).ok()?;
     let manifest: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     match manifest.get("game")?.as_str()? {
-        g @ ("halo1" | "halo2") => Some(g.to_string()),
+        g @ ("halo1" | "halo2" | "halo3") => Some(g.to_string()),
         _ => None,
     }
 }
@@ -433,7 +433,11 @@ fn pack(a: PackArgs) -> Result<()> {
         Some(g) => g.clone(),
         None => staged_game(&a.dir).unwrap_or_else(|| "halo1".into()),
     };
-    let prefix = if game == "halo2" { "h2" } else { "ce" };
+    let prefix = match game.as_str() {
+        "halo2" => "h2",
+        "halo3" => "h3",
+        _ => "ce",
+    };
     let slug = a
         .slug
         .clone()

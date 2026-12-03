@@ -21,8 +21,9 @@
 //! Custom Edition 609, Halo 2 Xbox and Vista 8.
 //!
 //! The conversion pipeline branches on [`Identity::stager`]: every Halo 1
-//! build goes through halo2ue (HalcyonRing), Halo 2 MCC through this crate's
-//! [`crate::h2`], and the other games are refused by name.
+//! build goes through halo2ue (HalcyonRing), Halo 2 and Halo 3 MCC through
+//! this crate's [`crate::h2`] and [`crate::h3`], and the other games are
+//! refused by name.
 
 use std::fmt;
 
@@ -132,7 +133,7 @@ impl Identity {
             // memory base (tools/level, proto_rad); a retail MCC or Xbox map
             // still fails inside it, as it always has.
             (Game::Halo1, _) => Some("halo2ue"),
-            (Game::Halo2, Build::Mcc) => Some("blam-cache"),
+            (Game::Halo2 | Game::Halo3, Build::Mcc) => Some("blam-cache"),
             _ => None,
         }
     }

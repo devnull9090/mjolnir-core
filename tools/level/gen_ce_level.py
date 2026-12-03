@@ -36,6 +36,7 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TAG_MAP = os.path.join(ROOT, "defs", "level", "ce-tag-map.json")
 # Halo 2 stagings (mjolnir cache stage) name Halo 2 tag paths.
 H2_TAG_MAP = os.path.join(ROOT, "defs", "level", "h2-tag-map.json")
+H3_TAG_MAP = os.path.join(ROOT, "defs", "level", "h3-tag-map.json")
 PALETTE_MAP = os.path.join(ROOT, "defs", "level", "palette-map.json")
 
 # Per canvas: the blank level whose environment and clear list strip the
@@ -218,6 +219,17 @@ STOCK_TITLES = {
 # The menu names of Halo 2's multiplayer maps, by scenario name: several
 # differ from the file (deltatap is Sanctuary), and beavercreek is Beaver
 # Creek here, not CE's Battle Creek.
+# Halo 3's multiplayer maps by the name their cache files carry.
+H3_TITLES = {
+    "armory": "Rat's Nest", "bunkerworld": "Standoff", "chill": "Narrows", "chillout": "Cold Storage",
+    "construct": "Construct", "cyberdyne": "The Pit", "deadlock": "High Ground", "descent": "Assembly",
+    "docks": "Longshore", "fortress": "Citadel", "ghosttown": "Ghost Town", "guardian": "Guardian",
+    "isolation": "Isolation", "lockout": "Blackout", "midship": "Heretic", "riverworld": "Valhalla",
+    "salvation": "Epitaph", "sandbox": "Sandbox", "shrine": "Sandtrap", "sidewinder": "Avalanche",
+    "snowbound": "Snowbound", "spacecamp": "Orbital", "warehouse": "Foundry", "zanzibar": "Last Resort",
+    "s3d_edge": "Edge", "s3d_turf": "Icebox", "s3d_waterfall": "Waterfall",
+}
+
 H2_TITLES = {
     "ascension": "Ascension", "backwash": "Backwash", "beavercreek": "Beaver Creek",
     "burial_mounds": "Burial Mounds", "coagulation": "Coagulation", "colossus": "Colossus",
@@ -230,7 +242,11 @@ H2_TITLES = {
 
 # The game a staging came from (its manifest's `source`): which tag map and
 # menu names apply, and what the description says.
-SOURCE_GAMES = {"halo_ce": "Halo: Combat Evolved", "halo2_mcc": "Halo 2"}
+SOURCE_GAMES = {"halo_ce": "Halo: Combat Evolved", "halo2_mcc": "Halo 2", "halo3_mcc": "Halo 3"}
+
+# Stagings `mjolnir cache stage` writes (Halo 2 and Halo 3, MCC): they share
+# the Halo 2 stager's vocabulary, tag map and pipeline defaults.
+CACHE_STAGED = ("halo2_mcc", "halo3_mcc")
 
 
 # Halo 2's planar fog over what no surface covers (docs/h2_map_conversion.md,
@@ -1287,7 +1303,7 @@ def sky_and_weather(placement, staging, to_ue=None):
     # Halo 2's atmospheric fog covers its sky too: at full density
     # (Backwash's swamp, opaque at 20 world units) everything past the
     # opaque distance is the fog's colour, the black sky dome included.
-    halo2_opaque = staging_source(staging) == "halo2_mcc" and fog.get("max_density", 0) >= 0.99
+    halo2_opaque = staging_source(staging) in CACHE_STAGED and fog.get("max_density", 0) >= 0.99
     if (sky and fog.get("color") and fog.get("max_density", 0) > 0
             and (halo2_opaque or (not sky.get("model") and cefog.get("sky_clusters", 0) > 0))):
         out["sky_fog"] = {"color": [round(srgb_to_linear(c), 6) for c in fog["color"]],
@@ -1498,7 +1514,7 @@ def ambient_sounds(sounds_dir, root, to_ue):
                 out.append((track, snd))
         return out
 
-    halo2 = manifest.get("source") == "halo2_mcc"
+    halo2 = manifest.get("source") in CACHE_STAGED
     lift = 10 ** (H2_AMBIENT_LIFT_DB / 20) if halo2 else 1.0
 
     def detail_sounds(lsnd, **where):
@@ -1819,7 +1835,7 @@ def main():
     seat(placement, a.staging, log=lambda *_: None)
     t = json.load(open(a.transform))
     source = staging_source(a.staging)
-    tag_map = json.load(open(a.tag_map or (H2_TAG_MAP if source == "halo2_mcc" else TAG_MAP)))
+    tag_map = json.load(open(a.tag_map or {"halo2_mcc": H2_TAG_MAP, "halo3_mcc": H3_TAG_MAP}.get(source, TAG_MAP)))
     # Every type the bake knows: it adds what the canvas palette lacks.
     palette = json.load(open(PALETTE_MAP))
     canvas = t["canvas"].upper()
@@ -1858,7 +1874,7 @@ def main():
     # game types the CE or Halo 2 starts there list (spawn_plan). CTF gives
     # each start a team; the CTF variant sets the spawn points' teams by
     # label (blam-megalo ctf.rs), and they stay neutral in every other game.
-    halo2 = source == "halo2_mcc"
+    halo2 = source in CACHE_STAGED
     object_sets = {}
     plan, spawn_sets = spawn_plan(placement["player_starts"], halo2, object_sets)
     seen, starts, spawns = set(), [], []
@@ -2152,7 +2168,7 @@ def main():
         else:
             dropped[f"netgame flag {f['type']}"] += 1
     objectives, objective_modes = objective_objects(
-        markers, hill_flags_for("halo2" if source == "halo2_mcc" else "halo1"))
+        markers, hill_flags_for("halo2" if source in CACHE_STAGED else "halo1"))
 
     # Halo 2's turning parts as the simulation's own machines (h2_machines.py),
     # at the parts' places and full rotation (Zanzibar's flywheels are
@@ -2190,10 +2206,11 @@ def main():
     texture_root = (f"/Game/MJOLNIR/Maps/{a.code.upper()}" if a.code else f"/Game/MJOLNIR/Levels/{name}") + "/Textures"
     flares = flare_decor(placement, texture_root, to_ue)
     decor.extend(flares)
-    decals = decal_decor(placement, scene, texture_root, delta) if source == "halo2_mcc" else []
+    decals = decal_decor(placement, scene, texture_root, delta) if source in CACHE_STAGED else []
     decor.extend(decals)
 
-    title = a.title or (H2_TITLES if source == "halo2_mcc" else STOCK_TITLES).get(name, name)
+    titles = {"halo2_mcc": H2_TITLES, "halo3_mcc": H3_TITLES}.get(source, STOCK_TITLES)
+    title = a.title or titles.get(name, name)
     level = {
         "schema_version": 1,
         "name": name,
@@ -2207,7 +2224,7 @@ def main():
             "spawns, vehicles and weapons from the CE scenario."
         ),
         # The game the map comes from (the menus' and the hub's game filter).
-        "game": "halo2" if source == "halo2_mcc" else "halo1",
+        "game": {"halo2_mcc": "halo2", "halo3_mcc": "halo3"}.get(source, "halo1"),
         "canvas": {"scenario": canvas, "origin": [0, 0, 0]},
         # Started under the Megalo engine by MJOLNIRLevelLoader's native half.
         "multiplayer": True,
@@ -2227,7 +2244,7 @@ def main():
         "environment": {**environment(blank["environment"], placement, scene, a.staging, bake,
                                       f"/Game/MJOLNIR/Maps/{a.code.upper()}" if a.code else None),
                         **sky_and_weather(placement, a.staging, to_ue),
-                        **({"haze": fill} if (fill := h2_fog_fill(a.staging, to_ue) if source == "halo2_mcc" else None)
+                        **({"haze": fill} if (fill := h2_fog_fill(a.staging, to_ue) if source in CACHE_STAGED else None)
                            else {}),
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
