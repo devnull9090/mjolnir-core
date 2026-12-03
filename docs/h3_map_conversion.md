@@ -90,6 +90,27 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   vocabulary: the shapes whose physics model material names a phantom type
   (MCC's 64-bit shape records), the push towards and along a render model
   marker. Guardian: both man cannons, the minilift and eight small pulls.
+  blue at 7, sandbox's near black at 0.25. Nothing reads them yet.
+- **Sounds.** `sounds_out/sounds.json` and its WAVs are written in the Halo 2
+  stager's vocabulary, so `build_ce_sounds.py` and `gen_ce_level.py` take
+  them with no Halo 3 code of their own. MCC keeps no sample data in the
+  map: every `snd!` permutation names an entry in the FMOD banks
+  (`halo3/fmod/pc/sfx.fsb`, then the language banks), found by id through
+  the bank's `.info` index. The samples are FMOD Vorbis, decoded with
+  vgmstream (`MJ_VGMSTREAM`, else `vgmstream-cli` on the PATH, else the voice
+  tools' copy). Without it, staging notes that sounds were skipped. What
+  is staged:
+  - placed sound scenery, with its distance overrides
+  - looping sounds attached to placed scenery, machines and crates, at
+    their markers
+  - the BSP's background sound for each cluster
+  - each looping sound's tracks, plus the detail sounds played at random
+    around it
+
+  Quad and 5.1 samples fold to stereo. A sound with no distances of its
+  own takes its class's. Results: guardian has 17 sounds (10 loops, 21
+  emitters, 2 background loops over 26 clusters); zanzibar has 25 sounds
+  (21 loops, 95 emitters, 5 background loops over 36 clusters).
 - `manifest.json` says `"source": "halo3_mcc"`, `"game": "halo3"`.
 
 ## Shaders
@@ -279,8 +300,13 @@ object or scenario input or range is not driven by time and stays still.
   sun is on the horizon (pitch 0), as its sky's disc is. When the entry has
   a sun, it replaces the sun `gen_ce_level.py` would derive from the
   lightmap. No outdoor ambient is staged.
-- **Sounds, machines, effects** are not read. A lift's push is the tag's;
-  riding one in game is not yet checked.
+- **Sounds, still open.** Class gains are not converted: the MCC class
+  tag reads -64 dB on the ambient classes, which cannot be the level they
+  play at. Loops scaled by a function (`phantom_power`, `audio`) are skipped,
+  as Halo 2's are. Sounds on controls, on effects and in device scripts are
+  not staged. A one-shot can be staged with `Sounds::sound(tag, false)`.
+- **Machines, effects** are not read. A lift's push is the tag's; riding
+  one in game is not yet checked.
 - The steps built on Halo 2's tags (turning machines, doors, breakable
   props, planar fog) do not run for Halo 3.
 - The lobby's map picker and the hub know two games; a Halo 3 level's

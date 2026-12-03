@@ -722,6 +722,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         }
     }
     write_json(&dir.join("placement.json"), &placement)?;
+    summary.notes.extend(crate::h3::sound::stage(cache, dir)?);
 
     let mut materials = serde_json::Map::new();
     for sh in shaders {
