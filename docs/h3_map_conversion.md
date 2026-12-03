@@ -58,6 +58,23 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   world origin at that scale instead of pushing its nearest layer out to
   `--sky-radius`. It also writes no `scene_sky.origin.json` for such a
   sky, so its sections do not follow the camera as a CE backdrop's do.
+- **Sky light.** The engine lights a sky object by the sky render model's
+  own light (`crates/blam-cache/src/h3/sky.rs`): 200 samples of the sky
+  at +0xE8 (direction, linear colour, solid angle 4π/200; the sun one more
+  with a tiny solid angle) and their projection onto second-order
+  spherical harmonics at +0xF4/+0x134/+0x174 (red, green, blue; the x and
+  y terms' signs flipped). Projecting the samples gives the stored floats
+  on Zanzibar and Guardian. The samples are the sky as it looks, so a sky
+  surface with no texture of its own (Zanzibar's white `constant_color`
+  dome) gets a texture baked over its texture coordinates from them
+  (`<sky>__sky_dome.png`), scaled so the brightest direction (the sun left
+  out) is white, and is not fogged again. Every other lit sky surface (a
+  shader with a material model and no self-illumination) gets a copy of
+  its base (`<base>__sky_lit.png`) brightened by the probe's light on its
+  faces (their mean by area, on the same scale, times its
+  `diffuse_coefficient`). Halograms and glowing surfaces keep their
+  own colour. The light is one value per surface, so a cloud card lit
+  from one side is no brighter there than on the other.
 - **Sun.** The sky entry's `lights` hold one sun from the scenario's
   atmosphere tag (`skya`). Its first setting gives the pitch and yaw towards
   the sun in degrees (written in radians), plus a colour and an intensity.
@@ -101,7 +118,11 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   carries `fogs_sky` and `sky_density`: one minus the transmission of the
   air column straight above the players (each coefficient times its height
   scale), the least fog any part of the sky gets. Guardian 0.83, sandbox
-  0.74. `ce_material_spec.py` fogs sky materials at that density.
+  0.74. `ce_material_spec.py` fogs sky materials at that density, except a
+  dome coloured from the sky's own samples (see Sky light), which already
+  show the atmosphere. The engine itself fogs the sky at the setting's
+  maximum distance (+0x40, 65536 wu on most maps, Sandbox's first 4000),
+  not along the column; that is not modelled.
 - **Lifts.** Man cannons, lifts and other pushing phantoms
   (`crates/blam-cache/src/h3/phantom.rs`) in the Halo 2 `lifts`
   vocabulary: the shapes whose physics model material names a phantom type
