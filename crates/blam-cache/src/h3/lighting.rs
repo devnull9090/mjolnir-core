@@ -240,12 +240,22 @@ pub fn read(cache: &mut Cache, lightmap: u32) -> Result<Light, Error> {
 }
 
 /// How bright a lightmap page is drawn for irradiance `e`: a soft
-/// shoulder (`1 - exp(-e x EXPOSURE)`) so sunlit faces approach white
-/// without clipping, then gamma encoded as the other games' pages are.
+/// shoulder (`1 - exp(-y x EXPOSURE)`) on the light's luminance y, so
+/// sunlit faces approach white without clipping, every channel scaled by
+/// the same factor, then gamma encoded as the other games' pages are.
+///
+/// The shoulder is taken on luminance, not per channel: per channel it
+/// presses the brighter channels down more than the dim ones, so bright
+/// coloured light loses its hue. (Guardian's interiors sit low on the
+/// curve: their page's green to red went only from 1.10 to 1.11.) A
+/// channel the shared factor takes past 1 stops at 1.
 pub const EXPOSURE: f32 = 0.6;
 
 pub fn page_value(e: [f32; 3]) -> [u8; 3] {
-    e.map(|v| ((1.0 - (-v.max(0.0) * EXPOSURE).exp()).powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8)
+    let e = e.map(|v| v.max(0.0));
+    let y = 0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2];
+    let scale = if y > 1e-6 { (1.0 - (-y * EXPOSURE).exp()) / y } else { EXPOSURE };
+    e.map(|v| ((v * scale).min(1.0).powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
 /// The atlas page, baked from the coefficients and the surfaces' own
