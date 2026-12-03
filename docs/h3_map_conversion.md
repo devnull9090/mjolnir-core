@@ -38,17 +38,24 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   placed by its node's rest pose. Its shaders are built by the same material
   code as the BSP's and listed in the same `materials.json`. Objective
   markers (crates limited to one game type), pickups and vehicles are not
-  staged as fixed props. Guardian stages 47 models, zanzibar 157, sandbox 134.
+  staged as fixed props. Placements given a model, sky included: guardian
+  47 (25 distinct models), zanzibar 157 (42), sandbox 134 (34).
 - **Sky.** `{"kind": "sky", "world_scale": 1.0, ...}`. A Halo 3 sky is
   modelled around the map at world scale: guardian's trees stand 25 wu
   from the origin, and zanzibar's water and near islands start at 9 wu and
   reach 36 km. `merge_ce_scene.py` draws a sky with `world_scale` about the
   world origin at that scale instead of pushing its nearest layer out to
-  `--sky-radius`. The entry's `lights` hold one sun from the scenario's
-  atmosphere tag (`skya`). Its first setting gives yaw and pitch in degrees
-  (written in radians), colour and intensity. `gen_ce_level.py` aims the sun
-  from it. Measured values: guardian 56/30 at 0.95, zanzibar 40/175 at 7,
-  sandbox 0/320 at 0.25.
+  `--sky-radius`. It also writes no `scene_sky.origin.json` for such a
+  sky, so its sections do not follow the camera as a CE backdrop's do.
+- **Sun.** The sky entry's `lights` hold one sun from the scenario's
+  atmosphere tag (`skya`). Its first setting gives the pitch and yaw towards
+  the sun in degrees (written in radians), plus a colour and an intensity.
+  `gen_ce_level.py` aims the sun from it. Pitch/yaw: guardian 56/30,
+  zanzibar 40/175, sandbox 0/320. The direction matches the sky model's
+  own sun disc: zanzibar's disc sits at 37° up and azimuth 173°, and
+  sandbox's at 3° up and 321°. Guardian's sky has no disc. The colour and
+  intensity look like the atmosphere's tint, not the sun's: zanzibar's is
+  blue at 7, sandbox's near black at 0.25. Nothing reads them yet.
 - `manifest.json` says `"source": "halo3_mcc"`, `"game": "halo3"`.
 
 ## Not yet done
@@ -73,13 +80,12 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
 - **Models, still open.** Weapons, vehicles and equipment are not staged.
   Machines (zanzibar's wheel, gate and barricade) draw as still props.
   Instanced meshes inside a model (placed by the model's instance block) are
-  not drawn. Skinned meshes draw as stored, in the rest pose, and only the
+  not drawn; no model on guardian, zanzibar or sandbox has any. Skinned meshes draw as stored, in the rest pose, and only the
   first permutation of each region is drawn.
-- **Sun.** It is taken from the first atmosphere setting only and has not
-  been checked against the lightmap's light direction. Sandbox's first
-  setting has pitch 0, a sun on the horizon. When the entry has a sun it
-  replaces the sun `gen_ce_level.py` would derive from the lightmap. No
-  outdoor ambient is staged.
+- **Sun, still open.** Only the first atmosphere setting is read. Sandbox's
+  sun is on the horizon (pitch 0), as its sky's disc is. When the entry has
+  a sun, it replaces the sun `gen_ce_level.py` would derive from the
+  lightmap. No outdoor ambient is staged.
 - **Decals, sounds, fog, machines, effects** are not read.
 - Glass, water, decal and other non-opaque shader families go through the
   one opaque/masked/blended summary; none has a master of its own yet.
