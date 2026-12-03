@@ -222,6 +222,17 @@ fn illum_gain(sh: &Shader, suffix: &str) -> [f32; 3] {
     scaled(c, i).map(|v| v.clamp(0.0, MAX_GAIN))
 }
 
+/// An alpha-blended surface that the light falls on (a chain-link fence,
+/// palm fronds, a sign): a lit material model and no self-illumination.
+/// CE's chicago is unlit, which would draw it at full brightness; it is
+/// drawn as an environment shader cut at half its base map's alpha instead.
+fn lit_alpha_blend(sh: &Shader) -> bool {
+    sh.blend_mode == 3
+        && set(sh, "base_map").is_some()
+        && !matches!(sh.option("material_model"), None | Some("none"))
+        && matches!(sh.option("self_illumination"), None | Some("off"))
+}
+
 pub fn convert(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let mut out = match sh.group.as_str() {
         "rmtr" => terrain(sh, st),
@@ -229,6 +240,7 @@ pub fn convert(sh: &Shader, st: &mut dyn Stager) -> Converted {
         "rmd" => decal(sh, st),
         "rmhg" | "rmcs" if sh.blend_mode != 0 => chicago(sh, st),
         _ if sh.blend_mode != 0 && sh.option("material_model") == Some("glass") => glass(sh, st),
+        _ if lit_alpha_blend(sh) => surface(sh, st),
         _ if sh.blend_mode != 0 => chicago(sh, st),
         _ => surface(sh, st),
     };
@@ -294,6 +306,10 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
                 _ => notes.push(format!("shader {}: alpha test map not decoded; drawn opaque", sh.name)),
             }
         }
+    }
+    if lit_alpha_blend(sh) && alpha_mode == "OPAQUE" {
+        alpha_mode = "MASK";
+        notes.push(format!("shader {}: lit and alpha blended; cut at half its base map's alpha", sh.name));
     }
     let rel = |t: Option<&ShaderTexture>| t.map(|t| xform(t)[0] / base_scale[0]).unwrap_or(1.0);
     let detail_t = set(sh, "detail_map");
