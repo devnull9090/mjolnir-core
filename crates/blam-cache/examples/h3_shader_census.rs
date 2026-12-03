@@ -39,7 +39,9 @@ fn main() {
         if path.extension().and_then(|e| e.to_str()) != Some("map") || name == "shared" || name == "campaign" {
             continue;
         }
-        let Ok(cache) = Cache::open(Path::new(&path), None) else { continue };
+        let Ok(mut cache) = Cache::open(Path::new(&path), None) else { continue };
+        // Bitmaps whose texels H3_DUMP prints once the tags are walked.
+        let mut probe: Vec<(String, u32)> = Vec::new();
         for t in &cache.map.tags {
             if !bitmap::is_render_method(t.group) || t.offset.is_none() {
                 continue;
@@ -61,6 +63,12 @@ fn main() {
                 *g.textures.entry(tx.name.clone()).or_default() += 1;
             }
             *g.blend.entry(sh.blend_mode).or_default() += 1;
+            // The alpha test option against the compiled flag (bit 1), by
+            // blend mode.
+            if let Some(o) = sh.option("alpha_test") {
+                let key = format!("alpha_test {o}, flag bit 1 {}, blend {}", (sh.flags >> 1) & 1, sh.blend_mode);
+                *g.animations.entry(key).or_default() += 1;
+            }
             // Where an alpha-tested shader cuts: its base map's alpha, or a
             // map of its own.
             if let Some(cut) = sh.texture("alpha_test_map").filter(|_| sh.flags & 2 != 0) {
@@ -80,6 +88,9 @@ fn main() {
                 if sh.name.contains(&want) {
                     for t in &sh.textures {
                         println!("{} {} = {} [{}] {:?} {:?}", sh.name, t.name, t.bitmap, t.image, t.scale, t.offset);
+                        if let Some(d) = t.bitmap_datum {
+                            probe.push((format!("{} {}", sh.name, t.name), d));
+                        }
                     }
                     for (c, v) in &sh.constants {
                         println!("{} {c} = {v:?}", sh.name);
@@ -93,6 +104,19 @@ fn main() {
             if only == Some(&sh.group) {
                 let opts: Vec<String> = sh.options.iter().filter(|(_, o)| o != "off" && o != "none").map(|(c, o)| format!("{c}={o}")).collect();
                 listed.insert(sh.name.clone(), format!("[{name}] blend {} {}", sh.blend_mode, opts.join(" ")));
+            }
+        }
+        // Each dumped texture's channel means and alpha range.
+        for (label, d) in probe {
+            match bitmap::decode(&mut cache, d, 0) {
+                Ok(b) => {
+                    let img = &b.layers[0];
+                    let n = (img.rgba.len() / 4).max(1) as f64;
+                    let mean: Vec<String> = (0..4).map(|k| format!("{:.0}", img.rgba.iter().skip(k).step_by(4).map(|&v| v as f64).sum::<f64>() / n)).collect();
+                    let (lo, hi) = img.rgba.iter().skip(3).step_by(4).fold((255u8, 0u8), |(l, h), &a| (l.min(a), h.max(a)));
+                    println!("{label} texels {}x{} {} mean rgba {} alpha {lo}-{hi}", img.width, img.height, bitmap::dxgi_name(b.dxgi), mean.join(" "));
+                }
+                Err(e) => println!("{label} texels: {e}"),
             }
         }
     }

@@ -226,9 +226,14 @@ fn illum_gain(sh: &Shader, suffix: &str) -> [f32; 3] {
 /// palm fronds, a sign): a lit material model and no self-illumination.
 /// CE's chicago is unlit, which would draw it at full brightness; it is
 /// drawn as an environment shader cut at half its base map's alpha instead.
+/// Not when a map other than the base scrolls (a waterfall's colour running
+/// down its mask): CE's environment shader scrolls only its base, and the
+/// motion matters more than the light, so that stays a chicago.
 fn lit_alpha_blend(sh: &Shader) -> bool {
+    let other_scrolls = sh.textures.iter().any(|t| t.name != "base_map" && scroll(sh, &t.name).iter().any(Option::is_some));
     sh.blend_mode == 3
         && set(sh, "base_map").is_some()
+        && !other_scrolls
         && !matches!(sh.option("material_model"), None | Some("none"))
         && matches!(sh.option("self_illumination"), None | Some("off"))
 }
@@ -338,6 +343,9 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
         "shader_flags": 0,
         "base_map": base,
         "base_map_has_alpha": alpha_mode == "MASK",
+        // The albedo colour (`albedo_color`), which the base carries baked
+        // in; a constant-colour albedo is this colour alone.
+        "albedo_color": albedo_tint,
         "detail": {
             "function": 0,
             "primary": detail, "primary_scale": rel(detail_t),
@@ -349,8 +357,8 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
         "specular": {"flags": 0, "brightness": 0.0},
     });
     self_illum(sh, st, &mut summary, base_scale, &mut notes);
-    if let Some((facing, glancing)) = specular {
-        summary["specular"] = json!({"flags": 4, "brightness": 1.0, "perpendicular_color": facing, "parallel_color": glancing});
+    if let Some((facing, glancing, brightness)) = specular {
+        summary["specular"] = json!({"flags": 4, "brightness": brightness, "perpendicular_color": facing, "parallel_color": glancing});
     }
     if let Some(r) = reflection(sh, st) {
         summary["reflection"] = r;
@@ -392,13 +400,20 @@ fn bake_alpha(img: &mut Image, cut: &Image, ratio: [f32; 2], gain: [f32; 3]) {
     }
 }
 
-/// The lightmap specular's (facing, glancing) colours, or `None`.
-fn specular(sh: &Shader, base: Option<&ShaderTexture>, alpha_mode: &str, st: &mut dyn Stager) -> Option<([f32; 3], [f32; 3])> {
+/// The lightmap specular's (facing, glancing) colours and brightness, or
+/// `None`. Halo 3 weighs its specular by the light it reflects: the sun
+/// and point lights (`analytical_specular_contribution`) and the lightmap's
+/// own light (`area_specular_contribution`); CE's comes from the lightmap
+/// alone, so the brightness is their sum (0.55 at the defaults most
+/// shaders keep), at most 1.
+fn specular(sh: &Shader, base: Option<&ShaderTexture>, alpha_mode: &str, st: &mut dyn Stager) -> Option<([f32; 3], [f32; 3], f32)> {
     if sh.option("specular_mask") != Some("specular_mask_from_diffuse") || alpha_mode == "MASK" {
         return None;
     }
     let k = sh.constant("specular_coefficient").map(|c| c[0]).unwrap_or(0.0);
-    if !(k > 0.0) {
+    let part = |n: &str| sh.constant(n).map(|c| c[0].max(0.0)).unwrap_or(0.0);
+    let brightness = (part("analytical_specular_contribution") + part("area_specular_contribution")).min(1.0);
+    if !(k > 0.0) || !(brightness > 0.0) {
         return None;
     }
     let (facing, glancing) = match sh.option("material_model").unwrap_or("") {
@@ -413,11 +428,11 @@ fn specular(sh: &Shader, base: Option<&ShaderTexture>, alpha_mode: &str, st: &mu
     if facing.iter().chain(glancing.iter()).all(|&v| v <= 0.0) {
         return None;
     }
-    // A base map with no authored mask (alpha 1 everywhere) would shine
-    // all over.
+    // A base map with no authored mask (alpha above 0.97 everywhere, the
+    // Halo 2 staging's test) would shine all over.
     let img = st.pixels(base?)?;
-    let authored = img.rgba.chunks_exact(4).any(|p| p[3] < 250);
-    authored.then_some((facing, glancing))
+    let authored = img.rgba.chunks_exact(4).any(|p| p[3] < 248);
+    authored.then_some((facing, glancing, brightness))
 }
 
 /// Self-illumination into the summary's `self_illum`.
@@ -549,20 +564,19 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
                 maps.extend(base_map);
             }
             (illum, _) => {
-                if let Some(mut b) = base_map {
-                    if let Some(mut d) = detail {
-                        b["color_function"] = json!(3);
-                        b["alpha_function"] = json!(2);
-                        if illum.is_some() {
-                            d["color_function"] = json!(4);
-                        }
-                        maps.push(b);
+                // base x 2 detail x 2 second detail (Halo 3 doubles each
+                // detail, as CE's double multiply), plus the glow.
+                if let Some(b) = base_map {
+                    maps.push(b);
+                    let detail2 = map(st, "detail_map2", [1.0; 3], 0, 0);
+                    for d in [detail, detail2].into_iter().flatten() {
+                        let last = maps.last_mut().unwrap();
+                        last["color_function"] = json!(3);
+                        last["alpha_function"] = json!(2);
                         maps.push(d);
-                    } else {
-                        if illum.is_some() {
-                            b["color_function"] = json!(4);
-                        }
-                        maps.push(b);
+                    }
+                    if illum.is_some() {
+                        maps.last_mut().unwrap()["color_function"] = json!(4);
                     }
                 }
                 maps.extend(illum);
@@ -587,7 +601,7 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
         notes.push(format!("shader {} ({}, {mode}): no map to draw; drawn as nothing", sh.name, sh.group));
     }
     let mut flags = 4; // two-sided
-    if sh.flags & 2 != 0 {
+    if sh.flags & 2 != 0 || !matches!(option("alpha_test"), "" | "none" | "off") {
         flags |= 1;
     }
     let mut s = json!({
@@ -669,8 +683,14 @@ fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let faces = set(sh, "environment_map").and_then(|t| st.cube(t, [1.0; 3]));
     let ripple = set(sh, "wave_slope_array").and_then(|t| {
         st.mapped(t, "__ripple", &mut |img| {
+            // The array is r8g8 signed; as decoded its slopes average about
+            // +0.5 on both axes (a tilt no water has), so they are taken
+            // about their mean.
+            let n = (img.rgba.len() / 4).max(1) as f32;
+            let mean = |k: usize| img.rgba.iter().skip(k).step_by(4).map(|&v| v as f32).sum::<f32>() / n / 255.0;
+            let (mx, my) = (mean(0), mean(1));
             for p in img.rgba.chunks_exact_mut(4) {
-                let (sx, sy) = ((p[0] as f32 / 255.0 - 0.5) * 2.0, (p[1] as f32 / 255.0 - 0.5) * 2.0);
+                let (sx, sy) = ((p[0] as f32 / 255.0 - mx) * 2.0, (p[1] as f32 / 255.0 - my) * 2.0);
                 let n = [-sx, -sy, 1.0];
                 let l = (n[0] * n[0] + n[1] * n[1] + 1.0).sqrt();
                 for k in 0..3 {
