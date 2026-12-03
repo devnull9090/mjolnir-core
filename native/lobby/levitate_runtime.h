@@ -147,14 +147,16 @@ static void levitate_tick(void) {
         for (unsigned i = 0; i < count; i++) {
             if (!(bits[i / 8] & (1u << (i % 8)))) continue;
             unsigned char *slot = data + (size_t)i * 0x18, *object = *(unsigned char **)(slot + 0x10);
-            if (!object || *(uint32_t *)(object + 0x14) == UINT32_MAX || !(*(uint32_t *)(object + 0xdc) & 0x40)) continue;
-            int entry = *(int16_t *)(object + 0x1c), k = entry >= 0 && entry < LEVITATE_ENTRIES ? lv_track_of[entry] : -1;
+            if (!object || *(uint32_t *)(object + 0x14) == UINT32_MAX || !(*(uint32_t *)(object + 0xdc) & 0x40))
+                continue;
+            int entry = *(int16_t *)(object + 0x1c);
+            int k = entry >= 0 && entry < LEVITATE_ENTRIES ? lv_track_of[entry] : -1;
             if (k < 0) continue;
             if (!mv && !(mv = ((unsigned char *(*)(void))(lv_base + 0x32b600))())) return;
             if (!levitate_still_fixed(LEVITATE_ENTRY(mv, entry), lv_track[k].at)) continue;
             if (levitate_release_carried(object))
-                fireteam_log("levitate: entry %d's pickup %04x%04x is carried: no longer fixed, so it falls when dropped",
-                             entry, *(uint16_t *)slot, i);
+                fireteam_log("levitate: entry %d's pickup %04x%04x is carried, so it falls when dropped", entry,
+                             *(uint16_t *)slot, i);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         lv_tracked = 0;
