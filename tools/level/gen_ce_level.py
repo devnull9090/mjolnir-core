@@ -137,7 +137,9 @@ VEHICLE_VARIANTS = {}
 
 # The bake creates every placed object "at rest" (placement flag 0x20). This
 # override clears it, so an object placed above the floor falls into place
-# instead of hanging where it was put.
+# instead of hanging where it was put. On weapons and equipment the flag
+# that stays marks a levitating pickup: MJOLNIR Lobby makes its map variant
+# entry Fixed, so it floats where it was put (native/lobby/levitate_core.h).
 NOT_AT_REST = {"object data.placement flags": "0x0"}
 
 # Vehicles that start inside the floor at CE's height: Blood Gulch's
@@ -151,8 +153,9 @@ VEHICLE_LIFT_DEFAULT = 0.05
 
 # Weapons and equipment start this many wu over their CE height and fall into
 # place: created at rest at CE's height, the part of a weapon below its origin
-# stayed in the floor (playtest, 2026-10-03). Levitating powerups (CE's
-# `levitate` flag) stay at rest where CE put them.
+# stayed in the floor (playtest, 2026-10-03). Levitating pickups (CE's and
+# Halo 2's `levitate` flag) keep the at-rest flag at CE's height, and MJOLNIR
+# Lobby holds them there (#535).
 ITEM_LIFT = 0.05
 
 # On a slope, the ground under the rest of an item stands higher than the
