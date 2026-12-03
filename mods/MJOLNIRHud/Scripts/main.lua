@@ -1812,24 +1812,32 @@ local function applyTag(tag)
     pcall(function() tag:SetVisibility(show and NAVPOINT_SHOWN or COLLAPSED) end)
 end
 
+--- The name tag watch, once a session: each tag the game makes is tracked as
+--- it is made, and the tags already made are found with one walk of the
+--- object array (~20 ms). It takes a tick of its own (SetupBudget), the tick
+--- after the incident hook's: the widgets, which may try every tick for
+--- seconds while the world comes up, come after it. A try that fails waits
+--- a second.
+local nextTagWatchTry = 0
+local function armTagWatch()
+    if tagWatch or now() < nextTagWatchTry or not SetupBudget.take() then return end
+    nextTagWatchTry = now() + 1
+    tagWatch = pcall(function()
+        NotifyOnNewObject(NAVPOINT_CLASS, function(tag)
+            trackTag(tag)
+            ExecuteInGameThreadWithDelay(50, function()
+                if tag:IsValid() then applyTag(tag) end
+            end)
+        end)
+    end)
+    if tagWatch then
+        for _, tag in ipairs(FindAllOf("WBP_NavpointWidgetPlayer_C") or {}) do trackTag(tag) end
+    end
+end
+
 local function sweepTags()
     if now() < nextTagSweep then return end
     nextTagSweep = now() + 1
-    -- Arming walks the object array once for the tags already made: a tick
-    -- of its own (SetupBudget), or the next sweep's.
-    if not tagWatch and SetupBudget.take() then
-        tagWatch = pcall(function()
-            NotifyOnNewObject(NAVPOINT_CLASS, function(tag)
-                trackTag(tag)
-                ExecuteInGameThreadWithDelay(50, function()
-                    if tag:IsValid() then applyTag(tag) end
-                end)
-            end)
-        end)
-        if tagWatch then
-            for _, tag in ipairs(FindAllOf("WBP_NavpointWidgetPlayer_C") or {}) do trackTag(tag) end
-        end
-    end
     for address, tag in pairs(Tags) do
         if tag:IsValid() then applyTag(tag) else Tags[address] = nil end
     end
@@ -2273,6 +2281,8 @@ local function tick()
     end
     hookIncidents()
     Steps.mark("incident hook")
+    armTagWatch()
+    Steps.mark("name tag watch")
     ensureWidgets()
     Steps.mark("widgets")
     ensureFrameHook()

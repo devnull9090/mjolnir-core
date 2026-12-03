@@ -262,9 +262,11 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
         for _, i in ipairs(list) do raise(i[1], i[2], i[3], i[4], i[5]) end
         poll()
     end
-    -- One setup step a tick (SetupBudget): the incident hook, the feed, then
-    -- the board, each on a tick of its own at the same moment.
+    -- One setup step a tick (SetupBudget): the incident hook, the name tag
+    -- watch, the feed, then the board, each on a tick of its own at the same
+    -- moment.
     poll()
+    scheduled()
     scheduled()
     scheduled()
     -- The feed and the board by their class: other parts of the HUD make

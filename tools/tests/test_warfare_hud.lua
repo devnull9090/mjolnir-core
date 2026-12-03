@@ -270,7 +270,7 @@ do
     local env = setmetatable({
         playerController=function() return pc end, scenarioOf=function() return activeCode end,
         Hitches={poll=noop}, lastWorld=activeCode, Match=fixture,
-        hookIncidents=noop, ensureWidgets=noop, ensureFrameHook=noop,
+        hookIncidents=noop, armTagWatch=noop, ensureWidgets=noop, ensureFrameHook=noop,
         refreshLocalPlayer=noop, isHostWorld=function() return false end,
         findBipeds=noop, Markers=dispatch, now=function() return stamp end,
         HudHidden=true, LOCAL_PLAYER=0, boardDirty=false, Bots={tick=noop}, SetupBudget={ tick = 0, spent = -1 }, Steps={ mark = noop, reset = noop },
