@@ -1,6 +1,6 @@
 # Converting a Halo 3 Map
 
-**Status:** 2026-12-03, first pass. MCC's Halo 3 multiplayer maps
+**Status:** 2026-12-03, first pass; shaders by class. MCC's Halo 3 multiplayer maps
 (`halo3/maps/*.map`) stage through `mjolnir cache stage` into the staging the
 Halo 2 maps use ([h2_map_conversion.md](h2_map_conversion.md)), and the same
 command converts them:
@@ -24,14 +24,164 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   primitive per shader. Triangles are lists and wind counter-clockwise, as
   Halo 2's do.
 - **Materials.** Halo 3 keeps its shader parameter names, so a material is
-  built by name: `base_map`, `detail_map`, `bump_map`, `self_illum_map`, each
-  with its tiling, alpha test from the `alpha_test` option and blending from
-  `blend_mode`. No template table is needed. The engine's stand-in bitmaps
-  (`shaders\default_bitmaps`) count as unset.
+  built by name (`base_map`, `detail_map`, `bump_map`, `self_illum_map`, each
+  with its tiling) and given a CE shader class by its blend mode, group and
+  options: see [Shaders](#shaders). No template table is needed.
 - **Placements.** Player starts, objectives, teleporters, weapons, vehicles
   and props, in the Halo 2 stager's vocabulary. Halo 3 has no netgame flag
   block: these are placed objects whose tags say what they are.
 - `manifest.json` says `"source": "halo3_mcc"`, `"game": "halo3"`.
+
+## Shaders
+
+`crates/blam-cache/src/h3/shader.rs` turns each render method into the CE
+class the staging's `materials.json` describes (the vocabulary the Halo 2
+stager writes, which `tools/level/ce_material_spec.py` reads). Everything is
+decided by the tag's fields, so every map whose tags say the same converts
+the same way. `cargo run -p blam-cache --release --example h3_shader_census
+-- <maps folder> [group]` counts what the maps use: groups, options, texture
+and constant names, compiled blend modes, and the animated parameters by
+what they drive (`H3_DUMP=<path text>` prints one tag's textures, constants
+and function bytes).
+
+### What the 27 MCC maps use
+
+Distinct tags over the 27 multiplayer maps (2026-12-03):
+
+| Group | Tags | Blend modes (compiled) |
+|---|---|---|
+| `rmsh` shader | 3,468 | opaque 2,822, alpha blend 307, additive 298, premultiplied 33, multiply 4, double multiply 4; 186 alpha tested |
+| `rmhg` halogram | 264 | additive 214, opaque 29, alpha blend 21 |
+| `rmtr` terrain | 90 | opaque |
+| `rmd` decal | 53 | alpha blend 47, multiply 3, opaque 2, additive 1 |
+| `rmfl` foliage | 12 | opaque, alpha tested |
+| `rmw` water | 5 | opaque (the water draws itself) |
+| `rmcs` custom | 3 | opaque 2, alpha blend 1 (a waterfall) |
+
+The blend mode is the compiled shader's (postprocess +0x68: 0 opaque, 1
+additive, 2 multiply, 3 alpha blend, 4 double multiply, 5 premultiplied
+alpha), which pairs one-to-one with the `blend_mode` option; flag bit 1 at
++0x6C is the alpha test.
+
+### What converts to what
+
+- **Opaque `rmsh`, `rmfl`, opaque `rmcs`/`rmhg`** → `shad` (CE's environment
+  shader). The base map is tinted by `albedo_color` (a `constant_color`
+  albedo is a small texture of that colour); `detail_map` is the primary
+  detail and `detail_map2` the micro detail, both at their tiling over the
+  base's; `bump_map` the bump. Foliage (`rmfl`, or the `foliage` material
+  model) is two-sided.
+- **Alpha test** cuts on `alpha_test_map`'s alpha. Where that is the base
+  map, the base cuts as it is (`MASK`). A stand-in map is one value
+  everywhere: `color_black` (the invisible light quads) cuts everything and
+  the surface is not drawn; a white one cuts nothing. Any other map's alpha
+  is baked into a copy of the base (`<base>__cut<id>.png`, sampled at the
+  base's tiling).
+- **Self-illumination**: the map times `self_illum_color` and
+  `self_illum_intensity`, added over the lit surface (the summary's
+  `additive` channel, as the Halo 2 glow pass). `3_channel_self_illum` puts
+  `channel_a`, `_b`, `_c` on CE's three channels. `from_diffuse` and
+  `self_illum_times_diffuse` glow with the base map. A glow map left at the
+  stand-in (50% grey) glows evenly: light panels set the intensity to 100 or
+  200 and leave the map unset. Colours are bounded at 4 (an 8-bit copy holds
+  no more).
+- **Specular**: CE's lightmap specular (flag 4), only where the shader masks
+  by the diffuse's alpha (`specular_mask_from_diffuse`), the base map has an
+  authored mask (some alpha below 1), and the tints are not black: facing and
+  glancing colours from `normal_specular_tint`/`glancing_specular_tint`
+  (two-lobe Phong) or `specular_tint`/`fresnel_color` (Cook-Torrance), times
+  `specular_coefficient`. The bump and primary detail then go in at alpha 1
+  (CE multiplies their alpha into the mask).
+- **Environment map**: `per_pixel` with a real `environment_map` cube → CE's
+  reflection, the cube's faces tinted by `env_tint_color`'s hue, its
+  luminance the brightness (at most 1). `dynamic` (1,806 tags) reflects the
+  engine's own probes and has no cube in the tag.
+- **Alpha-blended surfaces the light falls on** (a lit material model, no
+  self-illumination: chain-link fences, palm fronds, signs) → `shad` cut at
+  half the base's alpha. CE's chicago is unlit and would draw them at full
+  brightness.
+- **Every other transparent `rmsh`, all transparent `rmhg`** → `schi`
+  (chicago), two-sided, on CE's framebuffer blend: additive → 3, alpha
+  blend → 0, multiply → 1, double multiply → 2, premultiplied → 7. The maps,
+  each with its own transform and scroll, chain left to right (CE's map i
+  function combines the result so far with map i + 1):
+  - base (tinted by `albedo_color`) doubled by `detail_map`, plus the glow
+    map in its colour;
+  - `illum_detail`: glow x `self_illum_detail_map` + base;
+  - `plasma`: noise A (in `color_medium` x intensity) x noise B x the alpha
+    mask.
+
+  A halogram's `edge_fade` fades it edge-on (fade mode 2).
+- **Glass** (`material_model` glass, any blend but opaque) → `sgla`: the base
+  tinted by `albedo_color` as the diffuse, the bump map, and the per-pixel
+  environment map as the reflection.
+- **Decals** (`rmd`) → `schi` with the decal and two-sided flags, the base
+  tinted by `tint_color` x `intensity` where `tinting` is set, tiled by
+  `u_tiles`/`v_tiles`.
+- **Waterfalls** (`rmcs`, `waterfall` albedo) → `schi`: the three layers
+  added, times the base mask, each scrolling.
+- **Water** (`rmw`) → `swat`: the static reflection (its `environment_map`)
+  added into the frame by a fresnel, `reflection_coefficient` scaling the
+  grazing brightness; the ripple map is the first layer of
+  `wave_slope_array` made a normal map (`n = normalize(-sx, -sy, 1)`), under
+  the Halo 2 water's two ripple layers.
+- **Terrain** (`rmtr`) → `shad` of CE's blended type (1), which draws its
+  primary detail where the base's alpha is high and its secondary where it
+  is low. The blend map's red, green, blue and alpha weigh materials 0-3
+  (checked: a material that is off has its channel at 0 over the whole map;
+  alpha reads 1 when material 3 is off). The two materials with the most
+  weight become the details (each its detail map, or its base map where the
+  detail is unset), and the base is a copy of the blend map
+  (`<blend>__blend<a><b>...png`): alpha the first's share of the two, colour
+  every active material's mean base colour by its weight times
+  `global_albedo_tint`. A stand-in blend map (50% grey) weighs them evenly.
+  A terrain with one material draws its base with its detail as CE's.
+
+### Animated textures
+
+An animated parameter routed to a texture's transform constant (the
+constant shares the texture's name) moves that texture: kind 5 is the u
+translation, 6 the v (3 and 4 scale, 1 colour, 8 alpha). The compiled
+shader's passes name the routes (+0x44, three packed ranges each: textures,
+vertex constants, pixel constants, `count << 10 | first`; +0x50 routes: u16
+register, u8 animation, u8 target constant), and the animations (+0x5C,
+0x24 each: type, input and range string ids, period, function data).
+
+A function that slides becomes CE's slide (function 6) of `repeats` per
+period: on an opaque shader the summary's `base_scroll` (`[period,
+repeats, phase]` per axis), on a chicago each map's `u/v_animation_*`, the
+offset giving back what a phased slide adds at t = 0. Function data: byte 0
+the type, byte 1 flags, the output's lower and upper at +4 and +8, compact
+data from +0x1C. Identity (0) slides `upper - lower` times a period. Periodic
+(3) with wave 6 or 7 (slide) slides at `period / frequency` (frequency at
++0x24, phase +0x28, the wave's lower and upper at +0x2C and +0x30); a ranged
+function's second wave block only matters with a range input. Measured:
+Guardian's fog plane (identity, 0 to 1 over 20 s), Chill's plasma wall
+(slide over 5 s), Construct's holo panel (300 s). An animation with an
+object or scenario input or range is not driven by time and stays still.
+
+### Open
+
+- Not checked in game: everything above is verified offline only (staging,
+  the material spec, class counts). The specular strength, the reflection
+  brightness and the glass diffuse's darkness most need a look.
+- The cube face order is assumed to be MCC Halo 2's (+X, +Y, -X, -Y, +Z,
+  -Z stored); no Halo 3 cube's seams have been matched.
+- Of 1,232 time-driven texture translations, 87 use transition,
+  multi-part or exponent functions and 89 non-slide waves (cosine, noise,
+  spark); those, scale animations and animated colours (`self_illum_color`
+  pulsing periodically on about 100 shaders) stay still.
+- `dynamic` environment mapping has no reflection.
+- Terrain: materials beyond the two weightiest (Zanzibar's beach, Sandbox's
+  tiling floor), each material's own bump (the first's is used) and the
+  blend's sharpness.
+- Halograms: overlay maps, warp, soft fade, scope blur, `multilayer_additive`
+  parallax layers (drawn as the glow map alone) and the change colour.
+- `two_detail`, `detail_blend`, `three_detail_blend` and the change-colour
+  albedos are approximated (micro detail, or the base alone); parallax,
+  chameleon and the rim fresnel are not drawn.
+- Water: the refraction, foam, water colour and the wave displacement.
+- Decals in the BSP only: the scenario's decal system is not read.
 
 ## Not yet done
 
@@ -50,13 +200,9 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   Halo 3 weapon, pickup and vehicle. What the game lacks takes the nearest
   role (the file's comment lists them); deployable equipment and the
   mongoose are dropped.
-- **Terrain shaders** draw their first material only; the blend map and the
-  other materials are not converted.
 - **Models.** Props, the sky and weapons are listed in `placement.json` with
   their render model paths, but no model is staged.
 - **Decals, sounds, fog and atmosphere, machines, effects** are not read.
-- Glass, water, decal and other non-opaque shader families go through the
-  one opaque/masked/blended summary; none has a master of its own yet.
 - The steps built on Halo 2's tags (turning machines, doors, breakable
   props, planar fog) do not run for Halo 3.
 - The lobby's map picker and the hub know two games; a Halo 3 level's
