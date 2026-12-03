@@ -379,7 +379,8 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
     });
     self_illum(sh, st, &mut summary, base_scale, &mut notes);
     if let Some((facing, glancing, brightness)) = specular {
-        summary["specular"] = json!({"flags": 4, "brightness": brightness, "perpendicular_color": facing, "parallel_color": glancing});
+        let flags = 4 | if extra_shiny(sh) { 2 } else { 0 };
+        summary["specular"] = json!({"flags": flags, "brightness": brightness, "perpendicular_color": facing, "parallel_color": glancing});
     }
     if let Some(r) = reflection(sh, st) {
         summary["reflection"] = r;
@@ -419,6 +420,27 @@ fn bake_alpha(img: &mut Image, cut: &Image, ratio: [f32; 2], gain: [f32; 3]) {
             p[3] = cut.rgba.get((cy * cw + cx) * 4 + 3).copied().unwrap_or(255);
         }
     }
+}
+
+/// The Phong power under which CE's lightmap specular takes its tight lobe
+/// (extra shiny, power 32) rather than its broad one (power 8): halfway
+/// between them, as a ratio.
+const SHINY_POWER: f32 = 16.0;
+
+/// Whether the shader's head-on specular lobe is nearer CE's tight one:
+/// two-lobe Phong's `normal_specular_power`, or a Cook-Torrance roughness
+/// as the Phong power it matches (2 / r^2 - 2). Guardian's walls (power 30)
+/// drew their whole glyph panels lit under the broad lobe, where MCC shows
+/// a small highlight.
+fn extra_shiny(sh: &Shader) -> bool {
+    let power = match sh.constant("normal_specular_power") {
+        Some(p) => p[0],
+        None => match sh.constant("roughness").map(|r| r[0]) {
+            Some(r) if r > 0.0 => 2.0 / (r * r) - 2.0,
+            _ => return false,
+        },
+    };
+    power >= SHINY_POWER
 }
 
 /// The lightmap specular's (facing, glancing) colours and brightness, or
