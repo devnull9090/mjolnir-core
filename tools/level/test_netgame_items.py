@@ -268,6 +268,13 @@ class Splice(unittest.TestCase):
         self.assertIsNone(level)
         self.assertIn("not this pack's conversion", why)
 
+    def test_a_pickup_started_higher_is_still_this_conversion(self):
+        shipped = self.level(weapons=[{"type": "smg", "pos": [100.0, 200.0, 300.0]}])
+        fresh = self.level(weapons=[{"type": "smg", "pos": [100.0, 200.0, 371.9]}])
+        level, why = add_netgame.splice(shipped, fresh)
+        self.assertIsNone(why)
+        self.assertEqual(level["blam"]["weapons"], fresh["blam"]["weapons"])
+
     def test_shipped_spawn_sets_must_lead(self):
         shipped = self.level()
         shipped["spawn_sets"] = [{"label": "spawn_set_0", "families": ["slayer"]}]
@@ -276,6 +283,48 @@ class Splice(unittest.TestCase):
         level, why = add_netgame.splice(shipped, fresh)
         self.assertIsNone(level)
         self.assertIn("spawn sets", why)
+
+
+def square(z_at, half=5.0):
+    """Two up-facing triangles (anticlockwise seen from above, as CE stages
+    a floor) over [-half, half]^2, at heights z_at(x, y)."""
+    p = lambda x, y: (x, y, z_at(x, y))
+    a, b, c, d = p(-half, -half), p(half, -half), p(half, half), p(-half, half)
+    return [(a, b, c), (a, c, d)]
+
+
+class SlopeLift(unittest.TestCase):
+    def test_flat_ground_adds_nothing(self):
+        self.assertEqual(g.ground_rise(square(lambda x, y: 2.0), [0.0, 0.0, 2.01], 0.3), 0.0)
+
+    def test_a_slope_lifts_by_the_rise_within_reach(self):
+        # 45 degrees uphill along +x: the ground 0.3 away stands 0.3 higher.
+        rise = g.ground_rise(square(lambda x, y: 2.0 + x), [0.0, 0.0, 2.001], 0.3)
+        self.assertAlmostEqual(rise, 0.3, places=6)
+        # Uphill between two bearings is still found on the ring.
+        tilted = square(lambda x, y: 2.0 + 0.6 * x + 0.3 * y)
+        self.assertGreater(g.ground_rise(tilted, [0.0, 0.0, 2.001], 0.3), 0.18)
+
+    def test_a_ceiling_or_a_ledge_overhead_does_not_count(self):
+        floor = square(lambda x, y: 0.0)
+        ceiling = [(a, c, b) for a, b, c in square(lambda x, y: 0.2)]   # faces down
+        ledge = square(lambda x, y: 0.5, half=0.2)                       # faces up, out of reach
+        self.assertEqual(g.ground_rise(floor + ceiling + ledge, [0.0, 0.0, 0.001], 0.3), 0.0)
+
+    def test_no_ground_under_the_origin_adds_nothing(self):
+        self.assertEqual(g.ground_rise([], [0.0, 0.0, 1.0], 0.3), 0.0)
+        self.assertEqual(g.ground_rise(square(lambda x, y: x), [9.0, 9.0, 9.0], 0.3), 0.0)
+        self.assertEqual(g.ground_rise(square(lambda x, y: x), [0.0, 0.0, 0.0], 0.0), 0.0)
+
+    def test_reach_is_the_models_farthest_corner_across(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "gun.gltf")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"accessors": [{"min": [-0.3, -0.1, -0.4], "max": [0.9, 0.2, 0.4]}],'
+                        ' "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}]}')
+            # glTF is y up in metres: across is x and z, 3.048 m to the unit.
+            self.assertAlmostEqual(g.model_reach(path, 3.048), (0.9 ** 2 + 0.4 ** 2) ** 0.5 / 3.048)
+            self.assertEqual(g.model_reach(os.path.join(d, "missing.gltf"), 3.048), 0.0)
 
 
 if __name__ == "__main__":
