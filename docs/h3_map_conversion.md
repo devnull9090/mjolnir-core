@@ -216,11 +216,13 @@ test.
   detail and `detail_map2` the micro detail, both at their tiling over the
   base's; `bump_map` the bump. Foliage (`rmfl`, or the `foliage` material
   model) is two-sided.
-- **Detail gain**: Halo 3 multiplies each detail map in at 2^2.2 (about
-  4.59), and a low `albedo_color` (Guardian's metal floors: 0.23 to 0.27)
-  is what offsets it. CE's detail blend only doubles, so for each detail
-  map staged the base's tint is `albedo_color` x 4.59 / 2. Baking the
-  colour alone left these surfaces about four times too dark.
+- **Albedo colour**: Halo 3 multiplies `albedo_color` (and a constant
+  colour albedo) into the linear albedo. Its detail multiplier, 2^2.2, is
+  CE's doubling in linear terms (50% grey is neutral in both), so the
+  detail needs nothing. A copy of an sRGB texture takes the colour in
+  display terms, `albedo_color^(1/2.2)`: Guardian's metal floors' 0.23 to
+  0.27 darken their base to about half. Multiplying the bytes by the
+  colour as it is left them four times too dark.
 - **Alpha test** cuts on `alpha_test_map`'s alpha. Where that is the base
   map, the base cuts as it is (`MASK`). A stand-in map is one value
   everywhere and cuts all or nothing: a surface whose stand-in has alpha
