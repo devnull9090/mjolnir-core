@@ -184,6 +184,10 @@ runs both for `halo3_mcc`. The tag layouts are in
   second press (its group changes once). The doors played their open
   sound. A closed tunnel door blocks: walking into it stopped the player
   0.2 wu short, and once open the same walk went 4 wu through.
+- **Zanzibar checked in game** (2026-12-03): the wheel turns (its part
+  turned about 86° in ten seconds); the Warthog and Ghost stand on their
+  pads, the player gets into the Warthog and drives it 12.7 wu; weapon
+  pickups (the Fuel Rod Cannon) offer themselves.
 - **Prop collision checked** on Sandbox's ramps turned a quarter round: the
   player landed on the slope within 3 cm of the drawn surface at both
   ends.
