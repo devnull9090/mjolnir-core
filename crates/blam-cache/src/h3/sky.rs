@@ -21,9 +21,11 @@
 //! The samples are the sky as it looks from the level, atmosphere and all
 //! (Zanzibar's zenith is blue, its sunward horizon warm, Sandbox's low
 //! sun an orange band), so the stager colours a sky surface that has no
-//! texture of its own (the plain dome) from them. Their level has no
-//! fixed display scale: the brightest direction of the sky (the sun left
-//! out) is taken as the dome's white.
+//! texture of its own (the plain dome) from them. They are in the
+//! lightmap's units, and the stager draws them on the lightmap pages'
+//! scale (`lighting::EXPOSURE`), so a sky stands as bright against its
+//! ground as it does in Halo 3: Sandbox's storm (brightest direction 0.12)
+//! dark over its sunlit sand, Zanzibar's (0.20) brighter.
 
 use crate::h3::Struct;
 
@@ -34,8 +36,6 @@ pub struct SkyLight {
     samples: Vec<([f32; 3], [f32; 3])>,
     /// Per colour channel, the nine coefficients as stored.
     sh: [[f32; 9]; 3],
-    /// What brings the brightest sample's luminance to 1.
-    scale: f32,
 }
 
 fn luma(c: [f32; 3]) -> f32 {
@@ -60,12 +60,12 @@ impl SkyLight {
             return None;
         }
         let sh = std::array::from_fn(|c| std::array::from_fn(|k| mode.f32(0xF4 + c * 0x40 + k * 4)));
-        Some(SkyLight { samples, sh, scale: 1.0 / brightest })
+        Some(SkyLight { samples, sh })
     }
 
-    /// The sky's colour seen in direction `d` (Halo axes), linear, on the
-    /// dome's scale (the brightest direction's luminance 1): the samples
-    /// near it, weighted by a narrow cosine lobe.
+    /// The sky's colour seen in direction `d` (Halo axes), linear radiance
+    /// in the lightmap's units: the samples near it, weighted by a narrow
+    /// cosine lobe.
     pub fn radiance(&self, d: [f32; 3]) -> [f32; 3] {
         let Some(d) = normalize(d) else { return [0.0; 3] };
         let (mut sum, mut weight) = ([0.0f32; 3], 0.0f32);
@@ -83,13 +83,13 @@ impl SkyLight {
                 let db = b.0[0] * d[0] + b.0[1] * d[1] + b.0[2] * d[2];
                 da.total_cmp(&db)
             });
-            return near.map_or([0.0; 3], |s| s.1.map(|c| c * self.scale));
+            return near.map_or([0.0; 3], |s| s.1);
         }
-        sum.map(|c| c / weight * self.scale)
+        sum.map(|c| c / weight)
     }
 
     /// The light a white diffuse surface facing `n` (Halo axes) sends
-    /// back, on the dome's scale: the probe's irradiance over π.
+    /// back: the probe's irradiance over π.
     pub fn lit(&self, n: [f32; 3]) -> [f32; 3] {
         let Some(n) = normalize(n) else { return [0.0; 3] };
         // The stored x and y terms have their signs flipped.
@@ -109,7 +109,7 @@ impl SkyLight {
         let band = [1.0, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 0.25, 0.25, 0.25, 0.25, 0.25];
         std::array::from_fn(|c| {
             let e: f32 = (0..9).map(|k| band[k] * self.sh[c][k] * basis[k]).sum::<f32>() * std::f32::consts::PI;
-            (e / std::f32::consts::PI * self.scale).max(0.0)
+            (e / std::f32::consts::PI).max(0.0)
         })
     }
 }
@@ -127,7 +127,7 @@ mod tests {
         for c in &mut sh {
             c[0] = l00;
         }
-        let light = SkyLight { samples: vec![([0.0, 0.0, 1.0], [1.0, 1.0, 1.0])], sh, scale: 1.0 };
+        let light = SkyLight { samples: vec![([0.0, 0.0, 1.0], [1.0, 1.0, 1.0])], sh };
         for n in [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]] {
             let v = light.lit(n);
             assert!((v[0] - 1.0).abs() < 1e-3, "{v:?}");
@@ -139,7 +139,6 @@ mod tests {
         let light = SkyLight {
             samples: vec![([0.0, 0.0, 1.0], [0.0, 0.0, 1.0]), ([1.0, 0.0, 0.0], [1.0, 0.0, 0.0])],
             sh: [[0.0; 9]; 3],
-            scale: 1.0,
         };
         assert!(light.radiance([0.0, 0.0, 1.0])[2] > 0.99);
         assert!(light.radiance([1.0, 0.0, 0.0])[0] > 0.99);

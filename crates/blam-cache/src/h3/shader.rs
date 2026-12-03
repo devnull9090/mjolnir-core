@@ -36,6 +36,9 @@ pub trait Stager {
     fn pixels(&mut self, t: &ShaderTexture) -> Option<Image>;
     /// A cube map's six faces in D3D order, each colour scaled by `gain`.
     fn cube(&mut self, t: &ShaderTexture, gain: [f32; 3]) -> Option<Vec<String>>;
+    /// A cube map of the map's sky as seen from the level, each colour
+    /// scaled by `gain`, in D3D face order; `None` without a sky light.
+    fn sky_cube(&mut self, gain: [f32; 3]) -> Option<Vec<String>>;
     /// A small texture of one colour.
     fn solid(&mut self, rgba: [u8; 4]) -> Option<String>;
 }
@@ -495,13 +498,19 @@ fn self_illum(sh: &Shader, st: &mut dyn Stager, s: &mut Value, base_scale: [f32;
 /// A per-pixel environment map as CE's reflection: the cube along the
 /// reflected eye vector, tinted by `env_tint_color` (its hue baked into a
 /// copy of the cube, its luminance the brightness), masked as the specular
-/// is. `dynamic` environment mapping (the engine's own probes) has no cube
-/// in the tag and is not converted.
+/// is.
+///
+/// `dynamic` environment mapping has no cube in the tag: the engine hands
+/// the shader probes of the level around it. Outdoors those are mostly the
+/// sky, so it takes the map's sky as a cube (`Stager::sky_cube`), at the
+/// shader's `environment_map_specular_contribution` (Sandbox's copper trim:
+/// 5, tinted orange; without it the trim drew dull brown where MCC's
+/// glows).
 fn reflection(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
-    if !matches!(sh.option("environment_mapping").or(sh.option("environment_map")), Some("per_pixel")) {
+    let mode = sh.option("environment_mapping").or(sh.option("environment_map"));
+    if !matches!(mode, Some("per_pixel" | "dynamic")) {
         return None;
     }
-    let cube = set(sh, "environment_map")?;
     let tint = rgb(sh.constant("env_tint_color"));
     let lum = 0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2];
     if lum <= 1e-3 {
@@ -509,8 +518,15 @@ fn reflection(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
     }
     let hue = tint.map(|v| v / lum);
     let peak = hue.iter().fold(1.0f32, |a, &b| a.max(b));
-    let faces = st.cube(cube, hue.map(|v| v / peak))?;
-    let brightness = (lum * peak).min(1.0);
+    let (faces, brightness) = if mode == Some("dynamic") {
+        let contribution = sh.constant("environment_map_specular_contribution").map_or(1.0, |c| c[0].max(0.0));
+        (st.sky_cube(hue.map(|v| v / peak))?, (lum * peak * contribution).min(1.0))
+    } else {
+        (st.cube(set(sh, "environment_map")?, hue.map(|v| v / peak))?, (lum * peak).min(1.0))
+    };
+    if brightness <= 1e-3 {
+        return None;
+    }
     Some(json!({"cube_map": faces, "type": 1, "perp_brightness": brightness, "para_brightness": brightness,
                 "lightmap_brightness_scale": 0.0}))
 }
@@ -749,12 +765,19 @@ fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
 ///
 /// The blend map weighs the four materials by its red, green, blue and
 /// alpha. The two materials with the most weight over the map become the
-/// two details (each material's detail map, or its base map where the
-/// detail is unset); the base is a copy of the blend map whose alpha is the
-/// first's share of the two and whose colour is every material's mean base
-/// colour by its weight, times the global albedo tint (Halo 3 doubles base
-/// x detail as CE's detail function does, so the 50% stand-in base gives
-/// the detail as it is). A third and fourth material are left out.
+/// two details: each material's base map (its colour, tiled as Halo 3
+/// tiles it), or its detail map where the base is unset. The base is a
+/// copy of the blend map whose alpha is the first's share of the two and
+/// whose colour is 50% grey under those two (CE's detail doubles, so the
+/// base map comes out as it is) and a left-out third or fourth material's
+/// mean base colour under its own weight, times the global albedo tint.
+/// The first material's own detail map is CE's micro detail, doubled as
+/// Halo 3's detail is (`docs/h3_map_conversion.md`, linear colour).
+///
+/// Before, each material's base map was only its mean colour, and the fine
+/// detail maps (tiled 50 to 100 times) were the details: Sandbox's
+/// sandstone blocks drew a flat grey-green grain where MCC draws tan stone
+/// with broad sandy patches (2026-12-03).
 fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let mut notes = Vec::new();
     let active: Vec<usize> = (0..4).filter(|i| !matches!(sh.option(&format!("material_{i}")), Some("off") | None)).collect();
@@ -762,7 +785,7 @@ fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
     // does in game: it is read like any other.
     let blend_t = sh.texture("blend_map").filter(|t| t.bitmap_datum.is_some());
     let blend_img = blend_t.and_then(|t| st.pixels(t));
-    let layer = |i: usize| set(sh, &format!("detail_map_m_{i}")).or_else(|| set(sh, &format!("base_map_m_{i}")));
+    let layer = |i: usize| set(sh, &format!("base_map_m_{i}")).or_else(|| set(sh, &format!("detail_map_m_{i}")));
     let first_layer = active.iter().copied().find(|&i| layer(i).is_some());
     let (Some(bt), Some(img)) = (blend_t, blend_img) else {
         notes.push(format!("terrain shader {}: no blend map read; drawn with its first material only", sh.name));
@@ -790,11 +813,11 @@ fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
     if ranked.len() > 2 {
         notes.push(format!("terrain shader {}: materials {:?} beyond the two weightiest are not drawn", sh.name, &ranked[2..]));
     }
-    // Each material's mean base colour: grey (the stand-in's 50%) where its
-    // base is a stand-in, or where the base itself is the detail layer.
+    // Grey under the two drawn materials (their base maps are the
+    // details); a left-out material's mean base colour under its own.
     let mut colour = [[0.5f32; 3]; 4];
     for &i in &active {
-        if set(sh, &format!("detail_map_m_{i}")).is_none() {
+        if i == a || i == b {
             continue;
         }
         if let Some(img) = set(sh, &format!("base_map_m_{i}")).and_then(|t| st.pixels(t)) {
@@ -838,6 +861,9 @@ fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let secondary = st.texture(tb);
     let bump_t = set(sh, &format!("bump_map_m_{a}"));
     let bump = bump_t.and_then(|t| st.texture(t));
+    // The first material's fine detail, when its base map is the primary.
+    let micro_t = set(sh, &format!("base_map_m_{a}")).and(set(sh, &format!("detail_map_m_{a}")));
+    let micro = micro_t.and_then(|t| st.texture(t));
     let mut summary = json!({
         "shader_class": "shad", "shader_type": 1, "shader_flags": 0,
         "base_map": base, "base_map_has_alpha": false,
@@ -845,7 +871,7 @@ fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
             "function": 0,
             "primary": primary, "primary_scale": rel(ta),
             "secondary": secondary, "secondary_scale": rel(tb),
-            "micro": Value::Null, "micro_scale": 1.0, "micro_function": 0,
+            "micro": micro, "micro_scale": micro_t.map(rel).unwrap_or(1.0), "micro_function": 0,
         },
         "bump": {"map": bump, "scale": bump_t.map(rel).unwrap_or(1.0)},
         "self_illum": {"map": Value::Null, "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": Value::Null},

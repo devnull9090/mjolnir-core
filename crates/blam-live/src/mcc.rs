@@ -1,5 +1,6 @@
-//! The Master Chief Collection's Halo 3, read (never written) so a view of a
-//! converted map can be matched against the original.
+//! The Master Chief Collection's Halo 3, read so a view of a converted map
+//! can be matched against the original. The one write is `teleport`, which
+//! moves the local player's biped to a point to compare from.
 //!
 //! MCC loads each game as a module of `MCC-Win64-Shipping.exe`; Halo 3 is
 //! `halo3.dll`. Like our simulation it keeps its per-game tables in Blam
@@ -109,6 +110,35 @@ fn simulation_arrays(p: &Process) -> Result<Vec<Array>> {
 
 fn vec3(b: &[u8], o: usize) -> [f32; 3] {
     std::array::from_fn(|k| f32::from_le_bytes(b[o + 4 * k..o + 4 * k + 4].try_into().unwrap()))
+}
+
+/// The first local player's biped: its object's address.
+pub fn player_object(p: &Process) -> Result<u64> {
+    let arrays = simulation_arrays(p)?;
+    let find = |name: &str| arrays.iter().find(|a| a.name == name).ok_or_else(|| layout(format!("no `{name}` array")));
+    let (players, objects) = (find("players")?, find("object")?);
+    let unit = (0..players.first_unallocated)
+        .filter_map(|i| p.read(players.elements + i * players.size, 0x30).ok())
+        .find(|e| u16::from_le_bytes([e[0], e[1]]) != 0)
+        .map(|e| u32::from_le_bytes(e[0x28..0x2C].try_into().unwrap()))
+        .ok_or_else(|| layout("no player is in the game".into()))?;
+    if unit == u32::MAX {
+        return Err(layout("the player has no unit (dead or not yet spawned)".into()));
+    }
+    let index = u64::from(unit & 0xFFFF);
+    let element = p.read(objects.elements + index * objects.size, objects.size as usize)?;
+    if u16::from_le_bytes([element[0], element[1]]) != (unit >> 16) as u16 {
+        return Err(layout(format!("object {index} does not carry the player's unit handle {unit:#x}")));
+    }
+    Ok(u64::from_le_bytes(element[0x10..0x18].try_into().unwrap()))
+}
+
+/// Move the local player's biped so its camera stands at `eye`.
+pub fn teleport(p: &Process, eye: [f32; 3]) -> Result<()> {
+    let object = player_object(p)?;
+    let origin = [eye[0], eye[1], eye[2] - EYE_HEIGHT];
+    let bytes: Vec<u8> = origin.iter().flat_map(|v| v.to_le_bytes()).collect();
+    p.write(object + 0x50, &bytes)
 }
 
 /// The first local player's view.
