@@ -132,8 +132,11 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   (`decs`), each decal's own render method giving the base map, its radius
   times the bitmap's aspect the long side. Multiply decals are baked to
   black with the darkening as alpha (as Halo 2's), additive ones go to the
-  add material. `gen_ce_level.py` lays each on the nearest surface. 235 of
-  guardian's 237.
+  add material. `gen_ce_level.py` lays each on the nearest surface, the
+  bitmap's width along the placement rotation's left (y) axis projected
+  onto that surface (Guardian's long water stain beside the gold lift
+  crossed the corridor when laid along world x; with the left axis it runs
+  down the wall as in MCC). 235 of guardian's 237.
 - **Fog.** The sky entry's `outdoor_fog`, from the atmosphere's first
   setting, as the engine scatters it: the stored coefficients already
   carry their multipliers; each thins with height above the setting's sea
@@ -513,6 +516,13 @@ object or scenario input or range is not driven by time and stays still.
   the bounds are not used. Turning Unreal's filmic curve on as well made
   the shade darker and the texture grain stronger. Zanzibar and the other
   maps are not compared.
+- **Hue.** With views matched pixel for pixel (`mjolnir live mcc --goto
+  --yaw`, horizontal FOV 83), MCC's Guardian corridors are more teal than
+  ours: in linear terms MCC over ours is about 0.81 red, 1.18 green and
+  1.24 blue. Not the cause: saturation, our height fog, the page's
+  shoulder (now on luminance, which moved the page's green over red only
+  from 1.10 to 1.11), the albedo colour or the reflection (about 8% of the
+  frame).
 - Halograms: overlay maps, warp, soft fade, scope blur, `multilayer_additive`
   parallax layers (drawn as the glow map alone) and the change colour.
 - `two_detail`, `detail_blend`, `three_detail_blend` and the change-colour

@@ -902,7 +902,8 @@ def closest_on_triangles(p, a, b, c):
 def decal_decor(placement, scene_gltf, texture_root, delta):
     """Halo 2's decals (placement `decals`, every one lit alpha blend) as
     decor: a quad each on the surface nearest the decal within 3 m, facing
-    its open side, its texture upright on walls, its longer side twice the
+    its open side, its texture's width along the decal's `left` axis where
+    it has one (Halo 3) and otherwise upright on walls, its longer side twice the
     decal's radius and its other side by the bitmap's aspect, drawn with
     the transparent alpha master over the cooked bitmap. Candidates are the
     triangles whose bounds come within 3 m and the nearest is by true
@@ -939,7 +940,17 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
         g = q[j]
         n = np.array([ng[0], ng[2], ng[1]])  # Unreal axes = glTF (x, z, y)
         pos = np.array([g[0], g[2], g[1]]) * 100.0 + n * DECAL_LIFT
-        if abs(n[2]) < 0.9:
+        # A decal that says which way its bitmap's width runs (Halo 3's
+        # rotation left axis, in Halo axes) lies that way on the surface.
+        left = d.get("left")
+        lx = None
+        if left:
+            lx = np.array([left[0], -left[1], left[2]], dtype=float)
+            lx -= n * float(lx @ n)
+            lx = lx / np.linalg.norm(lx) if np.linalg.norm(lx) > 1e-3 else None
+        if lx is not None:
+            x = lx
+        elif abs(n[2]) < 0.9:
             x = np.cross(n, [0.0, 0.0, 1.0])
             x /= np.linalg.norm(x)
         else:
