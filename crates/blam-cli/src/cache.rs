@@ -193,35 +193,47 @@ fn tags(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
 }
 
 /// Whether `dir` is a staging this command wrote (its manifest's `source`).
-fn is_h2_staging(dir: &Path) -> bool {
+fn is_cache_staging(dir: &Path) -> bool {
     std::fs::read(dir.join("manifest.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .is_some_and(|m| m["source"] == "halo2_mcc")
+        .is_some_and(|m| m["source"] == "halo2_mcc" || m["source"] == "halo3_mcc")
 }
 
 fn stage(map: &Path, out: &Path, resources: Option<&Path>, replace: bool) -> Result<()> {
-    require_h2_mcc(map)?;
+    let id = identify(map)?;
+    let halo3 = (id.game, id.build) == (detect::Game::Halo3, detect::Build::Mcc);
+    if !halo3 {
+        require_h2_mcc(map)?;
+    }
     if out.exists() {
         // A fresh directory every time, so a bitmap renamed between runs
         // never leaves a stale file beside the new ones.
-        if !(replace && is_h2_staging(out)) {
+        if !(replace && is_cache_staging(out)) {
             bail!(
-                "{} already exists; staging writes a fresh directory (--replace clears an earlier Halo 2 staging)",
+                "{} already exists; staging writes a fresh directory (--replace clears an earlier staging of this command's)",
                 out.display()
             );
         }
         std::fs::remove_dir_all(out).with_context(|| format!("clearing {}", out.display()))?;
     }
-    let cache = h2::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
-    if cache.shared.is_none() {
-        println!("warning: no shared.map beside the map; weapons, vehicles and most shaders live there");
-    }
-    if cache.textures.is_none() {
-        println!("warning: no textures.dat beside the map; bitmaps will be missing");
-    }
-    let s = h2::stage::stage(&cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
-    println!("staged {} -> {}", cache.map.header.scenario, out.display());
+    let s = if halo3 {
+        let mut cache = blam_cache::h3::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let s = blam_cache::h3::stage::stage(&mut cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
+        println!("staged {} -> {}", cache.map.scenario, out.display());
+        s
+    } else {
+        let cache = h2::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
+        if cache.shared.is_none() {
+            println!("warning: no shared.map beside the map; weapons, vehicles and most shaders live there");
+        }
+        if cache.textures.is_none() {
+            println!("warning: no textures.dat beside the map; bitmaps will be missing");
+        }
+        let s = h2::stage::stage(&cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
+        println!("staged {} -> {}", cache.map.header.scenario, out.display());
+        s
+    };
     println!(
         "  collision  {} BSP surface(s), {} instance(s) adding {} surface(s)",
         s.bsp_surfaces, s.instances, s.instance_surfaces
