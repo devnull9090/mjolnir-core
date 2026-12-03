@@ -8,12 +8,14 @@
 //!
 //! - Halo 1 (PC and Custom Edition builds): HalcyonRing's halo2ue exporter.
 //! - Halo 2 (MCC): this crate's [`h2::stage`].
+//! - Halo 3 (MCC): not staged yet; [`h3`] reads the container and resources.
 //!
 //! [`detect`] tells the games apart from the header, so `mjolnir cache info`
 //! can route a map before anything else reads it.
 
 pub mod detect;
 pub mod h2;
+pub mod h3;
 
 use std::path::PathBuf;
 

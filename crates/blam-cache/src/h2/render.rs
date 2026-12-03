@@ -37,7 +37,7 @@ use crate::h2::stage::{sanitize, Summary};
 use crate::h2::{Cache, CacheFile, Struct, Tag};
 use crate::Error;
 
-const WU_TO_M: f32 = 3.048;
+pub(crate) const WU_TO_M: f32 = 3.048;
 
 /// Halo 2 stores its lightmaps at half their light and doubles them in the
 /// shader (Lockout's pages average 20-45% where CE's sit near 70%; the
@@ -50,7 +50,7 @@ const TEXEL_BLOCK: usize = 4;
 const TEXELS_PER_ROW: usize = 16;
 const TEXEL_ROWS_MAX: usize = 16;
 
-fn to_gltf(v: [f32; 3]) -> [f32; 3] {
+pub(crate) fn to_gltf(v: [f32; 3]) -> [f32; 3] {
     [v[0], v[2], -v[1]]
 }
 
@@ -1578,26 +1578,26 @@ fn chicago_map(
 
 /// One primitive under construction.
 #[derive(Default)]
-struct Prim {
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
-    tangents: Vec<[f32; 4]>,
-    uv0: Vec<[f32; 2]>,
-    uv1: Vec<[f32; 2]>,
-    incident: Vec<[f32; 3]>,
+pub(crate) struct Prim {
+    pub(crate) positions: Vec<[f32; 3]>,
+    pub(crate) normals: Vec<[f32; 3]>,
+    pub(crate) tangents: Vec<[f32; 4]>,
+    pub(crate) uv0: Vec<[f32; 2]>,
+    pub(crate) uv1: Vec<[f32; 2]>,
+    pub(crate) incident: Vec<[f32; 3]>,
     /// A decorator's own light per vertex (`_LIGHT`, linear, 1 = unlit
     /// white), when it has one.
-    light: Vec<[f32; 3]>,
+    pub(crate) light: Vec<[f32; 3]>,
     /// A camera-facing sprite's (`_BILLBOARD`, glTF metres): the vector from
     /// the vertex to its base point on the sprite's axis, and its offset
     /// across the axis. The vertex normal is then the axis.
-    billboard: Vec<[f32; 4]>,
+    pub(crate) billboard: Vec<[f32; 4]>,
     /// Each vertex's index in the section it came from.
-    order: Vec<u32>,
+    pub(crate) order: Vec<u32>,
     /// Each vertex's model node (the section's node map applied), when the
     /// model has more than one node (`_NODE`: a door's moving parts).
-    node: Vec<[f32; 1]>,
-    indices: Vec<u32>,
+    pub(crate) node: Vec<[f32; 1]>,
+    pub(crate) indices: Vec<u32>,
 }
 
 /// A frame placing definition-space geometry in the world.
@@ -2369,7 +2369,7 @@ impl Gltf {
         self.accessors.len() - 1
     }
 
-    fn primitive(&mut self, p: &Prim, material: usize) -> Value {
+    pub(crate) fn primitive(&mut self, p: &Prim, material: usize) -> Value {
         let pos = self.floats(&p.positions, "VEC3", true);
         let nrm = self.floats(&p.normals, "VEC3", false);
         let tan = self.floats(&p.tangents, "VEC4", false);
@@ -2395,7 +2395,7 @@ impl Gltf {
         json!({"attributes": attributes, "indices": idx, "material": material, "mode": 4})
     }
 
-    fn material(&mut self, name: &str, base: Option<&str>, alpha: &str, double_sided: bool, extras: Value) -> usize {
+    pub(crate) fn material(&mut self, name: &str, base: Option<&str>, alpha: &str, double_sided: bool, extras: Value) -> usize {
         if let Some(&i) = self.material_index.get(name) {
             return i;
         }
