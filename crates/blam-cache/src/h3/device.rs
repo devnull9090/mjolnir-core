@@ -404,12 +404,12 @@ pub fn stage(cache: &mut Cache, placement: &mut Value, dir: &Path, notes: &mut V
     let (devices, groups) = devices(cache);
     let mut motions: BTreeMap<u32, Motion> = BTreeMap::new();
     for d in devices.iter().filter(|d| d.group == "mach") {
-        if !motions.contains_key(&d.object) {
+        if let std::collections::btree_map::Entry::Vacant(slot) = motions.entry(d.object) {
             let m = motion(cache, d.object, dir, notes)?;
             if let Motion::Unread(why) = &m {
                 notes.push(format!("{}: a machine whose motion is not drawn: {why}", d.asset));
             }
-            motions.insert(d.object, m);
+            slot.insert(m);
         }
     }
     let (mut moving, mut doors) = (0, 0);
