@@ -283,6 +283,37 @@ local function now()
     return os.clock()
 end
 
+--- Where a slow tick's time went. `Steps.mark(name)` ends the step `name`
+--- and starts the next. A tick over 50 ms lists its steps of 2 ms or more in
+--- its "slow:" line: a host's first match tick held the game thread 1054 ms
+--- (2026-12-02) and the line could not say why. It costs about 30 os.clock
+--- calls a tick, at ten ticks a second. The names are constants and the
+--- arrays are reused, so a tick makes no garbage.
+local Steps = { names = {}, times = {}, n = 0, at = 0 }
+
+function Steps.reset()
+    Steps.n, Steps.at = 0, os.clock()
+end
+
+function Steps.mark(name)
+    local t = os.clock()
+    Steps.n = Steps.n + 1
+    Steps.names[Steps.n], Steps.times[Steps.n] = name, t - Steps.at
+    Steps.at = t
+end
+
+--- The steps of 2 ms or more, longest first: "feed widget 30 ms, chat 28 ms".
+function Steps.summary()
+    local order = {}
+    for i = 1, Steps.n do
+        if Steps.times[i] >= 0.002 then order[#order + 1] = i end
+    end
+    table.sort(order, function(a, b) return Steps.times[a] > Steps.times[b] end)
+    local parts = {}
+    for _, i in ipairs(order) do parts[#parts + 1] = string.format("%s %.0f ms", Steps.names[i], Steps.times[i] * 1000) end
+    return #parts > 0 and table.concat(parts, ", ") or "no step over 2 ms"
+end
+
 local function refreshLocalPlayer()
     local ok, index = pcall(function()
         return playerController().PlayerState.BlamPlayerStateComponent.BlamAbsolutePlayerIndex
@@ -317,25 +348,67 @@ local function loadClass(path)
     return nil
 end
 
--- One widget made a HUD tick. A join's first tick made the kill feed, the
--- scoreboard and the chat at once, ~45 ms of a 60 ms tick on PC 3
--- (2026-11-25). Every caller asks again on a later tick when it gets nil.
-local WidgetBudget = { tick = 0, spent = -1 }
+-- One costly one-time setup step a HUD tick: making a widget, hooking the
+-- incident event (~18 ms), arming the name tag watch (~20 ms). A join's
+-- first tick made the kill feed, the scoreboard and the chat at once, ~45 ms
+-- of a 60 ms tick on PC 3 (2026-11-25), and a host's first match tick still
+-- held 67 ms with the hook and the watch in it (2026-12-02). Every caller
+-- tries again on a later tick when `take` says no.
+local SetupBudget = { tick = 0, spent = -1 }
+
+function SetupBudget.take()
+    if SetupBudget.spent == SetupBudget.tick then return false end
+    SetupBudget.spent = SetupBudget.tick
+    return true
+end
 
 local function createWidget(path, zOrder)
-    if WidgetBudget.spent == WidgetBudget.tick then return nil end
-    WidgetBudget.spent = WidgetBudget.tick
+    if not SetupBudget.take() then return nil end
+    Steps.mark("before a widget")
     local cls = loadClass(path)
+    Steps.mark("widget class")
     local pc = playerController()
     if not cls or not pc then return nil end
     local ok, w = pcall(function()
         local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
         local created = wbl:Create(pc, cls, pc)
+        Steps.mark("widget create")
         created:AddToViewport(zOrder)
+        Steps.mark("widget to viewport")
         return created
     end)
     if ok and w and w:IsValid() then return w end
     return nil
+end
+
+--- Our widget classes, loaded (and kept: class_lifetime.lua) in the main
+--- menu, one a poll, once a session. The kill feed's class, loaded first as
+--- a host's match started, held the game thread 977 ms (2026-12-02): a
+--- blocking load waits out the map's own loads in flight. In the menu, with
+--- nothing loading, it took 3 ms. The menu gets PRELOAD_SETTLE seconds for its
+--- own loads first. A class not loaded here loads with its widget, as before.
+local PRELOAD = { "WBP_MJOLNIRKillFeed", "WBP_MJOLNIRScoreboard", "WBP_MJOLNIRChat", "WBP_MJOLNIRWarfareZones",
+    "WBP_MJOLNIRTacticalMap" }
+local PRELOAD_SETTLE = 5
+local Preload = { done = 0, loaded = 0, menuSince = nil }
+
+local function preloadClasses(code)
+    if Preload.done >= #PRELOAD then return end
+    if code ~= "FRONTEND" then
+        Preload.menuSince = nil
+        return
+    end
+    Preload.menuSince = Preload.menuSince or now()
+    if now() - Preload.menuSince < PRELOAD_SETTLE then return end
+    Preload.done = Preload.done + 1
+    local name = PRELOAD[Preload.done]
+    local started = os.clock()
+    if loadClass(UI_ROOT .. name .. "." .. name .. "_C") then Preload.loaded = Preload.loaded + 1 end
+    Preload.took = (Preload.took or 0) + (os.clock() - started)
+    if Preload.done == #PRELOAD then
+        Log(string.format("widget classes loaded in the menu: %d of %d, %.0f ms", Preload.loaded, #PRELOAD,
+            Preload.took * 1000))
+    end
 end
 
 local function setText(block, text)
@@ -969,8 +1042,11 @@ end
 --- Every incident, queued with what the handlers read. Reading the struct is
 --- all the hook does; while the match log records (the host), that includes
 --- where the cause's and the effect's objects stand at that moment.
+local nextIncidentTry = 0
 local function hookIncidents()
-    if incidentHooked then return end
+    if incidentHooked or now() < nextIncidentTry or not SetupBudget.take() then return end
+    -- A try that fails waits a second, so the rest of the setup gets its ticks.
+    nextIncidentTry = now() + 1
     incidentHooked = pcall(function()
         RegisterHook(INCIDENT_EVENT, function(_, incident)
             if #Queue >= 64 then return end
@@ -1739,7 +1815,9 @@ end
 local function sweepTags()
     if now() < nextTagSweep then return end
     nextTagSweep = now() + 1
-    if not tagWatch then
+    -- Arming walks the object array once for the tags already made: a tick
+    -- of its own (SetupBudget), or the next sweep's.
+    if not tagWatch and SetupBudget.take() then
         tagWatch = pcall(function()
             NotifyOnNewObject(NAVPOINT_CLASS, function(tag)
                 trackTag(tag)
@@ -1910,7 +1988,9 @@ local function ensureWidgets()
         Feed = createWidget(FEED_CLASS, 40)
         if Feed then
             setText(Feed.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
+            Steps.mark("feed build line")
             applyFonts(Feed)
+            Steps.mark("feed fonts")
             if HudHidden then setVisible(Feed, false) end
             local okE, edge = pcall(function() return Feed.FeedEdge0 end)
             local okV, isRow = pcall(function() return edge:IsValid() end)
@@ -1931,15 +2011,18 @@ local function ensureWidgets()
         -- A new board is filled from the model, as the feed is.
         if Board then
             applyBoardFonts(Board)
+            Steps.mark("board fonts")
             setVisible(Board, false)
             boardDirty = true
         end
-        -- Made a tick after the feed (WidgetBudget): ask again next tick.
+        -- Made a tick after the feed (SetupBudget): ask again next tick.
         if not Board then nextWidgetTry = now() end
     end
     if Feed and Board then
         Log("kill feed and scoreboard up")
+        Steps.mark("widgets up")
         refreshNames()
+        Steps.mark("names for the board")
     elseif widgetTries == 30 then
         Log("WIDGETS MISSING after 30 s (is pakchunk984-MJOLNIRUI installed?)")
     end
@@ -2154,7 +2237,7 @@ pcall(RegisterConsoleCommandHandler, "mjolnir_feed_demo", function(_, _, ar)
 end)
 
 local function tick()
-    WidgetBudget.tick = WidgetBudget.tick + 1
+    SetupBudget.tick = SetupBudget.tick + 1
     local pc = playerController()
     local world = pc and pc:GetWorld()
     local code = world and scenarioOf(world)
@@ -2164,6 +2247,7 @@ local function tick()
     elseif timed then
         ensureFrameHook()
     end
+    Steps.mark("hitch log")
     if code ~= lastWorld then
         lastWorld = code
         -- The last world's bipeds are gone; campaign missions make hundreds.
@@ -2178,18 +2262,28 @@ local function tick()
         local running = runningMatch()
         if running and code == running.code then startMatch(running, code) end
     end
+    Steps.mark("match start")
     if not Match then
         Queue = {}
         publishPresence(nil, LOCAL_PLAYER)
+        Steps.mark("presence")
+        preloadClasses(code)
+        Steps.mark("class preload")
         return
     end
     hookIncidents()
+    Steps.mark("incident hook")
     ensureWidgets()
+    Steps.mark("widgets")
     ensureFrameHook()
+    Steps.mark("frame hook")
     refreshLocalPlayer()
     Match.host = isHostWorld(pc)
+    Steps.mark("local player")
     pcall(findBipeds)
+    Steps.mark("bipeds")
     if Markers.tick(Match, now(), pc, HudHidden, LOCAL_PLAYER, code) then boardDirty = true end
+    Steps.mark("markers")
     -- The host finds its fireteam's controllers once, then as they come; a
     -- few seconds in, off the tick that makes the widgets. Its bots start on a
     -- later poll than that search (a FindAllOf, about 25 ms in a match): the
@@ -2201,6 +2295,7 @@ local function tick()
         Match.botsChecked = true
         startBots(Bots.wanted(LOADER_DIR))
     end
+    Steps.mark("relay and bot start")
     -- The humans in seat order: `player_get <n>` is the nth player there is.
     -- Their bipeds tell the bots where each side is.
     local humans = {}
@@ -2212,22 +2307,28 @@ local function tick()
     end
     local okBots, errBots = pcall(Bots.tick, now(), humans)
     if not okBots then Log("bots: " .. tostring(errBots)) end
+    Steps.mark("bots")
     if now() >= (Match.nextBotRoster or 0) then
         Match.nextBotRoster = now() + 1
         syncBotNames()
         syncTeams()
+        Steps.mark("bot names and teams")
     end
     if now() >= nextRosterRefresh then
         nextRosterRefresh = now() + 1
         refreshNames()
         boardDirty = true
+        Steps.mark("names")
     end
     if Match.joins and #Match.joins > 0 then announceJoins() end
     if Match.leave and #Match.leave.held > 0 then announceLeaves() end
+    Steps.mark("joins and leaves")
     -- Before the drain: the host's log is recording by the first incident.
     logSafely("tick", matchLogTick, pc)
+    Steps.mark("match log")
     local okChat, errChat = pcall(Chat.tick, Match)
     if not okChat then Log("chat: " .. tostring(errChat)) end
+    Steps.mark("chat")
     if Tactical then
         local okMap, errMap = pcall(Tactical.tick)
         if not okMap then Tactical.close(); Log("tactical map: " .. tostring(errMap)) end
@@ -2236,7 +2337,9 @@ local function tick()
         local okZones, errZones = pcall(WarfareSites.tick, pc)
         if not okZones then Log("warfare zones: " .. tostring(errZones)) end
     end
+    Steps.mark("map and zones")
     drain()
+    Steps.mark("incidents")
     if Match.warfareEnd and not Match.over then
         local snapshot = Match.warfare and Match.warfare.snapshot
         if (snapshot and snapshot.phase == 3) or now() >= Match.warfareEnd.at then
@@ -2251,9 +2354,12 @@ local function tick()
         Match.demoUntil = nil
         boardDirty = true
     end
+    Steps.mark("samples and presence")
     sweepTags()
+    Steps.mark("name tags")
     drawRespawn()
     drawClock()
+    Steps.mark("respawn and clock")
     local held = boardHeld(pc) or Match.over ~= nil
     if Match.travelAt and now() >= Match.travelAt then
         Match.travelAt = nil
@@ -2282,15 +2388,18 @@ local function tick()
             if tag:IsValid() then applyTag(tag) else Tags[address] = nil end
         end
     end
+    Steps.mark("board state")
     if boardDirty then
         boardDirty = false
         drawScoreStrip()
         if boardShown then drawBoard() end
+        Steps.mark("board")
     end
     -- The per-frame hook animates between polls; the poll draws too, so the
     -- HUD still moves (at its rate) if the hook never armed.
     animate(now())
     pcall(Chat.frame, now())
+    Steps.mark("animate")
 end
 
 -- The Lua collector in generational mode. The HUD keeps ~0.5 MB but makes
@@ -2302,18 +2411,21 @@ end
 pcall(collectgarbage, "generational")
 
 --- A tick that holds the game thread past 50 ms is logged (at most every
---- 30 s): a CTF host froze ~250 ms every 3.24 s in Lua, and nothing said
---- which mod's loop it was (playtest, 2026-10-03).
+--- 30 s) with its longest steps (Steps): a CTF host froze ~250 ms every
+--- 3.24 s in Lua, and nothing said which mod's loop it was (playtest,
+--- 2026-10-03).
 local slowReportedAt = -100
 local function poll()
-    local started = os.clock()
+    Steps.reset()
+    local started = Steps.at
     local ok, err = pcall(tick)
     if not ok then Log("tick: " .. tostring(err)) end
     local took = os.clock() - started
     Hitches.work("Hud", "tick", started, took)
     if took > 0.05 and started - slowReportedAt > 30 then
         slowReportedAt = started
-        Log(string.format("slow: the HUD tick held the game thread %.0f ms", took * 1000))
+        Steps.mark("the rest")
+        Log(string.format("slow: the HUD tick held the game thread %.0f ms (%s)", took * 1000, Steps.summary()))
     end
     ExecuteInGameThreadWithDelay(POLL_MS, poll)
 end
