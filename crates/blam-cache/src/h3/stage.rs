@@ -72,31 +72,76 @@ struct Textures {
 /// Assumed from Halo 2, not yet checked on a Halo 3 cube.
 const CUBE_STORED_FOR_D3D: [usize; 6] = [0, 2, 1, 3, 4, 5];
 
-impl Textures {
-    fn stage(&mut self, cache: &mut Cache, bitm: u32, image: usize, dir: &Path, notes: &mut Vec<String>) -> Option<String> {
-        self.stage_mapped(cache, bitm, image, dir, notes, "", &mut |_| {})
-    }
+/// The bitmap curve Halo 3 calls linear: the texture holds linear light.
+const CURVE_LINEAR: u8 = 3;
 
+/// Whether a shader parameter is a colour (a base or detail map), as
+/// against a bump, mask, blend or alpha map whose values are data.
+fn colour_parameter(name: &str) -> bool {
+    name.starts_with("base_map") || (name.starts_with("detail_map") && !name.contains("bump"))
+}
+
+/// Colour stored as linear light, re-encoded with the sRGB curve the rest
+/// of the pipeline (and CE's shaders) take every colour texture to have.
+///
+/// Halo 3 samples a linear-curve texture with no gamma decode and lights
+/// with the value as it is. A detail map is then multiplied by 2^2.2, so
+/// its "no change" is 0.218 stored linear (0.5 once encoded), which is
+/// where these maps sit: Sandbox's stone_laminate_detail averages 0.224.
+/// Read as sRGB and doubled, as CE's detail is, it darkened its surface to
+/// about a fifth; a linear base map read as sRGB came out as dark.
+fn encode_srgb(img: &mut Image) {
+    let table: Vec<u8> = (0..256)
+        .map(|v| {
+            let l = v as f32 / 255.0;
+            let s = if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+            (s * 255.0).round().clamp(0.0, 255.0) as u8
+        })
+        .collect();
+    for p in img.rgba.chunks_exact_mut(4) {
+        for c in &mut p[..3] {
+            *c = table[*c as usize];
+        }
+    }
+}
+
+/// The bitmap's first layer, as colour when `colour` says it is one.
+fn decode_first(cache: &mut Cache, bitm: u32, image: usize, colour: bool) -> Result<(Image, bool), Error> {
+    let curve = cache.tag(bitm).and_then(|t| bitmap::infos(&t).get(image).map(|i| i.curve));
+    let decoded = bitmap::decode(cache, bitm, image)?;
+    let encode = colour && curve == Some(CURVE_LINEAR) && !decoded.srgb;
+    let mut img = decoded.layers.into_iter().next().ok_or_else(|| Error::Format("no image".into()))?;
+    if encode {
+        encode_srgb(&mut img);
+    }
+    Ok((img, encode))
+}
+
+impl Textures {
     /// The bitmap's first layer written as a PNG, changed by `f` when
-    /// `suffix` is not empty (and named with it).
+    /// `suffix` is not empty (and named with it). As `colour`, a linear
+    /// bitmap is written with the sRGB curve (and named `__srgb`).
+    #[allow(clippy::too_many_arguments)]
     fn stage_mapped(
         &mut self,
         cache: &mut Cache,
         bitm: u32,
         image: usize,
+        colour: bool,
         dir: &Path,
         notes: &mut Vec<String>,
         suffix: &str,
         f: &mut dyn FnMut(&mut Image),
     ) -> Option<String> {
-        let key = (bitm, image, suffix.to_string());
+        let key = (bitm, image, format!("{suffix}{}", if colour { "#colour" } else { "" }));
         if let Some(done) = self.done.get(&key) {
             return done.clone();
         }
         let path = cache.tag(bitm).map(|t| t.name().to_string()).unwrap_or_default();
-        let result = bitmap::decode(cache, bitm, image).and_then(|decoded| {
-            let mut img = decoded.layers.into_iter().next().ok_or_else(|| Error::Format("no image".into()))?;
+        let result = decode_first(cache, bitm, image, colour).and_then(|(mut img, encoded)| {
             f(&mut img);
+            let suffix = if encoded { format!("__srgb{suffix}") } else { suffix.to_string() };
+            let suffix = suffix.as_str();
             let stem = sanitize(path.rsplit('\\').next().unwrap_or(&path));
             let stem = if image == 0 { stem } else { format!("{stem}_{image}") };
             let mut name = format!("{stem}{suffix}.png");
@@ -130,13 +175,14 @@ struct Staging<'a> {
 
 impl shader::Stager for Staging<'_> {
     fn texture(&mut self, t: &bitmap::ShaderTexture) -> Option<String> {
-        self.tex.stage(self.cache, t.bitmap_datum?, t.image.max(0) as usize, self.dir, self.notes)
+        self.mapped(t, "", &mut |_| {})
     }
     fn mapped(&mut self, t: &bitmap::ShaderTexture, suffix: &str, f: &mut dyn FnMut(&mut Image)) -> Option<String> {
-        self.tex.stage_mapped(self.cache, t.bitmap_datum?, t.image.max(0) as usize, self.dir, self.notes, suffix, f)
+        let colour = colour_parameter(&t.name);
+        self.tex.stage_mapped(self.cache, t.bitmap_datum?, t.image.max(0) as usize, colour, self.dir, self.notes, suffix, f)
     }
     fn pixels(&mut self, t: &bitmap::ShaderTexture) -> Option<Image> {
-        bitmap::decode(self.cache, t.bitmap_datum?, t.image.max(0) as usize).ok()?.layers.into_iter().next()
+        decode_first(self.cache, t.bitmap_datum?, t.image.max(0) as usize, colour_parameter(&t.name)).ok().map(|(img, _)| img)
     }
     fn cube(&mut self, t: &bitmap::ShaderTexture, gain: [f32; 3]) -> Option<Vec<String>> {
         let (bitm, image) = (t.bitmap_datum?, t.image.max(0) as usize);

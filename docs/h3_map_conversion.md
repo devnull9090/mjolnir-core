@@ -335,6 +335,19 @@ test.
   `wave_slope_array` (r8g8 signed) made a normal map (`n = normalize(-sx,
   -sy, 1)`, the slopes taken about their mean: as decoded they average about
   +0.5 on both axes), under the Halo 2 water's two ripple layers.
+- **Linear colour textures.** A bitmap whose curve (image byte 0x15) is 3,
+  linear, and whose texture is not sRGB holds linear light. Halo 3 samples
+  it with no gamma decode, and multiplies a detail map by 2^2.2, so such a
+  detail's "no change" is 0.218 as stored. On Sandbox and Guardian, 39 of 79
+  detail maps and 129 of 627 base maps are linear (stored means about 0.3,
+  against about 0.45 for the sRGB ones). Where a shader uses one as colour
+  (`base_map*`, `detail_map*` but not a detail bump), the stager writes it
+  with the sRGB curve (`<name>__srgb...png`), so CE's 2x detail and an sRGB
+  base read it as Halo 3 does. Bump, mask, blend and alpha maps stay as
+  stored. Before this, Sandbox's stone blocks (`stone_laminate_dif` 0.17 and
+  `stone_laminate_detail` 0.22 stored) drew near black where MCC draws tan
+  sandstone; found with `match_view` (see `docs/game_automation.md`) and
+  `examples/h3_detail_census.rs`.
 - **Terrain** (`rmtr`) → `shad` of CE's blended type (1), which draws its
   primary detail where the base's alpha is high and its secondary where it
   is low. The blend map's red, green, blue and alpha weigh materials 0-3
