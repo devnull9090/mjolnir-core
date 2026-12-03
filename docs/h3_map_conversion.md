@@ -31,7 +31,10 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
 - **Render geometry.** Clusters and placed instances in one `bsp_0.gltf`, a
   primitive per shader. Triangles are lists and wind counter-clockwise, as
   Halo 2's do. Mesh parts of type 5 (lightmap only: the light-casting
-  `z_invis_lightquad` quads) are not drawn, as the game skips them.
+  `z_invis_lightquad` quads) are not drawn, as the game skips them. The
+  `h3_part_types` example lists them per map: light quads on every map, and
+  also Guardian's interior light cards, Sandbox's copper and Zanzibar's blue
+  lit doodads.
 - **Materials.** Halo 3 keeps its shader parameter names, so a material is
   built by name (`base_map`, `detail_map`, `bump_map`, `self_illum_map`, each
   with its tiling) and given a CE shader class by its blend mode, group and
@@ -296,6 +299,10 @@ test.
   every active material's mean base colour by its weight times
   `global_albedo_tint`. A stand-in blend map (50% grey) weighs them evenly.
   A terrain with one material draws its base with its detail as CE's.
+  A terrain reflects only through its `diffuse_plus_specular` materials: the
+  per-pixel reflection is scaled by the largest of their
+  `environment_specular_contribution_m_<i>`, and there is none when that is
+  0 (Sandbox's Forge blocks, whose env tint is white).
 
 ### Animated textures
 
