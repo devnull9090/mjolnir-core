@@ -145,6 +145,11 @@ fn is_white(c: [f32; 3]) -> bool {
     c.iter().all(|v| (v - 1.0).abs() < 0.01)
 }
 
+/// Halo 3's detail map gain (2^2.2) and CE's (its detail blend, function
+/// 0, doubles).
+const DETAIL_MULTIPLIER: f32 = 4.594_794;
+const CE_DETAIL_GAIN: f32 = 2.0;
+
 /// The brightest a colour baked into a texture copy is taken (CE's maps
 /// are 8-bit): HDR intensities above this saturate.
 const MAX_GAIN: f32 = 4.0;
@@ -264,12 +269,20 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let mut notes = Vec::new();
     let option = |c: &str| sh.option(c).unwrap_or("");
     let albedo_tint = rgb(sh.constant("albedo_color"));
+    // Halo 3 multiplies each detail map in at 2^2.2 (its detail maps are
+    // stored at a quarter of the light they give, so the engine's stand-in
+    // detail, a flat 1/4.59, multiplies by one) and the albedo colour is
+    // what offsets it: Guardian's metal floors carry 0.23 to 0.27. CE's
+    // detail blend doubles instead, so each staged detail layer leaves the
+    // base 4.59 / 2 to carry, or the surface comes out four times dark.
+    let details = [set(sh, "detail_map"), set(sh, "detail_map2")].iter().filter(|t| t.is_some()).count() as i32;
+    let base_gain = scaled(albedo_tint, (DETAIL_MULTIPLIER / CE_DETAIL_GAIN).powi(details));
     // The base: the base map tinted by the albedo colour, or the colour
     // alone for a constant-colour albedo.
     let base_t = set(sh, "base_map");
     let base_scale = base_t.map(|t| [xform(t)[0], xform(t)[1]]).unwrap_or([1.0, 1.0]);
     let mut base = match base_t {
-        Some(t) if option("albedo") != "constant_color" => tinted(st, t, albedo_tint),
+        Some(t) if option("albedo") != "constant_color" => tinted(st, t, base_gain),
         _ if option("albedo") == "constant_color" || base_t.is_none() => {
             let c = albedo_tint.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
             (option("albedo") == "constant_color").then(|| st.solid([c[0], c[1], c[2], 255])).flatten()
@@ -298,8 +311,8 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
             match (base_t, st.pixels(c)) {
                 (Some(b), Some(cut_img)) => {
                     let ratio = [xform(c)[0] / base_scale[0], xform(c)[1] / base_scale[1]];
-                    let suffix = format!("__cut{:04x}{}", c.bitmap_datum.unwrap_or(0) & 0xFFFF, tint_suffix(albedo_tint));
-                    let g = albedo_tint.map(|v| v.clamp(0.0, MAX_GAIN));
+                    let suffix = format!("__cut{:04x}{}", c.bitmap_datum.unwrap_or(0) & 0xFFFF, tint_suffix(base_gain));
+                    let g = base_gain.map(|v| v.clamp(0.0, MAX_GAIN));
                     base = st.mapped(b, &suffix, &mut |img| bake_alpha(img, &cut_img, ratio, g));
                     alpha_mode = "MASK";
                 }
@@ -545,7 +558,10 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
             _ => Some("self_illum_map"),
         };
         let gain = illum_gain(sh, "");
-        let base_map = map(st, "base_map", albedo_tint, 0, 0);
+        // Each detail layer leaves the base its 4.59 / 2 to carry, as in
+        // surface().
+        let details = [set(sh, "detail_map"), set(sh, "detail_map2")].iter().filter(|t| t.is_some()).count() as i32;
+        let base_map = map(st, "base_map", scaled(albedo_tint, (DETAIL_MULTIPLIER / CE_DETAIL_GAIN).powi(details)), 0, 0);
         let illum = illum_name.and_then(|n| map(st, n, gain, 0, 0));
         let illum_detail = (mode == "illum_detail").then(|| map(st, "self_illum_detail_map", [1.0; 3], 0, 0)).flatten();
         let detail = map(st, "detail_map", [1.0; 3], 0, 0);
@@ -564,8 +580,9 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
                 maps.extend(base_map);
             }
             (illum, _) => {
-                // base x 2 detail x 2 second detail (Halo 3 doubles each
-                // detail, as CE's double multiply), plus the glow.
+                // base x 2 detail x 2 second detail (CE's double multiply;
+                // the base carries the rest of Halo 3's detail gain), plus
+                // the glow.
                 if let Some(b) = base_map {
                     maps.push(b);
                     let detail2 = map(st, "detail_map2", [1.0; 3], 0, 0);
