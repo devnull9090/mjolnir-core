@@ -405,6 +405,21 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
     let root = scnr.root;
     let mut notes = Vec::new();
     let all = placed(&scnr, &mut notes);
+    // Man cannons, lifts and the like push through their physics model's
+    // phantoms (crate::h3::phantom); the level loader pushes the players.
+    let lifts: Vec<Value> = all
+        .iter()
+        .filter(|p| matches!(p.group, "scen" | "bloc" | "mach" | "ctrl"))
+        .filter_map(|p| {
+            let pushes = super::phantom::lifts(&p.object);
+            (!pushes.is_empty()).then(|| {
+                json!({"asset": p.name, "tag_class": p.group, "pos": p.pos, "rot": p.rot, "scale": p.scale, "phantoms": pushes})
+            })
+        })
+        .collect();
+    if !lifts.is_empty() {
+        notes.push(format!("{} lift(s)", lifts.len()));
+    }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
 
     // Halo 3 spawns by influence too: most spawn points and every vehicle
@@ -614,7 +629,7 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
         "netgame_flags": netgame_flags,
         "h3_respawn_zones": zones,
         "decals": [],
-        "lifts": [],
+        "lifts": lifts,
         "counts": counts,
         "notes": notes,
     }))
