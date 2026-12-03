@@ -409,8 +409,9 @@ test.
   detail map, or 3, detail bump, has its smaller stored levels faded to the
   bitmap's average: Sandbox's `stone_laminate_detail` keeps three quarters
   of its variation at 512, a third at 128 and none from 16 down, where a
-  box filter keeps about half at 16. Diffuse and bump bitmaps (usage 0 and
-  2) are plain box filters. Every bitmap measured has a fade factor of 0.5
+  box filter keeps about half at 16. Diffuse bitmaps (usage 0) keep a box
+  filter's spread; bump bitmaps (usage 2) keep about two thirds of it at
+  levels 1-3 and do not fade out. Every bitmap measured has a fade factor of 0.5
   at +0x0C; the usage decides whether the fade happens. For a faded bitmap the stager writes
   the stored levels as a DDS beside the PNG (the CE import takes it,
   levels and all, see `docs/ce_map_conversion.md`), with the same sRGB
