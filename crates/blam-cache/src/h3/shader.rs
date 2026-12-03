@@ -158,6 +158,54 @@ fn display(c: [f32; 3]) -> [f32; 3] {
 /// are 8-bit): HDR intensities above this saturate.
 const MAX_GAIN: f32 = 4.0;
 
+/// Halo 3's gain on a detail map's product (2^2.2: a doubling in display
+/// terms, so a mid-grey detail leaves the map as it is).
+const DETAIL_GAIN: f32 = 4.594_794;
+
+/// Multiply `img` by `detail` tiled as the shader samples it: the map at
+/// transform `xi`, the detail at `xd` (scale u, v, offset u, v), both over
+/// the same texture coordinate. The result is drawn at the finer of the
+/// two densities (at most 2048 on a side) so the detail keeps its texels.
+fn multiply_tiled(img: &mut Image, detail: &Image, xi: [f32; 4], xd: [f32; 4]) {
+    if detail.width == 0 || detail.height == 0 || img.width == 0 || img.height == 0 {
+        return;
+    }
+    // Detail repeats per repeat of the map.
+    let ratio = [xd[0] / xi[0], xd[1] / xi[1]];
+    let size = |own: u32, d: u32, r: f32| ((d as f32 * r.abs()).ceil() as u32).max(own).min(2048);
+    let (w, h) = (size(img.width, detail.width, ratio[0]), size(img.height, detail.height, ratio[1]));
+    let bilinear = |im: &Image, u: f32, v: f32, k: usize| -> f32 {
+        let (iw, ih) = (im.width as f32, im.height as f32);
+        let (x, y) = (u.rem_euclid(1.0) * iw - 0.5, v.rem_euclid(1.0) * ih - 0.5);
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let at = |xx: f32, yy: f32| {
+            let xx = (xx as i64).rem_euclid(im.width as i64) as usize;
+            let yy = (yy as i64).rem_euclid(im.height as i64) as usize;
+            im.rgba[(yy * im.width as usize + xx) * 4 + k] as f32
+        };
+        let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1.0, y0) * fx;
+        let bottom = at(x0, y0 + 1.0) * (1.0 - fx) + at(x0 + 1.0, y0 + 1.0) * fx;
+        top * (1.0 - fy) + bottom * fy
+    };
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+            // The texture coordinate at this texel of the map, then the
+            // detail's position there.
+            let (tu, tv) = ((u - xi[2]) / xi[0], (v - xi[3]) / xi[1]);
+            let (du, dv) = (tu * xd[0] + xd[2], tv * xd[1] + xd[3]);
+            for k in 0..4 {
+                let m = bilinear(img, u, v, k);
+                let d = if k < 3 { bilinear(detail, du, dv, k) / 255.0 } else { 1.0 };
+                out.push((m * d).round().clamp(0.0, 255.0) as u8);
+            }
+        }
+    }
+    *img = Image { width: w, height: h, rgba: out };
+}
+
 fn tint_suffix(g: [f32; 3]) -> String {
     let q = g.map(|v| (v.clamp(0.0, MAX_GAIN) * 63.75).round() as u32);
     format!("__t{:03x}{:03x}{:03x}", q[0], q[1], q[2])
@@ -503,16 +551,30 @@ fn self_illum(sh: &Shader, st: &mut dyn Stager, s: &mut Value, base_scale: [f32;
         }
         return;
     };
-    let Some(file) = st.texture(t) else { return };
+    // `illum_detail` multiplies the map by a detail map at its own tiling,
+    // with Halo 3's 2^2.2 detail gain. CE's environment glow has one map,
+    // so the product is baked into a copy of the map and the gain goes to
+    // the colour. Without the detail the whole map glows: Guardian's
+    // brace bevels drew a cyan bar where MCC's detail leaves them dark.
+    let detail = (mode == "illum_detail").then(|| present(sh, "self_illum_detail_map")).flatten();
+    let (file, detail_gain) = match detail.and_then(|d| st.pixels(d).map(|p| (d, p))) {
+        Some((d, dp)) => {
+            let (xi, xd) = (xform(t), xform(d));
+            let suffix = format!("__illum_x_{}", crate::h2::stage::sanitize(d.bitmap.rsplit('\\').next().unwrap_or(&d.bitmap)));
+            (st.mapped(t, &suffix, &mut |img| multiply_tiled(img, &dp, xi, xd)), DETAIL_GAIN)
+        }
+        None => (st.texture(t), 1.0),
+    };
+    let Some(file) = file else { return };
     let map_scale = xform(t)[0] / base_scale[0];
-    let intensity = sh.constant("self_illum_intensity").map(|v| v[0]).unwrap_or(1.0);
+    let intensity = sh.constant("self_illum_intensity").map(|v| v[0]).unwrap_or(1.0) * detail_gain;
     if mode == "3_channel_self_illum" {
         let ch = |n: &str| scaled(rgb(sh.constant(n)), intensity).map(|v| v.clamp(0.0, MAX_GAIN));
         s["self_illum"] = json!({"map": file, "map_scale": map_scale, "on_color": [1.0, 1.0, 1.0],
             "channels": [{"on": ch("channel_a")}, {"on": ch("channel_b")}, {"on": ch("channel_c")}]});
         return;
     }
-    let gain = illum_gain(sh, "");
+    let gain = scaled(rgb(sh.constant("self_illum_color")), intensity).map(|v| v.clamp(0.0, MAX_GAIN));
     s["self_illum"] = json!({"map": file, "map_scale": map_scale, "on_color": [1.0, 1.0, 1.0], "additive": true,
         "channels": [{"on": gain, "off": gain, "function": 0, "period": 1.0, "phase": 0.0}]});
 }
@@ -523,8 +585,9 @@ fn self_illum(sh: &Shader, st: &mut dyn Stager, s: &mut Value, base_scale: [f32;
 /// is.
 ///
 /// `dynamic` environment mapping has no cube in the tag: the engine hands
-/// the shader probes of the level around it. Outdoors those are mostly the
-/// sky, so it takes the map's sky as a cube (`Stager::sky_cube`), at the
+/// the shader the level's baked cubemaps nearest it. It takes the level's
+/// cubemaps averaged into one cube, or the map's sky as a cube where the
+/// level has none (`Stager::sky_cube`), at the
 /// shader's `environment_map_specular_contribution` (Sandbox's copper trim:
 /// 5, tinted orange; without it the trim drew dull brown where MCC's
 /// glows).

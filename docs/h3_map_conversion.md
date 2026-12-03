@@ -104,7 +104,16 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
 - **Lighting.** The lightmap BSP's spherical harmonic coefficients are
   decoded as the engine reads them (each coefficient a pair of layers,
   `((a.rgb + b.rgb - 0.5) * 2 - 1) * scale * a.a * b.a`) and turned into
-  the light each surface receives for its own normal
+  the light each surface receives for its own normal. The stored terms
+  are linear; the engine rebuilds the quadratic band from a dominant
+  light, the lightmap's second bitmap (+0xF0, a layer pair with the fifth
+  scale, Guardian 131) holding its colour, or for per-vertex light the
+  first of each vertex's five packed vectors (a colour, never negative,
+  not the direction it was once read as). That light lies along the
+  direction the linear terms point, so its quadratic coefficients are its
+  colour times the basis there, and through the cosine lobe it adds
+  `colour x 5/16 x (3(n·d)^2 - 1)/2`: on Guardian faces towards the light
+  gain about 30% and faces across it keep about 60%
   (`crates/blam-cache/src/h3/lighting.rs`). Clusters and atlas-lit
   instances bake onto `h3_lightmap_0.png` through their lightmap
   coordinates (instances take theirs from the render geometry's
@@ -112,8 +121,8 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   get a page of per-triangle cells, `h3_vertex_light.png`. Guardian: 71
   clusters and atlas-lit instances, 426 instances per vertex, none flat.
   Atlas-lit vertices also carry the light their bump turns against
-  (`_INCIDENT`, `lighting::bump_light`). The SH holds a constant and a
-  first-order term only, so the light for a normal is `a + b·(n·d)`, and
+  (`_INCIDENT`, `lighting::bump_light`). The bump reads the linear
+  terms only, so the light for a normal is `a + b·(n·d)`, and
   the directional share `b / (a + b)` is exactly the weight of the masters'
   `lerp(1, N·L, w)`. The direction is the normal leaned towards the
   dominant light by at most 30°: the full direction darkened every flat
@@ -337,7 +346,10 @@ test.
   `self_illum_times_diffuse` glow with the base map. A glow map left at the
   stand-in (50% grey) glows evenly: light panels set the intensity to 100 or
   200 and leave the map unset. Colours are bounded at 4 (an 8-bit copy holds
-  no more).
+  no more). `illum_detail` multiplies the map by `self_illum_detail_map` at
+  the detail's own tiling with the 2^2.2 detail gain; CE's glow has one
+  map, so the product is baked into a copy (`<map>__illum_x_<detail>.png`)
+  and the gain goes into the colour.
 - **Specular**: CE's lightmap specular (flag 4), only where the shader masks
   by the diffuse's alpha (`specular_mask_from_diffuse`), the base map has an
   authored mask (some alpha below 1), and the tints are not black: facing and
@@ -356,12 +368,19 @@ test.
   highlight; 64 of its 68 specular materials now take the tight lobe.
 - **Environment map**: `per_pixel` with a real `environment_map` cube → CE's
   reflection, the cube's faces tinted by `env_tint_color`'s hue, its
-  luminance the brightness (at most 1). `dynamic` (1,806 tags) reflects the
-  engine's own probes and has no cube in the tag; it gets a 64-texel cube
-  baked from the sky's own light samples (`h3_sky_cube__c<tint>__face<k>.png`,
-  on the page scale), tinted by the hue of `env_tint_color`, its brightness
-  that tint's luminance times `environment_map_specular_contribution`
-  (Sandbox's copper trim: orange, 5).
+  luminance the brightness (at most 1). `dynamic` (1,806 tags) has no cube
+  in the tag: the engine hands it the level's baked cubemaps nearest the
+  surface (a BSP's `<scenario>_<bsp>_cubemaps` bitmap, one cube per image;
+  Guardian has one at 128 texels and 25 at 32). CE gives a material one
+  cube, so the level's cubes are averaged texel by texel into one
+  (`h3_level_cube__c<tint>__face<k>.png`, 32 texels): indoors it reflects
+  grey walls, as MCC does, where the sky cube it replaced lit indoor trim
+  bright blue. A map without level cubemaps gets a 64-texel cube baked from
+  the sky's own light samples (`h3_sky_cube__c<tint>__face<k>.png`, on the
+  page scale). Either is tinted by the hue of `env_tint_color`, its
+  brightness that tint's luminance times
+  `environment_map_specular_contribution` (Sandbox's copper trim: orange,
+  5). The cubes' alpha (a per-texel intensity) is not applied.
 - **Alpha-blended surfaces the light falls on** (a lit material model, no
   self-illumination: chain-link fences, palm fronds, signs) → `shad` cut at
   half the base's alpha. CE's chicago is unlit and would draw them at full
@@ -484,8 +503,10 @@ object or scenario input or range is not driven by time and stays still.
   multi-part or exponent functions and 89 non-slide waves (cosine, noise,
   spark); those, scale animations and animated colours (`self_illum_color`
   pulsing periodically on about 100 shaders) stay still.
-- `dynamic` environment mapping reflects the sky's light only, not the
-  engine's probes (no nearby walls or ground in it).
+- `dynamic` environment mapping reflects one average of the level's
+  cubemaps, not the nearest one: the engine picks per cluster (each
+  cluster's cubemap list, structure cluster +0xD0 in the reference layout)
+  and per instance (a cubemap index), blending two.
 - Terrain: materials beyond the two weightiest (Zanzibar's beach, Sandbox's
   tiling floor), each material's own bump (the first's is used) and the
   blend's sharpness.
@@ -516,6 +537,13 @@ object or scenario input or range is not driven by time and stays still.
   the bounds are not used. Turning Unreal's filmic curve on as well made
   the shade darker and the texture grain stronger. Zanzibar and the other
   maps are not compared.
+- **Per-face light on instances.** A Guardian pillar (eye -3.6, -19.5,
+  17.44, facing -y) draws its angled face bluish and its side face dark,
+  where MCC lights both alike. The per-vertex light is in world space (the
+  dominant direction faces the rotated normal at 96% of vertices on
+  Guardian and 93% on Zanzibar, the mesh's own normal at 56% and 53%), so
+  the frame is not the cause; the reflection and lightmap specular were
+  switched off live without changing it.
 - **Hue.** With views matched pixel for pixel (`mjolnir live mcc --goto
   --yaw`, horizontal FOV 83), MCC's Guardian corridors are more teal than
   ours: in linear terms MCC over ours is about 0.81 red, 1.18 green and
