@@ -31,6 +31,24 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
 - **Placements.** Player starts, objectives, teleporters, weapons, vehicles
   and props, in the Halo 2 stager's vocabulary. Halo 3 has no netgame flag
   block: these are placed objects whose tags say what they are.
+- **Models.** The sky and every placed scenery, crate, machine and control
+  that appears in all game types get
+  `models/<object>__<class>.gltf`, named in the entry's `model`. Each model
+  is drawn from the first permutation of every region, with each rigid mesh
+  placed by its node's rest pose. Its shaders are built by the same material
+  code as the BSP's and listed in the same `materials.json`. Objective
+  markers (crates limited to one game type), pickups and vehicles are not
+  staged as fixed props. Guardian stages 47 models, zanzibar 157, sandbox 134.
+- **Sky.** `{"kind": "sky", "world_scale": 1.0, ...}`. A Halo 3 sky is
+  modelled around the map at world scale: guardian's trees stand 25 wu
+  from the origin, and zanzibar's water and near islands start at 9 wu and
+  reach 36 km. `merge_ce_scene.py` draws a sky with `world_scale` about the
+  world origin at that scale instead of pushing its nearest layer out to
+  `--sky-radius`. The entry's `lights` hold one sun from the scenario's
+  atmosphere tag (`skya`). Its first setting gives yaw and pitch in degrees
+  (written in radians), colour and intensity. `gen_ce_level.py` aims the sun
+  from it. Measured values: guardian 56/30 at 0.95, zanzibar 40/175 at 7,
+  sandbox 0/320 at 0.25.
 - `manifest.json` says `"source": "halo3_mcc"`, `"game": "halo3"`.
 
 ## Not yet done
@@ -52,9 +70,17 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   mongoose are dropped.
 - **Terrain shaders** draw their first material only; the blend map and the
   other materials are not converted.
-- **Models.** Props, the sky and weapons are listed in `placement.json` with
-  their render model paths, but no model is staged.
-- **Decals, sounds, fog and atmosphere, machines, effects** are not read.
+- **Models, still open.** Weapons, vehicles and equipment are not staged.
+  Machines (zanzibar's wheel, gate and barricade) draw as still props.
+  Instanced meshes inside a model (placed by the model's instance block) are
+  not drawn. Skinned meshes draw as stored, in the rest pose, and only the
+  first permutation of each region is drawn.
+- **Sun.** It is taken from the first atmosphere setting only and has not
+  been checked against the lightmap's light direction. Sandbox's first
+  setting has pitch 0, a sun on the horizon. When the entry has a sun it
+  replaces the sun `gen_ce_level.py` would derive from the lightmap. No
+  outdoor ambient is staged.
+- **Decals, sounds, fog, machines, effects** are not read.
 - Glass, water, decal and other non-opaque shader families go through the
   one opaque/masked/blended summary; none has a master of its own yet.
 - The steps built on Halo 2's tags (turning machines, doors, breakable

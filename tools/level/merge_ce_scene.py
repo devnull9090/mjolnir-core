@@ -21,7 +21,9 @@ with the material of its CE shader:
 - the scenario's first sky model (`*__sky.gltf`; the BSP draws the first
   of the skies a scenario lists), its origin (the viewer) put at the map's
   centre and scaled until its nearest layer is `--sky-radius` metres away,
-  so the map sits well inside it;
+  so the map sits well inside it (a sky entry with `world_scale` is
+  instead drawn about the world origin at that scale: Halo 3's skies are
+  modelled around the map itself);
   its sections are named `<shader>__sky` and carry no lightmap or fog.
 
 Writes a self-contained glTF (one .bin beside it) with the BSP's attributes
@@ -628,6 +630,13 @@ def main():
             scale = a.sky_radius / max(nearest, 1e-3)
             bsp_pos = np.concatenate([p["pos"] for p in bsp])
             map_centre = (bsp_pos.max(0) + bsp_pos.min(0)) / 2
+            # A sky the stager says is modelled in the world (`world_scale`:
+            # Halo 3's, whose near terrain, trees and water ring the map
+            # tens of world units out) stays at that scale about the world
+            # origin; scaling its nearest layer out would throw its
+            # islands kilometres away.
+            if e.get("world_scale"):
+                scale, map_centre = float(e["world_scale"]), np.zeros(3)
             sky_origin = map_centre
             # First in the mesh: translucent sections of one mesh draw in
             # section order, and the sky must be under everything in front
@@ -639,7 +648,7 @@ def main():
                             "uv1": np.zeros((n, 2)), "material": f"{p['material']}__sky",
                             "extras": {"halo": {**p["extras"].get("halo", {}), "lightmap_index": None,
                                                 "lightmap_texture": None, "sky": True}}})
-            print(f"  sky {os.path.basename(path)}: scale {scale:.4f}, nearest layer {a.sky_radius:.0f} m, "
+            print(f"  sky {os.path.basename(path)}: scale {scale:.4f}, nearest layer {nearest * scale:.0f} m, "
                   f"farthest {np.max(np.linalg.norm(allpos, axis=1)) * scale:.0f} m")
 
     for first, parts in decorator_groups.values():
