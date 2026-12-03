@@ -67,7 +67,84 @@ struct Textures {
     cubes: BTreeMap<(u32, usize, String), Option<Vec<String>>>,
     /// The scenario sky's own light, for dynamic environment maps.
     sky: Option<sky::SkyLight>,
+    /// The level's own cubemaps averaged into one cube (D3D face order),
+    /// which dynamic environment maps take before the sky (`level_cube`).
+    level_cube: Option<Vec<Image>>,
     sky_cubes: BTreeMap<String, Option<Vec<String>>>,
+}
+
+/// Faces of the averaged level cube, in pixels a side.
+const LEVEL_CUBE: usize = 32;
+
+/// The level's cubemaps averaged into one cube, in D3D face order.
+///
+/// Halo 3 bakes cubemaps at points through the level (a BSP's
+/// `<scenario>_<bsp>_cubemaps` bitmap, one cube per image: Guardian has one
+/// at 128 and 25 at 32) and hands `dynamic` environment maps the nearest
+/// ones, so indoors a surface reflects the room around it. CE gives a
+/// material one cube, so the level's cubes are averaged texel by texel
+/// into one: a reflection of the level's own walls and light. The sky it
+/// replaced made indoor bevels shine bright blue where MCC's are grey. The
+/// alpha (a per-texel intensity) is not applied; the colours are taken as
+/// stored.
+fn level_cube(cache: &mut Cache, sbsp_path: &str) -> Option<Vec<Image>> {
+    let stem = sbsp_path.rsplit('\\').next().unwrap_or(sbsp_path);
+    let dir = sbsp_path.rsplit_once('\\').map_or("", |(d, _)| d);
+    let suffix = format!("_{stem}_cubemaps");
+    let datum = cache
+        .map
+        .tags
+        .iter()
+        .find(|t| t.group == Group::new(b"bitm") && t.name.ends_with(&suffix) && t.name.rsplit_once('\\').map_or("", |(d, _)| d) == dir)?
+        .datum;
+    let mut sum = vec![[0.0f32; 3]; 6 * LEVEL_CUBE * LEVEL_CUBE];
+    let mut count = 0usize;
+    for image in 0..256 {
+        let Ok(b) = bitmap::decode(cache, datum, image) else { break };
+        if b.kind != 2 || b.layers.len() != 6 {
+            continue;
+        }
+        for (k, &f) in CUBE_STORED_FOR_D3D.iter().enumerate() {
+            let l = &b.layers[f];
+            let (w, h) = (l.width as usize, l.height as usize);
+            for y in 0..LEVEL_CUBE {
+                for x in 0..LEVEL_CUBE {
+                    // A box over the source texels this texel covers.
+                    let (x0, x1) = (x * w / LEVEL_CUBE, ((x + 1) * w / LEVEL_CUBE).max(x * w / LEVEL_CUBE + 1));
+                    let (y0, y1) = (y * h / LEVEL_CUBE, ((y + 1) * h / LEVEL_CUBE).max(y * h / LEVEL_CUBE + 1));
+                    let mut c = [0.0f32; 3];
+                    for sy in y0..y1.min(h) {
+                        for sx in x0..x1.min(w) {
+                            for ch in 0..3 {
+                                c[ch] += l.rgba[(sy * w + sx) * 4 + ch] as f32;
+                            }
+                        }
+                    }
+                    let n = ((x1.min(w) - x0) * (y1.min(h) - y0)).max(1) as f32;
+                    let s = &mut sum[(k * LEVEL_CUBE + y) * LEVEL_CUBE + x];
+                    for ch in 0..3 {
+                        s[ch] += c[ch] / n;
+                    }
+                }
+            }
+        }
+        count += 1;
+    }
+    if count == 0 {
+        return None;
+    }
+    Some(
+        (0..6)
+            .map(|k| Image {
+                width: LEVEL_CUBE as u32,
+                height: LEVEL_CUBE as u32,
+                rgba: sum[k * LEVEL_CUBE * LEVEL_CUBE..(k + 1) * LEVEL_CUBE * LEVEL_CUBE]
+                    .iter()
+                    .flat_map(|c| [c[0], c[1], c[2]].map(|v| (v / count as f32).round().min(255.0) as u8).into_iter().chain([255]))
+                    .collect(),
+            })
+            .collect(),
+    )
 }
 
 /// Faces of a sky cube map, in pixels a side.
@@ -274,6 +351,25 @@ impl shader::Stager for Staging<'_> {
         let suffix = format!("{:03}{:03}{:03}", (gain[0] * 100.0) as u32, (gain[1] * 100.0) as u32, (gain[2] * 100.0) as u32);
         if let Some(done) = self.tex.sky_cubes.get(&suffix) {
             return done.clone();
+        }
+        if let Some(faces) = self.tex.level_cube.as_ref() {
+            let mut names = Vec::new();
+            for (k, face) in faces.iter().enumerate() {
+                let mut img = face.clone();
+                for px in img.rgba.chunks_exact_mut(4) {
+                    for ch in 0..3 {
+                        px[ch] = (px[ch] as f32 * gain[ch]).round().min(255.0) as u8;
+                    }
+                }
+                let name = format!("h3_level_cube__c{suffix}__face{k}.png");
+                if write_png(&self.dir.join("textures").join(&name), &img).is_err() {
+                    self.tex.sky_cubes.insert(suffix, None);
+                    return None;
+                }
+                names.push(name);
+            }
+            self.tex.sky_cubes.insert(suffix, Some(names.clone()));
+            return Some(names);
         }
         let light = self.tex.sky.as_ref()?;
         let mut names = Vec::new();
@@ -1151,8 +1247,13 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     }
     let mut notes = Vec::new();
     let mut table = Shaders::default();
-    // Dynamic environment maps reflect the sky (shader::reflection).
+    // Dynamic environment maps reflect the level's own cubemaps, or the
+    // sky without them (shader::reflection).
     table.tex.sky = scenario::sky_render_model(cache).and_then(|t| sky::SkyLight::read(t.root));
+    table.tex.level_cube = level_cube(cache, &sbsp_path);
+    if table.tex.level_cube.is_some() {
+        notes.push("dynamic environment maps reflect the level's averaged cubemaps".into());
+    }
     let render = stage_render(cache, &geometry, lightmap, dir, &mut table, &mut notes)?;
 
     let mut placement = scenario::placements(cache)?;
