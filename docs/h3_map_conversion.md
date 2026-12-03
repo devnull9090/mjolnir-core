@@ -37,10 +37,15 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
 
 - **Lightmaps.** Halo 3's are spherical harmonic coefficient arrays: a
   bitmap array at +0xE0 of the lightmap BSP tag, a pair of layers per
-  coefficient (chroma in the colour channels, luminance in alpha). The
-  clusters are lit by the constant term, scaled to a mean of 0.6. The
-  directional terms are not used, and instance geometry (lit per vertex in
-  the map) draws on a flat page of the atlas's mean.
+  coefficient. Read off guardian's and zanzibar's atlases, not from a
+  specification: the first layer's colour channels look like chroma and its
+  alpha like luminance; the second layer of each pair is ignored. The
+  clusters are lit by the constant term, scaled so the lit texels average
+  0.6, which discards the map's absolute brightness and clips the brightest
+  texels (16% on guardian, 0.1% on zanzibar). The directional terms are not
+  used, and instance geometry (lit per vertex in the map) draws on a flat
+  page of the atlas's mean. In game the result looks right indoors on
+  guardian; chart placement has not been checked surface by surface.
 - **Items.** `defs/level/h3-tag-map.json` names the game type for every
   Halo 3 weapon, pickup and vehicle. What the game lacks takes the nearest
   role (the file's comment lists them); deployable equipment and the

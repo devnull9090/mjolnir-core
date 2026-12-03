@@ -148,3 +148,16 @@ Types on guardian, by owner group: 0 bitmap textures (`bitm`), 1 render
 geometry (`mode`, `sbsp`, `Lbsp`, `pmdf`), 2 constant buffers (shaders, particles, decals,
 beams), 3 animation
 (`jmad`), 4 sound (`snd!`, no control data), 5 and 6 `sbsp` only.
+
+## Lightmap BSP (`Lbsp`)
+
+Measured on guardian, zanzibar, sandbox, riverworld, construct and chill.
+
+| Offset | Field |
+|---|---|
+| +0xE0 | tagref: the coefficient bitmap array (`..._16f_lp_array_dxt5`, 8 layers) |
+| +0xF0 | tagref: the intensity bitmap array (`..._intensity_dxt5`, 2 layers) |
+| +0x100 | block, one per instance (not decoded) |
+| +0x10C | block, one per lightmapped cluster (not decoded) |
+| +0x118 | block (not decoded) |
+| +0x130 | the render geometry |
