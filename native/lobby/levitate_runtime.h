@@ -19,9 +19,11 @@
 typedef uint64_t(__fastcall *mv_build_t)(unsigned char *mv, uint64_t a2, uint64_t a3, uint64_t a4);
 static mv_build_t mv_build_trampoline;
 static unsigned char *lv_base;
-/* The entries the last pass made Fixed, with their positions. Simulation
-   thread only: the pass and the main tick both run there. */
-static struct { int index; float at[3]; } lv_track[LEVITATE_MAX_POINTS];
+/* Where each entry the last pass made Fixed stood, and each entry's place
+   in that list (-1 none). Simulation thread only: the pass and the main
+   tick both run there. */
+static struct { float at[3]; } lv_track[LEVITATE_MAX_POINTS];
+static short lv_track_of[LEVITATE_ENTRIES];
 static int lv_tracked;
 /* mov [rsp+18h],rbx; push rbp/rsi/rdi/r12-r15; sub rsp,20h; mov r15,rcx;
    mov rbx,[rip+x]; two stores of rbx; mov [rip+x],rcx. */
@@ -81,6 +83,7 @@ static int lv_pickup_tag(uint32_t tag) {
 static void levitate_pass(unsigned char *mv) {
     unsigned char *scenario = *(unsigned char **)(lv_base + LV_SCENARIO);
     lv_tracked = 0;
+    memset(lv_track_of, 0xff, sizeof lv_track_of);
     if (!mv || !scenario) return;
     static const struct { unsigned at, stride, limit; } lanes[] = {{LV_WEAPONS, 212, 128}, {LV_EQUIPMENT, 180, 256}};
     float points[LEVITATE_MAX_POINTS][3];
@@ -100,7 +103,7 @@ static void levitate_pass(unsigned char *mv) {
         if (!levitate_entry_fixed(entry, (const float(*)[3])points, count)) continue;
         fixed++;
         if (lv_tracked < LEVITATE_MAX_POINTS) {
-            lv_track[lv_tracked].index = i;
+            lv_track_of[i] = (short)lv_tracked;
             memcpy(lv_track[lv_tracked++].at, entry + 0x8, sizeof lv_track[0].at);
         }
     }
@@ -121,25 +124,37 @@ static uint64_t __fastcall hook_mv_build(unsigned char *mv, uint64_t a2, uint64_
 }
 
 /* Main tick, simulation thread. A carried levitating pickup loses its fixed
-   flag before it can be dropped (levitate_release_carried). This checks the
-   few entries the pass made Fixed each tick, with no allocation, rather
-   than hooking the pickup: the simulation's pickup and drop paths are not
-   mapped, and a drop (a death, a swap) can come on any tick after it. */
+   flag before it can be dropped (levitate_release_carried). Rather than hook
+   the pickup (the simulation's pickup and drop paths are not mapped, and a
+   drop, a death or a swap, can come on any tick after it), this walks the
+   object table each tick while the map has levitating pickups, with no
+   allocation: a carried object (+0x14 set) still flagged fixed, whose
+   variant entry (+0x1c) is one the pass made Fixed and still is. The entry
+   itself no longer names its object once the object is taken (+4 is -1). A
+   few thousand slots at most, almost all rejected on their first read. */
 static void levitate_tick(void) {
     if (!lv_tracked || !lv_base) return;
     __try {
         unsigned char *tls = sim_tls_block(), *g = tls ? *(unsigned char **)(tls + 0x60) : NULL;
         if (!g || g[0] || !g[1] || g[0x10] != 3) return;
-        unsigned char *mv = ((unsigned char *(*)(void))(lv_base + 0x32b600))();
-        if (!mv) return;
-        for (int k = 0; k < lv_tracked; k++) {
-            unsigned char *entry = LEVITATE_ENTRY(mv, lv_track[k].index);
-            if (!levitate_still_fixed(entry, lv_track[k].at)) continue;
-            uint32_t handle = *(uint32_t *)(entry + 4);
-            unsigned char *object = fd_object(tls, handle);
-            if (object && levitate_release_carried(object))
-                fireteam_log("levitate: entry %d's pickup %08x is carried: no longer fixed, so it falls when dropped",
-                             lv_track[k].index, handle);
+        unsigned char *table = *(unsigned char **)(tls + 0x20);
+        if (!table || *(uint32_t *)(table + 0x28) != 0x64407440 || !table[0x31] || *(uint32_t *)(table + 0x20) != 0x18)
+            return;
+        unsigned maximum = *(uint32_t *)(table + 0x2c), count = *(uint32_t *)(table + 0x44);
+        unsigned char *data = *(unsigned char **)(table + 0x50), *bits = *(unsigned char **)(table + 0x58);
+        if (!data || !bits || maximum > 4096 || count > maximum) return;
+        unsigned char *mv = NULL;
+        for (unsigned i = 0; i < count; i++) {
+            if (!(bits[i / 8] & (1u << (i % 8)))) continue;
+            unsigned char *slot = data + (size_t)i * 0x18, *object = *(unsigned char **)(slot + 0x10);
+            if (!object || *(uint32_t *)(object + 0x14) == UINT32_MAX || !(*(uint32_t *)(object + 0xdc) & 0x40)) continue;
+            int entry = *(int16_t *)(object + 0x1c), k = entry >= 0 && entry < LEVITATE_ENTRIES ? lv_track_of[entry] : -1;
+            if (k < 0) continue;
+            if (!mv && !(mv = ((unsigned char *(*)(void))(lv_base + 0x32b600))())) return;
+            if (!levitate_still_fixed(LEVITATE_ENTRY(mv, entry), lv_track[k].at)) continue;
+            if (levitate_release_carried(object))
+                fireteam_log("levitate: entry %d's pickup %04x%04x is carried: no longer fixed, so it falls when dropped",
+                             entry, *(uint16_t *)slot, i);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         lv_tracked = 0;
