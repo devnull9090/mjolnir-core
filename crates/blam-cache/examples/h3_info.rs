@@ -61,14 +61,14 @@ fn main() {
                     }
                 }
                 println!(
-                    "{group} {name}: {kind}, control {} bytes, {} fixups (control {}, primary {}, secondary {}), primary {:?}, secondary {:?}",
+                    "{group} {name}: {kind}, control {} bytes, {} fixups (control {}, primary {}, secondary {}), primary {} bytes, secondary {} bytes",
                     data.control.len(),
                     r.fixups.len(),
                     to[0],
                     to[1],
                     to[2],
-                    data.primary.as_ref().map(Vec::len),
-                    data.secondary.as_ref().map(Vec::len),
+                    data.area(blam_cache::h3::Area::Primary).len(),
+                    data.area(blam_cache::h3::Area::Secondary).len(),
                 );
             }
             Err(e) => println!("{group} {name}: {kind}: {e}"),
