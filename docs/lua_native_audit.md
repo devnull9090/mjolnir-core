@@ -268,6 +268,52 @@ Brutes and Marines never are.
   nor in the YOY run. Lua's `os.clock` is wall time on Windows, so a stall in
   the tick's file writes would read as Hud tick time.
 
+## A match's first HUD tick (measured and fixed)
+
+**Measured on PC 1, 2026-12-02.** A fresh session each time, then hosting
+private Blood Gulch Slayer with `mjolnir_auto host BGL slayer private`.
+
+A slow tick's `slow:` line now lists its steps of 2 ms or more, longest
+first (`Steps` in `main.lua`: about 30 `os.clock` calls a tick, with no
+garbage). The first match of a session read:
+
+| Build | First match tick | Its longest steps |
+|---|---|---|
+| MJOLNIRHud 0.27.0 | 1041 ms | widget class 977, name tags 22, incident hook 18, hitch log 9 |
+| + classes loaded in the menu | 67 ms | name tags 20, incident hook 18, hitch log 11, feed fonts 4, widget class 2 |
+| + one setup step a tick (0.27.1) | no tick over 50 ms | |
+
+- **The widget class.** The first `LoadClassAsset_Blocking` of the kill
+  feed's class came while the map was still loading. A blocking load waits
+  out the loads already in flight, so it held the game thread for most of a
+  second. The widget itself imports only 22 small icons. Loaded at the idle
+  main menu, the same class took 3 ms, and the scoreboard and chat 1 ms each.
+- **The fix.** The HUD now loads (and keeps, `class_lifetime.lua`) its five
+  widget classes in the main menu, one a poll, once a session, after the
+  menu has had 5 s for its own loads (`PRELOAD`). That took 48-51 ms over
+  five polls in the runs above. A class the menu did not get to loads with
+  its widget, as before.
+- **The rest.** Hooking the incident event (about 18 ms) and arming the name
+  tag watch (about 20 ms: a walk of the object array for the tags already
+  made) shared the first tick with the kill feed. `SetupBudget`, which
+  already allowed one widget a tick, now gives each of those a tick of its
+  own, in order: the hook, the watch, then the widgets. The widgets come
+  last because they try every tick, for seconds, while the world comes up.
+  The watch still finds every tag made before it.
+
+Then, with 0.27.1 on both PCs:
+
+- **PC 1 hosting public BGL Slayer** (first match of a session): no tick over
+  50 ms. The hook armed in the first tick and the watch in the next one the
+  game ran. That came 1.8 s later, because the game stops ticking Lua while
+  the map finishes loading.
+- **PC 3 joining that match:** no tick over 50 ms. The hook armed in its first
+  tick, the watch 0.11 s later and the widgets 0.35 s later. Its worst HUD
+  tick over the match was 7 ms.
+- **The second match of the session** (back to the lobby, then DRL King): no
+  tick over 50 ms on either PC. The classes were already in memory, so the
+  feed was up 0.13 s after the match started.
+
 ## The load frame (measured and fixed)
 
 **Measured on PC 1, 2026-11-09.** Private Slayer hosts, 1920x1080 borderless,

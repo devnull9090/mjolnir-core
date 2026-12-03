@@ -41,6 +41,28 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.65.1",
+      "tag": "mods-v0.65.1",
+      "title": "No freeze as the first match starts",
+      "date": "2026-12-02",
+      "summary": "The first match after starting the game no longer freezes for about a second as it loads.",
+      "body": "### Fixed\n\n- **The first match of a session froze for about a second** (MJOLNIRHud\n  0.27.1). As the first match loaded, the HUD loaded its kill feed while the\n  map was still loading, and had to wait for the whole map: 1041 ms on a\n  host's PC. The HUD now loads its parts in the main menu instead, where it\n  takes a few milliseconds. It also sets itself up in smaller steps as a\n  match starts, so no step holds the game up.\n- **Slow moments name their cause.** When the HUD holds the game up for more\n  than 50 ms, `UE4SS.log` now says which of its steps took the time.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "The first match of a session froze for about a second (MJOLNIRHud 0.27.1). As the first match loaded, the HUD loaded its kill feed while the map was still loading, and had to wait for the whole map: 1041 ms on a host's PC. The HUD now loads its parts in the main menu instead, where it takes a few milliseconds. It also sets itself up in smaller steps as a match starts, so no step holds the game up.",
+            "Slow moments name their cause. When the HUD holds the game up for more than 50 ms, UE4SS.log now says which of its steps took the time."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.65.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.65.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.65.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.65.0",
       "tag": "mods-v0.65.0",
       "title": "The kill feed says why a player left",
