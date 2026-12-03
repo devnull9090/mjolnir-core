@@ -64,8 +64,9 @@ def splice(shipped, fresh):
         print("  note: the shipped vehicles are not the conversion's, so their respawn times stay as shipped", flush=True)
     # The fresh level must be this pack's own conversion: every pickup the
     # pack ships is still where the fresh level puts one (a level made with
-    # another transform would move them all).
-    spot = lambda r: tuple(round(v) for v in r.get("pos", ()))
+    # another transform would move them all). Only across the ground: a
+    # newer gen_ce_level may start a pickup higher (its slope lift).
+    spot = lambda r: tuple(round(v) for v in r.get("pos", ())[:2])
     fresh_spots = {spot(r) for lane in ("weapons", "equipment") for r in new.get(lane, [])}
     moved = [r for lane in ("weapons", "equipment") for r in shipped["blam"].get(lane, []) if spot(r) not in fresh_spots]
     if moved:

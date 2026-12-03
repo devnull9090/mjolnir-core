@@ -690,6 +690,25 @@ opening spawn raises no `player_spawn` (only respawns do), or at the first
   (playtest, 2026-10-03). Levitating powerups (CE's `levitate`, on Battle
   Creek, Hang 'Em High, Rat Race and Timberland) stay at rest where CE put
   them.
+
+  On sloping ground an item also starts higher by the most the ground rises
+  within its reach (`ground_rise`). The reach is the horizontal extent of the
+  item's model from its origin (`model_reach`, read from its render model as
+  staged). The ground comes from the CE collision BSP, sampled under the
+  origin and on two rings. Up-facing surfaces count only up to the reach
+  above the item, so a ceiling or a ledge overhead never lifts it.
+
+  Death Island's shotgun spawns on a 43-degree slope. With the plain 0.05 wu
+  lift it started partly inside the hill. It was under the terrain within
+  0.6 s, fell through the single-sheet ground, and was deleted below the
+  world, on every respawn (#523, 2026-12-02).
+
+  Across the 19 stock maps, the largest lifts are 0.2-0.3 wu, for sniper
+  rifles and shotguns on hillsides: Death Island, Ice Fields, Infinity,
+  Prisoner and Battle Creek. Items on flat ground keep their plain lift.
+
+  Halo 2 stagings carry no item models, so their pickups keep the plain
+  lift.
 - **Respawn times.** Each weapon and pickup respawns after CE's time: its
   placement's, else its item collection's (halo2ue's
   `collection_spawn_time`), else 30 s. Vehicles respawn after 30 s and are

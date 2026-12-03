@@ -156,6 +156,20 @@ VEHICLE_LIFT_DEFAULT = 0.05
 # `levitate` flag) stay at rest where CE put them.
 ITEM_LIFT = 0.05
 
+# On a slope, the ground under the rest of an item stands higher than the
+# ground under its origin, so an item lifted only ITEM_LIFT starts partly
+# inside the hill. Death Island's shotgun spawns on a 43-degree slope. Every
+# time it spawned, it was under the terrain within 0.6 s, fell through the
+# single-sheet ground and was deleted below the world (2026-12-02). An item
+# therefore also starts higher by the most the ground rises within its
+# reach: the horizontal extent of its model (the item tag's render model,
+# staged as glTF) from its origin. The ground is sampled on two rings at
+# ITEM_RING_DIRECTIONS bearings. Only up-facing surfaces up to the reach (a
+# 45-degree rise) plus ITEM_RISE_MARGIN above the item count, so a ceiling
+# or a ledge overhead never lifts it.
+ITEM_RING_DIRECTIONS = 8
+ITEM_RISE_MARGIN = 0.05
+
 # The canvas's structure designs (B40's three soft-ceiling exports) carry
 # Reach's soft ceilings and soft-kill volumes for the mission's own space. A
 # map on a BSP of its own keeps CE's coordinates, and Danger Canyon's spawns
@@ -1378,6 +1392,69 @@ def point_triangle_distance(p, tri):
     return math.dist(p, q)
 
 
+def model_reach(path, unit_meters):
+    """How far a staged model (glTF, metres, y up) reaches across from its
+    origin, in world units: the farthest corner of its meshes' horizontal
+    bounds. 0.0 without the file or a mesh."""
+    try:
+        gltf = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0.0
+    bounds = [gltf["accessors"][p["attributes"]["POSITION"]]
+              for m in gltf.get("meshes", []) for p in m.get("primitives", [])
+              if "POSITION" in p.get("attributes", {})]
+    bounds = [b for b in bounds if "min" in b and "max" in b]
+    if not bounds:
+        return 0.0
+    lo = [min(b["min"][i] for b in bounds) for i in range(3)]
+    hi = [max(b["max"][i] for b in bounds) for i in range(3)]
+    return max(math.hypot(x, z) for x in (lo[0], hi[0]) for z in (lo[2], hi[2])) / unit_meters
+
+
+def ground_below(tris, x, y, top):
+    """The highest up-facing collision surface under (x, y) no higher than
+    `top` (world units), or None."""
+    best = None
+    for a, b, c in tris:
+        # Up-facing in CE's frame: the staged rings run anticlockwise seen
+        # from the side a surface faces (weather_roofs reads them the same).
+        det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if det <= 1e-9:
+            continue
+        w1 = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / det
+        w2 = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / det
+        if min(w1, w2, 1 - w1 - w2) < -1e-9:
+            continue
+        z = w1 * a[2] + w2 * b[2] + (1 - w1 - w2) * c[2]
+        if z <= top and (best is None or z > best):
+            best = z
+    return best
+
+
+def ground_rise(tris, pos, reach):
+    """How much higher (world units) the ground gets within `reach` of an
+    item at `pos` than under its origin (ITEM_LIFT's slope term); 0.0 when
+    there is no ground under the origin."""
+    if reach <= 0:
+        return 0.0
+    top = pos[2] + reach + ITEM_RISE_MARGIN
+    near = [t for t in tris
+            if min(v[0] for v in t) <= pos[0] + reach and max(v[0] for v in t) >= pos[0] - reach
+            and min(v[1] for v in t) <= pos[1] + reach and max(v[1] for v in t) >= pos[1] - reach
+            and min(v[2] for v in t) <= top]
+    under = ground_below(near, pos[0], pos[1], top)
+    if under is None:
+        return 0.0
+    high = under
+    for r in (reach / 2, reach):
+        for k in range(ITEM_RING_DIRECTIONS):
+            t = 2 * math.pi * k / ITEM_RING_DIRECTIONS
+            z = ground_below(near, pos[0] + r * math.cos(t), pos[1] + r * math.sin(t), top)
+            if z is not None and z > high:
+                high = z
+    return high - under
+
+
 def landing_nudge(tris, pos, facing):
     """How far along `facing` (CE radians) a teleporter's landing spot at
     `pos` (world units, on the floor) moves so a standing Spartan clears the
@@ -1824,6 +1901,10 @@ def main():
     vehicles, weapons, equipment, health_spots = [], [], [], []
     vehicle_sets = []
     hidden_items = 0
+    ground = collision_triangles(a.staging)
+    unit_meters = placement.get("world_unit_meters") or 3.048
+    reaches = {}
+    raised = []
     for e in placement["entries"]:
         asset = norm(e.get("asset", ""))
         if e["kind"] == "vehicle":
@@ -1878,6 +1959,14 @@ def main():
             if not kind:
                 continue
             lift = 0.0 if e.get("levitate") else ITEM_LIFT
+            if lift and ground and e.get("model"):
+                model = e["model"]
+                if model not in reaches:
+                    reaches[model] = model_reach(os.path.join(a.staging, model), unit_meters)
+                rise = round(ground_rise(ground, e["pos"], reaches[model]), 3)
+                if rise > 0:
+                    lift += rise
+                    raised.append((rise, kind, e["pos"]))
             pos = [e["pos"][0], e["pos"][1], e["pos"][2] + lift]
             item = {"type": kind, "pos": to_ue(pos)}
             if section == "weapons":
@@ -2000,7 +2089,7 @@ def main():
     if len(dense) > 127:
         sys.exit(f"{len(dense)} teleporter channels; a char enum holds 127")
     channel_value = lambda i: TELEPORTER_CHANNELS[i] if i < len(TELEPORTER_CHANNELS) else str(i)
-    collision = collision_triangles(a.staging) if pads else []
+    collision = ground if pads else []
     nudged = []
     for f in pads:
         two_way = len(links[ce_channel(f)]) == 2
@@ -2250,6 +2339,10 @@ def main():
     if generic:
         print(f"  generic starting equipment: {' + '.join(generic['weapons'])}, {generic['frag_grenades']} frag, "
               f"{generic['plasma_grenades']} plasma")
+    if raised:
+        steep = max(raised)
+        print(f"  {len(raised)} pickup(s) start higher on sloping ground, by up to {steep[0]:.3f} wu "
+              f"({steep[1]} at {', '.join(f'{v:.1f}' for v in steep[2])})")
     for what, n in sorted(dropped.items()):
         print(f"  dropped {n:3} x {what}")
 
