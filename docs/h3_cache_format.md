@@ -7,9 +7,13 @@ off `guardian.map`, and the string id and shared-file parts again on
 meaning is a guess it says so.
 
 Status: the container, tag index, names, string ids and the resource system
-are read. Nothing is decoded past the raw bytes of a resource yet (no
-geometry, bitmaps, collision or staging), so `mjolnir cache info` still
-reports no stager for Halo 3.
+are read, and so are the structure BSP's render geometry and collision,
+bitmaps, shader parameters and scenario placements. `mjolnir cache stage`
+writes a staging from them ([h3_map_conversion.md](h3_map_conversion.md)).
+The layouts of those tags and resources are written up where they are read,
+in the module comments of `crates/blam-cache/src/h3`: `geometry.rs`,
+`collision.rs`, `bitmap.rs` (bitmaps and render method tags) and
+`scenario.rs`.
 
 ## Header (0x4000 bytes)
 
@@ -136,6 +140,9 @@ Resource:
 
 A fixup value's top three bits say what its low 29 bits are an offset into:
 1 the control data, 2 the primary page data, 3 the secondary page data.
+A block or data reference in control data keeps its count or size in
+place; the fixup keyed by its pointer field's offset says where the
+elements are. Page offsets count from the segment's offset in the page.
 
 Types on guardian, by owner group: 0 bitmap textures (`bitm`), 1 render
 geometry (`mode`, `sbsp`, `Lbsp`, `pmdf`), 2 constant buffers (shaders, particles, decals,

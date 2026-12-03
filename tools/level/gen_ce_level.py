@@ -204,6 +204,17 @@ STOCK_TITLES = {
 # The menu names of Halo 2's multiplayer maps, by scenario name: several
 # differ from the file (deltatap is Sanctuary), and beavercreek is Beaver
 # Creek here, not CE's Battle Creek.
+# Halo 3's multiplayer maps by the name their cache files carry.
+H3_TITLES = {
+    "armory": "Rat's Nest", "bunkerworld": "Standoff", "chill": "Narrows", "chillout": "Cold Storage",
+    "construct": "Construct", "cyberdyne": "The Pit", "deadlock": "High Ground", "descent": "Assembly",
+    "docks": "Longshore", "fortress": "Citadel", "ghosttown": "Ghost Town", "guardian": "Guardian",
+    "isolation": "Isolation", "lockout": "Blackout", "midship": "Heretic", "riverworld": "Valhalla",
+    "salvation": "Epitaph", "sandbox": "Sandbox", "shrine": "Sandtrap", "sidewinder": "Avalanche",
+    "snowbound": "Snowbound", "spacecamp": "Orbital", "warehouse": "Foundry", "zanzibar": "Last Resort",
+    "s3d_edge": "Edge", "s3d_turf": "Icebox", "s3d_waterfall": "Waterfall",
+}
+
 H2_TITLES = {
     "ascension": "Ascension", "backwash": "Backwash", "beavercreek": "Beaver Creek",
     "burial_mounds": "Burial Mounds", "coagulation": "Coagulation", "colossus": "Colossus",
@@ -2108,7 +2119,8 @@ def main():
     decals = decal_decor(placement, scene, texture_root, delta) if source in CACHE_STAGED else []
     decor.extend(decals)
 
-    title = a.title or (H2_TITLES if source in CACHE_STAGED else STOCK_TITLES).get(name, name)
+    titles = {"halo2_mcc": H2_TITLES, "halo3_mcc": H3_TITLES}.get(source, STOCK_TITLES)
+    title = a.title or titles.get(name, name)
     level = {
         "schema_version": 1,
         "name": name,
