@@ -315,6 +315,7 @@ fn placed<'a>(scnr: &Tag<'a>, notes: &mut Vec<String>) -> Vec<Placed<'a>> {
         ("eqip", 0xFC, 0x8C, 0x108, Some(0x58)),
         ("weap", 0x114, 0xA8, 0x120, Some(0x74)),
         ("mach", 0x138, 0x88, 0x144, None),
+        ("ctrl", 0x168, 0x78, 0x174, None),
         ("bloc", 0x5BC, 0xB0, 0x5C8, Some(0x7C)),
     ] {
         let palette = root.block(palette_at, 0x10);
@@ -570,6 +571,7 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
                 count(match p.group {
                     "bloc" => "crate",
                     "mach" => "machine",
+                    "ctrl" => "control",
                     "scen" => "scenery",
                     _ => "prop",
                 });

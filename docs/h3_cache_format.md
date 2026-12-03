@@ -211,3 +211,88 @@ The settings block is at +0x34, 0xA4 per element:
 | sandbox | `exterior` | 0/320 | 0.25 |
 | riverworld | | 45/25 | |
 | snowbound | | 75/70 | |
+
+## Devices (machines and controls)
+
+Measured on every MCC multiplayer map (bunkerworld, cyberdyne, deadlock,
+docks, isolation, lockout, s3d_turf, s3d_waterfall, spacecamp, warehouse,
+zanzibar have moving machines). `crate::h3::device` reads them.
+
+Scenario blocks:
+
+| Offset | Block |
+|---|---|
+| +0x12C | device groups, 0x28 each: name char[32], f32 initial value +0x20, u16 flags +0x24 |
+| +0x138 | machines, 0x88 each; palette (0x10, tagref first) at +0x144 |
+| +0x168 | controls, 0x78 each; palette at +0x174 |
+
+A machine or control placement starts like every placed object (i16
+palette index, i16 name index, u32 flags, position +0x08, rotation +0x14,
+scale +0x20). Its device part sits 0x18 bytes later than Halo 2's: i16
+power group +0x6C, i16 position group +0x6E, u32 device flags +0x70, and
+the machine's or control's own u32 flags +0x74. Machine flag bit 0 (does
+not operate automatically) is set on doors that only a switch opens
+(bunkerworld's shutter doors) and clear on doors that open as a player
+walks up (its tunnel doors).
+
+Device tag fields, from the tag's start (the object part ends at +0xF8):
+
+| Offset | Field |
+|---|---|
+| +0xF8 | u32 device flags |
+| +0xFC / +0x100 | power transition rate, acceleration |
+| +0x104 / +0x108 | position transition rate (1 / seconds; 900 for a time of 0), acceleration |
+| +0x118, +0x128, +0x138, +0x148 | sound tagrefs: open, close, opened, closed |
+| +0x158, +0x168 | depowered, repowered |
+| +0x18C | f32 automatic activation radius |
+| +0x190 | machine: i16 type (0 door, 1 platform, 2 gear); control: i16 type |
+| +0x192 | machine: u16 flags; control: i16 triggers |
+| +0x194 | machine: f32 door open time; control: f32 call value |
+| +0x19C, +0x1AC, +0x1BC | control: on, off and deny sound tagrefs |
+
+The object's model (`hlmt`, +0x34) names the render model at +0x00, the
+collision model at +0x10 and the animation graph at +0x20.
+
+### Animation graph (`jmad`)
+
+| Offset | Field |
+|---|---|
+| +0x14 | nodes, 0x20 each: name, i16 next sibling +0x04, first child +0x06, parent +0x08 |
+| +0x20 | sound references |
+| +0x50 | animations, 0x88 each |
+| +0xF8 | resource groups, 0x0C each: member count, u32 resource handle +0x04 |
+
+An animation: string id name, u8 node count +0x0F, i16 frame count +0x10,
+i8 type +0x12 (0 base, 1 overlay), i16 resource group +0x28 and member
++0x2A, frame events +0x2C. Every device animation seen (`device:position`)
+is an overlay: its translation keys are added to the node's default
+translation, and its rotation keys turn the node within its default
+rotation (default * key). A graph's nodes are matched to the render
+model's by name.
+
+The resource (handle & 0xFFFF) has a root block of members, 0x30 each:
+i16 frame count +0x08, u8 node count +0x0A, the sizes of the static node
+flags (i8 +0x0C), animated node flags (i8 +0x0D), movement (i16 +0x0E),
+pill (i16 +0x10) and static data (i16 +0x12), the animated data's size
+(u32 +0x18), and the data at +0x1C: static codec block, animated codec
+block, static node flags, animated node flags. Each set of node flags is
+three bit fields (rotation, translation, scale), one bit a graph node,
+each a whole number of u32s. The codecs are Halo 2's
+([h2_cache_format.md](h2_cache_format.md)); device animations use codecs
+3, 4 and 6. No device animation has static data, and only isolation's
+flood door scales nodes.
+
+### Collision model (`coll`)
+
+Regions +0x20 (0x10: name, permutations +0x04); a permutation is 0x28
+(name, BSPs +0x04); a BSP is 0x64: i16 node, then the eight collision
+blocks from +0x04 in the structure BSP's resource layout
+([collision.rs](../crates/blam-cache/src/h3/collision.rs)), here in the
+tag itself. Each BSP is in its node's space.
+
+### Skinned vertices
+
+A skinned mesh's vertices (declaration 3, 44 bytes) carry four node
+indices at bytes 36-39 and four weights at 40-43. Every machine seen
+weights each vertex fully (255) to its first node, an index into the
+render model's nodes.

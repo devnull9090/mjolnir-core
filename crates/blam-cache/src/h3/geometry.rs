@@ -83,6 +83,11 @@ pub struct Mesh {
     /// A rigid mesh's node (mesh +0x2D; 255 for none): its vertices are in
     /// that node's space.
     pub node: u8,
+    /// A skinned mesh's (declaration 3) per-vertex node indices and weights
+    /// (bytes 36..40 and 40..44 of the vertex), empty for other layouts.
+    pub skin: Vec<([u8; 4], [u8; 4])>,
+    /// The declaration and stride its vertex buffer has.
+    pub declaration: (i16, usize),
 }
 
 impl Mesh {
@@ -199,7 +204,20 @@ pub fn meshes(geometry: Struct<'_>, view: &ResourceView, notes: &mut Vec<String>
         });
         match vertex_buffer(root, m.i16(0x18)) {
             Some(vb) => match vertices(&vb, b) {
-                Ok(v) => mesh.vertices = v,
+                Ok(v) if vb.declaration == 3 && vb.stride >= 44 => {
+                    mesh.declaration = (vb.declaration, vb.stride);
+                    mesh.skin = vb
+                        .data
+                        .chunks_exact(vb.stride)
+                        .take(vb.count)
+                        .map(|x| ([x[36], x[37], x[38], x[39]], [x[40], x[41], x[42], x[43]]))
+                        .collect();
+                    mesh.vertices = v;
+                }
+                Ok(v) => {
+                    mesh.declaration = (vb.declaration, vb.stride);
+                    mesh.vertices = v;
+                }
                 Err(e) => notes.push(format!("mesh {i}: {e}")),
             },
             None => notes.push(format!("mesh {i}: no vertex buffer {}", m.i16(0x18))),
