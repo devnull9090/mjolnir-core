@@ -12,7 +12,10 @@
 //! largest radius is the radius times the aspect, so the aspect stretches
 //! the long side. The engine projects a placed decal along the negative of
 //! its rotation's up axis; the generator takes the nearest surface
-//! instead, which is the same face for decals placed on it.
+//! instead, which is the same face for decals placed on it. The bitmap's
+//! width runs along the rotation's left (y) axis: Guardian's `water_04`
+//! (512 by 128, aspect 4) as decal 235 lies along -y, its left axis, in
+//! MCC; laid along world x it crossed the corridor instead.
 //!
 //! The shader's `blend_mode` says how the decal meets the surface. The
 //! level's decal materials alpha blend or add, so multiplies are baked to
@@ -41,6 +44,12 @@ fn blend(mode: &str) -> (f32, i32) {
     }
 }
 
+/// The left (y) axis of the rotation `q` (i, j, k, w).
+fn left_axis(q: [f32; 4]) -> [f32; 3] {
+    let [x, y, z, w] = q;
+    [2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x)]
+}
+
 /// Stage the scenario's decals' textures into `dir/textures` and return
 /// the `decals` list.
 pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<Vec<Value>, Error> {
@@ -53,17 +62,17 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
         mode: String,
         tag_path: String,
     }
-    let (placed, palette): (Vec<(i16, [f32; 3], f32)>, Vec<Option<u32>>) = {
+    let (placed, palette): (Vec<(i16, [f32; 3], f32, [f32; 4])>, Vec<Option<u32>>) = {
         let Some(scnr) = cache.first(Group::new(b"scnr")) else { return Ok(Vec::new()) };
         (
-            scnr.root.block(0x348, 0x24).iter().map(|d| (d.i16(0), d.vec3(0x14), d.f32(0x20))).collect(),
+            scnr.root.block(0x348, 0x24).iter().map(|d| (d.i16(0), d.vec3(0x14), d.f32(0x20), [d.f32(4), d.f32(8), d.f32(12), d.f32(16)])).collect(),
             scnr.root.block(0x354, 0x10).iter().map(|p| p.tagref(0).map(|t| t.datum())).collect(),
         )
     };
     let mut kinds: BTreeMap<u32, Option<Kind>> = BTreeMap::new();
     let mut out = Vec::new();
     let mut unread = 0usize;
-    for (index, pos, scale) in placed {
+    for (index, pos, scale, q) in placed {
         let Some(&Some(decs)) = usize::try_from(index).ok().and_then(|i| palette.get(i)) else {
             unread += 1;
             continue;
@@ -82,6 +91,8 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
             // The generator sizes the long side as twice the radius.
             "radius": k.radius * k.aspect.max(1.0) * scale,
             "aspect": if k.aspect > 0.0 { 1.0 / k.aspect } else { 1.0 },
+            // The rotation's left axis, which the bitmap's width runs along.
+            "left": left_axis(q),
             "texture": k.texture,
             "tag_path": k.tag_path,
             "h3_blend_mode": k.mode.as_str(),
