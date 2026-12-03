@@ -1304,8 +1304,11 @@ def sky_and_weather(placement, staging, to_ue=None):
     # (Backwash's swamp, opaque at 20 world units) everything past the
     # opaque distance is the fog's colour, the black sky dome included.
     halo2_opaque = staging_source(staging) in CACHE_STAGED and fog.get("max_density", 0) >= 0.99
+    # Halo 3's atmosphere fogs its sky too (`fogs_sky`): what the sky
+    # model leaves uncovered (below the dome's rim) is the fog's colour.
     if (sky and fog.get("color") and fog.get("max_density", 0) > 0
-            and (halo2_opaque or (not sky.get("model") and cefog.get("sky_clusters", 0) > 0))):
+            and (halo2_opaque or fog.get("fogs_sky")
+                 or (not sky.get("model") and cefog.get("sky_clusters", 0) > 0))):
         out["sky_fog"] = {"color": [round(srgb_to_linear(c), 6) for c in fog["color"]],
                           "start": round(fog.get("opaque_distance", 0.0) * WU_CM, 1)}
     try:
