@@ -567,7 +567,8 @@ fn stage_model(
         if let Some(light) = cache.tag(mode).and_then(|t| sky::SkyLight::read(t.root)) {
             let stem = sanitize(object.rsplit('\\').next().unwrap_or(object));
             for s in &order {
-                if let Some(m) = sky_material(&light, &shaders[*s], &prims[s], &stem, dir, notes) {
+                let Some(prim) = prims.get_mut(s) else { continue };
+                if let Some(m) = sky_material(&light, &shaders[*s], prim, &stem, dir, notes) {
                     own.insert(*s, m);
                 }
             }
@@ -593,16 +594,32 @@ fn stage_model(
 /// and left out of the fog (the samples already are the sky as seen); any
 /// other is its base times the probe's light for its faces (their mean,
 /// by area), as a copy of the base. `None` keeps the shader's own.
-fn sky_material(light: &sky::SkyLight, sh: &Material, prim: &Prim, stem: &str, dir: &Path, notes: &mut Vec<String>) -> Option<Material> {
-    let base = sh.base.as_deref()?;
+fn sky_material(light: &sky::SkyLight, sh: &Material, prim: &mut Prim, stem: &str, dir: &Path, notes: &mut Vec<String>) -> Option<Material> {
+    let base = sh.base.as_deref();
     let halo = |p: [f32; 3]| [p[0], -p[2], p[1]];
     let tris: Vec<[usize; 3]> = prim.indices.chunks_exact(3).map(|t| [t[0] as usize, t[1] as usize, t[2] as usize]).collect();
     let mut m = Material { key: format!("{}__{stem}", sh.key), summary: sh.summary.clone(), base: sh.base.clone(), ..*sh };
-    if base.starts_with("h3_solid_") {
+    // No texture of its own: a solid colour the stager made, or no base
+    // map at all (a default-albedo shader, Sandbox's dome).
+    if base.is_none_or(|b| b.starts_with("h3_solid_")) {
         let uv_ok = prim.uv0.iter().all(|uv| uv.iter().all(|&c| (-0.001..=1.001).contains(&c)));
         if !uv_ok {
-            notes.push(format!("{}: sky dome texture coordinates leave 0..1; not coloured by the sky", sh.key));
-            return None;
+            // Its own coordinates tile (they drew nothing): new ones from
+            // each vertex's direction, looking down on the sky (the zenith
+            // at the centre, the horizon at half the radius, straight down
+            // at the edge), which has no seam anywhere above the ground.
+            prim.uv0 = prim
+                .positions
+                .iter()
+                .map(|&p| {
+                    let d = halo(p);
+                    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
+                    let r = (std::f32::consts::FRAC_PI_2 - (d[2] / len).clamp(-1.0, 1.0).asin()) / std::f32::consts::PI;
+                    let az = d[1].atan2(d[0]);
+                    [0.5 + 0.5 * r * az.cos(), 0.5 + 0.5 * r * az.sin()]
+                })
+                .collect();
+            notes.push(format!("{}: sky dome texture coordinates leave 0..1; given new ones by direction", sh.key));
         }
         const SIZE: usize = 512;
         let mut rgb = vec![[0f32; 3]; SIZE * SIZE];
@@ -702,6 +719,7 @@ fn sky_material(light: &sky::SkyLight, sh: &Material, prim: &Prim, stem: &str, d
     // 0.1, its look mostly the reflection).
     let diffuse = sh.summary["h3_diffuse_coefficient"].as_f64().map_or(1.0, |c| c.clamp(0.0, 1.0) as f32);
     let gain = sum.map(|v| (v / area * diffuse).powf(1.0 / 2.2));
+    let base = base?;
     let src = dir.join("textures").join(base);
     let mut img = read_png(&src)?;
     for px in img.rgba.chunks_exact_mut(4) {
@@ -747,7 +765,8 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
     let mut staged = 0;
     let Some(entries) = placement["entries"].as_array_mut() else { return Ok(0) };
     for e in entries.iter_mut() {
-        let kind = e["kind"].as_str().unwrap_or("");
+        let kind = e["kind"].as_str().unwrap_or("").to_string();
+        let kind = kind.as_str();
         if !matches!(kind, "scenery" | "sky") {
             continue;
         }
@@ -779,6 +798,15 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
         if let Some(rel) = rel {
             e["model"] = json!(rel);
             staged += 1;
+        }
+        // A sky whose dome took the sky's own colour (sky_material): its
+        // samples are the sky as seen, atmosphere and all, so the level
+        // draws no fog over it (gen_ce_level.py's sky_fog).
+        if kind == "sky" {
+            let stem = sanitize(object.rsplit('\\').next().unwrap_or(&object));
+            if dir.join("textures").join(format!("{stem}__sky_dome.png")).is_file() {
+                e["sky_dome"] = json!(true);
+            }
         }
     }
     Ok(staged)

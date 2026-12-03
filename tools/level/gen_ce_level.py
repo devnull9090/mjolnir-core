@@ -1306,8 +1306,11 @@ def sky_and_weather(placement, staging, to_ue=None):
     halo2_opaque = staging_source(staging) in CACHE_STAGED and fog.get("max_density", 0) >= 0.99
     # Halo 3's atmosphere fogs its sky too (`fogs_sky`): what the sky
     # model leaves uncovered (below the dome's rim) is the fog's colour.
+    # Not over a dome the stager coloured from the sky model's own light
+    # (`sky_dome`): that is the sky as seen, atmosphere and all, and an
+    # opaque fog in front of it hid it and every layer before it.
     if (sky and fog.get("color") and fog.get("max_density", 0) > 0
-            and (halo2_opaque or fog.get("fogs_sky")
+            and (halo2_opaque or (fog.get("fogs_sky") and not sky.get("sky_dome"))
                  or (not sky.get("model") and cefog.get("sky_clusters", 0) > 0))):
         out["sky_fog"] = {"color": [round(srgb_to_linear(c), 6) for c in fog["color"]],
                           "start": round(fog.get("opaque_distance", 0.0) * WU_CM, 1)}
