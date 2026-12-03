@@ -96,6 +96,64 @@ pub fn atmosphere(cache: &Cache) -> Option<Tag<'_>> {
     cache.first(Group::new(b"scnr"))?.root.tagref(0x680)
 }
 
+/// The atmosphere's first setting as the sky entry's `lights`,
+/// `outdoor_fog` and `h3_atmosphere` (the Halo 2 stager's vocabulary, read
+/// by tools/level/gen_ce_level.py and ce_material_spec.py).
+///
+/// `skya`: settings block at 0x34 (0xA4 each): flags, name 0x04, sun pitch
+/// 0x08 and yaw 0x0C (degrees), colour 0x10, intensity 0x1C, sea level
+/// 0x20, Rayleigh and Mie height scales 0x24/0x28 and multipliers
+/// 0x2C/0x30, sun phase 0x34, desaturation 0x38, distance bias 0x3C,
+/// maximum fog thickness 0x40, Rayleigh and Mie coefficients 0x44/0x50
+/// (per world unit), sheet density 0x74, wind 0x80, weather effect 0x8C.
+///
+/// The engine turns the angles into the direction towards the sun as
+/// (sin p cos y, sin p sin y, cos p): the pitch is measured from straight
+/// up. The lightmaps agree: their dominant light's azimuth matches the yaw
+/// on Guardian, Zanzibar, Deadlock, Riverworld, Snowbound and Shrine, and
+/// is steeper where the pitch is smaller. CE's sky lights give the
+/// elevation, so the light's pitch is 90 degrees less this one.
+///
+/// The fog is the scattering at the height players stand at (`height`):
+/// each coefficient times its multiplier, thinned by e^(-(height - sea
+/// level) / scale), summed and weighted by luminance; it is opaque (5%
+/// left) at 3 / that many world units, in the setting's colour. Thin air
+/// (opaque past 2000 world units: Zanzibar, Snowbound) gives no fog. The
+/// maximum density stays below the generator's full-density case so the
+/// sky dome is not painted over with the fog's colour.
+fn atmosphere_entry(cache: &Cache, height: f32, entry: &mut Value) {
+    let Some(skya) = atmosphere(cache) else { return };
+    let Some(s) = skya.root.block(0x34, 0xA4).get(0) else { return };
+    let (pitch, yaw) = (s.f32(0x08), s.f32(0x0C));
+    let color = s.vec3(0x10);
+    entry["lights"] = json!([{
+        "yaw": yaw.to_radians(), "pitch": (90.0 - pitch).to_radians(),
+        "color": [1.0, 1.0, 1.0], "power": 1.0, "diameter": 0.0,
+        "affects_exteriors": true, "affects_interiors": false,
+        "h3_source": "atmosphere sun",
+    }]);
+    let sea = s.f32(0x20);
+    let thin = |scale: f32| if scale > 0.0 { (-(height - sea) / scale).exp() } else { 1.0 };
+    let (rayleigh, mie) = (s.vec3(0x44), s.vec3(0x50));
+    let (kr, km) = (s.f32(0x2C) * thin(s.f32(0x24)), s.f32(0x30) * thin(s.f32(0x28)));
+    let beta: [f32; 3] = std::array::from_fn(|k| rayleigh[k] * kr + mie[k] * km);
+    let luma = 0.2126 * beta[0] + 0.7152 * beta[1] + 0.0722 * beta[2];
+    let opaque = if luma > 0.0 { 3.0 / luma } else { f32::INFINITY };
+    if opaque < 2000.0 {
+        entry["outdoor_fog"] = json!({
+            "color": color, "max_density": 0.95, "start_distance": 0.0, "opaque_distance": opaque,
+        });
+    }
+    entry["h3_atmosphere"] = json!({
+        "tag": skya.name(), "setting": s.sid(0x04), "sun_pitch": pitch, "sun_yaw": yaw, "color": color,
+        "intensity": s.f32(0x1C), "sea_level": sea, "rayleigh_height": s.f32(0x24), "mie_height": s.f32(0x28),
+        "rayleigh_multiplier": s.f32(0x2C), "mie_multiplier": s.f32(0x30), "distance_bias": s.f32(0x3C),
+        "rayleigh": rayleigh, "mie": mie, "height": height, "opaque_distance": opaque,
+        "weather": s.tagref(0x8C).map(|t| t.name().to_string()),
+        "settings": skya.root.block(0x34, 0xA4).count,
+    });
+}
+
 /// An object tag's multiplayer block.
 #[derive(Debug, Clone, Copy, Default)]
 struct Multiplayer {
@@ -508,6 +566,11 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
             "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
             "atmosphere": atmosphere(cache).map(|t| t.name().to_string()),
         }));
+        let starts: Vec<f32> = player_starts.iter().filter_map(|p| p["pos"][2].as_f64()).map(|z| z as f32).collect();
+        let height = if starts.is_empty() { 0.0 } else { starts.iter().sum::<f32>() / starts.len() as f32 };
+        if let Some(last) = entries.last_mut() {
+            atmosphere_entry(cache, height, last);
+        }
         *counts.entry("sky").or_default() += 1;
     }
 
