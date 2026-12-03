@@ -785,8 +785,12 @@ Havok builds one collision agent per candidate surface. Counted offline with
 
 The other outdoor maps' shipped trees, counted the same way, are all below
 Infinity: Battle Creek 5,424, Danger Canyon 8,830, Gephyrophobia 12,981,
-Sidewinder 10,486 and Timberland 9,679. Infinity peaked at half the limit,
-so Death Island is the only released map whose collision had to be rebuilt.
+Sidewinder 10,486 and Timberland 9,679. Infinity peaked at half the limit.
+Ascension (36,822) and Yoyorast Island (113,516) count higher, so they were
+hosted on PC 3 with their released packs, and Coldsnap too. Every weapon
+their Slayer places was on the map, with nothing deleted. Death Island is
+the only released map whose collision had to be rebuilt. The count is only
+a proxy for Havok's memory use.
 
 What changed in `mopp.rs`:
 
