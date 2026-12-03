@@ -70,6 +70,17 @@ already running will not see it until it restarts.
 | `game_screenshot` | Photograph the window |
 | `game_input` | Drive the player from inside the game: key, hold, mouse button, `move` look, `release`, `wait` steps. `method: "sendinput"` goes through the desktop instead, for menus, and adds absolute `click` |
 | `game_log` | Tail `UE4SS.log` |
+| `mcc_pose` | MCC Halo 3's camera, read from MCC's memory (`mjolnir live mcc`), in Halo and Unreal units |
+| `mcc_screenshot` | Photograph MCC's window |
+| `match_view` | Put our FlyCam at MCC's camera (position, angles, field of view) and return both frames, ours first |
+
+The MCC tools compare a converted Halo 3 map with the original. They read MCC and never write
+to it, so run MCC with anti-cheat off and walk its player to the spot to compare. `match_view`
+needs our game in a match on the same map. Near objects line up only when both games run the
+same map variant, because Forge variants move the blocks. Distant terrain, skies and fog line up
+regardless. The field of view defaults to 70°, which matched MCC's default on Sandbox's distant
+tower, sun and planet. From the shell, `node tools/mcp/game/cli.mjs match_view` writes
+`shot.png` (ours) and `shot-2.png` (MCC).
 
 `game_lua` is the one that matters. Tag values, ammo, pawn state and loaded assets are all
 reachable by reflection but not through any fixed command, so the useful shape is an eval rather
