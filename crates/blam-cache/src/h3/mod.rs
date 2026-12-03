@@ -12,6 +12,7 @@ pub mod cache;
 pub mod collision;
 pub mod geometry;
 pub mod scenario;
+pub mod shader;
 pub mod stage;
 
 use std::collections::HashMap;
