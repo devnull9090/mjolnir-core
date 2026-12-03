@@ -96,6 +96,106 @@ pub fn atmosphere(cache: &Cache) -> Option<Tag<'_>> {
     cache.first(Group::new(b"scnr"))?.root.tagref(0x680)
 }
 
+/// The atmosphere's first setting's fog as the sky entry's `outdoor_fog`
+/// (the Halo 2 stager's vocabulary, read by tools/level/gen_ce_level.py and
+/// ce_material_spec.py), and its fields as `h3_atmosphere`; the sun is
+/// [`sun`]'s.
+///
+/// `skya`: settings block at 0x34 (0xA4 each): flags, name 0x04, sun pitch
+/// 0x08 and yaw 0x0C (degrees), colour 0x10, intensity 0x1C, sea level
+/// 0x20, Rayleigh and Mie height scales 0x24/0x28 and multipliers
+/// 0x2C/0x30, sun phase 0x34, desaturation 0x38, distance bias 0x3C,
+/// maximum fog thickness 0x40, Rayleigh and Mie coefficients 0x44/0x50
+/// (per world unit), sheet density 0x74, wind 0x80, weather effect 0x8C.
+///
+/// The fog is the engine's scattering for a surface at the height players
+/// stand at (`height`): the Rayleigh coefficient thins by e^(-h / its
+/// height scale) and the Mie one by e^(-h / its own), h the height above
+/// the sea level (never below it). The stored coefficients already carry
+/// the multipliers: Zanzibar's three settings give one coefficient over
+/// multiplier. The distance bias moves where the fog starts (Guardian's
+/// -20 leaves the first 20 world units clear), and the fog is opaque (5%
+/// left) 3 / the luminance of the summed coefficient further on. Its
+/// colour is what the engine scatters in where the fog is whole, seen
+/// across the sun (phase angle 90 degrees): the sun's colour (the tag's
+/// colour brought to the tag's intensity as luminance) times the Rayleigh
+/// and Mie colour terms (0x5C, 0x68) by their phases, over the summed
+/// coefficients; linear, clamped to 1 and given in display (gamma 2.2)
+/// terms as the Halo 2 fog colours are. Thin air (opaque past 2000 world
+/// units) gives no fog. The maximum density stays below the
+/// generator's full-density case so the sky dome is not painted over.
+fn atmosphere_entry(cache: &Cache, height: f32, entry: &mut Value) {
+    let Some(skya) = atmosphere(cache) else { return };
+    let Some(s) = skya.root.block(0x34, 0xA4).get(0) else { return };
+    let (pitch, yaw) = (s.f32(0x08), s.f32(0x0C));
+    let color = s.vec3(0x10);
+    let sea = s.f32(0x20);
+    let h = (height - sea).max(0.0);
+    let thin = |scale: f32| if scale > 0.0 { (-h / scale).exp() } else { 1.0 };
+    let (rayleigh, mie) = (s.vec3(0x44), s.vec3(0x50));
+    let (kr, km) = (thin(s.f32(0x24)), thin(s.f32(0x28)));
+    let beta: [f32; 3] = std::array::from_fn(|k| rayleigh[k] * kr + mie[k] * km);
+    let luma = 0.2126 * beta[0] + 0.7152 * beta[1] + 0.0722 * beta[2];
+    let start = (-s.f32(0x3C)).max(0.0);
+    let opaque = if luma > 0.0 { start + 3.0 / luma } else { f32::INFINITY };
+    let y = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
+    let sun = color.map(|c| if y > 0.0 { c * s.f32(0x1C) / y } else { 0.0 });
+    let (rayleigh_colour, mie_colour) = (s.vec3(0x5C), s.vec3(0x68));
+    let g = s.f32(0x34);
+    let mie_phase = (1.0 - g * g) / (1.0 + g).max(1e-3).powf(1.5);
+    let fog_colour: [f32; 3] = std::array::from_fn(|k| {
+        let total = rayleigh[k] + mie[k];
+        let lin = if total > 0.0 { sun[k] * (rayleigh_colour[k] + mie_colour[k] * mie_phase) / total } else { 0.0 };
+        (lin.clamp(0.0, 1.0)).powf(1.0 / 2.2)
+    });
+    if opaque < 2000.0 {
+        entry["outdoor_fog"] = json!({
+            "color": fog_colour, "max_density": 0.95, "start_distance": start, "opaque_distance": opaque,
+        });
+    }
+    entry["h3_atmosphere"] = json!({
+        "tag": skya.name(), "setting": s.sid(0x04), "sun_pitch": pitch, "sun_yaw": yaw, "color": color,
+        "intensity": s.f32(0x1C), "sea_level": sea, "rayleigh_height": s.f32(0x24), "mie_height": s.f32(0x28),
+        "rayleigh_multiplier": s.f32(0x2C), "mie_multiplier": s.f32(0x30), "distance_bias": s.f32(0x3C),
+        "rayleigh": rayleigh, "mie": mie, "rayleigh_colour": rayleigh_colour, "mie_colour": mie_colour,
+        "sun_colour": sun, "height": height, "opaque_distance": opaque,
+        "weather": s.tagref(0x8C).map(|t| t.name().to_string()),
+        "settings": skya.root.block(0x34, 0xA4).count,
+    });
+}
+
+/// The sun the atmosphere scatters, in the terms the Halo 2 stager gives
+/// a sky's lights (yaw and pitch in radians towards the sun, colour,
+/// power), so tools/level/gen_ce_level.py aims the level's sun by it.
+///
+/// Atmosphere tag (`skya`): settings block at +0x34, 0xA4 each: u16 flags,
+/// string id name at +0x04, pitch and yaw in degrees at +0x08 and +0x0C,
+/// colour at +0x10, intensity at +0x1C. A map can list several settings
+/// (one per area); the first is taken. Its pitch and yaw are the sun the
+/// sky's scattering is drawn for: on guardian 56 and 30 degrees, on
+/// zanzibar 40 and 175 (every setting the same), on sandbox's first
+/// (`exterior`) 0 and 320. The pitch is the sun's elevation: the sky
+/// models' sun discs sit at 37 degrees on zanzibar and 3 on sandbox. The
+/// lightmaps' dominant light (examples/h3_sun_check.rs) has the yaw's
+/// azimuth on guardian, zanzibar, deadlock, riverworld, snowbound and
+/// shrine; its elevation is an average with the sky's light and says
+/// little.
+fn sun(atmosphere: &Tag<'_>, entry: &mut Value) {
+    let settings = atmosphere.root.block(0x34, 0xA4);
+    let Some(s) = settings.get(0) else { return };
+    let (pitch, yaw) = (s.f32(0x08), s.f32(0x0C));
+    if !pitch.is_finite() || !yaw.is_finite() {
+        return;
+    }
+    entry["lights"] = json!([{
+        "yaw": yaw.to_radians(), "pitch": pitch.to_radians(),
+        "color": s.vec3(0x10), "power": s.f32(0x1C), "diameter": 0.0,
+        "affects_exteriors": true, "affects_interiors": false,
+        "h3_atmosphere_setting": s.sid(0x04),
+    }]);
+    entry["h3_atmosphere_settings"] = json!(settings.count);
+}
+
 /// An object tag's multiplayer block.
 #[derive(Debug, Clone, Copy, Default)]
 struct Multiplayer {
@@ -327,6 +427,21 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
     let root = scnr.root;
     let mut notes = Vec::new();
     let all = placed(&scnr, &mut notes);
+    // Man cannons, lifts and the like push through their physics model's
+    // phantoms (crate::h3::phantom); the level loader pushes the players.
+    let lifts: Vec<Value> = all
+        .iter()
+        .filter(|p| matches!(p.group, "scen" | "bloc" | "mach" | "ctrl"))
+        .filter_map(|p| {
+            let pushes = super::phantom::lifts(&p.object);
+            (!pushes.is_empty()).then(|| {
+                json!({"asset": p.name, "tag_class": p.group, "pos": p.pos, "rot": p.rot, "scale": p.scale, "phantoms": pushes})
+            })
+        })
+        .collect();
+    if !lifts.is_empty() {
+        notes.push(format!("{} lift(s)", lifts.len()));
+    }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
 
     // Halo 3 spawns by influence too: most spawn points and every vehicle
@@ -499,23 +614,30 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
         }
     }
 
-    // The first sky object, at the origin.
+    // The first sky object, at the origin. It is modelled in the world, at
+    // its scale: its near terrain, trees and water ring the map tens of
+    // world units from the origin (`world_scale`, so it is not pushed out
+    // like a backdrop at infinity).
     if let Some(sky) = root.block(0x34, 0x14).get(0).and_then(|s| s.tagref(0x00)) {
         let (render, _, _) = models(&sky);
-        entries.push(json!({
+        let mut entry = json!({
             "kind": "sky", "asset": sky.name(), "tag_class": sky.group().name(), "model": Value::Null,
+            "world_scale": 1.0,
             "render_model": render, "skeletal": false, "origin_offset": [0.0, 0.0, 0.0],
             "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
             "atmosphere": atmosphere(cache).map(|t| t.name().to_string()),
-        }));
+        });
+        if let Some(a) = atmosphere(cache) {
+            sun(&a, &mut entry);
+        }
+        let starts: Vec<f32> = player_starts.iter().filter_map(|p| p["pos"][2].as_f64()).map(|z| z as f32).collect();
+        let height = if starts.is_empty() { 0.0 } else { starts.iter().sum::<f32>() / starts.len() as f32 };
+        atmosphere_entry(cache, height, &mut entry);
+        entries.push(entry);
         *counts.entry("sky").or_default() += 1;
     }
 
     let starting = starting_equipment(root);
-    let decals = root.block(0x348, 0x24).count;
-    if decals > 0 {
-        notes.push(format!("{decals} decal(s) not staged"));
-    }
     let forge: usize = (0..7).map(|k| root.block(0x1E0 + 12 * k, 0x1C).count).sum();
     if forge > 0 {
         notes.push(format!("{forge} Forge palette entr{} not read", if forge == 1 { "y" } else { "ies" }));
@@ -529,7 +651,7 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
         "netgame_flags": netgame_flags,
         "h3_respawn_zones": zones,
         "decals": [],
-        "lifts": [],
+        "lifts": lifts,
         "counts": counts,
         "notes": notes,
     }))

@@ -80,6 +80,9 @@ pub struct Mesh {
     /// The index buffer's type field (3 = triangle list).
     pub index_type: u8,
     pub vertex_type: u8,
+    /// A rigid mesh's node (mesh +0x2D; 255 for none): its vertices are in
+    /// that node's space.
+    pub node: u8,
 }
 
 impl Mesh {
@@ -181,13 +184,16 @@ pub fn meshes(geometry: Struct<'_>, view: &ResourceView, notes: &mut Vec<String>
     let bounds = geometry.block(0x10, 0x2C);
     let mut out = Vec::new();
     for (i, m) in geometry.block(0x04, 0x4C).iter().enumerate() {
-        let mut mesh = Mesh { vertex_type: m.u8(0x2E), index_type: m.u8(0x30), ..Mesh::default() };
+        let mut mesh = Mesh { vertex_type: m.u8(0x2E), index_type: m.u8(0x30), node: m.u8(0x2D), ..Mesh::default() };
         mesh.parts = m
             .block(0, 16)
             .iter()
             .map(|p| Part { material: p.i16(0), first: p.u16(4) as usize, count: p.u16(6) as usize })
             .collect();
-        let b = bounds.get(i).map(|c| {
+        // A level keeps a bounds element per rigid mesh; a render model
+        // one for all its meshes.
+        let own = if bounds.count == 1 { 0 } else { i };
+        let b = bounds.get(own).map(|c| {
             let r = |k: usize| [c.f32(4 + k * 8), c.f32(8 + k * 8)];
             Bounds { position: [r(0), r(1), r(2)], uv: [r(3), r(4)] }
         });
