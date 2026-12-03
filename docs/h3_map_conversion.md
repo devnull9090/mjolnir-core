@@ -424,10 +424,37 @@ object or scenario input or range is not driven by time and stays still.
   multi-part or exponent functions and 89 non-slide waves (cosine, noise,
   spark); those, scale animations and animated colours (`self_illum_color`
   pulsing periodically on about 100 shaders) stay still.
-- `dynamic` environment mapping has no reflection.
+- `dynamic` environment mapping reflects the sky's light only, not the
+  engine's probes (no nearby walls or ground in it).
 - Terrain: materials beyond the two weightiest (Zanzibar's beach, Sandbox's
   tiling floor), each material's own bump (the first's is used) and the
-  blend's sharpness.
+  blend's sharpness. The micro detail (the first material's detail map, at
+  its own scale against the blend map's: 50 on Sandbox's blocks) shows as
+  a fine grain MCC does not have at the same distance; whether Halo 3
+  tiles a material's detail against its base map's scale is not settled.
+- **Placed objects draw without their bump.** An object lit from the
+  object page (`merge_ce_scene.py`) carries each vertex's share of the
+  light in its incident direction, tilted off the normal, so a bump turns
+  against nothing real: where the share is low, N·L sits near 0 and the
+  bump flips texels between lit and dark. Sandbox's blocks drew their sides
+  as black streaks. `merge_ce_scene.py` marks such materials
+  `incident_share` and `ce_material_spec.py` turns their bump off (on CE
+  maps too). Objects keep their bump only once they are lit from a real
+  direction.
+- **Brightness, still open.** MCC draws Sandbox brighter than we do: the
+  sunlit blocks 2.0 times our sRGB value, the floor 1.4, the shaded back
+  wall 1.6 (hue the same). A lightmap page cannot pass 1, so no surface is
+  brighter than its albedo, while Halo 3 exposes and tone maps the light
+  (sunlit irradiance about 10 on Sandbox, 3.4 on Guardian, 3.2 on
+  Zanzibar). The masters' `DisplayGain` scalar divides the frame and is not
+  clamped, so it gives the headroom (checked live: 0.69 brightens every
+  surface). What sets it is not settled. The map's camera FX tag (`cfxs`,
+  the root's first block) looks like auto exposure: after two rates, a
+  minimum and maximum in stops (Sandbox 0 and 0.75, Guardian 1.25 and 2.5,
+  Zanzibar 0 and 3), then the target screen brightness as log2 (Sandbox
+  -3.32, i.e. 0.1; Guardian and Zanzibar -4.47, i.e. 0.045). Those field
+  meanings are read from the values across the 27 maps, not confirmed, and
+  a second map's MCC frame is needed before an exposure rule is built.
 - Halograms: overlay maps, warp, soft fade, scope blur, `multilayer_additive`
   parallax layers (drawn as the glow map alone) and the change colour.
 - `two_detail`, `detail_blend`, `three_detail_blend` and the change-colour
