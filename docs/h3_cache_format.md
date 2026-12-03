@@ -161,3 +161,53 @@ Measured on guardian, zanzibar, sandbox, riverworld, construct and chill.
 | +0x10C | block, one per lightmapped cluster (not decoded) |
 | +0x118 | block (not decoded) |
 | +0x130 | the render geometry |
+
+## Render model (`mode`)
+
+Measured on guardian, zanzibar and sandbox.
+
+| Offset | Field |
+|---|---|
+| +0x0C | regions, 0x10 each: string id name, permutations block at +0x04 |
+| +0x1C | i32: the first instanced mesh |
+| +0x20 | instance placements, 0x3C each: name, i32 node, 4x3 matrix |
+| +0x30 | nodes, 0x60 each |
+| +0x48 | materials, 0x24 each, shader tagref first |
+| +0x64 | the render geometry |
+
+A permutation (0x10) is a string id name, an i16 first mesh at +0x04 and a
+u16 mesh count at +0x06. A node (0x60) is a name, an i16 parent at +0x04,
+its translation in the parent's space at +0x0C and its rotation quaternion
+(i, j, k, w) at +0x18. Parents come before their children. The vertex and
+index buffers are the tag's own render geometry resource. A model has one
+compression bounds element, which serves all of its meshes. The BSP has one
+per mesh.
+
+Two mesh fields in the render geometry: +0x2D is the u8 node index, 255
+for none; +0x2E is the vertex type. Type 1 (rigid) stores its vertices in
+its node's space. Type 2 (skinned, node 255) stores them in the model's
+space at the rest pose.
+
+The scenario's sky block is at +0x34, 0x14 per element, with the sky
+object's tagref first. That tag's model (`hlmt`) leads to its `mode` at
++0x00.
+
+## Atmosphere (`skya`)
+
+The settings block is at +0x34, 0xA4 per element:
+
+| Offset | Field |
+|---|---|
+| +0x04 | string id name |
+| +0x08 | f32: sun pitch, degrees |
+| +0x0C | f32: sun yaw, degrees |
+| +0x10 | f32 x3: sun colour |
+| +0x1C | f32: sun intensity |
+
+| Map | First setting | Pitch/yaw | Intensity |
+|---|---|---|---|
+| guardian | `forest_base` | 56/30 | 0.95 |
+| zanzibar | `haze` (one of three, same angles) | 40/175 | 7 |
+| sandbox | `exterior` | 0/320 | 0.25 |
+| riverworld | | 45/25 | |
+| snowbound | | 75/70 | |
