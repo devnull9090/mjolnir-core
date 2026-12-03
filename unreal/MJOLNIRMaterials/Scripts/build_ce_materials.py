@@ -89,6 +89,42 @@ def fresh(path, name, cls, factory):
     return assets.create_asset(name, path, cls, factory)
 
 
+def set_blend(m, blend):
+    """The material's blend mode. A multiply is not Unreal's Modulate: the
+    game renders translucency into separate targets, and the modulate
+    target is never composited, so a Modulate material drew nothing in any
+    translucency pass (Sandbox's block glyph strips; back only with
+    r.SeparateTranslucency 0). It is premultiplied alpha instead
+    (multiply_by), with no fog of Unreal's own: the frame it darkens is
+    already fogged. Reading the scene colour behind the surface would keep
+    a coloured factor's hue, but in the game's separate pass it reads
+    black."""
+    if blend == unreal.BlendMode.BLEND_MODULATE:
+        m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ALPHA_COMPOSITE)
+        m.set_editor_property("use_translucency_vertex_fog", False)
+    else:
+        m.set_editor_property("blend_mode", blend)
+
+
+MULTIPLY_CODE = r"""
+return 1.0 - saturate(dot(max(F, 0.0), float3(0.2126, 0.7152, 0.0722)));
+"""
+
+
+def multiply_by(g, factor):
+    """A multiply's output (set_blend): black at opacity 1 - the factor's
+    luminance, which premultiplied blending turns into frame x luminance.
+    Exact for a grey factor (CE's and Halo 3's multiply decals and glyphs);
+    a coloured one (tinted glass) darkens by its luminance without its hue,
+    and a factor above 1 (a double multiply's bright half) leaves the frame
+    as it is."""
+    black = g.node(unreal.MaterialExpressionConstant3Vector, x=-100, constant=unreal.LinearColor(0, 0, 0, 1))
+    mel.connect_material_property(black, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    a = g.custom(MULTIPLY_CODE, [("F", factor, "")], output=unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+                 description="CE multiply as premultiplied alpha")
+    mel.connect_material_property(a, "", unreal.MaterialProperty.MP_OPACITY)
+
+
 # --- default textures -------------------------------------------------------
 
 def write_png(path, rgba, size=4):
@@ -1870,7 +1906,7 @@ def sky_offset(g, m):
 def build_transparent(name, blend, defaults, two_sided=False, device=False, parameter_defaults=None):
     m = fresh(ROOT, name, unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    m.set_editor_property("blend_mode", blend)
+    set_blend(m, blend)
     m.set_editor_property("two_sided", two_sided)
     m.set_editor_property("used_with_static_lighting", False)
     g = Graph(m, parameter_defaults)
@@ -1936,7 +1972,10 @@ def build_transparent(name, blend, defaults, two_sided=False, device=False, para
     c = g.custom(TRANSPARENT_CODE, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
                  description="CE shader_transparent_chicago")
     rgb = g.mask(c, r=True, g=True, b=True)
-    mel.connect_material_property(rgb if modulate else g.to_screen(rgb), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    if modulate:
+        multiply_by(g, rgb)
+    else:
+        mel.connect_material_property(g.to_screen(rgb), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     if blend == unreal.BlendMode.BLEND_TRANSLUCENT:
         mel.connect_material_property(g.mask(c, a=True), "", unreal.MaterialProperty.MP_OPACITY)
     if device:
@@ -2081,7 +2120,7 @@ def build_water(defaults, name="M_CE_Water", blend=unreal.BlendMode.BLEND_ADDITI
 def build_water_background(defaults):
     m = fresh(ROOT, "M_CE_WaterBackground", unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MODULATE)
+    set_blend(m, unreal.BlendMode.BLEND_MODULATE)
     m.set_editor_property("two_sided", True)
     m.set_editor_property("used_with_static_lighting", False)
     g = Graph(m)
@@ -2090,7 +2129,7 @@ def build_water_background(defaults):
     base = g.texture("Base", defaults["T_CE_White"], clamped)
     inputs = [("Base", base, "RGBA"), ("Flags", g.scalar("WaterFlags", 0.0), "")] + fog_inputs(g)
     c = g.custom(WATER_BACKGROUND_CODE, inputs, description="CE water background")
-    mel.connect_material_property(c, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    multiply_by(g, c)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
 
@@ -2161,7 +2200,7 @@ return float4(lerp(hi, lo, step(frame, 0.04045)) * Exposure, alpha);
 def glass_material(name, blend, two_sided):
     m = fresh(ROOT, name, unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    m.set_editor_property("blend_mode", blend)
+    set_blend(m, blend)
     m.set_editor_property("two_sided", two_sided)
     m.set_editor_property("used_with_static_lighting", False)
     return m, Graph(m)
@@ -2175,7 +2214,7 @@ def build_glass(defaults, two_sided):
     tint = g.texture("TintMap", white, g.uv(0, "TintScale"))
     c = g.custom(GLASS_TINT_CODE, [("Tint", tint, "RGBA"), ("TintColor", g.vector("TintColor"), "")] + fog_inputs(g),
                  description="CE glass tint")
-    mel.connect_material_property(c, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    multiply_by(g, c)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
 

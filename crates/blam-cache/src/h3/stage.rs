@@ -365,6 +365,28 @@ enum Light<'a> {
     Given([f32; 3]),
 }
 
+/// How far a chicago overlay is lifted off the face under it, world units
+/// (about 6 mm).
+const OVERLAY_LIFT: f32 = 0.002;
+
+/// Lift a render model's chicago overlay (a strip drawn over the model's
+/// own faces) a little along its normals. Halo 3 draws transparents with a
+/// depth bias, so an overlay modelled flush with its face, or tilted a
+/// millimetre behind it at one edge (Sandbox's block glyph strips), still
+/// covers the face; ours have no bias, so such an edge would be cut off or
+/// flicker. Other surfaces stay where they are.
+fn lift_overlay(sh: &Material, prim: &mut Prim) {
+    if sh.class != "schi" {
+        return;
+    }
+    let d = OVERLAY_LIFT * WU_TO_M;
+    for (p, n) in prim.positions.iter_mut().zip(&prim.normals) {
+        for k in 0..3 {
+            p[k] += n[k] * d;
+        }
+    }
+}
+
 /// Add a part's triangles to a primitive, in glTF space.
 fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale: [f32; 2], mut uv1: Uv1<'_>) {
     let mut remap: BTreeMap<u32, u32> = BTreeMap::new();
@@ -713,6 +735,11 @@ fn stage_model(
     let mut primitives = Vec::new();
     for s in &order {
         let sh = own.get(s).unwrap_or(&shaders[*s]);
+        if class != "sky" {
+            if let Some(p) = prims.get_mut(s) {
+                lift_overlay(sh, p);
+            }
+        }
         let extras = json!({"halo": {"tag_path": sh.summary["tag_path"], "shader_class": sh.class, "material": sh.key}});
         let m = gltf.material(&sh.key, sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
         primitives.push(gltf.primitive(&prims[s], m));
