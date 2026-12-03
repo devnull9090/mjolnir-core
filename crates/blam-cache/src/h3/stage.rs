@@ -103,6 +103,9 @@ fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textur
     let path = tag.name().to_string();
     let group = tag.group().name();
     let key = sanitize(path.rsplit('\\').next().unwrap_or(&path));
+    if terrain_note(&group) {
+        notes.push(format!("terrain shader {path}: drawn with its first material only (the blend is not converted)"));
+    }
     let Some(sh) = bitmap::shader(cache, &tag) else {
         notes.push(format!("shader {path} ({group}): parameters not read"));
         return Material { key, summary: json!({"tag_path": path, "shader_class": "shad", "h3_group": group, "shader_type": 0,
@@ -111,7 +114,9 @@ fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textur
     // A parameter's staged bitmap and its tiling.
     let mut map = |cache: &mut Cache, names: &[&str]| -> (Option<String>, [f32; 2]) {
         for n in names {
-            if let Some(b) = sh.texture(n) {
+            // The engine's stand-in bitmaps (flat grey, a flat normal) are
+            // a parameter left unset.
+            if let Some(b) = sh.texture(n).filter(|b| !b.bitmap.contains("default_bitmaps")) {
                 if let Some(d) = b.bitmap_datum {
                     if let Some(png) = tex.stage(cache, d, b.image.max(0) as usize, dir, notes) {
                         return (Some(png), b.scale);
@@ -121,9 +126,18 @@ fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textur
         }
         (None, [1.0, 1.0])
     };
-    let (base, base_scale) = map(cache, &["base_map", "base_map_m_0"]);
-    let (detail, detail_scale) = map(cache, &["detail_map", "detail_map_m_0"]);
-    let (bump, bump_scale) = map(cache, &["bump_map", "bump_map_m_0"]);
+    // A terrain shader blends up to four materials by a blend map, each
+    // with its colour in its detail map (the base maps are flat grey on
+    // Guardian's ground). Until the blend is converted, the first
+    // material's detail map stands in as the colour.
+    let terrain = group == "rmtr";
+    let (base, base_scale) = if terrain {
+        map(cache, &["detail_map_m_0", "base_map_m_0", "detail_map_m_1"])
+    } else {
+        map(cache, &["base_map"])
+    };
+    let (detail, detail_scale) = if terrain { (None, [1.0, 1.0]) } else { map(cache, &["detail_map"]) };
+    let (bump, bump_scale) = map(cache, if terrain { &["bump_map_m_0"] } else { &["bump_map"] });
     let (illum, _) = map(cache, &["self_illum_map"]);
     let option = |category: &str| sh.option(category).unwrap_or("");
     let alpha_test = !matches!(option("alpha_test"), "" | "none" | "off");
@@ -155,6 +169,10 @@ fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textur
         "specular": {"flags": 0, "brightness": 0.0},
     });
     Material { key, class: "shad", alpha_mode, double_sided: alpha_mode != "OPAQUE", base, base_scale, drawn: true, summary }
+}
+
+fn terrain_note(group: &str) -> bool {
+    group == "rmtr"
 }
 
 /// A frame placing mesh-space geometry in the world.
