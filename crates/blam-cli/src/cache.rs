@@ -151,7 +151,29 @@ fn require_h2_mcc(file: &Path) -> Result<Identity> {
     Ok(id)
 }
 
+/// Halo 3's tag list: every tag is in the map itself (its shared files hold
+/// resource pages only), so there is no size column and no `(shared)` mark;
+/// the last column counts the resources a tag owns.
+fn tags_h3(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
+    let map = blam_cache::h3::CacheFile::open(file).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut shown = 0;
+    for e in &map.tags {
+        if (!all && e.offset.is_none()) || group.is_some_and(|g| e.group.name() != g) {
+            continue;
+        }
+        println!("{:<4}  {:08x}  {:>3}  {}", e.group.name(), e.datum, map.resources_of(e.datum).len(), e.name);
+        shown += 1;
+    }
+    println!("{shown} tag(s)");
+    Ok(())
+}
+
 fn tags(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
+    if let Ok(id) = identify(file) {
+        if (id.game, id.build) == (detect::Game::Halo3, detect::Build::Mcc) {
+            return tags_h3(file, group, all);
+        }
+    }
     require_h2_mcc(file)?;
     let map = h2::CacheFile::open(file).map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut shown = 0;
