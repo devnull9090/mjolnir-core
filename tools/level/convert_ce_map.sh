@@ -463,9 +463,10 @@ PY_SURFACE_CHECK
     # The sound root is an object path: kept out of Git Bash's rewriting of
     # "/"-led environment values into Windows paths (C:/Program Files/Git/Game/...).
     MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds"       powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
-  elif [ "$source_game" = halo2_mcc ] && [ -f "$staging/sounds_out/sounds.json" ]; then
-    # Halo 2's, staged by mjolnir cache stage from the sounds_*.dat beside
-    # the map (crates/blam-cache h2::sound), in the same shape.
+  elif [ "$cache_staged" = 1 ] && [ -f "$staging/sounds_out/sounds.json" ]; then
+    # Halo 2's and Halo 3's, staged by mjolnir cache stage (crates/blam-cache
+    # h2::sound from the sounds_*.dat beside the map, h3::sound from MCC's
+    # FMOD banks through vgmstream), in the same shape.
     mkdir -p "$out/sounds_out"
     cp -rf "$staging/sounds_out/." "$out/sounds_out/"
     MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds"       powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
