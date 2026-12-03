@@ -809,7 +809,7 @@ def main():
 
     def staging_source_is_halo2(placement_path):
         manifest = os.path.join(os.path.dirname(placement_path), "manifest.json")
-        return os.path.exists(manifest) and json.load(open(manifest, encoding="utf-8")).get("source") == "halo2_mcc"
+        return os.path.exists(manifest) and json.load(open(manifest, encoding="utf-8")).get("source") in ("halo2_mcc", "halo3_mcc")
 
     def texture(png, lightmap=False):
         """The asset name a bitmap imports as, or None if it was not staged."""

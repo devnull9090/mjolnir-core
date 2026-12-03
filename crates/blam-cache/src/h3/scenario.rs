@@ -1,1 +1,536 @@
 //! Scenario placements.
+//!
+//! A Halo 3 multiplayer scenario has no netgame flag or netgame equipment
+//! blocks. Everything a game type needs is an ordinary placed object:
+//! spawn points and respawn zones are scenery, flag stands, bomb plants,
+//! hills, territories, oddball spawns and teleporters are crates, and
+//! pickups are placed weapons and equipment. What an object *is* comes from
+//! the multiplayer block of its own tag, and each placement ends with a
+//! small multiplayer record (team, spawn order, timers, teleporter channel,
+//! area shape). [`placements`] reads both and writes the `placement.json`
+//! vocabulary the Halo 2 stager writes, so the level tools read it unchanged.
+//!
+//! Measured on the installed MCC maps (guardian, zanzibar, sandbox, snowbound,
+//! riverworld; all values little-endian, blocks 12 bytes, tag references 16):
+//!
+//! Scenario root: i16 map type at 0 (1 multiplayer); structure BSPs +0x18
+//! (0x6C each: `sbsp` reference at 0, a design tag at 0x10, cubemap bitmaps
+//! at 0x48, wind at 0x58); sky objects +0x34 (a `scen` reference at 0);
+//! object names +0xA8 (0x24 each, a 32-byte name first); then per object
+//! type a placement block and a palette block (16-byte references):
+//!
+//! | type | placements | size | palette | multiplayer record |
+//! |---|---|---|---|---|
+//! | scenery | +0xB4 | 0xB4 | +0xC0 | +0x80 |
+//! | vehicles | +0xE4 | 0xA8 | +0xF0 | +0x74 |
+//! | equipment | +0xFC | 0x8C | +0x108 | +0x58 |
+//! | weapons | +0x114 | 0xA8 | +0x120 | +0x74 |
+//! | machines | +0x138 | 0x88 | +0x144 | none |
+//! | crates | +0x5BC | 0xB0 | +0x5C8 | +0x7C |
+//!
+//! Every placement opens the same way: i16 palette index, i16 object name
+//! index, u32 flags, position at 0x08, rotation (yaw, pitch, roll, radians)
+//! at 0x14, scale at 0x20 (0 means 1).
+//!
+//! The placement's multiplayer record (0x34): i32 symmetry (0 any game, 1
+//! symmetric games only, 2 asymmetric only), u16 game flags at 0x04 (0 on
+//! nearly every placement: the object's own apply), u16 team at 0x06 (0
+//! defenders, 1 attackers, 8 neutral), i8 spawn order at 0x08, u8 minimum
+//! and i8 maximum count at 0x09 and 0x0A, i16 spawn time at 0x0C (seconds),
+//! u16 abandon time at 0x0E, i8 area shape at 0x11, u8 teleporter channel
+//! at 0x12 (sandbox's linked pair share 25), area width, length, height and
+//! depth at 0x20..0x30.
+//!
+//! An object tag (any type): model (`hlmt`) reference at +0x34, whose render
+//! model, collision model and physics model references are at 0x00, 0x10
+//! and 0x30; multiplayer block at +0xE0 (one element): u16 game flags (bit 0
+//! CTF, 1 Slayer, 2 Oddball, 3 King, 4 Juggernaut, 5 Territories, 6 Assault,
+//! 7 VIP, 8 Infection; 0 = every game: read off the per-game spawn points'
+//! tags), i8 type at 0x02, i16 flags at 0x04 (bit 0 on every spawn point,
+//! zone and goal marker, never on a pickup or teleporter: drawn in the
+//! editor only; bit 1 on the initial spawn points and not the plain respawn
+//! point), i8 area shape at 0x06, i16 spawn time at 0x08, u16 abandon time
+//! at 0x0A, area width, length, height, depth from 0x0C. Types seen: 1
+//! weapon, 4 powerup, 6 land vehicle, 8 flying vehicle, 9 two-way
+//! teleporter, 10 sender, 11 receiver, 12 spawn point, 13 respawn zone, 15
+//! flag (or bomb) spawn; the rest of the numbering (2 grenade, 5 equipment,
+//! 7 heavy vehicle, 14 oddball spawn, 17 flag return or bomb goal, 18 hill,
+//! 19 infection haven, 20 territory, 21 VIP boundary, 22 VIP destination,
+//! 23 juggernaut destination) is from the engine's own enumeration, and the
+//! tags on these maps agree with it wherever a tag's role is plain.
+//!
+//! Also in the root: starting profiles +0x240 (0x58 each: name, primary
+//! weapon reference at 0x28 with rounds at 0x38, secondary at 0x3C, grenade
+//! counts as bytes at 0x50), decals +0x348 (0x24 each) with their palette at
+//! +0x354 (not staged yet), the atmosphere (`skya`) reference at +0x680 and
+//! the lightmap (`sLdT`) reference at +0x6AC, whose block at +0x04 holds one
+//! `Lbsp` reference per structure BSP. The Forge palettes at +0x1E0..+0x228
+//! (0x1C each: reference, name, budget) are not read.
+
+use std::collections::BTreeMap;
+
+use serde_json::{json, Value};
+
+use crate::h3::{Cache, Group, Struct, Tag};
+use crate::Error;
+
+/// Each structure BSP's `sbsp` tag, with its `Lbsp` lightmap tag when the
+/// scenario's lightmap names one for it.
+pub fn structure_bsps(cache: &Cache) -> Vec<(Tag<'_>, Option<Tag<'_>>)> {
+    let Some(scnr) = cache.first(Group::new(b"scnr")) else { return Vec::new() };
+    let lightmaps = scnr.root.tagref(0x6AC).map(|l| l.root.block(0x04, 0x10));
+    scnr.root
+        .block(0x18, 0x6C)
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| {
+            let sbsp = b.tagref(0x00)?;
+            let lbsp = lightmaps.and_then(|l| l.get(i)).and_then(|r| r.tagref(0x00));
+            Some((sbsp, lbsp))
+        })
+        .collect()
+}
+
+/// The scenario's atmosphere (`skya`) tag.
+pub fn atmosphere(cache: &Cache) -> Option<Tag<'_>> {
+    cache.first(Group::new(b"scnr"))?.root.tagref(0x680)
+}
+
+/// An object tag's multiplayer block.
+#[derive(Debug, Clone, Copy, Default)]
+struct Multiplayer {
+    games: u16,
+    kind: i8,
+    flags: u16,
+    shape: i8,
+    spawn_time: i16,
+    abandon_time: u16,
+    size: [f32; 4],
+}
+
+fn multiplayer(object: &Tag<'_>) -> Option<Multiplayer> {
+    let m = object.root.block(0xE0, 0xC4).get(0)?;
+    Some(Multiplayer {
+        games: m.u16(0x00),
+        kind: m.u8(0x02) as i8,
+        flags: m.u16(0x04),
+        shape: m.u8(0x06) as i8,
+        spawn_time: m.i16(0x08),
+        abandon_time: m.u16(0x0A),
+        size: [m.f32(0x0C), m.f32(0x10), m.f32(0x14), m.f32(0x18)],
+    })
+}
+
+const GAMES: [&str; 9] = ["Ctf", "Slayer", "Oddball", "King", "Juggernaut", "Territories", "Assault", "Vip", "Infection"];
+
+/// Game flags as the level tools' game type names: every game when no bit
+/// is set, padded to the four slots a Halo 2 placement has.
+fn game_types(flags: u16) -> Vec<String> {
+    let mut out: Vec<String> = if flags & 0x3FF == 0 || flags & 0x1FF == 0x1FF {
+        vec!["AllGames".into()]
+    } else {
+        (0..10).filter(|b| flags >> b & 1 != 0).map(|b| GAMES.get(b).map_or_else(|| format!("Unknown({b})"), |g| g.to_string())).collect()
+    };
+    while out.len() < 4 {
+        out.push("None".into());
+    }
+    out
+}
+
+fn symmetry(v: u32) -> &'static str {
+    match v {
+        1 => "Symmetric",
+        2 => "Asymmetric",
+        _ => "Both",
+    }
+}
+
+fn shape(v: i8) -> &'static str {
+    match v {
+        1 => "Sphere",
+        2 => "Cylinder",
+        3 => "Box",
+        _ => "None",
+    }
+}
+
+fn finite(v: [f32; 3]) -> bool {
+    v.iter().all(|c| c.is_finite() && c.abs() < 1.0e5)
+}
+
+/// One placed object with what its tag and its placement say.
+struct Placed<'a> {
+    object: Tag<'a>,
+    group: &'static str,
+    name: String,
+    flags: u32,
+    pos: [f32; 3],
+    rot: [f32; 3],
+    scale: f32,
+    def: Option<Multiplayer>,
+    /// The placement's multiplayer record (absent on machines).
+    record: Option<Struct<'a>>,
+}
+
+impl Placed<'_> {
+    fn games(&self) -> u16 {
+        match self.record.map(|r| r.u16(0x04)) {
+            Some(own) if own & 0x3FF != 0 => own,
+            _ => self.def.map_or(0, |d| d.games),
+        }
+    }
+    fn team(&self) -> u16 {
+        self.record.map_or(8, |r| r.u16(0x06))
+    }
+    fn spawn_time(&self) -> i16 {
+        match self.record.map(|r| r.i16(0x0C)) {
+            Some(t) if t != 0 => t,
+            _ => self.def.map_or(0, |d| d.spawn_time),
+        }
+    }
+    fn order(&self) -> i8 {
+        self.record.map_or(0, |r| r.u8(0x08) as i8)
+    }
+    /// The area: the placement's when it gives a shape or a size, else the
+    /// tag's.
+    fn area(&self) -> Value {
+        let def = self.def.unwrap_or_default();
+        let (mut shp, mut size) = (def.shape, def.size);
+        if let Some(r) = self.record {
+            let own = [r.f32(0x20), r.f32(0x24), r.f32(0x28), r.f32(0x2C)];
+            if r.u8(0x11) != 0 || own.iter().any(|v| *v != 0.0) {
+                shp = r.u8(0x11) as i8;
+                size = own;
+            }
+        }
+        json!({"shape": shape(shp), "width": size[0], "length": size[1], "height": size[2], "depth": size[3]})
+    }
+    /// The fields every staged thing carries.
+    fn common(&self) -> Value {
+        let mut v = json!({
+            "asset": self.object.name(), "tag_class": self.group, "pos": self.pos, "rot": self.rot,
+            "h3_team": self.team(), "h3_flags": self.flags,
+            "symmetry": symmetry(self.record.map_or(0, |r| r.u32(0x00))),
+            "game_types": game_types(self.games()),
+        });
+        if !self.name.is_empty() {
+            v["name"] = json!(self.name);
+        }
+        v
+    }
+}
+
+/// The render, collision and physics model paths of an object's model.
+fn models(object: &Tag<'_>) -> (Option<String>, Option<String>, Option<String>) {
+    let Some(hlmt) = object.root.tagref(0x34) else { return (None, None, None) };
+    let path = |off: usize| hlmt.root.tagref(off).map(|t| t.name().to_string());
+    (path(0x00), path(0x10), path(0x30))
+}
+
+fn placed<'a>(scnr: &Tag<'a>, notes: &mut Vec<String>) -> Vec<Placed<'a>> {
+    let root = scnr.root;
+    let names = root.block(0xA8, 0x24);
+    let mut out = Vec::new();
+    for (group, at, size, palette_at, record_at) in [
+        ("scen", 0xB4usize, 0xB4usize, 0xC0usize, Some(0x80usize)),
+        ("vehi", 0xE4, 0xA8, 0xF0, Some(0x74)),
+        ("eqip", 0xFC, 0x8C, 0x108, Some(0x58)),
+        ("weap", 0x114, 0xA8, 0x120, Some(0x74)),
+        ("mach", 0x138, 0x88, 0x144, None),
+        ("bloc", 0x5BC, 0xB0, 0x5C8, Some(0x7C)),
+    ] {
+        let palette = root.block(palette_at, 0x10);
+        let mut missing = 0;
+        for e in root.block(at, size).iter() {
+            let index = e.i16(0x00);
+            if index < 0 {
+                continue;
+            }
+            let Some(object) = palette.get(index as usize).and_then(|p| p.tagref(0x00)) else {
+                missing += 1;
+                continue;
+            };
+            let (pos, rot) = (e.vec3(0x08), e.vec3(0x14));
+            if !finite(pos) || !finite(rot) {
+                missing += 1;
+                continue;
+            }
+            let name = usize::try_from(e.i16(0x02))
+                .ok()
+                .and_then(|i| names.get(i))
+                .map(|n| {
+                    let b = n.bytes(0, 32);
+                    String::from_utf8_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]).into_owned()
+                })
+                .unwrap_or_default();
+            let scale = match e.f32(0x20) {
+                s if !s.is_finite() || s <= 0.0 || (s - 1.0).abs() < 1e-4 => 1.0,
+                s => s,
+            };
+            out.push(Placed {
+                def: multiplayer(&object),
+                object,
+                group,
+                name,
+                flags: e.u32(0x04),
+                pos,
+                rot,
+                scale,
+                record: record_at.map(|o| e.at(o)),
+            });
+        }
+        if missing > 0 {
+            notes.push(format!("{missing} {group} placement(s) without a usable palette entry or position"));
+        }
+    }
+    out
+}
+
+/// The scenario's starting profiles in the Halo 2 starting equipment shape:
+/// each weapon stands as a one-item collection.
+fn starting_equipment(root: Struct<'_>) -> Vec<Value> {
+    root.block(0x240, 0x58)
+        .iter()
+        .map(|p| {
+            let weapons: Vec<Value> = [0x28usize, 0x3C]
+                .iter()
+                .filter_map(|&off| {
+                    let w = p.tagref(off)?;
+                    Some(json!({
+                        "item_collection": Value::Null,
+                        "items": [{"asset": w.name(), "tag_class": w.group().name(), "weight": 1.0}],
+                        "rounds_loaded": p.i16(off + 0x10), "rounds_total": p.i16(off + 0x12),
+                    }))
+                })
+                .collect();
+            let grenades: Vec<u8> = (0..4).map(|k| p.u8(0x50 + k)).collect();
+            json!({
+                "game_types": game_types(0),
+                "flags": 0,
+                "no_grenades": grenades.iter().all(|&g| g == 0),
+                "plasma_grenades": grenades[0] == 0 && grenades[1] > 0,
+                "h3_grenades": grenades,
+                "item_collections": weapons,
+            })
+        })
+        .collect()
+}
+
+/// The scenario's placements as `placement.json`.
+///
+/// Props, pickups, vehicles and the sky go into `entries` with `model` null
+/// and the paths of the object's render, collision and physics models
+/// (`render_model`, `collision_model`, `physics_model`) for the stager to
+/// fill in; a placement's scale is in `scale`.
+pub fn placements(cache: &Cache) -> Result<Value, Error> {
+    let scnr = cache.first(Group::new(b"scnr")).ok_or_else(|| Error::Format("no scenario tag in the map".into()))?;
+    let root = scnr.root;
+    let mut notes = Vec::new();
+    let all = placed(&scnr, &mut notes);
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+
+    // Halo 3 spawns by influence too: most spawn points and every vehicle
+    // are neutral. As the Halo 2 stager does, a neutral one takes the side
+    // of the nearer CTF flag spawn when the map has one for each side.
+    let ctf: Vec<(u16, [f32; 3])> = all
+        .iter()
+        .filter(|p| p.def.is_some_and(|d| d.kind == 15) && p.games() & 1 != 0 && p.team() < 2)
+        .map(|p| (p.team(), p.pos))
+        .collect();
+    let both_sides = ctf.iter().any(|f| f.0 == 0) && ctf.iter().any(|f| f.0 == 1);
+    let side = |pos: [f32; 3], own: u16| -> u16 {
+        if own < 8 {
+            return own;
+        }
+        if !both_sides {
+            return 0;
+        }
+        let d = |q: [f32; 3]| (0..3).map(|k| (pos[k] - q[k]).powi(2)).sum::<f32>();
+        ctf.iter().min_by(|a, b| d(a.1).total_cmp(&d(b.1))).map_or(0, |f| f.0)
+    };
+
+    let mut entries = Vec::new();
+    let mut player_starts = Vec::new();
+    let mut netgame_flags = Vec::new();
+    let mut zones = Vec::new();
+    let mut hills = 0;
+    for p in &all {
+        let def = p.def.unwrap_or_default();
+        let mut count = |k: &'static str| *counts.entry(k).or_default() += 1;
+        let prop = |kind: &str| {
+            let (render, collision, physics) = models(&p.object);
+            let mut v = p.common();
+            v["kind"] = json!(kind);
+            v["model"] = Value::Null;
+            v["skeletal"] = json!(false);
+            v["origin_offset"] = json!([0.0, 0.0, 0.0]);
+            v["scale"] = json!(p.scale);
+            v["render_model"] = json!(render);
+            v["collision_model"] = json!(collision);
+            v["physics_model"] = json!(physics);
+            v
+        };
+        match def.kind {
+            // A spawn point. One whose tag marks it for initial spawns
+            // (flag bit 1) is taken as serving those only.
+            12 => {
+                let mut v = p.common();
+                v["facing"] = json!(p.rot[0]);
+                v["team"] = json!(side(p.pos, p.team()));
+                v["bsp_index"] = json!(0);
+                let kind = if def.flags & 2 != 0 { "InitialOnly" } else { "Both" };
+                v["spawn_types"] = json!(vec![kind; 4]);
+                player_starts.push(v);
+                count("player_start");
+            }
+            13 => {
+                let mut v = p.common();
+                v["team"] = json!(p.team());
+                v["area"] = p.area();
+                zones.push(v);
+                count("respawn_zone");
+            }
+            9..=11 | 14..=23 => {
+                let games = p.games();
+                let assault_only = games & 0x40 != 0 && games & 1 == 0;
+                let types: &[&str] = match def.kind {
+                    9 => &["TeleportFrom", "TeleportTo"],
+                    10 => &["TeleportFrom"],
+                    11 => &["TeleportTo"],
+                    14 => &["OddballSpawn"],
+                    15 if assault_only => &["AssaultBombSpawn"],
+                    15 => &["CtfFlag"],
+                    17 if assault_only => &["AssaultBombReturn"],
+                    17 => &["CtfFlagReturn"],
+                    18 => &["HillFlag"],
+                    20 => &["Territory"],
+                    16 => &["TargetSpawn"],
+                    19 => &["InfectionHaven"],
+                    21 => &["VipBoundary"],
+                    22 => &["VipDestination"],
+                    _ => &["JuggernautDestination"],
+                };
+                for t in types {
+                    let mut v = p.common();
+                    v["facing"] = json!(p.rot[0]);
+                    v["type"] = json!(t);
+                    v["h3_type"] = json!(def.kind);
+                    v["team"] = json!(p.team());
+                    v["identifier"] = json!(p.order());
+                    v["weapon_group"] = json!(0);
+                    v["area"] = p.area();
+                    match def.kind {
+                        9..=11 => {
+                            let channel = p.record.map_or(0, |r| r.u8(0x12));
+                            v["channel"] = json!(channel);
+                            v["identifier"] = json!(channel);
+                            v["two_way"] = json!(def.kind == 9);
+                        }
+                        // The level tools read a hill's number from `team`.
+                        18 => {
+                            v["hill_index"] = json!(hills);
+                            v["team"] = json!(hills);
+                        }
+                        _ => {}
+                    }
+                    netgame_flags.push(v);
+                }
+                if def.kind == 18 {
+                    hills += 1;
+                }
+                count(types[0]);
+                // A teleporter is drawn in the game (its tag's flag bit 0
+                // is clear); the goal markers are editor-only.
+                if def.flags & 1 == 0 {
+                    entries.push(prop("scenery"));
+                    count("scenery");
+                }
+            }
+            1 | 2 | 4 | 5 => {
+                let mut v = prop("netgame_equipment");
+                v["item_collection"] = Value::Null;
+                v["team"] = json!(p.team());
+                v["levitate"] = json!(false);
+                v["spawn_time"] = json!(p.spawn_time());
+                v["collection_spawn_time"] = json!(def.spawn_time);
+                v["respawn_timer_starts"] = json!("OnPickUp");
+                v["destroy_existing"] = json!(false);
+                // Halo 2's classes: 0 weapon, 8 grenade, 9 powerup.
+                v["classification"] = json!(match def.kind { 1 => 0, 2 => 8, _ => 9 });
+                v["h3_type"] = json!(def.kind);
+                v["h3_count"] = json!([p.record.map_or(0, |r| r.u8(0x09)), p.record.map_or(0, |r| r.u8(0x0A))]);
+                v["collection_permutations"] = json!([{"asset": p.object.name(), "tag_class": p.group, "weight": 1.0}]);
+                entries.push(v);
+                count("netgame_equipment");
+            }
+            6..=8 => {
+                let games = p.games();
+                // CE's vehicle spawn flags: bits 0-3 default in Slayer, CTF,
+                // King and Oddball, bits 8-11 allowed there.
+                let mask: u16 = if games & 0x3FF == 0 {
+                    0x0F
+                } else {
+                    (games >> 1 & 1) | (games & 1) << 1 | (games >> 3 & 1) << 2 | (games >> 2 & 1) << 3
+                };
+                let mut v = prop("vehicle");
+                v["vehicle_collection"] = Value::Null;
+                v["team"] = json!(side(p.pos, p.team()));
+                v["spawn_flags"] = json!(mask | mask << 8);
+                v["spawn_time"] = json!(p.spawn_time());
+                v["collection_spawn_time"] = json!(def.spawn_time);
+                v["respawn_on_empty_time"] = json!(p.record.map_or(0, |r| r.u16(0x0E)).max(def.abandon_time));
+                v["respawn_timer_starts"] = json!("OnBodyDepletion");
+                v["destroy_existing"] = json!(false);
+                v["classification"] = json!(def.kind - 5);
+                v["h3_type"] = json!(def.kind);
+                v["collection_permutations"] = json!([{"asset": p.object.name(), "tag_class": p.group, "weight": 1.0}]);
+                entries.push(v);
+                count("vehicle");
+            }
+            _ => {
+                entries.push(prop("scenery"));
+                count(match p.group {
+                    "bloc" => "crate",
+                    "mach" => "machine",
+                    "scen" => "scenery",
+                    _ => "prop",
+                });
+            }
+        }
+    }
+
+    // The first sky object, at the origin.
+    if let Some(sky) = root.block(0x34, 0x14).get(0).and_then(|s| s.tagref(0x00)) {
+        let (render, _, _) = models(&sky);
+        entries.push(json!({
+            "kind": "sky", "asset": sky.name(), "tag_class": sky.group().name(), "model": Value::Null,
+            "render_model": render, "skeletal": false, "origin_offset": [0.0, 0.0, 0.0],
+            "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
+            "atmosphere": atmosphere(cache).map(|t| t.name().to_string()),
+        }));
+        *counts.entry("sky").or_default() += 1;
+    }
+
+    let starting = starting_equipment(root);
+    let decals = root.block(0x348, 0x24).count;
+    if decals > 0 {
+        notes.push(format!("{decals} decal(s) not staged"));
+    }
+    let forge: usize = (0..7).map(|k| root.block(0x1E0 + 12 * k, 0x1C).count).sum();
+    if forge > 0 {
+        notes.push(format!("{forge} Forge palette entr{} not read", if forge == 1 { "y" } else { "ies" }));
+    }
+    Ok(json!({
+        "world_unit_meters": 3.048,
+        "rotation_convention": "halo_yaw_pitch_roll_radians",
+        "entries": entries,
+        "player_starts": player_starts,
+        "starting_equipment": starting,
+        "netgame_flags": netgame_flags,
+        "h3_respawn_zones": zones,
+        "decals": [],
+        "lifts": [],
+        "counts": counts,
+        "notes": notes,
+    }))
+}
