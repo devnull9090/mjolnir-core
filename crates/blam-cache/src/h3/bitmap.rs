@@ -487,7 +487,8 @@ pub struct Shader {
     /// empty).
     pub materials: Vec<String>,
     /// The compiled shader's blend mode (postprocess +0x68) and flags
-    /// (+0x6C; bit 1 alpha tested).
+    /// (+0x6C; bit 1 is set only on alpha-tested shaders, about half of them:
+    /// the `alpha_test` option is the test).
     pub blend_mode: u32,
     pub flags: u32,
     /// The animated parameters the compiled passes route to real constants.
@@ -497,7 +498,7 @@ pub struct Shader {
 /// An animated parameter routed to a real constant: the constant's name,
 /// what it drives (0 value, 1 colour, 2 uniform scale, 3 scale x, 4 scale
 /// y, 5 translation x, 6 translation y, 7 frame, 8 alpha), its period in
-/// seconds and its function's bytes (`super::shader::Function`).
+/// seconds and its function data (read by `super::shader::slide`).
 #[derive(Debug, Clone)]
 pub struct Animation {
     pub constant: String,
