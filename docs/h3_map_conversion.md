@@ -401,6 +401,24 @@ object or scenario input or range is not driven by time and stays still.
   as Halo 2's are. Sounds on effects and in device scripts are not staged.
   A one-shot can be staged with `Sounds::sound(tag, false)`.
 - **Effects** are not read.
+- **Scripts** are not converted. `examples/h3_scripts.rs` lists a
+  scenario's scripts and globals and prints one script as source
+  (scenario: script strings +0x3D8, scripts +0x3EC at 0x34 each,
+  globals +0x3F8, syntax nodes +0x49C at 0x18 each; a node's low 16 bits
+  index the nodes, a call's value is its function-name node with the
+  arguments along `next`, a constant's value is its own by value type,
+  and a name's token sits at its source offset in the strings). Every
+  multiplayer scenario carries the campaign's shared helpers (cinematics,
+  chapter titles) unused; what is its own is small:
+  - `add_recycling_volume` on a `garbage` volume (0, 5), each 300 ticks,
+    on 15 maps: clears dropped objects;
+  - `vehicle_auto_turret` (vehicle, trigger volume, two angles, a time)
+    at start on Chillout, Cyberdyne, Docks, Sandbox, Shrine and
+    Snowbound;
+  - Turf's start wakes its train and Hornet scripts (`mp_wake_script`).
+
+  Running them needs the scenario's trigger volumes and a `.hsc` through
+  the level's script lane (`blam.script`).
 - **Devices, still open.** A gear's sounds (`h2_motion.h3_sounds`) are not
   played; Halo 2's gears play none either. Isolation's flood door's node
   scaling is drawn unscaled. Machines with no `device:position` animation
