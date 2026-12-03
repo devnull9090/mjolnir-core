@@ -296,3 +296,72 @@ A skinned mesh's vertices (declaration 3, 44 bytes) carry four node
 indices at bytes 36-39 and four weights at 40-43. Every machine seen
 weights each vertex fully (255) to its first node, an index into the
 render model's nodes.
+
+## Sounds
+
+MCC keeps Halo 3's sample data out of the map, in FMOD banks under
+`halo3/fmod/pc/`: `sfx.fsb` (FSB5, 16421 subsongs on the current build,
+FMOD Vorbis), plus `english.fsb` and the other language banks. Each bank
+has a `.info` index beside it, with one 0x118-byte entry per subsong, in
+order (subsong numbers start at 1):
+
+| Offset | Field |
+|---|---|
+| +0x00 | u32: id |
+| +0x04 | u32: size |
+| +0x08 | u32: channels |
+| +0x0C | u32: 2 |
+| +0x18 | char[256]: source path |
+
+A sound's permutations name these ids. Every one of guardian's 2148 `snd!`
+tags resolves, each to a source under its own tag path.
+
+### Sound (`snd!`, 0x24)
+
+| Offset | Field |
+|---|---|
+| +0x00 | u16: flags |
+| +0x02 | i8: class (index into `sncl`) |
+| +0x03 | i8: pitch range count |
+| +0x04 | i16: codec index |
+| +0x06 | i16: first pitch range |
+| +0x0C | i16: playback index |
+| +0x0E | i16: scale index |
+
+All of these index blocks of the one sound cache file gestalt (`ugh!`).
+Its blocks start 4 bytes later than the Xbox layout because of a leading u32:
+
+| Offset | Block | Element |
+|---|---|---|
+| +0x04 | codecs | 3 |
+| +0x10 | playback | 0x44: min/max distance at 0x0C/0x10, gain (dB) at 0x1C, pitch bounds i16 x2 at 0x24 |
+| +0x1C | scales | |
+| +0x28 | import names | |
+| +0x34 | pitch range parameters | |
+| +0x40 | pitch ranges | 0x0C: u32 at 0x08 holds the first permutation (low 20 bits) and the count (next 6) |
+| +0x4C | permutations | 0x14: bank id (u32) at 0x10 |
+
+Sound classes (`sncl`, 0x98 each): max sounds per tag i16 at 0x00, min/max
+distance at 0x3C/0x40. The gain at 0x10 reads -64 dB on the ambient
+classes and is not used.
+
+### Looping sound (`lsnd`, 0x40)
+
+| Offset | Field |
+|---|---|
+| +0x0C, +0x10 | f32: min/max distance |
+| +0x28 | tracks, 0x90 each: gain 0x08, fade in/out 0x0C/0x10; start, loop, end, alternate loop, alternate end references at 0x14/0x24/0x34/0x44/0x54 |
+| +0x34 | detail sounds, 0x3C each: sound 0x04, period bounds 0x14, yaw/pitch/distance bounds 0x24/0x2C/0x34 |
+
+### Where sounds are placed
+
+- **Object attachments**: at +0xBC of every object tag, 0x20 each. The
+  reference is at 0x00, the marker string id at 0x10 and the primary scale
+  string id at 0x18.
+- **Scenario sound scenery**: placements at +0x180 (0x70 each: palette i16
+  at 0x00, position at 0x08, rotation at 0x14, min/max distance override at
+  0x5C/0x60), palette at +0x18C.
+- **BSP background sounds** (`sbsp`): the palette is at +0x118, 0x54 each.
+  Each entry has a name string id at 0x00, a background loop (`lsnd`) at 0x1C,
+  an inside loop at 0x2C and a cutoff distance at 0x3C. Clusters (+0xC4,
+  0x118 each) choose one with the i16 at 0x1C, and -1 means none.

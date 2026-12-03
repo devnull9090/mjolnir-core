@@ -19,7 +19,8 @@
 //! at +0x30 (3 on every guardian mesh, where every part's index count is a
 //! multiple of three: a triangle list). Part: i16 material, i16, u16 first
 //! index, u16 index count, i16 first subpart, i16 subpart count, u8 type,
-//! u8, u16 vertex count.
+//! u8, u16 vertex count. Type 5 is lightmap only: light-casting quads the
+//! lightmapper sees and the game never draws (`z_invis_lightquad`).
 //!
 //! Compression bounds: u16 flags, u16, then x, y, z, u, v each as (low,
 //! high) floats. A rigid mesh's bounds are the element with the mesh's own
@@ -68,6 +69,18 @@ pub struct Part {
     pub material: i16,
     pub first: usize,
     pub count: usize,
+    /// The part type (+0x0C); 5 is lightmap only.
+    pub kind: u8,
+}
+
+/// The part type the game never draws: geometry only the lightmapper sees.
+const LIGHTMAP_ONLY: u8 = 5;
+
+impl Part {
+    /// Whether the game draws this part.
+    pub fn is_drawn(&self) -> bool {
+        self.kind != LIGHTMAP_ONLY
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -193,7 +206,7 @@ pub fn meshes(geometry: Struct<'_>, view: &ResourceView, notes: &mut Vec<String>
         mesh.parts = m
             .block(0, 16)
             .iter()
-            .map(|p| Part { material: p.i16(0), first: p.u16(4) as usize, count: p.u16(6) as usize })
+            .map(|p| Part { material: p.i16(0), first: p.u16(4) as usize, count: p.u16(6) as usize, kind: p.u8(0x0C) })
             .collect();
         // A level keeps a bounds element per rigid mesh; a render model
         // one for all its meshes.

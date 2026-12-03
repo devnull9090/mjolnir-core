@@ -56,7 +56,7 @@
 //! Collision model (`coll`): regions +0x20 (0x10: name, permutations at
 //! +0x04), permutations 0x28 (name, BSPs at +0x04), BSPs 0x64 (node i16,
 //! then the collision BSP's eight blocks from +0x04 in the structure BSP's
-//! layout, crate::h3::collision::read_bsp).
+//! layout, crate::h3::collision::read_tag_bsp).
 //!
 //! Skinned meshes (vertex declaration 3) name each vertex's node, which the
 //! model staging writes as `_NODE` so a door's parts can be cut apart
@@ -243,7 +243,7 @@ fn coll_bsps<'a>(cache: &'a Cache, coll: u32) -> Vec<(i16, Struct<'a>)> {
 /// Write one collision BSP, node-local, as `<stem>.json` and `.bin` (the
 /// layout `bsp/collision_0` has).
 fn write_bsp(cache: &Cache, coll: u32, bsp: Struct<'_>, node: Option<i16>, stem: &str, dir: &Path) -> Result<String, Error> {
-    let col = collision::read_bsp(bsp);
+    let col = collision::read_tag_bsp(bsp);
     let bin = dir.join(format!("{stem}.bin"));
     std::fs::write(&bin, col.to_bin()).map_err(|e| Error::Io(bin.clone(), e))?;
     let (lo, hi) = col.bounds().unwrap_or(([0.0; 3], [0.0; 3]));
@@ -314,7 +314,7 @@ fn motion(cache: &mut Cache, object: u32, dir: &Path, notes: &mut Vec<String>) -
                     // Halo 2 stager writes a prop's: h2_machines.py builds
                     // the gear's physics from them, and merge_ce_collision.py
                     // keeps them out of the BSP once the machine has them.
-                    let col = collision::read_bsp(bsps[0].1);
+                    let col = collision::read_tag_bsp(bsps[0].1);
                     let mut tris: Vec<f32> = Vec::new();
                     for k in 0..col.surfaces.len() {
                         let pts = col.polygon(k);
