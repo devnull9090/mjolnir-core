@@ -36,6 +36,7 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TAG_MAP = os.path.join(ROOT, "defs", "level", "ce-tag-map.json")
 # Halo 2 stagings (mjolnir cache stage) name Halo 2 tag paths.
 H2_TAG_MAP = os.path.join(ROOT, "defs", "level", "h2-tag-map.json")
+H3_TAG_MAP = os.path.join(ROOT, "defs", "level", "h3-tag-map.json")
 PALETTE_MAP = os.path.join(ROOT, "defs", "level", "palette-map.json")
 
 # Per canvas: the blank level whose environment and clear list strip the
@@ -1757,7 +1758,7 @@ def main():
     seat(placement, a.staging, log=lambda *_: None)
     t = json.load(open(a.transform))
     source = staging_source(a.staging)
-    tag_map = json.load(open(a.tag_map or (H2_TAG_MAP if source in CACHE_STAGED else TAG_MAP)))
+    tag_map = json.load(open(a.tag_map or {"halo2_mcc": H2_TAG_MAP, "halo3_mcc": H3_TAG_MAP}.get(source, TAG_MAP)))
     # Every type the bake knows: it adds what the canvas palette lacks.
     palette = json.load(open(PALETTE_MAP))
     canvas = t["canvas"].upper()

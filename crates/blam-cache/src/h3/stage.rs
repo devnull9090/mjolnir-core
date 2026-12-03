@@ -9,13 +9,15 @@
 //!   ([`super::collision`]).
 //! - **Render geometry** comes from the lightmap BSP tag's buffers
 //!   ([`super::geometry`]): clusters as stored, instances placed by their
-//!   frames, one primitive per shader.
+//!   frames, one primitive per shader and lightmap page.
 //! - **Materials** are built from the shader's named parameters
 //!   ([`super::bitmap::shader`]): Halo 3 keeps the names, so no template
 //!   table is needed.
-//! - **Lighting** is not converted yet: Halo 3's lightmaps are spherical
-//!   harmonic coefficient arrays, and every surface draws on one flat page
-//!   (`h3_flat_light.png`) until they are baked down.
+//! - **Lighting**: the clusters take the constant term of the lightmap's
+//!   spherical harmonic array (`h3_lightmap_0.png`, see `light_atlas`).
+//!   Instance geometry, which the map lights per vertex, draws on one flat
+//!   page of the atlas's mean (`h3_flat_light.png`); the directional terms
+//!   are not converted.
 //! - `manifest.json` says `"source": "halo3_mcc"`.
 
 use std::collections::BTreeMap;
@@ -35,6 +37,9 @@ use crate::Error;
 /// its brightness (CE's pages sit near 70%).
 const FLAT_PAGE: &str = "h3_flat_light.png";
 const FLAT_LIGHT: u8 = 176;
+/// The lightmap atlas's page, and the mean its lit texels are scaled to.
+const ATLAS_PAGE: &str = "h3_lightmap_0.png";
+const ATLAS_MEAN: f32 = 0.6;
 
 /// A shader as the staging describes it.
 struct Material {
@@ -196,7 +201,7 @@ impl Frame {
 }
 
 /// Add a part's triangles to a primitive, in glTF space.
-fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale: [f32; 2]) {
+fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale: [f32; 2], lit: bool) {
     let mut remap: BTreeMap<u32, u32> = BTreeMap::new();
     for t in mesh.triangles(part) {
         for i in t {
@@ -212,7 +217,7 @@ fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale:
                 let tg = to_gltf(tg);
                 prim.tangents.push([tg[0], tg[1], tg[2], w]);
                 prim.uv0.push([v.uv[0] * base_scale[0], v.uv[1] * base_scale[1]]);
-                prim.uv1.push([0.5, 0.5]);
+                prim.uv1.push(if lit { mesh.lightmap_uv.get(i as usize).copied().unwrap_or([0.5, 0.5]) } else { [0.5, 0.5] });
                 prim.incident.push([0.0; 3]);
                 prim.order.push(i);
                 prim.node.push([0.0]);
@@ -223,8 +228,96 @@ fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale:
     }
 }
 
+/// The lightmap BSP's light as one page, and its mean over the lit texels.
+///
+/// The tag's first bitmap (+0xE0) is an array of layer pairs, a pair per
+/// spherical-harmonic coefficient. In a pair's first layer the colour
+/// channels hold the coefficient's chroma and alpha its luminance (measured
+/// on guardian: alpha is 0 wherever the atlas is unused, and small where it
+/// is lit, the range being a high dynamic one). The page is the constant
+/// term alone, chroma x luminance, scaled so the lit texels average
+/// [`ATLAS_MEAN`], as the pages of the other games do; the directional terms
+/// are left out. Unlit texels take their lit neighbours' light, so a chart's
+/// edge does not filter to black.
+fn light_atlas(cache: &mut Cache, lightmap: u32, notes: &mut Vec<String>) -> Option<(Image, [u8; 3])> {
+    let bitmap = {
+        let tag = cache.tag(lightmap)?;
+        let b = tag.root.tagref(0xE0)?;
+        (b.group() == Group::new(b"bitm")).then(|| b.datum())?
+    };
+    let decoded = match bitmap::decode(cache, bitmap, 0) {
+        Ok(d) => d,
+        Err(e) => {
+            notes.push(format!("the lightmap bitmap did not decode: {e}"));
+            return None;
+        }
+    };
+    let first = decoded.layers.first()?;
+    let (w, h) = (first.width as usize, first.height as usize);
+    let mut light: Vec<Option<[f32; 3]>> = first
+        .rgba
+        .chunks_exact(4)
+        .map(|p| (p[3] > 0).then(|| std::array::from_fn(|k| p[k] as f32 / 255.0 * p[3] as f32 / 255.0)))
+        .collect();
+    let lit: Vec<[f32; 3]> = light.iter().flatten().copied().collect();
+    if lit.is_empty() {
+        return None;
+    }
+    let mean = lit.iter().map(|c| (c[0] + c[1] + c[2]) / 3.0).sum::<f32>() / lit.len() as f32;
+    let gain = if mean > 0.0 { ATLAS_MEAN / mean } else { 1.0 };
+    for _ in 0..4 {
+        let from = light.clone();
+        for y in 0..h {
+            for x in 0..w {
+                if from[y * w + x].is_some() {
+                    continue;
+                }
+                let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+                for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                        continue;
+                    }
+                    if let Some(c) = from[ny as usize * w + nx as usize] {
+                        for k in 0..3 {
+                            sum[k] += c[k];
+                        }
+                        n += 1.0;
+                    }
+                }
+                if n > 0.0 {
+                    light[y * w + x] = Some(sum.map(|v| v / n));
+                }
+            }
+        }
+    }
+    let byte = |v: f32| (v * gain * 255.0).round().clamp(0.0, 255.0) as u8;
+    let mut total = [0.0f64; 3];
+    for c in &lit {
+        for k in 0..3 {
+            total[k] += (c[k] * gain).min(1.0) as f64;
+        }
+    }
+    let average: [u8; 3] = std::array::from_fn(|k| (total[k] / lit.len() as f64 * 255.0).round() as u8);
+    let rgba = light
+        .iter()
+        .flat_map(|c| match c {
+            Some(c) => [byte(c[0]), byte(c[1]), byte(c[2]), 255],
+            None => [average[0], average[1], average[2], 255],
+        })
+        .collect();
+    Some((Image { width: first.width, height: first.height, rgba }, average))
+}
+
 /// Write `bsp/bsp_0.gltf` and `bsp/instances.json`; the manifest fields.
-fn stage_render(cache: &mut Cache, bsp: &Bsp, dir: &Path, notes: &mut Vec<String>) -> Result<(Value, Vec<Material>), Error> {
+fn stage_render(
+    cache: &mut Cache,
+    bsp: &Bsp,
+    lightmap: Option<u32>,
+    dir: &Path,
+    notes: &mut Vec<String>,
+) -> Result<(Value, Vec<Material>), Error> {
+    let atlas = lightmap.and_then(|l| light_atlas(cache, l, notes));
     let mut tex = Textures::default();
     // One material per distinct shader tag.
     let mut index: BTreeMap<Option<u32>, usize> = BTreeMap::new();
@@ -239,23 +332,28 @@ fn stage_render(cache: &mut Cache, bsp: &Bsp, dir: &Path, notes: &mut Vec<String
             })
         })
         .collect();
-    let mut order: Vec<usize> = Vec::new();
-    let mut prims: BTreeMap<usize, Prim> = BTreeMap::new();
-    let mut add = |mesh: &Mesh, frame: Frame| {
+    let mut order: Vec<(usize, usize)> = Vec::new();
+    // A primitive per (shader, lightmap page): page 1 is the atlas, page 0
+    // the flat one.
+    let mut prims: BTreeMap<(usize, usize), Prim> = BTreeMap::new();
+    let has_atlas = atlas.is_some();
+    let mut add = |mesh: &Mesh, frame: Frame, own: bool| {
+        let lit = own && has_atlas && mesh.lightmap_uv.len() == mesh.vertices.len() && !mesh.vertices.is_empty();
+        let key = |s: usize| (s, usize::from(lit));
         for part in &mesh.parts {
             let Some(&s) = usize::try_from(part.material).ok().and_then(|m| slots.get(m)) else { continue };
             if !shaders[s].drawn {
                 continue;
             }
-            if !prims.contains_key(&s) {
-                order.push(s);
+            if !prims.contains_key(&key(s)) {
+                order.push(key(s));
             }
-            add_part(prims.entry(s).or_default(), mesh, part, frame, shaders[s].base_scale);
+            add_part(prims.entry(key(s)).or_default(), mesh, part, frame, shaders[s].base_scale, lit);
         }
     };
     for &m in &bsp.clusters {
         if let Some(mesh) = bsp.meshes.get(m) {
-            add(mesh, Frame::IDENTITY);
+            add(mesh, Frame::IDENTITY, true);
         }
     }
     let mut placed = Vec::new();
@@ -283,34 +381,47 @@ fn stage_render(cache: &mut Cache, bsp: &Bsp, dir: &Path, notes: &mut Vec<String
             "scale": inst.scale, "forward": inst.axes[0], "left": inst.axes[1], "up": inst.axes[2],
             "pos": inst.origin, "min": lo, "max": hi, "shaders": names,
         }));
-        add(mesh, frame);
+        add(mesh, frame, false);
     }
     let listing = dir.join("bsp").join("instances.json");
     let text = serde_json::to_string(&json!({"units": "halo_wu", "instances": placed})).unwrap_or_default();
     std::fs::write(&listing, text).map_err(|e| Error::Io(listing.clone(), e))?;
 
-    let flat = Image { width: 4, height: 4, rgba: [FLAT_LIGHT, FLAT_LIGHT, FLAT_LIGHT, 255].repeat(16) };
+    // The flat page takes the atlas's mean light, so what it lights sits with
+    // the lightmapped clusters.
+    let level = atlas.as_ref().map(|(_, mean)| *mean).unwrap_or([FLAT_LIGHT; 3]);
+    let flat = Image { width: 4, height: 4, rgba: [level[0], level[1], level[2], 255].repeat(16) };
     write_png(&dir.join("textures").join(FLAT_PAGE), &flat)?;
-    notes.push(format!("lightmaps are not converted: every surface is lit by one flat page ({FLAT_PAGE})"));
+    let mut pages = vec![FLAT_PAGE];
+    match &atlas {
+        Some((image, _)) => {
+            write_png(&dir.join("textures").join(ATLAS_PAGE), image)?;
+            pages.push(ATLAS_PAGE);
+            notes.push(format!(
+                "lighting: the clusters take the lightmap's constant term ({ATLAS_PAGE}); instance geometry is lit by its mean ({FLAT_PAGE})"
+            ));
+        }
+        None => notes.push(format!("lightmaps are not converted: every surface is lit by one flat page ({FLAT_PAGE})")),
+    }
 
     let mut gltf = Gltf::default();
     let mut primitives = Vec::new();
     let (mut vertices, mut triangles) = (0usize, 0usize);
-    for &s in &order {
-        let p = &prims[&s];
+    for &(s, page) in &order {
+        let p = &prims[&(s, page)];
         let sh = &shaders[s];
         let extras = json!({"halo": {
             "tag_path": sh.summary["tag_path"], "shader_class": sh.class, "material": sh.key,
-            "lightmap_index": 0, "lightmap_texture": FLAT_PAGE,
+            "lightmap_index": page, "lightmap_texture": pages[page],
         }});
-        let m = gltf.material(&format!("{}__lm0", sh.key), sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
+        let m = gltf.material(&format!("{}__lm{page}", sh.key), sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
         vertices += p.positions.len();
         triangles += p.indices.len() / 3;
         primitives.push(gltf.primitive(p, m));
     }
     gltf.write(&dir.join("bsp"), "bsp_0", primitives)?;
     Ok((
-        json!({"surfaces": order.len(), "vertices": vertices, "triangles": triangles, "lightmap_pages": [FLAT_PAGE]}),
+        json!({"surfaces": order.len(), "vertices": vertices, "triangles": triangles, "lightmap_pages": pages}),
         shaders,
     ))
 }
@@ -402,7 +513,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         summary.notes.push(format!("{skipped} mesh(es) without decoded vertices (first: {})", geometry.notes[0]));
     }
     let mut notes = Vec::new();
-    let (render, shaders) = stage_render(cache, &geometry, dir, &mut notes)?;
+    let (render, shaders) = stage_render(cache, &geometry, lightmap, dir, &mut notes)?;
     summary.notes.extend(notes);
 
     let placement = scenario::placements(cache)?;
