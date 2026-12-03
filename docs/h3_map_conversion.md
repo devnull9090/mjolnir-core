@@ -441,20 +441,24 @@ object or scenario input or range is not driven by time and stays still.
   `incident_share` and `ce_material_spec.py` turns their bump off (on CE
   maps too). Objects keep their bump only once they are lit from a real
   direction.
-- **Brightness, still open.** MCC draws Sandbox brighter than we do: the
-  sunlit blocks 2.0 times our sRGB value, the floor 1.4, the shaded back
-  wall 1.6 (hue the same). A lightmap page cannot pass 1, so no surface is
-  brighter than its albedo, while Halo 3 exposes and tone maps the light
-  (sunlit irradiance about 10 on Sandbox, 3.4 on Guardian, 3.2 on
-  Zanzibar). The masters' `DisplayGain` scalar divides the frame and is not
-  clamped, so it gives the headroom (checked live: 0.69 brightens every
-  surface). What sets it is not settled. The map's camera FX tag (`cfxs`,
-  the root's first block) looks like auto exposure: after two rates, a
-  minimum and maximum in stops (Sandbox 0 and 0.75, Guardian 1.25 and 2.5,
-  Zanzibar 0 and 3), then the target screen brightness as log2 (Sandbox
-  -3.32, i.e. 0.1; Guardian and Zanzibar -4.47, i.e. 0.045). Those field
-  meanings are read from the values across the 27 maps, not confirmed, and
-  a second map's MCC frame is needed before an exposure rule is built.
+- **Exposure.** A lightmap page cannot pass 1, so no surface draws
+  brighter than its albedo, while Halo 3 adapts its exposure towards a
+  screen brightness the map's camera FX tag names. `scenario.rs` stages
+  that tag (`cfxs`, scenario +0x660) as the sky entry's `h3_camera`:
+  exposure bounds in stops (0x10, 0x14) and the target as log2 (0x18;
+  Sandbox -3.32, i.e. 0.1; Guardian and Zanzibar -4.47, 0.045). Those
+  meanings are read from the values across the 27 maps, not a definition.
+  `gen_ce_level.py` (`h3_display_gain`) sets every CE master's
+  `DisplayGain` (the masters divide the gamma-space frame by it, unclamped)
+  to 2^-((target - Guardian's) / 2.2); a target outside -6 to -2 (Chill
+  Out's -16.6) gets none. Guardian is the reference: in MCC its corridor
+  floors drew as ours (ratio 1.0), with its ceiling and sky 1.6-1.8 times
+  ours. Sandbox gets 0.70; before it MCC drew it 1.4-2.0 times ours, after
+  it the floor 0.95, the copper 0.95, the back wall 1.1 and the sunlit
+  blocks 1.26 (their page is at 1). Unreal-lit actors do not take it, and
+  the bounds are not used. Turning Unreal's filmic curve on as well made
+  the shade darker and the texture grain stronger. Zanzibar and the other
+  maps are not compared.
 - Halograms: overlay maps, warp, soft fade, scope blur, `multilayer_additive`
   parallax layers (drawn as the glow map alone) and the change colour.
 - `two_detail`, `detail_blend`, `three_detail_blend` and the change-colour

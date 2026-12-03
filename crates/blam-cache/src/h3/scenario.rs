@@ -174,6 +174,27 @@ fn atmosphere_entry(cache: &Cache, height: f32, entry: &mut Value) {
     });
 }
 
+/// The scenario's camera FX settings (`cfxs`, scenario +0x660) as the sky
+/// entry's `h3_camera`: the exposure the engine adapts towards.
+///
+/// `cfxs` root, as read from the 27 MCC maps (not from a definition): u16
+/// flags, two rates (0x08, 0x0C), the exposure's lower and upper bounds in
+/// stops (0x10, 0x14: Sandbox 0 and 0.75, Guardian 1.25 and 2.5, Zanzibar
+/// 0 and 3) and the screen brightness it aims for as log2 (0x18: Sandbox
+/// -3.32, i.e. 0.1; Guardian and Zanzibar -4.47, 0.045; Chill Out -16.6).
+/// tools/level/gen_ce_level.py turns the target into the masters'
+/// `DisplayGain`.
+fn camera_entry(cache: &Cache, entry: &mut Value) {
+    let Some(cfxs) = cache.first(Group::new(b"scnr")).and_then(|s| s.root.tagref(0x660)) else { return };
+    if cfxs.group() != Group::new(b"cfxs") {
+        return;
+    }
+    let r = cfxs.root;
+    entry["h3_camera"] = json!({
+        "tag": cfxs.name(), "exposure_min": r.f32(0x10), "exposure_max": r.f32(0x14), "target_log2": r.f32(0x18),
+    });
+}
+
 /// The sun the atmosphere scatters, in the terms the Halo 2 stager gives
 /// a sky's lights (yaw and pitch in radians towards the sun, colour,
 /// power), so tools/level/gen_ce_level.py aims the level's sun by it.
@@ -652,6 +673,7 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
         let starts: Vec<f32> = player_starts.iter().filter_map(|p| p["pos"][2].as_f64()).map(|z| z as f32).collect();
         let height = if starts.is_empty() { 0.0 } else { starts.iter().sum::<f32>() / starts.len() as f32 };
         atmosphere_entry(cache, height, &mut entry);
+        camera_entry(cache, &mut entry);
         entries.push(entry);
         *counts.entry("sky").or_default() += 1;
     }
