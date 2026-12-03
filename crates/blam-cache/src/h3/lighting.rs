@@ -1,14 +1,14 @@
 //! A structure BSP's baked light: the lightmap BSP tag's coefficient atlas
-//! and its per-vertex light, decoded to linear spherical harmonics and
-//! evaluated as irradiance.
+//! and its per-vertex light, decoded to linear spherical harmonics plus a
+//! dominant light's colour and evaluated as irradiance.
 //!
 //! Measured on guardian and zanzibar (MCC). The lightmap BSP tag (`Lbsp`):
 //!
 //! | offset | field |
 //! |---|---|
-//! | +0x08 | nine coefficient scales, 0x18 each (two RGB triples; the first float is the scale) |
+//! | +0x08 | nine scales, 0x18 each (two RGB triples; the first float is the scale): the four coefficients', then the dominant light's |
 //! | +0xE0 | coefficient bitmap: an array of four layer pairs, one pair per coefficient |
-//! | +0xF0 | dominant light bitmap: one layer pair |
+//! | +0xF0 | dominant light bitmap: one layer pair, the dominant light's colour |
 //! | +0x100 | per-vertex light buckets, 16 bytes: i32 vertex buffer index at +0x0C |
 //! | +0x10C | per-cluster entries (unused on the maps measured) |
 //! | +0x118 | per-instance light, 8 bytes: i16 atlas index, i16 bucket, i16 probe |
@@ -17,11 +17,15 @@
 //!
 //! A coefficient is read from its pair of layers (first, second), all
 //! channels over 0..1: `((first.rgb + second.rgb - 0.5) * 2 - 1) * scale *
-//! first.a * second.a`, one value per colour channel.
+//! first.a * second.a`, one value per colour channel; the dominant light's
+//! colour the same way with the fifth scale (guardian: 131 against the
+//! coefficients' 35 to 51).
 //!
 //! A per-vertex bucket's vertex buffer (declaration 6, stride 20) holds five
-//! packed vectors per vertex: the dominant light direction, then the four
-//! coefficients (red, green, blue). Each is a u32 of four signed bytes
+//! packed vectors per vertex: the dominant light's colour, then the four
+//! coefficients (red, green, blue). (The first is a colour, not a
+//! direction: its components are never negative, and it stands 1.4 to 2.8
+//! times the constant term, as the atlas's dominant colour does.) Each is a u32 of four signed bytes
 //! (exponent in the top byte, then blue, green, red when read little
 //! endian), the vector being `bytes / 127 * 2^(exponent / 127 * 31.75)`.
 //!
@@ -33,16 +37,32 @@ use crate::h3::bitmap;
 use crate::h3::{Cache, Group, RStruct, ResourceView};
 use crate::Error;
 
-/// Four linear spherical harmonic coefficients, each an RGB triple.
-pub type Sh = [[f32; 3]; 4];
+/// Four linear spherical harmonic coefficients, each an RGB triple, then
+/// the dominant light's colour (zero where none was stored).
+pub type Sh = [[f32; 3]; 5];
 
 /// Lambertian irradiance of `sh` for a surface facing `n`.
+///
+/// The stored coefficients are linear only. The engine rebuilds the
+/// quadratic band from the dominant light: a light of the stored colour
+/// along the direction the linear terms point (`dominant`), whose quadratic
+/// coefficients are its colour times the basis there. Through the clamped
+/// cosine lobe (pi/4 for that band) its irradiance is
+/// `colour x 5/16 x (3 (n.d)^2 - 1) / 2`: faces towards the light (and away
+/// from it) gain a third of its colour, faces across it lose a sixth.
 pub fn irradiance(sh: &Sh, n: [f32; 3]) -> [f32; 3] {
     // The constant and first-order terms of the clamped cosine lobe
     // (pi and 2pi/3) times the basis functions' normalisations.
     const A0: f32 = std::f32::consts::PI * 0.282_095;
     const A1: f32 = 2.0 * std::f32::consts::PI / 3.0 * 0.488_603;
-    std::array::from_fn(|k| (A0 * sh[0][k] + A1 * (-sh[3][k] * n[0] - sh[1][k] * n[1] + sh[2][k] * n[2])).max(0.0))
+    let quadratic = if sh[4] == [0.0; 3] {
+        0.0
+    } else {
+        let d = dominant(sh);
+        let c = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+        5.0 / 16.0 * (3.0 * c * c - 1.0) / 2.0
+    };
+    std::array::from_fn(|k| (A0 * sh[0][k] + A1 * (-sh[3][k] * n[0] - sh[1][k] * n[1] + sh[2][k] * n[2]) + quadratic * sh[4][k]).max(0.0))
 }
 
 /// The direction the light mostly comes from (towards the light).
@@ -143,8 +163,9 @@ fn vertex_light(root: RStruct<'_>, index: i32) -> Option<Vec<Sh>> {
             .take(count)
             .map(|v| {
                 let w = |k: usize| packed(u32::from_le_bytes(v[k * 4..k * 4 + 4].try_into().unwrap()));
-                // Each packed vector is one coefficient's (red, green, blue).
-                std::array::from_fn(|i| w(i + 1))
+                // Each packed vector is a colour (red, green, blue): the
+                // dominant light's, then each coefficient's.
+                [w(1), w(2), w(3), w(4), w(0)]
             })
             .collect(),
     )
@@ -170,9 +191,25 @@ pub fn read(cache: &mut Cache, lightmap: u32) -> Result<Light, Error> {
         let r = tag.root;
         let scales: [f32; 9] = std::array::from_fn(|i| r.f32(0x08 + i * 0x18));
         let coefficients = r.tagref(0xE0).filter(|t| t.group() == Group::new(b"bitm")).map(|t| t.datum());
+        let intensity = r.tagref(0xF0).filter(|t| t.group() == Group::new(b"bitm")).map(|t| t.datum());
         let buckets: Vec<i32> = r.block(0x100, 0x10).iter().map(|b| b.u32(0x0C) as i32).collect();
         let instance_refs: Vec<(i16, i16)> = r.block(0x118, 0x08).iter().map(|e| (e.i16(0), e.i16(2))).collect();
-        (scales, coefficients, buckets, instance_refs)
+        (scales, (coefficients, intensity), buckets, instance_refs)
+    };
+    let (coefficients, intensity) = coefficients;
+    // The dominant light's colour: one layer pair, packed as a coefficient
+    // is, with the fifth scale.
+    let intensity = match intensity.map(|d| bitmap::decode(cache, d, 0)) {
+        Some(Ok(b)) if b.layers.len() >= 2 => Some(b),
+        Some(Ok(b)) => {
+            notes.push(format!("the dominant light bitmap has {} layers, not a pair", b.layers.len()));
+            None
+        }
+        Some(Err(e)) => {
+            notes.push(format!("the dominant light bitmap did not decode: {e}"));
+            None
+        }
+        None => None,
     };
 
     let (mut width, mut height, mut texels) = (0, 0, Vec::new());
@@ -181,17 +218,28 @@ pub fn read(cache: &mut Cache, lightmap: u32) -> Result<Light, Error> {
             Ok(b) if b.layers.len() >= 8 => {
                 width = b.width as usize;
                 height = b.height as usize;
+                let intensity = intensity.as_ref().filter(|i| i.width as usize == width && i.height as usize == height);
+                if intensity.is_none() {
+                    notes.push("no dominant light colour matching the coefficients: linear light only".into());
+                }
                 let unit = |p: &[u8]| p.iter().map(|&c| c as f32 / 255.0).collect::<Vec<_>>();
+                let unpack = |first: &[u8], second: &[u8], scale: f32| -> ([f32; 3], bool) {
+                    let (f, s) = (unit(first), unit(second));
+                    let k = scale * f[3] * s[3];
+                    (std::array::from_fn(|ch| ((f[ch] + s[ch] - 0.5) * 2.0 - 1.0) * k), f[3] > 0.0)
+                };
                 texels = (0..width * height)
                     .map(|t| {
-                        let mut sh: Sh = [[0.0; 3]; 4];
+                        fn px(l: &bitmap::Image, t: usize) -> &[u8] { &l.rgba[t * 4..t * 4 + 4] }
+                        let mut sh: Sh = [[0.0; 3]; 5];
                         let mut lit = false;
-                        for (i, c) in sh.iter_mut().enumerate() {
-                            let f = unit(&b.layers[2 * i].rgba[t * 4..t * 4 + 4]);
-                            let s = unit(&b.layers[2 * i + 1].rgba[t * 4..t * 4 + 4]);
-                            let k = scales[i] * f[3] * s[3];
-                            lit |= f[3] > 0.0;
-                            *c = std::array::from_fn(|ch| ((f[ch] + s[ch] - 0.5) * 2.0 - 1.0) * k);
+                        for i in 0..4 {
+                            let (c, on) = unpack(px(&b.layers[2 * i], t), px(&b.layers[2 * i + 1], t), scales[i]);
+                            sh[i] = c;
+                            lit |= on;
+                        }
+                        if let Some(d) = intensity {
+                            sh[4] = unpack(px(&d.layers[0], t), px(&d.layers[1], t), scales[4]).0.map(|v| v.max(0.0));
                         }
                         lit.then_some(sh)
                     })
