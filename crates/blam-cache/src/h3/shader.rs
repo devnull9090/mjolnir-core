@@ -853,8 +853,22 @@ fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
                 "channels": [{"on": g, "off": g, "function": 0, "period": 1.0, "phase": 0.0}]});
         }
     }
-    if let Some(r) = reflection(sh, st) {
-        summary["reflection"] = r;
+    // A terrain reflects only through its specular materials, each by its
+    // own environment contribution: none of them reflecting (or all at 0)
+    // means no reflection, whatever the env tint says.
+    let env = active
+        .iter()
+        .filter(|&&i| sh.option(&format!("material_{i}")) == Some("diffuse_plus_specular"))
+        .map(|&i| sh.constant(&format!("environment_specular_contribution_m_{i}")).map_or(0.0, |c| c[0].max(0.0)))
+        .fold(0.0f32, f32::max);
+    if env > 1e-3 {
+        if let Some(mut r) = reflection(sh, st) {
+            for k in ["perp_brightness", "para_brightness"] {
+                let b = r[k].as_f64().unwrap_or(0.0) as f32;
+                r[k] = json!((b * env).min(1.0));
+            }
+            summary["reflection"] = r;
+        }
     }
     Converted { class: "shad", alpha_mode: "OPAQUE", double_sided: false, base: base.clone(), base_scale, drawn: true, summary, notes }
 }
