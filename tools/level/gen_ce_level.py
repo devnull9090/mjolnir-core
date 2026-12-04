@@ -407,12 +407,11 @@ def h3_haze(placement, to_ue, sun_intensity=8.0):
     mie_share = luma(atm["mie"]) / max(luma(atm["mie"]) + luma(atm["rayleigh"]), 1e-9)
     amp, exponent = h3_sun_lobe(g)
     # Times the level's sun intensity, which the loader divides out with
-    # the light scale (`sun_relative`): Unreal's directional inscattering
-    # does not take that intensity, measured live on Guardian (2026-12-04).
-    # Divided out, the glow added nothing and the haze stood flat where
-    # MCC's brightens 1.6 times from the horizon up towards the sun; given
-    # back, the haze 42 to 76 degrees off the sun came within a tenth of
-    # MCC's from top to bottom of the frame.
+    # the light scale (`sun_relative`). An empirical fit, measured live on
+    # Guardian (2026-12-04). Divided out, the glow added nothing and the haze
+    # stood flat where MCC's brightens 1.6 times from the horizon up towards
+    # the sun; given back, the haze came within a tenth of MCC's at two
+    # headings. Why Unreal needs it is not known (docs/h3_map_conversion.md).
     glow = [c * amp * mie_share * sun_intensity for c in color]
     return {
         "color": [round(c, 6) for c in color],

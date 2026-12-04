@@ -925,14 +925,20 @@ fn glass(sh: &Shader, st: &mut dyn Stager) -> Converted {
     // the tints stay white: passing it again tinted it twice, and Guardian's
     // lift room glass (tint 0.46) drew at under half MCC's reflection.
     let tint = [1.0f32; 3];
+    // No CE flags: bit 3 would take the bump map as a specular mask, and
+    // the reflection drew times a normal map's colour, a periwinkle film
+    // over Guardian's platform glass where MCC's is clear. Halo 3's
+    // `specular_mask_from_texture` names a mask texture of its own.
     let s = json!({
-        "shader_class": "sgla", "shader_flags": 8, "base_map": base,
+        "shader_class": "sgla", "shader_flags": 0, "base_map": base,
         "tag": {
-            "flags": 8,
+            "flags": 0,
             "diffuse_map": {"file": base}, "diffuse_map_scale": 1.0,
             "bump_map": {"file": bump}, "bump_map_scale": bump_t.map(|t| xform(t)[0] / base_scale[0]).unwrap_or(1.0),
             "reflection_map": faces.map(|f| json!({"faces": f})),
-            "reflection_type": 1, "reflection_lit": lit,
+            // Bumped (0) where there is a bump map: Halo 3 reflects along
+            // the bumped normal.
+            "reflection_type": if bump.is_some() { 0 } else { 1 }, "reflection_lit": lit,
             "perpendicular_brightness": brightness * 0.5, "parallel_brightness": brightness,
             "perpendicular_tint_color": tint, "parallel_tint_color": tint,
             "background_tint_color": [0.0, 0.0, 0.0],
