@@ -777,7 +777,9 @@ fn stage_render(
         write_png(&dir.join("textures").join(INTENSITY_PAGE), &Image { width: iw, height: ih, rgba: irgba })?;
         dominant_page = Some(DOMINANT_PAGE);
         let (w, h, rgba, mean) = a.finish();
-        level = lighting::lit_page_value(mean);
+        // Flat surfaces are drawn from the page as it stands (no exact
+        // split, nothing divided out), so their page keeps `page_value`.
+        level = lighting::page_value(mean);
         write_png(&dir.join("textures").join(ATLAS_PAGE), &Image { width: w, height: h, rgba })?;
     } else {
         pages[PAGE_ATLAS] = FLAT_PAGE.to_string();
