@@ -408,6 +408,43 @@ def light_volume(entry, s, texture):
     entry["scalars"]["Gain"] = float(lv.get("peak") or 1.0) * H3_DISPLAY_SCALE
 
 
+def h3_plasma(entry, p, texture):
+    """A Halo 3 plasma glow (blam-cache h3 shader, `h3_plasma`) on
+    M_CE_H3Plasma: the two noise maps and the mask with their transforms and
+    scrolls, the three bands' colours (linear) and thinness, and the
+    intensity. The chicago parameters stay beside them: MJOLNIRLevelLoader
+    draws them on the additive master where the runtime pack lacks this one."""
+    entry["parent"] = master("M_CE_H3Plasma")
+    for key, (tex, xform, scroll) in {"noise_a": ("NoiseA", "XformA", "ScrollA"),
+                                      "noise_b": ("NoiseB", "XformB", "ScrollB"),
+                                      "mask": ("Mask", "XformM", "ScrollM")}.items():
+        m = p.get(key) or {}
+        t = texture(m.get("file"))
+        if t:
+            entry["textures"][tex] = t
+        entry["vectors"][xform] = list(m.get("xform") or [1.0, 1.0, 0.0, 0.0])
+        entry["vectors"][scroll] = list(m.get("scroll") or [0.0, 0.0]) + [0.0, 0.0]
+    for key, name in (("medium", "ColorMedium"), ("sharp", "ColorSharp"), ("wide", "ColorWide")):
+        entry["vectors"][name] = list(p.get(key) or [0.0, 0.0, 0.0]) + [1.0]
+    thin = list(p.get("thinness") or [16.0, 32.0, 4.0])
+    entry["vectors"]["Thinness"] = thin[:3] + [0.0]
+    entry["scalars"]["Intensity"] = float(p.get("intensity") or 1.0)
+    # A halogram's additive overlay, and its edge fade.
+    o = p.get("overlay") or {}
+    t = texture((o.get("map") or {}).get("file"))
+    if t:
+        entry["textures"]["Overlay"] = t
+        entry["vectors"]["XformO"] = list(o["map"].get("xform") or [1.0, 1.0, 0.0, 0.0])
+        entry["vectors"]["ScrollO"] = list(o["map"].get("scroll") or [0.0, 0.0]) + [0.0, 0.0]
+        entry["vectors"]["OverlayColor"] = list(o.get("colour") or [0.0, 0.0, 0.0]) + [1.0]
+    fade = p.get("edge_fade")
+    entry["scalars"]["EdgeFade"] = 1.0 if fade else 0.0
+    if fade:
+        entry["vectors"]["FadeCentre"] = list(fade.get("centre") or [1.0, 1.0, 1.0]) + [1.0]
+        entry["vectors"]["FadeEdge"] = list(fade.get("edge") or [0.0, 0.0, 0.0]) + [1.0]
+        entry["scalars"]["FadePower"] = float(fade.get("power") or 1.0)
+
+
 def h2_plasma(entry, p, texture):
     """An M_H2_PlasmaAlpha instance from a Halo 2 staging's `h2_plasma`: the
     noise and mask maps with their transforms and scrolls, the colours and
@@ -901,6 +938,8 @@ def main():
             # MCC's original where the PC port left a chicago stand-in.
             if not generic(entry, mat_info.get("tag_path") or s.get("tag_path"), texture, textures_dir):
                 chicago(entry, s, texture, cube)
+            if s.get("h3_plasma"):
+                h3_plasma(entry, s["h3_plasma"], texture)
         elif cls == "swat":
             water(entry, s, texture, cube, halo)
         elif cls == "sgla" and s.get("tag"):

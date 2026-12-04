@@ -4795,6 +4795,75 @@ def build_light_volume(defaults):
     eal.save_loaded_asset(m)
 
 
+# A Halo 3 plasma map's coordinate: its transform, then its scroll (u, v
+# per second) from there.
+H3_PLASMA_UV_CODE = r"""
+return UV * X.xy + X.zw + S.xy * Time;
+"""
+
+# Halo 3's plasma glow, as MCC's compiled pixel shader draws it: the two
+# noises' difference banded three ways (each band 1 - |a - b| raised to its
+# thinness, the narrower subtracted from the wider), each band in its own
+# colour (linear, its alpha already in), times the mask's alpha and the
+# intensity. A halogram adds its overlay map in its colour after the bands,
+# and its edge fade tints the whole from the edge tint to the centre tint by
+# |N.V|^power. It is added in the frame's linear light, which the masters
+# take to the screen through DisplayGain as the environment master's glow.
+H3_PLASMA_CODE = r"""
+float d = saturate(1.0 - abs(A.r - B.r));
+float medium = pow(d, max(Thin.x, 0.0));
+float sharp = pow(d, max(Thin.y, 0.0));
+float wide = pow(d, max(Thin.z, 0.0));
+float3 glow = ColorSharp * sharp + ColorMedium * (medium - sharp) + ColorWide * (wide - medium);
+glow = max(glow, 0.0) * M.a * Intensity + O.rgb * OverlayColor;
+if (EdgeFade > 0.5)
+    glow *= lerp(FadeEdge, FadeCentre, pow(abs(dot(normalize(VertexN), normalize(Cam))), max(FadePower, 0.0)));
+float3 frame = pow(glow, 1.0 / 2.2);
+""" + SRGB_TO_LINEAR
+
+
+def build_h3_plasma(defaults):
+    """M_CE_H3Plasma: a Halo 3 plasma glow (ce_material_spec.py h3_plasma),
+    added to the frame unlit, two-sided."""
+    m = fresh(ROOT, "M_CE_H3Plasma", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    time = g.node(unreal.MaterialExpressionTime)
+    samples = {}
+    for name, xform, scroll in (("NoiseA", "XformA", "ScrollA"), ("NoiseB", "XformB", "ScrollB"),
+                                ("Mask", "XformM", "ScrollM"), ("Overlay", "XformO", "ScrollO")):
+        uv = g.custom(H3_PLASMA_UV_CODE, [("UV", uv0, ""), ("Time", time, ""),
+                                          ("X", g.vector4(xform, (1.0, 1.0, 0.0, 0.0)), ""),
+                                          ("S", g.vector4(scroll, (0.0, 0.0, 0.0, 0.0)), "")],
+                      output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description=f"H3 plasma {name} uv")
+        samples[name] = g.texture(name, defaults["T_CE_White"], uv)
+    c = g.custom(H3_PLASMA_CODE, [
+        ("A", samples["NoiseA"], "RGBA"), ("B", samples["NoiseB"], "RGBA"), ("M", samples["Mask"], "RGBA"),
+        ("O", samples["Overlay"], "RGBA"),
+        ("OverlayColor", g.vector("OverlayColor", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("EdgeFade", g.scalar("EdgeFade", 0.0), ""),
+        ("FadeCentre", g.vector("FadeCentre", (1.0, 1.0, 1.0, 1.0)), ""),
+        ("FadeEdge", g.vector("FadeEdge", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("FadePower", g.scalar("FadePower", 1.0), ""),
+        ("VertexN", g.node(unreal.MaterialExpressionVertexNormalWS), ""),
+        ("Cam", g.node(unreal.MaterialExpressionCameraVectorWS), ""),
+        ("ColorMedium", g.vector("ColorMedium", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("ColorSharp", g.vector("ColorSharp", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("ColorWide", g.vector("ColorWide", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("Thin", g.vector4("Thinness", (16.0, 32.0, 4.0, 0.0)), ""),
+        ("Intensity", g.scalar("Intensity", 1.0), ""),
+        ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+        ("Exposure", g.scalar("Exposure", 1.0), ""),
+    ], description="H3 plasma")
+    mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
 def build_hidden():
     """M_CE_Hidden: draws nothing, casts nothing. A terrain slot whose CE
     scenery B30's own assets replace (tools/level/scenery_swap.py) points
@@ -4861,4 +4930,5 @@ else:
     build_flare(defaults)
     build_plasma(defaults)
     build_light_volume(defaults)
+    build_h3_plasma(defaults)
     unreal.log("MJOLNIR CE materials built")

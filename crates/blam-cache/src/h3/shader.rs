@@ -843,7 +843,64 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
     if option("edge_fade") == "simple" {
         s["tag"]["framebuffer_fade_mode"] = json!(2);
     }
+    if mode == "plasma" {
+        if let Some(p) = plasma(sh, st) {
+            s["h3_plasma"] = p;
+        }
+    }
     Converted { class: "schi", alpha_mode: "BLEND", double_sided: true, base, base_scale: [1.0, 1.0], drawn: true, summary: s, notes }
+}
+
+/// A plasma glow's parameters for its own master (ce_material_spec.py
+/// `h3_plasma`; the chicago maps stay for a runtime pack without it).
+///
+/// As MCC's compiled pixel shader draws it: d = 1 - |a - b| from the two
+/// noise maps' red, each band d raised to its thinness, and the colour
+/// sharp x d^sharp + medium x (d^medium - d^sharp) + wide x (d^wide -
+/// d^medium), each band's colour times its own alpha; all times the mask's
+/// alpha and the intensity, and the exposure. Guardian's lift rings leave
+/// the medium colour black and glow only in the wide and sharp bands, which
+/// the medium-only chicago cannot draw; Sandbox's grid floor is a halogram
+/// plasma. The noise maps are often the engine's own
+/// (`default_bitmaps\clouds_a`), so a stand-in counts here.
+fn plasma(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
+    let mut layer = |name: &str| -> Option<Value> {
+        let t = present(sh, name)?;
+        let file = st.texture(t)?;
+        // The transform holds the offset at time 0; the slide adds its
+        // repeats a second from there.
+        let speed = scroll(sh, name).map(|m| m.map(|(period, repeats, _)| repeats / period).unwrap_or(0.0));
+        Some(json!({"file": file, "xform": xform(t), "scroll": speed}))
+    };
+    let (a, b, mask) = (layer("noise_map_a")?, layer("noise_map_b")?, layer("alpha_mask_map")?);
+    let colour = |n: &str| sh.constant(n).map(|c| [c[0] * c[3], c[1] * c[3], c[2] * c[3]]).unwrap_or([0.0; 3]);
+    let k = |n: &str, d: f32| sh.constant(n).map(|c| c[0]).unwrap_or(d);
+    // A halogram's additive overlay is added after the bands, in its tint
+    // times its intensity (the albedo is not drawn); its edge fade tints the
+    // whole from the edge tint to the centre tint by |N.V|^power.
+    let overlay = if sh.option("overlay") == Some("additive") {
+        layer("overlay_map").map(|o| {
+            let t = rgb(sh.constant("overlay_tint"));
+            let i = k("overlay_intensity", 1.0);
+            json!({"map": o, "colour": [t[0] * i, t[1] * i, t[2] * i]})
+        })
+    } else {
+        None
+    };
+    let edge_fade = (sh.option("edge_fade") == Some("simple")).then(|| {
+        json!({
+            "centre": rgb(sh.constant("edge_fade_center_tint")),
+            "edge": rgb(sh.constant("edge_fade_edge_tint")),
+            "power": k("edge_fade_power", 1.0),
+        })
+    });
+    Some(json!({
+        "overlay": overlay, "edge_fade": edge_fade,
+        "noise_a": a, "noise_b": b, "mask": mask,
+        "medium": colour("color_medium"), "sharp": colour("color_sharp"), "wide": colour("color_wide"),
+        "thinness": [k("thinness_medium", 16.0), k("thinness_sharp", 32.0), k("thinness_wide", 4.0)],
+        "intensity": k("self_illum_intensity", 1.0).clamp(0.0, MAX_GLOW),
+    }))
 }
 
 /// A transparent surface whose material model is glass as CE's glass:

@@ -528,7 +528,20 @@ test.
     `detail_map2`, plus the glow map in its colour;
   - `illum_detail`: glow x `self_illum_detail_map` + base;
   - `plasma`: noise A (in `color_medium` x intensity) x noise B x the alpha
-    mask.
+    mask, kept for a runtime pack without `M_CE_H3Plasma`. With it, a
+    plasma draws on that master as MCC's compiled pixel shader does: d = 1
+    - |noise A - noise B| (red), three bands d^`thinness_sharp`,
+    d^`thinness_medium` and d^`thinness_wide`, the colour `color_sharp` x
+    sharp + `color_medium` x (medium - sharp) + `color_wide` x (wide -
+    medium) (each colour times its alpha), times the mask's alpha and
+    `self_illum_intensity`. Each map keeps its transform and scroll.
+    Guardian's lift rings leave the medium colour black and glow only in
+    the wide and sharp bands, which the medium-only chain cannot draw. A
+    halogram's plasma (Sandbox's grid and light cones) is the same, plus
+    `overlay_map` x `overlay_tint` x `overlay_intensity` when its overlay
+    is additive, and, with `edge_fade` simple, the whole tinted from
+    `edge_fade_edge_tint` to `edge_fade_center_tint` by |N.V|^
+    `edge_fade_power`; the albedo is not drawn.
 
   A halogram's `edge_fade` fades it edge-on (fade mode 2). A
   `multilayer_additive` glow (Guardian's weapon-holder holograms)
