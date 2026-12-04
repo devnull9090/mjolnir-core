@@ -330,14 +330,14 @@ pub fn page_value(e: [f32; 3]) -> [u8; 3] {
     e.map(|v| ((v * scale).min(1.0).powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
-/// The factor a BSP light page (atlas, per-vertex, flat, and the dominant
-/// light's colour beside them) takes irradiance `e` by: the same shoulder
-/// as `page_value`, but on the brightest channel instead of luminance, so
-/// no channel passes 1 and the masters undo it exactly (`unshoulder`).
-/// On luminance, saturated light clipped: Guardian's man cannon throws a
-/// cyan whose green and blue the luminance factor took to two or three
-/// times the page's white, and the decoded light came back at a third of
-/// MCC's, grey-teal where MCC's floor is lit cyan.
+/// The factor the BSP light pages the masters decode exactly (atlas and
+/// per-vertex, and the dominant light's colour beside them) take
+/// irradiance `e` by: the same shoulder as `page_value`, but on the
+/// brightest channel instead of luminance, so no channel passes 1 and the
+/// masters undo it exactly (`unshoulder`). On luminance, saturated light
+/// clipped: the cyan Guardian's lift emblems and tech strips throw on the
+/// metal next to them reached two to three times the page's white in green
+/// and blue (5% of its vertex page clipped; now 0.2%).
 pub fn lit_scale(e: [f32; 3]) -> f32 {
     let m = e[0].max(e[1]).max(e[2]);
     if m > 1e-6 { (1.0 - (-m * EXPOSURE).exp()) / m } else { EXPOSURE }

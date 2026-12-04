@@ -453,14 +453,15 @@ test.
   light less what that light gives the face through the probe (1/4, c/2
   and the rebuilt quadratic 5/32 (3c^2 - 1) of its colour, c its angle to
   the face), and the light itself shines 0.281 pi of its colour along the
-  bumped normal. Both pages, and the per-vertex and flat pages, carry
+  bumped normal. Both pages, and the per-vertex pages, carry
   `lit_scale`'s shoulder, E (1 - e^(-0.6 m)) / m with m the brightest
   channel, which this branch undoes from the page's own brightest channel
   (1 - e^(-0.6 m)); left on, Guardian's sunlit pillars drew at under half
   of MCC's while the shade matched. The shoulder was once on luminance,
-  and saturated light clipped: the cyan Guardian's man cannon throws on
-  the per-vertex-lit metal around it reached two to three times the
-  page's white in green and blue, and came back at a third of MCC's.
+  and saturated light clipped: the cyan Guardian's lift emblems throw on
+  the metal next to them reached two to three times the page's white in
+  green and blue. (The flat page, drawn as it stands, keeps
+  `page_value`'s luminance shoulder.)
   The pages also sit under white by `PAGE_HEADROOM` (cos 30 degrees, gamma
   encoded), the least the flat bump term they are divided by can be; at
   white, that division clipped a fifth of Sandbox's sunlit atlas. The diffuse part of this
