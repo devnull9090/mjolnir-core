@@ -959,6 +959,19 @@ def main():
             # towards the normal for the bump alone.
             if halo.get("incident_raw"):
                 sc["IncidentRaw"] = 1.0
+                # The dominant light texel by texel (`dominant_texture`, on
+                # the lightmap's coordinates), in place of the vertices', and
+                # its colour (`intensity_texture`): with both, every surface's
+                # diffuse splits the light as Halo 3 does, the dominant light
+                # from that colour and the ambient from what is left.
+                dom = texture(halo.get("dominant_texture"), lightmap=True)
+                if dom:
+                    entry["textures"]["H3Dominant"] = dom
+                    sc["HasH3Dominant"] = 1.0
+                inten = texture(halo.get("intensity_texture"), lightmap=True)
+                if dom and inten:
+                    entry["textures"]["H3Intensity"] = inten
+                    sc["HasH3Intensity"] = 1.0
             # Halo 3's two-lobe Phong (blam-cache h3 shader, `h3_lighting`),
             # drawn by the masters in place of CE's specular where the
             # incident direction is the dominant light's own.
@@ -977,19 +990,6 @@ def main():
                 cube_scale = (s.get("reflection") or {}).get("h3_cube_scale")
                 if cube_scale is not None:
                     sc["H3CubeScale"] = float(cube_scale)
-                # The dominant light texel by texel (`dominant_texture`, on
-                # the lightmap's coordinates), in place of the vertices'.
-                dom = texture(halo.get("dominant_texture"), lightmap=True)
-                if dom:
-                    entry["textures"]["H3Dominant"] = dom
-                    sc["HasH3Dominant"] = 1.0
-                # And its colour (`intensity_texture`): the masters then
-                # split the light as Halo 3 does, the dominant light from it
-                # and the ambient from what is left.
-                inten = texture(halo.get("intensity_texture"), lightmap=True)
-                if dom and inten:
-                    entry["textures"]["H3Intensity"] = inten
-                    sc["HasH3Intensity"] = 1.0
             sc["SpecBrightness"] = spec.get("brightness", 0.0)
             vec = entry["vectors"]
             vec["SpecPerpendicular"] = list(spec.get("perpendicular_color") or [1, 1, 1]) + [1.0]

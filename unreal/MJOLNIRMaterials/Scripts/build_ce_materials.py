@@ -495,12 +495,51 @@ if (HasSelfIllum > 0.5 && SelfIllumAdd > 0.5)
 if (model && HasModelSelfIllum > 0.5)
     S = MP.g * lerp(SelfOff1, SelfOn1, CE_WAVE(SelfAnim1.x, CE_PHASE(SelfAnim1, Time)))
         * (HasSICC > 0.5 ? SICC.rgb : 1.0.xxx);
-float3 lit = lm * MaterialColor * bumpTerm + S;
+// Halo 3's BSP (IncidentRaw). The dominant light: the lightmap's own texel
+// by texel where the level has the page (HasH3Dominant; DomL already in
+// tangent space), else the vertices'.
+float w = saturate(IncidentWeight);
+float3 Lh = L;
+if (HasH3Dominant > 0.5)
+{
+    Lh = DomL * rsqrt(max(dot(DomL, DomL), 1e-8));
+    w = saturate(DomW);
+}
+// The baked light before the page's division by the flat bump term (the
+// normal leaned to within 30 degrees of the dominant light).
+float3 Ld = pow(saturate(lm * lerp(1.0, max(Lh.z, 0.8660254), w)), 2.2);
+// The page holds E (1 - e^(-0.6 y)) / y (blam-cache page_value), a shoulder
+// that keeps a sunlit wall within 8 bits; its luminance is 1 - e^(-0.6 y),
+// so the light is brought back to 0.6 E exactly. Left on, the shoulder drew
+// Guardian's sunlit pillars at under half of MCC's while the shade matched.
+float Yv = min(dot(Ld, float3(0.2126, 0.7152, 0.0722)), 0.95);
+float unshoulder = Yv > 1e-4 ? -log(1.0 - Yv) / Yv : 1.0;
+Ld *= unshoulder;
+// Halo 3's own split (HasH3Intensity), for every surface of the level: the
+// dominant light's colour Ip comes from the lightmap texel by texel; the
+// ambient is the page's light less what that light gives this face through
+// the probe (its constant, linear and rebuilt quadratic terms: 1/4, c/2 and
+// 5/32 (3c^2 - 1) of it, c its angle to the face), and the light itself
+// shines 0.281 pi of its colour along the bumped normal. With the light
+// left in the page, faces turned from Guardian's sun kept a tenth of it
+// and its shaded stone stood grey where MCC's is near black.
+bool exact = IncidentRaw > 0.5 && HasH3Intensity > 0.5 && !model;
+float3 Ip = 0.0.xxx;
+float3 Eres = 0.0.xxx;
+float3 h3Light = 0.0.xxx;
+if (exact)
+{
+    Ip = pow(saturate(H3Intensity.rgb), 2.2) * 4.0 * unshoulder;
+    float c = clamp(Lh.z, -1.0, 1.0);
+    Eres = max(Ld - Ip * (0.25 + 0.5 * c + 0.15625 * (3.0 * c * c - 1.0)), 0.0);
+    h3Light = Eres + 0.8828 * Ip * saturate(dot(N, Lh));
+}
+float3 lit = exact ? pow(h3Light, 1.0 / 2.2) * MaterialColor + S : lm * MaterialColor * bumpTerm + S;
 // An object's change colour tints its light (self-illumination included)
 // where the multipurpose map's alpha says.
 if (model && ModelCC > 0.5)
     lit *= lerp(1.0.xxx, ObjCC.rgb, MP.a);
-float3 light = saturate(lit);
+float3 light = exact ? max(lit, 0.0) : saturate(lit);
 // "Detail after reflection" leaves the detail for last.
 bool detailAfter = model && DetailAfter > 0.5;
 float3 frame = light * (detailAfter ? B : T);
@@ -517,50 +556,19 @@ float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
 bool h3 = H3Lighting > 0.5 && IncidentRaw > 0.5 && !model;
 if (h3)
 {
-    // The dominant light: the lightmap's own texel by texel where the level
-    // has the page (HasH3Dominant; DomL already in tangent space), else the
-    // vertices'.
-    float w = saturate(IncidentWeight);
-    float3 Lh = L;
-    if (HasH3Dominant > 0.5)
-    {
-        Lh = DomL * rsqrt(max(dot(DomL, DomL), 1e-8));
-        w = saturate(DomW);
-    }
     float3 albL = pow(saturate(T), 2.2);
-    // The baked light before the page's division by the flat bump term
-    // (the normal leaned to within 30 degrees of the dominant light).
-    float3 Ld = pow(saturate(lm * lerp(1.0, max(Lh.z, 0.8660254), w)), 2.2);
-    // The page holds E (1 - e^(-0.6 y)) / y (blam-cache page_value), a
-    // shoulder that keeps a sunlit wall within 8 bits; its luminance is
-    // 1 - e^(-0.6 y), so the light is brought back to 0.6 E exactly. Left
-    // on, the shoulder drew Guardian's sunlit pillars at under half of
-    // MCC's while the shade matched.
-    float Yv = min(dot(Ld, float3(0.2126, 0.7152, 0.0722)), 0.95);
-    float unshoulder = Yv > 1e-4 ? -log(1.0 - Yv) / Yv : 1.0;
-    Ld *= unshoulder;
-    // The probe's irradiance is a + b (n . d) with w = b / (a + b); MCC
-    // splits it into the dominant light (1.5 b at normal incidence: a lone
-    // light's own constant term goes with it) and the ambient left over
-    // (a - 0.5 b), so a lone light has no ambient at all. T = a + b, from
-    // the page's light at this normal.
+    // The probe's irradiance is a + b (n . d) with w = b / (a + b); without
+    // the intensity page MCC's split is guessed from it: the dominant light
+    // (1.5 b at normal incidence: a lone light's own constant term goes
+    // with it) and the ambient left over (a - 0.5 b), so a lone light has
+    // no ambient at all. T = a + b, from the page's light at this normal.
     const float toMcc = 1.0 / (0.6 * 3.14159265);
     const float fromMcc = 0.6 * 3.14159265 / 0.8;
     float3 lightL, Am, Dm;
     float anti = 1.0;
-    bool exact = HasH3Intensity > 0.5;
     if (exact)
     {
-        // Halo 3's own split (HasH3Intensity): the dominant light's colour
-        // Ip comes from the lightmap texel by texel; the ambient is the
-        // page's light less what that light gives this face through the
-        // probe (its constant, linear and rebuilt quadratic terms: 1/4,
-        // c/2 and 5/32 (3c^2 - 1) of it, c its angle to the face), and the
-        // light itself shines 0.281 pi of its colour along the normal.
-        float3 Ip = pow(saturate(H3Intensity.rgb), 2.2) * 4.0 * unshoulder;
-        float c = clamp(Lh.z, -1.0, 1.0);
-        float3 Eres = max(Ld - Ip * (0.25 + 0.5 * c + 0.15625 * (3.0 * c * c - 1.0)), 0.0);
-        lightL = Eres + 0.8828 * Ip * saturate(dot(N, Lh));
+        lightL = h3Light;
         Am = Eres * toMcc;
         Dm = Ip / 0.6;
         // The highlight fades by what is left of the probe without the
