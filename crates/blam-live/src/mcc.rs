@@ -388,6 +388,36 @@ pub fn fov_setting(p: &Process, set: Option<f32>) -> Result<f32> {
     Ok(held)
 }
 
+/// The director whose static camera `hold_camera` placed, for moving it
+/// again many times a second (`move_held`). Refused unless the view is held.
+pub fn held_director(p: &Process) -> Result<u64> {
+    let (base, block, d) = director(p)?;
+    let scripted = p.read(p.u64(block + TLS_CAMERA_SCRIPTED)?, 1)?[0];
+    if scripted == 0 || p.u64(d + 8)? != base + STATIC_CAMERA_VTABLE {
+        return Err(layout("the view is not held: hold it first".into()));
+    }
+    Ok(d)
+}
+
+/// Move a held camera (`held_director`) to `eye`, heading `yaw` and `pitch`
+/// (radians). Unlike `hold_camera` it neither checks nor suspends, so it
+/// can run every frame; a frame drawn mid-write is the only cost.
+pub fn move_held(p: &Process, d: u64, eye: [f32; 3], yaw: f32, pitch: f32) -> Result<()> {
+    let (sy, cy, sp, cp) = (yaw.sin(), yaw.cos(), pitch.sin(), pitch.cos());
+    let pose = [eye[0], eye[1], eye[2], cy * cp, sy * cp, sp, -cy * sp, -sy * sp, cp];
+    let body: Vec<u8> = pose.iter().flat_map(|v| v.to_le_bytes()).collect();
+    p.write(d + 0x20, &body)
+}
+
+/// Where the local player's view heading and pitch (`CONTROL_YAW`, the
+/// pitch after it) are kept. The mouse keeps turning them while the view
+/// is held, so a flying camera can take its look from them.
+pub fn control_slot(p: &Process) -> Result<u64> {
+    let arrays = simulation_arrays(p)?;
+    let players = arrays.iter().find(|a| a.name == "players").ok_or_else(|| layout("no `players` array".into()))?;
+    Ok(players.elements + CONTROL_YAW)
+}
+
 /// The held camera's pose, if `hold_camera` holds the view: the eye, and
 /// the look along its forward vector. `None` while the player has it.
 pub fn held_pose(p: &Process) -> Result<Option<Pose>> {

@@ -81,6 +81,14 @@ Halo point (the biped then falls from there). `--yaw DEGREES` turns the view to 
 level (Halo's, from +x towards +y): it writes the heading MCC keeps 0x32CC past the `players`
 array's elements, after checking that slot holds the current view's heading. A point inside a
 wall or over the edge kills the player; wait for the respawn before the next `--goto`.
+`--hold` with `--goto`, `--yaw` and `--pitch` places a still camera there instead, with no
+HUD or weapon, and `--release` hands the view back. `--hold --fly` then flies it as FlyCam
+does in our game, until End: while MCC has the focus WASD move, Space or E rise, C or Q
+sink, Shift is faster and Left Alt slower, `]` and `[` change the speed, and the mouse
+(the player's own view, which keeps turning while the camera is held) or the arrow keys
+look. F9 prints the pose as a judge view line, with Unreal's position and angles for
+FlyCam. The biped is held where it stood, so the keys cannot walk it off a ledge. Stop
+the flight before a scripted `--hold`, or it moves the camera back.
 `crates/blam-live/examples/mcc_find_f32.rs` and `mcc_poke_f32.rs` are how that slot was found:
 search MCC's game state for a value, then write each copy and watch the pose. `match_view`
 needs our game in a match on the same map. Near objects line up only when both games run the
