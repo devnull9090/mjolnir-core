@@ -417,7 +417,68 @@ def light_volume(entry, s, texture):
     if ramp:
         entry["textures"]["Ramp"] = ramp
     entry["scalars"]["Profiles"] = float(lv.get("profiles") or 1)
-    entry["scalars"]["Gain"] = float(lv.get("peak") or 1.0) * H3_DISPLAY_SCALE
+    entry["scalars"]["Gain"] = float(lv.get("peak") or 1.0) * H3_DISPLAY_SCALE * (
+        H3_ADDITIVE_EXPOSURE if lv.get("profile_length") else 1.0)
+    # How the master sizes and dims each card by the view (Halo 3's light
+    # volume vertex shader; light_volume.rs): centimetres, and the ratio.
+    if lv.get("profile_length"):
+        sc = entry["scalars"]
+        sc["ProfileLength"] = float(lv["profile_length"]) * H3_WU_CM
+        sc["ProfileDistance"] = float(lv.get("profile_distance") or 0.0) * H3_WU_CM
+        sc["Thickness"] = float(lv.get("thickness") or 0.0) * H3_WU_CM
+        sc["BrightnessRatio"] = float(lv.get("brightness_ratio") or 1.0)
+
+
+# Halo 3's world units in Unreal centimetres.
+H3_WU_CM = 304.8
+
+# Halo 3's particle and light volume vertex shaders scale an additive
+# colour by a run-time exposure (the second exposure set) that no tag
+# holds. Against MCC on Guardian (2026-12-04, the man cannon from above and
+# from the side) twice the display scale matches both the light beams and
+# the volume's glow, once the volume's cards are divided by their overlap.
+H3_ADDITIVE_EXPOSURE = 2.0
+
+
+def h3_particle(entry, s, texture):
+    """A Halo 3 particle emitter's cards (blam-cache h3 stage, `particle`) on
+    M_CE_H3Particle: its sprite (and the alpha map of a sprite-alpha
+    particle), its ramp of colour and alpha over the life, and the ranges
+    the master picks each particle's life, speed, size, start and heading
+    from (world units to centimetres, degrees to radians)."""
+    p = s.get("particle") or {}
+    entry["parent"] = master("M_CE_H3Particle")
+    tex, sc, vec = entry["textures"], entry["scalars"], entry["vectors"]
+    sprite = texture(s.get("base_map"))
+    if sprite:
+        tex["Base"] = sprite
+    alpha = texture(p.get("alpha_map"))
+    if alpha:
+        tex["AlphaMap"] = alpha
+        sc["HasAlphaMap"] = 1.0
+    ramp = texture(p.get("ramp"), lightmap=True)
+    if ramp:
+        tex["Ramp"] = ramp
+    sc["Count"] = float(p.get("count") or 1)
+    sc["Billboard"] = float(p.get("billboard") or 0)
+    sc["Aspect"] = float(p.get("aspect") or 1.0)
+    sc["Gain"] = float(p.get("gain") or 1.0) * H3_DISPLAY_SCALE * H3_ADDITIVE_EXPOSURE
+    sc["Additive"] = 1.0 if p.get("additive", True) else 0.0
+
+    def pair(key, k=1.0):
+        v = p.get(key) or [0.0, 0.0]
+        return [float(v[0]) * k, float(v[1]) * k, 0.0, 0.0]
+    vec["Life"] = pair("life")
+    vec["Speed"] = pair("speed", H3_WU_CM)
+    vec["Size"] = pair("size", H3_WU_CM)
+    vec["Radius"] = pair("radius", H3_WU_CM)
+    vec["Cone"] = pair("cone", math.pi / 180.0)
+    vec["AlphaRange"] = pair("alpha")
+    vec["SizeCurve"] = [float(v) for v in (p.get("size_curve") or [1, 1, 1, 1])]
+    vec["Colour"] = list(p.get("colour") or [1, 1, 1]) + [1.0]
+    # The card's corners in sizes and the sprite's frame in the bitmap.
+    vec["Sprite"] = [float(v) for v in (p.get("sprite") or [-1, -1, 2, 2])]
+    vec["Frame"] = [float(v) for v in (p.get("frame") or [0, 0, 1, 1])]
 
 
 def h3_plasma(entry, p, texture):
@@ -474,6 +535,25 @@ def h2_plasma(entry, p, texture):
     for key, name in (("color0", "Color0"), ("color1", "Color1"), ("color3", "Color3")):
         entry["vectors"][name] = list(p.get(key) or [0.0, 0.0, 0.0]) + [1.0]
     entry["scalars"]["Fade"] = float(p.get("fade") or 0.0)
+
+
+def h3_parallax(entry, p, texture):
+    """A Halo 3 transparent surface's parallax (blam-cache h3 shader,
+    `h3_parallax`): the height map at its own transform, sliding as a stage
+    does, shifts every stage's coordinates along the eye by (height - 0.5) x
+    `scale`."""
+    height = texture(p.get("map"))
+    if not height:
+        return
+    sc, vec = entry["scalars"], entry["vectors"]
+    entry["textures"]["ParallaxMap"] = height
+    sc["HasParallax"] = 1.0
+    sc["ParallaxScale"] = float(p.get("scale", 0.1))
+    vec["ParallaxXform"] = [float(v) for v in p.get("xform") or [1, 1, 0, 0]]
+    for axis, key in (("u", "ParallaxUAnim"), ("v", "ParallaxVAnim")):
+        m = (p.get("scroll") or {}).get(axis)
+        if m:
+            vec[key] = [6, float(m[0]), float(m[2]), float(m[1])]
 
 
 def chicago(entry, s, texture, cube):
@@ -952,6 +1032,8 @@ def main():
                 chicago(entry, s, texture, cube)
             if s.get("h3_plasma"):
                 h3_plasma(entry, s["h3_plasma"], texture)
+            if s.get("h3_parallax"):
+                h3_parallax(entry, s["h3_parallax"], texture)
         elif cls == "swat":
             water(entry, s, texture, cube, halo)
         elif cls == "sgla" and s.get("tag"):
@@ -960,6 +1042,8 @@ def main():
             plasma(entry, s, textures_dir, texture)
         elif cls == "ltvl":
             light_volume(entry, s, texture)
+        elif cls == "h3prt":
+            h3_particle(entry, s, texture)
         else:
             flags = s.get("shader_flags", 0)
             if cls == "senv":
@@ -1096,6 +1180,20 @@ def main():
                     # Halo 2's self-illumination pass: the glow map's colour
                     # times channel 0, added over the lit surface.
                     sc["SelfIllumAdd"] = 1.0
+                # Halo 3's scrolling glow detail (mjolnir cache stage:
+                # `self_illum.detail`): its own map, multiplied into the
+                # glow at its transform on the glow's coordinates, sliding
+                # as BaseUAnim does.
+                det = si.get("detail") or {}
+                det_map = texture(det.get("map"))
+                if det_map:
+                    entry["textures"]["SelfIllumDetail"] = det_map
+                    sc["HasIllumDetail"] = 1.0
+                    vec["IllumDetailXform"] = [float(v) for v in det.get("xform") or [1, 1, 0, 0]]
+                    for axis, key in (("u", "IllumDetailUAnim"), ("v", "IllumDetailVAnim")):
+                        m = (det.get("scroll") or {}).get(axis)
+                        if m:
+                            vec[key] = [6, float(m[0]), float(m[2]), float(m[1])]
             refl = s.get("reflection") or {}
             cube_map = cube(refl.get("cube_map"))
             if cube_map and (refl.get("perp_brightness", 0) > 0 or refl.get("para_brightness", 0) > 0):

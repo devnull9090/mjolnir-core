@@ -1489,10 +1489,19 @@ fn write_light_volumes(
             let glow = shader.textures.iter().find(|t| t.name == "base_map").and_then(|t| t.bitmap_datum.map(|b| (b, t.image.max(0) as usize)));
             let base = glow.and_then(|(b, i)| table.tex.stage_mapped(cache, b, i, true, dir, notes, "", &mut |_| {}));
             let fog = shader.options.iter().any(|(c, o)| c == "fog" && o == "on");
+            // What the master sizes and dims each card by (world units, at
+            // this placement's scale): the profile length, the distance
+            // between profiles, the mean thickness and the brightness ratio.
+            let thickness = (0..n).map(|i| v.thickness.at(at(i)).max(0.0)).sum::<f32>() / n as f32;
+            let distance = if v.density > 0.0 { 1.0 / v.density } else { v.length / n as f32 };
             let summary = json!({
                 "tag_path": system.tag, "h3_group": "ltvl", "shader_class": "ltvl",
                 "base_map": base,
-                "light_volume": {"ramp": ramp, "profiles": n, "peak": peak, "fog": fog},
+                "light_volume": {
+                    "ramp": ramp, "profiles": n, "peak": peak, "fog": fog,
+                    "profile_length": v.profile_length * placed.scale, "profile_distance": distance * placed.scale,
+                    "thickness": thickness * placed.scale, "brightness_ratio": v.brightness_ratio,
+                },
             });
             let material = Material {
                 key: key.clone(),
@@ -1534,12 +1543,149 @@ fn write_light_volumes(
             }
         }
     }
+    for (si, system) in placed.particles.iter().enumerate() {
+        for (ei, e) in system.emitters.iter().enumerate() {
+            if let Some(prim) = particle_cards(cache, table, placed, system, e, (si, ei), dir, notes, &mut gltf)? {
+                primitives.push(prim);
+            }
+        }
+    }
     if primitives.is_empty() {
         return Ok(None);
     }
     let stem = format!("{}{}__ltvl", sanitize(&placed.object), crate::h2::stage::scale_suffix(placed.scale));
     gltf.write(&dir.join("models"), &stem, primitives)?;
     Ok(Some(format!("models/{stem}.gltf")))
+}
+
+/// Most cards an emitter is baked with. A size is in the units of the
+/// particle tag's sprite rectangle (`Particles::sprite`).
+const MOST_PARTICLES: usize = 128;
+
+/// An emitter of a placed object's looping effect as cards the particle
+/// master animates (`M_CE_H3Particle`): as many as live at once (its rate
+/// times its longest life), every corner at the emitter, its normal the
+/// emitter's direction, and UV0 (corner u, corner v + 2 x the card's
+/// number). The master gives each card a life, a start, a speed, a size
+/// and a heading in the cone from the card's number and its cycle, and
+/// moves and turns its corners there. The particle's colour and alpha over
+/// its life are a ramp (`<key>__ramp.png`, a texel per sample).
+#[allow(clippy::too_many_arguments)]
+fn particle_cards(
+    cache: &mut Cache,
+    table: &mut Shaders,
+    placed: &crate::h3::light_volume::Placed,
+    system: &crate::h3::effect::Particles,
+    e: &crate::h3::effect::Emitter,
+    (si, ei): (usize, usize),
+    dir: &Path,
+    notes: &mut Vec<String>,
+    gltf: &mut Gltf,
+) -> Result<Option<Value>, Error> {
+    let Some(shader) = &system.shader else {
+        notes.push(format!("{}: particle {} has no render method", placed.object, system.tag));
+        return Ok(None);
+    };
+    // The master adds a plain sprite to the frame: distortion, blended
+    // (smoke, mist) and palette particles are left for now.
+    let additive = matches!(shader.option("blend_mode"), Some("additive" | "add_src_times_srcalpha" | "add_src_times_dstalpha"));
+    let plain = matches!(shader.option("albedo"), None | Some("diffuse_only" | "diffuse_plus_sprite_alpha"));
+    let distorts = shader.option("specialized_rendering").is_some_and(|o| o.contains("distortion"));
+    if !additive || !plain || distorts {
+        notes.push(format!(
+            "{}: particle {} ({:?}, {:?}, {:?}) not staged: only added plain sprites are drawn",
+            placed.object,
+            system.tag,
+            shader.option("blend_mode"),
+            shader.option("albedo"),
+            shader.option("specialized_rendering")
+        ));
+        return Ok(None);
+    }
+    let stage = |name: &str, table: &mut Shaders, cache: &mut Cache, notes: &mut Vec<String>| {
+        shader
+            .textures
+            .iter()
+            .find(|t| t.name == name)
+            .and_then(|t| t.bitmap_datum.map(|b| (b, t.image.max(0) as usize)))
+            .and_then(|(b, i)| table.tex.stage_mapped(cache, b, i, true, dir, notes, "", &mut |_| {}))
+    };
+    let base = stage("base_map", table, cache, notes);
+    // `diffuse_plus_sprite_alpha`: the colour from the base map, the
+    // alpha from the alpha map.
+    let alpha_map = match shader.option("albedo") {
+        Some("diffuse_plus_sprite_alpha") => stage("alpha_map", table, cache, notes),
+        _ => None,
+    };
+    let count = ((e.rate * e.life.0.max(e.life.1)).ceil() as usize).clamp(1, MOST_PARTICLES);
+    let key = format!(
+        "{}__{}__p{si}_{ei}",
+        sanitize(placed.object.rsplit('\\').next().unwrap_or(&placed.object)),
+        sanitize(system.tag.rsplit('\\').next().unwrap_or(&system.tag))
+    );
+    // The ramp: colour and alpha over the life, the alpha over its peak.
+    let peak = e.alpha_over_age.iter().copied().fold(0.0f32, f32::max).max(1e-6);
+    let mut rgba = Vec::with_capacity(e.tint.len() * 4);
+    for (c, a) in e.tint.iter().zip(&e.alpha_over_age) {
+        rgba.extend(c.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8));
+        rgba.push((a.max(0.0) / peak * 255.0).round() as u8);
+    }
+    let ramp = format!("{key}__ramp.png");
+    write_png(&dir.join("textures").join(&ramp), &Image { width: e.tint.len() as u32, height: 1, rgba })?;
+    // The size over the life at four places (0, 1/3, 2/3, 1).
+    let n = e.size_over_age.len().max(1);
+    let size_curve: Vec<f32> = (0..4).map(|i| e.size_over_age.get(i * (n - 1) / 3).copied().unwrap_or(1.0)).collect();
+    let summary = json!({
+        "tag_path": system.tag, "h3_group": "prt3", "shader_class": "h3prt",
+        "base_map": base,
+        "particle": {
+            "ramp": ramp, "alpha_map": alpha_map, "count": count,
+            "billboard": system.billboard, "aspect": system.aspect,
+            "sprite": system.sprite, "frame": system.frame,
+            "gain": system.intensity * peak, "colour": system.colour,
+            "life": [e.life.0, e.life.1], "speed": [e.speed.0, e.speed.1], "size": [e.size.0, e.size.1],
+            "size_curve": size_curve, "radius": [e.radius.0, e.radius.1], "cone": [e.cone.0, e.cone.1],
+            "alpha": [e.alpha.0, e.alpha.1],
+            "additive": matches!(shader.option("blend_mode"), Some("additive" | "add_src_times_srcalpha" | "add_src_times_dstalpha")),
+        },
+    });
+    if !table.list.iter().any(|x| x.key == key) {
+        table.list.push(Material {
+            key: key.clone(),
+            class: "h3prt",
+            alpha_mode: "BLEND",
+            double_sided: true,
+            base: base.clone(),
+            base_scale: [1.0, 1.0],
+            drawn: true,
+            summary,
+        });
+    }
+    let scale = placed.scale;
+    let n = to_gltf(e.direction);
+    let t = {
+        let a = if e.direction[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+        let c = [e.direction[1] * a[2] - e.direction[2] * a[1], e.direction[2] * a[0] - e.direction[0] * a[2], e.direction[0] * a[1] - e.direction[1] * a[0]];
+        let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt().max(1e-6);
+        to_gltf(c.map(|v| v / l))
+    };
+    let at = to_gltf(e.origin.map(|v| v * scale)).map(|c| c * WU_TO_M);
+    let mut prim = Prim::default();
+    for k in 0..count {
+        let first = prim.positions.len() as u32;
+        for (u, v) in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            prim.positions.push(at);
+            prim.normals.push(n);
+            prim.tangents.push([t[0], t[1], t[2], 1.0]);
+            prim.uv0.push([u, v + 2.0 * k as f32]);
+            prim.uv1.push([0.5, 0.5]);
+            prim.incident.push([0.0; 3]);
+        }
+        prim.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+    }
+    let extras = json!({"halo": {"tag_path": system.tag, "shader_class": "h3prt", "material": key}});
+    let m = gltf.material(&key, base.as_deref(), "BLEND", true, extras);
+    Ok(Some(gltf.primitive(&prim, m)))
 }
 
 /// One decorator variant as a glTF: its triangles in glTF metres, drawn

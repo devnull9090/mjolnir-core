@@ -539,7 +539,16 @@ if (exact)
     Ip = pow(saturate(H3Intensity.rgb), 2.2) * 4.0 * unshoulder;
     float c = clamp(Lh.z, -1.0, 1.0);
     Eres = max(Ld - Ip * (0.25 + 0.5 * c + 0.15625 * (3.0 * c * c - 1.0)), 0.0);
-    h3Light = Eres + 0.8828 * Ip * saturate(dot(N, Lh));
+    // Halo 3 turns the probe's whole linear term with the bumped normal,
+    // not the dominant light's alone. The page holds that term at the flat
+    // normal; its size along the dominant light, B, follows from the
+    // directional share w (b / (a + b), blam-cache bump_light) as
+    // w (Ld - Q) / (1 - w + w c), Q the rebuilt quadratic. The light's own
+    // half of it (0.5 Ip) is in its lobe already. On Guardian, where the
+    // dominant light carries most of the probe, it adds about a tenth to
+    // the walls' relief.
+    float3 B = w * max(Ld - Ip * 0.15625 * (3.0 * c * c - 1.0), 0.0) / max(1.0 - w + w * c, 0.1);
+    h3Light = max(Eres + max(B - 0.5 * Ip, 0.0) * (dot(N, Lh) - c), 0.0) + 0.8828 * Ip * saturate(dot(N, Lh));
 }
 float3 lit = exact ? pow(h3Light, 1.0 / 2.2) * MaterialColor + S : lm * MaterialColor * bumpTerm + S;
 // An object's change colour tints its light (self-illumination included)
@@ -1816,7 +1825,25 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                                                     description="object change colour"))
     # shader_model's multipurpose map (read only with HasMulti).
     multi = g.texture("Multipurpose", white, uv0)
-    self_illum = g.texture("SelfIllumMap", white, scaled("SelfIllumScale"))
+    illum_uv = scaled("SelfIllumScale")
+    self_illum_map = g.texture("SelfIllumMap", white, illum_uv)
+    # Halo 3's scrolling glow detail (illum_detail with an animated detail
+    # map): a second map on the glow's coordinates at IllumDetailXform,
+    # sliding in u and v as the base does, its colour multiplied into the
+    # glow's. Without it (HasIllumDetail 0) the glow is the map alone.
+    illum_detail_uv = g.custom(STAGE_UV_CODE, [
+        ("UV", illum_uv, ""), ("Time", time0, ""), ("Depth", zero, ""),
+        ("Xform", g.vector4("IllumDetailXform", (1, 1, 0, 0)), ""),
+        ("UAnim", g.vector4("IllumDetailUAnim", (1, 0, 0, 0)), ""),
+        ("VAnim", g.vector4("IllumDetailVAnim", (1, 0, 0, 0)), ""),
+        ("RAnim", g.vector4("IllumDetailRAnim", (1, 0, 0, 0)), ""),
+        ("Misc", g.vector4("IllumDetailMisc", (0, 0, 0, 0)), ""), ("First", zero, ""), ("ChicagoFlags", zero, ""),
+    ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 glow detail uv")
+    illum_detail = g.texture("SelfIllumDetail", white, illum_detail_uv)
+    self_illum = g.custom("return float4(S.rgb * (H > 0.5 ? D.rgb : 1.0), S.a);",
+                          [("S", self_illum_map, "RGBA"), ("D", illum_detail, "RGBA"),
+                           ("H", g.scalar("HasIllumDetail", 0.0), "")],
+                          output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="H3 glow x detail")
     # A model's self-illumination colour source: a change colour of the
     # object lighting page, like CCOffset's.
     si_cc = g.texture("Lightmap", white, g.custom("return UV + float2(SICCOffset, 0.0);",
@@ -1933,7 +1960,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     inputs = [
         ("Base", base, base_pin), ("Primary", *primary_in), ("Secondary", *secondary_in),
         ("Micro", micro, "RGBA"), ("Bump", bump, "RGBA"), ("Lightmap", lightmap, "RGBA"),
-        ("SelfIllum", self_illum, "RGBA"), ("Incident", vc, ""), ("IncidentWeight", vc, "A"),
+        ("SelfIllum", self_illum, ""), ("Incident", vc, ""), ("IncidentWeight", vc, "A"),
         ("Multi", multi, "RGBA"), ("ObjTint", obj_tint, "RGBA"), ("ObjCC", obj_cc, "RGBA"),
         ("SICC", si_cc, "RGBA"), ("HasSICC", g.scalar("HasSICC", 0.0), ""),
         ("LightmapReflScale", g.scalar("LightmapReflScale", 1.0), ""),
@@ -2121,6 +2148,29 @@ def build_transparent(name, blend, defaults, two_sided=False, device=False, para
     object_pos = g.node(unreal.MaterialExpressionObjectPositionWS)
     chicago_flags = g.scalar("ChicagoFlags", 0.0)
     first_type = g.scalar("FirstMapType", 0.0)
+    # Halo 3's parallax (HasParallax): every stage's coordinates shifted
+    # along the eye, in tangent space, by the height map's height about its
+    # middle times ParallaxScale. The height map slides as a stage does, so
+    # a scrolling one makes the surface churn (a sky fog plane).
+    eye_ts = g.node(unreal.MaterialExpressionTransform, x=-2100,
+                    transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+                    transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+    link(cam, "", eye_ts, "")
+    no_first = g.node(unreal.MaterialExpressionConstant, x=-1900, r=0.0)
+    parallax_uv = g.custom(STAGE_UV_CODE, [
+        ("UV", uv0, ""), ("Time", time, ""), ("Depth", depth, ""),
+        ("Xform", g.vector4("ParallaxXform", (1, 1, 0, 0)), ""),
+        ("UAnim", g.vector4("ParallaxUAnim", (1, 0, 0, 0)), ""),
+        ("VAnim", g.vector4("ParallaxVAnim", (1, 0, 0, 0)), ""),
+        ("RAnim", g.vector4("ParallaxRAnim", (1, 0, 0, 0)), ""),
+        ("Misc", g.vector4("ParallaxMisc", (0, 0, 0, 0)), ""), ("First", no_first, ""),
+        ("ChicagoFlags", chicago_flags, ""),
+    ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 parallax height uv")
+    height = g.texture("ParallaxMap", defaults["T_CE_Grey"], parallax_uv)
+    uv0 = g.custom("return H > 0.5 ? UV + (P.r - 0.5) * S * E.xy : UV;",
+                   [("UV", uv0, ""), ("P", height, "RGBA"), ("S", g.scalar("ParallaxScale", 0.0), ""),
+                    ("E", eye_ts, ""), ("H", g.scalar("HasParallax", 0.0), "")],
+                   output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 parallax uv")
     samples, miscs = [], []
     for i in range(4):
         misc = g.vector4(f"Stage{i}Misc", (0, 0, 0, 0))
@@ -4741,16 +4791,40 @@ def build_prop_overlay(defaults):
 # A light volume card (blam-cache h3 stage, `stage_light_volumes`) turned
 # about the volume's axis, its vertex normal, to face the camera: the way to
 # its point on the axis (TEXCOORD_2, TEXCOORD_3.x, Unreal cm) and its offset
-# across (TEXCOORD_3.y), as merge_ce_scene.py writes them.
+# across (TEXCOORD_3.y), as merge_ce_scene.py writes them. As Halo 3's light
+# volume vertex shader does, the card is lerp(thickness, profile length, s)
+# long, s the sine of the angle between the view and the axis (staged at the
+# profile length; UV0's fraction is the way along it).
 LIGHT_VOLUME_WPO_CODE = r"""
 float3 D = float3(UV2.x, UV2.y, UV3.x);
 float across = UV3.y;
 float3 A = normalize(N);
 float3 V = Cam - (W + D);
+float3 shift = float3(0.0, 0.0, 0.0);
+if (PLen > 0.0)
+{
+    float vl = length(V);
+    float s = vl > 1.0 ? length(cross(V / vl, A)) : 1.0;
+    float along = (frac(UV.y) - 0.001) / 0.998 * 2.0 - 1.0;
+    shift = A * along * 0.5 * (lerp(Thick, PLen, s) - PLen);
+}
 V -= A * dot(V, A);
 float l = length(V);
 if (l < 1.0) return float3(0.0, 0.0, 0.0);
-return D - A * dot(D, A) + cross(A, V / l) * across;
+return D - A * dot(D, A) + cross(A, V / l) * across + shift;
+"""
+
+# Halo 3's light volume alpha by the view: (ratio + s (1 - ratio)) over how
+# many cards overlap along the axis there, min(card length / (s x profile
+# distance), profiles). 1 for a volume staged without its profile length.
+LIGHT_VOLUME_VIEW_CODE = r"""
+if (PLen <= 0.0) return 1.0;
+float3 A = normalize(N);
+float3 V = normalize(P - Cam);
+float s = length(cross(V, A));
+float len = lerp(Thick, PLen, s);
+float overlap = min(len / max(s * Dist, 1e-3), max(Profiles, 1.0));
+return (Ratio + s * (1.0 - Ratio)) / max(overlap, 1e-3);
 """
 
 # The card's texel of the ramp (V's whole part is the card) and its own
@@ -4765,7 +4839,7 @@ return Ramp > 0.5 ? float2((card + 0.5) / max(Profiles, 1.0), 0.5) : float2(UV.x
 # as it is (no sRGB); the glow map is gamma-encoded as every staged bitmap.
 LIGHT_VOLUME_CODE = r"""
 float3 glow = pow(saturate(Glow.rgb), 2.2);
-return glow * Glow.a * Ramp.rgb * Ramp.a * Gain;
+return glow * Glow.a * Ramp.rgb * Ramp.a * View * Gain;
 """
 
 
@@ -4788,19 +4862,148 @@ def build_light_volume(defaults):
         ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="light volume uv"))
     glow = g.texture("Base", defaults["T_CE_White"], uvs[0])
     ramp = g.texture("Ramp", defaults["T_CE_White"], uvs[1])
-    c = g.custom(LIGHT_VOLUME_CODE, [("Glow", glow, "RGBA"), ("Ramp", ramp, "RGBA"), ("Gain", g.scalar("Gain", 0.31), "")],
+    plen, thick = g.scalar("ProfileLength", 0.0), g.scalar("Thickness", 0.0)
+    cam = g.node(unreal.MaterialExpressionCameraPositionWS)
+    normal = g.node(unreal.MaterialExpressionVertexNormalWS)
+    view = g.custom(LIGHT_VOLUME_VIEW_CODE, [
+        ("N", normal, ""), ("P", g.node(unreal.MaterialExpressionWorldPosition), ""), ("Cam", cam, ""),
+        ("PLen", plen, ""), ("Thick", thick, ""), ("Dist", g.scalar("ProfileDistance", 0.0), ""),
+        ("Profiles", profiles, ""), ("Ratio", g.scalar("BrightnessRatio", 1.0), ""),
+    ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="light volume view")
+    c = g.custom(LIGHT_VOLUME_CODE, [("Glow", glow, "RGBA"), ("Ramp", ramp, "RGBA"), ("View", view, ""),
+                                     ("Gain", g.scalar("Gain", 0.31), "")],
                  description="light volume")
     mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     wpo = g.custom(LIGHT_VOLUME_WPO_CODE, [
+        ("UV", uv0, ""),
         ("UV2", g.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=2), ""),
         ("UV3", g.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=3), ""),
+        ("N", normal, ""),
+        ("W", g.node(unreal.MaterialExpressionWorldPosition,
+                     world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS), ""),
+        ("Cam", cam, ""), ("PLen", plen, ""), ("Thick", thick, ""),
+    ], description="light volume card facing the camera")
+    if not unreal.MjolnirUIBuilderLibrary.connect_world_position_offset(m, wpo, ""):
+        raise RuntimeError("cannot connect World Position Offset on M_CE_LightVolume")
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
+# A Halo 3 particle card (blam-cache h3 stage, `particle_cards`): every
+# corner sits at the emitter, its normal the emitter's direction, UV0 (corner
+# u, corner v + 2 x the card's number). Card k lives `life` seconds (picked
+# by k), staggered by k over the cards, and starts again each cycle with new
+# picks: a speed, a size, a start off the axis within the radius and a
+# heading within the cone. The corner sits in the particle tag's sprite
+# rectangle (Sprite: left, bottom, width, height, in sizes; its x times the
+# aspect), and samples the sprite's frame in the bitmap (Frame). Billboard 2
+# lays the card along its heading (x along it), turned about it to the
+# camera; the rest face the camera.
+PARTICLE_PICKS = r"""
+#define H3H(x) frac(sin((x) * 12.9898 + 78.233) * 43758.5453)
+float k = floor(UV.y * 0.5);
+float life = max(lerp(Life.x, Life.y, H3H(k + 0.13)), 0.01);
+float t = Time / life + k / max(Count, 1.0) + H3H(k + 0.71);
+float cycle = floor(t);
+float age = t - cycle;
+float s = k * 17.0 + cycle * 3.1;
+"""
+
+PARTICLE_WPO_CODE = PARTICLE_PICKS + r"""
+float2 c = Sprite.xy + float2(UV.x, UV.y - 2.0 * k) * Sprite.zw;
+float3 A = normalize(N);
+float3 T = normalize(abs(A.z) < 0.9 ? cross(A, float3(0.0, 0.0, 1.0)) : cross(A, float3(1.0, 0.0, 0.0)));
+float3 B = cross(A, T);
+float cone = lerp(Cone.x, Cone.y, H3H(s + 0.2));
+float az = H3H(s + 0.3) * 6.2831853;
+float3 D = normalize(A * cos(cone) + (T * cos(az) + B * sin(az)) * sin(cone));
+float az2 = H3H(s + 0.5) * 6.2831853;
+float3 P = W + (T * cos(az2) + B * sin(az2)) * lerp(Radius.x, Radius.y, H3H(s + 0.4))
+         + D * lerp(Speed.x, Speed.y, H3H(s + 0.1)) * age * life;
+float a3 = age * 3.0;
+float grow = a3 < 1.0 ? lerp(SizeCurve.x, SizeCurve.y, a3)
+           : a3 < 2.0 ? lerp(SizeCurve.y, SizeCurve.z, a3 - 1.0) : lerp(SizeCurve.z, SizeCurve.w, saturate(a3 - 2.0));
+float size = lerp(Size.x, Size.y, H3H(s + 0.6)) * grow;
+float3 V = normalize(Cam - P);
+float3 X, Y;
+if (abs(Billboard - 2.0) < 0.5)
+{
+    X = D;
+    Y = cross(D, V);
+    Y = dot(Y, Y) > 1e-6 ? normalize(Y) : T;
+}
+else
+{
+    X = cross(float3(0.0, 0.0, 1.0), V);
+    X = dot(X, X) > 1e-6 ? normalize(X) : float3(1.0, 0.0, 0.0);
+    Y = cross(V, X);
+}
+return P + (X * c.x * Aspect + Y * c.y) * size - W;
+#undef H3H
+"""
+
+# The card's age (0 at birth, 1 at death) and its alpha pick.
+PARTICLE_AGE_CODE = PARTICLE_PICKS + r"""
+float2 r = float2(age, lerp(AlphaRange.x, AlphaRange.y, H3H(s + 0.8)));
+#undef H3H
+return r;
+"""
+
+# The sprite (gamma-encoded, as every staged bitmap) times its alpha (the
+# alpha map's for a sprite-alpha particle), the ramp's colour and alpha at
+# the card's age (linear), the alpha pick and the particle's own colour and
+# gain, added to the frame.
+PARTICLE_CODE = r"""
+float a = HasAlphaMap > 0.5 ? AlphaMap.a : Sprite.a;
+return pow(saturate(Sprite.rgb), 2.2) * a * Ramp.rgb * Ramp.a * Age.y * Colour.rgb * Gain;
+"""
+
+
+def build_h3_particle(defaults):
+    """M_CE_H3Particle: a Halo 3 particle emitter's cards, added to the
+    frame unlit, each moved and turned by its age (ce_material_spec.py
+    h3_particle)."""
+    m = fresh(ROOT, "M_CE_H3Particle", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    time = g.node(unreal.MaterialExpressionTime)
+    life, count = g.vector4("Life", (1, 1, 0, 0)), g.scalar("Count", 1.0)
+    age = g.custom(PARTICLE_AGE_CODE, [
+        ("UV", uv0, ""), ("Time", time, ""), ("Life", life, ""), ("Count", count, ""),
+        ("AlphaRange", g.vector4("AlphaRange", (1, 1, 0, 0)), ""),
+    ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="particle age")
+    sprite_uv = g.custom("return saturate(F.xy + float2(UV.x, UV.y - 2.0 * floor(UV.y * 0.5)) * F.zw);",
+                         [("UV", uv0, ""), ("F", g.vector4("Frame", (0, 0, 1, 1)), "")],
+                         output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="particle sprite uv")
+    ramp_uv = g.custom("return float2(Age.x * (31.0 / 32.0) + 0.5 / 32.0, 0.5);", [("Age", age, "")],
+                       output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="particle ramp uv")
+    sprite = g.texture("Base", defaults["T_CE_White"], sprite_uv)
+    alpha_map = g.texture("AlphaMap", defaults["T_CE_White"], sprite_uv)
+    ramp = g.texture("Ramp", defaults["T_CE_White"], ramp_uv)
+    c = g.custom(PARTICLE_CODE, [
+        ("Sprite", sprite, "RGBA"), ("AlphaMap", alpha_map, "RGBA"), ("HasAlphaMap", g.scalar("HasAlphaMap", 0.0), ""),
+        ("Ramp", ramp, "RGBA"), ("Age", age, ""), ("Colour", g.vector4("Colour", (1, 1, 1, 1)), ""),
+        ("Gain", g.scalar("Gain", 0.31), ""),
+    ], description="particle")
+    mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    wpo = g.custom(PARTICLE_WPO_CODE, [
+        ("UV", uv0, ""), ("Time", time, ""), ("Life", life, ""), ("Count", count, ""),
         ("N", g.node(unreal.MaterialExpressionVertexNormalWS), ""),
         ("W", g.node(unreal.MaterialExpressionWorldPosition,
                      world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS), ""),
         ("Cam", g.node(unreal.MaterialExpressionCameraPositionWS), ""),
-    ], description="light volume card facing the camera")
+        ("Speed", g.vector4("Speed", (0, 0, 0, 0)), ""), ("Size", g.vector4("Size", (10, 10, 0, 0)), ""),
+        ("Radius", g.vector4("Radius", (0, 0, 0, 0)), ""), ("Cone", g.vector4("Cone", (0, 0, 0, 0)), ""),
+        ("SizeCurve", g.vector4("SizeCurve", (1, 1, 1, 1)), ""),
+        ("Billboard", g.scalar("Billboard", 0.0), ""), ("Aspect", g.scalar("Aspect", 1.0), ""),
+        ("Sprite", g.vector4("Sprite", (-1, -1, 2, 2)), ""),
+    ], description="particle card")
     if not unreal.MjolnirUIBuilderLibrary.connect_world_position_offset(m, wpo, ""):
-        raise RuntimeError("cannot connect World Position Offset on M_CE_LightVolume")
+        raise RuntimeError("cannot connect World Position Offset on M_CE_H3Particle")
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
 
@@ -4940,5 +5143,6 @@ else:
     build_flare(defaults)
     build_plasma(defaults)
     build_light_volume(defaults)
+    build_h3_particle(defaults)
     build_h3_plasma(defaults)
     unreal.log("MJOLNIR CE materials built")
