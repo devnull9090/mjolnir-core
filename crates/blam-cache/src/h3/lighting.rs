@@ -385,6 +385,66 @@ impl<'a> AtlasPage<'a> {
         }
     }
 
+    /// The dominant light per texel, beside the page (RGBA8, linear): the
+    /// direction towards it (`dominant`, Halo axes) as `0.5 + 0.5 v` in rgb
+    /// and its share of the irradiance (`bump_light`'s weight) in alpha,
+    /// both the texel's own, which do not depend on the surface's normal.
+    /// Texels no triangle reached take their reached neighbours' values.
+    ///
+    /// Halo 3's analytical specular aims along the lightmap's dominant
+    /// light texel by texel; taken from the vertices alone, it is one
+    /// direction across a whole wall, and a wall's highlight drew as one
+    /// narrow band where MCC's spreads over the face.
+    pub fn dominant_page(&self) -> (u32, u32, Vec<u8>) {
+        let (w, h) = (self.light.width, self.light.height);
+        let mut v: Vec<Option<[f32; 4]>> = self
+            .sum
+            .iter()
+            .zip(&self.light.texels)
+            .map(|(s, sh)| {
+                let sh = sh.as_ref().filter(|_| s[3] > 0.0)?;
+                let d = dominant(sh);
+                let share = bump_light(sh, d).1;
+                Some([d[0], d[1], d[2], share])
+            })
+            .collect();
+        for _ in 0..4 {
+            let from = v.clone();
+            for y in 0..h {
+                for x in 0..w {
+                    if from[y * w + x].is_some() {
+                        continue;
+                    }
+                    let (mut sum, mut n) = ([0.0f32; 4], 0.0f32);
+                    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                            continue;
+                        }
+                        if let Some(c) = from[ny as usize * w + nx as usize] {
+                            for k in 0..4 {
+                                sum[k] += c[k];
+                            }
+                            n += 1.0;
+                        }
+                    }
+                    if n > 0.0 {
+                        v[y * w + x] = Some(sum.map(|c| c / n));
+                    }
+                }
+            }
+        }
+        let byte = |c: f32| ((c.clamp(-1.0, 1.0) * 0.5 + 0.5) * 255.0).round() as u8;
+        let rgba = v
+            .iter()
+            .flat_map(|c| {
+                let c = c.unwrap_or([0.0, 0.0, 1.0, 0.0]);
+                [byte(c[0]), byte(c[1]), byte(c[2]), (c[3].clamp(0.0, 1.0) * 255.0).round() as u8]
+            })
+            .collect();
+        (w as u32, h as u32, rgba)
+    }
+
     /// The page (RGBA8) and the mean irradiance over its baked texels.
     /// Texels no triangle reached take their baked neighbours' light.
     pub fn finish(self) -> (u32, u32, Vec<u8>, [f32; 3]) {

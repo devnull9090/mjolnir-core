@@ -517,14 +517,29 @@ float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
 bool h3 = H3Lighting > 0.5 && IncidentRaw > 0.5 && !model;
 if (h3)
 {
+    // The dominant light: the lightmap's own texel by texel where the level
+    // has the page (HasH3Dominant; DomL already in tangent space), else the
+    // vertices'.
     float w = saturate(IncidentWeight);
+    float3 Lh = L;
+    if (HasH3Dominant > 0.5)
+    {
+        Lh = DomL * rsqrt(max(dot(DomL, DomL), 1e-8));
+        w = saturate(DomW);
+    }
     float3 albL = pow(saturate(T), 2.2);
-    // The baked light before the page's division by the flat bump term.
-    float3 Ld = pow(saturate(lm * lerp(1.0, Lb.z, w)), 2.2);
-    float nl0 = max(L.z, 0.1);
-    float3 Aw = (1.0 - w) * Ld;
-    float3 Dw = w * Ld / nl0;
-    float3 lightL = Aw + Dw * saturate(dot(N, L));
+    // The baked light before the page's division by the flat bump term
+    // (the normal leaned to within 30 degrees of the dominant light).
+    float3 Ld = pow(saturate(lm * lerp(1.0, max(Lh.z, 0.8660254), w)), 2.2);
+    // The probe's irradiance is a + b (n . d) with w = b / (a + b); MCC
+    // splits it into the dominant light (1.5 b at normal incidence: a lone
+    // light's own constant term goes with it) and the ambient left over
+    // (a - 0.5 b), so a lone light has no ambient at all. T = a + b, from
+    // the page's light at this normal.
+    float3 T3 = Ld / max(1.0 - w + w * saturate(Lh.z), 0.1);
+    float3 Aw = max(1.0 - 1.5 * w, 0.0) * T3;
+    float3 Dw = 1.5 * w * T3;
+    float3 lightL = Aw + Dw * saturate(dot(N, Lh));
     float3 diffuseL = albL * pow(saturate(pow(lightL, 1.0 / 2.2) * MaterialColor + S), 2.2);
     const float toMcc = 1.0 / (0.6 * 3.14159265);
     const float fromMcc = 0.6 * 3.14159265 / 0.8;
@@ -536,7 +551,7 @@ if (h3)
     float P = lerp(H3NormalPower, H3GlancingPower, fr);
     float3 tint = lerp(lerp(H3NormalTint, H3GlancingTint, fr), albL, H3TintBlend);
     float3 Rv = 2.0 * nv * N - V;
-    float rl = dot(Rv, L);
+    float rl = dot(Rv, Lh);
     // The anti-shadow weighs the ambient left once the dominant light is
     // taken out of the probe (its own constant term, 0.282 of it, too),
     // over the dominant light: w is b / (a + b) of the irradiance, so the
@@ -1716,6 +1731,17 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     # texel's light, G its share with the sun unblocked.
     sunshare = g.texture("SunShare", white, uv(1))
     has_sunshare = g.scalar("HasSunShare", 0.0)
+    # Halo 3's dominant light per lightmap texel (blam-cache h3 stage,
+    # h3_dominant_0.png: the direction in Halo axes, its share in alpha),
+    # brought into the frame the environment code works in: Halo's y is
+    # Unreal's -y, then world to tangent as the eye vector is.
+    h3_dominant = g.texture("H3Dominant", white, uv(1))
+    h3_dom_world = g.custom("float3 v = D.rgb * 2.0 - 1.0; return float3(v.x, -v.y, v.z);",
+                            [("D", h3_dominant, "RGB")], description="H3 dominant light, world")
+    h3_dom_l = g.node(unreal.MaterialExpressionTransform, x=-800,
+                      transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+                      transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+    link(h3_dom_world, "", h3_dom_l, "")
     # A placed object's lightmap is its block of the object lighting page
     # (tools/level/merge_ce_scene.py): its light in the first of eight
     # columns, its reflection tint in the second, change colours A-D in the
@@ -1858,7 +1884,9 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     has_lightmap = g.scalar("HasLightmap", 0.0)
     inputs.append(("HasLightmap", has_lightmap, ""))
     inputs += [("Bake", bake, "RGBA"), ("HasBake", has_bake, ""), ("BakeAO", g.scalar("BakeAO", 1.0), ""),
-               ("SunShare", sunshare, "RGBA"), ("HasSunShare", has_sunshare, "")]
+               ("SunShare", sunshare, "RGBA"), ("HasSunShare", has_sunshare, ""),
+               ("DomL", h3_dom_l, ""), ("DomW", h3_dominant, "A"),
+               ("HasH3Dominant", g.scalar("HasH3Dominant", 0.0), "")]
     for pname, default in (("Type", 0.0), ("Func", 0.0), ("MicroFunc", 0.0), ("HasPrimary", 0.0),
                            ("HasSecondary", 0.0), ("HasMicro", 0.0),
                            ("HasSelfIllum", 0.0), ("SpecLightmap", 0.0), ("ExtraShiny", 0.0),

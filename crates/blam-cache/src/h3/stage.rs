@@ -40,6 +40,8 @@ const FLAT_PAGE: &str = "h3_flat_light.png";
 const FLAT_LIGHT: u8 = 176;
 /// The baked pages ([`stage_render`]), by lightmap index.
 const ATLAS_PAGE: &str = "h3_lightmap_0.png";
+/// The atlas's dominant light per texel (`lighting::AtlasPage::dominant_page`).
+const DOMINANT_PAGE: &str = "h3_dominant_0.png";
 const VERTEX_PAGE: &str = "h3_vertex_light.png";
 const PAGE_FLAT: usize = 0;
 const PAGE_ATLAS: usize = 1;
@@ -765,7 +767,11 @@ fn stage_render(
     // lights sits with the rest.
     let mut pages = vec![FLAT_PAGE.to_string(), ATLAS_PAGE.to_string(), VERTEX_PAGE.to_string()];
     let mut level = [FLAT_LIGHT; 3];
+    let mut dominant_page = None;
     if let Some(a) = atlas {
+        let (dw, dh, drgba) = a.dominant_page();
+        write_png(&dir.join("textures").join(DOMINANT_PAGE), &Image { width: dw, height: dh, rgba: drgba })?;
+        dominant_page = Some(DOMINANT_PAGE);
         let (w, h, rgba, mean) = a.finish();
         level = lighting::page_value(mean);
         write_png(&dir.join("textures").join(ATLAS_PAGE), &Image { width: w, height: h, rgba })?;
@@ -794,6 +800,7 @@ fn stage_render(
             "tag_path": sh.summary["tag_path"], "shader_class": sh.class, "material": sh.key,
             "lightmap_index": page, "lightmap_texture": pages[page],
             "incident_raw": page != PAGE_FLAT,
+            "dominant_texture": if page == PAGE_ATLAS { dominant_page } else { None },
         }});
         let m = gltf.material(&format!("{}__lm{page}", sh.key), sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
         vertices += p.positions.len();

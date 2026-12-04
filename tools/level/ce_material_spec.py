@@ -977,6 +977,12 @@ def main():
                 cube_scale = (s.get("reflection") or {}).get("h3_cube_scale")
                 if cube_scale is not None:
                     sc["H3CubeScale"] = float(cube_scale)
+                # The dominant light texel by texel (`dominant_texture`, on
+                # the lightmap's coordinates), in place of the vertices'.
+                dom = texture(halo.get("dominant_texture"), lightmap=True)
+                if dom:
+                    entry["textures"]["H3Dominant"] = dom
+                    sc["HasH3Dominant"] = 1.0
             sc["SpecBrightness"] = spec.get("brightness", 0.0)
             vec = entry["vectors"]
             vec["SpecPerpendicular"] = list(spec.get("perpendicular_color") or [1, 1, 1]) + [1.0]
