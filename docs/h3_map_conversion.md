@@ -417,9 +417,17 @@ test.
   `specular_coefficient`, on an opaque surface, is drawn by the masters'
   Halo 3 branch (H3Lighting) in place of CE's specular and reflection, as
   MCC's static per-pixel shader computes it. The page's light splits into
-  an ambient part and the dominant light along the incident direction (its
-  share the incident weight); the bump turns against the dominant light
-  alone. The specular is the analytic lobe (power and tint blended from
+  the dominant light and the ambient left once it is taken out: the probe's
+  irradiance is a + b (n . d), and a lone light's own constant term goes
+  with it, so the dominant light is 1.5 b at normal incidence and the
+  ambient a - 0.5 b (none at all for a lone light). The bump turns against
+  the dominant light alone. Its direction and share come from the
+  lightmap texel by texel (`h3_dominant_0.png` beside the atlas page: the
+  direction in Halo axes in rgb, the share in alpha; the masters take it
+  into tangent space as they do the eye vector). Taken from the vertices,
+  a wall's few corners give one direction across it, and its highlight
+  drew as one narrow band where MCC's spreads over the face. Surfaces lit
+  per vertex keep the vertices' direction. The specular is the analytic lobe (power and tint blended from
   head-on to glancing by `fresnel_curve_steepness`, the tint blended
   towards the albedo by `albedo_specular_tint_blend`, normalised by
   (P + 1) / 2 pi and dimmed by `analytical_anti_shadow_control` where the
