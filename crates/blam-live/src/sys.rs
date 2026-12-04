@@ -157,6 +157,8 @@ mod imp {
             len: u32,
             returned: *mut u32,
         ) -> i32;
+        fn NtSuspendProcess(process: Handle) -> i32;
+        fn NtResumeProcess(process: Handle) -> i32;
     }
 
     extern "system" {
@@ -254,6 +256,28 @@ mod imp {
                 });
             }
             Ok(Process { handle, pid })
+        }
+
+        /// Run `f` with every thread of the target suspended, so a group of
+        /// writes lands between two of its frames rather than across one.
+        /// The target resumes even if `f` fails.
+        pub fn suspended<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+            const PROCESS_SUSPEND_RESUME: u32 = 0x0800;
+            let h = unsafe { OpenProcess(PROCESS_SUSPEND_RESUME, 0, self.pid) };
+            if h == 0 {
+                return Err(Error::Open { pid: self.pid, source: io::Error::last_os_error() });
+            }
+            let status = unsafe { NtSuspendProcess(h) };
+            if status < 0 {
+                unsafe { CloseHandle(h) };
+                return Err(Error::Open { pid: self.pid, source: io::Error::other(format!("NtSuspendProcess failed: {status:#x}")) });
+            }
+            let out = f();
+            unsafe {
+                NtResumeProcess(h);
+                CloseHandle(h);
+            }
+            out
         }
 
         pub fn read(&self, addr: u64, len: usize) -> Result<Vec<u8>> {
@@ -551,6 +575,9 @@ mod imp {
 
     impl Process {
         pub fn open(_pid: u32) -> Result<Process> {
+            Err(Error::Unsupported)
+        }
+        pub fn suspended<T>(&self, _f: impl FnOnce() -> Result<T>) -> Result<T> {
             Err(Error::Unsupported)
         }
         pub fn read(&self, _addr: u64, _len: usize) -> Result<Vec<u8>> {
