@@ -195,11 +195,15 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   far side falls to `contrast.x` of the light. The default
   shader (type 0) has no such term, and its sets carry zero there.
 - **Light volumes.** The glowing columns of light an effect draws
-  (Guardian's lift beams and man cannon glow, Sandbox's tower
-  searchlights), from the scenario's effect scenery
-  (`crates/blam-cache/src/h3/light_volume.rs` has the layouts): each
-  placed object's attached effects, their `ltvl` parts at the attachment's
-  marker, along the marker's forward axis. A volume's profiles are evaluated
+  (Guardian's lift beams, man cannon glow and mini lift pads, Sandbox's
+  tower searchlights), from the scenario's effect scenery, scenery and
+  crates (`crates/blam-cache/src/h3/light_volume.rs` has the layouts):
+  each placed object's attached effects, their `ltvl` parts at every
+  instance of the marker the part's effect location names (else the
+  attachment's marker), along the marker's forward axis. Guardian's mini
+  lift is a crate whose effect names `fx_minilift_pad`, three instances:
+  read at the attachment's (empty) marker it drew one column at the
+  object's origin, and from the scenery alone none. A volume's profiles are evaluated
   at build time (thickness, colour, alpha and intensity, each a function of
   the profile's place along the volume: constants, ramps and cubic curves)
   and staged as scenery `{"tag_class": "ltvl", ...}`: a card per profile,
