@@ -979,6 +979,11 @@ local function runtimeMaterial(world, spec, name, target)
     if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_LightVolume.M_CE_LightVolume" then
         parent = resolveMesh(TRIAL_MASTERS .. "M_CE_Hidden.M_CE_Hidden")
     end
+    -- Halo 3's plasma glow (M_CE_H3Plasma) likewise: its chicago maps, which
+    -- the spec keeps beside it, on the additive master.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Plasma.M_CE_H3Plasma" then
+        parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided")
+    end
     local mid = target
     if not mid then
         if not kml or not parent then return nil, "parent material not found: " .. tostring(spec.parent) end
