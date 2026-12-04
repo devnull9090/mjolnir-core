@@ -99,6 +99,12 @@ enum LiveCommand {
     /// moved there first; with `--yaw DEGREES` (Halo's, from +x towards +y)
     /// it is turned to look level along that heading, and with `--pitch
     /// DEGREES` tilted up (positive) or down.
+    ///
+    /// With `--hold` the three place a still camera instead, with no HUD and
+    /// no first-person weapon (the biped, drawn from outside, is moved three
+    /// world units behind it); `--release` hands the view back to the
+    /// player. `--fov` sets MCC's field of view setting (degrees) and
+    /// `--vfov` the setting that renders that vertical angle.
     Mcc {
         #[arg(long, num_args = 3, allow_negative_numbers = true, value_names = ["X", "Y", "Z"])]
         goto: Option<Vec<f32>>,
@@ -107,6 +113,14 @@ enum LiveCommand {
         /// Degrees, up positive (after the heading).
         #[arg(long, allow_negative_numbers = true)]
         pitch: Option<f32>,
+        #[arg(long, conflicts_with = "release", requires_all = ["goto", "yaw"])]
+        hold: bool,
+        #[arg(long)]
+        release: bool,
+        #[arg(long, conflicts_with = "vfov")]
+        fov: Option<f32>,
+        #[arg(long)]
+        vfov: Option<f32>,
     },
     /// The string ids the running game has registered.
     StringIds {
@@ -179,11 +193,48 @@ pub fn locate_via_table(
 /// x, -y, z times 304.8 (docs/h3_map_conversion.md).
 const WU_CM: f32 = 304.8;
 
-fn mcc(pid: Option<u32>, goto: Option<Vec<f32>>, yaw: Option<f32>, pitch: Option<f32>) -> Result<()> {
+struct McCamera {
+    goto: Option<Vec<f32>>,
+    yaw: Option<f32>,
+    pitch: Option<f32>,
+    hold: bool,
+    release: bool,
+    fov: Option<f32>,
+    vfov: Option<f32>,
+}
+
+fn mcc(pid: Option<u32>, c: McCamera) -> Result<()> {
+    let McCamera { goto, yaw, pitch, hold, release, fov, vfov } = c;
     let process = match pid {
         Some(pid) => blam_live::Process::open(pid)?,
         None => blam_live::mcc::attach()?,
     };
+    let fov = vfov.map(blam_live::mcc::fov_setting_for_vertical).or(fov);
+    let setting = blam_live::mcc::fov_setting(&process, fov)?;
+    let fov_json = serde_json::json!({ "setting": setting, "vertical": blam_live::mcc::rendered_vertical_fov(setting) });
+    if release {
+        blam_live::mcc::release_camera(&process)?;
+    }
+    if hold {
+        let g = goto.unwrap_or_default();
+        let (eye, yaw, pitch) = ([g[0], g[1], g[2]], yaw.unwrap_or(0.0), pitch.unwrap_or(0.0));
+        let (yr, pr) = (yaw.to_radians(), pitch.to_radians());
+        // The biped three units behind the camera, out of the frame.
+        blam_live::mcc::teleport(&process, [eye[0] - 3.0 * yr.cos(), eye[1] - 3.0 * yr.sin(), eye[2]])?;
+        blam_live::mcc::hold_camera(&process, eye, yr, pr)?;
+        let look = [yr.cos() * pr.cos(), yr.sin() * pr.cos(), pr.sin()];
+        let [x, y, z] = eye;
+        println!(
+            "{}",
+            serde_json::json!({
+                "held": true,
+                "halo": { "eye": eye, "look": look },
+                "unreal": { "pos": [x * WU_CM, -y * WU_CM, z * WU_CM], "pitch": pitch, "yaw": -yaw },
+                "fov": fov_json,
+            })
+        );
+        return Ok(());
+    }
     if let Some(g) = goto {
         blam_live::mcc::teleport(&process, [g[0], g[1], g[2]])?;
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -196,7 +247,11 @@ fn mcc(pid: Option<u32>, goto: Option<Vec<f32>>, yaw: Option<f32>, pitch: Option
         blam_live::mcc::tilt(&process, deg.to_radians())?;
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    let pose = blam_live::mcc::pose(&process)?;
+    let held = blam_live::mcc::held_pose(&process)?;
+    let pose = match held {
+        Some(pose) => pose,
+        None => blam_live::mcc::pose(&process)?,
+    };
     let [x, y, z] = pose.eye;
     let [lx, ly, lz] = pose.look;
     // Unreal's y runs the other way, so its yaw is Halo's negated.
@@ -207,14 +262,16 @@ fn mcc(pid: Option<u32>, goto: Option<Vec<f32>>, yaw: Option<f32>, pitch: Option
         serde_json::json!({
             "halo": { "eye": pose.eye, "look": pose.look, "origin": pose.origin },
             "unreal": { "pos": [x * WU_CM, -y * WU_CM, z * WU_CM], "pitch": pitch, "yaw": yaw },
+            "fov": fov_json,
+            "held": held.is_some(),
         })
     );
     Ok(())
 }
 
 pub fn run(a: LiveArgs) -> Result<()> {
-    if let LiveCommand::Mcc { goto, yaw, pitch } = a.cmd {
-        return mcc(a.pid, goto, yaw, pitch);
+    if let LiveCommand::Mcc { goto, yaw, pitch, hold, release, fov, vfov } = a.cmd {
+        return mcc(a.pid, McCamera { goto, yaw, pitch, hold, release, fov, vfov });
     }
     let process = match a.pid {
         Some(pid) => blam_live::Process::open(pid)?,

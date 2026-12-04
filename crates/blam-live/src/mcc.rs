@@ -20,6 +20,22 @@
 //!
 //! The first-person camera stands `EYE_HEIGHT` above the biped's origin
 //! (0.62 measured against MCC's own camera, standing); a crouch lowers it.
+//!
+//! `hold_camera` swaps the local player's camera for a static one at an
+//! exact pose, with the HUD and the first-person gun gone, so a screenshot
+//! lines up with ours pixel for pixel; `release_camera` hands it back. The
+//! pieces, measured 2026-12-04 on Guardian (offsets into the same TLS
+//! block):
+//!
+//! | what | layout |
+//! |---|---|
+//! | director table | pointer at +0x188, 0x180 per user: director vtable +0x00, camera vtable +0x08, target +0x10, static pose +0x20 (position, forward, up, FOV) |
+//! | camera slots | table +0x600 + user * 0xC: type, perspective, mode |
+//! | camera scripted | byte at +0x450 |
+//! | HUD shown | pointer at +0x220, byte +0x144 |
+//!
+//! `fov_setting` reads or writes the player's field-of-view setting; the
+//! picture's vertical angle is `rendered_vertical_fov` of it.
 
 use crate::gamestate::TlsDirectory;
 use crate::tagtable::Memory;
@@ -83,6 +99,11 @@ fn read_array(m: &impl Memory, at: u64) -> Option<Array> {
 
 /// The simulation thread's arrays: the block that has `actor` and `object`.
 fn simulation_arrays(p: &Process) -> Result<Vec<Array>> {
+    simulation_block(p).map(|(_, arrays)| arrays)
+}
+
+/// The simulation thread's TLS block (its address) and its arrays.
+fn simulation_block(p: &Process) -> Result<(u64, Vec<Array>)> {
     let module = p.module_info(HALO3_DLL).map_err(|_| layout(format!("{HALO3_DLL} is not loaded: start a Halo 3 game in MCC")))?;
     let tls = TlsDirectory::read(p, module.base)?;
     let index = p.u32(tls.index_address)?;
@@ -103,7 +124,7 @@ fn simulation_arrays(p: &Process) -> Result<Vec<Array>> {
             .filter_map(|ptr| read_array(p, ptr))
             .collect();
         if ["actor", "object", "players"].iter().all(|n| arrays.iter().any(|a| a.name == *n)) {
-            return Ok(arrays);
+            return Ok((block, arrays));
         }
     }
     Err(layout("no thread's TLS block holds the actor, object and players arrays: is a game (not the menu) running?".into()))
@@ -241,4 +262,141 @@ pub fn pose(p: &Process) -> Result<Pose> {
         return Err(layout(format!("the unit's looking vector {look:?} is not a unit vector")));
     }
     Ok(Pose { eye: [origin[0], origin[1], origin[2] + EYE_HEIGHT], look, origin })
+}
+
+// The local user's director and camera, measured 2026-12-04 on Guardian
+// (Steam MCC, halo3.dll). Offsets into the simulation thread's TLS block
+// and halo3.dll RVAs; every write is preceded by a check that the layout
+// is the one measured, so another build is refused rather than written into.
+
+/// TLS slot: the director table, one 0x180-byte director per local user,
+/// then from +0x600 a 12-byte slot per user (director type, perspective,
+/// camera mode).
+const TLS_DIRECTORS: u64 = 0x188;
+/// TLS slot: the "camera scripted" byte. While it is set the game director
+/// stops choosing a camera of its own every frame.
+const TLS_CAMERA_SCRIPTED: u64 = 0x450;
+/// TLS slot: the HUD globals; the byte at +0x144 shows the HUD (the
+/// scripting command that toggles the HUD writes it).
+const TLS_HUD: u64 = 0x220;
+const HUD_SHOWN: u64 = 0x144;
+/// The game director's vtable (a director's first word).
+const GAME_DIRECTOR_VTABLE: u64 = 0x7F_B5B0;
+/// The static camera's vtable. Its update copies its own pose (position
+/// +0x20, forward +0x2C, up +0x38, field of view +0x44, director-relative)
+/// into the camera command every frame.
+const STATIC_CAMERA_VTABLE: u64 = 0x7F_B8F0;
+/// The first-person camera's vtable, the one in play when nothing is held.
+const FIRST_PERSON_CAMERA_VTABLE: u64 = 0x79_61D0;
+/// Perspective 3 and camera mode 5 (static): the first-person weapon and
+/// arms are drawn only in perspective 0.
+const STATIC_PERSPECTIVE: i32 = 3;
+const STATIC_MODE: i32 = 5;
+/// MCC's own field of view setting (degrees), per controller 0xD78 apart;
+/// the camera's default field of view reads controller 0's while fewer
+/// than two players share the screen. A camera's own field of view is not
+/// used (the static camera never sets the flag that would carry it).
+const FOV_SETTING: u64 = 0x2D3_ED70 + 0x74;
+/// The renderer draws the engine's 4:3 vertical angle times this.
+const RENDER_FOV_SCALE: f32 = 0.785;
+
+/// The vertical angle (degrees) MCC renders for its field of view setting
+/// `fov` (degrees): its 4:3 vertical angle times `RENDER_FOV_SCALE`.
+/// Measured live against settings of 60 to 110 within 0.4 degrees.
+pub fn rendered_vertical_fov(fov: f32) -> f32 {
+    let v43 = 2.0 * ((fov.to_radians() / 2.0).tan() * 0.75).atan();
+    (RENDER_FOV_SCALE * v43).to_degrees()
+}
+
+/// The setting (degrees) that renders vertical angle `vertical` (degrees).
+pub fn fov_setting_for_vertical(vertical: f32) -> f32 {
+    (2.0 * ((4.0 / 3.0) * (vertical.to_radians() / (2.0 * RENDER_FOV_SCALE)).tan()).atan()).to_degrees()
+}
+
+fn director(p: &Process) -> Result<(u64, u64, u64)> {
+    let module = p.module_info(HALO3_DLL).map_err(|_| layout(format!("{HALO3_DLL} is not loaded")))?;
+    let (block, _) = simulation_block(p)?;
+    let table = p.u64(block + TLS_DIRECTORS)?;
+    if p.u64(table)? != module.base + GAME_DIRECTOR_VTABLE {
+        return Err(layout(format!("user 0's director at {table:#x} is not the game director: another layout")));
+    }
+    Ok((module.base, block, table))
+}
+
+/// Hold the local player's view on a still camera at `eye` (Halo world
+/// units), heading `yaw` and `pitch` (radians), with no HUD and no
+/// first-person weapon. The player's biped is still drawn, from outside:
+/// move it out of the frame. Moving the camera again just rewrites it.
+pub fn hold_camera(p: &Process, eye: [f32; 3], yaw: f32, pitch: f32) -> Result<()> {
+    let (base, block, d) = director(p)?;
+    let camera = p.u64(d + 8)?;
+    let known = [STATIC_CAMERA_VTABLE, FIRST_PERSON_CAMERA_VTABLE].map(|v| base + v);
+    if !known.contains(&camera) {
+        return Err(layout(format!("the camera's vtable {camera:#x} is neither first person nor static: release it in game first")));
+    }
+    let scripted = p.u64(block + TLS_CAMERA_SCRIPTED)?;
+    if p.read(scripted, 1)?[0] != 1 {
+        p.write(scripted, &[1])?;
+        // Let a frame pass, so the director's update has stopped choosing.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let (sy, cy, sp, cp) = (yaw.sin(), yaw.cos(), pitch.sin(), pitch.cos());
+    let pose = [eye[0], eye[1], eye[2], cy * cp, sy * cp, sp, -cy * sp, -sy * sp, cp];
+    let fov = p.read(d + 0x44, 4)?;
+    let body: Vec<u8> = pose.iter().flat_map(|v| v.to_le_bytes()).chain(fov).collect();
+    p.suspended(|| {
+        if camera != base + STATIC_CAMERA_VTABLE {
+            // A fresh static camera: no target, no flags, no state.
+            p.write(d + 0x10, &(-1i32).to_le_bytes())?;
+            p.write(d + 0x14, &[0; 8])?;
+        }
+        p.write(d + 0x20, &body)?;
+        // The vtable last: until it is written the old camera runs.
+        p.write(d + 8, &(base + STATIC_CAMERA_VTABLE).to_le_bytes())?;
+        let slot: Vec<u8> = [STATIC_PERSPECTIVE, STATIC_MODE].iter().flat_map(|v| v.to_le_bytes()).collect();
+        p.write(d + 0x604, &slot)
+    })?;
+    show_hud(p, false)
+}
+
+/// Hand the view back to the player: the game director rebuilds the
+/// first-person camera itself once the scripted byte is clear.
+pub fn release_camera(p: &Process) -> Result<()> {
+    let (_, block, _) = director(p)?;
+    show_hud(p, true)?;
+    p.write(p.u64(block + TLS_CAMERA_SCRIPTED)?, &[0])
+}
+
+fn show_hud(p: &Process, shown: bool) -> Result<()> {
+    let (_, block, _) = director(p)?;
+    p.write(p.u64(block + TLS_HUD)? + HUD_SHOWN, &[shown as u8])
+}
+
+/// MCC's field of view setting (degrees), and with `set` write it first.
+/// Checked to hold a plausible angle before it is written.
+pub fn fov_setting(p: &Process, set: Option<f32>) -> Result<f32> {
+    let module = p.module_info(HALO3_DLL).map_err(|_| layout(format!("{HALO3_DLL} is not loaded")))?;
+    let at = module.base + FOV_SETTING;
+    let held = f32::from_le_bytes(p.read(at, 4)?.try_into().unwrap());
+    if !(1.0..=150.0).contains(&held) {
+        return Err(layout(format!("the field of view setting holds {held}: another layout")));
+    }
+    if let Some(v) = set {
+        p.write(at, &v.clamp(1.0, 150.0).to_le_bytes())?;
+        return Ok(v);
+    }
+    Ok(held)
+}
+
+/// The held camera's pose, if `hold_camera` holds the view: the eye, and
+/// the look along its forward vector. `None` while the player has it.
+pub fn held_pose(p: &Process) -> Result<Option<Pose>> {
+    let (base, block, d) = director(p)?;
+    let scripted = p.read(p.u64(block + TLS_CAMERA_SCRIPTED)?, 1)?[0];
+    if scripted == 0 || p.u64(d + 8)? != base + STATIC_CAMERA_VTABLE {
+        return Ok(None);
+    }
+    let b = p.read(d + 0x20, 0x18)?;
+    let eye = vec3(&b, 0);
+    Ok(Some(Pose { eye, look: vec3(&b, 0xC), origin: eye }))
 }
