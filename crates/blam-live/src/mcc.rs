@@ -199,6 +199,21 @@ pub fn face(p: &Process, yaw: f32) -> Result<()> {
     p.write(at, &yaw.to_le_bytes())
 }
 
+/// Tilt the local player's view to `pitch` (radians, up positive). The
+/// pitch follows the heading slot; it is checked against the view first,
+/// like the heading.
+pub fn tilt(p: &Process, pitch: f32) -> Result<()> {
+    let arrays = simulation_arrays(p)?;
+    let players = arrays.iter().find(|a| a.name == "players").ok_or_else(|| layout("no `players` array".into()))?;
+    let at = players.elements + CONTROL_YAW + 4;
+    let held = f32::from_le_bytes(p.read(at, 4)?.try_into().unwrap());
+    let seen = pose(p)?.look[2].clamp(-1.0, 1.0).asin();
+    if (held - seen).abs() > 0.02 {
+        return Err(layout(format!("the pitch slot holds {held}, not the view's {seen}: another layout")));
+    }
+    p.write(at, &pitch.to_le_bytes())
+}
+
 /// The first local player's view.
 pub fn pose(p: &Process) -> Result<Pose> {
     let arrays = simulation_arrays(p)?;

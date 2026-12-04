@@ -97,12 +97,16 @@ enum LiveCommand {
     /// same camera in Unreal centimetres and degrees for FlyCam. With
     /// `--goto X Y Z` (Halo world units, the camera's) the player's biped is
     /// moved there first; with `--yaw DEGREES` (Halo's, from +x towards +y)
-    /// it is turned to look level along that heading.
+    /// it is turned to look level along that heading, and with `--pitch
+    /// DEGREES` tilted up (positive) or down.
     Mcc {
         #[arg(long, num_args = 3, allow_negative_numbers = true, value_names = ["X", "Y", "Z"])]
         goto: Option<Vec<f32>>,
         #[arg(long, allow_negative_numbers = true)]
         yaw: Option<f32>,
+        /// Degrees, up positive (after the heading).
+        #[arg(long, allow_negative_numbers = true)]
+        pitch: Option<f32>,
     },
     /// The string ids the running game has registered.
     StringIds {
@@ -175,7 +179,7 @@ pub fn locate_via_table(
 /// x, -y, z times 304.8 (docs/h3_map_conversion.md).
 const WU_CM: f32 = 304.8;
 
-fn mcc(pid: Option<u32>, goto: Option<Vec<f32>>, yaw: Option<f32>) -> Result<()> {
+fn mcc(pid: Option<u32>, goto: Option<Vec<f32>>, yaw: Option<f32>, pitch: Option<f32>) -> Result<()> {
     let process = match pid {
         Some(pid) => blam_live::Process::open(pid)?,
         None => blam_live::mcc::attach()?,
@@ -186,6 +190,10 @@ fn mcc(pid: Option<u32>, goto: Option<Vec<f32>>, yaw: Option<f32>) -> Result<()>
     }
     if let Some(deg) = yaw {
         blam_live::mcc::face(&process, deg.to_radians())?;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    if let Some(deg) = pitch {
+        blam_live::mcc::tilt(&process, deg.to_radians())?;
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let pose = blam_live::mcc::pose(&process)?;
@@ -205,8 +213,8 @@ fn mcc(pid: Option<u32>, goto: Option<Vec<f32>>, yaw: Option<f32>) -> Result<()>
 }
 
 pub fn run(a: LiveArgs) -> Result<()> {
-    if let LiveCommand::Mcc { goto, yaw } = a.cmd {
-        return mcc(a.pid, goto, yaw);
+    if let LiveCommand::Mcc { goto, yaw, pitch } = a.cmd {
+        return mcc(a.pid, goto, yaw, pitch);
     }
     let process = match a.pid {
         Some(pid) => blam_live::Process::open(pid)?,
