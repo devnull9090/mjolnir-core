@@ -983,6 +983,13 @@ def main():
                 if dom:
                     entry["textures"]["H3Dominant"] = dom
                     sc["HasH3Dominant"] = 1.0
+                # And its colour (`intensity_texture`): the masters then
+                # split the light as Halo 3 does, the dominant light from it
+                # and the ambient from what is left.
+                inten = texture(halo.get("intensity_texture"), lightmap=True)
+                if dom and inten:
+                    entry["textures"]["H3Intensity"] = inten
+                    sc["HasH3Intensity"] = 1.0
             sc["SpecBrightness"] = spec.get("brightness", 0.0)
             vec = entry["vectors"]
             vec["SpecPerpendicular"] = list(spec.get("perpendicular_color") or [1, 1, 1]) + [1.0]
