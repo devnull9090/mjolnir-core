@@ -208,6 +208,38 @@ fn report(cache: &mut Cache, sbsp: u32, name: &str) -> Option<(Vec<Set>, Vec<Pla
     }
     println!("  group radius fit (furthest extent / radius), scaled: {}", quantiles(fit_scaled));
     println!("  group radius fit, unscaled: {}", quantiles(fit_unit));
+    // The same per set, under three scale laws: |q|^2 (stored), |q| and 1.
+    // The law the radii were built with sits just under 1 at its worst group.
+    let mut at = 0;
+    let mut per_set: Vec<[Vec<f32>; 4]> = vec![Default::default(); sets.len()];
+    for g in &groups {
+        let ps = &placements[at..at + g.count];
+        at += g.count;
+        if ps.is_empty() || g.radius <= 0.0 || g.set >= sets.len() {
+            continue;
+        }
+        let r = |p: &Placement| model_radius.get(p.set).and_then(|v| v.get(p.variant as usize)).copied().unwrap_or(0.0);
+        let far = |s: &dyn Fn(&Placement) -> f32| ps.iter().map(|p| len(sub(p.position, g.centre)) + s(p) * r(p)).fold(0.0, f32::max);
+        let e = &mut per_set[g.set];
+        e[0].push(far(&|p| p.scale) / g.radius);
+        e[1].push(far(&|p| p.scale.sqrt()) / g.radius);
+        e[2].push(far(&|_| 1.0) / g.radius);
+        e[3].extend(ps.iter().map(|p| p.scale));
+    }
+    for (i, e) in per_set.iter().enumerate() {
+        if e[0].is_empty() {
+            continue;
+        }
+        let mx = |v: &Vec<f32>| v.iter().copied().fold(0.0f32, f32::max);
+        let mut sc = e[3].clone();
+        sc.sort_by(f32::total_cmp);
+        let s = &sets[i];
+        println!(
+            "  set {i} fit max |q|^2 {:.3}  |q| {:.3}  1 {:.3}  median scale {:.2}  model r {:.2}  flags {:#x} type {}  {}",
+            mx(&e[0]), mx(&e[1]), mx(&e[2]), sc[sc.len() / 2],
+            model_radius[i].iter().copied().fold(0.0f32, f32::max), s.flags, s.render_type, s.tag
+        );
+    }
 
     // Surfaces.
     let coll = match collision::read(cache, sbsp) {
