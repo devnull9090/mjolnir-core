@@ -155,7 +155,7 @@ const CUBE_INTENSITY_RANGE: f32 = 256.0;
 /// 0.4231 times the probe's constant term, which is 0.4231 / (pi x 0.2821)
 /// of the irradiance that term gives; the masters weight it by the page,
 /// which holds the irradiance times the exposure (lighting.rs).
-const LEVEL_CUBE_LIGHT: f32 = 0.4231 / (std::f32::consts::PI * 0.282_095) / lighting::EXPOSURE;
+pub(crate) const LEVEL_CUBE_LIGHT: f32 = 0.4231 / (std::f32::consts::PI * 0.282_095) / lighting::EXPOSURE;
 
 /// Faces of a sky cube map, in pixels a side.
 const SKY_CUBE: usize = 64;
@@ -505,11 +505,17 @@ enum Uv1<'a> {
     PerTriangle(&'a mut dyn FnMut([u32; 3]) -> ([[f32; 2]; 3], [[f32; 3]; 3])),
 }
 
-/// The light a bump map turns against (`lighting::bump_light`), its length
-/// the weight, in Halo axes.
+/// The direction the baked light mostly comes from (towards it), its length
+/// the directional share of the light (`lighting::bump_light`'s weight), in
+/// Halo axes. The material leans it to within `lighting::BUMP_TILT` of the
+/// normal for the bump term (`incident_raw`, the masters' `IncidentRaw`)
+/// and aims the specular lobe along it as it is: Halo 3's analytical
+/// specular takes the dominant light's own direction. Leaned before
+/// staging, the lobe could only light a face seen nearly head-on, and
+/// Guardian's metal lacked MCC's broad sheen.
 fn incident(sh: &lighting::Sh, n: [f32; 3]) -> [f32; 3] {
-    let (l, w, _) = lighting::bump_light(sh, n);
-    l.map(|v| v * w)
+    let (_, w, _) = lighting::bump_light(sh, n);
+    lighting::dominant(sh).map(|v| v * w)
 }
 
 /// Where a vertex's bump light comes from.
@@ -787,6 +793,7 @@ fn stage_render(
         let extras = json!({"halo": {
             "tag_path": sh.summary["tag_path"], "shader_class": sh.class, "material": sh.key,
             "lightmap_index": page, "lightmap_texture": pages[page],
+            "incident_raw": page != PAGE_FLAT,
         }});
         let m = gltf.material(&format!("{}__lm{page}", sh.key), sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
         vertices += p.positions.len();

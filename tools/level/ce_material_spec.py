@@ -954,6 +954,29 @@ def main():
             # streaks (2026-12-03); with the bump off they match MCC's.
             if halo.get("incident_share") and sc.get("HasBump"):
                 sc["HasBump"] = 0.0
+            # Halo 3's BSP (blam-cache h3 stage, `incident_raw`): the incident
+            # direction is the dominant light's own, which the master leans
+            # towards the normal for the bump alone.
+            if halo.get("incident_raw"):
+                sc["IncidentRaw"] = 1.0
+            # Halo 3's two-lobe Phong (blam-cache h3 shader, `h3_lighting`),
+            # drawn by the masters in place of CE's specular where the
+            # incident direction is the dominant light's own.
+            h3l = s.get("h3_lighting")
+            if h3l and halo.get("incident_raw"):
+                sc["H3Lighting"] = 1.0
+                for key, param in (("normal_power", "H3NormalPower"), ("glancing_power", "H3GlancingPower"),
+                                   ("fresnel_steepness", "H3Fresnel"), ("tint_blend", "H3TintBlend"),
+                                   ("anti_shadow", "H3AntiShadow"), ("analytical", "H3Analytic"),
+                                   ("area", "H3Area"), ("coefficient", "H3SpecCoef")):
+                    sc[param] = float(h3l.get(key, 0.0))
+                sc["H3NoMask"] = 1.0 if h3l.get("no_mask") else 0.0
+                vec_h3 = entry["vectors"]
+                vec_h3["H3NormalTint"] = list(h3l.get("normal_tint") or [1, 1, 1]) + [1.0]
+                vec_h3["H3GlancingTint"] = list(h3l.get("glancing_tint") or [1, 1, 1]) + [1.0]
+                cube_scale = (s.get("reflection") or {}).get("h3_cube_scale")
+                if cube_scale is not None:
+                    sc["H3CubeScale"] = float(cube_scale)
             sc["SpecBrightness"] = spec.get("brightness", 0.0)
             vec = entry["vectors"]
             vec["SpecPerpendicular"] = list(spec.get("perpendicular_color") or [1, 1, 1]) + [1.0]

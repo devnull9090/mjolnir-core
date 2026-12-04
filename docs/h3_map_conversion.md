@@ -136,7 +136,11 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   panel relief, all in the bump maps, drew flat before this (MCC,
   2026-12-03). Per-vertex-lit instances take theirs from each vertex's own
   coefficients, and their cells on the vertex page are divided the same
-  way.
+  way. A page texel within one texel of a triangle takes that triangle's
+  light (its normal, the texel's own coefficients) even where its centre
+  falls just outside: a thin chart (a wall's base strip) otherwise left its
+  edge rows to the hole fill, which took the next chart's light, and
+  Guardian's wall bases drew a blue band lit from below.
 - **Decals.** Placed decals (scenario +0x348) from their decal systems
   (`decs`), each decal's own render method giving the base map, its radius
   times the bitmap's aspect the long side. Multiply decals are baked to
@@ -150,12 +154,31 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   rotation's left (y) axis and its v along minus forward: laid along plus
   left, every decal turned half round and Guardian's streaks dripped
   upward (Guardian's long water stain beside the gold lift crossed the
-  corridor when laid along world x). 235 of guardian's 237. The multiply
+  corridor when laid along world x). 235 of guardian's 237. A decal is
+  left off a surface turned further from its projection than the decal
+  definition's cull angle (+0x64, degrees; the clamp angle is +0x60);
+  Guardian's are 40 to 90 and cull none. The engine draws a decal only on
+  the geometry inside its box, so each quad is cropped to the part with a
+  surface within 0.3 m under it (a 12 x 12 sample of the hit face's
+  normal), its texture transform cut to match: Guardian's 4.9 m water
+  stain on a pillar's front smeared over the air beside the pillar. The
+  crop's v direction (the plane's v against its local y) follows the
+  orientation above but has not been checked on an asymmetric decal. The multiply
   stains still draw darker than MCC's (a stain's core keeps about 0.05 of
   the wall's light against MCC's 0.23): the tag multiplies the albedo
   before lighting and leaves specular alone, where the black overlay
   darkens the whole lit pixel, and Unreal decals with our own materials
   fail the game's pipeline.
+- **Decorators.** The BSP's decorator sets (`dctr`: ferns, creepers,
+  vines) and their instances (`crates/blam-cache/src/h3/decorator.rs`):
+  each instance a 16-bit position in its group's box and a quaternion of
+  four bytes that is not unit length, its squared length the instance's
+  scale. They are merged into the level geometry by material, lit from
+  the page under them, alpha-tested at 0.5 on mips that keep the top
+  level's share of texels past the cut (a box-filtered mip averaged the
+  thin fronds below it and the ferns vanished a few metres out). Guardian:
+  6533 instances. MCC's ferns still look denser; the per-set shader
+  constants (a colour and two more vectors) are not read.
 - **Fog.** The sky entry's `outdoor_fog`, from the atmosphere's first
   setting, as the engine scatters it: the stored coefficients already
   carry their multipliers; each thins with height above the setting's sea
@@ -389,6 +412,29 @@ test.
   Under the broad lobe their glyph panels lit up whole (the glyphs are in
   the base map's specular mask), where MCC shows them only inside a small
   highlight; 64 of its 68 specular materials now take the tight lobe.
+- **Two-lobe Phong** (`h3_lighting`): on the BSP, a `two_lobe_phong`
+  material that masks by the diffuse's alpha or not at all, with a positive
+  `specular_coefficient`, on an opaque surface, is drawn by the masters'
+  Halo 3 branch (H3Lighting) in place of CE's specular and reflection, as
+  MCC's static per-pixel shader computes it. The page's light splits into
+  an ambient part and the dominant light along the incident direction (its
+  share the incident weight); the bump turns against the dominant light
+  alone. The specular is the analytic lobe (power and tint blended from
+  head-on to glancing by `fresnel_curve_steepness`, the tint blended
+  towards the albedo by `albedo_specular_tint_blend`, normalised by
+  (P + 1) / 2 pi and dimmed by `analytical_anti_shadow_control` where the
+  light is mostly ambient, the ambient being what is left once the dominant
+  light, its own constant term included, is taken out of the probe; with
+  that term counted as ambient, Guardian's walls dimmed their lobe to a
+  twentieth and showed no highlight) at `analytical_specular_contribution`, plus
+  the baked light along the reflection at `area_specular_contribution`,
+  times `specular_coefficient`; the cube is weighted by the tint times
+  that reflected light. All of it adds to the diffuse in linear light. The
+  mask is the albedo's alpha, the base's times the detail's, so the detail
+  keeps its alpha (CE's path forces it opaque). Guardian's wall glyphs sit
+  where the detail alpha is low: with it forced opaque, and the reflection
+  four times MCC's, they shone as brightly as the bare metal around them.
+  Placed objects keep CE's path.
 - **Environment map**: `per_pixel` with a real `environment_map` cube → CE's
   reflection, the cube's faces tinted by `env_tint_color`'s hue, its
   luminance the brightness (at most 1). `dynamic` (1,806 tags) has no cube
@@ -400,10 +446,19 @@ test.
   grey walls, as MCC does, where the sky cube it replaced lit indoor trim
   bright blue. A map without level cubemaps gets a 64-texel cube baked from
   the sky's own light samples (`h3_sky_cube__c<tint>__face<k>.png`, on the
-  page scale). Either is tinted by the hue of `env_tint_color`, its
+  page scale). A sky cube is tinted by the hue of `env_tint_color`, its
   brightness that tint's luminance times
   `environment_map_specular_contribution` (Sandbox's copper trim: orange,
-  5). The cubes' alpha (a per-texel intensity) is not applied.
+  5). A level cube texel's radiance is its colour times its alpha times
+  256, as the engine decodes both cubes it blends (Guardian's alpha sits
+  near 0.06); the faces carry that radiance times the tint, the
+  contribution and `specular_coefficient`, and the masters weight the
+  reflection by the page under it (the engine weights it by the baked
+  light along it, 0.4231 times the probe's constant term). Guardian's
+  metal walls still reflect about four times MCC's (their glyph pattern,
+  which is the reflection's mask, reads where MCC's is faint): the
+  masters' reflection is CE's, a blend of the cube and its eighth power
+  by the specular colours, not Halo 3's.
 - **Alpha-blended surfaces the light falls on** (a lit material model, no
   self-illumination: chain-link fences, palm fronds, signs) → `shad` cut at
   half the base's alpha. CE's chicago is unlit and would draw them at full
@@ -428,7 +483,16 @@ test.
   - `plasma`: noise A (in `color_medium` x intensity) x noise B x the alpha
     mask.
 
-  A halogram's `edge_fade` fades it edge-on (fade mode 2).
+  A halogram's `edge_fade` fades it edge-on (fade mode 2). A
+  `multilayer_additive` glow (Guardian's weapon-holder holograms)
+  averages `4 x layers_of_4` samples of its map stepped along the view
+  (weighted `depth_darken^k`), raises the average to `layer_contrast` and
+  adds it in the glow's colour and intensity. Head-on the samples
+  coincide, so each texel is baked as `(k x map)^contrast x colour x
+  intensity` in linear terms (`k` the weights' sum over the sample count):
+  the power leaves the map's dim fill all but black and its outlines
+  bright, where a plain glow at the 8-bit gain saturated the fill into a
+  solid icon. The parallax lines seen off-axis are not reproduced.
 - **Glass** (`material_model` glass, any blend but opaque) → `sgla`: the base
   tinted by `albedo_color` as the diffuse, the bump map, and the per-pixel
   environment map as the reflection.
@@ -560,6 +624,26 @@ object or scenario input or range is not driven by time and stays still.
   the bounds are not used. Turning Unreal's filmic curve on as well made
   the shade darker and the texture grain stronger. Zanzibar and the other
   maps are not compared.
+- **Display curve.** MCC's final composite (its DX11 pixel shader) adds
+  the bloom, then per channel `y = 1.5 m - 0.5 m^3` with `m = min(x, 1)`,
+  then looks the result up in a colour grading table that Guardian's
+  camera FX leave empty; the empty table holds texel i as trunc(i/16 x
+  255), so it scales by about 0.9375. A gamma pass (power 1/2.4) most
+  likely follows; that it runs on the main view is not proven. Every
+  Halo 3 level's post-process takes this as a colour grading LUT
+  (`T_H3_DisplayLUT`, built in `build_ce_materials.py`, set by the loader
+  from `environment.post.color_grading_lut`) with the frame scaled by
+  0.31: the best fit to MCC's screen over Guardian's nine judge views
+  (log error 0.34 against 0.50 for the linear display, 0.44 with an sRGB
+  encode in place of the power). The scale goes into every material's
+  `DisplayGain` (`gen_ce_level.py h3_display_gain`, 0.31^-1/2.2 over the
+  camera target's own gain): the masters cancel the camera's exposure, so
+  an exposure bias moves only Unreal-lit actors and fog, which take it
+  as well. Before it our midtones drew 2 to 2.5
+  times MCC's while the darks matched. Guardian's bloom (10% of all light
+  past a knee at 1, the blurred sum at 0.1) is not reproduced. The
+  composite makes colours slightly less saturated, so MCC's more saturated
+  teal comes from the lightmaps or materials.
 - **Per-face light on instances.** A Guardian pillar (eye -3.6, -19.5,
   17.44, facing -y) draws its angled face bluish and its side face dark,
   where MCC lights both alike. The per-vertex light is in world space (the

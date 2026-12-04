@@ -2028,6 +2028,15 @@ local function spawnEnvironment(world)
             set("exposure_bias", "AutoExposureBias", (post.exposure_bias or 0.0) - math.log(k, 2))
             set("local_exposure", "LocalExposureHighlightContrastScale", post.local_exposure)
             set("local_exposure", "LocalExposureShadowContrastScale", post.local_exposure)
+            -- A display curve as a colour grading table (Halo 3 maps: MCC's
+            -- final composite, build_ce_materials.h3_display_lut_rows).
+            if type(post.color_grading_lut) == "string" then
+                local lut = resolveMesh(post.color_grading_lut)
+                if lut then
+                    set("color_grading_lut", "ColorGradingLUT", lut)
+                    set("color_grading_lut", "ColorGradingIntensity", 1.0)
+                end
+            end
             -- The CE masters write ambient occlusion 0 (they hold their own
             -- ambient in the emissive). Where Lumen cannot run (no hardware
             -- ray tracing: a GTX 1080 Ti), the renderer multiplies the whole

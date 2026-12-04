@@ -129,17 +129,49 @@ def multiply_by(g, factor):
 
 def write_png(path, rgba, size=4):
     """A size x size PNG of one colour, written without any imaging library."""
-    row = b"\0" + bytes(rgba) * size
-    raw = zlib.compress(row * size)
+    write_png_rows(path, [bytes(rgba) * size] * size, size)
+
+
+def write_png_rows(path, rows, width):
+    """An RGBA8 PNG from its rows of bytes, without any imaging library."""
+    raw = zlib.compress(b"".join(b"\0" + r for r in rows))
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
 
     with open(path, "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n")
-        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)))
+        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", width, len(rows), 8, 6, 0, 0, 0)))
         f.write(chunk(b"IDAT", raw))
         f.write(chunk(b"IEND", b""))
+
+
+def h3_display_lut_rows():
+    """Halo 3 MCC's final composite as an Unreal colour grading LUT (16
+    slices of 16 x 16 side by side: red across a slice, green down it, blue
+    by slice). Unreal looks the table up with the sRGB-encoded colour and
+    shows what it holds as sRGB-encoded, so each texel holds MCC's encoded
+    output for the linear colour its coordinates encode: per channel
+    m = min(x, 1), y = 0.9375 (1.5 m - 0.5 m^3) (the composite's cubic
+    shoulder, then its fallback grading table, which reads texel i as
+    trunc(i/16 x 255)), shown as y^(1/2.4) (its gamma pass)."""
+    def srgb_to_linear(s):
+        return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
+
+    def shown(i):
+        m = min(srgb_to_linear(i / 15.0), 1.0)
+        y = 0.9375 * (1.5 * m - 0.5 * m ** 3)
+        return int(round(max(y, 0.0) ** (1.0 / 2.4) * 255.0))
+
+    table = [shown(i) for i in range(16)]
+    rows = []
+    for g in range(16):
+        row = bytearray()
+        for b in range(16):
+            for r in range(16):
+                row += bytes((table[r], table[g], table[b], 255))
+        rows.append(bytes(row))
+    return rows
 
 
 def write_cube_dds(path, faces_bgra, size):
@@ -201,6 +233,18 @@ def build_defaults():
     ce_texture_settings(cube)
     eal.save_loaded_asset(cube)
     out["T_CE_BlackCube"] = cube
+    # Halo 3 maps' display curve (MJOLNIRLevelLoader environment.post
+    # color_grading_lut): read as it is stored, one texel per entry.
+    file = os.path.join(scratch, "T_H3_DisplayLUT.png")
+    write_png_rows(file, h3_display_lut_rows(), 256)
+    lut = import_texture(file, ROOT, "T_H3_DisplayLUT")
+    ce_texture_settings(lut)
+    lut.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+    lut.set_editor_property("lod_group", unreal.TextureGroup.TEXTUREGROUP_COLOR_LOOKUP_TABLE)
+    lut.set_editor_property("address_x", unreal.TextureAddress.TA_CLAMP)
+    lut.set_editor_property("address_y", unreal.TextureAddress.TA_CLAMP)
+    eal.save_loaded_asset(lut)
+    out["T_H3_DisplayLUT"] = lut
     return out
 
 
@@ -405,7 +449,19 @@ bool bumpIsMask = BumpIsSpecMask > 0.5;
 float3 N = BumpN;
 float3 L = Incident.rgb * 2.0 - 1.0;
 L *= rsqrt(max(dot(L, L), 1e-8));
-float bumpTerm = lerp(1.0, saturate(dot(N, L)), IncidentWeight);
+// Halo 3's (IncidentRaw): L is the dominant light's own direction, which
+// the specular lobe below aims along; the bump turns against it leaned to
+// within 30 degrees of the normal (blam-cache lighting::bump_light, whose
+// unbumped term the page was divided by).
+float3 Lb = L;
+if (IncidentRaw > 0.5)
+{
+    float2 side = L.xy;
+    float sl = length(side);
+    float tilt = min(acos(clamp(L.z, -1.0, 1.0)), 0.5235988);
+    Lb = sl > 1e-5 ? float3(side / sl * sin(tilt), cos(tilt)) : float3(0.0, 0.0, 1.0);
+}
+float bumpTerm = lerp(1.0, saturate(dot(N, Lb)), IncidentWeight);
 float3 lm = HasLightmap > 0.5 ? Lightmap.rgb : 1.0.xxx;
 // The level's baked corners (lightmap_bake: red, on the lightmap's UVs),
 // which CE's lightmaps are too coarse to hold.
@@ -451,7 +507,57 @@ float3 frame = light * (detailAfter ? B : T);
 
 float frameAlpha = (HasBump > 0.5 ? Bump.a : 1.0) * specMask;
 float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
-if (SpecLightmap > 0.5)
+// Halo 3's two-lobe Phong (H3Lighting; MCC's static per-pixel pixel shader,
+// docs/h3_map_conversion.md "Shaders"). The page's light splits into an
+// ambient part and a dominant light along L (its directional share w);
+// the bump turns against the dominant light alone, and the specular, the
+// lightmap's light along the reflection and the cube are added to the
+// diffuse in linear light. MCC's light before albedo is the page's over
+// 0.6 pi; its terms are drawn here at our diffuse's scale (x 0.6 pi / 0.8).
+bool h3 = H3Lighting > 0.5 && IncidentRaw > 0.5 && !model;
+if (h3)
+{
+    float w = saturate(IncidentWeight);
+    float3 albL = pow(saturate(T), 2.2);
+    // The baked light before the page's division by the flat bump term.
+    float3 Ld = pow(saturate(lm * lerp(1.0, Lb.z, w)), 2.2);
+    float nl0 = max(L.z, 0.1);
+    float3 Aw = (1.0 - w) * Ld;
+    float3 Dw = w * Ld / nl0;
+    float3 lightL = Aw + Dw * saturate(dot(N, L));
+    float3 diffuseL = albL * pow(saturate(pow(lightL, 1.0 / 2.2) * MaterialColor + S), 2.2);
+    const float toMcc = 1.0 / (0.6 * 3.14159265);
+    const float fromMcc = 0.6 * 3.14159265 / 0.8;
+    float3 Am = Aw * toMcc;
+    float3 Dm = Dw * toMcc / 0.281;
+    float3 V = Eye * rsqrt(max(dot(Eye, Eye), 1e-8));
+    float nv = saturate(dot(N, V));
+    float fr = pow(1.0 - nv, H3Fresnel);
+    float P = lerp(H3NormalPower, H3GlancingPower, fr);
+    float3 tint = lerp(lerp(H3NormalTint, H3GlancingTint, fr), albL, H3TintBlend);
+    float3 Rv = 2.0 * nv * N - V;
+    float rl = dot(Rv, L);
+    // The anti-shadow weighs the ambient left once the dominant light is
+    // taken out of the probe (its own constant term, 0.282 of it, too),
+    // over the dominant light: w is b / (a + b) of the irradiance, so the
+    // probe's constant over its linear part is 1.1547 (1 - w) / w and that
+    // residual is 0.5642 (1 - w) / w - 0.282, nothing for a lone light.
+    // Counted with the dominant light's own constant, Guardian's walls
+    // dimmed their lobe to a twentieth and showed no highlight.
+    float a = max(0.5642 * (1.0 - w) / max(w, 1e-3) - 0.282, 0.0);
+    float anti = pow(saturate(1.0 - a * a / ((0.282 + a) * (0.282 + a) + 0.2387)), 100.0 * H3AntiShadow);
+    float3 analytic = Dm * tint * pow(saturate(rl), P) * (P + 1.0) / 6.2831853 * anti;
+    float3 shr = 1.5 * Am + Dm * (0.1194 + 0.1859 * rl);
+    float mask = H3NoMask > 0.5 ? 1.0 : specMask;
+    float3 specL = mask * H3SpecCoef * (H3Analytic * analytic + H3Area * max(tint * shr, 0.0));
+    // The cube holds radiance times the tint, contribution and coefficient
+    // (and blam-cache's LEVEL_CUBE_LIGHT), drawn at ReflPerp.
+    float3 envL = 0.0.xxx;
+    if (HasReflection > 0.5)
+        envL = pow(saturate(Cube.rgb), 2.2) * pow(max(ReflPerp, 1.0), 2.2) * H3CubeScale * mask * max(tint * shr, 0.001);
+    frame = pow(max(diffuseL + (specL + envL) * fromMcc, 0.0), 1.0 / 2.2);
+}
+if (SpecLightmap > 0.5 && !h3)
 {
     float3 Et = Eye * rsqrt(max(dot(Eye, Eye), 1e-8));
     float ne = dot(N, Et);
@@ -464,7 +570,7 @@ if (SpecLightmap > 0.5)
     if (bumpIsMask && HasBump > 0.5) spec *= Bump.rgb;
     frame += saturate(spec) * frameAlpha;
 }
-if (HasReflection > 0.5)
+if (HasReflection > 0.5 && !h3)
 {
     float3 Vn = VertexN * rsqrt(max(dot(VertexN, VertexN), 1e-8));
     float3 Bn = BumpW * rsqrt(max(dot(BumpW, BumpW), 1e-8));
@@ -1760,10 +1866,15 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                            ("ReflPerp", 0.0), ("ReflPara", 0.0), ("HasMulti", 0.0), ("ModelShader", 0.0),
                            ("DetailMask", 0.0), ("DetailAfter", 0.0), ("ModelCC", 0.0),
                            ("HasModelSelfIllum", 0.0), ("ObjectPage", 0.0), ("ReflFalloff", 0.0),
-                           ("ReflCutoff", 0.0), ("SelfIllumAdd", 0.0)):
+                           ("ReflCutoff", 0.0), ("SelfIllumAdd", 0.0), ("IncidentRaw", 0.0),
+                           ("H3Lighting", 0.0), ("H3NormalPower", 30.0), ("H3GlancingPower", 10.0),
+                           ("H3Fresnel", 5.0), ("H3TintBlend", 0.0), ("H3AntiShadow", 0.0),
+                           ("H3Analytic", 0.5), ("H3Area", 0.05), ("H3SpecCoef", 1.0), ("H3NoMask", 0.0),
+                           ("H3CubeScale", 1.0)):
         inputs.append((pname, g.scalar(pname, default), ""))
     for pname, default in (("MaterialColor", (1, 1, 1, 1)), ("SpecParallel", (1, 1, 1, 1)),
                            ("SpecPerpendicular", (1, 1, 1, 1)),
+                           ("H3NormalTint", (1, 1, 1, 1)), ("H3GlancingTint", (1, 1, 1, 1)),
                            ("SelfOn0", (0, 0, 0, 1)), ("SelfOff0", (0, 0, 0, 1)), ("SelfAnim0", (0, 0, 0, 0)),
                            ("SelfOn1", (0, 0, 0, 1)), ("SelfOff1", (0, 0, 0, 1)), ("SelfAnim1", (0, 0, 0, 0)),
                            ("SelfOn2", (0, 0, 0, 1)), ("SelfOff2", (0, 0, 0, 1)), ("SelfAnim2", (0, 0, 0, 0))):

@@ -402,16 +402,22 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
     // authored mask, and the tints are not black. CE's mask also takes the
     // bump's and primary detail's alpha, so those go in at alpha 1.
     let specular = specular(sh, base_t, alpha_mode, st);
-    let opaque_alpha = |st: &mut dyn Stager, t: Option<&ShaderTexture>| -> Option<String> {
+    // Halo 3's own two-lobe Phong, which the masters draw on the BSP in
+    // place of CE's specular. Its mask is the albedo's alpha, the base's
+    // times the detail's, so the detail keeps its alpha: forced opaque,
+    // Guardian's wall glyphs (where the detail alpha is low) shone as
+    // brightly as the bare metal around them.
+    let h3_lighting = h3_lighting(sh, alpha_mode);
+    let opaque_alpha = |st: &mut dyn Stager, t: Option<&ShaderTexture>, keep: bool| -> Option<String> {
         let t = t?;
-        if specular.is_some() {
+        if specular.is_some() && !keep {
             st.mapped(t, "__a255", &mut |img| img.rgba.chunks_exact_mut(4).for_each(|p| p[3] = 255))
         } else {
             st.texture(t)
         }
     };
-    let detail = opaque_alpha(st, detail_t);
-    let bump = opaque_alpha(st, bump_t);
+    let detail = opaque_alpha(st, detail_t, h3_lighting.is_some());
+    let bump = opaque_alpha(st, bump_t, false);
     let micro = micro_t.and_then(|t| st.texture(t));
     let mut summary = json!({
         "shader_class": "shad",
@@ -439,6 +445,9 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
     }
     if let Some(r) = reflection(sh, st) {
         summary["reflection"] = r;
+    }
+    if let Some(h) = h3_lighting {
+        summary["h3_lighting"] = h;
     }
     let sc = scroll(sh, "base_map");
     if base_t.is_some() && (sc[0].is_some() || sc[1].is_some()) {
@@ -533,6 +542,41 @@ fn specular(sh: &Shader, base: Option<&ShaderTexture>, alpha_mode: &str, st: &mu
     authored.then_some((facing, glancing, brightness))
 }
 
+/// The two-lobe Phong terms the masters' Halo 3 branch draws (H3Lighting),
+/// or `None`: a `two_lobe_phong` material whose specular mask is the
+/// albedo's alpha or none at all, with a positive coefficient, on an opaque
+/// surface (an alpha-tested base's alpha is its cut, not a mask). Absent
+/// constants take the template's defaults.
+fn h3_lighting(sh: &Shader, alpha_mode: &str) -> Option<Value> {
+    if sh.option("material_model") != Some("two_lobe_phong") || alpha_mode != "OPAQUE" {
+        return None;
+    }
+    let no_mask = match sh.option("specular_mask").unwrap_or("no_specular_mask") {
+        "no_specular_mask" => true,
+        "specular_mask_from_diffuse" => false,
+        _ => return None,
+    };
+    let one = |n: &str, d: f32| sh.constant(n).map_or(d, |c| c[0]);
+    let coefficient = one("specular_coefficient", 0.0);
+    if !(coefficient > 0.0) {
+        return None;
+    }
+    let tint = |n: &str| sh.constant(n).map_or([1.0; 3], |c| [c[0], c[1], c[2]]);
+    Some(json!({
+        "normal_power": one("normal_specular_power", 10.0),
+        "glancing_power": one("glancing_specular_power", 10.0),
+        "normal_tint": tint("normal_specular_tint"),
+        "glancing_tint": tint("glancing_specular_tint"),
+        "fresnel_steepness": one("fresnel_curve_steepness", 5.0),
+        "tint_blend": one("albedo_specular_tint_blend", 0.0),
+        "anti_shadow": one("analytical_anti_shadow_control", 0.0),
+        "analytical": one("analytical_specular_contribution", 0.5).max(0.0),
+        "area": one("area_specular_contribution", 0.05).max(0.0),
+        "coefficient": coefficient,
+        "no_mask": no_mask,
+    }))
+}
+
 /// Self-illumination into the summary's `self_illum`.
 ///
 /// - `3_channel_self_illum`: the map's red, green and blue are three
@@ -616,6 +660,7 @@ fn reflection(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
     // specular coefficient, all linear, so the cube carries them.
     let coefficient = sh.constant("specular_coefficient").map_or(1.0, |c| c[0].max(0.0));
     let level = if mode == Some("dynamic") { st.level_cube(tint.map(|v| v * contribution * coefficient)) } else { None };
+    let from_level = level.is_some();
     let (faces, brightness) = if let Some(level) = level {
         level
     } else if mode == Some("dynamic") {
@@ -626,8 +671,14 @@ fn reflection(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
     if brightness <= 1e-3 {
         return None;
     }
+    // What the two-lobe Phong branch (`h3_lighting`) multiplies the drawn
+    // cube by to get Halo 3's reflection before its light term: a level
+    // cube carries the tint, contribution and coefficient over its
+    // radiance, so only the masters' light weight comes off; a tag or sky
+    // cube carries the tint alone.
+    let h3_scale = if from_level { 1.0 / super::stage::LEVEL_CUBE_LIGHT } else { contribution * coefficient };
     Some(json!({"cube_map": faces, "type": 1, "perp_brightness": brightness, "para_brightness": brightness,
-                "lightmap_brightness_scale": 0.0}))
+                "lightmap_brightness_scale": 0.0, "h3_cube_scale": h3_scale}))
 }
 
 /// `multilayer_additive` self-illumination (Guardian's weapon-holder

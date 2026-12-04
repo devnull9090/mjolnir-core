@@ -279,6 +279,22 @@ def h2_fog_fill(staging, to_ue):
             "color": [round(srgb_to_linear(c), 6) for c in p["color"]]}
 
 
+# Halo 3 MCC's final composite, which every Halo 3 frame goes through: per
+# channel y = 0.9375 (1.5 m - 0.5 m^3), m = min(x, 1), shown as y^(1/2.4)
+# (MJOLNIRMaterials T_H3_DisplayLUT). The power lifts the darks against
+# sRGB and the cubic takes the highlights down, so the same frame needs less
+# light: 0.31 of it fits MCC's screen best over Guardian's nine judge views
+# (brightness bins, 2026-12-03; log error 0.34 against the linear display's
+# 0.50, whose midtones drew 2 to 2.5 times MCC's; an sRGB encode in place of
+# the power fits at 0.44), and set live on Guardian it took the corridor
+# views from 0.4 of ours to 0.7-1.0. The masters cancel the camera
+# exposure, so they take it through `DisplayGain` (h3_display_gain); the
+# exposure bias carries it to what Unreal lights (players, weapons, fog).
+H3_DISPLAY_SCALE = 0.31
+H3_DISPLAY = {"color_grading_lut": "/Game/MJOLNIR/CE/T_H3_DisplayLUT.T_H3_DisplayLUT",
+              "exposure_bias": round(math.log2(H3_DISPLAY_SCALE), 2)}
+
+
 # The camera target (log2 screen brightness) our Halo 3 frame matches MCC's
 # at: Guardian's, whose floors drew as MCC's (2026-12-03). Outside the
 # range, a target is taken as no auto exposure (Chill Out's -16.6).
@@ -296,13 +312,14 @@ def h3_display_gain(placement):
     colour, against 1.4 measured on its floor and 1.4-2.0 over its surfaces
     in MCC. A lightmap page cannot pass 1, so this is the only headroom a
     surface has to be brighter than its albedo. Unreal-lit actors (players,
-    weapons, vehicles) do not take it."""
+    weapons, vehicles) do not take it. The display curve's scale
+    (H3_DISPLAY_SCALE) goes in with it."""
     sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
     t = ((sky or {}).get("h3_camera") or {}).get("target_log2")
-    if not isinstance(t, (int, float)) or not H3_TARGET_RANGE[0] <= t <= H3_TARGET_RANGE[1]:
-        return None
-    gain = 2.0 ** ((t - H3_REFERENCE_TARGET) / 2.2)
-    return None if abs(gain - 1.0) < 0.01 else round(1.0 / gain, 4)
+    gain = 1.0
+    if isinstance(t, (int, float)) and H3_TARGET_RANGE[0] <= t <= H3_TARGET_RANGE[1]:
+        gain = 2.0 ** ((t - H3_REFERENCE_TARGET) / 2.2)
+    return round(H3_DISPLAY_SCALE ** (-1.0 / 2.2) / gain, 4)
 
 
 H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
@@ -913,6 +930,8 @@ DECAL_QUAD = "/Engine/BasicShapes/Plane.Plane"  # 100 cm square, facing +Z
 DECAL_MATERIAL = "/Game/MJOLNIR/CE/M_CE_TransparentAlphaTwoSided.M_CE_TransparentAlphaTwoSided"
 DECAL_ADD_MATERIAL = "/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided"
 DECAL_LIFT = 1.0  # cm off the surface
+DECAL_CROP_GRID = 12  # samples a side when cropping a decal to its face
+DECAL_CROP_DEPTH = 0.3  # m either side of the quad a surface counts as under it
 
 
 def closest_on_triangles(p, a, b, c):
@@ -1059,6 +1078,34 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
         size = float(d.get("radius") or 0.5) * 2 * unit
         aspect = float(d.get("aspect") or 1.0)
         sx, sy = (size, size * aspect) if aspect <= 1.0 else (size / aspect, size)
+        # Halo 3 draws a decal only on the surface inside its box; a flat
+        # quad bigger than the face it lies on hangs past the face's edge
+        # (Guardian's 4.9 m water stain on a pillar's front smeared across
+        # the air beside it). Keep the part with a surface under it (within
+        # DECAL_CROP_DEPTH, so uneven ground keeps its whole decal).
+        xform = [1.0, 1.0, 0.0, 0.0]
+        if hit:
+            xg, yg = np.array([x[0], x[2], x[1]]), np.array([y[0], y[2], y[1]])
+            span = np.linalg.norm(gap, axis=1) < max(3.0, 0.75 * max(sx, sy))
+            w0, w1, w2 = tris[span, 0], tris[span, 1] - tris[span, 0], tris[span, 2] - tris[span, 0]
+            wn = nrm[span]
+            steps = (np.arange(DECAL_CROP_GRID) + 0.5) / DECAL_CROP_GRID - 0.5
+            on = np.zeros((DECAL_CROP_GRID, DECAL_CROP_GRID), dtype=bool)
+            for a, fa in enumerate(steps):
+                for b, fb in enumerate(steps):
+                    sp = g + xg * fa * sx + yg * fb * sy + ng * DECAL_CROP_DEPTH
+                    k, tt = ray_hit(w0, w1, w2, sp, -ng)
+                    on[a, b] = k is not None and tt < 2 * DECAL_CROP_DEPTH and abs(float(wn[k] @ ng)) > 0.5
+            if on.any() and not on.all():
+                ia, ib = np.where(on.any(axis=1))[0], np.where(on.any(axis=0))[0]
+                cell = 1.0 / DECAL_CROP_GRID
+                ax0, ax1 = steps[ia[0]] - cell / 2, steps[ia[-1]] + cell / 2
+                by0, by1 = steps[ib[0]] - cell / 2, steps[ib[-1]] + cell / 2
+                cx, cy, wx, wy = (ax0 + ax1) / 2, (by0 + by1) / 2, ax1 - ax0, by1 - by0
+                pos = pos + (x * cx * sx + y * cy * sy) * 100.0
+                # The plane's u runs along local x, its v against local y.
+                xform = [wx, wy, cx + 0.5 - wx / 2, 0.5 - cy - wy / 2]
+                sx, sy = sx * wx, sy * wy
         t = asset_name("T_", os.path.splitext(d["texture"])[0])
         # Max and add layers add; multiplies come baked for alpha blending.
         blend = 3 if int(d.get("blend_function") or 0) == 3 else 0
@@ -1069,7 +1116,7 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
                                    "textures": {"Map0": f"{texture_root}/{t}.{t}"},
                                    "scalars": {"StageCount": 1, "ChicagoFlags": 0.0, "BlendFunction": float(blend),
                                                "FadeMode": 0.0},
-                                   "vectors": {"Stage0Xform": [1.0, 1.0, 0.0, 0.0],
+                                   "vectors": {"Stage0Xform": [round(float(v), 4) for v in xform],
                                                "StageColorFunctions": [0, 0.0, 0.0, 0.0],
                                                "StageAlphaFunctions": [0, 0.0, 0.0, 0.0]}}]})
     return out
@@ -2449,7 +2496,8 @@ def main():
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,
-                                 "manual_exposure": True, "exposure_bias": 0.0, "local_exposure": 1.0}},
+                                 "manual_exposure": True, "exposure_bias": 0.0, "local_exposure": 1.0,
+                                 **(H3_DISPLAY if source == "halo3_mcc" else {})}},
         "blam": {
             "clear": ({**blank["blam"]["clear"],
                        "blocks": blank["blam"]["clear"].get("blocks", []) + CANVAS_MISSION_BLOCKS}
@@ -2490,7 +2538,7 @@ def main():
                 if (isinstance(mat, dict) and (mat.get("scalars") or {}).get("FogDensity")
                         and "/M_CE_Environment" in str(mat.get("parent", ""))):
                     mat["scalars"]["FogDensity"] = 0.0
-    gain = h3_display_gain(placement)
+    gain = h3_display_gain(placement) if source == "halo3_mcc" else None
     if gain:
         for item in decor:
             for mat in item.get("materials") or []:
