@@ -343,7 +343,7 @@ H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
 H3_HAZE_GAIN = math.pi / H3_EXPOSURE
 
 
-def h3_haze(placement, to_ue):
+def h3_haze(placement, to_ue, sun_intensity=8.0):
     """A Halo 3 atmosphere (`skya`, the sky entry's `h3_atmosphere`) as
     `environment.haze`, or None.
 
@@ -406,7 +406,14 @@ def h3_haze(placement, to_ue):
     g = max(min(atm.get("sun_phase", 0.0) or 0.0, 0.95), 0.0)
     mie_share = luma(atm["mie"]) / max(luma(atm["mie"]) + luma(atm["rayleigh"]), 1e-9)
     amp, exponent = h3_sun_lobe(g)
-    glow = [c * amp * mie_share for c in color]
+    # Times the level's sun intensity, which the loader divides out with
+    # the light scale (`sun_relative`): Unreal's directional inscattering
+    # does not take that intensity, measured live on Guardian (2026-12-04).
+    # Divided out, the glow added nothing and the haze stood flat where
+    # MCC's brightens 1.6 times from the horizon up towards the sun; given
+    # back, the haze 42 to 76 degrees off the sun came within a tenth of
+    # MCC's from top to bottom of the frame.
+    glow = [c * amp * mie_share * sun_intensity for c in color]
     return {
         "color": [round(c, 6) for c in color],
         "density": mie_density, "falloff": mie_falloff, "height": round(sea_cm, 1),
@@ -2508,12 +2515,13 @@ def main():
         # post-process volume keeps everything between them and the screen
         # neutral: fixed exposure, no local exposure, no filmic curve
         # (MJOLNIRLevelLoader "post").
-        "environment": {**environment(blank["environment"], placement, scene, a.staging, bake,
-                                      f"/Game/MJOLNIR/Maps/{a.code.upper()}" if a.code else None),
+        "environment": {**(env := environment(blank["environment"], placement, scene, a.staging, bake,
+                                              f"/Game/MJOLNIR/Maps/{a.code.upper()}" if a.code else None)),
                         **sky_and_weather(placement, a.staging, to_ue),
                         **({"haze": fill} if (fill := h2_fog_fill(a.staging, to_ue) if source in CACHE_STAGED else None)
                            else {}),
-                        **({"haze": h3} if (h3 := h3_haze(placement, to_ue)) else {}),
+                        **({"haze": h3} if (h3 := h3_haze(placement, to_ue, (env.get("sun") or {}).get("intensity", 8.0)))
+                           else {}),
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,

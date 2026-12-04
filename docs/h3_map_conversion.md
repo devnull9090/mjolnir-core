@@ -264,14 +264,19 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   exposure bias Unreal applies to it), which the masters cancel in
   `DisplayGain`. Under that bias Guardian's far haze drew at 0.45 of MCC's
   in gamma-space colour; without it, 0.9 to 0.95 at the horizon. MCC's
-  haze still brightens towards the zenith where ours does not.
+  haze brightens towards the sun, which is the glow below.
   Not yet checked on a second map. The glow is Halo 3's Mie phase towards
   the sun over its value across it, ((1 + g) / (1 + g - 2 g cos t))^1.5,
   minus one, fitted as Unreal's amplitude x cos^exponent (`h3_sun_lobe`:
   14.9 and 4.75 at Guardian's g of 0.75) and given in the fog colour's
-  units (`sun_relative`): Unreal multiplies the directional colour by the
-  sun light's intensity, so the loader divides that out. Taken as the
-  full Henyey-Greenstein ratio (about 125) and times the light's 2048, the
+  units (`sun_relative`), times the level's sun intensity (8), because the
+  loader divides out the intensity times the light scale and Unreal's
+  directional inscattering does not take the intensity. Measured live on
+  Guardian (2026-12-04): with the intensity divided out the glow added
+  nothing, and the haze stood flat where MCC's brightens 1.6 times from
+  the horizon up towards the sun. With it given back, the haze 42 to 76
+  degrees off the sun came within a tenth of MCC's. Taken as the full
+  Henyey-Greenstein ratio (about 125) and times the light's 2048, the
   glow drew Guardian's sky white 60 degrees off the sun.
   It has no cutoff, so it covers the sky model too, as Halo 3's scattering
   lies in front of its sky object. Cut off at the map's bounds (80000 cm on
