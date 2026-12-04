@@ -118,7 +118,10 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   instances bake onto `h3_lightmap_0.png` through their lightmap
   coordinates (instances take theirs from the render geometry's
   per-instance coordinate buffers); instances the map lights per vertex
-  get a page of per-triangle cells, `h3_vertex_light.png`. Guardian: 71
+  get a page of per-triangle cells, `h3_vertex_light.png`, with the
+  dominant light's direction and colour in the same cells beside it
+  (`h3_vertex_dominant.png`, `h3_vertex_intensity.png`, each vertex's
+  own, encoded as the atlas's are below). Guardian: 71
   clusters and atlas-lit instances, 426 instances per vertex, none flat.
   Atlas-lit vertices also carry the light their bump turns against
   (`_INCIDENT`, `lighting::bump_light`). The bump reads the linear
@@ -450,10 +453,17 @@ test.
   light less what that light gives the face through the probe (1/4, c/2
   and the rebuilt quadratic 5/32 (3c^2 - 1) of its colour, c its angle to
   the face), and the light itself shines 0.281 pi of its colour along the
-  bumped normal. Both pages carry `page_value`'s shoulder,
-  E (1 - e^(-0.6 y)) / y, which this branch undoes from the page's own
-  luminance (1 - e^(-0.6 y)); left on, Guardian's sunlit pillars drew at
-  under half of MCC's while the shade matched. The diffuse part of this
+  bumped normal. Both pages, and the per-vertex and flat pages, carry
+  `lit_scale`'s shoulder, E (1 - e^(-0.6 m)) / m with m the brightest
+  channel, which this branch undoes from the page's own brightest channel
+  (1 - e^(-0.6 m)); left on, Guardian's sunlit pillars drew at under half
+  of MCC's while the shade matched. The shoulder was once on luminance,
+  and saturated light clipped: the cyan Guardian's man cannon throws on
+  the per-vertex-lit metal around it reached two to three times the
+  page's white in green and blue, and came back at a third of MCC's.
+  The pages also sit under white by `PAGE_HEADROOM` (cos 30 degrees, gamma
+  encoded), the least the flat bump term they are divided by can be; at
+  white, that division clipped a fifth of Sandbox's sunlit atlas. The diffuse part of this
   (and the undone shoulder) applies to every BSP surface with both pages,
   not only two-lobe Phong ones. Where a level has no such page, the split is guessed from
   the share: with the irradiance a + b (n . d), the dominant light is 1.5 b
@@ -464,7 +474,11 @@ test.
   into tangent space as they do the eye vector). Taken from the vertices,
   a wall's few corners give one direction across it, and its highlight
   drew as one narrow band where MCC's spreads over the face. Surfaces lit
-  per vertex keep the vertices' direction. The specular is the analytic lobe (power and tint blended from
+  per vertex take theirs, and the colour, from the vertex page's cells, so
+  they split the light the same way. Without them the masters drew the
+  vertex page as it stood, the shoulder left on: the metal round
+  Guardian's man cannon, all lit per vertex, kept its cyan's hue but lost
+  its strength. The specular is the analytic lobe (power and tint blended from
   head-on to glancing by `fresnel_curve_steepness`, the tint blended
   towards the albedo by `albedo_specular_tint_blend`, normalised by
   (P + 1) / 2 pi and dimmed by `analytical_anti_shadow_control` where the
@@ -727,8 +741,8 @@ object or scenario input or range is not driven by time and stays still.
   --yaw`, horizontal FOV 83), MCC's Guardian corridors are more teal than
   ours: in linear terms MCC over ours is about 0.81 red, 1.18 green and
   1.24 blue. Not the cause: saturation, our height fog, the page's
-  shoulder (now on luminance, which moved the page's green over red only
-  from 1.10 to 1.11), the albedo colour or the reflection (about 8% of the
+  shoulder (on luminance at the time, which moved the page's green over red
+  only from 1.10 to 1.11), the albedo colour or the reflection (about 8% of the
   frame).
 - Halograms: overlay maps, warp, soft fade, scope blur, `multilayer_additive`
   parallax layers (drawn as the glow map alone) and the change colour.

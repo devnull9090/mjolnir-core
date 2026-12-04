@@ -511,12 +511,15 @@ if (HasH3Dominant > 0.5)
 }
 // The baked light before the page's division by the flat bump term (the
 // normal leaned to within 30 degrees of the dominant light).
-float3 Ld = pow(saturate(lm * lerp(1.0, max(Lh.z, 0.8660254), w)), 2.2);
-// The page holds E (1 - e^(-0.6 y)) / y (blam-cache page_value), a shoulder
-// that keeps a sunlit wall within 8 bits; its luminance is 1 - e^(-0.6 y),
-// so the light is brought back to 0.6 E exactly. Left on, the shoulder drew
-// Guardian's sunlit pillars at under half of MCC's while the shade matched.
-float Yv = min(dot(Ld, float3(0.2126, 0.7152, 0.0722)), 0.95);
+// The page sits under white by blam-cache's PAGE_HEADROOM (0.866), so
+// its division by the flat bump term never clips; divided back out here.
+float3 Ld = pow(saturate(lm * lerp(1.0, max(Lh.z, 0.8660254), w) / 0.8660254), 2.2);
+// The page holds E (1 - e^(-0.6 m)) / m, m E's brightest channel
+// (blam-cache lit_scale), a shoulder that keeps a sunlit wall within 8 bits;
+// its brightest channel is 1 - e^(-0.6 m), so the light is brought back to
+// 0.6 E exactly. Left on, the shoulder drew Guardian's sunlit pillars at
+// under half of MCC's while the shade matched.
+float Yv = min(max(Ld.r, max(Ld.g, Ld.b)), 0.95);
 float unshoulder = Yv > 1e-4 ? -log(1.0 - Yv) / Yv : 1.0;
 Ld *= unshoulder;
 // Halo 3's own split (HasH3Intensity), for every surface of the level: the
