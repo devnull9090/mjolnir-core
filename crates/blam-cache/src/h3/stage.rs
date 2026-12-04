@@ -1341,14 +1341,17 @@ fn stage_decorators(cache: &mut Cache, table: &mut Shaders, sbsp: u32, placement
 fn stage_light_volumes(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, dir: &Path, notes: &mut Vec<String>) -> Result<usize, Error> {
     use crate::h3::light_volume;
     let placed = light_volume::placements(cache);
-    let mut models: BTreeMap<String, Option<String>> = BTreeMap::new();
+    // The scale is in the model (the merge scales a placement's billboard
+    // offsets, not its positions, without a basis): one per object and scale.
+    let mut models: BTreeMap<(String, u32), Option<String>> = BTreeMap::new();
     let mut entries = Vec::new();
     for p in &placed {
-        let rel = match models.get(&p.object) {
+        let key = (p.object.clone(), p.scale.to_bits());
+        let rel = match models.get(&key) {
             Some(r) => r.clone(),
             None => {
                 let r = write_light_volumes(cache, table, p, dir, notes)?;
-                models.insert(p.object.clone(), r.clone());
+                models.insert(key, r.clone());
                 r
             }
         };
@@ -1356,7 +1359,7 @@ fn stage_light_volumes(cache: &mut Cache, table: &mut Shaders, placement: &mut V
         entries.push(json!({
             "kind": "scenery", "asset": p.object, "tag_class": "ltvl",
             "model": rel, "skeletal": false, "origin_offset": [0.0, 0.0, 0.0],
-            "pos": p.pos, "rot": p.rot, "scale": p.scale,
+            "pos": p.pos, "rot": p.rot, "scale": 1.0,
             // Unlit: the master draws the profile's own colour.
             "light": [1.0, 1.0, 1.0],
         }));
@@ -1397,7 +1400,10 @@ fn write_light_volumes(
                 continue;
             };
             let n = v.profiles.max(1);
-            let at = |i: usize| if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 };
+            // Profile i stands i / density along the volume (`light_volume`).
+            let span = v.length * v.density;
+            let at = |i: usize| if span > 0.0 { i as f32 / span } else if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 };
+            let scale = placed.scale;
             // The ramp: colour, and alpha times intensity over the volume's
             // brightest (`peak`, the master's scale).
             let weight: Vec<f32> = (0..n).map(|i| (v.alpha.at(at(i)) * v.intensity.at(at(i))).max(0.0)).collect();
@@ -1435,8 +1441,8 @@ fn write_light_volumes(
             let mut prim = Prim::default();
             for i in 0..n {
                 let t = at(i);
-                let centre: [f32; 3] = std::array::from_fn(|k| system.origin[k] + axis[k] * (v.offset + t * v.length));
-                let (half_long, half_wide) = (v.profile_length / 2.0, v.thickness.at(t).max(0.0) / 2.0);
+                let centre: [f32; 3] = std::array::from_fn(|k| (system.origin[k] + axis[k] * (v.offset + t * v.length)) * scale);
+                let (half_long, half_wide) = (v.profile_length / 2.0 * scale, v.thickness.at(t).max(0.0) / 2.0 * scale);
                 let first = prim.positions.len() as u32;
                 for (along, side) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                     let pos: [f32; 3] =
@@ -1465,7 +1471,7 @@ fn write_light_volumes(
     if primitives.is_empty() {
         return Ok(None);
     }
-    let stem = format!("{}__ltvl", sanitize(&placed.object));
+    let stem = format!("{}{}__ltvl", sanitize(&placed.object), crate::h2::stage::scale_suffix(placed.scale));
     gltf.write(&dir.join("models"), &stem, primitives)?;
     Ok(Some(format!("models/{stem}.gltf")))
 }

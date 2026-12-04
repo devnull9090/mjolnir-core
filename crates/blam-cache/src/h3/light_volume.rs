@@ -28,7 +28,9 @@
 //! The properties are, in order: length, offset, profile density, profile
 //! length, profile thickness, profile colour, profile alpha, profile
 //! intensity (length x density is the stored most profiles on every
-//! volume measured: 5 x 2 = 10, 1.5 x 5 = 7, 45 x 0.2 = 9). A property:
+//! volume measured: 5 x 2 = 10, 1.5 x 5 = 7, 45 x 0.2 = 9), so the density
+//! is profiles per world unit: profile i stands i / density along the
+//! volume (after its offset), at the place i / (length x density). A property:
 //! u8 input, u8 range input, 2 bytes, its function data reference at 0x04,
 //! a constant 0x18, flags 0x1C. The profile properties take the profile's
 //! place along the volume (0 at its start, 1 at its end) as input.
@@ -150,6 +152,7 @@ impl Colour {
     }
 
     pub fn at(&self, t: f32) -> [f32; 3] {
+        let t = t.clamp(0.0, 1.0);
         let w = match self.blend {
             Function::Constant(_) => 0.0,
             ref f => f.shape(t).clamp(0.0, 1.0),
@@ -165,6 +168,8 @@ pub struct LightVolume {
     pub shader: Option<Shader>,
     pub length: f32,
     pub offset: f32,
+    /// Profiles per world unit along the volume.
+    pub density: f32,
     pub profile_length: f32,
     pub thickness: Function,
     pub colour: Colour,
@@ -198,6 +203,7 @@ pub fn volumes(ltvl: Struct<'_>, name: &str) -> Vec<LightVolume> {
                 shader: bitmap::render_method(e.at(4), "ltvl", name),
                 length,
                 offset: scalar(1).at(0.0),
+                density,
                 profile_length: scalar(3).at(0.0),
                 thickness: scalar(4),
                 colour: Colour::read(property(e, 5).0),
