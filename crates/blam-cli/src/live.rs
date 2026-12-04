@@ -101,8 +101,8 @@ enum LiveCommand {
     /// DEGREES` tilted up (positive) or down.
     ///
     /// With `--hold` the three place a still camera instead, with no HUD and
-    /// no first-person weapon (the biped, drawn from outside, is moved three
-    /// world units behind it); `--release` hands the view back to the
+    /// no first-person weapon (the biped, drawn from outside, is left where
+    /// it stands); `--release` hands the view back to the
     /// player. `--fov` sets MCC's field of view setting (degrees) and
     /// `--vfov` the setting that renders that vertical angle.
     Mcc {
@@ -219,11 +219,10 @@ fn mcc(pid: Option<u32>, c: McCamera) -> Result<()> {
         let g = goto.unwrap_or_default();
         let (eye, yaw, pitch) = ([g[0], g[1], g[2]], yaw.unwrap_or(0.0), pitch.unwrap_or(0.0));
         let (yr, pr) = (yaw.to_radians(), pitch.to_radians());
-        // The biped one unit behind the camera: out of the frame, yet near
-        // enough to stay on the floor the camera stands over (parked further
-        // back it can land outside the level and die, and a dead player's
-        // camera cannot be held).
-        blam_live::mcc::teleport(&process, [eye[0] - yr.cos(), eye[1] - yr.sin(), eye[2]])?;
+        // The biped stays where it stands: parked behind the camera it
+        // could step off a ledge or out of the level and die (Guardian's
+        // t0low view, one unit back), and a dead player's camera cannot be
+        // held. It shows only in a view that looks at it.
         blam_live::mcc::hold_camera(&process, eye, yr, pr)?;
         let look = [yr.cos() * pr.cos(), yr.sin() * pr.cos(), pr.sin()];
         let [x, y, z] = eye;
