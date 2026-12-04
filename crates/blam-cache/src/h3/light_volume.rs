@@ -23,7 +23,7 @@
 //! | 0x00 | string id name |
 //! | 0x04 | render method (as a render method tag's root from 0) |
 //! | 0x44 | u16 flags |
-//! | 0x48 | f32 (2 on Guardian, 3 on Sandbox; not read) |
+//! | 0x48 | f32 brightness ratio (2 on Guardian, 3 on Sandbox) |
 //! | 0x4C | eight properties, 0x20 each |
 //! | 0x154 | u32 most profiles |
 //!
@@ -52,6 +52,16 @@
 //! times the profile's colour, added to the frame at the map's alpha times
 //! the profile's (the pixel shader multiplies no exposure: the colour is
 //! the frame's own).
+//!
+//! Halo 3's light volume vertex shader (MCC's compiled one) draws each
+//! profile as a card about its point facing the camera, its long side
+//! along the axis as the camera sees it: `lerp(thickness, profile length,
+//! s)` long, where s is the sine of the angle between the view and the
+//! axis (seen down the axis a card is a square of the thickness), and the
+//! thickness across. Its alpha is the profile's times `(brightness ratio +
+//! s (1 - brightness ratio)) / min(card length / (s x profile distance),
+//! profiles)`: divided by how many cards overlap along the axis there, and
+//! brighter by the ratio seen down the axis.
 
 use crate::h3::bitmap::{self, Shader};
 use crate::h3::{Cache, Group, Struct};
@@ -97,7 +107,7 @@ fn curve(data: &[u8]) -> Vec<Segment> {
 }
 
 impl Function {
-    fn read(data: &[u8], constant: f32) -> Function {
+    pub(crate) fn read(data: &[u8], constant: f32) -> Function {
         let f = |o: usize| data.get(o..o + 4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).unwrap_or(0.0);
         match data.first() {
             Some(0) => Function::Linear(f(4), f(8)),
@@ -111,7 +121,7 @@ impl Function {
     }
 
     /// The function's 0..1 shape at `t` (a constant's is 1).
-    fn shape(&self, t: f32) -> f32 {
+    pub(crate) fn shape(&self, t: f32) -> f32 {
         match self {
             Function::Constant(_) => 1.0,
             Function::Linear(..) => t,
@@ -178,6 +188,8 @@ pub struct LightVolume {
     pub alpha: Function,
     pub intensity: Function,
     pub profiles: usize,
+    /// How much brighter the volume is seen down its axis than across it.
+    pub brightness_ratio: f32,
 }
 
 const PROPERTIES: usize = 0x4C;
@@ -212,6 +224,7 @@ pub fn volumes(ltvl: Struct<'_>, name: &str) -> Vec<LightVolume> {
                 alpha: scalar(6),
                 intensity: scalar(7),
                 profiles: profiles.clamp(1, 64),
+                brightness_ratio: Some(e.f32(0x48)).filter(|r| r.is_finite() && *r > 0.0).unwrap_or(1.0),
             }
         })
         .collect()
@@ -237,24 +250,19 @@ pub fn attached(object: Struct<'_>) -> Vec<Attached> {
         // of the attachment's marker, else at the object's origin along its
         // forward axis.
         let locations = effect.root.block(0x20, 0x0C);
-        let find = |name: &str| mode.as_ref().map(|m| crate::h3::phantom::markers(m, name)).unwrap_or_default();
         for event in effect.root.block(0x2C, 0x44).iter() {
             for part in event.block(0x20, 0x60).iter() {
                 let Some(def) = part.tagref(0x10).filter(|t| t.group() == Group::new(b"ltvl")) else { continue };
-                let o = part.vec3(0x44);
                 let named = usize::try_from(part.i16(0x04)).ok().and_then(|i| locations.get(i)).map(|l| l.sid(0)).unwrap_or("");
-                let mut places = if named.is_empty() { Vec::new() } else { find(named) };
-                if places.is_empty() {
-                    places = find(a.sid(0x10));
-                }
-                if places.is_empty() {
-                    places.push(([0.0; 3], [1.0, 0.0, 0.0]));
-                }
-                for &(origin, forward) in &places {
+                // The part turns off its location by its own yaw and pitch
+                // (Guardian's man cannon beam leans 22.5 degrees along the
+                // launch) and moves by its offset in the location's frame.
+                for loc in crate::h3::effect::location_frames(mode.as_ref(), named, a.sid(0x10)) {
+                    let f = loc.part(part.f32(0x50), part.f32(0x54), part.vec3(0x44));
                     out.push(Attached {
                         tag: def.name().to_string(),
-                        origin: std::array::from_fn(|k| origin[k] + o[k]),
-                        forward,
+                        origin: f.origin,
+                        forward: f.forward,
                         volumes: volumes(def.root, def.name()),
                     });
                 }
@@ -271,10 +279,12 @@ pub struct Placed {
     pub rot: [f32; 3],
     pub scale: f32,
     pub systems: Vec<Attached>,
+    /// The particle systems its attached effects play (`effect`).
+    pub particles: Vec<crate::h3::effect::Particles>,
 }
 
 /// The scenario's placed objects whose attached effects carry light
-/// volumes: its effect scenery, and its scenery and crates (block, element
+/// volumes or particle systems: its effect scenery, and its scenery and crates (block, element
 /// size, palette, as `scenario.rs` reads them), whose tags attach effects
 /// the same way. Guardian's mini lifts are crates whose attached effect
 /// draws their rising blue glow. Machines are left out: their volumes would
@@ -293,7 +303,8 @@ fn place(root: Struct<'_>, block: usize, size: usize, palette: usize, out: &mut 
     for p in root.block(block, size).iter() {
         let Some(object) = usize::try_from(p.i16(0)).ok().and_then(|i| palette.get(i)).and_then(|e| e.tagref(0)) else { continue };
         let systems = attached(object.root);
-        if systems.is_empty() {
+        let particles = crate::h3::effect::attached_particles(object.root);
+        if systems.is_empty() && particles.is_empty() {
             continue;
         }
         let scale = p.f32(0x20);
@@ -303,6 +314,7 @@ fn place(root: Struct<'_>, block: usize, size: usize, palette: usize, out: &mut 
             rot: p.vec3(0x14),
             scale: if scale > 0.0 { scale } else { 1.0 },
             systems,
+            particles,
         });
     }
 }

@@ -623,15 +623,33 @@ fn self_illum(sh: &Shader, st: &mut dyn Stager, s: &mut Value, base_scale: [f32;
     // so the product is baked into a copy of the map and the gain goes to
     // the colour. Without the detail the whole map glows: Guardian's
     // brace bevels drew a cyan bar where MCC's detail leaves them dark.
+    //
+    // A detail that time scrolls cannot be baked (Guardian's man cannon
+    // chevrons and centre-circle lights run along their strips): it is
+    // staged as its own map, placed on the glow map's coordinates as the
+    // bake places it, and the master multiplies it in, sliding as CE's
+    // environment base map does.
     let detail = (mode == "illum_detail").then(|| present(sh, "self_illum_detail_map")).flatten();
-    let (file, detail_gain) = match detail.and_then(|d| st.pixels(d).map(|p| (d, p))) {
+    let detail_scroll = scroll(sh, "self_illum_detail_map");
+    let moving = detail
+        .filter(|_| detail_scroll.iter().any(Option::is_some))
+        .and_then(|d| st.texture(d).map(|f| (d, f)));
+    let baked = if moving.is_some() { None } else { detail };
+    let (file, detail_gain) = match baked.and_then(|d| st.pixels(d).map(|p| (d, p))) {
         Some((d, dp)) => {
             let (xi, xd) = (xform(t), xform(d));
             let suffix = format!("__illum_x_{}", crate::h2::stage::sanitize(d.bitmap.rsplit('\\').next().unwrap_or(&d.bitmap)));
             (st.mapped(t, &suffix, &mut |img| multiply_tiled(img, &dp, xi, xd)), DETAIL_GAIN)
         }
+        None if moving.is_some() => (st.texture(t), DETAIL_GAIN),
         None => (st.texture(t), 1.0),
     };
+    let moving_detail = moving.map(|(d, f)| {
+        let (xi, xd) = (xform(t), xform(d));
+        let axis = |m: Option<Slide>| m.map(|(p, r, ph)| json!([p, r, ph]));
+        json!({"map": f, "xform": [xd[0] / xi[0], xd[1] / xi[1], xd[2], xd[3]],
+               "scroll": {"u": axis(detail_scroll[0]), "v": axis(detail_scroll[1])}})
+    });
     let Some(file) = file else { return };
     let map_scale = xform(t)[0] / base_scale[0];
     let intensity = sh.constant("self_illum_intensity").map(|v| v[0]).unwrap_or(1.0) * detail_gain;
@@ -648,6 +666,9 @@ fn self_illum(sh: &Shader, st: &mut dyn Stager, s: &mut Value, base_scale: [f32;
     let gain = scaled(rgb(sh.constant("self_illum_color")), intensity).map(|v| v.clamp(0.0, MAX_GLOW));
     s["self_illum"] = json!({"map": file, "map_scale": map_scale, "on_color": [1.0, 1.0, 1.0], "additive": true,
         "channels": [{"on": gain, "off": gain, "function": 0, "period": 1.0, "phase": 0.0}]});
+    if let Some(d) = moving_detail {
+        s["self_illum"]["detail"] = d;
+    }
 }
 
 /// A per-pixel environment map as CE's reflection: the cube along the
@@ -854,6 +875,21 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
     // edge-on (fade mode 2).
     if option("edge_fade") == "simple" {
         s["tag"]["framebuffer_fade_mode"] = json!(2);
+    }
+    // Parallax: every map's coordinates shifted along the eye by the height
+    // map's height about its middle, times `height_scale`. A height map
+    // that time scrolls makes the surface drift and churn (Guardian's sky
+    // fog plane, whose mask alone is still).
+    if option("parallax").starts_with("simple") || option("parallax").starts_with("interpolated") {
+        if let Some(h) = set(sh, "height_map") {
+            if let Some(file) = st.texture(h) {
+                let sc = scroll(sh, "height_map");
+                let axis = |m: Option<Slide>| m.map(|(p, r, ph)| json!([p, r, ph]));
+                s["h3_parallax"] = json!({"map": file, "xform": xform(h),
+                    "scale": sh.constant("height_scale").map_or(0.1, |c| c[0]),
+                    "scroll": {"u": axis(sc[0]), "v": axis(sc[1])}});
+            }
+        }
     }
     if mode == "plasma" {
         if let Some(p) = plasma(sh, st) {

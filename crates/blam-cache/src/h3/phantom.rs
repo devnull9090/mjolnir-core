@@ -36,7 +36,7 @@ const IGNORES_PLAYERS: u32 = 1 << 3;
 const IGNORES_BIPEDS: u32 = 1 << 5;
 
 /// Rotate `v` by the quaternion (i, j, k, w).
-fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+pub(crate) fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
     let [x, y, z, w] = q;
     let c = [y * v[2] - z * v[1], z * v[0] - x * v[2], x * v[1] - y * v[0]];
     let cc = [y * c[2] - z * c[1], z * c[0] - x * c[2], x * c[1] - y * c[0]];
@@ -51,14 +51,17 @@ pub(crate) fn marker(mode: &Tag<'_>, name: &str) -> Option<([f32; 3], [f32; 3])>
 /// model marks: Guardian's mini lift marks each of its three pads), as
 /// origin and forward axis.
 pub(crate) fn markers(mode: &Tag<'_>, name: &str) -> Vec<([f32; 3], [f32; 3])> {
+    marker_frames(mode, name).into_iter().map(|(o, q)| (o, rotate(q, [1.0, 0.0, 0.0]))).collect()
+}
+
+/// Every instance of a marker as origin and rotation (i, j, k, w): its
+/// forward is the rotated x, its left y and its up z.
+pub(crate) fn marker_frames(mode: &Tag<'_>, name: &str) -> Vec<([f32; 3], [f32; 4])> {
     let Some(group) = mode.root.block(0x3C, 0x10).iter().find(|g| g.sid(0x00) == name) else { return Vec::new() };
     group
         .block(0x04, 0x24)
         .iter()
-        .map(|m| {
-            let q = [m.f32(0x10), m.f32(0x14), m.f32(0x18), m.f32(0x1C)];
-            (m.vec3(0x04), rotate(q, [1.0, 0.0, 0.0]))
-        })
+        .map(|m| (m.vec3(0x04), [m.f32(0x10), m.f32(0x14), m.f32(0x18), m.f32(0x1C)]))
         .collect()
 }
 

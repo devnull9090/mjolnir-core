@@ -212,17 +212,59 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   times intensity over the volume's brightest). `M_CE_LightVolume` adds
   the glow map times the card's texel to the frame, unlit, each card turned
   about the axis to face the camera (the Halo 2 sprites' `_BILLBOARD`).
-  Halo 3's light volume pixel multiplies no exposure, so the light is taken
-  as Halo 3's frame values: times 0.31, where its display white sits in
-  ours. A runtime pack without the master hides them (MJOLNIRLevelLoader).
+  Halo 3's light volume pixel multiplies no exposure, but its vertex
+  shader scales the colour by a run-time exposure no tag holds; the light
+  is taken times 0.31 (where Halo 3's display white sits in ours) times
+  `H3_ADDITIVE_EXPOSURE` (2, matched to MCC's man cannon from above and
+  from the side on Guardian, 2026-12-04; particles take the same). A runtime pack without the master hides them (MJOLNIRLevelLoader).
   The volume's fog option is not drawn, nor the system-wide functions
   (the inputs other than a profile's place). Against MCC on Guardian
   (2026-12-04, judge view `nbase`) the beams stand where MCC's do, in its
-  colours and about its width. Across the man cannon's column (the 95th
-  percentile of linear light in rows 120, 180 and 230 of the 800x412
-  frame) ours is 39, 49, 47 and MCC's 13, 40, 54: the base matches, but
-  MCC's fades out lower. How Halo 3's vertex shader sizes each profile is
-  not known.
+  colours and about its width. Halo 3's light volume vertex shader (MCC's
+  compiled one) sizes and dims each card by the view, and the master does
+  the same: a card is `lerp(thickness, profile length, s)` long (s the sine
+  of the angle between the view and the axis; seen down the axis a card
+  is a square of its thickness), and its alpha is multiplied by
+  `(brightness ratio + s (1 - brightness ratio))` and divided by how many
+  cards overlap there, `min(card length / (s x profile distance),
+  profiles)`. The brightness ratio is the volume's f32 at +0x48 (2 on
+  Guardian's man cannon), the profile distance one over the density. The
+  staged cards carry the profile length; the master shortens them.
+- **Effect part frames.** An effect part (0x60 bytes) is placed at its
+  location's frame, moved by its offset (+0x44) and turned by its yaw
+  (+0x50) and pitch (+0x54) in that frame. Two location names are not
+  markers: `up` and `gravity` are the world's up and down at the
+  attachment's marker, the frame's forward along that vector and its up
+  the vector perpendicular to it (its smallest component zeroed, the other
+  two swapped and one negated: +y for straight up). Guardian's man cannon
+  volume sits at `up` pitched 22.5 degrees, so it leans along +y, the way
+  the cannon throws. `crates/blam-cache/src/h3/effect.rs` has the frames,
+  for light volumes and particles alike.
+- **Particles.** The same attached effects' particle systems (an event's
+  +0x38, 0x5C each: its `prt3` at +0x04, location at +0x14, emitters at
+  +0x4C, 0x2F0 each) are baked as cards on `M_CE_H3Particle`. Only an
+  emitter that emits continuously (a rate above 0) is read, and only
+  additive particles without distortion (blended ones are noted and left
+  out). Each emitter's properties are evaluated at build time: its rate,
+  life, speed, size and scale, radius, cone, tint and alpha (each a
+  constant, a random range, or a curve over the particle's age), and it is
+  staged as `{"shader_class": "h3prt", "particle": ...}` with as many
+  cards as live at once (rate times the longest life, at most 128) and a
+  ramp of colour and alpha over the life. The master moves each card with
+  no state: card k lives a life picked by k, staggered over the cards,
+  and each cycle picks a new speed, size, start within the radius and
+  heading within the cone. A card's corners come from the particle tag's
+  sprite rectangle (+0x17C: left, bottom, width, height, in sizes; the
+  corner (cx, cy) sits at (left + cx width) times the aspect along the
+  card and (bottom + cy height) across it), so a size is a half-height:
+  Guardian's light beam rectangle is [-2, -1, 4, 2], a card twice as long
+  as it is wide, and the energy sparks' [-1, -1, 2, 2]. The sprite's frame
+  in the bitmap is the second float4 of +0x188. Billboard 2 lays the card
+  along the particle's heading, turned about it to the camera; the rest
+  face the camera. The cards' light is scaled as the light volumes' is
+  (0.31 times `H3_ADDITIVE_EXPOSURE`). Not drawn: the motion blur stretch (appearance flag
+  0x100, which no Guardian particle sets), curvature, collisions,
+  accelerations, sprite animation, and one-shot effects.
 - **Fog.** The sky entry's `outdoor_fog`, from the atmosphere's first
   setting, as the engine scatters it: the stored coefficients already
   carry their multipliers; each thins with height above the setting's sea
@@ -451,7 +493,19 @@ test.
   no more). `illum_detail` multiplies the map by `self_illum_detail_map` at
   the detail's own tiling with the 2^2.2 detail gain; CE's glow has one
   map, so the product is baked into a copy (`<map>__illum_x_<detail>.png`)
-  and the gain goes into the colour.
+  and the gain goes into the colour. A detail that time scrolls (a `kind 5/6`
+  animation on `self_illum_detail_map`, such as the chevrons running along
+  Guardian's man cannon strips and centre-circle lights) cannot be baked. It is
+  staged as `self_illum.detail` (map, transform on the glow's coordinates,
+  slide in u and v), and the environment master multiplies it in at run time
+  (`SelfIllumDetail`, `HasIllumDetail`, `IllumDetailXform`,
+  `IllumDetailUAnim`/`VAnim`).
+- **Parallax on transparent surfaces**: a blended shader with `parallax`
+  `simple` or `interpolated` stages `h3_parallax` (height map, transform,
+  `height_scale`, slide). The transparent masters shift every stage's
+  coordinates along the tangent-space eye by (height - 0.5) x scale. A
+  scrolling height map makes the surface churn (Guardian's sky fog plane,
+  whose mask is still).
 - **Specular**: CE's lightmap specular (flag 4), only where the shader masks
   by the diffuse's alpha (`specular_mask_from_diffuse`), the base map has an
   authored mask (some alpha below 1), and the tints are not black: facing and
@@ -481,7 +535,12 @@ test.
   light less what that light gives the face through the probe (1/4, c/2
   and the rebuilt quadratic 5/32 (3c^2 - 1) of its colour, c its angle to
   the face), and the light itself shines 0.281 pi of its colour along the
-  bumped normal. Both pages, and the per-vertex pages, carry
+  bumped normal. The bumped normal also turns the probe's linear term, as
+  Halo 3's does: its size along the dominant light, recovered from the
+  page's share w as w (E - Q) / (1 - w + w c) (Q the rebuilt quadratic),
+  less the light's own half, times the change in n . d. On Guardian, where
+  the dominant light carries most of the probe, this adds about a tenth
+  to the walls' relief. Both pages, and the per-vertex pages, carry
   `lit_scale`'s shoulder, E (1 - e^(-0.6 m)) / m with m the brightest
   channel, which this branch undoes from the page's own brightest channel
   (1 - e^(-0.6 m)); left on, Guardian's sunlit pillars drew at under half

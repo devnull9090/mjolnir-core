@@ -45,8 +45,8 @@ import numpy as np
 WU_TO_M = 3.048
 # Plasma (spla) too: on the opaque mesh M_CE_Plasma drew nothing, and the
 # fallback before it a white rod (Yoyorast's energy beams, 2026-10-13).
-# Halo 3's light volumes (ltvl) are added glow.
-TRANSPARENT = ("schi", "scex", "swat", "sgla", "spla", "ltvl")
+# Halo 3's light volumes (ltvl) and particle cards (h3prt) are added glow.
+TRANSPARENT = ("schi", "scex", "swat", "sgla", "spla", "ltvl", "h3prt")
 # The placed objects' lighting, one texel block each (see object_lighting).
 OBJECT_LIGHTING_PAGE = "object_lighting.png"
 LUMA = np.array([0.2126, 0.7152, 0.0722])
