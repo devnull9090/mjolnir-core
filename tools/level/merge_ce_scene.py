@@ -126,6 +126,44 @@ def primitives(g, buf):
     return out
 
 
+# A shaded decorator's ramp of light: one row of the object page.
+SHADE_STEPS = 16
+
+
+def h3_page_value(e):
+    """Linear light (n, 3) on a Halo 3 light page's curve, 0 to 1: the
+    luminance shoulder and gamma of crates/blam-cache/src/h3/lighting.rs
+    page_value (EXPOSURE 0.6)."""
+    e = np.maximum(np.asarray(e, dtype=np.float64), 0.0)
+    y = e @ np.array([0.2126, 0.7152, 0.0722])
+    scale = np.where(y > 1e-6, (1.0 - np.exp(-y * 0.6)) / np.maximum(y, 1e-6), 0.6)
+    return np.minimum(e * scale[:, None], 1.0) ** (1.0 / 2.2)
+
+
+def shaded_decorator_light(shade, offsets):
+    """A shaded Halo 3 decorator's light (mjolnir cache stage: `shade`):
+    its linear light times contrast.x + contrast.y x sat(n . sun), n the way
+    from the placement's origin to the vertex (`offsets`, glTF metres,
+    turned and scaled into the world), as its pixel shader lights it.
+
+    Returns each vertex's sat(n . sun), the light at sixteen even steps
+    of it, on the page's curve as the flat light is, and the ramp's key. The steps become one
+    row of the object page and a vertex points into the row at its step, so
+    a triangle whose corners differ reads only the ramp between them."""
+    cx, cy = shade["contrast"]
+    sun = ce_to_gltf(shade["sun"]) / WU_TO_M
+    length = np.linalg.norm(offsets, axis=1)
+    facing = np.where(length > 1e-9, (offsets @ sun) / np.maximum(length, 1e-9), 0.0)
+    # The light in 32nds of its gamma curve, near the page's own steps, so
+    # placements share rows: Guardian's 6,508 ferns and vines need 844
+    # ramps this way, 5,912 unquantized (a 512 x 32768 page).
+    gamma = np.round(np.maximum(np.asarray(shade["linear"], dtype=np.float64), 0.0) ** (1.0 / 2.2) * 32.0)
+    steps = cx + cy * np.linspace(0.0, 1.0, SHADE_STEPS)
+    ramp = h3_page_value((gamma / 32.0)[None, :] ** 2.2 * steps[:, None])
+    key = (round(cx, 3), round(cy, 3)) + tuple(gamma.astype(int))
+    return np.clip(facing, 0.0, 1.0), ramp, key
+
+
 def ce_to_gltf(v):
     """CE world units (x, y, z) to glTF metres (x, z, -y)."""
     v = np.asarray(v, dtype=np.float64)
@@ -482,6 +520,21 @@ def main():
             out[k] = decorator_blocks[key]
         return out
 
+    # Shaded Halo 3 decorators: one row of SHADE_STEPS blocks per distinct
+    # ramp, shared by every placement that has it.
+    assert SHADE_STEPS == PER_ROW
+    shade_rows = {}
+
+    def shade_blocks(facing, ramp, key):
+        """Each vertex's block in its ramp's row, by its step."""
+        if key not in shade_rows:
+            while len(object_texels) % PER_ROW:
+                object_texels.append([np.ones(3)] * 6)
+            shade_rows[key] = len(object_texels)
+            for colour in ramp:
+                object_texels.append([colour, np.ones(3)] + [np.ones(3)] * 4)
+        return shade_rows[key] + np.round(facing * (SHADE_STEPS - 1)).astype(np.int64)
+
     placement = json.load(open(os.path.join(a.staging, "placement.json"), encoding="utf-8"))
     # Beacons that would rock on one edge of their base sit on the ground
     # (ce_seat.py); the collision merge and the flares seat them the same way.
@@ -539,12 +592,16 @@ def main():
                 for p in cache[path]:
                     n = len(p["pos"])
                     light = p["light"] if p.get("light") is not None else np.tile(np.array(e["light"], dtype=np.float64), (n, 1))
+                    if e.get("shade"):
+                        block = shade_blocks(*shaded_decorator_light(e["shade"], p["pos"] @ r.T))
+                    else:
+                        block = decorator_light(light)
                     nrm = p["nrm"] @ rn.T
                     halo = {**p["extras"].get("halo", {}), "lightmap_index": "objects",
                             "lightmap_texture": OBJECT_LIGHTING_PAGE}
                     q = {"pos": p["pos"] @ r.T + t, "nrm": nrm, "uv0": p["uv0"], "idx": p["idx"],
                          "tan": tangents_for(nrm), "inc": nrm.copy(), "material": f"{p['material']}__lmobj",
-                         "extras": {"halo": halo}, "block": decorator_light(light)}
+                         "extras": {"halo": halo}, "block": block}
                     if p.get("billboard") is not None:
                         # For the billboard master (build_h2_materials.py):
                         # the way to the base point in Unreal centimetres
@@ -690,7 +747,7 @@ def main():
             y, x = np.divmod(block, PER_ROW)
             q["uv1"] = np.stack([(x + 0.5) * BLOCK / wid, (y + 0.5) * BLOCK / hgt], axis=1)
         print(f"  {len(object_texels)} object lighting texel(s) -> textures/{OBJECT_LIGHTING_PAGE} ({wid}x{hgt}), "
-              f"{len(decorator_blocks)} of them decorators' own light")
+              f"{len(decorator_blocks)} of them decorators' own light, {len(shade_rows)} shaded decorator ramp(s)")
 
     out = with_passes(out, shaders)
     out = with_decal_offset(out, shaders)

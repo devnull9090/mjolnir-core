@@ -686,7 +686,7 @@ fn reflection(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
     // cube carries the tint alone.
     let h3_scale = if from_level { 1.0 / super::stage::LEVEL_CUBE_LIGHT } else { contribution * coefficient };
     Some(json!({"cube_map": faces, "type": 1, "perp_brightness": brightness, "para_brightness": brightness,
-                "lightmap_brightness_scale": 0.0, "h3_cube_scale": h3_scale}))
+                "lightmap_brightness_scale": 0.0, "h3_cube_scale": h3_scale, "lit": from_level}))
 }
 
 /// `multilayer_additive` self-illumination (Guardian's weapon-holder
@@ -916,7 +916,15 @@ fn glass(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let refl = reflection(sh, st);
     let faces = refl.as_ref().map(|r| r["cube_map"].clone());
     let brightness = refl.as_ref().and_then(|r| r["perp_brightness"].as_f64()).unwrap_or(0.0);
-    let tint = rgb(sh.constant("env_tint_color"));
+    // A level cube is the radiance Halo 3 weights by the baked light along
+    // the reflection (LEVEL_CUBE_LIGHT): the glass master multiplies it by
+    // the surface's light page, as the opaque masters weight their cubes.
+    let lit = refl.as_ref().is_some_and(|r| r["lit"].as_bool() == Some(true));
+    // The reflection already carries `env_tint_color` (a level cube over
+    // its radiance, a tag or sky cube as its hue and the brightness), so
+    // the tints stay white: passing it again tinted it twice, and Guardian's
+    // lift room glass (tint 0.46) drew at under half MCC's reflection.
+    let tint = [1.0f32; 3];
     let s = json!({
         "shader_class": "sgla", "shader_flags": 8, "base_map": base,
         "tag": {
@@ -924,7 +932,7 @@ fn glass(sh: &Shader, st: &mut dyn Stager) -> Converted {
             "diffuse_map": {"file": base}, "diffuse_map_scale": 1.0,
             "bump_map": {"file": bump}, "bump_map_scale": bump_t.map(|t| xform(t)[0] / base_scale[0]).unwrap_or(1.0),
             "reflection_map": faces.map(|f| json!({"faces": f})),
-            "reflection_type": 1,
+            "reflection_type": 1, "reflection_lit": lit,
             "perpendicular_brightness": brightness * 0.5, "parallel_brightness": brightness,
             "perpendicular_tint_color": tint, "parallel_tint_color": tint,
             "background_tint_color": [0.0, 0.0, 0.0],

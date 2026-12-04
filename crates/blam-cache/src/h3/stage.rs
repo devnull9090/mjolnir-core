@@ -810,6 +810,10 @@ fn stage_render(
             "tag_path": sh.summary["tag_path"], "shader_class": sh.class, "material": sh.key,
             "lightmap_index": page, "lightmap_texture": pages[page],
             "incident_raw": page != PAGE_FLAT,
+            // What a master that reads the page raw multiplies it by to undo
+            // the headroom (`lighting::PAGE_HEADROOM`); the exact split
+            // divides it out itself.
+            "lightmap_gain": if page == PAGE_FLAT { 1.0 } else { 1.0 / lighting::PAGE_HEADROOM },
             "dominant_texture": match page {
                 PAGE_ATLAS => dominant_page,
                 PAGE_VERTEX if vpage.is_some() => Some(VERTEX_DOMINANT_PAGE),
@@ -1246,9 +1250,15 @@ fn decorator_material(cache: &mut Cache, table: &mut Shaders, set: u32, dir: &Pa
     };
     let base = texture.and_then(|b| table.tex.stage_mapped(cache, b, 0, true, dir, notes, "", &mut |_| {}));
     // Alpha-tested, so its mips keep the top level's coverage (a DDS beside
-    // the PNG, which the import takes whole).
+    // the PNG, which the import takes whole). The decorator shaders keep a
+    // texel whose alpha (times the distance fade, 1 near) reaches 0.3; the
+    // master cuts at MASK_CLIP, so alpha is scaled by MASK_CLIP / 0.3 first,
+    // as Halo 3 scales it for its alpha-to-coverage path.
     if let (Some(name), Some(b)) = (&base, texture) {
-        if let Ok((img, _)) = decode_first(cache, b, 0, true) {
+        if let Ok((mut img, _)) = decode_first(cache, b, 0, true) {
+            for p in img.rgba.chunks_exact_mut(4) {
+                p[3] = (p[3] as f32 * MASK_CLIP / DECORATOR_ALPHA_TEST).round().min(255.0) as u8;
+            }
             let path = dir.join("textures").join(name.replace(".png", ".dds"));
             if let Err(e) = write_dds(&path, &coverage_mips(img, MASK_CLIP)) {
                 notes.push(format!("decorator mips {name}: {e}"));
@@ -1278,6 +1288,17 @@ fn decorator_material(cache: &mut Cache, table: &mut Shaders, set: u32, dir: &Pa
     table.list.len() - 1
 }
 
+/// The `dctr` render type drawn by `rasterizer\shaders\decorator_shaded`:
+/// the one whose pixel shader takes the set's third constant (`contrast`)
+/// with the sun. Guardian's ferns, creepers and hanging vines are this type;
+/// its small hanging vines (type 0, the default shader, which has no
+/// contrast) carry zero there.
+const SHADED_DECORATOR: u8 = 5;
+
+/// The alpha a decorator's pixel shaders keep a texel at (every decorator
+/// shader's discard: alpha times the fade below 0.3).
+const DECORATOR_ALPHA_TEST: f32 = 0.3;
+
 /// The BSP's decorators as scenery entries, one glTF per set and variant
 /// (`models/<set>__decorator<variant>.gltf`, the model's own units), placed
 /// by each instance's basis and scale as the Halo 2 stager places its
@@ -1306,6 +1327,10 @@ fn stage_decorators(cache: &mut Cache, table: &mut Shaders, sbsp: u32, placement
             notes.push(format!("decorator set {}: {n}", s.tag));
         }
     }
+    // The light the decorators' shading turns to: the sky model's sun (its
+    // last light sample, `sky::last_light_direction`), straight down when
+    // the sky has none, as the engine does.
+    let sun = scenario::sky_render_model(cache).and_then(|t| sky::last_light_direction(t.root)).unwrap_or([0.0, 0.0, -1.0]);
     let mut models: BTreeMap<(usize, u8), Option<String>> = BTreeMap::new();
     let mut entries = Vec::new();
     for p in &placements {
@@ -1328,14 +1353,24 @@ fn stage_decorators(cache: &mut Cache, table: &mut Shaders, sbsp: u32, placement
         };
         let Some(rel) = rel else { continue };
         let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|a| decorator::rotate(p.rotation, a));
-        let light = lighting::page_value(p.light().map(|v| v * std::f32::consts::PI)).map(|v| v as f32 / 255.0);
-        entries.push(json!({
+        let linear = p.light().map(|v| v * std::f32::consts::PI);
+        let light = lighting::page_value(linear).map(|v| v as f32 / 255.0);
+        let mut entry = json!({
             "kind": "scenery", "asset": format!("{}:{}", set.tag, p.variant), "tag_class": "dctr",
             "model": rel, "skeletal": false, "origin_offset": [0.0, 0.0, 0.0],
             "pos": p.position, "rot": [0.0, 0.0, 0.0], "basis": axes,
             "scale": if p.scale > 0.0 { p.scale } else { 1.0 },
             "decorator": true, "light": light,
-        }));
+        });
+        if set.render_type == SHADED_DECORATOR {
+            // The shaded decorator shader lights a texel by its light times
+            // contrast.x + contrast.y x sat(n . sun), n the way from the
+            // model's origin to the vertex turned into the world: the merge
+            // bakes that per vertex (tools/level/merge_ce_scene.py) from the
+            // linear light, before the page's shoulder.
+            entry["shade"] = json!({"contrast": [set.constants[2][0], set.constants[2][1]], "sun": sun, "linear": linear});
+        }
+        entries.push(entry);
     }
     let staged = models.values().filter(|m| m.is_some()).count();
     let placed = entries.len();

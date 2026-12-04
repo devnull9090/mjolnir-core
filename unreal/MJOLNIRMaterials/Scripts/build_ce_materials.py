@@ -2376,6 +2376,9 @@ float bright = lerp(ParaBrightness, PerpBrightness, x);
 float3 c = Cube.rgb;
 float3 c8 = c * c; c8 *= c8; c8 *= c8;
 float3 frame = lerp(c8, c, tint) * bright;
+// A Halo 3 level cube, weighted by the light page (display values multiply
+// as the linear ones do).
+if (ReflectionLit > 0.5) frame *= Lightmap.rgb * LightmapGain;
 if ((int)Flags & 8) frame *= Bump.rgb;
 if (FogDensity > 0.0)
     frame *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
@@ -2386,7 +2389,7 @@ return lerp(hi, lo, step(frame, 0.04045)) * Exposure;
 """
 
 GLASS_DIFFUSE_CODE = r"""
-float3 light = HasLightmap > 0.5 ? Lightmap.rgb : 1.0.xxx;
+float3 light = HasLightmap > 0.5 ? Lightmap.rgb * LightmapGain : 1.0.xxx;
 float3 frame = saturate(2.0 * Diffuse.rgb * Detail.rgb * light);
 float alpha = Diffuse.a * Detail.a;
 if (FogDensity > 0.0)
@@ -2435,8 +2438,11 @@ def build_glass(defaults, two_sided):
     direction = g.custom(GLASS_DIRECTION_CODE, [("Cam", cam, ""), ("BumpN", bump_w, ""), ("VertexN", vertex_n, ""),
                                                 ("Type", rtype, "")], description="CE glass reflection vector")
     cube = g.cube("ReflectionCube", defaults["T_CE_BlackCube"], direction)
+    lightmap = g.texture("Lightmap", white, g.uv(1))
     inputs = [("Cube", cube, "RGB"), ("Bump", bump, "RGBA"), ("BumpN", bump_w, ""), ("VertexN", vertex_n, ""),
               ("Type", rtype, ""), ("Flags", flags, ""),
+              ("Lightmap", lightmap, "RGBA"), ("ReflectionLit", g.scalar("ReflectionLit", 0.0), ""),
+              ("LightmapGain", g.scalar("LightmapGain", 1.0), ""),
               ("PerpBrightness", g.scalar("PerpBrightness", 0.0), ""),
               ("ParaBrightness", g.scalar("ParaBrightness", 0.0), ""),
               ("PerpTint", g.vector("PerpTint"), ""), ("ParaTint", g.vector("ParaTint"), ""),
@@ -2454,6 +2460,7 @@ def build_glass(defaults, two_sided):
     inputs = [("Diffuse", diffuse, "RGBA"), ("Detail", detail, "RGBA"), ("Lightmap", lightmap, "RGBA"),
               ("HasLightmap", g.scalar("HasLightmap", 0.0), ""),
               ("Exposure", g.scalar("Exposure", 1.0), ""),
+              ("LightmapGain", g.scalar("LightmapGain", 1.0), ""),
               ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), "")] + fog_inputs(g)
     c = g.custom(GLASS_DIFFUSE_CODE, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
                  description="CE glass diffuse")

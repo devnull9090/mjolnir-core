@@ -176,12 +176,24 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   vines) and their instances (`crates/blam-cache/src/h3/decorator.rs`):
   each instance a 16-bit position in its group's box and a quaternion of
   four bytes that is not unit length, its squared length the instance's
-  scale. They are merged into the level geometry by material, lit from
-  the page under them, alpha-tested at 0.5 on mips that keep the top
+  scale. They are merged into the level geometry by material, lit by
+  each instance's own baked light, alpha-tested where Halo 3's decorator shaders test
+  (alpha 0.3: the texture's alpha is scaled by 0.5 / 0.3 for the
+  master's 0.5 cut, as Halo 3 scales it for alpha-to-coverage) on mips that keep the top
   level's share of texels past the cut (a box-filtered mip averaged the
   thin fronds below it and the ferns vanished a few metres out). Guardian:
-  6533 instances. MCC's ferns still look denser; the per-set shader
-  constants (a colour and two more vectors) are not read.
+  6533 instances. A set's render type picks its shader: type 5
+  (`decorator_shaded`, Guardian's ferns, creepers and hanging vines) lights
+  a texel by its light times `contrast.x + contrast.y * sat(n . sun)`,
+  where contrast is the set's third constant (0.5 and 1 on the ferns), n
+  the direction from the model's origin to the vertex, turned into the world,
+  and the sun the sky render model's last light sample (its sun; straight
+  down when the sky has none). The merge gives each such light a row of
+  sixteen steps of that factor on the object page, on the page's curve,
+  and each vertex points at its step, so a triangle reads only the ramp
+  between its corners: fronds facing the sun stand out brighter and the
+  far side falls to `contrast.x` of the light. The default
+  shader (type 0) has no such term, and its sets carry zero there.
 - **Light volumes.** The glowing columns of light an effect draws
   (Guardian's lift beams and man cannon glow, Sandbox's tower
   searchlights), from the scenario's effect scenery
@@ -248,6 +260,11 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   haze takes pi over that, and the map's camera exposure (as
   `DisplayGain`, which the fog skips): at the plain colour Guardian's
   fogged trunks drew 5.3 times darker than MCC's, the hue already right.
+  It also divides out the display curve's scale (`H3_DISPLAY_SCALE`, the
+  exposure bias Unreal applies to it), which the masters cancel in
+  `DisplayGain`. Under that bias Guardian's far haze drew at 0.45 of MCC's
+  in gamma-space colour; without it, 0.9 to 0.95 at the horizon. MCC's
+  haze still brightens towards the zenith where ours does not.
   Not yet checked on a second map. The glow is Halo 3's Mie phase towards
   the sun over its value across it, ((1 + g) / (1 + g - 2 g cos t))^1.5,
   minus one, fitted as Unreal's amplitude x cos^exponent (`h3_sun_lobe`:
@@ -570,7 +587,13 @@ test.
   solid icon. The parallax lines seen off-axis are not reproduced.
 - **Glass** (`material_model` glass, any blend but opaque) → `sgla`: the base
   tinted by `albedo_color` as the diffuse, the bump map, and the per-pixel
-  environment map as the reflection.
+  environment map as the reflection. The reflection carries `env_tint_color`
+  once (in the cube or its brightness), so the CE tints stay white. A
+  `dynamic` one takes the level cube, which is radiance Halo 3 weights by
+  the baked light along it. The glass reflection master multiplies it by the
+  surface's light page, as the opaque masters weight theirs. Unweighted,
+  Guardian's lift room glass drew a white sky cube, lavender over its blue
+  diffuse, where MCC's is dim teal.
 - **Decals** (`rmd`) → `schi` with the decal and two-sided flags, the base
   tinted by `tint_color` x `intensity` where `tinting` is set, tiled by
   `u_tiles`/`v_tiles`.
