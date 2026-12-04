@@ -1957,11 +1957,19 @@ local function spawnEnvironment(world)
                 end)
             end
             -- `haze.sun` {r, g, b, exponent, start cm}: the haze glows
-            -- towards the sun (directional inscattering).
+            -- towards the sun (directional inscattering). Unreal multiplies
+            -- that colour by the sun light's intensity; `haze.sun_relative`
+            -- (Halo 3's, gen_ce_level.h3_haze) gives it in the fog colour's
+            -- own units, so the intensity is divided back out. Left in, it
+            -- drew Guardian's sky white 60 degrees off the sun (2026-12-03).
             if type(haze.sun) == "table" then
                 local sc = haze.sun
+                local per = 1.0
+                if haze.sun_relative then
+                    per = 1.0 / math.max((sun.intensity or 8.0) * k, 1e-3)
+                end
                 pcall(function()
-                    c:SetDirectionalInscatteringColor({ R = (sc[1] or 1) * k, G = (sc[2] or 1) * k, B = (sc[3] or 1) * k, A = 1.0 })
+                    c:SetDirectionalInscatteringColor({ R = (sc[1] or 1) * k * per, G = (sc[2] or 1) * k * per, B = (sc[3] or 1) * k * per, A = 1.0 })
                     c:SetDirectionalInscatteringExponent(sc[4] or 8.0)
                     c:SetDirectionalInscatteringStartDistance(sc[5] or 3000.0)
                 end)

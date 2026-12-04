@@ -317,7 +317,12 @@ if [ "$cook" = "1" ]; then
     bake_default=""
     [ "$cache_staged" = 1 ] && bake_default="--max-scale 4"
     read -r -a bake_extra <<< "${BAKE_ARGS:-$bake_default}"
-    "$examples/lightmap_bake" "$out/scene.gltf" "$size_page" "$out/bake" --ao-rays 64 "${sun_args[@]}" "${bake_extra[@]}" | sed 's/ -> .*//'
+    # The staging's own page names: Halo 3's do not follow page 0's stem.
+    pages="$(python -c "import json,sys; print(','.join(json.load(open(sys.argv[1]))['bsps'][0].get('lightmap_pages') or []))" "$staging/manifest.json")"
+    pages="${pages%%[[:space:]]}"
+    page_args=()
+    [ -n "$pages" ] && page_args=(--pages "$pages")
+    "$examples/lightmap_bake" "$out/scene.gltf" "$size_page" "$out/bake" --ao-rays 64 "${sun_args[@]}" "${page_args[@]}" "${bake_extra[@]}" | sed 's/ -> .*//'
   fi
   # The map's planar fog (Damnation's shaft, the water), which halo2ue does
   # not stage: fog.json beside the staging, for the material spec.

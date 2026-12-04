@@ -33,7 +33,8 @@
 //! sun). A page is baked at a multiple of its lightmap's size, the largest
 //! that keeps it within `--max-size` and `--max-scale`: the lightmaps are far
 //! too coarse to hold a corner. Pages are named for the glTF materials' `__lmN`
-//! suffix: page N is `<page 0 stem>_N.png` beside page 0; the output is named
+//! suffix: page N is `<page 0 stem>_N.png` beside page 0, or the Nth file
+//! of `--pages a.png,b.png,...` (Halo 3's stagings); the output is named
 //! for the cooked lightmap texture it goes with (`T_<stem>`, `T_<stem>_nN`).
 //! glTF units are metres, y up.
 //!
@@ -681,9 +682,24 @@ fn main() {
         let keep: Vec<usize> = list.split(',').map(|x| x.trim().parse().expect("--gi-pages 1,2,3")).collect();
         pages.retain(|p| keep.contains(p));
     }
+    // `--pages a.png,b.png,...` names page N's file outright (beside page
+    // 0), for a staging whose pages do not follow the `<stem>_N` pattern:
+    // Halo 3's are h3_flat_light, h3_lightmap_0 and h3_vertex_light, so
+    // every page past the first went unbaked and the level's sun lit
+    // Guardian's canopy shade at full strength.
+    let named: Vec<String> = args
+        .iter()
+        .position(|a| a == "--pages")
+        .and_then(|i| args.get(i + 1))
+        .map(|l| l.split(',').map(|f| Path::new(f.trim()).file_stem().unwrap_or_default().to_string_lossy().to_string()).collect())
+        .unwrap_or_default();
     let mut baked = Vec::new();
     for page in pages {
-        let name = if page == 0 { stem.clone() } else { format!("{stem}_{page}") };
+        let name = match named.get(page) {
+            Some(n) if !n.is_empty() => n.clone(),
+            _ if page == 0 => stem.clone(),
+            _ => format!("{stem}_{page}"),
+        };
         let Some((lw, lh)) = read_png_size(&dir.join(format!("{name}.png"))) else {
             println!("page {page}: no {name}.png, skipped");
             continue;

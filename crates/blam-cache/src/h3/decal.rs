@@ -8,11 +8,12 @@
 //! (`decs`): flags at 0x00, fade distances at 0x0C/0x10, its decals at
 //! 0x14 (0x74 each) and the largest radius at 0x20. A decal holds its own
 //! render method at 0x08 (read by [`super::bitmap::render_method`]), its
-//! radius range at 0x48/0x4C and the bitmap's aspect at 0x70; the system's
+//! radius range at 0x48/0x4C, its clamp and cull angles (degrees) at
+//! 0x60/0x64 and the bitmap's aspect at 0x70; the system's
 //! largest radius is the radius times the aspect, so the aspect stretches
 //! the long side. The engine projects a placed decal along the negative of
-//! its rotation's up axis; the generator takes the nearest surface
-//! instead, which is the same face for decals placed on it. The bitmap's
+//! its rotation's up axis, which the staging gives as `up` for the
+//! generator to cast along. The bitmap's
 //! width runs along the rotation's left (y) axis: Guardian's `water_04`
 //! (512 by 128, aspect 4) as decal 235 lies along -y, its left axis, in
 //! MCC; laid along world x it crossed the corridor instead.
@@ -50,6 +51,13 @@ fn left_axis(q: [f32; 4]) -> [f32; 3] {
     [2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x)]
 }
 
+/// The up (z) axis of the rotation `q` (i, j, k, w): the engine projects a
+/// placed decal along its negative.
+fn up_axis(q: [f32; 4]) -> [f32; 3] {
+    let [x, y, z, w] = q;
+    [2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y)]
+}
+
 /// Stage the scenario's decals' textures into `dir/textures` and return
 /// the `decals` list.
 pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<Vec<Value>, Error> {
@@ -58,6 +66,7 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
         texture: String,
         radius: f32,
         aspect: f32,
+        cull: f32,
         blend_function: i32,
         mode: String,
         tag_path: String,
@@ -93,6 +102,10 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
             "aspect": if k.aspect > 0.0 { 1.0 / k.aspect } else { 1.0 },
             // The rotation's left axis, which the bitmap's width runs along.
             "left": left_axis(q),
+            "up": up_axis(q),
+            // Degrees: a surface whose normal is further than this from
+            // `up` takes none of the decal.
+            "cull_angle": k.cull,
             "texture": k.texture,
             "tag_path": k.tag_path,
             "h3_blend_mode": k.mode.as_str(),
@@ -108,7 +121,7 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
     return Ok(out);
 
     fn read_kind(cache: &mut Cache, decs: u32, dir: &Path, notes: &mut Vec<String>) -> Option<Kind> {
-        let (path, radius, aspect, mode, bitm, image) = {
+        let (path, radius, aspect, cull, mode, bitm, image) = {
             let tag = cache.tag(decs)?;
             let first = tag.root.block(0x14, 0x74).get(0)?;
             let sh = bitmap::render_method(first.at(8), "decal", tag.name())?;
@@ -117,6 +130,7 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
                 tag.name().to_string(),
                 first.f32(0x48).max(first.f32(0x4C)),
                 first.f32(0x70),
+                first.f32(0x64),
                 sh.option("blend_mode").unwrap_or("").to_string(),
                 base.bitmap_datum?,
                 base.image.max(0) as usize,
@@ -148,6 +162,6 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
             notes.push(format!("decal {path}: {e}"));
             return None;
         }
-        Some(Kind { texture: name, radius, aspect: if aspect > 0.0 { aspect } else { 1.0 }, blend_function, mode, tag_path: path })
+        Some(Kind { texture: name, radius, aspect: if aspect > 0.0 { aspect } else { 1.0 }, cull, blend_function, mode, tag_path: path })
     }
 }

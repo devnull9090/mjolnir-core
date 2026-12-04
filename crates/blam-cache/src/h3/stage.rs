@@ -69,8 +69,9 @@ struct Textures {
     sky: Option<sky::SkyLight>,
     /// The level's own cubemaps averaged into one cube (D3D face order),
     /// which dynamic environment maps take before the sky (`level_cube`).
-    level_cube: Option<Vec<Image>>,
+    level_cube: Option<Vec<Vec<[f32; 3]>>>,
     sky_cubes: BTreeMap<String, Option<Vec<String>>>,
+    level_cubes: BTreeMap<String, Option<(Vec<String>, f32)>>,
 }
 
 /// Faces of the averaged level cube, in pixels a side.
@@ -84,10 +85,14 @@ const LEVEL_CUBE: usize = 32;
 /// ones, so indoors a surface reflects the room around it. CE gives a
 /// material one cube, so the level's cubes are averaged texel by texel
 /// into one: a reflection of the level's own walls and light. The sky it
-/// replaced made indoor bevels shine bright blue where MCC's are grey. The
-/// alpha (a per-texel intensity) is not applied; the colours are taken as
-/// stored.
-fn level_cube(cache: &mut Cache, sbsp_path: &str) -> Option<Vec<Image>> {
+/// replaced made indoor bevels shine bright blue where MCC's are grey.
+///
+/// A texel's radiance is its colour times its alpha times 256, as the
+/// game's environment-mapping pixel shaders decode both cubes they blend:
+/// the alpha is an intensity scale (Guardian's sits near 0.06, so the
+/// colours as stored were some 15 times too dark and the Forerunner metal
+/// lost the sheen MCC gives it). The faces hold that radiance, linear.
+fn level_cube(cache: &mut Cache, sbsp_path: &str) -> Option<Vec<Vec<[f32; 3]>>> {
     let stem = sbsp_path.rsplit('\\').next().unwrap_or(sbsp_path);
     let dir = sbsp_path.rsplit_once('\\').map_or("", |(d, _)| d);
     let suffix = format!("_{stem}_cubemaps");
@@ -115,8 +120,10 @@ fn level_cube(cache: &mut Cache, sbsp_path: &str) -> Option<Vec<Image>> {
                     let mut c = [0.0f32; 3];
                     for sy in y0..y1.min(h) {
                         for sx in x0..x1.min(w) {
+                            let px = &l.rgba[(sy * w + sx) * 4..(sy * w + sx) * 4 + 4];
+                            let scale = px[3] as f32 / 255.0 * CUBE_INTENSITY_RANGE / 255.0;
                             for ch in 0..3 {
-                                c[ch] += l.rgba[(sy * w + sx) * 4 + ch] as f32;
+                                c[ch] += px[ch] as f32 * scale;
                             }
                         }
                     }
@@ -135,17 +142,20 @@ fn level_cube(cache: &mut Cache, sbsp_path: &str) -> Option<Vec<Image>> {
     }
     Some(
         (0..6)
-            .map(|k| Image {
-                width: LEVEL_CUBE as u32,
-                height: LEVEL_CUBE as u32,
-                rgba: sum[k * LEVEL_CUBE * LEVEL_CUBE..(k + 1) * LEVEL_CUBE * LEVEL_CUBE]
-                    .iter()
-                    .flat_map(|c| [c[0], c[1], c[2]].map(|v| (v / count as f32).round().min(255.0) as u8).into_iter().chain([255]))
-                    .collect(),
-            })
+            .map(|k| sum[k * LEVEL_CUBE * LEVEL_CUBE..(k + 1) * LEVEL_CUBE * LEVEL_CUBE].iter().map(|c| c.map(|v| v / count as f32)).collect())
             .collect(),
     )
 }
+
+/// The range a level cubemap texel's alpha scales its colour over.
+const CUBE_INTENSITY_RANGE: f32 = 256.0;
+
+/// What a level cube's radiance is drawn at against the masters' lightmap
+/// mask. Halo 3 weights a dynamic reflection by the baked light along it,
+/// 0.4231 times the probe's constant term, which is 0.4231 / (pi x 0.2821)
+/// of the irradiance that term gives; the masters weight it by the page,
+/// which holds the irradiance times the exposure (lighting.rs).
+const LEVEL_CUBE_LIGHT: f32 = 0.4231 / (std::f32::consts::PI * 0.282_095) / lighting::EXPOSURE;
 
 /// Faces of a sky cube map, in pixels a side.
 const SKY_CUBE: usize = 64;
@@ -347,29 +357,49 @@ impl shader::Stager for Staging<'_> {
         self.tex.cubes.insert(key, out.clone());
         out
     }
+    fn level_cube(&mut self, gain: [f32; 3]) -> Option<(Vec<String>, f32)> {
+        let faces = self.tex.level_cube.as_ref()?;
+        let suffix = format!("{:03}{:03}{:03}", (gain[0] * 100.0) as u32, (gain[1] * 100.0) as u32, (gain[2] * 100.0) as u32);
+        if let Some(done) = self.tex.level_cubes.get(&suffix) {
+            return done.clone();
+        }
+        // Radiance times the gain (linear) in the display terms the masters
+        // read a cube in, over its 95th percentile so the cube keeps its
+        // detail below white; that is the brightness it is drawn at (the
+        // masters saturate only after it).
+        let shown: Vec<Vec<[f32; 3]>> = faces
+            .iter()
+            .map(|f| f.iter().map(|c| [0, 1, 2].map(|ch| (c[ch] * gain[ch] * LEVEL_CUBE_LIGHT).max(0.0).powf(1.0 / 2.2))).collect())
+            .collect();
+        let mut all: Vec<f32> = shown.iter().flatten().flat_map(|c| c.iter().copied()).collect();
+        all.sort_by(|a, b| a.total_cmp(b));
+        let brightness = all.get(all.len() * 95 / 100).copied().unwrap_or(1.0).max(1.0);
+        let mut names = Vec::new();
+        for (k, face) in shown.iter().enumerate() {
+            let img = Image {
+                width: LEVEL_CUBE as u32,
+                height: LEVEL_CUBE as u32,
+                rgba: face
+                    .iter()
+                    .flat_map(|c| c.map(|v| ((v / brightness).clamp(0.0, 1.0) * 255.0).round() as u8).into_iter().chain([255]))
+                    .collect(),
+            };
+            let name = format!("h3_level_cube__c{suffix}__face{k}.png");
+            if write_png(&self.dir.join("textures").join(&name), &img).is_err() {
+                self.tex.level_cubes.insert(suffix, None);
+                return None;
+            }
+            names.push(name);
+        }
+        let out = Some((names, brightness));
+        self.tex.level_cubes.insert(suffix, out.clone());
+        out
+    }
+
     fn sky_cube(&mut self, gain: [f32; 3]) -> Option<Vec<String>> {
         let suffix = format!("{:03}{:03}{:03}", (gain[0] * 100.0) as u32, (gain[1] * 100.0) as u32, (gain[2] * 100.0) as u32);
         if let Some(done) = self.tex.sky_cubes.get(&suffix) {
             return done.clone();
-        }
-        if let Some(faces) = self.tex.level_cube.as_ref() {
-            let mut names = Vec::new();
-            for (k, face) in faces.iter().enumerate() {
-                let mut img = face.clone();
-                for px in img.rgba.chunks_exact_mut(4) {
-                    for ch in 0..3 {
-                        px[ch] = (px[ch] as f32 * gain[ch]).round().min(255.0) as u8;
-                    }
-                }
-                let name = format!("h3_level_cube__c{suffix}__face{k}.png");
-                if write_png(&self.dir.join("textures").join(&name), &img).is_err() {
-                    self.tex.sky_cubes.insert(suffix, None);
-                    return None;
-                }
-                names.push(name);
-            }
-            self.tex.sky_cubes.insert(suffix, Some(names.clone()));
-            return Some(names);
         }
         let light = self.tex.sky.as_ref()?;
         let mut names = Vec::new();
@@ -1111,6 +1141,203 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
     Ok(staged)
 }
 
+/// The decorator set's material: its texture, cut at half alpha, as an
+/// alpha-tested environment shader. A set names a bitmap, not a shader, so
+/// the summary is built here in the form `shader::convert` gives an
+/// alpha-tested `rmsh`. Its slot is keyed by the set's own datum, which no
+/// shader tag shares.
+/// The masked masters' alpha test (build_ce_materials.py's
+/// opacity_mask_clip_value).
+const MASK_CLIP: f32 = 0.5;
+
+/// `top` and its mip chain for an alpha test at `clip`: each level a 2 x 2
+/// box of the one above, its alpha then scaled so the share of texels that
+/// pass the test stays the top level's. Averaged alone, a frond's alpha
+/// falls under the test a few levels down and the decorators thin out with
+/// distance (Guardian's ferns were sparse tufts beside MCC's full fronds).
+fn coverage_mips(top: Image, clip: f32) -> Vec<Image> {
+    let cut = (clip * 255.0).round() as u8;
+    let coverage = |img: &Image, s: f32| {
+        let n = img.rgba.chunks_exact(4).filter(|p| (p[3] as f32 * s).min(255.0) >= cut as f32).count();
+        n as f32 / (img.rgba.len() / 4).max(1) as f32
+    };
+    let want = coverage(&top, 1.0);
+    let mut levels = vec![top];
+    loop {
+        let up = levels.last().unwrap();
+        if up.width <= 1 && up.height <= 1 {
+            break;
+        }
+        let (w, h) = ((up.width / 2).max(1), (up.height / 2).max(1));
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                for c in 0..4 {
+                    let mut sum = 0u32;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let sx = (x * 2 + dx).min(up.width - 1);
+                        let sy = (y * 2 + dy).min(up.height - 1);
+                        sum += up.rgba[((sy * up.width + sx) * 4 + c) as usize] as u32;
+                    }
+                    rgba[((y * w + x) * 4 + c) as usize] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        let mut img = Image { width: w, height: h, rgba };
+        // The alpha scale that brings the coverage back (it only grows as
+        // the scale does).
+        let (mut lo, mut hi) = (0.0f32, 16.0f32);
+        for _ in 0..20 {
+            let mid = (lo + hi) / 2.0;
+            if coverage(&img, mid) < want {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        for p in img.rgba.chunks_exact_mut(4) {
+            p[3] = (p[3] as f32 * hi).round().min(255.0) as u8;
+        }
+        levels.push(img);
+    }
+    levels
+}
+
+fn decorator_material(cache: &mut Cache, table: &mut Shaders, set: u32, dir: &Path, notes: &mut Vec<String>) -> usize {
+    if let Some(&i) = table.index.get(&Some(set)) {
+        return i;
+    }
+    let (path, texture, two_sided) = match cache.tag(set) {
+        Some(t) => (t.name().to_string(), t.root.tagref(0x20).map(|b| b.datum()), t.root.u8(0x30) & 1 != 0),
+        None => (String::new(), None, true),
+    };
+    let base = texture.and_then(|b| table.tex.stage_mapped(cache, b, 0, true, dir, notes, "", &mut |_| {}));
+    // Alpha-tested, so its mips keep the top level's coverage (a DDS beside
+    // the PNG, which the import takes whole).
+    if let (Some(name), Some(b)) = (&base, texture) {
+        if let Ok((img, _)) = decode_first(cache, b, 0, true) {
+            let path = dir.join("textures").join(name.replace(".png", ".dds"));
+            if let Err(e) = write_dds(&path, &coverage_mips(img, MASK_CLIP)) {
+                notes.push(format!("decorator mips {name}: {e}"));
+            }
+        }
+    }
+    let summary = json!({
+        "tag_path": path, "h3_group": "dctr", "shader_class": "shad", "shader_type": 0, "shader_flags": 0,
+        "base_map": base, "base_map_has_alpha": true, "albedo_color": [1.0, 1.0, 1.0],
+        "detail": {"function": 0, "primary": Value::Null, "primary_scale": 1.0, "secondary": Value::Null,
+                   "secondary_scale": 1.0, "micro": Value::Null, "micro_scale": 1.0, "micro_function": 0},
+        "bump": {"map": Value::Null, "scale": 1.0},
+        "self_illum": {"map": Value::Null, "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": Value::Null},
+        "specular": {"flags": 0, "brightness": 0.0},
+    });
+    table.list.push(Material {
+        key: format!("{}__decorator", sanitize(path.rsplit('\\').next().unwrap_or(&path))),
+        class: "shad",
+        alpha_mode: "MASK",
+        double_sided: two_sided,
+        base,
+        base_scale: [1.0, 1.0],
+        drawn: true,
+        summary,
+    });
+    table.index.insert(Some(set), table.list.len() - 1);
+    table.list.len() - 1
+}
+
+/// The BSP's decorators as scenery entries, one glTF per set and variant
+/// (`models/<set>__decorator<variant>.gltf`, the model's own units), placed
+/// by each instance's basis and scale as the Halo 2 stager places its
+/// decorators, and lit flat by their own baked light (`light`).
+///
+/// The stored light is the irradiance over pi: against the lightmap at the
+/// nearest level vertex its luminance is 3.1 times smaller on Bunkerworld's
+/// open ground (p10 to p90 2.9 to 3.5) and 3.6 to 4.3 on Zanzibar,
+/// Riverworld and Guardian, whose nearest vertex is often another face. So
+/// it is taken times pi and drawn on the lightmap pages' own curve
+/// (`lighting::page_value`): a fern then matches the floor it grows on.
+/// Returns the placements and models staged.
+fn stage_decorators(cache: &mut Cache, table: &mut Shaders, sbsp: u32, placement: &mut Value, dir: &Path, notes: &mut Vec<String>) -> Result<(usize, usize), Error> {
+    use crate::h3::decorator;
+    let placements = decorator::placements(cache, sbsp)?;
+    if placements.is_empty() {
+        return Ok((0, 0));
+    }
+    let sets = decorator::sets(cache, sbsp)?;
+    let datums: Vec<Option<u32>> = cache
+        .tag(sbsp)
+        .map(|t| t.root.block(0x1CC, 0x10).iter().map(|r| r.tagref(0).map(|t| t.datum())).collect())
+        .unwrap_or_default();
+    for s in &sets {
+        for n in &s.notes {
+            notes.push(format!("decorator set {}: {n}", s.tag));
+        }
+    }
+    let mut models: BTreeMap<(usize, u8), Option<String>> = BTreeMap::new();
+    let mut entries = Vec::new();
+    for p in &placements {
+        let (Some(set), Some(&Some(datum))) = (sets.get(p.set), datums.get(p.set)) else { continue };
+        let rel = match models.get(&(p.set, p.variant)) {
+            Some(r) => r.clone(),
+            None => {
+                let r = match set.variants.get(p.variant as usize).filter(|v| !v.triangles.is_empty()) {
+                    Some(v) => {
+                        let m = decorator_material(cache, table, datum, dir, notes);
+                        let rel = format!("models/{}__decorator{}.gltf", sanitize(&set.tag), p.variant);
+                        write_decorator_variant(v, &table.list[m], &rel, dir)?;
+                        Some(rel)
+                    }
+                    None => None,
+                };
+                models.insert((p.set, p.variant), r.clone());
+                r
+            }
+        };
+        let Some(rel) = rel else { continue };
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|a| decorator::rotate(p.rotation, a));
+        let light = lighting::page_value(p.light().map(|v| v * std::f32::consts::PI)).map(|v| v as f32 / 255.0);
+        entries.push(json!({
+            "kind": "scenery", "asset": format!("{}:{}", set.tag, p.variant), "tag_class": "dctr",
+            "model": rel, "skeletal": false, "origin_offset": [0.0, 0.0, 0.0],
+            "pos": p.position, "rot": [0.0, 0.0, 0.0], "basis": axes,
+            "scale": if p.scale > 0.0 { p.scale } else { 1.0 },
+            "decorator": true, "light": light,
+        }));
+    }
+    let staged = models.values().filter(|m| m.is_some()).count();
+    let placed = entries.len();
+    if let Some(list) = placement["entries"].as_array_mut() {
+        list.extend(entries);
+    }
+    Ok((placed, staged))
+}
+
+/// One decorator variant as a glTF: its triangles in glTF metres, drawn
+/// with the set's material.
+fn write_decorator_variant(v: &crate::h3::decorator::Variant, sh: &Material, rel: &str, dir: &Path) -> Result<(), Error> {
+    let mut prim = Prim::default();
+    for ((p, n), uv) in v.positions.iter().zip(&v.normals).zip(&v.uvs) {
+        let q = to_gltf(*p);
+        prim.positions.push(q.map(|c| c * WU_TO_M));
+        let n = to_gltf(*n);
+        prim.normals.push(n);
+        // Any tangent across the normal: the cutout has no bump map.
+        let t = if n[0].abs() < 0.9 { [0.0, -n[2], n[1]] } else { [n[2], 0.0, -n[0]] };
+        let l = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt().max(1e-6);
+        prim.tangents.push([t[0] / l, t[1] / l, t[2] / l, 1.0]);
+        prim.uv0.push(*uv);
+        prim.uv1.push([0.5, 0.5]);
+        prim.incident.push([0.0; 3]);
+    }
+    prim.indices = v.triangles.iter().flatten().copied().collect();
+    let mut gltf = Gltf::default();
+    let extras = json!({"halo": {"tag_path": sh.summary["tag_path"], "shader_class": sh.class, "material": sh.key}});
+    let m = gltf.material(&sh.key, sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
+    let primitives = vec![gltf.primitive(&prim, m)];
+    let stem = rel.trim_start_matches("models/").trim_end_matches(".gltf");
+    gltf.write(&dir.join("models"), stem, primitives)
+}
+
 /// Write `bsp/collision_0.json` and its `.bin`; the manifest fields.
 fn stage_collision(cache: &mut Cache, sbsp: u32, path: &str, dir: &Path, summary: &mut Summary) -> Result<Value, Error> {
     let col = collision::read(cache, sbsp)?;
@@ -1266,6 +1493,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     }
     let models = stage_models(cache, &mut table, &mut placement, dir, &mut notes)?;
     notes.push(format!("{models} placed object and sky model(s) staged"));
+    let (decorators, decorator_models) = stage_decorators(cache, &mut table, sbsp, &mut placement, dir, &mut notes)?;
+    if decorators > 0 {
+        notes.push(format!("{decorators} decorator placement(s) staged through {decorator_models} decorator model(s)"));
+    }
     summary.notes.extend(notes);
     stage_object_collision(cache, &mut placement, dir, &mut summary.notes)?;
     let shaders = &table.list;

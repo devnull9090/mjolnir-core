@@ -306,6 +306,20 @@ pub fn page_value(e: [f32; 3]) -> [u8; 3] {
     e.map(|v| ((v * scale).min(1.0).powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
+/// The distance from `q` to the nearest edge of triangle `p`, in the
+/// coordinates they are given in.
+fn edge_distance(p: [[f32; 2]; 3], q: [f32; 2]) -> f32 {
+    (0..3)
+        .map(|i| {
+            let (a, b) = (p[i], p[(i + 1) % 3]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 1e-12 { (((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            ((q[0] - a[0] - t * dx).powi(2) + (q[1] - a[1] - t * dy).powi(2)).sqrt()
+        })
+        .fold(f32::MAX, f32::min)
+}
+
 /// The atlas page, baked from the coefficients and the surfaces' own
 /// normals: each triangle drawn in its lightmap coordinates, the normal
 /// interpolated across it, the texel's irradiance for that normal.
@@ -340,9 +354,16 @@ impl<'a> AtlasPage<'a> {
                     let e = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (py - a[1]) - (px - a[0]) * (b[1] - a[1]);
                     [e(p[1], p[2]) / area, e(p[2], p[0]) / area, e(p[0], p[1]) / area]
                 };
-                // Texels a little outside still take the triangle's light,
-                // so the chart's edge texels are filled.
-                if bary.iter().any(|&b| b < -0.25) {
+                // Texels within a texel of the triangle still take its light
+                // (with its normal and their own coefficients), so the
+                // chart's edge texels, which the bilinear filter reads, are
+                // filled. The reach is measured in texels, not in the
+                // triangle's own terms: a chart one or two texels tall (a
+                // wall's base strip) would otherwise leave its edge rows to
+                // the hole fill below, which takes the neighbouring chart's
+                // light; on Guardian that drew a bright blue band along the
+                // walls from the chart of a surface lit from below.
+                if bary.iter().any(|&b| b < 0.0) && edge_distance(p, [px, py]) > 1.0 {
                     continue;
                 }
                 let t = y * self.light.width + x;
