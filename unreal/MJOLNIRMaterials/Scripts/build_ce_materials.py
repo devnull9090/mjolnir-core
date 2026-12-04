@@ -531,20 +531,52 @@ if (h3)
     // The baked light before the page's division by the flat bump term
     // (the normal leaned to within 30 degrees of the dominant light).
     float3 Ld = pow(saturate(lm * lerp(1.0, max(Lh.z, 0.8660254), w)), 2.2);
+    // The page holds E (1 - e^(-0.6 y)) / y (blam-cache page_value), a
+    // shoulder that keeps a sunlit wall within 8 bits; its luminance is
+    // 1 - e^(-0.6 y), so the light is brought back to 0.6 E exactly. Left
+    // on, the shoulder drew Guardian's sunlit pillars at under half of
+    // MCC's while the shade matched.
+    float Yv = min(dot(Ld, float3(0.2126, 0.7152, 0.0722)), 0.95);
+    float unshoulder = Yv > 1e-4 ? -log(1.0 - Yv) / Yv : 1.0;
+    Ld *= unshoulder;
     // The probe's irradiance is a + b (n . d) with w = b / (a + b); MCC
     // splits it into the dominant light (1.5 b at normal incidence: a lone
     // light's own constant term goes with it) and the ambient left over
     // (a - 0.5 b), so a lone light has no ambient at all. T = a + b, from
     // the page's light at this normal.
-    float3 T3 = Ld / max(1.0 - w + w * saturate(Lh.z), 0.1);
-    float3 Aw = max(1.0 - 1.5 * w, 0.0) * T3;
-    float3 Dw = 1.5 * w * T3;
-    float3 lightL = Aw + Dw * saturate(dot(N, Lh));
-    float3 diffuseL = albL * pow(saturate(pow(lightL, 1.0 / 2.2) * MaterialColor + S), 2.2);
     const float toMcc = 1.0 / (0.6 * 3.14159265);
     const float fromMcc = 0.6 * 3.14159265 / 0.8;
-    float3 Am = Aw * toMcc;
-    float3 Dm = Dw * toMcc / 0.281;
+    float3 lightL, Am, Dm;
+    float anti = 1.0;
+    bool exact = HasH3Intensity > 0.5;
+    if (exact)
+    {
+        // Halo 3's own split (HasH3Intensity): the dominant light's colour
+        // Ip comes from the lightmap texel by texel; the ambient is the
+        // page's light less what that light gives this face through the
+        // probe (its constant, linear and rebuilt quadratic terms: 1/4,
+        // c/2 and 5/32 (3c^2 - 1) of it, c its angle to the face), and the
+        // light itself shines 0.281 pi of its colour along the normal.
+        float3 Ip = pow(saturate(H3Intensity.rgb), 2.2) * 4.0 * unshoulder;
+        float c = clamp(Lh.z, -1.0, 1.0);
+        float3 Eres = max(Ld - Ip * (0.25 + 0.5 * c + 0.15625 * (3.0 * c * c - 1.0)), 0.0);
+        lightL = Eres + 0.8828 * Ip * saturate(dot(N, Lh));
+        Am = Eres * toMcc;
+        Dm = Ip / 0.6;
+        // The highlight fades by what is left of the probe without the
+        // dominant light (alpha), as Halo 3's anti-shadow control has it.
+        anti = pow(saturate(1.0 - H3Intensity.a), 100.0 * H3AntiShadow);
+    }
+    else
+    {
+        float3 T3 = Ld / max(1.0 - w + w * saturate(Lh.z), 0.1);
+        float3 Aw = max(1.0 - 1.5 * w, 0.0) * T3;
+        float3 Dw = 1.5 * w * T3;
+        lightL = Aw + Dw * saturate(dot(N, Lh));
+        Am = Aw * toMcc;
+        Dm = Dw * toMcc / 0.281;
+    }
+    float3 diffuseL = albL * pow(max(pow(lightL, 1.0 / 2.2) * MaterialColor + S, 0.0), 2.2);
     float3 V = Eye * rsqrt(max(dot(Eye, Eye), 1e-8));
     float nv = saturate(dot(N, V));
     float fr = pow(1.0 - nv, H3Fresnel);
@@ -558,10 +590,17 @@ if (h3)
     // probe's constant over its linear part is 1.1547 (1 - w) / w and that
     // residual is 0.5642 (1 - w) / w - 0.282, nothing for a lone light.
     // Counted with the dominant light's own constant, Guardian's walls
-    // dimmed their lobe to a twentieth and showed no highlight.
-    float a = max(0.5642 * (1.0 - w) / max(w, 1e-3) - 0.282, 0.0);
-    float anti = pow(saturate(1.0 - a * a / ((0.282 + a) * (0.282 + a) + 0.2387)), 100.0 * H3AntiShadow);
+    // dimmed their lobe to a twentieth and showed no highlight. (Without
+    // the intensity page only; with it, alpha holds the exact share.)
+    if (!exact)
+    {
+        float a = max(0.5642 * (1.0 - w) / max(w, 1e-3) - 0.282, 0.0);
+        anti = pow(saturate(1.0 - a * a / ((0.282 + a) * (0.282 + a) + 0.2387)), 100.0 * H3AntiShadow);
+    }
     float3 analytic = Dm * tint * pow(saturate(rl), P) * (P + 1.0) / 6.2831853 * anti;
+    // The area term (and the cube's weight) reads the whole probe, the
+    // dominant light's share of it included: 0.423 of its constant less
+    // 0.381 of its linear terms along the reflection.
     float3 shr = 1.5 * Am + Dm * (0.1194 + 0.1859 * rl);
     float mask = H3NoMask > 0.5 ? 1.0 : specMask;
     float3 specL = mask * H3SpecCoef * (H3Analytic * analytic + H3Area * max(tint * shr, 0.0));
@@ -1742,6 +1781,10 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                       transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
                       transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
     link(h3_dom_world, "", h3_dom_l, "")
+    # And its colour on the page's scale (h3_intensity_0.png, over
+    # INTENSITY_HEADROOM, gamma 2.2), what is left of the probe without it in
+    # alpha.
+    h3_intensity = g.texture("H3Intensity", white, uv(1))
     # A placed object's lightmap is its block of the object lighting page
     # (tools/level/merge_ce_scene.py): its light in the first of eight
     # columns, its reflection tint in the second, change colours A-D in the
@@ -1886,7 +1929,8 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     inputs += [("Bake", bake, "RGBA"), ("HasBake", has_bake, ""), ("BakeAO", g.scalar("BakeAO", 1.0), ""),
                ("SunShare", sunshare, "RGBA"), ("HasSunShare", has_sunshare, ""),
                ("DomL", h3_dom_l, ""), ("DomW", h3_dominant, "A"),
-               ("HasH3Dominant", g.scalar("HasH3Dominant", 0.0), "")]
+               ("HasH3Dominant", g.scalar("HasH3Dominant", 0.0), ""),
+               ("H3Intensity", h3_intensity, "RGBA"), ("HasH3Intensity", g.scalar("HasH3Intensity", 0.0), "")]
     for pname, default in (("Type", 0.0), ("Func", 0.0), ("MicroFunc", 0.0), ("HasPrimary", 0.0),
                            ("HasSecondary", 0.0), ("HasMicro", 0.0),
                            ("HasSelfIllum", 0.0), ("SpecLightmap", 0.0), ("ExtraShiny", 0.0),

@@ -73,6 +73,24 @@ pub fn dominant(sh: &Sh) -> [f32; 3] {
     if l < 1e-6 { [0.0, 0.0, 1.0] } else { d.map(|v| v / l) }
 }
 
+/// What share of the probe's power (green: the constant and first-order
+/// coefficients squared) is left once the dominant light, a light of colour
+/// `sh[4]` along `dominant`, is taken out of it; 0 for a lone light, 1 with
+/// no dominant light. Halo 3 fades the analytical highlight by
+/// `(1 - share)^(100 x anti_shadow_control)`, so a surface lit mostly by the
+/// ambient left over shows no sun glint.
+pub fn residual_share(sh: &Sh) -> f32 {
+    const Y0: f32 = 0.282_095;
+    const Y1: f32 = 0.488_603;
+    let i = sh[4][1].max(0.0);
+    let d = dominant(sh);
+    // The light's direction is (-c3, -c1, c2) (module notes).
+    let res = [sh[0][1] - Y0 * i, sh[1][1] + Y1 * i * d[1], sh[2][1] - Y1 * i * d[2], sh[3][1] + Y1 * i * d[0]];
+    let all: f32 = (0..4).map(|k| sh[k][1] * sh[k][1]).sum();
+    let left: f32 = res.iter().map(|v| v * v).sum();
+    if all <= 1e-12 { 1.0 } else { (left / all).min(1.0) }
+}
+
 /// The furthest the bump's light direction leans off the surface normal.
 pub const BUMP_TILT: f32 = 30.0 * std::f32::consts::PI / 180.0;
 
@@ -299,6 +317,12 @@ pub fn read(cache: &mut Cache, lightmap: u32) -> Result<Light, Error> {
 /// channel the shared factor takes past 1 stops at 1.
 pub const EXPOSURE: f32 = 0.6;
 
+/// How far above the page's white the dominant light's colour page reaches
+/// (`AtlasPage::intensity_page`): a lone light's colour stands above the
+/// irradiance it gives a face turned from it. The masters multiply it back
+/// (H3Intensity).
+pub const INTENSITY_HEADROOM: f32 = 4.0;
+
 pub fn page_value(e: [f32; 3]) -> [u8; 3] {
     let e = e.map(|v| v.max(0.0));
     let y = 0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2];
@@ -440,6 +464,69 @@ impl<'a> AtlasPage<'a> {
             .flat_map(|c| {
                 let c = c.unwrap_or([0.0, 0.0, 1.0, 0.0]);
                 [byte(c[0]), byte(c[1]), byte(c[2]), (c[3].clamp(0.0, 1.0) * 255.0).round() as u8]
+            })
+            .collect();
+        (w as u32, h as u32, rgba)
+    }
+
+    /// The dominant light's colour per texel (the lightmap's own
+    /// `dominant_light_intensity`, `Sh`'s fifth entry), on the page's scale:
+    /// times the factor `page_value` takes that texel's irradiance by, over
+    /// `INTENSITY_HEADROOM`, in the page's gamma (RGBA8). Halo 3 draws the
+    /// dominant light from this colour and the rest from the probe with that
+    /// light taken out, so its highlights take the sun's colour, not the
+    /// whole probe's.
+    ///
+    /// Alpha holds how much of the probe is left once that light is taken
+    /// out (`residual_share`), which the anti-shadow term fades the
+    /// highlight by.
+    pub fn intensity_page(&self) -> (u32, u32, Vec<u8>) {
+        let (w, h) = (self.light.width, self.light.height);
+        let mut v: Vec<Option<[f32; 4]>> = self
+            .sum
+            .iter()
+            .zip(&self.light.texels)
+            .map(|(s, sh)| {
+                let sh = sh.as_ref().filter(|_| s[3] > 0.0)?;
+                let e = [s[0] / s[3], s[1] / s[3], s[2] / s[3]].map(|c| c.max(0.0));
+                let y = 0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2];
+                let scale = if y > 1e-6 { (1.0 - (-y * EXPOSURE).exp()) / y } else { EXPOSURE };
+                let c = sh[4].map(|c| c.max(0.0) * scale);
+                Some([c[0], c[1], c[2], residual_share(sh)])
+            })
+            .collect();
+        for _ in 0..4 {
+            let from = v.clone();
+            for y in 0..h {
+                for x in 0..w {
+                    if from[y * w + x].is_some() {
+                        continue;
+                    }
+                    let (mut sum, mut n) = ([0.0f32; 4], 0.0f32);
+                    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                            continue;
+                        }
+                        if let Some(c) = from[ny as usize * w + nx as usize] {
+                            for k in 0..4 {
+                                sum[k] += c[k];
+                            }
+                            n += 1.0;
+                        }
+                    }
+                    if n > 0.0 {
+                        v[y * w + x] = Some(sum.map(|c| c / n));
+                    }
+                }
+            }
+        }
+        let rgba = v
+            .iter()
+            .flat_map(|c| {
+                let c = c.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+                let g = |x: f32| ((x / INTENSITY_HEADROOM).clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+                [g(c[0]), g(c[1]), g(c[2]), (c[3].clamp(0.0, 1.0) * 255.0).round() as u8]
             })
             .collect();
         (w as u32, h as u32, rgba)

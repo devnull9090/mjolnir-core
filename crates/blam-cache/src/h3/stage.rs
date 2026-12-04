@@ -42,6 +42,8 @@ const FLAT_LIGHT: u8 = 176;
 const ATLAS_PAGE: &str = "h3_lightmap_0.png";
 /// The atlas's dominant light per texel (`lighting::AtlasPage::dominant_page`).
 const DOMINANT_PAGE: &str = "h3_dominant_0.png";
+/// The atlas's dominant light colour per texel (`lighting::AtlasPage::intensity_page`).
+const INTENSITY_PAGE: &str = "h3_intensity_0.png";
 const VERTEX_PAGE: &str = "h3_vertex_light.png";
 const PAGE_FLAT: usize = 0;
 const PAGE_ATLAS: usize = 1;
@@ -771,6 +773,8 @@ fn stage_render(
     if let Some(a) = atlas {
         let (dw, dh, drgba) = a.dominant_page();
         write_png(&dir.join("textures").join(DOMINANT_PAGE), &Image { width: dw, height: dh, rgba: drgba })?;
+        let (iw, ih, irgba) = a.intensity_page();
+        write_png(&dir.join("textures").join(INTENSITY_PAGE), &Image { width: iw, height: ih, rgba: irgba })?;
         dominant_page = Some(DOMINANT_PAGE);
         let (w, h, rgba, mean) = a.finish();
         level = lighting::page_value(mean);
@@ -801,6 +805,7 @@ fn stage_render(
             "lightmap_index": page, "lightmap_texture": pages[page],
             "incident_raw": page != PAGE_FLAT,
             "dominant_texture": if page == PAGE_ATLAS { dominant_page } else { None },
+            "intensity_texture": if page == PAGE_ATLAS && dominant_page.is_some() { Some(INTENSITY_PAGE) } else { None },
         }});
         let m = gltf.material(&format!("{}__lm{page}", sh.key), sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
         vertices += p.positions.len();

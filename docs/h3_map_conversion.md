@@ -417,10 +417,20 @@ test.
   `specular_coefficient`, on an opaque surface, is drawn by the masters'
   Halo 3 branch (H3Lighting) in place of CE's specular and reflection, as
   MCC's static per-pixel shader computes it. The page's light splits into
-  the dominant light and the ambient left once it is taken out: the probe's
-  irradiance is a + b (n . d), and a lone light's own constant term goes
-  with it, so the dominant light is 1.5 b at normal incidence and the
-  ambient a - 0.5 b (none at all for a lone light). The bump turns against
+  the dominant light and the ambient left once it is taken out. The
+  lightmap stores the dominant light's colour per texel beside the probe
+  (`h3_intensity_0.png` beside the atlas page: the colour on the page's
+  scale over `INTENSITY_HEADROOM`, gamma 2.2; in alpha the share of the
+  probe's green power left without that light). The ambient is the page's
+  light less what that light gives the face through the probe (1/4, c/2
+  and the rebuilt quadratic 5/32 (3c^2 - 1) of its colour, c its angle to
+  the face), and the light itself shines 0.281 pi of its colour along the
+  bumped normal. Both pages carry `page_value`'s shoulder,
+  E (1 - e^(-0.6 y)) / y, which this branch undoes from the page's own
+  luminance (1 - e^(-0.6 y)); left on, Guardian's sunlit pillars drew at
+  under half of MCC's while the shade matched. Where a level has no such page, the split is guessed from
+  the share: with the irradiance a + b (n . d), the dominant light is 1.5 b
+  at normal incidence and the ambient a - 0.5 b. The bump turns against
   the dominant light alone. Its direction and share come from the
   lightmap texel by texel (`h3_dominant_0.png` beside the atlas page: the
   direction in Halo axes in rgb, the share in alpha; the masters take it
@@ -431,11 +441,13 @@ test.
   head-on to glancing by `fresnel_curve_steepness`, the tint blended
   towards the albedo by `albedo_specular_tint_blend`, normalised by
   (P + 1) / 2 pi and dimmed by `analytical_anti_shadow_control` where the
-  light is mostly ambient, the ambient being what is left once the dominant
-  light, its own constant term included, is taken out of the probe; with
+  light is mostly ambient: by (1 - share left)^(100 x control), the share
+  left being what remains once the dominant light, its own constant term
+  included, is taken out of the probe; with
   that term counted as ambient, Guardian's walls dimmed their lobe to a
   twentieth and showed no highlight) at `analytical_specular_contribution`, plus
-  the baked light along the reflection at `area_specular_contribution`,
+  the whole probe's light along the reflection (the dominant light's share
+  included) at `area_specular_contribution`,
   times `specular_coefficient`; the cube is weighted by the tint times
   that reflected light. All of it adds to the diffuse in linear light. The
   mask is the albedo's alpha, the base's times the detail's, so the detail
