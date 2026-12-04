@@ -665,6 +665,13 @@ test.
   per-pixel reflection is scaled by the largest of their
   `environment_specular_contribution_m_<i>`, and there is none when that is
   0 (Sandbox's Forge blocks, whose env tint is white).
+- **Uneven tiling.** A map's transform scales u and v apart. The geometry's
+  UVs carry the base map's own two scales; every other map's scale is its
+  u repeats over the base's, and its v repeats over u (relative to the
+  base's) go to the master's `PrimaryAspect`, `SecondaryAspect` and
+  `MicroAspect`. Guardian's tree trunks tile bark at [8, 16] and ivy at
+  [12, 24]; at u alone both drew twice as tall as Halo 3 draws them. The
+  bump map has no aspect parameter yet and still tiles at u.
 
 ### Animated textures
 

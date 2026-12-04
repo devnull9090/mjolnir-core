@@ -244,6 +244,18 @@ fn xform(t: &ShaderTexture) -> [f32; 4] {
     [s(t.scale[0]), s(t.scale[1]), t.offset[0], t.offset[1]]
 }
 
+/// A map's v repeats over its u repeats, each relative to the base map's
+/// (whose own transform the geometry's UVs already carry, per axis). A
+/// detail scale is u alone, so a map tiled unevenly needs this too:
+/// Guardian's tree bark is [8, 16] and its ivy [12, 24], and at u alone
+/// both drew stretched to twice their height.
+fn aspect(t: Option<&ShaderTexture>, base_scale: [f32; 2]) -> f32 {
+    let Some(t) = t else { return 1.0 };
+    let x = xform(t);
+    let (u, v) = (x[0] / base_scale[0], x[1] / base_scale[1]);
+    if u.abs() < 1e-6 { 1.0 } else { v / u }
+}
+
 /// A chicago map: its file, transform and scroll as CE's slide (function
 /// 6), with its colour and alpha functions (CE's chain folds left: map i's
 /// function combines the result so far with map i + 1). The transform holds
@@ -434,9 +446,9 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
         "albedo_color": albedo_tint,
         "detail": {
             "function": 0,
-            "primary": detail, "primary_scale": rel(detail_t),
+            "primary": detail, "primary_scale": rel(detail_t), "primary_aspect": aspect(detail_t, base_scale),
             "secondary": Value::Null, "secondary_scale": 1.0,
-            "micro": micro, "micro_scale": rel(micro_t), "micro_function": 0,
+            "micro": micro, "micro_scale": rel(micro_t), "micro_aspect": aspect(micro_t, base_scale), "micro_function": 0,
         },
         "bump": {"map": bump, "scale": rel(bump_t)},
         "self_illum": {"map": Value::Null, "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": Value::Null},
@@ -1133,9 +1145,10 @@ fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
         "base_map": base, "base_map_has_alpha": false,
         "detail": {
             "function": 0,
-            "primary": primary, "primary_scale": rel(ta),
-            "secondary": secondary, "secondary_scale": rel(tb),
-            "micro": micro, "micro_scale": micro_t.map(rel).unwrap_or(1.0), "micro_function": 0,
+            "primary": primary, "primary_scale": rel(ta), "primary_aspect": aspect(Some(ta), base_scale),
+            "secondary": secondary, "secondary_scale": rel(tb), "secondary_aspect": aspect(Some(tb), base_scale),
+            "micro": micro, "micro_scale": micro_t.map(rel).unwrap_or(1.0), "micro_aspect": aspect(micro_t, base_scale),
+            "micro_function": 0,
         },
         "bump": {"map": bump, "scale": bump_t.map(rel).unwrap_or(1.0)},
         "self_illum": {"map": Value::Null, "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": Value::Null},
@@ -1187,7 +1200,8 @@ fn terrain_single(sh: &Shader, st: &mut dyn Stager, layer: Option<usize>, notes:
     let summary = json!({
         "shader_class": "shad", "shader_type": 0, "shader_flags": 0,
         "base_map": base, "base_map_has_alpha": false,
-        "detail": {"function": 0, "primary": detail, "primary_scale": detail_scale, "secondary": Value::Null, "secondary_scale": 1.0,
+        "detail": {"function": 0, "primary": detail, "primary_scale": detail_scale, "primary_aspect": aspect(detail_t, base_scale),
+                   "secondary": Value::Null, "secondary_scale": 1.0,
                    "micro": Value::Null, "micro_scale": 1.0, "micro_function": 0},
         "bump": {"map": bump, "scale": bump_t.map(|b| xform(b)[0] / base_scale[0]).unwrap_or(1.0)},
         "self_illum": {"map": Value::Null, "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": Value::Null},
