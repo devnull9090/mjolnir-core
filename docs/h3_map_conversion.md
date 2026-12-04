@@ -198,10 +198,12 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   ours. A runtime pack without the master hides them (MJOLNIRLevelLoader).
   The volume's fog option is not drawn, nor the system-wide functions
   (the inputs other than a profile's place). Against MCC on Guardian
-  (2026-12-04) the beams stand where MCC's do, in its colours and about
-  its width, but MCC's man cannon glow is about 1.3 times brighter at its
-  base and fades out lower (about 1.05 world units up, ours 1.36): how
-  Halo 3's vertex shader spreads the profiles is not known.
+  (2026-12-04, judge view `nbase`) the beams stand where MCC's do, in its
+  colours and about its width. Across the man cannon's column (the 95th
+  percentile of linear light in rows 120, 180 and 230 of the 800x412
+  frame) ours is 39, 49, 47 and MCC's 13, 40, 54: the base matches, but
+  MCC's fades out lower. How Halo 3's vertex shader sizes each profile is
+  not known.
 - **Fog.** The sky entry's `outdoor_fog`, from the atmosphere's first
   setting, as the engine scatters it: the stored coefficients already
   carry their multipliers; each thins with height above the setting's sea
