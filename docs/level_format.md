@@ -147,6 +147,10 @@ effects) come down to their designed strength next to it. At scale 1 a
 Warthog headlight was 160 times the sun and turned whatever it reached white.
 `mjolnir_light_scale <k>` tries a value live; `default` hands it back to the file.
 
+`post.bloom` sets the bloom's intensity and `post.bloom_threshold` the exposed
+brightness below which nothing blooms (Unreal's default, -1, blooms the whole
+frame). Halo 3 maps set both from their camera FX (docs/h3_map_conversion.md).
+
 `post.max_traced_roughness` caps which surfaces get ray-traced Lumen
 reflections: anything rougher reflects from Lumen's radiance cache instead.
 Use it only where the surfaces are actually rough. The cache is too coarse for

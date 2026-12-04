@@ -2012,6 +2012,9 @@ local function spawnEnvironment(world)
             set("expand_gamut", "ExpandGamut", post.expand_gamut)
             set("blue_correction", "BlueCorrection", post.blue_correction)
             set("bloom", "BloomIntensity", post.bloom)
+            -- Only what passes it blooms (Halo 3 maps: its display's knee in
+            -- the exposed frame); left at -1, the whole frame does.
+            set("bloom_threshold", "BloomThreshold", post.bloom_threshold)
             set("vignette", "VignetteIntensity", post.vignette)
             -- Rougher surfaces reflect from the radiance cache, not traced
             -- rays (docs/level_format.md); a level of glossy metal saves ms.

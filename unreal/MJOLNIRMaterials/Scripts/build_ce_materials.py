@@ -489,7 +489,11 @@ if (HasSelfIllum > 0.5)
 float3 G = 0.0.xxx;
 if (HasSelfIllum > 0.5 && SelfIllumAdd > 0.5)
 {
-    G = saturate(SelfIllum.rgb * lerp(SelfOff0, SelfOn0, CE_WAVE(SelfAnim0.x, CE_PHASE(SelfAnim0, Time))));
+    float3 glowGain = lerp(SelfOff0, SelfOn0, CE_WAVE(SelfAnim0.x, CE_PHASE(SelfAnim0, Time)));
+    // Halo 3 (H3Hdr): its glow in linear light, at the tag's own intensity
+    // (blam-cache h3 shader, MAX_GLOW); added to the frame below in linear
+    // light too.
+    G = H3Hdr > 0.5 ? pow(saturate(SelfIllum.rgb), 2.2) * max(glowGain, 0.0) : saturate(SelfIllum.rgb * glowGain);
     S = 0.0.xxx;
 }
 if (model && HasModelSelfIllum > 0.5)
@@ -662,7 +666,10 @@ if (HasReflection > 0.5 && !h3)
     if (ObjectPage > 0.5) refl *= ObjTint.rgb;
     frame += saturate(refl) * reflMask;
 }
-frame = saturate(frame);
+// Halo 3 (H3Hdr) draws past white, to its display curve and bloom; CE's
+// frame stops at 1.
+bool hdr = H3Hdr > 0.5;
+frame = hdr ? max(frame, 0.0) : saturate(frame);
 if (detailAfter)
     frame = saturate(Func < 0.5 ? 2.0 * frame * D : (Func < 1.5 ? frame * D : frame + 2.0 * D - 1.0));
 if (FogDensity > 0.0)
@@ -670,7 +677,7 @@ if (FogDensity > 0.0)
     float f = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
     frame = lerp(frame, FogColor, f);
 }
-frame = saturate(frame + G);
+frame = hdr ? pow(pow(max(frame, 0.0), 2.2) + G, 1.0 / 2.2) : saturate(frame + G);
 """ + SRGB_TO_LINEAR + WAVE_END
 
 # A transparent map's texture coordinates (chicago and generic maps, and the
@@ -1946,7 +1953,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                            ("ReflPerp", 0.0), ("ReflPara", 0.0), ("HasMulti", 0.0), ("ModelShader", 0.0),
                            ("DetailMask", 0.0), ("DetailAfter", 0.0), ("ModelCC", 0.0),
                            ("HasModelSelfIllum", 0.0), ("ObjectPage", 0.0), ("ReflFalloff", 0.0),
-                           ("ReflCutoff", 0.0), ("SelfIllumAdd", 0.0), ("IncidentRaw", 0.0),
+                           ("ReflCutoff", 0.0), ("SelfIllumAdd", 0.0), ("IncidentRaw", 0.0), ("H3Hdr", 0.0),
                            ("H3Lighting", 0.0), ("H3NormalPower", 30.0), ("H3GlancingPower", 10.0),
                            ("H3Fresnel", 5.0), ("H3TintBlend", 0.0), ("H3AntiShadow", 0.0),
                            ("H3Analytic", 0.5), ("H3Area", 0.05), ("H3SpecCoef", 1.0), ("H3NoMask", 0.0),

@@ -165,6 +165,10 @@ fn display(c: [f32; 3]) -> [f32; 3] {
 /// are 8-bit): HDR intensities above this saturate.
 const MAX_GAIN: f32 = 4.0;
 
+/// The brightest an additive glow's gain is taken (a material parameter):
+/// a guard against stray tag values, far above any light panel's.
+const MAX_GLOW: f32 = 256.0;
+
 /// Halo 3's gain on a detail map's product (2^2.2: a doubling in display
 /// terms, so a mid-grey detail leaves the map as it is).
 const DETAIL_GAIN: f32 = 4.594_794;
@@ -625,7 +629,11 @@ fn self_illum(sh: &Shader, st: &mut dyn Stager, s: &mut Value, base_scale: [f32;
             "channels": [{"on": ch("channel_a")}, {"on": ch("channel_b")}, {"on": ch("channel_c")}]});
         return;
     }
-    let gain = scaled(rgb(sh.constant("self_illum_color")), intensity).map(|v| v.clamp(0.0, MAX_GAIN));
+    // The gain is a material parameter, not baked into a texture, so it
+    // keeps Halo 3's own intensity (linear, the masters' HDR glow): capped
+    // at MAX_GAIN, Guardian's ceiling lights drew grey where MCC's shine
+    // and bloom.
+    let gain = scaled(rgb(sh.constant("self_illum_color")), intensity).map(|v| v.clamp(0.0, MAX_GLOW));
     s["self_illum"] = json!({"map": file, "map_scale": map_scale, "on_color": [1.0, 1.0, 1.0], "additive": true,
         "channels": [{"on": gain, "off": gain, "function": 0, "period": 1.0, "phase": 0.0}]});
 }
