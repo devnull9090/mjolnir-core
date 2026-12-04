@@ -183,10 +183,11 @@ fn atmosphere_entry(cache: &Cache, height: f32, entry: &mut Value) {
 /// 0 and 3) and the screen brightness it aims for as log2 (0x18: Sandbox
 /// -3.32, i.e. 0.1; Guardian and Zanzibar -4.47, 0.045; Chill Out -16.6).
 /// tools/level/gen_ce_level.py turns the target into the masters'
-/// `DisplayGain`. Then the bloom's intensity, threshold and brightness, each
-/// a parameter of four (u16 flags, value, max change, interpolation) at
-/// 0x30, 0x40 and 0x50 (Guardian 1.5, 0.1, 0.1; Sandbox 1.5, 0.06, 1.0;
-/// Zanzibar 0.8, 0.1, 0.8).
+/// `DisplayGain`. Then the bloom, three parameters of four (u16 flags,
+/// value, then its blending) at 0x30, 0x40 and 0x50: the knee its bright
+/// pass keeps the light above (times the exposure), the share of all light
+/// it keeps besides, and the gain the blurred result is added at (Guardian
+/// 1.5, 0.1, 0.1; Sandbox 1.5, 0.06, 1.0; Zanzibar 0.8, 0.1, 0.8).
 fn camera_entry(cache: &Cache, entry: &mut Value) {
     let Some(cfxs) = cache.first(Group::new(b"scnr")).and_then(|s| s.root.tagref(0x660)) else { return };
     if cfxs.group() != Group::new(b"cfxs") {
@@ -195,7 +196,7 @@ fn camera_entry(cache: &Cache, entry: &mut Value) {
     let r = cfxs.root;
     entry["h3_camera"] = json!({
         "tag": cfxs.name(), "exposure_min": r.f32(0x10), "exposure_max": r.f32(0x14), "target_log2": r.f32(0x18),
-        "bloom_intensity": r.f32(0x34), "bloom_threshold": r.f32(0x44), "bloom_brightness": r.f32(0x54),
+        "bloom_knee": r.f32(0x34), "bloom_share": r.f32(0x44), "bloom_gain": r.f32(0x54),
     });
 }
 

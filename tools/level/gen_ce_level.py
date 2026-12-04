@@ -324,18 +324,19 @@ def h3_display_gain(placement):
 
 def h3_bloom(placement):
     """A Halo 3 map's bloom (its camera FX, the sky entry's `h3_camera`) as
-    `environment.post` keys, or nothing. Halo 3 blooms what passes its
-    display's knee (1 before the display curve, H3_DISPLAY_SCALE in our
-    exposed frame) and a little of everything else; Unreal's bloom left at
-    its default (no threshold) hazed the whole frame instead, a third of
-    the light in Guardian's shade. The intensity is the camera FX's own; how
-    Halo 3's threshold and brightness shape the pass is not modelled."""
+    `environment.post` keys, or nothing. Halo 3's bright pass keeps the
+    light above a knee (the camera FX's `bloom_knee`, in units of its
+    display's white, which sits at H3_DISPLAY_SCALE in our exposed frame)
+    and adds the blurred result at `bloom_gain`. Unreal's bloom left at its
+    default (no threshold) hazed the whole frame instead, about a tenth of
+    the light in Guardian's shade. The small share of all light Halo 3 also
+    keeps (`bloom_share`, 0.06 to 0.1) is not modelled."""
     sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
     cam = (sky or {}).get("h3_camera") or {}
-    intensity = cam.get("bloom_intensity")
-    if not isinstance(intensity, (int, float)) or not 0.0 <= intensity <= 16.0:
+    knee, gain = cam.get("bloom_knee"), cam.get("bloom_gain")
+    if not all(isinstance(v, (int, float)) and 0.0 <= v <= 16.0 for v in (knee, gain)):
         return {}
-    return {"bloom": round(intensity, 3), "bloom_threshold": H3_DISPLAY_SCALE}
+    return {"bloom": round(gain, 3), "bloom_threshold": round(knee * H3_DISPLAY_SCALE, 4)}
 
 
 H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE

@@ -1,5 +1,6 @@
-//! Print each map's camera FX settings (`cfxs`, scenario +0x660): the
-//! exposure, bloom and colour fields as floats, one line per field:
+//! Print each map's camera FX (`cfxs`, scenario +0x660) as raw floats, by
+//! offset: the exposure block and the parameters after it (each a u16 of
+//! flags, then a value and its blending), for comparing maps:
 //! `cargo run -p blam-cache --release --example h3_camera_fx -- <map>...`.
 
 use std::path::Path;
@@ -15,26 +16,14 @@ fn main() {
         };
         let r = cfxs.root;
         println!("{} {}", cache.map.name, cfxs.name());
-        for (name, at, n) in [
-            ("exposure (flags) value max_change interp min max target history", 0x00, 8),
-            ("sensitivity", 0x20, 2),
-            ("white_point", 0x28, 2),
-            ("bloom_intensity", 0x30, 4),
-            ("bloom_threshold", 0x40, 4),
-            ("bloom_brightness", 0x50, 4),
-            ("color_balance", 0x60, 4),
-            ("color_contrast", 0x70, 4),
-            ("color_saturation", 0x80, 4),
-            ("p144", 0x90, 4),
-            ("p160", 0xA0, 4),
-            ("p176", 0xB0, 4),
-            ("p192 (word)", 0xC0, 1),
-            ("exposure_offset", 0xC4, 4),
-            ("exposure_scale", 0xD4, 4),
-        ] {
-            let flags = r.u16(at);
-            let vals: Vec<String> = (1..n).map(|k| format!("{:.4}", r.f32(at + 4 * k))).collect();
-            println!("  {:<62} flags {:#06x} {}", name, flags, vals.join(" "));
+        // (offset, floats after the flags): the exposure block (its bounds
+        // at 0x10 and 0x14, its target at 0x18), then 16-byte parameters.
+        let mut rows = vec![(0x00usize, 7usize), (0x20, 1), (0x28, 1)];
+        rows.extend((0x30..0xC0).step_by(0x10).map(|o| (o, 3)));
+        rows.extend([(0xC0, 0), (0xC4, 3), (0xD4, 3)]);
+        for (at, n) in rows {
+            let vals: Vec<String> = (1..=n).map(|k| format!("{:.4}", r.f32(at + 4 * k))).collect();
+            println!("  {:#06x} flags {:#06x} {}", at, r.u16(at), vals.join(" "));
         }
     }
 }
