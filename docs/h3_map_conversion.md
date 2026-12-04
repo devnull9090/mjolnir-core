@@ -179,6 +179,29 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   thin fronds below it and the ferns vanished a few metres out). Guardian:
   6533 instances. MCC's ferns still look denser; the per-set shader
   constants (a colour and two more vectors) are not read.
+- **Light volumes.** The glowing columns of light an effect draws
+  (Guardian's lift beams and man cannon glow, Sandbox's tower
+  searchlights), from the scenario's effect scenery
+  (`crates/blam-cache/src/h3/light_volume.rs` has the layouts): each
+  placed object's attached effects, their `ltvl` parts at the attachment's
+  marker, along the marker's forward axis. A volume's profiles are evaluated
+  at build time (thickness, colour, alpha and intensity, each a function of
+  the profile's place along the volume: constants, ramps and cubic curves)
+  and staged as scenery `{"tag_class": "ltvl", ...}`: a card per profile,
+  `profile length` long along the axis and its thickness across, and a ramp
+  of a texel per card (`textures/<volume>__ramp.png`: colour, and alpha
+  times intensity over the volume's brightest). `M_CE_LightVolume` adds
+  the glow map times the card's texel to the frame, unlit, each card turned
+  about the axis to face the camera (the Halo 2 sprites' `_BILLBOARD`).
+  Halo 3's light volume pixel multiplies no exposure, so the light is taken
+  as Halo 3's frame values: times 0.31, where its display white sits in
+  ours. A runtime pack without the master hides them (MJOLNIRLevelLoader).
+  The volume's fog option is not drawn, nor the system-wide functions
+  (the inputs other than a profile's place). Against MCC on Guardian
+  (2026-12-04) the beams stand where MCC's do, in its colours and about
+  its width, but MCC's man cannon glow is about 1.3 times brighter at its
+  base and fades out lower (about 1.05 world units up, ours 1.36): how
+  Halo 3's vertex shader spreads the profiles is not known.
 - **Fog.** The sky entry's `outdoor_fog`, from the atmosphere's first
   setting, as the engine scatters it: the stored coefficients already
   carry their multipliers; each thins with height above the setting's sea
@@ -734,7 +757,8 @@ object or scenario input or range is not driven by time and stays still.
   play at. Loops scaled by a function (`phantom_power`, `audio`) are skipped,
   as Halo 2's are. Sounds on effects and in device scripts are not staged.
   A one-shot can be staged with `Sounds::sound(tag, false)`.
-- **Effects** are not read.
+- **Effects, still open.** Only light volumes are read (see Light
+  volumes); particles, contrails, beams and lens flares are not.
 - **Scripts** are not converted. `examples/h3_scripts.rs` lists a
   scenario's scripts and globals and prints one script as source
   (scenario: script strings +0x3D8, scripts +0x3EC at 0x34 each,
