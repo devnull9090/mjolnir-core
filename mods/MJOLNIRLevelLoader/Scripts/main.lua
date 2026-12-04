@@ -974,6 +974,11 @@ local function runtimeMaterial(world, spec, name, target)
     if not parent and spec.parent == "/Game/MJOLNIR/H2/M_H2_Billboard.M_H2_Billboard" then
         parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_EnvironmentMaskedTwoSided.M_CE_EnvironmentMaskedTwoSided")
     end
+    -- Halo 3's light volumes (M_CE_LightVolume) on a runtime pack from
+    -- before it: hidden, not the donor's material on cards that never turn.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_LightVolume.M_CE_LightVolume" then
+        parent = resolveMesh(TRIAL_MASTERS .. "M_CE_Hidden.M_CE_Hidden")
+    end
     local mid = target
     if not mid then
         if not kml or not parent then return nil, "parent material not found: " .. tostring(spec.parent) end

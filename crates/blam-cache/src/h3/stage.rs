@@ -1331,6 +1331,145 @@ fn stage_decorators(cache: &mut Cache, table: &mut Shaders, sbsp: u32, placement
     Ok((placed, staged))
 }
 
+/// The effect scenery's light volumes (`light_volume`) as scenery entries:
+/// one glTF per placed object (`models/<object>__ltvl.gltf`, the object's
+/// own space), a card per profile along each volume's axis that the
+/// light volume master turns about the axis to face the camera (`_BILLBOARD`,
+/// as Halo 2's sprites), its profile's colour, alpha and intensity a texel
+/// of the volume's ramp (`textures/<volume>__ramp.png`, a texel per card,
+/// the card's number in its V's whole part). Returns the placements staged.
+fn stage_light_volumes(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, dir: &Path, notes: &mut Vec<String>) -> Result<usize, Error> {
+    use crate::h3::light_volume;
+    let placed = light_volume::placements(cache);
+    let mut models: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut entries = Vec::new();
+    for p in &placed {
+        let rel = match models.get(&p.object) {
+            Some(r) => r.clone(),
+            None => {
+                let r = write_light_volumes(cache, table, p, dir, notes)?;
+                models.insert(p.object.clone(), r.clone());
+                r
+            }
+        };
+        let Some(rel) = rel else { continue };
+        entries.push(json!({
+            "kind": "scenery", "asset": p.object, "tag_class": "ltvl",
+            "model": rel, "skeletal": false, "origin_offset": [0.0, 0.0, 0.0],
+            "pos": p.pos, "rot": p.rot, "scale": p.scale,
+            // Unlit: the master draws the profile's own colour.
+            "light": [1.0, 1.0, 1.0],
+        }));
+    }
+    let count = entries.len();
+    if let Some(list) = placement["entries"].as_array_mut() {
+        list.extend(entries);
+    }
+    Ok(count)
+}
+
+/// A placed object's light volumes as one glTF, a primitive per volume.
+fn write_light_volumes(
+    cache: &mut Cache,
+    table: &mut Shaders,
+    placed: &crate::h3::light_volume::Placed,
+    dir: &Path,
+    notes: &mut Vec<String>,
+) -> Result<Option<String>, Error> {
+    let mut gltf = Gltf::default();
+    let mut primitives = Vec::new();
+    for system in &placed.systems {
+        let axis = {
+            let f = system.forward;
+            let l = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+            if l > 1e-6 { f.map(|v| v / l) } else { [0.0, 0.0, 1.0] }
+        };
+        // Any direction across the axis: the master turns each card.
+        let across = {
+            let t = if axis[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+            let c = [axis[1] * t[2] - axis[2] * t[1], axis[2] * t[0] - axis[0] * t[2], axis[0] * t[1] - axis[1] * t[0]];
+            let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
+            c.map(|v| v / l)
+        };
+        for v in &system.volumes {
+            let Some(shader) = &v.shader else {
+                notes.push(format!("{}: light volume {} has no render method", system.tag, v.name));
+                continue;
+            };
+            let n = v.profiles.max(1);
+            let at = |i: usize| if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 };
+            // The ramp: colour, and alpha times intensity over the volume's
+            // brightest (`peak`, the master's scale).
+            let weight: Vec<f32> = (0..n).map(|i| (v.alpha.at(at(i)) * v.intensity.at(at(i))).max(0.0)).collect();
+            let peak = weight.iter().copied().fold(0.0f32, f32::max);
+            if peak <= 0.0 {
+                continue;
+            }
+            let mut rgba = Vec::with_capacity(n * 4);
+            for (i, w) in weight.iter().enumerate() {
+                let c = v.colour.at(at(i));
+                rgba.extend(c.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8));
+                rgba.push((w / peak * 255.0).round() as u8);
+            }
+            let key = format!("{}__{}", sanitize(system.tag.rsplit('\\').next().unwrap_or(&system.tag)), sanitize(&v.name));
+            let ramp = format!("{key}__ramp.png");
+            write_png(&dir.join("textures").join(&ramp), &Image { width: n as u32, height: 1, rgba })?;
+            let glow = shader.textures.iter().find(|t| t.name == "base_map").and_then(|t| t.bitmap_datum.map(|b| (b, t.image.max(0) as usize)));
+            let base = glow.and_then(|(b, i)| table.tex.stage_mapped(cache, b, i, true, dir, notes, "", &mut |_| {}));
+            let fog = shader.options.iter().any(|(c, o)| c == "fog" && o == "on");
+            let summary = json!({
+                "tag_path": system.tag, "h3_group": "ltvl", "shader_class": "ltvl",
+                "base_map": base,
+                "light_volume": {"ramp": ramp, "profiles": n, "peak": peak, "fog": fog},
+            });
+            let material = Material {
+                key: key.clone(),
+                class: "ltvl",
+                alpha_mode: "BLEND",
+                double_sided: true,
+                base: base.clone(),
+                base_scale: [1.0, 1.0],
+                drawn: true,
+                summary,
+            };
+            let mut prim = Prim::default();
+            for i in 0..n {
+                let t = at(i);
+                let centre: [f32; 3] = std::array::from_fn(|k| system.origin[k] + axis[k] * (v.offset + t * v.length));
+                let (half_long, half_wide) = (v.profile_length / 2.0, v.thickness.at(t).max(0.0) / 2.0);
+                let first = prim.positions.len() as u32;
+                for (along, side) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    let pos: [f32; 3] =
+                        std::array::from_fn(|k| centre[k] + axis[k] * along * half_long + across[k] * side * half_wide);
+                    prim.positions.push(to_gltf(pos).map(|c| c * WU_TO_M));
+                    prim.normals.push(to_gltf(axis));
+                    let a = to_gltf(across);
+                    prim.tangents.push([a[0], a[1], a[2], 1.0]);
+                    // V's whole part is the card, its fraction the way along.
+                    prim.uv0.push([(side + 1.0) / 2.0, i as f32 + 0.001 + (along + 1.0) / 2.0 * 0.998]);
+                    prim.uv1.push([0.5, 0.5]);
+                    prim.incident.push([0.0; 3]);
+                    let back = to_gltf(across.map(|c| -c * side * half_wide));
+                    prim.billboard.push([back[0] * WU_TO_M, back[1] * WU_TO_M, back[2] * WU_TO_M, side * half_wide * WU_TO_M]);
+                }
+                prim.indices.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
+            }
+            let extras = json!({"halo": {"tag_path": system.tag, "shader_class": "ltvl", "material": key, "billboard": true}});
+            let m = gltf.material(&key, base.as_deref(), "BLEND", true, extras);
+            primitives.push(gltf.primitive(&prim, m));
+            if !table.list.iter().any(|x| x.key == key) {
+                table.list.push(material);
+            }
+        }
+    }
+    if primitives.is_empty() {
+        return Ok(None);
+    }
+    let stem = format!("{}__ltvl", sanitize(&placed.object));
+    gltf.write(&dir.join("models"), &stem, primitives)?;
+    Ok(Some(format!("models/{stem}.gltf")))
+}
+
 /// One decorator variant as a glTF: its triangles in glTF metres, drawn
 /// with the set's material.
 fn write_decorator_variant(v: &crate::h3::decorator::Variant, sh: &Material, rel: &str, dir: &Path) -> Result<(), Error> {
@@ -1515,6 +1654,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let (decorators, decorator_models) = stage_decorators(cache, &mut table, sbsp, &mut placement, dir, &mut notes)?;
     if decorators > 0 {
         notes.push(format!("{decorators} decorator placement(s) staged through {decorator_models} decorator model(s)"));
+    }
+    let volumes = stage_light_volumes(cache, &mut table, &mut placement, dir, &mut notes)?;
+    if volumes > 0 {
+        notes.push(format!("{volumes} light volume placement(s) staged"));
     }
     summary.notes.extend(notes);
     stage_object_collision(cache, &mut placement, dir, &mut summary.notes)?;

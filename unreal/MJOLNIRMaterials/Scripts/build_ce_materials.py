@@ -4728,6 +4728,73 @@ def build_prop_overlay(defaults):
     eal.save_loaded_asset(m)
 
 
+# A light volume card (blam-cache h3 stage, `stage_light_volumes`) turned
+# about the volume's axis, its vertex normal, to face the camera: the way to
+# its point on the axis (TEXCOORD_2, TEXCOORD_3.x, Unreal cm) and its offset
+# across (TEXCOORD_3.y), as merge_ce_scene.py writes them.
+LIGHT_VOLUME_WPO_CODE = r"""
+float3 D = float3(UV2.x, UV2.y, UV3.x);
+float across = UV3.y;
+float3 A = normalize(N);
+float3 V = Cam - (W + D);
+V -= A * dot(V, A);
+float l = length(V);
+if (l < 1.0) return float3(0.0, 0.0, 0.0);
+return D - A * dot(D, A) + cross(A, V / l) * across;
+"""
+
+# The card's texel of the ramp (V's whole part is the card) and its own
+# place on the glow map (V's fraction).
+LIGHT_VOLUME_UV_CODE = r"""
+float card = floor(UV.y);
+return Ramp > 0.5 ? float2((card + 0.5) / max(Profiles, 1.0), 0.5) : float2(UV.x, UV.y - card);
+"""
+
+# Halo 3's light volume pixel: the glow map's colour times the profile's,
+# added at the map's alpha times the profile's. The ramp holds the light
+# as it is (no sRGB); the glow map is gamma-encoded as every staged bitmap.
+LIGHT_VOLUME_CODE = r"""
+float3 glow = pow(saturate(Glow.rgb), 2.2);
+return glow * Glow.a * Ramp.rgb * Ramp.a * Gain;
+"""
+
+
+def build_light_volume(defaults):
+    """M_CE_LightVolume: a Halo 3 light volume's cards, added to the frame
+    unlit, each turned to face the camera (ce_material_spec.py light_volume)."""
+    m = fresh(ROOT, "M_CE_LightVolume", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    profiles = g.scalar("Profiles", 1.0)
+    uvs = []
+    for ramp in (0.0, 1.0):
+        uvs.append(g.custom(LIGHT_VOLUME_UV_CODE, [
+            ("UV", uv0, ""), ("Profiles", profiles, ""),
+            ("Ramp", g.node(unreal.MaterialExpressionConstant, x=-1900, r=ramp), ""),
+        ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="light volume uv"))
+    glow = g.texture("Base", defaults["T_CE_White"], uvs[0])
+    ramp = g.texture("Ramp", defaults["T_CE_White"], uvs[1])
+    c = g.custom(LIGHT_VOLUME_CODE, [("Glow", glow, "RGBA"), ("Ramp", ramp, "RGBA"), ("Gain", g.scalar("Gain", 0.31), "")],
+                 description="light volume")
+    mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    wpo = g.custom(LIGHT_VOLUME_WPO_CODE, [
+        ("UV2", g.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=2), ""),
+        ("UV3", g.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=3), ""),
+        ("N", g.node(unreal.MaterialExpressionVertexNormalWS), ""),
+        ("W", g.node(unreal.MaterialExpressionWorldPosition,
+                     world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS), ""),
+        ("Cam", g.node(unreal.MaterialExpressionCameraPositionWS), ""),
+    ], description="light volume card facing the camera")
+    if not unreal.MjolnirUIBuilderLibrary.connect_world_position_offset(m, wpo, ""):
+        raise RuntimeError("cannot connect World Position Offset on M_CE_LightVolume")
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
 def build_hidden():
     """M_CE_Hidden: draws nothing, casts nothing. A terrain slot whose CE
     scenery B30's own assets replace (tools/level/scenery_swap.py) points
@@ -4793,4 +4860,5 @@ else:
         build_glass(defaults, two_sided)
     build_flare(defaults)
     build_plasma(defaults)
+    build_light_volume(defaults)
     unreal.log("MJOLNIR CE materials built")

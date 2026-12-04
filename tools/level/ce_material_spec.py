@@ -386,6 +386,28 @@ H2_PLASMA_ALPHA = "/Game/MJOLNIR/H2/M_H2_PlasmaAlpha.M_H2_PlasmaAlpha"
 H2_BILLBOARD = "/Game/MJOLNIR/H2/M_H2_Billboard.M_H2_Billboard"
 
 
+# Where Halo 3's display white sits in our exposed frame
+# (gen_ce_level.py H3_DISPLAY_SCALE): a light volume writes its colour into
+# Halo 3's frame with no exposure, so its light is taken times this.
+H3_DISPLAY_SCALE = 0.31
+
+
+def light_volume(entry, s, texture):
+    """A Halo 3 light volume (blam-cache h3 stage, `light_volume`) on
+    M_CE_LightVolume: its glow map, and its ramp of a texel per card (colour,
+    and alpha times intensity over `peak`)."""
+    lv = s.get("light_volume") or {}
+    entry["parent"] = master("M_CE_LightVolume")
+    glow = texture(s.get("base_map"))
+    if glow:
+        entry["textures"]["Base"] = glow
+    ramp = texture(lv.get("ramp"), lightmap=True)
+    if ramp:
+        entry["textures"]["Ramp"] = ramp
+    entry["scalars"]["Profiles"] = float(lv.get("profiles") or 1)
+    entry["scalars"]["Gain"] = float(lv.get("peak") or 1.0) * H3_DISPLAY_SCALE
+
+
 def h2_plasma(entry, p, texture):
     """An M_H2_PlasmaAlpha instance from a Halo 2 staging's `h2_plasma`: the
     noise and mask maps with their transforms and scrolls, the colours and
@@ -885,6 +907,8 @@ def main():
             glass(entry, s, texture, cube, halo)
         elif cls == "spla" and s.get("tag"):
             plasma(entry, s, textures_dir, texture)
+        elif cls == "ltvl":
+            light_volume(entry, s, texture)
         else:
             flags = s.get("shader_flags", 0)
             if cls == "senv":

@@ -43,7 +43,7 @@ fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
     [v[0] + 2.0 * (w * c[0] + cc[0]), v[1] + 2.0 * (w * c[1] + cc[1]), v[2] + 2.0 * (w * c[2] + cc[2])]
 }
 
-fn marker(mode: &Tag<'_>, name: &str) -> Option<([f32; 3], [f32; 3])> {
+pub(crate) fn marker(mode: &Tag<'_>, name: &str) -> Option<([f32; 3], [f32; 3])> {
     let group = mode.root.block(0x3C, 0x10).iter().find(|g| g.sid(0x00) == name)?;
     let m = group.block(0x04, 0x24).get(0)?;
     let q = [m.f32(0x10), m.f32(0x14), m.f32(0x18), m.f32(0x1C)];
