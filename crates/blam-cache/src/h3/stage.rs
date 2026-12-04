@@ -45,6 +45,9 @@ const DOMINANT_PAGE: &str = "h3_dominant_0.png";
 /// The atlas's dominant light colour per texel (`lighting::AtlasPage::intensity_page`).
 const INTENSITY_PAGE: &str = "h3_intensity_0.png";
 const VERTEX_PAGE: &str = "h3_vertex_light.png";
+/// The per-vertex light's dominant direction and colour, in its cells.
+const VERTEX_DOMINANT_PAGE: &str = "h3_vertex_dominant.png";
+const VERTEX_INTENSITY_PAGE: &str = "h3_vertex_intensity.png";
 const PAGE_FLAT: usize = 0;
 const PAGE_ATLAS: usize = 1;
 const PAGE_VERTEX: usize = 2;
@@ -749,10 +752,7 @@ fn stage_render(
                     let mut cell = |t: [u32; 3]| {
                         let n = t.map(|i| frame.dir(mesh.vertices[i as usize].normal));
                         let sh = t.map(|i| &sh[i as usize]);
-                        let lm = page.triangle(
-                            std::array::from_fn(|k| lighting::irradiance(sh[k], n[k])),
-                            std::array::from_fn(|k| lighting::bump_light(sh[k], n[k]).2),
-                        );
+                        let lm = page.triangle(sh, n);
                         (lm, std::array::from_fn(|k| incident(sh[k], n[k])))
                     };
                     add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::PerTriangle(&mut cell));
@@ -777,13 +777,17 @@ fn stage_render(
         write_png(&dir.join("textures").join(INTENSITY_PAGE), &Image { width: iw, height: ih, rgba: irgba })?;
         dominant_page = Some(DOMINANT_PAGE);
         let (w, h, rgba, mean) = a.finish();
-        level = lighting::page_value(mean);
+        level = lighting::lit_page_value(mean);
         write_png(&dir.join("textures").join(ATLAS_PAGE), &Image { width: w, height: h, rgba })?;
     } else {
         pages[PAGE_ATLAS] = FLAT_PAGE.to_string();
     }
     if let Some(v) = &vpage {
-        write_png(&dir.join("textures").join(VERTEX_PAGE), &Image { width: v.width as u32, height: v.height as u32, rgba: v.finish() })?;
+        let (w, h) = (v.width as u32, v.height as u32);
+        let p = v.finish();
+        write_png(&dir.join("textures").join(VERTEX_PAGE), &Image { width: w, height: h, rgba: p.light })?;
+        write_png(&dir.join("textures").join(VERTEX_DOMINANT_PAGE), &Image { width: w, height: h, rgba: p.dominant })?;
+        write_png(&dir.join("textures").join(VERTEX_INTENSITY_PAGE), &Image { width: w, height: h, rgba: p.intensity })?;
     } else {
         pages[PAGE_VERTEX] = FLAT_PAGE.to_string();
     }
@@ -804,8 +808,16 @@ fn stage_render(
             "tag_path": sh.summary["tag_path"], "shader_class": sh.class, "material": sh.key,
             "lightmap_index": page, "lightmap_texture": pages[page],
             "incident_raw": page != PAGE_FLAT,
-            "dominant_texture": if page == PAGE_ATLAS { dominant_page } else { None },
-            "intensity_texture": if page == PAGE_ATLAS && dominant_page.is_some() { Some(INTENSITY_PAGE) } else { None },
+            "dominant_texture": match page {
+                PAGE_ATLAS => dominant_page,
+                PAGE_VERTEX if vpage.is_some() => Some(VERTEX_DOMINANT_PAGE),
+                _ => None,
+            },
+            "intensity_texture": match page {
+                PAGE_ATLAS => dominant_page.map(|_| INTENSITY_PAGE),
+                PAGE_VERTEX if vpage.is_some() => Some(VERTEX_INTENSITY_PAGE),
+                _ => None,
+            },
         }});
         let m = gltf.material(&format!("{}__lm{page}", sh.key), sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
         vertices += p.positions.len();

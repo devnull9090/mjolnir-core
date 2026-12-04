@@ -330,6 +330,34 @@ pub fn page_value(e: [f32; 3]) -> [u8; 3] {
     e.map(|v| ((v * scale).min(1.0).powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
+/// The factor a BSP light page (atlas, per-vertex, flat, and the dominant
+/// light's colour beside them) takes irradiance `e` by: the same shoulder
+/// as `page_value`, but on the brightest channel instead of luminance, so
+/// no channel passes 1 and the masters undo it exactly (`unshoulder`).
+/// On luminance, saturated light clipped: Guardian's man cannon throws a
+/// cyan whose green and blue the luminance factor took to two or three
+/// times the page's white, and the decoded light came back at a third of
+/// MCC's, grey-teal where MCC's floor is lit cyan.
+pub fn lit_scale(e: [f32; 3]) -> f32 {
+    let m = e[0].max(e[1]).max(e[2]);
+    if m > 1e-6 { (1.0 - (-m * EXPOSURE).exp()) / m } else { EXPOSURE }
+}
+
+/// How far below white a BSP light page's brightest texel sits (gamma
+/// encoded): the page is divided by the flat bump term (`bump_light`),
+/// which is never under `cos(BUMP_TILT)`, so the division never clips. At
+/// 1 it did, on a fifth of Sandbox's sunlit atlas. The masters divide it
+/// back out (`Ld`).
+pub const PAGE_HEADROOM: f32 = 0.866_025_4;
+
+/// A BSP light page's texel for irradiance `e` (`lit_scale`), gamma
+/// encoded as `page_value`'s, times `PAGE_HEADROOM`.
+pub fn lit_page_value(e: [f32; 3]) -> [u8; 3] {
+    let e = e.map(|v| v.max(0.0));
+    let scale = lit_scale(e);
+    e.map(|v| ((v * scale).min(1.0).powf(1.0 / 2.2) * PAGE_HEADROOM * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
 /// The distance from `q` to the nearest edge of triangle `p`, in the
 /// coordinates they are given in.
 fn edge_distance(p: [[f32; 2]; 3], q: [f32; 2]) -> f32 {
@@ -471,7 +499,7 @@ impl<'a> AtlasPage<'a> {
 
     /// The dominant light's colour per texel (the lightmap's own
     /// `dominant_light_intensity`, `Sh`'s fifth entry), on the page's scale:
-    /// times the factor `page_value` takes that texel's irradiance by, over
+    /// times the factor `lit_scale` takes that texel's irradiance by, over
     /// `INTENSITY_HEADROOM`, in the page's gamma (RGBA8). Halo 3 draws the
     /// dominant light from this colour and the rest from the probe with that
     /// light taken out, so its highlights take the sun's colour, not the
@@ -489,8 +517,7 @@ impl<'a> AtlasPage<'a> {
             .map(|(s, sh)| {
                 let sh = sh.as_ref().filter(|_| s[3] > 0.0)?;
                 let e = [s[0] / s[3], s[1] / s[3], s[2] / s[3]].map(|c| c.max(0.0));
-                let y = 0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2];
-                let scale = if y > 1e-6 { (1.0 - (-y * EXPOSURE).exp()) / y } else { EXPOSURE };
+                let scale = lit_scale(e);
                 let c = sh[4].map(|c| c.max(0.0) * scale);
                 Some([c[0], c[1], c[2], residual_share(sh)])
             })
@@ -573,12 +600,12 @@ impl<'a> AtlasPage<'a> {
                 }
             }
         }
-        let fill = page_value(mean);
+        let fill = lit_page_value(mean);
         let rgba = e
             .iter()
             .zip(&flat)
             .flat_map(|(c, f)| {
-                let v = c.map(page_value).unwrap_or(fill).map(|v| (v as f32 / f).round().min(255.0) as u8);
+                let v = c.map(lit_page_value).unwrap_or(fill).map(|v| (v as f32 / f).round().min(255.0) as u8);
                 [v[0], v[1], v[2], 255]
             })
             .collect();
@@ -590,12 +617,28 @@ impl<'a> AtlasPage<'a> {
 /// its three vertices' light at three corners and the fourth corner's by
 /// extrapolation, so the bilinear filter, sampled between the texel
 /// centres, gives exactly the light interpolated across the triangle.
+///
+/// Beside it, in the same cells, the dominant light's direction and share
+/// and its colour, each vertex's own, encoded as `AtlasPage`'s
+/// `dominant_page` and `intensity_page` are, so per-vertex surfaces take
+/// the masters' exact split of the light as atlas-lit ones do. Without
+/// them the masters drew the page as it stands, shoulder and all: the
+/// metal round Guardian's man cannon, all lit per vertex, kept its cyan's
+/// hue but lost its strength.
 pub struct VertexPage {
     pub width: usize,
     pub height: usize,
-    cells: Vec<[[f32; 3]; 3]>,
-    /// Each corner's unbumped bump term (`bump_light`), divided back out.
-    flats: Vec<[f32; 3]>,
+    /// Per triangle, per layer (light, dominant, intensity), per corner:
+    /// the texel, encoded (0 to 255, not yet rounded).
+    cells: Vec<[[[f32; 4]; 3]; 3]>,
+}
+
+/// A vertex page's three textures (RGBA8): the light, the dominant light's
+/// direction and share, and its colour.
+pub struct VertexPages {
+    pub light: Vec<u8>,
+    pub dominant: Vec<u8>,
+    pub intensity: Vec<u8>,
 }
 
 impl VertexPage {
@@ -604,45 +647,63 @@ impl VertexPage {
     /// A page with room for `triangles` cells.
     pub fn new(triangles: usize) -> Self {
         let rows = triangles.div_ceil(Self::CELLS_PER_ROW).max(1);
-        VertexPage {
-            width: Self::CELLS_PER_ROW * 2,
-            height: (rows * 2).next_power_of_two(),
-            cells: Vec::with_capacity(triangles),
-            flats: Vec::with_capacity(triangles),
-        }
+        VertexPage { width: Self::CELLS_PER_ROW * 2, height: (rows * 2).next_power_of_two(), cells: Vec::with_capacity(triangles) }
     }
 
-    /// Add a triangle's three vertex irradiances and what the bump term
-    /// leaves of each unbumped (1 for none); the lightmap coordinate of
-    /// each of its corners.
-    pub fn triangle(&mut self, e: [[f32; 3]; 3], flat: [f32; 3]) -> [[f32; 2]; 3] {
+    /// Add a triangle from its three vertices' coefficients and (world)
+    /// normals; the lightmap coordinate of each of its corners.
+    pub fn triangle(&mut self, sh: [&Sh; 3], n: [[f32; 3]; 3]) -> [[f32; 2]; 3] {
         let k = self.cells.len();
-        self.cells.push(e);
-        self.flats.push(flat.map(|f| f.clamp(0.25, 1.0)));
+        let corner = |j: usize| -> [[f32; 4]; 3] {
+            let e = irradiance(sh[j], n[j]);
+            // What the bump term leaves of the unbumped surface, divided
+            // back out (in the page's own gamma terms, as `AtlasPage` does).
+            let flat = bump_light(sh[j], n[j]).2.clamp(0.25, 1.0);
+            let l = lit_page_value(e).map(|b| (b as f32 / flat).min(255.0));
+            let d = dominant(sh[j]);
+            let share = bump_light(sh[j], d).1;
+            let dir = |c: f32| (c.clamp(-1.0, 1.0) * 0.5 + 0.5) * 255.0;
+            let scale = lit_scale(e.map(|v| v.max(0.0)));
+            let colour = |c: f32| (c.max(0.0) * scale / INTENSITY_HEADROOM).clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0;
+            [
+                [l[0], l[1], l[2], 255.0],
+                [dir(d[0]), dir(d[1]), dir(d[2]), share.clamp(0.0, 1.0) * 255.0],
+                [colour(sh[j][4][0]), colour(sh[j][4][1]), colour(sh[j][4][2]), residual_share(sh[j]).clamp(0.0, 1.0) * 255.0],
+            ]
+        };
+        let c = [corner(0), corner(1), corner(2)];
+        // Stored layer first: `cells[k][layer][corner]`.
+        self.cells.push(std::array::from_fn(|layer| std::array::from_fn(|corner| c[corner][layer])));
         let (cx, cy) = ((k % Self::CELLS_PER_ROW) * 2, (k / Self::CELLS_PER_ROW) * 2);
         let at = |x: usize, y: usize| [(x as f32 + 0.5) / self.width as f32, (y as f32 + 0.5) / self.height as f32];
         [at(cx, cy), at(cx + 1, cy), at(cx, cy + 1)]
     }
 
-    pub fn finish(&self) -> Vec<u8> {
-        let mut rgba = vec![0u8; self.width * self.height * 4];
-        let mut put = |x: usize, y: usize, c: [u8; 3]| {
-            let i = (y * self.width + x) * 4;
-            rgba[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
-        };
-        for (k, (e, f)) in self.cells.iter().zip(&self.flats).enumerate() {
-            let (cx, cy) = ((k % Self::CELLS_PER_ROW) * 2, (k / Self::CELLS_PER_ROW) * 2);
-            // The page holds encoded values, so the cell is laid out in them
-            // (the bump's share divided out there, as `AtlasPage` does).
-            let v: [[f32; 3]; 3] =
-                std::array::from_fn(|j| page_value(e[j]).map(|b| (b as f32 / f[j]).round().min(255.0)));
-            let d: [u8; 3] = std::array::from_fn(|ch| (v[1][ch] + v[2][ch] - v[0][ch]).round().clamp(0.0, 255.0) as u8);
-            let b = |c: [f32; 3]| c.map(|x| x as u8);
-            put(cx, cy, b(v[0]));
-            put(cx + 1, cy, b(v[1]));
-            put(cx, cy + 1, b(v[2]));
-            put(cx + 1, cy + 1, d);
+    pub fn finish(&self) -> VertexPages {
+        let size = self.width * self.height * 4;
+        let mut pages = [vec![0u8; size], vec![0u8; size], vec![0u8; size]];
+        // Untouched texels: no light, a light from above with no share,
+        // no colour with the whole probe left.
+        for (layer, fill) in [[0u8, 0, 0, 255], [128, 128, 255, 0], [0, 0, 0, 255]].iter().enumerate() {
+            for t in pages[layer].chunks_exact_mut(4) {
+                t.copy_from_slice(fill);
+            }
         }
-        rgba
+        for (k, cell) in self.cells.iter().enumerate() {
+            let (cx, cy) = ((k % Self::CELLS_PER_ROW) * 2, (k / Self::CELLS_PER_ROW) * 2);
+            for (layer, page) in pages.iter_mut().enumerate() {
+                let v = cell[layer];
+                // The cell is laid out in the encoded values, the fourth
+                // corner extrapolated so the filter interpolates linearly.
+                let d: [f32; 4] = std::array::from_fn(|ch| v[1][ch] + v[2][ch] - v[0][ch]);
+                for (x, y, c) in [(cx, cy, v[0]), (cx + 1, cy, v[1]), (cx, cy + 1, v[2]), (cx + 1, cy + 1, d)] {
+                    let i = (y * self.width + x) * 4;
+                    let b = c.map(|x| x.round().clamp(0.0, 255.0) as u8);
+                    page[i..i + 4].copy_from_slice(&b);
+                }
+            }
+        }
+        let [light, dominant, intensity] = pages;
+        VertexPages { light, dominant, intensity }
     }
 }
