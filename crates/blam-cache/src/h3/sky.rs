@@ -47,6 +47,15 @@ fn normalize(v: [f32; 3]) -> Option<[f32; 3]> {
     (l > 1e-6).then(|| v.map(|x| x / l))
 }
 
+/// The direction (unit, Halo axes, towards the light) of a render model's
+/// last light sample: on a sky model, its sun. Halo 3 turns its shaded
+/// decorators to this light of the visible sky, and to straight down when
+/// the sky has no samples.
+pub fn last_light_direction(mode: Struct<'_>) -> Option<[f32; 3]> {
+    let block = mode.block(0xE8, 0x1C);
+    block.get(block.count.checked_sub(1)?).and_then(|s| normalize(s.vec3(0)))
+}
+
 impl SkyLight {
     /// The light of a render model, or `None` when it has no samples.
     pub fn read(mode: Struct<'_>) -> Option<SkyLight> {

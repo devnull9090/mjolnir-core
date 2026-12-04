@@ -301,6 +301,14 @@ def glass(entry, s, texture, cube, halo):
         sc["ParaBrightness"] = t.get("parallel_brightness", 0.0)
         vec["PerpTint"] = list(t.get("perpendicular_tint_color") or [1, 1, 1]) + [1.0]
         vec["ParaTint"] = list(t.get("parallel_tint_color") or [1, 1, 1]) + [1.0]
+        # A Halo 3 level cube (blam-cache shader.rs glass): the reflection
+        # weighted by the light page under it, as Halo 3 weights it.
+        lm = texture(halo.get("lightmap_texture"), lightmap=True) if t.get("reflection_lit") else None
+        if lm:
+            tex["Lightmap"] = lm
+            sc["ReflectionLit"] = 1.0
+            if halo.get("lightmap_gain"):
+                sc["LightmapGain"] = float(halo["lightmap_gain"])
         return
     diffuse = texture((t.get("diffuse_map") or {}).get("file"))
     detail = texture((t.get("diffuse_detail_map") or {}).get("file"))
@@ -319,6 +327,10 @@ def glass(entry, s, texture, cube, halo):
     if lm:
         tex["Lightmap"] = lm
         sc["HasLightmap"] = 1.0
+        # A Halo 3 page sits under white (blam-cache lighting::PAGE_HEADROOM);
+        # this master reads it raw, so it multiplies that back.
+        if halo.get("lightmap_gain"):
+            sc["LightmapGain"] = float(halo["lightmap_gain"])
 
 
 def water(entry, s, texture, cube, halo):

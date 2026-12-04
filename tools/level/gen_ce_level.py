@@ -394,11 +394,15 @@ def h3_haze(placement, to_ue):
     # alone Guardian's fogged trunks drew 5.3 times darker than MCC's, the
     # hue already right (MCC/ours 5.1, 5.3, 5.4 in r, g, b).
     # The fog skips the masters' `DisplayGain`, so it takes the map's
-    # exposure itself, in linear light (h3_display_gain).
+    # exposure itself, in linear light (h3_display_gain), and cancels the
+    # display curve's scale (H3_DISPLAY_SCALE, the exposure bias) as the
+    # masters do. Under that bias alone Guardian's far haze drew at 0.45 of
+    # MCC's (gamma-space colour, 2026-12-04); without it, 0.9-0.95 at the
+    # horizon.
     t = ((sky or {}).get("h3_camera") or {}).get("target_log2")
     exposure = 2.0 ** (t - H3_REFERENCE_TARGET) if isinstance(t, (int, float)) \
         and H3_TARGET_RANGE[0] <= t <= H3_TARGET_RANGE[1] else 1.0
-    color = [max(c, 0.0) ** 2.2 * H3_HAZE_GAIN * exposure for c in fog["color"]]
+    color = [max(c, 0.0) ** 2.2 * H3_HAZE_GAIN * exposure / H3_DISPLAY_SCALE for c in fog["color"]]
     g = max(min(atm.get("sun_phase", 0.0) or 0.0, 0.95), 0.0)
     mie_share = luma(atm["mie"]) / max(luma(atm["mie"]) + luma(atm["rayleigh"]), 1e-9)
     amp, exponent = h3_sun_lobe(g)
