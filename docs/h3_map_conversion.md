@@ -662,14 +662,15 @@ object or scenario input or range is not driven by time and stays still.
   camera target's own gain): the masters cancel the camera's exposure, so
   an exposure bias moves only Unreal-lit actors and fog, which take it
   as well. Before it our midtones drew 2 to 2.5
-  times MCC's while the darks matched. Guardian's bloom (10% of all light
-  past a knee at 1, the blurred sum at 0.1) is approximated by Unreal's:
-  the camera FX's `bloom_intensity` (`h3_camera`; Guardian 1.5) with the
-  threshold at the knee in our exposed frame (H3_DISPLAY_SCALE,
-  `gen_ce_level.py h3_bloom`); how the tag's threshold and brightness shape
-  Halo 3's pass is not modelled. Left at Unreal's default (no threshold),
-  the bloom hazed every view, about a third of the light in Guardian's
-  shaded corridors. Halo 3 surfaces draw past white (`H3Hdr` on every
+  times MCC's while the darks matched. Halo 3's bloom keeps the light
+  past a knee and a small share of all light, and adds the blurred result
+  at a gain: the camera FX's `bloom_knee`, `bloom_share` and `bloom_gain`
+  (`h3_camera`; Guardian 1.5, 0.1, 0.1; Sandbox 1.5, 0.06, 1.0). Unreal's
+  bloom takes the gain as its intensity and the knee, in our exposed frame
+  (times H3_DISPLAY_SCALE), as its threshold (`gen_ce_level.py h3_bloom`);
+  the share is not modelled. Left at Unreal's default (no threshold), the
+  bloom hazed every view, about a tenth of the light in Guardian's shaded
+  corridors. Halo 3 surfaces draw past white (`H3Hdr` on every
   Halo 3 environment material: the masters skip CE's clamps and add the
   glow in linear light, at the tag's own intensity up to `MAX_GLOW`), so
   lights reach the knee: capped at 1 and at a gain of 4, Guardian's ceiling
