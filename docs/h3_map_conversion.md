@@ -541,14 +541,15 @@ test.
   `environment_map_specular_contribution` (Sandbox's copper trim: orange,
   5). A level cube texel's radiance is its colour times its alpha times
   256, as the engine decodes both cubes it blends (Guardian's alpha sits
-  near 0.06); the faces carry that radiance times the tint, the
+  near 0.06). The colour is linear only once decoded: Guardian's cubes
+  are BC3 sRGB, which the sampler takes through the curve. Read as
+  stored, they reflected three to seven times too brightly: Guardian's
+  metal walls shone about four times MCC's, and the safe room's
+  dark-tinted metal ceiling stood at two and a half times MCC's, half of
+  it reflection. The faces carry that radiance times the tint, the
   contribution and `specular_coefficient`, and the masters weight the
   reflection by the page under it (the engine weights it by the baked
-  light along it, 0.4231 times the probe's constant term). Guardian's
-  metal walls still reflect about four times MCC's (their glyph pattern,
-  which is the reflection's mask, reads where MCC's is faint): the
-  masters' reflection is CE's, a blend of the cube and its eighth power
-  by the specular colours, not Halo 3's.
+  light along it, 0.4231 times the probe's constant term).
 - **Alpha-blended surfaces the light falls on** (a lit material model, no
   self-illumination: chain-link fences, palm fronds, signs) → `shad` cut at
   half the base's alpha. CE's chicago is unlit and would draw them at full

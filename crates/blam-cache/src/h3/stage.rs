@@ -94,8 +94,9 @@ const LEVEL_CUBE: usize = 32;
 /// into one: a reflection of the level's own walls and light. The sky it
 /// replaced made indoor bevels shine bright blue where MCC's are grey.
 ///
-/// A texel's radiance is its colour times its alpha times 256, as the
-/// game's environment-mapping pixel shaders decode both cubes they blend:
+/// A texel's radiance is its colour (decoded from sRGB where the texture
+/// is sRGB, as the sampler does) times its alpha times 256, as the game's
+/// environment-mapping pixel shaders decode both cubes they blend:
 /// the alpha is an intensity scale (Guardian's sits near 0.06, so the
 /// colours as stored were some 15 times too dark and the Forerunner metal
 /// lost the sheen MCC gives it). The faces hold that radiance, linear.
@@ -116,6 +117,22 @@ fn level_cube(cache: &mut Cache, sbsp_path: &str) -> Option<Vec<Vec<[f32; 3]>>> 
         if b.kind != 2 || b.layers.len() != 6 {
             continue;
         }
+        // An sRGB texture (Guardian's are BC3 sRGB) is sampled through the
+        // curve, so its colour is linear only once decoded; the alpha never
+        // is. Read as linear, the cube stood three to seven times too bright
+        // and the BSP's metal reflected about four times MCC's.
+        let channel: Vec<f32> = (0..256u32)
+            .map(|v| {
+                let s = v as f32 / 255.0;
+                if !b.srgb {
+                    s
+                } else if s <= 0.040_45 {
+                    s / 12.92
+                } else {
+                    ((s + 0.055) / 1.055).powf(2.4)
+                }
+            })
+            .collect();
         for (k, &f) in CUBE_STORED_FOR_D3D.iter().enumerate() {
             let l = &b.layers[f];
             let (w, h) = (l.width as usize, l.height as usize);
@@ -128,9 +145,9 @@ fn level_cube(cache: &mut Cache, sbsp_path: &str) -> Option<Vec<Vec<[f32; 3]>>> 
                     for sy in y0..y1.min(h) {
                         for sx in x0..x1.min(w) {
                             let px = &l.rgba[(sy * w + sx) * 4..(sy * w + sx) * 4 + 4];
-                            let scale = px[3] as f32 / 255.0 * CUBE_INTENSITY_RANGE / 255.0;
+                            let scale = px[3] as f32 / 255.0 * CUBE_INTENSITY_RANGE;
                             for ch in 0..3 {
-                                c[ch] += px[ch] as f32 * scale;
+                                c[ch] += channel[px[ch] as usize] * scale;
                             }
                         }
                     }
