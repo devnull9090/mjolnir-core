@@ -39,6 +39,13 @@ pub trait Stager {
     /// A cube map of the map's sky as seen from the level, each colour
     /// scaled by `gain`, in D3D face order; `None` without a sky light.
     fn sky_cube(&mut self, gain: [f32; 3]) -> Option<Vec<String>>;
+    /// The level's own cubemaps as one cube, their radiance times `gain`
+    /// (linear), in D3D face order, and the brightness it is drawn at (the
+    /// faces are scaled down by it to keep their detail below white);
+    /// `None` when the level has none.
+    fn level_cube(&mut self, _gain: [f32; 3]) -> Option<(Vec<String>, f32)> {
+        None
+    }
     /// A small texture of one colour.
     fn solid(&mut self, rgba: [u8; 4]) -> Option<String>;
 }
@@ -603,8 +610,15 @@ fn reflection(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
     }
     let hue = tint.map(|v| v / lum);
     let peak = hue.iter().fold(1.0f32, |a, &b| a.max(b));
-    let (faces, brightness) = if mode == Some("dynamic") {
-        let contribution = sh.constant("environment_map_specular_contribution").map_or(1.0, |c| c[0].max(0.0));
+    let contribution = sh.constant("environment_map_specular_contribution").map_or(1.0, |c| c[0].max(0.0));
+    // The level's cubes at their decoded radiance, times what the game
+    // multiplies the reflection by: the tint, the contribution and the
+    // specular coefficient, all linear, so the cube carries them.
+    let coefficient = sh.constant("specular_coefficient").map_or(1.0, |c| c[0].max(0.0));
+    let level = if mode == Some("dynamic") { st.level_cube(tint.map(|v| v * contribution * coefficient)) } else { None };
+    let (faces, brightness) = if let Some(level) = level {
+        level
+    } else if mode == Some("dynamic") {
         (st.sky_cube(hue.map(|v| v / peak))?, (lum * peak * contribution).min(1.0))
     } else {
         (st.cube(set(sh, "environment_map")?, hue.map(|v| v / peak))?, (lum * peak).min(1.0))
@@ -614,6 +628,39 @@ fn reflection(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
     }
     Some(json!({"cube_map": faces, "type": 1, "perp_brightness": brightness, "para_brightness": brightness,
                 "lightmap_brightness_scale": 0.0}))
+}
+
+/// `multilayer_additive` self-illumination (Guardian's weapon-holder
+/// holograms) as one chicago map. Halo 3 averages `4 x layers_of_4` samples
+/// of the map stepped along the view direction (weighted by
+/// `depth_darken^k`), raises the average to `layer_contrast` and adds it in
+/// the glow's colour and intensity. Head-on the samples coincide, which is
+/// what is baked: `(k x map)^contrast x colour x intensity` per texel in
+/// linear terms, with `k` the weights' sum over the sample count. The power
+/// leaves the map's dim fill all but black and its outlines bright; drawn
+/// as a plain glow at the 8-bit gain, the fill saturated into a solid icon.
+/// The off-axis parallax (the lines the layers spread into seen from an
+/// angle) is not reproduced.
+fn multilayer(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
+    let t = present(sh, "self_illum_map")?;
+    let one = |n: &str, d: f32| sh.constant(n).map_or(d, |v| v[0]);
+    let contrast = one("layer_contrast", 1.0).max(0.0);
+    let samples = (4.0 * one("layers_of_4", 1.0).round().max(1.0)) as i32;
+    let darken = one("depth_darken", 1.0);
+    let k = if (darken - 1.0).abs() < 1e-4 { 1.0 } else { (1.0 - darken.powi(samples)) / (samples as f32 * (1.0 - darken)) };
+    let gain = scaled(rgb(sh.constant("self_illum_color")), one("self_illum_intensity", 1.0));
+    let suffix = format!("__holo{}", tint_suffix([contrast, k, 0.0]).trim_start_matches("__t"));
+    let suffix = format!("{suffix}{}", tint_suffix(gain.map(|v| v / 16.0)));
+    let file = st.mapped(t, &suffix, &mut |img| {
+        for p in img.rgba.chunks_exact_mut(4) {
+            for c in 0..3 {
+                let lin = (p[c] as f32 / 255.0).powf(2.2);
+                let v = ((k * lin).powf(contrast) * gain[c]).min(1.0);
+                p[c] = (v.powf(1.0 / 2.2) * 255.0).round() as u8;
+            }
+        }
+    })?;
+    Some(chicago_map(Some(file), t, scroll(sh, "self_illum_map"), 0, 0))
 }
 
 /// A transparent render method (every blend mode but opaque) as CE's
@@ -664,9 +711,11 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
             _ => Some("self_illum_map"),
         };
         let gain = illum_gain(sh, "");
-        // The albedo colour in display terms, as in surface().
-        let base_map = map(st, "base_map", display(albedo_tint), 0, 0);
-        let illum = illum_name.and_then(|n| map(st, n, gain, 0, 0));
+        let layered = mode == "multilayer_additive";
+        // The albedo colour in display terms, as in surface(). A layered
+        // glow draws its glow alone.
+        let base_map = if layered { None } else { map(st, "base_map", display(albedo_tint), 0, 0) };
+        let illum = if layered { multilayer(sh, st) } else { illum_name.and_then(|n| map(st, n, gain, 0, 0)) };
         let illum_detail = (mode == "illum_detail").then(|| map(st, "self_illum_detail_map", [1.0; 3], 0, 0)).flatten();
         let detail = map(st, "detail_map", [1.0; 3], 0, 0);
         match (illum, illum_detail) {

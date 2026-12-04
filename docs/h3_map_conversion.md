@@ -141,11 +141,21 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   (`decs`), each decal's own render method giving the base map, its radius
   times the bitmap's aspect the long side. Multiply decals are baked to
   black with the darkening as alpha (as Halo 2's), additive ones go to the
-  add material. `gen_ce_level.py` lays each on the nearest surface, the
-  bitmap's width along the placement rotation's left (y) axis projected
-  onto that surface (Guardian's long water stain beside the gold lift
-  crossed the corridor when laid along world x; with the left axis it runs
-  down the wall as in MCC). 235 of guardian's 237.
+  add material. `gen_ce_level.py` lays each on the first surface along
+  minus the placement rotation's up axis (`up`), cast from a little behind
+  the point, as the engine projects it; the nearest surface only when that
+  finds none (snapped to the nearest, Guardian's floor stains climbed the
+  pillars beside them). The engine's projection runs along minus up with
+  minus forward as its own up, so the bitmap's u grows along minus the
+  rotation's left (y) axis and its v along minus forward: laid along plus
+  left, every decal turned half round and Guardian's streaks dripped
+  upward (Guardian's long water stain beside the gold lift crossed the
+  corridor when laid along world x). 235 of guardian's 237. The multiply
+  stains still draw darker than MCC's (a stain's core keeps about 0.05 of
+  the wall's light against MCC's 0.23): the tag multiplies the albedo
+  before lighting and leaves specular alone, where the black overlay
+  darkens the whole lit pixel, and Unreal decals with our own materials
+  fail the game's pipeline.
 - **Fog.** The sky entry's `outdoor_fog`, from the atmosphere's first
   setting, as the engine scatters it: the stored coefficients already
   carry their multipliers; each thins with height above the setting's sea
@@ -180,8 +190,21 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   height fog from the same setting: density from the Mie coefficient's
   luminance per wu, falloff from the Mie height scale, a second layer from
   the Rayleigh coefficient and height, the fog height at sea level, the
-  colour the setting's fog colour made linear, and a sun glow from the
-  phase function's `g` (the forward-to-sideways ratio of the scattering).
+  colour the setting's fog colour made linear (by the gamma 2.2 it was
+  encoded with: the sRGB curve read it a third too red), and a sun glow
+  from the phase function's `g`. The colour is the in-scattered radiance;
+  the surfaces show irradiance through the pages' exposure (0.6), so the
+  haze takes pi over that, and the map's camera exposure (as
+  `DisplayGain`, which the fog skips): at the plain colour Guardian's
+  fogged trunks drew 5.3 times darker than MCC's, the hue already right.
+  Not yet checked on a second map. The glow is Halo 3's Mie phase towards
+  the sun over its value across it, ((1 + g) / (1 + g - 2 g cos t))^1.5,
+  minus one, fitted as Unreal's amplitude x cos^exponent (`h3_sun_lobe`:
+  14.9 and 4.75 at Guardian's g of 0.75) and given in the fog colour's
+  units (`sun_relative`): Unreal multiplies the directional colour by the
+  sun light's intensity, so the loader divides that out. Taken as the
+  full Henyey-Greenstein ratio (about 125) and times the light's 2048, the
+  glow drew Guardian's sky white 60 degrees off the sun.
   It has no cutoff, so it covers the sky model too, as Halo 3's scattering
   lies in front of its sky object. Cut off at the map's bounds (80000 cm on
   Guardian), it fogged the sky model's nearer branches and not the dome

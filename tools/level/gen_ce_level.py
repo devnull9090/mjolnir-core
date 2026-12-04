@@ -305,6 +305,10 @@ def h3_display_gain(placement):
     return None if abs(gain - 1.0) < 0.01 else round(1.0 / gain, 4)
 
 
+H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
+H3_HAZE_GAIN = math.pi / H3_EXPOSURE
+
+
 def h3_haze(placement, to_ue):
     """A Halo 3 atmosphere (`skya`, the sky entry's `h3_atmosphere`) as
     `environment.haze`, or None.
@@ -346,23 +350,62 @@ def h3_haze(placement, to_ue):
     if mie_density <= 0 and ray_density <= 0:
         return None
     sea_cm = to_ue([0.0, 0.0, atm["sea_level"]])[2]
-    # The fog colour is the scattering seen across the sun (90 degrees);
-    # towards it the Mie share is brighter by its Henyey-Greenstein phase at
-    # 0 over 90 degrees, and Unreal adds the directional colour on top.
+    # scenario.rs gives the colour gamma 2.2 encoded; the sRGB curve read
+    # it back a third too red at Guardian's levels (r/g 0.28, the sun's own
+    # 0.22).
+    # Halo 3's in-scatter is radiance, its lightmaps irradiance; the pages
+    # hold that irradiance times lighting.rs's EXPOSURE (0.6), which is what
+    # the surfaces here are drawn at. In those units the haze is pi over
+    # the exposure brighter than the scattering's own colour: at that colour
+    # alone Guardian's fogged trunks drew 5.3 times darker than MCC's, the
+    # hue already right (MCC/ours 5.1, 5.3, 5.4 in r, g, b).
+    # The fog skips the masters' `DisplayGain`, so it takes the map's
+    # exposure itself, in linear light (h3_display_gain).
+    t = ((sky or {}).get("h3_camera") or {}).get("target_log2")
+    exposure = 2.0 ** (t - H3_REFERENCE_TARGET) if isinstance(t, (int, float)) \
+        and H3_TARGET_RANGE[0] <= t <= H3_TARGET_RANGE[1] else 1.0
+    color = [max(c, 0.0) ** 2.2 * H3_HAZE_GAIN * exposure for c in fog["color"]]
     g = max(min(atm.get("sun_phase", 0.0) or 0.0, 0.95), 0.0)
-    forward = (1 - g * g) / max((1 - g) ** 3, 1e-6) / ((1 - g * g) / (1 + g * g) ** 1.5)
     mie_share = luma(atm["mie"]) / max(luma(atm["mie"]) + luma(atm["rayleigh"]), 1e-9)
-    color = [srgb_to_linear(c) for c in fog["color"]]
-    glow = [c * (forward - 1.0) * mie_share for c in color]
+    amp, exponent = h3_sun_lobe(g)
+    glow = [c * amp * mie_share for c in color]
     return {
         "color": [round(c, 6) for c in color],
         "density": mie_density, "falloff": mie_falloff, "height": round(sea_cm, 1),
         "second": {"density": ray_density, "falloff": ray_falloff, "height": round(sea_cm, 1)},
         "start": round(max(fog.get("start_distance", 0.0), 0.0) * WU_CM, 1),
         "cutoff": 0, "max_opacity": round(fog.get("max_density", 0.95), 3),
-        # The lobe narrows as g grows.
-        "sun": [round(c, 6) for c in glow] + [round(2.0 + 12.0 * g, 2), 0.0],
+        "sun": [round(c, 6) for c in glow] + [exponent, 0.0],
+        # The lobe is in the fog colour's units: the loader divides out the
+        # sun light's intensity, which Unreal multiplies it by.
+        "sun_relative": True,
     }
+
+
+def h3_sun_lobe(g):
+    """Unreal's glow towards the sun (amplitude over the fog colour, and
+    exponent) for a Halo 3 atmosphere of Mie phase constant `g`.
+
+    Halo 3's Mie phase is (1 - g^2) / (1 + g - 2 g cos t)^1.5, so towards the
+    sun it is ((1 + g) / (1 + g - 2 g cos t))^1.5 times its value across the
+    sun (t = 90 degrees), the fog colour; Guardian's g of 0.75 gives 18.5 at
+    the sun. Unreal adds amplitude x cos^exponent on top, which is fitted to
+    phase - 1 by least squares over the sunward half of the sky, evenly in
+    solid angle (cos t from 0 to 1): 14.9 and 4.75 on Guardian. Behind the
+    sun the phase falls below the fog colour, which Unreal cannot draw."""
+    if g <= 0.0:
+        return 0.0, 1.0
+    cs = [k / 200.0 for k in range(201)]
+    want = [((1 + g) / (1 + g - 2 * g * c)) ** 1.5 - 1.0 for c in cs]
+    best = None
+    for step in range(4, 160):
+        n = step / 4.0
+        p = [c ** n for c in cs]
+        amp = sum(a * b for a, b in zip(p, want)) / max(sum(a * a for a in p), 1e-12)
+        err = sum((amp * a - b) ** 2 for a, b in zip(p, want))
+        if best is None or err < best[0]:
+            best = (err, amp, n)
+    return round(best[1], 4), best[2]
 
 
 def staging_source(staging):
@@ -899,10 +942,32 @@ def closest_on_triangles(p, a, b, c):
     return out
 
 
+def ray_hit(v0, e1, e2, origin, d):
+    """The first of the triangles (corner v0, edges e1, e2) along d from
+    origin: (index, metres), or (None, None)."""
+    import numpy as np
+    pv = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, pv)
+    ok = np.abs(det) > 1e-9
+    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+    tv = origin - v0
+    u = np.einsum("ij,ij->i", tv, pv) * inv
+    qv = np.cross(tv, e1)
+    v = (qv @ d) * inv
+    t = np.einsum("ij,ij->i", e2, qv) * inv
+    hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-4)
+    if not hit.any():
+        return None, None
+    k = int(np.where(hit, t, np.inf).argmin())
+    return k, float(t[k])
+
+
 def decal_decor(placement, scene_gltf, texture_root, delta):
     """Halo 2's decals (placement `decals`, every one lit alpha blend) as
-    decor: a quad each on the surface nearest the decal within 3 m, facing
-    its open side, its texture's width along the decal's `left` axis where
+    decor: a quad each on the first surface along minus the decal's `up`
+    where it has one (Halo 3's projection, and only on a surface within the
+    decal's `cull_angle` of that axis), else on the surface nearest the
+    decal within 3 m, facing its open side, its texture's width along the decal's `left` axis where
     it has one (Halo 3) and otherwise upright on walls, its longer side twice the
     decal's radius and its other side by the bitmap's aspect, drawn with
     the transparent alpha master over the cooked bitmap. Candidates are the
@@ -931,21 +996,52 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
         near = np.where(np.linalg.norm(gap, axis=1) < 3.0)[0]
         if not len(near):
             continue
-        q = closest_on_triangles(g, tris[near, 0], tris[near, 1], tris[near, 2])
-        j = int(np.argmin(np.linalg.norm(q - g, axis=1)))
-        ng = nrm[near[j]]
         v0, e1, e2 = tris[near, 0], tris[near, 1] - tris[near, 0], tris[near, 2] - tris[near, 0]
-        if ray_room(v0, e1, e2, g, -ng, 0.02) > ray_room(v0, e1, e2, g, ng, 0.02):
-            ng = -ng
-        g = q[j]
+        # Halo 3 projects a decal along minus its rotation's up (`up`, in
+        # Halo axes): the first surface that way, cast from a little behind
+        # the point. Snapped to the nearest surface instead, Guardian's
+        # floor stains climbed the pillars beside them.
+        hit = None
+        up = d.get("up")
+        if up:
+            u = np.array([up[0], up[2], -up[1]], dtype=float)
+            u /= np.linalg.norm(u) + 1e-12
+            k, t = ray_hit(v0, e1, e2, g + u * 0.25, -u)
+            if k is not None and t < 0.25 + 2 * float(d.get("radius") or 0.5) * unit:
+                hit = (k, g + u * 0.25 - u * t, u)
+        if hit:
+            j, g, u = hit
+            ng = nrm[near[j]]
+            if float(ng @ u) < 0:
+                ng = -ng
+        else:
+            q = closest_on_triangles(g, tris[near, 0], tris[near, 1], tris[near, 2])
+            j = int(np.argmin(np.linalg.norm(q - g, axis=1)))
+            ng = nrm[near[j]]
+            if ray_room(v0, e1, e2, g, -ng, 0.02) > ray_room(v0, e1, e2, g, ng, 0.02):
+                ng = -ng
+            g = q[j]
+        # Halo 3 leaves the decal off a surface turned further from its
+        # projection than the decal's cull angle: Guardian's water stain
+        # cast sideways at a pillar drew a dark smear over the pillar's
+        # angled face, which MCC leaves clean.
+        cull = float(d.get("cull_angle") or 0.0)
+        if up and 0.0 < cull < 180.0 and float(np.dot(ng, u)) < math.cos(math.radians(cull)):
+            continue
         n = np.array([ng[0], ng[2], ng[1]])  # Unreal axes = glTF (x, z, y)
         pos = np.array([g[0], g[2], g[1]]) * 100.0 + n * DECAL_LIFT
         # A decal that says which way its bitmap's width runs (Halo 3's
         # rotation left axis, in Halo axes) lies that way on the surface.
+        # Halo 3 projects along minus the rotation's up with minus its
+        # forward as the projection's up, so the bitmap's u grows along
+        # minus left and its v along minus forward: the plane's U runs
+        # along local x and V along local y (n x x, here +forward), so x
+        # takes minus left. Along plus left every Halo 3 decal turned half
+        # round (Guardian's streaks dripped upward).
         left = d.get("left")
         lx = None
         if left:
-            lx = np.array([left[0], -left[1], left[2]], dtype=float)
+            lx = -np.array([left[0], -left[1], left[2]], dtype=float)
             lx -= n * float(lx @ n)
             lx = lx / np.linalg.norm(lx) if np.linalg.norm(lx) > 1e-3 else None
         if lx is not None:
