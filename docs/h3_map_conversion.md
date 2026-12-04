@@ -269,13 +269,15 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   the sun over its value across it, ((1 + g) / (1 + g - 2 g cos t))^1.5,
   minus one, fitted as Unreal's amplitude x cos^exponent (`h3_sun_lobe`:
   14.9 and 4.75 at Guardian's g of 0.75) and given in the fog colour's
-  units (`sun_relative`), times the level's sun intensity (8), because the
-  loader divides out the intensity times the light scale and Unreal's
-  directional inscattering does not take the intensity. Measured live on
-  Guardian (2026-12-04): with the intensity divided out the glow added
-  nothing, and the haze stood flat where MCC's brightens 1.6 times from
-  the horizon up towards the sun. With it given back, the haze 42 to 76
-  degrees off the sun came within a tenth of MCC's. Taken as the full
+  units (`sun_relative`), times the level's sun intensity (8). This is an
+  empirical fit, measured live on Guardian (2026-12-04). The loader divides
+  the glow by the intensity times the light scale; so divided, it added
+  nothing, and the haze stood flat where MCC's brightens 1.6 times from the
+  horizon up towards the sun. Given the intensity back, the haze came within
+  a tenth of MCC's at two headings (42 to 76 degrees off the sun). The
+  glow Unreal draws is then about the light scale (256) below what the
+  fitted amplitude says against the fog colour. Why Unreal scales it so is
+  not known. Taken as the full
   Henyey-Greenstein ratio (about 125) and times the light's 2048, the
   glow drew Guardian's sky white 60 degrees off the sun.
   It has no cutoff, so it covers the sky model too, as Halo 3's scattering
@@ -596,9 +598,13 @@ test.
   once (in the cube or its brightness), so the CE tints stay white. A
   `dynamic` one takes the level cube, which is radiance Halo 3 weights by
   the baked light along it. The glass reflection master multiplies it by the
-  surface's light page, as the opaque masters weight theirs. Unweighted,
-  Guardian's lift room glass drew a white sky cube, lavender over its blue
-  diffuse, where MCC's is dim teal.
+  surface's light page, as the opaque masters weight theirs: Guardian's
+  platform glass then shows the inlays under it as MCC does (72-79 against
+  70-72 red, about 100 green). No CE flags: bit 3 takes the bump map as a
+  specular mask, and the reflection drew times a normal map's colour (the
+  flat default is 128, 128, 255), a lavender film over the lift room glass
+  and violet over the platform's. The reflection is bumped where there is
+  a bump map.
 - **Decals** (`rmd`) → `schi` with the decal and two-sided flags, the base
   tinted by `tint_color` x `intensity` where `tinting` is set, tiled by
   `u_tiles`/`v_tiles`.
