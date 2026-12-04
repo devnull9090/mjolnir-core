@@ -44,10 +44,22 @@ fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
 }
 
 pub(crate) fn marker(mode: &Tag<'_>, name: &str) -> Option<([f32; 3], [f32; 3])> {
-    let group = mode.root.block(0x3C, 0x10).iter().find(|g| g.sid(0x00) == name)?;
-    let m = group.block(0x04, 0x24).get(0)?;
-    let q = [m.f32(0x10), m.f32(0x14), m.f32(0x18), m.f32(0x1C)];
-    Some((m.vec3(0x04), rotate(q, [1.0, 0.0, 0.0])))
+    markers(mode, name).into_iter().next()
+}
+
+/// Every instance of a marker (a marker group holds one per place the
+/// model marks: Guardian's mini lift marks each of its three pads), as
+/// origin and forward axis.
+pub(crate) fn markers(mode: &Tag<'_>, name: &str) -> Vec<([f32; 3], [f32; 3])> {
+    let Some(group) = mode.root.block(0x3C, 0x10).iter().find(|g| g.sid(0x00) == name) else { return Vec::new() };
+    group
+        .block(0x04, 0x24)
+        .iter()
+        .map(|m| {
+            let q = [m.f32(0x10), m.f32(0x14), m.f32(0x18), m.f32(0x1C)];
+            (m.vec3(0x04), rotate(q, [1.0, 0.0, 0.0]))
+        })
+        .collect()
 }
 
 fn length(v: [f32; 3]) -> f32 {

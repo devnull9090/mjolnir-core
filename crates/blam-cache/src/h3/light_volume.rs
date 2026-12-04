@@ -1,6 +1,7 @@
 //! Light volumes: the glowing columns an effect draws (Guardian's lift
-//! beams, Sandbox's tower searchlights), read from the effect scenery a
-//! scenario places and evaluated into fixed cards for staging.
+//! beams and mini lift glow, Sandbox's tower searchlights), read from the
+//! objects a scenario places (effect scenery, scenery, crates) and
+//! evaluated into fixed cards for staging.
 //!
 //! Measured on guardian, sandbox and bunkerworld (MCC). The scenario
 //! places effect scenery at +0x1B0 (0x54 each, the common placement head:
@@ -10,9 +11,10 @@
 //! carry the effect; the marker is the object's render model marker
 //! (Guardian's and Sandbox's are a null model's `marker`).
 //!
-//! An effect (`effe`): events at +0x2C (0x44 each), each event's parts at
-//! +0x20 (0x60 each: u16 flags 0x08, the part's tag reference 0x10, offset
-//! from the location 0x44).
+//! An effect (`effe`): locations at +0x20 (0x0C each: the marker's string
+//! id first), events at +0x2C (0x44 each), each event's parts at +0x20
+//! (0x60 each: i16 location index 0x04, u16 flags 0x08, the part's tag
+//! reference 0x10, offset from the location 0x44).
 //!
 //! A light volume system (`ltvl`): light volumes at +0x00, 0x17C each:
 //!
@@ -230,18 +232,32 @@ pub fn attached(object: Struct<'_>) -> Vec<Attached> {
     let mut out = Vec::new();
     for a in object.block(0xBC, 0x20).iter() {
         let Some(effect) = a.tagref(0).filter(|t| t.group() == Group::new(b"effe")) else { continue };
-        let (origin, forward) =
-            mode.as_ref().and_then(|m| crate::h3::phantom::marker(m, a.sid(0x10))).unwrap_or(([0.0; 3], [1.0, 0.0, 0.0]));
+        // A part plays at every instance of the marker its effect location
+        // names (Guardian's mini lift: `fx_minilift_pad`, one per pad), else
+        // of the attachment's marker, else at the object's origin along its
+        // forward axis.
+        let locations = effect.root.block(0x20, 0x0C);
+        let find = |name: &str| mode.as_ref().map(|m| crate::h3::phantom::markers(m, name)).unwrap_or_default();
         for event in effect.root.block(0x2C, 0x44).iter() {
             for part in event.block(0x20, 0x60).iter() {
                 let Some(def) = part.tagref(0x10).filter(|t| t.group() == Group::new(b"ltvl")) else { continue };
                 let o = part.vec3(0x44);
-                out.push(Attached {
-                    tag: def.name().to_string(),
-                    origin: std::array::from_fn(|k| origin[k] + o[k]),
-                    forward,
-                    volumes: volumes(def.root, def.name()),
-                });
+                let named = usize::try_from(part.i16(0x04)).ok().and_then(|i| locations.get(i)).map(|l| l.sid(0)).unwrap_or("");
+                let mut places = if named.is_empty() { Vec::new() } else { find(named) };
+                if places.is_empty() {
+                    places = find(a.sid(0x10));
+                }
+                if places.is_empty() {
+                    places.push(([0.0; 3], [1.0, 0.0, 0.0]));
+                }
+                for &(origin, forward) in &places {
+                    out.push(Attached {
+                        tag: def.name().to_string(),
+                        origin: std::array::from_fn(|k| origin[k] + o[k]),
+                        forward,
+                        volumes: volumes(def.root, def.name()),
+                    });
+                }
             }
         }
     }
@@ -257,12 +273,24 @@ pub struct Placed {
     pub systems: Vec<Attached>,
 }
 
-/// The scenario's effect scenery that carries light volumes.
+/// The scenario's placed objects whose attached effects carry light
+/// volumes: its effect scenery, and its scenery and crates (block, element
+/// size, palette, as `scenario.rs` reads them), whose tags attach effects
+/// the same way. Guardian's mini lifts are crates whose attached effect
+/// draws their rising blue glow. Machines are left out: their volumes would
+/// have to move with them.
 pub fn placements(cache: &Cache) -> Vec<Placed> {
     let Some(s) = cache.first(Group::new(b"scnr")) else { return Vec::new() };
-    let palette = s.root.block(0x1BC, 0x10);
     let mut out = Vec::new();
-    for p in s.root.block(0x1B0, 0x54).iter() {
+    for (block, size, palette) in [(0x1B0, 0x54, 0x1BC), (0xB4, 0xB4, 0xC0), (0x5BC, 0xB0, 0x5C8)] {
+        place(s.root, block, size, palette, &mut out);
+    }
+    out
+}
+
+fn place(root: Struct<'_>, block: usize, size: usize, palette: usize, out: &mut Vec<Placed>) {
+    let palette = root.block(palette, 0x10);
+    for p in root.block(block, size).iter() {
         let Some(object) = usize::try_from(p.i16(0)).ok().and_then(|i| palette.get(i)).and_then(|e| e.tagref(0)) else { continue };
         let systems = attached(object.root);
         if systems.is_empty() {
@@ -277,7 +305,6 @@ pub fn placements(cache: &Cache) -> Vec<Placed> {
             systems,
         });
     }
-    out
 }
 
 #[cfg(test)]
