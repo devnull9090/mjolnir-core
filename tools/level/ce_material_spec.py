@@ -1007,6 +1007,11 @@ def main():
             sc["PrimaryScale"] = d.get("primary_scale") or 1.0
             sc["SecondaryScale"] = d.get("secondary_scale") or 1.0
             sc["MicroScale"] = d.get("micro_scale") or 1.0
+            # A map tiled more along v than u (Halo 3's per-axis transforms).
+            for key, param in (("primary_aspect", "PrimaryAspect"), ("secondary_aspect", "SecondaryAspect"),
+                               ("micro_aspect", "MicroAspect")):
+                if d.get(key) and abs(d[key] - 1.0) > 1e-4:
+                    sc[param] = d[key]
             sc["BumpScale"] = bump.get("scale") or 1.0
             sc["SelfIllumScale"] = si.get("map_scale") or 1.0
             for key, param in (("Primary", "HasPrimary"), ("Secondary", "HasSecondary"), ("Micro", "HasMicro"),
