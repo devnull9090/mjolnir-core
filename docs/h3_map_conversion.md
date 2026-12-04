@@ -428,7 +428,9 @@ test.
   bumped normal. Both pages carry `page_value`'s shoulder,
   E (1 - e^(-0.6 y)) / y, which this branch undoes from the page's own
   luminance (1 - e^(-0.6 y)); left on, Guardian's sunlit pillars drew at
-  under half of MCC's while the shade matched. Where a level has no such page, the split is guessed from
+  under half of MCC's while the shade matched. The diffuse part of this
+  (and the undone shoulder) applies to every BSP surface with both pages,
+  not only two-lobe Phong ones. Where a level has no such page, the split is guessed from
   the share: with the irradiance a + b (n . d), the dominant light is 1.5 b
   at normal incidence and the ambient a - 0.5 b. The bump turns against
   the dominant light alone. Its direction and share come from the
@@ -661,7 +663,18 @@ object or scenario input or range is not driven by time and stays still.
   an exposure bias moves only Unreal-lit actors and fog, which take it
   as well. Before it our midtones drew 2 to 2.5
   times MCC's while the darks matched. Guardian's bloom (10% of all light
-  past a knee at 1, the blurred sum at 0.1) is not reproduced. The
+  past a knee at 1, the blurred sum at 0.1) is approximated by Unreal's:
+  the camera FX's `bloom_intensity` (`h3_camera`; Guardian 1.5) with the
+  threshold at the knee in our exposed frame (H3_DISPLAY_SCALE,
+  `gen_ce_level.py h3_bloom`); how the tag's threshold and brightness shape
+  Halo 3's pass is not modelled. Left at Unreal's default (no threshold),
+  the bloom hazed every view, about a third of the light in Guardian's
+  shaded corridors. Halo 3 surfaces draw past white (`H3Hdr` on every
+  Halo 3 environment material: the masters skip CE's clamps and add the
+  glow in linear light, at the tag's own intensity up to `MAX_GLOW`), so
+  lights reach the knee: capped at 1 and at a gain of 4, Guardian's ceiling
+  lights topped out at 0.7 of white and drew grey. Their halo is still
+  smaller than MCC's. The
   composite makes colours slightly less saturated, so MCC's more saturated
   teal comes from the lightmaps or materials.
 - **Per-face light on instances.** A Guardian pillar (eye -3.6, -19.5,

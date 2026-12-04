@@ -783,7 +783,10 @@ def main():
     if os.path.exists(transform):
         delta = json.load(open(transform, encoding="utf-8")).get("delta", delta)
     shaders = json.load(open(os.path.join(staging, "materials.json"), encoding="utf-8"))
-    root = f"/Game/MJOLNIR/Maps/{code}" if code else f"/Game/MJOLNIR/Levels/{asset_name('', name)}"
+    manifest_path = os.path.join(staging, "manifest.json")
+    is_h3 = os.path.exists(manifest_path) and \
+        json.load(open(manifest_path, encoding="utf-8")).get("source") == "halo3_mcc"
+    root =f"/Game/MJOLNIR/Maps/{code}" if code else f"/Game/MJOLNIR/Levels/{asset_name('', name)}"
 
     textures = {}
     fog = sky_fog(staging)
@@ -1063,6 +1066,19 @@ def main():
             if leaf.startswith(("M_CE_Environment", "M_CE_Transparent", "M_H2_Billboard")) \
                     and halo.get("planar_fog", True) and not halo.get("sky"):
                 entry["vectors"].update(planar)
+        # Halo 3 draws to a high dynamic range target: a surface's light and
+        # glow can pass white and reach the display curve and bloom, where
+        # CE's 8-bit frame stops at 1. Without it Guardian's ceiling lights
+        # topped out at 0.7 of white (the display scale times MCC's curve)
+        # and drew grey where MCC's shine.
+        if is_h3 and str(entry.get("parent", "")).rsplit("/", 1)[-1].startswith("M_CE_Environment"):
+            entry["scalars"]["H3Hdr"] = 1.0
+        elif is_h3:
+            # Masters without it saturate the glow in display terms: keep
+            # their gain where an 8-bit frame can show it.
+            for k in ("SelfOn0", "SelfOff0"):
+                if k in entry["vectors"]:
+                    entry["vectors"][k] = [min(c, 4.0) for c in entry["vectors"][k][:3]] + entry["vectors"][k][3:]
         # (An object path is a texture of the masters' own: DEFAULT_WHITE.)
         entry["textures"] = {k: v if v.startswith("/") else f"{root}/Textures/{v}.{v}"
                              for k, v in entry["textures"].items() if v}

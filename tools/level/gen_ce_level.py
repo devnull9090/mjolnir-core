@@ -322,6 +322,22 @@ def h3_display_gain(placement):
     return round(H3_DISPLAY_SCALE ** (-1.0 / 2.2) / gain, 4)
 
 
+def h3_bloom(placement):
+    """A Halo 3 map's bloom (its camera FX, the sky entry's `h3_camera`) as
+    `environment.post` keys, or nothing. Halo 3 blooms what passes its
+    display's knee (1 before the display curve, H3_DISPLAY_SCALE in our
+    exposed frame) and a little of everything else; Unreal's bloom left at
+    its default (no threshold) hazed the whole frame instead, a third of
+    the light in Guardian's shade. The intensity is the camera FX's own; how
+    Halo 3's threshold and brightness shape the pass is not modelled."""
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    cam = (sky or {}).get("h3_camera") or {}
+    intensity = cam.get("bloom_intensity")
+    if not isinstance(intensity, (int, float)) or not 0.0 <= intensity <= 16.0:
+        return {}
+    return {"bloom": round(intensity, 3), "bloom_threshold": H3_DISPLAY_SCALE}
+
+
 H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
 H3_HAZE_GAIN = math.pi / H3_EXPOSURE
 
@@ -2497,7 +2513,8 @@ def main():
                            if name in OCEAN_MAPS else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,
                                  "manual_exposure": True, "exposure_bias": 0.0, "local_exposure": 1.0,
-                                 **(H3_DISPLAY if source == "halo3_mcc" else {})}},
+                                 **(H3_DISPLAY if source == "halo3_mcc" else {}),
+                                 **(h3_bloom(placement) if source == "halo3_mcc" else {})}},
         "blam": {
             "clear": ({**blank["blam"]["clear"],
                        "blocks": blank["blam"]["clear"].get("blocks", []) + CANVAS_MISSION_BLOCKS}
