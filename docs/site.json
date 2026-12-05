@@ -98,7 +98,9 @@
       "blurb": "How the simulation works, subsystem by subsystem: the tag data that drives it, where its code lives, and how we know. Every claim is labelled traced, measured, seen live or inferred.",
       "docs": [
         "engine_reference.md",
+        "engine_ai_behavior.md",
         "engine_ai_pathfinding.md",
+        "engine_animation.md",
         "engine_area_damage.md",
         "engine_audio_effects.md",
         "engine_camera_director.md",

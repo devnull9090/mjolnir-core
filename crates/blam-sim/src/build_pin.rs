@@ -7,7 +7,8 @@
 //! [`crate::megalo::rvas`], [`crate::world::rvas`], [`crate::survival::rvas`],
 //! [`crate::theater::rvas::dll`], [`crate::camera::rvas::dll`],
 //! [`crate::haloscript::rvas`], [`crate::combat::rvas`], [`crate::physics::rvas`],
-//! [`crate::audio_fx::rvas::dll`], and [`crate::chud::rvas::dll`] is relative to
+//! [`crate::audio_fx::rvas::dll`], [`crate::chud::rvas::dll`],
+//! [`crate::animation::rvas`], and [`crate::ai::rvas`] is relative to
 //! [`CU4`] (`0x1_8000_0000`). Every host executable RVA in
 //! [`crate::bridge::rvas::exe`], [`crate::theater::rvas::exe`],
 //! [`crate::camera::rvas::exe`], [`crate::audio_fx::rvas::exe`], and
