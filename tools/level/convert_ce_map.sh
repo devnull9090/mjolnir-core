@@ -322,7 +322,32 @@ if [ "$cook" = "1" ]; then
     pages="${pages%%[[:space:]]}"
     page_args=()
     [ -n "$pages" ] && page_args=(--pages "$pages")
-    "$examples/lightmap_bake" "$out/scene.gltf" "$size_page" "$out/bake" --ao-rays 64 "${sun_args[@]}" "${page_args[@]}" "${bake_extra[@]}" | sed 's/ -> .*//'
+    bake_args=(--ao-rays 64 "${sun_args[@]}" "${page_args[@]}" "${bake_extra[@]}")
+    # The bake reads only the opaque scene, the page sizes, its flags and
+    # its own code, and takes minutes: a rebuild that changed none of them
+    # (materials, transparent sections, decals) takes the last result from
+    # BAKE_CACHE (default: .bake_cache beside the output; BAKE_CACHE=off
+    # always traces).
+    bake_bin="$examples/lightmap_bake"
+    [ -f "$bake_bin.exe" ] && bake_bin="$bake_bin.exe"
+    bake_cache="${BAKE_CACHE:-$(dirname "$out")/.bake_cache}"
+    bake_key=""
+    if [ "$bake_cache" != off ]; then
+      bake_key="$({ cat "$out/scene.gltf" "$out/scene.bin" "$size_page" "$bake_bin"; printf '%s
+' "${bake_args[@]}"; }         | sha1sum | cut -c1-20)"
+    fi
+    if [ -n "$bake_key" ] && [ -f "$bake_cache/$bake_key/done" ]; then
+      mkdir -p "$out/bake"
+      cp -r "$bake_cache/$bake_key/bake/." "$out/bake/"
+      echo "bake: unchanged inputs, reused $bake_cache/$bake_key"
+    else
+      "$examples/lightmap_bake" "$out/scene.gltf" "$size_page" "$out/bake" "${bake_args[@]}" | sed 's/ -> .*//'
+      if [ -n "$bake_key" ]; then
+        mkdir -p "$bake_cache/$bake_key/bake"
+        cp -r "$out/bake/." "$bake_cache/$bake_key/bake/"
+        touch "$bake_cache/$bake_key/done"
+      fi
+    fi
   fi
   # The map's planar fog (Damnation's shaft, the water), which halo2ue does
   # not stage: fog.json beside the staging, for the material spec.

@@ -5,7 +5,7 @@
 //! cargo run --release -p ue-texture --example lightmap_bake -- \
 //!     <scene.gltf> <lightmap page 0.png> <out dir> \
 //!     [--max-size 2048] [--max-scale 16] [--ao-radius 1.0] [--ao-rays 48] \
-//!     [--sun-rays 8] [--threads 6] [--ao-smooth 0] [--ao-knee 0.85]
+//!     [--sun-rays 8] [--threads <cores>] [--ao-smooth 0] [--ao-knee 0.85]
 //!     [--ao-curve 1.3] [--sun-mask-cell 1.0] [--sun x,y,z]
 //! ```
 //!
@@ -577,7 +577,9 @@ fn main() {
     std::fs::create_dir_all(&out).expect("out dir");
     let max_size: usize = arg(&args, "--max-size", 2048);
     let max_scale: usize = arg(&args, "--max-scale", 16);
-    let threads: usize = arg(&args, "--threads", 6);
+    // Every core by default: the trace is most of a conversion's time.
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(6);
+    let threads: usize = arg(&args, "--threads", cores).max(1);
     // `--sun-mask-only`: no trace and no bake pages, only the sun mask, from
     // the pages in `--sun-mask-pages` (default: page 0's folder) at whatever
     // size they are (sharpen_lightmap.py's, at the bake's resolution).
@@ -759,19 +761,30 @@ fn main() {
             baked.push(Baked { page, name, lw, lh, scale, w, h, samples, results: Vec::new(), sky: Vec::new(), secs: 0.0 });
             continue;
         }
-        let chunk = samples.len().div_ceil(threads).max(1);
+        // Small batches handed out as threads come free: texels in open
+        // ground trace far faster than ones in a corner, so equal shares
+        // left most threads idle waiting on the slowest. Each texel seeds
+        // its own stream, so the result does not depend on who traced it.
+        let batch = 256;
+        let next = std::sync::atomic::AtomicUsize::new(0);
         let full: Vec<(usize, f32, f32, f32)> = std::thread::scope(|scope| {
-            let handles: Vec<_> = samples
-                .chunks(chunk)
-                .enumerate()
-                .map(|(k, part)| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
                     let bvh = &bvh;
                     let cfg = &cfg;
                     let gi_cfg = &gi_cfg;
+                    let samples = &samples;
+                    let next = &next;
                     scope.spawn(move || {
-                        let _ = k;
-                        part.iter()
-                            .map(|s| {
+                        let mut done = Vec::new();
+                        loop {
+                            let start = next.fetch_add(batch, std::sync::atomic::Ordering::Relaxed);
+                            if start >= samples.len() {
+                                break;
+                            }
+                            let part = &samples[start..(start + batch).min(samples.len())];
+                            done.extend(part.iter().enumerate()
+                            .map(|(i, s)| {
                                 // Seeded per texel, so neighbours never share
                                 // a run of the sequence.
                                 let mut seed = (s.pixel as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -784,13 +797,18 @@ fn main() {
                                 } else {
                                     bake(bvh, s, cfg, &mut rng)
                                 };
-                                (s.pixel, ao, vis, sky)
-                            })
-                            .collect::<Vec<_>>()
+                                (start + i, (s.pixel, ao, vis, sky))
+                            }));
+                        }
+                        done
                     })
                 })
                 .collect();
-            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+            // Back in sample order, as the rest reads them.
+            let mut all: Vec<(usize, (usize, f32, f32, f32))> =
+                handles.into_iter().flat_map(|h| h.join().unwrap()).collect();
+            all.sort_unstable_by_key(|r| r.0);
+            all.into_iter().map(|r| r.1).collect()
         });
         let results: Vec<(usize, f32, f32)> = full.iter().map(|r| (r.0, r.1, r.2)).collect();
         let sky: Vec<f32> = full.iter().map(|r| r.3).collect();
