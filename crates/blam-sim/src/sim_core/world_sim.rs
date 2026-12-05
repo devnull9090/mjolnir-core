@@ -27,7 +27,10 @@ use crate::megalo::{
     BlamIncidentPayload, MegaloObjectSnapshot, MegaloPlayerSnapshot, MegaloTriggerRole, MegaloVm,
     MegaloWorldBridge,
 };
-use crate::physics::{local_to_world_velocity, PhysicsConstants, VehiclePhysicsType};
+use crate::physics::{
+    local_to_world_velocity, step_vehicle_suspension, PhysicsConstants, VehiclePhysicsType,
+    VehicleSuspensionSpec,
+};
 use crate::sandbox::{
     physics::{release_transition, resolve_physics_state, ReleaseOutcome},
     properties::BoundaryShapeType, EditorRequest, EntryDirtyMask, ForgeObjectProperties,
@@ -78,6 +81,9 @@ pub struct SimObject {
     pub live_physics: LivePhysicsState,
     pub forge_held: bool,
     pub vehicle_physics: Option<VehiclePhysicsType>,
+    pub vehicle_suspension: Option<VehicleSuspensionSpec>,
+    pub vehicle_throttle: f32,
+    pub vehicle_steer: f32,
     pub device_state: Option<DeviceState>,
     pub weapon: Option<WeaponSlotState>,
     pub equipment: Option<EquipmentLoadout>,
@@ -112,6 +118,9 @@ impl SimObject {
             live_physics: LivePhysicsState::Normal,
             forge_held: false,
             vehicle_physics: None,
+            vehicle_suspension: None,
+            vehicle_throttle: 0.0,
+            vehicle_steer: 0.0,
             device_state: matches!(
                 class,
                 ObjectClass::Terminal | ObjectClass::Machine | ObjectClass::Control
@@ -1106,16 +1115,42 @@ impl SimulationWorld {
                     dev.step(device_groups_ref, SIM_TICK_DT);
                 }
                 if matches!(obj.live_physics, LivePhysicsState::Normal) {
-                    obj.velocity[2] += (thrust_z - g) * SIM_TICK_DT;
-                    obj.position[0] += (obj.velocity[0] + vf[0]) * SIM_TICK_DT;
-                    obj.position[1] += (obj.velocity[1] + vf[1]) * SIM_TICK_DT;
-                    obj.position[2] += (obj.velocity[2] + vf[2]) * SIM_TICK_DT;
-                    if !collision_ref.is_empty() {
-                        let (resolved, grounded) =
-                            collision_ref.resolve_sphere_contacts(obj.position, obj.bounding_radius);
-                        obj.position = resolved;
-                        if grounded && obj.velocity[2] < 0.0 {
-                            obj.velocity[2] = 0.0;
+                    if let (true, Some(spec)) = (obj.alive, obj.vehicle_suspension.as_ref()) {
+                        let res = step_vehicle_suspension(
+                            obj.position,
+                            obj.forward,
+                            obj.velocity,
+                            vf,
+                            obj.vehicle_throttle,
+                            obj.vehicle_steer,
+                            spec,
+                            collision_ref,
+                            g,
+                            SIM_TICK_DT,
+                        );
+                        obj.position = res.position;
+                        obj.forward = res.forward;
+                        obj.velocity = res.velocity;
+                    } else {
+                        obj.velocity[2] += (thrust_z - g) * SIM_TICK_DT;
+                        obj.position[0] += (obj.velocity[0] + vf[0]) * SIM_TICK_DT;
+                        obj.position[1] += (obj.velocity[1] + vf[1]) * SIM_TICK_DT;
+                        obj.position[2] += (obj.velocity[2] + vf[2]) * SIM_TICK_DT;
+                        if !collision_ref.is_empty() {
+                            let contact_radius = obj
+                                .vehicle_suspension
+                                .as_ref()
+                                .map(|s| s.hull_radius)
+                                .filter(|r| r.is_finite() && *r > 0.0)
+                                .unwrap_or(obj.bounding_radius);
+                            let (resolved, grounded) =
+                                collision_ref.resolve_sphere_contacts(obj.position, contact_radius);
+                            if resolved.iter().all(|v| v.is_finite()) {
+                                obj.position = resolved;
+                            }
+                            if grounded && obj.velocity[2] < 0.0 {
+                                obj.velocity[2] = 0.0;
+                            }
                         }
                     }
                 }

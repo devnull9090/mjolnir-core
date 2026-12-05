@@ -91,7 +91,10 @@ source (measured across all 13 campaign scenarios on CU4 in
 | `0x01f4a9c` | `hs_initialize`: allocates `script node` (`0x18` × 64,512 → `0x10c36e0`), `object list header` (`0xc` × 48), `det hs thread` (`0x52c` × 320 → `TLS+0x360`), `non-det hs thread` (`0x52c` × 4 → `TLS+0x350`), and `hs globals` (`0x8` × 4,096 → `TLS+0x2f0`). | traced |
 | `0x01f8710` | `hs_shell_execute`: checks `"determinize "` (`0x81f3b8`) and `"undeterminize "` (`0x81f3c8`) prefixes (default `byte [0x182d1d0]`), then invokes `0x1f8b30`. | traced |
 | `0x01f8b30` | `hs_compile_and_evaluate` (inner): normalizes input (`0x1f8470`), clears compiler error globals (`0x18327f0` msg, `0x18327f8` offset), parses (`0x34b330`), evaluates on a thread, and writes result/type out-params. Hooked/called by `mjolnir_blam_console.c` (with capture buffer `0x2c2ef18` / size `0x2c2ef14`). | traced, live |
-| `0x01fe100` | `hs_return(i32 thread_handle, i32 value)`: selects `non-det` (`TLS+0x350`) if `thread_handle & 0x8000 != 0` else `det` (`TLS+0x360`), pops current frame at `thread + 0x14`, and stores return value. | traced, live |
+| `0x01fde10` | `hs_evaluate(thread, expr, dest, out)`: pushes a `0x14`-byte `hs_stack_frame` (`0x1fe910`), stores `dest` in parent `+0x08`, and sets saved PC handle at `+0x00`. | traced |
+| `0x01fe080` | `hs_destination_pointer_resolve(thread, dest)`: resolves packed `hs_destination_pointer` (`Null`, `Stack`, `ExternalGlobal`/`ScenarioGlobal` biased by `0x5c3`, or `thread + 0x18`). | traced |
+| `0x01fe100` | `hs_return(i32 thread_handle, i32 value)`: selects `non-det` (`TLS+0x350`) if `thread_handle & 0x8000 != 0` else `det` (`TLS+0x360`), writes resolved destination (`0x1fe080`), and pops frame (`0x1fe9c0`). | traced, live |
+| `0x01fe910` / `0x01fe9c0` | `hs_stack_push` (allocates `0x14`-byte frame header inside `+0x2c..+0x52c`, setting `flags |= 0x40` on overflow) and `hs_stack_pop` (restores `parent_frame_offset`). | traced |
 | `0x01feca0` | `hs_arguments_evaluate(i32 thread, u16 count, u16* types, bool init) -> i32*`: allocates stack space (`0x1fea30`) and evaluates child arguments; returns `NULL` while child expressions are still evaluating. | traced, live |
 | `0x01b2430` | Shared 425-function compiled-out stub: `mov ecx, edx; xor edx, edx; jmp hs_return`. | traced, live |
 | `0x01b1c10` / `0x01b1bb0` | Additional shared stubs: `0x1b1c10` (38 functions) and `0x1b1bb0` (15 functions, including `tag_load_force`/`tag_unload_force`). | traced |
@@ -117,8 +120,16 @@ source (measured across all 13 campaign scenarios on CU4 in
   - `+0x00`: `u16 generation`
   - `+0x0c`: `i32 sleep_until` (game tick; `< 0` = sleeping forever / inactive)
   - `+0x14`: `i16 stack_offset` (offset into `+0x2c..+0x52c`)
-  - `+0x21`: `u8 flags` (`0x40` = paused/terminated)
-  - `+0x2c..+0x52c`: `0x500`-byte (1,280 B) evaluation stack.
+  - `+0x18`: `i32 result` (thread result slot written when `destination.kind >= 3`)
+  - `+0x21`: `u8 flags` (`0x40` = paused/terminated; set on stack overflow by `0x1fe9b2` and `0x1feb3d`)
+  - `+0x2c..+0x52c`: `0x500`-byte (1,280 B) evaluation stack containing linked `0x14`-byte **`hs_stack_frame`** headers (`0x1fe910` push / `0x1fe9c0` pop / `0x1fea30` alloc):
+    - `+0x00`: `u32 expression_index` (saved PC `hs_syntax_datum` handle, initialized to `0xffff_ffff`)
+    - `+0x04`: `i32 script_index` (`-1` when not a scenario script call)
+    - `+0x08`: `u32 destination` (packed `hs_destination_pointer` resolved by `0x1fe080`: low `i16` kind `0` = `Null`, `1` = `Stack` at `thread + 0x2c + (i16)(dest >> 16)`, `2` = `Global` with bit 15 selecting external global vs scenario global at `hs_globals[idx + 0x5c3]`, else `thread + 0x18`)
+    - `+0x0c`: `i16 parameters_offset` (stack-relative offset to script argument words, `-1` if none)
+    - `+0x0e`: `i16 parent_frame_offset` (previous `thread + 0x14` restored by `0x1fe9c0`)
+    - `+0x10`: `i16 size` (bytes allocated inside this frame by `0x1fea30`)
+    - `+0x12`: `u16 reserved` (`0` alignment padding).
 
 ### All 69 HaloScript value types (`0x9aa1c0`) and 35 special forms (`0..=34`)
 
@@ -165,7 +176,10 @@ The clean-room Rust model lives in `crates/blam-sim/src/haloscript/`:
 
 - `rvas.rs`: verified CU4 RVAs for function/global/type/formatter tables, VM
   entry points, compiler error & output globals, and shared stubs.
-- `vm.rs`: `#[repr(C)]` `HsSyntaxNode` (`0x18` B), `HsScriptType` (`0..=5`),
+- `vm.rs`: `#[repr(C)]` `HsSyntaxNode` (`0x18` B), `#[repr(C)]` `HsStackFrame`
+  (`0x14` B, `0x1fe910`/`0x1fe9c0`/`0x1fea30`), `HsDestinationTarget` +
+  `decode_hs_destination` (`0x1fe080`, `0x5c3` scenario global bias),
+  cycle-safe `walk_hs_thread_stack`, `HsScriptType` (`0..=5`),
   `HsValueTypeSpec` (all 69 value types `0..=68`), `HsSpecialFormSpec` (all 35
   special forms `0..=34`), `HsThreadPool` + `decode_thread_handle(i32)`,
   `parse_shell_determinism_prefix(&str)`, and `HS_CONSOLE_TOTAL_ENTRIES`
@@ -187,16 +201,21 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Exact stack-frame header inside `hs_thread + 0x2c..+0x52c`**: we traced
-  `stack_offset` (`+0x14`), `sleep_until` (`+0x0c`), `flags` (`+0x21`), and
-  `hs_arguments_evaluate` (`0x1feca0` → `0x1fea30`), but not every byte of the
-  pushed frame descriptor (saved PC node handle, return slot pointer, parent
-  offset). *Why it matters:* building a live HaloScript stack-trace / debugger
-  inspector in `mjolnir live`. *How to settle:* disassemble `0x1fea30` and
-  `0x1fe540..0x1fe90b`.
+- **Per-function runtime side-effects across the 1,270 live HS built-ins**: we
+  traced the full VM dispatch, `0x14`-byte `hs_stack_frame`, `0x1fe080`
+  destination pointer, all 35 special forms, and the core world/device/volume/AI/
+  cinematic/theater/sandbox built-ins, leaving niche campaign-only built-ins
+  (e.g., mission-specific dialogue/HUD helpers) to be wired into `HsExternHost`
+  on demand. *Why it matters:* running full retail campaign missions headlessly
+  in `blam-sim`. *How to settle:* add `HsExternHost` handlers as individual
+  campaign scenarios require them.
 
 ## History
 
+- **2026-12-05 (update 3)**: Settled exact `0x14`-byte `hs_stack_frame` header
+  (`0x1fe910`/`0x1fe9c0`/`0x1fea30`) and `hs_destination_pointer` (`0x1fe080`,
+  `0x5c3` scenario global bias); added `HsStackFrame`, `decode_hs_destination`,
+  and `walk_hs_thread_stack` in `crates/blam-sim/src/haloscript/vm.rs`.
 - **2026-12-05 (update 2)**: Added compiled CU4 `HsSyntaxNode` (`0x18` B) binary
   table loader and cycle-safe `HsExpr` decoder (`HsSyntaxTable`) in
   `crates/blam-sim/src/haloscript/bytecode.rs`.

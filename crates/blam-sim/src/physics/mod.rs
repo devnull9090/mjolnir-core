@@ -17,7 +17,8 @@ pub use constants::{
     WATER_PHYSICS_VELOCITY_MIN, WORLD_UNITS_TO_METERS,
 };
 pub use vehicles::{
-    select_vehicle_type, MotorTaskSpec, VehiclePhysicsSpec, VehiclePhysicsType, MOTOR_TASK_COUNT,
+    select_vehicle_type, step_vehicle_suspension, MotorTaskSpec, VehiclePhysicsSpec,
+    VehiclePhysicsType, VehicleStepResult, VehicleSuspensionSpec, MOTOR_TASK_COUNT,
     MOTOR_TASK_SPECS, VEHICLE_MOTOR_TASK_INDEX, VEHICLE_PHYSICS_BLOCKS_TAG_OFFSET,
     VEHICLE_PHYSICS_TYPE_COUNT, VEHICLE_PHYSICS_TYPE_SPECS,
 };

@@ -19,12 +19,13 @@ pub use eval::{
     HsStepOutcome, HsValue, HsVm, HsVmThread, HsVmThreadState, NullHsHost,
 };
 pub use vm::{
-    decode_thread_handle, hs_node_flags, hs_thread_offsets, parse_shell_determinism_prefix,
-    HsScriptType, HsSpecialFormSpec, HsSyntaxNode, HsThreadPool, HsValueTypeSpec,
+    decode_hs_destination, decode_thread_handle, hs_node_flags, hs_thread_offsets,
+    parse_shell_determinism_prefix, walk_hs_thread_stack, HsDestinationTarget, HsScriptType,
+    HsSpecialFormSpec, HsStackFrame, HsSyntaxNode, HsThreadPool, HsValueTypeSpec,
     ShellDeterminismPrefix, DET_HS_THREAD_MAX, HS_CONSOLE_TOTAL_ENTRIES, HS_EXTERNAL_GLOBAL_BACKED,
     HS_EXTERNAL_GLOBAL_COUNT, HS_EXTERNAL_GLOBAL_UNBACKED, HS_FUNCTION_COUNT, HS_FUNCTION_LIVE,
-    HS_FUNCTION_STUBBED, HS_GLOBALS_MAX, HS_SCRIPT_TYPE_COUNT, HS_SPECIAL_FORMS,
-    HS_SPECIAL_FORM_COUNT, HS_STRING_DATA_RESERVE, HS_SYNTAX_NODE_MAX, HS_SYNTAX_NODE_SIZE,
-    HS_THREAD_SIZE, HS_THREAD_STACK_SIZE, HS_VALUE_TYPES, HS_VALUE_TYPE_COUNT,
-    NONDET_HS_THREAD_MAX,
+    HS_FUNCTION_STUBBED, HS_GLOBALS_MAX, HS_SCENARIO_GLOBAL_SLOT_BIAS, HS_SCRIPT_TYPE_COUNT,
+    HS_SPECIAL_FORMS, HS_SPECIAL_FORM_COUNT, HS_STACK_FRAME_SIZE, HS_STRING_DATA_RESERVE,
+    HS_SYNTAX_NODE_MAX, HS_SYNTAX_NODE_SIZE, HS_THREAD_SIZE, HS_THREAD_STACK_SIZE, HS_VALUE_TYPES,
+    HS_VALUE_TYPE_COUNT, NONDET_HS_THREAD_MAX,
 };

@@ -8,6 +8,8 @@ pub const SCENARIO_TRIGGER_VOLUME_TEST_POINT: u32 = 0x002e_4600;
 pub const TRIGGER_VOLUME_GET_MATRIX: u32 = 0x002e_41c0;
 /// Box-type (`volume_type == 0`) branch inside `scenario_trigger_volume_test_point`.
 pub const TRIGGER_VOLUME_TEST_BOX_BRANCH: u32 = 0x002e_497b;
+/// Sector-type (`volume_type == 1`) 5-plane convex prism loop (`tv + 0x50/+0x54`, stride `0x70` B).
+pub const TRIGGER_VOLUME_TEST_SECTOR_PRISMS: u32 = 0x002e_477a;
 /// Branchless SIMD 3D AABB containment test for sector trigger volumes.
 pub const AABB_CONTAINS_POINT_3D: u32 = 0x0014_f1f0;
 
