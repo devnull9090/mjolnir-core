@@ -309,13 +309,12 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   encoded with: the sRGB curve read it a third too red), and a sun glow
   from the phase function's `g`. The colour is the in-scattered radiance;
   the surfaces show irradiance through the pages' exposure (0.6), so the
-  haze takes pi over that, and the map's camera exposure (as
-  `DisplayGain`, which the fog skips): at the plain colour Guardian's
+  haze takes pi over that: at the plain colour Guardian's
   fogged trunks drew 5.3 times darker than MCC's, the hue already right.
   That fit was made with the frame at 0.47 of the light and a fixed
   camera: Guardian's far haze drew at 0.9 to 0.95 of MCC's at the
   horizon. The camera now exposes the fog with everything else, so the
-  colour goes in as light (over 0.47, times `H3_DISPLAY_SCALE`). MCC's
+  colour goes in as light (over 0.47). MCC's
   haze brightens towards the sun, which is the glow below.
   Not yet checked on a second map. The glow is Halo 3's Mie phase towards
   the sun over its value across it, ((1 + g) / (1 + g - 2 g cos t))^1.5,
@@ -799,29 +798,34 @@ object or scenario input or range is not driven by time and stays still.
   exposure bounds in stops (0x10, 0x14) and the target as log2 (0x18;
   Sandbox -3.32, i.e. 0.1; Guardian and Zanzibar -4.47, 0.045). Those
   meanings are read from the values across the 27 maps, not a definition.
-  `gen_ce_level.py` (`h3_display_gain`) sets every CE master's
-  `DisplayGain` (the masters divide the gamma-space frame by it, unclamped)
-  to 2^-((target - Guardian's) / 2.2); a target outside -6 to -2 (Chill
-  Out's -16.6) gets none. Guardian is the reference: in MCC its corridor
-  floors drew as ours (ratio 1.0), with its ceiling and sky 1.6-1.8 times
-  ours. Sandbox gets 0.70; before it MCC drew it 1.4-2.0 times ours, after
-  it the floor 0.95, the copper 0.95, the back wall 1.1 and the sunlit
-  blocks 1.26 (their page is at 1). Unreal-lit actors do not take it.
-  The bounds are the range Unreal's own auto exposure moves in
-  (`gen_ce_level.py h3_exposure`, `environment.post.auto_exposure`, set
-  once by the loader): MCC's exposure was seen to move over a factor of
-  2.4 on Guardian, whose tag gives 1.25 to 2.5 stops, low under open sky
-  and high in the dark rooms. A Halo 3 map's masters therefore do not
+  Both are used: the bounds are the range Unreal's own auto exposure
+  moves in and the target is the mean it aims for (`gen_ce_level.py
+  h3_exposure`, `environment.post.auto_exposure`, set once by the
+  loader). MCC's exposure was seen to move over a factor of 2.4 on
+  Guardian, whose tag gives 1.25 to 2.5 stops: low under open sky, high
+  in the dark rooms. Three Guardian frames whose exposure sat between the
+  bounds held a mean L (see Display curve) of 0.051 to 0.059, 1.22 times
+  the tag's target of 0.045, and that ratio is applied to every map's
+  target; a target outside -6 to -2 (Chill Out's -16.6) holds the map at
+  the middle of its bounds. A Halo 3 map's masters therefore do not
   cancel the camera (`ExposureCancel` 0; light volumes and particles
-  still do). In this game the camera's multiplier is 2^(bias - EV), EV
-  the metered brightness held inside the bounds, so the bounds are the
-  tag's stops under the bias, and the bias puts the metered mean where
-  MCC's free frames sit (L = 0.065). The loader's light scale (256,
-  docs/level_format.md) stays on, so the game's own lights keep their
-  strength: the masters' light and the bounds go up by it. With it nine of Guardian's ten judge
-  views drew within 0.8 to 1.33 of MCC's brightness, against 0.9 to 3.7
-  at one exposure; the tree roots, held at the upper bound, are still
-  half MCC's. Zanzibar and the other maps are not compared.
+  still do), and players, weapons and fog are exposed as the level is.
+  In this game the camera's multiplier is 2^(bias - EV), EV the metered
+  brightness held inside the bounds, so the bounds are the tag's stops
+  under the bias. The loader's light scale (256, docs/level_format.md)
+  stays on, so the game's own lights keep their strength: the masters'
+  `DisplayGain` carries it and the bounds go up by it. On Guardian nine
+  of ten judge views drew within 0.84 to 1.38 of MCC's brightness,
+  against 0.9 to 3.7 at one exposure; the tree roots, held at the upper
+  bound, are still half MCC's. Sandbox (0 to 0.75 stops, target 0.1) and
+  the other maps are converted with the same rule but not compared with
+  MCC since the change. Not staged: the tag's two adaptation rates.
+  Unreal's own sun and sky light, which light a weapon in hand, players
+  and vehicles, take a smaller scale (`environment.light_scale` 16): at
+  256 the assault rifle drew white on Guardian and Sandbox. The value is
+  set by eye on those two maps and is not measured against MCC; the
+  light the lightmap holds where the player stands is the right source
+  and is not staged for Unreal's lights yet.
 - **Display curve.** MCC's response from light to screen is measured,
   not derived from its shaders (2026-12-04): one material's albedo colour
   and diffuse coefficient were stepped in the running game over a held
@@ -839,9 +843,8 @@ object or scenario input or range is not driven by time and stays still.
   set by the loader from `environment.post.color_grading_lut`), addressed
   by L / 1.5. L is 0.49 times our light times the exposure (2.5 times our
   old 0.47 frame at the tag's lower bound, 6 times at its upper); the
-  fixed part, 0.49 / 1.5, goes into every material's `DisplayGain`
-  (`gen_ce_level.py h3_display_gain`, applied in linear light, over the
-  camera target's own gain) and the camera supplies the rest. The
+  camera supplies all of it, the fixed 0.49 / 1.5 included (see
+  Exposure). The
   table has 16 entries a side, so the step into black falls inside its
   first cell (an error of about 0.01 of the screen's range). Halo 3's bloom keeps the light
   past a knee and a small share of all light, and adds the blurred result
