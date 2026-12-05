@@ -11,6 +11,7 @@ members = [
     "crates/blam-sbsp",
     "crates/blam-jmad",
     "crates/blam-megalo",
+    "crates/blam-sim",
     "crates/blam-live",
     "crates/blam-radiosity",
     "crates/blam-cache",

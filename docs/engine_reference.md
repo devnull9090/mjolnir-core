@@ -53,6 +53,7 @@ Written to the standard above:
 |---|---|
 | [AI pathfinding](engine_ai_pathfinding.md) | Sectors, links, refs and hints; how a ground contact becomes a sector; the instance policy gate; the pathfinding generator. |
 | [Area damage](engine_area_damage.md) | How an explosion finds what it hurts: the sphere search, its 64-object cap, and why an object's bounding radius decides who is left out (#526). |
+| [Forge (Sandbox engine)](engine_forge.md) | All 15 editor requests, the `0x1c` Forge properties block, all 32 differing sandbox vtable slots, sandbox variant options, 3-axis rotation/physics, and host↔client replication. |
 | [Network drops](engine_network_drops.md) | Why the simulation lets a machine go: channel close reasons, view kill reasons, the world's drop to joining, and the `fireteam.log` lines that name them (#488, #498). |
 
 ## The rest of what we know, by subsystem
@@ -101,7 +102,7 @@ note's opening, not from a full read.
 | [re/megalo_engine.md](re/megalo_engine.md), [re/reach_game_engine.md](re/reach_game_engine.md) | The Megalo rules engine inside the simulation and how the host drives it. |
 | [re/megalo_variant_format.md](re/megalo_variant_format.md), [re/variant_network_safety.md](re/variant_network_safety.md) | The game variant bitstream, and what is safe to send to clients. |
 | [game_modes.md](game_modes.md), [custom_game_types.md](custom_game_types.md) | Which modes run, and writing new ones. |
-| [re/forge_engine.md](re/forge_engine.md), [re/map_variant_format.md](re/map_variant_format.md) | Forge in the simulation and the map variant format. |
+| [engine_forge.md](engine_forge.md) | Forge / sandbox engine (the reference article; supersedes the working notes in [re/forge_engine.md](re/forge_engine.md), paired with [re/map_variant_format.md](re/map_variant_format.md)). |
 | [re/medals.md](re/medals.md), [re/restored_cheats.md](re/restored_cheats.md), [re/lift_push.md](re/lift_push.md), [re/client_sound_roles.md](re/client_sound_roles.md) | Smaller mechanisms, each traced once. |
 | [re/world_listener_guard.md](re/world_listener_guard.md) | The BlamEngine world tracker's listener set, the joiner crash at `exe+0x7b8516a` (#262) and the guard against it. |
 
@@ -126,6 +127,8 @@ note's opening, not from a full read.
 | `generate_pathfinding` is a stub, so the shipped simulation cannot regenerate pathfinding. The release build points 425 script functions at one shared return-false handler. | traced | [AI pathfinding](engine_ai_pathfinding.md), [re/restored_cheats.md](re/restored_cheats.md) |
 | AI is not placed in a multiplayer game by the stock script functions. | traced, live | [re/ai_in_multiplayer.md](re/ai_in_multiplayer.md) |
 | An explosion considers only the first 64 objects whose bounding spheres reach it. An undamageable object with a large `bounding radius` takes a place in every nearby blast's list. | traced, live | [Area damage](engine_area_damage.md) |
+| Forge editor Request `5` (set properties) reads the `0x1c`-byte property block at `(req + 9) & ~1` = `req + 0x08` (leaving a 4-byte gap after `object_datum` at `+0x00`), in both the local queue and net event `0x3e`. | traced | [Forge](engine_forge.md) |
+| Map-variant replication uses 31 entities of 21 entries (`31 × 21 = 651`), 3 bits per slot: `1` = identity + properties, `2` = transform + parent, `4` = quota (`min`/`max`/`placed`). | traced | [Forge](engine_forge.md) |
 
 ## Adding an article
 
