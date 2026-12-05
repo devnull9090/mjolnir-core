@@ -1,10 +1,12 @@
-//! Binary build pin for `HaloSimulation_tag_release.dll`.
+//! Binary build pins for `HaloSimulation_tag_release.dll` and the matching UE5
+//! host `HaloCampaignEvolved.exe`.
 //!
-//! Every RVA in [`crate::sandbox::rvas`], [`crate::multiplayer::rvas`], and
-//! [`crate::replication::rvas`] is relative to [`CU4::IMAGE_BASE`] on the CU4
-//! simulation DLL described below. When a game update ships, update the pin and
-//! re-locate functions using the update anchors in `docs/engine_forge.md`,
-//! `docs/engine_multiplayer.md`, and `docs/engine_replication.md`.
+//! Every simulation DLL RVA in [`crate::sandbox::rvas`],
+//! [`crate::multiplayer::rvas`], [`crate::replication::rvas`],
+//! [`crate::bridge::rvas::dll`], [`crate::runtime::rvas`], and
+//! [`crate::megalo::rvas`] is relative to [`CU4`] (`0x1_8000_0000`). Every host
+//! executable RVA in [`crate::bridge::rvas::exe`] is relative to
+//! [`CU4_HOST_EXE`] (`0x1_4000_0000`).
 
 /// Metadata pinning the exact simulation binary that all RVAs were traced on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,7 +29,7 @@ impl BuildPin {
     }
 }
 
-/// Halo: Campaign Evolved CU4 (`config/hce-build.lock.json`).
+/// Halo: Campaign Evolved CU4 simulation DLL (`config/hce-build.lock.json`).
 pub const CU4: BuildPin = BuildPin {
     label: "CU4",
     rel_path: "Meteorite/Binaries/Win64/HaloSimulation_tag_release.dll",
@@ -39,6 +41,19 @@ pub const CU4: BuildPin = BuildPin {
     image_base: 0x1_8000_0000,
 };
 
+/// Matching UE5 host executable for Halo: Campaign Evolved CU4
+/// (`config/hce-build.lock.json`, UE 5.5.4).
+pub const CU4_HOST_EXE: BuildPin = BuildPin {
+    label: "CU4",
+    rel_path: "Meteorite/Binaries/Win64/HaloCampaignEvolved.exe",
+    size_bytes: 230_866_704,
+    sha256_hex: "EB1DACA659207F2B5C8A6FD922917195AE9C8AE19E771E396E08906282A4B152",
+    md5_hex: "",
+    pe_timestamp_steam: 0,
+    pe_timestamp_gamepass: 0,
+    image_base: 0x1_4000_0000,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,5 +62,7 @@ mod tests {
     fn cu4_va_math() {
         assert_eq!(CU4.va(0x4074c0), 0x1_8040_74c0);
         assert_eq!(CU4.size_bytes, 14_668_560);
+        assert_eq!(CU4_HOST_EXE.va(0x0c16_57b0), 0x1_4c16_57b0);
+        assert_eq!(CU4_HOST_EXE.size_bytes, 230_866_704);
     }
 }

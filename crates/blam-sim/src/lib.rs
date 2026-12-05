@@ -1,12 +1,16 @@
 //! Clean-room Rust model of Halo: Campaign Evolved's Blam simulation DLL
-//! (`HaloSimulation_tag_release.dll`).
+//! (`HaloSimulation_tag_release.dll`) and UE5 host bridge
+//! (`HaloCampaignEvolved.exe`).
 //!
 //! This crate turns the behavior traced in `docs/engine_forge.md`,
-//! `docs/engine_multiplayer.md`, `docs/engine_replication.md`, and
-//! `docs/engine_network_drops.md` into executable, compiler-checked Rust:
+//! `docs/engine_multiplayer.md`, `docs/engine_replication.md`,
+//! `docs/engine_network_drops.md`, `docs/engine_ue5_bridge.md`,
+//! `docs/engine_level_and_tags.md`, and `docs/engine_megalo.md` into
+//! executable, compiler-checked Rust:
 //!
-//! - Exact CU4 binary pin and verified RVAs ([`build_pin`], [`sandbox::rvas`],
-//!   [`multiplayer::rvas`], [`replication::rvas`]).
+//! - Exact CU4 binary pins and verified RVAs ([`build_pin`], [`sandbox::rvas`],
+//!   [`multiplayer::rvas`], [`replication::rvas`], [`bridge::rvas`],
+//!   [`runtime::rvas`], [`megalo::rvas`]).
 //! - MSB-first bitstream encoder/decoder matching the simulation's 64-bit cache
 //!   bitstream primitives ([`bitstream`]).
 //! - Exact `#[repr(C)]` memory layouts verified with size and `offset_of!`
@@ -19,11 +23,25 @@
 //! - Complete 48-message wire protocol, channel close & view kill diagnostics,
 //!   5-state congestion controller, world inactivity drop evaluator, and all 30
 //!   simulation entities + 71 simulation events ([`replication`]).
+//! - Complete bi-directional UE5 ↔ Blam bridge ABI: `CreateBlamEngineShell`,
+//!   `BlamEngineStartupOptions`, Primary/Embedded/RuntimeInstance vtables,
+//!   Categories `0..=4` and all 17 Category-0 lifecycle commands, all 47
+//!   `IBlamEngineHost` slots, and 13 IoStore `ITagIoHandler` slots ([`bridge`]).
+//! - Tag runtime and level loading: all 137 compiled tag groups, 15 string-id
+//!   namespaces, exact 16-segment pre-biased 32-bit pointer compression,
+//!   13-state launch state machine, and zone-set switching ([`runtime`]).
+//! - Complete 4-engine 114-slot vtable matrix, all 106 Megalo actions
+//!   (including traced MCC/HCE extensions `99..=106`), all 17 conditions,
+//!   6 trigger execution modes, 7 entry points, and 28-byte UE5 incident
+//!   payload ([`megalo`]).
 
 pub mod bitstream;
+pub mod bridge;
 pub mod build_pin;
+pub mod megalo;
 pub mod multiplayer;
 pub mod replication;
+pub mod runtime;
 pub mod sandbox;
 
 use thiserror::Error;

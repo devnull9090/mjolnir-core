@@ -54,9 +54,12 @@ Written to the standard above:
 | [AI pathfinding](engine_ai_pathfinding.md) | Sectors, links, refs and hints; how a ground contact becomes a sector; the instance policy gate; the pathfinding generator. |
 | [Area damage](engine_area_damage.md) | How an explosion finds what it hurts: the sphere search, its 64-object cap, and why an object's bounding radius decides who is left out (#526). |
 | [Forge (Sandbox engine)](engine_forge.md) | All 15 editor requests, the `0x1c` Forge properties block, all 32 differing sandbox vtable slots, sandbox variant options, 3-axis rotation/physics, and host↔client replication. |
+| [Level loading, tag runtime, and checkpoints](engine_level_and_tags.md) | All 137 tag groups (`0x9aa460`), 15 string-id namespaces (`0x81fca0`), the 16-segment pre-biased compressed pointer arena (`0x2c2ccc0`), UE5 `ITagIoHandler` IoStore bridge (`exe+0x0c163720`) + loose-file fallback, `tag_is_active`/`tag_reload_force`/`tag_load_force`, 13-state launch machine (`0x13574e0`), `scenario_load`, zone sets, and checkpoints. |
+| [Megalo and custom game engine](engine_megalo.md) | Complete 114-slot 4-engine vtable hierarchy (Sandbox, Megalo, Campaign, Survival), all 106 Megalo actions (including traced MCC/HCE actions `99..=106` and 6 no-ops), all 17 conditions, 6 trigger execution modes, 7 entry points, and the 28-byte UE5 incident channel (`Host[23]`). |
 | [Multiplayer (Sessions & life-cycle)](engine_multiplayer.md) | The 12-state session machine, 17-peer / 16-player membership, all 37 session parameters, all 9 life-cycle states, matchmaking/CGB audit, all 22 game-start errors, per-mode caps, all-Distributed protocol, host migration, and UE5 shell bridge. |
 | [Network drops](engine_network_drops.md) | Why the simulation lets a machine go: channel close reasons, view kill reasons, the world's drop to joining, and the `fireteam.log` lines that name them (#488, #498). |
 | [Replication and transport](engine_replication.md) | All 48 network messages, out-of-band vs in-channel dispatch, channels and 5-state congestion control, simulation views (`0..4` / `0..5`), distributed scheduler subobjects, all 30 simulation entities, and all 71 simulation events. |
+| [UE5-to-Blam synchronization bridge](engine_ue5_bridge.md) | Complete bi-directional ABI between `HaloCampaignEvolved.exe` and `HaloSimulation_tag_release.dll`: `CreateBlamEngineShell`, `BlamEngineStartupOptions`, Primary/Embedded/RuntimeInstance vtables, Categories `0..=4` + all 17 Category-0 commands, all 47 `IBlamEngineHost` slots & 23 `FBlamEngineLauncher` sub-interfaces, and per-frame double-buffered snapshots. |
 
 ## The rest of what we know, by subsystem
 
@@ -70,7 +73,7 @@ note's opening, not from a full read.
 
 | Doc | Covers |
 |---|---|
-| [halosimulation_tag_release.md](halosimulation_tag_release.md) | The DLL: its one export, the shell object and its interface tables (CU2 addresses). |
+| [halosimulation_tag_release.md](halosimulation_tag_release.md) | Early CU2 shell notes (superseded on CU4 by [UE5-to-Blam synchronization bridge](engine_ue5_bridge.md) and [Level loading & tag runtime](engine_level_and_tags.md)). |
 | [game_state_reader.md](game_state_reader.md) | The object and player tables in memory, and reading them from outside. |
 | [tag_table_and_string_ids.md](tag_table_and_string_ids.md) | How the simulation indexes loaded tags and string ids. |
 | [live_tag_locating.md](live_tag_locating.md), [guobjectarray_reader.md](guobjectarray_reader.md) | Finding a loaded tag's data in the running game. |
@@ -101,7 +104,7 @@ note's opening, not from a full read.
 
 | Doc | Covers |
 |---|---|
-| [re/megalo_engine.md](re/megalo_engine.md), [re/reach_game_engine.md](re/reach_game_engine.md) | The Megalo rules engine inside the simulation and how the host drives it. |
+| [re/megalo_engine.md](re/megalo_engine.md), [re/reach_game_engine.md](re/reach_game_engine.md) | Working history for the Megalo engine (formalized on CU4 in [Megalo and custom game engine](engine_megalo.md)). |
 | [re/megalo_variant_format.md](re/megalo_variant_format.md), [re/variant_network_safety.md](re/variant_network_safety.md) | The game variant bitstream, and what is safe to send to clients. |
 | [game_modes.md](game_modes.md), [custom_game_types.md](custom_game_types.md) | Which modes run, and writing new ones. |
 | [engine_forge.md](engine_forge.md) | Forge / sandbox engine (the reference article; supersedes the working notes in [re/forge_engine.md](re/forge_engine.md), paired with [re/map_variant_format.md](re/map_variant_format.md)). |
@@ -131,6 +134,9 @@ note's opening, not from a full read.
 | An explosion considers only the first 64 objects whose bounding spheres reach it. An undamageable object with a large `bounding radius` takes a place in every nearby blast's list. | traced, live | [Area damage](engine_area_damage.md) |
 | Forge editor Request `5` (set properties) reads the `0x1c`-byte property block at `(req + 9) & ~1` = `req + 0x08` (leaving a 4-byte gap after `object_datum` at `+0x00`), in both the local queue and net event `0x3e`. | traced | [Forge](engine_forge.md) |
 | Map-variant replication uses 31 entities of 21 entries (`31 × 21 = 651`), 3 bits per slot: `1` = identity + properties, `2` = transform + parent, `4` = quota (`min`/`max`/`placed`). | traced | [Forge](engine_forge.md) |
+| Each `g_tag_segments[seg]` (`0x2c2ccc0`, 16 × 1 GiB) stores `aligned_base - (seg << 30)` so `g_tag_segments[x >> 28] + x * 4` decodes 32-bit tag offsets with zero bitmask; segment `15` holds the DLL's own `.data` window. | traced | [Level loading & tags](engine_level_and_tags.md) |
+| `tag_is_active` (`0x1f1210`) tests a 4 KiB active-tag filter bitset at `0xb6cb68` (not the loaded-tag bitset `[0x182d1e8]+0x58`); `tag_load_force`/`tag_unload_force` share a compiled-out no-op at `0x1b1bb0`. | traced | [Level loading & tags](engine_level_and_tags.md) |
+| Megalo actions `99..=106` are live MCC/HCE extensions: `99` inline trigger, `100` execute HaloScript by `string_id`, `101` button-pressed read, `102..103` no-op, `104..105` player/team spawn vehicle (`vehi`), `106` hide/unhide object. Incidents flow to UE5 via `Host[23]` (`+0xb8`) slot `4`. | traced | [Megalo](engine_megalo.md) |
 
 ## Adding an article
 
