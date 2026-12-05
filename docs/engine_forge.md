@@ -165,7 +165,7 @@ Any object tag placed or created by Forge must have at least one
 | `0x4078c0` / `0x407c50` | Bitstream encoder / decoder for all 15 editor requests (`0..14`). | traced |
 | `0x4cd900` | Local simulation event-queue consumer (kind `0xb`): reads 32-bit object datum, decodes via `0x407c50`, restores `req + 0x00`, calls `0x305a90`. | traced, live |
 | `0x305a90` | Local request applier; 15-entry relative RVA jump table at `0x30621c`. | traced, live |
-| `0x5745f0` / `0x574600` / `0x574620` | Host-side net event `0x3e` encoder, decoder, and applier (15-entry jump table at `0x574e60`; vtable at `0x8c3a50`). | traced |
+| `0x5745f0` / `0x574600` / `0x574620` | Host-side net event `0x3e` encoder, decoder, and applier (15-entry jump table at `0x574e60`; vtable at `0x8c3a08`). | traced |
 | `0x306260` / `0x306550` / `0x306730` | Place from palette (`0`), duplicate eligibility/palette lookup (`10`), delete single object (`1`). | traced, live |
 | `0x306d30` / `0x306890` / `0x3070e0` / `0x306d80` / `0x307090` | Grab wrapper, grab implementation (Havok body drag), release wrapper, release implementation (fixed/phased/settling), client-side release. | traced, live |
 | `0x3071e0` / `0x307390` / `0x3079a0` | Apply `0x1c` properties (`5`), permission check (editing + map-variant object + unheld or held by caller), find holder of object's map-variant entry. | traced, live |
