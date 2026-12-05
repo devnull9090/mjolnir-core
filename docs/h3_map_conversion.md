@@ -162,28 +162,50 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   the surfaces joined to it (triangles sharing a corner), for as long as
   its texture reaches them. Each surface is met with the projection of
   the one it was reached from: one turned further from it than the
-  definition's cull angle (+0x64, degrees) takes nothing, and one turned
-  further than the clamp angle (+0x60) has the projection turned about
-  the edge between them until it meets the surface at that angle, so the
-  texture folds round a corner. The pieces are cut to the texture and
-  lifted 1 cm. Cast straight onto everything inside a box instead,
-  Guardian's roots and forest floor (clamp 40 and 10 degrees, cull 90)
-  drew every wall beside them as vertical stripes and covered blocks
-  standing on the floor, which are separate meshes and stay clean in
-  MCC. One flat quad per decal, as at first, could lie in only one
-  plane: Guardian's water stain at a ramp's foot was laid flat and drew
-  a dark line across the ramp, and the streaks above it stopped short of
-  the fold. Where the level's mesh is not welded a decal stops at the
-  gap. A system with
-  flag bit 5 set (`decs` +0x00) keeps its decals to the shader they land
-  on: Guardian's water stain at the ramp's foot lies on the floor and,
-  without it, climbed the ramp, which MCC leaves clean. Halo 2's decals, which give no
-  projection, are still quads from `gen_ce_level.py`. The multiply stains
-  still draw darker than MCC's and lose their tint (a stain's core keeps
-  about 0.05 of the wall's light against MCC's 0.23). The tag multiplies the
-  albedo before lighting and leaves specular alone, where the black overlay
-  darkens the whole lit pixel. Unreal decals with our own materials fail the
-  game's pipeline.
+  definition's cull angle (+0x64, degrees) takes nothing. The clamp angle
+  (+0x60) is the shallowest the projection may meet a surface: where it
+  would be shallower, the projection is turned about the edge between the
+  two surfaces until it meets the new one at that angle, so the texture
+  folds round a corner, stretched by the angle. Guardian's roots clamp at
+  40 degrees, its water stains at 20 and its forest floor at 10: MCC's
+  stains run up the walls beside the lift as streaks about three times
+  their length, and its forest floor up a block as near stripes. (Read
+  as the angle from the surface's normal, the fold left no stretch and
+  the stains a sliver at a wall's foot.) A surface of another mesh that
+  crosses the one a decal lies on, inside the decal, takes it too, folded
+  up from the line where they meet: the blocks beside Guardian's lift
+  stand on the floor as instances, and MCC's roots and stains climb
+  them. Nothing outside the box the decal was placed with is touched
+  (its width and height, and along the projection the mean of its two
+  half sizes, which is fitted to how high MCC's roots and stains climb,
+  not read from a field); without the box a root unfolded round the
+  lift's base onto the wall beyond. The pieces are cut to the texture
+  and lifted 1 cm. One flat quad per decal, as at first, could lie in
+  only one plane: Guardian's water stain at a ramp's foot was laid flat
+  and drew a dark line across the ramp. Where the level's mesh is not
+  welded a decal stops at the gap. A system with flag bit 5 set (`decs`
+  +0x00) keeps its decals to the material they land on, which is the
+  material the shader names for physics and effects (`h2_material` in
+  the staging), not the shader: a stain on a metal floor runs up a metal
+  wall of another shader and stays off wood. Halo 2's decals, which give
+  no projection, are still quads from `gen_ce_level.py`.
+  A decal's render method says how it meets the surface. All of
+  Guardian's are `render_pass: pre_lighting`: they change the surface's
+  colour before it is lit. An alpha-blend one (roots, forest floor)
+  becomes a lit, alpha-tested surface of its own on the lightmap page of
+  the surface under it (`M_CE_EnvironmentMasked`, a section per page,
+  the lightmap coordinates and incident direction carried over from the
+  surface), so it takes the shade's light; unlit, Guardian's roots drew
+  the bright brown of their bitmap where MCC's are dark green. Drawn
+  solid, two such decals at one height flicker, so each lies 4 mm above
+  the highest one already under it, in placement order. Their edges are
+  cut at half alpha and their bump and specular options are not drawn.
+  A multiply one (stains) is still an unlit black overlay with the
+  darkening as alpha. The tag multiplies the albedo and leaves specular
+  alone, where the overlay darkens the whole lit pixel, so stains draw
+  darker than MCC's (beside Guardian's lift a stain leaves about half
+  the floor's light where MCC's leaves about three quarters). Unreal
+  decals with our own materials fail the game's pipeline.
 - **Decorators.** The BSP's decorator sets (`dctr`: ferns, creepers,
   vines) and their instances (`crates/blam-cache/src/h3/decorator.rs`):
   each instance a 16-bit position in its group's box and a quaternion of
@@ -598,7 +620,8 @@ test.
   Placed objects keep CE's path.
 - **Environment map**: `per_pixel` with a real `environment_map` cube → CE's
   reflection, the cube's faces tinted by `env_tint_color`'s hue, its
-  luminance the brightness (at most 1). `dynamic` (1,806 tags) has no cube
+  luminance the brightness (at most 1). The cube is looked up along the
+  eye reflected about the bump normal. `dynamic` (1,806 tags) has no cube
   in the tag: the engine hands it the level's baked cubemaps nearest the
   surface (a BSP's `<scenario>_<bsp>_cubemaps` bitmap, one cube per image;
   Guardian has one at 128 texels and 25 at 32). CE gives a material one
@@ -783,9 +806,15 @@ object or scenario input or range is not driven by time and stays still.
   spark); those, scale animations and animated colours (`self_illum_color`
   pulsing periodically on about 100 shaders) stay still.
 - `dynamic` environment mapping reflects one average of the level's
-  cubemaps, not the nearest one: the engine picks per cluster (each
-  cluster's cubemap list, structure cluster +0xD0 in the reference layout)
-  and per instance (a cubemap index), blending two.
+  cubemaps, not the one the engine would pick. On MCC's maps each
+  cluster lists its cubemaps (cluster +0x10C, 0x10 each: a position,
+  then the image's index at 0x0E; Guardian's open cluster lists 12 and
+  the rest one or two), the scenario lists them all (+0x744), and an
+  instance has what looks like an index of its own, which is 0 on every
+  instance of six maps and so unconfirmed. Which of them static geometry
+  takes is not verified against the game. Guardian's image 0 alone at
+  its full 128 texels, in place of the average, drew the walls beside
+  the lift the same, so the average is not what they lack.
 - Terrain: materials beyond the two weightiest (Zanzibar's beach, Sandbox's
   tiling floor), each material's own bump (the first's is used) and the
   blend's sharpness.
