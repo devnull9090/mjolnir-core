@@ -332,6 +332,181 @@ pub fn decode_frame_info_delta(
     })
 }
 
+/// Exact CU4 `_curve_codec` tangent constant `C1 = 1.0 / 7.0` (`0x8f27c8` = `0x3e124925`).
+pub const CURVE_TANGENT_C1: f32 = f32::from_bits(0x3e12_4925);
+/// Exact CU4 `_curve_codec` tangent constant `C2 = 3.0 / 70.0` (`0x8f2718` = `0x3d2f8afa`).
+pub const CURVE_TANGENT_C2: f32 = f32::from_bits(0x3d2f_8afa);
+
+/// Decodes CU4's 6-byte spherical-polar packed unit quaternion (`_curve_codec` `0x3aeac0`).
+///
+/// Matches `0x3aeac0..0x3aebdd` instruction-for-instruction using `INV_32767` (`0x8f2580`)
+/// and `INV_32767_SQ` (`0x8f24e8`): `(a, b)` encode the unit-disk `(x', y')` projection
+/// and `c` encodes both `w = 2*|c/32767| - 1` and `sign(z) = sign(c)`.
+pub fn decode_curve_codec_quat6(raw: [i16; 3]) -> [f32; 4] {
+    use crate::animation::{INV_32767, INV_32767_SQ};
+    let a = f32::from(raw[0]);
+    let b = f32::from(raw[1]);
+    let c = f32::from(raw[2]);
+
+    let r2_xy = (1.0 - a * a * INV_32767_SQ - b * b * INV_32767_SQ).max(0.0);
+    let t = c * INV_32767;
+    let w = 2.0 * t.abs() - 1.0;
+    let one_minus_w2 = (1.0 - w * w).max(0.0);
+    let s = one_minus_w2.sqrt();
+    let x = s * a * INV_32767;
+    let y = s * b * INV_32767;
+    let z_mag = (r2_xy * one_minus_w2).max(0.0).sqrt();
+    let z = if t < 0.0 { -z_mag } else { z_mag };
+    [x, y, z, w]
+}
+
+/// Encodes a unit quaternion `[x, y, z, w]` into CU4's 6-byte spherical-polar format (`0x3aeac0`).
+pub fn encode_curve_codec_quat6(q: [f32; 4]) -> [i16; 3] {
+    let q = quat_normalize(q);
+    let [x, y, z, w] = q;
+    let t_mag = ((w + 1.0) * 0.5).clamp(0.0, 1.0);
+    let c_abs = (t_mag * 32767.0).round().clamp(0.0, 32767.0) as i32;
+    let c = if z < 0.0 { -c_abs } else { c_abs } as i16;
+    let s = (1.0 - w * w).max(0.0).sqrt();
+    let (a, b) = if s > 1e-6 {
+        (
+            ((x / s) * 32767.0).round().clamp(-32767.0, 32767.0) as i16,
+            ((y / s) * 32767.0).round().clamp(-32767.0, 32767.0) as i16,
+        )
+    } else {
+        (0, 0)
+    };
+    [a, b, c]
+}
+
+fn read_i16_triple(bytes: &[u8], off: usize) -> Option<[i16; 3]> {
+    let end = off.checked_add(6)?;
+    if end > bytes.len() {
+        return None;
+    }
+    Some([
+        i16::from_le_bytes([bytes[off], bytes[off + 1]]),
+        i16::from_le_bytes([bytes[off + 2], bytes[off + 3]]),
+        i16::from_le_bytes([bytes[off + 4], bytes[off + 5]]),
+    ])
+}
+
+/// Evaluates one frame of a CU4 Codec `9` (`_curve_codec`, `WANG`) `'R'` (`0x52`)
+/// rotation track matching `0x3b5690..0x3b5bc8` bit-for-bit.
+///
+/// - When `(track[4] & 1) != 0`: uncompressed 6-byte packed quaternions at `8 + frame * 6`.
+/// - When `(track[4] & 1) == 0`: `u8` duration table at `8..8 + segment_count`, followed by
+///   10-byte Hermite segments `[q0: 6B][tangents: 4B = 8 nibbles - 7]` plus terminal 6B keyframe,
+///   with exact CU4 basis `h00, h10, h01, h11` and `m(n) = dq + |n * C1| * n * C2`.
+pub fn decode_curve_codec_rotation_track(track: &[u8], frame: usize) -> Option<[f32; 4]> {
+    if track.len() < 8 || track[0] != b'R' {
+        return None;
+    }
+    if (track[4] & 1) != 0 {
+        let frame_count = i16::from_le_bytes([track[2], track[3]]);
+        if frame_count <= 0 || frame >= frame_count as usize {
+            return None;
+        }
+        let off = 8usize.checked_add(frame.checked_mul(6)?)?;
+        let raw = read_i16_triple(track, off)?;
+        return Some(decode_curve_codec_quat6(raw));
+    }
+
+    let seg_count_i16 = i16::from_le_bytes([track[2], track[3]]);
+    if seg_count_i16 <= 0 {
+        return None;
+    }
+    let seg_count = seg_count_i16 as usize;
+    let dur_end = 8usize.checked_add(seg_count)?;
+    if dur_end > track.len() {
+        return None;
+    }
+
+    let mut acc = 0usize;
+    let mut found: Option<(usize, usize, usize)> = None;
+    for idx in 0..seg_count {
+        let dur = usize::from(track[8 + idx]);
+        let next_acc = acc.checked_add(dur)?;
+        if frame <= next_acc {
+            found = Some((idx, frame - acc, dur));
+            break;
+        }
+        acc = next_acc;
+    }
+    let (seg_idx, local_frame, dur) = found?;
+
+    let seg_off = dur_end.checked_add(seg_idx.checked_mul(10)?)?;
+    // Each spline segment needs q0 (6B) + 4B tangents + next keyframe q1 (6B) = 16B
+    let q0 = decode_curve_codec_quat6(read_i16_triple(track, seg_off)?);
+    let tan_off = seg_off.checked_add(6)?;
+    let q1_off = seg_off.checked_add(10)?;
+    let q1 = decode_curve_codec_quat6(read_i16_triple(track, q1_off)?);
+
+    let u = if dur == 0 {
+        0.0f32
+    } else {
+        (local_frame as f32) / (dur as f32)
+    };
+    let u2 = u * u;
+    let two_u = 2.0 * u;
+    let h00 = two_u * u2 - 3.0 * u2 + 1.0;
+    let h10 = u * u2 - 2.0 * u2 + u;
+    let h01 = -two_u * u2 + 3.0 * u2;
+    let h11 = u * u2 - u2;
+
+    let mut out = [0.0f32; 4];
+    for c in 0..4 {
+        let byte = track[tan_off + c];
+        let n0 = (i32::from(byte >> 4) - 7) as f32;
+        let n1 = (i32::from(byte & 0x0f) - 7) as f32;
+        let dq = q1[c] - q0[c];
+        let m0 = dq + (n0 * CURVE_TANGENT_C1).abs() * n0 * CURVE_TANGENT_C2;
+        let m1 = dq + (n1 * CURVE_TANGENT_C1).abs() * n1 * CURVE_TANGENT_C2;
+        out[c] = h00 * q0[c] + h10 * m0 + h01 * q1[c] + h11 * m1;
+    }
+    Some(out)
+}
+
+/// Evaluates `node_idx` at `frame` from a CU4 Codec `9` (`_curve_codec`, `0x3b43b0`)
+/// block using the per-node offset table at `table_off = *(i32*)(block + 0x14)`,
+/// resolving `track = block + table_off + *(u32*)(block + table_off + node_idx * 4)`,
+/// and unit-normalizing the resulting quaternion (`0x3b43e0..0x3b4428`).
+pub fn decode_curve_codec_node_rotation(
+    block: &[u8],
+    node_idx: usize,
+    frame: usize,
+) -> Option<[f32; 4]> {
+    if block.len() < 0x20 {
+        return None;
+    }
+    let rotated_node_count = usize::from(block[0x01]);
+    if rotated_node_count == 0 || node_idx >= rotated_node_count {
+        return None;
+    }
+    let table_off_i32 = i32::from_le_bytes([block[0x14], block[0x15], block[0x16], block[0x17]]);
+    if table_off_i32 < 0x20 {
+        return None;
+    }
+    let table_off = table_off_i32 as usize;
+    let table_end = table_off.checked_add(rotated_node_count.checked_mul(4)?)?;
+    if table_end > block.len() {
+        return None;
+    }
+    let entry_off = table_off.checked_add(node_idx.checked_mul(4)?)?;
+    let track_rel = u32::from_le_bytes([
+        block[entry_off],
+        block[entry_off + 1],
+        block[entry_off + 2],
+        block[entry_off + 3],
+    ]) as usize;
+    let track_off = table_off.checked_add(track_rel)?;
+    if track_off < table_end || track_off >= block.len() {
+        return None;
+    }
+    let raw_q = decode_curve_codec_rotation_track(&block[track_off..], frame)?;
+    Some(quat_normalize(raw_q))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

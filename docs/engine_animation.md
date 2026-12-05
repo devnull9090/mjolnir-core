@@ -141,28 +141,48 @@ fn decode_quantized_quat(block, node_idx, frame_idx, is_static) -> [f32; 4]:
     ]
 ```
 
-### `_curve_codec` rotation track layout (`0x3b43b0` → `0x3b5690` → `0x3aeac0`)
+### `_curve_codec` rotation track layout & Hermite spline math (`0x3b43b0` → `0x3b5690` → `0x3aeac0`)
 
 Codec `9` (`_curve_codec`) indexes per-node tracks through an offset table at
-`block + *(i32*)(block + 0x14)` and unit-normalizes the resulting quaternion
-**[traced]**:
+`block + *(i32*)(block + 0x14)`, decodes 6-byte spherical-polar packed unit
+quaternions (`0x3aeac0`), evaluates cubic Hermite rotation splines with 4-bit
+signed tangent nibbles (`0x3b5690..0x3b5bc8`), and unit-normalizes the final
+quaternion (`0x3b43e0..0x3b4428`) **[traced]**:
 
 ```text
+const CURVE_C1 = f32::from_bits(0x3e124925)  // 0x8f27c8 = 1.0 / 7.0
+const CURVE_C2 = f32::from_bits(0x3d2f8afa)  // 0x8f2718 = 3.0 / 70.0
+
+fn decode_packed_rot_6b(p: *const i16) -> [f32; 4]:              // 0x3aeac0
+    (a, b, c) = (p[0] as f32, p[1] as f32, p[2] as f32)
+    r2_xy = max(0.0, 1.0 - a*a*INV_32767_SQ - b*b*INV_32767_SQ)
+    t     = c * INV_32767
+    w     = 2.0 * abs(t) - 1.0
+    s     = sqrt(max(0.0, 1.0 - w*w))
+    z_mag = sqrt(max(0.0, r2_xy * (1.0 - w*w)))
+    return [s * a * INV_32767, s * b * INV_32767, if t < 0 { -z_mag } else { z_mag }, w]
+
 fn curve_codec_get_rot(block, node_idx, frame_idx) -> [f32; 4]:  // 0x3b43b0
     table_off = *(i32*)(block + 0x14)
     track_rel = *(u32*)(block + table_off + node_idx * 4)
     track     = block + table_off + track_rel
     assert(track[0] == 0x52)                                     // 'R' rotation track
     if (track[4] & 0x01) != 0:                                   // uncompressed 6 B/frame
-        q = decode_packed_rot_6b(track + 8 + frame_idx * 6)      // 0x3aeac0 (3 x i16)
-    else:                                                        // segmented spline (0x3b56d2)
+        q = decode_packed_rot_6b(track + 8 + frame_idx * 6)
+    else:                                                        // cubic Hermite spline (0x3b56d2..0x3b5bc8)
         seg_count = *(i16*)(track + 2)
         // track[8 .. 8 + seg_count] holds u8 frame durations per segment
-        (seg_idx, local_t) = find_segment(track + 8, seg_count, frame_idx)
+        (seg_idx, u) = find_segment_param(track + 8, seg_count, frame_idx)
         seg_base = track + 8 + seg_count + seg_idx * 10          // 10 B/segment
-        q0 = decode_packed_rot_6b(seg_base)                      // endpoint 0 (0x3aeac0)
-        q1 = decode_packed_rot_6b(seg_base + 10)                 // endpoint 1 (0x3aeac0)
-        q  = evaluate_rotation_spline(q0, q1, seg_base + 6, local_t)
+        q0 = decode_packed_rot_6b(seg_base)                      // start keyframe
+        q1 = decode_packed_rot_6b(seg_base + 10)                 // end keyframe
+        // seg_base[6..10]: 4 bytes = 8 signed 4-bit nibbles (hi=n0, lo=n1, each nibble - 7 in -7..=+8)
+        (h00, h10, h01, h11) = (2u^3 - 3u^2 + 1, u^3 - 2u^2 + u, -2u^3 + 3u^2, u^3 - u^2)
+        for k in 0..4:
+            dq = q1[k] - q0[k]
+            m0 = dq + abs(n0[k] * CURVE_C1) * n0[k] * CURVE_C2
+            m1 = dq + abs(n1[k] * CURVE_C1) * n1[k] * CURVE_C2
+            q[k] = h00*q0[k] + h10*m0 + h01*q1[k] + h11*m1
     return normalize(q)                                          // 0x3b43e0..0x3b4428
 ```
 
@@ -212,9 +232,13 @@ The clean-room Rust model lives in `crates/blam-sim/src/animation/`:
   and `AnimationCodecHeader` (`0x20`-byte `#[repr(C)]` codec block header).
 - `pose.rs`: executable Codec `1`/`2`/`3` frame decoders
   (`decode_codec1_static_rotation`, `decode_codec2_uncompressed_frame`,
-  `decode_codec3_quantized_rotation`), quaternion/SLERP math (`quat_normalize`,
-  `quat_mul`, `quat_rotate_vec3`, `quat_slerp`), hierarchical `SkeletonDef::evaluate_object_pose`
-  and `compose_bone_transform`, `blend_poses`, and `decode_frame_info_delta`.
+  `decode_codec3_quantized_rotation`), bit-exact Codec `9` (`_curve_codec`)
+  6-byte spherical-polar quaternion & `'R'` cubic Hermite spline decoders
+  (`decode_curve_codec_quat6`, `encode_curve_codec_quat6`,
+  `decode_curve_codec_rotation_track`, `decode_curve_codec_node_rotation`),
+  quaternion/SLERP math (`quat_normalize`, `quat_mul`, `quat_rotate_vec3`,
+  `quat_slerp`), hierarchical `SkeletonDef::evaluate_object_pose` and
+  `compose_bone_transform`, `blend_poses`, and `decode_frame_info_delta`.
 
 Verify with:
 
@@ -224,15 +248,6 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Exact tangent-polynomial formula inside `0x3b56d2..0x3b5bbe` for `_curve_codec`**:
-  we settled the `WANG` per-node offset table (`block + 0x14`), `'R'` (`0x52`)
-  track header (`+0x02` segment count, `+0x04` bit `0` uncompressed 6-byte
-  frames vs `u8` segment duration table + 10-byte segments), and 6-byte packed
-  quaternion decoder (`0x3aeac0`), leaving only the 4-byte interior tangent
-  interpolation math at `0x3b57d6..0x3b5bbe`. *Why it matters:* authoring
-  spline-compressed `WANG` tracks directly without falling back to uncompressed
-  6-byte frames or Codec `3`. *How to settle:* finish disassembling
-  `0x3b57d6..0x3b5bbe` and compare against a shipped `WANG` track.
 - **Exact field layout of the `0x1e8`-byte `cached object render states` entry
   (`TLS+0x218`)**: we traced its constructor (`0x455e24`) and accessors
   (`0x455f16..0x456030`), not every lighting/permutation cache field inside
@@ -242,6 +257,10 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update 3)**: Settled exact `_curve_codec` 6-byte spherical-polar
+  quaternion math (`0x3aeac0`) and cubic Hermite spline nibble formula
+  (`0x3b5690..0x3b5bc8`, constants `0x8f27c8` & `0x8f2718`), and implemented
+  them in `crates/blam-sim/src/animation/pose.rs`.
 - **2026-12-05 (update 2)**: Added executable `jmad` Codec `1`/`2`/`3` pose
   decoders, hierarchical skeleton evaluation, SLERP blending, and root-motion
   delta decoding in `crates/blam-sim/src/animation/pose.rs`.

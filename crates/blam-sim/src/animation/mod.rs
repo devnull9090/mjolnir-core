@@ -17,9 +17,10 @@ pub use codecs::{
 };
 pub use pose::{
     blend_poses, compose_bone_transform, decode_codec1_static_rotation,
-    decode_codec2_uncompressed_frame, decode_codec3_quantized_rotation, decode_frame_info_delta,
-    quat_mul, quat_normalize, quat_rotate_vec3, quat_slerp, BoneTransform, RootMotionDelta,
-    SkeletonDef,
+    decode_codec2_uncompressed_frame, decode_codec3_quantized_rotation,
+    decode_curve_codec_node_rotation, decode_curve_codec_quat6, decode_curve_codec_rotation_track,
+    decode_frame_info_delta, encode_curve_codec_quat6, quat_mul, quat_normalize, quat_rotate_vec3,
+    quat_slerp, BoneTransform, RootMotionDelta, SkeletonDef, CURVE_TANGENT_C1, CURVE_TANGENT_C2,
 };
 pub use render_state::{
     AnimationCodecHeader, CachedRenderStateConfig, ANIMATION_CODEC_HEADER_SIZE,

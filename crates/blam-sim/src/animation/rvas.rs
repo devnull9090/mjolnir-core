@@ -12,15 +12,21 @@ pub const ANIMATION_POSE_EVALUATE: u32 = 0x003b_8120;
 pub const CODEC1_GET_ROTATION: u32 = 0x003d_74d0;
 /// Codec `3` (`_8byte_quantized_rotation_only_codec`) rotation getter.
 pub const CODEC3_GET_ROTATION: u32 = 0x003d_ca50;
-/// Codec `9` (`_curve_codec`) compressor/decoder (`4,822` B) and rotation getter.
+/// Codec `9` (`_curve_codec`) compressor/decoder (`4,822` B), rotation getter,
+/// 6-byte spherical-polar quaternion decoder, and `'R'` Hermite spline evaluator.
 pub const CODEC9_CURVE_COMPRESS: u32 = 0x003b_3040;
 pub const CODEC9_GET_ROTATION: u32 = 0x003b_43b0;
+pub const CODEC9_DECODE_QUAT6: u32 = 0x003a_eac0;
+pub const CODEC9_EVAL_ROTATION_TRACK: u32 = 0x003b_5690;
 /// Codec compressor dispatcher calling codec slot `+0x48`.
 pub const ANIMATION_CODEC_COMPRESS_DISPATCH: u32 = 0x003d_75d0;
 
-/// Exact float constants `1.0f / 32767.0f` (`0x38000100`) and `(1.0f / 32767.0f)^2` (`0x30800200`).
+/// Exact float constants `1.0f / 32767.0f` (`0x38000100`), `(1.0f / 32767.0f)^2` (`0x30800200`),
+/// and `_curve_codec` tangent unquantization constants `1/7` (`0x3e124925`) & `3/70` (`0x3d2f8afa`).
 pub const CONST_INV_32767: u32 = 0x008f_2580;
 pub const CONST_INV_32767_SQ: u32 = 0x008f_24e8;
+pub const CONST_CURVE_TANGENT_C1: u32 = 0x008f_27c8;
+pub const CONST_CURVE_TANGENT_C2: u32 = 0x008f_2718;
 
 /// Tag enum string tables (`animation_type`, `frame_info_type`, `ik_chain_event_usage`).
 pub const ENUM_ANIMATION_TYPE: u32 = 0x00a0_ddd0;

@@ -16,8 +16,8 @@ use crate::combat::{
     BlamLcg, DamageEffectFlag, DamageRollInput, EquipmentLoadout, WeaponSlotState,
 };
 use crate::geometry::{
-    CinematicState, DeviceGroupTable, DeviceState, KillVolumeBitset, SoftCeilingBitset,
-    TriggerVolume,
+    CinematicState, CollisionWorld, DeviceGroupTable, DeviceState, KillVolumeBitset,
+    SoftCeilingBitset, TriggerVolume,
 };
 use crate::haloscript::{
     parse_shell_determinism_prefix, HsExternHost, HsScriptType, HsStepOutcome, HsValue, HsVm,
@@ -236,6 +236,7 @@ pub struct SimulationWorld {
     pub soft_ceilings: SoftCeilingBitset,
     pub device_groups: DeviceGroupTable,
     pub cinematic: CinematicState,
+    pub collision: CollisionWorld,
     pub projectiles: Vec<ActiveProjectile>,
     /// Scene handles stopped via `cinematic_stop` (`0x211a50`) awaiting flush to `BlamHost::on_cinematic_stop`.
     pub pending_stopped_cinematic_scenes: Vec<i32>,
@@ -281,6 +282,7 @@ impl SimulationWorld {
             soft_ceilings: SoftCeilingBitset::default(),
             device_groups: DeviceGroupTable::default(),
             cinematic: CinematicState::default(),
+            collision: CollisionWorld::default(),
             projectiles: Vec::new(),
             pending_stopped_cinematic_scenes: Vec::new(),
             next_map_variant_slot: 0,
@@ -706,10 +708,18 @@ impl SimulationWorld {
             .collect();
         let hits = evaluate_area_damage_candidates(origin, inner_radius, outer_radius, &candidates);
         let mut outcomes = Vec::with_capacity(hits.len());
+        let check_los = !self.collision.is_empty();
         for hit in hits {
+            let h = DatumHandle(hit.handle);
+            if check_los {
+                if let Some(obj) = self.objects.get(h) {
+                    if !self.collision.has_line_of_sight(origin, obj.position) {
+                        continue;
+                    }
+                }
+            }
             let mut scaled = *base_damage;
             scaled.damage_scale *= hit.falloff_scale;
-            let h = DatumHandle(hit.handle);
             if let Some(out) = self.apply_damage(h, attacker_player, &scaled, jpt_flags, host) {
                 outcomes.push((h, out));
             }
@@ -1080,6 +1090,7 @@ impl SimulationWorld {
             let g = self.physics.gravity;
             let vf = self.physics.velocity_frame;
             let device_groups_ref = &self.device_groups;
+            let collision_ref = &self.collision;
             for (_, obj) in self.objects.iter_mut() {
                 let mut thrust_z = 0.0f32;
                 if obj.alive {
@@ -1099,6 +1110,14 @@ impl SimulationWorld {
                     obj.position[0] += (obj.velocity[0] + vf[0]) * SIM_TICK_DT;
                     obj.position[1] += (obj.velocity[1] + vf[1]) * SIM_TICK_DT;
                     obj.position[2] += (obj.velocity[2] + vf[2]) * SIM_TICK_DT;
+                    if !collision_ref.is_empty() {
+                        let (resolved, grounded) =
+                            collision_ref.resolve_sphere_contacts(obj.position, obj.bounding_radius);
+                        obj.position = resolved;
+                        if grounded && obj.velocity[2] < 0.0 {
+                            obj.velocity[2] = 0.0;
+                        }
+                    }
                 }
                 if obj.alive && obj.shield_max > 0.0 {
                     obj.ticks_since_damage = obj.ticks_since_damage.saturating_add(1);
@@ -1118,43 +1137,122 @@ impl SimulationWorld {
             let mut survivors = Vec::with_capacity(active_projs.len());
             for mut p in active_projs.drain(..) {
                 p.age_ticks = p.age_ticks.saturating_add(1);
+                let prev_pos = p.position;
                 p.velocity[2] -= g * p.gravity_scale * SIM_TICK_DT;
                 p.position[0] += p.velocity[0] * SIM_TICK_DT;
                 p.position[1] += p.velocity[1] * SIM_TICK_DT;
                 p.position[2] += p.velocity[2] * SIM_TICK_DT;
 
                 let p_rad = if p.collision_radius.is_finite() {
-                    p.collision_radius.max(0.0)
+                    f64::from(p.collision_radius.max(0.0))
                 } else {
                     0.0
                 };
-                let mut hit_target = None;
+                if !prev_pos.iter().all(|v| v.is_finite())
+                    || !p.position.iter().all(|v| v.is_finite())
+                {
+                    continue;
+                }
+                let seg_dx = f64::from(p.position[0]) - f64::from(prev_pos[0]);
+                let seg_dy = f64::from(p.position[1]) - f64::from(prev_pos[1]);
+                let seg_dz = f64::from(p.position[2]) - f64::from(prev_pos[2]);
+                let seg_len = (seg_dx * seg_dx + seg_dy * seg_dy + seg_dz * seg_dz).sqrt();
+                let seg_dir = if seg_len.is_finite() && seg_len > 1e-8 {
+                    [seg_dx / seg_len, seg_dy / seg_len, seg_dz / seg_len]
+                } else {
+                    [0.0; 3]
+                };
+                let world_hit = self.collision.segment_cast(prev_pos, p.position);
+                let has_world = !self.collision.is_empty();
+                let mut best_ent: Option<(DatumHandle, f32, [f32; 3])> = None;
                 for (h, obj) in self.objects.iter() {
-                    if !obj.alive || obj.hidden || h.0 == p.owner_unit_handle {
+                    if !obj.alive
+                        || obj.hidden
+                        || h.0 == p.owner_unit_handle
+                        || !obj.position.iter().all(|v| v.is_finite())
+                    {
                         continue;
                     }
                     let o_rad = if obj.bounding_radius.is_finite() {
-                        obj.bounding_radius.max(0.0)
+                        f64::from(obj.bounding_radius.max(0.0))
                     } else {
                         0.0
                     };
                     let r = o_rad + p_rad;
-                    let dx = obj.position[0] - p.position[0];
-                    let dy = obj.position[1] - p.position[1];
-                    let dz = obj.position[2] - p.position[2];
-                    if dx * dx + dy * dy + dz * dz <= r * r {
-                        hit_target = Some(h);
-                        break;
+                    let oc = [
+                        f64::from(prev_pos[0]) - f64::from(obj.position[0]),
+                        f64::from(prev_pos[1]) - f64::from(obj.position[1]),
+                        f64::from(prev_pos[2]) - f64::from(obj.position[2]),
+                    ];
+                    let oc_sq = oc[0] * oc[0] + oc[1] * oc[1] + oc[2] * oc[2];
+                    let r_sq = r * r;
+                    let t_ent = if oc_sq.is_finite() && oc_sq <= r_sq {
+                        Some(0.0f64)
+                    } else if seg_len.is_finite() && seg_len > 1e-8 && oc_sq.is_finite() {
+                        let b = oc[0] * seg_dir[0] + oc[1] * seg_dir[1] + oc[2] * seg_dir[2];
+                        let c = oc_sq - r_sq;
+                        if !b.is_finite() || !c.is_finite() || b > 0.0 {
+                            None
+                        } else {
+                            let disc = b * b - c;
+                            if !disc.is_finite() || disc < 0.0 {
+                                None
+                            } else {
+                                let raw_t = -b - disc.sqrt();
+                                if raw_t.is_finite() && raw_t <= seg_len {
+                                    Some(raw_t.max(0.0))
+                                } else {
+                                    None
+                                }
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(t64) = t_ent {
+                        let hit_pt = [
+                            (f64::from(prev_pos[0]) + seg_dir[0] * t64) as f32,
+                            (f64::from(prev_pos[1]) + seg_dir[1] * t64) as f32,
+                            (f64::from(prev_pos[2]) + seg_dir[2] * t64) as f32,
+                        ];
+                        let t32 = t64 as f32;
+                        if !t32.is_finite() || !hit_pt.iter().all(|v| v.is_finite()) {
+                            continue;
+                        }
+                        if has_world && !self.collision.has_line_of_sight(hit_pt, obj.position) {
+                            continue;
+                        }
+                        if best_ent.is_none_or(|(_, prev_t, _)| t32 < prev_t) {
+                            best_ent = Some((h, t32, hit_pt));
+                        }
                     }
                 }
-                if hit_target.is_some() {
-                    impacts.push((p, hit_target));
-                } else if p.age_ticks >= p.max_ticks {
-                    if p.detonate_on_expire {
+                match (best_ent, world_hit) {
+                    (Some((h, t_ent, hit_pt)), Some(wh)) if t_ent <= wh.distance => {
+                        p.position = hit_pt;
+                        impacts.push((p, Some(h)));
+                    }
+                    (_, Some(wh)) => {
+                        p.position = [
+                            wh.point[0] + wh.normal[0] * 1e-3,
+                            wh.point[1] + wh.normal[1] * 1e-3,
+                            wh.point[2] + wh.normal[2] * 1e-3,
+                        ];
                         impacts.push((p, None));
                     }
-                } else {
-                    survivors.push(p);
+                    (Some((h, _, hit_pt)), None) => {
+                        p.position = hit_pt;
+                        impacts.push((p, Some(h)));
+                    }
+                    (None, None) => {
+                        if p.age_ticks >= p.max_ticks {
+                            if p.detonate_on_expire {
+                                impacts.push((p, None));
+                            }
+                        } else {
+                            survivors.push(p);
+                        }
+                    }
                 }
             }
             self.projectiles = survivors;

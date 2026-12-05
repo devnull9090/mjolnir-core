@@ -5,10 +5,15 @@
 //!
 //! Every constant and layout matches `docs/engine_haloscript.md` (CU4).
 
+pub mod bytecode;
 pub mod eval;
 pub mod rvas;
 pub mod vm;
 
+pub use bytecode::{
+    HsBinaryHandle, HsBinaryScriptMeta, HsNodeKind, HsSyntaxTable, HS_BINARY_MAX_DEPTH,
+    HS_FREE_SLOT_FILL,
+};
 pub use eval::{
     parse_hs_command, parse_hs_program, HsExpr, HsExternHost, HsParseError, HsScriptDef,
     HsStepOutcome, HsValue, HsVm, HsVmThread, HsVmThreadState, NullHsHost,
