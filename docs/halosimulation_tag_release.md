@@ -8,6 +8,13 @@
 > a different binary (SHA-256 `C8C14440...3BF7`, `config/hce-build.lock.json`). The RVAs below
 > are CU2's; apart from the embedded interface's table (see the update there), they have not been
 > re-measured on CU4. See [`build_lock.md`](build_lock.md).
+>
+> **Superseded on CU4 (2026-12-05):** for the complete CU4 bi-directional ABI (including
+> `BlamEngineStartupOptions`, `Primary[5]` `GetConsoleCommandList`, `Primary[7]`, all 17
+> Category-0 commands, all 47 `IBlamEngineHost` slots, and all 23 `FBlamEngineLauncher`
+> sub-interfaces), see [`engine_ue5_bridge.md`](engine_ue5_bridge.md). For CU4 tag initialization
+> and UE5 `ITagIoHandler` IoStore path resolution, see
+> [`engine_level_and_tags.md`](engine_level_and_tags.md).
 
 ## Artifact
 
@@ -150,9 +157,12 @@ For the host-side loader path, run `AnalyzeBlamLoader.java` against an analyzed
 
 ## Next Checks
 
-**Partly answered (2026-10-21):** the game-variant selector the shipping flow never sets is the
-load-map handler's engine request, which `native/map_registry` patches (see the update above).
-The structure passed to slot 2 has still not been recovered.
+**Settled on CU4 (2026-12-05):** checks 1, 2, 5, and 6 are fully traced and documented in
+[`engine_ue5_bridge.md`](engine_ue5_bridge.md) and
+[`engine_level_and_tags.md`](engine_level_and_tags.md) (`BlamEngineStartupOptions`, all 47
+`IBlamEngineHost` slots, all Category `0..=4` command subtypes, and `ITagIoHandler` IoStore path
+conversion at `Host[37] +0x128`). Check 4 (CTF / Megalo / team modes) is documented in
+[`engine_megalo.md`](engine_megalo.md).
 
 1. Find all host call sites for primary shell slots 2 and 3.
 2. Recover the startup structure passed to slot 2 and identify the game-variant selector.
