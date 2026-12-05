@@ -775,6 +775,8 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let mode = option("self_illumination");
     let mut maps: Vec<Value> = Vec::new();
     let mut base = None;
+    // Whether all it draws is its glow (the exposure treats a glow apart).
+    let mut glows = mode == "plasma";
     if sh.group == "rmcs" && option("albedo") == "waterfall" {
         // A waterfall: its three layers added, times the base mask.
         for l in ["waterfall_layer0", "waterfall_layer1", "waterfall_layer2"] {
@@ -816,6 +818,7 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
         // Guardian's light cones (albedo 0.51, 0.83, 1.0 under a glow of
         // 0.3) as solid pale blocks under every lamp.
         let glow_only = layered || (sh.group == "rmhg" && !matches!(mode, "from_diffuse" | "self_illum_times_diffuse"));
+        glows = glow_only;
         let base_map = if glow_only { None } else { map(st, "base_map", display(albedo_tint), 0, 0) };
         let illum = if layered { multilayer(sh, st) } else { illum_name.and_then(|n| map(st, n, gain, 0, 0)) };
         let illum_detail = (mode == "illum_detail").then(|| map(st, "self_illum_detail_map", [1.0; 3], 0, 0)).flatten();
@@ -906,7 +909,62 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
             s["h3_plasma"] = p;
         }
     }
+    if mode == "multilayer_additive" {
+        if let Some(h) = holo(sh, st) {
+            s["h3_holo"] = h;
+        }
+    }
+    // Halo 3 exposes a glow by fewer stops than a lit surface (the camera
+    // FX tag's self-illumination offset and scale, scenario.rs): the
+    // masters need to know the whole colour here is one.
+    if glows {
+        s["h3_glow"] = json!(true);
+    }
     Converted { class: "schi", alpha_mode: "BLEND", double_sided: true, base, base_scale: [1.0, 1.0], drawn: true, summary: s, notes }
+}
+
+/// A layered hologram's parameters for its own master (ce_material_spec.py
+/// `h3_holo`; the baked chicago map stays for a runtime pack without it).
+///
+/// As MCC's compiled pixel shader draws it: the coordinate is the mesh's,
+/// plus the warp map's red and green times the warp amounts, through the
+/// self-illumination map's transform. From there `4 x layers_of_4` samples
+/// are taken, each one step further along the eye: the step is the eye's
+/// direction along the surface's u and v, times the map's scale and
+/// `layer_depth` (u also times `texcoord_aspect_ratio`), over the sample
+/// count. Each sample weighs `depth_darken` times the one before. Their
+/// sum over the sample count is raised to `layer_contrast`, then times the
+/// colour, the intensity and the exposure's share for a glow. A line a
+/// texel or two wide is spread thin by the steps wherever the surface is
+/// not seen square on, and the contrast leaves little of it: Guardian's
+/// weapon holders (depth 0.02, contrast 3, eight samples) show solid bars
+/// bright and their outlines faint and doubled.
+fn holo(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
+    let t = present(sh, "self_illum_map")?;
+    let file = st.texture(t)?;
+    let k = |n: &str, d: f32| sh.constant(n).map_or(d, |c| c[0]);
+    let speed = scroll(sh, "self_illum_map").map(|m| m.map(|(period, repeats, _)| repeats / period).unwrap_or(0.0));
+    let amount = [k("warp_amount_x", 0.0), k("warp_amount_y", 0.0)];
+    let warp = if amount.iter().any(|a| a.abs() > 1e-6) {
+        present(sh, "warp_map").and_then(|w| Some(json!({"file": st.texture(w)?, "xform": xform(w)})))
+    } else {
+        None
+    };
+    let edge_fade = (sh.option("edge_fade") == Some("simple")).then(|| {
+        json!({
+            "centre": rgb(sh.constant("edge_fade_center_tint")),
+            "edge": rgb(sh.constant("edge_fade_edge_tint")),
+            "power": k("edge_fade_power", 1.0),
+        })
+    });
+    let colour = scaled(rgb(sh.constant("self_illum_color")), k("self_illum_intensity", 1.0)).map(|v| v.clamp(0.0, MAX_GLOW));
+    Some(json!({
+        "map": {"file": file, "xform": xform(t), "scroll": speed},
+        "warp": warp, "warp_amount": amount, "colour": colour, "edge_fade": edge_fade,
+        "depth": k("layer_depth", 0.0), "contrast": k("layer_contrast", 1.0).max(0.0),
+        "layers_of_4": k("layers_of_4", 1.0).round().clamp(1.0, 4.0),
+        "darken": k("depth_darken", 1.0), "aspect": k("texcoord_aspect_ratio", 1.0),
+    }))
 }
 
 /// A plasma glow's parameters for its own master (ce_material_spec.py

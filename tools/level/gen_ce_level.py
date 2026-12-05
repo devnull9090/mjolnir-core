@@ -372,6 +372,24 @@ def h3_display_gain():
     return round(H3_LIGHT_SCALE ** (-1.0 / 2.2), 5)
 
 
+def h3_illum_exposure(placement):
+    """The masters' `IllumExposureRef` and `IllumExposureScale` on a Halo 3
+    map: what its glows take of the exposure. Halo 3 exposes
+    self-illumination by (stops - offset) x scale + offset stops, the
+    offset and scale from the camera FX tag (the sky entry's `h3_camera`,
+    scenario.rs: 0 and 0.3 on every map read, so a glow on Guardian, at
+    1.25 to 2.5 stops, draws at 0.55 to 0.3 of what the full exposure
+    would make it). A master reads the stops off Unreal's camera, whose
+    multiplier is H3_DISPLAY_SCALE / H3_LIGHT_SCALE x 2^stops
+    (h3_exposure): the reference times its inverse is 2^(offset - stops)."""
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    cam = (sky or {}).get("h3_camera") or {}
+    offset, scale = cam.get("illum_offset"), cam.get("illum_scale")
+    if not all(isinstance(v, (int, float)) for v in (offset, scale)) or not 0.0 <= scale <= 1.0:
+        return None
+    return {"IllumExposureRef": H3_DISPLAY_SCALE / H3_LIGHT_SCALE * 2.0 ** offset, "IllumExposureScale": float(scale)}
+
+
 def h3_bloom(placement):
     """A Halo 3 map's bloom (its camera FX, the sky entry's `h3_camera`) as
     `environment.post` keys, or nothing. Halo 3's bright pass keeps the
@@ -2618,12 +2636,14 @@ def main():
                         and "/M_CE_Environment" in str(mat.get("parent", ""))):
                     mat["scalars"]["FogDensity"] = 0.0
     gain = h3_display_gain() if source == "halo3_mcc" else None
+    illum = h3_illum_exposure(placement) if gain else None
     if gain:
         for item in decor:
             for mat in item.get("materials") or []:
                 if isinstance(mat, dict) and "/Game/MJOLNIR/CE/M_CE_" in str(mat.get("parent", "")):
                     mat.setdefault("scalars", {})["DisplayGain"] = gain
                     mat["scalars"].setdefault("ExposureCancel", 0.0)
+                    mat["scalars"].update(illum or {})
     if "koth" in objective_modes:
         level["koth_hills"] = hill_list(objectives)
     if "race" in objective_modes:

@@ -198,6 +198,17 @@ fn camera_entry(cache: &Cache, entry: &mut Value) {
         "tag": cfxs.name(), "exposure_min": r.f32(0x10), "exposure_max": r.f32(0x14), "target_log2": r.f32(0x18),
         "bloom_knee": r.f32(0x34), "bloom_share": r.f32(0x44), "bloom_gain": r.f32(0x54),
     });
+    // The exposure a glow takes: (stops - offset) x scale + offset, the
+    // offset at 0xC4 and the scale at 0xD4 (each a u16 of flags, then the
+    // value). Flag bit 0 leaves a parameter to the game's own camera FX
+    // (globals +0x4CC), which every map read so far does: 0 and 0.3 there.
+    let globals = cache.first(Group::new(b"matg")).and_then(|g| g.root.tagref(0x4CC)).filter(|t| t.group() == Group::new(b"cfxs"));
+    let pick = |at: usize| {
+        let own = (r.u16(at) & 1 == 0).then(|| r.f32(at + 4));
+        own.or_else(|| globals.as_ref().map(|g| g.root.f32(at + 4))).unwrap_or_else(|| r.f32(at + 4))
+    };
+    entry["h3_camera"]["illum_offset"] = json!(pick(0xC4));
+    entry["h3_camera"]["illum_scale"] = json!(pick(0xD4));
 }
 
 /// The sun the atmosphere scatters, in the terms the Halo 2 stager gives

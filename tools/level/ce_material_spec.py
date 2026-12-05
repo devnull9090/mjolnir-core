@@ -539,6 +539,39 @@ def h3_plasma(entry, p, texture):
         entry["scalars"]["FadePower"] = float(fade.get("power") or 1.0)
 
 
+def h3_holo(entry, p, texture):
+    """A Halo 3 layered hologram (blam-cache h3 shader, `h3_holo`) on
+    M_CE_H3Holo: the glow map with its transform and scroll, the warp, the
+    layers' depth, contrast, count, darkening and aspect ratio, and the
+    colour (linear, times the intensity). The chicago parameters stay
+    beside them: MJOLNIRLevelLoader draws the baked map on the additive
+    master where the runtime pack lacks this one."""
+    m = p.get("map") or {}
+    t = texture(m.get("file"))
+    if not t:
+        return
+    entry["parent"] = master("M_CE_H3Holo")
+    entry["textures"]["Map"] = t
+    entry["vectors"]["Xform"] = list(m.get("xform") or [1.0, 1.0, 0.0, 0.0])
+    entry["vectors"]["Scroll"] = list(m.get("scroll") or [0.0, 0.0]) + [0.0, 0.0]
+    w = p.get("warp") or {}
+    wt = texture(w.get("file"))
+    if wt:
+        entry["textures"]["Warp"] = wt
+        entry["vectors"]["XformWarp"] = list(w.get("xform") or [1.0, 1.0, 0.0, 0.0])
+        entry["vectors"]["WarpAmount"] = list(p.get("warp_amount") or [0.0, 0.0]) + [0.0, 0.0]
+    entry["vectors"]["Layer"] = [float(p.get("depth") or 0.0), float(p.get("contrast") or 1.0), 0.0,
+                                 float(p.get("layers_of_4") or 1.0)]
+    entry["vectors"]["Shape"] = [float(p.get("aspect") or 1.0), float(p.get("darken", 1.0)), 0.0, 0.0]
+    entry["vectors"]["Colour"] = list(p.get("colour") or [1.0, 1.0, 1.0]) + [1.0]
+    fade = p.get("edge_fade")
+    entry["scalars"]["EdgeFade"] = 1.0 if fade else 0.0
+    if fade:
+        entry["vectors"]["FadeCentre"] = list(fade.get("centre") or [1.0, 1.0, 1.0]) + [1.0]
+        entry["vectors"]["FadeEdge"] = list(fade.get("edge") or [0.0, 0.0, 0.0]) + [1.0]
+        entry["scalars"]["FadePower"] = float(fade.get("power") or 1.0)
+
+
 def h2_plasma(entry, p, texture):
     """An M_H2_PlasmaAlpha instance from a Halo 2 staging's `h2_plasma`: the
     noise and mask maps with their transforms and scrolls, the colours and
@@ -1064,6 +1097,12 @@ def main():
                 chicago(entry, s, texture, cube)
             if s.get("h3_plasma"):
                 h3_plasma(entry, s["h3_plasma"], texture)
+            if s.get("h3_holo"):
+                h3_holo(entry, s["h3_holo"], texture)
+            if s.get("h3_glow"):
+                # The whole colour is a glow: it takes a glow's share of
+                # the exposure (gen_ce_level.py h3_illum_exposure).
+                entry["scalars"]["H3Glow"] = 1.0
             if s.get("h3_parallax"):
                 h3_parallax(entry, s["h3_parallax"], texture)
         elif cls == "swat":
