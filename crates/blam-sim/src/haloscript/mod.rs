@@ -5,9 +5,14 @@
 //!
 //! Every constant and layout matches `docs/engine_haloscript.md` (CU4).
 
+pub mod eval;
 pub mod rvas;
 pub mod vm;
 
+pub use eval::{
+    parse_hs_command, parse_hs_program, HsExpr, HsExternHost, HsParseError, HsScriptDef,
+    HsStepOutcome, HsValue, HsVm, HsVmThread, HsVmThreadState, NullHsHost,
+};
 pub use vm::{
     decode_thread_handle, hs_node_flags, hs_thread_offsets, parse_shell_determinism_prefix,
     HsScriptType, HsSpecialFormSpec, HsSyntaxNode, HsThreadPool, HsValueTypeSpec,
