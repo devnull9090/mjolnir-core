@@ -108,7 +108,10 @@
         "engine_multiplayer.md",
         "engine_network_drops.md",
         "engine_replication.md",
+        "engine_survival_and_ai.md",
+        "engine_theater.md",
         "engine_ue5_bridge.md",
+        "engine_world_sync.md",
         "engine_research_method.md"
       ]
     },
