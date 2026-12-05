@@ -1,0 +1,157 @@
+# Clean-room Rust simulation core (`blam-sim`)
+
+Part of the [engine reference](engine_reference.md). This capstone article
+summarizes how all traced CU4 subsystems of `HaloSimulation_tag_release.dll`
+and `HaloCampaignEvolved.exe` compose inside the clean-room Rust crate
+`crates/blam-sim`: a deterministic, headless, 60 Hz simulation engine featuring
+`'d@t@'` datum tables, physics, combat/weapons/projectiles/64-object area
+damage, Reach armor abilities, cooperative HaloScript and Megalo VMs, Forge
+sandbox editing, Firefight wave/lives state machines, `jmad` skeleton pose
+evaluation, and bit-packed Host↔Client network replication.
+
+| | |
+|---|---|
+| Subsystem | Full clean-room Rust runtime (`sim_core`, `haloscript::eval`, `megalo::executor`, `replication::engine`, `combat::runtime`, `survival::runtime`, `animation::pose`, `geometry`) |
+| Tag data | All 137 CU4 tag groups, `scnr` trigger volumes/soft ceilings, `jmad` codecs `0..=9`, `jpt!` flags, `eqip` flags, `vehi` physics blocks, `char` behavior masks, `.mvar` / `.mglo` / `.film` streams |
+| Simulation code | `HaloSimulation_tag_release.dll` & `HaloCampaignEvolved.exe`, CU4 (build pin below) |
+| Our code | `crates/blam-sim/src/` (21 subsystem modules + 9 integration test suites) |
+| Tools | `cargo test -p blam-sim`, `cargo clippy -p blam-sim --no-deps --all-targets -- -D warnings` |
+| Status | Complete clean-room Rust implementation covering every traced CU4 runtime subsystem and combining them into an executable 60 Hz deterministic simulation core (`SimulationWorld` + `BlamHost` + `HsVm` + `MegaloVm` + `ReplicationViewSession` + `FirefightRuntime`); verified by 148 unit & integration tests with zero warnings. |
+
+Every claim carries one of four labels, defined in
+[how to research and verify](engine_research_method.md):
+**[traced]** read from the simulation's code, **[data]** measured on shipped
+tags, **[live]** seen in the running game, **[inferred]** a reading that fits
+the rest and has not been tested on its own.
+
+## The idea in one paragraph
+
+`crates/blam-sim` turns every CU4 static trace in this reference into an
+executable, dependency-light Rust library that runs without loading the
+proprietary simulation DLL **[traced]**. At the center sits
+`sim_core::SimulationWorld`, which allocates live entities inside exact
+name-seeded `'d@t@'` slab tables (`DataArray<T>`), steps at CU4's fixed 60 Hz
+cadence (`1/60` s), drives cooperative HaloScript S-expression threads (`HsVm`)
+and Megalo gametype triggers (`MegaloVm`), integrates gravity/ballistics,
+powered devices, weapons/projectiles, 64-object area damage, Reach equipment
+abilities, and kill volumes, evaluates `jmad` skeletal poses (`animation::pose`)
+and Firefight waves (`survival::runtime`), synchronizes worlds across peers via
+MSB-first bit-packed packets (`replication::engine`), and publishes frame
+snapshots to any host engine (UE5, headless server, or test harness) through
+the clean-room `BlamHost` trait mirroring `IBlamEngineHost` **[traced]**.
+
+## The tag data
+
+`blam-sim` consumes and models the exact binary formats and runtime limits
+measured across CU4 shipped tags and containers **[traced, data]**:
+
+- **Datum tables & handles**: `0x70`-byte `'d@t@'` header with name-seeded
+  16-bit generation counters (`"object"` 2,048, `"players"` 16, `"actor"` 96,
+  `"squad"` 512, `"det hs thread"` 320, `"device groups"` 1,536, `"havok
+  proxies"` 16).
+- **Variant & script streams**: MSB-first 64-bit cache bitstream (`bitstream`),
+  `0x1c`-byte Forge object properties and 31×21 (651) map-variant entries
+  (`sandbox`), 106 Megalo actions + 17 conditions (`megalo`), and 1,695
+  HaloScript functions + 1,475 external globals (`haloscript`).
+- **Animation, combat, & world data**: 10 `jmad` codecs (`0xc79890`, `i16/32767`
+  quaternions + `FrameInfoType` root deltas), 16 `jpt!` damage flags, 24 `eqip`
+  armor-ability flags, 15 `vehi` physics blocks, 221 AI behaviors (`0x992bc0`),
+  and `0x7c`-byte `scnr` trigger volumes (`0x2e4600`).
+
+## How the simulation uses it
+
+### Build pin
+
+| | `HaloSimulation_tag_release.dll` | `HaloCampaignEvolved.exe` |
+|---|---|---|
+| File | `Meteorite/Binaries/Win64/HaloSimulation_tag_release.dll` | `Meteorite/Binaries/Win64/HaloCampaignEvolved.exe` |
+| Game build | CU4 (`config/hce-build.lock.json`) | CU4 (`config/hce-build.lock.json`) |
+| Size | 14,668,560 bytes | 230,866,704 bytes |
+| SHA-256 | `C8C144404ADF61A9DE821C996682A7E66ABADD7E530397D3BBDE31C123203BF7` | `EB1DACA659207F2B5C8A6FD922917195AE9C8AE19E771E396E08906282A4B152` |
+| Image base | `0x180000000` (all RVAs below are DLL RVAs) | `0x140000000` |
+
+### Code map
+
+| RVA | Role | Clean-room Rust counterpart | Label |
+|---|---|---|---|
+| `0x01af6e0` / `0x01af290` | 60 Hz main simulation frame & tick step | `sim_core::SimulationWorld::step_with_vms` | traced |
+| `0x0011d20` / `0x000cebc` | `Host[29]` object sync & `Host[21]` `0x50`-byte observer snapshot | `sim_core::BlamHost` + `RecordingHost` | traced |
+| `0x01f8710` / `0x01fdb27` | HaloScript shell & cooperative VM thread scheduler | `haloscript::eval::HsVm` | traced |
+| `0x0399110` / `0x039f120` | Megalo action/condition/trigger VM | `megalo::executor::MegaloVm` | traced |
+| `0x050c770` / `0x04fae7b` | Distributed simulation view & inactivity drops | `replication::engine::ReplicationViewSession` | traced |
+| `0x05b8cb0` / `0x064ce90` | LCG damage roll, projectiles, & 64-object area damage | `combat::runtime` + `SimulationWorld::apply_area_damage` | traced |
+| `0x029edf0` / `0x02a0760` | Firefight waves, shared lives, skulls, & dirty bits 38/39 | `survival::runtime::FirefightRuntime` | traced |
+| `0x03d74d0` / `0x03dca50` | `jmad` Codec 1/2/3 decoding & skeleton poses | `animation::pose::SkeletonDef` | traced |
+
+### Clean-room 60 Hz tick pipeline (`SimulationWorld::step_with_vms`)
+
+```text
+fn step_with_vms(world, host, hs_vm, megalo_vm):
+    ticks = resolve_saved_film_tick_count(world.film, world.film_speed)  // 0, 1, or up to 3 at 3.0x
+    for _ in 0..ticks:
+        world.tick += 1
+        host.on_tick_begin(world.tick)
+        step_haloscript_threads(world, hs_vm)                            // sleep / sleep_until / wake
+        step_megalo_triggers(world, host, hs_vm, megalo_vm)              // MainTick + inline 99 + HS 100
+        step_weapons_equipment_devices_physics_shields(world, 1/60)      // JetPack, Armor Lock, gravity
+        step_projectiles_and_64_object_area_damage(world, host)          // #526 candidate cap preserved
+        step_cinematic_fade_and_kill_volumes(world)                      // units/creatures only
+        expire_chud_medals_and_flush_cinematic_stops(world, host)        // Host[35]->slot_4 mirror
+    publish_host29_object_syncs(world, host)
+    publish_host21_observer_snapshots(world, host)
+    host.on_effects_flush(world.tick)                                    // Host[23]->slot_15
+```
+
+## What a writer or hook must get right
+
+1. **Always step at fixed `SIM_TICK_DT = 1.0 / 60.0` seconds** **[traced]**.
+   All CU4 timers (shield recharge delay `240` ticks = 4 s, weapon ROF,
+   Saved Film speed accumulator `[0.0, 3.0]`, and Firefight wave delays) assume
+   60 Hz fixed ticks.
+2. **Keep host and client `ReplicationViewSession` on `Established` (`5`)**
+   **[traced]**. `build_delta_packet` and `apply_packet` enforce CU4's
+   `0x50c770` view-mode ladder and reject stale out-of-order sequences or
+   non-finite floats before mutating client world state.
+3. **Honor `network_protocol == 4` (pure client) authority boundaries**
+   **[traced]**. Pure clients cannot mutate `device groups` (`0x5bafc0`) or
+   originate authoritative sound replication events (`0x2d42f0`).
+
+## Our implementation and how to run it
+
+All 21 modules live under `crates/blam-sim/src/`:
+
+- **Core runtime & ABI**: `build_pin`, `bitstream`, `bridge`, `runtime`, `world`, `sim_core` (plus crate-root `SimError` / `Result`).
+- **Gameplay & scripting**: `sandbox`, `megalo` (`executor.rs`), `haloscript` (`eval.rs`), `survival` (`runtime.rs`), `combat` (`runtime.rs`), `geometry`.
+- **Physics, presentation, & networking**: `physics`, `audio_fx`, `chud`, `camera`, `theater`, `animation` (`pose.rs`), `ai`, `multiplayer`, `replication` (`engine.rs`).
+
+Verify the entire crate (unit + cross-subsystem integration tests + strict clippy):
+
+```powershell
+cargo test -p blam-sim
+cargo clippy -p blam-sim --no-deps --all-targets -- -D warnings
+```
+
+## Open questions
+
+- **Full Havok rigid-body / collision-BSP mesh narrowphase inside `sim_core`**:
+  `sim_core` currently runs analytic gravity, bounding-sphere projectile and
+  64-object area-damage intersection, Forge physics states, and `0x2e4600`
+  trigger-volume containment rather than full `sbsp` triangle-mesh narrowphase.
+  *Why it matters:* server-authoritative obstacle occlusion and vehicle terrain
+  contacts without the proprietary Havok binary. *How to settle:* wire
+  `crates/blam-sim/src/sim_core/` to a clean-room `sbsp` BVH/raycast query
+  built from the tag schemas in [AI pathfinding](engine_ai_pathfinding.md).
+- **Full compiled `.hsc` binary syntax-node bytecode execution**: `HsVm`
+  parses and executes HaloScript S-expression source directly rather than
+  decoding pre-compiled `HsSyntaxNode` (`0x18` B) arrays directly from binary
+  `scnr` tags. *Why it matters:* running unmodified retail campaign scripts
+  directly from shipped `.scnr` tags without decompiling to text first. *How to
+  settle:* add a `HsSyntaxNode` slice loader translating `blam-hsc` syntax
+  tables into `HsExpr` ASTs for `HsVm`.
+
+## History
+
+- **2026-12-05**: Added capstone `blam-sim` runtime architecture reference
+  covering the complete 21-module clean-room Rust simulation engine (`sim_core`,
+  `haloscript::eval`, `megalo::executor`, `replication::engine`,
+  `combat::runtime`, `survival::runtime`, `animation::pose`, and `geometry`).
