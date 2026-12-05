@@ -145,33 +145,38 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   edge rows to the hole fill, which took the next chart's light, and
   Guardian's wall bases drew a blue band lit from below.
 - **Decals.** Placed decals (scenario +0x348) from their decal systems
-  (`decs`), each decal's own render method giving the base map, its radius
-  times the bitmap's aspect the long side. Multiply decals are baked to
-  black with the darkening as alpha (as Halo 2's), additive ones go to the
-  add material. `gen_ce_level.py` lays each on the first surface along
-  minus the placement rotation's up axis (`up`), cast from a little behind
-  the point, as the engine projects it; the nearest surface only when that
-  finds none (snapped to the nearest, Guardian's floor stains climbed the
-  pillars beside them). The engine's projection runs along minus up with
-  minus forward as its own up, so the bitmap's u grows along minus the
-  rotation's left (y) axis and its v along minus forward: laid along plus
-  left, every decal turned half round and Guardian's streaks dripped
-  upward (Guardian's long water stain beside the gold lift crossed the
-  corridor when laid along world x). 235 of guardian's 237. A decal is
-  left off a surface turned further from its projection than the decal
-  definition's cull angle (+0x64, degrees; the clamp angle is +0x60);
-  Guardian's are 40 to 90 and cull none. The engine draws a decal only on
-  the geometry inside its box, so each quad is cropped to the part with a
-  surface within 0.3 m under it (a 12 x 12 sample of the hit face's
-  normal), its texture transform cut to match: Guardian's 4.9 m water
-  stain on a pillar's front smeared over the air beside the pillar. The
-  crop's v direction (the plane's v against its local y) follows the
-  orientation above but has not been checked on an asymmetric decal. The multiply
-  stains still draw darker than MCC's (a stain's core keeps about 0.05 of
-  the wall's light against MCC's 0.23): the tag multiplies the albedo
-  before lighting and leaves specular alone, where the black overlay
-  darkens the whole lit pixel, and Unreal decals with our own materials
-  fail the game's pipeline.
+  (`decs`), each decal's own render method giving the base map. Multiply
+  decals are baked to black with the darkening as alpha (as Halo 2's),
+  additive ones go to the add material. Like the engine, `merge_ce_scene.py`
+  (`decal_prims`) builds each decal as a mesh of the surfaces inside its
+  projection box, a section of the translucent scene per bitmap. The engine
+  projects along minus the placement rotation's up axis (`up`), with minus
+  its forward as the projection's up and that crossed with the projection
+  direction as its left. A surface point's texture coordinate is its left
+  offset over the width plus a half and its up offset over the height plus
+  a half. The width is twice the radius times the bitmap's aspect
+  (definition +0x70) and the height twice the radius (+0x48/+0x4C), so the
+  bitmap's u grows along minus the rotation's left axis and its v along
+  minus its forward. The decal lies on the first surface along the
+  projection from a little behind its point. The surfaces kept are those
+  within the box's depth (the larger half size) either side of that hit
+  and turned no further from the projection than the definition's cull
+  angle (+0x64, degrees). They are cut to the box and lifted 1 cm. A decal
+  across an edge therefore follows both faces. One flat quad per decal, as
+  before, could lie in only one plane: Guardian's water stain at a ramp's
+  foot was laid flat and drew a dark line across the ramp, and the streaks
+  above it stopped short of the fold. The engine also turns the projection
+  where it meets a surface more steeply than the clamp angle (+0x60), so
+  that it meets it at that angle; that is not done here. A system with
+  flag bit 5 set (`decs` +0x00) keeps its decals to the shader they land
+  on: Guardian's water stain at the ramp's foot lies on the floor and,
+  without it, climbed the ramp, which MCC leaves clean. Halo 2's decals, which give no
+  projection, are still quads from `gen_ce_level.py`. The multiply stains
+  still draw darker than MCC's and lose their tint (a stain's core keeps
+  about 0.05 of the wall's light against MCC's 0.23). The tag multiplies the
+  albedo before lighting and leaves specular alone, where the black overlay
+  darkens the whole lit pixel. Unreal decals with our own materials fail the
+  game's pipeline.
 - **Decorators.** The BSP's decorator sets (`dctr`: ferns, creepers,
   vines) and their instances (`crates/blam-cache/src/h3/decorator.rs`):
   each instance a 16-bit position in its group's box and a quaternion of

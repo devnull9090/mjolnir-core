@@ -1,11 +1,12 @@
 //! A Halo 3 scenario's placed decals, as the staging's `decals` list (the
-//! Halo 2 stager's vocabulary, which `tools/level/gen_ce_level.py` lays on
-//! the nearest surface).
+//! Halo 2 stager's vocabulary, plus the projection's `up` and `left`, from
+//! which `tools/level/merge_ce_scene.py` builds each decal as a mesh of the
+//! surfaces it covers).
 //!
 //! A placed decal (scenario +0x348, 0x24 each) is an i16 palette index,
 //! flags, a quaternion at 0x04, a position at 0x14 and a scale at 0x20. Its
 //! palette entry (+0x354, a tag reference each) names a decal system
-//! (`decs`): flags at 0x00, fade distances at 0x0C/0x10, its decals at
+//! (`decs`): flags at 0x00 (bit 5: only the material it lands on), fade distances at 0x0C/0x10, its decals at
 //! 0x14 (0x74 each) and the largest radius at 0x20. A decal holds its own
 //! render method at 0x08 (read by [`super::bitmap::render_method`]), its
 //! radius range at 0x48/0x4C, its clamp and cull angles (degrees) at
@@ -70,6 +71,7 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
         blend_function: i32,
         mode: String,
         tag_path: String,
+        same_material: bool,
     }
     let (placed, palette): (Vec<(i16, [f32; 3], f32, [f32; 4])>, Vec<Option<u32>>) = {
         let Some(scnr) = cache.first(Group::new(b"scnr")) else { return Ok(Vec::new()) };
@@ -106,6 +108,9 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
             // Degrees: a surface whose normal is further than this from
             // `up` takes none of the decal.
             "cull_angle": k.cull,
+            // The system's flag bit 5: the decal stays on surfaces of the
+            // material it landed on.
+            "same_material_only": k.same_material,
             "texture": k.texture,
             "tag_path": k.tag_path,
             "h3_blend_mode": k.mode.as_str(),
@@ -121,7 +126,7 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
     return Ok(out);
 
     fn read_kind(cache: &mut Cache, decs: u32, dir: &Path, notes: &mut Vec<String>) -> Option<Kind> {
-        let (path, radius, aspect, cull, mode, bitm, image) = {
+        let (path, radius, aspect, cull, mode, bitm, image, same_material) = {
             let tag = cache.tag(decs)?;
             let first = tag.root.block(0x14, 0x74).get(0)?;
             let sh = bitmap::render_method(first.at(8), "decal", tag.name())?;
@@ -134,6 +139,7 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
                 sh.option("blend_mode").unwrap_or("").to_string(),
                 base.bitmap_datum?,
                 base.image.max(0) as usize,
+                tag.root.u32(0) & 0x20 != 0,
             )
         };
         let (gain, blend_function) = blend(&mode);
@@ -162,6 +168,15 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
             notes.push(format!("decal {path}: {e}"));
             return None;
         }
-        Some(Kind { texture: name, radius, aspect: if aspect > 0.0 { aspect } else { 1.0 }, cull, blend_function, mode, tag_path: path })
+        Some(Kind {
+            texture: name,
+            radius,
+            aspect: if aspect > 0.0 { aspect } else { 1.0 },
+            cull,
+            blend_function,
+            mode,
+            tag_path: path,
+            same_material,
+        })
     }
 }

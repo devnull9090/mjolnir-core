@@ -1034,7 +1034,9 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
     unit = 3.048
     out = []
     for i, d in enumerate(decals):
-        if not d.get("texture"):
+        # A decal that says how it projects (Halo 3's `up` with `left`) is a
+        # mesh of the surfaces it covers instead (merge_ce_scene.py).
+        if not d.get("texture") or (d.get("up") and d.get("left")):
             continue
         p = [d["pos"][k] + delta[k] for k in range(3)]
         g = np.array([p[0], p[2], -p[1]]) * unit
