@@ -20,11 +20,10 @@
 //
 //   * A request is the 0x40-byte record the engine's own input loop (sandbox
 //     slot 30, 0x302260) builds and hands to 0x4074c0: payload at +0, player
-//     index at +0x38, type at +0x3c. Types used here: 0 place from the
-//     palette, 1 delete, 2 toggle the monitor, 3 grab, 4 release, 10
-//     duplicate at the cursor. Object properties (request 5) go straight to
-//     the request's applier instead, and objects the editor cannot drag
-//     (CE's markers) are placed and carried by the DLL; see those sections.
+//     index at +0x38, type at +0x3c. All 15 native request types (0..14) are
+//     wired, including Request 5 object properties packed at req + 0x08. Only
+//     objects the editor cannot drag (CE's markers lacking Havok physics) are
+//     placed and carried by the DLL; see those sections.
 //
 //   * The palette is the scenario's own `map variant palettes` block, read
 //     where the engine reads it. The DLL keeps which entry is selected and
@@ -41,10 +40,11 @@
 //     also save, reload and revert to the map's own layout on the spot.
 //
 //   * UE4SS's Lua loads this DLL with `package.loadlib` and calls the exports
-//     below, which take no arguments (the Lua C API is not exported to us).
-//     Commands are bits in one word the simulation thread swaps out; the
-//     editor's state goes the other way through a snapshot that `pump`,
-//     called from Lua, writes to forge_state.txt next to this DLL.
+//     below: legacy hotkey exports take no arguments (setting bits in one word
+//     the simulation thread swaps out), while v2 exports accept typed arguments
+//     and return values through `../lobby/lua_channel.h` (queued in a bounded
+//     action ring). Editor state goes the other way through a snapshot that
+//     `pump`, called from Lua, writes to forge_state.txt next to this DLL.
 //
 // Every RVA below is specific to one build of HaloSimulation_tag_release.dll.
 // `open` refuses to install unless the DLL's PE timestamp matches and the
@@ -69,12 +69,19 @@
 #include "authored_utilities.h"
 #include "forge_liveness.h"
 #include "placement_controls.h"
+#include "../lobby/lua_channel.h"
+#include "forge_properties.h"
+#include "forge_requests.h"
+#include "forge_actions.h"
+#include "forge_gamepad.h"
 
 // ---- Build fingerprint and RVAs: HaloSimulation_tag_release.dll, CU4 ------
 // Steam's copy and the Xbox app's differ only in the header (docs/game_pass.md).
 #define TIMESTAMP_STEAM      0x6a7a740au
 #define TIMESTAMP_GAME_PASS  0x6a7a741du
 #define RVA_SANDBOX_VTABLE   0x85d740   // the sandbox engine's vtable (114 slots)
+#define RVA_SANDBOX_VAR_VTBL 0x83c470   // sandbox game-variant vtable (0xf890 bytes)
+#define RVA_ACTIVE_SANDBOX   0x2c33ab0  // pointer to active sandbox variant written by new-map (0x300ce0)
 #define SLOT_INDEX           0x6970     // its slot 0: returns the engine index, 1
 #define SLOT_TICK            113        // runs once a tick, sandbox only
 #define RVA_SLOT_TICK        0x3036f0   // what CU4 has in slot 113
@@ -96,7 +103,7 @@
 #define RVA_MV_CREATE_ALL    0x32f6a0   // void (mv*): create every entry's object (round reset, host migration)
 #define RVA_MV_BUDGET        0x32e300   // void (mv*): recount the budget spent
 #define RVA_APPLY_PROPERTIES 0x3071e0   // void (player, object, const properties *): request 5's applier
-#define RVA_MV_ENTRY_DIRTY   0x4d1b70   // void (entry, 4): send an entry to the session again (host migration does)
+#define RVA_MV_ENTRY_DIRTY   0x4d1b70   // void (entry, mask): mark entry dirty (1 props, 2 transform, 4 quota, 7 create/delete)
 #define RVA_NEW_MAP_BUILD    0x2ace53   // new-map's `call RVA_MV_FROM_SCENARIO`
 #define MV_SIZE              0xd9c0
 #define MV_ENTRIES           651
@@ -120,14 +127,20 @@
 #define PLAYER_USER          0x34       // +p*4 in the user map: local user index
 #define OBJECT_ENTRY         0x18       // object array entry: +0x10 the object
 #define G_EDITOR_STATE       0x17a4     // + p*300: the player's editor state
+#define G_SETTLING_COUNT     0x2c64     // i32: post-release Normal objects still settling (max 32)
+#define G_MEGALO_TRIGGERS    0x2c69     // u8: live Megalo script tick + round timer gate
 #define EDITOR_STRIDE        300
 #define EDITOR_HELD          0x4        // the held object, -1 none
 #define EDITOR_CURSOR        0x8        // the object under the cursor, -1 none
 #define EDITOR_DISTANCE      0xc        // grab distance (the cursor reaches at least 5)
 #define EDITOR_POINT         0x10       // the cursor point, 3 floats
+#define EDITOR_AXES_MODE     0x38       // i32: 0 global, 1 local rotation axes
 #define EDITOR_HOLD_AXES     0x40       // the held object's forward, left, up (3 floats each)
+#define EDITOR_HOLD_POS      0x64       // the held object's target position (3 floats)
 #define EDITOR_HOLD_BASIS    0x70       // the same, as the snap's reference
 #define EDITOR_SNAP          0xc8       // rotation snap index: 0 free, 90, 45, 30, 15, 5 degrees
+#define OPTIONS_GAME_VARIANT 0x15f0     // c_game_variant inside [TLS+0x60]: +0 type, +4 payload
+#define SANDBOX_TAIL_OFFSET  0xf860     // 0x30-byte sandbox tail inside sandbox variant payload
 #define TAG_ENTRY_STRIDE     0x30       // tag table entry: +0x10 path
 #define MAX_PLAYERS          16
 
@@ -135,6 +148,8 @@
 #define SCENARIO_MAP_ID      0x10
 #define SCENARIO_PALETTES    0x214      // count; +0x218 the block handle
 #define PALETTE_DWORDS       5          // name, flags, entries (count, handle), thorage
+#define PALETTE_NAME_SID     0x0        // u32 string id used by Request 9
+#define PALETTE_FLAGS        0x4        // u16 flags: bit 0 = hidden
 #define PALETTE_ENTRIES      0x8
 #define ENTRY_DWORDS         7          // name, variants (count, handle), ?, max allowed, price, thorage
 #define ENTRY_VARIANTS       0x4
@@ -150,13 +165,21 @@
 #define RESCAN_TICKS         60         // re-read the palettes about every two seconds
 
 enum {
-    REQ_PLACE = 0,
-    REQ_DELETE = 1,
-    REQ_TOGGLE = 2,
-    REQ_GRAB = 3,
-    REQ_RELEASE = 4,
-    REQ_DUPLICATE = 10,
-    REQ_ROTATION_SNAP = 12,
+    REQ_PLACE = FORGE_REQ_PLACE,
+    REQ_DELETE = FORGE_REQ_DELETE,
+    REQ_TOGGLE = FORGE_REQ_TOGGLE,
+    REQ_GRAB = FORGE_REQ_GRAB,
+    REQ_RELEASE = FORGE_REQ_RELEASE,
+    REQ_SET_PROPERTIES = FORGE_REQ_SET_PROPERTIES,
+    REQ_EDIT_QUOTA = FORGE_REQ_EDIT_QUOTA,
+    REQ_START_NEW_ROUND = FORGE_REQ_START_NEW_ROUND,
+    REQ_DELETE_ALL_TYPE = FORGE_REQ_DELETE_ALL_TYPE,
+    REQ_DELETE_ALL_PALETTE = FORGE_REQ_DELETE_ALL_PALETTE,
+    REQ_DUPLICATE = FORGE_REQ_DUPLICATE,
+    REQ_SET_HELD_TRANSFORM = FORGE_REQ_SET_HELD_TRANSFORM,
+    REQ_ROTATION_SNAP = FORGE_REQ_ROTATION_SNAP,
+    REQ_MEGALO_TRIGGERS = FORGE_REQ_MEGALO_TRIGGERS,
+    REQ_AXES_MODE = FORGE_REQ_AXES_MODE,
 };
 
 enum {
@@ -233,16 +256,18 @@ static volatile LONG g_commands;
 static volatile LONG64 g_command_at;
 #define COMMAND_MAX_AGE_MS 750
 
-// The palettes, as the simulation thread last read them: one row per entry,
-// naming its first variant's object (the converted maps give each entry one).
+// The palettes, as the simulation thread last read them: one row per
+// palette entry variant (maps with multiple variants per entry expose all of them).
 typedef struct {
-    uint8_t palette, entry;
+    uint8_t palette, entry, variant;
     uint8_t placeable;  // RVA_CAN_CREATE said yes when it was read
+    uint32_t palette_sid;
     char group[5];
     char tag[96];
     char path[224];
     int32_t maximum, price; // the entry's quota (0: none) and price
     int32_t placed;         // how many the map variant has (its quota record)
+    int32_t quota_min, quota_max;
 } palette_row_t;
 
 static palette_row_t g_rows[MAX_ROWS];
@@ -253,6 +278,228 @@ static int g_selected = -1;          // a row index, -1 none
 static unsigned g_rescan;            // ticks until the next read
 static int g_lifted;                 // times lift_bake_quotas lifted a palette's quotas
 static unsigned g_grid, g_rotation_snap; // session-local placement settings
+static forge_action_queue_t g_actions;   // parameterized Lua -> simulation actions
+static forge_gamepad_t g_pad;            // XInput controller state machine (sim thread only)
+static forge_ui_ring_t g_ui_ring;        // controller -> Lua UI navigation events
+static volatile LONG g_ui_capture;       // 1 when Forge Create/Inspector menu is open
+static volatile LONG64 g_ui_capture_ms;  // heartbeat timestamp for ReadInput capture
+static volatile LONG g_pad_preset;       // 0 = hybrid, 1 = reach (atomic Lua -> sim)
+static volatile LONG g_kbm_notify;       // 1 when keyboard/mouse input occurred (atomic Lua -> sim)
+static volatile LONG g_pad_rotating;     // 1 while holding LT to 3-axis rotate
+
+// ---- XInput + safe ReadInput capture hook (same pattern as mjolnir_flycam.c) ----
+typedef struct {
+    uint16_t wButtons;
+    uint8_t bLeftTrigger, bRightTrigger;
+    int16_t sThumbLX, sThumbLY, sThumbRX, sThumbRY;
+} fg_xinput_gamepad_t;
+
+typedef struct {
+    uint32_t dwPacketNumber;
+    fg_xinput_gamepad_t Gamepad;
+} fg_xinput_state_t;
+
+typedef uint32_t (WINAPI *fg_xinput_get_state_fn)(uint32_t user, fg_xinput_state_t *state);
+static fg_xinput_get_state_fn g_xinput_get_state;
+static int g_xinput_tried;
+
+static void xinput_ensure(void) {
+    if (g_xinput_tried) return;
+    g_xinput_tried = 1;
+    HMODULE mod = LoadLibraryA("XInput1_4.dll");
+    if (!mod) mod = LoadLibraryA("xinput9_1_0.dll");
+    if (mod) g_xinput_get_state = (fg_xinput_get_state_fn)GetProcAddress(mod, "XInputGetState");
+}
+
+static void xinput_read(forge_pad_raw_t *out) {
+    memset(out, 0, sizeof *out);
+    xinput_ensure();
+    if (!g_xinput_get_state) return;
+    for (uint32_t u = 0; u < 4; u++) {
+        fg_xinput_state_t st;
+        memset(&st, 0, sizeof st);
+        if (g_xinput_get_state(u, &st) == 0) {
+            out->connected = 1;
+            out->buttons = st.Gamepad.wButtons;
+            out->lt = st.Gamepad.bLeftTrigger;
+            out->rt = st.Gamepad.bRightTrigger;
+            out->lx = st.Gamepad.sThumbLX;
+            out->ly = st.Gamepad.sThumbLY;
+            out->rx = st.Gamepad.sThumbRX;
+            out->ry = st.Gamepad.sThumbRY;
+            return;
+        }
+    }
+}
+
+/* CU4 ReadInput pattern from native/flycam/mjolnir_flycam.c (RVA 0x7b29220).
+   Swapped ONLY while a Forge UI overlay is open or LT 3-axis rotate is held,
+   with a 2.5 s deadman so the player can never be stranded locked. */
+static const short RI_PATTERN[] = {
+    0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x20, 0x55, 0x56, 0x57, 0x48, 0x81, 0xEC, 0xF0, 0x03, 0x00,
+    0x00, 0xC5, 0xF8, 0x29, 0x70, 0xD8, 0x48, 0x8D, 0x69, 0x08, 0x8B, 0xDA, 0x48, 0x8B, 0xF9, 0x49,
+    0x8B, 0xF0, 0xC5, 0xF8, 0x29, 0x78, 0xC8, 0x48, 0x8B, 0xCD, 0xC5, 0x78, 0x29, 0x40, 0xB8, 0xFF,
+    0x15, -1,   -1,   -1,   -1,   0x33, 0xD2, 0x48, 0x8D, 0x8C, 0x24, 0x40, 0x01, 0x00, 0x00, 0x41,
+    0xB8, 0x34, 0x01, 0x00, 0x00, 0xE8, -1,   -1,   -1,   -1,   0x48, 0x8D, 0x43, 0x04, 0x48, 0x03,
+    0xC0, 0x48, 0x8B, 0x1C, 0xC7, 0x48, 0x85, 0xDB, 0x0F, 0x84, -1,   -1,   -1,   -1,   0x48, 0x8D,
+    0x7B, 0x18, 0x48, 0x8B, 0xCF, 0xFF, 0x15, -1,   -1,   -1,   -1,   0x80, 0xBB, 0x74, 0x01, 0x00,
+    0x00, 0x00, 0x75, 0x2F, 0x48, 0x8D, 0x4B, 0x44, 0x33, 0xD2, 0x41, 0xB8, 0x00, 0x01, 0x00, 0x00,
+    0xE8, -1,   -1,   -1,   -1,   0xC5, 0xF9, 0xEF, 0xC0, 0xC5, 0xF8, 0x11, 0x83, 0x44, 0x01, 0x00,
+    0x00, 0xC5, 0xF8, 0x11, 0x83, 0x50, 0x01, 0x00, 0x00, 0xC7, 0x83, 0x58, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0xF0, 0x42,
+};
+
+#define RI_BLOCK_SIZE         0x134
+#define RI_BLOCK_AFTER_DEV    4
+#define RI_DEADMAN_MS         2500u
+
+typedef char (__fastcall *ri_fn)(void *source, unsigned user, unsigned char *block);
+static ri_fn g_ri_method;
+static void **g_ri_slot;
+static volatile ri_fn g_ri_chained;
+static volatile LONG g_ri_locked;
+static volatile LONG64 g_ri_heartbeat;
+static int g_ri_hooked;   /* protected by g_ri_lock: our hook is installed in the ReadInput chain */
+static int g_ri_method_scanned;
+static uint64_t g_ri_next_try_ms;
+static CRITICAL_SECTION g_ri_lock;
+static CRITICAL_SECTION g_install_lock;
+
+static char __fastcall forge_read_input_hook(void *source, unsigned user, unsigned char *block) {
+    ri_fn ch = g_ri_chained;
+    ri_fn next = ch ? ch : g_ri_method;
+    char r = next(source, user, block);
+    uint64_t hb = (uint64_t)InterlockedCompareExchange64(&g_ri_heartbeat, 0, 0);
+    uint64_t now = GetTickCount64();
+    if (g_ri_locked && block && (now <= hb || (now - hb) < RI_DEADMAN_MS)) {
+        memset(block + RI_BLOCK_AFTER_DEV, 0, RI_BLOCK_SIZE - RI_BLOCK_AFTER_DEV);
+    }
+    return r;
+}
+
+static int ri_find_section(const uint8_t *base, const char *name, const uint8_t **start, size_t *size) {
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+    const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + dos->e_lfanew);
+    const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+    for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        if (strncmp((const char *)sec[i].Name, name, IMAGE_SIZEOF_SHORT_NAME) == 0) {
+            *start = base + sec[i].VirtualAddress;
+            *size = sec[i].Misc.VirtualSize;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int ri_module_bounds(const char *name, uintptr_t *lo, uintptr_t *hi) {
+    HMODULE mod = GetModuleHandleA(name);
+    if (!mod) return 0;
+    const uint8_t *base = (const uint8_t *)mod;
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+    const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + dos->e_lfanew);
+    *lo = (uintptr_t)base;
+    *hi = (uintptr_t)base + (uintptr_t)nt->OptionalHeader.SizeOfImage;
+    return 1;
+}
+
+static int ri_resolve(uint64_t now_ms) {
+    if (g_ri_slot && g_ri_method) return 1;
+    if (g_ri_next_try_ms && now_ms < g_ri_next_try_ms) return 0;
+    g_ri_next_try_ms = now_ms + 2000u;
+    const uint8_t *exe = (const uint8_t *)GetModuleHandleA(NULL);
+    const uint8_t *text = NULL, *rdata = NULL;
+    size_t text_sz = 0, rdata_sz = 0;
+    if (!exe || !ri_find_section(exe, ".text", &text, &text_sz) || !ri_find_section(exe, ".rdata", &rdata, &rdata_sz))
+        return 0;
+    if (!g_ri_method_scanned) {
+        g_ri_method_scanned = 1;
+        const size_t pat_len = sizeof RI_PATTERN / sizeof RI_PATTERN[0];
+        if (text_sz < pat_len) return 0;
+        const uint8_t *found = NULL;
+        for (size_t i = 0; i + pat_len <= text_sz; i++) {
+            int ok = 1;
+            for (size_t j = 0; j < pat_len; j++) {
+                if (RI_PATTERN[j] >= 0 && text[i + j] != (uint8_t)RI_PATTERN[j]) { ok = 0; break; }
+            }
+            if (ok) {
+                if (found) return 0; /* ambiguous */
+                found = text + i;
+            }
+        }
+        if (found) g_ri_method = (ri_fn)(uintptr_t)found;
+    }
+    if (!g_ri_method) return 0;
+    void **table = (void **)(((uintptr_t)rdata + 7u) & ~(uintptr_t)7u);
+    size_t entries = (rdata_sz > 8) ? (rdata_sz - 8) / sizeof(void *) : 0;
+    void **slot = NULL;
+    for (size_t i = 0; i < entries; i++) {
+        if (table[i] == (void *)(uintptr_t)g_ri_method || table[i] == (void *)forge_read_input_hook) {
+            if (slot) return 0;
+            slot = &table[i];
+        }
+    }
+    /* If FlyCam or TestInput currently holds the slot, check pure address bounds (no loader lock). */
+    if (!slot) {
+        uintptr_t fly_lo = 0, fly_hi = 0, tin_lo = 0, tin_hi = 0;
+        int has_fly = ri_module_bounds("mjolnir_flycam.dll", &fly_lo, &fly_hi);
+        int has_tin = ri_module_bounds("mjolnir_test_input.dll", &tin_lo, &tin_hi);
+        if (has_fly || has_tin) {
+            for (size_t i = 0; i < entries; i++) {
+                uintptr_t p = (uintptr_t)table[i];
+                int hit = (has_fly && p >= fly_lo && p < fly_hi) || (has_tin && p >= tin_lo && p < tin_hi);
+                if (hit) {
+                    if (slot) { slot = NULL; break; }
+                    slot = &table[i];
+                }
+            }
+        }
+    }
+    if (!slot) return 0;
+    g_ri_slot = slot;
+    return 1;
+}
+
+static void ri_set_lock(int want, uint64_t now_ms) {
+    EnterCriticalSection(&g_ri_lock);
+    if (want) {
+        InterlockedExchange64(&g_ri_heartbeat, (LONG64)now_ms);
+        if (!g_ri_hooked) {
+            if (!ri_resolve(now_ms)) { LeaveCriticalSection(&g_ri_lock); return; }
+            DWORD old = 0;
+            if (!VirtualProtect(g_ri_slot, sizeof(void *), PAGE_READWRITE, &old)) {
+                LeaveCriticalSection(&g_ri_lock);
+                return;
+            }
+            void *cur = *g_ri_slot;
+            if (cur != (void *)forge_read_input_hook) {
+                g_ri_chained = (ri_fn)(uintptr_t)cur;
+                if (InterlockedCompareExchangePointer(g_ri_slot, (void *)forge_read_input_hook, cur) == cur) {
+                    g_ri_hooked = 1;
+                }
+            } else {
+                g_ri_hooked = 1;
+            }
+            VirtualProtect(g_ri_slot, sizeof(void *), old, &old);
+        }
+        if (g_ri_hooked) InterlockedExchange(&g_ri_locked, 1);
+    } else {
+        InterlockedExchange(&g_ri_locked, 0);
+        if (g_ri_hooked && g_ri_slot && g_ri_chained) {
+            DWORD old = 0;
+            if (VirtualProtect(g_ri_slot, sizeof(void *), PAGE_READWRITE, &old)) {
+                /* Atomic CAS: only unhook if we are still top of the chain. If FlyCam
+                   stacked on top of us, keep g_ri_hooked=1 & g_ri_chained intact so
+                   re-locking never forms a cycle (forge -> flycam -> forge). */
+                if (InterlockedCompareExchangePointer(g_ri_slot, (void *)(uintptr_t)g_ri_chained,
+                                                      (void *)forge_read_input_hook) == (void *)forge_read_input_hook) {
+                    g_ri_hooked = 0;
+                }
+                VirtualProtect(g_ri_slot, sizeof(void *), old, &old);
+            }
+        }
+    }
+    LeaveCriticalSection(&g_ri_lock);
+}
 
 #define PROPS_SIZE_SNAP 0x1c      // PROPS_SIZE, defined with the properties below
 
@@ -261,6 +508,7 @@ typedef struct {
     unsigned tick;
     int player;      // -1: no local player with a unit
     int editing;
+    int is_client;
     uint32_t held, cursor;
     float distance;
     char held_tag[160], cursor_tag[160];
@@ -273,13 +521,39 @@ typedef struct {
     // The target's Forge properties (the held object, else the one under the
     // cursor), when it belongs to the map variant.
     int budget, spent; // the map variant's budget (0: none) and what is spent
+    int axes_mode;     // 0: global, 1: local
+    int megalo_triggers;
+    int settling_count;
     int props;       // 0: no target, or not a map-variant object
     int team, order, respawn, mp_type, label, channel, physics;
+    int symmetry, place_at_start, game_specific, unique_spawn, shortcut, color;
+    int spare_clips, tp_pass, location_name;
+    int shape_type;
+    float shape_w, shape_l, shape_top, shape_bot;
+    int has_pose;
+    float target_pos[3];    // Blam world units
+    float target_euler[3];  // yaw, pitch, roll in degrees
+    int target_flat, target_variant;
+    int target_quota_min, target_quota_max, target_quota_placed, target_quota_limit, target_price;
+    int label_count;
+    unsigned labels_version;
+    int var_valid;
+    int var_edit_mode, var_respawn, var_open_voice, var_requires_all;
+    int var_editor_invuln, var_editor_speed, var_editor_radar;
     float grid_m;
     int rotation_snap;
+    int lifted, phased;
+    int input_mode, pad_preset, pad_connected, rotating;
+    char aim[160];
     char label_name[64];
     uint8_t raw[PROPS_SIZE_SNAP];
 } snapshot_t;
+
+static char g_labels[256][64];
+static int g_label_count;
+static unsigned g_labels_version;
+static unsigned g_labels_published = ~0u;
+static char g_labels_path[MAX_PATH];
 
 static CRITICAL_SECTION g_lock;
 static snapshot_t g_snap;
@@ -325,6 +599,7 @@ static void derive_paths(HMODULE self) {
     snprintf(g_state_path, MAX_PATH, "%sforge_state.txt", g_dir);
     snprintf(g_status_path, MAX_PATH, "%sstatus.txt", g_dir);
     snprintf(g_palette_path, MAX_PATH, "%sforge_palette.txt", g_dir);
+    snprintf(g_labels_path, MAX_PATH, "%sforge_labels.txt", g_dir);
     snprintf(g_slots_path, MAX_PATH, "%s..\\slots.txt", g_dir);
     snprintf(g_layouts_dir, MAX_PATH, "%s..\\layouts\\", g_dir);
     snprintf(g_pack_inventory, MAX_PATH, "%s..\\..\\..\\MJOLNIRForgePacks\\installed.txt", g_dir);
@@ -413,11 +688,17 @@ static uint8_t *palette_entry(uint8_t *scenario, int palette, int entry) {
     return p ? block_element(*(uint32_t *)(p + PALETTE_ENTRIES + 4), entry, ENTRY_DWORDS) : NULL;
 }
 
-// The first variant's object of a palette entry: a tag index, -1 none.
-static uint32_t entry_tag(uint8_t *entry) {
-    if (!entry || *(int32_t *)(entry + ENTRY_VARIANTS) < 1) return 0xffffffffu;
-    uint8_t *variant = block_element(*(uint32_t *)(entry + ENTRY_VARIANTS + 4), 0, VARIANT_DWORDS);
+// A variant's object of a palette entry: a tag index, -1 none.
+static uint32_t entry_variant_tag(uint8_t *entry, int variant_index) {
+    if (!entry) return 0xffffffffu;
+    int count = *(int32_t *)(entry + ENTRY_VARIANTS);
+    if (variant_index < 0 || variant_index >= count || variant_index >= 32) return 0xffffffffu;
+    uint8_t *variant = block_element(*(uint32_t *)(entry + ENTRY_VARIANTS + 4), variant_index, VARIANT_DWORDS);
     return variant ? *(uint32_t *)(variant + VARIANT_TAG) : 0xffffffffu;
+}
+
+static uint32_t entry_tag(uint8_t *entry) {
+    return entry_variant_tag(entry, 0);
 }
 
 // The palette MJOLNIR's level bake wrote before Forge could place: one
@@ -536,25 +817,40 @@ static void read_palettes(void) {
         if (palettes > MAX_PALETTES) palettes = MAX_PALETTES;
         for (int p = 0; p < palettes; p++) {
             uint8_t *palette = block_element(*(uint32_t *)(scenario + SCENARIO_PALETTES + 4), p, PALETTE_DWORDS);
-            int entries = palette ? *(int32_t *)(palette + PALETTE_ENTRIES) : 0;
+            if (!palette || (*(uint16_t *)(palette + PALETTE_FLAGS) & 1u)) continue; // hidden palette
+            uint32_t pal_sid = *(uint32_t *)(palette + PALETTE_NAME_SID);
+            int entries = *(int32_t *)(palette + PALETTE_ENTRIES);
             if (entries > MAX_ENTRIES) entries = MAX_ENTRIES;
             for (int e = 0; e < entries && count < MAX_ROWS; e++) {
-                uint32_t tag = entry_tag(palette_entry(scenario, p, e));
-                if (tag == 0xffffffffu) continue;
-                palette_row_t *row = &rows[count++];
-                memset(row, 0, sizeof *row);
-                row->palette = (uint8_t)p;
-                row->entry = (uint8_t)e;
-                tag_name(tag, row->tag, sizeof row->tag, row->group);
-                pack_tag_path(tag, row->path, sizeof row->path);
-                g_phased += phase_in_forge(tag, row->group);
-                row->placeable = g_can_create(tag, NULL) != 0;
                 uint8_t *pe = palette_entry(scenario, p, e);
-                row->maximum = *(int32_t *)(pe + ENTRY_MAX_ALLOWED);
-                row->price = *(int32_t *)(pe + ENTRY_PRICE);
+                if (!pe) continue;
+                int vcount = *(int32_t *)(pe + ENTRY_VARIANTS);
+                if (vcount < 1) continue;
+                if (vcount > 32) vcount = 32;
                 uint8_t *mv = (uint8_t *)g_mv_live();
                 int flat = g_mv_flat(NULL, (uint32_t)p, (uint32_t)e);
-                row->placed = mv && flat >= 0 && flat < 256 ? mv[MV_QUOTAS + flat * 3 + 2] : 0;
+                int32_t qmin = mv && flat >= 0 && flat < 256 ? mv[MV_QUOTAS + flat * 3 + 0] : 0;
+                int32_t qmax = mv && flat >= 0 && flat < 256 ? mv[MV_QUOTAS + flat * 3 + 1] : 0;
+                int32_t placed = mv && flat >= 0 && flat < 256 ? mv[MV_QUOTAS + flat * 3 + 2] : 0;
+                for (int v = 0; v < vcount && count < MAX_ROWS; v++) {
+                    uint32_t tag = entry_variant_tag(pe, v);
+                    if (tag == 0xffffffffu) continue;
+                    palette_row_t *row = &rows[count++];
+                    memset(row, 0, sizeof *row);
+                    row->palette = (uint8_t)p;
+                    row->entry = (uint8_t)e;
+                    row->variant = (uint8_t)v;
+                    row->palette_sid = pal_sid;
+                    tag_name(tag, row->tag, sizeof row->tag, row->group);
+                    pack_tag_path(tag, row->path, sizeof row->path);
+                    g_phased += phase_in_forge(tag, row->group);
+                    row->placeable = g_can_create(tag, NULL) != 0;
+                    row->maximum = *(int32_t *)(pe + ENTRY_MAX_ALLOWED);
+                    row->price = *(int32_t *)(pe + ENTRY_PRICE);
+                    row->placed = placed;
+                    row->quota_min = qmin;
+                    row->quota_max = qmax;
+                }
             }
         }
     }
@@ -627,12 +923,41 @@ static int local_player(uint8_t *tls) {
 }
 
 static void send(int player, uint16_t type, const void *payload, size_t size) {
-    __declspec(align(16)) uint8_t request[0x40]; // the encoder finds request 5's block at (+9) & ~1
+    __declspec(align(16)) uint8_t request[0x40]; // the encoder finds request 5's block at (+9) & ~1 == +0x08
     memset(request, 0, sizeof request);
-    memcpy(request, payload, size);
+    if (size > 0x38) size = 0x38;
+    if (payload && size) memcpy(request, payload, size);
     *(uint32_t *)(request + 0x38) = (uint32_t)player;
     *(uint16_t *)(request + 0x3c) = type;
     g_send(request);
+}
+
+// Send Request 5 (Set Object Properties) natively over 0x4074c0 -> local queue
+// kind 0xb / net event 0x3e with ForgeObjectProperties at req + 0x08.
+static void send_properties(int player, uint32_t target, const uint8_t block[FORGE_PROPS_SIZE]) {
+    uint8_t payload[FORGE_REQ5_PAYLOAD_SIZE];
+    forge_pack_req5_properties(payload, target, block);
+    send(player, REQ_SET_PROPERTIES, payload, sizeof payload);
+}
+
+// Active sandbox game-variant payload pointer (`c_game_engine_sandbox_variant`,
+// 0xf890 bytes, vtable RVA_SANDBOX_VAR_VTBL at +0), or NULL if not in sandbox.
+static uint8_t *active_sandbox_variant(void) {
+    if (!g_base) return NULL;
+    uint8_t *sv = *(uint8_t **)(g_base + RVA_ACTIVE_SANDBOX);
+    if (!sv || *(void **)sv != (void *)(g_base + RVA_SANDBOX_VAR_VTBL)) return NULL;
+    return sv;
+}
+
+static uint8_t *options_sandbox_variant(uint8_t *tls) {
+    if (!tls || !g_base) return NULL;
+    uint8_t *options = *(uint8_t **)(tls + TLS_GAME_OPTIONS);
+    if (!options) return NULL;
+    uint8_t *gv = options + OPTIONS_GAME_VARIANT;
+    if (*(uint32_t *)gv != 1u) return NULL;
+    uint8_t *payload = gv + 4;
+    if (*(void **)payload != (void *)(g_base + RVA_SANDBOX_VAR_VTBL)) return NULL;
+    return payload;
 }
 
 // ---- Layouts ------------------------------------------------------------------------
@@ -1277,6 +1602,7 @@ static void revert_ask(void) {
 }
 
 static void layout_revert(uint8_t *tls) {
+    g_revert_confirm.armed = 0;
     char code[64], path[MAX_PATH];
     uint8_t *mv = (uint8_t *)g_mv_live();
     if (!mv || !running_code(code, sizeof code)) {
@@ -1472,17 +1798,10 @@ static void edit_property(uint8_t *tls, int player, uint32_t target, LONG which,
         memcpy(carried, block, sizeof block);
         return;
     }
-    // Request 5 itself does not survive the trip through the simulation's
-    // event queue intact: sent with respawn 45, the entry came back with 45
-    // in its flags and the fields before them zeroed (2026-11-01). On the
-    // host the DLL already runs where the queue's consumer does, so it calls
-    // the applier the consumer would (0x3071e0): the same permission check
-    // (0x307390), the same write into the entry, the same resend to the
-    // session (0x32e870).
-    // The applier takes the player's handle (salt << 16 | index): it checks
-    // the holder of the object against it.
-    int handle = player_handle(tls, player);
-    if (handle != -1) g_apply_properties((uint32_t)handle, target, block);
+    // Request 5 works natively through 0x4074c0 -> local event queue kind 0xb
+    // and net event 0x3e when ForgeObjectProperties (0x1c B) is packed at
+    // req + 0x08 (leaving +0x04..+0x07 zero after u32 object at +0x00).
+    send_properties(player, target, block);
 }
 
 // ---- Objects without physics: placed, carried and dropped by the DLL ----------------
@@ -1527,7 +1846,7 @@ static struct {
     __declspec(align(16)) uint8_t props[PROPS_SIZE];
     char tag[96], group[5];
 } g_carry;
-static float g_yaw;                  // radians, for what is carried or placed next
+static float g_yaw, g_pitch, g_roll; // radians, for what is carried or placed next
 
 // Whether the editor's grab can drag `handle`: the chain 0x306890 follows
 // from object +0xcc, through the global array at 0x10ccc90 (0xc0-byte
@@ -1573,13 +1892,14 @@ static int placement_point(const float point[3], float out[3]) {
     return 1;
 }
 
-// Make a palette entry's object at `point`, facing `yaw`, and give it
+// Make a palette entry's object at `point`, facing (yaw, pitch, roll), and give it
 // `props` when set. The object, or -1 (`why` says).
-static uint32_t place_entry(int player_handle, uint32_t palette, uint32_t entry, uint32_t variant, const float point[3],
-                            float yaw, const uint8_t *props, const char **why) {
+static uint32_t place_entry_3axis(int player_handle, uint32_t palette, uint32_t entry, uint32_t variant,
+                                  const float point[3], float yaw, float pitch, float roll,
+                                  const uint8_t *props, const char **why) {
     uint8_t *mv = (uint8_t *)g_mv_live();
     uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
-    uint32_t tag = scenario ? entry_tag(palette_entry(scenario, (int)palette, (int)entry)) : 0xffffffffu;
+    uint32_t tag = scenario ? entry_variant_tag(palette_entry(scenario, (int)palette, (int)entry), (int)variant) : 0xffffffffu;
     float spot[3];
     *why = NULL;
     if (!mv || tag == 0xffffffffu) {
@@ -1594,7 +1914,8 @@ static uint32_t place_entry(int player_handle, uint32_t palette, uint32_t entry,
         *why = "the map cannot place another here";
         return 0xffffffffu;
     }
-    float forward[3] = {cosf(yaw), sinf(yaw), 0.0f}, up[3] = {0.0f, 0.0f, 1.0f};
+    float forward[3], left[3], up[3];
+    forge_basis_from_euler(yaw, pitch, roll, forward, left, up);
     int index = g_mv_add_entry(mv, palette, entry, variant, spot, forward, up);
     if (index < 0) {
         *why = "the map variant is full";
@@ -1611,7 +1932,7 @@ static uint32_t place_entry(int player_handle, uint32_t palette, uint32_t entry,
     }
     g_mv_quota_add(mv, g_mv_flat(NULL, palette, entry));
     if (props) g_apply_properties((uint32_t)player_handle, object, props);
-    g_mv_entry_dirty((uint32_t)index, 4);
+    g_mv_entry_dirty((uint32_t)index, 7);
     return object;
 }
 
@@ -1743,10 +2064,78 @@ static uint32_t soft_target(uint8_t *tls, int player, const float point[3]) {
     return best;
 }
 
-// The facing of an entry as a yaw.
-static float entry_yaw(const uint8_t *e) {
-    const float *f = (const float *)(e + MV_ENTRY_FORWARD);
-    return atan2f(f[1], f[0]);
+// Apply a 3-axis pose (position + forward/left/up) to the current target:
+// - Carried marker: updates g_yaw/g_pitch/g_roll.
+// - Held physics object: sends native Request 11 (SetHeldTransform).
+// - Unheld targeted object on host: uses the same safe pose path as finish_grid_drop.
+static int apply_target_transform(uint8_t *tls, int player, uint32_t held, uint32_t cursor,
+                                  const float pos[3], const float forward[3], const float left[3], const float up[3]) {
+    uint8_t *mv = (uint8_t *)g_mv_live();
+    if (!mv) return 0;
+    const float *bounds = (const float *)(mv + MV_BOUNDS);
+    if (g_carry.active) {
+        forge_euler_from_basis(forward, up, &g_yaw, &g_pitch, &g_roll);
+        return 1;
+    }
+    if (held != 0xffffffffu) {
+        float clamped[3];
+        for (int k = 0; k < 3; k++) {
+            float lo = bounds[k * 2], hi = bounds[k * 2 + 1];
+            clamped[k] = pos[k] < lo ? lo : pos[k] > hi ? hi : pos[k];
+        }
+        uint8_t payload[0x38];
+        if (!forge_pack_req11_transform(payload, held, clamped, forward, left, up)) return 0;
+        send(player, REQ_SET_HELD_TRANSFORM, payload, sizeof payload);
+        return 1;
+    }
+    if (cursor == 0xffffffffu) return 0;
+    if (is_client(tls)) {
+        note("hold the object to edit coordinates as a client");
+        return 0;
+    }
+    uint8_t *g = *(uint8_t **)(tls + TLS_ENGINE_GLOBALS);
+    for (int p = 0; p < 16; p++) {
+        uint8_t *ps = g + G_EDITOR_STATE + (size_t)p * EDITOR_STRIDE;
+        if (*(uint32_t *)(ps + EDITOR_HELD) == cursor) {
+            note("another player is holding that object");
+            return 0;
+        }
+    }
+    uint8_t *object = object_data(tls, cursor);
+    uint8_t *entry = object_entry(tls, mv, cursor);
+    if (!object || !entry) return 0;
+    if (*(uint32_t *)(object + 0x14) != 0xffffffffu) {
+        note("cannot move an attached object");
+        return 0;
+    }
+    int mv_idx = *(int16_t *)(object + OBJECT_MV_ENTRY);
+    if (mv_idx < 0 || mv_idx >= MV_ENTRIES) return 0;
+    float np[3], nf[3], nu[3];
+    memcpy(np, pos, 12);
+    memcpy(nf, forward, 12);
+    memcpy(nu, up, 12);
+    if (!forge_pose_in_bounds(np, nf, nu, bounds)) {
+        note("transform refused: outside map bounds");
+        return 0;
+    }
+    g_object_pre_move(cursor, np, nf, nu);
+    if (!forge_pose_in_bounds(np, nf, nu, bounds)) {
+        note("transform refused: invalid adjusted pose");
+        return 0;
+    }
+    if (!g_object_set_pose(cursor, np, nf, nu, NULL, 1, 1, 0, 0)) {
+        note("transform refused");
+        return 0;
+    }
+    g_object_modified(cursor);
+    g_object_origin(cursor, np);
+    g_object_axes(cursor, nf, nu);
+    if (!forge_pose_in_bounds(np, nf, nu, bounds)) return 0;
+    memcpy(entry + MV_ENTRY_POSITION, np, 12);
+    memcpy(entry + MV_ENTRY_FORWARD, nf, 12);
+    memcpy(entry + MV_ENTRY_FORWARD + 12, nu, 12);
+    g_mv_entry_dirty((uint32_t)mv_idx, 2);
+    return 1;
 }
 
 // ---- The simulation-thread side ---------------------------------------------------
@@ -1780,14 +2169,13 @@ static void act(uint8_t *tls, int player, LONG commands) {
         }
     }
 
-    // On a fireteam client only the engine's own requests (toggle, grab and
-    // drop of what it can drag, delete, place and duplicate weapons, vehicles
-    // and equipment) and saving the layout it sees; the rest is the host's.
-    // Above all a client never asks the host to grab, place or copy a marker:
-    // the host's engine would run the grab that faults on one.
+    // On a fireteam client, native requests (toggle, grab/drop of physics
+    // objects, delete, place/duplicate weapons/vehicles/equipment, Request 5
+    // properties, Request 6 quota, Request 7/8/9/13/14) travel via net event
+    // 0x3e. Only direct host-memory operations (layouts, grid drop, markers)
+    // stay host-only.
     if (is_client(tls)) {
-        const LONG host_only = CMD_LOAD | CMD_REVERT | CMD_TEAM | CMD_LABEL | CMD_RESPAWN | CMD_ORDER |
-                               CMD_ROTATE_LEFT | CMD_ROTATE_RIGHT | CMD_CHANNEL | CMD_PHYSICS | CMD_GRID | CMD_ROTATION_SNAP;
+        const LONG host_only = CMD_LOAD | CMD_REVERT | CMD_REVERT_CONFIRMED | CMD_ROTATE_LEFT | CMD_ROTATE_RIGHT | CMD_GRID;
         if (commands & host_only) note("only the host can do that in a fireteam Forge game");
         commands &= ~host_only;
         if ((commands & CMD_GRAB) && held == 0xffffffffu && cursor != 0xffffffffu && !has_physics(tls, cursor)) {
@@ -1894,14 +2282,17 @@ static void act(uint8_t *tls, int player, LONG commands) {
         }
     }
     if ((commands & CMD_GRAB) && g_carry.active) {
-        // Drop what the DLL carries: make it again at the cursor.
+        // Drop what the DLL carries: make it again at the cursor with 3-axis orientation.
         const char *why;
-        uint32_t made = place_entry(me, g_carry.palette, g_carry.entry, g_carry.variant,
-                                    (const float *)(state + EDITOR_POINT), g_yaw, g_carry.props, &why);
+        uint32_t made = place_entry_3axis(me, g_carry.palette, g_carry.entry, g_carry.variant,
+                                          (const float *)(state + EDITOR_POINT), g_yaw, g_pitch, g_roll,
+                                          g_carry.props, &why);
         if (made == 0xffffffffu) {
             note("cannot drop %s: %s", g_carry.tag, why);
         } else {
             g_carry.active = 0;
+            g_pitch = 0.0f;
+            g_roll = 0.0f;
             note("released");
         }
         commands &= ~CMD_GRAB;
@@ -1917,7 +2308,9 @@ static void act(uint8_t *tls, int player, LONG commands) {
             g_carry.variant = e[MV_ENTRY_VARIANT];
             memcpy(g_carry.props, e + MV_ENTRY_PROPS, PROPS_SIZE);
             object_tag_name(tls, cursor, g_carry.tag, sizeof g_carry.tag, g_carry.group);
-            g_yaw = entry_yaw(e);
+            forge_euler_from_basis((const float *)(e + MV_ENTRY_FORWARD),
+                                   (const float *)(e + MV_ENTRY_FORWARD + 12),
+                                   &g_yaw, &g_pitch, &g_roll);
             g_carry.active = 1;
             send(player, REQ_DELETE, &cursor, 4);
             note("grabbed");
@@ -1926,6 +2319,8 @@ static void act(uint8_t *tls, int player, LONG commands) {
     }
     if ((commands & CMD_DELETE) && g_carry.active) {
         g_carry.active = 0;
+        g_pitch = 0.0f;
+        g_roll = 0.0f;
         note("deleted");
         commands &= ~CMD_DELETE;
     }
@@ -1937,8 +2332,11 @@ static void act(uint8_t *tls, int player, LONG commands) {
         if (e && palette_of_flat(*(int16_t *)(e + MV_ENTRY_PALETTE), &palette, &entry)) {
             __declspec(align(16)) uint8_t props[PROPS_SIZE];
             memcpy(props, e + MV_ENTRY_PROPS, PROPS_SIZE);
-            made = place_entry(me, palette, entry, e[MV_ENTRY_VARIANT], (const float *)(state + EDITOR_POINT),
-                               entry_yaw(e), props, &why);
+            float dy = 0.0f, dp = 0.0f, dr = 0.0f;
+            forge_euler_from_basis((const float *)(e + MV_ENTRY_FORWARD),
+                                   (const float *)(e + MV_ENTRY_FORWARD + 12), &dy, &dp, &dr);
+            made = place_entry_3axis(me, palette, entry, e[MV_ENTRY_VARIANT], (const float *)(state + EDITOR_POINT),
+                                     dy, dp, dr, props, &why);
         }
         if (made == 0xffffffffu) note("cannot duplicate: %s", why);
         else note("duplicated");
@@ -2002,7 +2400,7 @@ static void act(uint8_t *tls, int player, LONG commands) {
             note("this map has no Forge palette");
         } else {
             palette_row_t *row = &g_rows[g_selected];
-            uint32_t tag = entry_tag(palette_entry(scenario, row->palette, row->entry));
+            uint32_t tag = entry_variant_tag(palette_entry(scenario, row->palette, row->entry), row->variant);
             // The applier asks the same with the cursor point, which also
             // looks for room there (0x2cf130, sized by the tag's bounding
             // radius); ask first, so a refusal says so.
@@ -2015,9 +2413,9 @@ static void act(uint8_t *tls, int player, LONG commands) {
                 note("no room for %s there", row->tag);
             } else if (strcmp(row->group, "weap") && strcmp(row->group, "vehi") && strcmp(row->group, "eqip")) {
                 // Not something the editor can drag (see "Objects without
-                // physics"): placed where the cursor is, facing g_yaw.
+                // physics"): placed where the cursor is, facing g_yaw/pitch/roll.
                 const char *why;
-                if (place_entry(me, row->palette, row->entry, 0, spot, g_yaw, NULL, &why) == 0xffffffffu)
+                if (place_entry_3axis(me, row->palette, row->entry, row->variant, spot, g_yaw, g_pitch, g_roll, NULL, &why) == 0xffffffffu)
                     note("cannot place %s: %s", row->tag, why);
                 else
                     note("placed %s", row->tag);
@@ -2026,19 +2424,18 @@ static void act(uint8_t *tls, int player, LONG commands) {
                 // (0x306260 returns), so drop it first: requests apply in the
                 // order sent.
                 if (held != 0xffffffffu) {
-                    uint8_t release[5] = {0};
-                    memcpy(release, &held, 4);
+                    uint8_t release[5];
+                    forge_pack_req4_release(release, held, 0);
                     send(player, REQ_RELEASE, release, sizeof release);
                 }
                 // Palette, entry and variant (4, 8 and 5 bits on the wire),
                 // then the point: the engine creates the object there and
                 // grabs it.
-                uint32_t fields[3] = {row->palette, row->entry, 0};
                 uint8_t payload[24];
-                memcpy(payload, fields, sizeof fields);
-                memcpy(payload + 12, spot, 12);
-                send(player, REQ_PLACE, payload, sizeof payload);
-                note("placed %s", row->tag);
+                if (forge_pack_req0_place(payload, row->palette, row->entry, row->variant, spot)) {
+                    send(player, REQ_PLACE, payload, sizeof payload);
+                    note("placed %s", row->tag);
+                }
             }
         }
     }
@@ -2054,6 +2451,544 @@ static void act(uint8_t *tls, int player, LONG commands) {
         if (commands & CMD_FARTHER) d += DISTANCE_STEP;
         *distance = d < DISTANCE_MIN ? DISTANCE_MIN : d > DISTANCE_MAX ? DISTANCE_MAX : d;
     }
+    if (commands & (CMD_PLACE | CMD_DELETE | CMD_DUPLICATE)) g_rescan = 0;
+}
+
+static int check_door_clear(uint8_t *tls, uint32_t target) {
+    if (is_client(tls)) return 1;
+    typedef int (*doors_close_fn)(uint32_t);
+    HMODULE lobby = GetModuleHandleA("mjolnir_lobby.dll");
+    doors_close_fn close_doors = lobby ? (doors_close_fn)GetProcAddress(lobby, "mjolnir_forge_doors_close_for_edit") : NULL;
+    if (close_doors && !close_doors(target)) {
+        note("clear the doorway before editing its raised panel");
+        return 0;
+    }
+    return 1;
+}
+
+static void act_one_action(uint8_t *tls, int player, const forge_action_t *a) {
+    uint8_t *g = *(uint8_t **)(tls + TLS_ENGINE_GLOBALS);
+    uint8_t *state = g + G_EDITOR_STATE + (size_t)player * EDITOR_STRIDE;
+    uint32_t held = *(uint32_t *)(state + EDITOR_HELD);
+    uint32_t cursor = *(uint32_t *)(state + EDITOR_CURSOR);
+    if (!object_data(tls, held)) held = 0xffffffffu;
+    if (!object_data(tls, cursor)) cursor = 0xffffffffu;
+    int editing = g_is_editing((uint32_t)player) != 0;
+    if (cursor == 0xffffffffu && editing) cursor = soft_target(tls, player, (const float *)(state + EDITOR_POINT));
+    uint32_t target = held != 0xffffffffu ? held : cursor;
+    uint8_t *mv = (uint8_t *)g_mv_live();
+
+    if (a->kind == FA_SET_PAD_PRESET) {
+        if (a->i0 == FORGE_PAD_HYBRID || a->i0 == FORGE_PAD_REACH) {
+            g_pad.preset = a->i0;
+            note("controller %s", a->i0 == FORGE_PAD_REACH ? "reach classic" : "hybrid");
+        }
+        return;
+    }
+    if (a->kind == FA_SELECT_PALETTE) {
+        if (a->i0 >= 0 && a->i0 < g_row_count) {
+            g_selected = a->i0;
+            if (a->i1) {
+                if (editing) act(tls, player, CMD_PLACE);
+                else note("not in the monitor");
+            }
+        }
+        return;
+    }
+    if (a->kind == FA_SET_VARIANT_OPTION) {
+        if (is_client(tls)) { note("only the host can change session Forge options"); return; }
+        uint8_t *sv = active_sandbox_variant();
+        uint8_t *opt_sv = options_sandbox_variant(tls);
+        if (!sv && !opt_sv) { note("sandbox variant not active"); return; }
+        int ok = 0;
+        if (sv) ok |= forge_sandbox_tail_apply(sv + SANDBOX_TAIL_OFFSET, a->i0, a->i1);
+        if (opt_sv && opt_sv != sv) ok |= forge_sandbox_tail_apply(opt_sv + SANDBOX_TAIL_OFFSET, a->i0, a->i1);
+        if (ok) note("forge option updated");
+        else note("invalid forge option value");
+        return;
+    }
+    if (a->kind == FA_NEW_ROUND) {
+        send(player, REQ_START_NEW_ROUND, NULL, 0);
+        note("starting new round");
+        return;
+    }
+    if (!editing) {
+        note("not in the monitor");
+        return;
+    }
+
+    switch (a->kind) {
+    case FA_SET_PROPERTY: {
+        uint8_t *props = g_carry.active ? g_carry.props : object_props(tls, mv, target);
+        if (!props) {
+            note(target == 0xffffffffu ? "nothing targeted" : "that object has no Forge properties");
+            return;
+        }
+        if (a->field == FPROP_PHYSICS && !g_carry.active && !check_door_clear(tls, target)) return;
+        __declspec(align(16)) uint8_t block[FORGE_PROPS_SIZE];
+        memcpy(block, props, sizeof block);
+        int ok = 1;
+        char lname[64];
+        switch (a->field) {
+        case FPROP_TEAM:
+            ok = forge_prop_set_team(block, a->i0);
+            if (ok) note("team %s", forge_team_name_full(a->i0));
+            break;
+        case FPROP_LABEL: {
+            int max_l = mv ? label_count(mv) : 0;
+            if (a->i0 < -1 || a->i0 >= max_l) { ok = 0; break; }
+            forge_prop_write_i16(block, FORGE_PROP_LABEL, (int16_t)a->i0);
+            if (mv) label_name(mv, a->i0, lname, sizeof lname);
+            else lname[0] = '\0';
+            note("label %s", a->i0 < 0 ? "none" : lname[0] ? lname : "(unnamed)");
+            break;
+        }
+        case FPROP_RESPAWN:
+            if (a->i0 < 0 || a->i0 > 255) { ok = 0; break; }
+            block[FORGE_PROP_RESPAWN] = (uint8_t)a->i0;
+            note("respawn %d s", a->i0);
+            break;
+        case FPROP_ORDER:
+            if (a->i0 < -128 || a->i0 > 127) { ok = 0; break; }
+            block[FORGE_PROP_ORDER] = (uint8_t)(int8_t)a->i0;
+            note("spawn order %d", a->i0);
+            break;
+        case FPROP_PHYSICS:
+            if (a->i0 < 0 || a->i0 > 2) { ok = 0; break; }
+            forge_prop_set_physics(block, a->i0);
+            note("physics %s", forge_physics_name(a->i0));
+            break;
+        case FPROP_SYMMETRY:
+            if (a->i0 < 0 || a->i0 > 2) { ok = 0; break; }
+            forge_prop_set_symmetry(block, a->i0);
+            note("symmetry %s", forge_symmetry_name(a->i0));
+            break;
+        case FPROP_PLACE_AT_START:
+            forge_prop_set_place_at_start(block, a->i0 != 0);
+            note("place at start %s", a->i0 ? "yes" : "no");
+            break;
+        case FPROP_GAME_SPECIFIC:
+            forge_prop_set_game_specific(block, a->i0 != 0);
+            note("game specific %s", a->i0 ? "yes" : "no");
+            break;
+        case FPROP_UNIQUE_SPAWN:
+            forge_prop_set_unique_spawn(block, a->i0 != 0);
+            note("unique spawn %s", a->i0 ? "yes" : "no");
+            break;
+        case FPROP_SHORTCUT:
+            forge_prop_set_shortcut(block, a->i0 != 0);
+            note("shortcut %s", a->i0 ? "yes" : "no");
+            break;
+        case FPROP_COLOR:
+            ok = forge_prop_set_color(block, a->i0);
+            if (ok) note(a->i0 < 0 ? "color default" : "color %d", a->i0);
+            break;
+        case FPROP_SPARE_CLIPS:
+            ok = forge_prop_set_spare_clips(block, a->i0);
+            if (ok) note("spare clips %d", a->i0);
+            else note("spare clips needs a weapon");
+            break;
+        case FPROP_TP_CHANNEL:
+            ok = forge_prop_set_teleporter_channel(block, a->i0);
+            if (ok) note("channel %s", forge_channel_name((unsigned)a->i0));
+            else note("channel needs a teleporter");
+            break;
+        case FPROP_TP_PASS_MASK:
+            ok = forge_prop_set_teleporter_passability(block, a->i0);
+            if (ok) note("teleporter passability updated");
+            else note("passability needs a teleporter");
+            break;
+        case FPROP_TP_PASS_TOGGLE_BIT:
+            ok = forge_prop_toggle_teleporter_pass_bit(block, a->i0);
+            if (ok) note("teleporter passability updated");
+            else note("passability needs a teleporter");
+            break;
+        case FPROP_LOCATION_NAME:
+            ok = forge_prop_set_location_name(block, a->i0);
+            if (ok) note(a->i0 < 0 ? "location none" : "location %d", a->i0);
+            else note("location needs a named location area");
+            break;
+        default:
+            ok = 0;
+            break;
+        }
+        if (!ok) return;
+        if (g_carry.active) memcpy(g_carry.props, block, sizeof block);
+        else send_properties(player, target, block);
+        break;
+    }
+    case FA_SET_SHAPE: {
+        uint8_t *props = g_carry.active ? g_carry.props : object_props(tls, mv, target);
+        if (!props) {
+            note(target == 0xffffffffu ? "nothing targeted" : "that object has no Forge properties");
+            return;
+        }
+        __declspec(align(16)) uint8_t block[FORGE_PROPS_SIZE];
+        memcpy(block, props, sizeof block);
+        if (!forge_prop_set_shape(block, a->i0, a->f[0], a->f[1], a->f[2], a->f[3])) {
+            note("invalid shape");
+            return;
+        }
+        if (g_carry.active) memcpy(g_carry.props, block, sizeof block);
+        else send_properties(player, target, block);
+        note("shape %s", forge_shape_name(a->i0));
+        break;
+    }
+    case FA_SET_QUOTA: {
+        if (!mv || target == 0xffffffffu || g_carry.active) {
+            note("aim at or hold an object to edit its quota");
+            return;
+        }
+        uint8_t *entry = object_entry(tls, mv, target);
+        if (!entry) { note("that object has no quota entry"); return; }
+        int flat = *(int16_t *)(entry + MV_ENTRY_PALETTE);
+        if (flat < 0 || flat >= 256) { note("that object has no palette quota"); return; }
+        uint32_t tag = tag_for_flat(flat);
+        if (tag == 0xffffffffu) { note("quota tag not found"); return; }
+        uint32_t pal = 0, ent = 0;
+        int max_allowed = 0, price = 0;
+        uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
+        if (scenario && palette_of_flat(flat, &pal, &ent)) {
+            uint8_t *pe = palette_entry(scenario, (int)pal, (int)ent);
+            if (pe) {
+                max_allowed = *(int32_t *)(pe + ENTRY_MAX_ALLOWED);
+                price = *(int32_t *)(pe + ENTRY_PRICE);
+            }
+        }
+        int old_max = mv[MV_QUOTAS + flat * 3 + 1];
+        int placed = mv[MV_QUOTAS + flat * 3 + 2];
+        int budget_total = *(int32_t *)(mv + MV_BUDGET);
+        int budget_spent = *(int32_t *)(mv + MV_BUDGET + 4);
+        uint8_t cmin = 0, cmax = 0;
+        if (!forge_quota_edit_validate(placed, old_max, max_allowed, price, budget_spent, budget_total,
+                                       a->i0, a->i1, &cmin, &cmax)) {
+            note("quota refused: over map budget");
+            return;
+        }
+        uint8_t p6[12];
+        forge_pack_req6_quota(p6, tag, cmin, cmax);
+        send(player, REQ_EDIT_QUOTA, p6, sizeof p6);
+        note("quota min %u max %u", cmin, cmax);
+        break;
+    }
+    case FA_SET_TRANSFORM:
+    case FA_NUDGE_TRANSFORM:
+    case FA_RESET_ROTATION: {
+        if (!g_carry.active && target == 0xffffffffu) {
+            note("nothing targeted");
+            return;
+        }
+        if (!g_carry.active && !check_door_clear(tls, target)) return;
+        float pos[3] = {0}, fwd[3] = {1, 0, 0}, left[3] = {0, 1, 0}, up[3] = {0, 0, 1};
+        if (g_carry.active) {
+            memcpy(pos, state + EDITOR_POINT, 12);
+            forge_basis_from_euler(g_yaw, g_pitch, g_roll, fwd, left, up);
+        } else if (held != 0xffffffffu) {
+            memcpy(fwd, state + EDITOR_HOLD_AXES, 12);
+            memcpy(left, state + EDITOR_HOLD_AXES + 12, 12);
+            memcpy(up, state + EDITOR_HOLD_AXES + 24, 12);
+            memcpy(pos, state + EDITOR_HOLD_POS, 12);
+        } else {
+            g_object_origin(cursor, pos);
+            g_object_axes(cursor, fwd, up);
+            forge_vec3_cross(up, fwd, left);
+            forge_vec3_normalize(left);
+        }
+        const float deg = 0.01745329252f;
+        if (a->kind == FA_RESET_ROTATION) {
+            forge_basis_from_euler(0.0f, 0.0f, 0.0f, fwd, left, up);
+            if (apply_target_transform(tls, player, held, cursor, pos, fwd, left, up))
+                note("orientation reset");
+        } else if (a->kind == FA_SET_TRANSFORM) {
+            if (g_carry.active && !(a->i0 & 2)) {
+                note("drop marker or move cursor to reposition");
+                return;
+            }
+            if (a->i0 & 1) { pos[0] = a->f[0]; pos[1] = a->f[1]; pos[2] = a->f[2]; }
+            if (a->i0 & 2) forge_basis_from_euler(a->f[3] * deg, a->f[4] * deg, a->f[5] * deg, fwd, left, up);
+            if (apply_target_transform(tls, player, held, cursor, pos, fwd, left, up))
+                note("coordinates updated");
+        } else {
+            int has_rot = fabsf(a->f[3]) > 1e-5f || fabsf(a->f[4]) > 1e-5f || fabsf(a->f[5]) > 1e-5f;
+            if (g_carry.active && !has_rot) {
+                note("drop marker or move cursor to reposition");
+                return;
+            }
+            pos[0] += a->f[0]; pos[1] += a->f[1]; pos[2] += a->f[2];
+            int local_mode = a->i0 >= 0 ? (a->i0 != 0) : (*(int32_t *)(state + EDITOR_AXES_MODE) != 0);
+            if (fabsf(a->f[3]) > 1e-5f) forge_basis_rotate_axis(fwd, left, up, 2, a->f[3] * deg, local_mode);
+            if (fabsf(a->f[4]) > 1e-5f) forge_basis_rotate_axis(fwd, left, up, 1, a->f[4] * deg, local_mode);
+            if (fabsf(a->f[5]) > 1e-5f) forge_basis_rotate_axis(fwd, left, up, 0, a->f[5] * deg, local_mode);
+            if (apply_target_transform(tls, player, held, cursor, pos, fwd, left, up))
+                note("pose nudged");
+        }
+        break;
+    }
+    case FA_DROP_FIXED: {
+        if (g_carry.active) {
+            int me = player_handle(tls, player);
+            __declspec(align(16)) uint8_t tmp[FORGE_PROPS_SIZE];
+            memcpy(tmp, g_carry.props, sizeof tmp);
+            // Match CU4 0x306d80: OR fixed (0x40) while preserving Phased (0x80).
+            tmp[FORGE_PROP_FLAGS] = (uint8_t)(tmp[FORGE_PROP_FLAGS] | FORGE_FLAG_PHYSICS_FIXED);
+            const char *why;
+            uint32_t made = place_entry_3axis(me, g_carry.palette, g_carry.entry, g_carry.variant,
+                                              (const float *)(state + EDITOR_POINT), g_yaw, g_pitch, g_roll,
+                                              tmp, &why);
+            if (made == 0xffffffffu) note("cannot drop %s: %s", g_carry.tag, why);
+            else {
+                g_carry.active = 0;
+                g_pitch = 0.0f;
+                g_roll = 0.0f;
+                note("released fixed");
+            }
+        } else if (held != 0xffffffffu) {
+            if (!check_door_clear(tls, held)) return;
+            if (g_grid && !is_client(tls)) {
+                g_pending_grid.active = 1;
+                g_pending_grid.ticks = 0;
+                g_pending_grid.object = held;
+                g_pending_grid.entry = *(int16_t *)(object_data(tls, held) + OBJECT_MV_ENTRY);
+                g_pending_grid.mv = mv;
+                g_pending_grid.layout_id = g_layout_id;
+                g_pending_grid.grid = g_grid;
+            }
+            uint8_t p4[5];
+            forge_pack_req4_release(p4, held, 1);
+            send(player, REQ_RELEASE, p4, sizeof p4);
+            note("released fixed");
+        } else {
+            note("nothing held");
+        }
+        break;
+    }
+    case FA_SET_AXES_MODE: {
+        int cur = *(int32_t *)(state + EDITOR_AXES_MODE) != 0;
+        uint8_t next = (uint8_t)(a->i0 < 0 ? !cur : (a->i0 != 0));
+        send(player, REQ_AXES_MODE, &next, 1);
+        note("axes %s", next ? "local" : "global");
+        break;
+    }
+    case FA_SET_MEGALO_TRIGGERS: {
+        int cur = g[G_MEGALO_TRIGGERS] != 0;
+        uint8_t next = (uint8_t)(a->i0 < 0 ? !cur : (a->i0 != 0));
+        send(player, REQ_MEGALO_TRIGGERS, &next, 1);
+        note("megalo scripts %s", next ? "on" : "off");
+        break;
+    }
+    case FA_DELETE_ALL_TYPE: {
+        if (!mv || target == 0xffffffffu || g_carry.active) {
+            note("target an object first");
+            return;
+        }
+        uint8_t *entry = object_entry(tls, mv, target);
+        if (!entry) { note("that object is not in the map variant"); return; }
+        int32_t flat = *(int16_t *)(entry + MV_ENTRY_PALETTE);
+        int32_t variant = (int32_t)(int8_t)entry[MV_ENTRY_VARIANT];
+        if (a->i0) {
+            int32_t label = (int32_t)forge_prop_read_i16(entry + MV_ENTRY_PROPS, FORGE_PROP_LABEL);
+            uint8_t p8[12];
+            if (!forge_pack_req8_delete_type(p8, flat, variant, label)) {
+                note("cannot bulk delete this object");
+                return;
+            }
+            send(player, REQ_DELETE_ALL_TYPE, p8, sizeof p8);
+        } else {
+            // Request 8 matches exact label (-1 means unlabelled only), so to
+            // delete all instances of (flat, variant) regardless of label, send
+            // one Request 8 per distinct label present on matching entries.
+            int saw_unlabelled = 0;
+            uint64_t seen[4] = {0, 0, 0, 0};
+            for (int i = 0; i < MV_ENTRIES; i++) {
+                const uint8_t *e = mv + MV_ENTRY_TABLE + (size_t)i * MV_ENTRY_STRIDE;
+                if (!(e[0] & 1)) continue;
+                if (*(const int16_t *)(e + MV_ENTRY_PALETTE) != flat) continue;
+                if ((int32_t)(int8_t)e[MV_ENTRY_VARIANT] != variant) continue;
+                int16_t lbl = forge_prop_read_i16(e + MV_ENTRY_PROPS, FORGE_PROP_LABEL);
+                if (lbl < 0) saw_unlabelled = 1;
+                else if (lbl < 256) seen[lbl >> 6] |= (1ull << (lbl & 63));
+            }
+            int sent = 0;
+            uint8_t p8[12];
+            if (saw_unlabelled && forge_pack_req8_delete_type(p8, flat, variant, -1)) {
+                send(player, REQ_DELETE_ALL_TYPE, p8, sizeof p8);
+                sent = 1;
+            }
+            for (int lbl = 0; lbl < 256; lbl++) {
+                if ((seen[lbl >> 6] & (1ull << (lbl & 63))) &&
+                    forge_pack_req8_delete_type(p8, flat, variant, lbl)) {
+                    send(player, REQ_DELETE_ALL_TYPE, p8, sizeof p8);
+                    sent = 1;
+                }
+            }
+            if (!sent) {
+                note("cannot bulk delete this object");
+                return;
+            }
+        }
+        note("deleted all of type");
+        break;
+    }
+    case FA_DELETE_ALL_PALETTE: {
+        uint32_t sid = 0;
+        if (a->i0 >= 0) {
+            uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
+            int palettes = scenario ? *(int32_t *)(scenario + SCENARIO_PALETTES) : 0;
+            if (a->i0 < palettes && a->i0 < MAX_PALETTES) {
+                uint8_t *pal = block_element(*(uint32_t *)(scenario + SCENARIO_PALETTES + 4), a->i0, PALETTE_DWORDS);
+                if (pal && !(*(uint16_t *)(pal + PALETTE_FLAGS) & 1u)) sid = *(uint32_t *)(pal + PALETTE_NAME_SID);
+            }
+        } else if (g_selected >= 0 && g_selected < g_row_count) {
+            sid = g_rows[g_selected].palette_sid;
+        }
+        uint8_t p9[4];
+        if (!forge_pack_req9_delete_palette(p9, sid)) {
+            note("no visible palette category selected");
+            return;
+        }
+        send(player, REQ_DELETE_ALL_PALETTE, p9, sizeof p9);
+        note("deleted all in category");
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+static void act_queue(uint8_t *tls, int player) {
+    uint64_t now = GetTickCount64();
+    for (int step = 0; step < FORGE_ACTION_QUEUE_CAP; step++) {
+        forge_action_t action;
+        EnterCriticalSection(&g_lock);
+        int have = forge_action_queue_pop(&g_actions, now, FORGE_ACTION_MAX_AGE_MS, &action);
+        LeaveCriticalSection(&g_lock);
+        if (!have) break;
+        act_one_action(tls, player, &action);
+        if (action.kind == FA_SET_QUOTA || action.kind == FA_DELETE_ALL_TYPE ||
+            action.kind == FA_DELETE_ALL_PALETTE || action.kind == FA_NEW_ROUND) {
+            g_rescan = 0;
+        }
+        // State-mutating async requests (Request 5 properties/shape, Request 11
+        // transform) are queued into CU4's local event queue and applied after
+        // this tick: stop at 1 per tick so back-to-back calls never read stale
+        // properties or pose before the prior request applies.
+        if (action.kind == FA_SET_PROPERTY || action.kind == FA_SET_SHAPE ||
+            action.kind == FA_SET_TRANSFORM || action.kind == FA_NUDGE_TRANSFORM ||
+            action.kind == FA_RESET_ROTATION) {
+            break;
+        }
+    }
+}
+
+static void refresh_labels(const uint8_t *mv) {
+    static char tmp[256][64];
+    int count = mv ? label_count(mv) : 0;
+    for (int i = 0; i < count; i++) label_name(mv, i, tmp[i], sizeof tmp[i]);
+    if (count != g_label_count || (count > 0 && memcmp(tmp, g_labels, (size_t)count * 64) != 0)) {
+        EnterCriticalSection(&g_lock);
+        g_label_count = count;
+        if (count > 0) memcpy(g_labels, tmp, (size_t)count * 64);
+        g_labels_version++;
+        LeaveCriticalSection(&g_lock);
+    }
+}
+
+static void poll_gamepad(uint8_t *tls, int player) {
+    uint64_t now = GetTickCount64();
+    const float sim_dt = 1.0f / 60.0f;
+    if (player < 0) {
+        InterlockedExchange(&g_pad_rotating, 0);
+        ri_set_lock(0, now);
+        return;
+    }
+    if (InterlockedExchange(&g_kbm_notify, 0)) g_pad.input_mode = FORGE_INPUT_KBM;
+    g_pad.preset = (int)g_pad_preset;
+    uint8_t *g = *(uint8_t **)(tls + TLS_ENGINE_GLOBALS);
+    uint8_t *state = g + G_EDITOR_STATE + (size_t)player * EDITOR_STRIDE;
+    int editing = g_is_editing((uint32_t)player) != 0;
+    uint32_t held = *(uint32_t *)(state + EDITOR_HELD);
+    uint32_t cursor = *(uint32_t *)(state + EDITOR_CURSOR);
+    if (!object_data(tls, held)) held = 0xffffffffu;
+    if (!object_data(tls, cursor)) cursor = 0xffffffffu;
+    if (cursor == 0xffffffffu && editing && held == 0xffffffffu && !g_carry.active)
+        cursor = soft_target(tls, player, (const float *)(state + EDITOR_POINT));
+    int holding = editing && (held != 0xffffffffu || g_carry.active);
+    int aiming = editing && !holding && (cursor != 0xffffffffu);
+    uint64_t cap_hb = (uint64_t)InterlockedCompareExchange64(&g_ui_capture_ms, 0, 0);
+    int ui_cap = g_ui_capture && (now <= cap_hb || (now - cap_hb) < RI_DEADMAN_MS);
+    if (!ui_cap && g_ui_capture) InterlockedExchange(&g_ui_capture, 0);
+
+    forge_pad_raw_t raw;
+    xinput_read(&raw);
+    forge_pad_out_t out;
+    forge_gamepad_step(&g_pad, &raw, now, sim_dt, editing, holding, aiming, ui_cap, &out);
+
+    InterlockedExchange(&g_pad_rotating, out.lock_camera ? 1 : 0);
+    ri_set_lock(ui_cap || out.lock_camera, now);
+
+    if (out.ui_event_count > 0) {
+        EnterCriticalSection(&g_lock);
+        for (int i = 0; i < out.ui_event_count; i++) forge_ui_ring_push(&g_ui_ring, out.ui_events[i]);
+        LeaveCriticalSection(&g_lock);
+    }
+
+    LONG cmds = 0;
+    if (out.commands & FGC_TOGGLE_MONITOR) cmds |= CMD_TOGGLE;
+    if (out.commands & FGC_GRAB) cmds |= CMD_GRAB;
+    if (out.commands & FGC_DELETE) cmds |= CMD_DELETE;
+    if (out.commands & FGC_DUPLICATE) cmds |= CMD_DUPLICATE;
+    if (out.commands & FGC_PHYSICS) cmds |= CMD_PHYSICS;
+    if (out.commands & FGC_GRID) cmds |= CMD_GRID;
+    if (out.commands & FGC_ROTATION_SNAP) cmds |= CMD_ROTATION_SNAP;
+    if (out.commands & FGC_ROTATE_LEFT) cmds |= CMD_ROTATE_LEFT;
+    if (out.commands & FGC_ROTATE_RIGHT) cmds |= CMD_ROTATE_RIGHT;
+    if (cmds) act(tls, player, cmds);
+
+    if (out.commands & FGC_DROP_FIXED) {
+        forge_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = FA_DROP_FIXED;
+        act_one_action(tls, player, &a);
+    }
+    if (out.commands & FGC_RESET_ROTATION) {
+        forge_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = FA_RESET_ROTATION;
+        act_one_action(tls, player, &a);
+    }
+    if (out.commands & FGC_TOGGLE_AXES) {
+        forge_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = FA_SET_AXES_MODE;
+        a.i0 = -1;
+        act_one_action(tls, player, &a);
+    }
+    int releasing = (out.commands & (FGC_GRAB | FGC_DROP_FIXED | FGC_DELETE)) != 0;
+    if (holding && !releasing && fabsf(out.dist_delta) > 1e-4f) {
+        float *distance = (float *)(state + EDITOR_DISTANCE);
+        float d = (*distance < DISTANCE_MIN ? DISTANCE_MIN : *distance) + out.dist_delta;
+        *distance = d < DISTANCE_MIN ? DISTANCE_MIN : d > DISTANCE_MAX ? DISTANCE_MAX : d;
+    }
+    if (out.has_analog_rot && !releasing &&
+        (fabsf(out.dyaw_deg) > 1e-4f || fabsf(out.dpitch_deg) > 1e-4f || fabsf(out.droll_deg) > 1e-4f)) {
+        float pos[3] = {0}, fwd[3] = {1, 0, 0}, left[3] = {0, 1, 0}, up[3] = {0, 0, 1};
+        if (g_carry.active) {
+            memcpy(pos, state + EDITOR_POINT, 12);
+            forge_basis_from_euler(g_yaw, g_pitch, g_roll, fwd, left, up);
+        } else if (held != 0xffffffffu) {
+            memcpy(fwd, state + EDITOR_HOLD_AXES, 12);
+            memcpy(left, state + EDITOR_HOLD_AXES + 12, 12);
+            memcpy(up, state + EDITOR_HOLD_AXES + 24, 12);
+            memcpy(pos, state + EDITOR_HOLD_POS, 12);
+        }
+        const float deg = 0.01745329252f;
+        int local_mode = *(int32_t *)(state + EDITOR_AXES_MODE) != 0;
+        if (fabsf(out.dyaw_deg) > 1e-4f) forge_basis_rotate_axis(fwd, left, up, 2, out.dyaw_deg * deg, local_mode);
+        if (fabsf(out.dpitch_deg) > 1e-4f) forge_basis_rotate_axis(fwd, left, up, 1, out.dpitch_deg * deg, local_mode);
+        if (fabsf(out.droll_deg) > 1e-4f) forge_basis_rotate_axis(fwd, left, up, 0, out.droll_deg * deg, local_mode);
+        if (g_carry.active || check_door_clear(tls, held))
+            apply_target_transform(tls, player, held, cursor, pos, fwd, left, up);
+    }
 }
 
 static void snapshot(uint8_t *tls, int player) {
@@ -2061,10 +2996,18 @@ static void snapshot(uint8_t *tls, int player) {
     memset(&s, 0, sizeof s);
     s.player = player;
     s.held = s.cursor = 0xffffffffu;
+    s.is_client = is_client(tls);
+    s.color = -1;
+    s.location_name = -1;
+    s.target_flat = -1;
+    s.target_variant = -1;
     if (player >= 0) {
         uint8_t *g = *(uint8_t **)(tls + TLS_ENGINE_GLOBALS);
         uint8_t *state = g + G_EDITOR_STATE + (size_t)player * EDITOR_STRIDE;
         s.editing = g_is_editing((uint32_t)player) != 0;
+        s.axes_mode = *(int32_t *)(state + EDITOR_AXES_MODE) != 0;
+        s.megalo_triggers = g[G_MEGALO_TRIGGERS] != 0;
+        s.settling_count = *(int32_t *)(g + G_SETTLING_COUNT);
         s.held = *(uint32_t *)(state + EDITOR_HELD);
         s.cursor = *(uint32_t *)(state + EDITOR_CURSOR);
         if (!object_data(tls, s.held)) s.held = 0xffffffffu;
@@ -2081,28 +3024,103 @@ static void snapshot(uint8_t *tls, int player) {
         if (mv) {
             s.budget = *(int32_t *)(mv + MV_BUDGET);
             s.spent = *(int32_t *)(mv + MV_BUDGET + 4);
+            refresh_labels(mv);
+            s.label_count = g_label_count;
+            s.labels_version = g_labels_version;
         }
-        uint8_t *props = object_props(tls, mv, s.held != 0xffffffffu ? s.held : s.cursor);
+        uint32_t target = s.held != 0xffffffffu ? s.held : s.cursor;
+        uint8_t *entry = object_entry(tls, mv, target);
+        uint8_t *props = entry ? entry + MV_ENTRY_PROPS : NULL;
         if (g_carry.active) {
             s.held = HELD_CARRIED;
             strncpy_s(s.held_tag, sizeof s.held_tag, g_carry.tag, _TRUNCATE);
             memcpy(s.held_group, g_carry.group, sizeof s.held_group);
             uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
-            uint32_t tag = scenario ? entry_tag(palette_entry(scenario, (int)g_carry.palette, (int)g_carry.entry)) : 0xffffffffu;
+            uint32_t tag = scenario ? entry_variant_tag(palette_entry(scenario, (int)g_carry.palette, (int)g_carry.entry), (int)g_carry.variant) : 0xffffffffu;
             pack_tag_path(tag, s.held_path, sizeof s.held_path);
             props = g_carry.props;
+            s.has_pose = 1;
+            memcpy(s.target_pos, state + EDITOR_POINT, 12);
+            s.target_euler[0] = g_yaw * 57.29578f;
+            s.target_euler[1] = g_pitch * 57.29578f;
+            s.target_euler[2] = g_roll * 57.29578f;
+        } else if (target != 0xffffffffu) {
+            float fwd[3], up[3];
+            s.has_pose = 1;
+            if (s.held != 0xffffffffu) {
+                memcpy(s.target_pos, state + EDITOR_HOLD_POS, 12);
+                memcpy(fwd, state + EDITOR_HOLD_AXES, 12);
+                memcpy(up, state + EDITOR_HOLD_AXES + 24, 12);
+            } else {
+                g_object_origin(target, s.target_pos);
+                g_object_axes(target, fwd, up);
+            }
+            float y = 0, p = 0, r = 0;
+            forge_euler_from_basis(fwd, up, &y, &p, &r);
+            s.target_euler[0] = y * 57.29578f;
+            s.target_euler[1] = p * 57.29578f;
+            s.target_euler[2] = r * 57.29578f;
+        }
+        if (entry && !g_carry.active && mv) {
+            int flat = *(int16_t *)(entry + MV_ENTRY_PALETTE);
+            s.target_flat = flat;
+            s.target_variant = (int)(int8_t)entry[MV_ENTRY_VARIANT];
+            if (flat >= 0 && flat < 256) {
+                s.target_quota_min = mv[MV_QUOTAS + flat * 3 + 0];
+                s.target_quota_max = mv[MV_QUOTAS + flat * 3 + 1];
+                s.target_quota_placed = mv[MV_QUOTAS + flat * 3 + 2];
+                uint32_t pal = 0, ent = 0;
+                uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
+                if (scenario && palette_of_flat(flat, &pal, &ent)) {
+                    uint8_t *pe = palette_entry(scenario, (int)pal, (int)ent);
+                    if (pe) {
+                        s.target_quota_limit = *(int32_t *)(pe + ENTRY_MAX_ALLOWED);
+                        s.target_price = *(int32_t *)(pe + ENTRY_PRICE);
+                    }
+                }
+            }
         }
         if (props) {
             s.props = 1;
-            s.team = props[PROPS_TEAM];
+            s.team = (int)(int8_t)props[PROPS_TEAM];
             s.order = (int8_t)props[PROPS_ORDER];
             s.respawn = props[PROPS_RESPAWN];
             s.mp_type = props[PROPS_TYPE];
             s.physics = forge_physics_mode(props);
-            s.channel = props[0x18];
-            s.label = *(int16_t *)(props + PROPS_LABEL);
+            s.symmetry = forge_prop_symmetry(props);
+            s.place_at_start = forge_prop_place_at_start(props);
+            s.game_specific = forge_prop_game_specific(props);
+            s.unique_spawn = forge_prop_unique_spawn(props);
+            s.shortcut = forge_prop_shortcut(props);
+            s.color = forge_prop_color(props);
+            s.shape_type = props[FORGE_PROP_SHAPE_TYPE];
+            s.shape_w = forge_prop_read_f32(props, FORGE_PROP_SHAPE_WIDTH);
+            s.shape_l = forge_prop_read_f32(props, FORGE_PROP_SHAPE_LENGTH);
+            s.shape_top = forge_prop_read_f32(props, FORGE_PROP_SHAPE_TOP);
+            s.shape_bot = forge_prop_read_f32(props, FORGE_PROP_SHAPE_BOTTOM);
+            s.channel = props[FORGE_PROP_EXTRA0];
+            s.spare_clips = s.mp_type == 1 ? (int)props[FORGE_PROP_EXTRA0] : 0;
+            s.tp_pass = (s.mp_type >= 12 && s.mp_type <= 14) ? (int)(props[FORGE_PROP_EXTRA1] & FORGE_TP_PASSABILITY_MASK) : 0;
+            s.location_name = forge_prop_location_name(props);
+            s.label = forge_prop_read_i16(props, FORGE_PROP_LABEL);
             label_name(mv, s.label, s.label_name, sizeof s.label_name);
             memcpy(s.raw, props, PROPS_SIZE);
+        }
+        uint8_t *sv = active_sandbox_variant();
+        if (!sv) sv = options_sandbox_variant(tls);
+        if (sv) {
+            const uint8_t *tail = sv + SANDBOX_TAIL_OFFSET;
+            s.var_valid = 1;
+            s.var_open_voice = (tail[FORGE_SANDBOX_TAIL_FLAGS] & 1u) != 0;
+            s.var_requires_all = (tail[FORGE_SANDBOX_TAIL_FLAGS] & 2u) != 0;
+            s.var_edit_mode = tail[FORGE_SANDBOX_TAIL_EDIT_MODE];
+            uint16_t rt = 0;
+            memcpy(&rt, tail + FORGE_SANDBOX_TAIL_RESPAWN, sizeof rt);
+            s.var_respawn = rt;
+            uint8_t dr = tail[FORGE_TRAIT_DAMAGE_RESISTANCE];
+            s.var_editor_invuln = dr == 12 ? 2 : dr == 4 ? 1 : 0;
+            s.var_editor_speed = tail[FORGE_TRAIT_MOVEMENT_SPEED];
+            s.var_editor_radar = tail[FORGE_TRAIT_RADAR_STATE];
         }
     }
     EnterCriticalSection(&g_lock);
@@ -2112,6 +3130,13 @@ static void snapshot(uint8_t *tls, int player) {
     s.selected = g_selected;
     s.grid_m = FORGE_GRID_METRES[g_grid];
     s.rotation_snap = FORGE_ROTATION_DEGREES[g_rotation_snap];
+    s.lifted = g_lifted;
+    s.phased = g_phased;
+    s.input_mode = g_pad.input_mode;
+    s.pad_preset = (int)g_pad_preset;
+    s.pad_connected = g_pad.connected;
+    s.rotating = (int)g_pad_rotating;
+    memcpy(s.aim, g_aim, sizeof s.aim);
     s.rows_version = g_rows_version;
     g_snap = s;
     LeaveCriticalSection(&g_lock);
@@ -2129,9 +3154,15 @@ static void hooked_tick(void *self, void *a, void *b, void *c) {
     }
     g_rescan--;
     LONG commands = InterlockedExchange(&g_commands, 0);
-    if (commands && GetTickCount64() - (ULONGLONG)g_command_at > COMMAND_MAX_AGE_MS) commands = 0;
+    if (commands) {
+        uint64_t now_cmd = GetTickCount64();
+        uint64_t cmd_at = (uint64_t)InterlockedCompareExchange64(&g_command_at, 0, 0);
+        if (now_cmd > cmd_at && (now_cmd - cmd_at) > COMMAND_MAX_AGE_MS) commands = 0;
+    }
     commands |= InterlockedExchange(&g_deferred, 0);
     if (commands && player >= 0) act(tls, player, commands);
+    if (player >= 0) act_queue(tls, player);
+    poll_gamepad(tls, player);
     if (player >= 0 && !is_client(tls) && g_is_editing((uint32_t)player)) {
         uint8_t *g = *(uint8_t **)(tls + TLS_ENGINE_GLOBALS);
         uint8_t *state = g + G_EDITOR_STATE + (size_t)player * EDITOR_STRIDE;
@@ -2145,7 +3176,7 @@ static void hooked_tick(void *self, void *a, void *b, void *c) {
 
 // ---- Installation ---------------------------------------------------------------
 
-static int install(void) {
+static int install_locked(void) {
     if (g_installed) return 1;
     HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (!sim) {
@@ -2222,6 +3253,14 @@ static int install(void) {
     return 1;
 }
 
+static int install(void) {
+    if (g_installed) return 1;
+    EnterCriticalSection(&g_install_lock);
+    int ok = install_locked();
+    LeaveCriticalSection(&g_install_lock);
+    return ok;
+}
+
 // ---- Exports, called from Lua through package.loadlib ------------------------------
 //
 // Each takes Lua's `lua_State*` and ignores it, returning 0 results. A
@@ -2229,6 +3268,7 @@ static int install(void) {
 
 static int command(LONG bit) {
     if (!g_installed && !install()) return 0;
+    InterlockedExchange(&g_kbm_notify, 1);
     InterlockedExchange64(&g_command_at, (LONG64)GetTickCount64());
     InterlockedOr(&g_commands, bit);
     return 0;
@@ -2255,7 +3295,15 @@ __declspec(dllexport) int mjolnir_forge_next_category(void *L) { (void)L; return
 __declspec(dllexport) int mjolnir_forge_prev_category(void *L) { (void)L; return command(CMD_PREV_CATEGORY); }
 __declspec(dllexport) int mjolnir_forge_save(void *L) { (void)L; return command(CMD_SAVE); }
 __declspec(dllexport) int mjolnir_forge_load(void *L) { (void)L; return command(CMD_LOAD); }
-__declspec(dllexport) int mjolnir_forge_revert(void *L) { (void)L; return command(CMD_REVERT); }
+__declspec(dllexport) int mjolnir_forge_revert(void *L) {
+    lc_frame f;
+    if (lc_begin(&f, L)) {
+        int confirmed = lc_top(&f) >= 1 && lc_take_bool(&f, 1);
+        lc_end(&f);
+        if (confirmed) return command(CMD_REVERT_CONFIRMED);
+    }
+    return command(CMD_REVERT);
+}
 __declspec(dllexport) int mjolnir_forge_team(void *L) { (void)L; return command(CMD_TEAM); }
 __declspec(dllexport) int mjolnir_forge_label(void *L) { (void)L; return command(CMD_LABEL); }
 __declspec(dllexport) int mjolnir_forge_respawn(void *L) { (void)L; return command(CMD_RESPAWN); }
@@ -2266,6 +3314,382 @@ __declspec(dllexport) int mjolnir_forge_rotate_right(void *L) { (void)L; return 
 __declspec(dllexport) int mjolnir_forge_physics(void *L) { (void)L; return command(CMD_PHYSICS); }
 __declspec(dllexport) int mjolnir_forge_grid(void *L) { (void)L; return command(CMD_GRID); }
 __declspec(dllexport) int mjolnir_forge_rotation_snap(void *L) { (void)L; return command(CMD_ROTATION_SNAP); }
+
+// ---- Extended parameterized exports (lua_channel.h) --------------------------------
+static void enqueue_action(const forge_action_t *src) {
+    if (!g_installed && !install()) return;
+    forge_action_t item = *src;
+    item.queued_ms = GetTickCount64();
+    EnterCriticalSection(&g_lock);
+    forge_action_queue_push(&g_actions, &item);
+    LeaveCriticalSection(&g_lock);
+}
+
+static int prop_field_by_name(const char *name) {
+    if (!strcmp(name, "team")) return FPROP_TEAM;
+    if (!strcmp(name, "label")) return FPROP_LABEL;
+    if (!strcmp(name, "respawn")) return FPROP_RESPAWN;
+    if (!strcmp(name, "order")) return FPROP_ORDER;
+    if (!strcmp(name, "physics")) return FPROP_PHYSICS;
+    if (!strcmp(name, "symmetry")) return FPROP_SYMMETRY;
+    if (!strcmp(name, "place_at_start")) return FPROP_PLACE_AT_START;
+    if (!strcmp(name, "game_specific")) return FPROP_GAME_SPECIFIC;
+    if (!strcmp(name, "unique_spawn")) return FPROP_UNIQUE_SPAWN;
+    if (!strcmp(name, "shortcut")) return FPROP_SHORTCUT;
+    if (!strcmp(name, "color")) return FPROP_COLOR;
+    if (!strcmp(name, "spare_clips")) return FPROP_SPARE_CLIPS;
+    if (!strcmp(name, "channel")) return FPROP_TP_CHANNEL;
+    if (!strcmp(name, "tp_pass_mask")) return FPROP_TP_PASS_MASK;
+    if (!strcmp(name, "tp_pass_toggle")) return FPROP_TP_PASS_TOGGLE_BIT;
+    if (!strcmp(name, "location")) return FPROP_LOCATION_NAME;
+    return 0;
+}
+
+static int variant_option_by_name(const char *name) {
+    if (!strcmp(name, "edit_mode")) return FVAR_EDIT_MODE;
+    if (!strcmp(name, "respawn_time")) return FVAR_RESPAWN_TIME;
+    if (!strcmp(name, "open_voice")) return FVAR_OPEN_VOICE;
+    if (!strcmp(name, "requires_all")) return FVAR_REQUIRES_ALL;
+    if (!strcmp(name, "editor_invuln")) return FVAR_EDITOR_INVULNERABLE;
+    if (!strcmp(name, "editor_speed")) return FVAR_EDITOR_SPEED;
+    if (!strcmp(name, "editor_radar")) return FVAR_EDITOR_RADAR;
+    return 0;
+}
+
+__declspec(dllexport) int mjolnir_forge_api_v2(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    lc_push_integer(&f, 2);
+    lc_end(&f);
+    return 1;
+}
+
+__declspec(dllexport) int mjolnir_forge_set_property(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    char name[64];
+    int has_name = lc_take_string(&f, 1, name, sizeof name, NULL);
+    long long val = lc_take_integer(&f, 1, 0);
+    int field = has_name ? prop_field_by_name(name) : 0;
+    if (field) {
+        forge_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = FA_SET_PROPERTY;
+        a.field = (uint16_t)field;
+        a.i0 = (int32_t)val;
+        enqueue_action(&a);
+    }
+    lc_push_bool(&f, field != 0);
+    lc_end(&f);
+    return 1;
+}
+
+__declspec(dllexport) int mjolnir_forge_set_shape(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    long long ty = lc_take_integer(&f, 1, 0);
+    double w = lc_take_number(&f, 1, 0.0);
+    double l = lc_take_number(&f, 1, 0.0);
+    double top = lc_take_number(&f, 1, 0.0);
+    double bot = lc_take_number(&f, 1, 0.0);
+    int ok = ty >= 0 && ty <= 3;
+    if (ok) {
+        forge_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = FA_SET_SHAPE;
+        a.i0 = (int32_t)ty;
+        a.f[0] = (float)w;
+        a.f[1] = (float)l;
+        a.f[2] = (float)top;
+        a.f[3] = (float)bot;
+        enqueue_action(&a);
+    }
+    lc_push_bool(&f, ok);
+    lc_end(&f);
+    return 1;
+}
+
+__declspec(dllexport) int mjolnir_forge_set_quota(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    long long mn = lc_take_integer(&f, 1, 0);
+    long long mx = lc_take_integer(&f, 1, 0);
+    forge_action_t a;
+    memset(&a, 0, sizeof a);
+    a.kind = FA_SET_QUOTA;
+    a.i0 = (int32_t)mn;
+    a.i1 = (int32_t)mx;
+    enqueue_action(&a);
+    lc_push_bool(&f, 1);
+    lc_end(&f);
+    return 1;
+}
+
+__declspec(dllexport) int mjolnir_forge_set_transform(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    double x = lc_take_number(&f, 1, 0.0);
+    double y = lc_take_number(&f, 1, 0.0);
+    double z = lc_take_number(&f, 1, 0.0);
+    double yaw = lc_take_number(&f, 1, 0.0);
+    double pitch = lc_take_number(&f, 1, 0.0);
+    double roll = lc_take_number(&f, 1, 0.0);
+    long long mask = lc_take_integer(&f, 1, 3);
+    forge_action_t a;
+    memset(&a, 0, sizeof a);
+    a.kind = FA_SET_TRANSFORM;
+    a.i0 = (int32_t)mask;
+    a.f[0] = (float)x;
+    a.f[1] = (float)y;
+    a.f[2] = (float)z;
+    a.f[3] = (float)yaw;
+    a.f[4] = (float)pitch;
+    a.f[5] = (float)roll;
+    enqueue_action(&a);
+    lc_push_bool(&f, 1);
+    lc_end(&f);
+    return 1;
+}
+
+__declspec(dllexport) int mjolnir_forge_nudge_transform(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    double dx = lc_take_number(&f, 1, 0.0);
+    double dy = lc_take_number(&f, 1, 0.0);
+    double dz = lc_take_number(&f, 1, 0.0);
+    double dyaw = lc_take_number(&f, 1, 0.0);
+    double dpitch = lc_take_number(&f, 1, 0.0);
+    double droll = lc_take_number(&f, 1, 0.0);
+    long long local_axes = lc_take_integer(&f, 1, -1);
+    forge_action_t a;
+    memset(&a, 0, sizeof a);
+    a.kind = FA_NUDGE_TRANSFORM;
+    a.i0 = (int32_t)local_axes;
+    a.f[0] = (float)dx;
+    a.f[1] = (float)dy;
+    a.f[2] = (float)dz;
+    a.f[3] = (float)dyaw;
+    a.f[4] = (float)dpitch;
+    a.f[5] = (float)droll;
+    enqueue_action(&a);
+    lc_push_bool(&f, 1);
+    lc_end(&f);
+    return 1;
+}
+
+__declspec(dllexport) int mjolnir_forge_reset_rotation(void *L) {
+    (void)L;
+    forge_action_t a;
+    memset(&a, 0, sizeof a);
+    a.kind = FA_RESET_ROTATION;
+    enqueue_action(&a);
+    return 0;
+}
+
+__declspec(dllexport) int mjolnir_forge_drop_fixed(void *L) {
+    (void)L;
+    forge_action_t a;
+    memset(&a, 0, sizeof a);
+    a.kind = FA_DROP_FIXED;
+    enqueue_action(&a);
+    return 0;
+}
+
+__declspec(dllexport) int mjolnir_forge_axes_mode(void *L) {
+    forge_action_t a;
+    memset(&a, 0, sizeof a);
+    a.kind = FA_SET_AXES_MODE;
+    a.i0 = -1;
+    lc_frame f;
+    if (lc_begin(&f, L)) {
+        if (lc_top(&f) >= 1) a.i0 = (int32_t)lc_take_integer(&f, 1, -1);
+        lc_end(&f);
+    }
+    enqueue_action(&a);
+    return 0;
+}
+
+__declspec(dllexport) int mjolnir_forge_megalo_triggers(void *L) {
+    forge_action_t a;
+    memset(&a, 0, sizeof a);
+    a.kind = FA_SET_MEGALO_TRIGGERS;
+    a.i0 = -1;
+    lc_frame f;
+    if (lc_begin(&f, L)) {
+        if (lc_top(&f) >= 1) a.i0 = (int32_t)lc_take_integer(&f, 1, -1);
+        lc_end(&f);
+    }
+    enqueue_action(&a);
+    return 0;
+}
+
+__declspec(dllexport) int mjolnir_forge_new_round(void *L) {
+    (void)L;
+    forge_action_t a;
+    memset(&a, 0, sizeof a);
+    a.kind = FA_NEW_ROUND;
+    enqueue_action(&a);
+    return 0;
+}
+
+__declspec(dllexport) int mjolnir_forge_delete_all_type(void *L) {
+    forge_action_t a;
+    memset(&a, 0, sizeof a);
+    a.kind = FA_DELETE_ALL_TYPE;
+    a.i0 = 1;
+    lc_frame f;
+    if (lc_begin(&f, L)) {
+        if (lc_top(&f) >= 1) a.i0 = lc_take_bool(&f, 1);
+        lc_end(&f);
+    }
+    enqueue_action(&a);
+    return 0;
+}
+
+__declspec(dllexport) int mjolnir_forge_delete_all_palette(void *L) {
+    forge_action_t a;
+    memset(&a, 0, sizeof a);
+    a.kind = FA_DELETE_ALL_PALETTE;
+    a.i0 = -1;
+    lc_frame f;
+    if (lc_begin(&f, L)) {
+        if (lc_top(&f) >= 1) a.i0 = (int32_t)lc_take_integer(&f, 1, -1);
+        lc_end(&f);
+    }
+    enqueue_action(&a);
+    return 0;
+}
+
+__declspec(dllexport) int mjolnir_forge_set_variant(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    char name[64];
+    int has_name = lc_take_string(&f, 1, name, sizeof name, NULL);
+    long long val = lc_take_integer(&f, 1, 0);
+    int opt = has_name ? variant_option_by_name(name) : 0;
+    if (opt) {
+        forge_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = FA_SET_VARIANT_OPTION;
+        a.i0 = opt;
+        a.i1 = (int32_t)val;
+        enqueue_action(&a);
+    }
+    lc_push_bool(&f, opt != 0);
+    lc_end(&f);
+    return 1;
+}
+
+__declspec(dllexport) int mjolnir_forge_select_palette(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    long long idx = lc_take_integer(&f, 1, -1);
+    int place_now = lc_take_bool(&f, 1);
+    int ok = idx >= 0 && idx < MAX_ROWS;
+    if (ok) {
+        forge_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = FA_SELECT_PALETTE;
+        a.i0 = (int32_t)idx;
+        a.i1 = place_now ? 1 : 0;
+        enqueue_action(&a);
+    }
+    lc_push_bool(&f, ok);
+    lc_end(&f);
+    return 1;
+}
+
+// Safe bounds-clamped snprintf append: never overflows or wraps size_t.
+static void buf_append(char *dst, size_t cap, size_t *used, const char *fmt, ...) {
+    if (!cap || *used + 1 >= cap) return;
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf(dst + *used, cap - *used, fmt, args);
+    va_end(args);
+    if (n <= 0) return;
+    size_t add = (size_t)n;
+    if (add >= cap - *used) *used = cap - 1;
+    else *used += add;
+}
+
+__declspec(dllexport) int mjolnir_forge_set_ui_capture(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    int active = lc_top(&f) >= 1 && lc_take_bool(&f, 1);
+    lc_end(&f);
+    uint64_t now = GetTickCount64();
+    if (active) {
+        InterlockedExchange64(&g_ui_capture_ms, (LONG64)now);
+        InterlockedExchange(&g_ui_capture, 1);
+    } else {
+        InterlockedExchange(&g_ui_capture, 0);
+        if (!g_pad_rotating) ri_set_lock(0, now);
+    }
+    return 0;
+}
+
+__declspec(dllexport) int mjolnir_forge_poll_ui_events(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    uint8_t evs[FORGE_UI_RING_CAP];
+    int n = 0;
+    EnterCriticalSection(&g_lock);
+    while (n < FORGE_UI_RING_CAP && forge_ui_ring_pop(&g_ui_ring, &evs[n])) n++;
+    LeaveCriticalSection(&g_lock);
+    lc_push_table(&f, n, 0);
+    for (int i = 0; i < n; i++) {
+        lc_push_integer(&f, i + 1);
+        lc_push_text(&f, forge_ui_event_name(evs[i]));
+        lc_set(&f);
+    }
+    lc_end(&f);
+    return 1;
+}
+
+__declspec(dllexport) int mjolnir_forge_set_pad_preset(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    long long preset = lc_take_integer(&f, 1, 0);
+    int ok = preset == FORGE_PAD_HYBRID || preset == FORGE_PAD_REACH;
+    if (ok) {
+        InterlockedExchange(&g_pad_preset, (LONG)preset);
+        forge_action_t a;
+        memset(&a, 0, sizeof a);
+        a.kind = FA_SET_PAD_PRESET;
+        a.i0 = (int32_t)preset;
+        enqueue_action(&a);
+    }
+    lc_push_bool(&f, ok);
+    lc_end(&f);
+    return 1;
+}
+
+__declspec(dllexport) int mjolnir_forge_notify_kbm(void *L) {
+    (void)L;
+    InterlockedExchange(&g_kbm_notify, 1);
+    return 0;
+}
+
+__declspec(dllexport) int mjolnir_forge_get_labels(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    // Copy labels under g_lock onto stack, then release BEFORE calling into Lua (a Lua
+    // allocation error longjmps out and would otherwise deadlock g_lock).
+    char copy[256][64];
+    EnterCriticalSection(&g_lock);
+    int n = g_label_count;
+    if (n > 256) n = 256;
+    if (n > 0) memcpy(copy, g_labels, (size_t)n * 64);
+    LeaveCriticalSection(&g_lock);
+    lc_push_table(&f, n, 0);
+    for (int i = 0; i < n; i++) {
+        lc_push_integer(&f, i + 1);
+        lc_push_text(&f, copy[i]);
+        lc_set(&f);
+    }
+    lc_end(&f);
+    return 1;
+}
 
 // Write forge_state.txt as `key=value` lines. A 100ms asynchronous poll may
 // miss a simulation tick during a hitch; keep Forge live until snapshots
@@ -2283,19 +3707,39 @@ __declspec(dllexport) int mjolnir_forge_pump(void *L) {
     snapshot_t s = g_snap;
     LeaveCriticalSection(&g_lock);
     int live = forge_snapshot_live(&g_liveness, s.tick, GetTickCount64());
+    if (!live) {
+        InterlockedExchange(&g_ui_capture, 0);
+        InterlockedExchange(&g_pad_rotating, 0);
+        ri_set_lock(0, GetTickCount64());
+    }
     if (s.rows_version != g_rows_published) {
-        static char list[MAX_ROWS * 384];
+        static char list[MAX_ROWS * 416];
         size_t used = 0;
+        list[0] = '\0';
         EnterCriticalSection(&g_lock);
-        for (int i = 0; i < g_row_count && used + 384 < sizeof list; i++) {
+        for (int i = 0; i < g_row_count && used + 1 < sizeof list; i++) {
             palette_row_t *r = &g_rows[i];
-            used += (size_t)snprintf(list + used, sizeof list - used, "%u\t%u\t%s\t%s\t%u\t%d\t%d\t%d\t%s\n", r->palette,
-                                     r->entry, r->group, r->tag, r->placeable, r->placed, r->maximum, r->price, r->path);
+            buf_append(list, sizeof list, &used,
+                       "%u\t%u\t%s\t%s\t%u\t%d\t%d\t%d\t%s\t%u\t%u\t%d\t%d\n",
+                       r->palette, r->entry, r->group, r->tag, r->placeable, r->placed,
+                       r->maximum, r->price, r->path, r->variant, r->palette_sid,
+                       r->quota_min, r->quota_max);
         }
         LeaveCriticalSection(&g_lock);
-        list[used] = '\0';
         write_file(g_palette_path, list);
         g_rows_published = s.rows_version;
+    }
+    if (s.labels_version != g_labels_published) {
+        static char lbuf[256 * 66];
+        size_t used = 0;
+        lbuf[0] = '\0';
+        EnterCriticalSection(&g_lock);
+        for (int i = 0; i < g_label_count && used + 1 < sizeof lbuf; i++) {
+            buf_append(lbuf, sizeof lbuf, &used, "%s\n", g_labels[i]);
+        }
+        LeaveCriticalSection(&g_lock);
+        write_file(g_labels_path, lbuf);
+        g_labels_published = s.labels_version;
     }
     char layout[sizeof g_layout];
     unsigned layout_id;
@@ -2303,31 +3747,65 @@ __declspec(dllexport) int mjolnir_forge_pump(void *L) {
     memcpy(layout, g_layout, sizeof layout);
     layout_id = g_layout_id;
     LeaveCriticalSection(&g_lock);
-    char text[2048];
-    snprintf(text, sizeof text,
-             "forge=%d\nplayer=%d\nediting=%d\nheld=%08x\nheld_tag=%s\nheld_group=%s\ncursor=%08x\ncursor_tag=%s\n"
-             "cursor_group=%s\ndistance=%.1f\nlast=%s\nlast_id=%u\nselected=%d\npalette_version=%u\nlifted=%d\n"
-             "layout=%s\nphased=%d\naim=%s\nbudget=%d\nspent=%d\nheld_path=%s\ncursor_path=%s\nlayout_id=%u\ngrid_m=%.2g\nrotation_snap=%d\n"
-             "vehicles_shown=%ld\n",
-             live, s.player, s.editing, s.held, s.held_tag, s.held_group, s.cursor, s.cursor_tag, s.cursor_group,
-             s.distance, s.last, s.last_id, s.selected, s.rows_version, g_lifted, layout, g_phased, g_aim, s.budget, s.spent,
-             s.held_path, s.cursor_path, layout_id, s.grid_m, s.rotation_snap, g_vehicles_shown);
+    char text[4096];
+    size_t used = 0;
+    text[0] = '\0';
+    buf_append(text, sizeof text, &used,
+               "forge=%d\nplayer=%d\nediting=%d\nis_client=%d\nheld=%08x\nheld_tag=%s\nheld_group=%s\ncursor=%08x\ncursor_tag=%s\n"
+               "cursor_group=%s\ndistance=%.1f\nlast=%s\nlast_id=%u\nselected=%d\npalette_version=%u\nlifted=%d\n"
+               "layout=%s\nphased=%d\naim=%s\nbudget=%d\nspent=%d\nheld_path=%s\ncursor_path=%s\nlayout_id=%u\ngrid_m=%.2g\nrotation_snap=%d\n"
+               "vehicles_shown=%ld\naxes_mode=%s\nmegalo_triggers=%d\nsettling=%d\nlabel_count=%d\nlabels_version=%u\n"
+               "input_mode=%s\npad_preset=%s\npad_connected=%d\nrotating=%d\n",
+               live, s.player, s.editing, s.is_client, s.held, s.held_tag, s.held_group, s.cursor, s.cursor_tag, s.cursor_group,
+               s.distance, s.last, s.last_id, s.selected, s.rows_version, s.lifted, layout, s.phased, s.aim, s.budget, s.spent,
+               s.held_path, s.cursor_path, layout_id, s.grid_m, s.rotation_snap, g_vehicles_shown,
+               s.axes_mode ? "local" : "global", s.megalo_triggers, s.settling_count, s.label_count, s.labels_version,
+               s.input_mode == FORGE_INPUT_GAMEPAD ? "gamepad" : "kbm",
+               s.pad_preset == FORGE_PAD_REACH ? "reach" : "hybrid", s.pad_connected, s.rotating);
+    if (s.var_valid) {
+        buf_append(text, sizeof text, &used,
+                   "var_valid=1\nvar_edit_mode=%d\nvar_respawn=%d\nvar_open_voice=%d\nvar_requires_all=%d\n"
+                   "var_editor_invuln=%d\nvar_editor_speed=%d\nvar_editor_radar=%d\n",
+                   s.var_edit_mode, s.var_respawn, s.var_open_voice, s.var_requires_all,
+                   s.var_editor_invuln, s.var_editor_speed, s.var_editor_radar);
+    }
+    if (s.has_pose) {
+        buf_append(text, sizeof text, &used,
+                   "target_pos=%.3f,%.3f,%.3f\ntarget_pos_wu=%.4f,%.4f,%.4f\ntarget_rot=%.1f,%.1f,%.1f\n",
+                   s.target_pos[0] * FORGE_METRES_PER_UNIT, s.target_pos[1] * FORGE_METRES_PER_UNIT,
+                   s.target_pos[2] * FORGE_METRES_PER_UNIT,
+                   s.target_pos[0], s.target_pos[1], s.target_pos[2],
+                   s.target_euler[0], s.target_euler[1], s.target_euler[2]);
+    }
+    if (s.target_flat >= 0) {
+        buf_append(text, sizeof text, &used,
+                   "target_flat=%d\ntarget_variant=%d\nquota_min=%d\nquota_max=%d\nquota_placed=%d\nquota_limit=%d\nquota_price=%d\n",
+                   s.target_flat, s.target_variant, s.target_quota_min, s.target_quota_max,
+                   s.target_quota_placed, s.target_quota_limit, s.target_price);
+    }
     if (s.props) {
-        size_t used = strlen(text);
-        snprintf(text + used, sizeof text - used, "team=%s\nlabel=%s\nrespawn=%d\norder=%d\nmp_type=%d\nphysics=%s\n",
-                 team_name(s.team), s.label < 0 ? "" : s.label_name[0] ? s.label_name : "(unnamed)", s.respawn,
-                 s.order, s.mp_type, forge_physics_name(s.physics));
-        if (s.mp_type >= 12 && s.mp_type <= 14) {
-            used = strlen(text);
-            snprintf(text + used, sizeof text - used, "channel=%s\n", forge_channel_name((unsigned)s.channel));
+        buf_append(text, sizeof text, &used,
+                   "team=%s\nteam_id=%d\nlabel=%s\nlabel_id=%d\nrespawn=%d\norder=%d\nmp_type=%d\nmp_type_name=%s\nphysics=%s\n"
+                   "symmetry=%s\nplace_at_start=%d\ngame_specific=%d\nunique_spawn=%d\nshortcut=%d\ncolor=%d\n"
+                   "shape_type=%s\nshape_w=%.3f\nshape_l=%.3f\nshape_top=%.3f\nshape_bot=%.3f\n",
+                   forge_team_name_full(s.team), s.team,
+                   s.label < 0 ? "" : s.label_name[0] ? s.label_name : "(unnamed)", s.label,
+                   s.respawn, s.order, s.mp_type, forge_mp_type_name(s.mp_type), forge_physics_name(s.physics),
+                   forge_symmetry_name(s.symmetry), s.place_at_start, s.game_specific, s.unique_spawn, s.shortcut, s.color,
+                   forge_shape_name(s.shape_type), s.shape_w, s.shape_l, s.shape_top, s.shape_bot);
+        if (s.mp_type == 1) {
+            buf_append(text, sizeof text, &used, "spare_clips=%d\n", s.spare_clips);
+        } else if (s.mp_type >= 12 && s.mp_type <= 14) {
+            buf_append(text, sizeof text, &used, "channel=%s\nchannel_id=%d\ntp_pass=%d\n",
+                       forge_channel_name((unsigned)s.channel), s.channel, s.tp_pass);
+        } else if (s.mp_type == 19) {
+            buf_append(text, sizeof text, &used, "location_name=%d\n", s.location_name);
         }
-        // The raw block too: the fields not named above (shape, flags, colour).
-        used = strlen(text);
-        for (int i = 0; i < PROPS_SIZE && used + 3 < sizeof text; i++, used += 2) {
-            snprintf(text + used, sizeof text - used, "%s%02x", i ? "" : "props=", s.raw[i]);
-            if (!i) used += 6;
+        buf_append(text, sizeof text, &used, "props=");
+        for (int i = 0; i < PROPS_SIZE; i++) {
+            buf_append(text, sizeof text, &used, "%02x", s.raw[i]);
         }
-        snprintf(text + used, sizeof text - used, "\n");
+        buf_append(text, sizeof text, &used, "\n");
     }
     write_file(g_state_path, text);
     return 0;
@@ -2343,6 +3821,11 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)module, &pinned);
         DisableThreadLibraryCalls(module);
         InitializeCriticalSection(&g_lock);
+        InitializeCriticalSection(&g_ri_lock);
+        InitializeCriticalSection(&g_install_lock);
+        forge_action_queue_init(&g_actions);
+        forge_gamepad_init(&g_pad);
+        forge_ui_ring_init(&g_ui_ring);
         // Nothing seen yet: no player, nothing held or aimed at, and no tick
         // (pump reports forge=0 until the first sandbox tick).
         g_snap.player = -1;
