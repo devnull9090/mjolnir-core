@@ -68,6 +68,7 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
         radius: f32,
         aspect: f32,
         cull: f32,
+        clamp: f32,
         blend_function: i32,
         mode: String,
         tag_path: String,
@@ -108,6 +109,10 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
             // Degrees: a surface whose normal is further than this from
             // `up` takes none of the decal.
             "cull_angle": k.cull,
+            // Degrees: where the projection meets a surface more steeply
+            // than this, the engine turns it about the edge it crossed
+            // until it meets the surface at this angle.
+            "clamp_angle": k.clamp,
             // The system's flag bit 5: the decal stays on surfaces of the
             // material it landed on.
             "same_material_only": k.same_material,
@@ -126,7 +131,7 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
     return Ok(out);
 
     fn read_kind(cache: &mut Cache, decs: u32, dir: &Path, notes: &mut Vec<String>) -> Option<Kind> {
-        let (path, radius, aspect, cull, mode, bitm, image, same_material) = {
+        let (path, radius, aspect, cull, clamp, mode, bitm, image, same_material) = {
             let tag = cache.tag(decs)?;
             let first = tag.root.block(0x14, 0x74).get(0)?;
             let sh = bitmap::render_method(first.at(8), "decal", tag.name())?;
@@ -136,6 +141,7 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
                 first.f32(0x48).max(first.f32(0x4C)),
                 first.f32(0x70),
                 first.f32(0x64),
+                first.f32(0x60),
                 sh.option("blend_mode").unwrap_or("").to_string(),
                 base.bitmap_datum?,
                 base.image.max(0) as usize,
@@ -173,6 +179,7 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
             radius,
             aspect: if aspect > 0.0 { aspect } else { 1.0 },
             cull,
+            clamp,
             blend_function,
             mode,
             tag_path: path,

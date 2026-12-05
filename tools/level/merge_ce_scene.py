@@ -884,14 +884,19 @@ def decal_prims(decals, bsp):
     a surface point's texture coordinate is (its L offset / the width + 0.5,
     its U offset / the height + 0.5), the width twice the radius times the
     bitmap's aspect and the height twice the radius. The decal lies on the
-    first surface along F from just behind its point; the surfaces kept are
-    those within the box's depth (the larger half size) either side of that
-    hit and turned no further from facing F than the decal's cull angle,
-    and only those of the hit's shader where the system says so
+    first surface along F from just behind its point and spreads from
+    there over the surfaces joined to it, for as long as its texture
+    reaches them: a block standing on the floor is another mesh and takes
+    none of a decal on the floor. Each surface is met with the projection
+    of the one it was reached from. One turned further from facing that
+    projection than the decal's cull angle takes nothing; one turned
+    further than the clamp angle has the projection turned about the edge
+    between them until it meets the surface at that angle, so the texture
+    folds round a corner (Guardian's roots clamp at 40 degrees, its
+    forest floor at 10; cast straight down they drew a wall as stripes).
+    Only surfaces of the hit's shader are taken where the system says so
     (`same_material_only`: Guardian's water stains, which MCC keeps off the
     ramp above the floor they lie on).
-    The engine turns a projection that meets a surface more steeply than
-    the clamp angle so it meets it at that angle; that is not done here.
     Decals with no `up` (Halo 2's) are left to gen_ce_level.py's quads."""
     todo = [d for d in decals if d.get("texture") and d.get("up") and d.get("left")]
     if not todo:
@@ -914,6 +919,10 @@ def decal_prims(decals, bsp):
     mat = np.concatenate(mats)
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
     lo, hi = tri.min(axis=1), tri.max(axis=1)
+    # Corners shared between triangles (welded at a thousandth of a unit):
+    # how a decal finds the surfaces joined to the one it lies on.
+    _, vid = np.unique(np.round(tri.reshape(-1, 3) * 1000.0).astype(np.int64), axis=0, return_inverse=True)
+    vid = vid.reshape(-1, 3)
     unit = lambda v: np.asarray(v, dtype=np.float64) / max(float(np.linalg.norm(v)), 1e-12)
 
     def ray(o, d, k):
@@ -964,27 +973,74 @@ def decal_prims(decals, bsp):
         t, j = ray(P - F * back, F, near)
         if j is None or t > back + 2.0 * depth:
             continue
-        hx = t - back  # the hit's depth along F from P
-        cull = float(d.get("cull_angle") or 90.0)
-        facing = -(nrm[near] @ F) >= math.cos(math.radians(min(cull, 90.0))) - 1e-6
-        if d.get("same_material_only"):
-            facing &= mat[near] == mat[j]
-        frame = np.stack([F, L, U])  # rows: local x (depth), y (width), z (height)
+        cull = math.cos(math.radians(min(float(d.get("cull_angle") or 90.0), 90.0))) - 1e-6
+        clamp = math.cos(math.radians(min(float(d.get("clamp_angle") or 90.0), 90.0)))
+        same = bool(d.get("same_material_only"))
+
+        def meet(frame, origin, n, axis, pivot):
+            """The projection (rows F, L, U and its origin) as surface
+            normal `n` takes it, turned about `axis` through `pivot`
+            where it is steeper than the clamp angle; None past the cull
+            angle."""
+            Fk = frame[0]
+            inc = -float(n @ Fk)
+            if inc < cull:
+                return None
+            if inc >= clamp - 1e-9:
+                return frame, origin
+            if axis is None or float(np.linalg.norm(axis)) < 1e-9:
+                axis = np.cross(Fk, n)
+            if float(np.linalg.norm(axis)) < 1e-9:
+                return frame, origin
+            a = unit(axis - n * float(axis @ n))  # in the surface
+            e1 = -n
+            e2 = np.cross(a, e1)
+            fx, fy = float(Fk @ e1), float(Fk @ e2)
+            m = math.hypot(fx, fy)
+            now = math.atan2(fy, fx)
+            want = math.copysign(math.acos(min(clamp / max(m, 1e-9), 1.0)), now)
+            th = want - now
+            c, sn = math.cos(th), math.sin(th)
+            K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+            R = np.eye(3) * c + sn * K + (1 - c) * np.outer(a, a)
+            return frame @ R.T, pivot + R @ (origin - pivot)
+
+        by_corner = {}
+        for k in near:
+            for v in vid[k]:
+                by_corner.setdefault(int(v), []).append(int(k))
+        hit = P - F * back + F * t
+        first = meet(np.stack([F, L, U]), P, nrm[j], None, hit)
+        if first is None:
+            continue
+        frames = {j: first}
+        queue = [j]
         pos, uv, nn = [], [], []
-        for k in near[facing]:
-            poly = [frame @ (v - P) for v in tri[k]]
-            for axis, limit, sign in ((1, half_w, 1), (1, half_w, -1), (2, half_h, 1), (2, half_h, -1),
-                                      (0, hx + depth, 1), (0, depth - hx, -1)):
+        while queue:
+            k = queue.pop(0)
+            frame, origin = frames[k]  # rows: local x (depth), y (width), z (height)
+            poly = [frame @ (v - origin) for v in tri[k]]
+            for axis, limit, sign in ((1, half_w, 1), (1, half_w, -1), (2, half_h, 1), (2, half_h, -1)):
                 poly = clip(poly, axis, limit, sign)
                 if len(poly) < 3:
                     break
             if len(poly) < 3:
-                continue
+                continue  # the texture does not reach it: it spreads no further
             for a in range(1, len(poly) - 1):
                 for v in (poly[0], poly[a], poly[a + 1]):
-                    pos.append(P + v @ frame)
+                    pos.append(origin + v @ frame)
                     uv.append((v[1] / (2.0 * half_w) + 0.5, v[2] / (2.0 * half_h) + 0.5))
                     nn.append(nrm[k])
+            for m in {m for v in vid[k] for m in by_corner[int(v)]}:
+                if m in frames or (same and mat[m] != mat[j]):
+                    continue
+                shared = [c for c in range(3) if vid[k][c] in vid[m]]
+                pivot = tri[k][shared[0]]
+                edge = tri[k][shared[1]] - pivot if len(shared) > 1 else np.cross(nrm[k], nrm[m])
+                met = meet(frame, origin, nrm[m], edge, pivot)
+                if met is not None:
+                    frames[m] = met
+                    queue.append(m)
         if not pos:
             continue
         g_nrm = ce_to_gltf(np.asarray(nn))

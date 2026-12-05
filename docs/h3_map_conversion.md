@@ -148,8 +148,8 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   (`decs`), each decal's own render method giving the base map. Multiply
   decals are baked to black with the darkening as alpha (as Halo 2's),
   additive ones go to the add material. Like the engine, `merge_ce_scene.py`
-  (`decal_prims`) builds each decal as a mesh of the surfaces inside its
-  projection box, a section of the translucent scene per bitmap. The engine
+  (`decal_prims`) builds each decal as a mesh of the surfaces it covers,
+  a section of the translucent scene per bitmap. The engine
   projects along minus the placement rotation's up axis (`up`), with minus
   its forward as the projection's up and that crossed with the projection
   direction as its left. A surface point's texture coordinate is its left
@@ -158,16 +158,23 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   (definition +0x70) and the height twice the radius (+0x48/+0x4C), so the
   bitmap's u grows along minus the rotation's left axis and its v along
   minus its forward. The decal lies on the first surface along the
-  projection from a little behind its point. The surfaces kept are those
-  within the box's depth (the larger half size) either side of that hit
-  and turned no further from the projection than the definition's cull
-  angle (+0x64, degrees). They are cut to the box and lifted 1 cm. A decal
-  across an edge therefore follows both faces. One flat quad per decal, as
-  before, could lie in only one plane: Guardian's water stain at a ramp's
-  foot was laid flat and drew a dark line across the ramp, and the streaks
-  above it stopped short of the fold. The engine also turns the projection
-  where it meets a surface more steeply than the clamp angle (+0x60), so
-  that it meets it at that angle; that is not done here. A system with
+  projection from a little behind its point and spreads from there over
+  the surfaces joined to it (triangles sharing a corner), for as long as
+  its texture reaches them. Each surface is met with the projection of
+  the one it was reached from: one turned further from it than the
+  definition's cull angle (+0x64, degrees) takes nothing, and one turned
+  further than the clamp angle (+0x60) has the projection turned about
+  the edge between them until it meets the surface at that angle, so the
+  texture folds round a corner. The pieces are cut to the texture and
+  lifted 1 cm. Cast straight onto everything inside a box instead,
+  Guardian's roots and forest floor (clamp 40 and 10 degrees, cull 90)
+  drew every wall beside them as vertical stripes and covered blocks
+  standing on the floor, which are separate meshes and stay clean in
+  MCC. One flat quad per decal, as at first, could lie in only one
+  plane: Guardian's water stain at a ramp's foot was laid flat and drew
+  a dark line across the ramp, and the streaks above it stopped short of
+  the fold. Where the level's mesh is not welded a decal stops at the
+  gap. A system with
   flag bit 5 set (`decs` +0x00) keeps its decals to the shader they land
   on: Guardian's water stain at the ramp's foot lies on the floor and,
   without it, climbed the ramp, which MCC leaves clean. Halo 2's decals, which give no
