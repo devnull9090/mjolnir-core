@@ -441,7 +441,63 @@ H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
 H3_HAZE_GAIN = math.pi / H3_EXPOSURE
 
 
-def h3_haze(placement, to_ue, sun_intensity=8.0):
+def h3_sky_atmosphere(staging, placement, spec_path, bounds):
+    """How far from the eye the level's own haze may reach (cm) when the
+    sky's surfaces are drawn through atmosphere settings of their own, or
+    None when none is.
+
+    A Halo 3 sky shader can name its own `skya` setting (riverworld's dome
+    and clouds: a thicker air than the level's), and the masters scatter
+    that setting's light in front of each such surface themselves
+    (ce_material_spec.py's H3Atm vectors). Unreal's height fog, which is the
+    level's setting, must then stop short of the sky or it is fogged twice:
+    it is cut off at the nearest the sky's model comes to the level's box
+    (`bounds`, world units), which no surface of the level is further from
+    the eye than unless the sky comes closer than the level is wide (then
+    there is no such distance and the haze is left as it was)."""
+    import numpy as np
+    try:
+        spec = json.load(open(spec_path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    mats = spec.get("materials", spec) if isinstance(spec, dict) else spec
+    mats = mats.values() if isinstance(mats, dict) else mats
+    if not any(isinstance(m, dict) and (m.get("vectors") or {}).get("H3Atm6") for m in mats):
+        return None
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    if not sky or not sky.get("model") or not bounds:
+        return None
+    sky["h3_sky_atmosphere"] = True
+    path = os.path.join(staging, sky["model"])
+    try:
+        g = json.load(open(path, encoding="utf-8"))
+        buffers = [open(os.path.join(os.path.dirname(path), b["uri"]), "rb").read() for b in g["buffers"]]
+    except (OSError, ValueError, KeyError):
+        return None
+    lo, hi = np.array(bounds["min"][:2]), np.array(bounds["max"][:2])
+    nearest = None
+    for mesh in g.get("meshes", []):
+        for prim in mesh["primitives"]:
+            acc = g["accessors"][prim["attributes"]["POSITION"]]
+            view = g["bufferViews"][acc["bufferView"]]
+            at = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+            stride = view.get("byteStride") or 12
+            raw = np.frombuffer(buffers[view["buffer"]], dtype=np.uint8, count=(acc["count"] - 1) * stride + 12, offset=at)
+            p = np.lib.stride_tricks.as_strided(raw, (acc["count"], 12), (stride, 1)).copy().view("<f4").reshape(-1, 3)
+            # glTF's axes to Halo's: (x, -z, y).
+            xy = np.stack([p[:, 0], -p[:, 2]], axis=1)
+            gap = np.maximum(np.maximum(lo - xy, xy - hi), 0.0)
+            d = float(np.sqrt((gap ** 2).sum(axis=1) + np.maximum(p[:, 1] - bounds["max"][2], 0.0) ** 2).min())
+            nearest = d if nearest is None else min(nearest, d)
+    wide = float(np.linalg.norm(hi - lo))
+    if nearest is None or nearest <= wide:
+        print(f"  the sky comes within {nearest} world units of a level {wide:.0f} wide: its haze is not cut off",
+              file=sys.stderr)
+        return None
+    return round(nearest * WU_CM, 1)
+
+
+def h3_haze(placement, to_ue, sun_intensity=8.0, cutoff=None):
     """A Halo 3 atmosphere (`skya`, the sky entry's `h3_atmosphere`) as
     `environment.haze`, or None.
 
@@ -511,7 +567,9 @@ def h3_haze(placement, to_ue, sun_intensity=8.0):
         "density": mie_density, "falloff": mie_falloff, "height": round(sea_cm, 1),
         "second": {"density": ray_density, "falloff": ray_falloff, "height": round(sea_cm, 1)},
         "start": round(max(fog.get("start_distance", 0.0), 0.0) * WU_CM, 1),
-        "cutoff": 0, "max_opacity": round(fog.get("max_density", 0.95), 3),
+        # Short of a sky drawn through its own atmosphere settings
+        # (h3_sky_atmosphere).
+        "cutoff": cutoff or 0, "max_opacity": round(fog.get("max_density", 0.95), 3),
         "sun": [round(c, 6) for c in glow] + [exponent, 0.0],
         # The lobe is in the fog colour's units: the loader divides out the
         # sun light's intensity, which Unreal multiplies it by.
@@ -1672,7 +1730,7 @@ def sky_and_weather(placement, staging, to_ue=None):
     # (`sky_dome`): that is the sky as seen, atmosphere and all, and an
     # opaque fog in front of it hid it and every layer before it.
     if (sky and fog.get("color") and fog.get("max_density", 0) > 0
-            and (halo2_opaque or (fog.get("fogs_sky") and not sky.get("sky_dome"))
+            and (halo2_opaque or (fog.get("fogs_sky") and not sky.get("sky_dome") and not sky.get("h3_sky_atmosphere"))
                  or (not sky.get("model") and cefog.get("sky_clusters", 0) > 0))):
         out["sky_fog"] = {"color": [round(srgb_to_linear(c), 6) for c in fog["color"]],
                           "start": round(fog.get("opaque_distance", 0.0) * WU_CM, 1)}
@@ -2579,6 +2637,10 @@ def main():
 
     titles = {"halo2_mcc": H2_TITLES, "halo3_mcc": H3_TITLES}.get(source, STOCK_TITLES)
     title = a.title or titles.get(name, name)
+    sky_cutoff = None
+    if source == "halo3_mcc":
+        spec_path = os.path.join(os.path.dirname(os.path.abspath(a.transform)), "materials.spec.json")
+        sky_cutoff = h3_sky_atmosphere(a.staging, placement, spec_path, t.get("world_bounds"))
     level = {
         "schema_version": 1,
         "name": name,
@@ -2614,7 +2676,8 @@ def main():
                         **sky_and_weather(placement, a.staging, to_ue),
                         **({"haze": fill} if (fill := h2_fog_fill(a.staging, to_ue) if source in CACHE_STAGED else None)
                            else {}),
-                        **({"haze": h3} if (h3 := h3_haze(placement, to_ue, (env.get("sun") or {}).get("intensity", 8.0)))
+                        **({"haze": h3} if (h3 := h3_haze(placement, to_ue, (env.get("sun") or {}).get("intensity", 8.0),
+                                                           sky_cutoff))
                            else {}),
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
