@@ -59,12 +59,19 @@ local MOD = modDirectory()
 local DLL = MOD .. "native\\mjolnir_forge.dll"
 local STATE = MOD .. "native\\forge_state.txt"
 local PALETTE = MOD .. "native\\forge_palette.txt"
+local LABELS_FILE = MOD .. "native\\forge_labels.txt"
 local STATUS = MOD .. "native\\status.txt"
 local KEYS_FILE = MOD .. "keys.txt"
 local PACK_INVENTORY = MOD .. "..\\..\\MJOLNIRForgePacks\\installed.json"
 local Hud
+local Theme
+local Menu
+local Telemetry
+local Browser
+local Shapes
 
 local POLL_MS = 100
+local OVERLAY_POLL_MS = 33
 
 -- Keys the Blam keyboard preset leaves free (read in game through
 -- BlamInputMapper:GetKeyForAction, 2026-10-24): G and C throw grenades, Z
@@ -96,6 +103,12 @@ local DEFAULT_KEYS = {
     physics = "F3",
     grid = "F4",
     rotation_snap = "F10",
+    axes_mode = "OEM_MINUS",
+    drop_fixed = "OEM_PLUS",
+    create_menu = "F1",
+    menu = "M",
+    menu_confirm = "RETURN",
+    menu_close = "END",
 }
 
 local LABELS = {
@@ -123,15 +136,32 @@ local LABELS = {
     physics = "physics mode",
     grid = "position grid",
     rotation_snap = "rotation snap",
+    axes_mode = "rotation axes",
+    drop_fixed = "drop fixed",
+    create_menu = "create menu",
+    menu = "inspector",
 }
 
 local ORDER = { "toggle", "grab", "duplicate", "delete", "nearer", "farther", "place",
     "prev_category", "next_category", "prev_item", "next_item", "save", "load", "revert",
-    "team", "label", "respawn", "order", "channel", "rotate_left", "rotate_right", "physics", "grid", "rotation_snap" }
+    "team", "label", "respawn", "order", "channel", "rotate_left", "rotate_right",
+    "physics", "grid", "rotation_snap", "axes_mode", "drop_fixed" }
+
+local UI_ORDER = { "create_menu", "menu", "menu_confirm", "menu_close" }
 
 -- Updating Lua before the DLL must not disable the existing editor. Older
 -- snapshots omit these fields, so the HUD keeps its original controls.
-local OPTIONAL_ACTIONS = { physics = true, grid = true, rotation_snap = true }
+local OPTIONAL_ACTIONS = {
+    physics = true, grid = true, rotation_snap = true,
+    axes_mode = true, drop_fixed = true,
+}
+
+local V2_EXPORTS = {
+    "api_v2", "set_property", "set_shape", "set_quota", "set_transform",
+    "nudge_transform", "reset_rotation", "megalo_triggers", "new_round",
+    "delete_all_type", "delete_all_palette", "set_variant", "select_palette",
+    "get_labels", "set_ui_capture", "poll_ui_events", "set_pad_preset", "notify_kbm",
+}
 
 local function log(text)
     print("[MJOLNIR Forge] " .. tostring(text) .. "\n")
@@ -189,6 +219,10 @@ local function loadNative()
         end
         loaded[name] = f
     end
+    for _, name in ipairs(V2_EXPORTS) do
+        local f = package.loadlib(DLL, "mjolnir_forge_" .. name)
+        if f then loaded[name] = f end
+    end
     native = loaded
     return true
 end
@@ -239,6 +273,73 @@ end
 
 -- A bind can fire twice for one press.
 local lastPress = {}
+local latestState = {}
+local latestLabels = {}
+local palette = {}
+local menuDirty = false
+
+local MENU_ROUTE = {
+    prev_item = "up",
+    next_item = "down",
+    prev_category = "left",
+    next_category = "right",
+    nearer = "prev_tab",
+    farther = "next_tab",
+}
+
+local BROWSER_ROUTE = {
+    prev_item = "up",
+    next_item = "down",
+    prev_category = "left",
+    next_category = "right",
+    nearer = "page_down",
+    farther = "page_up",
+}
+
+local function routeOverlayEvent(ev)
+    if ev == "open_create" or ev == "toggle_create" then
+        if Menu and Menu:isOpen() then Menu:close(true) end
+        if Browser then
+            if ev == "toggle_create" and Browser:isOpen() then Browser:close()
+            else Browser:open(latestState, palette) end
+            menuDirty = true
+        end
+        return true
+    elseif ev == "open_inspector" or ev == "toggle_inspector" or ev == "open_tools" then
+        if Browser and Browser:isOpen() then Browser:close(true) end
+        if Menu then
+            if ev == "toggle_inspector" and Menu:isOpen() then
+                Menu:close()
+            else
+                Menu:open(ev == "open_tools" and "TOOLS" or "PROPERTIES")
+            end
+            menuDirty = true
+        end
+        return true
+    end
+    if Browser and Browser:isOpen() then
+        local res = Browser:handleInput(ev, latestState, palette, native)
+        if res == "open_inspector" and Menu then
+            Menu:open("PROPERTIES")
+            menuDirty = true
+            return true
+        elseif res then
+            menuDirty = true
+            return true
+        end
+    elseif Menu and Menu:isOpen() then
+        local res = Menu:handleInput(ev, latestState, latestLabels, palette, native)
+        if res == "open_browser" and Browser then
+            Browser:open(latestState, palette)
+            menuDirty = true
+            return true
+        elseif res then
+            menuDirty = true
+            return true
+        end
+    end
+    return false
+end
 
 local function bind(action, keyName)
     local key = Key and Key[keyName]
@@ -251,6 +352,36 @@ local function bind(action, keyName)
         if lastPress[action] and now - lastPress[action] < 0.2 then return end
         lastPress[action] = now
         if typingInChat() then return end
+        if native.notify_kbm then pcall(native.notify_kbm) end
+        if action == "create_menu" and Browser then
+            if not Browser:isOpen() and Menu and Menu:isOpen() then Menu:close(true) end
+            if Browser:handleInput("toggle", latestState, palette, native) then menuDirty = true end
+            return
+        elseif action == "menu" and Menu then
+            if not Menu:isOpen() and Browser and Browser:isOpen() then Browser:close(true) end
+            if Menu:handleInput("toggle", latestState, latestLabels, palette, native) then menuDirty = true end
+            return
+        elseif action == "menu_confirm" then
+            if Browser and Browser:isOpen() then
+                if routeOverlayEvent("confirm") then return end
+            elseif Menu and Menu:isOpen() then
+                if routeOverlayEvent("confirm") then return end
+            end
+            return
+        elseif action == "menu_close" then
+            if Browser and Browser:isOpen() then
+                if routeOverlayEvent("close") then return end
+            elseif Menu and Menu:isOpen() then
+                if routeOverlayEvent("close") then return end
+            end
+            return
+        elseif Browser and Browser:isOpen() and BROWSER_ROUTE[action] then
+            if routeOverlayEvent(BROWSER_ROUTE[action]) then return end
+            return
+        elseif Menu and Menu:isOpen() and MENU_ROUTE[action] then
+            if routeOverlayEvent(MENU_ROUTE[action]) then return end
+            return
+        end
         if native[action] then pcall(native[action]) end
     end)
     if not ok then log("could not bind " .. keyName .. " to " .. action) end
@@ -352,8 +483,11 @@ local function describe(s, keys, palette)
                 hint[#hint + 1] = string.format("[%s] %s", keys[action], action == "toggle" and "Spartan" or LABELS[action])
             end
         end
+        hint[#hint + 1] = string.format("[%s] %s", keys.create_menu, LABELS.create_menu)
+        hint[#hint + 1] = string.format("[%s] %s", keys.menu, LABELS.menu)
     else
         hint[1] = string.format("[%s] %s", keys.toggle, LABELS.toggle)
+        hint[2] = string.format("[%s] %s", keys.menu, LABELS.menu)
     end
     local lines = { "FORGE" .. (s.editing == "1" and " - MONITOR" or ""), table.concat(hint, "   ") }
     if s.editing == "1" then
@@ -398,18 +532,51 @@ local bound = 0
 for _, action in ipairs(ORDER) do
     if bind(action, keys[action]) then bound = bound + 1 end
 end
+for _, action in ipairs(UI_ORDER) do
+    bind(action, keys[action])
+end
 
 -- The HUD (Scripts/hud.lua, WBP_MJOLNIRForge), with the text panel above as
 -- its stand-in when the HUD's container is not installed.
 Hud = dofile(MOD .. "Scripts\\hud.lua")
+local function getPc()
+    local ok, pc = pcall(function() return require("UEHelpers").GetPlayerController() end)
+    return (ok and pc and pc:IsValid()) and pc or nil
+end
+local themeOk, ThemeMod = pcall(dofile, MOD .. "Scripts\\ui_theme.lua")
+if themeOk and type(ThemeMod) == "table" then Theme = ThemeMod end
+local uiAudio = Theme and Theme.createAudio and Theme.createAudio({ pc = getPc }) or nil
+local pendingAudio = {}
+-- Never run UE5 asset loads or HaloUISoundBase:Play off the game thread
+-- (RegisterKeyBind callbacks run on UE4SS's input thread). Queue cues and
+-- play them on the persistent gameThreadTick.
+local deferredAudio = uiAudio and {
+    play = function(cue)
+        if cue and #pendingAudio < 8 then
+            pendingAudio[#pendingAudio + 1] = cue
+        end
+    end,
+} or nil
+local menuOk, MenuMod = pcall(dofile, MOD .. "Scripts\\menu.lua")
+if menuOk and type(MenuMod) == "table" and type(MenuMod.new) == "function" then
+    Menu = MenuMod.new({ log = log, theme = Theme, audio = deferredAudio })
+    if type(MenuMod.newTelemetry) == "function" then
+        Telemetry = MenuMod.newTelemetry({ log = log, theme = Theme })
+    end
+end
+local browserOk, BrowserMod = pcall(dofile, MOD .. "Scripts\\browser.lua")
+if browserOk and type(BrowserMod) == "table" and type(BrowserMod.new) == "function" then
+    Browser = BrowserMod.new({ log = log, theme = Theme, hud = Hud, audio = deferredAudio })
+end
+local shapesOk, ShapesMod = pcall(dofile, MOD .. "Scripts\\shapes.lua")
+if shapesOk and type(ShapesMod) == "table" and type(ShapesMod.new) == "function" then
+    Shapes = ShapesMod.new(nil, log)
+end
 local retainUIClass = dofile(MOD .. "Scripts\\class_lifetime.lua").new({ "WBP_MJOLNIRForge" }, log)
 Hud.init({
     log = log,
     retainClass = retainUIClass,
-    pc = function()
-        local ok, pc = pcall(function() return require("UEHelpers").GetPlayerController() end)
-        return (ok and pc and pc:IsValid()) and pc or nil
-    end,
+    pc = getPc,
 })
 
 -- Reuse the level loader's data-only JSON parser; a missing/corrupt inventory
@@ -454,7 +621,12 @@ end
 -- Game thread only.
 local lastLayoutNotice, layoutWarning = nil, nil
 local warningGeneration = 0
+local lastDrawn = false
+local lastTitle = ""
+local lastBrowserShown = false
+local lastUiCapture = false
 local function render(s, title, palette)
+    lastTitle = title or lastTitle
     local identity = s.layout_id or s.layout
     if identity ~= lastLayoutNotice then
         lastLayoutNotice = identity
@@ -473,14 +645,23 @@ local function render(s, title, palette)
             end)
         end
     end
-    local drawn = Hud.render(s, keys, title, palette, selectedRow(s, palette))
-    showPanel(layoutWarning or (not drawn and describe(s, keys, palette) or nil))
+    local browserShown = Browser and Browser:isOpen() or false
+    local menuShown = Menu and Menu:isOpen() or false
+    local overlayOpen = browserShown or menuShown
+    lastBrowserShown = browserShown
+    local drawn = Hud.render(s, keys, title, palette, selectedRow(s, palette), browserShown)
+    lastDrawn = drawn
+    showPanel(layoutWarning or (not drawn and not overlayOpen and describe(s, keys, palette) or nil))
+    if Browser then pcall(Browser.sync, Browser, s, palette, keys) end
+    if Menu then pcall(Menu.sync, Menu, s, latestLabels, palette, keys) end
+    if Telemetry then pcall(Telemetry.sync, Telemetry, s, overlayOpen) end
+    if Shapes then pcall(Shapes.sync, Shapes, s, not Menu or Menu:isShapePreviewEnabled()) end
 end
 
 local lastStatus = nil
 local lastState = false
-local palette = {}
 local paletteVersion = nil
+local labelsVersion = nil
 local lightTicks, lightsDue, lightError = 0, false, false
 local materialError = false
 local pendingRender, renderError = nil, false
@@ -491,15 +672,56 @@ local pendingRender, renderError = nil, false
 -- reproduced by tools/remote/audio-probe.lua). A mailbox coalesces snapshots
 -- while the game thread is busy; neither HUD updates nor lamp scans backlog.
 local function gameThreadTick()
+    if native.poll_ui_events and latestState.forge == "1" and latestState.player ~= "-1" then
+        local okEv, evs = pcall(native.poll_ui_events)
+        if okEv and type(evs) == "table" and #evs > 0 then
+            for i = 1, #evs do
+                routeOverlayEvent(evs[i])
+            end
+        end
+    end
     local nextRender = pendingRender
     pendingRender = nil
     if nextRender then
+        menuDirty = false
         local started = os.clock()
         local ok, err = pcall(render, nextRender.state, nextRender.title, nextRender.palette)
         if not ok and not renderError then log("HUD: " .. tostring(err)) end
         renderError = not ok
         if not ok and not pendingRender then pendingRender = nextRender end
         reportWork("HUD", started)
+    elseif menuDirty then
+        menuDirty = false
+        local browserShown = Browser and Browser:isOpen() or false
+        local menuShown = Menu and Menu:isOpen() or false
+        local overlayOpen = browserShown or menuShown
+        if browserShown ~= lastBrowserShown then
+            lastBrowserShown = browserShown
+            pcall(Hud.render, latestState, keys, lastTitle, palette, selectedRow(latestState, palette), browserShown)
+        end
+        showPanel(layoutWarning or (not lastDrawn and not overlayOpen and describe(latestState, keys, palette) or nil))
+        if Browser then pcall(Browser.sync, Browser, latestState, palette, keys) end
+        if Menu then pcall(Menu.sync, Menu, latestState, latestLabels, palette, keys) end
+        if Telemetry then pcall(Telemetry.sync, Telemetry, latestState, overlayOpen) end
+        if Shapes then pcall(Shapes.sync, Shapes, latestState, not Menu or Menu:isShapePreviewEnabled()) end
+    end
+    if native.set_ui_capture then
+        local activeForge = latestState.forge == "1" and latestState.player ~= "-1"
+        local wantCapture = activeForge and ((Menu and Menu:isOpen()) or (Browser and Browser:isOpen()) or false)
+        if wantCapture then
+            pcall(native.set_ui_capture, true)
+            lastUiCapture = true
+        elseif lastUiCapture then
+            pcall(native.set_ui_capture, false)
+            lastUiCapture = false
+        end
+    end
+    if uiAudio and #pendingAudio > 0 then
+        local cues = pendingAudio
+        pendingAudio = {}
+        for i = 1, #cues do
+            pcall(uiAudio.play, cues[i])
+        end
     end
     if lightsDue then
         lightsDue = false
@@ -514,7 +736,8 @@ local function gameThreadTick()
         materialError = not ok
         reportWork("pack surfaces", started)
     end
-    ExecuteInGameThreadWithDelay(POLL_MS, gameThreadTick)
+    local overlayActive = (Menu and Menu:isOpen()) or (Browser and Browser:isOpen()) or false
+    ExecuteInGameThreadWithDelay(overlayActive and OVERLAY_POLL_MS or POLL_MS, gameThreadTick)
 end
 
 ExecuteInGameThreadWithDelay(5000, function()
@@ -541,11 +764,18 @@ ExecuteInGameThreadWithDelay(5000, function()
         if raw ~= lastState then
             lastState = raw
             local s = parseState(raw)
+            latestState = s
             local title = s.forge == "1" and mapTitle() or ""
             if s.palette_version and s.palette_version ~= paletteVersion then
                 paletteVersion = s.palette_version
                 refreshPackInventory()
                 palette = parsePalette(readFile(PALETTE))
+            end
+            if s.labels_version and s.labels_version ~= labelsVersion then
+                labelsVersion = s.labels_version
+                if menuOk and MenuMod and MenuMod.parseLabels then
+                    latestLabels = MenuMod.parseLabels(readFile(LABELS_FILE))
+                end
             end
             pendingRender = { state = s, title = title, palette = palette }
         end

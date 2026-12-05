@@ -1,0 +1,14 @@
+[package]
+name = "blam-sim"
+description = "Clean-room Rust model, ABI layouts, codecs, and traced subsystem logic for HaloSimulation_tag_release.dll (starting with Forge / sandbox engine)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+blam-megalo = { path = "../blam-megalo" }
