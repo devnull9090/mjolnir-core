@@ -10,15 +10,16 @@
 //! `docs/engine_theater.md`, `docs/engine_camera_director.md`,
 //! `docs/engine_haloscript.md`, `docs/engine_combat_weapons.md`,
 //! `docs/engine_physics_vehicles.md`, `docs/engine_audio_effects.md`,
-//! `docs/engine_chud_profiles.md`, `docs/engine_animation.md`, and
-//! `docs/engine_ai_behavior.md` into executable, compiler-checked Rust:
+//! `docs/engine_chud_profiles.md`, `docs/engine_animation.md`,
+//! `docs/engine_ai_behavior.md`, and `docs/engine_collision_devices_cinematics.md`
+//! into executable, compiler-checked Rust:
 //!
 //! - Exact CU4 binary pins and verified RVAs ([`build_pin`], [`sandbox::rvas`],
 //!   [`multiplayer::rvas`], [`replication::rvas`], [`bridge::rvas`],
 //!   [`runtime::rvas`], [`megalo::rvas`], [`world::rvas`], [`survival::rvas`],
 //!   [`theater::rvas`], [`camera::rvas`], [`haloscript::rvas`],
 //!   [`combat::rvas`], [`physics::rvas`], [`audio_fx::rvas`], [`chud::rvas`],
-//!   [`animation::rvas`], [`ai::rvas`]).
+//!   [`animation::rvas`], [`ai::rvas`], [`geometry::rvas`]).
 //! - MSB-first bitstream encoder/decoder matching the simulation's 64-bit cache
 //!   bitstream primitives ([`bitstream`]).
 //! - Exact `#[repr(C)]` memory layouts verified with size and `offset_of!`
@@ -77,10 +78,13 @@
 //! - AI behavior tree (`g_behavior_names[221]` at `0x992bc0`), 256-bit
 //!   character behavior mask (`0x16e470`), and all 35 named AI TLS structures from
 //!   `ai_initialize` (`0x07e5f0`) ([`ai`]).
+//! - Scenario trigger volumes (`0x2e4600`, `0x14f1f0`), kill-volume (`TLS+0x340`)
+//!   & soft-ceiling (`TLS+0x430`) bitsets, `device groups` (`TLS+0x1a8`), device
+//!   power/position state, and cinematics (`TLS+0x80`/`TLS+0xa8`) ([`geometry`]).
 //! - Executable clean-room 60 Hz simulation core (`DataArray<T>`, [`sim_core::BlamHost`]
-//!   trait, [`sim_core::RecordingHost`], and tick-driven [`sim_core::SimulationWorld`])
-//!   combining physics, LCG combat/medals, AI gates, Forge, Saved Film, and
-//!   HaloScript threads ([`sim_core`]).
+//!   trait, [`sim_core::RecordingHost`], tick-driven [`sim_core::SimulationWorld`],
+//!   cooperative HaloScript VM [`haloscript::HsVm`], and Megalo VM [`megalo::MegaloVm`])
+//!   ([`sim_core`]).
 
 pub mod ai;
 pub mod animation;
@@ -91,6 +95,7 @@ pub mod build_pin;
 pub mod camera;
 pub mod chud;
 pub mod combat;
+pub mod geometry;
 pub mod haloscript;
 pub mod megalo;
 pub mod multiplayer;

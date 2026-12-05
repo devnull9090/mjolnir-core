@@ -25,5 +25,5 @@ pub use host_trait::{
 };
 pub use world_sim::{
     DamageOutcome, HsScriptThread, HsThreadState, SimActor, SimObject, SimPlayer, SimulationWorld,
-    SIM_TICK_DT, SIM_TICK_RATE_HZ,
+    WorldMegaloBridge, SIM_TICK_DT, SIM_TICK_RATE_HZ,
 };

@@ -6,12 +6,18 @@
 //! All addresses and behaviour are traced in `docs/engine_megalo.md`.
 
 pub mod engines;
+pub mod executor;
 pub mod rvas;
 pub mod vm;
 
 pub use engines::{
     EngineSlotRelation, EngineVtableSlot, GameEngineSpec, ENGINE_VTABLE_MATRIX,
     ENGINE_VTABLE_SLOT_COUNT, GAME_ENGINE_SPECS,
+};
+pub use executor::{
+    MegaloAction, MegaloCompareOp, MegaloCondition, MegaloNumRef, MegaloObjectSnapshot,
+    MegaloPlayerSnapshot, MegaloTimerRef, MegaloTrigger, MegaloTriggerRole, MegaloVm,
+    MegaloWorldBridge,
 };
 pub use vm::{
     BlamIncidentPayload, MegaloActionSpec, MegaloConditionSpec, MegaloEntryPoint,

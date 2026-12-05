@@ -14,15 +14,23 @@ use crate::chud::{
 use crate::combat::{
     compute_damage_roll, BlamLcg, DamageEffectFlag, DamageRollInput,
 };
-use crate::haloscript::{
-    parse_shell_determinism_prefix, HsScriptType, ShellDeterminismPrefix, DET_HS_THREAD_MAX,
+use crate::geometry::{
+    CinematicState, DeviceGroupTable, DeviceState, KillVolumeBitset, SoftCeilingBitset,
+    TriggerVolume,
 };
-use crate::megalo::BlamIncidentPayload;
+use crate::haloscript::{
+    parse_shell_determinism_prefix, HsExternHost, HsScriptType, HsStepOutcome, HsValue, HsVm,
+    ShellDeterminismPrefix, DET_HS_THREAD_MAX,
+};
+use crate::megalo::{
+    BlamIncidentPayload, MegaloObjectSnapshot, MegaloPlayerSnapshot, MegaloTriggerRole, MegaloVm,
+    MegaloWorldBridge,
+};
 use crate::physics::{local_to_world_velocity, PhysicsConstants, VehiclePhysicsType};
 use crate::sandbox::{
     physics::{release_transition, resolve_physics_state, ReleaseOutcome},
-    EditorRequest, EntryDirtyMask, ForgeObjectProperties, LivePhysicsState,
-    MapVariantReplicationTracker, PhysicsMode, SettlingList, Vec3,
+    properties::BoundaryShapeType, EditorRequest, EntryDirtyMask, ForgeObjectProperties,
+    LivePhysicsState, MapVariantReplicationTracker, PhysicsMode, SettlingList, Vec3,
 };
 use crate::survival::{allows_ai_place_in_stock_cu4, GameOptionsMode, HAVOK_PROXIES_MAX_COUNT};
 use crate::theater::{clamp_playback_speed, SavedFilmControlState, SavedFilmMode};
@@ -69,6 +77,7 @@ pub struct SimObject {
     pub live_physics: LivePhysicsState,
     pub forge_held: bool,
     pub vehicle_physics: Option<VehiclePhysicsType>,
+    pub device_state: Option<DeviceState>,
     pub forge_properties: ForgeObjectProperties,
     pub map_variant_entry: Option<usize>,
     pub hidden: bool,
@@ -98,6 +107,11 @@ impl SimObject {
             live_physics: LivePhysicsState::Normal,
             forge_held: false,
             vehicle_physics: None,
+            device_state: matches!(
+                class,
+                ObjectClass::Terminal | ObjectClass::Machine | ObjectClass::Control
+            )
+            .then(DeviceState::default),
             forge_properties: ForgeObjectProperties::default(),
             map_variant_entry: None,
             hidden: false,
@@ -201,6 +215,13 @@ pub struct SimulationWorld {
     pub settling: SettlingList,
     pub havok_proxies_in_use: usize,
     pub stock_ai_gate_patched: bool,
+    pub trigger_volumes: Vec<TriggerVolume>,
+    pub kill_volumes: KillVolumeBitset,
+    pub soft_ceilings: SoftCeilingBitset,
+    pub device_groups: DeviceGroupTable,
+    pub cinematic: CinematicState,
+    /// Scene handles stopped via `cinematic_stop` (`0x211a50`) awaiting flush to `BlamHost::on_cinematic_stop`.
+    pub pending_stopped_cinematic_scenes: Vec<i32>,
     next_map_variant_slot: usize,
 }
 
@@ -238,6 +259,12 @@ impl SimulationWorld {
             settling: SettlingList::default(),
             havok_proxies_in_use: 0,
             stock_ai_gate_patched: false,
+            trigger_volumes: Vec::new(),
+            kill_volumes: KillVolumeBitset::default(),
+            soft_ceilings: SoftCeilingBitset::default(),
+            device_groups: DeviceGroupTable::default(),
+            cinematic: CinematicState::default(),
+            pending_stopped_cinematic_scenes: Vec::new(),
             next_map_variant_slot: 0,
         }
     }
@@ -841,14 +868,26 @@ impl SimulationWorld {
         }
     }
 
-    /// Executes one CU4 simulation frame (`0x1af6e0` → `0x1af290`):
-    /// 1. Honors Saved Film playback pause/speed gates.
-    /// 2. Advances sleeping HaloScript threads and runs due commands.
-    /// 3. Integrates 60 Hz gravity & velocity on live dynamic objects and shield recharge.
-    /// 4. Expires CHUD medal FIFO banners.
-    /// 5. Publishes `Host[29]` object sync records, `Host[21]` `0x50`-byte observer snapshots,
-    ///    and calls `Host[23]` `on_effects_flush()`.
+    /// Executes one CU4 simulation frame without external HaloScript/Megalo VMs.
     pub fn step(&mut self, host: &mut impl BlamHost) {
+        self.step_with_vms(host, None, None);
+    }
+
+    /// Executes one CU4 simulation frame (`0x1af6e0` → `0x1af290`), optionally
+    /// advancing a live cooperative [`HsVm`] and executable [`MegaloVm`]:
+    /// 1. Honors Saved Film playback pause/speed gates (including `3.0x` multi-tick).
+    /// 2. Advances simple `hs_threads`, cooperative `HsVm` threads, and `MegaloVm` triggers.
+    /// 3. Steps powered `DeviceState` transitions and checks enabled kill volumes.
+    /// 4. Integrates 60 Hz gravity & velocity on live dynamic objects and shield recharge.
+    /// 5. Expires CHUD medal FIFO banners.
+    /// 6. Publishes `Host[29]` object sync records, `Host[21]` `0x50`-byte observer snapshots,
+    ///    and calls `Host[23]` `on_effects_flush()`.
+    pub fn step_with_vms(
+        &mut self,
+        host: &mut impl BlamHost,
+        mut hs_vm: Option<&mut HsVm>,
+        mut megalo_vm: Option<&mut MegaloVm>,
+    ) {
         let ticks_to_advance: u32 = if self.film.mode.is_playback() {
             if !self.film.is_playback_controllable() || self.film_speed <= 0.0 {
                 0
@@ -876,7 +915,7 @@ impl SimulationWorld {
             }
             host.on_tick_begin(self.tick);
 
-            // 1. Step HaloScript threads
+            // 1. Step legacy shell HS threads + cooperative HsVm threads
             let now = self.tick;
             let mut due_cmds: Vec<String> = Vec::new();
             for (_, thread) in self.hs_threads.iter_mut() {
@@ -898,11 +937,28 @@ impl SimulationWorld {
             for cmd in due_cmds {
                 let _ = self.execute_shell_command(&cmd);
             }
+            if let Some(vm) = hs_vm.as_deref_mut() {
+                vm.step_threads(now, self);
+            }
 
-            // 2. Integrate 60 Hz physics + shield recharge
+            // 2. Step Megalo VM main-tick triggers
+            if let Some(mvm) = megalo_vm.as_deref_mut() {
+                let mut bridge = WorldMegaloBridge {
+                    world: self,
+                    host,
+                    hs_vm: hs_vm.as_deref_mut(),
+                };
+                mvm.step_role(MegaloTriggerRole::MainTick, SIM_TICK_DT, &mut bridge);
+            }
+
+            // 3. Step powered devices + integrate 60 Hz physics + shield recharge
             let g = self.physics.gravity;
             let vf = self.physics.velocity_frame;
+            let device_groups_ref = &self.device_groups;
             for (_, obj) in self.objects.iter_mut() {
+                if let Some(dev) = obj.device_state.as_mut() {
+                    dev.step(device_groups_ref, SIM_TICK_DT);
+                }
                 if matches!(obj.live_physics, LivePhysicsState::Normal) {
                     obj.velocity[2] -= g * SIM_TICK_DT;
                     obj.position[0] += (obj.velocity[0] + vf[0]) * SIM_TICK_DT;
@@ -921,13 +977,49 @@ impl SimulationWorld {
                 }
             }
 
-            // 3. Expire CHUD medal banners
+            // 4. Step cinematic fade timer and enforce enabled kill volumes on units/creatures (`TLS+0x340`)
+            self.cinematic.tick();
+            let mut kill_targets: Vec<DatumHandle> = Vec::new();
+            for (h, obj) in self.objects.iter() {
+                if !obj.alive || !(obj.class.is_unit() || obj.class == ObjectClass::Creature) {
+                    continue;
+                }
+                for tv in &self.trigger_volumes {
+                    if let Some(kv) = tv.kill_volume_index {
+                        if self.kill_volumes.is_enabled(kv as usize)
+                            && tv.contains_point(obj.position)
+                        {
+                            kill_targets.push(h);
+                            break;
+                        }
+                    }
+                }
+            }
+            for h in kill_targets {
+                if let Some(obj) = self.objects.get_mut(h) {
+                    obj.body_vitality = 0.0;
+                    obj.shield_vitality = 0.0;
+                    obj.alive = false;
+                }
+                self.release_actors_for_unit(h);
+            }
+
+            // 5. Expire CHUD medal banners & flush Host[35]->slot_4 cinematic stop notifications
             for (_, player) in self.players.iter_mut() {
                 player.medal_queue.expire(now);
             }
+            for scene_handle in self.pending_stopped_cinematic_scenes.drain(..) {
+                host.on_cinematic_stop(scene_handle, now);
+            }
         }
 
-        // 4. Publish Host[29] per-object snapshot (0x11d20)
+        // Flush any cinematic stops triggered outside an advancing tick (e.g. direct eval_haloscript)
+        let snap_tick = self.tick;
+        for scene_handle in self.pending_stopped_cinematic_scenes.drain(..) {
+            host.on_cinematic_stop(scene_handle, snap_tick);
+        }
+
+        // 6. Publish Host[29] per-object snapshot (0x11d20)
         for (handle, obj) in self.objects.iter() {
             host.on_object_sync(ObjectSyncRecord {
                 handle,
@@ -943,7 +1035,7 @@ impl SimulationWorld {
             });
         }
 
-        // 5. Publish Host[21] 0x50-byte observer/FOV snapshots (0x00cebc..0x00d093)
+        // 7. Publish Host[21] 0x50-byte observer/FOV snapshots (0x00cebc..0x00d093)
         let local_user_count = self
             .players
             .iter()
@@ -987,13 +1079,350 @@ impl SimulationWorld {
             );
         }
 
-        // 6. End-of-tick Host[23] FlushEffects (0x1af3b7)
+        // 8. End-of-tick Host[23] FlushEffects (0x1af3b7)
         host.on_effects_flush(self.tick);
     }
 
     /// Helper exposing deterministic prefix parsing from HaloScript shell.
     pub fn classify_shell_command(cmd: &str) -> ShellDeterminismPrefix {
         parse_shell_determinism_prefix(cmd).0
+    }
+
+    /// Evaluates a nested HaloScript S-expression command against this world using `hs_vm`.
+    pub fn eval_haloscript(&mut self, hs_vm: &mut HsVm, command: &str) -> HsStepOutcome {
+        let now = self.tick;
+        hs_vm.eval_command(command, now, self)
+    }
+
+    /// Tests whether object `handle` currently lies inside trigger volume `vol_name`.
+    pub fn volume_test_object(&self, vol_name: &str, handle: DatumHandle) -> bool {
+        let Some(obj) = self.objects.get(handle) else {
+            return false;
+        };
+        self.trigger_volumes
+            .iter()
+            .find(|v| v.name.eq_ignore_ascii_case(vol_name))
+            .is_some_and(|v| v.contains_point(obj.position))
+    }
+}
+
+impl HsExternHost for SimulationWorld {
+    fn call_extern(&mut self, name: &str, args: &[HsValue]) -> Option<HsValue> {
+        match name {
+            "physics_constants_reset" => {
+                self.physics = PhysicsConstants::default();
+                Some(HsValue::Void)
+            }
+            "physics_set_gravity" => {
+                let scale = args.first()?.as_f32()?;
+                self.physics.set_gravity_scale(scale);
+                Some(HsValue::Void)
+            }
+            "input_suppress_rumble" => {
+                let flag = args.first()?.as_bool();
+                self.rumble.global_suppressed = flag;
+                Some(HsValue::Void)
+            }
+            "saved_film_set_playback_game_speed" | "saved_film_set_playback_speed" => {
+                let spd = args.first()?.as_f32()?;
+                self.film_speed = clamp_playback_speed(spd);
+                Some(HsValue::Real(self.film_speed))
+            }
+            "saved_film_toggle_pause" => {
+                if self.film.mode.is_playback() {
+                    self.film.paused_or_blocked = !self.film.paused_or_blocked;
+                    Some(HsValue::Bool(self.film.paused_or_blocked))
+                } else {
+                    Some(HsValue::Bool(false))
+                }
+            }
+            "player_invert_look_y" => {
+                let mode = self.film.mode as u8;
+                let ok = self
+                    .players
+                    .iter_mut()
+                    .next()
+                    .is_some_and(|(_, p)| p.profile.toggle_invert_look_y(mode));
+                Some(HsValue::Bool(ok))
+            }
+            "player_invert_look_x" => {
+                let mode = self.film.mode as u8;
+                let ok = self
+                    .players
+                    .iter_mut()
+                    .next()
+                    .is_some_and(|(_, p)| p.profile.toggle_invert_look_x(mode));
+                Some(HsValue::Bool(ok))
+            }
+            "volume_test_object" => {
+                let vol = args.first()?.as_str()?;
+                let handle = DatumHandle(args.get(1)?.as_handle()?);
+                Some(HsValue::Bool(self.volume_test_object(vol, handle)))
+            }
+            "kill_volume_enable" => {
+                let Ok(idx) = usize::try_from(args.first()?.as_i32()?) else {
+                    return Some(HsValue::Bool(false));
+                };
+                Some(HsValue::Bool(self.kill_volumes.enable(idx)))
+            }
+            "kill_volume_disable" => {
+                let Ok(idx) = usize::try_from(args.first()?.as_i32()?) else {
+                    return Some(HsValue::Bool(false));
+                };
+                Some(HsValue::Bool(self.kill_volumes.disable(idx)))
+            }
+            "soft_ceiling_enable" => {
+                let Ok(idx) = usize::try_from(args.first()?.as_i32()?) else {
+                    return Some(HsValue::Bool(false));
+                };
+                let enabled = args.get(1)?.as_bool();
+                Some(HsValue::Bool(self.soft_ceilings.set_enabled(idx, enabled)))
+            }
+            "device_group_set" => {
+                let Ok(idx) = usize::try_from(args.first()?.as_i32()?) else {
+                    return Some(HsValue::Bool(false));
+                };
+                let val = args.get(1)?.as_f32()?;
+                Some(HsValue::Bool(
+                    self.device_groups
+                        .set_value(idx, val, self.network_protocol),
+                ))
+            }
+            "device_group_get" => {
+                let Ok(idx) = usize::try_from(args.first()?.as_i32()?) else {
+                    return Some(HsValue::Real(0.0));
+                };
+                Some(HsValue::Real(self.device_groups.get_value(idx)))
+            }
+            "device_set_position" => {
+                let handle = DatumHandle(args.first()?.as_handle()?);
+                let val_raw = args.get(1)?.as_f32()?;
+                if !val_raw.is_finite() || self.network_protocol == 4 {
+                    return Some(HsValue::Bool(false));
+                }
+                let val = val_raw.clamp(0.0, 1.0);
+                let pos_group = self
+                    .objects
+                    .get(handle)
+                    .and_then(|o| o.device_state)
+                    .and_then(|d| d.position_group);
+                let ok = if let Some(pg) = pos_group {
+                    self.device_groups
+                        .set_value(pg, val, self.network_protocol)
+                } else if let Some(dev) = self
+                    .objects
+                    .get_mut(handle)
+                    .and_then(|o| o.device_state.as_mut())
+                {
+                    dev.target_position = val;
+                    true
+                } else {
+                    false
+                };
+                Some(HsValue::Bool(ok))
+            }
+            "device_get_position" => {
+                let handle = DatumHandle(args.first()?.as_handle()?);
+                let pos = self
+                    .objects
+                    .get(handle)
+                    .and_then(|o| o.device_state)
+                    .map(|d| d.position)
+                    .unwrap_or(0.0);
+                Some(HsValue::Real(pos))
+            }
+            "device_set_power" => {
+                let handle = DatumHandle(args.first()?.as_handle()?);
+                let val_raw = args.get(1)?.as_f32()?;
+                if !val_raw.is_finite() || self.network_protocol == 4 {
+                    return Some(HsValue::Bool(false));
+                }
+                let val = val_raw.clamp(0.0, 1.0);
+                let power_group = self
+                    .objects
+                    .get(handle)
+                    .and_then(|o| o.device_state)
+                    .and_then(|d| d.power_group);
+                if let Some(pg) = power_group {
+                    if !self
+                        .device_groups
+                        .set_value(pg, val, self.network_protocol)
+                    {
+                        return Some(HsValue::Bool(false));
+                    }
+                }
+                if let Some(dev) = self
+                    .objects
+                    .get_mut(handle)
+                    .and_then(|o| o.device_state.as_mut())
+                {
+                    dev.power = val;
+                }
+                Some(HsValue::Void)
+            }
+            "cinematic_start" => {
+                self.cinematic.start();
+                Some(HsValue::Void)
+            }
+            "cinematic_stop" => {
+                let stopped_scene = self.cinematic.stop();
+                self.pending_stopped_cinematic_scenes.push(stopped_scene);
+                Some(HsValue::Void)
+            }
+            "cinematic_show_letterbox" => {
+                let show = args.first()?.as_bool();
+                self.cinematic.set_letterbox(show);
+                Some(HsValue::Void)
+            }
+            "cinematic_in_progress" => Some(HsValue::Bool(self.cinematic.in_progress)),
+            "object_get_health" => {
+                let handle = DatumHandle(args.first()?.as_handle()?);
+                let ratio = self
+                    .objects
+                    .get(handle)
+                    .map(|o| if o.body_max > 0.0 { o.body_vitality / o.body_max } else { 0.0 })
+                    .unwrap_or(0.0);
+                Some(HsValue::Real(ratio))
+            }
+            "object_get_shield" => {
+                let handle = DatumHandle(args.first()?.as_handle()?);
+                let ratio = self
+                    .objects
+                    .get(handle)
+                    .map(|o| {
+                        if o.shield_max > 0.0 {
+                            o.shield_vitality / o.shield_max
+                        } else {
+                            0.0
+                        }
+                    })
+                    .unwrap_or(0.0);
+                Some(HsValue::Real(ratio))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Adapter connecting [`MegaloVm`] directly to a live [`SimulationWorld`],
+/// [`BlamHost`], and optional [`HsVm`] (for Action `100` `ExecuteHaloScript`).
+pub struct WorldMegaloBridge<'a, H: BlamHost> {
+    pub world: &'a mut SimulationWorld,
+    pub host: &'a mut H,
+    pub hs_vm: Option<&'a mut HsVm>,
+}
+
+impl<H: BlamHost> MegaloWorldBridge for WorldMegaloBridge<'_, H> {
+    fn megalo_players(&self) -> Vec<MegaloPlayerSnapshot> {
+        self.world
+            .players
+            .iter()
+            .map(|(ph, p)| {
+                let (alive, pos) = self
+                    .world
+                    .objects
+                    .get(p.unit_handle)
+                    .map(|u| (u.alive, u.position))
+                    .unwrap_or((false, [0.0; 3]));
+                MegaloPlayerSnapshot {
+                    player_handle: ph.0,
+                    unit_handle: p.unit_handle.0,
+                    team: p.team,
+                    alive,
+                    position: pos,
+                }
+            })
+            .collect()
+    }
+
+    fn megalo_objects(&self) -> Vec<MegaloObjectSnapshot> {
+        self.world
+            .objects
+            .iter()
+            .map(|(oh, o)| {
+                let shape = match o.forge_properties.shape_type {
+                    1 => BoundaryShapeType::Sphere,
+                    2 => BoundaryShapeType::Cylinder,
+                    3 => BoundaryShapeType::Box,
+                    _ => BoundaryShapeType::None,
+                };
+                MegaloObjectSnapshot {
+                    object_handle: oh.0,
+                    position: o.position,
+                    label: o.forge_properties.label,
+                    shape_type: shape,
+                    shape_width_or_radius: o.forge_properties.shape_width_or_radius,
+                    shape_length: o.forge_properties.shape_length,
+                    shape_top: o.forge_properties.shape_top,
+                    shape_bottom: o.forge_properties.shape_bottom,
+                }
+            })
+            .collect()
+    }
+
+    fn megalo_spawn_object(&mut self, tag_handle: u32, position: [f32; 3], label: i16) -> Option<u32> {
+        let mut obj = SimObject::new(ObjectClass::Crate, tag_handle, position);
+        obj.forge_properties.label = label;
+        self.world.spawn_object(obj).map(|h| h.0)
+    }
+
+    fn megalo_delete_object(&mut self, object_handle: u32) {
+        let _ = self.world.delete_object(DatumHandle(object_handle));
+    }
+
+    fn megalo_kill_object(&mut self, object_handle: u32) {
+        let h = DatumHandle(object_handle);
+        if let Some(obj) = self.world.objects.get_mut(h) {
+            obj.body_vitality = 0.0;
+            obj.shield_vitality = 0.0;
+            obj.alive = false;
+        }
+        self.world.release_actors_for_unit(h);
+    }
+
+    fn megalo_set_object_hidden(&mut self, object_handle: u32, hidden: bool) {
+        if let Some(obj) = self.world.objects.get_mut(DatumHandle(object_handle)) {
+            obj.hidden = hidden;
+        }
+    }
+
+    fn megalo_spawn_vehicle(&mut self, vehicle_tag: u32, position: [f32; 3], team: i8) -> Option<u32> {
+        let mut veh = SimObject::new(ObjectClass::Vehicle, vehicle_tag, position);
+        veh.team = team;
+        self.world.spawn_object(veh).map(|h| h.0)
+    }
+
+    fn megalo_send_incident(&mut self, incident_id: u32, player_handle: Option<u32>, value: i32) {
+        let cause_idx = player_handle
+            .map(|h| DatumHandle(h).index() as i32)
+            .unwrap_or(-1);
+        let (cause_obj, cause_team) = player_handle
+            .and_then(|h| self.world.players.get(DatumHandle(h)))
+            .map(|p| (p.unit_handle.0, p.team as u8))
+            .unwrap_or((DatumHandle::NONE.0, 0xff));
+        self.host.on_incident(
+            BlamIncidentPayload {
+                incident_string_id: incident_id,
+                cause_player_index: cause_idx,
+                cause_object_handle: cause_obj,
+                effect_player_index: -1,
+                effect_object_handle: DatumHandle::NONE.0,
+                value,
+                flags: 0,
+                cause_team,
+                effect_team: 0xff,
+            },
+            self.world.tick,
+        );
+    }
+
+    fn megalo_exec_haloscript(&mut self, command: &str) {
+        if let Some(vm) = self.hs_vm.as_deref_mut() {
+            let now = self.world.tick;
+            let _ = vm.eval_command(command, now, self.world);
+        } else {
+            let _ = self.world.execute_shell_command(command);
+        }
     }
 }
 

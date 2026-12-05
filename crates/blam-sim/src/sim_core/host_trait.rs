@@ -59,6 +59,8 @@ pub trait BlamHost {
     fn on_sound_impulse(&mut self, _event: SoundImpulseEvent) {}
     /// Called when a visual effect spawns (`Host[23]` slot 7).
     fn on_effect_spawn(&mut self, _event: EffectSpawnEvent) {}
+    /// Called when `cinematic_stop` (`0x211a50`) notifies `Host[35]->slot_4` (`+0x20`).
+    fn on_cinematic_stop(&mut self, _scene_handle: i32, _tick: u32) {}
     /// Called at end of tick after snapshot commit (`Host[23]` slot 15 `FlushEffects` `0x1af3b7`).
     fn on_effects_flush(&mut self, _tick: u32) {}
 }
@@ -73,6 +75,7 @@ pub struct RecordingHost {
     pub incidents: Vec<(BlamIncidentPayload, u32)>,
     pub sounds: Vec<SoundImpulseEvent>,
     pub effects: Vec<EffectSpawnEvent>,
+    pub stopped_cinematic_scenes: Vec<(i32, u32)>,
     pub flush_count: usize,
 }
 
@@ -107,6 +110,10 @@ impl BlamHost for RecordingHost {
 
     fn on_effect_spawn(&mut self, event: EffectSpawnEvent) {
         self.effects.push(event);
+    }
+
+    fn on_cinematic_stop(&mut self, scene_handle: i32, tick: u32) {
+        self.stopped_cinematic_scenes.push((scene_handle, tick));
     }
 
     fn on_effects_flush(&mut self, _tick: u32) {
