@@ -147,7 +147,10 @@ def write_png_rows(path, rows, width):
         f.write(chunk(b"IEND", b""))
 
 
-H3_DISPLAY_WHITE = 1.5  # tools/level/gen_ce_level.py takes the same value
+# Where Halo 3's tone curve reaches white: its final composite draws
+# 1.0041494 t - 0.15 t^3 of the exposed light t and stops at this knee,
+# where the cubic's slope is zero and its value 1.
+H3_DISPLAY_WHITE = 1.4938016  # tools/level/gen_ce_level.py takes the same value
 
 
 def h3_display_lut_rows():
@@ -353,7 +356,7 @@ class Graph:
                 return e
         raise RuntimeError("EyeAdaptationInverse: no light value pin")
 
-    def illum_exposure(self, glow=None):
+    def illum_exposure(self, glow=None, always_light=False):
         """Halo 3's share of the exposure for self-illumination, as a
         factor on a glow in linear light. The engine exposes what glows by
         fewer stops than what is lit: by (stops - offset) x scale + offset,
@@ -362,7 +365,16 @@ class Graph:
         the camera: `IllumExposureRef` times the inverse of its multiplier
         is 2^(offset - stops) (tools/level/gen_ce_level.py h3_exposure).
         `IllumExposureScale` 1 (the default) is no change. `glow` gates it
-        (a scalar, 1 where the surface's colour is a glow)."""
+        (a scalar, 1 where the surface's colour is a glow).
+
+        The factor also carries `IllumUnit` (1 off a Halo 3 map): what one
+        unit of Halo 3's light is in the frame's. A lit surface's light
+        arrives as the lightmap page's (0.6 of the irradiance, where Halo
+        3's shader takes the irradiance over pi), so a glow, which the tag
+        gives in Halo 3's own units, is multiplied up to match
+        (gen_ce_level.py h3_illum_exposure). `always_light` applies the
+        unit whatever `glow` says (a light volume or particle is light
+        under every blend)."""
         one = self.node(unreal.MaterialExpressionConstant3Vector, x=-300, constant=unreal.LinearColor(1, 1, 1, 1))
         e = self.node(unreal.MaterialExpressionEyeAdaptationInverse, x=-200)
         on = self.node(unreal.MaterialExpressionConstant, x=-300, r=1.0)
@@ -373,11 +385,13 @@ class Graph:
                    for pin in ("Light Value Input", "LightValueInput", "Light Value", "LightValue")):
             raise RuntimeError("EyeAdaptationInverse: no light value pin")
         inputs = [("Inv", e, ""), ("Ref", self.scalar("IllumExposureRef", 1.0), ""),
-                  ("Scale", self.scalar("IllumExposureScale", 1.0), "")]
-        code = "return pow(max(Inv.x * Ref, 1e-12), 1.0 - Scale);"
+                  ("Scale", self.scalar("IllumExposureScale", 1.0), ""),
+                  ("Unit", self.scalar("IllumUnit", 1.0), "")]
+        code = "return Unit * pow(max(Inv.x * Ref, 1e-12), 1.0 - Scale);"
         if glow is not None:
             inputs.append(("Glow", glow, ""))
-            code = "return pow(max(Inv.x * Ref, 1e-12), (1.0 - Scale) * saturate(Glow));"
+            unit = "Unit" if always_light else "lerp(1.0, Unit, saturate(Glow))"
+            code = "return %s * pow(max(Inv.x * Ref, 1e-12), (1.0 - Scale) * saturate(Glow));" % unit
         return self.custom(code, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT1,
                            description="H3 self-illumination exposure")
 
@@ -4956,7 +4970,7 @@ def build_light_volume(defaults):
     c = g.custom(LIGHT_VOLUME_CODE, [("Glow", glow, "RGBA"), ("Ramp", ramp, "RGBA"), ("View", view, ""),
                                      ("Gain", g.scalar("Gain", 0.31), ""),
                                      ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
-                                     ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0)), "")],
+                                     ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0), always_light=True), "")],
                  description="light volume")
     mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     wpo = g.custom(LIGHT_VOLUME_WPO_CODE, [
@@ -5077,7 +5091,7 @@ def build_h3_particle(defaults):
         ("Ramp", ramp, "RGBA"), ("Age", age, ""), ("Colour", g.vector4("Colour", (1, 1, 1, 1)), ""),
         ("Gain", g.scalar("Gain", 0.31), ""),
         ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
-        ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0)), ""),
+        ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0), always_light=True), ""),
     ], description="particle")
     mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     wpo = g.custom(PARTICLE_WPO_CODE, [
