@@ -809,7 +809,14 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
         let layered = mode == "multilayer_additive";
         // The albedo colour in display terms, as in surface(). A layered
         // glow draws its glow alone.
-        let base_map = if layered { None } else { map(st, "base_map", display(albedo_tint), 0, 0) };
+        // A halogram draws its glow alone: MCC's compiled pixel shader for
+        // it samples only the self-illumination map (times its colour and
+        // intensity and the edge fade), never the albedo, unless the glow
+        // is itself made from the albedo. Added on top, the albedo drew
+        // Guardian's light cones (albedo 0.51, 0.83, 1.0 under a glow of
+        // 0.3) as solid pale blocks under every lamp.
+        let glow_only = layered || (sh.group == "rmhg" && !matches!(mode, "from_diffuse" | "self_illum_times_diffuse"));
+        let base_map = if glow_only { None } else { map(st, "base_map", display(albedo_tint), 0, 0) };
         let illum = if layered { multilayer(sh, st) } else { illum_name.and_then(|n| map(st, n, gain, 0, 0)) };
         let illum_detail = (mode == "illum_detail").then(|| map(st, "self_illum_detail_map", [1.0; 3], 0, 0)).flatten();
         let detail = map(st, "detail_map", [1.0; 3], 0, 0);
