@@ -548,6 +548,57 @@ c += w.a * (HasBase.a > 0.5 ? pow(L3, 2.2) : 1.0.xxx) * (HasDetail.a > 0.5 ? pow
 return float4(pow(saturate(c * Tint), 1.0 / 2.2), dot(w, Spec));
 """
 
+# Halo 3's atmosphere on a surface that names its own setting (a sky
+# shader: tools/level/ce_material_spec.py `h3_atmosphere_vectors`), as MCC's
+# compiled vertex shaders work it out from the seven constants the engine
+# packs from the `skya` setting. With d the distance to the eye plus the
+# setting's bias (world units, never past its maximum thickness), h the
+# heights of the eye and the surface above its sea level and H a height
+# scale, the path through each gas is d H (e^(-h_surface / H) - e^(-h_eye /
+# H)) / (h_eye - h_surface); the surface's colour is left times
+# e^(-(Rayleigh coefficient x its path + Mie coefficient x its path)), and
+# what the air scatters in is (Rayleigh term (1 + cos^2) + Mie term (1 + g
+# + 2 g cos)^-1.5) x the sun's colour over the summed coefficients x what
+# the first took away, cos between the ray to the eye and the sun.
+# H3Atm0: the sun's direction (Unreal's axes), the distance bias.
+# H3Atm1: the sun's colour over the summed coefficients, at the frame's
+#         scale (0.6 pi a unit of radiance); the maximum thickness.
+# H3Atm2: the Rayleigh coefficient, 1 + g.  H3Atm3: the Mie one, sea level.
+# H3Atm4: the Rayleigh colour term, its height scale.
+# H3Atm5: the Mie colour term (times 1 - g^2), its height scale.
+# H3Atm6: 2 g, centimetres a world unit, unused, 1 when the surface has one.
+H3_ATMOSPHERE = r"""
+float3 atmE = 1.0.xxx;
+float3 atmI = 0.0.xxx;
+if (H3Atm6.w > 0.5)
+{
+    float wu = max(H3Atm6.y, 1.0);
+    float3 av = (AtmC - AtmW) / wu;
+    float ad = length(av);
+    float ac = dot(av / max(ad, 1e-6), H3Atm0.xyz);
+    ad = min(max(ad + H3Atm0.w, 0.0), H3Atm1.w);
+    float hc = max(AtmC.z / wu - H3Atm3.w, 0.0);
+    float hp = max(AtmW.z / wu - H3Atm3.w, 0.0);
+    float dh = hc - hp;
+    float HR = max(H3Atm4.w, 1e-3);
+    float HM = max(H3Atm5.w, 1e-3);
+    float sR, sM;
+    if (dh * dh > 0.001)
+    {
+        sR = ad * HR * (exp(-hp / HR) - exp(-hc / HR)) / dh;
+        sM = ad * HM * (exp(-hp / HM) - exp(-hc / HM)) / dh;
+    }
+    else
+    {
+        sR = ad * exp(-hc / HR);
+        sM = ad * exp(-hc / HM);
+    }
+    atmE = exp(-(H3Atm2.xyz * sR + H3Atm3.xyz * sM));
+    float3 ph = H3Atm4.xyz * (1.0 + ac * ac) + H3Atm5.xyz * pow(max(H3Atm2.w + H3Atm6.x * ac, 1e-4), -1.5);
+    atmI = ph * H3Atm1.xyz * (1.0 - atmE);
+}
+"""
+
 ENVIRONMENT_CODE = WAVE + TEXTURE_PASS_CODE + r"""
 // The specular mask: normal base.a * lerp(secondary.a, primary.a,
 // secondary.a), blended lerp(secondary.a, primary.a, base.a), blended base
@@ -828,6 +879,9 @@ if (FogDensity > 0.0)
     float f = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
     frame = lerp(frame, FogColor, f);
 }
+""" + H3_ATMOSPHERE + r"""
+if (H3Atm6.w > 0.5)
+    frame = pow(pow(max(frame, 0.0), 2.2) * atmE + atmI, 1.0 / 2.2);
 // A Halo 3 frame is light to the 1/2.2 so far, and leaves as light. Sent
 // through the sRGB decode below, the mismatch lifted the darks (x1.7 at
 // 0.005, x1.2 at 0.02), and a dark panel beside a light one read flat and
@@ -837,7 +891,7 @@ if (FogDensity > 0.0)
 // dividing an sRGB code by it cut the darks by 1.7 where it cut the rest
 // by 3.2 (sRGB's linear toe), so the darks stood near twice too bright
 // and the dimmest channel most of all: Guardian's cyan shade went grey.
-float3 hdrL = pow(max(frame, 0.0), 2.2) + G;
+float3 hdrL = pow(max(frame, 0.0), 2.2) + G * atmE;
 if (hdr)
     return hdrL * pow(max(DisplayGain, 1e-4), -2.2) * Exposure;
 frame = saturate(frame + G);
@@ -953,6 +1007,15 @@ else if (blend == 2) frame = lerp(0.5.xxx, frame, F);
 else if (blend == 7) { frame *= F; alpha *= F; }
 else frame *= F;
 frame *= Premultiply > 0.5 ? alpha : 1.0;
+// Halo 3's atmosphere: an alpha blended surface is dimmed and takes the
+// air's light as an opaque one does; any other is only dimmed.
+""" + H3_ATMOSPHERE + r"""
+if (H3Atm6.w > 0.5 && blend != 1 && blend != 2 && blend != 5)
+{
+    float3 fl = pow(max(frame, 0.0), 2.2) * atmE;
+    if (blend == 0) fl += atmI * (Premultiply > 0.5 ? alpha : 1.0);
+    frame = pow(fl, 1.0 / 2.2);
+}
 
 frame = max(frame, 0.0) / DisplayGain;
 float3 lo = frame / 12.92;
@@ -1596,6 +1659,14 @@ def planar_fog_node(g):
     ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="CE planar fog")
 
 
+def atmosphere_inputs(g):
+    """H3_ATMOSPHERE's inputs: the surface's and the eye's positions and
+    the seven constants (all zero: no atmosphere)."""
+    return ([("AtmW", g.node(unreal.MaterialExpressionWorldPosition), ""),
+             ("AtmC", g.node(unreal.MaterialExpressionCameraPositionWS), "")]
+            + [(f"H3Atm{i}", g.vector4(f"H3Atm{i}", (0, 0, 0, 0)), "") for i in range(7)])
+
+
 def fog_inputs(g):
     depth = g.node(unreal.MaterialExpressionPixelDepth)
     return [("Depth", depth, ""), ("FogColor", g.vector("FogColor", (0, 0, 0, 1)), ""),
@@ -2141,7 +2212,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         ("HasBump", has_bump, ""), ("BumpIsSpecMask", bump_is_mask, ""), ("ReflectFlat", reflect_flat, ""),
         ("Exposure", g.scalar("Exposure", 1.0), ""), ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
         ("IllumExposure", g.illum_exposure(), ""),
-    ] + fog_inputs(g)
+    ] + fog_inputs(g) + atmosphere_inputs(g)
     has_lightmap = g.scalar("HasLightmap", 0.0)
     inputs.append(("HasLightmap", has_lightmap, ""))
     inputs += [("Bake", bake, "RGBA"), ("HasBake", has_bake, ""), ("BakeAO", g.scalar("BakeAO", 1.0), ""),
@@ -2393,7 +2464,7 @@ def build_transparent(name, blend, defaults, two_sided=False, device=False, para
     # A multiply blend's result is a factor on the frame, not a colour shown.
     inputs.append(("DisplayGain", g.scalar("DisplayGain" if not modulate else "UnityGain",
                                            DISPLAY_GAIN if not modulate else 1.0), ""))
-    inputs += fog_inputs(g)
+    inputs += fog_inputs(g) + atmosphere_inputs(g)
     c = g.custom(TRANSPARENT_CODE, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
                  description="CE shader_transparent_chicago")
     rgb = g.mask(c, r=True, g=True, b=True)

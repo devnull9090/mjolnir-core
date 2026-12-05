@@ -172,6 +172,34 @@ fn atmosphere_entry(cache: &Cache, height: f32, entry: &mut Value) {
         "weather": s.tagref(0x8C).map(|t| t.name().to_string()),
         "settings": skya.root.block(0x34, 0xA4).count,
     });
+    entry["h3_atmospheres"] = json!(skya.root.block(0x34, 0xA4).iter().map(setting_constants).collect::<Vec<_>>());
+}
+
+/// One atmosphere setting as the engine hands it to its shaders, for the
+/// surfaces that name a setting of their own (a render method's flags,
+/// `bitmap::Shader::method_flags`; drawn by the masters' H3_ATMOSPHERE,
+/// unreal/MJOLNIRMaterials/Scripts/build_ce_materials.py).
+///
+/// Flag bit 0 turns the setting on. With bit 1 the sun is the setting's
+/// own: its colour brought to its intensity as luminance, shining from
+/// (sin pitch cos yaw, sin pitch sin yaw, cos pitch); without it the sun is
+/// the sky model's last light, which is not read here (`sun_colour` null).
+/// The maximum fog thickness is never under 0.1.
+fn setting_constants(s: Struct<'_>) -> Value {
+    let flags = s.u16(0);
+    let color = s.vec3(0x10);
+    let y = 0.212656 * color[0] + 0.715158 * color[1] + 0.0721856 * color[2];
+    let own_sun = flags & 2 != 0 && y > 0.0;
+    let (pitch, yaw) = (s.f32(0x08).to_radians(), s.f32(0x0C).to_radians());
+    json!({
+        "name": s.sid(0x04), "flags": flags, "on": flags & 1 != 0,
+        "sun_colour": own_sun.then(|| color.map(|c| c * s.f32(0x1C) / y)),
+        "sun_direction": [pitch.sin() * yaw.cos(), pitch.sin() * yaw.sin(), pitch.cos()],
+        "distance_bias": s.f32(0x3C), "max_thickness": s.f32(0x40).max(0.1), "sea_level": s.f32(0x20),
+        "rayleigh_height": s.f32(0x24), "mie_height": s.f32(0x28),
+        "rayleigh": s.vec3(0x44), "mie": s.vec3(0x50),
+        "rayleigh_colour": s.vec3(0x5C), "mie_colour": s.vec3(0x68), "sun_phase": s.f32(0x34),
+    })
 }
 
 /// The scenario's camera FX settings (`cfxs`, scenario +0x660) as the sky

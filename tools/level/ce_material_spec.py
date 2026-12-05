@@ -122,6 +122,45 @@ def sky_fog(staging):
     return {}
 
 
+def h3_atmosphere_vectors(staging, index, delta):
+    """A Halo 3 atmosphere setting (the sky entry's `h3_atmospheres`, by its
+    index in the `skya` tag) as the masters' H3Atm0..6 (H3_ATMOSPHERE in
+    build_ce_materials.py), or None: no such setting, one turned off, or
+    one whose sun is the sky model's light (not read).
+
+    The engine's constants, with the sun's direction in Unreal's axes, the
+    sea level moved with the map and the scattered light at the frame's
+    scale: a surface of albedo a under irradiance E has radiance a E / pi
+    in Halo 3 and is drawn at 0.6 a E here (the light pages' exposure), so a
+    unit of radiance is 0.6 pi."""
+    try:
+        placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    settings = (sky or {}).get("h3_atmospheres") or []
+    if not isinstance(index, int) or not 0 <= index < len(settings):
+        return None
+    s = settings[index]
+    if not s.get("on") or not s.get("sun_colour"):
+        return None
+    g = s["sun_phase"]
+    total = [r + m for r, m in zip(s["rayleigh"], s["mie"])]
+    if min(total) <= 1e-9:
+        return None
+    gain = 0.6 * math.pi
+    d = s["sun_direction"]
+    return {
+        "H3Atm0": [d[0], -d[1], d[2], s["distance_bias"]],
+        "H3Atm1": [gain * c / t for c, t in zip(s["sun_colour"], total)] + [s["max_thickness"]],
+        "H3Atm2": list(s["rayleigh"]) + [1.0 + g],
+        "H3Atm3": list(s["mie"]) + [s["sea_level"] + delta[2]],
+        "H3Atm4": list(s["rayleigh_colour"]) + [s["rayleigh_height"]],
+        "H3Atm5": [c * (1.0 - g * g) for c in s["mie_colour"]] + [s["mie_height"]],
+        "H3Atm6": [2.0 * g, WU_TO_CM, 0.0, 1.0],
+    }
+
+
 def planar_fog(staging, delta):
     """The map's planar fog (ce_fog.py's fog.json) as material parameters, or
     {}: the plane in Unreal centimetres (normal, offset), the colour, and
@@ -1327,7 +1366,19 @@ def main():
         if halo.get("sky") and sky_origin and leaf.startswith(("M_CE_Transparent", "M_CE_WaterSky")):
             entry["scalars"]["SkyFollow"] = 1.0
             entry["vectors"]["SkyOrigin"] = sky_origin + [0.0]
-        if (not halo.get("sky") or fog.get("fogs_sky")) and s.get("fogged", True):
+        # A Halo 3 surface that names its own atmosphere (a sky shader's
+        # flags): drawn through that setting by the masters that work it
+        # out (H3_ATMOSPHERE), or through none; not through the level's fog.
+        own_atm = s.get("h3_atmosphere") if halo.get("sky") else None
+        atm_vectors = None
+        if (own_atm and not own_atm.get("off") and "Generic" not in leaf
+                and leaf.startswith(("M_CE_Environment", "M_CE_Transparent"))):
+            atm_vectors = h3_atmosphere_vectors(staging, own_atm.get("setting"), delta)
+        if atm_vectors:
+            entry["vectors"].update(atm_vectors)
+        elif own_atm and own_atm.get("off"):
+            pass
+        elif (not halo.get("sky") or fog.get("fogs_sky")) and s.get("fogged", True):
             # CE fogs the level, not its sky (nor, in a Halo 2 staging, the
             # transparents whose compiled shaders have no fog: `fogged`).
             entry["scalars"].update(fog.get("scalars", {}))

@@ -441,6 +441,47 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   game. With the haze on, the CE environment materials are not fogged a
   second time. On Sandbox it gives the sandstorm the map has in MCC, where
   the old `outdoor_fog` drew nothing near the players.
+- **A sky shader's own atmosphere.** A render method carries flags (root
+  +0x34, u16) and an atmosphere setting index (+0x38) of its own: with bit 1
+  the engine draws the surface through that `skya` setting instead of the
+  view's, with bit 0 through none. Sky shaders use them. Valhalla's dome,
+  clouds and far mountains name setting 1 (`haze_skydome`: Rayleigh
+  multiplier 0.14 where the level's `haze_level` has 0.05, no distance
+  bias), its ring setting 3 and its sun ring none; the dome's own colour is
+  a night sky of stars (a constant near-black blue), and the day's blue is
+  all scattered light. Guardian's sky shaders set neither bit; one of
+  Sandbox's (`distant_sand`) names its `sand` setting.
+  The stager writes the choice in a shader's summary (`h3_atmosphere`:
+  `setting`, or `off`) and every setting's constants in the sky entry's
+  `h3_atmospheres`. `ce_material_spec.py` (`h3_atmosphere_vectors`) hands a
+  sky material that names a setting the seven constants the engine packs
+  (`H3Atm0-6`), and the environment and transparent masters work the
+  scattering out per pixel (`H3_ATMOSPHERE` in `build_ce_materials.py`) as
+  MCC's compiled vertex shaders do. With d the distance to the eye plus the
+  bias (never over the maximum thickness), h the heights of the eye and of
+  the surface over the sea level and H a height scale, the path through a
+  gas is d H (e^(-h_surface / H) - e^(-h_eye / H)) / (h_eye - h_surface).
+  The surface's colour is left times E = e^(-(Rayleigh coefficient x its
+  path + Mie coefficient x its path)), and the air adds (Rayleigh colour
+  term (1 + cos^2) + Mie colour term (1 - g^2) (1 + g + 2 g cos)^-1.5) x the
+  sun's colour / the summed coefficients x (1 - E), cos between the ray to
+  the eye and the direction to the sun. The setting's sun (flag bit 1) is
+  its colour brought to its intensity as luminance, at (sin pitch cos yaw,
+  sin pitch sin yaw, cos pitch); a setting without the bit takes the sky
+  model's last light, which is not read, and such a surface keeps the fog
+  it had. An alpha-blended surface is dimmed and lit like an opaque one;
+  an additive one is only dimmed (assumed, not read from a pixel shader).
+  In our frame a unit of Halo 3 radiance is 0.6 pi (a surface of albedo a
+  under irradiance E is a E / pi there and 0.6 a E here).
+  A dome that names a setting keeps its shader's colour instead of the
+  sky light's samples (see Sky light). The level's own haze is Unreal's
+  height fog, which would fog such a sky a second time, so
+  `gen_ce_level.py` (`h3_sky_atmosphere`) cuts it off at the nearest the
+  sky's model comes to the level's box (Valhalla: its wisps, about 800
+  world units out). Sky surfaces that set neither bit are still drawn as
+  before (the level's fog at the sky's density); drawing them through the
+  view's setting the same way is the end state, and Guardian is unchanged
+  until then.
 - **Lifts.** Man cannons, lifts and other pushing phantoms
   (`crates/blam-cache/src/h3/phantom.rs`) in the Halo 2 `lifts`
   vocabulary: the shapes whose physics model material names a phantom type
@@ -829,19 +870,25 @@ test.
   Unreal's own levels Sandbox's wall micro detail, a 22 cm repeat, kept its
   variation at a distance and drew as a grid of dots. Measure a map's
   bitmaps with `examples/h3_mip_fade.rs`.
-- **Terrain** (`rmtr`) → `shad` of CE's blended type (1), which draws its
-  primary detail where the base's alpha is high and its secondary where it
-  is low. The blend map's red, green, blue and alpha weigh materials 0-3
-  (checked: a material that is off has its channel at 0 over the whole map;
-  alpha reads 1 when material 3 is off). The two materials with the most
-  weight become the details (each its detail map, or its base map where the
-  detail is unset), and the base is a copy of the blend map
-  (`<blend>__blend<a><b>...png`): alpha the first's share of the two, colour
-  50% grey (neutral under CE's double multiply) where the two drawn
-  materials lie and a left-out material's mean base colour under its own,
-  times `global_albedo_tint`. When the first material has both a base and
-  a detail map, the detail map is CE's micro detail at its own scale. A stand-in blend map (50% grey) weighs them evenly.
-  A terrain with one material draws its base with its detail as CE's.
+- **Terrain** (`rmtr`) → `shad` on its own master,
+  `M_CE_EnvironmentTerrain`, which draws all four materials. The blend
+  map's red, green, blue and alpha weigh materials 0-3 (checked: a material
+  that is off has its channel at 0 over the whole map; alpha reads 1 when
+  material 3 is off). MCC's compiled terrain shader divides the weights of
+  the materials that are on by their sum, multiplies each material's base
+  map by its detail map (times 4.59479, the detail's neutral grey brought
+  to 1), each at its own scale, and adds them up; the master does the same
+  in linear light, times `global_albedo_tint`, and hands the result to the
+  environment's lighting as its base. The stager lists the materials in
+  the summary's `h3_terrain` (`layers`: `on`, `base`, `detail`, their
+  scales against the blend map's, `specular`), and
+  `tools/level/ce_material_spec.py` turns them into the master's `Layer0-3`
+  and `Detail0-3` textures and `TerrainOn`, `TerrainHasBase`,
+  `TerrainHasDetail`, `TerrainSpec` and `TerrainTint` vectors. The bump is
+  the weightiest material's. Before this only the two weightiest materials
+  were drawn, as CE's two details: Valhalla's ground, whose four are grass
+  over dirt, grass, snow over rock and cliff rock, came out as bare dirt
+  (2026-12-05; with all four the grass, dirt and rock lie where MCC's do).
   A terrain reflects only through its `diffuse_plus_specular` materials: the
   per-pixel reflection is scaled by the largest of their
   `environment_specular_contribution_m_<i>`, and there is none when that is
@@ -901,9 +948,8 @@ object or scenario input or range is not driven by time and stays still.
   takes is not verified against the game. Guardian's image 0 alone at
   its full 128 texels, in place of the average, drew the walls beside
   the lift the same, so the average is not what they lack.
-- Terrain: materials beyond the two weightiest (Zanzibar's beach, Sandbox's
-  tiling floor), each material's own bump (the first's is used) and the
-  blend's sharpness.
+- Terrain: each material's own bump and detail bump (the weightiest
+  material's bump is used for all four).
 - **Placed objects draw without their bump.** An object lit from the
   object page (`merge_ce_scene.py`) carries each vertex's share of the
   light in its incident direction, tilted off the normal, so a bump turns
@@ -1154,7 +1200,10 @@ object or scenario input or range is not driven by time and stays still.
   Instanced meshes inside a model (placed by the model's instance block) are
   not drawn; no model on guardian, zanzibar or sandbox has any. Skinned meshes draw as stored, in the rest pose, and only the
   first permutation of each region is drawn.
-- **Sun, still open.** Only the first atmosphere setting is read. Sandbox's
+- **Sun, still open.** Only the first atmosphere setting is read for the
+  level's sun and haze (a sky shader's own setting is drawn, see A sky
+  shader's own atmosphere; the setting a cluster names through the BSP's
+  atmosphere palette, +0x94, and the cluster's byte +0x19, is not). Sandbox's
   sun is on the horizon (pitch 0), as its sky's disc is, and is raised for
   the shadows (see Sun). When the entry has
   a sun, it replaces the sun `gen_ce_level.py` would derive from the
