@@ -178,15 +178,21 @@ cargo test -p blam-sim
   confirm which `game_options` flag enables automatic match recording and how
   to populate `game_options` for `LocalPlayback` (`mode = 1`) from a `.film`
   file.
-- **Observer / Free-Camera switching during Theater playback**: `0x214d50`
-  (Category `4` subtype `2`) proved to be keyframe tick-seeking rather than
-  camera mode switching. *Why it matters:* Theater UI needs both playback
-  controls (speed/pause/seek) and camera toggles (first-person / third-person /
-  flying pan-cam). *How to settle:* trace `observer_director` (`0x214d80`,
-  `0x215250`, `0x2154d0`) and the `director_camera` array in TLS.
+- **Observer / Free-Camera switching during Theater playback (settled)**:
+  `0x214d50` (Category `4` subtype `2`) is keyframe tick-seeking, while
+  Theater camera control is driven by **`c_saved_film_director`** (director
+  mode `1`, vtable `0x882028`, inheriting from `c_observer_director`
+  `0x882140`), which switches across `FirstPerson` (`3`), `Following` (`0`),
+  `Orbiting` (`1`), `Flying` (`2`), `Static` (`5`), and `Authored` (`7`,
+  reading `0x13d4430..0x13d4454`) through `c_director::set_camera_mode`
+  (`0x219b90`). See [Camera, observer, and director system](engine_camera_director.md)
+  **[traced]**.
 
 ## History
 
+- **2026-12-05**: Settled Theater camera/observer switching (`c_saved_film_director`
+  mode `1` `0x882028`, `c_authored_camera` mode `7` `0x882538`, and `0x219b90`),
+  cross-linked to [Camera, observer, and director system](engine_camera_director.md).
 - **2026-12-05**: Full CU4 static trace of the Blam Saved Film / Theater stack
   (`0x213678..0x2161c0`, `0x385000..0x38c000`, `0x4d7570`) and UE5
   `/Script/BlamSavedFilm` (`Host[43]` `exe+0xc14c340`); corrected Category-4
