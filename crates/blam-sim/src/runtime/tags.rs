@@ -14,22 +14,23 @@ pub const TAG_SEGMENT_WINDOW_BYTES: u64 = 1 << 30;
 /// Mask of the 1 GiB base address of any 64-bit pointer (`~0x3FFF_FFFF`).
 pub const TAG_SEGMENT_BASE_MASK: u64 = !(TAG_SEGMENT_WINDOW_BYTES - 1);
 
-/// 32-bit Blam datum handle (`salt << 16 | index`, `0xFFFF_FFFF` = none).
+/// 32-bit Blam datum handle (`generation << 16 | index`, `0xFFFF_FFFF` = none).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TagHandle(pub u32);
 
 impl TagHandle {
     pub const NONE: Self = Self(0xFFFF_FFFF);
 
-    pub const fn new(salt: u16, index: u16) -> Self {
-        Self(((salt as u32) << 16) | (index as u32))
+    pub const fn new(generation: u16, index: u16) -> Self {
+        Self(((generation as u32) << 16) | (index as u32))
     }
 
     pub const fn is_none(self) -> bool {
         self.0 == u32::MAX
     }
 
-    pub const fn salt(self) -> u16 {
+    /// Upper 16-bit datum generation counter (stored at `tag_instance + 0x00`).
+    pub const fn generation(self) -> u16 {
         (self.0 >> 16) as u16
     }
 
@@ -467,7 +468,7 @@ mod tests {
     fn tag_handle_and_flags() {
         let h = TagHandle::new(0xE24A, 0x00D6);
         assert_eq!(h.0, 0xE24A_00D6);
-        assert_eq!(h.salt(), 0xE24A);
+        assert_eq!(h.generation(), 0xE24A);
         assert_eq!(h.index(), 0x00D6);
         assert!(!h.is_none());
         assert!(TagHandle::NONE.is_none());
