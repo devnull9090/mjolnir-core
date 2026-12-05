@@ -689,7 +689,14 @@ if (FogDensity > 0.0)
     float f = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
     frame = lerp(frame, FogColor, f);
 }
-frame = hdr ? pow(pow(max(frame, 0.0), 2.2) + G, 1.0 / 2.2) : saturate(frame + G);
+// A Halo 3 frame is light to the 1/2.2 so far. It leaves through the sRGB
+// decode below, so it is encoded with the sRGB curve, its exact inverse.
+// Taken to the 1/2.2 instead, the decode lifted the darks (x1.7 at 0.005,
+// x1.2 at 0.02), and a dark panel beside a light one read flat and washed
+// out next to MCC's.
+float3 hdrL = pow(max(frame, 0.0), 2.2) + G;
+float3 hdrS = lerp(1.055 * pow(max(hdrL, 0.0), 1.0 / 2.4) - 0.055, hdrL * 12.92, step(hdrL, 0.0031308));
+frame = hdr ? hdrS : saturate(frame + G);
 """ + SRGB_TO_LINEAR + WAVE_END
 
 # A transparent map's texture coordinates (chicago and generic maps, and the
