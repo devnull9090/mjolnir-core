@@ -268,7 +268,7 @@ fn add_instances(sbsp: &Tag<'_>, col: &mut Collision, summary: &mut Summary) {
     }
 }
 
-fn write_json(path: &Path, v: &Value) -> Result<(), Error> {
+pub(crate) fn write_json(path: &Path, v: &Value) -> Result<(), Error> {
     let text = serde_json::to_string_pretty(v).map_err(|e| Error::Format(e.to_string()))?;
     std::fs::write(path, text + "\n").map_err(|e| Error::Io(path.to_path_buf(), e))
 }
@@ -386,7 +386,7 @@ fn door_bsps(cache: &Cache, object: &Tag<'_>, dir: &Path, notes: &mut Vec<String
     Ok(out)
 }
 
-fn summary_materials(meta: &Value) -> usize {
+pub(crate) fn summary_materials(meta: &Value) -> usize {
     meta["materials"].as_array().map(|a| a.len()).unwrap_or(0)
 }
 

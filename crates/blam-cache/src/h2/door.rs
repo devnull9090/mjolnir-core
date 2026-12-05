@@ -90,15 +90,7 @@ pub fn opening(cache: &Cache, machine: &Tag<'_>) -> Result<Opening, String> {
     let at = graph.file.offset(anim.u32(0x2C)).ok_or("no animation data")?;
     let data = graph.file.data.get(at..at + size).ok_or("animation data runs past the file")?;
     let d = data.get(anim.i16(0x36).max(0) as usize..).ok_or("no animated codec block")?;
-    let u32_at = |o: usize| -> Result<u32, String> {
-        d.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| format!("short at {o:#x}"))
-    };
-    let codec = d[0];
-    if codec != 3 && !(4..=7).contains(&codec) {
-        return Err(format!("codec {codec} (codecs 3-7 only)"));
-    }
-    let (rotating, sliding, scaling) = (d[1] as usize, d[2] as usize, d[3] as usize);
-    if scaling != 0 {
+    if d.get(3).copied().unwrap_or(0) != 0 {
         return Err("scaling nodes".into());
     }
     let words = count.div_ceil(32);
@@ -113,6 +105,35 @@ pub fn opening(cache: &Cache, machine: &Tag<'_>) -> Result<Opening, String> {
             .collect()
     };
     let (rot_nodes, slide_nodes) = (flags(0), flags(1));
+    let mut poses: Vec<Vec<([f32; 3], [f32; 4])>> =
+        (0..frames).map(|_| nodes.iter().map(|n| (n.translation, n.rotation)).collect()).collect();
+    let rate = machine.root.f32(0xC8);
+    let seconds = if rate > 0.0 && rate < 900.0 { 1.0 / rate } else { 1.0 };
+    animate(d, &rot_nodes, &slide_nodes, &mut poses)?;
+    Ok(Opening { nodes, frames, poses, seconds })
+}
+
+/// Decode an animated codec block (codec 3 or a keyframe codec 4-7) into
+/// `poses` (one entry a frame, each node's local (translation, rotation),
+/// seeded with the rest pose). `rot_nodes` and `slide_nodes` are the nodes
+/// the animation's node flags name as turning and sliding, in node order.
+/// Scale channels, stored after the other two, are not read. Halo 3's
+/// device animations use the same codecs and layout (crate::h3::device).
+pub(crate) fn animate(
+    d: &[u8],
+    rot_nodes: &[usize],
+    slide_nodes: &[usize],
+    poses: &mut [Vec<([f32; 3], [f32; 4])>],
+) -> Result<(), String> {
+    let frames = poses.len();
+    let u32_at = |o: usize| -> Result<u32, String> {
+        d.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| format!("short at {o:#x}"))
+    };
+    let codec = *d.first().ok_or("empty codec block")?;
+    if codec != 3 && !(4..=7).contains(&codec) {
+        return Err(format!("codec {codec} (codecs 3-7 only)"));
+    }
+    let (rotating, sliding) = (*d.get(1).ok_or("short")? as usize, *d.get(2).ok_or("short")? as usize);
     if rot_nodes.len() != rotating || slide_nodes.len() != sliding {
         return Err(format!(
             "node flags name {} turning and {} sliding nodes, the codec {rotating} and {sliding}",
@@ -120,10 +141,6 @@ pub fn opening(cache: &Cache, machine: &Tag<'_>) -> Result<Opening, String> {
             slide_nodes.len()
         ));
     }
-    let mut poses: Vec<Vec<([f32; 3], [f32; 4])>> =
-        (0..frames).map(|_| nodes.iter().map(|n| (n.translation, n.rotation)).collect()).collect();
-    let rate = machine.root.f32(0xC8);
-    let seconds = if rate > 0.0 && rate < 900.0 { 1.0 / rate } else { 1.0 };
     // Codec 3 stores every frame: each turning node's rotations (i16
     // (i, j, k, w), 8 bytes a frame) from 0x20 in node order, each sliding
     // node's translations (three floats) from the offset at 0x0C.
@@ -145,7 +162,7 @@ pub fn opening(cache: &Cache, machine: &Tag<'_>) -> Result<Opening, String> {
                 pose[node].0 = [v(0).ok_or("short")?, v(1).ok_or("short")?, v(2).ok_or("short")?];
             }
         }
-        return Ok(Opening { nodes, frames, poses, seconds });
+        return Ok(());
     }
     let wide = codec == 5 || codec == 7;
     let frame_of = |base: usize, k: usize| -> Result<usize, String> {
@@ -190,5 +207,5 @@ pub fn opening(cache: &Cache, machine: &Tag<'_>) -> Result<Opening, String> {
             poses[f][*node].0 = t;
         }
     }
-    Ok(Opening { nodes, frames, poses, seconds })
+    Ok(())
 }

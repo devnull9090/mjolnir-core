@@ -92,6 +92,45 @@ enum LiveCommand {
         #[arg(long, value_parser = ["skip", "keep"])]
         map_variant_reset: Option<String>,
     },
+    /// Where the local player in the Master Chief Collection's Halo 3 is
+    /// looking from (`blam_live::mcc`), as JSON: Halo world units, plus the
+    /// same camera in Unreal centimetres and degrees for FlyCam. With
+    /// `--goto X Y Z` (Halo world units, the camera's) the player's biped is
+    /// moved there first; with `--yaw DEGREES` (Halo's, from +x towards +y)
+    /// it is turned to look level along that heading, and with `--pitch
+    /// DEGREES` tilted up (positive) or down.
+    ///
+    /// With `--hold` the three place a still camera instead, with no HUD and
+    /// no first-person weapon (the biped, drawn from outside, is left where
+    /// it stands); `--release` hands the view back to the
+    /// player. `--fov` sets MCC's field of view setting (degrees) and
+    /// `--vfov` the setting that renders that vertical angle.
+    ///
+    /// `--hold --fly` then flies the held camera until End is pressed, as
+    /// FlyCam does in our game: while MCC has the focus, WASD move, Space or
+    /// E rise, C or Q sink, Shift is faster and Left Alt slower, ] and [
+    /// change the speed, the mouse (the player's own view) or the arrow keys
+    /// look. F9 prints the pose as a judge view line. The biped is held
+    /// where it stood, so the keys cannot walk it off a ledge.
+    Mcc {
+        #[arg(long, num_args = 3, allow_negative_numbers = true, value_names = ["X", "Y", "Z"])]
+        goto: Option<Vec<f32>>,
+        #[arg(long, allow_negative_numbers = true)]
+        yaw: Option<f32>,
+        /// Degrees, up positive (after the heading).
+        #[arg(long, allow_negative_numbers = true)]
+        pitch: Option<f32>,
+        #[arg(long, conflicts_with = "release", requires_all = ["goto", "yaw"])]
+        hold: bool,
+        #[arg(long)]
+        release: bool,
+        #[arg(long, requires = "hold")]
+        fly: bool,
+        #[arg(long, conflicts_with = "vfov")]
+        fov: Option<f32>,
+        #[arg(long)]
+        vfov: Option<f32>,
+    },
     /// The string ids the running game has registered.
     StringIds {
         /// Look one name up (in any spelling the engine would accept).
@@ -159,7 +198,300 @@ pub fn locate_via_table(
     }))
 }
 
+/// World units to Unreal centimetres, as the level converter places a map:
+/// x, -y, z times 304.8 (docs/h3_map_conversion.md).
+const WU_CM: f32 = 304.8;
+
+struct McCamera {
+    goto: Option<Vec<f32>>,
+    yaw: Option<f32>,
+    pitch: Option<f32>,
+    hold: bool,
+    release: bool,
+    fly: bool,
+    fov: Option<f32>,
+    vfov: Option<f32>,
+}
+
+fn mcc(pid: Option<u32>, c: McCamera) -> Result<()> {
+    let McCamera {
+        goto,
+        yaw,
+        pitch,
+        hold,
+        release,
+        fly,
+        fov,
+        vfov,
+    } = c;
+    let process = match pid {
+        Some(pid) => blam_live::Process::open(pid)?,
+        None => blam_live::mcc::attach()?,
+    };
+    let fov = vfov.map(blam_live::mcc::fov_setting_for_vertical).or(fov);
+    let setting = blam_live::mcc::fov_setting(&process, fov)?;
+    let fov_json = serde_json::json!({ "setting": setting, "vertical": blam_live::mcc::rendered_vertical_fov(setting) });
+    if release {
+        blam_live::mcc::release_camera(&process)?;
+    }
+    if hold {
+        let g = goto.unwrap_or_default();
+        let (eye, yaw, pitch) = ([g[0], g[1], g[2]], yaw.unwrap_or(0.0), pitch.unwrap_or(0.0));
+        let (yr, pr) = (yaw.to_radians(), pitch.to_radians());
+        // The biped stays where it stands: parked behind the camera it
+        // could step off a ledge or out of the level and die (Guardian's
+        // t0low view, one unit back), and a dead player's camera cannot be
+        // held. It shows only in a view that looks at it.
+        blam_live::mcc::hold_camera(&process, eye, yr, pr)?;
+        if fly {
+            return fly_held(&process, eye, yr, pr);
+        }
+        let look = [yr.cos() * pr.cos(), yr.sin() * pr.cos(), pr.sin()];
+        let [x, y, z] = eye;
+        println!(
+            "{}",
+            serde_json::json!({
+                "held": true,
+                "halo": { "eye": eye, "look": look },
+                "unreal": { "pos": [x * WU_CM, -y * WU_CM, z * WU_CM], "pitch": pitch, "yaw": -yaw },
+                "fov": fov_json,
+            })
+        );
+        return Ok(());
+    }
+    if let Some(g) = goto {
+        blam_live::mcc::teleport(&process, [g[0], g[1], g[2]])?;
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    if let Some(deg) = yaw {
+        blam_live::mcc::face(&process, deg.to_radians())?;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    if let Some(deg) = pitch {
+        blam_live::mcc::tilt(&process, deg.to_radians())?;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let held = blam_live::mcc::held_pose(&process)?;
+    let pose = match held {
+        Some(pose) => pose,
+        None => blam_live::mcc::pose(&process)?,
+    };
+    let [x, y, z] = pose.eye;
+    let [lx, ly, lz] = pose.look;
+    // Unreal's y runs the other way, so its yaw is Halo's negated.
+    let yaw = (-ly).atan2(lx).to_degrees();
+    let pitch = lz.clamp(-1.0, 1.0).asin().to_degrees();
+    println!(
+        "{}",
+        serde_json::json!({
+            "halo": { "eye": pose.eye, "look": pose.look, "origin": pose.origin },
+            "unreal": { "pos": [x * WU_CM, -y * WU_CM, z * WU_CM], "pitch": pitch, "yaw": yaw },
+            "fov": fov_json,
+            "held": held.is_some(),
+        })
+    );
+    Ok(())
+}
+
+/// The held camera's pose as a judge view line (`.claude/judge/views`):
+/// name, Halo eye, yaw and pitch in degrees; with Unreal's for FlyCam.
+fn view_line(eye: [f32; 3], yaw: f32, pitch: f32) -> String {
+    let (yd, pd) = (yaw.to_degrees(), pitch.to_degrees());
+    format!(
+        "view {:.5} {:.5} {:.5} {yd:.4} {pd:.4}   (unreal {:.2} {:.2} {:.2} yaw {:.4} pitch {pd:.4})",
+        eye[0], eye[1], eye[2], eye[0] * WU_CM, -eye[1] * WU_CM, eye[2] * WU_CM, -yd
+    )
+}
+
+#[cfg(windows)]
+mod keys {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetAsyncKeyState(key: i32) -> i16;
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(window: isize, pid: *mut u32) -> u32;
+    }
+    pub fn down(key: i32) -> bool {
+        // SAFETY: reads the system's key state; no memory is passed.
+        unsafe { GetAsyncKeyState(key) as u16 & 0x8000 != 0 }
+    }
+    /// The process that owns the foreground window.
+    pub fn focused_pid() -> u32 {
+        let mut pid = 0u32;
+        // SAFETY: `pid` outlives the call; a null window yields pid 0.
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+        pid
+    }
+}
+
+#[cfg(not(windows))]
+mod keys {
+    pub fn down(_: i32) -> bool {
+        false
+    }
+    pub fn focused_pid() -> u32 {
+        0
+    }
+}
+
+/// Fly MCC's held camera with the keyboard and the player's own mouse look
+/// (see `LiveCommand::Mcc`), from `eye` at `yaw` and `pitch` (radians).
+fn fly_held(
+    process: &blam_live::Process,
+    mut eye: [f32; 3],
+    mut yaw: f32,
+    mut pitch: f32,
+) -> Result<()> {
+    use std::time::{Duration, Instant};
+    const W: i32 = 0x57;
+    const A: i32 = 0x41;
+    const S: i32 = 0x53;
+    const D: i32 = 0x44;
+    const E: i32 = 0x45;
+    const Q: i32 = 0x51;
+    const C: i32 = 0x43;
+    const SPACE: i32 = 0x20;
+    const SHIFT: i32 = 0x10;
+    const LALT: i32 = 0xA4;
+    const LEFT: i32 = 0x25;
+    const UP: i32 = 0x26;
+    const RIGHT: i32 = 0x27;
+    const DOWN: i32 = 0x28;
+    const END: i32 = 0x23;
+    const F9: i32 = 0x78;
+    const FASTER: i32 = 0xDD; // ]
+    const SLOWER: i32 = 0xDB; // [
+    let d = blam_live::mcc::held_director(process)?;
+    let slot = blam_live::mcc::control_slot(process)?;
+    let angles = |p: &blam_live::Process| -> Result<(f32, f32)> {
+        let b = p.read(slot, 8)?;
+        Ok((
+            f32::from_le_bytes(b[0..4].try_into().unwrap()),
+            f32::from_le_bytes(b[4..8].try_into().unwrap()),
+        ))
+    };
+    let write_angles = |p: &blam_live::Process, y: f32, pt: f32| -> Result<()> {
+        let b: Vec<u8> = [y, pt].iter().flat_map(|v| v.to_le_bytes()).collect();
+        Ok(p.write(slot, &b)?)
+    };
+    // The player's view starts where the camera looks, so the mouse turns
+    // it from there.
+    write_angles(process, yaw, pitch)?;
+    let mut written = (yaw, pitch);
+    // The biped stays put: the movement keys would otherwise walk it.
+    let planted = blam_live::mcc::player_object(process)
+        .ok()
+        .and_then(|o| process.read(o + 0x50, 12).ok().map(|b| (o, b)));
+    let mut speed: f32 = 2.0; // world units a second
+    let (mut f9, mut faster, mut slower) = (false, false, false);
+    eprintln!("flying MCC's camera: WASD move, Space/E up, C/Q down, Shift fast, Alt slow, ] [ speed, mouse or arrows look, F9 print view, End stop");
+    let mut last = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(8));
+        let dt = last.elapsed().as_secs_f32().min(0.1);
+        last = Instant::now();
+        let Ok(seen) = angles(process) else { break };
+        // The mouse moved the player's view: take it.
+        if (seen.0 - written.0).abs() > 1e-6 || (seen.1 - written.1).abs() > 1e-6 {
+            (yaw, pitch) = seen;
+        }
+        if keys::focused_pid() == process.pid {
+            if keys::down(END) {
+                break;
+            }
+            let turn = 1.5 * dt;
+            if keys::down(LEFT) {
+                yaw += turn;
+            }
+            if keys::down(RIGHT) {
+                yaw -= turn;
+            }
+            if keys::down(UP) {
+                pitch += turn;
+            }
+            if keys::down(DOWN) {
+                pitch -= turn;
+            }
+            pitch = pitch.clamp(-1.5, 1.5);
+            let mut v = speed * dt;
+            if keys::down(SHIFT) {
+                v *= 4.0;
+            }
+            if keys::down(LALT) {
+                v *= 0.25;
+            }
+            let axis =
+                |plus: i32, minus: i32| (keys::down(plus) as i32 - keys::down(minus) as i32) as f32;
+            let (fwd, right) = (axis(W, S), axis(D, A));
+            let up = ((keys::down(SPACE) || keys::down(E)) as i32
+                - (keys::down(C) || keys::down(Q)) as i32) as f32;
+            let (sy, cy, sp, cp) = (yaw.sin(), yaw.cos(), pitch.sin(), pitch.cos());
+            for (k, delta) in [
+                cy * cp * fwd + sy * right,
+                sy * cp * fwd - cy * right,
+                sp * fwd + up,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                eye[k] += delta * v;
+            }
+            let edge = |now: bool, was: &mut bool| {
+                let e = now && !*was;
+                *was = now;
+                e
+            };
+            if edge(keys::down(F9), &mut f9) {
+                println!("{}", view_line(eye, yaw, pitch));
+            }
+            if edge(keys::down(FASTER), &mut faster) {
+                speed = (speed * 1.25).min(40.0);
+                eprintln!("speed {speed:.2} wu/s");
+            }
+            if edge(keys::down(SLOWER), &mut slower) {
+                speed = (speed / 1.25).max(0.05);
+                eprintln!("speed {speed:.2} wu/s");
+            }
+        }
+        if blam_live::mcc::move_held(process, d, eye, yaw, pitch).is_err() {
+            break;
+        }
+        let _ = write_angles(process, yaw, pitch);
+        written = (yaw, pitch);
+        if let Some((o, b)) = &planted {
+            let _ = process.write(*o + 0x50, b);
+        }
+    }
+    println!("{}", view_line(eye, yaw, pitch));
+    Ok(())
+}
+
 pub fn run(a: LiveArgs) -> Result<()> {
+    if let LiveCommand::Mcc {
+        goto,
+        yaw,
+        pitch,
+        hold,
+        release,
+        fly,
+        fov,
+        vfov,
+    } = a.cmd
+    {
+        return mcc(
+            a.pid,
+            McCamera {
+                goto,
+                yaw,
+                pitch,
+                hold,
+                release,
+                fly,
+                fov,
+                vfov,
+            },
+        );
+    }
     let process = match a.pid {
         Some(pid) => blam_live::Process::open(pid)?,
         None => blam_live::Process::attach()?,
@@ -197,7 +529,7 @@ pub fn run(a: LiveArgs) -> Result<()> {
             map_variant_gate.as_deref(),
             map_variant_reset.as_deref(),
         ),
-        LiveCommand::Arrays => unreachable!("handled before attaching"),
+        LiveCommand::Arrays | LiveCommand::Mcc { .. } => unreachable!("handled before attaching"),
         LiveCommand::StringIds { find, out } => string_ids(&process, attached, find, out),
     }
 }

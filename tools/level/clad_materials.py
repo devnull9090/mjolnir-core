@@ -73,7 +73,7 @@ def vec(v):
 def light_scale(env):
     """lightScale() with no `mjolnir_light_scale` set."""
     post = (env or {}).get("post")
-    if not isinstance(post, dict) or not post.get("manual_exposure"):
+    if not isinstance(post, dict) or not (post.get("manual_exposure") or isinstance(post.get("auto_exposure"), dict)):
         return 1.0
     k = (env or {}).get("light_scale") or DEFAULT_LIGHT_SCALE
     return float(k) if isinstance(k, (int, float)) and k > 0 else 1.0

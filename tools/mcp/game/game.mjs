@@ -950,6 +950,101 @@ define({
   },
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// The Master Chief Collection, for side-by-side comparison
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// MCC's Halo 3 is only read: its camera comes out of process memory through
+// `mjolnir live mcc` (crates/blam-live/src/mcc.rs), and its window is
+// captured like ours. Nothing is written into MCC. Run MCC with anti-cheat off.
+
+const MCC_PROCESS = "MCC-Win64-Shipping";
+const REPO = path.resolve(HERE, "..", "..", "..");
+// MCC's horizontal field of view (MCC default settings, 1.94 aspect), measured
+// on Guardian by scaling our frame until its edges best matched MCC's
+// (docs/game_automation.md).
+const MCC_FOV = 83;
+
+function mjolnirCli() {
+  const candidates = [process.env.MJOLNIR_CLI, path.join(REPO, "target", "release", "mjolnir.exe"),
+    path.join(REPO, "target", "debug", "mjolnir.exe")].filter(Boolean);
+  const found = candidates.find((file) => fs.existsSync(file));
+  if (!found) throw new Error("mjolnir.exe not found: cargo build -p blam-cli --release, or set MJOLNIR_CLI.");
+  return found;
+}
+
+async function mccPose() {
+  const { stdout } = await execFileAsync(mjolnirCli(), ["live", "mcc"], { timeout: 30_000 });
+  return JSON.parse(stdout.trim());
+}
+
+async function capture(processName, maxWidth, tag) {
+  fs.mkdirSync(SCRATCH, { recursive: true });
+  const file = path.join(SCRATCH, `${tag}-${Date.now()}.png`);
+  const result = await powershell(CAPTURE_SCRIPT, ["-ProcessName", processName, "-OutFile", file, "-MaxWidth", String(maxWidth)]);
+  if (!result.ok) throw new Error(`${processName} capture failed: ${result.error}`);
+  return { type: "image", data: fs.readFileSync(result.path).toString("base64"), mimeType: "image/png" };
+}
+
+define({
+  name: "mcc_pose",
+  description:
+    "Where MCC's Halo 3 player stands and looks, read from MCC's memory: Halo world units (eye, look, origin) " +
+    "and the same pose in Unreal units for our FlyCam (pos in cm, pitch and yaw in degrees). A Halo 3 game must be " +
+    "running in MCC, with the player alive.",
+  inputSchema: { type: "object", properties: {} },
+  async run() {
+    return text(JSON.stringify(await mccPose(), null, 1));
+  },
+});
+
+define({
+  name: "mcc_screenshot",
+  description: "Photograph MCC's window, without touching its input or memory.",
+  inputSchema: {
+    type: "object",
+    properties: { max_width: { type: "number", description: "Downscale to this width, default 800." } },
+  },
+  async run(args) {
+    return { content: [await capture(MCC_PROCESS, args.max_width ?? 800, "mcc")] };
+  },
+});
+
+define({
+  name: "match_view",
+  description:
+    "Compare a converted Halo 3 map with MCC from the same spot: reads MCC's camera, puts our FlyCam there " +
+    "(body hidden, same field of view), and returns our frame then MCC's. Both games must be in the same map; " +
+    "walk MCC's player to the spot to compare. Our game must be in a match (the FlyCam needs a pawn). " +
+    "Near objects only line up when both run the same map variant: Forge variants move the blocks.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      fov: { type: "number", description: `Our horizontal FOV, default ${MCC_FOV} (MCC's default, measured).` },
+      max_width: { type: "number", description: "Width of each frame, default 800." },
+      settle_ms: { type: "number", description: "Wait after moving the camera, default 2500 (streaming)." },
+    },
+  },
+  async run(args) {
+    const pose = await mccPose();
+    const [x, y, z] = pose.unreal.pos;
+    for (const command of ["mjolnir_camera on", "mjolnir_camera body hide", `mjolnir_camera fov ${args.fov ?? MCC_FOV}`,
+      `mjolnir_camera pos ${x} ${y} ${z}`, `mjolnir_camera rot ${pose.unreal.pitch} ${pose.unreal.yaw} 0`]) {
+      const result = await bridgeCall("console", command);
+      if (!result.ok) throw new Error(`${command}: ${result.body}`);
+    }
+    await sleep(args.settle_ms ?? 2500);
+    const width = args.max_width ?? 800;
+    return {
+      content: [
+        { type: "text", text: `MCC pose ${JSON.stringify(pose)}\nfirst image: ours; second: MCC` },
+        await capture(PROCESS_NAME, width, "ours"),
+        await capture(MCC_PROCESS, width, "mcc"),
+      ],
+    };
+  },
+});
+
 /** Run a tool by name. Errors come back as a result, not a throw. */
 export async function callTool(name, args = {}) {
   const tool = TOOLS.find((candidate) => candidate.name === name);

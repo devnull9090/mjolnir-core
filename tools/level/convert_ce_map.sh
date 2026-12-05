@@ -121,7 +121,7 @@ else
   stager="$("$mjolnir" cache info --field stager "$src" 2>/dev/null | tr -d '\r' || true)"
   case "$stager" in
     blam-cache)
-      echo "== 1/6 staging $src (Halo 2: mjolnir cache stage)"
+      echo "== 1/6 staging $src (mjolnir cache stage)"
       "$mjolnir" cache stage "$src" --out "$staging" --replace
       ;;
     none)
@@ -152,6 +152,10 @@ fi
 # itself, the lightmap solver is CE's radiosity, the foliage follows CE's
 # detail maps) run for Halo 1 only.
 source_game="$(python -c "import json,sys; print(json.load(open(sys.argv[1])).get('source', 'halo_ce'))" "$staging/manifest.json" | tr -d '\r')"
+# Halo 2 and Halo 3 stagings (mjolnir cache stage) share the pipeline's
+# defaults; the steps built on Halo 2's own tags stay Halo 2's.
+cache_staged=0
+case "$source_game" in halo2_mcc|halo3_mcc) cache_staged=1 ;; esac
 name="$(basename "$(cd "$staging" && pwd)")"
 [ "$name" = "staging" ] && name="$(basename "$src" .map)"
 # Custom maps carry spaces and capitals ("Yoyorast Island V2.map"); the name
@@ -167,15 +171,18 @@ ue_editor="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor
 cook="${CE_COOK:-$([ -x "$ue_editor" ] && echo 1 || echo 0)}"
 
 echo "== 2/6 collision"
-# Halo 2's turning parts (antennas, wheels, fans) as machines of the
-# simulation's own, whose collision turns with them
-# (tools/level/h2_machines.py, containers pakchunk986-MJOLNIRMACH-<CODE>-*):
-# their collision stays out of the BSP.
+# Halo 2's and Halo 3's turning parts (antennas, wheels, fans: staging's
+# `h2_motion`) as machines of the simulation's own, whose collision turns
+# with them (tools/level/h2_machines.py, containers
+# pakchunk986-MJOLNIRMACH-<CODE>-*): their collision stays out of the BSP.
 machine_args=()
 breakable=0
+case "$source_game" in
+  halo2_mcc|halo3_mcc)
+    MJOLNIR="$mjolnir" python "$here/h2_machines.py" "$staging" "$code" "$out/machines" --mjolnir "$mjolnir"
+    machine_args=(--sim-machines "$out/machines/machines.json") ;;
+esac
 if [ "$source_game" = halo2_mcc ]; then
-  MJOLNIR="$mjolnir" python "$here/h2_machines.py" "$staging" "$code" "$out/machines" --mjolnir "$mjolnir"
-  machine_args=(--sim-machines "$out/machines/machines.json")
   # The props Halo 2's tags let players destroy (Lockout's power modules,
   # the fusion coils, pallets: tools/level/h2_breakable_props.py), each a
   # crate of the simulation's own, its crate tags beside the machines'
@@ -210,16 +217,18 @@ bsp_args=(--bsp-index 0)
 [ "${CANVAS_BSPS:-0}" = "1" ] && bsp_args=()
 rm -f -- "$out/$name.sbsp.breakables.json"
 "$mjolnir" level collision "$collision" --out "$out/$name.sbsp" --own-bsp "${bsp_args[@]}" "${delta_args[@]}"
-# Halo 2's machines that move in parts (doors, platforms, gears of several
-# parts: staging's `h2_door`) as machines of the simulation's own, one a
-# part, their collision with them (tools/level/h2_door_machines.py; their
-# containers beside the turning parts', installed with them). The positions
-# follow the map's move (the transform `level collision` just wrote).
+# Halo 2's and Halo 3's machines that move in parts (doors, platforms,
+# gears of several parts: staging's `h2_door`) as machines of the
+# simulation's own, one a part, their collision with them
+# (tools/level/h2_door_machines.py; their containers beside the turning
+# parts', installed with them). The positions follow the map's move (the
+# transform `level collision` just wrote).
 door_scene_args=()
-if [ "$source_game" = halo2_mcc ]; then
-  MJOLNIR="$mjolnir" python "$here/h2_door_machines.py" "$staging" "$code" "$out/machines"     --transform "$out/$name.sbsp.transform.json" --mjolnir "$mjolnir"
-  door_scene_args=(--doors)
-fi
+case "$source_game" in
+  halo2_mcc|halo3_mcc)
+    MJOLNIR="$mjolnir" python "$here/h2_door_machines.py" "$staging" "$code" "$out/machines"     --transform "$out/$name.sbsp.transform.json" --mjolnir "$mjolnir"
+    door_scene_args=(--doors) ;;
+esac
 
 echo "== 3/6 terrain mesh and materials"
 delta="$(python -c "import json,sys; d=json.load(open(sys.argv[1]))['delta']; print(f'{d[0]*304.8},{-d[1]*304.8},{d[2]*304.8}')" "$out/$name.sbsp.transform.json")"
@@ -273,7 +282,7 @@ if [ "$cook" = "1" ]; then
   lightmaps_args=()
   # Halo 2 keeps its own lightmap pages: the solver is CE's radiosity.
   lightmap_default=auto
-  [ "$source_game" = halo2_mcc ] && lightmap_default=0
+  [ "$cache_staged" = 1 ] && lightmap_default=0
   lightmap_scale="${LIGHTMAP_SCALE:-$lightmap_default}"
   read -r -a lightmap_extra <<< "${LIGHTMAP_ARGS:-}"
   if [ "$lightmap_scale" != "0" ]; then
@@ -306,9 +315,39 @@ if [ "$cook" = "1" ]; then
     # texels), which the bake's default 16x would each take to 2,048: at most
     # 4x keeps them within 512.
     bake_default=""
-    [ "$source_game" = halo2_mcc ] && bake_default="--max-scale 4"
+    [ "$cache_staged" = 1 ] && bake_default="--max-scale 4"
     read -r -a bake_extra <<< "${BAKE_ARGS:-$bake_default}"
-    "$examples/lightmap_bake" "$out/scene.gltf" "$size_page" "$out/bake" --ao-rays 64 "${sun_args[@]}" "${bake_extra[@]}" | sed 's/ -> .*//'
+    # The staging's own page names: Halo 3's do not follow page 0's stem.
+    pages="$(python -c "import json,sys; print(','.join(json.load(open(sys.argv[1]))['bsps'][0].get('lightmap_pages') or []))" "$staging/manifest.json")"
+    pages="${pages%%[[:space:]]}"
+    page_args=()
+    [ -n "$pages" ] && page_args=(--pages "$pages")
+    bake_args=(--ao-rays 64 "${sun_args[@]}" "${page_args[@]}" "${bake_extra[@]}")
+    # The bake reads only the opaque scene, the page sizes, its flags and
+    # its own code, and takes minutes: a rebuild that changed none of them
+    # (materials, transparent sections, decals) takes the last result from
+    # BAKE_CACHE (default: .bake_cache beside the output; BAKE_CACHE=off
+    # always traces).
+    bake_bin="$examples/lightmap_bake"
+    [ -f "$bake_bin.exe" ] && bake_bin="$bake_bin.exe"
+    bake_cache="${BAKE_CACHE:-$(dirname "$out")/.bake_cache}"
+    bake_key=""
+    if [ "$bake_cache" != off ]; then
+      bake_key="$({ cat "$out/scene.gltf" "$out/scene.bin" "$size_page" "$bake_bin"; printf '%s
+' "${bake_args[@]}"; }         | sha1sum | cut -c1-20)"
+    fi
+    if [ -n "$bake_key" ] && [ -f "$bake_cache/$bake_key/done" ]; then
+      mkdir -p "$out/bake"
+      cp -r "$bake_cache/$bake_key/bake/." "$out/bake/"
+      echo "bake: unchanged inputs, reused $bake_cache/$bake_key"
+    else
+      "$examples/lightmap_bake" "$out/scene.gltf" "$size_page" "$out/bake" "${bake_args[@]}" | sed 's/ -> .*//'
+      if [ -n "$bake_key" ]; then
+        mkdir -p "$bake_cache/$bake_key/bake"
+        cp -r "$out/bake/." "$bake_cache/$bake_key/bake/"
+        touch "$bake_cache/$bake_key/done"
+      fi
+    fi
   fi
   # The map's planar fog (Damnation's shaft, the water), which halo2ue does
   # not stage: fog.json beside the staging, for the material spec.
@@ -389,7 +428,7 @@ if [ "$cook" = "1" ]; then
   # Coldsnap's snow in 14 million blades of grass (2026-10-13). Off by
   # default for Halo 2, whose shaders have no CE detail maps to read.
   foliage_default=1
-  [ "$source_game" = halo2_mcc ] && foliage_default=0
+  [ "$cache_staged" = 1 ] && foliage_default=0
   if [ "${FOLIAGE:-$foliage_default}" != "0" ]; then
   sea="$(python -c "import json,sys; w=[e for e in json.load(open(sys.argv[1])) if e['mesh'].split('.')[0].endswith('_Water')]; print(w[0]['pos'][2] if w else '')" "$out/terrain.json")"
   sea="${sea%%[[:space:]]}"
@@ -459,9 +498,10 @@ PY_SURFACE_CHECK
     # The sound root is an object path: kept out of Git Bash's rewriting of
     # "/"-led environment values into Windows paths (C:/Program Files/Git/Game/...).
     MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds"       powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
-  elif [ "$source_game" = halo2_mcc ] && [ -f "$staging/sounds_out/sounds.json" ]; then
-    # Halo 2's, staged by mjolnir cache stage from the sounds_*.dat beside
-    # the map (crates/blam-cache h2::sound), in the same shape.
+  elif [ "$cache_staged" = 1 ] && [ -f "$staging/sounds_out/sounds.json" ]; then
+    # Halo 2's and Halo 3's, staged by mjolnir cache stage (crates/blam-cache
+    # h2::sound from the sounds_*.dat beside the map, h3::sound from MCC's
+    # FMOD banks through vgmstream), in the same shape.
     mkdir -p "$out/sounds_out"
     cp -rf "$staging/sounds_out/." "$out/sounds_out/"
     MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds"       powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
