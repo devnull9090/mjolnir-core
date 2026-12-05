@@ -41,6 +41,28 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.66.0",
+      "tag": "mods-v0.66.0",
+      "title": "Levitating pickups float again",
+      "date": "2026-12-03",
+      "summary": "Weapons and powerups that Halo 1 and Halo 2 float in the air now stay where the map puts them instead of falling at the start.",
+      "body": "### Fixed\n\n- **Levitating pickups fell as the match started** (MJOLNIRLobby 0.40.0,\n  #535). Halo 1 and Halo 2 hang some weapons and powerups in the air, such\n  as Battle Creek's camouflage and Zanzibar's SMG. In our maps every one of them fell when the match began, and\n  Zanzibar's SMG fell through a gap and out of the world. They now float\n  where the map puts them, and each respawn floats again. You pick one up as\n  usual. Dropped, or left by a player who dies, it falls like any other\n  weapon.\n- A Forge layout you saved keeps the physics it was saved with.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Levitating pickups fell as the match started (MJOLNIRLobby 0.40.0, #535). Halo 1 and Halo 2 hang some weapons and powerups in the air, such as Battle Creek's camouflage and Zanzibar's SMG. In our maps every one of them fell when the match began, and Zanzibar's SMG fell through a gap and out of the world. They now float where the map puts them, and each respawn floats again. You pick one up as usual. Dropped, or left by a player who dies, it falls like any other weapon.",
+            "A Forge layout you saved keeps the physics it was saved with."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.66.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.66.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.66.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.65.1",
       "tag": "mods-v0.65.1",
       "title": "No freeze as the first match starts",

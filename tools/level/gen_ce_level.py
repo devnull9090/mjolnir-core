@@ -138,8 +138,17 @@ VEHICLE_VARIANTS = {}
 
 # The bake creates every placed object "at rest" (placement flag 0x20). This
 # override clears it, so an object placed above the floor falls into place
-# instead of hanging where it was put.
+# instead of hanging where it was put. On weapons and equipment the flag
+# that stays marks a levitating pickup: MJOLNIR Lobby makes its map variant
+# entry Fixed, so it floats where it was put (native/lobby/levitate_core.h).
 NOT_AT_REST = {"object data.placement flags": "0x0"}
+
+
+def pickup_flags(levitate):
+    """The placement-flags override a weapon or equipment placement takes. A
+    levitating pickup keeps the at-rest flag, which MJOLNIR Lobby reads as
+    "hold it here"; every other one clears it and falls into place."""
+    return {} if levitate else dict(NOT_AT_REST)
 
 # Vehicles that start inside the floor at CE's height: Blood Gulch's
 # Banshees on the base roofs and its Scorpions were thrown on their sides
@@ -152,8 +161,9 @@ VEHICLE_LIFT_DEFAULT = 0.05
 
 # Weapons and equipment start this many wu over their CE height and fall into
 # place: created at rest at CE's height, the part of a weapon below its origin
-# stayed in the floor (playtest, 2026-10-03). Levitating powerups (CE's
-# `levitate` flag) stay at rest where CE put them.
+# stayed in the floor (playtest, 2026-10-03). Levitating pickups (CE's and
+# Halo 2's `levitate` flag) keep the at-rest flag at CE's height, and MJOLNIR
+# Lobby holds them there (#535).
 ITEM_LIFT = 0.05
 
 # On a slope, the ground under the rest of an item stands higher than the
@@ -2340,8 +2350,7 @@ def main():
             if section == "weapons":
                 item["yaw"] = yaw_ue(e.get("rot", [0, 0, 0]))
             item["set"] = {"multiplayer data.spawn time": spawn_time(e, len(weapons) + len(equipment))}
-            if lift:
-                item["set"].update(NOT_AT_REST)
+            item["set"].update(pickup_flags(e.get("levitate")))
             if families != all_families(halo2):
                 # Placed hidden under its set's label, as the spawn points
                 # only some game types use are: the loader adds the label's
