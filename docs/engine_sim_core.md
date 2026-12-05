@@ -11,12 +11,12 @@ evaluation, and bit-packed Host↔Client network replication.
 
 | | |
 |---|---|
-| Subsystem | Full clean-room Rust runtime (`sim_core`, `haloscript::eval`, `megalo::executor`, `replication::engine`, `combat::runtime`, `survival::runtime`, `animation::pose`, `geometry`) |
-| Tag data | All 137 CU4 tag groups, `scnr` trigger volumes/soft ceilings, `jmad` codecs `0..=9`, `jpt!` flags, `eqip` flags, `vehi` physics blocks, `char` behavior masks, `.mvar` / `.mglo` / `.film` streams |
+| Subsystem | Full clean-room Rust runtime (`sim_core`, `haloscript::{eval,bytecode}`, `megalo::executor`, `replication::{engine,motion}`, `combat::runtime`, `survival::runtime`, `animation::pose`, `geometry::{volumes,devices,cinematics,collision}`) |
+| Tag data | All 137 CU4 tag groups, `scnr` trigger volumes/soft ceilings/`hs_syntax_datum`, `jmad` codecs `0..=9` (incl. `_curve_codec` WANG), `jpt!` flags, `eqip` flags, `vehi` physics blocks, `char` behavior masks, `.mvar` / `.mglo` / `.film` streams |
 | Simulation code | `HaloSimulation_tag_release.dll` & `HaloCampaignEvolved.exe`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/` (21 subsystem modules + 9 integration test suites) |
+| Our code | `crates/blam-sim/src/` (21 subsystem modules + 10 integration test suites) |
 | Tools | `cargo test -p blam-sim`, `cargo clippy -p blam-sim --no-deps --all-targets -- -D warnings` |
-| Status | Complete clean-room Rust implementation covering every traced CU4 runtime subsystem and combining them into an executable 60 Hz deterministic simulation core (`SimulationWorld` + `BlamHost` + `HsVm` + `MegaloVm` + `ReplicationViewSession` + `FirefightRuntime`); verified by 148 unit & integration tests with zero warnings. |
+| Status | Complete clean-room Rust implementation covering every traced CU4 runtime subsystem and combining them into an executable 60 Hz deterministic simulation core (`SimulationWorld` + `CollisionWorld` + `BlamHost` + `HsVm`/`HsSyntaxTable` + `MegaloVm` + `ReplicationViewSession`/`PlayerMotionUpdate` + `FirefightRuntime`); verified by 156 unit & integration tests with zero warnings. |
 
 Every claim carries one of four labels, defined in
 [how to research and verify](engine_research_method.md):
@@ -78,10 +78,10 @@ measured across CU4 shipped tags and containers **[traced, data]**:
 | `0x0011d20` / `0x000cebc` | `Host[29]` object sync & `Host[21]` `0x50`-byte observer snapshot | `sim_core::BlamHost` + `RecordingHost` | traced |
 | `0x01f8710` / `0x01fdb27` | HaloScript shell & cooperative VM thread scheduler | `haloscript::eval::HsVm` | traced |
 | `0x0399110` / `0x039f120` | Megalo action/condition/trigger VM | `megalo::executor::MegaloVm` | traced |
-| `0x050c770` / `0x04fae7b` | Distributed simulation view & inactivity drops | `replication::engine::ReplicationViewSession` | traced |
+| `0x050c770` / `0x0549330` | Distributed simulation view, inactivity drops, & `0x4c`-byte player motion codec | `replication::engine::ReplicationViewSession` + `replication::motion` | traced |
 | `0x05b8cb0` / `0x064ce90` | LCG damage roll, projectiles, & 64-object area damage | `combat::runtime` + `SimulationWorld::apply_area_damage` | traced |
 | `0x029edf0` / `0x02a0760` | Firefight waves, shared lives, skulls, & dirty bits 38/39 | `survival::runtime::FirefightRuntime` | traced |
-| `0x03d74d0` / `0x03dca50` | `jmad` Codec 1/2/3 decoding & skeleton poses | `animation::pose::SkeletonDef` | traced |
+| `0x03d74d0` / `0x03b5690` | `jmad` Codec 1/2/3 & `_curve_codec` (WANG) Hermite spline poses | `animation::pose` + `SkeletonDef` | traced |
 
 ### Clean-room 60 Hz tick pipeline (`SimulationWorld::step_with_vms`)
 
@@ -121,8 +121,8 @@ fn step_with_vms(world, host, hs_vm, megalo_vm):
 All 21 modules live under `crates/blam-sim/src/`:
 
 - **Core runtime & ABI**: `build_pin`, `bitstream`, `bridge`, `runtime`, `world`, `sim_core` (plus crate-root `SimError` / `Result`).
-- **Gameplay & scripting**: `sandbox`, `megalo` (`executor.rs`), `haloscript` (`eval.rs`), `survival` (`runtime.rs`), `combat` (`runtime.rs`), `geometry`.
-- **Physics, presentation, & networking**: `physics`, `audio_fx`, `chud`, `camera`, `theater`, `animation` (`pose.rs`), `ai`, `multiplayer`, `replication` (`engine.rs`).
+- **Gameplay & scripting**: `sandbox`, `megalo` (`executor.rs`), `haloscript` (`eval.rs`, `bytecode.rs`), `survival` (`runtime.rs`), `combat` (`runtime.rs`), `geometry` (`volumes.rs`, `devices.rs`, `cinematics.rs`, `collision.rs`).
+- **Physics, presentation, & networking**: `physics`, `audio_fx`, `chud`, `camera`, `theater`, `animation` (`pose.rs`), `ai`, `multiplayer`, `replication` (`engine.rs`, `motion.rs`).
 
 Verify the entire crate (unit + cross-subsystem integration tests + strict clippy):
 
@@ -133,24 +133,32 @@ cargo clippy -p blam-sim --no-deps --all-targets -- -D warnings
 
 ## Open questions
 
-- **Full Havok rigid-body / collision-BSP mesh narrowphase inside `sim_core`**:
-  `sim_core` currently runs analytic gravity, bounding-sphere projectile and
-  64-object area-damage intersection, Forge physics states, and `0x2e4600`
-  trigger-volume containment rather than full `sbsp` triangle-mesh narrowphase.
-  *Why it matters:* server-authoritative obstacle occlusion and vehicle terrain
-  contacts without the proprietary Havok binary. *How to settle:* wire
-  `crates/blam-sim/src/sim_core/` to a clean-room `sbsp` BVH/raycast query
-  built from the tag schemas in [AI pathfinding](engine_ai_pathfinding.md).
-- **Full compiled `.hsc` binary syntax-node bytecode execution**: `HsVm`
-  parses and executes HaloScript S-expression source directly rather than
-  decoding pre-compiled `HsSyntaxNode` (`0x18` B) arrays directly from binary
-  `scnr` tags. *Why it matters:* running unmodified retail campaign scripts
-  directly from shipped `.scnr` tags without decompiling to text first. *How to
-  settle:* add a `HsSyntaxNode` slice loader translating `blam-hsc` syntax
-  tables into `HsExpr` ASTs for `HsVm`.
+- **Multi-body Havok constraint & articulated vehicle suspension solver**:
+  `sim_core` now runs static world triangle-mesh BVH raycasting, projectile wall
+  impacts, area-damage LOS occlusion, and dynamic sphere-triangle grounding via
+  `geometry::collision::CollisionWorld`, but does not yet solve rigid-body
+  angular inertia, object-to-object stacking impulses, or multi-wheel vehicle
+  suspension constraints. *Why it matters:* driving vehicles over uneven `sbsp`
+  terrain and dynamic Forge physics piles without loading the proprietary Havok
+  binary. *How to settle:* layer an impulse/constraint solver on top of
+  `CollisionWorld` and `physics::vehicles` blocks.
+- **Direct `scnr` / `sbsp` tag-file adapter crate wiring into `blam-sim`**:
+  `HsSyntaxTable::from_raw_bytes` and `CollisionWorld::build` consume raw CU4
+  binary syntax tables and triangle slices cleanly with zero tag-reader
+  dependencies, leaving direct `.scenario` / `.structure_bsp` file loading to an
+  adapter crate pairing `blam-sim` with `blam-hsc` and `blam-sbsp`. *Why it
+  matters:* one-command headless campaign mission simulation straight from
+  unpacked tag files. *How to settle:* add a thin loader bridge in `blam-cli`
+  passing `blam-hsc` / `blam-sbsp` slices into `SimulationWorld`.
 
 ## History
 
+- **2026-12-05 (update)**: Added Codec `9` (`_curve_codec` WANG) 6-byte
+  quaternion & cubic Hermite spline decoding (`animation::pose`),
+  `c_replication_control_view` `0x4c`-byte player motion bitstream codec
+  (`replication::motion`), compiled binary `.hsc` `HsSyntaxNode` loader
+  (`haloscript::bytecode`), and static triangle-mesh `CollisionWorld` BVH wired
+  into `SimulationWorld` (`geometry::collision`); verified by 156 tests.
 - **2026-12-05**: Added capstone `blam-sim` runtime architecture reference
   covering the complete 21-module clean-room Rust simulation engine (`sim_core`,
   `haloscript::eval`, `megalo::executor`, `replication::engine`,
