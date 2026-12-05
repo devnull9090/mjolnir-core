@@ -264,6 +264,10 @@ jobs:
         shell: pwsh
         run: .\native\lobby\test-teams.ps1
 
+      - name: Test levitating pickups (at-rest placements Fixed, carried ones released, #535)
+        shell: pwsh
+        run: .\native\lobby\test-levitate.ps1
+
       - name: Build mjolnir_frame_times.dll
         shell: pwsh
         run: .\native\frame_times\build.ps1
