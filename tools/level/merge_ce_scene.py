@@ -46,7 +46,8 @@ WU_TO_M = 3.048
 # Plasma (spla) too: on the opaque mesh M_CE_Plasma drew nothing, and the
 # fallback before it a white rod (Yoyorast's energy beams, 2026-10-13).
 # Halo 3's light volumes (ltvl) and particle cards (h3prt) are added glow.
-TRANSPARENT = ("schi", "scex", "swat", "sgla", "spla", "ltvl", "h3prt")
+# Halo 3's placed decals (h3decal, `decal_prims`) blend over the surfaces.
+TRANSPARENT = ("schi", "scex", "swat", "sgla", "spla", "ltvl", "h3prt", "h3decal")
 # The placed objects' lighting, one texel block each (see object_lighting).
 OBJECT_LIGHTING_PAGE = "object_lighting.png"
 LUMA = np.array([0.2126, 0.7152, 0.0722])
@@ -545,6 +546,11 @@ def main():
     if a.lights:
         write_lights(placement, a.lights)
     out = list(bsp)
+    decals = decal_prims(placement.get("decals") or [], bsp)
+    if decals:
+        print(f"  {len(decals)} decal mesh(es) from {sum(1 for d in placement['decals'] if d.get('up'))} "
+              "projected decal(s)")
+    out = decals + out
     placed, unlit = 0, 0
     cache, models = {}, {}
     skies_seen = 0
@@ -857,6 +863,150 @@ def main():
         print(f"  {devices} machine part(s) drawn moving by their device animation")
     print(f"{len(bsp)} BSP section(s) + {placed} scenery placement(s) ({unlit} with no ground below) "
           f"-> {len(out)} primitive(s) in {a.out}")
+
+
+# Halo 3 draws a placed decal as a mesh of its own: the structure's surfaces
+# inside the decal's projection box, cut to the box, each vertex's texture
+# coordinate where it falls in the box. A decal crossing an edge (the foot
+# of a ramp, a step) follows both faces, where one flat quad hung in the air
+# over one of them (Guardian's water stain at a ramp's foot floated over the
+# floor and drew a dark line across the ramp). Lifted this far, in metres,
+# off its surface (the engine draws them with a depth bias).
+DECAL_LIFT = 0.01
+
+
+def decal_prims(decals, bsp):
+    """The placed decals that say how they project (`up`: Halo 3's) as
+    primitives of the BSP's surfaces, one per bitmap and blend.
+
+    The engine projects a decal along minus its rotation's up (F), with
+    minus its forward as the projection's up (U) and U x F as its left (L):
+    a surface point's texture coordinate is (its L offset / the width + 0.5,
+    its U offset / the height + 0.5), the width twice the radius times the
+    bitmap's aspect and the height twice the radius. The decal lies on the
+    first surface along F from just behind its point; the surfaces kept are
+    those within the box's depth (the larger half size) either side of that
+    hit and turned no further from facing F than the decal's cull angle,
+    and only those of the hit's shader where the system says so
+    (`same_material_only`: Guardian's water stains, which MCC keeps off the
+    ramp above the floor they lie on).
+    The engine turns a projection that meets a surface more steeply than
+    the clamp angle so it meets it at that angle; that is not done here.
+    Decals with no `up` (Halo 2's) are left to gen_ce_level.py's quads."""
+    todo = [d for d in decals if d.get("texture") and d.get("up") and d.get("left")]
+    if not todo:
+        return []
+    tris, nrms, mats, names = [], [], [], {}
+    for p in bsp:
+        halo = p["extras"].get("halo", {})
+        if halo.get("shader_class") in TRANSPARENT or halo.get("sky"):
+            continue
+        idx = np.asarray(p["idx"]).reshape(-1, 3)
+        tris.append(np.asarray(p["pos"], dtype=np.float64)[idx])
+        nrms.append(np.asarray(p["nrm"], dtype=np.float64)[idx].sum(axis=1))
+        # The shader, not the glTF material (one per shader and page).
+        mats.append(np.full(len(idx), names.setdefault(halo.get("material") or p["material"], len(names))))
+    if not tris:
+        return []
+    to_halo = lambda g: np.stack([g[..., 0], -g[..., 2], g[..., 1]], axis=-1) / WU_TO_M
+    tri = to_halo(np.concatenate(tris))
+    nrm = to_halo(np.concatenate(nrms))
+    mat = np.concatenate(mats)
+    nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+    lo, hi = tri.min(axis=1), tri.max(axis=1)
+    unit = lambda v: np.asarray(v, dtype=np.float64) / max(float(np.linalg.norm(v)), 1e-12)
+
+    def ray(o, d, k):
+        """The nearest hit along d from o among triangles k: (t, index)."""
+        v0, e1, e2 = tri[k, 0], tri[k, 1] - tri[k, 0], tri[k, 2] - tri[k, 0]
+        h = np.cross(d, e2)
+        det = (e1 * h).sum(axis=1)
+        ok = np.abs(det) > 1e-12
+        f = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+        s = o - v0
+        u = f * (s * h).sum(axis=1)
+        q = np.cross(s, e1)
+        v = f * (q @ d)
+        t = f * (e2 * q).sum(axis=1)
+        hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0)
+        if not hit.any():
+            return None, None
+        j = int(np.argmin(np.where(hit, t, np.inf)))
+        return float(t[j]), int(k[j])
+
+    def clip(poly, axis, limit, sign):
+        """The part of polygon `poly` (local points) with sign * p[axis] <= limit."""
+        out = []
+        for a, b in zip(poly, poly[1:] + poly[:1]):
+            da, db = sign * a[axis] - limit, sign * b[axis] - limit
+            if da <= 0:
+                out.append(a)
+            if (da <= 0) != (db <= 0):
+                out.append(a + (b - a) * (da / (da - db)))
+        return out
+
+    groups = {}
+    for d in todo:
+        up = unit(d["up"])
+        F = -up
+        U = -np.cross(unit(d["left"]), up)  # minus the rotation's forward
+        L = unit(np.cross(U, F))
+        U = np.cross(F, L)
+        r, aspect = float(d.get("radius") or 0.5), float(d.get("aspect") or 1.0)
+        half_w, half_h = (r, r * aspect) if aspect <= 1.0 else (r / aspect, r)
+        depth = max(half_w, half_h)
+        P = np.asarray(d["pos"], dtype=np.float64)
+        reach = math.hypot(half_w, half_h) + depth + 0.5
+        near = np.where(np.all(lo <= P + reach, axis=1) & np.all(hi >= P - reach, axis=1))[0]
+        if not len(near):
+            continue
+        back = 0.25
+        t, j = ray(P - F * back, F, near)
+        if j is None or t > back + 2.0 * depth:
+            continue
+        hx = t - back  # the hit's depth along F from P
+        cull = float(d.get("cull_angle") or 90.0)
+        facing = -(nrm[near] @ F) >= math.cos(math.radians(min(cull, 90.0))) - 1e-6
+        if d.get("same_material_only"):
+            facing &= mat[near] == mat[j]
+        frame = np.stack([F, L, U])  # rows: local x (depth), y (width), z (height)
+        pos, uv, nn = [], [], []
+        for k in near[facing]:
+            poly = [frame @ (v - P) for v in tri[k]]
+            for axis, limit, sign in ((1, half_w, 1), (1, half_w, -1), (2, half_h, 1), (2, half_h, -1),
+                                      (0, hx + depth, 1), (0, depth - hx, -1)):
+                poly = clip(poly, axis, limit, sign)
+                if len(poly) < 3:
+                    break
+            if len(poly) < 3:
+                continue
+            for a in range(1, len(poly) - 1):
+                for v in (poly[0], poly[a], poly[a + 1]):
+                    pos.append(P + v @ frame)
+                    uv.append((v[1] / (2.0 * half_w) + 0.5, v[2] / (2.0 * half_h) + 0.5))
+                    nn.append(nrm[k])
+        if not pos:
+            continue
+        g_nrm = ce_to_gltf(np.asarray(nn))
+        g_pos = ce_to_gltf(np.asarray(pos)) + g_nrm * DECAL_LIFT
+        blend = 3 if int(d.get("blend_function") or 0) == 3 else 0
+        key = (d["texture"], blend)
+        grp = groups.setdefault(key, {"pos": [], "nrm": [], "uv0": []})
+        grp["pos"].append(g_pos)
+        grp["nrm"].append(g_nrm)
+        grp["uv0"].append(np.asarray(uv))
+    prims = []
+    for (texture, blend), grp in sorted(groups.items()):
+        pos = np.concatenate(grp["pos"]).astype(np.float32)
+        nrm_out = np.concatenate(grp["nrm"]).astype(np.float32)
+        stem = os.path.splitext(texture)[0]
+        prims.append({"pos": pos, "nrm": nrm_out, "uv0": np.concatenate(grp["uv0"]).astype(np.float32),
+                      "uv1": np.zeros((len(pos), 2), dtype=np.float32), "inc": nrm_out,
+                      "tan": tangents_for(nrm_out), "idx": np.arange(len(pos), dtype=np.uint32),
+                      "material": f"h3decal_{stem}{'_add' if blend == 3 else ''}",
+                      "extras": {"halo": {"shader_class": "h3decal",
+                                          "decal": {"texture": texture, "blend_function": blend}}}})
+    return prims
 
 
 def extra_passes(shader):

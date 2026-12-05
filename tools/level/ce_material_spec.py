@@ -440,6 +440,23 @@ H3_WU_CM = 304.8
 H3_ADDITIVE_EXPOSURE = 2.0
 
 
+def h3_decal(entry, d, texture):
+    """A Halo 3 decal's mesh (merge_ce_scene.py decal_prims) on the
+    transparent masters, as gen_ce_level.py's decal quads were: its bitmap
+    (a multiply baked to black over the darkening as alpha) alpha blended,
+    or added. The mesh carries the texture coordinates, so the stage
+    transform is the identity."""
+    add = int(d.get("blend_function") or 0) == 3
+    entry["parent"] = master("M_CE_TransparentAddTwoSided" if add else "M_CE_TransparentAlphaTwoSided")
+    t = texture(d.get("texture"))
+    if t:
+        entry["textures"]["Map0"] = t
+    entry["scalars"].update({"StageCount": 1, "ChicagoFlags": 0.0, "BlendFunction": 3.0 if add else 0.0,
+                             "FadeMode": 0.0})
+    entry["vectors"].update({"Stage0Xform": [1.0, 1.0, 0.0, 0.0], "StageColorFunctions": [0, 0.0, 0.0, 0.0],
+                             "StageAlphaFunctions": [0, 0.0, 0.0, 0.0]})
+
+
 def h3_particle(entry, s, texture):
     """A Halo 3 particle emitter's cards (blam-cache h3 stage, `particle`) on
     M_CE_H3Particle: its sprite (and the alpha map of a sprite-alpha
@@ -1019,6 +1036,9 @@ def main():
         halo = mat.get("extras", {}).get("halo", {})
         mat_info = shaders.get(halo.get("material", ""), {})
         s = mat_info.get("shader")
+        if halo.get("decal"):
+            # A Halo 3 decal's mesh (merge_ce_scene.py decal_prims).
+            s = {"shader_class": "h3decal", "fogged": True}
         if s is None:
             continue
         mi = asset_name("", mat["name"])
@@ -1044,6 +1064,8 @@ def main():
             light_volume(entry, s, texture)
         elif cls == "h3prt":
             h3_particle(entry, s, texture)
+        elif cls == "h3decal":
+            h3_decal(entry, halo["decal"], texture)
         else:
             flags = s.get("shader_flags", 0)
             if cls == "senv":
