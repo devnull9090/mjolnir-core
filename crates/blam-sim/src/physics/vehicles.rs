@@ -133,6 +133,253 @@ pub const MOTOR_TASK_SPECS: [MotorTaskSpec; MOTOR_TASK_COUNT] = [
     MotorTaskSpec { index: 15, struct_rva: 0x00d7_1f50, init_rva: 0x006c_46c0, update_rva: 0x006c_4800, physics_rva: 0x006c_4b90, anchor_hint: "giant_fake_ping" },
 ];
 
+/// Clean-room 4-point raycast suspension & ground-drive parameters for a live vehicle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VehicleSuspensionSpec {
+    pub vehicle_type: VehiclePhysicsType,
+    /// 4 local `[forward, left, up]` wheel or hover-cushion mount offsets in world units.
+    pub wheel_offsets: [[f32; 3]; 4],
+    /// Maximum downward raycast suspension length (world units, `> 0`).
+    pub rest_length: f32,
+    /// Spring acceleration per unit compression (`wu / s^2 / wu`, `>= 0`).
+    pub spring_stiffness: f32,
+    /// Vertical damping rate (`1 / s`, `>= 0`).
+    pub damper_strength: f32,
+    /// Maximum horizontal speed (`wu / s`, `> 0`).
+    pub max_speed: f32,
+    /// Forward drive acceleration (`wu / s^2`, `>= 0`).
+    pub engine_accel: f32,
+    /// Lateral tire-grip damping rate (`1 / s`, `>= 0`).
+    pub lateral_grip: f32,
+    /// Yaw steering rate (`rad / s`, `>= 0`).
+    pub turn_rate_rad_per_sec: f32,
+    /// Hull bounding radius for static terrain contact fallback (`>= 0`).
+    pub hull_radius: f32,
+}
+
+impl VehicleSuspensionSpec {
+    /// Clean-room Warthog (`HumanJeep`) 4-wheel suspension preset.
+    pub const fn warthog() -> Self {
+        Self {
+            vehicle_type: VehiclePhysicsType::HumanJeep,
+            wheel_offsets: [
+                [0.9, 0.55, 0.0],
+                [0.9, -0.55, 0.0],
+                [-0.9, 0.55, 0.0],
+                [-0.9, -0.55, 0.0],
+            ],
+            rest_length: 0.9,
+            spring_stiffness: 42.0,
+            damper_strength: 6.5,
+            max_speed: 12.0,
+            engine_accel: 10.0,
+            lateral_grip: 6.0,
+            turn_rate_rad_per_sec: 1.8,
+            hull_radius: 0.45,
+        }
+    }
+
+    /// Clean-room Ghost (`AlienScout`) 4-point hover cushion preset.
+    pub const fn ghost() -> Self {
+        Self {
+            vehicle_type: VehiclePhysicsType::AlienScout,
+            wheel_offsets: [
+                [0.7, 0.45, 0.0],
+                [0.7, -0.45, 0.0],
+                [-0.7, 0.45, 0.0],
+                [-0.7, -0.45, 0.0],
+            ],
+            rest_length: 1.1,
+            spring_stiffness: 36.0,
+            damper_strength: 7.0,
+            max_speed: 15.0,
+            engine_accel: 14.0,
+            lateral_grip: 4.5,
+            turn_rate_rad_per_sec: 2.4,
+            hull_radius: 0.4,
+        }
+    }
+}
+
+/// Output of one 60 Hz clean-room vehicle suspension integration step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VehicleStepResult {
+    pub position: [f32; 3],
+    pub forward: [f32; 3],
+    pub velocity: [f32; 3],
+    /// Number of wheels/hover mounts (`0..=4`) contacting terrain on this tick.
+    pub grounded_wheels: u8,
+}
+
+/// Integrates one fixed tick of 4-point raycast vehicle suspension, steering, throttle,
+/// lateral grip, and world `velocity_frame` against a [`crate::geometry::CollisionWorld`].
+#[allow(clippy::too_many_arguments)]
+pub fn step_vehicle_suspension(
+    position: [f32; 3],
+    forward: [f32; 3],
+    velocity: [f32; 3],
+    velocity_frame: [f32; 3],
+    throttle: f32,
+    steer: f32,
+    spec: &VehicleSuspensionSpec,
+    collision: &crate::geometry::CollisionWorld,
+    gravity: f32,
+    dt: f32,
+) -> VehicleStepResult {
+    let inputs_ok = position.iter().all(|v| v.is_finite())
+        && forward.iter().all(|v| v.is_finite())
+        && velocity.iter().all(|v| v.is_finite())
+        && velocity_frame.iter().all(|v| v.is_finite())
+        && gravity.is_finite()
+        && dt.is_finite()
+        && dt > 0.0
+        && spec.rest_length.is_finite()
+        && spec.rest_length > 0.0
+        && spec.spring_stiffness.is_finite()
+        && spec.damper_strength.is_finite()
+        && spec.max_speed.is_finite()
+        && spec.max_speed > 0.0
+        && spec.engine_accel.is_finite()
+        && spec.lateral_grip.is_finite()
+        && spec.turn_rate_rad_per_sec.is_finite()
+        && spec.hull_radius.is_finite();
+    if !inputs_ok {
+        return VehicleStepResult {
+            position,
+            forward,
+            velocity,
+            grounded_wheels: 0,
+        };
+    }
+
+    let thr = if throttle.is_finite() {
+        throttle.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let st = if steer.is_finite() {
+        steer.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+
+    // Orthonormalize horizontal heading in f64 (Z-up right-handed: left = up × forward)
+    let h_len = (f64::from(forward[0]).powi(2) + f64::from(forward[1]).powi(2)).sqrt();
+    let init_fwd = if h_len.is_finite() && h_len > 1e-6 {
+        [
+            (f64::from(forward[0]) / h_len) as f32,
+            (f64::from(forward[1]) / h_len) as f32,
+            0.0,
+        ]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let mut fwd = init_fwd;
+    let mut left = [-fwd[1], fwd[0], 0.0];
+
+    // Cast 4 downward suspension rays from wheel/hover mounts
+    let mut grounded_wheels = 0u8;
+    let mut total_lift_accel = 0.0f32;
+    let k = spec.spring_stiffness.max(0.0);
+    let c = spec.damper_strength.max(0.0);
+    if !collision.is_empty() {
+        for off in &spec.wheel_offsets {
+            if !off.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let mount = [
+                position[0] + fwd[0] * off[0] + left[0] * off[1],
+                position[1] + fwd[1] * off[0] + left[1] * off[1],
+                position[2] + off[2],
+            ];
+            if let Some(hit) = collision.raycast(mount, [0.0, 0.0, -1.0], spec.rest_length) {
+                grounded_wheels += 1;
+                let compression = (spec.rest_length - hit.distance).clamp(0.0, spec.rest_length);
+                let wheel_accel = (compression * k - velocity[2] * c).max(0.0);
+                total_lift_accel += wheel_accel * 0.25;
+            }
+        }
+    }
+
+    let mut vel = velocity;
+    vel[2] += (total_lift_accel - gravity) * dt;
+
+    // Apply steering, forward drive acceleration, and lateral tire grip when grounded
+    if grounded_wheels > 0 {
+        let yaw_delta =
+            f64::from(st) * f64::from(spec.turn_rate_rad_per_sec.max(0.0)) * f64::from(dt);
+        if yaw_delta.is_finite() && yaw_delta.abs() > 1e-7 {
+            let (s, cs) = yaw_delta.sin_cos();
+            let nx = f64::from(fwd[0]) * cs - f64::from(fwd[1]) * s;
+            let ny = f64::from(fwd[0]) * s + f64::from(fwd[1]) * cs;
+            let nlen = (nx * nx + ny * ny).sqrt();
+            if nlen.is_finite() && nlen > 1e-6 {
+                fwd = [(nx / nlen) as f32, (ny / nlen) as f32, 0.0];
+                left = [-fwd[1], fwd[0], 0.0];
+            }
+        }
+
+        let drive = thr * spec.engine_accel.max(0.0) * dt;
+        vel[0] += fwd[0] * drive;
+        vel[1] += fwd[1] * drive;
+
+        // Decompose horizontal velocity into forward + lateral and damp lateral slip
+        let v_fwd = vel[0] * fwd[0] + vel[1] * fwd[1];
+        let v_lat = vel[0] * left[0] + vel[1] * left[1];
+        let grip_decay = (1.0 - spec.lateral_grip.max(0.0) * dt).clamp(0.0, 1.0);
+        let new_lat = v_lat * grip_decay;
+        vel[0] = fwd[0] * v_fwd + left[0] * new_lat;
+        vel[1] = fwd[1] * v_fwd + left[1] * new_lat;
+
+        let horiz_sq = f64::from(vel[0]).powi(2) + f64::from(vel[1]).powi(2);
+        let max_sq = f64::from(spec.max_speed).powi(2);
+        if horiz_sq.is_finite() && horiz_sq > max_sq && horiz_sq > 1e-12 {
+            let scale = (f64::from(spec.max_speed) / horiz_sq.sqrt()) as f32;
+            vel[0] *= scale;
+            vel[1] *= scale;
+        }
+    }
+
+    let mut pos = [
+        position[0] + (vel[0] + velocity_frame[0]) * dt,
+        position[1] + (vel[1] + velocity_frame[1]) * dt,
+        position[2] + (vel[2] + velocity_frame[2]) * dt,
+    ];
+    if !pos.iter().all(|v| v.is_finite())
+        || !vel.iter().all(|v| v.is_finite())
+        || !fwd.iter().all(|v| v.is_finite())
+    {
+        return VehicleStepResult {
+            position,
+            forward: init_fwd,
+            velocity,
+            grounded_wheels: 0,
+        };
+    }
+    if !collision.is_empty() && spec.hull_radius > 0.0 {
+        let (resolved, hull_grounded) = collision.resolve_sphere_contacts(pos, spec.hull_radius);
+        if !resolved.iter().all(|v| v.is_finite()) {
+            return VehicleStepResult {
+                position,
+                forward: init_fwd,
+                velocity,
+                grounded_wheels: 0,
+            };
+        }
+        pos = resolved;
+        if hull_grounded && vel[2] < 0.0 {
+            vel[2] = 0.0;
+        }
+    }
+
+    VehicleStepResult {
+        position: pos,
+        forward: fwd,
+        velocity: vel,
+        grounded_wheels,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

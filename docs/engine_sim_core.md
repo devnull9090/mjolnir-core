@@ -14,9 +14,9 @@ evaluation, and bit-packed Host↔Client network replication.
 | Subsystem | Full clean-room Rust runtime (`sim_core`, `haloscript::{eval,bytecode}`, `megalo::executor`, `replication::{engine,motion}`, `combat::runtime`, `survival::runtime`, `animation::pose`, `geometry::{volumes,devices,cinematics,collision}`) |
 | Tag data | All 137 CU4 tag groups, `scnr` trigger volumes/soft ceilings/`hs_syntax_datum`, `jmad` codecs `0..=9` (incl. `_curve_codec` WANG), `jpt!` flags, `eqip` flags, `vehi` physics blocks, `char` behavior masks, `.mvar` / `.mglo` / `.film` streams |
 | Simulation code | `HaloSimulation_tag_release.dll` & `HaloCampaignEvolved.exe`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/` (21 subsystem modules + 10 integration test suites) |
+| Our code | `crates/blam-sim/src/` (21 subsystem modules + 11 integration test suites) |
 | Tools | `cargo test -p blam-sim`, `cargo clippy -p blam-sim --no-deps --all-targets -- -D warnings` |
-| Status | Complete clean-room Rust implementation covering every traced CU4 runtime subsystem and combining them into an executable 60 Hz deterministic simulation core (`SimulationWorld` + `CollisionWorld` + `BlamHost` + `HsVm`/`HsSyntaxTable` + `MegaloVm` + `ReplicationViewSession`/`PlayerMotionUpdate` + `FirefightRuntime`); verified by 156 unit & integration tests with zero warnings. |
+| Status | Complete clean-room Rust implementation covering every traced CU4 runtime subsystem and combining them into an executable 60 Hz deterministic simulation core (`SimulationWorld` + `CollisionWorld` + `BlamHost` + `HsVm`/`HsSyntaxTable`/`HsStackFrame` + `MegaloVm` + `ReplicationViewSession`/`PlayerMotionUpdate` + `FirefightRuntime` + `step_vehicle_suspension`); verified by 159 unit & integration tests with zero warnings. |
 
 Every claim carries one of four labels, defined in
 [how to research and verify](engine_research_method.md):
@@ -133,15 +133,15 @@ cargo clippy -p blam-sim --no-deps --all-targets -- -D warnings
 
 ## Open questions
 
-- **Multi-body Havok constraint & articulated vehicle suspension solver**:
-  `sim_core` now runs static world triangle-mesh BVH raycasting, projectile wall
-  impacts, area-damage LOS occlusion, and dynamic sphere-triangle grounding via
-  `geometry::collision::CollisionWorld`, but does not yet solve rigid-body
-  angular inertia, object-to-object stacking impulses, or multi-wheel vehicle
-  suspension constraints. *Why it matters:* driving vehicles over uneven `sbsp`
-  terrain and dynamic Forge physics piles without loading the proprietary Havok
-  binary. *How to settle:* layer an impulse/constraint solver on top of
-  `CollisionWorld` and `physics::vehicles` blocks.
+- **Multi-body Havok angular-inertia & stacking constraint solver**: `sim_core`
+  now runs static world triangle-mesh BVH raycasting, continuous swept
+  projectile-vs-entity/wall collision, area-damage LOS occlusion, dynamic
+  sphere-triangle grounding, and 4-point raycast vehicle suspension
+  (`physics::step_vehicle_suspension`), but does not yet solve full 3D angular
+  inertia or dynamic object-to-object stacking impulses. *Why it matters:*
+  stacking dynamic Forge physics piles without loading the proprietary Havok
+  binary. *How to settle:* add a sequential-impulse rigid-body contact solver
+  on top of `CollisionWorld`.
 - **Direct `scnr` / `sbsp` tag-file adapter crate wiring into `blam-sim`**:
   `HsSyntaxTable::from_raw_bytes` and `CollisionWorld::build` consume raw CU4
   binary syntax tables and triangle slices cleanly with zero tag-reader
@@ -153,6 +153,12 @@ cargo clippy -p blam-sim --no-deps --all-targets -- -D warnings
 
 ## History
 
+- **2026-12-05 (update 2)**: Settled Reach 5-plane sector trigger prisms
+  (`geometry::volumes::TriggerVolumePrism`, `0x2e4820`) and `0x14`-byte
+  `hs_stack_frame` / `0x1fe080` destination pointer (`haloscript::vm`), and
+  added clean-room 4-point raycast vehicle suspension (`physics::vehicles`)
+  wired into `SimulationWorld`; verified by 159 unit & integration tests across
+  11 integration test suites.
 - **2026-12-05 (update)**: Added Codec `9` (`_curve_codec` WANG) 6-byte
   quaternion & cubic Hermite spline decoding (`animation::pose`),
   `c_replication_control_view` `0x4c`-byte player motion bitstream codec
