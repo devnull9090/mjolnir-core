@@ -855,12 +855,22 @@ test.
   MCC's water vertex shader moves a vertex by each of the displacement
   array's two layers, a sample about its middle times the displacement
   range, one layer times `wave_height` and the other `wave_height_aux`,
-  over the root of the array's two tilings, so the surface's whole rise
-  is `displacement_range_z (wave_height + wave_height_aux) /
+  over the root of the array's two tilings, so the surface rises at most
+  `displacement_range_z (wave_height + wave_height_aux) /
   sqrt(tiling_x tiling_y)` world units (riverworld: 0.3 x 1.1 / sqrt(3)
-  = 0.19 wu, 58 cm; Flux's own default is an open ocean's 140 cm). A map
-  whose water has no flat lowest part gets no `flux`. Flux's water colour
-  is its own, not yet the tag's `water_diffuse` and `watercolor_texture`.
+  = 0.19 wu, 58 cm; Flux's own default is an open ocean's 140 cm). The
+  shader scales that down again by a factor per vertex (the global shape
+  paint and the damping with distance), which is not applied: the swell
+  is the tag's most, and still rougher than MCC's bay. A map whose water
+  has no flat lowest part gets no `flux`.
+  Still open: which part is the sea is found from the geometry (the tags
+  have no field for it), so a map whose only water is one flat pond would
+  get a coast, and no second map with a sea has been built; Flux's water
+  colour is its own, not the tag's `water_diffuse` and
+  `watercolor_texture`; and the water left as a mesh (riverworld's stream)
+  is the reflection alone, added to the frame, which over a dark
+  environment map is next to nothing: MCC's has the water's own colour by
+  its depth, which is not drawn.
 - **Linear colour textures.** A bitmap whose curve (image byte 0x15) is 3,
   linear, and whose texture is not sRGB holds linear light. Halo 3 samples
   it with no gamma decode, and multiplies a detail map by 2^2.2, so such a

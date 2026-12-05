@@ -1135,7 +1135,8 @@ fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
     // water vertex shader moves a vertex by each of the displacement
     // array's two layers, a sample taken about its middle times the
     // displacement range, one layer times the wave height and the other
-    // the auxiliary's, over the root of the array's two tilings.
+    // the auxiliary's, over the root of the array's two tilings (and then
+    // by a factor per vertex no greater than one, left out here).
     let one = |n: &str| sh.constant(n).map(|c| c[0]).unwrap_or(0.0);
     let tiling = sh.textures.iter().find(|t| t.name == "wave_displacement_array").map(|t| t.scale[0] * t.scale[1]).unwrap_or(1.0);
     let wave_height = if tiling > 0.0 { one("displacement_range_z") * (one("wave_height") + one("wave_height_aux")) / tiling.sqrt() } else { 0.0 };
