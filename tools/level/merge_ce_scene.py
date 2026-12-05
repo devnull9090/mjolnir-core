@@ -791,12 +791,18 @@ def main():
             if h3_light and prims:
                 # Halo 3: each vertex's light from the probe, in linear
                 # light. The texel holds the brightest (`h3_page_peak`) and
-                # a vertex's share is its luminance over that one's, on the
-                # page's gamma, since the master multiplies the two there.
+                # a vertex's share is its luminance over the light the
+                # master brings back from that texel (8 bits, and no more
+                # than its shoulder's ceiling: against the true peak, every
+                # face of an object in Sandbox's sun drew at the ceiling
+                # over the peak, about half), on the page's gamma, since
+                # the master multiplies the two there.
                 lit = [h3_light(q["nrm"]) for q in prims]
                 top = np.maximum(np.max(np.concatenate(lit), axis=0), 1e-6)
-                lit = [(np.maximum(c @ LUMA, 0.0) / float(top @ LUMA))[:, None] ** (1.0 / 2.2) * np.ones(3) for c in lit]
                 peak = np.clip(h3_page_peak(top), 1e-3, 1.0)
+                shown = h3_page_light(np.round(peak * 255.0) / 255.0 * 0.8660254, True)
+                lit = [np.minimum(np.maximum(c @ LUMA, 0.0) / max(float(shown @ LUMA), 1e-6), 1.0)[:, None] ** (1.0 / 2.2)
+                       * np.ones(3) for c in lit]
                 share_peak = np.ones(3)
             turn = e.get("h2_motion") if a.machines else None
             if turn:

@@ -1056,15 +1056,23 @@ object or scenario input or range is not driven by time and stays still.
   1's rule (0.4 of the light as ambient and one light from the dominant
   direction) on the page's encoded values, under the page's shoulder and
   stopped at its white: on Sandbox, whose sun is on the horizon and four
-  times the page's white, the Forge blocks drew at 0.4 of MCC's
-  brightness in two close views and now draw at 0.7; Guardian's five
-  views did not move. Not staged: baked scenery and machine probes and
+  times the page's white, a close view of a Forge block's face drew at 0.4 of
+  MCC's brightness and now draws at 1.1, and over the base the blocks
+  read as MCC's pale stone where they were near black (our frames
+  against MCC's from the round before, whose camera was clear of the
+  player). A vertex's share is taken against the light the master brings
+  back from the stored texel, which stops at the shoulder's ceiling
+  (5.25 of the page's units): against the true peak, every face of an
+  object in Sandbox's sun drew at about half. Guardian's five views did
+  not move (its lift's pedestal draws as before); 16 of its 26 objects
+  stand on surfaces lit per vertex and take the flat fallback, where
+  the engine reads that surface's per-vertex probe. Not staged: baked scenery and machine probes and
   air probes (`sLdT` holds them; the engine prefers them to the cast),
   the engine's other ray patterns, its per-type minimum brightness, and
   the dominant light for an object's specular. The floor's diffuse colour
-  is the mean of its base map, in linear light. Sandbox's blocks are
-  still darker and greyer than MCC's, whose blocks match the sand; with
-  the light now close, the blocks' own material is the next place to look.
+  is the mean of its base map, in linear light. Sandbox as a whole
+  is still at 0.7 to 0.8 of MCC's brightness in wide views: MCC's ground
+  is paler and hazed, and its sun's disc and flare are not drawn.
 - **Lighting, still open.** The baked light is the irradiance for each
   surface's normal; bump maps see the directional term only through the
   leaned incident (see Lighting). The page encoding (`lighting::page_value`, exposure 0.6) is a choice, not
