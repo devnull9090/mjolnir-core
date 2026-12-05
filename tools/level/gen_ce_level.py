@@ -280,9 +280,11 @@ def h2_fog_fill(staging, to_ue):
 
 
 # Halo 3 MCC's display response, which every Halo 3 frame goes through
-# (MJOLNIRMaterials T_H3_DisplayLUT, measured in the running game: per
-# channel the screen code is L^0.391 - 0.131, bending to a ceiling of 0.91
-# above 0.68). L is the game's light times its exposure: the camera FX tag
+# (MJOLNIRMaterials T_H3_DisplayLUT: per channel the engine's tone curve,
+# 1.5 x - 0.5 x^3 of x = L / H3_DISPLAY_WHITE, then MCC's default grading
+# ramp and an sRGB encode less 1/16; build_ce_materials.py
+# h3_display_lut_rows says which parts are read and which measured).
+# L is the game's light times its exposure: the camera FX tag
 # bounds the exposure in stops (h3_camera exposure_min and exposure_max;
 # Guardian 1.25 and 2.5) and the game moves it between them to hold the
 # screen's mean near a target. Over Guardian's ten judge views MCC's frame
@@ -418,10 +420,21 @@ def h3_bloom(placement):
     sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
     cam = (sky or {}).get("h3_camera") or {}
     knee, gain = cam.get("bloom_knee"), cam.get("bloom_gain")
+    if cam.get("grading"):
+        print("note: %s grades its colours (camera FX grading blocks); the display table is the ungraded one" % cam.get("tag"))
     if not all(isinstance(v, (int, float)) and 0.0 <= v <= 16.0 for v in (knee, gain)):
         return {}
+    # Halo 3's bright pass works on the exposed frame, whose white is 1
+    # (our frame's H3_DISPLAY_WHITE over the tone curve's knee): it keeps
+    # what stands above knee x max(2^(stops x scale), 1) / 1.4938016. Read
+    # live from MCC on Guardian, the pass held 1.00415 (1.5 over the knee)
+    # and 0.1, the tag's knee and share. With the tag's scale at 0 the knee
+    # stays put as the exposure moves; a map that scales it is placed at
+    # the middle of its range (Unreal's threshold cannot follow the camera).
+    scale = cam.get("bloom_stops_scale")
+    lift = max(2.0 ** (H3_EXPOSURE_STOPS * scale), 1.0) if isinstance(scale, (int, float)) and 0.0 <= scale <= 4.0 else 1.0
     return {"bloom": round(gain, 3),
-            "bloom_threshold": round(knee * H3_DISPLAY_SCALE * 2.0 ** H3_EXPOSURE_STOPS, 4)}
+            "bloom_threshold": round(knee * lift / H3_DISPLAY_WHITE, 4)}
 
 
 H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE

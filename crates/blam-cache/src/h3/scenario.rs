@@ -197,6 +197,12 @@ fn camera_entry(cache: &Cache, entry: &mut Value) {
     entry["h3_camera"] = json!({
         "tag": cfxs.name(), "exposure_min": r.f32(0x10), "exposure_max": r.f32(0x14), "target_log2": r.f32(0x18),
         "bloom_knee": r.f32(0x34), "bloom_share": r.f32(0x44), "bloom_gain": r.f32(0x54),
+        // How much of the exposure's stops the bloom's bright pass takes
+        // (0x28: u16 flags, then the value): its knee is the bloom knee
+        // times max(2^(stops x this), 1) in the exposed frame, where the
+        // screen's white is 1. Guardian and Sandbox hold 0: the knee does
+        // not move with the exposure.
+        "bloom_stops_scale": r.f32(0x2C),
     });
     // The exposure a glow takes: (stops - offset) x scale + offset, the
     // offset at 0xC4 and the scale at 0xD4 (each a u16 of flags, then the
@@ -207,6 +213,18 @@ fn camera_entry(cache: &Cache, entry: &mut Value) {
         let own = (r.u16(at) & 1 == 0).then(|| r.f32(at + 4));
         own.or_else(|| globals.as_ref().map(|g| g.root.f32(at + 4))).unwrap_or_else(|| r.f32(at + 4))
     };
+    // Colour grading (0xF4: u16 flags, a blend time, then five blocks at
+    // 0xFC, 0x108, 0x114, 0x120 and 0x138: curves, brightness and
+    // contrast, hue and saturation, a tint, levels). MCC's Halo 3 builds
+    // its 16-cubed grading table from these when flag bit 1 is set, and a
+    // plain ramp otherwise (read from the running game on Guardian: both
+    // tables it holds are the ramp). Flag bit 0 defers here too, and the
+    // globals' camera FX does not grade. Of the 27 maps only Waterfall
+    // sets bit 1 (with no block, so still the ramp) and only Edge fills a
+    // block (with bit 1 clear). The table we draw is the ramp, so a map
+    // that grades is named and its grade not drawn.
+    let grades = |s: &Struct| s.u16(0xF4) & 2 != 0 && [0xFC, 0x108, 0x114, 0x120, 0x138].iter().any(|&at| s.block(at, 4).count > 0);
+    entry["h3_camera"]["grading"] = json!(if r.u16(0xF4) & 1 == 0 { grades(&r) } else { globals.as_ref().map_or_else(|| grades(&r), |g| grades(&g.root)) });
     entry["h3_camera"]["illum_offset"] = json!(pick(0xC4));
     entry["h3_camera"]["illum_scale"] = json!(pick(0xD4));
 }

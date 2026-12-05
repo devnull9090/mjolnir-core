@@ -151,6 +151,11 @@ def write_png_rows(path, rows, width):
 # 1.0041494 t - 0.15 t^3 of the exposed light t and stops at this knee,
 # where the cubic's slope is zero and its value 1.
 H3_DISPLAY_WHITE = 1.4938016  # tools/level/gen_ce_level.py takes the same value
+# What the tone curve leaves MCC's colour grading table at when the map's
+# camera FX does not grade (the table's last texel), and the code MCC's
+# screen then sits below an sRGB encode by: h3_display_lut_rows.
+H3_GRADE_TOP = 15.0 / 16.0
+H3_BLACK_OFFSET = 1.0 / 16.0
 
 
 def h3_display_lut_rows():
@@ -160,24 +165,41 @@ def h3_display_lut_rows():
     shows what it holds, so each texel holds MCC's screen code for the
     linear colour its coordinates encode.
 
-    The response is measured, not derived (2026-12-04): one material's
-    albedo colour and diffuse coefficient were stepped in the running game
-    over a held view, and two surfaces whose light keeps a fixed ratio were
-    read off the screen at each step, which cancels the game's auto
-    exposure. Per channel, with no crosstalk between channels, the code is
-    y = L^0.391 - 0.131 (fits 60 readings to 0.006): black below
-    L = 0.0055, so the shade is crushed where an sRGB encode would still
-    show it, and each channel loses the same code, so a tinted shade leaves
-    more saturated than its light. Above code 0.68 it bends to a ceiling
-    of 0.91: 0.68 + 0.23 tanh((y - 0.68) / 0.23). A texel's coordinate is
-    L / H3_DISPLAY_WHITE, which puts the ceiling at the table's end."""
+    Per channel, with x the exposed light (1 at the screen's white, which
+    is the texel's coordinate: our light over H3_DISPLAY_WHITE):
+
+    - the tone curve, 1.5 x - 0.5 x^3 with x held at 1. Read from the
+      running game's composite constants (2026-12-05); it is the engine's
+      own cubic, 1.0041494 t - 0.15 t^3, in units of its knee. The hue,
+      saturation and contrast steps before it were all at identity.
+    - the colour grading table. MCC builds it from the camera FX tag and,
+      with grading off there (every map but one), fills a plain ramp whose
+      16 texels hold 0 to 15/16, so the curve leaves at H3_GRADE_TOP of
+      itself (h3 scenario.rs `grading`). Both tables the running game
+      held on Guardian were read and are that ramp.
+    - an sRGB encode, less H3_BLACK_OFFSET. These two are measured, not
+      read (2026-12-04): a material's diffuse coefficient was stepped in
+      the running game over a held view and three surfaces whose light
+      keeps fixed ratios were read off the screen at each step, which
+      cancels the auto exposure. With the ramp before it and no gain of
+      its own, an sRGB encode with about 1/16 taken off keeps those
+      ratios to 2% over a 250 times range of light (the offset's best
+      fit is 0.055 to 0.0625) and puts the screen's white at code 232,
+      where the lit world piles up in MCC's frames. A plain encode, an
+      offset before the encode and a 1.95 or 2.2 power miss one or the
+      other unless given a free gain. Where MCC takes the offset off is
+      not found, so H3_BLACK_OFFSET is a fitted value. It is why the shade is crushed (black below
+      0.4% of white) and why a tinted shade leaves more saturated than
+      its light."""
     def srgb_to_linear(s):
         return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
 
+    def srgb_from_linear(v):
+        return 12.92 * v if v <= 0.0031308 else 1.055 * v ** (1.0 / 2.4) - 0.055
+
     def shown(i):
-        y = (H3_DISPLAY_WHITE * srgb_to_linear(i / 15.0)) ** 0.391 - 0.131
-        if y > 0.68:
-            y = 0.68 + 0.23 * math.tanh((y - 0.68) / 0.23)
+        x = min(srgb_to_linear(i / 15.0), 1.0)
+        y = srgb_from_linear(H3_GRADE_TOP * (1.5 * x - 0.5 * x ** 3)) - H3_BLACK_OFFSET
         return int(round(min(max(y, 0.0), 1.0) * 255.0))
 
     table = [shown(i) for i in range(16)]
