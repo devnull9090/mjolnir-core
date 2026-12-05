@@ -1,0 +1,128 @@
+//! Visual effects (`Host[23]`, `effect`/`effect event`/`effect location`/`lights`
+//! TLS arrays) and local controller rumble (`TLS+0x278`, `0x7ac` B = 4 × `0x1e8` B + hdr).
+
+/// TLS offset of the `rumble` globals block (`0x33c020`).
+pub const RUMBLE_TLS_OFFSET: usize = 0x278;
+
+/// Exact total byte size of the `rumble` TLS block (`0x33c040` / `0x33c0e7`).
+pub const RUMBLE_TOTAL_SIZE: usize = 0x7ac;
+
+/// Per-local-controller byte stride inside `rumble` (`0x33c113`: `imul rcx, rax, 0x1e8`).
+pub const RUMBLE_CONTROLLER_STRIDE: usize = 0x1e8;
+
+/// Maximum local controllers tracked by `rumble`.
+pub const RUMBLE_MAX_CONTROLLERS: usize = 4;
+
+/// Descriptor for one `Host[23]` (`BlamEffect` / Incidents, `+0xb8`) vtable slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Host23EffectSlot {
+    pub slot: usize,
+    pub vtable_offset: usize,
+    pub primary_caller_rva: u32,
+    pub role: &'static str,
+}
+
+/// All 15 traced `Host[23]` (`+0xb8`) sub-vtable slots on CU4.
+pub const HOST23_EFFECT_SLOTS: [Host23EffectSlot; 15] = [
+    Host23EffectSlot { slot: 0, vtable_offset: 0x000, primary_caller_rva: 0x0047_402e, role: "CHUD HUD/message event push" },
+    Host23EffectSlot { slot: 2, vtable_offset: 0x010, primary_caller_rva: 0x0034_5a24, role: "Screen / fade / cinematic overlay event" },
+    Host23EffectSlot { slot: 3, vtable_offset: 0x018, primary_caller_rva: 0x0046_be00, role: "CHUD widget/reticle/navpoint notification" },
+    Host23EffectSlot { slot: 4, vtable_offset: 0x020, primary_caller_rva: 0x0040_6560, role: "Megalo / medal incident notification (28 B)" },
+    Host23EffectSlot { slot: 5, vtable_offset: 0x028, primary_caller_rva: 0x0001_9dc0, role: "World / screen effect state notification" },
+    Host23EffectSlot { slot: 6, vtable_offset: 0x030, primary_caller_rva: 0x0067_6e6d, role: "Object impact / damage effect notification" },
+    Host23EffectSlot { slot: 7, vtable_offset: 0x038, primary_caller_rva: 0x002f_abb0, role: "Spawn effe visual effect" },
+    Host23EffectSlot { slot: 8, vtable_offset: 0x040, primary_caller_rva: 0x0001_9e40, role: "Stop / expire visual effect" },
+    Host23EffectSlot { slot: 9, vtable_offset: 0x048, primary_caller_rva: 0x0048_05fe, role: "Decal / persistent surface effect" },
+    Host23EffectSlot { slot: 10, vtable_offset: 0x050, primary_caller_rva: 0x0021_22f0, role: "Weather / atmospheric effect update" },
+    Host23EffectSlot { slot: 11, vtable_offset: 0x058, primary_caller_rva: 0x0001_9ea0, role: "Screen effect / post-process / HUD flash" },
+    Host23EffectSlot { slot: 12, vtable_offset: 0x060, primary_caller_rva: 0x0019_d400, role: "Checkpoint / revert effect reset" },
+    Host23EffectSlot { slot: 13, vtable_offset: 0x068, primary_caller_rva: 0x002f_93f0, role: "Effect-linked audio/VFX handle sync" },
+    Host23EffectSlot { slot: 14, vtable_offset: 0x070, primary_caller_rva: 0x0001_9f20, role: "Effect location / marker transform update" },
+    Host23EffectSlot { slot: 15, vtable_offset: 0x078, primary_caller_rva: 0x001a_f290, role: "FlushEffects() end-of-tick batch commit" },
+];
+
+/// Descriptor for an effect/light Blam data array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EffectArraySpec {
+    pub name: &'static str,
+    pub element_size: usize,
+    pub max_count: usize,
+    pub tls_offset: Option<usize>,
+    pub ctor_rva: u32,
+}
+
+/// All 4 effect and light runtime data arrays traced in CU4.
+pub const EFFECT_ARRAY_SPECS: [EffectArraySpec; 4] = [
+    EffectArraySpec { name: "effect", element_size: 0xb0, max_count: 920, tls_offset: Some(0x090), ctor_rva: 0x0025_8ff5 },
+    EffectArraySpec { name: "effect event", element_size: 0x14, max_count: 1800, tls_offset: None, ctor_rva: 0x0025_90fe },
+    EffectArraySpec { name: "effect location", element_size: 0x4c, max_count: 1380, tls_offset: None, ctor_rva: 0x0025_91ef },
+    EffectArraySpec { name: "lights", element_size: 0xbc, max_count: 600, tls_offset: Some(0x178), ctor_rva: 0x0059_cc82 },
+];
+
+/// Clean-room rumble controller model matching `TLS+0x278` (`0x33c020..0x33d1ff`)
+/// and global suppression flag `dll+0x182ccb5` (`input_suppress_rumble`, `0x1eddb0`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RumbleState {
+    pub global_suppressed: bool,
+    pub low_motor: [f32; RUMBLE_MAX_CONTROLLERS],
+    pub high_motor: [f32; RUMBLE_MAX_CONTROLLERS],
+    pub max_scale: [f32; RUMBLE_MAX_CONTROLLERS],
+}
+
+impl Default for RumbleState {
+    fn default() -> Self {
+        Self {
+            global_suppressed: false,
+            low_motor: [0.0; RUMBLE_MAX_CONTROLLERS],
+            high_motor: [0.0; RUMBLE_MAX_CONTROLLERS],
+            max_scale: [1.0; RUMBLE_MAX_CONTROLLERS],
+        }
+    }
+}
+
+impl RumbleState {
+    /// Returns effective `(low_motor, high_motor)` for `controller` (`0..=3`),
+    /// clamped to `[0.0, max_scale]` and zeroed when `global_suppressed` is set.
+    pub fn effective_motors(&self, controller: usize) -> (f32, f32) {
+        if self.global_suppressed || controller >= RUMBLE_MAX_CONTROLLERS {
+            return (0.0, 0.0);
+        }
+        let cap = self.max_scale[controller].clamp(0.0, 1.0);
+        (
+            self.low_motor[controller].clamp(0.0, cap),
+            self.high_motor[controller].clamp(0.0, cap),
+        )
+    }
+
+    /// Resets all 4 controller channels (matching `0x33c0d0`).
+    pub fn reset(&mut self) {
+        self.low_motor = [0.0; RUMBLE_MAX_CONTROLLERS];
+        self.high_motor = [0.0; RUMBLE_MAX_CONTROLLERS];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host23_slots_and_rumble_bounds() {
+        assert_eq!(HOST23_EFFECT_SLOTS.len(), 15);
+        for s in &HOST23_EFFECT_SLOTS {
+            assert_eq!(s.vtable_offset, s.slot * 8);
+        }
+        assert_eq!(HOST23_EFFECT_SLOTS[3].slot, 4);
+        assert_eq!(HOST23_EFFECT_SLOTS[14].slot, 15);
+
+        const {
+            assert!(RUMBLE_MAX_CONTROLLERS * RUMBLE_CONTROLLER_STRIDE <= RUMBLE_TOTAL_SIZE);
+        }
+        let mut r = RumbleState::default();
+        r.low_motor[0] = 0.8;
+        r.high_motor[0] = 0.6;
+        r.max_scale[0] = 0.5;
+        assert_eq!(r.effective_motors(0), (0.5, 0.5));
+        r.global_suppressed = true;
+        assert_eq!(r.effective_motors(0), (0.0, 0.0));
+    }
+}

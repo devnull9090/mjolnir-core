@@ -8,14 +8,15 @@
 //! `docs/engine_level_and_tags.md`, `docs/engine_megalo.md`,
 //! `docs/engine_world_sync.md`, `docs/engine_survival_and_ai.md`,
 //! `docs/engine_theater.md`, `docs/engine_camera_director.md`,
-//! `docs/engine_haloscript.md`, and `docs/engine_combat_weapons.md` into
-//! executable, compiler-checked Rust:
+//! `docs/engine_haloscript.md`, `docs/engine_combat_weapons.md`,
+//! `docs/engine_physics_vehicles.md`, `docs/engine_audio_effects.md`, and
+//! `docs/engine_chud_profiles.md` into executable, compiler-checked Rust:
 //!
 //! - Exact CU4 binary pins and verified RVAs ([`build_pin`], [`sandbox::rvas`],
 //!   [`multiplayer::rvas`], [`replication::rvas`], [`bridge::rvas`],
 //!   [`runtime::rvas`], [`megalo::rvas`], [`world::rvas`], [`survival::rvas`],
 //!   [`theater::rvas`], [`camera::rvas`], [`haloscript::rvas`],
-//!   [`combat::rvas`]).
+//!   [`combat::rvas`], [`physics::rvas`], [`audio_fx::rvas`], [`chud::rvas`]).
 //! - MSB-first bitstream encoder/decoder matching the simulation's 64-bit cache
 //!   bitstream primitives ([`bitstream`]).
 //! - Exact `#[repr(C)]` memory layouts verified with size and `offset_of!`
@@ -58,15 +59,27 @@
 //! - Combat loop: weapons (`0x330` B), projectiles (`0x24c` B), deterministic
 //!   LCG damage roll (`0x5b8cb0`), all 16 `jpt!` flags, and all 24 compiled
 //!   Reach equipment / armor-ability flags ([`combat`]).
+//! - Vehicles, bipeds, and Havok physics: `s_physics_constants` (`TLS+0x2a8`,
+//!   gravity `4.1712594 wu/s²`), all 15 Reach vehicle physics blocks, all 16
+//!   motor programs (`0x8e6780`), and all 27 Havok collision groups ([`physics`]).
+//! - Wwise audio (`Host[20]` 17-slot inner interface, net sound events
+//!   `0x16..=0x18`), `Host[35]` sound environments, `Host[23]` visual effects
+//!   (15 slots + `effect` TLS arrays), and `rumble` (`TLS+0x278`) ([`audio_fx`]).
+//! - CHUD runtime (`0x4682b0`), settled `0x50`-byte `Host[21]` observer/FOV
+//!   snapshot (`0x00cebc..0x00d093`), incident/medal evaluator & 4-slot FIFO
+//!   queue, and local player profiles (`Host[30]`/`Host[33]`/`Host[25]`) ([`chud`]).
 
+pub mod audio_fx;
 pub mod bitstream;
 pub mod bridge;
 pub mod build_pin;
 pub mod camera;
+pub mod chud;
 pub mod combat;
 pub mod haloscript;
 pub mod megalo;
 pub mod multiplayer;
+pub mod physics;
 pub mod replication;
 pub mod runtime;
 pub mod sandbox;
