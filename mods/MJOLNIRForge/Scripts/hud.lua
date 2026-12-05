@@ -212,7 +212,11 @@ function Hud.prettyName(tag, fullTag)
 end
 
 function Hud.paletteName(row)
-    return Hud.prettyName(row.tag, row.full_tag)
+    local base = Hud.prettyName(row.tag, row.full_tag)
+    if row and row.variant and row.variant > 0 then
+        return base .. " #" .. tostring(row.variant + 1)
+    end
+    return base
 end
 
 function Hud.packCategory(fullTag)
@@ -232,7 +236,8 @@ function Hud.layoutWarning(layout)
     return "SAVED FORGE LAYOUT NOT LOADED\n" .. why .. "\nPlaying the map's original layout."
 end
 
--- Old DLLs publish five/eight fields; the new ninth field is the full path.
+-- Old DLLs publish five/eight/nine fields; v2 adds variant, palette_sid,
+-- quota_min and quota_max (columns 10..13).
 -- Keep palette/group boundaries exactly as the native navigation counts them.
 function Hud.parsePalette(text)
     local rows = {}
@@ -240,16 +245,27 @@ function Hud.parsePalette(text)
         local p, e, group, tag, ok, rest = line:match("^(%d+)\t(%d+)\t([^\t]*)\t([^\t]*)\t(%d)(.*)$")
         if p then
             local placed, maximum, price, tail = rest:match("^\t(%-?%d+)\t(%-?%d+)\t(%-?%d+)(.*)$")
-            local fullTag = tail and tail:match("^\t([^\t]+)") or nil
+            local fullTag, extra = nil, nil
+            if tail then
+                fullTag, extra = tail:match("^\t([^\t]*)(.*)$")
+                if fullTag == "" then fullTag = nil end
+            end
+            local variant, paletteSid, qMin, qMax
+            if extra and extra ~= "" then
+                variant, paletteSid, qMin, qMax = extra:match("^\t(%d+)\t(%d+)\t(%-?%d+)\t(%-?%d+)")
+            end
             rows[#rows + 1] = { palette = tonumber(p), entry = tonumber(e), group = group, tag = tag,
                 placeable = ok == "1", placed = tonumber(placed) or 0, maximum = tonumber(maximum) or 0,
-                price = tonumber(price) or 0, full_tag = fullTag }
+                price = tonumber(price) or 0, full_tag = fullTag,
+                variant = tonumber(variant) or 0, palette_sid = tonumber(paletteSid) or 0,
+                quota_min = tonumber(qMin) or 0, quota_max = tonumber(qMax) or 0 }
         end
     end
     return rows
 end
 
 --- The target's Forge properties after its name: "  ·  RED  ·  ctf_flag_return".
+--- Keep this single line compact so TargetCard never overflows into the palette.
 function Hud.properties(s, keys)
     local parts = {}
     local physics = Hud.physicsName(s.physics)
@@ -257,7 +273,7 @@ function Hud.properties(s, keys)
     if s.team and s.team ~= "neutral" then parts[#parts + 1] = string.upper(s.team) end
     if s.label and s.label ~= "" then parts[#parts + 1] = s.label end
     if s.channel then
-        local hint = keys and keys.channel and (" [" .. Hud.keyLabel(keys.channel) .. "]") or ""
+        local hint = (s.input_mode ~= "gamepad" and keys and keys.channel) and (" [" .. Hud.keyLabel(keys.channel) .. "]") or ""
         parts[#parts + 1] = "CHANNEL " .. string.upper(s.channel) .. hint
     end
     if #parts == 0 then return "" end
@@ -271,7 +287,8 @@ end
 --- A UE4SS key name as the key cap shows it: PAGE_UP -> PG UP.
 function Hud.keyLabel(name)
     local pretty = { PAGE_UP = "PG UP", PAGE_DOWN = "PG DN", DEL = "DEL", INS = "INS", SPACE = "SPACE",
-        LEFT_ARROW = "←", RIGHT_ARROW = "→", UP_ARROW = "↑", DOWN_ARROW = "↓", OEM_COMMA = ",", OEM_PERIOD = "." }
+        LEFT_ARROW = "←", RIGHT_ARROW = "→", UP_ARROW = "↑", DOWN_ARROW = "↓",
+        OEM_COMMA = ",", OEM_PERIOD = ".", OEM_MINUS = "-", OEM_PLUS = "=", RETURN = "ENTER", END = "END" }
     return pretty[name] or (tostring(name):gsub("_", " "))
 end
 
@@ -299,12 +316,32 @@ end
 -- serves the fallback panel; no additional widget or class is needed.
 function Hud.editSettings(s, keys)
     local lines = {}
+    local isPad = s.input_mode == "gamepad"
+    local isReach = s.pad_preset == "reach"
     local grid, rotation = Hud.gridName(s.grid_m), Hud.rotationName(s.rotation_snap)
+    if isPad then
+        if grid then lines[#lines + 1] = "[D-PAD ←] GRID " .. grid end
+        if rotation then
+            lines[#lines + 1] = "[D-PAD →] SNAP " .. rotation
+            lines[#lines + 1] = "[LT+RS] ROTATE 3-AXIS"
+        end
+        local extra = "[" .. (isReach and "B" or "Y") .. "] CREATE  [X] MENU"
+        if s.axes_mode == "local" then extra = extra .. " · LOCAL" end
+        if s.megalo_triggers == "1" then extra = extra .. " · TEST" end
+        lines[#lines + 1] = extra
+        return table.concat(lines, "\n")
+    end
     if grid then lines[#lines + 1] = "[" .. Hud.keyLabel(keys.grid) .. "] GRID " .. grid end
     if rotation then
         lines[#lines + 1] = "[" .. Hud.keyLabel(keys.rotation_snap) .. "] SNAP " .. rotation
         lines[#lines + 1] = "[" .. Hud.keyLabel(keys.rotate_left) .. " / " .. Hud.keyLabel(keys.rotate_right)
             .. "] TURN " .. (rotation == "OFF" and "22.5°" or rotation)
+    end
+    if s.axes_mode == "global" or s.axes_mode == "local" then
+        local extra = "[" .. Hud.keyLabel(keys.create_menu or "F1") .. "] CREATE  [" .. Hud.keyLabel(keys.menu or "M") .. "] MENU"
+        if s.axes_mode == "local" then extra = extra .. " · LOCAL" end
+        if s.megalo_triggers == "1" then extra = extra .. " · TEST" end
+        lines[#lines + 1] = extra
     end
     return table.concat(lines, "\n")
 end
@@ -484,8 +521,36 @@ function Hud.notice(last, name, keys)
     if channel then return "TELEPORTER CHANNEL  " .. string.upper(channel), ACCENT end
     local physics = Hud.physicsName(last:match("^physics (%a+)$"))
     if physics then return "PHYSICS  " .. physics, ACCENT end
+    if last == "released fixed" then return "DROPPED FIXED  " .. name, ACCENT end
+    local sym = last:match("^symmetry (%a+)$")
+    if sym then return "SYMMETRY  " .. string.upper(sym), ACCENT end
+    local shape = last:match("^shape (%a+)$")
+    if shape then return "BOUNDARY SHAPE  " .. string.upper(shape), ACCENT end
+    local qmin, qmax = last:match("^quota min (%d+) max (%d+)$")
+    if qmin then return "QUOTA  MIN " .. qmin .. " / MAX " .. qmax, ACCENT end
+    if last == "orientation reset" then return "ROTATION RESET", ACCENT end
+    if last == "coordinates updated" then return "COORDINATES UPDATED", ACCENT end
+    if last == "pose nudged" then return "POSITION / ROTATION UPDATED", ACCENT end
+    local axes = last:match("^axes (%a+)$")
+    if axes then return "ROTATION AXES  " .. string.upper(axes), ACCENT end
+    local meg = last:match("^megalo scripts (%a+)$")
+    if meg then return "LIVE MEGALO SCRIPTS  " .. string.upper(meg), meg == "on" and GREEN or ACCENT end
+    if last == "starting new round" then return "STARTING NEW ROUND", GOLD end
+    if last == "deleted all of type" then return "DELETED ALL OF TYPE", GOLD end
+    if last == "deleted all in category" then return "DELETED ALL IN CATEGORY", GOLD end
+    if last == "forge option updated" then return "FORGE SESSION OPTION UPDATED", ACCENT end
+    if last == "controller hybrid" then return "CONTROLLER  HYBRID", ACCENT end
+    if last == "controller reach classic" then return "CONTROLLER  REACH CLASSIC", ACCENT end
+    if last:match("^place at start ") or last:match("^game specific ") or last:match("^unique spawn ")
+        or last:match("^shortcut ") or last:match("^color ") or last:match("^spare clips ")
+        or last:match("^location ") or last == "teleporter passability updated" then
+        return string.upper(last), ACCENT
+    end
     if last:match("^grid ") or last:match("^rotation snap ") then return string.upper(last), ACCENT end
     if last == "this map has no Forge palette" then return "This map has no Forge palette", GOLD end
+    if last == "that object has no palette quota" or last == "no visible palette category selected" then
+        return string.upper(last), GOLD
+    end
     if last:find("palette") then return "This map has no Forge palette entry for that yet", GOLD end
     return string.upper(last), GOLD
 end
@@ -508,14 +573,14 @@ local function categoryOf(palette, row)
 end
 
 -- The palette panel, or a toast where the HUD has none (CE runtime 1.14.0).
-local function drawPalette(palette, row, keys, editing, budgetOf)
+local function drawPalette(palette, row, keys, editing, budgetOf, browserOpen)
     local panel = valid(W.PaletteSize) and W.PaletteSize or nil
-    if not (editing and row) then
+    if not (editing and row) or browserOpen then
         if panel then setVisible(panel, false) end
-        lastChoice = nil
+        if not (editing and row) then lastChoice = nil end
         return
     end
-    local choice = row.palette .. ":" .. row.entry
+    local choice = row.palette .. ":" .. row.entry .. ":" .. tostring(row.variant or 0)
     if not panel then
         if lastChoice and choice ~= lastChoice then
             showToast(string.format("%s  %s", Hud.paletteCategory(row), Hud.paletteName(row)), ACCENT)
@@ -527,6 +592,10 @@ local function drawPalette(palette, row, keys, editing, budgetOf)
     local members, at = categoryOf(palette, row)
     setText(W.PaletteCount, string.format("%d / %d", at, #members))
     setText(W.PaletteGroup, Hud.paletteCategory(row))
+    local isPad = budgetOf.input_mode == "gamepad"
+    local isReach = budgetOf.pad_preset == "reach"
+    setVisible(W.PalettePrev, not isPad)
+    setVisible(W.PaletteNext, not isPad)
     setText(W.PalettePrevKey, Hud.keyLabel(keys.prev_category))
     setText(W.PaletteNextKey, Hud.keyLabel(keys.next_category))
     -- A quota and a price, where the map sets them (docs/forge.md, Budgets).
@@ -556,9 +625,11 @@ local function drawPalette(palette, row, keys, editing, budgetOf)
             setVisible(line, false)
         end
     end
-    setText(W.PaletteHint0Key, Hud.keyLabel(keys.prev_item) .. " / " .. Hud.keyLabel(keys.next_item))
-    setText(W.PaletteHint1Key, Hud.keyLabel(keys.place))
-    setOpacity(W.PaletteHint1, row.placeable and 1 or 0.35)
+    setText(W.PaletteHint0Key, isPad and (isReach and "B" or "Y") or (Hud.keyLabel(keys.prev_item) .. " / " .. Hud.keyLabel(keys.next_item)))
+    setText(W.PaletteHint0Act, isPad and "CREATE" or "OBJECT")
+    setText(W.PaletteHint1Key, isPad and "X" or Hud.keyLabel(keys.place))
+    setText(W.PaletteHint1Act, isPad and "INSPECTOR" or "PLACE")
+    setOpacity(W.PaletteHint1, (isPad or row.placeable) and 1 or 0.35)
     setVisible(panel, true)
 end
 
@@ -570,7 +641,7 @@ end
 --- Show the editor's state `s` (forge_state.txt's fields), with the key
 --- names `keys`, the map's title, the palette's rows and the selected one.
 --- False when the widget is not there.
-function Hud.render(s, keys, mapTitle, palette, choice)
+function Hud.render(s, keys, mapTitle, palette, choice, browserOpen)
     local active = s.forge == "1" and s.player ~= nil and s.player ~= "-1"
     if not active then
         if valid(W) then setVisible(W, false) end
@@ -582,6 +653,10 @@ function Hud.render(s, keys, mapTitle, palette, choice)
     local editing = s.editing == "1"
     local holding = editing and s.held ~= nil and s.held ~= "ffffffff"
     local aiming = editing and not holding and s.cursor ~= nil and s.cursor ~= "ffffffff"
+    local isPad = s.input_mode == "gamepad"
+    local isReach = s.pad_preset == "reach"
+    local padGrab = isReach and "A" or "RT"
+    local padCreate = isReach and "B" or "Y"
     local tag = holding and s.held_tag or (aiming and s.cursor_tag or nil)
     local fullTag = holding and s.held_path or (aiming and s.cursor_path or nil)
     local group = holding and s.held_group or (aiming and s.cursor_group or nil)
@@ -607,22 +682,38 @@ function Hud.render(s, keys, mapTitle, palette, choice)
         weaponIcon(Hud.packBlock(fullTag) and "" or tag)
         local distance = Hud.keyLabel(keys.farther) .. " / " .. Hud.keyLabel(keys.nearer)
         if holding then
-            fillKeys("Target", CARD_HINTS, {
-                { key = Hud.keyLabel(keys.grab), act = "DROP" },
-                { key = distance, act = "DISTANCE" },
-                { key = Hud.keyLabel(keys.delete), act = "DELETE" },
-            })
+            if isPad then
+                fillKeys("Target", CARD_HINTS, {
+                    { key = padGrab, act = "DROP" },
+                    { key = "LT+RS", act = "ROTATE" },
+                    { key = "Y", act = "DELETE" },
+                })
+            else
+                fillKeys("Target", CARD_HINTS, {
+                    { key = Hud.keyLabel(keys.grab), act = "DROP" },
+                    { key = distance, act = "DISTANCE" },
+                    { key = Hud.keyLabel(keys.delete), act = "DELETE" },
+                })
+            end
             local d = tonumber(s.distance or "") or DISTANCE_MIN
             local share = math.max(0, math.min(1, (d - DISTANCE_MIN) / (DISTANCE_MAX - DISTANCE_MIN)))
             pcall(function() W.DistanceFill:SetWidthOverride(math.floor(DISTANCE_TRACK * share + 0.5)) end)
             setText(W.DistanceValue, string.format("%.1f m", d))
             setVisible(W.DistanceRow, true)
         else
-            fillKeys("Target", CARD_HINTS, {
-                { key = Hud.keyLabel(keys.grab), act = "PICK UP" },
-                { key = Hud.keyLabel(keys.duplicate), act = "DUPLICATE" },
-                { key = Hud.keyLabel(keys.delete), act = "DELETE" },
-            })
+            if isPad then
+                fillKeys("Target", CARD_HINTS, {
+                    { key = padGrab, act = "PICK UP" },
+                    { key = "RB", act = "DUPLICATE" },
+                    { key = "Y", act = "DELETE" },
+                })
+            else
+                fillKeys("Target", CARD_HINTS, {
+                    { key = Hud.keyLabel(keys.grab), act = "PICK UP" },
+                    { key = Hud.keyLabel(keys.duplicate), act = "DUPLICATE" },
+                    { key = Hud.keyLabel(keys.delete), act = "DELETE" },
+                })
+            end
             setVisible(W.DistanceRow, false)
         end
         setVisible(W.TargetCard, true)
@@ -636,7 +727,32 @@ function Hud.render(s, keys, mapTitle, palette, choice)
     end
 
     -- The control bar.
-    if editing and (s.grid_m ~= nil or s.rotation_snap ~= nil or s.physics ~= nil) then
+    if isPad and editing then
+        local physics = Hud.physicsName(s.physics)
+        local slot5
+        if holding then
+            slot5 = { key = "Y", act = "DELETE", on = true }
+        elseif not isReach and aiming then
+            slot5 = { key = "Y", act = "DELETE", on = true }
+        else
+            slot5 = { key = padCreate, act = "CREATE", on = true }
+        end
+        fillKeys("Control", CONTROLS, {
+            { key = "D-PAD ↑", act = "SPARTAN" },
+            { key = padGrab, act = holding and "DROP" or "PICK UP", on = holding or aiming },
+            holding and { key = "LB / RB", act = "DISTANCE", on = true }
+                or { key = "LB", act = physics and ("PHYSICS " .. physics) or "PHYSICS", on = aiming and physics ~= nil },
+            holding and { key = "LT+RS", act = "ROTATE", on = true }
+                or { key = "RB", act = "DUPLICATE", on = aiming },
+            { key = "X", act = (holding or aiming) and "INSPECTOR" or "TOOLS", on = true },
+            slot5,
+        })
+    elseif isPad then
+        fillKeys("Control", CONTROLS, {
+            { key = "D-PAD ↑", act = "FORGE MONITOR" },
+            { key = "D-PAD ↓", act = "FORGE TOOLS" },
+        })
+    elseif editing and (s.grid_m ~= nil or s.rotation_snap ~= nil or s.physics ~= nil) then
         local physics, grid, rotation = Hud.physicsName(s.physics), Hud.gridName(s.grid_m), Hud.rotationName(s.rotation_snap)
         fillKeys("Control", CONTROLS, {
             { key = Hud.keyLabel(keys.toggle), act = "SPARTAN" },
@@ -665,7 +781,7 @@ function Hud.render(s, keys, mapTitle, palette, choice)
         })
     end
 
-    drawPalette(palette or {}, choice, keys, editing, s)
+    drawPalette(palette or {}, choice, keys, editing, s, browserOpen)
 
     -- The toast, once per thing the DLL did.
     if s.last_id and s.last_id ~= toast.id then
