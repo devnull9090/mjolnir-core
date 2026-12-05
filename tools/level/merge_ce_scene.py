@@ -648,6 +648,12 @@ def main():
         if shader not in base_colours:
             info = shaders.get(shader) or {}
             png = info.get("base_map") or (info.get("shader") or {}).get("base_map")
+            # A Halo 3 terrain's base map is its blend map: its colour is
+            # the mean of its materials (blam-cache h3 shader.rs `terrain`).
+            mean = ((info.get("shader") or {}).get("h3_terrain") or {}).get("mean_colour")
+            if mean:
+                base_colours[shader] = np.asarray(mean, dtype=np.float64)
+                return base_colours[shader]
             try:
                 px = np.asarray(Image.open(os.path.join(a.staging, "textures", png)).convert("RGB"), dtype=np.float64)
                 base_colours[shader] = px.reshape(-1, 3).mean(axis=0) / 255.0
