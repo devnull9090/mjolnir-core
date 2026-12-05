@@ -6,6 +6,11 @@
 `mjolnir live objects|players|arrays`
 **Date:** 2026-09-29
 
+> For the complete CU4 static trace of all 14 `g_object_type_definitions`, all
+> 20 UE5 `Host[38]` registrations, the 74 `d@t@` table constructors, and the
+> 20-slot `Host[29]` per-frame UE5 actor sync protocol (`0x11d20`), see
+> [World state, datum tables, and UE5 actor sync](engine_world_sync.md).
+
 ## Summary
 
 **Verified:** every per-game table the simulation keeps (objects, players,
