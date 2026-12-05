@@ -9,14 +9,16 @@
 //! `docs/engine_world_sync.md`, `docs/engine_survival_and_ai.md`,
 //! `docs/engine_theater.md`, `docs/engine_camera_director.md`,
 //! `docs/engine_haloscript.md`, `docs/engine_combat_weapons.md`,
-//! `docs/engine_physics_vehicles.md`, `docs/engine_audio_effects.md`, and
-//! `docs/engine_chud_profiles.md` into executable, compiler-checked Rust:
+//! `docs/engine_physics_vehicles.md`, `docs/engine_audio_effects.md`,
+//! `docs/engine_chud_profiles.md`, `docs/engine_animation.md`, and
+//! `docs/engine_ai_behavior.md` into executable, compiler-checked Rust:
 //!
 //! - Exact CU4 binary pins and verified RVAs ([`build_pin`], [`sandbox::rvas`],
 //!   [`multiplayer::rvas`], [`replication::rvas`], [`bridge::rvas`],
 //!   [`runtime::rvas`], [`megalo::rvas`], [`world::rvas`], [`survival::rvas`],
 //!   [`theater::rvas`], [`camera::rvas`], [`haloscript::rvas`],
-//!   [`combat::rvas`], [`physics::rvas`], [`audio_fx::rvas`], [`chud::rvas`]).
+//!   [`combat::rvas`], [`physics::rvas`], [`audio_fx::rvas`], [`chud::rvas`],
+//!   [`animation::rvas`], [`ai::rvas`]).
 //! - MSB-first bitstream encoder/decoder matching the simulation's 64-bit cache
 //!   bitstream primitives ([`bitstream`]).
 //! - Exact `#[repr(C)]` memory layouts verified with size and `offset_of!`
@@ -68,7 +70,20 @@
 //! - CHUD runtime (`0x4682b0`), settled `0x50`-byte `Host[21]` observer/FOV
 //!   snapshot (`0x00cebc..0x00d093`), incident/medal evaluator & 4-slot FIFO
 //!   queue, and local player profiles (`Host[30]`/`Host[33]`/`Host[25]`) ([`chud`]).
+//! - Animation graph (`jmad`), all 10 compiled compression codecs (`0xc79890`),
+//!   exact `i16 / 32767` unit-normalized quaternion decompression (`0x3d74d0`,
+//!   `0x3dca50`), IK / root motion enums, and `cached object render states`
+//!   (`TLS+0x218`) ([`animation`]).
+//! - AI behavior tree (`g_behavior_names[221]` at `0x992bc0`), 256-bit
+//!   character behavior mask (`0x16e470`), and all 35 named AI TLS structures from
+//!   `ai_initialize` (`0x07e5f0`) ([`ai`]).
+//! - Executable clean-room 60 Hz simulation core (`DataArray<T>`, [`sim_core::BlamHost`]
+//!   trait, [`sim_core::RecordingHost`], and tick-driven [`sim_core::SimulationWorld`])
+//!   combining physics, LCG combat/medals, AI gates, Forge, Saved Film, and
+//!   HaloScript threads ([`sim_core`]).
 
+pub mod ai;
+pub mod animation;
 pub mod audio_fx;
 pub mod bitstream;
 pub mod bridge;
@@ -83,6 +98,7 @@ pub mod physics;
 pub mod replication;
 pub mod runtime;
 pub mod sandbox;
+pub mod sim_core;
 pub mod survival;
 pub mod theater;
 pub mod world;
