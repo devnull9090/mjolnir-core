@@ -16,7 +16,7 @@ study in [model_animation_graph frames](jmad_format.md) and
 | Subsystem | Animation codec dispatch table (`0xc79890`, 10 codecs `0..=9`), animation evaluator (`0x3b8120`), `_curve_codec` (`0x3b3040`), `cached object render states` (`TLS+0x218`, `0x455e24`), and resource codec backend (`0x431820`) |
 | Tag data | `jmad` (`model_animation_graph`), `hlmt`/`mode` skeleton node tables, `animation_type_enum` (4), `frame_info_type_enum` (5), `animation_ik_chain_event_usage` (7), and 17-segment pageable resource blobs (`docs/jmad_format.md`) |
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/animation/` (`rvas.rs`, `codecs.rs`, `render_state.rs`), `crates/blam-jmad` |
+| Our code | `crates/blam-sim/src/animation/` (`rvas.rs`, `codecs.rs`, `render_state.rs`, `pose.rs`), `crates/blam-jmad` |
 | Tools | `cargo test -p blam-sim`, `mjolnir jmad` |
 | Status | Full CU4 static trace of all 10 animation compression codecs (`0xc79890`, all 10 callback slots per codec), exact `i16 / 32767` + unit-normalized quaternion decompression math (`0x3d74d0`, `0x3dca50`), `_curve_codec` (`0x3b3040`), all animation/frame-info/IK enums, `cached object render states` (`TLS+0x218`), and the animation HaloScript audit (64 live, 8 stubbed); clean-room Rust model implemented and unit-tested in `crates/blam-sim`. |
 
@@ -210,6 +210,11 @@ The clean-room Rust model lives in `crates/blam-sim/src/animation/`:
   and `IkChainEventUsage` (7).
 - `render_state.rs`: `CachedRenderStateConfig` (`TLS+0x218`, `0x1e8` B × 1,024)
   and `AnimationCodecHeader` (`0x20`-byte `#[repr(C)]` codec block header).
+- `pose.rs`: executable Codec `1`/`2`/`3` frame decoders
+  (`decode_codec1_static_rotation`, `decode_codec2_uncompressed_frame`,
+  `decode_codec3_quantized_rotation`), quaternion/SLERP math (`quat_normalize`,
+  `quat_mul`, `quat_rotate_vec3`, `quat_slerp`), hierarchical `SkeletonDef::evaluate_object_pose`
+  and `compose_bone_transform`, `blend_poses`, and `decode_frame_info_delta`.
 
 Verify with:
 
@@ -237,6 +242,9 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update 2)**: Added executable `jmad` Codec `1`/`2`/`3` pose
+  decoders, hierarchical skeleton evaluation, SLERP blending, and root-motion
+  delta decoding in `crates/blam-sim/src/animation/pose.rs`.
 - **2026-12-05 (update)**: Settled `_curve_codec` rotation track layout
   (`0x3b43b0` → `0x3b5690` → `0x3aeac0`: `'R'` `0x52` track header, bit `0`
   6-byte uncompressed vs `u8` duration table + 10-byte spline segments).

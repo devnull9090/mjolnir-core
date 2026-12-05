@@ -12,7 +12,8 @@ use crate::chud::{
     PlayerProfileConfig,
 };
 use crate::combat::{
-    compute_damage_roll, BlamLcg, DamageEffectFlag, DamageRollInput,
+    compute_damage_roll, evaluate_area_damage_candidates, ActiveProjectile, AreaDamageCandidate,
+    BlamLcg, DamageEffectFlag, DamageRollInput, EquipmentLoadout, WeaponSlotState,
 };
 use crate::geometry::{
     CinematicState, DeviceGroupTable, DeviceState, KillVolumeBitset, SoftCeilingBitset,
@@ -78,6 +79,10 @@ pub struct SimObject {
     pub forge_held: bool,
     pub vehicle_physics: Option<VehiclePhysicsType>,
     pub device_state: Option<DeviceState>,
+    pub weapon: Option<WeaponSlotState>,
+    pub equipment: Option<EquipmentLoadout>,
+    pub bounding_radius: f32,
+    pub damageable: bool,
     pub forge_properties: ForgeObjectProperties,
     pub map_variant_entry: Option<usize>,
     pub hidden: bool,
@@ -112,6 +117,17 @@ impl SimObject {
                 ObjectClass::Terminal | ObjectClass::Machine | ObjectClass::Control
             )
             .then(DeviceState::default),
+            weapon: None,
+            equipment: None,
+            bounding_radius: match class {
+                ObjectClass::Vehicle => 2.0,
+                ObjectClass::Giant => 5.0,
+                _ => 0.5,
+            },
+            damageable: matches!(
+                class,
+                ObjectClass::Biped | ObjectClass::Vehicle | ObjectClass::Creature | ObjectClass::Crate
+            ),
             forge_properties: ForgeObjectProperties::default(),
             map_variant_entry: None,
             hidden: false,
@@ -220,6 +236,7 @@ pub struct SimulationWorld {
     pub soft_ceilings: SoftCeilingBitset,
     pub device_groups: DeviceGroupTable,
     pub cinematic: CinematicState,
+    pub projectiles: Vec<ActiveProjectile>,
     /// Scene handles stopped via `cinematic_stop` (`0x211a50`) awaiting flush to `BlamHost::on_cinematic_stop`.
     pub pending_stopped_cinematic_scenes: Vec<i32>,
     next_map_variant_slot: usize,
@@ -264,6 +281,7 @@ impl SimulationWorld {
             soft_ceilings: SoftCeilingBitset::default(),
             device_groups: DeviceGroupTable::default(),
             cinematic: CinematicState::default(),
+            projectiles: Vec::new(),
             pending_stopped_cinematic_scenes: Vec::new(),
             next_map_variant_slot: 0,
         }
@@ -409,7 +427,7 @@ impl SimulationWorld {
 
         let rolled_damage = compute_damage_roll(input, &mut self.rng);
         let obj = self.objects.get_mut(target)?;
-        if !obj.alive {
+        if !obj.alive || !obj.damageable || obj.equipment.is_some_and(|e| e.blocks_damage()) {
             return Some(DamageOutcome {
                 rolled_damage,
                 shield_damage: 0.0,
@@ -590,6 +608,113 @@ impl SimulationWorld {
             awarded_multikill,
             awarded_spree,
         })
+    }
+
+    /// Fires `shooter_unit`'s equipped [`WeaponSlotState`] along `direction`,
+    /// spawning an [`ActiveProjectile`] and emitting a replicated weapon fire sound.
+    pub fn fire_weapon(
+        &mut self,
+        shooter_unit: DatumHandle,
+        direction: [f32; 3],
+        host: &mut impl BlamHost,
+    ) -> bool {
+        let len_sq = direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2];
+        if !len_sq.is_finite() || len_sq <= 1e-12 {
+            return false;
+        }
+        let inv_len = 1.0 / len_sq.sqrt();
+        let dir = [
+            direction[0] * inv_len,
+            direction[1] * inv_len,
+            direction[2] * inv_len,
+        ];
+        let Some(shooter) = self.objects.get_mut(shooter_unit) else {
+            return false;
+        };
+        if !shooter.alive {
+            return false;
+        }
+        let Some(weapon) = shooter.weapon.as_mut() else {
+            return false;
+        };
+        if !weapon.try_fire() {
+            return false;
+        }
+        let proj = ActiveProjectile {
+            projectile_tag: weapon.projectile_tag,
+            owner_player_handle: shooter.owner_player.map(|h| h.0),
+            owner_unit_handle: shooter_unit.0,
+            team: shooter.team,
+            position: shooter.position,
+            velocity: [
+                dir[0] * weapon.projectile_speed,
+                dir[1] * weapon.projectile_speed,
+                dir[2] * weapon.projectile_speed,
+            ],
+            gravity_scale: weapon.projectile_gravity_scale,
+            collision_radius: 0.15,
+            age_ticks: 0,
+            max_ticks: weapon.projectile_max_ticks,
+            detonate_on_expire: weapon.detonate_on_expire,
+            splash_inner_radius: weapon.splash_inner_radius,
+            splash_outer_radius: weapon.splash_outer_radius,
+            damage: weapon.damage,
+            jpt_flags: weapon.jpt_flags,
+        };
+        let pos = shooter.position;
+        let wtag = weapon.weapon_tag;
+        self.projectiles.push(proj);
+        host.on_sound_impulse(SoundImpulseEvent {
+            sound_tag: wtag,
+            kind: SoundEventKind::ObjectAttached,
+            object_handle: shooter_unit,
+            position: pos,
+            scale: 1.0,
+            replicated_over_net: should_replicate_sound_impulse(
+                self.network_protocol,
+                self.film.mode as u8,
+            ),
+        });
+        true
+    }
+
+    /// Evaluates CU4's 64-object bounding-sphere area-damage search (`docs/engine_area_damage.md`)
+    /// at `origin` and applies falloff-scaled deterministic damage to every hit target.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_area_damage(
+        &mut self,
+        origin: [f32; 3],
+        inner_radius: f32,
+        outer_radius: f32,
+        attacker_player: Option<DatumHandle>,
+        base_damage: &DamageRollInput,
+        jpt_flags: u16,
+        host: &mut impl BlamHost,
+    ) -> Vec<(DatumHandle, DamageOutcome)> {
+        let candidates: Vec<AreaDamageCandidate> = self
+            .objects
+            .iter()
+            .filter(|(_, o)| o.alive && !o.hidden)
+            .map(|(h, o)| AreaDamageCandidate {
+                handle: h.0,
+                position: o.position,
+                bounding_radius: o.bounding_radius,
+                damageable: o.damageable,
+            })
+            .collect();
+        let hits = evaluate_area_damage_candidates(origin, inner_radius, outer_radius, &candidates);
+        let mut outcomes = Vec::with_capacity(hits.len());
+        for hit in hits {
+            let mut scaled = *base_damage;
+            scaled.damage_scale *= hit.falloff_scale;
+            let h = DatumHandle(hit.handle);
+            if let Some(out) = self.apply_damage(h, attacker_player, &scaled, jpt_flags, host) {
+                outcomes.push((h, out));
+            }
+        }
+        outcomes
     }
 
     /// Executes a typed Forge [`EditorRequest`] against live objects, resolving
@@ -951,16 +1076,26 @@ impl SimulationWorld {
                 mvm.step_role(MegaloTriggerRole::MainTick, SIM_TICK_DT, &mut bridge);
             }
 
-            // 3. Step powered devices + integrate 60 Hz physics + shield recharge
+            // 3. Step weapons, equipment, powered devices + integrate 60 Hz physics + shield recharge
             let g = self.physics.gravity;
             let vf = self.physics.velocity_frame;
             let device_groups_ref = &self.device_groups;
             for (_, obj) in self.objects.iter_mut() {
+                let mut thrust_z = 0.0f32;
+                if obj.alive {
+                    if let Some(w) = obj.weapon.as_mut() {
+                        w.step(SIM_TICK_DT);
+                    }
+                    if let Some(eq) = obj.equipment.as_mut() {
+                        eq.step(SIM_TICK_DT);
+                        thrust_z = eq.jetpack_thrust(g);
+                    }
+                }
                 if let Some(dev) = obj.device_state.as_mut() {
                     dev.step(device_groups_ref, SIM_TICK_DT);
                 }
                 if matches!(obj.live_physics, LivePhysicsState::Normal) {
-                    obj.velocity[2] -= g * SIM_TICK_DT;
+                    obj.velocity[2] += (thrust_z - g) * SIM_TICK_DT;
                     obj.position[0] += (obj.velocity[0] + vf[0]) * SIM_TICK_DT;
                     obj.position[1] += (obj.velocity[1] + vf[1]) * SIM_TICK_DT;
                     obj.position[2] += (obj.velocity[2] + vf[2]) * SIM_TICK_DT;
@@ -974,6 +1109,69 @@ impl SimulationWorld {
                             + obj.shield_recharge_rate_per_sec * SIM_TICK_DT)
                             .min(obj.shield_max);
                     }
+                }
+            }
+
+            // 3b. Step active projectiles & resolve direct or 64-object splash impacts
+            let mut active_projs = std::mem::take(&mut self.projectiles);
+            let mut impacts: Vec<(ActiveProjectile, Option<DatumHandle>)> = Vec::new();
+            let mut survivors = Vec::with_capacity(active_projs.len());
+            for mut p in active_projs.drain(..) {
+                p.age_ticks = p.age_ticks.saturating_add(1);
+                p.velocity[2] -= g * p.gravity_scale * SIM_TICK_DT;
+                p.position[0] += p.velocity[0] * SIM_TICK_DT;
+                p.position[1] += p.velocity[1] * SIM_TICK_DT;
+                p.position[2] += p.velocity[2] * SIM_TICK_DT;
+
+                let p_rad = if p.collision_radius.is_finite() {
+                    p.collision_radius.max(0.0)
+                } else {
+                    0.0
+                };
+                let mut hit_target = None;
+                for (h, obj) in self.objects.iter() {
+                    if !obj.alive || obj.hidden || h.0 == p.owner_unit_handle {
+                        continue;
+                    }
+                    let o_rad = if obj.bounding_radius.is_finite() {
+                        obj.bounding_radius.max(0.0)
+                    } else {
+                        0.0
+                    };
+                    let r = o_rad + p_rad;
+                    let dx = obj.position[0] - p.position[0];
+                    let dy = obj.position[1] - p.position[1];
+                    let dz = obj.position[2] - p.position[2];
+                    if dx * dx + dy * dy + dz * dz <= r * r {
+                        hit_target = Some(h);
+                        break;
+                    }
+                }
+                if hit_target.is_some() {
+                    impacts.push((p, hit_target));
+                } else if p.age_ticks >= p.max_ticks {
+                    if p.detonate_on_expire {
+                        impacts.push((p, None));
+                    }
+                } else {
+                    survivors.push(p);
+                }
+            }
+            self.projectiles = survivors;
+            for (p, hit_target) in impacts {
+                let attacker = p.owner_player_handle.map(DatumHandle);
+                if p.splash_outer_radius > 0.0 {
+                    let _ = self.apply_area_damage(
+                        p.position,
+                        p.splash_inner_radius,
+                        p.splash_outer_radius,
+                        attacker,
+                        &p.damage,
+                        p.jpt_flags,
+                        host,
+                    );
+                } else if let Some(target_h) = hit_target {
+                    let _ = self.apply_damage(target_h, attacker, &p.damage, p.jpt_flags, host);
                 }
             }
 

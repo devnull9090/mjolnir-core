@@ -15,7 +15,7 @@ see [Network drops](engine_network_drops.md).
 | Subsystem | Network message gateway, `c_network_channel`, adaptive congestion controller, `c_simulation_world`, `c_simulation_view`, `c_simulation_distributed_view`, `c_replication_entity_manager`, `c_replication_event_manager`, `c_replication_control_view`, and `c_game_results_replicator` |
 | Tag data | `s_simulation_interpolation_definition`, `s_simulation_single_domain_interpolation_configuration`, `s_simulation_single_domain_velocity_bumps_configuration`, `simulation_globals_block`, `simulation_runtime_block` |
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/replication/` (`rvas.rs`, `messages.rs`, `drops.rs`, `entities.rs`, `events.rs`), `native/lobby/mjolnir_lobby.c` |
+| Our code | `crates/blam-sim/src/replication/` (`rvas.rs`, `messages.rs`, `drops.rs`, `entities.rs`, `events.rs`, `engine.rs`), `native/lobby/mjolnir_lobby.c` |
 | Tools | `cargo test -p blam-sim`, `fireteam.log` |
 | Status | Full CU4 static trace of all 48 messages, both dispatchers, all channel close reasons (`0..18`), all 5 congestion states, all 5 view types, all 6 view modes, all view kill reasons (`0..15`), all 30 entity vtables, and all 71 event vtables; clean-room Rust model implemented and unit-tested in `crates/blam-sim`. |
 
@@ -418,6 +418,10 @@ model of CU4's transport and replication layer:
   catalog.
 - `events.rs` — `SimulationEventType` (`0..=70`) and `SIMULATION_EVENTS`
   catalog.
+- `engine.rs` — executable MSB-first bit-packed `ReplicationPacket` codec,
+  `ReplicatedEntityDelta`, `ReplicatedSimEvent` (`0x00`, `0x16..=0x18`, `0x3e`),
+  and `ReplicationViewSession` driving `SimulationViewStateMachine`,
+  `evaluate_world_inactivity`, and Host↔Client `SimulationWorld` synchronization.
 
 Run the tests with:
 
@@ -434,6 +438,9 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update):** Added executable MSB-first bit-packed
+  `ReplicationPacket` codec and `ReplicationViewSession` Host↔Client world
+  synchronizer in `crates/blam-sim/src/replication/engine.rs`.
 - **2026-12-05:** Initial CU4 reference article written from full static trace
   of `HaloSimulation_tag_release.dll` (`0x4c3423..0x4c457b`, `0x52fa90`,
   `0x4c7d00`, `0x4cfe10`, `0x50bd70..0x50d050`, `0x4fae7b..0x4fcc20`,
