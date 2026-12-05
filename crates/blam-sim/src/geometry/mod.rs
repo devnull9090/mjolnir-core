@@ -8,6 +8,7 @@
 //! `docs/engine_collision_devices_cinematics.md` (CU4).
 
 pub mod cinematics;
+pub mod collision;
 pub mod devices;
 pub mod rvas;
 pub mod volumes;
@@ -18,6 +19,7 @@ pub use cinematics::{
     CINEMATIC_NEW_GLOBALS_TLS_OFFSET, SCRIPTED_CAMERA_GLOBALS_SIZE,
     SCRIPTED_CAMERA_GLOBALS_TLS_OFFSET,
 };
+pub use collision::{Aabb, CollisionTriangle, CollisionWorld, RayHit};
 pub use devices::{
     DeviceGroup, DeviceGroupTable, DeviceState, DEVICE_GROUP_DATUM_SIZE, DEVICE_GROUP_FLAG_CHANGED,
     DEVICE_GROUP_FLAG_CHANGE_ONLY_ONCE, DEVICE_GROUP_MAX_COUNT, DEVICE_GROUP_TLS_OFFSET,
