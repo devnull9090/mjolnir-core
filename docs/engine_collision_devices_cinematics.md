@@ -14,7 +14,7 @@ and orchestrates campaign cinematics (`TLS+0x80`/`TLS+0xa8`/`TLS+0x348`,
 | Subsystem | Trigger volume point tester (`0x2e4600`, AABB `0x14f1f0`), kill-volume & soft-ceiling TLS bitsets (`TLS+0x340`, `TLS+0x430`), `device groups` (`TLS+0x1a8`, `0x5b9940`), device power/position runtime (`0x5bad40..0x5bafc0`), and cinematics (`0x210f90`, `0x211830`, `0x211a50`) |
 | Tag data | `scnr` trigger volumes (`+0x27c`, stride `0x7c` = 124 B) & soft ceilings (`+0x248/+0x24c`, stride `12` B), `mach` (`0x1c8` B), `ctrl` (`0x1c4` B), `term` (`0x1c0` B), `cine` / `cisc` |
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/geometry/` (`rvas.rs`, `volumes.rs`, `devices.rs`, `cinematics.rs`) |
+| Our code | `crates/blam-sim/src/geometry/` (`rvas.rs`, `volumes.rs`, `devices.rs`, `cinematics.rs`, `collision.rs`) |
 | Tools | `cargo test -p blam-sim` |
 | Status | Full CU4 static trace of `scenario_trigger_volume_test_point` (`0x2e4600`, Box & Sector branches + `±1e-4` scale guard), kill-volume & soft-ceiling bitsets & replication dirty masks, `device groups` `'d@t@'` array (`0x14` B × `0x600`, `TLS+0x1a8`), device power/position fields & `device_group_set` (`0x5bafc0`), all 3 cinematic TLS global blocks (`0x210f90`), `cinematic_start`/`cinematic_stop` (`0x211830`/`0x211a50`) including `Host[35]->slot_4` notification, and HaloScript audits (15/16 volume, 19/19 device, 106/110 cinematic live); clean-room Rust model implemented and tested in `crates/blam-sim`. |
 
@@ -192,6 +192,10 @@ The clean-room Rust model lives in `crates/blam-sim/src/geometry/`:
   (`mach`/`ctrl`/`term` smooth position & power stepping).
 - `cinematics.rs`: `CinematicState` mirroring `TLS+0x80`/`TLS+0xa8`/`TLS+0x348`
   with `start()`, `stop()`, `set_letterbox()`, AI-pause flag, and HUD-hide flag.
+- `collision.rs`: clean-room static world triangle-mesh BVH (`CollisionWorld`,
+  `CollisionTriangle`, `Aabb`, `RayHit`) with Möller–Trumbore raycasting,
+  segment line-of-sight occlusion (`has_line_of_sight`), and sphere-triangle
+  contact depenetration (`resolve_sphere_contacts`) wired into `SimulationWorld`.
 
 Verify with:
 
@@ -217,6 +221,9 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update)**: Added clean-room static world collision BVH
+  (`CollisionWorld`: raycast, LOS occlusion, and sphere-triangle depenetration)
+  in `crates/blam-sim/src/geometry/collision.rs`, wired into `SimulationWorld`.
 - **2026-12-05**: Full CU4 static trace of `scenario_trigger_volume_test_point`
   (`0x2e4600`, `0x14f1f0`), kill-volume (`TLS+0x340`) & soft-ceiling
   (`TLS+0x430`) bitsets, `device groups` (`TLS+0x1a8`, `0x5b9940`), device

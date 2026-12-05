@@ -15,7 +15,7 @@ see [Network drops](engine_network_drops.md).
 | Subsystem | Network message gateway, `c_network_channel`, adaptive congestion controller, `c_simulation_world`, `c_simulation_view`, `c_simulation_distributed_view`, `c_replication_entity_manager`, `c_replication_event_manager`, `c_replication_control_view`, and `c_game_results_replicator` |
 | Tag data | `s_simulation_interpolation_definition`, `s_simulation_single_domain_interpolation_configuration`, `s_simulation_single_domain_velocity_bumps_configuration`, `simulation_globals_block`, `simulation_runtime_block` |
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/replication/` (`rvas.rs`, `messages.rs`, `drops.rs`, `entities.rs`, `events.rs`, `engine.rs`), `native/lobby/mjolnir_lobby.c` |
+| Our code | `crates/blam-sim/src/replication/` (`rvas.rs`, `messages.rs`, `drops.rs`, `entities.rs`, `events.rs`, `engine.rs`, `motion.rs`), `native/lobby/mjolnir_lobby.c` |
 | Tools | `cargo test -p blam-sim`, `fireteam.log` |
 | Status | Full CU4 static trace of all 48 messages, both dispatchers, all channel close reasons (`0..18`), all 5 congestion states, all 5 view types, all 6 view modes, all view kill reasons (`0..15`), all 30 entity vtables, and all 71 event vtables; clean-room Rust model implemented and unit-tested in `crates/blam-sim`. |
 
@@ -383,6 +383,23 @@ Every event type is backed by a 15-slot `c_simulation_event_definition` vtable
 | `69` | `0x45` | `player_force_base_respawn` | `0x8c38a0` | 2 | 0 | no | `0x575840` / `0x575850` | `0x575940` |
 | `70` | `0x46` | `insert_saved_film_marker` | `0x8c3738` | 36 | 0 | no | `0x5760c0` / `0x576180` | `0x576250` |
 
+### Control-view `0x4c`-byte player motion bitstream (`0x549330` / `0x564ee0`)
+
+`c_replication_control_view` (`0x549330` write / `0x549bc0` → `0x564ee0` read)
+packs one `0x4c`-byte `s_player_motion` record per active player (`player_index`
+4 bits) using CU4's MSB-first bitstream **[traced]**:
+
+| Offset | Field | Wire bits | Quantization / validation (`0x4de6d0`, `0x5122c0`, `0x564ee0`, `0x565133..0x5651de`) |
+|---|---|---|---|
+| `+0x00` | `control_context` | 1 bit | `0` or `1`; must be `<= 1` |
+| `+0x04` | `control_context_identifier` | optional 2 or 4 bits | Present only when `control_context == 1` (`4` bits when `game_options.mode == 3 && 0x2b5520() == 1`, else `2` bits); `0xff` when `0` |
+| `+0x08..+0x0f` | `throttle.x`, `throttle.y` | 5 + 5 bits (`0x4de6d0` / `0x5122c0`) | `0` → `-1.0`, `15` → exact `0.0`, `30` → `+1.0`, `1..=29` → `(c-1)*0x3d8d3dcb + 0xbf772c23`; rejects `NaN`/`Inf` or `|v| > 1.0` |
+| `+0x10`, `+0x14` | `primary_trigger`, `secondary_trigger` | 1-bit flag + optional 5 bits | `0` → `0.0`, `31` → `1.0`, `1..=30` → `((c-1) + 0.5) * 0x3d088889` (`1/30`) |
+| `+0x18` | `facing_angle` | 1-bit flag + optional 12 bits | `0..=4095` → `c * 0x3ac90fdb + 0xc049034a` (`[-pi, +pi]`) |
+| `+0x1c` | `motion_flags` | 1-bit flag + optional 4 or 6 bits | `6` bits in extended MP (`0x3f`), else `4` bits (`0x0f`); rejects bits `0xc0` |
+| `+0x1d..+0x26` | `action_flags[4]`, `selected_item`, `weapon_slot_a/b` | 1-bit present + 4×1b + 3b (`-1..=6`) + optional 1b/2b slots | Slots `0..=3` or `0xff`; `0x5651ce` rejects `slot_a == slot_b` when `!= 0xff` |
+| `+0x28..+0x4c` | `s_aim_assist_targeting_result` (`0x5651f0` / `0x5654f0`) | 1-bit present + 2b `aim_type` (`1`/`2`) + entity index + optional 5b `model_target` + 4b+4b strengths | `1..=14` → `((c-1) + 0.5) * 0x3d924925` (`1/14`) or world-space point (`0x3e2140`) |
+
 ## What a writer must get right
 
 1. **Keep replicated entity count within `0x600` (1,536).** Every
@@ -422,6 +439,14 @@ model of CU4's transport and replication layer:
   `ReplicatedEntityDelta`, `ReplicatedSimEvent` (`0x00`, `0x16..=0x18`, `0x3e`),
   and `ReplicationViewSession` driving `SimulationViewStateMachine`,
   `evaluate_world_inactivity`, and Host↔Client `SimulationWorld` synchronization.
+- `motion.rs` — `c_replication_control_view` `0x4c`-byte `PlayerMotionUpdate`
+  & `ControlViewMotionEnvelope` MSB-first bitstream codec with bit-exact CU4
+  quantizers (`0x4de6d0` 5-bit throttle, `0x5122c0`/`0x564faa` 5-bit triggers,
+  `0x564fee` 12-bit facing angle, `0x565698` 4-bit aim strengths) and
+  `0x564ee0`/`0x565133..0x5651de` validation (with the optional `0x3e2140`
+  world-space point and `0x9c`-byte `0x565800` feedback body modeled as
+  presence flags), plus `reconcile_predicted_position` emitting event `31`
+  (`AuthorityIgnoredPredictedPosition`).
 
 Run the tests with:
 
@@ -434,10 +459,13 @@ cargo test -p blam-sim
 | Question | Why it matters | How to settle it |
 |---|---|---|
 | What are the exact bit-level field schemas of `biped` (64 flags, 1592 B) and `vehicle` (33 flags, 1312 B) state encoders (`0x4e6b70`, `0x58a080`)? | Needed for a full packet-level clean-room server or replay decoder. | Trace `0x4e6b70` / `0x4e8e10` and `0x58a080` / `0x58b0e0` flag-by-flag into `crates/blam-sim/src/replication/`. |
-| What is the exact bitstream layout of `c_replication_control_view`'s `0x4c`-byte player motion update (`0x549330` / `0x549bc0`)? | Explains client-side movement prediction and `authority_ignored_predicted_position` snapbacks. | Disassemble `0x549330` (write) and `0x549bc0` (read) and match against `0x4f7a62`. |
 
 ## History
 
+- **2026-12-05 (update 2):** Settled `c_replication_control_view`'s `0x4c`-byte
+  player motion bitstream (`0x549330`, `0x549bc0`, `0x564ee0`, `0x4de6d0`,
+  `0x5122c0`, `0x5654f0`) and implemented the CU4 motion quantizer/field codec
+  and prediction snapback helper in `crates/blam-sim/src/replication/motion.rs`.
 - **2026-12-05 (update):** Added executable MSB-first bit-packed
   `ReplicationPacket` codec and `ReplicationViewSession` Host↔Client world
   synchronizer in `crates/blam-sim/src/replication/engine.rs`.
