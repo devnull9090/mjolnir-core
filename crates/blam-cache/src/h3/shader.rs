@@ -734,8 +734,8 @@ fn reflection(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
 /// linear terms, with `k` the weights' sum over the sample count. The power
 /// leaves the map's dim fill all but black and its outlines bright; drawn
 /// as a plain glow at the 8-bit gain, the fill saturated into a solid icon.
-/// The off-axis parallax (the lines the layers spread into seen from an
-/// angle) is not reproduced.
+/// The off-axis layers are the hologram master's (`holo`): this map is
+/// what a runtime pack without it draws.
 fn multilayer(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
     let t = present(sh, "self_illum_map")?;
     let one = |n: &str, d: f32| sh.constant(n).map_or(d, |v| v[0]);
