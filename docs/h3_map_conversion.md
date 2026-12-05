@@ -248,12 +248,17 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   times intensity over the volume's brightest). `M_CE_LightVolume` adds
   the glow map times the card's texel to the frame, unlit, each card turned
   about the axis to face the camera (the Halo 2 sprites' `_BILLBOARD`).
-  Halo 3's light volume pixel multiplies no exposure, but its vertex
-  shader scales the colour by a run-time exposure no tag holds; the light
-  is taken times 1.198 (where Halo 3's display white sits in ours at the
-  middle of Guardian's exposure range, the camera cancelled) times
-  `H3_ADDITIVE_EXPOSURE` (2, matched to MCC's man cannon from above and
-  from the side on Guardian, 2026-12-04; particles take the same). A runtime pack without the master hides them (MJOLNIRLevelLoader).
+  Halo 3's light volume pixel multiplies no exposure; its vertex shader
+  (MCC's compiled one) multiplies the colour by the exposure a glow takes
+  (see A glow's exposure) under every blend mode but `multiply`, which
+  takes none. The stager writes the render method's `blend_mode` and
+  `glow_exposure` beside the volume, the camera exposes the cards as it
+  does the level, and `H3Glow` gives them the glow's share. Every volume
+  on Guardian and Sandbox blends `add_src_times_srcalpha` (source alpha,
+  one), so the alpha weighs the colour; plain `additive` is one and one,
+  which ignores the alpha and is drawn the same for now (noted when a
+  volume uses another blend). A runtime pack without the master hides
+  them (MJOLNIRLevelLoader).
   The volume's fog option is not drawn, nor the system-wide functions
   (the inputs other than a profile's place). Against MCC on Guardian
   (2026-12-04, judge view `nbase`) the beams stand where MCC's do, in its
@@ -298,8 +303,12 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   as it is wide, and the energy sparks' [-1, -1, 2, 2]. The sprite's frame
   in the bitmap is the second float4 of +0x188. Billboard 2 lays the card
   along the particle's heading, turned about it to the camera; the rest
-  face the camera. The cards' light is scaled as the light volumes' is
-  (1.198 times `H3_ADDITIVE_EXPOSURE`). Not drawn: the motion blur stretch (appearance flag
+  face the camera. Halo 3's particle vertex shader multiplies the colour
+  by the exposure: a glow's share of it for the `additive` and
+  `add_src_times_srcalpha` blends (`glow_exposure`, the master's
+  `H3Glow`), all of it for the rest, none for `multiply`. Not drawn: a
+  particle's own lighting and constant self-illumination colour (noted
+  when a particle sets either), the motion blur stretch (appearance flag
   0x100, which no Guardian particle sets), curvature, collisions,
   accelerations, sprite animation, and one-shot effects.
 - **Fog.** The sky entry's `outdoor_fog`, from the atmosphere's first
@@ -866,9 +875,20 @@ object or scenario input or range is not driven by time and stays still.
   the masters' `H3Glow`). Without it Guardian's weapon-holder holograms
   drew three times MCC's brightness (an outline added 0.86 of the
   screen's range against MCC's 0.29); with it and the layers, 0.17
-  against 0.29, the solid bars 0.79 against 0.72. Not applied yet: the
-  glow an opaque surface adds to its lit colour (the environment
-  masters), light volumes and particles.
+  against 0.29, the solid bars 0.79 against 0.72. The environment
+  masters give the glow an opaque surface adds the same factor, and
+  light volumes and particles take it by their blend mode (their vertex
+  shaders multiply the colour by the exposure times this factor). The
+  parameter's source is the first of the cluster's camera FX (the
+  scenario's camera FX palette, not read yet), the scenario's and the
+  globals' whose flag bit 0 is clear, else the last of them there is.
+  On Guardian the lift's beam went from 1.9 times MCC's mean brightness
+  to 0.7, its ring from 1.4 to 0.9, and the door lamps from 0.72 of
+  MCC's to 0.63. Every glow measured now sits at 0.6 to 0.8 of MCC's,
+  which points at the one constant they share: the scale between Halo
+  3's light and ours (`H3_LIGHT_TO_MCC`, fitted on lit surfaces). Its
+  source is the engine's own exposure constant and tone curve, which
+  are not read yet.
 - **Exposure.** A lightmap page cannot pass 1, so no surface draws
   brighter than its albedo, while Halo 3 adapts its exposure towards a
   screen brightness the map's camera FX tag names. `scenario.rs` stages
@@ -886,8 +906,8 @@ object or scenario input or range is not driven by time and stays still.
   the tag's target of 0.045, and that ratio is applied to every map's
   target; a target outside -6 to -2 (Chill Out's -16.6) holds the map at
   the middle of its bounds. A Halo 3 map's masters therefore do not
-  cancel the camera (`ExposureCancel` 0; light volumes and particles
-  still do), and players, weapons and fog are exposed as the level is.
+  cancel the camera (`ExposureCancel` 0, light volumes and particles
+  included), and players, weapons and fog are exposed as the level is.
   In this game the camera's multiplier is 2^(bias - EV), EV the metered
   brightness held inside the bounds, so the bounds are the tag's stops
   under the bias. The loader's light scale (256, docs/level_format.md)

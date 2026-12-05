@@ -398,14 +398,6 @@ H2_PLASMA_ALPHA = "/Game/MJOLNIR/H2/M_H2_PlasmaAlpha.M_H2_PlasmaAlpha"
 H2_BILLBOARD = "/Game/MJOLNIR/H2/M_H2_Billboard.M_H2_Billboard"
 
 
-# Where Halo 3's display white sits in our frame at the middle of
-# Guardian's exposure range (gen_ce_level.py: H3_DISPLAY_SCALE times
-# 2^H3_EXPOSURE_STOPS): a light volume writes its colour into Halo 3's
-# frame with no exposure, so its light is taken times this and its
-# material keeps cancelling the camera (`ExposureCancel` 1).
-H3_DISPLAY_SCALE = 1.198
-
-
 def light_volume(entry, s, texture):
     """A Halo 3 light volume (blam-cache h3 stage, `light_volume`) on
     M_CE_LightVolume: its glow map, and its ramp of a texel per card (colour,
@@ -419,9 +411,12 @@ def light_volume(entry, s, texture):
     if ramp:
         entry["textures"]["Ramp"] = ramp
     entry["scalars"]["Profiles"] = float(lv.get("profiles") or 1)
-    entry["scalars"]["ExposureCancel"] = 1.0
-    entry["scalars"]["Gain"] = float(lv.get("peak") or 1.0) * H3_DISPLAY_SCALE * (
-        H3_ADDITIVE_EXPOSURE if lv.get("profile_length") else 1.0)
+    # Halo 3's light volume vertex shader multiplies the colour by the
+    # exposure a glow takes (the camera FX tag's, gen_ce_level.py
+    # h3_illum_exposure) under every blend mode but `multiply`, so the
+    # camera exposes it like the level and `H3Glow` takes the glow's share.
+    entry["scalars"]["Gain"] = float(lv.get("peak") or 1.0)
+    entry["scalars"]["H3Glow"] = 1.0 if lv.get("glow_exposure", True) else 0.0
     # How the master sizes and dims each card by the view (Halo 3's light
     # volume vertex shader; light_volume.rs): centimetres, and the ratio.
     if lv.get("profile_length"):
@@ -434,14 +429,6 @@ def light_volume(entry, s, texture):
 
 # Halo 3's world units in Unreal centimetres.
 H3_WU_CM = 304.8
-
-# Halo 3's particle and light volume vertex shaders scale an additive
-# colour by a run-time exposure (the second exposure set) that no tag
-# holds. Against MCC on Guardian (2026-12-04, the man cannon from above and
-# from the side) twice the display scale matches both the light beams and
-# the volume's glow, once the volume's cards are divided by their overlap.
-H3_ADDITIVE_EXPOSURE = 2.0
-
 
 def h3_decal(entry, d, texture):
     """A Halo 3 decal's mesh (merge_ce_scene.py decal_prims) on the
@@ -482,8 +469,12 @@ def h3_particle(entry, s, texture):
     sc["Count"] = float(p.get("count") or 1)
     sc["Billboard"] = float(p.get("billboard") or 0)
     sc["Aspect"] = float(p.get("aspect") or 1.0)
-    sc["ExposureCancel"] = 1.0
-    sc["Gain"] = float(p.get("gain") or 1.0) * H3_DISPLAY_SCALE * H3_ADDITIVE_EXPOSURE
+    # Halo 3's particle vertex shader multiplies the colour by the exposure:
+    # a glow's share of it (`H3Glow`, gen_ce_level.py h3_illum_exposure) for
+    # the `additive` and `add_src_times_srcalpha` blends, all of it for the
+    # rest. The camera exposes it like the level.
+    sc["Gain"] = float(p.get("gain") or 1.0)
+    sc["H3Glow"] = 1.0 if p.get("glow_exposure", True) else 0.0
     sc["Additive"] = 1.0 if p.get("additive", True) else 0.0
 
     def pair(key, k=1.0):
