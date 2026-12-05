@@ -14,6 +14,7 @@ pub mod geometry;
 pub mod decal;
 pub mod decorator;
 pub mod device;
+pub mod dynamic_light;
 pub mod effect;
 pub mod light_volume;
 pub mod lighting;

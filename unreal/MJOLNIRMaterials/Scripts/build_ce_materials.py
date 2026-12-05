@@ -655,6 +655,14 @@ if (H3ObjectLight > 0.5 && !exact)
     float3 pl = pow(saturate(lm), 2.2);
     float ym = min(max(pl.r, max(pl.g, pl.b)), 0.95);
     lit = lm * pow(ym > 1e-4 ? -log(1.0 - ym) / ym : 1.0, 1.0 / 2.2) * MaterialColor * bumpTerm + S;
+    // Where the mesh carries each vertex's own light (its third and fourth
+    // coordinates: red and green, then blue and a 2 that marks them;
+    // merge_ce_scene.py), that light as it is, at the pages' 0.6: one
+    // texel's colour cannot redden the faces turned to a base's light and
+    // leave the rest pale. A mesh without them reads its lightmap
+    // coordinate there, which is never over 1.
+    if (ObjLightB.y > 1.5)
+        lit = pow(max(0.6 * float3(ObjLightRG.xy, ObjLightB.x), 0.0), 1.0 / 2.2) * MaterialColor + S;
 }
 // An object's change colour tints its light (self-illumination included)
 // where the multipurpose map's alpha says.
@@ -2100,7 +2108,8 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                ("SunShare", sunshare, "RGBA"), ("HasSunShare", has_sunshare, ""),
                ("DomL", h3_dom_l, ""), ("DomW", h3_dominant, "A"),
                ("HasH3Dominant", g.scalar("HasH3Dominant", 0.0), ""),
-               ("H3Intensity", h3_intensity, "RGBA"), ("HasH3Intensity", g.scalar("HasH3Intensity", 0.0), "")]
+               ("H3Intensity", h3_intensity, "RGBA"), ("HasH3Intensity", g.scalar("HasH3Intensity", 0.0), ""),
+               ("ObjLightRG", uv(2), ""), ("ObjLightB", uv(3), "")]
     for pname, default in (("Type", 0.0), ("Func", 0.0), ("MicroFunc", 0.0), ("HasPrimary", 0.0),
                            ("HasSecondary", 0.0), ("HasMicro", 0.0),
                            ("HasSelfIllum", 0.0), ("SpecLightmap", 0.0), ("ExtraShiny", 0.0),
