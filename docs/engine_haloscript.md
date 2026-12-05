@@ -19,7 +19,7 @@ by handle bit `15`), `hs_shell_execute` (`0x1f8710`), and
 | Subsystem | `hs_function_table` (`0x81ba20`, 1,695 entries), `hs_external_globals` (`0x7ee540`, 1,475 entries), `hs_type_names` (`0x9aa1c0`, 69 types), `hs_formatters` (`0x81f760`), `script node` (`0x10c36e0`, `0x18` × 64,512), `det hs thread` (`TLS+0x360`, `0x52c` × 320), `non-det hs thread` (`TLS+0x350`, `0x52c` × 4), `hs globals` (`TLS+0x2f0`, `0x8` × 4,096), `hs_shell_execute` (`0x1f8710`), and `hs_compile_and_evaluate` (`0x1f8b30`) |
 | Tag data | Scenario `scripts` (`+0x3c8`, max 2048), `globals` (`+0x3d4`, max 512), `references` (`+0x3e0`), `source files` (`+0x3ec`), `hs syntax datums` (`+0x498`, `0x18` B × max 64,512), and `script string data` (with `0x1000` B runtime reserve) |
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/haloscript/` (`rvas.rs`, `vm.rs`, `eval.rs`), `crates/blam-hsc/`, `native/blam_console/mjolnir_blam_console.c` |
+| Our code | `crates/blam-sim/src/haloscript/` (`rvas.rs`, `vm.rs`, `eval.rs`, `bytecode.rs`), `crates/blam-hsc/`, `native/blam_console/mjolnir_blam_console.c` |
 | Tools | `cargo test -p blam-sim`, `mjolnir script`, `mjolnir console`, `mods/MJOLNIRBlamConsole` |
 | Status | Full CU4 static trace of all 69 value types, all 6 script types, exact `hs_function_definition` and `hs_global_external` layouts, all 35 special forms (`0..=34`), exact 1,270/425 live/stub function counts and 197/1,278 backed/unbacked external global counts (settling `Primary[5]`'s `0xc62` = 3,170 total), bit-15 thread-handle dispatch, `0x52c`-byte thread layout, and `"determinize "`/`"undeterminize "` shell routing; clean-room Rust model implemented and unit-tested in `crates/blam-sim`. |
 
@@ -175,6 +175,9 @@ The clean-room Rust model lives in `crates/blam-sim/src/haloscript/`:
   `parse_hs_command`), typed `HsValue`, and cooperative `HsVm` supporting
   `begin`/`if`/`cond`/`set`/`and`/`or`/`not`/`sleep`/`sleep_until`/`wake`/math,
   globals, named scripts, and `HsExternHost` integration with `SimulationWorld`.
+- `bytecode.rs`: compiled CU4 binary `HsSyntaxNode` (`0x18` B) table parser
+  (`HsSyntaxTable::from_raw_bytes`), generation & `0xBABA` free-slot checks,
+  cycle-safe AST decoder (`decode_expr`), and `load_scripts_into_vm` loader.
 
 Verify with:
 
@@ -194,6 +197,9 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update 2)**: Added compiled CU4 `HsSyntaxNode` (`0x18` B) binary
+  table loader and cycle-safe `HsExpr` decoder (`HsSyntaxTable`) in
+  `crates/blam-sim/src/haloscript/bytecode.rs`.
 - **2026-12-05 (update)**: Added executable S-expression parser and cooperative
   `HsVm` in `crates/blam-sim/src/haloscript/eval.rs` wired into `SimulationWorld`.
 - **2026-12-05**: Promoted HaloScript VM and Console runtime to a formal CU4

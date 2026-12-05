@@ -82,4 +82,20 @@ pub mod views {
     pub const VTABLE_EVENT_MANAGER_VIEW: u32 = 0x8c0628;
     /// `c_replication_control_view` vtable (`14` slots).
     pub const VTABLE_CONTROL_VIEW: u32 = 0x8c0670;
+    /// `c_replication_control_view` `0x4c`-byte player motion bitstream writer.
+    pub const CONTROL_VIEW_WRITE: u32 = 0x549330;
+    /// `c_replication_control_view` player motion & prediction feedback bitstream reader.
+    pub const CONTROL_VIEW_READ: u32 = 0x549bc0;
+    /// Decodes one `0x4c`-byte `s_player_motion` record and validates all invariants.
+    pub const PLAYER_MOTION_DECODE: u32 = 0x564ee0;
+    /// Quantizes one throttle axis (`[-1.0, 1.0]` -> 5 bits, `15` = exact `0.0`).
+    pub const THROTTLE_ENCODE_AXIS: u32 = 0x4de6d0;
+    /// Encodes 2D throttle + primary trigger (`0x512170`) and decodes (`0x5122c0`).
+    pub const THROTTLE_ENCODE_2D: u32 = 0x512170;
+    pub const THROTTLE_DECODE_2D: u32 = 0x5122c0;
+    /// Aim-assist targeting sub-block (`0x24` B at `+0x28..+0x4c`) encode/decode.
+    pub const AIM_ASSIST_ENCODE: u32 = 0x5651f0;
+    pub const AIM_ASSIST_DECODE: u32 = 0x5654f0;
+    /// `0x9c`-byte prediction feedback writer.
+    pub const PREDICTION_FEEDBACK_ENCODE: u32 = 0x565800;
 }
