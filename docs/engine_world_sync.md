@@ -87,7 +87,7 @@ permutations, and class-specific state (`Unit`, `Biped`, `Vehicle`, `Item`,
 | `0x059c520` | Object subsystem init: links all 14 `g_object_type_definitions` hierarchies and creates `object` (`0x18` × 2048), `lights` (`0xbc` × 600), and `recycling_group` (`0x14` × 128). | traced |
 | `0x0181010` | Players subsystem init: constructs `players` (`0x4b0` × 16) at `TLS+0x30`. | traced, live |
 | `0x01af290` | `publish_frame_snapshot`: orchestrates `Host[29]` double-buffered object/state publish, `Host[23]` VFX flush (`+0x78`), and `Host[26]` world/lighting publish (`0x19f90`). | traced |
-| `0x000ce50` | `write_frame_snapshot`: reads input (`0x1a870`), walks objects (`0x11950` → `0x11d20` / `0x152b0`), writes FX/lights (`0x1bf50`), writes camera/HUD (`Host[31]` → `0x1abd0`), and writes `0x410`-byte per-player records (`Host[21]`). | traced |
+| `0x000ce50` | `write_frame_snapshot`: reads input (`0x1a870`), walks objects (`0x11950` → `0x11d20` / `0x152b0`), writes FX/lights (`0x1bf50`), writes camera/HUD (`Host[31]` → `0x1abd0`), and packs `0x50`-byte observer/FOV snapshots sourced from `TLS+0x4e8` (stride `0x410` B) into `Host[21]` (`0x00cebc..0x00d093`). | traced |
 | `0x0011950` | Live-object iterator (`0x5a9710`) invoking `0x11d20` per live object and `0x152b0` for removals. | traced |
 | `0x0011d20` | **`snapshot_objects_units` (13,708 B)**: dispatches all 20 `Host[29]` object/class sync vtable slots across the 14 object types. | traced |
 | `0x001bf50` | `snapshot_weapons_fx` (733 B): pushes active FX/beam/weapon-attachment state to `Host[29]` slots `+0xc0` and `+0xc8`. | traced |
@@ -211,9 +211,11 @@ UE5's double-buffered snapshot object through 20 virtual slots **[traced]**:
 
 In addition, `0x00ce50` pushes active weapon/FX attachments via `Host[29]`
 slots `+0xc0/+0xc8` (`0x1bf50`), camera/HUD state via `Host[31]` slots
-`+0x00/+0x48/+0x58/+0x60` (`0x1abd0`), `0x410`-byte per-local-player records
-via `Host[21]`, world/lighting batches via `Host[26]` (`0x19f90`/`0x1a2e0`),
-and the 3.1 KB match-state snapshot via `Host[45]` (`0x10420`) **[traced]**.
+`+0x00/+0x48/+0x58/+0x60` (`0x1abd0`), `0x50`-byte per-local-player observer
+and profile-FOV snapshots sourced from `TLS+0x4e8` (stride `0x410` B) via
+`Host[21]` (see [CHUD, medals, incidents, and player profiles](engine_chud_profiles.md)),
+world/lighting batches via `Host[26]` (`0x19f90`/`0x1a2e0`), and the 3.1 KB
+match-state snapshot via `Host[45]` (`0x10420`) **[traced]**.
 
 ## What a writer or reader must get right
 
@@ -254,14 +256,20 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Exact byte layout of the `0x410`-byte per-player snapshot buffer (`Host[21]`
-  in `0x00ce50`)**: we traced the loop bounds and stride (`0x410` B per local
-  player), not every individual HUD/camera field inside the `0x410`-byte
-  record. *Why it matters:* driving native UE5 HUD elements directly from
-  custom Blam modes. *How to settle:* disassemble `0x00cf0c..0x00d093`.
+- **Complete field map of the `3,115`-byte `Host[45]` match-state snapshot
+  (`0x10420`)**: we traced the call site and size of `0x10420`, not every
+  individual scoreboard/roster field it serializes into UE5. *Why it matters:*
+  driving custom post-game and in-game HUD overlays directly from `Host[45]`.
+  *How to settle:* disassemble `0x10420` and cross-reference against
+  `TLS+0x38` (`game_engine_globals`). *(Note: the earlier `Host[21]` open
+  question was settled in [CHUD, medals, incidents, and player
+  profiles](engine_chud_profiles.md).)*
 
 ## History
 
+- **2026-12-05**: Settled the `Host[21]` snapshot layout (`0x50` B per local
+  player sourced from `TLS+0x4e8`, stride `0x410` B) and linked to
+  `engine_chud_profiles.md`.
 - **2026-12-05**: Full CU4 static trace of all 14 `g_object_type_definitions`
   (`0x8ca850`), all 20 `Host[38]` UE5 type IDs (`0x3b820`), all 74 `'d@t@'`
   data-array constructors, `player_datum` (`0x4b0` B) key fields, and the
