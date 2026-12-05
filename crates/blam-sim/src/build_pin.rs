@@ -6,11 +6,12 @@
 //! [`crate::bridge::rvas::dll`], [`crate::runtime::rvas`],
 //! [`crate::megalo::rvas`], [`crate::world::rvas`], [`crate::survival::rvas`],
 //! [`crate::theater::rvas::dll`], [`crate::camera::rvas::dll`],
-//! [`crate::haloscript::rvas`], and [`crate::combat::rvas`] is relative to
+//! [`crate::haloscript::rvas`], [`crate::combat::rvas`], [`crate::physics::rvas`],
+//! [`crate::audio_fx::rvas::dll`], and [`crate::chud::rvas::dll`] is relative to
 //! [`CU4`] (`0x1_8000_0000`). Every host executable RVA in
-//! [`crate::bridge::rvas::exe`], [`crate::theater::rvas::exe`], and
-//! [`crate::camera::rvas::exe`] is relative to [`CU4_HOST_EXE`]
-//! (`0x1_4000_0000`).
+//! [`crate::bridge::rvas::exe`], [`crate::theater::rvas::exe`],
+//! [`crate::camera::rvas::exe`], [`crate::audio_fx::rvas::exe`], and
+//! [`crate::chud::rvas::exe`] is relative to [`CU4_HOST_EXE`] (`0x1_4000_0000`).
 
 /// Metadata pinning the exact simulation binary that all RVAs were traced on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

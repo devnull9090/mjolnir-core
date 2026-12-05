@@ -70,7 +70,7 @@ pub const HOST_SLOTS: [HostSlotSpec; HOST_SLOT_COUNT] = [
     HostSlotSpec { slot: 30, vtable_offset: 0x0f0, exe_rva: 0x7ba17c0, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0xa8), sub_vtable_exe_rva: Some(0xb138df8), name: "GetPlayerProfileInterface" },
     HostSlotSpec { slot: 31, vtable_offset: 0x0f8, exe_rva: 0x7ba17f0, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x50), sub_vtable_exe_rva: None, name: "GetCameraHudSnapshotBuffer" },
     HostSlotSpec { slot: 32, vtable_offset: 0x100, exe_rva: 0x7ba1800, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0xc8), sub_vtable_exe_rva: Some(0xc14b958), name: "GetRawInputInterface" },
-    HostSlotSpec { slot: 33, vtable_offset: 0x108, exe_rva: 0x7ba1810, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0xd8), sub_vtable_exe_rva: None, name: "GetControllerRumbleInterface" },
+    HostSlotSpec { slot: 33, vtable_offset: 0x108, exe_rva: 0x7ba1810, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0xd8), sub_vtable_exe_rva: None, name: "GetInputControlSettingsInterface" },
     HostSlotSpec { slot: 34, vtable_offset: 0x110, exe_rva: 0x7ba17d0, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0xb8), sub_vtable_exe_rva: None, name: "GetReservedSubInterface34" },
     HostSlotSpec { slot: 35, vtable_offset: 0x118, exe_rva: 0x7ba17e0, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x100), sub_vtable_exe_rva: None, name: "GetScenarioLocationNotifier" },
     HostSlotSpec { slot: 36, vtable_offset: 0x120, exe_rva: 0x7ba1830, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x110), sub_vtable_exe_rva: Some(0xc10e7d8), name: "GetTagMetadataRegistry" },
