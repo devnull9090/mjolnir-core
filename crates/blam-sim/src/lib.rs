@@ -1,23 +1,29 @@
 //! Clean-room Rust model of Halo: Campaign Evolved's Blam simulation DLL
 //! (`HaloSimulation_tag_release.dll`).
 //!
-//! This crate turns the behavior traced in `docs/engine_forge.md` (and future
-//! simulation reference chapters) into executable, compiler-checked Rust:
+//! This crate turns the behavior traced in `docs/engine_forge.md`,
+//! `docs/engine_multiplayer.md`, `docs/engine_replication.md`, and
+//! `docs/engine_network_drops.md` into executable, compiler-checked Rust:
 //!
-//! - Exact CU4 binary pin and verified RVAs ([`build_pin`], [`sandbox::rvas`]).
+//! - Exact CU4 binary pin and verified RVAs ([`build_pin`], [`sandbox::rvas`],
+//!   [`multiplayer::rvas`], [`replication::rvas`]).
 //! - MSB-first bitstream encoder/decoder matching the simulation's 64-bit cache
 //!   bitstream primitives ([`bitstream`]).
 //! - Exact `#[repr(C)]` memory layouts verified with size and `offset_of!`
 //!   tests for hooks and live memory readers.
-//! - Pure-Rust reimplementations of traced Forge / sandbox algorithms: all 15
-//!   editor requests (`0..=14`), the `0x1c`-byte property block and 11-bit
-//!   boundary shape quantization, 20-bit unit-vector + 14-bit yaw orientation
-//!   compression, 3-axis Euler rotation snapping, physics state resolution,
-//!   palette/quota/budget rules, and 31 × 21 map-variant replication dirty
-//!   tracking ([`sandbox`]).
+//! - Pure-Rust reimplementations of traced Forge / sandbox algorithms
+//!   ([`sandbox`]).
+//! - Multiplayer session state machine (`0..=11`), all 37 session parameters,
+//!   9-state life-cycle manager, per-mode player caps, all-Distributed
+//!   `simulation-protocol` selection, and 22 game-start errors ([`multiplayer`]).
+//! - Complete 48-message wire protocol, channel close & view kill diagnostics,
+//!   5-state congestion controller, world inactivity drop evaluator, and all 30
+//!   simulation entities + 71 simulation events ([`replication`]).
 
 pub mod bitstream;
 pub mod build_pin;
+pub mod multiplayer;
+pub mod replication;
 pub mod sandbox;
 
 use thiserror::Error;

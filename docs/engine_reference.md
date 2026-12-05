@@ -54,7 +54,9 @@ Written to the standard above:
 | [AI pathfinding](engine_ai_pathfinding.md) | Sectors, links, refs and hints; how a ground contact becomes a sector; the instance policy gate; the pathfinding generator. |
 | [Area damage](engine_area_damage.md) | How an explosion finds what it hurts: the sphere search, its 64-object cap, and why an object's bounding radius decides who is left out (#526). |
 | [Forge (Sandbox engine)](engine_forge.md) | All 15 editor requests, the `0x1c` Forge properties block, all 32 differing sandbox vtable slots, sandbox variant options, 3-axis rotation/physics, and host↔client replication. |
+| [Multiplayer (Sessions & life-cycle)](engine_multiplayer.md) | The 12-state session machine, 17-peer / 16-player membership, all 37 session parameters, all 9 life-cycle states, matchmaking/CGB audit, all 22 game-start errors, per-mode caps, all-Distributed protocol, host migration, and UE5 shell bridge. |
 | [Network drops](engine_network_drops.md) | Why the simulation lets a machine go: channel close reasons, view kill reasons, the world's drop to joining, and the `fireteam.log` lines that name them (#488, #498). |
+| [Replication and transport](engine_replication.md) | All 48 network messages, out-of-band vs in-channel dispatch, channels and 5-state congestion control, simulation views (`0..4` / `0..5`), distributed scheduler subobjects, all 30 simulation entities, and all 71 simulation events. |
 
 ## The rest of what we know, by subsystem
 
