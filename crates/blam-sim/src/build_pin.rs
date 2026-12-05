@@ -1,8 +1,10 @@
 //! Binary build pin for `HaloSimulation_tag_release.dll`.
 //!
-//! Every RVA in [`crate::sandbox::rvas`] is relative to [`CU4::IMAGE_BASE`] on
-//! the CU4 simulation DLL described below. When a game update ships, update the
-//! pin and re-locate functions using the update anchors in `docs/engine_forge.md`.
+//! Every RVA in [`crate::sandbox::rvas`], [`crate::multiplayer::rvas`], and
+//! [`crate::replication::rvas`] is relative to [`CU4::IMAGE_BASE`] on the CU4
+//! simulation DLL described below. When a game update ships, update the pin and
+//! re-locate functions using the update anchors in `docs/engine_forge.md`,
+//! `docs/engine_multiplayer.md`, and `docs/engine_replication.md`.
 
 /// Metadata pinning the exact simulation binary that all RVAs were traced on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -10,7 +10,7 @@ pub mod globals {
     pub const SANDBOX_ENGINE_VTABLE: u32 = 0x0085_d740;
     pub const MEGALO_ENGINE_VTABLE: u32 = 0x0085_dae8;
     pub const SANDBOX_VARIANT_VTABLE: u32 = 0x0083_c470;
-    pub const NET_EVENT_3E_VTABLE: u32 = 0x008c_3a50;
+    pub const NET_EVENT_3E_VTABLE: u32 = 0x008c_3a08;
     pub const CACHED_SANDBOX_VARIANT: u32 = 0x02c3_3ab0;
     pub const CURSOR_IMPACT_EFFECT_TAG: u32 = 0x009d_e808;
     pub const ROTATION_SNAP_DEGREES_TABLE: u32 = 0x0085_dad0;
