@@ -556,9 +556,12 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
             v["render_model"] = json!(render);
             v["collision_model"] = json!(collision);
             v["physics_model"] = json!(physics);
-            // The lights the object carries (crate::h3::dynamic_light).
+            // The lights a piece of scenery or a crate carries
+            // (crate::h3::dynamic_light; the stager adds the same ones to
+            // the light pages). A vehicle's, a weapon's or a piece of
+            // equipment's would have to move with it.
             let (lights, _) = crate::h3::dynamic_light::attached(p.object.root);
-            if !lights.is_empty() {
+            if kind == "scenery" && matches!(p.group, "scen" | "bloc") && !lights.is_empty() {
                 v["lights"] = json!(lights.iter().map(|l| l.json()).collect::<Vec<_>>());
             }
             v
