@@ -18,7 +18,7 @@ and for Sandbox/Forge specifics see [Forge (Sandbox engine)](engine_forge.md).
 | Subsystem | `c_game_engine` 4-engine table (`0xbd5210`), `c_megalo_game_engine` (`0xc7a7b8`, vtable `0x85dae8`), Megalo VM (`0x399110`, `0x39e640`, `0x39ed40`, `0x423a70`, `0x404530`), `megalo_objects` (`TLS+0x3a0`), and incident dispatch (`0x406560` → `Host[23]`) |
 | Tag data | `multiplayer_globals` (`mulg`), `multiplayer_object_type_list` (`motl`), `game_engine_settings_definition` (`wezr`), `megalogamengine_sounds` (`mgls`), `megalo_string_id_table` (`msit`), `incident_globals_definition` (`ingd`), `game_medal_globals` (`gmeg`), and `.mglo` variant streams |
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/megalo/` (`rvas.rs`, `engines.rs`, `vm.rs`), `crates/blam-megalo/`, `crates/blam-cli/src/megalo.rs`, `native/map_registry/` |
+| Our code | `crates/blam-sim/src/megalo/` (`rvas.rs`, `engines.rs`, `vm.rs`, `executor.rs`), `crates/blam-megalo/`, `crates/blam-cli/src/megalo.rs`, `native/map_registry/` |
 | Tools | `cargo test -p blam-sim`, `mjolnir megalo write`, `mjolnir megalo read`, `mjolnir live engine` |
 | Status | Full CU4 static trace of all 114 vtable slots across all 4 engines, all 106 action handlers (settling MCC/HCE actions `99..=106` as `[traced]`), all 17 condition handlers, all 6 trigger execution modes (`0x39f120`), all 7 entry points, and the 28-byte UE5 incident payload (`0x406560` → `Host[23]->vtable[4]`); clean-room Rust model implemented and unit-tested in `crates/blam-sim`. |
 
@@ -259,11 +259,12 @@ In UE5, these arrive at `BPC_MeteoriteIncidentHandlerComponent_C:OnIncident_Even
 
 ## Our implementation and how to run it
 
-- `crates/blam-sim/src/megalo/` (`rvas.rs`, `engines.rs`, `vm.rs`): clean-room
+- `crates/blam-sim/src/megalo/` (`rvas.rs`, `engines.rs`, `vm.rs`, `executor.rs`): clean-room
   CU4 catalog of all 4 engines, vtable slot diff matrix, all 106 action opcode
   descriptors (marking the 6 no-ops and MCC/HCE `99..=106`), all 17 condition
-  descriptors, 6 trigger execution modes, 7 entry points, and
-  `#[repr(C)] BlamIncidentPayload` (28 B).
+  descriptors, 6 trigger execution modes, 7 entry points,
+  `#[repr(C)] BlamIncidentPayload` (28 B), and the executable clean-room
+  `MegaloVm` (`MegaloTrigger`, `MegaloCondition`, `MegaloAction`, `MegaloWorldBridge`).
 - `crates/blam-megalo/`: full `.mglo` bitstream compiler/decompiler (`Variant::slayer`,
   CTF, Assault, Oddball, KOTH, Juggernaut, Race, Warfare, etc.).
 - `native/map_registry/`: applies the 7 runtime patches and stages `.mglo`
@@ -295,6 +296,8 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update)**: Added executable clean-room `MegaloVm` in
+  `crates/blam-sim/src/megalo/executor.rs` wired into `SimulationWorld`.
 - **2026-12-05**: Promoted Megalo & custom game engine documentation to the
   formal CU4 engine reference; completed full 114-slot 4-engine vtable matrix,
   proved MCC/HCE actions `99..=106` (`0x39b965..0x39bbcc`), mapped all 17

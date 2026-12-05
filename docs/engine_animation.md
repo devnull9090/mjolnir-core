@@ -86,7 +86,7 @@ members in [jmad_format.md](jmad_format.md)) **[traced, data]**:
 | `0x03b8120` | Animation pose evaluator dispatching codec slots `+0x38` (`decompress_base`) and `+0x40` (`decompress_overlay`). | traced |
 | `0x03d74d0` | Codec `1` (`_uncompressed_static_data_codec`) rotation getter: decodes `4 × i16` at `block + 0x20 + node * 8` and unit-normalizes. | traced |
 | `0x03dca50` | Codec `3` (`_8byte_quantized_rotation_only_codec`) rotation getter: decodes `4 × i16` at `block + 0x20 + node * rot_stride + frame * 8` and unit-normalizes. | traced |
-| `0x03b3040` | Codec `9` (`_curve_codec`) compression/decode entry (`4,822` B) handling `WANG` spline animation tracks; runtime getters at `0x3b43b0..0x3b47e0` and node decompressors at `0x3dac40`/`0x3dae00`. | traced |
+| `0x03b3040` | Codec `9` (`_curve_codec`) compression/decode entry (`4,822` B) handling `WANG` spline animation tracks; runtime rotation getter at `0x3b43b0` → track evaluator `0x3b5690` → 6-byte packed quaternion decoder `0x3aeac0`, and node decompressors at `0x3dac40`/`0x3dae00`. | traced |
 | `0x03d75d0` | Animation codec compressor dispatcher calling codec slot `+0x48`. | traced |
 | `0x0431820` | Cache-file resource backend initializer (`"resource datums"`, `"resource codecs"`, `"resource locations"`, `"simple cache file builder resource backend"`). | traced |
 | `0x0455e24` | Constructs `cached object render states` (`TLS+0x218`, `0x1e8` B × 1,024 = `0x400` slots); accessed by `0x455f16..0x456030`. | traced |
@@ -139,6 +139,31 @@ fn decode_quantized_quat(block, node_idx, frame_idx, is_static) -> [f32; 4]:
         (fz * INV_32767) / norm,
         (fw * INV_32767) / norm,
     ]
+```
+
+### `_curve_codec` rotation track layout (`0x3b43b0` → `0x3b5690` → `0x3aeac0`)
+
+Codec `9` (`_curve_codec`) indexes per-node tracks through an offset table at
+`block + *(i32*)(block + 0x14)` and unit-normalizes the resulting quaternion
+**[traced]**:
+
+```text
+fn curve_codec_get_rot(block, node_idx, frame_idx) -> [f32; 4]:  // 0x3b43b0
+    table_off = *(i32*)(block + 0x14)
+    track_rel = *(u32*)(block + table_off + node_idx * 4)
+    track     = block + table_off + track_rel
+    assert(track[0] == 0x52)                                     // 'R' rotation track
+    if (track[4] & 0x01) != 0:                                   // uncompressed 6 B/frame
+        q = decode_packed_rot_6b(track + 8 + frame_idx * 6)      // 0x3aeac0 (3 x i16)
+    else:                                                        // segmented spline (0x3b56d2)
+        seg_count = *(i16*)(track + 2)
+        // track[8 .. 8 + seg_count] holds u8 frame durations per segment
+        (seg_idx, local_t) = find_segment(track + 8, seg_count, frame_idx)
+        seg_base = track + 8 + seg_count + seg_idx * 10          // 10 B/segment
+        q0 = decode_packed_rot_6b(seg_base)                      // endpoint 0 (0x3aeac0)
+        q1 = decode_packed_rot_6b(seg_base + 10)                 // endpoint 1 (0x3aeac0)
+        q  = evaluate_rotation_spline(q0, q1, seg_base + 6, local_t)
+    return normalize(q)                                          // 0x3b43e0..0x3b4428
 ```
 
 ### HaloScript audit (animation)
@@ -194,13 +219,15 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Exact spline track layout decoded inside `_curve_codec` (`0x3b3040` /
-  `0x3b43b0`)**: we traced the codec vtable entries and confirmed segment 6
-  provides uncompressed fallback frames on every shipped `jmad` tag, leaving
-  the `WANG` curve bitstream unpacked. *Why it matters:* writing compact
-  curve-compressed custom animations without falling back to Codec `3`. *How to
-  settle:* trace `0x3b43b0` (rotation getter) and `0x3dac40` (base curve
-  decompressor) on a shipped `WANG` blob.
+- **Exact tangent-polynomial formula inside `0x3b56d2..0x3b5bbe` for `_curve_codec`**:
+  we settled the `WANG` per-node offset table (`block + 0x14`), `'R'` (`0x52`)
+  track header (`+0x02` segment count, `+0x04` bit `0` uncompressed 6-byte
+  frames vs `u8` segment duration table + 10-byte segments), and 6-byte packed
+  quaternion decoder (`0x3aeac0`), leaving only the 4-byte interior tangent
+  interpolation math at `0x3b57d6..0x3b5bbe`. *Why it matters:* authoring
+  spline-compressed `WANG` tracks directly without falling back to uncompressed
+  6-byte frames or Codec `3`. *How to settle:* finish disassembling
+  `0x3b57d6..0x3b5bbe` and compare against a shipped `WANG` track.
 - **Exact field layout of the `0x1e8`-byte `cached object render states` entry
   (`TLS+0x218`)**: we traced its constructor (`0x455e24`) and accessors
   (`0x455f16..0x456030`), not every lighting/permutation cache field inside
@@ -210,6 +237,9 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update)**: Settled `_curve_codec` rotation track layout
+  (`0x3b43b0` → `0x3b5690` → `0x3aeac0`: `'R'` `0x52` track header, bit `0`
+  6-byte uncompressed vs `u8` duration table + 10-byte spline segments).
 - **2026-12-05**: Full CU4 static trace of all 10 compiled animation codecs
   (`0xc79890`, stride `0x58`), exact `i16 / 32767` unit-normalized quaternion
   decompression (`0x3d74d0`, `0x3dca50`), `_curve_codec` (`0x3b3040`), tag
