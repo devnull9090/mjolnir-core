@@ -310,13 +310,27 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   Of the 27 MCC maps, Sandbox places two such lights and Rat's Nest one (a
   flare). Players, weapons and vehicles do not take these lights, their
   specular is not drawn, and the glowing orbs MCC shows at the lights
-  are not staged. On Sandbox the view from the red base towards its
-  light went from 0.57 of MCC's brightness to 1.03 (linear, mean of the
-  frame's middle), the blocks' tops beside it from 0.53 to 1.14 and the
-  base seen from above from 0.81 to 1.13. The face of the pillar behind
-  the spawn takes the red (0.058 added to its red in linear light, where
-  MCC's share of red over its green and blue says 0.049) but its light
-  without the lamp is 2.4 times MCC's, as it was before.
+  are not staged. An object takes the light at its vertices, so a wide
+  face close to a light loses the bright spot the light draws on it per
+  pixel (it halves one world unit out). Two things changed together on
+  Sandbox and its frames show both: the lights, which are nearly pure
+  red, and the objects' light per vertex in place of one texel's colour
+  and a share of it, which lifts all three channels of the blocks' tops.
+  The view from the red base towards its light went from 0.57 of MCC's
+  brightness to 1.03 (linear, mean of the frame's middle), the blocks'
+  tops beside it from 0.53 to 1.14 and the base seen from above from
+  0.81 to 1.13; the sand around them drew 0.8 of what it did, the light
+  pages having only gained light, because the frame's exposure follows
+  the brighter blocks (the tag's range is 0.75 of a stop). The face of
+  the pillar behind the spawn takes the red (0.058 added to its red in
+  linear light, where MCC's share of red over its green and blue says
+  0.049), but its light without the lamp is 2.4 times MCC's, as it was
+  before: MCC draws that face at 0.09 of the blocks' tops and we at
+  0.17, and whether that is the cast's light on upright faces or the
+  third material these shaders blend, which we flatten, is not settled.
+  Guardian, which places no such light, drew its five views as before
+  (frame means within 2%), and Rat's Nest stages its one flare in both
+  the pages and the objects' list.
 - **Effect part frames.** An effect part (0x60 bytes) is placed at its
   location's frame, moved by its offset (+0x44) and turned by its yaw
   (+0x50) and pitch (+0x54) in that frame. Two location names are not
