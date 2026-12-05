@@ -1040,7 +1040,15 @@ def main():
         halo = mat.get("extras", {}).get("halo", {})
         mat_info = shaders.get(halo.get("material", ""), {})
         s = mat_info.get("shader")
-        if halo.get("decal"):
+        if halo.get("decal") and halo["decal"].get("lit"):
+            # A Halo 3 decal that replaces the surface's colour before it is
+            # lit (merge_ce_scene.py decal_prims): an alpha-tested surface of
+            # its own on the lightmap page under it, so it takes that
+            # surface's light. Unlit, Guardian's roots drew the brown of
+            # their bitmap where MCC's are dark green in the shade's light.
+            s = {"shader_class": "shad", "base_map": halo["decal"]["texture"], "detail": {}, "fogged": True}
+            mat_info = {"alpha_mode": "MASK"}
+        elif halo.get("decal"):
             # A Halo 3 decal's mesh (merge_ce_scene.py decal_prims).
             s = {"shader_class": "h3decal", "fogged": True}
         if s is None:

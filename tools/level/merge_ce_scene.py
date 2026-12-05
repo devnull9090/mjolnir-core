@@ -546,7 +546,7 @@ def main():
     if a.lights:
         write_lights(placement, a.lights)
     out = list(bsp)
-    decals = decal_prims(placement.get("decals") or [], bsp)
+    decals = decal_prims(placement.get("decals") or [], bsp, shaders)
     if decals:
         print(f"  {len(decals)} decal mesh(es) from {sum(1 for d in placement['decals'] if d.get('up'))} "
               "projected decal(s)")
@@ -873,9 +873,11 @@ def main():
 # floor and drew a dark line across the ramp). Lifted this far, in metres,
 # off its surface (the engine draws them with a depth bias).
 DECAL_LIFT = 0.01
+# What each lit decal lying over another is lifted above it, metres.
+DECAL_STEP = 0.004
 
 
-def decal_prims(decals, bsp):
+def decal_prims(decals, bsp, shaders=None):
     """The placed decals that say how they project (`up`: Halo 3's) as
     primitives of the BSP's surfaces, one per bitmap and blend.
 
@@ -886,22 +888,30 @@ def decal_prims(decals, bsp):
     bitmap's aspect and the height twice the radius. The decal lies on the
     first surface along F from just behind its point and spreads from
     there over the surfaces joined to it, for as long as its texture
-    reaches them: a block standing on the floor is another mesh and takes
-    none of a decal on the floor. Each surface is met with the projection
+    reaches them. Each surface is met with the projection
     of the one it was reached from. One turned further from facing that
-    projection than the decal's cull angle takes nothing; one turned
-    further than the clamp angle has the projection turned about the edge
-    between them until it meets the surface at that angle, so the texture
-    folds round a corner (Guardian's roots clamp at 40 degrees, its
-    forest floor at 10; cast straight down they drew a wall as stripes).
-    Only surfaces of the hit's shader are taken where the system says so
-    (`same_material_only`: Guardian's water stains, which MCC keeps off the
-    ramp above the floor they lie on).
+    projection than the decal's cull angle takes nothing; one the
+    projection meets more shallowly than the clamp angle has the
+    projection turned about the edge between them until it meets the
+    surface at that angle, so the texture folds round a corner, stretched
+    by the angle (Guardian's roots clamp at 40 degrees, its water stains
+    at 20 and its forest floor at 10: MCC's stains run up a wall as
+    streaks some three times their length and its forest floor as near
+    stripes; cast straight down, with no clamp, they were hairlines).
+    A surface of another mesh that crosses the surface a decal lies on,
+    inside the decal, takes it too, folded up from the line where the two
+    meet (a block standing on the floor), and nothing outside the box the
+    decal was placed with is touched. Only surfaces of the hit's material
+    are taken where the system says so (`same_material_only`: Guardian's
+    water stains); the material is the one a shader names for the game's
+    physics and effects (`shaders`: a staging's materials.json), so a
+    stain on a metal floor runs up a metal wall of another shader, as
+    MCC's do beside Guardian's lift, and stays off the wood beside it.
     Decals with no `up` (Halo 2's) are left to gen_ce_level.py's quads."""
     todo = [d for d in decals if d.get("texture") and d.get("up") and d.get("left")]
     if not todo:
         return []
-    tris, nrms, mats, names = [], [], [], {}
+    tris, nrms, mats, names, uv1s, incs, src, halos = [], [], [], {}, [], [], [], []
     for p in bsp:
         halo = p["extras"].get("halo", {})
         if halo.get("shader_class") in TRANSPARENT or halo.get("sky"):
@@ -909,14 +919,26 @@ def decal_prims(decals, bsp):
         idx = np.asarray(p["idx"]).reshape(-1, 3)
         tris.append(np.asarray(p["pos"], dtype=np.float64)[idx])
         nrms.append(np.asarray(p["nrm"], dtype=np.float64)[idx].sum(axis=1))
-        # The shader, not the glTF material (one per shader and page).
-        mats.append(np.full(len(idx), names.setdefault(halo.get("material") or p["material"], len(names))))
+        # The material its shader names (the shader itself where it names
+        # none), not the glTF material (one per shader and page).
+        key = halo.get("material") or p["material"]
+        key = ((shaders or {}).get(key) or {}).get("shader", {}).get("h2_material") or key
+        mats.append(np.full(len(idx), names.setdefault(key, len(names))))
+        # What lights the surface: its lightmap coordinates and incident
+        # direction, and the pages its material names.
+        uv1s.append(np.asarray(p["uv1"], dtype=np.float64)[idx] if p.get("uv1") is not None
+                    else np.zeros((len(idx), 3, 2)))
+        incs.append(np.asarray(p["inc"], dtype=np.float64)[idx] if p.get("inc") is not None
+                    else np.asarray(p["nrm"], dtype=np.float64)[idx])
+        src.append(np.full(len(idx), len(halos)))
+        halos.append(halo)
     if not tris:
         return []
     to_halo = lambda g: np.stack([g[..., 0], -g[..., 2], g[..., 1]], axis=-1) / WU_TO_M
     tri = to_halo(np.concatenate(tris))
     nrm = to_halo(np.concatenate(nrms))
     mat = np.concatenate(mats)
+    tri_uv1, tri_inc, tri_src = np.concatenate(uv1s), np.concatenate(incs), np.concatenate(src)
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
     lo, hi = tri.min(axis=1), tri.max(axis=1)
     # Corners shared between triangles (welded at a thousandth of a unit):
@@ -954,7 +976,16 @@ def decal_prims(decals, bsp):
                 out.append(a + (b - a) * (da / (da - db)))
         return out
 
+    def inside(q, t, n):
+        """Whether point q (on triangle t's plane) lies in t, to a centimetre."""
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            e = t[b] - t[a]
+            if float(np.cross(e, q - t[a]) @ n) < -0.003 * float(np.linalg.norm(e)):
+                return False
+        return True
+
     groups = {}
+    stacked = []
     for d in todo:
         up = unit(d["up"])
         F = -up
@@ -963,7 +994,12 @@ def decal_prims(decals, bsp):
         U = np.cross(F, L)
         r, aspect = float(d.get("radius") or 0.5), float(d.get("aspect") or 1.0)
         half_w, half_h = (r, r * aspect) if aspect <= 1.0 else (r / aspect, r)
-        depth = max(half_w, half_h)
+        # How far along the projection the decal reaches is not a field we
+        # have read: the mean of its two half sizes puts Guardian's roots
+        # (0.8 by 0.2) and its water stains (0.5 square) as high up a wall
+        # as MCC's, about half a unit; the longer side took the roots over
+        # the top of the block.
+        depth = math.sqrt(half_w * half_h)
         P = np.asarray(d["pos"], dtype=np.float64)
         reach = math.hypot(half_w, half_h) + depth + 0.5
         near = np.where(np.all(lo <= P + reach, axis=1) & np.all(hi >= P - reach, axis=1))[0]
@@ -974,7 +1010,9 @@ def decal_prims(decals, bsp):
         if j is None or t > back + 2.0 * depth:
             continue
         cull = math.cos(math.radians(min(float(d.get("cull_angle") or 90.0), 90.0))) - 1e-6
-        clamp = math.cos(math.radians(min(float(d.get("clamp_angle") or 90.0), 90.0)))
+        # The clamp angle is the least angle the projection may make with
+        # a surface: its sine is the least cosine with the normal.
+        clamp = math.sin(math.radians(min(max(float(d.get("clamp_angle") or 0.0), 0.0), 90.0)))
         same = bool(d.get("same_material_only"))
 
         def meet(frame, origin, n, axis, pivot):
@@ -1010,28 +1048,84 @@ def decal_prims(decals, bsp):
             for v in vid[k]:
                 by_corner.setdefault(int(v), []).append(int(k))
         hit = P - F * back + F * t
-        first = meet(np.stack([F, L, U]), P, nrm[j], None, hit)
+        frame0 = np.stack([F, L, U])
+        first = meet(frame0, P, nrm[j], None, hit)
         if first is None:
             continue
         frames = {j: first}
         queue = [j]
-        pos, uv, nn = [], [], []
+        pos, uv, nn, lm, inc, page = [], [], [], [], [], []
+        # A decal that replaces the surface's colour before it is lit
+        # (alpha blend) is lit as the surface is.
+        lit = d.get("h3_blend_mode") == "alpha_blend"
         while queue:
             k = queue.pop(0)
             frame, origin = frames[k]  # rows: local x (depth), y (width), z (height)
-            poly = [frame @ (v - origin) for v in tri[k]]
-            for axis, limit, sign in ((1, half_w, 1), (1, half_w, -1), (2, half_h, 1), (2, half_h, -1)):
+            # Only what lies in the decal's own box, as it was placed: folded
+            # from surface to surface with nothing else to stop it, a
+            # root unwrapped round a lift's base onto the wall beyond.
+            poly = [frame0 @ (v - P) for v in tri[k]]
+            for axis, limit, sign in ((1, half_w, 1), (1, half_w, -1), (2, half_h, 1), (2, half_h, -1),
+                                      (0, depth, 1), (0, depth, -1)):
                 poly = clip(poly, axis, limit, sign)
                 if len(poly) < 3:
                     break
+            poly = [frame @ (P + v @ frame0 - origin) for v in poly]
+            for axis, limit, sign in ((1, half_w, 1), (1, half_w, -1), (2, half_h, 1), (2, half_h, -1)):
+                if len(poly) < 3:
+                    break
+                poly = clip(poly, axis, limit, sign)
             if len(poly) < 3:
                 continue  # the texture does not reach it: it spreads no further
+            v0, e1, e2 = tri[k][0], tri[k][1] - tri[k][0], tri[k][2] - tri[k][0]
+            d11, d12, d22 = float(e1 @ e1), float(e1 @ e2), float(e2 @ e2)
+            den = max(d11 * d22 - d12 * d12, 1e-18)
+            world = [origin + v @ frame for v in poly]
             for a in range(1, len(poly) - 1):
-                for v in (poly[0], poly[a], poly[a + 1]):
-                    pos.append(origin + v @ frame)
+                for c in (0, a, a + 1):
+                    v, w = poly[c], world[c]
+                    pos.append(w)
                     uv.append((v[1] / (2.0 * half_w) + 0.5, v[2] / (2.0 * half_h) + 0.5))
                     nn.append(nrm[k])
-            for m in {m for v in vid[k] for m in by_corner[int(v)]}:
+                    r1, r2 = float((w - v0) @ e1), float((w - v0) @ e2)
+                    b1, b2 = (d22 * r1 - d12 * r2) / den, (d11 * r2 - d12 * r1) / den
+                    bary = np.array([1.0 - b1 - b2, b1, b2])
+                    lm.append(bary @ tri_uv1[k])
+                    inc.append(bary @ tri_inc[k])
+                    page.append(int(tri_src[k]))
+            # A surface of another mesh that stands on this one inside the
+            # decal (a block on the floor): the decal folds up it from the
+            # line where the two meet. MCC's roots climb the wall beside
+            # Guardian's lift.
+            wl = np.asarray(world)
+            plo, phi = wl.min(axis=0) - 0.02, wl.max(axis=0) + 0.02
+            joined = {m for v in vid[k] for m in by_corner[int(v)]}
+            for m in near:
+                m = int(m)
+                if m in frames or m in joined or (same and mat[m] != mat[j]):
+                    continue
+                if np.any(lo[m] > phi) or np.any(hi[m] < plo) or abs(float(nrm[m] @ nrm[k])) > 0.94:
+                    continue
+                h = (tri[m] - v0) @ nrm[k]
+                if h.max() < 0.02 or h.min() > 0.02:
+                    continue  # all below the surface, or clear of it
+                touch = None
+                for a, b in ((0, 1), (1, 2), (2, 0)):
+                    if (h[a] > 0.02) == (h[b] > 0.02):
+                        continue
+                    q = tri[m][a] + (tri[m][b] - tri[m][a]) * ((0.0 - h[a]) / (h[b] - h[a])) if h[a] * h[b] < 0 \
+                        else tri[m][a if abs(h[a]) < abs(h[b]) else b]
+                    lq = frame @ (q - origin)
+                    if abs(lq[1]) <= half_w and abs(lq[2]) <= half_h and inside(q, tri[k], nrm[k]):
+                        touch = q
+                        break
+                if touch is None:
+                    continue
+                met = meet(frame, origin, nrm[m], np.cross(nrm[k], nrm[m]), touch)
+                if met is not None:
+                    frames[m] = met
+                    queue.append(m)
+            for m in joined:
                 if m in frames or (same and mat[m] != mat[j]):
                     continue
                 shared = [c for c in range(3) if vid[k][c] in vid[m]]
@@ -1044,24 +1138,52 @@ def decal_prims(decals, bsp):
         if not pos:
             continue
         g_nrm = ce_to_gltf(np.asarray(nn))
-        g_pos = ce_to_gltf(np.asarray(pos)) + g_nrm * DECAL_LIFT
+        g_pos = ce_to_gltf(np.asarray(pos))
+        # A lit decal is drawn solid, so two that overlap at one height
+        # flicker: each lies a step above the highest one already under it,
+        # in the order they were placed.
+        layer = 0
+        if lit:
+            b_lo, b_hi = g_pos.min(axis=0) - 0.01, g_pos.max(axis=0) + 0.01
+            layer = 1 + max([n for lo_, hi_, n in stacked if np.all(lo_ <= b_hi) and np.all(hi_ >= b_lo)], default=-1)
+            stacked.append((b_lo, b_hi, layer))
+        g_pos = g_pos + g_nrm * (DECAL_LIFT + layer * DECAL_STEP)
         blend = 3 if int(d.get("blend_function") or 0) == 3 else 0
-        key = (d["texture"], blend)
-        grp = groups.setdefault(key, {"pos": [], "nrm": [], "uv0": []})
-        grp["pos"].append(g_pos)
-        grp["nrm"].append(g_nrm)
-        grp["uv0"].append(np.asarray(uv))
+        g_uv, g_lm, g_inc = np.asarray(uv), np.asarray(lm), np.asarray(inc)
+        page = np.asarray(page)
+        # A lit decal is a section per lightmap page it lies on, since its
+        # material samples that page.
+        for pg in (sorted(set(page.tolist())) if lit else [None]):
+            sel = page == pg if lit else np.ones(len(page), dtype=bool)
+            light = halos[pg].get("lightmap_texture") if lit else None
+            key = (d["texture"], blend, light if lit else None, pg if light else None)
+            grp = groups.setdefault(key, {"pos": [], "nrm": [], "uv0": [], "uv1": [], "inc": []})
+            grp["pos"].append(g_pos[sel])
+            grp["nrm"].append(g_nrm[sel])
+            grp["uv0"].append(g_uv[sel])
+            grp["uv1"].append(g_lm[sel])
+            grp["inc"].append(g_inc[sel])
     prims = []
-    for (texture, blend), grp in sorted(groups.items()):
+    pages = {}
+    for (texture, blend, light, pg), grp in sorted(groups.items(), key=lambda t: tuple(str(v) for v in t[0])):
         pos = np.concatenate(grp["pos"]).astype(np.float32)
         nrm_out = np.concatenate(grp["nrm"]).astype(np.float32)
         stem = os.path.splitext(texture)[0]
+        halo = {"shader_class": "h3decal", "decal": {"texture": texture, "blend_function": blend}}
+        name = f"h3decal_{stem}{'_add' if blend == 3 else ''}"
+        if light:
+            # The page's lighting fields, as the surface's own material
+            # carries them.
+            halo.update({k: v for k, v in halos[pg].items()
+                         if k.startswith(("lightmap_", "dominant_", "intensity_", "incident_"))})
+            halo["decal"]["lit"] = True
+            name += f"__lm{pages.setdefault(light, len(pages))}"
         prims.append({"pos": pos, "nrm": nrm_out, "uv0": np.concatenate(grp["uv0"]).astype(np.float32),
-                      "uv1": np.zeros((len(pos), 2), dtype=np.float32), "inc": nrm_out,
+                      "uv1": (np.concatenate(grp["uv1"]) if light
+                              else np.zeros((len(pos), 2))).astype(np.float32),
+                      "inc": np.concatenate(grp["inc"]).astype(np.float32) if light else nrm_out,
                       "tan": tangents_for(nrm_out), "idx": np.arange(len(pos), dtype=np.uint32),
-                      "material": f"h3decal_{stem}{'_add' if blend == 3 else ''}",
-                      "extras": {"halo": {"shader_class": "h3decal",
-                                          "decal": {"texture": texture, "blend_function": blend}}}})
+                      "material": name, "extras": {"halo": halo}})
     return prims
 
 

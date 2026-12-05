@@ -718,7 +718,10 @@ fn reflection(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
     // radiance, so only the masters' light weight comes off; a tag or sky
     // cube carries the tint alone.
     let h3_scale = if from_level { 1.0 / super::stage::LEVEL_CUBE_LIGHT } else { contribution * coefficient };
-    Some(json!({"cube_map": faces, "type": 1, "perp_brightness": brightness, "para_brightness": brightness,
+    // Type 0: the cube is looked up along the eye reflected about the bump
+    // normal, as Halo 3's environment mapping does (about the surface's
+    // own normal, a bumped wall reflected one even tone).
+    Some(json!({"cube_map": faces, "type": 0, "perp_brightness": brightness, "para_brightness": brightness,
                 "lightmap_brightness_scale": 0.0, "h3_cube_scale": h3_scale, "lit": from_level}))
 }
 
