@@ -101,7 +101,9 @@
         "engine_ai_pathfinding.md",
         "engine_area_damage.md",
         "engine_forge.md",
+        "engine_multiplayer.md",
         "engine_network_drops.md",
+        "engine_replication.md",
         "engine_research_method.md"
       ]
     },
