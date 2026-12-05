@@ -987,6 +987,10 @@ local function runtimeMaterial(world, spec, name, target)
     if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Plasma.M_CE_H3Plasma" then
         parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided")
     end
+    -- Halo 3's layered hologram (M_CE_H3Holo) the same way: its baked map.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Holo.M_CE_H3Holo" then
+        parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided")
+    end
     local mid = target
     if not mid then
         if not kml or not parent then return nil, "parent material not found: " .. tostring(spec.parent) end

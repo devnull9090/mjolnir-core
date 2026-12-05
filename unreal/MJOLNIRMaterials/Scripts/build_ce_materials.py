@@ -353,6 +353,40 @@ class Graph:
                 return e
         raise RuntimeError("EyeAdaptationInverse: no light value pin")
 
+    def illum_exposure(self, glow=None):
+        """Halo 3's share of the exposure for self-illumination, as a
+        factor on a glow in linear light. The engine exposes what glows by
+        fewer stops than what is lit: by (stops - offset) x scale + offset,
+        the offset and scale from the camera FX tag, so the factor on a
+        glow is 2^((scale - 1) x (stops - offset)). The stops are read off
+        the camera: `IllumExposureRef` times the inverse of its multiplier
+        is 2^(offset - stops) (tools/level/gen_ce_level.py h3_exposure).
+        `IllumExposureScale` 1 (the default) is no change. `glow` gates it
+        (a scalar, 1 where the surface's colour is a glow)."""
+        one = self.node(unreal.MaterialExpressionConstant3Vector, x=-300, constant=unreal.LinearColor(1, 1, 1, 1))
+        e = self.node(unreal.MaterialExpressionEyeAdaptationInverse, x=-200)
+        on = self.node(unreal.MaterialExpressionConstant, x=-300, r=1.0)
+        if not any(mel.connect_material_expressions(on, "", e, pin)
+                   for pin in ("Alpha Input", "AlphaInput", "Alpha")):
+            raise RuntimeError("EyeAdaptationInverse: no alpha pin")
+        if not any(mel.connect_material_expressions(one, "", e, pin)
+                   for pin in ("Light Value Input", "LightValueInput", "Light Value", "LightValue")):
+            raise RuntimeError("EyeAdaptationInverse: no light value pin")
+        inputs = [("Inv", e, ""), ("Ref", self.scalar("IllumExposureRef", 1.0), ""),
+                  ("Scale", self.scalar("IllumExposureScale", 1.0), "")]
+        code = "return pow(max(Inv.x * Ref, 1e-12), 1.0 - Scale);"
+        if glow is not None:
+            inputs.append(("Glow", glow, ""))
+            code = "return pow(max(Inv.x * Ref, 1e-12), (1.0 - Scale) * saturate(Glow));"
+        return self.custom(code, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+                           description="H3 self-illumination exposure")
+
+    def times(self, a, b):
+        m = self.node(unreal.MaterialExpressionMultiply, x=-150)
+        link(a, "", m, "A")
+        link(b, "", m, "B")
+        return m
+
 
 # CE's periodic functions (self-illumination and UV animation) as 0..1:
 # one, zero, cosine (and variable period), diagonal wave (and variable),
@@ -2266,6 +2300,9 @@ def build_transparent(name, blend, defaults, two_sided=False, device=False, para
     if modulate:
         multiply_by(g, rgb)
     else:
+        # A Halo 3 surface that only glows (H3Glow 1: a halogram) takes
+        # the glow's share of the exposure.
+        rgb = g.times(rgb, g.illum_exposure(g.scalar("H3Glow", 0.0)))
         mel.connect_material_property(g.to_screen(rgb), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     if blend == unreal.BlendMode.BLEND_TRANSLUCENT:
         mel.connect_material_property(g.mask(c, a=True), "", unreal.MaterialProperty.MP_OPACITY)
@@ -5112,6 +5149,87 @@ def build_h3_plasma(defaults):
         ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
         ("Exposure", g.scalar("Exposure", 1.0), ""),
     ], description="H3 plasma")
+    c = g.times(c, g.illum_exposure())
+    mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
+# Halo 3's layered hologram (self-illumination `multilayer_additive`), as
+# MCC's compiled pixel shader draws it: 4 x LayerCount samples of the map,
+# each a step further along the eye (the eye's direction in the surface's
+# own u and v, times the map's scale and the layer depth, u also times the
+# aspect ratio, over the sample count), each weighted `darken` times the
+# one before; their sum over the sample count, raised to the contrast,
+# times the colour (already times the intensity). Seen square on the
+# samples coincide; from any angle a thin line is spread over the steps
+# and the contrast leaves little of it, so the outlines thin out and
+# ghost as the view turns. The warp map shifts the coordinate first. The
+# surface's u and v directions come from the screen derivatives, so the
+# mesh needs no tangents.
+H3_HOLO_CODE = r"""
+float2 uv0 = (UV + Warp.rg * WarpAmount.xy) * X.xy + X.zw + S.xy * Time;
+float2 gx = ddx(UV) * X.xy, gy = ddy(UV) * X.xy;
+float3 dp1 = ddx(P), dp2 = ddy(P);
+float2 du1 = ddx(UV), du2 = ddy(UV);
+float3 Ng = cross(dp1, dp2);
+float3 p2 = cross(dp2, Ng), p1 = cross(Ng, dp1);
+float3 T = p2 * du1.x + p1 * du2.x, B = p2 * du1.y + p1 * du2.y;
+T *= rsqrt(max(dot(T, T), 1e-30));
+B *= rsqrt(max(dot(B, B), 1e-30));
+float3 V = normalize(Cam);
+int n = 4 * (int)clamp(Layer.w + 0.5, 1.0, 4.0);
+float2 shift = float2(dot(T, V) * Shape.x, dot(B, V)) * X.xy * Layer.x / (float)n;
+float3 sum = 0.0;
+float w = 1.0;
+for (int i = 0; i < n; i++)
+{
+    float3 c = Texture2DSampleGrad(Map, MapSampler, uv0 - shift * (float)i, gx, gy).rgb;
+    sum += w * pow(saturate(c), 2.2);
+    w *= Shape.y;
+}
+float3 glow = pow(max(sum / (float)n, 0.0), max(Layer.y, 0.0)) * Colour.rgb;
+if (EdgeFade > 0.5)
+    glow *= lerp(FadeEdge, FadeCentre, pow(abs(dot(normalize(VertexN), V)), max(FadePower, 0.0)));
+float3 frame = pow(max(glow, 0.0), 1.0 / 2.2);
+""" + SRGB_TO_LINEAR
+
+
+def build_h3_holo(defaults):
+    """M_CE_H3Holo: a Halo 3 layered hologram (ce_material_spec.py
+    h3_holo), added to the frame unlit, two-sided."""
+    m = fresh(ROOT, "M_CE_H3Holo", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    warp_uv = g.custom("return UV * X.xy + X.zw;", [("UV", uv0, ""), ("X", g.vector4("XformWarp", (1.0, 1.0, 0.0, 0.0)), "")],
+                       output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 hologram warp uv")
+    warp = g.texture("Warp", defaults["T_CE_White"], warp_uv)
+    tex = g.node(unreal.MaterialExpressionTextureObjectParameter, x=-1100, parameter_name="Map",
+                 texture=defaults["T_CE_White"], sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+    c = g.custom(H3_HOLO_CODE, [
+        ("UV", uv0, ""), ("Time", g.node(unreal.MaterialExpressionTime), ""), ("Map", tex, ""),
+        ("Warp", warp, "RGBA"), ("WarpAmount", g.vector4("WarpAmount", (0.0, 0.0, 0.0, 0.0)), ""),
+        ("X", g.vector4("Xform", (1.0, 1.0, 0.0, 0.0)), ""), ("S", g.vector4("Scroll", (0.0, 0.0, 0.0, 0.0)), ""),
+        # depth, contrast, unused, layers of four
+        ("Layer", g.vector4("Layer", (0.0, 1.0, 0.0, 1.0)), ""),
+        # aspect ratio, depth darken
+        ("Shape", g.vector4("Shape", (1.0, 1.0, 0.0, 0.0)), ""),
+        ("Colour", g.vector("Colour", (1.0, 1.0, 1.0, 1.0)), ""),
+        ("EdgeFade", g.scalar("EdgeFade", 0.0), ""),
+        ("FadeCentre", g.vector("FadeCentre", (1.0, 1.0, 1.0, 1.0)), ""),
+        ("FadeEdge", g.vector("FadeEdge", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("FadePower", g.scalar("FadePower", 1.0), ""),
+        ("VertexN", g.node(unreal.MaterialExpressionVertexNormalWS), ""),
+        ("Cam", g.node(unreal.MaterialExpressionCameraVectorWS), ""),
+        ("P", g.node(unreal.MaterialExpressionWorldPosition), ""),
+        ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+        ("Exposure", g.scalar("Exposure", 1.0), ""),
+    ], description="H3 hologram")
+    c = g.times(c, g.illum_exposure())
     mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
@@ -5185,4 +5303,5 @@ else:
     build_light_volume(defaults)
     build_h3_particle(defaults)
     build_h3_plasma(defaults)
+    build_h3_holo(defaults)
     unreal.log("MJOLNIR CE materials built")

@@ -694,12 +694,21 @@ test.
   `multilayer_additive` glow (Guardian's weapon-holder holograms)
   averages `4 x layers_of_4` samples of its map stepped along the view
   (weighted `depth_darken^k`), raises the average to `layer_contrast` and
-  adds it in the glow's colour and intensity. Head-on the samples
-  coincide, so each texel is baked as `(k x map)^contrast x colour x
-  intensity` in linear terms (`k` the weights' sum over the sample count):
-  the power leaves the map's dim fill all but black and its outlines
-  bright, where a plain glow at the 8-bit gain saturated the fill into a
-  solid icon. The parallax lines seen off-axis are not reproduced.
+  adds it in the glow's colour and intensity. It draws on its own
+  master, `M_CE_H3Holo`, as MCC's compiled pixel shader does: the
+  coordinate is the mesh's plus the warp map's red and green times
+  `warp_amount_x` and `_y`, through the glow map's transform; each sample
+  is one step further along the eye, the step being the eye's direction
+  along the surface's u and v (from the screen derivatives, so no mesh
+  tangents are needed) times the map's scale and `layer_depth`, u also
+  times `texcoord_aspect_ratio`, over the sample count. The colour is
+  not bounded to 8 bits (Guardian's is 20). A line a texel or two wide
+  is spread thin by the steps wherever the surface is not seen square
+  on, and the contrast leaves little of it, so the holders' outlines draw
+  faint and doubled and only their solid bars bright. For a runtime pack
+  without the master the head-on case stays baked beside it (each texel
+  `(k x map)^contrast x colour x intensity`, `k` the weights' sum over
+  the sample count), which the loader draws on the additive master.
 - **Glass** (`material_model` glass, any blend but opaque) → `sgla`: the base
   tinted by `albedo_color` as the diffuse, the bump map, and the per-pixel
   environment map as the reflection. The reflection carries `env_tint_color`
@@ -836,6 +845,30 @@ object or scenario input or range is not driven by time and stays still.
   `incident_share` and `ce_material_spec.py` turns their bump off (on CE
   maps too). Objects keep their bump only once they are lit from a real
   direction.
+- **A glow's exposure.** Halo 3 does not expose self-illumination as it
+  does lit surfaces. Every compiled pixel shader read (shader, halogram,
+  plasma, the layered hologram) multiplies its glow by a second exposure
+  constant before the exposure itself: the glow is exposed by
+  `(stops - offset) x scale + offset` stops in place of `stops`, the
+  offset and scale being the camera FX tag's last two parameters (0xC4
+  and 0xD4, each a u16 of flags then the value). Flag bit 0 leaves a
+  parameter to the game's own camera FX (globals +0x4CC), which every
+  map read does, and that tag holds 0 and 0.3: a glow takes 0.3 of the
+  stops. On Guardian (1.25 to 2.5 stops) a glow draws at 0.55 to 0.30 of
+  what the full exposure would make it. `scenario.rs` stages the two as
+  `h3_camera.illum_offset` and `illum_scale`; `gen_ce_level.py
+  h3_illum_exposure` gives every master `IllumExposureScale` and
+  `IllumExposureRef`, and a master reads the stops off Unreal's camera
+  (the reference times the inverse of its multiplier is 2^(offset -
+  stops)) and multiplies its glow by 2^((scale - 1) x (stops - offset)).
+  It is applied where the whole colour is a glow: `M_CE_H3Holo`,
+  `M_CE_H3Plasma`, and a chicago that draws its glow alone (`h3_glow`,
+  the masters' `H3Glow`). Without it Guardian's weapon-holder holograms
+  drew three times MCC's brightness (an outline added 0.86 of the
+  screen's range against MCC's 0.29); with it and the layers, 0.17
+  against 0.29, the solid bars 0.79 against 0.72. Not applied yet: the
+  glow an opaque surface adds to its lit colour (the environment
+  masters), light volumes and particles.
 - **Exposure.** A lightmap page cannot pass 1, so no surface draws
   brighter than its albedo, while Halo 3 adapts its exposure towards a
   screen brightness the map's camera FX tag names. `scenario.rs` stages
@@ -921,8 +954,7 @@ object or scenario input or range is not driven by time and stays still.
   shoulder (on luminance at the time, which moved the page's green over red
   only from 1.10 to 1.11), the albedo colour or the reflection (about 8% of the
   frame).
-- Halograms: overlay maps, warp, soft fade, scope blur, `multilayer_additive`
-  parallax layers (drawn as the glow map alone) and the change colour.
+- Halograms: overlay maps, soft fade, scope blur and the change colour.
 - `two_detail`, `detail_blend`, `three_detail_blend` and the change-colour
   albedos are approximated (micro detail, or the base alone); parallax,
   chameleon and the rim fresnel are not drawn.
