@@ -81,6 +81,131 @@ pub mod hs_node_flags {
     pub const PARAMETER: u16 = 1 << 4;
 }
 
+/// Exact byte size of one `hs_stack_frame` header inside `hs_thread + 0x2c..+0x52c`
+/// (`0x1fe910`, `0x1fe9c0`, `0x1fea30`).
+pub const HS_STACK_FRAME_SIZE: usize = 0x14;
+/// Slot offset added to scenario global indices in `hs_globals` (`0x1fe0b2`: `0x5c3 = 1,475`).
+pub const HS_SCENARIO_GLOBAL_SLOT_BIAS: usize = HS_EXTERNAL_GLOBAL_COUNT;
+
+/// Exact `0x14`-byte HaloScript stack frame header pushed inside `hs_thread + 0x2c`
+/// (`0x1fe910` push, `0x1fe9c0` pop, `0x1fea30` local allocation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct HsStackFrame {
+    /// `+0x00`: Saved `hs_syntax_datum` PC handle (`0xFFFF_FFFF` when initialized).
+    pub expression_index: u32,
+    /// `+0x04`: Scenario script index (`-1` when not a script-call frame).
+    pub script_index: i32,
+    /// `+0x08`: Packed `hs_destination_pointer` (`0x1fe080`: low `i16` kind, high `i16` payload).
+    pub destination: u32,
+    /// `+0x0c`: Stack-relative byte offset of script parameter array (`-1` if none).
+    pub parameters_offset: i16,
+    /// `+0x0e`: Stack-relative byte offset of caller frame (`thread + 0x14` restored on pop).
+    pub parent_frame_offset: i16,
+    /// `+0x10`: Bytes allocated inside this frame by `hs_thread_stack_alloc` (`0x1fea30`).
+    pub size: i16,
+    /// `+0x12`: Alignment padding (`0` in `0x1fe984`).
+    pub reserved: u16,
+}
+
+impl HsStackFrame {
+    pub fn from_le_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < HS_STACK_FRAME_SIZE {
+            return None;
+        }
+        let u16at = |o: usize| u16::from_le_bytes([bytes[o], bytes[o + 1]]);
+        let i16at = |o: usize| i16::from_le_bytes([bytes[o], bytes[o + 1]]);
+        let u32at = |o: usize| u32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
+        let i32at = |o: usize| i32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
+        Some(Self {
+            expression_index: u32at(0x00),
+            script_index: i32at(0x04),
+            destination: u32at(0x08),
+            parameters_offset: i16at(0x0c),
+            parent_frame_offset: i16at(0x0e),
+            size: i16at(0x10),
+            reserved: u16at(0x12),
+        })
+    }
+
+    pub fn to_le_bytes(&self) -> [u8; HS_STACK_FRAME_SIZE] {
+        let mut out = [0u8; HS_STACK_FRAME_SIZE];
+        out[0x00..0x04].copy_from_slice(&self.expression_index.to_le_bytes());
+        out[0x04..0x08].copy_from_slice(&self.script_index.to_le_bytes());
+        out[0x08..0x0c].copy_from_slice(&self.destination.to_le_bytes());
+        out[0x0c..0x0e].copy_from_slice(&self.parameters_offset.to_le_bytes());
+        out[0x0e..0x10].copy_from_slice(&self.parent_frame_offset.to_le_bytes());
+        out[0x10..0x12].copy_from_slice(&self.size.to_le_bytes());
+        out[0x12..0x14].copy_from_slice(&self.reserved.to_le_bytes());
+        out
+    }
+}
+
+/// Decoded return-value destination resolved by `hs_destination_pointer_resolve` (`0x1fe080`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HsDestinationTarget {
+    /// `kind == 0`: discard return value (`nullptr`).
+    Null,
+    /// `kind == 1`: write to `thread + 0x2c + offset`.
+    Stack { offset: i16 },
+    /// `kind == 2`, bit 15 set: write to external global `index` (`0..1475`).
+    ExternalGlobal { index: u16 },
+    /// `kind == 2`, bit 15 clear: write to scenario global `index` at `hs_globals[index + 0x5c3]`.
+    ScenarioGlobal { index: u16, table_slot: usize },
+    /// `kind >= 3` or negative: write to `thread + 0x18` (thread result slot).
+    ThreadResult,
+}
+
+/// Decodes a packed 32-bit `hs_destination_pointer` matching `0x1fe080..0x1fe0f2` bit-for-bit.
+pub const fn decode_hs_destination(dest: u32) -> HsDestinationTarget {
+    let kind = (dest & 0xffff) as i16;
+    let payload = (dest >> 16) as u16;
+    match kind {
+        0 => HsDestinationTarget::Null,
+        1 => HsDestinationTarget::Stack {
+            offset: payload as i16,
+        },
+        2 => {
+            let idx = payload & 0x7fff;
+            if (payload & 0x8000) != 0 {
+                HsDestinationTarget::ExternalGlobal { index: idx }
+            } else {
+                HsDestinationTarget::ScenarioGlobal {
+                    index: idx,
+                    table_slot: (idx as usize) + HS_SCENARIO_GLOBAL_SLOT_BIAS,
+                }
+            }
+        }
+        _ => HsDestinationTarget::ThreadResult,
+    }
+}
+
+/// Walks a live `0x500`-byte `hs_thread` stack (`thread + 0x2c..+0x52c`) from `top_frame_offset`,
+/// following `parent_frame_offset` (`+0x0e`) with bounds and cycle guards.
+pub fn walk_hs_thread_stack(
+    stack: &[u8; HS_THREAD_STACK_SIZE],
+    top_frame_offset: i16,
+) -> Vec<(u16, HsStackFrame)> {
+    let mut frames = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    let mut cur = top_frame_offset;
+    while cur >= 0 {
+        let off = cur as usize;
+        if off + HS_STACK_FRAME_SIZE > HS_THREAD_STACK_SIZE || !visited.insert(off as u16) {
+            break;
+        }
+        let Some(frame) = HsStackFrame::from_le_bytes(&stack[off..off + HS_STACK_FRAME_SIZE]) else {
+            break;
+        };
+        frames.push((off as u16, frame));
+        if frame.parent_frame_offset == cur {
+            break;
+        }
+        cur = frame.parent_frame_offset;
+    }
+    frames
+}
+
 /// Traced offsets inside each `0x52c`-byte `hs_thread` (`TLS+0x360` / `TLS+0x350`).
 pub mod hs_thread_offsets {
     pub const GENERATION: usize = 0x000;
@@ -329,6 +454,14 @@ mod tests {
         assert_eq!(HS_EXTERNAL_GLOBAL_BACKED + HS_EXTERNAL_GLOBAL_UNBACKED, HS_EXTERNAL_GLOBAL_COUNT);
         assert_eq!(HS_CONSOLE_TOTAL_ENTRIES, 0xc62);
         assert_eq!(hs_thread_offsets::STACK_BASE + HS_THREAD_STACK_SIZE, HS_THREAD_SIZE);
+        assert_eq!(size_of::<HsStackFrame>(), HS_STACK_FRAME_SIZE);
+        assert_eq!(offset_of!(HsStackFrame, expression_index), 0x00);
+        assert_eq!(offset_of!(HsStackFrame, script_index), 0x04);
+        assert_eq!(offset_of!(HsStackFrame, destination), 0x08);
+        assert_eq!(offset_of!(HsStackFrame, parameters_offset), 0x0c);
+        assert_eq!(offset_of!(HsStackFrame, parent_frame_offset), 0x0e);
+        assert_eq!(offset_of!(HsStackFrame, size), 0x10);
+        assert_eq!(offset_of!(HsStackFrame, reserved), 0x12);
     }
 
     #[test]
