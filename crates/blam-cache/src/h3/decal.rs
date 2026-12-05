@@ -162,7 +162,12 @@ pub fn stage(cache: &mut Cache, dir: &Path, notes: &mut Vec<String>) -> Result<V
         let name = if gain > 0.0 {
             for p in img.rgba.chunks_exact_mut(4) {
                 let c = [p[0], p[1], p[2]].map(|v| v as f32 / 255.0);
-                let m = gain * (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]);
+                // What the stain leaves of the surface's light, measured in
+                // MCC, is the bitmap's value to the 1/2.2: a stain's core
+                // of 0.05 leaves 0.23 of a wall's light and one of 0.49
+                // leaves 0.73 of a floor's. Taken as it is stored, the
+                // overlay drew every stain near black.
+                let m = (gain * (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2])).max(0.0).powf(1.0 / 2.2);
                 let a = (1.0 - m).max(0.0) * p[3] as f32 / 255.0;
                 p.copy_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
             }

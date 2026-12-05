@@ -201,11 +201,13 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   the highest one already under it, in placement order. Their edges are
   cut at half alpha and their bump and specular options are not drawn.
   A multiply one (stains) is still an unlit black overlay with the
-  darkening as alpha. The tag multiplies the albedo and leaves specular
-  alone, where the overlay darkens the whole lit pixel, so stains draw
-  darker than MCC's (beside Guardian's lift a stain leaves about half
-  the floor's light where MCC's leaves about three quarters). Unreal
-  decals with our own materials fail the game's pipeline.
+  darkening as alpha. What a stain leaves of the surface's light is the
+  bitmap's value to the 1/2.2, as measured in MCC: a core of 0.05 leaves
+  0.23 of a wall's light and one of 0.49 leaves 0.73 of a floor's. Taken
+  as stored, stains drew near black. The tag multiplies the albedo and
+  leaves specular alone, which the overlay cannot do, so the fit is to
+  those two surfaces. Unreal decals with our own materials fail the
+  game's pipeline.
 - **Decorators.** The BSP's decorator sets (`dctr`: ferns, creepers,
   vines) and their instances (`crates/blam-cache/src/h3/decorator.rs`):
   each instance a 16-bit position in its group's box and a quaternion of
@@ -681,6 +683,13 @@ test.
     `edge_fade_edge_tint` to `edge_fade_center_tint` by |N.V|^
     `edge_fade_power`; the albedo is not drawn.
 
+  A halogram draws its glow alone: MCC's compiled pixel shader for one
+  samples only the self-illumination map (times its colour, intensity
+  and edge fade) and never the albedo, unless the glow is itself made
+  from the albedo (`from_diffuse`, `self_illum_times_diffuse`). With the
+  albedo added on top, Guardian's light cones (albedo 0.51, 0.83, 1.0
+  over a glow of 0.3) hung under every door lamp as pale blocks, where
+  MCC shows only the lamp's strips.
   A halogram's `edge_fade` fades it edge-on (fade mode 2). A
   `multilayer_additive` glow (Guardian's weapon-holder holograms)
   averages `4 x layers_of_4` samples of its map stepped along the view
