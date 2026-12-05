@@ -304,6 +304,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "blam-sim"
+version = "0.1.0"
+dependencies = [
+ "blam-megalo",
+ "serde",
+ "thiserror 2.0.19",
+]
+
+[[package]]
 name = "blam-tag"
 version = "0.1.0"
 dependencies = [
