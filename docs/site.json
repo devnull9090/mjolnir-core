@@ -117,6 +117,7 @@
         "engine_network_drops.md",
         "engine_physics_vehicles.md",
         "engine_replication.md",
+        "engine_sim_core.md",
         "engine_survival_and_ai.md",
         "engine_theater.md",
         "engine_ue5_bridge.md",
