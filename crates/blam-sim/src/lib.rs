@@ -6,13 +6,16 @@
 //! `docs/engine_multiplayer.md`, `docs/engine_replication.md`,
 //! `docs/engine_network_drops.md`, `docs/engine_ue5_bridge.md`,
 //! `docs/engine_level_and_tags.md`, `docs/engine_megalo.md`,
-//! `docs/engine_world_sync.md`, `docs/engine_survival_and_ai.md`, and
-//! `docs/engine_theater.md` into executable, compiler-checked Rust:
+//! `docs/engine_world_sync.md`, `docs/engine_survival_and_ai.md`,
+//! `docs/engine_theater.md`, `docs/engine_camera_director.md`,
+//! `docs/engine_haloscript.md`, and `docs/engine_combat_weapons.md` into
+//! executable, compiler-checked Rust:
 //!
 //! - Exact CU4 binary pins and verified RVAs ([`build_pin`], [`sandbox::rvas`],
 //!   [`multiplayer::rvas`], [`replication::rvas`], [`bridge::rvas`],
 //!   [`runtime::rvas`], [`megalo::rvas`], [`world::rvas`], [`survival::rvas`],
-//!   [`theater::rvas`]).
+//!   [`theater::rvas`], [`camera::rvas`], [`haloscript::rvas`],
+//!   [`combat::rvas`]).
 //! - MSB-first bitstream encoder/decoder matching the simulation's 64-bit cache
 //!   bitstream primitives ([`bitstream`]).
 //! - Exact `#[repr(C)]` memory layouts verified with size and `offset_of!`
@@ -45,10 +48,23 @@
 //! - Saved Film / Theater engine across Blam and UE5 `/Script/BlamSavedFilm`
 //!   (`Host[43]`): playback mode gates, `[0.0, 3.0]` speed clamping, keyframe
 //!   tick-seek, and console command audit ([`theater`]).
+//! - Camera, Observer, and Director hierarchy: all 6 live director subclasses,
+//!   all 13 camera subclasses (`0..=12`), 5 TLS blocks, and `Host[32]`
+//!   `ReadInput` (`0x134` B) ([`camera`]).
+//! - HaloScript VM and Console runtime: 1,695 functions + 1,475 external
+//!   globals (`3,170 = 0xc62`), all 69 value types, all 35 special forms,
+//!   bit-15 thread pool dispatch, and `"determinize "` shell parsing
+//!   ([`haloscript`]).
+//! - Combat loop: weapons (`0x330` B), projectiles (`0x24c` B), deterministic
+//!   LCG damage roll (`0x5b8cb0`), all 16 `jpt!` flags, and all 24 compiled
+//!   Reach equipment / armor-ability flags ([`combat`]).
 
 pub mod bitstream;
 pub mod bridge;
 pub mod build_pin;
+pub mod camera;
+pub mod combat;
+pub mod haloscript;
 pub mod megalo;
 pub mod multiplayer;
 pub mod replication;
