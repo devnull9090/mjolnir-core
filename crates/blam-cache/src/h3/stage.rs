@@ -40,6 +40,8 @@ const FLAT_PAGE: &str = "h3_flat_light.png";
 const FLAT_LIGHT: u8 = 176;
 /// The baked pages ([`stage_render`]), by lightmap index.
 const ATLAS_PAGE: &str = "h3_lightmap_0.png";
+/// The atlas's probes, texel for texel with `ATLAS_PAGE` (`stage_render`).
+const ATLAS_PROBES: &str = "h3_lightmap_0.probes";
 /// The atlas's dominant light per texel (`lighting::AtlasPage::dominant_page`).
 const DOMINANT_PAGE: &str = "h3_dominant_0.png";
 /// The atlas's dominant light colour per texel (`lighting::AtlasPage::intensity_page`).
@@ -694,6 +696,24 @@ fn stage_render(
             vertex_triangles += drawn_parts(mesh).iter().map(|(p, _)| mesh.triangles(p).len()).sum::<usize>();
         }
         how.push(page);
+    }
+    // The atlas's probes as they are, for what stands on the level: Halo 3
+    // lights a placed object with the whole probe of the surface under it,
+    // not that surface's own irradiance (tools/level/merge_ce_scene.py
+    // `h3_object_lighting`). Two u32 (width, height), then per texel the
+    // five RGB triples of `lighting::Sh` as f32, NaN where the atlas is
+    // unused.
+    if let Some(l) = light.as_ref().filter(|_| has_atlas) {
+        let mut bytes = Vec::with_capacity(8 + l.texels.len() * 60);
+        bytes.extend((l.width as u32).to_le_bytes());
+        bytes.extend((l.height as u32).to_le_bytes());
+        for texel in &l.texels {
+            for k in 0..15 {
+                bytes.extend(texel.map_or(f32::NAN, |sh| sh[k / 3][k % 3]).to_le_bytes());
+            }
+        }
+        let path = dir.join(ATLAS_PROBES);
+        std::fs::write(&path, bytes).map_err(|e| Error::Io(path.clone(), e))?;
     }
     let mut atlas = light.as_ref().filter(|_| has_atlas).map(lighting::AtlasPage::new);
     let mut vpage = (vertex_triangles > 0).then(|| lighting::VertexPage::new(vertex_triangles));

@@ -1185,6 +1185,11 @@ def main():
             # streaks (2026-12-03); with the bump off they match MCC's.
             if halo.get("incident_share") and sc.get("HasBump"):
                 sc["HasBump"] = 0.0
+            # A Halo 3 placed object: its page texel is its brightest light
+            # under the BSP pages' shoulder (merge_ce_scene.py h3_page_peak),
+            # which the master takes back off.
+            if halo.get("h3_object_light"):
+                sc["H3ObjectLight"] = 1.0
             # Halo 3's BSP (blam-cache h3 stage, `incident_raw`): the incident
             # direction is the dominant light's own, which the master leans
             # towards the normal for the bump alone.
