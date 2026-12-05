@@ -644,11 +644,23 @@ if (exact)
     h3Light = max(Eres + max(B - 0.5 * Ip, 0.0) * (dot(N, Lh) - c), 0.0) + 0.8828 * Ip * saturate(dot(N, Lh));
 }
 float3 lit = exact ? pow(h3Light, 1.0 / 2.2) * MaterialColor + S : lm * MaterialColor * bumpTerm + S;
+// A Halo 3 placed object (H3ObjectLight): its page texel is its brightest
+// light under the same shoulder as the BSP pages' (on the brightest
+// channel, tools/level/merge_ce_scene.py h3_page_peak), taken back off
+// here as it is for Ld above; bumpTerm is the vertex's share of it, on the
+// page's gamma. Left on, the shoulder held Sandbox's sunlit Forge blocks
+// to a fraction of the sand they stand on.
+if (H3ObjectLight > 0.5 && !exact)
+{
+    float3 pl = pow(saturate(lm), 2.2);
+    float ym = min(max(pl.r, max(pl.g, pl.b)), 0.95);
+    lit = lm * pow(ym > 1e-4 ? -log(1.0 - ym) / ym : 1.0, 1.0 / 2.2) * MaterialColor * bumpTerm + S;
+}
 // An object's change colour tints its light (self-illumination included)
 // where the multipurpose map's alpha says.
 if (model && ModelCC > 0.5)
     lit *= lerp(1.0.xxx, ObjCC.rgb, MP.a);
-float3 light = exact ? max(lit, 0.0) : saturate(lit);
+float3 light = exact || H3ObjectLight > 0.5 ? max(lit, 0.0) : saturate(lit);
 // "Detail after reflection" leaves the detail for last.
 bool detailAfter = model && DetailAfter > 0.5;
 float3 frame = light * (detailAfter ? B : T);
@@ -2096,7 +2108,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                            ("ReflPerp", 0.0), ("ReflPara", 0.0), ("HasMulti", 0.0), ("ModelShader", 0.0),
                            ("DetailMask", 0.0), ("DetailAfter", 0.0), ("ModelCC", 0.0),
                            ("HasModelSelfIllum", 0.0), ("ObjectPage", 0.0), ("ReflFalloff", 0.0),
-                           ("ReflCutoff", 0.0), ("SelfIllumAdd", 0.0), ("IncidentRaw", 0.0), ("H3Hdr", 0.0),
+                           ("ReflCutoff", 0.0), ("SelfIllumAdd", 0.0), ("IncidentRaw", 0.0), ("H3Hdr", 0.0), ("H3ObjectLight", 0.0),
                            ("H3Lighting", 0.0), ("H3NormalPower", 30.0), ("H3GlancingPower", 10.0),
                            ("H3Fresnel", 5.0), ("H3TintBlend", 0.0), ("H3AntiShadow", 0.0),
                            ("H3Analytic", 0.5), ("H3Area", 0.05), ("H3SpecCoef", 1.0), ("H3NoMask", 0.0),

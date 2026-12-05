@@ -388,6 +388,121 @@ def object_lighting(ground, centre, radius, texel, base_colour):
     return 0.4 * light + 0.03, [(light, towards), (floor * brightness, -up)], tint
 
 
+# The atlas's probes beside a Halo 3 staging's atlas page (blam-cache h3
+# stage, ATLAS_PROBES), and that page's name.
+H3_ATLAS_PROBES = "h3_lightmap_0.probes"
+H3_ATLAS_PAGE = "h3_lightmap_0.png"
+H3_FLAT_PAGE = "h3_flat_light.png"  # one texel: the atlas's mean light
+# Halo 3's floor bounce: the floor's diffuse colour times the probe's
+# light along the floor's normal, times this, as a light shining up.
+H3_BOUNCE = 1.5
+
+
+def h3_probes(staging):
+    """A Halo 3 staging's atlas probes as (height, width, 5, 3) floats (four
+    linear spherical harmonic coefficients, then the dominant light's
+    colour; NaN where the atlas is unused), or None off Halo 3."""
+    path = os.path.join(staging, H3_ATLAS_PROBES)
+    if not os.path.exists(path):
+        return None
+    wid, hgt = struct.unpack("<II", open(path, "rb").read(8))
+    return np.memmap(path, dtype="<f4", mode="r", offset=8, shape=(hgt, wid, 5, 3))
+
+
+def h3_page_peak(e):
+    """Linear light (3) as an object page texel the environment master
+    brings back exactly (its `H3ObjectLight`): the page's gamma on
+    e (1 - exp(-0.6 m)) / m, m the brightest channel, the shoulder of
+    blam-cache's lit_scale, so no channel passes 1."""
+    e = np.maximum(np.asarray(e, dtype=np.float64), 0.0)
+    m = float(e.max())
+    scale = (1.0 - math.exp(-m * 0.6)) / m if m > 1e-6 else 0.6
+    return np.minimum(e * scale, 1.0) ** (1.0 / 2.2)
+
+
+def h3_page_light(px, exact):
+    """A Halo 3 light page's texel (3, 0 to 1) back as linear irradiance:
+    the vertex page (`exact`: blam-cache lit_page_value, under white by
+    0.866, shouldered on the brightest channel) or the flat one
+    (page_value, shouldered on luminance)."""
+    v = np.clip(np.asarray(px, dtype=np.float64) / (0.8660254 if exact else 1.0), 0.0, 1.0) ** 2.2
+    m = min(float(v.max() if exact else v @ LUMA), 0.95)
+    return v * (-math.log(1.0 - m) / m if m > 1e-4 else 1.0) / 0.6
+
+
+def h3_object_lighting(ground, probes, centre, radius, base_colour, page_name, texel):
+    """Halo 3's light for a placed object with no baked probe of its own:
+    the probe of the level's surface under it (the engine casts down from
+    the top of its bounding sphere) lights every face of the object by the
+    face's own normal, where Halo 1 took one colour and one direction; and
+    the floor throws some back, a light shining along the floor's normal
+    of the floor's diffuse colour times the probe's light there times 1.5.
+
+    Returns (a function from unit normals (n, 3; glTF axes) to linear
+    irradiance (n, 3), how it was lit). Where the surface below is not on
+    the atlas the object takes that surface's own light from its page,
+    the same on every face ("page"); with nothing below, the atlas's mean
+    ("mean": the engine goes to its air probes and then the sky's, which
+    are not staged)."""
+    def flat(e, how):
+        return (lambda nrm: np.tile(e, (len(nrm), 1))), how
+
+    hit = ground.sample(centre + np.array([0.0, radius, 0.0]))
+    if not hit:
+        return flat(h3_page_light(texel_of(texel, H3_FLAT_PAGE), False), "mean")
+    name = page_name(hit["page"])
+    u, v = float(hit["uv"][0]), float(hit["uv"][1])
+    sh = None
+    if name == H3_ATLAS_PAGE and np.isfinite(u) and np.isfinite(v):
+        hgt, wid = probes.shape[:2]
+        sh = np.array(probes[min(hgt - 1, max(0, int(v * hgt))), min(wid - 1, max(0, int(u * wid)))], dtype=np.float64)
+    if sh is None or not np.isfinite(sh).all():
+        return flat(h3_page_light(texel(hit["page"], hit["uv"]), name != H3_FLAT_PAGE), "page")
+    # The probe's axes are Halo's: glTF (x, y, z) is Halo (x, -z, y).
+    halo = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
+    lin = np.stack([-sh[3], -sh[1], sh[2]])  # per axis (x, y, z), RGB
+    d = lin @ LUMA
+    d = d / np.linalg.norm(d) if np.linalg.norm(d) > 1e-6 else np.array([0.0, 0.0, 1.0])
+    has_light = bool(np.any(sh[4] != 0.0))
+    y0, y1 = 0.282095, 0.488603
+
+    def irradiance(n):
+        """crates/blam-cache h3 lighting `irradiance`, for many normals."""
+        n = n @ halo.T
+        c = n @ d
+        quad = (5.0 / 16.0 * (3.0 * c * c - 1.0) / 2.0)[:, None] * sh[4][None, :] if has_light else 0.0
+        return np.maximum(math.pi * y0 * sh[0][None, :] + 2.0 * math.pi / 3.0 * y1 * (n @ lin) + quad, 0.0)
+
+    # The probe's light along the floor's normal: the harmonics as they
+    # stand (not gathered over the hemisphere), the quadratic band rebuilt
+    # from the dominant light as the irradiance's is.
+    up = hit["normal"] @ halo.T
+    c = float(up @ d)
+    along = y0 * sh[0] + y1 * (up @ lin) + (5.0 / (4.0 * math.pi) * (3.0 * c * c - 1.0) / 2.0 * sh[4] if has_light else 0.0)
+    floor = np.array([srgb_to_linear(float(x)) for x in base_colour(hit["shader"])])
+    bounce = H3_BOUNCE * floor * np.maximum(along, 0.0)
+
+    def light(nrm):
+        # The bounce is a light below the floor, gathered through the same
+        # three bands: 1/4 + c/2 + 5/16 (3c^2 - 1)/2 of it, over that sum
+        # at c = 1 (1.0625), so a face square to it takes the light whole.
+        c = -(nrm @ hit["normal"])
+        lobe = np.maximum(0.25 + 0.5 * c + 5.0 / 32.0 * (3.0 * c * c - 1.0), 0.0) / 1.0625
+        return irradiance(nrm) + math.pi * lobe[:, None] * bounce[None, :]
+
+    return light, "probe"
+
+
+def texel_of(texel, name):
+    """The first texel of a page by its file name (`texel` reads pages by
+    index; the flat page is one colour)."""
+    return texel(("name", name), (0.0, 0.0))
+
+
+def srgb_to_linear(s):
+    return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
+
+
 def light_vertices(nrm, lighting):
     """Each vertex's CE lighting colour: the ambient plus every light by its
     cosine on the vertex normal."""
@@ -464,7 +579,8 @@ def main():
     def texel(page, uv):
         """A lightmap texel's colour, 0..1 (grey when the page is missing)."""
         if page not in page_pixels:
-            path = os.path.join(a.staging, "textures", lightmap_pages.get(page) or "")
+            name = page[1] if isinstance(page, tuple) else lightmap_pages.get(page)
+            path = os.path.join(a.staging, "textures", name or "")
             try:
                 page_pixels[page] = np.asarray(Image.open(path).convert("RGB"), dtype=np.float64) / 255.0
             except OSError:
@@ -482,6 +598,8 @@ def main():
 
     shaders = json.load(open(os.path.join(a.staging, "materials.json"), encoding="utf-8"))
     base_colours = {}
+    probes = h3_probes(a.staging)
+    h3_lit = {"probe": 0, "page": 0, "mean": 0}
 
     def base_colour(shader):
         """The mean colour of a shader's base map (CE reads the floor's base
@@ -633,6 +751,10 @@ def main():
             ext = np.concatenate([p["pos"] @ r.T for p in cache[path]])
             centre = (ext.min(axis=0) + ext.max(axis=0)) / 2 if len(ext) else np.zeros(3)
             radius = float(np.max(np.linalg.norm(ext - centre, axis=1))) if len(ext) else 0.5
+            h3_light = None
+            if probes is not None:
+                h3_light, how = h3_object_lighting(ground, probes, t + centre, radius, base_colour, lightmap_pages.get, texel)
+                h3_lit[how] += 1
             lighting = object_lighting(ground, t + centre, radius, texel, base_colour)
             if lighting is None:
                 unlit += 1
@@ -646,6 +768,8 @@ def main():
                 # bump map has nothing to turn against (ce_material_spec.py).
                 halo = {**p["extras"].get("halo", {}), "lightmap_index": "objects",
                         "lightmap_texture": OBJECT_LIGHTING_PAGE, "incident_share": True}
+                if h3_light:
+                    halo["h3_object_light"] = True
                 material = f"{p['material']}__lmobj"
                 nodes = np.unique(p["joint"]) if e["kind"] == "machine" and p["joint"] is not None else []
                 motion = device_motion(e, models[path], int(nodes[0]), r, t) if len(nodes) == 1 else None
@@ -663,6 +787,17 @@ def main():
             # bumped-lightmap term, sat(N.L), gives it back.
             lit = [light_vertices(q["nrm"], lighting) for q in prims]
             peak = np.clip(np.max(np.concatenate(lit), axis=0) if prims else np.ones(3), 1e-3, 1.0)
+            share_peak = peak
+            if h3_light and prims:
+                # Halo 3: each vertex's light from the probe, in linear
+                # light. The texel holds the brightest (`h3_page_peak`) and
+                # a vertex's share is its luminance over that one's, on the
+                # page's gamma, since the master multiplies the two there.
+                lit = [h3_light(q["nrm"]) for q in prims]
+                top = np.maximum(np.max(np.concatenate(lit), axis=0), 1e-6)
+                lit = [(np.maximum(c @ LUMA, 0.0) / float(top @ LUMA))[:, None] ** (1.0 / 2.2) * np.ones(3) for c in lit]
+                peak = np.clip(h3_page_peak(top), 1e-3, 1.0)
+                share_peak = np.ones(3)
             turn = e.get("h2_motion") if a.machines else None
             if turn:
                 machines.append({"prims": [], "clear": [], "pivot": t, "turn": turn, "rot": r, "entry": index})
@@ -670,7 +805,7 @@ def main():
             if door:
                 doors.append({"entry": index, "nodes": [nd["name"] for nd in door["nodes"]], "prims": []})
             for q, colour in zip(prims, lit):
-                share = np.clip((colour @ LUMA) / float(peak @ LUMA), 0.0, 1.0)[:, None]
+                share = np.clip((colour @ LUMA) / float(share_peak @ LUMA), 0.0, 1.0)[:, None]
                 q["inc"] = share * q["nrm"] + np.sqrt(1.0 - share * share) * q["tan"][:, :3]
                 q["block"] = len(object_texels)
                 opaque = q["extras"]["halo"].get("shader_class") not in TRANSPARENT
@@ -861,6 +996,9 @@ def main():
     write_gltf(out, a.out)
     if devices:
         print(f"  {devices} machine part(s) drawn moving by their device animation")
+    if probes is not None:
+        print(f"  Halo 3 object light: {h3_lit['probe']} from the probe below, {h3_lit['page']} from the page below, "
+              f"{h3_lit['mean']} from the atlas's mean")
     print(f"{len(bsp)} BSP section(s) + {placed} scenery placement(s) ({unlit} with no ground below) "
           f"-> {len(out)} primitive(s) in {a.out}")
 

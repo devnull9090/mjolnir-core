@@ -1037,11 +1037,39 @@ object or scenario input or range is not driven by time and stays still.
 
 ## Not yet done
 
+- **Placed objects' light.** Scenery, crates and machines have no
+  lightmap. Halo 3 lights one that has no baked probe of its own (every
+  crate, so Sandbox's Forge blocks) by casting down from the top of its
+  bounding sphere into the level and taking the whole probe of the surface
+  it hits, which then lights each face of the object by that face's own
+  normal; the floor throws some back, a light shining along the floor's
+  normal of the floor's diffuse colour times the probe's light along that
+  normal times 1.5. The stager writes the atlas's probes beside its page
+  (`h3_lightmap_0.probes`) and `merge_ce_scene.py h3_object_lighting`
+  does the same for every placed object: the probe's irradiance per
+  vertex normal plus the bounce, the brightest in the object's texel of
+  the object page under the BSP pages' shoulder (the masters take it back
+  off, `H3ObjectLight`, and no longer stop at the page's white) and each
+  vertex's share of it in its incident direction. An object over a surface
+  lit per vertex takes that surface's own light on every face, and one
+  with nothing below the atlas's mean. Before, Halo 3 objects took Halo
+  1's rule (0.4 of the light as ambient and one light from the dominant
+  direction) on the page's encoded values, under the page's shoulder and
+  stopped at its white: on Sandbox, whose sun is on the horizon and four
+  times the page's white, the Forge blocks drew at 0.4 of MCC's
+  brightness in two close views and now draw at 0.7; Guardian's five
+  views did not move. Not staged: baked scenery and machine probes and
+  air probes (`sLdT` holds them; the engine prefers them to the cast),
+  the engine's other ray patterns, its per-type minimum brightness, and
+  the dominant light for an object's specular. The floor's diffuse colour
+  is the mean of its base map, in linear light. Sandbox's blocks are
+  still darker and greyer than MCC's, whose blocks match the sand; with
+  the light now close, the blocks' own material is the next place to look.
 - **Lighting, still open.** The baked light is the irradiance for each
   surface's normal; bump maps see the directional term only through the
   leaned incident (see Lighting). The page encoding (`lighting::page_value`, exposure 0.6) is a choice, not
-  the engine's tone curve. Probes for objects are not read: players,
-  weapons and vehicles get the default Unreal sun (8) and sky light (3) on
+  the engine's tone curve. Players, weapons and vehicles take no probe:
+  they get the default Unreal sun (8) and sky light (3) on
   every map, aimed by the atmosphere's sun, so Sandbox's sun 3° up lights
   a weapon side-on and bright. `examples/h3_object_light.rs` prints how
   bright each map's lightmap is (texels facing the dominant light, top
