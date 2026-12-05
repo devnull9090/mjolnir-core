@@ -50,8 +50,9 @@
 //!
 //! The volume's render method is a `light_volume` template: its base map
 //! times the profile's colour, added to the frame at the map's alpha times
-//! the profile's (the pixel shader multiplies no exposure: the colour is
-//! the frame's own).
+//! the profile's. The pixel shader multiplies no exposure; the vertex
+//! shader multiplies the colour by the exposure a glow takes (the camera
+//! FX tag's, scenario.rs) unless the blend mode is `multiply`.
 //!
 //! Halo 3's light volume vertex shader (MCC's compiled one) draws each
 //! profile as a card about its point facing the camera, its long side

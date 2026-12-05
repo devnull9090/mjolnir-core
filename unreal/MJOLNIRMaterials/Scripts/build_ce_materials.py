@@ -547,8 +547,10 @@ if (HasSelfIllum > 0.5 && SelfIllumAdd > 0.5)
     float3 glowGain = lerp(SelfOff0, SelfOn0, CE_WAVE(SelfAnim0.x, CE_PHASE(SelfAnim0, Time)));
     // Halo 3 (H3Hdr): its glow in linear light, at the tag's own intensity
     // (blam-cache h3 shader, MAX_GLOW); added to the frame below in linear
-    // light too.
-    G = H3Hdr > 0.5 ? pow(saturate(SelfIllum.rgb), 2.2) * max(glowGain, 0.0) : saturate(SelfIllum.rgb * glowGain);
+    // light too, at a glow's share of the exposure (IllumExposure, 1 off
+    // a Halo 3 map).
+    G = H3Hdr > 0.5 ? pow(saturate(SelfIllum.rgb), 2.2) * max(glowGain, 0.0) * IllumExposure
+                    : saturate(SelfIllum.rgb * glowGain);
     S = 0.0.xxx;
 }
 if (model && HasModelSelfIllum > 0.5)
@@ -2042,6 +2044,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         ("VertexN", vertex_n, ""), ("Cube", cube, "RGB"), ("Time", time, ""),
         ("HasBump", has_bump, ""), ("BumpIsSpecMask", bump_is_mask, ""), ("ReflectFlat", reflect_flat, ""),
         ("Exposure", g.scalar("Exposure", 1.0), ""), ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+        ("IllumExposure", g.illum_exposure(), ""),
     ] + fog_inputs(g)
     has_lightmap = g.scalar("HasLightmap", 0.0)
     inputs.append(("HasLightmap", has_lightmap, ""))
@@ -4914,9 +4917,12 @@ return Ramp > 0.5 ? float2((card + 0.5) / max(Profiles, 1.0), 0.5) : float2(UV.x
 # Halo 3's light volume pixel: the glow map's colour times the profile's,
 # added at the map's alpha times the profile's. The ramp holds the light
 # as it is (no sRGB); the glow map is gamma-encoded as every staged bitmap.
+# Halo 3's vertex shader exposes the colour as a glow (`IllumExposure`,
+# Graph.illum_exposure) and the camera does the rest: the light goes out at
+# the loader's light scale (DisplayGain, as the environment master's glow).
 LIGHT_VOLUME_CODE = r"""
 float3 glow = pow(saturate(Glow.rgb), 2.2);
-return glow * Glow.a * Ramp.rgb * Ramp.a * View * Gain;
+return glow * Glow.a * Ramp.rgb * Ramp.a * View * Gain * pow(max(DisplayGain, 1e-4), -2.2) * IllumExposure;
 """
 
 
@@ -4948,7 +4954,9 @@ def build_light_volume(defaults):
         ("Profiles", profiles, ""), ("Ratio", g.scalar("BrightnessRatio", 1.0), ""),
     ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="light volume view")
     c = g.custom(LIGHT_VOLUME_CODE, [("Glow", glow, "RGBA"), ("Ramp", ramp, "RGBA"), ("View", view, ""),
-                                     ("Gain", g.scalar("Gain", 0.31), "")],
+                                     ("Gain", g.scalar("Gain", 0.31), ""),
+                                     ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+                                     ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0)), "")],
                  description="light volume")
     mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     wpo = g.custom(LIGHT_VOLUME_WPO_CODE, [
@@ -5029,10 +5037,13 @@ return r;
 # The sprite (gamma-encoded, as every staged bitmap) times its alpha (the
 # alpha map's for a sprite-alpha particle), the ramp's colour and alpha at
 # the card's age (linear), the alpha pick and the particle's own colour and
-# gain, added to the frame.
+# gain, added to the frame. Halo 3's vertex shader exposes an added
+# particle as a glow (`IllumExposure`, Graph.illum_exposure, by `H3Glow`)
+# and the camera does the rest (DisplayGain, as the light volume's).
 PARTICLE_CODE = r"""
 float a = HasAlphaMap > 0.5 ? AlphaMap.a : Sprite.a;
-return pow(saturate(Sprite.rgb), 2.2) * a * Ramp.rgb * Ramp.a * Age.y * Colour.rgb * Gain;
+return pow(saturate(Sprite.rgb), 2.2) * a * Ramp.rgb * Ramp.a * Age.y * Colour.rgb * Gain
+     * pow(max(DisplayGain, 1e-4), -2.2) * IllumExposure;
 """
 
 
@@ -5065,6 +5076,8 @@ def build_h3_particle(defaults):
         ("Sprite", sprite, "RGBA"), ("AlphaMap", alpha_map, "RGBA"), ("HasAlphaMap", g.scalar("HasAlphaMap", 0.0), ""),
         ("Ramp", ramp, "RGBA"), ("Age", age, ""), ("Colour", g.vector4("Colour", (1, 1, 1, 1)), ""),
         ("Gain", g.scalar("Gain", 0.31), ""),
+        ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+        ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0)), ""),
     ], description="particle")
     mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     wpo = g.custom(PARTICLE_WPO_CODE, [

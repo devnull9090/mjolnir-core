@@ -1489,6 +1489,13 @@ fn write_light_volumes(
             let glow = shader.textures.iter().find(|t| t.name == "base_map").and_then(|t| t.bitmap_datum.map(|b| (b, t.image.max(0) as usize)));
             let base = glow.and_then(|(b, i)| table.tex.stage_mapped(cache, b, i, true, dir, notes, "", &mut |_| {}));
             let fog = shader.options.iter().any(|(c, o)| c == "fog" && o == "on");
+            // The volume's vertex shader gives its colour a glow's share of
+            // the exposure (scenario.rs `illum_scale`) under every blend
+            // mode but `multiply`, which takes no exposure at all.
+            let blend = shader.option("blend_mode").unwrap_or("additive");
+            if !matches!(blend, "additive" | "add_src_times_srcalpha") {
+                notes.push(format!("{}: light volume {} blends {blend}; drawn added", system.tag, v.name));
+            }
             // What the master sizes and dims each card by (world units, at
             // this placement's scale): the profile length, the distance
             // between profiles, the mean thickness and the brightness ratio.
@@ -1499,6 +1506,7 @@ fn write_light_volumes(
                 "base_map": base,
                 "light_volume": {
                     "ramp": ramp, "profiles": n, "peak": peak, "fog": fog,
+                    "blend_mode": blend, "glow_exposure": blend != "multiply",
                     "profile_length": v.profile_length * placed.scale, "profile_distance": distance * placed.scale,
                     "thickness": thickness * placed.scale, "brightness_ratio": v.brightness_ratio,
                 },
@@ -1602,6 +1610,13 @@ fn particle_cards(
         ));
         return Ok(None);
     }
+    // Its own lighting (the light where it stands) and constant
+    // self-illumination colour are not drawn yet.
+    for category in ["lighting", "self_illumination"] {
+        if let Some(o) = shader.option(category).filter(|o| *o != "none") {
+            notes.push(format!("{}: particle {} has {category} {o}, which is not drawn", placed.object, system.tag));
+        }
+    }
     let stage = |name: &str, table: &mut Shaders, cache: &mut Cache, notes: &mut Vec<String>| {
         shader
             .textures
@@ -1647,6 +1662,10 @@ fn particle_cards(
             "size_curve": size_curve, "radius": [e.radius.0, e.radius.1], "cone": [e.cone.0, e.cone.1],
             "alpha": [e.alpha.0, e.alpha.1],
             "additive": matches!(shader.option("blend_mode"), Some("additive" | "add_src_times_srcalpha" | "add_src_times_dstalpha")),
+            // The particle vertex shader gives `additive` and
+            // `add_src_times_srcalpha` a glow's share of the exposure
+            // (scenario.rs `illum_scale`); the other blends take all of it.
+            "glow_exposure": matches!(shader.option("blend_mode"), Some("additive" | "add_src_times_srcalpha")),
         },
     });
     if !table.list.iter().any(|x| x.key == key) {
