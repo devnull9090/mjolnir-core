@@ -451,6 +451,35 @@ H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
 H3_HAZE_GAIN = math.pi / H3_EXPOSURE
 
 
+def flux_sea(decor):
+    """The level's `flux` for a sea (build_terrain_meshes.py --sea: the decor
+    entry carrying `flux_sea`, the sea's level in glTF metres and the
+    rectangle it covers), or None: Fluid Flux's coast over the sea's
+    rectangle (the loader's Effects.fluxCoast, as the remasters' seas are
+    drawn, upgrade_ce_map.flux_coast), the level's terrain as the ground its
+    shore is found on, and the sea's own mesh hidden once the coast is up.
+    A glTF metre is 100 cm here, x and z the level's X and Y. The domain's
+    cells are the remasters' 100 cm, its size a multiple of 32 cells as
+    theirs."""
+    sea = next((d for d in decor if isinstance(d, dict) and d.get("flux_sea")), None)
+    if not sea:
+        return None
+    k = sea.pop("flux_sea")
+    ground = [d["id"] for d in decor if isinstance(d, dict) and str(d.get("mesh", "")).endswith("_Terrain")]
+    if not ground:
+        return None
+    x0, y0, x1, y1 = [v * 100.0 for v in k["rect"]]
+    cell = 100
+    res = [int(math.ceil((x1 - x0) / cell / 32.0)) * 32, int(math.ceil((y1 - y0) / cell / 32.0)) * 32]
+    coast = {"centre": [round((x0 + x1) / 2), round((y0 + y1) / 2)], "res": res, "cell": cell,
+             "water": round(k["level"] * 100.0, 1), "floor": {}, "seabed": False}
+    if k.get("wave_height") is not None:
+        # The swell as tall as the water shader's waves (a world unit is
+        # 304.8 cm), not the loader's open-ocean default.
+        coast["swell"] = round(k["wave_height"] * 304.8, 1)
+    return {"coast": coast, "ground": ground, "hide": [sea["id"]]}
+
+
 def h3_sky_atmosphere(staging, placement, spec_path, bounds):
     """How far from the eye the level's own haze may reach (cm) when the
     sky's surfaces are drawn through atmosphere settings of their own, or
@@ -2646,6 +2675,7 @@ def main():
 
     titles = {"halo2_mcc": H2_TITLES, "halo3_mcc": H3_TITLES}.get(source, STOCK_TITLES)
     title = a.title or titles.get(name, name)
+    flux = flux_sea(decor)
     sky_cutoff = None
     if source == "halo3_mcc":
         spec_path = os.path.join(os.path.dirname(os.path.abspath(a.transform)), "materials.spec.json")
@@ -2726,6 +2756,10 @@ def main():
         "markers": markers,
         "decor": decor,
     }
+    if flux:
+        level["flux"] = flux
+        print(f"  sea: Fluid Flux coast {flux['coast']['res']} at {flux['coast']['cell']} cm, water at "
+              f"{flux['coast']['water']} cm, over {flux['hide']}")
     if h3:
         # The haze fogs the opaque surfaces now; their masters' own fog
         # would take them twice. Transparent ones keep theirs (Unreal's fog

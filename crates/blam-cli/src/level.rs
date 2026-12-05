@@ -320,6 +320,11 @@ pub struct LevelFile {
     /// themselves are `blam.objects`).
     #[serde(default)]
     pub dress: Option<serde_json::Value>,
+    /// Fluid Flux over the level's water (the loader's Effects.flux: a
+    /// coast domain for a sea, tools/level/gen_ce_level.py `flux_sea`);
+    /// opaque to the bake.
+    #[serde(default)]
+    pub flux: Option<serde_json::Value>,
 }
 
 #[derive(Debug, serde::Deserialize)]

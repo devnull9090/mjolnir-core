@@ -1131,8 +1131,17 @@ fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
         json!({"contribution_factor": c, "animation_angle": angle, "animation_velocity": v,
                "map_repeats": repeats, "map_index": 0, "map_offset": [0.0, 0.0]})
     });
+    // The most the surface rises above its lowest, in world units: MCC's
+    // water vertex shader moves a vertex by each of the displacement
+    // array's two layers, a sample taken about its middle times the
+    // displacement range, one layer times the wave height and the other
+    // the auxiliary's, over the root of the array's two tilings.
+    let one = |n: &str| sh.constant(n).map(|c| c[0]).unwrap_or(0.0);
+    let tiling = sh.textures.iter().find(|t| t.name == "wave_displacement_array").map(|t| t.scale[0] * t.scale[1]).unwrap_or(1.0);
+    let wave_height = if tiling > 0.0 { one("displacement_range_z") * (one("wave_height") + one("wave_height_aux")) / tiling.sqrt() } else { 0.0 };
     let s = json!({
         "shader_class": "swat", "base_map": Value::Null, "fogged": true,
+        "h3_wave_height": wave_height,
         "tag": {
             "flags": 1,
             "reflection_map": faces.map(|f| json!({"faces": f})),

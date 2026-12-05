@@ -842,6 +842,25 @@ test.
   `wave_slope_array` (r8g8 signed) made a normal map (`n = normalize(-sx,
   -sy, 1)`, the slopes taken about their mean: as decoded they average about
   +0.5 on both axes), under the Halo 2 water's two ripple layers.
+- **A sea** (`build_terrain_meshes.py --sea`, which `convert_ce_map.sh`
+  passes for a Halo 3 map): the water's triangles lying flat at its lowest
+  level (within 5 cm; riverworld's sea is authored 2 cm uneven) become a
+  mesh of their own, `SM_<map>_Sea`, and the rest (riverworld's stream and
+  the ramp it runs down) stay `SM_<map>_Water`. The sea's decor entry
+  carries its level and rectangle, and `gen_ce_level.py` writes the level's
+  `flux` from them: a Fluid Flux coast over the rectangle in 100 cm cells
+  (the size rounded up to 32 cells), the terrain mesh as the ground its
+  shore is found on, and the sea's own mesh hidden once the coast is up
+  (it draws if Flux does not load). The swell's height is the tag's:
+  MCC's water vertex shader moves a vertex by each of the displacement
+  array's two layers, a sample about its middle times the displacement
+  range, one layer times `wave_height` and the other `wave_height_aux`,
+  over the root of the array's two tilings, so the surface's whole rise
+  is `displacement_range_z (wave_height + wave_height_aux) /
+  sqrt(tiling_x tiling_y)` world units (riverworld: 0.3 x 1.1 / sqrt(3)
+  = 0.19 wu, 58 cm; Flux's own default is an open ocean's 140 cm). A map
+  whose water has no flat lowest part gets no `flux`. Flux's water colour
+  is its own, not yet the tag's `water_diffuse` and `watercolor_texture`.
 - **Linear colour textures.** A bitmap whose curve (image byte 0x15) is 3,
   linear, and whose texture is not sRGB holds linear light. Halo 3 samples
   it with no gamma decode, and multiplies a detail map by 2^2.2, so such a
