@@ -279,22 +279,68 @@ def h2_fog_fill(staging, to_ue):
             "color": [round(srgb_to_linear(c), 6) for c in p["color"]]}
 
 
-# Halo 3 MCC's final composite, which every Halo 3 frame goes through: per
-# channel y = 0.9375 (1.5 m - 0.5 m^3), m = min(x, 1), shown as y^(1/2.4)
-# (MJOLNIRMaterials T_H3_DisplayLUT). The power lifts the darks against
-# sRGB and the cubic takes the highlights down, so the same frame needs less
-# light: 0.31 of it fits MCC's screen best over Guardian's nine judge views
-# (brightness bins, 2026-12-03; log error 0.34 against the linear display's
-# 0.50, whose midtones drew 2 to 2.5 times MCC's; an sRGB encode in place of
-# the power fits at 0.44), and set live on Guardian it took the corridor
-# views from 0.4 of ours to 0.7-1.0. The masters cancel the camera
-# exposure, so they take it through `DisplayGain` (h3_display_gain); the
-# exposure bias carries it to what Unreal lights (players, weapons, fog).
-# (0.31 was fitted while the masters lifted the darks twice over; with the
-# gain taken in linear light the same views fit at 0.47, 2026-12-04.)
-H3_DISPLAY_SCALE = 0.47
-H3_DISPLAY = {"color_grading_lut": "/Game/MJOLNIR/CE/T_H3_DisplayLUT.T_H3_DisplayLUT",
-              "exposure_bias": round(math.log2(H3_DISPLAY_SCALE), 2)}
+# Halo 3 MCC's display response, which every Halo 3 frame goes through
+# (MJOLNIRMaterials T_H3_DisplayLUT, measured in the running game: per
+# channel the screen code is L^0.391 - 0.131, bending to a ceiling of 0.91
+# above 0.68). L is the game's light times its exposure: the camera FX tag
+# bounds the exposure in stops (h3_camera exposure_min and exposure_max;
+# Guardian 1.25 and 2.5) and the game moves it between them to hold the
+# screen's mean near a target. Over Guardian's ten judge views MCC's frame
+# is 2.5 times ours at 0.47 where it sits on the lower bound (open sky)
+# and 6 times in the darkest rooms, so L = 0.49 x our light x 2^stops.
+# The table is addressed by L / H3_DISPLAY_WHITE (its ceiling).
+# The exposure is Unreal's own auto exposure between the tag's bounds
+# (h3_exposure), so a Halo 3 map's masters do not cancel the camera
+# (`ExposureCancel` 0) and carry only the fixed part, H3_DISPLAY_SCALE,
+# through `DisplayGain` (h3_display_gain).
+H3_DISPLAY_WHITE = 1.5  # build_ce_materials.py h3_display_lut_rows
+H3_LIGHT_TO_MCC = 0.49
+H3_DISPLAY_SCALE = round(H3_LIGHT_TO_MCC / H3_DISPLAY_WHITE, 4)
+H3_DISPLAY = {"color_grading_lut": "/Game/MJOLNIR/CE/T_H3_DisplayLUT.T_H3_DisplayLUT"}
+# The exposure a map with no usable bounds is held at, and the one the
+# bloom knee and the haze are placed by: the middle of Guardian's range.
+H3_EXPOSURE_STOPS = 1.875
+# Unreal's exposure settings for a camera multiplier of 2^stops with the
+# physical camera off, measured in game on Guardian (2026-12-05, the
+# brightness bounds pinned together and stepped): the multiplier is
+# 2^(bias - EV), EV the metered brightness held inside the bounds. The
+# bias places the mean the meter aims for (MCC holds a frame that is free
+# to move near L = 0.065), so the bounds are the tag's stops under it.
+# With these, nine of Guardian's ten judge views drew within 0.8 to 1.33
+# of MCC's brightness, against 0.9 to 3.7 at one fixed exposure.
+H3_METER_MEAN = 0.065
+H3_METER_GREY = 0.18
+# The loader's light scale (docs/level_format.md `light_scale`, its
+# default): it draws the sun and sky this much brighter so the game's own
+# lights (muzzle flashes, headlights) keep their strength beside them. A
+# camera that adapts has to meter that scene, so the masters' light and
+# the brightness bounds go up by the same factor.
+H3_LIGHT_SCALE = 256.0
+
+
+def h3_exposure(placement):
+    """A Halo 3 map's exposure as `environment.post.auto_exposure`: the
+    camera FX tag's bounds in stops (the sky entry's `h3_camera`,
+    scenario.rs) as the brightness bounds Unreal's auto exposure moves
+    between, and the bias that puts the frame's mean where MCC's sits.
+    A map whose tag gives no usable bounds is held at one exposure."""
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    cam = (sky or {}).get("h3_camera") or {}
+    lo, hi = cam.get("exposure_min"), cam.get("exposure_max")
+    if not all(isinstance(v, (int, float)) and -4.0 <= v <= 8.0 for v in (lo, hi)) or hi < lo:
+        lo = hi = H3_EXPOSURE_STOPS
+
+    bias = round(math.log2(H3_METER_MEAN / H3_DISPLAY_WHITE / H3_METER_GREY), 3)
+
+    def ev(stops):
+        return round(bias - stops + math.log2(H3_LIGHT_SCALE), 3)
+
+    # The brightest scene takes the least exposure: Unreal's upper
+    # brightness bound is the tag's lower exposure bound.
+    return {"manual_exposure": False,
+            "auto_exposure": {"min_brightness": ev(hi), "max_brightness": ev(lo),
+                              "bias": bias,
+                              "stops": [round(lo, 3), round(hi, 3)]}}
 
 
 # The camera target (log2 screen brightness) our Halo 3 frame matches MCC's
@@ -321,14 +367,15 @@ def h3_display_gain(placement):
     gain = 1.0
     if isinstance(t, (int, float)) and H3_TARGET_RANGE[0] <= t <= H3_TARGET_RANGE[1]:
         gain = 2.0 ** ((t - H3_REFERENCE_TARGET) / 2.2)
-    return round(H3_DISPLAY_SCALE ** (-1.0 / 2.2) / gain, 4)
+    return round((H3_DISPLAY_SCALE * H3_LIGHT_SCALE) ** (-1.0 / 2.2) / gain, 5)
 
 
 def h3_bloom(placement):
     """A Halo 3 map's bloom (its camera FX, the sky entry's `h3_camera`) as
     `environment.post` keys, or nothing. Halo 3's bright pass keeps the
     light above a knee (the camera FX's `bloom_knee`, in units of its
-    display's white, which sits at H3_DISPLAY_SCALE in our exposed frame)
+    display's white, which sits at H3_DISPLAY_SCALE times the exposure in
+    our frame)
     and adds the blurred result at `bloom_gain`. Unreal's bloom left at its
     default (no threshold) hazed the whole frame instead, about a tenth of
     the light in Guardian's shade. The small share of all light Halo 3 also
@@ -338,7 +385,8 @@ def h3_bloom(placement):
     knee, gain = cam.get("bloom_knee"), cam.get("bloom_gain")
     if not all(isinstance(v, (int, float)) and 0.0 <= v <= 16.0 for v in (knee, gain)):
         return {}
-    return {"bloom": round(gain, 3), "bloom_threshold": round(knee * H3_DISPLAY_SCALE, 4)}
+    return {"bloom": round(gain, 3),
+            "bloom_threshold": round(knee * H3_DISPLAY_SCALE * 2.0 ** H3_EXPOSURE_STOPS, 4)}
 
 
 H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
@@ -404,7 +452,10 @@ def h3_haze(placement, to_ue, sun_intensity=8.0):
     t = ((sky or {}).get("h3_camera") or {}).get("target_log2")
     exposure = 2.0 ** (t - H3_REFERENCE_TARGET) if isinstance(t, (int, float)) \
         and H3_TARGET_RANGE[0] <= t <= H3_TARGET_RANGE[1] else 1.0
-    color = [max(c, 0.0) ** 2.2 * H3_HAZE_GAIN * exposure / H3_DISPLAY_SCALE for c in fog["color"]]
+    # (That fit was made with the frame at 0.47 of the light and a fixed
+    # camera. The camera now exposes the fog with everything else, so the
+    # colour goes in as light: over 0.47, times the masters' fixed part.)
+    color = [max(c, 0.0) ** 2.2 * H3_HAZE_GAIN * exposure / 0.47 * H3_DISPLAY_SCALE for c in fog["color"]]
     g = max(min(atm.get("sun_phase", 0.0) or 0.0, 0.95), 0.0)
     mie_share = luma(atm["mie"]) / max(luma(atm["mie"]) + luma(atm["rayleigh"]), 1e-9)
     amp, exponent = h3_sun_lobe(g)
@@ -2529,7 +2580,7 @@ def main():
                            if name in OCEAN_MAPS else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,
                                  "manual_exposure": True, "exposure_bias": 0.0, "local_exposure": 1.0,
-                                 **(H3_DISPLAY if source == "halo3_mcc" else {}),
+                                 **({**H3_DISPLAY, **h3_exposure(placement)} if source == "halo3_mcc" else {}),
                                  **(h3_bloom(placement) if source == "halo3_mcc" else {})}},
         "blam": {
             "clear": ({**blank["blam"]["clear"],
@@ -2577,6 +2628,7 @@ def main():
             for mat in item.get("materials") or []:
                 if isinstance(mat, dict) and "/Game/MJOLNIR/CE/M_CE_" in str(mat.get("parent", "")):
                     mat.setdefault("scalars", {})["DisplayGain"] = gain
+                    mat["scalars"].setdefault("ExposureCancel", 0.0)
     if "koth" in objective_modes:
         level["koth_hills"] = hill_list(objectives)
     if "race" in objective_modes:
