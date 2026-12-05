@@ -15,7 +15,7 @@ findings in [re/ai_in_multiplayer.md](re/ai_in_multiplayer.md) and pairs with
 | Subsystem | `c_survival_game_engine` (`0x9b1f78`, vtable `0x845388`, 112 slots), `c_game_engine_survival_variant` (`0x9d0` B, `0x2c2f710`), Survival runtime globals (`[TLS+0x38]+0x1bc`, `0x19c` B), active skulls (`0x14f7428`), `fire team` array (`TLS+0x138`), and AI placement/allegiance/team gates (`0xfd810`, `0x1c3790`, `0x5f87bf`) |
 | Tag data | `survival_mode_globals` (`smdt`, index 116), `wave_template` (`wave`, index 77), `squad_template` (`sqtm`, index 75), `character` (`char`, index 70), `skull_globals` (`skug`, index 62), `firefight levels` (`0x322eff`, 64 max) |
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/survival/` (`rvas.rs`, `engine.rs`, `ai_gates.rs`), `native/lobby/mjolnir_lobby.c` |
+| Our code | `crates/blam-sim/src/survival/` (`rvas.rs`, `engine.rs`, `ai_gates.rs`, `runtime.rs`), `native/lobby/mjolnir_lobby.c` |
 | Tools | `cargo test -p blam-sim`, `mjolnir live objects`, `mjolnir live arrays` |
 | Status | Full CU4 static trace of all 18 Survival-specific vtable methods, the `0x19c`-byte Survival globals block (`team_lives[8]`, waves/sets, 16-player state, score multiplier, 2-team Generator Defense/Versus records), 2-bit Survival network replication (`0x29fc7b`), 56/57 live `survival_mode_*` HaloScript functions, 11/11 live `ai_place*` functions, and all MP AI gates; clean-room Rust model implemented and unit-tested in `crates/blam-sim`. |
 
@@ -184,6 +184,10 @@ The clean-room Rust model lives in `crates/blam-sim/src/survival/`:
 - `ai_gates.rs`: `GameOptionsMode` (`Campaign = 1`, `Survival = 2`,
   `Multiplayer = 3`), `allows_ai_place_in_stock_cu4`, `UnitTeamPair`
   (`#[repr(C)]`), and `evaluate_ai_perception_hostility` matching `0x7ade0`.
+- `runtime.rs`: executable `FirefightRuntime`, `FirefightConfig`,
+  `FirefightPhase`, and `SurvivalSkull` wave/round/set/bonus-round state
+  machine with `team_lives[8]`, `allows_survival_respawn`, dirty bits `38`/`39`,
+  and MSB-first `BitWriter`/`BitReader` replication encode/apply.
 
 Verify with:
 
@@ -209,6 +213,9 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update)**: Added executable Firefight wave/round/set/skull
+  state machine and dirty-bit `38`/`39` bitstream sync in
+  `crates/blam-sim/src/survival/runtime.rs`.
 - **2026-12-05**: Promoted Survival (Firefight) and Multiplayer AI to a formal
   CU4 engine reference article; traced all 18 Survival vtable overrides, the
   `0x19c`-byte Survival globals block, dirty bits `38`/`39` network

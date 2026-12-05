@@ -7,6 +7,7 @@
 
 pub mod ai_gates;
 pub mod engine;
+pub mod runtime;
 pub mod rvas;
 
 pub use ai_gates::{
@@ -20,3 +21,4 @@ pub use engine::{
     SURVIVAL_ENGINE_INDEX, SURVIVAL_GLOBALS_SIZE, SURVIVAL_MAX_TEAMS, SURVIVAL_OVERRIDE_COUNT,
     SURVIVAL_VARIANT_INFINITE_LIVES_OFFSET, SURVIVAL_VARIANT_SIZE, SURVIVAL_VTABLE_OVERRIDES,
 };
+pub use runtime::{FirefightConfig, FirefightPhase, FirefightRuntime, SurvivalSkull};

@@ -18,7 +18,7 @@ Reach armor abilities** (`0x204` B datum and all **24 compiled
 | Subsystem | `weapon` (`0xd6f180`, `0x5beab0`/`0x5c1090`/`0x5cf8fa`), `projectile` (`0xa51a80`, `0x645450`/`0x645950`/`0x646f53`/`0x64ce90`), `damage` (`0x65cf00`/`0x5b8cb0`/`0x66f1f0`/`0x672ed0`/`0x679560`), and `equipment` (`0xd6f390`, `0x5d7cd0`/`0x5d8160`/`0x5da390`/`0x5daa90`) |
 | Tag data | `weapon` (`weap`), `projectile` (`proj`), `damage_effect` (`jpt!`, 16 flags at `0xa6a930`), `equipment` (`eqip`, 24 `global_equipment_type_flags` at `0xa510d0` and `equipment_type_*_block` definitions at `0x8c60a0..0x8c8020`), and `model` (`hlmt`) damage sections |
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/combat/` (`rvas.rs`, `damage.rs`, `equipment.rs`) |
+| Our code | `crates/blam-sim/src/combat/` (`rvas.rs`, `damage.rs`, `equipment.rs`, `runtime.rs`) |
 | Tools | `cargo test -p blam-sim` |
 | Status | Full CU4 static trace of `weapon`/`projectile`/`equipment` object-type callback tables, `0x220`-byte `damage_data_new` (`0x65cf00`), exact deterministic LCG damage roll in `object_cause_damage` (`0x5b8cb0`), all 16 `jpt!` damage-effect flags (`0xa6a930`), weapon barrel → projectile → impact → damage call graph, and all 24 compiled Reach equipment / armor-ability flag bits (`0xa510d0`) + live `equipment_has_active_type` (`0x5da390`); clean-room Rust model implemented and unit-tested in `crates/blam-sim`. |
 
@@ -191,6 +191,12 @@ The clean-room Rust model lives in `crates/blam-sim/src/combat/`:
 - `equipment.rs`: `EquipmentTypeFlag` (all 24 Reach equipment / armor-ability
   flags `0..=23` from `0xa510d0`), `EQUIPMENT_TYPE_SPECS`, and
   `EquipmentDeactivationFlags`.
+- `runtime.rs`: executable `WeaponSlotState` (battery/heat/ammo/ROF/reload
+  state machine with Assault Rifle and Rocket Launcher presets),
+  `ActiveProjectile` ballistic/collision/expiration/splash stepping,
+  `EquipmentLoadout` (JetPack, Sprint, and Armor Lock energy/activation
+  runtime), and `evaluate_area_damage_candidates` preserving CU4's 64-object
+  shortlist cap.
 
 Verify with:
 
@@ -212,6 +218,9 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update)**: Added executable weapon, projectile, 64-object area
+  damage shortlist, and Reach armor-ability runtime in
+  `crates/blam-sim/src/combat/runtime.rs`, wired into `sim_core::SimulationWorld`.
 - **2026-12-05**: Full CU4 static trace of `weapon`, `projectile`, `damage`,
   and `equipment` subsystems (`0xd6f180`, `0xa51a80`, `0xd6f390`), `damage_data_new`
   (`0x65cf00`), deterministic LCG damage roll (`0x5b8cb0`), all 16 `jpt!` flags

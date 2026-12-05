@@ -11,8 +11,8 @@
 //! `docs/engine_haloscript.md`, `docs/engine_combat_weapons.md`,
 //! `docs/engine_physics_vehicles.md`, `docs/engine_audio_effects.md`,
 //! `docs/engine_chud_profiles.md`, `docs/engine_animation.md`,
-//! `docs/engine_ai_behavior.md`, and `docs/engine_collision_devices_cinematics.md`
-//! into executable, compiler-checked Rust:
+//! `docs/engine_ai_behavior.md`, `docs/engine_collision_devices_cinematics.md`,
+//! and `docs/engine_sim_core.md` into executable, compiler-checked Rust:
 //!
 //! - Exact CU4 binary pins and verified RVAs ([`build_pin`], [`sandbox::rvas`],
 //!   [`multiplayer::rvas`], [`replication::rvas`], [`bridge::rvas`],
@@ -158,6 +158,9 @@ pub enum SimError {
 
     #[error("editor request buffer address must be 2-byte aligned for Request 5")]
     UnalignedRequestBuffer,
+
+    #[error("invalid replication packet field '{field}' value {value}")]
+    InvalidPacketField { field: &'static str, value: u64 },
 }
 
 pub type Result<T> = std::result::Result<T, SimError>;

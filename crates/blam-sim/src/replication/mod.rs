@@ -7,6 +7,7 @@
 //! `docs/engine_network_drops.md`.
 
 pub mod drops;
+pub mod engine;
 pub mod entities;
 pub mod events;
 pub mod messages;
@@ -15,6 +16,9 @@ pub mod rvas;
 pub use drops::{
     ChannelCloseReason, CongestionState, InactivityAction, SimulationViewMode,
     SimulationViewStateMachine, SimulationViewType, ViewKillReason, evaluate_world_inactivity,
+};
+pub use engine::{
+    ReplicatedEntityDelta, ReplicatedSimEvent, ReplicationPacket, ReplicationViewSession,
 };
 pub use entities::{SimulationEntitySpec, SimulationEntityType, SIMULATION_ENTITIES};
 pub use events::{SimulationEventSpec, SimulationEventType, SIMULATION_EVENTS};

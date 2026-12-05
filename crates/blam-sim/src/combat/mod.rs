@@ -8,6 +8,7 @@
 
 pub mod damage;
 pub mod equipment;
+pub mod runtime;
 pub mod rvas;
 
 pub use damage::{
@@ -19,4 +20,8 @@ pub use damage::{
 pub use equipment::{
     equipment_deactivation_flags, equipment_has_type, EquipmentTypeFlag, EquipmentTypeSpec,
     EQUIPMENT_TAG_TYPE_FLAGS_OFFSET, EQUIPMENT_TYPE_COUNT, EQUIPMENT_TYPE_SPECS,
+};
+pub use runtime::{
+    evaluate_area_damage_candidates, ActiveProjectile, AreaDamageCandidate, AreaDamageHit,
+    EquipmentLoadout, WeaponSlotState,
 };
