@@ -334,6 +334,13 @@ pub fn convert(sh: &Shader, st: &mut dyn Stager) -> Converted {
     s["h3_group"] = json!(sh.group);
     s["h3_options"] = json!(sh.options.iter().map(|(c, o)| json!([c, o])).collect::<Vec<_>>());
     s["h3_blend_mode"] = json!(sh.blend_mode);
+    // The atmosphere it is drawn through, when it does not take the
+    // view's: its own setting (bit 1) or none (bit 0).
+    if sh.method_flags & 2 != 0 {
+        s["h3_atmosphere"] = json!({"setting": sh.atmosphere});
+    } else if sh.method_flags & 1 != 0 {
+        s["h3_atmosphere"] = json!({"off": true});
+    }
     s["h2_material"] = json!(sh.material);
     // How much of the light a lit material model scatters diffusely (the
     // rest is its specular and reflection): what lights a sky surface's
