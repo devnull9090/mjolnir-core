@@ -41,7 +41,7 @@ We'll start with Team Slayer on Lockout, then Blood Gulch CTF, Containment and D
 9. **Death Island keeps its weapons.** At the start of a match, the weapons, vehicles and equipment should all be there. About a third used to vanish in the first moment. The shotgun on the hillside should be lying on the ground, not gone.
 10. **Pelican Warfare with a far-away host.** In warmup, everyone should stand on a spot of their own on the court at the top base, not stacked on one point. Jump from the Pelican and open your parachute: it should slow you, and you should land alive. If your connection to the host is poor, the host may fly your descent for you; you can't steer while it does. Tell us if you die under an open canopy.
 11. **Pelican Warfare from base.** After dying, move off your spot at base, or get into a vehicle. The next Pelican should leave without you. Stand still and it should take you. Killing Covenant should give no medals and no lines in the feed.
-12. **Starting the game.** The game should go from launch to the main menu in about seven seconds with no key to press. The first match of the night should load without a one-second freeze as it starts.
+12. **Starting the game.** The main menu should open about seven seconds after the title screen appears, with no key to press. The first match of the night should load without a one-second freeze as it starts.
 
 Weekly update 5's list still stands for anything we didn't reach last week. It's in [weekly update 5](/blog/weekly-update-5).
 
@@ -71,7 +71,7 @@ Changing team during a match is not in yet. The TAB board also got team totals f
 
 ## Halo 2 maps: things to destroy, and explosions that hurt
 
-Halo 2's maps had props players could destroy. Our conversions had turned them into plain scenery. Nine maps got them back on Wednesday:
+Halo 2's maps had props players could destroy. Our conversions had turned them into plain scenery. Nine maps got them back this week:
 
 - **Lockout:** power modules burst and are left charred.
 - **Midship:** five batteries explode, hurt players close by and set off a battery beside them.
@@ -114,7 +114,7 @@ The same work found pickups on slopes that started partly inside the ground, whe
 
 ## Straight to the menu, and no freeze on the first match
 
-- **No more PRESS ENTER TO START.** The game goes from launch to the main menu in about seven seconds without a key press. Sign-in errors still wait for you. To keep the title screen, open MJOLNIRLobby's Settings in the launcher's My Mods and turn off **Skip the title screen** ([0.64.0](/changelog/mods/0.64.0)).
+- **No more PRESS ENTER TO START.** The main menu opens about seven seconds after the title screen appears, without a key press. Sign-in errors still wait for you. To keep the title screen, open MJOLNIRLobby's Settings in the launcher's My Mods and turn off **Skip the title screen** ([0.64.0](/changelog/mods/0.64.0)).
 - **The first match doesn't freeze.** The first match after starting the game froze for about a second as it loaded: 1041 ms on a host's PC. The HUD now loads its parts in the main menu, where it takes a few milliseconds ([0.65.1](/changelog/mods/0.65.1)).
 - **The launcher finds its own updates.** A launcher left open since before a release said everything was up to date until you restarted it. Check again now asks about the launcher too, and an open launcher checks by itself once an hour ([launcher 0.27.1](/changelog/launcher/0.27.1)).
 
@@ -122,7 +122,7 @@ The same work found pickups on slopes that started partly inside the ground, whe
 
 **MJOLNIRHudColor** is a new optional mod that recolors the game's HUD and menus while you play. Install it from My Mods in the launcher; it also has a [hub page](/mods/mjolnir-hud-color). It has six presets, or pick any color. Press F5 in game to step through the presets. Warning colors and your accessibility settings are left alone ([0.63.0](/changelog/mods/0.63.0)).
 
-It's also the first mod to use the launcher's new **Settings** panel. A script mod that declares settings gets a Settings button on its card in My Mods, with color pickers, dropdowns, toggles and sliders, and no launcher work from its author. Your choices are kept outside the mod's folder, so updating a mod doesn't reset them ([launcher 0.27.0](/changelog/launcher/0.27.0)).
+It uses the launcher's new **Settings** panel. A script mod that declares settings gets a Settings button on its card in My Mods, with color pickers, dropdowns, toggles and sliders, and no launcher work from its author. Your choices are kept outside the mod's folder, so updating a mod doesn't reset them ([launcher 0.27.0](/changelog/launcher/0.27.0)).
 
 ![MJOLNIRHudColor's settings in the launcher's My Mods](/docs-images/mod-settings/my-mods-hud-color.png)
 
