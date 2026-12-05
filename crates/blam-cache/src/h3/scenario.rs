@@ -556,6 +556,11 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
             v["render_model"] = json!(render);
             v["collision_model"] = json!(collision);
             v["physics_model"] = json!(physics);
+            // The lights the object carries (crate::h3::dynamic_light).
+            let (lights, _) = crate::h3::dynamic_light::attached(p.object.root);
+            if !lights.is_empty() {
+                v["lights"] = json!(lights.iter().map(|l| l.json()).collect::<Vec<_>>());
+            }
             v
         };
         match def.kind {

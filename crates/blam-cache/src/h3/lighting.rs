@@ -34,6 +34,7 @@
 //! direction `(-c3, -c1, c2)`.
 
 use crate::h3::bitmap;
+use crate::h3::dynamic_light::Simple;
 use crate::h3::{Cache, Group, RStruct, ResourceView};
 use crate::Error;
 
@@ -377,17 +378,22 @@ fn edge_distance(p: [[f32; 2]; 3], q: [f32; 2]) -> f32 {
 /// interpolated across it, the texel's irradiance for that normal.
 pub struct AtlasPage<'a> {
     light: &'a Light,
+    /// The simple lights placed objects carry (`dynamic_light`), which the
+    /// engine adds to the lightmap's light surface by surface: they go
+    /// into the page with it, each texel's by where it is in the world.
+    lamps: &'a [Simple],
     /// Per texel: summed irradiance (rgb), weight, and summed bump term
     /// for the unbumped surface (`bump_light`).
     sum: Vec<[f32; 5]>,
 }
 
 impl<'a> AtlasPage<'a> {
-    pub fn new(light: &'a Light) -> Self {
-        AtlasPage { light, sum: vec![[0.0; 5]; light.width * light.height] }
+    pub fn new(light: &'a Light, lamps: &'a [Simple]) -> Self {
+        AtlasPage { light, lamps, sum: vec![[0.0; 5]; light.width * light.height] }
     }
 
-    pub fn triangle(&mut self, uv: [[f32; 2]; 3], n: [[f32; 3]; 3]) {
+    /// A triangle by its lightmap coordinates, normals and world positions.
+    pub fn triangle(&mut self, uv: [[f32; 2]; 3], n: [[f32; 3]; 3], at: [[f32; 3]; 3]) {
         let (w, h) = (self.light.width as f32, self.light.height as f32);
         let p: [[f32; 2]; 3] = uv.map(|t| [t[0] * w - 0.5, t[1] * h - 0.5]);
         let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
@@ -425,7 +431,16 @@ impl<'a> AtlasPage<'a> {
                 let nn: [f32; 3] = std::array::from_fn(|k| bary[0] * n[0][k] + bary[1] * n[1][k] + bary[2] * n[2][k]);
                 let l = (nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]).sqrt().max(1e-6);
                 let nn = nn.map(|v| v / l);
-                let e = irradiance(sh, nn);
+                let mut e = irradiance(sh, nn);
+                if !self.lamps.is_empty() {
+                    let q: [f32; 3] = std::array::from_fn(|k| bary[0] * at[0][k] + bary[1] * at[1][k] + bary[2] * at[2][k]);
+                    for lamp in self.lamps {
+                        let l = lamp.irradiance(q, nn);
+                        for k in 0..3 {
+                            e[k] += l[k];
+                        }
+                    }
+                }
                 let flat = bump_light(sh, nn).2;
                 let s = &mut self.sum[t];
                 for k in 0..3 {
@@ -650,12 +665,20 @@ impl VertexPage {
         VertexPage { width: Self::CELLS_PER_ROW * 2, height: (rows * 2).next_power_of_two(), cells: Vec::with_capacity(triangles) }
     }
 
-    /// Add a triangle from its three vertices' coefficients and (world)
-    /// normals; the lightmap coordinate of each of its corners.
-    pub fn triangle(&mut self, sh: [&Sh; 3], n: [[f32; 3]; 3]) -> [[f32; 2]; 3] {
+    /// Add a triangle from its three vertices' coefficients, (world)
+    /// normals and positions, with the simple lights that reach them
+    /// (`AtlasPage`'s `lamps`); the lightmap coordinate of each of its
+    /// corners.
+    pub fn triangle(&mut self, sh: [&Sh; 3], n: [[f32; 3]; 3], at: [[f32; 3]; 3], lamps: &[Simple]) -> [[f32; 2]; 3] {
         let k = self.cells.len();
         let corner = |j: usize| -> [[f32; 4]; 3] {
-            let e = irradiance(sh[j], n[j]);
+            let mut e = irradiance(sh[j], n[j]);
+            for lamp in lamps {
+                let l = lamp.irradiance(at[j], n[j]);
+                for c in 0..3 {
+                    e[c] += l[c];
+                }
+            }
             // What the bump term leaves of the unbumped surface, divided
             // back out (in the page's own gamma terms, as `AtlasPage` does).
             let flat = bump_light(sh[j], n[j]).2.clamp(0.25, 1.0);

@@ -493,6 +493,47 @@ def h3_object_lighting(ground, probes, centre, radius, base_colour, page_name, t
     return light, "probe"
 
 
+def h3_simple_lights(placement):
+    """The simple lights Halo 3's placed objects carry (blam-cache h3
+    dynamic_light: a `light` tag on an attachment, flag bit 0 clear, a
+    sphere), in
+    the world: position (glTF metres), colour times intensity, radius and
+    the simple light intensity (world units)."""
+    out = []
+    for e in placement["entries"]:
+        for l in e.get("lights") or []:
+            h3 = l.get("h3")
+            if not h3 or int(h3.get("flags", 0)) & 1 or int(h3.get("type", 0)) != 0:
+                continue
+            r = ce_rotation(*e.get("rot", [0, 0, 0]))
+            out.append({
+                "pos": ce_to_gltf(l.get("offset") or [0, 0, 0]) @ r.T + ce_to_gltf(e["pos"]),
+                "colour": np.asarray(l.get("color_rgb") or [0, 0, 0], dtype=np.float64) * float(l.get("intensity") or 0.0),
+                "radius": float(l.get("radius") or 0.0),
+                "simple": float(h3.get("simple") or 0.0),
+            })
+    return out
+
+
+def h3_simple_light(lights, pos, nrm):
+    """What each vertex takes from the simple lights, on the scale of the
+    lightmap's irradiance (the engine adds a light to that over pi before
+    the albedo): colour x (R^2 - d^2) / (R^2 (s + d^2)) x max(N.L, 0.05),
+    nothing at the radius R or beyond; no shadow. As blam-cache's
+    dynamic_light `Simple::irradiance`, which lights the level's pages."""
+    e = np.zeros((len(pos), 3))
+    for l in lights:
+        to = (l["pos"][None, :] - pos) / WU_TO_M
+        d2 = np.sum(to * to, axis=1)
+        r2 = l["radius"] ** 2
+        if r2 <= 0.0:
+            continue
+        facing = np.maximum(np.sum(to * nrm, axis=1) / np.sqrt(np.maximum(d2, 1e-12)), 0.05)
+        reach = np.minimum((r2 - d2) / (r2 * (l["simple"] + d2)), 1.0 / max(l["simple"], 1e-6))
+        e += math.pi * (np.where(d2 < r2, reach, 0.0) * facing)[:, None] * l["colour"][None, :]
+    return e
+
+
 def texel_of(texel, name):
     """The first texel of a page by its file name (`texel` reads pages by
     index; the flat page is one colour)."""
@@ -663,6 +704,9 @@ def main():
         write_occluders(a.staging, placement, a.occluders)
     if a.lights:
         write_lights(placement, a.lights)
+    simple_lights = h3_simple_lights(placement)
+    if simple_lights:
+        print(f"  {len(simple_lights)} simple light(s) on placed objects")
     out = list(bsp)
     decals = decal_prims(placement.get("decals") or [], bsp, shaders)
     if decals:
@@ -797,7 +841,18 @@ def main():
                 # face of an object in Sandbox's sun drew at the ceiling
                 # over the peak, about half), on the page's gamma, since
                 # the master multiplies the two there.
-                lit = [h3_light(q["nrm"]) for q in prims]
+                lit = [h3_light(q["nrm"]) + h3_simple_light(simple_lights, q["pos"], q["nrm"]) for q in prims]
+                # Each vertex's own light, as it is, beside the texel and
+                # the share (the mesh's third and fourth coordinates: red
+                # and green, then blue and a 2 that marks them): a simple
+                # light reddens the faces turned to it and the floor's
+                # bounce the ones turned down, which one colour an object
+                # cannot say. The masters draw these where the mesh has
+                # them, the texel and share where it does not (a turning
+                # machine's, built without them).
+                for q, c in zip(prims, lit):
+                    q["uv2"] = c[:, :2].copy()
+                    q["uv3"] = np.stack([c[:, 2], np.full(len(c), 2.0)], axis=1)
                 top = np.maximum(np.max(np.concatenate(lit), axis=0), 1e-6)
                 peak = np.clip(h3_page_peak(top), 1e-3, 1.0)
                 shown = h3_page_light(np.round(peak * 255.0) / 255.0 * 0.8660254, True)
@@ -1425,6 +1480,7 @@ def write_lights(placement, path):
                 "radius": float(l.get("radius") or 0.0),
                 "falloff_angle": float(l.get("falloff_angle") or 0.0),
                 "cutoff_angle": float(l.get("cutoff_angle") or 0.0),
+                **({"h3": l["h3"]} if l.get("h3") else {}),
             })
     json.dump({"lights": out}, open(path, "w", encoding="utf-8"), indent=1)
     print(f"{len(out)} placed light(s) -> {path}")

@@ -272,6 +272,51 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   profiles)`. The brightness ratio is the volume's f32 at +0x48 (2 on
   Guardian's man cannon), the profile distance one over the density. The
   staged cards carry the profile length; the master shortens them.
+- **Lights on placed objects.** An object tag's attachments (+0xBC, 0x20
+  each: the reference, the marker's string id at +0x10, the string ids
+  of the object functions that scale it at +0x18 and +0x1C) can hold a
+  `light` tag. Sandbox's two base lights are crates with no model and
+  one such attachment, red at one base and blue at the other, and they
+  are what turns the Forge blocks and the ground near each base orange
+  or blue. The light: u32 flags, i16 type at +0x04 (0 a sphere, 1 a
+  frustum), f32 radius at +0x08, near, far and field of view after it,
+  the colour at +0x18 and the intensity at +0x3C (each an input's string
+  id, then function data at +0x10: a constant's scalar at byte 4, a
+  colour's bytes blue, green, red at byte 4), the gel bitmap at +0x60,
+  the simple light intensity at +0x70 and the duration at +0x7C. A light
+  whose flags leave bit 0 clear is one of the engine's simple lights:
+  MCC's compiled pixel shaders loop over them in the surface's own pass
+  and add each to the lightmap's light over pi, before the albedo. With
+  C the colour times the intensity, s the simple light intensity, R the
+  radius and d the distance, a sphere gives
+  `C (R^2 - d^2) / (R^2 (s + d^2)) max(N.L, 0.05)`, nothing at R or
+  beyond, with no shadow and no conversion of the colour. Sandbox's red
+  light is colour 255 39 11, intensity 50, radius 100 world units, s 1.
+  `dynamic_light.rs` reads them: the stager adds the sphere lights on
+  scenery and crates to the atlas and per-vertex light pages (pi times
+  the above, the pages being irradiance), and each placed object's entry
+  in `placement.json` lists its lights, which `merge_ce_scene.py` adds
+  to every placed object's vertices. That light does not fit the object
+  page's one texel and incident direction (it changes across one block),
+  so an object's whole light, probe and bounce and lights, is written per
+  vertex in linear light in its third and fourth texture coordinates,
+  and the masters draw from those (`ObjLightRG`, `ObjLightB`, the second
+  of the last pair 2 where they are written). Left out: a light with a
+  duration (an effect's flash), one whose colour or intensity follows a
+  function, one its attachment scales by an object function (headlights,
+  muzzle flashes, engine glows), frustum lights, lights with a pass of
+  their own (bit 0 set, with shadows and gels; Zanzibar's three hinge
+  spots), and lights on machines, which would have to move with them.
+  Of the 27 MCC maps, Sandbox places two such lights and Rat's Nest one (a
+  flare). Players, weapons and vehicles do not take these lights, their
+  specular is not drawn, and the glowing orbs MCC shows at the lights
+  are not staged. On Sandbox the view from the red base towards its
+  light went from 0.57 of MCC's brightness to 1.03 (linear, mean of the
+  frame's middle), the blocks' tops beside it from 0.53 to 1.14 and the
+  base seen from above from 0.81 to 1.13. The face of the pillar behind
+  the spawn takes the red (0.058 added to its red in linear light, where
+  MCC's share of red over its green and blue says 0.049) but its light
+  without the lamp is 2.4 times MCC's, as it was before.
 - **Effect part frames.** An effect part (0x60 bytes) is placed at its
   location's frame, moved by its offset (+0x44) and turned by its yaw
   (+0x50) and pitch (+0x54) in that frame. Two location names are not
@@ -1066,8 +1111,12 @@ object or scenario input or range is not driven by time and stays still.
   object in Sandbox's sun drew at about half. Guardian's five views did
   not move (its lift's pedestal draws as before); 16 of its 26 objects
   stand on surfaces lit per vertex and take the flat fallback, where
-  the engine reads that surface's per-vertex probe. Not staged: baked scenery and machine probes and
-  air probes (`sLdT` holds them; the engine prefers them to the cast),
+  the engine reads that surface's per-vertex probe. Not staged: baked scenery probes
+  (`sLdT` +0x28, 0x50 each: the placement's object id, then a dominant
+  direction, a dominant colour and 27 coefficients as half floats; on
+  Sandbox one for each of its 115 scenery placements, its Forge blocks
+  being crates and taking the cast; the engine prefers a baked probe to
+  the cast),
   the engine's other ray patterns, its per-type minimum brightness, and
   the dominant light for an object's specular. The floor's diffuse colour
   is the mean of its base map, in linear light. Sandbox as a whole

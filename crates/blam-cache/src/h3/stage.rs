@@ -715,7 +715,13 @@ fn stage_render(
         let path = dir.join(ATLAS_PROBES);
         std::fs::write(&path, bytes).map_err(|e| Error::Io(path.clone(), e))?;
     }
-    let mut atlas = light.as_ref().filter(|_| has_atlas).map(lighting::AtlasPage::new);
+    // The simple lights the placed objects carry, added to the pages'
+    // light where they fall (crate::h3::dynamic_light).
+    let lamps = crate::h3::dynamic_light::placed(cache);
+    if !lamps.is_empty() {
+        notes.push(format!("{} simple light(s) on placed objects, added to the light pages", lamps.len()));
+    }
+    let mut atlas = light.as_ref().filter(|_| has_atlas).map(|l| lighting::AtlasPage::new(l, &lamps));
     let mut vpage = (vertex_triangles > 0).then(|| lighting::VertexPage::new(vertex_triangles));
 
     let mut order: Vec<(usize, usize)> = Vec::new();
@@ -728,7 +734,11 @@ fn stage_render(
         for (part, s) in drawn_parts(mesh) {
             if let (PAGE_ATLAS, Some(a)) = (page, atlas.as_mut()) {
                 for t in mesh.triangles(&part) {
-                    a.triangle(t.map(|i| mesh.lightmap_uv[i as usize]), t.map(|i| mesh.vertices[i as usize].normal));
+                    a.triangle(
+                        t.map(|i| mesh.lightmap_uv[i as usize]),
+                        t.map(|i| mesh.vertices[i as usize].normal),
+                        t.map(|i| mesh.vertices[i as usize].position),
+                    );
                 }
             }
             if !prims.contains_key(&(s, page)) {
@@ -775,7 +785,11 @@ fn stage_render(
                 (PAGE_ATLAS, Some(InstanceLight::Atlas(Some(uv)))) => {
                     if let Some(a) = atlas.as_mut() {
                         for t in mesh.triangles(&part) {
-                            a.triangle(t.map(|i| uv[i as usize]), t.map(|i| frame.dir(mesh.vertices[i as usize].normal)));
+                            a.triangle(
+                                t.map(|i| uv[i as usize]),
+                                t.map(|i| frame.dir(mesh.vertices[i as usize].normal)),
+                                t.map(|i| frame.point(mesh.vertices[i as usize].position)),
+                            );
                         }
                     }
                     let uv1 = match light.as_ref() {
@@ -789,7 +803,8 @@ fn stage_render(
                     let mut cell = |t: [u32; 3]| {
                         let n = t.map(|i| frame.dir(mesh.vertices[i as usize].normal));
                         let sh = t.map(|i| &sh[i as usize]);
-                        let lm = page.triangle(sh, n);
+                        let at = t.map(|i| frame.point(mesh.vertices[i as usize].position));
+                        let lm = page.triangle(sh, n, at, &lamps);
                         (lm, std::array::from_fn(|k| incident(sh[k], n[k])))
                     };
                     add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::PerTriangle(&mut cell));
