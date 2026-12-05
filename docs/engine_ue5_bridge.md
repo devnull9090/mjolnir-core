@@ -59,11 +59,14 @@ runtime **[traced]**:
   137 compiled tag groups (`0x9aa460` via `0x3b740`) and all 15 string-id
   namespaces (`0x81fca0` via `0x3bac0`) and pushes them to `Host[36]` (`+0x120`,
   stubbed to a no-op vtable `exe+0xc10e7d8` in shipping builds) **[traced]**.
-- **Object type registration**: `0x3b820` pushes 12+ Blam object fourCCs
-  (`bipd`, `vehi`, `weap`, `eqip`, `term`, `proj`, `scen`, `mach`, `ctrl`,
-  `ssce`, `bloc`, `crea`, `gint`, `efsc`) to `Host[38]` (`+0x130`,
-  `exe+0xc10fa18`) so UE5's actor spawner maps Blam object classes to Unreal
-  representation classes **[traced]**.
+- **Object type registration**: `0x3b820` pushes all 20 Blam engine type fourCCs
+  — the 14 `g_object_type_definitions` (`bipd`, `vehi`, `weap`, `eqip`, `term`,
+  `proj`, `scen`, `mach`, `ctrl`, `ssce`, `bloc`, `crea`, `gint`, `efsc`) plus 6
+  auxiliary categories (`effe`, `snd!`, `lsnd`, `scmb`, `cine`, `drdf`) — to
+  `Host[38]` (`+0x130`, `exe+0xc10fa18`) so UE5's actor spawner maps Blam classes
+  to Unreal representation classes. See
+  [World state, datum tables, and UE5 actor sync](engine_world_sync.md)
+  **[traced]**.
 - **Live tag reflection (`RuntimeInstance`)**: `Primary[2]` allocates a
   `0x488`-byte `RuntimeInstance` (`dll+0x9b00`) returned to
   `FBlamEngineLauncher + 0x1d0`, exposing `ITagDatabase` (`+0x10`, 24-slot
@@ -218,9 +221,9 @@ in FIFO order **[traced]**.
     (`0x2c3b078`, `0x2c3b07c`, `0xa29744`).
   - `4`: Atomic `xchg` flag at `0x97c180`.
 - **Category 4 (`0xe5f0`, Saved Film / Theater, gated on `0x20a730`)** **[traced]**:
-  - `0`: Set theater playback speed (`0x2149f0`).
-  - `1`: Toggle pause / single-step (`0x215050`).
-  - `2`: Change theater camera / control mode (`0x214d50`).
+  - `0`: Set theater playback speed (`0x2149f0`, clamped to `[0.0, 3.0]` via `dll+0x8f2c54`).
+  - `1`: Toggle pause / single-step (`0x215050` → `0x215af0`).
+  - `2`: Seek to target film tick (`0x214d50` → `0x38a2e0` keyframe lookup → `dll+0x13d4420`). See [Saved Film and Theater engine](engine_theater.md).
 
 ### Blam → UE5 Host Interface (`IBlamEngineHost`, `exe+0x0c1657b0`, 47 slots)
 
@@ -267,7 +270,7 @@ returning sub-interface pointers **[traced]**.
 | 26 | `+0x0d0` | `0x7ba1780` | `launcher + 0x98` | — | **World / BSP / Lighting Batch Snapshot** — published by `0x1af3d6` → `0x19f90` / `0x1a2e0`. | traced |
 | 27 | `+0x0d8` | `0x7ba1790` | `launcher + 0xf0` | `exe+0xc150650` (4 slots) | **SaveGame / Checkpoint Storage** — 13 sites across 6 functions (`0x19d400`, `0x19d730`, `0x19df80`, `0x1ef7a0`, `0x2fbb90`). | traced |
 | 28 | `+0x0e0` | `0x7ba17a0` | `launcher + 0x40` | — | **Checkpoint / World-Reset Sync Notifier** — 5 functions via `0xcdc0` (`0x19d400`, `0x19d730`, `0x19df80`, `0x1ad9f0`, `0x4fe580`). | traced |
-| 29 | `+0x0e8` | `0x7ba17b0` | `launcher + 0x50` | — | **Per-Frame Double-Buffered State Snapshot Root** — `0x1af290` acquires write buffer, fills via `0x00ce50`, and commits swap; also reset on `0x20d5d0`. | traced |
+| 29 | `+0x0e8` | `0x7ba17b0` | `launcher + 0x50` | — | **Per-Frame Double-Buffered State Snapshot Root** — `0x1af290` acquires write buffer, fills via `0x00ce50` (including all 20 object/unit/item/device/projectile slots in `0x11d20` and `+0xc0/+0xc8` in `0x1bf50`), and commits swap; also reset on `0x20d5d0`. See [World state, datum tables, and UE5 actor sync](engine_world_sync.md). | traced |
 | 30 | `+0x0f0` | `0x7ba17c0` | `launcher + 0xa8` | `exe+0xb138df8` | **Player Profile & Control Bindings** — `0xe670` (cmd `3/0`), `0x45edf0`, `0x46ec20`. | traced |
 | 31 | `+0x0f8` | `0x7ba17f0` | `[launcher + 0x50] + 0x1330` | — | **Camera & HUD Snapshot Buffer** — written at `0x00cea8` → `0x1abd0`. | traced |
 | 32 | `+0x100` | `0x7ba1800` | `launcher + 0xc8` | `exe+0xc14b958` (6 slots) | **Raw Input / Mouse / Gamepad** — `0x1a870`, `0x1a8f20`. | traced |
@@ -281,7 +284,7 @@ returning sub-interface pointers **[traced]**.
 | 40 | `+0x140` | `0x7ba1870` | `exe+0x7b7dfc0() + 0x38` | — | **Map GUID / Scenario Path Registry** — `dll+0x101f0`, `0x32345e..0x323fc6` (resolves `DT_Scenarios` map GUIDs to scenario paths). | traced |
 | 41 | `+0x148` | `0x7ba1890` | `launcher + 0x180` | ctor `exe+0x7b32060` | **PlayFab / Online Session & Network Transport** — 11 sites across 9 functions (`0xf4b0`, `0x1c230`, `0x205cc0`, `0x4baf10`, `0x4d10c0..0x4d17d0`, `0x529520`). | traced |
 | 42 | `+0x150` | `0x7ba1930` | `launcher + 0x190` | ctor `exe+0x7adc890` | **Network Peer / Channel Address Resolver** — `0x4c2d80`. | traced |
-| 43 | `+0x158` | `0x7ba1940` | `launcher + 0x130` | `exe+0xc14c340` (4 slots) | **Saved Film / Theater I/O** — `0x214320`, `0x214960`, `0x4d7570` (`%s.film`). | traced |
+| 43 | `+0x158` | `0x7ba1940` | `launcher + 0x130` | `exe+0xc14c340` (4 slots) | **Saved Film / Theater I/O (`/Script/BlamSavedFilm`)** — `0x214320`, `0x214960`, `0x4d7570` (`%s.film`); slots `1..=3` broadcast `OnSavedFilmOpenedForReadDelegate`, `OnSavedFilmOpenedForWriteDelegate`, and `OnSavedFilmClosedDelegate`. See [Saved Film and Theater engine](engine_theater.md). | traced |
 | 44 | `+0x160` | `0x7ba1950` | `launcher + 0x150` | `exe+0xc14da00` (11 slots) | **Post-Tick / Telemetry Sync** — called at `0x1af4a6` after snapshot commit. | traced |
 | 45 | `+0x168` | `0x7ba1960` | `launcher + 0x160` | `exe+0xc14f6d8` (64 slots) | **Match / In-Game State Snapshot** — `0x10420` (3.1 KB snapshot writer), `0x55c730`, `0x55df50`, `0x1af4b9`. | traced |
 | 46 | `+0x170` | `0x7ba1970` | `launcher + 0x170` | `exe+0xb138df8` | **Thread Profiler / Unreal Insights Namer** — called by `0x110a0` for 12 Blam threads (`0x7b17a0`). | traced |
@@ -366,13 +369,15 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Sub-method signatures inside `Host[29]` (`launcher + 0x50`) and `Host[45]`
-  (`exe+0xc14f6d8`)**: we have the exact entry points (`0x11950`, `0x11d20`,
-  `0x1bf50`, `0x1abd0`, `0x10420`) and slot offsets, but not every field layout
-  inside the 13.7 KB object/unit snapshot buffer. *Why it matters:* exposing a
+- **UE5 reader-side field structs inside `Host[29]` (`launcher + 0x50`) and
+  `Host[45]` (`exe+0xc14f6d8`)**: all 20 Blam→UE5 `Host[29]` write slots inside
+  `0x11d20` (and `+0xc0/+0xc8` in `0x1bf50`, plus `Host[31]` slots in `0x1abd0`)
+  are now mapped in [World state, datum tables, and UE5 actor sync](engine_world_sync.md),
+  leaving the UE5-side `Host[29]` vtable implementation and the 64-slot
+  `Host[45]` match-state consumer structs to trace. *Why it matters:* exposing a
   typed UE5↔Blam visual state bridge for custom Forge gadgets and HUD overlays.
-  *How to settle:* trace the field writes inside `dll+0x11d20` alongside the
-  matching UE5 reader in `HaloCampaignEvolved.exe`.
+  *How to settle:* inspect the concrete `Host[29]` and `Host[45]` vtable targets
+  in `HaloCampaignEvolved.exe`.
 - **`Host[34]` (`launcher + 0xb8`)**: returns `[launcher + 0xb8]` but has zero
   direct callers in `HaloSimulation_tag_release.dll` CU4. *Why it matters:*
   confirms whether it is a reserved editor-only hook. *How to settle:* inspect
@@ -385,6 +390,10 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05**: Corrected Category `4` subtype `2` (`0x214d50`) from camera
+  mode to keyframe tick seek (`0x38a2e0` → `0x13d4420`), added all 20 `Host[38]`
+  registrations, and cross-linked [World state, datum tables, and UE5 actor sync](engine_world_sync.md)
+  and [Saved Film and Theater engine](engine_theater.md).
 - **2026-12-05**: Full CU4 static trace of both `HaloSimulation_tag_release.dll`
   and `HaloCampaignEvolved.exe`; settled all open questions from
   [halosimulation_tag_release.md](halosimulation_tag_release.md) (startup

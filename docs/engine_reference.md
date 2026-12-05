@@ -59,7 +59,10 @@ Written to the standard above:
 | [Multiplayer (Sessions & life-cycle)](engine_multiplayer.md) | The 12-state session machine, 17-peer / 16-player membership, all 37 session parameters, all 9 life-cycle states, matchmaking/CGB audit, all 22 game-start errors, per-mode caps, all-Distributed protocol, host migration, and UE5 shell bridge. |
 | [Network drops](engine_network_drops.md) | Why the simulation lets a machine go: channel close reasons, view kill reasons, the world's drop to joining, and the `fireteam.log` lines that name them (#488, #498). |
 | [Replication and transport](engine_replication.md) | All 48 network messages, out-of-band vs in-channel dispatch, channels and 5-state congestion control, simulation views (`0..4` / `0..5`), distributed scheduler subobjects, all 30 simulation entities, and all 71 simulation events. |
+| [Saved Film and Theater engine](engine_theater.md) | Live CU4 Saved Film stack on both sides of the bridge: UE5 `/Script/BlamSavedFilm` (`Host[43]`, `exe+0xc14c340` 4-slot vtable), `game_options+0x1da` mode enum (`0..=3`), `0x385000..0x38c000` `.film` I/O and keyframe seek (`0x38a2e0`), `0x4d7570` live recorder, `3.0f` max speed clamp, Category-4 controls (`0..=2`), and live vs stubbed `saved_film_*` console audit. |
+| [Survival (Firefight) and multiplayer AI](engine_survival_and_ai.md) | All 18 `c_survival_game_engine` (`g_game_engines[4]`, `0x845388`) vtable overrides, the `0x19c`-byte Survival globals block (`[TLS+0x38]+0x1bc`), `team_lives[8]`, built-in dirty-bit `38`/`39` network replication, 15-bit skull mask (`0x14f7428`), live `survival*`/`ai_place*`/`ai_allegiance*` console audit, and exact multiplayer AI gates (`0xfd810`, `0x1c3790`, `0x5f87bf`, `0x7ade0`). |
 | [UE5-to-Blam synchronization bridge](engine_ue5_bridge.md) | Complete bi-directional ABI between `HaloCampaignEvolved.exe` and `HaloSimulation_tag_release.dll`: `CreateBlamEngineShell`, `BlamEngineStartupOptions`, Primary/Embedded/RuntimeInstance vtables, Categories `0..=4` + all 17 Category-0 commands, all 47 `IBlamEngineHost` slots & 23 `FBlamEngineLauncher` sub-interfaces, and per-frame double-buffered snapshots. |
+| [World state, datum tables, and UE5 actor sync](engine_world_sync.md) | TLS data-array architecture (`0x70`-byte `d@t@` header, 74 constructors), all 14 `g_object_type_definitions` (`0x8ca850`, `bipd` through `efsc` with exact datum sizes & hierarchies), all 20 `Host[38]` UE5 type registrations (`0x3b820`), and all 20 `Host[29]` per-frame object/unit/item/device/projectile sync slots inside `0x11d20` (13.7 KB). |
 
 ## The rest of what we know, by subsystem
 
@@ -74,7 +77,7 @@ note's opening, not from a full read.
 | Doc | Covers |
 |---|---|
 | [halosimulation_tag_release.md](halosimulation_tag_release.md) | Early CU2 shell notes (superseded on CU4 by [UE5-to-Blam synchronization bridge](engine_ue5_bridge.md) and [Level loading & tag runtime](engine_level_and_tags.md)). |
-| [game_state_reader.md](game_state_reader.md) | The object and player tables in memory, and reading them from outside. |
+| [game_state_reader.md](game_state_reader.md) | External process reader for the object and player TLS tables (paired with [World state, datum tables, and UE5 actor sync](engine_world_sync.md)). |
 | [tag_table_and_string_ids.md](tag_table_and_string_ids.md) | How the simulation indexes loaded tags and string ids. |
 | [live_tag_locating.md](live_tag_locating.md), [guobjectarray_reader.md](guobjectarray_reader.md) | Finding a loaded tag's data in the running game. |
 | [blam_console.md](blam_console.md) | The simulation's console and how commands reach it. |
@@ -96,7 +99,7 @@ note's opening, not from a full read.
 | Doc | Covers |
 |---|---|
 | [engine_ai_pathfinding.md](engine_ai_pathfinding.md) | Where an AI can walk (the reference article). |
-| [re/ai_in_multiplayer.md](re/ai_in_multiplayer.md) | Why `ai_place` does nothing in a multiplayer game, and how AI is made to run there. |
+| [re/ai_in_multiplayer.md](re/ai_in_multiplayer.md) | Early investigation of `ai_place` in multiplayer (formalized on CU4 in [Survival (Firefight) and multiplayer AI](engine_survival_and_ai.md)). |
 | [bots.md](bots.md) | Squads, firing positions and characters generated for converted maps. |
 | [pwr_ai_feasibility.md](pwr_ai_feasibility.md) | Covenant AI on a 2 km map: budgets, dropships, objectives. |
 
@@ -137,6 +140,9 @@ note's opening, not from a full read.
 | Each `g_tag_segments[seg]` (`0x2c2ccc0`, 16 × 1 GiB) stores `aligned_base - (seg << 30)` so `g_tag_segments[x >> 28] + x * 4` decodes 32-bit tag offsets with zero bitmask; segment `15` holds the DLL's own `.data` window. | traced | [Level loading & tags](engine_level_and_tags.md) |
 | `tag_is_active` (`0x1f1210`) tests a 4 KiB active-tag filter bitset at `0xb6cb68` (not the loaded-tag bitset `[0x182d1e8]+0x58`); `tag_load_force`/`tag_unload_force` share a compiled-out no-op at `0x1b1bb0`. | traced | [Level loading & tags](engine_level_and_tags.md) |
 | Megalo actions `99..=106` are live MCC/HCE extensions: `99` inline trigger, `100` execute HaloScript by `string_id`, `101` button-pressed read, `102..103` no-op, `104..105` player/team spawn vehicle (`vehi`), `106` hide/unhide object. Incidents flow to UE5 via `Host[23]` (`+0xb8`) slot `4`. | traced | [Megalo](engine_megalo.md) |
+| All 14 `g_object_type_definitions` (`0x8ca850`, `bipd`..`efsc`) are registered with UE5 `Host[38]` alongside 6 auxiliary types (`effe`, `snd!`, `lsnd`, `scmb`, `cine`, `drdf`) and synced each tick across 20 `Host[29]` vtable slots inside `0x11d20` (unit bitmask `0x1003`, device bitmask `0x190`). | traced | [World state & UE5 actor sync](engine_world_sync.md) |
+| `c_survival_game_engine` (`g_game_engines[4]`, `0x845388`) ships intact with 18 overrides, `0x19c` B Survival globals at `[TLS+0x38]+0x1bc`, built-in dirty-bit `38`/`39` network replication (`0x29fc7b`), and 56/57 live `survival*` functions; `ai_place` (`0xfd810`) and `ai_allegiance` (`0x1c3790`) accept Campaign (`1`) or Survival (`2`) natively, blocking only Megalo/Forge (`3`). | traced | [Survival & multiplayer AI](engine_survival_and_ai.md) |
+| Saved Film / Theater ships live on both sides of the ABI (`Host[43]` `/Script/BlamSavedFilm` at `exe+0xc14c340` and `dll+0x385000..0x38c000` / `0x213678..0x2161c0`), clamps playback speed to `[0.0, 3.0]` (`0x8f2c54`), and dispatches Category-4 subtype `2` (`0x214d50`) to keyframe tick seek (`0x38a2e0` → `0x13d4420`). | traced | [Saved Film & Theater](engine_theater.md) |
 
 ## Adding an article
 

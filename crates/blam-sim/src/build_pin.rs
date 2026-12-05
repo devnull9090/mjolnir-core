@@ -3,10 +3,12 @@
 //!
 //! Every simulation DLL RVA in [`crate::sandbox::rvas`],
 //! [`crate::multiplayer::rvas`], [`crate::replication::rvas`],
-//! [`crate::bridge::rvas::dll`], [`crate::runtime::rvas`], and
-//! [`crate::megalo::rvas`] is relative to [`CU4`] (`0x1_8000_0000`). Every host
-//! executable RVA in [`crate::bridge::rvas::exe`] is relative to
-//! [`CU4_HOST_EXE`] (`0x1_4000_0000`).
+//! [`crate::bridge::rvas::dll`], [`crate::runtime::rvas`],
+//! [`crate::megalo::rvas`], [`crate::world::rvas`], [`crate::survival::rvas`],
+//! and [`crate::theater::rvas::dll`] is relative to [`CU4`] (`0x1_8000_0000`).
+//! Every host executable RVA in [`crate::bridge::rvas::exe`] and
+//! [`crate::theater::rvas::exe`] is relative to [`CU4_HOST_EXE`]
+//! (`0x1_4000_0000`).
 
 /// Metadata pinning the exact simulation binary that all RVAs were traced on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
