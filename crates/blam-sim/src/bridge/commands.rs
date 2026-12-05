@@ -131,9 +131,12 @@ pub enum ConsoleCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum TheaterCommand {
+    /// Set theater playback speed (`0x2149f0`, clamped to `[0.0, 3.0]`).
     SetPlaybackSpeed = 0,
+    /// Toggle pause / single-step (`0x215050` -> `0x215af0`).
     TogglePauseOrStep = 1,
-    SetCameraMode = 2,
+    /// Seek to target film tick (`0x214d50` -> `0x38a2e0` keyframe lookup -> `0x13d4420`).
+    SeekToTick = 2,
 }
 
 /// Models the exact stock CU4 gate in Category `0/7` (`dll+0x00eeef`, branch
