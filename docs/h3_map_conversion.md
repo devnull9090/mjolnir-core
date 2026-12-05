@@ -882,13 +882,17 @@ object or scenario input or range is not driven by time and stays still.
   parameter's source is the first of the cluster's camera FX (the
   scenario's camera FX palette, not read yet), the scenario's and the
   globals' whose flag bit 0 is clear, else the last of them there is.
-  On Guardian the lift's beam went from 1.9 times MCC's mean brightness
-  to 0.7, its ring from 1.4 to 0.9, and the door lamps from 0.72 of
-  MCC's to 0.63. Every glow measured now sits at 0.6 to 0.8 of MCC's,
-  which points at the one constant they share: the scale between Halo
-  3's light and ours (`H3_LIGHT_TO_MCC`, fitted on lit surfaces). Its
-  source is the engine's own exposure constant and tone curve, which
-  are not read yet.
+  On Guardian the lift's beam (cards and particles together) went from
+  1.9 times MCC's mean brightness to 0.7 and its ring from 1.4 to 0.9;
+  the door lamps now read below MCC's, which clip to white there. The
+  glows do not share one error (the hologram's bars sit at 1.1 of MCC's,
+  its outlines at 0.6), and its cause is not found. Still open: a
+  `3_channel_self_illum` glow takes no factor yet; plain `additive`
+  particles are weighted by their alpha though that blend ignores it;
+  and a light volume's profile intensity may count twice in Halo 3 (the
+  vertex shader scales colour and alpha alike by one stored value, not
+  yet traced to its source), which Guardian's volumes, all at intensity
+  1, cannot show. Sandbox's searchlights can.
 - **Exposure.** A lightmap page cannot pass 1, so no surface draws
   brighter than its albedo, while Halo 3 adapts its exposure towards a
   screen brightness the map's camera FX tag names. `scenario.rs` stages
