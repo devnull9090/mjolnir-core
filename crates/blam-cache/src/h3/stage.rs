@@ -1010,6 +1010,13 @@ fn sky_material(light: &sky::SkyLight, sh: &Material, prim: &mut Prim, stem: &st
     // No texture of its own: a solid colour the stager made, or no base
     // map at all (a default-albedo shader, Sandbox's dome).
     if base.is_none_or(|b| b.starts_with("h3_solid_")) {
+        // A dome drawn through an atmosphere setting of its own keeps its
+        // shader's colour: the level scatters that setting's light in
+        // front of it (the masters' H3_ATMOSPHERE), which is where a clear
+        // day's blue comes from (riverworld's dome is a night sky of stars).
+        if sh.summary["h3_atmosphere"]["setting"].is_number() {
+            return None;
+        }
         let uv_ok = prim.uv0.iter().all(|uv| uv.iter().all(|&c| (-0.001..=1.001).contains(&c)));
         if !uv_ok {
             // Its own coordinates tile (they drew nothing): new ones from
