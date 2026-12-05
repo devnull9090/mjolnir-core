@@ -1410,6 +1410,10 @@ def main():
         runtime = {k: entry[k] for k in ("parent", "textures", "scalars", "vectors", "bounds_scale") if entry.get(k)}
         materials.append(entry)
         slots.append({"name": mi, "pattern": mat["name"].lower() + "$", "material": runtime})
+        if s.get("h3_wave_height") is not None:
+            # A Halo 3 water's wave height (world units), for the sea Fluid
+            # Flux draws in its place (build_terrain_meshes.py --sea).
+            slots[-1]["h3_wave_height"] = float(s["h3_wave_height"])
 
     # The lens flares of the lights placed objects carry (halo2ue's
     # placement.json `lights`): gen_ce_level.py draws them with M_CE_Flare,
