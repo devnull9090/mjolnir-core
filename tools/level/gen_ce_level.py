@@ -294,8 +294,19 @@ def h2_fog_fill(staging, to_ue):
 # (`ExposureCancel` 0). The fixed part, H3_DISPLAY_SCALE, is in the
 # camera's bounds as well, so what Unreal lights (players, weapons,
 # vehicles, fog) is exposed exactly as the level is.
-H3_DISPLAY_WHITE = 1.5  # build_ce_materials.py h3_display_lut_rows
-H3_LIGHT_TO_MCC = 0.49
+# Two of these are the engine's own. Halo 3's lit pixel shader (MCC's
+# compiled one) takes the lightmap's irradiance over pi, and our pages hold
+# 0.6 of the irradiance (blam-cache h3 lighting EXPOSURE), so one unit of
+# Halo 3's light is 0.6 pi of ours: H3_LIGHT_TO_MCC, which the ten views
+# had put at 0.49. And the engine's final composite draws the cubic
+# 1.0041494 t - 0.15 t^3 of the exposed light t, reaching white at
+# t = 1.4938016, where the measured curve's ceiling had been put at 1.5:
+# H3_DISPLAY_WHITE. (The engine exposes by 2^stops / 1.4938016 and the
+# composite multiplies the knee back, so t is the light times 2^stops.)
+H3_DISPLAY_WHITE = 1.4938016  # build_ce_materials.py h3_display_lut_rows
+H3_PAGE_LIGHT = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
+H3_LIGHT_UNIT = H3_PAGE_LIGHT * math.pi
+H3_LIGHT_TO_MCC = 1.0 / H3_LIGHT_UNIT
 H3_DISPLAY_SCALE = round(H3_LIGHT_TO_MCC / H3_DISPLAY_WHITE, 4)
 H3_DISPLAY = {"color_grading_lut": "/Game/MJOLNIR/CE/T_H3_DisplayLUT.T_H3_DisplayLUT"}
 # The exposure a map with no usable bounds is held at, and the one the
@@ -385,9 +396,13 @@ def h3_illum_exposure(placement):
     sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
     cam = (sky or {}).get("h3_camera") or {}
     offset, scale = cam.get("illum_offset"), cam.get("illum_scale")
+    # A glow is in Halo 3's light units, the lit surfaces beside it in the
+    # pages' (H3_LIGHT_UNIT of ours to one of Halo 3's).
+    unit = {"IllumUnit": H3_LIGHT_UNIT}
     if not all(isinstance(v, (int, float)) for v in (offset, scale)) or not 0.0 <= scale <= 1.0:
-        return None
-    return {"IllumExposureRef": H3_DISPLAY_SCALE / H3_LIGHT_SCALE * 2.0 ** offset, "IllumExposureScale": float(scale)}
+        return unit
+    return {**unit, "IllumExposureRef": H3_DISPLAY_SCALE / H3_LIGHT_SCALE * 2.0 ** offset,
+            "IllumExposureScale": float(scale)}
 
 
 def h3_bloom(placement):

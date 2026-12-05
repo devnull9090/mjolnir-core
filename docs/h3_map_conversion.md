@@ -882,17 +882,24 @@ object or scenario input or range is not driven by time and stays still.
   parameter's source is the first of the cluster's camera FX (the
   scenario's camera FX palette, not read yet), the scenario's and the
   globals' whose flag bit 0 is clear, else the last of them there is.
-  On Guardian the lift's beam (cards and particles together) went from
-  1.9 times MCC's mean brightness to 0.7 and its ring from 1.4 to 0.9;
-  the door lamps now read below MCC's, which clip to white there. The
-  glows do not share one error (the hologram's bars sit at 1.1 of MCC's,
-  its outlines at 0.6), and its cause is not found. Still open: a
-  `3_channel_self_illum` glow takes no factor yet; plain `additive`
-  particles are weighted by their alpha though that blend ignores it;
-  and a light volume's profile intensity may count twice in Halo 3 (the
-  vertex shader scales colour and alpha alike by one stored value, not
-  yet traced to its source), which Guardian's volumes, all at intensity
-  1, cannot show. Sandbox's searchlights can.
+  A glow is also in Halo 3's own light units, where a lit surface's
+  light reaches the frame in the lightmap page's: Halo 3's lit pixel
+  shader takes the irradiance over pi and our pages hold 0.6 of it
+  (`lighting.rs EXPOSURE`), so one unit of Halo 3's light is 0.6 pi
+  (1.885) of ours. The masters multiply every glow by that
+  (`IllumUnit`, with the factor above). On Guardian against MCC: the
+  lift's beam (cards and particles together) drew 1.9 times MCC's mean
+  brightness with the fitted gain, 0.7 with the exposure alone and 1.3
+  with the unit; its ring 1.4, 0.9 and 1.1; the hologram's brightest
+  code 244 against MCC's 237. Door lamps and light panels still read
+  below MCC's, which clip to white with a bloom around them that ours
+  lack. Still open: a `3_channel_self_illum` glow takes neither factor
+  yet; plain `additive` particles are weighted by their alpha though
+  that blend ignores it; and a light volume's profile intensity may
+  count twice in Halo 3 (the vertex shader scales colour and alpha
+  alike by one stored value, not yet traced to its source), which
+  Guardian's volumes, all at intensity 1, cannot show. Sandbox's
+  searchlights can.
 - **Exposure.** A lightmap page cannot pass 1, so no surface draws
   brighter than its albedo, while Halo 3 adapts its exposure towards a
   screen brightness the map's camera FX tag names. `scenario.rs` stages
@@ -943,10 +950,18 @@ object or scenario input or range is not driven by time and stays still.
   against it.) Every Halo 3 level's post-process takes the response as a
   colour grading LUT (`T_H3_DisplayLUT`, built in `build_ce_materials.py`,
   set by the loader from `environment.post.color_grading_lut`), addressed
-  by L / 1.5. L is 0.49 times our light times the exposure (2.5 times our
-  old 0.47 frame at the tag's lower bound, 6 times at its upper); the
-  camera supplies all of it, the fixed 0.49 / 1.5 included (see
-  Exposure). The
+  by L / 1.4938016. Two parts of this are the engine's own, not fitted.
+  Halo 3's final composite draws the cubic `1.0041494 t - 0.15 t^3` of
+  the exposed light t and stops at t = 1.4938016, where the cubic is 1
+  and flat (MCC's library holds the same three numbers); the engine
+  exposes by 2^stops over that knee and the composite multiplies it
+  back, so t is the light times 2^stops. And one unit of Halo 3's light
+  is 0.6 pi of ours (see A glow's exposure), so L is 1 / (0.6 pi) = 0.531
+  times our light times 2^stops. The ten views had put those at 1.5 and
+  0.49. The camera supplies all of it (see Exposure). Still measured:
+  the curve itself below the shoulder (MCC adds a contrast term and
+  colour grading tables whose values are set at run time and not read
+  yet), the meter's ratio of 1.22, and the haze's gain. The
   table has 16 entries a side, so the step into black falls inside its
   first cell (an error of about 0.01 of the screen's range). Halo 3's bloom keeps the light
   past a knee and a small share of all light, and adds the blurred result
