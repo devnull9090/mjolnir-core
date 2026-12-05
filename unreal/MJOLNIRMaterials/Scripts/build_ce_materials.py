@@ -625,8 +625,15 @@ if (h3)
     // The area term (and the cube's weight) reads the whole probe, the
     // dominant light's share of it included: 0.423 of its constant less
     // 0.381 of its linear terms along the reflection.
-    float3 shr = 1.5 * Am + Dm * (0.1194 + 0.1859 * rl);
-    float mask = H3NoMask > 0.5 ? 1.0 : specMask;
+    // MCC's pixel shader takes the constant part from the red channel
+    // alone, for all three (its scalar L0): under a cyan light the sheen
+    // is that much weaker in green and blue.
+    float3 shr = (1.5 * Am.r + 0.1194 * Dm.r).xxx + 0.1859 * Dm * rl;
+    // The mask goes as the square of the albedo's alpha in MCC: on
+    // Guardian's ramp, a detail alpha of 0.98 drew 3.4 times the sheen of
+    // the map's own (mean 0.49) and 0.165 drew 0.03 of 0.98's. Taken as
+    // it is, flat metal shone some twice MCC's.
+    float mask = H3NoMask > 0.5 ? 1.0 : specMask * specMask;
     float3 specL = mask * H3SpecCoef * (H3Analytic * analytic + H3Area * max(tint * shr, 0.0));
     // The cube holds radiance times the tint, contribution and coefficient
     // (and blam-cache's LEVEL_CUBE_LIGHT), drawn at ReflPerp.
