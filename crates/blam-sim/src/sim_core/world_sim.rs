@@ -1,0 +1,1117 @@
+//! Tick-driven clean-room Blam simulation core (`SimulationWorld`) combining
+//! CU4 datum tables, 60 Hz physics/gravity, deterministic LCG combat & medals,
+//! AI actor placement & behavior masks, Forge editor requests & replication,
+//! Saved Film playback gates, director/camera modes, and HaloScript threads.
+
+use crate::ai::{AiBehaviorMask, AI_ACTOR_MAX_COUNT};
+use crate::audio_fx::{should_replicate_sound_impulse, RumbleState, SoundEventKind};
+use crate::camera::{CameraMode, DirectorMode};
+use crate::chud::{
+    map_perspective_mode, orthonormalize_basis, resolve_default_fov_radians,
+    IncidentGlobalProperties, IncidentModeFlags, MedalBannerQueue, ObserverHostSnapshot,
+    PlayerProfileConfig,
+};
+use crate::combat::{
+    compute_damage_roll, BlamLcg, DamageEffectFlag, DamageRollInput,
+};
+use crate::haloscript::{
+    parse_shell_determinism_prefix, HsScriptType, ShellDeterminismPrefix, DET_HS_THREAD_MAX,
+};
+use crate::megalo::BlamIncidentPayload;
+use crate::physics::{local_to_world_velocity, PhysicsConstants, VehiclePhysicsType};
+use crate::sandbox::{
+    physics::{release_transition, resolve_physics_state, ReleaseOutcome},
+    EditorRequest, EntryDirtyMask, ForgeObjectProperties, LivePhysicsState,
+    MapVariantReplicationTracker, PhysicsMode, SettlingList, Vec3,
+};
+use crate::survival::{allows_ai_place_in_stock_cu4, GameOptionsMode, HAVOK_PROXIES_MAX_COUNT};
+use crate::theater::{clamp_playback_speed, SavedFilmControlState, SavedFilmMode};
+use crate::world::ObjectClass;
+
+use super::{
+    BlamHost, DataArray, DatumHandle, EffectSpawnEvent, ObjectSyncRecord, SoundImpulseEvent,
+};
+
+/// CU4 simulation tick rate (`TLS+0x98 + 6 = 60` Hz).
+pub const SIM_TICK_RATE_HZ: u32 = 60;
+
+/// Fixed timestep per simulation tick (`1 / 60` s).
+pub const SIM_TICK_DT: f32 = 1.0 / (SIM_TICK_RATE_HZ as f32);
+
+/// Incident string-id constants emitted by [`SimulationWorld::apply_damage`].
+pub const INCIDENT_KILL: u32 = 0x0001_0001;
+pub const INCIDENT_MULTIKILL: u32 = 0x0001_0002;
+pub const INCIDENT_KILLING_SPREE: u32 = 0x0001_0003;
+
+/// Medal indices pushed into [`MedalBannerQueue`] on multikill / spree.
+pub const MEDAL_DOUBLE_KILL: i32 = 10;
+pub const MEDAL_KILLING_SPREE: i32 = 20;
+
+/// Live object datum inside `SimulationWorld::objects` (`"object"`, max 2,048).
+#[derive(Debug, Clone)]
+pub struct SimObject {
+    pub class: ObjectClass,
+    pub tag_handle: u32,
+    pub position: [f32; 3],
+    pub forward: [f32; 3],
+    pub up: [f32; 3],
+    pub velocity: [f32; 3],
+    pub body_vitality: f32,
+    pub body_max: f32,
+    pub shield_vitality: f32,
+    pub shield_max: f32,
+    pub shield_recharge_delay_ticks: u32,
+    pub shield_recharge_rate_per_sec: f32,
+    pub ticks_since_damage: u32,
+    pub team: i8,
+    pub owner_player: Option<DatumHandle>,
+    pub physics_mode: PhysicsMode,
+    pub live_physics: LivePhysicsState,
+    pub forge_held: bool,
+    pub vehicle_physics: Option<VehiclePhysicsType>,
+    pub forge_properties: ForgeObjectProperties,
+    pub map_variant_entry: Option<usize>,
+    pub hidden: bool,
+    pub alive: bool,
+}
+
+impl SimObject {
+    pub fn new(class: ObjectClass, tag_handle: u32, position: [f32; 3]) -> Self {
+        let has_shields = matches!(class, ObjectClass::Biped | ObjectClass::Vehicle);
+        Self {
+            class,
+            tag_handle,
+            position,
+            forward: [1.0, 0.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            velocity: [0.0; 3],
+            body_vitality: 45.0,
+            body_max: 45.0,
+            shield_vitality: if has_shields { 70.0 } else { 0.0 },
+            shield_max: if has_shields { 70.0 } else { 0.0 },
+            shield_recharge_delay_ticks: 240, // 4.0 s at 60 Hz
+            shield_recharge_rate_per_sec: 35.0,
+            ticks_since_damage: 240,
+            team: -1,
+            owner_player: None,
+            physics_mode: PhysicsMode::Normal,
+            live_physics: LivePhysicsState::Normal,
+            forge_held: false,
+            vehicle_physics: None,
+            forge_properties: ForgeObjectProperties::default(),
+            map_variant_entry: None,
+            hidden: false,
+            alive: true,
+        }
+    }
+}
+
+/// Live player datum inside `SimulationWorld::players` (`"players"`, max 16).
+#[derive(Debug, Clone)]
+pub struct SimPlayer {
+    pub local_slot: Option<u8>,
+    pub team: i8,
+    pub unit_handle: DatumHandle,
+    pub director_mode: DirectorMode,
+    pub camera_mode: CameraMode,
+    pub profile: PlayerProfileConfig,
+    pub kills_in_life: u32,
+    pub multikill_count: u32,
+    pub last_kill_tick: Option<u32>,
+    pub medal_queue: MedalBannerQueue,
+}
+
+impl SimPlayer {
+    pub fn new(local_slot: Option<u8>, team: i8, unit_handle: DatumHandle) -> Self {
+        Self {
+            local_slot,
+            team,
+            unit_handle,
+            director_mode: DirectorMode::Game,
+            camera_mode: CameraMode::FirstPerson,
+            profile: PlayerProfileConfig {
+                controller_index: local_slot.unwrap_or(0),
+                ..Default::default()
+            },
+            kills_in_life: 0,
+            multikill_count: 0,
+            last_kill_tick: None,
+            medal_queue: MedalBannerQueue::default(),
+        }
+    }
+}
+
+/// Live AI actor datum inside `SimulationWorld::actors` (`"actor"`, max 96).
+#[derive(Debug, Clone)]
+pub struct SimActor {
+    pub unit_handle: DatumHandle,
+    pub squad_index: u16,
+    pub team: i8,
+    pub behavior_mask: AiBehaviorMask,
+    pub uses_havok_proxy: bool,
+}
+
+/// Execution state of a deterministic HaloScript thread (`"det hs thread"`, max 320).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HsThreadState {
+    Running,
+    SleepingUntilTick(u32),
+    Finished,
+}
+
+/// Live HaloScript thread scheduled by [`SimulationWorld`].
+#[derive(Debug, Clone)]
+pub struct HsScriptThread {
+    pub script_type: HsScriptType,
+    pub state: HsThreadState,
+    pub pending_commands: Vec<String>,
+}
+
+/// Result returned by [`SimulationWorld::apply_damage`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DamageOutcome {
+    pub rolled_damage: f32,
+    pub shield_damage: f32,
+    pub body_damage: f32,
+    pub target_killed: bool,
+    pub awarded_multikill: bool,
+    pub awarded_spree: bool,
+}
+
+/// Complete executable clean-room CU4 Blam simulation world.
+#[derive(Debug)]
+pub struct SimulationWorld {
+    pub tick: u32,
+    pub game_mode: GameOptionsMode,
+    pub survival_active: bool,
+    /// `game_options + 0x11` (`5` = networked host).
+    pub network_protocol: u8,
+    pub objects: DataArray<SimObject>,
+    pub players: DataArray<SimPlayer>,
+    pub actors: DataArray<SimActor>,
+    pub hs_threads: DataArray<HsScriptThread>,
+    pub physics: PhysicsConstants,
+    pub rumble: RumbleState,
+    pub incident_props: IncidentGlobalProperties,
+    pub rng: BlamLcg,
+    pub film: SavedFilmControlState,
+    pub film_speed: f32,
+    pub film_speed_accumulator: f32,
+    pub map_variant_tracker: MapVariantReplicationTracker,
+    pub settling: SettlingList,
+    pub havok_proxies_in_use: usize,
+    pub stock_ai_gate_patched: bool,
+    next_map_variant_slot: usize,
+}
+
+impl SimulationWorld {
+    /// Creates a fresh simulation world with exact CU4 `'d@t@'` capacities and seeds.
+    pub fn new(game_mode: GameOptionsMode, lcg_seed: u32) -> Self {
+        Self {
+            tick: 0,
+            game_mode,
+            survival_active: matches!(game_mode, GameOptionsMode::Survival),
+            network_protocol: 5,
+            objects: DataArray::new("object", 2048),
+            players: DataArray::new("players", 16),
+            actors: DataArray::new("actor", AI_ACTOR_MAX_COUNT),
+            hs_threads: DataArray::new("det hs thread", DET_HS_THREAD_MAX),
+            physics: PhysicsConstants::default(),
+            rumble: RumbleState::default(),
+            incident_props: IncidentGlobalProperties::default(),
+            rng: BlamLcg::new(lcg_seed),
+            film: SavedFilmControlState {
+                game_options_valid: true,
+                game_options_flag0: u8::from(matches!(game_mode, GameOptionsMode::Survival)),
+                game_options_flag1: 0,
+                mode: SavedFilmMode::None,
+                film_subsystem_active: false,
+                film_open_state: -1,
+                paused_or_blocked: false,
+                seeking: false,
+                current_tick: 0,
+                playback_gate_tick: -1,
+            },
+            film_speed: 1.0,
+            film_speed_accumulator: 0.0,
+            map_variant_tracker: MapVariantReplicationTracker::default(),
+            settling: SettlingList::default(),
+            havok_proxies_in_use: 0,
+            stock_ai_gate_patched: false,
+            next_map_variant_slot: 0,
+        }
+    }
+
+    /// Spawns a world object into `"object"` (`TLS+0x20`).
+    pub fn spawn_object(&mut self, obj: SimObject) -> Option<DatumHandle> {
+        self.objects.allocate(obj)
+    }
+
+    /// Deletes a world object by handle and frees any AI actor / Havok proxy bound to it.
+    pub fn delete_object(&mut self, handle: DatumHandle) -> Option<SimObject> {
+        let removed = self.objects.free(handle)?;
+        self.release_actors_for_unit(handle);
+        Some(removed)
+    }
+
+    /// Deletes an AI actor by handle and releases its `havok proxies` budget slot if held.
+    pub fn delete_actor(&mut self, handle: DatumHandle) -> Option<SimActor> {
+        let actor = self.actors.free(handle)?;
+        if actor.uses_havok_proxy {
+            self.havok_proxies_in_use = self.havok_proxies_in_use.saturating_sub(1);
+        }
+        Some(actor)
+    }
+
+    /// Releases any AI actors bound to `unit_handle` (freeing their Havok proxy slots).
+    fn release_actors_for_unit(&mut self, unit_handle: DatumHandle) {
+        let bound: Vec<DatumHandle> = self
+            .actors
+            .iter()
+            .filter_map(|(h, a)| (a.unit_handle == unit_handle).then_some(h))
+            .collect();
+        for actor_handle in bound {
+            let _ = self.delete_actor(actor_handle);
+        }
+    }
+
+    /// Spawns a player into `"players"` (`TLS+0x30`) and binds ownership on `unit_handle`.
+    pub fn spawn_player(
+        &mut self,
+        local_slot: Option<u8>,
+        team: i8,
+        unit_handle: DatumHandle,
+    ) -> Option<DatumHandle> {
+        let player_handle = self
+            .players
+            .allocate(SimPlayer::new(local_slot, team, unit_handle))?;
+        if let Some(unit) = self.objects.get_mut(unit_handle) {
+            unit.team = team;
+            unit.owner_player = Some(player_handle);
+        }
+        Some(player_handle)
+    }
+
+    /// Spawns an AI actor enforcing CU4's `0xfd810` mode gate, 96-actor cap, and 16-`havok proxies` cap.
+    pub fn spawn_actor(
+        &mut self,
+        unit_handle: DatumHandle,
+        squad_index: u16,
+        team: i8,
+        behavior_mask: AiBehaviorMask,
+        uses_havok_proxy: bool,
+    ) -> Option<DatumHandle> {
+        if !self.stock_ai_gate_patched
+            && !allows_ai_place_in_stock_cu4(
+                self.game_mode,
+                self.film.game_options_flag0,
+                self.film.game_options_flag1,
+            )
+        {
+            return None;
+        }
+        if uses_havok_proxy && self.havok_proxies_in_use >= HAVOK_PROXIES_MAX_COUNT {
+            return None;
+        }
+        let handle = self.actors.allocate(SimActor {
+            unit_handle,
+            squad_index,
+            team,
+            behavior_mask,
+            uses_havok_proxy,
+        })?;
+        if uses_havok_proxy {
+            self.havok_proxies_in_use += 1;
+        }
+        if let Some(unit) = self.objects.get_mut(unit_handle) {
+            unit.team = team;
+        }
+        Some(handle)
+    }
+
+    /// Applies `object_set_velocity(handle, fwd, left, up)` (`dll+0x663b90`).
+    pub fn object_set_velocity(
+        &mut self,
+        handle: DatumHandle,
+        local_fwd: f32,
+        local_left: f32,
+        local_up: f32,
+    ) -> bool {
+        let Some(obj) = self.objects.get_mut(handle) else {
+            return false;
+        };
+        obj.velocity =
+            local_to_world_velocity(obj.forward, obj.up, local_fwd, local_left, local_up);
+        true
+    }
+
+    /// Transitions a player's director & camera mode (`c_director::set_camera_mode`).
+    pub fn set_player_camera(
+        &mut self,
+        player: DatumHandle,
+        director: DirectorMode,
+        camera: CameraMode,
+    ) -> bool {
+        let Some(p) = self.players.get_mut(player) else {
+            return false;
+        };
+        p.director_mode = director;
+        p.camera_mode = camera;
+        true
+    }
+
+    /// Applies deterministic LCG damage (`0x5b8cb0`) with `jpt!` flag enforcement,
+    /// shield/body split, kill/multikill/spree evaluation, unconditional `Host[23]->slot_4`
+    /// incident delivery (`0x406560`), mode-gated 4-slot medal FIFO push, and audio impulse.
+    pub fn apply_damage(
+        &mut self,
+        target: DatumHandle,
+        attacker_player: Option<DatumHandle>,
+        input: &DamageRollInput,
+        jpt_flags: u16,
+        host: &mut impl BlamHost,
+    ) -> Option<DamageOutcome> {
+        let attacker_team = attacker_player
+            .and_then(|p| self.players.get(p))
+            .map(|p| p.team)
+            .unwrap_or(-1);
+        let attacker_unit = attacker_player
+            .and_then(|p| self.players.get(p))
+            .map(|p| p.unit_handle)
+            .unwrap_or(DatumHandle::NONE);
+
+        let rolled_damage = compute_damage_roll(input, &mut self.rng);
+        let obj = self.objects.get_mut(target)?;
+        if !obj.alive {
+            return Some(DamageOutcome {
+                rolled_damage,
+                shield_damage: 0.0,
+                body_damage: 0.0,
+                target_killed: false,
+                awarded_multikill: false,
+                awarded_spree: false,
+            });
+        }
+
+        // Flag gates (DoesNotHurtOwner, DoesNotHurtFriends)
+        if (jpt_flags & DamageEffectFlag::DoesNotHurtOwner.mask()) != 0
+            && attacker_player.is_some()
+            && obj.owner_player == attacker_player
+        {
+            return Some(DamageOutcome {
+                rolled_damage,
+                shield_damage: 0.0,
+                body_damage: 0.0,
+                target_killed: false,
+                awarded_multikill: false,
+                awarded_spree: false,
+            });
+        }
+        if (jpt_flags & DamageEffectFlag::DoesNotHurtFriends.mask()) != 0
+            && attacker_team >= 0
+            && obj.team == attacker_team
+        {
+            return Some(DamageOutcome {
+                rolled_damage,
+                shield_damage: 0.0,
+                body_damage: 0.0,
+                target_killed: false,
+                awarded_multikill: false,
+                awarded_spree: false,
+            });
+        }
+
+        let only_shields = (jpt_flags & DamageEffectFlag::OnlyHurtsShields.mask()) != 0;
+        let skips_shields = (jpt_flags & DamageEffectFlag::SkipsShields.mask()) != 0;
+
+        let mut remaining = rolled_damage.max(0.0);
+        let mut shield_damage = 0.0;
+        let mut body_damage = 0.0;
+
+        if !skips_shields && obj.shield_vitality > 0.0 {
+            shield_damage = remaining.min(obj.shield_vitality);
+            obj.shield_vitality -= shield_damage;
+            remaining -= shield_damage;
+        }
+        if !only_shields && remaining > 0.0 {
+            body_damage = remaining.min(obj.body_vitality);
+            obj.body_vitality -= body_damage;
+        }
+        obj.ticks_since_damage = 0;
+
+        let target_killed = obj.body_vitality <= 0.0;
+        let victim_player = obj.owner_player;
+        let victim_team = obj.team;
+        let victim_pos = obj.position;
+        if target_killed {
+            obj.alive = false;
+        }
+
+        let mut awarded_multikill = false;
+        let mut awarded_spree = false;
+
+        if target_killed {
+            // Free any AI actor / Havok proxy bound to the killed unit
+            self.release_actors_for_unit(target);
+
+            // Emit death effect + impulse sound
+            host.on_effect_spawn(EffectSpawnEvent {
+                effect_tag: 0x0000_0001,
+                position: victim_pos,
+                parent_handle: target,
+            });
+            host.on_sound_impulse(SoundImpulseEvent {
+                sound_tag: 0x0000_0001,
+                kind: SoundEventKind::ObjectAttached,
+                object_handle: target,
+                position: victim_pos,
+                scale: 1.0,
+                replicated_over_net: should_replicate_sound_impulse(
+                    self.network_protocol,
+                    self.film.mode as u8,
+                ),
+            });
+
+            if let Some(ap_handle) = attacker_player {
+                let is_suicide = victim_player == Some(ap_handle);
+                let is_betrayal = attacker_team >= 0 && victim_team == attacker_team;
+                if !is_suicide && !is_betrayal {
+                    let window_secs = match self.game_mode {
+                        GameOptionsMode::Multiplayer => {
+                            self.incident_props.mp_multikill_window_secs
+                        }
+                        GameOptionsMode::Campaign | GameOptionsMode::Survival => {
+                            self.incident_props.campaign_firefight_multikill_window_secs
+                        }
+                    };
+                    let window_ticks = (window_secs * SIM_TICK_RATE_HZ as f32).round() as u32;
+                    let now = self.tick;
+                    let mp_or_ff = IncidentModeFlags(
+                        IncidentModeFlags::MULTIPLAYER | IncidentModeFlags::SURVIVAL,
+                    );
+                    let medals_allowed = mp_or_ff.allows_mode(self.game_mode, self.survival_active);
+
+                    if let Some(ap) = self.players.get_mut(ap_handle) {
+                        ap.kills_in_life += 1;
+                        if let Some(prev) = ap.last_kill_tick {
+                            if now.saturating_sub(prev) <= window_ticks {
+                                ap.multikill_count += 1;
+                            } else {
+                                ap.multikill_count = 1;
+                            }
+                        } else {
+                            ap.multikill_count = 1;
+                        }
+                        ap.last_kill_tick = Some(now);
+
+                        let base_payload = BlamIncidentPayload {
+                            incident_string_id: INCIDENT_KILL,
+                            cause_player_index: ap_handle.index() as i32,
+                            cause_object_handle: attacker_unit.0,
+                            effect_player_index: victim_player
+                                .map(|v| v.index() as i32)
+                                .unwrap_or(-1),
+                            effect_object_handle: target.0,
+                            value: ap.kills_in_life as i32,
+                            flags: 0,
+                            cause_team: attacker_team as u8,
+                            effect_team: victim_team as u8,
+                        };
+                        // Unconditional UE5 delivery via Host[23]->slot_4 (0x406560)
+                        host.on_incident(base_payload, now);
+
+                        if ap.multikill_count >= 2 {
+                            awarded_multikill = true;
+                            host.on_incident(
+                                BlamIncidentPayload {
+                                    incident_string_id: INCIDENT_MULTIKILL,
+                                    value: ap.multikill_count as i32,
+                                    ..base_payload
+                                },
+                                now,
+                            );
+                            if medals_allowed {
+                                ap.medal_queue
+                                    .push(MEDAL_DOUBLE_KILL, now, SIM_TICK_RATE_HZ);
+                            }
+                        }
+                        if ap.kills_in_life == 5 {
+                            awarded_spree = true;
+                            host.on_incident(
+                                BlamIncidentPayload {
+                                    incident_string_id: INCIDENT_KILLING_SPREE,
+                                    value: 5,
+                                    ..base_payload
+                                },
+                                now,
+                            );
+                            if medals_allowed {
+                                ap.medal_queue
+                                    .push(MEDAL_KILLING_SPREE, now, SIM_TICK_RATE_HZ);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Some(DamageOutcome {
+            rolled_damage,
+            shield_damage,
+            body_damage,
+            target_killed,
+            awarded_multikill,
+            awarded_spree,
+        })
+    }
+
+    /// Executes a typed Forge [`EditorRequest`] against live objects, resolving
+    /// exact `0x2fe9f0` [`LivePhysicsState`], updating [`SettlingList`], and
+    /// marking dirty bits in [`MapVariantReplicationTracker`] (`0x4d1b70`).
+    pub fn execute_editor_request(&mut self, request: &EditorRequest) -> Option<DatumHandle> {
+        match *request {
+            EditorRequest::PlaceObject {
+                palette,
+                entry,
+                variant,
+                position,
+                ..
+            } => {
+                let tag_handle =
+                    ((palette as u32) << 16) | ((entry as u32) << 8) | (variant as u32);
+                let mut obj = SimObject::new(
+                    ObjectClass::Crate,
+                    tag_handle,
+                    [position.x, position.y, position.z],
+                );
+                let slot = self.next_map_variant_slot;
+                if slot >= crate::sandbox::MAX_MAP_VARIANT_ENTRIES {
+                    return None;
+                }
+                obj.map_variant_entry = Some(slot);
+                let handle = self.spawn_object(obj)?;
+                self.next_map_variant_slot += 1;
+                let _ = self
+                    .map_variant_tracker
+                    .mark_dirty(slot, EntryDirtyMask::ALL);
+                Some(handle)
+            }
+            EditorRequest::DeleteObject { object, .. } => {
+                let h = DatumHandle(object);
+                self.settling.remove(object);
+                if let Some(obj) = self.delete_object(h) {
+                    if let Some(slot) = obj.map_variant_entry {
+                        let _ = self
+                            .map_variant_tracker
+                            .mark_dirty(slot, EntryDirtyMask::ALL);
+                    }
+                    Some(h)
+                } else {
+                    None
+                }
+            }
+            EditorRequest::SetProperties {
+                object,
+                properties,
+                ..
+            } => {
+                let h = DatumHandle(object);
+                let obj = self.objects.get_mut(h)?;
+                obj.forge_properties = properties;
+                obj.physics_mode = properties.flags_typed().physics_mode();
+                if obj.physics_mode != PhysicsMode::Normal {
+                    self.settling.remove(object);
+                }
+                let is_settling = self.settling.contains(object);
+                obj.live_physics = resolve_physics_state(
+                    obj.map_variant_entry.is_some(),
+                    properties.flags_typed(),
+                    obj.forge_held,
+                    is_settling,
+                );
+                if let Some(slot) = obj.map_variant_entry {
+                    let _ = self
+                        .map_variant_tracker
+                        .mark_dirty(slot, EntryDirtyMask::IDENTITY_AND_PROPS);
+                }
+                Some(h)
+            }
+            EditorRequest::GrabObject { object, .. } => {
+                let h = DatumHandle(object);
+                let obj = self.objects.get_mut(h)?;
+                obj.forge_held = true;
+                self.settling.remove(object);
+                obj.live_physics = resolve_physics_state(
+                    obj.map_variant_entry.is_some(),
+                    obj.forge_properties.flags_typed(),
+                    true,
+                    false,
+                );
+                obj.velocity = [0.0; 3];
+                Some(h)
+            }
+            EditorRequest::ReleaseObject {
+                object,
+                freeze_fixed,
+                ..
+            } => {
+                let h = DatumHandle(object);
+                let obj = self.objects.get_mut(h)?;
+                obj.forge_held = false;
+                let prev_flags = obj.forge_properties.flags_typed();
+                let mut dirty = EntryDirtyMask::TRANSFORM;
+                match release_transition(prev_flags, freeze_fixed, false) {
+                    ReleaseOutcome::Frozen(new_flags) => {
+                        obj.forge_properties.set_flags(new_flags);
+                        obj.physics_mode = new_flags.physics_mode();
+                        self.settling.remove(object);
+                        obj.live_physics = resolve_physics_state(
+                            obj.map_variant_entry.is_some(),
+                            new_flags,
+                            false,
+                            false,
+                        );
+                        if new_flags != prev_flags {
+                            dirty = EntryDirtyMask(
+                                EntryDirtyMask::IDENTITY_AND_PROPS.0 | EntryDirtyMask::TRANSFORM.0,
+                            );
+                        }
+                    }
+                    ReleaseOutcome::ReleasedToSettle(new_flags) => {
+                        obj.forge_properties.set_flags(new_flags);
+                        obj.physics_mode = new_flags.physics_mode();
+                        let _ = self.settling.push(
+                            object,
+                            Vec3::new(obj.position[0], obj.position[1], obj.position[2]),
+                        );
+                        let is_settling = self.settling.contains(object);
+                        obj.live_physics = resolve_physics_state(
+                            obj.map_variant_entry.is_some(),
+                            new_flags,
+                            false,
+                            is_settling,
+                        );
+                    }
+                    ReleaseOutcome::DeleteForbidden => {
+                        self.settling.remove(object);
+                        let _ = self.delete_object(h);
+                        return Some(h);
+                    }
+                }
+                if let Some(slot) = obj.map_variant_entry {
+                    let _ = self.map_variant_tracker.mark_dirty(slot, dirty);
+                }
+                Some(h)
+            }
+            EditorRequest::SetHeldTransform {
+                object,
+                basis,
+                position,
+                ..
+            } => {
+                let h = DatumHandle(object);
+                let obj = self.objects.get_mut(h)?;
+                obj.position = [position.x, position.y, position.z];
+                obj.forward = [basis.forward.x, basis.forward.y, basis.forward.z];
+                obj.up = [basis.up.x, basis.up.y, basis.up.z];
+                if let Some(slot) = obj.map_variant_entry {
+                    let _ = self
+                        .map_variant_tracker
+                        .mark_dirty(slot, EntryDirtyMask::TRANSFORM);
+                }
+                Some(h)
+            }
+            EditorRequest::DuplicateObject {
+                source_object,
+                position,
+                ..
+            } => {
+                if !self.settling.allows_duplication() {
+                    return None;
+                }
+                let slot = self.next_map_variant_slot;
+                if slot >= crate::sandbox::MAX_MAP_VARIANT_ENTRIES {
+                    return None;
+                }
+                let mut dup = self.objects.get(DatumHandle(source_object))?.clone();
+                dup.position = [position.x, position.y, position.z];
+                dup.velocity = [0.0; 3];
+                dup.forge_held = false;
+                dup.map_variant_entry = Some(slot);
+                dup.live_physics = resolve_physics_state(
+                    true,
+                    dup.forge_properties.flags_typed(),
+                    false,
+                    false,
+                );
+                let handle = self.spawn_object(dup)?;
+                self.next_map_variant_slot += 1;
+                let _ = self
+                    .map_variant_tracker
+                    .mark_dirty(slot, EntryDirtyMask::ALL);
+                Some(handle)
+            }
+            _ => None,
+        }
+    }
+
+    /// Spawns a deterministic HaloScript thread scheduled to execute `commands`
+    /// after `initial_sleep_ticks`.
+    pub fn spawn_hs_thread(
+        &mut self,
+        script_type: HsScriptType,
+        initial_sleep_ticks: u32,
+        commands: Vec<String>,
+    ) -> Option<DatumHandle> {
+        let state = if initial_sleep_ticks == 0 {
+            HsThreadState::Running
+        } else {
+            HsThreadState::SleepingUntilTick(self.tick.saturating_add(initial_sleep_ticks))
+        };
+        self.hs_threads.allocate(HsScriptThread {
+            script_type,
+            state,
+            pending_commands: commands,
+        })
+    }
+
+    /// Executes a Blam console/HaloScript command string (handling `"determinize "`
+    /// prefix via [`parse_shell_determinism_prefix`]). Returns `true` if recognized.
+    pub fn execute_shell_command(&mut self, command: &str) -> bool {
+        let (_, body) = parse_shell_determinism_prefix(command);
+        let trimmed = body.trim().trim_start_matches('(').trim_end_matches(')').trim();
+        let parts: Vec<&str> = trimmed.split_whitespace().collect();
+        let Some(&verb) = parts.first() else {
+            return false;
+        };
+        match verb {
+            "physics_constants_reset" => {
+                self.physics = PhysicsConstants::default();
+                true
+            }
+            "physics_set_gravity" => {
+                if let Some(scale) = parts.get(1).and_then(|s| s.parse::<f32>().ok()) {
+                    self.physics.set_gravity_scale(scale);
+                    true
+                } else {
+                    false
+                }
+            }
+            "input_suppress_rumble" => {
+                if let Some(arg) = parts.get(1) {
+                    self.rumble.global_suppressed = matches!(*arg, "1" | "true");
+                    true
+                } else {
+                    false
+                }
+            }
+            "saved_film_set_playback_game_speed" | "saved_film_set_playback_speed" => {
+                if let Some(spd) = parts.get(1).and_then(|s| s.parse::<f32>().ok()) {
+                    self.film_speed = clamp_playback_speed(spd);
+                    true
+                } else {
+                    false
+                }
+            }
+            "saved_film_toggle_pause" => {
+                if self.film.mode.is_playback() {
+                    self.film.paused_or_blocked = !self.film.paused_or_blocked;
+                    true
+                } else {
+                    false
+                }
+            }
+            "player_invert_look_y" => {
+                let mode = self.film.mode as u8;
+                if let Some((_, p)) = self.players.iter_mut().next() {
+                    p.profile.toggle_invert_look_y(mode)
+                } else {
+                    false
+                }
+            }
+            "player_invert_look_x" => {
+                let mode = self.film.mode as u8;
+                if let Some((_, p)) = self.players.iter_mut().next() {
+                    p.profile.toggle_invert_look_x(mode)
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Executes one CU4 simulation frame (`0x1af6e0` → `0x1af290`):
+    /// 1. Honors Saved Film playback pause/speed gates.
+    /// 2. Advances sleeping HaloScript threads and runs due commands.
+    /// 3. Integrates 60 Hz gravity & velocity on live dynamic objects and shield recharge.
+    /// 4. Expires CHUD medal FIFO banners.
+    /// 5. Publishes `Host[29]` object sync records, `Host[21]` `0x50`-byte observer snapshots,
+    ///    and calls `Host[23]` `on_effects_flush()`.
+    pub fn step(&mut self, host: &mut impl BlamHost) {
+        let ticks_to_advance: u32 = if self.film.mode.is_playback() {
+            if !self.film.is_playback_controllable() || self.film_speed <= 0.0 {
+                0
+            } else {
+                self.film_speed_accumulator += self.film_speed;
+                let mut count = 0u32;
+                while self.film_speed_accumulator >= 1.0 {
+                    self.film_speed_accumulator -= 1.0;
+                    count += 1;
+                }
+                count
+            }
+        } else {
+            1
+        };
+
+        if ticks_to_advance == 0 {
+            host.on_tick_begin(self.tick);
+        }
+
+        for _ in 0..ticks_to_advance {
+            self.tick = self.tick.saturating_add(1);
+            if self.film.mode.is_active() {
+                self.film.current_tick = self.tick as i32;
+            }
+            host.on_tick_begin(self.tick);
+
+            // 1. Step HaloScript threads
+            let now = self.tick;
+            let mut due_cmds: Vec<String> = Vec::new();
+            for (_, thread) in self.hs_threads.iter_mut() {
+                match thread.state {
+                    HsThreadState::SleepingUntilTick(wake) if now >= wake => {
+                        thread.state = HsThreadState::Running;
+                    }
+                    _ => {}
+                }
+                if thread.state == HsThreadState::Running {
+                    if !thread.pending_commands.is_empty() {
+                        due_cmds.push(thread.pending_commands.remove(0));
+                    }
+                    if thread.pending_commands.is_empty() {
+                        thread.state = HsThreadState::Finished;
+                    }
+                }
+            }
+            for cmd in due_cmds {
+                let _ = self.execute_shell_command(&cmd);
+            }
+
+            // 2. Integrate 60 Hz physics + shield recharge
+            let g = self.physics.gravity;
+            let vf = self.physics.velocity_frame;
+            for (_, obj) in self.objects.iter_mut() {
+                if matches!(obj.live_physics, LivePhysicsState::Normal) {
+                    obj.velocity[2] -= g * SIM_TICK_DT;
+                    obj.position[0] += (obj.velocity[0] + vf[0]) * SIM_TICK_DT;
+                    obj.position[1] += (obj.velocity[1] + vf[1]) * SIM_TICK_DT;
+                    obj.position[2] += (obj.velocity[2] + vf[2]) * SIM_TICK_DT;
+                }
+                if obj.alive && obj.shield_max > 0.0 {
+                    obj.ticks_since_damage = obj.ticks_since_damage.saturating_add(1);
+                    if obj.ticks_since_damage >= obj.shield_recharge_delay_ticks
+                        && obj.shield_vitality < obj.shield_max
+                    {
+                        obj.shield_vitality = (obj.shield_vitality
+                            + obj.shield_recharge_rate_per_sec * SIM_TICK_DT)
+                            .min(obj.shield_max);
+                    }
+                }
+            }
+
+            // 3. Expire CHUD medal banners
+            for (_, player) in self.players.iter_mut() {
+                player.medal_queue.expire(now);
+            }
+        }
+
+        // 4. Publish Host[29] per-object snapshot (0x11d20)
+        for (handle, obj) in self.objects.iter() {
+            host.on_object_sync(ObjectSyncRecord {
+                handle,
+                class: obj.class,
+                tag_handle: obj.tag_handle,
+                position: obj.position,
+                forward: obj.forward,
+                up: obj.up,
+                velocity: obj.velocity,
+                body_vitality: obj.body_vitality,
+                shield_vitality: obj.shield_vitality,
+                hidden: obj.hidden,
+            });
+        }
+
+        // 5. Publish Host[21] 0x50-byte observer/FOV snapshots (0x00cebc..0x00d093)
+        let local_user_count = self
+            .players
+            .iter()
+            .filter(|(_, p)| p.local_slot.is_some())
+            .count() as u16;
+        for (_, player) in self.players.iter() {
+            let Some(local_slot) = player.local_slot else {
+                continue;
+            };
+            let (pos, fwd, up, vel) = self
+                .objects
+                .get(player.unit_handle)
+                .map(|u| (u.position, u.forward, u.up, u.velocity))
+                .unwrap_or(([0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]));
+            let (f, l, u) = orthonormalize_basis(fwd, up);
+            let default_fov = resolve_default_fov_radians(
+                true,
+                local_user_count.max(1),
+                Some(player.profile.fov_degrees),
+            );
+            let perspective_raw = match player.camera_mode {
+                CameraMode::FirstPerson => 0,
+                CameraMode::Following | CameraMode::Orbiting => 1,
+                _ => 2,
+            };
+            host.on_observer_snapshot(
+                local_slot,
+                ObserverHostSnapshot {
+                    scale: 1.0,
+                    forward: f,
+                    left: l,
+                    up: u,
+                    position: pos,
+                    focus_or_velocity: vel,
+                    vertical_fov_rad: default_fov,
+                    depth_or_focus: 0.0,
+                    fov_ratio: 1.0,
+                    perspective_mode: map_perspective_mode(perspective_raw),
+                    _pad4d: [0; 3],
+                },
+            );
+        }
+
+        // 6. End-of-tick Host[23] FlushEffects (0x1af3b7)
+        host.on_effects_flush(self.tick);
+    }
+
+    /// Helper exposing deterministic prefix parsing from HaloScript shell.
+    pub fn classify_shell_command(cmd: &str) -> ShellDeterminismPrefix {
+        parse_shell_determinism_prefix(cmd).0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim_core::RecordingHost;
+
+    #[test]
+    fn full_60hz_simulation_tick_physics_combat_medals_and_snapshots() {
+        let mut world = SimulationWorld::new(GameOptionsMode::Multiplayer, 0x1234_5678);
+        let mut host = RecordingHost::default();
+
+        // Spawn attacker and two enemies
+        let u0 = world
+            .spawn_object(SimObject::new(ObjectClass::Biped, 0x0000_0100, [0.0, 0.0, 10.0]))
+            .unwrap();
+        let u1 = world
+            .spawn_object(SimObject::new(ObjectClass::Biped, 0x0000_0100, [5.0, 0.0, 0.0]))
+            .unwrap();
+        let u2 = world
+            .spawn_object(SimObject::new(ObjectClass::Biped, 0x0000_0100, [6.0, 0.0, 0.0]))
+            .unwrap();
+        let p0 = world.spawn_player(Some(0), 0, u0).unwrap();
+        let _p1 = world.spawn_player(None, 1, u1).unwrap();
+        let _p2 = world.spawn_player(None, 1, u2).unwrap();
+
+        // Local-to-world launch velocity + 1 second of 60 Hz ballistic ticks
+        assert!(world.object_set_velocity(u0, 2.0, 0.0, 4.171_259_4));
+        for _ in 0..60 {
+            world.step(&mut host);
+        }
+        assert_eq!(world.tick, 60);
+        assert_eq!(host.flush_count, 60);
+        assert_eq!(host.object_syncs.len(), 3);
+        assert_eq!(host.observer_snapshots.len(), 1);
+        assert_eq!(host.observer_snapshots[0].1.perspective_mode, 1);
+
+        // Two rapid lethal hits inside MP 4.0 s multikill window -> Double Kill medal!
+        let lethal = DamageRollInput {
+            damage_minimum: 200.0,
+            damage_lower_bound: 200.0,
+            damage_upper_bound: 200.0,
+            bonus_damage: 0.0,
+            damage_scale: 1.0,
+            modifier_scale: 1.0,
+            apply_bonus: false,
+        };
+        let out1 = world.apply_damage(u1, Some(p0), &lethal, 0, &mut host).unwrap();
+        assert!(out1.target_killed && !out1.awarded_multikill);
+
+        world.step(&mut host); // 1 tick later (0.0167 s <= 4.0 s)
+        let out2 = world.apply_damage(u2, Some(p0), &lethal, 0, &mut host).unwrap();
+        assert!(out2.target_killed && out2.awarded_multikill);
+
+        // 3 incidents emitted (kill 1, kill 2, multikill) & Double Kill pushed into 4-slot FIFO
+        assert_eq!(host.incidents.len(), 3);
+        assert_eq!(world.players.get(p0).unwrap().medal_queue.active_medals(), vec![MEDAL_DOUBLE_KILL]);
+    }
+
+    #[test]
+    fn forge_requests_hs_threads_theater_and_ai_gates_work_end_to_end() {
+        let mut world = SimulationWorld::new(GameOptionsMode::Multiplayer, 42);
+        let mut host = RecordingHost::default();
+
+        // Stock MP blocks ai_place until patched
+        let ai_unit = world
+            .spawn_object(SimObject::new(ObjectClass::Biped, 0x200, [0.0; 3]))
+            .unwrap();
+        let mask = AiBehaviorMask::from_names(&["root", "engage", "fight"]);
+        assert!(world.spawn_actor(ai_unit, 0, 2, mask, true).is_none());
+        world.stock_ai_gate_patched = true;
+        assert!(world.spawn_actor(ai_unit, 0, 2, mask, true).is_some());
+        assert_eq!(world.havok_proxies_in_use, 1);
+
+        // Forge Place + Grab + Release updates replication tracker and settling list
+        let spawned = world
+            .execute_editor_request(&EditorRequest::PlaceObject {
+                player: Some(0),
+                palette: 1,
+                entry: 0,
+                variant: 2,
+                position: Vec3::new(1.0, 2.0, 3.0),
+            })
+            .unwrap();
+        world.execute_editor_request(&EditorRequest::GrabObject {
+            player: Some(0),
+            object: spawned.0,
+        });
+        assert_eq!(
+            world.objects.get(spawned).unwrap().live_physics,
+            LivePhysicsState::HeldOrSettling
+        );
+        world.execute_editor_request(&EditorRequest::ReleaseObject {
+            player: Some(0),
+            object: spawned.0,
+            freeze_fixed: false,
+        });
+        assert_eq!(world.settling.len(), 1);
+
+        // Deterministic HaloScript thread wakes at tick 3 and sets half-gravity
+        world.spawn_hs_thread(
+            HsScriptType::Startup,
+            3,
+            vec!["determinize (physics_set_gravity 0.5)".to_string()],
+        );
+        world.step(&mut host);
+        world.step(&mut host);
+        assert!((world.physics.gravity - crate::physics::DEFAULT_GRAVITY_WU_S2).abs() < 1e-5);
+        world.step(&mut host);
+        assert!((world.physics.gravity - crate::physics::DEFAULT_GRAVITY_WU_S2 * 0.5).abs() < 1e-5);
+
+        // Saved Film pause freezes tick counter while still publishing snapshots
+        world.film.mode = SavedFilmMode::LocalPlayback;
+        assert!(world.execute_shell_command("saved_film_toggle_pause"));
+        let frozen_tick = world.tick;
+        world.step(&mut host);
+        assert_eq!(world.tick, frozen_tick);
+        assert_eq!(host.flush_count, 4);
+    }
+}
