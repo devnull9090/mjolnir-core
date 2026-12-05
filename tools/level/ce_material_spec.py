@@ -401,7 +401,7 @@ H2_BILLBOARD = "/Game/MJOLNIR/H2/M_H2_Billboard.M_H2_Billboard"
 # Where Halo 3's display white sits in our exposed frame
 # (gen_ce_level.py H3_DISPLAY_SCALE): a light volume writes its colour into
 # Halo 3's frame with no exposure, so its light is taken times this.
-H3_DISPLAY_SCALE = 0.31
+H3_DISPLAY_SCALE = 0.47
 
 
 def light_volume(entry, s, texture):
