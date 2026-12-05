@@ -529,6 +529,25 @@ float3 T = MicroFunc < 0.5 ? 2.0 * R * M : (MicroFunc < 1.5 ? R * M : R + 2.0 * 
 T = saturate(T);
 """
 
+# Halo 3's terrain shader (M_CE_EnvironmentTerrain): the blend map's four
+# channels weigh four materials, each its base map times its detail map
+# (the detail at Halo 3's 2^2.2 in linear light), summed by weight and
+# tinted. The result stands in for the environment's base map, with the
+# weight of the specular materials as its alpha (the specular mask), so
+# everything after the texture pass is the environment's own.
+TERRAIN_CODE = r"""
+float4 w = W * On;
+float s = w.r + w.g + w.b + w.a;
+float on = On.r + On.g + On.b + On.a;
+w = s > 1e-4 ? w / s : On / max(on, 1.0);
+float3 c = 0.0.xxx;
+c += w.r * (HasBase.r > 0.5 ? pow(L0, 2.2) : 1.0.xxx) * (HasDetail.r > 0.5 ? pow(D0, 2.2) * 4.59479 : 1.0.xxx);
+c += w.g * (HasBase.g > 0.5 ? pow(L1, 2.2) : 1.0.xxx) * (HasDetail.g > 0.5 ? pow(D1, 2.2) * 4.59479 : 1.0.xxx);
+c += w.b * (HasBase.b > 0.5 ? pow(L2, 2.2) : 1.0.xxx) * (HasDetail.b > 0.5 ? pow(D2, 2.2) * 4.59479 : 1.0.xxx);
+c += w.a * (HasBase.a > 0.5 ? pow(L3, 2.2) : 1.0.xxx) * (HasDetail.a > 0.5 ? pow(D3, 2.2) * 4.59479 : 1.0.xxx);
+return float4(pow(saturate(c * Tint), 1.0 / 2.2), dot(w, Spec));
+"""
+
 ENVIRONMENT_CODE = WAVE + TEXTURE_PASS_CODE + r"""
 // The specular mask: normal base.a * lerp(secondary.a, primary.a,
 // secondary.a), blended lerp(secondary.a, primary.a, base.a), blended base
@@ -1835,9 +1854,13 @@ return o;
 """
 
 
-def build_environment(name, masked, defaults, two_sided=False, land=False, offset=None):
+def build_environment(name, masked, defaults, two_sided=False, land=False, offset=None, terrain=False):
     """`offset(g, m)`, when given, wires a World Position Offset into the
     graph before it compiles (build_flag_cloth.py).
+
+    `terrain`: Halo 3's terrain master (TERRAIN_CODE). Its Base is the
+    blend map; Layer0-3 and Detail0-3 are the four materials' base and
+    detail maps, each at its own scale of the blend map's coordinates.
 
     `land`: the landscape master (tools/level/build_landscape.py). A
     landscape has no CE texture coordinates, so its base and lightmap UVs
@@ -1908,6 +1931,23 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         base = g.custom("return float4(B.rgb * (1.0 - Dark * F.x), B.a);",
                         [("B", base, "RGBA"), ("F", foot, ""), ("Dark", g.scalar("FootDark", 0.45), "")],
                         output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="footprint shade")
+        base_pin = ""
+    if terrain:
+        def layer(kind, i, default):
+            t = g.texture(f"{kind}{i}", default, scaled(f"{kind}{i}Scale", f"{kind}{i}Aspect"))
+            # One shared wrapping sampler for the eight: with their own the
+            # master passes the sixteen a pixel shader may hold.
+            t.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+            return t
+        base = g.custom(TERRAIN_CODE, [("W", base, "RGBA")]
+                        + [(f"L{i}", layer("Layer", i, white), "RGB") for i in range(4)]
+                        + [(f"D{i}", layer("Detail", i, grey), "RGB") for i in range(4)]
+                        + [("On", g.vector4("TerrainOn", (1, 0, 0, 0)), ""),
+                           ("HasBase", g.vector4("TerrainHasBase", (0, 0, 0, 0)), ""),
+                           ("HasDetail", g.vector4("TerrainHasDetail", (0, 0, 0, 0)), ""),
+                           ("Spec", g.vector4("TerrainSpec", (0, 0, 0, 0)), ""),
+                           ("Tint", g.vector("TerrainTint", (1, 1, 1, 1)), "")],
+                        output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="H3 terrain layers")
         base_pin = ""
     primary = g.texture("Primary", grey, scaled("PrimaryScale", "PrimaryAspect"))
     secondary = g.texture("Secondary", grey, scaled("SecondaryScale", "SecondaryAspect"))
@@ -2752,6 +2792,8 @@ if not LIBRARY_ONLY:
     build_environment("M_CE_EnvironmentMaskedTwoSided", True, defaults, two_sided=True)
     # shader_model's two-sided flag on an opaque (not alpha-tested) model.
     build_environment("M_CE_EnvironmentTwoSided", False, defaults, two_sided=True)
+    # Halo 3's terrain shader: four blended materials.
+    build_environment("M_CE_EnvironmentTerrain", False, defaults, terrain=True)
     build_sun_light(defaults)
     build_linear_copy(defaults)
 
