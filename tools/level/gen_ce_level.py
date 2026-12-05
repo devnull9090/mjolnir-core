@@ -36,6 +36,7 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TAG_MAP = os.path.join(ROOT, "defs", "level", "ce-tag-map.json")
 # Halo 2 stagings (mjolnir cache stage) name Halo 2 tag paths.
 H2_TAG_MAP = os.path.join(ROOT, "defs", "level", "h2-tag-map.json")
+H3_TAG_MAP = os.path.join(ROOT, "defs", "level", "h3-tag-map.json")
 PALETTE_MAP = os.path.join(ROOT, "defs", "level", "palette-map.json")
 
 # Per canvas: the blank level whose environment and clear list strip the
@@ -218,6 +219,17 @@ STOCK_TITLES = {
 # The menu names of Halo 2's multiplayer maps, by scenario name: several
 # differ from the file (deltatap is Sanctuary), and beavercreek is Beaver
 # Creek here, not CE's Battle Creek.
+# Halo 3's multiplayer maps by the name their cache files carry.
+H3_TITLES = {
+    "armory": "Rat's Nest", "bunkerworld": "Standoff", "chill": "Narrows", "chillout": "Cold Storage",
+    "construct": "Construct", "cyberdyne": "The Pit", "deadlock": "High Ground", "descent": "Assembly",
+    "docks": "Longshore", "fortress": "Citadel", "ghosttown": "Ghost Town", "guardian": "Guardian",
+    "isolation": "Isolation", "lockout": "Blackout", "midship": "Heretic", "riverworld": "Valhalla",
+    "salvation": "Epitaph", "sandbox": "Sandbox", "shrine": "Sandtrap", "sidewinder": "Avalanche",
+    "snowbound": "Snowbound", "spacecamp": "Orbital", "warehouse": "Foundry", "zanzibar": "Last Resort",
+    "s3d_edge": "Edge", "s3d_turf": "Icebox", "s3d_waterfall": "Waterfall",
+}
+
 H2_TITLES = {
     "ascension": "Ascension", "backwash": "Backwash", "beavercreek": "Beaver Creek",
     "burial_mounds": "Burial Mounds", "coagulation": "Coagulation", "colossus": "Colossus",
@@ -230,7 +242,11 @@ H2_TITLES = {
 
 # The game a staging came from (its manifest's `source`): which tag map and
 # menu names apply, and what the description says.
-SOURCE_GAMES = {"halo_ce": "Halo: Combat Evolved", "halo2_mcc": "Halo 2"}
+SOURCE_GAMES = {"halo_ce": "Halo: Combat Evolved", "halo2_mcc": "Halo 2", "halo3_mcc": "Halo 3"}
+
+# Stagings `mjolnir cache stage` writes (Halo 2 and Halo 3, MCC): they share
+# the Halo 2 stager's vocabulary, tag map and pipeline defaults.
+CACHE_STAGED = ("halo2_mcc", "halo3_mcc")
 
 
 # Halo 2's planar fog over what no surface covers (docs/h2_map_conversion.md,
@@ -261,6 +277,272 @@ def h2_fog_fill(staging, to_ue):
     i, j, k, d = p["plane"]
     return {**H2_FOG_FILL, "height": to_ue([0.0, 0.0, d / k])[2],
             "color": [round(srgb_to_linear(c), 6) for c in p["color"]]}
+
+
+# Halo 3 MCC's display response, which every Halo 3 frame goes through
+# (MJOLNIRMaterials T_H3_DisplayLUT: per channel the engine's tone curve,
+# 1.5 x - 0.5 x^3 of x = L / H3_DISPLAY_WHITE, then MCC's default grading
+# ramp and an sRGB encode less 1/16; build_ce_materials.py
+# h3_display_lut_rows says which parts are read and which measured).
+# L is the game's light times its exposure: the camera FX tag
+# bounds the exposure in stops (h3_camera exposure_min and exposure_max;
+# Guardian 1.25 and 2.5) and the game moves it between them to hold the
+# screen's mean near a target. Over Guardian's ten judge views MCC's frame
+# is 2.5 times ours at 0.47 where it sits on the lower bound (open sky)
+# and 6 times in the darkest rooms, so L = 0.49 x our light x 2^stops.
+# The table is addressed by L / H3_DISPLAY_WHITE (its ceiling).
+# The exposure is Unreal's own auto exposure between the tag's bounds
+# (h3_exposure), so a Halo 3 map's masters do not cancel the camera
+# (`ExposureCancel` 0). The fixed part, H3_DISPLAY_SCALE, is in the
+# camera's bounds as well, so what Unreal lights (players, weapons,
+# vehicles, fog) is exposed exactly as the level is.
+# Two of these are the engine's own. Halo 3's lit pixel shader (MCC's
+# compiled one) takes the lightmap's irradiance over pi, and our pages hold
+# 0.6 of the irradiance (blam-cache h3 lighting EXPOSURE), so one unit of
+# Halo 3's light is 0.6 pi of ours: H3_LIGHT_TO_MCC, which the ten views
+# had put at 0.49. And the engine's final composite draws the cubic
+# 1.0041494 t - 0.15 t^3 of the exposed light t, reaching white at
+# t = 1.4938016, where the measured curve's ceiling had been put at 1.5:
+# H3_DISPLAY_WHITE. (The engine exposes by 2^stops / 1.4938016 and the
+# composite multiplies the knee back, so t is the light times 2^stops.)
+H3_DISPLAY_WHITE = 1.4938016  # build_ce_materials.py h3_display_lut_rows
+H3_PAGE_LIGHT = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
+H3_LIGHT_UNIT = H3_PAGE_LIGHT * math.pi
+H3_LIGHT_TO_MCC = 1.0 / H3_LIGHT_UNIT
+H3_DISPLAY_SCALE = round(H3_LIGHT_TO_MCC / H3_DISPLAY_WHITE, 4)
+H3_DISPLAY = {"color_grading_lut": "/Game/MJOLNIR/CE/T_H3_DisplayLUT.T_H3_DisplayLUT"}
+# The exposure a map with no usable bounds is held at, and the one the
+# bloom knee is placed by: the middle of Guardian's range.
+H3_EXPOSURE_STOPS = 1.875
+# Unreal's exposure settings for a camera multiplier of
+# H3_DISPLAY_SCALE x 2^stops with the physical camera off, measured in
+# game on Guardian (2026-12-05, the brightness bounds pinned together and
+# stepped): the multiplier is 2^(bias - EV), EV the metered brightness
+# held inside the bounds. The bias places the mean the meter aims for, so
+# the bounds are the tag's stops under it. MCC aims for the tag's target
+# (`target_log2`, Guardian 0.045): three Guardian frames whose exposure
+# sat between the bounds held a mean L of 0.051 to 0.059, 1.22 times it.
+# With Guardian's mean at 0.065, nine of its ten judge views drew within
+# 0.84 to 1.38 of MCC's brightness, against 0.9 to 3.7 at one exposure.
+H3_METER_PER_TARGET = 1.22
+H3_METER_GREY = 0.18
+# A target outside this range is taken as no auto exposure (Chill Out's
+# -16.6): the map is held at the middle of its bounds.
+H3_TARGET_RANGE = (-6.0, -2.0)
+# The loader's light scale (docs/level_format.md `light_scale`, its
+# default): it draws the sun and sky this much brighter so the game's own
+# lights (muzzle flashes, headlights) keep their strength beside them. A
+# camera that adapts has to meter that scene, so the masters' light
+# (h3_display_gain) and the brightness bounds go up by the same factor.
+H3_LIGHT_SCALE = 256.0
+# What the loader scales Unreal's own sun and sky light by on a Halo 3 map
+# (`environment.light_scale`), which is what lights a weapon in hand, a
+# player or a vehicle. At the masters' 256 the assault rifle drew white on
+# Sandbox and on Guardian. Set by eye on those two maps (Sandbox's rifle
+# drew dark gunmetal at 25 and light at 40; Guardian's, lit mostly by the
+# sky light, needed 10) and not measured against MCC: the right source is
+# the light the lightmap holds where the player stands, which is not
+# staged for Unreal's lights yet.
+H3_UNREAL_LIGHT_SCALE = 16.0
+
+
+def h3_exposure(placement):
+    """A Halo 3 map's exposure as `environment.post.auto_exposure`: the
+    camera FX tag's bounds in stops (the sky entry's `h3_camera`,
+    scenario.rs) as the brightness bounds Unreal's auto exposure moves
+    between, and the bias that puts the frame's mean at the tag's target.
+    A map whose tag gives no usable bounds or target is held at one
+    exposure."""
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    cam = (sky or {}).get("h3_camera") or {}
+    lo, hi, t = cam.get("exposure_min"), cam.get("exposure_max"), cam.get("target_log2")
+    if not all(isinstance(v, (int, float)) and -4.0 <= v <= 8.0 for v in (lo, hi)) or hi < lo:
+        lo = hi = H3_EXPOSURE_STOPS
+    mean = 2.0 ** -4.474 * H3_METER_PER_TARGET
+    if isinstance(t, (int, float)) and H3_TARGET_RANGE[0] <= t <= H3_TARGET_RANGE[1]:
+        mean = 2.0 ** t * H3_METER_PER_TARGET
+    else:
+        lo = hi = (lo + hi) / 2.0
+    bias = round(math.log2(mean / H3_DISPLAY_WHITE / H3_METER_GREY), 3)
+
+    def ev(stops):
+        return round(bias - stops + math.log2(H3_LIGHT_SCALE / H3_DISPLAY_SCALE), 3)
+
+    # The brightest scene takes the least exposure: Unreal's upper
+    # brightness bound is the tag's lower exposure bound.
+    return {"manual_exposure": False,
+            "auto_exposure": {"min_brightness": ev(hi), "max_brightness": ev(lo),
+                              "bias": bias,
+                              "stops": [round(lo, 3), round(hi, 3)]}}
+
+
+def h3_display_gain():
+    """The CE masters' `DisplayGain` on a Halo 3 map: the loader's light
+    scale, as the gamma-space divisor the masters apply in linear light.
+    The camera does the rest (h3_exposure): a map whose tag aims brighter
+    is exposed brighter, which is the only headroom a surface has to be
+    brighter than its albedo (a lightmap page cannot pass 1)."""
+    return round(H3_LIGHT_SCALE ** (-1.0 / 2.2), 5)
+
+
+def h3_illum_exposure(placement):
+    """The masters' `IllumExposureRef` and `IllumExposureScale` on a Halo 3
+    map: what its glows take of the exposure. Halo 3 exposes
+    self-illumination by (stops - offset) x scale + offset stops, the
+    offset and scale from the camera FX tag (the sky entry's `h3_camera`,
+    scenario.rs: 0 and 0.3 on every map read, so a glow on Guardian, at
+    1.25 to 2.5 stops, draws at 0.55 to 0.3 of what the full exposure
+    would make it). A master reads the stops off Unreal's camera, whose
+    multiplier is H3_DISPLAY_SCALE / H3_LIGHT_SCALE x 2^stops
+    (h3_exposure): the reference times its inverse is 2^(offset - stops)."""
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    cam = (sky or {}).get("h3_camera") or {}
+    offset, scale = cam.get("illum_offset"), cam.get("illum_scale")
+    # A glow is in Halo 3's light units, the lit surfaces beside it in the
+    # pages' (H3_LIGHT_UNIT of ours to one of Halo 3's).
+    unit = {"IllumUnit": H3_LIGHT_UNIT}
+    if not all(isinstance(v, (int, float)) for v in (offset, scale)) or not 0.0 <= scale <= 1.0:
+        return unit
+    return {**unit, "IllumExposureRef": H3_DISPLAY_SCALE / H3_LIGHT_SCALE * 2.0 ** offset,
+            "IllumExposureScale": float(scale)}
+
+
+def h3_bloom(placement):
+    """A Halo 3 map's bloom (its camera FX, the sky entry's `h3_camera`) as
+    `environment.post` keys, or nothing. Halo 3's bright pass keeps the
+    light above a knee (the camera FX's `bloom_knee`, in units of its
+    display's white, which sits at H3_DISPLAY_SCALE times the exposure in
+    our frame)
+    and adds the blurred result at `bloom_gain`. Unreal's bloom left at its
+    default (no threshold) hazed the whole frame instead, about a tenth of
+    the light in Guardian's shade. The small share of all light Halo 3 also
+    keeps (`bloom_share`, 0.06 to 0.1) is not modelled."""
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    cam = (sky or {}).get("h3_camera") or {}
+    knee, gain = cam.get("bloom_knee"), cam.get("bloom_gain")
+    if cam.get("grading"):
+        print("note: %s grades its colours (camera FX grading blocks); the display table is the ungraded one" % cam.get("tag"))
+    if not all(isinstance(v, (int, float)) and 0.0 <= v <= 16.0 for v in (knee, gain)):
+        return {}
+    # Halo 3's bright pass works on the exposed frame, whose white is 1
+    # (our frame's H3_DISPLAY_WHITE over the tone curve's knee): it keeps
+    # what stands above knee x max(2^(stops x scale), 1) / 1.4938016. Read
+    # live from MCC on Guardian, the pass held 1.00415 (1.5 over the knee)
+    # and 0.1, the tag's knee and share. With the tag's scale at 0 the knee
+    # stays put as the exposure moves; a map that scales it is placed at
+    # the middle of its range (Unreal's threshold cannot follow the camera).
+    scale = cam.get("bloom_stops_scale")
+    lift = max(2.0 ** (H3_EXPOSURE_STOPS * scale), 1.0) if isinstance(scale, (int, float)) and 0.0 <= scale <= 4.0 else 1.0
+    return {"bloom": round(gain, 3),
+            "bloom_threshold": round(knee * lift / H3_DISPLAY_WHITE, 4)}
+
+
+H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
+H3_HAZE_GAIN = math.pi / H3_EXPOSURE
+
+
+def h3_haze(placement, to_ue, sun_intensity=8.0):
+    """A Halo 3 atmosphere (`skya`, the sky entry's `h3_atmosphere`) as
+    `environment.haze`, or None.
+
+    Halo 3 scatters light in the air between every surface and the eye: its
+    particle (Mie) and molecule (Rayleigh) coefficients per world unit, each
+    thinning by e^(-h / its height scale) above the tag's sea level. Unreal's
+    height fog has two layers that thin the same way, so the Mie layer is
+    the fog and the Rayleigh one its second, both anchored at the sea level.
+    The fog's density and falloff are base 2 per 1000 cm, so a coefficient
+    sigma per cm is sigma * 1000 / ln 2 and a height scale s cm a falloff of
+    1000 / (s ln 2). The colour is the scattering's own where it is whole
+    (scenario.rs's `outdoor_fog` colour, made linear), and the glow towards
+    the sun is the Mie phase's forward lobe in the sun's colour. Unreal's fog
+    dims every channel alike where Halo 3's dims blue first (Sandbox's Mie
+    is half again as thick in blue as in red), so a far surface goes grey
+    rather than brown. The opaque CE masters' own fog is turned off by the
+    caller's level (upgrade_ce_map.ce_haze does the same for CE maps).
+    No cutoff: Halo 3 scatters in front of its sky object too, and the haze
+    is that. Cut off at the map's bounds (80000 cm on Guardian), it fogged
+    the sky model's near parts and not its dome beyond, so each gap between
+    Guardian's sky branches showed the bare grey dome as a pale shard in
+    the hazed cyan (MCC, 2026-12-03). Sandbox's sandstorm, 2026-12-03:
+    without it the dunes stood crisp to the far wall where MCC's fade into
+    dark haze 50 world units out."""
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    atm = (sky or {}).get("h3_atmosphere")
+    fog = (sky or {}).get("outdoor_fog")
+    if not atm or not fog or not to_ue:
+        return None
+    luma = lambda v: 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    ln2 = math.log(2.0)
+    def layer(beta, scale_wu):
+        sigma_cm = luma(beta) / WU_CM
+        scale_cm = max(scale_wu, 0.01) * WU_CM
+        return round(sigma_cm * 1000.0 / ln2, 5), round(1000.0 / (scale_cm * ln2), 5)
+    mie_density, mie_falloff = layer(atm["mie"], atm["mie_height"])
+    ray_density, ray_falloff = layer(atm["rayleigh"], atm["rayleigh_height"])
+    if mie_density <= 0 and ray_density <= 0:
+        return None
+    sea_cm = to_ue([0.0, 0.0, atm["sea_level"]])[2]
+    # scenario.rs gives the colour gamma 2.2 encoded; the sRGB curve read
+    # it back a third too red at Guardian's levels (r/g 0.28, the sun's own
+    # 0.22).
+    # Halo 3's in-scatter is radiance, its lightmaps irradiance; the pages
+    # hold that irradiance times lighting.rs's EXPOSURE (0.6), which is what
+    # the surfaces here are drawn at. In those units the haze is pi over
+    # the exposure brighter than the scattering's own colour: at that colour
+    # alone Guardian's fogged trunks drew 5.3 times darker than MCC's, the
+    # hue already right (MCC/ours 5.1, 5.3, 5.4 in r, g, b).
+    # That fit was made with the frame at 0.47 of the light and a fixed
+    # camera (Guardian's far haze then drew at 0.9-0.95 of MCC's at the
+    # horizon). The camera now exposes the fog as it does the level, so
+    # the colour goes in as light: over 0.47.
+    color = [max(c, 0.0) ** 2.2 * H3_HAZE_GAIN / 0.47 for c in fog["color"]]
+    g = max(min(atm.get("sun_phase", 0.0) or 0.0, 0.95), 0.0)
+    mie_share = luma(atm["mie"]) / max(luma(atm["mie"]) + luma(atm["rayleigh"]), 1e-9)
+    amp, exponent = h3_sun_lobe(g)
+    # Times the level's sun intensity, which the loader divides out with
+    # the light scale (`sun_relative`). An empirical fit, measured live on
+    # Guardian (2026-12-04). Divided out, the glow added nothing and the haze
+    # stood flat where MCC's brightens 1.6 times from the horizon up towards
+    # the sun; given back, the haze came within a tenth of MCC's at two
+    # headings. Why Unreal needs it is not known (docs/h3_map_conversion.md).
+    glow = [c * amp * mie_share * sun_intensity for c in color]
+    return {
+        "color": [round(c, 6) for c in color],
+        "density": mie_density, "falloff": mie_falloff, "height": round(sea_cm, 1),
+        "second": {"density": ray_density, "falloff": ray_falloff, "height": round(sea_cm, 1)},
+        "start": round(max(fog.get("start_distance", 0.0), 0.0) * WU_CM, 1),
+        "cutoff": 0, "max_opacity": round(fog.get("max_density", 0.95), 3),
+        "sun": [round(c, 6) for c in glow] + [exponent, 0.0],
+        # The lobe is in the fog colour's units: the loader divides out the
+        # sun light's intensity, which Unreal multiplies it by.
+        "sun_relative": True,
+    }
+
+
+def h3_sun_lobe(g):
+    """Unreal's glow towards the sun (amplitude over the fog colour, and
+    exponent) for a Halo 3 atmosphere of Mie phase constant `g`.
+
+    Halo 3's Mie phase is (1 - g^2) / (1 + g - 2 g cos t)^1.5, so towards the
+    sun it is ((1 + g) / (1 + g - 2 g cos t))^1.5 times its value across the
+    sun (t = 90 degrees), the fog colour; Guardian's g of 0.75 gives 18.5 at
+    the sun. Unreal adds amplitude x cos^exponent on top, which is fitted to
+    phase - 1 by least squares over the sunward half of the sky, evenly in
+    solid angle (cos t from 0 to 1): 14.9 and 4.75 on Guardian. Behind the
+    sun the phase falls below the fog colour, which Unreal cannot draw."""
+    if g <= 0.0:
+        return 0.0, 1.0
+    cs = [k / 200.0 for k in range(201)]
+    want = [((1 + g) / (1 + g - 2 * g * c)) ** 1.5 - 1.0 for c in cs]
+    best = None
+    for step in range(4, 160):
+        n = step / 4.0
+        p = [c ** n for c in cs]
+        amp = sum(a * b for a, b in zip(p, want)) / max(sum(a * a for a in p), 1e-12)
+        err = sum((amp * a - b) ** 2 for a, b in zip(p, want))
+        if best is None or err < best[0]:
+            best = (err, amp, n)
+    return round(best[1], 4), best[2]
 
 
 def staging_source(staging):
@@ -768,6 +1050,8 @@ DECAL_QUAD = "/Engine/BasicShapes/Plane.Plane"  # 100 cm square, facing +Z
 DECAL_MATERIAL = "/Game/MJOLNIR/CE/M_CE_TransparentAlphaTwoSided.M_CE_TransparentAlphaTwoSided"
 DECAL_ADD_MATERIAL = "/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided"
 DECAL_LIFT = 1.0  # cm off the surface
+DECAL_CROP_GRID = 12  # samples a side when cropping a decal to its face
+DECAL_CROP_DEPTH = 0.3  # m either side of the quad a surface counts as under it
 
 
 def closest_on_triangles(p, a, b, c):
@@ -797,10 +1081,33 @@ def closest_on_triangles(p, a, b, c):
     return out
 
 
+def ray_hit(v0, e1, e2, origin, d):
+    """The first of the triangles (corner v0, edges e1, e2) along d from
+    origin: (index, metres), or (None, None)."""
+    import numpy as np
+    pv = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, pv)
+    ok = np.abs(det) > 1e-9
+    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+    tv = origin - v0
+    u = np.einsum("ij,ij->i", tv, pv) * inv
+    qv = np.cross(tv, e1)
+    v = (qv @ d) * inv
+    t = np.einsum("ij,ij->i", e2, qv) * inv
+    hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-4)
+    if not hit.any():
+        return None, None
+    k = int(np.where(hit, t, np.inf).argmin())
+    return k, float(t[k])
+
+
 def decal_decor(placement, scene_gltf, texture_root, delta):
     """Halo 2's decals (placement `decals`, every one lit alpha blend) as
-    decor: a quad each on the surface nearest the decal within 3 m, facing
-    its open side, its texture upright on walls, its longer side twice the
+    decor: a quad each on the first surface along minus the decal's `up`
+    where it has one (Halo 3's projection, and only on a surface within the
+    decal's `cull_angle` of that axis), else on the surface nearest the
+    decal within 3 m, facing its open side, its texture's width along the decal's `left` axis where
+    it has one (Halo 3) and otherwise upright on walls, its longer side twice the
     decal's radius and its other side by the bitmap's aspect, drawn with
     the transparent alpha master over the cooked bitmap. Candidates are the
     triangles whose bounds come within 3 m and the nearest is by true
@@ -820,7 +1127,9 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
     unit = 3.048
     out = []
     for i, d in enumerate(decals):
-        if not d.get("texture"):
+        # A decal that says how it projects (Halo 3's `up` with `left`) is a
+        # mesh of the surfaces it covers instead (merge_ce_scene.py).
+        if not d.get("texture") or (d.get("up") and d.get("left")):
             continue
         p = [d["pos"][k] + delta[k] for k in range(3)]
         g = np.array([p[0], p[2], -p[1]]) * unit
@@ -828,16 +1137,57 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
         near = np.where(np.linalg.norm(gap, axis=1) < 3.0)[0]
         if not len(near):
             continue
-        q = closest_on_triangles(g, tris[near, 0], tris[near, 1], tris[near, 2])
-        j = int(np.argmin(np.linalg.norm(q - g, axis=1)))
-        ng = nrm[near[j]]
         v0, e1, e2 = tris[near, 0], tris[near, 1] - tris[near, 0], tris[near, 2] - tris[near, 0]
-        if ray_room(v0, e1, e2, g, -ng, 0.02) > ray_room(v0, e1, e2, g, ng, 0.02):
-            ng = -ng
-        g = q[j]
+        # Halo 3 projects a decal along minus its rotation's up (`up`, in
+        # Halo axes): the first surface that way, cast from a little behind
+        # the point. Snapped to the nearest surface instead, Guardian's
+        # floor stains climbed the pillars beside them.
+        hit = None
+        up = d.get("up")
+        if up:
+            u = np.array([up[0], up[2], -up[1]], dtype=float)
+            u /= np.linalg.norm(u) + 1e-12
+            k, t = ray_hit(v0, e1, e2, g + u * 0.25, -u)
+            if k is not None and t < 0.25 + 2 * float(d.get("radius") or 0.5) * unit:
+                hit = (k, g + u * 0.25 - u * t, u)
+        if hit:
+            j, g, u = hit
+            ng = nrm[near[j]]
+            if float(ng @ u) < 0:
+                ng = -ng
+        else:
+            q = closest_on_triangles(g, tris[near, 0], tris[near, 1], tris[near, 2])
+            j = int(np.argmin(np.linalg.norm(q - g, axis=1)))
+            ng = nrm[near[j]]
+            if ray_room(v0, e1, e2, g, -ng, 0.02) > ray_room(v0, e1, e2, g, ng, 0.02):
+                ng = -ng
+            g = q[j]
+        # Halo 3 leaves the decal off a surface turned further from its
+        # projection than the decal's cull angle: Guardian's water stain
+        # cast sideways at a pillar drew a dark smear over the pillar's
+        # angled face, which MCC leaves clean.
+        cull = float(d.get("cull_angle") or 0.0)
+        if up and 0.0 < cull < 180.0 and float(np.dot(ng, u)) < math.cos(math.radians(cull)):
+            continue
         n = np.array([ng[0], ng[2], ng[1]])  # Unreal axes = glTF (x, z, y)
         pos = np.array([g[0], g[2], g[1]]) * 100.0 + n * DECAL_LIFT
-        if abs(n[2]) < 0.9:
+        # A decal that says which way its bitmap's width runs (Halo 3's
+        # rotation left axis, in Halo axes) lies that way on the surface.
+        # Halo 3 projects along minus the rotation's up with minus its
+        # forward as the projection's up, so the bitmap's u grows along
+        # minus left and its v along minus forward: the plane's U runs
+        # along local x and V along local y (n x x, here +forward), so x
+        # takes minus left. Along plus left every Halo 3 decal turned half
+        # round (Guardian's streaks dripped upward).
+        left = d.get("left")
+        lx = None
+        if left:
+            lx = -np.array([left[0], -left[1], left[2]], dtype=float)
+            lx -= n * float(lx @ n)
+            lx = lx / np.linalg.norm(lx) if np.linalg.norm(lx) > 1e-3 else None
+        if lx is not None:
+            x = lx
+        elif abs(n[2]) < 0.9:
             x = np.cross(n, [0.0, 0.0, 1.0])
             x /= np.linalg.norm(x)
         else:
@@ -850,6 +1200,34 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
         size = float(d.get("radius") or 0.5) * 2 * unit
         aspect = float(d.get("aspect") or 1.0)
         sx, sy = (size, size * aspect) if aspect <= 1.0 else (size / aspect, size)
+        # Halo 3 draws a decal only on the surface inside its box; a flat
+        # quad bigger than the face it lies on hangs past the face's edge
+        # (Guardian's 4.9 m water stain on a pillar's front smeared across
+        # the air beside it). Keep the part with a surface under it (within
+        # DECAL_CROP_DEPTH, so uneven ground keeps its whole decal).
+        xform = [1.0, 1.0, 0.0, 0.0]
+        if hit:
+            xg, yg = np.array([x[0], x[2], x[1]]), np.array([y[0], y[2], y[1]])
+            span = np.linalg.norm(gap, axis=1) < max(3.0, 0.75 * max(sx, sy))
+            w0, w1, w2 = tris[span, 0], tris[span, 1] - tris[span, 0], tris[span, 2] - tris[span, 0]
+            wn = nrm[span]
+            steps = (np.arange(DECAL_CROP_GRID) + 0.5) / DECAL_CROP_GRID - 0.5
+            on = np.zeros((DECAL_CROP_GRID, DECAL_CROP_GRID), dtype=bool)
+            for a, fa in enumerate(steps):
+                for b, fb in enumerate(steps):
+                    sp = g + xg * fa * sx + yg * fb * sy + ng * DECAL_CROP_DEPTH
+                    k, tt = ray_hit(w0, w1, w2, sp, -ng)
+                    on[a, b] = k is not None and tt < 2 * DECAL_CROP_DEPTH and abs(float(wn[k] @ ng)) > 0.5
+            if on.any() and not on.all():
+                ia, ib = np.where(on.any(axis=1))[0], np.where(on.any(axis=0))[0]
+                cell = 1.0 / DECAL_CROP_GRID
+                ax0, ax1 = steps[ia[0]] - cell / 2, steps[ia[-1]] + cell / 2
+                by0, by1 = steps[ib[0]] - cell / 2, steps[ib[-1]] + cell / 2
+                cx, cy, wx, wy = (ax0 + ax1) / 2, (by0 + by1) / 2, ax1 - ax0, by1 - by0
+                pos = pos + (x * cx * sx + y * cy * sy) * 100.0
+                # The plane's u runs along local x, its v against local y.
+                xform = [wx, wy, cx + 0.5 - wx / 2, 0.5 - cy - wy / 2]
+                sx, sy = sx * wx, sy * wy
         t = asset_name("T_", os.path.splitext(d["texture"])[0])
         # Max and add layers add; multiplies come baked for alpha blending.
         blend = 3 if int(d.get("blend_function") or 0) == 3 else 0
@@ -860,7 +1238,7 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
                                    "textures": {"Map0": f"{texture_root}/{t}.{t}"},
                                    "scalars": {"StageCount": 1, "ChicagoFlags": 0.0, "BlendFunction": float(blend),
                                                "FadeMode": 0.0},
-                                   "vectors": {"Stage0Xform": [1.0, 1.0, 0.0, 0.0],
+                                   "vectors": {"Stage0Xform": [round(float(v), 4) for v in xform],
                                                "StageColorFunctions": [0, 0.0, 0.0, 0.0],
                                                "StageAlphaFunctions": [0, 0.0, 0.0, 0.0]}}]})
     return out
@@ -1287,9 +1665,15 @@ def sky_and_weather(placement, staging, to_ue=None):
     # Halo 2's atmospheric fog covers its sky too: at full density
     # (Backwash's swamp, opaque at 20 world units) everything past the
     # opaque distance is the fog's colour, the black sky dome included.
-    halo2_opaque = staging_source(staging) == "halo2_mcc" and fog.get("max_density", 0) >= 0.99
+    halo2_opaque = staging_source(staging) in CACHE_STAGED and fog.get("max_density", 0) >= 0.99
+    # Halo 3's atmosphere fogs its sky too (`fogs_sky`): what the sky
+    # model leaves uncovered (below the dome's rim) is the fog's colour.
+    # Not over a dome the stager coloured from the sky model's own light
+    # (`sky_dome`): that is the sky as seen, atmosphere and all, and an
+    # opaque fog in front of it hid it and every layer before it.
     if (sky and fog.get("color") and fog.get("max_density", 0) > 0
-            and (halo2_opaque or (not sky.get("model") and cefog.get("sky_clusters", 0) > 0))):
+            and (halo2_opaque or (fog.get("fogs_sky") and not sky.get("sky_dome"))
+                 or (not sky.get("model") and cefog.get("sky_clusters", 0) > 0))):
         out["sky_fog"] = {"color": [round(srgb_to_linear(c), 6) for c in fog["color"]],
                           "start": round(fog.get("opaque_distance", 0.0) * WU_CM, 1)}
     try:
@@ -1498,7 +1882,7 @@ def ambient_sounds(sounds_dir, root, to_ue):
                 out.append((track, snd))
         return out
 
-    halo2 = manifest.get("source") == "halo2_mcc"
+    halo2 = manifest.get("source") in CACHE_STAGED
     lift = 10 ** (H2_AMBIENT_LIFT_DB / 20) if halo2 else 1.0
 
     def detail_sounds(lsnd, **where):
@@ -1819,7 +2203,7 @@ def main():
     seat(placement, a.staging, log=lambda *_: None)
     t = json.load(open(a.transform))
     source = staging_source(a.staging)
-    tag_map = json.load(open(a.tag_map or (H2_TAG_MAP if source == "halo2_mcc" else TAG_MAP)))
+    tag_map = json.load(open(a.tag_map or {"halo2_mcc": H2_TAG_MAP, "halo3_mcc": H3_TAG_MAP}.get(source, TAG_MAP)))
     # Every type the bake knows: it adds what the canvas palette lacks.
     palette = json.load(open(PALETTE_MAP))
     canvas = t["canvas"].upper()
@@ -1858,7 +2242,7 @@ def main():
     # game types the CE or Halo 2 starts there list (spawn_plan). CTF gives
     # each start a team; the CTF variant sets the spawn points' teams by
     # label (blam-megalo ctf.rs), and they stay neutral in every other game.
-    halo2 = source == "halo2_mcc"
+    halo2 = source in CACHE_STAGED
     object_sets = {}
     plan, spawn_sets = spawn_plan(placement["player_starts"], halo2, object_sets)
     seen, starts, spawns = set(), [], []
@@ -2152,7 +2536,7 @@ def main():
         else:
             dropped[f"netgame flag {f['type']}"] += 1
     objectives, objective_modes = objective_objects(
-        markers, hill_flags_for("halo2" if source == "halo2_mcc" else "halo1"))
+        markers, hill_flags_for("halo2" if source in CACHE_STAGED else "halo1"))
 
     # Halo 2's turning parts as the simulation's own machines (h2_machines.py),
     # at the parts' places and full rotation (Zanzibar's flywheels are
@@ -2190,10 +2574,11 @@ def main():
     texture_root = (f"/Game/MJOLNIR/Maps/{a.code.upper()}" if a.code else f"/Game/MJOLNIR/Levels/{name}") + "/Textures"
     flares = flare_decor(placement, texture_root, to_ue)
     decor.extend(flares)
-    decals = decal_decor(placement, scene, texture_root, delta) if source == "halo2_mcc" else []
+    decals = decal_decor(placement, scene, texture_root, delta) if source in CACHE_STAGED else []
     decor.extend(decals)
 
-    title = a.title or (H2_TITLES if source == "halo2_mcc" else STOCK_TITLES).get(name, name)
+    titles = {"halo2_mcc": H2_TITLES, "halo3_mcc": H3_TITLES}.get(source, STOCK_TITLES)
+    title = a.title or titles.get(name, name)
     level = {
         "schema_version": 1,
         "name": name,
@@ -2207,7 +2592,7 @@ def main():
             "spawns, vehicles and weapons from the CE scenario."
         ),
         # The game the map comes from (the menus' and the hub's game filter).
-        "game": "halo2" if source == "halo2_mcc" else "halo1",
+        "game": {"halo2_mcc": "halo2", "halo3_mcc": "halo3"}.get(source, "halo1"),
         "canvas": {"scenario": canvas, "origin": [0, 0, 0]},
         # Started under the Megalo engine by MJOLNIRLevelLoader's native half.
         "multiplayer": True,
@@ -2224,15 +2609,20 @@ def main():
         # post-process volume keeps everything between them and the screen
         # neutral: fixed exposure, no local exposure, no filmic curve
         # (MJOLNIRLevelLoader "post").
-        "environment": {**environment(blank["environment"], placement, scene, a.staging, bake,
-                                      f"/Game/MJOLNIR/Maps/{a.code.upper()}" if a.code else None),
+        "environment": {**(env := environment(blank["environment"], placement, scene, a.staging, bake,
+                                              f"/Game/MJOLNIR/Maps/{a.code.upper()}" if a.code else None)),
                         **sky_and_weather(placement, a.staging, to_ue),
-                        **({"haze": fill} if (fill := h2_fog_fill(a.staging, to_ue) if source == "halo2_mcc" else None)
+                        **({"haze": fill} if (fill := h2_fog_fill(a.staging, to_ue) if source in CACHE_STAGED else None)
+                           else {}),
+                        **({"haze": h3} if (h3 := h3_haze(placement, to_ue, (env.get("sun") or {}).get("intensity", 8.0)))
                            else {}),
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
+                        **({"light_scale": H3_UNREAL_LIGHT_SCALE} if source == "halo3_mcc" else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,
-                                 "manual_exposure": True, "exposure_bias": 0.0, "local_exposure": 1.0}},
+                                 "manual_exposure": True, "exposure_bias": 0.0, "local_exposure": 1.0,
+                                 **({**H3_DISPLAY, **h3_exposure(placement)} if source == "halo3_mcc" else {}),
+                                 **(h3_bloom(placement) if source == "halo3_mcc" else {})}},
         "blam": {
             "clear": ({**blank["blam"]["clear"],
                        "blocks": blank["blam"]["clear"].get("blocks", []) + CANVAS_MISSION_BLOCKS}
@@ -2264,6 +2654,24 @@ def main():
         "markers": markers,
         "decor": decor,
     }
+    if h3:
+        # The haze fogs the opaque surfaces now; their masters' own fog
+        # would take them twice. Transparent ones keep theirs (Unreal's fog
+        # only darkens an additive surface).
+        for item in decor:
+            for mat in item.get("materials") or []:
+                if (isinstance(mat, dict) and (mat.get("scalars") or {}).get("FogDensity")
+                        and "/M_CE_Environment" in str(mat.get("parent", ""))):
+                    mat["scalars"]["FogDensity"] = 0.0
+    gain = h3_display_gain() if source == "halo3_mcc" else None
+    illum = h3_illum_exposure(placement) if gain else None
+    if gain:
+        for item in decor:
+            for mat in item.get("materials") or []:
+                if isinstance(mat, dict) and "/Game/MJOLNIR/CE/M_CE_" in str(mat.get("parent", "")):
+                    mat.setdefault("scalars", {})["DisplayGain"] = gain
+                    mat["scalars"].setdefault("ExposureCancel", 0.0)
+                    mat["scalars"].update(illum or {})
     if "koth" in objective_modes:
         level["koth_hills"] = hill_list(objectives)
     if "race" in objective_modes:

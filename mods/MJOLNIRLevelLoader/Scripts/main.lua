@@ -895,7 +895,10 @@ local LightScale = { value = nil } -- `mjolnir_light_scale`, until the game clos
 
 local function lightScale()
     local env = Current.level and Current.level.environment
-    if type(env) ~= "table" or type(env.post) ~= "table" or not env.post.manual_exposure then return 1.0 end
+    if type(env) ~= "table" or type(env.post) ~= "table" then return 1.0 end
+    -- A level whose exposure adapts between bounds (post.auto_exposure)
+    -- has the scale in those bounds and in its materials already.
+    if not env.post.manual_exposure and type(env.post.auto_exposure) ~= "table" then return 1.0 end
     local k = LightScale.value or env.light_scale or DEFAULT_LIGHT_SCALE
     return (type(k) == "number" and k > 0) and k or 1.0
 end
@@ -973,6 +976,20 @@ local function runtimeMaterial(world, spec, name, target)
     -- runtime pack from before it: still cards, drawn unturned.
     if not parent and spec.parent == "/Game/MJOLNIR/H2/M_H2_Billboard.M_H2_Billboard" then
         parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_EnvironmentMaskedTwoSided.M_CE_EnvironmentMaskedTwoSided")
+    end
+    -- Halo 3's light volumes (M_CE_LightVolume) on a runtime pack from
+    -- before it: hidden, not the donor's material on cards that never turn.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_LightVolume.M_CE_LightVolume" then
+        parent = resolveMesh(TRIAL_MASTERS .. "M_CE_Hidden.M_CE_Hidden")
+    end
+    -- Halo 3's plasma glow (M_CE_H3Plasma) likewise: its chicago maps, which
+    -- the spec keeps beside it, on the additive master.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Plasma.M_CE_H3Plasma" then
+        parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided")
+    end
+    -- Halo 3's layered hologram (M_CE_H3Holo) the same way: its baked map.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Holo.M_CE_H3Holo" then
+        parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided")
     end
     local mid = target
     if not mid then
@@ -1957,11 +1974,19 @@ local function spawnEnvironment(world)
                 end)
             end
             -- `haze.sun` {r, g, b, exponent, start cm}: the haze glows
-            -- towards the sun (directional inscattering).
+            -- towards the sun (directional inscattering). Unreal multiplies
+            -- that colour by the sun light's intensity; `haze.sun_relative`
+            -- (Halo 3's, gen_ce_level.h3_haze) gives it in the fog colour's
+            -- own units, so the intensity is divided back out. Left in, it
+            -- drew Guardian's sky white 60 degrees off the sun (2026-12-03).
             if type(haze.sun) == "table" then
                 local sc = haze.sun
+                local per = 1.0
+                if haze.sun_relative then
+                    per = 1.0 / math.max((sun.intensity or 8.0) * k, 1e-3)
+                end
                 pcall(function()
-                    c:SetDirectionalInscatteringColor({ R = (sc[1] or 1) * k, G = (sc[2] or 1) * k, B = (sc[3] or 1) * k, A = 1.0 })
+                    c:SetDirectionalInscatteringColor({ R = (sc[1] or 1) * k * per, G = (sc[2] or 1) * k * per, B = (sc[3] or 1) * k * per, A = 1.0 })
                     c:SetDirectionalInscatteringExponent(sc[4] or 8.0)
                     c:SetDirectionalInscatteringStartDistance(sc[5] or 3000.0)
                 end)
@@ -2004,6 +2029,9 @@ local function spawnEnvironment(world)
             set("expand_gamut", "ExpandGamut", post.expand_gamut)
             set("blue_correction", "BlueCorrection", post.blue_correction)
             set("bloom", "BloomIntensity", post.bloom)
+            -- Only what passes it blooms (Halo 3 maps: its display's knee in
+            -- the exposed frame); left at -1, the whole frame does.
+            set("bloom_threshold", "BloomThreshold", post.bloom_threshold)
             set("vignette", "VignetteIntensity", post.vignette)
             -- Rougher surfaces reflect from the radiance cache, not traced
             -- rays (docs/level_format.md); a level of glossy metal saves ms.
@@ -2018,8 +2046,31 @@ local function spawnEnvironment(world)
             end
             -- Down by the light scale (lightScale), in stops.
             set("exposure_bias", "AutoExposureBias", (post.exposure_bias or 0.0) - math.log(k, 2))
+            -- Unreal's own auto exposure between two brightness bounds
+            -- (Halo 3 maps: the camera FX tag's exposure range,
+            -- gen_ce_level.h3_exposure). Set once; the engine adapts. The
+            -- bounds already hold the level's light scale.
+            local auto = post.auto_exposure
+            if type(auto) == "table" then
+                set("auto_exposure", "AutoExposureMethod", 1) -- AEM_Basic
+                set("auto_exposure", "AutoExposureApplyPhysicalCameraExposure", false)
+                set("auto_exposure", "AutoExposureMinBrightness", auto.min_brightness)
+                set("auto_exposure", "AutoExposureMaxBrightness", auto.max_brightness)
+                set("auto_exposure", "AutoExposureBias", auto.bias)
+                set("auto_exposure", "AutoExposureSpeedUp", auto.speed_up)
+                set("auto_exposure", "AutoExposureSpeedDown", auto.speed_down)
+            end
             set("local_exposure", "LocalExposureHighlightContrastScale", post.local_exposure)
             set("local_exposure", "LocalExposureShadowContrastScale", post.local_exposure)
+            -- A display curve as a colour grading table (Halo 3 maps: MCC's
+            -- final composite, build_ce_materials.h3_display_lut_rows).
+            if type(post.color_grading_lut) == "string" then
+                local lut = resolveMesh(post.color_grading_lut)
+                if lut then
+                    set("color_grading_lut", "ColorGradingLUT", lut)
+                    set("color_grading_lut", "ColorGradingIntensity", 1.0)
+                end
+            end
             -- The CE masters write ambient occlusion 0 (they hold their own
             -- ambient in the emissive). Where Lumen cannot run (no hardware
             -- ray tracing: a GTX 1080 Ti), the renderer multiplies the whole
@@ -6969,7 +7020,7 @@ local function setLightScale(args)
         local a = actor("__light_" .. i)
         if a then pcall(function() a.LightComponent:SetIntensity((tonumber(l.intensity) or 25) * k) end) end
     end
-    if post then
+    if post and type((env.post or {}).auto_exposure) ~= "table" then
         pcall(function()
             local s = post.Settings
             s.bOverride_AutoExposureBias = true
