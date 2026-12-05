@@ -935,41 +935,72 @@ object or scenario input or range is not driven by time and stays still.
   set by eye on those two maps and is not measured against MCC; the
   light the lightmap holds where the player stands is the right source
   and is not staged for Unreal's lights yet.
-- **Display curve.** MCC's response from light to screen is measured,
-  not derived from its shaders (2026-12-04): one material's albedo colour
-  and diffuse coefficient were stepped in the running game over a held
-  view, and two surfaces whose light keeps a fixed ratio were read off
-  the screen at each step, which cancels the auto exposure. Per channel,
-  with no crosstalk, the screen code is `L^0.391 - 0.131` (60 readings,
-  fit to 0.006), bending above 0.68 to a ceiling of 0.91. The offset is
-  the look: shade below L = 0.0055 is black where an sRGB encode still
-  shows it, and every channel loses the same code, so Guardian's cyan
-  shade leaves more saturated than its light. (The earlier table, the
-  composite's cubic shoulder shown through a 1/2.4 power, lifted the
-  darks about twice instead, and the frame's scale had been fitted
-  against it.) Every Halo 3 level's post-process takes the response as a
-  colour grading LUT (`T_H3_DisplayLUT`, built in `build_ce_materials.py`,
-  set by the loader from `environment.post.color_grading_lut`), addressed
-  by L / 1.4938016. Two parts of this are the engine's own, not fitted.
-  Halo 3's final composite draws the cubic `1.0041494 t - 0.15 t^3` of
-  the exposed light t and stops at t = 1.4938016, where the cubic is 1
-  and flat (MCC's library holds the same three numbers); the engine
-  exposes by 2^stops over that knee and the composite multiplies it
-  back, so t is the light times 2^stops. And one unit of Halo 3's light
-  is 0.6 pi of ours (see A glow's exposure), so L is 1 / (0.6 pi) = 0.531
-  times our light times 2^stops. The ten views had put those at 1.5 and
-  0.49. The camera supplies all of it (see Exposure). Still measured:
-  the curve itself below the shoulder (MCC adds a contrast term and
-  colour grading tables whose values are set at run time and not read
-  yet), the meter's ratio of 1.22, and the haze's gain. The
+- **Display curve.** MCC's response from light to screen, per channel,
+  with x the exposed light (1 at the screen's white):
+  1. The engine's tone curve, `1.5 x - 0.5 x^3` with x held at 1. Read
+     from the running game's composite constants on Guardian
+     (2026-12-05): they are the engine's cubic `1.0041494 t - 0.15 t^3`
+     in units of its knee, t = 1.4938016 (MCC's library holds the same
+     three numbers). The engine exposes by 2^stops over that knee, so
+     x is the light times 2^stops / 1.4938016. The hue, saturation and
+     contrast steps the composite runs first were all at identity.
+  2. The colour grading table. MCC builds a 16-cubed table from the
+     camera FX tag (`cfxs` 0xF4: flags, then blocks for curves,
+     brightness and contrast, hue and saturation, a tint, levels) when
+     flag bit 1 is set, and a plain ramp otherwise, whose texels hold
+     0 to 15/16: the curve leaves at 15/16 of itself. Both tables the
+     running game held on Guardian were read and are that ramp (bytes
+     0 to 239). Flag bit 0 defers to the globals' camera FX, as the
+     tag's other fields do, and that tag does not grade. Of the 27 maps
+     only Waterfall sets bit 1 (with no block, so still the ramp) and
+     only Edge fills a block (bit 1 clear). The converter reads the
+     flag (`h3_camera.grading`) and names a map that grades; its grade
+     is not drawn.
+  3. An sRGB encode, less 1/16. These two are measured, not read
+     (2026-12-04): a material's diffuse coefficient was stepped in the
+     running game over a held view and three surfaces whose light keeps
+     fixed ratios were read off the screen at each step, which cancels
+     the auto exposure. With the ramp before it and no gain of its own,
+     an sRGB encode with about 1/16 taken off keeps the ratios to 2%
+     over a 250 times range of light (best fit 0.055 to 0.0625), and it
+     puts white at code 232, where the lit world piles up in MCC's
+     frames (the few hundred pixels above it, to about 242, are not
+     explained). A plain encode, an offset taken before the encode, the
+     console's piecewise encode and a 1.95 or 2.2 power all miss the
+     ratios by 3% to 13% or the pile by 7 codes and more, unless given
+     a free gain. Where MCC takes the offset off is not found: its
+     colour matrix pass was looked for in memory with an offset and not
+     seen, and its gamma pass's power was not located. The offset
+     is the look: shade below 0.4% of white is black where a plain
+     encode still shows it, and every channel loses the same code, so
+     Guardian's cyan shade leaves more saturated than its light.
+
+  The earlier table was one fitted curve (`L^0.391 - 0.131`, bending to
+  0.91); it kept the same ratios to 6%. Every Halo 3 level's
+  post-process takes the response as a colour grading LUT
+  (`T_H3_DisplayLUT`, built in `build_ce_materials.py`, set by the
+  loader from `environment.post.color_grading_lut`), addressed by x.
+  One unit of Halo 3's light is 0.6 pi of ours (see A glow's exposure),
+  so x is 1 / (0.6 pi) / 1.4938016 times our light times 2^stops. The
+  camera supplies all of it (see Exposure). Still measured: the encode
+  and its offset, the meter's ratio of 1.22, and the haze's gain. The
   table has 16 entries a side, so the step into black falls inside its
   first cell (an error of about 0.01 of the screen's range). Halo 3's bloom keeps the light
   past a knee and a small share of all light, and adds the blurred result
   at a gain: the camera FX's `bloom_knee`, `bloom_share` and `bloom_gain`
-  (`h3_camera`; Guardian 1.5, 0.1, 0.1; Sandbox 1.5, 0.06, 1.0). Unreal's
-  bloom takes the gain as its intensity and the knee, in our exposed frame
-  (times H3_DISPLAY_SCALE), as its threshold (`gen_ce_level.py h3_bloom`);
-  the share is not modelled. Left at Unreal's default (no threshold), the
+  (`h3_camera`; Guardian 1.5, 0.1, 0.1; Sandbox 1.5, 0.06, 1.0). The
+  bright pass works on the exposed frame: read live on Guardian it held
+  1.00415 and 0.1, the knee over 1.4938016 and the share (one map, and
+  1.00415 is also the tone curve's own first coefficient, so the read
+  confirms the share and not yet that the first number follows the
+  tag; Guardian's gain of 0.1 barely shows the knee either, Sandbox's
+  1.0 will). So the knee
+  sits just past the screen's white, times `max(2^(stops x scale), 1)`
+  with the scale at `cfxs` 0x2C (`bloom_stops_scale`, 0 on Guardian and
+  Sandbox: the knee does not move with the exposure). Unreal's bloom
+  takes the gain as its intensity and that knee as its threshold
+  (`gen_ce_level.py h3_bloom`; it had been placed at 1.95, by the old
+  fitted scale); the share is not modelled. Left at Unreal's default (no threshold), the
   bloom hazed every view, about a tenth of the light in Guardian's shaded
   corridors. Halo 3 surfaces draw past white (`H3Hdr` on every
   Halo 3 environment material: the masters skip CE's clamps and add the
