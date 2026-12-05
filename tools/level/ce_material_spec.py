@@ -1165,6 +1165,33 @@ def main():
             for key, param in (("Primary", "HasPrimary"), ("Secondary", "HasSecondary"), ("Micro", "HasMicro"),
                                ("Bump", "HasBump"), ("Lightmap", "HasLightmap"), ("SelfIllumMap", "HasSelfIllum")):
                 sc[param] = 1.0 if maps[key] else 0.0
+            # Halo 3's terrain (blam-cache h3 shader.rs `terrain`): the
+            # base map is the blend map, and each of the four materials
+            # brings its base and detail maps at their own scales
+            # (M_CE_EnvironmentTerrain, build_ce_materials.py TERRAIN_CODE).
+            terrain = s.get("h3_terrain")
+            if terrain:
+                entry["parent"] = master("M_CE_EnvironmentTerrain")
+                layers = (terrain.get("layers") or [])[:4]
+                has_base, has_detail = [0.0] * 4, [0.0] * 4
+                for i, layer in enumerate(layers):
+                    for kind, key, has in (("Layer", "base", has_base), ("Detail", "detail", has_detail)):
+                        t = texture(layer.get(key)) if layer.get("on") else None
+                        if not t:
+                            continue
+                        entry["textures"][f"{kind}{i}"] = t
+                        has[i] = 1.0
+                        sc[f"{kind}{i}Scale"] = layer.get(f"{key}_scale") or 1.0
+                        aspect = layer.get(f"{key}_aspect")
+                        if aspect and abs(aspect - 1.0) > 1e-4:
+                            sc[f"{kind}{i}Aspect"] = aspect
+                on = [1.0 if l.get("on") else 0.0 for l in layers] + [0.0] * (4 - len(layers))
+                vectors = entry.setdefault("vectors", {})
+                vectors["TerrainOn"] = on
+                vectors["TerrainHasBase"] = has_base
+                vectors["TerrainHasDetail"] = has_detail
+                vectors["TerrainSpec"] = [1.0 if l.get("specular") else 0.0 for l in layers] + [0.0] * (4 - len(layers))
+                vectors["TerrainTint"] = list(terrain.get("tint") or [1.0, 1.0, 1.0]) + [1.0]
             sc["BumpIsSpecMask"] = 1.0 if flags & 2 else 0.0
             sf = spec.get("flags", 0)
             sc["Overbright"] = 1.0 if sf & 1 else 0.0
