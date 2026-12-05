@@ -219,7 +219,7 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   about the axis to face the camera (the Halo 2 sprites' `_BILLBOARD`).
   Halo 3's light volume pixel multiplies no exposure, but its vertex
   shader scales the colour by a run-time exposure no tag holds; the light
-  is taken times 0.31 (where Halo 3's display white sits in ours) times
+  is taken times 0.47 (where Halo 3's display white sits in ours) times
   `H3_ADDITIVE_EXPOSURE` (2, matched to MCC's man cannon from above and
   from the side on Guardian, 2026-12-04; particles take the same). A runtime pack without the master hides them (MJOLNIRLevelLoader).
   The volume's fog option is not drawn, nor the system-wide functions
@@ -267,7 +267,7 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   in the bitmap is the second float4 of +0x188. Billboard 2 lays the card
   along the particle's heading, turned about it to the camera; the rest
   face the camera. The cards' light is scaled as the light volumes' is
-  (0.31 times `H3_ADDITIVE_EXPOSURE`). Not drawn: the motion blur stretch (appearance flag
+  (0.47 times `H3_ADDITIVE_EXPOSURE`). Not drawn: the motion blur stretch (appearance flag
   0x100, which no Guardian particle sets), curvature, collisions,
   accelerations, sprite animation, and one-shot effects.
 - **Fog.** The sky entry's `outdoor_fog`, from the atmosphere's first
@@ -818,10 +818,10 @@ object or scenario input or range is not driven by time and stays still.
   Halo 3 level's post-process takes this as a colour grading LUT
   (`T_H3_DisplayLUT`, built in `build_ce_materials.py`, set by the loader
   from `environment.post.color_grading_lut`) with the frame scaled by
-  0.31: the best fit to MCC's screen over Guardian's nine judge views
+  0.47: the best fit to MCC's screen over Guardian's nine judge views
   (log error 0.34 against 0.50 for the linear display, 0.44 with an sRGB
   encode in place of the power). The scale goes into every material's
-  `DisplayGain` (`gen_ce_level.py h3_display_gain`, 0.31^-1/2.2 over the
+  `DisplayGain` (`gen_ce_level.py h3_display_gain`, 0.47^-1/2.2, applied in linear light, over the
   camera target's own gain): the masters cancel the camera's exposure, so
   an exposure bias moves only Unreal-lit actors and fog, which take it
   as well. Before it our midtones drew 2 to 2.5

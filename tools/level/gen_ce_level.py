@@ -290,7 +290,9 @@ def h2_fog_fill(staging, to_ue):
 # views from 0.4 of ours to 0.7-1.0. The masters cancel the camera
 # exposure, so they take it through `DisplayGain` (h3_display_gain); the
 # exposure bias carries it to what Unreal lights (players, weapons, fog).
-H3_DISPLAY_SCALE = 0.31
+# (0.31 was fitted while the masters lifted the darks twice over; with the
+# gain taken in linear light the same views fit at 0.47, 2026-12-04.)
+H3_DISPLAY_SCALE = 0.47
 H3_DISPLAY = {"color_grading_lut": "/Game/MJOLNIR/CE/T_H3_DisplayLUT.T_H3_DisplayLUT",
               "exposure_bias": round(math.log2(H3_DISPLAY_SCALE), 2)}
 
