@@ -261,22 +261,22 @@ returning sub-interface pointers **[traced]**.
 
 | Slot | Offset | EXE RVA | Launcher field | Sub-interface vtable | Blam usage & subsystem | Label |
 |---:|---:|---:|---|---|---|---|
-| 20 | `+0x0a0` | `0x7ba1720` | `launcher + 0x70` | — | **Audio (`BlamAudio` / Wwise)** — 32 call sites across 26 functions via `0xcdc0` (sound events, emitters, RTPCs, listener updates). | traced |
-| 21 | `+0x0a8` | `0x7ba1740` | `[launcher + 0x50] + 0x1320` | — | **Per-Player State Snapshot Buffer** — written at `0x00cebc` and `0x1ae530`. | traced |
+| 20 | `+0x0a0` | `0x7ba1720` | `[launcher + 0x70] + 0x20` | — | **Audio (`BlamAudio` / Wwise)** — two-level dispatch across 32 call sites (`Host[20]->slot_0()` → 17 inner Wwise slots `+0x000..+0x0a0`). See [Audio (Wwise), visual effects, and rumble](engine_audio_effects.md). | traced |
+| 21 | `+0x0a8` | `0x7ba1740` | `[launcher + 0x50] + 0x1320` | — | **Per-Player Observer / FOV Snapshot Buffer** — receives `0x50`-byte orthonormal camera + profile-FOV snapshot per local player from `0x00cebc..0x00d093`. See [CHUD, medals, incidents, and player profiles](engine_chud_profiles.md). | traced |
 | 22 | `+0x0b0` | `0x7ba1820` | `launcher + 0xe0` | `exe+0xc14bc30` (2 slots) | **Input / Focus Bridge** — queried by `0x1a870` inside `0x00ce50`. | traced |
-| 23 | `+0x0b8` | `0x7ba1750` | `launcher + 0x60` | — | **Effects / Particles / Megalo Incidents (`BlamEffect`)** — 24 call sites across 24 functions via `0xcdc0` (including `0x406560` Megalo incidents → `vtable[4] +0x20`, flushed at `0x1af3b7`). | traced |
+| 23 | `+0x0b8` | `0x7ba1750` | `launcher + 0x60` | — | **Effects / Particles / Megalo Incidents (`BlamEffect`)** — 15 called sub-vtable slots (`0, 2..=15` of 16) across 24 functions via `0xcdc0` (including `0x406560` Megalo incidents → `vtable[4] +0x20`, flushed at `0x1af3b7`). See [Audio (Wwise), visual effects, and rumble](engine_audio_effects.md). | traced |
 | 24 | `+0x0c0` | `0x7ba1760` | `launcher + 0x78` | `exe+0xc11b558` (47 slots) | **Virtualized Game/Content Filesystem** — 27 sites across 24 functions (`0x74df40..0x74fc20`, `mapinfo` `0x324400`, `.mglo` reader `0x3f8a00`). | traced, live |
 | 25 | `+0x0c8` | `0x7ba1770` | `launcher + 0x88` | `exe+0xc11b558` (47 slots) | **Virtualized User/Profile Storage** — 7 functions (`preferences.dat`, `sf_history.blob`, `_%d.bin`). | traced |
 | 26 | `+0x0d0` | `0x7ba1780` | `launcher + 0x98` | — | **World / BSP / Lighting Batch Snapshot** — published by `0x1af3d6` → `0x19f90` / `0x1a2e0`. | traced |
 | 27 | `+0x0d8` | `0x7ba1790` | `launcher + 0xf0` | `exe+0xc150650` (4 slots) | **SaveGame / Checkpoint Storage** — 13 sites across 6 functions (`0x19d400`, `0x19d730`, `0x19df80`, `0x1ef7a0`, `0x2fbb90`). | traced |
 | 28 | `+0x0e0` | `0x7ba17a0` | `launcher + 0x40` | — | **Checkpoint / World-Reset Sync Notifier** — 5 functions via `0xcdc0` (`0x19d400`, `0x19d730`, `0x19df80`, `0x1ad9f0`, `0x4fe580`). | traced |
 | 29 | `+0x0e8` | `0x7ba17b0` | `launcher + 0x50` | — | **Per-Frame Double-Buffered State Snapshot Root** — `0x1af290` acquires write buffer, fills via `0x00ce50` (including all 20 object/unit/item/device/projectile slots in `0x11d20` and `+0xc0/+0xc8` in `0x1bf50`), and commits swap; also reset on `0x20d5d0`. See [World state, datum tables, and UE5 actor sync](engine_world_sync.md). | traced |
-| 30 | `+0x0f0` | `0x7ba17c0` | `launcher + 0xa8` | `exe+0xb138df8` | **Player Profile & Control Bindings** — `0xe670` (cmd `3/0`), `0x45edf0`, `0x46ec20`. | traced |
+| 30 | `+0x0f0` | `0x7ba17c0` | `launcher + 0xa8` | `exe+0xb138df8` | **Player Profile & Sensitivity** — `0xe670` (cmd `3/0`), `0x45edf0`, `0x46ec20`. See [CHUD, medals, incidents, and player profiles](engine_chud_profiles.md). | traced |
 | 31 | `+0x0f8` | `0x7ba17f0` | `[launcher + 0x50] + 0x1330` | — | **Camera & HUD Snapshot Buffer** — written at `0x00cea8` → `0x1abd0`. See [Camera, observer, and director system](engine_camera_director.md). | traced |
 | 32 | `+0x100` | `0x7ba1800` | `launcher + 0xc8` | `exe+0xc14b958` (6 slots) | **Raw Input / Mouse / Gamepad** — `0x1a870`, `0x1a8f20`; slot `1` (`exe+0x7b29220` `ReadInput`, `0x134` B block) is hooked by `mjolnir_flycam.c`. | traced, live |
-| 33 | `+0x108` | `0x7ba1810` | `[launcher + 0xd8] + 0x28` | — | **Controller Rumble / Haptics** — `0x1ed0d0`, `0x1ed320` (4 local controllers). | traced |
+| 33 | `+0x108` | `0x7ba1810` | `[launcher + 0xd8] + 0x28` | — | **Input & Control Settings / Bindings** — queried by `0x45edf0` (`slot 1 +0x08` for 21 gamepad + 30 KB/M bindings) and `0x1ed0d0`/`0x1ed320` (`player_invert_look_y`/`x` → `slot 3 +0x18` / `slot 4 +0x20`). See [CHUD, medals, incidents, and player profiles](engine_chud_profiles.md). | traced |
 | 34 | `+0x110` | `0x7ba17d0` | `launcher + 0xb8` | — | Reserved / unused sub-interface getter in CU4 (`[launcher + 0xb8]`). | traced |
-| 35 | `+0x118` | `0x7ba17e0` | `launcher + 0x100` | — | **Scenario / Location / Sound-Environment Notifier** — `0x1fd7a0`, `0x19b10`, `0x1e35c0`, `0x211830`, `0x211a50`. | traced |
+| 35 | `+0x118` | `0x7ba17e0` | `launcher + 0x100` | — | **Scenario / Location / Sound-Environment Notifier** — `0x1fd7a0`, `0x19b10`, `0x1e35ef`, `0x211830`, `0x211a50`. See [Audio (Wwise), visual effects, and rumble](engine_audio_effects.md). | traced |
 | 36 | `+0x120` | `0x7ba1830` | `launcher + 0x110` | `exe+0xc10e7d8` (8 no-ops) | **Tag-Group & String-ID Namespace Registry** — called during `Primary[2]` (`0x7360` → `0x3b740`/`0x3bac0`) and `0x20d5d0`; no-op in shipping. | traced |
 | 37 | `+0x128` | `0x7ba1840` | `launcher + 0x120` | `exe+0xc163720` (13 slots, IoStore) or `exe+0xc162248` (14 slots, loose) | **`ITagIoHandler`** — 30+ call sites across 19 functions (`0x40ebd0..0x410bc0`); opens, seeks, sizes, and reads packaged Blam tags from UE5 IoStore (falls back to Win32 loose files when null). See [Level loading and tag runtime](engine_level_and_tags.md). | traced |
 | 38 | `+0x130` | `0x7ba1850` | `launcher + 0x30` | `exe+0xc10fa18` (6 slots) | **Object Type Registry** — populated at startup by `0x3b820` with Blam object fourCCs. | traced |
@@ -390,6 +390,13 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05**: Corrected `Host[33]` (`+0x108`) from controller rumble to
+  **Input & Control Settings / Bindings** (verified via `0x45edf0` and
+  `0x1ed0d0`/`0x1ed320`), settled `Host[21]` (`0x50`-byte observer/FOV
+  snapshot), documented two-level `Host[20]` Wwise dispatch and `Host[23]`
+  (15 called slots of 16), and cross-linked
+  [Audio (Wwise), visual effects, and rumble](engine_audio_effects.md) and
+  [CHUD, medals, incidents, and player profiles](engine_chud_profiles.md).
 - **2026-12-05**: Corrected Category `4` subtype `2` (`0x214d50`) from camera
   mode to keyframe tick seek (`0x38a2e0` → `0x13d4420`), added all 20 `Host[38]`
   registrations, and cross-linked [World state, datum tables, and UE5 actor sync](engine_world_sync.md)
