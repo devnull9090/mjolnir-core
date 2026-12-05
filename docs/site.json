@@ -72,11 +72,12 @@
     {
       "id": "maps",
       "title": "Maps and levels",
-      "blurb": "Converting Halo CE and Halo 2 maps, building new levels, collision, water, custom vehicles, and how maps reach players.",
+      "blurb": "Converting Halo CE, Halo 2 and Halo 3 maps, building new levels, collision, water, custom vehicles, and how maps reach players.",
       "docs": [
         "level_format.md",
         "ce_map_conversion.md",
         "h2_map_conversion.md",
+        "h3_map_conversion.md",
         "map_distribution.md",
         "chunk_numbering.md",
         "ce_custom_content.md",
@@ -89,7 +90,8 @@
         "flux_water.md",
         "custom_ui.md",
         "h2_cache_format.md",
-        "h2_shader_census.md"
+        "h2_shader_census.md",
+        "h3_cache_format.md"
       ]
     },
     {

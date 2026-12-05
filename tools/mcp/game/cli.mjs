@@ -65,11 +65,15 @@ const result = await callTool(tool, args);
 
 // An image has nowhere to go in a terminal, so write it out and say where.
 let exitCode = result.isError ? 1 : 0;
+let images = 0;
 for (const part of result.content ?? []) {
   if (part.type === "text") {
     console.log(part.text);
   } else if (part.type === "image") {
-    const out = (command === "shot" || command === "screenshot") && rest[0] ? rest[0] : "shot.png";
+    // match_view returns two frames: shot.png, then shot-2.png.
+    images += 1;
+    const out = (command === "shot" || command === "screenshot") && rest[0] ? rest[0]
+      : images === 1 ? "shot.png" : `shot-${images}.png`;
     fs.writeFileSync(out, Buffer.from(part.data, "base64"));
     console.log(`image written to ${out}`);
   }
