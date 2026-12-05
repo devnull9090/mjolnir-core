@@ -56,8 +56,8 @@ once, the host's log names the first cause.
 | `0x5318f0` | Sends one session message: `(gateway, address, type, size, data)`. Connect-closed is type 3, 12 bytes: the peer's id for the channel, ours, and the reason. | traced |
 | `0x50c770` | Sets a view's mode: `(view, mode, id)`. Mode at view `+0x40`, id at `+0x44`. Every kill goes through it with mode 0 and id -1. | traced |
 | `0x50d050` | Kills a view with a reason passed in: `(view, reason)`. Called only from the view message handler. | traced |
-| `0x4fcc20` | Drops a world back to joining: every in-game view (mode 5) of type 2 or 4 goes to mode 4. Called from four places, one of them the inactivity check below. | traced |
-| `0x4faf07` | The inactivity check's call to `0x4fcc20`. When the share of inactive machines passes a threshold, the world drops to joining; past a time limit, the machines are booted instead (`0x546ef0`). The threshold lives in data the DLL fills at run time (`0x1252bdc`). | traced |
+| `0x4fcc20` | Drops a world back to joining: every in-game view (mode 5) of type 2 (`synchronous_to_remote_client`) or 4 (`distributed_to_remote_client`) goes to mode 4. Called from four places: round reset (`0x20cab6`), checkpoint/map reset (`0x2ad84a`), simulation world reset (`0x4d970c`), and the inactivity check below (`0x4faf07`). | traced |
+| `0x4faf07` | The inactivity check's call to `0x4fcc20`. When `inactive_machines / total_machines >= 0.25` (`0x1252bdc`, initialized to `0.25f` in `0x4f4507`), the world drops to joining while elapsed inactive time is under `150,000 ms` (`0x1252bd8`, initialized in `0x4f4495`); at or past `150,000 ms`, the inactive machines are booted instead (`0x546ef0` -> `0x4bf6f0`). | traced |
 
 ### Channel close reasons
 
@@ -66,14 +66,21 @@ code. The rest are logged as bare numbers.
 
 | Reason | Logged as | Where | Label |
 |---|---|---|---|
-| 0 | no reason | an ordinary teardown | traced |
+| 0 | no reason | an ordinary teardown (`0x522b2e`, `0x523847`, `0x5220a7`, `0x5221a2`, `0x522777`, `0x522a22`) | traced |
+| 3 | local shutdown / dispose | `0x4c6155` / `0x4c6178` (`network_dispose` `0x4c5d60`) and `0x4cff16` (`c_network_channel::dispose`) | traced |
 | 4 | connecting took too long | `0x4d0c40`, called from the idle check: a time limit on connecting. The host retries a crashed client every 3 s or so, each try ending in a 4. | traced, live |
-| 7 | set-up took too long | the idle check | traced |
-| 9 | unreachable | the idle check, from the channel's unreachable flag. Logged by the machine left behind, 1 to 14 s after the other one went. | traced, live |
-| 10 | the peer closed it | the message handler, on a connect-closed | traced |
-| 11, 12 | connection lost | the idle check, when the connection under the channel reports itself lost; the connection picks the number | traced |
-| 14 | its owner let go | `0x5225d0` (found 2026-10-03). The host's channel to a client that left the match. | traced, live |
-| 3, 16, 17, 18 and others | the number only | several callers; meanings not worked out. 17 is what a client logged after its host left. | traced |
+| 5 | connect refused | `0x53172d` inside `0x52fa90`, on a `connect-refuse` message | traced |
+| 6 | connect re-initiated | checked inside `0x4cfe10` itself to suppress sending `connect-closed` | traced |
+| 7 | set-up took too long | the idle check (`0x4cfb05`) | traced |
+| 9 | unreachable | the idle check (`0x4cfdd7`), from the channel's unreachable flag. Logged by the machine left behind, 1 to 14 s after the other one went. | traced, live |
+| 10 | the peer closed it | the message handler (`0x5317a2`), on a connect-closed | traced |
+| 11, 12 | connection lost | the idle check (`0x4cfba6`), when the connection under the channel reports itself lost; the connection picks the number (`+0x680`) | traced |
+| 13 | observer addresses exhausted | `0x521bcc` (`0x521960`): all three observer address slots invalid | traced |
+| 14 | its owner let go | `0x5225d0` / `0x522cd0` (`0x4cc21c`, `0x4c5f48`, `0x52190f`, `0x5230a5`). The host's channel to a client that left the match. | traced, live |
+| 15 | observer reset while connecting | `0x522203` (`0x5220f0`): observer state `3` reset | traced |
+| 16 | observer inactivity timeout | `0x4cc331` (`0x4cc0a0`): elapsed idle time passed `[cfg+0xa4..+0xb0]` with no active owner | traced |
+| 17 | client closing old host channel on host loss / migration | `0x4c0a07` (`0x4c0970`): client closes its channel to the departed host (`session+0x40`) before migration/disconnect. Matches what a client logged after its host left. | traced, live |
+| 18 | peer closing old host channel on managed-session change | `0x4bfc02` (`0x4bfa70`): `peer_established` detects managed-session flag `0x10` | traced |
 
 ### View reasons
 
@@ -88,10 +95,26 @@ on its own.
 |---|---|---|---|
 | 1 | its channel closed | `0x4dc2a0`, which the channel's close calls (it is in the kill's caller chain), then the view is torn down | traced, live |
 | 6 | the other machine dropped its view | the view message handler, through `0x50d050`. Logged by the machine that stays when the other leaves: the host when a client leaves, a client when the host does. | traced, live |
-| 7 | refused change or stalled join | the setter itself, for a change it does not allow (traced); and the world's join code in `0x4f7924`, `0x4fbfe0` and `0x4fc230`, whose exact tests are not worked out (inferred) | traced |
+| 7 | refused change or invalid establishment | the setter itself (`0x50c802`) for a non-monotonic mode change, the view message handler (`0x4c967b`, `0x4c96ef`, `0x4c980e`), and the world's join code (`0x4f796a`, `0x4fc057`, `0x4fc0b1`, `0x4fc210`, `0x4fc291`) when an establishment ID is negative, mismatched, or equal to the view's rejected ID (`+0x4c`) | traced |
 | 8 | players not acknowledged | `0x4c9989`: a machine's acknowledgement lacks a player this machine has in the game | traced |
-| 9, 10, 11 | replication failed | three checks in the view's update (`0x50c560`), each a flag in the object at the view's `+0x10` (`+0x2da`, `+0x93f1`, `+0xa3e0`) (traced); that the flags mean replication failed is a reading (inferred) | traced |
-| 12, 15 | the number only | `0x547d0d` and `0x50c715`; meanings not worked out | traced |
+| 9 | entity replication fatal error | `0x50c598`: `c_replication_entity_manager_view` (`dv + 0x2c8`, vtable `0x8c0738`) fatal flag at `dv + 0x2da` | traced |
+| 10 | event replication fatal error | `0x50c5ba`: `c_replication_event_manager_view` (`dv + 0x93e0`, vtable `0x8c0628`) fatal flag at `dv + 0x93f1` (set at `0x544feb` on event packet allocation failure) | traced |
+| 11 | game-results replication fatal error | `0x50c5dc`: `c_game_results_replicator` (`dv + 0xa3d8`, msg `40`) fatal flag at `dv + 0xa3e0` | traced |
+| 12 | authority changed | `0x547d5e` (`0x547be0`): client tears down its view of the old host (types `1` or `3`, mask `0xa`) when the host changes or disconnects | traced |
+| 15 | synchronous catch-up failed | `0x50c755` (`0x50c715`): a synchronous view (types `1` or `2`) in mode `4` failed `0x50dbc0` | traced |
+
+Exhaustive enumeration of all 20 callers of `0x50c770` and all 5 callers of
+`0x50d050` confirms that reasons `2`, `3`, `4`, `5`, `13`, and `14` have zero
+writers in CU4 **[traced]** (see [Replication and transport](engine_replication.md)
+for the full view-type and view-mode tables).
+
+A view's type (`view + 0x04`) encodes protocol and direction **[traced]**:
+`0` = `none`, `1` = `synchronous_to_remote_authority` (client → host), `2` =
+`synchronous_to_remote_client` (host → client), `3` =
+`distributed_to_remote_authority` (client → host), `4` =
+`distributed_to_remote_client` (host → client). That is why `0x4fcc20`
+(running on the host) handles types `2` and `4`, while `0x547be0` (running on
+a client) handles types `1` and `3`.
 
 A view's channel is at `+0x58` **[traced]** (its teardown clears the channel's
 owner there), so a `view:` line and a `close:` line about the same machine
@@ -175,9 +198,9 @@ at a match end **[live]**, and as in the 2026-11-28 drops.
 | Question | Why it matters | How to settle it |
 |---|---|---|
 | Is #488's mass drop a reason-8 kill on the host? | It decides the fix: the order in which players are acknowledged, not the network. | A host we control, one client in the game, a second joining mid-match; read the host's `view:` lines at the drop. That takes three machines on three accounts. It could not be set up on 2026-12-02 with two PCs and game copies, which share one account: a copy joining a match under way crashes in its world's begin-play before its simulation joins (exe `+0x3560ec6`, reading `0x143c`, with the released MJOLNIRLobby 0.38.9 too); and a second PC joining a match that two copies play sent its simulation join to the copy that was not hosting, since both copies carry the account's identity on its side, so the host never answered and the join gave up after 14 s ([multi_instance.md](multi_instance.md)). |
-| Did the inactivity check drop the world in #498? | Under bursty lag, two clients going quiet could pass the threshold in a 5-7 player match. | A `5 -> 4` burst whose callers start `s4fccaa s4faf0c` in a host's log at the time of a drop. |
-| What do reasons 12 and 15 mean, and are reasons 3, 5 and 13 still used? | They would be unnamed in a log. | Trace `0x547d0d` and `0x50c715`; search for stores to `+0x3c` that are not immediates. |
-| What are view types 2, 3 and 4? | The world drop handles 2 and 4 only. A host's views of its clients were type 4 and a client's view of its host type 3 **[live]**. | Read where views are made. |
+| Did the inactivity check drop the world in #498? | Now traced: `0x1252bdc` is `0.25` (25%) and `0x1252bd8` is `150,000 ms`, so 2 clients going quiet in a 5-7 player match (28.6% >= 25%) immediately trips `0x4fcc20`. | A `5 -> 4` burst whose callers start `s4fccaa s4faf0c` in a host's log at the time of a drop. |
+| ~~What do reasons 12 and 15 mean, and are reasons 3, 5 and 13 still used?~~ | Settled 2026-12-05 **[traced]**: `12` = `authority_changed` (`0x547be0`), `15` = `synchronous_catchup_failed` (`0x50c715`), `9`/`10`/`11` = entity / event / game-results replication fatal errors (`0x50bd70`, `0x544feb`); `2`, `3`, `4`, `5`, `13`, `14` have zero writers in CU4. | Done. |
+| ~~What are view types 2, 3 and 4?~~ | Settled 2026-12-05 **[traced]**: `1`/`2` = synchronous (client→host / host→client); `3`/`4` = distributed (client→host / host→client). | Done. |
 
 ## History
 
@@ -192,3 +215,10 @@ at a match end **[live]**, and as in the 2026-11-28 drops.
   three-machine test could not be set up with two accounts. With PC 1's own
   game hosting and this lobby on both PCs, a mid-match join faded in, and the
   match end and a closed game logged their reasons.
+- 2026-12-05: static open questions settled on CU4 **[traced]** — mapped all
+  16 callers of `0x4cfe10` (reasons `3`, `5`, `6`, `13`, `15`, `16`, `17`,
+  `18`), confirmed view types `0..4`, settled view kill reasons `9` (entity
+  view), `10` (event view), `11` (game-results), `12` (`authority_changed`),
+  `15` (`synchronous_catchup_failed`), proved `2/3/4/5/13/14` have zero
+  writers, and traced `0x1252bdc = 0.25f` and `0x1252bd8 = 150,000 ms`
+  ([Replication and transport](engine_replication.md)).
