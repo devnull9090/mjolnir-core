@@ -113,7 +113,12 @@ def sky_fog(staging):
             return {"scalars": {"FogDensity": fog["max_density"],
                                 "FogStart": fog["start_distance"] * WU_TO_CM,
                                 "FogOpaque": fog["opaque_distance"] * WU_TO_CM},
-                    "vectors": {"FogColor": list(fog["color"]) + [1.0]}}
+                    "vectors": {"FogColor": list(fog["color"]) + [1.0]},
+                    # Halo 3's atmosphere fogs the sky object as any other
+                    # (its dome is a plain lit grey the scattering colours);
+                    # CE's fog leaves the sky out.
+                    "fogs_sky": bool(fog.get("fogs_sky")),
+                    "sky_density": fog.get("sky_density", fog["max_density"])}
     return {}
 
 
@@ -296,6 +301,14 @@ def glass(entry, s, texture, cube, halo):
         sc["ParaBrightness"] = t.get("parallel_brightness", 0.0)
         vec["PerpTint"] = list(t.get("perpendicular_tint_color") or [1, 1, 1]) + [1.0]
         vec["ParaTint"] = list(t.get("parallel_tint_color") or [1, 1, 1]) + [1.0]
+        # A Halo 3 level cube (blam-cache shader.rs glass): the reflection
+        # weighted by the light page under it, as Halo 3 weights it.
+        lm = texture(halo.get("lightmap_texture"), lightmap=True) if t.get("reflection_lit") else None
+        if lm:
+            tex["Lightmap"] = lm
+            sc["ReflectionLit"] = 1.0
+            if halo.get("lightmap_gain"):
+                sc["LightmapGain"] = float(halo["lightmap_gain"])
         return
     diffuse = texture((t.get("diffuse_map") or {}).get("file"))
     detail = texture((t.get("diffuse_detail_map") or {}).get("file"))
@@ -314,6 +327,10 @@ def glass(entry, s, texture, cube, halo):
     if lm:
         tex["Lightmap"] = lm
         sc["HasLightmap"] = 1.0
+        # A Halo 3 page sits under white (blam-cache lighting::PAGE_HEADROOM);
+        # this master reads it raw, so it multiplies that back.
+        if halo.get("lightmap_gain"):
+            sc["LightmapGain"] = float(halo["lightmap_gain"])
 
 
 def water(entry, s, texture, cube, halo):
@@ -381,6 +398,180 @@ H2_PLASMA_ALPHA = "/Game/MJOLNIR/H2/M_H2_PlasmaAlpha.M_H2_PlasmaAlpha"
 H2_BILLBOARD = "/Game/MJOLNIR/H2/M_H2_Billboard.M_H2_Billboard"
 
 
+# Where Halo 3's display white sits in our frame at the middle of
+# Guardian's exposure range (gen_ce_level.py: H3_DISPLAY_SCALE times
+# 2^H3_EXPOSURE_STOPS): a light volume writes its colour into Halo 3's
+# frame with no exposure, so its light is taken times this and its
+# material keeps cancelling the camera (`ExposureCancel` 1).
+H3_DISPLAY_SCALE = 1.198
+
+
+def light_volume(entry, s, texture):
+    """A Halo 3 light volume (blam-cache h3 stage, `light_volume`) on
+    M_CE_LightVolume: its glow map, and its ramp of a texel per card (colour,
+    and alpha times intensity over `peak`)."""
+    lv = s.get("light_volume") or {}
+    entry["parent"] = master("M_CE_LightVolume")
+    glow = texture(s.get("base_map"))
+    if glow:
+        entry["textures"]["Base"] = glow
+    ramp = texture(lv.get("ramp"), lightmap=True)
+    if ramp:
+        entry["textures"]["Ramp"] = ramp
+    entry["scalars"]["Profiles"] = float(lv.get("profiles") or 1)
+    entry["scalars"]["ExposureCancel"] = 1.0
+    entry["scalars"]["Gain"] = float(lv.get("peak") or 1.0) * H3_DISPLAY_SCALE * (
+        H3_ADDITIVE_EXPOSURE if lv.get("profile_length") else 1.0)
+    # How the master sizes and dims each card by the view (Halo 3's light
+    # volume vertex shader; light_volume.rs): centimetres, and the ratio.
+    if lv.get("profile_length"):
+        sc = entry["scalars"]
+        sc["ProfileLength"] = float(lv["profile_length"]) * H3_WU_CM
+        sc["ProfileDistance"] = float(lv.get("profile_distance") or 0.0) * H3_WU_CM
+        sc["Thickness"] = float(lv.get("thickness") or 0.0) * H3_WU_CM
+        sc["BrightnessRatio"] = float(lv.get("brightness_ratio") or 1.0)
+
+
+# Halo 3's world units in Unreal centimetres.
+H3_WU_CM = 304.8
+
+# Halo 3's particle and light volume vertex shaders scale an additive
+# colour by a run-time exposure (the second exposure set) that no tag
+# holds. Against MCC on Guardian (2026-12-04, the man cannon from above and
+# from the side) twice the display scale matches both the light beams and
+# the volume's glow, once the volume's cards are divided by their overlap.
+H3_ADDITIVE_EXPOSURE = 2.0
+
+
+def h3_decal(entry, d, texture):
+    """A Halo 3 decal's mesh (merge_ce_scene.py decal_prims) on the
+    transparent masters, as gen_ce_level.py's decal quads were: its bitmap
+    (a multiply baked to black over the darkening as alpha) alpha blended,
+    or added. The mesh carries the texture coordinates, so the stage
+    transform is the identity."""
+    add = int(d.get("blend_function") or 0) == 3
+    entry["parent"] = master("M_CE_TransparentAddTwoSided" if add else "M_CE_TransparentAlphaTwoSided")
+    t = texture(d.get("texture"))
+    if t:
+        entry["textures"]["Map0"] = t
+    entry["scalars"].update({"StageCount": 1, "ChicagoFlags": 0.0, "BlendFunction": 3.0 if add else 0.0,
+                             "FadeMode": 0.0})
+    entry["vectors"].update({"Stage0Xform": [1.0, 1.0, 0.0, 0.0], "StageColorFunctions": [0, 0.0, 0.0, 0.0],
+                             "StageAlphaFunctions": [0, 0.0, 0.0, 0.0]})
+
+
+def h3_particle(entry, s, texture):
+    """A Halo 3 particle emitter's cards (blam-cache h3 stage, `particle`) on
+    M_CE_H3Particle: its sprite (and the alpha map of a sprite-alpha
+    particle), its ramp of colour and alpha over the life, and the ranges
+    the master picks each particle's life, speed, size, start and heading
+    from (world units to centimetres, degrees to radians)."""
+    p = s.get("particle") or {}
+    entry["parent"] = master("M_CE_H3Particle")
+    tex, sc, vec = entry["textures"], entry["scalars"], entry["vectors"]
+    sprite = texture(s.get("base_map"))
+    if sprite:
+        tex["Base"] = sprite
+    alpha = texture(p.get("alpha_map"))
+    if alpha:
+        tex["AlphaMap"] = alpha
+        sc["HasAlphaMap"] = 1.0
+    ramp = texture(p.get("ramp"), lightmap=True)
+    if ramp:
+        tex["Ramp"] = ramp
+    sc["Count"] = float(p.get("count") or 1)
+    sc["Billboard"] = float(p.get("billboard") or 0)
+    sc["Aspect"] = float(p.get("aspect") or 1.0)
+    sc["ExposureCancel"] = 1.0
+    sc["Gain"] = float(p.get("gain") or 1.0) * H3_DISPLAY_SCALE * H3_ADDITIVE_EXPOSURE
+    sc["Additive"] = 1.0 if p.get("additive", True) else 0.0
+
+    def pair(key, k=1.0):
+        v = p.get(key) or [0.0, 0.0]
+        return [float(v[0]) * k, float(v[1]) * k, 0.0, 0.0]
+    vec["Life"] = pair("life")
+    vec["Speed"] = pair("speed", H3_WU_CM)
+    vec["Size"] = pair("size", H3_WU_CM)
+    vec["Radius"] = pair("radius", H3_WU_CM)
+    vec["Cone"] = pair("cone", math.pi / 180.0)
+    vec["AlphaRange"] = pair("alpha")
+    vec["SizeCurve"] = [float(v) for v in (p.get("size_curve") or [1, 1, 1, 1])]
+    vec["Colour"] = list(p.get("colour") or [1, 1, 1]) + [1.0]
+    # The card's corners in sizes and the sprite's frame in the bitmap.
+    vec["Sprite"] = [float(v) for v in (p.get("sprite") or [-1, -1, 2, 2])]
+    vec["Frame"] = [float(v) for v in (p.get("frame") or [0, 0, 1, 1])]
+
+
+def h3_plasma(entry, p, texture):
+    """A Halo 3 plasma glow (blam-cache h3 shader, `h3_plasma`) on
+    M_CE_H3Plasma: the two noise maps and the mask with their transforms and
+    scrolls, the three bands' colours (linear) and thinness, and the
+    intensity. The chicago parameters stay beside them: MJOLNIRLevelLoader
+    draws them on the additive master where the runtime pack lacks this one."""
+    entry["parent"] = master("M_CE_H3Plasma")
+    for key, (tex, xform, scroll) in {"noise_a": ("NoiseA", "XformA", "ScrollA"),
+                                      "noise_b": ("NoiseB", "XformB", "ScrollB"),
+                                      "mask": ("Mask", "XformM", "ScrollM")}.items():
+        m = p.get(key) or {}
+        t = texture(m.get("file"))
+        if t:
+            entry["textures"][tex] = t
+        entry["vectors"][xform] = list(m.get("xform") or [1.0, 1.0, 0.0, 0.0])
+        entry["vectors"][scroll] = list(m.get("scroll") or [0.0, 0.0]) + [0.0, 0.0]
+    for key, name in (("medium", "ColorMedium"), ("sharp", "ColorSharp"), ("wide", "ColorWide")):
+        entry["vectors"][name] = list(p.get(key) or [0.0, 0.0, 0.0]) + [1.0]
+    thin = list(p.get("thinness") or [16.0, 32.0, 4.0])
+    entry["vectors"]["Thinness"] = thin[:3] + [0.0]
+    entry["scalars"]["Intensity"] = float(p.get("intensity") or 1.0)
+    # A halogram's additive overlay, and its edge fade.
+    o = p.get("overlay") or {}
+    t = texture((o.get("map") or {}).get("file"))
+    if t:
+        entry["textures"]["Overlay"] = t
+        entry["vectors"]["XformO"] = list(o["map"].get("xform") or [1.0, 1.0, 0.0, 0.0])
+        entry["vectors"]["ScrollO"] = list(o["map"].get("scroll") or [0.0, 0.0]) + [0.0, 0.0]
+        entry["vectors"]["OverlayColor"] = list(o.get("colour") or [0.0, 0.0, 0.0]) + [1.0]
+    fade = p.get("edge_fade")
+    entry["scalars"]["EdgeFade"] = 1.0 if fade else 0.0
+    if fade:
+        entry["vectors"]["FadeCentre"] = list(fade.get("centre") or [1.0, 1.0, 1.0]) + [1.0]
+        entry["vectors"]["FadeEdge"] = list(fade.get("edge") or [0.0, 0.0, 0.0]) + [1.0]
+        entry["scalars"]["FadePower"] = float(fade.get("power") or 1.0)
+
+
+def h3_holo(entry, p, texture):
+    """A Halo 3 layered hologram (blam-cache h3 shader, `h3_holo`) on
+    M_CE_H3Holo: the glow map with its transform and scroll, the warp, the
+    layers' depth, contrast, count, darkening and aspect ratio, and the
+    colour (linear, times the intensity). The chicago parameters stay
+    beside them: MJOLNIRLevelLoader draws the baked map on the additive
+    master where the runtime pack lacks this one."""
+    m = p.get("map") or {}
+    t = texture(m.get("file"))
+    if not t:
+        return
+    entry["parent"] = master("M_CE_H3Holo")
+    entry["textures"]["Map"] = t
+    entry["vectors"]["Xform"] = list(m.get("xform") or [1.0, 1.0, 0.0, 0.0])
+    entry["vectors"]["Scroll"] = list(m.get("scroll") or [0.0, 0.0]) + [0.0, 0.0]
+    w = p.get("warp") or {}
+    wt = texture(w.get("file"))
+    if wt:
+        entry["textures"]["Warp"] = wt
+        entry["vectors"]["XformWarp"] = list(w.get("xform") or [1.0, 1.0, 0.0, 0.0])
+        entry["vectors"]["WarpAmount"] = list(p.get("warp_amount") or [0.0, 0.0]) + [0.0, 0.0]
+    entry["vectors"]["Layer"] = [float(p.get("depth") or 0.0), float(p.get("contrast") or 1.0), 0.0,
+                                 float(p.get("layers_of_4") or 1.0)]
+    entry["vectors"]["Shape"] = [float(p.get("aspect") or 1.0), float(p.get("darken", 1.0)), 0.0, 0.0]
+    entry["vectors"]["Colour"] = list(p.get("colour") or [1.0, 1.0, 1.0]) + [1.0]
+    fade = p.get("edge_fade")
+    entry["scalars"]["EdgeFade"] = 1.0 if fade else 0.0
+    if fade:
+        entry["vectors"]["FadeCentre"] = list(fade.get("centre") or [1.0, 1.0, 1.0]) + [1.0]
+        entry["vectors"]["FadeEdge"] = list(fade.get("edge") or [0.0, 0.0, 0.0]) + [1.0]
+        entry["scalars"]["FadePower"] = float(fade.get("power") or 1.0)
+
+
 def h2_plasma(entry, p, texture):
     """An M_H2_PlasmaAlpha instance from a Halo 2 staging's `h2_plasma`: the
     noise and mask maps with their transforms and scrolls, the colours and
@@ -398,6 +589,25 @@ def h2_plasma(entry, p, texture):
     for key, name in (("color0", "Color0"), ("color1", "Color1"), ("color3", "Color3")):
         entry["vectors"][name] = list(p.get(key) or [0.0, 0.0, 0.0]) + [1.0]
     entry["scalars"]["Fade"] = float(p.get("fade") or 0.0)
+
+
+def h3_parallax(entry, p, texture):
+    """A Halo 3 transparent surface's parallax (blam-cache h3 shader,
+    `h3_parallax`): the height map at its own transform, sliding as a stage
+    does, shifts every stage's coordinates along the eye by (height - 0.5) x
+    `scale`."""
+    height = texture(p.get("map"))
+    if not height:
+        return
+    sc, vec = entry["scalars"], entry["vectors"]
+    entry["textures"]["ParallaxMap"] = height
+    sc["HasParallax"] = 1.0
+    sc["ParallaxScale"] = float(p.get("scale", 0.1))
+    vec["ParallaxXform"] = [float(v) for v in p.get("xform") or [1, 1, 0, 0]]
+    for axis, key in (("u", "ParallaxUAnim"), ("v", "ParallaxVAnim")):
+        m = (p.get("scroll") or {}).get(axis)
+        if m:
+            vec[key] = [6, float(m[0]), float(m[2]), float(m[1])]
 
 
 def chicago(entry, s, texture, cube):
@@ -778,7 +988,10 @@ def main():
     if os.path.exists(transform):
         delta = json.load(open(transform, encoding="utf-8")).get("delta", delta)
     shaders = json.load(open(os.path.join(staging, "materials.json"), encoding="utf-8"))
-    root = f"/Game/MJOLNIR/Maps/{code}" if code else f"/Game/MJOLNIR/Levels/{asset_name('', name)}"
+    manifest_path = os.path.join(staging, "manifest.json")
+    is_h3 = os.path.exists(manifest_path) and \
+        json.load(open(manifest_path, encoding="utf-8")).get("source") == "halo3_mcc"
+    root =f"/Game/MJOLNIR/Maps/{code}" if code else f"/Game/MJOLNIR/Levels/{asset_name('', name)}"
 
     textures = {}
     fog = sky_fog(staging)
@@ -809,7 +1022,7 @@ def main():
 
     def staging_source_is_halo2(placement_path):
         manifest = os.path.join(os.path.dirname(placement_path), "manifest.json")
-        return os.path.exists(manifest) and json.load(open(manifest, encoding="utf-8")).get("source") == "halo2_mcc"
+        return os.path.exists(manifest) and json.load(open(manifest, encoding="utf-8")).get("source") in ("halo2_mcc", "halo3_mcc")
 
     def texture(png, lightmap=False):
         """The asset name a bitmap imports as, or None if it was not staged."""
@@ -860,6 +1073,17 @@ def main():
         halo = mat.get("extras", {}).get("halo", {})
         mat_info = shaders.get(halo.get("material", ""), {})
         s = mat_info.get("shader")
+        if halo.get("decal") and halo["decal"].get("lit"):
+            # A Halo 3 decal that replaces the surface's colour before it is
+            # lit (merge_ce_scene.py decal_prims): an alpha-tested surface of
+            # its own on the lightmap page under it, so it takes that
+            # surface's light. Unlit, Guardian's roots drew the brown of
+            # their bitmap where MCC's are dark green in the shade's light.
+            s = {"shader_class": "shad", "base_map": halo["decal"]["texture"], "detail": {}, "fogged": True}
+            mat_info = {"alpha_mode": "MASK"}
+        elif halo.get("decal"):
+            # A Halo 3 decal's mesh (merge_ce_scene.py decal_prims).
+            s = {"shader_class": "h3decal", "fogged": True}
         if s is None:
             continue
         mi = asset_name("", mat["name"])
@@ -871,12 +1095,28 @@ def main():
             # MCC's original where the PC port left a chicago stand-in.
             if not generic(entry, mat_info.get("tag_path") or s.get("tag_path"), texture, textures_dir):
                 chicago(entry, s, texture, cube)
+            if s.get("h3_plasma"):
+                h3_plasma(entry, s["h3_plasma"], texture)
+            if s.get("h3_holo"):
+                h3_holo(entry, s["h3_holo"], texture)
+            if s.get("h3_glow"):
+                # The whole colour is a glow: it takes a glow's share of
+                # the exposure (gen_ce_level.py h3_illum_exposure).
+                entry["scalars"]["H3Glow"] = 1.0
+            if s.get("h3_parallax"):
+                h3_parallax(entry, s["h3_parallax"], texture)
         elif cls == "swat":
             water(entry, s, texture, cube, halo)
         elif cls == "sgla" and s.get("tag"):
             glass(entry, s, texture, cube, halo)
         elif cls == "spla" and s.get("tag"):
             plasma(entry, s, textures_dir, texture)
+        elif cls == "ltvl":
+            light_volume(entry, s, texture)
+        elif cls == "h3prt":
+            h3_particle(entry, s, texture)
+        elif cls == "h3decal":
+            h3_decal(entry, halo["decal"], texture)
         else:
             flags = s.get("shader_flags", 0)
             if cls == "senv":
@@ -924,6 +1164,11 @@ def main():
             sc["PrimaryScale"] = d.get("primary_scale") or 1.0
             sc["SecondaryScale"] = d.get("secondary_scale") or 1.0
             sc["MicroScale"] = d.get("micro_scale") or 1.0
+            # A map tiled more along v than u (Halo 3's per-axis transforms).
+            for key, param in (("primary_aspect", "PrimaryAspect"), ("secondary_aspect", "SecondaryAspect"),
+                               ("micro_aspect", "MicroAspect")):
+                if d.get(key) and abs(d[key] - 1.0) > 1e-4:
+                    sc[param] = d[key]
             sc["BumpScale"] = bump.get("scale") or 1.0
             sc["SelfIllumScale"] = si.get("map_scale") or 1.0
             for key, param in (("Primary", "HasPrimary"), ("Secondary", "HasSecondary"), ("Micro", "HasMicro"),
@@ -941,6 +1186,50 @@ def main():
             # specular stays on the BSP until objects carry one.
             if s.get("h2_template") and halo.get("lightmap_index") == "objects":
                 sc["SpecLightmap"] = 0.0
+            # The same for the bump: an object lit from the page whose
+            # incident direction is its vertex's share of the light, tilted
+            # off the normal (merge_ce_scene.py), has N.L near 0 wherever the
+            # share is low, and a bump there flips each texel between lit
+            # and dark. Sandbox's Forge blocks drew their sides as black
+            # streaks (2026-12-03); with the bump off they match MCC's.
+            if halo.get("incident_share") and sc.get("HasBump"):
+                sc["HasBump"] = 0.0
+            # Halo 3's BSP (blam-cache h3 stage, `incident_raw`): the incident
+            # direction is the dominant light's own, which the master leans
+            # towards the normal for the bump alone.
+            if halo.get("incident_raw"):
+                sc["IncidentRaw"] = 1.0
+                # The dominant light texel by texel (`dominant_texture`, on
+                # the lightmap's coordinates), in place of the vertices', and
+                # its colour (`intensity_texture`): with both, every surface's
+                # diffuse splits the light as Halo 3 does, the dominant light
+                # from that colour and the ambient from what is left.
+                dom = texture(halo.get("dominant_texture"), lightmap=True)
+                if dom:
+                    entry["textures"]["H3Dominant"] = dom
+                    sc["HasH3Dominant"] = 1.0
+                inten = texture(halo.get("intensity_texture"), lightmap=True)
+                if dom and inten:
+                    entry["textures"]["H3Intensity"] = inten
+                    sc["HasH3Intensity"] = 1.0
+            # Halo 3's two-lobe Phong (blam-cache h3 shader, `h3_lighting`),
+            # drawn by the masters in place of CE's specular where the
+            # incident direction is the dominant light's own.
+            h3l = s.get("h3_lighting")
+            if h3l and halo.get("incident_raw"):
+                sc["H3Lighting"] = 1.0
+                for key, param in (("normal_power", "H3NormalPower"), ("glancing_power", "H3GlancingPower"),
+                                   ("fresnel_steepness", "H3Fresnel"), ("tint_blend", "H3TintBlend"),
+                                   ("anti_shadow", "H3AntiShadow"), ("analytical", "H3Analytic"),
+                                   ("area", "H3Area"), ("coefficient", "H3SpecCoef")):
+                    sc[param] = float(h3l.get(key, 0.0))
+                sc["H3NoMask"] = 1.0 if h3l.get("no_mask") else 0.0
+                vec_h3 = entry["vectors"]
+                vec_h3["H3NormalTint"] = list(h3l.get("normal_tint") or [1, 1, 1]) + [1.0]
+                vec_h3["H3GlancingTint"] = list(h3l.get("glancing_tint") or [1, 1, 1]) + [1.0]
+                cube_scale = (s.get("reflection") or {}).get("h3_cube_scale")
+                if cube_scale is not None:
+                    sc["H3CubeScale"] = float(cube_scale)
             sc["SpecBrightness"] = spec.get("brightness", 0.0)
             vec = entry["vectors"]
             vec["SpecPerpendicular"] = list(spec.get("perpendicular_color") or [1, 1, 1]) + [1.0]
@@ -964,6 +1253,20 @@ def main():
                     # Halo 2's self-illumination pass: the glow map's colour
                     # times channel 0, added over the lit surface.
                     sc["SelfIllumAdd"] = 1.0
+                # Halo 3's scrolling glow detail (mjolnir cache stage:
+                # `self_illum.detail`): its own map, multiplied into the
+                # glow at its transform on the glow's coordinates, sliding
+                # as BaseUAnim does.
+                det = si.get("detail") or {}
+                det_map = texture(det.get("map"))
+                if det_map:
+                    entry["textures"]["SelfIllumDetail"] = det_map
+                    sc["HasIllumDetail"] = 1.0
+                    vec["IllumDetailXform"] = [float(v) for v in det.get("xform") or [1, 1, 0, 0]]
+                    for axis, key in (("u", "IllumDetailUAnim"), ("v", "IllumDetailVAnim")):
+                        m = (det.get("scroll") or {}).get(axis)
+                        if m:
+                            vec[key] = [6, float(m[0]), float(m[2]), float(m[1])]
             refl = s.get("reflection") or {}
             cube_map = cube(refl.get("cube_map"))
             if cube_map and (refl.get("perp_brightness", 0) > 0 or refl.get("para_brightness", 0) > 0):
@@ -1001,17 +1304,32 @@ def main():
         if halo.get("sky") and sky_origin and leaf.startswith(("M_CE_Transparent", "M_CE_WaterSky")):
             entry["scalars"]["SkyFollow"] = 1.0
             entry["vectors"]["SkyOrigin"] = sky_origin + [0.0]
-        if not halo.get("sky") and s.get("fogged", True):
+        if (not halo.get("sky") or fog.get("fogs_sky")) and s.get("fogged", True):
             # CE fogs the level, not its sky (nor, in a Halo 2 staging, the
             # transparents whose compiled shaders have no fog: `fogged`).
             entry["scalars"].update(fog.get("scalars", {}))
+            if halo.get("sky"):
+                entry["scalars"]["FogDensity"] = fog["sky_density"]
             entry["vectors"].update(fog.get("vectors", {}))
             # The planar fog (ce_fog.py): the masters that draw it, but not
             # the surfaces of the clusters a Halo 2 BSP keeps out of the fog
             # (split_planar_fog.py's `__nofog` copies).
             if leaf.startswith(("M_CE_Environment", "M_CE_Transparent", "M_H2_Billboard")) \
-                    and halo.get("planar_fog", True):
+                    and halo.get("planar_fog", True) and not halo.get("sky"):
                 entry["vectors"].update(planar)
+        # Halo 3 draws to a high dynamic range target: a surface's light and
+        # glow can pass white and reach the display curve and bloom, where
+        # CE's 8-bit frame stops at 1. Without it Guardian's ceiling lights
+        # topped out at 0.7 of white (the display scale times MCC's curve)
+        # and drew grey where MCC's shine.
+        if is_h3 and str(entry.get("parent", "")).rsplit("/", 1)[-1].startswith("M_CE_Environment"):
+            entry["scalars"]["H3Hdr"] = 1.0
+        elif is_h3:
+            # Masters without it saturate the glow in display terms: keep
+            # their gain where an 8-bit frame can show it.
+            for k in ("SelfOn0", "SelfOff0"):
+                if k in entry["vectors"]:
+                    entry["vectors"][k] = [min(c, 4.0) for c in entry["vectors"][k][:3]] + entry["vectors"][k][3:]
         # (An object path is a texture of the masters' own: DEFAULT_WHITE.)
         entry["textures"] = {k: v if v.startswith("/") else f"{root}/Textures/{v}.{v}"
                              for k, v in entry["textures"].items() if v}
