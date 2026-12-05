@@ -42,6 +42,7 @@ used to undo: docs/re/fork_renderer.md.) CE's colours reach the screen as CE
 drew them. There
 are no static switches: one shader map per parent.
 """
+import math
 import os
 import struct
 import zlib
@@ -146,22 +147,35 @@ def write_png_rows(path, rows, width):
         f.write(chunk(b"IEND", b""))
 
 
+H3_DISPLAY_WHITE = 1.5  # tools/level/gen_ce_level.py takes the same value
+
+
 def h3_display_lut_rows():
-    """Halo 3 MCC's final composite as an Unreal colour grading LUT (16
+    """Halo 3 MCC's display response as an Unreal colour grading LUT (16
     slices of 16 x 16 side by side: red across a slice, green down it, blue
     by slice). Unreal looks the table up with the sRGB-encoded colour and
-    shows what it holds as sRGB-encoded, so each texel holds MCC's encoded
-    output for the linear colour its coordinates encode: per channel
-    m = min(x, 1), y = 0.9375 (1.5 m - 0.5 m^3) (the composite's cubic
-    shoulder, then its fallback grading table, which reads texel i as
-    trunc(i/16 x 255)), shown as y^(1/2.4) (its gamma pass)."""
+    shows what it holds, so each texel holds MCC's screen code for the
+    linear colour its coordinates encode.
+
+    The response is measured, not derived (2026-12-04): one material's
+    albedo colour and diffuse coefficient were stepped in the running game
+    over a held view, and two surfaces whose light keeps a fixed ratio were
+    read off the screen at each step, which cancels the game's auto
+    exposure. Per channel, with no crosstalk between channels, the code is
+    y = L^0.391 - 0.131 (fits 60 readings to 0.006): black below
+    L = 0.0055, so the shade is crushed where an sRGB encode would still
+    show it, and each channel loses the same code, so a tinted shade leaves
+    more saturated than its light. Above code 0.68 it bends to a ceiling
+    of 0.91: 0.68 + 0.23 tanh((y - 0.68) / 0.23). A texel's coordinate is
+    L / H3_DISPLAY_WHITE, which puts the ceiling at the table's end."""
     def srgb_to_linear(s):
         return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
 
     def shown(i):
-        m = min(srgb_to_linear(i / 15.0), 1.0)
-        y = 0.9375 * (1.5 * m - 0.5 * m ** 3)
-        return int(round(max(y, 0.0) ** (1.0 / 2.4) * 255.0))
+        y = (H3_DISPLAY_WHITE * srgb_to_linear(i / 15.0)) ** 0.391 - 0.131
+        if y > 0.68:
+            y = 0.68 + 0.23 * math.tanh((y - 0.68) / 0.23)
+        return int(round(min(max(y, 0.0), 1.0) * 255.0))
 
     table = [shown(i) for i in range(16)]
     rows = []
@@ -323,10 +337,17 @@ class Graph:
 
     def to_screen(self, linear):
         """Divides by the camera's exposure, so `linear` is the value the
-        tonemapper receives however the game's auto exposure moves."""
+        tonemapper receives however the game's auto exposure moves.
+        `ExposureCancel` 0 leaves the value to the camera instead: a Halo 3
+        map's frame is exposed by Unreal's auto exposure, between the
+        bounds its camera FX tag gives (tools/level/gen_ce_level.py)."""
         e = self.node(unreal.MaterialExpressionEyeAdaptationInverse, x=-100)
-        # The input is the LightValueInput property; its pin name is the
-        # property's display name (alpha is left at its default, 1).
+        # The inputs are the LightValueInput and AlphaInput properties;
+        # their pin names are the properties' display names.
+        cancel = self.scalar("ExposureCancel", 1.0)
+        if not any(mel.connect_material_expressions(cancel, "", e, pin)
+                   for pin in ("Alpha Input", "AlphaInput", "Alpha")):
+            raise RuntimeError("EyeAdaptationInverse: no alpha pin")
         for pin in ("Light Value Input", "LightValueInput", "Light Value", "LightValue"):
             if mel.connect_material_expressions(linear, "", e, pin):
                 return e

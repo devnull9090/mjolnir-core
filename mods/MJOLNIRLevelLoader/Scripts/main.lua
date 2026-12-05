@@ -895,7 +895,10 @@ local LightScale = { value = nil } -- `mjolnir_light_scale`, until the game clos
 
 local function lightScale()
     local env = Current.level and Current.level.environment
-    if type(env) ~= "table" or type(env.post) ~= "table" or not env.post.manual_exposure then return 1.0 end
+    if type(env) ~= "table" or type(env.post) ~= "table" then return 1.0 end
+    -- A level whose exposure adapts between bounds (post.auto_exposure)
+    -- has the scale in those bounds and in its materials already.
+    if not env.post.manual_exposure and type(env.post.auto_exposure) ~= "table" then return 1.0 end
     local k = LightScale.value or env.light_scale or DEFAULT_LIGHT_SCALE
     return (type(k) == "number" and k > 0) and k or 1.0
 end
@@ -2039,6 +2042,20 @@ local function spawnEnvironment(world)
             end
             -- Down by the light scale (lightScale), in stops.
             set("exposure_bias", "AutoExposureBias", (post.exposure_bias or 0.0) - math.log(k, 2))
+            -- Unreal's own auto exposure between two brightness bounds
+            -- (Halo 3 maps: the camera FX tag's exposure range,
+            -- gen_ce_level.h3_exposure). Set once; the engine adapts. The
+            -- bounds already hold the level's light scale.
+            local auto = post.auto_exposure
+            if type(auto) == "table" then
+                set("auto_exposure", "AutoExposureMethod", 1) -- AEM_Basic
+                set("auto_exposure", "AutoExposureApplyPhysicalCameraExposure", false)
+                set("auto_exposure", "AutoExposureMinBrightness", auto.min_brightness)
+                set("auto_exposure", "AutoExposureMaxBrightness", auto.max_brightness)
+                set("auto_exposure", "AutoExposureBias", auto.bias)
+                set("auto_exposure", "AutoExposureSpeedUp", auto.speed_up)
+                set("auto_exposure", "AutoExposureSpeedDown", auto.speed_down)
+            end
             set("local_exposure", "LocalExposureHighlightContrastScale", post.local_exposure)
             set("local_exposure", "LocalExposureShadowContrastScale", post.local_exposure)
             -- A display curve as a colour grading table (Halo 3 maps: MCC's
@@ -6999,7 +7016,7 @@ local function setLightScale(args)
         local a = actor("__light_" .. i)
         if a then pcall(function() a.LightComponent:SetIntensity((tonumber(l.intensity) or 25) * k) end) end
     end
-    if post then
+    if post and type((env.post or {}).auto_exposure) ~= "table" then
         pcall(function()
             local s = post.Settings
             s.bOverride_AutoExposureBias = true

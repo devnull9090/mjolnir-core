@@ -147,6 +147,13 @@ effects) come down to their designed strength next to it. At scale 1 a
 Warthog headlight was 160 times the sun and turned whatever it reached white.
 `mjolnir_light_scale <k>` tries a value live; `default` hands it back to the file.
 
+`post.auto_exposure` replaces the fixed exposure with Unreal's own auto
+exposure: `min_brightness` and `max_brightness` (EV100, the range the metered
+brightness is held in), `bias`, and optionally `speed_up` and `speed_down`.
+The loader sets them once. The light scale still applies, and the level's
+bounds and materials must already include it. Halo 3 maps set it from their
+camera FX (docs/h3_map_conversion.md).
+
 `post.bloom` sets the bloom's intensity and `post.bloom_threshold` the exposed
 brightness below which nothing blooms (Unreal's default, -1, blooms the whole
 frame). Halo 3 maps set both from their camera FX (docs/h3_map_conversion.md).

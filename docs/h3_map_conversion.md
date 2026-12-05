@@ -219,7 +219,8 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   about the axis to face the camera (the Halo 2 sprites' `_BILLBOARD`).
   Halo 3's light volume pixel multiplies no exposure, but its vertex
   shader scales the colour by a run-time exposure no tag holds; the light
-  is taken times 0.47 (where Halo 3's display white sits in ours) times
+  is taken times 1.198 (where Halo 3's display white sits in ours at the
+  middle of Guardian's exposure range, the camera cancelled) times
   `H3_ADDITIVE_EXPOSURE` (2, matched to MCC's man cannon from above and
   from the side on Guardian, 2026-12-04; particles take the same). A runtime pack without the master hides them (MJOLNIRLevelLoader).
   The volume's fog option is not drawn, nor the system-wide functions
@@ -267,7 +268,7 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   in the bitmap is the second float4 of +0x188. Billboard 2 lays the card
   along the particle's heading, turned about it to the camera; the rest
   face the camera. The cards' light is scaled as the light volumes' is
-  (0.47 times `H3_ADDITIVE_EXPOSURE`). Not drawn: the motion blur stretch (appearance flag
+  (1.198 times `H3_ADDITIVE_EXPOSURE`). Not drawn: the motion blur stretch (appearance flag
   0x100, which no Guardian particle sets), curvature, collisions,
   accelerations, sprite animation, and one-shot effects.
 - **Fog.** The sky entry's `outdoor_fog`, from the atmosphere's first
@@ -311,10 +312,10 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   haze takes pi over that, and the map's camera exposure (as
   `DisplayGain`, which the fog skips): at the plain colour Guardian's
   fogged trunks drew 5.3 times darker than MCC's, the hue already right.
-  It also divides out the display curve's scale (`H3_DISPLAY_SCALE`, the
-  exposure bias Unreal applies to it), which the masters cancel in
-  `DisplayGain`. Under that bias Guardian's far haze drew at 0.45 of MCC's
-  in gamma-space colour; without it, 0.9 to 0.95 at the horizon. MCC's
+  That fit was made with the frame at 0.47 of the light and a fixed
+  camera: Guardian's far haze drew at 0.9 to 0.95 of MCC's at the
+  horizon. The camera now exposes the fog with everything else, so the
+  colour goes in as light (over 0.47, times `H3_DISPLAY_SCALE`). MCC's
   haze brightens towards the sun, which is the glow below.
   Not yet checked on a second map. The glow is Halo 3's Mie phase towards
   the sun over its value across it, ((1 + g) / (1 + g - 2 g cos t))^1.5,
@@ -805,27 +806,44 @@ object or scenario input or range is not driven by time and stays still.
   floors drew as ours (ratio 1.0), with its ceiling and sky 1.6-1.8 times
   ours. Sandbox gets 0.70; before it MCC drew it 1.4-2.0 times ours, after
   it the floor 0.95, the copper 0.95, the back wall 1.1 and the sunlit
-  blocks 1.26 (their page is at 1). Unreal-lit actors do not take it, and
-  the bounds are not used. Turning Unreal's filmic curve on as well made
-  the shade darker and the texture grain stronger. Zanzibar and the other
-  maps are not compared.
-- **Display curve.** MCC's final composite (its DX11 pixel shader) adds
-  the bloom, then per channel `y = 1.5 m - 0.5 m^3` with `m = min(x, 1)`,
-  then looks the result up in a colour grading table that Guardian's
-  camera FX leave empty; the empty table holds texel i as trunc(i/16 x
-  255), so it scales by about 0.9375. A gamma pass (power 1/2.4) most
-  likely follows; that it runs on the main view is not proven. Every
-  Halo 3 level's post-process takes this as a colour grading LUT
-  (`T_H3_DisplayLUT`, built in `build_ce_materials.py`, set by the loader
-  from `environment.post.color_grading_lut`) with the frame scaled by
-  0.47: the best fit to MCC's screen over Guardian's nine judge views
-  (log error 0.34 against 0.50 for the linear display, 0.44 with an sRGB
-  encode in place of the power). The scale goes into every material's
-  `DisplayGain` (`gen_ce_level.py h3_display_gain`, 0.47^-1/2.2, applied in linear light, over the
-  camera target's own gain): the masters cancel the camera's exposure, so
-  an exposure bias moves only Unreal-lit actors and fog, which take it
-  as well. Before it our midtones drew 2 to 2.5
-  times MCC's while the darks matched. Halo 3's bloom keeps the light
+  blocks 1.26 (their page is at 1). Unreal-lit actors do not take it.
+  The bounds are the range Unreal's own auto exposure moves in
+  (`gen_ce_level.py h3_exposure`, `environment.post.auto_exposure`, set
+  once by the loader): MCC's exposure was seen to move over a factor of
+  2.4 on Guardian, whose tag gives 1.25 to 2.5 stops, low under open sky
+  and high in the dark rooms. A Halo 3 map's masters therefore do not
+  cancel the camera (`ExposureCancel` 0; light volumes and particles
+  still do). In this game the camera's multiplier is 2^(bias - EV), EV
+  the metered brightness held inside the bounds, so the bounds are the
+  tag's stops under the bias, and the bias puts the metered mean where
+  MCC's free frames sit (L = 0.065). The loader's light scale (256,
+  docs/level_format.md) stays on, so the game's own lights keep their
+  strength: the masters' light and the bounds go up by it. With it nine of Guardian's ten judge
+  views drew within 0.8 to 1.33 of MCC's brightness, against 0.9 to 3.7
+  at one exposure; the tree roots, held at the upper bound, are still
+  half MCC's. Zanzibar and the other maps are not compared.
+- **Display curve.** MCC's response from light to screen is measured,
+  not derived from its shaders (2026-12-04): one material's albedo colour
+  and diffuse coefficient were stepped in the running game over a held
+  view, and two surfaces whose light keeps a fixed ratio were read off
+  the screen at each step, which cancels the auto exposure. Per channel,
+  with no crosstalk, the screen code is `L^0.391 - 0.131` (60 readings,
+  fit to 0.006), bending above 0.68 to a ceiling of 0.91. The offset is
+  the look: shade below L = 0.0055 is black where an sRGB encode still
+  shows it, and every channel loses the same code, so Guardian's cyan
+  shade leaves more saturated than its light. (The earlier table, the
+  composite's cubic shoulder shown through a 1/2.4 power, lifted the
+  darks about twice instead, and the frame's scale had been fitted
+  against it.) Every Halo 3 level's post-process takes the response as a
+  colour grading LUT (`T_H3_DisplayLUT`, built in `build_ce_materials.py`,
+  set by the loader from `environment.post.color_grading_lut`), addressed
+  by L / 1.5. L is 0.49 times our light times the exposure (2.5 times our
+  old 0.47 frame at the tag's lower bound, 6 times at its upper); the
+  fixed part, 0.49 / 1.5, goes into every material's `DisplayGain`
+  (`gen_ce_level.py h3_display_gain`, applied in linear light, over the
+  camera target's own gain) and the camera supplies the rest. The
+  table has 16 entries a side, so the step into black falls inside its
+  first cell (an error of about 0.01 of the screen's range). Halo 3's bloom keeps the light
   past a knee and a small share of all light, and adds the blurred result
   at a gain: the camera FX's `bloom_knee`, `bloom_share` and `bloom_gain`
   (`h3_camera`; Guardian 1.5, 0.1, 0.1; Sandbox 1.5, 0.06, 1.0). Unreal's
