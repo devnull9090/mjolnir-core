@@ -1079,18 +1079,29 @@ object or scenario input or range is not driven by time and stays still.
   from the downward mean. Guardian's upward mean is (0.99, 1.00, 0.71)
   and Valhalla's (1.30, 1.22, 1.24), their downward a sixth of that. The
   level file names the masters' white cube with that colour and strength
-  (`environment.skylight`: `cubemap`, `intensity`, `color`, `below`,
-  `physical`; docs/level_format.md). The level's own surfaces take none
+  (`environment.skylight.cubemap`: `texture`, `intensity`, `color`,
+  `below`; docs/level_format.md). The level's own surfaces take none
   of it: their materials' ambient occlusion is 0.
-  Before, the sky light was the loader's default, a real-time capture
-  scaled 48 times. That capture holds only Unreal's height fog (the
-  map's haze): a rifle in hand drew mint green on Guardian and white on
-  Valhalla, and a Banshee glowed. One capture of the sky's own mesh at
+  Lumen traces the sky light and finds none of it under a roof: traced
+  alone, a rifle drew black in Guardian's lower rooms beside lit walls,
+  at any strength. So half of the light is traced and half is let
+  through whatever stands in the way (`post.sky_leak` 1, the cube at
+  half the probes' strength, since Unreal adds the two): open ground
+  takes the probes' mean and a closed room half of it. The half is
+  ours, not the tags'; a room's own probes would say more.
+  Before, the sky light was the loader's default, a capture of the
+  scene scaled 48 times: real-time where the machine runs that capture
+  (it holds only Unreal's height fog, the map's haze), else one taken
+  after the level loads. A rifle in hand drew mint green on Guardian
+  and white on Valhalla, and a Banshee glowed. One capture of the sky's own mesh at
   its drawn strength was tried first: right in Valhalla's open, next to
   black under Guardian's canopy, because what lights a weapon there is
   the light the surfaces were baked under, not the surfaces.
-  Still open: it is one light for the whole level, so a dark room and
-  open ground take the same and the sun's share is in it everywhere;
+  Still open: it is one light for the whole level, so every closed room
+  takes the same whatever its probes hold, and the sun's share is in it
+  everywhere (a rifle goes white in Guardian's sunlit gold room);
+  Guardian's mean is five times its median (bright patches pull it up),
+  so its open ground may be overlit;
   the Unreal sun (8 x 16 lux, masked by the lightmap's shade) is added
   on top, by eye; faces looking sideways take the mean of up and down,
   not their own probe mean; and it is not measured against MCC's
