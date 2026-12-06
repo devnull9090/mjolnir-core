@@ -557,6 +557,30 @@ c += w.a * (HasBase.a > 0.5 ? pow(L3, 2.2) : 1.0.xxx) * (HasDetail.a > 0.5 ? pow
 return float4(pow(saturate(c * Tint), 1.0 / 2.2), dot(w, Spec));
 """
 
+# Per-layer blended tangent-space normal maps for M_CE_EnvironmentTerrain.
+# Falls back verbatim to Fallback when TerrainHasBump is all zeros so existing
+# maps cooked with a single Bump map render byte-for-byte identically.
+TERRAIN_BUMP_CODE = r"""
+float4 w = W * On;
+float s = w.r + w.g + w.b + w.a;
+float on = On.r + On.g + On.b + On.a;
+w = s > 1e-4 ? w / s : On / max(on, 1.0);
+if (dot(HasBump, On) < 0.5) return Fallback;
+float3 n = 0.0.xxx;
+float a = 0.0;
+n += w.r * (HasBump.r > 0.5 ? (B0.rgb * 2.0 - 1.0) : float3(0.0, 0.0, 1.0));
+n += w.g * (HasBump.g > 0.5 ? (B1.rgb * 2.0 - 1.0) : float3(0.0, 0.0, 1.0));
+n += w.b * (HasBump.b > 0.5 ? (B2.rgb * 2.0 - 1.0) : float3(0.0, 0.0, 1.0));
+n += w.a * (HasBump.a > 0.5 ? (B3.rgb * 2.0 - 1.0) : float3(0.0, 0.0, 1.0));
+a += w.r * (HasBump.r > 0.5 ? B0.a : 1.0);
+a += w.g * (HasBump.g > 0.5 ? B1.a : 1.0);
+a += w.b * (HasBump.b > 0.5 ? B2.a : 1.0);
+a += w.a * (HasBump.a > 0.5 ? B3.a : 1.0);
+float nl = length(n);
+n = nl > 1e-4 ? n / nl : float3(0.0, 0.0, 1.0);
+return float4(n * 0.5 + 0.5, saturate(a));
+"""
+
 # Halo 3's atmosphere on a surface that names its own setting (a sky
 # shader: tools/level/ce_material_spec.py `h3_atmosphere_vectors`), as MCC's
 # compiled vertex shaders work it out from the seven constants the engine
@@ -1904,6 +1928,7 @@ else
 {
     Rough = saturate(lerp(lerp(Surface.z, 0.85, seam) - Wear * 0.25, 0.95, paint));
     Spec = 0.35 * Surface.x * (1.0 - paint);
+    Metal = SurfaceMetal.x * Surface.x * (1.0 - paint) * (1.0 - seam * 0.7);
 }
 return n;
 """
@@ -2012,17 +2037,23 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                         [("B", base, "RGBA"), ("F", foot, ""), ("Dark", g.scalar("FootDark", 0.45), "")],
                         output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="footprint shade")
         base_pin = ""
+    raw_blend = base
+    raw_blend_pin = base_pin
+    terrain_on = None
+    terrain_layer_fn = None
     if terrain:
         def layer(kind, i, default):
             t = g.texture(f"{kind}{i}", default, scaled(f"{kind}{i}Scale", f"{kind}{i}Aspect"))
-            # One shared wrapping sampler for the eight: with their own the
+            # One shared wrapping sampler for all layer maps: with their own the
             # master passes the sixteen a pixel shader may hold.
             t.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
             return t
-        base = g.custom(TERRAIN_CODE, [("W", base, "RGBA")]
+        terrain_layer_fn = layer
+        terrain_on = g.vector4("TerrainOn", (1, 0, 0, 0))
+        base = g.custom(TERRAIN_CODE, [("W", raw_blend, raw_blend_pin)]
                         + [(f"L{i}", layer("Layer", i, white), "RGB") for i in range(4)]
                         + [(f"D{i}", layer("Detail", i, grey), "RGB") for i in range(4)]
-                        + [("On", g.vector4("TerrainOn", (1, 0, 0, 0)), ""),
+                        + [("On", terrain_on, ""),
                            ("HasBase", g.vector4("TerrainHasBase", (0, 0, 0, 0)), ""),
                            ("HasDetail", g.vector4("TerrainHasDetail", (0, 0, 0, 0)), ""),
                            ("Spec", g.vector4("TerrainSpec", (0, 0, 0, 0)), ""),
@@ -2033,6 +2064,14 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     secondary = g.texture("Secondary", grey, scaled("SecondaryScale", "SecondaryAspect"))
     micro = g.texture("Micro", grey, scaled("MicroScale", "MicroAspect"))
     bump = g.texture("Bump", flat, scaled("BumpScale"))
+    bump_pin = "RGBA"
+    if terrain:
+        bump = g.custom(TERRAIN_BUMP_CODE, [("W", raw_blend, raw_blend_pin), ("Fallback", bump, "RGBA"),
+                                            ("On", terrain_on, ""),
+                                            ("HasBump", g.vector4("TerrainHasBump", (0, 0, 0, 0)), "")]
+                        + [(f"B{i}", terrain_layer_fn("Bump", i, flat), "RGBA") for i in range(4)],
+                        output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="H3 terrain bump layers")
+        bump_pin = ""
     lightmap = g.texture("Lightmap", white, uv(1))
     # tools: crates/ue-texture/examples/lightmap_bake.rs, on the same UVs.
     bake = g.texture("Bake", white, uv(1))
@@ -2110,7 +2149,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     link(cam, "", eye, "")
     has_bump = g.scalar("HasBump", 0.0)
     bump_is_mask = g.scalar("BumpIsSpecMask", 0.0)
-    bump_n = g.custom(NORMAL_CODE, [("Bump", bump, "RGBA"), ("HasBump", has_bump, ""),
+    bump_n = g.custom(NORMAL_CODE, [("Bump", bump, bump_pin), ("HasBump", has_bump, ""),
                                     ("BumpIsSpecMask", bump_is_mask, "")], description="CE bump normal")
     primary_in, secondary_in = (primary, "RGBA"), (secondary, "RGBA")
     if GAME_DETAIL:
@@ -2211,7 +2250,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
 
     inputs = [
         ("Base", base, base_pin), ("Primary", *primary_in), ("Secondary", *secondary_in),
-        ("Micro", micro, "RGBA"), ("Bump", bump, "RGBA"), ("Lightmap", lightmap, "RGBA"),
+        ("Micro", micro, "RGBA"), ("Bump", bump, bump_pin), ("Lightmap", lightmap, "RGBA"),
         ("SelfIllum", self_illum, ""), ("Incident", vc, ""), ("IncidentWeight", vc, "A"),
         ("Multi", multi, "RGBA"), ("ObjTint", obj_tint, "RGBA"), ("ObjCC", obj_cc, "RGBA"),
         ("SICC", si_cc, "RGBA"), ("HasSICC", g.scalar("HasSICC", 0.0), ""),
@@ -2289,7 +2328,12 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         # shader_environment tests the bump map's alpha; object shaders the
         # base map's (AlphaFromBase 1).
         pick = g.node(unreal.MaterialExpressionLinearInterpolate, x=-300)
-        link(bump, "A", pick, "A")
+        if bump_pin == "RGBA":
+            link(bump, "A", pick, "A")
+        else:
+            bump_a = g.custom("return B.a;", [("B", bump, bump_pin)],
+                              output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="bump alpha")
+            link(bump_a, "", pick, "A")
         link(base_tex, "A", pick, "B")
         link(g.scalar("AlphaFromBase", 0.0), "", pick, "Alpha")
         # A ground slot a Landscape draws (MJOLNIRLevelLoader, LandCut 1,

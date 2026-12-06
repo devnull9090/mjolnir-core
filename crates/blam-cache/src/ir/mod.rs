@@ -36,9 +36,10 @@ pub use materials::{
     WaterClassicIr, WaterFluxSpec,
 };
 pub use scene::{
-    AnimationAndDeviceIr, AudioSummaryIr, BspIr, CoordinateContract, DecalSummaryIr, FogIr,
-    FogKind, LightingIr, LightmapEncoding, LumenBridgeHints, ModelIr, PcgScatterHint,
-    PlacementSummaryIr, SkyIr, SunIr, WorldBounds,
+    AnimationAndDeviceIr, AnimationClipHintIr, AudioSummaryIr, BspIr, CoordinateContract,
+    DecalSummaryIr, FogIr, FogKind, LightingIr, LightmapEncoding, LumenBridgeHints,
+    LumenLightHintIr, ModelIr, PcgScatterHint, PhysicsHintIr, PlacementSummaryIr, SkyIr, SunIr,
+    WorldBounds,
 };
 pub use validate::{validate_ir, validate_staging_dir, Diagnostic, Severity, ValidationReport};
 
@@ -87,5 +88,11 @@ pub struct StagedLevelIr {
     pub animations: AnimationAndDeviceIr,
     pub placements: PlacementSummaryIr,
     pub audio: AudioSummaryIr,
+    #[serde(default)]
+    pub physics: PhysicsHintIr,
+    #[serde(default)]
+    pub lumen_lights: Vec<LumenLightHintIr>,
+    #[serde(default)]
+    pub animation_clips: Vec<AnimationClipHintIr>,
     pub notes: Vec<String>,
 }
