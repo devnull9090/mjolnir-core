@@ -62,6 +62,31 @@ pub fn has_faded_mips(cache: &Cache, datum: u32) -> bool {
     })
 }
 
+/// Whether `h1::bitmap` decodes this Halo 1 bitmap format id.
+pub fn is_supported_format(format: u16) -> bool {
+    level_byte_size(4, 4, format).is_some()
+}
+
+/// Human-readable Halo 1 `bitm` format name for census/diagnostic output.
+pub fn format_name(format: u16) -> &'static str {
+    match format {
+        0 => "a8",
+        1 => "y8",
+        2 => "ay8",
+        3 => "a8y8",
+        6 => "r5g6b5",
+        8 => "a1r5g5b5",
+        9 => "a4r4g4b4",
+        10 => "x8r8g8b8",
+        11 => "a8r8g8b8",
+        14 => "dxt1",
+        15 => "dxt3",
+        16 => "dxt5",
+        17 => "p8_bump",
+        _ => "unknown",
+    }
+}
+
 fn level_byte_size(w: u32, h: u32, format: u16) -> Option<usize> {
     let (w, h) = (usize::try_from(w.max(1)).ok()?, usize::try_from(h.max(1)).ok()?);
     let bw = w.div_ceil(4);

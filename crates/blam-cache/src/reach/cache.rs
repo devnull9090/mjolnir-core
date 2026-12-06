@@ -548,4 +548,9 @@ impl CacheFile {
     pub fn resources_of(&self, datum: u32) -> &[usize] {
         self.by_owner.get(&datum).map(Vec::as_slice).unwrap_or(&[])
     }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_control(&mut self, offset: usize, size: usize) {
+        self.control = (offset, size);
+    }
 }

@@ -519,7 +519,56 @@ PY_SURFACE_CHECK
     MJ_CE_INSTANCES="$(cygpath -w "$out/machines/instances.json")" powershell -NoProfile -ExecutionPolicy Bypass \
       -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script ..\\..\\tools\\level\\ce_vehicle_instances_editor.py | grep -E "editor exit|MJOLNIR vehicle instances"
   fi
-  cook_out="$(powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/cook.ps1")")"
+  cook_classes="Material,MaterialInstanceConstant"
+  if [ "${RENDER_MODE:-classic}" = "ue5" ] && [ -f "$out/scene.gltf" ] && [ -f "$out/terrain.json" ]; then
+    echo "  ue5 lumen: building adaptive Lumen cells and watertight shadow shell"
+    code_upper="$(printf '%s' "$code" | tr '[:lower:]' '[:upper:]')"
+    rm -rf -- "$out/lumen_cells" "$out/shadow_shell.json" "$out/lumen_cells.specs.txt" "$out/lumen_meshes.win.txt"
+    lumen_pass1_sound=()
+    [ -f "$out/sounds_out/sounds.json" ] && lumen_pass1_sound=(--sounds "$out/sounds_out")
+    python "$here/gen_ce_level.py" "$staging" "$out/$name.sbsp.transform.json" "$out/$name.level.json" \
+      --name "$name" --code "$code" --terrain "$out/terrain.json" --render-mode ue5 --no-sun-mask \
+      "${lumen_pass1_sound[@]}"
+    lumen_offset="$(python -c "import json,sys; d=json.load(open(sys.argv[1]))['delta']; print(f'{d[0]*304.8:.3f},{-d[1]*304.8:.3f},{d[2]*304.8:.3f}')" "$out/$name.sbsp.transform.json" | tr -d '\r')"
+    python "$here/structure_chunks.py" "$out/$name.level.json" "$out/scene.gltf" "$out/lumen_cells" \
+      --cell "${UE5_LUMEN_CELL:-3000}" --outer-cell "${UE5_LUMEN_OUTER_CELL:-25000}" \
+      --focus-margin "${UE5_LUMEN_MARGIN:-4500}" --offset "$lumen_offset" --code "$code_upper" --cards 32 \
+      > "$out/lumen_cells.specs.txt"
+    python "$here/shadow_shell.py" "$out/$name.level.json" "$out/scene.gltf" "$out/shadow_shell.json" \
+      --offset "$lumen_offset"
+    python - "$out/lumen_cells.specs.txt" "$out/shadow_shell.json" "$code_upper" "$out/lumen_meshes.win.txt" <<'PY_WIN_SPECS'
+import sys
+from pathlib import Path
+specs_in, shell_in, code_upper, specs_out = sys.argv[1:5]
+lines = []
+with open(specs_in, encoding="utf-8") as fh:
+    for line in fh:
+        line = line.strip()
+        if "=" in line:
+            k, p = line.split("=", 1)
+            lines.append(f"{k}={Path(p).resolve()}")
+if Path(shell_in).is_file():
+    lines.append(f"SM_{code_upper}_ShadowShell={Path(shell_in).resolve()}")
+if not lines:
+    raise SystemExit("UE5 Lumen cell builder emitted zero mesh specs")
+Path(specs_out).write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY_WIN_SPECS
+    lumen_chunk="$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['chunk'])" "$out/materials.spec.json" | tr -d '\r')"
+    MJ_CLIFF_MESHES="" \
+    MJ_MAP_MESH_CHUNKS="{\"$code_upper\": $lumen_chunk}" \
+    MJ_CLIFF_MESHES_FILE="$(cygpath -w "$out/lumen_meshes.win.txt")" \
+      powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" \
+      -Script Scripts/build_ce_cliffs.py | grep -E "editor exit|MJOLNIR cliffs:|LogPython: Error"
+    python - "$repo/unreal/MJOLNIRMaterials/Saved_build_ce_cliffs.log" <<'PY_CLIFFS_CHECK'
+import sys
+from pathlib import Path
+log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+if "MJOLNIR cliffs: built" not in log or "Traceback" in log or "LogPython: Error" in log:
+    raise SystemExit("UE5 Lumen mesh import failed; inspect " + sys.argv[1])
+PY_CLIFFS_CHECK
+    cook_classes="Material,MaterialInstanceConstant,StaticMesh"
+  fi
+  cook_out="$(powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/cook.ps1")" -Classes "$cook_classes")"
   printf '%s\n' "$cook_out"
   # A failed cook leaves the last good one's chunk staged, and copying it
   # shipped the wrong textures without a word (Coldsnap's 2048 bake pages
@@ -578,7 +627,12 @@ start_args=()
 [ -n "${CE_START_LIFT:-}" ] && start_args=(--start-lift "$CE_START_LIFT")
 ue5_level_args=()
 [ "${RENDER_MODE:-classic}" != "classic" ] && ue5_level_args+=(--render-mode "${RENDER_MODE}")
+[ "${RENDER_MODE:-classic}" = "ue5" ] && mask_args=(--no-sun-mask)
 [ "${UE5_LUMEN:-0}" = "1" ] && ue5_level_args+=(--lumen)
+if [ "${RENDER_MODE:-classic}" = "ue5" ] && [ "$cook" = "1" ]; then
+  [ -d "$out/lumen_cells" ] && ue5_level_args+=(--lumen-cells "$out/lumen_cells")
+  [ -f "$out/shadow_shell.json" ] && ue5_level_args+=(--shadow-shell "$out/shadow_shell.json")
+fi
 [ "${UE5_FLUX_WATER:-0}" = "1" ] && ue5_level_args+=(--flux-water)
 [ "${UE5_PCG:-0}" = "1" ] && ue5_level_args+=(--pcg-out "$out/pcg")
 python "$here/gen_ce_level.py" "$staging" "$out/$name.sbsp.transform.json" "$out/$name.level.json"   --name "$name" --code "$code" --terrain "$out/terrain.json" "${sound_args[@]}" "${title_args[@]}" "${mask_args[@]}" "${foliage_args[@]}" "${start_args[@]}" "${ue5_level_args[@]}"

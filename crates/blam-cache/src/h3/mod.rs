@@ -403,6 +403,21 @@ impl Cache {
         Ok(Some((bytes, offset as usize)))
     }
 
+    /// Resource `index` (a position in [`CacheFile::resources`]) with only its
+    /// uncompressed control data (no primary/secondary page I/O or DEFLATE).
+    pub fn resource_control(&self, index: usize) -> Result<ResourceView, Error> {
+        let r = self.map.resources.get(index).ok_or_else(|| Error::Format(format!("no resource {index}")))?;
+        let control = self.map.control(r).to_vec();
+        Ok(ResourceView {
+            control,
+            primary: None,
+            secondary: None,
+            fixups: r.fixups.iter().copied().collect(),
+            root: r.root,
+            interops: r.interops.clone(),
+        })
+    }
+
     /// Resource `index` (a position in [`CacheFile::resources`]) with its
     /// pages read.
     pub fn resource(&mut self, index: usize) -> Result<ResourceView, Error> {

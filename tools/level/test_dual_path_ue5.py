@@ -415,6 +415,88 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
             self.assertAlmostEqual(fixture["pos"][2], 255.0, places=1)
             self.assertEqual(fixture["colour"], [1.0, 1.0, 1.0])
 
+    def test_build_ce_cliffs_response_file_and_convert_sh_ue5_automation(self):
+        cliffs_script = REPO / "unreal/MJOLNIRMaterials/Scripts/build_ce_cliffs.py"
+        level_script = REPO / "unreal/MJOLNIRMaterials/Scripts/build_ce_level.py"
+        py_compile.compile(str(cliffs_script), doraise=True)
+        py_compile.compile(str(level_script), doraise=True)
+        src = cliffs_script.read_text(encoding="utf-8")
+        # Extract and execute `load_mesh_specs()` and `prune_stale_lumen_meshes()`
+        # in an isolated namespace (no UE editor needed).
+        import ast
+        tree = ast.parse(src)
+        fns = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+               and n.name in ("load_mesh_specs", "prune_stale_lumen_meshes")]
+        mod = ast.Module(body=fns, type_ignores=[])
+        deleted = []
+
+        class FakeEal:
+            def does_directory_exist(self, d):
+                return d == "/Game/MJOLNIR/Maps/RVW/Generated"
+
+            def list_assets(self, d, recursive=True, include_folder=False):
+                return [
+                    "/Game/MJOLNIR/Maps/RVW/Generated/SM_RVW_Lumen_0_0.SM_RVW_Lumen_0_0",
+                    "/Game/MJOLNIR/Maps/RVW/Generated/SM_RVW_Lumen_9_9.SM_RVW_Lumen_9_9",
+                    "/Game/MJOLNIR/Maps/RVW/Generated/SM_RVW_ShadowShell.SM_RVW_ShadowShell",
+                    "/Game/MJOLNIR/Maps/RVW/Generated/SM_RVW_CliffTess.SM_RVW_CliffTess",
+                ]
+
+            def delete_asset(self, p):
+                deleted.append(p)
+
+        ns = {"os": os, "eal": FakeEal()}
+        exec(compile(mod, str(cliffs_script), "exec"), ns)
+        load_mesh_specs = ns["load_mesh_specs"]
+        prune_stale_lumen_meshes = ns["prune_stale_lumen_meshes"]
+
+        # Re-gridding keeps SM_RVW_Lumen_0_0 + SM_RVW_ShadowShell, preserves non-Lumen SM_RVW_CliffTess,
+        # and deletes orphaned SM_RVW_Lumen_9_9.
+        prune_stale_lumen_meshes("RVW", ["SM_RVW_Lumen_0_0", "SM_RVW_ShadowShell"])
+        self.assertEqual(deleted, ["/Game/MJOLNIR/Maps/RVW/Generated/SM_RVW_Lumen_9_9"])
+
+        with tempfile.TemporaryDirectory() as td:
+            # Write with UTF-8 BOM to verify utf-8-sig strips BOM on Windows.
+            resp = Path(td) / "specs.txt"
+            resp.write_bytes(
+                b"\xef\xbb\xbf# comment\n\nSM_TST_Lumen_0_0=C:\\tmp\\cell0.json\nSM_TST_ShadowShell=C:\\tmp\\shell.json\n"
+            )
+            old_env = (os.environ.get("MJ_CLIFF_MESHES"), os.environ.get("MJ_CLIFF_MESHES_FILE"))
+            try:
+                os.environ["MJ_CLIFF_MESHES"] = "TST=C:\\tmp\\cliff.json"
+                os.environ["MJ_CLIFF_MESHES_FILE"] = str(resp)
+                self.assertEqual(load_mesh_specs(), [
+                    "TST=C:\\tmp\\cliff.json",
+                    "SM_TST_Lumen_0_0=C:\\tmp\\cell0.json",
+                    "SM_TST_ShadowShell=C:\\tmp\\shell.json",
+                ])
+                os.environ["MJ_CLIFF_MESHES_FILE"] = str(Path(td) / "does_not_exist.txt")
+                with self.assertRaises(FileNotFoundError):
+                    load_mesh_specs()
+            finally:
+                for k, v in zip(("MJ_CLIFF_MESHES", "MJ_CLIFF_MESHES_FILE"), old_env):
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+        # Classic rebuild cleanup in build_ce_level.py prevents stale UE5 Lumen meshes from leaking.
+        lvl_src = level_script.read_text(encoding="utf-8")
+        self.assertIn('if spec.get("render_mode") != "ue5":', lvl_src)
+        self.assertIn('lumen_prefix = f"SM_{code_upper}_Lumen_"', lvl_src)
+        self.assertIn('pal_path = f"/Game/MJOLNIR/CETrial/PAL_MJOLNIR_{code_upper}_Meshes"', lvl_src)
+
+        sh = (REPO / "tools/level/convert_ce_map.sh").read_text(encoding="utf-8")
+        self.assertIn('cook_classes="Material,MaterialInstanceConstant"', sh)
+        self.assertIn('cook_classes="Material,MaterialInstanceConstant,StaticMesh"', sh)
+        self.assertIn('code_upper="$(printf', sh)
+        self.assertIn('MJ_CLIFF_MESHES=""', sh)
+        self.assertIn("MJ_CLIFF_MESHES_FILE=", sh)
+        self.assertIn("Saved_build_ce_cliffs.log", sh)
+        self.assertIn('"MJOLNIR cliffs: built" not in log', sh)
+        self.assertIn('rm -rf -- "$out/lumen_cells" "$out/shadow_shell.json"', sh)
+        self.assertIn('if [ "${RENDER_MODE:-classic}" = "ue5" ] && [ "$cook" = "1" ]; then', sh)
+
 
 if __name__ == "__main__":
     unittest.main()

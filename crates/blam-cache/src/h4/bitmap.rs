@@ -40,6 +40,7 @@ pub struct BitmapInterop {
     pub height: u16,
     pub depth: u8,
     pub mipmaps: u8,
+    pub kind: u8,
     pub dxgi_format: u32,
     pub primary_size: u32,
     pub secondary_size: u32,
@@ -117,6 +118,7 @@ pub fn inspect_interop(
         height: meta.u16(0x3E).unwrap_or(sub.height),
         depth: meta.control.get(0x40).copied().unwrap_or(1),
         mipmaps: meta.control.get(0x41).copied().unwrap_or(sub.mipmaps),
+        kind: meta.control.get(0x42).copied().unwrap_or(0),
         dxgi_format: meta.u32(0x4C).ok_or_else(|| {
             Error::Format(format!(
                 "Gen 4 bitm {bitm_datum:#x} resource {res_idx} missing DXGI format"
@@ -178,6 +180,11 @@ fn snorm8(v: u8) -> f32 {
 
 fn unit_u8(v: f32) -> u8 {
     (v * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Whether `h4::bitmap::decode_dxgi` decodes this DXGI format id.
+pub fn is_supported_dxgi(dxgi: u32) -> bool {
+    matches!(dxgi, 31 | 49 | 51) || reach_bitmap::is_supported_dxgi(dxgi)
 }
 
 /// Decode a Gen 4 DXGI mip surface into RGBA8.

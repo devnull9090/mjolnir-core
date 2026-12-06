@@ -23,6 +23,7 @@
 //! verified MCC header/capability profiles (Halo 1 through Halo 4 and H2A MP),
 //! and staging contract validation (docs/mcc_engine_deltas.md).
 
+pub mod census;
 pub mod detect;
 pub mod h1;
 pub mod h2;

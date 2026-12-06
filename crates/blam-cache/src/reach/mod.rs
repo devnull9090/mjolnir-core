@@ -308,6 +308,24 @@ impl Cache {
         Ok(arc)
     }
 
+    /// Open `zone` resource `index` control data only (zero page I/O or DEFLATE).
+    pub fn resource_control(&self, index: usize) -> Result<ResourceView, Error> {
+        let r = self
+            .map
+            .resources
+            .get(index)
+            .ok_or_else(|| Error::Format(format!("Reach resource {index} out of range")))?;
+        let control = self.map.control(r).to_vec();
+        Ok(ResourceView {
+            control,
+            primary: None,
+            secondary: None,
+            fixups: r.fixups.iter().copied().collect(),
+            root: r.root,
+            interops: r.interops.clone(),
+        })
+    }
+
     /// Open `zone` resource `index` (control data + primary/secondary page slices).
     pub fn resource(&mut self, index: usize) -> Result<ResourceView, Error> {
         let r = self

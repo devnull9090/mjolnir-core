@@ -67,6 +67,37 @@ pub fn submaps(map: &CacheFile, datum: u32) -> Vec<SubmapInfo> {
     out
 }
 
+/// Read a Reach `bitmap_texture_interop_resource` header without decoding pixels
+/// or inflating resource pages.
+pub fn read_resource_descriptor(cache: &Cache, res_idx: usize) -> Result<ResourceDescriptor, Error> {
+    let view = cache.resource_control(res_idx)?;
+    let root = view
+        .root()
+        .ok_or_else(|| Error::Format(format!("Reach bitm resource {res_idx} has no root struct")))?;
+    let desc_s = root.pointer(0).unwrap_or_else(|| root.at(0));
+    if desc_s.bytes(0, 0x38).len() < 0x38 {
+        return Err(Error::Format(format!(
+            "Reach bitm resource {res_idx} descriptor truncated"
+        )));
+    }
+    let width = u32::from(desc_s.u16(0x28));
+    let height = u32::from(desc_s.u16(0x2A));
+    if width == 0 || height == 0 || width > MAX_TEXTURE_DIM || height > MAX_TEXTURE_DIM {
+        return Err(Error::Format(format!(
+            "Reach bitm resource {res_idx} has invalid dimensions {width}x{height}"
+        )));
+    }
+    Ok(ResourceDescriptor {
+        width,
+        height,
+        depth: desc_s.u8(0x2C).max(1),
+        levels: desc_s.u8(0x2D).max(1),
+        kind: desc_s.u8(0x2E),
+        high_res_in_secondary: desc_s.u8(0x2F) != 0,
+        dxgi_format: desc_s.u32(0x34),
+    })
+}
+
 /// Inspect and decode the top mip of Reach `bitm` submap `index` via its `zone`
 /// `bitmap_texture_interop_resource` (decompressing local or companion `shared.map`
 /// DEFLATE pages on demand).
@@ -202,6 +233,11 @@ fn required_input_bytes(dxgi: u32, wu: usize, hu: usize) -> Result<usize, Error>
     }
 }
 
+/// Whether `reach::bitmap::decode_dxgi` decodes this DXGI format id.
+pub fn is_supported_dxgi(dxgi: u32) -> bool {
+    required_input_bytes(dxgi, 4, 4).is_ok()
+}
+
 /// Decode one Reach DXGI mip surface into RGBA8, validating dimensions, format,
 /// and input buffer length before allocating any output memory.
 pub fn decode_dxgi(raw: &[u8], w: u32, h: u32, dxgi: u32) -> Result<Image, Error> {
@@ -306,4 +342,78 @@ pub fn decode_dxgi(raw: &[u8], w: u32, h: u32, dxgi: u32) -> Result<Image, Error
         _ => unreachable!("required_input_bytes rejects unsupported DXGI formats"),
     }
     Ok(Image { width: w, height: h, rgba })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::h2::Group;
+    use crate::reach::cache::{CacheFile, Resource, HEADER_SIZE};
+    use std::path::PathBuf;
+
+    fn synthetic_reach_cache(control_blob: &[u8], resources: Vec<Resource>) -> Cache {
+        let mut data = vec![0u8; HEADER_SIZE + 0x400];
+        data[0..4].copy_from_slice(b"daeh");
+        data[4..8].copy_from_slice(&13u32.to_le_bytes());
+        data[0x0C] = 6; // Halo: Reach MCC
+        // Set tag_section_size small so pointer_base stays valid.
+        let tag_size: u32 = 0x400;
+        data[0x4EC..0x4F0].copy_from_slice(&0u32.to_le_bytes()); // tag_section raw_off
+        data[0x4F0..0x4F4].copy_from_slice(&tag_size.to_le_bytes()); // tag_section size
+        // Place control blob right after HEADER_SIZE and wire a minimal `zone` tag?
+        // Instead verify `CacheFile::from_image` + `resource_control` + `read_resource_descriptor`
+        // by embedding a minimal `zone` tag in tag_section (at offset HEADER_SIZE).
+        let mut file = CacheFile::from_image(PathBuf::from("reach_test.map"), data).unwrap();
+        let ctrl_off = file.data.len();
+        file.data.extend_from_slice(control_blob);
+        file.set_test_control(ctrl_off, control_blob.len());
+        file.resources = resources;
+        Cache::from_map(file)
+    }
+
+    #[test]
+    fn read_resource_descriptor_handles_valid_truncated_invalid_dims_and_oob() {
+        let mut ctrl = vec![0u8; 0x100];
+        // Resource 0 @ 0x00..0x48: root @ 0x00 points to descriptor @ 0x10 (512x256 DXGI 84 BC5_SNORM).
+        ctrl[0x10 + 0x28..0x10 + 0x2A].copy_from_slice(&512u16.to_le_bytes());
+        ctrl[0x10 + 0x2A..0x10 + 0x2C].copy_from_slice(&256u16.to_le_bytes());
+        ctrl[0x10 + 0x2C] = 1;
+        ctrl[0x10 + 0x2D] = 8;
+        ctrl[0x10 + 0x2E] = 0;
+        ctrl[0x10 + 0x2F] = 1;
+        ctrl[0x10 + 0x34..0x10 + 0x38].copy_from_slice(&84u32.to_le_bytes());
+
+        // Resource 1 @ 0x50..0x60: truncated (< 0x38 bytes).
+        // Resource 2 @ 0x70..0xB8: invalid 0x0 dimensions.
+        let mk_res = |off: u32, size: u32, fixups: Vec<(u32, u32)>| Resource {
+            owner: None,
+            owner_group: Group::new(b"bitm"),
+            kind: Some(0),
+            control_offset: off,
+            control_size: size,
+            flags: 0,
+            segment: Some(0), // no segment table -> proves zero page I/O!
+            root: 0x2000_0000,
+            fixups,
+            interops: Vec::new(),
+        };
+        let cache = synthetic_reach_cache(
+            &ctrl,
+            vec![
+                mk_res(0x00, 0x48, vec![(0, 0x2000_0010)]),
+                mk_res(0x50, 0x10, vec![]),
+                mk_res(0x70, 0x48, vec![(0, 0x2000_0010)]),
+            ],
+        );
+
+        let desc = read_resource_descriptor(&cache, 0).unwrap();
+        assert_eq!(desc.width, 512);
+        assert_eq!(desc.height, 256);
+        assert_eq!(desc.dxgi_format, 84);
+        assert!(desc.high_res_in_secondary);
+
+        assert!(read_resource_descriptor(&cache, 1).is_err(), "truncated descriptor must error");
+        assert!(read_resource_descriptor(&cache, 2).is_err(), "zero-dim descriptor must error");
+        assert!(read_resource_descriptor(&cache, 99).is_err(), "out-of-range resource must error");
+    }
 }

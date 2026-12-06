@@ -99,6 +99,19 @@ pub enum CacheCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Audit all `.map` files under a directory (e.g. Steam MCC root) across
+    /// Halo 1, Halo 2, Halo 3, Halo: Reach, Halo 4, and H2A MP to inventory
+    /// bitmap formats, shader options/templates, and subsystem coverage.
+    Census {
+        /// Directory tree or single `.map` file to scan.
+        path: PathBuf,
+        /// Limit deep audit to one game slug (`halo1`, `halo2`, `halo3`, `haloreach`, `halo4`, `halo2a`).
+        #[arg(long)]
+        game: Option<String>,
+        /// Print structured report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub fn run(a: CacheArgs) -> Result<()> {
@@ -108,6 +121,7 @@ pub fn run(a: CacheArgs) -> Result<()> {
         CacheCommand::Stage { map, out, resources, replace } => stage(&map, &out, resources.as_deref(), replace),
         CacheCommand::Inspect { path, json } => inspect(&path, json),
         CacheCommand::Validate { dir, strict, json } => validate(&dir, strict, json),
+        CacheCommand::Census { path, game, json } => census(&path, game.as_deref(), json),
     }
 }
 
@@ -594,6 +608,56 @@ fn validate(dir: &Path, strict: bool, as_json: bool) -> Result<()> {
             report.warning_count,
             if strict { ", --strict" } else { "" }
         );
+    }
+    Ok(())
+}
+
+fn census(path: &Path, game: Option<&str>, as_json: bool) -> Result<()> {
+    let report = blam_cache::census::run_census(path, game)?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    println!(
+        "MCC census for {}: {} file(s) seen, {} resource-only skipped, {} unreadable, {} unidentified",
+        report.root,
+        report.total_files_seen,
+        report.skipped_resource_maps,
+        report.unreadable_files.len(),
+        report.unidentified_maps.len()
+    );
+    for (slug, gc) in &report.games {
+        println!(
+            "\n=== {slug} === ({} map(s) scanned, {} failed, {} bitm tags / {} submaps, {} uninspected)",
+            gc.maps_scanned,
+            gc.maps_failed.len(),
+            gc.bitmap_tags,
+            gc.bitmap_submaps,
+            gc.bitmap_submaps_uninspected
+        );
+        if !gc.maps_failed.is_empty() {
+            println!("  FAILED MAPS ({}):", gc.maps_failed.len());
+            for m in gc.maps_failed.iter().take(5) {
+                println!("    {m}");
+            }
+        }
+        println!("  bitmap kinds:   {:?}", gc.bitmap_kinds);
+        println!("  bitmap formats: {:?}", gc.bitmap_formats);
+        if gc.unsupported_bitmap_formats.is_empty() {
+            println!("  UNSUPPORTED BITMAPS: 0 (100% of inspected!)");
+        } else {
+            println!("  UNSUPPORTED BITMAPS: {:?}", gc.unsupported_bitmap_formats);
+        }
+        println!("  shader groups:  {:?}", gc.shader_groups);
+        if !gc.approximated_or_unhandled_shaders.is_empty() {
+            let mut top: Vec<(&String, &usize)> = gc.approximated_or_unhandled_shaders.iter().collect();
+            top.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+            println!("  APPROXIMATED / UNHANDLED SHADERS ({} distinct):", top.len());
+            for (k, v) in top.iter().take(25) {
+                println!("    {v:>6}  {k}");
+            }
+        }
+        println!("  subsystem tags: {:?}", gc.subsystem_tags);
     }
     Ok(())
 }

@@ -85,6 +85,11 @@ pub fn format_name(format: u16) -> &'static str {
     }
 }
 
+/// Whether `h2::bitmap` decodes this Halo 2 bitmap format id.
+pub fn is_supported_format(format: u16) -> bool {
+    level_bytes(format, 4, 4).is_some()
+}
+
 /// Bytes one level of `format` takes at `w` x `h`, or `None` when the format
 /// is not decoded here.
 fn level_bytes(format: u16, w: u32, h: u32) -> Option<usize> {
