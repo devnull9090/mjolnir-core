@@ -7,8 +7,8 @@
 //! - the compiled shader's blend mode (postprocess +0x68): opaque surfaces
 //!   are `shad`, every other mode a `schi` (chicago) on the matching CE
 //!   framebuffer blend, or `sgla` when the material model is glass;
-//! - the group: `rmtr` terrain blends two of its materials as CE's blended
-//!   environment, `rmw` water is `swat`, `rmhg` halograms and `rmcs`
+//! - the group: `rmtr` terrain blends its four materials on the terrain
+//!   master, `rmw` water is `swat`, `rmhg` halograms and `rmcs`
 //!   waterfalls are chicagos, `rmd` decals are chicagos with the decal flag,
 //!   `rmfl` foliage is an alpha-tested two-sided `shad`;
 //! - the options: alpha test (on its own map, baked into the base where the
@@ -334,6 +334,13 @@ pub fn convert(sh: &Shader, st: &mut dyn Stager) -> Converted {
     s["h3_group"] = json!(sh.group);
     s["h3_options"] = json!(sh.options.iter().map(|(c, o)| json!([c, o])).collect::<Vec<_>>());
     s["h3_blend_mode"] = json!(sh.blend_mode);
+    // The atmosphere it is drawn through, when it does not take the
+    // view's: its own setting (bit 1) or none (bit 0).
+    if sh.method_flags & 2 != 0 {
+        s["h3_atmosphere"] = json!({"setting": sh.atmosphere});
+    } else if sh.method_flags & 1 != 0 {
+        s["h3_atmosphere"] = json!({"off": true});
+    }
     s["h2_material"] = json!(sh.material);
     // How much of the light a lit material model scatters diffusely (the
     // rest is its specular and reflection): what lights a sky surface's
@@ -1124,8 +1131,18 @@ fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
         json!({"contribution_factor": c, "animation_angle": angle, "animation_velocity": v,
                "map_repeats": repeats, "map_index": 0, "map_offset": [0.0, 0.0]})
     });
+    // The most the surface rises above its lowest, in world units: MCC's
+    // water vertex shader moves a vertex by each of the displacement
+    // array's two layers, a sample taken about its middle times the
+    // displacement range, one layer times the wave height and the other
+    // the auxiliary's, over the root of the array's two tilings (and then
+    // by a factor per vertex no greater than one, left out here).
+    let one = |n: &str| sh.constant(n).map(|c| c[0]).unwrap_or(0.0);
+    let tiling = sh.textures.iter().find(|t| t.name == "wave_displacement_array").map(|t| t.scale[0] * t.scale[1]).unwrap_or(1.0);
+    let wave_height = if tiling > 0.0 { one("displacement_range_z") * (one("wave_height") + one("wave_height_aux")) / tiling.sqrt() } else { 0.0 };
     let s = json!({
         "shader_class": "swat", "base_map": Value::Null, "fogged": true,
+        "h3_wave_height": wave_height,
         "tag": {
             "flags": 1,
             "reflection_map": faces.map(|f| json!({"faces": f})),
@@ -1139,25 +1156,19 @@ fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
     Converted { class: "swat", alpha_mode: "BLEND", double_sided: true, base: None, base_scale: [1.0, 1.0], drawn: true, summary: s, notes }
 }
 
-/// A terrain as CE's blended environment shader (type 1, which draws its
-/// primary detail where the base map's alpha is high and its secondary
-/// where it is low).
+/// A terrain, for the terrain master (M_CE_H3Terrain).
 ///
 /// The blend map weighs the four materials by its red, green, blue and
-/// alpha. The two materials with the most weight over the map become the
-/// two details: each material's base map (its colour, tiled as Halo 3
-/// tiles it), or its detail map where the base is unset. The base is a
-/// copy of the blend map whose alpha is the first's share of the two and
-/// whose colour is 50% grey under those two (CE's detail doubles, so the
-/// base map comes out as it is) and a left-out third or fourth material's
-/// mean base colour under its own weight, times the global albedo tint.
-/// The first material's own detail map is CE's micro detail, doubled as
-/// Halo 3's detail is (`docs/h3_map_conversion.md`, linear colour).
+/// alpha. Each active material is its base map times its detail map (the
+/// detail doubled as Halo 3's is, `docs/h3_map_conversion.md`), each tiled
+/// as the tag tiles it, and the terrain is their sum by weight times the
+/// global albedo tint. A terrain with fewer than two materials that hold
+/// a map is drawn with the one (`terrain_single`).
 ///
-/// Before, each material's base map was only its mean colour, and the fine
-/// detail maps (tiled 50 to 100 times) were the details: Sandbox's
-/// sandstone blocks drew a flat grey-green grain where MCC draws tan stone
-/// with broad sandy patches (2026-12-03).
+/// Before (2026-12-05) only the two weightiest materials were drawn, as
+/// CE's blended environment shader's two details, and the others stood as
+/// their mean colour: Valhalla's ground, whose grass is its second and
+/// third materials by weight, drew as dirt.
 fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let mut notes = Vec::new();
     let active: Vec<usize> = (0..4).filter(|i| !matches!(sh.option(&format!("material_{i}")), Some("off") | None)).collect();
@@ -1189,75 +1200,62 @@ fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
     if ranked.len() < 2 {
         return terrain_single(sh, st, first_layer, notes);
     }
-    let (a, b) = (ranked[0], ranked[1]);
-    if ranked.len() > 2 {
-        notes.push(format!("terrain shader {}: materials {:?} beyond the two weightiest are not drawn", sh.name, &ranked[2..]));
-    }
-    // Grey under the two drawn materials (their base maps are the
-    // details); a left-out material's mean base colour under its own.
-    let mut colour = [[0.5f32; 3]; 4];
-    for &i in &active {
-        if i == a || i == b {
-            continue;
-        }
-        if let Some(img) = set(sh, &format!("base_map_m_{i}")).and_then(|t| st.pixels(t)) {
-            let mut c = [0f64; 3];
-            for p in img.rgba.chunks_exact(4) {
-                for k in 0..3 {
-                    c[k] += p[k] as f64;
-                }
-            }
-            let n = (img.rgba.len() / 4).max(1) as f64;
-            colour[i] = c.map(|v| (v / n / 255.0) as f32);
-        }
-    }
+    // Every material is drawn (M_CE_H3Terrain): the blend map's four
+    // channels weigh them, each its base map times its detail map, tiled
+    // as the tag tiles them. The bump is the weightiest material's.
     let tint = rgb(sh.constant("global_albedo_tint"));
-    let active_mask = active.clone();
-    let suffix = format!("__blend{a}{b}{}", tint_suffix(tint));
-    let base = st.mapped(bt, &suffix, &mut |img| {
-        for p in img.rgba.chunks_exact_mut(4) {
-            let w: [f32; 4] = std::array::from_fn(|k| if active_mask.contains(&k) { p[k] as f32 / 255.0 } else { 0.0 });
-            let total: f32 = w.iter().sum();
-            let mut c = [0.5f32; 3];
-            if total > 0.0 {
-                c = [0.0; 3];
-                for k in 0..4 {
-                    for j in 0..3 {
-                        c[j] += colour[k][j] * w[k] / total;
-                    }
-                }
-            }
-            for j in 0..3 {
-                p[j] = (c[j] * tint[j] * 255.0).round().clamp(0.0, 255.0) as u8;
-            }
-            let pair = w[a] + w[b];
-            p[3] = if pair > 0.0 { (w[a] / pair * 255.0).round() as u8 } else { 128 };
-        }
-    });
+    let base = st.texture(bt);
     let base_scale = [xform(bt)[0], xform(bt)[1]];
     let rel = |t: &ShaderTexture| xform(t)[0] / base_scale[0];
-    let (ta, tb) = (layer(a).unwrap(), layer(b).unwrap());
-    let primary = st.texture(ta);
-    let secondary = st.texture(tb);
-    let bump_t = set(sh, &format!("bump_map_m_{a}"));
+    let mut layers = Vec::new();
+    for i in 0..4 {
+        let on = active.contains(&i);
+        let base_t = set(sh, &format!("base_map_m_{i}")).filter(|_| on);
+        let detail_t = set(sh, &format!("detail_map_m_{i}")).filter(|_| on);
+        let specular = sh.option(&format!("material_{i}")).is_some_and(|m| m.starts_with("diffuse_plus_specular"));
+        layers.push(json!({
+            "on": on && (base_t.is_some() || detail_t.is_some()),
+            "base": base_t.and_then(|t| st.texture(t)), "base_scale": base_t.map(rel).unwrap_or(1.0),
+            "base_aspect": aspect(base_t, base_scale),
+            "detail": detail_t.and_then(|t| st.texture(t)), "detail_scale": detail_t.map(rel).unwrap_or(1.0),
+            "detail_aspect": aspect(detail_t, base_scale),
+            "specular": specular,
+        }));
+    }
+    // The terrain's mean colour (what a placed object's bounce light reads
+    // off the floor under it): each material's mean by its weight.
+    let mut mean_colour = [0f64; 3];
+    let total: f64 = ranked.iter().map(|&i| mean[i]).sum();
+    for &i in &ranked {
+        let mut c = [0.5f64; 3];
+        if let Some(img) = layer(i).and_then(|t| st.pixels(t)) {
+            let n = (img.rgba.len() / 4).max(1) as f64;
+            c = [0.0; 3];
+            for p in img.rgba.chunks_exact(4) {
+                for k in 0..3 {
+                    c[k] += p[k] as f64 / 255.0 / n;
+                }
+            }
+        }
+        for k in 0..3 {
+            mean_colour[k] += c[k] * tint[k] as f64 * if total > 0.0 { mean[i] / total } else { 1.0 / ranked.len() as f64 };
+        }
+    }
+    let a = ranked[0];
+    let bump_t = ranked.iter().find_map(|&i| set(sh, &format!("bump_map_m_{i}")));
     let bump = bump_t.and_then(|t| st.texture(t));
-    // The first material's fine detail, when its base map is the primary.
-    let micro_t = set(sh, &format!("base_map_m_{a}")).and(set(sh, &format!("detail_map_m_{a}")));
-    let micro = micro_t.and_then(|t| st.texture(t));
     let mut summary = json!({
-        "shader_class": "shad", "shader_type": 1, "shader_flags": 0,
+        "shader_class": "shad", "shader_type": 0, "shader_flags": 0,
         "base_map": base, "base_map_has_alpha": false,
         "detail": {
             "function": 0,
-            "primary": primary, "primary_scale": rel(ta), "primary_aspect": aspect(Some(ta), base_scale),
-            "secondary": secondary, "secondary_scale": rel(tb), "secondary_aspect": aspect(Some(tb), base_scale),
-            "micro": micro, "micro_scale": micro_t.map(rel).unwrap_or(1.0), "micro_aspect": aspect(micro_t, base_scale),
-            "micro_function": 0,
+            "primary": Value::Null, "primary_scale": 1.0, "secondary": Value::Null, "secondary_scale": 1.0,
+            "micro": Value::Null, "micro_scale": 1.0, "micro_function": 0,
         },
         "bump": {"map": bump, "scale": bump_t.map(rel).unwrap_or(1.0)},
         "self_illum": {"map": Value::Null, "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": Value::Null},
         "specular": {"flags": 0, "brightness": 0.0},
-        "h3_terrain_layers": [a, b],
+        "h3_terrain": {"layers": layers, "tint": tint, "weightiest": a, "mean_colour": mean_colour},
     });
     if let Some(t) = set(sh, "self_illum_map_m_1") {
         if let Some(file) = st.texture(t) {

@@ -454,10 +454,15 @@ fn pack(a: PackArgs) -> Result<()> {
         "version": a.version,
         "type": "map",
         "summary": a.summary,
-        "map": { "code": code, "title": title, "modes": modes, "game": game },
+        "map": { "code": code, "title": title, "modes": modes },
         "deps": [{ "slug": RUNTIME_SLUG, "range": a.runtime }],
     });
     let mut manifest = manifest;
+    // The hub's catalog lists Halo CE and Halo 2 maps and refuses any other
+    // game, so a Halo 3 map goes up with no game named until it has a third.
+    if game != "halo3" {
+        manifest["map"]["game"] = game.clone().into();
+    }
     if let Some(packs) = level.pointer("/blam/forge_packs") {
         let packs: Vec<crate::level::ForgePackRef> =
             serde_json::from_value(packs.clone()).context("reading blam.forge_packs")?;

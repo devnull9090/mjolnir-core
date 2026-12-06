@@ -475,19 +475,19 @@ function Menu.new(opts)
         return false
     end
 
-    function self:isOpen()
+    function self:isOpen()  -- luacheck: ignore 431
         return self.openState
     end
 
-    function self:isShapePreviewEnabled()
+    function self:isShapePreviewEnabled()  -- luacheck: ignore 431
         return self.shapePreview
     end
 
-    function self:activeTab()
+    function self:activeTab()  -- luacheck: ignore 431
         return Menu.TABS[self.tabIndex]
     end
 
-    function self:open(tabName)
+    function self:open(tabName)  -- luacheck: ignore 431
         if tabName then
             for i, t in ipairs(Menu.TABS) do
                 if t == tabName then self.tabIndex = i; break end
@@ -498,7 +498,7 @@ function Menu.new(opts)
         play("Open")
     end
 
-    function self:close(silent)
+    function self:close(silent)  -- luacheck: ignore 431
         -- Never touch UMG widgets here: close() may run off the game thread
         -- from RegisterKeyBind; sync() hides the widget on the game thread.
         local was = self.openState
@@ -507,11 +507,11 @@ function Menu.new(opts)
         if was and not silent then play("Back") end
     end
 
-    function self:toggle()
+    function self:toggle()  -- luacheck: ignore 431
         if self.openState then self:close() else self:open() end
     end
 
-    function self:setTab(index)
+    function self:setTab(index)  -- luacheck: ignore 431
         local nextIdx = ((index - 1) % #Menu.TABS) + 1
         if nextIdx ~= self.tabIndex then
             self.tabIndex = nextIdx
@@ -532,7 +532,7 @@ function Menu.new(opts)
         return false
     end
 
-    function self:buildRows(state, labels, palette)
+    function self:buildRows(state, labels, palette)  -- luacheck: ignore 431
         state = state or {}
         labels = labels or {}
         palette = palette or {}
@@ -1362,7 +1362,7 @@ function Menu.new(opts)
         return rows
     end
 
-    function self:handleInput(action, state, labels, palette, native)
+    function self:handleInput(action, state, labels, palette, native)  -- luacheck: ignore 431
         if action == "toggle" then
             if state and state.forge == "1" and state.player ~= "-1" then
                 self:toggle()
@@ -1445,7 +1445,7 @@ function Menu.new(opts)
         return false
     end
 
-    function self:buildView(state, labels, palette, keys)
+    function self:buildView(state, labels, palette, keys)  -- luacheck: ignore 431
         state = state or {}
         keys = keys or {}
         local rows = self:buildRows(state, labels, palette)
@@ -1576,12 +1576,12 @@ function Menu.new(opts)
         }, flatLines
     end
 
-    function self:formatLines(state, labels, palette, keys)
+    function self:formatLines(state, labels, palette, keys)  -- luacheck: ignore 431
         local _, flatLines = self:buildView(state, labels, palette, keys)
         return flatLines
     end
 
-    function self:sync(state, labels, palette, keys)
+    function self:sync(state, labels, palette, keys)  -- luacheck: ignore 431
         state = state or {}
         if state.forge ~= "1" or state.player == "-1" then
             if self.openState then self:close(true) end

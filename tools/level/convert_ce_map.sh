@@ -393,6 +393,9 @@ if [ "$cook" = "1" ]; then
   [ -z "${CE_NATIVE_DETAIL:-}" ] || native_detail_args+=(--native-detail "$CE_NATIVE_DETAIL=basicshapes/cylinder=$root/SM_${leaf}_FacilityDetail")
   heightfield_args=()
   [ -z "${FROZEN_HEIGHTFIELD:-}" ] || heightfield_args+=(--heightfield "$FROZEN_HEIGHTFIELD")
+  # A Halo 3 map's sea (its water flat at the lowest level) is Fluid Flux's
+  # coast: a mesh of its own, which gen_ce_level.py puts the coast over.
+  [ "$source_game" != halo3_mcc ] || heightfield_args+=(--sea)
   # The parts of moving machines wear material instances cooked with the
   # map (tools/level/machine_instances.py), when there is a cook to make them.
   rm -f "$out/machines/instances.json"
