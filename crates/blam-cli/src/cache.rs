@@ -4,10 +4,10 @@
 //! and multi-game dual-path IR inspection & validation (`stage_ir.json`).
 //!
 //! The pipeline branches on `cache info --field stager`: `halo2ue` for the
-//! Halo 1 PC and Custom Edition builds (HalcyonRing's exporter, unchanged),
-//! `blam-cache` for MCC's Halo 2 and Halo 3 (`cache stage`). Every other game
-//! is identified and its verified header layout and capabilities can be
-//! inspected via `cache inspect`.
+//! classic Halo 1 PC/CE/Xbox builds (HalcyonRing's exporter, unchanged),
+//! `blam-cache` for MCC's Halo 1, Halo 2, and Halo 3 (`cache stage`). Every
+//! other game is identified and its verified header layout and capabilities
+//! can be inspected via `cache inspect`.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -49,8 +49,8 @@ pub enum CacheCommand {
         #[arg(long)]
         json: bool,
     },
-    /// List an MCC Halo 2 map's tags (those with data in the map, and with
-    /// `--all` the index's placeholders for tags in shared.map).
+    /// List a Halo 1 (MCC/Classic), MCC Halo 2, or MCC Halo 3 map's tags (with
+    /// `--all`, also include placeholders for tags in Halo 2 `shared.map`).
     Tags {
         file: PathBuf,
         /// Only this group (`sbsp`, `scnr`, `shad`, ...).
@@ -59,16 +59,16 @@ pub enum CacheCommand {
         #[arg(long)]
         all: bool,
     },
-    /// Stage an MCC Halo 2 or Halo 3 map for conversion: collision, render
-    /// geometry, materials, textures, placements, and typed `stage_ir.json`
-    /// (docs/h2_map_conversion.md, docs/h3_map_conversion.md, docs/mcc_engine_deltas.md).
+    /// Stage an MCC Halo 1, Halo 2, or Halo 3 map for conversion: collision,
+    /// render geometry, materials, textures, placements, and typed `stage_ir.json`
+    /// (docs/ce_map_conversion.md, docs/h2_map_conversion.md, docs/h3_map_conversion.md, docs/mcc_engine_deltas.md).
     Stage {
-        /// The scenario `.map` (`halo2/h2_maps_win64_dx11/lockout.map` or `halo3/maps/guardian.map`).
+        /// The scenario `.map` (`halo1/maps/bloodgulch.map`, `halo2/h2_maps_win64_dx11/lockout.map`, or `halo3/maps/guardian.map`).
         map: PathBuf,
         /// Where to write the staging (created; must not exist yet).
         #[arg(long)]
         out: PathBuf,
-        /// The folder holding `shared.map` / `textures.dat` (default: the
+        /// The folder holding `bitmaps.map`, `shared.map`, or `textures.dat` (default: the
         /// map's own).
         #[arg(long)]
         resources: Option<PathBuf>,
@@ -154,9 +154,6 @@ fn info(file: &Path, field: Option<Field>, as_json: bool) -> Result<()> {
     }
     println!("  header    {:#x} bytes{}", id.header_size, if id.compressed { ", body compressed" } else { "" });
     match id.stager() {
-        Some(s) if id.game == detect::Game::Halo1 && id.build == detect::Build::Mcc => println!(
-            "  converts  through {s} when padded to its tag base (HEK-built maps); a retail MCC map fails there"
-        ),
         Some(s) => println!("  converts  yes, staged by {s}"),
         None => println!("  converts  not yet: no stager reads {} {} maps", id.game.title(), id.build.slug()),
     }
@@ -167,7 +164,7 @@ fn require_h2_mcc(file: &Path) -> Result<Identity> {
     let id = identify(file)?;
     if id.game != detect::Game::Halo2 || id.build != detect::Build::Mcc {
         bail!(
-            "{} is a {} {} map; this command reads MCC Halo 2 maps (Halo 1 stages through halo2ue)",
+            "{} is a {} {} map; this command expects an MCC Halo 2 map",
             file.display(),
             id.game.title(),
             id.build.slug()
@@ -193,8 +190,26 @@ fn tags_h3(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
     Ok(())
 }
 
+fn tags_h1(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
+    let map = blam_cache::h1::CacheFile::open(file).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut shown = 0;
+    for e in &map.tags {
+        if (!all && e.data_va == 0) || group.is_some_and(|g| e.group.name() != g) {
+            continue;
+        }
+        let place = if e.externally_indexed { "  (ext)" } else { "" };
+        println!("{:<4}  {:08x}  {:08x}  {}{place}", e.group.name(), e.datum, e.data_va, e.name);
+        shown += 1;
+    }
+    println!("{shown} tag(s)");
+    Ok(())
+}
+
 fn tags(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
     if let Ok(id) = identify(file) {
+        if id.game == detect::Game::Halo1 {
+            return tags_h1(file, group, all);
+        }
         if (id.game, id.build) == (detect::Game::Halo3, detect::Build::Mcc) {
             return tags_h3(file, group, all);
         }
@@ -222,13 +237,14 @@ fn is_cache_staging(dir: &Path) -> bool {
     std::fs::read(dir.join("manifest.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .is_some_and(|m| m["source"] == "halo2_mcc" || m["source"] == "halo3_mcc")
+        .is_some_and(|m| matches!(m["source"].as_str(), Some("halo1_mcc" | "halo1_classic" | "halo2_mcc" | "halo3_mcc")))
 }
 
 fn stage(map: &Path, out: &Path, resources: Option<&Path>, replace: bool) -> Result<()> {
     let id = identify(map)?;
-    let halo3 = (id.game, id.build) == (detect::Game::Halo3, detect::Build::Mcc);
-    if !halo3 {
+    let is_h1 = id.game == detect::Game::Halo1;
+    let is_h3 = (id.game, id.build) == (detect::Game::Halo3, detect::Build::Mcc);
+    if !is_h1 && !is_h3 {
         require_h2_mcc(map)?;
     }
     if out.exists() {
@@ -242,7 +258,15 @@ fn stage(map: &Path, out: &Path, resources: Option<&Path>, replace: bool) -> Res
         }
         std::fs::remove_dir_all(out).with_context(|| format!("clearing {}", out.display()))?;
     }
-    let s = if halo3 {
+    let s = if is_h1 {
+        let mut cache = blam_cache::h1::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
+        if cache.bitmaps.is_none() {
+            println!("warning: no bitmaps.map beside the map; external bitmaps will be missing");
+        }
+        let s = blam_cache::h1::stage::stage(&mut cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
+        println!("staged {} -> {}", cache.map.header.name, out.display());
+        s
+    } else if is_h3 {
         let mut cache = blam_cache::h3::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
         let s = blam_cache::h3::stage::stage(&mut cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
         println!("staged {} -> {}", cache.map.scenario, out.display());
