@@ -655,19 +655,42 @@ fn stage_one_model(
     out
 }
 
+fn resolve_object_jmad(cache: &Cache, obj_datum: u32) -> Option<u32> {
+    let oo = cache.map.tag_offset(obj_datum)?;
+    let (g, hlmt_d) = cache.map.tagref(oo + 0x64)?;
+    if g != Group::new(b"hlmt") {
+        return None;
+    }
+    let ho = cache.map.tag_offset(hlmt_d)?;
+    let (jg, jmad_d) = cache.map.tagref(ho + 0x20)?;
+    (jg == Group::new(b"jmad")).then_some(jmad_d)
+}
+
 fn build_placements(
     cache: &mut Cache,
     dir: &Path,
     mats: &mut MaterialTable,
     world_bounds: ([f32; 3], [f32; 3]),
     notes: &mut Vec<String>,
-) -> Value {
+) -> (Value, Vec<Value>) {
     let mut entries = Vec::new();
     let mut player_starts = Vec::new();
     let mut lifts = Vec::new();
     let mut model_cache: BTreeMap<u32, Option<(String, bool)>> = BTreeMap::new();
     let mut lift_cache: BTreeMap<u32, Vec<Value>> = BTreeMap::new();
+    let mut jmad_cache: BTreeMap<u32, Option<Value>> = BTreeMap::new();
     let mut has_sky_entry = false;
+
+    let mp_summary = crate::mp_props::gen4_mp_summary(&cache.map);
+    let mut mp_by_loc: BTreeMap<(String, String, [i32; 3]), Value> = BTreeMap::new();
+    for p in &mp_summary.placements {
+        let key = (
+            p.group.clone(),
+            p.asset.clone(),
+            p.pos.map(|v| (v * 100.0).round() as i32),
+        );
+        mp_by_loc.entry(key).or_insert_with(|| p.to_mp_filter_json());
+    }
 
     let preview_sky_lights = json!([{
         "color": [1.0, 0.96, 0.90],
@@ -776,6 +799,16 @@ fn build_placements(
 
                 let staged = resolve_object_mode(cache, obj_datum)
                     .and_then(|md| stage_one_model(cache, md, mats, dir, &mut model_cache));
+                let jmad_val = resolve_object_jmad(cache, obj_datum).and_then(|jd| {
+                    jmad_cache
+                        .entry(jd)
+                        .or_insert_with(|| {
+                            crate::anim::h4_jmad::decode_graph(cache, jd, &[], 32)
+                                .ok()
+                                .map(|g| g.to_manifest_json())
+                        })
+                        .clone()
+                });
                 let pushes = lift_cache
                     .entry(obj_datum)
                     .or_insert_with(|| phantom::lifts(&cache.map, obj_datum));
@@ -802,6 +835,17 @@ fn build_placements(
                     if sk {
                         item["skeletal"] = json!(true);
                     }
+                }
+                if let Some(ag) = jmad_val {
+                    item["animation_graph"] = ag;
+                }
+                let mp_key = (
+                    tc.to_string(),
+                    asset.clone(),
+                    pos.map(|v| (v * 100.0).round() as i32),
+                );
+                if let Some(mp_f) = mp_by_loc.get(&mp_key) {
+                    item["mp_filter"] = mp_f.clone();
                 }
                 entries.push(item);
             }
@@ -889,11 +933,20 @@ fn build_placements(
         })
         .collect();
 
+    let netgame_flags = mp_summary.teleporter_netgame_flags();
+    if !mp_summary.filters.is_empty() || !mp_summary.teleporter_pairs.is_empty() {
+        notes.push(format!(
+            "{} Gen 4 MP placement filter(s), {} teleporter pair(s) validated",
+            mp_summary.filters.len(),
+            mp_summary.teleporter_pairs.len()
+        ));
+    }
+    notes.extend(mp_summary.warnings);
     let mut placement = json!({
         "units": "halo_wu",
         "entries": entries,
         "player_starts": player_starts,
-        "netgame_flags": [],
+        "netgame_flags": netgame_flags,
         "decals": [],
         "lifts": lifts,
         "trigger_volumes": tv_json,
@@ -902,7 +955,8 @@ fn build_placements(
     if !object_names.is_empty() {
         placement["object_names"] = json!(object_names);
     }
-    placement
+    let graphs: Vec<Value> = jmad_cache.into_values().flatten().collect();
+    (placement, graphs)
 }
 
 /// Stage an MCC Halo 4 or Halo 2: Anniversary MP map into `dir`.
@@ -949,7 +1003,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut notes = Vec::new();
     let mut mats = MaterialTable::default();
     let render_info = stage_render_bsp(cache, &geom, lbsp_datum, dir, &mut mats, &mut notes)?;
-    let placement = build_placements(cache, dir, &mut mats, col_bsp.world_bounds, &mut notes);
+    let (placement, animation_graphs) = build_placements(cache, dir, &mut mats, col_bsp.world_bounds, &mut notes);
     summary.notes.extend(notes);
 
     if scnr_inv.soundbanks.sbnk_tag_count > 0 {
@@ -1030,6 +1084,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "world_bounds": bsp_entry["world_bounds"].clone(),
         "bsps": [bsp_entry],
         "models": [],
+        "animation_graphs": animation_graphs,
         "placements": {
             "counts": counts,
             "player_starts": placement["player_starts"].as_array().map(|a| a.len()).unwrap_or(0),
@@ -1232,7 +1287,7 @@ mod tests {
 
             let mut mats = MaterialTable::default();
             let mut notes = Vec::new();
-            let placement = build_placements(&mut cache, &dir, &mut mats, ([-20.0; 3], [20.0; 3]), &mut notes);
+            let (placement, _graphs) = build_placements(&mut cache, &dir, &mut mats, ([-20.0; 3], [20.0; 3]), &mut notes);
 
             assert_eq!(placement["lifts"].as_array().unwrap().len(), 2);
             assert_eq!(placement["lifts"][0]["asset"], "objects\\grav_lift");

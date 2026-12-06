@@ -207,6 +207,68 @@ impl ShaderTable {
             summary["template"] = json!(tpl);
         }
 
+        if let Some(ref gh) = info.glass_holo {
+            let mut stage_gh_tex = |path: &Option<String>| -> Option<String> {
+                let p = path.as_deref()?;
+                let binding = info.textures.iter().find(|t| t.bitmap_path == p)?;
+                self.tex.stage(cache, dir, binding.bitmap_datum, 0)
+            };
+            let gh_base = stage_gh_tex(&gh.base_map);
+            let gh_detail = stage_gh_tex(&gh.detail_map);
+            let gh_refl = stage_gh_tex(&gh.reflection_map);
+            let gh_bump = stage_gh_tex(&gh.bump_map);
+            let gh_bump_detail = stage_gh_tex(&gh.bump_detail_map);
+            let gh_si = stage_gh_tex(&gh.self_illum_map);
+            let gh_ov = stage_gh_tex(&gh.overlay_map);
+            let gh_ov_det = stage_gh_tex(&gh.overlay_detail_map);
+            let gh_mask = stage_gh_tex(&gh.mask_map);
+            let gh_warp = stage_gh_tex(&gh.warp_map);
+            let gh_na = stage_gh_tex(&gh.noise_map_a);
+            let gh_nb = stage_gh_tex(&gh.noise_map_b);
+            summary["reach_glass_holo"] = json!({
+                "kind": gh.kind,
+                "blend_mode": gh.blend_mode,
+                "tint": gh.tint,
+                "refraction_scale": gh.refraction_scale,
+                "fresnel_power": gh.fresnel_power,
+                "fresnel_steepness": gh.fresnel_steepness,
+                "normal_specular_power": gh.normal_specular_power,
+                "env_specular_contribution": gh.env_specular_contribution,
+                "opacity_fresnel_coefficient": gh.opacity_fresnel_coefficient,
+                "opacity_fresnel_bias": gh.opacity_fresnel_bias,
+                "scanline_speed": gh.scanline_speed,
+                "scanline_scroll": gh.scanline_scroll,
+                "self_illum_scroll": gh.self_illum_scroll,
+                "emissive_intensity": gh.emissive_intensity,
+                "overlay_intensity": gh.overlay_intensity,
+                "overlay_tint": gh.overlay_tint,
+                "layer_depth": gh.layer_depth,
+                "layer_contrast": gh.layer_contrast,
+                "layers_of_4": gh.layers_of_4,
+                "depth_darken": gh.depth_darken,
+                "texcoord_aspect_ratio": gh.texcoord_aspect_ratio,
+                "warp_amount": gh.warp_amount,
+                "edge_fade_power": gh.edge_fade_power,
+                "edge_fade_center_tint": gh.edge_fade_center_tint,
+                "edge_fade_edge_tint": gh.edge_fade_edge_tint,
+                "base_map": gh_base,
+                "detail_map": gh_detail,
+                "reflection_map": gh_refl,
+                "bump_map": gh_bump,
+                "bump_detail_map": gh_bump_detail,
+                "self_illum_map": gh_si,
+                "overlay_map": gh_ov,
+                "overlay_detail_map": gh_ov_det,
+                "mask_map": gh_mask,
+                "warp_map": gh_warp,
+                "noise_map_a": gh_na,
+                "noise_map_b": gh_nb,
+                "self_illum_mode": gh.self_illum_mode,
+                "overlay_mode": gh.overlay_mode,
+                "alpha_blend_source": gh.alpha_blend_source,
+            });
+        }
+
         // Bump / normal map (non-terrain).
         if group != "rmtr" {
             if let Some((bd, xf)) = find_tex(&["bump_map", "normal_map"]) {
@@ -814,19 +876,42 @@ fn stage_one_model(
     out
 }
 
+fn resolve_object_jmad(cache: &Cache, obj_datum: u32) -> Option<u32> {
+    let oo = cache.map.entry(obj_datum)?.offset?;
+    let (g, hlmt_d) = cache.map.tagref(oo + 0x64)?;
+    if g != Group::new(b"hlmt") {
+        return None;
+    }
+    let ho = cache.map.entry(hlmt_d)?.offset?;
+    let (jg, jmad_d) = cache.map.tagref(ho + 0x20)?;
+    (jg == Group::new(b"jmad")).then_some(jmad_d)
+}
+
 fn build_placements(
     cache: &mut Cache,
     dir: &Path,
     shaders: &mut ShaderTable,
     world_bounds: ([f32; 3], [f32; 3]),
     notes: &mut Vec<String>,
-) -> Value {
+) -> (Value, Vec<Value>) {
     let mut entries = Vec::new();
     let mut player_starts = Vec::new();
     let mut lifts = Vec::new();
     let mut model_cache: BTreeMap<u32, Option<(String, bool)>> = BTreeMap::new();
     let mut lift_cache: BTreeMap<u32, Vec<Value>> = BTreeMap::new();
+    let mut jmad_cache: BTreeMap<u32, Option<Value>> = BTreeMap::new();
     let mut has_sky_entry = false;
+
+    let mp_summary = crate::mp_props::reach_mp_summary(&cache.map);
+    let mut mp_by_loc: BTreeMap<(String, String, [i32; 3]), Value> = BTreeMap::new();
+    for p in &mp_summary.placements {
+        let key = (
+            p.group.clone(),
+            p.asset.clone(),
+            p.pos.map(|v| (v * 100.0).round() as i32),
+        );
+        mp_by_loc.entry(key).or_insert_with(|| p.to_mp_filter_json());
+    }
 
     // Preview daylight directional sun placed inside the `"kind": "sky"` entry so
     // `ir/legacy.rs` and `ce_material_spec.py` read a valid directional sun.
@@ -934,6 +1019,16 @@ fn build_placements(
 
                 let staged = resolve_object_mode(cache, obj_datum)
                     .and_then(|md| stage_one_model(cache, md, shaders, dir, &mut model_cache));
+                let jmad_val = resolve_object_jmad(cache, obj_datum).and_then(|jd| {
+                    jmad_cache
+                        .entry(jd)
+                        .or_insert_with(|| {
+                            crate::anim::reach_jmad::decode_graph(cache, jd, &[], 32)
+                                .ok()
+                                .map(|g| g.to_manifest_json())
+                        })
+                        .clone()
+                });
                 let pushes = lift_cache
                     .entry(obj_datum)
                     .or_insert_with(|| phantom::lifts(&cache.map, obj_datum));
@@ -960,6 +1055,17 @@ fn build_placements(
                     if sk {
                         item["skeletal"] = json!(true);
                     }
+                }
+                if let Some(ag) = jmad_val {
+                    item["animation_graph"] = ag;
+                }
+                let mp_key = (
+                    tc.to_string(),
+                    asset.clone(),
+                    pos.map(|v| (v * 100.0).round() as i32),
+                );
+                if let Some(mp_f) = mp_by_loc.get(&mp_key) {
+                    item["mp_filter"] = mp_f.clone();
                 }
                 entries.push(item);
             }
@@ -1043,11 +1149,20 @@ fn build_placements(
         })
         .collect();
 
+    let netgame_flags = mp_summary.teleporter_netgame_flags();
+    if !mp_summary.filters.is_empty() || !mp_summary.teleporter_pairs.is_empty() {
+        notes.push(format!(
+            "{} Reach MP placement filter(s), {} teleporter pair(s) validated",
+            mp_summary.filters.len(),
+            mp_summary.teleporter_pairs.len()
+        ));
+    }
+    notes.extend(mp_summary.warnings);
     let mut placement = json!({
         "units": "halo_wu",
         "entries": entries,
         "player_starts": player_starts,
-        "netgame_flags": [],
+        "netgame_flags": netgame_flags,
         "decals": [],
         "lifts": lifts,
         "trigger_volumes": tv_json,
@@ -1056,7 +1171,8 @@ fn build_placements(
     if !object_names.is_empty() {
         placement["object_names"] = json!(object_names);
     }
-    placement
+    let graphs: Vec<Value> = jmad_cache.into_values().flatten().collect();
+    (placement, graphs)
 }
 
 /// Match `Lbsp` to `sbsp_path` by tag name first, falling back to the first
@@ -1131,7 +1247,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut notes = Vec::new();
     let mut shaders = ShaderTable::default();
     let render_info = stage_render_bsp(cache, &geom, lbsp_datum, dir, &mut shaders, &mut notes)?;
-    let placement = build_placements(cache, dir, &mut shaders, col_bsp.world_bounds, &mut notes);
+    let (placement, animation_graphs) = build_placements(cache, dir, &mut shaders, col_bsp.world_bounds, &mut notes);
     summary.notes.extend(notes);
 
     for (kind, list) in placement.as_object().into_iter().flatten() {
@@ -1192,6 +1308,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "world_bounds": bsp_entry["world_bounds"].clone(),
         "bsps": [bsp_entry],
         "models": [],
+        "animation_graphs": animation_graphs,
         "placements": {
             "counts": counts,
             "player_starts": placement["player_starts"].as_array().map(|a| a.len()).unwrap_or(0),
@@ -1435,7 +1552,7 @@ mod tests {
 
         let mut shaders = ShaderTable::default();
         let mut notes = Vec::new();
-        let placement = build_placements(&mut cache, &dir, &mut shaders, ([-10.0; 3], [10.0; 3]), &mut notes);
+        let (placement, _graphs) = build_placements(&mut cache, &dir, &mut shaders, ([-10.0; 3], [10.0; 3]), &mut notes);
 
         assert_eq!(placement["lifts"].as_array().unwrap().len(), 1);
         assert_eq!(placement["lifts"][0]["asset"], "objects\\man_cannon");

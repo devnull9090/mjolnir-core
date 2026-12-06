@@ -13,9 +13,9 @@ use crate::ir::materials::{
     TerrainBlendIr, TerrainLayerIr, TextureRef, WaterClassicIr,
 };
 use crate::ir::scene::{
-    AnimationAndDeviceIr, AnimationClipHintIr, AudioSummaryIr, BspIr, CoordinateContract,
-    DecalSummaryIr, FogIr, FogKind, LightingIr, LightmapEncoding, LumenBridgeHints,
-    LumenLightHintIr, ModelIr, MpObjectFilterIr, PcgScatterHint, PhysicsHintIr,
+    AnimationAndDeviceIr, AnimationClipHintIr, AnimationNodeMapIr, AudioSummaryIr, BspIr,
+    CoordinateContract, DecalSummaryIr, FogIr, FogKind, LightingIr, LightmapEncoding,
+    LumenBridgeHints, LumenLightHintIr, ModelIr, MpObjectFilterIr, PcgScatterHint, PhysicsHintIr,
     PlacementSummaryIr, SkyIr, SoftCeilingIr, SunIr, SurfaceMaterialHintIr, TriggerVolumeIr,
     WorldBounds,
 };
@@ -1133,17 +1133,16 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         })
         .collect();
 
-    let mp_object_filters: Vec<MpObjectFilterIr> = placement["entries"]
-        .as_array()
+    let mp_object_filters: Vec<MpObjectFilterIr> = ["entries", "player_starts", "netgame_flags", "h3_respawn_zones"]
         .into_iter()
-        .flatten()
+        .flat_map(|bucket| placement[bucket].as_array().into_iter().flatten())
         .filter_map(|e| {
             let mp = e.get("mp_filter").or_else(|| e.get("multiplayer"))?;
             if !mp.is_object() {
                 return None;
             }
             Some(MpObjectFilterIr {
-                asset: e["asset"].as_str().unwrap_or("").to_string(),
+                asset: e["asset"].as_str().or_else(|| e["source"].as_str()).unwrap_or("").to_string(),
                 role: mp["role"]
                     .as_str()
                     .or_else(|| e["kind"].as_str())
@@ -1154,6 +1153,22 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
                 team: mp["team"].as_u64().unwrap_or(8) as u16,
                 teleporter_channel: mp["teleporter_channel"].as_u64().map(|v| v as u8),
                 spawn_order: mp["spawn_order"].as_i64().unwrap_or(0) as i8,
+            })
+        })
+        .collect();
+
+    let animation_node_maps: Vec<AnimationNodeMapIr> = manifest["animation_graphs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|ag| {
+            let asset = ag["tag_path"].as_str()?.to_string();
+            Some(AnimationNodeMapIr {
+                asset,
+                codec_count: ag["codecs"].as_array().map(Vec::len).unwrap_or(0),
+                frame_event_count: ag["frame_event_count"].as_u64().unwrap_or(0) as usize,
+                has_rigid_node_skin: ag["has_rigid_node_skin"].as_bool().unwrap_or(false),
+                has_per_mesh_node_map: ag["has_per_mesh_node_map"].as_bool().unwrap_or(false),
             })
         })
         .collect();
@@ -1185,7 +1200,7 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         surface_materials,
         soft_ceilings,
         mp_object_filters,
-        animation_node_maps: Vec::new(),
+        animation_node_maps,
         ai_squads: Vec::new(),
         vfx_emitters: Vec::new(),
         notes,

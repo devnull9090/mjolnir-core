@@ -391,6 +391,35 @@ pub struct MpScenarioSummary {
     pub warnings: Vec<String>,
 }
 
+impl MpScenarioSummary {
+    /// Emit CE-compatible `TeleportFrom` / `TeleportTo` `netgame_flags` entries
+    /// (with `mp_filter` attached) from decoded Reach / Gen 4 teleporters.
+    pub fn teleporter_netgame_flags(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        for p in &self.placements {
+            let kinds: &[&str] = match p.role.as_str() {
+                "two_way" => &["TeleportFrom", "TeleportTo"],
+                "sender" => &["TeleportFrom"],
+                "receiver" => &["TeleportTo"],
+                _ => continue,
+            };
+            let Some(ch) = p.teleporter_channel else { continue };
+            let mp = p.to_mp_filter_json();
+            for &ty in kinds {
+                out.push(json!({
+                    "type": ty,
+                    "pos": p.pos,
+                    "facing": p.rot[0],
+                    "team_index": u16::from(ch),
+                    "source": p.asset,
+                    "mp_filter": mp,
+                }));
+            }
+        }
+        out
+    }
+}
+
 fn u8_at(b: &[u8], off: usize) -> Option<u8> {
     b.get(off).copied()
 }

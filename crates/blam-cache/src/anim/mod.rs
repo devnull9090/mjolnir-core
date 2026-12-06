@@ -256,6 +256,26 @@ impl DecodedGraphSummary {
             .filter_map(DecodedClip::to_gltf_clip)
             .collect()
     }
+
+    /// Serialize this decoded animation graph summary for `manifest.json` / `placement.json`.
+    pub fn to_manifest_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "tag_path": self.tag_path,
+            "engine": self.engine,
+            "node_count": self.node_count,
+            "animation_count": self.animation_count,
+            "frame_event_count": self.frame_event_count(),
+            "codecs": self.codecs_seen,
+            "clips": self.clips.iter().map(|c| serde_json::json!({
+                "name": c.name,
+                "anim_type": c.anim_type,
+                "frame_count": c.frame_count,
+                "fps": c.fps,
+                "decoded_poses": c.decoded_poses,
+                "events": c.events,
+            })).collect::<Vec<_>>(),
+        })
+    }
 }
 
 /// Map graph skeleton node names to render-model joint indices.

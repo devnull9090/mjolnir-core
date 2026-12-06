@@ -454,6 +454,11 @@ fn collect_material_textures(ir: &StagedLevelIr) -> BTreeSet<String> {
                 files.insert(f.clone());
             }
         }
+        if let Some(ref rgh) = c.reach_glass_holo {
+            for f in [&rgh.overlay_map, &rgh.mask_map].into_iter().flatten() {
+                files.insert(f.clone());
+            }
+        }
     }
     files
 }
