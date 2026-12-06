@@ -32,6 +32,7 @@ mod mesh;
 mod newtag;
 mod rename;
 mod signkey;
+mod sim;
 mod tagdiff;
 mod texture;
 mod ue;
@@ -196,6 +197,9 @@ enum Command {
     /// tags, stage a map for conversion (docs/h2_map_conversion.md).
     #[command(subcommand_help_heading = "Cache")]
     Cache(cache::CacheArgs),
+    /// Load staged scenarios into the clean-room `blam-sim` 60 Hz simulation world.
+    #[command(subcommand_help_heading = "Simulation")]
+    Sim(sim::SimArgs),
     /// Catalog shipped meshes for the level exporter's asset library.
     #[command(subcommand_help_heading = "Mesh")]
     Mesh(mesh::MeshArgs),
@@ -601,6 +605,7 @@ fn main() -> Result<()> {
         Command::Map(a) => map::run(a),
         Command::Forge(a) => forge::run(a),
         Command::Cache(a) => cache::run(a),
+        Command::Sim(a) => sim::run(a),
         Command::Mesh(a) => mesh::run(a),
         Command::Ue(a) => ue::run(a),
         Command::Dev(a) => dev::run(a),
