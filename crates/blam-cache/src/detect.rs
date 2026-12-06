@@ -20,10 +20,10 @@
 //! The classic builds are told apart by version: Halo 1 Xbox 5, Halo 1 PC 7,
 //! Custom Edition 609, Halo 2 Xbox and Vista 8.
 //!
-//! The conversion pipeline branches on [`Identity::stager`]: every Halo 1
-//! build goes through halo2ue (HalcyonRing), Halo 2 and Halo 3 MCC through
-//! this crate's [`crate::h2`] and [`crate::h3`], and the other games are
-//! refused by name.
+//! The conversion pipeline branches on [`Identity::stager`]: classic Halo 1
+//! builds (PC, Custom Edition, Xbox) go through halo2ue (HalcyonRing), while
+//! MCC Halo 1, Halo 2, and Halo 3 go through this crate's [`crate::h1`],
+//! [`crate::h2`], and [`crate::h3`]; other games are refused by name.
 
 use std::fmt;
 
@@ -127,13 +127,10 @@ impl Identity {
     /// The tool that stages the map for conversion, if any does yet.
     pub fn stager(&self) -> Option<&'static str> {
         match (self.game, self.build) {
-            // Every Halo 1 build goes to halo2ue, as every map did before
-            // the games were told apart: it reads the PC and Custom Edition
-            // builds, and the HEK-built version-13 maps padded to its tag
-            // memory base (tools/level, proto_rad); a retail MCC or Xbox map
-            // still fails inside it, as it always has.
-            (Game::Halo1, _) => Some("halo2ue"),
-            (Game::Halo2 | Game::Halo3, Build::Mcc) => Some("blam-cache"),
+            // Classic Halo 1 builds (PC, Custom Edition, Xbox) keep routing to halo2ue.
+            (Game::Halo1, Build::Pc | Build::CustomEdition | Build::Xbox | Build::Classic) => Some("halo2ue"),
+            // MCC Halo 1, Halo 2, and Halo 3 stage natively through blam-cache.
+            (Game::Halo1 | Game::Halo2 | Game::Halo3, Build::Mcc) => Some("blam-cache"),
             _ => None,
         }
     }
@@ -271,10 +268,10 @@ mod tests {
         assert_eq!(ce.stager(), Some("halo2ue"));
         assert!(!ce.compressed);
         assert_eq!(identify(&header(7, 0, 0x800), 1000).unwrap().build, Build::Pc);
-        // A version-13 Halo 1 map stays on halo2ue: the HEK-built ones,
-        // padded to its tag base, stage there.
+        // Version-13 Halo 1 MCC maps stage natively through blam-cache (which
+        // resolves both retail 0x50000000 and HEK 0x40440000 tag bases).
         let mcc = identify(&header(13, 0, 0x800), 1000).unwrap();
-        assert_eq!(mcc.stager(), Some("halo2ue"));
+        assert_eq!(mcc.stager(), Some("blam-cache"));
         assert_eq!(identify(&header(5, 0, 0x800), 1000).unwrap().stager(), Some("halo2ue"));
     }
 

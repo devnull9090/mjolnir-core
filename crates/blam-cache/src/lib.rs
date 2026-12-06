@@ -7,6 +7,7 @@
 //! does"). Which program writes the staging depends on the game:
 //!
 //! - Halo 1 (PC and Custom Edition builds): HalcyonRing's halo2ue exporter.
+//! - Halo 1 (MCC): this crate's [`h1::stage`].
 //! - Halo 2 (MCC): this crate's [`h2::stage`].
 //! - Halo 3 (MCC): this crate's [`h3::stage`].
 //!
@@ -17,6 +18,7 @@
 //! and staging contract validation (docs/mcc_engine_deltas.md).
 
 pub mod detect;
+pub mod h1;
 pub mod h2;
 pub mod h3;
 pub mod ir;
