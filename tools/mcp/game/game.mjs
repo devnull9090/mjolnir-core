@@ -43,7 +43,17 @@ const PROCESS_NAME = "HaloCampaignEvolved";
 const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 const CAPTURE_SCRIPT = path.join(HERE, "capture.ps1");
 const INPUT_SCRIPT = path.join(HERE, "input.ps1");
+const WINDOW_SCRIPT = path.join(HERE, "window.ps1");
+const BMP_TO_PNG_SCRIPT = path.join(HERE, "bmp_to_png.ps1");
 const SCRATCH = path.join(HERE, ".captures");
+
+// Title-screen click via UE4SS reflection (no OS input, no window focus needed).
+const SIGN_IN_LUA =
+  'local t = FindFirstOf("WBP_TitleMenu_C") if not (t and t:IsValid()) then print("no title menu") ' +
+  'elseif not (t:IsActivated() and t.IsInteractive and not t.IsLoginInProgress) then print("title not taking input") else ' +
+  "t:BndEvt__WBP_TitleMenu_WBP_MeteoriteStandaloneButtonDefault_K2Node_ComponentBoundEvent_1_CommonButtonBaseClicked__DelegateSignature(nil) " +
+  'print("clicked") end';
+const MOD_PRESSED_START = "title screen: pressed start";
 
 const log = (...args) => console.error("[mjolnir-game]", ...args);
 
@@ -133,6 +143,7 @@ function paths() {
     modsTxt: path.join(ue4ss, "Mods", "mods.txt"),
     bridgeMod: path.join(ue4ss, "Mods", "MJOLNIRBridge", "Scripts", "main.lua"),
     bridge: path.join(ue4ss, "mjolnir-bridge"),
+    lobbyAutoState: path.join(ue4ss, "Mods", "MJOLNIRLobby", "native", "auto_state.txt"),
     testInputDll: path.join(ue4ss, "Mods", "MJOLNIRBridge", "native", "mjolnir_test_input.dll"),
     ue4ssLog: path.join(ue4ss, "UE4SS.log"),
     saved,
@@ -532,17 +543,119 @@ define({
   },
 });
 
+/** Read MJOLNIRLobby's `native/auto_state.txt` key=value status file (safe while loading). */
+function readAutoState() {
+  const file = paths().lobbyAutoState;
+  if (!fs.existsSync(file)) return null;
+  try {
+    const raw = fs.readFileSync(file, "utf8");
+    const out = {};
+    for (const line of raw.split(/\r?\n/)) {
+      const eq = line.indexOf("=");
+      if (eq > 0) out[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** Move/size Campaign Evolved and/or MCC without stealing focus.
+ *  When moving Campaign Evolved and the in-game bridge is answering, prefers
+ *  the in-process `window` op (which runs on the game's own interactive desktop,
+ *  so headless shells and SSH sessions work identically). */
+async function positionWindow({
+  target = "game",
+  screen = "secondary",
+  slot = "right",
+  width = 1906,
+  height = 1072,
+  top = 300,
+  pid = 0,
+} = {}) {
+  if (target === "game") {
+    try {
+      const reply = await bridgeCall("window", `${screen} ${slot} ${width} ${height} ${top}`, 6_000);
+      if (reply.ok) {
+        const w = JSON.parse(reply.body);
+        if (w.ok) {
+          return {
+            ok: true,
+            monitor: w.monitor,
+            windows: [{ process: PROCESS_NAME, ...w }],
+          };
+        }
+      }
+    } catch { /* fall back to external window.ps1 */ }
+  }
+  const args = [
+    "-Target", target,
+    "-Screen", screen,
+    "-Slot", slot,
+    "-ClientWidth", String(width),
+    "-ClientHeight", String(height),
+    "-Top", String(top),
+  ];
+  if (pid > 0) args.push("-ProcessId", String(pid));
+  return await powershell(WINDOW_SCRIPT, args, PROCESS_TIMEOUT_MS);
+}
+
+/** Capture Campaign Evolved via the in-process bridge (`mjolnir_bridge_capture`),
+ *  converting the written BMP to a scaled PNG without needing desktop window access. */
+async function inProcessCapture({ maxWidth = 800, backgroundOnly = false } = {}) {
+  fs.mkdirSync(SCRATCH, { recursive: true });
+  const stamp = Date.now();
+  const bmpPath = path.join(SCRATCH, `bridge-${stamp}.bmp`);
+  const pngPath = path.join(SCRATCH, `shot-${stamp}.png`);
+  try {
+    const reply = await bridgeCall("capture", `${backgroundOnly ? 1 : 0} ${bmpPath}`, CAPTURE_TIMEOUT_MS);
+    if (!reply.ok) return null;
+    const cap = JSON.parse(reply.body);
+    if (!cap.ok || !fs.existsSync(bmpPath)) return null;
+    const conv = await powershell(
+      BMP_TO_PNG_SCRIPT,
+      ["-InFile", bmpPath, "-OutFile", pngPath, "-MaxWidth", String(maxWidth)],
+      CAPTURE_TIMEOUT_MS
+    );
+    if (!conv.ok) return null;
+    return {
+      ok: true,
+      method: `InProcess:${cap.method}`,
+      path: conv.path,
+      width: conv.width,
+      height: conv.height,
+      source: conv.source,
+      blank: Boolean(cap.blank),
+    };
+  } catch {
+    return null;
+  } finally {
+    try { fs.rmSync(bmpPath, { force: true }); } catch {}
+  }
+}
+
 define({
   name: "game_launch",
   description:
     "Start the game and wait until the in-game bridge answers. Launches windowed by default, " +
-    "because exclusive fullscreen cannot be screenshotted.",
+    "because exclusive fullscreen cannot be screenshotted, and automatically moves the window onto " +
+    "the secondary monitor (without stealing focus) when one is connected.",
   inputSchema: {
     type: "object",
     properties: {
       windowed: { type: "boolean", description: "Windowed mode (default true)." },
-      width: { type: "number", description: "Window width, default 1280." },
-      height: { type: "number", description: "Window height, default 720." },
+      width: { type: "number", description: "Window width, default 1280 (or 1906 when placed on screen 2)." },
+      height: { type: "number", description: "Window height, default 720 (or 1072 when placed on screen 2)." },
+      screen: {
+        type: "string",
+        enum: ["secondary", "primary", "none"],
+        description: "Which monitor to place the window on without stealing focus (default 'secondary').",
+      },
+      slot: {
+        type: "string",
+        enum: ["right", "left", "center", "full"],
+        description: "Horizontal placement slot on the chosen screen (default 'right', paired with MCC on 'left').",
+      },
       wait_seconds: { type: "number", description: "How long to wait for the bridge, default 240." },
       via: { type: "string", enum: ["steam", "exe"], description: "Launch route, default steam." },
       save_suffix: { type: "string", pattern: "^[A-Za-z0-9_-]{1,48}$",
@@ -556,25 +669,28 @@ define({
 
     const notes = [];
     const windowed = args.windowed !== false;
+    const screen = args.screen ?? "secondary";
+    const slot = args.slot ?? "right";
     const isolated = args.save_suffix !== undefined;
     if (isolated && (typeof args.save_suffix !== "string" || !/^[A-Za-z0-9_-]{1,48}$/.test(args.save_suffix))) {
       return { ...text("Invalid save_suffix."), isError: true };
     }
+    const width = args.width ?? 1280;
+    const height = args.height ?? 720;
     const launchArgs = isolated ? [`-saveddirsuffix=${args.save_suffix}`] : [];
     if (windowed && isolated) {
-      const width = args.width ?? 1280, height = args.height ?? 720;
-      if (![width,height].every(n => Number.isInteger(n) && n > 0 && n <= 16384)) {
+      if (![width, height].every((n) => Number.isInteger(n) && n > 0 && n <= 16384)) {
         return { ...text("Invalid window dimensions."), isError: true };
       }
       launchArgs.push("-windowed", `-ResX=${width}`, `-ResY=${height}`);
     } else if (windowed) {
-      const display = setDisplayMode("windowed", args.width ?? 1280, args.height ?? 720);
+      const display = setDisplayMode("windowed", width, height);
       notes.push(`display: ${display.changed.join(" ")} (original saved to ${path.basename(display.backup)})`);
     }
 
     const via = args.via ?? "steam";
     if (via === "steam" && isolated) {
-      const steam = steamLibraries().map(root => path.join(root, "steam.exe")).find(file => fs.existsSync(file));
+      const steam = steamLibraries().map((root) => path.join(root, "steam.exe")).find((file) => fs.existsSync(file));
       if (!steam) return { ...text("Steam executable unavailable for isolated launch."), isError: true };
       spawn(steam, ["-applaunch", STEAM_APP_ID, ...launchArgs], { detached: true, stdio: "ignore", windowsHide: true }).unref();
     } else if (via === "steam") {
@@ -589,12 +705,36 @@ define({
     const waitSeconds = args.wait_seconds ?? 240;
     const deadline = Date.now() + waitSeconds * 1000;
     let seen = null;
+    let movedOnce = false;
+    const placeOpts = {
+      target: "game",
+      screen,
+      slot,
+      width: args.width ?? 1906,
+      height: args.height ?? 1072,
+    };
+
     while (Date.now() < deadline) {
-      await sleep(2000);
+      await sleep(1500);
       seen ??= await gameProcess();
       if (seen) {
+        if (screen !== "none" && !movedOnce) {
+          const moved = await positionWindow({ ...placeOpts, pid: seen.pid }).catch(() => null);
+          if (moved?.ok) {
+            movedOnce = true;
+            const w = moved.windows?.[0];
+            if (w) notes.push(`window: moved to ${w.monitor} at (${w.x}, ${w.y}), client ${w.clientWidth}x${w.clientHeight}`);
+          }
+        }
         try {
           const ping = await bridgeCall("ping", "", 3_000);
+          if (screen !== "none") {
+            const settled = await positionWindow({ ...placeOpts, pid: seen.pid }).catch(() => null);
+            if (settled?.ok && !movedOnce) {
+              const w = settled.windows?.[0];
+              if (w) notes.push(`window: moved to ${w.monitor} at (${w.x}, ${w.y}), client ${w.clientWidth}x${w.clientHeight}`);
+            }
+          }
           notes.push(`launched via ${via}, pid ${seen.pid}, bridge answering.`, "", ping.body);
           return text(notes.join("\n"));
         } catch { /* mods load a few seconds after the process appears */ }
@@ -609,6 +749,215 @@ define({
             "or the app id may be wrong."
     );
     return text(notes.join("\n"));
+  },
+});
+
+define({
+  name: "game_window",
+  description:
+    "Move and resize Campaign Evolved and/or MCC onto the secondary monitor (default) without stealing focus " +
+    "or touching mouse/keyboard. Uses per-monitor DPI awareness and finds UnrealWindow by class.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      target: { type: "string", enum: ["game", "mcc", "both"], description: "Which window(s) to place (default 'game')." },
+      screen: { type: "string", enum: ["secondary", "primary"], description: "Monitor choice (default 'secondary')." },
+      slot: { type: "string", enum: ["right", "left", "center", "full"], description: "Slot on monitor (default 'right')." },
+      width: { type: "number", description: "Client width in physical pixels (default 1906)." },
+      height: { type: "number", description: "Client height in physical pixels (default 1072)." },
+      top: { type: "number", description: "Top inset in pixels for left/right slots (default 300)." },
+    },
+  },
+  async run(args) {
+    const running = await gameProcess();
+    const res = await positionWindow({
+      target: args.target ?? "game",
+      screen: args.screen ?? "secondary",
+      slot: args.slot ?? "right",
+      width: args.width ?? 1906,
+      height: args.height ?? 1072,
+      top: args.top ?? 300,
+      pid: running?.pid ?? 0,
+    });
+    if (!res.ok) return { ...text(JSON.stringify(res)), isError: true };
+    const lines = (res.windows ?? []).map((w) =>
+      w.ok
+        ? `${w.process} (pid ${w.pid}): ${w.clientWidth}x${w.clientHeight} at (${w.x}, ${w.y}) on ${w.monitor}`
+        : `${w.process}: ${w.error}`
+    );
+    return text(lines.join("\n"));
+  },
+});
+
+define({
+  name: "game_menu",
+  description:
+    "Wait for the game to finish title sign-in and reach the MULTIPLAYER main menu without OS input or focus steal. " +
+    "Waits for MJOLNIRLobby's own auto-press first, then clicks the title widget via UE4SS Lua if needed.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      wait_seconds: { type: "number", description: "How long to wait for MJOLNIRLobby before Lua click fallback (default 45)." },
+    },
+  },
+  async run(args) {
+    const logFile = paths().ue4ssLog;
+    const readLog = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "");
+    const ready = () => readLog().includes("MULTIPLAYER is on the main menu");
+    const fallbackMs = (args.wait_seconds ?? 45) * 1000;
+
+    for (let waited = 0; waited < fallbackMs && !ready(); waited += 1000) {
+      await sleep(1000);
+    }
+    let how = readLog().includes(MOD_PRESSED_START) ? "MJOLNIRLobby pressed start" : "already at menu";
+    if (!ready()) {
+      how = "title button clicked via Lua (no mouse/focus)";
+      for (let i = 0; i < 12 && !ready(); i++) {
+        await bridgeCall("lua", SIGN_IN_LUA, 10_000).catch(() => null);
+        for (let j = 0; j < 8 && !ready(); j++) await sleep(1000);
+      }
+    }
+    if (!ready()) {
+      return { ...text("did not reach the MULTIPLAYER main menu; check game_log and auto_state.txt"), isError: true };
+    }
+    const auto = readAutoState();
+    return text(`at the main menu (${how})${auto ? `\nauto_state: ${JSON.stringify(auto)}` : ""}`);
+  },
+});
+
+define({
+  name: "game_host",
+  description:
+    "Host a multiplayer map via `mjolnir_auto host <map> <mode> [private|public]`, verify MJOLNIRLobby's " +
+    "`native/auto_state.txt` answer immediately so errors fail fast, and optionally wait until the map loads.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      map: { type: "string", description: "3-letter map code (e.g. RVW, GRD, BGL, ZAN, SBX)." },
+      mode: { type: "string", description: "Game mode slug (default 'slayer')." },
+      visibility: { type: "string", enum: ["private", "public"], description: "Session visibility (default 'private')." },
+      wait: { type: "boolean", description: "Wait until the map world and live pawn load (default true)." },
+      wait_seconds: { type: "number", description: "Load timeout in seconds (default 180)." },
+    },
+    required: ["map"],
+  },
+  async run(args) {
+    const code = String(args.map).trim().toUpperCase();
+    const mode = String(args.mode ?? "slayer").trim();
+    const visibility = args.visibility ?? "private";
+    const before = readAutoState();
+    const prevAt = Number(before?.at ?? 0);
+
+    const status = bridgeStatus();
+    if (status?.world && !status.world.includes("Frontend") && status.world !== "none") {
+      return {
+        ...text(`cannot host ${code} from inside a running match (${status.world}); quit and relaunch to the main menu first.`),
+        isError: true,
+      };
+    }
+
+    const cmd = `mjolnir_auto host ${code} ${mode} ${visibility}`;
+    const res = await bridgeCall("console", cmd, 15_000);
+    if (!res.ok) return { ...text(`${cmd} failed: ${res.body}`), isError: true };
+
+    // Wait up to 15s for MJOLNIRLobby to write a fresh auto_state.txt entry.
+    let fresh = null;
+    for (let i = 0; i < 30; i++) {
+      await sleep(500);
+      const st = readAutoState();
+      if (st && Number(st.at ?? 0) > prevAt) {
+        fresh = st;
+        break;
+      }
+    }
+    if (!fresh) {
+      return {
+        ...text(`sent '${cmd}' (${res.body}), but auto_state.txt did not update within 15s (last: ${JSON.stringify(before)}).`),
+        isError: true,
+      };
+    }
+    if (String(fresh.result ?? "").toLowerCase().startsWith("error")) {
+      return {
+        ...text(`host ${code} failed: ${fresh.result}\nauto_state: ${JSON.stringify(fresh)}`),
+        isError: true,
+      };
+    }
+    if (args.wait === false) {
+      return text(`hosting started (${fresh.result})\nauto_state: ${JSON.stringify(fresh)}`);
+    }
+
+    const deadline = Date.now() + (args.wait_seconds ?? 180) * 1000;
+    while (Date.now() < deadline) {
+      await sleep(2000);
+      const st = bridgeStatus();
+      const auto = readAutoState();
+      if (auto && String(auto.result ?? "").toLowerCase().startsWith("error")) {
+        return { ...text(`host ${code} failed during load: ${auto.result}`), isError: true };
+      }
+      if (
+        st &&
+        st.controller === "yes" &&
+        st.world &&
+        st.world.toUpperCase().includes(code) &&
+        st.pawn &&
+        st.pawn !== "none"
+      ) {
+        return text(`loaded ${code} (${mode}, ${visibility})\nworld: ${st.world}\npawn:  ${st.pawn}`);
+      }
+    }
+    const st = bridgeStatus();
+    return {
+      ...text(`timed out waiting for ${code} to load (last world: ${st?.world ?? "unknown"}, auto_state: ${JSON.stringify(readAutoState())})`),
+      isError: true,
+    };
+  },
+});
+
+define({
+  name: "game_camera",
+  description:
+    "Position the in-game FlyCam (`mjolnir_camera`) cleanly in one call without mouse/keyboard input. " +
+    "Coordinates are Unreal cm ([x, y, z]) and degrees ([pitch, yaw, roll]).",
+  inputSchema: {
+    type: "object",
+    properties: {
+      enabled: { type: "boolean", description: "Turn FlyCam on/off (default true)." },
+      hide_body: { type: "boolean", description: "Hide local Spartan body (default true when enabled)." },
+      fov: { type: "number", description: "Horizontal FOV in degrees (optional, e.g. 83 or 90)." },
+      pos: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description: "Unreal cm [x, y, z]." },
+      rot: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description: "Degrees [pitch, yaw, roll]." },
+      settle_ms: { type: "number", description: "Pause after moving camera for texture/LOD streaming (default 800)." },
+    },
+  },
+  async run(args) {
+    const enabled = args.enabled !== false;
+    const cmds = [];
+    if (!enabled) {
+      cmds.push("mjolnir_camera off");
+    } else {
+      cmds.push("mjolnir_camera on");
+      if (args.hide_body !== false) cmds.push("mjolnir_camera body hide");
+      else cmds.push("mjolnir_camera body show");
+      if (typeof args.fov === "number") cmds.push(`mjolnir_camera fov ${args.fov}`);
+      const pos = Array.isArray(args.pos) && args.pos.length === 3
+        ? args.pos
+        : (typeof args.x === "number" && typeof args.y === "number" && typeof args.z === "number"
+            ? [args.x, args.y, args.z] : null);
+      const rot = Array.isArray(args.rot) && args.rot.length === 3
+        ? args.rot
+        : (typeof args.pitch === "number" || typeof args.yaw === "number" || typeof args.roll === "number"
+            ? [args.pitch ?? 0, args.yaw ?? 0, args.roll ?? 0] : null);
+      if (pos) cmds.push(`mjolnir_camera pos ${pos[0]} ${pos[1]} ${pos[2]}`);
+      if (rot) cmds.push(`mjolnir_camera rot ${rot[0]} ${rot[1]} ${rot[2]}`);
+    }
+    const out = [];
+    for (const cmd of cmds) {
+      const r = await bridgeCall("console", cmd, 10_000);
+      if (!r.ok) return { ...text(`${cmd} failed: ${r.body}`), isError: true };
+      out.push(`${cmd}: ${r.body}`);
+    }
+    if (enabled && (args.settle_ms ?? 800) > 0) await sleep(args.settle_ms ?? 800);
+    return text(out.join("\n"));
   },
 });
 
@@ -657,7 +1006,21 @@ define({
     if (args.force) flags.push("/F");
     const kill = (f) => execFileAsync("taskkill", f, { timeout: PROCESS_TIMEOUT_MS });
     await kill(flags).catch(() => kill([...flags, "/F"]));
-    return text(`closed pid ${running.pid}.`);
+    // Wait until the process is actually gone so a following launch or pak copy
+    // does not race Unreal's teardown or hang on an unfocused WM_CLOSE prompt.
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
+      const still = await gameProcess();
+      if (!still || still.pid !== running.pid) return text(`closed pid ${running.pid}.`);
+      await sleep(300);
+    }
+    await kill(["/PID", String(running.pid), "/F"]).catch(() => null);
+    for (let i = 0; i < 15; i++) {
+      const still = await gameProcess();
+      if (!still || still.pid !== running.pid) return text(`closed pid ${running.pid} (forced).`);
+      await sleep(200);
+    }
+    return { ...text(`pid ${running.pid} did not exit after force kill.`), isError: true };
   },
 });
 
@@ -773,7 +1136,8 @@ define({
           "quadruples the tokens; raise it only when reading small text off the HUD.",
       },
       foreground: { type: "boolean", description: "Force the focus-stealing capture path." },
-      background_only: { type: "boolean", description: "Capture the game window without activating it. Report an error if a background frame is unavailable." },
+      background_only: { type: "boolean", description: "Capture via PrintWindow only without activating. Errors if PrintWindow returns blank." },
+      no_focus: { type: "boolean", description: "Never steal focus: tries PrintWindow, then CopyFromScreen without SetForegroundWindow (default true unless foreground:true)." },
     },
   },
   async run(args) {
@@ -783,16 +1147,23 @@ define({
     const hung = hungThreadError("capture");
     if (hung) return hung;
 
-    fs.mkdirSync(SCRATCH, { recursive: true });
-    const file = path.join(SCRATCH, `shot-${Date.now()}.png`);
-    const flags = ["-ProcessName", PROCESS_NAME, "-OutFile", file, "-MaxWidth", String(args.max_width ?? 800)];
     if (args.background_only && args.foreground) {
       return { ...text("Choose either foreground or background_only."), isError: true };
     }
-    if (args.foreground) flags.push("-ForceForeground");
-    if (args.background_only) flags.push("-BackgroundOnly");
-
-    const result = await powershell(CAPTURE_SCRIPT, flags);
+    const maxWidth = args.max_width ?? 800;
+    let result = null;
+    if (!args.foreground) {
+      result = await inProcessCapture({ maxWidth, backgroundOnly: Boolean(args.background_only) });
+    }
+    if (!result) {
+      fs.mkdirSync(SCRATCH, { recursive: true });
+      const file = path.join(SCRATCH, `shot-${Date.now()}.png`);
+      const flags = ["-ProcessName", PROCESS_NAME, "-OutFile", file, "-MaxWidth", String(maxWidth)];
+      if (args.foreground) flags.push("-ForceForeground");
+      else if (args.background_only) flags.push("-BackgroundOnly");
+      else if (args.no_focus !== false) flags.push("-NoFocus");
+      result = await powershell(CAPTURE_SCRIPT, flags);
+    }
     if (!result.ok) return { content: [{ type: "text", text: `capture failed: ${result.error}` }], isError: true };
 
     const note = `${result.method}, ${result.source} -> ${result.width}x${result.height}` +
@@ -979,9 +1350,15 @@ async function mccPose() {
 }
 
 async function capture(processName, maxWidth, tag) {
+  if (processName === PROCESS_NAME) {
+    const inProc = await inProcessCapture({ maxWidth, backgroundOnly: false });
+    if (inProc?.ok) {
+      return { type: "image", data: fs.readFileSync(inProc.path).toString("base64"), mimeType: "image/png" };
+    }
+  }
   fs.mkdirSync(SCRATCH, { recursive: true });
   const file = path.join(SCRATCH, `${tag}-${Date.now()}.png`);
-  const result = await powershell(CAPTURE_SCRIPT, ["-ProcessName", processName, "-OutFile", file, "-MaxWidth", String(maxWidth)]);
+  const result = await powershell(CAPTURE_SCRIPT, ["-ProcessName", processName, "-OutFile", file, "-MaxWidth", String(maxWidth), "-NoFocus"]);
   if (!result.ok) throw new Error(`${processName} capture failed: ${result.error}`);
   return { type: "image", data: fs.readFileSync(result.path).toString("base64"), mimeType: "image/png" };
 }

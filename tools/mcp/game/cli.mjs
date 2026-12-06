@@ -37,26 +37,48 @@ const [command, ...rest] = argv;
 // every command, and a backgrounded shell gives you exactly that.
 const readStdin = () => (process.stdin.isTTY ? "" : fs.readFileSync(0, "utf8"));
 
+/** Parse either a single JSON object argument or PowerShell-friendly `key=value` pairs. */
+function parseArgs(args) {
+  if (!args.length) return {};
+  if (args[0].trim().startsWith("{")) return JSON.parse(args.join(" "));
+  const out = {};
+  for (const arg of args) {
+    const eq = arg.indexOf("=");
+    if (eq <= 0) continue;
+    const key = arg.slice(0, eq).replace(/^--/, "");
+    const raw = arg.slice(eq + 1);
+    if (raw === "true") out[key] = true;
+    else if (raw === "false") out[key] = false;
+    else if (raw !== "" && !Number.isNaN(Number(raw))) out[key] = Number(raw);
+    else out[key] = raw;
+  }
+  return out;
+}
+
 /** Map the friendly forms above onto a tool name and its arguments. */
 function resolve(name, args) {
   switch (name) {
     case "status":  return ["game_status", {}];
-    case "launch":  return ["game_launch", args[0] ? JSON.parse(args[0]) : {}];
+    case "launch":  return ["game_launch", parseArgs(args)];
+    case "window":  return ["game_window", parseArgs(args)];
+    case "menu":    return ["game_menu", parseArgs(args)];
+    case "host":    return ["game_host", args[0]?.includes("=") || args[0]?.startsWith("{") ? parseArgs(args) : { map: args[0], mode: args[1] ?? "slayer", visibility: args[2] ?? "private" }];
+    case "camera":  return ["game_camera", parseArgs(args)];
     case "quit":    return ["game_quit", {}];
     case "lua":     return ["game_lua", { code: args.join(" ") || readStdin(), timeout_ms: timeout }];
     case "console": return ["game_console", { command: args.join(" ") }];
     case "travel":  return ["game_travel", { map: args[0] }];
     case "shot":
-    case "screenshot": return ["game_screenshot", {}];
+    case "screenshot": return ["game_screenshot", args[1] ? { max_width: Number(args[1]) } : {}];
     case "input":   return ["game_input", { steps: JSON.parse(args[0]), method: args[1] }];
     case "log":     return ["game_log", { lines: Number(args[0]) || 60, filter: args[1] }];
-    default:        return [name, args[0] ? JSON.parse(args[0]) : {}];
+    default:        return [name, parseArgs(args)];
   }
 }
 
 if (!command || command === "--help" || command === "-h") {
   console.log("tools:\n" + TOOLS.map((tool) => `  ${tool.name}`).join("\n"));
-  console.log("\nshorthands: status launch quit lua console travel shot input log");
+  console.log("\nshorthands: status launch window menu host camera quit lua console travel shot input log");
   process.exit(0);
 }
 
