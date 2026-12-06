@@ -5,6 +5,7 @@ pub mod bitmap;
 pub mod cache;
 pub mod collision;
 pub mod geometry;
+pub mod phantom;
 pub mod scenario;
 pub mod shader;
 pub mod stage;

@@ -651,3 +651,120 @@ fn live_mcc_halo4_and_h2a_mp_maps_parse_and_decode_tertiary_bitmaps() {
         );
     }
 }
+
+/// Optional live MCC test: verifies Halo 4 and H2A MP pushing phantoms (`lifts`,
+/// including `bloc` crates), trigger volumes (`is_kill`/`is_safe`), soft ceilings
+/// (`sddt`), and full staging (`placement.json` + `stage_ir.json`).
+#[test]
+fn optional_live_gen4_mcc_extracts_lifts_trigger_volumes_and_soft_ceilings() {
+    let Some(mcc) = find_mcc_dir() else {
+        return;
+    };
+    let targets = [
+        (
+            Game::Halo4,
+            mcc.join("halo4").join("maps").join("z11_valhalla.map"),
+            true,
+        ),
+        (
+            Game::Halo2Anniversary,
+            mcc.join("groundhog").join("maps").join("ca_ascension.map"),
+            false,
+        ),
+        (
+            Game::Halo2Anniversary,
+            mcc.join("groundhog").join("maps").join("ca_lockout.map"),
+            true,
+        ),
+    ];
+
+    for (expected_game, map_path, stage_check) in targets {
+        if !map_path.is_file() {
+            continue;
+        }
+        let mut cache = Cache::open(&map_path, None).expect("open Gen 4 MCC map");
+        assert_eq!(cache.map.game, expected_game);
+
+        let tvs = scenario::extract_trigger_volumes(&cache.map);
+        assert!(
+            !tvs.is_empty(),
+            "{}: expected trigger volumes",
+            map_path.display()
+        );
+        for tv in &tvs {
+            assert!(!tv.name.is_empty());
+            assert!(
+                tv.position.iter().all(|v| v.is_finite())
+                    && tv.extents.iter().all(|v| v.is_finite())
+                    && tv.forward.iter().all(|v| v.is_finite())
+                    && tv.up.iter().all(|v| v.is_finite())
+            );
+        }
+
+        let scs = scenario::extract_soft_ceilings(&cache.map);
+        assert!(
+            !scs.is_empty(),
+            "{}: expected soft ceilings",
+            map_path.display()
+        );
+        for sc in &scs {
+            assert!(sc.plane_count > 0 && sc.plane_count == sc.planes.len());
+        }
+
+        let lift_count: usize = cache
+            .map
+            .tags
+            .iter()
+            .filter(|t| {
+                matches!(t.group.name().as_str(), "scen" | "bloc" | "eqip" | "mach")
+                    && t.offset.is_some()
+            })
+            .map(|t| blam_cache::h4::phantom::lifts(&cache.map, t.datum).len())
+            .sum();
+        assert!(
+            lift_count > 0,
+            "{}: expected pushing physics phantoms",
+            map_path.display()
+        );
+
+        if stage_check {
+            let slug = map_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("gen4");
+            let out_dir = std::env::temp_dir().join(format!("blam_cache_live_gen4_{slug}_lifts"));
+            let _ = std::fs::remove_dir_all(&out_dir);
+            blam_cache::h4::stage::stage(&mut cache, &out_dir).expect("stage Gen 4 map");
+
+            let placement_text = std::fs::read_to_string(out_dir.join("placement.json")).unwrap();
+            let placement: serde_json::Value = serde_json::from_str(&placement_text).unwrap();
+            let lifts = placement["lifts"].as_array().expect("lifts array");
+            assert!(
+                !lifts.is_empty(),
+                "{slug}: expected staged lifts (including bloc crates)"
+            );
+            for l in lifts {
+                assert!(!l["asset"].as_str().unwrap_or("").is_empty());
+                for ph in l["phantoms"].as_array().unwrap() {
+                    let f = &ph["forward"];
+                    let len = (f[0].as_f64().unwrap().powi(2)
+                        + f[1].as_f64().unwrap().powi(2)
+                        + f[2].as_f64().unwrap().powi(2))
+                    .sqrt();
+                    assert!(
+                        (0.99..=1.01).contains(&len),
+                        "{slug}: phantom forward must be unit length, got {len}"
+                    );
+                }
+            }
+            assert!(!placement["trigger_volumes"].as_array().unwrap().is_empty());
+            assert!(!placement["soft_ceilings"].as_array().unwrap().is_empty());
+
+            let ir = blam_cache::ir::from_legacy_staging(&out_dir).unwrap();
+            assert!(ir.placements.lifts_count > 0);
+            assert!(!ir.trigger_volumes.is_empty());
+            assert!(!ir.soft_ceilings.is_empty());
+            let _ = std::fs::remove_dir_all(&out_dir);
+        }
+    }
+}

@@ -12,6 +12,7 @@ pub mod cache;
 pub mod collision;
 pub mod geometry;
 pub mod material;
+pub mod phantom;
 pub mod scenario;
 pub mod stage;
 

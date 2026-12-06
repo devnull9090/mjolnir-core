@@ -18,6 +18,8 @@ use crate::reach::bitmap;
 use crate::reach::cache::{f32_at, i16_at};
 use crate::reach::collision::{self, BspCollision};
 use crate::reach::geometry::{self, BspGeometry, Mesh};
+use crate::reach::phantom;
+use crate::reach::scenario;
 use crate::reach::shader::{self, ReachShaderInfo};
 use crate::reach::{Cache, Group};
 use crate::Error;
@@ -821,7 +823,9 @@ fn build_placements(
 ) -> Value {
     let mut entries = Vec::new();
     let mut player_starts = Vec::new();
+    let mut lifts = Vec::new();
     let mut model_cache: BTreeMap<u32, Option<(String, bool)>> = BTreeMap::new();
+    let mut lift_cache: BTreeMap<u32, Vec<Value>> = BTreeMap::new();
     let mut has_sky_entry = false;
 
     // Preview daylight directional sun placed inside the `"kind": "sky"` entry so
@@ -930,6 +934,19 @@ fn build_placements(
 
                 let staged = resolve_object_mode(cache, obj_datum)
                     .and_then(|md| stage_one_model(cache, md, shaders, dir, &mut model_cache));
+                let pushes = lift_cache
+                    .entry(obj_datum)
+                    .or_insert_with(|| phantom::lifts(&cache.map, obj_datum));
+                if !pushes.is_empty() {
+                    lifts.push(json!({
+                        "asset": asset,
+                        "tag_class": tc,
+                        "pos": pos,
+                        "rot": rot,
+                        "scale": scale,
+                        "phantoms": pushes.clone(),
+                    }));
+                }
                 let mut item = json!({
                     "kind": kind,
                     "tag_class": tc,
@@ -978,14 +995,68 @@ fn build_placements(
         "sky lighting uses a neutral daylight preview default ({atgf_cnt} atgf / {fogg_cnt} fogg tag(s) present; atgf/fogg field decoding pending)"
     ));
 
-    json!({
+    let object_names = scenario::extract_object_names(&cache.map);
+    let trigger_volumes = scenario::extract_trigger_volumes(&cache.map);
+    let soft_ceilings = scenario::extract_soft_ceilings(&cache.map);
+
+    if !lifts.is_empty() {
+        notes.push(format!("{} pushing phantom lift(s) staged", lifts.len()));
+    }
+    if !trigger_volumes.is_empty() {
+        let kill_cnt = trigger_volumes.iter().filter(|v| v.is_kill).count();
+        let safe_cnt = trigger_volumes.iter().filter(|v| v.is_safe).count();
+        notes.push(format!(
+            "{} trigger volume(s) staged ({kill_cnt} kill, {safe_cnt} safe)",
+            trigger_volumes.len()
+        ));
+    }
+    if !soft_ceilings.is_empty() {
+        notes.push(format!("{} soft ceiling(s) staged", soft_ceilings.len()));
+    }
+
+    let tv_json: Vec<Value> = trigger_volumes
+        .into_iter()
+        .map(|v| {
+            json!({
+                "name": v.name,
+                "object_name": v.object_name,
+                "node_name": v.node_name,
+                "forward": v.forward,
+                "up": v.up,
+                "position": v.position,
+                "extents": v.extents,
+                "is_kill": v.is_kill,
+                "is_safe": v.is_safe,
+            })
+        })
+        .collect();
+    let sc_json: Vec<Value> = soft_ceilings
+        .into_iter()
+        .map(|c| {
+            json!({
+                "name": c.name,
+                "kind": c.kind,
+                "plane_count": c.plane_count,
+                "sddt": c.sddt,
+                "planes": c.planes,
+            })
+        })
+        .collect();
+
+    let mut placement = json!({
         "units": "halo_wu",
         "entries": entries,
         "player_starts": player_starts,
         "netgame_flags": [],
         "decals": [],
-        "trigger_volumes": [],
-    })
+        "lifts": lifts,
+        "trigger_volumes": tv_json,
+        "soft_ceilings": sc_json,
+    });
+    if !object_names.is_empty() {
+        placement["object_names"] = json!(object_names);
+    }
+    placement
 }
 
 /// Match `Lbsp` to `sbsp_path` by tag name first, falling back to the first
@@ -1187,5 +1258,214 @@ mod tests {
 
         // clean_unit sanitizes NaN instead of propagating it!
         assert_eq!(clean_unit(f32::NAN, 0.5), 0.5);
+    }
+
+    #[test]
+    fn build_placements_emits_lifts_trigger_volumes_and_soft_ceilings_into_ir() {
+        use crate::reach::cache::{CacheFile, HEADER_SIZE};
+
+        let put_i16 = |b: &mut [u8], o: usize, v: i16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let put_u16 = |b: &mut [u8], o: usize, v: u16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let put_u32 = |b: &mut [u8], o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let put_u64 = |b: &mut [u8], o: usize, v: u64| b[o..o + 8].copy_from_slice(&v.to_le_bytes());
+        let put_f32 = |b: &mut [u8], o: usize, v: f32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let put_block = |b: &mut [u8], at: usize, count: u32, ptr: u32| {
+            put_u32(b, at, count);
+            put_u32(b, at + 4, ptr);
+        };
+        let put_tagref = |b: &mut [u8], at: usize, grp: &[u8; 4], datum: u32| {
+            put_u32(b, at, u32::from_be_bytes(*grp));
+            put_u32(b, at + 12, datum);
+        };
+
+        let debug_off: usize = HEADER_SIZE;
+        let debug_sz: usize = 0x1000;
+        let tag_off: usize = debug_off + debug_sz;
+        let tag_sz: usize = 0x5000;
+        let mut buf = vec![0u8; tag_off + tag_sz];
+        let vbase: u64 = 0x1_C000_0000;
+        let pbase: u64 = 0x1_8000_0000 - (tag_sz as u64);
+        let to_va = |off: usize| -> u64 { vbase + (off - tag_off) as u64 };
+        let to_ptr = |off: usize| -> u32 { (((off - tag_off) as u64 + pbase) >> 2) as u32 };
+
+        buf[0..4].copy_from_slice(b"daeh");
+        put_u32(&mut buf, 4, 13);
+        buf[0x0C] = 6;
+        buf[0xC0..0xCB].copy_from_slice(b"synth_stage");
+        put_u64(&mut buf, 0x2E0, vbase);
+        put_u32(&mut buf, 0x4DC, debug_off as u32);
+        put_u32(&mut buf, 0x4E0, debug_sz as u32);
+        put_u32(&mut buf, 0x4DC + 16, tag_off as u32);
+        put_u32(&mut buf, 0x4E0 + 16, tag_sz as u32);
+
+        let tn_buf = debug_off;
+        let tn_idx = debug_off + 0x100;
+        let names = [
+            b"levels\\s\\s\0".as_slice(),
+            b"levels\\s\\design\0",
+            b"objects\\man_cannon\0",
+            b"objects\\man_cannon_hlmt\0",
+            b"objects\\man_cannon_phmo\0",
+        ];
+        let mut cur = 0usize;
+        for (i, n) in names.iter().enumerate() {
+            buf[tn_buf + cur..tn_buf + cur + n.len()].copy_from_slice(n);
+            put_u32(&mut buf, tn_idx + i * 4, cur as u32);
+            cur += n.len();
+        }
+        put_u32(&mut buf, 0x20, 5);
+        put_u32(&mut buf, 0x24, tn_buf as u32);
+        put_u32(&mut buf, 0x28, cur as u32);
+        put_u32(&mut buf, 0x2C, tn_idx as u32);
+
+        let sid_buf = debug_off + 0x200;
+        let sid_idx = debug_off + 0x300;
+        let sid_sets = debug_off + 0x380;
+        let sids = [
+            b"\0".as_slice(),
+            b"kill_zone\0",
+            b"upper_cap\0",
+            b"obj_cannon\0",
+        ];
+        let mut scur = 0usize;
+        for (i, s) in sids.iter().enumerate() {
+            buf[sid_buf + scur..sid_buf + scur + s.len()].copy_from_slice(s);
+            put_u32(&mut buf, sid_idx + i * 4, scur as u32);
+            scur += s.len();
+        }
+        put_u32(&mut buf, sid_sets, sids.len() as u32);
+        put_u32(&mut buf, 0x30, sids.len() as u32);
+        put_u32(&mut buf, 0x34, sid_buf as u32);
+        put_u32(&mut buf, 0x38, scur as u32);
+        put_u32(&mut buf, 0x3C, sid_idx as u32);
+        put_u32(&mut buf, 0x40, 1);
+        put_u32(&mut buf, 0x44, sid_sets as u32);
+
+        let ih_off = tag_off;
+        let groups_off = tag_off + 0x100;
+        let inst_off = tag_off + 0x200;
+        let scnr_off = tag_off + 0x300;
+        let sddt_off = tag_off + 0xA00;
+        let bloc_off = tag_off + 0xB00;
+        let hlmt_off = tag_off + 0xC00;
+        let phmo_off = tag_off + 0xD00;
+        let extra = tag_off + 0x1000;
+
+        put_u32(&mut buf, ih_off, 5);
+        put_u64(&mut buf, ih_off + 0x08, to_va(groups_off));
+        put_u32(&mut buf, ih_off + 0x10, 5);
+        put_u64(&mut buf, ih_off + 0x18, to_va(inst_off));
+        buf[ih_off + 0x48..ih_off + 0x4C].copy_from_slice(b"sgat");
+        put_u64(&mut buf, 0x2E8, to_va(ih_off));
+
+        for (i, (&g, o)) in [b"scnr", b"sddt", b"bloc", b"hlmt", b"phmo"]
+            .iter()
+            .zip([scnr_off, sddt_off, bloc_off, hlmt_off, phmo_off])
+            .enumerate()
+        {
+            put_u32(&mut buf, groups_off + i * 16, u32::from_be_bytes(*g));
+            put_u16(&mut buf, inst_off + i * 8, i as u16);
+            put_u16(&mut buf, inst_off + i * 8 + 2, 0x500 + i as u16);
+            put_u32(&mut buf, inst_off + i * 8 + 4, to_ptr(o));
+        }
+
+        let sddt_datum = (0x501u32 << 16) | 1;
+        let bloc_datum = (0x502u32 << 16) | 2;
+        let hlmt_datum = (0x503u32 << 16) | 3;
+        let phmo_datum = (0x504u32 << 16) | 4;
+
+        // scnr: 1 sddt, 1 object_name, 1 crate placement, 1 kill trigger_volume
+        let sdref_off = extra;
+        let objn_off = extra + 0x40;
+        let tv_off = extra + 0x100;
+        let kill_off = extra + 0x200;
+        let bpal_off = extra + 0x300;
+        let bplc_off = extra + 0x400;
+        let sc_off = extra + 0x600;
+        let tri_off = extra + 0x700;
+        let ptype_off = extra + 0x800;
+        let pmat_off = extra + 0x900;
+        let cap_off = extra + 0xA00;
+
+        put_block(&mut buf, scnr_off + 0x05C, 1, to_ptr(sdref_off));
+        put_tagref(&mut buf, sdref_off, b"sddt", sddt_datum);
+        put_block(&mut buf, scnr_off + 0x0F0, 1, to_ptr(objn_off));
+        put_u32(&mut buf, objn_off, 3);
+        put_block(&mut buf, scnr_off + 0x280, 1, to_ptr(tv_off));
+        put_u32(&mut buf, tv_off, 1);
+        put_i16(&mut buf, tv_off + 0x04, -1);
+        put_f32(&mut buf, tv_off + 0x10, 1.0);
+        put_f32(&mut buf, tv_off + 0x24, 1.0);
+        put_f32(&mut buf, tv_off + 0x34, 10.0);
+        put_f32(&mut buf, tv_off + 0x38, 10.0);
+        put_f32(&mut buf, tv_off + 0x3C, 4.0);
+        put_block(&mut buf, scnr_off + 0x4C8, 1, to_ptr(kill_off));
+        put_i16(&mut buf, kill_off, 0);
+        put_block(&mut buf, scnr_off + 0x60C, 1, to_ptr(bpal_off));
+        put_tagref(&mut buf, bpal_off, b"bloc", bloc_datum);
+        put_block(&mut buf, scnr_off + 0x600, 1, to_ptr(bplc_off));
+        put_i16(&mut buf, bplc_off, 0);
+        put_f32(&mut buf, bplc_off + 0x08, 12.0);
+
+        put_block(&mut buf, sddt_off + 0x40, 1, to_ptr(sc_off));
+        put_u32(&mut buf, sc_off, 2);
+        put_u16(&mut buf, sc_off + 0x04, 0);
+        put_block(&mut buf, sc_off + 0x08, 1, to_ptr(tri_off));
+        put_f32(&mut buf, tri_off + 8, -1.0);
+        put_f32(&mut buf, tri_off + 12, 25.0);
+
+        put_tagref(&mut buf, bloc_off + 0x64, b"hlmt", hlmt_datum);
+        put_tagref(&mut buf, hlmt_off + 0x30, b"phmo", phmo_datum);
+        put_block(&mut buf, phmo_off + 0x38, 1, to_ptr(ptype_off));
+        put_u32(&mut buf, ptype_off, 1 << 2);
+        put_f32(&mut buf, ptype_off + 0x34, 100.0);
+        put_f32(&mut buf, ptype_off + 0x38, 15.0);
+        put_block(&mut buf, phmo_off + 0x68, 1, to_ptr(pmat_off));
+        put_i16(&mut buf, pmat_off + 0x0C, 0);
+        put_block(&mut buf, phmo_off + 0x8C, 1, to_ptr(cap_off));
+        put_i16(&mut buf, cap_off + 0x04, 0);
+        put_f32(&mut buf, cap_off + 0x40, 2.0);
+        put_f32(&mut buf, cap_off + 0x60 + 8, 3.0);
+
+        let map = CacheFile::from_image("synth_stage".into(), buf).unwrap();
+        let mut cache = Cache::from_map(map);
+        let dir = std::env::temp_dir().join("blam_cache_reach_stage_placements_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+
+        let mut shaders = ShaderTable::default();
+        let mut notes = Vec::new();
+        let placement = build_placements(&mut cache, &dir, &mut shaders, ([-10.0; 3], [10.0; 3]), &mut notes);
+
+        assert_eq!(placement["lifts"].as_array().unwrap().len(), 1);
+        assert_eq!(placement["lifts"][0]["asset"], "objects\\man_cannon");
+        assert_eq!(placement["lifts"][0]["tag_class"], "bloc");
+        assert_eq!(placement["trigger_volumes"].as_array().unwrap().len(), 1);
+        assert_eq!(placement["trigger_volumes"][0]["name"], "kill_zone");
+        assert_eq!(placement["trigger_volumes"][0]["is_kill"], true);
+        assert_eq!(placement["soft_ceilings"].as_array().unwrap().len(), 1);
+        assert_eq!(placement["soft_ceilings"][0]["name"], "upper_cap");
+        assert_eq!(placement["soft_ceilings"][0]["plane_count"], 1);
+        assert_eq!(placement["object_names"], json!(["obj_cannon"]));
+
+        write_json(&dir.join("placement.json"), &placement).unwrap();
+        write_json(
+            &dir.join("manifest.json"),
+            &json!({
+                "source": "haloreach_mcc",
+                "game": "haloreach",
+                "map_name": "synth_stage",
+                "map_type": "Multiplayer",
+                "bsps": [{"gltf": "bsp/bsp_0.gltf"}],
+            }),
+        )
+        .unwrap();
+        let ir = crate::ir::from_legacy_staging(&dir).unwrap();
+        assert_eq!(ir.placements.lifts_count, 1);
+        assert_eq!(ir.trigger_volumes.len(), 1);
+        assert!(ir.trigger_volumes[0].is_kill);
+        assert_eq!(ir.soft_ceilings.len(), 1);
+        assert_eq!(ir.soft_ceilings[0].plane_count, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

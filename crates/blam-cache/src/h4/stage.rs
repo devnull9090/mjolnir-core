@@ -20,6 +20,7 @@ use crate::h4::cache::{f32_at, i16_at};
 use crate::h4::collision;
 use crate::h4::geometry::{self, BspGeometry};
 use crate::h4::material::{self, MaterialInfo};
+use crate::h4::phantom;
 use crate::h4::scenario;
 use crate::h4::{Cache, Group};
 use crate::reach::collision::BspCollision;
@@ -663,7 +664,9 @@ fn build_placements(
 ) -> Value {
     let mut entries = Vec::new();
     let mut player_starts = Vec::new();
+    let mut lifts = Vec::new();
     let mut model_cache: BTreeMap<u32, Option<(String, bool)>> = BTreeMap::new();
+    let mut lift_cache: BTreeMap<u32, Vec<Value>> = BTreeMap::new();
     let mut has_sky_entry = false;
 
     let preview_sky_lights = json!([{
@@ -709,13 +712,14 @@ fn build_placements(
         }
 
         // 2. Scenario object placements (16-byte bare-tagref palettes).
-        let blocks: [(&str, &str, usize, usize, usize); 6] = [
+        let blocks: [(&str, &str, usize, usize, usize); 7] = [
             ("scenery", "scen", 0x150, 0x17C + h2a_delta, 0x15C),
             ("vehicle", "vehi", 0x180, 0x180 + h2a_delta, 0x18C),
             ("equipment", "eqip", 0x198, 0x154 + h2a_delta, 0x1A4),
             ("weapon", "weap", 0x1B0, 0x170 + h2a_delta, 0x1BC),
             ("machine", "mach", 0x1D4, 0x184 + h2a_delta, 0x1E0),
             ("control", "ctrl", 0x204, 0x17C + h2a_delta, 0x210),
+            ("crate", "bloc", 0x638, 0x178 + h2a_delta, 0x644),
         ];
         for (kind, tc, list_off, stride, pal_off) in blocks {
             let Some((pn, pat)) = cache.map.block_checked(scnr_off + pal_off, 0x10) else {
@@ -772,6 +776,19 @@ fn build_placements(
 
                 let staged = resolve_object_mode(cache, obj_datum)
                     .and_then(|md| stage_one_model(cache, md, mats, dir, &mut model_cache));
+                let pushes = lift_cache
+                    .entry(obj_datum)
+                    .or_insert_with(|| phantom::lifts(&cache.map, obj_datum));
+                if !pushes.is_empty() {
+                    lifts.push(json!({
+                        "asset": asset,
+                        "tag_class": tc,
+                        "pos": pos,
+                        "rot": rot,
+                        "scale": scale,
+                        "phantoms": pushes.clone(),
+                    }));
+                }
                 let mut item = json!({
                     "kind": kind,
                     "tag_class": tc,
@@ -824,14 +841,68 @@ fn build_placements(
             .into(),
     );
 
-    json!({
+    let object_names = scenario::extract_object_names(&cache.map);
+    let trigger_volumes = scenario::extract_trigger_volumes(&cache.map);
+    let soft_ceilings = scenario::extract_soft_ceilings(&cache.map);
+
+    if !lifts.is_empty() {
+        notes.push(format!("{} pushing phantom lift(s) staged", lifts.len()));
+    }
+    if !trigger_volumes.is_empty() {
+        let kill_cnt = trigger_volumes.iter().filter(|v| v.is_kill).count();
+        let safe_cnt = trigger_volumes.iter().filter(|v| v.is_safe).count();
+        notes.push(format!(
+            "{} trigger volume(s) staged ({kill_cnt} kill, {safe_cnt} safe)",
+            trigger_volumes.len()
+        ));
+    }
+    if !soft_ceilings.is_empty() {
+        notes.push(format!("{} soft ceiling(s) staged", soft_ceilings.len()));
+    }
+
+    let tv_json: Vec<Value> = trigger_volumes
+        .into_iter()
+        .map(|v| {
+            json!({
+                "name": v.name,
+                "object_name": v.object_name,
+                "node_name": v.node_name,
+                "forward": v.forward,
+                "up": v.up,
+                "position": v.position,
+                "extents": v.extents,
+                "is_kill": v.is_kill,
+                "is_safe": v.is_safe,
+            })
+        })
+        .collect();
+    let sc_json: Vec<Value> = soft_ceilings
+        .into_iter()
+        .map(|c| {
+            json!({
+                "name": c.name,
+                "kind": c.kind,
+                "plane_count": c.plane_count,
+                "sddt": c.sddt,
+                "planes": c.planes,
+            })
+        })
+        .collect();
+
+    let mut placement = json!({
         "units": "halo_wu",
         "entries": entries,
         "player_starts": player_starts,
         "netgame_flags": [],
         "decals": [],
-        "trigger_volumes": [],
-    })
+        "lifts": lifts,
+        "trigger_volumes": tv_json,
+        "soft_ceilings": sc_json,
+    });
+    if !object_names.is_empty() {
+        placement["object_names"] = json!(object_names);
+    }
+    placement
 }
 
 /// Stage an MCC Halo 4 or Halo 2: Anniversary MP map into `dir`.
@@ -971,4 +1042,228 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     write_json(&dir.join("manifest.json"), &manifest)?;
     crate::ir::write_stage_ir(dir)?;
     Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::h4::cache::{CacheFile, HEADER_SIZE};
+    use std::path::PathBuf;
+
+    #[test]
+    fn build_placements_handles_gen4_bloc_lifts_trigger_volumes_and_soft_ceilings() {
+        let put_i16 = |b: &mut [u8], o: usize, v: i16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let put_u16 = |b: &mut [u8], o: usize, v: u16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let put_u32 = |b: &mut [u8], o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let put_u64 = |b: &mut [u8], o: usize, v: u64| b[o..o + 8].copy_from_slice(&v.to_le_bytes());
+        let put_f32 = |b: &mut [u8], o: usize, v: f32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let put_block = |b: &mut [u8], at: usize, count: u32, ptr: u32| {
+            put_u32(b, at, count);
+            put_u32(b, at + 4, ptr);
+        };
+        let put_tagref = |b: &mut [u8], at: usize, grp: &[u8; 4], datum: u32| {
+            put_u32(b, at, u32::from_be_bytes(*grp));
+            put_u32(b, at + 12, datum);
+        };
+
+        for (game_byte, h2a_delta, source_slug, game_slug) in [
+            (3u8, 0usize, "halo4_mcc", "halo4"),
+            (4u8, 4usize, "halo2a_mcc", "halo2a"),
+        ] {
+            let debug_off: usize = HEADER_SIZE;
+            let debug_sz: usize = 0x1000;
+            let tag_off: usize = debug_off + debug_sz;
+            let tag_sz: usize = 0x5000;
+            let total = tag_off + tag_sz;
+            let mut buf = vec![0u8; total];
+            let vbase: u64 = 0x1_C000_0000;
+            let pbase: u64 = 0x1_8000_0000 - (tag_sz as u64);
+            let to_va = |off: usize| -> u64 { vbase + (off - tag_off) as u64 };
+            let to_ptr = |off: usize| -> u32 { (((off - tag_off) as u64 + pbase) >> 2) as u32 };
+
+            buf[0..4].copy_from_slice(b"daeh");
+            put_u32(&mut buf, 4, 13);
+            put_u32(&mut buf, 8, total as u32);
+            buf[0x0C] = game_byte;
+            put_u64(&mut buf, 0x2D8, vbase);
+            put_u64(&mut buf, 0x2E0, to_va(tag_off));
+            put_u32(&mut buf, 0x4D4, debug_off as u32);
+            put_u32(&mut buf, 0x4D8, debug_sz as u32);
+            put_u32(&mut buf, 0x4E4, tag_off as u32);
+            put_u32(&mut buf, 0x4E8, tag_sz as u32);
+
+            let tn_buf = debug_off;
+            let tn_idx = debug_off + 0x100;
+            let names = [
+                b"levels\\g4\\s\0".as_slice(),
+                b"levels\\g4\\design\0",
+                b"objects\\grav_lift\0",
+                b"objects\\grav_lift_hlmt\0",
+                b"objects\\grav_lift_phmo\0",
+            ];
+            let mut cur = 0usize;
+            for (i, n) in names.iter().enumerate() {
+                buf[tn_buf + cur..tn_buf + cur + n.len()].copy_from_slice(n);
+                put_u32(&mut buf, tn_idx + i * 4, cur as u32);
+                cur += n.len();
+            }
+            put_u32(&mut buf, 0x20, 5);
+            put_u32(&mut buf, 0x24, tn_buf as u32);
+            put_u32(&mut buf, 0x28, cur as u32);
+            put_u32(&mut buf, 0x2C, tn_idx as u32);
+
+            let sid_buf = debug_off + 0x200;
+            let sid_idx = debug_off + 0x300;
+            let sid_sets = debug_off + 0x380;
+            let sids = [
+                b"\0".as_slice(),
+                b"safe_arena\0",
+                b"soft_kill_wall\0",
+                b"grav_crate\0",
+            ];
+            let mut scur = 0usize;
+            for (i, s) in sids.iter().enumerate() {
+                buf[sid_buf + scur..sid_buf + scur + s.len()].copy_from_slice(s);
+                put_u32(&mut buf, sid_idx + i * 4, scur as u32);
+                scur += s.len();
+            }
+            put_u32(&mut buf, sid_sets, sids.len() as u32);
+            put_u32(&mut buf, 0x30, sids.len() as u32);
+            put_u32(&mut buf, 0x34, sid_buf as u32);
+            put_u32(&mut buf, 0x38, scur as u32);
+            put_u32(&mut buf, 0x3C, sid_idx as u32);
+            put_u32(&mut buf, 0x40, 1);
+            put_u32(&mut buf, 0x44, sid_sets as u32);
+
+            let ih_off = tag_off;
+            let groups_off = tag_off + 0x100;
+            let inst_off = tag_off + 0x200;
+            let scnr_off = tag_off + 0x300;
+            let sddt_off = tag_off + 0xA00;
+            let bloc_off = tag_off + 0xB00;
+            let hlmt_off = tag_off + 0xC00;
+            let phmo_off = tag_off + 0xD00;
+            let extra = tag_off + 0x1000;
+
+            put_u32(&mut buf, ih_off, 5);
+            put_u64(&mut buf, ih_off + 0x08, to_va(groups_off));
+            put_u32(&mut buf, ih_off + 0x10, 5);
+            put_u64(&mut buf, ih_off + 0x18, to_va(inst_off));
+            buf[ih_off + 0x48..ih_off + 0x4C].copy_from_slice(b"sgat");
+
+            for (i, (&g, o)) in [b"scnr", b"sddt", b"bloc", b"hlmt", b"phmo"]
+                .iter()
+                .zip([scnr_off, sddt_off, bloc_off, hlmt_off, phmo_off])
+                .enumerate()
+            {
+                put_u32(&mut buf, groups_off + i * 16, u32::from_be_bytes(*g));
+                put_u16(&mut buf, inst_off + i * 8, i as u16);
+                put_u16(&mut buf, inst_off + i * 8 + 2, 0x600 + i as u16);
+                put_u32(&mut buf, inst_off + i * 8 + 4, to_ptr(o));
+            }
+
+            let sddt_datum = (0x601u32 << 16) | 1;
+            let bloc_datum = (0x602u32 << 16) | 2;
+            let hlmt_datum = (0x603u32 << 16) | 3;
+            let phmo_datum = (0x604u32 << 16) | 4;
+
+            let sdref_off = extra;
+            let objn_off = extra + 0x40;
+            let tv_off = extra + 0x100;
+            let safe_off = extra + 0x200;
+            let bpal_off = extra + 0x300;
+            let bplc_off = extra + 0x400;
+            let sc_off = extra + 0x800;
+            let tri_off = extra + 0x900;
+            let ptype_off = extra + 0xA00;
+            let pmat_off = extra + 0xB00;
+            let cap_off = extra + 0xC00;
+
+            put_block(&mut buf, scnr_off + 0x0B0, 1, to_ptr(sdref_off));
+            put_tagref(&mut buf, sdref_off, b"sddt", sddt_datum);
+            put_block(&mut buf, scnr_off + 0x144, 1, to_ptr(objn_off));
+            put_u32(&mut buf, objn_off, 3);
+            put_block(&mut buf, scnr_off + 0x328, 1, to_ptr(tv_off));
+            put_u32(&mut buf, tv_off, 1);
+            put_i16(&mut buf, tv_off + 0x04, 0);
+            put_f32(&mut buf, tv_off + 0x10, 1.0);
+            put_f32(&mut buf, tv_off + 0x24, 1.0);
+            put_f32(&mut buf, tv_off + 0x3C, 30.0);
+            put_f32(&mut buf, tv_off + 0x40, 30.0);
+            put_f32(&mut buf, tv_off + 0x44, 15.0);
+            put_block(&mut buf, scnr_off + 0x508, 1, to_ptr(safe_off));
+            put_i16(&mut buf, safe_off, 0);
+
+            // Place 2 bloc crates with stride 0x178 + h2a_delta
+            let bstride = 0x178 + h2a_delta;
+            put_block(&mut buf, scnr_off + 0x644, 1, to_ptr(bpal_off));
+            put_tagref(&mut buf, bpal_off, b"bloc", bloc_datum);
+            put_block(&mut buf, scnr_off + 0x638, 2, to_ptr(bplc_off));
+            put_i16(&mut buf, bplc_off, 0);
+            put_f32(&mut buf, bplc_off + 0x08, 5.0);
+            put_i16(&mut buf, bplc_off + bstride, 0);
+            put_f32(&mut buf, bplc_off + bstride + 0x08, 15.0);
+
+            put_block(&mut buf, sddt_off + 0x40, 1, to_ptr(sc_off));
+            put_u32(&mut buf, sc_off, 2);
+            put_u16(&mut buf, sc_off + 0x04, 2); // soft_kill
+            put_block(&mut buf, sc_off + 0x08, 1, to_ptr(tri_off));
+            put_f32(&mut buf, tri_off, 1.0);
+            put_f32(&mut buf, tri_off + 12, -50.0);
+
+            put_tagref(&mut buf, bloc_off + 0x64, b"hlmt", hlmt_datum);
+            put_tagref(&mut buf, hlmt_off + 0x30, b"phmo", phmo_datum);
+            put_block(&mut buf, phmo_off + 0x38, 1, to_ptr(ptype_off));
+            put_u32(&mut buf, ptype_off, 1 << 2);
+            put_f32(&mut buf, ptype_off + 0x34, 90.0);
+            put_f32(&mut buf, ptype_off + 0x38, 16.0);
+            put_block(&mut buf, phmo_off + 0x68, 1, to_ptr(pmat_off));
+            put_i16(&mut buf, pmat_off + 0x0C, 0);
+            put_block(&mut buf, phmo_off + 0x8C, 1, to_ptr(cap_off));
+            put_i16(&mut buf, cap_off + 0x04, 0);
+            put_f32(&mut buf, cap_off + 0x40, 1.25);
+            put_f32(&mut buf, cap_off + 0x60 + 8, 2.5);
+
+            let map = CacheFile::from_image(PathBuf::from("synth_g4"), buf).unwrap();
+            let mut cache = Cache::from_cache_file(map, PathBuf::new());
+            let dir = std::env::temp_dir().join(format!("blam_cache_h4_stage_test_{game_byte}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("models")).unwrap();
+
+            let mut mats = MaterialTable::default();
+            let mut notes = Vec::new();
+            let placement = build_placements(&mut cache, &dir, &mut mats, ([-20.0; 3], [20.0; 3]), &mut notes);
+
+            assert_eq!(placement["lifts"].as_array().unwrap().len(), 2);
+            assert_eq!(placement["lifts"][0]["asset"], "objects\\grav_lift");
+            assert_eq!(placement["lifts"][0]["tag_class"], "bloc");
+            assert_eq!(placement["lifts"][1]["pos"], json!([15.0f32, 0.0f32, 0.0f32]));
+            assert_eq!(placement["trigger_volumes"].as_array().unwrap().len(), 1);
+            assert_eq!(placement["trigger_volumes"][0]["name"], "safe_arena");
+            assert_eq!(placement["trigger_volumes"][0]["is_safe"], true);
+            assert_eq!(placement["soft_ceilings"].as_array().unwrap().len(), 1);
+            assert_eq!(placement["soft_ceilings"][0]["kind"], "soft_kill");
+            assert_eq!(placement["object_names"], json!(["grav_crate"]));
+
+            write_json(&dir.join("placement.json"), &placement).unwrap();
+            write_json(
+                &dir.join("manifest.json"),
+                &json!({
+                    "source": source_slug,
+                    "game": game_slug,
+                    "map_name": "synth_g4",
+                    "map_type": "Multiplayer",
+                    "bsps": [{"gltf": "bsp/bsp_0.gltf"}],
+                }),
+            )
+            .unwrap();
+            let ir = crate::ir::from_legacy_staging(&dir).unwrap();
+            assert_eq!(ir.placements.lifts_count, 2);
+            assert_eq!(ir.trigger_volumes.len(), 1);
+            assert!(ir.trigger_volumes[0].is_safe);
+            assert_eq!(ir.soft_ceilings.len(), 1);
+            assert_eq!(ir.soft_ceilings[0].kind, "soft_kill");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }

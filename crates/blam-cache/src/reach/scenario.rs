@@ -13,13 +13,13 @@
 //! - `scnr + 0x600` / `+0x60C`: `crates` / `crate_palette`
 //! - `sbsp + 0x058`: `collision_materials`, `sbsp + 0x0F0`: `world_bounds` (`[f32; 6]`), `sbsp + 0x144`: `materials`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
 use crate::h2::cache::Group;
 use crate::ir::WorldBounds;
-use crate::reach::cache::{f32_at, i16_at};
+use crate::reach::cache::{f32_at, i16_at, u16_at, u32_at};
 use crate::reach::shader::RENDER_METHOD_GROUPS;
 use crate::reach::CacheFile;
 
@@ -43,6 +43,28 @@ pub struct ReachSceneryPlacement {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ReachTriggerVolume {
+    pub name: String,
+    pub object_name: i16,
+    pub node_name: String,
+    pub forward: [f32; 3],
+    pub up: [f32; 3],
+    pub position: [f32; 3],
+    pub extents: [f32; 3],
+    pub is_kill: bool,
+    pub is_safe: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReachSoftCeiling {
+    pub name: String,
+    pub kind: String,
+    pub plane_count: usize,
+    pub sddt: String,
+    pub planes: Vec<[f32; 4]>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ReachScenarioSummary {
     pub map_name: String,
     pub scenario: String,
@@ -63,6 +85,160 @@ pub struct ReachScenarioSummary {
     pub scenery_placements: Vec<ReachSceneryPlacement>,
     pub animation_graph_count: usize,
     pub decorator_set_count: usize,
+    pub object_name_count: usize,
+    pub trigger_volume_count: usize,
+    pub kill_trigger_volume_count: usize,
+    pub safe_trigger_volume_count: usize,
+    pub soft_ceiling_count: usize,
+}
+
+fn clean_f32(x: f32) -> f32 {
+    if !x.is_finite() || x == 0.0 {
+        0.0
+    } else {
+        x
+    }
+}
+
+fn vec3_at(b: &[u8], o: usize) -> [f32; 3] {
+    [
+        clean_f32(f32_at(b, o).unwrap_or(0.0)),
+        clean_f32(f32_at(b, o + 4).unwrap_or(0.0)),
+        clean_f32(f32_at(b, o + 8).unwrap_or(0.0)),
+    ]
+}
+
+/// Extract scenario `object_names` (`scnr + 0x0F0`, stride `8`).
+pub fn extract_object_names(map: &CacheFile) -> Vec<String> {
+    let Some(scnr) = map.first(Group::new(b"scnr")).and_then(|t| t.offset) else {
+        return Vec::new();
+    };
+    let (n, at) = map.block(scnr.saturating_add(0x0F0), 8);
+    (0..n)
+        .map(|i| {
+            u32_at(&map.data, at + i * 8)
+                .filter(|&sid| sid != 0)
+                .map(|sid| map.string(sid).to_string())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Extract scenario `trigger_volumes` (`scnr + 0x280`, stride `0x7C`), tagged
+/// with `is_kill` (`scnr + 0x4C8`) and `is_safe` (`scnr + 0x4D4`).
+pub fn extract_trigger_volumes(map: &CacheFile) -> Vec<ReachTriggerVolume> {
+    let Some(scnr) = map.first(Group::new(b"scnr")).and_then(|t| t.offset) else {
+        return Vec::new();
+    };
+
+    let read_index_set = |block_off: usize| -> BTreeSet<i16> {
+        let (n, at) = map.block(scnr.saturating_add(block_off), 4);
+        (0..n)
+            .filter_map(|i| i16_at(&map.data, at + i * 4))
+            .filter(|&idx| idx >= 0)
+            .collect()
+    };
+    let kill_indices = read_index_set(0x4C8);
+    let safe_indices = read_index_set(0x4D4);
+
+    let (n, at) = map.block(scnr.saturating_add(0x280), 0x7C);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let e = at + i * 0x7C;
+        let name = u32_at(&map.data, e)
+            .filter(|&sid| sid != 0)
+            .map(|sid| map.string(sid).to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("trigger_volume_{i}"));
+        let object_name = i16_at(&map.data, e + 0x04).unwrap_or(-1);
+        let node_name = u32_at(&map.data, e + 0x08)
+            .filter(|&sid| sid != 0)
+            .map(|sid| map.string(sid).to_string())
+            .unwrap_or_default();
+        let idx16 = i16::try_from(i).ok();
+        out.push(ReachTriggerVolume {
+            name,
+            object_name,
+            node_name,
+            forward: vec3_at(&map.data, e + 0x10),
+            up: vec3_at(&map.data, e + 0x1C),
+            position: vec3_at(&map.data, e + 0x28),
+            extents: vec3_at(&map.data, e + 0x34),
+            is_kill: idx16.is_some_and(|idx| kill_indices.contains(&idx)),
+            is_safe: idx16.is_some_and(|idx| safe_indices.contains(&idx)),
+        });
+    }
+    out
+}
+
+/// Extract soft ceilings, slip surfaces, and soft-kill barriers from `sddt`
+/// tags (`scnr + 0x05C` -> `sddt + 0x40`, stride `0x14`, triangles `0x44`).
+pub fn extract_soft_ceilings(map: &CacheFile) -> Vec<ReachSoftCeiling> {
+    let mut sddt_datums = Vec::new();
+    let mut seen = BTreeSet::new();
+    if let Some(scnr) = map.first(Group::new(b"scnr")).and_then(|t| t.offset) {
+        let (n, at) = map.block(scnr.saturating_add(0x05C), 0x10);
+        for i in 0..n {
+            if let Some((grp, datum)) = map.tagref(at + i * 0x10) {
+                if grp == Group::new(b"sddt") && seen.insert(datum) {
+                    sddt_datums.push(datum);
+                }
+            }
+        }
+    }
+    if sddt_datums.is_empty() {
+        let grp = Group::new(b"sddt");
+        for t in &map.tags {
+            if t.group == grp && t.offset.is_some() && seen.insert(t.datum) {
+                sddt_datums.push(t.datum);
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for datum in sddt_datums {
+        let Some(entry) = map.entry(datum) else { continue };
+        let Some(sddt_off) = entry.offset else { continue };
+        let (cn, cat) = map.block(sddt_off.saturating_add(0x40), 0x14);
+        for ci in 0..cn {
+            let c = cat + ci * 0x14;
+            let name = u32_at(&map.data, c)
+                .filter(|&sid| sid != 0)
+                .map(|sid| map.string(sid).to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("soft_ceiling_{ci}"));
+            let kind = match u16_at(&map.data, c + 0x04).unwrap_or(0) {
+                1 => "slip_surface",
+                2 => "soft_kill",
+                _ => "soft_ceiling",
+            }
+            .to_string();
+            let (tn, tat) = map.block(c + 0x08, 0x44);
+            let mut planes = Vec::with_capacity(tn);
+            for ti in 0..tn {
+                let t = tat + ti * 0x44;
+                let (Some(a), Some(b), Some(cc), Some(d)) = (
+                    f32_at(&map.data, t),
+                    f32_at(&map.data, t + 4),
+                    f32_at(&map.data, t + 8),
+                    f32_at(&map.data, t + 12),
+                ) else {
+                    continue;
+                };
+                if a.is_finite() && b.is_finite() && cc.is_finite() && d.is_finite() {
+                    planes.push([clean_f32(a), clean_f32(b), clean_f32(cc), clean_f32(d)]);
+                }
+            }
+            out.push(ReachSoftCeiling {
+                name,
+                kind,
+                plane_count: planes.len(),
+                sddt: entry.name.clone(),
+                planes,
+            });
+        }
+    }
+    out
 }
 
 fn read_bounds(map: &CacheFile, sbsp_off: usize) -> Option<WorldBounds> {
@@ -192,6 +368,10 @@ pub fn inspect_scenario(map: &CacheFile) -> ReachScenarioSummary {
             .collect()
     };
 
+    let object_names = extract_object_names(map);
+    let trigger_volumes = extract_trigger_volumes(map);
+    let soft_ceilings = extract_soft_ceilings(map);
+
     ReachScenarioSummary {
         map_name: map.name.clone(),
         scenario: map.scenario.clone(),
@@ -220,5 +400,214 @@ pub fn inspect_scenario(map: &CacheFile) -> ReachScenarioSummary {
             .iter()
             .filter(|t| t.group == Group::new(b"dctr") && t.offset.is_some())
             .count(),
+        object_name_count: object_names.len(),
+        trigger_volume_count: trigger_volumes.len(),
+        kill_trigger_volume_count: trigger_volumes.iter().filter(|v| v.is_kill).count(),
+        safe_trigger_volume_count: trigger_volumes.iter().filter(|v| v.is_safe).count(),
+        soft_ceiling_count: soft_ceilings.len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reach::cache::HEADER_SIZE;
+
+    fn put_i16(b: &mut [u8], o: usize, v: i16) {
+        b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+    }
+    fn put_u16(b: &mut [u8], o: usize, v: u16) {
+        b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+    }
+    fn put_u32(b: &mut [u8], o: usize, v: u32) {
+        b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    fn put_u64(b: &mut [u8], o: usize, v: u64) {
+        b[o..o + 8].copy_from_slice(&v.to_le_bytes());
+    }
+    fn put_f32(b: &mut [u8], o: usize, v: f32) {
+        b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    fn put_block(b: &mut [u8], at: usize, count: u32, ptr: u32) {
+        put_u32(b, at, count);
+        put_u32(b, at + 4, ptr);
+    }
+    fn put_tagref(b: &mut [u8], at: usize, grp: &[u8; 4], datum: u32) {
+        put_u32(b, at, u32::from_be_bytes(*grp));
+        put_u32(b, at + 12, datum);
+    }
+
+    #[test]
+    fn extracts_trigger_volumes_object_names_and_soft_ceilings() {
+        let debug_off: usize = HEADER_SIZE;
+        let debug_sz: usize = 0x1000;
+        let tag_off: usize = debug_off + debug_sz;
+        let tag_sz: usize = 0x4000;
+        let mut buf = vec![0u8; tag_off + tag_sz];
+
+        let vbase: u64 = 0x1_C000_0000;
+        let pbase: u64 = 0x1_8000_0000 - (tag_sz as u64);
+        let to_va = |off: usize| -> u64 { vbase + (off - tag_off) as u64 };
+        let to_ptr = |off: usize| -> u32 { (((off - tag_off) as u64 + pbase) >> 2) as u32 };
+
+        buf[0..4].copy_from_slice(b"daeh");
+        put_u32(&mut buf, 4, 13);
+        buf[0x0C] = 6;
+        put_u64(&mut buf, 0x2E0, vbase);
+        put_u32(&mut buf, 0x4DC, debug_off as u32);
+        put_u32(&mut buf, 0x4E0, debug_sz as u32);
+        put_u32(&mut buf, 0x4DC + 16, tag_off as u32);
+        put_u32(&mut buf, 0x4E0 + 16, tag_sz as u32);
+
+        // Tag names: scnr, sddt
+        let tn_buf = debug_off;
+        let tn_idx = debug_off + 0x100;
+        let names = [b"levels\\test\\test\0".as_slice(), b"levels\\test\\design\0"];
+        let mut cur = 0usize;
+        for (i, n) in names.iter().enumerate() {
+            buf[tn_buf + cur..tn_buf + cur + n.len()].copy_from_slice(n);
+            put_u32(&mut buf, tn_idx + i * 4, cur as u32);
+            cur += n.len();
+        }
+        put_u32(&mut buf, 0x20, 2);
+        put_u32(&mut buf, 0x24, tn_buf as u32);
+        put_u32(&mut buf, 0x28, cur as u32);
+        put_u32(&mut buf, 0x2C, tn_idx as u32);
+
+        // String IDs
+        let sid_buf = debug_off + 0x200;
+        let sid_idx = debug_off + 0x300;
+        let sid_sets = debug_off + 0x380;
+        let sids = [
+            b"\0".as_slice(),
+            b"kill_pit\0",
+            b"safe_arena\0",
+            b"ceiling_barrier\0",
+            b"death_ceiling\0",
+            b"crate_obj\0",
+            b"root_node\0",
+        ];
+        let mut scur = 0usize;
+        for (i, s) in sids.iter().enumerate() {
+            buf[sid_buf + scur..sid_buf + scur + s.len()].copy_from_slice(s);
+            put_u32(&mut buf, sid_idx + i * 4, scur as u32);
+            scur += s.len();
+        }
+        put_u32(&mut buf, sid_sets, sids.len() as u32);
+        put_u32(&mut buf, 0x30, sids.len() as u32);
+        put_u32(&mut buf, 0x34, sid_buf as u32);
+        put_u32(&mut buf, 0x38, scur as u32);
+        put_u32(&mut buf, 0x3C, sid_idx as u32);
+        put_u32(&mut buf, 0x40, 1);
+        put_u32(&mut buf, 0x44, sid_sets as u32);
+
+        let ih_off = tag_off;
+        let groups_off = tag_off + 0x100;
+        let inst_off = tag_off + 0x200;
+        let scnr_off = tag_off + 0x300;
+        let sdref_off = tag_off + 0xA00;
+        let objn_off = tag_off + 0xB00;
+        let tv_off = tag_off + 0xC00;
+        let kill_off = tag_off + 0xE00;
+        let safe_off = tag_off + 0xE20;
+        let sddt_off = tag_off + 0x1000;
+        let sc_off = tag_off + 0x1100;
+        let tri_off = tag_off + 0x1200;
+
+        put_u32(&mut buf, ih_off, 2);
+        put_u64(&mut buf, ih_off + 0x08, to_va(groups_off));
+        put_u32(&mut buf, ih_off + 0x10, 2);
+        put_u64(&mut buf, ih_off + 0x18, to_va(inst_off));
+        buf[ih_off + 0x48..ih_off + 0x4C].copy_from_slice(b"sgat");
+        put_u64(&mut buf, 0x2E8, to_va(ih_off));
+
+        for (i, (&g, o)) in [b"scnr", b"sddt"].iter().zip([scnr_off, sddt_off]).enumerate() {
+            put_u32(&mut buf, groups_off + i * 16, u32::from_be_bytes(*g));
+            put_u16(&mut buf, inst_off + i * 8, i as u16);
+            put_u16(&mut buf, inst_off + i * 8 + 2, 0x200 + i as u16);
+            put_u32(&mut buf, inst_off + i * 8 + 4, to_ptr(o));
+        }
+        let sddt_datum = (0x201u32 << 16) | 1;
+
+        put_block(&mut buf, scnr_off + 0x05C, 1, to_ptr(sdref_off));
+        put_tagref(&mut buf, sdref_off, b"sddt", sddt_datum);
+
+        put_block(&mut buf, scnr_off + 0x0F0, 1, to_ptr(objn_off));
+        put_u32(&mut buf, objn_off, 5); // "crate_obj"
+
+        put_block(&mut buf, scnr_off + 0x280, 2, to_ptr(tv_off));
+        // tv 0: kill_pit
+        put_u32(&mut buf, tv_off, 1);
+        put_i16(&mut buf, tv_off + 0x04, -1);
+        put_f32(&mut buf, tv_off + 0x10, 1.0);
+        put_f32(&mut buf, tv_off + 0x24, 1.0);
+        put_f32(&mut buf, tv_off + 0x28, 10.0);
+        put_f32(&mut buf, tv_off + 0x34, 5.0);
+        put_f32(&mut buf, tv_off + 0x38, 6.0);
+        put_f32(&mut buf, tv_off + 0x3C, 7.0);
+        // tv 1: safe_arena attached to crate_obj / root_node
+        let tv1 = tv_off + 0x7C;
+        put_u32(&mut buf, tv1, 2);
+        put_i16(&mut buf, tv1 + 0x04, 0);
+        put_u32(&mut buf, tv1 + 0x08, 6);
+        put_f32(&mut buf, tv1 + 0x14, 1.0);
+        put_f32(&mut buf, tv1 + 0x24, 1.0);
+        put_f32(&mut buf, tv1 + 0x2C, -2.5);
+        put_f32(&mut buf, tv1 + 0x34, 20.0);
+        put_f32(&mut buf, tv1 + 0x38, 20.0);
+        put_f32(&mut buf, tv1 + 0x3C, 12.0);
+
+        put_block(&mut buf, scnr_off + 0x4C8, 1, to_ptr(kill_off));
+        put_i16(&mut buf, kill_off, 0);
+        put_block(&mut buf, scnr_off + 0x4D4, 1, to_ptr(safe_off));
+        put_i16(&mut buf, safe_off, 1);
+
+        // sddt: 2 soft ceilings (type 0 soft_ceiling with 1 tri, type 2 soft_kill with 2 tris)
+        put_block(&mut buf, sddt_off + 0x40, 2, to_ptr(sc_off));
+        put_u32(&mut buf, sc_off, 3);
+        put_u16(&mut buf, sc_off + 0x04, 0);
+        put_block(&mut buf, sc_off + 0x08, 1, to_ptr(tri_off));
+        put_f32(&mut buf, tri_off + 8, 1.0);
+        put_f32(&mut buf, tri_off + 12, -30.0);
+
+        let sc1 = sc_off + 0x14;
+        put_u32(&mut buf, sc1, 4);
+        put_u16(&mut buf, sc1 + 0x04, 2);
+        put_block(&mut buf, sc1 + 0x08, 2, to_ptr(tri_off + 0x44));
+        put_f32(&mut buf, tri_off + 0x44 + 8, -1.0);
+        put_f32(&mut buf, tri_off + 0x44 + 12, 40.0);
+        put_f32(&mut buf, tri_off + 0x88 + 8, -1.0);
+        put_f32(&mut buf, tri_off + 0x88 + 12, 42.0);
+
+        let map = CacheFile::from_image("synth".into(), buf).unwrap();
+        let names_out = extract_object_names(&map);
+        assert_eq!(names_out, vec!["crate_obj"]);
+
+        let tvs = extract_trigger_volumes(&map);
+        assert_eq!(tvs.len(), 2);
+        assert_eq!(tvs[0].name, "kill_pit");
+        assert!(tvs[0].is_kill && !tvs[0].is_safe);
+        assert_eq!(tvs[0].extents, [5.0, 6.0, 7.0]);
+        assert_eq!(tvs[1].name, "safe_arena");
+        assert_eq!(tvs[1].object_name, 0);
+        assert_eq!(tvs[1].node_name, "root_node");
+        assert!(!tvs[1].is_kill && tvs[1].is_safe);
+
+        let scs = extract_soft_ceilings(&map);
+        assert_eq!(scs.len(), 2);
+        assert_eq!(scs[0].name, "ceiling_barrier");
+        assert_eq!(scs[0].kind, "soft_ceiling");
+        assert_eq!(scs[0].plane_count, 1);
+        assert_eq!(scs[0].planes[0], [0.0, 0.0, 1.0, -30.0]);
+        assert_eq!(scs[1].name, "death_ceiling");
+        assert_eq!(scs[1].kind, "soft_kill");
+        assert_eq!(scs[1].plane_count, 2);
+
+        let summary = inspect_scenario(&map);
+        assert_eq!(summary.object_name_count, 1);
+        assert_eq!(summary.trigger_volume_count, 2);
+        assert_eq!(summary.kill_trigger_volume_count, 1);
+        assert_eq!(summary.safe_trigger_volume_count, 1);
+        assert_eq!(summary.soft_ceiling_count, 2);
     }
 }
