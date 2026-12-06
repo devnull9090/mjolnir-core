@@ -229,7 +229,10 @@ The clean-room Rust model lives in `crates/blam-sim/src/physics/`:
   and all 27 `HavokCollisionGroup` variants (`0x9f6830`).
 - `vehicles.rs`: all 15 `VehiclePhysicsType` variants (`0..=14`) with exact
   `vehi_tag+0x4c0` offsets and `0x627678` jump targets, `select_vehicle_type`,
-  and all 16 `MOTOR_TASK_SPECS` (`0x8e6780`).
+  all 16 `MOTOR_TASK_SPECS` (`0x8e6780`), and clean-room 4-point raycast
+  suspension (`VehicleSuspensionSpec` with Warthog and Ghost presets,
+  `VehicleStepResult`, and `step_vehicle_suspension` wired into
+  `SimulationWorld`).
 
 Verify with:
 
@@ -255,6 +258,10 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update)**: Added clean-room 4-point raycast vehicle suspension,
+  steering, throttle, and lateral grip (`VehicleSuspensionSpec`,
+  `step_vehicle_suspension`) in `crates/blam-sim/src/physics/vehicles.rs`,
+  wired into `sim_core::SimulationWorld`.
 - **2026-12-05**: Full CU4 static trace of `s_physics_constants` (`TLS+0x2a8`),
   all 15 `vehi_tag+0x4c0` vehicle physics blocks and `0x627678` jump table, all
   16 `g_motor_task_definitions` (`0x8e6780`), all 27 Havok collision groups
