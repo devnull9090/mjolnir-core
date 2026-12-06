@@ -1,0 +1,305 @@
+"""Regression and unit tests for Batch 2 UE5 dual-path fidelity upgrades:
+- 4-layer terrain normal binding in ce_material_spec.py & build_ce_materials.py
+- Opt-in --render-mode {classic,ue5} / --pbr PBR Surface/SurfaceMetal derivation
+- Opt-in --lumen / --flux-water / --pcg-out and halo1_mcc support in gen_ce_level.py
+- Expanded Lumen structure chunks in structure_chunks.py
+"""
+import json
+import os
+import py_compile
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+
+import ce_material_spec
+import gen_ce_level
+import structure_chunks
+
+
+def _tiny_png(path: Path):
+    """Write a valid 1x1 white PNG (no Pillow dependency needed)."""
+    import struct
+    import zlib
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+    idat = zlib.compress(b"\x00\xff\xff\xff\xff")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b""))
+
+
+class TestDualPathUe5Pipeline(unittest.TestCase):
+    def test_build_ce_materials_syntax_and_terrain_bump_guards(self):
+        script = REPO / "unreal/MJOLNIRMaterials/Scripts/build_ce_materials.py"
+        py_compile.compile(str(script), doraise=True)
+        src = script.read_text(encoding="utf-8")
+        self.assertIn("TERRAIN_BUMP_CODE", src)
+        self.assertIn("if (dot(HasBump, On) < 0.5) return Fallback;", src)
+        self.assertIn("TerrainHasBump", src)
+        self.assertIn("SSM_WRAP_WORLD_GROUP_SETTINGS", src)
+        self.assertIn('terrain_layer_fn("Bump", i, flat)', src)
+
+    def test_structure_chunks_includes_terrain_and_twosided(self):
+        self.assertIn("M_CE_EnvironmentTerrain", structure_chunks.OPAQUE)
+        self.assertIn("M_CE_EnvironmentTwoSided", structure_chunks.OPAQUE)
+        self.assertIn("M_CE_Environment", structure_chunks.OPAQUE)
+        self.assertIn("M_CE_EnvironmentMasked", structure_chunks.OPAQUE)
+
+    def test_ce_material_spec_four_layer_terrain_bumps_and_dual_path_pbr(self):
+        with tempfile.TemporaryDirectory() as td:
+            staging = Path(td) / "staging"
+            (staging / "bsp").mkdir(parents=True)
+            for fname in ("blend.png", "l0.png", "l1.png", "b0.png", "b1.png", "metal.png"):
+                _tiny_png(staging / "textures" / fname)
+
+            (staging / "manifest.json").write_text(json.dumps({
+                "source": "halo3_mcc",
+                "map_name": "valhalla_test",
+                "bsps": [{"gltf": "bsp/bsp_0.gltf"}],
+            }), encoding="utf-8")
+
+            (staging / "materials.json").write_text(json.dumps({
+                "ground_terrain": {
+                    "tag_path": "levels\\multi\\riverworld\\shaders\\ground",
+                    "shader_class": "shad",
+                    "alpha_mode": "OPAQUE",
+                    "double_sided": False,
+                    "base_map": "blend.png",
+                    "shader": {
+                        "shader_class": "shad",
+                        "base_map": "blend.png",
+                        "detail": {},
+                        "bump": {"map": "b0.png", "scale": 4.0},
+                        "specular": {"flags": 0, "brightness": 0.0},
+                        "self_illum": {},
+                        "h3_terrain": {
+                            "tint": [1.0, 1.0, 1.0],
+                            "weightiest": 0,
+                            "layers": [
+                                {"on": True, "base": "l0.png", "base_scale": 8.0, "base_aspect": 1.0,
+                                 "bump": "b0.png", "bump_scale": 8.0, "bump_aspect": 1.0, "specular": False},
+                                {"on": True, "base": "l1.png", "base_scale": 6.0, "base_aspect": 1.5,
+                                 "bump": "b1.png", "bump_scale": 6.0, "bump_aspect": 1.5, "specular": True},
+                                {"on": False},
+                                {"on": False},
+                            ],
+                        },
+                    },
+                },
+                "forerunner_wall": {
+                    "tag_path": "levels\\multi\\riverworld\\shaders\\wall_metal",
+                    "shader_class": "shad",
+                    "alpha_mode": "OPAQUE",
+                    "double_sided": False,
+                    "base_map": "metal.png",
+                    "shader": {
+                        "shader_class": "shad",
+                        "base_map": "metal.png",
+                        "detail": {},
+                        "bump": {},
+                        "specular": {"flags": 0, "brightness": 0.5},
+                        "self_illum": {},
+                    },
+                },
+            }), encoding="utf-8")
+
+            (staging / "stage_ir.json").write_text(json.dumps({
+                "schema_version": 1,
+                "materials": {
+                    "ground_terrain": {
+                        "tag_path": "levels\\multi\\riverworld\\shaders\\ground",
+                        "class": "terrain",
+                        "pbr": {
+                            "roughness_estimate": 0.9,
+                            "metallic_estimate": 0.0,
+                            "specular_level": 0.25,
+                            "emissive_hdr_scale": 0.0,
+                        },
+                    },
+                    "forerunner_wall": {
+                        "tag_path": "levels\\multi\\riverworld\\shaders\\wall_metal",
+                        "class": "opaque_environment",
+                        "pbr": {
+                            "roughness_estimate": 0.32,
+                            "metallic_estimate": 0.85,
+                            "specular_level": 0.6,
+                            "emissive_hdr_scale": 0.0,
+                        },
+                    },
+                },
+            }), encoding="utf-8")
+
+            scene_path = staging / "bsp" / "bsp_0.gltf"
+            scene_path.write_text(json.dumps({
+                "asset": {"version": "2.0"},
+                "materials": [
+                    {"name": "ground_terrain__lm0", "extras": {"halo": {"material": "ground_terrain", "shader_class": "shad"}}},
+                    {"name": "forerunner_wall__lm0", "extras": {"halo": {"material": "forerunner_wall", "shader_class": "shad"}}},
+                ],
+                "meshes": [],
+            }), encoding="utf-8")
+
+            classic_out = Path(td) / "classic.spec.json"
+            subprocess.run(
+                [sys.executable, str(HERE / "ce_material_spec.py"), "--code", "TST",
+                 str(staging), "valhalla_test", str(classic_out), str(scene_path)],
+                check=True,
+            )
+            classic = json.loads(classic_out.read_text(encoding="utf-8"))
+            self.assertNotIn("render_mode", classic)
+            terrain_mat = classic["materials"][0]
+            self.assertIn("Bump0", terrain_mat["textures"])
+            self.assertIn("Bump1", terrain_mat["textures"])
+            self.assertEqual(terrain_mat["vectors"]["TerrainHasBump"], [1.0, 1.0, 0.0, 0.0])
+            self.assertAlmostEqual(terrain_mat["scalars"]["Bump1Scale"], 6.0)
+            self.assertAlmostEqual(terrain_mat["scalars"]["Bump1Aspect"], 1.5)
+            self.assertEqual(terrain_mat["scalars"]["HasBump"], 1.0)
+            # Classic mode must NOT inject PBR Surface/SurfaceMetal vectors.
+            wall_classic = classic["materials"][1]
+            self.assertNotIn("Surface", wall_classic["vectors"])
+            self.assertNotIn("SurfaceMetal", wall_classic["vectors"])
+
+            ue5_out = Path(td) / "ue5.spec.json"
+            subprocess.run(
+                [sys.executable, str(HERE / "ce_material_spec.py"), "--render-mode", "ue5", "--code", "TST",
+                 str(staging), "valhalla_test", str(ue5_out), str(scene_path)],
+                check=True,
+            )
+            ue5 = json.loads(ue5_out.read_text(encoding="utf-8"))
+            self.assertEqual(ue5["render_mode"], "ue5")
+            self.assertEqual(ue5["pbr_overrides"], 1)
+            # M_CE_EnvironmentTerrain must NOT receive Surface/SurfaceMetal (its Base is the RGBA splat map).
+            terrain_ue5 = ue5["materials"][0]
+            self.assertNotIn("Surface", terrain_ue5["vectors"])
+            self.assertNotIn("SurfaceMetal", terrain_ue5["vectors"])
+            wall_ue5 = ue5["materials"][1]
+            self.assertIn("Surface", wall_ue5["vectors"])
+            self.assertIn("SurfaceMetal", wall_ue5["vectors"])
+            self.assertAlmostEqual(wall_ue5["vectors"]["Surface"][2], 0.32, places=3)
+            self.assertAlmostEqual(wall_ue5["vectors"]["SurfaceMetal"][0], 0.85, places=3)
+
+    def test_gen_ce_level_h1_mcc_and_ue5_lumen_pcg_flux(self):
+        self.assertEqual(gen_ce_level.SOURCE_GAMES["halo1_mcc"], "Halo: Combat Evolved")
+        self.assertEqual(gen_ce_level.SOURCE_GAMES["halo1_classic"], "Halo: Combat Evolved")
+
+        delta = [1.0, -2.0, 0.5]
+        to_ue = lambda p: [round((p[0] + delta[0]) * 304.8, 1),
+                           round(-(p[1] + delta[1]) * 304.8, 1),
+                           round((p[2] + delta[2]) * 304.8, 1)]
+        placement = {
+            "world_unit_meters": 3.048,
+            "entries": [
+                {
+                    "kind": "sky",
+                    "outdoor_ambient": {"color": [0.7, 0.8, 0.9], "power": 0.4},
+                },
+                {
+                    "kind": "scenery",
+                    "tag_class": "dctr",
+                    "decorator": True,
+                    "asset": "levels\\multi\\valhalla\\grass_clump",
+                    "pos": [2.0, 3.0, 1.0],
+                    "basis": [[1.0, 0.0, 0.0], [0.0, 0.8, 0.6], [0.0, -0.6, 0.8]],
+                },
+                {
+                    "kind": "scenery",
+                    "asset": "scenery\\lamp",
+                    "pos": [0.0, 0.0, 2.0],
+                    "rot": [1.5707963267948966, 0.0, 0.0],
+                    "lights": [
+                        {"offset": [1.0, 0.0, 0.0], "color_rgb": [1.0, 0.8, 0.6], "intensity": 3.0, "radius": 4.0},
+                        {"offset": [0.0, 0.0, 0.0], "color_rgb": [1.0, 1.0, 1.0], "intensity": 0.0, "radius": 1.0},
+                    ],
+                },
+            ],
+        }
+        stage_ir = {
+            "lumen_lights": [{
+                "source_name": "base_lamp_0",
+                "kind": "placed_light",
+                "pos_wu": [2.0, 3.0, 1.0],
+                "color": [0.9, 0.95, 1.0],
+                "intensity": 3.0,
+                "radius_wu": 4.0,
+            }],
+            "pcg_decorators": [{
+                "source_asset": "levels\\multi\\valhalla\\grass_clump",
+                "tag_class": "dctr",
+                "instance_count": 1,
+                "target_surface": "bsp_terrain",
+                "provenance_locked": True,
+            }],
+            "materials": {
+                "creek_water": {
+                    "class": "water",
+                    "pbr": {
+                        # Exact crates/blam-cache/src/ir/materials.rs WaterFluxSpec schema!
+                        "water_flux": {
+                            "enabled": True,
+                            "wave_height_m": 0.185,
+                            "ripple_map": "waves.png",
+                            "reflection_faces": [],
+                            "recommended_master": "/Game/MJOLNIR/Water/M_CE_Ocean.M_CE_Ocean",
+                        },
+                    },
+                }
+            },
+        }
+
+        # Case 1: H1/H2 skylight (blank template intensity-only) -> enriched color & safe 0.15 sky_leak (NOT 1.0).
+        level = {"schema_version": 1, "name": "bloodgulch",
+                 "environment": {"skylight": {"intensity": 3.0}, "post": {}}}
+        n_lights = gen_ce_level.apply_ue5_lumen(level, ".", placement, to_ue, stage_ir)
+        self.assertEqual(n_lights, 1)
+        self.assertEqual(level["render_mode"], "ue5")
+        self.assertEqual(level["lights"][0]["pos"], to_ue([2.0, 3.0, 1.0]))
+        self.assertEqual(level["lights"][0]["radius"], round(4.0 * 304.8, 1))
+        # Calibrated unitless intensity (intensity=3.0 -> 3.0 * (600/256/3) = 2.344; *256 at runtime = 600).
+        self.assertAlmostEqual(level["lights"][0]["intensity"], 2.344, places=3)
+        self.assertEqual(level["environment"]["skylight"]["color"], [0.7, 0.8, 0.9])
+        self.assertAlmostEqual(level["environment"]["post"]["sky_leak"], gen_ce_level.LUMEN_DEFAULT_SKY_LEAK)
+
+        # Case 2: Placement fallback rotates offset by entry.rot and skips intensity == 0 flare-only light.
+        level_fb = {"schema_version": 1, "name": "bg_fb", "environment": {"post": {}}}
+        n_fb = gen_ce_level.apply_ue5_lumen(level_fb, ".", placement, to_ue, None)
+        self.assertEqual(n_fb, 1)
+        self.assertEqual(level_fb["lights"][0]["pos"], to_ue([0.0, 1.0, 2.0]))
+
+        # Case 3: Real WaterFluxSpec wave_height_m -> M_CE_Ocean waves & WaveAmplitude (cm).
+        applied_water = gen_ce_level.apply_flux_water_hints(level, [], stage_ir)
+        self.assertTrue(applied_water)
+        self.assertEqual(level["environment"]["water"]["style"], "ocean")
+        self.assertAlmostEqual(level["environment"]["water"]["waves"], 18.5)
+        self.assertAlmostEqual(level["environment"]["water"]["params"]["WaveAmplitude"], 18.5)
+        self.assertNotIn("source", level["environment"]["water"]["params"])
+
+        with tempfile.TemporaryDirectory() as td:
+            n_pcg, cand_path, req_path = gen_ce_level.export_pcg_candidates(td, "bloodgulch", placement, delta, stage_ir)
+            self.assertEqual(n_pcg, 1)
+            cand = json.loads(Path(cand_path).read_text(encoding="utf-8"))
+            req = json.loads(Path(req_path).read_text(encoding="utf-8"))
+            self.assertEqual(cand["schema"], 1)
+            self.assertEqual(cand["coordinates"], "authoring metres Z up")
+            pt = cand["points"][0]
+            # Verify exact right-handed Z-up metres -> MjolnirPCGLibrary (100*X, -100*Y, 100*Z) == to_ue!
+            ue_from_pcg = [round(pt["position"][0] * 100.0, 1),
+                           round(-pt["position"][1] * 100.0, 1),
+                           round(pt["position"][2] * 100.0, 1)]
+            self.assertEqual(ue_from_pcg, to_ue([2.0, 3.0, 1.0]))
+            self.assertEqual(pt["normal"], [0.0, -0.6, 0.8])
+            job = req["jobs"][0]
+            self.assertTrue(job["graph"].startswith("/Game/MJOLNIR/PCGAuthoring/"))
+            self.assertGreater(job["scale_min"], 0.0)
+            self.assertLessEqual(job["scale_min"], job["scale_max"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -325,6 +325,22 @@ pub struct LevelFile {
     /// opaque to the bake.
     #[serde(default)]
     pub flux: Option<serde_json::Value>,
+    /// Opt-in UE5 render mode (`"classic"` or `"ue5"`), recorded for downstream
+    /// UE5 upgrade tooling; opaque to the bake.
+    #[serde(default)]
+    pub render_mode: Option<String>,
+    /// Opt-in Lumen point/emissive lights (`tools/level/emissive_lights.py`,
+    /// `gen_ce_level.py --lumen`); opaque to the bake.
+    #[serde(default)]
+    pub lights: Option<serde_json::Value>,
+    /// Opt-in Lumen mesh-card structure cells (`tools/level/structure_chunks.py`);
+    /// opaque to the bake.
+    #[serde(default)]
+    pub lumen_cells: Option<serde_json::Value>,
+    /// Opt-in Lumen shadow shell mesh (`tools/level/shadow_shell.py`);
+    /// opaque to the bake.
+    #[serde(default)]
+    pub shadow_shell: Option<serde_json::Value>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -6122,5 +6138,31 @@ mod tests {
         assert_eq!(tasks[0], serde_json::json!([0]));
         assert_eq!(tasks[1], serde_json::json!([1]));
         assert_eq!(tasks[15], serde_json::json!([1]));
+    }
+
+    #[test]
+    fn ue5_dual_path_level_fields_deserialize_without_relaxing_unknown_field_checks() {
+        let valid = serde_json::json!({
+            "schema_version": 1,
+            "name": "bloodgulch_ue5",
+            "canvas": { "scenario": "C10", "origin": [0.0, 0.0, 0.0] },
+            "render_mode": "ue5",
+            "lights": [{ "name": "lamp_0", "pos": [0.0, 0.0, 300.0], "colour": [1.0, 0.9, 0.8], "intensity": 1500.0, "radius": 1200.0 }],
+            "lumen_cells": { "item": "terrain", "cells": [] },
+            "shadow_shell": { "mesh": "/Game/MJOLNIR/Maps/TST/SM_TST_ShadowShell.SM_TST_ShadowShell" }
+        });
+        let lf: LevelFile = serde_json::from_value(valid).unwrap();
+        assert_eq!(lf.render_mode.as_deref(), Some("ue5"));
+        assert!(lf.lights.is_some());
+        assert!(lf.lumen_cells.is_some());
+        assert!(lf.shadow_shell.is_some());
+
+        let misspelled = serde_json::json!({
+            "schema_version": 1,
+            "name": "bad",
+            "canvas": { "scenario": "C10", "origin": [0.0, 0.0, 0.0] },
+            "lumen_cellz": {}
+        });
+        assert!(serde_json::from_value::<LevelFile>(misspelled).is_err());
     }
 }

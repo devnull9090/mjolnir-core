@@ -195,3 +195,35 @@ pub struct AudioSummaryIr {
     pub compression_formats: Vec<String>,
     pub has_sounds_json: bool,
 }
+
+/// Opt-in UE5 physics & destructible prop summary derived from staged
+/// `h2_physics`, `h2_damage`, `h2_motion`, `h2_door`, `bloc`, and `mach` entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhysicsHintIr {
+    pub breakable_prop_count: usize,
+    pub rigid_body_prop_count: usize,
+    pub moving_machine_count: usize,
+    pub door_count: usize,
+    pub destructible_assets: Vec<String>,
+}
+
+/// Opt-in UE5 Lumen point/emissive/volume light hint in canonical Halo world units.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LumenLightHintIr {
+    pub source_name: String,
+    pub kind: String,
+    pub pos_wu: [f64; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub radius_wu: f32,
+}
+
+/// Per-asset animation/rig metadata hint (`jmad` skeletal rigs & device movers).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnimationClipHintIr {
+    pub asset: String,
+    pub tag_class: String,
+    pub skeletal: bool,
+    pub motion_kind: String,
+    pub instance_count: usize,
+}

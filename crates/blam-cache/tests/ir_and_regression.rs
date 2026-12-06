@@ -914,3 +914,207 @@ fn optional_live_mcc_headers_match_verified_specs() {
         }
     }
 }
+
+#[test]
+fn ir_extracts_physics_lumen_lights_and_animation_clips_and_stays_backwards_compatible() {
+    let tmp = TempDir::new("ue5_hints");
+    let d = tmp.path();
+
+    write_file(&d.join("bsp/bsp_0.gltf"), b"{}");
+    write_file(&d.join("bsp/collision_0.bin"), &[0u8; 32]);
+    write_file(&d.join("models/coil.gltf"), b"{}");
+    write_file(&d.join("textures/metal.png"), &[0u8; 8]);
+
+    write_json(
+        &d.join("bsp/collision_0.json"),
+        &json!({
+            "layout": "ce_pc_v7",
+            "counts": { "surfaces": 120 },
+            "scenery_surfaces": { "surfaces": 0 },
+            "materials": [{ "game_material": "hard_metal_thick_for" }],
+        }),
+    );
+    write_json(
+        &d.join("manifest.json"),
+        &json!({
+            "source": "halo2_mcc",
+            "game": "halo2",
+            "map_name": "lockout",
+            "scenario": "scenarios\\multi\\lockout\\lockout",
+            "map_type": "Multiplayer",
+            "units": "meters",
+            "world_unit_meters": 3.048,
+            "gltf_up_axis": "Y",
+            "coordinate_contract": {
+                "halo_wu_to_gltf_m": "(x, z, -y) * 3.048",
+                "halo_wu_to_ue_cm": "(x, -y, z) * 304.8",
+                "yaw_ue_deg": "-degrees(yaw_halo)",
+                "halo_wu_to_blam_wu": "identity",
+            },
+            "bsps": [{
+                "tag_path": "scenarios\\multi\\lockout\\lockout",
+                "gltf": "bsp/bsp_0.gltf",
+                "collision": "bsp/collision_0.json",
+                "collision_bin": "bsp/collision_0.bin",
+            }],
+            "models": [],
+        }),
+    );
+    write_json(
+        &d.join("materials.json"),
+        &json!({
+            "forerunner_metal": {
+                "tag_path": "scenarios\\shaders\\forerunner_metal",
+                "shader_class": "shad",
+                "alpha_mode": "OPAQUE",
+                "double_sided": false,
+                "base_map": "metal.png",
+                "shader": { "shader_class": "shad", "base_map": "metal.png" },
+            },
+            "single_bump_terrain": {
+                "tag_path": "scenarios\\shaders\\single_bump_terrain",
+                "shader_class": "shad",
+                "alpha_mode": "OPAQUE",
+                "double_sided": false,
+                "base_map": "metal.png",
+                "shader": {
+                    "shader_class": "shad",
+                    "base_map": "metal.png",
+                    "bump": { "map": "metal.png", "scale": 4.0 },
+                    "h3_terrain": {
+                        "tint": [1.0, 1.0, 1.0],
+                        "weightiest": 0,
+                        "layers": [
+                            { "on": true, "base": "metal.png", "bump": null, "specular": false },
+                            { "on": true, "base": "metal.png", "bump": "metal.png", "bump_scale": 4.0, "specular": false }
+                        ]
+                    }
+                }
+            }
+        }),
+    );
+    write_json(
+        &d.join("placement.json"),
+        &json!({
+            "player_starts": [{ "pos": [0.0, 0.0, 0.0], "facing": 0.0 }],
+            "netgame_flags": [],
+            "entries": [
+                {
+                    "kind": "crate",
+                    "tag_class": "bloc",
+                    "asset": "objects\\multi\\fusion_coil\\fusion_coil",
+                    "model": "models/coil.gltf",
+                    "pos": [1.0, 2.0, 3.0],
+                    "rot": [std::f64::consts::FRAC_PI_2, 0.0, 0.0],
+                    "h2_damage": { "vitality": 40.0 },
+                    "h2_physics": { "mass": 25.0 },
+                    "lights": [
+                        { "offset": [1.0, 0.0, 0.25], "color_rgb": [0.2, 0.8, 1.0], "intensity": 2.0, "radius": 3.0 },
+                        { "offset": [0.0, 0.0, 0.5], "color_rgb": [1.0, 1.0, 1.0], "intensity": 0.0, "radius": 1.0 }
+                    ],
+                },
+                {
+                    "kind": "machine",
+                    "tag_class": "mach",
+                    "asset": "scenarios\\objects\\door_big",
+                    "skeletal": true,
+                    "pos": [5.0, 0.0, 1.0],
+                    "h2_door": { "seconds": 2.0 },
+                },
+                {
+                    "kind": "scenery",
+                    "tag_class": "ltvl",
+                    "asset": "fx\\beacon_glow",
+                    "pos": [-2.0, 1.0, 4.0],
+                    "color": [1.0, 0.7, 0.3],
+                    "intensity": 1.8,
+                    "radius": 5.0,
+                }
+            ]
+        }),
+    );
+
+    let ir = write_stage_ir(d).unwrap();
+    // Explicit per-layer `"bump": null` on weightiest layer 0 must NOT steal layer 1's bump.
+    let terrain_mat = &ir.materials["single_bump_terrain"];
+    let t_layers = &terrain_mat.classic.terrain.as_ref().unwrap().layers;
+    assert!(t_layers[0].bump.is_none(), "weightiest layer with explicit bump=null must stay None");
+    assert!(t_layers[1].bump.is_some());
+    assert!(!terrain_mat.pbr.supports_per_layer_terrain_normal);
+
+    assert_eq!(ir.physics.breakable_prop_count, 1);
+    assert_eq!(ir.physics.rigid_body_prop_count, 1);
+    assert_eq!(ir.physics.door_count, 1);
+    assert_eq!(
+        ir.physics.destructible_assets,
+        vec!["objects\\multi\\fusion_coil\\fusion_coil".to_string()]
+    );
+    // Zero-intensity flare-only light skipped; rotated offset [1,0,0.25] by yaw=pi/2 -> [0,1,0.25]; ltvl matched.
+    assert_eq!(ir.lumen_lights.len(), 2);
+    assert_eq!(ir.lumen_lights[0].kind, "placed_light");
+    assert!((ir.lumen_lights[0].pos_wu[0] - 1.0).abs() < 1e-6);
+    assert!((ir.lumen_lights[0].pos_wu[1] - 3.0).abs() < 1e-6);
+    assert!((ir.lumen_lights[0].pos_wu[2] - 3.25).abs() < 1e-6);
+    assert_eq!(ir.lumen_lights[0].color, [0.2, 0.8, 1.0]);
+    assert_eq!(ir.lumen_lights[1].kind, "light_volume");
+    assert_eq!(ir.animation_clips.len(), 1);
+    assert_eq!(ir.animation_clips[0].motion_kind, "device_door");
+
+    let rep = validate_staging_dir(d);
+    assert!(rep.is_ok(true), "{:?}", rep.diagnostics);
+
+    // Backwards compatibility: older v1 stage_ir.json without physics/lumen_lights/animation_clips
+    // must still deserialize cleanly.
+    let mut raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(d.join(IR_FILENAME)).unwrap()).unwrap();
+    raw.as_object_mut().unwrap().remove("physics");
+    raw.as_object_mut().unwrap().remove("lumen_lights");
+    raw.as_object_mut().unwrap().remove("animation_clips");
+    let legacy_ir: blam_cache::ir::StagedLevelIr = serde_json::from_value(raw).unwrap();
+    assert_eq!(legacy_ir.physics.breakable_prop_count, 0);
+    assert!(legacy_ir.lumen_lights.is_empty());
+    assert!(legacy_ir.animation_clips.is_empty());
+
+    // Validation catches bad lumen_lights.
+    let mut bad_ir = ir.clone();
+    bad_ir.lumen_lights[0].radius_wu = -1.0;
+    let bad_rep = validate_ir(&bad_ir);
+    assert!(bad_rep.diagnostics.iter().any(|x| x.code == "LUMEN_LIGHT_INVALID"));
+}
+
+#[test]
+fn optional_live_h3_valhalla_emits_per_layer_terrain_bumps() {
+    let mcc_root = std::env::var_os("MCC_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("ProgramFiles(x86)").map(|pf| {
+                PathBuf::from(pf)
+                    .join("Steam")
+                    .join("steamapps")
+                    .join("common")
+                    .join("Halo The Master Chief Collection")
+            })
+        });
+    let Some(map_path) = mcc_root
+        .map(|r| r.join("halo3/maps/riverworld.map"))
+        .filter(|p| p.is_file())
+    else {
+        return;
+    };
+    let tmp = TempDir::new("h3_valhalla_bumps");
+    let mut cache = blam_cache::h3::Cache::open(&map_path, None).unwrap();
+    blam_cache::h3::stage::stage(&mut cache, tmp.path()).unwrap();
+    let ir = blam_cache::ir::from_legacy_staging(tmp.path()).unwrap();
+    let multi_bump_terrain = ir.materials.values().any(|m| {
+        m.classic.terrain.as_ref().is_some_and(|t| {
+            t.layers.iter().filter(|l| l.active && l.bump.is_some()).count() >= 2
+                && t.layers.iter().any(|l| l.mean_weight.is_some())
+        })
+    });
+    assert!(
+        multi_bump_terrain,
+        "expected Halo 3 riverworld.map terrain shader to emit >= 2 per-layer bumps with mean_weight"
+    );
+    let rep = validate_staging_dir(tmp.path());
+    assert!(rep.is_ok(true), "{:?}", rep.diagnostics);
+}

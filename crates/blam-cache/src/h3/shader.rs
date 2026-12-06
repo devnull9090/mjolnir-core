@@ -1212,6 +1212,11 @@ fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
         let on = active.contains(&i);
         let base_t = set(sh, &format!("base_map_m_{i}")).filter(|_| on);
         let detail_t = set(sh, &format!("detail_map_m_{i}")).filter(|_| on);
+        let bump_i = set(sh, &format!("bump_map_m_{i}")).filter(|_| on);
+        let detail_bump_i = set(sh, &format!("bump_detail_map_m_{i}"))
+            .or_else(|| set(sh, &format!("detail_bump_m_{i}")))
+            .or_else(|| set(sh, &format!("detail_bump_map_m_{i}")))
+            .filter(|_| on);
         let specular = sh.option(&format!("material_{i}")).is_some_and(|m| m.starts_with("diffuse_plus_specular"));
         layers.push(json!({
             "on": on && (base_t.is_some() || detail_t.is_some()),
@@ -1219,6 +1224,11 @@ fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
             "base_aspect": aspect(base_t, base_scale),
             "detail": detail_t.and_then(|t| st.texture(t)), "detail_scale": detail_t.map(rel).unwrap_or(1.0),
             "detail_aspect": aspect(detail_t, base_scale),
+            "bump": bump_i.and_then(|t| st.texture(t)), "bump_scale": bump_i.map(rel).unwrap_or(1.0),
+            "bump_aspect": aspect(bump_i, base_scale),
+            "detail_bump": detail_bump_i.and_then(|t| st.texture(t)),
+            "detail_bump_scale": detail_bump_i.map(rel).unwrap_or(1.0),
+            "mean_weight": mean[i],
             "specular": specular,
         }));
     }
