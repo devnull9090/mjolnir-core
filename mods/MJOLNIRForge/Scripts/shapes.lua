@@ -327,7 +327,7 @@ function Shapes.new(adapter, logFn)
         self.activeKind = nil
     end
 
-    function self:sync(state, previewEnabled)
+    function self:sync(state, previewEnabled)  -- luacheck: ignore 431
         local w = api.world()
         local wKey = (w and api.valid(w)) and api.worldKey(w) or nil
         if self.worldKey ~= wKey then
@@ -379,7 +379,7 @@ function Shapes.new(adapter, logFn)
         return true
     end
 
-    function self:hide()
+    function self:hide()  -- luacheck: ignore 431
         hideAll()
     end
 
