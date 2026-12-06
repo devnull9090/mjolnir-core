@@ -394,7 +394,7 @@ impl EngineProfile {
                 supports_world_scale_sky: true,
                 supports_jmad_codecs: true,
                 supports_play_zone_resources: true,
-                staging_status: StagingStatus::HeaderOnlyPlanned,
+                staging_status: StagingStatus::NativeReaderOnly,
             },
             Self::Halo4Mcc | Self::Halo2AnniversaryMcc => GameCapabilities {
                 shader_family: ShaderFamily::UnifiedMaterial,
@@ -501,6 +501,7 @@ pub enum ScriptFamily {
 pub enum StagingStatus {
     ExternalHalo2Ue,
     NativeBlamCache,
+    NativeReaderOnly,
     HeaderOnlyPlanned,
 }
 

@@ -49,8 +49,9 @@ pub enum CacheCommand {
         #[arg(long)]
         json: bool,
     },
-    /// List a Halo 1 (MCC/Classic), MCC Halo 2, or MCC Halo 3 map's tags (with
-    /// `--all`, also include placeholders for tags in Halo 2 `shared.map`).
+    /// List a Halo 1 (MCC/Classic), MCC Halo 2, MCC Halo 3, or MCC Halo: Reach
+    /// map's tags (with `--all`, also include placeholders for tags in Halo 2
+    /// `shared.map`).
     Tags {
         file: PathBuf,
         /// Only this group (`sbsp`, `scnr`, `shad`, ...).
@@ -205,6 +206,26 @@ fn tags_h1(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
     Ok(())
 }
 
+fn tags_reach(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
+    let map = blam_cache::reach::CacheFile::open(file).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut shown = 0;
+    for e in &map.tags {
+        if (!all && e.offset.is_none()) || group.is_some_and(|g| e.group.name() != g) {
+            continue;
+        }
+        println!(
+            "{:<4}  {:08x}  {:>3}  {}",
+            e.group.name(),
+            e.datum,
+            map.resources_of(e.datum).len(),
+            e.name
+        );
+        shown += 1;
+    }
+    println!("{shown} tag(s)");
+    Ok(())
+}
+
 fn tags(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
     if let Ok(id) = identify(file) {
         if id.game == detect::Game::Halo1 {
@@ -212,6 +233,9 @@ fn tags(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
         }
         if (id.game, id.build) == (detect::Game::Halo3, detect::Build::Mcc) {
             return tags_h3(file, group, all);
+        }
+        if (id.game, id.build) == (detect::Game::HaloReach, detect::Build::Mcc) {
+            return tags_reach(file, group, all);
         }
     }
     require_h2_mcc(file)?;
@@ -358,6 +382,36 @@ fn inspect(path: &Path, as_json: bool) -> Result<()> {
         cap.supports_play_zone_resources
     );
     println!("  staging       {:?}", cap.staging_status);
+    if probe.profile == ir::EngineProfile::HaloReachMcc {
+        if let Ok(map) = blam_cache::reach::CacheFile::open(path) {
+            let summary = blam_cache::reach::scenario::inspect_scenario(&map);
+            println!(
+                "  reach tags    {} loaded / {} total ({} groups), {} pages, {} resources",
+                summary.loaded_tag_count,
+                summary.tag_count,
+                summary.group_count,
+                summary.page_count,
+                summary.resource_count
+            );
+            println!(
+                "  reach scene   {} BSP(s), {} scenery placement(s), {} jmad, {} dctr, atgf={}, fogg={}",
+                summary.bsps.len(),
+                summary.scenery_placements.len(),
+                summary.animation_graph_count,
+                summary.decorator_set_count,
+                summary.atmosphere_globals.len(),
+                summary.fog_tags.len()
+            );
+            if !summary.shader_counts_by_group.is_empty() {
+                let sh: Vec<String> = summary
+                    .shader_counts_by_group
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect();
+                println!("  reach shaders {}", sh.join(", "));
+            }
+        }
+    }
     Ok(())
 }
 
