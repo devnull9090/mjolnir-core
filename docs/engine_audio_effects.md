@@ -84,7 +84,10 @@ per local controller) gated by global suppression byte `dll+0x182ccb5`
 | `dll+0x02fabb0` | `effect_new` runtime core: allocates `effect` datum and notifies `Host[23]` slot `7` (`+0x38`). | traced |
 | `dll+0x01af3b7` | Per-frame `Host[23]->FlushEffects()` (`slot 15`, `+0x78`) inside `publish_frame_snapshot` (`0x1af290`). | traced |
 | `dll+0x033c020` / `0x033c0d0` | Allocates and resets `rumble` (`TLS+0x278`, `0x7ac` B = 4 local players × `0x1e8` B + header). | traced |
-| `dll+0x033cac0` / `0x033ce50` | Per-tick rumble evaluator stepping active `drdf` / scripted rumble envelopes (`0x18` B entries). | traced |
+| `dll+0x033cac0` / `0x033ce50` | Per-tick rumble reset/evaluator stepping up to 8 `0x38`-byte slots per user in `TLS+0x278` and quantizing 4 motor curves to packed `u16` channels. | traced |
+| `dll+0x01a8e20` | Resolves `"XInputGetState"` (`dll+0x1147908`) and `"XInputSetState"` (`dll+0x11511a0`) via `GetProcAddress` on loaded XInput module handle `dll+0x2c34598`. | traced |
+| `dll+0x01a9610` | `input_set_rumble`: applies `c_player_profile_interface` (`0x171fea0`) haptic bytes `+0x20` (`+0x08+0x18` disable vibration), `+0x1f` (`+0x08+0x17` disable impulse triggers), and `+0x1c` (`+0x08+0x14` swap triggers) and stages 4 `u16` channels into `dll+0x182d182 + user*8`. | traced |
+| `dll+0x01a9750` | `input_flush_rumble`: mutes on pause/UI/cinematic/suppression gates (`dll+0x182ccb5`, `TLS+0x60`, `TLS+0x98`, `0x210450`) and dispatches `{ low_grip, high_grip }` directly to `XInputSetState` (`[dll+0x11511a0]`). | traced |
 | `dll+0x01eddb0` | `HS[1327] input_suppress_rumble(bool)`: writes global suppression flag `dll+0x182ccb5`. | traced |
 | `dll+0x01ec800` / `0x01ecba0` | `HS[1252] player_effect_set_max_rumble` / `HS[1257] player_effect_set_max_rumble_for_player`. | traced |
 | `exe+0x7ba1720` | `IBlamEngineHost::Host[20]` (`BlamAudio` locator): returns `[launcher + 0x70] + 0x20` (or `null`). | traced |
@@ -198,7 +201,10 @@ fn sound_impulse_start(sound_tag, object_handle, position, scale): // 0x2d42f0
 fn frame_effects_and_rumble_step():
     // Effect spawns (0x2fabb0) allocate into TLS+0x90 (effect, max 920) and push Host[23]->slot_7 (+0x38)
     // End of tick (0x1af290 @ 0x1af3b7): host->Host[23]()->vtable[+0x78]()  // FlushEffects()
-    // Rumble (0x33cac0 / 0x33ce50) updates TLS+0x278 (4 x 0x1e8 B); zeroed if dll+0x182ccb5 != 0
+    // Rumble pipeline:
+    //   1. 0x33ce50 sums 8 x 0x38-byte slots per user in TLS+0x278 (4 x 0x1e8 B) -> 4 packed u16 channels
+    //   2. 0x1a9610 applies profile (0x171fea0) +0x20/+0x1f/+0x1c gates -> writes dll+0x182d182 + user*8
+    //   3. 0x1a9750 mutes on pause/UI/cinematic/0x182ccb5 -> calls XInputSetState([dll+0x11511a0]) with {low, high}
 ```
 
 > [!NOTE]
@@ -251,13 +257,18 @@ The clean-room Rust model lives in `crates/blam-sim/src/audio_fx/`:
 
 - `rvas.rs`: verified CU4 DLL and EXE RVAs for `Host[20]`/`Host[23]`/`Host[35]`,
   `sound_impulse_start`, network sound events `0x16..=0x18`, UE5 audio role
-  providers, `effect` TLS constructors, and `rumble` (`TLS+0x278`).
+  providers, `effect` TLS constructors, `rumble` (`TLS+0x278`), and the direct
+  XInput output path (`0x1a8e20` `GetProcAddress("XInputSetState")` ->
+  `0x11511a0`, `0x1a9610` `input_set_rumble`, `0x1a9750` `input_flush_rumble`,
+  and `0x182d182` 4-channel `u16` staging table).
 - `audio.rs`: complete 17-entry `WWISE_INNER_SLOTS` catalog, `SoundEventKind`
   (`0x16`/`0x17`/`0x18`), `should_replicate_sound_impulse`, and 5-entry
   `HOST35_SOUND_ENV_SLOTS`.
 - `effects.rs`: complete 15-entry `HOST23_EFFECT_SLOTS` catalog,
   `EFFECT_ARRAY_SPECS` (`effect`, `effect event`, `effect location`, `lights`),
-  and `RumbleState` (`0x1e8` B stride, 4 controllers, global suppression model).
+  `RumbleMotorOutput` (`4 × u16`), `RumbleProfileGate`, and `RumbleState`
+  (`0x33ce50` `u16` quantization + `0x1a9610` profile vibration/impulse/swap
+  gates + `0x1a9750` pause/cinematic mute gate).
 
 Verify with:
 
@@ -267,13 +278,6 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Exact UE5 bridge path that forwards `TLS+0x278` rumble motors to XInput /
-  GameInput**: we traced `TLS+0x278` (`0x33c020..0x33d1ff`) and confirmed
-  `Host[33]` is control bindings rather than rumble, leaving the final
-  `low_motor`/`high_motor` write to UE5 (`Host[32]` input slot or `Host[21]`/`Host[44]`)
-  to be pinpointed. *Why it matters:* custom weapon haptics and rumble
-  telemetry. *How to settle:* inspect `0x33cac0` and `0x33ce50` write targets
-  and all 6 slots of `Host[32]` (`exe+0xc14b958`).
 - **Exact `Host[20]` inner Wwise slot signatures for slots `12..=16`**: we
   mapped all 17 called vtable offsets and their Blam caller functions, not every
   parameter struct layout passed into slots `+0x60..+0x80`. *Why it matters:*
@@ -282,6 +286,16 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update)**: Settled the rumble output bridge **[traced]**:
+  `HaloSimulation_tag_release.dll` does not route rumble through UE5 `Host[32]`
+  or `Host[33]`; instead `0x1a8e20` resolves `"XInputGetState"` (`0x1147908`)
+  and `"XInputSetState"` (`0x11511a0`) directly via `GetProcAddress` on handle
+  `0x2c34598`, `0x33ce50` evaluates 4 rumble curves into packed `u16` channels,
+  `0x1a9610` applies `c_player_profile_interface` (`0x171fea0`) haptic bytes
+  `+0x20` (`+0x08 + 0x18`, disable vibration), `+0x1f` (`+0x08 + 0x17`, disable
+  impulse triggers), and `+0x1c` (`+0x08 + 0x14`, swap triggers) into
+  `0x182d182 + user*8`, and `0x1a9750` flushes `{ low, high }` to
+  `XInputSetState` when not paused/muted; updated `audio_fx::effects`.
 - **2026-12-05**: Full CU4 static trace of `Host[20]` two-level Wwise dispatch
   (32 `0x00cdc0` sites: 30 calls across 17 inner slots + 2 caching helpers),
   network sound events `0x16..=0x18`, UE5 first-person audio role RVAs, all 15

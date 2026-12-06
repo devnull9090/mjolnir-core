@@ -18,7 +18,7 @@ settles the Theater camera open question in
 | Subsystem | `director globals` (`TLS+0x148`, `0x6f0` B), `director scripting` (`TLS+0x420`, 1 B), `scripted camera globals` (`TLS+0x78`, `0x108` B), `observer globals` (`TLS+0x4e8`, `0x1050` B), `observer gamestate globals` (`TLS+0x440`, `0xc` B), `Host[31]` snapshot (`0x1abd0`), and `Host[32]` `ReadInput` (`exe+0x7b29220`) |
 | Tag data | `camera_track` (`trak`), `camera_shake` (`csdt`), scenario `cutscene camera points` (`0x3c`-byte entries at `scnr+0x414`), and unit/weapon/vehicle third-person camera offsets |
 | Simulation code | `HaloSimulation_tag_release.dll` and `HaloCampaignEvolved.exe`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/camera/` (`rvas.rs`, `director.rs`), `native/flycam/mjolnir_flycam.c` |
+| Our code | `crates/blam-sim/src/camera/` (`rvas.rs`, `director.rs`, `observer.rs`), `native/flycam/mjolnir_flycam.c` |
 | Tools | `cargo test -p blam-sim`, `mods/MJOLNIRFlycam` |
 | Status | Full CU4 static trace of all 6 live director subclasses (`0, 1, 2, 3, 5, 6`; slot `4` unused), all 13 camera subclasses (`0..=12`, including `c_flying_camera` mode `2`, `c_authored_camera` mode `7`, and Forge `c_sandbox_editor_camera` mode `11`), all 5 TLS globals, `c_director::set_camera_mode` (`0x219b90`), 32/47 live camera HS evaluators, `Host[31]` camera/HUD sync (`0x1abd0`), and `Host[32]` `RawInput` vtable (`exe+0xc14b958`); clean-room Rust model implemented and unit-tested in `crates/blam-sim`. |
 
@@ -83,6 +83,10 @@ must blank that `0x134`-byte input block to freeze the Spartan while flying
 | `dll+0x218a80` | `director_set_mode`: constructs any of the 6 concrete `c_director` subclasses into `director_globals + user*0x1ac` and caches `director_mode` at `+0x6b0 + user*12`. | traced |
 | `dll+0x219b90` | **`c_director::set_camera_mode(dir, mode, blend_time, force)`**: dispatches across all 13 camera modes via jump table `0x21a304` (38 direct callers across gameplay, Theater, Forge, and HS). | traced |
 | `dll+0x232f30` | `observer_initialize`: allocates `observer globals` (`0x1050` B at `TLS+0x4e8`, `4 × 0x410` B) and `observer gamestate globals` (`0xc` B at `TLS+0x440`). | traced |
+| `dll+0x233370` | `observer_update(dt)`: stores frame `dt` at `[TLS+0x4e8]`, runs the 6-group quintic minimum-jerk pipeline (`0x235840` -> `0x234720` -> `0x234a80` -> `0x235010` -> `0x2352b0`), decrements 6 timers (`+0xf0`), and invokes `observer_collide` (`0x233640`). | traced |
+| `dll+0x233640` | `observer_collide`: near-plane frustum-sphere camera pull-in (`tan(0.5 * fov)`). | traced |
+| `dll+0x234720` / `0x234a80` / `0x235010` / `0x2352b0` / `0x235840` / `0x235a60` | Quintic minimum-jerk observer solver: displacements (`+0x3dc`), boundary-value coefficients `c5..c0` (`+0x2a4..+0x3dc`), accelerations `P''(T-dt)` (`+0x270`), velocities `P'(T-dt)` (`+0x23c`), polynomial evaluation (`+0x1c8`), and 3-DOF axis-angle basis rotation (`0x235a60`). | traced |
+| `dll+0x840488` / `0x840498` | `.rdata` `i16[6]` group width tables: storage `(3, 3, 2, 1, 1, 6)` = 16 floats and polynomial `(3, 3, 2, 1, 1, 3)` = 13 floats (`0x34` B). | traced |
 | `dll+0x233b60` | `observer_get_camera(user)`: returns active smoothed camera result (`+0x00` position, `+0x28` forward) read by `c_flying_camera` init. | traced |
 | `dll+0x01abd0` | `snapshot_camera_hud`: reads `director_globals` (`TLS+0x148`) and local player mapping (`TLS+0x118`) and pushes camera/HUD state to `Host[31]` slots `+0x00`, `+0x10`, `+0x48`, `+0x58`, `+0x60`. | traced |
 | `dll+0x1f0070` / `0x1f01e0` / `0x1f0430` / `0x1f05a0` | Live HaloScript evaluators for `camera_set_mode` (`[1452]`), `camera_set_flying_cam_at_point` (`[1453]` → mode `2`), `camera_set_target` (`[1454]` → `c_camera::slot 4`), and `camera_set_orbiting_cam_at_target_relative_point` (`[1455]` → mode `1`). | traced |
@@ -163,12 +167,22 @@ Of **47 camera/director/observer HS functions**, **32 are LIVE** (including
 The clean-room Rust model lives in `crates/blam-sim/src/camera/`:
 
 - `rvas.rs`: verified CU4 RVAs for both `HaloSimulation_tag_release.dll`
-  (directors, cameras, observers, live HS camera evaluators, `camera_fov`) and
-  `HaloCampaignEvolved.exe` (`Host[32]` `RawInput` vtable + `ReadInput`).
+  (directors, cameras, observers including the quintic interpolator pipeline
+  `0x233370`, `0x234720`, `0x234a80`, `0x235010`, `0x2352b0`, `0x235840`,
+  `0x235a60`, width tables `0x840488`/`0x840498`, live HS camera evaluators,
+  and `camera_fov`) and `HaloCampaignEvolved.exe` (`Host[32]` `RawInput` vtable
+  + `ReadInput`).
 - `director.rs`: `DirectorMode` (`0..=6`), `DIRECTOR_MODE_SPECS` (all 6 live
   directors + unused slot `4`), `CameraMode` (`0..=12`), `CAMERA_MODE_SPECS`
-  (all 13 camera classes), `DirectorTlsOffsets`, `ObserverUserOffsets`, and
-  `RawInputBlockLayout` (`0x134` B).
+  (all 13 camera classes), `director_tls_offsets`, full `observer_user_offsets`
+  (`+0x18` flags through `+0x3dc..+0x410` displacements), and
+  `raw_input_block_offsets` (`0x134` B).
+- `observer.rs`: executable 6-group, 13-DOF CU4 quintic minimum-jerk camera
+  interpolator (`ObserverCamera`, `ObserverPose`, `ObserverGroup`,
+  `QuinticCoeffs`) matching `0x234720..0x235840` (`[3, 3, 2, 1, 1, 6]` storage
+  widths, `[3, 3, 2, 1, 1, 3]` polynomial widths, `f64` boundary-value solver,
+  full `SO(3)` orientation interpolation, and exact re-parameterization
+  invariance) **[traced]**.
 
 Verify with:
 
@@ -178,15 +192,24 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Exact field layout of `observer globals` (`0x410` B per user at `TLS+0x4e8`)**:
-  we traced the output position (`+0x154`), forward (`+0x17c`), and FOV
-  (`+0x194`) copied by `c_static_camera`, plus `observer_get_camera` (`0x233b60`),
-  but not the spring-damper velocity/acceleration fields between `+0x00` and
-  `+0x153`. *Why it matters:* tuning custom smooth-follow or dolly cameras.
-  *How to settle:* trace `observer_update` (`0x233070` and its spring integrator).
+- **`observer_collide` (`0x233640`) multi-ray frustum pull-in tuning**: we
+  settled the full `0x410`-byte `observer globals` layout (`+0x18` flags,
+  `+0x1c` 16-float target state, `+0x5c` target velocity, `+0xf0` 6 per-group
+  timers, `+0x1c8` current positions, and nine consecutive `0x34`-byte 13-DOF
+  blocks `+0x23c..+0x410` for `v`, `a`, `c5..c0`, and `d`) and implemented the
+  exact quintic minimum-jerk solver (`0x234720..0x235840`) **[traced]**, leaving
+  the near-plane corner-sphere collision sweep inside `0x233640`
+  (`tan(0.5 * fov)`) for future geometry integration. *Why it matters:*
+  preventing third-person camera clipping against BSP walls during vehicle and
+  Forge orbits. *How to settle:* wire `CollisionWorld` ray/sphere queries into
+  `ObserverCamera` using the frustum half-extents computed at `0x2336be..0x233749`.
 
 ## History
 
+- **2026-12-05 (update)**: Settled the complete `0x410`-byte `s_observer`
+  (`TLS+0x4e8`) quintic minimum-jerk camera layout and equations (`0x233370`,
+  `0x234720..0x235840`, width tables `0x840488` / `0x840498`) **[traced]**;
+  added `crates/blam-sim/src/camera/observer.rs`.
 - **2026-12-05**: Full CU4 static trace of all 6 live director classes, all 13
   camera classes (including Forge `SandboxEditor` mode `11` and Theater
   `Authored` mode `7`), all 5 TLS camera/observer blocks, `c_director::set_camera_mode`

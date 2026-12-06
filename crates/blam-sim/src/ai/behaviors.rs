@@ -7,8 +7,177 @@ pub const AI_BEHAVIOR_TOTAL_COUNT: usize = 221;
 /// Number of `------*------` category divider headers inside `g_behavior_names`.
 pub const AI_BEHAVIOR_CATEGORY_COUNT: usize = 26;
 
-/// Number of concrete executable AI behaviors inside `g_behavior_names`.
+/// Number of non-divider entries inside `g_behavior_names` (188 concrete definitions + 7 `@`-substate decorators).
 pub const AI_BEHAVIOR_CONCRETE_COUNT: usize = 195;
+
+/// Number of entries in `g_behavior_definitions` (`0x993320`) with a non-null `behavior_definition*`.
+pub const AI_BEHAVIOR_CONCRETE_DEF_COUNT: usize = 188;
+
+/// Number of `@`-qualified substate decorator entries in `0x993320` whose definition pointer is null.
+pub const AI_BEHAVIOR_SUBSTATE_DECORATOR_COUNT: usize = 7;
+
+/// Breakdown of the 188 concrete definitions in `0x993320` by `behavior_type` (`+0x02`):
+/// 81 impulses (`0`), 27 composites (`1`), 80 leaf actions (`2`).
+pub const AI_BEHAVIOR_IMPULSE_COUNT: usize = 81;
+pub const AI_BEHAVIOR_COMPOSITE_COUNT: usize = 27;
+pub const AI_BEHAVIOR_ACTION_COUNT: usize = 80;
+
+/// Stride in bytes of each descriptor in `g_behavior_definitions[221]` (`0x993320`).
+pub const AI_BEHAVIOR_DEF_ENTRY_STRIDE: usize = 0x18;
+
+/// All 7 `@`-qualified substate decorator indices in `0x993320` (null `behavior_definition*`).
+pub const AI_BEHAVIOR_SUBSTATE_DECORATORS: [(u16, &str); AI_BEHAVIOR_SUBSTATE_DECORATOR_COUNT] = [
+    (44, "perimeter@timeout_morph"),
+    (45, "perimeter@infection_spew"),
+    (112, "vehicle_fight@boost"),
+    (159, "engineer_control@slave"),
+    (160, "engineer_control@free"),
+    (161, "engineer_control@equipment"),
+    (173, "stealth_stalk@thwarted"),
+];
+
+/// Node kind (`behavior_definition + 0x02`) verified across all 188 concrete entries at `0x993320`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u16)]
+pub enum BehaviorNodeKind {
+    /// Reactive stimulus / transition trigger (`0x18`-byte struct, 81 entries).
+    Impulse = 0,
+    /// Parent selector / group node (`0x38`-byte struct, 27 entries).
+    Composite = 1,
+    /// Concrete leaf action behavior (`0x38`-byte struct, 80 entries).
+    Action = 2,
+}
+
+/// Verified metadata for a composite selector behavior from CU4 `0x993320`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompositeBehaviorSpec {
+    pub index: u16,
+    pub name: &'static str,
+    /// Parent behavior index from `behavior_definition + 0x30` (`None` for `-1`).
+    pub parent: Option<u16>,
+}
+
+/// All 27 composite (`BehaviorNodeKind::Composite`, `btype == 1`) behaviors verified from `0x993320`.
+pub const AI_COMPOSITE_BEHAVIORS: [CompositeBehaviorSpec; AI_BEHAVIOR_COMPOSITE_COUNT] = [
+    CompositeBehaviorSpec { index: 1, name: "root", parent: None },
+    CompositeBehaviorSpec { index: 5, name: "obey", parent: None },
+    CompositeBehaviorSpec { index: 7, name: "ready", parent: None },
+    CompositeBehaviorSpec { index: 12, name: "combat", parent: Some(1) },
+    CompositeBehaviorSpec { index: 18, name: "broken behavior", parent: Some(1) },
+    CompositeBehaviorSpec { index: 29, name: "engage", parent: Some(12) },
+    CompositeBehaviorSpec { index: 55, name: "presearch", parent: None },
+    CompositeBehaviorSpec { index: 64, name: "search", parent: Some(29) },
+    CompositeBehaviorSpec { index: 68, name: "self_preservation", parent: Some(12) },
+    CompositeBehaviorSpec { index: 84, name: "retreat", parent: Some(1) },
+    CompositeBehaviorSpec { index: 88, name: "cower", parent: None },
+    CompositeBehaviorSpec { index: 99, name: "ambush", parent: Some(1) },
+    CompositeBehaviorSpec { index: 130, name: "postcombat", parent: None },
+    CompositeBehaviorSpec { index: 131, name: "post_postcombat", parent: None },
+    CompositeBehaviorSpec { index: 133, name: "shoot_corpse", parent: None },
+    CompositeBehaviorSpec { index: 136, name: "alert", parent: None },
+    CompositeBehaviorSpec { index: 138, name: "idle", parent: None },
+    CompositeBehaviorSpec { index: 141, name: "patrol", parent: None },
+    CompositeBehaviorSpec { index: 146, name: "swarm_root", parent: None },
+    CompositeBehaviorSpec { index: 174, name: "stealth_stalk_group", parent: None },
+    CompositeBehaviorSpec { index: 185, name: "scarab_root", parent: None },
+    CompositeBehaviorSpec { index: 187, name: "scarab_combat", parent: None },
+    CompositeBehaviorSpec { index: 190, name: "scarab_search", parent: None },
+    CompositeBehaviorSpec { index: 193, name: "flying_root", parent: None },
+    CompositeBehaviorSpec { index: 195, name: "flying_combat", parent: None },
+    CompositeBehaviorSpec { index: 204, name: "lod_root", parent: None },
+    CompositeBehaviorSpec { index: 210, name: "activity", parent: None },
+];
+
+/// CU4 `e_actor_combat_status` thresholds verified against `0x993320` (`min_cs`).
+pub const AI_COMBAT_STATUS_ASLEEP: u8 = 0;
+pub const AI_COMBAT_STATUS_IDLE: u8 = 1;
+pub const AI_COMBAT_STATUS_ALERT: u8 = 2;
+pub const AI_COMBAT_STATUS_ACTIVE: u8 = 3;
+pub const AI_COMBAT_STATUS_UNINSPECTED: u8 = 4;
+pub const AI_COMBAT_STATUS_BROKEN: u8 = 6;
+
+/// Clean-room top-level AI behavior selector operating over a character's 256-bit
+/// [`AiBehaviorMask`], actor combat status (`0..=8`), broken-morale state, and
+/// active command script presence.
+///
+/// Mirrors CU4 `0x993320` minimum combat-status thresholds (`obey` when a command
+/// script is active, `broken behavior` >= `6` [`AI_COMBAT_STATUS_BROKEN`],
+/// `self_preservation` >= `3` [`AI_COMBAT_STATUS_ACTIVE`], `engage`/`combat` >= `3`,
+/// `alert` >= `2` [`AI_COMBAT_STATUS_ALERT`], `guard` >= `1` [`AI_COMBAT_STATUS_IDLE`],
+/// `idle`/`root`/`null` at `0`).
+pub fn select_top_level_behavior(
+    mask: &AiBehaviorMask,
+    combat_status: u8,
+    morale_broken: bool,
+    low_health_retreat: bool,
+    has_command_script: bool,
+) -> Option<u16> {
+    let try_pick = |idx: u16| -> Option<u16> {
+        if mask.is_enabled(idx as usize) {
+            Some(idx)
+        } else {
+            None
+        }
+    };
+
+    if has_command_script {
+        if let Some(idx) = try_pick(5) {
+            // obey
+            return Some(idx);
+        }
+    }
+    if morale_broken && combat_status >= AI_COMBAT_STATUS_BROKEN {
+        if let Some(idx) = try_pick(18) {
+            // broken behavior
+            return Some(idx);
+        }
+        if let Some(idx) = try_pick(84) {
+            // retreat
+            return Some(idx);
+        }
+    }
+    if low_health_retreat && combat_status >= AI_COMBAT_STATUS_ACTIVE {
+        if let Some(idx) = try_pick(68) {
+            // self_preservation
+            return Some(idx);
+        }
+        if let Some(idx) = try_pick(84) {
+            // retreat
+            return Some(idx);
+        }
+    }
+    if combat_status >= AI_COMBAT_STATUS_ACTIVE {
+        if let Some(idx) = try_pick(29) {
+            // engage
+            return Some(idx);
+        }
+        if let Some(idx) = try_pick(12) {
+            // combat
+            return Some(idx);
+        }
+    }
+    if combat_status >= AI_COMBAT_STATUS_ALERT {
+        if let Some(idx) = try_pick(136) {
+            // alert
+            return Some(idx);
+        }
+        if let Some(idx) = try_pick(29) {
+            // engage fallback
+            return Some(idx);
+        }
+        if let Some(idx) = try_pick(12) {
+            // combat fallback
+            return Some(idx);
+        }
+    }
+    if combat_status >= AI_COMBAT_STATUS_IDLE {
+        if let Some(idx) = try_pick(6) {
+            // guard
+            return Some(idx);
+        }
+    }
+    try_pick(138).or_else(|| try_pick(1)).or_else(|| try_pick(2))
+}
 
 /// Complete 221-entry `g_behavior_names` table traced verbatim from `dll+0x992bc0..0x9932a8`.
 pub const AI_BEHAVIOR_NAMES: [&str; AI_BEHAVIOR_TOTAL_COUNT] = [
@@ -356,5 +525,63 @@ mod tests {
         mask.disable(30); // fight
         assert!(!mask.is_name_enabled("fight"));
         assert_eq!(mask.count_enabled(), 3);
+    }
+
+    #[test]
+    fn behavior_definitions_taxonomy_and_selector_fallbacks() {
+        assert_eq!(BehaviorNodeKind::Impulse as u16, 0);
+        assert_eq!(BehaviorNodeKind::Composite as u16, 1);
+        assert_eq!(BehaviorNodeKind::Action as u16, 2);
+        assert_eq!(
+            AI_BEHAVIOR_IMPULSE_COUNT + AI_BEHAVIOR_COMPOSITE_COUNT + AI_BEHAVIOR_ACTION_COUNT,
+            AI_BEHAVIOR_CONCRETE_DEF_COUNT
+        );
+        for &(idx, name) in &AI_BEHAVIOR_SUBSTATE_DECORATORS {
+            assert_eq!(AI_BEHAVIOR_NAMES[idx as usize], name);
+        }
+        for spec in &AI_COMPOSITE_BEHAVIORS {
+            assert_eq!(AI_BEHAVIOR_NAMES[spec.index as usize], spec.name);
+        }
+
+        // Empty mask returns None.
+        let empty = AiBehaviorMask::default();
+        assert_eq!(select_top_level_behavior(&empty, 3, false, false, false), None);
+
+        // Fallback chains: broken -> retreat, self_preservation -> retreat, engage -> combat, alert -> combat, guard -> idle -> root -> null.
+        let retreat_only = AiBehaviorMask::from_names(&["retreat"]);
+        assert_eq!(
+            select_top_level_behavior(&retreat_only, AI_COMBAT_STATUS_BROKEN, true, false, false),
+            Some(84)
+        );
+        assert_eq!(
+            select_top_level_behavior(&retreat_only, AI_COMBAT_STATUS_ACTIVE, false, true, false),
+            Some(84)
+        );
+
+        let combat_only = AiBehaviorMask::from_names(&["combat"]);
+        assert_eq!(
+            select_top_level_behavior(&combat_only, AI_COMBAT_STATUS_ACTIVE, false, false, false),
+            Some(12)
+        );
+        assert_eq!(
+            select_top_level_behavior(&combat_only, AI_COMBAT_STATUS_ALERT, false, false, false),
+            Some(12)
+        );
+
+        let guard_and_root = AiBehaviorMask::from_names(&["guard", "root"]);
+        assert_eq!(
+            select_top_level_behavior(&guard_and_root, AI_COMBAT_STATUS_IDLE, false, false, false),
+            Some(6)
+        );
+        assert_eq!(
+            select_top_level_behavior(&guard_and_root, AI_COMBAT_STATUS_ASLEEP, false, false, false),
+            Some(1)
+        );
+
+        let null_only = AiBehaviorMask::from_names(&["null"]);
+        assert_eq!(
+            select_top_level_behavior(&null_only, AI_COMBAT_STATUS_ASLEEP, false, false, false),
+            Some(2)
+        );
     }
 }

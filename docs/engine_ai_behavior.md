@@ -3,8 +3,9 @@
 Part of the [engine reference](engine_reference.md). This page documents how
 `HaloSimulation_tag_release.dll` organizes its compiled Reach-era AI runtime:
 the **221-entry behavior tree catalog** (`dll+0x992bc0`, 26 category dividers +
-195 concrete behaviors covering Covenant, UNSC, Flood, Sentinels, Engineers,
-Scarab, Flying, Vehicles, and LOD), character behavior-mask resolution
+195 non-divider entries — 188 concrete `behavior_definition` structs plus 7
+`@`-qualified substate decorators — covering Covenant, UNSC, Flood, Sentinels,
+Engineers, Scarab, Flying, Vehicles, and LOD), character behavior-mask resolution
 (`0x16e470`), all **35 named AI TLS tables and globals** allocated in `ai_initialize`
 (`0x07e5f0`, including `actor` `0xd10` × 96, `squad` `0xec` × 512, `prop` /
 `prop_ref`, `stimulus-data` / `stimulus-ref`, `task records` `0x2ee00` B, and
@@ -17,7 +18,7 @@ functions. It complements [AI pathfinding](engine_ai_pathfinding.md) and
 | Subsystem | AI behavior catalog (`0x992bc0`, 221 entries), character behavior mask resolver (`0x16e470`), `ai_initialize` (`0x07e5f0`, 35 TLS tables/globals), `ai_reset` (`0x07ff1e`), and AI combat/prop/task runtime (`0x09f1ca`, `0x0a1920`, `0x0d1430`, `0x0e9ff0`) |
 | Tag data | `char` (character definition + behavior list at `+0x50`), `scnr` squads / squad groups / objectives / tasks / firing positions / flocks, `aigl` (AI globals), `styl` (style behavior mask) |
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/ai/` (`rvas.rs`, `behaviors.rs`, `tables.rs`) |
+| Our code | `crates/blam-sim/src/ai/` (`rvas.rs`, `behaviors.rs`, `command_scripts.rs`, `tables.rs`) |
 | Tools | `cargo test -p blam-sim` |
 | Status | Full CU4 static trace of all 221 behavior entries & 26 category dividers (`0x992bc0..0x9932a8`), `character_resolve_behavior_tree` (`0x16e470`, 256-bit mask), all 35 named AI TLS structures & exact TLS offsets from `0x07e5f0`, key AI runtime entry points, and the AI/command-script HaloScript audit (421 live / 30 stubbed, 73 backed globals); clean-room Rust model implemented and unit-tested in `crates/blam-sim`. |
 
@@ -30,8 +31,9 @@ the rest and has not been tested on its own.
 ## The idea in one paragraph
 
 Every AI actor (`TLS+0x28`, `0xd10` B, max 96) evaluates a compiled **221-slot
-behavior tree** (`dll+0x992bc0..0x9932a8`: 26 category dividers and 195 concrete
-behaviors, from `root`, `engage`, `fight`, `melee_charge`, and `retreat`
+behavior tree** (`dll+0x992bc0..0x9932a8`: 26 category dividers and 195
+non-divider entries — 188 concrete definitions plus 7 `@`-substate decorators —
+from `root`, `engage`, `fight`, `melee_charge`, and `retreat`
 through full `VEHICLE`, `SWARMS`, `PUREFORMS`, `SCARAB`, `FLYING`, and `LOD`
 subtrees) filtered per `char` tag by a **256-bit (`32`-byte) behavior enable
 mask** resolved at `0x16e470` **[traced]**. All 35 named AI runtime tables —
@@ -57,7 +59,8 @@ HaloScript functions** **[traced]**.
   `SWARMS` (5), `COMBATFORMS` (2), `SENTINELS` (2), `ENGINEER` (7),
   `PUREFORMS` (18), `SCARAB` (7), `FLYING` (10), `LOD` (3), `ATOMS` (1),
   `ACTIVITIES` (3), and `SPECIAL` (7) — **26** `------*------` divider headers
-  plus **195** concrete behaviors = **221 (`0xdd`)** total entries **[traced]**.
+  plus **195** non-divider entries (**188** concrete definitions + **7**
+  `@`-qualified substate decorators) = **221 (`0xdd`)** total entries **[traced]**.
 - **Task status and evaluator constants (`0x97ca20..0x97ca28`)**: backed HS
   globals expose 5 task statuses (`never`, `occupied`, `empty`, `inactive`,
   `exhausted`) and 3 evaluator combination modes (`preference`, `avoidance`,
@@ -81,10 +84,15 @@ HaloScript functions** **[traced]**.
 |---|---|---|
 | `0x007e5f0` | `ai_initialize` (`6,363` B): constructs all 35 named AI TLS data arrays and gamestate global blocks in sequence. | traced |
 | `0x007ff1e` | `ai_reset_for_new_map` (`3,273` B): clears and re-initializes AI tables for a new scenario/round. | traced |
-| `0x0992bc0` | `g_behavior_names[221]`: pointer table (`0x992bc0..0x9932a8`, `0xdd` entries) of all 26 category dividers and 195 concrete AI behaviors. | traced |
+| `0x0992bc0` | `g_behavior_names[221]`: pointer table (`0x992bc0..0x9932a8`, `0xdd` entries) of all 26 category dividers and 195 non-divider behavior entries (188 concrete definitions + 7 `@`-substate decorators). | traced |
+| `0x0993320` | `g_behavior_definitions[221]`: `221 × 0x18`-byte descriptor table (`+0x00` definition ptr, `+0x08` datum size & flags, `+0x0c` default-enabled flag, `+0x10` min combat status): 81 impulses (`btype=0`), 27 composites (`btype=1`), 80 leaf actions (`btype=2`), 7 `@`-substate decorators (null ptr), 26 dividers. | traced |
 | `0x099e858` | Descriptor wrapper referencing `g_behavior_names` (`0x992bc0`). | traced |
 | `0x016e470` | `character_resolve_behavior_tree` (`933` B): scans `char_tag+0x50` (`stride 0x20`) against all 221 (`0xdd`) entries of `0x992bc0` to build a 256-bit (`32`-byte) behavior enable mask. | traced |
 | `0x01f7950` | `hs_autocomplete_behaviors`: iterates all 221 (`0xdd`) entries of `0x992bc0` for console/script behavior-name completion. | traced |
+| `0x07d5080` | `cs_atom` metadata table (`33 × 12` B for opcodes `0..=0x20`): `{ opcode, channel (0..=3), movement_lock_flag }`. | traced |
+| `0x008e7a0` | `cs_push_atom(cs_index, opcode, blocking)`: validates `opcode <= 0x20`, maps channel `0..=3` via `0x7d5080`, and writes a `0x2c`-byte `cs_atom` slot at `cs_script_data + 0x24 + ch * 0x2c`. | traced |
+| `0x008e990` / `0x008ea50` | `cs_alloc_script` (prepend) and `cs_queue_script` (append) linking `0x1ec`-byte `command scripts` (`TLS+0x88`) onto `actor+0xcf0`. | traced |
+| `0x0098438` | Command-script execution switch jump table dispatched at `0x097e70`. | traced |
 | `0x009f1ca` / `0x00a1920` | Core AI actor/combat evaluation loops (`4,328` B and `8,848` B — largest AI function in CU4). | traced |
 | `0x00d1430` / `0x00e9ff0` | AI vehicle/movement solver (`5,620` B) and prop/perception/task evaluator (`6,388` B). | traced |
 | `0x0ff3108` / `0x0ff310c` / `0x0ff3110` | Backed HS context globals `ai_current_actor`, `ai_current_squad`, and `ai_current_performance`. | traced |
@@ -195,12 +203,23 @@ Across `hs_function_table` (`0x81ba20`) and `hs_external_globals` (`0x7ee540`)
 The clean-room Rust model lives in `crates/blam-sim/src/ai/`:
 
 - `rvas.rs`: verified CU4 RVAs for `ai_initialize`, `ai_reset_for_new_map`,
-  `g_behavior_names[221]`, `character_resolve_behavior_tree`, core AI loops,
-  and backed AI HS globals.
+  `g_behavior_names[221]` (`0x992bc0`), `g_behavior_definitions[221]`
+  (`0x993320`), `character_resolve_behavior_tree`, core AI loops, command-script
+  atom helpers (`0x7d5080`, `0x08e7a0`, `0x08e990`, `0x08ea50`), and backed AI
+  HS globals.
 - `behaviors.rs`: complete 221-entry `AI_BEHAVIOR_NAMES` array (`0x992bc0`),
-  `is_behavior_category_header`, `find_behavior_index`, `AiBehaviorMask`
-  (256-bit `[u64; 4]` mask matching `0x16e470`), `AiTaskStatus`, and
-  `AiEvaluatorMode`.
+  `g_behavior_definitions` (`0x993320`) taxonomy (`188` concrete definitions:
+  `81` impulses `btype=0`, `27` composites `btype=1`, `80` leaf actions
+  `btype=2`, plus `7` `@`-qualified substate decorators with null definition
+  pointers and `26` category dividers) **[traced]**, `AI_COMPOSITE_BEHAVIORS`,
+  `select_top_level_behavior`, `AiBehaviorMask` (256-bit `[u64; 4]` mask
+  matching `0x16e470`), `AiTaskStatus`, and `AiEvaluatorMode`.
+- `command_scripts.rs`: exact CU4 `0x1ec`-byte `cs_script_data` offsets
+  (`TLS+0x88`), `33`-entry `CS_ATOM_SPECS` (`0..=0x20` from `0x7d5080`),
+  `#[repr(C)] CsAtomSlot` (`0x2c` B across 4 parallel channels at `+0x24`,
+  `+0x50`, `+0x7c`, `+0xa8`), and executable `CommandScriptState` (`cs_push_atom`
+  `0x08e7a0` blocking/non-blocking semantics, duration countdown, and
+  `cs_abort_on_*` triggers) **[traced]**.
 - `tables.rs`: complete 35-entry `AiTlsTableSpec` catalog (`AI_TLS_TABLE_SPECS`)
   with exact element/block sizes, capacities, and verified TLS offsets from `0x07e5f0`.
 
@@ -212,22 +231,39 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Per-behavior runtime decision callback table (`g_behavior_definitions`)**:
-  we traced all 221 behavior names (`0x992bc0`), category boundaries, and the
-  256-bit character mask (`0x16e470`), not the separate per-node `decide`/`perform`
-  function-pointer table linking each of the 195 concrete behaviors to its C++
-  implementation. *Why it matters:* stepping full Halo AI behavior trees in
-  clean-room Rust. *How to settle:* follow callers of `0x16e470` and trace
-  how `0x0a1920` (`8,848` B) indexes the 256-bit behavior mask on `actor_datum`.
-- **Command-script atom opcode table inside `command scripts` (`TLS+0x88`)**:
-  we mapped the `0x1ec`-byte command-script block and all live `cs_*` HS
-  functions, not the internal enum of queued `cs_atom` opcodes. *Why it matters:*
-  serializing/replaying scripted Covenant dropship sequences. *How to settle:*
-  inspect `cs_go_to` and `cs_play_sound` (`0x1d5320`) evaluators writing into
-  `TLS+0x88`.
+- **Per-behavior C++ callback bodies across all 188 concrete entries in
+  `g_behavior_definitions` (`0x993320`)**: we traced the full `221 × 0x18`-byte
+  descriptor table (`0x993320`: `+0x00` definition pointer, `+0x08` datum size
+  & flags, `+0x0c` default-enabled flag, `+0x10` min combat status), confirmed
+  the exact 81 impulse / 27 composite / 80 leaf action / 7 `@`-substate
+  decorator / 26 divider split, and extracted parent links (`+0x30`) and
+  callback pointers (`+0x10..+0x28`) **[traced]**, leaving individual
+  leaf-action C++ implementations (e.g., grenade-throw trajectory heuristics) to
+  be ported on demand. *Why it matters:* matching edge-case Legendary combat
+  timing in headless campaign runs. *How to settle:* trace individual leaf
+  callbacks from `0x993320` as specific encounters require them.
+- **Unmapped `cs_atom` opcodes (`0x0d`, `0x11`, `0x16`, `0x1f`, `0x20`)**: we
+  traced the full `33`-entry `0x7d5080` channel/lock table (`4` parallel
+  `0x2c`-byte slots at `+0x24/+0x50/+0x7c/+0xa8`), `cs_push_atom` (`0x08e7a0`),
+  and `28` of `33` opcode-to-`cs_*` evaluator mappings (`0x00` `cs_pause`,
+  `0x01..=0x07` ground movement, `0x08` `cs_grenade`, `0x09` `cs_use_equipment`,
+  `0x0a` `cs_go_to_vehicle`, `0x0b..=0x0c` jump, `0x0e` `cs_action`, `0x0f`
+  `cs_vocalize`, `0x10` `cs_die`, `0x12..=0x15` fly, `0x17` `cs_approach`,
+  `0x18` `cs_deploy_turret`, `0x19` `cs_custom_animation`, `0x1a`
+  `cs_play_sound`, `0x1b..=0x1c` melee/smash, `0x1d..=0x1e` swarm) **[traced]**,
+  leaving 5 internal/rare opcodes without direct `cs_*` HS callers. *Why it
+  matters:* complete serialization of rare command-script states. *How to
+  settle:* inspect the `cs_atom` performer switch in `0x08f000..0x098438` for
+  those 5 cases.
 
 ## History
 
+- **2026-12-05 (update)**: Settled `g_behavior_definitions` (`0x993320`, `221 ×
+  0x18` B: 81 impulses, 27 composites, 80 leaf actions, 7 `@`-substate
+  decorators, 26 dividers) and the 33-opcode, 4-channel `cs_atom` command-script
+  table (`0x7d5080`, `0x08e7a0`, `0x2c`-byte slots at `+0x24/+0x50/+0x7c/+0xa8`
+  inside `0x1ec`-byte `cs_script_data`) **[traced]**; added `ai::command_scripts`
+  and `select_top_level_behavior`.
 - **2026-12-05**: Full CU4 static trace of all 221 AI behaviors & 26 category
   headers (`0x992bc0..0x9932a8`), `character_resolve_behavior_tree` (`0x16e470`),
   all 35 named AI TLS structures and offsets in `ai_initialize` (`0x07e5f0`), core AI
