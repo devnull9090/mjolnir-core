@@ -765,8 +765,12 @@ fn placements<'c>(
                 }
             }
             if let Some(model) = object_model(cache, &object, &mut notes) {
-                if let Some(record) = render.model(&model, object.name(), group, scale)? {
+                let jmad = object_jmad(cache, &object);
+                if let Some(record) = render.model(&model, jmad.as_ref(), object.name(), group, scale)? {
                     entry["model"] = record["gltf"].clone();
+                    if record["skeletal"].as_bool().unwrap_or(false) {
+                        entry["skeletal"] = json!(true);
+                    }
                 }
             }
             if let Some(turn) = &turn {
@@ -802,7 +806,7 @@ fn placements<'c>(
     // out around the map. (sky: render model ref at 0x00.)
     if let Some(sky) = root.block(0x08, 0x08).get(0).and_then(|s| follow(cache, s, 0x00, &mut notes)) {
         if let Some(model) = follow(cache, sky.root, 0x00, &mut notes) {
-            if let Some(record) = render.model(&model, sky.name(), "sky", 1.0)? {
+            if let Some(record) = render.model(&model, None, sky.name(), "sky", 1.0)? {
                 let mut entry = json!({
                     "kind": "sky", "asset": sky.name(), "tag_class": "sky", "model": record["gltf"],
                     "skeletal": false, "origin_offset": [0.0, 0.0, 0.0], "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
@@ -1062,6 +1066,13 @@ fn object_lights(cache: &Cache, object: &Tag<'_>, scale: f32) -> Vec<Value> {
         }
     }
     out
+}
+
+/// A placed object's animation graph: object +0x34 (`hlmt`), whose `jmad` ref
+/// sits at +0x10.
+fn object_jmad<'a>(cache: &'a Cache, object: &Tag<'a>) -> Option<Tag<'a>> {
+    let hlmt = object.root.tagref(0x34).and_then(|r| cache.follow(r))?;
+    hlmt.root.tagref(0x10).and_then(|r| cache.follow(r))
 }
 
 /// A placed object's render model: object +0x34 the model (`hlmt`), whose

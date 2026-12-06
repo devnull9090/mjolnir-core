@@ -16,7 +16,7 @@ use crate::ir::scene::{
     AnimationAndDeviceIr, AnimationClipHintIr, AudioSummaryIr, BspIr, CoordinateContract,
     DecalSummaryIr, FogIr, FogKind, LightingIr, LightmapEncoding, LumenBridgeHints,
     LumenLightHintIr, ModelIr, PcgScatterHint, PhysicsHintIr, PlacementSummaryIr, SkyIr, SunIr,
-    WorldBounds,
+    TriggerVolumeIr, WorldBounds,
 };
 use crate::ir::{RenderTargetMode, StagedLevelIr, IR_FILENAME, IR_SCHEMA_VERSION};
 use crate::Error;
@@ -1044,6 +1044,36 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         })
         .collect();
 
+    let trigger_volumes: Vec<TriggerVolumeIr> = placement["trigger_volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            let name = v["name"].as_str()?.to_string();
+            let pos_wu = f64_arr3(&v["position"]).or_else(|| f64_arr3(&v["pos_wu"]))?;
+            let forward = f64_arr3(&v["forward"])?;
+            let up = f64_arr3(&v["up"])?;
+            let extents_wu = f64_arr3(&v["extents"]).or_else(|| f64_arr3(&v["extents_wu"]))?;
+            if !(pos_wu.iter().all(|c| c.is_finite())
+                && forward.iter().all(|c| c.is_finite())
+                && up.iter().all(|c| c.is_finite())
+                && extents_wu.iter().all(|c| c.is_finite()))
+            {
+                return None;
+            }
+            Some(TriggerVolumeIr {
+                name,
+                pos_wu,
+                forward,
+                up,
+                extents_wu,
+                object_name: v["object_name"].as_i64().unwrap_or(-1) as i16,
+                is_kill: v["is_kill"].as_bool().unwrap_or(false),
+                is_safe: v["is_safe"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect();
+
     Ok(StagedLevelIr {
         schema_version: IR_SCHEMA_VERSION,
         generator: concat!("blam-cache ir ", env!("CARGO_PKG_VERSION")).to_string(),
@@ -1067,6 +1097,7 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         physics,
         lumen_lights,
         animation_clips,
+        trigger_volumes,
         notes,
     })
 }

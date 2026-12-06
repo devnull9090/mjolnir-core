@@ -2775,6 +2775,84 @@ def apply_flux_water_hints(level, decor, ir):
     return True
 
 
+def staged_trigger_volumes(placement, to_ue, include_kill_safe=False):
+    """Convert staged world-space scenario trigger volumes (Halo wu, Blam axes;
+    proven in halo3.dll 0x18016f55c) into `blam.trigger_volumes` entries.
+    Excludes object-attached volumes, kill/safe volumes (unless requested),
+    degenerate orthonormal bases, and folded-name duplicates (matching
+    `crates/blam-cli/src/level.rs` trigger volume lookup)."""
+    out, seen = [], set()
+    for v in placement.get("trigger_volumes") or []:
+        if not isinstance(v, dict):
+            continue
+        if int(v.get("object_name", -1)) >= 0:
+            continue
+        if not include_kill_safe and (v.get("is_kill") or v.get("is_safe")):
+            continue
+        name = str(v.get("name") or "").strip()
+        folded = re.sub(r"[\s-]", "_", name.lower())
+        if not folded or folded in seen:
+            continue
+        pos = v.get("position") or v.get("pos_wu")
+        fwd = v.get("forward")
+        up = v.get("up")
+        ext = v.get("extents") or v.get("extents_wu")
+        if not (pos and fwd and up and ext and len(pos) == 3 and len(fwd) == 3 and len(up) == 3 and len(ext) == 3):
+            continue
+        if not all(math.isfinite(float(c)) for c in (*pos, *fwd, *up, *ext)):
+            continue
+        if any(float(c) <= 0.0 for c in ext):
+            continue
+        fx, fy, fz = (float(c) for c in fwd)
+        ux, uy, uz = (float(c) for c in up)
+        flen = math.sqrt(fx * fx + fy * fy + fz * fz)
+        ulen = math.sqrt(ux * ux + uy * uy + uz * uz)
+        if flen < 1e-6 or ulen < 1e-6:
+            continue
+        fx, fy, fz = fx / flen, fy / flen, fz / flen
+        ux, uy, uz = ux / ulen, uy / ulen, uz / ulen
+        # Reject collinear forward/up basis (`|cross(fwd, up)| < 1e-6`).
+        cx, cy, cz = fy * uz - fz * uy, fz * ux - fx * uz, fx * uy - fy * ux
+        if math.sqrt(cx * cx + cy * cy + cz * cz) < 1e-6:
+            continue
+        seen.add(folded)
+        out.append({
+            "name": name,
+            "pos": to_ue([float(c) for c in pos]),
+            "forward": [round(fx, 6), round(fy, 6), round(fz, 6)],
+            "up": [round(ux, 6), round(uy, 6), round(uz, 6)],
+            "extents": [float(c) for c in ext],
+        })
+    return out
+
+
+def wire_h3_script(level, staging, placement, out_level_path, code, spec):
+    """Wire a staged or user-provided Halo 3 `.hsc` script into `blam.script`
+    next to `out_level_path`, enabling `blam.clear.scripts`. Raises
+    `FileNotFoundError` if an explicit script path does not exist."""
+    import shutil
+    if spec == "auto":
+        rel = (placement.get("h3_scripts") or {}).get("hsc")
+        src = os.path.join(staging, rel) if rel else None
+        if not src or not os.path.isfile(src):
+            print("warning: --h3-script auto found no staged scripts/<map>.hsc; skipping blam.script", file=sys.stderr)
+            return None
+    else:
+        src = spec
+        if not src or not os.path.isfile(src):
+            raise FileNotFoundError(f"Halo 3 script not found: {src}")
+    script_name = f"{code.lower()}.hsc"
+    dst_dir = os.path.dirname(os.path.abspath(out_level_path))
+    os.makedirs(dst_dir, exist_ok=True)
+    dst = os.path.join(dst_dir, script_name)
+    if os.path.abspath(src) != os.path.abspath(dst):
+        shutil.copyfile(src, dst)
+    blam = level["blam"]
+    blam["script"] = script_name
+    blam.setdefault("clear", {})["scripts"] = True
+    return script_name
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("staging")
@@ -2828,6 +2906,10 @@ def main():
     ap.add_argument("--pcg-out", help="directory to export offline Editor PCG decorator candidates & request.json")
     ap.add_argument("--flux-water", action="store_true",
                     help="apply opt-in Fluid Flux / ocean water hints from stage_ir.json when water shaders exist")
+    ap.add_argument("--h3-script",
+                    help="wire a Halo 3 .hsc script into blam.script ('auto' uses staged scripts/<map>.hsc, or pass a .hsc path)")
+    ap.add_argument("--include-trigger-volumes", action="store_true",
+                    help="opt-in: emit staged world-space trigger volumes into blam.trigger_volumes (implied by --h3-script)")
     a = ap.parse_args()
     global NO_SUN_MASK
     NO_SUN_MASK = bool(a.no_sun_mask)
@@ -3417,6 +3499,18 @@ def main():
     if a.pcg_out:
         n_pcg, cand_path, req_path = export_pcg_candidates(a.pcg_out, name, placement, delta, stage_ir)
         print(f"  ue5 pcg: {n_pcg} decorator candidate(s) -> {cand_path} ({req_path})")
+    if a.h3_script or a.include_trigger_volumes:
+        tvs = staged_trigger_volumes(placement, to_ue)
+        if tvs:
+            level["blam"]["trigger_volumes"] = tvs
+            print(f"  trigger volumes: {len(tvs)} staged volume(s) -> blam.trigger_volumes")
+    if a.h3_script:
+        try:
+            wired = wire_h3_script(level, a.staging, placement, a.out, a.code or name, a.h3_script)
+        except FileNotFoundError as exc:
+            sys.exit(str(exc))
+        if wired:
+            print(f"  h3 script: {wired} -> blam.script")
     with open(a.out, "w") as f:
         json.dump(level, f, indent=2)
         f.write("\n")

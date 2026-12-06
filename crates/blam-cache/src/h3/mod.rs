@@ -21,6 +21,7 @@ pub mod lighting;
 pub mod model;
 pub mod phantom;
 pub mod scenario;
+pub mod script;
 pub mod shader;
 pub mod sky;
 pub mod sound;

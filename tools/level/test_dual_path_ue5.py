@@ -592,6 +592,61 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
         self.assertIn("H2LinearRefl > 0.5", mat_src)
         self.assertIn("0.376471", mat_src)
 
+    def test_batch4_h3_trigger_volumes_and_script_wiring(self):
+        import gen_ce_level
+
+        to_ue = lambda p: [round(p[0] * 304.8, 1), round(-p[1] * 304.8, 1), round(p[2] * 304.8, 1)]
+        placement = {
+            "trigger_volumes": [
+                {"name": "tv_turret_north0", "object_name": -1, "forward": [2.0, 0.0, 0.0],
+                 "up": [0.0, 0.0, 3.0], "position": [10.0, 2.0, 1.0], "extents": [5.0, 6.0, 4.0],
+                 "is_kill": False, "is_safe": False},
+                # Object-attached volume must be skipped for world-space `blam.trigger_volumes`.
+                {"name": "attached_tv", "object_name": 3, "forward": [1.0, 0.0, 0.0],
+                 "up": [0.0, 0.0, 1.0], "position": [0.0, 0.0, 0.0], "extents": [1.0, 1.0, 1.0]},
+                # Kill volume must be excluded from plain blam.trigger_volumes by default.
+                {"name": "kill_safety_net", "object_name": -1, "forward": [1.0, 0.0, 0.0],
+                 "up": [0.0, 0.0, 1.0], "position": [0.0, 0.0, -50.0], "extents": [100.0, 100.0, 5.0],
+                 "is_kill": True, "is_safe": False},
+                # Degenerate (zero or collinear) basis must be rejected.
+                {"name": "bad_zero_fwd", "object_name": -1, "forward": [0.0, 0.0, 0.0],
+                 "up": [0.0, 0.0, 1.0], "position": [0.0, 0.0, 0.0], "extents": [1.0, 1.0, 1.0]},
+                {"name": "bad_collinear", "object_name": -1, "forward": [0.0, 0.0, 1.0],
+                 "up": [0.0, 0.0, -1.0], "position": [0.0, 0.0, 0.0], "extents": [1.0, 1.0, 1.0]},
+                # Folded-name duplicate (spaces/hyphens/case matching blam-cli) must be deduplicated.
+                {"name": "TV-Turret North0", "object_name": -1, "forward": [1.0, 0.0, 0.0],
+                 "up": [0.0, 0.0, 1.0], "position": [0.0, 0.0, 0.0], "extents": [2.0, 2.0, 2.0]},
+            ],
+            "h3_scripts": {"hsc": "scripts/shrine.hsc"},
+        }
+        tvs = gen_ce_level.staged_trigger_volumes(placement, to_ue)
+        self.assertEqual(len(tvs), 1)
+        self.assertEqual(tvs[0]["name"], "tv_turret_north0")
+        self.assertEqual(tvs[0]["pos"], [3048.0, -609.6, 304.8])
+        self.assertEqual(tvs[0]["forward"], [1.0, 0.0, 0.0])
+        self.assertEqual(tvs[0]["up"], [0.0, 0.0, 1.0])
+        self.assertEqual(tvs[0]["extents"], [5.0, 6.0, 4.0])
+        self.assertEqual(len(gen_ce_level.staged_trigger_volumes(placement, to_ue, include_kill_safe=True)), 2)
+
+        with tempfile.TemporaryDirectory() as td:
+            staging = Path(td) / "stage"
+            (staging / "scripts").mkdir(parents=True)
+            (staging / "scripts" / "shrine.hsc").write_text("(script startup test_main (print \"ok\"))\n", encoding="utf-8")
+            out_level = Path(td) / "out" / "level.json"
+            level = {"blam": {"clear": {}}}
+            wired = gen_ce_level.wire_h3_script(level, str(staging), placement, str(out_level), "SHR", "auto")
+            self.assertEqual(wired, "shr.hsc")
+            self.assertEqual(level["blam"]["script"], "shr.hsc")
+            self.assertTrue(level["blam"]["clear"]["scripts"])
+            self.assertTrue((Path(td) / "out" / "shr.hsc").is_file())
+            with self.assertRaises(FileNotFoundError):
+                gen_ce_level.wire_h3_script(level, str(staging), placement, str(out_level), "SHR", str(Path(td) / "missing.hsc"))
+            self.assertIsNone(gen_ce_level.wire_h3_script(level, str(staging), {}, str(out_level), "SHR", "auto"))
+
+        # Verify default classic invocation does not emit trigger_volumes unless opted in.
+        gen_src = (REPO / "tools/level/gen_ce_level.py").read_text(encoding="utf-8")
+        self.assertIn("if a.h3_script or a.include_trigger_volumes:", gen_src)
+
 
 if __name__ == "__main__":
     unittest.main()

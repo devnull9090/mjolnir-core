@@ -42,6 +42,8 @@ pub struct Model {
     /// Each material's shader tag (a datum), by material index.
     pub materials: Vec<Option<u32>>,
     pub pieces: Vec<Piece>,
+    /// Render model skeleton nodes (`mode + 0x30`, stride `0x60`) in Halo local space.
+    pub nodes: Vec<crate::h2::render::GltfJoint>,
     pub notes: Vec<String>,
 }
 
@@ -88,6 +90,16 @@ pub fn read(cache: &mut Cache, mode: u32) -> Result<Model, Error> {
     let mut notes = Vec::new();
     let meshes = geometry::meshes(root.at(0x64), &view, &mut notes)?;
     let materials = root.block(0x48, 0x24).iter().map(|m| m.tagref(0).map(|t| t.datum())).collect();
+    let nodes: Vec<crate::h2::render::GltfJoint> = root
+        .block(0x30, 0x60)
+        .iter()
+        .map(|n| crate::h2::render::GltfJoint {
+            name: n.sid(0x00).to_string(),
+            parent: n.i16(0x04),
+            t: n.vec3(0x0C),
+            r: crate::h2::door::norm([n.f32(0x18), n.f32(0x1C), n.f32(0x20), n.f32(0x24)]),
+        })
+        .collect();
     let poses = node_poses(root);
     let mut pieces = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -117,7 +129,7 @@ pub fn read(cache: &mut Cache, mode: u32) -> Result<Model, Error> {
     if placements.count > 0 && instanced < meshes.len() {
         notes.push(format!("{} instance placement(s) on meshes from {instanced} not drawn", placements.count));
     }
-    Ok(Model { meshes, materials, pieces, notes })
+    Ok(Model { meshes, materials, pieces, nodes, notes })
 }
 
 #[cfg(test)]

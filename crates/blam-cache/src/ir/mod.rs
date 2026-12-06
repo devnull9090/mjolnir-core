@@ -39,7 +39,7 @@ pub use scene::{
     AnimationAndDeviceIr, AnimationClipHintIr, AudioSummaryIr, BspIr, CoordinateContract,
     DecalSummaryIr, FogIr, FogKind, LightingIr, LightmapEncoding, LumenBridgeHints,
     LumenLightHintIr, ModelIr, PcgScatterHint, PhysicsHintIr, PlacementSummaryIr, SkyIr, SunIr,
-    WorldBounds,
+    TriggerVolumeIr, WorldBounds,
 };
 pub use validate::{validate_ir, validate_staging_dir, Diagnostic, Severity, ValidationReport};
 
@@ -94,5 +94,7 @@ pub struct StagedLevelIr {
     pub lumen_lights: Vec<LumenLightHintIr>,
     #[serde(default)]
     pub animation_clips: Vec<AnimationClipHintIr>,
+    #[serde(default)]
+    pub trigger_volumes: Vec<TriggerVolumeIr>,
     pub notes: Vec<String>,
 }

@@ -227,3 +227,19 @@ pub struct AnimationClipHintIr {
     pub motion_kind: String,
     pub instance_count: usize,
 }
+
+/// Box trigger volume extracted from scenario `trigger_volumes` (Halo wu, Blam axes).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriggerVolumeIr {
+    pub name: String,
+    pub pos_wu: [f64; 3],
+    pub forward: [f64; 3],
+    pub up: [f64; 3],
+    pub extents_wu: [f64; 3],
+    #[serde(default)]
+    pub object_name: i16,
+    #[serde(default)]
+    pub is_kill: bool,
+    #[serde(default)]
+    pub is_safe: bool,
+}

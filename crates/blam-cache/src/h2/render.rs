@@ -1755,7 +1755,73 @@ pub(crate) struct Prim {
     /// Each vertex's model node (the section's node map applied), when the
     /// model has more than one node (`_NODE`: a door's moving parts).
     pub(crate) node: Vec<[f32; 1]>,
+    /// Per-vertex glTF 2.0 skinning (`JOINTS_0` `UNSIGNED_BYTE VEC4` and
+    /// `WEIGHTS_0` normalized `UNSIGNED_BYTE VEC4` summing to 255). Empty for
+    /// unskinned meshes (BSP, sky, decorators).
+    pub(crate) joints: Vec<[u8; 4]>,
+    pub(crate) weights: Vec<[u8; 4]>,
     pub(crate) indices: Vec<u32>,
+}
+
+/// Normalize 4 uint8 skin weights so they sum to 255 (`1.0` in glTF 2.0
+/// `WEIGHTS_0` normalized `UNSIGNED_BYTE`), clamping joint indices to
+/// `< joint_count` (or 0 when `joint_count == 0`).
+pub(crate) fn normalize_skin(joints: [u8; 4], weights: [u8; 4], joint_count: usize) -> ([u8; 4], [u8; 4]) {
+    let max_j = joint_count.saturating_sub(1).min(255) as u8;
+    let mut j = joints.map(|idx| idx.min(max_j));
+    let sum: u32 = weights.iter().map(|&w| w as u32).sum();
+    if sum == 0 {
+        return ([j[0], 0, 0, 0], [255, 0, 0, 0]);
+    }
+    let mut w = [0u8; 4];
+    let mut rem = 255i32;
+    let mut best = 0usize;
+    for k in 0..4 {
+        if weights[k] == 0 {
+            j[k] = 0;
+            continue;
+        }
+        let scaled = ((weights[k] as u32 * 255 + sum / 2) / sum).min(255) as i32;
+        w[k] = scaled as u8;
+        rem -= scaled;
+        if weights[k] >= weights[best] {
+            best = k;
+        }
+    }
+    w[best] = (w[best] as i32 + rem).clamp(0, 255) as u8;
+    // glTF 2.0: any lane whose final quantized weight is 0 must carry joint index 0.
+    for k in 0..4 {
+        if w[k] == 0 {
+            j[k] = 0;
+        }
+    }
+    (j, w)
+}
+
+/// Convert a Halo Z-up unit quaternion `(x, y, z, w)` to glTF Y-up
+/// `(x, z, -y, w)`. Because `P(x, y, z) = (x, z, -y)` is a proper rotation
+/// (`det(P) = +1`), similarity conjugation `P * R(q) * P^-1` maps the axis
+/// vector directly by `P`.
+pub(crate) fn halo_to_gltf_quat(q: [f32; 4]) -> [f32; 4] {
+    crate::h2::door::norm([q[0], q[2], -q[1], q[3]])
+}
+
+/// Skeleton joint node in Halo local coordinates (parent-relative translation
+/// in Halo wu, unit rotation quaternion `(x, y, z, w)`).
+#[derive(Debug, Clone)]
+pub struct GltfJoint {
+    pub name: String,
+    pub parent: i16,
+    pub t: [f32; 3],
+    pub r: [f32; 4],
+}
+
+/// Decoded animation clip ready to embed into a glTF 2.0 `animations` array.
+#[derive(Debug, Clone)]
+pub(crate) struct GltfClip {
+    pub(crate) name: String,
+    pub(crate) fps: f32,
+    pub(crate) frames: Vec<Vec<crate::h2::door::NodePose>>,
 }
 
 /// A frame placing definition-space geometry in the world.
@@ -1803,9 +1869,11 @@ impl Prim {
         base_scale: [f32; 2],
         uv1: Option<[f32; 2]>,
         incident: Option<&[[f32; 3]]>,
+        joint_count: usize,
     ) {
         let tris = section.triangles(part);
         let mut remap: BTreeMap<u32, u32> = BTreeMap::new();
+        let map_node = |local: u8| -> u8 { section.node_map.get(local as usize).copied().unwrap_or(local) };
         for t in tris {
             for i in t {
                 let next = self.positions.len() as u32;
@@ -1824,8 +1892,20 @@ impl Prim {
                     self.uv0.push([v.uv[0] * base_scale[0], v.uv[1] * base_scale[1]]);
                     self.uv1.push(uv1.unwrap_or(v.lightmap_uv));
                     self.order.push(i);
-                    let local = section.vertex_nodes.get(i as usize).copied().unwrap_or(0) as usize;
-                    self.node.push([section.node_map.get(local).copied().unwrap_or(local as u8) as f32]);
+                    let local = section.vertex_nodes.get(i as usize).copied().unwrap_or(0);
+                    let mapped = map_node(local);
+                    self.node.push([mapped as f32]);
+                    if joint_count > 0 {
+                        let (raw_j, raw_w) = section
+                            .skin
+                            .get(i as usize)
+                            .copied()
+                            .map(|(jj, ww)| (jj.map(map_node), ww))
+                            .unwrap_or(([mapped, 0, 0, 0], [255, 0, 0, 0]));
+                        let (nj, nw) = normalize_skin(raw_j, raw_w, joint_count);
+                        self.joints.push(nj);
+                        self.weights.push(nw);
+                    }
                     self.incident.push(match incident.and_then(|inc| inc.get(i as usize)) {
                         Some(&world) => to_gltf(world),
                         None if section.has_incident => to_gltf(frame.dir(v.incident)),
@@ -2086,7 +2166,7 @@ impl<'c> Renderer<'c> {
                 if !prims.contains_key(&key) {
                     order.push(key);
                 }
-                prims.entry(key).or_default().add(section, part, frame, shaders[s].base_scale, uv1, incident);
+                prims.entry(key).or_default().add(section, part, frame, shaders[s].base_scale, uv1, incident, 0);
             }
         };
         for (i, c) in sbsp.root.block(0x9C, 0xB0).iter().enumerate() {
@@ -2207,7 +2287,7 @@ impl<'c> Renderer<'c> {
     /// lighting suffix). Returns the manifest's model
     /// record (`gltf` relative to the staging), or `None` when the model has
     /// no drawable geometry.
-    pub fn model(&mut self, mode: &Tag<'c>, object: &str, class: &str, scale: f32) -> Result<Option<Value>, Error> {
+    pub fn model(&mut self, mode: &Tag<'c>, jmad: Option<&Tag<'c>>, object: &str, class: &str, scale: f32) -> Result<Option<Value>, Error> {
         let rel = format!("models/{}{}__{class}.gltf", sanitize(object), crate::h2::stage::scale_suffix(scale));
         if let Some(done) = self.models.get(&rel) {
             return Ok(done.clone());
@@ -2218,6 +2298,19 @@ impl<'c> Renderer<'c> {
         // 0x08), sections 0x24 (0x5C: u32 classification, the section info
         // from 0x04, geometry block info at 0x38), nodes 0x48, materials
         // 0x60 (0x20: old shader ref, shader ref at 0x08).
+        let joints: Vec<GltfJoint> = if class == "sky" {
+            Vec::new()
+        } else {
+            root.block(0x48, 0x60)
+                .iter()
+                .map(|n| GltfJoint {
+                    name: n.sid(0x00).to_string(),
+                    parent: n.i16(0x04),
+                    t: n.vec3(0x0C),
+                    r: crate::h2::door::norm([n.f32(0x18), n.f32(0x1C), n.f32(0x20), n.f32(0x24)]),
+                })
+                .collect()
+        };
         let materials: Vec<usize> = root
             .block(0x60, 0x20)
             .iter()
@@ -2239,6 +2332,7 @@ impl<'c> Renderer<'c> {
         }
         let mut order: Vec<usize> = Vec::new();
         let mut prims: BTreeMap<usize, Prim> = BTreeMap::new();
+        let mut has_skin_data = false;
         for s in wanted {
             let Some(sec) = sections.get(s as usize) else { continue };
             // The section info starts at +0x04 here: its compression flags
@@ -2253,6 +2347,9 @@ impl<'c> Renderer<'c> {
                     continue;
                 }
             };
+            if !section.skin.is_empty() {
+                has_skin_data = true;
+            }
             for part in section.parts.iter().filter(|p| p.is_drawn()) {
                 let Some(&m) = materials.get(part.material.max(0) as usize) else { continue };
                 if !self.shaders[m].drawn {
@@ -2262,12 +2359,27 @@ impl<'c> Renderer<'c> {
                     order.push(m);
                 }
                 let frame = Frame { scale, ..Frame::IDENTITY };
-                prims.entry(m).or_default().add(&section, part, frame, self.shaders[m].base_scale, Some([0.0, 0.0]), None);
+                prims
+                    .entry(m)
+                    .or_default()
+                    .add(&section, part, frame, self.shaders[m].base_scale, Some([0.0, 0.0]), None, joints.len());
             }
         }
         if order.is_empty() {
             self.models.insert(rel, None);
             return Ok(None);
+        }
+        let emit_skin = !joints.is_empty() && (has_skin_data || jmad.is_some());
+        let clips = if emit_skin {
+            jmad.map(|g| crate::h2::animation::decode_graph_clips(g, &joints, 8)).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if !emit_skin {
+            for p in prims.values_mut() {
+                p.joints.clear();
+                p.weights.clear();
+            }
         }
         let mut gltf = Gltf::default();
         let mut primitives = Vec::new();
@@ -2280,8 +2392,15 @@ impl<'c> Renderer<'c> {
             primitives.push(gltf.primitive(&prims[m], material));
         }
         let stem = rel.trim_start_matches("models/").trim_end_matches(".gltf").to_string();
-        gltf.write(&self.dir.join("models"), &stem, primitives)?;
-        let record = json!({"tag_path": object, "tag_class": class, "gltf": rel, "skeletal": false, "triangles": triangles});
+        if emit_skin {
+            gltf.write_skinned(&self.dir.join("models"), &stem, primitives, &joints, scale, &clips)?;
+        } else {
+            gltf.write(&self.dir.join("models"), &stem, primitives)?;
+        }
+        let record = json!({
+            "tag_path": object, "tag_class": class, "gltf": rel,
+            "skeletal": emit_skin, "animations": clips.len(), "triangles": triangles
+        });
         self.models.insert(rel, Some(record.clone()));
         Ok(Some(record))
     }
@@ -2316,11 +2435,12 @@ impl<'c> Renderer<'c> {
             has_lightmap_uv: false,
             has_incident: false,
             vertex_nodes: Vec::new(),
+            skin: Vec::new(),
             resources: Vec::new(),
             node_map: Vec::new(),
         };
         let mut prim = Prim::default();
-        prim.add(&section, &section.parts[0], Frame::IDENTITY, self.shaders[sh].base_scale, Some([0.0, 0.0]), None);
+        prim.add(&section, &section.parts[0], Frame::IDENTITY, self.shaders[sh].base_scale, Some([0.0, 0.0]), None, 0);
         if prim.indices.is_empty() || !self.shaders[sh].drawn {
             self.models.insert(rel, None);
             return Ok(None);
@@ -2407,7 +2527,7 @@ impl<'c> Renderer<'c> {
         }
         let (key, base) = (self.shaders[sh].key.clone(), self.shaders[sh].base.clone());
         let mut prim = Prim::default();
-        prim.add(&section, &section.parts[0], Frame::IDENTITY, self.shaders[sh].base_scale, Some([0.0, 0.0]), None);
+        prim.add(&section, &section.parts[0], Frame::IDENTITY, self.shaders[sh].base_scale, Some([0.0, 0.0]), None, 0);
         // Prim::add keeps the section's vertex order through its indices.
         prim.light = prim.order.iter().map(|&i| light[i as usize]).collect();
         let sprites = decals.iter().any(|d| d.axis.is_some());
@@ -2508,6 +2628,18 @@ impl Gltf {
         self.views.len() - 1
     }
 
+    /// Buffer view without `target` (required by glTF 2.0 for `inverseBindMatrices`
+    /// and `animations` input/output accessors).
+    fn view_raw(&mut self, bytes: &[u8]) -> usize {
+        while self.bin.len() % 4 != 0 {
+            self.bin.push(0);
+        }
+        let at = self.bin.len();
+        self.bin.extend_from_slice(bytes);
+        self.views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": bytes.len()}));
+        self.views.len() - 1
+    }
+
     fn floats<const N: usize>(&mut self, data: &[[f32; N]], kind: &str, bounds: bool) -> usize {
         let mut bytes = Vec::with_capacity(data.len() * N * 4);
         for v in data {
@@ -2522,6 +2654,39 @@ impl Gltf {
             let hi: Vec<f32> = (0..N).map(|k| data.iter().map(|v| v[k]).fold(f32::NEG_INFINITY, f32::max)).collect();
             a["min"] = json!(lo);
             a["max"] = json!(hi);
+        }
+        self.accessors.push(a);
+        self.accessors.len() - 1
+    }
+
+    fn floats_raw<const N: usize>(&mut self, data: &[[f32; N]], kind: &str, bounds: bool) -> usize {
+        let mut bytes = Vec::with_capacity(data.len() * N * 4);
+        for v in data {
+            for x in v {
+                bytes.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        let view = self.view_raw(&bytes);
+        let mut a = json!({"bufferView": view, "componentType": 5126, "count": data.len(), "type": kind});
+        if bounds && !data.is_empty() {
+            let lo: Vec<f32> = (0..N).map(|k| data.iter().map(|v| v[k]).fold(f32::INFINITY, f32::min)).collect();
+            let hi: Vec<f32> = (0..N).map(|k| data.iter().map(|v| v[k]).fold(f32::NEG_INFINITY, f32::max)).collect();
+            a["min"] = json!(lo);
+            a["max"] = json!(hi);
+        }
+        self.accessors.push(a);
+        self.accessors.len() - 1
+    }
+
+    fn u8_vec4(&mut self, data: &[[u8; 4]], normalized: bool) -> usize {
+        let mut bytes = Vec::with_capacity(data.len() * 4);
+        for v in data {
+            bytes.extend_from_slice(v);
+        }
+        let view = self.view(&bytes, 34962);
+        let mut a = json!({"bufferView": view, "componentType": 5121, "count": data.len(), "type": "VEC4"});
+        if normalized {
+            a["normalized"] = json!(true);
         }
         self.accessors.push(a);
         self.accessors.len() - 1
@@ -2549,6 +2714,10 @@ impl Gltf {
         }
         if p.node.len() == p.positions.len() && p.node.iter().any(|n| n[0] != 0.0) {
             attributes["_NODE"] = json!(self.floats(&p.node, "SCALAR", false));
+        }
+        if p.joints.len() == p.positions.len() && p.weights.len() == p.positions.len() && !p.joints.is_empty() {
+            attributes["JOINTS_0"] = json!(self.u8_vec4(&p.joints, false));
+            attributes["WEIGHTS_0"] = json!(self.u8_vec4(&p.weights, true));
         }
         json!({"attributes": attributes, "indices": idx, "material": material, "mode": 4})
     }
@@ -2604,6 +2773,237 @@ impl Gltf {
             "textures": textures,
             "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
         });
+        std::fs::write(dir.join(format!("{name}.bin")), &self.bin).map_err(|e| Error::Io(dir.join(format!("{name}.bin")), e))?;
+        let text = serde_json::to_string(&doc).map_err(|e| Error::Format(e.to_string()))?;
+        std::fs::write(dir.join(format!("{name}.gltf")), text).map_err(|e| Error::Io(dir.join(format!("{name}.gltf")), e))
+    }
+
+    /// Write a standard glTF 2.0 skinned model (`nodes[0..N]` joint hierarchy
+    /// with Halo node index == glTF node index, `nodes[N]` mesh node with
+    /// `"mesh": 0, "skin": 0`, `skins[0]` with column-major `inverseBindMatrices`,
+    /// and optional `animations` decoded from `jmad`).
+    pub(crate) fn write_skinned(
+        mut self,
+        dir: &Path,
+        name: &str,
+        primitives: Vec<Value>,
+        joints: &[GltfJoint],
+        scale: f32,
+        clips: &[GltfClip],
+    ) -> Result<(), Error> {
+        if joints.is_empty() {
+            return self.write(dir, name, primitives);
+        }
+        let n = joints.len();
+        let safe_scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        let s_m = WU_TO_M * safe_scale;
+        let finite_vec3 = |v: [f32; 3]| v.map(|c| if c.is_finite() { c } else { 0.0 });
+        let local_t: Vec<[f32; 3]> = joints.iter().map(|j| finite_vec3(to_gltf(j.t).map(|c| c * s_m))).collect();
+        let local_r: Vec<[f32; 4]> = joints.iter().map(|j| halo_to_gltf_quat(j.r)).collect();
+
+        // Build a guaranteed-acyclic forest for `nodes[].children`, `scenes[].nodes`,
+        // and `inverseBindMatrices`: reject out-of-range, self-parented, or cyclic edges.
+        let mut parent_of: Vec<Option<usize>> = vec![None; n];
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut roots: Vec<usize> = Vec::new();
+        for (i, j) in joints.iter().enumerate() {
+            let valid_parent = usize::try_from(j.parent).ok().filter(|&p| {
+                if p >= n || p == i {
+                    return false;
+                }
+                // Walk already-accepted ancestors of `p` to ensure adding `p -> i` creates no cycle.
+                let mut cur = Some(p);
+                for _ in 0..n {
+                    match cur {
+                        Some(a) if a == i => return false,
+                        Some(a) => cur = parent_of[a],
+                        None => return true,
+                    }
+                }
+                false
+            });
+            if let Some(p) = valid_parent {
+                parent_of[i] = Some(p);
+                children[p].push(i);
+            } else {
+                roots.push(i);
+            }
+        }
+
+        let all_skinned = !primitives.is_empty()
+            && primitives
+                .iter()
+                .all(|p| p.get("attributes").and_then(|a| a.get("JOINTS_0")).is_some());
+
+        // Only compute & write `inverseBindMatrices` when the mesh actually binds a skin
+        // (avoids emitting an orphaned accessor + bufferView when unskinned).
+        let ibm_acc = if all_skinned {
+            fn quat_mat3([x, y, z, w]: [f32; 4]) -> [[f32; 3]; 3] {
+                [
+                    [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+                    [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+                    [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+                ]
+            }
+            fn world_of(
+                i: usize,
+                parent_of: &[Option<usize>],
+                lt: &[[f32; 3]],
+                lr: &[[f32; 4]],
+                cache: &mut [Option<([[f32; 3]; 3], [f32; 3])>],
+            ) -> ([[f32; 3]; 3], [f32; 3]) {
+                if let Some(w) = cache[i] {
+                    return w;
+                }
+                let r = quat_mat3(lr[i]);
+                let t = lt[i];
+                let res = match parent_of[i] {
+                    Some(p) => {
+                        let (pr, pt) = world_of(p, parent_of, lt, lr, cache);
+                        let rr = std::array::from_fn(|row| std::array::from_fn(|col| (0..3).map(|k| pr[row][k] * r[k][col]).sum()));
+                        let tt = std::array::from_fn(|row| pt[row] + (0..3).map(|k| pr[row][k] * t[k]).sum::<f32>());
+                        (rr, tt)
+                    }
+                    None => (r, t),
+                };
+                cache[i] = Some(res);
+                res
+            }
+            let mut world_cache = vec![None; n];
+            let mut ibms: Vec<[f32; 16]> = Vec::with_capacity(n);
+            for i in 0..n {
+                let (r, t) = world_of(i, &parent_of, &local_t, &local_r, &mut world_cache);
+                // Inverse of rigid [R | t; 0 1] is [R^T | -R^T t; 0 1], stored column-major.
+                let ti: [f32; 3] = std::array::from_fn(|row| -(0..3).map(|k| r[k][row] * t[k]).sum::<f32>());
+                ibms.push([
+                    r[0][0], r[0][1], r[0][2], 0.0,
+                    r[1][0], r[1][1], r[1][2], 0.0,
+                    r[2][0], r[2][1], r[2][2], 0.0,
+                    ti[0],   ti[1],   ti[2],   1.0,
+                ]);
+            }
+            Some(self.floats_raw(&ibms, "MAT4", false))
+        } else {
+            None
+        };
+
+        // Joint nodes 0..n, then mesh node n.
+        let mut nodes: Vec<Value> = Vec::with_capacity(n + 1);
+        for i in 0..n {
+            let mut node = json!({
+                "name": joints[i].name,
+                "translation": local_t[i],
+                "rotation": local_r[i],
+            });
+            if !children[i].is_empty() {
+                node["children"] = json!(children[i]);
+            }
+            nodes.push(node);
+        }
+        let mesh_node = if ibm_acc.is_some() {
+            json!({"name": name, "mesh": 0, "skin": 0})
+        } else {
+            json!({"name": name, "mesh": 0})
+        };
+        nodes.push(mesh_node);
+        roots.push(n);
+
+        // Embed decoded jmad animations (`channels` + `samplers`).
+        let mut gltf_anims: Vec<Value> = Vec::new();
+        for clip in clips {
+            if clip.frames.is_empty() {
+                continue;
+            }
+            let fps = if clip.fps.is_finite() && clip.fps > 0.0 { clip.fps } else { 30.0 };
+            let times: Vec<[f32; 1]> = (0..clip.frames.len()).map(|f| [f as f32 / fps]).collect();
+            let mut channels: Vec<Value> = Vec::new();
+            let mut samplers: Vec<Value> = Vec::new();
+            let mut time_acc: Option<usize> = None;
+            let mut get_time_acc = |this: &mut Self| -> usize {
+                *time_acc.get_or_insert_with(|| this.floats_raw(&times, "SCALAR", true))
+            };
+            for j in 0..n {
+                let mut ts: Vec<[f32; 3]> = Vec::with_capacity(clip.frames.len());
+                let mut rs: Vec<[f32; 4]> = Vec::with_capacity(clip.frames.len());
+                let mut ss: Vec<[f32; 3]> = Vec::with_capacity(clip.frames.len());
+                let (mut t_moves, mut r_moves, mut s_moves) = (false, false, false);
+                for frame in &clip.frames {
+                    let Some(p) = frame.get(j) else { continue };
+                    let tg = finite_vec3(to_gltf(p.t).map(|c| c * s_m));
+                    if (0..3).any(|k| (tg[k] - local_t[j][k]).abs() > 1e-4) {
+                        t_moves = true;
+                    }
+                    ts.push(tg);
+                    let mut rg = halo_to_gltf_quat(p.r);
+                    if let Some(&prev) = rs.last() {
+                        let dot: f32 = prev.iter().zip(rg.iter()).map(|(a, b)| a * b).sum();
+                        if dot < 0.0 {
+                            rg = rg.map(|c| -c);
+                        }
+                    }
+                    let rest_dot: f32 = rg.iter().zip(local_r[j].iter()).map(|(a, b)| a * b).sum::<f32>().abs();
+                    if 1.0 - rest_dot > 1e-5 {
+                        r_moves = true;
+                    }
+                    rs.push(rg);
+                    let sc = if p.s.is_finite() && p.s > 0.0 { p.s } else { 1.0 };
+                    if (sc - 1.0).abs() > 1e-4 {
+                        s_moves = true;
+                    }
+                    ss.push([sc, sc, sc]);
+                }
+                if ts.len() != clip.frames.len() {
+                    continue;
+                }
+                if t_moves {
+                    let input = get_time_acc(&mut self);
+                    let output = self.floats_raw(&ts, "VEC3", false);
+                    let si = samplers.len();
+                    samplers.push(json!({"input": input, "interpolation": "LINEAR", "output": output}));
+                    channels.push(json!({"sampler": si, "target": {"node": j, "path": "translation"}}));
+                }
+                if r_moves {
+                    let input = get_time_acc(&mut self);
+                    let output = self.floats_raw(&rs, "VEC4", false);
+                    let si = samplers.len();
+                    samplers.push(json!({"input": input, "interpolation": "LINEAR", "output": output}));
+                    channels.push(json!({"sampler": si, "target": {"node": j, "path": "rotation"}}));
+                }
+                if s_moves {
+                    let input = get_time_acc(&mut self);
+                    let output = self.floats_raw(&ss, "VEC3", false);
+                    let si = samplers.len();
+                    samplers.push(json!({"input": input, "interpolation": "LINEAR", "output": output}));
+                    channels.push(json!({"sampler": si, "target": {"node": j, "path": "scale"}}));
+                }
+            }
+            if !channels.is_empty() {
+                gltf_anims.push(json!({"name": clip.name, "channels": channels, "samplers": samplers}));
+            }
+        }
+
+        let textures: Vec<Value> = (0..self.images.len()).map(|i| json!({"source": i, "sampler": 0})).collect();
+        let mut doc = json!({
+            "asset": {"version": "2.0", "generator": "mjolnir cache stage"},
+            "scene": 0,
+            "scenes": [{"nodes": roots}],
+            "nodes": nodes,
+            "meshes": [{"name": name, "primitives": primitives}],
+            "buffers": [{"uri": format!("{name}.bin"), "byteLength": self.bin.len()}],
+            "bufferViews": self.views,
+            "accessors": self.accessors,
+            "materials": self.materials,
+            "images": self.images,
+            "textures": textures,
+            "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
+        });
+        if let Some(ibm) = ibm_acc {
+            let joint_indices: Vec<usize> = (0..n).collect();
+            doc["skins"] = json!([{"joints": joint_indices, "inverseBindMatrices": ibm}]);
+        }
+        if !gltf_anims.is_empty() {
+            doc["animations"] = json!(gltf_anims);
+        }
         std::fs::write(dir.join(format!("{name}.bin")), &self.bin).map_err(|e| Error::Io(dir.join(format!("{name}.bin")), e))?;
         let text = serde_json::to_string(&doc).map_err(|e| Error::Format(e.to_string()))?;
         std::fs::write(dir.join(format!("{name}.gltf")), text).map_err(|e| Error::Io(dir.join(format!("{name}.gltf")), e))
@@ -2899,5 +3299,107 @@ mod tests {
         vc[7] = [f32::NAN, 1.0, 0.0, 0.0];
         assert_eq!(self_illum_map_scale(&template("tex_env_3_channel_illum"), &vc, [2.0, 2.0]), 0.5);
         assert_eq!(self_illum_map_scale(&template("tex_env_3_channel_illum"), &vc, [f32::INFINITY, 1.0]), 1.0);
+    }
+
+    #[test]
+    fn gltf_skin_and_animations_round_trip() {
+        // Verify halo_to_gltf_quat: +90 deg around Halo +Z maps to +90 deg around glTF +Y.
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let qg = halo_to_gltf_quat([0.0, 0.0, s, s]);
+        assert!((qg[0]).abs() < 1e-6 && (qg[1] - s).abs() < 1e-6 && qg[2].abs() < 1e-6 && (qg[3] - s).abs() < 1e-6);
+
+        // Verify skin weight normalization sums to 255 and clamps indices.
+        let (nj, nw) = normalize_skin([0, 99, 1, 0], [100, 100, 0, 0], 3);
+        assert_eq!(nj, [0, 2, 0, 0]);
+        assert_eq!(nw.iter().map(|&w| w as u32).sum::<u32>(), 255);
+        assert_eq!(normalize_skin([1, 2, 3, 4], [0, 0, 0, 0], 3), ([1, 0, 0, 0], [255, 0, 0, 0]));
+
+        // Write a tiny 2-joint skinned & animated glTF to temp dir and validate IBM + JSON schema.
+        let dir = std::env::temp_dir().join("mjolnir_test_gltf_skin");
+        let _ = std::fs::create_dir_all(&dir);
+        let joints = vec![
+            GltfJoint { name: "root".into(), parent: -1, t: [1.0, 0.0, 0.0], r: [0.0, 0.0, s, s] },
+            GltfJoint { name: "arm".into(), parent: 0, t: [2.0, 0.0, 0.0], r: [0.0, 0.0, 0.0, 1.0] },
+        ];
+        let mut p = Prim::default();
+        for (pos, j) in [([0.0, 0.0, 0.0], 0u8), ([1.0, 0.0, 0.0], 1), ([0.0, 1.0, 0.0], 1)] {
+            p.positions.push(pos);
+            p.normals.push([0.0, 1.0, 0.0]);
+            p.tangents.push([1.0, 0.0, 0.0, 1.0]);
+            p.uv0.push([0.0, 0.0]);
+            p.uv1.push([0.0, 0.0]);
+            p.incident.push([0.0, 1.0, 0.0]);
+            p.node.push([j as f32]);
+            p.joints.push([j, 0, 0, 0]);
+            p.weights.push([255, 0, 0, 0]);
+        }
+        p.indices = vec![0, 1, 2];
+        let clip = GltfClip {
+            name: "device:position".into(),
+            fps: 30.0,
+            frames: vec![
+                vec![
+                    crate::h2::door::NodePose::new([1.0, 0.0, 0.0], [0.0, 0.0, s, s]),
+                    crate::h2::door::NodePose::new([2.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
+                ],
+                vec![
+                    crate::h2::door::NodePose::new([1.0, 0.0, 0.0], [0.0, 0.0, s, s]),
+                    crate::h2::door::NodePose { t: [3.0, 0.0, 0.0], r: [0.0, 0.0, s, s], s: 1.5 },
+                ],
+            ],
+        };
+        let mut g = Gltf::default();
+        let m = g.material("mat0", None, "OPAQUE", false, json!({}));
+        let prim = g.primitive(&p, m);
+        g.write_skinned(&dir, "unit_skin", vec![prim], &joints, 1.0, &[clip]).unwrap();
+
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("unit_skin.gltf")).unwrap()).unwrap();
+        let bin = std::fs::read(dir.join("unit_skin.bin")).unwrap();
+        assert_eq!(doc["nodes"].as_array().unwrap().len(), 3);
+        assert_eq!(doc["nodes"][0]["children"], json!([1]));
+        assert_eq!(doc["nodes"][2]["mesh"], json!(0));
+        assert_eq!(doc["nodes"][2]["skin"], json!(0));
+        assert_eq!(doc["skins"][0]["joints"], json!([0, 1]));
+        assert!(doc["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"].is_u64());
+        assert!(doc["meshes"][0]["primitives"][0]["attributes"]["WEIGHTS_0"].is_u64());
+        assert_eq!(doc["animations"].as_array().unwrap().len(), 1);
+        assert_eq!(doc["animations"][0]["channels"].as_array().unwrap().len(), 3);
+
+        let ibm_idx = doc["skins"][0]["inverseBindMatrices"].as_u64().unwrap() as usize;
+        let bv_idx = doc["accessors"][ibm_idx]["bufferView"].as_u64().unwrap() as usize;
+        assert!(doc["bufferViews"][bv_idx].get("target").is_none());
+        let off = doc["bufferViews"][bv_idx]["byteOffset"].as_u64().unwrap() as usize + 64;
+        let m1: Vec<f32> = (0..16).map(|k| f32::from_le_bytes(bin[off + k * 4..off + k * 4 + 4].try_into().unwrap())).collect();
+        let wx = 1.0 * WU_TO_M;
+        let wy = 0.0f32;
+        let wz = -2.0 * WU_TO_M;
+        let lx = m1[0] * wx + m1[4] * wy + m1[8] * wz + m1[12];
+        let ly = m1[1] * wx + m1[5] * wy + m1[9] * wz + m1[13];
+        let lz = m1[2] * wx + m1[6] * wy + m1[10] * wz + m1[14];
+        assert!(lx.abs() < 1e-4 && ly.abs() < 1e-4 && lz.abs() < 1e-4, "IBM*world=({lx},{ly},{lz})");
+        // Tiny weight lane that quantizes to 0 must zero its joint index too.
+        let (tj, tw) = normalize_skin([3, 1, 2, 0], [1, 255, 255, 255], 4);
+        assert_eq!(tw[0], 0);
+        assert_eq!(tj[0], 0, "zero-weight lane must carry joint index 0");
+        assert_eq!(tw.iter().map(|&w| w as u32).sum::<u32>(), 255);
+
+        // Cyclic parent table is broken into an acyclic forest, and unskinned meshes omit orphan IBM accessors.
+        let cyclic_joints = vec![
+            GltfJoint { name: "a".into(), parent: 1, t: [f32::NAN, 0.0, 0.0], r: [0.0, 0.0, 0.0, 1.0] },
+            GltfJoint { name: "b".into(), parent: 0, t: [1.0, 0.0, 0.0], r: [0.0, 0.0, 0.0, 1.0] },
+        ];
+        let mut p_unskinned = p;
+        p_unskinned.joints.clear();
+        p_unskinned.weights.clear();
+        let mut g2 = Gltf::default();
+        let m2 = g2.material("mat0", None, "OPAQUE", false, json!({}));
+        let prim2 = g2.primitive(&p_unskinned, m2);
+        g2.write_skinned(&dir, "unit_cyclic", vec![prim2], &cyclic_joints, f32::NAN, &[]).unwrap();
+        let doc2: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("unit_cyclic.gltf")).unwrap()).unwrap();
+        assert!(doc2.get("skins").is_none());
+        assert!(doc2["nodes"][2].get("skin").is_none());
+        assert!(doc2["nodes"][0].get("children").is_none() || doc2["nodes"][1].get("children").is_none(), "cycle must be broken");
+        assert_eq!(doc2["accessors"].as_array().unwrap().len(), 8, "no orphan IBM accessor when unskinned");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

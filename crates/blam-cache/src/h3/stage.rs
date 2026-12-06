@@ -27,11 +27,11 @@ use serde_json::{json, Value};
 
 use crate::h2::bitmap::{write_dds, write_png, Image};
 use crate::h2::collision::{ARRAY_ORDER, CE_SIZES};
-use crate::h2::render::{to_gltf, Gltf, Prim, WU_TO_M};
+use crate::h2::render::{normalize_skin, to_gltf, Gltf, Prim, WU_TO_M};
 use crate::h2::stage::{game_material, sanitize, summary_materials, write_json, Summary};
 use crate::h3::geometry::{Bsp, Mesh, Part};
 use crate::h3::lighting::{self, InstanceLight};
-use crate::h3::{bitmap, collision, decal, device, geometry, model, scenario, shader, sky, Cache, Group};
+use crate::h3::{bitmap, collision, decal, device, geometry, model, scenario, script, shader, sky, Cache, Group};
 use crate::Error;
 
 /// The page every surface is lit by until the lightmaps are converted, and
@@ -579,7 +579,7 @@ fn lift_overlay(sh: &Material, prim: &mut Prim) {
 }
 
 /// Add a part's triangles to a primitive, in glTF space.
-fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale: [f32; 2], mut uv1: Uv1<'_>) {
+fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale: [f32; 2], mut uv1: Uv1<'_>, joint_count: usize) {
     let mut remap: BTreeMap<u32, u32> = BTreeMap::new();
     let push = |prim: &mut Prim, i: u32, lm: [f32; 2], light: Light<'_>| -> u32 {
         let next = prim.positions.len() as u32;
@@ -610,6 +610,16 @@ fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale:
             None => 0,
         };
         prim.node.push([node as f32]);
+        if joint_count > 0 {
+            let (raw_j, raw_w) = mesh
+                .skin
+                .get(i as usize)
+                .copied()
+                .unwrap_or(([node, 0, 0, 0], [255, 0, 0, 0]));
+            let (nj, nw) = normalize_skin(raw_j, raw_w, joint_count);
+            prim.joints.push(nj);
+            prim.weights.push(nw);
+        }
         next
     };
     for t in mesh.triangles(part) {
@@ -751,7 +761,7 @@ fn stage_render(
                 (PAGE_ATLAS, None) => Uv1::PerVertex(&mesh.lightmap_uv),
                 _ => Uv1::Flat,
             };
-            add_part(prims.entry((s, page)).or_default(), mesh, &part, Frame::IDENTITY, shaders[s].base_scale, uv1);
+            add_part(prims.entry((s, page)).or_default(), mesh, &part, Frame::IDENTITY, shaders[s].base_scale, uv1, 0);
         }
     }
     let mut placed = Vec::new();
@@ -798,7 +808,7 @@ fn stage_render(
                         Some(l) => Uv1::Atlas(uv, l),
                         None => Uv1::PerVertex(uv),
                     };
-                    add_part(prim, mesh, &part, frame, shaders[s].base_scale, uv1);
+                    add_part(prim, mesh, &part, frame, shaders[s].base_scale, uv1, 0);
                 }
                 (PAGE_VERTEX, Some(InstanceLight::Vertices(sh))) => {
                     let page = vpage.as_mut().expect("counted above");
@@ -809,9 +819,9 @@ fn stage_render(
                         let lm = page.triangle(sh, n, at, &lamps);
                         (lm, std::array::from_fn(|k| incident(sh[k], n[k])))
                     };
-                    add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::PerTriangle(&mut cell));
+                    add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::PerTriangle(&mut cell), 0);
                 }
-                _ => add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::Flat),
+                _ => add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::Flat, 0),
             }
         }
     }
@@ -937,7 +947,7 @@ fn stage_model(
     scale: f32,
     dir: &Path,
     notes: &mut Vec<String>,
-) -> Result<Option<String>, Error> {
+) -> Result<Option<(String, bool)>, Error> {
     let rel = format!("models/{}{}__{class}.gltf", sanitize(object), crate::h2::stage::scale_suffix(scale));
     let model = match model::read(cache, mode) {
         Ok(m) => m,
@@ -954,11 +964,21 @@ fn stage_model(
         .iter()
         .map(|&d| if class == "sky" { table.slot_sky(cache, d, dir, notes) } else { table.slot(cache, d, dir, notes) })
         .collect();
+    let joint_count = if class == "sky" { 0 } else { model.nodes.len() };
+    let clips = if joint_count > 0 {
+        device::decode_object_clips(cache, object, class, &model.nodes, 8)
+    } else {
+        Vec::new()
+    };
     let shaders = &table.list;
     let mut order: Vec<usize> = Vec::new();
     let mut prims: BTreeMap<usize, Prim> = BTreeMap::new();
+    let mut has_skin_data = false;
     for piece in &model.pieces {
         let Some(mesh) = model.meshes.get(piece.mesh).filter(|m| !m.vertices.is_empty()) else { continue };
+        if !mesh.skin.is_empty() || (mesh.vertex_type == 1 && mesh.node != 255 && joint_count > 1) {
+            has_skin_data = true;
+        }
         let (r, t) = piece.pose;
         let frame = Frame {
             scale,
@@ -973,12 +993,19 @@ fn stage_model(
             if !prims.contains_key(&s) {
                 order.push(s);
             }
-            add_part(prims.entry(s).or_default(), mesh, part, frame, shaders[s].base_scale, Uv1::Flat);
+            add_part(prims.entry(s).or_default(), mesh, part, frame, shaders[s].base_scale, Uv1::Flat, joint_count);
         }
     }
     order.retain(|s| !prims[s].indices.is_empty());
     if order.is_empty() {
         return Ok(None);
+    }
+    let emit_skin = joint_count > 0 && (has_skin_data || !clips.is_empty());
+    if !emit_skin {
+        for p in prims.values_mut() {
+            p.joints.clear();
+            p.weights.clear();
+        }
     }
     // A sky is lit by its own light (crate::h3::sky): each surface's
     // material is a copy coloured by it.
@@ -1008,9 +1035,13 @@ fn stage_model(
         primitives.push(gltf.primitive(&prims[s], m));
     }
     let stem = rel.trim_start_matches("models/").trim_end_matches(".gltf").to_string();
-    gltf.write(&dir.join("models"), &stem, primitives)?;
+    if emit_skin {
+        gltf.write_skinned(&dir.join("models"), &stem, primitives, &model.nodes, scale, &clips)?;
+    } else {
+        gltf.write(&dir.join("models"), &stem, primitives)?;
+    }
     table.list.extend(own.into_values());
-    Ok(Some(rel))
+    Ok(Some((rel, emit_skin)))
 }
 
 /// A sky surface's material, lit by the sky's own light: a surface with no
@@ -1212,7 +1243,7 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
         .filter(|t| t.group == Group::new(b"mode") && t.offset.is_some())
         .map(|t| (t.name.clone(), t.datum))
         .collect();
-    let mut done: BTreeMap<(u32, String, String), Option<String>> = BTreeMap::new();
+    let mut done: BTreeMap<(u32, String, String), Option<(String, bool)>> = BTreeMap::new();
     let mut staged = 0;
     let Some(entries) = placement["entries"].as_array_mut() else { return Ok(0) };
     for e in entries.iter_mut() {
@@ -1246,8 +1277,11 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
                 r
             }
         };
-        if let Some(rel) = rel {
+        if let Some((rel, skeletal)) = rel {
             e["model"] = json!(rel);
+            if skeletal {
+                e["skeletal"] = json!(true);
+            }
             staged += 1;
         }
         // A sky whose dome took the sky's own colour (sky_material): its
@@ -2057,6 +2091,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut decal_notes = Vec::new();
     placement["decals"] = json!(decal::stage(cache, dir, &mut decal_notes)?);
     summary.notes.extend(decal_notes);
+    let scripts_summary = script::stage(cache, &mut placement, dir, &mut summary.notes)?;
     for (kind, list) in placement.as_object().into_iter().flatten() {
         if let Some(a) = list.as_array() {
             summary.placements.insert(kind.clone(), a.len());
@@ -2083,7 +2118,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         bsp[k] = v.clone();
     }
     let counts: serde_json::Map<String, Value> = summary.placements.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-    let manifest = json!({
+    let mut manifest = json!({
         "generator": concat!("mjolnir cache stage (blam-cache ", env!("CARGO_PKG_VERSION"), ")"),
         "source": "halo3_mcc",
         "game": "halo3",
@@ -2107,9 +2142,13 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             "player_starts": placement["player_starts"].as_array().map(|a| a.len()).unwrap_or(0),
             "netgame_flags": placement["netgame_flags"].as_array().map(|a| a.len()).unwrap_or(0),
             "decals": placement["decals"].as_array().map(|a| a.len()).unwrap_or(0),
+            "trigger_volumes": placement["trigger_volumes"].as_array().map(|a| a.len()).unwrap_or(0),
         },
         "notes": summary.notes,
     });
+    if let Some(sc) = scripts_summary {
+        manifest["scripts"] = sc;
+    }
     write_json(&dir.join("manifest.json"), &manifest)?;
     crate::ir::write_stage_ir(dir)?;
     Ok(summary)

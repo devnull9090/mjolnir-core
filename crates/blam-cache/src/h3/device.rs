@@ -69,9 +69,10 @@ use serde_json::{json, Value};
 
 use crate::h2::animation::{turn_from_codec, Turn};
 use crate::h2::collision::ARRAY_ORDER;
-use crate::h2::door::animate;
+use crate::h2::door::{decode_codec_block, decode_member_poses, decode_node_flags, MemberLayout, NodePose};
+use crate::h2::render::{GltfClip, GltfJoint};
 use crate::h2::stage::{sanitize, write_json};
-use crate::h3::{collision, Cache, Struct};
+use crate::h3::{collision, Cache, Group, Struct};
 use crate::Error;
 
 /// A machine or control placement: what `h2_device` carries.
@@ -261,18 +262,116 @@ fn write_bsp(cache: &Cache, coll: u32, bsp: Struct<'_>, node: Option<i16>, stem:
     Ok(format!("{stem}.json"))
 }
 
-/// The `device:position` animation's member: (frames, data, start of the
-/// animated codec block, start of the animated node flags).
-fn member(cache: &mut Cache, handle: u32, index: usize) -> Result<(usize, Vec<u8>, usize, usize), String> {
+/// Read a Halo 3 `jmad` resource member: returns `(MemberLayout, data)` with
+/// `anim_type` attached (matching `halo3.dll 0x18023ff04`).
+fn member(cache: &mut Cache, handle: u32, index: usize, anim_type: i8) -> Result<(MemberLayout, Vec<u8>), String> {
     let view = cache.resource((handle & 0xFFFF) as usize).map_err(|e| format!("animation resource: {e}"))?;
     let root = view.root().ok_or("animation resource has no root")?;
     let m = root.block(0x00, 0x30).get(index).ok_or("no animation member")?;
     let frames = m.i16(0x08).max(1) as usize;
+    let node_count = m.u8(0x0A) as usize;
     let data = m.data(0x1C).to_vec();
     let static_size = m.i16(0x12).max(0) as usize;
+    let uncompressed = m.u32(0x14) as usize;
     let compressed = m.u32(0x18) as usize;
+    let animated_size = if compressed > 0 { compressed } else { uncompressed };
     let static_flags = (m.u8(0x0C) as i8).max(0) as usize;
-    Ok((frames, data, static_size, static_size + compressed + static_flags))
+    let animated_flags = (m.u8(0x0D) as i8).max(0) as usize;
+    let movement_size = m.i16(0x0E).max(0) as usize;
+    let pill_size = m.i16(0x10).max(0) as usize;
+    Ok((
+        MemberLayout {
+            anim_type,
+            frames,
+            node_count,
+            static_flags_size: static_flags,
+            animated_flags_size: animated_flags,
+            movement_data_size: movement_size,
+            pill_offset_data_size: pill_size,
+            static_data_size: static_size,
+            animated_data_size: animated_size,
+        },
+        data,
+    ))
+}
+
+/// Decode primary animation clips from a Halo 3 placed object's `jmad`
+/// (`object + 0x34 -> hlmt + 0x20 -> jmad`) for glTF 2.0 `animations` export,
+/// using the full 0–8 codec + static/animated two-pass decoder.
+pub(crate) fn decode_object_clips(
+    cache: &mut Cache,
+    object_name: &str,
+    class: &str,
+    mode_nodes: &[GltfJoint],
+    max_clips: usize,
+) -> Vec<GltfClip> {
+    if mode_nodes.is_empty() || max_clips == 0 || class.len() != 4 {
+        return Vec::new();
+    }
+    let group = Group::new(class.as_bytes().try_into().unwrap());
+    let Some(obj_datum) = cache
+        .map
+        .tags
+        .iter()
+        .find(|t| t.group == group && t.name == object_name && t.offset.is_some())
+        .map(|t| t.datum)
+    else {
+        return Vec::new();
+    };
+    let (graph_nodes, candidates): (Vec<String>, Vec<(u8, String, u32, usize, i8)>) = {
+        let Some(tag) = cache.tag(obj_datum) else { return Vec::new() };
+        let Some(hlmt) = tag.root.tagref(0x34) else { return Vec::new() };
+        let Some(graph) = hlmt.root.tagref(0x20) else { return Vec::new() };
+        let gnodes: Vec<String> = graph.root.block(0x14, 0x20).iter().map(|n| n.sid(0x00).to_string()).collect();
+        let groups = graph.root.block(0xF8, 0x0C);
+        let mut cands = Vec::new();
+        for a in graph.root.block(0x50, 0x88).iter() {
+            let name = a.sid(0x00);
+            if a.i16(0x10) < 2 {
+                continue;
+            }
+            let Some(gi) = usize::try_from(a.i16(0x28)).ok() else { continue };
+            let Some(mi) = usize::try_from(a.i16(0x2A)).ok() else { continue };
+            let Some(handle) = groups.get(gi).map(|g| g.u32(0x04)) else { continue };
+            let anim_type = a.u8(0x12) as i8;
+            let prio = if name == "device:position" {
+                0
+            } else if name.starts_with("device:") {
+                1
+            } else if name.contains("idle") {
+                2
+            } else if name.contains("move") || name.contains("stand") {
+                3
+            } else {
+                4
+            };
+            cands.push((prio, name.to_string(), handle, mi, anim_type));
+        }
+        cands.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        (gnodes, cands)
+    };
+    if graph_nodes.is_empty() || candidates.is_empty() {
+        return Vec::new();
+    }
+    let graph_to_model: Vec<Option<usize>> = graph_nodes
+        .iter()
+        .map(|g| mode_nodes.iter().position(|n| n.name == *g))
+        .collect();
+    let rest: Vec<NodePose> = mode_nodes.iter().map(|n| NodePose::new(n.t, n.r)).collect();
+    let mut out = Vec::new();
+    for (_, name, handle, mi, anim_type) in candidates {
+        if out.len() >= max_clips {
+            break;
+        }
+        let Ok((mut layout, data)) = member(cache, handle, mi, anim_type) else { continue };
+        if layout.node_count == 0 {
+            layout.node_count = graph_nodes.len();
+        }
+        if let Ok(frames) = decode_member_poses(&data, layout, &graph_to_model, &rest) {
+            out.push(GltfClip { name, fps: 30.0, frames });
+        }
+    }
+    out
 }
 
 fn motion(cache: &mut Cache, object: u32, dir: &Path, notes: &mut Vec<String>) -> Result<Motion, Error> {
@@ -281,11 +380,31 @@ fn motion(cache: &mut Cache, object: u32, dir: &Path, notes: &mut Vec<String>) -
         Err(why) => return Ok(Motion::Unread(why)),
     };
     let Some((handle, index, kind)) = s.anim else { return Ok(Motion::Still) };
-    let (frames, data, codec_at, flags_at) = match member(cache, handle, index) {
+    let (layout, data) = match member(cache, handle, index, kind) {
         Ok(m) => m,
         Err(why) => return Ok(Motion::Unread(why)),
     };
-    let Some(d) = data.get(codec_at..) else { return Ok(Motion::Unread("no animated codec block".into())) };
+    let frames = layout.frames;
+    let codec_at = layout.static_data_size;
+    let Some(flags_base) = layout.static_data_size.checked_add(layout.animated_data_size) else {
+        return Ok(Motion::Unread("animation block offset overflow".into()));
+    };
+    let Some(flags_at) = flags_base.checked_add(layout.static_flags_size) else {
+        return Ok(Motion::Unread("animation flags offset overflow".into()));
+    };
+    // Bound the animated codec slice strictly to `animated_data_size` so static-only
+    // clips (`animated_data_size == 0`) never interpret trailing node flags as a codec ID.
+    let anim_slice: &[u8] = if layout.animated_data_size > 0 {
+        let Some(end) = codec_at.checked_add(layout.animated_data_size) else {
+            return Ok(Motion::Unread("animated codec block offset overflow".into()));
+        };
+        let Some(slice) = data.get(codec_at..end) else {
+            return Ok(Motion::Unread("animated codec block past data".into()));
+        };
+        slice
+    } else {
+        &[]
+    };
     let seconds = if s.rate > 0.0 && s.rate < 900.0 { 1.0 / s.rate } else { 1.0 };
     let bsps = s.coll.map(|c| coll_bsps(cache, c)).unwrap_or_default();
     let stem = sanitize(&s.name);
@@ -297,13 +416,15 @@ fn motion(cache: &mut Cache, object: u32, dir: &Path, notes: &mut Vec<String>) -
         format!("{} animated nodes", s.graph_nodes.len())
     } else if !(s.rate > 0.0 && s.rate < 900.0) {
         "no position transition time".into()
+    } else if anim_slice.is_empty() {
+        "no animated codec block".into()
     } else if kind == 1 && s.nodes.iter().find(|n| n.name == s.graph_nodes[0]).is_some_and(|n| n.r[3].abs() < 0.9999) {
         // An overlay turns the node within its rest rotation; the turn is
         // read as about the object's own axes, so a node resting turned
         // takes the door path, which composes the two.
         "its node rests turned".into()
     } else {
-        match turn_from_codec(d, frames as f32, seconds) {
+        match turn_from_codec(anim_slice, frames as f32, seconds) {
             Ok(turn) => {
                 let turn: Turn = turn;
                 let mut v = turn.to_json();
@@ -339,38 +460,59 @@ fn motion(cache: &mut Cache, object: u32, dir: &Path, notes: &mut Vec<String>) -
         }
     };
     // Any other: a door, a platform, a gear of several parts.
-    let count = s.graph_nodes.len();
-    let words = count.div_ceil(32);
-    let flag = |which: usize| -> Option<Vec<usize>> {
-        let mut on = Vec::new();
-        for n in 0..count {
-            let o = flags_at + 4 * (which * words + n / 32);
-            let w = u32::from_le_bytes(data.get(o..o + 4)?.try_into().ok()?);
-            if w >> (n % 32) & 1 == 1 {
-                on.push(n);
+    let count = if layout.node_count > 0 { layout.node_count } else { s.graph_nodes.len() };
+    let flags_bytes = 12 * count.div_ceil(32);
+    let model_node = |g: usize| s.graph_nodes.get(g).and_then(|gn| s.nodes.iter().position(|n| n.name == *gn));
+    let map_opt = |list: &[usize]| -> Vec<Option<usize>> { list.iter().map(|&g| model_node(g)).collect() };
+    let mut full_poses: Vec<Vec<NodePose>> = (0..frames).map(|_| s.nodes.iter().map(|n| NodePose::new(n.t, n.r)).collect()).collect();
+    let mut touched_rot = vec![false; s.nodes.len()];
+    let mut touched_trans = vec![false; s.nodes.len()];
+    let mut static_decoded = false;
+    // Pass 1 (base animations only, proven in halo3.dll 0x18023ff04 L117):
+    // static codec block (`codec 1` etc.).
+    if kind == 0 && layout.static_data_size > 0 && layout.static_flags_size >= flags_bytes {
+        if let (Some(sb), Some((sr_g, st_g, ss_g))) = (data.get(..layout.static_data_size), decode_node_flags(&data, flags_base, count)) {
+            let (sr, st, ss) = (map_opt(&sr_g), map_opt(&st_g), map_opt(&ss_g));
+            if decode_codec_block(sb, &sr, &st, &ss, &mut full_poses).is_ok() {
+                static_decoded = true;
+                for n in st.into_iter().flatten() {
+                    if n < touched_trans.len() {
+                        touched_trans[n] = true;
+                    }
+                }
             }
         }
-        Some(on)
-    };
-    let (Some(rot), Some(slide)) = (flag(0), flag(1)) else { return Ok(Motion::Unread("no node flags".into())) };
-    // Graph nodes are found in the render model by name.
-    let model_node = |g: usize| s.nodes.iter().position(|n| n.name == s.graph_nodes[g]);
-    let map = |list: &[usize]| -> Result<Vec<usize>, String> {
-        list.iter()
-            .map(|&g| model_node(g).ok_or_else(|| format!("graph node {} is not in the render model", s.graph_nodes[g])))
-            .collect()
-    };
-    let (rot, slide) = match (map(&rot), map(&slide)) {
-        (Ok(r), Ok(sl)) => (r, sl),
-        (Err(why), _) | (_, Err(why)) => return Ok(Motion::Unread(format!("{gear_why}; {why}"))),
-    };
-    if d.get(3).copied().unwrap_or(0) != 0 {
-        notes.push(format!("{}: {} scaling node(s) in its opening, drawn unscaled", s.name, d[3]));
     }
-    let mut poses: Vec<Vec<([f32; 3], [f32; 4])>> = (0..frames).map(|_| s.nodes.iter().map(|n| (n.t, n.r)).collect()).collect();
-    if let Err(why) = animate(d, &rot, &slide, &mut poses) {
-        return Ok(Motion::Unread(format!("{gear_why}; {why}")));
+    // Pass 2: animated codec block (skip cleanly when static-only).
+    if !anim_slice.is_empty() {
+        let Some((rot_g, slide_g, scale_g)) = decode_node_flags(&data, flags_at, count) else {
+            return Ok(Motion::Unread("no node flags".into()));
+        };
+        let (rot, slide, scale_n) = (map_opt(&rot_g), map_opt(&slide_g), map_opt(&scale_g));
+        let mapped_scales = scale_n.iter().filter(|n| n.is_some()).count();
+        if mapped_scales > 0 {
+            notes.push(format!("{}: {mapped_scales} scaling node(s) decoded (door physics stays rigid)", s.name));
+        }
+        if let Err(why) = decode_codec_block(anim_slice, &rot, &slide, &scale_n, &mut full_poses) {
+            return Ok(Motion::Unread(format!("{gear_why}; {why}")));
+        }
+        for n in rot.into_iter().flatten() {
+            if n < touched_rot.len() {
+                touched_rot[n] = true;
+            }
+        }
+        for n in slide.into_iter().flatten() {
+            if n < touched_trans.len() {
+                touched_trans[n] = true;
+            }
+        }
+    } else if !static_decoded {
+        return Ok(Motion::Unread(format!("{gear_why}; empty or corrupt static animation data")));
     }
+    let mut poses: Vec<Vec<([f32; 3], [f32; 4])>> = full_poses
+        .into_iter()
+        .map(|f| f.into_iter().map(|p| (p.t, p.r)).collect())
+        .collect();
     // What the keys are relative to. Every device animation seen is an
     // overlay (type 1): the game adds its translation to the node's default
     // and turns the default by its rotation (default * key, in the node's
@@ -378,14 +520,16 @@ fn motion(cache: &mut Cache, object: u32, dir: &Path, notes: &mut Vec<String>) -
     // carries each turning node's rotation whole and each sliding node's
     // translation as an offset from its default, as the Halo 2 stager's
     // keys are (tools/level/h2_door_machines.py `node_matrices`).
+    // For base animations (`kind != 1`), subtract `rest.t` for EVERY node whose
+    // translation was overwritten in either the static or animated pass.
     for pose in poses.iter_mut() {
-        for &n in &rot {
-            if kind == 1 {
+        for (n, &turned) in touched_rot.iter().enumerate() {
+            if turned && kind == 1 {
                 pose[n].1 = norm(qmul(s.nodes[n].r, pose[n].1));
             }
         }
-        for &n in &slide {
-            if kind != 1 {
+        for (n, &moved) in touched_trans.iter().enumerate() {
+            if moved && kind != 1 {
                 let r = s.nodes[n].t;
                 pose[n].0 = [pose[n].0[0] - r[0], pose[n].0[1] - r[1], pose[n].0[2] - r[2]];
             }
