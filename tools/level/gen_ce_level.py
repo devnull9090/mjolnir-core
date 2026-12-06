@@ -1227,6 +1227,90 @@ def h2_lifts(placement, to_ue):
     return out
 
 
+def staged_kill_volumes(placement, to_ue):
+    """Reach/Gen4 kill & safe trigger volumes in Unreal cm for
+    MJOLNIRLevelLoader's kill_floor.lua. Preserves the right-handed Blam box
+    axes (forward, left = up x forward, up) with UE Y-reflection so
+    `0 <= dot(p_ue - pos_ue, axis_ue) <= extent_cm` matches the original box."""
+    out = []
+    for v in placement.get("trigger_volumes") or []:
+        if not isinstance(v, dict):
+            continue
+        is_kill = bool(v.get("is_kill"))
+        is_safe = bool(v.get("is_safe"))
+        if not (is_kill or is_safe):
+            continue
+        if int(v.get("object_name", -1)) >= 0:
+            continue
+        pos = v.get("position") or v.get("pos_wu")
+        fwd = v.get("forward")
+        up = v.get("up")
+        ext = v.get("extents") or v.get("extents_wu")
+        if not (pos and fwd and up and ext and len(pos) == 3 and len(fwd) == 3 and len(up) == 3 and len(ext) == 3):
+            continue
+        if not all(math.isfinite(float(c)) for c in (*pos, *fwd, *up, *ext)):
+            continue
+        if any(float(c) <= 0.0 for c in ext):
+            continue
+        fx, fy, fz = (float(c) for c in fwd)
+        ux, uy, uz = (float(c) for c in up)
+        flen = math.sqrt(fx * fx + fy * fy + fz * fz)
+        ulen = math.sqrt(ux * ux + uy * uy + uz * uz)
+        if flen < 1e-6 or ulen < 1e-6:
+            continue
+        fx, fy, fz = fx / flen, fy / flen, fz / flen
+        ux, uy, uz = ux / ulen, uy / ulen, uz / ulen
+        # Blam right-handed left = up x forward; orthogonalize up = forward x left.
+        lx, ly, lz = uy * fz - uz * fy, uz * fx - ux * fz, ux * fy - uy * fx
+        llen = math.sqrt(lx * lx + ly * ly + lz * lz)
+        if llen < 1e-6:
+            continue
+        lx, ly, lz = lx / llen, ly / llen, lz / llen
+        ux, uy, uz = fy * lz - fz * ly, fz * lx - fx * lz, fx * ly - fy * lx
+        out.append({
+            "name": str(v.get("name") or ""),
+            "pos": to_ue([float(c) for c in pos]),
+            "forward": [round(fx, 6), round(-fy, 6), round(fz, 6)],
+            "left": [round(lx, 6), round(-ly, 6), round(lz, 6)],
+            "up": [round(ux, 6), round(-uy, 6), round(uz, 6)],
+            "extents": [round(float(e) * WU_CM, 2) for e in ext],
+            "is_kill": is_kill,
+            "is_safe": is_safe,
+        })
+    return out
+
+
+def staged_soft_ceilings(placement, to_ue):
+    """Reach/Gen4 soft-ceiling & soft-kill planes transformed into Unreal cm
+    using the same convention as `h2_lifts` (`n.p + d = 0`)."""
+    out = []
+    for c in placement.get("soft_ceilings") or []:
+        if not isinstance(c, dict):
+            continue
+        planes = []
+        for q in c.get("planes") or []:
+            if not (isinstance(q, (list, tuple)) and len(q) == 4):
+                continue
+            if not all(math.isfinite(float(x)) for x in q):
+                continue
+            nx, ny, nz, d = (float(x) for x in q)
+            nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if nlen < 1e-6:
+                continue
+            nx, ny, nz, d = nx / nlen, ny / nlen, nz / nlen, d / nlen
+            n_ue = [round(nx, 6), round(-ny, 6), round(nz, 6)]
+            on = to_ue([-d * nx, -d * ny, -d * nz])
+            d_ue = round(-sum(n_ue[k] * on[k] for k in range(3)), 1)
+            planes.append([n_ue[0], n_ue[1], n_ue[2], d_ue])
+        if planes:
+            out.append({
+                "name": str(c.get("name") or ""),
+                "kind": str(c.get("kind") or "soft_ceiling"),
+                "planes": planes,
+            })
+    return out
+
+
 def flare_decor(placement, texture_root, to_ue):
     """Decor entries for every lens flare on the lights placed objects carry."""
     from ce_material_spec import asset_name
@@ -3547,6 +3631,12 @@ def main():
     lifts = h2_lifts(placement, to_ue)
     if lifts:
         level["lifts"] = lifts
+    kill_vols = staged_kill_volumes(placement, to_ue)
+    if kill_vols:
+        level["kill_volumes"] = kill_vols
+    soft_ceils = staged_soft_ceilings(placement, to_ue)
+    if soft_ceils:
+        level["soft_ceilings"] = soft_ceils
     if a.sounds:
         sound_root =f"/Game/MJOLNIR/Maps/{a.code.upper()}/Sounds" if a.code else f"/Game/MJOLNIR/Levels/{name}/Sounds"
         level["environment"]["sounds"] = ambient_sounds(a.sounds, sound_root, to_ue)

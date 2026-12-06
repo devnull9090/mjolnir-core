@@ -28,4 +28,40 @@ eq(KillFloor.below(-6192, -7000), false, "the hill under the bridge")
 eq(KillFloor.below(-8000, nil), false, "no floor")
 eq(KillFloor.below(nil, -7000), false, "no height")
 
+local arena = {
+    kill_volumes = {
+        {
+            name = "safe_arena",
+            pos = { 0, 0, 0 },
+            forward = { 1, 0, 0 },
+            left = { 0, -1, 0 },
+            up = { 0, 0, 1 },
+            extents = { 1000, 1000, 500 },
+            is_kill = false,
+            is_safe = true,
+        },
+        {
+            name = "kill_pit",
+            pos = { 400, -600, 0 },
+            forward = { 1, 0, 0 },
+            left = { 0, -1, 0 },
+            up = { 0, 0, 1 },
+            extents = { 200, 200, 100 },
+            is_kill = true,
+            is_safe = false,
+        },
+    },
+}
+
+eq(KillFloor.insideBox({ X = 100, Y = -100, Z = 50 }, arena.kill_volumes[1]), true, "inside safe box")
+eq(KillFloor.insideBox({ X = 100, Y = 100, Z = 50 }, arena.kill_volumes[1]), false, "outside safe box Y")
+local kill_safe, _ = KillFloor.shouldKill({ X = 100, Y = -100, Z = 50 }, "SWD", arena)
+eq(kill_safe, false, "inside safe arena outside kill pit")
+local kill_pit, _ = KillFloor.shouldKill({ X = 450, Y = -650, Z = 20 }, "SWD", arena)
+eq(kill_pit, true, "nested kill pit inside safe arena")
+local kill_outside, _ = KillFloor.shouldKill({ X = 1500, Y = -100, Z = 50 }, "SWD", arena)
+eq(kill_outside, true, "outside safe arena")
+local kill_floor, _ = KillFloor.shouldKill({ X = 0, Y = 0, Z = -7001 }, "GPH", {})
+eq(kill_floor, true, "scalar kill_floor still kills")
+
 print("test_kill_floor: ok")

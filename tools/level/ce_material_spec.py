@@ -794,7 +794,7 @@ def reach_glass(entry, s, rgh, texture, cube, halo, enable_pbr=False):
     `M_CE_TransparentAlphaTwoSided` with glass tint, opacity, Fresnel, detail,
     and reflection/refraction parameters."""
     sc, vec, tex = entry["scalars"], entry["vectors"], entry["textures"]
-    entry["parent"] = master("M_CE_TransparentAlphaTwoSided")
+    entry["parent"] = master("M_CE_ReachGlass")
 
     base_file = rgh.get("base_map") or s.get("base_map")
     detail_file = rgh.get("detail_map") or (s.get("detail") or {}).get("primary")

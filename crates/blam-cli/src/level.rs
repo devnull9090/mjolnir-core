@@ -282,6 +282,15 @@ pub struct LevelFile {
     /// lifts) did not bake.
     #[serde(default)]
     pub lifts: Option<serde_json::Value>,
+    /// Reach/Gen4 kill & safe trigger volumes (tools/level/gen_ce_level.py
+    /// `staged_kill_volumes`), which the loader's kill_floor.lua evaluates;
+    /// opaque to the bake.
+    #[serde(default)]
+    pub kill_volumes: Option<serde_json::Value>,
+    /// Reach/Gen4 soft-ceiling & soft-kill planes (tools/level/gen_ce_level.py
+    /// `staged_soft_ceilings`); opaque to the bake.
+    #[serde(default)]
+    pub soft_ceilings: Option<serde_json::Value>,
     /// The game's grass, tufts and stones on the map's ground
     /// (tools/level/scatter_foliage.py), which the loader spawns; opaque to
     /// the bake.
@@ -5872,6 +5881,35 @@ mod tests {
             level.kill_floor = floor;
             validate_level(&level).unwrap();
         }
+    }
+
+    #[test]
+    fn level_file_accepts_kill_volumes_and_soft_ceilings() {
+        let level: LevelFile = serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "name": "swd_test",
+            "canvas": {"scenario": "A30", "origin": [0, 0, 0]},
+            "kill_volumes": [{
+                "name": "kill_pit",
+                "pos": [0.0, 0.0, -500.0],
+                "forward": [1.0, 0.0, 0.0],
+                "left": [0.0, -1.0, 0.0],
+                "up": [0.0, 0.0, 1.0],
+                "extents": [1000.0, 1000.0, 500.0],
+                "is_kill": true,
+                "is_safe": false
+            }],
+            "soft_ceilings": [{
+                "name": "upper_cap",
+                "kind": "soft_ceiling",
+                "planes": [[0.0, 0.0, 1.0, -9144.0]]
+            }],
+            "blam": {"map_variant": true}
+        }))
+        .unwrap();
+        validate_level(&level).unwrap();
+        assert_eq!(level.kill_volumes.as_ref().unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(level.soft_ceilings.as_ref().unwrap().as_array().unwrap().len(), 1);
     }
 
     #[test]

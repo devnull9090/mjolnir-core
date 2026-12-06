@@ -1005,7 +1005,7 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
 
             # 1. rmgl glass
             gl = by_name["sword_glass__lm0"]
-            self.assertTrue(gl["parent"].endswith("M_CE_TransparentAlphaTwoSided.M_CE_TransparentAlphaTwoSided"))
+            self.assertTrue(gl["parent"].endswith("M_CE_ReachGlass.M_CE_ReachGlass"))
             self.assertIn("T_glass_dif", gl["textures"]["Map0"])
             self.assertIn("T_glass_det", gl["textures"]["Map1"])
             self.assertEqual(gl["scalars"]["FadeMode"], 1.0)
@@ -1046,6 +1046,71 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
             self.assertIn("T_holo_illum", h_leg["textures"]["Map0"])
             self.assertNotIn("gray_50_percent", json.dumps(h_leg["textures"]))
             self.assertGreaterEqual(h_leg["scalars"]["Exposure"], 5.0)
+
+    def test_staged_kill_volumes_and_soft_ceilings_transform_blam_to_ue(self):
+        origin = (1.0, 2.0, 0.5)
+        to_ue = lambda p: [round((p[0] - origin[0]) * 304.8, 1), round(-(p[1] - origin[1]) * 304.8, 1), round((p[2] - origin[2]) * 304.8, 1)]
+        placement = {
+            "trigger_volumes": [
+                {
+                    "name": "kill_pit",
+                    "object_name": -1,
+                    "position": [1.0, 2.0, 0.5],
+                    "forward": [1.0, 0.0, 0.0],
+                    "up": [0.0, 0.0, 1.0],
+                    "extents": [2.0, 3.0, 4.0],
+                    "is_kill": True,
+                    "is_safe": False,
+                },
+                {
+                    "name": "attached_vol",
+                    "object_name": 0,
+                    "position": [0.0, 0.0, 0.0],
+                    "forward": [1.0, 0.0, 0.0],
+                    "up": [0.0, 0.0, 1.0],
+                    "extents": [1.0, 1.0, 1.0],
+                    "is_kill": True,
+                    "is_safe": False,
+                },
+                {
+                    "name": "plain_script_vol",
+                    "object_name": -1,
+                    "position": [0.0, 0.0, 0.0],
+                    "forward": [1.0, 0.0, 0.0],
+                    "up": [0.0, 0.0, 1.0],
+                    "extents": [1.0, 1.0, 1.0],
+                    "is_kill": False,
+                    "is_safe": False,
+                },
+            ],
+            "soft_ceilings": [
+                {
+                    "name": "upper_cap",
+                    "kind": "soft_ceiling",
+                    "planes": [[0.0, 1.0, 0.0, -5.0]],
+                }
+            ],
+        }
+        kills = gen_ce_level.staged_kill_volumes(placement, to_ue)
+        self.assertEqual(len(kills), 1)
+        k = kills[0]
+        self.assertEqual(k["name"], "kill_pit")
+        self.assertEqual(k["pos"], [0.0, 0.0, 0.0])
+        self.assertEqual(k["forward"], [1.0, 0.0, 0.0])
+        # Blam left = up x forward = (0, 1, 0); reflected into UE Y becomes (0, -1, 0).
+        self.assertEqual(k["left"], [0.0, -1.0, 0.0])
+        self.assertEqual(k["up"], [0.0, 0.0, 1.0])
+        self.assertEqual(k["extents"], [609.6, 914.4, 1219.2])
+        self.assertTrue(k["is_kill"])
+        self.assertFalse(k["is_safe"])
+
+        # Verify Y-flipped soft ceiling plane `n.p + d = 0`: Blam point (1, 5, 0.5) satisfies y - 5 = 0.
+        ceils = gen_ce_level.staged_soft_ceilings(placement, to_ue)
+        self.assertEqual(len(ceils), 1)
+        pl = ceils[0]["planes"][0]
+        self.assertEqual(pl[:3], [0.0, -1.0, 0.0])
+        p_ue = to_ue([1.0, 5.0, 0.5])
+        self.assertAlmostEqual(pl[0] * p_ue[0] + pl[1] * p_ue[1] + pl[2] * p_ue[2] + pl[3], 0.0, places=2)
 
 
 if __name__ == "__main__":

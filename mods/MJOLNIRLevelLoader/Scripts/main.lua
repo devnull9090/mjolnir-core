@@ -991,6 +991,11 @@ local function runtimeMaterial(world, spec, name, target)
     if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Holo.M_CE_H3Holo" then
         parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided")
     end
+    -- Reach's rmgl glass (M_CE_ReachGlass) on a runtime pack from before it:
+    -- its alpha-blended diffuse/detail/mask maps on the two-sided translucent master.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_ReachGlass.M_CE_ReachGlass" then
+        parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAlphaTwoSided.M_CE_TransparentAlphaTwoSided")
+    end
     local mid = target
     if not mid then
         if not kml or not parent then return nil, "parent material not found: " .. tostring(spec.parent) end

@@ -3208,6 +3208,119 @@ def build_glass(defaults, two_sided):
     eal.save_loaded_asset(m)
 
 
+REACH_GLASS_CODE = r"""
+float4 maps[3] = { M0, M1, M2 };
+float4 cur = saturate(maps[0]);
+int count = min((int)StageCount, 3);
+[unroll] for (int i = 0; i < 2; ++i)
+{
+    if (i + 1 >= count) break;
+    float4 nxt = saturate(maps[i + 1]);
+    float cf = Fn[i], af = AFn[i];
+    float3 c = cf < 0.5 ? cur.rgb : cf < 1.5 ? nxt.rgb : cf < 2.5 ? cur.rgb * nxt.rgb : cf < 3.5 ? 2.0 * cur.rgb * nxt.rgb
+        : cf < 4.5 ? cur.rgb + nxt.rgb : cf < 5.5 ? nxt.rgb + 2.0 * cur.rgb - 1.0 : cf < 6.5 ? cur.rgb + 2.0 * nxt.rgb - 1.0
+        : cf < 7.5 ? nxt.rgb - cur.rgb : cf < 8.5 ? cur.rgb - nxt.rgb : cf < 9.5 ? lerp(cur.rgb, nxt.rgb, cur.a)
+        : cf < 10.5 ? lerp(nxt.rgb, cur.rgb, cur.a) : cf < 11.5 ? lerp(cur.rgb, nxt.rgb, nxt.a) : lerp(nxt.rgb, cur.rgb, nxt.a);
+    float a = af < 0.5 ? cur.a : af < 1.5 ? nxt.a : af < 2.5 ? cur.a * nxt.a : af < 3.5 ? 2.0 * cur.a * nxt.a
+        : af < 4.5 ? cur.a + nxt.a : af < 5.5 ? nxt.a + 2.0 * cur.a - 1.0 : af < 6.5 ? cur.a + 2.0 * nxt.a - 1.0
+        : af < 7.5 ? nxt.a - cur.a : af < 8.5 ? cur.a - nxt.a : af < 9.5 ? lerp(cur.a, nxt.a, cur.a)
+        : af < 10.5 ? lerp(nxt.a, cur.a, cur.a) : af < 11.5 ? lerp(cur.a, nxt.a, nxt.a) : lerp(nxt.a, cur.a, nxt.a);
+    cur = saturate(float4(c, a));
+}
+float3 N = normalize(WorldN);
+float3 E = normalize(Cam);
+float fres = pow(1.0 - saturate(abs(dot(N, E))), max(FresnelPower, 0.25));
+float refl_w = lerp(ReflPerp, ReflPara, fres);
+float3 frame = cur.rgb * Tint.rgb + Cube.rgb * refl_w;
+float alpha = cur.a;
+if (FadeMode > 0.5) alpha = saturate(alpha + refl_w * (1.0 - alpha));
+if (FogDensity > 0.0)
+{
+    float fog = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+    frame = lerp(frame, FogColor.rgb, fog);
+}
+frame = max(frame, 0.0) / max(DisplayGain, 1e-4);
+float3 lo = frame / 12.92;
+float3 hi = pow((frame + 0.055) / 1.055, 2.4);
+return float4(lerp(hi, lo, step(frame, 0.04045)) * Exposure, saturate(alpha));
+"""
+
+
+def build_reach_glass(defaults):
+    """M_CE_ReachGlass: Reach `rmgl` translucent glass with bump refraction,
+    stage tint/detail blending, Fresnel cube reflection, and Exposure."""
+    m = fresh(ROOT, "M_CE_ReachGlass", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    set_blend(m, unreal.BlendMode.BLEND_TRANSLUCENT)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    bump = g.texture("Bump", defaults["T_CE_Flat"], g.uv(0, "BumpScale"))
+    refract = g.scalar("RefractionScale", 0.02)
+    ruv = g.custom(
+        "return UV + (Bump.rg * 2.0 - 1.0) * Scale;",
+        [("UV", uv0, ""), ("Bump", bump, "RGBA"), ("Scale", refract, "")],
+        output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+        description="Reach glass refracted uv",
+    )
+    samples = []
+    for i in range(3):
+        suv = g.custom(
+            "return UV * X.xy + X.zw;",
+            [("UV", ruv, ""), ("X", g.vector4(f"Stage{i}Xform", (1, 1, 0, 0)), "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+            description=f"Reach glass stage {i} uv",
+        )
+        samples.append(g.texture(f"Map{i}", defaults["T_CE_White"], suv))
+    has_bump = g.node(unreal.MaterialExpressionConstant, x=-1900, r=1.0)
+    no_mask = g.node(unreal.MaterialExpressionConstant, x=-1900, r=0.0)
+    bump_n = g.custom(
+        NORMAL_CODE,
+        [("Bump", bump, "RGBA"), ("HasBump", has_bump, ""), ("BumpIsSpecMask", no_mask, "")],
+        description="Reach glass bump normal",
+    )
+    bump_w = g.node(
+        unreal.MaterialExpressionTransform,
+        x=-800,
+        transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_TANGENT,
+        transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD,
+    )
+    link(bump_n, "", bump_w, "")
+    cam = g.node(unreal.MaterialExpressionCameraVectorWS)
+    direction = g.custom(
+        "float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));\n"
+        "float3 N = normalize(BumpN);\n"
+        "float3 R = 2.0 * dot(N, E) * N - E;\n"
+        "return float3(R.x, -R.y, R.z);\n",
+        [("Cam", cam, ""), ("BumpN", bump_w, "")],
+        description="Reach glass reflection vector",
+    )
+    cube = g.cube("ReflectionCube", defaults["T_CE_BlackCube"], direction)
+    inputs = [(f"M{i}", s, "RGBA") for i, s in enumerate(samples)] + [
+        ("Fn", g.vector4("StageColorFunctions", (0, 0, 0, 0)), ""),
+        ("AFn", g.vector4("StageAlphaFunctions", (0, 0, 0, 0)), ""),
+        ("StageCount", g.scalar("StageCount", 1.0), ""),
+        ("Tint", g.vector("Tint", (1.0, 1.0, 1.0, 1.0)), ""),
+        ("FadeMode", g.scalar("FadeMode", 1.0), ""),
+        ("FresnelPower", g.scalar("FresnelPower", 3.0), ""),
+        ("ReflPerp", g.scalar("ReflPerp", 0.25), ""),
+        ("ReflPara", g.scalar("ReflPara", 1.0), ""),
+        ("Cube", cube, "RGBA"),
+        ("WorldN", bump_w, ""),
+        ("Cam", cam, ""),
+        ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+        ("Exposure", g.scalar("Exposure", 1.0), ""),
+    ] + fog_inputs(g)
+    c = g.custom(REACH_GLASS_CODE, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+                 description="Reach glass")
+    mel.connect_material_property(g.to_screen(g.mask(c, r=True, g=True, b=True)), "",
+                                  unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.connect_material_property(g.mask(c, a=True), "", unreal.MaterialProperty.MP_OPACITY)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
 # A CE lens flare (a light's glow, e.g. a base beacon's): the flare bitmap
 # drawn facing the camera, added into the frame. The loader puts it on
 # /Engine/BasicShapes/Sphere at the light's marker, scaled to the flare's
@@ -5967,4 +6080,5 @@ else:
     build_h3_particle(defaults, "M_CE_H3ParticleAlpha", unreal.BlendMode.BLEND_TRANSLUCENT)
     build_h3_plasma(defaults)
     build_h3_holo(defaults)
+    build_reach_glass(defaults)
     unreal.log("MJOLNIR CE materials built")
