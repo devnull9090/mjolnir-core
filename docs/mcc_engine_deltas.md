@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | **Scope** | All 7 Master Chief Collection titles (Halo 1, Halo 2, Halo 3, Halo 3: ODST, Halo: Reach, Halo 4, Halo 2: Anniversary MP) plus classic Halo 1 PC/CE and Halo 2 builds |
-| **Crates** | `crates/blam-cache` (`detect`, `h2`, `h3`, `ir`), `crates/blam-cli` (`mjolnir cache`) |
+| **Crates** | `crates/blam-cache` (`detect`, `h1`, `h2`, `h3`, `reach`, `h4`, `ir`), `crates/blam-sim`, `crates/blam-cli` (`mjolnir cache`, `mjolnir sim`) |
 | **Pipeline** | `tools/level/convert_ce_map.sh`, `ce_material_spec.py`, `merge_ce_scene.py`, `gen_ce_level.py`, `upgrade_ce_map.py`, `unreal/MJOLNIRMaterials/Scripts/` |
 | **Target Engine** | Halo: Campaign Evolved (UE5 renderer + Reach-descended Blam simulation DLL) |
-| **Status** | Milestone 1 foundation — live-verified header/tag deltas, typed dual-path IR (`stage_ir.json`), and cross-game contract validator |
+| **Status** | M1–M5 shipped — native readers across all 6 MCC titles (H1/H2/H3/Reach/H4/H2A MP), full native stagers for H1/H2/H3 MCC, dual-path UE5 fidelity (`--render-mode ue5`, 4-layer terrain normals, PBR/Lumen/PCG/Flux), and `mjolnir sim load-staging` deterministic `SimulationWorld` bridge |
 
 ## Overview
 
@@ -92,7 +92,7 @@ title writes version `13` and places its game index in the low byte of `+0x0C`.
 | **Halo 4 MCC** | 13 | `0x203` | `0x1E000` | Uncompressed | `0x98` | `0xB8` | `0xD8` | `u64 @ 0x2D8` | `u64 VA @ 0x2E0` | `0x4C4` masks / `0x4D4` sections | **`0x4C` B (`sgat @ +0x48`)** `[data]` |
 | **H2A MP MCC (`groundhog`)** | 13 | `0x204` | `0x1E000` | Uncompressed | `0x98` | `0xB8` | `0xD8` | `u64 @ 0x2D8` | `u64 VA @ 0x2E0` | `0x4C4` masks / `0x4D4` sections | **`0x4C` B (`sgat @ +0x48`)** `[data]` |
 
-### Four critical addressing facts verified on live `.map` binaries `[data]`
+### Five critical addressing and layout facts verified on live `.map` binaries `[data]`
 
 1. **Why retail Halo 1 MCC fails in `halo2ue`:** On retail MCC `bloodgulch.map`
    (`idx_off = 0x88FC8C`, `meta_sz = 0x5C0228`, `2,425` tags across `59`
@@ -112,11 +112,33 @@ title writes version `13` and places its game index in the low byte of `+0x0C`.
    `0x4C4`/`0x4D4`), `0x4C`-byte index header (`sgat @ +0x48`), and `261` tag
    groups.
 4. **Compressed tag pointers in Gen 3 and Gen 4:** Inside tag bodies, block
-   pointers and data references are 32-bit values storing `va >> 2` (aligned to
-   4 bytes). Decoding computes `file_offset = ((ptr as u64) << 2) - virtual_base + tag_section_file_offset`.
+   pointers and data references are 32-bit values storing shifted addresses
+   (`pointer_base = 0x1_8000_0000 - tag_section_size` in Reach, Halo 4, and H2A
+   MP `[data]`). Decoding computes
+   `file_offset = ((ptr as u64) << 2) - pointer_base + tag_section_file_offset`.
    By contrast, Halo: Campaign Evolved's runtime simulation (`HaloSimulation_tag_release.dll`)
    decodes 32-bit offsets through a 16-segment pre-biased table
    `g_tag_segments[x >> 28] + x * 4` ([engine_level_and_tags.md](engine_level_and_tags.md) `[traced]`).
+5. **Gen 3B (Reach) and Gen 4 (Halo 4 / H2A MP) resource & tag layout deltas `[data]`:**
+   - **Reach `play`/`zone` & `bitm`:** `play` segments at `+0x3C` (stride `0x10`,
+     2-tier primary/secondary), `zone` resources at `+0x64`, `zone` control blob
+     at `+0x154`, `bitm` submaps at `+0x7C` (stride `0x38`), hardware handles at
+     `+0xA8` (stride `8`), and `bitmap_texture_interop_resource` data fixup at
+     `+0x0C` with `dxgi_format` at `+0x34`.
+   - **Gen 4 `play`/`zone` 3-tier streaming:** Gen 4 expands `play` segments at
+     `+0x30` to stride **`0x18`** (`offsets: [u32; 3] @ +0x00`, `pages: [u16; 3] @ +0x0C`)
+     for **3 streaming tiers** (`Primary` low-res shared page `0x4000_0000`,
+     `Secondary` mid-res `0x8000_0000`, `Tertiary` top-mip `0x6000_0000`).
+     `zone` resources sit at `+0x58` (stride `0x44`, control-offset table at
+     `+0x38`, control blob at `+0x154`), and `bitmap_texture_interop_resource`
+     (`0x5C` B) places `width/height` at `+0x3C` and `dxgi_format` at `+0x4C`.
+   - **Gen 4 `mat ` & `scnr` placement delta:** Unified `mat ` tags bind `mats`
+     at `+0x00` and a postprocess block at `+0x1C` (`+0x00` `0x18`-byte `bitm`
+     bindings, `+0x0C` float4 constants). `scnr` object palettes (`+0x15C..+0x240`)
+     use bare 16-byte tagrefs; `sbsp` entries (`+0xA4`) have stride `0x150` with
+     bounds at `sbsp + 0x10C`; placement structs grow by **`+4` bytes** from
+     Halo 4 (`0x17C` scenery, `0x180` vehicles, `0x170` weapons) to H2A MP
+     (`0x180` scenery, `0x184` vehicles, `0x174` weapons).
 
 ### Live tag-table census on installed MCC maps `[data]`
 
@@ -144,7 +166,7 @@ Enhanced** path (opt-in PBR, Lumen GI, offline PCG, and Fluid Flux water).
 |---|---|---|---|---|---|
 | **Gen 1 (H1)** | `senv`, `soso`, `schi`, `scex`, `sgla`, `swat`, `spla`, `smet`, `sotr` | Fixed struct fields per shader class | `senv` primary + secondary detail blended by base alpha, plus micro detail | `M_CE_Environment*`, `M_CE_Transparent*`, `M_CE_Glass*`, `M_CE_Water*` | `M_CE_GroundPBR` / `M_CE_PropLit` / `M_CE_CliffPBR` with roughness derived from specular/gloss & normal scale |
 | **Gen 2 (H2)** | Unified `shad` + `141` `stem` templates | **Names stripped in MCC** — positional bitmap/constant slots per template name (`crates/blam-cache/src/h2/render.rs`) | `tex_detail_blend` / `tex_bump_detail_blend*` (2–3 details via base alpha) | `M_CE_Environment*`, `M_H2_PlasmaAlpha`, `M_H2_Billboard`, `M_CE_Transparent*` | Same PBR master family + per-template bump/specular/emissive extraction |
-| **Gen 3A (H3 / ODST)** | `rmsh`, `rmtr`, `rmhg`, `rmw `, `rmd `, `rmfl`, `rmcs`, `rmt2`, `rmdf`, `rmop` | Named parameters preserved via `rmdf`/`rmt2` | `rmtr`: 4 RGBA-weighted materials (`base_map_m_0..3`, `detail_map_m_0..3`, `bump_map_m_0..3`, per-layer specular) | `M_CE_Environment*`, **`M_CE_EnvironmentTerrain`**, `M_CE_H3Plasma`, `M_CE_H3Holo`, `M_CE_LightVolume`, `M_CE_H3Particle` | Upgrade `M_CE_EnvironmentTerrain` / `M_CE_LandscapePBR` with **per-layer bump & detail bump blending** (currently only weightiest layer bump is bound `[data]`), plus Cook-Torrance/two-lobe Phong → metallic/roughness |
+| **Gen 3A (H3 / ODST)** | `rmsh`, `rmtr`, `rmhg`, `rmw `, `rmd `, `rmfl`, `rmcs`, `rmt2`, `rmdf`, `rmop` | Named parameters preserved via `rmdf`/`rmt2` | `rmtr`: 4 RGBA-weighted materials (`base_map_m_0..3`, `detail_map_m_0..3`, `bump_map_m_0..3`, per-layer specular) | `M_CE_Environment*`, **`M_CE_EnvironmentTerrain`**, `M_CE_H3Plasma`, `M_CE_H3Holo`, `M_CE_LightVolume`, `M_CE_H3Particle` | `M_CE_EnvironmentTerrain` 4-layer per-layer bump & detail bump blending (`Bump0..3`, `TERRAIN_BUMP_CODE`) + opt-in PBR metallic/roughness derived from Cook-Torrance/two-lobe Phong |
 | **Gen 3B (Reach)** | All Gen 3A + `rmgl` (glass), `rmss` (screen), `rmbl` (black) | Named parameters (`rmdf`/`rmt2`) | `rmtr` 4-layer terrain (up to 39 per map on `forge_halo`) | Same Gen 3 masters + `M_CE_Glass*` for `rmgl` | Same PBR terrain & prop masters; `rmss` screen shaders → emissive dynamic material |
 | **Gen 4 (H4 / H2A)** | Unified **`mat `** + **`mats`** (material shader) + **`rmla`** (layered material) | Compiled material shader (`mats`) parameter tables + `rmla` layer stacks | `rmla` / `mat ` layered terrain (`139 rmla` on Zenith) | Project `mat `/`rmla` onto `M_CE_Environment*` / `M_CE_EnvironmentTerrain` | Direct PBR mapping (`mat ` parameters already carry albedo, normal, roughness/specular, metallic/fresnel, emissive) |
 
@@ -248,7 +270,8 @@ alongside the existing legacy staging files:
 - **`ir::materials`**: Defines dual-path `MaterialIr`:
   - `classic: ClassicShaderProjection` — lossless representation of CE/H2/H3
     classic shaders (including 4-layer `TerrainLayerIr` with **per-layer bump
-    and detail bump** slots ready for Milestone 3, two-lobe Phong
+    and detail bump** slots consumed by `ce_material_spec.py` /
+    `build_ce_materials.py`, two-lobe Phong
     `H3TwoLobePhongIr`, parallax, plasma, hologram, glass, water, decal, and UV
     scroll animations).
   - `pbr: Ue5PbrHints` — deterministic, opt-in UE5 PBR/Lumen/Fluid Flux hints
@@ -271,11 +294,20 @@ alongside the existing legacy staging files:
 ### CLI commands
 
 ```bash
-# Inspect any MCC/classic .map header + GameCapabilities, or a staged directory's stage_ir.json
+# Inspect any MCC/classic .map header + GameCapabilities (including live Reach/H4/H2A tag/material/script summaries), or a staged directory's stage_ir.json
 mjolnir cache inspect path/to/map_or_staging [--json]
+
+# List tags from any of the 6 MCC titles (Halo 1, Halo 2, Halo 3, Reach, Halo 4, H2A MP) or Halo 1 Classic
+mjolnir cache tags path/to/map.map [--group mat] [--all]
+
+# Stage an MCC Halo 1, Halo 2, or Halo 3 map (emits legacy staging files + typed stage_ir.json)
+mjolnir cache stage path/to/map.map --out path/to/staging
 
 # Validate a staging directory (legacy files + stage_ir.json) as a regression gate
 mjolnir cache validate path/to/staging [--strict] [--json]
+
+# Load a staged map (stage_ir.json + placement.json + bsp/collision_*.bin) into blam-sim::SimulationWorld
+mjolnir sim load-staging path/to/staging --ticks 60 --verify-determinism [--json]
 ```
 
 ### Non-negotiable rules for adding or upgrading any game stager
@@ -298,21 +330,23 @@ mjolnir cache validate path/to/staging [--strict] [--json]
 
 ---
 
-## 6. Phased Roadmap
+## 6. Implementation Status (M1–M5)
 
-| Milestone | Scope | Key deliverables |
+| Milestone | Status | Key shipped deliverables |
 |---|---|---|
-| **M1 (Current)** | Foundation & Safety Net | `docs/mcc_engine_deltas.md`, `crates/blam-cache/src/ir/`, non-breaking `stage_ir.json` emission from H2/H3, cross-game validator & regression tests, `mjolnir cache inspect` / `validate`. |
-| **M2** | Gen 1 MCC & Gen 3B Reach Stagers | Native Halo 1 MCC reader (`0x50000000` virtual base + `bitmaps.map`, ending reliance on `halo2ue` for retail MCC H1) and Halo: Reach MCC reader/stager (reusing Gen 3 `0x2E0`/`0x4CC`/`0x4DC` core + `0x4C` index header + multi-BSP + `rmgl`/`atgf`/`fogg`). |
-| **M3** | Deep UE5 Fidelity (Dual-Path) | Consume `stage_ir.json` in `tools/level/` to unlock per-layer terrain normals (`M_CE_EnvironmentTerrain` / `M_CE_LandscapePBR`), opt-in PBR + Lumen (`--render-mode ue5`), offline PCG decorator scatter, Fluid Flux water from `WaterFluxSpec`, and `jmad` animated devices/props. |
-| **M4** | Gen 4 (Halo 4 & H2A MP) Stagers | Shared `0x1E000` (`0x2D8`/`0x4C4`/`0x4D4`) container reader, unified `mat`/`mats`/`rmla` material compiler, Wwise `.pck`/`sbnk` audio extraction, and split `hsdt`/`hscn` script discovery. |
-| **M5** | Scenario → `blam-sim` Bridge | `mjolnir sim` subcommand loading unpacked/staged scenarios, collision BSPs, placements, and HaloScript directly into `blam-sim::SimulationWorld` for deterministic headless testing and live parity checks. |
+| **M1 — Foundation & Safety Net** | **Shipped** | `docs/mcc_engine_deltas.md`, `crates/blam-cache/src/ir/`, non-breaking `stage_ir.json` emission from H1/H2/H3, cross-game validator & regression tests, `mjolnir cache inspect` / `validate`. |
+| **M2 — Gen 1 MCC & Gen 3B Reach** | **Shipped** | Native Halo 1 MCC reader & full stager (`crates/blam-cache/src/h1/`, `0x50000000` virtual base, `P8_BUMP`, cubemaps, all 9 shader classes, `bitmaps.map`, `collision_0.{bin,json}`, `stage_ir.json`) and native Halo: Reach MCC reader (`crates/blam-cache/src/reach/`, `0x4C` `sgat`, bounded DEFLATE `play`/`zone`, DXGI BC1–BC5/uncompressed decoder, `rmsh`/`rmtr`/`rmgl` shaders, multi-BSP `scnr`). |
+| **M3 — Deep UE5 Dual-Path Fidelity** | **Shipped** | 4-layer blended terrain normal maps (`h3/shader.rs` per-layer `bump`/`detail_bump`/`mean_weight`, `ce_material_spec.py` `Bump0..3`/`TerrainHasBump`, `build_ce_materials.py` `TERRAIN_BUMP_CODE`), enriched IR (`PhysicsHintIr`, `LumenLightHintIr`, `AnimationClipHintIr`), opt-in `--render-mode {classic,ue5}` / `--pbr` / `--lumen` / `--pcg-out` / `--flux-water`, `halo1_mcc` routing in `convert_ce_map.sh`/`gen_ce_level.py`, and `LevelFile` opaque dual-path fields. |
+| **M4 — Gen 4 (Halo 4 & H2A MP)** | **Shipped** | Shared `crates/blam-cache/src/h4/` reader for Halo 4 (`0x203`) and H2A MP `groundhog` (`0x204`): `0x1E000` header, `0x4C` `sgat`, lazy 3-tier DEFLATE `play`/`zone` streaming, DXGI decoder (including `R8G8_SNORM` normal-Z), unified `mat `/`mats`/`rmla` material inspector, Wwise `sbnk` & split `hsdt`/`hscn` inventories, game-aware `+4` B H2A placement stride, and native CLI `tags`/`inspect` across all 6 MCC titles. |
+| **M5 — Scenario → `blam-sim` Bridge** | **Shipped** | `mjolnir sim load-staging <dir>` loading `stage_ir.json`, `placement.json`, and `bsp/collision_*.bin` (triangulated into `CollisionWorld` BVH) into `blam-sim::SimulationWorld` with BVH spawn-grounding checks, priority CU4 entity spawning, 60 Hz `RecordingHost` stepping, and bit-identical SHA-256 determinism verification (`--verify-determinism`). |
 
 ---
 
 ## History
 
-- **2026-12-05:** Initial multi-game reference authored from live probes of
-  all six installed Steam MCC game DLLs (`halo1`, `halo2`, `halo3`,
-  `haloreach`, `halo4`, `groundhog`), live `.map` header & tag-table dumps, and
-  a full audit of the H1/H2/H3 staging and UE5 material pipelines.
+- **2026-12-05 (M1–M5):** Initial multi-game reference authored from live probes
+  of all six installed MCC game DLLs and `.map` caches, followed by native
+  Halo 1 MCC stager, 4-layer terrain normals + opt-in UE5 dual-path PBR/Lumen/
+  PCG/Flux upgrades, native Halo: Reach MCC reader, shared Gen 4 (Halo 4 & H2A
+  MP) reader, and the `mjolnir sim load-staging` deterministic `SimulationWorld`
+  bridge.
