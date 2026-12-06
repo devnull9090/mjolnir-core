@@ -345,15 +345,77 @@ H3_TARGET_RANGE = (-6.0, -2.0)
 # camera that adapts has to meter that scene, so the masters' light
 # (h3_display_gain) and the brightness bounds go up by the same factor.
 H3_LIGHT_SCALE = 256.0
-# What the loader scales Unreal's own sun and sky light by on a Halo 3 map
-# (`environment.light_scale`), which is what lights a weapon in hand, a
-# player or a vehicle. At the masters' 256 the assault rifle drew white on
+# What the loader scales Unreal's own sun by on a Halo 3 map
+# (`environment.light_scale`), which with the sky light (H3_SKYLIGHT) is
+# what lights a weapon in hand, a player or a vehicle. At the masters' 256 the assault rifle drew white on
 # Sandbox and on Guardian. Set by eye on those two maps (Sandbox's rifle
 # drew dark gunmetal at 25 and light at 40; Guardian's, lit mostly by the
 # sky light, needed 10) and not measured against MCC: the right source is
 # the light the lightmap holds where the player stands, which is not
 # staged for Unreal's lights yet.
 H3_UNREAL_LIGHT_SCALE = 16.0
+# The sky light on a Halo 3 map when its lightmap's probes are not staged:
+# one capture of the level's own sky, which is a mesh the masters draw in
+# the light scale's frame already, at the strength it draws (`physical`:
+# not scaled again). The loader's default, a real-time capture, sees only
+# Unreal's height fog (the map's haze) and was scaled 48 times: a rifle in
+# hand drew mint green on Guardian and white on Valhalla, a Banshee glowed.
+H3_SKYLIGHT = {"intensity": 1.0, "physical": True, "realtime": False, "recapture_after_load": True}
+# The masters' cube of one white (build_ce_materials.py), which h3_skylight
+# colours.
+H3_WHITE_CUBE = "/Game/MJOLNIR/CE/T_CE_WhiteCube.T_CE_WhiteCube"
+
+
+def h3_skylight(staging):
+    """A Halo 3 map's sky light: the light its lightmap holds, which is
+    what the engine lights a weapon in hand, a player and a vehicle by (the
+    probe of the surface under them), as the mean of the atlas's probes.
+
+    Each probe's irradiance on a face looking up and on one looking down
+    (merge_ce_scene.py h3_object_lighting's `irradiance`, the same bands)
+    is averaged over the atlas. A surface the masters draw shows 0.6 of
+    its irradiance times its colour, in the light scale's frame
+    (H3_LIGHT_SCALE), so a sky of one radiance over the upper half, 0.6 x
+    the upward mean x the scale, lights an Unreal surface facing up as the
+    masters would, and the lower half likewise from the downward mean
+    (`below`, as a share of the upper). The sky light is the masters'
+    white cube in those colours (`cubemap`; the loader's
+    environment.skylight). It is one light for the whole level: a dark
+    room and open ground take the same. H3_SKYLIGHT where no probes are
+    staged."""
+    try:
+        import numpy as np
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from merge_ce_scene import h3_probes
+        probes = h3_probes(staging) if staging else None
+    except ImportError:
+        probes = None
+    if probes is None:
+        return dict(H3_SKYLIGHT)
+    p = np.array(probes, dtype=np.float64).reshape(-1, 5, 3)
+    p = p[np.isfinite(p).all(axis=(1, 2))]
+    if not len(p):
+        return dict(H3_SKYLIGHT)
+    y0, y1 = 0.282095, 0.488603
+    # The probe's linear band along Halo's up, and the dominant light's
+    # direction, as h3_object_lighting reads them.
+    lin = np.stack([-p[:, 3], -p[:, 1], p[:, 2]], axis=1)
+    d = lin @ np.array([0.2126, 0.7152, 0.0722])
+    length = np.linalg.norm(d, axis=1)
+    cz = np.where(length > 1e-6, d[:, 2] / np.maximum(length, 1e-6), 1.0)
+    quad = (5.0 / 16.0 * (3.0 * cz * cz - 1.0) / 2.0)[:, None] * p[:, 4]
+
+    def mean(sign):
+        return np.maximum(math.pi * y0 * p[:, 0] + sign * 2.0 * math.pi / 3.0 * y1 * lin[:, 2] + quad, 0.0).mean(axis=0)
+
+    up, down = mean(1.0), mean(-1.0)
+    radiance = 0.6 * up * H3_LIGHT_SCALE
+    peak = float(radiance.max())
+    if peak <= 0.0:
+        return dict(H3_SKYLIGHT)
+    return {"cubemap": H3_WHITE_CUBE, "physical": True, "realtime": False,
+            "intensity": round(peak, 3), "color": [round(float(c), 4) for c in radiance / peak],
+            "below": [round(float(dn / u), 4) if u > 1e-6 else 0.0 for dn, u in zip(down, up)]}
 
 
 def h3_exposure(placement):
@@ -807,6 +869,11 @@ def starting_kits(entries, halo2, resolve, trait_weapons, grenades=STARTING_GREN
                 continue
             best = max(items, key=lambda i: i.get("weight", 0.0))
             kind = resolve("weapons", norm(best["asset"]))
+            if not kind:
+                # Said aloud: the player would otherwise spawn without it
+                # and nothing would show why.
+                print(f"starting equipment: {best['asset']} has no weapon of this game's "
+                      "(the tag map's weapons); the kit is left without it", file=sys.stderr)
             if kind and kind not in weapons:
                 weapons.append(kind)
         weapons = weapons[:2]
@@ -815,6 +882,9 @@ def starting_kits(entries, halo2, resolve, trait_weapons, grenades=STARTING_GREN
             frag, plasma = 0, 0
         if e.get("plasma_grenades"):
             frag, plasma = 0, plasma + frag
+        if isinstance(e.get("h3_grenades"), list) and len(e["h3_grenades"]) >= 2:
+            # A Halo 3 starting profile counts each kind itself.
+            frag, plasma = int(e["h3_grenades"][0]), int(e["h3_grenades"][1])
         kits.append({"families": sorted(families), "weapons": weapons,
                      "frag_grenades": frag, "plasma_grenades": plasma})
     left = all_families(halo2) - taken
@@ -2720,7 +2790,8 @@ def main():
                            else {}),
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
-                        **({"light_scale": H3_UNREAL_LIGHT_SCALE} if source == "halo3_mcc" else {}),
+                        **({"light_scale": H3_UNREAL_LIGHT_SCALE, "skylight": h3_skylight(a.staging)}
+                           if source == "halo3_mcc" else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,
                                  "manual_exposure": True, "exposure_bias": 0.0, "local_exposure": 1.0,
                                  **({**H3_DISPLAY, **h3_exposure(placement)} if source == "halo3_mcc" else {}),

@@ -1884,7 +1884,15 @@ local function spawnEnvironment(world)
     place("__sky", "/Script/Engine.SkyLight", nil, function(actor)
         local c = actor.LightComponent
         c.Mobility = MOBILITY_MOVABLE
-        c.bRealTimeCapture = true
+        -- `skylight.realtime: false`: the sky light is one capture of the
+        -- scene (asked for once the level is dressed, with
+        -- `recapture_after_load`), not the real-time capture, which takes
+        -- in only the atmosphere, clouds and height fog. A level whose sky
+        -- is a mesh drawing its own light (a Halo 3 map's dome) has no
+        -- light in the real-time one but its haze: Guardian's rifle drew
+        -- mint green and Valhalla's white under it (2026-12-05). With
+        -- `physical` the capture lights at the strength the sky draws.
+        c.bRealTimeCapture = skylight.realtime ~= false
         -- A physical atmosphere already captures the scaled sun radiance.
         -- Multiplying its capture by k again washes native foliage white.
         c:SetIntensity((skylight.intensity or 3.0) * (skylight.physical and 1 or k))
@@ -1900,6 +1908,40 @@ local function spawnEnvironment(world)
                 c.LowerHemisphereColor = { R = skylight.lower[1], G = skylight.lower[2], B = skylight.lower[3], A = 1.0 }
                 c.bLowerHemisphereIsBlack = false
             end)
+        end
+        -- `skylight.cubemap`: the sky light is that cube and no capture at
+        -- all, at `intensity` and `color` as they stand (`physical`), its
+        -- lower half the one colour `below` (a share of the upper's). A
+        -- Halo 3 map names the masters' white cube and colours it from its
+        -- lightmap's probes: the light the level's surfaces were baked
+        -- under is then what a weapon in hand, a player and a vehicle
+        -- stand in, where a capture gave them the haze (Guardian's rifle
+        -- mint green) or, of the sky's own mesh, next to nothing under a
+        -- canopy. The level's own surfaces take none of it (their
+        -- materials' ambient occlusion is 0). Without the cube (an older
+        -- runtime pack) the sky light is one capture of the scene, as it
+        -- draws.
+        if type(skylight.cubemap) == "string" then
+            local cube = resolveMesh(skylight.cubemap)
+            c.bRealTimeCapture = false
+            if cube then
+                pcall(function()
+                    c.SourceType = 1 -- SLS_SpecifiedCubemap
+                    c:SetCubemap(cube)
+                end)
+                if type(skylight.below) == "table" then
+                    pcall(function()
+                        local below = skylight.below
+                        c.LowerHemisphereColor = { R = below[1], G = below[2], B = below[3], A = 1.0 }
+                        c.bLowerHemisphereIsBlack = true
+                    end)
+                end
+            else
+                Log("skylight cubemap not found (runtime pack too old?): " .. skylight.cubemap
+                    .. "; capturing the scene")
+                c:SetIntensity(1.0)
+                pcall(function() c:SetLightColor({ R = 1.0, G = 1.0, B = 1.0, A = 1.0 }) end)
+            end
         end
         c:RecaptureSky()
     end)
