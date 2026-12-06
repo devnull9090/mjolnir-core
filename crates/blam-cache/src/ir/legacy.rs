@@ -1,0 +1,904 @@
+//! Lossless projection of Halo 1 (`halo2ue`), Halo 2 (`h2::stage`), and Halo 3
+//! (`h3::stage`) staging directories into typed [`StagedLevelIr`] (`stage_ir.json`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::ir::games::EngineProfile;
+use crate::ir::materials::{
+    derive_pbr_hints, AlphaMode, ClassicShaderProjection, DetailStackIr, H3TwoLobePhongIr,
+    MaterialClass, MaterialIr, ParallaxIr, ReflectionIr, SelfIllumIr, TerrainBlendIr,
+    TerrainLayerIr, TextureRef, WaterClassicIr,
+};
+use crate::ir::scene::{
+    AnimationAndDeviceIr, AudioSummaryIr, BspIr, CoordinateContract, DecalSummaryIr, FogIr,
+    FogKind, LightingIr, LightmapEncoding, LumenBridgeHints, ModelIr, PcgScatterHint,
+    PlacementSummaryIr, SkyIr, SunIr, WorldBounds,
+};
+use crate::ir::{RenderTargetMode, StagedLevelIr, IR_FILENAME, IR_SCHEMA_VERSION};
+use crate::Error;
+
+fn read_json_file(path: &Path) -> Result<Value, Error> {
+    let bytes = std::fs::read(path).map_err(|e| Error::Io(path.to_path_buf(), e))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|e| Error::Format(format!("{}: invalid JSON: {e}", path.display())))
+}
+
+fn read_optional_json(path: &Path) -> Result<Option<Value>, Error> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    read_json_file(path).map(Some)
+}
+
+fn f32_at(v: &Value, default: f32) -> f32 {
+    v.as_f64().map(|n| n as f32).unwrap_or(default)
+}
+
+fn f64_arr3(v: &Value) -> Option<[f64; 3]> {
+    let a = v.as_array()?;
+    if a.len() < 3 {
+        return None;
+    }
+    Some([a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?])
+}
+
+fn f32_arr3(v: &Value, default: [f32; 3]) -> [f32; 3] {
+    v.as_array()
+        .filter(|a| a.len() >= 3)
+        .and_then(|a| Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]))
+        .unwrap_or(default)
+}
+
+fn f32_arr4(v: &Value, default: [f32; 4]) -> [f32; 4] {
+    v.as_array()
+        .filter(|a| a.len() >= 4)
+        .and_then(|a| {
+            Some([
+                a[0].as_f64()? as f32,
+                a[1].as_f64()? as f32,
+                a[2].as_f64()? as f32,
+                a[3].as_f64()? as f32,
+            ])
+        })
+        .unwrap_or(default)
+}
+
+fn str_list(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.as_str().map(str::to_string))
+        .collect()
+}
+
+fn parse_bounds(v: &Value) -> Option<WorldBounds> {
+    Some(WorldBounds {
+        min: f64_arr3(&v["min"])?,
+        max: f64_arr3(&v["max"])?,
+    })
+}
+
+fn parse_coordinate_contract(manifest: &Value) -> CoordinateContract {
+    let cc = &manifest["coordinate_contract"];
+    let canon = CoordinateContract::canonical();
+    CoordinateContract {
+        units: manifest["units"].as_str().unwrap_or(&canon.units).to_string(),
+        world_unit_meters: manifest["world_unit_meters"].as_f64().unwrap_or(canon.world_unit_meters),
+        gltf_up_axis: manifest["gltf_up_axis"].as_str().unwrap_or(&canon.gltf_up_axis).to_string(),
+        halo_wu_to_gltf_m: cc["halo_wu_to_gltf_m"].as_str().unwrap_or(&canon.halo_wu_to_gltf_m).to_string(),
+        halo_wu_to_ue_cm: cc["halo_wu_to_ue_cm"].as_str().unwrap_or(&canon.halo_wu_to_ue_cm).to_string(),
+        yaw_ue_deg: cc["yaw_ue_deg"].as_str().unwrap_or(&canon.yaw_ue_deg).to_string(),
+        halo_wu_to_blam_wu: cc["halo_wu_to_blam_wu"].as_str().unwrap_or(&canon.halo_wu_to_blam_wu).to_string(),
+    }
+}
+
+fn texture_has_dds(dir: &Path, filename: &str) -> bool {
+    if let Some(stem) = filename.strip_suffix(".png") {
+        dir.join("textures").join(format!("{stem}.dds")).exists()
+    } else {
+        false
+    }
+}
+
+fn make_tex_ref(dir: &Path, file: &str, scale: f32, aspect: f32, is_srgb: bool) -> TextureRef {
+    let s = if scale.is_finite() && scale != 0.0 { scale } else { 1.0 };
+    let a = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.0 };
+    TextureRef {
+        file: file.to_string(),
+        scale: [s, s * a],
+        offset: [0.0, 0.0],
+        aspect: a,
+        is_srgb,
+        has_faded_mips: texture_has_dds(dir, file),
+    }
+}
+
+fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
+    let shader = &entry["shader"];
+    let tag_path = entry["tag_path"]
+        .as_str()
+        .or_else(|| shader["tag_path"].as_str())
+        .unwrap_or("")
+        .to_string();
+    let legacy_class = entry["shader_class"]
+        .as_str()
+        .or_else(|| shader["shader_class"].as_str())
+        .unwrap_or("shad")
+        .to_string();
+    let alpha_mode = AlphaMode::from_str_lossy(entry["alpha_mode"].as_str().unwrap_or("OPAQUE"));
+    let double_sided = entry["double_sided"].as_bool().unwrap_or(false);
+    let base_map = entry["base_map"]
+        .as_str()
+        .or_else(|| shader["base_map"].as_str())
+        .map(str::to_string);
+    let shader_flags = shader["shader_flags"]
+        .as_u64()
+        .or_else(|| shader["tag"]["flags"].as_u64())
+        .unwrap_or(0) as u32;
+    let framebuffer_blend = shader["framebuffer_blend_function"]
+        .as_u64()
+        .or_else(|| shader["tag"]["framebuffer_blend_function"].as_u64())
+        .map(|v| v as u8);
+    let base_map_has_alpha = shader["base_map_has_alpha"].as_bool().unwrap_or(false);
+    let fogged = shader["fogged"].as_bool().unwrap_or(true);
+
+    // Bump map (environment/model `bump` or glass `tag.bump_map`).
+    let bump = shader["bump"]["map"]
+        .as_str()
+        .map(|f| {
+            let scale = f32_at(&shader["bump"]["scale"], 1.0);
+            make_tex_ref(dir, f, scale, 1.0, false)
+        })
+        .or_else(|| {
+            shader["tag"]["bump_map"]["file"].as_str().map(|f| {
+                let scale = f32_at(&shader["tag"]["bump_map_scale"], 1.0);
+                make_tex_ref(dir, f, scale, 1.0, false)
+            })
+        });
+
+    // Classic detail stack.
+    let detail_v = &shader["detail"];
+    let detail = if detail_v.is_object() {
+        let primary = detail_v["primary"].as_str().map(|f| {
+            make_tex_ref(
+                dir,
+                f,
+                f32_at(&detail_v["primary_scale"], 1.0),
+                f32_at(&detail_v["primary_aspect"], 1.0),
+                true,
+            )
+        });
+        let secondary = detail_v["secondary"].as_str().map(|f| {
+            make_tex_ref(
+                dir,
+                f,
+                f32_at(&detail_v["secondary_scale"], 1.0),
+                f32_at(&detail_v["secondary_aspect"], 1.0),
+                true,
+            )
+        });
+        let micro = detail_v["micro"].as_str().map(|f| {
+            make_tex_ref(dir, f, f32_at(&detail_v["micro_scale"], 1.0), 1.0, true)
+        });
+        if primary.is_some() || secondary.is_some() || micro.is_some() {
+            Some(DetailStackIr {
+                function: detail_v["function"].as_u64().unwrap_or(0) as u8,
+                primary,
+                secondary,
+                micro,
+                micro_function: detail_v["micro_function"].as_u64().unwrap_or(0) as u8,
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // Multi-layer terrain (`h3_terrain`).
+    let terrain = shader["h3_terrain"].as_object().map(|t| {
+        let weightiest = t.get("weightiest").and_then(Value::as_u64).map(|w| w as u8);
+        let mut layers = Vec::new();
+        if let Some(raw_layers) = t.get("layers").and_then(Value::as_array) {
+            for (idx, layer) in raw_layers.iter().enumerate() {
+                let active = layer["on"].as_bool().unwrap_or(false);
+                let base = layer["base"].as_str().map(|f| {
+                    make_tex_ref(
+                        dir,
+                        f,
+                        f32_at(&layer["base_scale"], 1.0),
+                        f32_at(&layer["base_aspect"], 1.0),
+                        true,
+                    )
+                });
+                let l_detail = layer["detail"].as_str().map(|f| {
+                    make_tex_ref(
+                        dir,
+                        f,
+                        f32_at(&layer["detail_scale"], 1.0),
+                        f32_at(&layer["detail_aspect"], 1.0),
+                        true,
+                    )
+                });
+                let mut l_bump = layer["bump"].as_str().map(|f| {
+                    make_tex_ref(
+                        dir,
+                        f,
+                        f32_at(&layer["bump_scale"], 1.0),
+                        f32_at(&layer["bump_aspect"], 1.0),
+                        false,
+                    )
+                });
+                if l_bump.is_none() && weightiest == Some(idx as u8) {
+                    l_bump = bump.clone();
+                }
+                let detail_bump = layer["detail_bump"].as_str().map(|f| {
+                    make_tex_ref(dir, f, f32_at(&layer["detail_bump_scale"], 1.0), 1.0, false)
+                });
+                layers.push(TerrainLayerIr {
+                    index: idx as u8,
+                    active,
+                    base,
+                    detail: l_detail,
+                    bump: l_bump,
+                    detail_bump,
+                    specular: layer["specular"].as_bool().unwrap_or(false),
+                    mean_weight: layer["mean_weight"].as_f64().map(|w| w as f32),
+                });
+            }
+        }
+        TerrainBlendIr {
+            blend_map: base_map.clone(),
+            global_tint: t.get("tint").map(|v| f32_arr3(v, [1.0; 3])).unwrap_or([1.0; 3]),
+            weightiest_layer: weightiest,
+            mean_colour: t.get("mean_colour").and_then(|v| {
+                let a = f64_arr3(v)?;
+                Some([a[0] as f32, a[1] as f32, a[2] as f32])
+            }),
+            layers,
+        }
+    });
+
+    // Self-illumination.
+    let self_illum = shader["self_illum"].as_object().and_then(|si| {
+        let map = si.get("map").and_then(Value::as_str).map(str::to_string);
+        map.as_ref()?;
+        let channels = si.get("channels").and_then(Value::as_array);
+        let three_channel = channels.is_some_and(|c| c.len() >= 3);
+        let hdr_color = channels
+            .and_then(|c| c.first())
+            .and_then(|ch| ch.get("on"))
+            .map(|v| f32_arr3(v, [1.0; 3]))
+            .unwrap_or_else(|| si.get("on_color").map(|v| f32_arr3(v, [1.0; 3])).unwrap_or([1.0; 3]));
+        let moving_detail = si
+            .get("detail")
+            .and_then(|d| d.get("map"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        Some(SelfIllumIr {
+            map,
+            map_scale: si.get("map_scale").map(|v| f32_at(v, 1.0)).unwrap_or(1.0),
+            additive: si.get("additive").and_then(Value::as_bool).unwrap_or(false),
+            hdr_color,
+            three_channel,
+            moving_detail,
+        })
+    });
+
+    // Reflections (environment `reflection` or glass `tag.reflection_map`).
+    let reflection = shader["reflection"]
+        .as_object()
+        .and_then(|r| {
+            let faces = r.get("cube_map").map(str_list).unwrap_or_default();
+            if faces.is_empty() {
+                return None;
+            }
+            Some(ReflectionIr {
+                cube_faces: faces,
+                reflection_type: r.get("type").and_then(Value::as_u64).unwrap_or(0) as u8,
+                perp_brightness: r.get("perp_brightness").map(|v| f32_at(v, 0.0)).unwrap_or(0.0),
+                para_brightness: r.get("para_brightness").map(|v| f32_at(v, 0.0)).unwrap_or(0.0),
+                lit_by_lightmap: r.get("lit").and_then(Value::as_bool).unwrap_or(false),
+                h3_cube_scale: r.get("h3_cube_scale").and_then(Value::as_f64).map(|v| v as f32),
+            })
+        })
+        .or_else(|| {
+            if legacy_class == "sgla" {
+                let faces = str_list(&shader["tag"]["reflection_map"]["faces"]);
+                if !faces.is_empty() {
+                    return Some(ReflectionIr {
+                        cube_faces: faces,
+                        reflection_type: shader["tag"]["reflection_type"].as_u64().unwrap_or(0) as u8,
+                        perp_brightness: f32_at(&shader["tag"]["perpendicular_brightness"], 0.0),
+                        para_brightness: f32_at(&shader["tag"]["parallel_brightness"], 0.0),
+                        lit_by_lightmap: shader["tag"]["reflection_lit"].as_bool().unwrap_or(false),
+                        h3_cube_scale: None,
+                    });
+                }
+            }
+            None
+        });
+
+    // Halo 3 two-lobe Phong specular block.
+    let h3_lighting = shader["h3_lighting"].as_object().map(|l| H3TwoLobePhongIr {
+        normal_power: l.get("normal_power").map(|v| f32_at(v, 10.0)).unwrap_or(10.0),
+        glancing_power: l.get("glancing_power").map(|v| f32_at(v, 10.0)).unwrap_or(10.0),
+        normal_tint: l.get("normal_tint").map(|v| f32_arr3(v, [1.0; 3])).unwrap_or([1.0; 3]),
+        glancing_tint: l.get("glancing_tint").map(|v| f32_arr3(v, [1.0; 3])).unwrap_or([1.0; 3]),
+        fresnel_steepness: l.get("fresnel_steepness").map(|v| f32_at(v, 5.0)).unwrap_or(5.0),
+        tint_blend: l.get("tint_blend").map(|v| f32_at(v, 0.0)).unwrap_or(0.0),
+        anti_shadow: l.get("anti_shadow").map(|v| f32_at(v, 0.0)).unwrap_or(0.0),
+        analytical: l.get("analytical").map(|v| f32_at(v, 0.5)).unwrap_or(0.5),
+        area: l.get("area").map(|v| f32_at(v, 0.05)).unwrap_or(0.05),
+        coefficient: l.get("coefficient").map(|v| f32_at(v, 0.0)).unwrap_or(0.0),
+        no_mask: l.get("no_mask").and_then(Value::as_bool).unwrap_or(false),
+    });
+
+    // Parallax.
+    let parallax = shader["h3_parallax"].as_object().and_then(|p| {
+        let map = p.get("map").and_then(Value::as_str)?.to_string();
+        Some(ParallaxIr {
+            map,
+            scale: p.get("scale").map(|v| f32_at(v, 0.1)).unwrap_or(0.1),
+            xform: p.get("xform").map(|v| f32_arr4(v, [1.0, 1.0, 0.0, 0.0])).unwrap_or([1.0, 1.0, 0.0, 0.0]),
+        })
+    });
+
+    // Classic water (`swat`).
+    let water = if legacy_class == "swat" {
+        let faces = str_list(&shader["tag"]["reflection_map"]["faces"]);
+        let ripple_map = shader["tag"]["ripple_map_files"]["0"]["file"]
+            .as_str()
+            .or_else(|| shader["tag"]["ripple_maps"]["file"].as_str())
+            .map(str::to_string);
+        Some(WaterClassicIr {
+            reflection_faces: faces,
+            ripple_map,
+            wave_height_wu: f32_at(&shader["h3_wave_height"], 0.0),
+            perp_brightness: f32_at(&shader["tag"]["view_perpendicular_brightness"], 0.0),
+            para_brightness: f32_at(&shader["tag"]["view_parallel_brightness"], 0.72),
+        })
+    } else {
+        None
+    };
+
+    let specular_brightness = f32_at(&shader["specular"]["brightness"], 0.0);
+    let extra_shiny = (shader["specular"]["flags"].as_u64().unwrap_or(0) & 2 != 0)
+        || shader["specular"]["extra_shiny"].as_bool().unwrap_or(false);
+    let is_h3_glow = shader["h3_glow"].as_bool().unwrap_or(false);
+    let has_plasma = shader.get("h3_plasma").is_some_and(|v| !v.is_null())
+        || shader.get("h2_plasma").is_some_and(|v| !v.is_null());
+    let has_holo = shader.get("h3_holo").is_some_and(|v| !v.is_null());
+    let has_scroll_animation = shader.get("base_scroll").is_some_and(|v| !v.is_null())
+        || shader["tag"]["maps"].as_array().is_some_and(|maps| {
+            maps.iter().any(|m| {
+                m["u_animation_function"].as_u64().unwrap_or(0) != 0
+                    || m["v_animation_function"].as_u64().unwrap_or(0) != 0
+                    || m.get("u_animation").is_some_and(|v| !v.is_null())
+                    || m.get("v_animation").is_some_and(|v| !v.is_null())
+            })
+        });
+    let lower_path = tag_path.to_ascii_lowercase();
+    let is_foliage_hint = alpha_mode == AlphaMode::Mask
+        && double_sided
+        && (shader["h3_group"].as_str() == Some("rmfl")
+            || lower_path.contains("foliage")
+            || lower_path.contains("tree")
+            || lower_path.contains("leaf"));
+    let is_waterfall_hint = shader["h3_group"].as_str() == Some("rmcs")
+        || (legacy_class == "schi" && lower_path.contains("waterfall"));
+
+    let class = MaterialClass::classify(
+        &legacy_class,
+        shader_flags,
+        terrain.is_some(),
+        has_plasma,
+        has_holo,
+        is_foliage_hint,
+        is_waterfall_hint,
+    );
+
+    let classic = ClassicShaderProjection {
+        legacy_class,
+        shader_flags,
+        framebuffer_blend,
+        base_map,
+        base_map_has_alpha,
+        fogged,
+        bump,
+        detail,
+        terrain,
+        self_illum,
+        reflection,
+        h3_lighting,
+        parallax,
+        water,
+        specular_brightness,
+        extra_shiny,
+        is_h3_glow,
+        has_plasma,
+        has_holo,
+        has_scroll_animation,
+    };
+
+    let pbr = derive_pbr_hints(&class, alpha_mode, double_sided, &classic);
+
+    MaterialIr {
+        key: key.to_string(),
+        tag_path,
+        class,
+        alpha_mode,
+        double_sided,
+        classic,
+        pbr,
+    }
+}
+
+fn parse_bsps(dir: &Path, manifest: &Value) -> Result<Vec<BspIr>, Error> {
+    let mut out = Vec::new();
+    for (idx, bsp) in manifest["bsps"].as_array().into_iter().flatten().enumerate() {
+        let collision_json = bsp["collision"].as_str().map(str::to_string);
+        let collision_bin = bsp["collision_bin"].as_str().map(str::to_string);
+        let col_doc = match &collision_json {
+            Some(rel) => read_optional_json(&dir.join(rel))?,
+            None => None,
+        };
+
+        let collision_layout = col_doc
+            .as_ref()
+            .and_then(|c| c["layout"].as_str())
+            .map(str::to_string);
+        let mut collision_materials = Vec::new();
+        if let Some(col) = &col_doc {
+            for m in col["materials"].as_array().into_iter().flatten() {
+                if let Some(gm) = m["game_material"].as_str() {
+                    collision_materials.push(gm.to_string());
+                }
+            }
+        }
+        let instance_surfaces = col_doc
+            .as_ref()
+            .and_then(|c| c["scenery_surfaces"]["surfaces"].as_u64())
+            .unwrap_or(0) as usize;
+        let total_surfaces = col_doc
+            .as_ref()
+            .and_then(|c| c["counts"]["surfaces"].as_u64())
+            .unwrap_or(0) as usize;
+        let bsp_surfaces = total_surfaces.saturating_sub(instance_surfaces);
+        let lightmap_pages = str_list(&bsp["lightmap_pages"]);
+
+        out.push(BspIr {
+            index: idx,
+            tag_path: bsp["tag_path"].as_str().unwrap_or("").to_string(),
+            gltf: bsp["gltf"].as_str().unwrap_or("").to_string(),
+            collision_bin,
+            collision_json,
+            collision_layout,
+            collision_materials,
+            bsp_surfaces,
+            instance_surfaces,
+            world_bounds: parse_bounds(&bsp["world_bounds"]),
+            lightmap_pages,
+        });
+    }
+    Ok(out)
+}
+
+fn parse_lighting_and_fog(
+    dir: &Path,
+    profile: EngineProfile,
+    placement: &Value,
+    fog_json: Option<&Value>,
+    materials: &BTreeMap<String, MaterialIr>,
+) -> LightingIr {
+    let textures_dir = dir.join("textures");
+    let encoding = match profile {
+        EngineProfile::Halo1Classic | EngineProfile::Halo1Mcc => {
+            LightmapEncoding::RawCe { light_scale: 256.0 }
+        }
+        EngineProfile::Halo2Classic | EngineProfile::Halo2Mcc => {
+            LightmapEncoding::H2Doubled { gain: 2.0 }
+        }
+        EngineProfile::Halo3Mcc
+        | EngineProfile::Halo3OdstMcc
+        | EngineProfile::HaloReachMcc
+        | EngineProfile::Halo4Mcc
+        | EngineProfile::Halo2AnniversaryMcc => {
+            // Real `h3::stage` writes `h3_lightmap_0.probes` in the staging root
+            // (`merge_ce_scene.py` reads it there); also check `textures/` as a fallback.
+            let probes_file = if dir.join("h3_lightmap_0.probes").is_file() {
+                Some("h3_lightmap_0.probes".to_string())
+            } else if textures_dir.join("h3_lightmap_0.probes").is_file() {
+                Some("textures/h3_lightmap_0.probes".to_string())
+            } else {
+                None
+            };
+            let dominant_page = textures_dir
+                .join("h3_dominant_0.png")
+                .is_file()
+                .then(|| "h3_dominant_0.png".to_string());
+            let intensity_page = textures_dir
+                .join("h3_intensity_0.png")
+                .is_file()
+                .then(|| "h3_intensity_0.png".to_string());
+            LightmapEncoding::H3SphericalHarmonic {
+                exposure: 0.6,
+                page_headroom: 0.866_025_4,
+                intensity_headroom: 4.0,
+                light_scale: 16.0,
+                probes_file,
+                dominant_page,
+                intensity_page,
+            }
+        }
+    };
+
+    let sky_entry = placement["entries"]
+        .as_array()
+        .and_then(|entries| entries.iter().find(|e| e["kind"].as_str() == Some("sky")));
+
+    let sky = sky_entry.map(|se| {
+        let mut suns = Vec::new();
+        for light in se["lights"].as_array().into_iter().flatten() {
+            let pitch = f32_at(&light["pitch"], 0.0);
+            let yaw = f32_at(&light["yaw"], 0.0);
+            let atmo_pitch = light["atmosphere_pitch"].as_f64().map(|v| v as f32);
+            let color = f32_arr3(&light["color"], [1.0, 1.0, 1.0]);
+            // H1 (`halo2ue`), H2 (`h2::stage`), and H3 (`h3::scenario`) all emit `"power"`;
+            // accept `"intensity"` as an alias.
+            let intensity = light["power"]
+                .as_f64()
+                .or_else(|| light["intensity"].as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(1.0);
+            suns.push(SunIr {
+                pitch_rad: pitch,
+                yaw_rad: yaw,
+                atmosphere_pitch_rad: atmo_pitch,
+                color,
+                intensity,
+            });
+        }
+        SkyIr {
+            model: se["model"].as_str().map(str::to_string),
+            world_scale: se["world_scale"].as_f64().map(|v| v as f32),
+            suns,
+            fogs_sky: se["outdoor_fog"]["fogs_sky"].as_bool().unwrap_or(false),
+        }
+    });
+
+    let has_h3_atmo = sky_entry.is_some_and(|se| {
+        se.get("h3_atmosphere").is_some_and(|v| !v.is_null())
+            || se.get("h3_atmospheres").is_some_and(|v| !v.is_null())
+    });
+
+    let fog = if let Some(fj) = fog_json {
+        let planes = fj["planes"].as_array();
+        let plane_count = planes.map(Vec::len).unwrap_or(0);
+        // Real H2 `fog.json` nests `cluster_bounds` inside `planes[*]`; also allow top-level.
+        let has_cluster_bounds = fj.get("cluster_bounds").is_some_and(|v| !v.is_null())
+            || planes.is_some_and(|ps| {
+                ps.iter()
+                    .any(|p| p.get("cluster_bounds").is_some_and(|v| !v.is_null()))
+            });
+        let indoor = &fj["indoor_fog"];
+        let outdoor = sky_entry.map(|se| &se["outdoor_fog"]);
+        let first_plane = planes.and_then(|ps| ps.first());
+        let src = if fj["sky_clusters"].as_u64() == Some(0) && indoor.is_object() {
+            indoor
+        } else if let Some(o) = outdoor.filter(|v| v.is_object()) {
+            o
+        } else if indoor.is_object() {
+            indoor
+        } else if let Some(p0) = first_plane.filter(|v| v.is_object()) {
+            p0
+        } else {
+            indoor
+        };
+        let kind = if has_cluster_bounds {
+            FogKind::Halo2ClusteredPlanar
+        } else {
+            FogKind::Halo1PlanarAndSky
+        };
+        Some(FogIr {
+            kind,
+            max_density: f32_at(&src["max_density"], 0.0),
+            start_distance_wu: f32_at(&src["start_distance"], 0.0),
+            opaque_distance_wu: f32_at(&src["opaque_distance"], 0.0),
+            color: f32_arr3(&src["color"], [0.0; 3]),
+            plane_count,
+            has_cluster_bounds,
+            has_h3_atmosphere: has_h3_atmo,
+        })
+    } else if let Some(se) = sky_entry {
+        let ofog = &se["outdoor_fog"];
+        if ofog.is_object() || has_h3_atmo {
+            Some(FogIr {
+                kind: if has_h3_atmo {
+                    FogKind::Halo3Atmosphere
+                } else {
+                    FogKind::Halo1PlanarAndSky
+                },
+                max_density: f32_at(&ofog["max_density"], 0.0),
+                start_distance_wu: f32_at(&ofog["start_distance"], 0.0),
+                opaque_distance_wu: f32_at(&ofog["opaque_distance"], 0.0),
+                color: f32_arr3(&ofog["color"], [0.0; 3]),
+                plane_count: 0,
+                has_cluster_bounds: false,
+                has_h3_atmosphere: has_h3_atmo,
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let recommended_skylight_cubemap = materials
+        .values()
+        .find_map(|m| m.classic.reflection.as_ref().and_then(|r| r.cube_faces.first().cloned()));
+    let sun_direction_available = sky.as_ref().is_some_and(|s| !s.suns.is_empty());
+    // Real H3 `h3_camera` writes `target_log2`, `exposure_min`, `exposure_max`.
+    let exposure_ev_offset = sky_entry.and_then(|se| {
+        let cam = &se["h3_camera"];
+        cam["target_log2"]
+            .as_f64()
+            .or_else(|| {
+                let lo = cam["exposure_min"].as_f64()?;
+                let hi = cam["exposure_max"].as_f64()?;
+                Some((lo + hi) * 0.5)
+            })
+            .or_else(|| cam["exposure"].as_f64())
+            .map(|v| v as f32)
+    });
+
+    let lumen = LumenBridgeHints {
+        recommended_skylight_cubemap,
+        sun_direction_available,
+        supports_lumen_cells: fog.as_ref().is_some_and(|f| f.has_cluster_bounds)
+            || matches!(profile, EngineProfile::Halo1Classic | EngineProfile::Halo1Mcc),
+        supports_shadow_shell: true,
+        exposure_ev_offset,
+    };
+
+    LightingIr { encoding, sky, fog, lumen }
+}
+
+/// Build a typed [`StagedLevelIr`] losslessly from an existing Halo 1, Halo 2,
+/// or Halo 3 staging directory.
+pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
+    let manifest = read_json_file(&dir.join("manifest.json"))?;
+    let materials_raw = read_optional_json(&dir.join("materials.json"))?.unwrap_or(Value::Object(Default::default()));
+    let placement = read_optional_json(&dir.join("placement.json"))?.unwrap_or(Value::Object(Default::default()));
+    let fog_json = read_optional_json(&dir.join("fog.json"))?;
+    let starting_eq_sidecar = read_optional_json(&dir.join("starting_equipment.json"))?;
+    let sounds_json = read_optional_json(&dir.join("sounds_out").join("sounds.json"))?;
+
+    let profile = EngineProfile::from_source_slug(
+        manifest["source"].as_str(),
+        manifest["game"].as_str(),
+    );
+    let capabilities = profile.capabilities();
+    let bsps = parse_bsps(dir, &manifest)?;
+
+    // Materials.
+    let mut materials = BTreeMap::new();
+    if let Some(obj) = materials_raw.as_object() {
+        for (k, v) in obj {
+            materials.insert(k.clone(), parse_material(dir, k, v));
+        }
+    }
+
+    // Placements, models, decorators, animations/devices.
+    let mut counts_by_kind: BTreeMap<String, usize> = BTreeMap::new();
+    let mut model_map: BTreeMap<String, ModelIr> = BTreeMap::new();
+    let mut decorator_counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut animations = AnimationAndDeviceIr::default();
+    let mut lifts_count = 0usize;
+    let mut device_group_names: BTreeSet<String> = BTreeSet::new();
+
+    let entries = placement["entries"].as_array();
+    for entry in entries.into_iter().flatten() {
+        let kind = entry["kind"].as_str().unwrap_or("unknown").to_string();
+        *counts_by_kind.entry(kind.clone()).or_insert(0) += 1;
+        if kind == "lift" || entry.get("h2_lift").is_some_and(|v| !v.is_null()) {
+            lifts_count += 1;
+        }
+
+        if entry.get("h2_motion").is_some_and(|v| !v.is_null()) {
+            animations.moving_device_count += 1;
+        }
+        if entry.get("h2_door").is_some_and(|v| !v.is_null()) {
+            animations.door_count += 1;
+        }
+        // Real H3 `device::stage` attaches `h3_device_groups: {"power": ..., "position": ...}`
+        // inside machine/control entries.
+        if let Some(dg) = entry["h3_device_groups"].as_object() {
+            for (slot, val) in dg {
+                let gname = val["name"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("{slot}:{val}"));
+                device_group_names.insert(gname);
+            }
+        }
+
+        if let Some(gltf) = entry["model"].as_str() {
+            let asset = entry["asset"].as_str().unwrap_or(gltf).to_string();
+            let skeletal = entry["skeletal"].as_bool().unwrap_or(false);
+            let has_collision = entry["collision"].as_str().is_some();
+            model_map
+                .entry(gltf.to_string())
+                .and_modify(|m| {
+                    m.skeletal |= skeletal;
+                    m.has_collision |= has_collision;
+                })
+                .or_insert(ModelIr { asset, gltf: gltf.to_string(), skeletal, has_collision });
+        }
+
+        let is_decorator = entry["decorator"].as_bool().unwrap_or(false)
+            || matches!(entry["tag_class"].as_str(), Some("DECR" | "dctr"));
+        if is_decorator {
+            let asset = entry["asset"].as_str().unwrap_or("decorator").to_string();
+            let tc = entry["tag_class"].as_str().unwrap_or("dctr").to_string();
+            *decorator_counts.entry((asset, tc)).or_insert(0) += 1;
+        }
+    }
+
+    // Merge manifest.models entries as well (Halo 1 / Halo 2 populate manifest.models).
+    for m in manifest["models"].as_array().into_iter().flatten() {
+        if let Some(gltf) = m["gltf"].as_str().or_else(|| m.as_str()) {
+            let asset = m["tag_path"]
+                .as_str()
+                .or_else(|| m["asset"].as_str())
+                .unwrap_or(gltf)
+                .to_string();
+            model_map.entry(gltf.to_string()).or_insert(ModelIr {
+                asset,
+                gltf: gltf.to_string(),
+                skeletal: m["skeletal"].as_bool().unwrap_or(false),
+                has_collision: false,
+            });
+        }
+    }
+
+    let models: Vec<ModelIr> = model_map.into_values().collect();
+    animations.skeletal_model_count = models.iter().filter(|m| m.skeletal).count();
+    animations.device_group_count = device_group_names.len().max(
+        placement["h3_device_groups"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0),
+    );
+
+    let pcg_decorators: Vec<PcgScatterHint> = decorator_counts
+        .into_iter()
+        .map(|((source_asset, tag_class), instance_count)| PcgScatterHint {
+            source_asset,
+            tag_class,
+            instance_count,
+            target_surface: "bsp_terrain".to_string(),
+            provenance_locked: true,
+        })
+        .collect();
+
+    // Decals (distinguish projected H3 decals from H2 flat quads).
+    let mut decals = DecalSummaryIr::default();
+    for d in placement["decals"].as_array().into_iter().flatten() {
+        if d.get("left").is_some() && d.get("up").is_some() {
+            decals.projected_surface_count += 1;
+        } else {
+            decals.billboard_quad_count += 1;
+        }
+    }
+
+    // Starting equipment: inline array in H2/H3, or `starting_equipment.json` sidecar in H1
+    // (real `ce_starting_equipment.py` emits `{"starting_equipment": [...]}`; also accept raw array).
+    let starting_equipment_count = placement["starting_equipment"]
+        .as_array()
+        .map(Vec::len)
+        .or_else(|| {
+            starting_eq_sidecar.as_ref().and_then(|v| {
+                v["starting_equipment"]
+                    .as_array()
+                    .or_else(|| v.as_array())
+                    .map(Vec::len)
+            })
+        })
+        .unwrap_or(0);
+
+    // Lifts appear as a top-level array `placement["lifts"]` in H2/H3 (and occasionally as entry kinds).
+    let top_level_lifts = placement["lifts"].as_array().map(Vec::len).unwrap_or(0);
+    let respawn_zone_count = placement["respawn_zones"]
+        .as_array()
+        .map(Vec::len)
+        .unwrap_or(0)
+        + placement["h3_respawn_zones"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0);
+
+    let placements = PlacementSummaryIr {
+        total_entries: entries.map(Vec::len).unwrap_or(0),
+        counts_by_kind,
+        player_starts: placement["player_starts"].as_array().map(Vec::len).unwrap_or(0),
+        netgame_flags: placement["netgame_flags"].as_array().map(Vec::len).unwrap_or(0),
+        starting_equipment_count,
+        respawn_zone_count,
+        lifts_count: top_level_lifts + lifts_count,
+    };
+
+    // Audio summary (handles `sounds` as either a tag-path object map—the real H1/H2/H3
+    // format—or an array, with numeric `u8` H1/H2 codes or string H3 `"fsb5_vorbis"`).
+    let audio = if let Some(sj) = &sounds_json {
+        let mut formats = BTreeSet::new();
+        let mut count = 0usize;
+        let mut record_sound = |snd: &Value| {
+            count += 1;
+            if let Some(s) = snd["compression"].as_str() {
+                formats.insert(s.to_string());
+            } else if let Some(code) = snd["compression"].as_u64() {
+                formats.insert(format!("codec_{code}"));
+            }
+        };
+        if let Some(obj) = sj["sounds"].as_object() {
+            for snd in obj.values() {
+                record_sound(snd);
+            }
+        } else if let Some(arr) = sj["sounds"].as_array().or_else(|| sj.as_array()) {
+            for snd in arr {
+                record_sound(snd);
+            }
+        }
+        AudioSummaryIr {
+            sound_count: count,
+            compression_formats: formats.into_iter().collect(),
+            has_sounds_json: true,
+        }
+    } else {
+        AudioSummaryIr::default()
+    };
+
+    let lighting = parse_lighting_and_fog(dir, profile, &placement, fog_json.as_ref(), &materials);
+
+    let world_bounds = parse_bounds(&manifest["world_bounds"])
+        .or_else(|| bsps.first().and_then(|b| b.world_bounds));
+
+    let notes = str_list(&manifest["notes"]);
+
+    Ok(StagedLevelIr {
+        schema_version: IR_SCHEMA_VERSION,
+        generator: concat!("blam-cache ir ", env!("CARGO_PKG_VERSION")).to_string(),
+        profile,
+        capabilities,
+        render_target: RenderTargetMode::ClassicFaithful,
+        map_name: manifest["map_name"].as_str().unwrap_or("").to_string(),
+        scenario: manifest["scenario"].as_str().map(str::to_string),
+        map_type: manifest["map_type"].as_str().unwrap_or("Unknown").to_string(),
+        coordinate_contract: parse_coordinate_contract(&manifest),
+        world_bounds,
+        bsps,
+        models,
+        materials,
+        lighting,
+        pcg_decorators,
+        decals,
+        animations,
+        placements,
+        audio,
+        notes,
+    })
+}
+
+/// Generate and write `stage_ir.json` into a staging directory without altering
+/// any legacy file.
+pub fn write_stage_ir(dir: &Path) -> Result<StagedLevelIr, Error> {
+    let ir = from_legacy_staging(dir)?;
+    let path = dir.join(IR_FILENAME);
+    let text = serde_json::to_string_pretty(&ir).map_err(|e| Error::Format(e.to_string()))?;
+    std::fs::write(&path, text + "\n").map_err(|e| Error::Io(path, e))?;
+    Ok(ir)
+}
