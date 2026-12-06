@@ -72,6 +72,10 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::h3::{Cache, Group, Struct, Tag};
+use crate::mp_props::{
+    decode_h3_game_modes, validate_teleporter_channels, TeleporterEndpoint,
+    TeleporterPairDescriptor, TeleporterRole,
+};
 use crate::Error;
 
 /// Each structure BSP's `sbsp` tag, with its `Lbsp` lightmap tag when the
@@ -367,6 +371,9 @@ struct Placed<'a> {
 }
 
 impl Placed<'_> {
+    fn symmetry_code(&self) -> i32 {
+        self.record.map_or(0, |r| r.u32(0x00) as i32)
+    }
     fn games(&self) -> u16 {
         match self.record.map(|r| r.u16(0x04)) {
             Some(own) if own & 0x3FF != 0 => own,
@@ -382,12 +389,67 @@ impl Placed<'_> {
             _ => self.def.map_or(0, |d| d.spawn_time),
         }
     }
+    fn abandon_time(&self) -> u16 {
+        match self.record.map(|r| r.u16(0x0E)) {
+            Some(t) if t != 0 => t,
+            _ => self.def.map_or(0, |d| d.abandon_time),
+        }
+    }
     fn order(&self) -> i8 {
         self.record.map_or(0, |r| r.u8(0x08) as i8)
     }
-    /// The area: the placement's when it gives a shape or a size, else the
-    /// tag's.
-    fn area(&self) -> Value {
+    fn min_count(&self) -> u8 {
+        self.record.map_or(0, |r| r.u8(0x09))
+    }
+    fn max_count(&self) -> i8 {
+        self.record.map_or(0, |r| r.u8(0x0A) as i8)
+    }
+    fn teleporter_channel(&self) -> Option<u8> {
+        let def = self.def?;
+        matches!(def.kind, 9..=11).then(|| self.record.map_or(0, |r| r.u8(0x12)))
+    }
+    fn role(&self) -> &'static str {
+        let def = self.def.unwrap_or_default();
+        let games = self.games();
+        let assault_only = games & 0x40 != 0 && games & 1 == 0;
+        match def.kind {
+            1 => "weapon",
+            2 => "grenade",
+            3 => "projectile",
+            4 => "powerup",
+            5 => "equipment",
+            6 => "land_vehicle",
+            7 => "heavy_vehicle",
+            8 => "flying_vehicle",
+            9 => "two_way",
+            10 => "sender",
+            11 => "receiver",
+            12 => "spawn",
+            13 => "respawn_zone",
+            14 => "oddball",
+            15 if assault_only => "bomb",
+            15 => "flag",
+            16 => "target",
+            17 if assault_only => "bomb_goal",
+            17 => "flag_return",
+            18 => "hill",
+            19 => "infection",
+            20 => "territory",
+            21 => "vip_boundary",
+            22 => "vip",
+            23 => "juggernaut",
+            _ => match self.group {
+                "bloc" => "crate",
+                "mach" => "machine",
+                "ctrl" => "control",
+                "vehi" => "vehicle",
+                "weap" => "weapon",
+                "eqip" => "equipment",
+                _ => "scenery",
+            },
+        }
+    }
+    fn area_parts(&self) -> (i8, [f32; 4]) {
         let def = self.def.unwrap_or_default();
         let (mut shp, mut size) = (def.shape, def.size);
         if let Some(r) = self.record {
@@ -397,7 +459,37 @@ impl Placed<'_> {
                 size = own;
             }
         }
+        (shp, size)
+    }
+    /// The area: the placement's when it gives a shape or a size, else the
+    /// tag's.
+    fn area(&self) -> Value {
+        let (shp, size) = self.area_parts();
         json!({"shape": shape(shp), "width": size[0], "length": size[1], "height": size[2], "depth": size[3]})
+    }
+    fn mp_filter(&self) -> Value {
+        let games = self.games();
+        let (shp, size) = self.area_parts();
+        json!({
+            "role": self.role(),
+            "symmetry": self.symmetry_code(),
+            "game_flags": games,
+            "game_modes": decode_h3_game_modes(games),
+            "team": self.team(),
+            "teleporter_channel": self.teleporter_channel(),
+            "spawn_order": self.order(),
+            "min_count": self.min_count(),
+            "max_count": self.max_count(),
+            "spawn_time": self.spawn_time(),
+            "abandon_time": self.abandon_time(),
+            "area_shape": shape(shp),
+            "area_extents": {
+                "width": size[0],
+                "length": size[1],
+                "height": size[2],
+                "depth": size[3],
+            },
+        })
     }
     /// The fields every staged thing carries.
     fn common(&self) -> Value {
@@ -406,6 +498,7 @@ impl Placed<'_> {
             "h3_team": self.team(), "h3_flags": self.flags,
             "symmetry": symmetry(self.record.map_or(0, |r| r.u32(0x00))),
             "game_types": game_types(self.games()),
+            "mp_filter": self.mp_filter(),
         });
         if !self.name.is_empty() {
             v["name"] = json!(self.name);
@@ -514,6 +607,28 @@ fn starting_equipment(root: Struct<'_>) -> Vec<Value> {
                 "plasma_grenades": grenades[0] == 0 && grenades[1] > 0,
                 "h3_grenades": grenades,
                 "item_collections": weapons,
+            })
+        })
+        .collect()
+}
+
+fn collect_teleporter_endpoints(all: &[Placed<'_>]) -> Vec<TeleporterEndpoint> {
+    all.iter()
+        .filter_map(|p| {
+            let kind = p.def?.kind;
+            let role = match kind {
+                9 => TeleporterRole::TwoWay,
+                10 => TeleporterRole::Sender,
+                11 => TeleporterRole::Receiver,
+                _ => return None,
+            };
+            Some(TeleporterEndpoint {
+                asset: p.object.name().to_string(),
+                role,
+                channel: p.teleporter_channel().unwrap_or(0),
+                team: p.team(),
+                pos: p.pos,
+                rot: p.rot,
             })
         })
         .collect()
@@ -804,6 +919,16 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
     }
 
     let starting = starting_equipment(root);
+    let tele_endpoints = collect_teleporter_endpoints(&all);
+    let (tele_pairs, tele_warnings) = validate_teleporter_channels(&tele_endpoints);
+    notes.extend(tele_warnings);
+    if !tele_pairs.is_empty() {
+        let valid_count = tele_pairs.iter().filter(|p| p.valid).count();
+        notes.push(format!(
+            "{} teleporter channel(s) validated ({valid_count} paired)",
+            tele_pairs.len()
+        ));
+    }
     let forge: usize = (0..7).map(|k| root.block(0x1E0 + 12 * k, 0x1C).count).sum();
     if forge > 0 {
         notes.push(format!("{forge} Forge palette entr{} not read", if forge == 1 { "y" } else { "ies" }));
@@ -821,4 +946,14 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
         "counts": counts,
         "notes": notes,
     }))
+}
+
+/// Extract and validate paired two-way and sender->receiver teleporter channels from a Halo 3 cache.
+pub fn teleporter_pairs(cache: &Cache) -> (Vec<TeleporterPairDescriptor>, Vec<String>) {
+    let Some(scnr) = cache.first(Group::new(b"scnr")) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut notes = Vec::new();
+    let all = placed(&scnr, &mut notes);
+    validate_teleporter_channels(&collect_teleporter_endpoints(&all))
 }
