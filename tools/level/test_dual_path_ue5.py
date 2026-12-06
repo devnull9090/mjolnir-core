@@ -841,6 +841,212 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
         self.assertGreater(cm2["color"][2], cm2["color"][0])
         self.assertEqual(cm2["below"], [0.22, 0.25, 0.29])
 
+    def test_reach_rmgl_and_rmhg_material_specs(self):
+        """Reach `rmgl` glass and `rmhg` holograms (both structured `reach_glass_holo`
+        and legacy `materials.json`) must route to translucent Fresnel glass and HDR
+        hologram masters with scanline scroll & overlay/mask maps, never flat grey."""
+        with tempfile.TemporaryDirectory() as td:
+            staging = Path(td) / "staging"
+            (staging / "bsp").mkdir(parents=True)
+            for fname in (
+                "glass_dif.png", "glass_det.png", "glass_bump.png",
+                "holo_illum.png", "scanline.png", "holo_mask.png",
+                "noise_a.png", "noise_b.png", "gray_50_percent.png",
+            ):
+                _tiny_png(staging / "textures" / fname)
+
+            (staging / "manifest.json").write_text(json.dumps({
+                "source": "haloreach_mcc",
+                "map": "20_sword_slayer",
+                "bsps": [{"gltf": "bsp/bsp_0.gltf"}],
+            }), encoding="utf-8")
+
+            (staging / "materials.json").write_text(json.dumps({
+                "sword_glass": {
+                    "tag_path": "levels\\solo\\m20\\shaders\\m20_glass_panel_no_break",
+                    "shader_class": "schi",
+                    "alpha_mode": "BLEND",
+                    "double_sided": True,
+                    "base_map": "glass_dif.png",
+                    "shader": {
+                        "shader_class": "schi",
+                        "reach_group": "rmgl",
+                        "base_map": "glass_dif.png",
+                        "detail": {"primary": "glass_det.png", "primary_scale": 20.0, "primary_aspect": 1.0},
+                        "bump": {"map": "glass_bump.png", "scale": 0.05},
+                        "reach_glass_holo": {
+                            "kind": "glass",
+                            "blend_mode": 3,
+                            "tint": [0.21, 0.34, 0.29, 2.0],
+                            "refraction_scale": 0.05,
+                            "fresnel_power": 3.0,
+                            "env_specular_contribution": 2.0,
+                            "base_map": "glass_dif.png",
+                            "detail_map": "glass_det.png",
+                            "bump_map": "glass_bump.png",
+                            "alpha_blend_source": "from_albedo_alpha",
+                        },
+                    },
+                },
+                "sword_holo_scan": {
+                    "tag_path": "levels\\solo\\m20\\shaders\\fx_m20_oni_tech_bank_a",
+                    "shader_class": "schi",
+                    "alpha_mode": "BLEND",
+                    "double_sided": True,
+                    "base_map": "gray_50_percent.png",
+                    "shader": {
+                        "shader_class": "schi",
+                        "reach_group": "rmhg",
+                        "base_map": "gray_50_percent.png",
+                        "reach_glass_holo": {
+                            "kind": "hologram",
+                            "blend_mode": 1,
+                            "tint": [0.0157, 0.5647, 1.0, 1.0],
+                            "emissive_intensity": 12.0,
+                            "scanline_speed": 0.3333,
+                            "scanline_scroll": [0.0, 0.3333],
+                            "self_illum_map": "holo_illum.png",
+                            "overlay_map": "scanline.png",
+                            "mask_map": "holo_mask.png",
+                            "self_illum_mode": "multilayer_additive",
+                            "overlay_mode": "additive_detail",
+                            "edge_fade_power": 1.0,
+                        },
+                    },
+                },
+                "sword_holo_3d": {
+                    "tag_path": "levels\\solo\\m20\\shaders\\fx_opcenter_roofglow",
+                    "shader_class": "schi",
+                    "alpha_mode": "BLEND",
+                    "double_sided": True,
+                    "base_map": None,
+                    "shader": {
+                        "shader_class": "schi",
+                        "reach_group": "rmhg",
+                        "base_map": None,
+                        "reach_glass_holo": {
+                            "kind": "hologram",
+                            "blend_mode": 1,
+                            "tint": [0.25, 0.5, 1.0, 1.0],
+                            "emissive_intensity": 3.0,
+                            "layer_depth": 0.1,
+                            "layer_contrast": 1.0,
+                            "layers_of_4": 4.0,
+                            "depth_darken": 0.9,
+                            "texcoord_aspect_ratio": 0.5,
+                            "self_illum_map": "holo_illum.png",
+                            "self_illum_mode": "multilayer_additive",
+                        },
+                    },
+                },
+                "sword_holo_plasma": {
+                    "tag_path": "objects\\multi\\shaders\\forge_holo_cc",
+                    "shader_class": "schi",
+                    "alpha_mode": "BLEND",
+                    "double_sided": True,
+                    "base_map": None,
+                    "shader": {
+                        "shader_class": "schi",
+                        "reach_group": "rmhg",
+                        "base_map": None,
+                        "reach_glass_holo": {
+                            "kind": "hologram",
+                            "blend_mode": 1,
+                            "tint": [0.1, 0.6, 1.0, 1.0],
+                            "emissive_intensity": 4.0,
+                            "self_illum_mode": "palettized_plasma",
+                            "noise_map_a": "noise_a.png",
+                            "noise_map_b": "noise_b.png",
+                            "mask_map": "holo_mask.png",
+                            "overlay_map": "scanline.png",
+                            "scanline_scroll": [0.0, 0.2],
+                        },
+                    },
+                },
+                "sword_holo_legacy": {
+                    "tag_path": "levels\\solo\\m20\\shaders\\m20_oni_screen_changing",
+                    "shader_class": "schi",
+                    "alpha_mode": "BLEND",
+                    "double_sided": True,
+                    "base_map": "gray_50_percent.png",
+                    "shader": {
+                        "shader_class": "schi",
+                        "reach_group": "rmhg",
+                        "base_map": "gray_50_percent.png",
+                        "framebuffer_blend_function": 0,
+                        "shader_flags": 4,
+                        "chicago_stages": [{"map": "gray_50_percent.png", "u_scale": 1.0, "v_scale": 1.0}],
+                        "self_illum": {"map": "holo_illum.png", "map_scale": 1.0, "on_color": [0.4, 2.5, 5.0]},
+                    },
+                },
+            }), encoding="utf-8")
+
+            scene_path = staging / "bsp" / "bsp_0.gltf"
+            scene_path.write_text(json.dumps({
+                "asset": {"version": "2.0"},
+                "materials": [
+                    {"name": "sword_glass__lm0", "extras": {"halo": {"material": "sword_glass"}}},
+                    {"name": "sword_holo_scan__lm0", "extras": {"halo": {"material": "sword_holo_scan"}}},
+                    {"name": "sword_holo_3d__lm0", "extras": {"halo": {"material": "sword_holo_3d"}}},
+                    {"name": "sword_holo_plasma__lm0", "extras": {"halo": {"material": "sword_holo_plasma"}}},
+                    {"name": "sword_holo_legacy__lm0", "extras": {"halo": {"material": "sword_holo_legacy"}}},
+                ],
+                "meshes": [],
+            }), encoding="utf-8")
+
+            out_spec = Path(td) / "reach_ue5.spec.json"
+            subprocess.run(
+                [sys.executable, str(HERE / "ce_material_spec.py"), "--render-mode", "ue5", "--code", "SWD",
+                 str(staging), "20_sword_slayer", str(out_spec), str(scene_path)],
+                check=True,
+            )
+            doc = json.loads(out_spec.read_text(encoding="utf-8"))
+            by_name = {m["name"]: m for m in doc["materials"]}
+
+            # 1. rmgl glass
+            gl = by_name["sword_glass__lm0"]
+            self.assertTrue(gl["parent"].endswith("M_CE_TransparentAlphaTwoSided.M_CE_TransparentAlphaTwoSided"))
+            self.assertIn("T_glass_dif", gl["textures"]["Map0"])
+            self.assertIn("T_glass_det", gl["textures"]["Map1"])
+            self.assertEqual(gl["scalars"]["FadeMode"], 1.0)
+            self.assertAlmostEqual(gl["scalars"]["FresnelPower"], 3.0)
+            self.assertAlmostEqual(gl["scalars"]["RefractionScale"], 0.05)
+            self.assertAlmostEqual(gl["vectors"]["Tint"][1], 0.34)
+            self.assertGreater(gl["scalars"]["Exposure"], 1.0)
+
+            # 2. rmhg scanline overlay + mask + HDR Exposure
+            h_scan = by_name["sword_holo_scan__lm0"]
+            self.assertTrue(h_scan["parent"].endswith("M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided"))
+            self.assertIn("T_holo_illum", h_scan["textures"]["Map0"])
+            self.assertIn("T_scanline", h_scan["textures"]["Map1"])
+            self.assertIn("T_holo_mask", h_scan["textures"]["Map2"])
+            self.assertEqual(h_scan["scalars"]["H3Glow"], 1.0)
+            self.assertEqual(h_scan["scalars"]["FadeMode"], 2.0)
+            self.assertEqual(h_scan["vectors"]["Stage1VAnim"][0], 6.0)
+            self.assertGreaterEqual(h_scan["scalars"]["Exposure"], 12.0)
+
+            # 3. rmhg multilayer_additive -> M_CE_H3Holo
+            h_3d = by_name["sword_holo_3d__lm0"]
+            self.assertTrue(h_3d["parent"].endswith("M_CE_H3Holo.M_CE_H3Holo"))
+            self.assertIn("T_holo_illum", h_3d["textures"]["Map"])
+            self.assertAlmostEqual(h_3d["vectors"]["Layer"][0], 0.1)
+            self.assertGreaterEqual(h_3d["scalars"]["Exposure"], 3.0)
+
+            # 4. rmhg plasma -> M_CE_H3Plasma
+            h_pl = by_name["sword_holo_plasma__lm0"]
+            self.assertTrue(h_pl["parent"].endswith("M_CE_H3Plasma.M_CE_H3Plasma"))
+            self.assertIn("T_noise_a", h_pl["textures"]["NoiseA"])
+            self.assertIn("T_noise_b", h_pl["textures"]["NoiseB"])
+            self.assertIn("T_holo_mask", h_pl["textures"]["Mask"])
+            self.assertIn("T_scanline", h_pl["textures"]["Overlay"])
+
+            # 5. legacy rmhg without reach_glass_holo must ignore gray_50_percent & render self_illum additively
+            h_leg = by_name["sword_holo_legacy__lm0"]
+            self.assertTrue(h_leg["parent"].endswith("M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided"))
+            self.assertIn("T_holo_illum", h_leg["textures"]["Map0"])
+            self.assertNotIn("gray_50_percent", json.dumps(h_leg["textures"]))
+            self.assertGreaterEqual(h_leg["scalars"]["Exposure"], 5.0)
+
 
 if __name__ == "__main__":
     unittest.main()

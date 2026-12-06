@@ -415,5 +415,273 @@ class Ue5RemasterReconciliationTest(unittest.TestCase):
             self.assertIn(str(base), seen[0][0])
 
 
+class MultiGameAndTerrainSplatTest(unittest.TestCase):
+    def test_build_landscape_four_layer_splat_compositing(self):
+        import struct
+        import subprocess
+        import numpy as np
+        from PIL import Image
+        import build_landscape
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            # 4x2 splat texture: left half pure Red (Layer0 grass), right half pure Blue (Layer2 snow).
+            splat = np.zeros((2, 4, 4), dtype=np.uint8)
+            splat[:, :2, 0] = 255
+            splat[:, 2:, 2] = 255
+            Image.fromarray(splat, "RGBA").save(td / "splat.png")
+
+            def solid_png(name, rgba):
+                arr = np.full((4, 4, 4), rgba, dtype=np.uint8)
+                p = td / name
+                Image.fromarray(arr, "RGBA").save(p)
+                return str(p)
+
+            l0 = solid_png("l0_grass.png", (30, 150, 40, 255))
+            l1 = solid_png("l1_dirt.png", (140, 100, 60, 255))
+            l2 = solid_png("l2_snow.png", (230, 235, 245, 255))
+            l3 = solid_png("l3_rock.png", (110, 110, 115, 255))
+            # Neutral mid-grey detail (~186) so DETAIL_GAIN * (186/255)^2.2 ~ 1.0
+            d0 = solid_png("d0_detail_grass.png", (186, 186, 186, 255))
+
+            # Build flat 63m x 63m glTF quad in CE metres (y up): x in [0, 63], z in [0, 63], y=0.
+            verts = [(0.0, 0.0, 0.0), (63.0, 0.0, 0.0), (63.0, 0.0, 63.0), (0.0, 0.0, 63.0)]
+            uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+            idx = [0, 1, 2, 0, 2, 3]
+            pos_b = b"".join(struct.pack("<3f", *v) for v in verts)
+            uv_b = b"".join(struct.pack("<2f", *u) for u in uvs)
+            idx_b = b"".join(struct.pack("<I", i) for i in idx)
+            buf = pos_b + uv_b + idx_b
+            (td / "scene.bin").write_bytes(buf)
+            gltf_path = td / "scene.gltf"
+            gltf_path.write_text(json.dumps({
+                "asset": {"version": "2.0"},
+                "buffers": [{"uri": "scene.bin", "byteLength": len(buf)}],
+                "bufferViews": [
+                    {"buffer": 0, "byteOffset": 0, "byteLength": len(pos_b)},
+                    {"buffer": 0, "byteOffset": len(pos_b), "byteLength": len(uv_b)},
+                    {"buffer": 0, "byteOffset": len(pos_b) + len(uv_b), "byteLength": len(idx_b)},
+                ],
+                "accessors": [
+                    {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"},
+                    {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC2"},
+                    {"bufferView": 2, "componentType": 5125, "count": 6, "type": "SCALAR"},
+                ],
+                "materials": [{"name": "riverworld_ground__lm0"}],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": 2, "material": 0}]}],
+            }), encoding="utf-8")
+
+            spec_path = td / "materials.spec.json"
+            spec_path.write_text(json.dumps({
+                "textures": [
+                    {"name": "T_splat", "file": str(td / "splat.png")},
+                    {"name": "T_l0_grass", "file": l0},
+                    {"name": "T_l1_dirt", "file": l1},
+                    {"name": "T_l2_snow", "file": l2},
+                    {"name": "T_l3_rock", "file": l3},
+                    {"name": "T_d0_detail_grass", "file": d0},
+                ],
+                "slots": [{
+                    "pattern": "riverworld_ground__lm0$",
+                    "material": {
+                        "parent": "/Game/MJOLNIR/CE/M_CE_EnvironmentTerrain.M_CE_EnvironmentTerrain",
+                        "textures": {
+                            "Base": "/Game/MJOLNIR/Maps/RVW/Textures/T_splat.T_splat",
+                            "Layer0": "/Game/MJOLNIR/Maps/RVW/Textures/T_l0_grass.T_l0_grass",
+                            "Layer1": "/Game/MJOLNIR/Maps/RVW/Textures/T_l1_dirt.T_l1_dirt",
+                            "Layer2": "/Game/MJOLNIR/Maps/RVW/Textures/T_l2_snow.T_l2_snow",
+                            "Layer3": "/Game/MJOLNIR/Maps/RVW/Textures/T_l3_rock.T_l3_rock",
+                            "Detail0": "/Game/MJOLNIR/Maps/RVW/Textures/T_d0_detail_grass.T_d0_detail_grass",
+                        },
+                        "scalars": {"Type": 0.0, "Layer0Scale": 1.0, "Detail0Scale": 4.0},
+                        "vectors": {"TerrainOn": [1.0, 1.0, 1.0, 1.0], "TerrainTint": [1.0, 1.0, 1.0, 1.0]},
+                    },
+                }],
+            }), encoding="utf-8")
+
+            out_dir = td / "land_out"
+            subprocess.run(
+                [sys.executable, str(Path(HERE) / "build_landscape.py"),
+                 str(gltf_path), str(spec_path), str(out_dir),
+                 "--shader", "riverworld_ground", "--texture", "32", "--components", "1", "--look", "LRV", "--name", "LRV"],
+                check=True,
+            )
+            base_out = np.asarray(Image.open(out_dir / "base.png").convert("RGBA"))
+            self.assertEqual(base_out.shape, (32, 32, 4))
+            # Left quarter (pure R=255 in splat) must be green grass (NOT red) and alpha ~ 0 (grass mask)!
+            left_px = base_out[16, 4]
+            self.assertGreater(int(left_px[1]), int(left_px[0]) + 80)
+            self.assertLess(int(left_px[3]), 15)
+            # Right quarter (pure B=255 in splat) must be bright snow (NOT blue) and alpha ~ 255 (non-grass)!
+            right_px = base_out[16, 27]
+            self.assertGreater(int(right_px[0]), 200)
+            self.assertGreater(int(right_px[1]), 200)
+            self.assertGreater(int(right_px[2]), 210)
+            self.assertGreater(int(right_px[3]), 240)
+            land_doc = json.loads((out_dir / "landscape.json").read_text(encoding="utf-8"))
+            self.assertEqual(land_doc["pbr"]["sea"], [0, 0])
+
+            # Also verify `terrain_layers` in glTF material extras works cleanly via extract_terrain_config.
+            gltf_mat = {
+                "name": "reach_rmtr__lm0",
+                "extras": {"halo": {"terrain_layers": [
+                    {"on": True, "base": l0, "base_scale": 2.0},
+                    {"on": True, "base": l1, "base_scale": 2.0},
+                ]}},
+            }
+            cfg = build_landscape.extract_terrain_config({"material": {"textures": {}, "scalars": {}, "vectors": {}}}, {}, gltf_mat=gltf_mat)
+            self.assertIsNotNone(cfg)
+            self.assertEqual(cfg["on"], (1.0, 1.0, 0.0, 0.0))
+
+    def test_multigame_remaster_rvw_swd_z11_valhalla_ca_lockout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Halo 3 riverworld (Valhalla alpine valley: snow+grass+waterfall+river intact, no coastal beach)
+            rvw = root / "RVW"
+            _write_fake_conversion(rvw, "riverworld", "halo3_mcc", [
+                {
+                    "pattern": "riverworld_ground__lm0$",
+                    "material": {
+                        "parent": "/Game/MJOLNIR/CE/M_CE_EnvironmentTerrain.M_CE_EnvironmentTerrain",
+                        "textures": {
+                            "Base": "/Game/MJOLNIR/Maps/RVW/Textures/T_riverworld_blend.T_riverworld_blend",
+                            "Layer0": "/Game/MJOLNIR/Maps/RVW/Textures/T_valhalla_grass.T_valhalla_grass",
+                            "Layer1": "/Game/MJOLNIR/Maps/RVW/Textures/T_valhalla_dirt.T_valhalla_dirt",
+                        },
+                        "scalars": {"Type": 0.0},
+                    },
+                },
+                {
+                    "pattern": "riverworld_ground_snow__lm0$",
+                    "material": {
+                        "parent": "/Game/MJOLNIR/CE/M_CE_EnvironmentTerrain.M_CE_EnvironmentTerrain",
+                        "textures": {
+                            "Base": "/Game/MJOLNIR/Maps/RVW/Textures/T_riverworld_snow_blend.T_riverworld_snow_blend",
+                            "Layer0": "/Game/MJOLNIR/Maps/RVW/Textures/T_valhalla_snow.T_valhalla_snow",
+                        },
+                        "scalars": {"Type": 0.0},
+                    },
+                },
+                {
+                    "pattern": "riverworld_cliff_blend__lm0$",
+                    "material": {
+                        "parent": "/Game/MJOLNIR/CE/M_CE_EnvironmentTerrain.M_CE_EnvironmentTerrain",
+                        "textures": {"Base": "/Game/MJOLNIR/Maps/RVW/Textures/T_riverworld_cliff_blend.T_riverworld_cliff_blend"},
+                        "scalars": {"Type": 0.0},
+                    },
+                },
+                {
+                    "pattern": "riverworld_water_rough__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_H3Water.M_CE_H3Water", "textures": {}},
+                },
+                {
+                    "pattern": "vahalla_waterfall__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_TransparentAlphaTwoSided.M_CE_TransparentAlphaTwoSided", "textures": {}},
+                },
+            ], chunk=46148)
+            cfg_rvw = remaster_auto.derive_remaster_config("RVW", str(rvw))
+            self.assertFalse(cfg_rvw.get("indoor"))
+            self.assertEqual(cfg_rvw["look"], "LRV")
+            self.assertEqual(cfg_rvw["rocks"], "beach")
+            self.assertNotIn("biome", cfg_rvw)
+            self.assertIs(cfg_rvw["sea"], False)
+            self.assertTrue(cfg_rvw["structure_metal"])
+            self.assertIn("riverworld_ground", cfg_rvw["shaders"])
+            self.assertIn("riverworld_ground_snow", cfg_rvw["shaders"])
+            self.assertIn("riverworld_cliff_blend", cfg_rvw["cliff_shaders"])
+
+            # 2. Reach 20_sword_slayer (Sword Base: indoor PBR structure without forced outdoor Landscape)
+            swd = root / "SWD"
+            _write_fake_conversion(swd, "20_sword_slayer", "haloreach_mcc", [
+                {
+                    "pattern": "marble_oni_floor_a_01__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment", "textures": {"Base": "T_marble"}, "scalars": {"Type": 0.0}},
+                },
+                {
+                    "pattern": "m20_atrium_planter_grass__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment", "textures": {"Base": "T_grass"}, "scalars": {"Type": 1.0}},
+                },
+                {
+                    "pattern": "airport_terrain__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment", "textures": {"Base": "T_sky"}, "scalars": {"Type": 0.0}},
+                },
+                {
+                    "pattern": "m20_ground_lowres_grassybits__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_EnvironmentTerrain.M_CE_EnvironmentTerrain", "textures": {"Base": "T_bg"}, "scalars": {"Type": 0.0}},
+                },
+                {
+                    "pattern": "m20_005_oni_fountain_water__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_H3Water.M_CE_H3Water", "textures": {}},
+                },
+                {
+                    "pattern": "m20_cliffrocks_a_bsp_040_1__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_EnvironmentTerrain.M_CE_EnvironmentTerrain", "textures": {"Base": "T_cliff"}, "scalars": {"Type": 0.0}},
+                },
+            ], chunk=47000)
+            cfg_swd = remaster_auto.derive_remaster_config("SWD", str(swd))
+            self.assertTrue(cfg_swd["indoor"])
+            self.assertFalse(cfg_swd["map_mesh_chunk"])
+            self.assertTrue(cfg_swd["structure_metal"])
+            self.assertIs(cfg_swd["tess"], False)
+            self.assertNotIn("shaders", cfg_swd)
+            self.assertNotIn("landscape", cfg_swd)
+
+            # 3. Halo 4 z11_valhalla
+            z11 = root / "Z11"
+            _write_fake_conversion(z11, "z11_valhalla", "halo4_mcc", [
+                {
+                    "pattern": "valhalla_terrain__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment", "textures": {"Base": "T_valhalla_terrain"}, "scalars": {"Type": 0.0}},
+                },
+                {
+                    "pattern": "valhalla_cliff_tile__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment", "textures": {"Base": "T_valhalla_cliff"}, "scalars": {"Type": 0.0}},
+                },
+                {
+                    "pattern": "valhalla_water_river__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_H3Water.M_CE_H3Water", "textures": {}},
+                },
+                {
+                    "pattern": "valhalla_water_falls__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_TransparentAlphaTwoSided.M_CE_TransparentAlphaTwoSided", "textures": {}},
+                },
+            ], chunk=48000)
+            cfg_z11 = remaster_auto.derive_remaster_config("Z11", str(z11))
+            self.assertFalse(cfg_z11.get("indoor"))
+            self.assertEqual(cfg_z11["look"], "LRV")
+            self.assertIs(cfg_z11["sea"], False)
+            self.assertNotIn("biome", cfg_z11)
+            self.assertIn("valhalla_terrain", cfg_z11["shaders"])
+            self.assertIn("valhalla_cliff_tile", cfg_z11["cliff_shaders"])
+            self.assertTrue(cfg_z11["structure_metal"])
+
+            # 4. H2A ca_lockout (Lockdown: indoor Forerunner facility, skybox terrain/vista excluded)
+            cal = root / "CAL"
+            _write_fake_conversion(cal, "ca_lockout", "halo2a_mcc", [
+                {
+                    "pattern": "ca_lockout_floors_forerunner_trim02_floorblend__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment", "textures": {"Base": "T_floor"}, "scalars": {"Type": 0.0}},
+                },
+                {
+                    "pattern": "ca_lockout_sky_terrain_mountain01__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment", "textures": {"Base": "T_sky_mtn"}, "scalars": {"Type": 0.0}},
+                },
+                {
+                    "pattern": "ca_lockout_icecliff_vista_opaque__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment", "textures": {"Base": "T_vista_cliff"}, "scalars": {"Type": 0.0}},
+                },
+            ], chunk=49000)
+            cfg_cal = remaster_auto.derive_remaster_config("CAL", str(cal))
+            self.assertTrue(cfg_cal["indoor"])
+            self.assertFalse(cfg_cal["map_mesh_chunk"])
+            self.assertTrue(cfg_cal["structure_metal"])
+            self.assertEqual(cfg_cal["biome"], "snow")
+            self.assertEqual(cfg_cal["rocks"], "snow")
+            self.assertIs(cfg_cal["tess"], False)
+            self.assertNotIn("shaders", cfg_cal)
+            self.assertNotIn("landscape", cfg_cal)
+
+
 if __name__ == "__main__":
     unittest.main()

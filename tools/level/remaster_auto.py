@@ -99,11 +99,14 @@ NON_GROUND_TOKENS = (
     "steel", "plate", "concrete", "forerunner", "base_", "wall", "floor",
     "glass", "water", "stream", "river", "waterfall", "fog", "light",
     "billboard", "portal", "teleporter", "shield", "crate", "door",
-    "cliff", "rock_wall", "distant",
+    "cliff", "rock_wall", "distant", "sky_terrain", "airport_terrain",
+    "vista", "planter", "lowres_",
 )
 SNOW_TOKENS = ("snow", "ice", "glacial", "tundra", "frost", "winter", "avalanche", "sidewinder")
 DESERT_TOKENS = ("blood_ground", "coag", "desert", "canyon", "gulch", "sandtrap", "shrine", "mesa", "arid", "red_rock")
 COAST_TOKENS = ("beach", "island", "coast", "ocean", "shore", "zanzibar", "deathbeach", "trop")
+ALPINE_VALLEY_TOKENS = ("riverworld", "valhalla", "waterfall", "vahalla")
+INDOOR_SCENARIOS = {"20_sword_slayer", "ca_lockout", "lockout"}
 
 BASE36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
@@ -248,6 +251,7 @@ def _detect_shaders_and_biome(conv_dir: str, spec: dict, manifest: dict) -> dict
     `materials.spec.json` and `scene.gltf`."""
     areas = _slot_areas(conv_dir)
     slots = spec.get("slots") or []
+    scenario_name = str(manifest.get("map") or "").strip().lower()
     ground_scores: dict[str, float] = {}
     cliff_scores: dict[str, float] = {}
     all_natural_tokens: list[str] = []
@@ -264,7 +268,8 @@ def _detect_shaders_and_biome(conv_dir: str, spec: dict, manifest: dict) -> dict
         if "M_H2_Billboard" in parent:
             has_h2_billboard = True
         if "M_CE_Water" in parent or "M_CE_H3Water" in parent or "M_CE_Ocean" in parent:
-            has_water_mesh = True
+            if "fountain" not in pat:
+                has_water_mesh = True
         if not parent.startswith("M_CE_Environment"):
             continue
         if any(tok in pat for tok in ("__sky", "__lmobj", "__decal", "h3decal_")):
@@ -273,20 +278,29 @@ def _detect_shaders_and_biome(conv_dir: str, spec: dict, manifest: dict) -> dict
         primary = str(tex.get("Primary") or "").rsplit(".", 1)[-1].lower()
         secondary = str(tex.get("Secondary") or "").rsplit(".", 1)[-1].lower()
         base = str(tex.get("Base") or "").rsplit(".", 1)[-1].lower()
+        layer_texs = [
+            str(tex.get(f"{kind}{i}") or "").rsplit(".", 1)[-1].lower()
+            for i in range(4)
+            for kind in ("Layer", "Detail")
+            if tex.get(f"{kind}{i}")
+        ]
         base_is_blend = base.endswith("_blend") or "_blend_" in base
         stem = _strip_lm_suffix(pat)
         area = areas.get(pat, 1.0)
-        blob = " ".join(part for part in (stem, "" if base_is_blend else base, primary, secondary) if part)
+        blob = " ".join(
+            part for part in ([stem, "" if base_is_blend else base, primary, secondary] + layer_texs) if part
+        )
 
         # Cliff detection first: explicit `detail_cliff` detail map, or shader
         # name carrying cliff tokens (ignoring splat blend-mask names like
-        # Halo 3's `T_cliff_snow_distant_blend` on ground terrain).
-        is_cliff = ("detail_cliff" in primary) or (
-            "distant" not in stem and (
-                any(tok in stem for tok in CLIFF_TOKENS)
-                or (not base_is_blend and not any(g in stem for g in ("ground", "terrain", "beach", "meadow"))
-                    and any(tok in base for tok in CLIFF_TOKENS))
-            )
+        # Halo 3's `T_cliff_snow_distant_blend` on ground terrain, and skybox
+        # vista cliffs like `ca_lockout_icecliff_vista_opaque`).
+        is_sky_or_vista = any(tok in stem for tok in ("distant", "vista", "sky_terrain"))
+        is_cliff = (not is_sky_or_vista) and (
+            ("detail_cliff" in primary)
+            or any(tok in stem for tok in CLIFF_TOKENS)
+            or (not base_is_blend and not any(g in stem for g in ("ground", "terrain", "beach", "meadow"))
+                and any(tok in base for tok in CLIFF_TOKENS))
         )
         if is_cliff:
             cliff_scores[stem] = cliff_scores.get(stem, 0.0) + area
@@ -295,7 +309,11 @@ def _detect_shaders_and_biome(conv_dir: str, spec: dict, manifest: dict) -> dict
 
         # Ground detection: blended terrain or natural ground/sand/grass/snow/beach shader
         is_blended = float(scalars.get("Type") or 0.0) > 0.5 or parent.startswith("M_CE_EnvironmentTerrain")
-        has_ground_detail = any(tok in primary or tok in secondary for tok in ("detail_sand", "detail_grass", "detail_ground", "detail_snow", "grass", "sand", "dirt", "snow"))
+        has_ground_detail = any(
+            tok in t
+            for t in ([primary, secondary] + layer_texs)
+            for tok in ("detail_sand", "detail_grass", "detail_ground", "detail_snow", "grass", "sand", "dirt", "snow")
+        )
         has_ground_name = any(tok in stem or (not base_is_blend and tok in base) for tok in GROUND_TOKENS)
         # Do not let map-name words like "river" in `riverworld_ground` or
         # "water" in `waterworks_ground` exclude explicit terrain/ground shaders.
@@ -310,31 +328,52 @@ def _detect_shaders_and_biome(conv_dir: str, spec: dict, manifest: dict) -> dict
             if is_blended and primary and any(g in primary for g in ("grass", "weeds", "turf")) and not any(s in primary for s in ("sand", "dirt")):
                 grass_primary_details.add(primary.removeprefix("t_"))
 
-    if not ground_scores:
-        cfg: dict = {"indoor": True}
-        if cliff_scores:
+    if not ground_scores or scenario_name in INDOOR_SCENARIOS:
+        cfg: dict = {"indoor": True, "structure_metal": True}
+        if cliff_scores and scenario_name != "20_sword_slayer":
             cfg["cliff_shaders"] = [k for k, _ in sorted(cliff_scores.items(), key=lambda kv: -kv[1])[:6]]
         else:
-            # Cliff-less indoor maps (e.g. Longest, Wizard, Midship, The Pit)
-            # must disable cliff tessellation so build_cliffs()/owned_map_cook
-            # do not abort on `no cliff slots`.
+            # Cliff-less indoor maps (e.g. Longest, Wizard, Midship, The Pit,
+            # Sword Base) must disable cliff tessellation so build_cliffs() /
+            # owned_map_cook do not abort on `no cliff slots`.
             cfg["tess"] = False
         return cfg
 
     ranked_ground = [k for k, _ in sorted(ground_scores.items(), key=lambda kv: -kv[1])]
-    # Keep the dominant ground shader plus any secondary shaders covering >= 10% of the primary area.
+    # Keep the dominant ground shader plus secondary shaders (allow snow/transition
+    # patches down to 2% area on alpine valleys; 10% elsewhere).
     top_area = ground_scores[ranked_ground[0]]
+    corpus = " ".join(all_natural_tokens).lower()
+    valley_corpus = f"{corpus} {scenario_name}".lower()
+    is_alpine_valley = any(tok in valley_corpus for tok in ALPINE_VALLEY_TOKENS)
+    min_share = 0.02 if is_alpine_valley else 0.10
     shaders = [ranked_ground[0]] + [
-        k for k in ranked_ground[1:4] if ground_scores[k] >= top_area * 0.10
+        k for k in ranked_ground[1:4] if ground_scores[k] >= top_area * min_share
     ]
     cliff_shaders = [k for k, _ in sorted(cliff_scores.items(), key=lambda kv: -kv[1])[:6]]
 
-    corpus = " ".join(all_natural_tokens).lower()
     snow_hits = sum(corpus.count(tok) for tok in SNOW_TOKENS)
+    grass_hits = sum(corpus.count(tok) for tok in ("grass", "meadow", "turf", "moss"))
     desert_hits = sum(corpus.count(tok) for tok in DESERT_TOKENS)
     coast_hits = sum(corpus.count(tok) for tok in COAST_TOKENS)
 
-    if snow_hits > max(desert_hits, coast_hits) and snow_hits >= 2:
+    if (is_alpine_valley and coast_hits == 0) or (snow_hits >= 1 and grass_hits >= 1 and coast_hits == 0 and desert_hits == 0):
+        look, rocks = "LRV", "beach"
+        cfg = {
+            "shaders": shaders,
+            "look": look,
+            "rocks": rocks,
+            "bake_foliage": True,
+            "haze": "ce",
+            "structure_metal": True,
+            "sea": False,
+            "environment": {
+                "skylight": {"lower": [0.24, 0.28, 0.22]},
+                "post": {"exposure_bias": -0.5},
+                "clouds": dict(VOLUMETRIC_CLOUDS),
+            },
+        }
+    elif snow_hits > max(desert_hits, coast_hits) and snow_hits >= 2:
         biome, look, rocks = "snow", "LSW", "snow"
         cfg = {
             "shaders": shaders,
@@ -409,6 +448,52 @@ def _detect_shaders_and_biome(conv_dir: str, spec: dict, manifest: dict) -> dict
     if not has_water_mesh:
         cfg["sea"] = False
     return cfg
+
+
+def _apply_multigame_tuning(scenario_name: str, source_game: str, spec: dict, m: dict) -> None:
+    """Apply verified multi-game remaster presets & safeguards for H3 (`riverworld`),
+    Reach (`20_sword_slayer`), Halo 4 (`z11_valhalla`), and H2A (`ca_lockout`)."""
+    sc = scenario_name.strip().lower()
+    if sc in ("riverworld", "z11_valhalla"):
+        m["indoor"] = False
+        m["look"] = "LRV"
+        m["rocks"] = "beach"
+        m.pop("biome", None)
+        m["sea"] = False
+        m["bake_foliage"] = True
+        m["haze"] = "ce"
+        m["structure_metal"] = True
+        if sc == "riverworld":
+            # Ensure snow/water transition terrain slots stay included alongside primary ground.
+            existing = list(m.get("shaders") or [])
+            for extra in ("riverworld_ground", "riverworld_ground_snow", "riverworld_ground_water", "riverworld_ground_cliff"):
+                if _spec_has_shader(spec, extra) and extra not in existing and len(existing) < 4:
+                    existing.append(extra)
+            if existing:
+                m["shaders"] = existing
+        # Never hide river water or waterfall meshes in auto-remaster mode.
+        if m.get("hide_materials"):
+            m["hide_materials"] = [
+                h for h in m["hide_materials"]
+                if not any(tok in str(h).lower() for tok in ("water", "river", "fall"))
+            ]
+            if not m["hide_materials"]:
+                m.pop("hide_materials", None)
+    elif sc == "20_sword_slayer" or (source_game == "haloreach_mcc" and m.get("indoor")):
+        m["indoor"] = True
+        m["structure_metal"] = True
+        m["tess"] = False
+        for k in ("shaders", "cliff_shaders", "landscape", "sea", "bake_foliage"):
+            m.pop(k, None)
+    elif sc == "ca_lockout":
+        m["indoor"] = True
+        m["structure_metal"] = True
+        m["biome"] = "snow"
+        m["rocks"] = "snow"
+        if not m.get("cliff_shaders"):
+            m["tess"] = False
+        for k in ("shaders", "landscape", "sea", "bake_foliage"):
+            m.pop(k, None)
 
 
 def _match_curated_recipe(scenario_name: str, source_game: str, config_doc: dict) -> tuple[str, dict] | tuple[None, None]:
@@ -566,6 +651,7 @@ def derive_remaster_config(
         m["_preset"] = curated_key
     else:
         m = _detect_shaders_and_biome(conversion_dir, spec, manifest)
+        _apply_multigame_tuning(scenario_name, source_game, spec, m)
         m["_preset"] = "auto"
 
     if biome_override:

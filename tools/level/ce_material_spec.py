@@ -776,6 +776,242 @@ def h3_opaque_scrolls(entry, scrolls, shader_type=0):
         entry["vectors"]["H3BumpScroll"] = [bp[0], bp[1], si[0], si[1]]
 
 
+def _is_reach_standin_tex(name):
+    if not name:
+        return True
+    low = str(name).lower()
+    return any(tok in low for tok in ("gray_50_percent", "default_detail", "color_black_alpha_black"))
+
+
+def _scroll_anim_vec(rate):
+    if abs(rate) <= 1e-6:
+        return [0.0, 0.0, 0.0, 0.0]
+    return [6.0, 1.0 / abs(rate), 0.0, 1.0 if rate > 0.0 else -1.0]
+
+
+def reach_glass(entry, s, rgh, texture, cube, halo, enable_pbr=False):
+    """Route Reach `rmgl` shaders to translucent/Fresnel glass on
+    `M_CE_TransparentAlphaTwoSided` with glass tint, opacity, Fresnel, detail,
+    and reflection/refraction parameters."""
+    sc, vec, tex = entry["scalars"], entry["vectors"], entry["textures"]
+    entry["parent"] = master("M_CE_TransparentAlphaTwoSided")
+
+    base_file = rgh.get("base_map") or s.get("base_map")
+    detail_file = rgh.get("detail_map") or (s.get("detail") or {}).get("primary")
+    mask_file = rgh.get("mask_map")
+    bump_file = rgh.get("bump_map") or (s.get("bump") or {}).get("map")
+    refl_faces = (s.get("reflection") or {}).get("cube_map")
+
+    base_t = texture(base_file)
+    detail_t = texture(detail_file) if (detail_file and not _is_reach_standin_tex(detail_file)) else None
+    mask_t = texture(mask_file) if (mask_file and not _is_reach_standin_tex(mask_file)) else None
+
+    stages = [("Map0", base_t or DEFAULT_WHITE, [1.0, 1.0, 0.0, 0.0], 0.0, 0.0)]
+    if detail_t:
+        det = s.get("detail") or {}
+        dsx = float(det.get("primary_scale") or 1.0)
+        dsy = dsx * float(det.get("primary_aspect") or 1.0)
+        stages.append(("Map1", detail_t, [dsx, dsy, 0.0, 0.0], 3.0, 2.0))
+    if mask_t and len(stages) < 4:
+        stages.append((f"Map{len(stages)}", mask_t, [1.0, 1.0, 0.0, 0.0], 2.0, 2.0))
+
+    color_fns, alpha_fns = [0.0] * 4, [0.0] * 4
+    for i, (param, tval, xform, cf, af) in enumerate(stages):
+        tex[param] = tval
+        vec[f"Stage{i}Xform"] = xform
+        vec[f"Stage{i}UAnim"] = [0.0, 0.0, 0.0, 0.0]
+        vec[f"Stage{i}VAnim"] = [0.0, 0.0, 0.0, 0.0]
+        vec[f"Stage{i}RAnim"] = [0.0, 0.0, 0.0, 0.0]
+        vec[f"Stage{i}Misc"] = [0.0, 0.0, 0.0, 0.0]
+        if i > 0:
+            color_fns[i - 1] = cf
+            alpha_fns[i - 1] = af
+    vec["StageColorFunctions"] = color_fns
+    vec["StageAlphaFunctions"] = alpha_fns
+    sc["StageCount"] = float(len(stages))
+    sc["ChicagoFlags"] = 4.0
+    sc["BlendFunction"] = 0.0
+
+    raw_tint = list(rgh.get("tint") or [1.0, 1.0, 1.0, 1.0])
+    vec["Tint"] = [float(raw_tint[0]), float(raw_tint[1]), float(raw_tint[2]), 1.0]
+    alpha_src = str(rgh.get("alpha_blend_source") or "")
+    sc["FadeMode"] = 0.0 if alpha_src == "from_albedo_alpha_without_fresnel" else 1.0
+    sc["FresnelPower"] = float(rgh.get("fresnel_power") or rgh.get("fresnel_steepness") or 3.0)
+    sc["RefractionScale"] = float(rgh.get("refraction_scale") or (0.05 if bump_file else 0.02))
+    env_spec = float(rgh.get("env_specular_contribution") or 1.0)
+    sc["ReflPerp"] = 0.25 * env_spec
+    sc["ReflPara"] = 1.0 * env_spec
+    sc["Exposure"] = 1.5 if enable_pbr else 1.0
+    if bump_file:
+        bt = texture(bump_file)
+        if bt:
+            tex["Bump"] = bt
+            sc["BumpScale"] = float((s.get("bump") or {}).get("scale") or 1.0)
+    if refl_faces:
+        cm = cube(refl_faces)
+        if cm:
+            tex["ReflectionCube"] = cm
+
+
+def reach_hologram(entry, s, rgh, texture, cube, enable_pbr=False):
+    """Route Reach `rmhg` holograms cleanly to `M_CE_H3Holo`, `M_CE_H3Plasma`,
+    or `M_CE_TransparentAddTwoSided` with overlay/mask textures, scanline
+    scroll, and HDR `Exposure`."""
+    sc, vec, tex = entry["scalars"], entry["vectors"], entry["textures"]
+    si = s.get("self_illum") or {}
+
+    si_file = rgh.get("self_illum_map") or si.get("map")
+    ov_file = rgh.get("overlay_map")
+    ov_det_file = rgh.get("overlay_detail_map")
+    mask_file = rgh.get("mask_map")
+    warp_file = rgh.get("warp_map")
+    base_file = rgh.get("base_map") or s.get("base_map")
+    det_file = rgh.get("detail_map") or (s.get("detail") or {}).get("primary")
+
+    si_tex = texture(si_file) if (si_file and not _is_reach_standin_tex(si_file)) else None
+    ov_tex = texture(ov_file) if (ov_file and not _is_reach_standin_tex(ov_file)) else None
+    ov_det_tex = texture(ov_det_file) if (ov_det_file and not _is_reach_standin_tex(ov_det_file)) else None
+    mask_tex = texture(mask_file) if (mask_file and not _is_reach_standin_tex(mask_file)) else None
+    warp_tex = texture(warp_file) if (warp_file and not _is_reach_standin_tex(warp_file)) else None
+    base_tex = texture(base_file) if (base_file and not _is_reach_standin_tex(base_file)) else None
+    det_tex = texture(det_file) if (det_file and not _is_reach_standin_tex(det_file)) else None
+
+    if rgh and ("emissive_intensity" in rgh or "tint" in rgh):
+        raw_rgb = [max(0.0, float(v)) for v in (rgh.get("tint") or [1.0, 1.0, 1.0])[:3]]
+        intensity = max(0.0, float(rgh.get("emissive_intensity") if rgh.get("emissive_intensity") is not None else 1.0))
+    else:
+        raw_rgb = [max(0.0, float(v)) for v in (si.get("on_color") or [1.0, 1.0, 1.0])[:3]]
+        intensity = 1.0
+    peak = max(raw_rgb) if raw_rgb else 0.0
+    if peak > 1.0:
+        norm_rgb = [c / peak for c in raw_rgb]
+        intensity *= peak
+    else:
+        norm_rgb = raw_rgb if peak > 1e-4 else [1.0, 1.0, 1.0]
+    hdr_exposure = round(max(1.0, min(intensity, 16.0)) * (1.25 if enable_pbr else 1.0), 3)
+
+    scan_scroll = [float(v) for v in (rgh.get("scanline_scroll") or [0.0, 0.0])[:2]]
+    si_scroll = [float(v) for v in (rgh.get("self_illum_scroll") or [0.0, 0.0])[:2]]
+    scan_speed = float(rgh.get("scanline_speed") or 0.0)
+    if abs(scan_scroll[0]) <= 1e-6 and abs(scan_scroll[1]) <= 1e-6 and abs(scan_speed) > 1e-6:
+        scan_scroll = [0.0, scan_speed]
+
+    si_mode = str(rgh.get("self_illum_mode") or "")
+    has_scan_overlay = bool(ov_tex and ov_tex != si_tex and (abs(scan_scroll[0]) > 1e-6 or abs(scan_scroll[1]) > 1e-6))
+
+    if si_mode in ("plasma", "palettized_plasma", "palettized_plasma_change_color"):
+        na = texture(rgh.get("noise_map_a"))
+        nb = texture(rgh.get("noise_map_b"))
+        mk = mask_tex or texture(rgh.get("mask_map"))
+        if na and nb and mk:
+            entry["parent"] = master("M_CE_H3Plasma")
+            for k, tval in (("NoiseA", na), ("NoiseB", nb), ("Mask", mk)):
+                tex[k] = tval
+            for xk, sk in (("XformA", "ScrollA"), ("XformB", "ScrollB"), ("XformM", "ScrollM")):
+                vec[xk] = [1.0, 1.0, 0.0, 0.0]
+                vec[sk] = [0.0, 0.0, 0.0, 0.0]
+            if ov_tex:
+                tex["Overlay"] = ov_tex
+                vec["XformO"] = [1.0, 1.0, 0.0, 0.0]
+                vec["ScrollO"] = [scan_scroll[0], scan_scroll[1], 0.0, 0.0]
+                ov_t = [float(v) for v in (rgh.get("overlay_tint") or [1.0, 1.0, 1.0])[:3]]
+                ov_i = float(rgh.get("overlay_intensity") or 1.0)
+                vec["OverlayColor"] = [ov_t[0] * ov_i, ov_t[1] * ov_i, ov_t[2] * ov_i, 1.0]
+                sc["OverlayMode"] = 1.0 if rgh.get("overlay_mode") == "multiply" else 0.0
+            gain = min(max(intensity, 1.0), 16.0)
+            col = [norm_rgb[0] * gain, norm_rgb[1] * gain, norm_rgb[2] * gain, 1.0]
+            vec["ColorMedium"] = col
+            vec["ColorSharp"] = col
+            vec["ColorWide"] = [norm_rgb[0] * gain * 0.5, norm_rgb[1] * gain * 0.5, norm_rgb[2] * gain * 0.5, 1.0]
+            vec["Thinness"] = [16.0, 32.0, 4.0, 0.0]
+            sc["Intensity"] = gain
+            sc["Exposure"] = hdr_exposure
+            return
+
+    if si_mode == "multilayer_additive" and si_tex and not has_scan_overlay:
+        entry["parent"] = master("M_CE_H3Holo")
+        tex["Map"] = si_tex
+        vec["Xform"] = [1.0, 1.0, 0.0, 0.0]
+        vec["Scroll"] = [si_scroll[0], si_scroll[1], 0.0, 0.0]
+        if warp_tex:
+            tex["Warp"] = warp_tex
+            vec["XformWarp"] = [1.0, 1.0, 0.0, 0.0]
+            wa = [float(v) for v in (rgh.get("warp_amount") or [0.0, 0.0])[:2]]
+            vec["WarpAmount"] = [wa[0], wa[1], 0.0, 0.0]
+        vec["Layer"] = [
+            float(rgh.get("layer_depth") or 0.07),
+            float(rgh.get("layer_contrast") or 1.0),
+            0.0,
+            min(4.0, max(1.0, float(rgh.get("layers_of_4") or 4.0))),
+        ]
+        vec["Shape"] = [
+            float(rgh.get("texcoord_aspect_ratio") or 1.0),
+            float(rgh.get("depth_darken") if rgh.get("depth_darken") is not None else 0.95),
+            0.0,
+            0.0,
+        ]
+        gain = min(max(intensity, 1.0), 16.0)
+        vec["Colour"] = [norm_rgb[0] * gain, norm_rgb[1] * gain, norm_rgb[2] * gain, 1.0]
+        efp = float(rgh.get("edge_fade_power") or 0.0)
+        sc["EdgeFade"] = 1.0 if efp > 0.0 else 0.0
+        if efp > 0.0:
+            vec["FadeCentre"] = [float(v) for v in (rgh.get("edge_fade_center_tint") or [1, 1, 1])[:3]] + [1.0]
+            vec["FadeEdge"] = [float(v) for v in (rgh.get("edge_fade_edge_tint") or [0, 0, 0])[:3]] + [1.0]
+            sc["FadePower"] = efp
+        sc["Exposure"] = hdr_exposure
+        return
+
+    bm = rgh.get("blend_mode")
+    if bm == 2:
+        parent_name, ce_blend = "M_CE_TransparentMulTwoSided", 1.0
+    elif bm == 4:
+        parent_name, ce_blend = "M_CE_TransparentMulTwoSided", 2.0
+    elif bm == 3 and si_mode == "off":
+        parent_name, ce_blend = "M_CE_TransparentAlphaTwoSided", 0.0
+    else:
+        parent_name, ce_blend = "M_CE_TransparentAddTwoSided", 3.0
+    entry["parent"] = master(parent_name)
+
+    primary = si_tex or ov_tex or base_tex or texture(s.get("base_map"))
+    stages = []
+    if primary:
+        p_scroll = si_scroll if primary == si_tex else scan_scroll
+        stages.append((primary, [1.0, 1.0, 0.0, 0.0], p_scroll, 0.0, 0.0))
+    if ov_tex and ov_tex != primary:
+        ov_fn = 2.0 if rgh.get("overlay_mode") == "multiply" else 4.0
+        stages.append((ov_tex, [1.0, 1.0, 0.0, 0.0], scan_scroll, ov_fn, 2.0 if ov_fn == 2.0 else 4.0))
+    elif ov_det_tex and ov_det_tex != primary:
+        stages.append((ov_det_tex, [1.0, 1.0, 0.0, 0.0], scan_scroll, 3.0, 2.0))
+    elif det_tex and det_tex != primary:
+        stages.append((det_tex, [1.0, 1.0, 0.0, 0.0], [0.0, 0.0], 3.0, 2.0))
+    if mask_tex and mask_tex != primary and len(stages) < 4:
+        stages.append((mask_tex, [1.0, 1.0, 0.0, 0.0], [0.0, 0.0], 2.0, 2.0))
+    if not stages:
+        stages.append((DEFAULT_WHITE, [1.0, 1.0, 0.0, 0.0], [0.0, 0.0], 0.0, 0.0))
+
+    color_fns, alpha_fns = [0.0] * 4, [0.0] * 4
+    for i, (tval, xform, scroll_xy, cf, af) in enumerate(stages):
+        tex[f"Map{i}"] = tval
+        vec[f"Stage{i}Xform"] = xform
+        vec[f"Stage{i}UAnim"] = _scroll_anim_vec(scroll_xy[0])
+        vec[f"Stage{i}VAnim"] = _scroll_anim_vec(scroll_xy[1])
+        vec[f"Stage{i}RAnim"] = [0.0, 0.0, 0.0, 0.0]
+        vec[f"Stage{i}Misc"] = [0.0, 0.0, 0.0, 0.0]
+        if i > 0:
+            color_fns[i - 1] = cf
+            alpha_fns[i - 1] = af
+    vec["StageColorFunctions"] = color_fns
+    vec["StageAlphaFunctions"] = alpha_fns
+    sc["StageCount"] = float(len(stages))
+    sc["ChicagoFlags"] = 4.0
+    sc["BlendFunction"] = ce_blend
+    sc["FadeMode"] = 2.0 if float(rgh.get("edge_fade_power") or 0.0) > 0.0 else 0.0
+    sc["H3Glow"] = 1.0
+    vec["Tint"] = [2.0, 2.0, 2.0, 1.0] if ce_blend == 2.0 else [norm_rgb[0], norm_rgb[1], norm_rgb[2], 1.0]
+    if ce_blend != 1.0:
+        sc["Exposure"] = hdr_exposure
+
+
 def chicago(entry, s, texture, cube):
     """shader_transparent_chicago(_extended) on the transparent masters, every
     field of the tag (halo2ue's `tag`, docs/ce_map_conversion.md,
@@ -1384,7 +1620,21 @@ def main():
         mi = asset_name("", mat["name"])
         cls = s["shader_class"]
         entry = {"name": mi, "scalars": {}, "vectors": {}, "textures": {}}
-        if cls == "schi" and s.get("h2_plasma"):
+        rgh = s.get("reach_glass_holo") or s.get("glass_holo") or {}
+        if not rgh and enable_pbr:
+            tp = str(s.get("tag_path") or halo.get("tag_path") or "").replace("\\", "/").lower()
+            ir_mat_gh = ir_by_key.get(halo.get("material") or "") or ir_by_tag.get(tp)
+            rgh = ((ir_mat_gh or {}).get("classic") or {}).get("reach_glass_holo") or {}
+        reach_group = s.get("reach_group")
+        if (rgh.get("kind") == "glass" or reach_group == "rmgl") and not (
+            cls == "sgla" and s.get("tag") and halo.get("pass")
+        ):
+            reach_glass(entry, s, rgh, texture, cube, halo, enable_pbr=enable_pbr)
+        elif (rgh.get("kind") == "hologram" or reach_group == "rmhg") and not (
+            cls == "schi" and (s.get("h3_holo") or s.get("h3_plasma"))
+        ):
+            reach_hologram(entry, s, rgh, texture, cube, enable_pbr=enable_pbr)
+        elif cls == "schi" and s.get("h2_plasma"):
             h2_plasma(entry, s["h2_plasma"], texture)
         elif cls in ("schi", "scex"):
             # Embedded MCC `sotr` stages first, then external HCEEK `generic`,
