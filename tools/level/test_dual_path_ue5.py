@@ -1054,7 +1054,7 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
             "trigger_volumes": [
                 {
                     "name": "kill_pit",
-                    "object_name": -1,
+                    "object_name": None,
                     "position": [1.0, 2.0, 0.5],
                     "forward": [1.0, 0.0, 0.0],
                     "up": [0.0, 0.0, 1.0],
@@ -1111,6 +1111,26 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
         self.assertEqual(pl[:3], [0.0, -1.0, 0.0])
         p_ue = to_ue([1.0, 5.0, 0.5])
         self.assertAlmostEqual(pl[0] * p_ue[0] + pl[1] * p_ue[1] + pl[2] * p_ue[2] + pl[3], 0.0, places=2)
+
+
+        # Verify explicit 0.0 glass/hologram scalars are preserved rather than defaulted.
+        zero_glass = {"scalars": {}, "vectors": {}, "textures": {}}
+        ce_material_spec.reach_glass(
+            zero_glass,
+            {"shader_class": "schi", "base_map": "glass.png"},
+            {
+                "kind": "glass",
+                "fresnel_power": 0.0,
+                "refraction_scale": 0.0,
+                "env_specular_contribution": 0.0,
+            },
+            lambda p: p,
+            lambda c: None,
+            {},
+        )
+        self.assertEqual(zero_glass["scalars"]["FresnelPower"], 0.0)
+        self.assertEqual(zero_glass["scalars"]["RefractionScale"], 0.0)
+        self.assertEqual(zero_glass["scalars"]["ReflPara"], 0.0)
 
 
 if __name__ == "__main__":

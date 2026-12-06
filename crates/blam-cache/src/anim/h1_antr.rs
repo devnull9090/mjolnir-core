@@ -12,9 +12,11 @@
 //!   - `+0x20`: `type` (`i16`: `0` base, `1` overlay, `2` replacement)
 //!   - `+0x22`: `frame_count` (`i16`), `+0x24`: `frame_size` (`i16`),
 //!     `+0x26`: `frame_info_type` (`i16`), `+0x2C`: `node_count` (`i16`)
-//!   - `+0x34`: `sound_frame_index` (`i16`), `+0x36`: `left_foot_frame_index` (`i16`),
-//!     `+0x38`: `right_foot_frame_index` (`i16`), `+0x3C`: `sound` (`i16`)
-//!   - `+0x40`: `flags` (`u16`; bit 1 = compressed)
+//!   - `+0x34`: `key_frame_index` (`i16`), `+0x36`: `second_key_frame_index` (`i16`),
+//!     `+0x38`: `next_animation` (`i16`), `+0x3A`: `flags` (`u16`; bit `0` = compressed,
+//!     bit `1` = world_relative)
+//!   - `+0x3C`: `sound` (`i16`), `+0x3E`: `sound_frame_index` (`i16`),
+//!     `+0x40`: `left_foot_frame_index` (`i8`), `+0x41`: `right_foot_frame_index` (`i8`)
 //!   - `+0x5C`: `node_trans_flag_data` (`[u32; 2]`),
 //!     `+0x6C`: `node_rotation_flag_data` (`[u32; 2]`),
 //!     `+0x7C`: `node_scale_flag_data` (`[u32; 2]`),
@@ -331,10 +333,17 @@ pub fn decode_graph_with_rest(
         };
 
         let mut events = Vec::new();
-        let sound_frame = a.i16(0x34);
-        let left_foot = a.i16(0x36);
-        let right_foot = a.i16(0x38);
+        let key_frame = a.i16(0x34);
+        let flags = a.u16(0x3A);
         let sound_idx = a.i16(0x3C);
+        let sound_frame_raw = a.i16(0x3E);
+        let sound_frame = if sound_frame_raw > 0 {
+            sound_frame_raw
+        } else {
+            key_frame
+        };
+        let left_foot = (a.u8(0x40) as i8) as i16;
+        let right_foot = (a.u8(0x41) as i8) as i16;
         if sound_idx >= 0 {
             let tag_path = usize::try_from(sound_idx)
                 .ok()
@@ -350,7 +359,7 @@ pub fn decode_graph_with_rest(
                 marker: None,
             });
         }
-        if left_foot > 0 {
+        if left_foot > 0 && (left_foot as usize) < frame_count {
             events.push(DecodedFrameEvent {
                 kind: FrameEventKind::LeftFoot,
                 frame: left_foot,
@@ -360,7 +369,7 @@ pub fn decode_graph_with_rest(
                 marker: None,
             });
         }
-        if right_foot > 0 {
+        if right_foot > 0 && (right_foot as usize) < frame_count {
             events.push(DecodedFrameEvent {
                 kind: FrameEventKind::RightFoot,
                 frame: right_foot,
@@ -381,7 +390,9 @@ pub fn decode_graph_with_rest(
         let expected = frame_size.saturating_mul(frame_count);
         let is_compressed = frame_count > 0
             && frame_size > 0
-            && (frame_data.len() < expected || comp_offset > 0 && frame_data.len() != expected);
+            && ((flags & 1) != 0
+                || frame_data.len() < expected
+                || (comp_offset > 0 && frame_data.len() != expected));
 
         let (codec, frames, decoded_poses) = if frame_count == 0 || anim_node_count == 0 {
             saw_uncompressed = true;

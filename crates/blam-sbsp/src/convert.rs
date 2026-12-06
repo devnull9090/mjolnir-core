@@ -1744,8 +1744,8 @@ pub fn rebuild_breakable(file: &[u8]) -> Result<(Vec<u8>, usize, Vec<BreakableSh
                 if c.surfaces[s].flags & 0x08 == 0 || x.breakable_set[s] < 0 || x.breakable[s] < 0 {
                     continue;
                 }
-                // +6 is the pane's index in its set, +8 the set (cryo).
-                let id = (x.breakable[s] as u8, x.breakable_set[s] as u8);
+                // +6 is the pane's index in its set (`breakable`), +8 the set (`breakable_set`).
+                let id = (x.breakable_set[s] as u8, x.breakable[s] as u8);
                 let Some((lo, hi)) = surface_box(&c, s, Some(&fr)) else { continue };
                 match panes.get(&id) {
                     Some(&k) => {

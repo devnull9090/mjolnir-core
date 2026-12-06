@@ -64,4 +64,8 @@ eq(kill_outside, true, "outside safe arena")
 local kill_floor, _ = KillFloor.shouldKill({ X = 0, Y = 0, Z = -7001 }, "GPH", {})
 eq(kill_floor, true, "scalar kill_floor still kills")
 
+local shifted = { canvas = { origin = { 1000, -2000, 0 } }, kill_volumes = arena.kill_volumes }
+local kill_shifted, _ = KillFloor.shouldKill({ X = 1100, Y = -2100, Z = 50 }, "SWD", shifted)
+eq(kill_shifted, false, "canvas.origin shifts kill_volumes matching lifts.lua")
+
 print("test_kill_floor: ok")

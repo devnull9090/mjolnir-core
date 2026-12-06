@@ -402,9 +402,14 @@ fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
     let extra_shiny = (shader["specular"]["flags"].as_u64().unwrap_or(0) & 2 != 0)
         || shader["specular"]["extra_shiny"].as_bool().unwrap_or(false);
     let is_h3_glow = shader["h3_glow"].as_bool().unwrap_or(false);
+    let rgh_kind = shader["reach_glass_holo"]["kind"].as_str();
+    let reach_group = shader["reach_group"].as_str();
     let has_plasma = shader.get("h3_plasma").is_some_and(|v| !v.is_null())
         || shader.get("h2_plasma").is_some_and(|v| !v.is_null());
-    let has_holo = shader.get("h3_holo").is_some_and(|v| !v.is_null());
+    let has_holo = shader.get("h3_holo").is_some_and(|v| !v.is_null())
+        || rgh_kind == Some("hologram")
+        || reach_group == Some("rmhg");
+    let has_glass = rgh_kind == Some("glass") || reach_group == Some("rmgl");
     let has_scroll_animation = shader.get("base_scroll").is_some_and(|v| !v.is_null())
         || shader.get("h3_scrolls").is_some_and(|v| v.as_object().is_some_and(|m| !m.is_empty()))
         || shader["tag"]["maps"].as_array().is_some_and(|maps| {
@@ -431,6 +436,7 @@ fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
         terrain.is_some(),
         has_plasma,
         has_holo,
+        has_glass,
         is_foliage_hint,
         is_waterfall_hint,
     );

@@ -790,9 +790,9 @@ def _scroll_anim_vec(rate):
 
 
 def reach_glass(entry, s, rgh, texture, cube, halo, enable_pbr=False):
-    """Route Reach `rmgl` shaders to translucent/Fresnel glass on
-    `M_CE_TransparentAlphaTwoSided` with glass tint, opacity, Fresnel, detail,
-    and reflection/refraction parameters."""
+    """Route Reach `rmgl` shaders to `M_CE_ReachGlass` (with runtime fallback
+    to `M_CE_TransparentAlphaTwoSided`), binding glass tint, opacity, Fresnel,
+    detail, and reflection/refraction parameters."""
     sc, vec, tex = entry["scalars"], entry["vectors"], entry["textures"]
     entry["parent"] = master("M_CE_ReachGlass")
 
@@ -836,9 +836,14 @@ def reach_glass(entry, s, rgh, texture, cube, halo, enable_pbr=False):
     vec["Tint"] = [float(raw_tint[0]), float(raw_tint[1]), float(raw_tint[2]), 1.0]
     alpha_src = str(rgh.get("alpha_blend_source") or "")
     sc["FadeMode"] = 0.0 if alpha_src == "from_albedo_alpha_without_fresnel" else 1.0
-    sc["FresnelPower"] = float(rgh.get("fresnel_power") or rgh.get("fresnel_steepness") or 3.0)
-    sc["RefractionScale"] = float(rgh.get("refraction_scale") or (0.05 if bump_file else 0.02))
-    env_spec = float(rgh.get("env_specular_contribution") or 1.0)
+    fp = rgh.get("fresnel_power")
+    if fp is None:
+        fp = rgh.get("fresnel_steepness")
+    sc["FresnelPower"] = float(fp if fp is not None else 3.0)
+    rs = rgh.get("refraction_scale")
+    sc["RefractionScale"] = float(rs if rs is not None else (0.05 if bump_file else 0.02))
+    esc = rgh.get("env_specular_contribution")
+    env_spec = float(esc if esc is not None else 1.0)
     sc["ReflPerp"] = 0.25 * env_spec
     sc["ReflPara"] = 1.0 * env_spec
     sc["Exposure"] = 1.5 if enable_pbr else 1.0
@@ -915,7 +920,8 @@ def reach_hologram(entry, s, rgh, texture, cube, enable_pbr=False):
                 vec["XformO"] = [1.0, 1.0, 0.0, 0.0]
                 vec["ScrollO"] = [scan_scroll[0], scan_scroll[1], 0.0, 0.0]
                 ov_t = [float(v) for v in (rgh.get("overlay_tint") or [1.0, 1.0, 1.0])[:3]]
-                ov_i = float(rgh.get("overlay_intensity") or 1.0)
+                ovi = rgh.get("overlay_intensity")
+                ov_i = float(ovi if ovi is not None else 1.0)
                 vec["OverlayColor"] = [ov_t[0] * ov_i, ov_t[1] * ov_i, ov_t[2] * ov_i, 1.0]
                 sc["OverlayMode"] = 1.0 if rgh.get("overlay_mode") == "multiply" else 0.0
             gain = min(max(intensity, 1.0), 16.0)

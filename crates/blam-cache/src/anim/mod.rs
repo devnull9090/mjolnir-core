@@ -257,8 +257,13 @@ impl DecodedGraphSummary {
             .collect()
     }
 
-    /// Serialize this decoded animation graph summary for `manifest.json` / `placement.json`.
-    pub fn to_manifest_json(&self) -> serde_json::Value {
+    /// Serialize this decoded animation graph summary for `manifest.json` / `placement.json`
+    /// with explicit skinning mode indicators (`has_rigid_node_skin`, `has_per_mesh_node_map`).
+    pub fn to_manifest_json_with_skin(
+        &self,
+        has_rigid_node_skin: bool,
+        has_per_mesh_node_map: bool,
+    ) -> serde_json::Value {
         serde_json::json!({
             "tag_path": self.tag_path,
             "engine": self.engine,
@@ -266,6 +271,8 @@ impl DecodedGraphSummary {
             "animation_count": self.animation_count,
             "frame_event_count": self.frame_event_count(),
             "codecs": self.codecs_seen,
+            "has_rigid_node_skin": has_rigid_node_skin,
+            "has_per_mesh_node_map": has_per_mesh_node_map,
             "clips": self.clips.iter().map(|c| serde_json::json!({
                 "name": c.name,
                 "anim_type": c.anim_type,
@@ -275,6 +282,11 @@ impl DecodedGraphSummary {
                 "events": c.events,
             })).collect::<Vec<_>>(),
         })
+    }
+
+    /// Serialize this decoded animation graph summary for `manifest.json` / `placement.json`.
+    pub fn to_manifest_json(&self) -> serde_json::Value {
+        self.to_manifest_json_with_skin(false, false)
     }
 }
 

@@ -32,6 +32,7 @@ impl MaterialClass {
         has_terrain: bool,
         has_plasma: bool,
         has_holo: bool,
+        has_glass: bool,
         is_foliage_hint: bool,
         is_waterfall_hint: bool,
     ) -> Self {
@@ -40,6 +41,9 @@ impl MaterialClass {
         }
         if has_holo {
             return Self::Hologram;
+        }
+        if has_glass {
+            return Self::Glass;
         }
         if has_plasma {
             return Self::Plasma;
@@ -422,7 +426,13 @@ pub fn derive_pbr_hints(
     let recommended_master = match class {
         MaterialClass::Terrain => "/Game/MJOLNIR/CETrial/M_CE_LandscapePBR",
         MaterialClass::Water => "/Game/MJOLNIR/Water/M_CE_Ocean",
-        MaterialClass::Glass => "/Game/MJOLNIR/CE/M_CE_Glass",
+        MaterialClass::Glass => {
+            if classic.reach_glass_holo.is_some() {
+                "/Game/MJOLNIR/CE/M_CE_ReachGlass"
+            } else {
+                "/Game/MJOLNIR/CE/M_CE_Glass"
+            }
+        }
         MaterialClass::Plasma => "/Game/MJOLNIR/CE/M_CE_H3Plasma",
         MaterialClass::Hologram => "/Game/MJOLNIR/CE/M_CE_H3Holo",
         MaterialClass::LightVolume => "/Game/MJOLNIR/CE/M_CE_LightVolume",

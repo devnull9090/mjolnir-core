@@ -23,7 +23,7 @@ fn main() {
     for s in first..(first + count).min(c.surfaces.len()) {
         let su = &c.surfaces[s];
         let pts: Vec<[f32; 3]> = unpack16::polygon(&c, s).iter().map(|p| p.map(|v| (v * 1000.0).round() / 1000.0)).collect();
-        println!("surface {s}: plane {:#x} flags {} hi {:#x} set(+6) {} (+8) {} first edge {} poly {:?}", su.plane, su.flags, x.high_flags[s], x.breakable_set[s], x.breakable[s], su.first_edge, pts);
+        println!("surface {s}: plane {:#x} flags {} hi {:#x} pane(+6) {} set(+8) {} first edge {} poly {:?}", su.plane, su.flags, x.high_flags[s], x.breakable[s], x.breakable_set[s], su.first_edge, pts);
     }
     for (i, e) in c.edges.iter().enumerate().take(12) {
         println!("edge {i}: v {} {} fwd {} rev {} left {} right {}", e.start, e.end, e.forward, e.reverse, e.left, e.right);

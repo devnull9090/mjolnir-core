@@ -938,6 +938,14 @@ impl Shaders {
 /// drawn. Placed objects take no lightmap of their own:
 /// tools/level/merge_ce_scene.py lights them from the BSP under them.
 #[allow(clippy::too_many_arguments)]
+#[derive(Clone)]
+struct StagedModelInfo {
+    gltf: String,
+    skeletal: bool,
+    has_rigid_node_skin: bool,
+    has_per_mesh_node_map: bool,
+}
+
 fn stage_model(
     cache: &mut Cache,
     table: &mut Shaders,
@@ -947,7 +955,7 @@ fn stage_model(
     scale: f32,
     dir: &Path,
     notes: &mut Vec<String>,
-) -> Result<Option<(String, bool)>, Error> {
+) -> Result<Option<StagedModelInfo>, Error> {
     let rel = format!("models/{}{}__{class}.gltf", sanitize(object), crate::h2::stage::scale_suffix(scale));
     let model = match model::read(cache, mode) {
         Ok(m) => m,
@@ -971,11 +979,16 @@ fn stage_model(
         Vec::new()
     };
     let shaders = &table.list;
+    let has_per_mesh_node_map = model.per_mesh_node_map.iter().any(|m| !m.is_empty());
     let mut order: Vec<usize> = Vec::new();
     let mut prims: BTreeMap<usize, Prim> = BTreeMap::new();
     let mut has_skin_data = false;
+    let mut used_rigid_node_skin = false;
     for piece in &model.pieces {
         let Some(mesh) = model.meshes.get(piece.mesh).filter(|m| !m.vertices.is_empty()) else { continue };
+        if mesh.skin.is_empty() && mesh.vertex_type == 1 && mesh.node != 255 && joint_count > 1 {
+            used_rigid_node_skin = true;
+        }
         if !mesh.skin.is_empty() || (mesh.vertex_type == 1 && mesh.node != 255 && joint_count > 1) {
             has_skin_data = true;
         }
@@ -1041,7 +1054,12 @@ fn stage_model(
         gltf.write(&dir.join("models"), &stem, primitives)?;
     }
     table.list.extend(own.into_values());
-    Ok(Some((rel, emit_skin)))
+    Ok(Some(StagedModelInfo {
+        gltf: rel,
+        skeletal: emit_skin,
+        has_rigid_node_skin: emit_skin && used_rigid_node_skin,
+        has_per_mesh_node_map: emit_skin && has_per_mesh_node_map,
+    }))
 }
 
 /// A sky surface's material, lit by the sky's own light: a surface with no
@@ -1235,7 +1253,13 @@ fn read_png(path: &Path) -> Option<Image> {
 /// scale) and named in its entry (`model`), from the render model path the
 /// entry carries. Only what tools/level/merge_ce_scene.py draws (scenery,
 /// crates, machines and controls placed in every game, the sky) is staged.
-fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, dir: &Path, notes: &mut Vec<String>) -> Result<usize, Error> {
+fn stage_models(
+    cache: &mut Cache,
+    table: &mut Shaders,
+    placement: &mut Value,
+    dir: &Path,
+    notes: &mut Vec<String>,
+) -> Result<(usize, Vec<Value>), Error> {
     let modes: BTreeMap<String, u32> = cache
         .map
         .tags
@@ -1243,9 +1267,10 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
         .filter(|t| t.group == Group::new(b"mode") && t.offset.is_some())
         .map(|t| (t.name.clone(), t.datum))
         .collect();
-    let mut done: BTreeMap<(u32, String, String), Option<(String, bool)>> = BTreeMap::new();
+    let mut done: BTreeMap<(u32, String, String), Option<StagedModelInfo>> = BTreeMap::new();
+    let mut anim_graphs: BTreeMap<String, Value> = BTreeMap::new();
     let mut staged = 0;
-    let Some(entries) = placement["entries"].as_array_mut() else { return Ok(0) };
+    let Some(entries) = placement["entries"].as_array_mut() else { return Ok((0, Vec::new())) };
     for e in entries.iter_mut() {
         let kind = e["kind"].as_str().unwrap_or("").to_string();
         let kind = kind.as_str();
@@ -1277,10 +1302,45 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
                 r
             }
         };
-        if let Some((rel, skeletal)) = rel {
-            e["model"] = json!(rel);
-            if skeletal {
+        if let Some(info) = rel {
+            e["model"] = json!(info.gltf);
+            if info.skeletal {
                 e["skeletal"] = json!(true);
+            }
+            if info.skeletal || info.has_rigid_node_skin || info.has_per_mesh_node_map {
+                let summary = device::object_jmad_summary(
+                    cache,
+                    &object,
+                    &class,
+                    info.has_rigid_node_skin,
+                    info.has_per_mesh_node_map,
+                )
+                .unwrap_or_else(|| {
+                    json!({
+                        "tag_path": e["render_model"].as_str().unwrap_or(&object),
+                        "engine": "halo3",
+                        "node_count": 0,
+                        "animation_count": 0,
+                        "frame_event_count": 0,
+                        "codecs": [],
+                        "has_rigid_node_skin": info.has_rigid_node_skin,
+                        "has_per_mesh_node_map": info.has_per_mesh_node_map,
+                    })
+                });
+                if let Some(tp) = summary["tag_path"].as_str().map(str::to_string) {
+                    anim_graphs
+                        .entry(tp)
+                        .and_modify(|prev| {
+                            let r = prev["has_rigid_node_skin"].as_bool().unwrap_or(false)
+                                || info.has_rigid_node_skin;
+                            let pm = prev["has_per_mesh_node_map"].as_bool().unwrap_or(false)
+                                || info.has_per_mesh_node_map;
+                            prev["has_rigid_node_skin"] = json!(r);
+                            prev["has_per_mesh_node_map"] = json!(pm);
+                        })
+                        .or_insert_with(|| summary.clone());
+                }
+                e["animation_graph"] = summary;
             }
             staged += 1;
         }
@@ -1315,7 +1375,7 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
             }
         }
     }
-    Ok(staged)
+    Ok((staged, anim_graphs.into_values().collect()))
 }
 
 /// The decorator set's material: its texture, cut at half alpha, as an
@@ -2075,7 +2135,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     if moving > 0 {
         notes.push(format!("{moving} moving machine placement(s) staged, {doors} of them in parts (h2_door)"));
     }
-    let models = stage_models(cache, &mut table, &mut placement, dir, &mut notes)?;
+    let (models, anim_graphs) = stage_models(cache, &mut table, &mut placement, dir, &mut notes)?;
     notes.push(format!("{models} placed object and sky model(s) staged"));
     let (decorators, decorator_models) = stage_decorators(cache, &mut table, sbsp, &mut placement, dir, &mut notes)?;
     if decorators > 0 {
@@ -2137,6 +2197,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "world_bounds": bsp["world_bounds"].clone(),
         "bsps": [bsp],
         "models": [],
+        "animation_graphs": anim_graphs,
         "placements": {
             "counts": counts,
             "player_starts": placement["player_starts"].as_array().map(|a| a.len()).unwrap_or(0),

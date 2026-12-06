@@ -2333,6 +2333,7 @@ impl<'c> Renderer<'c> {
         let mut order: Vec<usize> = Vec::new();
         let mut prims: BTreeMap<usize, Prim> = BTreeMap::new();
         let mut has_skin_data = false;
+        let mut used_rigid_node_skin = false;
         for s in wanted {
             let Some(sec) = sections.get(s as usize) else { continue };
             // The section info starts at +0x04 here: its compression flags
@@ -2351,6 +2352,9 @@ impl<'c> Renderer<'c> {
             let has_rigid_node = !section.node_map.is_empty()
                 || !section.vertex_nodes.is_empty()
                 || sec_cls == 1;
+            if section.skin.is_empty() && joints.len() > 1 && has_rigid_node {
+                used_rigid_node_skin = true;
+            }
             if !section.skin.is_empty() || (joints.len() > 1 && has_rigid_node) {
                 has_skin_data = true;
             }
@@ -2403,7 +2407,8 @@ impl<'c> Renderer<'c> {
         }
         let record = json!({
             "tag_path": object, "tag_class": class, "gltf": rel,
-            "skeletal": emit_skin, "animations": clips.len(), "triangles": triangles
+            "skeletal": emit_skin, "has_rigid_node_skin": emit_skin && used_rigid_node_skin,
+            "animations": clips.len(), "triangles": triangles
         });
         self.models.insert(rel, Some(record.clone()));
         Ok(Some(record))

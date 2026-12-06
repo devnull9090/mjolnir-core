@@ -374,6 +374,65 @@ pub(crate) fn decode_object_clips(
     out
 }
 
+/// Inspect a placed Halo 3 object's `jmad` metadata (tag path, node count,
+/// animation count, and distinct codec IDs) without requiring render-model joints.
+pub(crate) fn object_jmad_summary(
+    cache: &mut Cache,
+    object_name: &str,
+    class: &str,
+    has_rigid_node_skin: bool,
+    has_per_mesh_node_map: bool,
+) -> Option<Value> {
+    if class.len() != 4 {
+        return None;
+    }
+    let group = Group::new(class.as_bytes().try_into().ok()?);
+    let obj_datum = cache
+        .map
+        .tags
+        .iter()
+        .find(|t| t.group == group && t.name == object_name && t.offset.is_some())
+        .map(|t| t.datum)?;
+    let (tag_path, node_count, animation_count, handles): (String, usize, usize, Vec<(u32, usize, i8)>) = {
+        let tag = cache.tag(obj_datum)?;
+        let hlmt = tag.root.tagref(0x34)?;
+        let graph = hlmt.root.tagref(0x20)?;
+        let nodes = graph.root.block(0x14, 0x20).count;
+        let groups = graph.root.block(0xF8, 0x0C);
+        let anims = graph.root.block(0x50, 0x88);
+        let mut list = Vec::new();
+        for a in anims.iter().take(64) {
+            let (Some(gi), Some(mi)) = (usize::try_from(a.i16(0x28)).ok(), usize::try_from(a.i16(0x2A)).ok()) else {
+                continue;
+            };
+            let Some(handle) = groups.get(gi).map(|g| g.u32(0x04)) else { continue };
+            list.push((handle, mi, a.u8(0x12) as i8));
+        }
+        (graph.name().to_string(), nodes, anims.count, list)
+    };
+    let mut codecs = std::collections::BTreeSet::new();
+    for (handle, mi, anim_type) in handles {
+        if let Ok((layout, data)) = member(cache, handle, mi, anim_type) {
+            if let Some(&sc) = data.first().filter(|_| layout.static_data_size > 0) {
+                codecs.insert(sc);
+            }
+            if let Some(&ac) = data.get(layout.static_data_size).filter(|_| layout.animated_data_size > 0) {
+                codecs.insert(ac);
+            }
+        }
+    }
+    Some(json!({
+        "tag_path": tag_path,
+        "engine": "halo3",
+        "node_count": node_count,
+        "animation_count": animation_count,
+        "frame_event_count": 0,
+        "codecs": codecs.into_iter().collect::<Vec<u8>>(),
+        "has_rigid_node_skin": has_rigid_node_skin,
+        "has_per_mesh_node_map": has_per_mesh_node_map,
+    }))
+}
+
 fn motion(cache: &mut Cache, object: u32, dir: &Path, notes: &mut Vec<String>) -> Result<Motion, Error> {
     let s = match source(cache, object) {
         Ok(s) => s,

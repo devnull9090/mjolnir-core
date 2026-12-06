@@ -1240,7 +1240,8 @@ def staged_kill_volumes(placement, to_ue):
         is_safe = bool(v.get("is_safe"))
         if not (is_kill or is_safe):
             continue
-        if int(v.get("object_name", -1)) >= 0:
+        obj_name = v.get("object_name")
+        if obj_name is not None and int(obj_name) >= 0:
             continue
         pos = v.get("position") or v.get("pos_wu")
         fwd = v.get("forward")
@@ -2949,7 +2950,8 @@ def staged_trigger_volumes(placement, to_ue, include_kill_safe=False):
     for v in placement.get("trigger_volumes") or []:
         if not isinstance(v, dict):
             continue
-        if int(v.get("object_name", -1)) >= 0:
+        obj_name = v.get("object_name")
+        if obj_name is not None and int(obj_name) >= 0:
             continue
         if not include_kill_safe and (v.get("is_kill") or v.get("is_safe")):
             continue

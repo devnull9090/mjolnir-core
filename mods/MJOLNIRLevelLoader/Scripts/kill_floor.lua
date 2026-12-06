@@ -43,8 +43,9 @@ function KillFloor.below(z, floor)
 end
 
 --- Whether a UE point ({X, Y, Z} or {x, y, z}) lies inside an oriented box
---- emitted by gen_ce_level.py `staged_kill_volumes`.
-function KillFloor.insideBox(pos, box)
+--- emitted by gen_ce_level.py `staged_kill_volumes` (relative to `origin`,
+--- defaulting to `{0, 0, 0}` as in lifts.lua).
+function KillFloor.insideBox(pos, box, origin)
     if type(pos) ~= "table" or type(box) ~= "table" then return false end
     local px = pos.X or pos[1]
     local py = pos.Y or pos[2]
@@ -54,7 +55,10 @@ function KillFloor.insideBox(pos, box)
     if type(o) ~= "table" or type(f) ~= "table" or type(l) ~= "table" or type(u) ~= "table" or type(e) ~= "table" then
         return false
     end
-    local dx, dy, dz = px - o[1], py - o[2], pz - o[3]
+    local ox = type(origin) == "table" and (origin.X or origin[1]) or 0
+    local oy = type(origin) == "table" and (origin.Y or origin[2]) or 0
+    local oz = type(origin) == "table" and (origin.Z or origin[3]) or 0
+    local dx, dy, dz = px - (o[1] + ox), py - (o[2] + oy), pz - (o[3] + oz)
     local pf = dx * f[1] + dy * f[2] + dz * f[3]
     local pl = dx * l[1] + dy * l[2] + dz * l[3]
     local pu = dx * u[1] + dy * u[2] + dz * u[3]
@@ -73,15 +77,16 @@ function KillFloor.shouldKill(pos, code, level)
     if type(vols) ~= "table" or #vols == 0 then
         return false, nil
     end
+    local origin = type(level) == "table" and type(level.canvas) == "table" and level.canvas.origin or nil
     local hasSafe, insideSafe = false, false
     for _, v in ipairs(vols) do
         if type(v) == "table" then
-            if v.is_kill and KillFloor.insideBox(pos, v) then
+            if v.is_kill and KillFloor.insideBox(pos, v, origin) then
                 return true, "entered kill volume " .. tostring(v.name or "")
             end
             if v.is_safe then
                 hasSafe = true
-                if KillFloor.insideBox(pos, v) then
+                if KillFloor.insideBox(pos, v, origin) then
                     insideSafe = true
                 end
             end

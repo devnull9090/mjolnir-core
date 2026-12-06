@@ -783,10 +783,12 @@ fn resolve_object_mode(cache: &Cache, obj_datum: u32) -> Option<u32> {
 fn stage_one_model(
     cache: &mut Cache,
     mode_datum: u32,
+    jmad_datum: Option<u32>,
     shaders: &mut ShaderTable,
     dir: &Path,
-    cache_map: &mut BTreeMap<u32, Option<(String, bool)>>,
-) -> Option<(String, bool)> {
+    cache_map: &mut BTreeMap<u32, Option<(String, bool, bool)>>,
+    jmad_cache: &mut BTreeMap<u32, Option<(crate::anim::DecodedGraphSummary, bool)>>,
+) -> Option<(String, bool, bool)> {
     if let Some(existing) = cache_map.get(&mode_datum) {
         return existing.clone();
     }
@@ -805,11 +807,31 @@ fn stage_one_model(
         .collect();
     let fallback_mat = shaders.resolve(cache, dir, None);
 
-    let skinned = model
+    let has_skinned_verts = model
         .default_meshes
         .iter()
-        .any(|&mi| model.meshes.get(mi).is_some_and(|m| !m.skin.is_empty()))
-        && !model.joints.is_empty();
+        .any(|&mi| model.meshes.get(mi).is_some_and(|m| !m.skin.is_empty()));
+    let has_rigid_nodes = model
+        .default_meshes
+        .iter()
+        .any(|&mi| model.meshes.get(mi).is_some_and(|m| m.skin.is_empty() && m.node != 255));
+    let mut gltf_clips = Vec::new();
+    if let Some(jd) = jmad_datum {
+        if let Some((sum, _)) = jmad_cache
+            .entry(jd)
+            .or_insert_with(|| {
+                crate::anim::reach_jmad::decode_graph(cache, jd, &model.joints, 32)
+                    .ok()
+                    .map(|g| (g, false))
+            })
+        {
+            gltf_clips = sum.gltf_clips();
+            gltf_clips.truncate(8);
+        }
+    }
+    let skinned = !model.joints.is_empty()
+        && (has_skinned_verts || (!gltf_clips.is_empty() && has_rigid_nodes));
+    let used_rigid_node_skin = skinned && has_rigid_nodes;
     let joint_count = if skinned { model.joints.len() } else { 0 };
 
     let mut groups: BTreeMap<usize, Prim> = BTreeMap::new();
@@ -867,11 +889,13 @@ fn stage_one_model(
 
     let stem = format!("{}_{mode_datum:08x}", sanitize(&mode_path));
     let write_res = if skinned {
-        gltf.write_skinned(&dir.join("models"), &stem, prims, &model.joints, 1.0, &[])
+        gltf.write_skinned(&dir.join("models"), &stem, prims, &model.joints, 1.0, &gltf_clips)
     } else {
         gltf.write(&dir.join("models"), &stem, prims)
     };
-    let out = write_res.ok().map(|()| (format!("models/{stem}.gltf"), skinned));
+    let out = write_res
+        .ok()
+        .map(|()| (format!("models/{stem}.gltf"), skinned, used_rigid_node_skin));
     cache_map.insert(mode_datum, out.clone());
     out
 }
@@ -897,9 +921,9 @@ fn build_placements(
     let mut entries = Vec::new();
     let mut player_starts = Vec::new();
     let mut lifts = Vec::new();
-    let mut model_cache: BTreeMap<u32, Option<(String, bool)>> = BTreeMap::new();
+    let mut model_cache: BTreeMap<u32, Option<(String, bool, bool)>> = BTreeMap::new();
     let mut lift_cache: BTreeMap<u32, Vec<Value>> = BTreeMap::new();
-    let mut jmad_cache: BTreeMap<u32, Option<Value>> = BTreeMap::new();
+    let mut jmad_cache: BTreeMap<u32, Option<(crate::anim::DecodedGraphSummary, bool)>> = BTreeMap::new();
     let mut has_sky_entry = false;
 
     let mp_summary = crate::mp_props::reach_mp_summary(&cache.map);
@@ -932,8 +956,9 @@ fn build_placements(
                     .entry(sky_datum)
                     .map(|e| e.name.clone())
                     .unwrap_or_default();
-                let staged = resolve_object_mode(cache, sky_datum)
-                    .and_then(|md| stage_one_model(cache, md, shaders, dir, &mut model_cache));
+                let staged = resolve_object_mode(cache, sky_datum).and_then(|md| {
+                    stage_one_model(cache, md, None, shaders, dir, &mut model_cache, &mut jmad_cache)
+                });
                 let mut e = json!({
                     "kind": "sky",
                     "tag_class": "scen",
@@ -943,7 +968,7 @@ fn build_placements(
                     "scale": 1.0,
                     "lights": preview_sky_lights,
                 });
-                if let Some((rel, sk)) = staged {
+                if let Some((rel, sk, _)) = staged {
                     e["model"] = json!(rel);
                     if sk {
                         e["skeletal"] = json!(true);
@@ -1017,17 +1042,25 @@ fn build_placements(
                     }));
                 }
 
-                let staged = resolve_object_mode(cache, obj_datum)
-                    .and_then(|md| stage_one_model(cache, md, shaders, dir, &mut model_cache));
-                let jmad_val = resolve_object_jmad(cache, obj_datum).and_then(|jd| {
-                    jmad_cache
+                let jmad_datum = resolve_object_jmad(cache, obj_datum);
+                let staged = resolve_object_mode(cache, obj_datum).and_then(|md| {
+                    stage_one_model(cache, md, jmad_datum, shaders, dir, &mut model_cache, &mut jmad_cache)
+                });
+                let used_rigid = staged.as_ref().is_some_and(|m| m.2);
+                let jmad_val = jmad_datum.and_then(|jd| {
+                    let entry = jmad_cache
                         .entry(jd)
                         .or_insert_with(|| {
                             crate::anim::reach_jmad::decode_graph(cache, jd, &[], 32)
                                 .ok()
-                                .map(|g| g.to_manifest_json())
-                        })
-                        .clone()
+                                .map(|g| (g, false))
+                        });
+                    if let Some((sum, rigid_acc)) = entry {
+                        *rigid_acc |= used_rigid;
+                        Some(sum.to_manifest_json_with_skin(*rigid_acc, false))
+                    } else {
+                        None
+                    }
                 });
                 let pushes = lift_cache
                     .entry(obj_datum)
@@ -1050,7 +1083,7 @@ fn build_placements(
                     "rot": rot,
                     "scale": scale,
                 });
-                if let Some((rel, sk)) = staged {
+                if let Some((rel, sk, _)) = staged {
                     item["model"] = json!(rel);
                     if sk {
                         item["skeletal"] = json!(true);
@@ -1171,7 +1204,11 @@ fn build_placements(
     if !object_names.is_empty() {
         placement["object_names"] = json!(object_names);
     }
-    let graphs: Vec<Value> = jmad_cache.into_values().flatten().collect();
+    let graphs: Vec<Value> = jmad_cache
+        .into_values()
+        .flatten()
+        .map(|(sum, used_rigid)| sum.to_manifest_json_with_skin(used_rigid, false))
+        .collect();
     (placement, graphs)
 }
 

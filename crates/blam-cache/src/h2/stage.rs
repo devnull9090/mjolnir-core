@@ -465,7 +465,7 @@ fn placements<'c>(
     summary: &mut Summary,
     render: &mut Renderer<'c>,
     sounds: &mut Sounds<'c>,
-) -> Result<Value, Error> {
+) -> Result<(Value, Vec<Value>), Error> {
     let root = scnr.root;
     let mut entries = Vec::new();
     let mut notes = Vec::new();
@@ -565,6 +565,7 @@ fn placements<'c>(
 
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     let mut lifts = Vec::new();
+    let mut jmad_summaries: BTreeMap<String, (crate::anim::DecodedGraphSummary, bool)> = BTreeMap::new();
     // Scenery (0x5C), crates (0x4C) and machines (0x48): props, each placed
     // by its palette's object, with the object's collision model staged in
     // object space for tools/level/merge_ce_collision.py to place. A machine
@@ -771,6 +772,14 @@ fn placements<'c>(
                     if record["skeletal"].as_bool().unwrap_or(false) {
                         entry["skeletal"] = json!(true);
                     }
+                    if let Some(ref g) = jmad {
+                        let used_rigid = record["has_rigid_node_skin"].as_bool().unwrap_or(false);
+                        let (graph_sum, rigid_acc) = jmad_summaries
+                            .entry(g.name().to_string())
+                            .or_insert_with(|| (crate::h2::animation::decode_graph_summary(g, &[], 32), false));
+                        *rigid_acc |= used_rigid;
+                        entry["animation_graph"] = graph_sum.to_manifest_json_with_skin(*rigid_acc, false);
+                    }
                 }
             }
             if let Some(turn) = &turn {
@@ -888,16 +897,23 @@ fn placements<'c>(
     let starting = starting_equipment(cache, root, &mut notes);
     notes.push(format!("{} starting equipment entr{}", starting.len(), if starting.len() == 1 { "y" } else { "ies" }));
     summary.notes.extend(notes);
-    Ok(json!({
-        "world_unit_meters": 3.048,
-        "rotation_convention": "halo_yaw_pitch_roll_radians",
-        "entries": entries,
-        "player_starts": player_starts,
-        "starting_equipment": starting,
-        "netgame_flags": netgame_flags,
-        "decals": decals,
-        "lifts": lifts,
-    }))
+    let anim_graphs: Vec<Value> = jmad_summaries
+        .into_values()
+        .map(|(s, used_rigid)| s.to_manifest_json_with_skin(used_rigid, false))
+        .collect();
+    Ok((
+        json!({
+            "world_unit_meters": 3.048,
+            "rotation_convention": "halo_yaw_pitch_roll_radians",
+            "entries": entries,
+            "player_starts": player_starts,
+            "starting_equipment": starting,
+            "netgame_flags": netgame_flags,
+            "decals": decals,
+            "lifts": lifts,
+        }),
+        anim_graphs,
+    ))
 }
 
 /// The sky's light, ambient and fog, in the terms halo2ue gives a CE
@@ -1470,7 +1486,7 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
     let mut renderer = Renderer::new(cache, dir);
     let render = renderer.bsp(&sbsp, first)?;
     let mut sounds = Sounds::new(cache, &dir.join("sounds_out"));
-    let mut placement = placements(cache, &scnr, dir, &mut summary, &mut renderer, &mut sounds)?;
+    let (mut placement, anim_graphs) = placements(cache, &scnr, dir, &mut summary, &mut renderer, &mut sounds)?;
     let decorators = decorator_entries(cache, &scnr, &sbsp, &mut renderer, &mut summary)?;
     if let Some(list) = placement["entries"].as_array_mut() {
         list.extend(decorators);
@@ -1518,6 +1534,7 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
         "world_bounds": bsp["world_bounds"].clone(),
         "bsps": [bsp],
         "models": models,
+        "animation_graphs": anim_graphs,
         "placements": {
             "counts": counts,
             "player_starts": placement["player_starts"].as_array().map(|a| a.len()).unwrap_or(0),

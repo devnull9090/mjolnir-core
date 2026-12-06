@@ -643,11 +643,7 @@ fn compact(c: &Collision) -> Collision {
     if c.vertices.len() <= 0xfffe {
         out.vertices = c.vertices.clone();
         for v in &mut out.vertices {
-            v.first_edge = if out.edges.is_empty() {
-                -1
-            } else {
-                link(v.first_edge).max(0)
-            };
+            v.first_edge = link(v.first_edge);
         }
     } else {
         let orig_bounds = c.bounds();
@@ -686,6 +682,20 @@ fn compact(c: &Collision) -> Collision {
                         point: ob.max,
                         first_edge: -1,
                     });
+                }
+            }
+        }
+    }
+
+    // Recompute `first_edge` for any kept vertex whose original `first_edge`
+    // was shed while another kept edge still references it.
+    for (ei, e) in out.edges.iter().enumerate() {
+        for vi in [e.start, e.end] {
+            if let Ok(idx) = usize::try_from(vi) {
+                if let Some(v) = out.vertices.get_mut(idx) {
+                    if v.first_edge < 0 {
+                        v.first_edge = ei as i32;
+                    }
                 }
             }
         }
@@ -1520,5 +1530,28 @@ mod shed_tests {
         assert_eq!(c.surfaces.len(), 1);
         assert_eq!(pieces.len(), 1);
         assert_eq!(pieces[0].surfaces.len(), 1);
+    }
+
+    #[test]
+    fn compact_recomputes_boundary_vertex_first_edge_when_original_shed() {
+        // In `two_leaves()`, surface 0 owns edges 0..3 / vertices 0..3 and
+        // surface 1 owns edges 3..6 / vertices 3..6.
+        // Point kept surface 1's vertex 3 at shed edge 0, push an unreferenced
+        // extra vertex pointing at shed edge 0, and drop leaf 0.
+        let mut c = two_leaves();
+        c.vertices[3].first_edge = 0;
+        c.vertices.push(Vertex {
+            point: [9.0, 9.0, 9.0],
+            first_edge: 0,
+        });
+        c.bsp3d_nodes[0].front = -1;
+        let compacted = compact(&c);
+        // Vertex 3 is referenced by kept edges; `first_edge` must point to an incident kept edge.
+        let fe = compacted.vertices[3].first_edge;
+        assert!(fe >= 0, "expected valid incident edge for boundary vertex, got {fe}");
+        let e = compacted.edges[fe as usize];
+        assert!(e.start == 3 || e.end == 3);
+        // Unreferenced extra vertex whose old first_edge was shed must become -1, not 0.
+        assert_eq!(compacted.vertices.last().unwrap().first_edge, -1);
     }
 }
