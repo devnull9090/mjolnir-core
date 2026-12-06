@@ -109,6 +109,7 @@ pub struct DeviceState {
     pub target_position: f32,
     pub position_transition_time_secs: f32,
     pub operates_automatically: bool,
+    pub automatic_radius: f32,
     pub one_sided: bool,
 }
 
@@ -122,6 +123,7 @@ impl Default for DeviceState {
             target_position: 0.0,
             position_transition_time_secs: 1.0,
             operates_automatically: false,
+            automatic_radius: 0.0,
             one_sided: false,
         }
     }
@@ -155,6 +157,104 @@ impl DeviceState {
     }
 }
 
+/// Keyframed rotational motion state for staged `h2_motion` turning machines.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MachineMotionState {
+    pub period_secs: f32,
+    pub axis: [f32; 3],
+    /// `(time_secs, angle_deg)` keyframes.
+    pub keys: Vec<(f32, f32)>,
+    pub phase_secs: f32,
+    pub current_angle_deg: f32,
+    pub rest_forward: [f32; 3],
+    pub rest_up: [f32; 3],
+}
+
+impl MachineMotionState {
+    /// Creates a new turning motion state from staged `h2_motion` parameters.
+    pub fn new(
+        period_secs: f32,
+        axis: [f32; 3],
+        keys: Vec<(f32, f32)>,
+        rest_forward: [f32; 3],
+        rest_up: [f32; 3],
+    ) -> Self {
+        let len_sq = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
+        let unit_axis = if len_sq.is_finite() && len_sq > 1e-8 {
+            let inv = 1.0 / len_sq.sqrt();
+            [axis[0] * inv, axis[1] * inv, axis[2] * inv]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        Self {
+            period_secs: if period_secs.is_finite() && period_secs > 0.0 {
+                period_secs
+            } else {
+                0.0
+            },
+            axis: unit_axis,
+            keys,
+            phase_secs: 0.0,
+            current_angle_deg: 0.0,
+            rest_forward,
+            rest_up,
+        }
+    }
+
+    /// Evaluates keyframed angle in degrees at `t` seconds.
+    pub fn angle_at(&self, t: f32) -> f32 {
+        if self.keys.is_empty() {
+            return 0.0;
+        }
+        if self.keys.len() == 1 || t <= self.keys[0].0 {
+            return self.keys[0].1;
+        }
+        for pair in self.keys.windows(2) {
+            let (t0, a0) = pair[0];
+            let (t1, a1) = pair[1];
+            if t <= t1 {
+                return if t1 > t0 {
+                    a0 + (a1 - a0) * (t - t0) / (t1 - t0)
+                } else {
+                    a1
+                };
+            }
+        }
+        self.keys.last().map(|k| k.1).unwrap_or(0.0)
+    }
+
+    /// Advances the rotation phase by `dt` seconds and returns `(forward, up)`.
+    pub fn step(&mut self, dt: f32) -> ([f32; 3], [f32; 3]) {
+        if dt.is_finite() && dt > 0.0 && self.period_secs > 0.0 {
+            self.phase_secs = (self.phase_secs + dt) % self.period_secs;
+        }
+        self.current_angle_deg = self.angle_at(self.phase_secs);
+        let rad = self.current_angle_deg.to_radians();
+        (
+            rotate_around_axis(self.rest_forward, self.axis, rad),
+            rotate_around_axis(self.rest_up, self.axis, rad),
+        )
+    }
+}
+
+fn rotate_around_axis(v: [f32; 3], k: [f32; 3], rad: f32) -> [f32; 3] {
+    if !rad.is_finite() {
+        return v;
+    }
+    let (s, c) = rad.sin_cos();
+    let dot = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+    let cross = [
+        k[1] * v[2] - k[2] * v[1],
+        k[2] * v[0] - k[0] * v[2],
+        k[0] * v[1] - k[1] * v[0],
+    ];
+    [
+        v[0] * c + cross[0] * s + k[0] * dot * (1.0 - c),
+        v[1] * c + cross[1] * s + k[1] * dot * (1.0 - c),
+        v[2] * c + cross[2] * s + k[2] * dot * (1.0 - c),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +279,20 @@ mod tests {
         // Second change blocked by change_only_once | changed (0x03)
         assert!(!table.set_value(g, 0.0, 5));
         assert_eq!(table.get_value(g), 1.0);
+    }
+
+    #[test]
+    fn machine_motion_rotates_keyframed_orientation() {
+        let mut motion = MachineMotionState::new(
+            4.0,
+            [0.0, 0.0, 1.0],
+            vec![(0.0, 0.0), (4.0, 360.0)],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        );
+        let (fwd, up) = motion.step(1.0);
+        assert!((motion.current_angle_deg - 90.0).abs() < 1e-4);
+        assert!(fwd[0].abs() < 1e-4 && (fwd[1] - 1.0).abs() < 1e-4);
+        assert!((up[2] - 1.0).abs() < 1e-4);
     }
 }
