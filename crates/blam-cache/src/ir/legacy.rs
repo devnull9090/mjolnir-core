@@ -353,8 +353,9 @@ fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
             None
         });
 
-    // Halo 3 two-lobe Phong specular block.
+    // Halo 3 specular block (`two_lobe_phong`, `cook_torrance*`, `single_lobe_phong`).
     let h3_lighting = shader["h3_lighting"].as_object().map(|l| H3TwoLobePhongIr {
+        roughness: l.get("roughness").and_then(Value::as_f64).map(|v| v as f32),
         normal_power: l.get("normal_power").map(|v| f32_at(v, 10.0)).unwrap_or(10.0),
         glancing_power: l.get("glancing_power").map(|v| f32_at(v, 10.0)).unwrap_or(10.0),
         normal_tint: l.get("normal_tint").map(|v| f32_arr3(v, [1.0; 3])).unwrap_or([1.0; 3]),
@@ -404,6 +405,7 @@ fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
         || shader.get("h2_plasma").is_some_and(|v| !v.is_null());
     let has_holo = shader.get("h3_holo").is_some_and(|v| !v.is_null());
     let has_scroll_animation = shader.get("base_scroll").is_some_and(|v| !v.is_null())
+        || shader.get("h3_scrolls").is_some_and(|v| v.as_object().is_some_and(|m| !m.is_empty()))
         || shader["tag"]["maps"].as_array().is_some_and(|maps| {
             maps.iter().any(|m| {
                 m["u_animation_function"].as_u64().unwrap_or(0) != 0
@@ -829,16 +831,22 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
                         ];
                         let radius_wu = l["radius"]
                             .as_f64()
-                            .or_else(|| l["cutoff_distance"].as_f64())
-                            .map(|v| v as f32)
                             .filter(|v| v.is_finite() && *v > 0.0)
+                            .or_else(|| l["cutoff_distance"].as_f64().filter(|v| v.is_finite() && *v > 0.0))
+                            .or_else(|| l["h3"]["far"].as_f64().filter(|v| v.is_finite() && *v > 0.0))
+                            .map(|v| v as f32)
                             .unwrap_or(4.0);
+                        let light_kind = if l["h3"]["type"].as_i64() == Some(1) {
+                            "spot_light"
+                        } else {
+                            "placed_light"
+                        };
                         lumen_lights.push(LumenLightHintIr {
                             source_name: format!(
                                 "{}_light_{li}",
                                 if entry_asset.is_empty() { &kind } else { &entry_asset }
                             ),
-                            kind: "placed_light".to_string(),
+                            kind: light_kind.to_string(),
                             pos_wu,
                             color,
                             intensity,

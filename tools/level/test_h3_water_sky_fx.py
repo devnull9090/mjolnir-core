@@ -207,5 +207,89 @@ class H3SkyEnvAndFluxCoastTest(unittest.TestCase):
         self.assertIn('FName("SurfaceAbsorption0")', src)
 
 
+class H3Batch2BinaryProofSpecTest(unittest.TestCase):
+    def _dummy_texture(self, name, **kwargs):
+        return f"/Game/MJOLNIR/Maps/RVW/Textures/T_{os.path.splitext(name)[0]}.T_{os.path.splitext(name)[0]}" if name else None
+
+    def _dummy_cube(self, faces):
+        return "/Game/MJOLNIR/Maps/RVW/Textures/TC_fallback.TC_fallback" if faces else None
+
+    def test_h3_water_wires_extinct_distance_fresnel_exponent_and_scrolls(self):
+        entry = {"textures": {}, "scalars": {}, "vectors": {}}
+        s = {
+            "shader_class": "swat",
+            "h3_water": {
+                "ripple_map": "wave_slope__ripple.png",
+                "refraction_extinct_distance": 120.0,
+                "fresnel_exponent": 2.5,
+            },
+            "h3_scrolls": {
+                "wave_slope_array": {"u": [4.0, 1.0, 0.0], "v": [10.0, -1.0, 0.0]},
+                "foam_texture": {"u": [5.0, 1.0, 0.0], "v": None},
+                "foam_texture_detail": {"u": None, "v": [2.0, 1.0, 0.0]},
+            },
+        }
+        ce_material_spec.water(entry, s, self._dummy_texture, self._dummy_cube, {})
+        self.assertAlmostEqual(entry["vectors"]["DepthParams"][3], 120.0, places=4)
+        self.assertAlmostEqual(entry["vectors"]["FresnelParams"][3], 2.5, places=4)
+        self.assertAlmostEqual(entry["vectors"]["WaveScroll"][0], 0.25, places=4)
+        self.assertAlmostEqual(entry["vectors"]["WaveScroll"][1], -0.1, places=4)
+        self.assertAlmostEqual(entry["vectors"]["FoamScroll"][0], 0.2, places=4)
+        self.assertAlmostEqual(entry["vectors"]["FoamScroll"][1], 0.0, places=4)
+        self.assertAlmostEqual(entry["vectors"]["FoamScroll"][2], 0.0, places=4)
+        self.assertAlmostEqual(entry["vectors"]["FoamScroll"][3], 0.5, places=4)
+
+    def test_h3_parallax_interpolated_and_opaque_scrolls(self):
+        entry = {"textures": {}, "scalars": {}, "vectors": {}}
+        ce_material_spec.h3_parallax(
+            entry,
+            {"mode": "interpolated", "map": "height.png", "scale": 0.05, "xform": [2, 2, 0, 0]},
+            self._dummy_texture,
+        )
+        self.assertEqual(entry["scalars"]["HasParallax"], 1.0)
+        self.assertEqual(entry["scalars"]["ParallaxMode"], 1.0)
+        self.assertAlmostEqual(entry["scalars"]["ParallaxScale"], 0.05, places=4)
+
+        scrolls = {
+            "detail_map": {"u": [2.0, 1.0, 0.0], "v": None},
+            "detail_map2": {"u": None, "v": [4.0, -2.0, 0.0]},
+            "bump_map": {"u": [5.0, 1.0, 0.0], "v": [5.0, 2.0, 0.0]},
+            "self_illum_map": {"u": [1.0, 0.5, 0.0], "v": None},
+        }
+        ce_material_spec.h3_opaque_scrolls(entry, scrolls, shader_type=0)
+        self.assertEqual(entry["vectors"]["H3DetailScroll"], [0.5, 0.0, 0.0, -0.5])
+        self.assertEqual(entry["vectors"]["H3BumpScroll"], [0.2, 0.4, 0.5, 0.0])
+
+        # detail_blend (shader_type=1): Primary=detail_map2 (.xy), Secondary=detail_map (.zw)
+        blend_entry = {"textures": {}, "scalars": {}, "vectors": {}}
+        ce_material_spec.h3_opaque_scrolls(blend_entry, scrolls, shader_type=1)
+        self.assertEqual(blend_entry["vectors"]["H3DetailScroll"], [0.0, -0.5, 0.5, 0.0])
+
+    def test_h3_plasma_sets_overlay_mode_for_multiply(self):
+        entry = {"textures": {}, "scalars": {}, "vectors": {}}
+        ce_material_spec.h3_plasma(
+            entry,
+            {
+                "noise_a": {"file": "na.png"},
+                "noise_b": {"file": "nb.png"},
+                "mask": {"file": "m.png"},
+                "overlay": {"mode": "multiply", "map": {"file": "ov.png"}, "colour": [0.5, 0.8, 1.0]},
+            },
+            self._dummy_texture,
+        )
+        self.assertEqual(entry["scalars"]["OverlayMode"], 1.0)
+
+    def test_ue5_pbr_hints_prefer_exact_h3_roughness(self):
+        entry = {"parent": ce_material_spec.master("M_CE_Environment"), "vectors": {}, "scalars": {}}
+        ir_mat = {
+            "pbr": {"roughness_estimate": 0.72, "metallic_estimate": 0.6, "specular_level": 0.5},
+            "classic": {"h3_lighting": {"roughness": 0.18}},
+        }
+        applied = ce_material_spec.apply_ue5_pbr_hints(entry, ir_mat)
+        self.assertTrue(applied)
+        self.assertAlmostEqual(entry["vectors"]["Surface"][2], 0.18, places=3)
+        self.assertAlmostEqual(entry["vectors"]["SurfaceMetal"][3], 0.18, places=3)
+
+
 if __name__ == "__main__":
     unittest.main()

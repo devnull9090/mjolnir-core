@@ -212,7 +212,7 @@ const CURVE_LINEAR: u8 = 3;
 fn colour_parameter(name: &str) -> bool {
     name.starts_with("base_map")
         || (name.starts_with("detail_map") && !name.contains("bump"))
-        || matches!(name, "watercolor_texture" | "foam_texture" | "foam_texture_detail")
+        || matches!(name, "watercolor_texture" | "foam_texture" | "foam_texture_detail" | "spec_tint_map")
 }
 
 /// Colour stored as linear light, re-encoded with the sRGB curve the rest

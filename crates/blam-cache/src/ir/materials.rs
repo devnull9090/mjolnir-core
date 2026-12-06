@@ -174,9 +174,12 @@ pub struct ReflectionIr {
     pub h3_cube_scale: Option<f32>,
 }
 
-/// Halo 3 / Reach two-lobe Phong analytical + area specular model.
+/// Halo 3 / Reach analytical + area specular model (`two_lobe_phong`,
+/// `cook_torrance*`, `single_lobe_phong`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct H3TwoLobePhongIr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roughness: Option<f32>,
     pub normal_power: f32,
     pub glancing_power: f32,
     pub normal_tint: [f32; 3],
@@ -329,7 +332,11 @@ pub fn derive_pbr_hints(
     };
 
     let roughness_estimate = if let Some(ref h3l) = classic.h3_lighting {
-        roughness_from_phong_power(h3l.normal_power)
+        if let Some(r) = h3l.roughness {
+            clamp_finite(r, 0.05, 1.0, 0.5)
+        } else {
+            roughness_from_phong_power(h3l.normal_power)
+        }
     } else {
         match class {
             MaterialClass::Glass | MaterialClass::Water => 0.08,

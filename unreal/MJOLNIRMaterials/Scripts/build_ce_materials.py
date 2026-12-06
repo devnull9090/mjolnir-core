@@ -821,7 +821,9 @@ if (h3)
     float nv = saturate(dot(N, V));
     float fr = pow(1.0 - nv, H3Fresnel);
     float P = lerp(H3NormalPower, H3GlancingPower, fr);
-    float3 tint = lerp(lerp(H3NormalTint, H3GlancingTint, fr), albL, H3TintBlend);
+    float3 tint = H3CookTorrance > 0.5
+        ? lerp(lerp(H3NormalTint, albL, H3TintBlend), 1.0.xxx, fr) * H3GlancingTint
+        : lerp(lerp(H3NormalTint, H3GlancingTint, fr), albL, H3TintBlend);
     float3 Rv = 2.0 * nv * N - V;
     float rl = dot(Rv, Lh);
     // The anti-shadow weighs the ambient left once the dominant light is
@@ -2104,11 +2106,68 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         ("Misc", g.vector4("BaseMisc", (0, 0, 0, 0)), ""), ("First", zero, ""), ("ChicagoFlags", zero, ""),
     ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="CE base uv")
 
-    def scaled(scale, aspect=None):
+    cam = g.node(unreal.MaterialExpressionCameraVectorWS)
+    eye = g.node(unreal.MaterialExpressionTransform, x=-1100,
+                 transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+                 transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+    link(cam, "", eye, "")
+    if not terrain and not land:
+        # Exact DXBC Halo 3 opaque parallax
+        # (`shaders\shader_templates\_0_2_0_1_1_2_0_0_1_0_0_0_0` simple &
+        # `_0_1_1_1_1_2_0_0_2_0_0_0_0` interpolated): samples `height_map.g`
+        # (green channel) in height-map UV space (`par_uv0`), performs 1-step
+        # or 2-step root-finding in height-map UV space, then divides the shift
+        # by `ParallaxXform.xy` back into base `UV` space.
+        par_xform = g.vector4("ParallaxXform", (1, 1, 0, 0))
+        par_scale = g.scalar("ParallaxScale", 0.0)
+        par_has = g.scalar("HasParallax", 0.0)
+        par_mode = g.scalar("ParallaxMode", 0.0)
+        par_uv0 = g.custom(STAGE_UV_CODE, [
+            ("UV", uv0, ""), ("Time", time0, ""), ("Depth", zero, ""),
+            ("Xform", par_xform, ""),
+            ("UAnim", g.vector4("ParallaxUAnim", (1, 0, 0, 0)), ""),
+            ("VAnim", g.vector4("ParallaxVAnim", (1, 0, 0, 0)), ""),
+            ("RAnim", g.vector4("ParallaxRAnim", (1, 0, 0, 0)), ""),
+            ("Misc", g.vector4("ParallaxMisc", (0, 0, 0, 0)), ""), ("First", zero, ""), ("ChicagoFlags", zero, ""),
+        ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 opaque parallax uv0")
+        par_h0 = g.texture("ParallaxMap", grey, par_uv0)
+        par_h0.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+        par_uv1 = g.custom("return UV + (P.g - 0.5) * S * E.xy;",
+                           [("UV", par_uv0, ""), ("P", par_h0, "RGBA"), ("S", par_scale, ""), ("E", eye, "")],
+                           output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 opaque parallax uv1")
+        par_h1 = g.texture("ParallaxMap", grey, par_uv1)
+        par_h1.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+        uv0 = g.custom(
+            "if (H < 0.5) return UV;\n"
+            "float2 invX = float2(abs(X.x) > 1e-4 ? 1.0 / X.x : 1.0, abs(X.y) > 1e-4 ? 1.0 / X.y : 1.0);\n"
+            "float h0 = (P0.g - 0.5) * S;\n"
+            "float2 step1 = h0 * E.xy;\n"
+            "if (M < 0.5) return UV + step1 * invX;\n"
+            "float h1 = (P1.g - 0.5) * S;\n"
+            "float ray1 = E.z * h0;\n"
+            "float d0 = h0 - ray1;\n"
+            "float d1 = h1 - ray1;\n"
+            "float denom = h0 + ray1 - h1;\n"
+            "float2 deltaInt = abs(denom) > 1e-5 ? (h0 / denom) * step1 : step1;\n"
+            "float2 deltaS2 = step1 + d1 * E.xy;\n"
+            "return UV + ((d0 * d1 < 0.0) ? deltaInt : deltaS2) * invX;\n",
+            [("UV", uv0, ""), ("P0", par_h0, "RGBA"), ("P1", par_h1, "RGBA"),
+             ("X", par_xform, ""), ("S", par_scale, ""), ("E", eye, ""), ("H", par_has, ""), ("M", par_mode, "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 opaque parallax")
+
+    h3_detail_scroll = g.vector4("H3DetailScroll", (0, 0, 0, 0))
+    h3_bump_scroll = g.vector4("H3BumpScroll", (0, 0, 0, 0))
+
+    def scaled(scale, aspect=None, scroll_vec=None, scroll_zw=False):
         """The base UV times a map's scale, its v also times `aspect` (a
-        detail map's v scale or rescale)."""
+        detail map's v scale or rescale), plus optional Halo 3 per-layer scroll."""
         inputs = [("UV", uv0, ""), ("S", g.scalar(scale, 1.0), "")]
         inputs.append(("A", g.scalar(aspect, 1.0) if aspect else g.node(unreal.MaterialExpressionConstant, x=-1900, r=1.0), ""))
+        if scroll_vec is not None:
+            inputs += [("Time", time0, ""), ("Scr", scroll_vec, "")]
+            swiz = "Scr.zw" if scroll_zw else "Scr.xy"
+            return g.custom(f"return UV * float2(S, S * A) + Time * {swiz};", inputs,
+                            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description=f"CE {scale} uv")
         return g.custom("return UV * float2(S, S * A);", inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
                         description=f"CE {scale} uv")
 
@@ -2154,10 +2213,10 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                            ("Tint", g.vector("TerrainTint", (1, 1, 1, 1)), "")],
                         output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="H3 terrain layers")
         base_pin = ""
-    primary = g.texture("Primary", grey, scaled("PrimaryScale", "PrimaryAspect"))
-    secondary = g.texture("Secondary", grey, scaled("SecondaryScale", "SecondaryAspect"))
-    micro = g.texture("Micro", grey, scaled("MicroScale", "MicroAspect"))
-    bump = g.texture("Bump", flat, scaled("BumpScale"))
+    primary = g.texture("Primary", grey, scaled("PrimaryScale", "PrimaryAspect", h3_detail_scroll, False))
+    secondary = g.texture("Secondary", grey, scaled("SecondaryScale", "SecondaryAspect", h3_detail_scroll, True))
+    micro = g.texture("Micro", grey, scaled("MicroScale", "MicroAspect", h3_detail_scroll, True))
+    bump = g.texture("Bump", flat, scaled("BumpScale", None, h3_bump_scroll, False))
     bump_pin = "RGBA"
     if terrain:
         bump = g.custom(TERRAIN_BUMP_CODE, [("W", raw_blend, raw_blend_pin), ("Fallback", bump, "RGBA"),
@@ -2210,7 +2269,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                                                     description="object change colour"))
     # shader_model's multipurpose map (read only with HasMulti).
     multi = g.texture("Multipurpose", white, uv0)
-    illum_uv = scaled("SelfIllumScale")
+    illum_uv = scaled("SelfIllumScale", None, h3_bump_scroll, True)
     self_illum_map = g.texture("SelfIllumMap", white, illum_uv)
     # Halo 3's scrolling glow detail (illum_detail with an animated detail
     # map): a second map on the glow's coordinates at IllumDetailXform,
@@ -2236,11 +2295,6 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                                                    output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
                                                    description="object self-illumination colour"))
     vc = g.node(unreal.MaterialExpressionVertexColor)
-    cam = g.node(unreal.MaterialExpressionCameraVectorWS)
-    eye = g.node(unreal.MaterialExpressionTransform, x=-1100,
-                 transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
-                 transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
-    link(cam, "", eye, "")
     has_bump = g.scalar("HasBump", 0.0)
     bump_is_mask = g.scalar("BumpIsSpecMask", 0.0)
     bump_n = g.custom(NORMAL_CODE, [("Bump", bump, bump_pin), ("HasBump", has_bump, ""),
@@ -2314,7 +2368,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                     texture=defaults["T_CE_Grey"], sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
     surf = g.custom(SURFACE_CODE, [
         ("BumpN", bump_n, ""), ("BaseT", base_t, ""), ("UV", uv0, ""), ("MicroT", micro_t, ""),
-        ("MUV", scaled("MicroScale", "MicroAspect"), ""), ("HasMicro", g.scalar("HasMicro", 0.0), ""),
+        ("MUV", scaled("MicroScale", "MicroAspect", h3_detail_scroll, True), ""), ("HasMicro", g.scalar("HasMicro", 0.0), ""),
         ("Texel", g.vector4("SurfaceTexel", (1.0 / 256.0, 1.0 / 256.0, 1.0 / 128.0, 1.0 / 128.0)), ""),
         ("Surface", surface, ""), ("W", world_pos, ""), ("Nw", nw_vertex, ""), ("WearT", wear_t, ""),
         ("SurfaceMetal", surface_metal, "")],
@@ -2372,7 +2426,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                            ("DetailMask", 0.0), ("DetailAfter", 0.0), ("ModelCC", 0.0),
                            ("HasModelSelfIllum", 0.0), ("ObjectPage", 0.0), ("ReflFalloff", 0.0),
                            ("ReflCutoff", 0.0), ("SelfIllumAdd", 0.0), ("IncidentRaw", 0.0), ("H3Hdr", 0.0), ("H3ObjectLight", 0.0),
-                           ("H3Lighting", 0.0), ("H3NormalPower", 30.0), ("H3GlancingPower", 10.0),
+                           ("H3Lighting", 0.0), ("H3CookTorrance", 0.0), ("H3NormalPower", 30.0), ("H3GlancingPower", 10.0),
                            ("H3Fresnel", 5.0), ("H3TintBlend", 0.0), ("H3AntiShadow", 0.0),
                            ("H3Analytic", 0.5), ("H3Area", 0.05), ("H3SpecCoef", 1.0), ("H3NoMask", 0.0),
                            ("H3CubeScale", 1.0)):
@@ -2579,20 +2633,45 @@ def build_transparent(name, blend, defaults, two_sided=False, device=False, para
                     transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
     link(cam, "", eye_ts, "")
     no_first = g.node(unreal.MaterialExpressionConstant, x=-1900, r=0.0)
+    par_xform = g.vector4("ParallaxXform", (1, 1, 0, 0))
     parallax_uv = g.custom(STAGE_UV_CODE, [
         ("UV", uv0, ""), ("Time", time, ""), ("Depth", depth, ""),
-        ("Xform", g.vector4("ParallaxXform", (1, 1, 0, 0)), ""),
+        ("Xform", par_xform, ""),
         ("UAnim", g.vector4("ParallaxUAnim", (1, 0, 0, 0)), ""),
         ("VAnim", g.vector4("ParallaxVAnim", (1, 0, 0, 0)), ""),
         ("RAnim", g.vector4("ParallaxRAnim", (1, 0, 0, 0)), ""),
         ("Misc", g.vector4("ParallaxMisc", (0, 0, 0, 0)), ""), ("First", no_first, ""),
         ("ChicagoFlags", chicago_flags, ""),
     ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 parallax height uv")
+    par_scale = g.scalar("ParallaxScale", 0.0)
+    par_has = g.scalar("HasParallax", 0.0)
+    par_mode = g.scalar("ParallaxMode", 0.0)
     height = g.texture("ParallaxMap", defaults["T_CE_Grey"], parallax_uv)
-    uv0 = g.custom("return H > 0.5 ? UV + (P.r - 0.5) * S * E.xy : UV;",
-                   [("UV", uv0, ""), ("P", height, "RGBA"), ("S", g.scalar("ParallaxScale", 0.0), ""),
-                    ("E", eye_ts, ""), ("H", g.scalar("HasParallax", 0.0), "")],
-                   output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 parallax uv")
+    height.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+    parallax_uv1 = g.custom("return UV + (P.g - 0.5) * S * E.xy;",
+                            [("UV", parallax_uv, ""), ("P", height, "RGBA"), ("S", par_scale, ""), ("E", eye_ts, "")],
+                            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 parallax uv1")
+    height1 = g.texture("ParallaxMap", defaults["T_CE_Grey"], parallax_uv1)
+    height1.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+    # Exact DXBC `height_map.g` (green channel) + 1-step simple / 2-step interpolated parallax
+    # (`shaders\shader_templates\_0_2_0_1_1_2_0_0_1_0_0_0_0` & `_0_1_1_1_1_2_0_0_2_0_0_0_0`).
+    uv0 = g.custom(
+        "if (H < 0.5) return UV;\n"
+        "float2 invX = float2(abs(X.x) > 1e-4 ? 1.0 / X.x : 1.0, abs(X.y) > 1e-4 ? 1.0 / X.y : 1.0);\n"
+        "float h0 = (P0.g - 0.5) * S;\n"
+        "float2 step1 = h0 * E.xy;\n"
+        "if (M < 0.5) return UV + step1 * invX;\n"
+        "float h1 = (P1.g - 0.5) * S;\n"
+        "float ray1 = E.z * h0;\n"
+        "float d0 = h0 - ray1;\n"
+        "float d1 = h1 - ray1;\n"
+        "float denom = h0 + ray1 - h1;\n"
+        "float2 deltaInt = abs(denom) > 1e-5 ? (h0 / denom) * step1 : step1;\n"
+        "float2 deltaS2 = step1 + d1 * E.xy;\n"
+        "return UV + ((d0 * d1 < 0.0) ? deltaInt : deltaS2) * invX;\n",
+        [("UV", uv0, ""), ("P0", height, "RGBA"), ("P1", height1, "RGBA"),
+         ("X", par_xform, ""), ("S", par_scale, ""), ("E", eye_ts, ""), ("H", par_has, ""), ("M", par_mode, "")],
+        output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 parallax uv")
     samples, miscs = [], []
     for i in range(4):
         misc = g.vector4(f"Stage{i}Misc", (0, 0, 0, 0))
@@ -2815,7 +2894,8 @@ return n * rsqrt(max(dot(n, n), 1e-8));
 H3_WATER_REFLECT_CODE = r"""
 float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
 float3 R = 2.0 * dot(N, E) * N - E;
-return float3(R.x, R.y * CubeFlipY, R.z);
+// Exact DXBC horizon clamp (`shaders\water_templates\_0_1_1_1_1_0_1_3`): R.z = abs(R.z).
+return float3(R.x, R.y * CubeFlipY, abs(R.z));
 """
 
 H3_WATER_CODE = r"""
@@ -2826,11 +2906,15 @@ float shoreM = max(ShoreUV.x, 0.0);
 float depthM = max(ShoreUV.y, 0.0);
 float depthWU = depthM / 3.048;
 
-// Halo 3 bankalpha (smooth shoreline feathering) & Beer-Lambert absorption.
+// Halo 3 bankalpha (smooth shoreline feathering), Beer-Lambert absorption,
+// and exact DXBC `refraction_extinct_distance` camera-distance extinction
+// (`shaders\water_templates\_0_1_1_1_1_0_1_3`: `saturate(1 - view_dist / extinct_dist)`).
 float bankAlpha = saturate(depthWU / max(DepthParams.y, 0.005));
-float murk = 1.0 - exp(-depthWU * max(DepthParams.x, 0.01));
+float extinct = DepthParams.w > 0.0 ? saturate(1.0 - (Depth / 304.8) / DepthParams.w) : 1.0;
+float murk = 1.0 - exp(-depthWU * max(DepthParams.x, 0.01)) * extinct;
 
-// Water body diffuse colour from `water_diffuse` & optional `watercolor_texture`.
+// Water body diffuse colour from `water_diffuse` & optional `watercolor_texture`,
+// including Halo 3 DXBC `saturate(N.z) * water_diffuse` ambient surface fill.
 float3 wDiff = max(WaterDiffuse.rgb, 0.0) * max(DepthParams.z, 0.0);
 if (Flags.x > 0.5)
 {
@@ -2839,10 +2923,12 @@ if (Flags.x > 0.5)
 }
 float ndl = saturate(dot(N, S));
 float3 waterBody = wDiff * (SkyTint.rgb * 0.85 + SunColor.rgb * (0.25 + 0.75 * ndl) * 0.65);
+float3 waterDiffuseFill = max(WaterDiffuse.rgb, 0.0) * saturate(N.z) * SkyTint.rgb * 0.35;
 
-// Fresnel cubemap reflection (Schlick curve from `fresnel_coefficient`).
+// Exact DXBC Schlick Fresnel curve (`shaders\water_templates\_0_1_1_1_1_0_1_3`, default exponent 2.5).
 float ndv = saturate(dot(N, E));
-float fresnel = saturate(FresnelParams.x + (1.0 - FresnelParams.x) * pow(1.0 - ndv, 5.0));
+float fresnelExp = FresnelParams.w > 0.05 ? FresnelParams.w : 2.5;
+float fresnel = saturate(FresnelParams.x + (1.0 - FresnelParams.x) * pow(1.0 - ndv, fresnelExp));
 float3 refl = max(Cube.rgb, 0.0) * ReflTint.rgb * max(FresnelParams.y, 0.0);
 
 // Sunspot specular highlights driven by `sunspot_cut`.
@@ -2865,7 +2951,7 @@ if (Flags.y > 0.5)
 }
 float3 foamCol = foamTint * (SkyTint.rgb * 0.70 + SunColor.rgb * 0.45) * 0.92;
 
-float3 col = lerp(waterBody, refl, fresnel) + sunspot;
+float3 col = lerp(waterBody, refl, fresnel) + waterDiffuseFill + sunspot;
 col = lerp(col, foamCol, foam);
 
 // Atmospheric distance fog.
@@ -2940,7 +3026,7 @@ def build_h3_water(defaults):
         ("FoamTex", foam_tex, "RGBA"), ("FoamDetailTex", foam_detail, "RGBA"),
         ("WaterDiffuse", g.vector4("WaterDiffuse", (0.0667, 0.1137, 0.1373, 1.0)), ""),
         ("DepthParams", g.vector4("DepthParams", (3.0, 0.22, 1.0, 0.0)), ""),
-        ("FresnelParams", g.vector4("FresnelParams", (0.1, 0.85, 0.01, 0.0)), ""),
+        ("FresnelParams", g.vector4("FresnelParams", (0.1, 0.85, 0.01, 2.5)), ""),
         ("FoamParams", g.vector4("FoamParams", (0.5, 2.0, 0.0, 0.0)), ""),
         ("Flags", g.vector4("H3WaterFlags", (0.0, 0.0, 0.0, 0.0)), ""),
         ("SunDir", g.vector4("SunDir", (0.4, 0.4, 0.8, 0.0)), ""),
@@ -5667,7 +5753,9 @@ float medium = pow(d, max(Thin.x, 0.0));
 float sharp = pow(d, max(Thin.y, 0.0));
 float wide = pow(d, max(Thin.z, 0.0));
 float3 glow = ColorSharp * sharp + ColorMedium * (medium - sharp) + ColorWide * (wide - medium);
-glow = max(glow, 0.0) * M.a * Intensity + O.rgb * OverlayColor;
+glow = max(glow, 0.0) * M.a * Intensity;
+if (OverlayMode > 0.5) glow *= O.rgb * OverlayColor;
+else glow += O.rgb * OverlayColor;
 if (EdgeFade > 0.5)
     glow *= lerp(FadeEdge, FadeCentre, pow(abs(dot(normalize(VertexN), normalize(Cam))), max(FadePower, 0.0)));
 float3 frame = pow(glow, 1.0 / 2.2);
@@ -5697,6 +5785,7 @@ def build_h3_plasma(defaults):
         ("A", samples["NoiseA"], "RGBA"), ("B", samples["NoiseB"], "RGBA"), ("M", samples["Mask"], "RGBA"),
         ("O", samples["Overlay"], "RGBA"),
         ("OverlayColor", g.vector("OverlayColor", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("OverlayMode", g.scalar("OverlayMode", 0.0), ""),
         ("EdgeFade", g.scalar("EdgeFade", 0.0), ""),
         ("FadeCentre", g.vector("FadeCentre", (1.0, 1.0, 1.0, 1.0)), ""),
         ("FadeEdge", g.vector("FadeEdge", (0.0, 0.0, 0.0, 1.0)), ""),

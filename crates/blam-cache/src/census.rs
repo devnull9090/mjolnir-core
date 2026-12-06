@@ -138,37 +138,57 @@ pub fn is_h4_shader_group(group: &str) -> bool {
 }
 
 /// Returns `true` when a Halo 3 `(category, option)` pair is still approximated
-/// or unimplemented in `h3::shader` / `build_ce_materials.py`.
+/// or unimplemented end-to-end across `h3::shader`, `ce_material_spec.py`, and
+/// `build_ce_materials.py`.
+///
+/// End-to-end implemented & binary-proven in Batch 2:
+/// - `albedo`: `rmsh` (`two_detail`, `detail_blend`, `three_detail_blend`,
+///   `two_change_color`, `four_change_color`) and `rmd` (`change_color`)
+/// - `parallax`: `simple`, `interpolated` (green channel `.g`, 1- & 2-step)
+/// - `material_model`: `cook_torrance`, `cook_torrance_custom_cube`, `single_lobe_phong`
+/// - `rmhg`: `overlay` (`additive`, `additive_detail`, `multiply`)
+///
+/// Honestly kept flagged:
+/// - `cook_torrance_pbr_maps` (per-texel `material_texture`/`spec_tint_map` collapsed to scalar average)
+/// - `cook_torrance_rim_fresnel` (rim Fresnel emitted as metadata, not yet evaluated in HLSL)
+/// - `rmhg:soft_fade=on` (SceneDepth on translucent masters crashes the UE fork on load)
+/// - `rmhg:albedo=detail_blend`, `rmhg:overlay=multiply_and_additive_detail`, `chameleon*`, `organism`, `hair`.
 pub fn is_h3_option_approximated(group: &str, category: &str, option: &str) -> bool {
     match (group, category, option) {
         (
             _,
             "albedo",
-            "two_detail"
-            | "detail_blend"
-            | "three_detail_blend"
-            | "four_change_color"
-            | "two_change_color"
-            | "change_color"
-            | "chameleon"
-            | "chameleon_masked"
-            | "chameleon_albedo_masked",
+            "chameleon" | "chameleon_masked" | "chameleon_albedo_masked",
         ) => true,
-        (_, "parallax", o) if o != "off" && o != "none" => true,
+        ("rmhg", "albedo", "detail_blend") => true,
+        (_, "parallax", o)
+            if !matches!(o, "off" | "none" | "simple" | "interpolated" | "simple_detail") =>
+        {
+            true
+        }
         (
             _,
             "material_model",
-            "cook_torrance"
-            | "cook_torrance_rim_fresnel"
-            | "cook_torrance_custom_cube"
-            | "cook_torrance_pbr_maps"
-            | "hair"
-            | "organism"
-            | "single_lobe_phong",
+            "cook_torrance_pbr_maps" | "cook_torrance_rim_fresnel" | "hair" | "organism",
         ) => true,
-        ("rmhg", "overlay", o) if o != "none" && o != "off" => true,
+        ("rmhg", "overlay", o)
+            if !matches!(o, "none" | "off" | "additive" | "additive_detail" | "multiply") =>
+        {
+            true
+        }
         ("rmhg", "soft_fade", o) if o != "off" && o != "none" => true,
         (_, "wetness", o) if o != "default" && o != "simple" && o != "off" && o != "none" => true,
+        _ => false,
+    }
+}
+
+/// Returns `true` when a Halo 3 opaque scrolling texture track is wired through
+/// `h3_scrolls` into the UE5 material masters.
+fn is_h3_opaque_scroll_handled(group: &str, constant: &str) -> bool {
+    match (group, constant) {
+        (_, "base_map" | "self_illum_detail_map") => true,
+        ("rmsh", "detail_map" | "detail_map2" | "bump_map" | "height_map" | "self_illum_map") => true,
+        ("rmw", "wave_slope_array" | "foam_texture" | "foam_texture_detail") => true,
         _ => false,
     }
 }
@@ -307,12 +327,11 @@ fn audit_h3(path: &Path, gc: &mut GameCensus) {
                             inc(&mut gc.approximated_or_unhandled_shaders, key);
                         }
                     }
-                    // Track non-base scrolling UV animations (detail/bump scroll currently static on opaque).
+                    // Track remaining unhandled non-base scrolling UV animations on opaque shaders.
                     for anim in &sh.animations {
                         if matches!(anim.kind, 5 | 6)
-                            && anim.constant != "base_map"
-                            && anim.constant != "self_illum_detail_map"
                             && sh.blend_mode == 0
+                            && !is_h3_opaque_scroll_handled(gs, &anim.constant)
                         {
                             inc(
                                 &mut gc.approximated_or_unhandled_shaders,
@@ -545,14 +564,37 @@ mod tests {
 
     #[test]
     fn h3_approximated_option_classifier_flags_known_gaps_and_allows_supported() {
-        assert!(is_h3_option_approximated("rmsh", "albedo", "two_detail"));
-        assert!(is_h3_option_approximated("rmsh", "albedo", "detail_blend"));
-        assert!(is_h3_option_approximated("rmsh", "parallax", "simple"));
-        assert!(is_h3_option_approximated("rmsh", "material_model", "cook_torrance"));
-        assert!(is_h3_option_approximated("rmhg", "overlay", "additive"));
+        // Still genuinely unimplemented / scalar-approximated / fork-unsafe:
+        assert!(is_h3_option_approximated("rmsh", "albedo", "chameleon"));
+        assert!(is_h3_option_approximated("rmsh", "albedo", "chameleon_masked"));
+        assert!(is_h3_option_approximated("rmsh", "material_model", "organism"));
+        assert!(is_h3_option_approximated("rmsh", "material_model", "hair"));
+        assert!(is_h3_option_approximated("rmsh", "material_model", "cook_torrance_pbr_maps"));
+        assert!(is_h3_option_approximated("rmsh", "material_model", "cook_torrance_rim_fresnel"));
+        assert!(is_h3_option_approximated("rmhg", "soft_fade", "on"));
+        assert!(is_h3_option_approximated("rmhg", "albedo", "detail_blend"));
+        assert!(is_h3_option_approximated("rmhg", "overlay", "multiply_and_additive_detail"));
+        // Binary-proven & wired end-to-end in Batch 1/2:
         assert!(!is_h3_option_approximated("rmsh", "albedo", "default"));
+        assert!(!is_h3_option_approximated("rmsh", "albedo", "two_detail"));
+        assert!(!is_h3_option_approximated("rmsh", "albedo", "detail_blend"));
+        assert!(!is_h3_option_approximated("rmsh", "albedo", "three_detail_blend"));
+        assert!(!is_h3_option_approximated("rmsh", "albedo", "four_change_color"));
+        assert!(!is_h3_option_approximated("rmd", "albedo", "change_color"));
+        assert!(!is_h3_option_approximated("rmsh", "parallax", "simple"));
+        assert!(!is_h3_option_approximated("rmsh", "parallax", "interpolated"));
         assert!(!is_h3_option_approximated("rmsh", "material_model", "two_lobe_phong"));
-        assert!(!is_h3_option_approximated("rmsh", "parallax", "off"));
+        assert!(!is_h3_option_approximated("rmsh", "material_model", "cook_torrance"));
+        assert!(!is_h3_option_approximated("rmsh", "material_model", "cook_torrance_custom_cube"));
+        assert!(!is_h3_option_approximated("rmsh", "material_model", "single_lobe_phong"));
+        assert!(!is_h3_option_approximated("rmhg", "overlay", "additive_detail"));
+        assert!(!is_h3_option_approximated("rmhg", "overlay", "multiply"));
+        assert!(is_h3_opaque_scroll_handled("rmsh", "detail_map"));
+        assert!(is_h3_opaque_scroll_handled("rmsh", "bump_map"));
+        assert!(is_h3_opaque_scroll_handled("rmw", "foam_texture"));
+        assert!(!is_h3_opaque_scroll_handled("rmhg", "overlay_map"));
+        assert!(!is_h3_opaque_scroll_handled("rmsh", "alpha_test_map"));
+        assert!(!is_h3_opaque_scroll_handled("rmtr", "bump_map_m_2"));
     }
 
     #[test]

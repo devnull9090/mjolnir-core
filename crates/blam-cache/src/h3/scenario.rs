@@ -356,6 +356,7 @@ struct Placed<'a> {
     object: Tag<'a>,
     group: &'static str,
     name: String,
+    unique_id: u32,
     flags: u32,
     pos: [f32; 3],
     rot: [f32; 3],
@@ -473,6 +474,7 @@ fn placed<'a>(scnr: &Tag<'a>, notes: &mut Vec<String>) -> Vec<Placed<'a>> {
                 object,
                 group,
                 name,
+                unique_id: e.u32(0x38),
                 flags: e.u32(0x04),
                 pos,
                 rot,
@@ -528,6 +530,7 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
     let root = scnr.root;
     let mut notes = Vec::new();
     let all = placed(&scnr, &mut notes);
+    let probes = super::lighting::scenery_probes(cache);
     // Man cannons, lifts and the like push through their physics model's
     // phantoms (crate::h3::phantom); the level loader pushes the players.
     let lifts: Vec<Value> = all
@@ -584,13 +587,65 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
             v["render_model"] = json!(render);
             v["collision_model"] = json!(collision);
             v["physics_model"] = json!(physics);
-            // The lights a piece of scenery or a crate carries
-            // (crate::h3::dynamic_light; the stager adds the same ones to
-            // the light pages). A vehicle's, a weapon's or a piece of
-            // equipment's would have to move with it.
+            // The lights a piece of scenery, crate, or device carries
+            // (crate::h3::dynamic_light; proven attachment block +0xBC stride
+            // 0x20 in halo3.dll FUN_18034a0e4 / FUN_18034ad18).
             let (lights, _) = crate::h3::dynamic_light::attached(p.object.root);
-            if kind == "scenery" && matches!(p.group, "scen" | "bloc") && !lights.is_empty() {
+            if kind == "scenery" && matches!(p.group, "scen" | "bloc" | "mach" | "ctrl") && !lights.is_empty() {
                 v["lights"] = json!(lights.iter().map(|l| l.json()).collect::<Vec<_>>());
+            }
+            // Baked per-object spherical-harmonic lighting probe from `sLdT + 0x28`
+            // matched by scenario placement `unique_id` (+0x38).
+            if let Some(probe) = probes.get(&p.unique_id) {
+                v["h3_probe"] = json!({
+                    "unique_id": probe.unique_id,
+                    "dominant_dir": probe.dominant_dir,
+                    "dominant_intensity": probe.dominant_intensity,
+                    "ambient_rgb": probe.ambient_rgb(),
+                    "sh_r": probe.sh_r,
+                    "sh_g": probe.sh_g,
+                    "sh_b": probe.sh_b,
+                });
+            }
+            // Persistent non-light attachments (`lens`, `beam`, `cntl`) on object +0xBC
+            // (verified in halo3.dll FUN_18034a0e4 / FUN_18034ad18).
+            if kind == "scenery" && matches!(p.group, "scen" | "bloc" | "mach" | "ctrl") {
+                let mode = p.object.root.tagref(0x34).and_then(|h| h.root.tagref(0));
+                let mut atts = Vec::new();
+                for a in p.object.root.block(0xBC, 0x20).iter() {
+                    let Some(t) = a.tagref(0) else { continue };
+                    let g = t.group().name();
+                    if !matches!(g.as_str(), "lens" | "beam" | "cntl") {
+                        continue;
+                    }
+                    let marker = a.sid(0x10);
+                    let frames = mode
+                        .as_ref()
+                        .map(|m| super::phantom::marker_frames(m, marker))
+                        .unwrap_or_default();
+                    if frames.is_empty() {
+                        atts.push(json!({
+                            "group": g,
+                            "tag": t.name(),
+                            "marker": marker,
+                            "offset": [0.0, 0.0, 0.0],
+                            "rotation": [0.0, 0.0, 0.0, 1.0],
+                        }));
+                    } else {
+                        for (origin, q) in frames {
+                            atts.push(json!({
+                                "group": g,
+                                "tag": t.name(),
+                                "marker": marker,
+                                "offset": origin,
+                                "rotation": q,
+                            }));
+                        }
+                    }
+                }
+                if !atts.is_empty() {
+                    v["h3_attachments"] = json!(atts);
+                }
             }
             v
         };

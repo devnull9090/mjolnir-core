@@ -424,16 +424,18 @@ def water(entry, s, texture, cube, halo, sky_env_cube=None, sky_sun=None, sky_ti
         # shallow riverbanks transitioning smoothly into deep sapphire/teal
         # pools, sleek flowing ripples, and crisp dark-mirror Fresnel sky
         # reflections without pastel milky over-exposure.
+        raw_extinct = h3w.get("refraction_extinct_distance")
+        extinct_dist = float(raw_extinct) if (raw_extinct is not None and float(raw_extinct) > 0.0) else 0.0
         vec["DepthParams"] = [
             float(h3w.get("water_murkiness", 3.0)) * 0.72,
             max(float(h3w.get("bankalpha_depth", 0.22)) * 1.35, 0.28),
             float(h3w.get("watercolor_coefficient", 1.0)) * 0.50,
-            0.0,
+            extinct_dist,
         ]
         fresnel = max(0.02, min(0.95, float(h3w.get("fresnel_coefficient", 0.1)) * 0.60))
         refl_k = min(float(h3w.get("reflection_coefficient", 0.85)) * 0.72, 0.75)
         sunspot = max(0.004, float(h3w.get("sunspot_cut", 0.01)) * 1.4)
-        vec["FresnelParams"] = [fresnel, refl_k, sunspot, 0.0]
+        vec["FresnelParams"] = [fresnel, refl_k, sunspot, float(h3w.get("fresnel_exponent", 2.5))]
         vec["ReflTint"] = [0.78, 0.90, 1.08, 1.0]
         vec["SunColor"] = [1.25, 1.22, 1.15, 1.0]
         vec["FoamParams"] = [
@@ -451,11 +453,28 @@ def water(entry, s, texture, cube, halo, sky_env_cube=None, sky_sun=None, sky_ti
         ]
         ws = list(h3w.get("wave_slope_scale") or [2.0, 2.0])
         vec["WaveScale"] = [float(ws[0]) * 2.5, float(ws[1]) * 2.5, float(ws[0]) * 6.5, float(ws[1]) * 5.5]
-        vec["WaveScroll"] = [0.14, 0.02, 0.26, -0.05]
+        h3s = s.get("h3_scrolls") or {}
+
+        def _track_rate(name, fallback_u, fallback_v):
+            tr = h3s.get(name)
+            if not isinstance(tr, dict):
+                return fallback_u, fallback_v
+            u, v = tr.get("u"), tr.get("v")
+            ru = (float(u[1]) / float(u[0])) if (u and abs(float(u[0])) > 1e-6) else 0.0
+            rv = (float(v[1]) / float(v[0])) if (v and abs(float(v[0])) > 1e-6) else 0.0
+            return ru, rv
+
+        wu, wv = _track_rate("wave_slope_array", 0.14, 0.02)
+        if isinstance(h3s.get("wave_slope_array"), dict):
+            vec["WaveScroll"] = [wu, wv, wu * 1.8, wv * -1.4]
+        else:
+            vec["WaveScroll"] = [0.14, 0.02, 0.26, -0.05]
         fs = list(h3w.get("foam_scale") or [2.0, 1.0])
         fds = list(h3w.get("foam_detail_scale") or [3.0, 1.5])
         vec["FoamScale"] = [float(fs[0]), float(fs[1]), float(fds[0]), float(fds[1])]
-        vec["FoamScroll"] = [0.14, 0.0, 0.24, 0.04]
+        f0u, f0v = _track_rate("foam_texture", 0.14, 0.0)
+        f1u, f1v = _track_rate("foam_texture_detail", 0.24, 0.04)
+        vec["FoamScroll"] = [f0u, f0v, f1u, f1v]
         vec["H3WaterFlags"] = [
             1.0 if wc_tex else 0.0,
             1.0 if foam_tex else 0.0,
@@ -636,7 +655,7 @@ def h3_plasma(entry, p, texture):
     thin = list(p.get("thinness") or [16.0, 32.0, 4.0])
     entry["vectors"]["Thinness"] = thin[:3] + [0.0]
     entry["scalars"]["Intensity"] = float(p.get("intensity") or 1.0)
-    # A halogram's additive overlay, and its edge fade.
+    # A halogram's overlay (`additive`, `additive_detail`, `multiply`) and edge fade.
     o = p.get("overlay") or {}
     t = texture((o.get("map") or {}).get("file"))
     if t:
@@ -644,6 +663,7 @@ def h3_plasma(entry, p, texture):
         entry["vectors"]["XformO"] = list(o["map"].get("xform") or [1.0, 1.0, 0.0, 0.0])
         entry["vectors"]["ScrollO"] = list(o["map"].get("scroll") or [0.0, 0.0]) + [0.0, 0.0]
         entry["vectors"]["OverlayColor"] = list(o.get("colour") or [0.0, 0.0, 0.0]) + [1.0]
+        entry["scalars"]["OverlayMode"] = 1.0 if o.get("mode") == "multiply" else 0.0
     fade = p.get("edge_fade")
     entry["scalars"]["EdgeFade"] = 1.0 if fade else 0.0
     if fade:
@@ -705,10 +725,10 @@ def h2_plasma(entry, p, texture):
 
 
 def h3_parallax(entry, p, texture):
-    """A Halo 3 transparent surface's parallax (blam-cache h3 shader,
-    `h3_parallax`): the height map at its own transform, sliding as a stage
-    does, shifts every stage's coordinates along the eye by (height - 0.5) x
-    `scale`."""
+    """A Halo 3 surface's parallax (blam-cache h3 shader, `h3_parallax`): the
+    height map (green channel) at its own transform, sliding as a stage does,
+    shifts texture coordinates along the tangent-space eye vector by
+    `(height.g - 0.5) * scale` (`simple` 1-step or `interpolated` 2-step)."""
     height = texture(p.get("map"))
     if not height:
         return
@@ -716,11 +736,44 @@ def h3_parallax(entry, p, texture):
     entry["textures"]["ParallaxMap"] = height
     sc["HasParallax"] = 1.0
     sc["ParallaxScale"] = float(p.get("scale", 0.1))
+    sc["ParallaxMode"] = 1.0 if p.get("mode") == "interpolated" else 0.0
     vec["ParallaxXform"] = [float(v) for v in p.get("xform") or [1, 1, 0, 0]]
     for axis, key in (("u", "ParallaxUAnim"), ("v", "ParallaxVAnim")):
         m = (p.get("scroll") or {}).get(axis)
         if m:
             vec[key] = [6, float(m[0]), float(m[2]), float(m[1])]
+
+
+def h3_opaque_scrolls(entry, scrolls, shader_type=0):
+    """Wire Halo 3 non-base opaque UV scroll tracks (`detail_map`, `detail_map2`,
+    `bump_map`, `self_illum_map`) onto `M_CE_Environment*` (`H3DetailScroll`,
+    `H3BumpScroll`).
+
+    When `shader_type == 1` (`detail_blend`), `Primary` holds `detail_map2`
+    and `Secondary` holds `detail_map` (`Micro` is unused), so `.xy` scrolls
+    `detail_map2` and `.zw` scrolls `detail_map`. Otherwise `.xy` scrolls
+    `detail_map` (`Primary`) and `.zw` scrolls `detail_map2` (`Micro`)."""
+    if not isinstance(scrolls, dict):
+        return
+
+    def rate(name):
+        tr = scrolls.get(name) or {}
+        out = [0.0, 0.0]
+        for idx, ax in enumerate(("u", "v")):
+            m = tr.get(ax)
+            if m and abs(float(m[0])) > 1e-6:
+                out[idx] = float(m[1]) / float(m[0])
+        return out
+
+    d1 = rate("detail_map")
+    d2 = rate("detail_map2")
+    xy, zw = (d2, d1) if int(shader_type or 0) == 1 else (d1, d2)
+    if any(abs(v) > 1e-6 for v in xy + zw):
+        entry["vectors"]["H3DetailScroll"] = [xy[0], xy[1], zw[0], zw[1]]
+    bp = rate("bump_map")
+    si = rate("self_illum_map")
+    if any(abs(v) > 1e-6 for v in bp + si):
+        entry["vectors"]["H3BumpScroll"] = [bp[0], bp[1], si[0], si[1]]
 
 
 def chicago(entry, s, texture, cube):
@@ -1079,7 +1132,9 @@ def apply_ue5_pbr_hints(entry, ir_mat):
     vecs = entry.setdefault("vectors", {})
     if "Surface" in vecs:
         return False
-    rough = max(0.05, min(1.0, float(pbr.get("roughness_estimate", 0.8))))
+    h3l = ((ir_mat.get("classic") or {}).get("h3_lighting") or {})
+    raw_rough = h3l.get("roughness") if isinstance(h3l, dict) and h3l.get("roughness") is not None else pbr.get("roughness_estimate", 0.8)
+    rough = max(0.05, min(1.0, float(raw_rough)))
     metal = max(0.0, min(1.0, float(pbr.get("metallic_estimate", 0.0))))
     spec = max(0.0, min(1.0, float(pbr.get("specular_level", 0.35))))
     # Surface = (on/strength, relief_slope, base_roughness, wear_amount)
@@ -1467,6 +1522,7 @@ def main():
             h3l = s.get("h3_lighting")
             if h3l and halo.get("incident_raw"):
                 sc["H3Lighting"] = 1.0
+                sc["H3CookTorrance"] = 1.0 if h3l.get("cook_torrance") else 0.0
                 for key, param in (("normal_power", "H3NormalPower"), ("glancing_power", "H3GlancingPower"),
                                    ("fresnel_steepness", "H3Fresnel"), ("tint_blend", "H3TintBlend"),
                                    ("anti_shadow", "H3AntiShadow"), ("analytical", "H3Analytic"),
@@ -1493,6 +1549,10 @@ def main():
                 m = bs.get(axis)
                 if m:
                     vec[key] = [6, float(m[0]), float(m[2]), float(m[1])]
+            if s.get("h3_parallax") and not terrain:
+                h3_parallax(entry, s["h3_parallax"], texture)
+            if s.get("h3_scrolls") and not terrain:
+                h3_opaque_scrolls(entry, s["h3_scrolls"], shader_type=s.get("shader_type", 0))
             if maps["SelfIllumMap"]:
                 for i, ch in enumerate(si.get("channels") or [{"on": si.get("on_color", [0, 0, 0])}]):
                     vec[f"SelfOn{i}"] = list(ch.get("on", [0, 0, 0])) + [1.0]
