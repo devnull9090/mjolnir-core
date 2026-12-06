@@ -49,9 +49,9 @@ pub enum CacheCommand {
         #[arg(long)]
         json: bool,
     },
-    /// List a Halo 1 (MCC/Classic), MCC Halo 2, MCC Halo 3, or MCC Halo: Reach
-    /// map's tags (with `--all`, also include placeholders for tags in Halo 2
-    /// `shared.map`).
+    /// List a Halo 1 (MCC/Classic), MCC Halo 2, MCC Halo 3, MCC Halo: Reach,
+    /// MCC Halo 4, or MCC H2A MP map's tags (with `--all`, also include
+    /// placeholders for tags in Halo 2 `shared.map`).
     Tags {
         file: PathBuf,
         /// Only this group (`sbsp`, `scnr`, `shad`, ...).
@@ -226,6 +226,26 @@ fn tags_reach(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
     Ok(())
 }
 
+fn tags_h4(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
+    let map = blam_cache::h4::CacheFile::open(file).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut shown = 0;
+    for e in &map.tags {
+        if (!all && e.offset.is_none()) || group.is_some_and(|g| e.group.name() != g) {
+            continue;
+        }
+        println!(
+            "{:<4}  {:08x}  {:>3}  {}",
+            e.group.name(),
+            e.datum,
+            map.resources_of(e.datum).len(),
+            e.name
+        );
+        shown += 1;
+    }
+    println!("{shown} tag(s)");
+    Ok(())
+}
+
 fn tags(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
     if let Ok(id) = identify(file) {
         if id.game == detect::Game::Halo1 {
@@ -236,6 +256,11 @@ fn tags(file: &Path, group: Option<&str>, all: bool) -> Result<()> {
         }
         if (id.game, id.build) == (detect::Game::HaloReach, detect::Build::Mcc) {
             return tags_reach(file, group, all);
+        }
+        if matches!(id.game, detect::Game::Halo4 | detect::Game::Halo2Anniversary)
+            && id.build == detect::Build::Mcc
+        {
+            return tags_h4(file, group, all);
         }
     }
     require_h2_mcc(file)?;
@@ -410,6 +435,45 @@ fn inspect(path: &Path, as_json: bool) -> Result<()> {
                     .collect();
                 println!("  reach shaders {}", sh.join(", "));
             }
+        }
+    }
+    if matches!(
+        probe.profile,
+        ir::EngineProfile::Halo4Mcc | ir::EngineProfile::Halo2AnniversaryMcc
+    ) {
+        if let Ok(map) = blam_cache::h4::CacheFile::open(path) {
+            let summary = blam_cache::h4::scenario::inspect_scenario(&map);
+            println!(
+                "  gen4 tags     {} loaded / {} total ({} groups), {} pages, {} resources",
+                summary.loaded_tag_count,
+                summary.tag_count,
+                summary.group_count,
+                summary.page_count,
+                summary.resource_count
+            );
+            println!(
+                "  gen4 scene    {} BSP(s), {} scenery placement(s), {} mode, {} coll, {} jmad, atgf={}, fogg={}",
+                summary.bsps.len(),
+                summary.scenery_placements.len(),
+                summary.render_model_count,
+                summary.collision_model_count,
+                summary.animation_graph_count,
+                summary.atmosphere_globals.len(),
+                summary.fog_tags.len()
+            );
+            println!(
+                "  gen4 assets   mat={} (shaders={}, tex_refs={}), mats={}, rmla={}, sbnk={}, hsdt={} (scripts={}, exprs={}), hscn={}",
+                summary.materials.mat_count,
+                summary.materials.unique_shaders_referenced,
+                summary.materials.total_texture_bindings,
+                summary.materials.mats_count,
+                summary.materials.rmla_count,
+                summary.soundbanks.sbnk_tag_count,
+                summary.scripts.hsdt_tag_count,
+                summary.scripts.total_scripts,
+                summary.scripts.total_expressions,
+                summary.scripts.hscn_tag_count
+            );
         }
     }
     Ok(())

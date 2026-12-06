@@ -12,6 +12,10 @@
 //! - Halo 3 (MCC): this crate's [`h3::stage`].
 //! - Halo: Reach (MCC): native container, `play`/`zone` DEFLATE resource engine,
 //!   bitmap/shader/scenario reader in [`reach`].
+//! - Halo 4 (MCC) and Halo 2: Anniversary MP (`groundhog`): shared Gen 4 native
+//!   container, 3-tier `play`/`zone` DEFLATE resource engine, DXGI bitmap,
+//!   unified `mat `/`mats`/`rmla` material, Wwise `sbnk`, split `hsdt`/`hscn`
+//!   script, and scenario reader in [`h4`].
 //!
 //! [`detect`] tells the games apart from the header, so `mjolnir cache info`
 //! can route a map before anything else reads it. [`ir`] provides the
@@ -23,6 +27,7 @@ pub mod detect;
 pub mod h1;
 pub mod h2;
 pub mod h3;
+pub mod h4;
 pub mod ir;
 pub mod reach;
 

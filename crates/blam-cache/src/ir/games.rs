@@ -410,7 +410,7 @@ impl EngineProfile {
                 supports_world_scale_sky: true,
                 supports_jmad_codecs: true,
                 supports_play_zone_resources: true,
-                staging_status: StagingStatus::HeaderOnlyPlanned,
+                staging_status: StagingStatus::NativeReaderOnly,
             },
         }
     }
