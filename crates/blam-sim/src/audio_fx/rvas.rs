@@ -37,6 +37,20 @@ pub mod dll {
     pub const RUMBLE_RESET: u32 = 0x0033_c0d0;
     pub const RUMBLE_UPDATE_A: u32 = 0x0033_cac0;
     pub const RUMBLE_UPDATE_B: u32 = 0x0033_ce50;
+    /// Resolves `"XInputGetState"` (`0x1147908`) and `"XInputSetState"` (`0x11511a0`) from `[0x2c34598]`.
+    pub const INPUT_XINPUT_INIT: u32 = 0x001a_8e20;
+    /// Applies profile vibration/trigger gates (`0x171fea0`) and writes 4 `u16` channels to `0x182d182 + user*8`.
+    pub const INPUT_SET_RUMBLE: u32 = 0x001a_9610;
+    /// Mutes on pause/UI/cinematic gates and dispatches `XInputSetState(user, {low, high})`.
+    pub const INPUT_FLUSH_RUMBLE: u32 = 0x001a_9750;
+    /// Loaded XInput DLL module handle (`HMODULE`).
+    pub const GLOBAL_XINPUT_MODULE: u32 = 0x02c3_4598;
+    /// Resolved `XInputGetState` function pointer.
+    pub const GLOBAL_XINPUT_GET_STATE: u32 = 0x0114_7908;
+    /// Resolved `XInputSetState` function pointer called by `0x1a9831`.
+    pub const GLOBAL_XINPUT_SET_STATE: u32 = 0x0115_11a0;
+    /// Per-user 4-channel `u16` rumble staging table (`4 × 8` B: low, high, left trigger, right trigger).
+    pub const GLOBAL_RUMBLE_OUTPUT_TABLE: u32 = 0x0182_d182;
     /// Global rumble suppression flag byte written by `HS[1327] input_suppress_rumble`.
     pub const GLOBAL_INPUT_SUPPRESS_RUMBLE: u32 = 0x0182_ccb5;
     pub const HS_INPUT_SUPPRESS_RUMBLE: u32 = 0x001e_ddb0;

@@ -10,6 +10,15 @@ pub const PLAYER_PROFILE_STRIDE: usize = 0x16c;
 /// Offset of user FOV (degrees, `f32`) relative to `c_player_profile_interface` start (`0x233c85`: `+0x08 + 0x84`).
 pub const PROFILE_FOV_OFFSET: usize = 0x8c;
 
+/// Offset of trigger-swap bool relative to `c_player_profile_interface` start (`0x1a971b`: `+0x08 + 0x14`).
+pub const PROFILE_SWAP_TRIGGERS_OFFSET: usize = 0x1c;
+
+/// Offset of impulse-trigger disable bool relative to `c_player_profile_interface` start (`0x1a96de`: `+0x08 + 0x17`).
+pub const PROFILE_DISABLE_IMPULSE_TRIGGERS_OFFSET: usize = 0x1f;
+
+/// Offset of grip-vibration disable bool relative to `c_player_profile_interface` start (`0x1a9669`: `+0x08 + 0x18`).
+pub const PROFILE_DISABLE_VIBRATION_OFFSET: usize = 0x20;
+
 /// Bit `0` in `profile+0x08` flags: invert Y-axis look (`0x1ed28b`, `Host[33]->slot_3`).
 pub const PROFILE_FLAG_INVERT_LOOK_Y: u32 = 1 << 0;
 

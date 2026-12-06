@@ -23,10 +23,30 @@ pub mod dll {
     pub const SET_CAMERA_MODE_JUMP_TABLE: u32 = 0x21a304;
     /// Allocates `observer globals` (`TLS+0x4e8`, `0x1050` B) and `observer gamestate globals` (`TLS+0x440`, `0xc` B).
     pub const OBSERVER_INITIALIZE: u32 = 0x232f30;
-    /// `observer_update`.
+    /// `observer_update_positions`: copies per-user cluster/leaf data into `TLS+0x440`.
     pub const OBSERVER_UPDATE: u32 = 0x233070;
+    /// `observer_update(dt)`: steps the 6-group quintic minimum-jerk interpolator and collision pull-in.
+    pub const OBSERVER_UPDATE_STEP: u32 = 0x233370;
+    /// `observer_collide`: frustum-sphere camera pull-in (`tan(0.5 * fov)`).
+    pub const OBSERVER_COLLIDE: u32 = 0x233640;
     /// `observer_get_camera(user)` returning active smoothed camera position/forward.
     pub const OBSERVER_GET_CAMERA: u32 = 0x233b60;
+    /// `observer_compute_coefficients`: solves quintic boundary-value coefficients `c5..c0`.
+    pub const OBSERVER_COMPUTE_COEFFICIENTS: u32 = 0x234720;
+    /// `observer_update_accelerations`: evaluates `P''(T - dt)` into `+0x270`.
+    pub const OBSERVER_UPDATE_ACCELERATIONS: u32 = 0x234a80;
+    /// `observer_update_velocities`: evaluates `P'(T - dt)` into `+0x23c`.
+    pub const OBSERVER_UPDATE_VELOCITIES: u32 = 0x235010;
+    /// `observer_evaluate_polynomials`: advances `positions` (`+0x1c8`) by `P(T - dt)` or snaps.
+    pub const OBSERVER_EVALUATE_POLYNOMIALS: u32 = 0x2352b0;
+    /// `observer_compute_displacements`: computes `target - current` into `+0x3dc` (10 scalars + 3 axis-angle).
+    pub const OBSERVER_COMPUTE_DISPLACEMENTS: u32 = 0x235840;
+    /// Applies the 3-float axis-angle rotation delta to `forward` + `up` (`0x235578`).
+    pub const OBSERVER_APPLY_ROTATION: u32 = 0x235a60;
+    /// `.rdata` `i16[6]` storage widths `(3, 3, 2, 1, 1, 6)` = 16 floats for `positions`/`targets`.
+    pub const OBSERVER_STORAGE_WIDTHS: u32 = 0x840488;
+    /// `.rdata` `i16[6]` polynomial widths `(3, 3, 2, 1, 1, 3)` = 13 floats (`0x34` B) for `v`/`a`/`c5..c0`/`d`.
+    pub const OBSERVER_POLY_WIDTHS: u32 = 0x840498;
     /// `snapshot_camera_hud`: pushes camera/HUD state to UE5 `Host[31]`.
     pub const SNAPSHOT_CAMERA_HUD: u32 = 0x01abd0;
     /// Resolves active unit/seat camera block for `Following`, `UnitMarker`, `TrackedTarget`, `UnitTagCamera`.

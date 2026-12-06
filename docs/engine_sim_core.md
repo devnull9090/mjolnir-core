@@ -11,12 +11,12 @@ evaluation, and bit-packed Host↔Client network replication.
 
 | | |
 |---|---|
-| Subsystem | Full clean-room Rust runtime (`sim_core`, `haloscript::{eval,bytecode}`, `megalo::executor`, `replication::{engine,motion}`, `combat::runtime`, `survival::runtime`, `animation::pose`, `geometry::{volumes,devices,cinematics,collision}`) |
+| Subsystem | Full clean-room Rust runtime (`sim_core`, `haloscript::{eval,bytecode}`, `megalo::executor`, `replication::{engine,motion}`, `combat::runtime`, `survival::runtime`, `animation::pose`, `geometry::{volumes,devices,cinematics,collision}`, `physics::vehicles`, `camera::observer`, `ai::command_scripts`, `audio_fx::effects`) |
 | Tag data | All 137 CU4 tag groups, `scnr` trigger volumes/soft ceilings/`hs_syntax_datum`, `jmad` codecs `0..=9` (incl. `_curve_codec` WANG), `jpt!` flags, `eqip` flags, `vehi` physics blocks, `char` behavior masks, `.mvar` / `.mglo` / `.film` streams |
 | Simulation code | `HaloSimulation_tag_release.dll` & `HaloCampaignEvolved.exe`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/` (21 subsystem modules + 11 integration test suites) |
+| Our code | `crates/blam-sim/src/` (21 subsystem modules + 12 integration test suites) |
 | Tools | `cargo test -p blam-sim`, `cargo clippy -p blam-sim --no-deps --all-targets -- -D warnings` |
-| Status | Complete clean-room Rust implementation covering every traced CU4 runtime subsystem and combining them into an executable 60 Hz deterministic simulation core (`SimulationWorld` + `CollisionWorld` + `BlamHost` + `HsVm`/`HsSyntaxTable`/`HsStackFrame` + `MegaloVm` + `ReplicationViewSession`/`PlayerMotionUpdate` + `FirefightRuntime` + `step_vehicle_suspension`); verified by 159 unit & integration tests with zero warnings. |
+| Status | Complete clean-room Rust implementation covering every traced CU4 runtime subsystem and combining them into an executable 60 Hz deterministic simulation core (`SimulationWorld` + `CollisionWorld` + `BlamHost` + `HsVm`/`HsSyntaxTable`/`HsStackFrame` + `MegaloVm` + `ReplicationViewSession`/`PlayerMotionUpdate` + `FirefightRuntime` + `step_vehicle_suspension` + `ObserverCamera` + `CommandScriptState` + `RumbleState`); verified by 170 unit & integration tests across 12 integration test suites with zero warnings. |
 
 Every claim carries one of four labels, defined in
 [how to research and verify](engine_research_method.md):
@@ -122,7 +122,7 @@ All 21 modules live under `crates/blam-sim/src/`:
 
 - **Core runtime & ABI**: `build_pin`, `bitstream`, `bridge`, `runtime`, `world`, `sim_core` (plus crate-root `SimError` / `Result`).
 - **Gameplay & scripting**: `sandbox`, `megalo` (`executor.rs`), `haloscript` (`eval.rs`, `bytecode.rs`), `survival` (`runtime.rs`), `combat` (`runtime.rs`), `geometry` (`volumes.rs`, `devices.rs`, `cinematics.rs`, `collision.rs`).
-- **Physics, presentation, & networking**: `physics`, `audio_fx`, `chud`, `camera`, `theater`, `animation` (`pose.rs`), `ai`, `multiplayer`, `replication` (`engine.rs`, `motion.rs`).
+- **Physics, presentation, & networking**: `physics`, `audio_fx` (`XInputSetState` rumble pipeline), `chud`, `camera` (`observer.rs` quintic minimum-jerk camera), `theater`, `animation` (`pose.rs`), `ai` (`command_scripts.rs` + `0x993320` behavior taxonomy), `multiplayer`, `replication` (`engine.rs`, `motion.rs`).
 
 Verify the entire crate (unit + cross-subsystem integration tests + strict clippy):
 
@@ -153,6 +153,15 @@ cargo clippy -p blam-sim --no-deps --all-targets -- -D warnings
 
 ## History
 
+- **2026-12-05 (update 3)**: Settled AI `g_behavior_definitions` (`0x993320`:
+  81 impulses, 27 composites, 80 leaf actions, 7 `@`-substate decorators, 26
+  dividers) and the 33-opcode, 4-channel `cs_atom` command-script runtime
+  (`ai::command_scripts`, `0x7d5080`, `0x08e7a0`), implemented the 6-group
+  13-DOF CU4 quintic minimum-jerk `ObserverCamera` (`camera::observer`,
+  `0x233370`, `0x234720..0x235840`), and settled the Rumble -> `XInputSetState`
+  (`0x1a8e20`, `0x1a9610`, `0x1a9750`) + profile haptic byte pipeline
+  (`audio_fx::effects`, `chud::profiles`); verified by 170 unit & integration
+  tests across 12 integration test suites.
 - **2026-12-05 (update 2)**: Settled Reach 5-plane sector trigger prisms
   (`geometry::volumes::TriggerVolumePrism`, `0x2e4820`) and `0x14`-byte
   `hs_stack_frame` / `0x1fe080` destination pointer (`haloscript::vm`), and

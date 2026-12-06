@@ -59,13 +59,40 @@ pub const EFFECT_ARRAY_SPECS: [EffectArraySpec; 4] = [
     EffectArraySpec { name: "lights", element_size: 0xbc, max_count: 600, tls_offset: Some(0x178), ctor_rva: 0x0059_cc82 },
 ];
 
-/// Clean-room rumble controller model matching `TLS+0x278` (`0x33c020..0x33d1ff`)
-/// and global suppression flag `dll+0x182ccb5` (`input_suppress_rumble`, `0x1eddb0`).
+/// Exact 4-channel `u16` rumble motor output staged at `dll+0x182d182 + user * 8` (`0x1a9610`).
+///
+/// `0x1a9750` forwards `{ low_grip, high_grip }` directly to `XInputSetState` (`[0x11511a0]`),
+/// while `left_trigger` and `right_trigger` remain staged at `+0x04` and `+0x06` for impulse triggers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(C)]
+pub struct RumbleMotorOutput {
+    pub low_grip: u16,
+    pub high_grip: u16,
+    pub left_trigger: u16,
+    pub right_trigger: u16,
+}
+
+/// Profile haptic preference flags read by `input_set_rumble` (`0x1a9610`) from `0x171fea0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RumbleProfileGate {
+    /// Profile `+0x08 + 0x18`: zeroes `low_grip` and `high_grip` (`0x1a9669`).
+    pub vibration_disabled: bool,
+    /// Profile `+0x08 + 0x17`: zeroes `left_trigger` and `right_trigger` (`0x1a96de`).
+    pub impulse_triggers_disabled: bool,
+    /// Profile `+0x08 + 0x14`: swaps `left_trigger` and `right_trigger` (`0x1a971b`).
+    pub triggers_swapped: bool,
+}
+
+/// Clean-room rumble controller model matching `TLS+0x278` (`0x33c020..0x33d1ff`),
+/// `input_set_rumble` (`0x1a9610`), `input_flush_rumble` (`0x1a9750`), and global
+/// suppression flag `dll+0x182ccb5` (`input_suppress_rumble`, `0x1eddb0`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RumbleState {
     pub global_suppressed: bool,
     pub low_motor: [f32; RUMBLE_MAX_CONTROLLERS],
     pub high_motor: [f32; RUMBLE_MAX_CONTROLLERS],
+    pub left_trigger: [f32; RUMBLE_MAX_CONTROLLERS],
+    pub right_trigger: [f32; RUMBLE_MAX_CONTROLLERS],
     pub max_scale: [f32; RUMBLE_MAX_CONTROLLERS],
 }
 
@@ -75,35 +102,113 @@ impl Default for RumbleState {
             global_suppressed: false,
             low_motor: [0.0; RUMBLE_MAX_CONTROLLERS],
             high_motor: [0.0; RUMBLE_MAX_CONTROLLERS],
+            left_trigger: [0.0; RUMBLE_MAX_CONTROLLERS],
+            right_trigger: [0.0; RUMBLE_MAX_CONTROLLERS],
             max_scale: [1.0; RUMBLE_MAX_CONTROLLERS],
         }
     }
 }
 
 impl RumbleState {
+    /// Quantizes a normalized `[0.0, 1.0]` rumble channel to `u16` (`0..=65535`)
+    /// matching CU4 `0x33d044..0x33d113` (clamp `[0.0, 65535.0]`, round-to-nearest;
+    /// non-finite values map to `0`).
+    pub fn quantize_u16_channel(value: f32) -> u16 {
+        if !value.is_finite() || value <= 0.0 {
+            return 0;
+        }
+        let scaled = (value * 65535.0).clamp(0.0, 65535.0);
+        (scaled + 0.5).min(65535.0) as u16
+    }
+
     /// Returns effective `(low_motor, high_motor)` for `controller` (`0..=3`),
     /// clamped to `[0.0, max_scale]` and zeroed when `global_suppressed` is set.
     pub fn effective_motors(&self, controller: usize) -> (f32, f32) {
         if self.global_suppressed || controller >= RUMBLE_MAX_CONTROLLERS {
             return (0.0, 0.0);
         }
-        let cap = self.max_scale[controller].clamp(0.0, 1.0);
-        (
-            self.low_motor[controller].clamp(0.0, cap),
-            self.high_motor[controller].clamp(0.0, cap),
-        )
+        let cap = if self.max_scale[controller].is_finite() {
+            self.max_scale[controller].clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let lo = if self.low_motor[controller].is_finite() {
+            self.low_motor[controller].clamp(0.0, cap)
+        } else {
+            0.0
+        };
+        let hi = if self.high_motor[controller].is_finite() {
+            self.high_motor[controller].clamp(0.0, cap)
+        } else {
+            0.0
+        };
+        (lo, hi)
+    }
+
+    /// Evaluates the full CU4 `0x33ce50` -> `0x1a9610` -> `0x1a9750` pipeline,
+    /// returning the 4 quantized `u16` motor outputs sent to `0x182d182 + user*8`
+    /// (and `{ low_grip, high_grip }` passed to `XInputSetState`).
+    pub fn evaluate_motor_output(
+        &self,
+        controller: usize,
+        profile: RumbleProfileGate,
+        paused_or_cinematic: bool,
+    ) -> RumbleMotorOutput {
+        if self.global_suppressed || paused_or_cinematic || controller >= RUMBLE_MAX_CONTROLLERS {
+            return RumbleMotorOutput::default();
+        }
+        let cap = if self.max_scale[controller].is_finite() {
+            self.max_scale[controller].clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let clamp_chan = |v: f32| -> f32 {
+            if v.is_finite() {
+                v.clamp(0.0, cap)
+            } else {
+                0.0
+            }
+        };
+        let (low_grip, high_grip) = if profile.vibration_disabled {
+            (0, 0)
+        } else {
+            (
+                Self::quantize_u16_channel(clamp_chan(self.low_motor[controller])),
+                Self::quantize_u16_channel(clamp_chan(self.high_motor[controller])),
+            )
+        };
+        let (left_trigger, right_trigger) = if profile.impulse_triggers_disabled {
+            (0, 0)
+        } else {
+            let lt = Self::quantize_u16_channel(clamp_chan(self.left_trigger[controller]));
+            let rt = Self::quantize_u16_channel(clamp_chan(self.right_trigger[controller]));
+            if profile.triggers_swapped {
+                (rt, lt)
+            } else {
+                (lt, rt)
+            }
+        };
+        RumbleMotorOutput {
+            low_grip,
+            high_grip,
+            left_trigger,
+            right_trigger,
+        }
     }
 
     /// Resets all 4 controller channels (matching `0x33c0d0`).
     pub fn reset(&mut self) {
         self.low_motor = [0.0; RUMBLE_MAX_CONTROLLERS];
         self.high_motor = [0.0; RUMBLE_MAX_CONTROLLERS];
+        self.left_trigger = [0.0; RUMBLE_MAX_CONTROLLERS];
+        self.right_trigger = [0.0; RUMBLE_MAX_CONTROLLERS];
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::mem::{offset_of, size_of};
 
     #[test]
     fn host23_slots_and_rumble_bounds() {
@@ -114,15 +219,57 @@ mod tests {
         assert_eq!(HOST23_EFFECT_SLOTS[3].slot, 4);
         assert_eq!(HOST23_EFFECT_SLOTS[14].slot, 15);
 
+        assert_eq!(size_of::<RumbleMotorOutput>(), 8);
+        assert_eq!(offset_of!(RumbleMotorOutput, low_grip), 0x00);
+        assert_eq!(offset_of!(RumbleMotorOutput, high_grip), 0x02);
+        assert_eq!(offset_of!(RumbleMotorOutput, left_trigger), 0x04);
+        assert_eq!(offset_of!(RumbleMotorOutput, right_trigger), 0x06);
+
         const {
             assert!(RUMBLE_MAX_CONTROLLERS * RUMBLE_CONTROLLER_STRIDE <= RUMBLE_TOTAL_SIZE);
         }
         let mut r = RumbleState::default();
         r.low_motor[0] = 0.8;
         r.high_motor[0] = 0.6;
+        r.left_trigger[0] = 0.4;
+        r.right_trigger[0] = 0.2;
         r.max_scale[0] = 0.5;
         assert_eq!(r.effective_motors(0), (0.5, 0.5));
+        assert_eq!(r.effective_motors(RUMBLE_MAX_CONTROLLERS), (0.0, 0.0));
         r.global_suppressed = true;
         assert_eq!(r.effective_motors(0), (0.0, 0.0));
+        assert_eq!(
+            r.evaluate_motor_output(0, RumbleProfileGate::default(), false),
+            RumbleMotorOutput::default()
+        );
+        r.global_suppressed = false;
+        r.reset();
+        assert_eq!(r.low_motor, [0.0; RUMBLE_MAX_CONTROLLERS]);
+        assert_eq!(r.left_trigger, [0.0; RUMBLE_MAX_CONTROLLERS]);
+    }
+
+    #[test]
+    fn rumble_quantization_and_out_of_bounds_edge_cases() {
+        assert_eq!(RumbleState::quantize_u16_channel(0.0), 0);
+        assert_eq!(RumbleState::quantize_u16_channel(-0.0), 0);
+        assert_eq!(RumbleState::quantize_u16_channel(-0.5), 0);
+        assert_eq!(RumbleState::quantize_u16_channel(1.0), 65535);
+        assert_eq!(RumbleState::quantize_u16_channel(1.5), 65535);
+        assert_eq!(RumbleState::quantize_u16_channel(f32::MAX), 65535);
+        assert_eq!(RumbleState::quantize_u16_channel(f32::NAN), 0);
+        assert_eq!(RumbleState::quantize_u16_channel(f32::INFINITY), 0);
+        assert_eq!(RumbleState::quantize_u16_channel(f32::NEG_INFINITY), 0);
+
+        let mut r = RumbleState::default();
+        r.low_motor[0] = 1.0;
+        r.max_scale[0] = f32::NAN;
+        assert_eq!(
+            r.evaluate_motor_output(0, RumbleProfileGate::default(), false),
+            RumbleMotorOutput::default()
+        );
+        assert_eq!(
+            r.evaluate_motor_output(4, RumbleProfileGate::default(), false),
+            RumbleMotorOutput::default()
+        );
     }
 }
