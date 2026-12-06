@@ -963,8 +963,68 @@ def add_authored_extra_slots(path, library, materials, slots, gltf_materials):
         slots.append({'name': slot_name, 'pattern': name.lower() + '$', 'material': {}})
 
 
+def load_stage_ir_materials(staging):
+    """Load optional typed dual-path `stage_ir.json` material table, indexed by
+    both material key and normalized tag_path, or {} when absent."""
+    ir_path = os.path.join(staging, "stage_ir.json")
+    if not os.path.exists(ir_path):
+        return {}, {}
+    doc = json.load(open(ir_path, encoding="utf-8"))
+    by_key = doc.get("materials") or {}
+    by_tag = {}
+    for m in by_key.values():
+        tp = m.get("tag_path")
+        if tp:
+            by_tag[tp.replace("\\", "/").lower()] = m
+    return by_key, by_tag
+
+
+def apply_ue5_pbr_hints(entry, ir_mat):
+    """Apply opt-in UE5 PBR surface response (`Surface` / `SurfaceMetal` on
+    M_CE_Environment*) from `stage_ir.json`'s typed `MaterialIr.pbr`.
+
+    Leaves classic defaults untouched unless `--pbr` or `--render-mode ue5` is
+    explicitly enabled, and never overwrites an existing `Surface` override."""
+    if not ir_mat:
+        return False
+    leaf = str(entry.get("parent", "")).rsplit(".", 1)[-1]
+    # Exclude M_CE_EnvironmentTerrain: its `Base` texture is an RGBA splat-weight
+    # mask rather than an albedo map, so SURFACE_CODE's BaseT slope/chroma math
+    # would corrupt 4-layer terrain normals and clamp roughness to 0.95.
+    if not leaf.startswith("M_CE_Environment") or leaf == "M_CE_EnvironmentTerrain":
+        return False
+    pbr = ir_mat.get("pbr") or {}
+    vecs = entry.setdefault("vectors", {})
+    if "Surface" in vecs:
+        return False
+    rough = max(0.05, min(1.0, float(pbr.get("roughness_estimate", 0.8))))
+    metal = max(0.0, min(1.0, float(pbr.get("metallic_estimate", 0.0))))
+    spec = max(0.0, min(1.0, float(pbr.get("specular_level", 0.35))))
+    # Surface = (on/strength, relief_slope, base_roughness, wear_amount)
+    # SurfaceMetal = (metallic, iridescence, kit_tile_cm=0, plate_roughness)
+    on_strength = max(0.25, min(1.0, spec * 1.4 + metal * 0.5))
+    relief = 2.2
+    wear = 0.25 if metal >= 0.35 else 0.1
+    vecs["Surface"] = [round(on_strength, 3), relief, round(rough, 3), wear]
+    vecs["SurfaceMetal"] = [round(metal, 3), 0.0, 0.0, round(rough, 3)]
+    return True
+
+
 def main():
     args = sys.argv[1:]
+    render_mode = "classic"
+    if "--render-mode" in args:
+        i = args.index("--render-mode")
+        if i + 1 >= len(args):
+            raise ValueError("--render-mode requires classic or ue5")
+        render_mode = args[i + 1].strip().lower()
+        if render_mode not in ("classic", "ue5"):
+            raise ValueError(f"unsupported --render-mode {render_mode!r} (expected classic or ue5)")
+        del args[i:i + 2]
+    enable_pbr = render_mode == "ue5"
+    if "--pbr" in args:
+        enable_pbr = True
+        args.remove("--pbr")
     surface_library = None
     if "--surface-library" in args:
         i = args.index("--surface-library")
@@ -1018,6 +1078,8 @@ def main():
     if os.path.exists(transform):
         delta = json.load(open(transform, encoding="utf-8")).get("delta", delta)
     shaders = json.load(open(os.path.join(staging, "materials.json"), encoding="utf-8"))
+    ir_by_key, ir_by_tag = load_stage_ir_materials(staging) if enable_pbr else ({}, {})
+    pbr_applied = 0
     manifest_path = os.path.join(staging, "manifest.json")
     is_h3 = os.path.exists(manifest_path) and \
         json.load(open(manifest_path, encoding="utf-8")).get("source") == "halo3_mcc"
@@ -1212,9 +1274,11 @@ def main():
             if terrain:
                 entry["parent"] = master("M_CE_EnvironmentTerrain")
                 layers = (terrain.get("layers") or [])[:4]
-                has_base, has_detail = [0.0] * 4, [0.0] * 4
+                has_base, has_detail, has_bump = [0.0] * 4, [0.0] * 4, [0.0] * 4
                 for i, layer in enumerate(layers):
-                    for kind, key, has in (("Layer", "base", has_base), ("Detail", "detail", has_detail)):
+                    for kind, key, has in (("Layer", "base", has_base),
+                                           ("Detail", "detail", has_detail),
+                                           ("Bump", "bump", has_bump)):
                         t = texture(layer.get(key)) if layer.get("on") else None
                         if not t:
                             continue
@@ -1229,6 +1293,9 @@ def main():
                 vectors["TerrainOn"] = on
                 vectors["TerrainHasBase"] = has_base
                 vectors["TerrainHasDetail"] = has_detail
+                if any(v > 0.5 for v in has_bump):
+                    vectors["TerrainHasBump"] = has_bump
+                    sc["HasBump"] = 1.0
                 vectors["TerrainSpec"] = [1.0 if l.get("specular") else 0.0 for l in layers] + [0.0] * (4 - len(layers))
                 vectors["TerrainTint"] = list(terrain.get("tint") or [1.0, 1.0, 1.0]) + [1.0]
             sc["BumpIsSpecMask"] = 1.0 if flags & 2 else 0.0
@@ -1404,6 +1471,11 @@ def main():
             for k in ("SelfOn0", "SelfOff0"):
                 if k in entry["vectors"]:
                     entry["vectors"][k] = [min(c, 4.0) for c in entry["vectors"][k][:3]] + entry["vectors"][k][3:]
+        if enable_pbr:
+            tp = str(s.get("tag_path") or halo.get("tag_path") or "").replace("\\", "/").lower()
+            ir_mat = ir_by_key.get(halo.get("material") or "") or ir_by_tag.get(tp)
+            if apply_ue5_pbr_hints(entry, ir_mat):
+                pbr_applied += 1
         # (An object path is a texture of the masters' own: DEFAULT_WHITE.)
         entry["textures"] = {k: v if v.startswith("/") else f"{root}/Textures/{v}.{v}"
                              for k, v in entry["textures"].items() if v}
@@ -1443,10 +1515,13 @@ def main():
     if surface_library:
         from authored_surfaces import apply_library
         authored = apply_library(surface_library, root, materials, slots, gltf["materials"], textures)
-    json.dump({"root": root, "chunk": cook_chunk(code) if code else None,
+    out_doc = {"root": root, "chunk": cook_chunk(code) if code else None,
                "authored_surfaces": authored,
-               "textures": list(textures.values()), "materials": materials, "slots": slots},
-              open(dest, "w", encoding="utf-8"), indent=1)
+               "textures": list(textures.values()), "materials": materials, "slots": slots}
+    if render_mode != "classic" or enable_pbr:
+        out_doc["render_mode"] = render_mode
+        out_doc["pbr_overrides"] = pbr_applied
+    json.dump(out_doc, open(dest, "w", encoding="utf-8"), indent=1)
     print(f"{name}: {len(textures)} texture(s), {len(materials)} material(s) -> {dest}")
 
 

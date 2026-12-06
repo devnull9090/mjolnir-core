@@ -355,6 +355,24 @@ pub fn validate_ir(ir: &StagedLevelIr) -> ValidationReport {
         }
     }
 
+    for (i, light) in ir.lumen_lights.iter().enumerate() {
+        let lp = format!("lumen_lights[{i}]");
+        if !light.pos_wu.iter().all(|v| v.is_finite())
+            || !light.color.iter().all(|v| v.is_finite() && *v >= 0.0)
+            || !light.intensity.is_finite()
+            || light.intensity < 0.0
+            || !light.radius_wu.is_finite()
+            || light.radius_wu <= 0.0
+        {
+            report.push(
+                Severity::Error,
+                "LUMEN_LIGHT_INVALID",
+                lp,
+                "Lumen light hint must have finite position, non-negative color/intensity, and positive radius_wu",
+            );
+        }
+    }
+
     report
 }
 

@@ -350,13 +350,19 @@ if [ "$cook" = "1" ]; then
     fi
   fi
   # The map's planar fog (Damnation's shaft, the water), which halo2ue does
-  # not stage: fog.json beside the staging, for the material spec.
-  [ -f "$src" ] && [ "$source_game" = halo_ce ] && python "$here/ce_fog.py" "$src" "$staging"
+  # not stage (native halo1_mcc staging already writes fog.json): fog.json
+  # beside the staging, for the material spec.
+  [ -f "$src" ] && [ "$source_game" = halo_ce ] && [ ! -f "$staging/fog.json" ] && python "$here/ce_fog.py" "$src" "$staging"
   # One material per glTF material, i.e. per (shader, lightmap page).
+  # Opt-in dual-path UE5 controls (default: classic, zero regression).
+  render_mode="${RENDER_MODE:-classic}"
+  mat_ue5_args=()
+  [ "$render_mode" != "classic" ] && mat_ue5_args+=(--render-mode "$render_mode")
+  [ "${UE5_PBR:-0}" = "1" ] && mat_ue5_args+=(--pbr)
   surface_args=()
   [ -z "${CE_SURFACE_LIBRARY:-}" ] || surface_args+=(--surface-library "$CE_SURFACE_LIBRARY")
   [ -z "${CE_NATIVE_DETAIL:-}" ] || surface_args+=(--authored-extra-gltf "$CE_NATIVE_DETAIL")
-  python "$here/ce_material_spec.py" "${surface_args[@]}" --code "$code" --bake "$out/bake" "${lightmaps_args[@]}" "$staging" "$name" "$out/materials.spec.json" \
+  python "$here/ce_material_spec.py" "${mat_ue5_args[@]}" "${surface_args[@]}" --code "$code" --bake "$out/bake" "${lightmaps_args[@]}" "$staging" "$name" "$out/materials.spec.json" \
     "$out/scene_sky.gltf" "$out/scene_translucent.gltf" "$out/scene.gltf" "${machine_gltfs[@]}"
   if [ ${#native_verify[@]} -gt 0 ]; then
     "${native_verify[@]}" --spec "$out/materials.spec.json" --out "$out/tst-native-detail-receipt.json" > /dev/null
@@ -570,7 +576,12 @@ foliage_args=()
 # maps need lower starts; this applies to starts and their spawn scenery.
 start_args=()
 [ -n "${CE_START_LIFT:-}" ] && start_args=(--start-lift "$CE_START_LIFT")
-python "$here/gen_ce_level.py" "$staging" "$out/$name.sbsp.transform.json" "$out/$name.level.json"   --name "$name" --code "$code" --terrain "$out/terrain.json" "${sound_args[@]}" "${title_args[@]}" "${mask_args[@]}" "${foliage_args[@]}" "${start_args[@]}"
+ue5_level_args=()
+[ "${RENDER_MODE:-classic}" != "classic" ] && ue5_level_args+=(--render-mode "${RENDER_MODE}")
+[ "${UE5_LUMEN:-0}" = "1" ] && ue5_level_args+=(--lumen)
+[ "${UE5_FLUX_WATER:-0}" = "1" ] && ue5_level_args+=(--flux-water)
+[ "${UE5_PCG:-0}" = "1" ] && ue5_level_args+=(--pcg-out "$out/pcg")
+python "$here/gen_ce_level.py" "$staging" "$out/$name.sbsp.transform.json" "$out/$name.level.json"   --name "$name" --code "$code" --terrain "$out/terrain.json" "${sound_args[@]}" "${title_args[@]}" "${mask_args[@]}" "${foliage_args[@]}" "${start_args[@]}" "${ue5_level_args[@]}"
 
 echo "== 5/6 bake"
 bake=("$mjolnir" level bake "$out/$name.level.json" --standalone "$code" --bsp "8=$out/$name.sbsp" --out-dir "$out")

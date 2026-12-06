@@ -33,7 +33,7 @@ import sys
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OPAQUE = ("M_CE_Environment", "M_CE_EnvironmentMasked")
+OPAQUE = ("M_CE_Environment", "M_CE_EnvironmentMasked", "M_CE_EnvironmentTerrain", "M_CE_EnvironmentTwoSided")
 
 
 def incident_colour(doc, data, att, N, read_accessor):

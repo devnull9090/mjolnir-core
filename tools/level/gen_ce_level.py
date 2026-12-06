@@ -252,7 +252,13 @@ H2_TITLES = {
 
 # The game a staging came from (its manifest's `source`): which tag map and
 # menu names apply, and what the description says.
-SOURCE_GAMES = {"halo_ce": "Halo: Combat Evolved", "halo2_mcc": "Halo 2", "halo3_mcc": "Halo 3"}
+SOURCE_GAMES = {
+    "halo_ce": "Halo: Combat Evolved",
+    "halo1_classic": "Halo: Combat Evolved",
+    "halo1_mcc": "Halo: Combat Evolved",
+    "halo2_mcc": "Halo 2",
+    "halo3_mcc": "Halo 3",
+}
 
 # Stagings `mjolnir cache stage` writes (Halo 2 and Halo 3, MCC): they share
 # the Halo 2 stager's vocabulary, tag map and pipeline defaults.
@@ -2323,6 +2329,218 @@ def norm(asset):
     return re.sub(r"__p\d+$", "", asset.replace("\\", "/"))
 
 
+MAX_PCG_POINTS = 2_000_000
+# Calibrated unitless point-light multiplier matching upgrade_ce_map.py's
+# LIGHT_UNITS (600 / 256 / 3) for MJOLNIRLevelLoader when falloff == 4.0
+# (bUseInverseSquaredFalloff=false, multiplied at runtime by light_scale).
+LUMEN_POINT_LIGHT_UNITS = 600.0 / 256.0 / 3.0
+LUMEN_DEFAULT_SKY_LEAK = 0.15
+
+
+def load_stage_ir(staging):
+    """Load optional typed dual-path `stage_ir.json` beside the staging, or None."""
+    p = os.path.join(staging, "stage_ir.json")
+    if not os.path.exists(p):
+        return None
+    return json.load(open(p, encoding="utf-8"))
+
+
+def apply_ue5_lumen(level, staging, placement, to_ue, ir):
+    """Opt-in UE5 Lumen lighting enhancements (`--lumen` or `--render-mode ue5`).
+
+    Never alters default `classic` conversions. When enabled:
+    - Converts staged `lumen_lights` hints (from `stage_ir.json`, or placed
+      non-sky lights in `placement.json`) into calibrated UE5 cm `level["lights"]`.
+    - Enriches `environment["skylight"]` with sky `outdoor_ambient` color when
+      absent or blank-template-only, and sets a calibrated `post["sky_leak"]`
+      (keeping H3's halved cubemap at `H3_SKY_LEAK`, using `0.15` for standard
+      H1/H2 skylights so interiors aren't flooded).
+    - Records `level["render_mode"] = "ue5"`.
+    """
+    level["render_mode"] = "ue5"
+    env = level.setdefault("environment", {})
+    post = env.setdefault("post", {})
+
+    # 1. Enrich skylight from sky outdoor_ambient when absent or blank-only.
+    cur_sky = env.get("skylight")
+    has_cubemap = isinstance(cur_sky, dict) and "cubemap" in cur_sky
+    if not has_cubemap and (not isinstance(cur_sky, dict) or "color" not in cur_sky):
+        sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+        amb = (sky or {}).get("outdoor_ambient") or {}
+        if amb.get("color"):
+            c = [round(max(0.0, min(1.0, float(v))), 4) for v in amb["color"][:3]]
+            pwr = max(0.05, min(4.0, float(amb.get("power", 0.35))))
+            env["skylight"] = {"intensity": round(pwr, 3), "color": c}
+        elif not isinstance(cur_sky, dict) and (ir or {}).get("lighting", {}).get("lumen", {}).get("sun_direction_available"):
+            env["skylight"] = {"intensity": 0.35, "color": [0.85, 0.9, 1.0]}
+    if "skylight" in env:
+        # H3 halved its cubemap intensity by (1 + H3_SKY_LEAK); unhalved H1/H2
+        # skylights use a subtle indoor Lumen leak instead of 1.0.
+        post.setdefault("sky_leak", H3_SKY_LEAK if has_cubemap else LUMEN_DEFAULT_SKY_LEAK)
+
+    # 2. Emit calibrated Lumen point lights from typed IR hints (or placement fallback).
+    light_scale = float(env.get("light_scale") or 256.0)
+    scale_adj = 256.0 / max(light_scale, 1.0)
+    hints = (ir or {}).get("lumen_lights") or []
+    lumen_out = []
+    if hints:
+        for i, h in enumerate(hints):
+            pos_wu = h.get("pos_wu")
+            if not (isinstance(pos_wu, list) and len(pos_wu) == 3):
+                continue
+            col = [round(max(0.0, min(4.0, float(c))), 4) for c in (h.get("color") or [1.0, 1.0, 1.0])[:3]]
+            if not any(c > 0.0 for c in col):
+                continue
+            r_wu = max(0.5, min(60.0, float(h.get("radius_wu", 4.0))))
+            inten = float(h.get("intensity", 0.0))
+            if inten <= 0.0:
+                continue
+            inten = min(50.0, inten)
+            lumen_out.append({
+                "name": h.get("source_name") or f"lumen_light_{i}",
+                "pos": to_ue(pos_wu),
+                "colour": col,
+                "intensity": round(inten * LUMEN_POINT_LIGHT_UNITS * scale_adj, 3),
+                "falloff": 4.0,
+                "radius": round(r_wu * 304.8, 1),
+                "source_radius": 20.0,
+                "source": f"ir/{h.get('kind', 'placed_light')}",
+            })
+    else:
+        for e in placement.get("entries", []):
+            if e.get("kind") == "sky" or not e.get("pos"):
+                continue
+            r = ce_rotation(*(e.get("rot") or [0.0, 0.0, 0.0]))
+            for li, l in enumerate(e.get("lights") or []):
+                raw_inten = l.get("intensity") if "intensity" in l else l.get("power")
+                if raw_inten is not None:
+                    inten = float(raw_inten)
+                    if inten <= 0.0:
+                        continue  # skip flare-only / off light markers
+                else:
+                    inten = 1.0
+                argb = l.get("color_lower_argb") or [0, 0, 0, 0]
+                raw_col = (l.get("color_rgb")
+                           or (argb[1:4] if len(argb) >= 4 and any(argb[1:4]) else None)
+                           or l.get("color")
+                           or [1.0, 1.0, 1.0])
+                col = [round(max(0.0, min(4.0, float(c))), 4) for c in raw_col[:3]]
+                if not any(c > 0.0 for c in col):
+                    continue
+                off = l.get("offset") or l.get("pos") or [0.0, 0.0, 0.0]
+                pos_wu = [e["pos"][k] + sum(r[k][j] * off[j] for j in range(3)) for k in range(3)]
+                r_wu = max(0.5, min(60.0, float(l.get("radius") or l.get("cutoff_distance") or 4.0)))
+                lumen_out.append({
+                    "name": f"{e.get('asset') or e.get('kind') or 'light'}_{li}",
+                    "pos": to_ue(pos_wu),
+                    "colour": col,
+                    "intensity": round(min(50.0, inten) * LUMEN_POINT_LIGHT_UNITS * scale_adj, 3),
+                    "falloff": 4.0,
+                    "radius": round(r_wu * 304.8, 1),
+                    "source_radius": 20.0,
+                    "source": "placement/light",
+                })
+    if lumen_out:
+        existing = [l for l in (level.get("lights") or []) if not str(l.get("source", "")).startswith(("ir/", "placement/"))]
+        level["lights"] = existing + lumen_out
+    return len(lumen_out)
+
+
+def export_pcg_candidates(pcg_out_dir, map_name, placement, delta, ir):
+    """Export offline Editor PCG candidate points & job request (`MjolnirPCGLibrary`
+    contract: Blender right-handed Z-up metres, `/Game/MJOLNIR/PCGAuthoring/` graph,
+    `0 < scale_min <= scale_max`, `<= 2,000,000` points)."""
+    os.makedirs(pcg_out_dir, exist_ok=True)
+    points = []
+    unit_m = float(placement.get("world_unit_meters") or 3.048)
+    for e in placement.get("entries", []):
+        is_dec = bool(e.get("decorator")) or e.get("tag_class") in ("DECR", "dctr")
+        if not is_dec or not isinstance(e.get("pos"), list) or len(e["pos"]) < 3:
+            continue
+        if len(points) >= MAX_PCG_POINTS:
+            break
+        p = e["pos"]
+        # Authoring right-handed Z-up metres: MjolnirPCGLibrary converts to UE cm
+        # via (100*X, -100*Y, 100*Z), matching to_ue(p) = ((p+delta) * (304.8, -304.8, 304.8)).
+        pos_m = [round((float(p[k]) + float(delta[k])) * unit_m, 6) for k in range(3)]
+        normal = [0.0, 0.0, 1.0]
+        basis = e.get("basis")
+        if isinstance(basis, list) and len(basis) >= 3 and isinstance(basis[2], list) and len(basis[2]) >= 3:
+            up = [float(basis[2][k]) for k in range(3)]
+            nlen = math.sqrt(sum(c * c for c in up))
+            if nlen > 1e-5:
+                normal = [round(c / nlen, 6) for c in up]
+        asset = str(e.get("asset") or "decorator").replace("\\", "/")
+        biome = asset.rsplit("/", 1)[-1] or "decorator"
+        points.append({
+            "id": len(points),
+            "position": pos_m,
+            "normal": normal,
+            "density": 1.0,
+            "biome_mask": 1,
+            "kind": "decorator",
+            "biome": biome,
+        })
+    safe_map = "".join(c if c.isalnum() or c == "_" else "_" for c in map_name.upper()).strip("_") or "MAP"
+    cand_path = os.path.abspath(os.path.join(pcg_out_dir, "decorators.candidates.json"))
+    out_pcg_path = os.path.abspath(os.path.join(pcg_out_dir, "decorators.pcg.json"))
+    req_path = os.path.abspath(os.path.join(pcg_out_dir, "request.json"))
+    cand_doc = {
+        "schema": 1,
+        "coordinates": "authoring metres Z up",
+        "align_to_normal": True,
+        "source_decorators": (ir or {}).get("pcg_decorators") or [],
+        "points": points,
+    }
+    with open(cand_path, "w", encoding="utf-8") as f:
+        json.dump(cand_doc, f, separators=(",", ":"))
+    req_doc = {
+        "jobs": [{
+            "input": cand_path,
+            "output": out_pcg_path,
+            "graph": f"/Game/MJOLNIR/PCGAuthoring/{safe_map}/PCG_decorators",
+            "seed": 1337,
+            "scale_min": 0.85,
+            "scale_max": 1.15,
+        }]
+    }
+    with open(req_path, "w", encoding="utf-8") as f:
+        json.dump(req_doc, f, indent=2)
+        f.write("\n")
+    return len(points), cand_path, req_path
+
+
+def apply_flux_water_hints(level, decor, ir):
+    """Opt-in Fluid Flux / M_CE_Ocean water binding (`--flux-water` or `--render-mode ue5`)
+    derived from typed `stage_ir.json` `MaterialIr.pbr.water_flux` (`WaterFluxSpec`)
+    when the level does not already carry a `flux` domain or `OCEAN_MAPS` entry."""
+    if level.get("flux") or (level.get("environment") or {}).get("water"):
+        return False
+    mats = (ir or {}).get("materials") or {}
+    water_specs = [
+        (m.get("pbr") or {}).get("water_flux")
+        for m in mats.values()
+        if m.get("class") == "water"
+        and (m.get("pbr") or {}).get("water_flux")
+        and (m.get("pbr") or {}).get("water_flux", {}).get("enabled", True)
+    ]
+    if not water_specs:
+        return False
+    w0 = water_specs[0]
+    wave_m = float(w0.get("wave_height_m") or 0.0)
+    wave_cm = max(2.0, min(150.0, wave_m * 100.0)) if wave_m > 0.0 else 12.0
+    env = level.setdefault("environment", {})
+    # Emit real MJOLNIRLevelLoader / M_CE_Ocean keys (`waves` + numeric `WaveAmplitude`).
+    env["water"] = {
+        "style": "ocean",
+        "waves": round(wave_cm, 2),
+        "params": {
+            "WaveAmplitude": round(wave_cm, 2),
+        },
+    }
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("staging")
@@ -2367,6 +2585,13 @@ def main():
     ap.add_argument("--sky-sun", action="store_true",
                     help="print the sky tag's sun as 'x,y,z' towards it in glTF space (lightmap_bake --sun) "
                          "and exit; nothing when the sky has no sun")
+    ap.add_argument("--render-mode", choices=("classic", "ue5"), default="classic",
+                    help="classic (default, lossless Halo fidelity) or ue5 (opt-in Lumen/water enhancements)")
+    ap.add_argument("--lumen", action="store_true",
+                    help="emit opt-in UE5 Lumen lights and skylight hints from stage_ir.json / placement.json")
+    ap.add_argument("--pcg-out", help="directory to export offline Editor PCG decorator candidates & request.json")
+    ap.add_argument("--flux-water", action="store_true",
+                    help="apply opt-in Fluid Flux / ocean water hints from stage_ir.json when water shaders exist")
     a = ap.parse_args()
     global NO_SUN_MASK
     NO_SUN_MASK = bool(a.no_sun_mask)
@@ -2906,6 +3131,17 @@ def main():
         add_doors(level, decor, a.doors, a.sounds, sound_root if a.sounds else None)
     if a.physics_props:
         add_physics_props(level, decor, a.physics_props, placement, to_ue, yaw_ue, delta)
+    want_lumen = a.lumen or a.render_mode == "ue5"
+    want_flux = a.flux_water or a.render_mode == "ue5"
+    stage_ir = load_stage_ir(a.staging) if (want_lumen or want_flux or a.pcg_out) else None
+    if want_lumen:
+        n_lumen = apply_ue5_lumen(level, a.staging, placement, to_ue, stage_ir)
+        print(f"  ue5 lumen: {n_lumen} point/volume light(s), skylight={'yes' if 'skylight' in level['environment'] else 'no'}")
+    if want_flux and apply_flux_water_hints(level, decor, stage_ir):
+        print("  ue5 water: applied Fluid Flux / ocean parameters from stage_ir.json")
+    if a.pcg_out:
+        n_pcg, cand_path, req_path = export_pcg_candidates(a.pcg_out, name, placement, delta, stage_ir)
+        print(f"  ue5 pcg: {n_pcg} decorator candidate(s) -> {cand_path} ({req_path})")
     with open(a.out, "w") as f:
         json.dump(level, f, indent=2)
         f.write("\n")

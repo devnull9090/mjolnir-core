@@ -13,9 +13,10 @@ use crate::ir::materials::{
     TerrainLayerIr, TextureRef, WaterClassicIr,
 };
 use crate::ir::scene::{
-    AnimationAndDeviceIr, AudioSummaryIr, BspIr, CoordinateContract, DecalSummaryIr, FogIr,
-    FogKind, LightingIr, LightmapEncoding, LumenBridgeHints, ModelIr, PcgScatterHint,
-    PlacementSummaryIr, SkyIr, SunIr, WorldBounds,
+    AnimationAndDeviceIr, AnimationClipHintIr, AudioSummaryIr, BspIr, CoordinateContract,
+    DecalSummaryIr, FogIr, FogKind, LightingIr, LightmapEncoding, LumenBridgeHints,
+    LumenLightHintIr, ModelIr, PcgScatterHint, PhysicsHintIr, PlacementSummaryIr, SkyIr, SunIr,
+    WorldBounds,
 };
 use crate::ir::{RenderTargetMode, StagedLevelIr, IR_FILENAME, IR_SCHEMA_VERSION};
 use crate::Error;
@@ -50,6 +51,32 @@ fn f32_arr3(v: &Value, default: [f32; 3]) -> [f32; 3] {
         .filter(|a| a.len() >= 3)
         .and_then(|a| Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]))
         .unwrap_or(default)
+}
+
+fn clean_rgb(c: [f32; 3]) -> [f32; 3] {
+    [
+        if c[0].is_finite() { c[0].max(0.0) } else { 0.0 },
+        if c[1].is_finite() { c[1].max(0.0) } else { 0.0 },
+        if c[2].is_finite() { c[2].max(0.0) } else { 0.0 },
+    ]
+}
+
+/// CE/H2/H3 object rotation (yaw about Z, then pitch about Y, roll about X),
+/// matching `tools/level/gen_ce_level.py::ce_rotation`.
+fn ce_rotate(rot: [f64; 3], v: [f64; 3]) -> [f64; 3] {
+    let (cy, sy) = (rot[0].cos(), rot[0].sin());
+    let (cp, sp) = (rot[1].cos(), rot[1].sin());
+    let (cr, sr) = (rot[2].cos(), rot[2].sin());
+    // Rz * v
+    let x1 = cy * v[0] - sy * v[1];
+    let y1 = sy * v[0] + cy * v[1];
+    let z1 = v[2];
+    // Ry * (Rz * v)
+    let x2 = cp * x1 - sp * z1;
+    let y2 = y1;
+    let z2 = sp * x1 + cp * z1;
+    // Rx * (Ry * Rz * v)
+    [x2, cr * y2 - sr * z2, sr * y2 + cr * z2]
 }
 
 fn f32_arr4(v: &Value, default: [f32; 4]) -> [f32; 4] {
@@ -223,6 +250,10 @@ fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
                         true,
                     )
                 });
+                // Distinguish explicit `"bump": null` (layer genuinely has no bump in
+                // the per-layer schema) from an absent `"bump"` key (pre-Batch-2 legacy
+                // staging that only recorded a single top-level `bump`).
+                let has_explicit_bump_key = layer.as_object().is_some_and(|o| o.contains_key("bump"));
                 let mut l_bump = layer["bump"].as_str().map(|f| {
                     make_tex_ref(
                         dir,
@@ -232,7 +263,7 @@ fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
                         false,
                     )
                 });
-                if l_bump.is_none() && weightiest == Some(idx as u8) {
+                if !has_explicit_bump_key && l_bump.is_none() && weightiest == Some(idx as u8) {
                     l_bump = bump.clone();
                 }
                 let detail_bump = layer["detail_bump"].as_str().map(|f| {
@@ -697,6 +728,10 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
     let mut model_map: BTreeMap<String, ModelIr> = BTreeMap::new();
     let mut decorator_counts: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut animations = AnimationAndDeviceIr::default();
+    let mut physics = PhysicsHintIr::default();
+    let mut destructible_assets: BTreeSet<String> = BTreeSet::new();
+    let mut lumen_lights: Vec<LumenLightHintIr> = Vec::new();
+    let mut anim_clips: BTreeMap<(String, String, String, bool), usize> = BTreeMap::new();
     let mut lifts_count = 0usize;
     let mut device_group_names: BTreeSet<String> = BTreeSet::new();
 
@@ -708,11 +743,130 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
             lifts_count += 1;
         }
 
-        if entry.get("h2_motion").is_some_and(|v| !v.is_null()) {
+        let has_motion = entry.get("h2_motion").is_some_and(|v| !v.is_null());
+        let has_door = entry.get("h2_door").is_some_and(|v| !v.is_null());
+        let has_physics = entry.get("h2_physics").is_some_and(|v| !v.is_null());
+        let has_damage = entry.get("h2_damage").is_some_and(|v| !v.is_null());
+        let entry_asset = entry["asset"].as_str().unwrap_or("").to_string();
+        let entry_tc = entry["tag_class"].as_str().unwrap_or(&kind).to_string();
+        let entry_skeletal = entry["skeletal"].as_bool().unwrap_or(false);
+
+        if has_motion {
             animations.moving_device_count += 1;
+            physics.moving_machine_count += 1;
+            *anim_clips
+                .entry((entry_asset.clone(), entry_tc.clone(), "device_motion".to_string(), entry_skeletal))
+                .or_insert(0) += 1;
         }
-        if entry.get("h2_door").is_some_and(|v| !v.is_null()) {
+        if has_door {
             animations.door_count += 1;
+            physics.door_count += 1;
+            *anim_clips
+                .entry((entry_asset.clone(), entry_tc.clone(), "device_door".to_string(), entry_skeletal))
+                .or_insert(0) += 1;
+        } else if entry_skeletal && !has_motion && !entry_asset.is_empty() {
+            *anim_clips
+                .entry((entry_asset.clone(), entry_tc.clone(), "skeletal".to_string(), true))
+                .or_insert(0) += 1;
+        }
+        if has_damage {
+            physics.breakable_prop_count += 1;
+            if !entry_asset.is_empty() {
+                destructible_assets.insert(entry_asset.clone());
+            }
+        }
+        if has_physics || entry_tc == "bloc" {
+            physics.rigid_body_prop_count += 1;
+        }
+
+        // Collect placed lights & light volumes as opt-in Lumen point light hints,
+        // honoring real `halo2ue` / `h3::dynamic_light` schemas (`offset` rotated
+        // by `entry.rot`, `color_rgb` / `color_lower_argb[1..4]`, skipping zero-
+        // intensity flare-only markers, and H3 `tag_class == "ltvl"` volumes).
+        if let Some(base_pos) = f64_arr3(&entry["pos"]) {
+            if let Some(lights_arr) = entry["lights"].as_array() {
+                if kind != "sky" {
+                    let rot = f64_arr3(&entry["rot"]).unwrap_or([0.0, 0.0, 0.0]);
+                    for (li, l) in lights_arr.iter().enumerate() {
+                        let explicit_intensity = l["intensity"].as_f64().or_else(|| l["power"].as_f64());
+                        let intensity = match explicit_intensity {
+                            Some(v) if v.is_finite() && v > 0.0 => v as f32,
+                            Some(_) => continue, // flare-only or off light (intensity <= 0)
+                            None => 1.0,
+                        };
+                        let raw_color = l
+                            .get("color_rgb")
+                            .and_then(|v| {
+                                v.as_array()
+                                    .filter(|a| a.len() >= 3)
+                                    .and_then(|a| {
+                                        Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32])
+                                    })
+                            })
+                            .or_else(|| {
+                                l.get("color_lower_argb").and_then(|v| {
+                                    let a = v.as_array()?;
+                                    if a.len() >= 4 {
+                                        Some([a[1].as_f64()? as f32, a[2].as_f64()? as f32, a[3].as_f64()? as f32])
+                                    } else {
+                                        None
+                                    }
+                                })
+                            })
+                            .unwrap_or_else(|| f32_arr3(&l["color"], [1.0, 1.0, 1.0]));
+                        let color = clean_rgb(raw_color);
+                        if color[0] <= 0.0 && color[1] <= 0.0 && color[2] <= 0.0 {
+                            continue;
+                        }
+                        let local_off = f64_arr3(&l["offset"])
+                            .or_else(|| f64_arr3(&l["pos"]))
+                            .unwrap_or([0.0, 0.0, 0.0]);
+                        let world_off = ce_rotate(rot, local_off);
+                        let pos_wu = [
+                            base_pos[0] + world_off[0],
+                            base_pos[1] + world_off[1],
+                            base_pos[2] + world_off[2],
+                        ];
+                        let radius_wu = l["radius"]
+                            .as_f64()
+                            .or_else(|| l["cutoff_distance"].as_f64())
+                            .map(|v| v as f32)
+                            .filter(|v| v.is_finite() && *v > 0.0)
+                            .unwrap_or(4.0);
+                        lumen_lights.push(LumenLightHintIr {
+                            source_name: format!(
+                                "{}_light_{li}",
+                                if entry_asset.is_empty() { &kind } else { &entry_asset }
+                            ),
+                            kind: "placed_light".to_string(),
+                            pos_wu,
+                            color,
+                            intensity,
+                            radius_wu,
+                        });
+                    }
+                }
+            } else if kind == "light_volume" || entry_tc == "ltvl" {
+                let color = clean_rgb(f32_arr3(&entry["color"], [1.0, 0.95, 0.85]));
+                let intensity = f32_at(&entry["intensity"], 1.5);
+                let intensity = if intensity.is_finite() && intensity > 0.0 { intensity } else { 1.5 };
+                let radius_wu = f32_at(&entry["radius"], 3.5);
+                let radius_wu = if radius_wu.is_finite() && radius_wu > 0.0 { radius_wu } else { 3.5 };
+                if color[0] > 0.0 || color[1] > 0.0 || color[2] > 0.0 {
+                    lumen_lights.push(LumenLightHintIr {
+                        source_name: if entry_asset.is_empty() {
+                            format!("light_volume_{}", lumen_lights.len())
+                        } else {
+                            entry_asset.clone()
+                        },
+                        kind: "light_volume".to_string(),
+                        pos_wu: base_pos,
+                        color,
+                        intensity,
+                        radius_wu,
+                    });
+                }
+            }
         }
         // Real H3 `device::stage` attaches `h3_device_groups: {"power": ..., "position": ...}`
         // inside machine/control entries.
@@ -868,6 +1022,17 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         .or_else(|| bsps.first().and_then(|b| b.world_bounds));
 
     let notes = str_list(&manifest["notes"]);
+    physics.destructible_assets = destructible_assets.into_iter().collect();
+    let animation_clips: Vec<AnimationClipHintIr> = anim_clips
+        .into_iter()
+        .map(|((asset, tag_class, motion_kind, skeletal), instance_count)| AnimationClipHintIr {
+            asset,
+            tag_class,
+            skeletal,
+            motion_kind,
+            instance_count,
+        })
+        .collect();
 
     Ok(StagedLevelIr {
         schema_version: IR_SCHEMA_VERSION,
@@ -889,6 +1054,9 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         animations,
         placements,
         audio,
+        physics,
+        lumen_lights,
+        animation_clips,
         notes,
     })
 }
