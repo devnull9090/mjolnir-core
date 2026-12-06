@@ -91,7 +91,8 @@
         "custom_ui.md",
         "h2_cache_format.md",
         "h2_shader_census.md",
-        "h3_cache_format.md"
+        "h3_cache_format.md",
+        "mcc_engine_deltas.md"
       ]
     },
     {

@@ -1,20 +1,22 @@
 //! `mjolnir cache` — read another Halo game's `.map` cache files: which game
-//! and build a map is from, its tags, and the staging directory the
-//! conversion pipeline (tools/level/convert_ce_map.sh) builds a Campaign
-//! Evolved map from.
+//! and build a map is from, its tags, the staging directory the conversion
+//! pipeline (tools/level/convert_ce_map.sh) builds a Campaign Evolved map from,
+//! and multi-game dual-path IR inspection & validation (`stage_ir.json`).
 //!
 //! The pipeline branches on `cache info --field stager`: `halo2ue` for the
 //! Halo 1 PC and Custom Edition builds (HalcyonRing's exporter, unchanged),
-//! `blam-cache` for MCC's Halo 2 (`cache stage`). Every other game is
-//! identified and refused with its name, so a Halo 3 map fails early and says
-//! why rather than half-converting.
+//! `blam-cache` for MCC's Halo 2 and Halo 3 (`cache stage`). Every other game
+//! is identified and its verified header layout and capabilities can be
+//! inspected via `cache inspect`.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use blam_cache::detect::{self, Identity, HEADER_PROBE};
 use blam_cache::h2;
+use blam_cache::ir::{self, MaterialClass, Severity, StagedLevelIr, IR_FILENAME};
 use clap::{Args, Subcommand, ValueEnum};
 
 #[derive(Args)]
@@ -57,23 +59,44 @@ pub enum CacheCommand {
         #[arg(long)]
         all: bool,
     },
-    /// Stage an MCC Halo 2 map for conversion: collision, render geometry,
-    /// materials, textures and placements in the layout halo2ue writes for
-    /// Halo 1 (docs/h2_map_conversion.md).
+    /// Stage an MCC Halo 2 or Halo 3 map for conversion: collision, render
+    /// geometry, materials, textures, placements, and typed `stage_ir.json`
+    /// (docs/h2_map_conversion.md, docs/h3_map_conversion.md, docs/mcc_engine_deltas.md).
     Stage {
-        /// The scenario `.map` (`halo2/h2_maps_win64_dx11/lockout.map`).
+        /// The scenario `.map` (`halo2/h2_maps_win64_dx11/lockout.map` or `halo3/maps/guardian.map`).
         map: PathBuf,
         /// Where to write the staging (created; must not exist yet).
         #[arg(long)]
         out: PathBuf,
-        /// The folder holding `shared.map` and `textures.dat` (default: the
+        /// The folder holding `shared.map` / `textures.dat` (default: the
         /// map's own).
         #[arg(long)]
         resources: Option<PathBuf>,
-        /// Replace `--out` when it is an earlier Halo 2 staging (its
+        /// Replace `--out` when it is an earlier blam-cache staging (its
         /// manifest says so); any other existing folder is still refused.
         #[arg(long)]
         replace: bool,
+    },
+    /// Inspect any classic/MCC `.map` header (layout + engine capabilities) or
+    /// a staged map directory's typed dual-path IR (`stage_ir.json`).
+    Inspect {
+        /// Path to a `.map` cache file or a staged map directory.
+        path: PathBuf,
+        /// Print full structured output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate a staged map directory against cross-game contract invariants
+    /// (coordinate contract, shipped collision materials, asset existence, and IR).
+    Validate {
+        /// Path to a staged map directory.
+        dir: PathBuf,
+        /// Fail on warnings as well as errors (CI / regression gate mode).
+        #[arg(long)]
+        strict: bool,
+        /// Print validation report as JSON.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -82,6 +105,8 @@ pub fn run(a: CacheArgs) -> Result<()> {
         CacheCommand::Info { file, field, json } => info(&file, field, json),
         CacheCommand::Tags { file, group, all } => tags(&file, group.as_deref(), all),
         CacheCommand::Stage { map, out, resources, replace } => stage(&map, &out, resources.as_deref(), replace),
+        CacheCommand::Inspect { path, json } => inspect(&path, json),
+        CacheCommand::Validate { dir, strict, json } => validate(&dir, strict, json),
     }
 }
 
@@ -242,6 +267,191 @@ fn stage(map: &Path, out: &Path, resources: Option<&Path>, replace: bool) -> Res
     println!("  placements {}", counts.join(", "));
     for n in &s.notes {
         println!("  note: {n}");
+    }
+    Ok(())
+}
+
+fn inspect(path: &Path, as_json: bool) -> Result<()> {
+    if path.is_dir() {
+        return inspect_staging(path, as_json);
+    }
+    let len = std::fs::metadata(path)
+        .with_context(|| format!("reading {}", path.display()))?
+        .len();
+    let mut head = Vec::with_capacity(HEADER_PROBE);
+    std::fs::File::open(path)
+        .with_context(|| format!("opening {}", path.display()))?
+        .take(HEADER_PROBE as u64)
+        .read_to_end(&mut head)?;
+    let probe = ir::inspect_header(&head, len).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&probe)?);
+        return Ok(());
+    }
+    println!("{}", path.display());
+    println!("  profile       {} ({})", probe.profile.display_name(), probe.profile.source_slug());
+    println!("  map / build   {} (cache v{}, build {:?})", probe.map_name, probe.version, probe.build_string.as_deref().unwrap_or("-"));
+    if let Some(s) = &probe.scenario {
+        println!("  scenario      {s}");
+    }
+    println!(
+        "  header        {:#x} bytes, file {} bytes{}",
+        probe.header_size,
+        probe.file_size,
+        if probe.compressed { " (compressed)" } else { "" }
+    );
+    if let Some(vb) = probe.virtual_base {
+        println!("  virtual base  {vb:#x}");
+    }
+    if let Some(ih) = probe.index_header_file_offset {
+        let kind = if probe.compressed { "image offset" } else { "file offset" };
+        println!(
+            "  tag index     {kind} {ih:#x} (header {:#x} B, magic @{:+#x})",
+            probe.layout.index_header_size, probe.layout.index_magic_offset
+        );
+    }
+    if !probe.sections.is_empty() {
+        let spans: Vec<String> = probe
+            .sections
+            .iter()
+            .map(|s| format!("{}={:#x} ({:#x})", s.name, s.file_offset, s.size))
+            .collect();
+        println!("  sections      {}", spans.join(", "));
+    }
+    let cap = probe.capabilities;
+    println!(
+        "  subsystems    shaders={:?}, lightmaps={:?}, atmosphere={:?}, audio={:?}, scripts={:?}",
+        cap.shader_family, cap.lightmap_family, cap.atmosphere_family, cap.audio_family, cap.script_family
+    );
+    println!(
+        "  capabilities  terrain_layers={}, instances={}, decorators={}, projected_decals={}, world_sky={}, jmad={}, play_zone={}",
+        cap.max_terrain_layers,
+        cap.supports_instanced_geometry,
+        cap.supports_decorators,
+        cap.supports_projected_decals,
+        cap.supports_world_scale_sky,
+        cap.supports_jmad_codecs,
+        cap.supports_play_zone_resources
+    );
+    println!("  staging       {:?}", cap.staging_status);
+    Ok(())
+}
+
+fn inspect_staging(dir: &Path, as_json: bool) -> Result<()> {
+    let ir_path = dir.join(IR_FILENAME);
+    let (ir_doc, from_sidecar): (StagedLevelIr, bool) = if ir_path.exists() {
+        let bytes = std::fs::read(&ir_path).with_context(|| format!("reading {}", ir_path.display()))?;
+        let parsed = serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", ir_path.display()))?;
+        (parsed, true)
+    } else {
+        (ir::from_legacy_staging(dir).map_err(|e| anyhow::anyhow!("{e}"))?, false)
+    };
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&ir_doc)?);
+        return Ok(());
+    }
+    println!(
+        "{} ({})",
+        dir.display(),
+        if from_sidecar { IR_FILENAME } else { "projected from legacy staging" }
+    );
+    println!("  profile       {} ({})", ir_doc.profile.display_name(), ir_doc.profile.source_slug());
+    println!("  map           {} [{}]", ir_doc.map_name, ir_doc.map_type);
+    if let Some(s) = &ir_doc.scenario {
+        println!("  scenario      {s}");
+    }
+    println!("  render target {:?}", ir_doc.render_target);
+    println!("  bsps / models {} BSP(s), {} model(s)", ir_doc.bsps.len(), ir_doc.models.len());
+
+    let mut class_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut water_flux = 0usize;
+    let mut terrain_layers_with_bump = 0usize;
+    let mut emissives = 0usize;
+    for m in ir_doc.materials.values() {
+        let label = match &m.class {
+            MaterialClass::Unknown(s) => format!("unknown({s})"),
+            other => format!("{other:?}").to_ascii_lowercase(),
+        };
+        *class_counts.entry(label).or_insert(0) += 1;
+        if m.pbr.water_flux.is_some() {
+            water_flux += 1;
+        }
+        if m.pbr.supports_per_layer_terrain_normal {
+            terrain_layers_with_bump += 1;
+        }
+        if m.pbr.emissive_map.is_some() {
+            emissives += 1;
+        }
+    }
+    let summary: Vec<String> = class_counts.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+    println!("  materials     {} total ({})", ir_doc.materials.len(), summary.join(", "));
+    println!(
+        "  ue5 readiness emissive={}, water_flux={}, multi_bump_terrain={}, pcg_decorator_sets={}, lumen_sun={}",
+        emissives,
+        water_flux,
+        terrain_layers_with_bump,
+        ir_doc.pcg_decorators.len(),
+        ir_doc.lighting.lumen.sun_direction_available
+    );
+    println!(
+        "  placements    {} entries, {} starts, {} flags, {} equipment, {} lifts",
+        ir_doc.placements.total_entries,
+        ir_doc.placements.player_starts,
+        ir_doc.placements.netgame_flags,
+        ir_doc.placements.starting_equipment_count,
+        ir_doc.placements.lifts_count
+    );
+    println!(
+        "  decals / anim {} billboard + {} projected decals | {} moving devices, {} doors, {} skeletal models",
+        ir_doc.decals.billboard_quad_count,
+        ir_doc.decals.projected_surface_count,
+        ir_doc.animations.moving_device_count,
+        ir_doc.animations.door_count,
+        ir_doc.animations.skeletal_model_count
+    );
+    println!(
+        "  audio         {} sound(s) (formats: {})",
+        ir_doc.audio.sound_count,
+        if ir_doc.audio.compression_formats.is_empty() {
+            "none".to_string()
+        } else {
+            ir_doc.audio.compression_formats.join(", ")
+        }
+    );
+    Ok(())
+}
+
+fn validate(dir: &Path, strict: bool, as_json: bool) -> Result<()> {
+    let report = ir::validate_staging_dir(dir);
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "{}: {} error(s), {} warning(s) [profile: {}]",
+            dir.display(),
+            report.error_count,
+            report.warning_count,
+            report
+                .profile
+                .map(|p| p.source_slug())
+                .unwrap_or("unknown")
+        );
+        for d in &report.diagnostics {
+            let sev = match d.severity {
+                Severity::Error => "ERROR",
+                Severity::Warning => "WARN ",
+            };
+            println!("  [{sev}] {} ({}): {}", d.code, d.path, d.message);
+        }
+    }
+    if !report.is_ok(strict) {
+        bail!(
+            "validation failed for {} ({} error(s), {} warning(s){})",
+            dir.display(),
+            report.error_count,
+            report.warning_count,
+            if strict { ", --strict" } else { "" }
+        );
     }
     Ok(())
 }

@@ -133,6 +133,7 @@ note's opening, not from a full read.
 | [jmad_format.md](jmad_format.md) | Animation graph frames. |
 | [iostore_packaging.md](iostore_packaging.md) | Getting an edited tag back into the game. |
 | [wwise_audio_format.md](wwise_audio_format.md) | Where the audio lives. |
+| [mcc_engine_deltas.md](mcc_engine_deltas.md) | Multi-game MCC engine deltas (Halo 1 through Halo 4 & H2A MP), unified DLL ABI, verified v13 header/tag-table layouts, and dual-path UE5 conversion IR (`stage_ir.json`). |
 
 ## Facts that keep coming up
 

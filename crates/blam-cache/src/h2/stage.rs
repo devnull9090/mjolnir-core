@@ -1393,6 +1393,7 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
         "notes": summary.notes,
     });
     write_json(&dir.join("manifest.json"), &manifest)?;
+    crate::ir::write_stage_ir(dir)?;
     Ok(summary)
 }
 
