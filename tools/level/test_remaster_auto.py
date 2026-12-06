@@ -255,6 +255,47 @@ class RemasterAutoTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {"MJOLNIR": stem}):
                 self.assertEqual(upgrade.cli_path(), stem + ".exe")
 
+    def test_halo2_zanzibar_inherits_pbr_surfaces_detail_fill_lumen_and_h2_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conv = Path(tmp) / "ZB2"
+            slots = [
+                {
+                    "pattern": "zanzibar_ground_dirt__lm0$",
+                    "material": {
+                        "parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment",
+                        "textures": {"Base": "/Game/MJOLNIR/Maps/ZB2/Textures/T_dirt.T_dirt"},
+                        "scalars": {"Type": 1.0},
+                    },
+                },
+                {
+                    "pattern": "zanzibar_ground_beach__lm0$",
+                    "material": {
+                        "parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment",
+                        "textures": {"Base": "/Game/MJOLNIR/Maps/ZB2/Textures/T_beach.T_beach"},
+                        "scalars": {"Type": 1.0},
+                    },
+                },
+                {
+                    "pattern": "zanzibar_cliff1__lm0$",
+                    "material": {
+                        "parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment",
+                        "textures": {"Base": "/Game/MJOLNIR/Maps/ZB2/Textures/T_cliff.T_cliff"},
+                        "scalars": {"Type": 0.0},
+                    },
+                },
+            ]
+            _write_fake_conversion(conv, "zanzibar", "halo2_mcc", slots, chunk=45500)
+            (conv / "staging" / "materials.json").write_text("{}", encoding="utf-8")
+            cfg = remaster_auto.derive_remaster_config("ZB2", str(conv))
+            self.assertEqual(cfg["_preset"], "ZAN")
+            self.assertEqual(cfg["look"], "LZN")
+            self.assertEqual(cfg["lumen_chunks"], 1000)
+            self.assertEqual(cfg["biome"], "coast")
+            self.assertTrue(cfg.get("structure_surfaces"))
+            self.assertTrue(cfg.get("detail_fill"))
+            self.assertTrue(cfg.get("flux", {}).get("coast"))
+            self.assertTrue(cfg.get("h2_staging", "").endswith("/staging"))
+
     def test_main_lua_lumen_cells_zeroes_ground_and_structure_cliff_fill(self):
         lua = (Path(HERE).parent.parent / "mods" / "MJOLNIRLevelLoader" / "Scripts" / "main.lua").read_text(encoding="utf-8")
         self.assertIn("for _, list in ipairs({ Land.structureMids or {}, Land.groundMids or {} }) do", lua)

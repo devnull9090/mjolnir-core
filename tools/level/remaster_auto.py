@@ -68,6 +68,7 @@ CURATED_VISUAL_KEYS = (
     "sea",
     "structure_metal",
     "structure_surfaces",
+    "detail_fill",
     "instance_swap",
     "hide_materials",
     "indoor",
@@ -592,6 +593,18 @@ def derive_remaster_config(
     m["conversion"] = conv_abs
     m["level"] = level_file
     m["sbsp"] = sbsp_file
+    if source_game == "halo2_mcc" and (Path(conversion_dir) / "staging" / "materials.json").is_file():
+        m["h2_staging"] = os.path.abspath(os.path.join(conversion_dir, "staging")).replace("\\", "/")
+    if m.get("detail_fill") and spec.get("textures"):
+        known_tex = {
+            str(t.get("name") if isinstance(t, dict) else t).rsplit("/", 1)[-1].split(".")[0].lower()
+            for t in spec.get("textures") or []
+        }
+        kept_fill = [r for r in m["detail_fill"] if str(r.get("detail") or "").lower() in known_tex]
+        if kept_fill:
+            m["detail_fill"] = kept_fill
+        else:
+            m.pop("detail_fill", None)
     m["map_mesh_chunk"] = bool(map_mesh_chunk) and not m.get("indoor")
 
     if not m.get("indoor"):
