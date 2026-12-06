@@ -43,11 +43,18 @@
       "productName": "MJOLNIR Code Mods",
       "version": "0.66.0",
       "tag": "mods-v0.66.0",
-      "title": "Levitating pickups float again",
-      "date": "2026-12-03",
-      "summary": "Weapons and powerups that Halo 1 and Halo 2 float in the air now stay where the map puts them instead of falling at the start.",
-      "body": "### Fixed\n\n- **Levitating pickups fell as the match started** (MJOLNIRLobby 0.40.0,\n  #535). Halo 1 and Halo 2 hang some weapons and powerups in the air, such\n  as Battle Creek's camouflage and Zanzibar's SMG. In our maps every one of them fell when the match began, and\n  Zanzibar's SMG fell through a gap and out of the world. They now float\n  where the map puts them, and each respawn floats again. You pick one up as\n  usual. Dropped, or left by a player who dies, it falls like any other\n  weapon.\n- A Forge layout you saved keeps the physics it was saved with.",
+      "title": "Halo 3 maps, a new Forge menu, and pickups that float again",
+      "date": "2026-12-05",
+      "summary": "The Level Loader runs the first converted Halo 3 maps (Guardian and Valhalla), Forge gets an object browser and inspector, and floating weapons and powerups stay where the map puts them.",
+      "body": "### Added\n\n- **Halo 3 maps** (MJOLNIRLevelLoader 0.23.2). Guardian and Valhalla,\n  converted from the Master Chief Collection, are on the hub as the first\n  two. They need this release and CE runtime 1.31.1. Weapons, players and\n  vehicles are lit from the map's own lightmap, and you start with what the\n  map's tags say: an assault rifle and two frag grenades. These maps are\n  new and rough in places: Valhalla's sea is grey, and a rifle can look\n  too bright in direct sun.\n- **Forge: an object browser and an inspector** (MJOLNIRForge 0.5.0). Pick\n  what to create from a browser, edit the selected object in an inspector,\n  see a boundary's shape in the world before you place it, and do all of it\n  from a controller.\n\n### Fixed\n\n- **Levitating pickups fell as the match started** (MJOLNIRLobby 0.40.0,\n  #535). Halo 1 and Halo 2 hang some weapons and powerups in the air, such\n  as Battle Creek's camouflage and Zanzibar's SMG. In our maps every one of them fell when the match began, and\n  Zanzibar's SMG fell through a gap and out of the world. They now float\n  where the map puts them, and each respawn floats again. You pick one up as\n  usual. Dropped, or left by a player who dies, it falls like any other\n  weapon.\n- A Forge layout you saved keeps the physics it was saved with.",
       "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Halo 3 maps (MJOLNIRLevelLoader 0.23.2). Guardian and Valhalla, converted from the Master Chief Collection, are on the hub as the first two. They need this release and CE runtime 1.31.1. Weapons, players and vehicles are lit from the map's own lightmap, and you start with what the map's tags say: an assault rifle and two frag grenades. These maps are new and rough in places: Valhalla's sea is grey, and a rifle can look too bright in direct sun.",
+            "Forge: an object browser and an inspector (MJOLNIRForge 0.5.0). Pick what to create from a browser, edit the selected object in an inspector, see a boundary's shape in the world before you place it, and do all of it from a controller."
+          ]
+        },
         {
           "heading": "Fixed",
           "items": [

@@ -520,6 +520,13 @@ pub struct Shader {
     /// the `alpha_test` option is the test).
     pub blend_mode: u32,
     pub flags: u32,
+    /// The render method's own flags (root +0x34, u16) and atmosphere
+    /// setting (+0x38, an index into the `skya` tag's settings): with bit 1
+    /// the surface is drawn through that setting instead of the view's,
+    /// with bit 0 through none. Sky shaders set them (riverworld's dome
+    /// and clouds name `haze_skydome`, its sun ring none).
+    pub method_flags: u16,
+    pub atmosphere: i32,
     /// The animated parameters the compiled passes route to real constants.
     pub animations: Vec<Animation>,
 }
@@ -686,6 +693,8 @@ pub fn render_method(root: Struct<'_>, group: &str, name: &str) -> Option<Shader
         materials,
         blend_mode: compiled.u32(0x68),
         flags: compiled.u32(0x6C),
+        method_flags: root.u16(0x34),
+        atmosphere: root.u32(0x38) as i32,
         animations,
     })
 }

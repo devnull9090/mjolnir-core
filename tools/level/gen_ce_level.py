@@ -345,15 +345,91 @@ H3_TARGET_RANGE = (-6.0, -2.0)
 # camera that adapts has to meter that scene, so the masters' light
 # (h3_display_gain) and the brightness bounds go up by the same factor.
 H3_LIGHT_SCALE = 256.0
-# What the loader scales Unreal's own sun and sky light by on a Halo 3 map
-# (`environment.light_scale`), which is what lights a weapon in hand, a
-# player or a vehicle. At the masters' 256 the assault rifle drew white on
+# What the loader scales Unreal's own sun by on a Halo 3 map
+# (`environment.light_scale`), which with the sky light (H3_SKYLIGHT) is
+# what lights a weapon in hand, a player or a vehicle. At the masters' 256 the assault rifle drew white on
 # Sandbox and on Guardian. Set by eye on those two maps (Sandbox's rifle
 # drew dark gunmetal at 25 and light at 40; Guardian's, lit mostly by the
 # sky light, needed 10) and not measured against MCC: the right source is
 # the light the lightmap holds where the player stands, which is not
 # staged for Unreal's lights yet.
 H3_UNREAL_LIGHT_SCALE = 16.0
+# The sky light on a Halo 3 map when its lightmap's probes are not staged:
+# one capture of the level's own sky, which is a mesh the masters draw in
+# the light scale's frame already, at the strength it draws (`physical`:
+# not scaled again). The loader's default, a real-time capture, sees only
+# Unreal's height fog (the map's haze) and was scaled 48 times: a rifle in
+# hand drew mint green on Guardian and white on Valhalla, a Banshee glowed.
+H3_SKYLIGHT = {"intensity": 1.0, "physical": True, "realtime": False, "recapture_after_load": True}
+# The masters' cube of one white (build_ce_materials.py), which h3_skylight
+# colours.
+# The share of a Halo 3 map's sky light let through whatever Lumen finds in
+# the way (post.sky_leak), beside the share it traces: one to one, so a place
+# Lumen finds closed in takes half of what open ground does. Traced alone, the
+# sky light reached nothing under a roof and a weapon there drew black beside
+# lit walls (Guardian's lower rooms, 2026-12-05); the probes there are not
+# black. Unreal adds the let-through share to the traced one, so the cube is
+# set to the probes' light over one plus this.
+H3_SKY_LEAK = 1.0
+H3_WHITE_CUBE = "/Game/MJOLNIR/CE/T_CE_WhiteCube.T_CE_WhiteCube"
+
+
+def h3_skylight(staging):
+    """A Halo 3 map's sky light: the light its lightmap holds, which is
+    what the engine lights a weapon in hand, a player and a vehicle by (the
+    probe of the surface under them), as the mean of the atlas's probes.
+
+    Each probe's irradiance on a face looking up and on one looking down
+    (merge_ce_scene.py h3_object_lighting's `irradiance`, the same bands)
+    is averaged over the atlas. A surface the masters draw shows 0.6 of
+    its irradiance times its colour, in the light scale's frame
+    (H3_LIGHT_SCALE), so a sky of one radiance over the upper half, 0.6 x
+    the upward mean x the scale, lights an Unreal surface facing up as the
+    masters would, and the lower half likewise from the downward mean
+    (`below`, as a share of the upper). The sky light is the masters'
+    white cube in those colours (`cubemap`: `texture`, `intensity`,
+    `color`, `below`; the loader's environment.skylight). It is one light for the whole level, split
+    by H3_SKY_LEAK between what Lumen traces and what it lets into closed
+    places: open ground takes the probes' mean, a closed room half of it,
+    whatever the probes there hold. H3_SKYLIGHT where no probes are
+    staged."""
+    try:
+        import numpy as np
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from merge_ce_scene import h3_probes
+        probes = h3_probes(staging) if staging else None
+    except ImportError:
+        probes = None
+    if probes is None:
+        return dict(H3_SKYLIGHT)
+    p = np.array(probes, dtype=np.float64).reshape(-1, 5, 3)
+    p = p[np.isfinite(p).all(axis=(1, 2))]
+    if not len(p):
+        return dict(H3_SKYLIGHT)
+    y0, y1 = 0.282095, 0.488603
+    # The probe's linear band along Halo's up, and the dominant light's
+    # direction, as h3_object_lighting reads them.
+    lin = np.stack([-p[:, 3], -p[:, 1], p[:, 2]], axis=1)
+    d = lin @ np.array([0.2126, 0.7152, 0.0722])
+    length = np.linalg.norm(d, axis=1)
+    cz = np.where(length > 1e-6, d[:, 2] / np.maximum(length, 1e-6), 1.0)
+    quad = (5.0 / 16.0 * (3.0 * cz * cz - 1.0) / 2.0)[:, None] * p[:, 4]
+
+    def mean(sign):
+        return np.maximum(math.pi * y0 * p[:, 0] + sign * 2.0 * math.pi / 3.0 * y1 * lin[:, 2] + quad, 0.0).mean(axis=0)
+
+    up, down = mean(1.0), mean(-1.0)
+    radiance = 0.6 * up * H3_LIGHT_SCALE
+    peak = float(radiance.max())
+    if peak <= 0.0:
+        return dict(H3_SKYLIGHT)
+    # H3_SKYLIGHT's keys stay beside the cube: a loader that does not know
+    # `cubemap`, or a runtime pack without the cube, captures the sky as it
+    # draws.
+    return {**H3_SKYLIGHT,
+            "cubemap": {"texture": H3_WHITE_CUBE, "intensity": round(peak / (1.0 + H3_SKY_LEAK), 3),
+                        "color": [round(float(c), 4) for c in radiance / peak],
+                        "below": [round(float(dn / u), 4) if u > 1e-6 else 0.0 for dn, u in zip(down, up)]}}
 
 
 def h3_exposure(placement):
@@ -451,7 +527,92 @@ H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
 H3_HAZE_GAIN = math.pi / H3_EXPOSURE
 
 
-def h3_haze(placement, to_ue, sun_intensity=8.0):
+def flux_sea(decor):
+    """The level's `flux` for a sea (build_terrain_meshes.py --sea: the decor
+    entry carrying `flux_sea`, the sea's level in glTF metres and the
+    rectangle it covers), or None: Fluid Flux's coast over the sea's
+    rectangle (the loader's Effects.fluxCoast, as the remasters' seas are
+    drawn, upgrade_ce_map.flux_coast), the level's terrain as the ground its
+    shore is found on, and the sea's own mesh hidden once the coast is up.
+    A glTF metre is 100 cm here, x and z the level's X and Y. The domain's
+    cells are the remasters' 100 cm, its size a multiple of 32 cells as
+    theirs."""
+    sea = next((d for d in decor if isinstance(d, dict) and d.get("flux_sea")), None)
+    if not sea:
+        return None
+    k = sea.pop("flux_sea")
+    ground = [d["id"] for d in decor if isinstance(d, dict) and str(d.get("mesh", "")).endswith("_Terrain")]
+    if not ground:
+        return None
+    x0, y0, x1, y1 = [v * 100.0 for v in k["rect"]]
+    cell = 100
+    res = [int(math.ceil((x1 - x0) / cell / 32.0)) * 32, int(math.ceil((y1 - y0) / cell / 32.0)) * 32]
+    coast = {"centre": [round((x0 + x1) / 2), round((y0 + y1) / 2)], "res": res, "cell": cell,
+             "water": round(k["level"] * 100.0, 1), "floor": {}, "seabed": False}
+    if k.get("wave_height") is not None:
+        # The swell as tall as the water shader's waves (a world unit is
+        # 304.8 cm), not the loader's open-ocean default.
+        coast["swell"] = round(k["wave_height"] * 304.8, 1)
+    return {"coast": coast, "ground": ground, "hide": [sea["id"]]}
+
+
+def h3_sky_atmosphere(staging, placement, spec_path, bounds):
+    """How far from the eye the level's own haze may reach (cm) when the
+    sky's surfaces are drawn through atmosphere settings of their own, or
+    None when none is.
+
+    A Halo 3 sky shader can name its own `skya` setting (riverworld's dome
+    and clouds: a thicker air than the level's), and the masters scatter
+    that setting's light in front of each such surface themselves
+    (ce_material_spec.py's H3Atm vectors). Unreal's height fog, which is the
+    level's setting, must then stop short of the sky or it is fogged twice:
+    it is cut off at the nearest the sky's model comes to the level's box
+    (`bounds`, world units), which no surface of the level is further from
+    the eye than unless the sky comes closer than the level is wide (then
+    there is no such distance and the haze is left as it was)."""
+    import numpy as np
+    try:
+        spec = json.load(open(spec_path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    mats = spec.get("materials", spec) if isinstance(spec, dict) else spec
+    mats = mats.values() if isinstance(mats, dict) else mats
+    if not any(isinstance(m, dict) and (m.get("vectors") or {}).get("H3Atm6") for m in mats):
+        return None
+    sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+    if not sky or not sky.get("model") or not bounds:
+        return None
+    sky["h3_sky_atmosphere"] = True
+    path = os.path.join(staging, sky["model"])
+    try:
+        g = json.load(open(path, encoding="utf-8"))
+        buffers = [open(os.path.join(os.path.dirname(path), b["uri"]), "rb").read() for b in g["buffers"]]
+    except (OSError, ValueError, KeyError):
+        return None
+    lo, hi = np.array(bounds["min"][:2]), np.array(bounds["max"][:2])
+    nearest = None
+    for mesh in g.get("meshes", []):
+        for prim in mesh["primitives"]:
+            acc = g["accessors"][prim["attributes"]["POSITION"]]
+            view = g["bufferViews"][acc["bufferView"]]
+            at = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+            stride = view.get("byteStride") or 12
+            raw = np.frombuffer(buffers[view["buffer"]], dtype=np.uint8, count=(acc["count"] - 1) * stride + 12, offset=at)
+            p = np.lib.stride_tricks.as_strided(raw, (acc["count"], 12), (stride, 1)).copy().view("<f4").reshape(-1, 3)
+            # glTF's axes to Halo's: (x, -z, y).
+            xy = np.stack([p[:, 0], -p[:, 2]], axis=1)
+            gap = np.maximum(np.maximum(lo - xy, xy - hi), 0.0)
+            d = float(np.sqrt((gap ** 2).sum(axis=1) + np.maximum(p[:, 1] - bounds["max"][2], 0.0) ** 2).min())
+            nearest = d if nearest is None else min(nearest, d)
+    wide = float(np.linalg.norm(hi - lo))
+    if nearest is None or nearest <= wide:
+        print(f"  the sky comes within {nearest} world units of a level {wide:.0f} wide: its haze is not cut off",
+              file=sys.stderr)
+        return None
+    return round(nearest * WU_CM, 1)
+
+
+def h3_haze(placement, to_ue, sun_intensity=8.0, cutoff=None):
     """A Halo 3 atmosphere (`skya`, the sky entry's `h3_atmosphere`) as
     `environment.haze`, or None.
 
@@ -521,7 +682,9 @@ def h3_haze(placement, to_ue, sun_intensity=8.0):
         "density": mie_density, "falloff": mie_falloff, "height": round(sea_cm, 1),
         "second": {"density": ray_density, "falloff": ray_falloff, "height": round(sea_cm, 1)},
         "start": round(max(fog.get("start_distance", 0.0), 0.0) * WU_CM, 1),
-        "cutoff": 0, "max_opacity": round(fog.get("max_density", 0.95), 3),
+        # Short of a sky drawn through its own atmosphere settings
+        # (h3_sky_atmosphere).
+        "cutoff": cutoff or 0, "max_opacity": round(fog.get("max_density", 0.95), 3),
         "sun": [round(c, 6) for c in glow] + [exponent, 0.0],
         # The lobe is in the fog colour's units: the loader divides out the
         # sun light's intensity, which Unreal multiplies it by.
@@ -720,6 +883,11 @@ def starting_kits(entries, halo2, resolve, trait_weapons, grenades=STARTING_GREN
                 continue
             best = max(items, key=lambda i: i.get("weight", 0.0))
             kind = resolve("weapons", norm(best["asset"]))
+            if not kind:
+                # Said aloud: the player would otherwise spawn without it
+                # and nothing would show why.
+                print(f"starting equipment: {best['asset']} has no weapon of this game's "
+                      "(the tag map's weapons); the kit is left without it", file=sys.stderr)
             if kind and kind not in weapons:
                 weapons.append(kind)
         weapons = weapons[:2]
@@ -728,6 +896,9 @@ def starting_kits(entries, halo2, resolve, trait_weapons, grenades=STARTING_GREN
             frag, plasma = 0, 0
         if e.get("plasma_grenades"):
             frag, plasma = 0, plasma + frag
+        if isinstance(e.get("h3_grenades"), list) and len(e["h3_grenades"]) >= 2:
+            # A Halo 3 starting profile counts each kind itself.
+            frag, plasma = int(e["h3_grenades"][0]), int(e["h3_grenades"][1])
         kits.append({"families": sorted(families), "weapons": weapons,
                      "frag_grenades": frag, "plasma_grenades": plasma})
     left = all_families(halo2) - taken
@@ -1682,7 +1853,7 @@ def sky_and_weather(placement, staging, to_ue=None):
     # (`sky_dome`): that is the sky as seen, atmosphere and all, and an
     # opaque fog in front of it hid it and every layer before it.
     if (sky and fog.get("color") and fog.get("max_density", 0) > 0
-            and (halo2_opaque or (fog.get("fogs_sky") and not sky.get("sky_dome"))
+            and (halo2_opaque or (fog.get("fogs_sky") and not sky.get("sky_dome") and not sky.get("h3_sky_atmosphere"))
                  or (not sky.get("model") and cefog.get("sky_clusters", 0) > 0))):
         out["sky_fog"] = {"color": [round(srgb_to_linear(c), 6) for c in fog["color"]],
                           "start": round(fog.get("opaque_distance", 0.0) * WU_CM, 1)}
@@ -2588,6 +2759,11 @@ def main():
 
     titles = {"halo2_mcc": H2_TITLES, "halo3_mcc": H3_TITLES}.get(source, STOCK_TITLES)
     title = a.title or titles.get(name, name)
+    flux = flux_sea(decor)
+    sky_cutoff = None
+    if source == "halo3_mcc":
+        spec_path = os.path.join(os.path.dirname(os.path.abspath(a.transform)), "materials.spec.json")
+        sky_cutoff = h3_sky_atmosphere(a.staging, placement, spec_path, t.get("world_bounds"))
     level = {
         "schema_version": 1,
         "name": name,
@@ -2623,15 +2799,19 @@ def main():
                         **sky_and_weather(placement, a.staging, to_ue),
                         **({"haze": fill} if (fill := h2_fog_fill(a.staging, to_ue) if source in CACHE_STAGED else None)
                            else {}),
-                        **({"haze": h3} if (h3 := h3_haze(placement, to_ue, (env.get("sun") or {}).get("intensity", 8.0)))
+                        **({"haze": h3} if (h3 := h3_haze(placement, to_ue, (env.get("sun") or {}).get("intensity", 8.0),
+                                                           sky_cutoff))
                            else {}),
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
-                        **({"light_scale": H3_UNREAL_LIGHT_SCALE} if source == "halo3_mcc" else {}),
+                        **({"light_scale": H3_UNREAL_LIGHT_SCALE, "skylight": (h3_sky := h3_skylight(a.staging))}
+                           if source == "halo3_mcc" else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,
                                  "manual_exposure": True, "exposure_bias": 0.0, "local_exposure": 1.0,
                                  **({**H3_DISPLAY, **h3_exposure(placement)} if source == "halo3_mcc" else {}),
-                                 **(h3_bloom(placement) if source == "halo3_mcc" else {})}},
+                                 **(h3_bloom(placement) if source == "halo3_mcc" else {}),
+                                 **({"sky_leak": H3_SKY_LEAK}
+                                    if source == "halo3_mcc" and "cubemap" in h3_sky else {})}},
         "blam": {
             "clear": ({**blank["blam"]["clear"],
                        "blocks": blank["blam"]["clear"].get("blocks", []) + CANVAS_MISSION_BLOCKS}
@@ -2663,6 +2843,10 @@ def main():
         "markers": markers,
         "decor": decor,
     }
+    if flux:
+        level["flux"] = flux
+        print(f"  sea: Fluid Flux coast {flux['coast']['res']} at {flux['coast']['cell']} cm, water at "
+              f"{flux['coast']['water']} cm, over {flux['hide']}")
     if h3:
         # The haze fogs the opaque surfaces now; their masters' own fog
         # would take them twice. Transparent ones keep theirs (Unreal's fog

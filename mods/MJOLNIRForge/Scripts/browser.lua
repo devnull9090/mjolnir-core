@@ -375,17 +375,17 @@ function Browser.new(opts)
         return cats
     end
 
-    function self:isOpen()
+    function self:isOpen()  -- luacheck: ignore 431
         return self.openState
     end
 
-    function self:open(state, palette)
+    function self:open(state, palette)  -- luacheck: ignore 431
         syncFromSelected(state, palette)
         self.openState = true
         play("Open")
     end
 
-    function self:close(silent)
+    function self:close(silent)  -- luacheck: ignore 431
         -- Never touch UMG widgets here: close() may run off the game thread
         -- from RegisterKeyBind; sync() collapses the widget on the game thread.
         local was = self.openState
@@ -393,11 +393,11 @@ function Browser.new(opts)
         if was and not silent then play("Back") end
     end
 
-    function self:toggle(state, palette)
+    function self:toggle(state, palette)  -- luacheck: ignore 431
         if self.openState then self:close() else self:open(state, palette) end
     end
 
-    function self:currentSelection(palette)
+    function self:currentSelection(palette)  -- luacheck: ignore 431
         local cats = Browser.buildCategories(palette, hudMod)
         if #cats == 0 then return nil, nil, cats end
         self.catIndex = clamp(self.catIndex, 1, #cats)
@@ -418,7 +418,7 @@ function Browser.new(opts)
         return false
     end
 
-    function self:handleInput(action, state, palette, native)
+    function self:handleInput(action, state, palette, native)  -- luacheck: ignore 431
         state = state or {}
         if action == "toggle" then
             if state.forge == "1" and state.player ~= "-1" then
@@ -491,7 +491,7 @@ function Browser.new(opts)
         return false
     end
 
-    function self:buildView(state, palette, keys)
+    function self:buildView(state, palette, keys)  -- luacheck: ignore 431
         state = state or {}
         keys = keys or {}
         local cat, item, cats = self:currentSelection(palette)
@@ -583,7 +583,7 @@ function Browser.new(opts)
             { action = "ui_secondary", text = "INSPECTOR" },
             { action = "ui_cancel",    text = "CLOSE" },
         }
-        local footerPrompts, footerText = {}, ""
+        local footerPrompts, footerText = {}, ""  -- luacheck: ignore 311
         if Theme and Theme.footerPrompts then
             footerPrompts, footerText = Theme.footerPrompts(footerSpecs, mode, preset, keys)
         else
@@ -613,7 +613,7 @@ function Browser.new(opts)
         }, flatLines
     end
 
-    function self:sync(state, palette, keys)
+    function self:sync(state, palette, keys)  -- luacheck: ignore 431
         state = state or {}
         if state.forge ~= "1" or state.player == "-1" then
             if self.openState then self:close(true) end

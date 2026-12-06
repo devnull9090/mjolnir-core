@@ -147,6 +147,22 @@ effects) come down to their designed strength next to it. At scale 1 a
 Warthog headlight was 160 times the sun and turned whatever it reached white.
 `mjolnir_light_scale <k>` tries a value live; `default` hands it back to the file.
 
+`skylight` takes more than `intensity`. `color` tints it. `physical: true`
+leaves the intensity as written (not multiplied by the light scale), for a
+sky that already draws in the scale's frame. `realtime: false` makes it one
+capture of the scene in place of the real-time capture, which holds only the
+atmosphere, clouds and height fog; `recapture_after_load: true` takes that
+capture once the level is dressed. `cubemap` (`texture`, `intensity`, `color`,
+`below`) names a cube texture to use in place of any capture, at its own
+strength and colour, with `below` the lower half's one colour as a share of
+the upper's: a Halo 3 map names the masters' white cube and colours it from
+its lightmap (docs/h3_map_conversion.md), since the level's own surfaces take
+no sky light and the game's weapons, players and vehicles take all of theirs
+from it. The keys beside `cubemap` are what a loader older than 0.23.2, or a
+runtime pack without the cube, lights by. Such a level also sets
+`post.sky_leak` to 1, past the range below: half its sky light is traced and
+half let through, so a closed room is not black.
+
 `post.auto_exposure` replaces the fixed exposure with Unreal's own auto
 exposure: `min_brightness` and `max_brightness` (EV100, the range the metered
 brightness is held in), `bias`, and optionally `speed_up` and `speed_down`.

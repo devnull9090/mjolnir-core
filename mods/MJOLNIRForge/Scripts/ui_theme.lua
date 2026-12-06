@@ -523,7 +523,7 @@ function Theme.builder(tree, prefix)
         track:SetContent(hbox)
         local root = self:sized(track, trackWidth, h)
         local bar = { root = root, fill = fill, fillSize = fillSize, width = trackWidth }
-        function bar:set(ratio, color)
+        function bar:set(ratio, color)  -- luacheck: ignore 432
             local p = math.max(0, math.min(1, tonumber(ratio) or 0))
             local w = math.floor(self.width * p + 0.5)
             pcall(function() self.fillSize:SetWidthOverride(w) end)

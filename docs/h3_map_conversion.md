@@ -441,6 +441,47 @@ file format is in [h3_cache_format.md](h3_cache_format.md).
   game. With the haze on, the CE environment materials are not fogged a
   second time. On Sandbox it gives the sandstorm the map has in MCC, where
   the old `outdoor_fog` drew nothing near the players.
+- **A sky shader's own atmosphere.** A render method carries flags (root
+  +0x34, u16) and an atmosphere setting index (+0x38) of its own: with bit 1
+  the engine draws the surface through that `skya` setting instead of the
+  view's, with bit 0 through none. Sky shaders use them. Valhalla's dome,
+  clouds and far mountains name setting 1 (`haze_skydome`: Rayleigh
+  multiplier 0.14 where the level's `haze_level` has 0.05, no distance
+  bias), its ring setting 3 and its sun ring none; the dome's own colour is
+  a night sky of stars (a constant near-black blue), and the day's blue is
+  all scattered light. Guardian's sky shaders set neither bit; one of
+  Sandbox's (`distant_sand`) names its `sand` setting.
+  The stager writes the choice in a shader's summary (`h3_atmosphere`:
+  `setting`, or `off`) and every setting's constants in the sky entry's
+  `h3_atmospheres`. `ce_material_spec.py` (`h3_atmosphere_vectors`) hands a
+  sky material that names a setting the seven constants the engine packs
+  (`H3Atm0-6`), and the environment and transparent masters work the
+  scattering out per pixel (`H3_ATMOSPHERE` in `build_ce_materials.py`) as
+  MCC's compiled vertex shaders do. With d the distance to the eye plus the
+  bias (never over the maximum thickness), h the heights of the eye and of
+  the surface over the sea level and H a height scale, the path through a
+  gas is d H (e^(-h_surface / H) - e^(-h_eye / H)) / (h_eye - h_surface).
+  The surface's colour is left times E = e^(-(Rayleigh coefficient x its
+  path + Mie coefficient x its path)), and the air adds (Rayleigh colour
+  term (1 + cos^2) + Mie colour term (1 - g^2) (1 + g + 2 g cos)^-1.5) x the
+  sun's colour / the summed coefficients x (1 - E), cos between the ray to
+  the eye and the direction to the sun. The setting's sun (flag bit 1) is
+  its colour brought to its intensity as luminance, at (sin pitch cos yaw,
+  sin pitch sin yaw, cos pitch); a setting without the bit takes the sky
+  model's last light, which is not read, and such a surface keeps the fog
+  it had. An alpha-blended surface is dimmed and lit like an opaque one;
+  an additive one is only dimmed (assumed, not read from a pixel shader).
+  In our frame a unit of Halo 3 radiance is 0.6 pi (a surface of albedo a
+  under irradiance E is a E / pi there and 0.6 a E here).
+  A dome that names a setting keeps its shader's colour instead of the
+  sky light's samples (see Sky light). The level's own haze is Unreal's
+  height fog, which would fog such a sky a second time, so
+  `gen_ce_level.py` (`h3_sky_atmosphere`) cuts it off at the nearest the
+  sky's model comes to the level's box (Valhalla: its wisps, about 800
+  world units out). Sky surfaces that set neither bit are still drawn as
+  before (the level's fog at the sky's density); drawing them through the
+  view's setting the same way is the end state, and Guardian is unchanged
+  until then.
 - **Lifts.** Man cannons, lifts and other pushing phantoms
   (`crates/blam-cache/src/h3/phantom.rs`) in the Halo 2 `lifts`
   vocabulary: the shapes whose physics model material names a phantom type
@@ -801,6 +842,35 @@ test.
   `wave_slope_array` (r8g8 signed) made a normal map (`n = normalize(-sx,
   -sy, 1)`, the slopes taken about their mean: as decoded they average about
   +0.5 on both axes), under the Halo 2 water's two ripple layers.
+- **A sea** (`build_terrain_meshes.py --sea`, which `convert_ce_map.sh`
+  passes for a Halo 3 map): the water's triangles lying flat at its lowest
+  level (within 5 cm; riverworld's sea is authored 2 cm uneven) become a
+  mesh of their own, `SM_<map>_Sea`, and the rest (riverworld's stream and
+  the ramp it runs down) stay `SM_<map>_Water`. The sea's decor entry
+  carries its level and rectangle, and `gen_ce_level.py` writes the level's
+  `flux` from them: a Fluid Flux coast over the rectangle in 100 cm cells
+  (the size rounded up to 32 cells), the terrain mesh as the ground its
+  shore is found on, and the sea's own mesh hidden once the coast is up
+  (it draws if Flux does not load). The swell's height is the tag's:
+  MCC's water vertex shader moves a vertex by each of the displacement
+  array's two layers, a sample about its middle times the displacement
+  range, one layer times `wave_height` and the other `wave_height_aux`,
+  over the root of the array's two tilings, so the surface rises at most
+  `displacement_range_z (wave_height + wave_height_aux) /
+  sqrt(tiling_x tiling_y)` world units (riverworld: 0.3 x 1.1 / sqrt(3)
+  = 0.19 wu, 58 cm; Flux's own default is an open ocean's 140 cm). The
+  shader scales that down again by a factor per vertex (the global shape
+  paint and the damping with distance), which is not applied: the swell
+  is the tag's most, and still rougher than MCC's bay. A map whose water
+  has no flat lowest part gets no `flux`.
+  Still open: which part is the sea is found from the geometry (the tags
+  have no field for it), so a map whose only water is one flat pond would
+  get a coast, and no second map with a sea has been built; Flux's water
+  colour is its own, not the tag's `water_diffuse` and
+  `watercolor_texture`; and the water left as a mesh (riverworld's stream)
+  is the reflection alone, added to the frame, which over a dark
+  environment map is next to nothing: MCC's has the water's own colour by
+  its depth, which is not drawn.
 - **Linear colour textures.** A bitmap whose curve (image byte 0x15) is 3,
   linear, and whose texture is not sRGB holds linear light. Halo 3 samples
   it with no gamma decode, and multiplies a detail map by 2^2.2, so such a
@@ -829,19 +899,25 @@ test.
   Unreal's own levels Sandbox's wall micro detail, a 22 cm repeat, kept its
   variation at a distance and drew as a grid of dots. Measure a map's
   bitmaps with `examples/h3_mip_fade.rs`.
-- **Terrain** (`rmtr`) → `shad` of CE's blended type (1), which draws its
-  primary detail where the base's alpha is high and its secondary where it
-  is low. The blend map's red, green, blue and alpha weigh materials 0-3
-  (checked: a material that is off has its channel at 0 over the whole map;
-  alpha reads 1 when material 3 is off). The two materials with the most
-  weight become the details (each its detail map, or its base map where the
-  detail is unset), and the base is a copy of the blend map
-  (`<blend>__blend<a><b>...png`): alpha the first's share of the two, colour
-  50% grey (neutral under CE's double multiply) where the two drawn
-  materials lie and a left-out material's mean base colour under its own,
-  times `global_albedo_tint`. When the first material has both a base and
-  a detail map, the detail map is CE's micro detail at its own scale. A stand-in blend map (50% grey) weighs them evenly.
-  A terrain with one material draws its base with its detail as CE's.
+- **Terrain** (`rmtr`) → `shad` on its own master,
+  `M_CE_EnvironmentTerrain`, which draws all four materials. The blend
+  map's red, green, blue and alpha weigh materials 0-3 (checked: a material
+  that is off has its channel at 0 over the whole map; alpha reads 1 when
+  material 3 is off). MCC's compiled terrain shader divides the weights of
+  the materials that are on by their sum, multiplies each material's base
+  map by its detail map (times 4.59479, the detail's neutral grey brought
+  to 1), each at its own scale, and adds them up; the master does the same
+  in linear light, times `global_albedo_tint`, and hands the result to the
+  environment's lighting as its base. The stager lists the materials in
+  the summary's `h3_terrain` (`layers`: `on`, `base`, `detail`, their
+  scales against the blend map's, `specular`), and
+  `tools/level/ce_material_spec.py` turns them into the master's `Layer0-3`
+  and `Detail0-3` textures and `TerrainOn`, `TerrainHasBase`,
+  `TerrainHasDetail`, `TerrainSpec` and `TerrainTint` vectors. The bump is
+  the weightiest material's. Before this only the two weightiest materials
+  were drawn, as CE's two details: Valhalla's ground, whose four are grass
+  over dirt, grass, snow over rock and cliff rock, came out as bare dirt
+  (2026-12-05; with all four the grass, dirt and rock lie where MCC's do).
   A terrain reflects only through its `diffuse_plus_specular` materials: the
   per-pixel reflection is scaled by the largest of their
   `environment_specular_contribution_m_<i>`, and there is none when that is
@@ -901,9 +977,8 @@ object or scenario input or range is not driven by time and stays still.
   takes is not verified against the game. Guardian's image 0 alone at
   its full 128 texels, in place of the average, drew the walls beside
   the lift the same, so the average is not what they lack.
-- Terrain: materials beyond the two weightiest (Zanzibar's beach, Sandbox's
-  tiling floor), each material's own bump (the first's is used) and the
-  blend's sharpness.
+- Terrain: each material's own bump and detail bump (the weightiest
+  material's bump is used for all four).
 - **Placed objects draw without their bump.** An object lit from the
   object page (`merge_ce_scene.py`) carries each vertex's share of the
   light in its incident direction, tilted off the normal, so a bump turns
@@ -988,12 +1063,61 @@ object or scenario input or range is not driven by time and stays still.
   bound, are still half MCC's. Sandbox (0 to 0.75 stops, target 0.1) and
   the other maps are converted with the same rule but not compared with
   MCC since the change. Not staged: the tag's two adaptation rates.
-  Unreal's own sun and sky light, which light a weapon in hand, players
-  and vehicles, take a smaller scale (`environment.light_scale` 16): at
-  256 the assault rifle drew white on Guardian and Sandbox. The value is
-  set by eye on those two maps and is not measured against MCC; the
-  light the lightmap holds where the player stands is the right source
-  and is not staged for Unreal's lights yet.
+  Unreal's own sun, which with the sky light (see Weapons, players and
+  vehicles) lights a weapon in hand, players and vehicles, takes a
+  smaller scale (`environment.light_scale` 16), set by eye and not
+  measured against MCC.
+- **Weapons, players and vehicles.** The game's own models are Unreal's
+  to light, and Halo 3 lights them by the lightmap's probe under them.
+  The sky light is that light for the whole level
+  (`gen_ce_level.py h3_skylight`): each atlas probe's irradiance on a
+  face looking up and on one looking down, averaged over the atlas. A
+  surface the masters draw shows 0.6 of its irradiance times its colour
+  in the light scale's frame (256), so a sky of one radiance over the
+  upper half, 0.6 x the upward mean x 256, lights an Unreal surface
+  facing up as the masters light theirs, and the lower half likewise
+  from the downward mean. Guardian's upward mean is (0.99, 1.00, 0.71)
+  and Valhalla's (1.30, 1.22, 1.24), their downward a sixth of that. The
+  level file names the masters' white cube with that colour and strength
+  (`environment.skylight.cubemap`: `texture`, `intensity`, `color`,
+  `below`; docs/level_format.md). The level's own surfaces take none
+  of it: their materials' ambient occlusion is 0.
+  Lumen traces the sky light and finds none of it under a roof: traced
+  alone, a rifle drew black in Guardian's lower rooms beside lit walls,
+  at any strength. So half of the light is traced and half is let
+  through whatever stands in the way (`post.sky_leak` 1, the cube at
+  half the probes' strength, since Unreal adds the two): open ground
+  takes the probes' mean and a closed room half of it. The half is
+  ours, not the tags'; a room's own probes would say more.
+  Before, the sky light was the loader's default, a capture of the
+  scene scaled 48 times: real-time where the machine runs that capture
+  (it holds only Unreal's height fog, the map's haze), else one taken
+  after the level loads. A rifle in hand drew mint green on Guardian
+  and white on Valhalla, and a Banshee glowed. One capture of the sky's own mesh at
+  its drawn strength was tried first: right in Valhalla's open, next to
+  black under Guardian's canopy, because what lights a weapon there is
+  the light the surfaces were baked under, not the surfaces.
+  Still open: it is one light for the whole level, so every closed room
+  takes the same whatever its probes hold, and the sun's share is in it
+  everywhere (a rifle goes white in Guardian's sunlit gold room);
+  Guardian's mean is five times its median (bright patches pull it up),
+  so its open ground may be overlit;
+  the Unreal sun (8 x 16 lux, masked by the lightmap's shade) is added
+  on top, by eye; faces looking sideways take the mean of up and down,
+  not their own probe mean; and it is not measured against MCC's
+  first-person view. A map with no atlas probes takes one capture of
+  its sky at its drawn strength.
+- **Starting equipment.** Halo 3 hands a player the first starting
+  profile's two weapons and its four grenade counts when the game
+  variant says "map default" (the scenario's starting profiles, 0x58
+  each in MCC: primary weapon at 0x28, secondary at 0x3C, grenade counts
+  as bytes at 0x50). The stager writes that profile as the level's
+  `starting_equipment` (docs/ce_map_conversion.md, "Starting equipment")
+  with the profile's own grenade counts. All 27 multiplayer maps MCC
+  ships carry one profile: an assault rifle, no secondary and two
+  fragmentation grenades, except midship's two plasma grenades. A
+  profile weapon the tag map has no equivalent for is said aloud in the
+  conversion's log.
 - **Display curve.** MCC's response from light to screen, per channel,
   with x the exposed light (1 at the screen's white):
   1. The engine's tone curve, `1.5 x - 0.5 x^3` with x held at 1. Read
@@ -1139,10 +1263,11 @@ object or scenario input or range is not driven by time and stays still.
 - **Lighting, still open.** The baked light is the irradiance for each
   surface's normal; bump maps see the directional term only through the
   leaned incident (see Lighting). The page encoding (`lighting::page_value`, exposure 0.6) is a choice, not
-  the engine's tone curve. Players, weapons and vehicles take no probe:
-  they get the default Unreal sun (8) and sky light (3) on
+  the engine's tone curve. Players, weapons and vehicles take the
+  level's mean probe as the sky light (see Weapons, players and
+  vehicles) and the default Unreal sun (8) on
   every map, aimed by the atmosphere's sun, so Sandbox's sun 3° up lights
-  a weapon side-on and bright. `examples/h3_object_light.rs` prints how
+  a weapon side-on. `examples/h3_object_light.rs` prints how
   bright each map's lightmap is (texels facing the dominant light, top
   tenth: guardian 3.5, sandbox 10.8, zanzibar 4.0, bunkerworld 1.6), the
   start of a scale for them.
@@ -1154,7 +1279,10 @@ object or scenario input or range is not driven by time and stays still.
   Instanced meshes inside a model (placed by the model's instance block) are
   not drawn; no model on guardian, zanzibar or sandbox has any. Skinned meshes draw as stored, in the rest pose, and only the
   first permutation of each region is drawn.
-- **Sun, still open.** Only the first atmosphere setting is read. Sandbox's
+- **Sun, still open.** Only the first atmosphere setting is read for the
+  level's sun and haze (a sky shader's own setting is drawn, see A sky
+  shader's own atmosphere; the setting a cluster names through the BSP's
+  atmosphere palette, +0x94, and the cluster's byte +0x19, is not). Sandbox's
   sun is on the horizon (pitch 0), as its sky's disc is, and is raised for
   the shadows (see Sun). When the entry has
   a sun, it replaces the sun `gen_ce_level.py` would derive from the
