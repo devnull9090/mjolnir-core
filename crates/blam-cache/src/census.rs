@@ -658,14 +658,16 @@ mod tests {
         }
         assert!(!h3::bitmap::is_supported_dxgi(2));
 
-        // Reach & Gen 4 DXGI
-        assert!(reach::bitmap::is_supported_dxgi(71));
-        assert!(reach::bitmap::is_supported_dxgi(84));
-        assert!(!reach::bitmap::is_supported_dxgi(31));
-        assert!(h4::bitmap::is_supported_dxgi(31));
-        assert!(h4::bitmap::is_supported_dxgi(49));
-        assert!(h4::bitmap::is_supported_dxgi(51));
-        assert!(!h4::bitmap::is_supported_dxgi(11));
+        // Reach & Gen 4 DXGI (all 36 supported MCC DXGI format IDs)
+        for d in [
+            2u32, 10, 11, 13, 24, 28, 29, 31, 35, 49, 51, 54, 56, 61, 65, 71, 72, 74, 75, 77, 78,
+            80, 81, 83, 84, 85, 86, 87, 88, 91, 93, 95, 96, 98, 99, 115,
+        ] {
+            assert!(reach::bitmap::is_supported_dxgi(d), "reach dxgi {d} should be supported");
+            assert!(h4::bitmap::is_supported_dxgi(d), "h4 dxgi {d} should be supported");
+        }
+        assert!(!reach::bitmap::is_supported_dxgi(999));
+        assert!(!h4::bitmap::is_supported_dxgi(999));
     }
 
     #[test]

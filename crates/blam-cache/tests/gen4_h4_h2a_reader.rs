@@ -342,10 +342,10 @@ fn gen4_extra_dxgi_decoders_r8g8_snorm_normal_z_and_rgba_snorm() {
     assert_eq!(&img.rgba[0..4], &[128, 128, 255, 255]);
     assert_eq!(&img.rgba[4..8], &[255, 128, 128, 255]);
 
-    // DXGI 49 (R8G8_UNORM)
+    // DXGI 49 (R8G8_UNORM -> Blam A8Y8 luminance-alpha `[y, y, y, a]`, matching h3 & Reach)
     let raw_rg_unorm: [u8; 2] = [64, 192];
     let img2 = bitmap::decode_dxgi(&raw_rg_unorm, 1, 1, 49).expect("decode R8G8_UNORM");
-    assert_eq!(img2.rgba, vec![64, 192, 0, 255]);
+    assert_eq!(img2.rgba, vec![64, 64, 64, 192]);
 
     // DXGI 31 (R8G8B8A8_SNORM): (-128 -> -1.0 -> 0, 0 -> 128, 127 -> 255, 0 -> 128)
     let raw_rgba_snorm: [u8; 4] = [0x80, 0, 127, 0];

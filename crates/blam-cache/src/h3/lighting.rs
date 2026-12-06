@@ -41,7 +41,7 @@ use crate::h3::{Cache, Group, RStruct, ResourceView};
 use crate::Error;
 
 /// Decoded IEEE-754 binary16 half-float.
-fn decode_f16(bits: u16) -> f32 {
+pub(crate) fn decode_f16(bits: u16) -> f32 {
     let sign = ((bits >> 15) & 1) as u32;
     let exp = ((bits >> 10) & 0x1F) as i32;
     let frac = (bits & 0x3FF) as u32;

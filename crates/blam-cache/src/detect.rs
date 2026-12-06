@@ -22,8 +22,8 @@
 //!
 //! The conversion pipeline branches on [`Identity::stager`]: classic Halo 1
 //! builds (PC, Custom Edition, Xbox) go through halo2ue (HalcyonRing), while
-//! MCC Halo 1, Halo 2, and Halo 3 go through this crate's [`crate::h1`],
-//! [`crate::h2`], and [`crate::h3`]; other games are refused by name.
+//! MCC Halo 1, Halo 2, Halo 3, Halo: Reach, Halo 4, and H2A MP go through this
+//! crate's native stagers; other builds are refused by name.
 
 use std::fmt;
 
@@ -129,8 +129,16 @@ impl Identity {
         match (self.game, self.build) {
             // Classic Halo 1 builds (PC, Custom Edition, Xbox) keep routing to halo2ue.
             (Game::Halo1, Build::Pc | Build::CustomEdition | Build::Xbox | Build::Classic) => Some("halo2ue"),
-            // MCC Halo 1, Halo 2, and Halo 3 stage natively through blam-cache.
-            (Game::Halo1 | Game::Halo2 | Game::Halo3, Build::Mcc) => Some("blam-cache"),
+            // MCC Halo 1, Halo 2, Halo 3, Halo: Reach, Halo 4, and H2A MP stage natively through blam-cache.
+            (
+                Game::Halo1
+                | Game::Halo2
+                | Game::Halo3
+                | Game::HaloReach
+                | Game::Halo4
+                | Game::Halo2Anniversary,
+                Build::Mcc,
+            ) => Some("blam-cache"),
             _ => None,
         }
     }
@@ -255,7 +263,10 @@ mod tests {
         assert_eq!((h2.name.as_str(), h2.scenario.as_deref()), ("lockout", Some("a\\b\\c")));
         assert!(h2.compressed, "a file shorter than its recorded size is compressed");
         assert_eq!(identify(&header(13, 6, 0x1000), 1000).unwrap().game, Game::HaloReach);
+        assert_eq!(identify(&header(13, 6, 0x1000), 1000).unwrap().stager(), Some("blam-cache"));
+        assert_eq!(identify(&header(13, 3, 0x1000), 1000).unwrap().stager(), Some("blam-cache"));
         assert_eq!(identify(&header(13, 4, 0x1000), 1000).unwrap().game, Game::Halo2Anniversary);
+        assert_eq!(identify(&header(13, 4, 0x1000), 1000).unwrap().stager(), Some("blam-cache"));
         assert_eq!(identify(&header(13, 9, 0x1000), 1000), Err(NotCache::UnknownMccGame(9)));
     }
 

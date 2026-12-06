@@ -9,8 +9,11 @@
 
 pub mod bitmap;
 pub mod cache;
+pub mod collision;
+pub mod geometry;
 pub mod material;
 pub mod scenario;
+pub mod stage;
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -166,21 +169,23 @@ impl Cache {
         })
     }
 
-    /// Read a `tag_data` blob referenced at `control_off` inside resource `index`,
-    /// inflating ONLY the specific tier page (`Primary`, `Secondary`, or `Tertiary`)
-    /// referenced by its fixup.
-    pub fn read_resource_data(
+    /// Read `size` bytes at `loc` inside resource `index`, inflating only the
+    /// specific streaming tier page (`Primary`, `Secondary`, or `Tertiary`) if needed.
+    pub fn read_location(
         &mut self,
         index: usize,
-        control_off: usize,
-    ) -> Result<Option<Vec<u8>>, Error> {
-        let (size, loc, segment_idx) = {
-            let meta = self.resource_meta(index)?;
-            let Some((size, loc)) = meta.data_ref(control_off) else {
-                return Ok(None);
-            };
-            (size, loc, meta.resource.segment)
-        };
+        loc: Location,
+        size: usize,
+    ) -> Result<Vec<u8>, Error> {
+        if size == 0 {
+            return Ok(Vec::new());
+        }
+        let segment_idx = self
+            .map
+            .resources
+            .get(index)
+            .ok_or_else(|| Error::Format(format!("Gen 4 resource index {index} out of range")))?
+            .segment;
         match loc.area {
             Area::Control => {
                 let control = self.map.resource_control(index).unwrap_or(&[]);
@@ -191,7 +196,7 @@ impl Cache {
                 let bytes = control
                     .get(loc.offset..end)
                     .ok_or_else(|| Error::Format("Gen 4 control data slice out of range".into()))?;
-                Ok(Some(bytes.to_vec()))
+                Ok(bytes.to_vec())
             }
             Area::Primary | Area::Secondary | Area::Tertiary => {
                 let seg_idx = segment_idx.ok_or_else(|| {
@@ -235,9 +240,27 @@ impl Cache {
                         page.len()
                     ))
                 })?;
-                Ok(Some(slice.to_vec()))
+                Ok(slice.to_vec())
             }
         }
+    }
+
+    /// Read a `tag_data` blob referenced at `control_off` inside resource `index`,
+    /// inflating ONLY the specific tier page (`Primary`, `Secondary`, or `Tertiary`)
+    /// referenced by its fixup.
+    pub fn read_resource_data(
+        &mut self,
+        index: usize,
+        control_off: usize,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let (size, loc) = {
+            let meta = self.resource_meta(index)?;
+            let Some((size, loc)) = meta.data_ref(control_off) else {
+                return Ok(None);
+            };
+            (size, loc)
+        };
+        self.read_location(index, loc, size).map(Some)
     }
 
     fn decompress_page(&mut self, index: usize) -> Result<&[u8], Error> {

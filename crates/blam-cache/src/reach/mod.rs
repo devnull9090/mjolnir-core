@@ -3,8 +3,11 @@
 
 pub mod bitmap;
 pub mod cache;
+pub mod collision;
+pub mod geometry;
 pub mod scenario;
 pub mod shader;
+pub mod stage;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -124,8 +127,20 @@ impl<'a> RStruct<'a> {
         u16::from_le_bytes(self.fixed(off))
     }
 
+    pub fn i16(&self, off: usize) -> i16 {
+        i16::from_le_bytes(self.fixed(off))
+    }
+
     pub fn u32(&self, off: usize) -> u32 {
         u32::from_le_bytes(self.fixed(off))
+    }
+
+    pub fn f32(&self, off: usize) -> f32 {
+        f32::from_le_bytes(self.fixed(off))
+    }
+
+    pub fn vec3(&self, off: usize) -> [f32; 3] {
+        [self.f32(off), self.f32(off + 4), self.f32(off + 8)]
     }
 
     pub fn pointer(&self, off: usize) -> Option<Self> {

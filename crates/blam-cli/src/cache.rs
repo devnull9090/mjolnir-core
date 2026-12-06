@@ -5,9 +5,9 @@
 //!
 //! The pipeline branches on `cache info --field stager`: `halo2ue` for the
 //! classic Halo 1 PC/CE/Xbox builds (HalcyonRing's exporter, unchanged),
-//! `blam-cache` for MCC's Halo 1, Halo 2, and Halo 3 (`cache stage`). Every
-//! other game is identified and its verified header layout and capabilities
-//! can be inspected via `cache inspect`.
+//! `blam-cache` for MCC Halo 1, Halo 2, Halo 3, Halo: Reach, Halo 4, and H2A MP
+//! (`cache stage`). Every other game is identified and its verified header
+//! layout and capabilities can be inspected via `cache inspect`.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -60,9 +60,9 @@ pub enum CacheCommand {
         #[arg(long)]
         all: bool,
     },
-    /// Stage an MCC Halo 1, Halo 2, or Halo 3 map for conversion: collision,
-    /// render geometry, materials, textures, placements, and typed `stage_ir.json`
-    /// (docs/ce_map_conversion.md, docs/h2_map_conversion.md, docs/h3_map_conversion.md, docs/mcc_engine_deltas.md).
+    /// Stage an MCC Halo 1, Halo 2, Halo 3, Halo: Reach, Halo 4, or H2A MP map
+    /// for conversion: collision, render geometry, materials, textures,
+    /// placements, and typed `stage_ir.json`.
     Stage {
         /// The scenario `.map` (`halo1/maps/bloodgulch.map`, `halo2/h2_maps_win64_dx11/lockout.map`, or `halo3/maps/guardian.map`).
         map: PathBuf,
@@ -300,14 +300,30 @@ fn is_cache_staging(dir: &Path) -> bool {
     std::fs::read(dir.join("manifest.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .is_some_and(|m| matches!(m["source"].as_str(), Some("halo1_mcc" | "halo1_classic" | "halo2_mcc" | "halo3_mcc")))
+        .is_some_and(|m| {
+            matches!(
+                m["source"].as_str(),
+                Some(
+                    "halo1_mcc"
+                        | "halo1_classic"
+                        | "halo2_mcc"
+                        | "halo3_mcc"
+                        | "haloreach_mcc"
+                        | "halo4_mcc"
+                        | "halo2a_mcc"
+                )
+            )
+        })
 }
 
 fn stage(map: &Path, out: &Path, resources: Option<&Path>, replace: bool) -> Result<()> {
     let id = identify(map)?;
     let is_h1 = id.game == detect::Game::Halo1;
     let is_h3 = (id.game, id.build) == (detect::Game::Halo3, detect::Build::Mcc);
-    if !is_h1 && !is_h3 {
+    let is_reach = (id.game, id.build) == (detect::Game::HaloReach, detect::Build::Mcc);
+    let is_h4 = matches!(id.game, detect::Game::Halo4 | detect::Game::Halo2Anniversary)
+        && id.build == detect::Build::Mcc;
+    if !is_h1 && !is_h3 && !is_reach && !is_h4 {
         require_h2_mcc(map)?;
     }
     if out.exists() {
@@ -332,6 +348,16 @@ fn stage(map: &Path, out: &Path, resources: Option<&Path>, replace: bool) -> Res
     } else if is_h3 {
         let mut cache = blam_cache::h3::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
         let s = blam_cache::h3::stage::stage(&mut cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
+        println!("staged {} -> {}", cache.map.scenario, out.display());
+        s
+    } else if is_reach {
+        let mut cache = blam_cache::reach::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let s = blam_cache::reach::stage::stage(&mut cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
+        println!("staged {} -> {}", cache.map.scenario, out.display());
+        s
+    } else if is_h4 {
+        let mut cache = blam_cache::h4::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let s = blam_cache::h4::stage::stage(&mut cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
         println!("staged {} -> {}", cache.map.scenario, out.display());
         s
     } else {

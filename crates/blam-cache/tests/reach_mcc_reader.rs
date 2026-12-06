@@ -224,7 +224,7 @@ fn reach_reader_decodes_synthetic_container_deflate_page_and_dxgi_bitmap() {
     assert_eq!(map.resources.len(), 1);
     assert_eq!(
         EngineProfile::HaloReachMcc.capabilities().staging_status,
-        StagingStatus::NativeReaderOnly
+        StagingStatus::NativeBlamCache
     );
 
     let subs = submaps(&map, 0xE181_0002);

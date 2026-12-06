@@ -169,108 +169,34 @@ pub fn decode_top_mip(
     decode_dxgi(&raw, w, h, interop.dxgi_format)
 }
 
-fn snorm8(v: u8) -> f32 {
-    let s = v as i8;
-    if s == i8::MIN {
-        -1.0
-    } else {
-        f32::from(s) / 127.0
-    }
-}
-
-fn unit_u8(v: f32) -> u8 {
-    (v * 255.0).round().clamp(0.0, 255.0) as u8
-}
-
 /// Whether `h4::bitmap::decode_dxgi` decodes this DXGI format id.
 pub fn is_supported_dxgi(dxgi: u32) -> bool {
-    matches!(dxgi, 31 | 49 | 51) || reach_bitmap::is_supported_dxgi(dxgi)
+    reach_bitmap::is_supported_dxgi(dxgi)
 }
 
-/// Decode a Gen 4 DXGI mip surface into RGBA8.
-///
-/// Handles Gen 4's extra uncompressed 2-channel and signed 4-channel formats
-/// (`49` `R8G8_UNORM`, `51` `R8G8_SNORM` normal-Z, `31` `R8G8B8A8_SNORM`) and
-/// delegates all BC1-BC5 and standard uncompressed formats to [`reach_bitmap::decode_dxgi`].
+/// Re-export of MCC's binary-proven Blam -> D3D11 cubemap face remap (`[0, 2, 1, 3, 4, 5]`,
+/// verified at `halo4.dll DAT_180d60bc0` and `groundhog.dll DAT_180d63370`).
+pub use reach_bitmap::CUBE_STORED_FOR_D3D;
+
+/// Decode 6 contiguous cubemap faces into D3D11 face order (`+X, -X, +Y, -Y, +Z, -Z`).
+pub fn decode_dxgi_cubemap_faces(
+    raw: &[u8],
+    w: u32,
+    h: u32,
+    dxgi: u32,
+) -> Result<[Image; 6], Error> {
+    reach_bitmap::decode_dxgi_cubemap_faces(raw, w, h, dxgi)
+}
+
+/// Decode a Gen 4 DXGI mip surface into RGBA8 via the unified MCC DXGI decoder
+/// in [`reach_bitmap::decode_dxgi`] (all 36 supported MCC DXGI format IDs
+/// including HDR float, 16-bit UNORM/SNORM, R10G10B10A2, R8G8/R16G16,
+/// B5G6R5/B5G5R5A1/B4G4R4A4, and BC1–BC7).
 pub fn decode_dxgi(raw: &[u8], w: u32, h: u32, dxgi: u32) -> Result<Image, Error> {
-    if w == 0 || h == 0 || w > MAX_TEXTURE_DIM || h > MAX_TEXTURE_DIM {
-        return Err(Error::Format(format!(
-            "invalid Gen 4 bitmap dimensions {w}x{h}"
-        )));
-    }
-    let wu = usize::try_from(w).map_err(|_| Error::Format("width overflow".into()))?;
-    let hu = usize::try_from(h).map_err(|_| Error::Format("height overflow".into()))?;
-    match dxgi {
-        // DXGI_FORMAT_R8G8_UNORM (49) & DXGI_FORMAT_R8G8_SNORM (51, tangent-space normal)
-        49 | 51 => {
-            let px = wu
-                .checked_mul(hu)
-                .ok_or_else(|| Error::Format("pixel count overflow".into()))?;
-            let need = px
-                .checked_mul(2)
-                .ok_or_else(|| Error::Format("byte size overflow".into()))?;
-            if raw.len() < need {
-                return Err(Error::Format(format!(
-                    "DXGI {dxgi} bitmap {w}x{h} truncated ({} < {need})",
-                    raw.len()
-                )));
-            }
-            let rgba_len = px
-                .checked_mul(4)
-                .ok_or_else(|| Error::Format("rgba len overflow".into()))?;
-            let mut rgba = vec![255u8; rgba_len];
-            for (i, c) in raw[..need].chunks_exact(2).enumerate() {
-                if dxgi == 51 {
-                    let x = snorm8(c[0]);
-                    let y = snorm8(c[1]);
-                    let z = (1.0 - x * x - y * y).max(0.0).sqrt();
-                    rgba[i * 4] = unit_u8(x * 0.5 + 0.5);
-                    rgba[i * 4 + 1] = unit_u8(y * 0.5 + 0.5);
-                    rgba[i * 4 + 2] = unit_u8(z * 0.5 + 0.5);
-                } else {
-                    rgba[i * 4] = c[0];
-                    rgba[i * 4 + 1] = c[1];
-                    rgba[i * 4 + 2] = 0;
-                }
-            }
-            Ok(Image {
-                width: w,
-                height: h,
-                rgba,
-            })
+    reach_bitmap::decode_dxgi(raw, w, h, dxgi).map_err(|e| match e {
+        Error::Unsupported(_) => {
+            Error::Unsupported(format!("unsupported Gen 4 DXGI bitmap format {dxgi}"))
         }
-        // DXGI_FORMAT_R8G8B8A8_SNORM (31)
-        31 => {
-            let px = wu
-                .checked_mul(hu)
-                .ok_or_else(|| Error::Format("pixel count overflow".into()))?;
-            let need = px
-                .checked_mul(4)
-                .ok_or_else(|| Error::Format("byte size overflow".into()))?;
-            if raw.len() < need {
-                return Err(Error::Format(format!(
-                    "DXGI 31 bitmap {w}x{h} truncated ({} < {need})",
-                    raw.len()
-                )));
-            }
-            let mut rgba = vec![255u8; need];
-            for (i, c) in raw[..need].chunks_exact(4).enumerate() {
-                rgba[i * 4] = unit_u8(snorm8(c[0]) * 0.5 + 0.5);
-                rgba[i * 4 + 1] = unit_u8(snorm8(c[1]) * 0.5 + 0.5);
-                rgba[i * 4 + 2] = unit_u8(snorm8(c[2]) * 0.5 + 0.5);
-                rgba[i * 4 + 3] = unit_u8(snorm8(c[3]) * 0.5 + 0.5);
-            }
-            Ok(Image {
-                width: w,
-                height: h,
-                rgba,
-            })
-        }
-        other => reach_bitmap::decode_dxgi(raw, w, h, other).map_err(|e| match e {
-            Error::Unsupported(_) => {
-                Error::Unsupported(format!("unsupported Gen 4 DXGI bitmap format {other}"))
-            }
-            err => err,
-        }),
-    }
+        err => err,
+    })
 }

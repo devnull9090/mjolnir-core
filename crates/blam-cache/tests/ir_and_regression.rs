@@ -818,6 +818,7 @@ fn validator_catches_cross_game_regressions() {
 
     let mut nan_classic = bad_ir.materials["bad_cube"].classic.clone();
     nan_classic.h3_lighting = Some(blam_cache::ir::H3TwoLobePhongIr {
+        roughness: Some(f32::NAN),
         normal_power: f32::NAN,
         glancing_power: f32::NAN,
         normal_tint: [1.0; 3],
