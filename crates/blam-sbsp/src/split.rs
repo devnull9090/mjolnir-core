@@ -385,110 +385,226 @@ fn surfaces_under(c: &Collision, child: i32, out: &mut std::collections::BTreeSe
     }
 }
 
-/// `c` with only what its tree reaches from the root: the leaves' references,
-/// the 2D nodes and surfaces under them and those surfaces' edges. Vertices
-/// stay, so the BSP's bounds do, and the shell still calls the region a cut
-/// took inside the world. An edge a dropped surface shared loses that side.
+/// Mark every surface reached from `root`, optionally skipping one branch
+/// `(skip_node, skip_front)` as if it were an empty open leaf. Returns how
+/// many distinct surfaces were marked during this call.
+fn mark_surfaces(
+    c: &Collision,
+    root: i32,
+    skip: Option<(usize, bool)>,
+    seen: &mut [u32],
+    stamp: u32,
+    work: &mut Vec<i32>,
+    work2d: &mut Vec<i32>,
+) -> usize {
+    let mut count = 0usize;
+    work.clear();
+    work.push(root);
+    while let Some(k) = work.pop() {
+        if k == -1 {
+            continue;
+        }
+        if k < 0 {
+            let leaf = c.leaves[(k as u32 & !SURFACE_FLAG) as usize];
+            let first = leaf.first_reference.max(0) as usize;
+            for r in &c.bsp2d_references[first..first + leaf.reference_count.max(0) as usize] {
+                work2d.clear();
+                work2d.push(r.node);
+                while let Some(n2) = work2d.pop() {
+                    if n2 == -1 {
+                        continue;
+                    }
+                    if n2 < 0 {
+                        let s = (n2 as u32 & !SURFACE_FLAG) as usize;
+                        if let Some(slot) = seen.get_mut(s) {
+                            if *slot != stamp {
+                                *slot = stamp;
+                                count += 1;
+                            }
+                        }
+                    } else if let Some(node) = c.bsp2d_nodes.get(n2 as usize) {
+                        work2d.push(node.left);
+                        work2d.push(node.right);
+                    }
+                }
+            }
+        } else {
+            let idx = k as usize;
+            let n = c.bsp3d_nodes[idx];
+            if skip != Some((idx, true)) {
+                work.push(n.front);
+            }
+            if skip != Some((idx, false)) {
+                work.push(n.back);
+            }
+        }
+    }
+    count
+}
+
+fn nodes_under(c: &Collision, root: i32) -> usize {
+    let mut count = 0usize;
+    let mut work = vec![root];
+    while let Some(k) = work.pop() {
+        if k >= 0 {
+            count += 1;
+            let n = c.bsp3d_nodes[k as usize];
+            work.push(n.front);
+            work.push(n.back);
+        }
+    }
+    count
+}
+
+/// `c` with only what its tree reaches from the root: reachable 3D nodes
+/// (with root `0` kept at `0`), reachable leaves and their references, the 2D
+/// nodes and surfaces under them, those surfaces' edges, and only the planes
+/// referenced by kept 3D nodes, 2D references, and surfaces. Vertices stay
+/// when they already fit the 16-bit table (so bounds stay unchanged); past
+/// `0xfffe`, unreferenced vertices are pruned while preserving bounds.
 fn compact(c: &Collision) -> Collision {
-    use std::collections::BTreeMap;
     fn copy_2d(
         c: &Collision,
         node: i32,
-        surface: &BTreeMap<usize, i32>,
+        surface_map: &[i32],
         out: &mut Vec<Bsp2dNode>,
     ) -> i32 {
         if node == -1 {
             -1
         } else if node < 0 {
-            (SURFACE_FLAG | surface[&((node as u32 & !SURFACE_FLAG) as usize)] as u32) as i32
+            let s = (node as u32 & !SURFACE_FLAG) as usize;
+            (SURFACE_FLAG | surface_map[s] as u32) as i32
         } else {
             let n = c.bsp2d_nodes[node as usize];
             let at = out.len();
             out.push(n);
             let (left, right) = (
-                copy_2d(c, n.left, surface, out),
-                copy_2d(c, n.right, surface, out),
+                copy_2d(c, n.left, surface_map, out),
+                copy_2d(c, n.right, surface_map, out),
             );
             (out[at].left, out[at].right) = (left, right);
             at as i32
         }
     }
-    let mut used = std::collections::BTreeSet::new();
-    surfaces_under(c, 0, &mut used);
-    let surface: BTreeMap<usize, i32> = used
-        .iter()
-        .enumerate()
-        .map(|(i, &s)| (s, i as i32))
-        .collect();
-    let mut edge: BTreeMap<usize, i32> = BTreeMap::new();
-    for &s in &used {
-        if let Some(l) = walk(c, s) {
-            for e in l.edges {
-                let next = edge.len() as i32;
-                edge.entry(e).or_insert(next);
-            }
-        }
+
+    if c.bsp3d_nodes.is_empty() {
+        return Collision::default();
     }
-    let mut out = Collision {
-        bsp3d_nodes: c.bsp3d_nodes.clone(),
-        planes: c.planes.clone(),
-        leaves: c.leaves.clone(),
-        vertices: c.vertices.clone(),
-        ..Default::default()
-    };
-    // The leaves the tree still reaches keep their references; the rest empty.
-    let mut reached = vec![false; c.leaves.len()];
+
+    // Collect reachable bsp3d_nodes (keeping root 0 at index 0) and leaves.
+    let mut node_map = vec![-1i32; c.bsp3d_nodes.len()];
+    let mut kept_nodes = Vec::new();
+    let mut leaf_map = vec![-1i32; c.leaves.len()];
+    let mut kept_leaves = Vec::new();
     let mut work = vec![0i32];
     while let Some(k) = work.pop() {
         if k == -1 {
-        } else if k < 0 {
-            reached[(k as u32 & !SURFACE_FLAG) as usize] = true;
+            continue;
+        }
+        if k < 0 {
+            let l = (k as u32 & !SURFACE_FLAG) as usize;
+            if leaf_map[l] == -1 {
+                leaf_map[l] = kept_leaves.len() as i32;
+                kept_leaves.push(l);
+            }
         } else {
-            let n = c.bsp3d_nodes[k as usize];
-            work.extend([n.front, n.back]);
+            let idx = k as usize;
+            if node_map[idx] == -1 {
+                node_map[idx] = kept_nodes.len() as i32;
+                kept_nodes.push(idx);
+                let n = c.bsp3d_nodes[idx];
+                work.push(n.back);
+                work.push(n.front);
+            }
         }
     }
-    for (l, leaf) in out.leaves.iter_mut().enumerate() {
+
+    let mut used = std::collections::BTreeSet::new();
+    surfaces_under(c, 0, &mut used);
+    let mut surface_map = vec![-1i32; c.surfaces.len()];
+    for (new_s, &old_s) in used.iter().enumerate() {
+        surface_map[old_s] = new_s as i32;
+    }
+
+    let mut edge_map = vec![-1i32; c.edges.len()];
+    let mut kept_edges = Vec::new();
+    for &s in &used {
+        if let Some(l) = walk(c, s) {
+            for e in l.edges {
+                if edge_map[e] == -1 {
+                    edge_map[e] = kept_edges.len() as i32;
+                    kept_edges.push(e);
+                }
+            }
+        }
+    }
+
+    let mut out = Collision::default();
+    for &old_l in &kept_leaves {
+        let leaf = c.leaves[old_l];
         let (first, count) = (
             leaf.first_reference.max(0) as usize,
             leaf.reference_count.max(0) as usize,
         );
-        leaf.first_reference = out.bsp2d_references.len() as i32;
-        if !reached[l] {
-            leaf.reference_count = 0;
-            continue;
-        }
+        let new_first = out.bsp2d_references.len() as i32;
         for r in &c.bsp2d_references[first..first + count] {
-            let node = copy_2d(c, r.node, &surface, &mut out.bsp2d_nodes);
+            let node = copy_2d(c, r.node, &surface_map, &mut out.bsp2d_nodes);
             out.bsp2d_references.push(Bsp2dReference {
                 plane: r.plane,
                 node,
             });
         }
+        out.leaves.push(Leaf {
+            flags: leaf.flags,
+            reference_count: count as i16,
+            first_reference: if count == 0 { -1 } else { new_first },
+        });
     }
+
+    let remap_child = |ch: i32| -> i32 {
+        if ch == -1 {
+            -1
+        } else if ch < 0 {
+            leaf_child(leaf_map[(ch as u32 & !SURFACE_FLAG) as usize] as u32)
+        } else {
+            node_map[ch as usize]
+        }
+    };
+    out.bsp3d_nodes.reserve(kept_nodes.len());
+    for &old_k in &kept_nodes {
+        let n = c.bsp3d_nodes[old_k];
+        out.bsp3d_nodes.push(Bsp3dNode {
+            plane: n.plane,
+            back: remap_child(n.back),
+            front: remap_child(n.front),
+        });
+    }
+
     let side = |s: i32| {
-        surface
-            .get(&(s.max(0) as usize))
-            .copied()
-            .filter(|_| s >= 0)
-            .unwrap_or(-1)
+        if s >= 0 {
+            surface_map.get(s as usize).copied().unwrap_or(-1)
+        } else {
+            -1
+        }
     };
     let link = |e: i32| {
-        edge.get(&(e.max(0) as usize))
-            .copied()
-            .filter(|_| e >= 0)
-            .unwrap_or(-1)
+        if e >= 0 {
+            edge_map.get(e as usize).copied().unwrap_or(-1)
+        } else {
+            -1
+        }
     };
-    out.edges = vec![c.edges[0]; edge.len()];
-    for (&old, &new) in &edge {
-        let e = c.edges[old];
-        out.edges[new as usize] = Edge {
+
+    out.edges.reserve(kept_edges.len());
+    for &old_e in &kept_edges {
+        let e = c.edges[old_e];
+        out.edges.push(Edge {
             forward: link(e.forward),
             reverse: link(e.reverse),
             left: side(e.left),
             right: side(e.right),
             ..e
-        };
+        });
     }
     out.surfaces = used
         .iter()
@@ -497,10 +613,163 @@ fn compact(c: &Collision) -> Collision {
             ..c.surfaces[s]
         })
         .collect();
-    for v in &mut out.vertices {
-        v.first_edge = link(v.first_edge).max(0);
+
+    // Prune and remap planes across bsp3d_nodes, bsp2d_references, and surfaces.
+    let mut plane_map = vec![-1i32; c.planes.len()];
+    let mut remap_plane = |p: i32| -> i32 {
+        if p == -1 {
+            return -1;
+        }
+        let idx = (p as u32 & !SURFACE_FLAG) as usize;
+        if plane_map[idx] == -1 {
+            plane_map[idx] = out.planes.len() as i32;
+            out.planes.push(c.planes[idx]);
+        }
+        ((p as u32 & SURFACE_FLAG) | (plane_map[idx] as u32)) as i32
+    };
+    for n in &mut out.bsp3d_nodes {
+        n.plane = remap_plane(n.plane);
     }
+    for r in &mut out.bsp2d_references {
+        r.plane = remap_plane(r.plane);
+    }
+    for s in &mut out.surfaces {
+        s.plane = remap_plane(s.plane);
+    }
+
+    // Keep vertices intact when already under the 16-bit limit so bounds (and
+    // existing shell tests) stay identical; prune unused vertices only when the
+    // table exceeds 0xfffe, preserving bounds with up to two corner vertices.
+    if c.vertices.len() <= 0xfffe {
+        out.vertices = c.vertices.clone();
+        for v in &mut out.vertices {
+            v.first_edge = if out.edges.is_empty() {
+                -1
+            } else {
+                link(v.first_edge).max(0)
+            };
+        }
+    } else {
+        let orig_bounds = c.bounds();
+        let mut vert_map = vec![-1i32; c.vertices.len()];
+        for e in &mut out.edges {
+            for vi in [&mut e.start, &mut e.end] {
+                let old_v = *vi as usize;
+                if vert_map[old_v] == -1 {
+                    vert_map[old_v] = out.vertices.len() as i32;
+                    let mut v = c.vertices[old_v];
+                    v.first_edge = link(v.first_edge);
+                    out.vertices.push(v);
+                }
+                *vi = vert_map[old_v];
+            }
+        }
+        if let Some(ob) = orig_bounds {
+            let need_corners = match out.bounds() {
+                Some(nb) => {
+                    let need_min = (0..3).any(|a| nb.min[a] > ob.min[a]);
+                    let need_max = (0..3).any(|a| nb.max[a] < ob.max[a]);
+                    usize::from(need_min) + usize::from(need_max)
+                }
+                None => 2,
+            };
+            if out.vertices.len() + need_corners <= 0xfffe {
+                let nb = out.bounds();
+                if nb.is_none_or(|b| (0..3).any(|a| b.min[a] > ob.min[a])) {
+                    out.vertices.push(Vertex {
+                        point: ob.min,
+                        first_edge: -1,
+                    });
+                }
+                if nb.is_none_or(|b| (0..3).any(|a| b.max[a] < ob.max[a])) {
+                    out.vertices.push(Vertex {
+                        point: ob.max,
+                        first_edge: -1,
+                    });
+                }
+            }
+        }
+    }
+
     out
+}
+
+fn table_footprint(c: &Collision) -> usize {
+    c.bsp3d_nodes.len()
+        + c.planes.len()
+        + c.leaves.len()
+        + c.bsp2d_references.len()
+        + c.bsp2d_nodes.len()
+        + c.surfaces.len()
+        + c.edges.len()
+        + c.vertices.len()
+}
+
+/// Pick a `(parent, front)` branch to replace with an open leaf, returning the
+/// freed surface indices. Prefers a ~1/6 cut of `surfaces`, falling back to the
+/// sibling or ancestors if a cut would free zero surfaces.
+fn pick_cut(c: &Collision) -> (usize, bool, Vec<usize>) {
+    let total = c.surfaces.len();
+    let want = (total / 6).max(1);
+    let mut seen = vec![0u32; total];
+    let mut stamp = 0u32;
+    let mut work = Vec::new();
+    let mut work2d = Vec::new();
+    let mut path = Vec::new();
+
+    let mut parent = 0usize;
+    let mut front;
+    loop {
+        let n = c.bsp3d_nodes[parent];
+        let (f, b) = if total == 0 {
+            (nodes_under(c, n.front), nodes_under(c, n.back))
+        } else {
+            stamp += 1;
+            let f = mark_surfaces(c, n.front, None, &mut seen, stamp, &mut work, &mut work2d);
+            stamp += 1;
+            let b = mark_surfaces(c, n.back, None, &mut seen, stamp, &mut work, &mut work2d);
+            (f, b)
+        };
+        front = f >= b;
+        let (bigger, child) = if front { (f, n.front) } else { (b, n.back) };
+        path.push((parent, front));
+        if child < 0 || bigger / 2 < want {
+            break;
+        }
+        parent = child as usize;
+    }
+
+    if total == 0 {
+        return (parent, front, Vec::new());
+    }
+
+    let mut try_cut = |node: usize, side: bool| -> Option<Vec<usize>> {
+        stamp += 1;
+        let kept = mark_surfaces(
+            c,
+            0,
+            Some((node, side)),
+            &mut seen,
+            stamp,
+            &mut work,
+            &mut work2d,
+        );
+        if kept < total {
+            Some((0..total).filter(|&s| seen[s] != stamp).collect())
+        } else {
+            None
+        }
+    };
+
+    for &(node, side) in path.iter().rev() {
+        if let Some(freed) = try_cut(node, side) {
+            return (node, side, freed);
+        }
+        if let Some(freed) = try_cut(node, !side) {
+            return (node, !side, freed);
+        }
+    }
+    (parent, front, Vec::new())
 }
 
 /// Bring a BSP too big for the 16-bit tables under them: cut subtrees out of
@@ -519,26 +788,26 @@ pub fn shed(
 ) -> Result<Vec<Collision>, Error> {
     let mut pieces = Vec::new();
     while !fits(c) {
-        let total = c.surfaces.len();
-        // A sixth of the BSP at a time: enough to clear an overflow of a few
-        // thousand surfaces in one or two cuts, with room for the edges.
-        let want = (total / 6).max(1);
-        let (mut parent, mut front);
-        parent = 0usize;
-        loop {
-            let n = c.bsp3d_nodes[parent];
-            let count = |k: i32| {
-                let mut s = std::collections::BTreeSet::new();
-                surfaces_under(c, k, &mut s);
-                s.len()
-            };
-            let (f, b) = (count(n.front), count(n.back));
-            front = f >= b;
-            let (bigger, child) = if front { (f, n.front) } else { (b, n.back) };
-            if child < 0 || bigger / 2 < want {
-                break;
+        if c.bsp3d_nodes.is_empty() {
+            return Err(Error::Staging("cannot shed from an empty bsp3d tree".into()));
+        }
+        let before_footprint = table_footprint(c);
+        let (parent, front, freed) = pick_cut(c);
+        let mut loops = Vec::new();
+        for s in freed {
+            if let Some(l) = walk(c, s) {
+                loops.push((
+                    Surface {
+                        flags: c.surfaces[s].flags | 1,
+                        ..c.surfaces[s]
+                    },
+                    l,
+                ));
             }
-            parent = child as usize;
+        }
+        if !loops.is_empty() {
+            let items: Vec<(Surface, &Loop)> = loops.iter().map(|(s, l)| (*s, l)).collect();
+            pieces.extend(pieces_of(c, &items, max)?);
         }
         let open = c.leaves.len() as u32;
         c.leaves.push(Leaf {
@@ -546,33 +815,17 @@ pub fn shed(
             reference_count: 0,
             first_reference: 0,
         });
-        let before = c.clone();
         let node = &mut c.bsp3d_nodes[parent];
         if front {
             node.front = leaf_child(open);
         } else {
             node.back = leaf_child(open);
         }
-        let mut kept = std::collections::BTreeSet::new();
-        surfaces_under(c, 0, &mut kept);
-        let mut loops = Vec::new();
-        for s in (0..total).filter(|s| !kept.contains(s)) {
-            if let Some(l) = walk(&before, s) {
-                loops.push((
-                    Surface {
-                        flags: before.surfaces[s].flags | 1,
-                        ..before.surfaces[s]
-                    },
-                    l,
-                ));
-            }
-        }
-        if loops.is_empty() {
+        let compacted = compact(c);
+        if loops.is_empty() && table_footprint(&compacted) >= before_footprint {
             return Err(Error::Staging("a cut freed no surfaces".into()));
         }
-        let items: Vec<(Surface, &Loop)> = loops.iter().map(|(s, l)| (*s, l)).collect();
-        pieces.extend(pieces_of(&before, &items, max)?);
-        *c = compact(c);
+        *c = compacted;
     }
     Ok(pieces)
 }
@@ -639,6 +892,16 @@ fn piece_of(c: &Collision, items: &[(Surface, &Loop)]) -> Collision {
     piece
 }
 
+fn piece_fits(piece: &Collision, slice: &[(Surface, &Loop)]) -> Result<(), Error> {
+    piece.fits_16bit()?;
+    if slice.iter().any(|(_, l)| l.verts.len() > 4) {
+        let mut check = piece.clone();
+        fan_split_fit(&mut check, 4);
+        check.fits_16bit()?;
+    }
+    Ok(())
+}
+
 /// Build `items` into pieces of at most `max` surfaces, in order, each as
 /// full as its tree lets it be: a piece whose tree overflows the 16-bit
 /// tables takes the longest run that fits, found by bisection to within
@@ -654,7 +917,7 @@ fn pieces_of(
     while !rest.is_empty() {
         let n = rest.len().min(max);
         let piece = piece_of(c, &rest[..n]);
-        let (piece, n) = match piece.fits_16bit() {
+        let (piece, n) = match piece_fits(&piece, &rest[..n]) {
             Ok(()) => (piece, n),
             Err(why) => {
                 // `lo` surfaces fit (its piece is `best`), `hi` do not.
@@ -662,7 +925,7 @@ fn pieces_of(
                 while hi - lo > (hi / 32).max(1) {
                     let mid = (lo + hi) / 2;
                     let p = piece_of(c, &rest[..mid]);
-                    if p.fits_16bit().is_ok() {
+                    if piece_fits(&p, &rest[..mid]).is_ok() {
                         (lo, best) = (mid, Some(p));
                     } else {
                         hi = mid;
@@ -673,7 +936,7 @@ fn pieces_of(
                     None if hi == 1 => return Err(why),
                     None => {
                         let p = piece_of(c, &rest[..1]);
-                        p.fits_16bit()?;
+                        piece_fits(&p, &rest[..1])?;
                         (p, 1)
                     }
                 }
@@ -1059,5 +1322,203 @@ mod shed_tests {
         let mut c = two_leaves();
         assert!(shed(&mut c, 8, |_| true).unwrap().is_empty());
         assert_eq!(c.surfaces.len(), 2);
+    }
+
+    #[test]
+    fn oversized_bsp_sheds_and_compacts_every_table() {
+        // 36,000 disjoint surfaces (35,999 triangles + 1 pentagon) under a
+        // 71,999-node balanced binary tree with 108,000+ planes, edges, and
+        // vertices.
+        const SURFS: usize = 36_000;
+        const EMPTY_LEAVES: usize = 36_000;
+        let mut c = Collision::default();
+
+        for i in 0..SURFS {
+            let x = (i % 200) as f32 * 2.0;
+            let y = (i / 200) as f32 * 2.0;
+            let z = (i % 97) as f32 * 0.5 + (i / 97) as f32 * 0.03;
+            let nverts = if i == 0 { 5 } else { 3 };
+            let v0 = c.vertices.len() as i32;
+            let e0 = c.edges.len() as i32;
+            let p_idx = c.planes.len() as i32;
+            c.planes.push(Plane {
+                n: [0.0, 0.0, 1.0],
+                d: z,
+            });
+            for j in 0..nverts {
+                let ang = j as f32 * std::f32::consts::TAU / nverts as f32;
+                c.vertices.push(Vertex {
+                    point: [x + 0.4 * ang.cos(), y + 0.4 * ang.sin(), z],
+                    first_edge: e0 + j as i32,
+                });
+                c.edges.push(Edge {
+                    start: v0 + j as i32,
+                    end: v0 + ((j + 1) % nverts) as i32,
+                    forward: e0 + ((j + 1) % nverts) as i32,
+                    reverse: -1,
+                    left: i as i32,
+                    right: -1,
+                });
+            }
+            c.surfaces.push(Surface {
+                plane: p_idx,
+                first_edge: e0,
+                flags: 0,
+                breakable: -1,
+                material: (i % 7) as i16,
+            });
+            let r_idx = c.bsp2d_references.len() as i32;
+            c.bsp2d_references.push(Bsp2dReference {
+                plane: p_idx,
+                node: (SURFACE_FLAG | i as u32) as i32,
+            });
+            c.leaves.push(Leaf {
+                flags: 0,
+                reference_count: 1,
+                first_reference: r_idx,
+            });
+        }
+        for _ in 0..EMPTY_LEAVES {
+            c.leaves.push(Leaf {
+                flags: 0,
+                reference_count: 0,
+                first_reference: -1,
+            });
+        }
+
+        // Build a balanced binary tree over all 72,000 leaves (71,999 internal
+        // nodes) and re-index top-down so root is node 0.
+        let mut children: Vec<i32> = (0..(SURFS + EMPTY_LEAVES) as u32).map(leaf_child).collect();
+        while children.len() > 1 {
+            let mut next = Vec::with_capacity(children.len().div_ceil(2));
+            for pair in children.chunks(2) {
+                if pair.len() == 2 {
+                    let p_idx = c.planes.len() as i32;
+                    c.planes.push(Plane {
+                        n: [1.0, 0.0, 0.0],
+                        d: p_idx as f32,
+                    });
+                    let node_idx = c.bsp3d_nodes.len() as i32;
+                    c.bsp3d_nodes.push(Bsp3dNode {
+                        plane: p_idx,
+                        back: pair[0],
+                        front: pair[1],
+                    });
+                    next.push(node_idx);
+                } else {
+                    next.push(pair[0]);
+                }
+            }
+            children = next;
+        }
+        let n_base = c.bsp3d_nodes.len();
+        assert_eq!(children[0] as usize, n_base - 1);
+        let remap = |ch: i32| -> i32 {
+            if ch < 0 {
+                ch
+            } else {
+                (n_base - 1 - ch as usize) as i32
+            }
+        };
+        let mut ordered = Vec::with_capacity(n_base);
+        for k in (0..n_base).rev() {
+            let n = c.bsp3d_nodes[k];
+            ordered.push(Bsp3dNode {
+                plane: n.plane,
+                back: remap(n.back),
+                front: remap(n.front),
+            });
+        }
+        c.bsp3d_nodes = ordered;
+
+        assert!(c.bsp3d_nodes.len() > 70_000);
+        assert!(c.planes.len() > 70_000);
+        assert!(c.surfaces.len() > 35_000);
+        assert!(c.edges.len() > 100_000);
+        assert!(c.vertices.len() > 100_000);
+        assert!(c.fits_16bit().is_err());
+
+        let orig_bounds = c.bounds().unwrap();
+        let pieces = shed(&mut c, 8192, |col| {
+            let mut chk = col.clone();
+            fan_split_fit(&mut chk, 4);
+            chk.fits_16bit().is_ok()
+        })
+        .unwrap();
+
+        assert!(!pieces.is_empty());
+        assert!(c.bsp3d_nodes.len() < 70_000, "dead nodes must be pruned");
+        assert!(c.planes.len() <= 0xffff, "dead planes must be pruned");
+        assert!(c.vertices.len() <= 0xfffe, "vertices must fit 16-bit");
+        let new_bounds = c.bounds().unwrap();
+        assert_eq!(new_bounds.min, orig_bounds.min);
+        assert_eq!(new_bounds.max, orig_bounds.max);
+
+        // Verify base BSP has zero orphaned nodes/leaves.
+        let mut node_refs = vec![0usize; c.bsp3d_nodes.len()];
+        let mut leaf_refs = vec![0usize; c.leaves.len()];
+        for n in &c.bsp3d_nodes {
+            for ch in [n.back, n.front] {
+                if ch == -1 {
+                    continue;
+                }
+                if ch < 0 {
+                    leaf_refs[(ch as u32 & !SURFACE_FLAG) as usize] += 1;
+                } else {
+                    node_refs[ch as usize] += 1;
+                }
+            }
+        }
+        assert_eq!(node_refs[0], 0);
+        assert!(node_refs[1..].iter().all(|&r| r == 1));
+        assert!(leaf_refs.iter().all(|&r| r == 1));
+
+        let tri_count = |col: &Collision| -> usize {
+            (0..col.surfaces.len())
+                .map(|s| walk(col, s).unwrap().verts.len() - 2)
+                .sum()
+        };
+
+        fan_split_fit(&mut c, 4);
+        assert!(c.fits_16bit().is_ok());
+        assert!(crate::pack16::pack(&c, &|m| m).is_ok());
+        let mut total_tris = tri_count(&c);
+
+        for mut p in pieces {
+            fan_split_fit(&mut p, 4);
+            assert!(p.fits_16bit().is_ok());
+            assert!(crate::pack16::pack(&p, &|m| m).is_ok());
+            total_tris += tri_count(&p);
+        }
+        // 35,999 triangles + 1 pentagon (3 triangles) = 36,002 triangles total.
+        assert_eq!(total_tris, 36_002);
+    }
+
+    #[test]
+    fn shared_surface_cut_falls_back_to_ancestor_without_error() {
+        // Leaf 0 has surface 0; leaf 1 has surface 0 and surface 1; leaf 2 has
+        // only surface 0 (nested under node 1). Cutting leaf 2 alone would free
+        // 0 surfaces because leaf 0/1 also reference surface 0.
+        let mut c = two_leaves();
+        // Add leaf 2 referencing surface 0, and attach under node 1.
+        c.bsp2d_references.push(Bsp2dReference {
+            plane: 0,
+            node: SURFACE_FLAG as i32,
+        });
+        c.leaves.push(Leaf {
+            flags: 0,
+            reference_count: 1,
+            first_reference: 2,
+        });
+        c.bsp3d_nodes.push(Bsp3dNode {
+            plane: 0,
+            front: leaf_child(1),
+            back: leaf_child(2),
+        });
+        c.bsp3d_nodes[0].back = 1;
+        let pieces = shed(&mut c, 8, |col| col.surfaces.len() < 2).unwrap();
+        assert_eq!(c.surfaces.len(), 1);
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].surfaces.len(), 1);
     }
 }

@@ -386,9 +386,7 @@ pub fn run(a: CollisionArgs) -> Result<()> {
                 "pieces": pieces}))
         } else { None };
         let scenario_bsp = a.bsp_index.unwrap_or(canvas.bsp_index as u8);
-        // Halo 2's glass breaks (its breakable surfaces keep their bit and
-        // get sets, a key table and a MOPP); CE's outputs stay as they were.
-        let breakable = staged.manifest.source_layout == "h2_mcc";
+        let breakable = should_enable_breakable(&staged.manifest.source_layout, &collision, &scenery);
         let (mut out, r) = convert::convert_own_with(
             &donor,
             collision,
@@ -527,7 +525,7 @@ pub fn run(a: CollisionArgs) -> Result<()> {
         shell,
         bsp_index: canvas.bsp_index as u8,
         keep_materials: false,
-        breakable: false,
+        breakable: should_enable_breakable(&staged.manifest.source_layout, &staged.collision, &[]),
     };
     if let Some(p) = &a.anchor {
         if p.len() != 3 {
@@ -647,6 +645,279 @@ pub fn run(a: CollisionArgs) -> Result<()> {
     Ok(())
 }
 
+/// The 29 collision materials shipped as `shaders\<name>` tags in CU4.
+const GAME_MATERIALS: &[&str] = &[
+    "brittle",
+    "brittle_glass",
+    "brittle_glass_for",
+    "brittle_glass_reinforced",
+    "default_material",
+    "energy_hologram",
+    "energy_shield_thick_cov_jackal",
+    "energy_shield_thin_cov_elite",
+    "hard_metal_solid",
+    "hard_metal_thick",
+    "hard_metal_thick_for",
+    "hard_metal_thick_hum",
+    "hard_metal_thin",
+    "hard_terrain_ice",
+    "hard_terrain_stone",
+    "invalid",
+    "liquid_thin_water",
+    "soft_floodflesh",
+    "soft_organic_cloth",
+    "soft_organic_plant",
+    "soft_terrain_snow",
+    "tough_inorganic_rubber",
+    "tough_organic_wood",
+    "tough_terrain_dirt",
+    "tough_terrain_grass",
+    "tough_terrain_gravel",
+    "tough_terrain_mud",
+    "tough_terrain_sand",
+    "tough_terrain_woodfloor",
+];
+
+const MATERIAL_ALIASES: &[(&str, &str)] = &[
+    ("hard_terrain_glass_unbreakable", "brittle_glass_reinforced"),
+    ("hard_terrain_glass", "brittle_glass"),
+    ("brittle_glass_unbreakable", "brittle_glass_reinforced"),
+    ("brittle_glass_for_unbreakable", "brittle_glass_reinforced"),
+    ("glass_unbreakable", "brittle_glass_reinforced"),
+    ("glass_reinforced", "brittle_glass_reinforced"),
+    ("glass_breakable", "brittle_glass"),
+    ("glass", "brittle_glass"),
+    ("tough_inorganic_plastic", "tough_inorganic_rubber"),
+    ("tough_inorganic_polymer", "tough_inorganic_rubber"),
+    ("plastic", "tough_inorganic_rubber"),
+    ("polymer", "tough_inorganic_rubber"),
+    ("rubber", "tough_inorganic_rubber"),
+    ("tough_terrain_carpet", "soft_organic_cloth"),
+    ("carpet", "soft_organic_cloth"),
+    ("cloth", "soft_organic_cloth"),
+    ("fabric", "soft_organic_cloth"),
+    ("hard_terrain_concrete", "hard_terrain_stone"),
+    ("hard_terrain_rock", "hard_terrain_stone"),
+    ("hard_terrain_asphalt", "hard_terrain_stone"),
+    ("concrete", "hard_terrain_stone"),
+    ("rock", "hard_terrain_stone"),
+    ("stone", "hard_terrain_stone"),
+    ("asphalt", "hard_terrain_stone"),
+    ("brick", "hard_terrain_stone"),
+    ("slate", "hard_terrain_stone"),
+    ("hard_terrain_metal", "hard_metal_thick"),
+    ("hard_metal", "hard_metal_thick"),
+    ("hard_metal_for", "hard_metal_thick_for"),
+    ("hard_metal_hum", "hard_metal_thick_hum"),
+    ("metal_thick", "hard_metal_thick"),
+    ("metal_solid", "hard_metal_solid"),
+    ("metal_thin", "hard_metal_thin"),
+    ("metal_grating", "hard_metal_thin"),
+    ("metal_hollow", "hard_metal_thin"),
+    ("grating", "hard_metal_thin"),
+    ("ladder", "hard_metal_thin"),
+    ("metal_ladder", "hard_metal_thin"),
+    ("metal", "hard_metal_thick"),
+    ("forerunner_metal", "hard_metal_thick_for"),
+    ("forerunner", "hard_metal_thick_for"),
+    ("energy", "energy_hologram"),
+    ("hologram", "energy_hologram"),
+    ("force_field", "energy_hologram"),
+    ("hard_light", "energy_hologram"),
+    ("energy_shield", "energy_shield_thin_cov_elite"),
+    ("energy_shield_thin", "energy_shield_thin_cov_elite"),
+    ("energy_shield_elite", "energy_shield_thin_cov_elite"),
+    ("energy_shield_thick", "energy_shield_thick_cov_jackal"),
+    ("energy_shield_jackal", "energy_shield_thick_cov_jackal"),
+    ("liquid_thin", "liquid_thin_water"),
+    ("liquid", "liquid_thin_water"),
+    ("water", "liquid_thin_water"),
+    ("liquid_water", "liquid_thin_water"),
+    ("liquid_thick_water", "liquid_thin_water"),
+    ("soft_terrain", "soft_terrain_snow"),
+    ("snow", "soft_terrain_snow"),
+    ("ice", "hard_terrain_ice"),
+    ("tough_terrain", "tough_terrain_dirt"),
+    ("dirt", "tough_terrain_dirt"),
+    ("soil", "tough_terrain_dirt"),
+    ("grass", "tough_terrain_grass"),
+    ("turf", "tough_terrain_grass"),
+    ("gravel", "tough_terrain_gravel"),
+    ("mud", "tough_terrain_mud"),
+    ("sand", "tough_terrain_sand"),
+    ("wood", "tough_organic_wood"),
+    ("bark", "tough_organic_wood"),
+    ("timber", "tough_organic_wood"),
+    ("woodfloor", "tough_terrain_woodfloor"),
+    ("wood_floor", "tough_terrain_woodfloor"),
+    ("plant", "soft_organic_plant"),
+    ("foliage", "soft_organic_plant"),
+    ("leaves", "soft_organic_plant"),
+    ("flesh", "soft_floodflesh"),
+    ("flood", "soft_floodflesh"),
+];
+
+fn exact_game_material(name: &str) -> Option<&'static str> {
+    GAME_MATERIALS.iter().copied().find(|&g| g == name)
+}
+
+fn infer_from_tokens(text: &str) -> Option<&'static str> {
+    let tokens: Vec<String> = text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_ascii_lowercase())
+        .collect();
+    let has = |w: &str| tokens.iter().any(|t| t == w);
+    let has_any = |ws: &[&str]| ws.iter().any(|&w| has(w));
+
+    if has("shield") {
+        return Some(if has("jackal") || has("thick") {
+            "energy_shield_thick_cov_jackal"
+        } else {
+            "energy_shield_thin_cov_elite"
+        });
+    }
+    if has_any(&["hologram", "holo"]) {
+        return Some("energy_hologram");
+    }
+    if has("glass") {
+        return Some(if has_any(&["reinforced", "unbreakable"]) {
+            "brittle_glass_reinforced"
+        } else if has("forerunner") {
+            "brittle_glass_for"
+        } else {
+            "brittle_glass"
+        });
+    }
+    if has("water") || has("liquid") {
+        return Some("liquid_thin_water");
+    }
+    if has("snow") {
+        return Some("soft_terrain_snow");
+    }
+    if has("ice") {
+        return Some("hard_terrain_ice");
+    }
+    if has_any(&["ladder", "grating"]) {
+        return Some("hard_metal_thin");
+    }
+    if has("forerunner") {
+        return Some("hard_metal_thick_for");
+    }
+    if has("metal") {
+        return Some(if has("thin") {
+            "hard_metal_thin"
+        } else if has("solid") {
+            "hard_metal_solid"
+        } else {
+            "hard_metal_thick"
+        });
+    }
+    if has_any(&["carpet", "cloth", "fabric"]) {
+        return Some("soft_organic_cloth");
+    }
+    if has_any(&["plastic", "polymer", "rubber"]) {
+        return Some("tough_inorganic_rubber");
+    }
+    if has("woodfloor") {
+        return Some("tough_terrain_woodfloor");
+    }
+    if has_any(&["wood", "bark", "timber"]) {
+        return Some("tough_organic_wood");
+    }
+    if has_any(&["plant", "foliage", "leaves", "leaf", "fern"]) {
+        return Some("soft_organic_plant");
+    }
+    if has_any(&["grass", "turf"]) {
+        return Some("tough_terrain_grass");
+    }
+    if has("gravel") {
+        return Some("tough_terrain_gravel");
+    }
+    if has("mud") {
+        return Some("tough_terrain_mud");
+    }
+    if has("sand") {
+        return Some("tough_terrain_sand");
+    }
+    if has_any(&["dirt", "soil"]) {
+        return Some("tough_terrain_dirt");
+    }
+    if has_any(&["stone", "rock", "concrete", "cliff", "boulder", "brick"]) {
+        return Some("hard_terrain_stone");
+    }
+    None
+}
+
+/// Normalize a raw material name (and optional `shader_path`) onto one of the
+/// 29 shipped CU4 `GAME_MATERIALS`, preserving exact matches unchanged.
+fn normalize_game_material(raw: &str, shader_path: &str) -> &'static str {
+    let lower = raw.trim().to_ascii_lowercase();
+    if let Some(exact) = exact_game_material(&lower) {
+        if exact != "default_material" {
+            return exact;
+        }
+    }
+    if !lower.is_empty() && lower != "default_material" {
+        let mut stem = lower.as_str();
+        loop {
+            if let Some(exact) = exact_game_material(stem) {
+                return exact;
+            }
+            if let Some(&(_, target)) = MATERIAL_ALIASES.iter().find(|&&(from, _)| from == stem) {
+                return target;
+            }
+            match stem.rfind('_') {
+                Some(i) => stem = &stem[..i],
+                None => break,
+            }
+        }
+        if let Some(inferred) = infer_from_tokens(&lower) {
+            return inferred;
+        }
+    }
+    if !shader_path.is_empty() {
+        if let Some(inferred) = infer_from_tokens(shader_path) {
+            return inferred;
+        }
+    }
+    "default_material"
+}
+
+fn resolve_material(m: &blam_sbsp::ce::Material) -> &'static str {
+    if let Some(h2) = m.h2_material.as_deref() {
+        let resolved = normalize_game_material(h2, "");
+        if resolved != "default_material" {
+            return resolved;
+        }
+    }
+    if let Some(gm) = m.game_material.as_deref() {
+        let resolved = normalize_game_material(gm, &m.shader_path);
+        if resolved != "default_material" {
+            return resolved;
+        }
+    }
+    if m.material_type.is_some() {
+        let ce = game_material_for(m.material_type);
+        if ce != "default_material" {
+            return ce;
+        }
+    }
+    normalize_game_material("", &m.shader_path)
+}
+
+fn should_enable_breakable(
+    source_layout: &str,
+    base: &blam_sbsp::ce::Collision,
+    pieces: &[blam_sbsp::ce::Collision],
+) -> bool {
+    source_layout == "h2_mcc"
+        || base.surfaces.iter().any(|s| s.flags & 0x08 != 0)
+        || pieces
+            .iter()
+            .any(|p| p.surfaces.iter().any(|s| s.flags & 0x08 != 0))
+}
+
 /// The game material a CE shader `material type` becomes: the name of a
 /// globals `materials` entry that ships a `shaders\<name>` render method
 /// (the shipped BSPs' collision materials point at those).
@@ -727,10 +998,7 @@ fn write_collision_materials(
     let mut wanted = Vec::new();
     let mut names = Vec::new();
     for m in materials {
-        let name = m
-            .game_material
-            .clone()
-            .unwrap_or_else(|| game_material_for(m.material_type).to_string());
+        let name = resolve_material(m).to_string();
         let shader = read_tag(&format!("/tags/shaders/{name}-shader.ubulk"))
             .with_context(|| format!("no shipped shaders\\{name} for {}", m.shader_path))?;
         let material_name = text_of(&resolve(&shader, "material name")?);
@@ -836,5 +1104,140 @@ mod plan_tests {
     fn a_plan_with_a_misspelt_field_is_refused() {
         let plan = serde_json::from_str::<CollisionPlan>(r#"{"parts": [], "blank_other": true}"#);
         assert!(plan.is_err());
+    }
+
+    #[test]
+    fn material_aliases_normalize_across_all_mcc_engines() {
+        for &gm in GAME_MATERIALS {
+            assert_eq!(normalize_game_material(gm, ""), gm);
+        }
+        assert_eq!(
+            normalize_game_material("hard_terrain_glass_unbreakable", ""),
+            "brittle_glass_reinforced"
+        );
+        assert_eq!(
+            normalize_game_material("tough_inorganic_plastic", ""),
+            "tough_inorganic_rubber"
+        );
+        assert_eq!(
+            normalize_game_material("tough_terrain_carpet", ""),
+            "soft_organic_cloth"
+        );
+        assert_eq!(
+            normalize_game_material("hard_terrain_concrete", ""),
+            "hard_terrain_stone"
+        );
+        assert_eq!(
+            normalize_game_material("hard_metal_thin_hum_grating", ""),
+            "hard_metal_thin"
+        );
+        assert_eq!(
+            normalize_game_material("brittle_glass_for_unbreakable", ""),
+            "brittle_glass_reinforced"
+        );
+        assert_eq!(
+            normalize_game_material("energy_shield", ""),
+            "energy_shield_thin_cov_elite"
+        );
+        assert_eq!(
+            normalize_game_material("ladder", ""),
+            "hard_metal_thin"
+        );
+        assert_eq!(
+            normalize_game_material("snow", ""),
+            "soft_terrain_snow"
+        );
+        assert_eq!(
+            normalize_game_material("ice", ""),
+            "hard_terrain_ice"
+        );
+        assert_eq!(
+            normalize_game_material("water", ""),
+            "liquid_thin_water"
+        );
+        assert_eq!(
+            normalize_game_material("forerunner", ""),
+            "hard_metal_thick_for"
+        );
+        assert_eq!(
+            normalize_game_material(
+                "default_material",
+                "levels\\multi\\classic\\ascension\\shaders\\forerunner_panel_skybox"
+            ),
+            "hard_metal_thick_for"
+        );
+
+        let mat = blam_sbsp::ce::Material {
+            index: 0,
+            shader_class: "rmsh".into(),
+            shader_path: "levels\\dlc\\cex_beaver_creek\\shaders\\ca_bcreek_glass_bridge".into(),
+            material_type: None,
+            game_material: Some("default_material".into()),
+            h2_material: Some("hard_terrain_glass_unbreakable".into()),
+        };
+        assert_eq!(resolve_material(&mat), "brittle_glass_reinforced");
+    }
+
+    #[test]
+    fn breakable_detection_triggers_on_any_surface_flag_across_games() {
+        let plain = blam_sbsp::ce::Collision::default();
+        let mut brk = blam_sbsp::ce::Collision::default();
+        brk.surfaces.push(blam_sbsp::ce::Surface {
+            plane: 0,
+            first_edge: 0,
+            flags: 0x08,
+            breakable: -1,
+            material: 0,
+        });
+        assert!(!should_enable_breakable("haloreach_mcc", &plain, &[]));
+        assert!(should_enable_breakable("h2_mcc", &plain, &[]));
+        assert!(should_enable_breakable("haloreach_mcc", &brk, &[]));
+        assert!(should_enable_breakable("haloreach_mcc", &plain, &[brk.clone()]));
+        assert!(should_enable_breakable("halo4_mcc", &plain, &[brk]));
+    }
+
+    #[test]
+    #[ignore = "requires local Halo: Reach MCC install with cex_beaver_creek.map"]
+    fn reach_cex_beaver_creek_splits_and_packs_cleanly() {
+        let map_path = Path::new(
+            r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\haloreach\maps\cex_beaver_creek.map",
+        );
+        if !map_path.is_file() {
+            return;
+        }
+        let mut cache = blam_cache::reach::Cache::open(map_path, None).unwrap();
+        let sbsp_datum = cache
+            .map
+            .tags
+            .iter()
+            .find(|t| t.group == blam_cache::reach::Group::new(b"sbsp") && t.offset.is_some())
+            .map(|t| t.datum)
+            .unwrap();
+        let col = blam_cache::reach::collision::read(&mut cache, sbsp_datum).unwrap();
+        let ce = blam_sbsp::ce::parse_bin(&col.collision.to_bin()).unwrap();
+        assert!(ce.bsp3d_nodes.len() > 65_535);
+        let first = ce.surfaces.len() - col.instance_surfaces;
+        let orig_surfaces = ce.surfaces.len();
+        let (mut base, pieces, _) = blam_sbsp::scenery::place(
+            ce,
+            first,
+            blam_sbsp::convert::MAX_SURFACE_KEYS,
+        )
+        .unwrap();
+        let breakable = should_enable_breakable("haloreach_mcc", &base, &pieces);
+        assert!(breakable);
+
+        blam_sbsp::split::fan_split_fit(&mut base, 4);
+        assert!(base.fits_16bit().is_ok());
+        assert!(blam_sbsp::pack16::pack_breakable(&base, &|m| m).is_ok());
+        assert!(!pieces.is_empty());
+        let mut packed_surfaces = base.surfaces.len();
+        for mut p in pieces {
+            blam_sbsp::split::fan_split_fit(&mut p, 4);
+            assert!(p.fits_16bit().is_ok());
+            assert!(blam_sbsp::pack16::pack_breakable(&p, &|m| m).is_ok());
+            packed_surfaces += p.surfaces.len();
+        }
+        assert!(packed_surfaces >= orig_surfaces);
     }
 }

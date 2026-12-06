@@ -65,6 +65,10 @@ pub struct Material {
     /// in) or where there is no shader (scenery).
     #[serde(default)]
     pub game_material: Option<String>,
+    /// Raw engine global material name staged by H2/H3/Reach/H4/H2A tools
+    /// (`hard_terrain_glass_unbreakable`, `tough_inorganic_plastic`, etc.).
+    #[serde(default)]
+    pub h2_material: Option<String>,
 }
 
 /// One bsp3d node: children are `-1` for none, or `0x8000_0000 | leaf`.
