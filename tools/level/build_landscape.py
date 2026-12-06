@@ -725,6 +725,8 @@ def main():
     ap.add_argument("--offset", default="0,0,0", help="the terrain mesh's offset (cm)")
     ap.add_argument("--name", default="LTS",
                     help="the landscape's name, one a map (build_ce_landscape.py MJ_LANDSCAPE_NAME): its bakes' folder")
+    ap.add_argument("--look", default="",
+                    help="optional MAP_LOOKS preset name (e.g. LBG, LIF, LSW, LTT) when the landscape codename differs")
     a = ap.parse_args()
     global FOLDER
     FOLDER = f"/Game/MJOLNIR/Landscape/{a.name}"
@@ -786,7 +788,8 @@ def main():
             pos = read_accessor(doc, data, prim["attributes"]["POSITION"]).astype(np.float64)
             pos = np.stack([pos[:, 0] * 100.0, pos[:, 2] * 100.0, pos[:, 1] * 100.0], 1) + off
             uv0 = read_accessor(doc, data, prim["attributes"]["TEXCOORD_0"]).astype(np.float64)
-            uv1 = read_accessor(doc, data, prim["attributes"]["TEXCOORD_1"]).astype(np.float64)
+            uv1 = (read_accessor(doc, data, prim["attributes"]["TEXCOORD_1"]).astype(np.float64)
+                   if "TEXCOORD_1" in prim["attributes"] else uv0)
             idx = read_accessor(doc, data, prim["indices"]).reshape(-1, 3)
             tris.append(pos[idx])
             uv0s.append(uv0[idx])
@@ -1164,7 +1167,8 @@ def main():
                                            if any(x in mt.get("name", "").lower() for x in cliff_shaders)
                                            and "__lmobj" not in mt.get("name", "").lower())
     # The map's own look over the defaults (tuned on Death Island's dusk).
-    for section, fields in MAP_LOOKS.get(a.name, {}).items():
+    look_key = a.look.strip().upper() if a.look else a.name
+    for section, fields in MAP_LOOKS.get(look_key, {}).items():
         doc_out[section].update(fields)
     if a.geology:
         from alpine_geology import apply_to_bake

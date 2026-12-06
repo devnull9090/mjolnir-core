@@ -495,7 +495,10 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
         self.assertIn("Saved_build_ce_cliffs.log", sh)
         self.assertIn('"MJOLNIR cliffs: built" not in log', sh)
         self.assertIn('rm -rf -- "$out/lumen_cells" "$out/shadow_shell.json"', sh)
-        self.assertIn('if [ "${RENDER_MODE:-classic}" = "ue5" ] && [ "$cook" = "1" ]; then', sh)
+        self.assertIn('if [ "$render_mode" = "ue5" ] && [ "$remaster" != "1" ] && [ "$cook" = "1" ]; then', sh)
+        self.assertIn('--remaster)', sh)
+        self.assertIn('--bin "$out/$name.foliage.bin" --offset "$delta" --no-cladding', sh)
+        self.assertNotIn('--lumen-chunks 1500', sh)
 
     def test_batch3_embedded_sotr_generic_and_h2_linear_refl(self):
         # 1. Embedded MCC H1 `sotr` stages route through `generic_from_tag` without HCEEK on disk.

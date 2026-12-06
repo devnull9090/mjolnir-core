@@ -804,6 +804,8 @@ def stage_land(code, m, p):
     cmd = [sys.executable, os.path.join(HERE, "build_landscape.py"), os.path.join(p["scene"], "scene.gltf"),
            os.path.join(p["scene"], "materials.spec.json"), p["land"], "--shader", ",".join(m["shaders"]),
            "--name", m["landscape"]]
+    if m.get("look"):
+        cmd += ["--look", str(m["look"])]
     if m.get("components"):
         cmd += ["--components", str(m["components"])]
     if m.get("heightfield"):
@@ -1315,6 +1317,76 @@ def merge_environment(env, m):
     return env
 
 
+def reconcile_ue5_environment(level, m):
+    """Reconcile a Stage-1 `--render-mode ue5` level's environment with a
+    full Landscape PBR remaster (`BGL`/`COA` lighting contract).
+
+    Stage-1 UE5 mode attaches a fallback `T_CE_WhiteCube` cubemap skylight and
+    clamps sun intensity / filmic tone curve for bare-mesh maps without a
+    Landscape or `M_CE_CliffPBR`. On a remastered Landscape map with
+    `atmosphere != false`, removing that fallback cubemap restores real-time
+    `SkyAtmosphere` + `VolumetricCloud` + `skylight.lower` bounce +
+    `landscapeLight()` scaling. Classic conversions and explicit Halo 3
+    `TC_h3_sky_env` cubemaps are untouched."""
+    if level.get("render_mode") != "ue5" or m.get("indoor"):
+        return False
+    if not isinstance((level.get("landscape") or {}).get("pbr"), dict):
+        return False
+    env = level.setdefault("environment", {})
+    m_env = m.get("environment") or {}
+    if env.get("atmosphere") is False or m.get("keep_whitecube_skylight"):
+        return False
+    sky = env.get("skylight")
+    cm = sky.get("cubemap") if isinstance(sky, dict) else None
+    if not (isinstance(cm, dict) and "T_CE_WhiteCube" in str(cm.get("texture") or "")):
+        return False
+    sky.pop("cubemap", None)
+    if "intensity" not in (m_env.get("skylight") or {}):
+        sky["intensity"] = 3.0
+    sun = env.get("sun")
+    if (isinstance(sun, dict) and sun.get("ce_light")
+            and "intensity" not in (m_env.get("sun") or {})
+            and abs(float(sun.get("intensity") or 0.0) - 6.8) < 1e-3):
+        sun["intensity"] = 8.0
+    post = env.get("post")
+    if isinstance(post, dict) and "tone_curve" not in (m_env.get("post") or {}):
+        post["tone_curve"] = 0.0
+    return True
+
+
+def reconcile_ue5_materials(level, m):
+    """When a remastered Landscape level runs on the classic `SkyAtmosphere` +
+    8x radiosity structure contract (`not atmosphere_sun` and no skylight
+    cubemap), reset `LumenLit` on lightmapped `M_CE_Environment*` structure
+    slots so bases keep their crisp radiosity bounce + `SurfaceWear` PBR
+    instead of losing ambient in shade."""
+    if level.get("render_mode") != "ue5" or m.get("indoor"):
+        return 0
+    env = level.get("environment") or {}
+    sky = env.get("skylight") or {}
+    sun = env.get("sun") or {}
+    if isinstance(sky.get("cubemap"), dict) or sun.get("atmosphere_sun") is True:
+        return 0
+    reset = 0
+    for item in level.get("decor") or []:
+        if not isinstance(item, dict):
+            continue
+        for mat in item.get("materials") or []:
+            if not isinstance(mat, dict):
+                continue
+            parent = str(mat.get("parent") or "")
+            if "/M_CE_Environment" not in parent:
+                continue
+            sc = mat.get("scalars") or {}
+            if float(sc.get("LumenLit") or 0.0) < 0.5:
+                continue
+            if float(sc.get("HasLightmap") or 0.0) > 0.5 or float(sc.get("HasSunShare") or 0.0) > 0.5:
+                sc["LumenLit"] = 0.0
+                sc.pop("LumenEmissiveGain", None)
+                reset += 1
+    return reset
+
+
 def clad_plan(code, m, p):
     """The cladding rocks' cooked materials (clad_materials.py), as
     ce_vehicle_instances_editor.py's file: from the level as assemble will
@@ -1331,6 +1403,7 @@ def clad_plan(code, m, p):
         level["landscape"]["sea"] = False
     finish_cliff(code, m, p, level["landscape"].get("cliff"))
     merge_environment(level.setdefault("environment", {}), m)
+    reconcile_ue5_environment(level, m)
     groups = json.load(open(os.path.join(p["foliage"], "foliage.json"), encoding="utf-8"))["groups"]
     entries = clad_materials.entries(level, groups, m["landscape"])
     if not entries:
@@ -1591,8 +1664,14 @@ def build_cliffs(maps, ps):
         specs += chunks
     if not specs:
         return
+    # Pass mesh specs via file so large Lumen-cell maps never hit Windows' 32 KB
+    # environment variable limit (`build_ce_cliffs.py` reads MJ_CLIFF_MESHES_FILE).
+    specs_file = os.path.join(next(iter(ps.values()))["work"], "cliff_meshes.specs.txt")
+    with open(specs_file, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(specs) + "\n")
     powershell(os.path.join(REPO, "tools", "ue", "editor_cmd.ps1"), ["-Script", "Scripts/build_ce_cliffs.py"],
-               env={"MJ_CLIFF_MESHES": ";".join(specs),
+               env={"MJ_CLIFF_MESHES": "",
+                    "MJ_CLIFF_MESHES_FILE": os.path.abspath(specs_file),
                     "MJ_MAP_MESH_CHUNKS": json.dumps({code: m["chunk"] for code, m in maps.items()
                                                        if m.get("map_mesh_chunk")})})
     log = open(os.path.join(PROJECT, "Saved_build_ce_cliffs.log"), encoding="utf-8", errors="replace").read()
@@ -1669,12 +1748,20 @@ def stage_cook(maps):
     print("  " + "\n  ".join(l for l in out.splitlines() if l.startswith(("cook exit", "retarget"))))
 
 
+def _default_examples_dir():
+    rel = os.path.join(REPO, "target", "release", "examples")
+    if (os.path.isfile(os.path.join(rel, "extract_file.exe"))
+            and os.path.isfile(os.path.join(rel, "retarget_package.exe"))):
+        return rel
+    return os.path.join(REPO, "target", "debug", "examples")
+
+
 def stage_bake(code, m, p):
     # This checkout's CLI and examples: a path to another worktree's build
     # baked a Halo 2 level with a CLI too old to read its `game` field.
     tool_env = {"HCE_PAKS": PAKS,
                 "MJOLNIR": os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe")),
-                "EXAMPLES": os.environ.get("EXAMPLES", os.path.join(REPO, "target", "debug", "examples"))}
+                "EXAMPLES": os.environ.get("EXAMPLES", _default_examples_dir())}
     # Validate collision before clearing an earlier complete bake.
     sbsp=bake_sbsp(m,p)
     world = bake_world_path(code, m)
@@ -2262,6 +2349,12 @@ def stage_assemble(code, m, p):
     land = json.load(open(os.path.join(p["land"], "landscape.json"), encoding="utf-8"))
     fol = None if m.get("indoor") else json.load(open(os.path.join(p["foliage"], "foliage.json"), encoding="utf-8"))
     level = json.load(open(p["level"], encoding="utf-8"))
+    # Drop any unfiltered Stage-1 `lumen_cells` before assemble installs
+    # cliff/swap-excluded Lumen cells (if `lumen_chunks` is configured);
+    # leaving unfiltered Stage-1 cells would double-draw raw cliffs & boulders
+    # over SM_<CODE>_CliffTess and swapped B30/B40 scenery.
+    if level.get("render_mode") == "ue5":
+        level.pop("lumen_cells", None)
     # Retain CE lighting metadata while replacing the rendered sky mesh.
     if m.get("sky_mesh") is False:
         level["decor"] = [item for item in level.get("decor", [])
@@ -2317,12 +2410,22 @@ def stage_assemble(code, m, p):
     # The masked CE master is lit as the wall behind it is. Additive decals
     # stay as they are.
     lit = 0
+    lifted_add = 0
     for item in level.get("decor") or []:
         mats = item.get("materials") if isinstance(item, dict) else None
-        if not (mats and str(item.get("id", "")).startswith("h2_decal_")):
+        if not (mats and str(item.get("id", "")).startswith(("h2_decal_", "ce_decal_"))):
             continue
         entry = mats[0]
-        if not isinstance(entry, dict) or "M_CE_TransparentAlpha" not in str(entry.get("parent", "")):
+        if not isinstance(entry, dict):
+            continue
+        parent_str = str(entry.get("parent", ""))
+        if "M_CE_TransparentAdd" in parent_str:
+            sc = entry.setdefault("scalars", {})
+            if float(sc.get("Exposure", 1.0)) < DECAL_EXPOSURE:
+                sc["Exposure"] = DECAL_EXPOSURE
+                lifted_add += 1
+            continue
+        if not (str(item.get("id", "")).startswith("h2_decal_") and "M_CE_TransparentAlpha" in parent_str):
             continue
         texture = (entry.get("textures") or {}).get("Map0")
         if not texture:
@@ -2336,6 +2439,8 @@ def stage_assemble(code, m, p):
         lit += 1
     if lit:
         print(f"  {code}: {lit} wall decal(s) as lit cut-outs")
+    if lifted_add:
+        print(f"  {code}: {lifted_add} additive scenario decal(s) lifted to Exposure {DECAL_EXPOSURE}")
     # `structure_surfaces`: structure shaders drawn in a PBR surface
     # (MJOLNIRLevelLoader Land.structures; the surfaces are
     # unreal/MJOLNIRMaterials Scripts/build_surfaces.py's). Each names its
@@ -2600,6 +2705,11 @@ def stage_assemble(code, m, p):
     # The level's sky (ce_upgrade_maps.json "environment"): merged into
     # environment, a key at a time (skylight.lower, clouds, ...).
     env = merge_environment(level.setdefault("environment", {}), m)
+    reconciled_env = reconcile_ue5_environment(level, m)
+    reset_lumen = reconcile_ue5_materials(level, m)
+    if reconciled_env or reset_lumen:
+        print(f"  {code}: reconciled Stage-1 UE5 mode for Landscape PBR remaster "
+              f"(skylight={'restored' if reconciled_env else 'kept'}, {reset_lumen} lightmapped slot(s) restored)")
     # `weather: "snow"`: falling snow the CE map never had (Ice Fields, in
     # B40's), the game's snow as Coldsnap's is (gen_ce_level.WEATHER_SYSTEMS),
     # kept out from under the map's roofs and caves (weather_roofs).
@@ -3487,7 +3597,10 @@ def require_hub_map(m):
 
 
 def cli_path():
-    return os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe"))
+    p = os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe"))
+    if not os.path.isfile(p) and os.path.isfile(p + ".exe"):
+        p = p + ".exe"
+    return p
 
 
 def require_game_closed():
@@ -3604,13 +3717,41 @@ def local_install_plan(code, m, p, *, shared=True, runtime_aliases=None):
     return files, cli, containers
 
 
+def _dev_install_container(cli, paks, base, name):
+    """Install `base` via `mjolnir dev install`.
+
+    When `base` is an `owned_map_cook` snapshot stored under the legacy `985`
+    distribution name while its actual UE shader library was cooked under
+    `owned-cook.json`'s `source_chunk` (e.g. `25028`), stage a temporary
+    hard-linked alias carrying `pakchunk<source_chunk>-...` so `mjolnir dev
+    install` renumbers `Meteorite_Chunk<source_chunk>` cleanly."""
+    p = Path(base)
+    receipt_path = p.parent.parent / "owned-cook.json"
+    if p.parent.name.startswith("owned-cook-") and receipt_path.is_file():
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        src_chunk = receipt.get("source_chunk")
+        m_num = re.fullmatch(r"pakchunk(\d+)-(.+)", p.name)
+        if src_chunk and m_num and int(m_num.group(1)) != int(src_chunk):
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="mj-dev-install-") as tmp:
+                alias = Path(tmp) / f"pakchunk{int(src_chunk)}-{m_num.group(2)}"
+                for ext in ("utoc", "ucas"):
+                    src_f, dst_f = Path(f"{base}.{ext}"), Path(f"{alias}.{ext}")
+                    try:
+                        os.link(src_f, dst_f)
+                    except OSError:
+                        shutil.copyfile(src_f, dst_f)
+                return run(dev_paks.install_command(cli, paks, str(alias), name)).strip()
+    return run(dev_paks.install_command(cli, paks, base, name)).strip()
+
+
 def install_local(code, plan):
     files, cli, containers = plan
     for src, dest in files:
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copyfile(src, dest)
     for base, name in containers:
-        print("  " + run(dev_paks.install_command(cli, PAKS, base, name)).strip())
+        print("  " + _dev_install_container(cli, PAKS, base, name))
     print(f"  {code}: local containers and map data installed")
 
 
@@ -3664,7 +3805,7 @@ def stage_install(code, m, p):
     if missing:
         sys.exit(f"{code}: install is incomplete:\n  " + "\n  ".join(missing))
     for base, name in builds:
-        print("  " + run(dev_paks.install_command(cli, PAKS, base, name)).strip())
+        print("  " + _dev_install_container(cli, PAKS, base, name))
     data = os.path.join(UE4SS, "MJOLNIRMaps", code)
     shutil.copyfile(p["out_level"], os.path.join(data, "level.json"))
     shutil.copyfile(os.path.join(p["work"], "foliage.bin"), os.path.join(data, "foliage.bin"))
@@ -3706,7 +3847,7 @@ def install_shared():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("maps", nargs="+", help="map codes in ce_upgrade_maps.json")
+    ap.add_argument("maps", nargs="+", help="map codes in ce_upgrade_maps.json (or one new code with --auto)")
     ap.add_argument("--stages", default=",".join(s for s in STAGES if s != "install"),
                     help="comma-separated, of " + ", ".join(STAGES))
     install = ap.add_mutually_exclusive_group()
@@ -3714,16 +3855,46 @@ def main():
     install.add_argument("--local-install", action="store_true", help="add the install stage for a fresh local map (no hub)")
     ap.add_argument("--work", default="C:/haloce/ce_conversions/upgrade")
     ap.add_argument("--no-masters", action="store_true", help="skip rebuilding the trial masters in the editor stage")
+    ap.add_argument("--auto", action="store_true",
+                    help="synthesize a remaster config from --conversion without editing ce_upgrade_maps.json")
+    ap.add_argument("--conversion", help="Stage-1 convert_ce_map.sh output folder (required with --auto)")
+    ap.add_argument("--landscape", help="override 3-character landscape world codename (with --auto)")
+    ap.add_argument("--chunk", type=int, help="override landscape chunk ID (with --auto)")
+    ap.add_argument("--lumen-chunks", type=int,
+                    help="Lumen cell size in cm (0 disables; with --auto)")
+    ap.add_argument("--biome", choices=("desert", "coast", "snow", "temperate", "indoor"),
+                    help="override auto-detected biome (with --auto)")
+    ap.add_argument("--pcg-foliage", help="optional PCG-generated foliage.json to merge (with --auto)")
+    ap.add_argument("--pcg-trees", help="optional PCG-selected tree placements JSON (with --auto)")
     a = ap.parse_args()
     with open(CONFIG, encoding="utf-8") as f:
         config = json.load(f)
     stages = [s for s in a.stages.split(",") if s]
     if (a.install or a.local_install) and "install" not in stages:
         stages.append("install")
-    bad = [s for s in stages if s not in STAGES] + [c for c in a.maps if c not in config]
-    if bad:
-        sys.exit(f"unknown: {bad}")
-    maps = {c: config[c] for c in a.maps}
+    bad_stages = [s for s in stages if s not in STAGES]
+    if bad_stages:
+        sys.exit(f"unknown stages: {bad_stages}")
+    if a.auto:
+        if len(a.maps) != 1 or not a.conversion:
+            sys.exit("--auto requires exactly one 3-character map code and --conversion <dir>")
+        from remaster_auto import derive_remaster_config
+        code = a.maps[0].upper()
+        derived = derive_remaster_config(
+            code, a.conversion, config_path=CONFIG, landscape=a.landscape, chunk=a.chunk,
+            lumen_chunks=a.lumen_chunks, pcg_foliage=a.pcg_foliage, pcg_trees=a.pcg_trees,
+            biome_override=a.biome,
+        )
+        print(f"== auto-remaster {code}: preset={derived.get('_preset')} indoor={bool(derived.get('indoor'))} "
+              f"landscape={derived.get('landscape')} look={derived.get('look')} chunk={derived.get('chunk')} "
+              f"shaders={derived.get('shaders')} rocks={derived.get('rocks')} lumen_chunks={derived.get('lumen_chunks')}",
+              flush=True)
+        maps = {code: derived}
+    else:
+        bad = [c for c in a.maps if c not in config]
+        if bad:
+            sys.exit(f"unknown: {bad}")
+        maps = {c: config[c] for c in a.maps}
     for c, m in maps.items():
         breakable_props_guard(c, m)
     if "cook" in stages and any(m.get("map_mesh_chunk") for m in maps.values()):
@@ -3763,7 +3934,7 @@ def main():
                                      ).strip().splitlines()[-1])
             for code, m in maps.items():
                 if m.get("map_mesh_chunk"):
-                    cli = os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe"))
+                    cli = cli_path()
                     snap = snapshot_owned_cook(code, m, ps[code]["work"], STAGED, cli)
                     print(f"  {code}: verified map cook snapshot {snap}")
             continue

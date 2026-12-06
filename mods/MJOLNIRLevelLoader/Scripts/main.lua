@@ -5052,11 +5052,13 @@ function Land.lumenCells(world, level)
         for k, slot in ipairs(cell.slots or {}) do c:SetMaterial(k - 1, tc:GetMaterial(slot)) end
     end
     tc:SetVisibility(false, false)
-    for _, mid in ipairs(Land.structureMids or {}) do
-        pcall(function()
-            local f = mid:K2_GetVectorParameterValue(FName("CliffFill"))
-            mid:SetVectorParameterValue(FName("CliffFill"), { R = f.R, G = f.G, B = f.B, A = 0 })
-        end)
+    for _, list in ipairs({ Land.structureMids or {}, Land.groundMids or {} }) do
+        for _, mid in ipairs(list) do
+            pcall(function()
+                local f = mid:K2_GetVectorParameterValue(FName("CliffFill"))
+                mid:SetVectorParameterValue(FName("CliffFill"), { R = f.R, G = f.G, B = f.B, A = 0 })
+            end)
+        end
     end
     return #spec.cells
 end

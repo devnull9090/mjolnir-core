@@ -63,7 +63,25 @@ fi
 src="$1"
 code="$2"
 out="$3"
-install="${4:-}"
+shift 3
+install=""
+remaster="${REMASTER:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --install) install="--install" ;;
+    --remaster) remaster="1" ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+raw_render_mode="${RENDER_MODE:-classic}"
+if [ "$raw_render_mode" = "remaster" ]; then
+  remaster="1"
+  render_mode="classic"
+else
+  render_mode="$raw_render_mode"
+fi
+stage1_install="$install"
+[ "$remaster" = "1" ] && stage1_install=""
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 mjolnir="${MJOLNIR:-$repo/target/release/mjolnir}"
@@ -360,7 +378,6 @@ if [ "$cook" = "1" ]; then
   [ -f "$src" ] && [ "$source_game" = halo_ce ] && [ ! -f "$staging/fog.json" ] && python "$here/ce_fog.py" "$src" "$staging"
   # One material per glTF material, i.e. per (shader, lightmap page).
   # Opt-in dual-path UE5 controls (default: classic, zero regression).
-  render_mode="${RENDER_MODE:-classic}"
   mat_ue5_args=()
   [ "$render_mode" != "classic" ] && mat_ue5_args+=(--render-mode "$render_mode")
   [ "${UE5_PBR:-0}" = "1" ] && mat_ue5_args+=(--pbr)
@@ -449,7 +466,7 @@ if [ "$cook" = "1" ]; then
   sea_args=()
   [ -n "$sea" ] && sea_args=(--sea "$sea")
   python "$here/scatter_foliage.py" "$out/scene.gltf" "$out/materials.spec.json" "$out/foliage.json" \
-    --bin "$out/$name.foliage.bin" --offset "$delta" "${sea_args[@]}"
+    --bin "$out/$name.foliage.bin" --offset "$delta" --no-cladding "${sea_args[@]}"
   fi
 else
   python "$here/ce_textures.py" "$staging" "$out/textures/$name" --prefix "textures/$name" | tail -1
@@ -525,7 +542,7 @@ PY_SURFACE_CHECK
       -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script ..\\..\\tools\\level\\ce_vehicle_instances_editor.py | grep -E "editor exit|MJOLNIR vehicle instances"
   fi
   cook_classes="Material,MaterialInstanceConstant"
-  if [ "${RENDER_MODE:-classic}" = "ue5" ] && [ -f "$out/scene.gltf" ] && [ -f "$out/terrain.json" ]; then
+  if [ "$render_mode" = "ue5" ] && [ "$remaster" != "1" ] && [ -f "$out/scene.gltf" ] && [ -f "$out/terrain.json" ]; then
     echo "  ue5 lumen: building adaptive Lumen cells and watertight shadow shell"
     code_upper="$(printf '%s' "$code" | tr '[:lower:]' '[:upper:]')"
     rm -rf -- "$out/lumen_cells" "$out/shadow_shell.json" "$out/lumen_cells.specs.txt" "$out/lumen_meshes.win.txt"
@@ -631,10 +648,10 @@ foliage_args=()
 start_args=()
 [ -n "${CE_START_LIFT:-}" ] && start_args=(--start-lift "$CE_START_LIFT")
 ue5_level_args=()
-[ "${RENDER_MODE:-classic}" != "classic" ] && ue5_level_args+=(--render-mode "${RENDER_MODE}")
-[ "${RENDER_MODE:-classic}" = "ue5" ] && mask_args=(--no-sun-mask)
+[ "$render_mode" != "classic" ] && ue5_level_args+=(--render-mode "$render_mode")
+[ "$render_mode" = "ue5" ] && mask_args=(--no-sun-mask)
 [ "${UE5_LUMEN:-0}" = "1" ] && ue5_level_args+=(--lumen)
-if [ "${RENDER_MODE:-classic}" = "ue5" ] && [ "$cook" = "1" ]; then
+if [ "$render_mode" = "ue5" ] && [ "$remaster" != "1" ] && [ "$cook" = "1" ]; then
   [ -d "$out/lumen_cells" ] && ue5_level_args+=(--lumen-cells "$out/lumen_cells")
   [ -f "$out/shadow_shell.json" ] && ue5_level_args+=(--shadow-shell "$out/shadow_shell.json")
 fi
@@ -646,11 +663,11 @@ echo "== 5/6 bake"
 bake=("$mjolnir" level bake "$out/$name.level.json" --standalone "$code" --bsp "8=$out/$name.sbsp" --out-dir "$out")
 world="${WORLD:-$repo/defs/level/empty_world.umap}"
 [ "$world" != "none" ] && bake+=(--world "$world")
-[ "$install" = "--install" ] && bake+=(--install-test)
+[ "$stage1_install" = "--install" ] && bake+=(--install-test)
 "${bake[@]}"
 
 echo "== 6/6 spawn points and teleporters"
-if [ "$install" = "--install" ]; then
+if [ "$stage1_install" = "--install" ]; then
   MJOLNIR="$mjolnir" "$here/build_spawn_point.sh" "$HCE_PAKS"
   # A stub .pak sibling is what makes the game mount a .utoc/.ucas pair.
   stub="$HCE_PAKS/pakchunk997-MJOLNIRMAP-${code}_P.pak"
@@ -697,5 +714,43 @@ if [ "$install" = "--install" ]; then
 else
   MJOLNIR="$mjolnir" "$here/build_spawn_point.sh" "$out"
   write_variants "$out"
+fi
+if [ "$remaster" = "1" ]; then
+  if [ "$cook" != "1" ]; then
+    echo "remaster requires Unreal Editor cook (CE_COOK=1)" >&2
+    exit 2
+  fi
+  echo "== 7/7 remaster (UE5 Landscape, tessellated cliffs, scenery swap, baked foliage/PCG)"
+  remaster_work="${REMASTER_WORK:-$out/remaster}"
+  remaster_args=(python "$here/upgrade_ce_map.py" "$code" --auto --conversion "$out" --work "$remaster_work")
+  # Respect each curated recipe's tested `lumen_chunks` setting unless the
+  # caller explicitly overrides it via REMASTER_LUMEN_CHUNKS (0 disables).
+  if [ -n "${REMASTER_LUMEN_CHUNKS:-}" ]; then
+    remaster_args+=(--lumen-chunks "$REMASTER_LUMEN_CHUNKS")
+  fi
+  [ -n "${REMASTER_LANDSCAPE:-}" ] && remaster_args+=(--landscape "$REMASTER_LANDSCAPE")
+  [ -n "${REMASTER_CHUNK:-}" ] && remaster_args+=(--chunk "$REMASTER_CHUNK")
+  [ -n "${REMASTER_BIOME:-}" ] && remaster_args+=(--biome "$REMASTER_BIOME")
+  [ -n "${REMASTER_PCG_FOLIAGE:-}" ] && remaster_args+=(--pcg-foliage "$REMASTER_PCG_FOLIAGE")
+  [ -n "${REMASTER_PCG_TREES:-}" ] && remaster_args+=(--pcg-trees "$REMASTER_PCG_TREES")
+  remaster_env=()
+  mjolnir_cli="$mjolnir"
+  [ ! -f "$mjolnir_cli" ] && [ -f "$mjolnir_cli.exe" ] && mjolnir_cli="$mjolnir_cli.exe"
+  if command -v cygpath >/dev/null 2>&1; then
+    mjolnir_cli="$(cygpath -w "$mjolnir_cli")"
+  fi
+  remaster_env+=(MJOLNIR="$mjolnir_cli")
+  if [ -z "${HCE_GAME:-}" ] && [ -n "${HCE_PAKS:-}" ]; then
+    hce_root="$(cd "$HCE_PAKS/../../.." && pwd)"
+    command -v cygpath >/dev/null 2>&1 && hce_root="$(cygpath -w "$hce_root")"
+    remaster_env+=(HCE_GAME="$hce_root")
+  fi
+  if [ "$install" = "--install" ]; then
+    variants="$HCE_PAKS/../../Binaries/Win64/ue4ss/Mods/MJOLNIRLevelLoader/variants"
+    mkdir -p "$variants"
+    write_variants "$variants"
+    remaster_args+=(--local-install)
+  fi
+  env "${remaster_env[@]}" "${remaster_args[@]}"
 fi
 echo "done: $out"
