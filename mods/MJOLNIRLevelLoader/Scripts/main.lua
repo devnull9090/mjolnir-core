@@ -3411,6 +3411,41 @@ end
 --- in the air). `mjolnir_effects off` leaves them out until the game closes.
 local Effects = { on = true }
 Effects.Flux = dofile(MOD_DIR .. "\\Scripts\\flux_runtime.lua")
+Effects.NiagaraFx = dofile(MOD_DIR .. "\\Scripts\\niagara_fx.lua")
+
+function Effects.niagara(world)
+    if Current.niagaraHandles then
+        pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
+        Current.niagaraHandles = nil
+    end
+    local nf = Current.level and Current.level.niagara_fx
+    if not Effects.on or type(nf) ~= "table" or type(nf.emitters) ~= "table" or #nf.emitters == 0 then return end
+    local nfl = findObject("/Script/Niagara.Default__NiagaraFunctionLibrary")
+    if not nfl then return end
+    local origin = (Current.level.canvas or {}).origin or { 0, 0, 0 }
+    local translated = {}
+    for i, e in ipairs(nf.emitters) do
+        if type(e) == "table" and type(e.position_cm) == "table" then
+            local copy = {}
+            for k, v in pairs(e) do copy[k] = v end
+            copy.position_cm = {
+                origin[1] + (tonumber(e.position_cm[1]) or 0),
+                origin[2] + (tonumber(e.position_cm[2]) or 0),
+                origin[3] + (tonumber(e.position_cm[3]) or 0),
+            }
+            translated[#translated + 1] = copy
+        end
+    end
+    local api = {
+        LoadAsset = resolveMesh,
+        SpawnSystemAtLocation = function(w, sys, pos, rot, scale, autoDestroy, autoActivate)
+            return nfl:SpawnSystemAtLocation(w, sys, pos, rot, scale, autoDestroy ~= false, autoActivate ~= false, 0, false)
+        end,
+    }
+    local res = Effects.NiagaraFx.spawnEmitters(world, translated, api)
+    Current.niagaraHandles = res
+    Log(string.format("niagara fx: %d spawned, %d skipped", #res.spawned, #res.skipped))
+end
 
 function Effects.spawn(world)
     local fx = Current.level and Current.level.effects
@@ -3923,6 +3958,41 @@ function Effects.flux(world)
     if type(spec)=="table" and (spec.playback~=nil or spec.domains~=nil) then
         -- Imported only on level furnishing/reload, never in a tick loop.
         Effects.Flux = dofile(MOD_DIR .. "\\Scripts\\flux_runtime.lua")
+Effects.NiagaraFx = dofile(MOD_DIR .. "\\Scripts\\niagara_fx.lua")
+
+function Effects.niagara(world)
+    if Current.niagaraHandles then
+        pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
+        Current.niagaraHandles = nil
+    end
+    local nf = Current.level and Current.level.niagara_fx
+    if not Effects.on or type(nf) ~= "table" or type(nf.emitters) ~= "table" or #nf.emitters == 0 then return end
+    local nfl = findObject("/Script/Niagara.Default__NiagaraFunctionLibrary")
+    if not nfl then return end
+    local origin = (Current.level.canvas or {}).origin or { 0, 0, 0 }
+    local translated = {}
+    for i, e in ipairs(nf.emitters) do
+        if type(e) == "table" and type(e.position_cm) == "table" then
+            local copy = {}
+            for k, v in pairs(e) do copy[k] = v end
+            copy.position_cm = {
+                origin[1] + (tonumber(e.position_cm[1]) or 0),
+                origin[2] + (tonumber(e.position_cm[2]) or 0),
+                origin[3] + (tonumber(e.position_cm[3]) or 0),
+            }
+            translated[#translated + 1] = copy
+        end
+    end
+    local api = {
+        LoadAsset = resolveMesh,
+        SpawnSystemAtLocation = function(w, sys, pos, rot, scale, autoDestroy, autoActivate)
+            return nfl:SpawnSystemAtLocation(w, sys, pos, rot, scale, autoDestroy ~= false, autoActivate ~= false, 0, false)
+        end,
+    }
+    local res = Effects.NiagaraFx.spawnEmitters(world, translated, api)
+    Current.niagaraHandles = res
+    Log(string.format("niagara fx: %d spawned, %d skipped", #res.spawned, #res.skipped))
+end
         return Effects.Flux.start(Effects.fluxAPI(),world,spec)
     end
     if type(spec) ~= "table" or (type(spec.domain) ~= "table" and type(spec.coast) ~= "table") then return end
@@ -6311,6 +6381,7 @@ local function spawnDecor(world)
         -- What the foliage handed on: its baked meshes' dressing.
         step("foliage meshes", Current.dressQueue.step)
         step("effects", function() Effects.spawn(world) end)
+        step("niagara fx", function() Effects.niagara(world) end)
         step("waterfalls", function() Effects.waterfalls(world) end)
         step("flux", function() Effects.flux(world) end, true)
         step("lights", function() Placed.lights(world) end)
@@ -6567,6 +6638,8 @@ local function watch()
     -- the world is dressed: a device binds only once its decor is spawned,
     -- and the dressing spawns it over several frames (spawnDecor).
     every(250, "devices", function() if Teams.Devices and Current.furnished then Teams.Devices.tick() end end)
+    every(250, "anims", function() if Teams.Anims and Current.furnished then Teams.Anims.tick(os.clock()) end end)
+    every(500, "clusters", function() if Teams.Clusters then Teams.Clusters.tick() end end)
     -- A converted vehicle's own sounds (vehicle_sounds.lua).
     every(100, "vehicle sounds", function() if Teams.VehicleSounds then Teams.VehicleSounds.tick() end end)
     -- Health packs: new pack actors are reported as they are made
@@ -7662,6 +7735,13 @@ local function initialize()
     Teams.Lifts.init({ Log = Log, getWorld = getWorld, Current = Current, Script = Teams.Script, PackLifts = Teams.PackLifts })
     Teams.Devices = dofile(MOD_DIR .. "\\Scripts\\devices.lua")
     Teams.Devices.init({ Log = Log, Current = Current })
+    Teams.Clusters = dofile(MOD_DIR .. "\\Scripts\\clusters.lua")
+    Teams.Clusters.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, Current = Current })
+    Teams.Anims = dofile(MOD_DIR .. "\\Scripts\\anims.lua")
+    Teams.Anims.init({
+        Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
+        applyMaterials = applyMaterials, getWorld = getWorld, gameVolume = gameVolume,
+    })
     Teams.VehicleSounds = dofile(MOD_DIR .. "\\Scripts\\vehicle_sounds.lua")
     Teams.VehicleSounds.init({
         Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh, gameVolume = gameVolume,

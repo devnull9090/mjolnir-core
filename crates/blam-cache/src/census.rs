@@ -169,7 +169,7 @@ pub fn is_h3_option_approximated(group: &str, category: &str, option: &str) -> b
         (
             _,
             "material_model",
-            "cook_torrance_pbr_maps" | "cook_torrance_rim_fresnel" | "hair" | "organism",
+            "hair" | "organism",
         ) => true,
         ("rmhg", "overlay", o)
             if !matches!(o, "none" | "off" | "additive" | "additive_detail" | "multiply") =>
@@ -187,7 +187,11 @@ pub fn is_h3_option_approximated(group: &str, category: &str, option: &str) -> b
 fn is_h3_opaque_scroll_handled(group: &str, constant: &str) -> bool {
     match (group, constant) {
         (_, "base_map" | "self_illum_detail_map") => true,
-        ("rmsh", "detail_map" | "detail_map2" | "bump_map" | "height_map" | "self_illum_map") => true,
+        (
+            "rmsh",
+            "detail_map" | "detail_map2" | "bump_map" | "height_map" | "self_illum_map"
+            | "alpha_map" | "change_color_map",
+        ) => true,
         ("rmw", "wave_slope_array" | "foam_texture" | "foam_texture_detail") => true,
         _ => false,
     }
@@ -574,8 +578,8 @@ mod tests {
         assert!(is_h3_option_approximated("rmsh", "albedo", "chameleon_masked"));
         assert!(is_h3_option_approximated("rmsh", "material_model", "organism"));
         assert!(is_h3_option_approximated("rmsh", "material_model", "hair"));
-        assert!(is_h3_option_approximated("rmsh", "material_model", "cook_torrance_pbr_maps"));
-        assert!(is_h3_option_approximated("rmsh", "material_model", "cook_torrance_rim_fresnel"));
+        assert!(!is_h3_option_approximated("rmsh", "material_model", "cook_torrance_pbr_maps"));
+        assert!(!is_h3_option_approximated("rmsh", "material_model", "cook_torrance_rim_fresnel"));
         assert!(is_h3_option_approximated("rmhg", "soft_fade", "on"));
         assert!(is_h3_option_approximated("rmhg", "albedo", "detail_blend"));
         assert!(is_h3_option_approximated("rmhg", "overlay", "multiply_and_additive_detail"));

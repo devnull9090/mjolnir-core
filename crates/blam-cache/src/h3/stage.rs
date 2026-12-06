@@ -2146,6 +2146,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         notes.push(format!("{volumes} light volume placement(s) staged"));
     }
     summary.notes.extend(notes);
+    stage_prop_metadata(cache, &mut placement, &mut summary.notes);
     stage_object_collision(cache, &mut placement, dir, &mut summary.notes)?;
     let shaders = &table.list;
     let mut decal_notes = Vec::new();
@@ -2213,6 +2214,58 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     write_json(&dir.join("manifest.json"), &manifest)?;
     crate::ir::write_stage_ir(dir)?;
     Ok(summary)
+}
+
+/// Attach destructible physics, damage vitality/responses, and object functions
+/// from `crate::h3::props` to placed `scen` / `bloc` entries.
+fn stage_prop_metadata(cache: &Cache, placement: &mut Value, notes: &mut Vec<String>) {
+    let mut by_key: std::collections::HashMap<(String, String), u32> = std::collections::HashMap::new();
+    for t in cache
+        .map
+        .tags
+        .iter()
+        .filter(|t| t.group == Group::new(b"scen") || t.group == Group::new(b"bloc"))
+    {
+        if let Some(tag) = cache.tag(t.datum) {
+            by_key.insert((tag.group().name().to_string(), tag.name().to_string()), t.datum);
+        }
+    }
+    let mut prop_cache: std::collections::HashMap<u32, serde_json::Map<String, Value>> = std::collections::HashMap::new();
+    let mut enriched = 0usize;
+    for e in placement["entries"].as_array_mut().into_iter().flatten() {
+        let tc = e["tag_class"].as_str().unwrap_or("").to_string();
+        let asset = e["asset"].as_str().unwrap_or("").to_string();
+        if !matches!(tc.as_str(), "scen" | "bloc") || asset.is_empty() {
+            continue;
+        }
+        let Some(&datum) = by_key.get(&(tc, asset)) else {
+            continue;
+        };
+        let props_map = prop_cache.entry(datum).or_insert_with(|| {
+            cache
+                .tag(datum)
+                .map(|obj| crate::h3::props::extract_prop(cache, &obj).to_h2_prop_json())
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default()
+        });
+        if !props_map.is_empty() {
+            if let Some(obj) = e.as_object_mut() {
+                let mut touched = false;
+                for (k, v) in props_map {
+                    if !obj.contains_key(k) {
+                        obj.insert(k.clone(), v.clone());
+                        touched = true;
+                    }
+                }
+                if touched {
+                    enriched += 1;
+                }
+            }
+        }
+    }
+    if enriched > 0 {
+        notes.push(format!("{enriched} H3 scen/bloc placement(s) enriched with prop physics/damage metadata"));
+    }
 }
 
 /// Each placed piece of scenery's collision model as `collision/<name>.json`

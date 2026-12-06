@@ -908,6 +908,8 @@ def gen4_material_params(entry, s, ir_mat, halo, texture):
             t = texture(gen4.get(field))
             if t:
                 tex[key] = t
+                if key == "Gen4Emissive":
+                    sc["HasGen4Emissive"] = 1.0
 
     if s.get("dual_vmf") or classic.get("dual_vmf"):
         sc["DualVMF"] = 1.0

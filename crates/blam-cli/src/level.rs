@@ -287,10 +287,25 @@ pub struct LevelFile {
     /// opaque to the bake.
     #[serde(default)]
     pub kill_volumes: Option<serde_json::Value>,
-    /// Reach/Gen4 soft-ceiling & soft-kill planes (tools/level/gen_ce_level.py
+    /// Soft ceiling / soft-kill plane clusters (tools/level/gen_ce_level.py
     /// `staged_soft_ceilings`); opaque to the bake.
     #[serde(default)]
     pub soft_ceilings: Option<serde_json::Value>,
+    /// BSP acoustic cluster / portal / weather-polyhedron graph
+    /// (tools/level/gen_ce_level.py `staged_cluster_graph`), which
+    /// MJOLNIRLevelLoader's clusters.lua evaluates; opaque to the bake.
+    #[serde(default)]
+    pub cluster_graph: Option<serde_json::Value>,
+    /// Skinned glTF asset & AnimSequence clip bindings
+    /// (tools/level/gen_ce_level.py `staged_skinned_anims`), which
+    /// MJOLNIRLevelLoader's anims.lua attaches; opaque to the bake.
+    #[serde(default)]
+    pub skinned_anims: Option<serde_json::Value>,
+    /// Parametric UE5 Niagara VFX emitter specs
+    /// (tools/level/gen_ce_level.py `staged_niagara_fx`), which
+    /// MJOLNIRLevelLoader's niagara_fx.lua spawns; opaque to the bake.
+    #[serde(default)]
+    pub niagara_fx: Option<serde_json::Value>,
     /// The game's grass, tufts and stones on the map's ground
     /// (tools/level/scatter_foliage.py), which the loader spawns; opaque to
     /// the bake.
@@ -5904,10 +5919,23 @@ mod tests {
                 "kind": "soft_ceiling",
                 "planes": [[0.0, 0.0, 1.0, -9144.0]]
             }],
+            "cluster_graph": {
+                "clusters": [{"index": 0, "bounds_min": [-1000, -1000, -1000], "bounds_max": [1000, 1000, 1000], "reverb_preset": "exterior"}],
+                "portals": []
+            },
+            "skinned_anims": {
+                "assets": [{"id": "crate_anim", "skeletal_mesh": "/Game/MJOLNIR/Maps/TST/Anims/SK_Crate.SK_Crate"}]
+            },
+            "niagara_fx": {
+                "emitters": [{"id": "steam_0", "template": "NS_CE_Steam", "position_cm": [0, 0, 100]}]
+            },
             "blam": {"map_variant": true}
         }))
         .unwrap();
         validate_level(&level).unwrap();
+        assert!(level.cluster_graph.is_some());
+        assert!(level.skinned_anims.is_some());
+        assert!(level.niagara_fx.is_some());
         assert_eq!(level.kill_volumes.as_ref().unwrap().as_array().unwrap().len(), 1);
         assert_eq!(level.soft_ceilings.as_ref().unwrap().as_array().unwrap().len(), 1);
     }

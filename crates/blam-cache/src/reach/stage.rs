@@ -206,6 +206,12 @@ impl ShaderTable {
         if let Some(ref tpl) = info.template {
             summary["template"] = json!(tpl);
         }
+        if info.dual_vmf {
+            summary["dual_vmf"] = json!(true);
+        }
+        if let Some(ref dvmf) = info.dual_vmf_metadata {
+            summary["dual_vmf_metadata"] = json!(dvmf);
+        }
 
         if let Some(ref gh) = info.glass_holo {
             let mut stage_gh_tex = |path: &Option<String>| -> Option<String> {
@@ -900,12 +906,14 @@ fn stage_one_model(
     out
 }
 
-fn resolve_object_jmad(cache: &Cache, obj_datum: u32) -> Option<u32> {
+fn resolve_object_hlmt(cache: &Cache, obj_datum: u32) -> Option<u32> {
     let oo = cache.map.entry(obj_datum)?.offset?;
     let (g, hlmt_d) = cache.map.tagref(oo + 0x64)?;
-    if g != Group::new(b"hlmt") {
-        return None;
-    }
+    (g == Group::new(b"hlmt")).then_some(hlmt_d)
+}
+
+fn resolve_object_jmad(cache: &Cache, obj_datum: u32) -> Option<u32> {
+    let hlmt_d = resolve_object_hlmt(cache, obj_datum)?;
     let ho = cache.map.entry(hlmt_d)?.offset?;
     let (jg, jmad_d) = cache.map.tagref(ho + 0x20)?;
     (jg == Group::new(b"jmad")).then_some(jmad_d)
@@ -924,6 +932,10 @@ fn build_placements(
     let mut model_cache: BTreeMap<u32, Option<(String, bool, bool)>> = BTreeMap::new();
     let mut lift_cache: BTreeMap<u32, Vec<Value>> = BTreeMap::new();
     let mut jmad_cache: BTreeMap<u32, Option<(crate::anim::DecodedGraphSummary, bool)>> = BTreeMap::new();
+    let mut prop_cache: BTreeMap<u32, serde_json::Map<String, Value>> = BTreeMap::new();
+    let mut dev_motion_cache: BTreeMap<u32, crate::reach::device::DeviceMotion> = BTreeMap::new();
+    let mut model_meta_cache: BTreeMap<u32, Option<crate::reach::model::ModelSummary>> = BTreeMap::new();
+    let (dev_placements, dev_groups) = crate::reach::device::devices(&cache.map);
     let mut has_sky_entry = false;
 
     let mp_summary = crate::mp_props::reach_mp_summary(&cache.map);
@@ -1099,6 +1111,66 @@ fn build_placements(
                 );
                 if let Some(mp_f) = mp_by_loc.get(&mp_key) {
                     item["mp_filter"] = mp_f.clone();
+                }
+                if matches!(tc, "scen" | "bloc") {
+                    let props_map = prop_cache.entry(obj_datum).or_insert_with(|| {
+                        cache
+                            .map
+                            .entry(obj_datum)
+                            .map(|oe| crate::reach::props::extract_prop(cache, oe).to_h2_prop_json())
+                            .and_then(|v| v.as_object().cloned())
+                            .unwrap_or_default()
+                    });
+                    if let Some(obj) = item.as_object_mut() {
+                        for (k, v) in props_map {
+                            if !obj.contains_key(k) {
+                                obj.insert(k.clone(), v.clone());
+                            }
+                        }
+                    }
+                }
+                if matches!(tc, "mach" | "ctrl") {
+                    if let Some(dp) = dev_placements.iter().find(|d| {
+                        d.group == tc
+                            && d.object_datum == obj_datum
+                            && (d.pos[0] - pos[0]).abs() < 1e-3
+                            && (d.pos[1] - pos[1]).abs() < 1e-3
+                            && (d.pos[2] - pos[2]).abs() < 1e-3
+                    }) {
+                        if let Some(dobj) = dp.to_h2_device_json(&dev_groups).as_object() {
+                            if let Some(obj) = item.as_object_mut() {
+                                for (k, v) in dobj {
+                                    obj.insert(k.clone(), v.clone());
+                                }
+                            }
+                        }
+                    }
+                    if tc == "mach" {
+                        let motion = dev_motion_cache.entry(obj_datum).or_insert_with(|| {
+                            crate::reach::device::decode_machine_motion(cache, obj_datum)
+                                .unwrap_or(crate::reach::device::DeviceMotion::Static)
+                        });
+                        match motion {
+                            crate::reach::device::DeviceMotion::Gear(v) => item["h2_motion"] = v.clone(),
+                            crate::reach::device::DeviceMotion::Door(v) => item["h2_door"] = v.clone(),
+                            crate::reach::device::DeviceMotion::Static => {}
+                        }
+                    }
+                }
+                if let Some(hlmt_d) = resolve_object_hlmt(cache, obj_datum) {
+                    let ms = model_meta_cache
+                        .entry(obj_datum)
+                        .or_insert_with(|| crate::reach::model::inspect_model(&cache.map, hlmt_d, Some(obj_datum)));
+                    if let Some(ms) = ms {
+                        let attached_lights: Vec<Value> = ms
+                            .attached_sockets
+                            .iter()
+                            .filter_map(|s| s.light.as_ref().map(|l| json!(l)))
+                            .collect();
+                        if !attached_lights.is_empty() && item.get("lights").is_none() {
+                            item["lights"] = json!(attached_lights);
+                        }
+                    }
                 }
                 entries.push(item);
             }
@@ -1284,7 +1356,41 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut notes = Vec::new();
     let mut shaders = ShaderTable::default();
     let render_info = stage_render_bsp(cache, &geom, lbsp_datum, dir, &mut shaders, &mut notes)?;
-    let (placement, animation_graphs) = build_placements(cache, dir, &mut shaders, col_bsp.world_bounds, &mut notes);
+    let (mut placement, animation_graphs) = build_placements(cache, dir, &mut shaders, col_bsp.world_bounds, &mut notes);
+    if let Ok((_sets, decs)) = crate::reach::decorator::placements(cache, sbsp_datum) {
+        if !decs.is_empty() {
+            let capped: Vec<Value> = decs.iter().take(4096).map(|d| d.to_json()).collect();
+            notes.push(format!("{} Reach decorator placement(s) extracted", decs.len()));
+            placement["decorators"] = json!(capped);
+        }
+    }
+    let sound_manifest = crate::reach::sound::extract_manifest(&cache.map);
+    if !sound_manifest.sounds.is_empty()
+        || !sound_manifest.emitters.is_empty()
+        || !sound_manifest.sound_environments.is_empty()
+        || !sound_manifest.loops.is_empty()
+        || !sound_manifest.background_zones.is_empty()
+    {
+        let sounds_dir = dir.join("sounds_out");
+        std::fs::create_dir_all(&sounds_dir).map_err(|e| Error::Io(sounds_dir.clone(), e))?;
+        write_json(&sounds_dir.join("sounds.json"), &sound_manifest.to_sounds_json())?;
+        notes.push(format!(
+            "Reach audio extracted: {} sound(s), {} sound_environment(s), {} cluster zone(s)",
+            sound_manifest.sounds.len(),
+            sound_manifest.sound_environments.len(),
+            sound_manifest.background_zones.len()
+        ));
+    }
+    let vfx_descs = crate::reach::effect::collect_vfx_descriptors(&cache.map);
+    let vfx_hints = crate::reach::effect::collect_vfx_hints(&cache.map);
+    if !vfx_descs.is_empty() {
+        placement["vfx_descriptors"] = json!(vfx_descs);
+        notes.push(format!("{} Reach VFX descriptor(s) collected", vfx_descs.len()));
+    }
+    let atmosphere_ext = crate::reach::atmosphere::extract_atmosphere_ir(&cache.map);
+    if atmosphere_ext.is_some() {
+        notes.push("Reach atmosphere parameters extracted from atgf/fogg/cfxs/skya".into());
+    }
     summary.notes.extend(notes);
 
     for (kind, list) in placement.as_object().into_iter().flatten() {
@@ -1355,6 +1461,13 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         },
         "notes": summary.notes,
     });
+    let mut manifest = manifest;
+    if let Some(ref atmo) = atmosphere_ext {
+        manifest["atmosphere_ext"] = json!(atmo);
+    }
+    if !vfx_hints.is_empty() {
+        manifest["vfx_emitters"] = json!(vfx_hints);
+    }
     write_json(&dir.join("manifest.json"), &manifest)?;
     crate::ir::write_stage_ir(dir)?;
     Ok(summary)

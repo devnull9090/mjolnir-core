@@ -695,6 +695,8 @@ if (HasSelfIllum > 0.5 && SelfIllumAdd > 0.5)
 if (model && HasModelSelfIllum > 0.5)
     S = MP.g * lerp(SelfOff1, SelfOn1, CE_WAVE(SelfAnim1.x, CE_PHASE(SelfAnim1, Time)))
         * (HasSICC > 0.5 ? SICC.rgb : 1.0.xxx);
+if (Gen4Material > 0.5 && HasGen4Emissive > 0.5 && Gen4EmissiveIntensity > 0.0)
+    G += pow(saturate(Gen4Emissive.rgb), 2.2) * Gen4EmissiveIntensity;
 // Halo 3's BSP (IncidentRaw). The dominant light: the lightmap's own texel
 // by texel where the level has the page (HasH3Dominant; DomL already in
 // tangent space), else the vertices'.
@@ -747,6 +749,21 @@ if (exact)
     h3Light = max(Eres + max(B - 0.5 * Ip, 0.0) * (dot(N, Lh) - c), 0.0) + 0.8828 * Ip * saturate(dot(N, Lh));
 }
 float3 lit = exact ? pow(h3Light, 1.0 / 2.2) * MaterialColor + S : lm * MaterialColor * bumpTerm + S;
+if (DualVMF > 0.5 && HasLightmap > 0.5 && !model)
+{
+    float3 vmfRad = pow(saturate(Lightmap.rgb), 2.2);
+    float vmfSplit = clamp(Lightmap.a, 0.0, 1.0);
+    float3 dir0 = HasH3Dominant > 0.5 ? (DomL * rsqrt(max(dot(DomL, DomL), 1e-8))) : float3(0.0, 0.0, 1.0);
+    float3 dir1Raw = float3(-dir0.x, -dir0.y, max(dir0.z, 0.25));
+    float3 dir1 = dir1Raw * rsqrt(max(dot(dir1Raw, dir1Raw), 1e-8));
+    float c0 = clamp(dot(N, dir0), -1.0, 1.0);
+    float c1 = clamp(dot(N, dir1), -1.0, 1.0);
+    float r0 = saturate(lerp(saturate(c0 * 0.65 + 0.35), saturate(c0), 0.4375) * (0.35 + 0.65 * exp(3.5 * (c0 - 1.0))));
+    float r1 = saturate(lerp(saturate(c1 * 0.65 + 0.35), saturate(c1), 0.1875) * (0.35 + 0.65 * exp(1.5 * (c1 - 1.0))));
+    float aoVmf = HasBake > 0.5 ? clamp(BakeRange.z, 0.0, 2.0) : 1.0;
+    float3 vmfDiff = (vmfRad * (0.25 + 0.75 * vmfSplit) * r0 + vmfRad * (0.25 + 0.75 * (1.0 - vmfSplit)) * 0.65 * r1) * aoVmf;
+    lit = pow(max(vmfDiff, 0.0), 1.0 / 2.2) * MaterialColor + S;
+}
 // A Halo 3 placed object (H3ObjectLight): its page texel is its brightest
 // light under the same shoulder as the BSP pages' (on the brightest
 // channel, tools/level/merge_ce_scene.py h3_page_peak), taken back off
@@ -774,7 +791,16 @@ if (model && ModelCC > 0.5)
 float3 light = exact || H3ObjectLight > 0.5 ? max(lit, 0.0) : saturate(lit);
 // "Detail after reflection" leaves the detail for last.
 bool detailAfter = model && DetailAfter > 0.5;
-float3 frame = light * (detailAfter ? B : T);
+float3 ccTint = 1.0.xxx;
+if (H3HasChangeColor > 0.5)
+{
+    int ch = (int)clamp(H3ChangeColorChannels, 0.0, 4.0);
+    if (ch >= 1) ccTint *= lerp(1.0.xxx, H3ChangeColor0, H3ChangeColorMask.r);
+    if (ch >= 2) ccTint *= lerp(1.0.xxx, H3ChangeColor1, H3ChangeColorMask.g);
+    if (ch >= 3) ccTint *= lerp(1.0.xxx, H3ChangeColor2, H3ChangeColorMask.b);
+    if (ch >= 4) ccTint *= lerp(1.0.xxx, H3ChangeColor3, H3ChangeColorMask.a);
+}
+float3 frame = light * (detailAfter ? B : T) * ccTint;
 
 float frameAlpha = (HasBump > 0.5 ? Bump.a : 1.0) * specMask;
 float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
@@ -824,6 +850,12 @@ if (h3)
     float3 tint = H3CookTorrance > 0.5
         ? lerp(lerp(H3NormalTint, albL, H3TintBlend), 1.0.xxx, fr) * H3GlancingTint
         : lerp(lerp(H3NormalTint, H3GlancingTint, fr), albL, H3TintBlend);
+    if (H3PbrMaps > 0.5)
+    {
+        float rMap = clamp(H3Roughness * max(H3MaterialTex.g, 0.1), 0.05, 1.0);
+        P = clamp(2.0 / (rMap * rMap) - 2.0, 1.0, 2048.0);
+        tint *= H3SpecTintMap.rgb;
+    }
     float3 Rv = 2.0 * nv * N - V;
     float rl = dot(Rv, Lh);
     // The anti-shadow weighs the ambient left once the dominant light is
@@ -853,6 +885,11 @@ if (h3)
     // it is, flat metal shone some twice MCC's.
     float mask = H3NoMask > 0.5 ? 1.0 : specMask * specMask;
     float3 specL = mask * H3SpecCoef * (H3Analytic * analytic + H3Area * max(tint * shr, 0.0));
+    if (H3RimFresnelCoef > 0.0)
+    {
+        float rimF = pow(1.0 - nv, max(H3RimFresnelPower, 0.01)) * H3RimFresnelCoef;
+        specL += max(lerp(H3RimFresnelColor, albL, saturate(H3RimFresnelAlbedoBlend)), 0.0) * Dm * rimF * mask;
+    }
     // The cube holds radiance times the tint, contribution and coefficient
     // (and blam-cache's LEVEL_CUBE_LIGHT), drawn at ReflPerp.
     float3 envL = 0.0.xxx;
@@ -1545,6 +1582,14 @@ LUMEN_BASE_CODE = TEXTURE_PASS_CODE + r"""
 float3 A = (model && DetailAfter > 0.5) ? B : T;
 if (model && ModelCC > 0.5)
     A = lerp(A, A * ObjCC.rgb, MP.a);
+if (H3HasChangeColor > 0.5)
+{
+    int ch = (int)clamp(H3ChangeColorChannels, 0.0, 4.0);
+    if (ch >= 1) A *= lerp(1.0.xxx, H3ChangeColor0, H3ChangeColorMask.r);
+    if (ch >= 2) A *= lerp(1.0.xxx, H3ChangeColor1, H3ChangeColorMask.g);
+    if (ch >= 3) A *= lerp(1.0.xxx, H3ChangeColor2, H3ChangeColorMask.b);
+    if (ch >= 4) A *= lerp(1.0.xxx, H3ChangeColor3, H3ChangeColorMask.a);
+}
 float3 lin = pow(saturate(A * MaterialColor), 2.2);
 float specMask = H3Lighting > 0.5
     ? (H3NoMask > 0.5 ? 1.0 : Base.a)
@@ -1580,6 +1625,8 @@ else if (ModelShader > 0.5 && HasModelSelfIllum > 0.5)
              * (HasSICC > 0.5 ? SICC.rgb : 1.0.xxx);
     glow = pow(max(c, 0.0), 2.2);
 }
+if (Gen4Material > 0.5 && HasGen4Emissive > 0.5 && Gen4EmissiveIntensity > 0.0)
+    glow += pow(saturate(Gen4Emissive.rgb), 2.2) * Gen4EmissiveIntensity;
 return glow * max(LumenEmissiveGain, 0.0);
 """ + WAVE_END
 
@@ -1600,7 +1647,21 @@ if (Surface.x > 0.0)
     Metal = SurfMetal;
     return SurfN;
 }
+if (Gen4Material > 0.5)
+{
+    Rough = clamp(Gen4Roughness * max(Gen4Control.g, 0.25), 0.04, 1.0);
+    Spec = 0.5;
+    Metal = saturate(Gen4Metallic * Gen4Control.b);
+    return BumpN;
+}
 float specW = saturate(SpecMask * max(SpecBrightness, H3Lighting > 0.5 ? H3SpecCoef : 0.0));
+if (H3PbrMaps > 0.5)
+{
+    Rough = clamp(H3Roughness * max(H3MaterialTex.g, 0.1), 0.05, 1.0);
+    Spec = lerp(0.32, 0.56, specW);
+    Metal = saturate(H3MaterialTex.b);
+    return BumpN;
+}
 float glossRough = clamp(1.0 - 0.13 * log2(max(H3NormalPower, 2.0)), 0.28, 0.85);
 Rough = lerp(0.88, glossRough, specW);
 Spec = lerp(0.32, 0.52, specW);
@@ -2165,8 +2226,17 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
              ("X", par_xform, ""), ("S", par_scale, ""), ("E", eye, ""), ("H", par_has, ""), ("M", par_mode, "")],
             output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 opaque parallax")
 
+    gen4_mat = g.scalar("Gen4Material", 0.0)
+    uv0 = g.custom(
+        "return G > 0.5 ? (UV + Time * Scr.xy) : UV;",
+        [("UV", uv0, ""), ("Time", time0, ""), ("Scr", g.vector4("Gen4UVScroll", (0, 0, 0, 0)), ""),
+         ("G", gen4_mat, "")],
+        output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="Gen4 UV scroll",
+    )
+
     h3_detail_scroll = g.vector4("H3DetailScroll", (0, 0, 0, 0))
     h3_bump_scroll = g.vector4("H3BumpScroll", (0, 0, 0, 0))
+    h3_alpha_scroll = g.vector4("H3AlphaScroll", (0, 0, 0, 0))
 
     def scaled(scale, aspect=None, scroll_vec=None, scroll_zw=False):
         """The base UV times a map's scale, its v also times `aspect` (a
@@ -2235,9 +2305,16 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                         + [(f"B{i}", terrain_layer_fn("Bump", i, flat), "RGBA") for i in range(4)],
                         output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="H3 terrain bump layers")
         bump_pin = ""
-    lightmap = g.texture("Lightmap", white, uv(1))
+    raw_uv1 = uv(1)
+    lm_uv = g.custom(
+        "return H > 0.5 ? (UV * X.xy + X.zw) : UV;",
+        [("UV", raw_uv1, ""), ("X", g.vector4("LightmapUVXform", (1, 1, 0, 0)), ""),
+         ("H", g.scalar("HasLightmapUVXform", 0.0), "")],
+        output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="Lightmap UV chart xform",
+    )
+    lightmap = g.texture("Lightmap", white, lm_uv)
     # tools: crates/ue-texture/examples/lightmap_bake.rs, on the same UVs.
-    bake = g.texture("Bake", white, uv(1))
+    bake = g.texture("Bake", white, lm_uv)
     # Its full size only (as BAKE_RANGE_CODE reads it): the bake dilates its
     # charts six texels, then leaves the gutter white (open, sunlit), and the
     # smaller mips averaged that white into the charts' edges, a speckled
@@ -2249,13 +2326,13 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     # The solver's sun shares on the lightmap's UVs (ce_material_spec.py
     # SunShare, from `mjolnir level lightmaps`): R the sun's share of the
     # texel's light, G its share with the sun unblocked.
-    sunshare = g.texture("SunShare", white, uv(1))
+    sunshare = g.texture("SunShare", white, lm_uv)
     has_sunshare = g.scalar("HasSunShare", 0.0)
     # Halo 3's dominant light per lightmap texel (blam-cache h3 stage,
     # h3_dominant_0.png: the direction in Halo axes, its share in alpha),
     # brought into the frame the environment code works in: Halo's y is
     # Unreal's -y, then world to tangent as the eye vector is.
-    h3_dominant = g.texture("H3Dominant", white, uv(1))
+    h3_dominant = g.texture("H3Dominant", white, lm_uv)
     h3_dom_world = g.custom("float3 v = D.rgb * 2.0 - 1.0; return float3(v.x, -v.y, v.z);",
                             [("D", h3_dominant, "RGB")], description="H3 dominant light, world")
     h3_dom_l = g.node(unreal.MaterialExpressionTransform, x=-800,
@@ -2265,16 +2342,16 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     # And its colour on the page's scale (h3_intensity_0.png, over
     # INTENSITY_HEADROOM, gamma 2.2), what is left of the probe without it in
     # alpha.
-    h3_intensity = g.texture("H3Intensity", white, uv(1))
+    h3_intensity = g.texture("H3Intensity", white, lm_uv)
     # A placed object's lightmap is its block of the object lighting page
     # (tools/level/merge_ce_scene.py): its light in the first of eight
     # columns, its reflection tint in the second, change colours A-D in the
     # third to sixth. These read the same texture beside the first.
-    obj_tint = g.texture("Lightmap", white, g.custom("return UV + float2(0.125, 0.0);", [("UV", uv(1), "")],
+    obj_tint = g.texture("Lightmap", white, g.custom("return UV + float2(0.125, 0.0);", [("UV", lm_uv, "")],
                                                       output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
                                                       description="object reflection tint"))
     obj_cc = g.texture("Lightmap", white, g.custom("return UV + float2(CCOffset, 0.0);",
-                                                    [("UV", uv(1), ""), ("CCOffset", g.scalar("CCOffset", 0.25), "")],
+                                                    [("UV", lm_uv, ""), ("CCOffset", g.scalar("CCOffset", 0.25), "")],
                                                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
                                                     description="object change colour"))
     # shader_model's multipurpose map (read only with HasMulti).
@@ -2301,7 +2378,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     # A model's self-illumination colour source: a change colour of the
     # object lighting page, like CCOffset's.
     si_cc = g.texture("Lightmap", white, g.custom("return UV + float2(SICCOffset, 0.0);",
-                                                   [("UV", uv(1), ""), ("SICCOffset", g.scalar("SICCOffset", 0.25), "")],
+                                                   [("UV", lm_uv, ""), ("SICCOffset", g.scalar("SICCOffset", 0.25), "")],
                                                    output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
                                                    description="object self-illumination colour"))
     vc = g.node(unreal.MaterialExpressionVertexColor)
@@ -2439,11 +2516,19 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                            ("H3Lighting", 0.0), ("H3CookTorrance", 0.0), ("H3NormalPower", 30.0), ("H3GlancingPower", 10.0),
                            ("H3Fresnel", 5.0), ("H3TintBlend", 0.0), ("H3AntiShadow", 0.0),
                            ("H3Analytic", 0.5), ("H3Area", 0.05), ("H3SpecCoef", 1.0), ("H3NoMask", 0.0),
-                           ("H3CubeScale", 1.0)):
+                           ("H3CubeScale", 1.0),
+                           ("DualVMF", 0.0), ("Gen4Metallic", 0.0), ("Gen4Roughness", 0.5),
+                           ("Gen4EmissiveIntensity", 0.0), ("HasGen4Emissive", 0.0), ("H3PbrMaps", 0.0), ("H3Roughness", 0.5),
+                           ("H3RimFresnelCoef", 0.0), ("H3RimFresnelPower", 1.0), ("H3RimFresnelAlbedoBlend", 0.0),
+                           ("H3HasChangeColor", 0.0), ("H3ChangeColorChannels", 0.0)):
         inputs.append((pname, g.scalar(pname, default), ""))
+    inputs.append(("Gen4Material", gen4_mat, ""))
     for pname, default in (("MaterialColor", (1, 1, 1, 1)), ("SpecParallel", (1, 1, 1, 1)),
                            ("SpecPerpendicular", (1, 1, 1, 1)),
                            ("H3NormalTint", (1, 1, 1, 1)), ("H3GlancingTint", (1, 1, 1, 1)),
+                           ("H3RimFresnelColor", (1, 1, 1, 1)),
+                           ("H3ChangeColor0", (1, 1, 1, 1)), ("H3ChangeColor1", (1, 1, 1, 1)),
+                           ("H3ChangeColor2", (1, 1, 1, 1)), ("H3ChangeColor3", (1, 1, 1, 1)),
                            ("SelfOn0", (0, 0, 0, 1)), ("SelfOff0", (0, 0, 0, 1)), ("SelfAnim0", (0, 0, 0, 0)),
                            ("SelfOn1", (0, 0, 0, 1)), ("SelfOff1", (0, 0, 0, 1)), ("SelfAnim1", (0, 0, 0, 0)),
                            ("SelfOn2", (0, 0, 0, 1)), ("SelfOff2", (0, 0, 0, 1)), ("SelfAnim2", (0, 0, 0, 0))):
@@ -2451,9 +2536,33 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         # keeps all four.
         node = g.vector4(pname, default) if pname.startswith("SelfAnim") else g.vector(pname, default)
         inputs.append((pname, node, ""))
+    # Extra shared-sampler textures (skipped on terrain=True to preserve SM5 16-sampler budget).
+    def opt_shared_tex(in_name, tname, default_tex, uvs, fallback_rgba):
+        if terrain:
+            c4 = g.node(unreal.MaterialExpressionConstant4Vector, x=-300, constant=unreal.LinearColor(*fallback_rgba))
+            inputs.append((in_name, c4, ""))
+        else:
+            t = g.texture(tname, default_tex, uvs)
+            t.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+            inputs.append((in_name, t, "RGBA"))
+
+    def xform_uv(vec_name, scroll_node=None):
+        xv = g.vector4(vec_name, (1, 1, 0, 0))
+        if scroll_node is not None:
+            return g.custom("return UV * X.xy + X.zw + Time * Scr.zw;",
+                            [("UV", uv0, ""), ("X", xv, ""), ("Time", time0, ""), ("Scr", scroll_node, "")],
+                            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description=f"{vec_name} uv")
+        return g.custom("return UV * X.xy + X.zw;", [("UV", uv0, ""), ("X", xv, "")],
+                        output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description=f"{vec_name} uv")
+
+    opt_shared_tex("Gen4Control", "Gen4Control", white, uv0, (1.0, 1.0, 1.0, 1.0))
+    opt_shared_tex("Gen4Emissive", "Gen4Emissive", defaults["T_CE_White"], uv0, (0.0, 0.0, 0.0, 1.0))
+    opt_shared_tex("H3MaterialTex", "H3MaterialTex", grey, xform_uv("H3MaterialTexXform"), (0.5, 0.5, 0.0, 1.0))
+    opt_shared_tex("H3SpecTintMap", "H3SpecTintMap", white, xform_uv("H3SpecTintXform"), (1.0, 1.0, 1.0, 1.0))
+    opt_shared_tex("H3ChangeColorMask", "H3ChangeColorMask", white, xform_uv("H3ChangeColorMaskXform", h3_alpha_scroll), (1.0, 1.0, 1.0, 1.0))
     bake_obj = g.node(unreal.MaterialExpressionTextureObjectParameter, x=-1100, parameter_name="Bake",
                       texture=white, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
-    bake_range = g.custom(BAKE_RANGE_CODE, [("Bake", bake_obj, ""), ("UV", uv(1), ""),
+    bake_range = g.custom(BAKE_RANGE_CODE, [("Bake", bake_obj, ""), ("UV", lm_uv, ""),
                                             ("BakeMargin", g.scalar("BakeMargin", 1.5), "")],
                           output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="CE bake neighbourhood")
     inputs.append(("BakeRange", bake_range, ""))
@@ -2480,13 +2589,16 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         "Base", "Primary", "Secondary", "Micro", "Multi", "ObjCC",
         "Type", "Func", "MicroFunc", "HasPrimary", "HasSecondary", "HasMicro", "HasMulti",
         "ModelShader", "DetailMask", "DetailAfter", "ModelCC", "MaterialColor",
-        "H3Lighting", "H3NoMask")],
+        "H3Lighting", "H3NoMask",
+        "H3HasChangeColor", "H3ChangeColorChannels", "H3ChangeColorMask",
+        "H3ChangeColor0", "H3ChangeColor1", "H3ChangeColor2", "H3ChangeColor3")],
         output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="Lumen PBR albedo and spec mask")
     lumen_emissive = g.custom(LUMEN_EMISSIVE_CODE, [(name, *by_name[name]) for name in (
         "SelfIllum", "Multi", "SICC", "Time",
         "HasSelfIllum", "SelfIllumAdd", "ModelShader", "HasModelSelfIllum", "HasMulti", "HasSICC",
         "SelfOn0", "SelfOff0", "SelfAnim0", "SelfOn1", "SelfOff1", "SelfAnim1",
-        "SelfOn2", "SelfOff2", "SelfAnim2")]
+        "SelfOn2", "SelfOff2", "SelfAnim2",
+        "Gen4Material", "HasGen4Emissive", "Gen4EmissiveIntensity", "Gen4Emissive")]
         + [("LumenEmissiveGain", g.scalar("LumenEmissiveGain", 65.0), "")],
         description="Lumen self-illumination")
     lumen_pbr = g.custom(LUMEN_PBR_CODE, [
@@ -2498,6 +2610,13 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         ("H3Lighting", *by_name["H3Lighting"]),
         ("H3SpecCoef", *by_name["H3SpecCoef"]),
         ("H3NormalPower", *by_name["H3NormalPower"]),
+        ("Gen4Material", *by_name["Gen4Material"]),
+        ("Gen4Metallic", *by_name["Gen4Metallic"]),
+        ("Gen4Roughness", *by_name["Gen4Roughness"]),
+        ("Gen4Control", *by_name["Gen4Control"]),
+        ("H3PbrMaps", *by_name["H3PbrMaps"]),
+        ("H3Roughness", *by_name["H3Roughness"]),
+        ("H3MaterialTex", *by_name["H3MaterialTex"]),
         ("HasBake", has_bake, ""), ("BakeRange", bake_range, ""),
         ("BakeAO", *by_name["BakeAO"]),
     ], description="Lumen PBR outputs")
@@ -2524,12 +2643,18 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
             link(bump_a, "", pick, "A")
         link(base_tex, "A", pick, "B")
         link(g.scalar("AlphaFromBase", 0.0), "", pick, "Alpha")
+        pick_cut = g.custom(
+            "return H > 0.5 ? saturate(P - C + 0.5) : P;",
+            [("P", pick, ""), ("H", g.scalar("H3LitAlphaHardCut", 0.0), ""),
+             ("C", g.scalar("OpacityMaskClipValue", 0.5), "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="H3 lit alpha hard cut",
+        )
         # A ground slot a Landscape draws (MJOLNIRLevelLoader, LandCut 1,
         # AlphaTest 0): the mesh keeps only the landscape's holes, from the
         # same hole mask over the same rectangle (build_landscape.py
         # landmask.png, a texel a landscape vertex), so the two meet.
         mask = g.custom(LAND_CUT_CODE, [
-            ("Pick", pick, ""), ("AlphaTest", g.scalar("AlphaTest", 1.0), ""),
+            ("Pick", pick_cut, ""), ("AlphaTest", g.scalar("AlphaTest", 1.0), ""),
             ("LandCut", g.scalar("LandCut", 0.0), ""),
             ("W", g.node(unreal.MaterialExpressionWorldPosition, x=-2000), ""),
             ("R", g.vector4("LandRect", (0.0, 0.0, 50400.0, 50400.0)), ""),

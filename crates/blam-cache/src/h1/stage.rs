@@ -1304,6 +1304,17 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     });
     write_json(&dir.join("placement.json"), &placement)?;
 
+    let sound_manifest = crate::h1::sound::extract_manifest(&cache.map);
+    if !sound_manifest.sounds.is_empty()
+        || !sound_manifest.emitters.is_empty()
+        || !sound_manifest.sound_environments.is_empty()
+        || !sound_manifest.loops.is_empty()
+    {
+        let sounds_dir = dir.join("sounds_out");
+        std::fs::create_dir_all(&sounds_dir).map_err(|e| Error::Io(sounds_dir.clone(), e))?;
+        write_json(&sounds_dir.join("sounds.json"), &sound_manifest.to_sounds_json())?;
+    }
+
     // Write materials.json.
     let mut materials = serde_json::Map::new();
     for sh in &shaders.list {

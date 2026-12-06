@@ -31,6 +31,8 @@ import struct
 import sys
 
 from ce_objectives import MARKER_TEAM, hill_flags_for, hill_list, objective_objects, race_list
+from import_skinned_anims import build_skinned_plan
+from vfx_niagara_map import build_niagara_manifest
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TAG_MAP = os.path.join(ROOT, "defs", "level", "ce-tag-map.json")
@@ -1310,6 +1312,116 @@ def staged_soft_ceilings(placement, to_ue):
                 "planes": planes,
             })
     return out
+
+
+def _read_optional_json(path):
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def staged_cluster_graph(staging, _placement, to_ue):
+    """Build `cluster_graph` in Unreal cm relative to canvas origin for clusters.lua."""
+    cj = _read_optional_json(os.path.join(staging, "bsp", "clusters_0.json"))
+    fj = _read_optional_json(os.path.join(staging, "fog.json"))
+    sj = _read_optional_json(os.path.join(staging, "sounds_out", "sounds.json"))
+    by_idx = {}
+
+    def ensure(idx):
+        return by_idx.setdefault(int(idx), {"index": int(idx), "portals": []})
+
+    if isinstance(cj, dict):
+        for i, c in enumerate(cj.get("clusters") or []):
+            if not isinstance(c, dict):
+                continue
+            idx = int(c.get("index", i))
+            node = ensure(idx)
+            portals = c.get("portals")
+            if isinstance(portals, list):
+                node["portals"] = [int(p) for p in portals if isinstance(p, (int, float))]
+
+    def apply_bounds_list(items):
+        for cb in items or []:
+            if not isinstance(cb, dict) or "cluster" not in cb:
+                continue
+            mn, mx = cb.get("min"), cb.get("max")
+            if isinstance(mn, list) and isinstance(mx, list) and len(mn) >= 3 and len(mx) >= 3:
+                u0, u1 = to_ue(mn[:3]), to_ue(mx[:3])
+                node = ensure(cb["cluster"])
+                node["bounds_min"] = [round(min(u0[k], u1[k]), 2) for k in range(3)]
+                node["bounds_max"] = [round(max(u0[k], u1[k]), 2) for k in range(3)]
+
+    if isinstance(fj, dict):
+        apply_bounds_list(fj.get("cluster_bounds"))
+        for pl in fj.get("planes") or []:
+            if isinstance(pl, dict):
+                apply_bounds_list(pl.get("cluster_bounds"))
+
+    senvs = []
+    if isinstance(sj, dict):
+        for bz in sj.get("background_zones") or []:
+            if not isinstance(bz, dict) or "cluster" not in bz:
+                continue
+            node = ensure(bz["cluster"])
+            senv = bz.get("sound_environment")
+            if isinstance(senv, str) and senv:
+                node["sound_environment"] = senv
+            mn, mx = bz.get("min"), bz.get("max")
+            if "bounds_min" not in node and isinstance(mn, list) and isinstance(mx, list) and len(mn) >= 3 and len(mx) >= 3:
+                u0, u1 = to_ue(mn[:3]), to_ue(mx[:3])
+                node["bounds_min"] = [round(min(u0[k], u1[k]), 2) for k in range(3)]
+                node["bounds_max"] = [round(max(u0[k], u1[k]), 2) for k in range(3)]
+        raw_se = sj.get("sound_environments")
+        if isinstance(raw_se, dict):
+            for name, props in raw_se.items():
+                if isinstance(props, dict):
+                    senvs.append({"name": name, **props})
+                else:
+                    senvs.append({"name": name})
+        elif isinstance(raw_se, list):
+            senvs = [e for e in raw_se if isinstance(e, dict)]
+
+    clusters_out = [by_idx[k] for k in sorted(by_idx) if "bounds_min" in by_idx[k] and "bounds_max" in by_idx[k]]
+    if not clusters_out:
+        return None
+    return {
+        "units": "ue_cm",
+        "clusters": clusters_out,
+        "portals": [],
+        "sound_environments": senvs,
+        "weather_polyhedra": [],
+    }
+
+
+def staged_skinned_anims(staging, code):
+    """Build `skinned_anims` plan when manifest carries skeletal animation_graphs."""
+    manifest = _read_optional_json(os.path.join(staging, "manifest.json")) or {}
+    if not (manifest.get("animation_graphs") or []):
+        return None
+    plan = build_skinned_plan(staging, code=(code.upper() if code else None))
+    return plan if plan.get("assets") else None
+
+
+def staged_niagara_fx(placement, to_ue):
+    """Map staged VFX descriptors onto parametric `niagara_fx` runtime specs."""
+    descs = placement.get("vfx_descriptors") or []
+    if not descs:
+        return None
+    norm = []
+    for d in descs:
+        if not isinstance(d, dict):
+            continue
+        item = dict(d)
+        if "position_cm" not in item:
+            pos_wu = item.get("pos") or item.get("world_pos_wu")
+            if isinstance(pos_wu, (list, tuple)) and len(pos_wu) == 3:
+                item["position_cm"] = to_ue(pos_wu)
+        norm.append(item)
+    if not norm:
+        return None
+    manifest = build_niagara_manifest(norm)
+    return manifest if manifest.get("emitters") else None
 
 
 def flare_decor(placement, texture_root, to_ue):
@@ -3639,6 +3751,15 @@ def main():
     soft_ceils = staged_soft_ceilings(placement, to_ue)
     if soft_ceils:
         level["soft_ceilings"] = soft_ceils
+    clusters = staged_cluster_graph(a.staging, placement, to_ue)
+    if clusters:
+        level["cluster_graph"] = clusters
+    skinned = staged_skinned_anims(a.staging, a.code)
+    if skinned:
+        level["skinned_anims"] = skinned
+    niagara = staged_niagara_fx(placement, to_ue)
+    if niagara:
+        level["niagara_fx"] = niagara
     if a.sounds:
         sound_root =f"/Game/MJOLNIR/Maps/{a.code.upper()}/Sounds" if a.code else f"/Game/MJOLNIR/Levels/{name}/Sounds"
         level["environment"]["sounds"] = ambient_sounds(a.sounds, sound_root, to_ue)

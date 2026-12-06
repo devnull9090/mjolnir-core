@@ -83,6 +83,7 @@ impl TextureBank {
 
 #[derive(Default)]
 struct MaterialTable {
+    has_lbsp: bool,
     by_datum: BTreeMap<Option<u32>, usize>,
     list: Vec<StagedMaterial>,
     keys: BTreeMap<String, Option<u32>>,
@@ -274,6 +275,37 @@ impl MaterialTable {
                     "off_color": [0.0, 0.0, 0.0],
                 });
             }
+        }
+
+        let detail_info = material::parse_gen4_material_detail(&cache.map, info.datum, [1.0, 1.0, 0.0, 0.0]);
+        if let Some(mut g4_ir) = material::parse_gen4_material_ir(&cache.map, info.datum, [1.0, 1.0, 0.0, 0.0]) {
+            let role_datum = |role: material::Gen4MaterialRole| -> Option<u32> {
+                detail_info.as_ref().and_then(|d| {
+                    d.bindings
+                        .iter()
+                        .find(|b| b.role == role && !b.bitmap_path.to_ascii_lowercase().contains("default_"))
+                        .or_else(|| d.bindings.iter().find(|b| b.role == role))
+                        .map(|b| b.bitmap_datum)
+                })
+            };
+            g4_ir.albedo_map = role_datum(material::Gen4MaterialRole::Albedo)
+                .and_then(|d| self.tex.stage(cache, dir, d, 0))
+                .or_else(|| base.clone());
+            g4_ir.normal_map = role_datum(material::Gen4MaterialRole::Normal)
+                .or(bump_datum)
+                .and_then(|d| self.tex.stage(cache, dir, d, 0));
+            g4_ir.control_map = role_datum(material::Gen4MaterialRole::Control)
+                .and_then(|d| self.tex.stage(cache, dir, d, 0));
+            g4_ir.detail_map = role_datum(material::Gen4MaterialRole::Detail)
+                .or(detail_datum)
+                .and_then(|d| self.tex.stage(cache, dir, d, 0));
+            g4_ir.emissive_map = role_datum(material::Gen4MaterialRole::Emissive)
+                .or(illum_datum)
+                .and_then(|d| self.tex.stage(cache, dir, d, 0));
+            summary["gen4_material"] = json!(g4_ir);
+        }
+        if self.has_lbsp {
+            summary["dual_vmf"] = json!(true);
         }
 
         let (class, alpha_mode, double_sided) = if shader_low.contains("water") || path_low.contains("water") {
@@ -486,10 +518,19 @@ fn stage_render_bsp(
     }
 
     // Gen 4 instanced geometry shares `decl=5` meshes across distinct world positions
-    // (verified: 132 shared `decl=5` meshes on `z11_valhalla.map`), so stage instances
-    // on `PAGE_FLAT` pending per-instance atlas chart scale/offset decoding.
-    for inst in &bsp.instances {
+    // (verified: 132 shared `decl=5` meshes on `z11_valhalla.map`). Query `Lbsp + 0xC8`
+    // chart transforms via `material::extract_lightmap_uv_scale_offset`.
+    let mut non_identity_lm_charts = 0usize;
+    for (inst_idx, inst) in bsp.instances.iter().enumerate() {
         let Some(mesh) = bsp.meshes.get(inst.mesh) else { continue };
+        let uv_xform = material::extract_lightmap_uv_scale_offset(&cache.map, lbsp_datum, inst_idx);
+        if (uv_xform[0] - 1.0).abs() > 1e-4
+            || (uv_xform[1] - 1.0).abs() > 1e-4
+            || uv_xform[2].abs() > 1e-4
+            || uv_xform[3].abs() > 1e-4
+        {
+            non_identity_lm_charts += 1;
+        }
         for (pi, part) in mesh.parts.iter().enumerate() {
             if !part.is_drawn() {
                 continue;
@@ -537,6 +578,11 @@ fn stage_render_bsp(
         prims.push(gltf.primitive(&prim, m));
     }
     gltf.write(&dir.join("bsp"), "bsp_0", prims)?;
+    if non_identity_lm_charts > 0 {
+        notes.push(format!(
+            "{non_identity_lm_charts} Gen 4 instance lightmap UV chart transform(s) decoded from Lbsp"
+        ));
+    }
 
     Ok(json!({
         "render_triangles": total_tris,
@@ -679,12 +725,14 @@ fn stage_one_model(
     out
 }
 
-fn resolve_object_jmad(cache: &Cache, obj_datum: u32) -> Option<u32> {
+fn resolve_object_hlmt(cache: &Cache, obj_datum: u32) -> Option<u32> {
     let oo = cache.map.tag_offset(obj_datum)?;
     let (g, hlmt_d) = cache.map.tagref(oo + 0x64)?;
-    if g != Group::new(b"hlmt") {
-        return None;
-    }
+    (g == Group::new(b"hlmt")).then_some(hlmt_d)
+}
+
+fn resolve_object_jmad(cache: &Cache, obj_datum: u32) -> Option<u32> {
+    let hlmt_d = resolve_object_hlmt(cache, obj_datum)?;
     let ho = cache.map.tag_offset(hlmt_d)?;
     let (jg, jmad_d) = cache.map.tagref(ho + 0x20)?;
     (jg == Group::new(b"jmad")).then_some(jmad_d)
@@ -703,6 +751,10 @@ fn build_placements(
     let mut model_cache: BTreeMap<u32, Option<(String, bool, bool)>> = BTreeMap::new();
     let mut lift_cache: BTreeMap<u32, Vec<Value>> = BTreeMap::new();
     let mut jmad_cache: BTreeMap<u32, Option<(crate::anim::DecodedGraphSummary, bool)>> = BTreeMap::new();
+    let mut prop_cache: BTreeMap<u32, serde_json::Map<String, Value>> = BTreeMap::new();
+    let mut dev_motion_cache: BTreeMap<u32, crate::h4::device::DeviceMotion> = BTreeMap::new();
+    let mut model_meta_cache: BTreeMap<u32, Option<crate::h4::model::ModelSummary>> = BTreeMap::new();
+    let (dev_placements, dev_groups) = crate::h4::device::devices(&cache.map);
     let mut has_sky_entry = false;
 
     let mp_summary = crate::mp_props::gen4_mp_summary(&cache.map);
@@ -880,6 +932,66 @@ fn build_placements(
                 if let Some(mp_f) = mp_by_loc.get(&mp_key) {
                     item["mp_filter"] = mp_f.clone();
                 }
+                if matches!(tc, "scen" | "bloc") {
+                    let props_map = prop_cache.entry(obj_datum).or_insert_with(|| {
+                        cache
+                            .map
+                            .entry(obj_datum)
+                            .map(|oe| crate::h4::props::extract_prop(cache, oe).to_h2_prop_json())
+                            .and_then(|v| v.as_object().cloned())
+                            .unwrap_or_default()
+                    });
+                    if let Some(obj) = item.as_object_mut() {
+                        for (k, v) in props_map {
+                            if !obj.contains_key(k) {
+                                obj.insert(k.clone(), v.clone());
+                            }
+                        }
+                    }
+                }
+                if matches!(tc, "mach" | "ctrl") {
+                    if let Some(dp) = dev_placements.iter().find(|d| {
+                        d.group == tc
+                            && d.object_datum == obj_datum
+                            && (d.pos[0] - pos[0]).abs() < 1e-3
+                            && (d.pos[1] - pos[1]).abs() < 1e-3
+                            && (d.pos[2] - pos[2]).abs() < 1e-3
+                    }) {
+                        if let Some(dobj) = dp.to_h2_device_json(&dev_groups).as_object() {
+                            if let Some(obj) = item.as_object_mut() {
+                                for (k, v) in dobj {
+                                    obj.insert(k.clone(), v.clone());
+                                }
+                            }
+                        }
+                    }
+                    if tc == "mach" {
+                        let motion = dev_motion_cache.entry(obj_datum).or_insert_with(|| {
+                            crate::h4::device::decode_machine_motion(cache, obj_datum)
+                                .unwrap_or(crate::h4::device::DeviceMotion::Static)
+                        });
+                        match motion {
+                            crate::h4::device::DeviceMotion::Gear(v) => item["h2_motion"] = v.clone(),
+                            crate::h4::device::DeviceMotion::Door(v) => item["h2_door"] = v.clone(),
+                            crate::h4::device::DeviceMotion::Static => {}
+                        }
+                    }
+                }
+                if let Some(hlmt_d) = resolve_object_hlmt(cache, obj_datum) {
+                    let ms = model_meta_cache
+                        .entry(obj_datum)
+                        .or_insert_with(|| crate::h4::model::inspect_model(&cache.map, hlmt_d, Some(obj_datum)));
+                    if let Some(ms) = ms {
+                        let attached_lights: Vec<Value> = ms
+                            .attached_sockets
+                            .iter()
+                            .filter_map(|s| s.light.as_ref().map(|l| json!(l)))
+                            .collect();
+                        if !attached_lights.is_empty() && item.get("lights").is_none() {
+                            item["lights"] = json!(attached_lights);
+                        }
+                    }
+                }
                 entries.push(item);
             }
         }
@@ -1038,9 +1150,47 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let (col_bsp, col_info) = stage_collision(cache, sbsp_datum, &sbsp_path, &geom, dir, &mut summary)?;
 
     let mut notes = Vec::new();
-    let mut mats = MaterialTable::default();
+    let mut mats = MaterialTable {
+        has_lbsp: lbsp_datum.is_some(),
+        ..Default::default()
+    };
     let render_info = stage_render_bsp(cache, &geom, lbsp_datum, dir, &mut mats, &mut notes)?;
-    let (placement, animation_graphs) = build_placements(cache, dir, &mut mats, col_bsp.world_bounds, &mut notes);
+    let (mut placement, animation_graphs) = build_placements(cache, dir, &mut mats, col_bsp.world_bounds, &mut notes);
+    if let Ok((_sets, decs)) = crate::h4::decorator::placements(cache, sbsp_datum) {
+        if !decs.is_empty() {
+            let capped: Vec<Value> = decs.iter().take(4096).map(|d| d.to_json()).collect();
+            notes.push(format!("{} Gen 4 decorator placement(s) extracted", decs.len()));
+            placement["decorators"] = json!(capped);
+        }
+    }
+    let sound_manifest = crate::h4::sound::extract_manifest(&cache.map);
+    if !sound_manifest.sounds.is_empty()
+        || !sound_manifest.emitters.is_empty()
+        || !sound_manifest.sound_environments.is_empty()
+        || !sound_manifest.loops.is_empty()
+        || !sound_manifest.background_zones.is_empty()
+        || !sound_manifest.soundbanks.is_empty()
+    {
+        let sounds_dir = dir.join("sounds_out");
+        std::fs::create_dir_all(&sounds_dir).map_err(|e| Error::Io(sounds_dir.clone(), e))?;
+        write_json(&sounds_dir.join("sounds.json"), &sound_manifest.to_sounds_json())?;
+        notes.push(format!(
+            "Gen 4 audio extracted: {} sound(s), {} soundbank(s), {} cluster zone(s)",
+            sound_manifest.sounds.len(),
+            sound_manifest.soundbanks.len(),
+            sound_manifest.background_zones.len()
+        ));
+    }
+    let vfx_descs = crate::h4::effect::collect_vfx_descriptors(&cache.map);
+    let vfx_hints = crate::h4::effect::collect_vfx_hints(&cache.map);
+    if !vfx_descs.is_empty() {
+        placement["vfx_descriptors"] = json!(vfx_descs);
+        notes.push(format!("{} Gen 4 VFX descriptor(s) collected", vfx_descs.len()));
+    }
+    let atmosphere_ext = crate::h4::atmosphere::extract_atmosphere_ir(&cache.map);
+    if atmosphere_ext.is_some() {
+        notes.push("Gen 4 atmosphere parameters extracted from atgf/fogg/cfxs".into());
+    }
     summary.notes.extend(notes);
 
     if scnr_inv.soundbanks.sbnk_tag_count > 0 {
@@ -1131,6 +1281,13 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         },
         "notes": summary.notes,
     });
+    let mut manifest = manifest;
+    if let Some(ref atmo) = atmosphere_ext {
+        manifest["atmosphere_ext"] = json!(atmo);
+    }
+    if !vfx_hints.is_empty() {
+        manifest["vfx_emitters"] = json!(vfx_hints);
+    }
     write_json(&dir.join("manifest.json"), &manifest)?;
     crate::ir::write_stage_ir(dir)?;
     Ok(summary)
