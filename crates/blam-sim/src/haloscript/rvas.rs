@@ -32,8 +32,15 @@ pub mod runtime {
     pub const HS_COMPILE_EXPRESSION: u32 = 0x34b330;
     /// Default argument parser shared by 1,660 standard HS functions (`+0x18`).
     pub const HS_STANDARD_PARSE: u32 = 0x3504a0;
+    /// `hs_evaluate(thread, expr_handle, destination, out_value)`: pushes `0x14`-byte frame (`0x1fe910`).
+    pub const HS_EVALUATE: u32 = 0x1fde10;
+    /// `hs_destination_pointer_resolve(thread, dest)`: resolves Null/Stack/Global/ThreadResult.
+    pub const HS_DESTINATION_RESOLVE: u32 = 0x1fe080;
     /// `hs_return(i32 thread_handle, i32 value)`: bit-15 thread pool lookup + stack frame return.
     pub const HS_RETURN: u32 = 0x1fe100;
+    /// `hs_stack_push(thread)` (`0x1fe910`) & `hs_stack_pop(thread)` (`0x1fe9c0`).
+    pub const HS_STACK_PUSH: u32 = 0x1fe910;
+    pub const HS_STACK_POP: u32 = 0x1fe9c0;
     /// `hs_arguments_evaluate(thread, count, types, init) -> i32*`.
     pub const HS_ARGUMENTS_EVALUATE: u32 = 0x1feca0;
     /// Thread stack frame allocator called by `hs_arguments_evaluate`.

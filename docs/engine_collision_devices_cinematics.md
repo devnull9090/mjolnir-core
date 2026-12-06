@@ -30,8 +30,9 @@ Scenario scripting drives world interactivity through three compact TLS-backed
 subsystems that all replicate to clients via the distributed world state
 **[traced]**. **Trigger volumes** (`scnr+0x27c`, `0x7c` B per entry) test
 object positions in local volume coordinates (`0x2e4600`) against either an
-oriented bounding box (`type == 0`) or a broadphase AABB (`0x14f1f0`) plus 2D
-sector (`type == 1`), while **kill volumes** (`TLS+0x340`, inverted disabled
+oriented bounding box (`type == 0`) or a broadphase AABB (`0x14f1f0`) plus
+pre-triangulated 5-plane convex prisms (`type == 1`, `0x2e477a..0x2e48e6`),
+while **kill volumes** (`TLS+0x340`, inverted disabled
 bitset, dirty mask `0x3ff800`) and **soft ceilings** (`TLS+0x430`, enabled
 bitset, dirty mask `0x1e_0000_0000`) gate level boundaries **[traced]**.
 **Devices** (`term`, `mach`, `ctrl`, `DEVICE_TYPE_MASK = 0x190`) read their
@@ -50,6 +51,7 @@ via `Host[35]->slot_4` (`+0x20`) and restores AI **[traced]**.
 
 - **Scenario trigger volumes (`scnr+0x27c`, stride `0x7c` = 124 B)**:
   - `+0x0c` (`i16`): `volume_type` (`0` = Bounding Box, `1` = Sector) **[traced]**.
+  - `+0x50` (`i32`) / `+0x54` (`block`): `prism_count` and pre-triangulated `trigger_volume_triangle` convex prism array (stride `0x70` = 112 B; `+0x00..+0x50` holds 5 half-space planes `[nx, ny, nz, d]` tested by `0x2e477a..0x2e48e6`) **[traced]**.
   - `+0x5c..+0x74` (`6 × f32`): local-space AABB `[min_x, max_x, min_y, max_y, min_z, max_z]` tested by `0x14f1f0` **[traced]**.
   - `+0x78` (`i16`): `kill_volume_index` (`-1` if not linked to a kill volume), used by `kill_volume_enable` (`0x1b2440`) and `kill_volume_disable` (`0x1b2540`) **[traced]**.
 - **Scenario soft ceilings (`scnr+0x248` count / `+0x24c` block, stride `12` B)**:
@@ -76,7 +78,7 @@ via `Host[35]->slot_4` (`+0x20`) and restores AI **[traced]**.
 
 | RVA | Role | Label |
 |---|---|---|
-| `0x02e4600` | `scenario_trigger_volume_test_point(vol_idx, bsp_idx, &pt)`: transforms world point into volume-local space (`0x2e41c0`, `±1e-4` scale guard) and tests Box (`0x2e497b`) or Sector (`0x14f1f0` + polygon). | traced |
+| `0x02e4600` | `scenario_trigger_volume_test_point(vol_idx, bsp_idx, &pt)`: transforms world point into volume-local space (`0x2e41c0`, `±1e-4` scale guard) and tests Box (`0x2e497b`) or Sector (`0x14f1f0` AABB + `0x2e477a..0x2e48e6` 5-plane convex prisms). | traced |
 | `0x014f1f0` | Branchless SIMD 3D AABB containment test (`min_x <= x <= max_x`, etc.) for sector trigger volumes. | traced |
 | `0x01b2440` / `0x01b2540` | `kill_volume_enable` / `kill_volume_disable`: clears/sets bit `kill_volume_index` in `TLS+0x340` and marks world-state replication dirty mask `0x3ff800` via `0x4d1d40`. | traced |
 | `0x01b4670` | `soft_ceiling_enable`: matches `string_id` across `scnr+0x248/+0x24c`, toggles bit `i` in `TLS+0x430`, and replicates dirty mask `0x1e_0000_0000` via `0x4d1d40`. | traced |
@@ -105,10 +107,15 @@ fn trigger_volume_test_point(vol, world_pt) -> bool:  // 0x2e4600
         return (0.0 < local.x <= vol.extents.x)
             && (0.0 < local.y <= vol.extents.y)
             && (0.0 < local.z <= vol.extents.z)
-    else:                     // Sector (0x2e4669)
+    else:                     // Sector (0x2e4669..0x2e48e6)
         if !aabb_contains(local, vol.bounds_at_0x5c):    // 0x14f1f0
             return false
-        return sector_polygon_contains(local.x, local.y, vol.sector_points)
+        // vol + 0x50 = prism_count, vol + 0x54 = pre-triangulated prism array (stride 0x70 B)
+        for i in 0..vol.prism_count:
+            // 5 SIMD half-space planes [nx, ny, nz, d] at prism + 0x00, +0x10, +0x20, +0x30, +0x40
+            if all 5 planes satisfy (nx*local.x + ny*local.y + nz*local.z - d <= 0.0):
+                return true
+        return false
 
 fn device_group_set(group_handle, desired) -> bool:   // 0x5bafc0
     clamped = clamp(desired, 0.0, 1.0)
@@ -182,10 +189,11 @@ The clean-room Rust model lives in `crates/blam-sim/src/geometry/`:
   kill-volume/soft-ceiling evaluators, `device groups` (`0x5b9940`), device
   power/position helpers (`0x5bad40..0x5bafc0`), and cinematics (`0x210f90`,
   `0x211830`, `0x211a50`).
-- `volumes.rs`: `TriggerVolume` (`TriggerVolumeShape::Box` and `Sector` with
-  exact `0x2e4600` scale-guarded transform & `0x14f1f0` AABB test),
-  `KillVolumeBitset` (`TLS+0x340` inverted mask), and `SoftCeilingBitset`
-  (`TLS+0x430`).
+- `volumes.rs`: `TriggerVolume` (`TriggerVolumeShape::Box`, `Sector`, and
+  `SectorPrisms` with exact `0x2e4600` scale-guarded transform, `0x14f1f0` AABB
+  test, and `0x2e4820..0x2e48e6` `0x70`-byte 5-plane `TriggerVolumePrism`
+  half-space containment), `KillVolumeBitset` (`TLS+0x340` inverted mask), and
+  `SoftCeilingBitset` (`TLS+0x430`).
 - `devices.rs`: `DeviceGroup` (`0x14` B, `DEVICE_GROUP_MAX_COUNT = 1_536`,
   `TLS+0x1a8`), `DeviceGroupTable` with exact `device_group_set` semantics
   (`[0.0, 1.0]` clamp, client gate, one-shot lockout), and `DeviceState`
@@ -205,13 +213,6 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Exact 2D sector polygon winding test after `0x14f1f0` inside `0x2e4600`**:
-  we traced the `0x2e41c0` matrix transform, `±1e-4` scale clamp, Box branch
-  (`0x2e497b`), and Sector AABB broadphase (`0x14f1f0`), leaving the remaining
-  2D polygon crossing loop at `0x2e4774..0x2e492d` unverified for degenerate
-  concave sectors. *Why it matters:* matching edge-case boundary hits on
-  non-convex Reach sector volumes. *How to settle:* disassemble
-  `0x2e4774..0x2e492d` and cross-check against a shipped `scnr` sector volume.
 - **Exact `Host[35]->slot_4` (`+0x20`) UE5 receiver inside `HaloCampaignEvolved.exe`**:
   `cinematic_stop` (`0x211a50`) passes `[TLS+0x80]+0x04` (cinematic scene/tag
   handle) to `Host[35]->slot_4`, which was previously seen on the sound-environment
@@ -221,6 +222,10 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update 2)**: Settled exact `0x2e477a..0x2e48e6` Reach sector
+  containment (pre-triangulated `0x70`-byte 5-plane convex triangular prisms at
+  `vol + 0x50/+0x54`) and added `TriggerVolumePrism` +
+  `TriggerVolumeShape::SectorPrisms` in `crates/blam-sim/src/geometry/volumes.rs`.
 - **2026-12-05 (update)**: Added clean-room static world collision BVH
   (`CollisionWorld`: raycast, LOS occlusion, and sphere-triangle depenetration)
   in `crates/blam-sim/src/geometry/collision.rs`, wired into `SimulationWorld`.
