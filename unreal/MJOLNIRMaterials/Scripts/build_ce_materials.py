@@ -2669,6 +2669,172 @@ def build_water(defaults, name="M_CE_Water", blend=unreal.BlendMode.BLEND_ADDITI
     eal.save_loaded_asset(m)
 
 
+# Halo 3 shader_water (`rmw`, M_CE_H3Water): true tag-driven Beer-Lambert depth
+# absorption (`water_murkiness`, `water_diffuse`, `watercolor_coefficient`,
+# `watercolor_texture`), smooth shoreline feathering (`bankalpha_infuence_depth`),
+# dual scrolling ripple normals (`wave_slope_array`, `slope_range`,
+# `detail_slope_scale`, `detail_slope_steepness`), Fresnel sky/cubemap
+# reflection (`fresnel_coefficient`), directional sunspot sparkles
+# (`sunspot_cut`), and shoreline/chop foam (`foam_texture`,
+# `foam_texture_detail`, `foam_height`, `foam_pow`). Uses `UV1` pre-baked by
+# `refine_water_gltf.py` (`x` = shore distance m, `y` = riverbed depth m).
+H3_WATER_NORMAL_CODE = r"""
+float3 n0 = R0.rgb * 2.0 - 1.0;
+float3 n1 = R1.rgb * 2.0 - 1.0;
+float2 s = max(SlopeParams.xy, 0.02.xx);
+float ds = max(SlopeParams.z, 0.0);
+float2 xy = (n0.xy + n1.xy * ds) * s;
+float3 n = float3(xy, 1.0);
+return n * rsqrt(max(dot(n, n), 1e-8));
+"""
+
+H3_WATER_REFLECT_CODE = r"""
+float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
+float3 R = 2.0 * dot(N, E) * N - E;
+return float3(R.x, R.y * CubeFlipY, R.z);
+"""
+
+H3_WATER_CODE = r"""
+float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
+float3 N = normalize(WorldN);
+float3 S = normalize(SunDir.xyz);
+float shoreM = max(ShoreUV.x, 0.0);
+float depthM = max(ShoreUV.y, 0.0);
+float depthWU = depthM / 3.048;
+
+// Halo 3 bankalpha (smooth shoreline feathering) & Beer-Lambert absorption.
+float bankAlpha = saturate(depthWU / max(DepthParams.y, 0.005));
+float murk = 1.0 - exp(-depthWU * max(DepthParams.x, 0.01));
+
+// Water body diffuse colour from `water_diffuse` & optional `watercolor_texture`.
+float3 wDiff = max(WaterDiffuse.rgb, 0.0) * max(DepthParams.z, 0.0);
+if (Flags.x > 0.5)
+{
+    float3 wTex = pow(saturate(WatercolorTex.rgb), 2.2) * max(DepthParams.z, 0.0);
+    wDiff = lerp(wDiff, wTex, 0.45);
+}
+float ndl = saturate(dot(N, S));
+float3 waterBody = wDiff * (SkyTint.rgb * 0.85 + SunColor.rgb * (0.25 + 0.75 * ndl) * 0.65);
+
+// Fresnel cubemap reflection (Schlick curve from `fresnel_coefficient`).
+float ndv = saturate(dot(N, E));
+float fresnel = saturate(FresnelParams.x + (1.0 - FresnelParams.x) * pow(1.0 - ndv, 5.0));
+float3 refl = max(Cube.rgb, 0.0) * ReflTint.rgb * max(FresnelParams.y, 0.0);
+
+// Sunspot specular highlights driven by `sunspot_cut`.
+float3 H = normalize(E + S);
+float sunCut = clamp(FresnelParams.z, 0.001, 0.25);
+float sunspot = smoothstep(1.0 - sunCut, 1.0, saturate(dot(N, H))) * SunColor.rgb * 1.4;
+
+// Shoreline & chop foam from `foam_texture` + `foam_texture_detail`.
+// Halo 3 foam bitmaps carry the froth mask in alpha and foam colour in RGB.
+float foam = 0.0;
+float3 foamTint = 1.0.xxx;
+if (Flags.y > 0.5)
+{
+    float fPat = FoamTex.a * 0.65 + (Flags.z > 0.5 ? FoamDetailTex.a * 0.55 : FoamTex.a * 0.35);
+    fPat = pow(saturate(fPat), max(FoamParams.y * 0.5, 0.5));
+    float shoreBand = (1.0 - smoothstep(0.05, 1.05, shoreM)) * smoothstep(0.0, 0.07, depthM);
+    float chopBand = saturate((1.0 - saturate(TangentN.z)) * 16.0);
+    foam = saturate((shoreBand * 0.85 + chopBand * 0.45) * FoamParams.x * fPat);
+    foamTint = pow(saturate(FoamTex.rgb), 2.2);
+}
+float3 foamCol = foamTint * (SkyTint.rgb * 0.70 + SunColor.rgb * 0.45) * 0.92;
+
+float3 col = lerp(waterBody, refl, fresnel) + sunspot;
+col = lerp(col, foamCol, foam);
+
+// Atmospheric distance fog.
+if (FogDensity > 0.0)
+{
+    float fogT = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+    float3 fogLin = pow(saturate(FogColor.rgb), 2.2);
+    col = lerp(col, fogLin, fogT);
+}
+
+// Map Halo 3 linear radiance to UE5 frame exposure identically to M_CE_Water.
+float3 frame = pow(max(col, 0.0), 1.0 / 2.2) / max(DisplayGain, 1e-4);
+float3 lo = frame / 12.92;
+float3 hi = pow((frame + 0.055) / 1.055, 2.4);
+float3 outRgb = lerp(hi, lo, step(frame, 0.04045)) * Exposure;
+float outAlpha = saturate((lerp(murk, 1.0, fresnel * 0.72) + foam * 0.85) * bankAlpha);
+return float4(outRgb, outAlpha);
+"""
+
+
+def build_h3_water(defaults):
+    """M_CE_H3Water: Halo 3 `rmw` water shader with depth absorption, bank
+    alpha feathering, dual scrolling wave ripples, Fresnel sky reflection,
+    sunspot highlights, and shoreline/rapids foam."""
+    m = fresh(ROOT, "M_CE_H3Water", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    uv1 = g.uv(1)
+    time = g.node(unreal.MaterialExpressionTime)
+
+    wave_scale = g.vector4("WaveScale", (2.0, 2.0, 6.0, 4.0))
+    wave_scroll = g.vector4("WaveScroll", (0.12, 0.02, 0.22, -0.06))
+    r0_uv = g.custom("return UV * S.xy + Time * V.xy;", [("UV", uv0, ""), ("Time", time, ""), ("S", wave_scale, ""), ("V", wave_scroll, "")],
+                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 water ripple0 uv")
+    r1_uv = g.custom("return UV * S.zw + Time * V.zw;", [("UV", uv0, ""), ("Time", time, ""), ("S", wave_scale, ""), ("V", wave_scroll, "")],
+                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 water ripple1 uv")
+    r0 = g.texture("RippleMap0", defaults["T_CE_Flat"], r0_uv)
+    r1 = g.texture("RippleMap1", defaults["T_CE_Flat"], r1_uv)
+    n_tan = g.custom(H3_WATER_NORMAL_CODE, [
+        ("R0", r0, "RGBA"), ("R1", r1, "RGBA"),
+        ("SlopeParams", g.vector4("SlopeParams", (0.5, 0.4, 0.5, 0.0)), ""),
+    ], description="H3 water tangent normal")
+    nw = g.node(unreal.MaterialExpressionTransform, x=-800,
+                transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_TANGENT,
+                transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+    link(n_tan, "", nw, "")
+
+    cam = g.node(unreal.MaterialExpressionCameraVectorWS)
+    refl_dir = g.custom(H3_WATER_REFLECT_CODE, [
+        ("Cam", cam, ""), ("N", nw, ""), ("CubeFlipY", g.scalar("CubeFlipY", -1.0), ""),
+    ], description="H3 water reflection dir")
+    cube = g.cube("ReflectionCube", defaults["T_CE_WhiteCube"], refl_dir)
+
+    wc_tex = g.texture("WatercolorTex", defaults["T_CE_White"], uv0)
+
+    foam_scale = g.vector4("FoamScale", (2.0, 1.0, 3.0, 1.5))
+    foam_scroll = g.vector4("FoamScroll", (0.14, 0.0, 0.24, 0.04))
+    f0_uv = g.custom("return UV * S.xy + Time * V.xy;", [("UV", uv0, ""), ("Time", time, ""), ("S", foam_scale, ""), ("V", foam_scroll, "")],
+                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 foam uv")
+    f1_uv = g.custom("return UV * S.zw + Time * V.zw;", [("UV", uv0, ""), ("Time", time, ""), ("S", foam_scale, ""), ("V", foam_scroll, "")],
+                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 foam detail uv")
+    foam_tex = g.texture("FoamTex", defaults["T_CE_White"], f0_uv)
+    foam_detail = g.texture("FoamDetailTex", defaults["T_CE_White"], f1_uv)
+
+    inputs = [
+        ("Cam", cam, ""), ("WorldN", nw, ""), ("TangentN", n_tan, ""), ("ShoreUV", uv1, ""),
+        ("Cube", cube, "RGB"), ("WatercolorTex", wc_tex, "RGB"),
+        ("FoamTex", foam_tex, "RGBA"), ("FoamDetailTex", foam_detail, "RGBA"),
+        ("WaterDiffuse", g.vector4("WaterDiffuse", (0.0667, 0.1137, 0.1373, 1.0)), ""),
+        ("DepthParams", g.vector4("DepthParams", (3.0, 0.22, 1.0, 0.0)), ""),
+        ("FresnelParams", g.vector4("FresnelParams", (0.1, 0.85, 0.01, 0.0)), ""),
+        ("FoamParams", g.vector4("FoamParams", (0.5, 2.0, 0.0, 0.0)), ""),
+        ("Flags", g.vector4("H3WaterFlags", (0.0, 0.0, 0.0, 0.0)), ""),
+        ("SunDir", g.vector4("SunDir", (0.4, 0.4, 0.8, 0.0)), ""),
+        ("SunColor", g.vector4("SunColor", (1.0, 0.96, 0.9, 1.0)), ""),
+        ("SkyTint", g.vector4("SkyTint", (0.55, 0.68, 0.88, 1.0)), ""),
+        ("ReflTint", g.vector4("ReflTint", (1.0, 1.0, 1.0, 1.0)), ""),
+        ("Exposure", g.scalar("Exposure", 1.0), ""),
+        ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+    ] + fog_inputs(g)
+    c = g.custom(H3_WATER_CODE, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+                 description="Halo 3 rmw water")
+    mel.connect_material_property(g.to_screen(g.mask(c, r=True, g=True, b=True)), "",
+                                  unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.connect_material_property(g.mask(c, a=True), "", unreal.MaterialProperty.MP_OPACITY)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
 def build_water_background(defaults):
     m = fresh(ROOT, "M_CE_WaterBackground", unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
@@ -5226,8 +5392,12 @@ float cone = lerp(Cone.x, Cone.y, H3H(s + 0.2));
 float az = H3H(s + 0.3) * 6.2831853;
 float3 D = normalize(A * cos(cone) + (T * cos(az) + B * sin(az)) * sin(cone));
 float az2 = H3H(s + 0.5) * 6.2831853;
+float tSec = age * life;
+float3 al = lerp(AccelLo.xyz, AccelHi.xyz, H3H(s + 0.9));
+float3 acc = A * al.x + T * al.y + B * al.z;
 float3 P = W + (T * cos(az2) + B * sin(az2)) * lerp(Radius.x, Radius.y, H3H(s + 0.4))
-         + D * lerp(Speed.x, Speed.y, H3H(s + 0.1)) * age * life;
+         + D * lerp(Speed.x, Speed.y, H3H(s + 0.1)) * tSec
+         + 0.5 * acc * (tSec * tSec / (1.0 + 0.6 * tSec));
 float a3 = age * 3.0;
 float grow = a3 < 1.0 ? lerp(SizeCurve.x, SizeCurve.y, a3)
            : a3 < 2.0 ? lerp(SizeCurve.y, SizeCurve.z, a3 - 1.0) : lerp(SizeCurve.z, SizeCurve.w, saturate(a3 - 2.0));
@@ -5264,19 +5434,32 @@ return r;
 # particle as a glow (`IllumExposure`, Graph.illum_exposure, by `H3Glow`)
 # and the camera does the rest (DisplayGain, as the light volume's).
 PARTICLE_CODE = r"""
-float a = HasAlphaMap > 0.5 ? AlphaMap.a : Sprite.a;
+float a = HasAlphaMap > 0.5 ? (CombineAlpha > 0.5 ? Sprite.a * AlphaMap.a : AlphaMap.a) : Sprite.a;
 return pow(saturate(Sprite.rgb), 2.2) * a * Ramp.rgb * Ramp.a * Age.y * Colour.rgb * Gain
      * pow(max(DisplayGain, 1e-4), -2.2) * IllumExposure;
 """
 
+PARTICLE_ALPHA_CODE = r"""
+float a = HasAlphaMap > 0.5 ? (CombineAlpha > 0.5 ? Sprite.a * AlphaMap.a : AlphaMap.a) : Sprite.a;
+float ra = saturate(Ramp.a * Age.y * AlphaPeak);
+if (BlackPoint > 0.5)
+    a = saturate((a - (1.0 - ra)) / max(ra, 0.05)) * ra;
+else
+    a = saturate(a * ra);
+float3 rgb = pow(saturate(Sprite.rgb), 2.2) * Ramp.rgb * Colour.rgb * Intensity
+           * pow(max(DisplayGain, 1e-4), -2.2) * IllumExposure;
+return float4(rgb, a);
+"""
 
-def build_h3_particle(defaults):
-    """M_CE_H3Particle: a Halo 3 particle emitter's cards, added to the
-    frame unlit, each moved and turned by its age (ce_material_spec.py
-    h3_particle)."""
-    m = fresh(ROOT, "M_CE_H3Particle", unreal.Material, unreal.MaterialFactoryNew())
+
+def build_h3_particle(defaults, name="M_CE_H3Particle", blend=unreal.BlendMode.BLEND_ADDITIVE):
+    """M_CE_H3Particle / M_CE_H3ParticleAlpha: a Halo 3 particle emitter's
+    cards (additive or alpha-blended), moved and turned by age
+    (ce_material_spec.py h3_particle)."""
+    alpha_mode = blend == unreal.BlendMode.BLEND_TRANSLUCENT
+    m = fresh(ROOT, name, unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("blend_mode", blend)
     m.set_editor_property("two_sided", True)
     m.set_editor_property("used_with_static_lighting", False)
     g = Graph(m)
@@ -5295,14 +5478,32 @@ def build_h3_particle(defaults):
     sprite = g.texture("Base", defaults["T_CE_White"], sprite_uv)
     alpha_map = g.texture("AlphaMap", defaults["T_CE_White"], sprite_uv)
     ramp = g.texture("Ramp", defaults["T_CE_White"], ramp_uv)
-    c = g.custom(PARTICLE_CODE, [
-        ("Sprite", sprite, "RGBA"), ("AlphaMap", alpha_map, "RGBA"), ("HasAlphaMap", g.scalar("HasAlphaMap", 0.0), ""),
-        ("Ramp", ramp, "RGBA"), ("Age", age, ""), ("Colour", g.vector4("Colour", (1, 1, 1, 1)), ""),
-        ("Gain", g.scalar("Gain", 0.31), ""),
-        ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
-        ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0), always_light=True), ""),
-    ], description="particle")
-    mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    if alpha_mode:
+        c = g.custom(PARTICLE_ALPHA_CODE, [
+            ("Sprite", sprite, "RGBA"), ("AlphaMap", alpha_map, "RGBA"),
+            ("HasAlphaMap", g.scalar("HasAlphaMap", 0.0), ""),
+            ("CombineAlpha", g.scalar("CombineAlpha", 0.0), ""),
+            ("BlackPoint", g.scalar("BlackPoint", 0.0), ""),
+            ("AlphaPeak", g.scalar("AlphaPeak", 1.0), ""),
+            ("Intensity", g.scalar("Intensity", 1.0), ""),
+            ("Ramp", ramp, "RGBA"), ("Age", age, ""), ("Colour", g.vector4("Colour", (1, 1, 1, 1)), ""),
+            ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+            ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0), always_light=True), ""),
+        ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="alpha particle")
+        mel.connect_material_property(g.to_screen(g.mask(c, r=True, g=True, b=True)), "",
+                                      unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        mel.connect_material_property(g.mask(c, a=True), "", unreal.MaterialProperty.MP_OPACITY)
+    else:
+        c = g.custom(PARTICLE_CODE, [
+            ("Sprite", sprite, "RGBA"), ("AlphaMap", alpha_map, "RGBA"),
+            ("HasAlphaMap", g.scalar("HasAlphaMap", 0.0), ""),
+            ("CombineAlpha", g.scalar("CombineAlpha", 0.0), ""),
+            ("Ramp", ramp, "RGBA"), ("Age", age, ""), ("Colour", g.vector4("Colour", (1, 1, 1, 1)), ""),
+            ("Gain", g.scalar("Gain", 0.31), ""),
+            ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+            ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0), always_light=True), ""),
+        ], description="particle")
+        mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     wpo = g.custom(PARTICLE_WPO_CODE, [
         ("UV", uv0, ""), ("Time", time, ""), ("Life", life, ""), ("Count", count, ""),
         ("N", g.node(unreal.MaterialExpressionVertexNormalWS), ""),
@@ -5310,13 +5511,14 @@ def build_h3_particle(defaults):
                      world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS), ""),
         ("Cam", g.node(unreal.MaterialExpressionCameraPositionWS), ""),
         ("Speed", g.vector4("Speed", (0, 0, 0, 0)), ""), ("Size", g.vector4("Size", (10, 10, 0, 0)), ""),
+        ("AccelLo", g.vector4("AccelLo", (0, 0, 0, 0)), ""), ("AccelHi", g.vector4("AccelHi", (0, 0, 0, 0)), ""),
         ("Radius", g.vector4("Radius", (0, 0, 0, 0)), ""), ("Cone", g.vector4("Cone", (0, 0, 0, 0)), ""),
         ("SizeCurve", g.vector4("SizeCurve", (1, 1, 1, 1)), ""),
         ("Billboard", g.scalar("Billboard", 0.0), ""), ("Aspect", g.scalar("Aspect", 1.0), ""),
         ("Sprite", g.vector4("Sprite", (-1, -1, 2, 2)), ""),
     ], description="particle card")
     if not unreal.MjolnirUIBuilderLibrary.connect_world_position_offset(m, wpo, ""):
-        raise RuntimeError("cannot connect World Position Offset on M_CE_H3Particle")
+        raise RuntimeError(f"cannot connect World Position Offset on {name}")
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
 
@@ -5531,6 +5733,7 @@ else:
     build_water(defaults)
     # Sky water replaces the frame rather than adding to it.
     build_water(defaults, "M_CE_WaterSky", unreal.BlendMode.BLEND_OPAQUE)
+    build_h3_water(defaults)
     build_water_background(defaults)
     for two_sided in (False, True):
         build_glass(defaults, two_sided)
@@ -5538,6 +5741,7 @@ else:
     build_plasma(defaults)
     build_light_volume(defaults)
     build_h3_particle(defaults)
+    build_h3_particle(defaults, "M_CE_H3ParticleAlpha", unreal.BlendMode.BLEND_TRANSLUCENT)
     build_h3_plasma(defaults)
     build_h3_holo(defaults)
     unreal.log("MJOLNIR CE materials built")

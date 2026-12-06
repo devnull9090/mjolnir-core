@@ -380,25 +380,17 @@ H3_SKY_LEAK = 1.0
 H3_WHITE_CUBE = "/Game/MJOLNIR/CE/T_CE_WhiteCube.T_CE_WhiteCube"
 
 
-def h3_skylight(staging):
+def h3_skylight(staging, placement=None, code=None):
     """A Halo 3 map's sky light: the light its lightmap holds, which is
     what the engine lights a weapon in hand, a player and a vehicle by (the
     probe of the surface under them), as the mean of the atlas's probes.
 
-    Each probe's irradiance on a face looking up and on one looking down
-    (merge_ce_scene.py h3_object_lighting's `irradiance`, the same bands)
-    is averaged over the atlas. A surface the masters draw shows 0.6 of
-    its irradiance times its colour, in the light scale's frame
-    (H3_LIGHT_SCALE), so a sky of one radiance over the upper half, 0.6 x
-    the upward mean x the scale, lights an Unreal surface facing up as the
-    masters would, and the lower half likewise from the downward mean
-    (`below`, as a share of the upper). The sky light is the masters'
-    white cube in those colours (`cubemap`: `texture`, `intensity`,
-    `color`, `below`; the loader's environment.skylight). It is one light for the whole level, split
-    by H3_SKY_LEAK between what Lumen traces and what it lets into closed
-    places: open ground takes the probes' mean, a closed room half of it,
-    whatever the probes there hold. H3_SKYLIGHT where no probes are
-    staged."""
+    When the staging includes a baked Halo 3 directional sky cubemap
+    (`h3_sky_env` from the sky model's 200 radiance samples), it is used in
+    place of `T_CE_WhiteCube` with intensity compensated by `upper_luma` and
+    a gentle chroma balance so dynamic objects keep the exact lightmap probe
+    irradiance while glossy surfaces and Fluid Flux water reflect the map's
+    authentic Halo 3 sky zenith and horizon instead of flat grey."""
     try:
         import numpy as np
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -429,12 +421,25 @@ def h3_skylight(staging):
     peak = float(radiance.max())
     if peak <= 0.0:
         return dict(H3_SKYLIGHT)
-    # H3_SKYLIGHT's keys stay beside the cube: a loader that does not know
-    # `cubemap`, or a runtime pack without the cube, captures the sky as it
-    # draws.
+    cube_tex = H3_WHITE_CUBE
+    intensity = peak / (1.0 + H3_SKY_LEAK)
+    color = [float(c) for c in radiance / peak]
+    if placement and code:
+        sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+        env = (sky or {}).get("h3_sky_env")
+        if isinstance(env, dict) and env.get("faces") and float(env.get("upper_luma") or 0.0) > 1e-3:
+            cube_tex = f"/Game/MJOLNIR/Maps/{code}/Textures/TC_h3_sky_env.TC_h3_sky_env"
+            ul = float(env["upper_luma"])
+            # TC_h3_sky_env already carries the map's directional sky chroma
+            # from the 200 Halo 3 sky radiance samples; scale intensity by
+            # 1/upper_luma and leave LightColor neutral white so glossy water
+            # (Fluid Flux) reflects authentic alpine blue sky while Warthogs
+            # and weapons receive calibrated natural daylight + ground bounce.
+            intensity = intensity / ul
+            color = [1.0, 1.0, 1.0]
     return {**H3_SKYLIGHT,
-            "cubemap": {"texture": H3_WHITE_CUBE, "intensity": round(peak / (1.0 + H3_SKY_LEAK), 3),
-                        "color": [round(float(c), 4) for c in radiance / peak],
+            "cubemap": {"texture": cube_tex, "intensity": round(intensity, 3),
+                        "color": [round(float(c), 4) for c in color],
                         "below": [round(float(dn / u), 4) if u > 1e-6 else 0.0 for dn, u in zip(down, up)]}}
 
 
@@ -533,16 +538,16 @@ H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
 H3_HAZE_GAIN = math.pi / H3_EXPOSURE
 
 
-def flux_sea(decor):
+def flux_sea(decor, staging=None):
     """The level's `flux` for a sea (build_terrain_meshes.py --sea: the decor
     entry carrying `flux_sea`, the sea's level in glTF metres and the
     rectangle it covers), or None: Fluid Flux's coast over the sea's
     rectangle (the loader's Effects.fluxCoast, as the remasters' seas are
     drawn, upgrade_ce_map.flux_coast), the level's terrain as the ground its
     shore is found on, and the sea's own mesh hidden once the coast is up.
-    A glTF metre is 100 cm here, x and z the level's X and Y. The domain's
-    cells are the remasters' 100 cm, its size a multiple of 32 cells as
-    theirs."""
+    When `staging/materials.json` carries Halo 3 `rmw` `h3_water` constants,
+    `water_color`, `scattering`, and `absorption` are derived directly from
+    `water_diffuse` and `water_murkiness`."""
     sea = next((d for d in decor if isinstance(d, dict) and d.get("flux_sea")), None)
     if not sea:
         return None
@@ -559,6 +564,34 @@ def flux_sea(decor):
         # The swell as tall as the water shader's waves (a world unit is
         # 304.8 cm), not the loader's open-ocean default.
         coast["swell"] = round(k["wave_height"] * 304.8, 1)
+    if staging:
+        mp = os.path.join(staging, "materials.json")
+        if os.path.isfile(mp):
+            try:
+                with open(mp, encoding="utf-8") as mf:
+                    mats = json.load(mf)
+                h3w = next(
+                    (m.get("shader", {}).get("h3_water") for m in mats.values()
+                     if isinstance(m, dict) and isinstance(m.get("shader"), dict) and m["shader"].get("h3_water")),
+                    None,
+                )
+                if h3w:
+                    wd = [max(0.0, float(c)) for c in (h3w.get("water_diffuse") or [0.0667, 0.1137, 0.1373])[:3]]
+                    murk = max(0.25, float(h3w.get("water_murkiness") or 3.0))
+                    # Derive Fluid Flux WaterColor, SurfaceScattering0, and
+                    # SurfaceAbsorption0 (cm extinction lengths) from the rmw tag.
+                    peak = max(wd) or 0.1
+                    coast["water_color"] = [round(c, 4) for c in wd]
+                    coast["scattering"] = [round(min(c / peak * 0.72, 1.0), 4) for c in wd]
+                    ext_cm = 304.8 / murk
+                    coast["absorption"] = [
+                        round(ext_cm * max(0.4, wd[0] / peak) * 1.4, 1),
+                        round(ext_cm * max(0.4, wd[1] / peak) * 2.2, 1),
+                        round(ext_cm * max(0.4, wd[2] / peak) * 3.1, 1),
+                        round(murk, 2),
+                    ]
+            except (OSError, ValueError):
+                pass
     return {"coast": coast, "ground": ground, "hide": [sea["id"]]}
 
 
@@ -2984,7 +3017,7 @@ def main():
 
     titles = {"halo2_mcc": H2_TITLES, "halo3_mcc": H3_TITLES}.get(source, STOCK_TITLES)
     title = a.title or titles.get(name, name)
-    flux = flux_sea(decor)
+    flux = flux_sea(decor, a.staging)
     sky_cutoff = None
     if source == "halo3_mcc":
         spec_path = os.path.join(os.path.dirname(os.path.abspath(a.transform)), "materials.spec.json")
@@ -3029,7 +3062,7 @@ def main():
                            else {}),
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
-                        **({"light_scale": H3_UNREAL_LIGHT_SCALE, "skylight": (h3_sky := h3_skylight(a.staging))}
+                        **({"light_scale": H3_UNREAL_LIGHT_SCALE, "skylight": (h3_sky := h3_skylight(a.staging, placement, a.code))}
                            if source == "halo3_mcc" else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,
                                  "manual_exposure": True, "exposure_bias": 0.0, "local_exposure": 1.0,

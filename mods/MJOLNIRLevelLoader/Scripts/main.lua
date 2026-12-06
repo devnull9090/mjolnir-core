@@ -3627,10 +3627,35 @@ function Effects.fluxCoast(w, k, origin, cls, gs, tag)
                 wave.WaveProfileAreaBlend = 1.5
                 surf.OceanWaveActor = wave
                 surf:InitializeStates()
-                -- Two B30 values the actor does not set.
+                -- Two B30 values the actor does not set, plus optional tag-driven
+                -- water colour/scattering/absorption (Halo 3 rmw water_diffuse & murkiness).
                 for _, m in ipairs({ surf.SurfaceOverInstance, surf.SurfaceDistantInstance }) do
                     m:SetScalarParameterValue(FName("WaveGroundPrediction"), 1100)
                     m:SetScalarParameterValue(FName("CoastlineScattringHeight"), 0.004)
+                    if type(k.water_color) == "table" then
+                        m:SetVectorParameterValue(FName("WaterColor"), {
+                            R = tonumber(k.water_color[1]) or 0.0,
+                            G = tonumber(k.water_color[2]) or 0.02,
+                            B = tonumber(k.water_color[3]) or 0.02,
+                            A = tonumber(k.water_color[4]) or 1.0,
+                        })
+                    end
+                    if type(k.scattering) == "table" then
+                        m:SetVectorParameterValue(FName("SurfaceScattering0"), {
+                            R = tonumber(k.scattering[1]) or 0.6,
+                            G = tonumber(k.scattering[2]) or 1.0,
+                            B = tonumber(k.scattering[3]) or 1.0,
+                            A = tonumber(k.scattering[4]) or 0.0,
+                        })
+                    end
+                    if type(k.absorption) == "table" then
+                        m:SetVectorParameterValue(FName("SurfaceAbsorption0"), {
+                            R = tonumber(k.absorption[1]) or 120.0,
+                            G = tonumber(k.absorption[2]) or 250.0,
+                            B = tonumber(k.absorption[3]) or 350.0,
+                            A = tonumber(k.absorption[4]) or 4.0,
+                        })
+                    end
                 end
             end
         end)

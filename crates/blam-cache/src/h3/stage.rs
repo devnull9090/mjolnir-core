@@ -210,7 +210,9 @@ const CURVE_LINEAR: u8 = 3;
 /// Whether a shader parameter is a colour (a base or detail map), as
 /// against a bump, mask, blend or alpha map whose values are data.
 fn colour_parameter(name: &str) -> bool {
-    name.starts_with("base_map") || (name.starts_with("detail_map") && !name.contains("bump"))
+    name.starts_with("base_map")
+        || (name.starts_with("detail_map") && !name.contains("bump"))
+        || matches!(name, "watercolor_texture" | "foam_texture" | "foam_texture_detail")
 }
 
 /// Colour stored as linear light, re-encoded with the sRGB curve the rest
@@ -458,7 +460,7 @@ impl shader::Stager for Staging<'_> {
     }
 }
 
-fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textures, notes: &mut Vec<String>) -> Material {
+fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textures, notes: &mut Vec<String>, is_sky: bool) -> Material {
     let missing = || Material {
         key: "halo_shader_missing".into(),
         class: "shad",
@@ -482,7 +484,7 @@ fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textur
     };
     // The class, maps and summary by the render method's own fields
     // (super::shader).
-    let c = shader::convert(&sh, &mut Staging { cache, tex, dir, notes });
+    let c = shader::convert_with_sky(&sh, &mut Staging { cache, tex, dir, notes }, is_sky);
     notes.extend(c.notes);
     Material {
         key,
@@ -894,6 +896,7 @@ fn stage_render(
 struct Shaders {
     tex: Textures,
     index: BTreeMap<Option<u32>, usize>,
+    sky_index: BTreeMap<Option<u32>, usize>,
     list: Vec<Material>,
 }
 
@@ -902,9 +905,19 @@ impl Shaders {
         if let Some(&i) = self.index.get(&shader) {
             return i;
         }
-        let m = material(cache, shader, dir, &mut self.tex, notes);
+        let m = material(cache, shader, dir, &mut self.tex, notes, false);
         self.list.push(m);
         self.index.insert(shader, self.list.len() - 1);
+        self.list.len() - 1
+    }
+
+    fn slot_sky(&mut self, cache: &mut Cache, shader: Option<u32>, dir: &Path, notes: &mut Vec<String>) -> usize {
+        if let Some(&i) = self.sky_index.get(&shader) {
+            return i;
+        }
+        let m = material(cache, shader, dir, &mut self.tex, notes, true);
+        self.list.push(m);
+        self.sky_index.insert(shader, self.list.len() - 1);
         self.list.len() - 1
     }
 }
@@ -936,7 +949,11 @@ fn stage_model(
     for n in model.notes.iter().take(3) {
         notes.push(format!("{object}: {n}"));
     }
-    let slots: Vec<usize> = model.materials.iter().map(|&d| table.slot(cache, d, dir, notes)).collect();
+    let slots: Vec<usize> = model
+        .materials
+        .iter()
+        .map(|&d| if class == "sky" { table.slot_sky(cache, d, dir, notes) } else { table.slot(cache, d, dir, notes) })
+        .collect();
     let shaders = &table.list;
     let mut order: Vec<usize> = Vec::new();
     let mut prims: BTreeMap<usize, Prim> = BTreeMap::new();
@@ -1122,7 +1139,16 @@ fn sky_material(light: &sky::SkyLight, sh: &Material, prim: &mut Prim, stem: &st
             let n = halo(prim.normals[i]);
             [acc[0] + n[0], acc[1] + n[1], acc[2] + n[2]]
         });
-        let lit = light.lit(n);
+        let lit = if sh.double_sided {
+            // Overhead cloud canopies and sky sun rays face downward toward
+            // the viewer; evaluating only the downward hemisphere darkened
+            // them 3x against the sky. Use the lit face of two-sided sheets.
+            let a = light.lit(n);
+            let b = light.lit([-n[0], -n[1], -n[2]]);
+            [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])]
+        } else {
+            light.lit(n)
+        };
         for k in 0..3 {
             sum[k] += lit[k] * a;
         }
@@ -1231,6 +1257,27 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
             let stem = sanitize(object.rsplit('\\').next().unwrap_or(&object));
             if dir.join("textures").join(format!("{stem}__sky_dome.png")).is_file() {
                 e["sky_dome"] = json!(true);
+            }
+            if let Some(light) = cache.tag(mode).and_then(|t| sky::SkyLight::read(t.root)) {
+                let (faces_rgba, upper_mean, upper_luma) = light.bake_ue_env_cubemap(SKY_CUBE);
+                let mut face_names = Vec::with_capacity(6);
+                let mut ok = true;
+                for (k, rgba) in faces_rgba.into_iter().enumerate() {
+                    let fname = format!("h3_sky_env__face{k}.png");
+                    let img = Image { width: SKY_CUBE as u32, height: SKY_CUBE as u32, rgba };
+                    if write_png(&dir.join("textures").join(&fname), &img).is_err() {
+                        ok = false;
+                        break;
+                    }
+                    face_names.push(fname);
+                }
+                if ok {
+                    e["h3_sky_env"] = json!({
+                        "faces": face_names,
+                        "upper_mean": upper_mean,
+                        "upper_luma": upper_luma,
+                    });
+                }
             }
         }
     }
@@ -1636,18 +1683,32 @@ fn particle_cards(
         notes.push(format!("{}: particle {} has no render method", placed.object, system.tag));
         return Ok(None);
     };
-    // The master adds a plain sprite to the frame: distortion, blended
-    // (smoke, mist) and palette particles are left for now.
-    let additive = matches!(shader.option("blend_mode"), Some("additive" | "add_src_times_srcalpha" | "add_src_times_dstalpha"));
-    let plain = matches!(shader.option("albedo"), None | Some("diffuse_only" | "diffuse_plus_sprite_alpha"));
+    // Support both additive and alpha-blended Halo 3 particle sprites,
+    // including billboard alpha masks (`diffuse_plus_billboard_alpha`) and
+    // 1D palette LUT sprites (`palettized`, `palettized_plus_billboard_alpha`).
+    // Distortion particles still require scene-colour refraction and are left out.
+    let blend_mode = shader.option("blend_mode");
+    let albedo = shader.option("albedo");
+    let additive = matches!(blend_mode, Some("additive" | "add_src_times_srcalpha" | "add_src_times_dstalpha"));
+    let alpha_blended = matches!(blend_mode, Some("alpha_blend" | "pre_multiplied_alpha"));
+    let supported_albedo = matches!(
+        albedo,
+        None | Some(
+            "diffuse_only"
+                | "diffuse_plus_sprite_alpha"
+                | "diffuse_plus_billboard_alpha"
+                | "palettized"
+                | "palettized_plus_billboard_alpha"
+        )
+    );
     let distorts = shader.option("specialized_rendering").is_some_and(|o| o.contains("distortion"));
-    if !additive || !plain || distorts {
+    if (!additive && !alpha_blended) || !supported_albedo || distorts {
         notes.push(format!(
-            "{}: particle {} ({:?}, {:?}, {:?}) not staged: only added plain sprites are drawn",
+            "{}: particle {} ({:?}, {:?}, {:?}) not staged: unsupported particle blend/albedo",
             placed.object,
             system.tag,
-            shader.option("blend_mode"),
-            shader.option("albedo"),
+            blend_mode,
+            albedo,
             shader.option("specialized_rendering")
         ));
         return Ok(None);
@@ -1659,21 +1720,49 @@ fn particle_cards(
             notes.push(format!("{}: particle {} has {category} {o}, which is not drawn", placed.object, system.tag));
         }
     }
-    let stage = |name: &str, table: &mut Shaders, cache: &mut Cache, notes: &mut Vec<String>| {
+    let find_tex = |name: &str| {
         shader
             .textures
             .iter()
             .find(|t| t.name == name)
             .and_then(|t| t.bitmap_datum.map(|b| (b, t.image.max(0) as usize)))
-            .and_then(|(b, i)| table.tex.stage_mapped(cache, b, i, true, dir, notes, "", &mut |_| {}))
     };
-    let base = stage("base_map", table, cache, notes);
-    // `diffuse_plus_sprite_alpha`: the colour from the base map, the
-    // alpha from the alpha map.
-    let alpha_map = match shader.option("albedo") {
-        Some("diffuse_plus_sprite_alpha") => stage("alpha_map", table, cache, notes),
+    let stage = |name: &str, table: &mut Shaders, cache: &mut Cache, notes: &mut Vec<String>| {
+        find_tex(name).and_then(|(b, i)| table.tex.stage_mapped(cache, b, i, true, dir, notes, "", &mut |_| {}))
+    };
+    let base = if matches!(albedo, Some("palettized" | "palettized_plus_billboard_alpha")) {
+        let pal_img = find_tex("palette").and_then(|(b, i)| decode_first(cache, b, i, true).ok().map(|(img, _)| img));
+        match (find_tex("base_map"), pal_img) {
+            (Some((b, i)), Some(pal)) if pal.width > 0 && pal.height > 0 => {
+                let pal_w = pal.width as usize;
+                let suffix = format!("__pal{:04x}", find_tex("palette").map(|(pb, _)| pb & 0xFFFF).unwrap_or(0));
+                table.tex.stage_mapped(cache, b, i, false, dir, notes, &suffix, &mut |img| {
+                    for p in img.rgba.chunks_exact_mut(4) {
+                        let idx = (p[0] as usize * (pal_w - 1) + 127) / 255;
+                        let off = idx * 4;
+                        p[0] = pal.rgba[off];
+                        p[1] = pal.rgba[off + 1];
+                        p[2] = pal.rgba[off + 2];
+                        p[3] = ((p[3] as u32 * pal.rgba[off + 3] as u32 + 127) / 255) as u8;
+                    }
+                })
+            }
+            _ => stage("base_map", table, cache, notes),
+        }
+    } else {
+        stage("base_map", table, cache, notes)
+    };
+    let alpha_map = match albedo {
+        Some("diffuse_plus_sprite_alpha" | "diffuse_plus_billboard_alpha" | "palettized_plus_billboard_alpha") => {
+            stage("alpha_map", table, cache, notes)
+        }
         _ => None,
     };
+    let combine_alpha = matches!(albedo, Some("diffuse_plus_billboard_alpha" | "palettized_plus_billboard_alpha"));
+    let black_point = shader.option("black_point") == Some("on");
+    let depth_fade = (shader.option("depth_fade") == Some("on"))
+        .then(|| shader.constant("depth_fade_range").map(|c| c[0]).unwrap_or(0.15))
+        .unwrap_or(0.0);
     let count = ((e.rate * e.life.0.max(e.life.1)).ceil() as usize).clamp(1, MOST_PARTICLES);
     let key = format!(
         "{}__{}__p{si}_{ei}",
@@ -1692,22 +1781,46 @@ fn particle_cards(
     // The size over the life at four places (0, 1/3, 2/3, 1).
     let n = e.size_over_age.len().max(1);
     let size_curve: Vec<f32> = (0..4).map(|i| e.size_over_age.get(i * (n - 1) / 3).copied().unwrap_or(1.0)).collect();
+    // Project Halo 3 emitter self-acceleration into PARTICLE_WPO_CODE's exact
+    // Unreal orthonormal basis (A = UE direction, T = cross(A, ref), B = cross(A, T))
+    // so rotated effect placements accelerate in the right world direction.
+    let to_ue = |v: [f32; 3]| [v[0], -v[1], v[2]];
+    let dot3 = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross3 = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let norm3 = |v: [f32; 3]| {
+        let l = dot3(v, v).sqrt();
+        if l > 1e-6 { v.map(|c| c / l) } else { [1.0, 0.0, 0.0] }
+    };
+    let ue_a = norm3(to_ue(e.direction));
+    let ue_ref = if ue_a[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let ue_t = norm3(cross3(ue_a, ue_ref));
+    let ue_b = cross3(ue_a, ue_t);
+    let proj_acc = |v: [f32; 3]| {
+        let u = to_ue(v);
+        [dot3(u, ue_a), dot3(u, ue_t), dot3(u, ue_b)]
+    };
+    let accel_lo = proj_acc(e.accel.0);
+    let accel_hi = proj_acc(e.accel.1);
     let summary = json!({
         "tag_path": system.tag, "h3_group": "prt3", "shader_class": "h3prt",
         "base_map": base,
         "particle": {
             "ramp": ramp, "alpha_map": alpha_map, "count": count,
+            "combine_alpha": combine_alpha, "black_point": black_point, "depth_fade": depth_fade,
             "billboard": system.billboard, "aspect": system.aspect,
             "sprite": system.sprite, "frame": system.frame,
-            "gain": system.intensity * peak, "colour": system.colour,
-            "life": [e.life.0, e.life.1], "speed": [e.speed.0, e.speed.1], "size": [e.size.0, e.size.1],
+            "gain": system.intensity * peak, "intensity": system.intensity, "alpha_peak": peak,
+            "colour": system.colour,
+            "life": [e.life.0, e.life.1], "speed": [e.speed.0, e.speed.1],
+            "accel_lo": accel_lo, "accel_hi": accel_hi,
+            "size": [e.size.0, e.size.1],
             "size_curve": size_curve, "radius": [e.radius.0, e.radius.1], "cone": [e.cone.0, e.cone.1],
             "alpha": [e.alpha.0, e.alpha.1],
-            "additive": matches!(shader.option("blend_mode"), Some("additive" | "add_src_times_srcalpha" | "add_src_times_dstalpha")),
+            "additive": additive,
             // The particle vertex shader gives `additive` and
             // `add_src_times_srcalpha` a glow's share of the exposure
             // (scenario.rs `illum_scale`); the other blends take all of it.
-            "glow_exposure": matches!(shader.option("blend_mode"), Some("additive" | "add_src_times_srcalpha")),
+            "glow_exposure": matches!(blend_mode, Some("additive" | "add_src_times_srcalpha")),
         },
     });
     if !table.list.iter().any(|x| x.key == key) {

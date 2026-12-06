@@ -319,13 +319,23 @@ fn lit_alpha_blend(sh: &Shader) -> bool {
 }
 
 pub fn convert(sh: &Shader, st: &mut dyn Stager) -> Converted {
+    convert_with_sky(sh, st, false)
+}
+
+/// Convert a Halo 3 render method, preserving smooth alpha blending on sky
+/// models (`is_sky = true`). Sky models are never BSP-lightmapped — their
+/// probe lighting is baked into `__sky_lit.png` by `sky_material` — so
+/// `blend_mode == 3` sky cards (e.g. distant mist/mountain mattes) must stay
+/// smooth `chicago` (`M_CE_TransparentAlphaTwoSided`) instead of being cut at
+/// 0.5 alpha by `lit_alpha_blend`.
+pub fn convert_with_sky(sh: &Shader, st: &mut dyn Stager, is_sky: bool) -> Converted {
     let mut out = match sh.group.as_str() {
         "rmtr" => terrain(sh, st),
         "rmw" => water(sh, st),
         "rmd" => decal(sh, st),
         "rmhg" | "rmcs" if sh.blend_mode != 0 => chicago(sh, st),
         _ if sh.blend_mode != 0 && sh.option("material_model") == Some("glass") => glass(sh, st),
-        _ if lit_alpha_blend(sh) => surface(sh, st),
+        _ if !is_sky && lit_alpha_blend(sh) => surface(sh, st),
         _ if sh.blend_mode != 0 => chicago(sh, st),
         _ => surface(sh, st),
     };
@@ -1098,13 +1108,19 @@ fn decal(sh: &Shader, st: &mut dyn Stager) -> Converted {
     Converted { class: "schi", alpha_mode: "BLEND", double_sided: true, base, base_scale: [1.0, 1.0], drawn: true, summary: s, notes: Vec::new() }
 }
 
-/// Water as CE's: the static reflection (its environment map) added into
-/// the frame by a fresnel from straight down to grazing, rippled by the
-/// first layer of the wave slope array made a normal map.
+/// Water (`rmw`): extracts both the backward-compatible CE `swat` summary
+/// (for fallback runtimes) and the full Halo 3 `h3_water` payload driving
+/// `M_CE_H3Water` and Fluid Flux sea parameters directly from the `rmw` tag's
+/// real bitmaps and constants (`water_diffuse`, `watercolor_texture`,
+/// `watercolor_coefficient`, `water_murkiness`, `bankalpha_infuence_depth`,
+/// `fresnel_coefficient`, `sunspot_cut`, `foam_texture`, `foam_texture_detail`,
+/// `foam_height`, `foam_pow`, `global_shape_texture`, `wave_slope_array`, and
+/// slope/detail constants).
 fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let mut notes = Vec::new();
-    let faces = set(sh, "environment_map").and_then(|t| st.cube(t, [1.0; 3]));
-    let ripple = set(sh, "wave_slope_array").and_then(|t| {
+    let faces = set(sh, "environment_map").and_then(|t| st.cube(t, [1.0; 3])).or_else(|| st.sky_cube([1.0; 3]));
+    let wave_slope_t = set(sh, "wave_slope_array");
+    let ripple = wave_slope_t.and_then(|t| {
         st.mapped(t, "__ripple", &mut |img| {
             // The array is r8g8 signed; as decoded its slopes average about
             // +0.5 on both axes (a tilt no water has), so they are taken
@@ -1126,7 +1142,9 @@ fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
     if ripple.is_none() {
         notes.push(format!("water {}: no ripple map (wave slope array not decoded)", sh.name));
     }
-    let k = sh.constant("reflection_coefficient").map(|c| c[0]).unwrap_or(1.0).clamp(0.0, 1.0);
+    let one = |n: &str| sh.constant(n).map(|c| c[0]).unwrap_or(0.0);
+    let one_d = |n: &str, default: f32| sh.constant(n).map(|c| c[0]).unwrap_or(default);
+    let k = one_d("reflection_coefficient", 1.0).clamp(0.0, 1.0);
     let ripples = [(0.6, 0.0, 0.04, 4), (0.4, 1.2, 0.06, 7)].map(|(c, angle, v, repeats)| {
         json!({"contribution_factor": c, "animation_angle": angle, "animation_velocity": v,
                "map_repeats": repeats, "map_index": 0, "map_offset": [0.0, 0.0]})
@@ -1137,12 +1155,77 @@ fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
     // displacement range, one layer times the wave height and the other
     // the auxiliary's, over the root of the array's two tilings (and then
     // by a factor per vertex no greater than one, left out here).
-    let one = |n: &str| sh.constant(n).map(|c| c[0]).unwrap_or(0.0);
     let tiling = sh.textures.iter().find(|t| t.name == "wave_displacement_array").map(|t| t.scale[0] * t.scale[1]).unwrap_or(1.0);
     let wave_height = if tiling > 0.0 { one("displacement_range_z") * (one("wave_height") + one("wave_height_aux")) / tiling.sqrt() } else { 0.0 };
+
+    // Full Halo 3 `rmw` bitmaps & physical constants.
+    let watercolor_t = set(sh, "watercolor_texture");
+    let watercolor_tex = watercolor_t.and_then(|t| st.texture(t));
+    let watercolor_mean = watercolor_t.and_then(|t| st.pixels(t)).map(|img| {
+        let count = (img.rgba.len() / 4).max(1) as f64;
+        let mut s = [0.0f64; 3];
+        for p in img.rgba.chunks_exact(4) {
+            for ch in 0..3 {
+                s[ch] += (p[ch] as f64 / 255.0).powf(2.2);
+            }
+        }
+        [0, 1, 2].map(|ch| (s[ch] / count) as f32)
+    });
+    let global_shape_t = set(sh, "global_shape_texture");
+    let global_shape_tex = global_shape_t.and_then(|t| st.texture(t));
+    let foam_t = set(sh, "foam_texture");
+    let foam_tex = foam_t.and_then(|t| st.texture(t));
+    let foam_detail_t = set(sh, "foam_texture_detail");
+    let foam_detail_tex = foam_detail_t.and_then(|t| st.texture(t));
+    let water_diffuse = sh.constant("water_diffuse").map(|c| [c[0], c[1], c[2]]).unwrap_or([0.06, 0.11, 0.14]);
+    let bankalpha_depth = sh
+        .constant("bankalpha_infuence_depth")
+        .or_else(|| sh.constant("bankalpha_influence_depth"))
+        .map(|c| c[0])
+        .unwrap_or(0.22);
+    let h3_water = json!({
+        "water_diffuse": water_diffuse,
+        "watercolor_coefficient": one_d("watercolor_coefficient", 1.0),
+        "watercolor_texture": watercolor_tex,
+        "watercolor_scale": watercolor_t.map(|t| t.scale).unwrap_or([1.0, 1.0]),
+        "watercolor_mean": watercolor_mean,
+        "global_shape_texture": global_shape_tex,
+        "foam_texture": foam_tex,
+        "foam_scale": foam_t.map(|t| t.scale).unwrap_or([2.0, 1.0]),
+        "foam_texture_detail": foam_detail_tex,
+        "foam_detail_scale": foam_detail_t.map(|t| t.scale).unwrap_or([3.0, 1.5]),
+        "foam_height": one_d("foam_height", 0.5),
+        "foam_pow": one_d("foam_pow", 2.0),
+        "water_murkiness": one_d("water_murkiness", 1.5),
+        "bankalpha_depth": bankalpha_depth,
+        "fresnel_coefficient": one_d("fresnel_coefficient", 0.1),
+        "reflection_coefficient": one_d("reflection_coefficient", 1.0),
+        "sunspot_cut": one_d("sunspot_cut", 0.01),
+        "refraction_extinct_distance": one_d("refraction_extinct_distance", 1000.0),
+        "refraction_depth_dominant_ratio": one_d("refraction_depth_dominant_ratio", 0.95),
+        "slope_range": [one_d("slope_range_x", 0.5), one_d("slope_range_y", 0.4)],
+        "detail_slope_scale": [
+            one_d("detail_slope_scale_x", 10.0),
+            one_d("detail_slope_scale_y", 3.0),
+            one_d("detail_slope_scale_z", 3.0),
+        ],
+        "detail_slope_steepness": one_d("detail_slope_steepness", 0.5),
+        "wave_slope_scale": wave_slope_t.map(|t| t.scale).unwrap_or([2.0, 2.0]),
+        "ripple_map": ripple,
+        "options": {
+            "waveshape": sh.option("waveshape"),
+            "watercolor": sh.option("watercolor"),
+            "reflection": sh.option("reflection"),
+            "refraction": sh.option("refraction"),
+            "bankalpha": sh.option("bankalpha"),
+            "global_shape": sh.option("global_shape"),
+            "foam": sh.option("foam"),
+        },
+    });
     let s = json!({
         "shader_class": "swat", "base_map": Value::Null, "fogged": true,
         "h3_wave_height": wave_height,
+        "h3_water": h3_water,
         "tag": {
             "flags": 1,
             "reflection_map": faces.map(|f| json!({"faces": f})),
@@ -1357,5 +1440,117 @@ mod tests {
     fn cosine_is_not_a_slide() {
         let f = hex("0334000000000000000000400000000000000000000000000000000014000000020000000000803f00000000000000000000803f");
         assert_eq!(slide(10.0, &f), None);
+    }
+
+    struct MockStager;
+    impl Stager for MockStager {
+        fn texture(&mut self, t: &ShaderTexture) -> Option<String> {
+            (!t.bitmap.is_empty()).then(|| format!("{}.png", t.bitmap))
+        }
+        fn mapped(&mut self, t: &ShaderTexture, suffix: &str, _f: &mut dyn FnMut(&mut Image)) -> Option<String> {
+            (!t.bitmap.is_empty()).then(|| format!("{}{suffix}.png", t.bitmap))
+        }
+        fn pixels(&mut self, t: &ShaderTexture) -> Option<Image> {
+            (!t.bitmap.is_empty()).then(|| Image { width: 2, height: 2, rgba: [40, 90, 140, 200].repeat(4) })
+        }
+        fn cube(&mut self, t: &ShaderTexture, _gain: [f32; 3]) -> Option<Vec<String>> {
+            (!t.bitmap.is_empty()).then(|| (0..6).map(|i| format!("{}__face{i}.png", t.bitmap)).collect())
+        }
+        fn sky_cube(&mut self, _gain: [f32; 3]) -> Option<Vec<String>> {
+            Some((0..6).map(|i| format!("sky__face{i}.png")).collect())
+        }
+        fn solid(&mut self, _rgba: [u8; 4]) -> Option<String> {
+            Some("solid.png".to_string())
+        }
+    }
+
+    fn tex(name: &str, bitmap: &str, scale: [f32; 2]) -> ShaderTexture {
+        ShaderTexture {
+            name: name.to_string(),
+            bitmap: bitmap.to_string(),
+            bitmap_datum: Some(1),
+            image: 0,
+            scale,
+            offset: [0.0, 0.0],
+        }
+    }
+
+    fn empty_shader(group: &str, name: &str, blend_mode: u32) -> Shader {
+        Shader {
+            group: group.to_string(),
+            name: name.to_string(),
+            definition: String::new(),
+            template: String::new(),
+            options: Vec::new(),
+            textures: Vec::new(),
+            constants: Vec::new(),
+            material: String::new(),
+            materials: Vec::new(),
+            blend_mode,
+            flags: 0,
+            method_flags: 0,
+            atmosphere: -1,
+            animations: Vec::new(),
+        }
+    }
+
+    /// Sky cards with `blend_mode == 3` (such as distant horizon matte cards)
+    /// must keep smooth chicago alpha (`BLEND`), whereas world `blend_mode == 3`
+    /// surfaces continue to use lit alpha-test (`MASK`).
+    #[test]
+    fn sky_blend_mode_3_keeps_smooth_alpha_chicago() {
+        let mut sh = empty_shader("rmsh", "sky/matte_card", 3);
+        sh.options.push(("albedo".into(), "default".into()));
+        sh.options.push(("material_model".into(), "diffuse_only".into()));
+        sh.options.push(("blend_mode".into(), "alpha_blend".into()));
+        sh.textures.push(tex("base_map", "matte_card", [1.0, 1.0]));
+
+        let mut st = MockStager;
+        let sky_out = convert_with_sky(&sh, &mut st, true);
+        assert_eq!(sky_out.class, "schi");
+        assert_eq!(sky_out.alpha_mode, "BLEND");
+        assert!(sky_out.double_sided);
+
+        let world_out = convert_with_sky(&sh, &mut st, false);
+        assert_eq!(world_out.class, "shad");
+        assert_eq!(world_out.alpha_mode, "MASK");
+    }
+
+    /// Halo 3 `rmw` water emits full tag-driven `h3_water` parameters alongside
+    /// the legacy `swat` tag fields so `M_CE_H3Water` can render depth
+    /// absorption, bank feathering, dual ripples, Fresnel sky reflection, and foam.
+    #[test]
+    fn water_rmw_emits_h3_water_tag_parameters() {
+        let mut sh = empty_shader("rmw", "levels/test/water_rough", 0);
+        sh.options.push(("waveshape".into(), "default".into()));
+        sh.options.push(("watercolor".into(), "texture".into()));
+        sh.options.push(("foam".into(), "both".into()));
+        sh.textures.push(tex("wave_slope_array", "wave_slope", [2.0, 2.0]));
+        sh.textures.push(tex("watercolor_texture", "water_diff", [1.0, 1.0]));
+        sh.textures.push(tex("foam_texture", "water_foam", [2.0, 1.0]));
+        sh.textures.push(tex("foam_texture_detail", "water_foam", [3.0, 1.5]));
+        sh.constants.push(("water_diffuse".into(), [0.0667, 0.1137, 0.1373, 1.0]));
+        sh.constants.push(("water_murkiness".into(), [3.0, 0.0, 0.0, 0.0]));
+        sh.constants.push(("bankalpha_infuence_depth".into(), [0.22, 0.0, 0.0, 0.0]));
+        sh.constants.push(("fresnel_coefficient".into(), [0.1, 0.0, 0.0, 0.0]));
+        sh.constants.push(("sunspot_cut".into(), [0.01, 0.0, 0.0, 0.0]));
+        sh.constants.push(("foam_height".into(), [0.5, 0.0, 0.0, 0.0]));
+        sh.constants.push(("foam_pow".into(), [2.0, 0.0, 0.0, 0.0]));
+        sh.constants.push(("slope_range_x".into(), [0.5, 0.0, 0.0, 0.0]));
+        sh.constants.push(("slope_range_y".into(), [0.4, 0.0, 0.0, 0.0]));
+        sh.constants.push(("detail_slope_steepness".into(), [0.5, 0.0, 0.0, 0.0]));
+
+        let mut st = MockStager;
+        let out = convert_with_sky(&sh, &mut st, false);
+        assert_eq!(out.class, "swat");
+        let h3w = out.summary.get("h3_water").expect("h3_water payload missing");
+        assert_eq!(h3w["watercolor_texture"].as_str(), Some("water_diff.png"));
+        assert_eq!(h3w["foam_texture"].as_str(), Some("water_foam.png"));
+        assert_eq!(h3w["foam_texture_detail"].as_str(), Some("water_foam.png"));
+        assert_eq!(h3w["ripple_map"].as_str(), Some("wave_slope__ripple.png"));
+        assert!((h3w["water_murkiness"].as_f64().unwrap() - 3.0).abs() < 1e-4);
+        assert!((h3w["bankalpha_depth"].as_f64().unwrap() - 0.22).abs() < 1e-4);
+        assert!((h3w["fresnel_coefficient"].as_f64().unwrap() - 0.1).abs() < 1e-4);
+        assert!((h3w["sunspot_cut"].as_f64().unwrap() - 0.01).abs() < 1e-4);
     }
 }

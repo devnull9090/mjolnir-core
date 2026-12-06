@@ -372,18 +372,18 @@ def glass(entry, s, texture, cube, halo):
             sc["LightmapGain"] = float(halo["lightmap_gain"])
 
 
-def water(entry, s, texture, cube, halo):
-    """shader_transparent_water (docs/ce_map_conversion.md, "Water"): the
-    rippled cube reflection added into the frame (M_CE_Water), replacing it
-    for sky water (M_CE_WaterSky), and with flag 1 the base map's colour
-    multiplied into the frame first, on the copy of the surface
-    merge_ce_scene.py makes for it (M_CE_WaterBackground). Every ripple
-    layer (contribution, angle, velocity, offset, repeats, bitmap index),
-    the global ripple animation and the ripple mipmap fade come from the
-    tag (halo2ue's `tag`); a staging without it keeps the summary's one
-    ripple."""
+def water(entry, s, texture, cube, halo, sky_env_cube=None, sky_sun=None, sky_tint=None):
+    """shader_transparent_water (CE) and Halo 3 `rmw` (`h3_water`):
+    - Halo 3 non-sky water carrying `h3_water` uses `M_CE_H3Water`: depth
+      absorption (`water_murkiness`, `water_diffuse`, `watercolor_texture`),
+      smooth bank alpha (`bankalpha_depth`), dual scrolling wave ripples
+      (`wave_slope_array`), Fresnel sky/cubemap reflection, sunspot highlights,
+      and shoreline/chop foam (`foam_texture`, `foam_texture_detail`).
+    - CE / Halo 2 water (and sky water) keeps `M_CE_Water` / `M_CE_WaterSky` /
+      `M_CE_WaterBackground` unchanged."""
     t = s.get("tag") or {}
     w = s.get("water") or {}
+    h3w = s.get("h3_water")
     sc, vec, tex = entry["scalars"], entry["vectors"], entry["textures"]
     flags = t.get("flags", w.get("flags", 0))
     base = texture((t.get("base_map") or {}).get("file") or s.get("base_map"))
@@ -394,6 +394,79 @@ def water(entry, s, texture, cube, halo):
         sc["WaterFlags"] = float(flags)
         return
     sky = bool(halo.get("sky"))
+    if h3w and not sky:
+        entry["parent"] = master("M_CE_H3Water")
+        ripple = texture(h3w.get("ripple_map"))
+        if ripple:
+            tex["RippleMap0"] = ripple
+            tex["RippleMap1"] = ripple
+        if sky_env_cube:
+            tex["ReflectionCube"] = sky_env_cube
+            sc["CubeFlipY"] = 1.0
+        else:
+            faces = (t.get("reflection_map") or {}).get("faces") or (s.get("reflection") or {}).get("cube_map")
+            cube_map = cube(faces)
+            if cube_map:
+                tex["ReflectionCube"] = cube_map
+            sc["CubeFlipY"] = -1.0
+        wc_tex = texture(h3w.get("watercolor_texture"))
+        if wc_tex:
+            tex["WatercolorTex"] = wc_tex
+        foam_tex = texture(h3w.get("foam_texture"))
+        if foam_tex:
+            tex["FoamTex"] = foam_tex
+        foam_det = texture(h3w.get("foam_texture_detail"))
+        if foam_det:
+            tex["FoamDetailTex"] = foam_det
+        wd = list(h3w.get("water_diffuse") or [0.0667, 0.1137, 0.1373])[:3]
+        vec["WaterDiffuse"] = [float(wd[0]), float(wd[1]), float(wd[2]), 1.0]
+        # Calibrated to match Halo 3's lightmap-exposed valley floor: clear
+        # shallow riverbanks transitioning smoothly into deep sapphire/teal
+        # pools, sleek flowing ripples, and crisp dark-mirror Fresnel sky
+        # reflections without pastel milky over-exposure.
+        vec["DepthParams"] = [
+            float(h3w.get("water_murkiness", 3.0)) * 0.72,
+            max(float(h3w.get("bankalpha_depth", 0.22)) * 1.35, 0.28),
+            float(h3w.get("watercolor_coefficient", 1.0)) * 0.50,
+            0.0,
+        ]
+        fresnel = max(0.02, min(0.95, float(h3w.get("fresnel_coefficient", 0.1)) * 0.60))
+        refl_k = min(float(h3w.get("reflection_coefficient", 0.85)) * 0.72, 0.75)
+        sunspot = max(0.004, float(h3w.get("sunspot_cut", 0.01)) * 1.4)
+        vec["FresnelParams"] = [fresnel, refl_k, sunspot, 0.0]
+        vec["ReflTint"] = [0.78, 0.90, 1.08, 1.0]
+        vec["SunColor"] = [1.25, 1.22, 1.15, 1.0]
+        vec["FoamParams"] = [
+            float(h3w.get("foam_height", 0.5)) * 1.35,
+            max(float(h3w.get("foam_pow", 2.0)) * 0.75, 1.0),
+            0.0,
+            0.0,
+        ]
+        sr = list(h3w.get("slope_range") or [0.5, 0.4])
+        vec["SlopeParams"] = [
+            float(sr[0]) * 0.40,
+            float(sr[1]) * 0.40,
+            float(h3w.get("detail_slope_steepness", 0.5)) * 1.1,
+            0.0,
+        ]
+        ws = list(h3w.get("wave_slope_scale") or [2.0, 2.0])
+        vec["WaveScale"] = [float(ws[0]) * 2.5, float(ws[1]) * 2.5, float(ws[0]) * 6.5, float(ws[1]) * 5.5]
+        vec["WaveScroll"] = [0.14, 0.02, 0.26, -0.05]
+        fs = list(h3w.get("foam_scale") or [2.0, 1.0])
+        fds = list(h3w.get("foam_detail_scale") or [3.0, 1.5])
+        vec["FoamScale"] = [float(fs[0]), float(fs[1]), float(fds[0]), float(fds[1])]
+        vec["FoamScroll"] = [0.14, 0.0, 0.24, 0.04]
+        vec["H3WaterFlags"] = [
+            1.0 if wc_tex else 0.0,
+            1.0 if foam_tex else 0.0,
+            1.0 if foam_det else 0.0,
+            0.0,
+        ]
+        if sky_sun and len(sky_sun) >= 3:
+            vec["SunDir"] = [float(sky_sun[0]), float(sky_sun[1]), float(sky_sun[2]), 0.0]
+        if sky_tint and len(sky_tint) >= 3:
+            vec["SkyTint"] = [float(sky_tint[0]), float(sky_tint[1]), float(sky_tint[2]), 1.0]
+        return
     entry["parent"] = master("M_CE_WaterSky" if sky else "M_CE_Water")
     # Sky water replaces the frame: no base alpha mask (that pass writes
     # only the destination alpha the reflection would have blended by).
@@ -488,12 +561,13 @@ def h3_decal(entry, d, texture):
 
 def h3_particle(entry, s, texture):
     """A Halo 3 particle emitter's cards (blam-cache h3 stage, `particle`) on
-    M_CE_H3Particle: its sprite (and the alpha map of a sprite-alpha
-    particle), its ramp of colour and alpha over the life, and the ranges
-    the master picks each particle's life, speed, size, start and heading
-    from (world units to centimetres, degrees to radians)."""
+    M_CE_H3Particle (additive) or M_CE_H3ParticleAlpha (alpha-blended): its
+    sprite (and optional alpha map), its ramp of colour and alpha over life,
+    and the ranges the master picks each particle's life, speed, size, start
+    and heading from (world units to centimetres, degrees to radians)."""
     p = s.get("particle") or {}
-    entry["parent"] = master("M_CE_H3Particle")
+    additive = bool(p.get("additive", True))
+    entry["parent"] = master("M_CE_H3Particle" if additive else "M_CE_H3ParticleAlpha")
     tex, sc, vec = entry["textures"], entry["scalars"], entry["vectors"]
     sprite = texture(s.get("base_map"))
     if sprite:
@@ -502,6 +576,11 @@ def h3_particle(entry, s, texture):
     if alpha:
         tex["AlphaMap"] = alpha
         sc["HasAlphaMap"] = 1.0
+    sc["CombineAlpha"] = 1.0 if p.get("combine_alpha") else 0.0
+    if not additive:
+        sc["BlackPoint"] = 1.0 if p.get("black_point") else 0.0
+        sc["AlphaPeak"] = float(p.get("alpha_peak") if p.get("alpha_peak") is not None else min(1.0, float(p.get("gain") or 1.0)))
+        sc["Intensity"] = float(p.get("intensity") if p.get("intensity") is not None else 1.0)
     ramp = texture(p.get("ramp"), lightmap=True)
     if ramp:
         tex["Ramp"] = ramp
@@ -521,6 +600,10 @@ def h3_particle(entry, s, texture):
         return [float(v[0]) * k, float(v[1]) * k, 0.0, 0.0]
     vec["Life"] = pair("life")
     vec["Speed"] = pair("speed", H3_WU_CM)
+    al = list(p.get("accel_lo") or [0.0, 0.0, 0.0])[:3]
+    ah = list(p.get("accel_hi") or [0.0, 0.0, 0.0])[:3]
+    vec["AccelLo"] = [float(al[0]) * H3_WU_CM, float(al[1]) * H3_WU_CM, float(al[2]) * H3_WU_CM, 0.0]
+    vec["AccelHi"] = [float(ah[0]) * H3_WU_CM, float(ah[1]) * H3_WU_CM, float(ah[2]) * H3_WU_CM, 0.0]
     vec["Size"] = pair("size", H3_WU_CM)
     vec["Radius"] = pair("radius", H3_WU_CM)
     vec["Cone"] = pair("cone", math.pi / 180.0)
@@ -1160,6 +1243,44 @@ def main():
         textures.setdefault(t, {"file": os.path.abspath(png), "name": t, "bake": True})
         return t
 
+    # Pre-read placement.json for Halo 3 baked sky environment cubemap and sun
+    # direction so M_CE_H3Water and gen_ce_level.py can reference TC_h3_sky_env.
+    placement_path = os.path.join(staging, "placement.json")
+    placement_doc = json.load(open(placement_path, encoding="utf-8")) if os.path.exists(placement_path) else {}
+    h3_sky_env = None
+    h3_sky_env_cube = None
+    h3_sky_sun = None
+    h3_sky_tint = None
+    for e in placement_doc.get("entries", []):
+        if e.get("kind") == "sky":
+            env_info = e.get("h3_sky_env")
+            if isinstance(env_info, dict) and env_info.get("faces"):
+                h3_sky_env_cube = cube(env_info["faces"])
+                if h3_sky_env_cube:
+                    h3_sky_env = {**env_info, "asset": f"{root}/Textures/{h3_sky_env_cube}.{h3_sky_env_cube}"}
+                    um = env_info.get("upper_mean")
+                    if um and len(um) >= 3:
+                        ul = max(float(env_info.get("upper_luma") or 1.0), 1e-4)
+                        h3_sky_tint = [min(float(c) / ul, 2.0) * 0.34 for c in um[:3]]
+            for atm in e.get("h3_atmospheres", []):
+                d = atm.get("sun_direction")
+                if d and len(d) >= 3:
+                    # Halo -> UE direction (y negated)
+                    h3_sky_sun = [float(d[0]), -float(d[1]), float(d[2])]
+                    break
+            if h3_sky_sun is None:
+                for sl in e.get("lights", []):
+                    d = sl.get("direction")
+                    if d and len(d) >= 3:
+                        h3_sky_sun = [float(d[0]), -float(d[1]), float(d[2])]
+                        break
+                    if "pitch" in sl and "yaw" in sl:
+                        p, y = float(sl["pitch"]), float(sl["yaw"])
+                        cp = math.cos(p)
+                        h3_sky_sun = [cp * math.cos(y), -cp * math.sin(y), math.sin(p)]
+                        break
+            break
+
     materials, slots = [], []
     for mat in gltf["materials"]:
         halo = mat.get("extras", {}).get("halo", {})
@@ -1198,7 +1319,7 @@ def main():
             if s.get("h3_parallax"):
                 h3_parallax(entry, s["h3_parallax"], texture)
         elif cls == "swat":
-            water(entry, s, texture, cube, halo)
+            water(entry, s, texture, cube, halo, sky_env_cube=h3_sky_env_cube, sky_sun=h3_sky_sun, sky_tint=h3_sky_tint)
         elif cls == "sgla" and s.get("tag"):
             glass(entry, s, texture, cube, halo)
         elif cls == "spla" and s.get("tag"):
@@ -1490,16 +1611,15 @@ def main():
     # The lens flares of the lights placed objects carry (halo2ue's
     # placement.json `lights`): gen_ce_level.py draws them with M_CE_Flare,
     # which samples the flare bitmap, so each is cooked with the map's own.
-    placement_path = os.path.join(staging, "placement.json")
     if os.path.exists(placement_path):
-        for e in json.load(open(placement_path, encoding="utf-8")).get("entries", []):
+        for e in placement_doc.get("entries", []):
             for light in e.get("lights", []):
                 for r in (light.get("lens_flare") or {}).get("reflections", []):
                     texture(r.get("bitmap"))
         # Halo 2's decals (placement `decals`): gen_ce_level.py draws each on
         # a quad with the transparent alpha master over its bitmap.
         if staging_source_is_halo2(placement_path):
-            for d in json.load(open(placement_path, encoding="utf-8")).get("decals", []):
+            for d in placement_doc.get("decals", []):
                 texture(d.get("texture"))
 
     # lightmap_bake's sun mask (<page 0>_sunmask.png): cooked with the map,
@@ -1518,6 +1638,8 @@ def main():
     out_doc = {"root": root, "chunk": cook_chunk(code) if code else None,
                "authored_surfaces": authored,
                "textures": list(textures.values()), "materials": materials, "slots": slots}
+    if h3_sky_env:
+        out_doc["h3_sky_env"] = h3_sky_env
     if render_mode != "classic" or enable_pbr:
         out_doc["render_mode"] = render_mode
         out_doc["pbr_overrides"] = pbr_applied
