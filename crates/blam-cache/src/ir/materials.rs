@@ -211,6 +211,21 @@ pub struct WaterClassicIr {
     pub para_brightness: f32,
 }
 
+/// Reach / Halo 4 glass (`rmgl`) or hologram (`rmhg`) surface parameters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReachGlassHoloIr {
+    pub kind: String,
+    pub tint: [f32; 4],
+    pub refraction_scale: f32,
+    pub fresnel_power: f32,
+    pub scanline_speed: f32,
+    pub emissive_intensity: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask_map: Option<String>,
+}
+
 /// Lossless projection of classic CE / H2 / H3 shader semantics.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClassicShaderProjection {
@@ -228,6 +243,8 @@ pub struct ClassicShaderProjection {
     pub h3_lighting: Option<H3TwoLobePhongIr>,
     pub parallax: Option<ParallaxIr>,
     pub water: Option<WaterClassicIr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach_glass_holo: Option<ReachGlassHoloIr>,
     pub specular_brightness: f32,
     pub extra_shiny: bool,
     pub is_h3_glow: bool,
@@ -293,6 +310,8 @@ pub struct MaterialIr {
     pub double_sided: bool,
     pub classic: ClassicShaderProjection,
     pub pbr: Ue5PbrHints,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lightmap_uv_xform: Option<[f32; 4]>,
 }
 
 /// Clamp a float to `[lo, hi]`, substituting `default` when `v` is non-finite.

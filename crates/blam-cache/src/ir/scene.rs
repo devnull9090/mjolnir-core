@@ -40,6 +40,94 @@ pub struct WorldBounds {
     pub max: [f64; 3],
 }
 
+/// Per-cluster BSP environment and portal summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BspClusterIr {
+    pub index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_environment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather: Option<String>,
+    #[serde(default)]
+    pub portal_count: usize,
+}
+
+/// Collision material hint extracted from staged BSP / global material tables.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SurfaceMaterialHintIr {
+    pub ce_name: String,
+    pub material_class: String,
+    #[serde(default)]
+    pub climbable: bool,
+    #[serde(default)]
+    pub breakable: bool,
+    #[serde(default)]
+    pub one_way: bool,
+}
+
+/// Soft ceiling / invisible barrier plane cluster extracted from scenario/design tags.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoftCeilingIr {
+    pub name: String,
+    pub kind: String,
+    #[serde(default)]
+    pub plane_count: usize,
+}
+
+/// Multiplayer object filter / teleporter channel metadata extracted from scenario placements.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MpObjectFilterIr {
+    pub asset: String,
+    pub role: String,
+    #[serde(default)]
+    pub symmetry: i32,
+    #[serde(default)]
+    pub game_flags: u16,
+    #[serde(default)]
+    pub team: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teleporter_channel: Option<u8>,
+    #[serde(default)]
+    pub spawn_order: i8,
+}
+
+/// Skeletal animation node-map / codec capability descriptor per asset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnimationNodeMapIr {
+    pub asset: String,
+    #[serde(default)]
+    pub codec_count: usize,
+    #[serde(default)]
+    pub frame_event_count: usize,
+    #[serde(default)]
+    pub has_rigid_node_skin: bool,
+    #[serde(default)]
+    pub has_per_mesh_node_map: bool,
+}
+
+/// Campaign AI squad summary extracted from scenario `squads` / `zones`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSquadSummaryIr {
+    pub name: String,
+    #[serde(default)]
+    pub cell_count: usize,
+    #[serde(default)]
+    pub initial_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+}
+
+/// Particle / beam / light-volume VFX hint routed to parameterized UE5 Niagara templates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VfxEmitterHintIr {
+    pub source_name: String,
+    pub tag_class: String,
+    #[serde(default)]
+    pub instance_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_niagara: Option<String>,
+}
+
 /// Staged structure BSP inventory entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BspIr {
@@ -54,6 +142,14 @@ pub struct BspIr {
     pub instance_surfaces: usize,
     pub world_bounds: Option<WorldBounds>,
     pub lightmap_pages: Vec<String>,
+    #[serde(default)]
+    pub split_required_16bit: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clusters: Vec<BspClusterIr>,
+    #[serde(default)]
+    pub breakable_surface_count: usize,
+    #[serde(default)]
+    pub has_pathfinding_data: bool,
 }
 
 /// Staged render/prop model summary.

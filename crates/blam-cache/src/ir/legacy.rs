@@ -9,14 +9,15 @@ use serde_json::Value;
 use crate::ir::games::EngineProfile;
 use crate::ir::materials::{
     derive_pbr_hints, AlphaMode, ClassicShaderProjection, DetailStackIr, H3TwoLobePhongIr,
-    MaterialClass, MaterialIr, ParallaxIr, ReflectionIr, SelfIllumIr, TerrainBlendIr,
-    TerrainLayerIr, TextureRef, WaterClassicIr,
+    MaterialClass, MaterialIr, ParallaxIr, ReachGlassHoloIr, ReflectionIr, SelfIllumIr,
+    TerrainBlendIr, TerrainLayerIr, TextureRef, WaterClassicIr,
 };
 use crate::ir::scene::{
     AnimationAndDeviceIr, AnimationClipHintIr, AudioSummaryIr, BspIr, CoordinateContract,
     DecalSummaryIr, FogIr, FogKind, LightingIr, LightmapEncoding, LumenBridgeHints,
-    LumenLightHintIr, ModelIr, PcgScatterHint, PhysicsHintIr, PlacementSummaryIr, SkyIr, SunIr,
-    TriggerVolumeIr, WorldBounds,
+    LumenLightHintIr, ModelIr, MpObjectFilterIr, PcgScatterHint, PhysicsHintIr,
+    PlacementSummaryIr, SkyIr, SoftCeilingIr, SunIr, SurfaceMaterialHintIr, TriggerVolumeIr,
+    WorldBounds,
 };
 use crate::ir::{RenderTargetMode, StagedLevelIr, IR_FILENAME, IR_SCHEMA_VERSION};
 use crate::Error;
@@ -434,6 +435,17 @@ fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
         is_waterfall_hint,
     );
 
+    let reach_glass_holo = shader["reach_glass_holo"].as_object().map(|gh| ReachGlassHoloIr {
+        kind: gh.get("kind").and_then(Value::as_str).unwrap_or("glass").to_string(),
+        tint: gh.get("tint").map(|v| f32_arr4(v, [1.0; 4])).unwrap_or([1.0; 4]),
+        refraction_scale: gh.get("refraction_scale").map(|v| f32_at(v, 0.0)).unwrap_or(0.0),
+        fresnel_power: gh.get("fresnel_power").map(|v| f32_at(v, 1.0)).unwrap_or(1.0),
+        scanline_speed: gh.get("scanline_speed").map(|v| f32_at(v, 0.0)).unwrap_or(0.0),
+        emissive_intensity: gh.get("emissive_intensity").map(|v| f32_at(v, 1.0)).unwrap_or(1.0),
+        overlay_map: gh.get("overlay_map").and_then(Value::as_str).map(str::to_string),
+        mask_map: gh.get("mask_map").and_then(Value::as_str).map(str::to_string),
+    });
+
     let classic = ClassicShaderProjection {
         legacy_class,
         shader_flags,
@@ -449,6 +461,7 @@ fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
         h3_lighting,
         parallax,
         water,
+        reach_glass_holo,
         specular_brightness,
         extra_shiny,
         is_h3_glow,
@@ -458,6 +471,14 @@ fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
     };
 
     let pbr = derive_pbr_hints(&class, alpha_mode, double_sided, &classic);
+    let lightmap_uv_xform = shader.get("lightmap_uv_xform").and_then(|v| {
+        let a = v.as_array()?;
+        if a.len() >= 4 {
+            Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32, a[3].as_f64()? as f32])
+        } else {
+            None
+        }
+    });
 
     MaterialIr {
         key: key.to_string(),
@@ -467,6 +488,7 @@ fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
         double_sided,
         classic,
         pbr,
+        lightmap_uv_xform,
     }
 }
 
@@ -515,6 +537,13 @@ fn parse_bsps(dir: &Path, manifest: &Value) -> Result<Vec<BspIr>, Error> {
             instance_surfaces,
             world_bounds: parse_bounds(&bsp["world_bounds"]),
             lightmap_pages,
+            split_required_16bit: bsp["split_required_16bit"].as_bool().unwrap_or(false),
+            clusters: Vec::new(),
+            breakable_surface_count: col_doc
+                .as_ref()
+                .and_then(|c| c["breakable_surface_count"].as_u64())
+                .unwrap_or(0) as usize,
+            has_pathfinding_data: bsp["has_pathfinding_data"].as_bool().unwrap_or(false),
         });
     }
     Ok(out)
@@ -1074,6 +1103,61 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         })
         .collect();
 
+    let mut surface_materials = Vec::new();
+    let mut seen_mats = BTreeSet::new();
+    for bsp in &bsps {
+        for mat_name in &bsp.collision_materials {
+            if seen_mats.insert(mat_name.clone()) {
+                let lower = mat_name.to_ascii_lowercase();
+                surface_materials.push(SurfaceMaterialHintIr {
+                    ce_name: mat_name.clone(),
+                    material_class: mat_name.clone(),
+                    climbable: lower.contains("ladder"),
+                    breakable: lower.contains("glass") || lower.contains("ice"),
+                    one_way: lower.contains("shield") || lower.contains("one_way"),
+                });
+            }
+        }
+    }
+
+    let soft_ceilings: Vec<SoftCeilingIr> = placement["soft_ceilings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            Some(SoftCeilingIr {
+                name: c["name"].as_str()?.to_string(),
+                kind: c["kind"].as_str().unwrap_or("soft_ceiling").to_string(),
+                plane_count: c["plane_count"].as_u64().unwrap_or(0) as usize,
+            })
+        })
+        .collect();
+
+    let mp_object_filters: Vec<MpObjectFilterIr> = placement["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let mp = e.get("mp_filter").or_else(|| e.get("multiplayer"))?;
+            if !mp.is_object() {
+                return None;
+            }
+            Some(MpObjectFilterIr {
+                asset: e["asset"].as_str().unwrap_or("").to_string(),
+                role: mp["role"]
+                    .as_str()
+                    .or_else(|| e["kind"].as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                symmetry: mp["symmetry"].as_i64().unwrap_or(0) as i32,
+                game_flags: mp["game_flags"].as_u64().unwrap_or(0) as u16,
+                team: mp["team"].as_u64().unwrap_or(8) as u16,
+                teleporter_channel: mp["teleporter_channel"].as_u64().map(|v| v as u8),
+                spawn_order: mp["spawn_order"].as_i64().unwrap_or(0) as i8,
+            })
+        })
+        .collect();
+
     Ok(StagedLevelIr {
         schema_version: IR_SCHEMA_VERSION,
         generator: concat!("blam-cache ir ", env!("CARGO_PKG_VERSION")).to_string(),
@@ -1098,6 +1182,12 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         lumen_lights,
         animation_clips,
         trigger_volumes,
+        surface_materials,
+        soft_ceilings,
+        mp_object_filters,
+        animation_node_maps: Vec::new(),
+        ai_squads: Vec::new(),
+        vfx_emitters: Vec::new(),
         notes,
     })
 }
