@@ -85,11 +85,13 @@ fn resolve_itmc(map: &CacheFile, datum: u32) -> Option<(String, i16, Vec<(String
 
 /// Build `fog.json` matching `tools/level/ce_fog.py` (clusters at `+308` elem `104`,
 /// fog planes at `+376` elem `32`, fog regions at `+388` elem `40`, fog palette at
-/// `+400` elem `136`, and `fog ` tag density/distances/color).
+/// `+400` elem `136`, weather palette at `+436` elem `240`, weather polyhedra at
+/// `+448` elem `32`, and `fog ` tag density/distances/color).
 fn build_fog_json(map: &CacheFile, sbsp: Struct<'_>, indoor_fog: Option<Value>) -> Value {
     let clusters = sbsp.block(308, 104);
     let mut sky_clusters = 0usize;
     let mut plane_uses: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut weather_uses: BTreeMap<usize, usize> = BTreeMap::new();
     for c in clusters.iter() {
         if c.i16(0) >= 0 {
             sky_clusters += 1;
@@ -97,6 +99,10 @@ fn build_fog_json(map: &CacheFile, sbsp: Struct<'_>, indoor_fog: Option<Value>) 
         let fog_idx = c.u16(2);
         if fog_idx != 0xFFFF && (fog_idx & 0x8000) != 0 {
             *plane_uses.entry((fog_idx & 0x7FFF) as usize).or_insert(0) += 1;
+        }
+        let wx_idx = c.i16(8);
+        if wx_idx >= 0 {
+            *weather_uses.entry(wx_idx as usize).or_insert(0) += 1;
         }
     }
 
@@ -139,14 +145,203 @@ fn build_fog_json(map: &CacheFile, sbsp: Struct<'_>, indoor_fog: Option<Value>) 
             .cmp(&a["clusters"].as_u64().unwrap_or(0))
     });
 
+    // Weather palette (`sbsp + 436`, stride `240`, particle system TagRef at `+32`)
+    // and weather polyhedra (`sbsp + 448`, stride `32`, centre/radius `+0..+16`,
+    // planes block at `+20` stride `16`), proven against `halo1.dll` `0x180bbee98`.
+    let wx_palette = sbsp.block(436, 240);
+    let mut wx_systems: Vec<(usize, String)> = Vec::new();
+    for (&w_idx, &count) in &weather_uses {
+        if let Some(pal) = wx_palette.get(w_idx) {
+            if let Some(r) = pal.tagref(32) {
+                if let Some(e) = map.entry(r.datum) {
+                    wx_systems.push((count, e.name.clone()));
+                }
+            }
+        }
+    }
+    wx_systems.sort_by(|a, b| b.0.cmp(&a.0));
+    let systems_json: Vec<Value> = wx_systems
+        .into_iter()
+        .map(|(clusters, system)| json!({ "system": system, "clusters": clusters }))
+        .collect();
+    let polyhedra_json: Vec<Value> = sbsp
+        .block(448, 32)
+        .iter()
+        .map(|poly| {
+            let planes: Vec<[f32; 4]> = poly
+                .block(20, 16)
+                .iter()
+                .map(|pl| [pl.f32(0), pl.f32(4), pl.f32(8), pl.f32(12)])
+                .collect();
+            json!({
+                "centre": [poly.f32(0), poly.f32(4), poly.f32(8)],
+                "radius": poly.f32(12),
+                "planes": planes,
+            })
+        })
+        .collect();
+
     let mut doc = json!({
         "sky_clusters": sky_clusters,
         "planes": planes,
+        "weather": {
+            "systems": systems_json,
+            "polyhedra": polyhedra_json,
+        },
     });
     if let Some(inf) = indoor_fog {
         doc["indoor_fog"] = inf;
     }
     doc
+}
+
+/// Compose a Halo 1 `mod2` node rest-pose rotation from its stored quaternion
+/// `(x, y, z, w)`. Live verification against `cyborg.mod2`'s stored inverse
+/// node transforms (`+0x6C..+0x9C`) proves Halo 1 stores the conjugated
+/// quaternion `q* = (-x, -y, -z, w)` (`max ||T_inv * t + inv_p|| = 0.000000`
+/// vs `0.527669` un-conjugated).
+fn h1_quat_matrix([qx, qy, qz, qw]: [f32; 4]) -> [[f32; 3]; 3] {
+    let (x, y, z, w) = (-qx, -qy, -qz, qw);
+    [
+        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+        [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+        [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+    ]
+}
+
+/// Resolve ALL instances of a named marker on a Halo 1 `mod2` (`+0xAC` markers,
+/// stride `0x40`, instances at `+0x34` stride `0x20`: `node` i8 at `+0x02`,
+/// `pos` f32x3 at `+0x04`), composed with its node's rest pose (`+0xB8`, stride `0x9C`).
+fn h1_marker_local_positions(map: &CacheFile, mod_datum: u32, marker: &str) -> Vec<[f32; 3]> {
+    let mut out = Vec::new();
+    if marker.is_empty() {
+        return out;
+    }
+    let Some((_, root)) = map.tag(mod_datum) else { return out };
+    let mut poses: Vec<([[f32; 3]; 3], [f32; 3])> = Vec::new();
+    for n in root.block(0xB8, 0x9C).iter() {
+        let r = h1_quat_matrix([n.f32(0x34), n.f32(0x38), n.f32(0x3C), n.f32(0x40)]);
+        let t = n.vec3(0x28);
+        let parent = usize::try_from(n.i16(0x24)).ok().and_then(|p| poses.get(p).copied());
+        let pose = match parent {
+            Some((pr, pt)) => {
+                let rr = std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| pr[i][k] * r[k][j]).sum()));
+                let tt: [f32; 3] = std::array::from_fn(|i| (0..3).map(|k| pr[i][k] * t[k]).sum());
+                (rr, [tt[0] + pt[0], tt[1] + pt[1], tt[2] + pt[2]])
+            }
+            None => (r, t),
+        };
+        poses.push(pose);
+    }
+    for m in root.block(0xAC, 0x40).iter() {
+        let Some(name_bytes) = m.slice(0, 32) else { continue };
+        let nul = name_bytes.iter().position(|&b| b == 0).unwrap_or(name_bytes.len());
+        let name = std::str::from_utf8(&name_bytes[..nul]).unwrap_or("");
+        if !name.eq_ignore_ascii_case(marker) {
+            continue;
+        }
+        for inst in m.block(0x34, 0x20).iter() {
+            let node = inst.u8(0x02) as i8;
+            let local = inst.vec3(0x04);
+            let p = if node >= 0 {
+                match poses.get(node as usize) {
+                    Some(&(r, t)) => [
+                        r[0][0] * local[0] + r[0][1] * local[1] + r[0][2] * local[2] + t[0],
+                        r[1][0] * local[0] + r[1][1] * local[1] + r[1][2] * local[2] + t[1],
+                        r[2][0] * local[0] + r[2][1] * local[1] + r[2][2] * local[2] + t[2],
+                    ],
+                    None => local,
+                }
+            } else {
+                local
+            };
+            if p.iter().all(|v| v.is_finite()) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// Extract static `ligh` and `lsnd` attachments on a Halo 1 object (`obje + 0x140`,
+/// stride `0x48`: attachment TagRef at `+0x00`, marker ASCII[32] at `+0x10`).
+fn h1_object_attachments(map: &CacheFile, obj_datum: u32, mod_datum: Option<u32>) -> (Vec<Value>, Vec<Value>) {
+    let mut lights = Vec::new();
+    let mut sounds = Vec::new();
+    let Some((_, obj)) = map.tag(obj_datum) else { return (lights, sounds) };
+    let ligh_g = Group::new(b"ligh");
+    let lsnd_g = Group::new(b"lsnd");
+    let clean_f = |v: f32| if v.is_finite() { v } else { 0.0 };
+    for a in obj.block(0x140, 0x48).iter() {
+        let Some(r) = a.tagref(0x00) else { continue };
+        let marker = a
+            .slice(0x10, 32)
+            .map(|b| {
+                let nul = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+                String::from_utf8_lossy(&b[..nul]).into_owned()
+            })
+            .unwrap_or_default();
+        let offsets = mod_datum
+            .map(|md| h1_marker_local_positions(map, md, &marker))
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| vec![[0.0, 0.0, 0.0]]);
+        if r.group == ligh_g {
+            let Some((le, lroot)) = map.tag(r.datum) else { continue };
+            let flags = lroot.u32(0x00);
+            let rad = clean_f(lroot.f32(0x04));
+            let lo = [clean_f(lroot.f32(0x38)), clean_f(lroot.f32(0x3C)), clean_f(lroot.f32(0x40)), clean_f(lroot.f32(0x44))];
+            let hi = [clean_f(lroot.f32(0x48)), clean_f(lroot.f32(0x4C)), clean_f(lroot.f32(0x50)), clean_f(lroot.f32(0x54))];
+            // Verified on live H1 MCC `ligh` tags (damnation `mp bright spot`,
+            // gephyrophobia `light ground spot`, bloodgulch `doorblinker` vs beacons):
+            // radiosity intensity sits at `+0xD4`, radiosity colour at `+0xD8`;
+            // flare-only beacons have `flags & 1 == 0` (not dynamic) and `rad_intensity == 0`
+            // -> emit `intensity: 0.0` so `ir/legacy.rs` skips flare-only markers.
+            let rad_intensity = clean_f(lroot.f32(0xD4)).max(0.0);
+            let rad_color = [clean_f(lroot.f32(0xD8)), clean_f(lroot.f32(0xDC)), clean_f(lroot.f32(0xE0))];
+            let is_dynamic = (flags & 1) != 0;
+            let intensity = if rad_intensity > 0.0 {
+                rad_intensity
+            } else if is_dynamic && rad > 0.0 {
+                1.0
+            } else {
+                0.0
+            };
+            let pick = if rad_intensity > 0.0 && rad_color.iter().any(|&v| v > 0.0) {
+                rad_color
+            } else if hi[1..4].iter().any(|&v| v > 0.0) {
+                [hi[1], hi[2], hi[3]]
+            } else if lo[1..4].iter().any(|&v| v > 0.0) {
+                [lo[1], lo[2], lo[3]]
+            } else {
+                rad_color
+            };
+            let color = [pick[0].clamp(0.0, 4.0), pick[1].clamp(0.0, 4.0), pick[2].clamp(0.0, 4.0)];
+            for offset in &offsets {
+                lights.push(json!({
+                    "tag_path": le.name,
+                    "marker": marker,
+                    "offset": offset,
+                    "flags": flags,
+                    "radius": rad.max(0.0),
+                    "color_rgb": color,
+                    "color_lower_argb": lo,
+                    "color_upper_argb": hi,
+                    "intensity": intensity,
+                }));
+            }
+        } else if r.group == lsnd_g {
+            if let Some(se) = map.entry(r.datum) {
+                for offset in &offsets {
+                    sounds.push(json!({
+                        "sound": se.name,
+                        "marker": marker,
+                        "offset": offset,
+                    }));
+                }
+            }
+        }
+    }
+    (lights, sounds)
 }
 
 /// Build `starting_equipment.json` matching `tools/level/ce_starting_equipment.py`
@@ -411,57 +606,105 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         }
     }
 
-    // Scenery placements (`scnr + 0x210`, palette `+0x21C`). Omit `"basis"` so
-    // `merge_ce_scene.py` and `ce_seat.py` rotate from `"rot"` identically to halo2ue.
-    let scenery_items: Vec<(String, Option<u32>, [f32; 3], [f32; 3])> = {
+    // Scenery (`+0x210`/`+0x21C`, stride `0x48`), machines (`+0x294`/`+0x2A0`, `0x40`),
+    // controls (`+0x2AC`/`+0x2B8`, `0x40`), light fixtures (`+0x2C4`/`+0x2D0`, `0x58`),
+    // and sound scenery (`+0x2DC`/`+0x2E8`, `0x28`). Binary-verified on live MCC H1 maps.
+    // Omit `"basis"` so `merge_ce_scene.py` and `ce_seat.py` rotate from `"rot"`.
+    struct PlacedObj {
+        kind: &'static str,
+        tag_class: &'static str,
+        asset: String,
+        obj_datum: u32,
+        mod_datum: Option<u32>,
+        pos: [f32; 3],
+        rot: [f32; 3],
+        lights: Vec<Value>,
+        sounds: Vec<Value>,
+    }
+    let placed_objs: Vec<PlacedObj> = {
         let (_, scnr) = cache.map.scenario()?;
-        let pal: Vec<Option<(String, Option<u32>)>> = scnr
-            .block(0x21C, 0x30)
-            .iter()
-            .map(|p| {
-                let d = p.tagref(0x00)?.datum;
-                let (e, obj) = cache.map.tag(d)?;
-                let mod_d = obj.tagref(0x28).map(|r| r.datum);
-                Some((e.name.clone(), mod_d))
-            })
-            .collect();
-        scnr.block(0x210, 0x48)
-            .iter()
-            .filter_map(|inst| {
-                let idx = usize::try_from(inst.i16(0x00)).ok()?;
-                let (name, mod_d) = pal.get(idx)?.clone()?;
-                Some((name, mod_d, inst.vec3(0x08), inst.vec3(0x14)))
-            })
-            .collect()
+        let mut out = Vec::new();
+        for (inst_off, pal_off, stride, kind, tc) in [
+            (0x210usize, 0x21Cusize, 0x48usize, "scenery", "scen"),
+            (0x294, 0x2A0, 0x40, "scenery", "mach"),
+            (0x2AC, 0x2B8, 0x40, "scenery", "ctrl"),
+            (0x2C4, 0x2D0, 0x58, "scenery", "lifi"),
+            (0x2DC, 0x2E8, 0x28, "sound_scenery", "ssce"),
+        ] {
+            let pal: Vec<Option<(String, u32, Option<u32>, Vec<Value>, Vec<Value>)>> = scnr
+                .block(pal_off, 0x30)
+                .iter()
+                .map(|p| {
+                    let d = p.tagref(0x00)?.datum;
+                    let (e, obj) = cache.map.tag(d)?;
+                    let mod_d = obj.tagref(0x28).map(|r| r.datum);
+                    let (lights, sounds) = h1_object_attachments(&cache.map, d, mod_d);
+                    Some((e.name.clone(), d, mod_d, lights, sounds))
+                })
+                .collect();
+            for inst in scnr.block(inst_off, stride).iter() {
+                let Ok(idx) = usize::try_from(inst.i16(0x00)) else { continue };
+                let Some(Some((name, obj_d, mod_d, lights, sounds))) = pal.get(idx).cloned() else { continue };
+                out.push(PlacedObj {
+                    kind,
+                    tag_class: tc,
+                    asset: name,
+                    obj_datum: obj_d,
+                    mod_datum: mod_d,
+                    pos: inst.vec3(0x08),
+                    rot: inst.vec3(0x14),
+                    lights,
+                    sounds,
+                });
+            }
+        }
+        out
     };
-    for (asset, mod_d, pos, rot) in scenery_items {
-        let model_rel = if let Some(md) = mod_d {
-            if let Some(existing) = staged_models.get(&md) {
-                existing.clone()
-            } else {
-                let stem = format!("{}__scen", sanitize(&asset));
-                let staged = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
-                if let Some(ref rel) = staged {
-                    model_manifest.push(json!({ "tag_path": asset, "gltf": rel, "skeletal": false }));
+    for obj in placed_objs {
+        let _ = obj.obj_datum;
+        let model_rel = if obj.kind != "sound_scenery" {
+            if let Some(md) = obj.mod_datum {
+                if let Some(existing) = staged_models.get(&md) {
+                    existing.clone()
+                } else {
+                    let stem = format!("{}__scen", sanitize(&obj.asset));
+                    let staged = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
+                    if let Some(ref rel) = staged {
+                        model_manifest.push(json!({ "tag_path": obj.asset, "gltf": rel, "skeletal": false }));
+                    }
+                    staged_models.insert(md, staged.clone());
+                    staged
                 }
-                staged_models.insert(md, staged.clone());
-                staged
+            } else {
+                None
             }
         } else {
             None
         };
-        entries.push(json!({
-            "kind": "scenery",
-            "asset": asset,
-            "tag_class": "scen",
+        let mut entry = json!({
+            "kind": obj.kind,
+            "asset": obj.asset,
+            "tag_class": obj.tag_class,
             "model": model_rel,
             "skeletal": false,
-            "pos": pos,
-            "rot": rot,
+            "pos": obj.pos,
+            "rot": obj.rot,
             "scale": 1.0,
             "game_types": ["AllGames"],
-        }));
-        *summary.placements.entry("scenery".into()).or_insert(0) += 1;
+        });
+        if !obj.lights.is_empty() {
+            entry["lights"] = json!(obj.lights);
+        }
+        if obj.kind == "sound_scenery" {
+            // `tools/level/ce_sounds.py` reads top-level `e["sound"]` for `sound_scenery`.
+            if let Some(s) = obj.sounds.first().and_then(|v| v["sound"].as_str()) {
+                entry["sound"] = json!(s);
+            }
+        } else if !obj.sounds.is_empty() {
+            entry["sounds"] = json!(obj.sounds);
+        }
+        entries.push(entry);
+        *summary.placements.entry(obj.kind.into()).or_insert(0) += 1;
     }
 
     // Vehicles (`scnr + 0x240`, elem `0x78`; palette `+0x24C`, elem `0x30`),
@@ -584,6 +827,84 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         entries.extend(netgame_equipment);
     }
 
+    // Scenario decals (`scnr + 0x3A8` stride `0x10`, palette `+0x3B4` stride `0x10` -> `deca`:
+    // sort layer u16 at `+0x04`, radius bounds f32x2 at `+0x18`,
+    // `framebuffer_blend_function` u16 at `+0xC4` (0 alpha, 1 multiply, 2 double_multiply,
+    // 3 add, 4 sub, 5 min, 6 max, 7 alpha_mul_add), bitmap TagRef at `+0xD8`).
+    // Proven against `halo1.dll` (`0x180bd9328`) and live `bloodgulch.map`/`boardingaction.map`.
+    struct RawDecal {
+        tag_path: String,
+        bitm_datum: u32,
+        layer: u16,
+        fb_blend: u16,
+        radius: f32,
+        pos: [f32; 3],
+        yaw: i8,
+        pitch: i8,
+    }
+    let raw_decals: Vec<RawDecal> = {
+        let (_, scnr) = cache.map.scenario()?;
+        let pal: Vec<Option<(String, u32, u16, u16, f32)>> = scnr
+            .block(0x3B4, 0x10)
+            .iter()
+            .map(|p| {
+                let d = p.tagref(0x00)?.datum;
+                let (de, droot) = cache.map.tag(d)?;
+                let bitm_d = droot.tagref_group(0xD8, Group::new(b"bitm"))?;
+                let layer = droot.u16(0x04);
+                let fb_blend = droot.u16(0xC4);
+                let (r_lo, r_hi) = (droot.f32(0x18), droot.f32(0x1C));
+                let radius = if r_hi.is_finite() && r_hi > 0.0 {
+                    if r_lo.is_finite() && r_lo > 0.0 { 0.5 * (r_lo + r_hi) } else { r_hi }
+                } else if r_lo.is_finite() && r_lo > 0.0 {
+                    r_lo
+                } else {
+                    0.5
+                };
+                Some((de.name.clone(), bitm_d, layer, fb_blend, radius))
+            })
+            .collect();
+        scnr.block(0x3A8, 0x10)
+            .iter()
+            .filter_map(|d| {
+                let idx = usize::try_from(d.i16(0x00)).ok()?;
+                let (tag_path, bitm_datum, layer, fb_blend, radius) = pal.get(idx)?.clone()?;
+                let pos = d.vec3(0x04);
+                if !pos.iter().all(|v| v.is_finite()) {
+                    return None;
+                }
+                Some(RawDecal {
+                    tag_path,
+                    bitm_datum,
+                    layer,
+                    fb_blend,
+                    radius,
+                    pos,
+                    yaw: d.u8(0x02) as i8,
+                    pitch: d.u8(0x03) as i8,
+                })
+            })
+            .collect()
+    };
+    let mut decals: Vec<Value> = Vec::new();
+    for rd in raw_decals {
+        let Some((texture, w, h)) = shaders.tex.stage_decal(cache, rd.bitm_datum, rd.fb_blend, dir, &mut notes) else {
+            continue;
+        };
+        decals.push(json!({
+            "pos": rd.pos,
+            "radius": rd.radius,
+            "texture": texture,
+            "aspect": h as f32 / w.max(1) as f32,
+            "layer": rd.layer,
+            "framebuffer_blend_function": rd.fb_blend,
+            "tag_path": rd.tag_path,
+            "yaw": rd.yaw,
+            "pitch": rd.pitch,
+            "blend_function": if matches!(rd.fb_blend, 3 | 6 | 7) { 3 } else { 0 },
+        }));
+    }
+
     // Write `starting_equipment.json` sidecar (and omit inline `placement.starting_equipment`
     // so `gen_ce_level.py` reads the complete `starting_equipment.json` with `matg` globals).
     write_json(&dir.join("starting_equipment.json"), &starting_eq_doc)?;
@@ -592,7 +913,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "entries": entries,
         "player_starts": player_starts,
         "netgame_flags": netgame_flags,
-        "decals": [],
+        "decals": decals,
     });
     write_json(&dir.join("placement.json"), &placement)?;
 
@@ -654,11 +975,33 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             "counts": counts,
             "player_starts": player_starts.len(),
             "netgame_flags": netgame_flags.len(),
-            "decals": 0,
+            "decals": decals.len(),
         },
         "notes": summary.notes,
     });
     write_json(&dir.join("manifest.json"), &manifest)?;
     crate::ir::write_stage_ir(dir)?;
     Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Halo 1 `mod2` stores conjugated node quaternions `q*` relative to standard
+    /// Hamilton column-vector multiplication (proven `max err = 0.000000` against
+    /// `cyborg.mod2` inverse node transforms): a +90° Z rotation stored as
+    /// `(0, 0, -sin(45°), cos(45°))` maps `+X` -> `+Y`.
+    #[test]
+    fn h1_mod2_quat_uses_conjugated_convention() {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let r = h1_quat_matrix([0.0, 0.0, -s, s]);
+        let v = [1.0f32, 0.0, 0.0];
+        let out = [
+            r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2],
+            r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2],
+            r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
+        ];
+        assert!(out[0].abs() < 1e-6 && (out[1] - 1.0).abs() < 1e-6 && out[2].abs() < 1e-6, "{out:?}");
+    }
 }

@@ -3215,7 +3215,9 @@ def main():
     texture_root = (f"/Game/MJOLNIR/Maps/{a.code.upper()}" if a.code else f"/Game/MJOLNIR/Levels/{name}") + "/Textures"
     flares = flare_decor(placement, texture_root, to_ue)
     decor.extend(flares)
-    decals = decal_decor(placement, scene, texture_root, delta) if source in CACHE_STAGED else []
+    decals = decal_decor(placement, scene, texture_root, delta) if (
+        source in CACHE_STAGED or source in ("halo1_mcc", "halo1_classic")
+    ) else []
     decor.extend(decals)
 
     titles = {"halo2_mcc": H2_TITLES, "halo3_mcc": H3_TITLES}.get(source, STOCK_TITLES)

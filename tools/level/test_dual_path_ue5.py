@@ -497,6 +497,101 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
         self.assertIn('rm -rf -- "$out/lumen_cells" "$out/shadow_shell.json"', sh)
         self.assertIn('if [ "${RENDER_MODE:-classic}" = "ue5" ] && [ "$cook" = "1" ]; then', sh)
 
+    def test_batch3_embedded_sotr_generic_and_h2_linear_refl(self):
+        # 1. Embedded MCC H1 `sotr` stages route through `generic_from_tag` without HCEEK on disk.
+        entry = {"name": "teleporter_shield", "scalars": {}, "vectors": {}, "textures": {}}
+        sotr_tag = {
+            "flags": 4,
+            "first_map_type": 0,
+            "framebuffer_blend_function": 3,
+            "maps": [{
+                "flags": 3,
+                "map": {"file": "shield_noise.png"},
+                "map_u_scale": 2.0, "map_v_scale": 3.0,
+                "map_u_offset": 0.1, "map_v_offset": 0.2,
+                "map_rotation": 0.5,
+                "u_animation_function": 6, "u_animation_period": 4.0, "u_animation_phase": 0.0, "u_animation_scale": 1.0,
+                "v_animation_function": 0, "v_animation_period": 0.0, "v_animation_phase": 0.0, "v_animation_scale": 0.0,
+                "rotation_animation_function": 0, "rotation_animation_period": 0.0, "rotation_animation_phase": 0.0, "rotation_animation_scale": 0.0,
+                "rotation_animation_center": [0.5, 0.5],
+            }],
+            "stages": [{
+                "flags": 0, "color0_source": 0, "color0_animation_function": 0, "color0_animation_period": 1.0,
+                "color0_animation_lower_bound": [1.0, 0.2, 0.5, 1.0],
+                "color0_animation_upper_bound": [1.0, 0.2, 0.5, 1.0],
+                "color1": [1.0, 0.0, 0.0, 0.0],
+                "color_input_a": 4, "color_input_a_mapping": 0,
+                "color_input_b": 2, "color_input_b_mapping": 0,
+                "color_input_c": 0, "color_input_c_mapping": 0,
+                "color_input_d": 0, "color_input_d_mapping": 0,
+                "color_output_ab": 1, "color_output_ab_function": 0,
+                "color_output_cd": 0, "color_output_cd_function": 0,
+                "color_output_ab_cd_mux_sum": 0, "color_output_mapping": 0,
+                "alpha_input_a": 4, "alpha_input_a_mapping": 0,
+                "alpha_input_b": 2, "alpha_input_b_mapping": 0,
+                "alpha_input_c": 0, "alpha_input_c_mapping": 0,
+                "alpha_input_d": 0, "alpha_input_d_mapping": 0,
+                "alpha_output_ab": 1, "alpha_output_cd": 0,
+                "alpha_output_ab_cd_mux_sum": 0, "alpha_output_mapping": 0,
+            }],
+        }
+        ok = ce_material_spec.generic_from_tag(entry, sotr_tag, lambda f: f"T_{f}" if f else None)
+        self.assertTrue(ok)
+        self.assertTrue(entry["parent"].endswith("M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided"))
+        self.assertEqual(entry["scalars"]["GenericStages"], 1.0)
+        self.assertEqual(entry["textures"]["Map0"], "T_shield_noise.png")
+        self.assertEqual(entry["vectors"]["GenK00"], [0.2, 0.5, 1.0, 1.0])
+
+        # Stage using live object color0_source must decline and fall back to chicago,
+        # AND chicago fallback must remap `sotr` GENERIC_MAP clamps (bits 1..2 -> bits 2..3).
+        sotr_live = json.loads(json.dumps(sotr_tag))
+        sotr_live["is_generic"] = True
+        sotr_live["maps"][0]["flags"] = 6  # u-clamped + v-clamped in GENERIC_MAP
+        sotr_live["stages"][0]["color0_source"] = 1
+        self.assertFalse(ce_material_spec.generic_from_tag({"scalars": {}, "vectors": {}, "textures": {}}, sotr_live, lambda f: f))
+        fb_entry = {"name": "fb", "scalars": {}, "vectors": {}, "textures": {}}
+        ce_material_spec.chicago(fb_entry, {"shader_class": "schi", "tag": sotr_live}, lambda f: f"T_{f}", lambda f: None)
+        self.assertEqual(fb_entry["vectors"]["Stage0Misc"][3], 12.0)
+
+        # `MCC_GENERIC=0` disables embedded `sotr` combiner cleanly.
+        old_mg = os.environ.get("MCC_GENERIC")
+        try:
+            os.environ["MCC_GENERIC"] = "0"
+            self.assertFalse(ce_material_spec.generic_from_tag({"scalars": {}, "vectors": {}, "textures": {}}, sotr_tag, lambda f: f))
+        finally:
+            if old_mg is None:
+                os.environ.pop("MCC_GENERIC", None)
+            else:
+                os.environ["MCC_GENERIC"] = old_mg
+
+        # Untinted `sgla` with `background_tint_map: None` must NOT emit a black `tint` pass;
+        # `swat` with `flags & 2` (`ocean_static` with `base_map`) must emit `"background"`.
+        import merge_ce_scene
+        clear_glass_passes = merge_ce_scene.extra_passes({
+            "shader_class": "sgla",
+            "shader": {
+                "tag": {
+                    "background_tint_map": None,
+                    "background_tint_color": [0.0, 0.0, 0.0],
+                    "reflection_map": {"faces": ["f0.png"] * 6},
+                    "perpendicular_brightness": 0.25,
+                    "parallel_brightness": 0.8,
+                }
+            },
+        })
+        self.assertEqual(clear_glass_passes, ["reflection"])
+        ocean_passes = merge_ce_scene.extra_passes({
+            "shader_class": "swat",
+            "shader": {"tag": {"flags": 3}},
+        })
+        self.assertEqual(ocean_passes, ["background"])
+
+        # 2. `build_ce_materials.py` wires `H2LinearRefl` safely (default 0.0, linear ndv + 0.376471 pre-doubled luma).
+        mat_src = (REPO / "unreal/MJOLNIRMaterials/Scripts/build_ce_materials.py").read_text(encoding="utf-8")
+        self.assertIn('("H2LinearRefl", 0.0)', mat_src)
+        self.assertIn("H2LinearRefl > 0.5", mat_src)
+        self.assertIn("0.376471", mat_src)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -836,7 +836,9 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
                             .or_else(|| l["h3"]["far"].as_f64().filter(|v| v.is_finite() && *v > 0.0))
                             .map(|v| v as f32)
                             .unwrap_or(4.0);
-                        let light_kind = if l["h3"]["type"].as_i64() == Some(1) {
+                        let light_kind = if l["h3"]["type"].as_i64() == Some(1)
+                            || l["h2"]["type"].as_i64() == Some(2)
+                        {
                             "spot_light"
                         } else {
                             "placed_light"

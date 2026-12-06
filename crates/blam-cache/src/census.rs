@@ -211,7 +211,7 @@ fn audit_h1(path: &Path, gc: &mut GameCensus) {
         record_subsystem(gc, gs);
         if matches!(
             gs,
-            "senv" | "soso" | "schi" | "scex" | "sgla" | "swat" | "smet" | "spla" | "sgen" | "shdr"
+            "senv" | "soso" | "schi" | "scex" | "sotr" | "sgla" | "swat" | "smet" | "spla" | "sgen" | "shdr"
         ) {
             inc(&mut gc.shader_groups, gs);
         }
@@ -271,10 +271,15 @@ fn audit_h2(path: &Path, gc: &mut GameCensus) {
                 };
                 inc(&mut gc.shader_details, tpl_name.clone());
                 let tpl = h2::render::template(&tpl_name);
-                if tpl.slots.is_empty() && tpl_name != "null_stem" && tpl_name != "missing_stem" {
+                if tpl.fallback && tpl_name != "null_stem" && tpl_name != "missing_stem" {
                     inc(
                         &mut gc.approximated_or_unhandled_shaders,
                         format!("h2_fallback_template:{tpl_name}"),
+                    );
+                } else if tpl.approximated && tpl_name != "null_stem" && tpl_name != "missing_stem" {
+                    inc(
+                        &mut gc.approximated_or_unhandled_shaders,
+                        format!("h2_approximated_template:{tpl_name}"),
                     );
                 }
             }

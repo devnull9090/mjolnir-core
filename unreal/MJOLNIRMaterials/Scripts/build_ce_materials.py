@@ -877,16 +877,26 @@ if (HasReflection > 0.5 && !h3)
 {
     float3 Vn = VertexN * rsqrt(max(dot(VertexN, VertexN), 1e-8));
     float3 Bn = BumpW * rsqrt(max(dot(BumpW, BumpW), 1e-8));
-    float v = (ReflectFlat > 0.5 && HasBump > 0.5 && !bumpIsMask) ? saturate(dot(E, Bn)) : saturate(dot(Vn, E));
-    v *= v;
+    float ndv = (ReflectFlat > 0.5 && HasBump > 0.5 && !bumpIsMask) ? saturate(dot(E, Bn)) : saturate(dot(Vn, E));
+    float v = ndv * ndv;
     float3 c = Cube.rgb;
     float3 c8 = c * c; c8 *= c8; c8 *= c8;
-    float3 refl = lerp(c8, c, lerp(SpecParallel, SpecPerpendicular, v)) * lerp(ReflPara, ReflPerp, v);
+    float3 refl = H2LinearRefl > 0.5
+        ? c * lerp(ReflPara, ReflPerp, ndv)
+        : lerp(c8, c, lerp(SpecParallel, SpecPerpendicular, v)) * lerp(ReflPara, ReflPerp, v);
     if (bumpIsMask && HasBump > 0.5) refl *= Bump.rgb;
     float reflMask = frameAlpha;
     // The reflection lightmap mask: reflections dim in dark lightmap areas.
+    // Halo 2 `lightmap_tex_env` DXBC (lines 91-101) evaluates `dp3(lm_raw, 0.752941)`
+    // BEFORE doubling diffuse (`add r1, r1, r1`); because `h2/render.rs` stages
+    // pre-doubled lightmaps (`LIGHTMAP_GAIN = 2.0`), dividing by 2 yields `0.376471`.
     if (!model && HasLightmap > 0.5 && LightmapReflScale < 1.0)
-        reflMask *= lerp(LightmapReflScale, 1.0, saturate(dot(lm, float3(0.502, 0.690, 0.314))));
+    {
+        float lmLuma = H2LinearRefl > 0.5
+            ? saturate(dot(lm, float3(0.376471, 0.376471, 0.376471)))
+            : saturate(dot(lm, float3(0.502, 0.690, 0.314)));
+        reflMask *= lerp(LightmapReflScale, 1.0, lmLuma);
+    }
     if (model)
     {
         // shader_model: the cube colour as it is, times the tint and
@@ -2422,7 +2432,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                            ("HasSecondary", 0.0), ("HasMicro", 0.0),
                            ("HasSelfIllum", 0.0), ("SpecLightmap", 0.0), ("ExtraShiny", 0.0),
                            ("Overbright", 0.0), ("SpecBrightness", 0.0), ("HasReflection", 0.0),
-                           ("ReflPerp", 0.0), ("ReflPara", 0.0), ("HasMulti", 0.0), ("ModelShader", 0.0),
+                           ("ReflPerp", 0.0), ("ReflPara", 0.0), ("H2LinearRefl", 0.0), ("HasMulti", 0.0), ("ModelShader", 0.0),
                            ("DetailMask", 0.0), ("DetailAfter", 0.0), ("ModelCC", 0.0),
                            ("HasModelSelfIllum", 0.0), ("ObjectPage", 0.0), ("ReflFalloff", 0.0),
                            ("ReflCutoff", 0.0), ("SelfIllumAdd", 0.0), ("IncidentRaw", 0.0), ("H3Hdr", 0.0), ("H3ObjectLight", 0.0),

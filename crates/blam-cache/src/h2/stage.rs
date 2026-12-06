@@ -784,7 +784,11 @@ fn placements<'c>(
                     entry["h2_motion"]["events"] = json!(events);
                 }
             }
-            sounds.object(&object, e.vec3(0x08), e.vec3(0x14));
+            let lights = object_lights(cache, &object, scale);
+            if !lights.is_empty() {
+                entry["lights"] = json!(lights);
+            }
+            sounds.object_scaled(&object, e.vec3(0x08), e.vec3(0x14), scale);
             entries.push(entry);
             count(summary, match group { "scen" => "scenery", "bloc" => "crate", "ctrl" => "control", _ => "machine" });
         }
@@ -939,6 +943,125 @@ fn sky_lighting(sky: &Tag<'_>, entry: &mut Value) {
             "start_distance": f.f32(0x10), "opaque_distance": f.f32(0x14),
         });
     }
+}
+
+/// Resolve ALL instances of a named marker on an object's render model
+/// (`mode +0x58` marker groups, stride `0x0C`: name sid, instances block stride
+/// `0x24`: region i8, permutation i8, node i8, pad, position f32x3 at `+0x04`,
+/// rotation f32x4 at `+0x10`), composed with its node's rest pose (`rest_pose`),
+/// scaled into object space (world units).
+pub(crate) fn marker_local_positions(cache: &Cache, object: &Tag<'_>, marker: &str, scale: f32) -> Vec<[f32; 3]> {
+    let mut out = Vec::new();
+    if marker.is_empty() {
+        return out;
+    }
+    let Some(hlmt) = object.root.tagref(0x34).and_then(|r| cache.follow(r)) else { return out };
+    let Some(mode) = hlmt.root.tagref(0x00).and_then(|r| cache.follow(r)) else { return out };
+    let poses = rest_pose(&mode);
+    for mg in mode.root.block(0x58, 0x0C).iter() {
+        if mg.sid(0x00) != marker {
+            continue;
+        }
+        for inst in mg.block(0x04, 0x24).iter() {
+            let node = inst.u8(0x02) as i8;
+            let local = inst.vec3(0x04);
+            let p = if node >= 0 {
+                match poses.get(node as usize) {
+                    Some(&(r, t)) => [
+                        (r[0][0] * local[0] + r[0][1] * local[1] + r[0][2] * local[2] + t[0]) * scale,
+                        (r[1][0] * local[0] + r[1][1] * local[1] + r[1][2] * local[2] + t[1]) * scale,
+                        (r[2][0] * local[0] + r[2][1] * local[1] + r[2][2] * local[2] + t[2]) * scale,
+                    ],
+                    None => [local[0] * scale, local[1] * scale, local[2] * scale],
+                }
+            } else {
+                [local[0] * scale, local[1] * scale, local[2] * scale]
+            };
+            if p.iter().all(|v| v.is_finite()) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// CE/Halo 2 object Euler rotation (yaw Z, pitch Y, roll X).
+pub(crate) fn rotate_euler(rot: [f32; 3], v: [f32; 3]) -> [f32; 3] {
+    let (sy, cy) = rot[0].sin_cos();
+    let (sp, cp) = rot[1].sin_cos();
+    let (sr, cr) = rot[2].sin_cos();
+    let (x1, y1, z1) = (cy * v[0] - sy * v[1], sy * v[0] + cy * v[1], v[2]);
+    let (x2, y2, z2) = (cp * x1 - sp * z1, y1, sp * x1 + cp * z1);
+    [x2, cr * y2 - sr * z2, sr * y2 + cr * z2]
+}
+
+/// Static `ligh` attachments on a Halo 2 object (`obje +0x94`, stride `0x18`:
+/// tagref at `+0x00`, marker sid at `+0x08`). Binary-verified on `zanzibar.map`
+/// (`hinge_spot`, `sphere_white`): `ligh` flags u32 `+0x00`, type u16 `+0x04`
+/// (0 sphere, 1 orthogonal, 2 project spot, 3 pyramid), radius bounds f32x2
+/// `+0x18..+0x20`, fov f32 `+0x28`, falloff/cutoff `+0x2C/+0x30`, diffuse
+/// colour `+0x64..+0x70`, brightness bounds `+0x70..+0x78`.
+fn object_lights(cache: &Cache, object: &Tag<'_>, scale: f32) -> Vec<Value> {
+    let mut out = Vec::new();
+    for a in object.root.block(0x94, 0x18).iter() {
+        let Some(ligh) = a.tagref(0x00).filter(|r| r.group == Group::new(b"ligh")).and_then(|r| cache.follow(r)) else {
+            continue;
+        };
+        let r = ligh.root;
+        let ltype = r.u16(0x04);
+        let rad = r.f32(0x18).max(r.f32(0x1C));
+        let cutoff = r.f32(0x30);
+        let radius = if ltype == 2 && cutoff.is_finite() && cutoff > 0.0 {
+            cutoff
+        } else if rad.is_finite() && rad > 0.0 {
+            rad
+        } else if cutoff.is_finite() && cutoff > 0.0 {
+            cutoff
+        } else {
+            4.0
+        };
+        let color = r.vec3(0x64);
+        let color = if color.iter().all(|v| v.is_finite()) && color.iter().any(|&v| v > 0.0) {
+            color
+        } else {
+            r.vec3(0x4C)
+        };
+        if !color.iter().all(|v| v.is_finite()) || color.iter().all(|&v| v <= 0.0) {
+            continue;
+        }
+        let b_lo = r.f32(0x70);
+        let b_hi = r.f32(0x74);
+        let brightness = if b_hi.is_finite() && b_hi > 0.0 {
+            if b_lo.is_finite() && b_lo > 0.0 { 0.5 * (b_lo + b_hi) } else { b_hi }
+        } else if b_lo.is_finite() && b_lo > 0.0 {
+            b_lo
+        } else {
+            1.0
+        };
+        let marker = a.sid(0x08);
+        let offsets = {
+            let v = marker_local_positions(cache, object, marker, scale);
+            if v.is_empty() { vec![[0.0, 0.0, 0.0]] } else { v }
+        };
+        for offset in offsets {
+            out.push(json!({
+                "tag_path": ligh.name(),
+                "marker": marker,
+                "offset": offset,
+                "radius": radius,
+                "cutoff_distance": if cutoff.is_finite() && cutoff > 0.0 { cutoff } else { radius },
+                "color_rgb": color,
+                "intensity": brightness,
+                "h2": {
+                    "flags": r.u32(0x00),
+                    "type": ltype,
+                    "fov_rad": r.f32(0x28),
+                    "falloff_distance": r.f32(0x2C),
+                },
+            }));
+        }
+    }
+    out
 }
 
 /// A placed object's render model: object +0x34 the model (`hlmt`), whose

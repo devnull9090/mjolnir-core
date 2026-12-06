@@ -818,7 +818,13 @@ def chicago(entry, s, texture, cube):
             vec[f"Stage{i}{axis}Anim"] = [m.get(f"{key}_animation_function", 0), m.get(f"{key}_animation_period", 0.0),
                                           m.get(f"{key}_animation_phase", 0.0), m.get(f"{key}_animation_scale", 0.0)]
         centre = m.get("rotation_animation_center") or [0.0, 0.0]
-        vec[f"Stage{i}Misc"] = [m.get("map_rotation", 0.0), centre[0], centre[1], float(m.get("flags", 0))]
+        mf = int(m.get("flags", 0))
+        if t.get("is_generic") or t.get("stages"):
+            # Remap `sotr` `GENERIC_MAP` flags (bits 0..2: unfiltered, u-clamp, v-clamp)
+            # into `CHICAGO_MAP` layout (bit 0 unfiltered, bit 2 u-clamp, bit 3 v-clamp)
+            # so `sotr` -> `chicago` fallbacks never set `alpha_replicate` (bit 1).
+            mf = (mf & 1) | ((mf & 6) << 1)
+        vec[f"Stage{i}Misc"] = [m.get("map_rotation", 0.0), centre[0], centre[1], float(mf)]
         functions[i] = m.get("color_function", 0)
         alpha_functions[i] = m.get("alpha_function", 0)
     vec["StageColorFunctions"] = functions
@@ -900,6 +906,79 @@ def plasma(entry, s, textures_dir, texture):
             vec[f"PlasmaAtlas{which}"] = [info["tile"][0], info["tile"][1], info["cols"], info["depth"]]
 
 
+def _apply_generic_combiner(entry, t, files, texture):
+    """Populate `M_CE_Transparent*` `GENERIC_CODE` combiner stage parameters from
+    a parsed `sotr` tag dict `t` and staged map filenames `files`."""
+    blend = t.get("framebuffer_blend_function", 0)
+    flags = t.get("flags", 0)
+    variant = "TwoSided" if flags & 4 else ""
+    entry["parent"] = master(f"M_CE_Transparent{BLEND_PARENTS.get(blend, 'Alpha')}{variant}")
+    sc, vec, tex = entry["scalars"], entry["vectors"], entry["textures"]
+    maps = (t.get("maps") or [])[:4]
+    for i, (m, png) in enumerate(zip(maps, files)):
+        if png:
+            tex[f"Map{i}"] = texture(png)
+        vec[f"Stage{i}Xform"] = [m.get("map_u_scale") or 1.0, m.get("map_v_scale") or 1.0,
+                                 m.get("map_u_offset", 0.0), m.get("map_v_offset", 0.0)]
+        for axis, key in (("U", "u"), ("V", "v"), ("R", "rotation")):
+            vec[f"Stage{i}{axis}Anim"] = [m.get(f"{key}_animation_function", 0), m.get(f"{key}_animation_period", 0.0),
+                                          m.get(f"{key}_animation_phase", 0.0), m.get(f"{key}_animation_scale", 0.0)]
+        centre = m.get("rotation_animation_center") or [0.0, 0.0]
+        # A generic map's flags are unfiltered, u-clamped, v-clamped (bits
+        # 0-2); the masters read a chicago map's (clamps at bits 2 and 3).
+        mf = m.get("flags", 0)
+        vec[f"Stage{i}Misc"] = [m.get("map_rotation", 0.0), centre[0], centre[1],
+                                float((mf & 1) | ((mf & 6) << 1))]
+    stages = t["stages"][:7]
+    for s_idx, st in enumerate(stages):
+        packed = lambda kind: [float(st[f"{kind}_input_{x}"] + 32 * st[f"{kind}_input_{x}_mapping"]) for x in "abcd"]
+        vec[f"GenCI{s_idx}"] = packed("color")
+        vec[f"GenAI{s_idx}"] = packed("alpha")
+        vec[f"GenCO{s_idx}"] = [float(st["color_output_ab"] + 16 * st["color_output_ab_function"]),
+                                float(st["color_output_cd"] + 16 * st["color_output_cd_function"]),
+                                float(st["color_output_ab_cd_mux_sum"]), float(st["color_output_mapping"])]
+        vec[f"GenAO{s_idx}"] = [float(st["alpha_output_ab"]), float(st["alpha_output_cd"]),
+                                float(st["alpha_output_ab_cd_mux_sum"]), float(st["alpha_output_mapping"])]
+        vec[f"GenK0{s_idx}"] = argb_to_rgba(st["color0_animation_lower_bound"])
+        vec[f"GenK0Hi{s_idx}"] = argb_to_rgba(st["color0_animation_upper_bound"])
+        vec[f"GenK1{s_idx}"] = argb_to_rgba(st["color1"])
+        vec[f"GenKA{s_idx}"] = [float(st["color0_animation_function"]), st["color0_animation_period"],
+                                float(st["flags"]), 0.0]
+    sc["GenericStages"] = float(len(stages))
+    sc["StageCount"] = float(len(maps))
+    sc["ChicagoFlags"] = float(flags)
+    sc["BlendFunction"] = float(blend)
+    # MCC's generic pixel shader applies no framebuffer fade of its own; a
+    # stage that wants one reads v1.
+    sc["FadeMode"] = 0.0
+    if blend == 2:
+        vec["Tint"] = [2.0, 2.0, 2.0, 1.0]
+    if blend == 7:
+        sc["Premultiply"] = 1.0
+    for k in [k for k, v in tex.items() if not v]:
+        del tex[k]
+    return True
+
+
+def generic_from_tag(entry, t, texture):
+    """Consume an embedded `sotr` register-combiner tag directly from
+    `materials.json` (staged by `blam-cache::h1::shader` from MCC `.map` caches)
+    without requiring HCEEK tags on disk."""
+    if os.environ.get("MCC_GENERIC", "1") == "0":
+        return False
+    if not isinstance(t, dict) or not t.get("stages") or t.get("first_map_type", 0):
+        return False
+    if any(st.get("color0_source") for st in t["stages"]):
+        return False
+    maps = (t.get("maps") or [])[:4]
+    files = [((m.get("map") or {}).get("file")) for m in maps]
+    # Decline cleanly if any referenced bitmap failed to stage/resolve.
+    for png in files:
+        if png and not texture(png):
+            return False
+    return _apply_generic_combiner(entry, t, files, texture)
+
+
 def generic(entry, tag_path, texture, textures_dir):
     """MCC's shader_transparent_generic for a chicago shader the PC port made
     of it (mcc_tags.py; docs/ce_map_conversion.md, "MCC's generic shaders"),
@@ -939,54 +1018,7 @@ def generic(entry, tag_path, texture, textures_dir):
             print(f"  MCC generic {tag_path}: bitmap {ref} not exported, drawn as chicago", file=sys.stderr)
             return False
         files.append(png)
-    blend = t.get("framebuffer_blend_function", 0)
-    flags = t.get("flags", 0)
-    variant = "TwoSided" if flags & 4 else ""
-    entry["parent"] = master(f"M_CE_Transparent{BLEND_PARENTS.get(blend, 'Alpha')}{variant}")
-    sc, vec, tex = entry["scalars"], entry["vectors"], entry["textures"]
-    for i, (m, png) in enumerate(zip(maps, files)):
-        if png:
-            tex[f"Map{i}"] = texture(png)
-        vec[f"Stage{i}Xform"] = [m.get("map_u_scale") or 1.0, m.get("map_v_scale") or 1.0,
-                                 m.get("map_u_offset", 0.0), m.get("map_v_offset", 0.0)]
-        for axis, key in (("U", "u"), ("V", "v"), ("R", "rotation")):
-            vec[f"Stage{i}{axis}Anim"] = [m.get(f"{key}_animation_function", 0), m.get(f"{key}_animation_period", 0.0),
-                                          m.get(f"{key}_animation_phase", 0.0), m.get(f"{key}_animation_scale", 0.0)]
-        centre = m.get("rotation_animation_center") or [0.0, 0.0]
-        # A generic map's flags are unfiltered, u-clamped, v-clamped (bits
-        # 0-2); the masters read a chicago map's (clamps at bits 2 and 3).
-        mf = m.get("flags", 0)
-        vec[f"Stage{i}Misc"] = [m.get("map_rotation", 0.0), centre[0], centre[1],
-                                float((mf & 1) | ((mf & 6) << 1))]
-    stages = t["stages"][:7]
-    for s, st in enumerate(stages):
-        packed = lambda kind: [float(st[f"{kind}_input_{x}"] + 32 * st[f"{kind}_input_{x}_mapping"]) for x in "abcd"]
-        vec[f"GenCI{s}"] = packed("color")
-        vec[f"GenAI{s}"] = packed("alpha")
-        vec[f"GenCO{s}"] = [float(st["color_output_ab"] + 16 * st["color_output_ab_function"]),
-                            float(st["color_output_cd"] + 16 * st["color_output_cd_function"]),
-                            float(st["color_output_ab_cd_mux_sum"]), float(st["color_output_mapping"])]
-        vec[f"GenAO{s}"] = [float(st["alpha_output_ab"]), float(st["alpha_output_cd"]),
-                            float(st["alpha_output_ab_cd_mux_sum"]), float(st["alpha_output_mapping"])]
-        vec[f"GenK0{s}"] = argb_to_rgba(st["color0_animation_lower_bound"])
-        vec[f"GenK0Hi{s}"] = argb_to_rgba(st["color0_animation_upper_bound"])
-        vec[f"GenK1{s}"] = argb_to_rgba(st["color1"])
-        vec[f"GenKA{s}"] = [float(st["color0_animation_function"]), st["color0_animation_period"],
-                            float(st["flags"]), 0.0]
-    sc["GenericStages"] = float(len(stages))
-    sc["StageCount"] = float(len(maps))
-    sc["ChicagoFlags"] = float(flags)
-    sc["BlendFunction"] = float(blend)
-    # MCC's generic pixel shader applies no framebuffer fade of its own; a
-    # stage that wants one reads v1.
-    sc["FadeMode"] = 0.0
-    if blend == 2:
-        vec["Tint"] = [2.0, 2.0, 2.0, 1.0]
-    if blend == 7:
-        sc["Premultiply"] = 1.0
-    for k in [k for k, v in tex.items() if not v]:
-        del tex[k]
-    return True
+    return _apply_generic_combiner(entry, t, files, texture)
 
 
 def device(entry, motion, part, mesh, delta):
@@ -1249,10 +1281,6 @@ def main():
 
     lightmap_png = {}
 
-    def staging_source_is_halo2(placement_path):
-        manifest = os.path.join(os.path.dirname(placement_path), "manifest.json")
-        return os.path.exists(manifest) and json.load(open(manifest, encoding="utf-8")).get("source") in ("halo2_mcc", "halo3_mcc")
-
     def texture(png, lightmap=False):
         """The asset name a bitmap imports as, or None if it was not staged."""
         if not png:
@@ -1359,8 +1387,11 @@ def main():
         if cls == "schi" and s.get("h2_plasma"):
             h2_plasma(entry, s["h2_plasma"], texture)
         elif cls in ("schi", "scex"):
-            # MCC's original where the PC port left a chicago stand-in.
-            if not generic(entry, mat_info.get("tag_path") or s.get("tag_path"), texture, textures_dir):
+            # Embedded MCC `sotr` stages first, then external HCEEK `generic`,
+            # else standard `chicago`.
+            if not generic_from_tag(entry, s.get("tag"), texture) and not generic(
+                entry, mat_info.get("tag_path") or s.get("tag_path"), texture, textures_dir
+            ):
                 chicago(entry, s, texture, cube)
             if s.get("h3_plasma"):
                 h3_plasma(entry, s["h3_plasma"], texture)
@@ -1592,6 +1623,8 @@ def main():
                 lbs = refl.get("lightmap_brightness_scale")
                 if lbs is not None and 0.0 <= lbs < 1.0:
                     sc["LightmapReflScale"] = lbs
+                if refl.get("h2_linear_refl"):
+                    sc["H2LinearRefl"] = 1.0
             # A Halo 2 shader with a change colour carries shader_model's
             # terms (`model`); only a placed object has the colour.
             if cls == "soso" or (s.get("model") and halo.get("lightmap_index") == "objects"):
@@ -1686,10 +1719,11 @@ def main():
             for light in e.get("lights", []):
                 for r in (light.get("lens_flare") or {}).get("reflections", []):
                     texture(r.get("bitmap"))
-        # Halo 2's decals (placement `decals`): gen_ce_level.py draws each on
-        # a quad with the transparent alpha master over its bitmap.
-        if staging_source_is_halo2(placement_path):
-            for d in placement_doc.get("decals", []):
+        # Staged decals (Halo 1 / Halo 2 / Halo 3 `placement.decals` carrying a
+        # staged `texture` bitmap): gen_ce_level.py draws each on a quad with
+        # the transparent alpha master over its cooked bitmap.
+        for d in placement_doc.get("decals", []):
+            if d.get("texture"):
                 texture(d.get("texture"))
 
     # lightmap_bake's sun mask (<page 0>_sunmask.png): cooked with the map,

@@ -70,11 +70,31 @@ pub struct Template {
     /// With `alpha_from` not the base: the cut is the base's own alpha times
     /// that role's (both maps cut), not that role's alone.
     pub alpha_combined: bool,
+    /// True only when `name` did not match any known Halo 2 template and hit
+    /// the generic catch-all.
+    pub fallback: bool,
+    /// True when the template is explicitly mapped to its bitmaps/blend mode
+    /// but depends on dynamic character/HUD/shield runtime state that is
+    /// approximated statically in level conversion (tracked honestly in census).
+    pub approximated: bool,
 }
 
 /// A shader template's slot layout, by its name (`tex_bump`, ...).
 pub fn template(name: &str) -> Template {
-    let t = |slots, tiling, transparent, alpha_tested| Template { slots, tiling, transparent, alpha_tested, alpha_from: "base", alpha_combined: false };
+    let t = |slots, tiling, transparent, alpha_tested| Template {
+        slots,
+        tiling,
+        transparent,
+        alpha_tested,
+        alpha_from: "base",
+        alpha_combined: false,
+        fallback: false,
+        approximated: false,
+    };
+    let approx = |slots, tiling, transparent, alpha_tested| Template {
+        approximated: true,
+        ..t(slots, tiling, transparent, alpha_tested)
+    };
     const BUMP_FIRST: &[(&str, usize)] = &[("bump", 0), ("base", 1), ("detail", 2), ("detail2", 3)];
     // tex_bump_detail_blend alone keeps its details' constants first (25
     // shaders on the 24 maps, base always constant 2 at (1, 1)); its
@@ -134,9 +154,45 @@ pub fn template(name: &str) -> Template {
         // more opaque towards grazing; `water_pool` has a 2D reflection map,
         // `water_pool_cube` a cube.
         n if n.starts_with("water_pool") => t(&["ripple", "env", "", "fresnel"], &[], 1, false),
+        // Static ocean / water (`ocean_static`, `ocean_static_opaque_blend`,
+        // `water_static`; verified from shipped `ps_5_0` DXBC):
+        // t0 = wave_bump, t1 = reflection, t2 = ocean/water base, t3 = fresnel.
+        "ocean_static" | "ocean_static_opaque_blend" | "water_static" => {
+            t(&["ripple", "env", "base", "fresnel"], &[], 1, false)
+        }
+        // Alpha-only edge-blend plane (`water_edge_blend`; `drawn = false`).
+        "water_edge_blend" => t(&["mask"], &[], 1, false),
         // Waterfalls (Sanctuary's): min(1, mask x A + mask x B) x C, alpha
         // (A.a + B.a) x mask.a, each map scrolling, alpha blended.
         "waves" => t(&["mask", "base", "base2", "base3"], &[], 1, false),
+        // Opaque PRT / Scarab / lightmap-emissive templates (verified on Turf,
+        // Zanzibar, Containment, Triplicate): slot 0 bump, 1 base, 2 detail,
+        // 3 env (or self_illum + 4 env for `prt_simple_lm_emissive`).
+        "prt_simple" | "prt_scarab" => {
+            t(&["bump", "base", "detail", "env", ""], &[("bump", 0), ("base", 1), ("detail", 3)], 0, false)
+        }
+        "prt_simple_lm_emissive" => t(
+            &["bump", "base", "detail", "self_illum", "env", "", ""],
+            &[("bump", 0), ("base", 1), ("detail", 3), ("self_illum", 5)],
+            0,
+            false,
+        ),
+        // Env-mapped 3-channel self-illumination (`window_residential`,
+        // verified on Triplicate stem remap table): 0 base, 1 detail, 2 env,
+        // 3 self_illum; vc0 detail, vc1 base, vc7 self_illum; pc8/9/10 glow.
+        "tex_env_3_channel_illum" => {
+            t(&["base", "detail", "env", "self_illum"], &[("detail", 0), ("base", 1), ("self_illum", 7)], 0, false)
+        }
+        // Multiplayer CTF flag emblem (`lightmap_emblem_flag`): bump, background, foreground.
+        "emblem_flag" => approx(&["bump", "base", "detail"], BUMP_FIRST, 0, false),
+        // Opaque active-camo character shader (`bloom_zero`, `active_camo_opaque`).
+        "active_camo_opaque" => approx(&["bump", "self_illum"], &[], 0, false),
+        // Sniper rifle scope camera screen: slot 3 holds `sniper_rifle_scope_view`.
+        "scope" => approx(&["", "", "", "base"], &[], 0, false),
+        // Alpha-tested debris/foliage particle models (`particle_alphatest` DXBC).
+        "particle_alpha_test" => t(&["base"], &[], 0, true),
+        // Disabled render-layer pass (`texaccum_disabled`; `drawn = false`).
+        "render_layer_disabled" => t(&["bump", "", "base"], &[], 0, false),
         n if n.starts_with("tex_bump_illum") => t(&["bump", "base", "detail", "self_illum"], BUMP_FIRST, 0, false),
         n if n.starts_with("tex_bump_env_illum_3_channel") => {
             t(&["bump", "base", "detail", "", "self_illum"], BUMP_FIRST, 0, false)
@@ -185,9 +241,35 @@ pub fn template(name: &str) -> Template {
         // Through the alpha catch-all, the reflection cube in slot 0 was
         // drawn as a picture: a dark sheet filling Turf's stairwell door.
         "two_alpha_env_illum" | "two_alpha_env_detail" => t(&["env", "mask", "base", "self_illum", ""], &[], 1, false),
+        // DXBC (`roadsign_glass_newmombasa_0.asm`): t0 = env cube, t1 = mask,
+        // t2 = self_illum * cb0[3], t3 = base * cb0[2].
+        "roadsign_glass_newmombasa" => t(&["env", "mask", "self_illum", "base", ""], &[], 1, false),
         // Plasma: two scrolling noise maps banded against each other, through
         // the mask's alpha, added to the frame.
-        "plasma_alpha" => t(&["noise_a", "noise_b", "mask"], &[], 4, false),
+        "plasma_alpha" | "plasma_light_gel" => t(&["noise_a", "noise_b", "mask"], &[], 4, false),
+        "particle_plasma" => t(&["noise_a", "noise_b"], &[], 4, false),
+        "plasma_mask_offset" => approx(&["noise_a", "noise_b", "base", "mask"], &[], 4, false),
+        "plasma_shield" | "plasma_shield_change_color" | "overshield" => {
+            approx(&["noise_a", "noise_b"], &[], 4, false)
+        }
+        // Weapon/HUD overlay meters and emblems (verified on shared.map DXBC).
+        "meter_active_camo" => approx(&["base", "mask"], &[], 1, false),
+        "emblem_overlay_simple" => t(&["base"], &[], 1, false),
+        "waypoint_emblem" => approx(&["base", "detail"], &[], 1, false),
+        // Constant-color 2D HUD widget / meter shaders (0 bitmaps; `drawn = false`).
+        "ammo_meter"
+        | "dashlight_generic"
+        | "player_training"
+        | "shield_test"
+        | "text_flash"
+        | "waypoint_arrow"
+        | "waypoint_arrow_meter"
+        | "waypoint_icon_meter"
+        | "widget_gradient_flash"
+        | "widget_legacy_meter"
+        | "widget_meter_custom"
+        | "widget_simple_custom"
+        | "widget_simple_flash" => t(&[], &[], 1, false),
         // "two plus two": the mask and two tiled, scrolling layers multiplied
         // together and alpha blended (the sky's cloud banks, the containment
         // gas); the compiled shader is a product, whatever the name says. The
@@ -237,7 +319,7 @@ pub fn template(name: &str) -> Template {
         "decorator_decal_paint" | "decorator_decal_paint_multiply" => t(&["base"], &[], 1, false),
         n if n.contains("alpha") && !n.contains("alpha_test") => t(&["base"], &[], 1, false),
         // Anything else: the runtime properties' diffuse map, opaque.
-        _ => t(&[], &[], 0, false),
+        _ => Template { fallback: true, ..t(&[], &[], 0, false) },
     };
     // Every opaque alpha-test variant (tex_bump_env_alpha_test, ...) cuts out
     // on the base map's alpha, whatever family its slots follow.
@@ -736,6 +818,11 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
     if template_name == "tex_bump_illum_3_channel" && role_is_set(&roles, "self_illum") {
         let c = |i: usize| pixel.get(i).map(|c| vec![c[0], c[1], c[2]]).unwrap_or(vec![0.0; 3]);
         glow_channels = json!([{"on": c(4)}, {"on": c(6)}, {"on": [0.0, 0.0, 0.0], "off": c(7)}]);
+    } else if template_name == "tex_env_3_channel_illum" && role_is_set(&roles, "self_illum") {
+        // Verified from `tex_env_3_channel_illum` stem remap table (Triplicate):
+        // pass constants 0x83/0x84/0x85 map to shader pixel constants 8, 9, 10.
+        let c = |i: usize| pixel.get(i).map(|c| vec![c[0], c[1], c[2]]).unwrap_or(vec![0.0; 3]);
+        glow_channels = json!([{"on": c(8)}, {"on": c(9)}, {"on": [0.0, 0.0, 0.0], "off": c(10)}]);
     }
     if let Some(t) = tags.get("plasma") {
         let c = |i: usize| pixel.get(i).map(|c| vec![c[0], c[1], c[2]]).unwrap_or(vec![0.0; 3]);
@@ -758,7 +845,10 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
     let key = sanitize(shader.name());
     let base = role("base");
     let mut unlit = false;
-    let glass = template_name.contains("one_alpha_env") || template_name == "two_alpha_env_illum" || template_name == "two_alpha_env_detail";
+    let glass = template_name.contains("one_alpha_env")
+        || template_name == "two_alpha_env_illum"
+        || template_name == "two_alpha_env_detail"
+        || template_name == "roadsign_glass_newmombasa";
     let (class, alpha_mode, double_sided, base, summary) = if glass && !template_name.starts_with("sky_") {
         // Glass (one_alpha_env, one_alpha_env_illum; the compiled MCC shader
         // read back): colour = base.rgb * albedo tint * base.a + cube(R) *
@@ -793,6 +883,36 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
             },
         });
         ("sgla", "BLEND", false, tinted, s)
+    } else if template_name.starts_with("water_pool")
+        || matches!(template_name.as_str(), "ocean_static" | "ocean_static_opaque_blend" | "water_static")
+    {
+        // Water as CE's own (`shader_transparent_water`, `M_CE_Water` +
+        // `M_CE_WaterBackground`): `flags & 1` enables base-alpha reflection
+        // masking (`M_CE_Water`), `flags & 2` emits `M_CE_WaterBackground`
+        // (`merge_ce_scene.py:1402`) so `ocean_static`'s `base_map` RGB draws
+        // beneath the rippled Fresnel reflection even when no cubemap is bound.
+        let ripples = [(0.6, 0.0, 0.04, 4), (0.4, 1.2, 0.06, 7)].map(|(c, angle, v, repeats)| {
+            json!({"contribution_factor": c, "animation_angle": angle, "animation_velocity": v,
+                   "map_repeats": repeats, "map_index": 0, "map_offset": [0.0, 0.0]})
+        });
+        let water_base = role("base");
+        let water_flags = (if cube_faces.is_some() { 1 } else { 0 }) | (if water_base.is_some() { 2 } else { 0 });
+        let w = json!({
+            "tag_path": shader.name(), "shader_class": "swat", "h2_template": template_name,
+            "base_map": water_base, "fogged": true,
+            "tag": {
+                "flags": water_flags,
+                "base_map": {"file": water_base},
+                "reflection_map": cube_faces.as_ref().map(|f| json!({"faces": f})),
+                "view_perpendicular_brightness": 0.0, "view_parallel_brightness": 0.72,
+                "view_perpendicular_tint_color": [1.0, 1.0, 1.0], "view_parallel_tint_color": [1.0, 1.0, 1.0],
+                "ripple_animation_angle": 0.0, "ripple_animation_velocity": 0.0, "ripple_scale": 1.0,
+                "ripple_mipmap_levels": 1, "ripples": ripples,
+                "ripple_map_files": {"0": {"file": role("ripple")}},
+            },
+        });
+        return Shader { key, class: "swat", alpha_mode: "BLEND", double_sided: true, base: water_base, base_scale,
+                        unlit, drawn: true, summary: w };
     } else if tpl.transparent > 0 {
         let blend = (tpl.transparent - 1) as i64;
         let stem = root.tagref(0x00).and_then(|r| cache.follow(r));
@@ -881,38 +1001,67 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
             let maps = vec![map(role("base"), bitmap_of("base"), 4), map(role("base2"), bitmap_of("base2"), 2), mask,
                             map(role("base3"), bitmap_of("base3"), 0)];
             (maps, role("base"), true)
-        } else if template_name.starts_with("water_pool") {
-            // The reflection as CE's first-map cube along the reflected eye
-            // vector, alpha blended and faded towards the normal
-            // (`framebuffer_fade_mode` 1) as the fresnel term does.
-            let maps = vec![json!({"map": {"file": Value::Null, "faces": cube_faces.clone()},
-                                   "color_function": 0, "alpha_function": 0,
-                                   "map_u_scale": 1.0, "map_v_scale": 1.0})];
-            (maps, None, true)
-        } else if template_name == "plasma_alpha" {
-            // noise A * noise B * the mask's alpha, added to the frame, in
-            // the colour the compiled shader's bands average to
-            // (`plasma_tint`), baked into noise A.
-            // The shader samples noise A's blue and noise B's red.
+        } else if template_name == "plasma_alpha" || template_name == "particle_plasma" {
+            // noise A * noise B (* mask.a for plasma_alpha), added to the frame,
+            // in the colour the compiled shader's bands average to (`plasma_tint`),
+            // baked into noise A. Both `plasma_alpha_1.asm` and `particle_plasma_1.asm`
+            // sample noise A's blue and noise B's red with identical 3-band constants.
             let hist = |r: &str, channel: usize| tags.get(r).and_then(|t| histogram(cache, t, channel));
             let tint = plasma_tint(&pixel, hist("noise_a", 2).as_ref(), hist("noise_b", 0).as_ref());
             let a = tags.get("noise_a").and_then(|t| tex.stage_with(cache, t, 0, dir, notes, tint, &tint_suffix(tint)));
-            let mut noise_b = map(role("noise_b"), bitmap_of("noise_b"), 2);
-            noise_b["flags"] = json!(2);
-            let maps = vec![map(a.clone(), bitmap_of("noise_a"), 2), noise_b, map(role("mask"), bitmap_of("mask"), 0)];
-            // The compiled shader as it is (docs/h2_cache_format.md): the
-            // raw maps with their transforms and scrolls, pixel constants 0,
-            // 1 and 3 and 2's alpha.
-            let pm = |r: &str| {
-                let (xform, scroll) = plasma_map(&map(role(r), bitmap_of(r), 0));
-                json!({"file": role(r), "xform": xform, "scroll": scroll})
+            let is_plasma_alpha = template_name == "plasma_alpha";
+            let mut noise_b = map(role("noise_b"), bitmap_of("noise_b"), if is_plasma_alpha { 2 } else { 0 });
+            if is_plasma_alpha {
+                noise_b["flags"] = json!(2);
+            }
+            let mut maps = vec![map(a.clone(), bitmap_of("noise_a"), 2), noise_b];
+            if is_plasma_alpha {
+                maps.push(map(role("mask"), bitmap_of("mask"), 0));
+                let pm = |r: &str| {
+                    let (xform, scroll) = plasma_map(&map(role(r), bitmap_of(r), 0));
+                    json!({"file": role(r), "xform": xform, "scroll": scroll})
+                };
+                let c = |i: usize| pixel.get(i).map(|c| [c[0], c[1], c[2]]).unwrap_or([0.0; 3]);
+                plasma = Some(json!({
+                    "noise_a": pm("noise_a"), "noise_b": pm("noise_b"), "mask": pm("mask"),
+                    "color0": c(0), "color1": c(1), "color3": c(3), "fade": pixel.get(2).map(|c| c[3]).unwrap_or(0.0),
+                }));
+            }
+            (maps, a.or(base), true)
+        } else if matches!(
+            template_name.as_str(),
+            "plasma_light_gel" | "plasma_mask_offset" | "plasma_shield" | "plasma_shield_change_color" | "overshield"
+        ) {
+            // `plasma_light_gel_0.asm`: `t2.rgb * band(t0.b, t1.r)` (no cb0 tints).
+            // `plasma_mask_offset` / `plasma_shield*` / `overshield`: wire all staged
+            // roles into the chicago multiply chain without dropping any bitmaps.
+            let role_order: &[&str] = match template_name.as_str() {
+                "plasma_light_gel" => &["noise_a", "noise_b", "mask"],
+                "plasma_mask_offset" => &["noise_a", "noise_b", "base", "mask"],
+                _ => &["noise_a", "noise_b"],
             };
-            let c = |i: usize| pixel.get(i).map(|c| [c[0], c[1], c[2]]).unwrap_or([0.0; 3]);
-            plasma = Some(json!({
-                "noise_a": pm("noise_a"), "noise_b": pm("noise_b"), "mask": pm("mask"),
-                "color0": c(0), "color1": c(1), "color3": c(3), "fade": pixel.get(2).map(|c| c[3]).unwrap_or(0.0),
-            }));
-            (maps, a, true)
+            let active: Vec<(&str, String)> = role_order
+                .iter()
+                .filter_map(|&r| role(r).map(|f| (r, f)))
+                .collect();
+            let n = active.len();
+            let maps: Vec<Value> = active
+                .iter()
+                .enumerate()
+                .map(|(idx, (r, f))| map(Some(f.clone()), bitmap_of(r), if idx + 1 < n { 2 } else { 0 }))
+                .collect();
+            let first_file = active.first().map(|(_, f)| f.clone()).or(base);
+            (maps, first_file, true)
+        } else if template_name == "meter_active_camo" || template_name == "waypoint_emblem" {
+            let second_role = if template_name == "meter_active_camo" { "mask" } else { "detail" };
+            let mut maps = Vec::new();
+            if let Some(b) = role("base") {
+                maps.push(map(Some(b), bitmap_of("base"), if role(second_role).is_some() { 2 } else { 0 }));
+            }
+            if let Some(s) = role(second_role) {
+                maps.push(map(Some(s), bitmap_of(second_role), 0));
+            }
+            (maps, role("base"), true)
         } else {
             // The sky's layers: the base, tinted by the albedo tint (pixel
             // constant 1), blended by its alpha. one_add_illum's compiled
@@ -973,37 +1122,6 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
         }
         if fade_mode > 0 {
             s["tag"]["framebuffer_fade_mode"] = json!(fade_mode);
-        }
-        if template_name.starts_with("water_pool") {
-            // Water as CE's own (shader_transparent_water, M_CE_Water): the
-            // reflection along the rippled normal, added into the frame,
-            // weighted from the perpendicular brightness looking straight
-            // down to the parallel one at a grazing angle (flag 0, base map
-            // alpha modulates reflection, over the master's white base).
-            // Halo 2 mixes the frame behind with the reflection by its
-            // fresnel map's alpha, 0 straight down to 0.72 at the edge; the
-            // ripple map (bitmap 0) is a normal map as CE's ripples are.
-            // Drawn as a chicago cube blended over the frame, the creek was
-            // an unmoving glossy picture of the reflection map.
-            let ripples = [(0.6, 0.0, 0.04, 4), (0.4, 1.2, 0.06, 7)].map(|(c, angle, v, repeats)| {
-                json!({"contribution_factor": c, "animation_angle": angle, "animation_velocity": v,
-                       "map_repeats": repeats, "map_index": 0, "map_offset": [0.0, 0.0]})
-            });
-            let w = json!({
-                "tag_path": shader.name(), "shader_class": "swat", "h2_template": template_name,
-                "base_map": Value::Null, "fogged": true,
-                "tag": {
-                    "flags": 1,
-                    "reflection_map": cube_faces.as_ref().map(|f| json!({"faces": f})),
-                    "view_perpendicular_brightness": 0.0, "view_parallel_brightness": 0.72,
-                    "view_perpendicular_tint_color": [1.0, 1.0, 1.0], "view_parallel_tint_color": [1.0, 1.0, 1.0],
-                    "ripple_animation_angle": 0.0, "ripple_animation_velocity": 0.0, "ripple_scale": 1.0,
-                    "ripple_mipmap_levels": 1, "ripples": ripples,
-                    "ripple_map_files": {"0": {"file": role("ripple")}},
-                },
-            });
-            return Shader { key, class: "swat", alpha_mode: "BLEND", double_sided: true, base: None, base_scale,
-                            unlit, drawn: true, summary: w };
         }
         ("schi", "BLEND", two_sided, base, s)
     } else {
@@ -1096,7 +1214,7 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
                 "micro": Value::Null, "micro_scale": 1.0, "micro_function": 0,
             },
             "bump": {"map": bump, "scale": bump_scale},
-            "self_illum": {"map": role("self_illum"), "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": glow_channels},
+            "self_illum": {"map": role("self_illum"), "map_scale": self_illum_map_scale(&tpl, &constants, base_scale), "on_color": [1.0, 1.0, 1.0], "channels": glow_channels},
             "specular": {"flags": 0, "brightness": 0.0},
         });
         let mut s = s;
@@ -1157,17 +1275,34 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
                 s["self_illum"]["channels"] = json!([g]);
             }
         }
-        if template_name.contains("env") {
+        if template_name.contains("env") || template_name.starts_with("prt_") {
             if let Some(r) = env_reflection(cache, &shader, post, &pixel, dir, tex, notes) {
                 s["reflection"] = r;
             }
         }
         ("shad", if tpl.alpha_tested { "MASK" } else { "OPAQUE" }, false, base, s)
     };
-    // water_edge_blend's compiled pass writes its map's alpha with colour
-    // writes masked to alpha (D3DRS_COLORWRITEENABLE 0x8): Zanzibar's flat
-    // plane at sea level fading the infinite water, drawn white without it.
-    let drawn = template_name != "water_edge_blend";
+    // water_edge_blend writes only alpha (D3DRS_COLORWRITEENABLE 0x8);
+    // render_layer_disabled skips color output; 2D HUD widget templates have
+    // no world-geometry color pass.
+    let drawn = !matches!(
+        template_name.as_str(),
+        "water_edge_blend"
+            | "render_layer_disabled"
+            | "ammo_meter"
+            | "dashlight_generic"
+            | "player_training"
+            | "shield_test"
+            | "text_flash"
+            | "waypoint_arrow"
+            | "waypoint_arrow_meter"
+            | "waypoint_icon_meter"
+            | "widget_gradient_flash"
+            | "widget_legacy_meter"
+            | "widget_meter_custom"
+            | "widget_simple_custom"
+            | "widget_simple_flash"
+    );
     Shader { key, class, alpha_mode, double_sided, base, base_scale, unlit, drawn, summary }
 }
 
@@ -1399,8 +1534,31 @@ fn env_reflection(
             "cube_map": faces, "type": 1,
             "perp_brightness": perp, "para_brightness": para,
             "lightmap_brightness_scale": 0.0,
+            // DXBC-proven (`lightmap_tex_env`, lines 91-101): linear `N.V` blend and
+            // `saturate(dot(lm_raw, 0.752941))` pre-double lightmap luma mask, applied as
+            // `0.376471` (`0.752941 / 2.0`) on pre-doubled (`LIGHTMAP_GAIN = 2.0`) staged lightmaps.
+            "h2_linear_refl": true,
         })
     })
+}
+
+/// Relative `SelfIllumScale` against `TEXCOORD_0` (which already bakes `base_scale`).
+/// Only templates whose `tpl.tiling` explicitly names `"self_illum"` carry an
+/// independent self-illum UV scale (`prt_simple_lm_emissive`, `tex_env_3_channel_illum`,
+/// `tex_illum`); all other self-illum templates sample at `base_scale`, so their
+/// relative scale is `1.0`.
+fn self_illum_map_scale(tpl: &Template, constants: &[[f32; 4]], base_scale: [f32; 2]) -> f32 {
+    if let Some(&(_, idx)) = tpl.tiling.iter().find(|(n, _)| *n == "self_illum") {
+        if let Some(c) = constants.get(idx) {
+            let s = if c[0].is_finite() && c[0] != 0.0 { c[0] } else { 1.0 };
+            let b = if base_scale[0].is_finite() && base_scale[0] != 0.0 { base_scale[0] } else { 1.0 };
+            let ratio = s / b;
+            if ratio.is_finite() && ratio > 0.0 {
+                return ratio;
+            }
+        }
+    }
+    1.0
 }
 
 /// An env template's reflection constants among its pixel constants:
@@ -2660,5 +2818,86 @@ mod tests {
     fn the_axis_swap_is_a_rotation() {
         let (x, y, z) = (to_gltf([1.0, 0.0, 0.0]), to_gltf([0.0, 1.0, 0.0]), to_gltf([0.0, 0.0, 1.0]));
         assert_eq!(cross(x, y), z);
+    }
+
+    /// All 36 Halo 2 templates discovered across the 26 MCC maps (incl. `shared.map`)
+    /// match explicitly (`fallback == false`) with DXBC-proven slot layouts, while
+    /// unknown template names still flag `fallback == true`.
+    #[test]
+    fn all_36_batch3_h2_templates_match_explicitly() {
+        let all_36 = [
+            "active_camo_opaque",
+            "ammo_meter",
+            "dashlight_generic",
+            "emblem_flag",
+            "emblem_overlay_simple",
+            "meter_active_camo",
+            "ocean_static",
+            "ocean_static_opaque_blend",
+            "overshield",
+            "particle_alpha_test",
+            "particle_plasma",
+            "plasma_light_gel",
+            "plasma_mask_offset",
+            "plasma_shield",
+            "plasma_shield_change_color",
+            "player_training",
+            "prt_scarab",
+            "prt_simple",
+            "prt_simple_lm_emissive",
+            "render_layer_disabled",
+            "roadsign_glass_newmombasa",
+            "scope",
+            "shield_test",
+            "tex_env_3_channel_illum",
+            "text_flash",
+            "water_edge_blend",
+            "water_static",
+            "waypoint_arrow",
+            "waypoint_arrow_meter",
+            "waypoint_emblem",
+            "waypoint_icon_meter",
+            "widget_gradient_flash",
+            "widget_legacy_meter",
+            "widget_meter_custom",
+            "widget_simple_custom",
+            "widget_simple_flash",
+        ];
+        for name in all_36 {
+            assert!(!template(name).fallback, "template {name} unexpectedly fell back");
+        }
+        assert!(template("nonexistent_custom_template_xyz").fallback);
+        assert_eq!(template("tex_env_3_channel_illum").slots, &["base", "detail", "env", "self_illum"]);
+        assert_eq!(template("prt_simple_lm_emissive").slots[3], "self_illum");
+        assert_eq!(template("ocean_static").slots, &["ripple", "env", "base", "fresnel"]);
+        assert_eq!(template("roadsign_glass_newmombasa").slots, &["env", "mask", "self_illum", "base", ""]);
+        assert!(template("particle_alpha_test").alpha_tested);
+        assert_eq!(template("scope").slots[3], "base");
+        assert_eq!(template("plasma_mask_offset").transparent, 4);
+        assert!(template("plasma_mask_offset").approximated);
+        assert!(template("plasma_shield").approximated);
+        assert!(!template("prt_simple").approximated);
+        assert!(!template("tex_env_3_channel_illum").approximated);
+        assert!(!template("ocean_static").approximated);
+        assert!(!template("particle_plasma").approximated);
+    }
+
+    #[test]
+    fn self_illum_map_scale_respects_explicit_tiling() {
+        let mut vc = vec![[1.0f32, 1.0, 0.0, 0.0]; 10];
+        vc[1] = [0.5, 0.5, 0.0, 0.0];
+        vc[5] = [4.0, 4.0, 0.0, 0.0];
+        vc[7] = [6.0, 6.0, 0.0, 0.0];
+        // Templates without explicit `"self_illum"` tiling share `base_scale` -> ratio 1.0.
+        assert_eq!(self_illum_map_scale(&template("tex_bump_illum"), &vc, [4.0, 4.0]), 1.0);
+        assert_eq!(self_illum_map_scale(&template("tex_bump_env_illum"), &vc, [2.0, 2.0]), 1.0);
+        // Templates with explicit `"self_illum"` tiling divide by `base_scale[0]`.
+        assert_eq!(self_illum_map_scale(&template("tex_env_3_channel_illum"), &vc, [2.0, 2.0]), 3.0);
+        assert_eq!(self_illum_map_scale(&template("prt_simple_lm_emissive"), &vc, [2.0, 2.0]), 2.0);
+        assert_eq!(self_illum_map_scale(&template("tex_illum"), &vc, [2.0, 2.0]), 0.25);
+        // Non-finite / non-positive inputs safely fall back to 1.0.
+        vc[7] = [f32::NAN, 1.0, 0.0, 0.0];
+        assert_eq!(self_illum_map_scale(&template("tex_env_3_channel_illum"), &vc, [2.0, 2.0]), 0.5);
+        assert_eq!(self_illum_map_scale(&template("tex_env_3_channel_illum"), &vc, [f32::INFINITY, 1.0]), 1.0);
     }
 }
