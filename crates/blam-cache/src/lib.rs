@@ -8,14 +8,18 @@
 //!
 //! - Halo 1 (PC and Custom Edition builds): HalcyonRing's halo2ue exporter.
 //! - Halo 2 (MCC): this crate's [`h2::stage`].
-//! - Halo 3 (MCC): not staged yet; [`h3`] reads the container and resources.
+//! - Halo 3 (MCC): this crate's [`h3::stage`].
 //!
 //! [`detect`] tells the games apart from the header, so `mjolnir cache info`
-//! can route a map before anything else reads it.
+//! can route a map before anything else reads it. [`ir`] provides the
+//! cross-game typed dual-path intermediate representation (`stage_ir.json`),
+//! verified MCC header/capability profiles (Halo 1 through Halo 4 and H2A MP),
+//! and staging contract validation (docs/mcc_engine_deltas.md).
 
 pub mod detect;
 pub mod h2;
 pub mod h3;
+pub mod ir;
 
 use std::path::PathBuf;
 
