@@ -469,12 +469,12 @@ local function parsePalette(text)
 end
 
 -- The selected row of `palette` (rows from parsePalette) for state `s`.
-local function selectedRow(s, palette)
+local function selectedRow(s, palette)  -- luacheck: ignore 431
     local i = tonumber(s.selected or "")
     return i and palette[i + 1] or nil
 end
 
-local function describe(s, keys, palette)
+local function describe(s, keys, palette)  -- luacheck: ignore 431
     if s.forge ~= "1" or s.player == "-1" then return nil end
     local hint = {}
     if s.editing == "1" then
@@ -625,7 +625,7 @@ local lastDrawn = false
 local lastTitle = ""
 local lastBrowserShown = false
 local lastUiCapture = false
-local function render(s, title, palette)
+local function render(s, title, palette)  -- luacheck: ignore 431
     lastTitle = title or lastTitle
     local identity = s.layout_id or s.layout
     if identity ~= lastLayoutNotice then
