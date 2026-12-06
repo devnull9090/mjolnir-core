@@ -1,0 +1,118 @@
+-- Offline pure Lua 5.4 coverage: lua tools/tests/test_niagara_fx.lua
+local NiagaraFx = dofile("mods/MJOLNIRLevelLoader/Scripts/niagara_fx.lua")
+
+local presets = {
+    "NS_CE_Waterfall",
+    "NS_CE_Steam",
+    "NS_CE_Sparks",
+    "NS_CE_TeleporterBeam",
+    "NS_CE_EnergyRibbon",
+    "NS_CE_LensFlare",
+    "NS_CE_Explosion",
+}
+
+for _, preset in ipairs(presets) do
+    assert(NiagaraFx.TEMPLATES[preset], "missing preset " .. preset)
+end
+
+local function makeMockApi()
+    local calls = { loaded = {}, spawned = {} }
+    local api = {}
+    function api.LoadAsset(path)
+        calls.loaded[#calls.loaded + 1] = path
+        return { asset = path }
+    end
+    function api.SpawnSystemAtLocation(world, system, pos, rot, scale, autoDestroy, autoActivate)
+        local comp = {
+            world = world,
+            system = system,
+            pos = pos,
+            rot = rot,
+            scale = scale,
+            autoDestroy = autoDestroy,
+            autoActivate = autoActivate,
+            floats = {},
+            colors = {},
+            vecs = {},
+            destroyed = false,
+            deactivated = false,
+        }
+        function comp:SetVariableFloat(name, value) self.floats[name] = value end
+        function comp:SetVariableLinearColor(name, value) self.colors[name] = value end
+        function comp:SetVariableVec3(name, value) self.vecs[name] = value end
+        function comp:Deactivate() self.deactivated = true end
+        function comp:DestroyComponent() self.destroyed = true end
+        calls.spawned[#calls.spawned + 1] = comp
+        return comp
+    end
+    return api, calls
+end
+
+-- Build specs for all 7 canonical templates
+local specs = {}
+for i, preset in ipairs(presets) do
+    specs[#specs + 1] = {
+        id = "fx_" .. i,
+        template = preset,
+        position_cm = { i * 100.0, -50.0, 250.0 },
+        rotation_deg = { 0.0, i * 15.0, 0.0 },
+        scale = { 1.0, 1.0, 1.5 },
+        params = {
+            Color = { 0.3, 0.7, 1.0, 0.9 },
+            SpawnRate = 40.0 + i,
+            Lifetime = 1.5,
+            SpriteScale = 1.25,
+            VelocityScale = 1.4,
+            EmissiveBoost = 3.0,
+        },
+    }
+end
+
+-- Invalid specs must be rejected cleanly without throwing
+local badNaN = {
+    id = "bad_nan",
+    template = "NS_CE_Steam",
+    position_cm = { 0 / 0, 0, 0 },
+}
+local badPath = {
+    id = "bad_path",
+    system_asset = "/Game/MJOLNIR/VFX/../../Evil",
+    position_cm = { 0, 0, 0 },
+}
+local badNegParam = {
+    id = "bad_rate",
+    template = "NS_CE_Sparks",
+    position_cm = { 10, 20, 30 },
+    params = { SpawnRate = -5.0 },
+}
+
+assert(not NiagaraFx.validateSpec(badNaN))
+assert(not NiagaraFx.validateSpec(badPath))
+assert(not NiagaraFx.validateSpec(badNegParam))
+
+local allSpecs = {}
+for _, s in ipairs(specs) do allSpecs[#allSpecs + 1] = s end
+allSpecs[#allSpecs + 1] = badNaN
+allSpecs[#allSpecs + 1] = badPath
+allSpecs[#allSpecs + 1] = badNegParam
+
+local api, calls = makeMockApi()
+local result = NiagaraFx.spawnEmitters({ name = "MockWorld" }, allSpecs, api)
+assert(#result.spawned == #presets, "expected all 7 presets spawned")
+assert(#result.skipped == 3, "expected 3 invalid specs skipped")
+assert(#calls.loaded == #presets)
+
+local first = result.spawned[1].component
+assert(first.floats["User.SpawnRate"] == 41.0)
+assert(first.floats["User.Lifetime"] == 1.5)
+assert(first.floats["User.SpriteScale"] == 1.25)
+assert(first.floats["User.VelocityScale"] == 1.4)
+assert(first.floats["User.EmissiveBoost"] == 3.0)
+assert(math.abs(first.colors["User.Color"].B - 1.0) < 1e-6)
+assert(first.vecs["User.Scale"].Z == 1.5)
+
+local cleaned = NiagaraFx.cleanup(result)
+assert(cleaned == #presets)
+assert(first.deactivated and first.destroyed)
+
+print("test_niagara_fx: ok")

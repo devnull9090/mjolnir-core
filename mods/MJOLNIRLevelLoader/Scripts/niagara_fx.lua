@@ -1,0 +1,248 @@
+-- Parametric UE5 Niagara VFX runtime module for MJOLNIRLevelLoader.
+-- Pure Lua 5.4 module with zero hard UE4SS/UE5 global dependencies so offline
+-- tests (`lua tools/tests/test_niagara_fx.lua`) validate every path deterministically.
+
+local NiagaraFx = {}
+
+NiagaraFx.TEMPLATES = {
+    NS_CE_Waterfall = "/Game/MJOLNIR/VFX/NS_CE_Waterfall.NS_CE_Waterfall",
+    NS_CE_Steam = "/Game/MJOLNIR/VFX/NS_CE_Steam.NS_CE_Steam",
+    NS_CE_Sparks = "/Game/MJOLNIR/VFX/NS_CE_Sparks.NS_CE_Sparks",
+    NS_CE_TeleporterBeam = "/Game/MJOLNIR/VFX/NS_CE_TeleporterBeam.NS_CE_TeleporterBeam",
+    NS_CE_EnergyRibbon = "/Game/MJOLNIR/VFX/NS_CE_EnergyRibbon.NS_CE_EnergyRibbon",
+    NS_CE_LensFlare = "/Game/MJOLNIR/VFX/NS_CE_LensFlare.NS_CE_LensFlare",
+    NS_CE_Explosion = "/Game/MJOLNIR/VFX/NS_CE_Explosion.NS_CE_Explosion",
+}
+
+local function isFinite(n)
+    return type(n) == "number" and n == n and math.abs(n) < math.huge
+end
+
+local function clamp(n, lo, hi)
+    if not isFinite(n) then return lo end
+    if n < lo then return lo end
+    if n > hi then return hi end
+    return n
+end
+
+local function isVec3(v)
+    if type(v) ~= "table" then return false end
+    if v.X ~= nil and v.Y ~= nil and v.Z ~= nil then
+        return isFinite(v.X) and isFinite(v.Y) and isFinite(v.Z)
+    end
+    return #v == 3 and isFinite(v[1]) and isFinite(v[2]) and isFinite(v[3])
+end
+
+local function toVecTable(v)
+    if v.X ~= nil then
+        return { X = v.X, Y = v.Y, Z = v.Z }
+    end
+    return { X = v[1], Y = v[2], Z = v[3] }
+end
+
+local function toRotTable(r)
+    if type(r) ~= "table" then
+        return { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 }
+    end
+    if r.Pitch ~= nil then
+        return {
+            Pitch = isFinite(r.Pitch) and r.Pitch or 0.0,
+            Yaw = isFinite(r.Yaw) and r.Yaw or 0.0,
+            Roll = isFinite(r.Roll) and r.Roll or 0.0,
+        }
+    end
+    return {
+        Pitch = isFinite(r[1]) and r[1] or 0.0,
+        Yaw = isFinite(r[2]) and r[2] or 0.0,
+        Roll = isFinite(r[3]) and r[3] or 0.0,
+    }
+end
+
+local function isValidAssetPath(path)
+    return type(path) == "string"
+        and path:match("^/Game/[%w_/%.-]+$") ~= nil
+        and not path:find("..", 1, true)
+end
+
+--- Resolve template asset path from `spec.system_asset` or `spec.template`.
+function NiagaraFx.resolveAsset(spec)
+    if type(spec) ~= "table" then return nil end
+    if type(spec.template) == "string" and NiagaraFx.TEMPLATES[spec.template] then
+        if spec.system_asset == nil or spec.system_asset == NiagaraFx.TEMPLATES[spec.template] then
+            return NiagaraFx.TEMPLATES[spec.template]
+        end
+    end
+    if isValidAssetPath(spec.system_asset) then
+        return spec.system_asset
+    end
+    if type(spec.template) == "string" then
+        return NiagaraFx.TEMPLATES[spec.template]
+    end
+    return nil
+end
+
+--- Validate a Niagara emitter spawn spec before spawning.
+function NiagaraFx.validateSpec(spec)
+    if type(spec) ~= "table" then
+        return false, "spec must be a table"
+    end
+    local asset = NiagaraFx.resolveAsset(spec)
+    if not asset then
+        return false, "unknown or invalid Niagara template/asset"
+    end
+    local pos = spec.position_cm or spec.position
+    if not isVec3(pos) then
+        return false, "invalid position_cm"
+    end
+    if spec.scale ~= nil and not isVec3(spec.scale) then
+        return false, "invalid scale"
+    end
+    if spec.params ~= nil then
+        if type(spec.params) ~= "table" then
+            return false, "params must be a table"
+        end
+        for _, key in ipairs({ "SpawnRate", "Lifetime", "SpriteScale", "VelocityScale", "EmissiveBoost" }) do
+            local val = spec.params[key]
+            if val ~= nil and (not isFinite(val) or val < 0) then
+                return false, "invalid parameter " .. key
+            end
+        end
+        if spec.params.Color ~= nil then
+            local c = spec.params.Color
+            if type(c) ~= "table" or #c < 3 then
+                return false, "invalid Color parameter"
+            end
+            for i = 1, math.min(#c, 4) do
+                if not isFinite(c[i]) or c[i] < 0 then
+                    return false, "non-finite or negative Color channel"
+                end
+            end
+        end
+    end
+    return true, nil
+end
+
+--- Apply scalar, linear color, and vector parameters onto a spawned Niagara component.
+function NiagaraFx.applyParameters(component, params, scale)
+    if not component or type(params) ~= "table" then return 0 end
+    local applied = 0
+
+    local floatKeys = {
+        { key = "SpawnRate", user = "User.SpawnRate", lo = 0.0, hi = 5000.0 },
+        { key = "Lifetime", user = "User.Lifetime", lo = 0.05, hi = 60.0 },
+        { key = "SpriteScale", user = "User.SpriteScale", lo = 0.05, hi = 100.0 },
+        { key = "VelocityScale", user = "User.VelocityScale", lo = 0.0, hi = 100.0 },
+        { key = "EmissiveBoost", user = "User.EmissiveBoost", lo = 0.0, hi = 100.0 },
+    }
+    for _, item in ipairs(floatKeys) do
+        local v = params[item.key]
+        if isFinite(v) and component.SetVariableFloat then
+            component:SetVariableFloat(item.user, clamp(v, item.lo, item.hi))
+            applied = applied + 1
+        end
+    end
+
+    if type(params.Color) == "table" and #params.Color >= 3 and component.SetVariableLinearColor then
+        local c = params.Color
+        component:SetVariableLinearColor("User.Color", {
+            R = clamp(c[1], 0.0, 100.0),
+            G = clamp(c[2], 0.0, 100.0),
+            B = clamp(c[3], 0.0, 100.0),
+            A = clamp(c[4] or 1.0, 0.0, 1.0),
+        })
+        applied = applied + 1
+    end
+
+    if scale ~= nil and isVec3(scale) and component.SetVariableVec3 then
+        component:SetVariableVec3("User.Scale", toVecTable(scale))
+        applied = applied + 1
+    end
+
+    return applied
+end
+
+--- Spawn validated Niagara emitters via `api` (`LoadAsset` + `SpawnSystemAtLocation`),
+--- returning `{ spawned = {...}, skipped = {...} }`.
+function NiagaraFx.spawnEmitters(world, specs, api)
+    local out = { spawned = {}, skipped = {} }
+    if type(specs) ~= "table" then return out end
+    if type(api) ~= "table" or not api.SpawnSystemAtLocation then
+        for i, spec in ipairs(specs) do
+            out.skipped[#out.skipped + 1] = {
+                index = i,
+                id = type(spec) == "table" and spec.id or nil,
+                reason = "missing SpawnSystemAtLocation API",
+            }
+        end
+        return out
+    end
+
+    for i, spec in ipairs(specs) do
+        local ok, err = NiagaraFx.validateSpec(spec)
+        if not ok then
+            out.skipped[#out.skipped + 1] = {
+                index = i,
+                id = type(spec) == "table" and spec.id or nil,
+                reason = err,
+            }
+        else
+            local assetPath = NiagaraFx.resolveAsset(spec)
+            local system = assetPath
+            if api.LoadAsset then
+                system = api.LoadAsset(assetPath)
+            end
+            if not system then
+                out.skipped[#out.skipped + 1] = {
+                    index = i,
+                    id = spec.id,
+                    reason = "failed to load asset " .. tostring(assetPath),
+                }
+            else
+                local pos = toVecTable(spec.position_cm or spec.position)
+                local rot = toRotTable(spec.rotation_deg or spec.rotation)
+                local scale = spec.scale and toVecTable(spec.scale) or { X = 1.0, Y = 1.0, Z = 1.0 }
+                local comp = api.SpawnSystemAtLocation(world, system, pos, rot, scale, true, true)
+                if comp then
+                    NiagaraFx.applyParameters(comp, spec.params, scale)
+                    out.spawned[#out.spawned + 1] = {
+                        id = spec.id or ("emitter_" .. i),
+                        template = spec.template,
+                        asset = assetPath,
+                        component = comp,
+                    }
+                else
+                    out.skipped[#out.skipped + 1] = {
+                        index = i,
+                        id = spec.id,
+                        reason = "SpawnSystemAtLocation returned nil",
+                    }
+                end
+            end
+        end
+    end
+    return out
+end
+
+--- Cleanly deactivate/destroy all spawned Niagara handles.
+function NiagaraFx.cleanup(handles)
+    if type(handles) ~= "table" then return 0 end
+    local count = 0
+    local list = handles.spawned or handles
+    for i = #list, 1, -1 do
+        local item = list[i]
+        local comp = type(item) == "table" and (item.component or item) or nil
+        if comp then
+            if comp.Deactivate then comp:Deactivate() end
+            if comp.K2_DestroyComponent then
+                comp:K2_DestroyComponent(comp)
+            elseif comp.DestroyComponent then
+                comp:DestroyComponent()
+            end
+            count = count + 1
+        end
+        list[i] = nil
+    end
+    return count
+end
+
+return NiagaraFx

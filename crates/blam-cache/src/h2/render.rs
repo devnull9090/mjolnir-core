@@ -1015,15 +1015,21 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
                 noise_b["flags"] = json!(2);
             }
             let mut maps = vec![map(a.clone(), bitmap_of("noise_a"), 2), noise_b];
+            let pm = |r: &str| {
+                let (xform, scroll) = plasma_map(&map(role(r), bitmap_of(r), 0));
+                json!({"file": role(r), "xform": xform, "scroll": scroll})
+            };
+            let c = |i: usize| pixel.get(i).map(|c| [c[0], c[1], c[2]]).unwrap_or([0.0; 3]);
             if is_plasma_alpha {
                 maps.push(map(role("mask"), bitmap_of("mask"), 0));
-                let pm = |r: &str| {
-                    let (xform, scroll) = plasma_map(&map(role(r), bitmap_of(r), 0));
-                    json!({"file": role(r), "xform": xform, "scroll": scroll})
-                };
-                let c = |i: usize| pixel.get(i).map(|c| [c[0], c[1], c[2]]).unwrap_or([0.0; 3]);
                 plasma = Some(json!({
                     "noise_a": pm("noise_a"), "noise_b": pm("noise_b"), "mask": pm("mask"),
+                    "color0": c(0), "color1": c(1), "color3": c(3), "fade": pixel.get(2).map(|c| c[3]).unwrap_or(0.0),
+                }));
+            } else {
+                plasma = Some(json!({
+                    "template": template_name,
+                    "noise_a": pm("noise_a"), "noise_b": pm("noise_b"),
                     "color0": c(0), "color1": c(1), "color3": c(3), "fade": pixel.get(2).map(|c| c[3]).unwrap_or(0.0),
                 }));
             }
@@ -1050,6 +1056,23 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
                 .enumerate()
                 .map(|(idx, (r, f))| map(Some(f.clone()), bitmap_of(r), if idx + 1 < n { 2 } else { 0 }))
                 .collect();
+            let pm = |r: &str| {
+                let (xform, scroll) = plasma_map(&map(role(r), bitmap_of(r), 0));
+                json!({"file": role(r), "xform": xform, "scroll": scroll})
+            };
+            let c = |i: usize| pixel.get(i).map(|c| [c[0], c[1], c[2]]).unwrap_or([0.0; 3]);
+            plasma = Some(json!({
+                "template": template_name,
+                "noise_a": pm("noise_a"),
+                "noise_b": pm("noise_b"),
+                "base": pm("base"),
+                "mask": pm("mask"),
+                "color0": c(0),
+                "color1": c(1),
+                "color3": c(3),
+                "fade": pixel.get(2).map(|c| c[3]).unwrap_or(0.0),
+                "change_color": template_name == "plasma_shield_change_color",
+            }));
             let first_file = active.first().map(|(_, f)| f.clone()).or(base);
             (maps, first_file, true)
         } else if template_name == "meter_active_camo" || template_name == "waypoint_emblem" {
@@ -1122,6 +1145,14 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
         }
         if fade_mode > 0 {
             s["tag"]["framebuffer_fade_mode"] = json!(fade_mode);
+        }
+        if matches!(template_name.as_str(), "meter_active_camo" | "waypoint_emblem") {
+            s["h2_specialized"] = json!({
+                "option": template_name,
+                "base_map": role("base"),
+                "mask_map": role("mask"),
+                "detail_map": role("detail"),
+            });
         }
         ("schi", "BLEND", two_sided, base, s)
     } else {
@@ -1226,14 +1257,43 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
             let stem = root.tagref(0x00).and_then(|r| cache.follow(r));
             let slots = template_slots(stem.as_ref());
             let scroll = slot_scroll(post, &slots);
+            let axis = |m: Option<(f32, f32, f32)>| m.map(|(p, r, ph)| json!([p, r, ph]));
             if let Some(b) = tpl.slots.iter().position(|r| *r == "base") {
                 if let Some(sc) = scroll.get(&b) {
-                    let axis = |m: Option<(f32, f32, f32)>| m.map(|(p, r, ph)| json!([p, r, ph]));
                     if sc[0].is_some() || sc[1].is_some() {
                         s["base_scroll"] = json!({"u": axis(sc[0]), "v": axis(sc[1])});
                     }
                 }
             }
+            let mut extra_scrolls = serde_json::Map::new();
+            for (slot_idx, slot_name) in tpl.slots.iter().enumerate() {
+                if slot_name.is_empty() || *slot_name == "base" {
+                    continue;
+                }
+                if let Some(sc) = scroll.get(&slot_idx) {
+                    if sc[0].is_some() || sc[1].is_some() {
+                        extra_scrolls.insert(
+                            (*slot_name).to_string(),
+                            json!({"u": axis(sc[0]), "v": axis(sc[1])}),
+                        );
+                    }
+                }
+            }
+            if !extra_scrolls.is_empty() {
+                s["h2_scrolls"] = Value::Object(extra_scrolls);
+            }
+        }
+        if matches!(
+            template_name.as_str(),
+            "emblem_flag" | "active_camo_opaque" | "scope"
+        ) {
+            s["h2_specialized"] = json!({
+                "option": template_name,
+                "bump_map": bump,
+                "base_map": base,
+                "detail_map": primary,
+                "self_illum": role("self_illum"),
+            });
         }
         if let Some((facing, glancing)) = specular {
             {

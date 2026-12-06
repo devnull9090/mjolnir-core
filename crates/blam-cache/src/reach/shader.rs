@@ -86,6 +86,19 @@ pub struct ReachGlassHoloInfo {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ReachDualVmfMetadata {
+    pub enabled: bool,
+    pub basis_count: u8,
+    pub postprocess_flags: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intensity_bitmap: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction_bitmap: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub analytic_bitmap: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ReachShaderInfo {
     pub datum: u32,
     pub group: String,
@@ -93,6 +106,9 @@ pub struct ReachShaderInfo {
     pub definition: Option<String>,
     pub template: Option<String>,
     pub blend_mode: u32,
+    pub dual_vmf: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dual_vmf_metadata: Option<ReachDualVmfMetadata>,
     pub options: BTreeMap<String, String>,
     pub textures: Vec<ReachTextureBinding>,
     pub constants: BTreeMap<String, [f32; 4]>,
@@ -416,6 +432,89 @@ fn build_glass_holo(
 }
 
 /// Parse a Reach render-method shader (`rmsh`, `rmtr`, `rmw `, `rmgl`, `rmhg`, `rmfl`, `rmd `, `rmcs`).
+/// Inspect `Lbsp` / `bitm` tags in a Reach cache to locate Dual-VMF lightmap atlases.
+pub fn find_dual_vmf_atlases(map: &CacheFile) -> (Option<String>, Option<String>, Option<String>) {
+    let mut intensity = None;
+    let mut direction = None;
+    let mut analytic = None;
+
+    for t in map.tags.iter().filter(|t| t.group == Group::new(b"Lbsp")) {
+        let Some(root) = t.offset else { continue };
+        for off in [0x1Cusize, 0x2C, 0x3C, 0x4C, 0x5C] {
+            if let Some((g, bd)) = map.tagref(root.saturating_add(off)) {
+                if g == Group::new(b"bitm") {
+                    let Some(name) = map.entry(bd).map(|e| e.name.as_str()) else {
+                        continue;
+                    };
+                    let low = name.to_ascii_lowercase();
+                    if low.contains("dualvmf") {
+                        if low.contains("intensity") && intensity.is_none() {
+                            intensity = Some(name.to_string());
+                        } else if low.contains("direction") && direction.is_none() {
+                            direction = Some(name.to_string());
+                        } else if low.contains("analytic") && analytic.is_none() {
+                            analytic = Some(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        if intensity.is_some() && direction.is_some() {
+            break;
+        }
+    }
+
+    if intensity.is_none() || direction.is_none() {
+        for t in map.tags.iter().filter(|t| t.group == Group::new(b"bitm")) {
+            let low = t.name.to_ascii_lowercase();
+            if !low.contains("dualvmf") {
+                continue;
+            }
+            if low.contains("intensity") && intensity.is_none() {
+                intensity = Some(t.name.clone());
+            } else if low.contains("direction") && direction.is_none() {
+                direction = Some(t.name.clone());
+            } else if low.contains("analytic") && analytic.is_none() {
+                analytic = Some(t.name.clone());
+            }
+        }
+    }
+
+    (intensity, direction, analytic)
+}
+
+/// Extract Dual-VMF flag and atlas metadata for a Reach render method shader.
+pub fn extract_dual_vmf_metadata(
+    map: &CacheFile,
+    group: Group,
+    tag_path: &str,
+    postprocess_flags: u32,
+    options: &BTreeMap<String, String>,
+) -> ReachDualVmfMetadata {
+    let (intensity_bitmap, direction_bitmap, analytic_bitmap) = find_dual_vmf_atlases(map);
+    let has_atlases = intensity_bitmap.is_some() || direction_bitmap.is_some();
+    let is_lightmapped_group = matches!(
+        group.name().as_str(),
+        "rmsh" | "rmtr" | "rmcs" | "rmd " | "rmw "
+    );
+    let low_path = tag_path.to_ascii_lowercase();
+    let is_sky = low_path.contains("\\sky") || low_path.contains("/sky");
+    let unlit = options
+        .get("self_illumination")
+        .or_else(|| options.get("material_model"))
+        .is_some_and(|v| v == "constant" || v == "none");
+    let enabled = !is_sky && (has_atlases && is_lightmapped_group && !unlit || (postprocess_flags & 0x1) != 0);
+
+    ReachDualVmfMetadata {
+        enabled,
+        basis_count: if enabled { 2 } else { 0 },
+        postprocess_flags,
+        intensity_bitmap,
+        direction_bitmap,
+        analytic_bitmap,
+    }
+}
+
 pub fn read_shader(map: &CacheFile, datum: u32) -> Option<ReachShaderInfo> {
     let entry = map.entry(datum)?;
     if !is_render_method(entry.group) {
@@ -430,12 +529,14 @@ pub fn read_shader(map: &CacheFile, datum: u32) -> Option<ReachShaderInfo> {
     let (post_n, post_at) = map.block(root.saturating_add(0x38), 0x84);
     let mut template = None;
     let mut blend_mode = 0u32;
+    let mut post_flags = 0u32;
     let mut textures = Vec::new();
     let mut constants = BTreeMap::new();
     let mut scrolls = BTreeMap::new();
 
     if post_n > 0 {
         blend_mode = u32_at(&map.data, post_at.saturating_add(0x68)).unwrap_or(0);
+        post_flags = u32_at(&map.data, post_at.saturating_add(0x6C)).unwrap_or(0);
         let rmt2_datum = map.tagref(post_at).map(|(_, d)| d);
         let rmt2_entry = rmt2_datum.and_then(|d| map.entry(d));
         template = rmt2_entry.map(|e| e.name.clone());
@@ -543,6 +644,8 @@ pub fn read_shader(map: &CacheFile, datum: u32) -> Option<ReachShaderInfo> {
         &constants,
         &scrolls,
     );
+    let dual_vmf_meta = extract_dual_vmf_metadata(map, entry.group, &entry.name, post_flags, &options);
+    let dual_vmf = dual_vmf_meta.enabled;
 
     Some(ReachShaderInfo {
         datum,
@@ -551,6 +654,8 @@ pub fn read_shader(map: &CacheFile, datum: u32) -> Option<ReachShaderInfo> {
         definition,
         template,
         blend_mode,
+        dual_vmf,
+        dual_vmf_metadata: Some(dual_vmf_meta),
         options,
         textures,
         constants,

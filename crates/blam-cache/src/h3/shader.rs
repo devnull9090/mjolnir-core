@@ -585,6 +585,10 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
     }
     if lit_alpha_blend(sh) {
         summary["h3_lit_alpha_blend"] = json!(true);
+        summary["h3_lit_alpha_blend_hard_cut"] = json!({
+            "cut_threshold": 0.5,
+            "alpha_mode": alpha_mode,
+        });
     }
     if option("soft_fade") == "on" {
         summary["h3_soft_fade"] = json!({
@@ -853,12 +857,20 @@ fn build_change_color(sh: &Shader, st: &mut dyn Stager, albedo_mode: &str) -> Op
     let channels = colors.len();
     let mask_t = set(sh, "change_color_map");
     let mask_file = mask_t.and_then(|t| st.texture(t));
+    let param_names: [&str; 4] = [
+        "H3ChangeColor0",
+        "H3ChangeColor1",
+        "H3ChangeColor2",
+        "H3ChangeColor3",
+    ];
     Some(json!({
         "mode": albedo_mode,
         "channels": channels,
+        "dynamic": true,
         "mask_map": mask_file,
         "mask_xform": mask_t.map(xform),
         "colors": colors,
+        "parameter_names": &param_names[..channels.min(4)],
     }))
 }
 
@@ -1016,6 +1028,7 @@ fn h3_lighting(sh: &Shader, alpha_mode: &str, st: &mut dyn Stager) -> Option<Val
         "area": one("area_specular_contribution", 0.05).max(0.0),
         "coefficient": eff_coefficient,
         "no_mask": no_mask,
+        "pbr_maps": model == "cook_torrance_pbr_maps",
     });
     if is_cook {
         if let Some(mt) = mat_tex {

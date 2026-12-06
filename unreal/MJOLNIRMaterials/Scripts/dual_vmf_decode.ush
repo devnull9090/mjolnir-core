@@ -1,0 +1,135 @@
+// MJOLNIR Dual-VMF (Von Mises-Fisher) Lightmap Directional Decode & Evaluation
+// Shared HLSL include compatible with Unreal Engine 5 SM5 and SM6 material shaders.
+// Supports Halo: Reach and Gen 4 (Halo 4 / H2A) 2-lobe Dual-VMF lightmap atlases:
+//   - pixel_intensity_dxt5 : primary & secondary lobe radiance scale / balance
+//   - pixel_direction_dxtn : encoded primary & secondary lobe dominant directions + kappa
+//   - pixel_analytic_dxt5a : scalar analytic / bent-ambient irradiance & AO mask
+
+#ifndef MJOLNIR_DUAL_VMF_DECODE_USH
+#define MJOLNIR_DUAL_VMF_DECODE_USH
+
+struct FDualVmfBasis
+{
+    float3 LobeDir0;
+    float3 LobeColor0;
+    float  Kappa0;
+    float3 LobeDir1;
+    float3 LobeColor1;
+    float  Kappa1;
+    float  AnalyticOcclusion;
+};
+
+float3 SafeNormalizeVmf(float3 V, float3 Fallback)
+{
+    float LenSq = dot(V, V);
+    if (!isfinite(LenSq) || LenSq <= 1e-8f)
+    {
+        return Fallback;
+    }
+    return V * rsqrt(LenSq);
+}
+
+float SafeFiniteClamp(float X, float MinVal, float MaxVal, float Fallback)
+{
+    return isfinite(X) ? clamp(X, MinVal, MaxVal) : Fallback;
+}
+
+float3 SafeFiniteMaxZero3(float3 V)
+{
+    return float3(
+        isfinite(V.x) ? max(V.x, 0.0f) : 0.0f,
+        isfinite(V.y) ? max(V.y, 0.0f) : 0.0f,
+        isfinite(V.z) ? max(V.z, 0.0f) : 0.0f
+    );
+}
+
+// Reconstruct hemisphere tangent-space unit normal from two unsigned [0,1] channels.
+float3 UnpackHemisphereTangentDir(float2 EncodedXY)
+{
+    float2 XY = clamp(EncodedXY, 0.0f, 1.0f) * 2.0f - 1.0f;
+    float ZSq = max(1.0f - dot(XY, XY), 0.0f);
+    return SafeNormalizeVmf(float3(XY, sqrt(ZSq)), float3(0.0f, 0.0f, 1.0f));
+}
+
+// Decode 2-lobe VMF basis from Dual-VMF pixel textures.
+// IntensitySample: RGB = base radiance, A = primary/secondary split weight
+// DirectionSample: RG = lobe 0 XY direction, BA = lobe 1 XY direction (or concentration hint)
+// AnalyticScalar : analytic AO / ambient radiance factor [0, 1]
+FDualVmfBasis DecodeDualVmfBasis(
+    float4 IntensitySample,
+    float4 DirectionSample,
+    float  AnalyticScalar)
+{
+    FDualVmfBasis Basis;
+
+    float3 Rad = SafeFiniteMaxZero3(IntensitySample.rgb);
+    float Split = SafeFiniteClamp(IntensitySample.a, 0.0f, 1.0f, 0.75f);
+
+    float3 Dir0 = UnpackHemisphereTangentDir(DirectionSample.rg);
+    float3 Dir1Raw = UnpackHemisphereTangentDir(DirectionSample.ba);
+    // Keep secondary lobe opposing/orthogonal when DirectionSample.ba collapses near Dir0.
+    float3 Dir1 = SafeNormalizeVmf(
+        lerp(Dir1Raw, float3(-Dir0.x, -Dir0.y, max(Dir0.z, 0.25f)), step(0.99f, abs(dot(Dir0, Dir1Raw)))),
+        float3(0.0f, 0.0f, 1.0f)
+    );
+
+    float Lobe0Len = length(clamp(DirectionSample.rg, 0.0f, 1.0f) * 2.0f - 1.0f);
+    float Lobe1Len = length(clamp(DirectionSample.ba, 0.0f, 1.0f) * 2.0f - 1.0f);
+
+    Basis.LobeDir0 = Dir0;
+    Basis.LobeDir1 = Dir1;
+    Basis.Kappa0 = SafeFiniteClamp(1.0f + 7.0f * saturate(Lobe0Len), 0.5f, 16.0f, 2.0f);
+    Basis.Kappa1 = SafeFiniteClamp(0.5f + 5.5f * saturate(Lobe1Len), 0.5f, 16.0f, 1.5f);
+    Basis.LobeColor0 = Rad * (0.25f + 0.75f * Split);
+    Basis.LobeColor1 = Rad * (0.25f + 0.75f * (1.0f - Split)) * 0.65f;
+    Basis.AnalyticOcclusion = SafeFiniteClamp(AnalyticScalar, 0.0f, 2.0f, 1.0f);
+
+    return Basis;
+}
+
+// Compute smooth VMF directional cosine response without division-by-zero when Kappa -> 0.
+float VmfDiffuseResponse(float NdotL, float Kappa)
+{
+    float K = SafeFiniteClamp(Kappa, 1e-3f, 32.0f, 1.0f);
+    float C = clamp(NdotL, -1.0f, 1.0f);
+    // Soft normalized directional weight peaking at 1.0 when N == L and retaining wrap fill.
+    float LobeWeight = exp(K * (C - 1.0f));
+    float WrapCos = saturate(C * 0.65f + 0.35f);
+    return saturate(lerp(WrapCos, saturate(C), saturate(K * 0.125f)) * (0.35f + 0.65f * LobeWeight));
+}
+
+// Evaluate bumped tangent-space surface response against a decoded Dual-VMF basis.
+float3 EvaluateDualVmfLighting(
+    FDualVmfBasis Basis,
+    float3 TangentNormal,
+    float3 ViewDirTangent,
+    float3 Albedo,
+    float  Roughness,
+    float  SpecularScale)
+{
+    float3 N = SafeNormalizeVmf(TangentNormal, float3(0.0f, 0.0f, 1.0f));
+    float3 V = SafeNormalizeVmf(ViewDirTangent, float3(0.0f, 0.0f, 1.0f));
+    float3 SafeAlbedo = SafeFiniteMaxZero3(Albedo);
+    float R = SafeFiniteClamp(Roughness, 0.04f, 1.0f, 0.5f);
+    float SpecWeight = SafeFiniteClamp(SpecularScale, 0.0f, 4.0f, 0.25f);
+
+    float Resp0 = VmfDiffuseResponse(dot(N, Basis.LobeDir0), Basis.Kappa0);
+    float Resp1 = VmfDiffuseResponse(dot(N, Basis.LobeDir1), Basis.Kappa1);
+
+    float3 Diffuse = SafeAlbedo * (Basis.LobeColor0 * Resp0 + Basis.LobeColor1 * Resp1);
+
+    float3 H0 = SafeNormalizeVmf(Basis.LobeDir0 + V, N);
+    float3 H1 = SafeNormalizeVmf(Basis.LobeDir1 + V, N);
+    float SpecPower = clamp(2.0f / (R * R) - 2.0f, 1.0f, 256.0f);
+    float NormFactor = (SpecPower + 2.0f) * (0.125f / 3.14159265f);
+
+    float Spec0 = pow(saturate(dot(N, H0)), SpecPower) * NormFactor * saturate(dot(N, Basis.LobeDir0));
+    float Spec1 = pow(saturate(dot(N, H1)), SpecPower) * NormFactor * saturate(dot(N, Basis.LobeDir1));
+
+    float3 Specular = (Basis.LobeColor0 * Spec0 + Basis.LobeColor1 * Spec1) * SpecWeight;
+    float3 Result = (Diffuse + Specular) * Basis.AnalyticOcclusion;
+
+    return SafeFiniteMaxZero3(Result);
+}
+
+#endif // MJOLNIR_DUAL_VMF_DECODE_USH

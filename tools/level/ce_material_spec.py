@@ -719,9 +719,17 @@ def h2_plasma(entry, p, texture):
             entry["textures"][tex] = t
         entry["vectors"][xform] = list(m.get("xform") or [1.0, 1.0, 0.0, 0.0])
         entry["vectors"][scroll] = list(m.get("scroll") or [0.0, 0.0]) + [0.0, 0.0]
+    base_m = p.get("base") or {}
+    base_t = texture(base_m.get("file"))
+    if base_t:
+        entry["textures"]["Base"] = base_t
+        entry["vectors"]["XformBase"] = list(base_m.get("xform") or [1.0, 1.0, 0.0, 0.0])
+        entry["vectors"]["ScrollBase"] = list(base_m.get("scroll") or [0.0, 0.0]) + [0.0, 0.0]
     for key, name in (("color0", "Color0"), ("color1", "Color1"), ("color3", "Color3")):
         entry["vectors"][name] = list(p.get(key) or [0.0, 0.0, 0.0]) + [1.0]
     entry["scalars"]["Fade"] = float(p.get("fade") or 0.0)
+    if p.get("change_color"):
+        entry["scalars"]["PlasmaChangeColor"] = 1.0
 
 
 def h3_parallax(entry, p, texture):
@@ -774,6 +782,151 @@ def h3_opaque_scrolls(entry, scrolls, shader_type=0):
     si = rate("self_illum_map")
     if any(abs(v) > 1e-6 for v in bp + si):
         entry["vectors"]["H3BumpScroll"] = [bp[0], bp[1], si[0], si[1]]
+    al = rate("alpha_map")
+    cc = rate("change_color_map")
+    if any(abs(v) > 1e-6 for v in al + cc):
+        entry["vectors"]["H3AlphaScroll"] = [al[0], al[1], cc[0], cc[1]]
+
+
+def h3_specialized_options(entry, s, texture):
+    """Wire remaining Halo 3 specialized shader options (`cook_torrance_pbr_maps`,
+    `cook_torrance_rim_fresnel`, `lit_alpha_blend_hard_cut`, dynamic change-color).
+
+    Explicitly excludes `soft_fade` (`h3_soft_fade`): `SceneDepth` crashes the
+    engine fork and must never be wired into UE5 material parameters.
+    """
+    sc = entry.setdefault("scalars", {})
+    vec = entry.setdefault("vectors", {})
+    tex = entry.setdefault("textures", {})
+
+    # Lit alpha blend hard cut (`blend_mode == 3`, 0.5 alpha cut).
+    if s.get("h3_lit_alpha_blend") or s.get("h3_lit_alpha_blend_hard_cut"):
+        hc = s.get("h3_lit_alpha_blend_hard_cut") or {}
+        sc["H3LitAlphaHardCut"] = 1.0
+        sc["OpacityMaskClipValue"] = max(0.01, min(0.99, float(hc.get("cut_threshold", 0.5))))
+
+    # Dynamic change-color parameters (`two_change_color`, `four_change_color`, `change_color`).
+    cc = s.get("h3_change_color")
+    if isinstance(cc, dict):
+        colors = cc.get("colors") or []
+        sc["H3HasChangeColor"] = 1.0
+        sc["H3ChangeColorChannels"] = float(len(colors))
+        for idx, col in enumerate(colors[:4]):
+            if isinstance(col, (list, tuple)) and len(col) >= 3:
+                vec[f"H3ChangeColor{idx}"] = [float(col[0]), float(col[1]), float(col[2]), 1.0]
+        cc_mask = texture(cc.get("mask_map"))
+        if cc_mask:
+            tex["H3ChangeColorMask"] = cc_mask
+            vec["H3ChangeColorMaskXform"] = [float(v) for v in (cc.get("mask_xform") or [1, 1, 0, 0])]
+
+    h3l = s.get("h3_lighting")
+    if isinstance(h3l, dict):
+        if h3l.get("pbr_maps") or h3l.get("material_texture"):
+            sc["H3PbrMaps"] = 1.0
+            sc["H3Roughness"] = max(0.05, min(1.0, float(h3l.get("roughness", 0.5))))
+            mt = h3l.get("material_texture") or {}
+            mt_tex = texture(mt.get("file"))
+            if mt_tex:
+                tex["H3MaterialTex"] = mt_tex
+                vec["H3MaterialTexXform"] = [float(v) for v in (mt.get("xform") or [1, 1, 0, 0])]
+            st_map = h3l.get("spec_tint_map") or {}
+            st_tex = texture(st_map.get("file"))
+            if st_tex:
+                tex["H3SpecTintMap"] = st_tex
+                vec["H3SpecTintXform"] = [float(v) for v in (st_map.get("xform") or [1, 1, 0, 0])]
+        rim = h3l.get("rim_fresnel")
+        if isinstance(rim, dict):
+            sc["H3RimFresnelCoef"] = float(rim.get("coefficient", 0.0))
+            sc["H3RimFresnelPower"] = float(rim.get("power", 1.0))
+            sc["H3RimFresnelAlbedoBlend"] = float(rim.get("albedo_blend", 0.0))
+            rc = rim.get("color") or [1.0, 1.0, 1.0]
+            vec["H3RimFresnelColor"] = [float(rc[0]), float(rc[1]), float(rc[2]), 1.0]
+
+
+def h2_specialized_options(entry, s, texture):
+    """Wire remaining Halo 2 specialized shader options and non-base UV scrolls."""
+    sc = entry.setdefault("scalars", {})
+    vec = entry.setdefault("vectors", {})
+    tex = entry.setdefault("textures", {})
+
+    spec = s.get("h2_specialized")
+    if isinstance(spec, dict):
+        opt = str(spec.get("option") or "")
+        sc["H2Specialized"] = 1.0
+        for field, key in (("base_map", "H2SpecBase"), ("bump_map", "H2SpecBump"),
+                           ("mask_map", "H2SpecMask"), ("detail_map", "H2SpecDetail"),
+                           ("self_illum", "H2SpecIllum")):
+            t = texture(spec.get(field))
+            if t:
+                tex[key] = t
+        if opt == "active_camo_opaque":
+            sc["H2ActiveCamoOpaque"] = 1.0
+        elif opt == "scope":
+            sc["H2ScopeScreen"] = 1.0
+
+    scrolls = s.get("h2_scrolls")
+    if isinstance(scrolls, dict):
+        def _rate(name):
+            tr = scrolls.get(name) or {}
+            out = [0.0, 0.0]
+            for idx, ax in enumerate(("u", "v")):
+                m = tr.get(ax)
+                if m and abs(float(m[0])) > 1e-6:
+                    out[idx] = float(m[1]) / float(m[0])
+            return out
+
+        d1 = _rate("detail")
+        d2 = _rate("detail2")
+        if any(abs(v) > 1e-6 for v in d1 + d2):
+            vec["H2DetailScroll"] = [d1[0], d1[1], d2[0], d2[1]]
+        bp = _rate("bump")
+        si = _rate("self_illum")
+        if any(abs(v) > 1e-6 for v in bp + si):
+            vec["H2BumpScroll"] = [bp[0], bp[1], si[0], si[1]]
+
+
+def gen4_material_params(entry, s, ir_mat, halo, texture):
+    """Route Gen 4 `mat `/`mats` typed roles, UV scroll, Dual-VMF flag, and
+    lightmap UV chart transforms cleanly into UE5 material parameters."""
+    sc = entry.setdefault("scalars", {})
+    vec = entry.setdefault("vectors", {})
+    tex = entry.setdefault("textures", {})
+
+    classic = (ir_mat or {}).get("classic") or {}
+    gen4 = s.get("gen4_material") or classic.get("gen4_material")
+    if isinstance(gen4, dict):
+        sc["Gen4Material"] = 1.0
+        sc["Gen4Metallic"] = max(0.0, min(1.0, float(gen4.get("metallic", 0.0))))
+        sc["Gen4Roughness"] = max(0.04, min(1.0, float(gen4.get("roughness", 0.5))))
+        sc["Gen4EmissiveIntensity"] = max(0.0, float(gen4.get("emissive_intensity", 0.0)))
+        scroll = gen4.get("uv_scroll") or [0.0, 0.0]
+        if len(scroll) >= 2 and (abs(float(scroll[0])) > 1e-6 or abs(float(scroll[1])) > 1e-6):
+            vec["Gen4UVScroll"] = [float(scroll[0]), float(scroll[1]), 0.0, 0.0]
+        for field, key in (("albedo_map", "Gen4Albedo"), ("normal_map", "Gen4Normal"),
+                           ("control_map", "Gen4Control"), ("detail_map", "Gen4Detail"),
+                           ("emissive_map", "Gen4Emissive")):
+            t = texture(gen4.get(field))
+            if t:
+                tex[key] = t
+
+    if s.get("dual_vmf") or classic.get("dual_vmf"):
+        sc["DualVMF"] = 1.0
+
+    xform = (
+        s.get("lightmap_uv_scale_offset")
+        or (gen4.get("lightmap_uv_scale_offset") if isinstance(gen4, dict) else None)
+        or (ir_mat or {}).get("lightmap_uv_xform")
+        or (halo or {}).get("lightmap_uv_xform")
+    )
+    if isinstance(xform, (list, tuple)) and len(xform) == 4:
+        xf = [float(v) for v in xform]
+        is_identity = (
+            abs(xf[0] - 1.0) < 1e-6 and abs(xf[1] - 1.0) < 1e-6
+            and abs(xf[2]) < 1e-6 and abs(xf[3]) < 1e-6
+        )
+        if not is_identity or isinstance(gen4, dict):
+            vec["LightmapUVXform"] = xf
+            sc["HasLightmapUVXform"] = 1.0
 
 
 def _is_reach_standin_tex(name):
@@ -1406,10 +1559,20 @@ def apply_ue5_pbr_hints(entry, ir_mat):
     vecs = entry.setdefault("vectors", {})
     if "Surface" in vecs:
         return False
-    h3l = ((ir_mat.get("classic") or {}).get("h3_lighting") or {})
-    raw_rough = h3l.get("roughness") if isinstance(h3l, dict) and h3l.get("roughness") is not None else pbr.get("roughness_estimate", 0.8)
+    classic = ir_mat.get("classic") or {}
+    h3l = (classic.get("h3_lighting") or {})
+    gen4 = (classic.get("gen4_material") or {})
+    raw_rough = (
+        gen4.get("roughness") if isinstance(gen4, dict) and gen4.get("roughness") is not None
+        else h3l.get("roughness") if isinstance(h3l, dict) and h3l.get("roughness") is not None
+        else pbr.get("roughness_estimate", 0.8)
+    )
+    raw_metal = (
+        gen4.get("metallic") if isinstance(gen4, dict) and gen4.get("metallic") is not None
+        else pbr.get("metallic_estimate", 0.0)
+    )
     rough = max(0.05, min(1.0, float(raw_rough)))
-    metal = max(0.0, min(1.0, float(pbr.get("metallic_estimate", 0.0))))
+    metal = max(0.0, min(1.0, float(raw_metal)))
     spec = max(0.0, min(1.0, float(pbr.get("specular_level", 0.35))))
     # Surface = (on/strength, relief_slope, base_roughness, wear_amount)
     # SurfaceMetal = (metallic, iridescence, kit_tile_cm=0, plate_roughness)
@@ -1489,7 +1652,7 @@ def main():
     if os.path.exists(transform):
         delta = json.load(open(transform, encoding="utf-8")).get("delta", delta)
     shaders = json.load(open(os.path.join(staging, "materials.json"), encoding="utf-8"))
-    ir_by_key, ir_by_tag = load_stage_ir_materials(staging) if enable_pbr else ({}, {})
+    ir_by_key, ir_by_tag = load_stage_ir_materials(staging)
     pbr_applied = 0
     manifest_path = os.path.join(staging, "manifest.json")
     is_h3 = os.path.exists(manifest_path) and \
@@ -1659,6 +1822,10 @@ def main():
                 entry["scalars"]["H3Glow"] = 1.0
             if s.get("h3_parallax"):
                 h3_parallax(entry, s["h3_parallax"], texture)
+            if is_h3 or any(k in s for k in ("h3_lighting", "h3_lit_alpha_blend", "h3_lit_alpha_blend_hard_cut", "h3_change_color")):
+                h3_specialized_options(entry, s, texture)
+            if s.get("h2_template"):
+                h2_specialized_options(entry, s, texture)
         elif cls == "swat":
             water(entry, s, texture, cube, halo, sky_env_cube=h3_sky_env_cube, sky_sun=h3_sky_sun, sky_tint=h3_sky_tint)
         elif cls == "sgla" and s.get("tag"):
@@ -1840,6 +2007,10 @@ def main():
                 h3_parallax(entry, s["h3_parallax"], texture)
             if s.get("h3_scrolls") and not terrain:
                 h3_opaque_scrolls(entry, s["h3_scrolls"], shader_type=s.get("shader_type", 0))
+            if is_h3 or any(k in s for k in ("h3_lighting", "h3_lit_alpha_blend", "h3_lit_alpha_blend_hard_cut", "h3_change_color")):
+                h3_specialized_options(entry, s, texture)
+            if s.get("h2_template"):
+                h2_specialized_options(entry, s, texture)
             if maps["SelfIllumMap"]:
                 for i, ch in enumerate(si.get("channels") or [{"on": si.get("on_color", [0, 0, 0])}]):
                     vec[f"SelfOn{i}"] = list(ch.get("on", [0, 0, 0])) + [1.0]
@@ -1940,9 +2111,10 @@ def main():
             for k in ("SelfOn0", "SelfOff0"):
                 if k in entry["vectors"]:
                     entry["vectors"][k] = [min(c, 4.0) for c in entry["vectors"][k][:3]] + entry["vectors"][k][3:]
+        tp_norm = str(s.get("tag_path") or halo.get("tag_path") or "").replace("\\", "/").lower()
+        ir_mat = ir_by_key.get(halo.get("material") or "") or ir_by_tag.get(tp_norm)
+        gen4_material_params(entry, s, ir_mat, halo, texture)
         if enable_pbr:
-            tp = str(s.get("tag_path") or halo.get("tag_path") or "").replace("\\", "/").lower()
-            ir_mat = ir_by_key.get(halo.get("material") or "") or ir_by_tag.get(tp)
             if apply_ue5_pbr_hints(entry, ir_mat):
                 pbr_applied += 1
         if render_mode == "ue5" and leaf.startswith("M_CE_Environment"):
