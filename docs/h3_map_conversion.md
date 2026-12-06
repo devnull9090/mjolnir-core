@@ -1063,12 +1063,50 @@ object or scenario input or range is not driven by time and stays still.
   bound, are still half MCC's. Sandbox (0 to 0.75 stops, target 0.1) and
   the other maps are converted with the same rule but not compared with
   MCC since the change. Not staged: the tag's two adaptation rates.
-  Unreal's own sun and sky light, which light a weapon in hand, players
-  and vehicles, take a smaller scale (`environment.light_scale` 16): at
-  256 the assault rifle drew white on Guardian and Sandbox. The value is
-  set by eye on those two maps and is not measured against MCC; the
-  light the lightmap holds where the player stands is the right source
-  and is not staged for Unreal's lights yet.
+  Unreal's own sun, which with the sky light (see Weapons, players and
+  vehicles) lights a weapon in hand, players and vehicles, takes a
+  smaller scale (`environment.light_scale` 16), set by eye and not
+  measured against MCC.
+- **Weapons, players and vehicles.** The game's own models are Unreal's
+  to light, and Halo 3 lights them by the lightmap's probe under them.
+  The sky light is that light for the whole level
+  (`gen_ce_level.py h3_skylight`): each atlas probe's irradiance on a
+  face looking up and on one looking down, averaged over the atlas. A
+  surface the masters draw shows 0.6 of its irradiance times its colour
+  in the light scale's frame (256), so a sky of one radiance over the
+  upper half, 0.6 x the upward mean x 256, lights an Unreal surface
+  facing up as the masters light theirs, and the lower half likewise
+  from the downward mean. Guardian's upward mean is (0.99, 1.00, 0.71)
+  and Valhalla's (1.30, 1.22, 1.24), their downward a sixth of that. The
+  level file names the masters' white cube with that colour and strength
+  (`environment.skylight`: `cubemap`, `intensity`, `color`, `below`,
+  `physical`; docs/level_format.md). The level's own surfaces take none
+  of it: their materials' ambient occlusion is 0.
+  Before, the sky light was the loader's default, a real-time capture
+  scaled 48 times. That capture holds only Unreal's height fog (the
+  map's haze): a rifle in hand drew mint green on Guardian and white on
+  Valhalla, and a Banshee glowed. One capture of the sky's own mesh at
+  its drawn strength was tried first: right in Valhalla's open, next to
+  black under Guardian's canopy, because what lights a weapon there is
+  the light the surfaces were baked under, not the surfaces.
+  Still open: it is one light for the whole level, so a dark room and
+  open ground take the same and the sun's share is in it everywhere;
+  the Unreal sun (8 x 16 lux, masked by the lightmap's shade) is added
+  on top, by eye; faces looking sideways take the mean of up and down,
+  not their own probe mean; and it is not measured against MCC's
+  first-person view. A map with no atlas probes takes one capture of
+  its sky at its drawn strength.
+- **Starting equipment.** Halo 3 hands a player the first starting
+  profile's two weapons and its four grenade counts when the game
+  variant says "map default" (the scenario's starting profiles, 0x58
+  each in MCC: primary weapon at 0x28, secondary at 0x3C, grenade counts
+  as bytes at 0x50). The stager writes that profile as the level's
+  `starting_equipment` (docs/ce_map_conversion.md, "Starting equipment")
+  with the profile's own grenade counts. All 27 multiplayer maps MCC
+  ships carry one profile: an assault rifle, no secondary and two
+  fragmentation grenades, except midship's two plasma grenades. A
+  profile weapon the tag map has no equivalent for is said aloud in the
+  conversion's log.
 - **Display curve.** MCC's response from light to screen, per channel,
   with x the exposed light (1 at the screen's white):
   1. The engine's tone curve, `1.5 x - 0.5 x^3` with x held at 1. Read
@@ -1214,10 +1252,11 @@ object or scenario input or range is not driven by time and stays still.
 - **Lighting, still open.** The baked light is the irradiance for each
   surface's normal; bump maps see the directional term only through the
   leaned incident (see Lighting). The page encoding (`lighting::page_value`, exposure 0.6) is a choice, not
-  the engine's tone curve. Players, weapons and vehicles take no probe:
-  they get the default Unreal sun (8) and sky light (3) on
+  the engine's tone curve. Players, weapons and vehicles take the
+  level's mean probe as the sky light (see Weapons, players and
+  vehicles) and the default Unreal sun (8) on
   every map, aimed by the atmosphere's sun, so Sandbox's sun 3° up lights
-  a weapon side-on and bright. `examples/h3_object_light.rs` prints how
+  a weapon side-on. `examples/h3_object_light.rs` prints how
   bright each map's lightmap is (texels facing the dominant light, top
   tenth: guardian 3.5, sandbox 10.8, zanzibar 4.0, bunkerworld 1.6), the
   start of a scale for them.

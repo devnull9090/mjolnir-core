@@ -272,6 +272,15 @@ def build_defaults():
     ce_texture_settings(cube)
     eal.save_loaded_asset(cube)
     out["T_CE_BlackCube"] = cube
+    # A cube of one white, for a sky light that is one colour of light all
+    # round (MJOLNIRLevelLoader environment.skylight.cubemap): a Halo 3
+    # map's, which the level file colours from its lightmap's probes.
+    file = os.path.join(scratch, "T_CE_WhiteCube.dds")
+    write_cube_dds(file, [bytes((255, 255, 255, 255)) * 16] * 6, 4)
+    cube = import_texture(file, ROOT, "T_CE_WhiteCube")
+    ce_texture_settings(cube)
+    eal.save_loaded_asset(cube)
+    out["T_CE_WhiteCube"] = cube
     # Halo 3 maps' display curve (MJOLNIRLevelLoader environment.post
     # color_grading_lut): read as it is stored, one texel per entry.
     file = os.path.join(scratch, "T_H3_DisplayLUT.png")

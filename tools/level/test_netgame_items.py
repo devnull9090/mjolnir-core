@@ -93,6 +93,33 @@ class Kits(unittest.TestCase):
         self.assertTrue(kits[0]["profile"])
         self.assertEqual(kits[0]["traits"], {"primary_weapon": 254, "secondary_weapon": 254, "grenades": 1})
 
+    def test_halo3_profile_through_its_tag_map(self):
+        """A Halo 3 starting profile as scenario.rs stages it, its weapons
+        named through the Halo 3 tag map: a battle rifle and SMG start
+        comes out as one, with the profile's own grenade counts."""
+        import json
+        import os
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        tags = json.load(open(os.path.join(root, "defs", "level", "h3-tag-map.json")))["weapons"]
+        palette = json.load(open(os.path.join(root, "defs", "level", "palette-map.json")))
+
+        def h3(section, asset):
+            return next((c for c in tags.get(asset, []) if c in palette[section]), None)
+
+        profile = {"game_types": ["AllGames", "None", "None", "None"], "flags": 0, "no_grenades": False,
+                   "plasma_grenades": False, "h3_grenades": [1, 3, 0, 0],
+                   "item_collections": [
+                       {"item_collection": None, "items": [{"asset": "objects\\weapons\\rifle\\battle_rifle\\battle_rifle",
+                                                            "tag_class": "weap", "weight": 1.0}]},
+                       {"item_collection": None, "items": [{"asset": "objects\\weapons\\rifle\\smg\\smg",
+                                                            "tag_class": "weap", "weight": 1.0}]}]}
+        kits = g.starting_kits([profile], True, h3, palette["trait_weapons"])
+        self.assertEqual(len(kits), 1)
+        self.assertEqual(kits[0]["weapons"], ["battle_rifle", "smg"])
+        self.assertEqual((kits[0]["frag_grenades"], kits[0]["plasma_grenades"]), (1, 3))
+        self.assertTrue(kits[0]["profile"])
+        self.assertEqual(len(kits[0]["families"]), len(g.all_families(True)))
+
     def test_flags(self):
         none = g.starting_kits([entry(["AllGames"], ["w/smg"], 1)], True, resolve, WEAPONS)[0]
         self.assertEqual((none["frag_grenades"], none["plasma_grenades"]), (0, 0))
