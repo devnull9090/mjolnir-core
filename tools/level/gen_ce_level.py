@@ -2595,11 +2595,79 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
         post = env["post"]
         env.setdefault("reflections", {"depth_thickness": 0.03, "trace_radius": 35000.0})
     elif source is not None:
-        env.setdefault("sun", {}).setdefault("shadow_normal_bias", 2.0)
-        env.setdefault("reflections", {"depth_thickness": 0.03, "trace_radius": 35000.0})
+        # Unify non-Halo-3 maps (Halo 1 / Halo 2 / Halo: Reach / Gen 4) onto the
+        # same physical 256-scale UE5 lighting contract as Halo 3 so `LumenLit = 1`
+        # walls, cliffs, cladding rocks, weapons, and vehicles never fall back to a
+        # black unlit SkyAtmosphere capture (`sun.atmosphere_sun` is false by default).
+        env["light_scale"] = 256.0
+        sun = env.setdefault("sun", {})
+        raw_sun_int = sun.get("intensity")
+        cur_sun_int = float(raw_sun_int) if raw_sun_int is not None else 6.8
+        if cur_sun_int > 6.8:
+            sun["intensity"] = 6.8
+        sun.setdefault("shadow_normal_bias", 2.0)
+        sun.setdefault("source_angle", 0.54)
+
+        cur_sky = env.get("skylight")
+        if not (isinstance(cur_sky, dict) and isinstance(cur_sky.get("cubemap"), dict)):
+            sky_entry = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+            amb_col = ((sky_entry or {}).get("outdoor_ambient") or {}).get("color")
+            haze_col = (env.get("haze") or {}).get("color")
+            daylight_sky = (0.76, 0.88, 1.0)
+            if isinstance(amb_col, list) and len(amb_col) >= 3 and max(float(c) for c in amb_col[:3]) > 1e-4:
+                pk = max(float(c) for c in amb_col[:3])
+                norm = [float(c) / pk for c in amb_col[:3]]
+                sky_tint = [round(0.55 * a + 0.45 * b, 4) for a, b in zip(norm, daylight_sky)]
+            elif isinstance(haze_col, list) and len(haze_col) >= 3 and max(float(c) for c in haze_col[:3]) > 1e-4:
+                pk = max(float(c) for c in haze_col[:3])
+                norm = [float(c) / pk for c in haze_col[:3]]
+                sky_tint = [round(0.45 * a + 0.55 * b, 4) for a, b in zip(norm, daylight_sky)]
+            else:
+                sky_tint = list(daylight_sky)
+
+            if isinstance(cur_sky, dict) and isinstance(cur_sky.get("lower"), list) and len(cur_sky["lower"]) >= 3:
+                below = [round(max(0.18, min(0.42, float(c))), 4) for c in cur_sky["lower"][:3]]
+            else:
+                sun_col = sun.get("color")
+                warm = (isinstance(sun_col, list) and len(sun_col) >= 3
+                        and float(sun_col[0]) > float(sun_col[2]) + 0.03)
+                below = [0.32, 0.25, 0.19] if warm else [0.22, 0.25, 0.29]
+
+            # UE5 Lumen artistic calibration constants (not Halo binary constants):
+            # ~1.65 * 256 skylight vs 6.8 * 256 sun matches Valhalla's ~4.1:1 outdoor
+            # contrast while keeping shaded cliffs, cladding rocks, and interiors readable.
+            sky_level = 1.65
+            env["skylight"] = {
+                "intensity": sky_level,
+                "color": sky_tint,
+                "cubemap": {
+                    "texture": H3_WHITE_CUBE,
+                    "intensity": round(sky_level * 256.0, 2),
+                    "color": sky_tint,
+                    "below": below,
+                },
+            }
+
         post["tone_curve"] = 1.0
+        post["manual_exposure"] = True
+        post["exposure_bias"] = -0.5
+        post.setdefault("expand_gamut", 0.0)
+        post.setdefault("blue_correction", 0.0)
+        post.setdefault("local_exposure", 1.0)
         post.setdefault("bloom", 0.35)
         post.setdefault("bloom_threshold", 1.1)
+        post["sky_leak"] = 0.18
+        env.setdefault("reflections", {"depth_thickness": 0.03, "trace_radius": 35000.0})
+
+        # UE5 Lumen artistic calibration (matching upgrade_ce_map.py DECAL_EXPOSURE):
+        # Halo 1 additive scenario decals (e.g. Blood Gulch base symbols, max ~148/255)
+        # sit on bright Unreal-lit surfaces and need Exposure lift to stay legible.
+        for item in level.get("decor") or []:
+            if not isinstance(item, dict) or not str(item.get("id", "")).startswith(("h2_decal_", "ce_decal_")):
+                continue
+            for mat in item.get("materials") or []:
+                if isinstance(mat, dict) and float((mat.get("scalars") or {}).get("BlendFunction", 0.0)) == 3.0:
+                    mat.setdefault("scalars", {}).setdefault("Exposure", 5.0)
 
     # 1. Enrich skylight from sky outdoor_ambient when absent or blank-only.
     cur_sky = env.get("skylight")

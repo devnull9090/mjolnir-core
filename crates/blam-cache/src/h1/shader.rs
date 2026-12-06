@@ -27,11 +27,16 @@ pub struct StagedShader {
 #[derive(Default)]
 pub struct TextureStager {
     staged_2d: BTreeMap<(u32, usize), Option<String>>,
+    staged_alpha: BTreeMap<(u32, usize), bool>,
     staged_cube: BTreeMap<(u32, usize), Option<Vec<String>>>,
     used_names: BTreeMap<String, u32>,
 }
 
 impl TextureStager {
+    /// Returns whether a previously staged 2D bitmap contained any non-opaque alpha (`a < 255`).
+    pub fn has_alpha(&self, datum: u32, index: usize) -> bool {
+        self.staged_alpha.get(&(datum, index)).copied().unwrap_or(false)
+    }
     /// Stage submap `index` of bitmap tag `datum` as PNG (and `.dds` mip chain
     /// beside it when the bitmap uses faded mips, e.g. CE detail maps).
     pub fn stage_2d(
@@ -67,12 +72,14 @@ impl TextureStager {
                 name = format!("{stem}_{:04x}.png", datum & 0xFFFF);
             }
             let png_path = dir.join("textures").join(&name);
+            let has_alpha = levels[0].rgba.chunks_exact(4).any(|p| p[3] < 255);
             write_png(&png_path, &levels[0])?;
             if faded && levels.len() > 1 {
                 let dds_path = dir.join("textures").join(name.replace(".png", ".dds"));
                 write_dds(&dds_path, &levels)?;
             }
             self.used_names.insert(name.clone(), datum);
+            self.staged_alpha.insert((datum, index), has_alpha);
             Ok(name)
         });
         let out = match result {
@@ -232,6 +239,23 @@ fn clean_vec3(v: [f32; 3], default: [f32; 3]) -> [f32; 3] {
     ]
 }
 
+fn insert_radiosity_header(summary: &mut Value, cache: &Cache, datum: u32) {
+    let Some((_, root)) = cache.map.tag(datum) else { return };
+    let clean_f = |v: f32| if v.is_finite() { v } else { 0.0 };
+    if !summary["tag"].is_object() {
+        summary["tag"] = json!({});
+    }
+    if let Some(obj) = summary["tag"].as_object_mut() {
+        obj.insert("radiosity_flags".into(), json!(root.u16(0x00)));
+        obj.insert("detail_level".into(), json!(root.u16(0x02)));
+        obj.insert("power".into(), json!(clean_f(root.f32(0x04))));
+        obj.insert("color_of_emitted_light".into(), json!(clean_vec3(root.vec3(0x08), [0.0, 0.0, 0.0])));
+        obj.insert("tint_color".into(), json!(clean_vec3(root.vec3(0x14), [0.0, 0.0, 0.0])));
+        obj.insert("material_type".into(), json!(root.u16(0x22)));
+        obj.insert("shader_type".into(), json!(root.u16(0x24)));
+    }
+}
+
 fn empty_env_summary(tag_path: &str, class: &str) -> Value {
     json!({
         "tag_path": tag_path,
@@ -288,37 +312,33 @@ impl ShaderTable {
         };
         let key = self.unique_key(datum, &tag_path);
 
-        if entry_group == Group::new(b"senv") {
-            return self.stage_senv(cache, datum, key, tag_path, dir, notes);
-        }
-        if entry_group == Group::new(b"soso") {
-            return self.stage_soso(cache, datum, entry_group, key, tag_path, dir, notes);
-        }
-        if entry_group == Group::new(b"smet") {
-            return self.stage_smet(cache, datum, key, tag_path, dir, notes);
-        }
-        if entry_group == Group::new(b"schi") || entry_group == Group::new(b"scex") || entry_group == Group::new(b"sotr") {
-            return self.stage_chicago(cache, datum, entry_group, key, tag_path, dir, notes);
-        }
-        if entry_group == Group::new(b"sgla") {
-            return self.stage_sgla(cache, datum, key, tag_path, dir, notes);
-        }
-        if entry_group == Group::new(b"swat") {
-            return self.stage_swat(cache, datum, key, tag_path, dir, notes);
-        }
-        if entry_group == Group::new(b"spla") {
-            return self.stage_spla(cache, datum, key, tag_path, dir, notes);
-        }
-
-        notes.push(format!("shader {tag_path} ({}): fallback opaque mapping", entry_group.name()));
-        StagedShader {
-            key,
-            class: entry_group.name(),
-            alpha_mode: "OPAQUE",
-            double_sided: false,
-            base_map: None,
-            summary: empty_env_summary(&tag_path, &entry_group.name()),
-        }
+        let mut sh = if entry_group == Group::new(b"senv") {
+            self.stage_senv(cache, datum, key, tag_path, dir, notes)
+        } else if entry_group == Group::new(b"soso") {
+            self.stage_soso(cache, datum, entry_group, key, tag_path, dir, notes)
+        } else if entry_group == Group::new(b"smet") {
+            self.stage_smet(cache, datum, key, tag_path, dir, notes)
+        } else if entry_group == Group::new(b"schi") || entry_group == Group::new(b"scex") || entry_group == Group::new(b"sotr") {
+            self.stage_chicago(cache, datum, entry_group, key, tag_path, dir, notes)
+        } else if entry_group == Group::new(b"sgla") {
+            self.stage_sgla(cache, datum, key, tag_path, dir, notes)
+        } else if entry_group == Group::new(b"swat") {
+            self.stage_swat(cache, datum, key, tag_path, dir, notes)
+        } else if entry_group == Group::new(b"spla") {
+            self.stage_spla(cache, datum, key, tag_path, dir, notes)
+        } else {
+            notes.push(format!("shader {tag_path} ({}): fallback opaque mapping", entry_group.name()));
+            StagedShader {
+                key,
+                class: entry_group.name(),
+                alpha_mode: "OPAQUE",
+                double_sided: false,
+                base_map: None,
+                summary: empty_env_summary(&tag_path, &entry_group.name()),
+            }
+        };
+        insert_radiosity_header(&mut sh.summary, cache, datum);
+        sh
     }
 
     fn stage_senv(
@@ -417,9 +437,14 @@ impl ShaderTable {
         let si_map = si_ref.and_then(|d| self.tex.stage_2d(cache, d, 0, dir, notes));
         let cube = refl_cube.and_then(|d| self.tex.stage_cube(cache, d, 0, dir, notes));
 
-        let alpha_tested = env_flags & 1 != 0;
+        let base_has_alpha = base_ref.is_some_and(|d| self.tex.has_alpha(d, 0));
+        // Halo 1 `senv` `flags & 1` (`alpha_tested`) tests `Bump.a > 0x7F` (falling back
+        // to `base_has_alpha` only when no bump map is bound). Keep `base_map_has_alpha`
+        // tracking the base bitmap's own alpha for blended-ground grass detection.
+        let bump_has_alpha = bump_ref.is_some_and(|d| self.tex.has_alpha(d, 0));
+        let alpha_tested = (env_flags & 1) != 0 && if bump_ref.is_some() { bump_has_alpha } else { base_has_alpha };
         let alpha_mode = if alpha_tested { "MASK" } else { "OPAQUE" };
-        let double_sided = alpha_tested;
+        let double_sided = false;
 
         let mut summary = json!({
             "tag_path": tag_path,
@@ -427,7 +452,7 @@ impl ShaderTable {
             "shader_type": shader_type,
             "shader_flags": env_flags,
             "base_map": base,
-            "base_map_has_alpha": alpha_tested || shader_type == 1,
+            "base_map_has_alpha": base_has_alpha,
             "fogged": true,
             "detail": {
                 "function": det_func,
@@ -477,7 +502,6 @@ impl ShaderTable {
                 "lightmap_brightness_scale": refl_lbs,
             });
         }
-
         StagedShader {
             key,
             class: "senv".into(),
@@ -560,8 +584,11 @@ impl ShaderTable {
         let cube = refl_cube.and_then(|d| self.tex.stage_cube(cache, d, 0, dir, notes));
 
         // H1 soso flags: bit 1 = two_sided, bit 2 = NOT alpha-tested (inverted!).
+        // Only mark MASK when the base texture actually carries non-opaque alpha
+        // so opaque DXT1 rocks/scenery remain OPAQUE (matching Halo 1's rasterizer).
+        let base_has_alpha = base_ref.is_some_and(|d| self.tex.has_alpha(d, 0));
         let double_sided = model_flags & 2 != 0;
-        let alpha_tested = group == Group::new(b"soso") && (model_flags & 4) == 0;
+        let alpha_tested = group == Group::new(b"soso") && (model_flags & 4) == 0 && base_has_alpha;
         let alpha_mode = if alpha_tested { "MASK" } else { "OPAQUE" };
 
         let mut summary = json!({
@@ -569,6 +596,7 @@ impl ShaderTable {
             "shader_class": group.name(),
             "shader_flags": model_flags,
             "base_map": base,
+            "base_map_has_alpha": base_has_alpha,
             "fogged": true,
             "model": {
                 "flags": model_flags,
@@ -632,7 +660,6 @@ impl ShaderTable {
                 "lightmap_brightness_scale": 0.0,
             });
         }
-
         StagedShader {
             key,
             class: group.name(),
@@ -924,7 +951,7 @@ impl ShaderTable {
             "shader_flags": flags,
             "framebuffer_blend_function": fb_blend,
             "base_map": base,
-            "fogged": fb_blend == 0,
+            "fogged": true,
             "detail": {},
             "bump": {},
             "self_illum": {},
@@ -1057,6 +1084,8 @@ impl ShaderTable {
         let ripple_scale = clean_scale(root.f32(0xC4));
         let ripple_ref = root.tagref_group(0xC8, bitm);
         let ripple_mips = root.u16(0xD8);
+        let ripple_fade = root.f32(0xDC);
+        let ripple_bias = root.f32(0xE0);
 
         let mut ripple_indices = BTreeSet::new();
         ripple_indices.insert(0usize);
@@ -1111,6 +1140,8 @@ impl ShaderTable {
                 "ripple_animation_velocity": ripple_vel,
                 "ripple_scale": ripple_scale,
                 "ripple_mipmap_levels": ripple_mips.max(1),
+                "ripple_mipmap_fade_factor": if ripple_fade.is_finite() { ripple_fade } else { 0.0 },
+                "ripple_mipmap_detail_bias": if ripple_bias.is_finite() { ripple_bias } else { 0.0 },
                 "ripples": ripples,
                 "ripple_map_files": Value::Object(ripple_files),
             },

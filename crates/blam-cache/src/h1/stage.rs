@@ -7,7 +7,10 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::h1::cache::{CacheFile, Group, Struct};
-use crate::h1::collision::{collision_meta_json, read_bsp_collision};
+use crate::h1::collision::{
+    collision_meta_json, extract_object_collision_triangles, h1_mod2_node_poses, h1_quat_matrix,
+    read_bsp_collision,
+};
 use crate::h1::geometry::{stage_bsp, stage_mod2};
 use crate::h1::shader::ShaderTable;
 use crate::h1::Cache;
@@ -15,6 +18,18 @@ use crate::h2::stage::{sanitize, summary_materials, write_json, Summary};
 use crate::Error;
 
 const GRENADE_CAP: i16 = 2;
+
+fn clean_f(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+fn clean_vec3(v: [f32; 3], default: [f32; 3]) -> [f32; 3] {
+    [
+        if v[0].is_finite() { v[0] } else { default[0] },
+        if v[1].is_finite() { v[1] } else { default[1] },
+        if v[2].is_finite() { v[2] } else { default[2] },
+    ]
+}
 
 fn h1_game_type(v: i16) -> &'static str {
     match v {
@@ -195,44 +210,114 @@ fn build_fog_json(map: &CacheFile, sbsp: Struct<'_>, indoor_fog: Option<Value>) 
     doc
 }
 
-/// Compose a Halo 1 `mod2` node rest-pose rotation from its stored quaternion
-/// `(x, y, z, w)`. Live verification against `cyborg.mod2`'s stored inverse
-/// node transforms (`+0x6C..+0x9C`) proves Halo 1 stores the conjugated
-/// quaternion `q* = (-x, -y, -z, w)` (`max ||T_inv * t + inv_p|| = 0.000000`
-/// vs `0.527669` un-conjugated).
-fn h1_quat_matrix([qx, qy, qz, qw]: [f32; 4]) -> [[f32; 3]; 3] {
-    let (x, y, z, w) = (-qx, -qy, -qz, qw);
-    [
-        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
-        [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
-        [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
-    ]
+/// Build `bsp/clusters_0.json` matching `halo2ue/exporter/src/bsp.rs:write_clusters`
+/// so `blam-radiosity` (`mjolnir level lightmaps`) works natively on Halo 1 MCC caches.
+/// Offsets verified live on MCC `bloodgulch.map`:
+/// `surfaces +0xF8`, `leaves +0xE0` (stride 16, cluster i16 at +8),
+/// `clusters +0x134` (stride 104: sky i16 +0, fog i16 +2, subclusters +0x34 stride 36,
+/// portals +0x5C stride 2), `cluster_data +0x140` (size u32 +0x140, ptr u32 +0x14C).
+fn build_clusters_json(
+    sbsp: Struct<'_>,
+    sky_paths: &[String],
+    prim_surfaces: &[(usize, Vec<i32>)],
+) -> Value {
+    let surface_count = sbsp.block(0xF8, 6).count;
+    let clusters_blk = sbsp.block(0x134, 104);
+    let mut surface_cluster = vec![-1i32; surface_count];
+    let mut multi_cluster_surfaces = 0usize;
+    let mut clusters_json = Vec::with_capacity(clusters_blk.count);
+
+    for (ci, c) in clusters_blk.iter().enumerate() {
+        let portals: Vec<u16> = c.block(0x5C, 2).iter().map(|p| p.u16(0)).collect();
+        let subs = c.block(0x34, 36);
+        for sub in subs.iter() {
+            for si in sub.block(0x18, 4).iter() {
+                let s = si.i32(0);
+                if let Some(slot) = usize::try_from(s).ok().and_then(|u| surface_cluster.get_mut(u)) {
+                    if *slot < 0 {
+                        *slot = ci as i32;
+                    } else if *slot != ci as i32 {
+                        multi_cluster_surfaces += 1;
+                    }
+                }
+            }
+        }
+        clusters_json.push(json!({
+            "sky": c.i16(0),
+            "fog": c.i16(2),
+            "portals": portals,
+            "subclusters": subs.count,
+        }));
+    }
+
+    let mut visibility: Vec<Vec<usize>> = Vec::new();
+    let cd_size = sbsp.u32(0x140) as usize;
+    let cd_ptr = sbsp.u32(0x14C);
+    if let Some(row_bytes) = clusters_blk.count.div_ceil(32).checked_mul(4) {
+        if let Some(total) = clusters_blk.count.checked_mul(row_bytes) {
+            if clusters_blk.count > 0 && total > 0 && cd_size >= total {
+                if let Some(bits) = sbsp
+                    .resolve_va(cd_ptr)
+                    .and_then(|off| off.checked_add(total).and_then(|end| sbsp.data.get(off..end)))
+                {
+                    for row in bits.chunks_exact(row_bytes) {
+                        visibility.push(
+                            (0..clusters_blk.count)
+                                .filter(|&h| (row[h >> 3] >> (h & 7)) & 1 == 1)
+                                .collect(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let leaves_cluster: Vec<i16> = sbsp.block(0xE0, 16).iter().map(|l| l.i16(8)).collect();
+    let cluster_of = |s: i32| {
+        usize::try_from(s)
+            .ok()
+            .and_then(|u| surface_cluster.get(u).copied())
+            .unwrap_or(-1)
+    };
+    let primitives: Vec<Value> = prim_surfaces
+        .iter()
+        .map(|(mat_id, surfs)| {
+            let tri_c: Vec<i32> = surfs.iter().map(|&s| cluster_of(s)).collect();
+            json!({
+                "material": mat_id,
+                "triangle_surface": surfs,
+                "triangle_cluster": tri_c,
+            })
+        })
+        .collect();
+
+    json!({
+        "bsp": "bsp_0",
+        "gltf": "bsp_0.gltf",
+        "sky_count": sky_paths.len(),
+        "skies": sky_paths,
+        "cluster_count": clusters_blk.count,
+        "clusters": clusters_json,
+        "surface_count": surface_cluster.len(),
+        "surface_cluster": surface_cluster,
+        "multi_cluster_surfaces": multi_cluster_surfaces,
+        "primitives": primitives,
+        "visibility": visibility,
+        "leaves_cluster": leaves_cluster,
+    })
 }
 
-/// Resolve ALL instances of a named marker on a Halo 1 `mod2` (`+0xAC` markers,
-/// stride `0x40`, instances at `+0x34` stride `0x20`: `node` i8 at `+0x02`,
-/// `pos` f32x3 at `+0x04`), composed with its node's rest pose (`+0xB8`, stride `0x9C`).
-fn h1_marker_local_positions(map: &CacheFile, mod_datum: u32, marker: &str) -> Vec<[f32; 3]> {
+/// Resolve ALL instances `(position, forward_dir)` of a named marker on a Halo 1
+/// `mod2` (`+0xAC` markers, stride `0x40`, instances at `+0x34` stride `0x20`:
+/// `node` i8 at `+0x02`, `pos` f32x3 at `+0x04`, `rot` quat at `+0x10`),
+/// composed with its node's rest pose (`+0xB8`, stride `0x9C`).
+fn h1_marker_local_transforms(map: &CacheFile, mod_datum: u32, marker: &str) -> Vec<([f32; 3], [f32; 3])> {
     let mut out = Vec::new();
     if marker.is_empty() {
         return out;
     }
     let Some((_, root)) = map.tag(mod_datum) else { return out };
-    let mut poses: Vec<([[f32; 3]; 3], [f32; 3])> = Vec::new();
-    for n in root.block(0xB8, 0x9C).iter() {
-        let r = h1_quat_matrix([n.f32(0x34), n.f32(0x38), n.f32(0x3C), n.f32(0x40)]);
-        let t = n.vec3(0x28);
-        let parent = usize::try_from(n.i16(0x24)).ok().and_then(|p| poses.get(p).copied());
-        let pose = match parent {
-            Some((pr, pt)) => {
-                let rr = std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| pr[i][k] * r[k][j]).sum()));
-                let tt: [f32; 3] = std::array::from_fn(|i| (0..3).map(|k| pr[i][k] * t[k]).sum());
-                (rr, [tt[0] + pt[0], tt[1] + pt[1], tt[2] + pt[2]])
-            }
-            None => (r, t),
-        };
-        poses.push(pose);
-    }
+    let poses = h1_mod2_node_poses(map, mod_datum);
     for m in root.block(0xAC, 0x40).iter() {
         let Some(name_bytes) = m.slice(0, 32) else { continue };
         let nul = name_bytes.iter().position(|&b| b == 0).unwrap_or(name_bytes.len());
@@ -243,102 +328,293 @@ fn h1_marker_local_positions(map: &CacheFile, mod_datum: u32, marker: &str) -> V
         for inst in m.block(0x34, 0x20).iter() {
             let node = inst.u8(0x02) as i8;
             let local = inst.vec3(0x04);
-            let p = if node >= 0 {
+            let mr = h1_quat_matrix([inst.f32(0x10), inst.f32(0x14), inst.f32(0x18), inst.f32(0x1C)]);
+            let local_fwd = [mr[0][0], mr[1][0], mr[2][0]];
+            let (p, fwd) = if node >= 0 {
                 match poses.get(node as usize) {
-                    Some(&(r, t)) => [
-                        r[0][0] * local[0] + r[0][1] * local[1] + r[0][2] * local[2] + t[0],
-                        r[1][0] * local[0] + r[1][1] * local[1] + r[1][2] * local[2] + t[1],
-                        r[2][0] * local[0] + r[2][1] * local[1] + r[2][2] * local[2] + t[2],
-                    ],
-                    None => local,
+                    Some(&(_, (r, t))) => (
+                        [
+                            r[0][0] * local[0] + r[0][1] * local[1] + r[0][2] * local[2] + t[0],
+                            r[1][0] * local[0] + r[1][1] * local[1] + r[1][2] * local[2] + t[1],
+                            r[2][0] * local[0] + r[2][1] * local[1] + r[2][2] * local[2] + t[2],
+                        ],
+                        [
+                            r[0][0] * local_fwd[0] + r[0][1] * local_fwd[1] + r[0][2] * local_fwd[2],
+                            r[1][0] * local_fwd[0] + r[1][1] * local_fwd[1] + r[1][2] * local_fwd[2],
+                            r[2][0] * local_fwd[0] + r[2][1] * local_fwd[1] + r[2][2] * local_fwd[2],
+                        ],
+                    ),
+                    None => (local, local_fwd),
                 }
             } else {
-                local
+                (local, local_fwd)
             };
             if p.iter().all(|v| v.is_finite()) {
-                out.push(p);
+                let fwd = if fwd.iter().all(|v| v.is_finite()) { fwd } else { [1.0, 0.0, 0.0] };
+                out.push((p, fwd));
             }
         }
     }
     out
 }
 
-/// Extract static `ligh` and `lsnd` attachments on a Halo 1 object (`obje + 0x140`,
-/// stride `0x48`: attachment TagRef at `+0x00`, marker ASCII[32] at `+0x10`).
-fn h1_object_attachments(map: &CacheFile, obj_datum: u32, mod_datum: Option<u32>) -> (Vec<Value>, Vec<Value>) {
-    let mut lights = Vec::new();
-    let mut sounds = Vec::new();
-    let Some((_, obj)) = map.tag(obj_datum) else { return (lights, sounds) };
-    let ligh_g = Group::new(b"ligh");
-    let lsnd_g = Group::new(b"lsnd");
-    let clean_f = |v: f32| if v.is_finite() { v } else { 0.0 };
-    for a in obj.block(0x140, 0x48).iter() {
-        let Some(r) = a.tagref(0x00) else { continue };
-        let marker = a
-            .slice(0x10, 32)
-            .map(|b| {
-                let nul = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-                String::from_utf8_lossy(&b[..nul]).into_owned()
+/// Extract an object's `change_colors` (`obje + 0x164`, stride 44: lower `+8`,
+/// upper `+20`, permutations `+32` stride 28: weight + lower + upper).
+fn h1_object_change_colors(map: &CacheFile, obj_datum: u32) -> Vec<Value> {
+    let Some((_, obj)) = map.tag(obj_datum) else { return Vec::new() };
+    let mut out = Vec::new();
+    for cc in obj.block(0x164, 44).iter().take(4) {
+        let perms: Vec<Value> = cc
+            .block(32, 28)
+            .iter()
+            .take(32)
+            .map(|p| {
+                json!({
+                    "weight": clean_f(p.f32(0)),
+                    "lower": clean_vec3(p.vec3(4), [1.0, 1.0, 1.0]),
+                    "upper": clean_vec3(p.vec3(16), [1.0, 1.0, 1.0]),
+                })
             })
-            .unwrap_or_default();
-        let offsets = mod_datum
-            .map(|md| h1_marker_local_positions(map, md, &marker))
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| vec![[0.0, 0.0, 0.0]]);
-        if r.group == ligh_g {
-            let Some((le, lroot)) = map.tag(r.datum) else { continue };
-            let flags = lroot.u32(0x00);
-            let rad = clean_f(lroot.f32(0x04));
-            let lo = [clean_f(lroot.f32(0x38)), clean_f(lroot.f32(0x3C)), clean_f(lroot.f32(0x40)), clean_f(lroot.f32(0x44))];
-            let hi = [clean_f(lroot.f32(0x48)), clean_f(lroot.f32(0x4C)), clean_f(lroot.f32(0x50)), clean_f(lroot.f32(0x54))];
-            // Verified on live H1 MCC `ligh` tags (damnation `mp bright spot`,
-            // gephyrophobia `light ground spot`, bloodgulch `doorblinker` vs beacons):
-            // radiosity intensity sits at `+0xD4`, radiosity colour at `+0xD8`;
-            // flare-only beacons have `flags & 1 == 0` (not dynamic) and `rad_intensity == 0`
-            // -> emit `intensity: 0.0` so `ir/legacy.rs` skips flare-only markers.
-            let rad_intensity = clean_f(lroot.f32(0xD4)).max(0.0);
-            let rad_color = [clean_f(lroot.f32(0xD8)), clean_f(lroot.f32(0xDC)), clean_f(lroot.f32(0xE0))];
-            let is_dynamic = (flags & 1) != 0;
-            let intensity = if rad_intensity > 0.0 {
-                rad_intensity
-            } else if is_dynamic && rad > 0.0 {
-                1.0
-            } else {
-                0.0
-            };
-            let pick = if rad_intensity > 0.0 && rad_color.iter().any(|&v| v > 0.0) {
-                rad_color
-            } else if hi[1..4].iter().any(|&v| v > 0.0) {
-                [hi[1], hi[2], hi[3]]
-            } else if lo[1..4].iter().any(|&v| v > 0.0) {
-                [lo[1], lo[2], lo[3]]
-            } else {
-                rad_color
-            };
-            let color = [pick[0].clamp(0.0, 4.0), pick[1].clamp(0.0, 4.0), pick[2].clamp(0.0, 4.0)];
-            for offset in &offsets {
-                lights.push(json!({
-                    "tag_path": le.name,
-                    "marker": marker,
-                    "offset": offset,
-                    "flags": flags,
-                    "radius": rad.max(0.0),
-                    "color_rgb": color,
-                    "color_lower_argb": lo,
-                    "color_upper_argb": hi,
-                    "intensity": intensity,
-                }));
-            }
-        } else if r.group == lsnd_g {
-            if let Some(se) = map.entry(r.datum) {
-                for offset in &offsets {
-                    sounds.push(json!({
-                        "sound": se.name,
-                        "marker": marker,
-                        "offset": offset,
-                    }));
+            .collect();
+        out.push(json!({
+            "lower": clean_vec3(cc.vec3(8), [1.0, 1.0, 1.0]),
+            "upper": clean_vec3(cc.vec3(20), [1.0, 1.0, 1.0]),
+            "permutations": perms,
+        }));
+    }
+    out
+}
+
+/// Stage a Halo 1 `lens` (lens_flare) tag (`ligh + 0xAC`) and its reflection
+/// bitmap submaps into `textures/`, matching `gen_ce_level.py:flare_decor`.
+/// Verified live on MCC `bloodgulch.map` (`landing beacon`, `blue landing beacon`):
+/// `occlusion_radius +0x10`, `near_fade +0x18`, `far_fade +0x1C`, `bitmap +0x20`,
+/// `flags +0x30`, `horizontal +0xA0`, `vertical +0xA4`, `reflections +0xC4` (stride 128).
+fn stage_lens_flare(
+    cache: &mut Cache,
+    lens_datum: u32,
+    dir: &Path,
+    shaders: &mut ShaderTable,
+    notes: &mut Vec<String>,
+) -> Option<Value> {
+    struct RawRefl {
+        flags: u16,
+        index: i16,
+        position: f32,
+        radius: [f32; 2],
+        brightness: [f32; 2],
+        tint: [f32; 4],
+    }
+    let clean_f = |v: f32| if v.is_finite() { v } else { 0.0 };
+    let (tag_path, flags, occ_r, near_f, far_f, horiz, vert, bitm_d, bitm_path, raw_refls) = {
+        let (e, root) = cache.map.tag(lens_datum)?;
+        let bitm_d = root.tagref_group(0x20, Group::new(b"bitm"));
+        let bitm_path = bitm_d.and_then(|d| cache.map.entry(d).map(|be| be.name.clone()));
+        let refls: Vec<RawRefl> = root
+            .block(0xC4, 128)
+            .iter()
+            .map(|r| RawRefl {
+                flags: r.u16(0),
+                index: r.i16(2),
+                position: clean_f(r.f32(24)),
+                radius: [clean_f(r.f32(36)), clean_f(r.f32(40))],
+                brightness: [clean_f(r.f32(48)), clean_f(r.f32(52))],
+                tint: [clean_f(r.f32(60)), clean_f(r.f32(64)), clean_f(r.f32(68)), clean_f(r.f32(72))],
+            })
+            .collect();
+        (
+            e.name.clone(),
+            root.u16(0x30),
+            clean_f(root.f32(0x10)),
+            clean_f(root.f32(0x18)),
+            clean_f(root.f32(0x1C)),
+            clean_f(root.f32(0xA0)),
+            clean_f(root.f32(0xA4)),
+            bitm_d,
+            bitm_path,
+            refls,
+        )
+    };
+    let mut reflections = Vec::with_capacity(raw_refls.len());
+    for r in raw_refls {
+        let file = match (bitm_d, usize::try_from(r.index).ok()) {
+            (Some(bd), Some(idx)) => shaders.tex.stage_2d(cache, bd, idx, dir, notes),
+            _ => None,
+        };
+        reflections.push(json!({
+            "flags": r.flags,
+            "bitmap": file,
+            "position": r.position,
+            "radius": r.radius,
+            "brightness": r.brightness,
+            "tint_argb": r.tint,
+        }));
+    }
+    Some(json!({
+        "tag_path": tag_path,
+        "flags": flags,
+        "occlusion_radius": occ_r,
+        "near_fade_distance": near_f,
+        "far_fade_distance": far_f,
+        "horizontal_scale": horiz,
+        "vertical_scale": vert,
+        "bitmap_tag": bitm_path,
+        "reflections": reflections,
+    }))
+}
+
+/// Extract static `ligh` (with `lens_flare` + `pulse` + `direction`) and `lsnd`
+/// attachments on a Halo 1 object (`obje + 0x140`, stride `0x48`: attachment
+/// TagRef at `+0x00`, marker ASCII[32] at `+0x10`, primary_scale u16 at `+0x30`).
+fn h1_object_attachments(
+    cache: &mut Cache,
+    obj_datum: u32,
+    mod_datum: Option<u32>,
+    dir: &Path,
+    shaders: &mut ShaderTable,
+    notes: &mut Vec<String>,
+) -> (Vec<Value>, Vec<Value>) {
+    struct RawLightAttach {
+        tag_path: String,
+        marker: String,
+        transforms: Vec<([f32; 3], [f32; 3])>,
+        flags: u32,
+        rad: f32,
+        rad_mod: [f32; 2],
+        falloff: f32,
+        cutoff: f32,
+        lo: [f32; 4],
+        hi: [f32; 4],
+        color: [f32; 3],
+        intensity: f32,
+        duration: f32,
+        lens_datum: Option<u32>,
+        pulse: Option<(u16, f32)>,
+    }
+    let mut raw_lights = Vec::new();
+    let mut sounds = Vec::new();
+    let clean_f = |v: f32| if v.is_finite() { v } else { 0.0 };
+    {
+        let map = &cache.map;
+        let Some((_, obj)) = map.tag(obj_datum) else { return (Vec::new(), Vec::new()) };
+        let ligh_g = Group::new(b"ligh");
+        let lsnd_g = Group::new(b"lsnd");
+        let lens_g = Group::new(b"lens");
+        let funcs_blk = obj.block(0x158, 360);
+        for a in obj.block(0x140, 0x48).iter() {
+            let Some(r) = a.tagref(0x00) else { continue };
+            let marker = a
+                .slice(0x10, 32)
+                .map(|b| {
+                    let nul = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+                    String::from_utf8_lossy(&b[..nul]).into_owned()
+                })
+                .unwrap_or_default();
+            let transforms = mod_datum
+                .map(|md| h1_marker_local_transforms(map, md, &marker))
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| vec![([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])]);
+            if r.group == ligh_g {
+                let Some((le, lroot)) = map.tag(r.datum) else { continue };
+                let flags = lroot.u32(0x00);
+                let rad = clean_f(lroot.f32(0x04));
+                let rad_mod = [clean_f(lroot.f32(0x08)), clean_f(lroot.f32(0x0C))];
+                let falloff = clean_f(lroot.f32(0x10));
+                let cutoff = clean_f(lroot.f32(0x14));
+                let lo = [clean_f(lroot.f32(0x38)), clean_f(lroot.f32(0x3C)), clean_f(lroot.f32(0x40)), clean_f(lroot.f32(0x44))];
+                let hi = [clean_f(lroot.f32(0x48)), clean_f(lroot.f32(0x4C)), clean_f(lroot.f32(0x50)), clean_f(lroot.f32(0x54))];
+                let lens_datum = lroot.tagref_group(0xAC, lens_g);
+                // Verified on live H1 MCC `ligh` tags (damnation `mp bright spot`,
+                // gephyrophobia `light ground spot`, bloodgulch `doorblinker` vs beacons):
+                // radiosity intensity sits at `+0xD4`, radiosity colour at `+0xD8`;
+                // flare-only beacons have `flags & 1 == 0` (not dynamic) and `rad_intensity == 0`
+                // -> emit `intensity: 0.0` so `ir/legacy.rs` skips flare-only markers.
+                let rad_intensity = clean_f(lroot.f32(0xD4)).max(0.0);
+                let rad_color = [clean_f(lroot.f32(0xD8)), clean_f(lroot.f32(0xDC)), clean_f(lroot.f32(0xE0))];
+                let duration = clean_f(lroot.f32(0xF4));
+                let is_dynamic = (flags & 1) != 0;
+                let intensity = if rad_intensity > 0.0 {
+                    rad_intensity
+                } else if is_dynamic && rad > 0.0 {
+                    1.0
+                } else {
+                    0.0
+                };
+                let pick = if rad_intensity > 0.0 && rad_color.iter().any(|&v| v > 0.0) {
+                    rad_color
+                } else if hi[1..4].iter().any(|&v| v > 0.0) {
+                    [hi[1], hi[2], hi[3]]
+                } else if lo[1..4].iter().any(|&v| v > 0.0) {
+                    [lo[1], lo[2], lo[3]]
+                } else {
+                    rad_color
+                };
+                let color = [pick[0].clamp(0.0, 4.0), pick[1].clamp(0.0, 4.0), pick[2].clamp(0.0, 4.0)];
+                let primary_scale = a.u16(0x30);
+                let pulse = (1..=4)
+                    .contains(&primary_scale)
+                    .then(|| funcs_blk.get(primary_scale as usize - 1))
+                    .flatten()
+                    .map(|f| (f.u16(10), clean_f(f.f32(4))));
+                raw_lights.push(RawLightAttach {
+                    tag_path: le.name.clone(),
+                    marker,
+                    transforms,
+                    flags,
+                    rad,
+                    rad_mod,
+                    falloff,
+                    cutoff,
+                    lo,
+                    hi,
+                    color,
+                    intensity,
+                    duration,
+                    lens_datum,
+                    pulse,
+                });
+            } else if r.group == lsnd_g {
+                if let Some(se) = map.entry(r.datum) {
+                    for &(offset, _) in &transforms {
+                        sounds.push(json!({
+                            "sound": se.name,
+                            "marker": marker,
+                            "offset": offset,
+                        }));
+                    }
                 }
             }
+        }
+    }
+
+    let mut lights = Vec::new();
+    for rl in raw_lights {
+        let flare = rl
+            .lens_datum
+            .and_then(|ld| stage_lens_flare(cache, ld, dir, shaders, notes));
+        for (offset, dir_v) in rl.transforms {
+            let mut l = json!({
+                "tag_path": rl.tag_path,
+                "marker": rl.marker,
+                "offset": offset,
+                "direction": dir_v,
+                "flags": rl.flags,
+                "dynamic": (rl.flags & 1) != 0,
+                "radius": rl.rad.max(0.0),
+                "radius_modifier": rl.rad_mod,
+                "falloff_angle": rl.falloff,
+                "cutoff_angle": rl.cutoff,
+                "color_rgb": rl.color,
+                "color_lower_argb": rl.lo,
+                "color_upper_argb": rl.hi,
+                "intensity": rl.intensity,
+                "duration": rl.duration,
+                "lens_flare": flare,
+            });
+            if let Some((func, period)) = rl.pulse {
+                l["pulse"] = json!({ "function": func, "period": period });
+            }
+            lights.push(l);
         }
     }
     (lights, sounds)
@@ -511,43 +787,63 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     };
     summary.bsp_surfaces = bsp_surfaces;
 
-    // 2. Render BSP + lightmap pages.
+    // 2. Render BSP + lightmap pages + clusters sidecar (`bsp/clusters_0.json`).
     let mut shaders = ShaderTable::default();
     let mut notes = Vec::new();
-    let lm_pages = stage_bsp(cache, bsp_off, bsp_va, dir, &mut shaders, &mut notes)?;
+    let staged_bsp = stage_bsp(cache, bsp_off, bsp_va, dir, &mut shaders, &mut notes)?;
+    let lm_pages = staged_bsp.lightmap_pages;
 
     // 3. Scenario placements: sky, fog, scenery, vehicles, player starts, netgame flags/equipment, starting equipment.
     let mut entries: Vec<Value> = Vec::new();
     let mut staged_models: BTreeMap<u32, Option<String>> = BTreeMap::new();
+    let mut staged_collisions: BTreeMap<u32, Option<String>> = BTreeMap::new();
+    let mut staged_attachments: BTreeMap<u32, (Vec<Value>, Vec<Value>)> = BTreeMap::new();
     let mut model_manifest: Vec<Value> = Vec::new();
     let mut indoor_fog_val: Option<Value> = None;
 
-    let sky_datums: Vec<u32> = {
+    let (sky_datums, sky_paths): (Vec<u32>, Vec<String>) = {
         let (_, scnr) = cache.map.scenario()?;
-        scnr.block(0x30, 0x10)
-            .iter()
-            .filter_map(|s| s.tagref(0x00).map(|r| r.datum))
-            .collect()
+        let mut ds = Vec::new();
+        let mut ps = Vec::new();
+        for s in scnr.block(0x30, 0x10).iter() {
+            if let Some(r) = s.tagref(0x00) {
+                ds.push(r.datum);
+                ps.push(
+                    cache
+                        .map
+                        .entry(r.datum)
+                        .map(|e| e.name.clone())
+                        .unwrap_or_default(),
+                );
+            } else {
+                ps.push(String::new());
+            }
+        }
+        (ds, ps)
     };
     if let Some(&sky_datum) = sky_datums.first() {
         let sky_info = cache.map.tag(sky_datum).map(|(e, sky)| {
             let mod_datum = sky.tagref(0x00).map(|r| r.datum);
+            let indoor_ambient = json!({
+                "color": clean_vec3(sky.vec3(0x38), [0.0, 0.0, 0.0]),
+                "power": clean_f(sky.f32(0x44)),
+            });
             let outdoor_ambient = json!({
-                "color": sky.vec3(0x48),
-                "power": sky.f32(0x54),
+                "color": clean_vec3(sky.vec3(0x48), [0.0, 0.0, 0.0]),
+                "power": clean_f(sky.f32(0x54)),
             });
             let outdoor_fog = json!({
-                "color": sky.vec3(0x58),
-                "max_density": sky.f32(0x6C),
-                "start_distance": sky.f32(0x70),
-                "opaque_distance": sky.f32(0x74),
+                "color": clean_vec3(sky.vec3(0x58), [0.0, 0.0, 0.0]),
+                "max_density": clean_f(sky.f32(0x6C)),
+                "start_distance": clean_f(sky.f32(0x70)),
+                "opaque_distance": clean_f(sky.f32(0x74)),
                 "fogs_sky": false,
             });
             let indoor_fog = json!({
-                "color": sky.vec3(0x78),
-                "max_density": sky.f32(0x8C),
-                "start_distance": sky.f32(0x90),
-                "opaque_distance": sky.f32(0x94),
+                "color": clean_vec3(sky.vec3(0x78), [0.0, 0.0, 0.0]),
+                "max_density": clean_f(sky.f32(0x8C)),
+                "start_distance": clean_f(sky.f32(0x90)),
+                "opaque_distance": clean_f(sky.f32(0x94)),
             });
             let lights: Vec<Value> = sky
                 .block(0xC4, 0x74)
@@ -555,19 +851,19 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 .map(|l| {
                     let flags = l.u32(0x4C);
                     json!({
-                        "color": l.vec3(0x50),
-                        "power": l.f32(0x5C),
-                        "yaw": l.f32(0x68),
-                        "pitch": l.f32(0x6C),
-                        "diameter": l.f32(0x70),
+                        "color": clean_vec3(l.vec3(0x50), [0.0, 0.0, 0.0]),
+                        "power": clean_f(l.f32(0x5C)),
+                        "yaw": clean_f(l.f32(0x68)),
+                        "pitch": clean_f(l.f32(0x6C)),
+                        "diameter": clean_f(l.f32(0x70)),
                         "affects_exteriors": (flags & 1) != 0,
                         "affects_interiors": (flags & 2) != 0,
                     })
                 })
                 .collect();
-            (e.name.clone(), mod_datum, outdoor_ambient, outdoor_fog, indoor_fog, lights)
+            (e.name.clone(), mod_datum, indoor_ambient, outdoor_ambient, outdoor_fog, indoor_fog, lights)
         });
-        if let Some((sky_name, mod_datum, outdoor_ambient, outdoor_fog, indoor_fog, lights)) = sky_info {
+        if let Some((sky_name, mod_datum, indoor_ambient, outdoor_ambient, outdoor_fog, indoor_fog, lights)) = sky_info {
             let sky_gltf = if let Some(md) = mod_datum {
                 let stem = format!("{}__sky", sanitize(&sky_name));
                 let res = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
@@ -583,6 +879,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 "asset": sky_name,
                 "tag_class": "sky ",
                 "model": sky_gltf,
+                "indoor_ambient": indoor_ambient,
                 "outdoor_ambient": outdoor_ambient,
                 "outdoor_fog": outdoor_fog,
                 "lights": lights,
@@ -592,7 +889,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         }
     }
 
-    // Emit `fog.json` with real `ce_fog.py`-compatible planes and sky_clusters count.
+    // Emit `fog.json` + `bsp/clusters_0.json` (radiosity & cluster PVS sidecar).
     {
         let hdr = Struct {
             data: &cache.map.data,
@@ -603,6 +900,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         if let Some(sbsp) = cache.map.bsp_struct(bsp_va, bsp_off, hdr.u32(0x00)) {
             let fog = build_fog_json(&cache.map, sbsp, indoor_fog_val);
             write_json(&dir.join("fog.json"), &fog)?;
+            let clusters_doc = build_clusters_json(sbsp, &sky_paths, &staged_bsp.prim_surfaces);
+            write_json(&dir.join("bsp").join("clusters_0.json"), &clusters_doc)?;
         }
     }
 
@@ -616,10 +915,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         asset: String,
         obj_datum: u32,
         mod_datum: Option<u32>,
+        origin_offset: [f32; 3],
+        change_colors: Vec<Value>,
         pos: [f32; 3],
         rot: [f32; 3],
-        lights: Vec<Value>,
-        sounds: Vec<Value>,
     }
     let placed_objs: Vec<PlacedObj> = {
         let (_, scnr) = cache.map.scenario()?;
@@ -631,37 +930,42 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             (0x2C4, 0x2D0, 0x58, "scenery", "lifi"),
             (0x2DC, 0x2E8, 0x28, "sound_scenery", "ssce"),
         ] {
-            let pal: Vec<Option<(String, u32, Option<u32>, Vec<Value>, Vec<Value>)>> = scnr
+            let pal: Vec<Option<(String, u32, Option<u32>, [f32; 3], Vec<Value>)>> = scnr
                 .block(pal_off, 0x30)
                 .iter()
                 .map(|p| {
                     let d = p.tagref(0x00)?.datum;
                     let (e, obj) = cache.map.tag(d)?;
                     let mod_d = obj.tagref(0x28).map(|r| r.datum);
-                    let (lights, sounds) = h1_object_attachments(&cache.map, d, mod_d);
-                    Some((e.name.clone(), d, mod_d, lights, sounds))
+                    let raw_off = obj.vec3(0x14);
+                    let origin_offset = if raw_off.iter().all(|v| v.is_finite()) {
+                        raw_off
+                    } else {
+                        [0.0, 0.0, 0.0]
+                    };
+                    let change_colors = h1_object_change_colors(&cache.map, d);
+                    Some((e.name.clone(), d, mod_d, origin_offset, change_colors))
                 })
                 .collect();
             for inst in scnr.block(inst_off, stride).iter() {
                 let Ok(idx) = usize::try_from(inst.i16(0x00)) else { continue };
-                let Some(Some((name, obj_d, mod_d, lights, sounds))) = pal.get(idx).cloned() else { continue };
+                let Some(Some((name, obj_d, mod_d, origin_offset, change_colors))) = pal.get(idx).cloned() else { continue };
                 out.push(PlacedObj {
                     kind,
                     tag_class: tc,
                     asset: name,
                     obj_datum: obj_d,
                     mod_datum: mod_d,
+                    origin_offset,
+                    change_colors,
                     pos: inst.vec3(0x08),
                     rot: inst.vec3(0x14),
-                    lights,
-                    sounds,
                 });
             }
         }
         out
     };
     for obj in placed_objs {
-        let _ = obj.obj_datum;
         let model_rel = if obj.kind != "sound_scenery" {
             if let Some(md) = obj.mod_datum {
                 if let Some(existing) = staged_models.get(&md) {
@@ -681,27 +985,61 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         } else {
             None
         };
+        let coll_rel = if obj.kind == "scenery" && obj.tag_class == "scen" {
+            if let Some(existing) = staged_collisions.get(&obj.obj_datum) {
+                existing.clone()
+            } else {
+                let staged = extract_object_collision_triangles(&cache.map, obj.obj_datum).and_then(|tris| {
+                    let rel = format!("collision/{}.json", sanitize(&obj.asset));
+                    let doc = json!({
+                        "tag_path": obj.asset,
+                        "units": "halo_wu",
+                        "triangles": tris,
+                    });
+                    write_json(&dir.join(&rel), &doc).ok()?;
+                    Some(rel)
+                });
+                staged_collisions.insert(obj.obj_datum, staged.clone());
+                staged
+            }
+        } else {
+            None
+        };
+        let (lights, sounds) = if let Some(cached) = staged_attachments.get(&obj.obj_datum) {
+            cached.clone()
+        } else {
+            let res = h1_object_attachments(cache, obj.obj_datum, obj.mod_datum, dir, &mut shaders, &mut notes);
+            staged_attachments.insert(obj.obj_datum, res.clone());
+            res
+        };
         let mut entry = json!({
             "kind": obj.kind,
             "asset": obj.asset,
             "tag_class": obj.tag_class,
             "model": model_rel,
             "skeletal": false,
+            "origin_offset": obj.origin_offset,
             "pos": obj.pos,
             "rot": obj.rot,
             "scale": 1.0,
             "game_types": ["AllGames"],
         });
-        if !obj.lights.is_empty() {
-            entry["lights"] = json!(obj.lights);
+        if let Some(cf) = coll_rel {
+            entry["collision"] = json!(cf);
+        }
+        if !obj.change_colors.is_empty() {
+            entry["change_colors"] = json!(obj.change_colors);
+        }
+        if !lights.is_empty() {
+            entry["lights"] = json!(lights);
         }
         if obj.kind == "sound_scenery" {
             // `tools/level/ce_sounds.py` reads top-level `e["sound"]` for `sound_scenery`.
-            if let Some(s) = obj.sounds.first().and_then(|v| v["sound"].as_str()) {
+            if let Some(s) = sounds.first().and_then(|v| v["sound"].as_str()) {
                 entry["sound"] = json!(s);
             }
-        } else if !obj.sounds.is_empty() {
-            entry["sounds"] = json!(obj.sounds);
+        } else if !sounds.is_empty() {
+            entry["sounds"] = json!(sounds);
         }
         entries.push(entry);
         *summary.placements.entry(obj.kind.into()).or_insert(0) += 1;
@@ -829,9 +1167,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
 
     // Scenario decals (`scnr + 0x3A8` stride `0x10`, palette `+0x3B4` stride `0x10` -> `deca`:
     // sort layer u16 at `+0x04`, radius bounds f32x2 at `+0x18`,
-    // `framebuffer_blend_function` u16 at `+0xC4` (0 alpha, 1 multiply, 2 double_multiply,
+    // `framebuffer_blend_function` u16 at `+0xC0` (0 alpha, 1 multiply, 2 double_multiply,
     // 3 add, 4 sub, 5 min, 6 max, 7 alpha_mul_add), bitmap TagRef at `+0xD8`).
-    // Proven against `halo1.dll` (`0x180bd9328`) and live `bloodgulch.map`/`boardingaction.map`.
+    // Proven against `halo1.dll` and live MCC `bloodgulch.map` (`decal fore symb blue/red = 3`,
+    // `blood splat = 1`, `bullet holes = 2`, `blood grunt glow splat = 6`).
     struct RawDecal {
         tag_path: String,
         bitm_datum: u32,
@@ -852,7 +1191,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 let (de, droot) = cache.map.tag(d)?;
                 let bitm_d = droot.tagref_group(0xD8, Group::new(b"bitm"))?;
                 let layer = droot.u16(0x04);
-                let fb_blend = droot.u16(0xC4);
+                let fb_blend = droot.u16(0xC0);
                 let (r_lo, r_hi) = (droot.f32(0x18), droot.f32(0x1C));
                 let radius = if r_hi.is_finite() && r_hi > 0.0 {
                     if r_lo.is_finite() && r_lo > 0.0 { 0.5 * (r_lo + r_hi) } else { r_hi }
@@ -1003,5 +1342,105 @@ mod tests {
             r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
         ];
         assert!(out[0].abs() < 1e-6 && (out[1] - 1.0).abs() < 1e-6 && out[2].abs() < 1e-6, "{out:?}");
+    }
+
+    /// Regression test on live MCC `bloodgulch.map` (skipped cleanly when MCC is absent):
+    /// verifies all 6 Halo 1 staging fixes together — additive decal blend at `+0xC0`,
+    /// 5-layer sky `mod2` (LOD `+0x48..+0x40` & `tri_cnt + 2` strip count), opaque `soso`
+    /// boulders, scenery `coll` triangle export, beacon `lens_flare` + `pulse`, and `clusters_0.json`.
+    #[test]
+    fn optional_live_h1_bloodgulch_regression_parity() {
+        let p = Path::new(
+            r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\halo1\maps\bloodgulch.map",
+        );
+        if !p.exists() {
+            return;
+        }
+        let tmp = std::env::temp_dir().join("blam_cache_test_h1_blg_parity");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mut cache = Cache::open(p, None).expect("open bloodgulch.map");
+        stage(&mut cache, &tmp).expect("stage bloodgulch.map");
+
+        // 1. Base symbol decals use framebuffer_blend_function == 3 (additive) from deca +0xC0.
+        let placement: Value = serde_json::from_slice(
+            &std::fs::read(tmp.join("placement.json")).unwrap(),
+        )
+        .unwrap();
+        let decals = placement["decals"].as_array().unwrap();
+        assert!(!decals.is_empty());
+        let symb: Vec<&Value> = decals
+            .iter()
+            .filter(|d| d["tag_path"].as_str().unwrap_or("").contains("decal fore symb"))
+            .collect();
+        assert_eq!(symb.len(), 8, "expected 8 base symbol decals");
+        for d in symb {
+            assert_eq!(d["framebuffer_blend_function"].as_u64(), Some(3), "deca +0xC0 must read add(3)");
+            assert_eq!(d["blend_function"].as_u64(), Some(3));
+        }
+
+        // 2. Sky mod2 stages all 5 regions (sky_clear_blue, threshold, basis, ring, clouds).
+        let entries = placement["entries"].as_array().unwrap();
+        let sky_e = entries
+            .iter()
+            .find(|e| e["kind"].as_str() == Some("sky"))
+            .expect("sky entry");
+        let sky_rel = sky_e["model"].as_str().expect("sky gltf path");
+        let sky_gltf: Value = serde_json::from_slice(
+            &std::fs::read(tmp.join(sky_rel)).unwrap(),
+        )
+        .unwrap();
+        let sky_prims = sky_gltf["meshes"][0]["primitives"].as_array().unwrap();
+        assert_eq!(sky_prims.len(), 5, "expected all 5 bloodgulch sky layers");
+
+        // 3. Opaque DXT1 boulder soso stays OPAQUE (not MASK).
+        let mats: Value = serde_json::from_slice(
+            &std::fs::read(tmp.join("materials.json")).unwrap(),
+        )
+        .unwrap();
+        let boulder_mat = mats
+            .as_object()
+            .unwrap()
+            .values()
+            .find(|v| v["tag_path"].as_str() == Some(r"scenery\rocks\boulder\shaders\boulder"))
+            .expect("boulder shader");
+        assert_eq!(boulder_mat["alpha_mode"].as_str(), Some("OPAQUE"));
+
+        // 4. Scenery entries carry staged `collision/*.json` with triangles, and beacons carry `lens_flare` + `pulse`.
+        let boulder_e = entries
+            .iter()
+            .find(|e| e["asset"].as_str() == Some(r"scenery\rocks\boulder\boulder"))
+            .expect("boulder placement");
+        let coll_rel = boulder_e["collision"].as_str().expect("boulder collision path");
+        let coll_doc: Value = serde_json::from_slice(&std::fs::read(tmp.join(coll_rel)).unwrap()).unwrap();
+        assert!(coll_doc["triangles"].as_array().unwrap().len() >= 90);
+
+        let beacon_e = entries
+            .iter()
+            .find(|e| e["asset"].as_str() == Some(r"scenery\small beacon\small blue beacon"))
+            .expect("blue beacon placement");
+        let bl = &beacon_e["lights"].as_array().unwrap()[0];
+        assert!(bl["lens_flare"]["reflections"].as_array().unwrap().len() >= 1);
+        assert!(bl["lens_flare"]["reflections"][0]["bitmap"].as_str().is_some());
+        assert!(bl["pulse"]["period"].as_f64().unwrap_or(0.0) > 0.0);
+
+        // 5. bsp/clusters_0.json written with all 30 clusters and exact 1:1 primitive/material alignment with bsp_0.gltf.
+        let clusters: Value = serde_json::from_slice(
+            &std::fs::read(tmp.join("bsp/clusters_0.json")).unwrap(),
+        )
+        .unwrap();
+        let bsp_gltf: Value = serde_json::from_slice(
+            &std::fs::read(tmp.join("bsp/bsp_0.gltf")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(clusters["cluster_count"].as_u64(), Some(30));
+        let c_prims = clusters["primitives"].as_array().unwrap();
+        let g_prims = bsp_gltf["meshes"][0]["primitives"].as_array().unwrap();
+        assert_eq!(c_prims.len(), g_prims.len());
+        assert!(!c_prims.is_empty());
+        for (cp, gp) in c_prims.iter().zip(g_prims.iter()) {
+            assert_eq!(cp["material"].as_u64(), gp["material"].as_u64());
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

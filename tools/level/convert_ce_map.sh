@@ -281,9 +281,9 @@ if [ "$cook" = "1" ]; then
   # LIGHTMAP_ARGS adds solver flags (e.g. "--cpu" to keep the rays off the
   # GPU, which the solver uses by default).
   lightmaps_args=()
-  # Only halo2ue stagings write the radiosity inputs (`bsp/clusters_0.json`)
-  # that `mjolnir level lightmaps` re-solves; native `mjolnir cache stage`
-  # stagings (halo1_mcc..halo2a_mcc) keep their own shipped lightmap pages.
+  # Both halo2ue and native Halo 1 (`blam-cache::h1`) stagings write the radiosity
+  # inputs (`bsp/clusters_0.json` + 40-byte `shdr` headers) that `mjolnir level lightmaps`
+  # re-solves; Halo 2/3/Reach/4/H2A stagings (`cache_staged=1`) keep shipped lightmap pages.
   lightmap_default=auto
   if [ "$cache_staged" = 1 ] || [ ! -f "$staging/bsp/clusters_0.json" ]; then
     lightmap_default=0

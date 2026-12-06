@@ -762,6 +762,82 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
             for z in deck_zs:
                 self.assertAlmostEqual(z, 11.05, delta=0.1)
 
+    def test_non_h3_ue5_lumen_attaches_whitecube_skylight_and_lifts_additive_decals(self):
+        """Halo 1 & Halo 2 UE5 mode must attach `T_CE_WhiteCube` cubemap skylight
+        (preventing pitch-black cliffs under unlit SkyAtmosphere), clamp sun to 6.8,
+        unify exposure_bias=-0.5 / sky_leak=0.18, and lift additive decal Exposure."""
+        to_ue = lambda p: [round(p[0] * 304.8, 1), round(-p[1] * 304.8, 1), round(p[2] * 304.8, 1)]
+
+        # Case 1: Halo 1 Blood Gulch (warm sun, blue outdoor_ambient, additive base symbol decal).
+        h1_placement = {
+            "entries": [{
+                "kind": "sky",
+                "outdoor_ambient": {"color": [0.65, 0.65, 0.85], "power": 1.0},
+            }],
+        }
+        h1_level = {
+            "schema_version": 1,
+            "name": "bloodgulch",
+            "environment": {
+                "sun": {"pitch": -40.0, "yaw": 170.0, "intensity": 8.0, "color": [1.0, 0.965, 0.871]},
+                "atmosphere": True,
+                "skylight": {"intensity": 3.0, "color": [1.0, 0.965, 0.871]},
+                "post": {"tone_curve": 0.0, "manual_exposure": True, "exposure_bias": 0.0},
+            },
+            "decor": [
+                {
+                    "id": "h2_decal_0",
+                    "materials": [{
+                        "parent": "/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided",
+                        "scalars": {"BlendFunction": 3.0},
+                    }],
+                },
+                {
+                    "id": "h2_decal_1",
+                    "materials": [{
+                        "parent": "/Game/MJOLNIR/CE/M_CE_TransparentAlphaTwoSided.M_CE_TransparentAlphaTwoSided",
+                        "scalars": {"BlendFunction": 0.0},
+                    }],
+                },
+            ],
+        }
+        gen_ce_level.apply_ue5_lumen(h1_level, ".", h1_placement, to_ue, None, source="halo1_mcc")
+        env = h1_level["environment"]
+        self.assertEqual(env["light_scale"], 256.0)
+        self.assertEqual(env["sun"]["intensity"], 6.8)
+        self.assertEqual(env["sun"]["source_angle"], 0.54)
+        self.assertEqual(env["sun"]["shadow_normal_bias"], 2.0)
+        cm = env["skylight"]["cubemap"]
+        self.assertEqual(cm["texture"], gen_ce_level.H3_WHITE_CUBE)
+        self.assertAlmostEqual(cm["intensity"], 1.65 * 256.0, places=2)
+        self.assertGreater(cm["color"][2], cm["color"][0])  # blue sky tint from outdoor_ambient
+        self.assertEqual(cm["below"], [0.32, 0.25, 0.19])  # warm desert sand bounce
+        self.assertEqual(env["post"]["tone_curve"], 1.0)
+        self.assertEqual(env["post"]["exposure_bias"], -0.5)
+        self.assertEqual(env["post"]["sky_leak"], 0.18)
+        # Additive decal gets Exposure=5.0; alpha decal stays untouched.
+        self.assertEqual(h1_level["decor"][0]["materials"][0]["scalars"]["Exposure"], 5.0)
+        self.assertNotIn("Exposure", h1_level["decor"][1]["materials"][0]["scalars"])
+
+        # Case 2: Halo 2 Lockout (no outdoor_ambient, cool blue haze -> alpine cool sky & bounce).
+        h2_level = {
+            "schema_version": 1,
+            "name": "lockout",
+            "environment": {
+                "sun": {"pitch": -59.3, "yaw": 102.5, "intensity": 8.0},
+                "atmosphere": True,
+                "skylight": {"intensity": 3.0},
+                "haze": {"color": [0.22, 0.30, 0.60]},
+                "post": {"tone_curve": 0.0, "manual_exposure": True, "exposure_bias": 0.0},
+            },
+            "decor": [],
+        }
+        gen_ce_level.apply_ue5_lumen(h2_level, ".", {"entries": []}, to_ue, None, source="halo2_mcc")
+        cm2 = h2_level["environment"]["skylight"]["cubemap"]
+        self.assertEqual(cm2["texture"], gen_ce_level.H3_WHITE_CUBE)
+        self.assertGreater(cm2["color"][2], cm2["color"][0])
+        self.assertEqual(cm2["below"], [0.22, 0.25, 0.29])
+
 
 if __name__ == "__main__":
     unittest.main()
