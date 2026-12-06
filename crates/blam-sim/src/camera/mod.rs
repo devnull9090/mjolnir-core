@@ -6,6 +6,7 @@
 //! Every constant and layout matches `docs/engine_camera_director.md` (CU4).
 
 pub mod director;
+pub mod observer;
 pub mod rvas;
 
 pub use director::{
@@ -14,4 +15,9 @@ pub use director::{
     DIRECTOR_GLOBALS_SIZE, DIRECTOR_MODE_SPECS, DIRECTOR_USER_STRIDE, MAX_LOCAL_USERS,
     OBSERVER_GLOBALS_SIZE, OBSERVER_USER_STRIDE, RAW_INPUT_BLOCK_SIZE,
     SCRIPTED_CAMERA_GLOBALS_SIZE,
+};
+pub use observer::{
+    ObserverCamera, ObserverGroup, ObserverPose, QuinticCoeffs, OBSERVER_GROUP_COUNT,
+    OBSERVER_POLY_DOF_COUNT, OBSERVER_POLY_VEC_BYTES, OBSERVER_POLY_WIDTHS,
+    OBSERVER_STORAGE_WIDTHS,
 };

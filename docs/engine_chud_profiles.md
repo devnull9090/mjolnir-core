@@ -214,6 +214,8 @@ The clean-room Rust model lives in `crates/blam-sim/src/chud/`:
   4-slot FIFO eviction & 5.0 s duration).
 - `profiles.rs`: `PlayerProfileConfig` (`0x16c` B stride, 4 local controllers,
   FOV, sensitivity × `0.01`, look-inversion bits `0` & `18` with Theater gate,
+  haptic profile offsets `+0x1c` swap triggers / `+0x1f` disable impulse
+  triggers / `+0x20` disable grip vibration read by `0x1a9610` **[traced]**,
   21 gamepad + 30 KB/M binding counts).
 
 Verify with:
@@ -227,10 +229,13 @@ cargo test -p blam-sim
 - **Complete field layout of the `0x16c`-byte `c_player_profile_interface`
   record (`0x171fea0`)**: we traced the header/validity bytes (`+0x00`), user
   index (`+0x04`), flags dword (`+0x08`: bit `0` invert Y, bit `15` global
-  fallback, bit `18` invert X), and FOV float (`+0x8c` = `+0x08 + 0x84`), not
-  every button-preset and emblem field inside `+0x0c..+0x16b`. *Why it matters:*
-  reading/writing full Spartan customization and button presets from live tools.
-  *How to settle:* inspect `0x45cd50` and `0x45dd30` callers over `0x171fea0`.
+  fallback, bit `18` invert X), haptic bytes (`+0x1c` = `+0x08 + 0x14` swap
+  triggers, `+0x1f` = `+0x08 + 0x17` disable impulse triggers, `+0x20` =
+  `+0x08 + 0x18` disable grip vibration, read by `0x1a9610` **[traced]**), and
+  FOV float (`+0x8c` = `+0x08 + 0x84`), not every button-preset and emblem field
+  inside `+0x21..+0x16b`. *Why it matters:* reading/writing full Spartan customization
+  and button presets from live tools. *How to settle:* inspect `0x45cd50` and
+  `0x45dd30` callers over `0x171fea0`.
 - **Full field map of `Host[30]->slot_0` output struct (`[rsp+0x1e0]` in
   `0x45f026`)**: we traced sensitivity X/Y (`+0x2c`/`+0x30`) and byte `+0x35`,
   not the rest of the struct initialized by `0x00f5b0`. *Why it matters:*
@@ -239,6 +244,11 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-05 (update)**: Added traced `c_player_profile_interface` haptic
+  preference offsets (`+0x1c` = `+0x08 + 0x14` swap triggers, `+0x1f` =
+  `+0x08 + 0x17` disable impulse triggers, `+0x20` = `+0x08 + 0x18` disable
+  vibration, read by `input_set_rumble` `0x1a9610`) **[traced]** to
+  `chud::profiles`.
 - **2026-12-05**: Full CU4 static trace of CHUD TLS blocks (`0x4682b0`),
   `Host[21]` `0x50`-byte observer/FOV snapshot (`0x00cebc..0x00d093`, settling
   the `docs/engine_world_sync.md` open question), `observer_get_default_fov_radians`
