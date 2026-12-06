@@ -152,10 +152,11 @@ fi
 # itself, the lightmap solver is CE's radiosity, the foliage follows CE's
 # detail maps) run for Halo 1 only.
 source_game="$(python -c "import json,sys; print(json.load(open(sys.argv[1])).get('source', 'halo_ce'))" "$staging/manifest.json" | tr -d '\r')"
-# Halo 2 and Halo 3 stagings (mjolnir cache stage) share the pipeline's
-# defaults; the steps built on Halo 2's own tags stay Halo 2's.
+# Halo 2, Halo 3, Halo: Reach, Halo 4 and Halo 2 Anniversary stagings
+# (`mjolnir cache stage`) share the pipeline's defaults; the steps built on
+# Halo 2's own tags stay Halo 2's.
 cache_staged=0
-case "$source_game" in halo2_mcc|halo3_mcc) cache_staged=1 ;; esac
+case "$source_game" in halo2_mcc|halo3_mcc|haloreach_mcc|halo4_mcc|halo2a_mcc) cache_staged=1 ;; esac
 name="$(basename "$(cd "$staging" && pwd)")"
 [ "$name" = "staging" ] && name="$(basename "$src" .map)"
 # Custom maps carry spaces and capitals ("Yoyorast Island V2.map"); the name
@@ -280,9 +281,13 @@ if [ "$cook" = "1" ]; then
   # LIGHTMAP_ARGS adds solver flags (e.g. "--cpu" to keep the rays off the
   # GPU, which the solver uses by default).
   lightmaps_args=()
-  # Halo 2 keeps its own lightmap pages: the solver is CE's radiosity.
+  # Only halo2ue stagings write the radiosity inputs (`bsp/clusters_0.json`)
+  # that `mjolnir level lightmaps` re-solves; native `mjolnir cache stage`
+  # stagings (halo1_mcc..halo2a_mcc) keep their own shipped lightmap pages.
   lightmap_default=auto
-  [ "$cache_staged" = 1 ] && lightmap_default=0
+  if [ "$cache_staged" = 1 ] || [ ! -f "$staging/bsp/clusters_0.json" ]; then
+    lightmap_default=0
+  fi
   lightmap_scale="${LIGHTMAP_SCALE:-$lightmap_default}"
   read -r -a lightmap_extra <<< "${LIGHTMAP_ARGS:-}"
   if [ "$lightmap_scale" != "0" ]; then

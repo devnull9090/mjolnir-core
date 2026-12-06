@@ -647,6 +647,121 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
         gen_src = (REPO / "tools/level/gen_ce_level.py").read_text(encoding="utf-8")
         self.assertIn("if a.h3_script or a.include_trigger_volumes:", gen_src)
 
+    def test_batch6_reach_and_gen4_pipeline_wiring(self):
+        import gen_ce_level
+        for src_id, title in (
+            ("haloreach_mcc", "Halo: Reach"),
+            ("halo4_mcc", "Halo 4"),
+            ("halo2a_mcc", "Halo 2: Anniversary"),
+        ):
+            self.assertEqual(gen_ce_level.SOURCE_GAMES[src_id], title)
+            self.assertIn(src_id, gen_ce_level.CACHE_STAGED)
+        sh = (REPO / "tools/level/convert_ce_map.sh").read_text(encoding="utf-8")
+        self.assertIn("halo2_mcc|halo3_mcc|haloreach_mcc|halo4_mcc|halo2a_mcc) cache_staged=1", sh)
+        self.assertIn('! -f "$staging/bsp/clusters_0.json"', sh)
+        # flare_decor must skip sky entries that have lights but no `pos` (h1_mcc/reach/h4).
+        flares = gen_ce_level.flare_decor(
+            {"entries": [{"kind": "sky", "lights": [{"power": 1.0, "color": [1.0, 1.0, 1.0]}]}]},
+            "/Game/MJOLNIR/Maps/BLG/Textures",
+            lambda p: [p[0] * 304.8, -p[1] * 304.8, p[2] * 304.8],
+        )
+        self.assertEqual(flares, [])
+        # spawn_plan must handle Reach/H4 starts using `team_index`, `team=None`, or missing both
+        # without TypeError in sorted() and without mis-assigning neutral starts to Red (0).
+        spawns, spawn_sets = gen_ce_level.spawn_plan(
+            [
+                {"pos": [1.0, 2.0, 3.0], "facing": 0.5, "team": None, "team_index": 1, "games": ["Ctf"]},
+                {"pos": [4.0, 2.0, 3.0], "facing": 0.5, "team": None, "games": ["Ctf"]},
+                {"pos": [7.0, 2.0, 3.0], "facing": 0.5, "games": ["Ctf"]},
+                {"pos": [10.0, 2.0, 3.0], "facing": 0.5, "team": 0, "games": ["Ctf"]},
+            ],
+            halo2=True,
+        )
+        by_x = {s["start"]["pos"][0]: s["label"] for s in spawns}
+        self.assertEqual(by_x[1.0], "ctf_spawn_blue")
+        self.assertEqual(by_x[4.0], "ctf_spawn_none")
+        self.assertEqual(by_x[7.0], "ctf_spawn_none")
+        self.assertEqual(by_x[10.0], "ctf_spawn_red")
+        self.assertEqual(spawn_sets, [])
+
+    def test_batch6_shadow_shell_two_level_grid(self):
+        import struct, subprocess
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            # glTF (x, y_up, z) m -> UE (x, z, y) * 100 cm.
+            verts = [
+                # 1. Wall A (normal +X -> UE +X): at x=0, UE y in [0,400], z in [0,300] (fine grid)
+                (0.0, 0.0, 0.0), (0.0, 0.0, 4.0), (0.0, 3.0, 4.0), (0.0, 3.0, 0.0),
+                # 2. Wall B (normal +Z -> UE +Y): at UE y=0, x in [0,400], z in [0,300] (inside corner with Wall A)
+                (0.0, 0.0, 0.0), (0.0, 3.0, 0.0), (4.0, 3.0, 0.0), (4.0, 0.0, 0.0),
+                # 3. Thin-wall backing 4 cm behind Wall A (x=-0.04 m, normal -X -> UE -X):
+                #    Wall A's -X behind-rays hit this at t=3.9 cm -> 0.45*3.9=1.755 < 3.0 cm -> Wall A rejected!
+                (-0.04, 0.0, 0.0), (-0.04, 3.0, 0.0), (-0.04, 3.0, 4.0), (-0.04, 0.0, 4.0),
+                # 4. Large 20m floor (normal +Y -> UE +Z) at z=0: spans >64 fine cells -> coarse grid!
+                (0.0, 0.0, 0.0), (20.0, 0.0, 0.0), (20.0, 0.0, 20.0), (0.0, 0.0, 20.0),
+                # 5. Raised deck 20 cm above the 20m floor (y_up=0.20 m, normal +Y -> UE +Z):
+                #    Its -Z behind-rays MUST hit the coarse-grid floor at t=19.9 cm -> depth clamped to ~8.955 cm (z ~ 11.05 cm)!
+                (5.0, 0.20, 5.0), (7.0, 0.20, 5.0), (7.0, 0.20, 7.0), (5.0, 0.20, 7.0),
+            ]
+            norms = (
+                [(1.0, 0.0, 0.0)] * 4
+                + [(0.0, 0.0, 1.0)] * 4
+                + [(-1.0, 0.0, 0.0)] * 4
+                + [(0.0, 1.0, 0.0)] * 4
+                + [(0.0, 1.0, 0.0)] * 4
+            )
+            indices = [
+                0, 1, 2, 0, 2, 3,
+                4, 5, 6, 4, 6, 7,
+                8, 9, 10, 8, 10, 11,
+                12, 13, 14, 12, 14, 15,
+                16, 17, 18, 16, 18, 19,
+            ]
+            pos_b = b"".join(struct.pack("<3f", *v) for v in verts)
+            nrm_b = b"".join(struct.pack("<3f", *n) for n in norms)
+            idx_b = b"".join(struct.pack("<I", i) for i in indices)
+            buf = pos_b + nrm_b + idx_b
+            (td_path / "scene.bin").write_bytes(buf)
+            scene = td_path / "scene.gltf"
+            scene.write_text(json.dumps({
+                "asset": {"version": "2.0"},
+                "buffers": [{"uri": "scene.bin", "byteLength": len(buf)}],
+                "bufferViews": [
+                    {"buffer": 0, "byteOffset": 0, "byteLength": len(pos_b)},
+                    {"buffer": 0, "byteOffset": len(pos_b), "byteLength": len(nrm_b)},
+                    {"buffer": 0, "byteOffset": len(pos_b) + len(nrm_b), "byteLength": len(idx_b)},
+                ],
+                "accessors": [
+                    {"bufferView": 0, "componentType": 5126, "count": len(verts), "type": "VEC3"},
+                    {"bufferView": 1, "componentType": 5126, "count": len(norms), "type": "VEC3"},
+                    {"bufferView": 2, "componentType": 5125, "count": len(indices), "type": "SCALAR"},
+                ],
+                "materials": [{"name": "wall_mat"}],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2, "material": 0}]}],
+            }), encoding="utf-8")
+            lvl = td_path / "test.level.json"
+            lvl.write_text(json.dumps({
+                "decor": [{
+                    "id": "test_terrain",
+                    "materials": ["slot0", {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment"}],
+                }],
+            }), encoding="utf-8")
+            out = td_path / "shadow_shell.json"
+            r = subprocess.run(
+                [sys.executable, str(REPO / "tools/level/shadow_shell.py"), str(lvl), str(scene), str(out)],
+                capture_output=True, text=True, check=True,
+            )
+            # 10 solid tris: Wall A (2) & thin backing (2) face each other across 4cm -> rejected (4 without room);
+            # Wall B (2) + 20m floor (2) at full 20cm; raised deck (2) clamped by coarse-grid floor hit at ~8.96cm!
+            self.assertIn("6 shell triangle(s) of 10 solid (4 without room behind)", r.stdout)
+            self.assertIn("2 clamped", r.stdout)
+            shell_doc = json.loads(out.read_text(encoding="utf-8"))
+            # Verify the raised deck triangles (x in [500, 700], y in [500, 700]) landed at clamped z ~ 11.05 cm (not 0.0 cm).
+            deck_zs = [p[2] for p in shell_doc["positions"] if 499.0 <= p[0] <= 701.0 and 499.0 <= p[1] <= 701.0 and p[2] > 0.0]
+            self.assertEqual(len(deck_zs), 6)
+            for z in deck_zs:
+                self.assertAlmostEqual(z, 11.05, delta=0.1)
+
 
 if __name__ == "__main__":
     unittest.main()

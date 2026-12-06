@@ -922,6 +922,7 @@ fn build_placements(
                     player_starts.push(json!({
                         "pos": pos,
                         "facing": rot[0],
+                        "team": 0,
                         "team_index": 0,
                         "source": asset,
                     }));
@@ -966,7 +967,7 @@ fn build_placements(
             0.5 * (world_bounds.0[1] + world_bounds.1[1]),
             0.5 * (world_bounds.0[2] + world_bounds.1[2]),
         ];
-        player_starts.push(json!({"pos": mid, "facing": 0.0, "team_index": 0}));
+        player_starts.push(json!({"pos": mid, "facing": 0.0, "team": 0, "team_index": 0}));
     }
 
     let staged_models = model_cache.values().filter(|v| v.is_some()).count();

@@ -258,11 +258,14 @@ SOURCE_GAMES = {
     "halo1_mcc": "Halo: Combat Evolved",
     "halo2_mcc": "Halo 2",
     "halo3_mcc": "Halo 3",
+    "haloreach_mcc": "Halo: Reach",
+    "halo4_mcc": "Halo 4",
+    "halo2a_mcc": "Halo 2: Anniversary",
 }
 
-# Stagings `mjolnir cache stage` writes (Halo 2 and Halo 3, MCC): they share
-# the Halo 2 stager's vocabulary, tag map and pipeline defaults.
-CACHE_STAGED = ("halo2_mcc", "halo3_mcc")
+# Stagings `mjolnir cache stage` writes (Halo 2, Halo 3, Reach, Halo 4, H2A MCC):
+# they share the cache-staged pipeline vocabulary and defaults.
+CACHE_STAGED = ("halo2_mcc", "halo3_mcc", "haloreach_mcc", "halo4_mcc", "halo2a_mcc")
 
 
 # Halo 2's planar fog over what no surface covers (docs/h2_map_conversion.md,
@@ -1010,14 +1013,23 @@ def spawn_plan(player_starts, halo2, sets=None):
         # Nothing names a game type we play: every start, as before sets,
         # with no CTF team (CTF parks them).
         served = [(s, set(nonctf)) for s in player_starts]
+    def start_team(s):
+        t = s.get("team")
+        return s.get("team_index") if t is None else t
+
+    def team_sort_key(sf):
+        t = start_team(sf[0])
+        return t if isinstance(t, int) and not isinstance(t, bool) else 999
+
     spots = {}
-    for s, families in sorted(served, key=lambda sf: sf[0]["team"]):
+    for s, families in sorted(served, key=team_sort_key):
         if not families:
             continue
         spot = spots.setdefault(pos_key(s), {"start": s, "families": set(), "team": None})
         spot["families"] |= families
-        if CTF_FAMILY in families and spot["team"] is None and s["team"] in CTF_TEAMS_UE:
-            spot["team"] = CTF_TEAMS_UE[s["team"]]
+        team_val = start_team(s)
+        if CTF_FAMILY in families and spot["team"] is None and team_val in CTF_TEAMS_UE:
+            spot["team"] = CTF_TEAMS_UE[team_val]
     spots = list(spots.values())
     # A family no start serves spawns where Slayer does (or, with no Slayer
     # starts either, at every start some non-CTF family uses).
@@ -1222,7 +1234,7 @@ def flare_decor(placement, texture_root, to_ue):
     out = []
     for e in placement["entries"]:
         lights = e.get("lights") or []
-        if not lights:
+        if not lights or e.get("kind") == "sky" or not e.get("pos"):
             continue
         r = ce_rotation(*(e.get("rot") or [0, 0, 0]))
         for light in lights:
@@ -2927,7 +2939,13 @@ def main():
     seat(placement, a.staging, log=lambda *_: None)
     t = json.load(open(a.transform))
     source = staging_source(a.staging)
-    tag_map = json.load(open(a.tag_map or {"halo2_mcc": H2_TAG_MAP, "halo3_mcc": H3_TAG_MAP}.get(source, TAG_MAP)))
+    tag_map = json.load(open(a.tag_map or {
+        "halo2_mcc": H2_TAG_MAP,
+        "halo3_mcc": H3_TAG_MAP,
+        "haloreach_mcc": H3_TAG_MAP,
+        "halo4_mcc": H3_TAG_MAP,
+        "halo2a_mcc": H3_TAG_MAP,
+    }.get(source, TAG_MAP)))
     # Every type the bake knows: it adds what the canvas palette lacks.
     palette = json.load(open(PALETTE_MAP))
     canvas = t["canvas"].upper()
@@ -3322,7 +3340,13 @@ def main():
             "spawns, vehicles and weapons from the CE scenario."
         ),
         # The game the map comes from (the menus' and the hub's game filter).
-        "game": {"halo2_mcc": "halo2", "halo3_mcc": "halo3"}.get(source, "halo1"),
+        "game": {
+            "halo2_mcc": "halo2",
+            "halo3_mcc": "halo3",
+            "haloreach_mcc": "haloreach",
+            "halo4_mcc": "halo4",
+            "halo2a_mcc": "halo2a",
+        }.get(source, "halo1"),
         "canvas": {"scenario": canvas, "origin": [0, 0, 0]},
         # Started under the Megalo engine by MJOLNIRLevelLoader's native half.
         "multiplayer": True,
