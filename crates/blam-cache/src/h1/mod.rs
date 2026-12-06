@@ -5,6 +5,7 @@
 //! (`0x50000000`) alongside PC/CE builds (`0x40440000`), and reads external
 //! pixel data from companion `bitmaps.map`.
 
+pub use crate::anim::h1_antr as animation;
 pub mod bitmap;
 pub mod cache;
 pub mod collision;

@@ -2347,7 +2347,11 @@ impl<'c> Renderer<'c> {
                     continue;
                 }
             };
-            if !section.skin.is_empty() {
+            let sec_cls = sec.u32(0x00);
+            let has_rigid_node = !section.node_map.is_empty()
+                || !section.vertex_nodes.is_empty()
+                || sec_cls == 1;
+            if !section.skin.is_empty() || (joints.len() > 1 && has_rigid_node) {
                 has_skin_data = true;
             }
             for part in section.parts.iter().filter(|p| p.is_drawn()) {
@@ -3400,6 +3404,35 @@ mod tests {
         assert!(doc2["nodes"][2].get("skin").is_none());
         assert!(doc2["nodes"][0].get("children").is_none() || doc2["nodes"][1].get("children").is_none(), "cycle must be broken");
         assert_eq!(doc2["accessors"].as_array().unwrap().len(), 8, "no orphan IBM accessor when unskinned");
+
+        // Rigid-only section (empty vertex weight & vertex_nodes streams, only section.node_map = [1])
+        // must still emit JOINTS_0 = [1,0,0,0], WEIGHTS_0 = [255,0,0,0], skins, and inverseBindMatrices.
+        let mut rigid_sec = geometry::Section {
+            vertices: vec![
+                geometry::Vertex { position: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0], binormal: [0.0, 1.0, 0.0], ..Default::default() },
+                geometry::Vertex { position: [1.0, 0.0, 0.0], normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0], binormal: [0.0, 1.0, 0.0], ..Default::default() },
+                geometry::Vertex { position: [0.0, 1.0, 0.0], normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0], binormal: [0.0, 1.0, 0.0], ..Default::default() },
+            ],
+            parts: vec![geometry::Part { kind: 2, flags: 8, material: 0, first: 0, count: 3 }],
+            indices: vec![0, 1, 2],
+            node_map: vec![1],
+            ..Default::default()
+        };
+        assert!(rigid_sec.skin.is_empty() && rigid_sec.vertex_nodes.is_empty());
+        let mut rigid_prim = Prim::default();
+        rigid_prim.add(&rigid_sec, &rigid_sec.parts[0], Frame::IDENTITY, [1.0, 1.0], Some([0.0, 0.0]), None, joints.len());
+        assert_eq!(rigid_prim.joints, vec![[1, 0, 0, 0]; 3]);
+        assert_eq!(rigid_prim.weights, vec![[255, 0, 0, 0]; 3]);
+        rigid_sec.node_map.clear();
+        let mut g3 = Gltf::default();
+        let m3 = g3.material("mat0", None, "OPAQUE", false, json!({}));
+        let prim3 = g3.primitive(&rigid_prim, m3);
+        g3.write_skinned(&dir, "unit_rigid_only", vec![prim3], &joints, 1.0, &[]).unwrap();
+        let doc3: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("unit_rigid_only.gltf")).unwrap()).unwrap();
+        assert_eq!(doc3["skins"][0]["joints"], json!([0, 1]));
+        assert!(doc3["skins"][0]["inverseBindMatrices"].is_u64());
+        assert!(doc3["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"].is_u64());
+        assert!(doc3["meshes"][0]["primitives"][0]["attributes"]["WEIGHTS_0"].is_u64());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

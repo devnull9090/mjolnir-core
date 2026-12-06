@@ -798,8 +798,39 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut staged_models: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut staged_collisions: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut staged_attachments: BTreeMap<u32, (Vec<Value>, Vec<Value>)> = BTreeMap::new();
+    let mut staged_antrs: BTreeMap<u32, Option<Value>> = BTreeMap::new();
     let mut model_manifest: Vec<Value> = Vec::new();
     let mut indoor_fog_val: Option<Value> = None;
+
+    let mut decode_antr_summary = |map: &CacheFile, antr_datum: Option<u32>, notes: &mut Vec<String>| -> Option<Value> {
+        let ad = antr_datum?;
+        if let Some(cached) = staged_antrs.get(&ad) {
+            return cached.clone();
+        }
+        let val = match crate::anim::h1_antr::decode_graph(map, ad, 32) {
+            Ok(g) => Some(json!({
+                "tag_path": g.tag_path,
+                "node_count": g.node_count,
+                "animation_count": g.animation_count,
+                "frame_event_count": g.frame_event_count(),
+                "codecs": g.codecs_seen,
+                "clips": g.clips.iter().map(|c| json!({
+                    "name": c.name,
+                    "anim_type": c.anim_type,
+                    "frame_count": c.frame_count,
+                    "fps": c.fps,
+                    "decoded_poses": c.decoded_poses,
+                    "events": c.events,
+                })).collect::<Vec<_>>(),
+            })),
+            Err(e) => {
+                notes.push(format!("antr {ad:#010x}: {e}"));
+                None
+            }
+        };
+        staged_antrs.insert(ad, val.clone());
+        val
+    };
 
     let (sky_datums, sky_paths): (Vec<u32>, Vec<String>) = {
         let (_, scnr) = cache.map.scenario()?;
@@ -915,6 +946,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         asset: String,
         obj_datum: u32,
         mod_datum: Option<u32>,
+        antr_datum: Option<u32>,
         origin_offset: [f32; 3],
         change_colors: Vec<Value>,
         pos: [f32; 3],
@@ -922,6 +954,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     }
     let placed_objs: Vec<PlacedObj> = {
         let (_, scnr) = cache.map.scenario()?;
+        let antr_g = Group::new(b"antr");
         let mut out = Vec::new();
         for (inst_off, pal_off, stride, kind, tc) in [
             (0x210usize, 0x21Cusize, 0x48usize, "scenery", "scen"),
@@ -930,13 +963,14 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             (0x2C4, 0x2D0, 0x58, "scenery", "lifi"),
             (0x2DC, 0x2E8, 0x28, "sound_scenery", "ssce"),
         ] {
-            let pal: Vec<Option<(String, u32, Option<u32>, [f32; 3], Vec<Value>)>> = scnr
+            let pal: Vec<Option<(String, u32, Option<u32>, Option<u32>, [f32; 3], Vec<Value>)>> = scnr
                 .block(pal_off, 0x30)
                 .iter()
                 .map(|p| {
                     let d = p.tagref(0x00)?.datum;
                     let (e, obj) = cache.map.tag(d)?;
                     let mod_d = obj.tagref(0x28).map(|r| r.datum);
+                    let antr_d = obj.tagref_group(0x38, antr_g);
                     let raw_off = obj.vec3(0x14);
                     let origin_offset = if raw_off.iter().all(|v| v.is_finite()) {
                         raw_off
@@ -944,18 +978,19 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                         [0.0, 0.0, 0.0]
                     };
                     let change_colors = h1_object_change_colors(&cache.map, d);
-                    Some((e.name.clone(), d, mod_d, origin_offset, change_colors))
+                    Some((e.name.clone(), d, mod_d, antr_d, origin_offset, change_colors))
                 })
                 .collect();
             for inst in scnr.block(inst_off, stride).iter() {
                 let Ok(idx) = usize::try_from(inst.i16(0x00)) else { continue };
-                let Some(Some((name, obj_d, mod_d, origin_offset, change_colors))) = pal.get(idx).cloned() else { continue };
+                let Some(Some((name, obj_d, mod_d, antr_d, origin_offset, change_colors))) = pal.get(idx).cloned() else { continue };
                 out.push(PlacedObj {
                     kind,
                     tag_class: tc,
                     asset: name,
                     obj_datum: obj_d,
                     mod_datum: mod_d,
+                    antr_datum: antr_d,
                     origin_offset,
                     change_colors,
                     pos: inst.vec3(0x08),
@@ -1012,6 +1047,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             staged_attachments.insert(obj.obj_datum, res.clone());
             res
         };
+        let antr_info = decode_antr_summary(&cache.map, obj.antr_datum, &mut notes);
         let mut entry = json!({
             "kind": obj.kind,
             "asset": obj.asset,
@@ -1024,6 +1060,9 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             "scale": 1.0,
             "game_types": ["AllGames"],
         });
+        if let Some(ag) = antr_info {
+            entry["animation_graph"] = ag;
+        }
         if let Some(cf) = coll_rel {
             entry["collision"] = json!(cf);
         }
@@ -1050,14 +1089,19 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     // netgame equipment (`+0x384`, `0x90`), and `starting_equipment.json`.
     let (vehicles, player_starts, netgame_flags, netgame_equipment, starting_eq_doc) = {
         let (_, scnr) = cache.map.scenario()?;
+        let antr_g = Group::new(b"antr");
 
-        let vehi_pal: Vec<Option<(String, &'static str)>> = scnr
+        let vehi_pal: Vec<Option<(String, &'static str, Option<u32>)>> = scnr
             .block(0x24C, 0x30)
             .iter()
             .map(|p| {
                 let d = p.tagref(0x00)?.datum;
                 let (e, vehi) = cache.map.tag(d)?;
-                Some((e.name.clone(), h1_vehicle_type(vehi.u16(0x2F4))))
+                Some((
+                    e.name.clone(),
+                    h1_vehicle_type(vehi.u16(0x2F4)),
+                    vehi.tagref_group(0x38, antr_g),
+                ))
             })
             .collect();
         let vehs: Vec<Value> = scnr
@@ -1065,8 +1109,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             .iter()
             .filter_map(|v| {
                 let idx = usize::try_from(v.i16(0x00)).ok()?;
-                let (asset, vtype) = vehi_pal.get(idx)?.clone()?;
-                Some(json!({
+                let (asset, vtype, antr_d) = vehi_pal.get(idx)?.clone()?;
+                let mut e = json!({
                     "kind": "vehicle",
                     "asset": asset,
                     "tag_class": "vehi",
@@ -1075,7 +1119,11 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                     "rot": v.vec3(0x14),
                     "team": v.u16(0x58),
                     "spawn_flags": v.u16(0x5A),
-                }))
+                });
+                if let Some(ag) = decode_antr_summary(&cache.map, antr_d, &mut notes) {
+                    e["animation_graph"] = ag;
+                }
+                Some(e)
             })
             .collect();
 
@@ -1310,6 +1358,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "world_bounds": { "min": world_bounds.0, "max": world_bounds.1, "units": "halo_wu" },
         "bsps": [bsp_entry],
         "models": model_manifest,
+        "animation_graphs": staged_antrs.values().flatten().cloned().collect::<Vec<_>>(),
         "placements": {
             "counts": counts,
             "player_starts": player_starts.len(),

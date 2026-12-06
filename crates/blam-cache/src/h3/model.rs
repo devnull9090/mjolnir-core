@@ -44,7 +44,64 @@ pub struct Model {
     pub pieces: Vec<Piece>,
     /// Render model skeleton nodes (`mode + 0x30`, stride `0x60`) in Halo local space.
     pub nodes: Vec<crate::h2::render::GltfJoint>,
+    /// Optional per-mesh local bone -> skeleton node map (`render_geometry + 0x4C`).
+    pub per_mesh_node_map: Vec<Vec<u8>>,
     pub notes: Vec<String>,
+}
+
+/// Remap per-mesh local bone indices (`mesh.skin` and rigid `mesh.node`) through
+/// `per_mesh_node_map` to canonical skeleton node indices, clamping out-of-range
+/// indices cleanly so glTF `JOINTS_0` exports never reference invalid joints.
+pub fn apply_per_mesh_node_map(
+    meshes: &mut [Mesh],
+    per_mesh_node_map: &[Vec<u8>],
+    node_count: usize,
+    notes: &mut Vec<String>,
+) {
+    let mut clamped = 0usize;
+    let max_node = node_count.saturating_sub(1).min(255) as u8;
+    for (mi, mesh) in meshes.iter_mut().enumerate() {
+        let map = per_mesh_node_map
+            .get(mi)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let mut remap = |local: u8| -> u8 {
+            let mapped = if !map.is_empty() {
+                match map.get(local as usize).copied() {
+                    Some(g) => g,
+                    None => {
+                        clamped += 1;
+                        0
+                    }
+                }
+            } else {
+                local
+            };
+            if node_count > 0 && (mapped as usize) >= node_count {
+                clamped += 1;
+                max_node
+            } else {
+                mapped
+            }
+        };
+        if mesh.vertex_type == 1 && mesh.node != 255 {
+            mesh.node = remap(mesh.node);
+        }
+        for (joints, weights) in &mut mesh.skin {
+            for k in 0..4 {
+                if weights[k] > 0 {
+                    joints[k] = remap(joints[k]);
+                } else {
+                    joints[k] = 0;
+                }
+            }
+        }
+    }
+    if clamped > 0 {
+        notes.push(format!(
+            "clamped {clamped} out-of-range H3 per_mesh_node_map / skin joint index(es) to < {node_count}"
+        ));
+    }
 }
 
 const IDENTITY: Pose = ([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [0.0; 3]);
@@ -88,7 +145,13 @@ pub fn read(cache: &mut Cache, mode: u32) -> Result<Model, Error> {
     let tag = cache.tag(mode).ok_or_else(|| Error::Format(format!("tag {mode:08x} has no data")))?;
     let root = tag.root;
     let mut notes = Vec::new();
-    let meshes = geometry::meshes(root.at(0x64), &view, &mut notes)?;
+    let rg = root.at(0x64);
+    let mut meshes = geometry::meshes(rg, &view, &mut notes)?;
+    let per_mesh_node_map: Vec<Vec<u8>> = rg
+        .block(0x4C, 12)
+        .iter()
+        .map(|el| el.block(0, 1).iter().map(|b| b.u8(0)).collect())
+        .collect();
     let materials = root.block(0x48, 0x24).iter().map(|m| m.tagref(0).map(|t| t.datum())).collect();
     let nodes: Vec<crate::h2::render::GltfJoint> = root
         .block(0x30, 0x60)
@@ -100,6 +163,7 @@ pub fn read(cache: &mut Cache, mode: u32) -> Result<Model, Error> {
             r: crate::h2::door::norm([n.f32(0x18), n.f32(0x1C), n.f32(0x20), n.f32(0x24)]),
         })
         .collect();
+    apply_per_mesh_node_map(&mut meshes, &per_mesh_node_map, nodes.len(), &mut notes);
     let poses = node_poses(root);
     let mut pieces = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -129,7 +193,7 @@ pub fn read(cache: &mut Cache, mode: u32) -> Result<Model, Error> {
     if placements.count > 0 && instanced < meshes.len() {
         notes.push(format!("{} instance placement(s) on meshes from {instanced} not drawn", placements.count));
     }
-    Ok(Model { meshes, materials, pieces, nodes, notes })
+    Ok(Model { meshes, materials, pieces, nodes, per_mesh_node_map, notes })
 }
 
 #[cfg(test)]
@@ -151,5 +215,41 @@ mod tests {
         let (r, t) = compose([0.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0], Some(&parent));
         assert!(close(t, [1.0, 2.0, 0.0]));
         assert!(close(r[1], [1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn per_mesh_node_map_remaps_multi_part_skinned_and_rigid_meshes() {
+        let mut meshes = vec![
+            Mesh {
+                vertex_type: 2,
+                node: 255,
+                skin: vec![([0, 1, 2, 0], [200, 55, 0, 0])],
+                ..Default::default()
+            },
+            Mesh {
+                vertex_type: 1,
+                node: 0,
+                ..Default::default()
+            },
+        ];
+        // Mesh 0 local bones [0, 1] -> global skeleton nodes [7, 11]; mesh 1 local rigid 0 -> global 9.
+        let maps = vec![vec![7, 11], vec![9]];
+        let mut notes = Vec::new();
+        apply_per_mesh_node_map(&mut meshes, &maps, 12, &mut notes);
+        assert_eq!(meshes[0].skin, vec![([7, 11, 0, 0], [200, 55, 0, 0])]);
+        assert_eq!(meshes[1].node, 9);
+        assert!(notes.is_empty());
+
+        // Out-of-range local or mapped indices clamp safely with a note.
+        let mut bad = vec![Mesh {
+            vertex_type: 2,
+            node: 255,
+            skin: vec![([5, 0, 0, 0], [255, 0, 0, 0])],
+            ..Default::default()
+        }];
+        let mut bad_notes = Vec::new();
+        apply_per_mesh_node_map(&mut bad, &[vec![99]], 4, &mut bad_notes);
+        assert_eq!(bad[0].skin[0].0, [0, 0, 0, 0]);
+        assert!(!bad_notes.is_empty());
     }
 }
