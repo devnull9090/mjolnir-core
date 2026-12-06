@@ -31,13 +31,13 @@ Companion references:
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Bitmaps (`bitm`) | Complete | Complete | Complete | Complete | Complete | Complete |
 | Render Geometry & Normals | Complete | Complete | Complete | Complete | Complete | Complete |
-| Collision (`sbsp`) Single-BSP | Complete | Complete | Complete | Partial (`>65k` split `G1.1`) | Partial (`G1.1`) | Partial (`G1.1`) |
+| Collision (`sbsp`) Single-BSP | Complete | Complete | Complete | Complete (Gate 1 `G1.1`) | Complete (Gate 1 `G1.1`) | Complete (Gate 1 `G1.1`) |
 | Multi-BSP & Zone Sets (`G1.2`) | Missing | Missing | Missing | Missing | Missing | Missing |
-| Surface Physics / Breakables (`G1.3`) | Partial | Partial | Partial | Partial | Partial | Partial |
+| Surface Physics / Breakables (`G1.3`) | Gate 1 (aliases/pack) | Gate 1 (aliases/pack) | Gate 1 (aliases/pack) | Gate 1 (aliases/pack) | Gate 1 (aliases/pack) | Gate 1 (aliases/pack) |
 | Clusters / Portals / Weather (`G1.4`) | Partial | Partial | Missing | Missing | Missing | Missing |
 | Original Pathfinding Import (`G1.5`) | Missing | Missing | Missing | Missing | Missing | Missing |
-| Grav Lifts & Kill Volumes (`G2.1`) | N/A | Complete | Complete | Missing | Missing | Missing |
-| MP Object Properties / Filters (`G2.2`) | Partial | Partial | Missing | Missing | Missing | Missing |
+| Grav Lifts & Kill Volumes (`G2.1`) | N/A | Complete | Complete | Gate 1 (wired; live Gate 2) | Gate 1 (wired; live Gate 2) | Gate 1 (wired; live Gate 2) |
+| MP Object Properties / Filters (`G2.2`) | Partial | Partial | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) |
 | `.hsc` Script Translation (`G2.3`) | Partial | Missing | Decompile only | Missing | Missing | Missing |
 | Campaign AI Squads & Zones (`G2.4`) | Missing | Missing | Missing | Missing | Missing | Missing |
 | Cutscenes & Cameras (`G2.5`) | Missing | Missing | Missing | Missing | Missing | Missing |
@@ -45,10 +45,10 @@ Companion references:
 | Machines & Doors (`G3.2`) | Complete | Complete | Complete | Missing | Missing | Missing |
 | Decorators -> Foliage/PCG (`G3.3`) | N/A | Complete | Complete | Missing | Missing | Missing |
 | Custom `vehi`/`weap`/`bipd` (`G3.4`) | Manual | Substitute | Substitute | Substitute | Substitute | Substitute |
-| `jmad`/`antr` Tag Decode (`G4.1`) | Missing | Partial (`rigid_node`) | Partial (`per_mesh_node_map`) | Missing | Missing | Missing |
+| `jmad`/`antr` Tag Decode (`G4.1`) | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) |
 | UE5 `SkeletalMesh` & `AnimSequence` (`G4.2`) | Missing | Missing | Missing | Missing | Missing | Missing |
-| Shaders & Lightmaps (`G5.1`–`G5.4`) | Complete | Near-complete (`34`) | Deep (`4,644` opts) | Partial (`rmgl`/`rmhg`, VMF) | Partial (`mat `, VMF) | Partial (`mat `, VMF) |
-| UE5 `--remaster` Tuning (`G5.5`) | Verified | Verified | Landscape 4-layer pending | Indoor tuning pending | Pending | Pending |
+| Shaders & Lightmaps (`G5.1`–`G5.4`) | Complete | Near-complete (`34`) | Deep (`4,644` opts) | Partial (`rmgl`/`rmhg` Gate 1; VMF `G5.3`) | Partial (`mat `, VMF) | Partial (`mat `, VMF) |
+| UE5 `--remaster` Tuning (`G5.5`) | Verified | Verified | Gate 1 (4-layer splat; live Gate 2) | Gate 1 (tuning wired; live Gate 2) | Gate 1 (tuning wired; live Gate 2) | Gate 1 (tuning wired; live Gate 2) |
 | Audio (`snd!`/`lsnd`/`snde`) (`G6.1`) | Missing | Complete | Complete | Missing | Missing | Missing |
 | Niagara Particle VFX (`G6.2`) | Partial | Partial | Metadata only | Missing | Missing | Missing |
 | `blam-sim` Coverage (`G7.1`–`G7.2`) | Offline 60 Hz | Offline 60 Hz | Offline 60 Hz | Missing | Missing | Missing |
@@ -200,13 +200,13 @@ Every wave merge (`Gate 1`, `Gate 2`, `Gate 3`, `Wave 4`) must pass **all six** 
 
 | Status | ID | Gap Summary | Wave | Track | Commit | Proof |
 | :---: | :--- | :--- | :---: | :---: | :---: | :--- |
-| `[ ]` | `G1.1` | Auto-split oversized 32-bit `large_collision_bsp` (`>65k` nodes) | 1 | A | — | `cex_beaver_creek` bakes cleanly |
+| `[x]` | `G1.1` | Auto-split oversized 32-bit `large_collision_bsp` (`>65k` nodes) | 1 | A | `0f680c68`, `932fb415` | Gate 1 PASS (`blam-sbsp` `73/73`, `blam-cli` `82 passed / 1 ignored` + live `cex_beaver_creek` `163,848`-node split/pack `1/1`; live Screen-2 bake in Wave 4) |
 | `[ ]` | `G1.2` | Multi-BSP & zone-set streaming for Campaign / BTB | 3 | A | — | Multi-BSP switch in live match |
-| `[ ]` | `G1.3` | Exact surface physics/ladder materials & `breakable_surfaces` | 1 | A | — | Material table + shatter glass test |
+| `[x]` | `G1.3` | Exact surface physics/ladder materials & `breakable_surfaces` | 1 | A | `0f680c68`, `932fb415` | Gate 1 PASS (`blam-sbsp` `73/73` + examples check, `blam-cli` `82 passed / 1 ignored`, CU4 aliases & breakable pack; in-game shatter check Gate 2) |
 | `[ ]` | `G1.4` | BSP clusters, portals, `sound_environments` & `weather_polyhedra` | 2 | A | — | Cluster audio/weather log trace |
 | `[ ]` | `G1.5` | Original BSP `pathfinding_data` import into navmesh | 3 | A | — | `blam-sbsp` pathfinding tests |
-| `[ ]` | `G2.1` | Reach, H4 & H2A grav lifts, soft ceilings & kill/safe volumes | 1 | B | — | Live `SWD`/`z11` lift impulse check |
-| `[ ]` | `G2.2` | H3 / Reach / H4 `multiplayer_object_properties` & mode filters | 1 | D | — | Teleporter & mode-filter tests |
+| `[x]` | `G2.1` | Reach, H4 & H2A grav lifts, soft ceilings & kill/safe volumes | 1 | B | `561a6ce9`, `c9f445f9`, `932fb415` | Gate 1 PASS (`reach_mcc_reader` `5/5`, `gen4_h4_h2a_reader` `6/6`, `test_kill_floor` Lua `ok`, `test_dual_path_ue5` `13/13`; live Screen-2 lift impulse Gate 2) |
+| `[x]` | `G2.2` | H3 / Reach / H4 `multiplayer_object_properties` & mode filters | 1 | D | `55d369a7`, `62baed02` | Gate 1 PASS (`mp_object_properties` `5/5`, `ir_and_regression` `10/10`, teleporter & mode-filter validation across H3/Reach/Gen4) |
 | `[ ]` | `G2.3` | H1 MCC, H2, Reach & H4 `.hsc` extraction & cross-game translation | 3 | D | — | `blam-hsc` compile + trigger test |
 | `[ ]` | `G2.4` | Campaign AI squads, zones, areas, `character` & `point_sets` | 3 | D | — | Scenario AI roundtrip validation |
 | `[ ]` | `G2.5` | Cutscene camera points, recorded animations & cinematic lighting | 3 | D | — | Scripted camera Screen-2 capture |
@@ -215,14 +215,14 @@ Every wave merge (`Gate 1`, `Gate 2`, `Gate 3`, `Wave 4`) must pass **all six** 
 | `[ ]` | `G3.3` | Reach, H4 & H2A `dctr` decorators -> UE5 baked foliage / PCG | 2 | B | — | Decorator instancing on Screen 2 |
 | `[ ]` | `G3.4` | Automated custom `vehi`/`weap`/`bipd`/`eqip`/`proj` synthesizer | 3 | C | — | Synthesized vehicle spawn & drive |
 | `[ ]` | `G3.5` | Scenery damage states, permutations & attached light/FX markers | 2 | B | — | Variant & marker Screen-2 check |
-| `[ ]` | `G4.1` | Decode H1 `antr`, Reach/H4/H2A `jmad` & H2/H3 node skin maps | 1 | C | — | `blam-cache` 6-game `jmad` tests |
+| `[x]` | `G4.1` | Decode H1 `antr`, Reach/H4/H2A `jmad` & H2/H3 node skin maps | 1 | C | `b2ed4567`, `62baed02`, `932fb415` | Gate 1 PASS (`anim_codecs` `8/8` live H1/H2/H3/Reach/H4/H2A, H2/H3/Reach/Gen4 `animation_graphs` & skin flags; UE5 `SkeletalMesh` cook in `G4.2`) |
 | `[ ]` | `G4.2` | UE5 `SkeletalMesh` + `AnimSequence` import & `anims.lua` playback | 2 | C | — | Animated skeletal mesh Screen-2 shot |
 | `[ ]` | `G4.3` | Automated `blam-jmad` retargeting bridge to CU4 `jmad` payloads | 3 | C | — | `mjolnir jmad` roundtrip verification |
-| `[ ]` | `G5.1` | Reach `rmgl` glass/refraction & `rmhg` hologram full channels | 1 | E | — | Sword Base atrium/glass Screen-2 shot |
+| `[x]` | `G5.1` | Reach `rmgl` glass/refraction & `rmhg` hologram full channels | 1 | E | `0f4fe435`, `62baed02`, `c9f445f9`, `932fb415` | Gate 1 PASS (`ce_material_spec` `2/2`, `test_dual_path_ue5` `13/13`, `ir_and_regression` `10/10`, `M_CE_ReachGlass` + fallback; UE5 cook & Screen-2 `SWD` Gate 2) |
 | `[ ]` | `G5.2` | H4 & H2A `mat `/`mats` full channels + lightmap UV transforms | 2 | E | — | `z11_valhalla` & `ca_lockout` Screen-2 |
 | `[ ]` | `G5.3` | Reach/Gen 4 Dual-VMF HLSL decode & `atgf`/`fogg`/`cfxs`/`skya` | 2 | E | — | `0` HLSL errors + sky/fog Screen-2 |
 | `[ ]` | `G5.4` | Remaining H3 (`4,644`) & H2 (`34`) specialized shader options | 2 | E | — | All-MCC census delta drop |
-| `[ ]` | `G5.5` | Multi-game `--remaster` 4-layer terrain splat & Reach/H4 tuning | 1 | E | — | Remastered `RVW` Valhalla Screen-2 |
+| `[x]` | `G5.5` | Multi-game `--remaster` 4-layer terrain splat & Reach/H4 tuning | 1 | E | `0f4fe435` | Gate 1 PASS (`test_remaster_auto` `14/14`, `test_dual_path_ue5` `13/13`; live Screen-2 `RVW` & `SWD` remaster Gate 2) |
 | `[ ]` | `G6.1` | H1 MCC, Reach, H4 & H2A audio extraction & cluster reverb | 2 | B | — | `UE4SS.log` `0 failed` audio loads |
 | `[ ]` | `G6.2` | Parametric UE5 Niagara templates (`effe`/`prt3`/`beam`/`cntl`/`ltvl`) | 2 | E | — | Waterfall/beam/spark VFX Screen-2 |
 | `[ ]` | `G7.1` | Extend `mjolnir sim load-staging` across all 6 MCC engines | 2 | D | — | 6-engine `verify-determinism` pass |
