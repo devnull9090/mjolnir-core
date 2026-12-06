@@ -209,6 +209,7 @@ dependencies = [
  "blam-pack",
  "blam-radiosity",
  "blam-sbsp",
+ "blam-sim",
  "blam-tag",
  "clap",
  "exr",
