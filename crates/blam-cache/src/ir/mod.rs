@@ -31,16 +31,16 @@ pub use games::{
 pub use legacy::{from_legacy_staging, write_stage_ir};
 pub use materials::{
     derive_pbr_hints, roughness_from_phong_power, AlphaMode, ClassicShaderProjection, DetailStackIr,
-    H3TwoLobePhongIr, LumenSurfacePolicy, MaterialClass, MaterialIr, ParallaxIr, ReachGlassHoloIr,
-    ReflectionIr, SelfIllumIr, TerrainBlendIr, TerrainLayerIr, TextureRef, Ue5BlendMode,
-    Ue5PbrHints, WaterClassicIr, WaterFluxSpec,
+    Gen4MaterialIr, H3TwoLobePhongIr, LumenSurfacePolicy, MaterialClass, MaterialIr, ParallaxIr,
+    ReachGlassHoloIr, ReflectionIr, SelfIllumIr, TerrainBlendIr, TerrainLayerIr, TextureRef,
+    Ue5BlendMode, Ue5PbrHints, WaterClassicIr, WaterFluxSpec,
 };
 pub use scene::{
-    AiSquadSummaryIr, AnimationAndDeviceIr, AnimationClipHintIr, AnimationNodeMapIr, AudioSummaryIr,
-    BspClusterIr, BspIr, CoordinateContract, DecalSummaryIr, FogIr, FogKind, LightingIr,
-    LightmapEncoding, LumenBridgeHints, LumenLightHintIr, ModelIr, MpObjectFilterIr,
-    PcgScatterHint, PhysicsHintIr, PlacementSummaryIr, SkyIr, SoftCeilingIr, SunIr,
-    SurfaceMaterialHintIr, TriggerVolumeIr, VfxEmitterHintIr, WorldBounds,
+    AiSquadSummaryIr, AnimationAndDeviceIr, AnimationClipHintIr, AnimationNodeMapIr,
+    AtmosphereExtIr, AudioSummaryIr, BspClusterIr, BspIr, CoordinateContract, DecalSummaryIr,
+    FogIr, FogKind, LightingIr, LightmapEncoding, LumenBridgeHints, LumenLightHintIr, ModelIr,
+    MpObjectFilterIr, PcgScatterHint, PhysicsHintIr, PlacementSummaryIr, SkyIr, SoftCeilingIr,
+    SunIr, SurfaceMaterialHintIr, TriggerVolumeIr, VfxEmitterHintIr, WorldBounds,
 };
 pub use validate::{validate_ir, validate_staging_dir, Diagnostic, Severity, ValidationReport};
 

@@ -1,13 +1,20 @@
 //! MCC Halo: Reach cache file reader, DEFLATE `play`/`zone` resource engine,
 //! shader/material parser, bitmap decoder, and scenario/BSP inspector.
 
+pub mod atmosphere;
 pub mod bitmap;
 pub mod cache;
 pub mod collision;
+pub mod decorator;
+pub mod device;
+pub mod effect;
 pub mod geometry;
+pub mod model;
 pub mod phantom;
+pub mod props;
 pub mod scenario;
 pub mod shader;
+pub mod sound;
 pub mod stage;
 
 use std::collections::HashMap;

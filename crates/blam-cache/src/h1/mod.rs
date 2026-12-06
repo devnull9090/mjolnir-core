@@ -11,6 +11,7 @@ pub mod cache;
 pub mod collision;
 pub mod geometry;
 pub mod shader;
+pub mod sound;
 pub mod stage;
 
 use std::path::Path;

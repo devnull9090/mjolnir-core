@@ -669,6 +669,7 @@ mod tests {
                     supports_shadow_shell: true,
                     exposure_ev_offset: None,
                 },
+                atmosphere_ext: None,
             },
             pcg_decorators: Vec::new(),
             decals: crate::ir::DecalSummaryIr::default(),

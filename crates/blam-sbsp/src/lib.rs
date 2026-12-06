@@ -10,6 +10,7 @@
 //! than a tag assembled from nothing.
 
 pub mod ce;
+pub mod clusters;
 pub mod convert;
 pub mod mopp;
 pub mod navmesh;

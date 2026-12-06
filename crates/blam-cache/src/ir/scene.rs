@@ -41,7 +41,7 @@ pub struct WorldBounds {
 }
 
 /// Per-cluster BSP environment and portal summary.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BspClusterIr {
     pub index: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -50,6 +50,14 @@ pub struct BspClusterIr {
     pub weather: Option<String>,
     #[serde(default)]
     pub portal_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub portals: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverb_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds_min: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds_max: Option<[f32; 3]>,
 }
 
 /// Collision material hint extracted from staged BSP / global material tables.
@@ -180,6 +188,10 @@ pub enum LightmapEncoding {
         dominant_page: Option<String>,
         intensity_page: Option<String>,
     },
+    DualVmf {
+        dxt5_page: Option<String>,
+        dominant_page: Option<String>,
+    },
     None,
 }
 
@@ -236,6 +248,35 @@ pub struct LumenBridgeHints {
     pub exposure_ev_offset: Option<f32>,
 }
 
+/// Extended Reach/Gen 4 atmosphere, fog, color grading, and sky parameters (`atgf`/`fogg`/`cfxs`/`skya`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AtmosphereExtIr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atgf_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fogg_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cfxs_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skya_tag: Option<String>,
+    #[serde(default)]
+    pub rayleigh_scatter: [f32; 3],
+    #[serde(default)]
+    pub mie_scatter: [f32; 3],
+    #[serde(default)]
+    pub fog_color: [f32; 3],
+    #[serde(default)]
+    pub fog_density: f32,
+    #[serde(default)]
+    pub fog_start_wu: f32,
+    #[serde(default)]
+    pub exposure_min: f32,
+    #[serde(default)]
+    pub exposure_max: f32,
+    #[serde(default)]
+    pub bloom_intensity: f32,
+}
+
 /// Unified lighting, sky, fog, and Lumen descriptor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LightingIr {
@@ -243,6 +284,8 @@ pub struct LightingIr {
     pub sky: Option<SkyIr>,
     pub fog: Option<FogIr>,
     pub lumen: LumenBridgeHints,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atmosphere_ext: Option<AtmosphereExtIr>,
 }
 
 /// Opt-in offline Editor PCG scatter candidate derived from `DECR`/`dctr` placements.

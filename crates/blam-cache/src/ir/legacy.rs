@@ -468,6 +468,8 @@ fn parse_material(dir: &Path, key: &str, entry: &Value) -> MaterialIr {
         parallax,
         water,
         reach_glass_holo,
+        gen4_material: None,
+        dual_vmf: false,
         specular_brightness,
         extra_shiny,
         is_h3_glow,
@@ -732,7 +734,7 @@ fn parse_lighting_and_fog(
         exposure_ev_offset,
     };
 
-    LightingIr { encoding, sky, fog, lumen }
+    LightingIr { encoding, sky, fog, lumen, atmosphere_ext: None }
 }
 
 /// Build a typed [`StagedLevelIr`] losslessly from an existing Halo 1, Halo 2,

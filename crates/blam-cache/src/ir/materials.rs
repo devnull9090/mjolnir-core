@@ -230,6 +230,33 @@ pub struct ReachGlassHoloIr {
     pub mask_map: Option<String>,
 }
 
+/// Gen 4 (`mat `/`mats`) unified PBR material constants and texture bindings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Gen4MaterialIr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub albedo_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emissive_map: Option<String>,
+    #[serde(default)]
+    pub metallic: f32,
+    #[serde(default)]
+    pub roughness: f32,
+    #[serde(default)]
+    pub emissive_intensity: f32,
+    #[serde(default)]
+    pub uv_scroll: [f32; 2],
+    #[serde(default)]
+    pub lightmap_uv_scale_offset: [f32; 4],
+}
+
 /// Lossless projection of classic CE / H2 / H3 shader semantics.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClassicShaderProjection {
@@ -249,6 +276,10 @@ pub struct ClassicShaderProjection {
     pub water: Option<WaterClassicIr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach_glass_holo: Option<ReachGlassHoloIr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gen4_material: Option<Gen4MaterialIr>,
+    #[serde(default)]
+    pub dual_vmf: bool,
     pub specular_brightness: f32,
     pub extra_shiny: bool,
     pub is_h3_glow: bool,

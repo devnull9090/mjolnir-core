@@ -20,6 +20,7 @@ pub mod light_volume;
 pub mod lighting;
 pub mod model;
 pub mod phantom;
+pub mod props;
 pub mod scenario;
 pub mod script;
 pub mod shader;
