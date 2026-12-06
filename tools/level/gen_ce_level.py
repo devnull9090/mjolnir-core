@@ -2378,21 +2378,216 @@ def load_stage_ir(staging):
     return json.load(open(p, encoding="utf-8"))
 
 
-def apply_ue5_lumen(level, staging, placement, to_ue, ir):
+def emissive_fixture_lights(scene_gltf, decor, offset_cm=(0.0, 0.0, 0.0), max_lights=24, cell_cm=450.0, min_peak=1.5):
+    """Derive soft shadowed UE5 PointLights from bright self-illuminated
+    architectural fixtures in `scene.gltf` (`HasSelfIllum > 0`, `max(SelfOn0)
+    >= min_peak`) so indoor bases, corridors and caves receive authentic
+    fixture lighting and dynamic shadows in `--render-mode ue5`."""
+    if not scene_gltf or not os.path.exists(scene_gltf):
+        return []
+    terrain = next((d for d in (decor or []) if isinstance(d, dict) and str(d.get("id", "")).endswith("_terrain")), None)
+    if not terrain:
+        return []
+    emissive_slots = {}
+    for slot_idx, mat in enumerate(terrain.get("materials") or []):
+        if not isinstance(mat, dict):
+            continue
+        sc = mat.get("scalars") or {}
+        if float(sc.get("HasSelfIllum", 0.0)) < 0.5:
+            continue
+        self_on = (mat.get("vectors") or {}).get("SelfOn0")
+        if not isinstance(self_on, list) or len(self_on) < 3:
+            continue
+        rgb = [max(0.0, float(c)) for c in self_on[:3]]
+        peak = max(rgb)
+        if peak < min_peak:
+            continue
+        norm_rgb = [round(c / peak, 4) for c in rgb]
+        tex_name = str((mat.get("textures") or {}).get("SelfIllumMap") or f"slot_{slot_idx}").rsplit(".", 1)[-1]
+        # Slot 0 on the terrain mesh is the donor fallback; glTF material index is slot_idx - 1.
+        if slot_idx > 0:
+            emissive_slots[slot_idx - 1] = (peak, norm_rgb, tex_name)
+    if not emissive_slots:
+        return []
+    try:
+        import numpy as np
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from refine_water_gltf import read_accessor
+    except ImportError:
+        return []
+    try:
+        with open(scene_gltf, encoding="utf-8") as sf:
+            doc = json.load(sf)
+        with open(os.path.join(os.path.dirname(scene_gltf), doc["buffers"][0]["uri"]), "rb") as bf:
+            data = bf.read()
+    except (OSError, ValueError, KeyError):
+        return []
+    off = np.asarray(offset_cm, dtype=np.float64)
+    buckets = {}  # (gltf_mat, gx, gy, gz) -> [area_sum, pos_sum, nrm_sum]
+    for mesh in doc.get("meshes") or []:
+        for prim in mesh.get("primitives") or []:
+            mi = prim.get("material")
+            if mi not in emissive_slots:
+                continue
+            att = prim.get("attributes") or {}
+            if "POSITION" not in att or "NORMAL" not in att or "indices" not in prim:
+                continue
+            P = read_accessor(doc, data, att["POSITION"]).astype(np.float64)[:, [0, 2, 1]] * 100.0 + off
+            N = read_accessor(doc, data, att["NORMAL"]).astype(np.float64)[:, [0, 2, 1]]
+            idx = read_accessor(doc, data, prim["indices"]).reshape(-1, 3).astype(np.int64)
+            tri = P[idx]
+            fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+            area = 0.5 * np.linalg.norm(fn, axis=1)
+            good = area > 1.0  # > 1 cm^2
+            if not good.any():
+                continue
+            tri, fn, area = tri[good], fn[good], area[good]
+            vn = N[idx[good]].sum(1)
+            fn /= np.maximum(2.0 * area[:, None], 1e-6)
+            fn[(fn * vn).sum(1) < 0] *= -1.0
+            centres = tri.mean(1)
+            for c, n_vec, a_cm2 in zip(centres, fn, area):
+                key = (mi, int(math.floor(c[0] / cell_cm)), int(math.floor(c[1] / cell_cm)),
+                       int(math.floor(c[2] / cell_cm)))
+                b = buckets.get(key)
+                if b is None:
+                    buckets[key] = [float(a_cm2), c * a_cm2, n_vec * a_cm2]
+                else:
+                    b[0] += float(a_cm2)
+                    b[1] = b[1] + c * a_cm2
+                    b[2] = b[2] + n_vec * a_cm2
+    # Merge adjacent buckets of the same fixture material within ~5m so a strip
+    # crossing a grid plane does not produce duplicate overlapping lights.
+    raw = []
+    for (mi, _gx, _gy, _gz), (area_sum, pos_sum, nrm_sum) in buckets.items():
+        if area_sum < 100.0:  # skip tiny < 0.01 m^2 specks
+            continue
+        raw.append([mi, area_sum, pos_sum / area_sum, nrm_sum])
+    raw.sort(key=lambda r: -r[1])
+    merged = []
+    for mi, area_sum, pos, nrm_sum in raw:
+        hit = None
+        for m in merged:
+            if m[0] == mi and float(np.linalg.norm(m[2] - pos)) < cell_cm * 1.15:
+                hit = m
+                break
+        if hit is not None:
+            tot = hit[1] + area_sum
+            hit[2] = (hit[2] * hit[1] + pos * area_sum) / tot
+            hit[3] = hit[3] + nrm_sum
+            hit[1] = tot
+        else:
+            merged.append([mi, area_sum, pos.copy(), nrm_sum.copy()])
+    scored = []
+    for mi, area_sum, pos, nrm_sum in merged:
+        peak, rgb, tex_name = emissive_slots[mi]
+        nlen = float(np.linalg.norm(nrm_sum))
+        n_hat = (nrm_sum / nlen) if nlen > 1e-4 else np.array([0.0, 0.0, -1.0])
+        place = pos + n_hat * 45.0  # step 45 cm into the room along outward normal
+        area_m2 = area_sum / 10000.0
+        power = math.log2(1.0 + peak) * max(0.6, min(2.2, math.sqrt(max(area_m2, 0.05))))
+        intensity = round(max(1.0, min(2.4, 0.55 * power)), 3)
+        radius = round(max(1200.0, min(1900.0, 1100.0 + 300.0 * math.sqrt(max(area_m2, 0.1)))), 1)
+        scored.append((power, {
+            "name": f"fixture_{tex_name}_{len(scored)}",
+            "pos": [round(float(v), 1) for v in place],
+            "colour": rgb,
+            "intensity": intensity,
+            "falloff": 4.0,
+            "radius": radius,
+            "source_radius": 25.0,
+            "shadow_distance": 6000.0,
+            "source": "emissive_fixture",
+        }))
+    scored.sort(key=lambda pair: -pair[0])
+    return [entry for _, entry in scored[:max_lights]]
+
+
+def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=None, code=None, offset_cm=(0.0, 0.0, 0.0)):
     """Opt-in UE5 Lumen lighting enhancements (`--lumen` or `--render-mode ue5`).
 
     Never alters default `classic` conversions. When enabled:
+    - For Halo 3 maps (`source == "halo3_mcc"`), unifies lighting onto physical
+      UE5 256-scale exposure with ACES filmic tonemapping, a physical sun +
+      directional `TC_h3_sky_env` skylight, scaled distance haze, and calibrated
+      `sky_leak = 0.18` so Lumen GI, deferred decals, vehicles, and weapons all
+      share one lighting scale.
     - Converts staged `lumen_lights` hints (from `stage_ir.json`, or placed
-      non-sky lights in `placement.json`) into calibrated UE5 cm `level["lights"]`.
+      non-sky lights in `placement.json`) and bright architectural emissive
+      fixtures in `scene.gltf` into calibrated UE5 cm shadowed `PointLight`s.
     - Enriches `environment["skylight"]` with sky `outdoor_ambient` color when
-      absent or blank-template-only, and sets a calibrated `post["sky_leak"]`
-      (keeping H3's halved cubemap at `H3_SKY_LEAK`, using `0.15` for standard
-      H1/H2 skylights so interiors aren't flooded).
+      absent or blank-template-only, and sets hardware RT Lumen reflection
+      culling radius (`350 m`).
     - Records `level["render_mode"] = "ue5"`.
     """
     level["render_mode"] = "ue5"
     env = level.setdefault("environment", {})
     post = env.setdefault("post", {})
+
+    if source == "halo3_mcc":
+        old_scale = float(env.get("light_scale") or 256.0)
+        env["light_scale"] = 256.0
+        sun = env.setdefault("sun", {})
+        sun["intensity"] = 6.8
+        sky_l = sky_sun(placement)
+        if sky_l and sky_l.get("color") and max(sky_l["color"]) > 1e-4:
+            sc = [float(c) / max(sky_l["color"]) for c in sky_l["color"][:3]]
+            if sc[0] >= sc[2]:
+                # Warm / sunset / neutral sun: preserve authored warmth gently under ACES.
+                sun["color"] = [round(0.65 * c + 0.35 * d, 4) for c, d in zip(sc, (1.0, 0.96, 0.91))]
+            else:
+                # Cool sky-fill tint: keep direct sunlight crisp warm daylight so cool
+                # TC_h3_sky_env shadows contrast naturally against sunlit slopes.
+                sun["color"] = [1.0, 0.96, 0.91]
+        else:
+            sun["color"] = [1.0, 0.96, 0.91]
+        sun.setdefault("shadow_normal_bias", 2.0)
+        sun.setdefault("source_angle", 0.54)
+
+        cur_sky = env.get("skylight")
+        if isinstance(cur_sky, dict) and isinstance(cur_sky.get("cubemap"), dict):
+            cm = cur_sky["cubemap"]
+            sky_entry = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+            sky_env = (sky_entry or {}).get("h3_sky_env") or {}
+            uses_sky_env = "TC_h3_sky_env" in str(cm.get("texture") or "")
+            ul = float(sky_env.get("upper_luma") or 0.42) if uses_sky_env else 1.0
+            # ~1.65 * 256 sky radiance vs 6.8 * 256 sun gives rich ~4.1:1 outdoor contrast.
+            cm["intensity"] = round(1.65 * 256.0 / max(ul, 0.05), 2)
+            if uses_sky_env:
+                cm["color"] = [1.0, 1.0, 1.0]
+            below = cm.get("below")
+            if isinstance(below, list) and len(below) >= 3:
+                cm["below"] = [round(max(0.18, min(0.38, float(c))), 4) for c in below[:3]]
+            else:
+                cm["below"] = [0.22, 0.23, 0.19]
+
+        haze = env.get("haze")
+        if isinstance(haze, dict) and old_scale > 0.0 and abs(old_scale - 256.0) > 1e-3:
+            ratio = old_scale / 256.0
+            if isinstance(haze.get("color"), list) and len(haze["color"]) >= 3:
+                haze["color"] = [round(float(c) * ratio, 6) for c in haze["color"][:3]]
+            if isinstance(haze.get("sun"), list) and len(haze["sun"]) >= 3:
+                haze["sun"] = [round(float(c) * ratio, 6) for c in haze["sun"][:3]] + list(haze["sun"][3:])
+
+        env["post"] = {
+            "tone_curve": 1.0,
+            "expand_gamut": 0.0,
+            "blue_correction": 0.0,
+            "manual_exposure": True,
+            "exposure_bias": -0.5,
+            "local_exposure": 1.0,
+            "bloom": 0.35,
+            "bloom_threshold": 1.1,
+            "sky_leak": 0.18,
+        }
+        post = env["post"]
+        env.setdefault("reflections", {"depth_thickness": 0.03, "trace_radius": 35000.0})
+    elif source is not None:
+        env.setdefault("sun", {}).setdefault("shadow_normal_bias", 2.0)
+        env.setdefault("reflections", {"depth_thickness": 0.03, "trace_radius": 35000.0})
+        post["tone_curve"] = 1.0
+        post.setdefault("bloom", 0.35)
+        post.setdefault("bloom_threshold", 1.1)
 
     # 1. Enrich skylight from sky outdoor_ambient when absent or blank-only.
     cur_sky = env.get("skylight")
@@ -2407,8 +2602,8 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir):
         elif not isinstance(cur_sky, dict) and (ir or {}).get("lighting", {}).get("lumen", {}).get("sun_direction_available"):
             env["skylight"] = {"intensity": 0.35, "color": [0.85, 0.9, 1.0]}
     if "skylight" in env:
-        # H3 halved its cubemap intensity by (1 + H3_SKY_LEAK); unhalved H1/H2
-        # skylights use a subtle indoor Lumen leak instead of 1.0.
+        # H3 halved its cubemap intensity by (1 + H3_SKY_LEAK) in classic mode;
+        # UE5 mode uses a subtle indoor Lumen leak instead of 1.0.
         post.setdefault("sky_leak", H3_SKY_LEAK if has_cubemap else LUMEN_DEFAULT_SKY_LEAK)
 
     # 2. Emit calibrated Lumen point lights from typed IR hints (or placement fallback).
@@ -2420,6 +2615,9 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir):
         for i, h in enumerate(hints):
             pos_wu = h.get("pos_wu")
             if not (isinstance(pos_wu, list) and len(pos_wu) == 3):
+                continue
+            src_name = str(h.get("source_name") or "").lower()
+            if h.get("kind") == "light_volume" and any(w in src_name for w in ("waterfall", "mist", "smoke", "steam", "dust", "splash")):
                 continue
             col = [round(max(0.0, min(4.0, float(c))), 4) for c in (h.get("color") or [1.0, 1.0, 1.0])[:3]]
             if not any(c > 0.0 for c in col):
@@ -2473,8 +2671,11 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir):
                     "source_radius": 20.0,
                     "source": "placement/light",
                 })
+    if scene:
+        lumen_out.extend(emissive_fixture_lights(scene, level.get("decor") or [], offset_cm=offset_cm))
     if lumen_out:
-        existing = [l for l in (level.get("lights") or []) if not str(l.get("source", "")).startswith(("ir/", "placement/"))]
+        existing = [l for l in (level.get("lights") or [])
+                    if not str(l.get("source", "")).startswith(("ir/", "placement/", "emissive_fixture"))]
         level["lights"] = existing + lumen_out
     return len(lumen_out)
 
@@ -2622,6 +2823,8 @@ def main():
                     help="classic (default, lossless Halo fidelity) or ue5 (opt-in Lumen/water enhancements)")
     ap.add_argument("--lumen", action="store_true",
                     help="emit opt-in UE5 Lumen lights and skylight hints from stage_ir.json / placement.json")
+    ap.add_argument("--lumen-cells", help="directory of structure_chunks.py SM_<CODE>_Lumen_*.json cell meshes")
+    ap.add_argument("--shadow-shell", help="Unreal asset path or shadow_shell.py JSON for watertight indoor shadows")
     ap.add_argument("--pcg-out", help="directory to export offline Editor PCG decorator candidates & request.json")
     ap.add_argument("--flux-water", action="store_true",
                     help="apply opt-in Fluid Flux / ocean water hints from stage_ir.json when water shaders exist")
@@ -3114,15 +3317,29 @@ def main():
                 if (isinstance(mat, dict) and (mat.get("scalars") or {}).get("FogDensity")
                         and "/M_CE_Environment" in str(mat.get("parent", ""))):
                     mat["scalars"]["FogDensity"] = 0.0
-    gain = h3_display_gain() if source == "halo3_mcc" else None
-    illum = h3_illum_exposure(placement) if gain else None
-    if gain:
+    if source == "halo3_mcc" and a.render_mode == "ue5":
+        # UE5 Lumen mode runs on unified 256 physical exposure + ACES filmic:
+        # non-LumenLit surfaces (sky, water, waterfalls, particles, decals, glass)
+        # stay at 1:1 physical brightness via DisplayGain=1 and ExposureCancel=1.
         for item in decor:
             for mat in item.get("materials") or []:
                 if isinstance(mat, dict) and "/Game/MJOLNIR/CE/M_CE_" in str(mat.get("parent", "")):
-                    mat.setdefault("scalars", {})["DisplayGain"] = gain
-                    mat["scalars"].setdefault("ExposureCancel", 0.0)
-                    mat["scalars"].update(illum or {})
+                    sc = mat.setdefault("scalars", {})
+                    if float(sc.get("LumenLit", 0.0)) < 0.5:
+                        sc["DisplayGain"] = 1.0
+                        sc["ExposureCancel"] = 1.0
+                        sc["IllumUnit"] = 1.0
+                        sc["IllumExposureScale"] = 1.0
+    else:
+        gain = h3_display_gain() if source == "halo3_mcc" else None
+        illum = h3_illum_exposure(placement) if gain else None
+        if gain:
+            for item in decor:
+                for mat in item.get("materials") or []:
+                    if isinstance(mat, dict) and "/Game/MJOLNIR/CE/M_CE_" in str(mat.get("parent", "")):
+                        mat.setdefault("scalars", {})["DisplayGain"] = gain
+                        mat["scalars"].setdefault("ExposureCancel", 0.0)
+                        mat["scalars"].update(illum or {})
     if "koth" in objective_modes:
         level["koth_hills"] = hill_list(objectives)
     if "race" in objective_modes:
@@ -3168,8 +3385,31 @@ def main():
     want_flux = a.flux_water or a.render_mode == "ue5"
     stage_ir = load_stage_ir(a.staging) if (want_lumen or want_flux or a.pcg_out) else None
     if want_lumen:
-        n_lumen = apply_ue5_lumen(level, a.staging, placement, to_ue, stage_ir)
+        offset_cm = (delta[0] * 304.8, -delta[1] * 304.8, delta[2] * 304.8)
+        n_lumen = apply_ue5_lumen(level, a.staging, placement, to_ue, stage_ir,
+                                  scene=scene, source=source, code=a.code, offset_cm=offset_cm)
         print(f"  ue5 lumen: {n_lumen} point/volume light(s), skylight={'yes' if 'skylight' in level['environment'] else 'no'}")
+    if a.lumen_cells and os.path.isdir(a.lumen_cells):
+        code_upper = a.code.upper() if a.code else "MAP"
+        gen_root = f"/Game/MJOLNIR/Maps/{code_upper}/Generated" if a.code else "/Game/MJOLNIR/CETrial"
+        cells, cell_item = [], None
+        for path in sorted(glob.glob(os.path.join(a.lumen_cells, f"SM_{code_upper}_Lumen_*.json"))):
+            spec = json.load(open(path, encoding="utf-8"))
+            stem = os.path.splitext(os.path.basename(path))[0]
+            cells.append({"mesh": f"{gen_root}/{stem}.{stem}", "slots": spec["slots"]})
+            cell_item = spec["item"]
+        if cells and cell_item:
+            level["lumen_cells"] = {"item": cell_item, "cells": cells}
+            print(f"  lumen cells: {len(cells)} cell mesh(es) under {gen_root}")
+    if a.shadow_shell:
+        if a.shadow_shell.startswith("/"):
+            shell_mesh = a.shadow_shell
+        else:
+            code_upper = a.code.upper() if a.code else "MAP"
+            gen_root = f"/Game/MJOLNIR/Maps/{code_upper}/Generated" if a.code else "/Game/MJOLNIR/CETrial"
+            shell_mesh = f"{gen_root}/SM_{code_upper}_ShadowShell.SM_{code_upper}_ShadowShell"
+        level["shadow_shell"] = {"mesh": shell_mesh}
+        print(f"  shadow shell: {shell_mesh}")
     if want_flux and apply_flux_water_hints(level, decor, stage_ir):
         print("  ue5 water: applied Fluid Flux / ocean parameters from stage_ir.json")
     if a.pcg_out:

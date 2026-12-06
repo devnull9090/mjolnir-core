@@ -42,6 +42,9 @@ def main():
     ap.add_argument("--swap", help="scenery_swap.py's swap.json: its hidden slots are left out")
     ap.add_argument("--depth", type=float, default=20.0, help="cm behind each face")
     ap.add_argument("--min", type=float, default=3.0, help="cm: faces with less room behind are left out")
+    ap.add_argument("--offset", default="0,0,0", help="Unreal cm offset x,y,z added to vertex positions")
+    ap.add_argument("--material", default="/Game/MJOLNIR/CE/M_CE_Environment",
+                    help="placeholder Unreal material path for build_ce_cliffs.py")
     a = ap.parse_args()
     sys.path.insert(0, HERE)
     from refine_water_gltf import read_accessor
@@ -62,13 +65,14 @@ def main():
         return (("M_CE_Environment" in parent and "Masked" not in parent)
                 or "/SurfaceMaterials/M_Authored_" in parent)
 
+    off = np.array([float(v) for v in a.offset.split(",")], dtype=np.float64)
     doc = json.load(open(a.scene, encoding="utf-8"))
     data = open(os.path.join(os.path.dirname(a.scene), doc["buffers"][0]["uri"]), "rb").read()
     allt, keep = [], []
     for mesh in doc["meshes"]:
         for p in mesh["primitives"]:
             att = p["attributes"]
-            P = read_accessor(doc, data, att["POSITION"]).astype(np.float64)[:, [0, 2, 1]] * 100.0
+            P = read_accessor(doc, data, att["POSITION"]).astype(np.float64)[:, [0, 2, 1]] * 100.0 + off
             N = read_accessor(doc, data, att["NORMAL"]).astype(np.float64)[:, [0, 2, 1]]
             idx = read_accessor(doc, data, p["indices"]).reshape(-1, 3).astype(np.int64)
             tri = P[idx]
@@ -190,7 +194,7 @@ def main():
         "slots": [0],
         "weight": [1.0] * count,
         "nanite": False,
-        "material": "M_CE_Environment",
+        "material": a.material,
     }
     json.dump(out, open(a.out, "w", encoding="utf-8"))
     dep = np.array(depths)

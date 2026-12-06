@@ -1071,10 +1071,9 @@ def apply_ue5_pbr_hints(entry, ir_mat):
     if not ir_mat:
         return False
     leaf = str(entry.get("parent", "")).rsplit(".", 1)[-1]
-    # Exclude M_CE_EnvironmentTerrain: its `Base` texture is an RGBA splat-weight
-    # mask rather than an albedo map, so SURFACE_CODE's BaseT slope/chroma math
-    # would corrupt 4-layer terrain normals and clamp roughness to 0.95.
-    if not leaf.startswith("M_CE_Environment") or leaf == "M_CE_EnvironmentTerrain":
+    # Exclude M_CE_EnvironmentTerrain (its Base is the RGBA splat mask) and
+    # M_CE_EnvironmentMaskedTwoSided (alpha-tested foliage/pine needles stay matte).
+    if not leaf.startswith("M_CE_Environment") or leaf in ("M_CE_EnvironmentTerrain", "M_CE_EnvironmentMaskedTwoSided"):
         return False
     pbr = ir_mat.get("pbr") or {}
     vecs = entry.setdefault("vectors", {})
@@ -1597,6 +1596,17 @@ def main():
             ir_mat = ir_by_key.get(halo.get("material") or "") or ir_by_tag.get(tp)
             if apply_ue5_pbr_hints(entry, ir_mat):
                 pbr_applied += 1
+        if render_mode == "ue5" and leaf.startswith("M_CE_Environment"):
+            if halo.get("sky"):
+                # Sky backdrop stays unlit emissive; zero AlbedoGain prevents
+                # UNREAL_BASE_CODE from double-lighting sky domes under a 256-scale sun.
+                entry["scalars"]["AlbedoGain"] = 0.0
+            else:
+                entry["scalars"]["LumenLit"] = 1.0
+                entry["scalars"]["LumenEmissiveGain"] = 65.0
+                if (leaf == "M_CE_EnvironmentTerrain"
+                        and any(v > 0.5 for v in (entry.get("vectors") or {}).get("TerrainSpec") or [])):
+                    entry["scalars"]["SpecBrightness"] = max(float(entry["scalars"].get("SpecBrightness", 0.0)), 0.75)
         # (An object path is a texture of the masters' own: DEFAULT_WHITE.)
         entry["textures"] = {k: v if v.startswith("/") else f"{root}/Textures/{v}.{v}"
                              for k, v in entry["textures"].items() if v}

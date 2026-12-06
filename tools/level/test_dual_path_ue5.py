@@ -46,12 +46,26 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
         self.assertIn("TerrainHasBump", src)
         self.assertIn("SSM_WRAP_WORLD_GROUP_SETTINGS", src)
         self.assertIn('terrain_layer_fn("Bump", i, flat)', src)
+        self.assertIn("LUMEN_BASE_CODE", src)
+        self.assertIn("LUMEN_EMISSIVE_CODE", src)
+        self.assertIn("LUMEN_PBR_CODE", src)
+        self.assertIn('g.scalar("LumenLit", 0.0)', src)
+        self.assertIn('g.scalar("LumenEmissiveGain", 65.0)', src)
 
     def test_structure_chunks_includes_terrain_and_twosided(self):
         self.assertIn("M_CE_EnvironmentTerrain", structure_chunks.OPAQUE)
         self.assertIn("M_CE_EnvironmentTwoSided", structure_chunks.OPAQUE)
         self.assertIn("M_CE_Environment", structure_chunks.OPAQUE)
         self.assertIn("M_CE_EnvironmentMasked", structure_chunks.OPAQUE)
+        self.assertIn("M_CE_EnvironmentMaskedTwoSided", structure_chunks.OPAQUE)
+        self.assertIn("M_CE_TransparentAlphaTwoSided", structure_chunks.OPAQUE)
+        box = structure_chunks.playable_focus_box({
+            "blam": {
+                "player_starts": [{"pos": [1000.0, 2000.0, 0.0]}],
+                "vehicles": [{"pos": [5000.0, 8000.0, 0.0]}],
+            }
+        }, 500.0)
+        self.assertEqual(box, (500.0, 1500.0, 5500.0, 8500.0))
 
     def test_ce_material_spec_four_layer_terrain_bumps_and_dual_path_pbr(self):
         with tempfile.TemporaryDirectory() as td:
@@ -162,10 +176,12 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
             self.assertAlmostEqual(terrain_mat["scalars"]["Bump1Scale"], 6.0)
             self.assertAlmostEqual(terrain_mat["scalars"]["Bump1Aspect"], 1.5)
             self.assertEqual(terrain_mat["scalars"]["HasBump"], 1.0)
-            # Classic mode must NOT inject PBR Surface/SurfaceMetal vectors.
+            # Classic mode must NOT inject PBR Surface/SurfaceMetal or LumenLit.
             wall_classic = classic["materials"][1]
             self.assertNotIn("Surface", wall_classic["vectors"])
             self.assertNotIn("SurfaceMetal", wall_classic["vectors"])
+            self.assertNotIn("LumenLit", wall_classic["scalars"])
+            self.assertNotIn("LumenLit", terrain_mat["scalars"])
 
             ue5_out = Path(td) / "ue5.spec.json"
             subprocess.run(
@@ -176,15 +192,24 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
             ue5 = json.loads(ue5_out.read_text(encoding="utf-8"))
             self.assertEqual(ue5["render_mode"], "ue5")
             self.assertEqual(ue5["pbr_overrides"], 1)
-            # M_CE_EnvironmentTerrain must NOT receive Surface/SurfaceMetal (its Base is the RGBA splat map).
+            # M_CE_EnvironmentTerrain must NOT receive Surface/SurfaceMetal (its Base is the RGBA splat map),
+            # but MUST receive LumenLit=1 and SpecBrightness>=0.75 when any layer has specular=True.
             terrain_ue5 = ue5["materials"][0]
             self.assertNotIn("Surface", terrain_ue5["vectors"])
             self.assertNotIn("SurfaceMetal", terrain_ue5["vectors"])
+            self.assertEqual(terrain_ue5["scalars"]["LumenLit"], 1.0)
+            self.assertGreaterEqual(terrain_ue5["scalars"]["SpecBrightness"], 0.75)
             wall_ue5 = ue5["materials"][1]
             self.assertIn("Surface", wall_ue5["vectors"])
             self.assertIn("SurfaceMetal", wall_ue5["vectors"])
+            self.assertEqual(wall_ue5["scalars"]["LumenLit"], 1.0)
+            self.assertEqual(wall_ue5["scalars"]["LumenEmissiveGain"], 65.0)
             self.assertAlmostEqual(wall_ue5["vectors"]["Surface"][2], 0.32, places=3)
             self.assertAlmostEqual(wall_ue5["vectors"]["SurfaceMetal"][0], 0.85, places=3)
+            # Masked two-sided foliage must be excluded from apply_ue5_pbr_hints.
+            foliage_entry = {"parent": "/Game/MJOLNIR/CE/M_CE_EnvironmentMaskedTwoSided.M_CE_EnvironmentMaskedTwoSided",
+                             "scalars": {}, "vectors": {}}
+            self.assertFalse(ce_material_spec.apply_ue5_pbr_hints(foliage_entry, {"pbr": {"roughness_estimate": 0.4}}))
 
     def test_gen_ce_level_h1_mcc_and_ue5_lumen_pcg_flux(self):
         self.assertEqual(gen_ce_level.SOURCE_GAMES["halo1_mcc"], "Halo: Combat Evolved")
@@ -299,6 +324,96 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
             self.assertTrue(job["graph"].startswith("/Game/MJOLNIR/PCGAuthoring/"))
             self.assertGreater(job["scale_min"], 0.0)
             self.assertLessEqual(job["scale_min"], job["scale_max"])
+
+    def test_h3_ue5_lumen_unifies_exposure_haze_and_emissive_fixtures(self):
+        import struct
+        with tempfile.TemporaryDirectory() as td:
+            # Build a tiny glTF with one emissive ceiling light triangle facing -Z (downward in UE = -Y in glTF).
+            td_path = Path(td)
+            # glTF (x, y, z) m -> UE (x, z, y) * 100 cm: triangle at y=3.0 m (UE z=300 cm), area=0.5 m^2.
+            pos_bytes = struct.pack("<9f", 0.0, 3.0, 0.0, 1.0, 3.0, 0.0, 0.0, 3.0, 1.0)
+            nrm_bytes = struct.pack("<9f", 0.0, -1.0, 0.0, 0.0, -1.0, 0.0, 0.0, -1.0, 0.0)
+            idx_bytes = struct.pack("<3I", 0, 1, 2)
+            buf = pos_bytes + nrm_bytes + idx_bytes
+            (td_path / "scene.bin").write_bytes(buf)
+            scene_gltf = td_path / "scene.gltf"
+            scene_gltf.write_text(json.dumps({
+                "asset": {"version": "2.0"},
+                "buffers": [{"uri": "scene.bin", "byteLength": len(buf)}],
+                "bufferViews": [
+                    {"buffer": 0, "byteOffset": 0, "byteLength": len(pos_bytes)},
+                    {"buffer": 0, "byteOffset": len(pos_bytes), "byteLength": len(nrm_bytes)},
+                    {"buffer": 0, "byteOffset": len(pos_bytes) + len(nrm_bytes), "byteLength": len(idx_bytes)},
+                ],
+                "accessors": [
+                    {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+                    {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+                    {"bufferView": 2, "componentType": 5125, "count": 3, "type": "SCALAR"},
+                ],
+                "materials": [{"name": "light_florescent_a_illum__lm0"}],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2, "material": 0}]}],
+            }), encoding="utf-8")
+
+            placement = {
+                "entries": [{
+                    "kind": "sky",
+                    "lights": [{"affects_exteriors": True, "power": 1.0, "diameter": 1.0,
+                                "yaw": 0.5, "pitch": 0.785, "color": [0.6, 0.7, 1.0]}],
+                    "h3_sky_env": {"upper_luma": 0.4},
+                }]
+            }
+            stage_ir = {
+                "lumen_lights": [
+                    {"source_name": "fx\\waterfall\\waterfall_base", "kind": "light_volume",
+                     "pos_wu": [1.0, 2.0, 3.0], "color": [1.0, 0.95, 0.85], "intensity": 1.5, "radius_wu": 3.5},
+                    {"source_name": "fx\\man_cannon\\man_cannon", "kind": "light_volume",
+                     "pos_wu": [4.0, 5.0, 6.0], "color": [0.7, 0.85, 1.0], "intensity": 1.5, "radius_wu": 3.5},
+                ]
+            }
+            level = {
+                "schema_version": 1,
+                "name": "riverworld",
+                "environment": {
+                    "light_scale": 16.0,
+                    "sun": {"pitch": -45.0, "yaw": 155.0, "intensity": 8.0},
+                    "skylight": {"cubemap": {"texture": "/Game/MJOLNIR/Maps/RVW/Textures/TC_h3_sky_env.TC_h3_sky_env",
+                                             "intensity": 200.0, "color": [1.0, 1.0, 1.0], "below": [0.05, 0.05, 0.05]}},
+                    "haze": {"color": [3.2, 4.8, 6.4], "sun": [16.0, 24.0, 32.0, 1.25, 0.0], "sun_relative": True},
+                    "post": {"tone_curve": 0.0, "color_grading_lut": "/Game/MJOLNIR/CE/T_H3_DisplayLUT.T_H3_DisplayLUT",
+                             "sky_leak": 1.0},
+                },
+                "decor": [{
+                    "id": "riverworld_terrain",
+                    "materials": [
+                        "donor_slot_0",
+                        {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment",
+                         "scalars": {"HasSelfIllum": 1.0},
+                         "vectors": {"SelfOn0": [6.0, 6.0, 6.0, 1.0]},
+                         "textures": {"SelfIllumMap": "/Game/MJOLNIR/Maps/RVW/Textures/T_light_florescent_a_illum.T_light_florescent_a_illum"}},
+                    ],
+                }],
+            }
+            to_ue = lambda p: [round(p[0] * 304.8, 1), round(-p[1] * 304.8, 1), round(p[2] * 304.8, 1)]
+            n = gen_ce_level.apply_ue5_lumen(level, td, placement, to_ue, stage_ir,
+                                             scene=str(scene_gltf), source="halo3_mcc", code="RVW")
+            # 1 man_cannon (waterfall skipped) + 1 emissive_fixture = 2 lights.
+            self.assertEqual(n, 2)
+            env = level["environment"]
+            self.assertEqual(env["light_scale"], 256.0)
+            self.assertEqual(env["sun"]["intensity"], 6.8)
+            self.assertEqual(env["sun"]["color"], [1.0, 0.96, 0.91])
+            self.assertAlmostEqual(env["skylight"]["cubemap"]["intensity"], round(1.65 * 256.0 / 0.4, 2), places=2)
+            self.assertAlmostEqual(env["haze"]["color"][0], 3.2 * (16.0 / 256.0), places=5)
+            self.assertAlmostEqual(env["haze"]["sun"][0], 16.0 * (16.0 / 256.0), places=5)
+            self.assertEqual(env["post"]["tone_curve"], 1.0)
+            self.assertEqual(env["post"]["exposure_bias"], -0.5)
+            self.assertEqual(env["post"]["sky_leak"], 0.18)
+            self.assertNotIn("color_grading_lut", env["post"])
+            self.assertEqual(env["reflections"]["trace_radius"], 35000.0)
+            fixture = next(l for l in level["lights"] if l["source"] == "emissive_fixture")
+            # Placed +45cm along downward normal (-Z) from z=300 cm -> z=255 cm.
+            self.assertAlmostEqual(fixture["pos"][2], 255.0, places=1)
+            self.assertEqual(fixture["colour"], [1.0, 1.0, 1.0])
 
 
 if __name__ == "__main__":

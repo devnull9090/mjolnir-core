@@ -1518,9 +1518,88 @@ float reach = HasBake > 0.5 ? saturate(Bake.g) : 1.0;
 return lerp(Screen.rgb, open, reach);
 """
 
+# True UE5 Lumen-lit PBR path (`LumenLit 1`, `--render-mode ue5`):
+# - `LUMEN_BASE_CODE`: pure linear PBR albedo from the original Halo texture pass
+#   (CE base/detail/micro, Halo 2, Halo 3 base/detail, and 4-layer Halo 3 terrain)
+#   clamped <= 0.85 for stable multi-bounce Lumen GI, with the authored specular
+#   mask packed into alpha.
+# - `LUMEN_EMISSIVE_CODE`: strictly true self-illumination (lights, glowing trims,
+#   plasma strips) scaled by `LumenEmissiveGain`; zero on walls/terrain/rocks so
+#   deferred bullet-hole decals, shadows, and Lumen GI operate at full fidelity.
+# - `LUMEN_PBR_CODE`: routes tangent-space normals (including 4-layer terrain bump
+#   and structure relief), tag-driven Roughness/Specular/Metallic, and baked AO
+#   (unlocking Lumen SkyLight and indirect GI instead of AO = 0).
+LUMEN_BASE_CODE = TEXTURE_PASS_CODE + r"""
+float3 A = (model && DetailAfter > 0.5) ? B : T;
+if (model && ModelCC > 0.5)
+    A = lerp(A, A * ObjCC.rgb, MP.a);
+float3 lin = pow(saturate(A * MaterialColor), 2.2);
+float specMask = H3Lighting > 0.5
+    ? (H3NoMask > 0.5 ? 1.0 : Base.a)
+    : (model ? MP.b : (Type < 0.5 ? Base.a * lerp(Qa, Pa, Qa) : Type < 1.5 ? lerp(Qa, Pa, Base.a) : Base.a));
+return float4(min(lin, 0.85.xxx), saturate(specMask));
+"""
+
+LUMEN_EMISSIVE_CODE = WAVE + r"""
+float3 glow = 0.0.xxx;
+if (HasSelfIllum > 0.5)
+{
+    if (SelfIllumAdd > 0.5)
+    {
+        float3 g = lerp(SelfOff0, SelfOn0, CE_WAVE(SelfAnim0.x, CE_PHASE(SelfAnim0, Time)));
+        glow = pow(saturate(SelfIllum.rgb), 2.2) * max(g, 0.0);
+    }
+    else
+    {
+        float3 p = lerp(SelfOff0, SelfOn0, CE_WAVE(SelfAnim0.x, CE_PHASE(SelfAnim0, Time)));
+        float3 s = lerp(SelfOff1, SelfOn1, CE_WAVE(SelfAnim1.x, CE_PHASE(SelfAnim1, Time)));
+        float pl = CE_WAVE(SelfAnim2.x, CE_PHASE(SelfAnim2, Time));
+        float pr = 1.0 - 2.0 * abs(pl - SelfIllum.a);
+        pr *= pr;
+        float q = pr * pr >= 0.5 ? (2.0 * pr * pr - 1.0) * (2.0 * pr * pr - 1.0) : 0.0;
+        float3 c = SelfIllum.r * p + SelfIllum.g * s + SelfIllum.b * (q * SelfOn2 + SelfOff2);
+        glow = pow(max(c, 0.0), 2.2);
+    }
+}
+else if (ModelShader > 0.5 && HasModelSelfIllum > 0.5)
+{
+    float4 MP = HasMulti > 0.5 ? Multi : float4(0.0, 0.0, 1.0, 0.0);
+    float3 c = MP.g * lerp(SelfOff1, SelfOn1, CE_WAVE(SelfAnim1.x, CE_PHASE(SelfAnim1, Time)))
+             * (HasSICC > 0.5 ? SICC.rgb : 1.0.xxx);
+    glow = pow(max(c, 0.0), 2.2);
+}
+return glow * max(LumenEmissiveGain, 0.0);
+""" + WAVE_END
+
+LUMEN_PBR_CODE = r"""
+if (LumenLit < 0.5)
+{
+    Rough = SurfRough;
+    Spec = SurfSpec;
+    Metal = SurfMetal;
+    AO = 0.0;
+    return UnrealLit > 0.5 ? SurfN : float3(0.0, 0.0, 1.0);
+}
+AO = HasBake > 0.5 ? lerp(1.0, pow(saturate(BakeRange.z), max(BakeAO * 0.5, 0.2)), 0.72) : 1.0;
+if (Surface.x > 0.0)
+{
+    Rough = SurfRough;
+    Spec = max(SurfSpec, 0.42);
+    Metal = SurfMetal;
+    return SurfN;
+}
+float specW = saturate(SpecMask * max(SpecBrightness, H3Lighting > 0.5 ? H3SpecCoef : 0.0));
+float glossRough = clamp(1.0 - 0.13 * log2(max(H3NormalPower, 2.0)), 0.28, 0.85);
+Rough = lerp(0.88, glossRough, specW);
+Spec = lerp(0.32, 0.52, specW);
+Metal = 0.0;
+return BumpN;
+"""
+
 
 def sun_split(g, screen, lightmap, has_lightmap, bake, has_bake, bake_range, sun_mask, dynamic=True,
-              sunlit=None, bump_n=None, sunshare=None, has_sunshare=None, ambient=None, debug_extra=None):
+              sunlit=None, bump_n=None, sunshare=None, has_sunshare=None, ambient=None, debug_extra=None,
+              lumen_lit=None, lumen_base=None, lumen_emissive=None, lumen_pbr=None):
     """Connects `screen` (the colour to_screen made) to emissive and base
     colour, split for object shadows (SUN_WEIGHT_CODE), with the base colour
     topped up for the other lights (DYNAMIC_ALBEDO_CODE) when `dynamic`.
@@ -1575,9 +1654,10 @@ def sun_split(g, screen, lightmap, has_lightmap, bake, has_bake, bake_range, sun
         topped = g.custom(pick, [("U", unreal_lit, ""), ("A", u_base, ""), ("B", topped, "")], description="base, by mode")
         emissive = g.custom(pick, [("U", unreal_lit, ""), ("A", u_amb, ""), ("B", emissive, "")],
                             description="emissive, by mode")
-        normal = g.custom("return U > 0.5 ? N.rgb : float3(0, 0, 1);", [("U", unreal_lit, ""), ("N", bump_n, "")],
-                          description="CE bump normal, Unreal-lit only")
-        mel.connect_material_property(normal, "", unreal.MaterialProperty.MP_NORMAL)
+        if lumen_pbr is None:
+            normal = g.custom("return U > 0.5 ? N.rgb : float3(0, 0, 1);", [("U", unreal_lit, ""), ("N", bump_n, "")],
+                              description="CE bump normal, Unreal-lit only")
+            mel.connect_material_property(normal, "", unreal.MaterialProperty.MP_NORMAL)
     # CE's planar fog over the whole surface (PLANAR_FOG_CODE): the colour CE
     # draws fades to the fog's (as screen colour, like every CE colour), and
     # the share Unreal's lights draw fades with it.
@@ -1590,6 +1670,13 @@ def sun_split(g, screen, lightmap, has_lightmap, bake, has_bake, bake_range, sun
                         description="CE planar fog over the emissive")
     topped = g.custom("return B.rgb * (1.0 - P);", [("B", topped, ""), ("P", pf, "")],
                       description="CE planar fog over the lit share")
+    if lumen_lit is not None and lumen_base is not None and lumen_emissive is not None:
+        topped = g.custom("return L > 0.5 ? A.rgb : B.rgb;",
+                          [("L", lumen_lit, ""), ("A", lumen_base, ""), ("B", topped, "")],
+                          description="Lumen-lit PBR base colour")
+        emissive = g.custom("return L > 0.5 ? A.rgb : B.rgb;",
+                            [("L", lumen_lit, ""), ("A", lumen_emissive, ""), ("B", emissive, "")],
+                            description="Lumen-lit self-illumination")
     debug_view = g.scalar("DebugView", 0.0)
     debug = g.to_screen(g.custom(DEBUG_CODE, [
         ("DebugView", debug_view, ""), ("Lightmap", lightmap, "RGB"), ("Bake", bake, "RGBA"),
@@ -1610,10 +1697,17 @@ return m == 0 || m == 10 ? B.rgb : 0.0.xxx;
 """, [("DebugView", debug_view, ""), ("B", topped, "")], description="CE debug base")
     mel.connect_material_property(emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.connect_material_property(topped, "", unreal.MaterialProperty.MP_BASE_COLOR)
-    for prop, value in ((unreal.MaterialProperty.MP_SPECULAR, 0.0), (unreal.MaterialProperty.MP_METALLIC, 0.0),
-                        (unreal.MaterialProperty.MP_ROUGHNESS, 1.0), (unreal.MaterialProperty.MP_AMBIENT_OCCLUSION, 0.0)):
-        c = g.node(unreal.MaterialExpressionConstant, x=-300, r=value)
-        mel.connect_material_property(c, "", prop)
+    if lumen_pbr is not None:
+        mel.connect_material_property(lumen_pbr, "", unreal.MaterialProperty.MP_NORMAL)
+        mel.connect_material_property(lumen_pbr, "Rough", unreal.MaterialProperty.MP_ROUGHNESS)
+        mel.connect_material_property(lumen_pbr, "Spec", unreal.MaterialProperty.MP_SPECULAR)
+        mel.connect_material_property(lumen_pbr, "Metal", unreal.MaterialProperty.MP_METALLIC)
+        mel.connect_material_property(lumen_pbr, "AO", unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
+    else:
+        for prop, value in ((unreal.MaterialProperty.MP_SPECULAR, 0.0), (unreal.MaterialProperty.MP_METALLIC, 0.0),
+                            (unreal.MaterialProperty.MP_ROUGHNESS, 1.0), (unreal.MaterialProperty.MP_AMBIENT_OCCLUSION, 0.0)):
+            c = g.node(unreal.MaterialExpressionConstant, x=-300, r=value)
+            mel.connect_material_property(c, "", prop)
 
 
 def build_sun_light(defaults):
@@ -2232,6 +2326,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         o.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
         outs.append(o)
     surf.set_editor_property("additional_outputs", outs)
+    raw_bump_n = bump_n
     bump_n = surf
     base_tex = base
     base = g.custom(SURFACE_BASE_CODE, [("B", base, base_pin), ("Surface", surface, ""), ("W", world_pos, ""),
@@ -2316,14 +2411,43 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                        [(name, (sunshare if name == "Lightmap" else src), pin) for name, src, pin in inputs],
                        description="CE shader_environment, ambient")
     ambient = g.to_screen(amb_raw)
+    lumen_lit = g.scalar("LumenLit", 0.0)
+    lumen_base = g.custom(LUMEN_BASE_CODE, [(name, *by_name[name]) for name in (
+        "Base", "Primary", "Secondary", "Micro", "Multi", "ObjCC",
+        "Type", "Func", "MicroFunc", "HasPrimary", "HasSecondary", "HasMicro", "HasMulti",
+        "ModelShader", "DetailMask", "DetailAfter", "ModelCC", "MaterialColor",
+        "H3Lighting", "H3NoMask")],
+        output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="Lumen PBR albedo and spec mask")
+    lumen_emissive = g.custom(LUMEN_EMISSIVE_CODE, [(name, *by_name[name]) for name in (
+        "SelfIllum", "Multi", "SICC", "Time",
+        "HasSelfIllum", "SelfIllumAdd", "ModelShader", "HasModelSelfIllum", "HasMulti", "HasSICC",
+        "SelfOn0", "SelfOff0", "SelfAnim0", "SelfOn1", "SelfOff1", "SelfAnim1",
+        "SelfOn2", "SelfOff2", "SelfAnim2")]
+        + [("LumenEmissiveGain", g.scalar("LumenEmissiveGain", 65.0), "")],
+        description="Lumen self-illumination")
+    lumen_pbr = g.custom(LUMEN_PBR_CODE, [
+        ("LumenLit", lumen_lit, ""), ("Surface", surface, ""),
+        ("SurfN", surf, ""), ("SurfRough", surf, "Rough"), ("SurfSpec", surf, "Spec"), ("SurfMetal", surf, "Metal"),
+        ("BumpN", raw_bump_n, ""), ("UnrealLit", g.scalar("UnrealLit", 0.0), ""),
+        ("SpecMask", g.mask(lumen_base, a=True), ""),
+        ("SpecBrightness", *by_name["SpecBrightness"]),
+        ("H3Lighting", *by_name["H3Lighting"]),
+        ("H3SpecCoef", *by_name["H3SpecCoef"]),
+        ("H3NormalPower", *by_name["H3NormalPower"]),
+        ("HasBake", has_bake, ""), ("BakeRange", bake_range, ""),
+        ("BakeAO", *by_name["BakeAO"]),
+    ], description="Lumen PBR outputs")
+    pbr_outs = []
+    for oname in ("Rough", "Spec", "Metal", "AO"):
+        o = unreal.CustomOutput()
+        o.set_editor_property("output_name", oname)
+        o.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+        pbr_outs.append(o)
+    lumen_pbr.set_editor_property("additional_outputs", pbr_outs)
     sun_split(g, g.to_screen(c), lightmap, has_lightmap, bake, has_bake, bake_range, sun_mask_node(g, white),
               sunlit=sunlit, bump_n=bump_n, sunshare=sunshare, has_sunshare=has_sunshare, ambient=ambient,
-              debug_extra=[("Full", sunlit, ""), ("Amb", amb_raw, "")])
-    # A structure's own roughness and specular (SURFACE_CODE); sun_split
-    # left CE's matte constants on them.
-    mel.connect_material_property(surf, "Rough", unreal.MaterialProperty.MP_ROUGHNESS)
-    mel.connect_material_property(surf, "Spec", unreal.MaterialProperty.MP_SPECULAR)
-    mel.connect_material_property(surf, "Metal", unreal.MaterialProperty.MP_METALLIC)
+              debug_extra=[("Full", sunlit, ""), ("Amb", amb_raw, "")],
+              lumen_lit=lumen_lit, lumen_base=lumen_base, lumen_emissive=lumen_emissive, lumen_pbr=lumen_pbr)
     if masked:
         # shader_environment tests the bump map's alpha; object shaders the
         # base map's (AlphaFromBase 1).
