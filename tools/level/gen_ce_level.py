@@ -363,6 +363,14 @@ H3_UNREAL_LIGHT_SCALE = 16.0
 H3_SKYLIGHT = {"intensity": 1.0, "physical": True, "realtime": False, "recapture_after_load": True}
 # The masters' cube of one white (build_ce_materials.py), which h3_skylight
 # colours.
+# The share of a Halo 3 map's sky light let through whatever Lumen finds in
+# the way (post.sky_leak), beside the share it traces: one to one, so a place
+# Lumen finds closed in takes half of what open ground does. Traced alone, the
+# sky light reached nothing under a roof and a weapon there drew black beside
+# lit walls (Guardian's lower rooms, 2026-12-05); the probes there are not
+# black. Unreal adds the let-through share to the traced one, so the cube is
+# set to the probes' light over one plus this.
+H3_SKY_LEAK = 1.0
 H3_WHITE_CUBE = "/Game/MJOLNIR/CE/T_CE_WhiteCube.T_CE_WhiteCube"
 
 
@@ -379,9 +387,11 @@ def h3_skylight(staging):
     the upward mean x the scale, lights an Unreal surface facing up as the
     masters would, and the lower half likewise from the downward mean
     (`below`, as a share of the upper). The sky light is the masters'
-    white cube in those colours (`cubemap`; the loader's
-    environment.skylight). It is one light for the whole level: a dark
-    room and open ground take the same. H3_SKYLIGHT where no probes are
+    white cube in those colours (`cubemap`: `texture`, `intensity`,
+    `color`, `below`; the loader's environment.skylight). It is one light for the whole level, split
+    by H3_SKY_LEAK between what Lumen traces and what it lets into closed
+    places: open ground takes the probes' mean, a closed room half of it,
+    whatever the probes there hold. H3_SKYLIGHT where no probes are
     staged."""
     try:
         import numpy as np
@@ -413,9 +423,13 @@ def h3_skylight(staging):
     peak = float(radiance.max())
     if peak <= 0.0:
         return dict(H3_SKYLIGHT)
-    return {"cubemap": H3_WHITE_CUBE, "physical": True, "realtime": False,
-            "intensity": round(peak, 3), "color": [round(float(c), 4) for c in radiance / peak],
-            "below": [round(float(dn / u), 4) if u > 1e-6 else 0.0 for dn, u in zip(down, up)]}
+    # H3_SKYLIGHT's keys stay beside the cube: a loader that does not know
+    # `cubemap`, or a runtime pack without the cube, captures the sky as it
+    # draws.
+    return {**H3_SKYLIGHT,
+            "cubemap": {"texture": H3_WHITE_CUBE, "intensity": round(peak / (1.0 + H3_SKY_LEAK), 3),
+                        "color": [round(float(c), 4) for c in radiance / peak],
+                        "below": [round(float(dn / u), 4) if u > 1e-6 else 0.0 for dn, u in zip(down, up)]}}
 
 
 def h3_exposure(placement):
@@ -2790,12 +2804,14 @@ def main():
                            else {}),
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
-                        **({"light_scale": H3_UNREAL_LIGHT_SCALE, "skylight": h3_skylight(a.staging)}
+                        **({"light_scale": H3_UNREAL_LIGHT_SCALE, "skylight": (h3_sky := h3_skylight(a.staging))}
                            if source == "halo3_mcc" else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,
                                  "manual_exposure": True, "exposure_bias": 0.0, "local_exposure": 1.0,
                                  **({**H3_DISPLAY, **h3_exposure(placement)} if source == "halo3_mcc" else {}),
-                                 **(h3_bloom(placement) if source == "halo3_mcc" else {})}},
+                                 **(h3_bloom(placement) if source == "halo3_mcc" else {}),
+                                 **({"sky_leak": H3_SKY_LEAK}
+                                    if source == "halo3_mcc" and "cubemap" in h3_sky else {})}},
         "blam": {
             "clear": ({**blank["blam"]["clear"],
                        "blocks": blank["blam"]["clear"].get("blocks", []) + CANVAS_MISSION_BLOCKS}
