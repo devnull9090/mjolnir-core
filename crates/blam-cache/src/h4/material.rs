@@ -230,6 +230,61 @@ fn clean_uv_xform(v: [f32; 4]) -> [f32; 4] {
     ]
 }
 
+/// Return `true` when `low` is a placeholder/default bitmap path rather than a authored texture.
+pub(crate) fn is_default_standin_path(low: &str) -> bool {
+    low.contains("default_")
+        || low.ends_with("default")
+        || low.contains("color_white")
+        || low.contains("alpha_white")
+        || low.contains("gray_50_percent")
+        || low.contains("default_rainbow")
+}
+
+/// Return `true` when `low` is a blend, control, combo, ORM, or roughness/metallic mask bitmap.
+/// Checks `_specular_diff` carefully so diffuse maps like `storm_ghost_specular_diff` still count
+/// as albedo when no explicit blend/control/combo/mask token is present.
+pub(crate) fn is_blend_or_control_path(low: &str) -> bool {
+    if low.contains("blend")
+        || low.contains("_blnd")
+        || low.contains("splat")
+        || low.contains("control")
+        || low.contains("_combo")
+        || low.contains("_ctrl")
+        || low.contains("_orm")
+        || low.contains("_mask")
+        || low.contains("_ao")
+        || low.contains("default_rainbow")
+        || low.ends_with("_c")
+        || low.ends_with("_c1")
+        || low.ends_with("_c2")
+        || low.ends_with("_s")
+    {
+        return true;
+    }
+    let has_diff_suffix = low.ends_with("_diff") || low.ends_with("_albedo") || low.ends_with("_d");
+    !has_diff_suffix && (low.contains("_spec") || low.contains("_rough") || low.contains("_metal"))
+}
+
+fn is_shader_param_token(s: &str) -> bool {
+    let low = s.to_ascii_lowercase();
+    if low.is_empty()
+        || low.starts_with("megalo_")
+        || low.starts_with("prop_")
+        || low.starts_with("turn_")
+        || low.starts_with("choice_")
+        || low.starts_with("page_")
+    {
+        return false;
+    }
+    [
+        "albedo", "diffuse", "base", "normal", "bump", "control", "spec", "rough", "metal",
+        "mask", "detail", "emissive", "illum", "glow", "cube", "env", "blend", "tint", "scroll",
+        "color", "tex", "map", "layer", "frost", "snow", "ice",
+    ]
+    .iter()
+    .any(|tok| low.contains(tok))
+}
+
 fn classify_role(param_name: Option<&str>, bitmap_path: &str) -> Gen4MaterialRole {
     let p = param_name.unwrap_or("").to_ascii_lowercase();
     let b = bitmap_path.to_ascii_lowercase();
@@ -261,16 +316,7 @@ fn classify_role(param_name: Option<&str>, bitmap_path: &str) -> Gen4MaterialRol
         {
             return Gen4MaterialRole::Normal;
         }
-        if src.contains("control")
-            || src.contains("spec")
-            || src.contains("rough")
-            || src.contains("metal")
-            || src.contains("mask")
-            || src.ends_with("_c")
-            || src.ends_with("_c1")
-            || src.ends_with("_c2")
-            || src.ends_with("_ctrl")
-        {
+        if is_blend_or_control_path(src) {
             return Gen4MaterialRole::Control;
         }
         if src.contains("detail") || src.contains("micro") {
@@ -299,14 +345,15 @@ fn read_mats_param_names(map: &CacheFile, mats_datum: u32) -> Vec<String> {
         return Vec::new();
     };
 
-    // Gen 4 `mats` stores compiled parameter descriptor blocks at +0x34 (0x34-byte entries).
+    // Gen 4 `mats` may store parameter descriptor blocks at +0x34 (0x34-byte entries);
+    // filter to shader-parameter tokens so non-parameter string IDs on retail caches never leak in.
     let mut names = Vec::new();
     if let Some((cnt, off)) = map.block_checked(root + 0x34, 0x34) {
         let take = cnt.min(MAX_MATS_PARAMS);
         for i in 0..take {
             if let Some(sid) = u32_at(&map.data, off + i * 0x34) {
                 if let Some(s) = map.string_id(sid) {
-                    if !s.is_empty() && s.is_ascii() {
+                    if !s.is_empty() && s.is_ascii() && is_shader_param_token(&s) {
                         names.push(s);
                     }
                 }
@@ -490,7 +537,7 @@ fn pick_role_path(bindings: &[TypedMaterialTexture], role: Gen4MaterialRole) -> 
         .find(|b| {
             b.role == role
                 && !b.bitmap_path.is_empty()
-                && !b.bitmap_path.to_ascii_lowercase().contains("default_")
+                && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
         })
         .or_else(|| {
             bindings
@@ -511,13 +558,28 @@ pub fn parse_gen4_material_ir(
     let shader_low = detail.shader_path.as_deref().unwrap_or("").to_ascii_lowercase();
     let path_low = detail.path.to_ascii_lowercase();
 
-    let albedo_map = pick_role_path(&detail.bindings, Gen4MaterialRole::Albedo).or_else(|| {
-        detail
-            .bindings
-            .iter()
-            .find(|b| b.role == Gen4MaterialRole::Other && !b.bitmap_path.is_empty())
-            .map(|b| b.bitmap_path.clone())
-    });
+    let non_standin_albedo = detail
+        .bindings
+        .iter()
+        .find(|b| {
+            b.role == Gen4MaterialRole::Albedo
+                && !b.bitmap_path.is_empty()
+                && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
+        })
+        .map(|b| b.bitmap_path.clone());
+    let non_standin_other = detail
+        .bindings
+        .iter()
+        .find(|b| {
+            b.role == Gen4MaterialRole::Other
+                && !b.bitmap_path.is_empty()
+                && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
+        })
+        .map(|b| b.bitmap_path.clone());
+    let albedo_map = non_standin_albedo
+        .or(non_standin_other)
+        .or_else(|| pick_role_path(&detail.bindings, Gen4MaterialRole::Albedo))
+        .or_else(|| pick_role_path(&detail.bindings, Gen4MaterialRole::Other));
     let normal_map = pick_role_path(&detail.bindings, Gen4MaterialRole::Normal);
     let control_map = pick_role_path(&detail.bindings, Gen4MaterialRole::Control);
     let detail_map = pick_role_path(&detail.bindings, Gen4MaterialRole::Detail);
@@ -589,4 +651,40 @@ pub fn parse_gen4_material_ir(
         uv_scroll: detail.uv_scroll,
         lightmap_uv_scale_offset: detail.lightmap_uv_scale_offset,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_role_rejects_blend_and_control_masks_from_albedo() {
+        assert_eq!(
+            classify_role(None, "environments\\shared\\skies\\mp_valhalla\\bitmaps\\terrian_control_left_diff"),
+            Gen4MaterialRole::Control
+        );
+        assert_eq!(
+            classify_role(None, "levels\\multi\\z11_valhalla\\bitmaps\\valhalla_blnd"),
+            Gen4MaterialRole::Control
+        );
+        assert_eq!(
+            classify_role(None, "levels\\sway\\ca_lockout\\textures\\ca_lockout_terrain_brtower_blend"),
+            Gen4MaterialRole::Control
+        );
+        assert_eq!(
+            classify_role(None, "levels\\sway\\ca_lockout\\textures\\ca_lockout_forerunner_tile_combo"),
+            Gen4MaterialRole::Control
+        );
+        assert_eq!(
+            classify_role(None, "levels\\sway\\ca_lockout\\textures\\ca_lockout_forerunner_tile_diff"),
+            Gen4MaterialRole::Albedo
+        );
+        assert_eq!(
+            classify_role(None, "objects\\vehicles\\covenant\\storm_ghost\\bitmaps\\storm_ghost_specular_diff"),
+            Gen4MaterialRole::Albedo
+        );
+        assert!(!is_shader_param_token("megalo_timer_object_function_ones"));
+        assert!(!is_shader_param_token("turn_left_45"));
+        assert!(is_shader_param_token("albedo_map"));
+    }
 }

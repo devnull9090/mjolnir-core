@@ -3397,7 +3397,7 @@ def main():
                 vehicles.append(v)
                 vehicle_sets.append({"type": set_type, "team": team,
                                      "default": flags & 0xF, "allowed": (flags >> 8) & 0xF})
-        elif e["kind"] == "netgame_equipment":
+        elif e["kind"] in ("netgame_equipment", "weapon", "equipment"):
             if asset == HEALTH_PACK:
                 health_spots.append({
                     "tag": HEALTH_SPOT_SCENERY,
@@ -3408,13 +3408,24 @@ def main():
                             "multiplayer data.megalo label": HEALTH_SPOT_LABEL},
                 })
                 continue
-            # The game types that place it. Staging from before the
-            # stagers carried them reads as every game type.
-            families = item_families(e.get("game_types", ["AllGames"]), halo2)
+            mp_filter = e.get("mp_filter") or {}
+            if e["kind"] != "netgame_equipment" and (mp_filter.get("spawn_flags", 0) & 4):
+                dropped[f"{asset} (hidden mode-only placement)"] += 1
+                continue
+            # The game types that place it. Gen 3+/4 stages record them under
+            # `mp_filter.game_modes` on `weapon`/`equipment` entries; older
+            # stagings put `game_types` directly on `netgame_equipment`.
+            raw_modes = e.get("game_types") or mp_filter.get("game_modes") or ["AllGames"]
+            families = item_families(raw_modes, halo2)
             if not families:
                 dropped[f"{asset} (in no game type the game plays)"] += 1
                 continue
-            section = "weapons" if asset in tag_map["weapons"] else "equipment"
+            if asset in tag_map["weapons"]:
+                section = "weapons"
+            elif asset in tag_map["equipment"]:
+                section = "equipment"
+            else:
+                section = "weapons" if e["kind"] == "weapon" else "equipment"
             kind = resolve(section, asset)
             if not kind:
                 continue

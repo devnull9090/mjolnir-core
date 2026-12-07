@@ -19,7 +19,9 @@ use crate::h4::bitmap;
 use crate::h4::cache::{f32_at, i16_at};
 use crate::h4::collision;
 use crate::h4::geometry::{self, BspGeometry};
-use crate::h4::material::{self, MaterialInfo};
+use crate::h4::material::{
+    self, is_blend_or_control_path, is_default_standin_path, Gen4MaterialRole, MaterialInfo,
+};
 use crate::h4::phantom;
 use crate::h4::scenario;
 use crate::h4::{Cache, Group};
@@ -79,6 +81,49 @@ impl TextureBank {
         self.done.insert((datum, submap), res.clone());
         res
     }
+
+    fn stage_terrain_splat(&mut self, cache: &mut Cache, dir: &Path, datum: u32, layer_count: usize) -> Option<String> {
+        if layer_count != 2 {
+            return self.stage(cache, dir, datum, 0);
+        }
+        let img = bitmap::decode_top_mip(cache, datum, 0).ok()?;
+        if img.rgba.len() < 4 {
+            return None;
+        }
+        let px_count = img.rgba.len() / 4;
+        let mut sum_b = 0f64;
+        let mut dark_rg = 0usize;
+        for px in img.rgba.chunks_exact(4) {
+            sum_b += f64::from(px[2]) / 255.0;
+            if (u16::from(px[0]) + u16::from(px[1])) < 26 {
+                dark_rg += 1;
+            }
+        }
+        let mean_b = sum_b / (px_count as f64);
+        let pct_dark = (dark_rg as f64) / (px_count as f64);
+        if mean_b < 0.02 && pct_dark > 0.10 {
+            let path = cache.map.tag_name(datum).to_string();
+            let mut stem = sanitize(&path);
+            if stem.is_empty() {
+                stem = format!("bitm_{datum:08x}");
+            }
+            let filename = format!("{stem}__g4splat2.png");
+            let mut norm_img = Image {
+                width: img.width,
+                height: img.height,
+                rgba: Vec::with_capacity(img.rgba.len()),
+            };
+            for px in img.rgba.chunks_exact(4) {
+                let w1 = px[0];
+                let w0 = 255u8.saturating_sub(w1);
+                norm_img.rgba.extend_from_slice(&[w0, w1, 0, 255]);
+            }
+            return write_png(&dir.join("textures").join(&filename), &norm_img)
+                .ok()
+                .map(|()| filename);
+        }
+        self.stage(cache, dir, datum, 0)
+    }
 }
 
 #[derive(Default)]
@@ -96,14 +141,19 @@ fn is_normal_path(low: &str) -> bool {
         || low.contains("_bump")
         || low.contains("_zbump")
         || low.ends_with("_n")
+        || low.ends_with("_nmp")
+}
+
+fn is_blend_mask_path(low: &str) -> bool {
+    low.contains("_blend")
+        || low.contains("_blnd")
+        || low.contains("blendmap")
+        || low.contains("_splat")
+        || (low.contains("control") && (low.contains("terrain") || low.contains("terrian")))
 }
 
 fn is_control_or_spec_path(low: &str) -> bool {
-    low.contains("_spec")
-        || low.contains("_rough")
-        || low.contains("_control")
-        || low.contains("_mask")
-        || low.contains("_ao")
+    is_blend_or_control_path(low) || is_blend_mask_path(low) || is_default_standin_path(low)
 }
 
 fn is_emissive_path(low: &str) -> bool {
@@ -119,11 +169,52 @@ fn is_cube_path(low: &str) -> bool {
 }
 
 fn is_albedo_path(low: &str) -> bool {
-    low.contains("_diff")
-        || low.contains("_albedo")
-        || low.contains("_color")
-        || low.contains("_base")
-        || low.ends_with("_d")
+    !is_blend_mask_path(low)
+        && !is_control_or_spec_path(low)
+        && (low.contains("_diff")
+            || low.contains("_albedo")
+            || low.contains("_color")
+            || low.contains("_base")
+            || low.ends_with("_d"))
+}
+
+fn is_editor_only_marker_model(kind: &str, asset_low: &str, mp_filter: Option<&Value>) -> bool {
+    if kind == "sky" {
+        return false;
+    }
+    let norm = asset_low.replace('/', "\\");
+    if [
+        "objects\\multi\\spawning\\",
+        "objects\\multi\\ordnance\\",
+        "objects\\multi\\generic\\mp_cinematic",
+        "objects\\multi\\models\\mp_hill_beacon\\",
+        "objects\\multi\\models\\storm_mp_circle\\",
+        "objects\\multi\\nut_blockers\\",
+        "objects\\multi\\territories\\",
+        "objects\\multi\\oddball\\",
+        "objects\\multi\\archive\\",
+        "objects\\multi\\ctf\\",
+    ]
+    .iter()
+    .any(|prefix| norm.contains(prefix))
+        || norm.contains("_invisible")
+    {
+        return true;
+    }
+    if matches!(kind, "scenery" | "crate" | "machine") {
+        if let Some(f) = mp_filter {
+            let spawn_flags = f.get("spawn_flags").and_then(|v| v.as_u64()).unwrap_or(0);
+            if (spawn_flags & 4) != 0 {
+                return true;
+            }
+            if let Some(modes) = f.get("game_modes").and_then(|v| v.as_array()) {
+                if !modes.is_empty() && !modes.iter().any(|m| m.as_str() == Some("AllGames")) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 impl MaterialTable {
@@ -181,7 +272,8 @@ impl MaterialTable {
     }
 
     /// Classify Gen 4 `mat ` texture slots into albedo/bump/detail/self-illum using
-    /// a bitmap-path heuristic fallback pending `mats` compiled parameter-table decoding.
+    /// typed `mat ` / `mats` bindings and emit `h3_terrain` 4-layer splat specs for
+    /// `srf_layered_*` / `srf_pbr_ca_terrain*`.
     fn build_material(
         &mut self,
         cache: &mut Cache,
@@ -191,59 +283,102 @@ impl MaterialTable {
         let key = self.unique_key(Some(info.datum), &info.path);
         let path_low = info.path.to_ascii_lowercase();
         let shader_low = info.material_shader.as_deref().unwrap_or("").to_ascii_lowercase();
+        let detail_info = material::parse_gen4_material_detail(&cache.map, info.datum, [1.0, 1.0, 0.0, 0.0]);
 
-        let mut base_datum: Option<u32> = None;
+        let mut base_idx: Option<usize> = None;
+        let mut fallback_non_standin_idx: Option<usize> = None;
         let mut bump_datum: Option<u32> = None;
         let mut detail_datum: Option<u32> = None;
         let mut illum_datum: Option<u32> = None;
 
-        for t in &info.textures {
+        for (idx, t) in info.textures.iter().enumerate() {
             let low = t.bitmap_path.to_ascii_lowercase();
-            if low.contains("default_") || is_cube_path(&low) {
+            if is_default_standin_path(&low) || is_cube_path(&low) {
                 continue;
             }
             if is_normal_path(&low) {
-                bump_datum.get_or_insert(t.bitmap_datum);
+                if !shader_low.contains("frost") {
+                    bump_datum.get_or_insert(t.bitmap_datum);
+                }
             } else if is_emissive_path(&low) {
                 illum_datum.get_or_insert(t.bitmap_datum);
             } else if is_detail_path(&low) {
                 detail_datum.get_or_insert(t.bitmap_datum);
             } else if is_albedo_path(&low) {
-                base_datum.get_or_insert(t.bitmap_datum);
-            } else if !is_control_or_spec_path(&low) && base_datum.is_none() {
-                base_datum = Some(t.bitmap_datum);
+                base_idx.get_or_insert(idx);
+            } else if !is_control_or_spec_path(&low) {
+                fallback_non_standin_idx.get_or_insert(idx);
             }
         }
-        if base_datum.is_none() {
-            base_datum = info
+        if base_idx.is_none() {
+            base_idx = fallback_non_standin_idx;
+        }
+        if base_idx.is_none() {
+            base_idx = info
                 .textures
                 .iter()
-                .find(|t| {
+                .position(|t| {
                     let low = t.bitmap_path.to_ascii_lowercase();
-                    !is_normal_path(&low) && !is_cube_path(&low)
+                    !is_normal_path(&low) && !is_cube_path(&low) && !is_control_or_spec_path(&low)
                 })
-                .map(|t| t.bitmap_datum);
+                .or_else(|| {
+                    info.textures.iter().position(|t| {
+                        let low = t.bitmap_path.to_ascii_lowercase();
+                        !is_normal_path(&low) && !is_cube_path(&low)
+                    })
+                });
+        }
+        // On `srf_pbr_frost`, keep only the base layer's directly paired normal slot so frost ice normals never overwrite clean metal walls.
+        if shader_low.contains("frost") {
+            if let Some(bi) = base_idx {
+                if let Some(nt) = info.textures.get(bi + 1) {
+                    let nlow = nt.bitmap_path.to_ascii_lowercase();
+                    if !is_default_standin_path(&nlow) && is_normal_path(&nlow) {
+                        bump_datum = Some(nt.bitmap_datum);
+                    }
+                }
+            }
         }
 
-        let base = base_datum.and_then(|d| self.tex.stage(cache, dir, d, 0));
-        // Heuristic fallback for UV tiling from float_constants[0] when sane.
-        let base_scale = info
-            .float_constants
-            .first()
-            .filter(|c| {
-                c[0].is_finite()
-                    && c[1].is_finite()
-                    && c[0].abs() >= 0.05
-                    && c[0].abs() <= 64.0
-                    && c[1].abs() >= 0.05
-                    && c[1].abs() <= 64.0
-                    && c[2].is_finite()
-                    && c[3].is_finite()
-                    && c[2].abs() <= 4.0
-                    && c[3].abs() <= 4.0
-            })
-            .map(|c| [c[0], c[1]])
+        let clean_scale = |c: [f32; 4]| -> Option<[f32; 2]> {
+            (c[0].is_finite()
+                && c[1].is_finite()
+                && c[0].abs() >= 0.05
+                && c[0].abs() <= 64.0
+                && c[1].abs() >= 0.05
+                && c[1].abs() <= 64.0
+                && c[2].is_finite()
+                && c[3].is_finite()
+                && c[2].abs() <= 4.0
+                && c[3].abs() <= 4.0)
+                .then_some([c[0], c[1]])
+        };
+        let binding_xform = |slot_idx: usize| -> [f32; 4] {
+            detail_info
+                .as_ref()
+                .and_then(|d| d.bindings.get(slot_idx))
+                .map(|b| b.uv_scale_offset)
+                .or_else(|| info.float_constants.get(slot_idx).copied())
+                .unwrap_or([1.0, 1.0, 0.0, 0.0])
+        };
+
+        let mut base = base_idx
+            .and_then(|idx| info.textures.get(idx))
+            .and_then(|t| self.tex.stage(cache, dir, t.bitmap_datum, 0));
+        let mut base_scale = base_idx
+            .map(binding_xform)
+            .and_then(clean_scale)
             .unwrap_or([1.0, 1.0]);
+
+        let is_invis = path_low.contains("simple_invis")
+            || path_low.ends_with("\\invisible")
+            || path_low.ends_with("/invisible");
+        if is_invis {
+            base = None;
+            bump_datum = None;
+            detail_datum = None;
+            illum_datum = None;
+        }
 
         let mut summary = json!({
             "tag_path": info.path,
@@ -254,6 +389,93 @@ impl MaterialTable {
         });
         if let Some(ref ms) = info.material_shader {
             summary["material_shader"] = json!(ms);
+        }
+
+        // Multi-layer terrain (`srf_layered_*` / `srf_pbr_ca_terrain*`): slot 0 is the blend/control map;
+        // subsequent non-standin diffuse + paired normal slots become `h3_terrain.layers` on `M_CE_EnvironmentTerrain`.
+        let mut is_terrain_splat = false;
+        if !is_invis
+            && (shader_low.contains("srf_layered_") || shader_low.contains("srf_pbr_ca_terrain"))
+        {
+            if let Some(slot0) = info.textures.first() {
+                let s0_low = slot0.bitmap_path.to_ascii_lowercase();
+                if is_blend_mask_path(&s0_low) || is_control_or_spec_path(&s0_low) {
+                    let mut collected: Vec<(usize, Option<usize>)> = Vec::new();
+                    let mut idx = 1usize;
+                    while idx < info.textures.len() && collected.len() < 4 {
+                        let tlow = info.textures[idx].bitmap_path.to_ascii_lowercase();
+                        let is_diffuse_layer = !is_default_standin_path(&tlow)
+                            && !is_cube_path(&tlow)
+                            && !is_normal_path(&tlow)
+                            && !is_control_or_spec_path(&tlow)
+                            && !is_emissive_path(&tlow);
+                        if is_diffuse_layer {
+                            let bump_idx = info.textures.get(idx + 1).and_then(|nt| {
+                                let nlow = nt.bitmap_path.to_ascii_lowercase();
+                                (!is_default_standin_path(&nlow) && is_normal_path(&nlow))
+                                    .then_some(idx + 1)
+                            });
+                            collected.push((idx, bump_idx));
+                            idx += if bump_idx.is_some() { 2 } else { 1 };
+                        } else {
+                            idx += 1;
+                        }
+                    }
+                    if collected.len() >= 2 {
+                        if let Some(blend_png) = self.tex.stage_terrain_splat(
+                            cache,
+                            dir,
+                            slot0.bitmap_datum,
+                            collected.len(),
+                        ) {
+                            let mut layers_json = Vec::with_capacity(4);
+                            for (li, &(diff_idx, maybe_bump_idx)) in collected.iter().enumerate() {
+                                let diff_tex = &info.textures[diff_idx];
+                                let Some(diff_png) = self.tex.stage(cache, dir, diff_tex.bitmap_datum, 0) else {
+                                    layers_json.push(json!({"index": li, "on": false}));
+                                    continue;
+                                };
+                                let dxf = binding_xform(diff_idx);
+                                let sx = if dxf[0].is_finite() && dxf[0].abs() >= 0.05 { dxf[0] } else { 1.0 };
+                                let sy = if dxf[1].is_finite() && dxf[1].abs() >= 0.05 { dxf[1] } else { sx };
+                                let mut lobj = json!({
+                                    "index": li,
+                                    "on": true,
+                                    "base": diff_png,
+                                    "base_scale": sx,
+                                });
+                                if (sy / sx).abs() > 1e-4 && ((sy / sx).abs() - 1.0).abs() > 1e-3 {
+                                    lobj["base_aspect"] = json!((sy / sx).abs());
+                                }
+                                if let Some(bidx) = maybe_bump_idx {
+                                    if let Some(bump_png) = self.tex.stage(cache, dir, info.textures[bidx].bitmap_datum, 0) {
+                                        let bxf = binding_xform(bidx);
+                                        let bsx = if bxf[0].is_finite() && bxf[0].abs() >= 0.05 { bxf[0] } else { sx };
+                                        lobj["bump"] = json!(bump_png);
+                                        lobj["bump_scale"] = json!(bsx);
+                                    }
+                                }
+                                layers_json.push(lobj);
+                            }
+                            while layers_json.len() < 4 {
+                                layers_json.push(json!({"index": layers_json.len(), "on": false}));
+                            }
+                            base = Some(blend_png.clone());
+                            base_scale = [1.0, 1.0];
+                            summary["base_map"] = json!(base);
+                            summary["h3_terrain"] = json!({
+                                "blend_map": blend_png,
+                                "layers": layers_json,
+                                "tint": [1.0, 1.0, 1.0],
+                                "mean_colour": [0.35, 0.35, 0.32],
+                            });
+                            bump_datum = None;
+                            detail_datum = None;
+                            is_terrain_splat = true;
+                        }
+                    }
+                }
+            }
         }
 
         if let Some(bd) = bump_datum {
@@ -277,43 +499,86 @@ impl MaterialTable {
             }
         }
 
-        let detail_info = material::parse_gen4_material_detail(&cache.map, info.datum, [1.0, 1.0, 0.0, 0.0]);
         if let Some(mut g4_ir) = material::parse_gen4_material_ir(&cache.map, info.datum, [1.0, 1.0, 0.0, 0.0]) {
-            let role_datum = |role: material::Gen4MaterialRole| -> Option<u32> {
+            let role_datum = |role: Gen4MaterialRole| -> Option<u32> {
                 detail_info.as_ref().and_then(|d| {
                     d.bindings
                         .iter()
-                        .find(|b| b.role == role && !b.bitmap_path.to_ascii_lowercase().contains("default_"))
+                        .find(|b| b.role == role && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase()))
                         .or_else(|| d.bindings.iter().find(|b| b.role == role))
                         .map(|b| b.bitmap_datum)
                 })
             };
-            g4_ir.albedo_map = role_datum(material::Gen4MaterialRole::Albedo)
-                .and_then(|d| self.tex.stage(cache, dir, d, 0))
-                .or_else(|| base.clone());
-            g4_ir.normal_map = role_datum(material::Gen4MaterialRole::Normal)
-                .or(bump_datum)
-                .and_then(|d| self.tex.stage(cache, dir, d, 0));
-            g4_ir.control_map = role_datum(material::Gen4MaterialRole::Control)
-                .and_then(|d| self.tex.stage(cache, dir, d, 0));
-            g4_ir.detail_map = role_datum(material::Gen4MaterialRole::Detail)
-                .or(detail_datum)
-                .and_then(|d| self.tex.stage(cache, dir, d, 0));
-            g4_ir.emissive_map = role_datum(material::Gen4MaterialRole::Emissive)
-                .or(illum_datum)
-                .and_then(|d| self.tex.stage(cache, dir, d, 0));
+            if is_invis {
+                g4_ir.albedo_map = None;
+                g4_ir.normal_map = None;
+                g4_ir.control_map = None;
+                g4_ir.detail_map = None;
+                g4_ir.emissive_map = None;
+            } else {
+                g4_ir.albedo_map = if is_terrain_splat {
+                    role_datum(Gen4MaterialRole::Albedo)
+                        .and_then(|d| self.tex.stage(cache, dir, d, 0))
+                        .or_else(|| base.clone())
+                } else {
+                    base.clone()
+                        .or_else(|| role_datum(Gen4MaterialRole::Albedo).and_then(|d| self.tex.stage(cache, dir, d, 0)))
+                };
+                g4_ir.normal_map = if shader_low.contains("frost") {
+                    bump_datum.and_then(|d| self.tex.stage(cache, dir, d, 0))
+                } else {
+                    bump_datum
+                        .or_else(|| role_datum(Gen4MaterialRole::Normal))
+                        .and_then(|d| self.tex.stage(cache, dir, d, 0))
+                };
+                g4_ir.control_map = role_datum(Gen4MaterialRole::Control)
+                    .and_then(|d| self.tex.stage(cache, dir, d, 0));
+                g4_ir.detail_map = detail_datum
+                    .or_else(|| role_datum(Gen4MaterialRole::Detail))
+                    .and_then(|d| self.tex.stage(cache, dir, d, 0));
+                g4_ir.emissive_map = illum_datum
+                    .or_else(|| role_datum(Gen4MaterialRole::Emissive))
+                    .and_then(|d| self.tex.stage(cache, dir, d, 0));
+            }
             summary["gen4_material"] = json!(g4_ir);
         }
         if self.has_lbsp {
             summary["dual_vmf"] = json!(true);
         }
 
-        let (class, alpha_mode, double_sided) = if shader_low.contains("water") || path_low.contains("water") {
+        let is_sky_card = shader_low.contains("color_warp")
+            || shader_low.contains("skybox_3tex")
+            || shader_low.contains("skybox_gradient")
+            || path_low.contains("fogcard")
+            || path_low.contains("fogpod")
+            || path_low.contains("sky_clouds")
+            || path_low.contains("sky_bg_cards")
+            || path_low.contains("cloudswarp");
+
+        let (class, alpha_mode, double_sided) = if is_invis {
+            summary["shader_class"] = json!("schi");
+            summary["framebuffer_blend_function"] = json!(3);
+            summary["shader_flags"] = json!(4u32);
+            summary["chicago_stages"] = json!([]);
+            ("schi", "BLEND", true)
+        } else if shader_low.contains("water") || path_low.contains("water") {
             summary["shader_class"] = json!("swat");
             summary["water"] = json!({"flags": 0, "h3_wave_height": 0.05});
             summary["h3_water"] = json!({"water_diffuse": [0.1, 0.25, 0.35], "wave_height": 0.05});
             ("swat", "BLEND", true)
-        } else if shader_low.contains("glass")
+        } else if shader_low.contains("foliage")
+            || shader_low.contains("alpha_test")
+            || shader_low.contains("clip")
+            || path_low.contains("foliage")
+            || path_low.contains("leaf")
+            || path_low.contains("leaves")
+            || path_low.contains("grate")
+        {
+            summary["shader_class"] = json!("shad");
+            summary["base_map_has_alpha"] = json!(true);
+            ("shad", "MASK", true)
+        } else if is_sky_card
+            || shader_low.contains("glass")
             || path_low.contains("glass")
             || shader_low.contains("hologram")
             || shader_low.contains("energy")
@@ -329,18 +594,12 @@ impl MaterialTable {
             summary["shader_class"] = json!("schi");
             summary["framebuffer_blend_function"] = json!(0);
             summary["shader_flags"] = json!(4u32); // two-sided transparent master
-            summary["chicago_stages"] = json!([{"map": base, "u_scale": 1.0, "v_scale": 1.0}]);
+            summary["chicago_stages"] = if let Some(ref b) = base {
+                json!([{"map": b, "u_scale": 1.0, "v_scale": 1.0}])
+            } else {
+                json!([])
+            };
             ("schi", "BLEND", true)
-        } else if shader_low.contains("foliage")
-            || shader_low.contains("alpha_test")
-            || path_low.contains("foliage")
-            || path_low.contains("leaf")
-            || path_low.contains("leaves")
-            || path_low.contains("grate")
-        {
-            summary["shader_class"] = json!("shad");
-            summary["base_map_has_alpha"] = json!(true);
-            ("shad", "MASK", true)
         } else {
             summary["shader_class"] = json!("shad");
             ("shad", "OPAQUE", false)
@@ -874,10 +1133,24 @@ fn build_placements(
                     }));
                 }
 
-                let jmad_datum = resolve_object_jmad(cache, obj_datum);
-                let staged = resolve_object_mode(cache, obj_datum).and_then(|md| {
-                    stage_one_model(cache, md, jmad_datum, mats, dir, &mut model_cache, &mut jmad_cache)
-                });
+                let mp_key = (
+                    tc.to_string(),
+                    asset.clone(),
+                    pos.map(|v| (v * 100.0).round() as i32),
+                );
+                let mp_f = mp_by_loc.get(&mp_key);
+                let skip_visual_model = is_editor_only_marker_model(kind, &low, mp_f);
+
+                let jmad_datum = (!skip_visual_model)
+                    .then(|| resolve_object_jmad(cache, obj_datum))
+                    .flatten();
+                let staged = if skip_visual_model {
+                    None
+                } else {
+                    resolve_object_mode(cache, obj_datum).and_then(|md| {
+                        stage_one_model(cache, md, jmad_datum, mats, dir, &mut model_cache, &mut jmad_cache)
+                    })
+                };
                 let used_rigid = staged.as_ref().is_some_and(|m| m.2);
                 let jmad_val = jmad_datum.and_then(|jd| {
                     let entry = jmad_cache
@@ -924,12 +1197,7 @@ fn build_placements(
                 if let Some(ag) = jmad_val {
                     item["animation_graph"] = ag;
                 }
-                let mp_key = (
-                    tc.to_string(),
-                    asset.clone(),
-                    pos.map(|v| (v * 100.0).round() as i32),
-                );
-                if let Some(mp_f) = mp_by_loc.get(&mp_key) {
+                if let Some(mp_f) = mp_f {
                     item["mp_filter"] = mp_f.clone();
                 }
                 if matches!(tc, "scen" | "bloc") {
@@ -1526,5 +1794,277 @@ mod tests {
             assert_eq!(ir.soft_ceilings[0].kind, "soft_kill");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn editor_marker_model_filter_hides_spawns_and_goals_keeps_gameplay_props() {
+        assert!(is_editor_only_marker_model(
+            "scenery",
+            "objects\\multi\\spawning\\respawn_point",
+            None
+        ));
+        assert!(is_editor_only_marker_model(
+            "crate",
+            "objects\\multi\\nut_blockers\\wall_l\\wall_l",
+            None
+        ));
+        assert!(is_editor_only_marker_model(
+            "machine",
+            "objects\\multi\\blam\\ca_blam_crates\\ca_blam_crate_med\\ca_blam_crate_med",
+            Some(&json!({"spawn_flags": 4, "game_modes": ["AllGames"]}))
+        ));
+        assert!(!is_editor_only_marker_model(
+            "crate",
+            "objects\\levels\\forge\\fw_gadgets\\fw_power_core\\fw_power_core",
+            Some(&json!({"spawn_flags": 0, "game_modes": ["AllGames"]}))
+        ));
+        assert!(!is_editor_only_marker_model(
+            "sky",
+            "environments\\shared\\skies\\mp_valhalla\\mp_valhalla_sky\\mp_valhalla_sky",
+            None
+        ));
+    }
+
+    fn build_synth_mat_cache(bitms: &[(&str, [u8; 4], [f32; 4])], shader_path: &str, mat_path: &str) -> Vec<u8> {
+        use std::io::Write;
+        let put_i16 = |b: &mut [u8], o: usize, v: i16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let put_u16 = |b: &mut [u8], o: usize, v: u16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let put_u32 = |b: &mut [u8], o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let put_u64 = |b: &mut [u8], o: usize, v: u64| b[o..o + 8].copy_from_slice(&v.to_le_bytes());
+        let put_f32 = |b: &mut [u8], o: usize, v: f32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let debug_off: usize = HEADER_SIZE;
+        let debug_sz: usize = 0x2000;
+        let res_off: usize = debug_off + debug_sz;
+        let res_sz: usize = 0x2000;
+        let tag_off: usize = res_off + res_sz;
+        let tag_sz: usize = 0x9000;
+        let total = tag_off + tag_sz;
+        let mut buf = vec![0u8; total];
+        let vbase: u64 = 0x1_C000_0000;
+        let pbase: u64 = 0x1_8000_0000 - (tag_sz as u64);
+        let to_va = |off: usize| -> u64 { vbase + (off - tag_off) as u64 };
+        let to_ptr = |off: usize| -> u32 { (((off - tag_off) as u64 + pbase) >> 2) as u32 };
+        let put_block = |b: &mut [u8], at: usize, count: u32, ptr: u32| {
+            put_u32(b, at, count);
+            put_u32(b, at + 4, ptr);
+        };
+        let put_tagref = |b: &mut [u8], at: usize, grp: &[u8; 4], datum: u32| {
+            put_u32(b, at, u32::from_be_bytes(*grp));
+            put_u32(b, at + 12, datum);
+        };
+
+        buf[0..4].copy_from_slice(b"daeh");
+        put_u32(&mut buf, 4, 13);
+        put_u32(&mut buf, 8, total as u32);
+        buf[0x0C] = 3;
+        put_u64(&mut buf, 0x2D8, vbase);
+        put_u64(&mut buf, 0x2E0, to_va(tag_off));
+        put_u32(&mut buf, 0x4D4, debug_off as u32);
+        put_u32(&mut buf, 0x4D8, debug_sz as u32);
+        put_u32(&mut buf, 0x4DC, res_off as u32);
+        put_u32(&mut buf, 0x4E0, res_sz as u32);
+        put_u32(&mut buf, 0x4E4, tag_off as u32);
+        put_u32(&mut buf, 0x4E8, tag_sz as u32);
+
+        // Groups: 0 play, 1 zone, 2 mats, 3 mat , 4 bitm
+        let ih_off = tag_off;
+        let groups_off = tag_off + 0x100;
+        let inst_off = tag_off + 0x200;
+        let play_off = tag_off + 0x400;
+        let pages_off = tag_off + 0x500;
+        let segs_off = tag_off + 0xA00;
+        let zone_off = tag_off + 0xD00;
+        let zres_off = tag_off + 0xF00;
+        let fixups_off = tag_off + 0x1300;
+        let ctrl_offs_off = tag_off + 0x1500;
+        let ctrl_blob_off = tag_off + 0x1700;
+        let mats_off = tag_off + 0x2000;
+        let mat_off = tag_off + 0x2100;
+        let post_off = tag_off + 0x2200;
+        let tex_blk = tag_off + 0x2300;
+        let fc_blk = tag_off + 0x2600;
+        let bitm_base = tag_off + 0x2800;
+
+        let total_tags = 4 + bitms.len();
+        put_u32(&mut buf, ih_off, 5);
+        put_u64(&mut buf, ih_off + 0x08, to_va(groups_off));
+        put_u32(&mut buf, ih_off + 0x10, total_tags as u32);
+        put_u64(&mut buf, ih_off + 0x18, to_va(inst_off));
+        buf[ih_off + 0x48..ih_off + 0x4C].copy_from_slice(b"sgat");
+        for (i, g) in [b"play", b"zone", b"mats", b"mat ", b"bitm"].iter().enumerate() {
+            put_u32(&mut buf, groups_off + i * 16, u32::from_be_bytes(**g));
+        }
+
+        let mut names = vec!["play".to_string(), "zone".to_string(), shader_path.to_string(), mat_path.to_string()];
+        for (gi, (idx, fo)) in [(0usize, play_off), (1, zone_off), (2, mats_off), (3, mat_off)].iter().enumerate() {
+            let e = inst_off + gi * 8;
+            put_u16(&mut buf, e, *idx as u16);
+            put_u16(&mut buf, e + 2, 0x700 + gi as u16);
+            put_u32(&mut buf, e + 4, to_ptr(*fo));
+        }
+
+        let mut res_cursor = 0usize;
+        for (bi, (bname, px_rgba, fc)) in bitms.iter().enumerate() {
+            let tid = 4 + bi;
+            let bo = bitm_base + bi * 0x100;
+            let bsub = bo + 0xC0;
+            let bhw = bo + 0xE0;
+            let e = inst_off + tid * 8;
+            put_u16(&mut buf, e, 4);
+            put_u16(&mut buf, e + 2, 0x700 + tid as u16);
+            put_u32(&mut buf, e + 4, to_ptr(bo));
+            names.push((*bname).to_string());
+
+            let b_datum = ((0x700 + tid as u32) << 16) | (tid as u32);
+            // Compress 1x1 BGRA8 pixel
+            let raw = [px_rgba[2], px_rgba[1], px_rgba[0], px_rgba[3]];
+            let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+            enc.write_all(&raw).unwrap();
+            let comp = enc.finish().unwrap();
+            buf[res_off + res_cursor..res_off + res_cursor + comp.len()].copy_from_slice(&comp);
+
+            let pe = pages_off + bi * 0x58;
+            put_i16(&mut buf, pe + 0x04, -1);
+            put_u32(&mut buf, pe + 0x08, res_cursor as u32);
+            put_u32(&mut buf, pe + 0x0C, comp.len() as u32);
+            put_u32(&mut buf, pe + 0x10, 4);
+            res_cursor += comp.len();
+
+            let se = segs_off + bi * 0x18;
+            put_u32(&mut buf, se, u32::MAX);
+            put_u32(&mut buf, se + 4, u32::MAX);
+            put_u32(&mut buf, se + 8, 0);
+            put_u16(&mut buf, se + 0x0C, u16::MAX);
+            put_u16(&mut buf, se + 0x0E, u16::MAX);
+            put_u16(&mut buf, se + 0x10, bi as u16);
+
+            let ze = zres_off + bi * 0x44;
+            let c_off = bi * 0x60;
+            put_tagref(&mut buf, ze, b"bitm", b_datum);
+            buf[ze + 0x12] = 0;
+            put_u32(&mut buf, ze + 0x14, 0x5C);
+            put_u16(&mut buf, ze + 0x18, 0x0007);
+            put_u16(&mut buf, ze + 0x1A, bi as u16);
+            put_u32(&mut buf, ze + 0x1C, 0x2000_0050);
+            let fe = fixups_off + bi * 8;
+            put_u32(&mut buf, fe, 0x34);
+            put_u32(&mut buf, fe + 4, 0x6000_0000);
+            put_block(&mut buf, ze + 0x20, 1, to_ptr(fe));
+            let coe = ctrl_offs_off + bi * 4;
+            put_u32(&mut buf, coe, c_off as u32);
+            put_block(&mut buf, ze + 0x38, 1, to_ptr(coe));
+
+            let cb = ctrl_blob_off + c_off;
+            put_u32(&mut buf, cb + 0x28, 4);
+            put_u16(&mut buf, cb + 0x3C, 1);
+            put_u16(&mut buf, cb + 0x3E, 1);
+            buf[cb + 0x40] = 1;
+            buf[cb + 0x41] = 1;
+            put_u32(&mut buf, cb + 0x4C, 87);
+
+            put_block(&mut buf, bo + 0x7C, 1, to_ptr(bsub));
+            put_block(&mut buf, bo + 0xA8, 1, to_ptr(bhw));
+            put_u16(&mut buf, bsub, 1);
+            put_u16(&mut buf, bsub + 2, 1);
+            put_u16(&mut buf, bsub + 4, 1);
+            buf[bsub + 0x10] = 1;
+            put_u32(&mut buf, bhw, ((0xE163u32) << 16) | (bi as u32));
+
+            let te = tex_blk + bi * 0x18;
+            put_tagref(&mut buf, te, b"bitm", b_datum);
+            buf[te + 0x13] = bi as u8;
+            let fce = fc_blk + bi * 0x10;
+            for (k, &fv) in fc.iter().enumerate() {
+                put_f32(&mut buf, fce + k * 4, fv);
+            }
+        }
+
+        put_block(&mut buf, play_off + 0x18, bitms.len() as u32, to_ptr(pages_off));
+        put_block(&mut buf, play_off + 0x30, bitms.len() as u32, to_ptr(segs_off));
+        put_block(&mut buf, zone_off + 0x58, bitms.len() as u32, to_ptr(zres_off));
+        put_u32(&mut buf, zone_off + 0x154, (bitms.len() * 0x60) as u32);
+        put_u32(&mut buf, zone_off + 0x154 + 12, to_ptr(ctrl_blob_off));
+
+        let tn_buf = debug_off;
+        let tn_idx = debug_off + 0x1000;
+        let mut cur = 0usize;
+        for (i, n) in names.iter().enumerate() {
+            buf[tn_buf + cur..tn_buf + cur + n.len()].copy_from_slice(n.as_bytes());
+            put_u32(&mut buf, tn_idx + i * 4, cur as u32);
+            cur += n.len() + 1;
+        }
+        put_u32(&mut buf, 0x20, names.len() as u32);
+        put_u32(&mut buf, 0x24, tn_buf as u32);
+        put_u32(&mut buf, 0x28, cur as u32);
+        put_u32(&mut buf, 0x2C, tn_idx as u32);
+
+        let mats_datum = (0x702u32 << 16) | 2;
+        put_tagref(&mut buf, mat_off, b"mats", mats_datum);
+        put_block(&mut buf, mat_off + 0x1C, 1, to_ptr(post_off));
+        put_block(&mut buf, post_off, bitms.len() as u32, to_ptr(tex_blk));
+        put_block(&mut buf, post_off + 0x0C, bitms.len() as u32, to_ptr(fc_blk));
+        buf
+    }
+
+    #[test]
+    fn build_material_skips_blend_masks_for_frost_and_emits_terrain_layers() {
+        let dir = std::env::temp_dir().join("blam_cache_h4_material_roles_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("textures")).unwrap();
+
+        let frost_img = build_synth_mat_cache(
+            &[
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_terrain_brtower_blend", [255, 0, 0, 255], [1.0, 1.0, 0.0, 0.0]),
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_cubemap", [0, 0, 0, 255], [1.0, 1.0, 0.0, 0.0]),
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_forerunner_tile_diff", [120, 120, 130, 255], [2.0, 2.0, 0.0, 0.0]),
+                ("shaders\\default_bitmaps\\bitmaps\\default_normal", [128, 128, 255, 255], [1.0, 1.0, 0.0, 0.0]),
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_forerunner_tile_combo", [200, 100, 50, 255], [1.0, 1.0, 0.0, 0.0]),
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_ice_sheet01_diff", [210, 230, 255, 255], [32.0, 32.0, 0.0, 0.0]),
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_ice_sheet01_normal", [128, 128, 255, 255], [32.0, 32.0, 0.0, 0.0]),
+            ],
+            "shaders\\material_shaders\\materials\\srf_pbr_frost",
+            "levels\\sway\\ca_lockout\\materials\\wallblend",
+        );
+        let map = CacheFile::from_image(PathBuf::from("synth_frost"), frost_img).unwrap();
+        let mut cache = Cache::from_cache_file(map, PathBuf::new());
+        let mut table = MaterialTable::default();
+        let mat_datum = cache.map.singleton(Group::new(b"mat ")).unwrap().datum;
+        let info = material::parse_material(&cache.map, mat_datum).unwrap();
+        let staged = table.build_material(&mut cache, &dir, &info);
+        assert_eq!(
+            staged.base.as_deref(),
+            Some("levels_sway_ca_lockout_textures_ca_lockout_forerunner_tile_diff.png")
+        );
+        assert_eq!(staged.base_scale, [2.0, 2.0]);
+        assert!(staged.summary.get("bump").is_none());
+
+        // 2-layer terrain with [0,0,0,255] dark blend pixels triggers normalized __g4splat2.png + h3_terrain
+        let terrain_img = build_synth_mat_cache(
+            &[
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_sky_terrain01_blendmap", [0, 0, 0, 255], [1.0, 1.0, 0.0, 0.0]),
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_sky_terrain_mountain01_normal", [128, 128, 255, 255], [1.0, 1.0, 0.0, 0.0]),
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_cubemap", [0, 0, 0, 255], [1.0, 1.0, 0.0, 0.0]),
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_sky_mountain_tiled01_diff", [80, 90, 100, 255], [8.0, 8.0, 0.0, 0.0]),
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_sky_mountain_tiled01_normal", [128, 128, 255, 255], [8.0, 8.0, 0.0, 0.0]),
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_snow01_diff", [240, 245, 250, 255], [10.0, 10.0, 0.0, 0.0]),
+                ("levels\\sway\\ca_lockout\\textures\\ca_lockout_snow01_normal", [128, 128, 255, 255], [10.0, 10.0, 0.0, 0.0]),
+            ],
+            "shaders\\material_shaders\\materials\\srf_pbr_ca_terrain_2uv_2layers_ray",
+            "levels\\sway\\ca_lockout\\materials\\sky_mountain",
+        );
+        let tmap = CacheFile::from_image(PathBuf::from("synth_terrain"), terrain_img).unwrap();
+        let mut tcache = Cache::from_cache_file(tmap, PathBuf::new());
+        let mut ttable = MaterialTable::default();
+        let tmat_datum = tcache.map.singleton(Group::new(b"mat ")).unwrap().datum;
+        let tinfo = material::parse_material(&tcache.map, tmat_datum).unwrap();
+        let tstaged = ttable.build_material(&mut tcache, &dir, &tinfo);
+        assert_eq!(
+            tstaged.base.as_deref(),
+            Some("levels_sway_ca_lockout_textures_ca_lockout_sky_terrain01_blendmap__g4splat2.png")
+        );
+        assert_eq!(tstaged.summary["h3_terrain"]["layers"][0]["base_scale"], json!(8.0));
+        assert_eq!(tstaged.summary["h3_terrain"]["layers"][1]["base_scale"], json!(10.0));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

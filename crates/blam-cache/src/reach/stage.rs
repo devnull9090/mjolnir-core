@@ -38,6 +38,43 @@ fn clean_nonneg(v: f32, default: f32) -> f32 {
     if v.is_finite() && v >= 0.0 { v } else { default }
 }
 
+fn is_rasterizer_lut_path(low: &str) -> bool {
+    low.starts_with("rasterizer\\")
+        || low.starts_with("rasterizer/")
+        || low.contains("diffusetable")
+        || low.contains("direction_lut")
+        || low.contains("diffuse_power")
+        || low.contains("dither_pattern")
+}
+
+fn is_reach_standin_base(low: &str) -> bool {
+    low.contains("gray_50_percent")
+        || low.contains("alpha_grey50")
+        || low.contains("default_detail")
+        || low.contains("color_white")
+        || low.contains("alpha_white")
+        || low.contains("default_diff")
+}
+
+fn is_reach_editor_only_marker_model(kind: &str, asset_low: &str) -> bool {
+    if kind == "sky" {
+        return false;
+    }
+    let norm = asset_low.replace('/', "\\");
+    [
+        "objects\\multi\\spawning\\",
+        "objects\\multi\\ordnance\\",
+        "objects\\multi\\generic\\mp_cinematic",
+        "objects\\multi\\models\\mp_hill_beacon\\",
+        "objects\\multi\\nut_blockers\\",
+    ]
+    .iter()
+    .any(|prefix| norm.contains(prefix))
+        || norm.contains("respawn_point")
+        || norm.contains("initial_spawn_point")
+        || norm.contains("_invisible")
+}
+
 struct StagedMaterial {
     key: String,
     class: &'static str,
@@ -179,12 +216,38 @@ impl ShaderTable {
                 "albedo_texture",
                 "color_map",
             ])
+            .filter(|&(bd, _)| {
+                cache
+                    .map
+                    .entry(bd)
+                    .map(|e| !is_rasterizer_lut_path(&e.name.to_ascii_lowercase()))
+                    .unwrap_or(true)
+            })
             .or_else(|| {
                 info.textures
                     .iter()
                     .find(|t| {
                         let p = t.parameter.to_ascii_lowercase();
-                        !p.contains("bump") && !p.contains("normal") && !p.contains("cube") && !p.contains("env")
+                        let b = t.bitmap_path.to_ascii_lowercase();
+                        !p.contains("bump")
+                            && !p.contains("normal")
+                            && !p.contains("cube")
+                            && !p.contains("env")
+                            && !b.contains("bump")
+                            && !b.contains("normal")
+                            && !b.contains("cube")
+                            && !b.contains("envmap")
+                            && !b.contains("illum")
+                            && !is_rasterizer_lut_path(&b)
+                    })
+                    .or_else(|| {
+                        info.textures.iter().find(|t| {
+                            let b = t.bitmap_path.to_ascii_lowercase();
+                            !b.contains("bump")
+                                && !b.contains("normal")
+                                && !b.contains("cube")
+                                && !is_rasterizer_lut_path(&b)
+                        })
                     })
                     .map(|t| (t.bitmap_datum, t.xform))
             }) {
@@ -193,6 +256,61 @@ impl ShaderTable {
                     base_scale = [xf[0], xf[1]];
                 }
             }
+        }
+
+        // Reach stand-in glass (`oni_glass_tinted_blue`, `table_top_glass`, `m20_glass_desk_a_glass`) often
+        // binds opaque `gray_50_percent` (alpha=255) on a translucent blend shader; synthesize a translucent
+        // tinted glass texture so barriers and tabletops render as glass rather than opaque grey slabs.
+        let is_reach_glass_surface = group == "rmgl"
+            || ((group == "rmsh" || group == "rmd ")
+                && (path_low.contains("glass") || tpl_low.contains("glass"))
+                && info.blend_mode != 0);
+        if is_reach_glass_surface
+            && base
+                .as_deref()
+                .is_none_or(|b| is_reach_standin_base(&b.to_ascii_lowercase()))
+        {
+            let ac = info
+                .constants
+                .get("albedo_color")
+                .copied()
+                .unwrap_or([0.42, 0.58, 0.72, 0.28]);
+            let mut rgb = [
+                clean_unit(ac[0], 0.42).clamp(0.15, 0.95),
+                clean_unit(ac[1], 0.58).clamp(0.15, 0.95),
+                clean_unit(ac[2], 0.72).clamp(0.15, 0.95),
+            ];
+            let near_neutral = (rgb[0] - rgb[1]).abs() < 0.05 && (rgb[1] - rgb[2]).abs() < 0.05;
+            if near_neutral && rgb[0] >= 0.45 {
+                rgb = [0.42, 0.58, 0.72];
+            }
+            let alpha_f = if ac[3].is_finite() && ac[3] > 0.02 && ac[3] < 0.95 {
+                ac[3].clamp(0.18, 0.45)
+            } else {
+                0.28
+            };
+            let px = [
+                (rgb[0] * 255.0 + 0.5) as u8,
+                (rgb[1] * 255.0 + 0.5) as u8,
+                (rgb[2] * 255.0 + 0.5) as u8,
+                (alpha_f * 255.0 + 0.5) as u8,
+            ];
+            let glass_png = format!("reach_glass_tint_{key}.png");
+            let img = Image {
+                width: 4,
+                height: 4,
+                rgba: px.repeat(16),
+            };
+            if write_png(&dir.join("textures").join(&glass_png), &img).is_ok() {
+                base = Some(glass_png);
+            }
+        }
+
+        let is_invis = path_low.contains("simple_invis")
+            || path_low.ends_with("\\invisible")
+            || path_low.ends_with("/invisible");
+        if is_invis {
+            base = None;
         }
 
         let mut summary = json!({
@@ -257,7 +375,11 @@ impl ShaderTable {
                 "edge_fade_power": gh.edge_fade_power,
                 "edge_fade_center_tint": gh.edge_fade_center_tint,
                 "edge_fade_edge_tint": gh.edge_fade_edge_tint,
-                "base_map": gh_base,
+                "base_map": gh_base.or_else(|| {
+                    base.as_ref()
+                        .filter(|b| b.starts_with("reach_glass_tint_"))
+                        .cloned()
+                }),
                 "detail_map": gh_detail,
                 "reflection_map": gh_refl,
                 "bump_map": gh_bump,
@@ -405,7 +527,13 @@ impl ShaderTable {
         // - Glass / hologram / decal / curtain -> `"schi"` (`M_CE_TransparentAlphaTwoSided` via `shader_flags: 4`)
         // - Masked foliage/grates -> `"shad"` with `alpha_mode: "MASK"`, `double_sided: true` (`AlphaFromBase`)
         // - Opaque -> `"shad"` (`M_CE_Environment`)
-        let (class, alpha_mode, double_sided) = if group == "rmw " {
+        let (class, alpha_mode, double_sided) = if is_invis {
+            summary["shader_class"] = json!("schi");
+            summary["framebuffer_blend_function"] = json!(3);
+            summary["shader_flags"] = json!(4u32);
+            summary["chicago_stages"] = json!([]);
+            ("schi", "BLEND", true)
+        } else if group == "rmw " {
             let color = info
                 .constants
                 .get("water_color_pure")
@@ -417,10 +545,20 @@ impl ShaderTable {
             summary["h3_water"] = json!({"water_diffuse": color, "wave_height": 0.05});
             ("swat", "BLEND", true)
         } else if group == "rmgl" || group == "rmhg" || group == "rmcs" || group == "rmd " || path_low.contains("glass") {
+            let ce_blend = match info.blend_mode {
+                1 => 3u32, // additive
+                2 => 1u32, // multiply
+                4 => 2u32, // double multiply
+                _ => 0u32, // alpha
+            };
             summary["shader_class"] = json!("schi");
-            summary["framebuffer_blend_function"] = json!(0);
+            summary["framebuffer_blend_function"] = json!(ce_blend);
             summary["shader_flags"] = json!(4u32); // two-sided bit for `ce_material_spec.py:chicago()`
-            summary["chicago_stages"] = json!([{"map": base, "u_scale": 1.0, "v_scale": 1.0}]);
+            summary["chicago_stages"] = if let Some(ref b) = base {
+                json!([{"map": b, "u_scale": 1.0, "v_scale": 1.0}])
+            } else {
+                json!([])
+            };
             ("schi", "BLEND", true)
         } else if group == "rmfl" || path_low.contains("foliage") || path_low.contains("alpha_test") || tpl_low.contains("alpha_test") {
             summary["shader_class"] = json!("shad");
@@ -1054,10 +1192,17 @@ fn build_placements(
                     }));
                 }
 
-                let jmad_datum = resolve_object_jmad(cache, obj_datum);
-                let staged = resolve_object_mode(cache, obj_datum).and_then(|md| {
-                    stage_one_model(cache, md, jmad_datum, shaders, dir, &mut model_cache, &mut jmad_cache)
-                });
+                let skip_visual_model = is_reach_editor_only_marker_model(kind, &low);
+                let jmad_datum = (!skip_visual_model)
+                    .then(|| resolve_object_jmad(cache, obj_datum))
+                    .flatten();
+                let staged = if skip_visual_model {
+                    None
+                } else {
+                    resolve_object_mode(cache, obj_datum).and_then(|md| {
+                        stage_one_model(cache, md, jmad_datum, shaders, dir, &mut model_cache, &mut jmad_cache)
+                    })
+                };
                 let used_rigid = staged.as_ref().is_some_and(|m| m.2);
                 let jmad_val = jmad_datum.and_then(|jd| {
                     let entry = jmad_cache
@@ -1745,6 +1890,108 @@ mod tests {
         assert!(ir.trigger_volumes[0].is_kill);
         assert_eq!(ir.soft_ceilings.len(), 1);
         assert_eq!(ir.soft_ceilings[0].plane_count, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reach_filters_rasterizer_lut_and_synthesizes_translucent_standin_glass() {
+        assert!(is_rasterizer_lut_path("rasterizer\\diffusetable"));
+        assert!(is_rasterizer_lut_path("rasterizer\\direction_lut_1002"));
+        assert!(!is_rasterizer_lut_path("levels\\solo\\m20\\bitmaps\\m20_security_light_blue_gradient_01_illum"));
+        assert!(is_reach_standin_base("shaders_default_bitmaps_bitmaps_gray_50_percent.png"));
+
+        let dir = std::env::temp_dir().join("blam_cache_reach_glass_lut_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("textures")).unwrap();
+
+        let map_buf = vec![0u8; crate::reach::cache::HEADER_SIZE];
+        let _ = map_buf;
+        let lut_info = ReachShaderInfo {
+            datum: 0x0001_0001,
+            group: "rmsh".into(),
+            tag_path: "levels\\solo\\m20\\shaders\\m20_interior_security_light_blue_grad".into(),
+            definition: None,
+            template: None,
+            blend_mode: 0,
+            dual_vmf: false,
+            dual_vmf_metadata: None,
+            options: BTreeMap::new(),
+            textures: vec![
+                crate::reach::shader::ReachTextureBinding {
+                    parameter: "tex_0".into(),
+                    bitmap_datum: 1,
+                    bitmap_path: "rasterizer\\diffusetable".into(),
+                    xform_index: 0,
+                    xform: [1.0, 1.0, 0.0, 0.0],
+                },
+                crate::reach::shader::ReachTextureBinding {
+                    parameter: "tex_1".into(),
+                    bitmap_datum: 2,
+                    bitmap_path: "levels\\solo\\m20\\bitmaps\\m20_security_light_blue_gradient_01_illum".into(),
+                    xform_index: 1,
+                    xform: [1.0, 1.0, 0.0, 0.0],
+                },
+            ],
+            constants: BTreeMap::new(),
+            scrolls: BTreeMap::new(),
+            terrain_layers: Vec::new(),
+            glass_holo: None,
+        };
+        let mut fake_cache = Cache::from_map(
+            crate::reach::CacheFile::from_image(
+                "synth_lut".into(),
+                {
+                    let mut b = vec![0u8; crate::reach::cache::HEADER_SIZE + 0x5000];
+                    let debug_off = crate::reach::cache::HEADER_SIZE;
+                    let res_off = debug_off + 0x1000;
+                    let tag_off = res_off + 0x1000;
+                    let tag_sz = 0x3000usize;
+                    let vbase: u64 = 0x1_C000_0000;
+                    b[0..4].copy_from_slice(b"daeh");
+                    b[4..8].copy_from_slice(&13u32.to_le_bytes());
+                    let tot = b.len() as u32;
+                    b[8..12].copy_from_slice(&tot.to_le_bytes());
+                    b[0x0C] = 6;
+                    b[0x2E0..0x2E8].copy_from_slice(&vbase.to_le_bytes());
+                    b[0x2E8..0x2F0].copy_from_slice(&vbase.to_le_bytes());
+                    b[0x4DC..0x4E0].copy_from_slice(&(debug_off as u32).to_le_bytes());
+                    b[0x4E0..0x4E4].copy_from_slice(&0x1000u32.to_le_bytes());
+                    b[0x4E4..0x4E8].copy_from_slice(&(res_off as u32).to_le_bytes());
+                    b[0x4E8..0x4EC].copy_from_slice(&0x1000u32.to_le_bytes());
+                    b[0x4EC..0x4F0].copy_from_slice(&(tag_off as u32).to_le_bytes());
+                    b[0x4F0..0x4F4].copy_from_slice(&(tag_sz as u32).to_le_bytes());
+                    b[tag_off + 0x08..tag_off + 0x10].copy_from_slice(&(vbase + 0x100).to_le_bytes());
+                    b[tag_off + 0x18..tag_off + 0x20].copy_from_slice(&(vbase + 0x200).to_le_bytes());
+                    b[tag_off + 0x48..tag_off + 0x4C].copy_from_slice(b"sgat");
+                    b
+                },
+            )
+            .unwrap(),
+        );
+        let mut table = ShaderTable::default();
+        let lut_staged = table.build_material(&mut fake_cache, &dir, &lut_info);
+        assert!(lut_staged.base.is_none());
+
+        let glass_info = ReachShaderInfo {
+            datum: 0x0002_0002,
+            group: "rmsh".into(),
+            tag_path: "objects\\props\\human\\oni\\furniture\\workstation_short\\shaders\\oni_glass_tinted_blue".into(),
+            definition: None,
+            template: None,
+            blend_mode: 3,
+            dual_vmf: false,
+            dual_vmf_metadata: None,
+            options: BTreeMap::new(),
+            textures: vec![],
+            constants: BTreeMap::new(),
+            scrolls: BTreeMap::new(),
+            terrain_layers: Vec::new(),
+            glass_holo: None,
+        };
+        let glass_staged = table.build_material(&mut fake_cache, &dir, &glass_info);
+        let glass_png = glass_staged.base.as_ref().expect("synthesized glass png");
+        assert!(glass_png.starts_with("reach_glass_tint_"));
+        assert_eq!(glass_staged.alpha_mode, "BLEND");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
