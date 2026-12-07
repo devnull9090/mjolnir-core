@@ -440,6 +440,7 @@ local function resetState()
     end
     -- The game's own flashlight back (flashlight.lua): a level raised it to its light scale.
     if Current.restoreFlashlight then Current.restoreFlashlight() end
+    if Current.resetLandscape then Current.resetLandscape() end
     -- The flags and Spartans of the last world (teams.lua).
     Teams.reset()
 end
@@ -485,6 +486,7 @@ local function clearActors()
     Current.sunMids = {}
     Current.scalarMids = {}
     Current.sharedMids = {}
+    if Current.resetLandscape then Current.resetLandscape() end
     Current.movingSounds = {}
     Current.turning = {}
     Current.claimed = {}
@@ -4670,6 +4672,13 @@ end
 --- to the landscape's per-component instances.
 local Land = {}
 
+function Current.resetLandscape()
+    Land.structureMids = {}
+    Land.groundMids = {}
+    Land.cliffMids = {}
+    Foliage.cliffGroups = {}
+end
+
 --- B30's ground (M_CE_LandscapePBR, level.landscape.pbr): the game's
 --- Megascans sand, rippled sand and ground grass, the CE base bake that
 --- says where grass grows (and its rectangle), and the sea's height for the
@@ -5110,10 +5119,12 @@ function Land.lumenCells(world, level)
     tc:SetVisibility(false, false)
     for _, list in ipairs({ Land.structureMids or {}, Land.groundMids or {} }) do
         for _, mid in ipairs(list) do
-            pcall(function()
-                local f = mid:K2_GetVectorParameterValue(FName("CliffFill"))
-                mid:SetVectorParameterValue(FName("CliffFill"), { R = f.R, G = f.G, B = f.B, A = 0 })
-            end)
+            if mid and mid:IsValid() then
+                pcall(function()
+                    local f = mid:K2_GetVectorParameterValue(FName("CliffFill"))
+                    mid:SetVectorParameterValue(FName("CliffFill"), { R = f.R, G = f.G, B = f.B, A = 0 })
+                end)
+            end
         end
     end
     return #spec.cells
@@ -5518,8 +5529,10 @@ function Land.ground(world, spec)
 end
 
 function Land.apply(world)
-    -- Every load starts with none (Land.structures fills it, maybe not at all).
+    -- Every load starts with none (Land.structures/ground/cliffs fill these, maybe not at all).
     Land.structureMids = {}
+    Land.groundMids = {}
+    Land.cliffMids = {}
     local spec = Current.level and Current.level.landscape
     if type(spec) ~= "table" then return end
     -- An indoor map (upgrade_ce_map.py `indoor`: Rat Race's tunnels): no
