@@ -10,6 +10,10 @@ use anyhow::{bail, Context, Result};
 use blam_cache::ir::{self, EngineProfile, GameCapabilities, StagedLevelIr, IR_FILENAME};
 use blam_sbsp::{ce, unpack16};
 use blam_sim::ai::{AiBehaviorMask, AI_ACTOR_MAX_COUNT, AI_SQUAD_MAX_COUNT};
+use blam_sim::bridge::live_sync::{
+    apply_live_snapshot, compare_world_snapshot, export_sim_snapshot, LiveWorldSnapshot,
+    ParityReport, SyncCommand, SyncTolerance,
+};
 use blam_sim::chud::orthonormalize_basis;
 use blam_sim::geometry::{
     CollisionTriangle, CollisionWorld, KillVolumeBitset, MachineMotionState,
@@ -25,7 +29,7 @@ use blam_sim::sim_core::{
 use blam_sim::survival::{GameOptionsMode, HAVOK_PROXIES_MAX_COUNT};
 use blam_sim::world::ObjectClass;
 use clap::{Args, Subcommand};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -74,6 +78,45 @@ pub enum SimCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Export, compare, or apply a live UE5 runtime snapshot against a deterministic
+    /// `SimulationWorld` (`G7.2`), optionally querying a `mjolnir-bridge` directory
+    /// (`req_<id>.json` / `res_<id>.json`) without stalling.
+    SyncBridge {
+        /// Path to a staged map directory.
+        dir: PathBuf,
+        /// Number of 60 Hz simulation ticks to execute before snapshot sync.
+        #[arg(long, default_value_t = 60)]
+        ticks: u32,
+        /// Deterministic LCG seed for `SimulationWorld`.
+        #[arg(long, default_value_t = DEFAULT_SEED)]
+        seed: u32,
+        /// Optional input `LiveWorldSnapshot` JSON file to compare and apply.
+        #[arg(long)]
+        snapshot_in: Option<PathBuf>,
+        /// Optional output path to write the `SimulationWorld` snapshot JSON.
+        #[arg(long)]
+        snapshot_out: Option<PathBuf>,
+        /// Optional `mjolnir-bridge` IPC directory (`req_1.json` / `res_1.json`).
+        #[arg(long)]
+        bridge_dir: Option<PathBuf>,
+        /// Position drift tolerance in Halo world units.
+        #[arg(long, default_value_t = 0.05)]
+        tolerance_wu: f32,
+        /// Emit the full sync report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Telemetry returned by `mjolnir sim sync-bridge`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncBridgeReport {
+    pub map_name: String,
+    pub ticks_executed: u32,
+    pub bridge_status: String,
+    pub sim_snapshot: LiveWorldSnapshot,
+    pub parity: ParityReport,
+    pub commands: Vec<SyncCommand>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -245,7 +288,134 @@ pub fn run(args: SimArgs) -> Result<()> {
             );
             Ok(())
         }
+        SimCommand::SyncBridge {
+            dir,
+            ticks,
+            seed,
+            snapshot_in,
+            snapshot_out,
+            bridge_dir,
+            tolerance_wu,
+            json,
+        } => {
+            let (mut world, stage_report) = load_and_simulate_with_world(
+                &dir,
+                LoadConfig {
+                    ticks,
+                    seed,
+                    spawn_players: 4,
+                },
+            )?;
+            let mut sim_snapshot = export_sim_snapshot(&world, [0.0, 0.0, 0.0]);
+
+            if let Some(out_path) = &snapshot_out {
+                if let Some(parent) = out_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        std::fs::create_dir_all(parent)
+                            .with_context(|| format!("creating {}", parent.display()))?;
+                    }
+                }
+                std::fs::write(out_path, serde_json::to_vec_pretty(&sim_snapshot)?)
+                    .with_context(|| format!("writing {}", out_path.display()))?;
+            }
+
+            let tol = SyncTolerance {
+                position_wu: tolerance_wu.max(0.0),
+                ..SyncTolerance::default()
+            };
+
+            let (live_opt, bridge_status) = if let Some(in_path) = &snapshot_in {
+                let bytes = std::fs::read(in_path)
+                    .with_context(|| format!("reading {}", in_path.display()))?;
+                let snap: LiveWorldSnapshot = serde_json::from_slice(&bytes)
+                    .with_context(|| format!("parsing {}", in_path.display()))?;
+                (Some(snap), "snapshot_in".to_string())
+            } else if let Some(bdir) = &bridge_dir {
+                query_bridge_snapshot(bdir, world.tick)?
+            } else {
+                (None, "export_only".to_string())
+            };
+
+            let (parity, commands) = if let Some(live) = live_opt {
+                if live.origin_wu != sim_snapshot.origin_wu {
+                    sim_snapshot = export_sim_snapshot(&world, live.origin_wu);
+                }
+                let parity = compare_world_snapshot(&sim_snapshot, &live, &tol);
+                let commands = apply_live_snapshot(&mut world, &live, &tol);
+                (parity, commands)
+            } else {
+                let parity = compare_world_snapshot(&sim_snapshot, &sim_snapshot, &tol);
+                (parity, Vec::new())
+            };
+
+            let report = SyncBridgeReport {
+                map_name: stage_report.map_name,
+                ticks_executed: stage_report.ticks_executed,
+                bridge_status,
+                sim_snapshot,
+                parity,
+                commands,
+            };
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "mjolnir sim sync-bridge: {} ({} ticks, status={})",
+                    report.map_name, report.ticks_executed, report.bridge_status
+                );
+                println!(
+                    "  actors={} machines={} within_tolerance={} max_drift_wu={:.4} commands={}",
+                    report.sim_snapshot.actors.len(),
+                    report.sim_snapshot.machines.len(),
+                    report.parity.within_tolerance,
+                    report.parity.max_position_drift_wu,
+                    report.commands.len()
+                );
+            }
+            Ok(())
+        }
     }
+}
+
+/// Non-stalling query against a `mjolnir-bridge` IPC directory (`req_1.json` / `res_1.json`).
+fn query_bridge_snapshot(
+    bridge_dir: &Path,
+    tick: u32,
+) -> Result<(Option<LiveWorldSnapshot>, String)> {
+    std::fs::create_dir_all(bridge_dir)
+        .with_context(|| format!("creating {}", bridge_dir.display()))?;
+    let req_path = bridge_dir.join("req_1.json");
+    let res_path = bridge_dir.join("res_1.json");
+    let req = serde_json::json!({
+        "id": "1",
+        "op": "snapshot",
+        "tick": tick,
+    });
+    std::fs::write(&req_path, serde_json::to_vec_pretty(&req)?)
+        .with_context(|| format!("writing {}", req_path.display()))?;
+
+    for attempt in 0..3 {
+        if res_path.is_file() {
+            let bytes = std::fs::read(&res_path)
+                .with_context(|| format!("reading {}", res_path.display()))?;
+            if let Ok(snap) = serde_json::from_slice::<LiveWorldSnapshot>(&bytes) {
+                return Ok((Some(snap), "bridge_response".to_string()));
+            }
+            let val: Value = serde_json::from_slice(&bytes)
+                .with_context(|| format!("parsing {}", res_path.display()))?;
+            if let Some(res_val) = val.get("result") {
+                let snap: LiveWorldSnapshot = serde_json::from_value(res_val.clone())
+                    .context("parsing bridge response result as LiveWorldSnapshot")?;
+                return Ok((Some(snap), "bridge_response".to_string()));
+            }
+            return Ok((None, "bridge_invalid_response".to_string()));
+        }
+        if attempt < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    Ok((None, "bridge_no_response".to_string()))
 }
 
 /// Deterministic 32-bit FNV-1a tag handle hash derived from a tag path string.
