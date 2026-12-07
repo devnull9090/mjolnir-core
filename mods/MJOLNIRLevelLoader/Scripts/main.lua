@@ -426,6 +426,7 @@ local function resetState()
     Current.skyRecapture = nil
     Current.fluxPending = nil
     Current.fluxRuntime = nil
+    Current.niagaraHandles = nil
     -- The console variables a level changed (the sun's shadows,
     -- spawnEnvironment) back as the game had them.
     if Current.cvars then
@@ -448,6 +449,10 @@ local function clearActors()
     -- capture before destroying them, and allow the replacement sky to capture.
     Current.skyRecapture = nil
     Current.fluxRuntime = nil
+    if Current.niagaraHandles then
+        pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
+        Current.niagaraHandles = nil
+    end
     -- A dressing under way stops at its next step; a cleared world counts
     -- as dressed, so the watcher does not dress it again.
     Current.dressGen = Current.dressGen + 1
@@ -3958,41 +3963,6 @@ function Effects.flux(world)
     if type(spec)=="table" and (spec.playback~=nil or spec.domains~=nil) then
         -- Imported only on level furnishing/reload, never in a tick loop.
         Effects.Flux = dofile(MOD_DIR .. "\\Scripts\\flux_runtime.lua")
-Effects.NiagaraFx = dofile(MOD_DIR .. "\\Scripts\\niagara_fx.lua")
-
-function Effects.niagara(world)
-    if Current.niagaraHandles then
-        pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
-        Current.niagaraHandles = nil
-    end
-    local nf = Current.level and Current.level.niagara_fx
-    if not Effects.on or type(nf) ~= "table" or type(nf.emitters) ~= "table" or #nf.emitters == 0 then return end
-    local nfl = findObject("/Script/Niagara.Default__NiagaraFunctionLibrary")
-    if not nfl then return end
-    local origin = (Current.level.canvas or {}).origin or { 0, 0, 0 }
-    local translated = {}
-    for i, e in ipairs(nf.emitters) do
-        if type(e) == "table" and type(e.position_cm) == "table" then
-            local copy = {}
-            for k, v in pairs(e) do copy[k] = v end
-            copy.position_cm = {
-                origin[1] + (tonumber(e.position_cm[1]) or 0),
-                origin[2] + (tonumber(e.position_cm[2]) or 0),
-                origin[3] + (tonumber(e.position_cm[3]) or 0),
-            }
-            translated[#translated + 1] = copy
-        end
-    end
-    local api = {
-        LoadAsset = resolveMesh,
-        SpawnSystemAtLocation = function(w, sys, pos, rot, scale, autoDestroy, autoActivate)
-            return nfl:SpawnSystemAtLocation(w, sys, pos, rot, scale, autoDestroy ~= false, autoActivate ~= false, 0, false)
-        end,
-    }
-    local res = Effects.NiagaraFx.spawnEmitters(world, translated, api)
-    Current.niagaraHandles = res
-    Log(string.format("niagara fx: %d spawned, %d skipped", #res.spawned, #res.skipped))
-end
         return Effects.Flux.start(Effects.fluxAPI(),world,spec)
     end
     if type(spec) ~= "table" or (type(spec.domain) ~= "table" and type(spec.coast) ~= "table") then return end

@@ -231,12 +231,12 @@ function NiagaraFx.cleanup(handles)
     for i = #list, 1, -1 do
         local item = list[i]
         local comp = type(item) == "table" and (item.component or item) or nil
-        if comp then
-            if comp.Deactivate then comp:Deactivate() end
+        if comp and (not comp.IsValid or comp:IsValid()) then
+            if comp.Deactivate then pcall(function() comp:Deactivate() end) end
             if comp.K2_DestroyComponent then
-                comp:K2_DestroyComponent(comp)
+                pcall(function() comp:K2_DestroyComponent(comp) end)
             elseif comp.DestroyComponent then
-                comp:DestroyComponent()
+                pcall(function() comp:DestroyComponent() end)
             end
             count = count + 1
         end

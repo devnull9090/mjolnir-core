@@ -145,12 +145,11 @@ pub fn is_h4_shader_group(group: &str) -> bool {
 /// - `albedo`: `rmsh` (`two_detail`, `detail_blend`, `three_detail_blend`,
 ///   `two_change_color`, `four_change_color`) and `rmd` (`change_color`)
 /// - `parallax`: `simple`, `interpolated` (green channel `.g`, 1- & 2-step)
-/// - `material_model`: `cook_torrance`, `cook_torrance_custom_cube`, `single_lobe_phong`
+/// - `material_model`: `cook_torrance`, `cook_torrance_custom_cube`, `cook_torrance_pbr_maps`,
+///   `cook_torrance_rim_fresnel`, `single_lobe_phong`
 /// - `rmhg`: `overlay` (`additive`, `additive_detail`, `multiply`)
 ///
 /// Honestly kept flagged:
-/// - `cook_torrance_pbr_maps` (per-texel `material_texture`/`spec_tint_map` collapsed to scalar average)
-/// - `cook_torrance_rim_fresnel` (rim Fresnel emitted as metadata, not yet evaluated in HLSL)
 /// - `rmhg:soft_fade=on` (SceneDepth on translucent masters crashes the UE fork on load)
 /// - `rmhg:albedo=detail_blend`, `rmhg:overlay=multiply_and_additive_detail`, `chameleon*`, `organism`, `hair`.
 pub fn is_h3_option_approximated(group: &str, category: &str, option: &str) -> bool {

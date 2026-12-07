@@ -613,8 +613,8 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
                 let Some(Some(obj_datum)) = palette.get(pi).copied() else {
                     continue;
                 };
-                let pos = inst.vec3(0x08);
-                let rot = inst.vec3(0x14);
+                let pos = inst.vec3(0x08).map(|v| clean_f32(v, 0.0));
+                let rot = inst.vec3(0x14).map(|v| clean_f32(v, 0.0));
                 collect_obj(obj_datum, pos, rot);
             }
         }

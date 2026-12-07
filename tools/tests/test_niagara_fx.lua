@@ -115,4 +115,19 @@ local cleaned = NiagaraFx.cleanup(result)
 assert(cleaned == #presets)
 assert(first.deactivated and first.destroyed)
 
+local staleTouched = false
+local staleHandles = {
+    spawned = {
+        {
+            component = {
+                IsValid = function() return false end,
+                Deactivate = function() staleTouched = true end,
+                K2_DestroyComponent = function() staleTouched = true end,
+            },
+        },
+    },
+}
+assert(NiagaraFx.cleanup(staleHandles) == 0)
+assert(not staleTouched, "stale invalid handle must not be touched")
+
 print("test_niagara_fx: ok")
