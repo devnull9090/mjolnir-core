@@ -21,21 +21,64 @@ use ue_asset::package::ZenPackage;
 
 use crate::index;
 
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct NewTagSpec {
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub sets: Vec<String>,
+    #[serde(default)]
+    pub grafts: Vec<String>,
+    #[serde(default)]
+    pub keeps: Vec<String>,
+    #[serde(default)]
+    pub resizes: Vec<String>,
+    #[serde(default)]
+    pub asset_reference: Option<String>,
+    #[serde(default)]
+    pub payload: Option<PathBuf>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedNewTag {
+    pub group: String,
+    pub from: String,
+    pub to: String,
+    pub sets: Vec<String>,
+    pub grafts: Vec<String>,
+    pub keeps: Vec<String>,
+    pub resizes: Vec<String>,
+    pub asset_reference: Option<String>,
+    pub payload: Option<PathBuf>,
+    pub name: Option<String>,
+}
+
 #[derive(Args)]
 pub struct NewTagArgs {
     #[command(flatten)]
     src: crate::Source,
+    /// Optional JSON spec providing `group`, `from`, `to`, `sets`, `grafts`,
+    /// `keeps`, `resizes`, `asset_reference`, `payload`, `name`. CLI flags
+    /// override fields from the spec.
+    #[arg(long)]
+    spec_json: Option<PathBuf>,
     /// Group directory name of the donor and the new tag, e.g. `collision_model`.
     #[arg(long)]
-    group: String,
+    group: Option<String>,
     /// Substring of the donor tag's path. The donor supplies the body (edited
     /// by `--set`) and, for groups bound to Unreal, the binding.
     #[arg(long)]
-    from: String,
+    from: Option<String>,
     /// The new tag's path without group or extension, e.g.
     /// `objects\characters\marine\marine_clone`.
     #[arg(long)]
-    to: String,
+    to: Option<String>,
     /// A field to change in the new tag's body, as `path=value`. Repeatable.
     #[arg(long = "set")]
     sets: Vec<String>,
@@ -92,20 +135,85 @@ pub struct NewTagArgs {
     cooked_header_size: Option<u32>,
 }
 
+pub fn resolve_args(a: &NewTagArgs) -> Result<ResolvedNewTag> {
+    let spec: NewTagSpec = match &a.spec_json {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("reading spec json {}", path.display()))?;
+            serde_json::from_str(&text)
+                .with_context(|| format!("parsing spec json {}", path.display()))?
+        }
+        None => NewTagSpec::default(),
+    };
+
+    let group = a
+        .group
+        .clone()
+        .or(spec.group)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .context("--group (or spec_json.group) is required")?;
+    let from = a
+        .from
+        .clone()
+        .or(spec.from)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .context("--from (or spec_json.from) is required")?;
+    let raw_to = a
+        .to
+        .clone()
+        .or(spec.to)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .context("--to (or spec_json.to) is required")?;
+
+    if raw_to.starts_with('/') || raw_to.starts_with('\\') {
+        bail!("--to must not start with '/' or '\\\\': {raw_to:?}");
+    }
+    if raw_to.contains("..") {
+        bail!("--to must not contain '..': {raw_to:?}");
+    }
+    let to = blam_pack::newtag::normalize_path(&raw_to).map_err(|e| anyhow::anyhow!(e))?;
+
+    let mut sets = spec.sets;
+    sets.extend(a.sets.iter().cloned());
+    let mut grafts = spec.grafts;
+    grafts.extend(a.grafts.iter().cloned());
+    let mut keeps = spec.keeps;
+    keeps.extend(a.keeps.iter().cloned());
+    let mut resizes = spec.resizes;
+    resizes.extend(a.resizes.iter().cloned());
+
+    Ok(ResolvedNewTag {
+        group,
+        from,
+        to,
+        sets,
+        grafts,
+        keeps,
+        resizes,
+        asset_reference: a.asset_reference.clone().or(spec.asset_reference),
+        payload: a.payload.clone().or(spec.payload),
+        name: a.name.clone().or(spec.name),
+    })
+}
+
 pub fn run(a: NewTagArgs) -> Result<()> {
+    let resolved = resolve_args(&a)?;
     let idx = index::build(&a.src.paks)?;
     let by_group = idx.by_group();
     let entries = by_group
-        .get(a.group.as_str())
-        .with_context(|| format!("unknown group {:?}", a.group))?;
+        .get(resolved.group.as_str())
+        .with_context(|| format!("unknown group {:?}", resolved.group))?;
     let donor_entry = entries
         .iter()
-        .find(|e| e.path.contains(&a.from))
+        .find(|e| e.path.contains(&resolved.from))
         .copied()
-        .with_context(|| format!("no {} tag matching {:?}", a.group, a.from))?;
+        .with_context(|| format!("no {} tag matching {:?}", resolved.group, resolved.from))?;
     let usmap = crate::embedded_usmap()?;
 
-    let original = match &a.payload {
+    let original = match &resolved.payload {
         Some(path) => std::fs::read(path).with_context(|| format!("reading {}", path.display()))?,
         None => idx.read(donor_entry, None, &a.src.oodle_roots())?,
     };
@@ -113,7 +221,7 @@ pub fn run(a: NewTagArgs) -> Result<()> {
     println!("  body   {} bytes", original.len());
 
     let mut grafted = original.clone();
-    for spec in &a.grafts {
+    for spec in &resolved.grafts {
         let (target, source) = spec.split_once('=').with_context(|| {
             format!("--graft takes TARGET_PATH=GROUP:TAG:SOURCE_PATH, got {spec:?}")
         })?;
@@ -157,7 +265,7 @@ pub fn run(a: NewTagArgs) -> Result<()> {
             from.path
         );
     }
-    for spec in &a.keeps {
+    for spec in &resolved.keeps {
         let (block, list) = spec
             .rsplit_once('=')
             .with_context(|| format!("--keep takes PATH=i,j,..., got {spec:?}"))?;
@@ -170,7 +278,7 @@ pub fn run(a: NewTagArgs) -> Result<()> {
         grafted = blam_tag::blockedit::select(&grafted, &[(block.to_string(), indices.clone())])?;
         println!("  keep   {block}: {indices:?}");
     }
-    for spec in &a.resizes {
+    for spec in &resolved.resizes {
         let (block, n) = spec
             .rsplit_once('=')
             .with_context(|| format!("--resize takes BLOCK=N, got {spec:?}"))?;
@@ -191,7 +299,7 @@ pub fn run(a: NewTagArgs) -> Result<()> {
         grafted = blam_tag::blockedit::resize(&grafted, block, &[op])?.0;
         println!("  resize {block}: {count} -> {n} element(s)");
     }
-    let mut sets = a.sets.clone();
+    let mut sets = resolved.sets.clone();
     if let Some(path) = &a.set_file {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         sets.extend(text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from));
@@ -219,8 +327,8 @@ pub fn run(a: NewTagArgs) -> Result<()> {
 
     // Only the game's own containers count as "shipped": an earlier run of this
     // command leaves its own indexed container in the Paks folder.
-    let to = blam_pack::newtag::normalize_path(&a.to).map_err(|e| anyhow::anyhow!(e))?;
-    let new_leaf = format!("{}-{}", to.rsplit('/').next().unwrap_or(&to), a.group);
+    let to = resolved.to.as_str();
+    let new_leaf = format!("{}-{}", to.rsplit('/').next().unwrap_or(to), resolved.group);
     let shipped_has_leaf = entries.iter().any(|e| {
         let container = idx.containers[e.container]
             .utoc_path
@@ -244,11 +352,11 @@ pub fn run(a: NewTagArgs) -> Result<()> {
 
     let built_tag = blam_pack::newtag::build(
         &blam_pack::newtag::NewTag {
-            group: &a.group,
-            path: &to,
+            group: &resolved.group,
+            path: to,
             body: &file,
             donor_uasset: &donor_uasset,
-            asset_reference: a.asset_reference.as_deref(),
+            asset_reference: resolved.asset_reference.as_deref(),
         },
         usmap,
         resolve,
@@ -291,7 +399,7 @@ pub fn run(a: NewTagArgs) -> Result<()> {
         package.uasset = pkg.write();
     }
 
-    let base = a
+    let base = resolved
         .name
         .clone()
         .unwrap_or_else(|| format!("pakchunk996-MJOLNIRNEW-{}", new_leaf.replace('-', "_")));
@@ -388,4 +496,104 @@ pub(crate) fn body_ref_resolver(
         );
         by_lower.get(&want).cloned()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_args() -> NewTagArgs {
+        NewTagArgs {
+            src: crate::Source {
+                paks: PathBuf::from("paks"),
+                oodle: None,
+            },
+            spec_json: None,
+            group: None,
+            from: None,
+            to: None,
+            sets: Vec::new(),
+            set_file: None,
+            grafts: Vec::new(),
+            asset_reference: None,
+            out_dir: None,
+            name: None,
+            install_test: false,
+            resizes: Vec::new(),
+            keeps: Vec::new(),
+            payload: None,
+            cooked_header_size: None,
+        }
+    }
+
+    #[test]
+    fn spec_json_resolves_and_cli_flags_override() {
+        let dir = std::env::temp_dir().join(format!("mjolnir_newtag_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let spec_path = dir.join("spec.json");
+        let spec = NewTagSpec {
+            group: Some("vehicle".into()),
+            from: Some("warthog/warthog-vehicle".into()),
+            to: Some(r"objects\custom\my_hog".into()),
+            sets: vec!["unit.object.bounding radius=1.5".into()],
+            grafts: vec!["a=b:c:d".into()],
+            keeps: vec!["seats=0".into()],
+            resizes: vec!["widgets=1".into()],
+            asset_reference: Some("/Game/BP_Spec".into()),
+            payload: Some(PathBuf::from("spec_payload.bin")),
+            name: Some("pakchunk996-SPEC".into()),
+        };
+        std::fs::write(&spec_path, serde_json::to_string_pretty(&spec).unwrap()).unwrap();
+
+        let mut args = base_args();
+        args.spec_json = Some(spec_path);
+        args.to = Some("objects/custom/override_hog".into());
+        args.sets = vec!["unit.object.bounding radius=2.0".into()];
+        args.asset_reference = Some("/Game/BP_Cli".into());
+
+        let resolved = resolve_args(&args).unwrap();
+        assert_eq!(resolved.group, "vehicle");
+        assert_eq!(resolved.from, "warthog/warthog-vehicle");
+        assert_eq!(resolved.to, "objects/custom/override_hog");
+        assert_eq!(
+            resolved.sets,
+            vec![
+                "unit.object.bounding radius=1.5",
+                "unit.object.bounding radius=2.0"
+            ]
+        );
+        assert_eq!(resolved.grafts, vec!["a=b:c:d"]);
+        assert_eq!(resolved.keeps, vec!["seats=0"]);
+        assert_eq!(resolved.resizes, vec!["widgets=1"]);
+        assert_eq!(resolved.asset_reference.as_deref(), Some("/Game/BP_Cli"));
+        assert_eq!(resolved.payload, Some(PathBuf::from("spec_payload.bin")));
+        assert_eq!(resolved.name.as_deref(), Some("pakchunk996-SPEC"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_args_rejects_missing_and_traversal_paths() {
+        let missing = base_args();
+        assert!(resolve_args(&missing).is_err());
+
+        for bad_to in [
+            "../evil",
+            "objects/../evil",
+            "/objects/custom/foo",
+            r"\objects\custom\foo",
+        ] {
+            let mut args = base_args();
+            args.group = Some("weapon".into());
+            args.from = Some("assault_rifle".into());
+            args.to = Some(bad_to.into());
+            assert!(resolve_args(&args).is_err(), "should reject {bad_to:?}");
+        }
+
+        let mut ok_args = base_args();
+        ok_args.group = Some("weapon".into());
+        ok_args.from = Some("assault_rifle".into());
+        ok_args.to = Some(r"objects\custom\br".into());
+        assert_eq!(resolve_args(&ok_args).unwrap().to, "objects/custom/br");
+    }
 }

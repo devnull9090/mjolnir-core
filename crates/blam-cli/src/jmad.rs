@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use blam_jmad::clip::Channel;
 use blam_jmad::member::{set_bits, Member, SEGMENTS};
+use blam_jmad::retarget::{retarget_into_graph, RetargetOptions, StagedAnimationInput};
 use blam_jmad::{child, rewrite, Clip, Graph, Skeleton, Spec};
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -92,6 +93,29 @@ enum JmadCommand {
         /// The rewrite.
         b: PathBuf,
     },
+    /// Retarget staged skeleton/animation JSON onto a donor animation graph.
+    Retarget {
+        /// The donor `.model_animation_graph` file.
+        file: PathBuf,
+        /// Staged animation input JSON (`StagedAnimationInput`).
+        #[arg(long)]
+        input: PathBuf,
+        /// Where to write the retargeted `.model_animation_graph` payload.
+        #[arg(long)]
+        out: PathBuf,
+        /// Optional retarget options JSON (`RetargetOptions`: rename_map, clip_map, ...).
+        #[arg(long)]
+        map_json: Option<PathBuf>,
+        /// Optional path to write the `RetargetReport` JSON.
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// Add missing source skeleton joints into the rewritten graph.
+        #[arg(long)]
+        add_nodes: bool,
+        /// Re-encode every animation member in codecs 1, 2 and 3.
+        #[arg(long)]
+        reencode: bool,
+    },
 }
 
 pub fn run(a: JmadArgs) -> Result<()> {
@@ -113,6 +137,23 @@ pub fn run(a: JmadArgs) -> Result<()> {
             out,
         } => frames(&file, &animations, &out),
         JmadCommand::Diff { a, b } => diff(&a, &b),
+        JmadCommand::Retarget {
+            file,
+            input,
+            out,
+            map_json,
+            report,
+            add_nodes,
+            reencode,
+        } => retarget(
+            &file,
+            &input,
+            &out,
+            map_json.as_deref(),
+            report.as_deref(),
+            add_nodes,
+            reencode,
+        ),
     }
 }
 
@@ -499,4 +540,363 @@ fn diff(a: &Path, b: &Path) -> Result<()> {
         if outside { "identical" } else { "differs" }
     );
     Ok(())
+}
+
+fn retarget(
+    file: &Path,
+    input: &Path,
+    out: &Path,
+    map_json: Option<&Path>,
+    report: Option<&Path>,
+    add_nodes: bool,
+    reencode: bool,
+) -> Result<()> {
+    let bytes = read(file)?;
+    let input_text = std::fs::read_to_string(input)
+        .with_context(|| format!("cannot read {}", input.display()))?;
+    let staged: StagedAnimationInput = serde_json::from_str(&input_text)
+        .with_context(|| format!("{} is not a staged animation input JSON", input.display()))?;
+
+    let mut opts: RetargetOptions = match map_json {
+        Some(path) => {
+            let map_text = std::fs::read_to_string(path)
+                .with_context(|| format!("cannot read {}", path.display()))?;
+            serde_json::from_str(&map_text)
+                .with_context(|| format!("{} is not a retarget options JSON", path.display()))?
+        }
+        None => RetargetOptions::default(),
+    };
+    if add_nodes {
+        opts.add_missing_source_nodes = true;
+    }
+    if reencode {
+        opts.reencode_all = true;
+    }
+
+    let (written, rep) = retarget_into_graph(&bytes, &staged, &opts)?;
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(out, &written).with_context(|| format!("cannot write {}", out.display()))?;
+    if let Some(report_path) = report {
+        if let Some(parent) = report_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let json = serde_json::to_string_pretty(&rep)?;
+        std::fs::write(report_path, json)
+            .with_context(|| format!("cannot write {}", report_path.display()))?;
+    }
+    println!(
+        "retargeted {} matched, {} added, {} clip(s), roundtrip_verified={}",
+        rep.matched_nodes.len(),
+        rep.added_nodes.len(),
+        rep.retargeted_clips.len(),
+        rep.roundtrip_verified
+    );
+    println!("  payload {} bytes -> {}", written.len(), out.display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blam_jmad::clip::{Pose, Track};
+    use blam_jmad::retarget::RetargetReport;
+    use blam_jmad::resource::Group;
+    use blam_tag::write::raw_section;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct TestCli {
+        #[command(flatten)]
+        jmad: JmadArgs,
+    }
+
+    fn words(ws: &[u32]) -> Vec<u8> {
+        ws.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    fn struct_record(name_offset: u32, first_field: u32) -> Vec<u8> {
+        let mut out = vec![0u8; 16];
+        out.extend_from_slice(&name_offset.to_le_bytes());
+        out.extend_from_slice(&first_field.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out
+    }
+
+    fn synth_donor_jmad() -> Vec<u8> {
+        let names = [
+            "terminator X",
+            "struct",
+            "block",
+            "string id",
+            "pad",
+            "long integer",
+            "pageable resource",
+            "definitions",
+            "run time data",
+            "tag resource groups",
+            "arm pad",
+            "skeleton nodes",
+            "additional node data",
+            "node usage",
+            "node masks",
+            "ik chains",
+            "animations",
+            "inheritence list",
+            "new inheritance list",
+            "name",
+            "body",
+            "shared animation data",
+            "object-space parent nodes",
+            "foot tracking",
+            "object space offset nodes",
+            "forward-invert kinetic anchor nodes",
+            "reference_count",
+            "resource",
+        ];
+        let mut blob = Vec::new();
+        let mut at = Vec::new();
+        for n in names {
+            at.push(blob.len() as u32);
+            blob.extend_from_slice(n.as_bytes());
+            blob.push(0);
+        }
+        let tgft = words(&[
+            at[0], 0, 0, at[1], 0, 1, at[2], 12, 1, at[3], 4, 0, at[4], 0, 0, at[5], 4, 0,
+            at[6], 8, 0,
+        ]);
+        let gras = words(&[
+            at[7], 1, 1, at[12], 2, 2, at[8], 1, 2, at[9], 2, 0, at[10], 4, 400, 0, 0, 0,
+            at[11], 2, 1, at[13], 2, 3, at[14], 2, 4, at[15], 2, 5, at[16], 2, 6, 0, 0, 0,
+            at[17], 2, 7, at[18], 2, 8, 0, 0, 0,
+            at[26], 5, 0, at[27], 6, 0, 0, 0, 0,
+            at[19], 3, 0, at[20], 4, 36, 0, 0, 0,
+            at[19], 3, 0, at[20], 4, 56, 0, 0, 0,
+            at[20], 4, 4, 0, 0, 0,
+            at[19], 3, 0, at[21], 2, 9, 0, 0, 0,
+            at[20], 4, 40, at[22], 2, 10, at[23], 2, 11, at[24], 2, 12, at[25], 2, 13, 0, 0, 0,
+        ]);
+        let blv2 = words(&[
+            at[9], 64, 3, at[11], 255, 4, at[12], 255, 5, at[13], 255, 6, at[14], 255, 6,
+            at[15], 255, 6, at[16], 255, 7, at[17], 255, 6, at[18], 255, 6, at[21], 1, 8,
+            at[22], 255, 6, at[23], 255, 6, at[24], 255, 6, at[25], 255, 6,
+        ]);
+        let mut stv4 = Vec::new();
+        for first in [0u32, 6, 12, 15, 18, 21, 24, 26, 29] {
+            stv4.extend_from_slice(&struct_record(0, first));
+        }
+        let mut tgly = raw_section("str*", 0, &blob);
+        tgly.extend_from_slice(&raw_section("sz+x", 0, &[]));
+        tgly.extend_from_slice(&raw_section("tgft", 0, &tgft));
+        tgly.extend_from_slice(&raw_section("gras", 0, &gras));
+        tgly.extend_from_slice(&raw_section("blv2", 0, &blv2));
+        tgly.extend_from_slice(&raw_section("stv4", 0, &stv4));
+        let mut blay_content = vec![0u8; 0x4C];
+        blay_content.extend_from_slice(&raw_section("tgly", 4, &tgly));
+        let blay = raw_section("blay", 2, &blay_content);
+
+        let block_with = |count: u32, flags: u32, elems: &[u8], wraps: &[u8]| -> Vec<u8> {
+            let mut c = words(&[count, flags]);
+            c.extend_from_slice(elems);
+            c.extend_from_slice(wraps);
+            raw_section("tgbl", 0, &c)
+        };
+        let empty_block = || block_with(0, 1, &[], &[]);
+
+        let node_defs: [(&str, i16, i16, i16); 2] = [("root", -1, 1, -1), ("chassis", 0, -1, -1)];
+        let (mut skel_elems, mut skel_wraps, mut extra_elems, mut extra_wraps) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (name, parent, first_child, next_sibling) in node_defs {
+            let mut e = vec![0u8; 40];
+            e[4..6].copy_from_slice(&next_sibling.to_le_bytes());
+            e[6..8].copy_from_slice(&first_child.to_le_bytes());
+            e[8..10].copy_from_slice(&parent.to_le_bytes());
+            e[10] = 1;
+            skel_elems.extend_from_slice(&e);
+            let name_sec = raw_section("tgsi", 0, name.as_bytes());
+            skel_wraps.extend_from_slice(&raw_section("tgst", name_sec.len() as u32, &name_sec));
+
+            let mut x = vec![0u8; 60];
+            x[16..20].copy_from_slice(&1.0f32.to_le_bytes());
+            x[32..36].copy_from_slice(&1.0f32.to_le_bytes());
+            extra_elems.extend_from_slice(&x);
+            extra_wraps.extend_from_slice(&raw_section("tgst", name_sec.len() as u32, &name_sec));
+        }
+
+        let parents = [None, Some(0)];
+        let defaults = [Pose::IDENTITY; 2];
+        let skel = Skeleton {
+            parents: &parents,
+            defaults: &defaults,
+        };
+        let tail = [0x10, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0];
+        let clip = Clip::new(2, vec![Track::ABSENT, Track::holding(Pose::IDENTITY)]);
+        let mut lead = vec![];
+        lead.extend_from_slice(&1u32.to_le_bytes());
+        lead.extend_from_slice(&0u64.to_le_bytes());
+        let group = Group {
+            lead,
+            members: vec![clip.write(skel, true, tail).unwrap()],
+        };
+
+        let mut ae = vec![0u8; 16];
+        ae[4..8].copy_from_slice(&1u32.to_le_bytes());
+        let mut shared_e = vec![0u8; 88];
+        shared_e[0] = 2;
+        shared_e[2..4].copy_from_slice(&2i16.to_le_bytes());
+        shared_e[4] = 1;
+        let mut shared_wrap_inner = Vec::new();
+        for _ in 0..4 {
+            shared_wrap_inner.extend_from_slice(&empty_block());
+        }
+        let shared_wrap = raw_section("tgst", shared_wrap_inner.len() as u32, &shared_wrap_inner);
+        let shared_block = block_with(1, 0, &shared_e, &shared_wrap);
+        let mut aw_inner = raw_section("tgsi", 0, b"any:idle");
+        aw_inner.extend_from_slice(&shared_block);
+        let anim_wrap = raw_section("tgst", aw_inner.len() as u32, &aw_inner);
+
+        let mut def_inner = Vec::new();
+        def_inner.extend_from_slice(&block_with(2, 0, &skel_elems, &skel_wraps));
+        def_inner.extend_from_slice(&empty_block());
+        def_inner.extend_from_slice(&empty_block());
+        def_inner.extend_from_slice(&empty_block());
+        def_inner.extend_from_slice(&block_with(1, 0, &ae, &anim_wrap));
+        let def_tgst = raw_section("tgst", def_inner.len() as u32, &def_inner);
+
+        let extra_tgbl = block_with(2, 0, &extra_elems, &extra_wraps);
+        let mut rt_inner = Vec::new();
+        rt_inner.extend_from_slice(&empty_block());
+        rt_inner.extend_from_slice(&empty_block());
+        let rt_tgst = raw_section("tgst", rt_inner.len() as u32, &rt_inner);
+
+        let mut grp_elem = vec![0u8; 12];
+        grp_elem[0..4].copy_from_slice(&1u32.to_le_bytes());
+        let res_sec = raw_section("tgrc", 0, &group.write());
+        let grp_wrap = raw_section("tgst", res_sec.len() as u32, &res_sec);
+        let grp_block = block_with(1, 0, &grp_elem, &grp_wrap);
+
+        let mut root_inner = Vec::new();
+        root_inner.extend_from_slice(&def_tgst);
+        root_inner.extend_from_slice(&extra_tgbl);
+        root_inner.extend_from_slice(&rt_tgst);
+        root_inner.extend_from_slice(&grp_block);
+        let root_tgbl = block_with(
+            1,
+            0,
+            &vec![0u8; 60 + 12 + 24 + 12 + 400],
+            &raw_section("tgst", root_inner.len() as u32, &root_inner),
+        );
+        let mut body = blay;
+        body.extend_from_slice(&raw_section("bdat", 1, &root_tgbl));
+
+        let mut file = vec![0u8; 0x4C];
+        file[0x30..0x34].copy_from_slice(&u32::from_le_bytes(*b"damj").to_le_bytes());
+        file[0x34..0x38].copy_from_slice(&1u32.to_le_bytes());
+        file[0x38..0x3C].copy_from_slice(&1u32.to_le_bytes());
+        file[0x3C..0x40].copy_from_slice(b"MALB");
+        file[0x40..0x44].copy_from_slice(b"!gat");
+        file[0x48..0x4C].copy_from_slice(&(body.len() as u32).to_le_bytes());
+        file.extend_from_slice(&body);
+        file
+    }
+
+    #[test]
+    fn parses_retarget_subcommand_flags() {
+        let parsed = TestCli::try_parse_from([
+            "mjolnir",
+            "retarget",
+            "donor.model_animation_graph",
+            "--input",
+            "staged.json",
+            "--out",
+            "out.jmad",
+            "--map-json",
+            "map.json",
+            "--report",
+            "report.json",
+            "--add-nodes",
+            "--reencode",
+        ])
+        .unwrap();
+        match parsed.jmad.command {
+            JmadCommand::Retarget {
+                file,
+                input,
+                out,
+                map_json,
+                report,
+                add_nodes,
+                reencode,
+            } => {
+                assert_eq!(file, PathBuf::from("donor.model_animation_graph"));
+                assert_eq!(input, PathBuf::from("staged.json"));
+                assert_eq!(out, PathBuf::from("out.jmad"));
+                assert_eq!(map_json, Some(PathBuf::from("map.json")));
+                assert_eq!(report, Some(PathBuf::from("report.json")));
+                assert!(add_nodes);
+                assert!(reencode);
+            }
+            _ => panic!("expected Retarget command"),
+        }
+    }
+
+    #[test]
+    fn retarget_helper_writes_verified_graph_and_report() {
+        let dir = std::env::temp_dir().join(format!("mjolnir_jmad_retarget_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let donor_path = dir.join("donor.jmad");
+        let input_path = dir.join("input.json");
+        let map_path = dir.join("map.json");
+        let out_path = dir.join("out.jmad");
+        let report_path = dir.join("report.json");
+
+        std::fs::write(&donor_path, synth_donor_jmad()).unwrap();
+        std::fs::write(
+            &input_path,
+            r#"{
+              "source_game": "h1",
+              "skeleton": [
+                {"name": "Bip01 Pelvis", "parent": null},
+                {"name": "frame hull", "parent": "Bip01 Pelvis"},
+                {"name": "turret_mount", "parent": "frame hull", "translation": [0.0, 0.0, 0.5]}
+              ],
+              "clips": [{
+                "name": "idle",
+                "frames": 3,
+                "nodes": {
+                  "turret_mount": { "rotation": [[0,0,0,1], [0,0,0.3826834,0.9238795], [0,0,0.7071068,0.7071068]] }
+                }
+              }]
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(&map_path, r#"{"clip_map": {"idle": "any:idle"}}"#).unwrap();
+
+        retarget(
+            &donor_path,
+            &input_path,
+            &out_path,
+            Some(&map_path),
+            Some(&report_path),
+            true,
+            false,
+        )
+        .unwrap();
+
+        let out_graph = Graph::read(&std::fs::read(&out_path).unwrap()).unwrap();
+        assert_eq!(out_graph.nodes.len(), 3);
+        assert_eq!(out_graph.nodes[2].name, "turret_mount");
+        let rep: RetargetReport =
+            serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
+        assert!(rep.roundtrip_verified);
+        assert_eq!(rep.added_nodes, vec!["turret_mount".to_string()]);
+        assert_eq!(rep.retargeted_clips, vec!["any:idle".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

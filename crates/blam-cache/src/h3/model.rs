@@ -137,6 +137,118 @@ pub fn node_poses(root: Struct<'_>) -> Vec<Pose> {
     poses
 }
 
+/// A marker extracted from an H3 `mode` (render model) marker group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectMarkerMeta {
+    pub name: String,
+    pub region_index: i8,
+    pub permutation_index: i8,
+    pub node_index: u8,
+    pub translation: [f32; 3],
+    pub rotation: [f32; 4],
+}
+
+/// Rig summary extracted from an H3 `mode` tag root struct without requiring
+/// geometry buffer resources to be loaded.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ObjectRigMetadata {
+    pub regions: Vec<String>,
+    pub nodes: Vec<String>,
+    pub markers: Vec<ObjectMarkerMeta>,
+    pub mesh_count: usize,
+}
+
+fn sanitize_translation(v: [f32; 3]) -> [f32; 3] {
+    v.map(|c| if c.is_finite() { c } else { 0.0 })
+}
+
+fn sanitize_rotation(q: [f32; 4]) -> [f32; 4] {
+    if !q.iter().all(|c| c.is_finite()) {
+        return [0.0, 0.0, 0.0, 1.0];
+    }
+    let norm_sq = q.iter().map(|c| c * c).sum::<f32>();
+    if !norm_sq.is_finite() || norm_sq <= 1e-12 {
+        return [0.0, 0.0, 0.0, 1.0];
+    }
+    let inv = norm_sq.sqrt().recip();
+    q.map(|c| c * inv)
+}
+
+/// Extract region names, skeleton node names, marker instances, and mesh count
+/// from an H3 `mode` root struct (`+0x0C` regions, `+0x30` nodes, `+0x3C`
+/// marker groups, `+0x64` render geometry).
+pub fn extract_object_rig_metadata(_cache: &Cache, mode_root: Struct<'_>) -> ObjectRigMetadata {
+    let region_block = mode_root.block(0x0C, 0x10);
+    let mut regions = Vec::with_capacity(region_block.count);
+    let mut perm_counts = Vec::with_capacity(region_block.count);
+    for region in region_block.iter() {
+        regions.push(region.sid(0x00).to_string());
+        perm_counts.push(region.block(0x04, 0x10).count);
+    }
+
+    let nodes: Vec<String> = mode_root
+        .block(0x30, 0x60)
+        .iter()
+        .map(|n| n.sid(0x00).to_string())
+        .collect();
+
+    let mut markers = Vec::new();
+    for group in mode_root.block(0x3C, 0x10).iter() {
+        let name = group.sid(0x00).to_string();
+        for m in group.block(0x04, 0x24).iter() {
+            let raw_region = m.u8(0x00) as i8;
+            let region_index = if raw_region >= 0 && (raw_region as usize) < regions.len() {
+                raw_region
+            } else {
+                -1
+            };
+
+            let raw_perm = m.u8(0x01) as i8;
+            let permutation_index = if raw_perm >= 0 {
+                if region_index >= 0 {
+                    let count = perm_counts[region_index as usize];
+                    if (raw_perm as usize) < count {
+                        raw_perm
+                    } else {
+                        -1
+                    }
+                } else {
+                    -1
+                }
+            } else {
+                -1
+            };
+
+            let raw_node = m.u8(0x02);
+            let node_index = if nodes.is_empty() || (raw_node as usize) >= nodes.len() {
+                0
+            } else {
+                raw_node
+            };
+
+            let translation = sanitize_translation(m.vec3(0x04));
+            let rotation = sanitize_rotation([m.f32(0x10), m.f32(0x14), m.f32(0x18), m.f32(0x1C)]);
+
+            markers.push(ObjectMarkerMeta {
+                name: name.clone(),
+                region_index,
+                permutation_index,
+                node_index,
+                translation,
+                rotation,
+            });
+        }
+    }
+
+    let mesh_count = mode_root.at(0x64).block(0x04, 0x4C).count;
+    ObjectRigMetadata {
+        regions,
+        nodes,
+        markers,
+        mesh_count,
+    }
+}
+
 /// Read a render model: every region's first permutation, each mesh placed
 /// by its node's rest pose.
 pub fn read(cache: &mut Cache, mode: u32) -> Result<Model, Error> {
@@ -251,5 +363,126 @@ mod tests {
         apply_per_mesh_node_map(&mut bad, &[vec![99]], 4, &mut bad_notes);
         assert_eq!(bad[0].skin[0].0, [0, 0, 0, 0]);
         assert!(!bad_notes.is_empty());
+    }
+
+    #[test]
+    fn extract_object_rig_metadata_parses_blocks_and_guards_bounds_and_finiteness() {
+        use std::collections::HashMap;
+        use std::path::PathBuf;
+        use crate::h3::cache::{CacheFile, HEADER_SIZE};
+
+        let mut data = vec![0u8; HEADER_SIZE + 0x900];
+        data[0..4].copy_from_slice(b"daeh");
+        data[4..8].copy_from_slice(&13u32.to_le_bytes());
+        data[0x0C] = 2;
+
+        // String id table: 1 set of 5 strings ("hull", "default", "chassis", "driver", "wheel")
+        let sets_off = HEADER_SIZE + 0x460;
+        let str_idx_off = HEADER_SIZE + 0x480;
+        let str_buf_off = HEADER_SIZE + 0x500;
+        let strings = ["hull", "default", "chassis", "driver", "wheel"];
+        let mut s_off = 0u32;
+        for (i, s) in strings.iter().enumerate() {
+            data[str_idx_off + i * 4..str_idx_off + i * 4 + 4].copy_from_slice(&s_off.to_le_bytes());
+            data[str_buf_off + s_off as usize..str_buf_off + s_off as usize + s.len()]
+                .copy_from_slice(s.as_bytes());
+            s_off += s.len() as u32 + 1;
+        }
+        data[sets_off..sets_off + 4].copy_from_slice(&(strings.len() as u32).to_le_bytes());
+        data[0x30..0x34].copy_from_slice(&(strings.len() as u32).to_le_bytes());
+        data[0x34..0x38].copy_from_slice(&(str_buf_off as u32).to_le_bytes());
+        data[0x3C..0x40].copy_from_slice(&(str_idx_off as u32).to_le_bytes());
+        data[0x40..0x44].copy_from_slice(&1u32.to_le_bytes());
+        data[0x44..0x48].copy_from_slice(&(sets_off as u32).to_le_bytes());
+
+        // mode root at HEADER_SIZE (all block offsets aligned by 4 so >> 2 is exact)
+        let mode_off = HEADER_SIZE;
+        let regions_off = HEADER_SIZE + 0x100; // 1 region * 0x10
+        let perms_off = HEADER_SIZE + 0x140; // 1 perm * 0x10
+        let nodes_off = HEADER_SIZE + 0x180; // 2 nodes * 0x60
+        let m_groups_off = HEADER_SIZE + 0x280; // 1 group * 0x10
+        let markers_off = HEADER_SIZE + 0x2C0; // 2 markers * 0x24
+        let meshes_off = HEADER_SIZE + 0x380; // 3 meshes * 0x4C
+
+        // mode +0x0C: regions (1, stride 0x10)
+        data[mode_off + 0x0C..mode_off + 0x10].copy_from_slice(&1u32.to_le_bytes());
+        data[mode_off + 0x10..mode_off + 0x14].copy_from_slice(&((regions_off >> 2) as u32).to_le_bytes());
+        data[regions_off..regions_off + 4].copy_from_slice(&0u32.to_le_bytes()); // "hull"
+        data[regions_off + 0x04..regions_off + 0x08].copy_from_slice(&1u32.to_le_bytes());
+        data[regions_off + 0x08..regions_off + 0x0C].copy_from_slice(&((perms_off >> 2) as u32).to_le_bytes());
+        data[perms_off..perms_off + 4].copy_from_slice(&1u32.to_le_bytes()); // "default"
+
+        // mode +0x30: nodes (2, stride 0x60)
+        data[mode_off + 0x30..mode_off + 0x34].copy_from_slice(&2u32.to_le_bytes());
+        data[mode_off + 0x34..mode_off + 0x38].copy_from_slice(&((nodes_off >> 2) as u32).to_le_bytes());
+        data[nodes_off..nodes_off + 4].copy_from_slice(&2u32.to_le_bytes()); // "chassis"
+        data[nodes_off + 0x60..nodes_off + 0x64].copy_from_slice(&4u32.to_le_bytes()); // "wheel"
+
+        // mode +0x3C: marker groups (1, stride 0x10) -> 2 markers (stride 0x24)
+        data[mode_off + 0x3C..mode_off + 0x40].copy_from_slice(&1u32.to_le_bytes());
+        data[mode_off + 0x40..mode_off + 0x44].copy_from_slice(&((m_groups_off >> 2) as u32).to_le_bytes());
+        data[m_groups_off..m_groups_off + 4].copy_from_slice(&3u32.to_le_bytes()); // "driver"
+        data[m_groups_off + 0x04..m_groups_off + 0x08].copy_from_slice(&2u32.to_le_bytes());
+        data[m_groups_off + 0x08..m_groups_off + 0x0C].copy_from_slice(&((markers_off >> 2) as u32).to_le_bytes());
+
+        // Marker 0: valid region=0, perm=0, node=1, t=[1,2,3], unnormalized q=[0,0,3,4]
+        data[markers_off] = 0;
+        data[markers_off + 1] = 0;
+        data[markers_off + 2] = 1;
+        for (k, v) in [1.0f32, 2.0, 3.0].into_iter().enumerate() {
+            data[markers_off + 0x04 + k * 4..markers_off + 0x08 + k * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        for (k, v) in [0.0f32, 0.0, 3.0, 4.0].into_iter().enumerate() {
+            data[markers_off + 0x10 + k * 4..markers_off + 0x14 + k * 4].copy_from_slice(&v.to_le_bytes());
+        }
+
+        // Marker 1: out-of-range region=9, perm=5, node=77, NaN translation, zero quat
+        let m1 = markers_off + 0x24;
+        data[m1] = 9;
+        data[m1 + 1] = 5;
+        data[m1 + 2] = 77;
+        for (k, v) in [f32::NAN, -0.5, f32::INFINITY].into_iter().enumerate() {
+            data[m1 + 0x04 + k * 4..m1 + 0x08 + k * 4].copy_from_slice(&v.to_le_bytes());
+        }
+
+        // mode +0x64 (render_geometry) +0x04: meshes (3, stride 0x4C)
+        data[mode_off + 0x64 + 0x04..mode_off + 0x64 + 0x08].copy_from_slice(&3u32.to_le_bytes());
+        data[mode_off + 0x64 + 0x08..mode_off + 0x64 + 0x0C].copy_from_slice(&((meshes_off >> 2) as u32).to_le_bytes());
+
+        let total_len = data.len() as u32;
+        let mut file = CacheFile::from_image(PathBuf::from("test.map"), data).unwrap();
+        file.tag_section = 0;
+        file.tag_section_size = total_len;
+        file.virtual_base = 0;
+
+        let cache = Cache {
+            map: file,
+            dir: PathBuf::new(),
+            shared: HashMap::new(),
+            recent: Vec::new(),
+        };
+        let mode_root = Struct {
+            file: &cache.map,
+            at: mode_off,
+        };
+        let meta = extract_object_rig_metadata(&cache, mode_root);
+        assert_eq!(meta.regions, vec!["hull"]);
+        assert_eq!(meta.nodes, vec!["chassis", "wheel"]);
+        assert_eq!(meta.mesh_count, 3);
+        assert_eq!(meta.markers.len(), 2);
+
+        assert_eq!(meta.markers[0].name, "driver");
+        assert_eq!(meta.markers[0].region_index, 0);
+        assert_eq!(meta.markers[0].permutation_index, 0);
+        assert_eq!(meta.markers[0].node_index, 1);
+        assert_eq!(meta.markers[0].translation, [1.0, 2.0, 3.0]);
+        assert!((meta.markers[0].rotation[2] - 0.6).abs() < 1e-6);
+        assert!((meta.markers[0].rotation[3] - 0.8).abs() < 1e-6);
+
+        assert_eq!(meta.markers[1].region_index, -1);
+        assert_eq!(meta.markers[1].permutation_index, -1);
+        assert_eq!(meta.markers[1].node_index, 0);
+        assert_eq!(meta.markers[1].translation, [0.0, -0.5, 0.0]);
+        assert_eq!(meta.markers[1].rotation, [0.0, 0.0, 0.0, 1.0]);
     }
 }
