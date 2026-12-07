@@ -444,13 +444,17 @@ local function resetState()
     Teams.reset()
 end
 
+local Effects
+
 local function clearActors()
     -- Reloads keep the world but replace its actors. Invalidate any pending
     -- capture before destroying them, and allow the replacement sky to capture.
     Current.skyRecapture = nil
     Current.fluxRuntime = nil
     if Current.niagaraHandles then
-        pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
+        if Effects and Effects.NiagaraFx and Effects.NiagaraFx.cleanup then
+            pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
+        end
         Current.niagaraHandles = nil
     end
     -- A dressing under way stops at its next step; a cleared world counts
@@ -3414,7 +3418,7 @@ end
 --- beach, butterflies over the grass, leaves falling from a tree, surf on
 --- the shore) and `camera` [system] riding with the player's camera (dust
 --- in the air). `mjolnir_effects off` leaves them out until the game closes.
-local Effects = { on = true }
+Effects = { on = true }
 Effects.Flux = dofile(MOD_DIR .. "\\Scripts\\flux_runtime.lua")
 Effects.NiagaraFx = dofile(MOD_DIR .. "\\Scripts\\niagara_fx.lua")
 
