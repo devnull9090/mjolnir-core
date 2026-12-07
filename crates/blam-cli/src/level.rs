@@ -2680,12 +2680,28 @@ impl Baker {
         id
     }
 
+    /// Maximum elements in Blam's `player starting locations` scenario block.
+    const MAX_SCENARIO_PLAYER_STARTS: usize = 256;
+
+    fn capped_scenario_player_starts(starts: &[PlayerStart]) -> &[PlayerStart] {
+        &starts[..starts.len().min(Self::MAX_SCENARIO_PLAYER_STARTS)]
+    }
+
     /// Rewrite mission-start player spawns: the elements with insertion point
     /// 0 are re-pointed in place, and extras are cloned as needed.
     fn player_starts(&mut self, starts: &[PlayerStart]) -> Result<()> {
         if starts.is_empty() {
             return Ok(());
         }
+        if starts.len() > Self::MAX_SCENARIO_PLAYER_STARTS {
+            println!(
+                "  starts  capping scenario player starting locations from {} to {} (Blam block limit; all {} multiplayer player_spawn scenery placements remain)",
+                starts.len(),
+                Self::MAX_SCENARIO_PLAYER_STARTS,
+                starts.len()
+            );
+        }
+        let starts = Self::capped_scenario_player_starts(starts);
         let count = block_count(&self.file, "player starting locations")?;
         let mut mission_starts = Vec::new();
         for i in 0..count {
@@ -6331,5 +6347,20 @@ mod tests {
             "lumen_cellz": {}
         });
         assert!(serde_json::from_value::<LevelFile>(misspelled).is_err());
+    }
+
+    #[test]
+    fn scenario_player_starts_caps_at_256_block_limit() {
+        let make = |n: usize| -> Vec<PlayerStart> {
+            (0..n)
+                .map(|i| PlayerStart {
+                    pos: [i as f64, 0.0, 0.0],
+                    yaw: 0.0,
+                })
+                .collect()
+        };
+        assert_eq!(Baker::MAX_SCENARIO_PLAYER_STARTS, 256);
+        assert_eq!(Baker::capped_scenario_player_starts(&make(183)).len(), 183);
+        assert_eq!(Baker::capped_scenario_player_starts(&make(325)).len(), 256);
     }
 }
