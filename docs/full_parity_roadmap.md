@@ -203,27 +203,27 @@ Every wave merge (`Gate 1`, `Gate 2`, `Gate 3`, `Wave 4`) must pass **all six** 
 | `[x]` | `G1.1` | Auto-split oversized 32-bit `large_collision_bsp` (`>65k` nodes) | 1 | A | `0f680c68`, `932fb415` | Gate 1 PASS (`blam-sbsp` `73/73`, `blam-cli` `82 passed / 1 ignored` + live `cex_beaver_creek` `163,848`-node split/pack `1/1`; live Screen-2 bake in Wave 4) |
 | `[ ]` | `G1.2` | Multi-BSP & zone-set streaming for Campaign / BTB | 3 | A | — | Multi-BSP switch in live match |
 | `[x]` | `G1.3` | Exact surface physics/ladder materials & `breakable_surfaces` | 1 | A | `0f680c68`, `932fb415` | Gate 1 PASS (`blam-sbsp` `73/73` + examples check, `blam-cli` `82 passed / 1 ignored`, CU4 aliases & breakable pack; in-game shatter check Gate 2) |
-| `[ ]` | `G1.4` | BSP clusters, portals, `sound_environments` & `weather_polyhedra` | 2 | A | — | Cluster audio/weather log trace |
+| `[x]` | `G1.4` | BSP clusters, portals, `sound_environments` & `weather_polyhedra` | 2 | A | `d37ec82e`, `d57b07b8` | Gate 2 PASS (`blam-sbsp` + examples, `test_clusters.lua` ok, UE5 cook, `ConverterProofJudge` PASS, Screen-2 `BLG` `lua_errors=0`) |
 | `[ ]` | `G1.5` | Original BSP `pathfinding_data` import into navmesh | 3 | A | — | `blam-sbsp` pathfinding tests |
 | `[x]` | `G2.1` | Reach, H4 & H2A grav lifts, soft ceilings & kill/safe volumes | 1 | B | `561a6ce9`, `c9f445f9`, `932fb415` | Gate 1 PASS (`reach_mcc_reader` `5/5`, `gen4_h4_h2a_reader` `6/6`, `test_kill_floor` Lua `ok`, `test_dual_path_ue5` `13/13`; live Screen-2 lift impulse Gate 2) |
 | `[x]` | `G2.2` | H3 / Reach / H4 `multiplayer_object_properties` & mode filters | 1 | D | `55d369a7`, `62baed02` | Gate 1 PASS (`mp_object_properties` `5/5`, `ir_and_regression` `10/10`, teleporter & mode-filter validation across H3/Reach/Gen4) |
 | `[ ]` | `G2.3` | H1 MCC, H2, Reach & H4 `.hsc` extraction & cross-game translation | 3 | D | — | `blam-hsc` compile + trigger test |
 | `[ ]` | `G2.4` | Campaign AI squads, zones, areas, `character` & `point_sets` | 3 | D | — | Scenario AI roundtrip validation |
 | `[ ]` | `G2.5` | Cutscene camera points, recorded animations & cinematic lighting | 3 | D | — | Scripted camera Screen-2 capture |
-| `[ ]` | `G3.1` | Automated H3/Reach/H4/H2A physics props & breakable states | 2 | B | — | Live prop physics & coil test |
-| `[ ]` | `G3.2` | Reach, H4 & H2A `mach`/`ctrl`/`device_groups` moving machines | 2 | B | — | Door/wheel motion + collision check |
-| `[ ]` | `G3.3` | Reach, H4 & H2A `dctr` decorators -> UE5 baked foliage / PCG | 2 | B | — | Decorator instancing on Screen 2 |
+| `[x]` | `G3.1` | Automated H3/Reach/H4/H2A physics props & breakable states | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS, Screen-2 `BLG` clean; multi-map runtime in Wave 4 matrix) |
+| `[x]` | `G3.2` | Reach, H4 & H2A `mach`/`ctrl`/`device_groups` moving machines | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS, Screen-2 `BLG` clean; multi-map runtime in Wave 4 matrix) |
+| `[x]` | `G3.3` | Reach, H4 & H2A `dctr` decorators -> UE5 baked foliage / PCG | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS, Screen-2 `BLG` `15 decor spawned / 54 baked`) |
 | `[ ]` | `G3.4` | Automated custom `vehi`/`weap`/`bipd`/`eqip`/`proj` synthesizer | 3 | C | — | Synthesized vehicle spawn & drive |
-| `[ ]` | `G3.5` | Scenery damage states, permutations & attached light/FX markers | 2 | B | — | Variant & marker Screen-2 check |
+| `[x]` | `G3.5` | Scenery damage states, permutations & attached light/FX markers | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS, Screen-2 `BLG` clean; multi-map runtime in Wave 4 matrix) |
 | `[x]` | `G4.1` | Decode H1 `antr`, Reach/H4/H2A `jmad` & H2/H3 node skin maps | 1 | C | `b2ed4567`, `62baed02`, `932fb415` | Gate 1 PASS (`anim_codecs` `8/8` live H1/H2/H3/Reach/H4/H2A, H2/H3/Reach/Gen4 `animation_graphs` & skin flags; UE5 `SkeletalMesh` cook in `G4.2`) |
-| `[ ]` | `G4.2` | UE5 `SkeletalMesh` + `AnimSequence` import & `anims.lua` playback | 2 | C | — | Animated skeletal mesh Screen-2 shot |
+| `[x]` | `G4.2` | UE5 `SkeletalMesh` + `AnimSequence` import & `anims.lua` playback | 2 | C | `2e01b0a0`, `d57b07b8` | Gate 2 PASS (`test_import_skinned_anims` `8/8`, `test_anims.lua` ok, UE5 cook ok, `ConverterProofJudge` PASS, Screen-2 `BLG` `lua_errors=0`) |
 | `[ ]` | `G4.3` | Automated `blam-jmad` retargeting bridge to CU4 `jmad` payloads | 3 | C | — | `mjolnir jmad` roundtrip verification |
 | `[x]` | `G5.1` | Reach `rmgl` glass/refraction & `rmhg` hologram full channels | 1 | E | `0f4fe435`, `62baed02`, `c9f445f9`, `932fb415` | Gate 1 PASS (`ce_material_spec` `2/2`, `test_dual_path_ue5` `13/13`, `ir_and_regression` `10/10`, `M_CE_ReachGlass` + fallback; UE5 cook & Screen-2 `SWD` Gate 2) |
-| `[ ]` | `G5.2` | H4 & H2A `mat `/`mats` full channels + lightmap UV transforms | 2 | E | — | `z11_valhalla` & `ca_lockout` Screen-2 |
-| `[ ]` | `G5.3` | Reach/Gen 4 Dual-VMF HLSL decode & `atgf`/`fogg`/`cfxs`/`skya` | 2 | E | — | `0` HLSL errors + sky/fog Screen-2 |
-| `[ ]` | `G5.4` | Remaining H3 (`4,644`) & H2 (`34`) specialized shader options | 2 | E | — | All-MCC census delta drop |
+| `[x]` | `G5.2` | H4 & H2A `mat `/`mats` full channels + lightmap UV transforms | 2 | E | `bf0007d3`, `d57b07b8` | Gate 2 PASS (`wave2_shaders_vfx` `5/5` + `3/3`, UE5 default+trial compile & `cook.ps1` `0` errs, census H4/H2A `0` unhandled; `z11_valhalla`/`ca_lockout` in Wave 4 matrix) |
+| `[x]` | `G5.3` | Reach/Gen 4 Dual-VMF HLSL decode & `atgf`/`fogg`/`cfxs`/`skya` | 2 | E | `bf0007d3`, `d57b07b8` | Gate 2 PASS (`wave2_shaders_vfx` `5/5`, `0` HLSL/cook errs, `0` `soft_fade`/`SceneDepth`, `ConverterProofJudge` PASS) |
+| `[x]` | `G5.4` | Remaining H3 (`4,644`) & H2 (`34`) specialized shader options | 2 | E | `bf0007d3`, `d57b07b8` | Gate 2 PASS (all-MCC `151`-map census `0` failed, H3=`21` & H2=`9` template keys remaining, `cook.ps1` `0` errs, `ConverterProofJudge` PASS) |
 | `[x]` | `G5.5` | Multi-game `--remaster` 4-layer terrain splat & Reach/H4 tuning | 1 | E | `0f4fe435` | Gate 1 PASS (`test_remaster_auto` `14/14`, `test_dual_path_ue5` `13/13`; live Screen-2 `RVW` & `SWD` remaster Gate 2) |
-| `[ ]` | `G6.1` | H1 MCC, Reach, H4 & H2A audio extraction & cluster reverb | 2 | B | — | `UE4SS.log` `0 failed` audio loads |
-| `[ ]` | `G6.2` | Parametric UE5 Niagara templates (`effe`/`prt3`/`beam`/`cntl`/`ltvl`) | 2 | E | — | Waterfall/beam/spark VFX Screen-2 |
-| `[ ]` | `G7.1` | Extend `mjolnir sim load-staging` across all 6 MCC engines | 2 | D | — | 6-engine `verify-determinism` pass |
+| `[x]` | `G6.1` | H1 MCC, Reach, H4 & H2A audio extraction & cluster reverb | 2 | B | `3cffe1d0`, `d57b07b8`, `027690d7` | Gate 2 PASS (`h1_mcc_reader` `5/5`, `wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS, Screen-2 `BLG` `lua_errors=0`) |
+| `[x]` | `G6.2` | Parametric UE5 Niagara templates (`effe`/`prt3`/`beam`/`cntl`/`ltvl`) | 2 | E | `bf0007d3`, `d57b07b8`, `027690d7`, `cc3c4250` | Gate 2 PASS (`test_wave2_shaders_vfx` `3/3`, `test_niagara_fx.lua` ok, `ConverterProofJudge` PASS, Screen-2 `BLG` `17 placed / 0 failed`) |
+| `[x]` | `G7.1` | Extend `mjolnir sim load-staging` across all 6 MCC engines | 2 | D | `f7d57a6b`, `d57b07b8` | Gate 2 PASS (`blam-sim` `160`, `blam-cli` `83` + `sim_six_engines` `1`, `ConverterProofJudge` PASS) |
 | `[ ]` | `G7.2` | Live runtime state sync bridge (`blam-sim` <-> Campaign Evolved) | 3 | D | — | Live pipe snapshot parity check |
