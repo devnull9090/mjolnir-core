@@ -457,6 +457,13 @@ local function clearActors()
         end
         Current.niagaraHandles = nil
     end
+    if Teams and Teams.ZoneSets then
+        if Teams.ZoneSets.cleanup then pcall(Teams.ZoneSets.cleanup) end
+        Teams.ZoneSets._initLevel = nil
+    end
+    if Teams and Teams.Cinematics and Teams.Cinematics.stop then
+        pcall(Teams.Cinematics.stop)
+    end
     -- A dressing under way stops at its next step; a cleared world counts
     -- as dressed, so the watcher does not dress it again.
     Current.dressGen = Current.dressGen + 1
@@ -6614,6 +6621,16 @@ local function watch()
     every(250, "devices", function() if Teams.Devices and Current.furnished then Teams.Devices.tick() end end)
     every(250, "anims", function() if Teams.Anims and Current.furnished then Teams.Anims.tick(os.clock()) end end)
     every(500, "clusters", function() if Teams.Clusters then Teams.Clusters.tick() end end)
+    every(500, "zonesets", function()
+        if Teams.ZoneSets and Current.level then
+            if Teams.ZoneSets._initLevel ~= Current.level then
+                Teams.ZoneSets._initLevel = Current.level
+                pcall(Teams.ZoneSets.init, Current.level, { Log = Log, getWorld = getWorld, getPawn = getPawn })
+            end
+            pcall(Teams.ZoneSets.tick)
+        end
+    end)
+    every(33, "cinematics", function() if Teams.Cinematics then pcall(Teams.Cinematics.tick, 0.033) end end)
     -- A converted vehicle's own sounds (vehicle_sounds.lua).
     every(100, "vehicle sounds", function() if Teams.VehicleSounds then Teams.VehicleSounds.tick() end end)
     -- Health packs: new pack actors are reported as they are made
@@ -7711,6 +7728,12 @@ local function initialize()
     Teams.Devices.init({ Log = Log, Current = Current })
     Teams.Clusters = dofile(MOD_DIR .. "\\Scripts\\clusters.lua")
     Teams.Clusters.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, Current = Current })
+    Teams.ZoneSets = dofile(MOD_DIR .. "\\Scripts\\zonesets.lua")
+    Teams.Cinematics = dofile(MOD_DIR .. "\\Scripts\\cinematics.lua")
+    Teams.Cinematics.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, getPawn = getPawn, Current = Current })
+    MJOLNIR = MJOLNIR or {}
+    MJOLNIR.ZoneSets = Teams.ZoneSets
+    MJOLNIR.Cinematics = Teams.Cinematics
     Teams.Anims = dofile(MOD_DIR .. "\\Scripts\\anims.lua")
     Teams.Anims.init({
         Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,

@@ -162,7 +162,7 @@ export async function captureLiveSimSnapshot(callTool, opts = {}) {
   }
   const originWu = normVec3(opts.originWu ?? [0, 0, 0]);
   const code = buildSnapshotLua(originWu);
-  const raw = await callTool("game_eval_lua", { code });
+  const raw = await callTool("game_lua", { code });
   const text = extractResponseText(raw);
   const marker = "SIM_SYNC_SNAPSHOT:";
   const idx = text.lastIndexOf(marker);
@@ -193,7 +193,7 @@ export async function pushSimSyncCommands(callTool, commands, opts = {}) {
   }
   const originWu = normVec3(opts.originWu ?? [0, 0, 0]);
   const code = buildApplySyncCommandsLua(commands, originWu);
-  const raw = await callTool("game_eval_lua", { code });
+  const raw = await callTool("game_lua", { code });
   const text = extractResponseText(raw);
   const match = text.match(/SIM_SYNC_APPLIED:(\d+)/);
   return {

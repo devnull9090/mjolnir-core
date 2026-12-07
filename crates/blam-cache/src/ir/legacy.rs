@@ -13,11 +13,12 @@ use crate::ir::materials::{
     SelfIllumIr, TerrainBlendIr, TerrainLayerIr, TextureRef, WaterClassicIr,
 };
 use crate::ir::scene::{
-    AnimationAndDeviceIr, AnimationClipHintIr, AnimationNodeMapIr, AtmosphereExtIr,
-    AudioSummaryIr, BspClusterIr, BspIr, CoordinateContract, DecalSummaryIr, FogIr, FogKind,
-    LightingIr, LightmapEncoding, LumenBridgeHints, LumenLightHintIr, ModelIr, MpObjectFilterIr,
-    PcgScatterHint, PhysicsHintIr, PlacementSummaryIr, SkyIr, SoftCeilingIr, SunIr,
-    SurfaceMaterialHintIr, TriggerVolumeIr, VfxEmitterHintIr, WorldBounds,
+    AiSquadSummaryIr, AnimationAndDeviceIr, AnimationClipHintIr, AnimationNodeMapIr,
+    AtmosphereExtIr, AudioSummaryIr, BspClusterIr, BspIr, CinematicSummaryIr, CoordinateContract,
+    DecalSummaryIr, FogIr, FogKind, LightingIr, LightmapEncoding, LumenBridgeHints,
+    LumenLightHintIr, ModelIr, MpObjectFilterIr, PcgScatterHint, PhysicsHintIr,
+    PlacementSummaryIr, ScriptSummaryIr, SkyIr, SoftCeilingIr, SunIr, SurfaceMaterialHintIr,
+    TriggerVolumeIr, VfxEmitterHintIr, WorldBounds, ZoneSetIr,
 };
 use crate::ir::{RenderTargetMode, StagedLevelIr, IR_FILENAME, IR_SCHEMA_VERSION};
 use crate::Error;
@@ -1341,6 +1342,124 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         .and_then(|v| serde_json::from_value::<Vec<VfxEmitterHintIr>>(v.clone()).ok())
         .unwrap_or_default();
 
+    let ai_squads_json = read_optional_json(&dir.join("ai_squads.json"))?;
+    let ai_squads: Vec<AiSquadSummaryIr> = ai_squads_json
+        .as_ref()
+        .and_then(|v| v["squads"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|sq| {
+            let name = sq["name"].as_str()?.to_string();
+            Some(AiSquadSummaryIr {
+                name,
+                cell_count: sq["cell_count"].as_u64().unwrap_or(0) as usize,
+                initial_count: sq["initial_count"].as_u64().unwrap_or(0) as usize,
+                zone: sq["zone_name"]
+                    .as_str()
+                    .or_else(|| sq["zone"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                squad_group: sq["group_name"]
+                    .as_str()
+                    .or_else(|| sq["squad_group"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                character: sq["character_name"]
+                    .as_str()
+                    .or_else(|| sq["character"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                team: sq["team"].as_u64().unwrap_or(0) as u16,
+                spawn_point_count: sq["spawn_points"].as_array().map(Vec::len).unwrap_or(0),
+            })
+        })
+        .collect();
+
+    let zone_sets_json = read_optional_json(&dir.join("zone_sets.json"))?;
+    let zone_sets: Vec<ZoneSetIr> = zone_sets_json
+        .as_ref()
+        .and_then(|v| v["zone_sets"].as_array().or_else(|| v.as_array()))
+        .into_iter()
+        .flatten()
+        .filter_map(|z| {
+            let name = z["name"].as_str()?.to_string();
+            let bsp_indices: Vec<usize> = z["bsp_indices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_u64().map(|x| x as usize))
+                .collect();
+            let seam_indices: Vec<usize> = z["seam_indices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_u64().map(|x| x as usize))
+                .collect();
+            Some(ZoneSetIr {
+                name,
+                bsp_mask: z["bsp_mask"].as_u64().unwrap_or(0),
+                bsp_indices,
+                design_mask: z["design_mask"].as_u64().unwrap_or(0),
+                seam_indices,
+            })
+        })
+        .collect();
+
+    let scripts_rel = if dir.join("scripts.json").exists() {
+        Some("scripts.json")
+    } else if dir.join("scripts/scripts.json").exists() {
+        Some("scripts/scripts.json")
+    } else {
+        None
+    };
+    let scripts: Option<ScriptSummaryIr> = scripts_rel.and_then(|rel| {
+        let doc = read_optional_json(&dir.join(rel)).ok().flatten()?;
+        let source_engine = doc["engine"]
+            .as_str()
+            .or_else(|| manifest["source"].as_str())
+            .unwrap_or("unknown")
+            .to_string();
+        let script_count = doc["script_count"]
+            .as_u64()
+            .map(|n| n as usize)
+            .unwrap_or_else(|| doc["scripts"].as_array().map(Vec::len).unwrap_or(0));
+        let global_count = doc["global_count"]
+            .as_u64()
+            .map(|n| n as usize)
+            .unwrap_or_else(|| doc["globals"].as_array().map(Vec::len).unwrap_or(0));
+        let syntax_node_count = doc["syntax_node_count"].as_u64().unwrap_or(0) as usize;
+        let translated_hsc_path = dir
+            .join("translated.hsc")
+            .exists()
+            .then(|| "translated.hsc".to_string());
+        Some(ScriptSummaryIr {
+            source_engine,
+            script_count,
+            global_count,
+            syntax_node_count,
+            translated_hsc_path,
+            scripts_json_path: Some(rel.to_string()),
+        })
+    });
+
+    let cinematics: Option<CinematicSummaryIr> =
+        read_optional_json(&dir.join("cinematics.json"))?.map(|doc| {
+            let camera_point_count = doc["camera_points"].as_array().map(Vec::len).unwrap_or(0);
+            let recorded_animation_count =
+                doc["recorded_animations"].as_array().map(Vec::len).unwrap_or(0);
+            let cutscene_flag_count = doc["flags"].as_array().map(Vec::len).unwrap_or(0);
+            let has_cinematic_lighting = doc["lighting_refs"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty());
+            CinematicSummaryIr {
+                camera_point_count,
+                recorded_animation_count,
+                cutscene_flag_count,
+                has_cinematic_lighting,
+                cinematics_json_path: Some("cinematics.json".to_string()),
+            }
+        });
+
     Ok(StagedLevelIr {
         schema_version: IR_SCHEMA_VERSION,
         generator: concat!("blam-cache ir ", env!("CARGO_PKG_VERSION")).to_string(),
@@ -1369,13 +1488,72 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         soft_ceilings,
         mp_object_filters,
         animation_node_maps,
-        ai_squads: Vec::new(),
+        ai_squads,
         vfx_emitters,
-        zone_sets: Vec::new(),
-        scripts: None,
-        cinematics: None,
+        zone_sets,
+        scripts,
+        cinematics,
         notes,
     })
+}
+
+/// Write optional Wave 3 staging sidecars (`scripts.json`, `translated.hsc`,
+/// `ai_squads.json`, `cinematics.json`, `zone_sets.json`) when non-empty.
+pub(crate) fn write_wave3_sidecars(
+    dir: &Path,
+    scripts: Option<&crate::h1::script::ExtractedScriptDump>,
+    ai: Option<&crate::h1::scenario_ai::ScenarioAiDump>,
+    cinematics: Option<&crate::h1::cinematic::CinematicDump>,
+    zone_sets: Option<&Value>,
+) -> Result<(), Error> {
+    let write_pretty = |path: &Path, val: &Value| -> Result<(), Error> {
+        let s = serde_json::to_string_pretty(val).map_err(|e| Error::Format(e.to_string()))?;
+        std::fs::write(path, s + "\n").map_err(|e| Error::Io(path.to_path_buf(), e))
+    };
+
+    if let Some(sc) = scripts {
+        if !sc.scripts.is_empty()
+            || !sc.globals.is_empty()
+            || !sc.source_files.is_empty()
+            || sc.syntax_node_count > 0
+        {
+            let doc = serde_json::to_value(sc).map_err(|e| Error::Format(e.to_string()))?;
+            write_pretty(&dir.join("scripts.json"), &doc)?;
+            if !sc.hsc_source.is_empty() {
+                let p = dir.join("translated.hsc");
+                std::fs::write(&p, &sc.hsc_source).map_err(|e| Error::Io(p, e))?;
+            }
+        }
+    }
+    if let Some(ai_dump) = ai {
+        if !ai_dump.squads.is_empty()
+            || !ai_dump.zones.is_empty()
+            || !ai_dump.characters.is_empty()
+            || !ai_dump.objectives.is_empty()
+            || !ai_dump.point_sets.is_empty()
+        {
+            let doc = serde_json::to_value(ai_dump).map_err(|e| Error::Format(e.to_string()))?;
+            write_pretty(&dir.join("ai_squads.json"), &doc)?;
+        }
+    }
+    if let Some(cin) = cinematics {
+        if !cin.camera_points.is_empty()
+            || !cin.flags.is_empty()
+            || !cin.recorded_animations.is_empty()
+            || !cin.lighting_refs.is_empty()
+        {
+            let doc = serde_json::to_value(cin).map_err(|e| Error::Format(e.to_string()))?;
+            write_pretty(&dir.join("cinematics.json"), &doc)?;
+        }
+    }
+    if let Some(zs) = zone_sets {
+        let has_sets = zs["zone_sets"].as_array().is_some_and(|a| !a.is_empty())
+            || zs.as_array().is_some_and(|a| !a.is_empty());
+        if has_sets {
+            write_pretty(&dir.join("zone_sets.json"), zs)?;
+        }
+    }
+    Ok(())
 }
 
 /// Generate and write `stage_ir.json` into a staging directory without altering

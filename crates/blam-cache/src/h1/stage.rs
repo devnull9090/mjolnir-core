@@ -1379,6 +1379,18 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "notes": summary.notes,
     });
     write_json(&dir.join("manifest.json"), &manifest)?;
+    let zone_sets = json!({
+        "bsps": [{"index": 0, "tag_path": sbsp_name}],
+        "zone_sets": [{"index": 0, "name": "default", "bsp_mask": 1, "bsp_indices": [0], "design_mask": 0}],
+        "seams": [],
+    });
+    crate::ir::legacy::write_wave3_sidecars(
+        dir,
+        crate::h1::script::extract(&cache.map).as_ref(),
+        crate::h1::scenario_ai::extract(&cache.map).as_ref(),
+        crate::h1::cinematic::extract(&cache.map).as_ref(),
+        Some(&zone_sets),
+    )?;
     crate::ir::write_stage_ir(dir)?;
     Ok(summary)
 }

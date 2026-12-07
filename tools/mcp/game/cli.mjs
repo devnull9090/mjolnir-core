@@ -70,6 +70,7 @@ function resolve(name, args) {
     case "travel":  return ["game_travel", { map: args[0] }];
     case "shot":
     case "screenshot": return ["game_screenshot", args[1] ? { max_width: Number(args[1]) } : {}];
+    case "sim-sync": return ["game_sim_sync", parseArgs(args)];
     case "input":   return ["game_input", { steps: JSON.parse(args[0]), method: args[1] }];
     case "log":     return ["game_log", { lines: Number(args[0]) || 60, filter: args[1] }];
     default:        return [name, parseArgs(args)];

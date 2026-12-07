@@ -377,6 +377,10 @@ fn write_engine_fixture(dir: &Path, spec: &EngineFixtureSpec) {
             cell_count: 2,
             initial_count: 3,
             zone: Some("center_arena".to_string()),
+            squad_group: None,
+            character: None,
+            team: 1,
+            spawn_point_count: 1,
         }];
         std::fs::write(
             dir.join(ir::IR_FILENAME),

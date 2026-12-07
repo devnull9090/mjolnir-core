@@ -1424,6 +1424,46 @@ def staged_niagara_fx(placement, to_ue):
     return manifest if manifest.get("emitters") else None
 
 
+def staged_zone_sets(staging, to_ue):
+    """Build `zone_sets` streaming metadata in Unreal cm relative to canvas origin for zonesets.lua."""
+    doc = _read_optional_json(os.path.join(staging, "zone_sets.json"))
+    if not isinstance(doc, dict) or not (doc.get("zone_sets") or []):
+        return None
+    seams_out = []
+    for seam in (doc.get("seams") or []):
+        if not isinstance(seam, dict):
+            continue
+        item = dict(seam)
+        if "bounds_min_cm" not in item and "bounds_min" in item:
+            bmin = to_ue(item["bounds_min"])
+            bmax = to_ue(item["bounds_max"])
+            item["bounds_min_cm"] = [min(bmin[i], bmax[i]) for i in range(3)]
+            item["bounds_max_cm"] = [max(bmin[i], bmax[i]) for i in range(3)]
+        seams_out.append(item)
+    return {
+        "units": "ue_cm",
+        "bsps": doc.get("bsps") or [],
+        "zone_sets": doc.get("zone_sets") or [],
+        "seams": seams_out,
+        "initial_zone_set": doc.get("initial_zone_set", 0),
+    }
+
+
+def staged_cinematics(staging):
+    """Build `cinematics` runtime metadata for cinematics.lua."""
+    doc = _read_optional_json(os.path.join(staging, "cinematics.json"))
+    if not isinstance(doc, dict):
+        return None
+    if not any(doc.get(k) for k in ("camera_points", "flags", "recorded_animations", "lighting_refs")):
+        return None
+    return {
+        "camera_points": doc.get("camera_points") or [],
+        "flags": doc.get("flags") or [],
+        "recorded_animations": doc.get("recorded_animations") or [],
+        "lighting_refs": doc.get("lighting_refs") or [],
+    }
+
+
 def flare_decor(placement, texture_root, to_ue):
     """Decor entries for every lens flare on the lights placed objects carry."""
     from ce_material_spec import asset_name
@@ -3760,6 +3800,12 @@ def main():
     niagara = staged_niagara_fx(placement, to_ue)
     if niagara:
         level["niagara_fx"] = niagara
+    zone_sets = staged_zone_sets(a.staging, to_ue)
+    if zone_sets:
+        level["zone_sets"] = zone_sets
+    cinematics = staged_cinematics(a.staging)
+    if cinematics:
+        level["cinematics"] = cinematics
     if a.sounds:
         sound_root =f"/Game/MJOLNIR/Maps/{a.code.upper()}/Sounds" if a.code else f"/Game/MJOLNIR/Levels/{name}/Sounds"
         level["environment"]["sounds"] = ambient_sounds(a.sounds, sound_root, to_ue)

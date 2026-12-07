@@ -31,6 +31,7 @@ import net from "node:net";
 import path from "node:path";
 import process from "node:process";
 import { parseAck, toScript } from "./in_game_input.mjs";
+import { captureLiveSimSnapshot, pushSimSyncCommands } from "./sim_sync.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -1419,6 +1420,40 @@ define({
         await capture(MCC_PROCESS, width, "mcc"),
       ],
     };
+  },
+});
+
+define({
+  name: "game_sim_sync",
+  description:
+    "Capture a LiveWorldSnapshot (actors/machines/triggers in Halo wu + UE cm) from the running game or push SyncCommand updates via UE4SS.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      origin_wu: {
+        type: "array",
+        items: { type: "number" },
+        description: "Optional [x, y, z] world origin in Halo world units (default [0,0,0]).",
+      },
+      commands: {
+        type: "array",
+        description: "Optional SyncCommand list to apply inside UE5.",
+      },
+    },
+  },
+  async run(args) {
+    const running = await gameProcess();
+    if (!running) {
+      return { content: [{ type: "text", text: "the game is not running." }], isError: true };
+    }
+    const callFn = async (name, params) => callTool(name, params);
+    const originWu = Array.isArray(args.origin_wu) && args.origin_wu.length === 3 ? args.origin_wu : [0, 0, 0];
+    if (Array.isArray(args.commands) && args.commands.length > 0) {
+      const pushRes = await pushSimSyncCommands(callFn, args.commands, { originWu });
+      return text(JSON.stringify(pushRes, null, 2));
+    }
+    const snapshot = await captureLiveSimSnapshot(callFn, { originWu });
+    return text(JSON.stringify(snapshot, null, 2));
   },
 });
 

@@ -176,6 +176,12 @@ eq(backStep.to_zone, 0, "tick returns to zone 0")
 eq(ZoneSets.state().transitions, 2, "transition count is 2")
 listEq(ZoneSets.state().activeBsps, { 0, 1 }, "state activeBsps back to {0, 1}")
 
+-- Activate zone by name via ZoneSets.activate (used by SwitchZoneSet).
+local actDiff = assert(ZoneSets.activate("zone_b"))
+eq(ZoneSets.state().activeZone, 1, "activate('zone_b') sets zone 1")
+listEq(actDiff.load, { 2 }, "activate('zone_b') loads BSP 2")
+listEq(ZoneSets.state().activeBsps, { 1, 2 }, "activate('zone_b') activeBsps {1, 2}")
+
 -- Cleanup unloads remaining active BSPs and resets state.
 ZoneSets.cleanup()
 eq(ZoneSets.state().initialized, false, "cleanup resets initialized")

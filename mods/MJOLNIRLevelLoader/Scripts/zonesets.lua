@@ -328,6 +328,27 @@ function ZoneSets.applyZoneSet(zoneIdx, graphOpt, ctxOpt)
     return diff
 end
 
+--- Activates a zone set by numeric index or zone name.
+function ZoneSets.activate(zoneNameOrIdx, graphOpt, ctxOpt)
+    if type(zoneNameOrIdx) == "number" then
+        return ZoneSets.applyZoneSet(zoneNameOrIdx, graphOpt, ctxOpt)
+    end
+    if type(zoneNameOrIdx) ~= "string" or zoneNameOrIdx == "" then
+        return nil
+    end
+    local graph = graphOpt or runtime.graph
+    if type(graph) ~= "table" or type(graph.zone_sets) ~= "table" then
+        return nil
+    end
+    for i, z in ipairs(graph.zone_sets) do
+        if type(z) == "table" and z.name == zoneNameOrIdx then
+            local idx = (z.index ~= nil) and z.index or i
+            return ZoneSets.applyZoneSet(idx, graph, ctxOpt)
+        end
+    end
+    return nil
+end
+
 --- Steps the player position against the active zone graph, applying any
 --- triggered seam transition and returning the transition table (or nil).
 function ZoneSets.stepPlayer(playerPos, graphOpt, originOpt)

@@ -306,6 +306,16 @@ pub struct LevelFile {
     /// MJOLNIRLevelLoader's niagara_fx.lua spawns; opaque to the bake.
     #[serde(default)]
     pub niagara_fx: Option<serde_json::Value>,
+    /// Multi-BSP zone-set masks & seam streaming volumes
+    /// (tools/level/gen_ce_level.py `staged_zone_sets`), which
+    /// MJOLNIRLevelLoader's zonesets.lua evaluates; opaque to the bake.
+    #[serde(default)]
+    pub zone_sets: Option<serde_json::Value>,
+    /// Cutscene camera points, flags & recorded animations
+    /// (tools/level/gen_ce_level.py `staged_cinematics`), which
+    /// MJOLNIRLevelLoader's cinematics.lua drives; opaque to the bake.
+    #[serde(default)]
+    pub cinematics: Option<serde_json::Value>,
     /// The game's grass, tufts and stones on the map's ground
     /// (tools/level/scatter_foliage.py), which the loader spawns; opaque to
     /// the bake.
@@ -545,6 +555,11 @@ pub struct InstancePathfinding {
     /// Water too deep to walk in, from the level's baked Fluid Flux states.
     #[serde(default)]
     pub water: Option<PathfindingWater>,
+    /// Optional path (relative to level file) to extracted `ImportedPathfinding` JSON.
+    /// When present and non-empty, imports original BSP sectors/links/hints directly
+    /// before falling back to regenerated geometry pathfinding.
+    #[serde(default)]
+    pub original_pathfinding: Option<PathBuf>,
 }
 
 /// Standing and running water an AI must not walk into, from the level's
@@ -3380,6 +3395,34 @@ impl Baker {
     /// cloned from such an object with its child blocks. Every other ref (the
     /// shell's, and objects that are not instances) becomes none: the sectors
     /// they named are gone.
+    fn shell_pathfinding(&mut self, bsp: usize, pf: &blam_sbsp::pathfinding::Pathfinding) -> Result<()> {
+        use blockedit::NestedReplace;
+        let pfp = format!("ai pathfinding data[{bsp}]");
+        let refs_bytes: Vec<u8> = pf.refs.iter().flat_map(|r| r.to_le_bytes()).collect();
+        let table = |name: &str, count: usize, elements: Vec<u8>| NestedReplace {
+            path: format!("{pfp}.{name}"),
+            count: count as u32,
+            elements,
+            wrappers: None,
+        };
+        let edits = vec![
+            table("sectors", pf.sectors.len(), pf.sectors_bytes()),
+            table("links", pf.links.len(), pf.links_bytes()),
+            table("bsp2d refs", pf.refs.len(), refs_bytes),
+            table("bsp2d nodes", 0, Vec::new()),
+            table("vertices", pf.vertices.len(), pf.vertices_bytes()),
+            table("pathfinding hints", pf.hints.len(), pf.hints_bytes()),
+        ];
+        self.file = blockedit::replace_nested(&self.file, &edits)?;
+        println!(
+            "  path    bsp {bsp}: imported {} sector(s), {} link(s), {} hint(s) from original pathfinding",
+            pf.sectors.len(),
+            pf.links.len(),
+            pf.hints.len()
+        );
+        Ok(())
+    }
+
     fn instance_pathfinding(&mut self, bsp: usize, ground: &Ground) -> Result<()> {
         use blockedit::{element_with_wrapper, NestedReplace};
         let Ground { instances, mesh, pf, refs, .. } = ground;
@@ -4772,21 +4815,57 @@ fn bake(a: BakeArgs) -> Result<()> {
     }
     if let Some(cfg) = &level.blam.pathfinding {
         let canvas_bsp = level_bsp.context("pathfinding: name the level's BSP with single_bsp or active_bsps")?;
-        if ground.is_none() {
-            // A level on a canvas BSP as it ships: nothing to change in the
-            // BSP, so only instances that are static already.
-            if cfg.instances == PathfindingInstances::Ground {
-                bail!("pathfinding: instances \"ground\" changes the BSP, so it needs --bsp {canvas_bsp}=<payload>");
-            }
-            let payload = a
-                .pathfinding_bsp
-                .as_ref()
-                .with_context(|| format!("pathfinding: --bsp {canvas_bsp}=<payload> or --pathfinding-bsp <payload> is needed"))?;
-            let sbsp = std::fs::read(payload).with_context(|| format!("cannot read BSP payload {}", payload.display()))?;
-            ground = Some(generate_ground(cfg, &sbsp, level_dir)?);
-        }
         let bsp = if level.blam.single_bsp.is_some() { 0 } else { canvas_bsp };
-        baker.instance_pathfinding(bsp, ground.as_ref().expect("generated"))?;
+        let mut imported_pf: Option<blam_sbsp::pathfinding::Pathfinding> = None;
+        if let Some(rel_pf) = &cfg.original_pathfinding {
+            let pf_path = if rel_pf.is_absolute() {
+                rel_pf.clone()
+            } else {
+                level_dir.join(rel_pf)
+            };
+            if pf_path.exists() {
+                let raw = std::fs::read(&pf_path)
+                    .with_context(|| format!("cannot read original pathfinding {}", pf_path.display()))?;
+                let orig: blam_sbsp::pathfinding::ImportedPathfinding = serde_json::from_slice(&raw)
+                    .with_context(|| format!("invalid ImportedPathfinding JSON in {}", pf_path.display()))?;
+                let payload = a
+                    .bsps
+                    .iter()
+                    .filter_map(|s| s.split_once('='))
+                    .find(|(i, _)| i.parse::<usize>().ok() == Some(canvas_bsp))
+                    .map(|(_, p)| std::path::PathBuf::from(p))
+                    .or_else(|| a.pathfinding_bsp.clone());
+                if let Some(p) = payload {
+                    let sbsp = std::fs::read(&p)
+                        .with_context(|| format!("cannot read BSP payload {}", p.display()))?;
+                    let shell = blam_sbsp::pathfinding::shell_collision(&sbsp)
+                        .map_err(|e| anyhow::anyhow!("pathfinding: {e}"))?;
+                    let (pf, used_orig) = blam_sbsp::pathfinding::build_or_import_pathfinding(&shell, Some(&orig))
+                        .map_err(|e| anyhow::anyhow!("pathfinding: {e}"))?;
+                    if used_orig {
+                        imported_pf = Some(pf);
+                    }
+                }
+            }
+        }
+        if let Some(pf) = imported_pf {
+            baker.shell_pathfinding(bsp, &pf)?;
+        } else {
+            if ground.is_none() {
+                // A level on a canvas BSP as it ships: nothing to change in the
+                // BSP, so only instances that are static already.
+                if cfg.instances == PathfindingInstances::Ground {
+                    bail!("pathfinding: instances \"ground\" changes the BSP, so it needs --bsp {canvas_bsp}=<payload>");
+                }
+                let payload = a
+                    .pathfinding_bsp
+                    .as_ref()
+                    .with_context(|| format!("pathfinding: --bsp {canvas_bsp}=<payload> or --pathfinding-bsp <payload> is needed"))?;
+                let sbsp = std::fs::read(payload).with_context(|| format!("cannot read BSP payload {}", payload.display()))?;
+                ground = Some(generate_ground(cfg, &sbsp, level_dir)?);
+            }
+            baker.instance_pathfinding(bsp, ground.as_ref().expect("generated"))?;
+        }
     }
     if let (Some(b), Some(ix)) = (&level.blam.bots, &bots) {
         // The bots walk the BSP the level plays on: its `--bsp` payload.
@@ -5929,13 +6008,35 @@ mod tests {
             "niagara_fx": {
                 "emitters": [{"id": "steam_0", "template": "NS_CE_Steam", "position_cm": [0, 0, 100]}]
             },
-            "blam": {"map_variant": true}
+            "zone_sets": {
+                "zone_sets": [{"index": 0, "name": "default", "bsp_mask": 3, "bsp_indices": [0, 1]}],
+                "seams": []
+            },
+            "cinematics": {
+                "camera_points": [{"index": 0, "name": "intro_cam", "position": [0, 0, 1], "fov_deg": 78.0}]
+            },
+            "blam": {
+                "map_variant": true,
+                "active_bsps": [0, 1],
+                "pathfinding": {
+                    "instances": "static",
+                    "original_pathfinding": "imported_pf.json"
+                }
+            }
         }))
         .unwrap();
         validate_level(&level).unwrap();
         assert!(level.cluster_graph.is_some());
         assert!(level.skinned_anims.is_some());
         assert!(level.niagara_fx.is_some());
+        assert!(level.zone_sets.is_some());
+        assert!(level.cinematics.is_some());
+        assert_eq!(level.blam.active_bsps, vec![0, 1]);
+        assert!(level.blam.single_bsp.is_none());
+        assert_eq!(
+            level.blam.pathfinding.as_ref().and_then(|p| p.original_pathfinding.as_ref()).map(|p| p.to_str().unwrap()),
+            Some("imported_pf.json")
+        );
         assert_eq!(level.kill_volumes.as_ref().unwrap().as_array().unwrap().len(), 1);
         assert_eq!(level.soft_ceilings.as_ref().unwrap().as_array().unwrap().len(), 1);
     }

@@ -63,7 +63,7 @@ test("buildSnapshotLua & captureLiveSimSnapshot parse UE4SS snapshot with CM con
 
   const snap = await captureLiveSimSnapshot(mockCallTool, { originWu: [1, 2, 0] });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].name, "game_eval_lua");
+  assert.equal(calls[0].name, "game_lua");
   assert.match(calls[0].args.code, /FindAllOf/);
   assert.match(buildSnapshotLua([1, 2, 0]), /SIM_SYNC_SNAPSHOT:/);
 
@@ -112,7 +112,7 @@ test("buildApplySyncCommandsLua & pushSimSyncCommands dispatch structured comman
   assert.match(lua, /ZoneSets\.activate\("bsp_02"\)/);
 
   const mockCallTool = async (name, args) => {
-    assert.equal(name, "game_eval_lua");
+    assert.equal(name, "game_lua");
     assert.ok(args.code.includes("SIM_SYNC_APPLIED:"));
     return { content: [{ text: "SIM_SYNC_APPLIED:4" }] };
   };
