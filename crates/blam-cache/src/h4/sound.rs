@@ -675,7 +675,12 @@ pub fn parse_bnk_hirc_and_media(bnk: &[u8]) -> Result<BnkContents, Error> {
                         4 if obody.len() >= 4 => {
                             let mut aids = Vec::new();
                             let u32_cnt = u32_at(obody, 0).unwrap_or(0) as usize;
-                            if u32_cnt > 0 && 4 + u32_cnt * 4 <= obody.len() {
+                            if u32_cnt > 0
+                                && u32_cnt
+                                    .checked_mul(4)
+                                    .and_then(|n| n.checked_add(4))
+                                    .is_some_and(|n| n <= obody.len())
+                            {
                                 for i in 0..u32_cnt {
                                     if let Some(a) = u32_at(obody, 4 + i * 4) {
                                         aids.push(a);
@@ -737,11 +742,67 @@ pub fn parse_bnk_hirc_and_media(bnk: &[u8]) -> Result<BnkContents, Error> {
     Ok(out)
 }
 
-/// Decode a Wwise `.wem` RIFF container (`0x0001` / `0xFFFE` PCM/float and `0x0011` /
-/// `0x0002` IMA/Xbox ADPCM) into standard 16-bit PCM RIFF/WAVE `.wav` bytes.
-///
-/// Returns `Error::Unsupported` for `0xFFFF` Wwise Vorbis streams whose stripped headers
-/// require external packed aoTuV codebooks.
+fn decode_wwise_vorbis_to_wav(wem: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut last_err = None;
+    for use_aotuv in [true, false] {
+        for inline in [false, true] {
+            let cb = if use_aotuv {
+                ww2ogg::CodebookLibrary::aotuv_codebooks()
+            } else {
+                ww2ogg::CodebookLibrary::default_codebooks()
+            };
+            let Ok(cb) = cb else { continue };
+            let built = ww2ogg::WwiseRiffVorbis::builder(std::io::Cursor::new(wem), cb)
+                .inline_codebooks(inline)
+                .build();
+            let Ok(mut conv) = built else { continue };
+            let mut ogg_buf = Vec::new();
+            if let Err(e) = conv.generate_ogg(&mut ogg_buf) {
+                last_err = Some(format!("ww2ogg generate_ogg: {e}"));
+                continue;
+            }
+            let Ok(mut rdr) =
+                lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(&ogg_buf))
+            else {
+                last_err = Some("lewton invalid Vorbis header".into());
+                continue;
+            };
+            let sr = rdr.ident_hdr.audio_sample_rate;
+            let ch = u16::from(rdr.ident_hdr.audio_channels);
+            if sr == 0 || ch == 0 {
+                continue;
+            }
+            let mut pcm: Vec<i16> = Vec::new();
+            let mut ok = true;
+            loop {
+                match rdr.read_dec_packet_itl() {
+                    Ok(Some(pkt)) => {
+                        pcm.extend_from_slice(&pkt);
+                        if pcm.len() > 32 * 1024 * 1024 {
+                            break;
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        last_err = Some(format!("lewton vorbis decode: {e}"));
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok && !pcm.is_empty() {
+                return encode_wav_pcm16(sr, ch, &pcm);
+            }
+        }
+    }
+    Err(Error::Unsupported(last_err.unwrap_or_else(|| {
+        "Wwise Vorbis (0xFFFF) decode failed across standard and aoTuV codebooks".into()
+    })))
+}
+
+/// Decode a Wwise `.wem` RIFF container (`0x0001` / `0xFFFE` PCM/float, `0x0011` /
+/// `0x0002` IMA/Xbox ADPCM, and `0xFFFF` Wwise Vorbis via embedded `ww2ogg` codebooks
+/// + pure-Rust `lewton`) into standard 16-bit PCM RIFF/WAVE `.wav` bytes.
 pub fn decode_wem_to_wav(wem: &[u8]) -> Result<Vec<u8>, Error> {
     if wem.len() < 12 || &wem[0..4] != b"RIFF" || &wem[8..12] != b"WAVE" {
         return Err(Error::Format("not a RIFF/WAVE .wem buffer".into()));
@@ -776,9 +837,7 @@ pub fn decode_wem_to_wav(wem: &[u8]) -> Result<Vec<u8>, Error> {
             && u16::from_le_bytes([fmt[24], fmt[25]]) == 3);
 
     match wformat {
-        0xFFFF => Err(Error::Unsupported(
-            "Wwise Vorbis (0xFFFF) requires external codebook decode".into(),
-        )),
+        0xFFFF => decode_wwise_vorbis_to_wav(wem),
         0x0001 | 0x0003 | 0xFFFE => {
             let pcm16: Vec<i16> = if is_ieee_float && bits_per_sample == 32 {
                 data.chunks_exact(4)
@@ -894,16 +953,25 @@ fn collect_gen4_pcks(map_path: Option<&Path>) -> PckIndex {
     index
 }
 
-fn read_pck_slice(files: &[PathBuf], file_idx: usize, offset: u64, size: u32) -> Option<Vec<u8>> {
-    let path = files.get(file_idx)?;
-    let mut f = File::open(path).ok()?;
+const MAX_WEM_SLICE_BYTES: usize = 64 * 1024 * 1024;
+
+fn read_pck_slice_from_file(f: &mut File, offset: u64, size: u32) -> Option<Vec<u8>> {
+    let sz = size as usize;
+    if sz == 0 || sz > MAX_WEM_SLICE_BYTES {
+        return None;
+    }
+    let end = offset.checked_add(u64::from(size))?;
+    let file_len = f.metadata().ok()?.len();
+    if end > file_len {
+        return None;
+    }
     f.seek(SeekFrom::Start(offset)).ok()?;
-    let mut buf = vec![0u8; size as usize];
+    let mut buf = vec![0u8; sz];
     f.read_exact(&mut buf).ok()?;
     Some(buf)
 }
 
-/// Extract & decode available Gen 4 Wwise PCM/ADPCM `.wem` audio payloads from sibling
+/// Extract & decode Gen 4 Wwise PCM/ADPCM/Vorbis `.wem` audio payloads from sibling
 /// MCC `.pck` packs into `<out_dir>/sounds/`, pruning missing un-decoded paths from
 /// `manifest.sounds[..].files` so `build_ce_sounds.py` imports cleanly with zero missing-file errors.
 pub fn stage_gen4_audio_files(
@@ -917,6 +985,7 @@ pub fn stage_gen4_audio_files(
         pck_files_opened: pck.files.len(),
         ..Default::default()
     };
+    let mut open_pcks: Vec<Option<File>> = pck.files.iter().map(|p| File::open(p).ok()).collect();
 
     let sounds_dir = out_dir.join("sounds");
     let mut parsed_banks: HashMap<u32, (Vec<u8>, BnkContents)> = HashMap::new();
@@ -931,10 +1000,12 @@ pub fn stage_gen4_audio_files(
     // Limit bank parses to at most the map's soundbanks plus general SFX banks.
     for bank_id in needed_bank_ids {
         if let Some(&(fidx, off, sz)) = pck.banks.get(&bank_id) {
-            if let Some(bk_bytes) = read_pck_slice(&pck.files, fidx, off, sz) {
-                if let Ok(parsed) = parse_bnk_hirc_and_media(&bk_bytes) {
-                    parsed_banks.insert(bank_id, (bk_bytes, parsed));
-                    stats.matched_banks += 1;
+            if let Some(Some(f)) = open_pcks.get_mut(fidx) {
+                if let Some(bk_bytes) = read_pck_slice_from_file(f, off, sz) {
+                    if let Ok(parsed) = parse_bnk_hirc_and_media(&bk_bytes) {
+                        parsed_banks.insert(bank_id, (bk_bytes, parsed));
+                        stats.matched_banks += 1;
+                    }
                 }
             }
         }
@@ -973,11 +1044,14 @@ pub fn stage_gen4_audio_files(
         }
     }
 
+    let mut failed_media: HashSet<u32> = HashSet::new();
+    let mut decoded_media: HashMap<u32, String> = HashMap::new();
+
     for snd_key in priority_paths {
         let Some(sp) = manifest.sounds.get_mut(&snd_key) else {
             continue;
         };
-        if stats.decoded_wavs >= MAX_WAVS_PER_MAP || sp.wwise_short_id == 0 {
+        if sp.wwise_short_id == 0 {
             sp.files.clear();
             continue;
         }
@@ -989,10 +1063,20 @@ pub fn stage_gen4_audio_files(
                     continue;
                 };
                 for (mid, _stype) in bnk.media_for_event(sp.wwise_short_id) {
+                    if let Some(existing) = decoded_media.get(&mid) {
+                        decoded_rel = Some(existing.clone());
+                        break 'outer;
+                    }
+                    if stats.decoded_wavs >= MAX_WAVS_PER_MAP || failed_media.contains(&mid) {
+                        continue;
+                    }
                     let wem_blob = if let Some(&(off, len)) = bnk.media_slices.get(&mid) {
                         bk_bytes.get(off..off + len).map(|s| s.to_vec())
                     } else if let Some(&(fidx, off, sz)) = pck.streams.get(&mid) {
-                        read_pck_slice(&pck.files, fidx, off, sz)
+                        open_pcks
+                            .get_mut(fidx)
+                            .and_then(|o| o.as_mut())
+                            .and_then(|f| read_pck_slice_from_file(f, off, sz))
                     } else {
                         None
                     };
@@ -1005,14 +1089,18 @@ pub fn stage_gen4_audio_files(
                                 && std::fs::write(out_dir.join(&rel), &wav).is_ok()
                             {
                                 stats.decoded_wavs += 1;
+                                decoded_media.insert(mid, rel.clone());
                                 decoded_rel = Some(rel);
                                 break 'outer;
                             }
                         }
                         Err(Error::Unsupported(_)) => {
+                            failed_media.insert(mid);
                             stats.skipped_vorbis += 1;
                         }
-                        Err(_) => {}
+                        Err(_) => {
+                            failed_media.insert(mid);
+                        }
                     }
                 }
             }
@@ -1119,9 +1207,57 @@ mod tests {
         assert_eq!(u16::from_le_bytes([wav[20], wav[21]]), 1); // standard PCM
         assert_eq!(&wav[44..], &[120i16, -240, 360, -480].into_iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<_>>()[..]);
 
-        // 0xFFFF Wwise Vorbis returns clean Unsupported error
-        let mut vorb = fake_wem_pcm16(48000, 1, &[0, 0], false);
-        vorb[20..22].copy_from_slice(&0xFFFFu16.to_le_bytes());
-        assert!(matches!(decode_wem_to_wav(&vorb), Err(Error::Unsupported(_))));
+        // Truncated/corrupt 0xFFFF Wwise Vorbis returns clean Unsupported error without panicking,
+        // and out-of-bounds/oversized PCK slices are rejected before allocation.
+        let mut bad_vorb = fake_wem_pcm16(48000, 1, &[0, 0], false);
+        bad_vorb[20..22].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        assert!(matches!(decode_wem_to_wav(&bad_vorb), Err(Error::Unsupported(_))));
+
+        let tmp_pck = std::env::temp_dir().join("blam_cache_pck_bounds_test.bin");
+        std::fs::write(&tmp_pck, &[1u8; 16]).unwrap();
+        let mut f = File::open(&tmp_pck).unwrap();
+        assert!(read_pck_slice_from_file(&mut f, 8, 16).is_none());
+        assert!(read_pck_slice_from_file(&mut f, u64::MAX - 4, 8).is_none());
+        assert!(read_pck_slice_from_file(&mut f, 0, (MAX_WEM_SLICE_BYTES + 1) as u32).is_none());
+        assert_eq!(read_pck_slice_from_file(&mut f, 4, 4).unwrap().len(), 4);
+        let _ = std::fs::remove_file(&tmp_pck);
+    }
+
+    #[test]
+    fn optional_live_gen4_mcc_decodes_wwise_vorbis_pck_streams() {
+        let pck_path = Path::new(
+            r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\halo4\sound\pc\sfxbank.pck",
+        );
+        if !pck_path.is_file() {
+            return;
+        }
+        let mut f = File::open(pck_path).unwrap();
+        let mut hdr = [0u8; 0x1C];
+        f.read_exact(&mut hdr).unwrap();
+        let hdr_sz = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
+        f.seek(SeekFrom::Start(0)).unwrap();
+        let mut toc_buf = vec![0u8; (hdr_sz + 8).min(32 * 1024 * 1024)];
+        f.read_exact(&mut toc_buf).unwrap();
+        let toc = parse_akpk_toc(&toc_buf).unwrap();
+        let mut decoded_vorbis = 0usize;
+        for b in toc.banks.iter().take(15) {
+            let Some(off) = b.byte_offset() else { continue };
+            let Some(bk) = read_pck_slice_from_file(&mut f, off, b.size) else { continue };
+            let Ok(parsed) = parse_bnk_hirc_and_media(&bk) else { continue };
+            for &(moff, mlen) in parsed.media_slices.values() {
+                if let Some(wem) = bk.get(moff..moff + mlen) {
+                    if wem.len() >= 22 && u16::from_le_bytes([wem[20], wem[21]]) == 0xFFFF {
+                        let wav = decode_wem_to_wav(wem).expect("decode live H4 0xFFFF WEM");
+                        assert_eq!(&wav[0..4], b"RIFF");
+                        assert!(wav.len() > 44);
+                        decoded_vorbis += 1;
+                        if decoded_vorbis >= 3 {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(decoded_vorbis >= 1, "expected at least one decoded live 0xFFFF WEM");
     }
 }

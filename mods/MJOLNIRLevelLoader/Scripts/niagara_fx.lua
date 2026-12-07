@@ -122,9 +122,20 @@ function NiagaraFx.validateSpec(spec)
     return true, nil
 end
 
+local function toFName(name)
+    if FName ~= nil then
+        local ok, res = pcall(FName, name)
+        if ok and res ~= nil then
+            return res
+        end
+    end
+    return name
+end
+
 --- Apply scalar, linear color, and vector parameters onto a spawned Niagara component.
 function NiagaraFx.applyParameters(component, params, scale)
     if not component or type(params) ~= "table" then return 0 end
+    if component.IsValid and not component:IsValid() then return 0 end
     local applied = 0
 
     local floatKeys = {
@@ -137,25 +148,28 @@ function NiagaraFx.applyParameters(component, params, scale)
     for _, item in ipairs(floatKeys) do
         local v = params[item.key]
         if isFinite(v) and component.SetVariableFloat then
-            component:SetVariableFloat(item.user, clamp(v, item.lo, item.hi))
-            applied = applied + 1
+            local val = clamp(v, item.lo, item.hi)
+            local ok = pcall(function() component:SetVariableFloat(toFName(item.user), val) end)
+            if ok then applied = applied + 1 end
         end
     end
 
     if type(params.Color) == "table" and #params.Color >= 3 and component.SetVariableLinearColor then
         local c = params.Color
-        component:SetVariableLinearColor("User.Color", {
+        local rgba = {
             R = clamp(c[1], 0.0, 100.0),
             G = clamp(c[2], 0.0, 100.0),
             B = clamp(c[3], 0.0, 100.0),
             A = clamp(c[4] or 1.0, 0.0, 1.0),
-        })
-        applied = applied + 1
+        }
+        local ok = pcall(function() component:SetVariableLinearColor(toFName("User.Color"), rgba) end)
+        if ok then applied = applied + 1 end
     end
 
     if scale ~= nil and isVec3(scale) and component.SetVariableVec3 then
-        component:SetVariableVec3("User.Scale", toVecTable(scale))
-        applied = applied + 1
+        local svec = toVecTable(scale)
+        local ok = pcall(function() component:SetVariableVec3(toFName("User.Scale"), svec) end)
+        if ok then applied = applied + 1 end
     end
 
     return applied
@@ -222,8 +236,8 @@ function NiagaraFx.spawnEmitters(world, specs, api)
                     else
                         local rot = toRotTable(spec.rotation_deg or spec.rotation)
                         local scale = spec.scale and toVecTable(spec.scale) or { X = 1.0, Y = 1.0, Z = 1.0 }
-                        local comp = api.SpawnSystemAtLocation(world, system, pos, rot, scale, true, true)
-                        if comp then
+                        local comp = api.SpawnSystemAtLocation(world, system, pos, rot, scale, false, true)
+                        if comp and (not comp.IsValid or comp:IsValid()) then
                             NiagaraFx.applyParameters(comp, spec.params, scale)
                             out.spawned[#out.spawned + 1] = {
                                 id = spec.id or ("emitter_" .. i),

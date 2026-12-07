@@ -283,8 +283,26 @@ Wave 6 closed all five remaining deep-parity backlog items on branch `work/conve
   - `cargo test --release -p blam-cache -p blam-cli -p blam-sim` (`114/114` lib unit tests + all integration crates passed, `0` failures); Python unit suites (`70/70` + `22/22` `OK`); `lua tools/tests/test_niagara_fx.lua` (`ok`); `cook.ps1` (`0` shader compiler errors).
   - Live Screen-2 (`1280x720`, `lua_errors=0`, `0` missing `/Game/MJOLNIR/VFX/NS_CE_*` log entries, clean `quit`): `L2A` (natural matte mountain horizon + frosted walls), `V4H` (natural terrain/rocks/sky + 9 WAVs), `BLG` (remaster sand/cliffs/rocks/decals intact).
 
+### Wave 7 Final Sign-Off (Wwise Vorbis, Gen 4 Water/Skybox/VFX & 6-Era Verification)
+
+Wave 7 closed the remaining audio/visual/runtime polish items on branch `work/converter_audit_batch6`:
+
+- **Gen 4 Wwise Vorbis (`0xFFFF`) Decoding & Bounds Hardening (`crates/blam-cache/Cargo.toml`, `h4/sound.rs`, `h4/stage.rs`)**:
+  - Added pure-Rust `ww2ogg` (`0.1`, embedded `aoTuV` + standard codebooks) and `lewton` (`0.10`) to decode `0xFFFF` Wwise Vorbis `.wem` streams -> Ogg -> 16-bit PCM WAV alongside `0x0001`/`0xFFFE`/`0x0003`/`0x0011`/`0x0002`, with checked HIRC Action bounds (`checked_mul`/`checked_add`), 64 MiB + file metadata size pre-check in `read_pck_slice_from_file`, and cached open `.pck` file handles.
+  - Verified both live unit test (`optional_live_gen4_mcc_decodes_wwise_vorbis_pck_streams`) and full map conversion: **`V4H`** (`256` WAVs decoded, `0` Wwise Vorbis skipped, `256` UE5 `SoundWave`s imported) and **`L2A`** (`256` WAVs decoded, `0` Wwise Vorbis skipped, `256` UE5 `SoundWave`s imported).
+- **Gen 4 Water (`V4H`) & Additive Skybox Cloud Cards (`L2A`) (`h4/stage.rs`, `tools/level/ce_material_spec.py`, `tools/level/test_ce_material_spec.py`)**:
+  - Synthesizes a seamless 128x128 tangent-space normal map (`__gen4_water_ripple.png`) for Gen 4 `swat` water lacking bump maps, populates rich `h3_water` + `h3_scrolls` (`u: [1.0, rate], v: [1.0, rate]`), and falls back to `T_CE_WhiteCube` with sky-tinted `ReflTint` + `SunDir`/`SkyTint` defaults so `V4H` water surfaces route cleanly through `M_CE_H3Water` with shoreline foam and ripples.
+  - Detects flat opaque alpha (`alpha >= 250`) on dark Gen 4 skybox cards (`fogpod_dark`, `cloudscroll`) via `png_alpha_is_flat` and promotes them to Additive blending (`framebuffer_blend_function = 3` / `M_CE_TransparentAddTwoSided`), eliminating `L2A`'s opaque black upper-left sky corner.
+- **World-Placed Niagara VFX Emitters & UE4SS `FName` Fix (`h4/stage.rs`, `mods/MJOLNIRLevelLoader/Scripts/niagara_fx.lua`, `main.lua`, `tools/tests/test_niagara_fx.lua`)**:
+  - Emits world-placed `vfx_descriptors` (`"world_placed": true`) from Gen 4 placed attachment blocks (`effe`/`prt3`/`beam`/`cntl`/`ltvl`) and iconic props (`man_cannon` -> `NS_CE_TeleporterBeam`, `fw_power_core`/`fusion_coil` -> `NS_CE_Sparks`, `waterfall` -> `NS_CE_Waterfall`): **`V4H`** staged `40` world-placed descriptors (`32` spawned, `0` skipped live), **`L2A`** staged `30` world-placed descriptors (`25` spawned, `0` skipped live).
+  - Fixed UE4SS crash (`0x70` access violation in `SetVariableFloat` because `type(FName) ~= "function"` on UE4SS's callable userdata/table) using `pcall(FName, name)` + `IsValid()` / `pcall` guards around `SpawnSystemAtLocation` (`test_niagara_fx.lua` updated with callable-table `_G.FName` coverage).
+- **Wave 7 Final Verification Metrics**:
+  - Full 6-game MCC census (`mjolnir cache census`): **`163` file(s) seen, `12` resource-only skipped, `0` unreadable, `0` unidentified**; **`UNSUPPORTED BITMAPS: 0` (`100%` of inspected)** across all `151` playable maps (`halo1`: `19`, `halo2`: `26`, `halo2a`: `10`, `halo3`: `27`, `halo4`: `27`, `haloreach`: `42`), with only `1` approximated shader variant (`19` instances of `rmhg:soft_fade=on` in `halo3`).
+  - Release Rust tests (`cargo test --release -p blam-cache -p blam-cli -p blam-sim`): **`439` passed, `0` failed, `1` pre-existing ignored** across 28 test suites (`blam-cache` `115` lib + `55` integration, `blam-cli` `91` + `3`, `blam-sim` `128` + `47`).
+  - Python 5-module `tools/level` suite (`test_netgame_items`, `test_dual_path_ue5`, `test_remaster_auto`, `test_wave2_shaders_vfx`, `test_ce_material_spec`): **`72` passed (`OK`)**; `lua tools/tests/test_niagara_fx.lua`: **`ok`**.
+  - Live Screen-2 (`1280x720`, `lua_errors=0`, `0` missing `/Game/MJOLNIR/VFX/NS_CE_*` logs, clean `quit`) across **all 6 eras**: `V4H` (Halo 4 Valhalla + river/lake + `32` Niagara emitters), `L2A` (H2A Lockout + additive mist skybox + `25` Niagara emitters), `SWD` (Reach Sword Base + `7` Niagara emitters), `ZBR` (Halo 3 Last Resort), `LCK` (Halo 2 Lockout), and `BLG` (Halo 1 Blood Gulch `--remaster`).
+
 ### Honest Remaining Architectural Exclusions
 
-All five Wave 5 deep-parity backlog items are now **RESOLVED**, with two intentional architectural boundaries retained and documented:
+With Wwise Vorbis (`0xFFFF`) decoding resolved in Wave 7, only **one** intentional architectural boundary remains:
 1. **`rmhg:soft_fade=on` (`SceneDepth` crash guard)**: Intentionally left un-wired (`1` distinct key / `19` instances in Halo 3 census) because `SceneDepth` on translucent masters crashes the 343-fork Campaign Evolved runtime on load.
-2. **Wwise Vorbis (`0xFFFF`) Stripped Headers**: Native Wwise extraction decodes `0x0001`/`0xFFFE`/`0x0003` PCM/float and `0x0011`/`0x0002` ADPCM streams cleanly; `0xFFFF` Wwise Vorbis streams omit inline setup/codebook headers (requiring external packed aoTuV codebooks) and are cleanly skipped and reported in `AudioExtractionStats::skipped_vorbis`.

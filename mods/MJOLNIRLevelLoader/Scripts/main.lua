@@ -3457,7 +3457,13 @@ function Effects.niagara(world)
     local api = {
         LoadAsset = resolveMesh,
         SpawnSystemAtLocation = function(w, sys, pos, rot, scale, autoDestroy, autoActivate)
-            return nfl:SpawnSystemAtLocation(w, sys, pos, rot, scale, autoDestroy ~= false, autoActivate ~= false, 0, false)
+            local ok, comp = pcall(function()
+                return nfl:SpawnSystemAtLocation(w, sys, pos, rot, scale, autoDestroy ~= false, autoActivate ~= false, 0, false)
+            end)
+            if ok and comp and comp:IsValid() then
+                return comp
+            end
+            return nil
         end,
     }
     local res = Effects.NiagaraFx.spawnEmitters(world, translated, api)

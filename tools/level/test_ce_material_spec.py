@@ -108,6 +108,30 @@ class Wave6MaterialParamsTest(unittest.TestCase):
         self.assertNotIn("SoftFade", str(entry))
         self.assertNotIn("SceneDepth", str(entry))
 
+    def test_gen4_water_routes_h3_water_with_sky_fallback_cube_and_ripples(self):
+        tex = lambda n: n
+        cube = lambda faces: None
+        entry = {"scalars": {}, "vectors": {}, "textures": {}}
+        s = {
+            "shader_class": "swat",
+            "water": {"flags": 0},
+            "h3_water": {
+                "ripple_map": "__gen4_water_ripple.png",
+                "watercolor_texture": "valhalla_river_diffuse.png",
+                "foam_texture": "valhalla_river_diffuse.png",
+                "water_diffuse": [0.03, 0.11, 0.18],
+                "wave_slope_scale": [3.5, 3.5],
+            },
+            "h3_scrolls": {"wave_slope_array": {"u": [1.0, 0.12, 0.0], "v": [1.0, 0.03, 0.0]}},
+        }
+        ce_material_spec.water(entry, s, tex, cube, {"pass": "water"})
+        self.assertEqual(entry["parent"], ce_material_spec.master("M_CE_H3Water"))
+        self.assertEqual(entry["textures"]["RippleMap0"], "__gen4_water_ripple.png")
+        self.assertEqual(entry["textures"]["WatercolorTex"], "valhalla_river_diffuse.png")
+        self.assertEqual(entry["textures"]["ReflectionCube"], "/Game/MJOLNIR/CE/T_CE_WhiteCube.T_CE_WhiteCube")
+        self.assertIn("SkyTint", entry["vectors"])
+        self.assertAlmostEqual(entry["vectors"]["WaveScroll"][0], 0.12, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

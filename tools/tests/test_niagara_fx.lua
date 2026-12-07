@@ -150,6 +150,26 @@ local capRes = NiagaraFx.spawnEmitters({ name = "MockWorld" }, manySpecs, capApi
 assert(#capRes.spawned == NiagaraFx.MAX_EMITTERS_PER_MAP, "expected 48 emitter cap")
 assert(#capRes.skipped == (61 - NiagaraFx.MAX_EMITTERS_PER_MAP), "expected 13 skipped")
 
+-- UE4SS FName wrapping (callable table/userdata, not only function) & invalid component guard
+local fnameSeen = {}
+_G.FName = setmetatable({}, { __call = function(_, s) return { __fname = s } end })
+local fnameComp = {
+    IsValid = function() return true end,
+    SetVariableFloat = function(_, k, v) fnameSeen[#fnameSeen + 1] = { "f", k, v } end,
+    SetVariableLinearColor = function(_, k, v) fnameSeen[#fnameSeen + 1] = { "c", k, v } end,
+    SetVariableVec3 = function(_, k, v) fnameSeen[#fnameSeen + 1] = { "v", k, v } end,
+}
+local fnameApplied = NiagaraFx.applyParameters(fnameComp, {
+    SpawnRate = 12.0,
+    Color = { 0.2, 0.4, 0.8, 1.0 },
+}, { 2.0, 2.0, 2.0 })
+_G.FName = nil
+assert(fnameApplied == 3, "expected 3 FName-wrapped parameters applied")
+assert(type(fnameSeen[1][2]) == "table" and fnameSeen[1][2].__fname == "User.SpawnRate")
+assert(type(fnameSeen[2][2]) == "table" and fnameSeen[2][2].__fname == "User.Color")
+assert(type(fnameSeen[3][2]) == "table" and fnameSeen[3][2].__fname == "User.Scale")
+assert(NiagaraFx.applyParameters({ IsValid = function() return false end }, { SpawnRate = 1.0 }, nil) == 0)
+
 -- Lexical scoping & 200-local guard on MJOLNIRLevelLoader main.lua
 local mainChunk, loadErr = loadfile("mods/MJOLNIRLevelLoader/Scripts/main.lua")
 assert(mainChunk ~= nil, "main.lua failed Lua 5.4 loadfile: " .. tostring(loadErr))

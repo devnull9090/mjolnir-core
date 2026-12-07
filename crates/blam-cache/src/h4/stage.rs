@@ -82,6 +82,51 @@ impl TextureBank {
         res
     }
 
+    fn stage_gen4_water_ripple(&mut self, dir: &Path) -> Option<String> {
+        let filename = "__gen4_water_ripple.png";
+        if self.names.contains_key("__gen4_water_ripple") {
+            return Some(filename.to_string());
+        }
+        const N: usize = 128;
+        let tau = std::f32::consts::TAU;
+        let sample_h = |ix: usize, iy: usize| -> f32 {
+            let u = (ix % N) as f32 / N as f32;
+            let v = (iy % N) as f32 / N as f32;
+            0.40 * (tau * (2.0 * u + 1.0 * v)).sin()
+                + 0.30 * (tau * (-1.0 * u + 3.0 * v)).cos()
+                + 0.20 * (tau * (4.0 * u + 2.0 * v)).sin()
+                + 0.12 * (tau * (-3.0 * u - 5.0 * v)).cos()
+        };
+        let mut rgba = Vec::with_capacity(N * N * 4);
+        let strength = 2.2f32;
+        for y in 0..N {
+            let ym = (y + N - 1) % N;
+            let yp = (y + 1) % N;
+            for x in 0..N {
+                let xm = (x + N - 1) % N;
+                let xp = (x + 1) % N;
+                let hx = (sample_h(xp, y) - sample_h(xm, y)) * 0.5 * strength;
+                let hy = (sample_h(x, yp) - sample_h(x, ym)) * 0.5 * strength;
+                let inv_len = 1.0 / (hx * hx + hy * hy + 1.0).sqrt();
+                let nx = -hx * inv_len;
+                let ny = -hy * inv_len;
+                let nz = inv_len;
+                rgba.push(((nx * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8);
+                rgba.push(((ny * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8);
+                rgba.push(((nz * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8);
+                rgba.push(255);
+            }
+        }
+        let img = Image {
+            width: N as u32,
+            height: N as u32,
+            rgba,
+        };
+        write_png(&dir.join("textures").join(filename), &img).ok()?;
+        self.names.insert("__gen4_water_ripple".to_string(), 0);
+        Some(filename.to_string())
+    }
+
     fn stage_terrain_splat(&mut self, cache: &mut Cache, dir: &Path, datum: u32, layer_count: usize) -> Option<String> {
         if layer_count != 2 {
             return self.stage(cache, dir, datum, 0);
@@ -623,7 +668,9 @@ impl MaterialTable {
             || path_low.contains("fogpod")
             || path_low.contains("sky_clouds")
             || path_low.contains("sky_bg_cards")
-            || path_low.contains("cloudswarp");
+            || path_low.contains("cloudscroll")
+            || path_low.contains("cloudswarp")
+            || (path_low.contains("skybox") && path_low.contains("cloud"));
 
         let (class, alpha_mode, double_sided) = if is_invis {
             summary["shader_class"] = json!("schi");
@@ -632,9 +679,54 @@ impl MaterialTable {
             summary["chicago_stages"] = json!([]);
             ("schi", "BLEND", true)
         } else if shader_low.contains("water") || path_low.contains("water") {
+            let bump_file = summary
+                .get("bump")
+                .and_then(|v| v.get("map"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let ripple_map = bump_file.or_else(|| self.tex.stage_gen4_water_ripple(dir));
+            let is_waterfall = shader_low.contains("waterfall") || path_low.contains("waterfall");
+            let foam_from_detail = detail_info
+                .as_ref()
+                .and_then(|d| {
+                    d.bindings.iter().find(|b| {
+                        let bl = b.bitmap_path.to_ascii_lowercase();
+                        !is_default_standin_path(&bl)
+                            && (bl.contains("foam") || bl.contains("waterfall") || bl.contains("splash"))
+                    })
+                })
+                .and_then(|b| self.tex.stage(cache, dir, b.bitmap_datum, 0));
+            let foam_texture = foam_from_detail.or_else(|| is_waterfall.then(|| base.clone()).flatten());
+            let watercolor_texture = (!is_waterfall).then(|| base.clone()).flatten();
+            let mut h3_water = json!({
+                "water_diffuse": [0.03, 0.11, 0.18],
+                "water_murkiness": 1.6,
+                "bankalpha_depth": 0.35,
+                "watercolor_coefficient": 0.75,
+                "fresnel_coefficient": 0.18,
+                "reflection_coefficient": 0.72,
+                "sunspot_cut": 0.015,
+                "wave_slope_scale": [3.5, 3.5],
+                "foam_height": 0.28,
+                "foam_pow": 2.2,
+                "wave_height": 0.05,
+            });
+            if let Some(rm) = ripple_map {
+                h3_water["ripple_map"] = json!(rm);
+            }
+            if let Some(wc) = watercolor_texture {
+                h3_water["watercolor_texture"] = json!(wc);
+            }
+            if let Some(ft) = foam_texture {
+                h3_water["foam_texture"] = json!(ft);
+            }
             summary["shader_class"] = json!("swat");
             summary["water"] = json!({"flags": 0, "h3_wave_height": 0.05});
-            summary["h3_water"] = json!({"water_diffuse": [0.1, 0.25, 0.35], "wave_height": 0.05});
+            summary["h3_water"] = h3_water;
+            summary["h3_scrolls"] = json!({
+                "wave_slope_array": {"u": [1.0, 0.12], "v": [1.0, 0.04]},
+                "foam_texture": {"u": [1.0, if is_waterfall { 0.0 } else { 0.08 }], "v": [1.0, if is_waterfall { -0.45 } else { 0.02 }]},
+            });
             ("swat", "BLEND", true)
         } else if shader_low.contains("foliage")
             || shader_low.contains("alpha_test")
@@ -661,8 +753,13 @@ impl MaterialTable {
             || path_low.contains("beam")
             || path_low.contains("hologram")
         {
+            let use_additive_sky_card = is_sky_card
+                && (path_low.contains("fogpod_dark")
+                    || base
+                        .as_deref()
+                        .is_some_and(|b| png_alpha_is_flat(&dir.join("textures").join(b))));
             summary["shader_class"] = json!("schi");
-            summary["framebuffer_blend_function"] = json!(0);
+            summary["framebuffer_blend_function"] = json!(if use_additive_sky_card { 3 } else { 0 });
             summary["shader_flags"] = json!(4u32); // two-sided transparent master
             summary["chicago_stages"] = if let Some(ref b) = base {
                 json!([{"map": b, "u_scale": 1.0, "v_scale": 1.0}])
@@ -1067,14 +1164,39 @@ fn resolve_object_jmad(cache: &Cache, obj_datum: u32) -> Option<u32> {
     (jg == Group::new(b"jmad")).then_some(jmad_d)
 }
 
+fn png_alpha_is_flat(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let dec = png::Decoder::new(std::io::BufReader::new(file));
+    let Ok(mut reader) = dec.read_info() else {
+        return false;
+    };
+    if reader.output_buffer_size() > 32 * 1024 * 1024 {
+        return false;
+    }
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let Ok(info) = reader.next_frame(&mut buf) else {
+        return false;
+    };
+    let data = &buf[..info.buffer_size()];
+    match info.color_type {
+        png::ColorType::Rgba => data.chunks_exact(4).all(|px| px[3] >= 250),
+        png::ColorType::GrayscaleAlpha => data.chunks_exact(2).all(|px| px[1] >= 250),
+        png::ColorType::Rgb | png::ColorType::Grayscale => true,
+        png::ColorType::Indexed => false,
+    }
+}
+
 fn build_placements(
     cache: &mut Cache,
     dir: &Path,
     mats: &mut MaterialTable,
     world_bounds: ([f32; 3], [f32; 3]),
     notes: &mut Vec<String>,
-) -> (Value, Vec<Value>) {
+) -> (Value, Vec<Value>, Vec<Value>) {
     let mut entries = Vec::new();
+    let mut placed_vfx = Vec::new();
     let mut player_starts = Vec::new();
     let mut lifts = Vec::new();
     let mut model_cache: BTreeMap<u32, Option<(String, bool, bool)>> = BTreeMap::new();
@@ -1315,6 +1437,7 @@ fn build_placements(
                         }
                     }
                 }
+                let mut emitted_socket_vfx = false;
                 if let Some(hlmt_d) = resolve_object_hlmt(cache, obj_datum) {
                     let ms = model_meta_cache
                         .entry(obj_datum)
@@ -1328,6 +1451,55 @@ fn build_placements(
                         if !attached_lights.is_empty() && item.get("lights").is_none() {
                             item["lights"] = json!(attached_lights);
                         }
+                        for s in &ms.attached_sockets {
+                            if matches!(s.group.as_str(), "effe" | "prt3" | "beam" | "cntl" | "ltvl") {
+                                let template = crate::h4::effect::suggest_niagara_template(&s.group, &s.tag_path);
+                                placed_vfx.push(json!({
+                                    "id": format!("placed_{}_{}_{}", tc, placed_vfx.len(), sanitize(&s.tag_path)),
+                                    "tag_class": s.group,
+                                    "tag_path": s.tag_path,
+                                    "source_name": s.tag_path,
+                                    "suggested_niagara": template,
+                                    "pos": pos,
+                                    "rotation_deg": [0.0, 0.0, 0.0],
+                                    "scale_hint": scale.clamp(0.25, 4.0),
+                                    "world_placed": true,
+                                }));
+                                emitted_socket_vfx = true;
+                            }
+                        }
+                    }
+                }
+                if !emitted_socket_vfx {
+                    let iconic_template = if low.contains("man_cannon")
+                        || low.contains("mancannon")
+                        || low.contains("grav_lift")
+                        || low.contains("launchpad")
+                    {
+                        Some(("NS_CE_TeleporterBeam", 1.25f32))
+                    } else if low.contains("fw_power_core")
+                        || low.contains("fusion_coil")
+                        || low.contains("plasma_battery")
+                        || low.contains("shield_door")
+                    {
+                        Some(("NS_CE_Sparks", 0.9f32))
+                    } else if low.contains("waterfall") {
+                        Some(("NS_CE_Waterfall", 1.25f32))
+                    } else {
+                        None
+                    };
+                    if let Some((template, hint)) = iconic_template {
+                        placed_vfx.push(json!({
+                            "id": format!("placed_{}_{}_{}", tc, placed_vfx.len(), sanitize(&asset)),
+                            "tag_class": "effe",
+                            "tag_path": asset,
+                            "source_name": asset,
+                            "suggested_niagara": template,
+                            "pos": pos,
+                            "rotation_deg": [0.0, 0.0, 0.0],
+                            "scale_hint": (scale * hint).clamp(0.25, 4.0),
+                            "world_placed": true,
+                        }));
                     }
                 }
                 entries.push(item);
@@ -1443,7 +1615,7 @@ fn build_placements(
         .flatten()
         .map(|(sum, used_rigid)| sum.to_manifest_json_with_skin(used_rigid, false))
         .collect();
-    (placement, graphs)
+    (placement, graphs, placed_vfx)
 }
 
 /// Stage an MCC Halo 4 or Halo 2: Anniversary MP map into `dir`.
@@ -1493,7 +1665,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         ..Default::default()
     };
     let render_info = stage_render_bsp(cache, &geom, lbsp_datum, dir, &mut mats, &mut notes)?;
-    let (mut placement, animation_graphs) = build_placements(cache, dir, &mut mats, col_bsp.world_bounds, &mut notes);
+    let (mut placement, animation_graphs, mut placed_vfx) =
+        build_placements(cache, dir, &mut mats, col_bsp.world_bounds, &mut notes);
     if let Ok((_sets, decs)) = crate::h4::decorator::placements(cache, sbsp_datum) {
         if !decs.is_empty() {
             let capped: Vec<Value> = decs.iter().take(4096).map(|d| d.to_json()).collect();
@@ -1519,7 +1692,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         );
         write_json(&sounds_dir.join("sounds.json"), &sound_manifest.to_sounds_json())?;
         notes.push(format!(
-            "Gen 4 audio extracted: {} sound(s), {} soundbank(s) ({} .pck bank(s) matched), {} cluster zone(s); {} WAV(s) decoded, {} Wwise Vorbis pending codebook",
+            "Gen 4 audio extracted: {} sound(s), {} soundbank(s) ({} .pck bank(s) matched), {} cluster zone(s); {} WAV(s) decoded, {} Wwise Vorbis skipped",
             sound_manifest.sounds.len(),
             sound_manifest.soundbanks.len(),
             audio_stats.matched_banks,
@@ -1528,11 +1701,17 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             audio_stats.skipped_vorbis,
         ));
     }
+    let placed_vfx_count = placed_vfx.len();
     let vfx_descs = crate::h4::effect::collect_vfx_descriptors(&cache.map);
     let vfx_hints = crate::h4::effect::collect_vfx_hints(&cache.map);
-    if !vfx_descs.is_empty() {
-        placement["vfx_descriptors"] = json!(vfx_descs);
-        notes.push(format!("{} Gen 4 VFX descriptor(s) collected", vfx_descs.len()));
+    if !placed_vfx.is_empty() || !vfx_descs.is_empty() {
+        placed_vfx.extend(vfx_descs.into_iter().map(|d| json!(d)));
+        placement["vfx_descriptors"] = json!(placed_vfx);
+        notes.push(format!(
+            "{} Gen 4 VFX descriptor(s) collected ({} world-placed)",
+            placement["vfx_descriptors"].as_array().map_or(0, Vec::len),
+            placed_vfx_count
+        ));
     }
     let atmosphere_ext = crate::h4::atmosphere::extract_atmosphere_ir(&cache.map);
     if atmosphere_ext.is_some() {
@@ -1840,7 +2019,7 @@ mod tests {
 
             let mut mats = MaterialTable::default();
             let mut notes = Vec::new();
-            let (placement, _graphs) = build_placements(&mut cache, &dir, &mut mats, ([-20.0; 3], [20.0; 3]), &mut notes);
+            let (placement, _graphs, _placed_vfx) = build_placements(&mut cache, &dir, &mut mats, ([-20.0; 3], [20.0; 3]), &mut notes);
 
             assert_eq!(placement["lifts"].as_array().unwrap().len(), 2);
             assert_eq!(placement["lifts"][0]["asset"], "objects\\grav_lift");
@@ -2153,6 +2332,55 @@ mod tests {
         assert_eq!(tstaged.summary["h3_terrain"]["layers"][1]["base_scale"], json!(10.0));
         assert_eq!(tstaged.summary["gen4_material"]["metallic"], json!(0.0));
         assert!(tstaged.summary["gen4_material"]["control_map"].is_null());
+
+        // Gen 4 water without a staged bump map gets a synthesized ripple normal + rich h3_water + scrolls
+        let water_img = build_synth_mat_cache(
+            &[("levels\\multi\\valhalla\\textures\\water_tint", [16, 48, 64, 255], [1.0, 1.0, 0.0, 0.0])],
+            "shaders\\material_shaders\\materials\\water_river",
+            "levels\\multi\\valhalla\\materials\\valhalla_water_river",
+        );
+        let wmap = CacheFile::from_image(PathBuf::from("synth_water"), water_img).unwrap();
+        let mut wcache = Cache::from_cache_file(wmap, PathBuf::new());
+        let mut wtable = MaterialTable::default();
+        let wmat_datum = wcache.map.singleton(Group::new(b"mat ")).unwrap().datum;
+        let winfo = material::parse_material(&wcache.map, wmat_datum).unwrap();
+        let wstaged = wtable.build_material(&mut wcache, &dir, &winfo);
+        assert_eq!(wstaged.class, "swat");
+        assert_eq!(wstaged.summary["h3_water"]["ripple_map"], json!("__gen4_water_ripple.png"));
+        assert_eq!(wstaged.summary["h3_scrolls"]["wave_slope_array"]["u"], json!([1.0, 0.12]));
+        assert!(dir.join("textures").join("__gen4_water_ripple.png").is_file());
+
+        // Flat-alpha dark skybox cloudscroll card promotes to Additive (framebuffer_blend_function = 3)
+        let sky_img = build_synth_mat_cache(
+            &[(
+                "levels\\sway\\ca_lockout\\textures\\ca_spweb_skybox_cloudscroll_diff",
+                [11, 11, 11, 255],
+                [1.0, 1.0, 0.0, 0.0],
+            )],
+            "shaders\\material_shaders\\materials\\skybox_gradient",
+            "levels\\sway\\ca_lockout\\materials\\ca_spweb_skybox_cloudscroll",
+        );
+        let smap = CacheFile::from_image(PathBuf::from("synth_sky_card"), sky_img).unwrap();
+        let mut scache = Cache::from_cache_file(smap, PathBuf::new());
+        let mut stable = MaterialTable::default();
+        let smat_datum = scache.map.singleton(Group::new(b"mat ")).unwrap().datum;
+        let sinfo = material::parse_material(&scache.map, smat_datum).unwrap();
+        let sstaged = stable.build_material(&mut scache, &dir, &sinfo);
+        assert_eq!(sstaged.class, "schi");
+        assert_eq!(sstaged.summary["framebuffer_blend_function"], json!(3));
+
+        // Alpha-masked PNG is detected as non-flat
+        let masked_path = dir.join("textures").join("masked_alpha_test.png");
+        write_png(
+            &masked_path,
+            &Image {
+                width: 2,
+                height: 2,
+                rgba: vec![255, 255, 255, 0, 255, 255, 255, 128, 255, 255, 255, 255, 255, 255, 255, 64],
+            },
+        )
+        .unwrap();
+        assert!(!png_alpha_is_flat(&masked_path));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

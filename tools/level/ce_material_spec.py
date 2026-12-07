@@ -408,7 +408,10 @@ def water(entry, s, texture, cube, halo, sky_env_cube=None, sky_sun=None, sky_ti
             cube_map = cube(faces)
             if cube_map:
                 tex["ReflectionCube"] = cube_map
-            sc["CubeFlipY"] = -1.0
+                sc["CubeFlipY"] = -1.0
+            else:
+                tex["ReflectionCube"] = "/Game/MJOLNIR/CE/T_CE_WhiteCube.T_CE_WhiteCube"
+                sc["CubeFlipY"] = 1.0
         wc_tex = texture(h3w.get("watercolor_texture"))
         if wc_tex:
             tex["WatercolorTex"] = wc_tex
@@ -436,7 +439,10 @@ def water(entry, s, texture, cube, halo, sky_env_cube=None, sky_sun=None, sky_ti
         refl_k = min(float(h3w.get("reflection_coefficient", 0.85)) * 0.72, 0.75)
         sunspot = max(0.004, float(h3w.get("sunspot_cut", 0.01)) * 1.4)
         vec["FresnelParams"] = [fresnel, refl_k, sunspot, float(h3w.get("fresnel_exponent", 2.5))]
-        vec["ReflTint"] = [0.78, 0.90, 1.08, 1.0]
+        if sky_env_cube or (t.get("reflection_map") or {}).get("faces") or (s.get("reflection") or {}).get("cube_map"):
+            vec["ReflTint"] = [0.78, 0.90, 1.08, 1.0]
+        else:
+            vec["ReflTint"] = [0.24, 0.36, 0.52, 1.0]
         vec["SunColor"] = [1.25, 1.22, 1.15, 1.0]
         vec["FoamParams"] = [
             float(h3w.get("foam_height", 0.5)) * 1.35,
@@ -483,8 +489,12 @@ def water(entry, s, texture, cube, halo, sky_env_cube=None, sky_sun=None, sky_ti
         ]
         if sky_sun and len(sky_sun) >= 3:
             vec["SunDir"] = [float(sky_sun[0]), float(sky_sun[1]), float(sky_sun[2]), 0.0]
+        else:
+            vec.setdefault("SunDir", [0.55, -0.45, 0.70, 0.0])
         if sky_tint and len(sky_tint) >= 3:
             vec["SkyTint"] = [float(sky_tint[0]), float(sky_tint[1]), float(sky_tint[2]), 1.0]
+        else:
+            vec.setdefault("SkyTint", [0.42, 0.56, 0.72, 1.0])
         return
     entry["parent"] = master("M_CE_WaterSky" if sky else "M_CE_Water")
     # Sky water replaces the frame: no base alpha mask (that pass writes
