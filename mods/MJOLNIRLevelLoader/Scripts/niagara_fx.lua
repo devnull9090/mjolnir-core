@@ -162,7 +162,10 @@ function NiagaraFx.applyParameters(component, params, scale)
 end
 
 --- Spawn validated Niagara emitters via `api` (`LoadAsset` + `SpawnSystemAtLocation`),
+--- deduplicating colocated templates and enforcing `MAX_EMITTERS_PER_MAP`,
 --- returning `{ spawned = {...}, skipped = {...} }`.
+NiagaraFx.MAX_EMITTERS_PER_MAP = 48
+
 function NiagaraFx.spawnEmitters(world, specs, api)
     local out = { spawned = {}, skipped = {} }
     if type(specs) ~= "table" then return out end
@@ -177,45 +180,65 @@ function NiagaraFx.spawnEmitters(world, specs, api)
         return out
     end
 
+    local seen = {}
+    local cap = NiagaraFx.MAX_EMITTERS_PER_MAP
     for i, spec in ipairs(specs) do
-        local ok, err = NiagaraFx.validateSpec(spec)
-        if not ok then
+        if #out.spawned >= cap then
             out.skipped[#out.skipped + 1] = {
                 index = i,
                 id = type(spec) == "table" and spec.id or nil,
-                reason = err,
+                reason = "emitter cap reached",
             }
         else
-            local assetPath = NiagaraFx.resolveAsset(spec)
-            local system = assetPath
-            if api.LoadAsset then
-                system = api.LoadAsset(assetPath)
-            end
-            if not system then
+            local ok, err = NiagaraFx.validateSpec(spec)
+            if not ok then
                 out.skipped[#out.skipped + 1] = {
                     index = i,
-                    id = spec.id,
-                    reason = "failed to load asset " .. tostring(assetPath),
+                    id = type(spec) == "table" and spec.id or nil,
+                    reason = err,
                 }
             else
+                local assetPath = NiagaraFx.resolveAsset(spec)
                 local pos = toVecTable(spec.position_cm or spec.position)
-                local rot = toRotTable(spec.rotation_deg or spec.rotation)
-                local scale = spec.scale and toVecTable(spec.scale) or { X = 1.0, Y = 1.0, Z = 1.0 }
-                local comp = api.SpawnSystemAtLocation(world, system, pos, rot, scale, true, true)
-                if comp then
-                    NiagaraFx.applyParameters(comp, spec.params, scale)
-                    out.spawned[#out.spawned + 1] = {
-                        id = spec.id or ("emitter_" .. i),
-                        template = spec.template,
-                        asset = assetPath,
-                        component = comp,
-                    }
-                else
+                local key = string.format("%s@%.0f,%.0f,%.0f", assetPath, pos.X, pos.Y, pos.Z)
+                if seen[key] then
                     out.skipped[#out.skipped + 1] = {
                         index = i,
                         id = spec.id,
-                        reason = "SpawnSystemAtLocation returned nil",
+                        reason = "duplicate colocated emitter",
                     }
+                else
+                    seen[key] = true
+                    local system = assetPath
+                    if api.LoadAsset then
+                        system = api.LoadAsset(assetPath)
+                    end
+                    if not system then
+                        out.skipped[#out.skipped + 1] = {
+                            index = i,
+                            id = spec.id,
+                            reason = "failed to load asset " .. tostring(assetPath),
+                        }
+                    else
+                        local rot = toRotTable(spec.rotation_deg or spec.rotation)
+                        local scale = spec.scale and toVecTable(spec.scale) or { X = 1.0, Y = 1.0, Z = 1.0 }
+                        local comp = api.SpawnSystemAtLocation(world, system, pos, rot, scale, true, true)
+                        if comp then
+                            NiagaraFx.applyParameters(comp, spec.params, scale)
+                            out.spawned[#out.spawned + 1] = {
+                                id = spec.id or ("emitter_" .. i),
+                                template = spec.template,
+                                asset = assetPath,
+                                component = comp,
+                            }
+                        else
+                            out.skipped[#out.skipped + 1] = {
+                                index = i,
+                                id = spec.id,
+                                reason = "SpawnSystemAtLocation returned nil",
+                            }
+                        end
+                    end
                 end
             end
         end

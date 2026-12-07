@@ -1420,7 +1420,7 @@ def staged_niagara_fx(placement, to_ue):
         norm.append(item)
     if not norm:
         return None
-    manifest = build_niagara_manifest(norm)
+    manifest = build_niagara_manifest(norm, filter_unplaced=True)
     return manifest if manifest.get("emitters") else None
 
 
@@ -2367,9 +2367,15 @@ def ambient_sounds(sounds_dir, root, to_ue):
 
     def loops(lsnd):
         out = []
-        for track in manifest["loops"].get(lsnd, {}).get("tracks", []):
+        for raw_track in manifest["loops"].get(lsnd, {}).get("tracks", []):
+            if isinstance(raw_track, str):
+                track = {"loop": raw_track, "gain": 1.0, "fade_in": 0.0}
+            elif isinstance(raw_track, dict):
+                track = raw_track
+            else:
+                continue
             snd = manifest["sounds"].get(track.get("loop") or "")
-            if snd and snd.get("loop"):
+            if snd and (snd.get("loop") or (snd.get("files") or [])):
                 out.append((track, snd))
         return out
 
@@ -2406,7 +2412,7 @@ def ambient_sounds(sounds_dir, root, to_ue):
         and its sound class's, crate::h2::sound; CE's sounds carry none),
         and its pitch when it is not 1 (Halo 2's
         random pitch bounds, as a multiplier)."""
-        out = {"gain": round(track["gain"] * snd.get("gain", 1.0) * lift, 3)}
+        out = {"gain": round(track.get("gain", 1.0) * snd.get("gain", 1.0) * lift, 3)}
         if abs(snd.get("pitch", 1.0) - 1.0) > 1e-3:
             out["pitch"] = round(snd["pitch"], 3)
         return out
@@ -2422,11 +2428,11 @@ def ambient_sounds(sounds_dir, root, to_ue):
     for k, lsnd in enumerate(bg_list):
         details += detail_sounds(lsnd, **({"set": k} if has_zones else {}))
         for track, snd in loops(lsnd):
-            w = wave(snd["loop"])
+            w = wave(snd.get("loop") or (snd.get("files") or [None])[0])
             if not w:
                 continue
             background.append({"wave": w, **tuned(track, snd),
-                               "fade_in": round(track["fade_in"], 2), "source": lsnd,
+                               "fade_in": round(track.get("fade_in", 0.0), 2), "source": lsnd,
                                **({"set": k} if has_zones else {}),
                                **category(snd)})
     origin = to_ue([0.0, 0.0, 0.0])
@@ -2460,13 +2466,13 @@ def ambient_sounds(sounds_dir, root, to_ue):
             details += detail_sounds(e["sound"], pos=to_ue(e["pos"]), inner=round(lo * WU_CM, 1),
                                      falloff=round(max(hi - lo, 0.1) * WU_CM, 1))
         for track, snd in loops(e["sound"]):
-            w = wave(snd["loop"])
+            w = wave(snd.get("loop") or (snd.get("files") or [None])[0])
             if not w:
                 continue
             near = snd.get("min_distance", 1.0) if lo is None else lo
             far = snd.get("max_distance", max(near + 0.1, 20.0)) if hi is None else hi
             emitter = {"pos": to_ue(e["pos"]), "wave": w,
-                       **tuned(track, snd), "fade_in": round(track["fade_in"], 2),
+                       **tuned(track, snd), "fade_in": round(track.get("fade_in", 0.0), 2),
                        "inner": round(near * WU_CM, 1),
                        "falloff": round(max(far - near, 0.1) * WU_CM, 1),
                        "source": e["sound"], **category(snd)}

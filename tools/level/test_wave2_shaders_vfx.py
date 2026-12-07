@@ -269,6 +269,21 @@ class Wave2ShadersVfxTests(unittest.TestCase):
         self.assertTrue(math.isfinite(boom["params"]["SpawnRate"]))
         self.assertGreaterEqual(boom["params"]["SpriteScale"], 0.05)
 
+    def test_vfx_dedup_unplaced_filter_and_cap(self):
+        many = [
+            {"source_name": "fx/steam/unplaced_catalog", "tag_class": "prt3"},  # filtered when filter_unplaced=True
+            {"source_name": "fx/sparks/placed_0", "tag_class": "prt3", "position_cm": [10.0, 20.0, 30.0]},
+            {"source_name": "fx/sparks/placed_0_dup", "tag_class": "prt3", "position_cm": [10.2, 19.9, 30.1]},
+        ]
+        many.extend(
+            {"source_name": f"fx/sparks/p_{i}", "tag_class": "prt3", "position_cm": [float(i * 500), 0.0, 0.0]}
+            for i in range(1, 70)
+        )
+        m = vfx_niagara_map.build_niagara_manifest(many, filter_unplaced=True)
+        self.assertEqual(m["emitter_count"], vfx_niagara_map.MAX_EMITTERS_PER_MAP)
+        self.assertNotIn("fx/steam/unplaced_catalog", [e["source_name"] for e in m["emitters"]])
+        self.assertEqual(m["emitters"][0]["source_name"], "fx/sparks/placed_0")
+
 
 if __name__ == "__main__":
     unittest.main()

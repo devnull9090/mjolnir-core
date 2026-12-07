@@ -106,7 +106,18 @@ SNOW_TOKENS = ("snow", "ice", "glacial", "tundra", "frost", "winter", "avalanche
 DESERT_TOKENS = ("blood_ground", "coag", "desert", "canyon", "gulch", "sandtrap", "shrine", "mesa", "arid", "red_rock")
 COAST_TOKENS = ("beach", "island", "coast", "ocean", "shore", "zanzibar", "deathbeach", "trop")
 ALPINE_VALLEY_TOKENS = ("riverworld", "valhalla", "waterfall", "vahalla")
-INDOOR_SCENARIOS = {"20_sword_slayer", "ca_lockout", "lockout"}
+INDOOR_SCENARIOS = {
+    "20_sword_slayer", "ca_lockout", "lockout", "ca_tower", "wraparound", "ca_warlock",
+    "ca_basin", "ca_deadlycrossing", "ca_dropoff", "ca_highrise", "ca_port", "ca_rattler",
+    "ca_spiderweb", "ca_warhouse", "dlc01_engine", "dlc01_factory", "dlc_dejewel",
+    "dlc_dejunkyard", "zd_02_grind", "ca_forge_skybox01", "ca_forge_skybox02", "ca_forge_skybox03",
+}
+GEN4_ALPINE_SCENARIOS = ("riverworld", "z11_valhalla", "ca_canyon", "ca_redoubt", "z05_cliffside", "ca_sanctuary", "ca_ascension")
+GEN4_DESERT_SCENARIOS = (
+    "ca_gore_valley", "ca_blood_cavern", "ca_coagulation", "ca_blood_crash",
+    "ca_creeper", "ca_forge_bonanza", "ca_forge_erosion", "ca_forge_ravine",
+)
+GEN4_COASTAL_SCENARIOS = ("ca_relic", "ca_zanzibar", "dlc_forge_island")
 
 BASE36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
@@ -308,7 +319,7 @@ def _detect_shaders_and_biome(conv_dir: str, spec: dict, manifest: dict) -> dict
             continue
 
         # Ground detection: blended terrain or natural ground/sand/grass/snow/beach shader
-        is_blended = float(scalars.get("Type") or 0.0) > 0.5 or parent.startswith("M_CE_EnvironmentTerrain")
+        is_blended = float(scalars.get("Type") or 0.0) > 0.5 or parent.split(".", 1)[0] == "M_CE_EnvironmentTerrain"
         has_ground_detail = any(
             tok in t
             for t in ([primary, secondary] + layer_texs)
@@ -451,10 +462,10 @@ def _detect_shaders_and_biome(conv_dir: str, spec: dict, manifest: dict) -> dict
 
 
 def _apply_multigame_tuning(scenario_name: str, source_game: str, spec: dict, m: dict) -> None:
-    """Apply verified multi-game remaster presets & safeguards for H3 (`riverworld`),
-    Reach (`20_sword_slayer`), Halo 4 (`z11_valhalla`), and H2A (`ca_lockout`)."""
+    """Apply verified multi-game remaster presets & safeguards across Halo 3,
+    Halo Reach, Halo 4 (`halo4/maps/*.map`), and H2A (`groundhog/maps/*.map`)."""
     sc = scenario_name.strip().lower()
-    if sc in ("riverworld", "z11_valhalla"):
+    if sc in GEN4_ALPINE_SCENARIOS:
         m["indoor"] = False
         m["look"] = "LRV"
         m["rocks"] = "beach"
@@ -479,12 +490,23 @@ def _apply_multigame_tuning(scenario_name: str, source_game: str, spec: dict, m:
             ]
             if not m["hide_materials"]:
                 m.pop("hide_materials", None)
-    elif sc == "20_sword_slayer" or (source_game == "haloreach_mcc" and m.get("indoor")):
-        m["indoor"] = True
+    elif sc in GEN4_DESERT_SCENARIOS:
+        m["indoor"] = False
+        m["biome"] = "desert"
+        m["look"] = "LBG"
+        m["rocks"] = "desert"
+        m["sea"] = False
+        m["bake_foliage"] = True
+        m["haze"] = "ce"
         m["structure_metal"] = True
-        m["tess"] = False
-        for k in ("shaders", "cliff_shaders", "landscape", "sea", "bake_foliage"):
-            m.pop(k, None)
+    elif sc in GEN4_COASTAL_SCENARIOS:
+        m["indoor"] = False
+        m.pop("biome", None)
+        m["look"] = "ZAN"
+        m["rocks"] = "beach"
+        m["bake_foliage"] = True
+        m["haze"] = "ce"
+        m["structure_metal"] = True
     elif sc == "ca_lockout":
         m["indoor"] = True
         m["structure_metal"] = True
@@ -492,6 +514,16 @@ def _apply_multigame_tuning(scenario_name: str, source_game: str, spec: dict, m:
         m["rocks"] = "snow"
         if not m.get("cliff_shaders"):
             m["tess"] = False
+        for k in ("shaders", "landscape", "sea", "bake_foliage"):
+            m.pop(k, None)
+    elif sc in INDOOR_SCENARIOS or (source_game == "haloreach_mcc" and m.get("indoor")):
+        m["indoor"] = True
+        m["structure_metal"] = True
+        if not m.get("cliff_shaders"):
+            m["tess"] = False
+        if sc == "20_sword_slayer":
+            m["tess"] = False
+            m.pop("cliff_shaders", None)
         for k in ("shaders", "landscape", "sea", "bake_foliage"):
             m.pop(k, None)
 

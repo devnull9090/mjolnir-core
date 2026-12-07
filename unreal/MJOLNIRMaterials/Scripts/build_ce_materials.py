@@ -1590,6 +1590,17 @@ if (H3HasChangeColor > 0.5)
     if (ch >= 3) A *= lerp(1.0.xxx, H3ChangeColor2, H3ChangeColorMask.b);
     if (ch >= 4) A *= lerp(1.0.xxx, H3ChangeColor3, H3ChangeColorMask.a);
 }
+if (H3Chameleon > 0.5)
+{
+    float ndv = saturate(dot(normalize(BumpN), normalize(Eye)));
+    float fres = pow(1.0 - ndv, max(H3ChameleonPower, 0.5));
+    float3 chamTint = lerp(H3ChameleonColor0, H3ChameleonColor1, fres);
+    A = lerp(A, A * chamTint, saturate(0.5 + 0.5 * fres));
+}
+if (H3Organism > 0.5)
+{
+    A = lerp(A, A * H3OrganismTint, saturate(H3OrganismCoeff * 0.5));
+}
 float3 lin = pow(saturate(A * MaterialColor), 2.2);
 float specMask = H3Lighting > 0.5
     ? (H3NoMask > 0.5 ? 1.0 : Base.a)
@@ -2253,6 +2264,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
 
     base = g.texture("Base", white, uv0)
     base_pin = "RGBA"
+    raw_base_tex = base
     if land:
         # Footprints (MJOLNIRLevelLoader Footprints): the players' steps drawn
         # into a render target (FootRT) over a square around the local player
@@ -2304,6 +2316,46 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                                             ("HasBump", g.vector4("TerrainHasBump", (0, 0, 0, 0)), "")]
                         + [(f"B{i}", terrain_layer_fn("Bump", i, flat), "RGBA") for i in range(4)],
                         output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="H3 terrain bump layers")
+        bump_pin = ""
+    elif not land:
+        frost_uv_mask = g.custom(
+            "return UV / max(Div.xy, 1.0);",
+            [("UV", uv0, ""), ("Div", g.vector4("Gen4FrostMaskDiv", (1, 1, 1, 1)), "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+            description="Gen4 frost mask uv",
+        )
+        frost_uv_tile = g.custom(
+            "return UV * Tile.xy;",
+            [("UV", uv0, ""), ("Tile", g.vector4("Gen4FrostTiling", (4, 4, 0, 0)), "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+            description="Gen4 frost tile uv",
+        )
+        frost_mask = g.texture("Gen4FrostMask", white, frost_uv_mask)
+        frost_mask.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+        frost_albedo = g.texture("Gen4FrostAlbedo", white, frost_uv_tile)
+        frost_albedo.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+        frost_normal = g.texture("Gen4FrostNormal", flat, frost_uv_tile)
+        frost_normal.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+        frost_weight = g.custom(
+            "return Over > 0.5 ? saturate(M.r * Strength) : 0.0;",
+            [("Over", g.scalar("Gen4FrostOverlay", 0.0), ""), ("M", frost_mask, "RGBA"),
+             ("Strength", g.scalar("Gen4FrostStrength", 0.65), "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+            description="Gen4 frost weight",
+        )
+        base = g.custom(
+            "return lerp(B, float4(F.rgb, B.a), W);",
+            [("B", base, base_pin), ("F", frost_albedo, "RGBA"), ("W", frost_weight, "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+            description="Gen4 frost albedo",
+        )
+        base_pin = ""
+        bump = g.custom(
+            "return lerp(B, float4(N.rgb, B.a), W);",
+            [("B", bump, bump_pin), ("N", frost_normal, "RGBA"), ("W", frost_weight, "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+            description="Gen4 frost bump",
+        )
         bump_pin = ""
     raw_uv1 = uv(1)
     lm_uv = g.custom(
@@ -2469,7 +2521,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     surf.set_editor_property("additional_outputs", outs)
     raw_bump_n = bump_n
     bump_n = surf
-    base_tex = base
+    base_tex = raw_base_tex
     base = g.custom(SURFACE_BASE_CODE, [("B", base, base_pin), ("Surface", surface, ""), ("W", world_pos, ""),
                                         ("Nw", nw_vertex, ""), ("Wear", surf, "Wear"),
                                         ("SurfaceMetal", surface_metal, ""),
@@ -2520,13 +2572,17 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                            ("DualVMF", 0.0), ("Gen4Metallic", 0.0), ("Gen4Roughness", 0.5),
                            ("Gen4EmissiveIntensity", 0.0), ("HasGen4Emissive", 0.0), ("H3PbrMaps", 0.0), ("H3Roughness", 0.5),
                            ("H3RimFresnelCoef", 0.0), ("H3RimFresnelPower", 1.0), ("H3RimFresnelAlbedoBlend", 0.0),
-                           ("H3HasChangeColor", 0.0), ("H3ChangeColorChannels", 0.0)):
+                           ("H3HasChangeColor", 0.0), ("H3ChangeColorChannels", 0.0),
+                           ("H3Chameleon", 0.0), ("H3ChameleonPower", 2.0),
+                           ("H3Organism", 0.0), ("H3OrganismCoeff", 0.35)):
         inputs.append((pname, g.scalar(pname, default), ""))
     inputs.append(("Gen4Material", gen4_mat, ""))
     for pname, default in (("MaterialColor", (1, 1, 1, 1)), ("SpecParallel", (1, 1, 1, 1)),
                            ("SpecPerpendicular", (1, 1, 1, 1)),
                            ("H3NormalTint", (1, 1, 1, 1)), ("H3GlancingTint", (1, 1, 1, 1)),
                            ("H3RimFresnelColor", (1, 1, 1, 1)),
+                           ("H3ChameleonColor0", (1, 1, 1, 1)), ("H3ChameleonColor1", (1, 1, 1, 1)),
+                           ("H3OrganismTint", (0.85, 0.35, 0.25, 1)),
                            ("H3ChangeColor0", (1, 1, 1, 1)), ("H3ChangeColor1", (1, 1, 1, 1)),
                            ("H3ChangeColor2", (1, 1, 1, 1)), ("H3ChangeColor3", (1, 1, 1, 1)),
                            ("SelfOn0", (0, 0, 0, 1)), ("SelfOff0", (0, 0, 0, 1)), ("SelfAnim0", (0, 0, 0, 0)),
@@ -2555,7 +2611,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         return g.custom("return UV * X.xy + X.zw;", [("UV", uv0, ""), ("X", xv, "")],
                         output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description=f"{vec_name} uv")
 
-    opt_shared_tex("Gen4Control", "Gen4Control", white, uv0, (1.0, 1.0, 1.0, 1.0))
+    opt_shared_tex("Gen4Control", "Gen4Control", white, uv0, (1.0, 0.85, 0.0, 1.0))
     opt_shared_tex("Gen4Emissive", "Gen4Emissive", defaults["T_CE_White"], uv0, (0.0, 0.0, 0.0, 1.0))
     opt_shared_tex("H3MaterialTex", "H3MaterialTex", grey, xform_uv("H3MaterialTexXform"), (0.5, 0.5, 0.0, 1.0))
     opt_shared_tex("H3SpecTintMap", "H3SpecTintMap", white, xform_uv("H3SpecTintXform"), (1.0, 1.0, 1.0, 1.0))
@@ -2591,7 +2647,10 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         "ModelShader", "DetailMask", "DetailAfter", "ModelCC", "MaterialColor",
         "H3Lighting", "H3NoMask",
         "H3HasChangeColor", "H3ChangeColorChannels", "H3ChangeColorMask",
-        "H3ChangeColor0", "H3ChangeColor1", "H3ChangeColor2", "H3ChangeColor3")],
+        "H3ChangeColor0", "H3ChangeColor1", "H3ChangeColor2", "H3ChangeColor3",
+        "H3Chameleon", "H3ChameleonPower", "H3ChameleonColor0", "H3ChameleonColor1",
+        "H3Organism", "H3OrganismCoeff", "H3OrganismTint",
+        "BumpN", "Eye")],
         output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="Lumen PBR albedo and spec mask")
     lumen_emissive = g.custom(LUMEN_EMISSIVE_CODE, [(name, *by_name[name]) for name in (
         "SelfIllum", "Multi", "SICC", "Time",

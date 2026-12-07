@@ -206,9 +206,42 @@ def map_vfx_descriptor(descriptor: dict[str, Any], index: int = 0) -> dict[str, 
     }
 
 
-def build_niagara_manifest(descriptors: list[dict[str, Any]]) -> dict[str, Any]:
-    """Map a list of Halo VFX descriptors into a serialized UE5 Niagara spawn manifest."""
-    emitters = [map_vfx_descriptor(desc, i) for i, desc in enumerate(descriptors)]
+MAX_EMITTERS_PER_MAP = 48
+
+
+def _is_unplaced_origin(desc: dict[str, Any], pos_cm: list[float]) -> bool:
+    if desc.get("world_placed") is True:
+        return False
+    if desc.get("world_placed") is False:
+        return True
+    has_pos = any(k in desc for k in ("position_cm", "world_pos_wu", "pos"))
+    if not has_pos:
+        return True
+    return abs(pos_cm[0]) < 1e-3 and abs(pos_cm[1]) < 1e-3 and abs(pos_cm[2]) < 1e-3
+
+
+def build_niagara_manifest(
+    descriptors: list[dict[str, Any]],
+    *,
+    max_emitters: int = MAX_EMITTERS_PER_MAP,
+    filter_unplaced: bool = False,
+) -> dict[str, Any]:
+    """Map Halo VFX descriptors into a deduplicated, capped UE5 Niagara spawn manifest."""
+    emitters = []
+    seen: set[tuple[str, int, int, int]] = set()
+    limit = max(1, int(max_emitters))
+    for i, desc in enumerate(descriptors):
+        mapped = map_vfx_descriptor(desc, i)
+        if isinstance(desc, dict) and (desc.get("world_placed") is False or (filter_unplaced and _is_unplaced_origin(desc, mapped["position_cm"]))):
+            continue
+        p = mapped["position_cm"]
+        dedup_key = (mapped["template"], int(round(p[0])), int(round(p[1])), int(round(p[2])))
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        emitters.append(mapped)
+        if len(emitters) >= limit:
+            break
     templates_used = sorted({e["template"] for e in emitters})
     return {
         "schema": "mjolnir-niagara-vfx-v1",

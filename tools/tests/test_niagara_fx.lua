@@ -130,6 +130,26 @@ local staleHandles = {
 assert(NiagaraFx.cleanup(staleHandles) == 0)
 assert(not staleTouched, "stale invalid handle must not be touched")
 
+-- Dedup + MAX_EMITTERS_PER_MAP (48) enforcement
+local manySpecs = {}
+for k = 1, 60 do
+    manySpecs[#manySpecs + 1] = {
+        id = "cap_" .. k,
+        template = "NS_CE_Sparks",
+        position_cm = { k * 100.0, 0.0, 0.0 },
+    }
+end
+-- Colocated duplicate at k=1 position
+manySpecs[#manySpecs + 1] = {
+    id = "dup_1",
+    template = "NS_CE_Sparks",
+    position_cm = { 100.0, 0.0, 0.0 },
+}
+local capApi = makeMockApi()
+local capRes = NiagaraFx.spawnEmitters({ name = "MockWorld" }, manySpecs, capApi)
+assert(#capRes.spawned == NiagaraFx.MAX_EMITTERS_PER_MAP, "expected 48 emitter cap")
+assert(#capRes.skipped == (61 - NiagaraFx.MAX_EMITTERS_PER_MAP), "expected 13 skipped")
+
 -- Lexical scoping & 200-local guard on MJOLNIRLevelLoader main.lua
 local mainChunk, loadErr = loadfile("mods/MJOLNIRLevelLoader/Scripts/main.lua")
 assert(mainChunk ~= nil, "main.lua failed Lua 5.4 loadfile: " .. tostring(loadErr))

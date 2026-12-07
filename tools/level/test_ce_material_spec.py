@@ -66,5 +66,48 @@ class TransparentMasterTest(unittest.TestCase):
         self.assertEqual(parents["white_light"], m("M_CE_TransparentAddTwoSided"))
 
 
+class Wave6MaterialParamsTest(unittest.TestCase):
+    def test_gen4_terrain_excludes_blendmap_and_wires_frost(self):
+        tex = lambda n: n
+        terrain_entry = {"parent": "/Game/MJOLNIR/CE/M_CE_EnvironmentTerrain.M_CE_EnvironmentTerrain", "scalars": {}, "vectors": {}, "textures": {}}
+        s_terr = {"gen4_material": {"metallic": 1.0, "roughness": 0.4, "control_map": "sky_terrain01_blendmap.png"}}
+        ce_material_spec.gen4_material_params(terrain_entry, s_terr, None, {}, tex)
+        self.assertEqual(terrain_entry["scalars"]["Gen4Metallic"], 0.0)
+        self.assertGreaterEqual(terrain_entry["scalars"]["Gen4Roughness"], 0.75)
+        self.assertNotIn("Gen4Control", terrain_entry["textures"])
+
+        frost_entry = {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment", "scalars": {}, "vectors": {}, "textures": {}}
+        s_frost = {
+            "gen4_material": {"metallic": 0.1, "roughness": 0.5, "control_map": "wall_blend.png"},
+            "gen4_frost": {
+                "mask_map": "wall_frost_mask.png",
+                "frost_albedo": "ice_frost.png",
+                "frost_normal": "ice_frost_n.png",
+                "frost_tiling": [6.0, 6.0],
+                "base_scale": [8.0, 8.0],
+                "strength": 0.65,
+            },
+        }
+        ce_material_spec.gen4_material_params(frost_entry, s_frost, None, {}, tex)
+        self.assertNotIn("Gen4Control", frost_entry["textures"])
+        self.assertEqual(frost_entry["scalars"]["Gen4FrostOverlay"], 1.0)
+        self.assertEqual(frost_entry["textures"]["Gen4FrostMask"], "wall_frost_mask.png")
+        self.assertEqual(frost_entry["vectors"]["Gen4FrostTiling"], [6.0, 6.0, 0.0, 0.0])
+
+    def test_h3_chameleon_organism_and_soft_fade_never_wired(self):
+        tex = lambda n: n
+        entry = {"scalars": {}, "vectors": {}, "textures": {}}
+        s = {
+            "h3_chameleon": {"color0": [0.9, 0.2, 0.1], "color1": [0.1, 0.5, 0.9], "fresnel_power": 3.0},
+            "h3_organism": {"subsurface_coeff": 0.5, "subsurface_tint": [0.8, 0.3, 0.2]},
+            "h3_soft_fade": {"scale": 2.0},
+        }
+        ce_material_spec.h3_specialized_options(entry, s, tex)
+        self.assertEqual(entry["scalars"]["H3Chameleon"], 1.0)
+        self.assertEqual(entry["scalars"]["H3Organism"], 1.0)
+        self.assertNotIn("SoftFade", str(entry))
+        self.assertNotIn("SceneDepth", str(entry))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -483,6 +483,64 @@ impl MaterialTable {
                 summary["bump"] = json!({"map": png, "scale": 1.0});
             }
         }
+        if !is_invis && shader_low.contains("frost") {
+            let frost_mask = info
+                .textures
+                .first()
+                .filter(|t| {
+                    let low = t.bitmap_path.to_ascii_lowercase();
+                    !is_default_standin_path(&low) && is_blend_mask_path(&low)
+                })
+                .and_then(|t| self.tex.stage(cache, dir, t.bitmap_datum, 0));
+            let frost_idx = info
+                .textures
+                .iter()
+                .enumerate()
+                .filter(|&(idx, t)| {
+                    if Some(idx) == base_idx {
+                        return false;
+                    }
+                    let low = t.bitmap_path.to_ascii_lowercase();
+                    !is_default_standin_path(&low)
+                        && !is_cube_path(&low)
+                        && !is_normal_path(&low)
+                        && !is_control_or_spec_path(&low)
+                        && !is_emissive_path(&low)
+                })
+                .max_by_key(|&(_, t)| {
+                    let low = t.bitmap_path.to_ascii_lowercase();
+                    usize::from(low.contains("snow") || low.contains("frost") || low.contains("ice"))
+                })
+                .map(|(idx, _)| idx);
+            let frost_albedo = frost_idx
+                .and_then(|idx| info.textures.get(idx))
+                .and_then(|t| self.tex.stage(cache, dir, t.bitmap_datum, 0));
+            let frost_normal = frost_idx
+                .and_then(|idx| info.textures.get(idx + 1))
+                .filter(|nt| {
+                    let nlow = nt.bitmap_path.to_ascii_lowercase();
+                    !is_default_standin_path(&nlow) && is_normal_path(&nlow)
+                })
+                .and_then(|nt| self.tex.stage(cache, dir, nt.bitmap_datum, 0));
+            let frost_tiling = frost_idx
+                .map(binding_xform)
+                .and_then(clean_scale)
+                .unwrap_or(base_scale);
+            if frost_albedo.is_some() || frost_mask.is_some() {
+                let rel_scale = [
+                    (frost_tiling[0] / base_scale[0].max(0.05)).clamp(0.1, 32.0),
+                    (frost_tiling[1] / base_scale[1].max(0.05)).clamp(0.1, 32.0),
+                ];
+                summary["gen4_frost"] = json!({
+                    "mask_map": frost_mask,
+                    "frost_albedo": frost_albedo,
+                    "frost_normal": frost_normal,
+                    "frost_tiling": rel_scale,
+                    "base_scale": base_scale,
+                    "strength": 0.65,
+                });
+            }
+        }
         if let Some(dd) = detail_datum {
             if let Some(png) = self.tex.stage(cache, dir, dd, 0) {
                 summary["detail"] = json!({"primary": png, "primary_scale": 4.0, "primary_aspect": 1.0});
@@ -531,8 +589,20 @@ impl MaterialTable {
                         .or_else(|| role_datum(Gen4MaterialRole::Normal))
                         .and_then(|d| self.tex.stage(cache, dir, d, 0))
                 };
-                g4_ir.control_map = role_datum(Gen4MaterialRole::Control)
-                    .and_then(|d| self.tex.stage(cache, dir, d, 0));
+                g4_ir.control_map = if is_terrain_splat {
+                    None
+                } else {
+                    detail_info
+                        .as_ref()
+                        .and_then(|d| {
+                            d.bindings.iter().find(|b| {
+                                b.role == Gen4MaterialRole::Control
+                                    && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
+                                    && !is_blend_mask_path(&b.bitmap_path.to_ascii_lowercase())
+                            })
+                        })
+                        .and_then(|b| self.tex.stage(cache, dir, b.bitmap_datum, 0))
+                };
                 g4_ir.detail_map = detail_datum
                     .or_else(|| role_datum(Gen4MaterialRole::Detail))
                     .and_then(|d| self.tex.stage(cache, dir, d, 0));
@@ -1431,7 +1501,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             placement["decorators"] = json!(capped);
         }
     }
-    let sound_manifest = crate::h4::sound::extract_manifest(&cache.map);
+    let mut sound_manifest = crate::h4::sound::extract_manifest(&cache.map);
     if !sound_manifest.sounds.is_empty()
         || !sound_manifest.emitters.is_empty()
         || !sound_manifest.sound_environments.is_empty()
@@ -1441,12 +1511,21 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     {
         let sounds_dir = dir.join("sounds_out");
         std::fs::create_dir_all(&sounds_dir).map_err(|e| Error::Io(sounds_dir.clone(), e))?;
+        let map_path_opt = (!cache.map.path.as_os_str().is_empty()).then_some(cache.map.path.as_path());
+        let audio_stats = crate::h4::sound::stage_gen4_audio_files(
+            map_path_opt,
+            &mut sound_manifest,
+            &sounds_dir,
+        );
         write_json(&sounds_dir.join("sounds.json"), &sound_manifest.to_sounds_json())?;
         notes.push(format!(
-            "Gen 4 audio extracted: {} sound(s), {} soundbank(s), {} cluster zone(s)",
+            "Gen 4 audio extracted: {} sound(s), {} soundbank(s) ({} .pck bank(s) matched), {} cluster zone(s); {} WAV(s) decoded, {} Wwise Vorbis pending codebook",
             sound_manifest.sounds.len(),
             sound_manifest.soundbanks.len(),
-            sound_manifest.background_zones.len()
+            audio_stats.matched_banks,
+            sound_manifest.background_zones.len(),
+            audio_stats.decoded_wavs,
+            audio_stats.skipped_vorbis,
         ));
     }
     let vfx_descs = crate::h4::effect::collect_vfx_descriptors(&cache.map);
@@ -2037,6 +2116,14 @@ mod tests {
         );
         assert_eq!(staged.base_scale, [2.0, 2.0]);
         assert!(staged.summary.get("bump").is_none());
+        assert_eq!(
+            staged.summary["gen4_frost"]["frost_albedo"].as_str(),
+            Some("levels_sway_ca_lockout_textures_ca_lockout_ice_sheet01_diff.png")
+        );
+        assert_eq!(
+            staged.summary["gen4_frost"]["mask_map"].as_str(),
+            Some("levels_sway_ca_lockout_textures_ca_lockout_terrain_brtower_blend.png")
+        );
 
         // 2-layer terrain with [0,0,0,255] dark blend pixels triggers normalized __g4splat2.png + h3_terrain
         let terrain_img = build_synth_mat_cache(
@@ -2064,6 +2151,8 @@ mod tests {
         );
         assert_eq!(tstaged.summary["h3_terrain"]["layers"][0]["base_scale"], json!(8.0));
         assert_eq!(tstaged.summary["h3_terrain"]["layers"][1]["base_scale"], json!(10.0));
+        assert_eq!(tstaged.summary["gen4_material"]["metallic"], json!(0.0));
+        assert!(tstaged.summary["gen4_material"]["control_map"].is_null());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

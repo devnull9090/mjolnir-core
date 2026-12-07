@@ -562,6 +562,32 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
     if let Some(cc) = h3_change_color {
         summary["h3_change_color"] = cc;
     }
+    if matches!(albedo_mode, "chameleon" | "chameleon_masked" | "chameleon_albedo_masked") {
+        let c = |name: &str, def: [f32; 3]| sh.constant(name).map_or(def, |v| [v[0], v[1], v[2]]);
+        let f = |name: &str, def: f32| sh.constant(name).map_or(def, |v| v[0]);
+        summary["h3_chameleon"] = json!({
+            "mode": albedo_mode,
+            "color0": c("chameleon_color0", albedo_tint),
+            "color1": c("chameleon_color1", [0.4, 0.7, 1.0]),
+            "color2": c("chameleon_color2", [0.2, 0.4, 0.9]),
+            "color3": c("chameleon_color3", [0.1, 0.2, 0.6]),
+            "offset1": f("chameleon_color_offset1", 0.35),
+            "offset2": f("chameleon_color_offset2", 0.7),
+            "fresnel_power": f("chameleon_fresnel_power", 2.0),
+        });
+    }
+    if option("material_model") == "organism" {
+        let c = |name: &str, def: [f32; 3]| sh.constant(name).map_or(def, |v| [v[0], v[1], v[2]]);
+        let coeff = sh
+            .constant("subsurface_coefficient")
+            .or_else(|| sh.constant("subsurface_coeff"))
+            .map_or(0.35, |v| v[0]);
+        summary["h3_organism"] = json!({
+            "subsurface_tint": c("subsurface_tint", [0.85, 0.35, 0.25]),
+            "subsurface_coeff": coeff,
+            "ambient_tint": c("ambient_tint", [1.0, 0.9, 0.85]),
+        });
+    }
     // Exact DXBC opaque parallax (`simple` 1-step & `interpolated` 2-step, green
     // channel `.g`; `shaders\shader_templates\_0_2_0_1_1_2_0_0_1_0_0_0_0` &
     // `_0_1_1_1_1_2_0_0_2_0_0_0_0`). Vertex `UV0` already carries `base_scale`,
@@ -1239,6 +1265,8 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let mut base = None;
     // Whether all it draws is its glow (the exposure treats a glow apart).
     let mut glows = mode == "plasma";
+    let mut holo_detail_blend = false;
+    let mut holo_overlay_mode: Option<&str> = None;
     if sh.group == "rmcs" && option("albedo") == "waterfall" {
         // A waterfall: its three layers added, times the base mask.
         for l in ["waterfall_layer0", "waterfall_layer1", "waterfall_layer2"] {
@@ -1328,11 +1356,29 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
                 }
             }
         }
-        // Exact DXBC `rmhg` overlays (`shaders\halogram_templates\_0_5_1_0_0_1_1_0_0`,
-        // `_0_9_0_0_0_2_0_0_0`, `_2_3_1_0_0_3_0_0_0`) folded into the chicago chain.
+        // Exact DXBC `rmhg` overlays (`additive`, `additive_detail`, `multiply`,
+        // `multiply_and_additive_detail`) and `detail_blend` folded into the chicago chain.
         if sh.group == "rmhg" {
+            if !layered && option("albedo") == "detail_blend" {
+                let d1 = map(st, "detail_map", [1.0; 3], 0, 0);
+                let d2 = map(st, "detail_map2", [1.0; 3], 0, 0);
+                for d in [d1, d2].into_iter().flatten() {
+                    if maps.len() < 4 {
+                        if let Some(last) = maps.last_mut() {
+                            last["color_function"] = json!(3);
+                            last["alpha_function"] = json!(2);
+                        }
+                        maps.push(d);
+                    }
+                }
+                holo_detail_blend = true;
+            }
             let ov_mode = option("overlay");
-            if matches!(ov_mode, "additive" | "additive_detail" | "multiply") {
+            if matches!(
+                ov_mode,
+                "additive" | "additive_detail" | "multiply" | "multiply_and_additive_detail"
+            ) {
+                holo_overlay_mode = Some(ov_mode);
                 if let Some(ov_t) = present(sh, "overlay_map") {
                     let ov_lin = scaled(
                         rgb(sh.constant("overlay_tint")),
@@ -1340,7 +1386,7 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
                     )
                     .map(|v| v.clamp(0.0, MAX_GAIN));
                     let ov_disp = display(ov_lin);
-                    let ov_file = if ov_mode == "additive_detail" {
+                    let ov_file = if matches!(ov_mode, "additive_detail" | "multiply_and_additive_detail") {
                         match present(sh, "overlay_detail_map").and_then(|d| st.pixels(d).map(|p| (d, p))) {
                             Some((d, dp)) => {
                                 let (xo, xd) = (xform(ov_t), xform(d));
@@ -1438,6 +1484,15 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
     // masters need to know the whole colour here is one.
     if glows {
         s["h3_glow"] = json!(true);
+    }
+    if holo_detail_blend {
+        s["h3_holo_detail_blend"] = json!(true);
+    }
+    if let Some(ov_mode) = holo_overlay_mode {
+        s["h3_holo_overlay"] = json!({"mode": ov_mode});
+    }
+    if let Some(scrolls) = collect_h3_scrolls(sh) {
+        s["h3_scrolls"] = scrolls;
     }
     Converted { class: "schi", alpha_mode: "BLEND", double_sided: true, base, base_scale: [1.0, 1.0], drawn: true, summary: s, notes }
 }
@@ -2287,5 +2342,44 @@ mod tests {
         let mut base_img = Image { width: 2, height: 2, rgba: vec![128; 16] };
         let empty_h = Image { width: 2, height: 0, rgba: Vec::new() };
         bake_three_detail_blend(&mut base_img, &empty_h, &empty_h, &empty_h, [1.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0], [1.0; 3]);
+    }
+
+    #[test]
+    fn chameleon_organism_and_rmhg_detail_blend_scrolls() {
+        let mut st = MockStager;
+        let mut ch = empty_shader("rmsh", "test/chameleon", 0);
+        ch.options.push(("albedo".into(), "chameleon_albedo_masked".into()));
+        ch.options.push(("material_model".into(), "organism".into()));
+        ch.textures.push(tex("base_map", "skin", [1.0, 1.0]));
+        ch.constants.push(("chameleon_color0".into(), [0.9, 0.2, 0.1, 1.0]));
+        ch.constants.push(("chameleon_color1".into(), [0.1, 0.4, 0.9, 1.0]));
+        ch.constants.push(("chameleon_fresnel_power".into(), [3.0, 0.0, 0.0, 0.0]));
+        ch.constants.push(("subsurface_tint".into(), [0.8, 0.3, 0.2, 1.0]));
+        ch.constants.push(("subsurface_coefficient".into(), [0.6, 0.0, 0.0, 0.0]));
+        let ch_out = convert(&ch, &mut st);
+        assert_eq!(ch_out.summary["h3_chameleon"]["mode"].as_str(), Some("chameleon_albedo_masked"));
+        assert!((ch_out.summary["h3_chameleon"]["fresnel_power"].as_f64().unwrap() - 3.0).abs() < 1e-4);
+        assert!((ch_out.summary["h3_organism"]["subsurface_coeff"].as_f64().unwrap() - 0.6).abs() < 1e-4);
+
+        let mut hg = empty_shader("rmhg", "test/hg_detail_blend", 1);
+        hg.options.push(("albedo".into(), "detail_blend".into()));
+        hg.options.push(("self_illumination".into(), "simple".into()));
+        hg.options.push(("overlay".into(), "multiply_and_additive_detail".into()));
+        hg.textures.push(tex("self_illum_map", "glow", [1.0, 1.0]));
+        hg.textures.push(tex("detail_map", "d1", [1.0, 1.0]));
+        hg.textures.push(tex("detail_map2", "d2", [2.0, 2.0]));
+        hg.textures.push(tex("overlay_map", "ov", [1.0, 1.0]));
+        hg.textures.push(tex("overlay_detail_map", "ovd", [2.0, 2.0]));
+        hg.animations.push(crate::h3::bitmap::Animation {
+            constant: "overlay_map".into(),
+            kind: 5,
+            driven: false,
+            period: 5.0,
+            function: hex("00340000000000000000803f0000000000000000000000000000000000000000"),
+        });
+        let hg_out = convert(&hg, &mut st);
+        assert_eq!(hg_out.summary["h3_holo_detail_blend"].as_bool(), Some(true));
+        assert_eq!(hg_out.summary["h3_holo_overlay"]["mode"].as_str(), Some("multiply_and_additive_detail"));
+        assert!(hg_out.summary["h3_scrolls"]["overlay_map"]["u"].is_array());
     }
 }

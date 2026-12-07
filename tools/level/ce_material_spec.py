@@ -730,6 +730,13 @@ def h2_plasma(entry, p, texture):
     entry["scalars"]["Fade"] = float(p.get("fade") or 0.0)
     if p.get("change_color"):
         entry["scalars"]["PlasmaChangeColor"] = 1.0
+    tpl_name = str(p.get("template") or "")
+    if tpl_name == "plasma_mask_offset":
+        entry["scalars"]["H2PlasmaMaskOffset"] = 1.0
+    elif tpl_name in ("plasma_shield", "plasma_shield_change_color", "overshield"):
+        entry["scalars"]["H2PlasmaShield"] = 1.0
+        if tpl_name == "overshield":
+            entry["scalars"]["H2Overshield"] = 1.0
 
 
 def h3_parallax(entry, p, texture):
@@ -773,24 +780,33 @@ def h3_opaque_scrolls(entry, scrolls, shader_type=0):
                 out[idx] = float(m[1]) / float(m[0])
         return out
 
-    d1 = rate("detail_map")
-    d2 = rate("detail_map2")
+    def rate_any(*names):
+        for name in names:
+            r = rate(name)
+            if any(abs(v) > 1e-6 for v in r):
+                return r
+        return [0.0, 0.0]
+
+    d1 = rate_any("detail_map", "noise_map_a", "color_mask_map")
+    d2 = rate_any("detail_map2", "noise_map_b", "self_illum_detail_map_m_1")
     xy, zw = (d2, d1) if int(shader_type or 0) == 1 else (d1, d2)
     if any(abs(v) > 1e-6 for v in xy + zw):
         entry["vectors"]["H3DetailScroll"] = [xy[0], xy[1], zw[0], zw[1]]
-    bp = rate("bump_map")
-    si = rate("self_illum_map")
+    bp = rate_any("bump_map", "bump_detail_map", "bump_map_m_2", "bump_map_m_3",
+                  "detail_bump_m_0", "detail_bump_m_1", "detail_bump_m_2")
+    si = rate_any("self_illum_map", "overlay_map")
     if any(abs(v) > 1e-6 for v in bp + si):
         entry["vectors"]["H3BumpScroll"] = [bp[0], bp[1], si[0], si[1]]
-    al = rate("alpha_map")
-    cc = rate("change_color_map")
+    al = rate_any("alpha_map", "alpha_test_map")
+    cc = rate_any("change_color_map", "wave_displacement_array")
     if any(abs(v) > 1e-6 for v in al + cc):
         entry["vectors"]["H3AlphaScroll"] = [al[0], al[1], cc[0], cc[1]]
 
 
 def h3_specialized_options(entry, s, texture):
     """Wire remaining Halo 3 specialized shader options (`cook_torrance_pbr_maps`,
-    `cook_torrance_rim_fresnel`, `lit_alpha_blend_hard_cut`, dynamic change-color).
+    `cook_torrance_rim_fresnel`, `lit_alpha_blend_hard_cut`, dynamic change-color,
+    `chameleon*`, `organism`, and `rmhg` overlay/detail_blend).
 
     Explicitly excludes `soft_fade` (`h3_soft_fade`): `SceneDepth` crashes the
     engine fork and must never be wired into UE5 material parameters.
@@ -818,6 +834,32 @@ def h3_specialized_options(entry, s, texture):
         if cc_mask:
             tex["H3ChangeColorMask"] = cc_mask
             vec["H3ChangeColorMaskXform"] = [float(v) for v in (cc.get("mask_xform") or [1, 1, 0, 0])]
+
+    # View-dependent iridescent chameleon albedo (`chameleon`, `chameleon_masked`, `chameleon_albedo_masked`).
+    cham = s.get("h3_chameleon")
+    if isinstance(cham, dict):
+        sc["H3Chameleon"] = 1.0
+        sc["H3ChameleonPower"] = max(0.1, float(cham.get("fresnel_power", 2.0)))
+        c0 = cham.get("color0") or [1.0, 1.0, 1.0]
+        c1 = cham.get("color1") or c0
+        vec["H3ChameleonColor0"] = [float(c0[0]), float(c0[1]), float(c0[2]), 1.0]
+        vec["H3ChameleonColor1"] = [float(c1[0]), float(c1[1]), float(c1[2]), 1.0]
+
+    # Organism subsurface scattering tint (`material_model=organism`).
+    org = s.get("h3_organism")
+    if isinstance(org, dict):
+        sc["H3Organism"] = 1.0
+        sc["H3OrganismCoeff"] = max(0.0, min(1.0, float(org.get("subsurface_coeff", 0.35))))
+        st_col = org.get("subsurface_tint") or [0.85, 0.35, 0.25]
+        vec["H3OrganismTint"] = [float(st_col[0]), float(st_col[1]), float(st_col[2]), 1.0]
+
+    # Halogram detail_blend / multiply_and_additive_detail metadata.
+    if s.get("h3_holo_detail_blend"):
+        sc["H3HoloDetailBlend"] = 1.0
+    hov = s.get("h3_holo_overlay")
+    if isinstance(hov, dict):
+        ov_mode = str(hov.get("mode") or "")
+        sc["H3HoloOverlayMode"] = 2.0 if ov_mode == "multiply_and_additive_detail" else (1.0 if ov_mode == "multiply" else 0.0)
 
     h3l = s.get("h3_lighting")
     if isinstance(h3l, dict):
@@ -863,6 +905,17 @@ def h2_specialized_options(entry, s, texture):
             sc["H2ActiveCamoOpaque"] = 1.0
         elif opt == "scope":
             sc["H2ScopeScreen"] = 1.0
+        elif opt == "emblem_flag":
+            sc["H2EmblemFlag"] = 1.0
+        elif opt == "meter_active_camo":
+            sc["H2MeterActiveCamo"] = 1.0
+        elif opt == "waypoint_emblem":
+            sc["H2WaypointEmblem"] = 1.0
+        for idx, key in ((0, "H2PixelColor0"), (1, "H2PixelColor1")):
+            pc = spec.get(f"pixel_color{idx}")
+            if isinstance(pc, (list, tuple)) and len(pc) >= 3:
+                a = float(pc[3]) if len(pc) >= 4 else 1.0
+                vec[key] = [float(pc[0]), float(pc[1]), float(pc[2]), a]
 
     scrolls = s.get("h2_scrolls")
     if isinstance(scrolls, dict):
@@ -892,12 +945,17 @@ def gen4_material_params(entry, s, ir_mat, halo, texture):
     vec = entry.setdefault("vectors", {})
     tex = entry.setdefault("textures", {})
 
+    is_terrain_mat = str(entry.get("parent", "")).endswith("M_CE_EnvironmentTerrain") or bool(s.get("h3_terrain"))
     classic = (ir_mat or {}).get("classic") or {}
     gen4 = s.get("gen4_material") or classic.get("gen4_material")
     if isinstance(gen4, dict):
         sc["Gen4Material"] = 1.0
-        sc["Gen4Metallic"] = max(0.0, min(1.0, float(gen4.get("metallic", 0.0))))
-        sc["Gen4Roughness"] = max(0.04, min(1.0, float(gen4.get("roughness", 0.5))))
+        if is_terrain_mat:
+            sc["Gen4Metallic"] = 0.0
+            sc["Gen4Roughness"] = max(0.75, float(gen4.get("roughness", 0.85)))
+        else:
+            sc["Gen4Metallic"] = max(0.0, min(1.0, float(gen4.get("metallic", 0.0))))
+            sc["Gen4Roughness"] = max(0.04, min(1.0, float(gen4.get("roughness", 0.5))))
         sc["Gen4EmissiveIntensity"] = max(0.0, float(gen4.get("emissive_intensity", 0.0)))
         scroll = gen4.get("uv_scroll") or [0.0, 0.0]
         if len(scroll) >= 2 and (abs(float(scroll[0])) > 1e-6 or abs(float(scroll[1])) > 1e-6):
@@ -905,11 +963,31 @@ def gen4_material_params(entry, s, ir_mat, halo, texture):
         for field, key in (("albedo_map", "Gen4Albedo"), ("normal_map", "Gen4Normal"),
                            ("control_map", "Gen4Control"), ("detail_map", "Gen4Detail"),
                            ("emissive_map", "Gen4Emissive")):
-            t = texture(gen4.get(field))
+            raw_name = gen4.get(field)
+            if key == "Gen4Control":
+                low = str(raw_name or "").lower()
+                if is_terrain_mat or any(tok in low for tok in ("_blend", "_blnd", "blendmap", "splat")):
+                    continue
+            t = texture(raw_name)
             if t:
                 tex[key] = t
                 if key == "Gen4Emissive":
                     sc["HasGen4Emissive"] = 1.0
+
+    frost = s.get("gen4_frost") or classic.get("gen4_frost")
+    if isinstance(frost, dict) and not is_terrain_mat:
+        sc["Gen4FrostOverlay"] = 1.0
+        sc["Gen4FrostStrength"] = max(0.0, min(1.0, float(frost.get("strength", 0.65))))
+        tiling = frost.get("frost_tiling") or [4.0, 4.0]
+        bs = frost.get("base_scale") or [1.0, 1.0]
+        vec["Gen4FrostTiling"] = [float(tiling[0]), float(tiling[1]), 0.0, 0.0]
+        vec["Gen4FrostMaskDiv"] = [max(1.0, abs(float(bs[0]))), max(1.0, abs(float(bs[1]))), 1.0, 1.0]
+        for field, key in (("mask_map", "Gen4FrostMask"),
+                           ("frost_albedo", "Gen4FrostAlbedo"),
+                           ("frost_normal", "Gen4FrostNormal")):
+            t = texture(frost.get(field))
+            if t:
+                tex[key] = t
 
     if s.get("dual_vmf") or classic.get("dual_vmf"):
         sc["DualVMF"] = 1.0
@@ -1824,7 +1902,7 @@ def main():
                 entry["scalars"]["H3Glow"] = 1.0
             if s.get("h3_parallax"):
                 h3_parallax(entry, s["h3_parallax"], texture)
-            if is_h3 or any(k in s for k in ("h3_lighting", "h3_lit_alpha_blend", "h3_lit_alpha_blend_hard_cut", "h3_change_color")):
+            if is_h3 or any(k in s for k in ("h3_lighting", "h3_lit_alpha_blend", "h3_lit_alpha_blend_hard_cut", "h3_change_color", "h3_chameleon", "h3_organism", "h3_holo_overlay", "h3_holo_detail_blend")):
                 h3_specialized_options(entry, s, texture)
             if s.get("h2_template"):
                 h2_specialized_options(entry, s, texture)
@@ -2009,7 +2087,7 @@ def main():
                 h3_parallax(entry, s["h3_parallax"], texture)
             if s.get("h3_scrolls") and not terrain:
                 h3_opaque_scrolls(entry, s["h3_scrolls"], shader_type=s.get("shader_type", 0))
-            if is_h3 or any(k in s for k in ("h3_lighting", "h3_lit_alpha_blend", "h3_lit_alpha_blend_hard_cut", "h3_change_color")):
+            if is_h3 or any(k in s for k in ("h3_lighting", "h3_lit_alpha_blend", "h3_lit_alpha_blend_hard_cut", "h3_change_color", "h3_chameleon", "h3_organism", "h3_holo_overlay", "h3_holo_detail_blend")):
                 h3_specialized_options(entry, s, texture)
             if s.get("h2_template"):
                 h2_specialized_options(entry, s, texture)

@@ -682,6 +682,43 @@ class MultiGameAndTerrainSplatTest(unittest.TestCase):
             self.assertNotIn("shaders", cfg_cal)
             self.assertNotIn("landscape", cfg_cal)
 
+            # 5. Multi-map Gen 4 H4 + H2A presets (ca_coagulation desert, ca_zanzibar coastal, wraparound indoor)
+            cog = root / "COG"
+            _write_fake_conversion(cog, "ca_coagulation", "halo2a_mcc", [
+                {
+                    "pattern": "coag_terrain__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_EnvironmentTerrain.M_CE_EnvironmentTerrain", "textures": {"Base": "T_coag_sand"}, "scalars": {}},
+                },
+            ], chunk=50000)
+            cfg_cog = remaster_auto.derive_remaster_config("COG", str(cog))
+            self.assertFalse(cfg_cog.get("indoor"))
+            self.assertEqual(cfg_cog["biome"], "desert")
+            self.assertEqual(cfg_cog["look"], "LBG")
+            self.assertIn("coag_terrain", cfg_cog["shaders"])
+
+            zn2 = root / "ZN2"
+            _write_fake_conversion(zn2, "ca_zanzibar", "halo2a_mcc", [
+                {
+                    "pattern": "zanzibar_beach_sand__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_EnvironmentTerrain.M_CE_EnvironmentTerrain", "textures": {"Base": "T_zan_sand"}, "scalars": {}},
+                },
+            ], chunk=51000)
+            cfg_zn2 = remaster_auto.derive_remaster_config("ZN2", str(zn2))
+            self.assertEqual(cfg_zn2["look"], "ZAN")
+            self.assertEqual(cfg_zn2["rocks"], "beach")
+
+            wrp = root / "WRP"
+            _write_fake_conversion(wrp, "wraparound", "halo4_mcc", [
+                {
+                    "pattern": "forerunner_deck__lm0$",
+                    "material": {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment", "textures": {"Base": "T_deck"}, "scalars": {"Type": 0.0}},
+                },
+            ], chunk=52000)
+            cfg_wrp = remaster_auto.derive_remaster_config("WRP", str(wrp))
+            self.assertTrue(cfg_wrp["indoor"])
+            self.assertTrue(cfg_wrp["structure_metal"])
+            self.assertIs(cfg_wrp["tess"], False)
+
 
 if __name__ == "__main__":
     unittest.main()

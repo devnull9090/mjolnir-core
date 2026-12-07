@@ -149,29 +149,22 @@ pub fn is_h4_shader_group(group: &str) -> bool {
 ///   `cook_torrance_rim_fresnel`, `single_lobe_phong`
 /// - `rmhg`: `overlay` (`additive`, `additive_detail`, `multiply`)
 ///
-/// Honestly kept flagged:
+/// Honestly kept flagged (safety guard):
 /// - `rmhg:soft_fade=on` (SceneDepth on translucent masters crashes the UE fork on load)
-/// - `rmhg:albedo=detail_blend`, `rmhg:overlay=multiply_and_additive_detail`, `chameleon*`, `organism`, `hair`.
+/// - `material_model=hair` (unused in MP levels / requires anisotropic strand model).
 pub fn is_h3_option_approximated(group: &str, category: &str, option: &str) -> bool {
     match (group, category, option) {
-        (
-            _,
-            "albedo",
-            "chameleon" | "chameleon_masked" | "chameleon_albedo_masked",
-        ) => true,
-        ("rmhg", "albedo", "detail_blend") => true,
         (_, "parallax", o)
             if !matches!(o, "off" | "none" | "simple" | "interpolated" | "simple_detail") =>
         {
             true
         }
-        (
-            _,
-            "material_model",
-            "hair" | "organism",
-        ) => true,
+        (_, "material_model", "hair") => true,
         ("rmhg", "overlay", o)
-            if !matches!(o, "none" | "off" | "additive" | "additive_detail" | "multiply") =>
+            if !matches!(
+                o,
+                "none" | "off" | "additive" | "additive_detail" | "multiply" | "multiply_and_additive_detail"
+            ) =>
         {
             true
         }
@@ -186,12 +179,19 @@ pub fn is_h3_option_approximated(group: &str, category: &str, option: &str) -> b
 fn is_h3_opaque_scroll_handled(group: &str, constant: &str) -> bool {
     match (group, constant) {
         (_, "base_map" | "self_illum_detail_map") => true,
+        ("rmhg", "overlay_map") => true,
         (
             "rmsh",
-            "detail_map" | "detail_map2" | "bump_map" | "height_map" | "self_illum_map"
-            | "alpha_map" | "change_color_map",
+            "detail_map" | "detail_map2" | "bump_map" | "bump_detail_map" | "height_map"
+            | "self_illum_map" | "alpha_map" | "alpha_test_map" | "change_color_map"
+            | "color_mask_map" | "noise_map_a" | "noise_map_b",
         ) => true,
-        ("rmw", "wave_slope_array" | "foam_texture" | "foam_texture_detail") => true,
+        (
+            "rmtr",
+            "bump_map_m_2" | "bump_map_m_3" | "detail_bump_m_0" | "detail_bump_m_1"
+            | "detail_bump_m_2" | "self_illum_detail_map_m_1",
+        ) => true,
+        ("rmw", "wave_slope_array" | "wave_displacement_array" | "foam_texture" | "foam_texture_detail") => true,
         _ => false,
     }
 }
@@ -346,14 +346,6 @@ fn audit_h3(path: &Path, gc: &mut GameCensus) {
                                 format!("{gs}:opaque_scroll:{}", anim.constant),
                             );
                         }
-                    }
-                    if sh.blend_mode == 3
-                        && gs == "rmsh"
-                        && sh
-                            .option("material_model")
-                            .is_some_and(|m| m != "none" && m != "glass")
-                    {
-                        inc(&mut gc.approximated_or_unhandled_shaders, "rmsh:lit_alpha_blend_hard_cut");
                     }
                 }
             }
@@ -572,17 +564,18 @@ mod tests {
 
     #[test]
     fn h3_approximated_option_classifier_flags_known_gaps_and_allows_supported() {
-        // Still genuinely unimplemented / scalar-approximated / fork-unsafe:
-        assert!(is_h3_option_approximated("rmsh", "albedo", "chameleon"));
-        assert!(is_h3_option_approximated("rmsh", "albedo", "chameleon_masked"));
-        assert!(is_h3_option_approximated("rmsh", "material_model", "organism"));
+        // Still genuinely unimplemented / fork-unsafe:
         assert!(is_h3_option_approximated("rmsh", "material_model", "hair"));
+        assert!(is_h3_option_approximated("rmhg", "soft_fade", "on"));
+        // Binary-proven & wired end-to-end (including Wave 6 H3 shaders & scrolls):
+        assert!(!is_h3_option_approximated("rmsh", "albedo", "chameleon"));
+        assert!(!is_h3_option_approximated("rmsh", "albedo", "chameleon_masked"));
+        assert!(!is_h3_option_approximated("rmsh", "albedo", "chameleon_albedo_masked"));
+        assert!(!is_h3_option_approximated("rmsh", "material_model", "organism"));
+        assert!(!is_h3_option_approximated("rmhg", "albedo", "detail_blend"));
+        assert!(!is_h3_option_approximated("rmhg", "overlay", "multiply_and_additive_detail"));
         assert!(!is_h3_option_approximated("rmsh", "material_model", "cook_torrance_pbr_maps"));
         assert!(!is_h3_option_approximated("rmsh", "material_model", "cook_torrance_rim_fresnel"));
-        assert!(is_h3_option_approximated("rmhg", "soft_fade", "on"));
-        assert!(is_h3_option_approximated("rmhg", "albedo", "detail_blend"));
-        assert!(is_h3_option_approximated("rmhg", "overlay", "multiply_and_additive_detail"));
-        // Binary-proven & wired end-to-end in Batch 1/2:
         assert!(!is_h3_option_approximated("rmsh", "albedo", "default"));
         assert!(!is_h3_option_approximated("rmsh", "albedo", "two_detail"));
         assert!(!is_h3_option_approximated("rmsh", "albedo", "detail_blend"));
@@ -600,9 +593,11 @@ mod tests {
         assert!(is_h3_opaque_scroll_handled("rmsh", "detail_map"));
         assert!(is_h3_opaque_scroll_handled("rmsh", "bump_map"));
         assert!(is_h3_opaque_scroll_handled("rmw", "foam_texture"));
-        assert!(!is_h3_opaque_scroll_handled("rmhg", "overlay_map"));
-        assert!(!is_h3_opaque_scroll_handled("rmsh", "alpha_test_map"));
-        assert!(!is_h3_opaque_scroll_handled("rmtr", "bump_map_m_2"));
+        assert!(is_h3_opaque_scroll_handled("rmw", "wave_displacement_array"));
+        assert!(is_h3_opaque_scroll_handled("rmhg", "overlay_map"));
+        assert!(is_h3_opaque_scroll_handled("rmsh", "alpha_test_map"));
+        assert!(is_h3_opaque_scroll_handled("rmtr", "bump_map_m_2"));
+        assert!(!is_h3_opaque_scroll_handled("rmsh", "unwired_custom_track"));
     }
 
     #[test]

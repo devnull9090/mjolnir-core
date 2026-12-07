@@ -547,6 +547,26 @@ fn pick_role_path(bindings: &[TypedMaterialTexture], role: Gen4MaterialRole) -> 
         .map(|b| b.bitmap_path.clone())
 }
 
+fn is_non_metallic_surface(shader_low: &str, path_low: &str) -> bool {
+    shader_low.contains("srf_layered_")
+        || shader_low.contains("srf_pbr_ca_terrain")
+        || shader_low.contains("terrain")
+        || [
+            "terrain", "rock", "snow", "sand", "grass", "dirt", "mud", "mountain", "cliff",
+            "foliage", "tree", "leaf", "leaves", "bark", "sky_terrain", "ice",
+        ]
+        .iter()
+        .any(|tok| path_low.contains(tok))
+}
+
+fn is_terrain_splat_blend(path_low: &str) -> bool {
+    path_low.contains("blendmap")
+        || path_low.ends_with("_blend")
+        || path_low.contains("_blend_")
+        || path_low.contains("_blnd")
+        || path_low.contains("splat")
+}
+
 /// Convert a Gen 4 `mat ` tag into [`Gen4MaterialIr`] with typed texture roles,
 /// metallic/roughness/emissive factors, UV scroll, and lightmap UV chart transform.
 pub fn parse_gen4_material_ir(
@@ -557,6 +577,7 @@ pub fn parse_gen4_material_ir(
     let detail = parse_gen4_material_detail(map, datum, lightmap_uv_scale_offset)?;
     let shader_low = detail.shader_path.as_deref().unwrap_or("").to_ascii_lowercase();
     let path_low = detail.path.to_ascii_lowercase();
+    let non_metallic = is_non_metallic_surface(&shader_low, &path_low);
 
     let non_standin_albedo = detail
         .bindings
@@ -581,11 +602,14 @@ pub fn parse_gen4_material_ir(
         .or_else(|| pick_role_path(&detail.bindings, Gen4MaterialRole::Albedo))
         .or_else(|| pick_role_path(&detail.bindings, Gen4MaterialRole::Other));
     let normal_map = pick_role_path(&detail.bindings, Gen4MaterialRole::Normal);
-    let control_map = pick_role_path(&detail.bindings, Gen4MaterialRole::Control);
+    let control_map = pick_role_path(&detail.bindings, Gen4MaterialRole::Control)
+        .filter(|p| !is_terrain_splat_blend(&p.to_ascii_lowercase()));
     let detail_map = pick_role_path(&detail.bindings, Gen4MaterialRole::Detail);
     let emissive_map = pick_role_path(&detail.bindings, Gen4MaterialRole::Emissive);
 
-    let mut metallic = if shader_low.contains("metal")
+    let mut metallic = if non_metallic {
+        0.0f32
+    } else if shader_low.contains("metal")
         || shader_low.contains("forerunner")
         || path_low.contains("metal")
         || path_low.contains("forerunner")
@@ -597,7 +621,9 @@ pub fn parse_gen4_material_ir(
         0.0f32
     };
 
-    let mut roughness = if shader_low.contains("constant") {
+    let mut roughness = if non_metallic {
+        0.82f32
+    } else if shader_low.contains("constant") {
         0.9f32
     } else if shader_low.contains("blinn") {
         let power = detail
@@ -611,7 +637,7 @@ pub fn parse_gen4_material_ir(
         0.55f32
     };
 
-    if shader_low.contains("pbr") {
+    if shader_low.contains("pbr") && !non_metallic {
         if let Some(&s0) = detail.scalar_constants.iter().find(|&&v| (0.04..=1.0).contains(&v)) {
             roughness = s0;
         }
@@ -686,5 +712,19 @@ mod tests {
         assert!(!is_shader_param_token("megalo_timer_object_function_ones"));
         assert!(!is_shader_param_token("turn_left_45"));
         assert!(is_shader_param_token("albedo_map"));
+        assert!(is_non_metallic_surface(
+            "shaders\\material_shaders\\materials\\srf_pbr_ca_terrain_2uv_2layers_ray",
+            "levels\\sway\\ca_lockout\\materials\\ca_lockout_sky_terrain_mountain01"
+        ));
+        assert!(!is_non_metallic_surface(
+            "shaders\\material_shaders\\materials\\srf_pbr_frost",
+            "levels\\sway\\ca_lockout\\materials\\ca_lockout_br_tower_forerunner_tile_wallblend"
+        ));
+        assert!(is_terrain_splat_blend(
+            "levels\\sway\\ca_lockout\\textures\\ca_lockout_sky_terrain01_blendmap"
+        ));
+        assert!(!is_terrain_splat_blend(
+            "levels\\sway\\ca_lockout\\textures\\ca_lockout_forerunner_tile_combo"
+        ));
     }
 }

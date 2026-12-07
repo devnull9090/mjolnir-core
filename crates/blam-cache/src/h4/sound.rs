@@ -14,15 +14,17 @@
 //!   `bank_lut_size @ 0x10`, `stream_lut_size @ 0x14`, 20-byte LUT entries
 //!   `(id, block_size, size, start_block, lang_id)`.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::detect::Game;
+use crate::h2::Group;
 use crate::h4::cache::{i16_at, u32_at, CacheFile, TagEntry};
-use crate::h4::Group;
 use crate::Error;
 
 const SND: Group = Group::new(b"snd!");
@@ -340,7 +342,7 @@ pub fn inspect_snd(map: &CacheFile, snd_datum: u32) -> Option<SoundSpec> {
     })
 }
 
-/// Parse a Gen 4 `lsnd` tag.
+/// Parse a Gen 4 `lsnd` tag, resolving child `snd!` TagRefs inside each track block.
 pub fn inspect_lsnd(map: &CacheFile, lsnd_datum: u32) -> Option<LoopSpec> {
     let entry = map.entry(lsnd_datum)?;
     if entry.group != LSND {
@@ -350,12 +352,23 @@ pub fn inspect_lsnd(map: &CacheFile, lsnd_datum: u32) -> Option<LoopSpec> {
     let max_distance = clean_f32(f32_at(&map.data, off + 0x20).unwrap_or(20.0), 20.0);
     let mut track_count = 0usize;
     let mut tracks = Vec::new();
+    let mut seen_tracks = BTreeSet::new();
     if let Some((tc, tp)) = map.block_checked(off + 0x24, 0x3C) {
         track_count = tc;
         for i in 0..tc {
             let to = tp + i * 0x3C;
             if let Some(name) = u32_at(&map.data, to).and_then(|id| map.string_id(id)) {
-                tracks.push(name);
+                if !name.is_empty() && seen_tracks.insert(name.clone()) {
+                    tracks.push(name);
+                }
+            }
+            for rel in (0x04..=0x2C).step_by(4) {
+                if let Some(snd_entry) = follow_tag(map, to + rel, SND) {
+                    let lbl = tag_label(snd_entry);
+                    if seen_tracks.insert(lbl.clone()) {
+                        tracks.push(lbl);
+                    }
+                }
             }
         }
     }
@@ -535,5 +548,580 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
         soundbanks,
         loops,
         sounds,
+    }
+}
+
+/// Summary counts returned by [`stage_gen4_audio_files`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AudioExtractionStats {
+    pub pck_files_opened: usize,
+    pub matched_banks: usize,
+    pub matched_events: usize,
+    pub decoded_wavs: usize,
+    pub skipped_vorbis: usize,
+}
+
+/// Parsed subset of a Wwise `.bnk` (`BKHD`/`DIDX`/`DATA`/`HIRC`).
+#[derive(Debug, Default, Clone)]
+pub struct BnkContents {
+    pub version: u32,
+    pub media_slices: BTreeMap<u32, (usize, usize)>,
+    pub event_actions: BTreeMap<u32, Vec<u32>>,
+    pub action_targets: BTreeMap<u32, u32>,
+    pub sound_sources: BTreeMap<u32, (u32, u8)>,
+    pub container_children: BTreeMap<u32, Vec<u32>>,
+}
+
+impl BnkContents {
+    /// Resolve a Wwise event short ID down to candidate `(media_id, stream_type)` pairs.
+    pub fn media_for_event(&self, event_id: u32) -> Vec<(u32, u8)> {
+        let mut out = Vec::new();
+        let mut seen_objs = HashSet::new();
+        let Some(actions) = self.event_actions.get(&event_id) else {
+            return out;
+        };
+        let mut stack: Vec<(u32, usize)> = actions
+            .iter()
+            .filter_map(|aid| self.action_targets.get(aid).map(|&tid| (tid, 0)))
+            .collect();
+        while let Some((oid, depth)) = stack.pop() {
+            if depth > 16 || !seen_objs.insert(oid) {
+                continue;
+            }
+            if let Some(&src) = self.sound_sources.get(&oid) {
+                out.push(src);
+            }
+            if let Some(kids) = self.container_children.get(&oid) {
+                for &kid in kids {
+                    stack.push((kid, depth + 1));
+                }
+            }
+        }
+        out
+    }
+}
+
+fn parse_hirc_container_children(kind: u8, body: &[u8]) -> Option<Vec<u32>> {
+    // Wait until a plausible child-count + ID tail inside RanSeqCntr/SwitchCntr/LayerCntr.
+    // On BKHD v88 containers, the final child-ID block ends with `u32 count` followed by `4 * count` bytes.
+    if !matches!(kind, 5 | 6 | 7) || body.len() < 4 {
+        return None;
+    }
+    for n in 1usize..=64 {
+        let need = 4 + 4 * n;
+        if body.len() >= need {
+            let at = body.len() - need;
+            if let Some(cnt) = u32_at(body, at) {
+                if cnt as usize == n {
+                    let mut kids = Vec::with_capacity(n);
+                    for i in 0..n {
+                        if let Some(id) = u32_at(body, at + 4 + i * 4) {
+                            kids.push(id);
+                        }
+                    }
+                    return Some(kids);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Parse a Wwise `.bnk` buffer cleanly (`BKHD`, `DIDX`, `DATA`, and `HIRC`).
+pub fn parse_bnk_hirc_and_media(bnk: &[u8]) -> Result<BnkContents, Error> {
+    let mut out = BnkContents::default();
+    let mut at = 0usize;
+    let mut data_off: Option<usize> = None;
+    let mut didx_entries: Vec<(u32, usize, usize)> = Vec::new();
+
+    while at + 8 <= bnk.len() {
+        let magic = &bnk[at..at + 4];
+        let size = u32_at(bnk, at + 4).unwrap_or(0) as usize;
+        let body_start = at + 8;
+        let body_end = body_start.saturating_add(size).min(bnk.len());
+        let body = &bnk[body_start..body_end];
+        match magic {
+            b"BKHD" if body.len() >= 8 => {
+                out.version = u32_at(body, 0).unwrap_or(0);
+            }
+            b"DIDX" => {
+                for chunk in body.chunks_exact(12) {
+                    let mid = u32::from_le_bytes(chunk[0..4].try_into().unwrap());
+                    let off = u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as usize;
+                    let len = u32::from_le_bytes(chunk[8..12].try_into().unwrap()) as usize;
+                    didx_entries.push((mid, off, len));
+                }
+            }
+            b"DATA" => {
+                data_off = Some(body_start);
+            }
+            b"HIRC" if body.len() >= 4 => {
+                let count = (u32_at(body, 0).unwrap_or(0) as usize).min(250_000);
+                let mut pos = 4usize;
+                for _ in 0..count {
+                    if pos + 5 > body.len() {
+                        break;
+                    }
+                    let kind = body[pos];
+                    let obj_sz = u32_at(body, pos + 1).unwrap_or(0) as usize;
+                    let obj_end = pos.saturating_add(5).saturating_add(obj_sz).min(body.len());
+                    if obj_end < pos + 9 {
+                        break;
+                    }
+                    let oid = u32_at(body, pos + 5).unwrap_or(0);
+                    let obody = &body[pos + 9..obj_end];
+                    match kind {
+                        // Event: BKHD v88 stores u32 count @ 0x00, or u8 count on >=122.
+                        4 if obody.len() >= 4 => {
+                            let mut aids = Vec::new();
+                            let u32_cnt = u32_at(obody, 0).unwrap_or(0) as usize;
+                            if u32_cnt > 0 && 4 + u32_cnt * 4 <= obody.len() {
+                                for i in 0..u32_cnt {
+                                    if let Some(a) = u32_at(obody, 4 + i * 4) {
+                                        aids.push(a);
+                                    }
+                                }
+                            } else if !obody.is_empty() {
+                                let u8_cnt = obody[0] as usize;
+                                if 1 + u8_cnt * 4 <= obody.len() {
+                                    for i in 0..u8_cnt {
+                                        if let Some(a) = u32_at(obody, 1 + i * 4) {
+                                            aids.push(a);
+                                        }
+                                    }
+                                }
+                            }
+                            if !aids.is_empty() {
+                                out.event_actions.insert(oid, aids);
+                            }
+                        }
+                        // Play action: +0x01 action_type (0x04 Play), +0x02..+0x06 target_id.
+                        3 if obody.len() >= 6 && obody[1] == 0x04 => {
+                            if let Some(tid) = u32_at(obody, 2) {
+                                out.action_targets.insert(oid, tid);
+                            }
+                        }
+                        // Sound: +0x04 stream_type, +0x08 audio/media_id.
+                        2 if obody.len() >= 12 => {
+                            let stream_type = obody[4];
+                            if let Some(mid) = u32_at(obody, 8) {
+                                if mid != 0 {
+                                    out.sound_sources.insert(oid, (mid, stream_type));
+                                }
+                            }
+                        }
+                        5..=7 => {
+                            if let Some(kids) = parse_hirc_container_children(kind, obody) {
+                                out.container_children.insert(oid, kids);
+                            }
+                        }
+                        _ => {}
+                    }
+                    pos = obj_end;
+                }
+            }
+            _ => {}
+        }
+        at = body_end;
+    }
+
+    if let Some(base) = data_off {
+        for (mid, rel, len) in didx_entries {
+            if let Some(end) = base.checked_add(rel).and_then(|s| s.checked_add(len)) {
+                if end <= bnk.len() {
+                    out.media_slices.insert(mid, (base + rel, len));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Decode a Wwise `.wem` RIFF container (`0x0001` / `0xFFFE` PCM/float and `0x0011` /
+/// `0x0002` IMA/Xbox ADPCM) into standard 16-bit PCM RIFF/WAVE `.wav` bytes.
+///
+/// Returns `Error::Unsupported` for `0xFFFF` Wwise Vorbis streams whose stripped headers
+/// require external packed aoTuV codebooks.
+pub fn decode_wem_to_wav(wem: &[u8]) -> Result<Vec<u8>, Error> {
+    if wem.len() < 12 || &wem[0..4] != b"RIFF" || &wem[8..12] != b"WAVE" {
+        return Err(Error::Format("not a RIFF/WAVE .wem buffer".into()));
+    }
+    let mut at = 12usize;
+    let mut fmt_body: Option<&[u8]> = None;
+    let mut data_body: Option<&[u8]> = None;
+    while at + 8 <= wem.len() {
+        let id = &wem[at..at + 4];
+        let size = u32::from_le_bytes(wem[at + 4..at + 8].try_into().unwrap()) as usize;
+        let end = (at + 8).saturating_add(size).min(wem.len());
+        match id {
+            b"fmt " => fmt_body = Some(&wem[at + 8..end]),
+            b"data" => data_body = Some(&wem[at + 8..end]),
+            _ => {}
+        }
+        at = (at + 8).saturating_add(size + (size & 1));
+    }
+    let fmt = fmt_body.ok_or_else(|| Error::Format(".wem missing `fmt ` chunk".into()))?;
+    let data = data_body.ok_or_else(|| Error::Format(".wem missing `data` chunk".into()))?;
+    if fmt.len() < 16 {
+        return Err(Error::Format(".wem `fmt ` chunk truncated".into()));
+    }
+
+    let wformat = u16::from_le_bytes([fmt[0], fmt[1]]);
+    let channels = u16::from_le_bytes([fmt[2], fmt[3]]);
+    let sample_rate = u32::from_le_bytes(fmt[4..8].try_into().unwrap());
+    let bits_per_sample = u16::from_le_bytes([fmt[14], fmt[15]]);
+    let is_ieee_float = wformat == 0x0003
+        || (wformat == 0xFFFE
+            && fmt.len() >= 26
+            && u16::from_le_bytes([fmt[24], fmt[25]]) == 3);
+
+    match wformat {
+        0xFFFF => Err(Error::Unsupported(
+            "Wwise Vorbis (0xFFFF) requires external codebook decode".into(),
+        )),
+        0x0001 | 0x0003 | 0xFFFE => {
+            let pcm16: Vec<i16> = if is_ieee_float && bits_per_sample == 32 {
+                data.chunks_exact(4)
+                    .map(|c| {
+                        let f = f32::from_le_bytes(c.try_into().unwrap());
+                        (clean_f32(f, 0.0).clamp(-1.0, 1.0) * 32767.0).round() as i16
+                    })
+                    .collect()
+            } else {
+                match bits_per_sample {
+                    16 => data
+                        .chunks_exact(2)
+                        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                        .collect(),
+                    24 => data
+                        .chunks_exact(3)
+                        .map(|c| {
+                            let s32 = (((c[2] as i8) as i32) << 16)
+                                | ((c[1] as i32) << 8)
+                                | (c[0] as i32);
+                            (s32 >> 8) as i16
+                        })
+                        .collect(),
+                    32 => data
+                        .chunks_exact(4)
+                        .map(|c| (i32::from_le_bytes(c.try_into().unwrap()) >> 16) as i16)
+                        .collect(),
+                    8 => data.iter().map(|&b| ((b as i16) - 128) << 8).collect(),
+                    other => {
+                        return Err(Error::Unsupported(format!(
+                            "unsupported Wwise PCM bit depth {other}"
+                        )));
+                    }
+                }
+            };
+            encode_wav_pcm16(sample_rate, channels, &pcm16)
+        }
+        0x0011 | 0x0002 => {
+            let pcm16 = crate::h1::sound::decode_xbox_adpcm(data, channels);
+            encode_wav_pcm16(sample_rate, channels, &pcm16)
+        }
+        other => Err(Error::Unsupported(format!(
+            "unsupported Wwise .wem format tag 0x{other:04x}"
+        ))),
+    }
+}
+
+struct PckIndex {
+    banks: HashMap<u32, (usize, u64, u32)>,
+    streams: HashMap<u32, (usize, u64, u32)>,
+    files: Vec<PathBuf>,
+}
+
+fn collect_gen4_pcks(map_path: Option<&Path>) -> PckIndex {
+    let mut index = PckIndex {
+        banks: HashMap::new(),
+        streams: HashMap::new(),
+        files: Vec::new(),
+    };
+    let Some(mp) = map_path else {
+        return index;
+    };
+    let Some(root) = mp.parent().and_then(|d| d.parent()) else {
+        return index;
+    };
+    let sound_pc = root.join("sound").join("pc");
+    if !sound_pc.is_dir() {
+        return index;
+    }
+    let candidates = [
+        sound_pc.join("sfxbank.pck"),
+        sound_pc.join("sfxbank_dlc.pck"),
+        sound_pc.join("sfxstream.pck"),
+        sound_pc.join("sfxstream_dlc.pck"),
+        sound_pc.join("english(us)").join("soundbank.pck"),
+        sound_pc.join("english(us)").join("soundstream.pck"),
+        sound_pc.join("english(us)").join("dlc.pck"),
+    ];
+    for p in candidates {
+        if !p.is_file() {
+            continue;
+        }
+        let Ok(mut f) = File::open(&p) else { continue };
+        let mut hdr = [0u8; 0x1C];
+        if f.read_exact(&mut hdr).is_err() || &hdr[0..4] != b"AKPK" {
+            continue;
+        }
+        let hdr_sz = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
+        let to_read = hdr_sz.saturating_add(8).min(32 * 1024 * 1024);
+        if f.seek(SeekFrom::Start(0)).is_err() {
+            continue;
+        }
+        let mut toc_buf = vec![0u8; to_read];
+        if f.read_exact(&mut toc_buf).is_err() {
+            continue;
+        }
+        let Ok(toc) = parse_akpk_toc(&toc_buf) else {
+            continue;
+        };
+        let file_idx = index.files.len();
+        index.files.push(p);
+        for b in toc.banks {
+            if let Some(off) = b.byte_offset() {
+                index.banks.entry(b.id).or_insert((file_idx, off, b.size));
+            }
+        }
+        for s in toc.streams {
+            if let Some(off) = s.byte_offset() {
+                index.streams.entry(s.id).or_insert((file_idx, off, s.size));
+            }
+        }
+    }
+    index
+}
+
+fn read_pck_slice(files: &[PathBuf], file_idx: usize, offset: u64, size: u32) -> Option<Vec<u8>> {
+    let path = files.get(file_idx)?;
+    let mut f = File::open(path).ok()?;
+    f.seek(SeekFrom::Start(offset)).ok()?;
+    let mut buf = vec![0u8; size as usize];
+    f.read_exact(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// Extract & decode available Gen 4 Wwise PCM/ADPCM `.wem` audio payloads from sibling
+/// MCC `.pck` packs into `<out_dir>/sounds/`, pruning missing un-decoded paths from
+/// `manifest.sounds[..].files` so `build_ce_sounds.py` imports cleanly with zero missing-file errors.
+pub fn stage_gen4_audio_files(
+    map_path: Option<&Path>,
+    manifest: &mut SoundManifest,
+    out_dir: &Path,
+) -> AudioExtractionStats {
+    const MAX_WAVS_PER_MAP: usize = 256;
+    let pck = collect_gen4_pcks(map_path);
+    let mut stats = AudioExtractionStats {
+        pck_files_opened: pck.files.len(),
+        ..Default::default()
+    };
+
+    let sounds_dir = out_dir.join("sounds");
+    let mut parsed_banks: HashMap<u32, (Vec<u8>, BnkContents)> = HashMap::new();
+    let mut needed_bank_ids = BTreeSet::new();
+    for sb in manifest.soundbanks.values() {
+        for &pid in &sb.primary_ids {
+            if pck.banks.contains_key(&pid) {
+                needed_bank_ids.insert(pid);
+            }
+        }
+    }
+    // Limit bank parses to at most the map's soundbanks plus general SFX banks.
+    for bank_id in needed_bank_ids {
+        if let Some(&(fidx, off, sz)) = pck.banks.get(&bank_id) {
+            if let Some(bk_bytes) = read_pck_slice(&pck.files, fidx, off, sz) {
+                if let Ok(parsed) = parse_bnk_hirc_and_media(&bk_bytes) {
+                    parsed_banks.insert(bank_id, (bk_bytes, parsed));
+                    stats.matched_banks += 1;
+                }
+            }
+        }
+    }
+
+    // Prioritize emitter, background zone, and loop sounds ahead of general palette entries.
+    let mut priority_paths: Vec<String> = Vec::new();
+    let mut prio_set = HashSet::new();
+    for em in &manifest.emitters {
+        if prio_set.insert(em.sound.clone()) {
+            priority_paths.push(em.sound.clone());
+        }
+    }
+    for bg in &manifest.background {
+        if prio_set.insert(bg.clone()) {
+            priority_paths.push(bg.clone());
+        }
+    }
+    for lp in manifest.loops.values() {
+        for tr in &lp.tracks {
+            if prio_set.insert(tr.clone()) {
+                priority_paths.push(tr.clone());
+            }
+        }
+    }
+    for k in manifest.sounds.keys() {
+        if prio_set.insert(k.clone()) {
+            priority_paths.push(k.clone());
+        }
+    }
+
+    let mut bank_by_event: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (&bid, (_, bnk)) in &parsed_banks {
+        for &eid in bnk.event_actions.keys() {
+            bank_by_event.entry(eid).or_default().push(bid);
+        }
+    }
+
+    for snd_key in priority_paths {
+        let Some(sp) = manifest.sounds.get_mut(&snd_key) else {
+            continue;
+        };
+        if stats.decoded_wavs >= MAX_WAVS_PER_MAP || sp.wwise_short_id == 0 {
+            sp.files.clear();
+            continue;
+        }
+        let mut decoded_rel: Option<String> = None;
+        if let Some(bids) = bank_by_event.get(&sp.wwise_short_id) {
+            stats.matched_events += 1;
+            'outer: for &bid in bids {
+                let Some((bk_bytes, bnk)) = parsed_banks.get(&bid) else {
+                    continue;
+                };
+                for (mid, _stype) in bnk.media_for_event(sp.wwise_short_id) {
+                    let wem_blob = if let Some(&(off, len)) = bnk.media_slices.get(&mid) {
+                        bk_bytes.get(off..off + len).map(|s| s.to_vec())
+                    } else if let Some(&(fidx, off, sz)) = pck.streams.get(&mid) {
+                        read_pck_slice(&pck.files, fidx, off, sz)
+                    } else {
+                        None
+                    };
+                    let Some(wem) = wem_blob else { continue };
+                    match decode_wem_to_wav(&wem) {
+                        Ok(wav) => {
+                            let stem = safe_stem(&sp.tag_path);
+                            let rel = format!("sounds/{stem}_{:08x}.wav", sp.wwise_short_id);
+                            if std::fs::create_dir_all(&sounds_dir).is_ok()
+                                && std::fs::write(out_dir.join(&rel), &wav).is_ok()
+                            {
+                                stats.decoded_wavs += 1;
+                                decoded_rel = Some(rel);
+                                break 'outer;
+                            }
+                        }
+                        Err(Error::Unsupported(_)) => {
+                            stats.skipped_vorbis += 1;
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+        }
+        match decoded_rel {
+            Some(rel) => sp.files = vec![rel],
+            None => sp.files.clear(),
+        }
+    }
+
+    stats
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_wem_pcm16(sample_rate: u32, channels: u16, samples: &[i16], extensible: bool) -> Vec<u8> {
+        let pcm: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let fmt_tag: u16 = if extensible { 0xFFFE } else { 0x0001 };
+        let fmt_len: u32 = if extensible { 40 } else { 16 };
+        let ba = channels * 2;
+        let br = sample_rate * u32::from(ba);
+        let riff_len = 4 + 8 + fmt_len + 8 + pcm.len() as u32;
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&riff_len.to_le_bytes());
+        out.extend_from_slice(b"WAVE");
+        out.extend_from_slice(b"fmt ");
+        out.extend_from_slice(&fmt_len.to_le_bytes());
+        out.extend_from_slice(&fmt_tag.to_le_bytes());
+        out.extend_from_slice(&channels.to_le_bytes());
+        out.extend_from_slice(&sample_rate.to_le_bytes());
+        out.extend_from_slice(&br.to_le_bytes());
+        out.extend_from_slice(&ba.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        if extensible {
+            out.extend_from_slice(&22u16.to_le_bytes());
+            out.extend_from_slice(&16u16.to_le_bytes());
+            out.extend_from_slice(&4u32.to_le_bytes());
+            out.extend_from_slice(&1u16.to_le_bytes()); // KSDATAFORMAT_SUBTYPE_PCM
+            out.extend_from_slice(&[0u8; 14]);
+        }
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+        out.extend_from_slice(&pcm);
+        out
+    }
+
+    #[test]
+    fn parse_bnk_hirc_and_decode_wem_pcm_roundtrips_cleanly() {
+        let wem = fake_wem_pcm16(48000, 1, &[120, -240, 360, -480], true);
+        let media_id = 0x2331_219Eu32;
+        let event_id = 0x6FDE_19CDu32;
+        let action_id = 0x205F_6DE5u32;
+        let sound_id = 0x2C2B_4C6Au32;
+
+        let mut hirc = Vec::new();
+        hirc.extend_from_slice(&3u32.to_le_bytes()); // 3 objects
+        // Event (type 4): count=1, action_id
+        hirc.push(4);
+        hirc.extend_from_slice(&12u32.to_le_bytes());
+        hirc.extend_from_slice(&event_id.to_le_bytes());
+        hirc.extend_from_slice(&1u32.to_le_bytes());
+        hirc.extend_from_slice(&action_id.to_le_bytes());
+        // Action (type 3): scope=3, action_type=4 (Play), target=sound_id
+        hirc.push(3);
+        hirc.extend_from_slice(&10u32.to_le_bytes());
+        hirc.extend_from_slice(&action_id.to_le_bytes());
+        hirc.extend_from_slice(&[3, 4]);
+        hirc.extend_from_slice(&sound_id.to_le_bytes());
+        // Sound (type 2): plugin=0x00010001, stream_type=0, padding=0, media_id
+        hirc.push(2);
+        hirc.extend_from_slice(&16u32.to_le_bytes());
+        hirc.extend_from_slice(&sound_id.to_le_bytes());
+        hirc.extend_from_slice(&0x0001_0001u32.to_le_bytes());
+        hirc.extend_from_slice(&0u32.to_le_bytes());
+        hirc.extend_from_slice(&media_id.to_le_bytes());
+
+        let mut bnk = Vec::new();
+        bnk.extend_from_slice(b"BKHD");
+        bnk.extend_from_slice(&8u32.to_le_bytes());
+        bnk.extend_from_slice(&88u32.to_le_bytes());
+        bnk.extend_from_slice(&0x115B_85Eu32.to_le_bytes());
+        bnk.extend_from_slice(b"DIDX");
+        bnk.extend_from_slice(&12u32.to_le_bytes());
+        bnk.extend_from_slice(&media_id.to_le_bytes());
+        bnk.extend_from_slice(&0u32.to_le_bytes());
+        bnk.extend_from_slice(&(wem.len() as u32).to_le_bytes());
+        bnk.extend_from_slice(b"DATA");
+        bnk.extend_from_slice(&(wem.len() as u32).to_le_bytes());
+        bnk.extend_from_slice(&wem);
+        bnk.extend_from_slice(b"HIRC");
+        bnk.extend_from_slice(&(hirc.len() as u32).to_le_bytes());
+        bnk.extend_from_slice(&hirc);
+
+        let parsed = parse_bnk_hirc_and_media(&bnk).unwrap();
+        assert_eq!(parsed.version, 88);
+        let sources = parsed.media_for_event(event_id);
+        assert_eq!(sources, vec![(media_id, 0)]);
+        let (off, len) = parsed.media_slices[&media_id];
+        let wav = decode_wem_to_wav(&bnk[off..off + len]).unwrap();
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(u16::from_le_bytes([wav[20], wav[21]]), 1); // standard PCM
+        assert_eq!(&wav[44..], &[120i16, -240, 360, -480].into_iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<_>>()[..]);
+
+        // 0xFFFF Wwise Vorbis returns clean Unsupported error
+        let mut vorb = fake_wem_pcm16(48000, 1, &[0, 0], false);
+        vorb[20..22].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        assert!(matches!(decode_wem_to_wav(&vorb), Err(Error::Unsupported(_))));
     }
 }

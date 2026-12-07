@@ -480,7 +480,7 @@ fn g5_4_h3_and_h2_specialized_shader_options() {
         "waypoint_emblem",
     ] {
         let tpl = h2::render::template(name);
-        assert!(tpl.approximated, "{name} should keep approximated flag");
+        assert!(!tpl.approximated && !tpl.fallback, "{name} should be wired without approximation");
         assert!(!tpl.slots.is_empty(), "{name} should expose slots");
     }
 

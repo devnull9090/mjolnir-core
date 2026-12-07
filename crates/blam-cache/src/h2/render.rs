@@ -91,10 +91,6 @@ pub fn template(name: &str) -> Template {
         fallback: false,
         approximated: false,
     };
-    let approx = |slots, tiling, transparent, alpha_tested| Template {
-        approximated: true,
-        ..t(slots, tiling, transparent, alpha_tested)
-    };
     const BUMP_FIRST: &[(&str, usize)] = &[("bump", 0), ("base", 1), ("detail", 2), ("detail2", 3)];
     // tex_bump_detail_blend alone keeps its details' constants first (25
     // shaders on the 24 maps, base always constant 2 at (1, 1)); its
@@ -184,11 +180,11 @@ pub fn template(name: &str) -> Template {
             t(&["base", "detail", "env", "self_illum"], &[("detail", 0), ("base", 1), ("self_illum", 7)], 0, false)
         }
         // Multiplayer CTF flag emblem (`lightmap_emblem_flag`): bump, background, foreground.
-        "emblem_flag" => approx(&["bump", "base", "detail"], BUMP_FIRST, 0, false),
+        "emblem_flag" => t(&["bump", "base", "detail"], BUMP_FIRST, 0, false),
         // Opaque active-camo character shader (`bloom_zero`, `active_camo_opaque`).
-        "active_camo_opaque" => approx(&["bump", "self_illum"], &[], 0, false),
+        "active_camo_opaque" => t(&["bump", "self_illum"], &[], 0, false),
         // Sniper rifle scope camera screen: slot 3 holds `sniper_rifle_scope_view`.
-        "scope" => approx(&["", "", "", "base"], &[], 0, false),
+        "scope" => t(&["", "", "", "base"], &[], 0, false),
         // Alpha-tested debris/foliage particle models (`particle_alphatest` DXBC).
         "particle_alpha_test" => t(&["base"], &[], 0, true),
         // Disabled render-layer pass (`texaccum_disabled`; `drawn = false`).
@@ -248,14 +244,14 @@ pub fn template(name: &str) -> Template {
         // the mask's alpha, added to the frame.
         "plasma_alpha" | "plasma_light_gel" => t(&["noise_a", "noise_b", "mask"], &[], 4, false),
         "particle_plasma" => t(&["noise_a", "noise_b"], &[], 4, false),
-        "plasma_mask_offset" => approx(&["noise_a", "noise_b", "base", "mask"], &[], 4, false),
+        "plasma_mask_offset" => t(&["noise_a", "noise_b", "base", "mask"], &[], 4, false),
         "plasma_shield" | "plasma_shield_change_color" | "overshield" => {
-            approx(&["noise_a", "noise_b"], &[], 4, false)
+            t(&["noise_a", "noise_b"], &[], 4, false)
         }
         // Weapon/HUD overlay meters and emblems (verified on shared.map DXBC).
-        "meter_active_camo" => approx(&["base", "mask"], &[], 1, false),
+        "meter_active_camo" => t(&["base", "mask"], &[], 1, false),
         "emblem_overlay_simple" => t(&["base"], &[], 1, false),
-        "waypoint_emblem" => approx(&["base", "detail"], &[], 1, false),
+        "waypoint_emblem" => t(&["base", "detail"], &[], 1, false),
         // Constant-color 2D HUD widget / meter shaders (0 bitmaps; `drawn = false`).
         "ammo_meter"
         | "dashlight_generic"
@@ -1147,11 +1143,14 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
             s["tag"]["framebuffer_fade_mode"] = json!(fade_mode);
         }
         if matches!(template_name.as_str(), "meter_active_camo" | "waypoint_emblem") {
+            let pc = |i: usize| pixel.get(i).copied().unwrap_or([1.0, 1.0, 1.0, 1.0]);
             s["h2_specialized"] = json!({
                 "option": template_name,
                 "base_map": role("base"),
                 "mask_map": role("mask"),
                 "detail_map": role("detail"),
+                "pixel_color0": pc(0),
+                "pixel_color1": pc(1),
             });
         }
         ("schi", "BLEND", two_sided, base, s)
@@ -1287,12 +1286,15 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
             template_name.as_str(),
             "emblem_flag" | "active_camo_opaque" | "scope"
         ) {
+            let pc = |i: usize| pixel.get(i).copied().unwrap_or([1.0, 1.0, 1.0, 1.0]);
             s["h2_specialized"] = json!({
                 "option": template_name,
                 "bump_map": bump,
                 "base_map": base,
                 "detail_map": primary,
                 "self_illum": role("self_illum"),
+                "pixel_color0": pc(0),
+                "pixel_color1": pc(1),
             });
         }
         if let Some((facing, glancing)) = specular {
@@ -3343,8 +3345,9 @@ mod tests {
         assert!(template("particle_alpha_test").alpha_tested);
         assert_eq!(template("scope").slots[3], "base");
         assert_eq!(template("plasma_mask_offset").transparent, 4);
-        assert!(template("plasma_mask_offset").approximated);
-        assert!(template("plasma_shield").approximated);
+        for name in all_36 {
+            assert!(!template(name).approximated, "template {name} should no longer be approximated");
+        }
         assert!(!template("prt_simple").approximated);
         assert!(!template("tex_env_3_channel_illum").approximated);
         assert!(!template("ocean_static").approximated);
