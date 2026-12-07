@@ -9,6 +9,7 @@
 
 pub mod bitmap;
 pub mod cache;
+pub mod cinematic;
 pub mod collision;
 pub mod geometry;
 pub mod decal;
@@ -22,6 +23,7 @@ pub mod model;
 pub mod phantom;
 pub mod props;
 pub mod scenario;
+pub mod scenario_ai;
 pub mod script;
 pub mod shader;
 pub mod sky;

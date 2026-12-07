@@ -1371,6 +1371,9 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         animation_node_maps,
         ai_squads: Vec::new(),
         vfx_emitters,
+        zone_sets: Vec::new(),
+        scripts: None,
+        cinematics: None,
         notes,
     })
 }

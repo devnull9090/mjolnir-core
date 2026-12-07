@@ -686,11 +686,17 @@ mod tests {
             animation_node_maps: Vec::new(),
             ai_squads: Vec::new(),
             vfx_emitters: Vec::new(),
+            zone_sets: Vec::new(),
+            scripts: None,
+            cinematics: None,
             notes: Vec::new(),
         };
         let v1_json = serde_json::to_string(&ir).expect("serialize");
         assert!(!v1_json.contains("surface_materials"));
         assert!(!v1_json.contains("ai_squads"));
+        assert!(!v1_json.contains("zone_sets"));
+        assert!(!v1_json.contains("\"scripts\""));
+        assert!(!v1_json.contains("\"cinematics\""));
         let decoded: StagedLevelIr = serde_json::from_str(&v1_json).expect("deserialize v1");
         assert_eq!(decoded, ir);
         assert!(validate_ir(&decoded).is_ok(true));

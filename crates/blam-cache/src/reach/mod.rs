@@ -4,6 +4,7 @@
 pub mod atmosphere;
 pub mod bitmap;
 pub mod cache;
+pub mod cinematic;
 pub mod collision;
 pub mod decorator;
 pub mod device;
@@ -13,6 +14,8 @@ pub mod model;
 pub mod phantom;
 pub mod props;
 pub mod scenario;
+pub mod scenario_ai;
+pub mod script;
 pub mod shader;
 pub mod sound;
 pub mod stage;

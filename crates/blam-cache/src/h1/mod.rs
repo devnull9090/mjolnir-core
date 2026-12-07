@@ -8,8 +8,11 @@
 pub use crate::anim::h1_antr as animation;
 pub mod bitmap;
 pub mod cache;
+pub mod cinematic;
 pub mod collision;
 pub mod geometry;
+pub mod scenario_ai;
+pub mod script;
 pub mod shader;
 pub mod sound;
 pub mod stage;

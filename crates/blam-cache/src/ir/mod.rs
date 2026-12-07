@@ -37,10 +37,11 @@ pub use materials::{
 };
 pub use scene::{
     AiSquadSummaryIr, AnimationAndDeviceIr, AnimationClipHintIr, AnimationNodeMapIr,
-    AtmosphereExtIr, AudioSummaryIr, BspClusterIr, BspIr, CoordinateContract, DecalSummaryIr,
-    FogIr, FogKind, LightingIr, LightmapEncoding, LumenBridgeHints, LumenLightHintIr, ModelIr,
-    MpObjectFilterIr, PcgScatterHint, PhysicsHintIr, PlacementSummaryIr, SkyIr, SoftCeilingIr,
-    SunIr, SurfaceMaterialHintIr, TriggerVolumeIr, VfxEmitterHintIr, WorldBounds,
+    AtmosphereExtIr, AudioSummaryIr, BspClusterIr, BspIr, CinematicSummaryIr, CoordinateContract,
+    DecalSummaryIr, FogIr, FogKind, LightingIr, LightmapEncoding, LumenBridgeHints,
+    LumenLightHintIr, ModelIr, MpObjectFilterIr, PcgScatterHint, PhysicsHintIr,
+    PlacementSummaryIr, ScriptSummaryIr, SkyIr, SoftCeilingIr, SunIr, SurfaceMaterialHintIr,
+    TriggerVolumeIr, VfxEmitterHintIr, WorldBounds, ZoneSetIr,
 };
 pub use validate::{validate_ir, validate_staging_dir, Diagnostic, Severity, ValidationReport};
 
@@ -109,5 +110,11 @@ pub struct StagedLevelIr {
     pub ai_squads: Vec<AiSquadSummaryIr>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vfx_emitters: Vec<VfxEmitterHintIr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zone_sets: Vec<ZoneSetIr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scripts: Option<ScriptSummaryIr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cinematics: Option<CinematicSummaryIr>,
     pub notes: Vec<String>,
 }

@@ -7,6 +7,7 @@
 //! index, whichever map placed it.
 
 pub mod cache;
+pub mod cinematic;
 pub mod collision;
 pub mod decorator;
 pub mod door;
@@ -16,6 +17,8 @@ pub mod geometry;
 pub mod phantom;
 pub mod props;
 pub mod render;
+pub mod scenario_ai;
+pub mod script;
 pub mod sound;
 pub mod stage;
 

@@ -123,6 +123,59 @@ pub struct AiSquadSummaryIr {
     pub initial_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub squad_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character: Option<String>,
+    #[serde(default)]
+    pub team: u16,
+    #[serde(default)]
+    pub spawn_point_count: usize,
+}
+
+/// Multi-BSP scenario zone set descriptor extracted from scenario `zone_sets`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ZoneSetIr {
+    pub name: String,
+    #[serde(default)]
+    pub bsp_mask: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bsp_indices: Vec<usize>,
+    #[serde(default)]
+    pub design_mask: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seam_indices: Vec<usize>,
+}
+
+/// Extracted & translated HaloScript (`.hsc`) summary for staged scenarios.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptSummaryIr {
+    pub source_engine: String,
+    #[serde(default)]
+    pub script_count: usize,
+    #[serde(default)]
+    pub global_count: usize,
+    #[serde(default)]
+    pub syntax_node_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translated_hsc_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scripts_json_path: Option<String>,
+}
+
+/// Cutscene cameras, recorded animations, cutscene flags, and cinematic lighting summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CinematicSummaryIr {
+    #[serde(default)]
+    pub camera_point_count: usize,
+    #[serde(default)]
+    pub recorded_animation_count: usize,
+    #[serde(default)]
+    pub cutscene_flag_count: usize,
+    #[serde(default)]
+    pub has_cinematic_lighting: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cinematics_json_path: Option<String>,
 }
 
 /// Particle / beam / light-volume VFX hint routed to parameterized UE5 Niagara templates.
