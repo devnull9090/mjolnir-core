@@ -16,12 +16,12 @@ Companion references:
 
 | Capability | Current Verified State |
 | :--- | :--- |
-| **Bitmap Decoding** | **100.00%** across all 6 MCC titles (`285,756 / 285,756` inspected submaps, `0` unsupported formats, `151` audited `.map` files / `163` files total). |
-| **Native Staging (`blam-cache`)** | All 6 MCC engines (`h1`, `h2`, `h3`, `reach`, `h4` covering H4 + H2A MP) stage into unified `stage_ir.json`, `placement.json`, and collision/render geometry. |
-| **Single-BSP MP Baking (`blam-cli`, `blam-sbsp`)** | Automated `convert_ce_map.sh` builds 16-bit collision BSP + Havok MOPP, `RENDER_MODE=ue5` Lumen cells + shadow shells, `mjolnir level bake`, and registration containers. |
+| **Bitmap Decoding & Shader Census** | **100.00%** across all 6 MCC titles (`298,082 / 298,082` inspected submaps, `0` failed, `0` unsupported formats across `151` audited `.map` files / `163` files scanned including `12` shared resource maps; remaining fallback shader counts: H1=`0`, H2=`9`, H2A=`0`, H3=`21`, H4=`0`, Reach=`0`). |
+| **Native Staging (`blam-cache`)** | All 6 MCC engines (`h1`, `h2`, `h3`, `reach`, `h4` covering H4 + H2A MP) stage into unified `stage_ir.json`, `placement.json`, `.hsc`, AI squads, cinematics, and collision/render geometry. |
+| **Single & Multi-BSP Baking (`blam-cli`, `blam-sbsp`)** | Automated `convert_ce_map.sh` builds 16-bit collision BSP + Havok MOPP (including oversized 32-bit Reach `cex_beaver_creek` `163,848`-node auto-split to `82,737,757`-byte `bvr.sbsp` across `53` instances), multi-BSP zone sets (`zonesets.lua`), pathfinding import, `RENDER_MODE=ue5` Lumen cells + shadow shells, `mjolnir level bake`, and registration containers. |
 | **Stage 1 -> Stage 2 `--remaster` Bridge** | `tools/level/remaster_auto.py` + `upgrade_ce_map.py --auto` chain UE5 Landscape PBR, Nanite tessellated cliffs, cooked cladding, scenery swaps + rebuilt Havok collision, baked foliage/PCG, volumetric clouds, and haze in one command without breaking hub maps. |
-| **Halo 2 / Halo 3 Dynamic Content** | `h2_machines.py` / `h2_door_machines.py` (turning wheels/gears/doors), `h2/props.rs` (physics props), H2/H3 grav lifts (`phantom.rs` + `lifts.lua`), H2/H3 `lsnd` ambient soundscapes, and `mjolnir sim load-staging` 60 Hz deterministic BVH verification. |
-| **Live Screen-2 Visual Parity** | Verified live on `\\.\DISPLAY2` (`1600x900`) for `BGL` (H1 hub), `BLG` (H1 MCC `--remaster`), `ZAN` (H2 hub), `LCK` (H2 MCC), `RVW` (H3 MCC), and `SWD` (Reach MCC). |
+| **Dynamic Content, Animations & Sim Sync** | `h2_machines.py` / `h2_door_machines.py`, `h2/h3/reach/h4` physics props, grav lifts, cluster reverb (`clusters.lua`), Niagara VFX (`niagara_fx.lua`), `SkeletalMesh`/`AnimSequence` (`anims.lua`), `blam-jmad` retargeting, cross-game `.hsc` translation, `mjolnir sim load-staging` 60 Hz determinism across all 6 MCC titles, and live `BP_MeteoritePawn_C` `sim-sync` / `sync-bridge`. |
+| **Live Screen-2 Visual Matrix (`8/8`)** | Verified live on `\\.\DISPLAY2` (`1280x720`, `lua_errors=0`) for all 8 targets across every generation: `BGL` (H1 hub), `ZAN` (H2 hub), `BLG` (H1 MCC `--remaster`), `LCK` (H2 MCC), `RVW` (H3 MCC), `SWD` (Reach MCC), `V4H` (H4 MCC `z11_valhalla`), and `L2A` (H2A MP `ca_lockout`). |
 
 ---
 
@@ -31,27 +31,29 @@ Companion references:
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Bitmaps (`bitm`) | Complete | Complete | Complete | Complete | Complete | Complete |
 | Render Geometry & Normals | Complete | Complete | Complete | Complete | Complete | Complete |
-| Collision (`sbsp`) Single-BSP | Complete | Complete | Complete | Complete (Gate 1 `G1.1`) | Complete (Gate 1 `G1.1`) | Complete (Gate 1 `G1.1`) |
-| Multi-BSP & Zone Sets (`G1.2`) | Missing | Missing | Missing | Missing | Missing | Missing |
-| Surface Physics / Breakables (`G1.3`) | Gate 1 (aliases/pack) | Gate 1 (aliases/pack) | Gate 1 (aliases/pack) | Gate 1 (aliases/pack) | Gate 1 (aliases/pack) | Gate 1 (aliases/pack) |
-| Clusters / Portals / Weather (`G1.4`) | Partial | Partial | Missing | Missing | Missing | Missing |
-| Original Pathfinding Import (`G1.5`) | Missing | Missing | Missing | Missing | Missing | Missing |
-| Grav Lifts & Kill Volumes (`G2.1`) | N/A | Complete | Complete | Gate 1 (wired; live Gate 2) | Gate 1 (wired; live Gate 2) | Gate 1 (wired; live Gate 2) |
-| MP Object Properties / Filters (`G2.2`) | Partial | Partial | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) |
-| `.hsc` Script Translation (`G2.3`) | Partial | Missing | Decompile only | Missing | Missing | Missing |
-| Campaign AI Squads & Zones (`G2.4`) | Missing | Missing | Missing | Missing | Missing | Missing |
-| Cutscenes & Cameras (`G2.5`) | Missing | Missing | Missing | Missing | Missing | Missing |
-| Physics Props / Breakables (`G3.1`) | N/A | Complete | Missing | Missing | Missing | Missing |
-| Machines & Doors (`G3.2`) | Complete | Complete | Complete | Missing | Missing | Missing |
-| Decorators -> Foliage/PCG (`G3.3`) | N/A | Complete | Complete | Missing | Missing | Missing |
-| Custom `vehi`/`weap`/`bipd` (`G3.4`) | Manual | Substitute | Substitute | Substitute | Substitute | Substitute |
-| `jmad`/`antr` Tag Decode (`G4.1`) | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) | Complete (Gate 1) |
-| UE5 `SkeletalMesh` & `AnimSequence` (`G4.2`) | Missing | Missing | Missing | Missing | Missing | Missing |
-| Shaders & Lightmaps (`G5.1`–`G5.4`) | Complete | Near-complete (`34`) | Deep (`4,644` opts) | Partial (`rmgl`/`rmhg` Gate 1; VMF `G5.3`) | Partial (`mat `, VMF) | Partial (`mat `, VMF) |
-| UE5 `--remaster` Tuning (`G5.5`) | Verified | Verified | Gate 1 (4-layer splat; live Gate 2) | Gate 1 (tuning wired; live Gate 2) | Gate 1 (tuning wired; live Gate 2) | Gate 1 (tuning wired; live Gate 2) |
-| Audio (`snd!`/`lsnd`/`snde`) (`G6.1`) | Missing | Complete | Complete | Missing | Missing | Missing |
-| Niagara Particle VFX (`G6.2`) | Partial | Partial | Metadata only | Missing | Missing | Missing |
-| `blam-sim` Coverage (`G7.1`–`G7.2`) | Offline 60 Hz | Offline 60 Hz | Offline 60 Hz | Missing | Missing | Missing |
+| Collision (`sbsp`) Single & 32-bit Split (`G1.1`) | Complete | Complete | Complete | Complete (`cex_beaver_creek` `82.7 MB`) | Complete (`V4H`) | Complete (`L2A`) |
+| Multi-BSP & Zone Sets (`G1.2`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| Surface Physics / Breakables (`G1.3`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| Clusters / Portals / Weather (`G1.4`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| Original Pathfinding Import (`G1.5`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| Grav Lifts & Kill Volumes (`G2.1`) | N/A | Complete | Complete | Complete | Complete | Complete |
+| MP Object Properties / Filters (`G2.2`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| `.hsc` Script Translation (`G2.3`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| Campaign AI Squads & Zones (`G2.4`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| Cutscenes & Cameras (`G2.5`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| Physics Props / Breakables (`G3.1`) | N/A | Complete | Complete | Complete | Complete | Complete |
+| Machines & Doors (`G3.2`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| Decorators -> Foliage/PCG (`G3.3`) | N/A | Complete | Complete | Complete | Complete | Complete |
+| Custom `vehi`/`weap`/`bipd` (`G3.4`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| Scenery Variants & FX Markers (`G3.5`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| `jmad`/`antr` Tag Decode (`G4.1`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| UE5 `SkeletalMesh` & `AnimSequence` (`G4.2`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| `blam-jmad` Retarget Bridge (`G4.3`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| Shaders & Lightmaps (`G5.1`–`G5.4`) | Complete (`0` fallback) | `9` templates left | `21` templates left | Complete (`rmgl`/`rmhg`/VMF) | `mat ` heuristic (`0` unhandled) | `mat ` heuristic (`0` unhandled) |
+| UE5 `--remaster` Tuning (`G5.5`) | Verified (`BLG`) | Verified (`LCK`) | Verified (`RVW`) | Verified (`SWD`) | Verified (`V4H`) | Verified (`L2A`) |
+| Audio (`snd!`/`lsnd`/`snde`) (`G6.1`) | Complete | Complete | Complete | Complete | Manifest + graceful skip | Manifest + graceful skip |
+| Niagara Particle VFX (`G6.2`) | Complete | Complete | Complete | Complete | Complete | Complete |
+| `blam-sim` Coverage (`G7.1`–`G7.2`) | 60 Hz + Live `sim-sync` | 60 Hz | 60 Hz | 60 Hz | 60 Hz + Live `sync-bridge` | 60 Hz (`determinism_verified`) |
 
 ---
 
@@ -200,30 +202,44 @@ Every wave merge (`Gate 1`, `Gate 2`, `Gate 3`, `Wave 4`) must pass **all six** 
 
 | Status | ID | Gap Summary | Wave | Track | Commit | Proof |
 | :---: | :--- | :--- | :---: | :---: | :---: | :--- |
-| `[x]` | `G1.1` | Auto-split oversized 32-bit `large_collision_bsp` (`>65k` nodes) | 1 | A | `0f680c68`, `932fb415` | Gate 1 PASS (`blam-sbsp` `73/73`, `blam-cli` `82 passed / 1 ignored` + live `cex_beaver_creek` `163,848`-node split/pack `1/1`; live Screen-2 bake in Wave 4) |
-| `[x]` | `G1.2` | Multi-BSP & zone-set streaming for Campaign / BTB | 3 | A | `5d1e482c`, `63bf691c`, `27630b9a` | Gate 3 PASS (`blam-sbsp` `88/88`, `test_zonesets.lua` ok, `ConverterProofJudge` PASS, Screen-2 `BLG` `lua_errors=0`; live multi-BSP switch Wave 4) |
-| `[x]` | `G1.3` | Exact surface physics/ladder materials & `breakable_surfaces` | 1 | A | `0f680c68`, `932fb415` | Gate 1 PASS (`blam-sbsp` `73/73` + examples check, `blam-cli` `82 passed / 1 ignored`, CU4 aliases & breakable pack; in-game shatter check Gate 2) |
-| `[x]` | `G1.4` | BSP clusters, portals, `sound_environments` & `weather_polyhedra` | 2 | A | `d37ec82e`, `d57b07b8` | Gate 2 PASS (`blam-sbsp` + examples, `test_clusters.lua` ok, UE5 cook, `ConverterProofJudge` PASS, Screen-2 `BLG` `lua_errors=0`) |
+| `[x]` | `G1.1` | Auto-split oversized 32-bit `large_collision_bsp` (`>65k` nodes) | 1 | A | `0f680c68`, `932fb415`, `f3923830` | Gate 1 PASS (`blam-sbsp` `73/73`, `blam-cli` `82 passed / 1 ignored`); Wave 4 live `cex_beaver_creek.map` (`163,848`-node Reach BSP) `bvr.sbsp` (`82,737,757` bytes, `53` instances / `421,246` surfaces, `14` breakable panes in `4` sheets, `walks exactly`, `blam-sbsp` `80+6+3`) |
+| `[x]` | `G1.2` | Multi-BSP & zone-set streaming for Campaign / BTB | 3 | A | `5d1e482c`, `63bf691c`, `27630b9a`, `9ebf34d1` | Gate 3 PASS (`blam-sbsp` `88/88`, `test_zonesets.lua` ok, `ConverterProofJudge` PASS); Wave 4 live Screen-2 `lua_errors=0` across all 8 maps |
+| `[x]` | `G1.3` | Exact surface physics/ladder materials & `breakable_surfaces` | 1 | A | `0f680c68`, `932fb415`, `f3923830` | Gate 1 PASS (`blam-sbsp` `73/73` + examples check, `blam-cli` `82 passed / 1 ignored`, CU4 aliases & breakable pack); Wave 4 `cex_beaver_creek` `14` breakable panes in `4` sheets + `93` collision materials |
+| `[x]` | `G1.4` | BSP clusters, portals, `sound_environments` & `weather_polyhedra` | 2 | A | `d37ec82e`, `d57b07b8` | Gate 2 PASS (`blam-sbsp` + examples, `test_clusters.lua` ok, UE5 cook, `ConverterProofJudge` PASS); Wave 4 live `V4H` cluster switch (`0 -> 4`, `reverb=interior`) |
 | `[x]` | `G1.5` | Original BSP `pathfinding_data` import into navmesh | 3 | A | `5d1e482c`, `63bf691c`, `27630b9a` | Gate 3 PASS (`blam-sbsp` `88/88` import + fallback, `level_navmesh` `3/3`, `ConverterProofJudge` PASS) |
-| `[x]` | `G2.1` | Reach, H4 & H2A grav lifts, soft ceilings & kill/safe volumes | 1 | B | `561a6ce9`, `c9f445f9`, `932fb415` | Gate 1 PASS (`reach_mcc_reader` `5/5`, `gen4_h4_h2a_reader` `6/6`, `test_kill_floor` Lua `ok`, `test_dual_path_ue5` `13/13`; live Screen-2 lift impulse Gate 2) |
-| `[x]` | `G2.2` | H3 / Reach / H4 `multiplayer_object_properties` & mode filters | 1 | D | `55d369a7`, `62baed02` | Gate 1 PASS (`mp_object_properties` `5/5`, `ir_and_regression` `10/10`, teleporter & mode-filter validation across H3/Reach/Gen4) |
+| `[x]` | `G2.1` | Reach, H4 & H2A grav lifts, soft ceilings & kill/safe volumes | 1 | B | `561a6ce9`, `c9f445f9`, `932fb415` | Gate 1 PASS (`reach_mcc_reader` `5/5`, `gen4_h4_h2a_reader` `6/6`, `test_kill_floor` Lua `ok`, `test_dual_path_ue5` `13/13`); Wave 4 `V4H` (`20` triggers / `2` soft ceilings / `8` lifts) & `L2A` (`10` triggers / `1` soft ceiling / `2` lifts) |
+| `[x]` | `G2.2` | H3 / Reach / H4 `multiplayer_object_properties` & mode filters | 1 | D | `55d369a7`, `62baed02` | Gate 1 PASS (`mp_object_properties` `5/5`, `ir_and_regression` `10/10`); Wave 4 live `V4H` (`480` MP filters, `325` starts) & `L2A` (`331` MP filters, `183` starts) |
 | `[x]` | `G2.3` | H1 MCC, H2, Reach & H4 `.hsc` extraction & cross-game translation | 3 | D | `f9493c14`, `63bf691c` | Gate 3 PASS (`blam-hsc` `99/99`, `wave3_scripts_ai_cinematics` `4/4` live MCC, `mjolnir compile --translate`, `ConverterProofJudge` PASS) |
 | `[x]` | `G2.4` | Campaign AI squads, zones, areas, `character` & `point_sets` | 3 | D | `f9493c14`, `63bf691c` | Gate 3 PASS (`wave3_scripts_ai_cinematics` `4/4` live MCC across H1/H2/H3/Reach/H4, `blam-sim` `175/175`, `ConverterProofJudge` PASS) |
-| `[x]` | `G2.5` | Cutscene camera points, recorded animations & cinematic lighting | 3 | D | `f9493c14`, `63bf691c`, `27630b9a` | Gate 3 PASS (`wave3_scripts_ai_cinematics` `4/4`, `test_cinematics.lua` ok, `ConverterProofJudge` PASS, Screen-2 `BLG` `lua_errors=0`; scripted camera shot Wave 4) |
-| `[x]` | `G3.1` | Automated H3/Reach/H4/H2A physics props & breakable states | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS, Screen-2 `BLG` clean; multi-map runtime in Wave 4 matrix) |
-| `[x]` | `G3.2` | Reach, H4 & H2A `mach`/`ctrl`/`device_groups` moving machines | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS, Screen-2 `BLG` clean; multi-map runtime in Wave 4 matrix) |
-| `[x]` | `G3.3` | Reach, H4 & H2A `dctr` decorators -> UE5 baked foliage / PCG | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS, Screen-2 `BLG` `15 decor spawned / 54 baked`) |
-| `[x]` | `G3.4` | Automated custom `vehi`/`weap`/`bipd`/`eqip`/`proj` synthesizer | 3 | C | `62c8cf74`, `63bf691c`, `27630b9a` | Gate 3 PASS (`newtag --spec-json` `2/2`, `h3::model` rig/markers `3/3`, `test_auto_object_pack.py` `5/5` across 5 classes, `ConverterProofJudge` PASS; live spawn Wave 4) |
-| `[x]` | `G3.5` | Scenery damage states, permutations & attached light/FX markers | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS, Screen-2 `BLG` clean; multi-map runtime in Wave 4 matrix) |
+| `[x]` | `G2.5` | Cutscene camera points, recorded animations & cinematic lighting | 3 | D | `f9493c14`, `63bf691c`, `27630b9a` | Gate 3 PASS (`wave3_scripts_ai_cinematics` `4/4`, `test_cinematics.lua` ok, `ConverterProofJudge` PASS); Wave 4 live `lua_errors=0` across all 8 maps |
+| `[x]` | `G3.1` | Automated H3/Reach/H4/H2A physics props & breakable states | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS); Wave 4 live `V4H` (`35` destructible crates) & `L2A` (`80` destructible crates) verified in `blam-sim` & Screen 2 |
+| `[x]` | `G3.2` | Reach, H4 & H2A `mach`/`ctrl`/`device_groups` moving machines | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS); Wave 4 live Screen-2 `8/8` matrix PASS |
+| `[x]` | `G3.3` | Reach, H4 & H2A `dctr` decorators -> UE5 baked foliage / PCG | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS, Screen-2 `BLG` `15 decor spawned / 54 baked`; `z11_valhalla` staged `26,488` decorators) |
+| `[x]` | `G3.4` | Automated custom `vehi`/`weap`/`bipd`/`eqip`/`proj` synthesizer | 3 | C | `62c8cf74`, `63bf691c`, `27630b9a` | Gate 3 PASS (`newtag --spec-json` `2/2`, `h3::model` rig/markers `3/3`, `test_auto_object_pack.py` `5/5` across 5 classes, `ConverterProofJudge` PASS) |
+| `[x]` | `G3.5` | Scenery damage states, permutations & attached light/FX markers | 2 | B | `3cffe1d0`, `d57b07b8` | Gate 2 PASS (`wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS); Wave 4 live Screen-2 `8/8` matrix PASS |
 | `[x]` | `G4.1` | Decode H1 `antr`, Reach/H4/H2A `jmad` & H2/H3 node skin maps | 1 | C | `b2ed4567`, `62baed02`, `932fb415` | Gate 1 PASS (`anim_codecs` `8/8` live H1/H2/H3/Reach/H4/H2A, H2/H3/Reach/Gen4 `animation_graphs` & skin flags; UE5 `SkeletalMesh` cook in `G4.2`) |
-| `[x]` | `G4.2` | UE5 `SkeletalMesh` + `AnimSequence` import & `anims.lua` playback | 2 | C | `2e01b0a0`, `d57b07b8` | Gate 2 PASS (`test_import_skinned_anims` `8/8`, `test_anims.lua` ok, UE5 cook ok, `ConverterProofJudge` PASS, Screen-2 `BLG` `lua_errors=0`) |
+| `[x]` | `G4.2` | UE5 `SkeletalMesh` + `AnimSequence` import & `anims.lua` playback | 2 | C | `2e01b0a0`, `d57b07b8` | Gate 2 PASS (`test_import_skinned_anims` `8/8`, `test_anims.lua` ok, UE5 cook ok, `ConverterProofJudge` PASS, Screen-2 `lua_errors=0`) |
 | `[x]` | `G4.3` | Automated `blam-jmad` retargeting bridge to CU4 `jmad` payloads | 3 | C | `62c8cf74`, `63bf691c` | Gate 3 PASS (`blam-jmad` `46/46` incl. `wave3_retarget` `2/2`, `mjolnir jmad retarget` `2/2`, `ConverterProofJudge` PASS) |
-| `[x]` | `G5.1` | Reach `rmgl` glass/refraction & `rmhg` hologram full channels | 1 | E | `0f4fe435`, `62baed02`, `c9f445f9`, `932fb415` | Gate 1 PASS (`ce_material_spec` `2/2`, `test_dual_path_ue5` `13/13`, `ir_and_regression` `10/10`, `M_CE_ReachGlass` + fallback; UE5 cook & Screen-2 `SWD` Gate 2) |
-| `[x]` | `G5.2` | H4 & H2A `mat `/`mats` full channels + lightmap UV transforms | 2 | E | `bf0007d3`, `d57b07b8` | Gate 2 PASS (`wave2_shaders_vfx` `5/5` + `3/3`, UE5 default+trial compile & `cook.ps1` `0` errs, census H4/H2A `0` unhandled; `z11_valhalla`/`ca_lockout` in Wave 4 matrix) |
+| `[x]` | `G5.1` | Reach `rmgl` glass/refraction & `rmhg` hologram full channels | 1 | E | `0f4fe435`, `62baed02`, `c9f445f9`, `932fb415` | Gate 1 PASS (`ce_material_spec` `2/2`, `test_dual_path_ue5` `13/13`, `ir_and_regression` `10/10`, `M_CE_ReachGlass`); Wave 4 live `SWD` Screen-2 glass walkways verified |
+| `[x]` | `G5.2` | H4 & H2A `mat `/`mats` full channels + lightmap UV transforms | 2 | E | `bf0007d3`, `d57b07b8`, `99942587`, `aa49a0a6` | Gate 2 PASS (`wave2_shaders_vfx` `5/5` + `3/3`, census `0` unhandled); Wave 4 live Screen-2 `V4H` (`159` Lumen cells) & `L2A` (`42` Lumen cells) (`0` Lua errors; `mat ` splat-channel heuristic noted pending `mats` binding decode) |
 | `[x]` | `G5.3` | Reach/Gen 4 Dual-VMF HLSL decode & `atgf`/`fogg`/`cfxs`/`skya` | 2 | E | `bf0007d3`, `d57b07b8` | Gate 2 PASS (`wave2_shaders_vfx` `5/5`, `0` HLSL/cook errs, `0` `soft_fade`/`SceneDepth`, `ConverterProofJudge` PASS) |
 | `[x]` | `G5.4` | Remaining H3 (`4,644`) & H2 (`34`) specialized shader options | 2 | E | `bf0007d3`, `d57b07b8` | Gate 2 PASS (all-MCC `151`-map census `0` failed, H3=`21` & H2=`9` template keys remaining, `cook.ps1` `0` errs, `ConverterProofJudge` PASS) |
-| `[x]` | `G5.5` | Multi-game `--remaster` 4-layer terrain splat & Reach/H4 tuning | 1 | E | `0f4fe435` | Gate 1 PASS (`test_remaster_auto` `14/14`, `test_dual_path_ue5` `13/13`; live Screen-2 `RVW` & `SWD` remaster Gate 2) |
-| `[x]` | `G6.1` | H1 MCC, Reach, H4 & H2A audio extraction & cluster reverb | 2 | B | `3cffe1d0`, `d57b07b8`, `027690d7` | Gate 2 PASS (`h1_mcc_reader` `5/5`, `wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS, Screen-2 `BLG` `lua_errors=0`) |
-| `[x]` | `G6.2` | Parametric UE5 Niagara templates (`effe`/`prt3`/`beam`/`cntl`/`ltvl`) | 2 | E | `bf0007d3`, `d57b07b8`, `027690d7`, `cc3c4250` | Gate 2 PASS (`test_wave2_shaders_vfx` `3/3`, `test_niagara_fx.lua` ok, `ConverterProofJudge` PASS, Screen-2 `BLG` `17 placed / 0 failed`) |
-| `[x]` | `G7.1` | Extend `mjolnir sim load-staging` across all 6 MCC engines | 2 | D | `f7d57a6b`, `d57b07b8` | Gate 2 PASS (`blam-sim` `160`, `blam-cli` `83` + `sim_six_engines` `1`, `ConverterProofJudge` PASS) |
-| `[x]` | `G7.2` | Live runtime state sync bridge (`blam-sim` <-> Campaign Evolved) | 3 | D | `f9493c14`, `63bf691c` | Gate 3 PASS (`blam-sim` `175/175`, `wave3_live_sync` `2/2`, `test_sim_sync.mjs` `3/3`, `ConverterProofJudge` PASS, Screen-2 `BLG` `sim-sync` valid JSON; multi-actor parity matrix Wave 4) |
+| `[x]` | `G5.5` | Multi-game `--remaster` 4-layer terrain splat & Reach/H4 tuning | 1 | E | `0f4fe435`, `9af73388` | Gate 1 PASS (`test_remaster_auto` `14/14`, `test_dual_path_ue5` `30/30`); Wave 4 live Screen-2 `BLG` remaster + `BLG -> LCK -> RVW -> SWD` transition `lua_errors=0` |
+| `[x]` | `G6.1` | H1 MCC, Reach, H4 & H2A audio extraction & cluster reverb | 2 | B | `3cffe1d0`, `d57b07b8`, `027690d7`, `99942587` | Gate 2 PASS (`h1_mcc_reader` `5/5`, `wave2_objects_audio` `7/7`, `ConverterProofJudge` PASS); Wave 4 `build_ce_sounds.py` & `gen_ce_level.py` metadata-only manifest fix (`Saved_build_ce_sounds.log`: `0` errors on `V4H`/`L2A`) |
+| `[x]` | `G6.2` | Parametric UE5 Niagara templates (`effe`/`prt3`/`beam`/`cntl`/`ltvl`) | 2 | E | `bf0007d3`, `d57b07b8`, `027690d7`, `cc3c4250` | Gate 2 PASS (`test_wave2_shaders_vfx` `3/3`, `test_niagara_fx.lua` ok, `ConverterProofJudge` PASS, Screen-2 `0` Lua errors) |
+| `[x]` | `G7.1` | Extend `mjolnir sim load-staging` across all 6 MCC engines | 2 | D | `f7d57a6b`, `d57b07b8` | Gate 2 PASS (`blam-sim` `160`, `blam-cli` `91+1+2`); Wave 4 live `V4H` (`484` objs, `390,766` surf, `sha256: 879d047b...`) & `L2A` (`335` objs, `492,176` surf, `sha256: 0cf231b7...`) `60`-tick `determinism_verified: true` |
+| `[x]` | `G7.2` | Live runtime state sync bridge (`blam-sim` <-> Campaign Evolved) | 3 | D | `f9493c14`, `63bf691c`, `9ebf34d1` | Gate 3 PASS + Wave 4 live `BP_MeteoritePawn_C` `sim-sync` (`BLG` `actors=1`, `V4H` `actors=1`) & `mjolnir sim sync-bridge` (`V4H`, `484` sim actors, `968` cmds, `10` ticks) |
+
+### Wave 4 Sign-Off Verification Summary
+
+- **151-Map All-MCC Census (`mjolnir cache census`)**: `163` `.map` files seen (`12` shared resource maps skipped, `0` unreadable, `0` unidentified), `151` playable maps audited across `halo1` (`19`), `halo2` (`26`), `halo2a` (`10`), `halo3` (`27`), `halo4` (`27`), and `haloreach` (`42`); `298,082` bitmap submaps decoded with `0` failures and `0` unsupported bitmap formats; `approximated_or_unhandled_shaders`: `halo1=0`, `halo2=9`, `halo2a=0`, `halo3=21`, `halo4=0`, `haloreach=0`.
+- **Gen 4 End-to-End UE5 Conversions & 60 Hz Determinism**:
+  - `V4H` (`halo4/maps/z11_valhalla.map`): Staged (`390,766` surfaces, `484` sim objects), `159` adaptive Lumen cells (`2,933,147` tris), `Saved_build_ce_sounds.log` `0` errors (`99942587`), `player starting locations` capped `325 -> 256` (`aa49a0a6`, keeping all `325` multiplayer `player_spawn` scenery markers), `sim load-staging --ticks 60 --verify-determinism` passed (`determinism_verified: true`, digest `879d047b2b1076c75554cd1ce67643cbe8ecb7a9091e5fbf17514262b08cf5dc`).
+  - `L2A` (`groundhog/maps/ca_lockout.map`): Staged (`492,176` surfaces, `335` sim objects), `42` adaptive Lumen cells (`2,048,577` tris), `0` sound import errors, `sim load-staging --ticks 60 --verify-determinism` passed (`determinism_verified: true`, digest `0cf231b7522162e307cd8ba827c37ebc828f993d79ec94d1ae69017e5972eaa5`).
+- **Oversized 32-bit Reach BSP Proof (`cex_beaver_creek.map`)**: Staged `163,848` `bsp3d_nodes` / `419,771` total surfaces (`46,178` BSP + `373,593` scenery). After fixing `convert_own_with` intermediate MOPP deferral (`f3923830`), `mjolnir level collision --own-bsp --bsp-index 0` built `bvr.sbsp` (`82,737,757` bytes, `53` instanced pieces holding `421,246` surfaces, `14` breakable panes in `4` sheets, `walks exactly`).
+- **Live 8-Map Screen-2 Matrix (`\\.\DISPLAY2`, `1280x720`, `lua_errors=0`, clean `quit`)**:
+  - `BGL` (H1 hub) & `ZAN` (H2 hub): Baseline regressions clear (grass, cliffs, Warthog, Plasma Pistol on `BGL`; concrete arches, sand, cliffs, Plasma Rifle on `ZAN`).
+  - `BLG` (H1 MCC `--remaster`): Full UE5 Landscape sand, Nanite/tessellated cliffs, PCG grass, translucent red base emblem, Lumen lighting intact + live `sim-sync` (`BP_MeteoritePawn_C`, `actors=1`).
+  - `LCK` (H2 MCC): Cross-map `Land.groundMids` stale-UObject crash fixed (`9af73388`); `BLG -> LCK` transition clean with UE5 Lumen interior lighting.
+  - `RVW` (H3 MCC) & `SWD` (Reach MCC): Clean live render (granite cliffs/grass/stream on `RVW`; translucent glass walkways and Lumen interior on `SWD`, with un-textured barrier panel placeholder noted).
+  - `V4H` (H4 MCC) & `L2A` (H2A MP): Both hosted cleanly in Campaign Evolved (`159` and `42` Lumen cells loaded, `lua_errors=0`, `V4H` cluster switch `0 -> 4`), plus live `BP_MeteoritePawn_C` `sim-sync` (`actors=1` at `(75.44, 80.20, 2.63)` wu) and `mjolnir sim sync-bridge` (`484` sim actors, `968` commands, `10` ticks). Observed visual caveat: Gen 4 surface splat control masks (`V4H` terrain ground, `L2A` interior walls) reflect heuristic `mat ` bitmap-path role assignment pending compiled `mats` parameter binding decode.
