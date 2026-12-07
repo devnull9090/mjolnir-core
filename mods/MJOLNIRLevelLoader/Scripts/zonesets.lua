@@ -1,0 +1,417 @@
+-- MJOLNIR Level Loader: Multi-BSP & zone-set streaming (G1.2)
+--
+-- Evaluates structure BSP bitmasks, seam trigger volumes with hysteresis,
+-- and load/unload diffs in Unreal centimetres relative to `level.canvas.origin`
+-- (matching `clusters.lua` / `lifts.lua`).
+--
+-- Pure-Lua helpers (activeBspsForZone, findSeam, evaluateTransition,
+-- diffBspSets, stepPlayer, state) run under stock Lua 5.4 in
+-- `tools/tests/test_zonesets.lua`; UE4SS streaming calls are pcall-guarded and
+-- never touch UE4SS globals unless init/tick/applyZoneSet are invoked in-game.
+
+local ZoneSets = {}
+
+--- Unreal centimetres per Blam world unit.
+ZoneSets.CM_PER_WU = 304.8
+
+local function finite(n)
+    return type(n) == "number" and n == n and n > -math.huge and n < math.huge
+end
+
+local function unpackVec3(v)
+    if type(v) ~= "table" then return nil end
+    local x = v.X or v.x or v[1]
+    local y = v.Y or v.y or v[2]
+    local z = v.Z or v.z or v[3]
+    if not (finite(x) and finite(y) and finite(z)) then return nil end
+    return x, y, z
+end
+
+local function originOffsets(origin)
+    local ox, oy, oz = unpackVec3(origin)
+    if not ox then return 0, 0, 0 end
+    return ox, oy, oz
+end
+
+local function aabbContains(bmin, bmax, x, y, z, margin)
+    if type(bmin) ~= "table" or type(bmax) ~= "table" then return false end
+    if not (finite(bmin[1]) and finite(bmin[2]) and finite(bmin[3])) then return false end
+    if not (finite(bmax[1]) and finite(bmax[2]) and finite(bmax[3])) then return false end
+    if not (finite(x) and finite(y) and finite(z)) then return false end
+    local m = (finite(margin) and margin > 0) and margin or 0
+    return x >= (bmin[1] - m) and x <= (bmax[1] + m)
+        and y >= (bmin[2] - m) and y <= (bmax[2] + m)
+        and z >= (bmin[3] - m) and z <= (bmax[3] + m)
+end
+
+local function hasExplicitIndices(list)
+    for _, item in ipairs(list) do
+        if type(item) == "table" and item.index ~= nil then return true end
+    end
+    return false
+end
+
+local function getZone(zoneIdx, graph)
+    if zoneIdx == nil or type(graph) ~= "table" or type(graph.zone_sets) ~= "table" then
+        return nil
+    end
+    if hasExplicitIndices(graph.zone_sets) then
+        for _, z in ipairs(graph.zone_sets) do
+            if type(z) == "table" and z.index == zoneIdx then return z end
+        end
+        return nil
+    end
+    local z = graph.zone_sets[zoneIdx]
+    return type(z) == "table" and z or nil
+end
+
+local function getBsp(bspIdx, graph)
+    if bspIdx == nil or type(graph) ~= "table" or type(graph.bsps) ~= "table" then
+        return nil
+    end
+    if hasExplicitIndices(graph.bsps) then
+        for _, b in ipairs(graph.bsps) do
+            if type(b) == "table" and b.index == bspIdx then return b end
+        end
+        return nil
+    end
+    local b = graph.bsps[bspIdx]
+    return type(b) == "table" and b or nil
+end
+
+local function copyArray(arr)
+    local out = {}
+    if type(arr) ~= "table" then return out end
+    for i = 1, #arr do
+        out[i] = arr[i]
+    end
+    return out
+end
+
+local function seamHysteresisCm(seam)
+    if type(seam) ~= "table" then return 0 end
+    if finite(seam.hysteresis_cm) then
+        return math.max(0, seam.hysteresis_cm)
+    end
+    if finite(seam.hysteresis) then
+        return math.max(0, seam.hysteresis)
+    end
+    if finite(seam.hysteresis_wu) then
+        return math.max(0, seam.hysteresis_wu * ZoneSets.CM_PER_WU)
+    end
+    return 0
+end
+
+--- Returns sorted, deduplicated active BSP indices for `zoneIdx`.
+function ZoneSets.activeBspsForZone(zoneIdx, graph)
+    local z = getZone(zoneIdx, graph)
+    if not z then return {} end
+
+    local seen = {}
+    if type(z.bsp_indices) == "table" then
+        for _, idx in ipairs(z.bsp_indices) do
+            if finite(idx) and idx >= 0 and math.floor(idx) == idx then
+                seen[idx] = true
+            end
+        end
+    end
+
+    if finite(z.bsp_mask) and z.bsp_mask > 0 then
+        local rem = math.floor(z.bsp_mask)
+        local bit = 0
+        while rem > 0 and bit < 53 do
+            if (rem % 2) == 1 then
+                seen[bit] = true
+            end
+            rem = math.floor(rem / 2)
+            bit = bit + 1
+        end
+    end
+
+    local out = {}
+    for idx in pairs(seen) do
+        out[#out + 1] = idx
+    end
+    table.sort(out)
+    return out
+end
+
+--- Computes `{ load = {...}, unload = {...} }` (sorted ascending) between two BSP lists.
+function ZoneSets.diffBspSets(fromBsps, toBsps)
+    local fromSet, toSet = {}, {}
+    if type(fromBsps) == "table" then
+        for _, idx in ipairs(fromBsps) do
+            if finite(idx) then fromSet[idx] = true end
+        end
+    end
+    if type(toBsps) == "table" then
+        for _, idx in ipairs(toBsps) do
+            if finite(idx) then toSet[idx] = true end
+        end
+    end
+
+    local load, unload = {}, {}
+    for idx in pairs(toSet) do
+        if not fromSet[idx] then load[#load + 1] = idx end
+    end
+    for idx in pairs(fromSet) do
+        if not toSet[idx] then unload[#unload + 1] = idx end
+    end
+    table.sort(load)
+    table.sort(unload)
+    return { load = load, unload = unload }
+end
+
+--- Finds the first seam volume containing `pos` (in UE cm relative to `origin`).
+--- If `currentZone` is given, prefers seams whose `from_zone == currentZone`.
+function ZoneSets.findSeam(pos, graph, origin, currentZone)
+    if type(graph) ~= "table" or type(graph.seams) ~= "table" then return nil end
+    local px, py, pz = unpackVec3(pos)
+    if not px then return nil end
+    local ox, oy, oz = originOffsets(origin)
+    local lx, ly, lz = px - ox, py - oy, pz - oz
+
+    for i, seam in ipairs(graph.seams) do
+        if type(seam) == "table" then
+            local zoneOk = (currentZone == nil) or (seam.from_zone == currentZone)
+            if zoneOk and aabbContains(seam.bounds_min, seam.bounds_max, lx, ly, lz, 0) then
+                return seam, (seam.index ~= nil) and seam.index or i
+            end
+        end
+    end
+    return nil
+end
+
+--- Evaluates whether `pos` in `currentZone` triggers a seam transition with
+--- hysteresis suppression (`bounds_min - hysteresis .. bounds_max + hysteresis`
+--- keeps `currentZone` active against bouncing back to `from_zone` while near
+--- a seam already crossed).
+function ZoneSets.evaluateTransition(currentZone, pos, graph, origin)
+    if currentZone == nil or type(graph) ~= "table" or type(graph.seams) ~= "table" then
+        return nil
+    end
+    if not getZone(currentZone, graph) then return nil end
+    local px, py, pz = unpackVec3(pos)
+    if not px then return nil end
+    local ox, oy, oz = originOffsets(origin)
+    local lx, ly, lz = px - ox, py - oy, pz - oz
+
+    local suppressed = {}
+    for _, seam in ipairs(graph.seams) do
+        if type(seam) == "table" and seam.to_zone == currentZone then
+            local h = seamHysteresisCm(seam)
+            if aabbContains(seam.bounds_min, seam.bounds_max, lx, ly, lz, h) then
+                if seam.from_zone ~= nil then
+                    suppressed[seam.from_zone] = true
+                end
+            end
+        end
+    end
+
+    for _, seam in ipairs(graph.seams) do
+        if type(seam) == "table"
+            and seam.from_zone == currentZone
+            and seam.to_zone ~= currentZone
+            and not suppressed[seam.to_zone]
+            and getZone(seam.to_zone, graph) ~= nil
+            and aabbContains(seam.bounds_min, seam.bounds_max, lx, ly, lz, 0) then
+            local fromBsps = ZoneSets.activeBspsForZone(currentZone, graph)
+            local toBsps = ZoneSets.activeBspsForZone(seam.to_zone, graph)
+            local diff = ZoneSets.diffBspSets(fromBsps, toBsps)
+            return {
+                from_zone = currentZone,
+                to_zone = seam.to_zone,
+                seam_name = seam.name or "",
+                seam_index = seam.index,
+                load_bsps = diff.load,
+                unload_bsps = diff.unload,
+            }
+        end
+    end
+
+    return nil
+end
+
+local runtime = {
+    initialized = false,
+    level = nil,
+    ctx = nil,
+    graph = nil,
+    origin = nil,
+    activeZone = nil,
+    activeBsps = {},
+    lastTransition = nil,
+    transitions = 0,
+}
+
+local function resolveGraph(level)
+    if type(level) ~= "table" then return nil end
+    if type(level.zone_sets) == "table" and (type(level.zone_sets.zone_sets) == "table"
+        or type(level.zone_sets.seams) == "table") then
+        return level.zone_sets
+    end
+    if type(level.zonesets) == "table" then return level.zonesets end
+    if type(level.zone_set_graph) == "table" then return level.zone_set_graph end
+    if type(level.seams) == "table" and type(level.zone_sets) == "table" then return level end
+    return nil
+end
+
+local function streamBspUe4ss(bspIdx, load, graph, ctx)
+    local bsp = getBsp(bspIdx, graph)
+    local meshPath = bsp and bsp.world_mesh or nil
+    if type(meshPath) ~= "string" or meshPath == "" then return end
+    if type(ctx) ~= "table" or type(ctx.getWorld) ~= "function" then return end
+    pcall(function()
+        if type(StaticFindObject) ~= "function" or type(FName) ~= "function" then return end
+        local world = ctx.getWorld()
+        local gs = StaticFindObject("/Script/Engine.Default__GameplayStatics")
+        if not (world and gs) then return end
+        if load then
+            gs:LoadStreamLevel(world, FName(meshPath), true, false, {})
+        else
+            gs:UnloadStreamLevel(world, FName(meshPath), {}, false)
+        end
+    end)
+end
+
+--- Returns a snapshot of the active streaming state.
+function ZoneSets.state()
+    return {
+        initialized = runtime.initialized,
+        activeZone = runtime.activeZone,
+        activeBsps = copyArray(runtime.activeBsps),
+        lastTransition = runtime.lastTransition,
+        transitions = runtime.transitions,
+    }
+end
+
+--- Applies `zoneIdx`, loading new BSPs and unloading inactive BSPs via `ctx`
+--- callbacks (`loadBsp`, `unloadBsp`, `onZoneChange`, `Log`) or guarded UE4SS streaming.
+function ZoneSets.applyZoneSet(zoneIdx, graphOpt, ctxOpt)
+    local graph = graphOpt or runtime.graph
+    local ctx = ctxOpt or runtime.ctx
+    if not graph or not getZone(zoneIdx, graph) then
+        return nil
+    end
+
+    local nextBsps = ZoneSets.activeBspsForZone(zoneIdx, graph)
+    local diff = ZoneSets.diffBspSets(runtime.activeBsps, nextBsps)
+    local prevZone = runtime.activeZone
+
+    runtime.activeZone = zoneIdx
+    runtime.activeBsps = nextBsps
+
+    if type(ctx) == "table" then
+        for _, bspIdx in ipairs(diff.unload) do
+            if type(ctx.unloadBsp) == "function" then
+                pcall(ctx.unloadBsp, bspIdx, getBsp(bspIdx, graph))
+            else
+                streamBspUe4ss(bspIdx, false, graph, ctx)
+            end
+        end
+        for _, bspIdx in ipairs(diff.load) do
+            if type(ctx.loadBsp) == "function" then
+                pcall(ctx.loadBsp, bspIdx, getBsp(bspIdx, graph))
+            else
+                streamBspUe4ss(bspIdx, true, graph, ctx)
+            end
+        end
+        if type(ctx.Log) == "function" then
+            pcall(ctx.Log, string.format("zonesets: %s -> %s (load=%d, unload=%d)",
+                tostring(prevZone), tostring(zoneIdx), #diff.load, #diff.unload))
+        end
+        if type(ctx.onZoneChange) == "function" then
+            pcall(ctx.onZoneChange, zoneIdx, diff, ZoneSets.state())
+        end
+    end
+
+    return diff
+end
+
+--- Steps the player position against the active zone graph, applying any
+--- triggered seam transition and returning the transition table (or nil).
+function ZoneSets.stepPlayer(playerPos, graphOpt, originOpt)
+    local graph = graphOpt or runtime.graph
+    local origin = originOpt or runtime.origin
+    if not graph or runtime.activeZone == nil then return nil end
+
+    local tr = ZoneSets.evaluateTransition(runtime.activeZone, playerPos, graph, origin)
+    if not tr then return nil end
+
+    ZoneSets.applyZoneSet(tr.to_zone, graph, runtime.ctx)
+    runtime.lastTransition = tr
+    runtime.transitions = runtime.transitions + 1
+    return tr
+end
+
+--- Initializes zone-set streaming for `level` and optional context `ctx`.
+function ZoneSets.init(level, ctx)
+    ZoneSets.cleanup()
+    local graph = resolveGraph(level)
+    local origin = (type(level) == "table" and type(level.canvas) == "table" and level.canvas.origin)
+        or (type(level) == "table" and level.origin)
+        or nil
+
+    runtime.initialized = true
+    runtime.level = level
+    runtime.ctx = ctx
+    runtime.graph = graph
+    runtime.origin = origin
+    runtime.transitions = 0
+
+    if graph and type(graph.zone_sets) == "table" and #graph.zone_sets > 0 then
+        local initZone = graph.initial_zone_set
+        if initZone == nil or not getZone(initZone, graph) then
+            local first = graph.zone_sets[1]
+            initZone = (type(first) == "table" and first.index ~= nil) and first.index or 1
+        end
+        ZoneSets.applyZoneSet(initZone, graph, ctx)
+    end
+
+    return runtime.activeZone
+end
+
+local function resolvePlayerPos(playerPos, ctx)
+    if playerPos ~= nil then return playerPos end
+    if type(ctx) ~= "table" then return nil end
+    if type(ctx.getPlayerPos) == "function" then
+        local ok, pos = pcall(ctx.getPlayerPos)
+        if ok and pos then return pos end
+    end
+    if type(ctx.getPawn) == "function" then
+        local ok, pos = pcall(function()
+            local pawn = ctx.getPawn()
+            return pawn and pawn:K2_GetActorLocation()
+        end)
+        if ok and pos then return pos end
+    end
+    return nil
+end
+
+--- Periodic tick evaluating `playerPos` (or querying `ctx`) for seam transitions.
+function ZoneSets.tick(playerPos)
+    if not runtime.initialized or not runtime.graph then return nil end
+    local pos = resolvePlayerPos(playerPos, runtime.ctx)
+    if not pos then return nil end
+    return ZoneSets.stepPlayer(pos, runtime.graph, runtime.origin)
+end
+
+--- Unloads active BSPs (if callback provided) and resets all runtime state.
+function ZoneSets.cleanup()
+    if type(runtime.ctx) == "table" and type(runtime.ctx.unloadBsp) == "function" then
+        for _, bspIdx in ipairs(runtime.activeBsps) do
+            pcall(runtime.ctx.unloadBsp, bspIdx, getBsp(bspIdx, runtime.graph))
+        end
+    end
+    runtime.initialized = false
+    runtime.level = nil
+    runtime.ctx = nil
+    runtime.graph = nil
+    runtime.origin = nil
+    runtime.activeZone = nil
+    runtime.activeBsps = {}
+    runtime.lastTransition = nil
+    runtime.transitions = 0
+end
+
+return ZoneSets
