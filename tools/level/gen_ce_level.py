@@ -2338,6 +2338,22 @@ CE_MUSIC_CLASSES = (32, 38)
 H2_AMBIENT_LIFT_DB = 10.0
 
 
+def _resolve_sound_stem(sounds_dir, file):
+    """Return the imported SoundWave asset stem if an audio file exists on disk, else None."""
+    if not sounds_dir or not file or not isinstance(file, str):
+        return None
+    norm_rel = file.replace("\\", "/").lstrip("/")
+    stem = os.path.basename(os.path.splitext(norm_rel)[0])
+    if not stem:
+        return None
+    candidates = [os.path.join(sounds_dir, norm_rel), os.path.join(sounds_dir, "sounds", norm_rel)]
+    candidates.extend(os.path.join(sounds_dir, "sounds", stem + ext) for ext in (".wav", ".ogg", ".opus"))
+    for cand in candidates:
+        if os.path.isfile(cand):
+            return stem
+    return None
+
+
 def ambient_sounds(sounds_dir, root, to_ue):
     """The level's ambient sound, for MJOLNIRLevelLoader: the BSP's background
     loops (2D, map-wide) and the sound scenery (3D loops at their CE
@@ -2346,8 +2362,8 @@ def ambient_sounds(sounds_dir, root, to_ue):
     manifest = json.load(open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8"))
 
     def wave(file):
-        stem = os.path.splitext(file)[0]
-        return f"{root}/{stem}.{stem}"
+        stem = _resolve_sound_stem(sounds_dir, file)
+        return f"{root}/{stem}.{stem}" if stem else None
 
     def loops(lsnd):
         out = []
@@ -2370,7 +2386,10 @@ def ambient_sounds(sounds_dir, root, to_ue):
             snd = manifest["sounds"].get(d.get("sound") or "")
             if not snd or not snd.get("files"):
                 continue
-            out.append({"waves": [wave(f) for f in snd["files"]],
+            waves = [w for f in snd["files"] if (w := wave(f))]
+            if not waves:
+                continue
+            out.append({"waves": waves,
                         "gain": round(snd.get("gain", 1.0) * lift, 3),
                         "period": [round(d["period"][0], 2), round(max(d["period"]), 2)],
                         "source": d["sound"], **where})
@@ -2395,44 +2414,58 @@ def ambient_sounds(sounds_dir, root, to_ue):
     # Halo 2 plays the background of the BSP cluster the camera is in: each
     # of its loops carries the set it belongs to, and `zones` are the
     # clusters' bounds with their set (the loader fades between sets).
+    bg_list = manifest.get("background") or []
+    bg_index = {s: idx for idx, s in enumerate(bg_list)}
     zoned = manifest.get("background_zones") or []
+    has_zones = any(isinstance(z, dict) and z.get("sound") in bg_index for z in zoned)
     background, emitters, details = [], [], []
-    for k, lsnd in enumerate(manifest["background"]):
-        details += detail_sounds(lsnd, **({"set": k} if zoned else {}))
+    for k, lsnd in enumerate(bg_list):
+        details += detail_sounds(lsnd, **({"set": k} if has_zones else {}))
         for track, snd in loops(lsnd):
-            background.append({"wave": wave(snd["loop"]), **tuned(track, snd),
+            w = wave(snd["loop"])
+            if not w:
+                continue
+            background.append({"wave": w, **tuned(track, snd),
                                "fade_in": round(track["fade_in"], 2), "source": lsnd,
-                               **({"set": k} if zoned else {}),
+                               **({"set": k} if has_zones else {}),
                                **category(snd)})
     origin = to_ue([0.0, 0.0, 0.0])
     zones = []
     for z in zoned:
+        if not isinstance(z, dict) or z.get("sound") not in bg_index:
+            continue
         a, b = to_ue(z["min"]), to_ue(z["max"])
         zones.append({"min": [round(min(a[i], b[i]), 1) for i in range(3)],
                       "max": [round(max(a[i], b[i]), 1) for i in range(3)],
-                      "set": manifest["background"].index(z["sound"])})
+                      "set": bg_index[z["sound"]]})
 
     def vector(v):
         """A CE offset in Unreal's axes and centimetres (no translation)."""
         u = to_ue(v)
         return [round(u[k] - origin[k], 1) for k in range(3)]
 
-    for e in manifest["emitters"]:
+    for e in manifest.get("emitters") or []:
         # Distance bounds: the placement's override (Halo 2's sound
         # scenery), else the looping sound's own (Halo 2's lsnd; its loops'
         # samples mostly carry none), else the sample's (CE).
         lsnd = manifest["loops"].get(e["sound"], {})
-        lo, hi = e.get("distance") or ((lsnd["min_distance"], lsnd["max_distance"]) if "min_distance" in lsnd else
-                                       (None, None))
+        lo, hi = e.get("distance") or (
+            (lsnd["min_distance"], lsnd["max_distance"])
+            if ("min_distance" in lsnd and "max_distance" in lsnd)
+            else (None, None)
+        )
         # Its details (Zanzibar's shore waves are nothing else), at the
         # emitter, over its own distance bounds.
         if lo is not None:
             details += detail_sounds(e["sound"], pos=to_ue(e["pos"]), inner=round(lo * WU_CM, 1),
                                      falloff=round(max(hi - lo, 0.1) * WU_CM, 1))
         for track, snd in loops(e["sound"]):
-            near = snd["min_distance"] if lo is None else lo
-            far = snd["max_distance"] if hi is None else hi
-            emitter = {"pos": to_ue(e["pos"]), "wave": wave(snd["loop"]),
+            w = wave(snd["loop"])
+            if not w:
+                continue
+            near = snd.get("min_distance", 1.0) if lo is None else lo
+            far = snd.get("max_distance", max(near + 0.1, 20.0)) if hi is None else hi
+            emitter = {"pos": to_ue(e["pos"]), "wave": w,
                        **tuned(track, snd), "fade_in": round(track["fade_in"], 2),
                        "inner": round(near * WU_CM, 1),
                        "falloff": round(max(far - near, 0.1) * WU_CM, 1),
@@ -2492,7 +2525,10 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root):
         snd = manifest.get(sid) or {}
         if not snd.get("files"):
             return None
-        return {"paths": [f"{sound_root}/{os.path.splitext(f)[0]}.{os.path.splitext(f)[0]}" for f in snd["files"]],
+        stems = [s for f in snd["files"] if (s := _resolve_sound_stem(sounds_dir, f))]
+        if not stems:
+            return None
+        return {"paths": [f"{sound_root}/{s}.{s}" for s in stems],
                 "gain": round(snd.get("gain", 1.0), 3), "source": sid}
 
     from prop_lit import prop_lit
@@ -2603,8 +2639,10 @@ def machine_sounds(decor, sounds_dir, root):
             snd = manifest["sounds"].get(path)
             if not snd or not snd.get("files"):
                 continue
-            stem = os.path.splitext(snd["files"][0])[0]
-            near, far = snd["min_distance"], snd["max_distance"]
+            stem = _resolve_sound_stem(sounds_dir, snd["files"][0])
+            if not stem:
+                continue
+            near, far = snd.get("min_distance", 1.0), snd.get("max_distance", 20.0)
             out.append({"t": t, "wave": f"{root}/{stem}.{stem}", "gain": round(snd.get("gain", 1.0), 3), "source": path,
                         "inner": round(near * WU_CM, 1), "falloff": round(max(far - near, 0.1) * WU_CM, 1)})
         item["motion"]["events"] = out

@@ -1133,5 +1133,98 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
         self.assertEqual(zero_glass["scalars"]["ReflPara"], 0.0)
 
 
+class TestGenCeLevelSoundResolution(unittest.TestCase):
+    def test_gen4_metadata_only_manifest_skips_missing_files_and_null_zones(self):
+        to_ue = lambda p: [round(p[0] * 304.8, 1), round(-p[1] * 304.8, 1), round(p[2] * 304.8, 1)]
+        with tempfile.TemporaryDirectory() as td:
+            manifest = {
+                "source": "halo4_mcc",
+                "background": [],
+                "background_zones": [
+                    {
+                        "cluster": 0,
+                        "min": [0.0, 0.0, 0.0],
+                        "max": [10.0, 10.0, 10.0],
+                        "sound": None,
+                        "sound_environment": "sound\\dsp\\a81_slight_reverb",
+                    }
+                ],
+                "emitters": [
+                    {
+                        "pos": [1.0, 2.0, 3.0],
+                        "sound": "sound\\amb\\missing_loop",
+                    }
+                ],
+                "loops": {
+                    "sound\\amb\\missing_loop": {
+                        "max_distance": 7.0,
+                        "tracks": [{"loop": "sound\\amb\\missing_snd", "gain": 1.0, "fade_in": 0.5}],
+                        "details": [{"sound": "sound\\amb\\missing_detail", "period": [1.0, 2.0]}],
+                    }
+                },
+                "sounds": {
+                    "sound\\amb\\missing_snd": {"loop": "sounds/missing_loop.wav", "files": ["sounds/missing_loop.wav"]},
+                    "sound\\amb\\missing_detail": {"files": ["sounds/missing_detail.wav"]},
+                },
+            }
+            Path(td, "sounds.json").write_text(json.dumps(manifest), encoding="utf-8")
+            res = gen_ce_level.ambient_sounds(td, "/Game/MJOLNIR/Maps/V4H/Sounds", to_ue)
+            self.assertEqual(res, {"background": [], "emitters": []})
+
+    def test_existing_audio_files_strip_sounds_prefix_and_emit_valid_zones(self):
+        to_ue = lambda p: [round(p[0] * 304.8, 1), round(-p[1] * 304.8, 1), round(p[2] * 304.8, 1)]
+        with tempfile.TemporaryDirectory() as td:
+            sounds_dir = Path(td, "sounds")
+            sounds_dir.mkdir(parents=True, exist_ok=True)
+            (sounds_dir / "wind_loop.wav").write_bytes(b"RIFF")
+            (sounds_dir / "bird.opus").write_bytes(b"OggS")
+            manifest = {
+                "source": "halo2_mcc",
+                "background": ["wind_lsnd"],
+                "background_zones": [
+                    {"cluster": 0, "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0], "sound": "wind_lsnd"},
+                    {"cluster": 1, "min": [1.0, 1.0, 1.0], "max": [2.0, 2.0, 2.0], "sound": None},
+                ],
+                "emitters": [],
+                "loops": {
+                    "wind_lsnd": {
+                        "tracks": [{"loop": "wind_snd", "gain": 1.0, "fade_in": 0.5}],
+                        "details": [{"sound": "bird_snd", "period": [2.0, 5.0]}],
+                    }
+                },
+                "sounds": {
+                    "wind_snd": {"loop": "sounds/wind_loop.wav", "files": ["sounds/wind_loop.wav"]},
+                    "bird_snd": {"files": ["bird.opus"]},
+                },
+            }
+            Path(td, "sounds.json").write_text(json.dumps(manifest), encoding="utf-8")
+            res = gen_ce_level.ambient_sounds(td, "/Game/MJOLNIR/Maps/ZAN/Sounds", to_ue)
+            self.assertEqual(len(res["background"]), 1)
+            self.assertEqual(res["background"][0]["wave"], "/Game/MJOLNIR/Maps/ZAN/Sounds/wind_loop.wind_loop")
+            self.assertEqual(res["background"][0]["set"], 0)
+            self.assertEqual(len(res["details"]), 1)
+            self.assertEqual(res["details"][0]["waves"], ["/Game/MJOLNIR/Maps/ZAN/Sounds/bird.bird"])
+            self.assertEqual(len(res["zones"]), 1)
+            self.assertEqual(res["zones"][0]["set"], 0)
+
+    def test_machine_sounds_drops_missing_and_normalizes_present(self):
+        with tempfile.TemporaryDirectory() as td:
+            sounds_dir = Path(td, "sounds")
+            sounds_dir.mkdir(parents=True, exist_ok=True)
+            (sounds_dir / "clank.wav").write_bytes(b"RIFF")
+            manifest = {
+                "sounds": {
+                    "present_snd": {"files": ["sounds/clank.wav"], "min_distance": 1.0, "max_distance": 10.0},
+                    "missing_snd": {"files": ["sounds/absent.wav"], "min_distance": 1.0, "max_distance": 10.0},
+                }
+            }
+            Path(td, "sounds.json").write_text(json.dumps(manifest), encoding="utf-8")
+            decor = [{"motion": {"events": [[0.25, "present_snd"], [0.5, "missing_snd"]]}}]
+            gen_ce_level.machine_sounds(decor, td, "/Game/MJOLNIR/Maps/LCK/Sounds")
+            events = decor[0]["motion"]["events"]
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0]["wave"], "/Game/MJOLNIR/Maps/LCK/Sounds/clank.clank")
+
+
 if __name__ == "__main__":
     unittest.main()
