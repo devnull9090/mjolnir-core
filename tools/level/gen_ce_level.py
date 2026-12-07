@@ -2895,6 +2895,26 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
         sun.setdefault("shadow_normal_bias", 2.0)
         sun.setdefault("source_angle", 0.54)
 
+        atmo = ((ir or {}).get("lighting") or {}).get("atmosphere_ext") or {}
+        exp_min = atmo.get("exposure_min")
+        exp_max = atmo.get("exposure_max")
+        exp_bias = -0.5
+        sky_leak = 0.18
+        below_floor = None
+        if source in ("halo4_mcc", "halo2a_mcc", "haloreach_mcc"):
+            sky_leak = 0.22
+            if isinstance(exp_min, (int, float)) and float(exp_min) >= 0.0:
+                # Cool / shadowed interiors with non-negative exposure floor (e.g. L2A).
+                exp_bias = 0.0
+                sky_leak = 0.45
+                below_floor = [0.32, 0.36, 0.42]
+            elif (isinstance(exp_min, (int, float)) and float(exp_min) >= -1.0
+                  and isinstance(exp_max, (int, float)) and float(exp_max) <= 0.6):
+                # Shaded Reach atriums / corridors (e.g. SWD).
+                exp_bias = -0.2
+                sky_leak = 0.40
+                below_floor = [0.28, 0.32, 0.36]
+
         cur_sky = env.get("skylight")
         if not (isinstance(cur_sky, dict) and isinstance(cur_sky.get("cubemap"), dict)):
             sky_entry = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
@@ -2919,6 +2939,8 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
                 warm = (isinstance(sun_col, list) and len(sun_col) >= 3
                         and float(sun_col[0]) > float(sun_col[2]) + 0.03)
                 below = [0.32, 0.25, 0.19] if warm else [0.22, 0.25, 0.29]
+            if below_floor is not None:
+                below = [round(max(b, fl), 4) for b, fl in zip(below, below_floor)]
 
             # UE5 Lumen artistic calibration constants (not Halo binary constants):
             # ~1.65 * 256 skylight vs 6.8 * 256 sun matches Valhalla's ~4.1:1 outdoor
@@ -2934,16 +2956,20 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
                     "below": below,
                 },
             }
+        elif below_floor is not None and isinstance(cur_sky["cubemap"].get("below"), list) and len(cur_sky["cubemap"]["below"]) >= 3:
+            cur_sky["cubemap"]["below"] = [
+                round(max(float(b), fl), 4) for b, fl in zip(cur_sky["cubemap"]["below"][:3], below_floor)
+            ]
 
         post["tone_curve"] = 1.0
         post["manual_exposure"] = True
-        post["exposure_bias"] = -0.5
+        post["exposure_bias"] = exp_bias
         post.setdefault("expand_gamut", 0.0)
         post.setdefault("blue_correction", 0.0)
         post.setdefault("local_exposure", 1.0)
         post.setdefault("bloom", 0.35)
         post.setdefault("bloom_threshold", 1.1)
-        post["sky_leak"] = 0.18
+        post["sky_leak"] = sky_leak
         env.setdefault("reflections", {"depth_thickness": 0.03, "trace_radius": 35000.0})
 
         # UE5 Lumen artistic calibration (matching upgrade_ce_map.py DECAL_EXPOSURE):
@@ -3111,6 +3137,29 @@ def export_pcg_candidates(pcg_out_dir, map_name, placement, delta, ir):
     return len(points), cand_path, req_path
 
 
+def synthesize_h4_ordnance_weapons(placement, to_ue, yaw_ue, spawn_time, pickup_flags, item_lift=0.0):
+    """Synthesize symmetric multiplayer weapon pickups from Halo 4 `initial_drop_point`
+    scenery pads when a converted Gen 4 map carries zero direct `weapon_palette` entries."""
+    ordnance_entries = [
+        e for e in (placement or {}).get("entries", [])
+        if str(e.get("asset", "")).replace("\\", "/").lower().endswith("/initial_drop_point")
+        or (e.get("mp_filter") or {}).get("role") == "ordnance_drop"
+    ]
+    cycle = ("sniper_rifle", "rocket_launcher", "shotgun", "battle_rifle", "energy_sword")
+    out = []
+    for idx, e in enumerate(ordnance_entries):
+        pos = [e["pos"][0], e["pos"][1], e["pos"][2] + item_lift]
+        item = {
+            "type": cycle[idx % len(cycle)],
+            "pos": to_ue(pos),
+            "yaw": yaw_ue(e.get("rot", [0, 0, 0])),
+            "set": {"multiplayer data.spawn time": spawn_time(e, idx)},
+        }
+        item["set"].update(pickup_flags(False))
+        out.append(item)
+    return out
+
+
 def apply_flux_water_hints(level, decor, ir):
     """Opt-in Fluid Flux / M_CE_Ocean water binding (`--flux-water` or `--render-mode ue5`)
     derived from typed `stage_ir.json` `MaterialIr.pbr.water_flux` (`WaterFluxSpec`)
@@ -3129,14 +3178,15 @@ def apply_flux_water_hints(level, decor, ir):
         return False
     w0 = water_specs[0]
     wave_m = float(w0.get("wave_height_m") or 0.0)
-    wave_cm = max(2.0, min(150.0, wave_m * 100.0)) if wave_m > 0.0 else 12.0
+    # M_CE_Ocean WaveAmplitude is dimensionless wave scale (0.15..0.55), not cm.
+    wave_amp = round(max(0.15, min(0.55, wave_m * 3.0)), 2) if wave_m > 0.0 else 0.25
     env = level.setdefault("environment", {})
     # Emit real MJOLNIRLevelLoader / M_CE_Ocean keys (`waves` + numeric `WaveAmplitude`).
     env["water"] = {
         "style": "ocean",
-        "waves": round(wave_cm, 2),
+        "waves": wave_amp,
         "params": {
-            "WaveAmplitude": round(wave_cm, 2),
+            "WaveAmplitude": wave_amp,
         },
     }
     return True
@@ -3458,6 +3508,11 @@ def main():
                 item["set"]["multiplayer data.spawn flags"] = HIDE_UNLESS_REQUIRED
                 hidden_items += 1
             (weapons if section == "weapons" else equipment).append(item)
+
+    if source == "halo4_mcc" and not weapons:
+        weapons.extend(
+            synthesize_h4_ordnance_weapons(placement, to_ue, yaw_ue, spawn_time, pickup_flags, item_lift=ITEM_LIFT)
+        )
 
     # The object sets, now with the pickups' beside the spawn points'.
     if len(object_sets) > SPAWN_SET_POOL:

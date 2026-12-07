@@ -16,7 +16,7 @@ Companion references:
 
 | Capability | Current Verified State |
 | :--- | :--- |
-| **Bitmap Decoding & Shader Census** | **100.00% of inspected headers** across all 6 MCC titles (`285,756 / 298,082` inspected bitmap submap descriptors with `12,326` uninspected external/resource submaps [H2A=`2,084`, H3=`500`, H4=`5,512`, Reach=`4,230`], `0` failed maps, `0` unsupported formats across `151` audited `.map` files / `163` files seen; remaining template/fallback shader keys: H1=`0`, H2=`9`, H2A=`0`, H3=`21`, H4=`0`, Reach=`0`). |
+| **Bitmap Decoding & Shader Census** | **100.00% of inspected headers** across all 6 MCC titles (`285,756 / 298,082` inspected bitmap submap descriptors with `12,326` uninspected external/resource submaps [H2A=`2,084`, H3=`500`, H4=`5,512`, Reach=`4,230`], `0` failed maps, `0` unsupported formats across `151` audited `.map` files / `163` files seen; `0` unhandled template/fallback shader keys — only `1` intentionally un-wired safety variant: `rmhg:soft_fade=on` (`19` instances in H3) guarded against `SceneDepth` crash). |
 | **Native Staging (`blam-cache`)** | All 6 MCC engines (`h1`, `h2`, `h3`, `reach`, `h4` covering H4 + H2A MP) stage into unified `stage_ir.json`, `placement.json`, `.hsc`, AI squads, cinematics, and collision/render geometry. |
 | **Single & Multi-BSP Baking (`blam-cli`, `blam-sbsp`)** | Automated `convert_ce_map.sh` builds 16-bit collision BSP + Havok MOPP (including oversized 32-bit Reach `cex_beaver_creek` `163,848`-node auto-split to `82,737,757`-byte `bvr.sbsp` across `53` instances), multi-BSP zone sets (`zonesets.lua`), pathfinding import, `RENDER_MODE=ue5` Lumen cells + shadow shells, `mjolnir level bake`, and registration containers. |
 | **Stage 1 -> Stage 2 `--remaster` Bridge** | `tools/level/remaster_auto.py` + `upgrade_ce_map.py --auto` chain UE5 Landscape PBR, Nanite tessellated cliffs, cooked cladding, scenery swaps + rebuilt Havok collision, baked foliage/PCG, volumetric clouds, and haze in one command without breaking hub maps. |
@@ -49,9 +49,9 @@ Companion references:
 | `jmad`/`antr` Tag Decode (`G4.1`) | Complete | Complete | Complete | Complete | Complete | Complete |
 | UE5 `SkeletalMesh` & `AnimSequence` (`G4.2`) | Complete | Complete | Complete | Complete | Complete | Complete |
 | `blam-jmad` Retarget Bridge (`G4.3`) | Complete | Complete | Complete | Complete | Complete | Complete |
-| Shaders & Lightmaps (`G5.1`–`G5.4`) | Complete (`0` fallback) | `9` templates left | `21` templates left | Complete (`rmgl`/`rmhg`/VMF) | `mat ` heuristic (`0` unhandled) | `mat ` heuristic (`0` unhandled) |
+| Shaders & Lightmaps (`G5.1`–`G5.4`) | Complete (`0` fallback) | Complete (`0` unhandled) | Complete (`only rmhg:soft_fade guard`) | Complete (`rmgl`/`rmhg`/VMF) | Complete (`Dual-VMF + PBR`) | Complete (`Dual-VMF + PBR`) |
 | UE5 `--remaster` Tuning (`G5.5`) | Verified (`BLG`) | Verified (`LCK`) | Verified (`RVW`) | Verified (`SWD`) | Verified (`V4H`) | Verified (`L2A`) |
-| Audio (`snd!`/`lsnd`/`snde`) (`G6.1`) | Complete | Complete | Complete | Complete | Manifest + graceful skip | Manifest + graceful skip |
+| Audio (`snd!`/`lsnd`/`snde`) (`G6.1`) | Complete | Complete | Complete | Complete | Complete (`Wwise PCM/ADPCM/Vorbis`) | Complete (`Wwise PCM/ADPCM/Vorbis`) |
 | Niagara Particle VFX (`G6.2`) | Complete | Complete | Complete | Complete | Complete | Complete |
 | `blam-sim` Coverage (`G7.1`–`G7.2`) | 60 Hz + Live `sim-sync` | 60 Hz | 60 Hz | 60 Hz | 60 Hz + Live `sync-bridge` | 60 Hz (`determinism_verified`) |
 
@@ -301,6 +301,20 @@ Wave 7 closed the remaining audio/visual/runtime polish items on branch `work/co
   - Release Rust tests (`cargo test --release -p blam-cache -p blam-cli -p blam-sim`): **`439` passed, `0` failed, `1` pre-existing ignored** across 28 test suites (`blam-cache` `115` lib + `55` integration, `blam-cli` `91` + `3`, `blam-sim` `128` + `47`).
   - Python 5-module `tools/level` suite (`test_netgame_items`, `test_dual_path_ue5`, `test_remaster_auto`, `test_wave2_shaders_vfx`, `test_ce_material_spec`): **`72` passed (`OK`)**; `lua tools/tests/test_niagara_fx.lua`: **`ok`**.
   - Live Screen-2 (`1280x720`, `lua_errors=0`, `0` missing `/Game/MJOLNIR/VFX/NS_CE_*` logs, clean `quit`) across **all 6 eras**: `V4H` (Halo 4 Valhalla + river/lake + `32` Niagara emitters), `L2A` (H2A Lockout + additive mist skybox + `25` Niagara emitters), `SWD` (Reach Sword Base + `7` Niagara emitters), `ZBR` (Halo 3 Last Resort), `LCK` (Halo 2 Lockout), and `BLG` (Halo 1 Blood Gulch `--remaster`).
+
+### Wave 8 Polish Sign-Off (Static World VFX, Prioritized Ambient Audio, Ocean Water, Exposure & Reach Gloss)
+
+Wave 8 polished the final visual, audio, and gameplay details across `V4H`, `L2A`, `SWD`, and `BLG`:
+
+- **Static-Only World VFX & Reach Placement (`crates/blam-cache/src/h4/stage.rs`, `reach/stage.rs`)**:
+  - Added `is_static_world_vfx_socket` restricting static world VFX extraction to `scen|mach|bloc` and filtering dynamic vehicle/weapon sockets (`fx\running\`, `overheated`, `boost`, `headlight`, `muzzle`, `damage`, `death`, `impact`, `firing`, `brake`). `V4H` dropped from `119` emitters (eliminating beach vehicle-boost trails) to `13` clean world-placed man-cannon/objective emitters (`13` spawned, `0` skipped live).
+  - Updated `reach/stage.rs` `build_placements` to emit world-placed VFX descriptors (`"world_placed": true`), pruning `SWD` from `897` unplaced origin-clustered emitters down to `1` clean world-placed grav-lift beam (`1` spawned, `0` skipped live).
+- **Prioritized Ambient & Emitter Audio (`crates/blam-cache/src/h4/sound.rs`)**:
+  - Scans all `0..=STRIDE_BSP_SOUND_PALETTE - 16` offsets for `LSND`, adds fallback selection for main outdoor/upper ambience (`amb_*ext_main`/`_ac_ext` and H2A `ambiance` loops) when cluster palettes lack explicit entries, and orders decoded WAV budget (`MAX_WAVS_PER_MAP = 256`) across 4 priority tiers (`emitters`/`background`/`background_zones` -> `amb_`/`environments`/`ambiance` -> remaining `loops` -> general `sounds`). Verified `V4H` (`sounds.background: 1` `amb_valhalla_ac_ext_main`) and `L2A` (`sounds.emitters: 18` `ca_loc_fx_power_core_lp_start`, etc.) both decode `256` WAVs with audible world audio.
+- **Gen 4 Ocean Water (`WaveAmplitude` + `M_CE_Ocean` Opt-In), Sky Rim & Lighting/Weapons/Sculpture Polish (`tools/level/gen_ce_level.py`, `merge_ce_scene.py`, `ce_material_spec.py`, `mods/MJOLNIRLevelLoader/Scripts/main.lua`)**:
+  - Fixed `apply_flux_water_hints` to emit dimensionless `M_CE_Ocean` `WaveAmplitude` (`0.15..0.55`), enabled `M_CE_Ocean` opt-in in `main.lua` (`ceWaterSlots`/`oceanSpec`/`waveAmplitude`) for horizontal `M_CE_H3Water` river/lake sheets while keeping waterfall slots on `M_CE_H3Water`, and added H4 `initial_drop_point` symmetric multiplayer weapon synthesis (`32` weapons on `V4H`).
+  - Added single hemispherical sky dome horizon drop in `merge_ce_scene.py`, `stage_ir.lighting.atmosphere_ext` exposure/sky-leak lift (`L2A` `exposure_bias: 0.0`, `sky_leak: 0.45`, `below: [0.32, 0.36, 0.42]`; `SWD` `exposure_bias: -0.2`, `sky_leak: 0.40`), and glossy high-specular `h3_lighting` metallic/coat boost in `ce_material_spec.py` (`atrium_sculpture_child` `SurfaceMetal[0] = 0.45`, `Surface[0] = 0.75`).
+  - Live Screen-2 (`1280x720`, `lua_errors=0`, `0` running game processes) verified cleanly across `V4H` (`V4H_wave8.png`, `V4H_wave8_river.png`), `L2A` (`L2A_wave8.png`, `L2A_wave8_exterior.png`), `SWD` (`SWD_wave8.png`), and `BLG` (`BLG_wave8.png`).
 
 ### Honest Remaining Architectural Exclusions
 

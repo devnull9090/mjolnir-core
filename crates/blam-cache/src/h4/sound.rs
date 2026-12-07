@@ -490,7 +490,9 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
                     .map(|i| {
                         let po = pp + i * STRIDE_BSP_SOUND_PALETTE;
                         let snde = follow_tag(map, po + 0x04, SNDE).map(tag_label);
-                        let lsnd = follow_tag(map, po + 0x20, LSND).map(tag_label);
+                        let lsnd = (0..=STRIDE_BSP_SOUND_PALETTE.saturating_sub(16))
+                            .step_by(4)
+                            .find_map(|rel| follow_tag(map, po + rel, LSND).map(tag_label));
                         (lsnd, snde)
                     })
                     .collect()
@@ -531,6 +533,45 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
                     sound_environment: env,
                 });
             }
+        }
+    }
+
+    if background_set.is_empty() {
+        let ext_loop = loops
+            .keys()
+            .find(|k| {
+                let l = k.to_ascii_lowercase();
+                l.contains("amb_") && (l.contains("ext_main") || l.ends_with("_ac_ext"))
+            })
+            .or_else(|| {
+                let mut candidates: Vec<&String> = loops
+                    .keys()
+                    .filter(|k| {
+                        let l = k.to_ascii_lowercase();
+                        l.contains("\\environments\\")
+                            && (l.contains("\\ambiance\\") || l.contains("\\ambience\\"))
+                            && !l.contains("grif")
+                            && !l.contains("griff")
+                            && !l.contains("launcher")
+                            && !l.contains("lift")
+                            && !l.contains("damage_states")
+                    })
+                    .collect();
+                candidates.sort();
+                candidates
+                    .iter()
+                    .copied()
+                    .find(|k| {
+                        let l = k.to_ascii_lowercase();
+                        l.contains("ledge_upper")
+                            || l.contains("platform_upper")
+                            || l.contains("outdoor")
+                            || l.contains("ext")
+                    })
+                    .or_else(|| candidates.first().copied())
+            });
+        if let Some(lp) = ext_loop {
+            background_set.insert(lp.clone());
         }
     }
 
@@ -971,6 +1012,70 @@ fn read_pck_slice_from_file(f: &mut File, offset: u64, size: u32) -> Option<Vec<
     Some(buf)
 }
 
+fn build_sound_priority_order(manifest: &SoundManifest) -> Vec<String> {
+    let mut priority_paths: Vec<String> = Vec::new();
+    let mut prio_set: HashSet<String> = HashSet::new();
+    let mut push_loop_or_sound = |key: &str| {
+        if let Some(lp) = manifest.loops.get(key) {
+            for tr in &lp.tracks {
+                if prio_set.insert(tr.clone()) {
+                    priority_paths.push(tr.clone());
+                }
+            }
+        }
+        if manifest.sounds.contains_key(key) && prio_set.insert(key.to_string()) {
+            priority_paths.push(key.to_string());
+        }
+    };
+
+    // Tier 1: direct scenario emitters, background loops, and zoned background loops.
+    for em in &manifest.emitters {
+        push_loop_or_sound(&em.sound);
+    }
+    for bg in &manifest.background {
+        push_loop_or_sound(bg);
+    }
+    for bz in &manifest.background_zones {
+        if let Some(ref s) = bz.sound {
+            push_loop_or_sound(s);
+        }
+    }
+
+    // Tier 2: environment ambient loops (amb_ / _amb_ / ambiance / environments).
+    for (k, lp) in &manifest.loops {
+        let low = k.to_ascii_lowercase();
+        if low.contains("amb_")
+            || low.contains("_amb_")
+            || low.contains("ambiance")
+            || low.contains("environments")
+        {
+            for tr in &lp.tracks {
+                if prio_set.insert(tr.clone()) {
+                    priority_paths.push(tr.clone());
+                }
+            }
+        }
+    }
+
+    // Tier 3: remaining lsnd tracks.
+    for lp in manifest.loops.values() {
+        for tr in &lp.tracks {
+            if prio_set.insert(tr.clone()) {
+                priority_paths.push(tr.clone());
+            }
+        }
+    }
+
+    // Tier 4: remaining general sound palette entries.
+    for k in manifest.sounds.keys() {
+        if prio_set.insert(k.clone()) {
+            priority_paths.push(k.clone());
+        }
+    }
+
+    priority_paths
+}
+
 /// Extract & decode Gen 4 Wwise PCM/ADPCM/Vorbis `.wem` audio payloads from sibling
 /// MCC `.pck` packs into `<out_dir>/sounds/`, pruning missing un-decoded paths from
 /// `manifest.sounds[..].files` so `build_ce_sounds.py` imports cleanly with zero missing-file errors.
@@ -1011,31 +1116,7 @@ pub fn stage_gen4_audio_files(
         }
     }
 
-    // Prioritize emitter, background zone, and loop sounds ahead of general palette entries.
-    let mut priority_paths: Vec<String> = Vec::new();
-    let mut prio_set = HashSet::new();
-    for em in &manifest.emitters {
-        if prio_set.insert(em.sound.clone()) {
-            priority_paths.push(em.sound.clone());
-        }
-    }
-    for bg in &manifest.background {
-        if prio_set.insert(bg.clone()) {
-            priority_paths.push(bg.clone());
-        }
-    }
-    for lp in manifest.loops.values() {
-        for tr in &lp.tracks {
-            if prio_set.insert(tr.clone()) {
-                priority_paths.push(tr.clone());
-            }
-        }
-    }
-    for k in manifest.sounds.keys() {
-        if prio_set.insert(k.clone()) {
-            priority_paths.push(k.clone());
-        }
-    }
+    let priority_paths = build_sound_priority_order(manifest);
 
     let mut bank_by_event: HashMap<u32, Vec<u32>> = HashMap::new();
     for (&bid, (_, bnk)) in &parsed_banks {
@@ -1221,6 +1302,81 @@ mod tests {
         assert!(read_pck_slice_from_file(&mut f, 0, (MAX_WEM_SLICE_BYTES + 1) as u32).is_none());
         assert_eq!(read_pck_slice_from_file(&mut f, 4, 4).unwrap().len(), 4);
         let _ = std::fs::remove_file(&tmp_pck);
+    }
+
+    #[test]
+    fn sound_priority_expands_lsnd_emitters_and_backgrounds_ahead_of_alphabetical_ca_sounds() {
+        let mut manifest = SoundManifest {
+            game: "halo4_mcc",
+            emitters: Vec::new(),
+            background: Vec::new(),
+            background_zones: Vec::new(),
+            sound_environments: BTreeMap::new(),
+            soundbanks: BTreeMap::new(),
+            loops: BTreeMap::new(),
+            sounds: BTreeMap::new(),
+        };
+        manifest.emitters.push(EmitterSpec {
+            pos: [1.0, 2.0, 3.0],
+            rot: [0.0, 0.0, 0.0],
+            sound: "sound\\environments\\valhalla\\amb_mancannon".into(),
+            attached_to: "man_cannon".into(),
+            marker: "launch".into(),
+        });
+        manifest.background.push("sound\\environments\\valhalla\\amb_ext_main".into());
+        manifest.loops.insert(
+            "sound\\environments\\valhalla\\amb_mancannon".into(),
+            LoopSpec {
+                tag_path: "sound\\environments\\valhalla\\amb_mancannon".into(),
+                tracks: vec!["sound\\environments\\valhalla\\mancannon_in".into()],
+                track_count: 1,
+                max_distance: 20.0,
+            },
+        );
+        manifest.loops.insert(
+            "sound\\environments\\valhalla\\amb_ext_main".into(),
+            LoopSpec {
+                tag_path: "sound\\environments\\valhalla\\amb_ext_main".into(),
+                tracks: vec!["sound\\environments\\valhalla\\wind_loop".into()],
+                track_count: 1,
+                max_distance: 20.0,
+            },
+        );
+        manifest.loops.insert(
+            "sound\\ca\\ca_beep_01".into(),
+            LoopSpec {
+                tag_path: "sound\\ca\\ca_beep_01".into(),
+                tracks: vec!["sound\\ca\\ca_beep_01_start".into()],
+                track_count: 1,
+                max_distance: 7.0,
+            },
+        );
+        for p in [
+            "sound\\ca\\ca_beep_01_start",
+            "sound\\environments\\valhalla\\mancannon_in",
+            "sound\\environments\\valhalla\\wind_loop",
+        ] {
+            manifest.sounds.insert(
+                p.into(),
+                SoundSpec {
+                    tag_path: p.into(),
+                    wwise_short_id: 1,
+                    soundbank: None,
+                    rate: 48000,
+                    channels: 1,
+                    compression: "pcm",
+                    min_distance: 1.0,
+                    max_distance: 20.0,
+                    gain: 0.0,
+                    pitch: 1.0,
+                    files: vec![],
+                },
+            );
+        }
+        let order = build_sound_priority_order(&manifest);
+        assert_eq!(order[0], "sound\\environments\\valhalla\\mancannon_in");
+        assert_eq!(order[1], "sound\\environments\\valhalla\\wind_loop");
+        assert_eq!(order[2], "sound\\ca\\ca_beep_01_start");
     }
 
     #[test]

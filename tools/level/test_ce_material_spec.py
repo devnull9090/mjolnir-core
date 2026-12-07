@@ -132,6 +132,16 @@ class Wave6MaterialParamsTest(unittest.TestCase):
         self.assertIn("SkyTint", entry["vectors"])
         self.assertAlmostEqual(entry["vectors"]["WaveScroll"][0], 0.12, places=4)
 
+    def test_glossy_h3_sculpture_lifts_surface_metal_and_strength(self):
+        entry = {"parent": ce_material_spec.master("M_CE_Environment"), "vectors": {}, "scalars": {}, "textures": {}}
+        ir_mat = {
+            "pbr": {"roughness_estimate": 0.0, "metallic_estimate": 0.0, "specular_level": 0.35},
+            "classic": {"h3_lighting": {"roughness": 0.0, "normal_power": 197.1, "glancing_power": 197.1}},
+        }
+        self.assertTrue(ce_material_spec.apply_ue5_pbr_hints(entry, ir_mat))
+        self.assertGreaterEqual(entry["vectors"]["Surface"][0], 0.75)
+        self.assertGreaterEqual(entry["vectors"]["SurfaceMetal"][0], 0.45)
+
 
 if __name__ == "__main__":
     unittest.main()

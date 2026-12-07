@@ -298,12 +298,12 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
         self.assertEqual(n_fb, 1)
         self.assertEqual(level_fb["lights"][0]["pos"], to_ue([0.0, 1.0, 2.0]))
 
-        # Case 3: Real WaterFluxSpec wave_height_m -> M_CE_Ocean waves & WaveAmplitude (cm).
+        # Case 3: Real WaterFluxSpec wave_height_m -> dimensionless M_CE_Ocean waves & WaveAmplitude.
         applied_water = gen_ce_level.apply_flux_water_hints(level, [], stage_ir)
         self.assertTrue(applied_water)
         self.assertEqual(level["environment"]["water"]["style"], "ocean")
-        self.assertAlmostEqual(level["environment"]["water"]["waves"], 18.5)
-        self.assertAlmostEqual(level["environment"]["water"]["params"]["WaveAmplitude"], 18.5)
+        self.assertAlmostEqual(level["environment"]["water"]["waves"], 0.55)
+        self.assertAlmostEqual(level["environment"]["water"]["params"]["WaveAmplitude"], 0.55)
         self.assertNotIn("source", level["environment"]["water"]["params"])
 
         with tempfile.TemporaryDirectory() as td:
@@ -1206,6 +1206,39 @@ class TestGenCeLevelSoundResolution(unittest.TestCase):
             self.assertEqual(res["details"][0]["waves"], ["/Game/MJOLNIR/Maps/ZAN/Sounds/bird.bird"])
             self.assertEqual(len(res["zones"]), 1)
             self.assertEqual(res["zones"][0]["set"], 0)
+
+    def test_gen4_atmosphere_exposure_and_ordnance_weapons(self):
+        to_ue = lambda p: [round(p[0] * 100.0, 1), round(-p[1] * 100.0, 1), round(p[2] * 100.0, 1)]
+        l2a_level = {"schema_version": 1, "name": "l2a", "environment": {"post": {}}}
+        l2a_ir = {"lighting": {"atmosphere_ext": {"exposure_min": 0.0, "exposure_max": 2.0}}}
+        gen_ce_level.apply_ue5_lumen(l2a_level, ".", {"entries": []}, to_ue, l2a_ir, source="halo2a_mcc")
+        self.assertEqual(l2a_level["environment"]["post"]["exposure_bias"], 0.0)
+        self.assertEqual(l2a_level["environment"]["post"]["sky_leak"], 0.45)
+        self.assertEqual(l2a_level["environment"]["skylight"]["cubemap"]["below"], [0.32, 0.36, 0.42])
+
+        v4h_level = {"schema_version": 1, "name": "v4h", "environment": {"post": {}}}
+        v4h_ir = {"lighting": {"atmosphere_ext": {"exposure_min": -2.0, "exposure_max": 1.0}}}
+        gen_ce_level.apply_ue5_lumen(v4h_level, ".", {"entries": []}, to_ue, v4h_ir, source="halo4_mcc")
+        self.assertEqual(v4h_level["environment"]["post"]["exposure_bias"], -0.5)
+        self.assertEqual(v4h_level["environment"]["post"]["sky_leak"], 0.22)
+
+        placement = {
+            "entries": [
+                {"asset": "objects\\multi\\ordnance\\initial_drop_point", "pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0], "mp_filter": {"role": "ordnance_drop"}},
+                {"asset": "objects\\multi\\ordnance\\initial_drop_point", "pos": [4.0, 5.0, 6.0], "rot": [1.57, 0.0, 0.0], "mp_filter": {"role": "ordnance_drop"}},
+                {"asset": "objects\\scenery\\rock", "pos": [0.0, 0.0, 0.0]},
+            ]
+        }
+        weps = gen_ce_level.synthesize_h4_ordnance_weapons(
+            placement,
+            to_ue,
+            yaw_ue=lambda r: round(r[0] * 57.2958, 1),
+            spawn_time=lambda e, k: 30,
+            pickup_flags=lambda lev: {"multiplayer data.spawn flags": 0},
+            item_lift=0.2,
+        )
+        self.assertEqual([w["type"] for w in weps], ["sniper_rifle", "rocket_launcher"])
+        self.assertEqual(weps[0]["pos"], to_ue([1.0, 2.0, 3.2]))
 
     def test_machine_sounds_drops_missing_and_normalizes_present(self):
         with tempfile.TemporaryDirectory() as td:

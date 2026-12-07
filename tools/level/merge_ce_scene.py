@@ -1038,6 +1038,18 @@ def main():
             sky = [p for p in clear if is_sky(p)] + [p for p in out if is_sky(p)]
             clear = [p for p in clear if not is_sky(p)]
             out = [p for p in out if not is_sky(p)]
+            sky_drop = 0.0
+            if len(sky) == 1 and not sky_in_world:
+                allsky_min_y = float(sky[0]["pos"][:, 1].min())
+                if allsky_min_y > -200.0:
+                    # Single-layer hemispherical sky domes whose bottom rim sits above
+                    # -200 m (e.g. V4H sky dome bottom at +141.9 m, rendered statically with
+                    # M_CE_Environment) expose a dark horizon gap above distant water/hills.
+                    # Lower vertices so the dome rim sits -550 m below world zero while
+                    # keeping mesh scale and normals intact.
+                    sky_drop = allsky_min_y + 550.0
+                    sky[0]["pos"] = sky[0]["pos"].copy()
+                    sky[0]["pos"][:, 1] -= sky_drop
             write_gltf(sky, a.sky)
             print(f"  {len(sky)} sky primitive(s) -> {a.sky}")
             origin = os.path.splitext(a.sky)[0] + ".origin.json"
@@ -1054,7 +1066,11 @@ def main():
                 # (glTF metres, Y up -> X, Z, Y): the masters draw the sky
                 # around the camera from it (SKY_WPO_CODE, SkyOrigin).
                 allsky = np.concatenate([p["pos"] for p in sky])
-                d = sky_origin - (allsky.max(0) + allsky.min(0)) / 2
+                mid = (allsky.max(0) + allsky.min(0)) / 2
+                sky_orig = sky_origin.copy()
+                if sky_drop > 0.0:
+                    sky_orig[1] = 0.0
+                d = sky_orig - mid
                 with open(origin, "w") as f:
                     json.dump({"sky_origin_cm": [float(d[0]) * 100, float(d[2]) * 100, float(d[1]) * 100]}, f)
                 print(f"  sky origin {d.round(1).tolist()} m from the sky mesh's centre -> {origin}")

@@ -3147,7 +3147,11 @@ local function waterStyle()
 end
 
 local function waveAmplitude()
-    return WaterOverride.waves or waterEnv().waves or WAVES
+    local a = WaterOverride.waves or waterEnv().waves or WAVES
+    if type(a) == "number" and a > 2.0 then
+        a = math.min(0.65, a / 50.0)
+    end
+    return a
 end
 
 --- Every decor slot the level draws with M_CE_Water, from the level file
@@ -3156,6 +3160,20 @@ end
 --- whose maps are named for waves. The tint pass beside some water
 --- (M_CE_WaterBackground) and sky water stay as they are.
 local function ceWaterSlots()
+    local H3_WATER = "/Game/MJOLNIR/CE/M_CE_H3Water.M_CE_H3Water"
+    local isOcean = (WaterOverride.style or waterEnv().style) == "ocean"
+    local function isWaterfallSlot(entry)
+        if type(entry.vectors) == "table" and type(entry.vectors.H3WaterFlags) == "table"
+            and tonumber(entry.vectors.H3WaterFlags[2]) == 1 then
+            return true
+        end
+        for _, tex in pairs(type(entry.textures) == "table" and entry.textures or {}) do
+            if type(tex) == "string" and tex:lower():find("waterfall", 1, true) then
+                return true
+            end
+        end
+        return false
+    end
     local slots, foam = {}, {}
     for _, item in ipairs(type(Current.level.decor) == "table" and Current.level.decor or {}) do
         local actor = type(item) == "table" and Current.actors[item.id]
@@ -3164,7 +3182,8 @@ local function ceWaterSlots()
             local own = type(item.mesh) == "string" and item.mesh:find("_Water%.") ~= nil
             for i, entry in ipairs(item.materials) do
                 local s = { comp = comp, slot = i - 1, spec = entry, id = item.id, own = own }
-                if type(entry) == "table" and entry.parent == CE_WATER then
+                if type(entry) == "table" and (entry.parent == CE_WATER
+                    or (own and isOcean and entry.parent == H3_WATER and not isWaterfallSlot(entry))) then
                     slots[#slots + 1] = s
                 elseif type(entry) == "table" and type(entry.parent) == "string"
                     and entry.parent:find("/M_CE_Transparent", 1, true) then
@@ -3196,9 +3215,18 @@ local function oceanSpec(spec)
     for k, v in pairs(type(spec.scalars) == "table" and spec.scalars or {}) do
         if k == "PerpBrightness" or k == "ParaBrightness" then o.scalars[k] = v end
     end
+    if spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Water.M_CE_H3Water" then
+        o.vectors.PerpTint = { 0.04, 0.22, 0.28, 1 }
+        o.vectors.ParaTint = { 0.01, 0.09, 0.14, 1 }
+        o.scalars.PerpBrightness = 0.55
+        o.scalars.ParaBrightness = 0.35
+    end
     local p = waterEnv().params
     for k, v in pairs(type(p) == "table" and p or {}) do
         if type(v) == "number" then o.scalars[k] = v elseif type(v) == "table" then o.vectors[k] = v end
+    end
+    if type(o.scalars.WaveAmplitude) == "number" and o.scalars.WaveAmplitude > 2.0 then
+        o.scalars.WaveAmplitude = math.min(0.65, o.scalars.WaveAmplitude / 50.0)
     end
     return o
 end

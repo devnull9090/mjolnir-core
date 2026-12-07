@@ -1164,6 +1164,28 @@ fn resolve_object_jmad(cache: &Cache, obj_datum: u32) -> Option<u32> {
     (jg == Group::new(b"jmad")).then_some(jmad_d)
 }
 
+pub(crate) fn is_static_world_vfx_socket(tc: &str, tag_path: &str) -> bool {
+    if !matches!(tc, "scen" | "mach" | "bloc") {
+        return false;
+    }
+    let low = tag_path.to_ascii_lowercase();
+    ![
+        "fx\\running\\",
+        "fx/running/",
+        "overheated",
+        "boost",
+        "headlight",
+        "muzzle",
+        "damage",
+        "death",
+        "impact",
+        "firing",
+        "brake",
+    ]
+    .iter()
+    .any(|bad| low.contains(bad))
+}
+
 fn png_alpha_is_flat(path: &Path) -> bool {
     let Ok(file) = std::fs::File::open(path) else {
         return false;
@@ -1452,7 +1474,9 @@ fn build_placements(
                             item["lights"] = json!(attached_lights);
                         }
                         for s in &ms.attached_sockets {
-                            if matches!(s.group.as_str(), "effe" | "prt3" | "beam" | "cntl" | "ltvl") {
+                            if matches!(s.group.as_str(), "effe" | "prt3" | "beam" | "cntl" | "ltvl")
+                                && is_static_world_vfx_socket(tc, &s.tag_path)
+                            {
                                 let template = crate::h4::effect::suggest_niagara_template(&s.group, &s.tag_path);
                                 placed_vfx.push(json!({
                                     "id": format!("placed_{}_{}_{}", tc, placed_vfx.len(), sanitize(&s.tag_path)),
@@ -1470,7 +1494,7 @@ fn build_placements(
                         }
                     }
                 }
-                if !emitted_socket_vfx {
+                if !emitted_socket_vfx && matches!(tc, "scen" | "mach" | "bloc") {
                     let iconic_template = if low.contains("man_cannon")
                         || low.contains("mancannon")
                         || low.contains("grav_lift")
@@ -2381,6 +2405,12 @@ mod tests {
         )
         .unwrap();
         assert!(!png_alpha_is_flat(&masked_path));
+
+        assert!(!is_static_world_vfx_socket("vehi", "objects\\vehicles\\covenant\\storm_ghost\\fx\\running\\boost_trails"));
+        assert!(!is_static_world_vfx_socket("vehi", "objects\\vehicles\\human\\storm_warthog\\fx\\running\\headlights"));
+        assert!(!is_static_world_vfx_socket("scen", "objects\\vehicles\\human\\turrets\\machinegun\\fx\\overheated"));
+        assert!(is_static_world_vfx_socket("mach", "environments\\multi\\man_cannon\\fx\\mancannon_beam"));
+        assert!(is_static_world_vfx_socket("bloc", "objects\\props\\covenant\\fw_power_core\\fx\\idle"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

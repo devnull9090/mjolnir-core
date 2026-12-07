@@ -1063,8 +1063,9 @@ fn build_placements(
     shaders: &mut ShaderTable,
     world_bounds: ([f32; 3], [f32; 3]),
     notes: &mut Vec<String>,
-) -> (Value, Vec<Value>) {
+) -> (Value, Vec<Value>, Vec<Value>) {
     let mut entries = Vec::new();
+    let mut placed_vfx = Vec::new();
     let mut player_starts = Vec::new();
     let mut lifts = Vec::new();
     let mut model_cache: BTreeMap<u32, Option<(String, bool, bool)>> = BTreeMap::new();
@@ -1302,6 +1303,7 @@ fn build_placements(
                         }
                     }
                 }
+                let mut emitted_socket_vfx = false;
                 if let Some(hlmt_d) = resolve_object_hlmt(cache, obj_datum) {
                     let ms = model_meta_cache
                         .entry(obj_datum)
@@ -1315,6 +1317,57 @@ fn build_placements(
                         if !attached_lights.is_empty() && item.get("lights").is_none() {
                             item["lights"] = json!(attached_lights);
                         }
+                        for s in &ms.attached_sockets {
+                            if matches!(s.group.as_str(), "effe" | "prt3" | "beam" | "cntl" | "ltvl")
+                                && crate::h4::stage::is_static_world_vfx_socket(tc, &s.tag_path)
+                            {
+                                let template = crate::h4::effect::suggest_niagara_template(&s.group, &s.tag_path);
+                                placed_vfx.push(json!({
+                                    "id": format!("placed_{}_{}_{}", tc, placed_vfx.len(), sanitize(&s.tag_path)),
+                                    "tag_class": s.group,
+                                    "tag_path": s.tag_path,
+                                    "source_name": s.tag_path,
+                                    "suggested_niagara": template,
+                                    "pos": pos,
+                                    "rotation_deg": [0.0, 0.0, 0.0],
+                                    "scale_hint": scale.clamp(0.25, 4.0),
+                                    "world_placed": true,
+                                }));
+                                emitted_socket_vfx = true;
+                            }
+                        }
+                    }
+                }
+                if !emitted_socket_vfx && matches!(tc, "scen" | "mach" | "bloc") {
+                    let iconic_template = if low.contains("man_cannon")
+                        || low.contains("mancannon")
+                        || low.contains("grav_lift")
+                        || low.contains("launchpad")
+                    {
+                        Some(("NS_CE_TeleporterBeam", 1.25f32))
+                    } else if low.contains("fusion_coil")
+                        || low.contains("power_core")
+                        || low.contains("plasma_battery")
+                        || low.contains("shield_door")
+                    {
+                        Some(("NS_CE_Sparks", 0.9f32))
+                    } else if low.contains("waterfall") {
+                        Some(("NS_CE_Waterfall", 1.25f32))
+                    } else {
+                        None
+                    };
+                    if let Some((template, hint)) = iconic_template {
+                        placed_vfx.push(json!({
+                            "id": format!("placed_{}_{}_{}", tc, placed_vfx.len(), sanitize(&asset)),
+                            "tag_class": "effe",
+                            "tag_path": asset,
+                            "source_name": asset,
+                            "suggested_niagara": template,
+                            "pos": pos,
+                            "rotation_deg": [0.0, 0.0, 0.0],
+                            "scale_hint": (scale * hint).clamp(0.25, 4.0),
+                            "world_placed": true,
+                        }));
                     }
                 }
                 entries.push(item);
@@ -1426,7 +1479,7 @@ fn build_placements(
         .flatten()
         .map(|(sum, used_rigid)| sum.to_manifest_json_with_skin(used_rigid, false))
         .collect();
-    (placement, graphs)
+    (placement, graphs, placed_vfx)
 }
 
 /// Match `Lbsp` to `sbsp_path` by tag name first, falling back to the first
@@ -1501,7 +1554,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut notes = Vec::new();
     let mut shaders = ShaderTable::default();
     let render_info = stage_render_bsp(cache, &geom, lbsp_datum, dir, &mut shaders, &mut notes)?;
-    let (mut placement, animation_graphs) = build_placements(cache, dir, &mut shaders, col_bsp.world_bounds, &mut notes);
+    let (mut placement, animation_graphs, mut placed_vfx) =
+        build_placements(cache, dir, &mut shaders, col_bsp.world_bounds, &mut notes);
     if let Ok((_sets, decs)) = crate::reach::decorator::placements(cache, sbsp_datum) {
         if !decs.is_empty() {
             let capped: Vec<Value> = decs.iter().take(4096).map(|d| d.to_json()).collect();
@@ -1526,11 +1580,17 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             sound_manifest.background_zones.len()
         ));
     }
+    let placed_vfx_count = placed_vfx.len();
     let vfx_descs = crate::reach::effect::collect_vfx_descriptors(&cache.map);
     let vfx_hints = crate::reach::effect::collect_vfx_hints(&cache.map);
-    if !vfx_descs.is_empty() {
-        placement["vfx_descriptors"] = json!(vfx_descs);
-        notes.push(format!("{} Reach VFX descriptor(s) collected", vfx_descs.len()));
+    if !placed_vfx.is_empty() || !vfx_descs.is_empty() {
+        placed_vfx.extend(vfx_descs.into_iter().map(|d| json!(d)));
+        placement["vfx_descriptors"] = json!(placed_vfx);
+        notes.push(format!(
+            "{} Reach VFX descriptor(s) collected ({} world-placed)",
+            placement["vfx_descriptors"].as_array().map_or(0, Vec::len),
+            placed_vfx_count
+        ));
     }
     let atmosphere_ext = crate::reach::atmosphere::extract_atmosphere_ir(&cache.map);
     if atmosphere_ext.is_some() {
@@ -1859,7 +1919,7 @@ mod tests {
 
         let mut shaders = ShaderTable::default();
         let mut notes = Vec::new();
-        let (placement, _graphs) = build_placements(&mut cache, &dir, &mut shaders, ([-10.0; 3], [10.0; 3]), &mut notes);
+        let (placement, _graphs, _placed_vfx) = build_placements(&mut cache, &dir, &mut shaders, ([-10.0; 3], [10.0; 3]), &mut notes);
 
         assert_eq!(placement["lifts"].as_array().unwrap().len(), 1);
         assert_eq!(placement["lifts"][0]["asset"], "objects\\man_cannon");

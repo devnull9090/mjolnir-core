@@ -1664,9 +1664,21 @@ def apply_ue5_pbr_hints(entry, ir_mat):
     rough = max(0.05, min(1.0, float(raw_rough)))
     metal = max(0.0, min(1.0, float(raw_metal)))
     spec = max(0.0, min(1.0, float(pbr.get("specular_level", 0.35))))
+    # Glossy high-specular h3_lighting materials (e.g. Reach atrium chrome/stone sculptures
+    # with roughness <= 0.15 and sharp Fresnel powers >= 50) lose metallic reflection when
+    # SurfaceMetal stays near zero on a dark diffuse map. Lift metallic/coat response so
+    # Lumen planar/screen reflections catch their silhouette instead of reading flat black.
+    spec_power = max(
+        float((h3l.get("normal_power") if isinstance(h3l, dict) else None) or 0.0),
+        float((h3l.get("glancing_power") if isinstance(h3l, dict) else None) or 0.0),
+    )
+    if rough <= 0.15 and spec_power >= 50.0:
+        metal = max(metal, 0.45)
     # Surface = (on/strength, relief_slope, base_roughness, wear_amount)
     # SurfaceMetal = (metallic, iridescence, kit_tile_cm=0, plate_roughness)
     on_strength = max(0.25, min(1.0, spec * 1.4 + metal * 0.5))
+    if rough <= 0.15 and spec_power >= 50.0:
+        on_strength = max(on_strength, 0.75)
     relief = 2.2
     wear = 0.25 if metal >= 0.35 else 0.1
     vecs["Surface"] = [round(on_strength, 3), relief, round(rough, 3), wear]
