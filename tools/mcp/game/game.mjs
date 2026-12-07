@@ -1367,12 +1367,68 @@ async function capture(processName, maxWidth, tag) {
 define({
   name: "mcc_pose",
   description:
-    "Where MCC's Halo 3 player stands and looks, read from MCC's memory: Halo world units (eye, look, origin) " +
-    "and the same pose in Unreal units for our FlyCam (pos in cm, pitch and yaw in degrees). A Halo 3 game must be " +
-    "running in MCC, with the player alive.",
+    "Where MCC's Halo 3 or Halo 4 player/held camera stands and looks, read from MCC's memory: Halo world units (eye, look, origin), " +
+    "the same pose in Unreal units for our FlyCam (pos in cm, pitch and yaw in degrees), and FOV (setting, vertical, unreal_hfov). " +
+    "A Halo 3 or Halo 4 game must be running in MCC, with the player alive.",
   inputSchema: { type: "object", properties: {} },
   async run() {
     return text(JSON.stringify(await mccPose(), null, 1));
+  },
+});
+
+define({
+  name: "mcc_camera",
+  description:
+    "Drive MCC's Halo 3 or Halo 4 camera from saved MJOLNIRFlyCam shots (--map/--shots-file/--shot/--list-shots/--save-shot), " +
+    "Unreal FlyCam coordinates (ue_pos, ue_yaw, ue_pitch, ue_fov), or Halo world coordinates (goto, yaw, pitch, fov, vfov), " +
+    "with hold/release control.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      map: { type: "string", description: "Campaign Evolved map code (e.g. RVW, V4H, ZAN) for MJOLNIR_FlyCam_shots_<MAP>.json." },
+      shots_file: { type: "string", description: "Explicit path to a MJOLNIRFlyCam shots JSON file." },
+      shot: { type: ["string", "number"], description: "Saved shot number or name to hold MCC's camera at (moves pose + FOV)." },
+      list_shots: { type: "boolean", description: "List saved shots in both Unreal and Halo coordinates without attaching." },
+      save_shot: { type: ["string", "number"], description: "Save MCC's current view and FOV into the shots JSON as this number or name." },
+      ue_pos: { type: "array", items: { type: "number" }, description: "Unreal FlyCam position [x, y, z] in centimetres." },
+      ue_yaw: { type: "number", description: "Unreal FlyCam yaw in degrees." },
+      ue_pitch: { type: "number", description: "Unreal FlyCam pitch in degrees." },
+      ue_fov: { type: "number", description: "Unreal horizontal FOV in degrees (converted using aspect)." },
+      goto: { type: "array", items: { type: "number" }, description: "Halo world coordinates [x, y, z]." },
+      yaw: { type: "number", description: "Halo yaw in degrees." },
+      pitch: { type: "number", description: "Halo pitch in degrees." },
+      fov: { type: "number", description: "MCC FOV setting in degrees." },
+      vfov: { type: "number", description: "Target rendered vertical FOV in degrees." },
+      aspect: { type: "number", description: "Viewport aspect ratio (default 16/9)." },
+      delta: { type: "array", items: { type: "number" }, description: "Conversion Halo world-unit delta [dx, dy, dz]." },
+      transform: { type: "string", description: "Path to *.sbsp.transform.json supplying delta." },
+      hold: { type: "boolean", description: "Hold a still detached camera with no HUD/gun." },
+      release: { type: "boolean", description: "Release held camera and restore HUD." },
+    },
+  },
+  async run(args) {
+    const cliArgs = ["live", "mcc"];
+    if (args.map != null) cliArgs.push("--map", String(args.map));
+    if (args.shots_file != null) cliArgs.push("--shots-file", String(args.shots_file));
+    if (args.shot != null) cliArgs.push("--shot", String(args.shot));
+    if (args.list_shots) cliArgs.push("--list-shots");
+    if (args.save_shot != null) cliArgs.push("--save-shot", String(args.save_shot));
+    if (Array.isArray(args.ue_pos) && args.ue_pos.length === 3) cliArgs.push("--ue-pos", ...args.ue_pos.map(String));
+    if (args.ue_yaw != null) cliArgs.push("--ue-yaw", String(args.ue_yaw));
+    if (args.ue_pitch != null) cliArgs.push("--ue-pitch", String(args.ue_pitch));
+    if (args.ue_fov != null) cliArgs.push("--ue-fov", String(args.ue_fov));
+    if (Array.isArray(args.goto) && args.goto.length === 3) cliArgs.push("--goto", ...args.goto.map(String));
+    if (args.yaw != null) cliArgs.push("--yaw", String(args.yaw));
+    if (args.pitch != null) cliArgs.push("--pitch", String(args.pitch));
+    if (args.fov != null) cliArgs.push("--fov", String(args.fov));
+    if (args.vfov != null) cliArgs.push("--vfov", String(args.vfov));
+    if (args.aspect != null) cliArgs.push("--aspect", String(args.aspect));
+    if (Array.isArray(args.delta) && args.delta.length === 3) cliArgs.push("--delta", ...args.delta.map(String));
+    if (args.transform != null) cliArgs.push("--transform", String(args.transform));
+    if (args.hold) cliArgs.push("--hold");
+    if (args.release) cliArgs.push("--release");
+    const { stdout } = await execFileAsync(mjolnirCli(), cliArgs, { timeout: 30_000 });
+    return text(stdout.trim());
   },
 });
 
@@ -1391,14 +1447,14 @@ define({
 define({
   name: "match_view",
   description:
-    "Compare a converted Halo 3 map with MCC from the same spot: reads MCC's camera, puts our FlyCam there " +
-    "(body hidden, same field of view), and returns our frame then MCC's. Both games must be in the same map; " +
-    "walk MCC's player to the spot to compare. Our game must be in a match (the FlyCam needs a pawn). " +
+    "Compare a converted Halo 3 or Halo 4 map with MCC from the same spot: reads MCC's camera, puts our FlyCam there " +
+    "(body hidden, matching horizontal field of view), and returns our frame then MCC's. Both games must be in the same map; " +
+    "walk MCC's player or hold MCC's camera at the spot to compare. Our game must be in a match (the FlyCam needs a pawn). " +
     "Near objects only line up when both run the same map variant: Forge variants move the blocks.",
   inputSchema: {
     type: "object",
     properties: {
-      fov: { type: "number", description: `Our horizontal FOV, default ${MCC_FOV} (MCC's default, measured).` },
+      fov: { type: "number", description: `Override our horizontal FOV (defaults to MCC pose's converted unreal_hfov, else ${MCC_FOV}).` },
       max_width: { type: "number", description: "Width of each frame, default 800." },
       settle_ms: { type: "number", description: "Wait after moving the camera, default 2500 (streaming)." },
     },
@@ -1406,7 +1462,8 @@ define({
   async run(args) {
     const pose = await mccPose();
     const [x, y, z] = pose.unreal.pos;
-    for (const command of ["mjolnir_camera on", "mjolnir_camera body hide", `mjolnir_camera fov ${args.fov ?? MCC_FOV}`,
+    const hfov = args.fov ?? pose.fov?.unreal_hfov ?? MCC_FOV;
+    for (const command of ["mjolnir_camera on", "mjolnir_camera body hide", `mjolnir_camera fov ${hfov}`,
       `mjolnir_camera pos ${x} ${y} ${z}`, `mjolnir_camera rot ${pose.unreal.pitch} ${pose.unreal.yaw} 0`]) {
       const result = await bridgeCall("console", command);
       if (!result.ok) throw new Error(`${command}: ${result.body}`);

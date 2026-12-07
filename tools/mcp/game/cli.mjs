@@ -71,6 +71,7 @@ function resolve(name, args) {
     case "shot":
     case "screenshot": return ["game_screenshot", args[1] ? { max_width: Number(args[1]) } : {}];
     case "sim-sync": return ["game_sim_sync", parseArgs(args)];
+    case "mcc-camera": return ["mcc_camera", parseArgs(args)];
     case "input":   return ["game_input", { steps: JSON.parse(args[0]), method: args[1] }];
     case "log":     return ["game_log", { lines: Number(args[0]) || 60, filter: args[1] }];
     default:        return [name, parseArgs(args)];
@@ -79,7 +80,7 @@ function resolve(name, args) {
 
 if (!command || command === "--help" || command === "-h") {
   console.log("tools:\n" + TOOLS.map((tool) => `  ${tool.name}`).join("\n"));
-  console.log("\nshorthands: status launch window menu host camera quit lua console travel shot input log");
+  console.log("\nshorthands: status launch window menu host camera quit lua console travel shot mcc-camera input log");
   process.exit(0);
 }
 
