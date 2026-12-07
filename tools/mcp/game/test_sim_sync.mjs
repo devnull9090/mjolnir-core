@@ -65,6 +65,8 @@ test("buildSnapshotLua & captureLiveSimSnapshot parse UE4SS snapshot with CM con
   assert.equal(calls.length, 1);
   assert.equal(calls[0].name, "game_lua");
   assert.match(calls[0].args.code, /FindAllOf/);
+  assert.match(calls[0].args.code, /BP_MeteoritePawn_C/);
+  assert.match(calls[0].args.code, /Character/);
   assert.match(buildSnapshotLua([1, 2, 0]), /SIM_SYNC_SNAPSHOT:/);
 
   assert.equal(snap.tick, 120);

@@ -217,24 +217,25 @@ function ZoneSets.evaluateTransition(currentZone, pos, graph, origin)
     end
 
     for _, seam in ipairs(graph.seams) do
-        local bmin, bmax = seamBounds(seam)
         if type(seam) == "table"
             and seam.from_zone == currentZone
             and seam.to_zone ~= currentZone
             and not suppressed[seam.to_zone]
-            and getZone(seam.to_zone, graph) ~= nil
-            and aabbContains(bmin, bmax, lx, ly, lz, 0) then
-            local fromBsps = ZoneSets.activeBspsForZone(currentZone, graph)
-            local toBsps = ZoneSets.activeBspsForZone(seam.to_zone, graph)
-            local diff = ZoneSets.diffBspSets(fromBsps, toBsps)
-            return {
-                from_zone = currentZone,
-                to_zone = seam.to_zone,
-                seam_name = seam.name or "",
-                seam_index = seam.index,
-                load_bsps = diff.load,
-                unload_bsps = diff.unload,
-            }
+            and getZone(seam.to_zone, graph) ~= nil then
+            local bmin, bmax = seamBounds(seam)
+            if aabbContains(bmin, bmax, lx, ly, lz, 0) then
+                local fromBsps = ZoneSets.activeBspsForZone(currentZone, graph)
+                local toBsps = ZoneSets.activeBspsForZone(seam.to_zone, graph)
+                local diff = ZoneSets.diffBspSets(fromBsps, toBsps)
+                return {
+                    from_zone = currentZone,
+                    to_zone = seam.to_zone,
+                    seam_name = seam.name or "",
+                    seam_index = seam.index,
+                    load_bsps = diff.load,
+                    unload_bsps = diff.unload,
+                }
+            end
         end
     end
 
