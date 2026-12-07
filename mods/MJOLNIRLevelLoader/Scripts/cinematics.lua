@@ -205,6 +205,8 @@ local function isValidObj(obj)
     return ok and v == true
 end
 
+local SWEEP_HIT = {}
+
 local function applyCameraPose(pose)
     if not pose then return false end
     local actor = state.cameraActor
@@ -221,9 +223,9 @@ local function applyCameraPose(pose)
 
     pcall(function()
         if type(actor.K2_SetActorLocationAndRotation) == "function" then
-            actor:K2_SetActorLocationAndRotation(pose.location, pose.rotation, false, {}, true)
+            actor:K2_SetActorLocationAndRotation(pose.location, pose.rotation, false, SWEEP_HIT, true)
         elseif type(actor.K2_SetActorLocation) == "function" then
-            actor:K2_SetActorLocation(pose.location, false, {}, true)
+            actor:K2_SetActorLocation(pose.location, false, SWEEP_HIT, true)
             if type(actor.K2_SetActorRotation) == "function" then
                 actor:K2_SetActorRotation(pose.rotation, true)
             end

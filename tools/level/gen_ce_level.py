@@ -1435,10 +1435,16 @@ def staged_zone_sets(staging, to_ue):
             continue
         item = dict(seam)
         if "bounds_min_cm" not in item and "bounds_min" in item:
+            item["bounds_min_wu"] = item["bounds_min"]
+            item["bounds_max_wu"] = item["bounds_max"]
             bmin = to_ue(item["bounds_min"])
             bmax = to_ue(item["bounds_max"])
-            item["bounds_min_cm"] = [min(bmin[i], bmax[i]) for i in range(3)]
-            item["bounds_max_cm"] = [max(bmin[i], bmax[i]) for i in range(3)]
+            cm_min = [min(bmin[i], bmax[i]) for i in range(3)]
+            cm_max = [max(bmin[i], bmax[i]) for i in range(3)]
+            item["bounds_min_cm"] = cm_min
+            item["bounds_max_cm"] = cm_max
+            item["bounds_min"] = cm_min
+            item["bounds_max"] = cm_max
         seams_out.append(item)
     return {
         "units": "ue_cm",

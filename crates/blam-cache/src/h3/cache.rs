@@ -238,12 +238,20 @@ impl CacheFile {
     /// is, or when its `size`-byte elements would not fit in the file.
     pub fn block(&self, at: usize, size: usize) -> (usize, usize) {
         let d = &self.data;
-        if at + 12 > d.len() {
+        if size == 0 || at.checked_add(12).is_none_or(|end| end > d.len()) {
             return (0, 0);
         }
         let count = u32_at(d, at) as usize;
         match self.offset(u32_at(d, at + 4)) {
-            Some(first) if count > 0 && count.checked_mul(size).is_some_and(|n| first + n <= d.len()) => (count, first),
+            Some(first)
+                if count > 0
+                    && count
+                        .checked_mul(size)
+                        .and_then(|n| first.checked_add(n))
+                        .is_some_and(|end| end <= d.len()) =>
+            {
+                (count, first)
+            }
             _ => (0, 0),
         }
     }

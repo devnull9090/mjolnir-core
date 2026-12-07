@@ -164,8 +164,17 @@ impl<'a> RStruct<'a> {
     /// A block field: `u32 count, u32 pointer, u32`.
     pub fn block(&self, off: usize, element_size: usize) -> RBlock<'a> {
         let count = self.u32(off) as usize;
-        let first = if count == 0 { None } else { self.pointer(off + 4) };
-        let fits = first.is_some_and(|f| f.at + count * element_size <= f.buf().len());
+        let first = if count == 0 || element_size == 0 {
+            None
+        } else {
+            self.pointer(off + 4)
+        };
+        let fits = first.is_some_and(|f| {
+            count
+                .checked_mul(element_size)
+                .and_then(|n| f.at.checked_add(n))
+                .is_some_and(|end| end <= f.buf().len())
+        });
         RBlock { first: first.filter(|_| fits), count: if fits { count } else { 0 }, element_size }
     }
     /// A data reference field: `u32 size, 8 bytes, u32 pointer, u32`.

@@ -152,8 +152,12 @@ pub struct Pathfinding {
 /// A surface's outward normal: its plane's, negated when the surface's
 /// plane reference carries the sign bit.
 pub fn surface_normal(c: &Collision, surface: usize) -> [f32; 3] {
-    let s = &c.surfaces[surface];
-    let p = &c.planes[(s.plane as u32 & 0x7fff_ffff) as usize];
+    let Some(s) = c.surfaces.get(surface) else {
+        return [0.0, 0.0, 0.0];
+    };
+    let Some(p) = c.planes.get((s.plane as u32 & 0x7fff_ffff) as usize) else {
+        return [0.0, 0.0, 0.0];
+    };
     if (s.plane as u32) & 0x8000_0000 != 0 {
         [-p.n[0], -p.n[1], -p.n[2]]
     } else {
@@ -202,7 +206,13 @@ fn steps(c: &Collision, floor: &[bool]) -> Vec<Option<usize>> {
     // [rises from a floor, reaches a floor] along the step's edges.
     let mut meets = vec![[false; 2]; n];
     for e in &c.edges {
-        let z = |v: i32| c.vertices[v as usize].point[2];
+        let z = |v: i32| {
+            usize::try_from(v)
+                .ok()
+                .and_then(|vi| c.vertices.get(vi))
+                .map(|vx| vx.point[2])
+                .unwrap_or(0.0)
+        };
         let (top, bottom) = (z(e.start).max(z(e.end)), z(e.start).min(z(e.end)));
         for (s, other) in [(e.left, e.right), (e.right, e.left)] {
             if let (Some(s), true) = (step(s), is_floor(other)) {
@@ -751,11 +761,13 @@ impl Pathfinding {
                 if l < 0 {
                     break;
                 }
-                let link = self.links[l as usize];
+                let Some(&link) = self.links.get(l as usize) else {
+                    return Err(format!("sector {s}: invalid link index {l}"));
+                };
                 if link.hint >= 0 {
                     chain.push(link.hint);
                 }
-                let next = if link.left as usize == s {
+                let next = if usize::try_from(link.left).ok() == Some(s) {
                     link.forward
                 } else {
                     link.reverse
@@ -766,7 +778,10 @@ impl Pathfinding {
                 }
             }
             for w in chain.windows(2) {
-                self.hints[w[0] as usize].next = w[1];
+                let Some(hint_slot) = usize::try_from(w[0]).ok().and_then(|hi| self.hints.get_mut(hi)) else {
+                    return Err(format!("sector {s}: invalid hint index {}", w[0]));
+                };
+                hint_slot.next = w[1];
             }
             self.sectors[s].hint = chain.first().copied().unwrap_or(-1);
         }
@@ -812,11 +827,18 @@ impl Pathfinding {
             let mut own = Vec::new();
             let mut l = sector.first_link;
             for _ in 0..4096 {
-                let link = &self.links[l as usize];
-                if link.hint >= 0 && link.left as usize == s {
+                if l < 0 {
+                    break;
+                }
+                let link = usize::try_from(l)
+                    .ok()
+                    .and_then(|li| self.links.get(li))
+                    .ok_or_else(|| format!("sector {s}: invalid link index {l}"))?;
+                let is_left = usize::try_from(link.left).ok() == Some(s);
+                if link.hint >= 0 && is_left {
                     own.push(link.hint);
                 }
-                let next = if link.left as usize == s {
+                let next = if is_left {
                     link.forward
                 } else {
                     link.reverse
@@ -2382,14 +2404,18 @@ pub fn instance_surfaces(sbsp: &[u8], shell: &Collision) -> Result<Vec<WorldSurf
                 if e < 0 {
                     break;
                 }
-                let edge = &d.edges[e as usize];
-                let next = if edge.left as usize == s {
-                    ring.push(place(d.vertices[edge.start as usize].point));
-                    edge.forward
-                } else {
-                    ring.push(place(d.vertices[edge.end as usize].point));
-                    edge.reverse
+                let Some(edge) = usize::try_from(e).ok().and_then(|ei| d.edges.get(ei)) else {
+                    break;
                 };
+                let (v_idx, next) = if usize::try_from(edge.left).ok() == Some(s) {
+                    (edge.start, edge.forward)
+                } else {
+                    (edge.end, edge.reverse)
+                };
+                let Some(vx) = usize::try_from(v_idx).ok().and_then(|vi| d.vertices.get(vi)) else {
+                    break;
+                };
+                ring.push(place(vx.point));
                 if next == first {
                     break;
                 }

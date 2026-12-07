@@ -164,6 +164,12 @@ end
 
 --- Finds the first seam volume containing `pos` (in UE cm relative to `origin`).
 --- If `currentZone` is given, prefers seams whose `from_zone == currentZone`.
+local function seamBounds(seam)
+    local bmin = seam.bounds_min_cm or seam.bounds_min
+    local bmax = seam.bounds_max_cm or seam.bounds_max
+    return bmin, bmax
+end
+
 function ZoneSets.findSeam(pos, graph, origin, currentZone)
     if type(graph) ~= "table" or type(graph.seams) ~= "table" then return nil end
     local px, py, pz = unpackVec3(pos)
@@ -174,7 +180,8 @@ function ZoneSets.findSeam(pos, graph, origin, currentZone)
     for i, seam in ipairs(graph.seams) do
         if type(seam) == "table" then
             local zoneOk = (currentZone == nil) or (seam.from_zone == currentZone)
-            if zoneOk and aabbContains(seam.bounds_min, seam.bounds_max, lx, ly, lz, 0) then
+            local bmin, bmax = seamBounds(seam)
+            if zoneOk and aabbContains(bmin, bmax, lx, ly, lz, 0) then
                 return seam, (seam.index ~= nil) and seam.index or i
             end
         end
@@ -200,7 +207,8 @@ function ZoneSets.evaluateTransition(currentZone, pos, graph, origin)
     for _, seam in ipairs(graph.seams) do
         if type(seam) == "table" and seam.to_zone == currentZone then
             local h = seamHysteresisCm(seam)
-            if aabbContains(seam.bounds_min, seam.bounds_max, lx, ly, lz, h) then
+            local bmin, bmax = seamBounds(seam)
+            if aabbContains(bmin, bmax, lx, ly, lz, h) then
                 if seam.from_zone ~= nil then
                     suppressed[seam.from_zone] = true
                 end
@@ -209,12 +217,13 @@ function ZoneSets.evaluateTransition(currentZone, pos, graph, origin)
     end
 
     for _, seam in ipairs(graph.seams) do
+        local bmin, bmax = seamBounds(seam)
         if type(seam) == "table"
             and seam.from_zone == currentZone
             and seam.to_zone ~= currentZone
             and not suppressed[seam.to_zone]
             and getZone(seam.to_zone, graph) ~= nil
-            and aabbContains(seam.bounds_min, seam.bounds_max, lx, ly, lz, 0) then
+            and aabbContains(bmin, bmax, lx, ly, lz, 0) then
             local fromBsps = ZoneSets.activeBspsForZone(currentZone, graph)
             local toBsps = ZoneSets.activeBspsForZone(seam.to_zone, graph)
             local diff = ZoneSets.diffBspSets(fromBsps, toBsps)
@@ -256,6 +265,17 @@ local function resolveGraph(level)
     return nil
 end
 
+local EMPTY_LATENT = {}
+
+local function isValidUeObj(obj)
+    if not obj then return false end
+    if type(obj.IsValid) == "function" then
+        local ok, valid = pcall(function() return obj:IsValid() end)
+        return ok and valid == true
+    end
+    return true
+end
+
 local function streamBspUe4ss(bspIdx, load, graph, ctx)
     local bsp = getBsp(bspIdx, graph)
     local meshPath = bsp and bsp.world_mesh or nil
@@ -265,11 +285,11 @@ local function streamBspUe4ss(bspIdx, load, graph, ctx)
         if type(StaticFindObject) ~= "function" or type(FName) ~= "function" then return end
         local world = ctx.getWorld()
         local gs = StaticFindObject("/Script/Engine.Default__GameplayStatics")
-        if not (world and gs) then return end
+        if not (isValidUeObj(world) and isValidUeObj(gs)) then return end
         if load then
-            gs:LoadStreamLevel(world, FName(meshPath), true, false, {})
+            gs:LoadStreamLevel(world, FName(meshPath), true, false, EMPTY_LATENT)
         else
-            gs:UnloadStreamLevel(world, FName(meshPath), {}, false)
+            gs:UnloadStreamLevel(world, FName(meshPath), EMPTY_LATENT, false)
         end
     end)
 end

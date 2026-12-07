@@ -129,9 +129,25 @@ fn compose([x, y, z, w]: [f32; 4], t: [f32; 3], parent: Option<&Pose>) -> Pose {
 pub fn node_poses(root: Struct<'_>) -> Vec<Pose> {
     let mut poses: Vec<Pose> = Vec::new();
     for n in root.block(0x30, 0x60).iter() {
-        let q = [n.f32(0x18), n.f32(0x1C), n.f32(0x20), n.f32(0x24)];
+        let raw_q = [n.f32(0x18), n.f32(0x1C), n.f32(0x20), n.f32(0x24)];
+        let q = if raw_q.iter().all(|v| v.is_finite()) {
+            let norm = (raw_q[0] * raw_q[0] + raw_q[1] * raw_q[1] + raw_q[2] * raw_q[2] + raw_q[3] * raw_q[3]).sqrt();
+            if norm > 1e-6 {
+                [raw_q[0] / norm, raw_q[1] / norm, raw_q[2] / norm, raw_q[3] / norm]
+            } else {
+                [0.0, 0.0, 0.0, 1.0]
+            }
+        } else {
+            [0.0, 0.0, 0.0, 1.0]
+        };
+        let raw_t = n.vec3(0x0C);
+        let t = [
+            if raw_t[0].is_finite() { raw_t[0] } else { 0.0 },
+            if raw_t[1].is_finite() { raw_t[1] } else { 0.0 },
+            if raw_t[2].is_finite() { raw_t[2] } else { 0.0 },
+        ];
         let parent = usize::try_from(n.i16(0x04)).ok().and_then(|p| poses.get(p));
-        let pose = compose(q, n.vec3(0x0C), parent);
+        let pose = compose(q, t, parent);
         poses.push(pose);
     }
     poses

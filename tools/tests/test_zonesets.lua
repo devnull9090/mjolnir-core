@@ -182,6 +182,31 @@ eq(ZoneSets.state().activeZone, 1, "activate('zone_b') sets zone 1")
 listEq(actDiff.load, { 2 }, "activate('zone_b') loads BSP 2")
 listEq(ZoneSets.state().activeBsps, { 1, 2 }, "activate('zone_b') activeBsps {1, 2}")
 
+-- Verify bounds_min_cm / bounds_max_cm take precedence over legacy raw bounds_min/max.
+local cmGraph = {
+    units = "ue_cm",
+    zone_sets = {
+        { index = 0, name = "a", bsp_indices = { 0 } },
+        { index = 1, name = "b", bsp_indices = { 1 } },
+    },
+    seams = {
+        {
+            index = 0,
+            name = "cm_seam",
+            from_zone = 0,
+            to_zone = 1,
+            bounds_min = { 0.0, 0.0, 0.0 },
+            bounds_max = { 1.0, 1.0, 1.0 },
+            bounds_min_cm = { 2900.0, -100.0, -100.0 },
+            bounds_max_cm = { 3200.0, 100.0, 100.0 },
+        },
+    },
+}
+local foundCm = assert(ZoneSets.findSeam({ 3048.0, 0.0, 0.0 }, cmGraph, { 0, 0, 0 }, 0))
+eq(foundCm.name, "cm_seam", "bounds_min_cm preferred in findSeam")
+local trCm = assert(ZoneSets.evaluateTransition(0, { 3048.0, 0.0, 0.0 }, cmGraph, { 0, 0, 0 }))
+eq(trCm.to_zone, 1, "bounds_min_cm preferred in evaluateTransition")
+
 -- Cleanup unloads remaining active BSPs and resets state.
 ZoneSets.cleanup()
 eq(ZoneSets.state().initialized, false, "cleanup resets initialized")
