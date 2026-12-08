@@ -2587,4 +2587,40 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn live_world_snapshot_deserializes_machine_name_and_zone_sets() {
+        let payload = serde_json::json!({
+            "tick": 0,
+            "engine_profile": "campaign_evolved",
+            "origin_wu": [0.0, 0.0, 0.0],
+            "actors": [],
+            "machines": [{
+                "handle": 1,
+                "name": "BP_LST_Machine0_C",
+                "tag_handle": 0,
+                "position_wu": [1.0, 2.0, 3.0],
+                "device_position": 0.5,
+                "target_position": 0.5,
+                "power": 1.0,
+                "phase_secs": 0.0,
+                "current_angle_deg": 90.0
+            }],
+            "triggers": [],
+            "zone_sets": {
+                "initialized": true,
+                "active_zone": 0,
+                "active_bsps": [0, 1],
+                "transitions": 1
+            }
+        });
+        let parsed: LiveWorldSnapshot = serde_json::from_value(payload).unwrap();
+        assert_eq!(parsed.machines.len(), 1);
+        assert_eq!(parsed.machines[0].name, "BP_LST_Machine0_C");
+        let zs = parsed.zone_sets.as_ref().unwrap();
+        assert!(zs.initialized);
+        assert_eq!(zs.active_zone, Some(0));
+        assert_eq!(zs.active_bsps, vec![0, 1]);
+        assert_eq!(zs.transitions, 1);
+    }
 }

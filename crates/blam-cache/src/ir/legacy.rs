@@ -1556,6 +1556,134 @@ pub(crate) fn write_wave3_sidecars(
     Ok(())
 }
 
+/// Expand a bitmask (`bsp_mask`) into sorted valid BSP indices in `0..bsp_count`.
+pub(crate) fn expand_bsp_indices(mask: u64, bsp_count: usize) -> Vec<usize> {
+    (0..bsp_count.min(64))
+        .filter(|&i| (mask >> i) & 1 == 1)
+        .collect()
+}
+
+/// Build the canonical `zone_sets.json` document from staged BSP manifest entries
+/// and optional `(zone_sets, initial_zone_set, seams)` extracted from `scnr`, plus
+/// the union `world_bounds` over initial-zone-set collision-bearing BSPs (falling
+/// back to BSP 0 so visual-only vista BSPs do not inflate collision canvas bounds).
+pub(crate) fn build_zone_sets_and_world_bounds(
+    bsp_entries: &[Value],
+    decoded: Option<(Vec<Value>, usize, Vec<Value>)>,
+) -> (Value, Value) {
+    let fallback_bounds = bsp_entries
+        .first()
+        .and_then(|b| b.get("world_bounds").cloned())
+        .unwrap_or_else(|| serde_json::json!({"min": [0.0, 0.0, 0.0], "max": [0.0, 0.0, 0.0]}));
+
+    let zs_bsps: Vec<Value> = bsp_entries
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let mut item = serde_json::json!({
+                "index": i,
+                "tag_path": b["tag_path"],
+                "gltf": b["gltf"],
+                "collision": b["collision"],
+            });
+            if let Some(wb) = b.get("world_bounds") {
+                item["world_bounds"] = wb.clone();
+            }
+            item
+        })
+        .collect();
+
+    let (sets, initial_idx, seams) = match decoded {
+        Some((s, init, sm)) if !s.is_empty() => (s, init, sm),
+        _ => {
+            let count = bsp_entries.len().min(63);
+            let mask = if count > 0 { 1u64 } else { 0u64 };
+            (
+                vec![serde_json::json!({
+                    "index": 0,
+                    "name": "default",
+                    "bsp_mask": mask,
+                    "bsp_indices": expand_bsp_indices(mask, bsp_entries.len()),
+                    "design_mask": 0,
+                })],
+                0,
+                Vec::new(),
+            )
+        }
+    };
+
+    let active_indices: Vec<usize> = sets
+        .iter()
+        .find(|z| z["index"].as_u64() == Some(initial_idx as u64))
+        .or_else(|| sets.first())
+        .and_then(|z| z["bsp_indices"].as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_u64().map(|n| n as usize))
+                .filter(|&i| i < bsp_entries.len())
+                .collect()
+        })
+        .filter(|v: &Vec<usize>| !v.is_empty())
+        .unwrap_or_else(|| if bsp_entries.is_empty() { Vec::new() } else { vec![0] });
+
+    let mut union_min = [f64::INFINITY; 3];
+    let mut union_max = [f64::NEG_INFINITY; 3];
+    let mut any_col = false;
+    for &idx in &active_indices {
+        let Some(b) = bsp_entries.get(idx) else { continue };
+        let surfs = b["collision_counts"]["surfaces"].as_u64().unwrap_or(0);
+        if surfs == 0 {
+            continue;
+        }
+        let Some((mn, mx)) = (
+            f64_arr3(&b["world_bounds"]["min"]),
+            f64_arr3(&b["world_bounds"]["max"]),
+        )
+            .into_option()
+        else {
+            continue;
+        };
+        for k in 0..3 {
+            union_min[k] = union_min[k].min(mn[k]);
+            union_max[k] = union_max[k].max(mx[k]);
+        }
+        any_col = true;
+    }
+
+    let world_bounds = if any_col {
+        let mut wb = serde_json::json!({
+            "min": [union_min[0] as f32, union_min[1] as f32, union_min[2] as f32],
+            "max": [union_max[0] as f32, union_max[1] as f32, union_max[2] as f32],
+        });
+        if let Some(u) = fallback_bounds.get("units") {
+            wb["units"] = u.clone();
+        }
+        wb
+    } else {
+        fallback_bounds
+    };
+
+    let zone_sets_doc = serde_json::json!({
+        "bsps": zs_bsps,
+        "zone_sets": sets,
+        "initial_zone_set": initial_idx,
+        "seams": seams,
+    });
+    (zone_sets_doc, world_bounds)
+}
+
+trait TupleOptExt<A, B> {
+    fn into_option(self) -> Option<(A, B)>;
+}
+impl<A, B> TupleOptExt<A, B> for (Option<A>, Option<B>) {
+    fn into_option(self) -> Option<(A, B)> {
+        match self {
+            (Some(a), Some(b)) => Some((a, b)),
+            _ => None,
+        }
+    }
+}
+
 /// Generate and write `stage_ir.json` into a staging directory without altering
 /// any legacy file.
 pub fn write_stage_ir(dir: &Path) -> Result<StagedLevelIr, Error> {
@@ -1564,4 +1692,64 @@ pub fn write_stage_ir(dir: &Path) -> Result<StagedLevelIr, Error> {
     let text = serde_json::to_string_pretty(&ir).map_err(|e| Error::Format(e.to_string()))?;
     std::fs::write(&path, text + "\n").map_err(|e| Error::Io(path, e))?;
     Ok(ir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zone_sets_world_bounds_ignores_vista_and_excluded_bsps() {
+        let bsps = vec![
+            serde_json::json!({
+                "index": 0,
+                "tag_path": "levels\\multi\\ca_lockout\\ca_lockout_bsp01",
+                "gltf": "bsp/bsp_0.gltf",
+                "collision": "bsp/collision_0.json",
+                "collision_counts": {"surfaces": 1200},
+                "world_bounds": {"min": [-10.0, -20.0, -5.0], "max": [15.0, 25.0, 12.0], "units": "wu"},
+            }),
+            serde_json::json!({
+                "index": 1,
+                "tag_path": "levels\\multi\\ca_lockout\\ca_lockout_bsp_vista",
+                "gltf": "bsp/bsp_1.gltf",
+                "collision": "bsp/collision_1.json",
+                "collision_counts": {"surfaces": 0},
+                "world_bounds": {"min": [-900.0, -900.0, -200.0], "max": [900.0, 900.0, 500.0], "units": "wu"},
+            }),
+            serde_json::json!({
+                "index": 2,
+                "tag_path": "levels\\solo\\20_sword_slayer\\20_sword_slayer_hidden",
+                "gltf": "bsp/bsp_2.gltf",
+                "collision": "bsp/collision_2.json",
+                "collision_counts": {"surfaces": 400},
+                "world_bounds": {"min": [200.0, 200.0, 200.0], "max": [300.0, 300.0, 300.0], "units": "wu"},
+            }),
+            serde_json::json!({
+                "index": 3,
+                "tag_path": "levels\\solo\\20_sword_slayer\\20_sword_slayer_shared",
+                "gltf": "bsp/bsp_3.gltf",
+                "collision": "bsp/collision_3.json",
+                "collision_counts": {"surfaces": 50},
+                "world_bounds": {"min": [-12.0, -10.0, -8.0], "max": [20.0, 10.0, 18.0], "units": "wu"},
+            }),
+        ];
+        let decoded = Some((
+            vec![serde_json::json!({
+                "index": 0,
+                "name": "zs_default",
+                "bsp_mask": 0b1011u64,
+                "bsp_indices": [0, 1, 3],
+                "design_mask": 0u64,
+            })],
+            0usize,
+            Vec::new(),
+        ));
+        let (zs, wb) = build_zone_sets_and_world_bounds(&bsps, decoded);
+        assert_eq!(zs["bsps"].as_array().unwrap().len(), 4);
+        assert_eq!(zs["zone_sets"][0]["bsp_indices"], serde_json::json!([0, 1, 3]));
+        assert_eq!(wb["min"], serde_json::json!([-12.0, -20.0, -8.0]));
+        assert_eq!(wb["max"], serde_json::json!([20.0, 25.0, 18.0]));
+        assert_eq!(wb["units"], "wu");
+    }
 }

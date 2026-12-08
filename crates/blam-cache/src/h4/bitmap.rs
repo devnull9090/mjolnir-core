@@ -22,6 +22,9 @@ pub use crate::h2::bitmap::Image;
 /// Maximum texture edge accepted before allocating decode buffers.
 const MAX_TEXTURE_DIM: u32 = 16_384;
 
+/// Bitmap compression curve value Gen 4 / Gen 3 uses for linear-light textures.
+pub const CURVE_LINEAR: u8 = 3;
+
 /// Metadata for one Gen 4 `bitm` submap entry.
 #[derive(Debug, Clone, Copy)]
 pub struct Submap {
@@ -30,6 +33,7 @@ pub struct Submap {
     pub height: u16,
     pub depth: u16,
     pub mipmaps: u8,
+    pub curve: u8,
     pub resource_index: Option<usize>,
 }
 
@@ -75,6 +79,7 @@ pub fn submaps(map: &CacheFile, bitm_datum: u32) -> Result<Vec<Submap>, Error> {
         let height = u16_at(&map.data, s + 0x02).unwrap_or(0);
         let depth = u16_at(&map.data, s + 0x04).unwrap_or(1);
         let mipmaps = map.data.get(s + 0x10).copied().unwrap_or(1);
+        let curve = map.data.get(s + 0x11).copied().unwrap_or(0);
         let resource_index = if i < hw_cnt {
             u32_at(&map.data, hw_off + i * 8)
                 .filter(|&h| h != u32::MAX)
@@ -88,6 +93,7 @@ pub fn submaps(map: &CacheFile, bitm_datum: u32) -> Result<Vec<Submap>, Error> {
             height,
             depth,
             mipmaps,
+            curve,
             resource_index,
         });
     }
@@ -131,6 +137,135 @@ pub fn inspect_interop(
     Ok((res_idx, interop))
 }
 
+/// Whether a DXGI format already stores gamma-encoded sRGB color values.
+pub fn is_srgb_dxgi(dxgi: u32) -> bool {
+    matches!(dxgi, 29 | 72 | 75 | 78 | 91 | 93 | 99)
+}
+
+fn select_top_mip_tier(
+    interop: &BitmapInterop,
+    bitm_datum: u32,
+    submap_index: usize,
+) -> Result<usize, Error> {
+    if interop.tertiary_size > 0 {
+        Ok(0x28)
+    } else if interop.secondary_size > 0 {
+        Ok(0x14)
+    } else if interop.primary_size > 0 {
+        Ok(0x00)
+    } else {
+        Err(Error::Format(format!(
+            "Gen 4 bitm {bitm_datum:#x}[{submap_index}] has no populated mip tier"
+        )))
+    }
+}
+
+/// Decode the highest-resolution available mip of `bitm_datum[submap_index]`
+/// together with its `(curve, dxgi_format)` metadata.
+///
+/// Only the tier holding the top mip (`tertiary` > `secondary` > `primary`) is
+/// inflated from disk.
+pub fn decode_top_mip_with_meta(
+    cache: &mut Cache,
+    bitm_datum: u32,
+    submap_index: usize,
+) -> Result<(Image, u8, u32), Error> {
+    let subs = submaps(&cache.map, bitm_datum)?;
+    let sub = subs.get(submap_index).ok_or_else(|| {
+        Error::Format(format!(
+            "Gen 4 bitm {bitm_datum:#x} has no submap {submap_index}"
+        ))
+    })?;
+    let curve = sub.curve;
+    let (res_idx, interop) = inspect_interop(cache, bitm_datum, submap_index)?;
+    let w = u32::from(interop.width);
+    let h = u32::from(interop.height);
+    if w == 0 || h == 0 || w > MAX_TEXTURE_DIM || h > MAX_TEXTURE_DIM {
+        return Err(Error::Format(format!(
+            "invalid Gen 4 bitmap dimensions {w}x{h}"
+        )));
+    }
+    let tier_off = select_top_mip_tier(&interop, bitm_datum, submap_index)?;
+    let raw = cache
+        .read_resource_data(res_idx, tier_off)?
+        .ok_or_else(|| {
+            Error::Format(format!(
+                "Gen 4 bitm {bitm_datum:#x}[{submap_index}] tier @{tier_off:#x} has no fixup"
+            ))
+        })?;
+    let img = decode_dxgi(&raw, w, h, interop.dxgi_format)?;
+    Ok((img, curve, interop.dxgi_format))
+}
+
+/// Unfold a raw 16x16x16 3D LUT texture (`Z=B`, `Y=G`, `X=R`) into UE5's `256x16`
+/// horizontal slice strip (`ColorLookupTable` RGBA8).
+fn unfold_3d_lut_strip(raw: &[u8], dxgi: u32) -> Result<Image, Error> {
+    const N: usize = 16;
+    if raw.len() < N * N * N * 4 {
+        return Err(Error::Format(format!(
+            "Gen 4 3D LUT buffer too short ({} < {})",
+            raw.len(),
+            N * N * N * 4
+        )));
+    }
+    let bgra = match dxgi {
+        87 | 91 => true,
+        28 | 29 => false,
+        _ => {
+            return Err(Error::Unsupported(format!(
+                "unsupported Gen 4 3D LUT DXGI format {dxgi}"
+            )))
+        }
+    };
+    let mut rgba = vec![0u8; 256 * 16 * 4];
+    for g in 0..N {
+        for b in 0..N {
+            for r in 0..N {
+                let src = (b * 256 + g * 16 + r) * 4;
+                let dst = (g * 256 + b * 16 + r) * 4;
+                let (rr, gg, bb) = if bgra {
+                    (raw[src + 2], raw[src + 1], raw[src])
+                } else {
+                    (raw[src], raw[src + 1], raw[src + 2])
+                };
+                rgba[dst] = rr;
+                rgba[dst + 1] = gg;
+                rgba[dst + 2] = bb;
+                rgba[dst + 3] = 255;
+            }
+        }
+    }
+    Ok(Image {
+        width: 256,
+        height: 16,
+        rgba,
+    })
+}
+
+/// Decode a Gen 4 16x16x16 3D color-grading LUT bitmap into UE5's `256x16` RGBA8 strip.
+pub fn decode_3d_lut_strip(
+    cache: &mut Cache,
+    bitm_datum: u32,
+    submap_index: usize,
+) -> Result<Image, Error> {
+    let (res_idx, interop) = inspect_interop(cache, bitm_datum, submap_index)?;
+    if interop.width != 16 || interop.height != 16 || interop.depth != 16 {
+        return Err(Error::Format(format!(
+            "Gen 4 bitm {bitm_datum:#x}[{submap_index}] is {}x{}x{}, expected 16x16x16 LUT",
+            interop.width, interop.height, interop.depth
+        )));
+    }
+    let tier_off = select_top_mip_tier(&interop, bitm_datum, submap_index)?;
+    let raw = cache
+        .read_resource_data(res_idx, tier_off)?
+        .ok_or_else(|| {
+            Error::Format(format!(
+                "Gen 4 bitm {bitm_datum:#x}[{submap_index}] tier @{tier_off:#x} has no fixup"
+            ))
+        })?;
+    unfold_3d_lut_strip(&raw, interop.dxgi_format)
+}
+
 /// Decode the highest-resolution available mip of `bitm_datum[submap_index]` to RGBA8.
 ///
 /// Only the tier holding the top mip (`tertiary` > `secondary` > `primary`) is
@@ -140,33 +275,60 @@ pub fn decode_top_mip(
     bitm_datum: u32,
     submap_index: usize,
 ) -> Result<Image, Error> {
+    decode_top_mip_with_meta(cache, bitm_datum, submap_index).map(|(img, _, _)| img)
+}
+
+/// Decode all 6 cubemap faces of `bitm_datum[submap_index]` in D3D11 order
+/// (`+X, -X, +Y, -Y, +Z, -Z`), together with `(curve, dxgi_format)`.
+pub fn decode_cubemap_top_mip(
+    cache: &mut Cache,
+    bitm_datum: u32,
+    submap_index: usize,
+) -> Result<([Image; 6], u8, u32), Error> {
+    let subs = submaps(&cache.map, bitm_datum)?;
+    let sub = subs.get(submap_index).ok_or_else(|| {
+        Error::Format(format!(
+            "Gen 4 bitm {bitm_datum:#x} has no submap {submap_index}"
+        ))
+    })?;
+    let curve = sub.curve;
     let (res_idx, interop) = inspect_interop(cache, bitm_datum, submap_index)?;
     let w = u32::from(interop.width);
     let h = u32::from(interop.height);
     if w == 0 || h == 0 || w > MAX_TEXTURE_DIM || h > MAX_TEXTURE_DIM {
         return Err(Error::Format(format!(
-            "invalid Gen 4 bitmap dimensions {w}x{h}"
+            "invalid Gen 4 cubemap dimensions {w}x{h}"
         )));
     }
-    let tier_off = if interop.tertiary_size > 0 {
-        0x28
-    } else if interop.secondary_size > 0 {
-        0x14
-    } else if interop.primary_size > 0 {
-        0x00
-    } else {
+    if interop.kind != 2 && interop.depth != 6 && sub.depth != 6 {
         return Err(Error::Format(format!(
-            "Gen 4 bitm {bitm_datum:#x}[{submap_index}] has no populated mip tier"
+            "Gen 4 bitm {bitm_datum:#x}[{submap_index}] is not a cubemap (kind={}, depth={})",
+            interop.kind, interop.depth
         )));
-    };
-    let raw = cache
-        .read_resource_data(res_idx, tier_off)?
-        .ok_or_else(|| {
-            Error::Format(format!(
-                "Gen 4 bitm {bitm_datum:#x}[{submap_index}] tier @{tier_off:#x} has no fixup"
-            ))
-        })?;
-    decode_dxgi(&raw, w, h, interop.dxgi_format)
+    }
+    let tiers = [
+        (0x28usize, interop.tertiary_size),
+        (0x14usize, interop.secondary_size),
+        (0x00usize, interop.primary_size),
+    ];
+    let mut last_err: Option<Error> = None;
+    for (tier_off, size) in tiers {
+        if size == 0 {
+            continue;
+        }
+        let Ok(Some(raw)) = cache.read_resource_data(res_idx, tier_off) else {
+            continue;
+        };
+        match decode_dxgi_cubemap_faces(&raw, w, h, interop.dxgi_format) {
+            Ok(faces) => return Ok((faces, curve, interop.dxgi_format)),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        Error::Format(format!(
+            "Gen 4 bitm {bitm_datum:#x}[{submap_index}] has no decodable cubemap tier"
+        ))
+    }))
 }
 
 /// Whether `h4::bitmap::decode_dxgi` decodes this DXGI format id.
@@ -199,4 +361,44 @@ pub fn decode_dxgi(raw: &[u8], w: u32, h: u32, dxgi: u32) -> Result<Image, Error
         }
         err => err,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn srgb_dxgi_formats_match_d3d11_srgb_ids() {
+        assert!(is_srgb_dxgi(72)); // BC1_UNORM_SRGB
+        assert!(is_srgb_dxgi(78)); // BC3_UNORM_SRGB
+        assert!(is_srgb_dxgi(99)); // BC7_UNORM_SRGB
+        assert!(!is_srgb_dxgi(71)); // BC1_UNORM (linear)
+        assert!(!is_srgb_dxgi(77)); // BC3_UNORM (linear)
+        assert!(!is_srgb_dxgi(87)); // B8G8R8A8_UNORM (linear)
+        assert_eq!(CURVE_LINEAR, 3);
+    }
+
+    #[test]
+    fn unfold_3d_lut_strip_maps_bgra8_axes_into_256x16_ue5_strip() {
+        let mut raw = vec![0u8; 16 * 16 * 16 * 4];
+        let set_vox = |buf: &mut [u8], r: usize, g: usize, b: usize, px: [u8; 4]| {
+            let i = (b * 256 + g * 16 + r) * 4;
+            buf[i..i + 4].copy_from_slice(&px);
+        };
+        // DXGI 87 (BGRA8): [B, G, R, A]
+        set_vox(&mut raw, 15, 0, 0, [0, 0, 254, 76]);
+        set_vox(&mut raw, 0, 15, 0, [0, 254, 0, 149]);
+        set_vox(&mut raw, 0, 0, 15, [254, 0, 0, 29]);
+
+        let img = unfold_3d_lut_strip(&raw, 87).expect("unfold BGRA8 LUT");
+        assert_eq!(img.width, 256);
+        assert_eq!(img.height, 16);
+        let px_at = |x: usize, y: usize| -> [u8; 4] {
+            let i = (y * 256 + x) * 4;
+            img.rgba[i..i + 4].try_into().unwrap()
+        };
+        assert_eq!(px_at(15, 0), [254, 0, 0, 255]);
+        assert_eq!(px_at(0, 15), [0, 254, 0, 255]);
+        assert_eq!(px_at(240, 0), [0, 0, 254, 255]);
+    }
 }

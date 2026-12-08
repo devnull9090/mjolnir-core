@@ -1099,11 +1099,14 @@ local function runtimeMaterial(world, spec, name, target)
             end
         end
     end
+    local skyExplicit = type(spec.scalars) == "table" and spec.scalars.ShadowStrength ~= nil
     if TerrainLights.on then
         mid:SetScalarParameterValue(FName("DynamicAlbedo"), TerrainLights.albedo)
         mid:SetScalarParameterValue(FName("SunVisBake"), TerrainLights.proxy and 1.0 or 0.0)
         if TerrainLights.margin then mid:SetScalarParameterValue(FName("BakeMargin"), TerrainLights.margin) end
-        mid:SetScalarParameterValue(FName("UnrealLit"), TerrainLights.unreal and 1.0 or 0.0)
+        if not (skyExplicit and tonumber(spec.scalars.ShadowStrength) == 0) then
+            mid:SetScalarParameterValue(FName("UnrealLit"), TerrainLights.unreal and 1.0 or 0.0)
+        end
         for param, v in pairs(TerrainLights.params or {}) do mid:SetScalarParameterValue(FName(param), v) end
     end
     for _, param in ipairs(missing) do
@@ -1165,8 +1168,12 @@ local function runtimeMaterial(world, spec, name, target)
         -- divides the camera's exposure out of its colour before it works
         -- the share out, so the scene's light scale goes in as well.
         mid:SetScalarParameterValue(FName("SunIlluminance"), sunIlluminance(sun))
-        Current.sunMids[#Current.sunMids + 1] = mid
-        mid:SetScalarParameterValue(FName("ShadowStrength"), sun.shadow_strength or 0.9)
+        if type(spec.scalars) == "table" and spec.scalars.ShadowStrength ~= nil then
+            mid:SetScalarParameterValue(FName("ShadowStrength"), spec.scalars.ShadowStrength)
+        else
+            Current.sunMids[#Current.sunMids + 1] = mid
+            mid:SetScalarParameterValue(FName("ShadowStrength"), sun.shadow_strength or 0.9)
+        end
         local levels = lightmapSun()
         if levels then
             mid:SetVectorParameterValue(FName("LightmapSun"), { R = levels[1], G = levels[2], B = 0, A = 0 })
@@ -2098,6 +2105,7 @@ local function spawnEnvironment(world)
             -- Only what passes it blooms (Halo 3 maps: its display's knee in
             -- the exposed frame); left at -1, the whole frame does.
             set("bloom_threshold", "BloomThreshold", post.bloom_threshold)
+            pcall(function() set("bloom_size_scale", "BloomSizeScale", post.bloom_size_scale) end)
             set("vignette", "VignetteIntensity", post.vignette)
             -- Rougher surfaces reflect from the radiance cache, not traced
             -- rays (docs/level_format.md); a level of glossy metal saves ms.
@@ -2135,6 +2143,9 @@ local function spawnEnvironment(world)
                 if lut then
                     set("color_grading_lut", "ColorGradingLUT", lut)
                     set("color_grading_lut", "ColorGradingIntensity", 1.0)
+                    Log("post color grading LUT applied: " .. post.color_grading_lut)
+                else
+                    Log("post color grading LUT missing: " .. post.color_grading_lut)
                 end
             end
             -- The CE masters write ambient occlusion 0 (they hold their own
@@ -3164,8 +3175,8 @@ local function ceWaterSlots()
     local isOcean = (WaterOverride.style or waterEnv().style) == "ocean"
     local function isWaterfallSlot(entry)
         if type(entry.vectors) == "table" and type(entry.vectors.H3WaterFlags) == "table"
-            and tonumber(entry.vectors.H3WaterFlags[2]) == 1 then
-            return true
+            and entry.vectors.H3WaterFlags[2] ~= nil then
+            return tonumber(entry.vectors.H3WaterFlags[2]) == 1
         end
         for _, tex in pairs(type(entry.textures) == "table" and entry.textures or {}) do
             if type(tex) == "string" and tex:lower():find("waterfall", 1, true) then
@@ -6669,12 +6680,39 @@ local function watch()
     every(250, "anims", function() if Teams.Anims and Current.furnished then Teams.Anims.tick(os.clock()) end end)
     every(500, "clusters", function() if Teams.Clusters then Teams.Clusters.tick() end end)
     every(500, "zonesets", function()
+        local modRef = rawget(_G, "ModRef")
         if Teams.ZoneSets and Current.level then
             if Teams.ZoneSets._initLevel ~= Current.level then
                 Teams.ZoneSets._initLevel = Current.level
                 pcall(Teams.ZoneSets.init, Current.level, { Log = Log, getWorld = getWorld, getPawn = getPawn })
             end
+            if modRef then
+                local okReq, req = pcall(function() return modRef:GetSharedVariable("MJOLNIR.zonesets.activate") end)
+                if okReq and type(req) == "string" and req ~= "" then
+                    pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets.activate", "") end)
+                    local num = tonumber(req)
+                    pcall(Teams.ZoneSets.activate, num or req)
+                end
+            end
             pcall(Teams.ZoneSets.tick)
+            if modRef and type(Teams.ZoneSets.state) == "function" then
+                local okSt, st = pcall(Teams.ZoneSets.state)
+                if okSt and type(st) == "table" then
+                    local bsps = {}
+                    for _, b in ipairs(st.activeBsps or {}) do
+                        bsps[#bsps + 1] = tostring(math.floor(tonumber(b) or 0))
+                    end
+                    local az = (type(st.activeZone) == "number") and tostring(math.floor(st.activeZone)) or "null"
+                    local encoded = string.format(
+                        '{"initialized":%s,"active_zone":%s,"active_bsps":[%s],"transitions":%d}',
+                        st.initialized and "true" or "false", az, table.concat(bsps, ","),
+                        math.floor(tonumber(st.transitions) or 0)
+                    )
+                    pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", encoded) end)
+                end
+            end
+        elseif modRef then
+            pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", "") end)
         end
     end)
     every(33, "cinematics", function() if Teams.Cinematics then pcall(Teams.Cinematics.tick, 0.033) end end)

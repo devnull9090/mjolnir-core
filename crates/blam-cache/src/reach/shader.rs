@@ -80,6 +80,16 @@ pub struct ReachGlassHoloInfo {
     pub warp_map: Option<String>,
     pub noise_map_a: Option<String>,
     pub noise_map_b: Option<String>,
+    pub base_xform: Option<[f32; 4]>,
+    pub detail_xform: Option<[f32; 4]>,
+    pub bump_xform: Option<[f32; 4]>,
+    pub self_illum_xform: Option<[f32; 4]>,
+    pub overlay_xform: Option<[f32; 4]>,
+    pub overlay_detail_xform: Option<[f32; 4]>,
+    pub mask_xform: Option<[f32; 4]>,
+    pub warp_xform: Option<[f32; 4]>,
+    pub noise_a_xform: Option<[f32; 4]>,
+    pub noise_b_xform: Option<[f32; 4]>,
     pub self_illum_mode: Option<String>,
     pub overlay_mode: Option<String>,
     pub alpha_blend_source: Option<String>,
@@ -278,15 +288,21 @@ fn build_glass_holo(
         return None;
     }
 
-    let tex_any = |param: &str| -> Option<String> {
+    let tex_any_bind = |param: &str| -> Option<&ReachTextureBinding> {
         textures
             .iter()
             .find(|t| t.parameter == param && !t.bitmap_path.is_empty())
-            .map(|t| t.bitmap_path.clone())
     };
-    let tex_real = |param: &str| -> Option<String> {
-        tex_any(param).filter(|p| !is_default_standin(p))
+    let tex_real_bind = |param: &str| -> Option<&ReachTextureBinding> {
+        tex_any_bind(param).filter(|t| !is_default_standin(&t.bitmap_path))
     };
+    let pick = |b: Option<&ReachTextureBinding>| -> (Option<String>, Option<[f32; 4]>) {
+        match b {
+            Some(t) => (Some(t.bitmap_path.clone()), Some(t.xform)),
+            None => (None, None),
+        }
+    };
+    let tex_any = |param: &str| -> Option<String> { tex_any_bind(param).map(|t| t.bitmap_path.clone()) };
     let k1 = |name: &str, default: f32| -> f32 {
         constants
             .get(name)
@@ -298,23 +314,29 @@ fn build_glass_holo(
         constants.get(name).copied().unwrap_or(default)
     };
 
-    let base_map = tex_real("base_map")
-        .or_else(|| tex_real("albedo_map"))
-        .or_else(|| (!is_holo).then(|| tex_any("base_map")).flatten());
-    let detail_map = tex_real("detail_map");
+    let (base_map, base_xform) = pick(
+        tex_real_bind("base_map")
+            .or_else(|| tex_real_bind("albedo_map"))
+            .or_else(|| (!is_holo).then(|| tex_any_bind("base_map")).flatten()),
+    );
+    let (detail_map, detail_xform) = pick(tex_real_bind("detail_map"));
     let reflection_map = tex_any("environment_map").or_else(|| tex_any("reflection_map"));
-    let bump_map = tex_real("bump_map");
-    let bump_detail_map = tex_real("bump_detail_map");
-    let self_illum_map = tex_any("self_illum_map").or_else(|| tex_any("emissive_map"));
-    let overlay_map = tex_real("overlay_map");
-    let overlay_detail_map = tex_real("overlay_detail_map");
-    let mask_map = tex_real("alpha_mask_map")
-        .or_else(|| tex_real("opacity_texture"))
-        .or_else(|| tex_real("overlay_multiply_map"))
-        .or_else(|| tex_real("mask_map"));
-    let warp_map = tex_real("warp_map");
-    let noise_map_a = tex_any("noise_map_a");
-    let noise_map_b = tex_any("noise_map_b");
+    let (bump_map, bump_xform) = pick(tex_real_bind("bump_map"));
+    let bump_detail_map = tex_real_bind("bump_detail_map").map(|t| t.bitmap_path.clone());
+    let (self_illum_map, self_illum_xform) = pick(
+        tex_any_bind("self_illum_map").or_else(|| tex_any_bind("emissive_map")),
+    );
+    let (overlay_map, overlay_xform) = pick(tex_real_bind("overlay_map"));
+    let (overlay_detail_map, overlay_detail_xform) = pick(tex_real_bind("overlay_detail_map"));
+    let (mask_map, mask_xform) = pick(
+        tex_real_bind("alpha_mask_map")
+            .or_else(|| tex_real_bind("opacity_texture"))
+            .or_else(|| tex_real_bind("overlay_multiply_map"))
+            .or_else(|| tex_real_bind("mask_map")),
+    );
+    let (warp_map, warp_xform) = pick(tex_real_bind("warp_map"));
+    let (noise_map_a, noise_a_xform) = pick(tex_any_bind("noise_map_a"));
+    let (noise_map_b, noise_b_xform) = pick(tex_any_bind("noise_map_b"));
 
     let albedo_color = k4("albedo_color", [1.0, 1.0, 1.0, 1.0]);
     let self_illum_color = k4("self_illum_color", albedo_color);
@@ -425,6 +447,16 @@ fn build_glass_holo(
         warp_map,
         noise_map_a,
         noise_map_b,
+        base_xform,
+        detail_xform,
+        bump_xform,
+        self_illum_xform,
+        overlay_xform,
+        overlay_detail_xform,
+        mask_xform,
+        warp_xform,
+        noise_a_xform,
+        noise_b_xform,
         self_illum_mode: options.get("self_illumination").cloned(),
         overlay_mode: options.get("overlay").cloned(),
         alpha_blend_source: options.get("alpha_blend_source").cloned(),
@@ -495,7 +527,7 @@ pub fn extract_dual_vmf_metadata(
     let has_atlases = intensity_bitmap.is_some() || direction_bitmap.is_some();
     let is_lightmapped_group = matches!(
         group.name().as_str(),
-        "rmsh" | "rmtr" | "rmcs" | "rmd " | "rmw "
+        "rmsh" | "rmtr" | "rmcs" | "rmd" | "rmw"
     );
     let low_path = tag_path.to_ascii_lowercase();
     let is_sky = low_path.contains("\\sky") || low_path.contains("/sky");
@@ -1012,6 +1044,9 @@ mod tests {
         assert_eq!(gh_gl.detail_map.as_deref(), Some("levels\\m20\\bitmaps\\glass_det"));
         assert_eq!(gh_gl.reflection_map.as_deref(), Some("levels\\m20\\bitmaps\\atrium_cube"));
         assert_eq!(gh_gl.bump_map.as_deref(), Some("levels\\m20\\bitmaps\\glass_bump"));
+        assert!(gh_gl.base_xform.is_some());
+        assert!(gh_gl.detail_xform.is_some());
+        assert!(gh_gl.bump_xform.is_some());
 
         let hg = read_shader(&cache, datum_of(5)).expect("read rmhg");
         let gh_hg = hg.glass_holo.expect("rmhg glass_holo");
@@ -1025,6 +1060,28 @@ mod tests {
         assert_eq!(gh_hg.self_illum_map.as_deref(), Some("levels\\m20\\bitmaps\\holo_illum"));
         assert_eq!(gh_hg.overlay_map.as_deref(), Some("levels\\m20\\bitmaps\\scanline"));
         assert_eq!(gh_hg.mask_map.as_deref(), Some("levels\\m20\\bitmaps\\holo_mask"));
+        assert!(gh_hg.self_illum_xform.is_some());
+        assert!(gh_hg.overlay_xform.is_some());
+        assert!(gh_hg.mask_xform.is_some());
+
+        // Trimmed group names `"rmw"` and `"rmd"` are recognized by `extract_dual_vmf_metadata`.
+        let opts = BTreeMap::new();
+        let rmw_vmf = extract_dual_vmf_metadata(
+            &cache,
+            Group::new(b"rmw "),
+            "levels\\m20\\shaders\\water\\fountain",
+            1,
+            &opts,
+        );
+        assert!(rmw_vmf.enabled);
+        let rmd_vmf = extract_dual_vmf_metadata(
+            &cache,
+            Group::new(b"rmd "),
+            "levels\\m20\\shaders\\decal_a",
+            1,
+            &opts,
+        );
+        assert!(rmd_vmf.enabled);
     }
 
     #[test]

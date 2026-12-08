@@ -279,20 +279,42 @@ end
 
 local function streamBspUe4ss(bspIdx, load, graph, ctx)
     local bsp = getBsp(bspIdx, graph)
-    local meshPath = bsp and bsp.world_mesh or nil
-    if type(meshPath) ~= "string" or meshPath == "" then return end
-    if type(ctx) ~= "table" or type(ctx.getWorld) ~= "function" then return end
-    pcall(function()
-        if type(StaticFindObject) ~= "function" or type(FName) ~= "function" then return end
-        local world = ctx.getWorld()
-        local gs = StaticFindObject("/Script/Engine.Default__GameplayStatics")
-        if not (isValidUeObj(world) and isValidUeObj(gs)) then return end
-        if load then
-            gs:LoadStreamLevel(world, FName(meshPath), true, false, EMPTY_LATENT)
-        else
-            gs:UnloadStreamLevel(world, FName(meshPath), EMPTY_LATENT, false)
-        end
-    end)
+    if not bsp then return end
+    if type(ctx) == "table" and type(ctx.setBspVisible) == "function" then
+        pcall(ctx.setBspVisible, bspIdx, load == true, bsp)
+    end
+    local meshPath = bsp.world_mesh
+    if type(meshPath) == "string" and meshPath ~= "" then
+        if type(ctx) ~= "table" or type(ctx.getWorld) ~= "function" then return end
+        pcall(function()
+            if type(StaticFindObject) ~= "function" or type(FName) ~= "function" then return end
+            local world = ctx.getWorld()
+            local gs = StaticFindObject("/Script/Engine.Default__GameplayStatics")
+            if not (isValidUeObj(world) and isValidUeObj(gs)) then return end
+            if load then
+                gs:LoadStreamLevel(world, FName(meshPath), true, false, EMPTY_LATENT)
+            else
+                gs:UnloadStreamLevel(world, FName(meshPath), EMPTY_LATENT, false)
+            end
+        end)
+        return
+    end
+    local decorMesh = bsp.decor_mesh
+    if type(decorMesh) == "string" and decorMesh ~= "" and type(FindAllOf) == "function" then
+        pcall(function()
+            local actors = FindAllOf("StaticMeshActor") or {}
+            for _, act in ipairs(actors) do
+                if isValidUeObj(act) and type(act.GetFullName) == "function" then
+                    local ok, full = pcall(function() return act:GetFullName() end)
+                    if ok and type(full) == "string" and full:find(decorMesh, 1, true) then
+                        if type(act.SetActorHiddenInGame) == "function" then
+                            act:SetActorHiddenInGame(not load)
+                        end
+                    end
+                end
+            end
+        end)
+    end
 end
 
 --- Returns a snapshot of the active streaming state.

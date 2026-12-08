@@ -98,6 +98,8 @@ def main():
     ap.add_argument("--cell", type=float, default=2000.0, help="cell size, cm")
     ap.add_argument("--outer-cell", type=float, default=0.0,
                     help="coarser cell size (cm) outside the playable arena box (0 = uniform --cell)")
+    ap.add_argument("--max-outer-cells", type=int, default=32,
+                    help="cap occupied outer-backdrop cells by adaptively coarsening --outer-cell (0 = uncapped)")
     ap.add_argument("--focus-margin", type=float, default=4500.0,
                     help="cm margin around playable starts/vehicles/weapons for --cell when --outer-cell > 0")
     ap.add_argument("--offset", default="0,0,0", help="Unreal cm offset x,y,z added to vertex positions")
@@ -158,11 +160,20 @@ def main():
     centre = pos.mean(1)
     focus = playable_focus_box(level, a.focus_margin) if a.outer_cell > 0 else None
     inner_xy = np.floor(centre[:, :2] / a.cell).astype(np.int64)
+    eff_outer = a.outer_cell
     if focus is not None:
         x0, y0, x1, y1 = focus
         inside = ((centre[:, 0] >= x0) & (centre[:, 0] <= x1)
                   & (centre[:, 1] >= y0) & (centre[:, 1] <= y1))
-        outer_xy = np.floor(centre[:, :2] / a.outer_cell).astype(np.int64)
+        if (~inside).any() and a.max_outer_cells > 0:
+            eff_outer = max(float(a.outer_cell), float(a.cell))
+            outer_pts = centre[~inside, :2]
+            while eff_outer < 1e9:
+                outer_cells = np.floor(outer_pts / eff_outer).astype(np.int64)
+                if len(set(map(tuple, outer_cells.tolist()))) <= a.max_outer_cells:
+                    break
+                eff_outer *= 2.0
+        outer_xy = np.floor(centre[:, :2] / eff_outer).astype(np.int64)
         keys = [(0, int(inner_xy[i, 0]), int(inner_xy[i, 1])) if inside[i]
                 else (1, int(outer_xy[i, 0]), int(outer_xy[i, 1]))
                 for i in range(len(centre))]
@@ -211,7 +222,7 @@ def main():
         specs.append(f"{name}={path}")
     for s in specs:
         print(s)
-    outer_note = f" + outer {a.outer_cell:g} cm" if focus is not None else ""
+    outer_note = f" + outer {eff_outer:g} cm" if focus is not None else ""
     print(f"{len(slot)} triangle(s) from {len(keep)} slot(s) in {len(specs)} cell mesh(es) of {a.cell:g} cm{outer_note}",
           file=sys.stderr)
 

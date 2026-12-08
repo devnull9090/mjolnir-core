@@ -418,6 +418,86 @@ impl MpScenarioSummary {
         }
         out
     }
+
+    /// Emit CE-compatible `netgame_flags` for teleporters plus Megalo/Forge
+    /// multiplayer objectives (`CtfFlag`, `OddballSpawn`, 4-corner `HillFlag`,
+    /// and ordered `RaceTrack`), setting both `"team"` (`gen_ce_level.py`
+    /// objective contract) and `"team_index"`.
+    pub fn all_netgame_flags(&self) -> Vec<Value> {
+        let mut out = self.teleporter_netgame_flags();
+        let make_flag = |ty: &str, p: &MpPlacementProps, team: u16, pos: [f32; 3]| {
+            json!({
+                "type": ty,
+                "pos": pos,
+                "facing": p.rot[0],
+                "team": team,
+                "team_index": team,
+                "source": p.asset,
+                "mp_filter": p.to_mp_filter_json(),
+            })
+        };
+
+        for team in [0u16, 1u16] {
+            let chosen = self
+                .placements
+                .iter()
+                .find(|p| p.role == "flag" && p.team == team)
+                .or_else(|| {
+                    self.placements
+                        .iter()
+                        .find(|p| p.role == "flag_return" && p.team == team)
+                });
+            if let Some(p) = chosen {
+                out.push(make_flag("CtfFlag", p, team, p.pos));
+            }
+        }
+
+        for p in &self.placements {
+            if p.role == "oddball" {
+                out.push(make_flag("OddballSpawn", p, p.team, p.pos));
+            }
+        }
+
+        let mut hill_idx = 0u16;
+        for p in &self.placements {
+            if p.role != "hill" {
+                continue;
+            }
+            if hill_idx >= 8 {
+                break;
+            }
+            let hw = if p.area_extents[0].is_finite() && p.area_extents[0] > 0.1 {
+                p.area_extents[0]
+            } else {
+                1.5
+            };
+            let hl = if p.area_extents[1].is_finite() && p.area_extents[1] > 0.1 {
+                p.area_extents[1]
+            } else {
+                hw
+            };
+            let (s, c) = p.rot[0].sin_cos();
+            for &(lx, ly) in &[(hw, hl), (-hw, hl), (-hw, -hl), (hw, -hl)] {
+                let corner = [p.pos[0] + lx * c - ly * s, p.pos[1] + lx * s + ly * c, p.pos[2]];
+                out.push(make_flag("HillFlag", p, hill_idx, corner));
+            }
+            hill_idx += 1;
+        }
+
+        let mut race_pts: Vec<(i8, usize, &MpPlacementProps)> = self
+            .placements
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.role == "race")
+            .map(|(idx, p)| (p.spawn_order, idx, p))
+            .collect();
+        race_pts.sort_by_key(|&(order, idx, _)| (order, idx));
+        for (i, &(_, _, p)) in race_pts.iter().enumerate() {
+            out.push(make_flag("RaceTrack", p, i as u16, p.pos));
+        }
+
+        out
+    }
 }
 
 fn u8_at(b: &[u8], off: usize) -> Option<u8> {
@@ -502,6 +582,9 @@ fn role_from_megalo_labels(labels: &[String]) -> Option<&'static str> {
         }
         if low == "vip_zone" || low == "vip_goal" {
             return Some("vip");
+        }
+        if low == "race_flag" || low == "race_checkpoint" {
+            return Some("race");
         }
     }
     None
@@ -1052,5 +1135,60 @@ mod tests {
         assert!(!pairs.iter().find(|p| p.channel == 1).unwrap().valid);
         assert!(!pairs.iter().find(|p| p.channel == 2).unwrap().valid);
         assert_eq!(warnings.len(), 2);
+    }
+
+    #[test]
+    fn all_netgame_flags_emits_ctf_oddball_hill_race_and_teleporters() {
+        let mk = |role: &str, team: u16, pos: [f32; 3], spawn_order: i8, ch: Option<u8>| MpPlacementProps {
+            group: "bloc".into(),
+            asset: role.into(),
+            pos,
+            rot: [0.0, 0.0, 0.0],
+            scale: 1.0,
+            role: role.into(),
+            object_type: 19,
+            megalo_labels: vec![role.into()],
+            symmetry: 0,
+            game_flags: 0,
+            game_engine_flags: 0,
+            team,
+            teleporter_channel: ch,
+            teleporter_passability: 0,
+            spawn_order,
+            min_count: 0,
+            max_count: 0,
+            spawn_flags: 0,
+            spawn_time: 0,
+            abandon_time: 0,
+            area_shape: "box".into(),
+            area_extents: [2.0, 3.0, 1.0, 0.0],
+            location_name: None,
+        };
+        let summary = summarize(vec![
+            mk("two_way", 8, [0.0, 0.0, 0.0], 0, Some(0)),
+            mk("flag", 0, [10.0, 0.0, 0.0], 0, None),
+            mk("flag_return", 1, [-10.0, 0.0, 0.0], 0, None),
+            mk("oddball", 8, [0.0, 5.0, 0.0], 0, None),
+            mk("hill", 8, [1.0, 2.0, 0.0], 0, None),
+            mk("race", 8, [20.0, 0.0, 0.0], 2, None),
+            mk("race", 8, [15.0, 0.0, 0.0], 1, None),
+        ]);
+        let flags = summary.all_netgame_flags();
+        let count_ty = |t: &str| flags.iter().filter(|f| f["type"].as_str() == Some(t)).count();
+        assert_eq!(count_ty("TeleportFrom"), 1);
+        assert_eq!(count_ty("TeleportTo"), 1);
+        assert_eq!(count_ty("CtfFlag"), 2);
+        assert_eq!(count_ty("OddballSpawn"), 1);
+        assert_eq!(count_ty("HillFlag"), 4);
+        assert_eq!(count_ty("RaceTrack"), 2);
+        let ctf_teams: Vec<u64> = flags
+            .iter()
+            .filter(|f| f["type"].as_str() == Some("CtfFlag"))
+            .map(|f| f["team"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ctf_teams, vec![0, 1]);
+        let first_race = flags.iter().find(|f| f["type"].as_str() == Some("RaceTrack")).unwrap();
+        assert_eq!(first_race["pos"][0].as_f64().unwrap(), 15.0);
+        assert_eq!(first_race["team"].as_u64().unwrap(), 0);
     }
 }

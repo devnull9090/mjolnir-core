@@ -126,6 +126,8 @@ pub struct LiveActorSnapshot {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LiveMachineSnapshot {
     pub handle: u32,
+    #[serde(default)]
+    pub name: String,
     pub tag_handle: u32,
     pub position_wu: [f32; 3],
     pub device_position: f32,
@@ -133,6 +135,16 @@ pub struct LiveMachineSnapshot {
     pub power: f32,
     pub phase_secs: f32,
     pub current_angle_deg: f32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LiveZoneSetSnapshot {
+    pub initialized: bool,
+    pub active_zone: Option<u32>,
+    #[serde(default)]
+    pub active_bsps: Vec<u32>,
+    #[serde(default)]
+    pub transitions: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -153,6 +165,8 @@ pub struct LiveWorldSnapshot {
     pub actors: Vec<LiveActorSnapshot>,
     pub machines: Vec<LiveMachineSnapshot>,
     pub triggers: Vec<LiveTriggerSnapshot>,
+    #[serde(default)]
+    pub zone_sets: Option<LiveZoneSetSnapshot>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -250,6 +264,7 @@ pub fn export_sim_snapshot(world: &SimulationWorld, origin_wu: [f32; 3]) -> Live
                 .unwrap_or((0.0, 0.0));
             machines.push(LiveMachineSnapshot {
                 handle: handle.0,
+                name: format!("{}_{}", class_slug(obj.class), handle.0),
                 tag_handle: obj.tag_handle,
                 position_wu: clean_vec3(obj.position),
                 device_position: dev_pos,
@@ -307,6 +322,7 @@ pub fn export_sim_snapshot(world: &SimulationWorld, origin_wu: [f32; 3]) -> Live
         actors,
         machines,
         triggers,
+        zone_sets: None,
     }
 }
 
@@ -374,12 +390,17 @@ pub fn compare_world_snapshot(
 
     for live_m in &live.machines {
         report.checked_machines += 1;
+        let machine_label = if live_m.name.is_empty() {
+            "machine".to_string()
+        } else {
+            live_m.name.clone()
+        };
         let Some(sim_m) = sim_machines.get(&live_m.handle) else {
             report.within_tolerance = false;
             report.drifts.push(EntityDrift {
                 kind: "machine".to_string(),
                 handle: live_m.handle,
-                name: "machine".to_string(),
+                name: machine_label,
                 position_delta_wu: 0.0,
                 yaw_delta_deg: 0.0,
                 machine_delta: 0.0,
@@ -397,7 +418,7 @@ pub fn compare_world_snapshot(
             report.drifts.push(EntityDrift {
                 kind: "machine".to_string(),
                 handle: live_m.handle,
-                name: "machine".to_string(),
+                name: machine_label,
                 position_delta_wu: 0.0,
                 yaw_delta_deg: angle_delta,
                 machine_delta: m_delta,
@@ -617,5 +638,36 @@ mod tests {
         let post_snap = export_sim_snapshot(&world, [0.0, 0.0, 0.0]);
         let reconciled = compare_world_snapshot(&post_snap, &live_snap, &tol);
         assert!(reconciled.within_tolerance);
+
+        // Machine labels & zone-set snapshot state propagate into drift reports.
+        let labeled_snap = LiveWorldSnapshot {
+            tick: 0,
+            engine_profile: "campaign_evolved".to_string(),
+            origin_wu: [0.0, 0.0, 0.0],
+            actors: Vec::new(),
+            machines: vec![LiveMachineSnapshot {
+                handle: 99,
+                name: "BP_LST_Machine0_C".to_string(),
+                tag_handle: 0,
+                position_wu: [1.0, 2.0, 3.0],
+                device_position: 0.5,
+                target_position: 0.5,
+                power: 1.0,
+                phase_secs: 0.0,
+                current_angle_deg: 90.0,
+            }],
+            triggers: Vec::new(),
+            zone_sets: Some(LiveZoneSetSnapshot {
+                initialized: true,
+                active_zone: Some(0),
+                active_bsps: vec![0, 1],
+                transitions: 1,
+            }),
+        };
+        let drift = compare_world_snapshot(&sim_snap, &labeled_snap, &tol);
+        assert_eq!(drift.drifts[0].name, "BP_LST_Machine0_C");
+        let zs = labeled_snap.zone_sets.as_ref().unwrap();
+        assert!(zs.initialized);
+        assert_eq!(zs.active_bsps, vec![0, 1]);
     }
 }

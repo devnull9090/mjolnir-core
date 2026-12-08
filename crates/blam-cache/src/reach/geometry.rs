@@ -245,14 +245,42 @@ pub(crate) fn decode_vertex_buffer(
                     [clean_f(lerp(raw_uv[0], b.uv[0])), clean_f(lerp(raw_uv[1], b.uv[1]))],
                 )
             }
+            (24, s) if s >= 32 => {
+                let b = bounds.ok_or_else(|| {
+                    Error::Format("compressed decorator mesh (decl=24) has no compression bounds".into())
+                })?;
+                let raw_p = [clean_f(f32_le(v, 0)), clean_f(f32_le(v, 4)), clean_f(f32_le(v, 8))];
+                let raw_uv = [clean_f(f32_le(v, 12)), clean_f(f32_le(v, 16))];
+                (
+                    std::array::from_fn(|k| clean_f(lerp(raw_p[k], b.position[k]))),
+                    [clean_f(lerp(raw_uv[0], b.uv[0])), clean_f(lerp(raw_uv[1], b.uv[1]))],
+                )
+            }
             (d, s) => {
                 return Err(Error::Unsupported(format!(
                     "vertex declaration {d} (stride {s}) is not decoded"
                 )));
             }
         };
-        let (normal, _) = snorm16_dir(v, 20);
-        let (tangent, handed) = snorm16_dir(v, 28);
+        let (normal, _) = if decl == 24 {
+            let nx = clean_f(f32_le(v, 20));
+            let ny = clean_f(f32_le(v, 24));
+            let nz = clean_f(f32_le(v, 28));
+            let l = (nx * nx + ny * ny + nz * nz).sqrt();
+            let n = if l < 1e-6 { [0.0, 0.0, 1.0] } else { [nx / l, ny / l, nz / l] };
+            (n, 1.0)
+        } else {
+            snorm16_dir(v, 20)
+        };
+        let (tangent, handed) = if stride >= 36 {
+            snorm16_dir(v, 28)
+        } else {
+            let axis = if normal[2].abs() < 0.99 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+            let t = cross(axis, normal);
+            let tl = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
+            let unit = if tl > 1e-6 { t.map(|c| c / tl) } else { [1.0, 0.0, 0.0] };
+            (unit, 1.0)
+        };
         let binormal = cross(normal, tangent).map(|c| c * handed);
         verts.push(Vertex { position, uv, normal, tangent, binormal });
     }
@@ -692,7 +720,26 @@ mod tests {
         assert_eq!(lm.len(), 1);
         assert!((lm[0][0] - 0.5).abs() < 1e-3 && (lm[0][1] - 1.0).abs() < 1e-3);
 
-        // 5. Undersized strides and missing compression bounds must be rejected cleanly.
+        // 5. decl=24 (Gen 4 decorator strip, 32 B): pos f32x3 + uv f32x2 + normal f32x3 (no tangent word)
+        let mut v24 = vec![0u8; 32];
+        v24[0..4].copy_from_slice(&0.5f32.to_le_bytes());
+        v24[4..8].copy_from_slice(&0.5f32.to_le_bytes());
+        v24[8..12].copy_from_slice(&0.5f32.to_le_bytes());
+        v24[12..16].copy_from_slice(&0.5f32.to_le_bytes());
+        v24[16..20].copy_from_slice(&0.25f32.to_le_bytes());
+        v24[20..24].copy_from_slice(&0.0f32.to_le_bytes());
+        v24[24..28].copy_from_slice(&0.0f32.to_le_bytes());
+        v24[28..32].copy_from_slice(&1.0f32.to_le_bytes());
+        let (verts24, _, _) = decode_vertex_buffer(24, 32, 1, &v24, Some(bounds)).unwrap();
+        assert_eq!(verts24.len(), 1);
+        assert!((verts24[0].position[0] - 0.0).abs() < 1e-3);
+        assert!((verts24[0].position[1] - 10.0).abs() < 1e-3);
+        assert!((verts24[0].position[2] - 0.0).abs() < 1e-3);
+        assert!((verts24[0].uv[0] - 1.0).abs() < 1e-4);
+        assert!((verts24[0].uv[1] - 1.0).abs() < 1e-4);
+        assert!((verts24[0].normal[2] - 1.0).abs() < 1e-4);
+
+        // 6. Undersized strides and missing compression bounds must be rejected cleanly.
         assert!(decode_vertex_buffer(3, 36, 1, &v2, Some(bounds)).is_err());
         assert!(decode_vertex_buffer(5, 36, 1, &v2, Some(bounds)).is_err());
         assert!(decode_vertex_buffer(2, 36, 1, &v2, None).is_err());

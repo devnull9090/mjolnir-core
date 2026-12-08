@@ -76,6 +76,17 @@ def accessor(g, buf, i):
     return out.astype(np.float64) if dtype == np.float32 else out.astype(np.uint32)
 
 
+def dominant_joint(g, buf, at):
+    """Return the dominant joint index per vertex using WEIGHTS_0 when present."""
+    if "JOINTS_0" not in at:
+        return None
+    j = accessor(g, buf, at["JOINTS_0"])
+    if "WEIGHTS_0" in at:
+        w = accessor(g, buf, at["WEIGHTS_0"])
+        return j[np.arange(len(j)), np.argmax(w, axis=1)]
+    return j[:, 0]
+
+
 def primitives(g, buf):
     """Every primitive of every mesh, with its node transform applied, as
     dicts of numpy arrays plus its material's name and extras."""
@@ -111,7 +122,7 @@ def primitives(g, buf):
                 "inc": accessor(g, buf, at["_INCIDENT"]) if "_INCIDENT" in at else None,
                 # The node each vertex hangs on most (a skinned model's bones
                 # are its nodes, by index), for machines' moving parts.
-                "joint": accessor(g, buf, at["JOINTS_0"])[:, 0] if "JOINTS_0" in at else None,
+                "joint": dominant_joint(g, buf, at),
                 # A Halo 2 model's rigid node per vertex (mjolnir cache stage:
                 # `_NODE`), for a moving machine's parts (--doors).
                 "node": accessor(g, buf, at["_NODE"])[:, 0].round().astype(int) if "_NODE" in at else None,
@@ -289,19 +300,24 @@ class Ground:
         tris, uvs, incs, pages, shaders = [], [], [], [], []
         for p in bsp_prims:
             halo = p["extras"].get("halo", {})
-            page = halo.get("lightmap_index")
-            if p["uv1"] is None or page is None or not halo.get("lightmap_texture"):
+            lm_tex = halo.get("lightmap_texture")
+            if p["uv1"] is None or halo.get("lightmap_index") is None or not lm_tex:
                 continue
             ix = p["idx"].reshape(-1, 3)
             tris.append(p["pos"][ix])
             uvs.append(p["uv1"][ix])
             incs.append(p["inc"][ix] if p["inc"] is not None else np.zeros((len(ix), 3, 3)))
-            pages += [page] * len(ix)
+            pages += [("name", lm_tex)] * len(ix)
             shaders += [halo.get("material")] * len(ix)
-        self.tris = np.concatenate(tris)
-        self.uvs = np.concatenate(uvs)
-        self.incs = np.concatenate(incs)
-        self.pages = np.array(pages)
+        if not tris:
+            self.tris = np.zeros((0, 3, 3), dtype=np.float64)
+            self.uvs = np.zeros((0, 3, 2), dtype=np.float64)
+            self.incs = np.zeros((0, 3, 3), dtype=np.float64)
+        else:
+            self.tris = np.concatenate(tris)
+            self.uvs = np.concatenate(uvs)
+            self.incs = np.concatenate(incs)
+        self.pages = pages
         self.shaders = shaders
 
     def below(self, point):
@@ -314,6 +330,8 @@ class Ground:
         """The highest BSP surface under `point` (glTF metres, y up): its
         lightmap page and uv, incident vector, unit normal and shader, or
         None."""
+        if not len(self.tris):
+            return None
         a, b, c = self.tris[:, 0], self.tris[:, 1], self.tris[:, 2]
         # Barycentric coordinates in the horizontal (x, z) plane.
         v0, v1 = b - a, c - a
@@ -345,7 +363,7 @@ class Ground:
         normal /= max(np.linalg.norm(normal), 1e-12)
         if normal[1] < 0:
             normal = -normal
-        return {"page": int(self.pages[i]), "uv": bary @ self.uvs[i], "inc": bary @ self.incs[i],
+        return {"page": self.pages[i], "uv": bary @ self.uvs[i], "inc": bary @ self.incs[i],
                 "normal": normal, "shader": self.shaders[i]}
 
 
@@ -398,15 +416,26 @@ H3_FLAT_PAGE = "h3_flat_light.png"  # one texel: the atlas's mean light
 H3_BOUNCE = 1.5
 
 
-def h3_probes(staging):
-    """A Halo 3 staging's atlas probes as (height, width, 5, 3) floats (four
-    linear spherical harmonic coefficients, then the dominant light's
+def h3_probes(staging, bsp_idx=0):
+    """A Halo 3 staging's atlas probes for `bsp_idx` as (height, width, 5, 3) floats
+    (four linear spherical harmonic coefficients, then the dominant light's
     colour; NaN where the atlas is unused), or None off Halo 3."""
-    path = os.path.join(staging, H3_ATLAS_PROBES)
+    name = H3_ATLAS_PROBES if bsp_idx == 0 else f"h3_lightmap_{bsp_idx}.probes"
+    path = os.path.join(staging, name)
     if not os.path.exists(path):
         return None
     wid, hgt = struct.unpack("<II", open(path, "rb").read(8))
     return np.memmap(path, dtype="<f4", mode="r", offset=8, shape=(hgt, wid, 5, 3))
+
+
+def h3_probes_map(staging, bsp_indices):
+    """Per-BSP lightmap-page -> probe grid mapping for all active BSPs, or None."""
+    out = {}
+    for bsp_idx in bsp_indices:
+        grid = h3_probes(staging, bsp_idx)
+        if grid is not None:
+            out[f"h3_lightmap_{bsp_idx}.png"] = grid
+    return out or None
 
 
 def h3_page_peak(e):
@@ -450,12 +479,13 @@ def h3_object_lighting(ground, probes, centre, radius, base_colour, page_name, t
     hit = ground.sample(centre + np.array([0.0, radius, 0.0]))
     if not hit:
         return flat(h3_page_light(texel_of(texel, H3_FLAT_PAGE), False), "mean")
-    name = page_name(hit["page"])
+    name = hit["page"][1] if isinstance(hit["page"], tuple) else page_name(hit["page"])
     u, v = float(hit["uv"][0]), float(hit["uv"][1])
     sh = None
-    if name == H3_ATLAS_PAGE and np.isfinite(u) and np.isfinite(v):
-        hgt, wid = probes.shape[:2]
-        sh = np.array(probes[min(hgt - 1, max(0, int(v * hgt))), min(wid - 1, max(0, int(u * wid)))], dtype=np.float64)
+    probe_grid = probes.get(name) if isinstance(probes, dict) else (probes if name == H3_ATLAS_PAGE else None)
+    if probe_grid is not None and np.isfinite(u) and np.isfinite(v):
+        hgt, wid = probe_grid.shape[:2]
+        sh = np.array(probe_grid[min(hgt - 1, max(0, int(v * hgt))), min(wid - 1, max(0, int(u * wid)))], dtype=np.float64)
     if sh is None or not np.isfinite(sh).all():
         return flat(h3_page_light(texel(hit["page"], hit["uv"]), name != H3_FLAT_PAGE), "page")
     # The probe's axes are Halo's: glTF (x, y, z) is Halo (x, -z, y).
@@ -576,10 +606,51 @@ def change_colors(entry):
     return out
 
 
+def active_bsp_indices(staging, override=None):
+    """Return active BSP indices to merge from `--bsps` or `zone_sets.json` initial zone set."""
+    bsp_dir = os.path.join(staging, "bsp")
+    if override:
+        indices = []
+        for tok in str(override).split(","):
+            tok = tok.strip()
+            if not tok:
+                continue
+            idx = int(tok)
+            if idx not in indices and os.path.exists(os.path.join(bsp_dir, f"bsp_{idx}.gltf")):
+                indices.append(idx)
+        return indices or ([0] if os.path.exists(os.path.join(bsp_dir, "bsp_0.gltf")) else [])
+
+    zs_path = os.path.join(staging, "zone_sets.json")
+    if os.path.exists(zs_path):
+        try:
+            doc = json.load(open(zs_path, encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = {}
+        sets = doc.get("zone_sets") or []
+        init_idx = doc.get("initial_zone_set", 0)
+        chosen = next((z for z in sets if isinstance(z, dict) and z.get("index") == init_idx), None)
+        if chosen is None and sets:
+            chosen = sets[0]
+        raw = []
+        if isinstance(chosen, dict):
+            if chosen.get("bsp_indices"):
+                raw = [int(i) for i in chosen["bsp_indices"]]
+            elif chosen.get("bsp_mask") is not None:
+                mask = int(chosen["bsp_mask"])
+                count = len(doc.get("bsps") or []) or 64
+                raw = [i for i in range(count) if (mask >> i) & 1]
+        active = [i for i in dict.fromkeys(raw) if os.path.exists(os.path.join(bsp_dir, f"bsp_{i}.gltf"))]
+        if active:
+            return active
+    return [0]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("staging")
     ap.add_argument("out")
+    ap.add_argument("--bsps",
+                    help="comma-separated BSP indices to merge (default: active initial zone set from zone_sets.json)")
     ap.add_argument("--translucent", help="write the transparent shaders' sections (schi, scex, swat: the sky, "
                                           "lights, teleporter fields) here instead, as a mesh of their own")
     ap.add_argument("--occluders", help="write the placed objects' collision models here, placed, as a mesh "
@@ -604,14 +675,33 @@ def main():
                     help="metres from the map centre to the sky's nearest layer (default 3000)")
     a = ap.parse_args()
 
-    bsp_g, bsp_buf = load_gltf(os.path.join(a.staging, "bsp", "bsp_0.gltf"))
-    bsp = primitives(bsp_g, bsp_buf)
+    bsp_indices = active_bsp_indices(a.staging, a.bsps)
+    bsp = []
+    for bsp_idx in bsp_indices:
+        bsp_g, bsp_buf = load_gltf(os.path.join(a.staging, "bsp", f"bsp_{bsp_idx}.gltf"))
+        prims = primitives(bsp_g, bsp_buf)
+        if bsp_idx > 0:
+            suffix = f"__bsp{bsp_idx}"
+            for p in prims:
+                halo = dict(p.get("extras", {}).get("halo") or {})
+                halo.setdefault("bsp_index", bsp_idx)
+                has_lm = bool(halo.get("lightmap_texture") or halo.get("dominant_texture")
+                              or halo.get("lightmap_index") is not None)
+                if has_lm and not p["material"].endswith(suffix):
+                    p["material"] = f"{p['material']}{suffix}"
+                p["extras"] = {**p.get("extras", {}), "halo": halo}
+        bsp.extend(prims)
+    if len(bsp_indices) > 1:
+        print(f"  merged {len(bsp_indices)} active BSPs {bsp_indices} ({len(bsp)} section(s))")
     ground = Ground(bsp)
     lightmap_pages = {}
     for p in bsp:
         h = p["extras"].get("halo", {})
-        if h.get("lightmap_texture"):
-            lightmap_pages[h["lightmap_index"]] = h["lightmap_texture"]
+        if h.get("lightmap_texture") and h.get("lightmap_index") is not None:
+            bidx = h.get("bsp_index", 0)
+            lightmap_pages[(bidx, h["lightmap_index"])] = h["lightmap_texture"]
+            if bidx == 0:
+                lightmap_pages.setdefault(h["lightmap_index"], h["lightmap_texture"])
 
     from PIL import Image
 
@@ -639,7 +729,7 @@ def main():
 
     shaders = json.load(open(os.path.join(a.staging, "materials.json"), encoding="utf-8"))
     base_colours = {}
-    probes = h3_probes(a.staging)
+    probes = h3_probes_map(a.staging, bsp_indices)
     h3_lit = {"probe": 0, "page": 0, "mean": 0}
 
     def base_colour(shader):
@@ -828,9 +918,12 @@ def main():
                     devices += 1
                     material = f"{material}__device{devices}"
                     halo["device"] = motion
+                node_arr = p["node"] if p.get("node") is not None else (
+                    p["joint"].astype(int) if p.get("joint") is not None else None
+                )
                 prims.append({"pos": pos, "nrm": nrm, "uv0": p["uv0"], "idx": p["idx"],
                               "tan": tangents_for(nrm), "material": material, "extras": {"halo": halo},
-                              "node": p.get("node")})
+                              "node": node_arr})
             # The texel holds the object's brightest lighting; each vertex's
             # incident direction is tilted off its normal until their dot is
             # the vertex's share of that, and at full weight the master's

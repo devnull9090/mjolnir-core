@@ -388,6 +388,7 @@ fn g5_3_reach_and_h4_atmosphere_ext_ir() {
     write_f32(&mut rb.img, fogg_root + 0x0C, 12.0);
     write_f32(&mut rb.img, fogg_root + 0x10, 4200.0);
     write_f32(&mut rb.img, fogg_root + 0x14, 0.35);
+    write_f32(&mut rb.img, fogg_root + 0x18, 420.0);
     write_f32(&mut rb.img, fogg_root + 0x1C, 0.2);
     write_f32(&mut rb.img, fogg_root + 0x20, 0.35);
     write_f32(&mut rb.img, fogg_root + 0x24, 0.4);
@@ -418,7 +419,11 @@ fn g5_3_reach_and_h4_atmosphere_ext_ir() {
     assert_eq!(r_info.patchy_fog_bitmap.as_deref(), Some("levels\\shared\\patchy_fog"));
     assert!(r_info.sun_direction.is_some());
     let r_ir = r_info.to_ir();
-    assert!((r_ir.fog_start_wu - 12.0).abs() < 1e-4);
+    assert_eq!(r_ir.sky_fog_base_height_wu, Some(12.0));
+    assert_eq!(r_ir.sky_fog_height_wu, Some(4200.0));
+    assert_eq!(r_ir.sky_fog_thickness, Some(0.35));
+    assert_eq!(r_ir.sky_fog_distance_wu, Some(420.0));
+    assert!((r_info.fog_max_wu - 420.0).abs() < 1e-4);
     assert!((r_ir.fog_density - 0.35).abs() < 1e-4);
     assert!((r_ir.exposure_min + 1.25).abs() < 1e-4);
     assert!((r_ir.bloom_intensity - 0.45).abs() < 1e-4);
@@ -431,7 +436,9 @@ fn g5_3_reach_and_h4_atmosphere_ext_ir() {
     let (h_cfxs, h_cfxs_root) = hb.add_tag(b"cfxs", "levels\\multi\\valhalla\\valhalla", 0x100);
     write_f32(&mut hb.img, h_cfxs_root + 0x10, -2.0);
     write_f32(&mut hb.img, h_cfxs_root + 0x14, 1.0);
+    write_f32(&mut hb.img, h_cfxs_root + 0x44, 0.15);
     write_f32(&mut hb.img, h_cfxs_root + 0x54, 0.15);
+    write_f32(&mut hb.img, h_cfxs_root + 0x5C, 1.25);
     write_tagref(&mut hb.img, h_cfxs_root + 0xF0, b"bitm", h_lut);
 
     let (h_atgf, h_atgf_root) = hb.add_tag(b"atgf", "levels\\multi\\valhalla\\valhalla", 0x30);
@@ -443,6 +450,13 @@ fn g5_3_reach_and_h4_atmosphere_ext_ir() {
     write_f32(&mut hb.img, h_fogg_root + 0x18, 0.52);
     write_f32(&mut hb.img, h_fogg_root + 0x1C, 0.66);
     write_f32(&mut hb.img, h_fogg_root + 0x20, 0.64);
+    write_f32(&mut hb.img, h_fogg_root + 0x34, 8.0);
+    write_f32(&mut hb.img, h_fogg_root + 0x38, 30.0);
+    write_f32(&mut hb.img, h_fogg_root + 0x3C, 0.6);
+    write_f32(&mut hb.img, h_fogg_root + 0x40, 120.0);
+    write_f32(&mut hb.img, h_fogg_root + 0x44, 0.422);
+    write_f32(&mut hb.img, h_fogg_root + 0x48, 0.919);
+    write_f32(&mut hb.img, h_fogg_root + 0x4C, 1.854);
     write_f32(&mut hb.img, h_fogg_root + 0xB8, 3.8);
     write_f32(&mut hb.img, h_fogg_root + 0xBC, 4.1);
     write_f32(&mut hb.img, h_fogg_root + 0xC0, 2.2);
@@ -463,6 +477,11 @@ fn g5_3_reach_and_h4_atmosphere_ext_ir() {
     assert!((h_ir.fog_density - 1.0).abs() < 1e-4);
     assert!((h_ir.fog_color[1] - 0.66).abs() < 1e-4);
     assert!((h_ir.rayleigh_scatter[0] - 3.8).abs() < 1e-4);
+    assert!((h_ir.sky_fog_color.unwrap()[2] - 1.854).abs() < 1e-3);
+    assert!((h_ir.sky_fog_thickness.unwrap() - 0.6).abs() < 1e-4);
+    assert!((h_ir.sky_fog_distance_wu.unwrap() - 120.0).abs() < 1e-4);
+    assert!((h_ir.bloom_gain.unwrap() - 1.25).abs() < 1e-4);
+    assert!((h_ir.bloom_inherent.unwrap() - 0.15).abs() < 1e-4);
 }
 
 #[test]

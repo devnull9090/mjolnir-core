@@ -1531,6 +1531,24 @@ fn holo(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
             "power": k("edge_fade_power", 1.0),
         })
     });
+    let detail_blend = sh.group == "rmhg" && sh.option("albedo") == Some("detail_blend");
+    let ov_mode = if sh.group == "rmhg" {
+        sh.option("overlay")
+            .filter(|m| matches!(*m, "additive" | "additive_detail" | "multiply" | "multiply_and_additive_detail"))
+    } else {
+        None
+    };
+    let overlay = ov_mode.and_then(|om| {
+        let ot = present(sh, "overlay_map")?;
+        let file = st.texture(ot)?;
+        let osc = scroll(sh, "overlay_map").map(|m| m.map(|(p, r, _)| r / p).unwrap_or(0.0));
+        Some(json!({
+            "mode": om,
+            "file": file,
+            "xform": xform(ot),
+            "scroll": osc,
+        }))
+    });
     let colour = scaled(rgb(sh.constant("self_illum_color")), k("self_illum_intensity", 1.0)).map(|v| v.clamp(0.0, MAX_GLOW));
     Some(json!({
         "map": {"file": file, "xform": xform(t), "scroll": speed},
@@ -1538,6 +1556,8 @@ fn holo(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
         "depth": k("layer_depth", 0.0), "contrast": k("layer_contrast", 1.0).max(0.0),
         "layers_of_4": k("layers_of_4", 1.0).round().clamp(1.0, 4.0),
         "darken": k("depth_darken", 1.0), "aspect": k("texcoord_aspect_ratio", 1.0),
+        "detail_blend": detail_blend,
+        "overlay": overlay,
     }))
 }
 

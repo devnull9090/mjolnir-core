@@ -283,6 +283,35 @@ pub fn read_meshes(
                 }
                 mesh.indices = indices.clone();
             }
+        } else if mesh.indices.is_empty() && mesh.vertices.len() >= 3 && !mesh.parts.is_empty() {
+            // Unindexed decorator triangle strips (`ib = -1`, `decl = 24`): filter strip
+            // restart joins by vertex position equality and emit a triangle list (`index_type = 3`).
+            let mut list_indices = Vec::new();
+            for part in &mut mesh.parts {
+                let start = part.first.min(mesh.vertices.len());
+                let end = start.saturating_add(part.count).min(mesh.vertices.len());
+                let out_first = list_indices.len();
+                for k in start..end.saturating_sub(2) {
+                    let i0 = k as u32;
+                    let i1 = (k + 1) as u32;
+                    let i2 = (k + 2) as u32;
+                    let p0 = mesh.vertices[k].position;
+                    let p1 = mesh.vertices[k + 1].position;
+                    let p2 = mesh.vertices[k + 2].position;
+                    if p0 == p1 || p1 == p2 || p0 == p2 {
+                        continue;
+                    }
+                    if (k - start) % 2 == 0 {
+                        list_indices.extend_from_slice(&[i0, i1, i2]);
+                    } else {
+                        list_indices.extend_from_slice(&[i0, i2, i1]);
+                    }
+                }
+                part.first = out_first;
+                part.count = list_indices.len() - out_first;
+            }
+            mesh.index_type = 3;
+            mesh.indices = list_indices;
         }
         out.push(mesh);
     }

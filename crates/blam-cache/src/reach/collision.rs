@@ -74,6 +74,283 @@ pub(crate) fn index16(v: u16) -> i32 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoweredChild {
+    Solid,
+    Leaf(u32),
+    OrigNode(usize),
+    NewNode(usize),
+}
+
+/// Flatten Reach / Gen 4 `bsp3d_supernodes` (`+0x0C`, 128 bytes each) into
+/// standard CE `bsp3d_nodes` rooted at index `0`.
+///
+/// Reach and Gen 4 `collision_bsp` / `large_collision_bsp` split the top
+/// levels of the world into 128-byte kd supernodes (`15` float split planes,
+/// `16` tagged 32-bit child cells, and LSB-packed 2-bit axis dimensions at
+/// `+0x7C`), leaving `bsp3d_nodes` as a forest of subtrees. Widening only
+/// `bsp3d_nodes` leaves `bsp3d_nodes[0]` reaching only a single cell's tiny
+/// subtree; lowering the supernode hierarchy into standard `bsp3d_nodes`
+/// (with axis-aligned planes appended to `c.planes` so existing plane indices
+/// remain valid) restores full BSP surface reachability at root `0`.
+pub(crate) fn flatten_supernodes(c: &mut Collision, supernodes: &[u8]) {
+    let sn_count = supernodes.len() / 128;
+    if sn_count == 0 || c.bsp3d_nodes.is_empty() {
+        return;
+    }
+
+    let orig_nodes = c.bsp3d_nodes.len();
+    let leaves_len = c.leaves.len();
+    let mut plane_cache: std::collections::HashMap<(u8, u32), i32> =
+        std::collections::HashMap::new();
+    let mut new_nodes: Vec<(i32, LoweredChild, LoweredChild)> = Vec::new();
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_tree(
+        supernodes: &[u8],
+        sn_count: usize,
+        orig_nodes: usize,
+        leaves_len: usize,
+        sn_idx: usize,
+        tree_idx: usize,
+        bounds: &mut [(f32, f32); 3],
+        on_stack: &mut Vec<usize>,
+        planes: &mut Vec<[f32; 4]>,
+        plane_cache: &mut std::collections::HashMap<(u8, u32), i32>,
+        new_nodes: &mut Vec<(i32, LoweredChild, LoweredChild)>,
+    ) -> LoweredChild {
+        let s = &supernodes[sn_idx * 128..(sn_idx + 1) * 128];
+        if tree_idx >= 15 {
+            let cell = tree_idx - 15;
+            let o = 60 + cell * 4;
+            let w = u32::from_le_bytes([s[o], s[o + 1], s[o + 2], s[o + 3]]);
+            if w == u32::MAX {
+                return LoweredChild::Solid;
+            }
+            let low = (w & 0x3FFF_FFFF) as usize;
+            return match w >> 30 {
+                0 => {
+                    if low >= sn_count || on_stack.contains(&low) {
+                        LoweredChild::Solid
+                    } else {
+                        on_stack.push(low);
+                        let res = lower_tree(
+                            supernodes,
+                            sn_count,
+                            orig_nodes,
+                            leaves_len,
+                            low,
+                            0,
+                            bounds,
+                            on_stack,
+                            planes,
+                            plane_cache,
+                            new_nodes,
+                        );
+                        on_stack.pop();
+                        res
+                    }
+                }
+                1 => {
+                    if low < orig_nodes {
+                        LoweredChild::OrigNode(low)
+                    } else {
+                        LoweredChild::Solid
+                    }
+                }
+                2 => {
+                    if low < leaves_len {
+                        LoweredChild::Leaf(low as u32)
+                    } else {
+                        LoweredChild::Solid
+                    }
+                }
+                _ => LoweredChild::Solid,
+            };
+        }
+
+        let dims = u32::from_le_bytes([s[124], s[125], s[126], s[127]]);
+        let axis = ((dims >> (2 * tree_idx)) & 3) as usize;
+        let po = tree_idx * 4;
+        let dist = f32::from_le_bytes([s[po], s[po + 1], s[po + 2], s[po + 3]]);
+        if axis >= 3 || !dist.is_finite() {
+            return lower_tree(
+                supernodes,
+                sn_count,
+                orig_nodes,
+                leaves_len,
+                sn_idx,
+                2 * tree_idx + 1,
+                bounds,
+                on_stack,
+                planes,
+                plane_cache,
+                new_nodes,
+            );
+        }
+
+        let (lo, hi) = bounds[axis];
+        if dist <= lo {
+            return lower_tree(
+                supernodes,
+                sn_count,
+                orig_nodes,
+                leaves_len,
+                sn_idx,
+                2 * tree_idx + 2,
+                bounds,
+                on_stack,
+                planes,
+                plane_cache,
+                new_nodes,
+            );
+        }
+        if dist >= hi {
+            return lower_tree(
+                supernodes,
+                sn_count,
+                orig_nodes,
+                leaves_len,
+                sn_idx,
+                2 * tree_idx + 1,
+                bounds,
+                on_stack,
+                planes,
+                plane_cache,
+                new_nodes,
+            );
+        }
+
+        bounds[axis].1 = dist;
+        let back = lower_tree(
+            supernodes,
+            sn_count,
+            orig_nodes,
+            leaves_len,
+            sn_idx,
+            2 * tree_idx + 1,
+            bounds,
+            on_stack,
+            planes,
+            plane_cache,
+            new_nodes,
+        );
+        bounds[axis].1 = hi;
+
+        bounds[axis].0 = dist;
+        let front = lower_tree(
+            supernodes,
+            sn_count,
+            orig_nodes,
+            leaves_len,
+            sn_idx,
+            2 * tree_idx + 2,
+            bounds,
+            on_stack,
+            planes,
+            plane_cache,
+            new_nodes,
+        );
+        bounds[axis].0 = lo;
+
+        if back == front {
+            return back;
+        }
+
+        let plane_idx = *plane_cache
+            .entry((axis as u8, dist.to_bits()))
+            .or_insert_with(|| {
+                let idx = planes.len() as i32;
+                let mut n = [0.0f32; 3];
+                n[axis] = 1.0;
+                planes.push([n[0], n[1], n[2], dist]);
+                idx
+            });
+        let slot = new_nodes.len();
+        new_nodes.push((plane_idx, back, front));
+        LoweredChild::NewNode(slot)
+    }
+
+    let mut bounds = [(f32::NEG_INFINITY, f32::INFINITY); 3];
+    let mut on_stack = vec![0usize];
+    let root = lower_tree(
+        supernodes,
+        sn_count,
+        orig_nodes,
+        leaves_len,
+        0,
+        0,
+        &mut bounds,
+        &mut on_stack,
+        &mut c.planes,
+        &mut plane_cache,
+        &mut new_nodes,
+    );
+
+    match root {
+        LoweredChild::Solid => {
+            c.bsp3d_nodes.clear();
+        }
+        LoweredChild::OrigNode(0) => {
+            debug_assert!(new_nodes.is_empty());
+        }
+        LoweredChild::Leaf(l) => {
+            // Single open/closed leaf root: emit one dummy split node whose both sides go to `l`.
+            let p_idx = *plane_cache.entry((0, 0.0f32.to_bits())).or_insert_with(|| {
+                let idx = c.planes.len() as i32;
+                c.planes.push([1.0, 0.0, 0.0, 0.0]);
+                idx
+            });
+            let lc = (0x8000_0000u32 | l) as i32;
+            c.bsp3d_nodes.clear();
+            c.bsp3d_nodes.push([p_idx, lc, lc]);
+        }
+        LoweredChild::OrigNode(n) => {
+            let p_idx = *plane_cache.entry((0, 0.0f32.to_bits())).or_insert_with(|| {
+                let idx = c.planes.len() as i32;
+                c.planes.push([1.0, 0.0, 0.0, 0.0]);
+                idx
+            });
+            for node in &mut c.bsp3d_nodes {
+                if node[1] >= 0 {
+                    node[1] += 1;
+                }
+                if node[2] >= 0 {
+                    node[2] += 1;
+                }
+            }
+            let target = (n + 1) as i32;
+            c.bsp3d_nodes.insert(0, [p_idx, target, target]);
+        }
+        LoweredChild::NewNode(root_slot) => {
+            let prepend = new_nodes.len();
+            debug_assert_eq!(root_slot, prepend - 1);
+            let resolve = |ch: LoweredChild| -> i32 {
+                match ch {
+                    LoweredChild::Solid => -1,
+                    LoweredChild::Leaf(l) => (0x8000_0000u32 | l) as i32,
+                    LoweredChild::OrigNode(n) => (prepend + n) as i32,
+                    LoweredChild::NewNode(s) => (prepend - 1 - s) as i32,
+                }
+            };
+            let mut prefix = Vec::with_capacity(prepend);
+            for &(plane, back, front) in new_nodes.iter().rev() {
+                prefix.push([plane, resolve(back), resolve(front)]);
+            }
+            for node in &mut c.bsp3d_nodes {
+                if node[1] >= 0 {
+                    node[1] += prepend as i32;
+                }
+                if node[2] >= 0 {
+                    node[2] += prepend as i32;
+                }
+            }
+            prefix.append(&mut c.bsp3d_nodes);
+            c.bsp3d_nodes = prefix;
+        }
+    }
+}
+
 /// Widen raw 9-block Reach / Gen 4 `collision_bsp` table byte slices into a CE
 /// `ce_pc_v7` [`Collision`].
 #[allow(clippy::too_many_arguments)]
@@ -152,9 +429,8 @@ pub fn read_bsp_struct(bsp: RStruct<'_>) -> Collision {
         };
         ptr.bytes(0, len)
     };
-    decode_collision_tables(
+    let mut c = decode_collision_tables(
         slice(0x00, 8),
-        // +0x0C is `bsp3d_kd_supplements` (128 B) — skipped when widening to CE.
         slice(0x18, 16),
         slice(0x24, 8),
         slice(0x30, 4),
@@ -162,7 +438,9 @@ pub fn read_bsp_struct(bsp: RStruct<'_>) -> Collision {
         slice(0x48, 12),
         slice(0x54, 12),
         slice(0x60, 16),
-    )
+    );
+    flatten_supernodes(&mut c, slice(0x0C, 128));
+    c
 }
 
 /// Widen raw 9-block Reach / Gen 4 wide-index (`large_collision_bsp`, 32-bit
@@ -248,7 +526,7 @@ pub fn read_large_bsp_struct(bsp: RStruct<'_>) -> Collision {
         };
         ptr.bytes(0, len)
     };
-    decode_large_collision_tables(
+    let mut c = decode_large_collision_tables(
         slice(0x00, 12),
         slice(0x18, 16),
         slice(0x24, 8),
@@ -257,7 +535,9 @@ pub fn read_large_bsp_struct(bsp: RStruct<'_>) -> Collision {
         slice(0x48, 16),
         slice(0x54, 24),
         slice(0x60, 20),
-    )
+    );
+    flatten_supernodes(&mut c, slice(0x0C, 128));
+    c
 }
 
 /// Read the BSP's collision materials (`sbsp + 0x58`, stride `0x18`) with
@@ -464,5 +744,172 @@ mod tests {
         lverts[32..36].copy_from_slice(&9i32.to_le_bytes());
         let lc = decode_large_collision_tables(&[], &plane, &[], &[], &[], &[], &[], &lverts);
         assert_eq!(lc.vertices, vec![([-10.0, 0.0, 0.0], 3), ([15.0, 0.0, 0.0], 9)]);
+    }
+
+    fn classify_point(c: &Collision, p: [f32; 3]) -> Option<usize> {
+        let mut cur = 0i32;
+        for _ in 0..4096 {
+            if cur == -1 {
+                return None;
+            }
+            if cur < 0 {
+                return Some((cur as u32 & 0x7FFF_FFFF) as usize);
+            }
+            let &[plane, back, front] = c.bsp3d_nodes.get(cur as usize)?;
+            let pl = c.planes.get((plane as u32 & 0x7FFF_FFFF) as usize)?;
+            let mut d = pl[0] * p[0] + pl[1] * p[1] + pl[2] * p[2] - pl[3];
+            if (plane as u32) & 0x8000_0000 != 0 {
+                d = -d;
+            }
+            cur = if d >= 0.0 { front } else { back };
+        }
+        None
+    }
+
+    fn reachable_surfaces_from_root(c: &Collision) -> std::collections::BTreeSet<usize> {
+        let mut out = std::collections::BTreeSet::new();
+        if c.bsp3d_nodes.is_empty() {
+            return out;
+        }
+        let mut seen_nodes = std::collections::BTreeSet::new();
+        let mut seen_leaves = std::collections::BTreeSet::new();
+        let mut work = vec![0i32];
+        while let Some(k) = work.pop() {
+            if k == -1 {
+                continue;
+            }
+            if k < 0 {
+                let li = (k as u32 & 0x7FFF_FFFF) as usize;
+                if !seen_leaves.insert(li) {
+                    continue;
+                }
+                if let Some(&(_, cnt, first)) = c.leaves.get(li) {
+                    for ri in 0..cnt.max(0) as usize {
+                        let Some(r) = c.bsp2d_references.get(first.max(0) as usize + ri) else {
+                            continue;
+                        };
+                        let mut s2 = vec![r[1]];
+                        while let Some(n2) = s2.pop() {
+                            if n2 == -1 {
+                                continue;
+                            }
+                            if n2 < 0 {
+                                out.insert((n2 as u32 & 0x7FFF_FFFF) as usize);
+                            } else if let Some(&(_, l, r2)) = c.bsp2d_nodes.get(n2 as usize) {
+                                s2.push(l);
+                                s2.push(r2);
+                            }
+                        }
+                    }
+                }
+            } else if seen_nodes.insert(k as usize) {
+                if let Some(&[_, back, front]) = c.bsp3d_nodes.get(k as usize) {
+                    work.push(back);
+                    work.push(front);
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn flatten_supernodes_preserves_multi_supernode_forest_and_point_classification() {
+        // Two leaves (`0`, `1`) behind disjoint bsp3d subtrees (`0`, `1`) plus solid (`-1`).
+        let mut c = Collision::default();
+        c.planes.push([0.0, 0.0, 1.0, 0.0]);
+        c.leaves = vec![(0, 0, -1), (0, 0, -1)];
+        // Original subtree 0 -> leaf 0; original subtree 1 -> leaf 1.
+        c.bsp3d_nodes = vec![
+            [0, -1, (0x8000_0000u32 | 0) as i32],
+            [0, -1, (0x8000_0000u32 | 1) as i32],
+        ];
+
+        // Supernode 0 splits x at 10.0 on node 0 (`axis = 0`), degenerates lower nodes to x=10,
+        // routing all x < 10 to subtree 0 and all x >= 10 to supernode 1.
+        // Supernode 1 splits y at 5.0 on node 0 (`axis = 1`): y < 5 -> solid, y >= 5 -> leaf 1 directly.
+        let mut sn = vec![0u8; 256];
+        let write_u32 = |buf: &mut [u8], o: usize, v: u32| buf[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let write_f32 = |buf: &mut [u8], o: usize, v: f32| write_u32(buf, o, v.to_bits());
+
+        // Supernode 0: all 15 split distances = 10.0 on axis 0 (dims = 0).
+        for i in 0..15 {
+            write_f32(&mut sn[0..128], i * 4, 10.0);
+        }
+        write_u32(&mut sn[0..128], 60, 0x4000_0000); // all x < 10 -> OrigNode(0)
+        write_u32(&mut sn[0..128], 60 + 15 * 4, 1); // all x >= 10 -> Supernode 1
+
+        // Supernode 1: node 0 splits on y = 5.0 (axis 1 -> bit 0..1 = 1); rest repeat y = 5.0 (axis 1).
+        let mut dims1 = 0u32;
+        for i in 0..15 {
+            write_f32(&mut sn[128..256], i * 4, 5.0);
+            dims1 |= 1u32 << (2 * i);
+        }
+        write_u32(&mut sn[128..256], 124, dims1);
+        write_u32(&mut sn[128..256], 60, u32::MAX); // x >= 10, y < 5 -> solid
+        write_u32(&mut sn[128..256], 60 + 15 * 4, 0x8000_0001); // x >= 10, y >= 5 -> leaf 1 directly
+
+        flatten_supernodes(&mut c, &sn);
+        // x < 10, z >= 0 -> leaf 0; x < 10, z < 0 -> solid
+        assert_eq!(classify_point(&c, [5.0, 0.0, 1.0]), Some(0));
+        assert_eq!(classify_point(&c, [5.0, 0.0, -1.0]), None);
+        // x >= 10, y < 5 -> solid; x >= 10, y >= 5 -> leaf 1
+        assert_eq!(classify_point(&c, [15.0, 2.0, 1.0]), None);
+        assert_eq!(classify_point(&c, [15.0, 6.0, -2.0]), Some(1));
+    }
+
+    #[test]
+    fn optional_live_supernode_flatten_reaches_full_bsp() {
+        let mcc = std::env::var_os("MCC_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(
+                    r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection",
+                )
+            });
+        for (rel, is_h4) in [
+            ("haloreach/maps/20_sword_slayer.map", false),
+            ("haloreach/maps/cex_beaver_creek.map", false),
+            ("halo4/maps/z11_valhalla.map", true),
+        ] {
+            let p = mcc.join(rel);
+            if !p.is_file() {
+                continue;
+            }
+            let (col, base_surfs) = if !is_h4 {
+                let mut cache = Cache::open(&p, None).unwrap();
+                let sbsp = cache.map.first(Group::new(b"sbsp")).unwrap().datum;
+                let ri = cache.map.resource_of(sbsp, "structure_bsp_tag_resources").unwrap();
+                let view = cache.resource(ri).unwrap();
+                let root = view.root().unwrap();
+                let c = if let Some(s) = root.pointer(0x04).filter(|_| root.u32(0x00) > 0) {
+                    read_bsp_struct(s)
+                } else {
+                    read_large_bsp_struct(root.pointer(0x10).unwrap())
+                };
+                let n = c.surfaces.len();
+                (c, n)
+            } else {
+                let mut cache = crate::h4::Cache::open(&p, None).unwrap();
+                let sbsp = cache.map.tags_of(Group::new(b"sbsp")).next().unwrap().datum;
+                let geom = crate::h4::geometry::read_bsp(&mut cache, sbsp, None).unwrap();
+                let bc = crate::h4::collision::read(&mut cache, sbsp, &geom).unwrap();
+                (bc.collision, bc.bsp_surfaces)
+            };
+            let reached = reachable_surfaces_from_root(&col);
+            assert!(
+                reached.len() >= base_surfs.saturating_sub(8),
+                "{rel}: root only reaches {} / {base_surfs} base surfaces (planes={}, nodes={})",
+                reached.len(),
+                col.planes.len(),
+                col.bsp3d_nodes.len(),
+            );
+            if !is_h4 {
+                assert!(
+                    col.planes.len() <= 0xFFFF,
+                    "{rel}: base BSP planes {} overflow 16-bit table",
+                    col.planes.len()
+                );
+            }
+        }
     }
 }

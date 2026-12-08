@@ -22,7 +22,8 @@ use crate::h4::cache::{f32_at, i16_at, u32_at};
 use crate::h4::geometry::BspGeometry;
 use crate::h4::{Area, Cache, Group, Location};
 use crate::reach::collision::{
-    decode_collision_tables, decode_large_collision_tables, BspCollision, CollisionMaterial,
+    decode_collision_tables, decode_large_collision_tables, flatten_supernodes, BspCollision,
+    CollisionMaterial,
 };
 use crate::Error;
 
@@ -108,28 +109,30 @@ pub fn read(cache: &mut Cache, sbsp_datum: u32, geom: &BspGeometry) -> Result<Bs
     };
     out.world_bounds = ([b(0), b(2), b(4)], [b(1), b(3), b(5)]);
 
-    // Collect the 8 CE table locations (skipping `+0x0C` `bsp3d_kd_supplements`).
-    const NARROW_SPECS: [(usize, usize); 8] = [
-        (0x00, 8),  // bsp3d_nodes
-        (0x18, 16), // planes
-        (0x24, 8),  // leaves
-        (0x30, 4),  // bsp2d_references
-        (0x3C, 16), // bsp2d_nodes
-        (0x48, 12), // surfaces
-        (0x54, 12), // edges
-        (0x60, 16), // vertices
+    // Collect the 8 CE table locations plus `bsp3d_supernodes` at `+0x0C`.
+    const NARROW_SPECS: [(usize, usize); 9] = [
+        (0x00, 8),   // bsp3d_nodes
+        (0x18, 16),  // planes
+        (0x24, 8),   // leaves
+        (0x30, 4),   // bsp2d_references
+        (0x3C, 16),  // bsp2d_nodes
+        (0x48, 12),  // surfaces
+        (0x54, 12),  // edges
+        (0x60, 16),  // vertices
+        (0x0C, 128), // bsp3d_supernodes
     ];
-    const LARGE_SPECS: [(usize, usize); 8] = [
-        (0x00, 12), // bsp3d_nodes
-        (0x18, 16), // planes
-        (0x24, 8),  // leaves
-        (0x30, 8),  // bsp2d_references
-        (0x3C, 20), // bsp2d_nodes
-        (0x48, 16), // surfaces
-        (0x54, 24), // edges
-        (0x60, 20), // vertices
+    const LARGE_SPECS: [(usize, usize); 9] = [
+        (0x00, 12),  // bsp3d_nodes
+        (0x18, 16),  // planes
+        (0x24, 8),   // leaves
+        (0x30, 8),   // bsp2d_references
+        (0x3C, 20),  // bsp2d_nodes
+        (0x48, 16),  // surfaces
+        (0x54, 24),  // edges
+        (0x60, 20),  // vertices
+        (0x0C, 128), // bsp3d_supernodes
     ];
-    let locs: Option<(bool, [Option<(Location, usize)>; 8])> = {
+    let locs: Option<(bool, [Option<(Location, usize)>; 9])> = {
         let meta = cache.resource_meta(col_ri)?;
         let ro = meta
             .root_offset()
@@ -175,8 +178,8 @@ pub fn read(cache: &mut Cache, sbsp_datum: u32, geom: &BspGeometry) -> Result<Bs
     };
 
     if let Some((is_large, locs)) = locs {
-        let mut bufs: [Vec<u8>; 8] = Default::default();
-        for k in 0..8 {
+        let mut bufs: [Vec<u8>; 9] = Default::default();
+        for k in 0..9 {
             if let Some((loc, len)) = locs[k] {
                 bufs[k] = cache.read_location(col_ri, loc, len)?;
             }
@@ -190,6 +193,7 @@ pub fn read(cache: &mut Cache, sbsp_datum: u32, geom: &BspGeometry) -> Result<Bs
                 &bufs[0], &bufs[1], &bufs[2], &bufs[3], &bufs[4], &bufs[5], &bufs[6], &bufs[7],
             )
         };
+        flatten_supernodes(&mut out.collision, &bufs[8]);
     }
     out.bsp_surfaces = out.collision.surfaces.len();
 

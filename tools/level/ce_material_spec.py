@@ -458,7 +458,17 @@ def water(entry, s, texture, cube, halo, sky_env_cube=None, sky_sun=None, sky_ti
             0.0,
         ]
         ws = list(h3w.get("wave_slope_scale") or [2.0, 2.0])
-        vec["WaveScale"] = [float(ws[0]) * 2.5, float(ws[1]) * 2.5, float(ws[0]) * 6.5, float(ws[1]) * 5.5]
+        uv_m = (halo or {}).get("uv_meters_per_unit")
+        if isinstance(uv_m, (list, tuple)) and len(uv_m) >= 2 and max(float(uv_m[0]), float(uv_m[1])) > 25.0:
+            # Whole-basin water meshes pack the entire river/lake into [0..1] UVs
+            # (>25 m/UV); scale wave repeats world-metrically to ~4.5 m primary chop.
+            ws_avg = max(0.5, (float(ws[0]) + float(ws[1])) * 0.5)
+            period_m = max(1.8, min(6.5, 4.5 * (1.4 / ws_avg)))
+            u0 = max(float(ws[0]) * 2.5, float(uv_m[0]) / period_m)
+            v0 = max(float(ws[1]) * 2.5, float(uv_m[1]) / period_m)
+            vec["WaveScale"] = [round(u0, 3), round(v0, 3), round(u0 * 2.4, 3), round(v0 * 2.1, 3)]
+        else:
+            vec["WaveScale"] = [float(ws[0]) * 2.5, float(ws[1]) * 2.5, float(ws[0]) * 6.5, float(ws[1]) * 5.5]
         h3s = s.get("h3_scrolls") or {}
 
         def _track_rate(name, fallback_u, fallback_v):
@@ -477,10 +487,23 @@ def water(entry, s, texture, cube, halo, sky_env_cube=None, sky_sun=None, sky_ti
             vec["WaveScroll"] = [0.14, 0.02, 0.26, -0.05]
         fs = list(h3w.get("foam_scale") or [2.0, 1.0])
         fds = list(h3w.get("foam_detail_scale") or [3.0, 1.5])
-        vec["FoamScale"] = [float(fs[0]), float(fs[1]), float(fds[0]), float(fds[1])]
-        f0u, f0v = _track_rate("foam_texture", 0.14, 0.0)
-        f1u, f1v = _track_rate("foam_texture_detail", 0.24, 0.04)
-        vec["FoamScroll"] = [f0u, f0v, f1u, f1v]
+        foam_raw = str(h3w.get("foam_texture") or "").strip().lower()
+        wc_raw = str(h3w.get("watercolor_texture") or "").strip().lower()
+        if foam_raw and foam_raw == wc_raw:
+            # Whole-basin painted diffuse+foam map matches BSP UV layout 1:1; lock
+            # transform and scroll so shoreline/rapids foam stays anchored to banks.
+            vec["FoamScale"] = [1.0, 1.0, 1.0, 1.0]
+            vec["FoamScroll"] = [0.0, 0.0, 0.0, 0.0]
+        else:
+            if isinstance(uv_m, (list, tuple)) and len(uv_m) >= 2 and max(float(uv_m[0]), float(uv_m[1])) > 25.0:
+                fu0 = max(float(fs[0]), float(uv_m[0]) / 6.0)
+                fv0 = max(float(fs[1]), float(uv_m[1]) / 6.0)
+                vec["FoamScale"] = [round(fu0, 3), round(fv0, 3), round(fu0 * 1.5, 3), round(fv0 * 1.5, 3)]
+            else:
+                vec["FoamScale"] = [float(fs[0]), float(fs[1]), float(fds[0]), float(fds[1])]
+            f0u, f0v = _track_rate("foam_texture", 0.14, 0.0)
+            f1u, f1v = _track_rate("foam_texture_detail", 0.24, 0.04)
+            vec["FoamScroll"] = [f0u, f0v, f1u, f1v]
         vec["H3WaterFlags"] = [
             1.0 if wc_tex else 0.0,
             1.0 if foam_tex else 0.0,
@@ -713,6 +736,20 @@ def h3_holo(entry, p, texture):
         entry["vectors"]["FadeCentre"] = list(fade.get("centre") or [1.0, 1.0, 1.0]) + [1.0]
         entry["vectors"]["FadeEdge"] = list(fade.get("edge") or [0.0, 0.0, 0.0]) + [1.0]
         entry["scalars"]["FadePower"] = float(fade.get("power") or 1.0)
+    if p.get("detail_blend"):
+        entry["scalars"]["H3HoloDetailBlend"] = 1.0
+    ov = p.get("overlay")
+    if isinstance(ov, dict):
+        ov_t = texture(ov.get("file"))
+        if ov_t:
+            entry["textures"]["H3HoloOverlay"] = ov_t
+            entry["scalars"]["HasH3HoloOverlay"] = 1.0
+            entry["vectors"]["H3HoloOverlayXform"] = list(ov.get("xform") or [1.0, 1.0, 0.0, 0.0])
+            entry["vectors"]["H3HoloOverlayScroll"] = list(ov.get("scroll") or [0.0, 0.0]) + [0.0, 0.0]
+            ov_mode = str(ov.get("mode") or "")
+            entry["scalars"]["H3HoloOverlayMode"] = (
+                2.0 if ov_mode == "multiply_and_additive_detail" else (1.0 if ov_mode == "multiply" else 0.0)
+            )
 
 
 def h2_plasma(entry, p, texture):
@@ -824,103 +861,129 @@ def h3_specialized_options(entry, s, texture):
     sc = entry.setdefault("scalars", {})
     vec = entry.setdefault("vectors", {})
     tex = entry.setdefault("textures", {})
+    parent = str(entry.get("parent") or "")
+    is_env = not parent or "M_CE_Environment" in parent
+    is_masked = not parent or "M_CE_EnvironmentMasked" in parent
+    is_terrain = "M_CE_EnvironmentTerrain" in parent
+    is_holo = not parent or "M_CE_H3Holo" in parent
 
-    # Lit alpha blend hard cut (`blend_mode == 3`, 0.5 alpha cut).
-    if s.get("h3_lit_alpha_blend") or s.get("h3_lit_alpha_blend_hard_cut"):
+    # Lit alpha blend hard cut (`blend_mode == 3`, 0.5 alpha cut; M_CE_EnvironmentMasked* only).
+    if is_masked and (s.get("h3_lit_alpha_blend") or s.get("h3_lit_alpha_blend_hard_cut")):
         hc = s.get("h3_lit_alpha_blend_hard_cut") or {}
         sc["H3LitAlphaHardCut"] = 1.0
         sc["OpacityMaskClipValue"] = max(0.01, min(0.99, float(hc.get("cut_threshold", 0.5))))
 
-    # Dynamic change-color parameters (`two_change_color`, `four_change_color`, `change_color`).
-    cc = s.get("h3_change_color")
-    if isinstance(cc, dict):
-        colors = cc.get("colors") or []
-        sc["H3HasChangeColor"] = 1.0
-        sc["H3ChangeColorChannels"] = float(len(colors))
-        for idx, col in enumerate(colors[:4]):
-            if isinstance(col, (list, tuple)) and len(col) >= 3:
-                vec[f"H3ChangeColor{idx}"] = [float(col[0]), float(col[1]), float(col[2]), 1.0]
-        cc_mask = texture(cc.get("mask_map"))
-        if cc_mask:
-            tex["H3ChangeColorMask"] = cc_mask
-            vec["H3ChangeColorMaskXform"] = [float(v) for v in (cc.get("mask_xform") or [1, 1, 0, 0])]
+    if is_env:
+        # Dynamic change-color parameters (`two_change_color`, `four_change_color`, `change_color`).
+        cc = s.get("h3_change_color")
+        if isinstance(cc, dict):
+            colors = cc.get("colors") or []
+            sc["H3HasChangeColor"] = 1.0
+            sc["H3ChangeColorChannels"] = float(len(colors))
+            for idx, col in enumerate(colors[:4]):
+                if isinstance(col, (list, tuple)) and len(col) >= 3:
+                    vec[f"H3ChangeColor{idx}"] = [float(col[0]), float(col[1]), float(col[2]), 1.0]
+            if not is_terrain:
+                cc_mask = texture(cc.get("mask_map"))
+                if cc_mask:
+                    tex["H3ChangeColorMask"] = cc_mask
+                    vec["H3ChangeColorMaskXform"] = [float(v) for v in (cc.get("mask_xform") or [1, 1, 0, 0])]
 
-    # View-dependent iridescent chameleon albedo (`chameleon`, `chameleon_masked`, `chameleon_albedo_masked`).
-    cham = s.get("h3_chameleon")
-    if isinstance(cham, dict):
-        sc["H3Chameleon"] = 1.0
-        sc["H3ChameleonPower"] = max(0.1, float(cham.get("fresnel_power", 2.0)))
-        c0 = cham.get("color0") or [1.0, 1.0, 1.0]
-        c1 = cham.get("color1") or c0
-        vec["H3ChameleonColor0"] = [float(c0[0]), float(c0[1]), float(c0[2]), 1.0]
-        vec["H3ChameleonColor1"] = [float(c1[0]), float(c1[1]), float(c1[2]), 1.0]
+        # View-dependent iridescent chameleon albedo (`chameleon`, `chameleon_masked`, `chameleon_albedo_masked`).
+        cham = s.get("h3_chameleon")
+        if isinstance(cham, dict):
+            sc["H3Chameleon"] = 1.0
+            sc["H3ChameleonPower"] = max(0.1, float(cham.get("fresnel_power", 2.0)))
+            c0 = cham.get("color0") or [1.0, 1.0, 1.0]
+            c1 = cham.get("color1") or c0
+            vec["H3ChameleonColor0"] = [float(c0[0]), float(c0[1]), float(c0[2]), 1.0]
+            vec["H3ChameleonColor1"] = [float(c1[0]), float(c1[1]), float(c1[2]), 1.0]
 
-    # Organism subsurface scattering tint (`material_model=organism`).
-    org = s.get("h3_organism")
-    if isinstance(org, dict):
-        sc["H3Organism"] = 1.0
-        sc["H3OrganismCoeff"] = max(0.0, min(1.0, float(org.get("subsurface_coeff", 0.35))))
-        st_col = org.get("subsurface_tint") or [0.85, 0.35, 0.25]
-        vec["H3OrganismTint"] = [float(st_col[0]), float(st_col[1]), float(st_col[2]), 1.0]
+        # Organism subsurface scattering tint (`material_model=organism`).
+        org = s.get("h3_organism")
+        if isinstance(org, dict):
+            sc["H3Organism"] = 1.0
+            sc["H3OrganismCoeff"] = max(0.0, min(1.0, float(org.get("subsurface_coeff", 0.35))))
+            st_col = org.get("subsurface_tint") or [0.85, 0.35, 0.25]
+            vec["H3OrganismTint"] = [float(st_col[0]), float(st_col[1]), float(st_col[2]), 1.0]
 
-    # Halogram detail_blend / multiply_and_additive_detail metadata.
-    if s.get("h3_holo_detail_blend"):
-        sc["H3HoloDetailBlend"] = 1.0
-    hov = s.get("h3_holo_overlay")
-    if isinstance(hov, dict):
-        ov_mode = str(hov.get("mode") or "")
-        sc["H3HoloOverlayMode"] = 2.0 if ov_mode == "multiply_and_additive_detail" else (1.0 if ov_mode == "multiply" else 0.0)
+    # Hologram detail_blend / overlay metadata (M_CE_H3Holo only).
+    if is_holo:
+        if s.get("h3_holo_detail_blend"):
+            sc["H3HoloDetailBlend"] = 1.0
+        hov = s.get("h3_holo_overlay")
+        if isinstance(hov, dict):
+            ov_mode = str(hov.get("mode") or "")
+            sc["H3HoloOverlayMode"] = 2.0 if ov_mode == "multiply_and_additive_detail" else (1.0 if ov_mode == "multiply" else 0.0)
 
-    h3l = s.get("h3_lighting")
-    if isinstance(h3l, dict):
-        if h3l.get("pbr_maps") or h3l.get("material_texture"):
-            sc["H3PbrMaps"] = 1.0
-            sc["H3Roughness"] = max(0.05, min(1.0, float(h3l.get("roughness", 0.5))))
-            mt = h3l.get("material_texture") or {}
-            mt_tex = texture(mt.get("file"))
-            if mt_tex:
-                tex["H3MaterialTex"] = mt_tex
-                vec["H3MaterialTexXform"] = [float(v) for v in (mt.get("xform") or [1, 1, 0, 0])]
-            st_map = h3l.get("spec_tint_map") or {}
-            st_tex = texture(st_map.get("file"))
-            if st_tex:
-                tex["H3SpecTintMap"] = st_tex
-                vec["H3SpecTintXform"] = [float(v) for v in (st_map.get("xform") or [1, 1, 0, 0])]
-        rim = h3l.get("rim_fresnel")
-        if isinstance(rim, dict):
-            sc["H3RimFresnelCoef"] = float(rim.get("coefficient", 0.0))
-            sc["H3RimFresnelPower"] = float(rim.get("power", 1.0))
-            sc["H3RimFresnelAlbedoBlend"] = float(rim.get("albedo_blend", 0.0))
-            rc = rim.get("color") or [1.0, 1.0, 1.0]
-            vec["H3RimFresnelColor"] = [float(rc[0]), float(rc[1]), float(rc[2]), 1.0]
+    if is_env:
+        h3l = s.get("h3_lighting")
+        if isinstance(h3l, dict):
+            if h3l.get("pbr_maps") or h3l.get("material_texture"):
+                sc["H3PbrMaps"] = 1.0
+                sc["H3Roughness"] = max(0.05, min(1.0, float(h3l.get("roughness", 0.5))))
+                if not is_terrain:
+                    mt = h3l.get("material_texture") or {}
+                    mt_tex = texture(mt.get("file"))
+                    if mt_tex:
+                        tex["H3MaterialTex"] = mt_tex
+                        vec["H3MaterialTexXform"] = [float(v) for v in (mt.get("xform") or [1, 1, 0, 0])]
+                    st_map = h3l.get("spec_tint_map") or {}
+                    st_tex = texture(st_map.get("file"))
+                    if st_tex:
+                        tex["H3SpecTintMap"] = st_tex
+                        vec["H3SpecTintXform"] = [float(v) for v in (st_map.get("xform") or [1, 1, 0, 0])]
+            rim = h3l.get("rim_fresnel")
+            if isinstance(rim, dict):
+                sc["H3RimFresnelCoef"] = float(rim.get("coefficient", 0.0))
+                sc["H3RimFresnelPower"] = float(rim.get("power", 1.0))
+                sc["H3RimFresnelAlbedoBlend"] = float(rim.get("albedo_blend", 0.0))
+                rc = rim.get("color") or [1.0, 1.0, 1.0]
+                vec["H3RimFresnelColor"] = [float(rc[0]), float(rc[1]), float(rc[2]), 1.0]
 
 
-def h2_specialized_options(entry, s, texture):
-    """Wire remaining Halo 2 specialized shader options and non-base UV scrolls."""
+def h2_specialized_options(entry, s, texture, halo=None):
+    """Wire Halo 2 specialized shader options and non-base UV scrolls onto
+    matching `M_CE_Environment*` or `M_CE_Transparent*` master parameters."""
     sc = entry.setdefault("scalars", {})
     vec = entry.setdefault("vectors", {})
     tex = entry.setdefault("textures", {})
+    parent = str(entry.get("parent") or "")
+    is_env = not parent or "M_CE_Environment" in parent
+    is_trans = not parent or "M_CE_Transparent" in parent
 
     spec = s.get("h2_specialized")
-    if isinstance(spec, dict):
+    if isinstance(spec, dict) and (is_env or is_trans):
         opt = str(spec.get("option") or "")
         sc["H2Specialized"] = 1.0
-        for field, key in (("base_map", "H2SpecBase"), ("bump_map", "H2SpecBump"),
-                           ("mask_map", "H2SpecMask"), ("detail_map", "H2SpecDetail"),
-                           ("self_illum", "H2SpecIllum")):
-            t = texture(spec.get(field))
-            if t:
-                tex[key] = t
-        if opt == "active_camo_opaque":
-            sc["H2ActiveCamoOpaque"] = 1.0
-        elif opt == "scope":
-            sc["H2ScopeScreen"] = 1.0
-        elif opt == "emblem_flag":
-            sc["H2EmblemFlag"] = 1.0
-        elif opt == "meter_active_camo":
-            sc["H2MeterActiveCamo"] = 1.0
-        elif opt == "waypoint_emblem":
-            sc["H2WaypointEmblem"] = 1.0
+        if is_env:
+            for field, key in (("base_map", "Base"), ("bump_map", "Bump"),
+                               ("detail_map", "Primary"), ("self_illum", "SelfIllumMap")):
+                t = texture(spec.get(field))
+                if t and key not in tex:
+                    tex[key] = t
+                    if key == "Primary":
+                        sc["HasPrimary"] = 1.0
+                    elif key == "Bump" and not (halo or {}).get("incident_share"):
+                        sc["HasBump"] = 1.0
+                    elif key == "SelfIllumMap":
+                        sc["HasSelfIllum"] = 1.0
+            if opt == "active_camo_opaque":
+                sc["H2ActiveCamoOpaque"] = 1.0
+            elif opt == "scope":
+                sc["H2ScopeScreen"] = 1.0
+            elif opt == "emblem_flag":
+                sc["H2EmblemFlag"] = 1.0
+        if is_trans:
+            for field, key in (("base_map", "Map0"), ("mask_map", "Map1"),
+                               ("detail_map", "Map1"), ("self_illum", "Map0")):
+                t = texture(spec.get(field))
+                if t:
+                    tex.setdefault(key, t)
+            if opt == "meter_active_camo":
+                sc["H2MeterActiveCamo"] = 1.0
+            elif opt == "waypoint_emblem":
+                sc["H2WaypointEmblem"] = 1.0
         for idx, key in ((0, "H2PixelColor0"), (1, "H2PixelColor1")):
             pc = spec.get(f"pixel_color{idx}")
             if isinstance(pc, (list, tuple)) and len(pc) >= 3:
@@ -928,7 +991,7 @@ def h2_specialized_options(entry, s, texture):
                 vec[key] = [float(pc[0]), float(pc[1]), float(pc[2]), a]
 
     scrolls = s.get("h2_scrolls")
-    if isinstance(scrolls, dict):
+    if isinstance(scrolls, dict) and is_env:
         def _rate(name):
             tr = scrolls.get(name) or {}
             out = [0.0, 0.0]
@@ -941,11 +1004,11 @@ def h2_specialized_options(entry, s, texture):
         d1 = _rate("detail")
         d2 = _rate("detail2")
         if any(abs(v) > 1e-6 for v in d1 + d2):
-            vec["H2DetailScroll"] = [d1[0], d1[1], d2[0], d2[1]]
+            vec.setdefault("H3DetailScroll", [d1[0], d1[1], d2[0], d2[1]])
         bp = _rate("bump")
         si = _rate("self_illum")
         if any(abs(v) > 1e-6 for v in bp + si):
-            vec["H2BumpScroll"] = [bp[0], bp[1], si[0], si[1]]
+            vec.setdefault("H3BumpScroll", [bp[0], bp[1], si[0], si[1]])
 
 
 def gen4_material_params(entry, s, ir_mat, halo, texture):
@@ -960,6 +1023,10 @@ def gen4_material_params(entry, s, ir_mat, halo, texture):
     gen4 = s.get("gen4_material") or classic.get("gen4_material")
     if isinstance(gen4, dict):
         sc["Gen4Material"] = 1.0
+        if not is_terrain_mat:
+            mc = s.get("material_color")
+            if isinstance(mc, (list, tuple)) and len(mc) >= 3 and "MaterialColor" not in vec:
+                vec["MaterialColor"] = [round(max(0.0, min(1.0, float(c))), 4) for c in mc[:3]] + [1.0]
         if is_terrain_mat:
             sc["Gen4Metallic"] = 0.0
             sc["Gen4Roughness"] = max(0.75, float(gen4.get("roughness", 0.85)))
@@ -970,19 +1037,27 @@ def gen4_material_params(entry, s, ir_mat, halo, texture):
         scroll = gen4.get("uv_scroll") or [0.0, 0.0]
         if len(scroll) >= 2 and (abs(float(scroll[0])) > 1e-6 or abs(float(scroll[1])) > 1e-6):
             vec["Gen4UVScroll"] = [float(scroll[0]), float(scroll[1]), 0.0, 0.0]
-        for field, key in (("albedo_map", "Gen4Albedo"), ("normal_map", "Gen4Normal"),
-                           ("control_map", "Gen4Control"), ("detail_map", "Gen4Detail"),
-                           ("emissive_map", "Gen4Emissive")):
+        for field, key in (("control_map", "Gen4Control"), ("emissive_map", "Gen4Emissive")):
             raw_name = gen4.get(field)
             if key == "Gen4Control":
                 low = str(raw_name or "").lower()
                 if is_terrain_mat or any(tok in low for tok in ("_blend", "_blnd", "blendmap", "splat")):
+                    continue
+            if key == "Gen4Emissive":
+                low_em = str(raw_name or "").lower()
+                if sc.get("HasSelfIllum", 0.0) > 0.5 or any(
+                    tok in low_em
+                    for tok in ("default_diff", "color_white", "color_black", "alpha_white", "gray_50_percent")
+                ):
+                    sc["Gen4EmissiveIntensity"] = 0.0
                     continue
             t = texture(raw_name)
             if t:
                 tex[key] = t
                 if key == "Gen4Emissive":
                     sc["HasGen4Emissive"] = 1.0
+        if sc.get("HasGen4Emissive", 0.0) <= 0.5:
+            sc["Gen4EmissiveIntensity"] = 0.0
 
     frost = s.get("gen4_frost") or classic.get("gen4_frost")
     if isinstance(frost, dict) and not is_terrain_mat:
@@ -1001,6 +1076,11 @@ def gen4_material_params(entry, s, ir_mat, halo, texture):
 
     if s.get("dual_vmf") or classic.get("dual_vmf"):
         sc["DualVMF"] = 1.0
+        if not halo.get("incident_raw") and halo.get("dual_vmf_direction_texture"):
+            dom = texture(halo.get("dual_vmf_direction_texture"), lightmap=True)
+            if dom:
+                tex["H3Dominant"] = dom
+                sc["HasH3Dominant"] = 1.0
 
     xform = (
         s.get("lightmap_uv_scale_offset")
@@ -1023,7 +1103,15 @@ def _is_reach_standin_tex(name):
     if not name:
         return True
     low = str(name).lower()
-    return any(tok in low for tok in ("gray_50_percent", "default_detail", "color_black_alpha_black"))
+    return any(tok in low for tok in ("gray_50_percent", "default_detail", "color_black"))
+
+
+def _xf(val, default):
+    if isinstance(val, (list, tuple)) and len(val) >= 4:
+        return [float(val[0]), float(val[1]), float(val[2]), float(val[3])]
+    if isinstance(val, (list, tuple)) and len(val) >= 2:
+        return [float(val[0]), float(val[1]), 0.0, 0.0]
+    return list(default)
 
 
 def _scroll_anim_vec(rate):
@@ -1049,14 +1137,17 @@ def reach_glass(entry, s, rgh, texture, cube, halo, enable_pbr=False):
     detail_t = texture(detail_file) if (detail_file and not _is_reach_standin_tex(detail_file)) else None
     mask_t = texture(mask_file) if (mask_file and not _is_reach_standin_tex(mask_file)) else None
 
-    stages = [("Map0", base_t or DEFAULT_WHITE, [1.0, 1.0, 0.0, 0.0], 0.0, 0.0)]
+    base_xf = _xf(rgh.get("base_xform"), [1.0, 1.0, 0.0, 0.0])
+    stages = [("Map0", base_t or DEFAULT_WHITE, base_xf, 0.0, 0.0)]
     if detail_t:
         det = s.get("detail") or {}
         dsx = float(det.get("primary_scale") or 1.0)
         dsy = dsx * float(det.get("primary_aspect") or 1.0)
-        stages.append(("Map1", detail_t, [dsx, dsy, 0.0, 0.0], 3.0, 2.0))
+        det_xf = _xf(rgh.get("detail_xform"), [dsx, dsy, 0.0, 0.0])
+        stages.append(("Map1", detail_t, det_xf, 3.0, 2.0))
     if mask_t and len(stages) < 4:
-        stages.append((f"Map{len(stages)}", mask_t, [1.0, 1.0, 0.0, 0.0], 2.0, 2.0))
+        mask_xf = _xf(rgh.get("mask_xform"), [1.0, 1.0, 0.0, 0.0])
+        stages.append((f"Map{len(stages)}", mask_t, mask_xf, 2.0, 2.0))
 
     color_fns, alpha_fns = [0.0] * 4, [0.0] * 4
     for i, (param, tval, xform, cf, af) in enumerate(stages):
@@ -1076,7 +1167,8 @@ def reach_glass(entry, s, rgh, texture, cube, halo, enable_pbr=False):
     sc["BlendFunction"] = 0.0
 
     raw_tint = list(rgh.get("tint") or [1.0, 1.0, 1.0, 1.0])
-    vec["Tint"] = [float(raw_tint[0]), float(raw_tint[1]), float(raw_tint[2]), 1.0]
+    # Reach `albedo_color` is stored in linear space; `M_CE_ReachGlass` applies `pow(..., 2.4)` to `Tint`.
+    vec["Tint"] = [max(0.0, float(raw_tint[k])) ** (1.0 / 2.2) for k in range(3)] + [1.0]
     alpha_src = str(rgh.get("alpha_blend_source") or "")
     sc["FadeMode"] = 0.0 if alpha_src == "from_albedo_alpha_without_fresnel" else 1.0
     fp = rgh.get("fresnel_power")
@@ -1087,14 +1179,16 @@ def reach_glass(entry, s, rgh, texture, cube, halo, enable_pbr=False):
     sc["RefractionScale"] = float(rs if rs is not None else (0.05 if bump_file else 0.02))
     esc = rgh.get("env_specular_contribution")
     env_spec = float(esc if esc is not None else 1.0)
-    sc["ReflPerp"] = 0.25 * env_spec
-    sc["ReflPara"] = 1.0 * env_spec
+    ofc = float(rgh.get("opacity_fresnel_coefficient") if rgh.get("opacity_fresnel_coefficient") is not None else 1.0)
+    ofb = float(rgh.get("opacity_fresnel_bias") if rgh.get("opacity_fresnel_bias") is not None else 0.0)
+    sc["ReflPerp"] = 0.0 if env_spec <= 0.0 else max(0.05, min(1.0, (0.25 + 0.5 * max(0.0, ofb)) * env_spec))
+    sc["ReflPara"] = 0.0 if env_spec <= 0.0 else max(0.15, min(1.5, max(0.25, ofc) * env_spec))
     sc["Exposure"] = 1.5 if enable_pbr else 1.0
     if bump_file:
         bt = texture(bump_file)
         if bt:
             tex["Bump"] = bt
-            sc["BumpScale"] = float((s.get("bump") or {}).get("scale") or 1.0)
+            sc["BumpScale"] = float((s.get("bump") or {}).get("scale") or _xf(rgh.get("bump_xform"), [1.0, 1.0, 0.0, 0.0])[0])
     if refl_faces:
         cm = cube(refl_faces)
         if cm:
@@ -1124,6 +1218,16 @@ def reach_hologram(entry, s, rgh, texture, cube, enable_pbr=False):
     base_tex = texture(base_file) if (base_file and not _is_reach_standin_tex(base_file)) else None
     det_tex = texture(det_file) if (det_file and not _is_reach_standin_tex(det_file)) else None
 
+    si_xf = _xf(rgh.get("self_illum_xform"), [1.0, 1.0, 0.0, 0.0])
+    ov_xf = _xf(rgh.get("overlay_xform"), [1.0, 1.0, 0.0, 0.0])
+    ov_det_xf = _xf(rgh.get("overlay_detail_xform"), [1.0, 1.0, 0.0, 0.0])
+    mask_xf = _xf(rgh.get("mask_xform"), [1.0, 1.0, 0.0, 0.0])
+    warp_xf = _xf(rgh.get("warp_xform"), [1.0, 1.0, 0.0, 0.0])
+    base_xf = _xf(rgh.get("base_xform"), [1.0, 1.0, 0.0, 0.0])
+    det_xf = _xf(rgh.get("detail_xform"), [1.0, 1.0, 0.0, 0.0])
+    na_xf = _xf(rgh.get("noise_a_xform"), [1.0, 1.0, 0.0, 0.0])
+    nb_xf = _xf(rgh.get("noise_b_xform"), [1.0, 1.0, 0.0, 0.0])
+
     if rgh and ("emissive_intensity" in rgh or "tint" in rgh):
         raw_rgb = [max(0.0, float(v)) for v in (rgh.get("tint") or [1.0, 1.0, 1.0])[:3]]
         intensity = max(0.0, float(rgh.get("emissive_intensity") if rgh.get("emissive_intensity") is not None else 1.0))
@@ -1145,7 +1249,7 @@ def reach_hologram(entry, s, rgh, texture, cube, enable_pbr=False):
         scan_scroll = [0.0, scan_speed]
 
     si_mode = str(rgh.get("self_illum_mode") or "")
-    has_scan_overlay = bool(ov_tex and ov_tex != si_tex and (abs(scan_scroll[0]) > 1e-6 or abs(scan_scroll[1]) > 1e-6))
+    has_distinct_overlay = bool(ov_tex and ov_tex != si_tex)
 
     if si_mode in ("plasma", "palettized_plasma", "palettized_plasma_change_color"):
         na = texture(rgh.get("noise_map_a"))
@@ -1155,12 +1259,14 @@ def reach_hologram(entry, s, rgh, texture, cube, enable_pbr=False):
             entry["parent"] = master("M_CE_H3Plasma")
             for k, tval in (("NoiseA", na), ("NoiseB", nb), ("Mask", mk)):
                 tex[k] = tval
-            for xk, sk in (("XformA", "ScrollA"), ("XformB", "ScrollB"), ("XformM", "ScrollM")):
-                vec[xk] = [1.0, 1.0, 0.0, 0.0]
+            vec["XformA"] = na_xf
+            vec["XformB"] = nb_xf
+            vec["XformM"] = mask_xf
+            for sk in ("ScrollA", "ScrollB", "ScrollM"):
                 vec[sk] = [0.0, 0.0, 0.0, 0.0]
             if ov_tex:
                 tex["Overlay"] = ov_tex
-                vec["XformO"] = [1.0, 1.0, 0.0, 0.0]
+                vec["XformO"] = ov_xf
                 vec["ScrollO"] = [scan_scroll[0], scan_scroll[1], 0.0, 0.0]
                 ov_t = [float(v) for v in (rgh.get("overlay_tint") or [1.0, 1.0, 1.0])[:3]]
                 ovi = rgh.get("overlay_intensity")
@@ -1177,14 +1283,14 @@ def reach_hologram(entry, s, rgh, texture, cube, enable_pbr=False):
             sc["Exposure"] = hdr_exposure
             return
 
-    if si_mode == "multilayer_additive" and si_tex and not has_scan_overlay:
+    if si_mode == "multilayer_additive" and si_tex and not has_distinct_overlay:
         entry["parent"] = master("M_CE_H3Holo")
         tex["Map"] = si_tex
-        vec["Xform"] = [1.0, 1.0, 0.0, 0.0]
+        vec["Xform"] = si_xf
         vec["Scroll"] = [si_scroll[0], si_scroll[1], 0.0, 0.0]
         if warp_tex:
             tex["Warp"] = warp_tex
-            vec["XformWarp"] = [1.0, 1.0, 0.0, 0.0]
+            vec["XformWarp"] = warp_xf
             wa = [float(v) for v in (rgh.get("warp_amount") or [0.0, 0.0])[:2]]
             vec["WarpAmount"] = [wa[0], wa[1], 0.0, 0.0]
         vec["Layer"] = [
@@ -1224,17 +1330,22 @@ def reach_hologram(entry, s, rgh, texture, cube, enable_pbr=False):
     primary = si_tex or ov_tex or base_tex or texture(s.get("base_map"))
     stages = []
     if primary:
-        p_scroll = si_scroll if primary == si_tex else scan_scroll
-        stages.append((primary, [1.0, 1.0, 0.0, 0.0], p_scroll, 0.0, 0.0))
+        if primary == si_tex:
+            p_xf, p_scroll = si_xf, si_scroll
+        elif primary == ov_tex:
+            p_xf, p_scroll = ov_xf, scan_scroll
+        else:
+            p_xf, p_scroll = base_xf, scan_scroll
+        stages.append((primary, p_xf, p_scroll, 0.0, 0.0))
     if ov_tex and ov_tex != primary:
         ov_fn = 2.0 if rgh.get("overlay_mode") == "multiply" else 4.0
-        stages.append((ov_tex, [1.0, 1.0, 0.0, 0.0], scan_scroll, ov_fn, 2.0 if ov_fn == 2.0 else 4.0))
-    elif ov_det_tex and ov_det_tex != primary:
-        stages.append((ov_det_tex, [1.0, 1.0, 0.0, 0.0], scan_scroll, 3.0, 2.0))
-    elif det_tex and det_tex != primary:
-        stages.append((det_tex, [1.0, 1.0, 0.0, 0.0], [0.0, 0.0], 3.0, 2.0))
+        stages.append((ov_tex, ov_xf, scan_scroll, ov_fn, 2.0 if ov_fn == 2.0 else 4.0))
+    if ov_det_tex and ov_det_tex != primary and len(stages) < 4:
+        stages.append((ov_det_tex, ov_det_xf, scan_scroll, 3.0, 2.0))
+    elif det_tex and det_tex != primary and len(stages) < 4:
+        stages.append((det_tex, det_xf, [0.0, 0.0], 3.0, 2.0))
     if mask_tex and mask_tex != primary and len(stages) < 4:
-        stages.append((mask_tex, [1.0, 1.0, 0.0, 0.0], [0.0, 0.0], 2.0, 2.0))
+        stages.append((mask_tex, mask_xf, [0.0, 0.0], 2.0, 2.0))
     if not stages:
         stages.append((DEFAULT_WHITE, [1.0, 1.0, 0.0, 0.0], [0.0, 0.0], 0.0, 0.0))
 
@@ -1649,6 +1760,8 @@ def apply_ue5_pbr_hints(entry, ir_mat):
     vecs = entry.setdefault("vectors", {})
     if "Surface" in vecs:
         return False
+    if float((entry.get("scalars") or {}).get("Gen4Material", 0.0)) > 0.5:
+        return False
     classic = ir_mat.get("classic") or {}
     h3l = (classic.get("h3_lighting") or {})
     gen4 = (classic.get("gen4_material") or {})
@@ -1684,6 +1797,58 @@ def apply_ue5_pbr_hints(entry, ir_mat):
     vecs["Surface"] = [round(on_strength, 3), relief, round(rough, 3), wear]
     vecs["SurfaceMetal"] = [round(metal, 3), 0.0, 0.0, round(rough, 3)]
     return True
+
+
+def _read_atmo_lut(path):
+    if not os.path.exists(path):
+        return None
+    doc = json.load(open(path, encoding="utf-8"))
+    atmo = doc.get("atmosphere_ext") or (doc.get("lighting") or {}).get("atmosphere_ext") or {}
+    return atmo.get("color_grading_lut")
+
+
+def register_color_grading_lut(staging, textures_dir, textures):
+    """Register a staged Gen 4 cfxs 3D color-grading LUT strip (`__lut.png`) for UE5 LUT cooking."""
+    lut_png = _read_atmo_lut(os.path.join(staging, "manifest.json")) or _read_atmo_lut(
+        os.path.join(staging, "stage_ir.json")
+    )
+    if not lut_png:
+        return None
+    lut_path = os.path.join(textures_dir, lut_png)
+    if not os.path.exists(lut_path):
+        return None
+    t = asset_name("T_", os.path.splitext(lut_png)[0])
+    textures.setdefault(t, {"file": os.path.abspath(lut_path), "name": t, "lut": True})
+    return t
+
+
+def default_bsp_scenes(staging):
+    """Return active initial-zone-set `bsp/bsp_{i}.gltf` files for standalone material spec generation."""
+    bsp_dir = os.path.join(staging, "bsp")
+    zs_path = os.path.join(staging, "zone_sets.json")
+    if os.path.exists(zs_path):
+        try:
+            doc = json.load(open(zs_path, encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = {}
+        sets = doc.get("zone_sets") or []
+        init_idx = doc.get("initial_zone_set", 0)
+        chosen = next((z for z in sets if isinstance(z, dict) and z.get("index") == init_idx), None)
+        if chosen is None and sets:
+            chosen = sets[0]
+        raw = []
+        if isinstance(chosen, dict):
+            if chosen.get("bsp_indices"):
+                raw = [int(i) for i in chosen["bsp_indices"]]
+            elif chosen.get("bsp_mask") is not None:
+                mask = int(chosen["bsp_mask"])
+                count = len(doc.get("bsps") or []) or 64
+                raw = [i for i in range(count) if (mask >> i) & 1]
+        paths = [os.path.join(bsp_dir, f"bsp_{i}.gltf")
+                 for i in dict.fromkeys(raw) if os.path.exists(os.path.join(bsp_dir, f"bsp_{i}.gltf"))]
+        if paths:
+            return paths
+    return [os.path.join(bsp_dir, "bsp_0.gltf")]
 
 
 def main():
@@ -1733,7 +1898,8 @@ def main():
         lightmaps_dir = args[i + 1]
         del args[i:i + 2]
     staging, name, dest = args[0:3]
-    scenes = args[3:] or [os.path.join(staging, "bsp", "bsp_0.gltf")]
+    explicit_scenes = bool(args[3:])
+    scenes = args[3:] or default_bsp_scenes(staging)
     textures_dir = os.path.join(staging, "textures")
     # The materials of every mesh, each once, in mesh then slot order.
     gltf = {"materials": []}
@@ -1741,12 +1907,27 @@ def main():
     boxes = {}
     for scene in scenes:
         parts, mesh_box = gltf_boxes(scene)
+        bsp_suffix = ""
+        if not explicit_scenes:
+            base = os.path.basename(scene)
+            if base.startswith("bsp_") and base.endswith(".gltf"):
+                try:
+                    if int(base[4:-5]) > 0:
+                        bsp_suffix = f"__bsp{base[4:-5]}"
+                except ValueError:
+                    pass
         for m in json.load(open(scene, encoding="utf-8"))["materials"]:
+            m = dict(m)
+            raw_name = m["name"]
+            if bsp_suffix and not raw_name.endswith(bsp_suffix):
+                halo_extras = (m.get("extras") or {}).get("halo") or {}
+                if halo_extras.get("lightmap_texture") or halo_extras.get("lightmap_index") is not None:
+                    m["name"] = f"{raw_name}{bsp_suffix}"
             if m["name"] not in seen_names:
                 seen_names.add(m["name"])
                 gltf["materials"].append(m)
-                if m["name"] in parts:
-                    boxes[m["name"]] = (parts[m["name"]], mesh_box)
+                if raw_name in parts:
+                    boxes[m["name"]] = (parts[raw_name], mesh_box)
     # The map's own move, CE world units (convert_ce_map.sh writes the
     # transform beside the spec): machines' pivots are world positions.
     delta = [0.0, 0.0, 0.0]
@@ -1927,7 +2108,7 @@ def main():
             if is_h3 or any(k in s for k in ("h3_lighting", "h3_lit_alpha_blend", "h3_lit_alpha_blend_hard_cut", "h3_change_color", "h3_chameleon", "h3_organism", "h3_holo_overlay", "h3_holo_detail_blend")):
                 h3_specialized_options(entry, s, texture)
             if s.get("h2_template"):
-                h2_specialized_options(entry, s, texture)
+                h2_specialized_options(entry, s, texture, halo=halo)
         elif cls == "swat":
             water(entry, s, texture, cube, halo, sky_env_cube=h3_sky_env_cube, sky_sun=h3_sky_sun, sky_tint=h3_sky_tint)
         elif cls == "sgla" and s.get("tag"):
@@ -2112,7 +2293,7 @@ def main():
             if is_h3 or any(k in s for k in ("h3_lighting", "h3_lit_alpha_blend", "h3_lit_alpha_blend_hard_cut", "h3_change_color", "h3_chameleon", "h3_organism", "h3_holo_overlay", "h3_holo_detail_blend")):
                 h3_specialized_options(entry, s, texture)
             if s.get("h2_template"):
-                h2_specialized_options(entry, s, texture)
+                h2_specialized_options(entry, s, texture, halo=halo)
             if maps["SelfIllumMap"]:
                 for i, ch in enumerate(si.get("channels") or [{"on": si.get("on_color", [0, 0, 0])}]):
                     vec[f"SelfOn{i}"] = list(ch.get("on", [0, 0, 0])) + [1.0]
@@ -2215,18 +2396,25 @@ def main():
                     entry["vectors"][k] = [min(c, 4.0) for c in entry["vectors"][k][:3]] + entry["vectors"][k][3:]
         tp_norm = str(s.get("tag_path") or halo.get("tag_path") or "").replace("\\", "/").lower()
         ir_mat = ir_by_key.get(halo.get("material") or "") or ir_by_tag.get(tp_norm)
-        gen4_material_params(entry, s, ir_mat, halo, texture)
+        if leaf.startswith("M_CE_Environment"):
+            gen4_material_params(entry, s, ir_mat, halo, texture)
         if enable_pbr:
             if apply_ue5_pbr_hints(entry, ir_mat):
                 pbr_applied += 1
         if render_mode == "ue5" and leaf.startswith("M_CE_Environment"):
             if halo.get("sky"):
-                # Sky backdrop stays unlit emissive; zero AlbedoGain prevents
-                # UNREAL_BASE_CODE from double-lighting sky domes under a 256-scale sun.
+                # Sky backdrop stays unlit emissive; zero AlbedoGain & ShadowStrength prevent
+                # SUN_WEIGHT_CODE from diverting 90% of sky brightness into zeroed BaseColor,
+                # and non-H3 domes get an ACES Exposure lift so dark sky gradients stay vivid.
                 entry["scalars"]["AlbedoGain"] = 0.0
+                entry["scalars"]["ShadowStrength"] = 0.0
+                if not is_h3:
+                    entry["scalars"].setdefault("Exposure", 2.8)
             else:
                 entry["scalars"]["LumenLit"] = 1.0
                 entry["scalars"]["LumenEmissiveGain"] = 65.0
+                if leaf == "M_CE_EnvironmentMaskedTwoSided":
+                    entry["scalars"]["BakeAO"] = 0.4
                 if (leaf == "M_CE_EnvironmentTerrain"
                         and any(v > 0.5 for v in (entry.get("vectors") or {}).get("TerrainSpec") or [])):
                     entry["scalars"]["SpecBrightness"] = max(float(entry["scalars"].get("SpecBrightness", 0.0)), 0.75)
@@ -2262,6 +2450,8 @@ def main():
     for png in sorted(glob.glob(os.path.join(bake_dir, "*_sunmask.png"))) if bake_dir else []:
         t = os.path.splitext(os.path.basename(png))[0]
         textures.setdefault(t, {"file": os.path.abspath(png), "name": t, "sunmask": True})
+
+    register_color_grading_lut(staging, textures_dir, textures)
 
     if authored_extra:
         add_authored_extra_slots(authored_extra, surface_library, materials, slots, gltf['materials'])

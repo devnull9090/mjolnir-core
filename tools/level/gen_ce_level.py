@@ -1429,6 +1429,22 @@ def staged_zone_sets(staging, to_ue):
     doc = _read_optional_json(os.path.join(staging, "zone_sets.json"))
     if not isinstance(doc, dict) or not (doc.get("zone_sets") or []):
         return None
+    bsps_out = []
+    for bsp in (doc.get("bsps") or []):
+        if not isinstance(bsp, dict):
+            continue
+        item = dict(bsp)
+        wb = item.get("world_bounds")
+        if isinstance(wb, dict) and "min" in wb and "max" in wb:
+            item["world_bounds_wu"] = wb
+            pmin = to_ue(wb["min"])
+            pmax = to_ue(wb["max"])
+            item["world_bounds_cm"] = {
+                "min": [min(pmin[i], pmax[i]) for i in range(3)],
+                "max": [max(pmin[i], pmax[i]) for i in range(3)],
+                "units": "ue_cm",
+            }
+        bsps_out.append(item)
     seams_out = []
     for seam in (doc.get("seams") or []):
         if not isinstance(seam, dict):
@@ -1448,7 +1464,7 @@ def staged_zone_sets(staging, to_ue):
         seams_out.append(item)
     return {
         "units": "ue_cm",
-        "bsps": doc.get("bsps") or [],
+        "bsps": bsps_out,
         "zone_sets": doc.get("zone_sets") or [],
         "seams": seams_out,
         "initial_zone_set": doc.get("initial_zone_set", 0),
@@ -1904,10 +1920,24 @@ def lightmap_sun(scene_gltf, staging, bake_dir, sun=None):
         return None
     try:
         g = json.load(open(scene_gltf, encoding="utf-8"))
-        pages = json.load(open(os.path.join(staging, "manifest.json"), encoding="utf-8"))["bsps"][0]["lightmap_pages"]
+        bsps = json.load(open(os.path.join(staging, "manifest.json"), encoding="utf-8")).get("bsps") or []
+        zs_path = os.path.join(staging, "zone_sets.json")
+        active = None
+        if os.path.exists(zs_path):
+            zs = json.load(open(zs_path, encoding="utf-8"))
+            sets = zs.get("zone_sets") or []
+            init_idx = zs.get("initial_zone_set", 0)
+            chosen = next((z for z in sets if isinstance(z, dict) and z.get("index") == init_idx), None) or (sets[0] if sets else None)
+            if isinstance(chosen, dict) and chosen.get("bsp_indices"):
+                active = {int(i) for i in chosen["bsp_indices"]}
+        pages = list(dict.fromkeys(
+            p for b in bsps
+            if active is None or b.get("index") in active
+            for p in (b.get("lightmap_pages") or [])
+        ))
     except (OSError, KeyError, IndexError):
         return None
-    if not pages or not os.path.isdir(bake_dir or ""):
+    if (not pages and not any(((m.get("extras") or {}).get("halo") or {}).get("lightmap_texture") for m in g.get("materials", []))) or not os.path.isdir(bake_dir or ""):
         return None
     base = os.path.dirname(scene_gltf)
     bufs = [open(os.path.join(base, b["uri"]), "rb").read() for b in g["buffers"]]
@@ -1939,26 +1969,32 @@ def lightmap_sun(scene_gltf, staging, bake_dir, sun=None):
     for mesh in g["meshes"]:
         for prim in mesh["primitives"]:
             at = prim["attributes"]
-            name = g["materials"][prim["material"]]["name"] if "material" in prim else ""
+            mat = g["materials"][prim["material"]] if "material" in prim else {}
+            name = mat.get("name", "")
             tail = name.rsplit("__lm", 1)
-            if len(tail) != 2 or not tail[1].isdigit() or "TEXCOORD_1" not in at or "NORMAL" not in at:
+            lm_digits = tail[1].split("__bsp", 1)[0] if len(tail) == 2 else ""
+            if not lm_digits.isdigit() or "TEXCOORD_1" not in at or "NORMAL" not in at:
                 continue
+            page_file = ((mat.get("extras") or {}).get("halo") or {}).get("lightmap_texture")
+            if not page_file:
+                idx = int(lm_digits)
+                if idx >= len(pages):
+                    continue
+                page_file = pages[idx]
             n = accessor(at["NORMAL"], 3).astype(np.float64)
             if "_INCIDENT" in at:
                 inc = accessor(at["_INCIDENT"], 3).astype(np.float64)
                 flat = (n[:, 1] > 0.95) & (np.linalg.norm(inc, axis=1) > 0.5)
                 total += inc[flat].sum(axis=0)
-            data.append((int(tail[1]), n, accessor(at["TEXCOORD_1"], 2).astype(np.float64)))
+            data.append((page_file, n, accessor(at["TEXCOORD_1"], 2).astype(np.float64)))
     if not data or (sun is None and not total.any()):
         return None
     # The sky tag's sun when known (sky_sun), else the incident average.
     sun = np.asarray(sun, dtype=np.float64) if sun is not None else total / np.linalg.norm(total)
     shadow, sunlit, colours = [], [], []
-    for page, n, uv in data:
-        if page >= len(pages):
-            continue
-        stem = os.path.splitext(pages[page])[0]
-        lm = image(os.path.join(staging, "textures", pages[page]))
+    for page_file, n, uv in data:
+        stem = os.path.splitext(page_file)[0]
+        lm = image(os.path.join(staging, "textures", page_file))
         bake = image(os.path.join(bake_dir, asset_name("T_", stem) + ".png"))
         if lm is None or bake is None:
             continue
@@ -2802,6 +2838,96 @@ def emissive_fixture_lights(scene_gltf, decor, offset_cm=(0.0, 0.0, 0.0), max_li
     return [entry for _, entry in scored[:max_lights]]
 
 
+def gen4_haze(ir, to_ue, cutoff_cm=55000.0, sun_intensity=6.8):
+    """Build atmospheric perspective `environment.haze` from Gen 4 `atmosphere_ext`
+    (`atgf`/`fogg` decoded into `stage_ir.json`)."""
+    atmo = ((ir or {}).get("lighting") or {}).get("atmosphere_ext") or {}
+    sky_col = atmo.get("sky_fog_color")
+    sky_thick = atmo.get("sky_fog_thickness")
+    sky_dist = atmo.get("sky_fog_distance_wu")
+    if (
+        isinstance(sky_col, (list, tuple))
+        and len(sky_col) >= 3
+        and max(float(c) for c in sky_col[:3]) > 1e-4
+        and isinstance(sky_thick, (int, float))
+        and float(sky_thick) > 0.0
+        and isinstance(sky_dist, (int, float))
+        and float(sky_dist) > 0.0
+    ):
+        sigma_cm = float(sky_thick) / (max(float(sky_dist), 10.0) * WU_CM)
+        raw_density = sigma_cm * 1000.0 / math.log(2.0)
+        if raw_density < 1e-5:
+            return None
+        density = round(min(0.045, raw_density), 6)
+        comp = [max(0.0, float(c)) / (1.0 + 0.5 * max(0.0, float(c))) for c in sky_col[:3]]
+        peak = max(comp)
+        if peak > 1.15:
+            comp = [c * (1.15 / peak) for c in comp]
+        ground_col = atmo.get("fog_color")
+        if (
+            isinstance(ground_col, (list, tuple))
+            and len(ground_col) >= 3
+            and max(float(c) for c in ground_col[:3]) > 1e-4
+        ):
+            rgb = [
+                round(0.75 * comp[i] + 0.25 * max(0.0, min(1.0, float(ground_col[i]))), 5)
+                for i in range(3)
+            ]
+        else:
+            rgb = [round(c, 5) for c in comp]
+        sky_h = float(atmo.get("sky_fog_height_wu") or 100.0)
+        falloff = round(max(0.015, min(0.12, 1000.0 / (max(sky_h, 10.0) * WU_CM * 2.0 * math.log(2.0)))), 5)
+        base_h_wu = float(atmo.get("sky_fog_base_height_wu") or 0.0)
+        height = round(max(-50000.0, min(50000.0, to_ue([0.0, 0.0, base_h_wu])[2])), 1)
+        start_wu = float(atmo.get("fog_start_wu") or 0.0)
+        start = round(max(1200.0, start_wu * WU_CM), 1)
+        max_opacity = round(max(0.25, min(0.72, 0.35 + float(sky_thick) * 0.55)), 3)
+        out = {
+            "color": rgb,
+            "density": density,
+            "falloff": falloff,
+            "height": height,
+            "start": start,
+            "cutoff": 0,
+            "max_opacity": max_opacity,
+        }
+        scatter = None
+        for key in ("rayleigh_scatter", "mie_scatter"):
+            cand = atmo.get(key)
+            if isinstance(cand, (list, tuple)) and len(cand) >= 3 and max(float(c) for c in cand[:3]) > 1e-4:
+                scatter = [max(0.0, float(c)) for c in cand[:3]]
+                break
+        if scatter is not None:
+            sc_peak = max(scatter)
+            st = [c / sc_peak for c in scatter]
+            out["sun"] = [
+                round(rgb[i] * (0.65 + 0.35 * st[i]) * 0.40 * float(sun_intensity), 5)
+                for i in range(3)
+            ] + [4.0, 3000.0]
+            out["sun_relative"] = True
+        return out
+
+    fog_density = atmo.get("fog_density")
+    fog_color = atmo.get("fog_color")
+    if not (isinstance(fog_density, (int, float)) and float(fog_density) > 0.0):
+        return None
+    if not (isinstance(fog_color, (list, tuple)) and len(fog_color) >= 3):
+        return None
+    rgb = [round(max(0.0, min(1.0, float(c))) ** 2.2 * 0.85, 5) for c in fog_color[:3]]
+    if max(rgb) <= 1e-4:
+        return None
+    start_wu = float(atmo.get("fog_start_wu") or 0.0)
+    return {
+        "color": rgb,
+        "density": round(max(0.003, min(0.015, float(fog_density) * 0.008)), 5),
+        "falloff": 0.015,
+        "height": round(to_ue([0.0, 0.0, 0.0])[2], 1),
+        "start": round(max(3500.0, start_wu * WU_CM * 4.0), 1),
+        "cutoff": round(max(30000.0, float(cutoff_cm)), 1),
+        "max_opacity": 0.35,
+    }
+
+
 def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=None, code=None, offset_cm=(0.0, 0.0, 0.0)):
     """Opt-in UE5 Lumen lighting enhancements (`--lumen` or `--render-mode ue5`).
 
@@ -2896,6 +3022,20 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
         sun.setdefault("source_angle", 0.54)
 
         atmo = ((ir or {}).get("lighting") or {}).get("atmosphere_ext") or {}
+        if source in ("halo4_mcc", "halo2a_mcc", "haloreach_mcc"):
+            sky_l = sky_sun(placement)
+            if not (sky_l and sky_l.get("color")):
+                suns = (((ir or {}).get("lighting") or {}).get("sky") or {}).get("suns") or []
+                sky_l = suns[0] if suns else None
+            if sky_l and sky_l.get("color") and max(float(c) for c in sky_l["color"][:3]) > 1e-4:
+                pk = max(float(c) for c in sky_l["color"][:3])
+                sc = [float(c) / pk for c in sky_l["color"][:3]]
+                if sc[0] >= sc[2]:
+                    sun["color"] = [round(0.65 * c + 0.35 * d, 4) for c, d in zip(sc, (1.0, 0.96, 0.91))]
+                else:
+                    sun["color"] = [round(0.5 * c + 0.5 * d, 4) for c, d in zip(sc, (0.95, 0.97, 1.0))]
+            sun["source_angle"] = 1.6 if source == "haloreach_mcc" else 2.2
+
         exp_min = atmo.get("exposure_min")
         exp_max = atmo.get("exposure_max")
         exp_bias = -0.5
@@ -2903,11 +3043,11 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
         below_floor = None
         if source in ("halo4_mcc", "halo2a_mcc", "haloreach_mcc"):
             sky_leak = 0.22
-            if isinstance(exp_min, (int, float)) and float(exp_min) >= 0.0:
-                # Cool / shadowed interiors with non-negative exposure floor (e.g. L2A).
-                exp_bias = 0.0
-                sky_leak = 0.45
-                below_floor = [0.32, 0.36, 0.42]
+            if source in ("halo4_mcc", "halo2a_mcc") and isinstance(exp_min, (int, float)) and float(exp_min) >= 0.0:
+                # Cool / shadowed Gen 4 interiors with non-negative exposure floor (e.g. L2A).
+                exp_bias = -0.35
+                sky_leak = 0.24
+                below_floor = [0.24, 0.28, 0.34]
             elif (isinstance(exp_min, (int, float)) and float(exp_min) >= -1.0
                   and isinstance(exp_max, (int, float)) and float(exp_max) <= 0.6):
                 # Shaded Reach atriums / corridors (e.g. SWD).
@@ -2967,9 +3107,31 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
         post.setdefault("expand_gamut", 0.0)
         post.setdefault("blue_correction", 0.0)
         post.setdefault("local_exposure", 1.0)
+        if source in ("halo4_mcc", "halo2a_mcc", "haloreach_mcc"):
+            bloom_gain = atmo.get("bloom_gain")
+            if isinstance(bloom_gain, (int, float)) and float(bloom_gain) > 0.0:
+                bg = float(bloom_gain)
+                bi = float(atmo.get("bloom_inherent") or 0.0)
+                if source == "haloreach_mcc":
+                    post["bloom"] = round(max(0.30, min(0.90, bg * 0.65)), 3)
+                    post["bloom_threshold"] = 0.7 if bi <= 0.15 else 0.25
+                    post["bloom_size_scale"] = round(max(3.2, min(5.5, 3.2 + bg * 1.5)), 2)
+                else:
+                    post["bloom"] = round(max(0.35, min(1.05, bg * 0.68)), 3)
+                    post["bloom_threshold"] = -1.0 if (bi > 0.02 and bg >= 0.85) else 0.75
+                    post["bloom_size_scale"] = round(max(3.5, min(6.0, 3.5 + bg * 1.6)), 2)
+            lut_png = atmo.get("color_grading_lut")
+            if isinstance(lut_png, str) and lut_png and code:
+                from ce_material_spec import asset_name
+                lut_name = asset_name("T_", os.path.splitext(lut_png)[0])
+                post["color_grading_lut"] = f"/Game/MJOLNIR/Maps/{code.upper()}/Textures/{lut_name}.{lut_name}"
         post.setdefault("bloom", 0.35)
         post.setdefault("bloom_threshold", 1.1)
         post["sky_leak"] = sky_leak
+        if source in ("halo4_mcc", "halo2a_mcc", "haloreach_mcc") and not env.get("haze"):
+            g4_hz = gen4_haze(ir, to_ue, sun_intensity=float(sun.get("intensity") or 6.8))
+            if g4_hz:
+                env["haze"] = g4_hz
         env.setdefault("reflections", {"depth_thickness": 0.03, "trace_radius": 35000.0})
 
         # UE5 Lumen artistic calibration (matching upgrade_ce_map.py DECAL_EXPOSURE):
@@ -3163,8 +3325,17 @@ def synthesize_h4_ordnance_weapons(placement, to_ue, yaw_ue, spawn_time, pickup_
 def apply_flux_water_hints(level, decor, ir):
     """Opt-in Fluid Flux / M_CE_Ocean water binding (`--flux-water` or `--render-mode ue5`)
     derived from typed `stage_ir.json` `MaterialIr.pbr.water_flux` (`WaterFluxSpec`)
-    when the level does not already carry a `flux` domain or `OCEAN_MAPS` entry."""
+    when the level does not already carry a `flux` domain, `OCEAN_MAPS` entry,
+    or native `M_CE_H3Water` water materials."""
     if level.get("flux") or (level.get("environment") or {}).get("water"):
+        return False
+    has_h3_water = any(
+        isinstance(m, dict) and str(m.get("parent", "")).endswith("M_CE_H3Water")
+        for item in (decor or [])
+        if isinstance(item, dict)
+        for m in (item.get("materials") or [])
+    )
+    if has_h3_water:
         return False
     mats = (ir or {}).get("materials") or {}
     water_specs = [
@@ -3178,8 +3349,8 @@ def apply_flux_water_hints(level, decor, ir):
         return False
     w0 = water_specs[0]
     wave_m = float(w0.get("wave_height_m") or 0.0)
-    # M_CE_Ocean WaveAmplitude is dimensionless wave scale (0.15..0.55), not cm.
-    wave_amp = round(max(0.15, min(0.55, wave_m * 3.0)), 2) if wave_m > 0.0 else 0.25
+    # M_CE_Ocean WaveAmplitude is dimensionless wave scale (0.06..0.55), not cm.
+    wave_amp = round(max(0.06, min(0.55, wave_m * 3.0)), 2) if wave_m > 0.0 else 0.25
     env = level.setdefault("environment", {})
     # Emit real MJOLNIRLevelLoader / M_CE_Ocean keys (`waves` + numeric `WaveAmplitude`).
     env["water"] = {
@@ -3282,6 +3453,9 @@ def main():
     ap.add_argument("--title")
     ap.add_argument("--tag-map", help="the tag map (default: defs/level/ce-tag-map.json, or h2-tag-map.json "
                     "for a Halo 2 staging)")
+    ap.add_argument("--custom-tag-map",
+                    help="optional JSON overlay mapping custom non-CE asset paths to string candidates or "
+                         "{type, tag} passthrough dicts")
     ap.add_argument("--starting-equipment", help="a CE map's starting equipment, as ce_starting_equipment.py "
                     "writes it (default: the staging's starting_equipment.json)")
     ap.add_argument("--terrain", help="terrain decor entry (JSON object)")
@@ -3352,6 +3526,12 @@ def main():
         "halo4_mcc": H3_TAG_MAP,
         "halo2a_mcc": H3_TAG_MAP,
     }.get(source, TAG_MAP)))
+    if a.custom_tag_map:
+        overlay = json.load(open(a.custom_tag_map, encoding="utf-8"))
+        for sec, entries in overlay.items():
+            if isinstance(entries, dict) and isinstance(tag_map.get(sec), dict):
+                for k, v in entries.items():
+                    tag_map[sec][norm(k)] = v
     # Every type the bake knows: it adds what the canvas palette lacks.
     palette = json.load(open(PALETTE_MAP))
     canvas = t["canvas"].upper()
@@ -3371,7 +3551,7 @@ def main():
 
     dropped = collections.Counter()
 
-    def resolve(section, asset, vehicle_type=None):
+    def resolve_entry(section, asset, vehicle_type=None):
         candidates = tag_map[section].get(asset)
         if candidates is None and vehicle_type:
             # A custom map's own vehicle, or a protected map's whose name did
@@ -3379,12 +3559,20 @@ def main():
             candidates = tag_map["vehicle_types"].get(vehicle_type)
         if candidates is None:
             dropped[f"{asset} (unmapped)"] += 1
-            return None
+            return None, None
+        if isinstance(candidates, dict):
+            candidates = [candidates]
         for c in candidates:
+            if isinstance(c, dict) and c.get("tag"):
+                ctype = c.get("type") if isinstance(c.get("type"), str) and c.get("type") else "custom"
+                return ctype, str(c["tag"])
             if c in palette[section]:
-                return c
+                return c, None
         dropped[f"{asset} (no equivalent in this game)"] += 1
-        return None
+        return None, None
+
+    def resolve(section, asset, vehicle_type=None):
+        return resolve_entry(section, asset, vehicle_type)[0]
 
     # Starts: one spawn point per position some game type spawns at, by the
     # game types the CE or Halo 2 starts there list (spawn_plan). CTF gives
@@ -3431,7 +3619,7 @@ def main():
             if not flags & VEHICLE_SETS[a.game_type]:
                 dropped[f"{asset} (not in {a.game_type}'s vehicle set)"] += 1
                 continue
-            kind = resolve("vehicles", asset, e.get("vehicle_type"))
+            kind, custom_tag = resolve_entry("vehicles", asset, e.get("vehicle_type"))
             if kind:
                 lift = VEHICLE_LIFT.get(kind, VEHICLE_LIFT_DEFAULT)
                 pos = [e["pos"][0], e["pos"][1], e["pos"][2] + lift]
@@ -3446,6 +3634,8 @@ def main():
                                  str(max(e.get("respawn_on_empty_time") or 0, 0) or VEHICLE_ABANDONMENT),
                              "multiplayer data.owner team": CE_OWNER_TEAMS.get(team, "neutral"),
                              "multiplayer data.spawn flags": HIDE_UNLESS_REQUIRED}}
+                if custom_tag:
+                    v["tag"] = custom_tag
                 if lift:
                     v["set"].update(NOT_AT_REST)
                 if asset in VEHICLE_VARIANTS:
@@ -3482,7 +3672,7 @@ def main():
                 section = "equipment"
             else:
                 section = "weapons" if e["kind"] == "weapon" else "equipment"
-            kind = resolve(section, asset)
+            kind, custom_tag = resolve_entry(section, asset)
             if not kind:
                 continue
             lift = 0.0 if e.get("levitate") else ITEM_LIFT
@@ -3496,6 +3686,8 @@ def main():
                     raised.append((rise, kind, e["pos"]))
             pos = [e["pos"][0], e["pos"][1], e["pos"][2] + lift]
             item = {"type": kind, "pos": to_ue(pos)}
+            if custom_tag:
+                item["tag"] = custom_tag
             if section == "weapons":
                 item["yaw"] = yaw_ue(e.get("rot", [0, 0, 0]))
             item["set"] = {"multiplayer data.spawn time": spawn_time(e, len(weapons) + len(equipment))}
@@ -3847,7 +4039,7 @@ def main():
                 if (isinstance(mat, dict) and (mat.get("scalars") or {}).get("FogDensity")
                         and "/M_CE_Environment" in str(mat.get("parent", ""))):
                     mat["scalars"]["FogDensity"] = 0.0
-    if source == "halo3_mcc" and a.render_mode == "ue5":
+    if source in ("halo3_mcc", "halo4_mcc", "halo2a_mcc") and a.render_mode == "ue5":
         # UE5 Lumen mode runs on unified 256 physical exposure + ACES filmic:
         # non-LumenLit surfaces (sky, water, waterfalls, particles, decals, glass)
         # stay at 1:1 physical brightness via DisplayGain=1 and ExposureCancel=1.

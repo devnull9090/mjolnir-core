@@ -496,6 +496,7 @@ def bake_shore(path, terrain=None, cell=2.0, limit=200.0, deep=50.0, *, heightfi
     positions = [read_accessor(doc, bytes(data), p["attributes"]["POSITION"]).astype(np.float64) for p in prims]
     allp = np.concatenate(positions)
     sea = float(np.median(allp[:, 1]))
+    y_span = float(allp[:, 1].max() - allp[:, 1].min())
     # Only the water near land needs a fine grid: its bounds, cut to where
     # the terrain is (the distant ring reaches kilometres past any shore).
     tdoc = json.loads(Path(terrain).read_text(encoding="utf-8"))
@@ -505,18 +506,31 @@ def bake_shore(path, terrain=None, cell=2.0, limit=200.0, deep=50.0, *, heightfi
     z0 = max(allp[:, 2].min(), tlo[2] - limit)
     x1 = min(allp[:, 0].max(), thi[0] + limit)
     z1 = min(allp[:, 2].max(), thi[2] + limit)
-    nx, nz = int(np.ceil((x1 - x0) / cell)) + 1, int(np.ceil((z1 - z0) / cell)) + 1
-    h = terrain_heights(terrain, x0, z0, cell, nx, nz)
-    dist = distance_to(h > sea, cell, limit)
+    sloped = y_span > 0.35
+    cell_eff = min(cell, 1.0) if (sloped and (x1 - x0) * (z1 - z0) <= 250_000.0) else cell
+    nx, nz = int(np.ceil((x1 - x0) / cell_eff)) + 1, int(np.ceil((z1 - z0) / cell_eff)) + 1
+    h = terrain_heights(terrain, x0, z0, cell_eff, nx, nz)
+    if sloped:
+        w_surf = terrain_heights(path, x0, z0, cell_eff, nx, nz)
+        has_water = np.isfinite(w_surf)
+        dry = np.where(has_water, h > w_surf, np.isfinite(h))
+        dist = distance_to(dry, cell_eff, limit)
+        h_safe = np.where(np.isfinite(h), h, float(allp[:, 1].min()) - deep)
+    else:
+        dist = distance_to(h > sea, cell_eff, limit)
     shallow = 0
     for p, pos in zip(prims, positions):
         outside = (pos[:, 0] < x0) | (pos[:, 0] > x1) | (pos[:, 2] < z0) | (pos[:, 2] > z1)
         # Bilinear between cell centres: nearest-cell values jumped from
         # vertex to vertex, the damped swell with them, and the waterline on
         # a gentle beach came out as a staircase (Death Island, 2026-10-11).
-        d = np.where(outside, limit, bilinear(dist, pos, x0, z0, cell))
-        floor = bilinear(np.clip(sea - h, -deep, deep), pos, x0, z0, cell)
-        depth = np.where(outside, deep, np.clip(floor, 0.0, deep))
+        d = np.where(outside, limit, bilinear(dist, pos, x0, z0, cell_eff))
+        if sloped:
+            h_v = bilinear(h_safe, pos, x0, z0, cell_eff)
+            depth = np.where(outside, deep, np.clip(pos[:, 1] - h_v, 0.0, deep))
+        else:
+            floor = bilinear(np.clip(sea - h, -deep, deep), pos, x0, z0, cell_eff)
+            depth = np.where(outside, deep, np.clip(floor, 0.0, deep))
         shallow += int((depth < 3.0).sum())
         uv = np.stack([d, depth], axis=1).astype(np.float32)
         a = doc["accessors"][p["attributes"]["TEXCOORD_1"]]

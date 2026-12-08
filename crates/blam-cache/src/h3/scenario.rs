@@ -95,6 +95,42 @@ pub fn structure_bsps(cache: &Cache) -> Vec<(Tag<'_>, Option<Tag<'_>>)> {
         .collect()
 }
 
+/// Extract Halo 3 scenario `zone_sets` (`scnr + 0x040`, stride `0x2C`:
+/// `name_sid @ +0x00`, `design_mask: u32 @ +0x04`), defaulting `bsp_indices` to
+/// all loaded BSPs when the map is single-BSP or no bitmask override is encoded.
+pub fn extract_zone_sets(
+    cache: &Cache,
+    bsp_count: usize,
+) -> Option<(Vec<Value>, usize, Vec<Value>)> {
+    let scnr = cache.first(Group::new(b"scnr"))?;
+    let blk = scnr.root.block(0x040, 0x2C);
+    if blk.count == 0 || bsp_count == 0 {
+        return None;
+    }
+    let all_mask: u64 = if bsp_count >= 64 { u64::MAX } else { (1u64 << bsp_count) - 1 };
+    let sets: Vec<Value> = blk
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let name = Some(e.sid(0x00))
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| if i == 0 { "default".to_string() } else { format!("zone_set_{i}") });
+            let bsp_mask = if i == 0 && bsp_count == 1 { 1u64 } else { all_mask };
+            let bsp_indices = crate::ir::legacy::expand_bsp_indices(bsp_mask, bsp_count);
+            let design_mask = u64::from(e.u32(0x04));
+            json!({
+                "index": i,
+                "name": name,
+                "bsp_mask": bsp_mask,
+                "bsp_indices": bsp_indices,
+                "design_mask": design_mask,
+            })
+        })
+        .collect();
+    Some((sets, 0, Vec::new()))
+}
+
 /// The scenario's atmosphere (`skya`) tag.
 pub fn atmosphere(cache: &Cache) -> Option<Tag<'_>> {
     cache.first(Group::new(b"scnr"))?.root.tagref(0x680)

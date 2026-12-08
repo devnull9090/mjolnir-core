@@ -183,7 +183,7 @@ name="$(printf '%s' "$name" | tr 'A-Z ' 'a-z_' | tr -cd 'a-z0-9_')"
 
 collision="$staging/bsp/collision_0.json"
 if [ -e "$staging/bsp/collision_1.json" ]; then
-  echo "note: $name has more than one BSP; only BSP 0 is converted" >&2
+  echo "note: $name has multiple BSPs; merging active initial-zone-set BSPs per zone_sets.json" >&2
 fi
 
 ue_editor="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
@@ -244,7 +244,7 @@ rm -f -- "$out/$name.sbsp.breakables.json"
 # transform `level collision` just wrote).
 door_scene_args=()
 case "$source_game" in
-  halo2_mcc|halo3_mcc)
+  halo2_mcc|halo3_mcc|haloreach_mcc|halo4_mcc|halo2a_mcc)
     MJOLNIR="$mjolnir" python "$here/h2_door_machines.py" "$staging" "$code" "$out/machines"     --transform "$out/$name.sbsp.transform.json" --mjolnir "$mjolnir"
     door_scene_args=(--doors) ;;
 esac
@@ -318,8 +318,31 @@ if [ "$cook" = "1" ]; then
   # darken the corners with the one and keep object shadows to the sunlit
   # ground with the other; gen_ce_level.py measures the lightmap's shadow and
   # sun levels against it.
-  page0="$(python -c "import json,sys; p=json.load(open(sys.argv[1]))['bsps'][0].get('lightmap_pages') or ['']; print(p[0])" "$staging/manifest.json")"
-  page0="${page0%%[[:space:]]}"
+  pages="$(python - "$staging/manifest.json" "$staging/zone_sets.json" <<'PY_LM_PAGES'
+import json, os, sys
+man = json.load(open(sys.argv[1], encoding="utf-8"))
+bsps = man.get("bsps") or []
+active = None
+if os.path.exists(sys.argv[2]):
+    zs = json.load(open(sys.argv[2], encoding="utf-8"))
+    sets = zs.get("zone_sets") or []
+    init_idx = zs.get("initial_zone_set", 0)
+    chosen = next((z for z in sets if isinstance(z, dict) and z.get("index") == init_idx), None) or (sets[0] if sets else None)
+    if isinstance(chosen, dict) and chosen.get("bsp_indices"):
+        active = set(int(i) for i in chosen["bsp_indices"])
+seen, out = set(), []
+for b in bsps:
+    if active is not None and b.get("index") not in active:
+        continue
+    for p in b.get("lightmap_pages") or []:
+        if p and p not in seen:
+            seen.add(p)
+            out.append(p)
+print(",".join(out))
+PY_LM_PAGES
+)"
+  pages="${pages%%[[:space:]]}"
+  page0="${pages%%,*}"
   if [ -n "$page0" ] && [ -x "$examples/lightmap_bake" -o -x "$examples/lightmap_bake.exe" ]; then
     # The sun from the sky tag (gen_ce_level.py sky_sun), when it has one:
     # the lightmap's incident average sits far too steep (2026-10-07).
@@ -340,9 +363,6 @@ if [ "$cook" = "1" ]; then
     bake_default=""
     [ "$cache_staged" = 1 ] && bake_default="--max-scale 4"
     read -r -a bake_extra <<< "${BAKE_ARGS:-$bake_default}"
-    # The staging's own page names: Halo 3's do not follow page 0's stem.
-    pages="$(python -c "import json,sys; print(','.join(json.load(open(sys.argv[1]))['bsps'][0].get('lightmap_pages') or []))" "$staging/manifest.json")"
-    pages="${pages%%[[:space:]]}"
     page_args=()
     [ -n "$pages" ] && page_args=(--pages "$pages")
     bake_args=(--ao-rays 64 "${sun_args[@]}" "${page_args[@]}" "${bake_extra[@]}")

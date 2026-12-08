@@ -55,6 +55,16 @@ pub struct Gen4AtmosphereInfo {
     pub exposure_min: f32,
     pub exposure_max: f32,
     pub bloom_intensity: f32,
+    pub sky_fog_color: Option<[f32; 3]>,
+    pub sky_fog_base_height_wu: Option<f32>,
+    pub sky_fog_height_wu: Option<f32>,
+    pub sky_fog_thickness: Option<f32>,
+    pub sky_fog_distance_wu: Option<f32>,
+    pub bloom_gain: Option<f32>,
+    pub bloom_inherent: Option<f32>,
+    #[serde(skip)]
+    pub color_grading_datum: Option<u32>,
+    pub color_grading_lut: Option<String>,
     pub color_grading_bitmap: Option<String>,
     pub patchy_fog_bitmap: Option<String>,
 }
@@ -75,6 +85,14 @@ impl Gen4AtmosphereInfo {
             exposure_min: self.exposure_min,
             exposure_max: self.exposure_max,
             bloom_intensity: self.bloom_intensity,
+            sky_fog_color: self.sky_fog_color,
+            sky_fog_base_height_wu: self.sky_fog_base_height_wu,
+            sky_fog_height_wu: self.sky_fog_height_wu,
+            sky_fog_thickness: self.sky_fog_thickness,
+            sky_fog_distance_wu: self.sky_fog_distance_wu,
+            color_grading_lut: self.color_grading_lut.clone(),
+            bloom_gain: self.bloom_gain,
+            bloom_inherent: self.bloom_inherent,
         }
     }
 }
@@ -127,6 +145,15 @@ pub fn extract_atmosphere(map: &CacheFile) -> Option<Gen4AtmosphereInfo> {
         exposure_min: -2.0,
         exposure_max: 1.0,
         bloom_intensity: 0.2,
+        sky_fog_color: None,
+        sky_fog_base_height_wu: None,
+        sky_fog_height_wu: None,
+        sky_fog_thickness: None,
+        sky_fog_distance_wu: None,
+        bloom_gain: None,
+        bloom_inherent: None,
+        color_grading_datum: None,
+        color_grading_lut: None,
         color_grading_bitmap: None,
         patchy_fog_bitmap: None,
     };
@@ -155,7 +182,12 @@ pub fn extract_atmosphere(map: &CacheFile) -> Option<Gen4AtmosphereInfo> {
         let density = clean_f(f32_at(&map.data, off + 0x14).unwrap_or(0.0), 0.0).clamp(0.0, 100.0);
         let max_d = clean_f(f32_at(&map.data, off + 0x34).unwrap_or(6000.0), 6000.0).max(start);
         let fc = clean_rgb(&map.data, off + 0x18, info.fog_color);
-        let sc = clean_rgb(&map.data, off + 0x44, info.mie_scatter);
+        let sky_base_h = clean_f(f32_at(&map.data, off + 0x34).unwrap_or(0.0), 0.0);
+        let sky_h_raw = clean_f(f32_at(&map.data, off + 0x38).unwrap_or(100.0), 100.0);
+        let sky_thick = clean_f(f32_at(&map.data, off + 0x3C).unwrap_or(0.0), 0.0);
+        let sky_dist = clean_f(f32_at(&map.data, off + 0x40).unwrap_or(0.0), 0.0);
+        let sky_col = clean_rgb(&map.data, off + 0x44, [0.0; 3]);
+        let sc = sky_col;
         let ray = clean_rgb(&map.data, off + 0xB8, info.rayleigh_scatter);
         let mie = clean_rgb(&map.data, off + 0xC4, info.mie_scatter);
 
@@ -164,6 +196,22 @@ pub fn extract_atmosphere(map: &CacheFile) -> Option<Gen4AtmosphereInfo> {
         info.fog_max_wu = max_d;
         if valid_color(fc) {
             info.fog_color = fc;
+        }
+        if valid_color(sky_col)
+            && sky_thick > 0.0
+            && sky_thick <= 100.0
+            && sky_dist > 0.0
+            && sky_dist.is_finite()
+        {
+            info.sky_fog_color = Some(sky_col);
+            info.sky_fog_base_height_wu = Some(sky_base_h.clamp(-10_000.0, 10_000.0));
+            info.sky_fog_height_wu = Some(if sky_h_raw > 0.0 {
+                sky_h_raw.clamp(0.1, 10_000.0)
+            } else {
+                100.0
+            });
+            info.sky_fog_thickness = Some(sky_thick);
+            info.sky_fog_distance_wu = Some(sky_dist);
         }
         if valid_scatter(ray) {
             info.rayleigh_scatter = ray;
@@ -182,6 +230,8 @@ pub fn extract_atmosphere(map: &CacheFile) -> Option<Gen4AtmosphereInfo> {
         let emax = clean_f(f32_at(&map.data, off + 0x14).unwrap_or(1.0), 1.0).clamp(emin, 16.0);
         let bloom_gain = clean_f(f32_at(&map.data, off + 0x54).unwrap_or(0.0), 0.0);
         let bloom_stops = clean_f(f32_at(&map.data, off + 0x2C).unwrap_or(0.0), 0.0);
+        let bi = clean_f(f32_at(&map.data, off + 0x44).unwrap_or(-1.0), -1.0);
+        let bg = clean_f(f32_at(&map.data, off + 0x5C).unwrap_or(0.0), 0.0);
         info.exposure_min = emin;
         info.exposure_max = emax;
         info.bloom_intensity = if bloom_gain > 0.0 && bloom_gain <= 16.0 {
@@ -191,10 +241,17 @@ pub fn extract_atmosphere(map: &CacheFile) -> Option<Gen4AtmosphereInfo> {
         } else {
             0.2
         };
+        if (0.0..=4.0).contains(&bi) {
+            info.bloom_inherent = Some(bi);
+        }
+        if bg > 0.0 && bg <= 16.0 {
+            info.bloom_gain = Some(bg);
+        }
         if let Some((g, d)) = map.tagref(off + 0xF0) {
             if g == Group::new(b"bitm") {
                 let name = map.tag_name(d);
                 if !name.is_empty() {
+                    info.color_grading_datum = Some(d);
                     info.color_grading_bitmap = Some(name.to_string());
                 }
             }

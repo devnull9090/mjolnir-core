@@ -1,8 +1,9 @@
 //! MCC Halo: Reach scenario (`scnr`), multi-BSP (`sbsp`), atmosphere (`atgf`/`fogg`),
 //! and object palette/placement extraction.
 //!
-//! Verified on live MCC Halo: Reach maps (`20_sword_slayer.map`, `forge_halo.map`):
+//! Verified on live MCC Halo: Reach maps (`20_sword_slayer.map`, `45_launch_station.map`, `m70_bonus.map`, `m10.map`, `forge_halo.map`):
 //! - `scnr + 0x050`: `structure_bsps` (stride `0xAC`, `sbsp` TagRef at `+0x00`)
+//! - `scnr + 0x0AC`: `zone_sets` (stride `0x13C`: `name_sid @ +0x00`, inline ASCII @ `+0x04..+0x24`, `bsp_mask: u32 @ +0x10C`, `design_mask: u32 @ +0x110`)
 //! - `scnr + 0x088`: `skies` (`scen` TagRef at `+0x00`)
 //! - `scnr + 0x0FC` / `+0x108`: `scenery` (stride `0xDC`: `palette: i16 @ 0x00`, `pos: [f32;3] @ 0x08`, `rot: [f32;3] @ 0x14`) / `scenery_palette` (stride `0x20`)
 //! - `scnr + 0x12C` / `+0x138`: `vehicles` / `vehicle_palette`
@@ -239,6 +240,63 @@ pub fn extract_soft_ceilings(map: &CacheFile) -> Vec<ReachSoftCeiling> {
         }
     }
     out
+}
+
+/// Extract Reach scenario `zone_sets` (`scnr + 0x0AC`, stride `0x13C`:
+/// `name_sid @ +0x00`, inline ASCII fallback `@ +0x04..+0x24`,
+/// `bsp_zone_flags: u32 @ +0x10C`, `design_mask: u32 @ +0x110`).
+pub fn extract_zone_sets(
+    map: &CacheFile,
+    bsp_count: usize,
+) -> Option<(Vec<serde_json::Value>, usize, Vec<serde_json::Value>)> {
+    let scnr = map.first(Group::new(b"scnr"))?.offset?;
+    let (n, at) = map.block(scnr.saturating_add(0x0AC), 0x13C);
+    if n == 0 || bsp_count == 0 {
+        return None;
+    }
+    let valid_mask: u64 = if bsp_count >= 64 { u64::MAX } else { (1u64 << bsp_count) - 1 };
+    let mut sets = Vec::with_capacity(n);
+    for i in 0..n {
+        let e = at + i * 0x13C;
+        let sid_name = u32_at(&map.data, e)
+            .filter(|&sid| sid != 0)
+            .map(|sid| map.string(sid).to_string())
+            .filter(|s| !s.is_empty());
+        let name = sid_name
+            .or_else(|| {
+                let raw = map.data.get(e + 4..e + 0x24)?;
+                let len = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+                std::str::from_utf8(&raw[..len])
+                    .ok()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic() || b == b' '))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| format!("zone_set_{i}"));
+        let raw_mask = u64::from(u32_at(&map.data, e + 0x10C).unwrap_or(1));
+        let masked = raw_mask & valid_mask;
+        let mut bsp_indices = crate::ir::legacy::expand_bsp_indices(masked, bsp_count);
+        let bsp_mask = if bsp_indices.is_empty() {
+            bsp_indices.push(0);
+            1u64
+        } else {
+            masked
+        };
+        let design_mask = u64::from(u32_at(&map.data, e + 0x110).unwrap_or(0));
+        sets.push(serde_json::json!({
+            "index": i,
+            "name": name,
+            "bsp_mask": bsp_mask,
+            "bsp_indices": bsp_indices,
+            "design_mask": design_mask,
+        }));
+    }
+    let initial = sets
+        .iter()
+        .find(|z| z["bsp_indices"].as_array().is_some_and(|a| !a.is_empty()))
+        .and_then(|z| z["index"].as_u64())
+        .unwrap_or(0) as usize;
+    Some((sets, initial, Vec::new()))
 }
 
 fn read_bounds(map: &CacheFile, sbsp_off: usize) -> Option<WorldBounds> {
@@ -609,5 +667,95 @@ mod tests {
         assert_eq!(summary.kill_trigger_volume_count, 1);
         assert_eq!(summary.safe_trigger_volume_count, 1);
         assert_eq!(summary.soft_ceiling_count, 2);
+    }
+
+    #[test]
+    fn extract_zone_sets_reads_reach_bitmasks_and_excludes_hidden_bsps() {
+        let debug_off: usize = HEADER_SIZE;
+        let debug_sz: usize = 0x1000;
+        let tag_off: usize = debug_off + debug_sz;
+        let tag_sz: usize = 0x4000;
+        let mut buf = vec![0u8; tag_off + tag_sz];
+
+        let vbase: u64 = 0x1_C000_0000;
+        let pbase: u64 = 0x1_8000_0000 - (tag_sz as u64);
+        let to_va = |off: usize| -> u64 { vbase + (off - tag_off) as u64 };
+        let to_ptr = |off: usize| -> u32 { (((off - tag_off) as u64 + pbase) >> 2) as u32 };
+
+        buf[0..4].copy_from_slice(b"daeh");
+        put_u32(&mut buf, 4, 13);
+        buf[0x0C] = 6;
+        put_u64(&mut buf, 0x2E0, vbase);
+        put_u32(&mut buf, 0x4DC, debug_off as u32);
+        put_u32(&mut buf, 0x4E0, debug_sz as u32);
+        put_u32(&mut buf, 0x4DC + 16, tag_off as u32);
+        put_u32(&mut buf, 0x4E0 + 16, tag_sz as u32);
+
+        let tn_buf = debug_off;
+        let tn_idx = debug_off + 0x100;
+        buf[tn_buf..tn_buf + 17].copy_from_slice(b"levels\\test\\test\0");
+        put_u32(&mut buf, tn_idx, 0);
+        put_u32(&mut buf, 0x20, 1);
+        put_u32(&mut buf, 0x24, tn_buf as u32);
+        put_u32(&mut buf, 0x28, 17);
+        put_u32(&mut buf, 0x2C, tn_idx as u32);
+
+        let sid_buf = debug_off + 0x200;
+        let sid_idx = debug_off + 0x300;
+        let sid_sets = debug_off + 0x380;
+        let sids: &[&[u8]] = &[b"\0", b"mp\0", b"set_alt\0"];
+        let mut scur = 0usize;
+        for (i, s) in sids.iter().enumerate() {
+            buf[sid_buf + scur..sid_buf + scur + s.len()].copy_from_slice(s);
+            put_u32(&mut buf, sid_idx + i * 4, scur as u32);
+            scur += s.len();
+        }
+        put_u32(&mut buf, sid_sets, sids.len() as u32);
+        put_u32(&mut buf, 0x30, sids.len() as u32);
+        put_u32(&mut buf, 0x34, sid_buf as u32);
+        put_u32(&mut buf, 0x38, scur as u32);
+        put_u32(&mut buf, 0x3C, sid_idx as u32);
+        put_u32(&mut buf, 0x40, 1);
+        put_u32(&mut buf, 0x44, sid_sets as u32);
+
+        let ih_off = tag_off;
+        let groups_off = tag_off + 0x100;
+        let inst_off = tag_off + 0x200;
+        let scnr_off = tag_off + 0x300;
+        let zs_off = tag_off + 0x1000;
+
+        put_u32(&mut buf, ih_off, 1);
+        put_u64(&mut buf, ih_off + 0x08, to_va(groups_off));
+        put_u32(&mut buf, ih_off + 0x10, 1);
+        put_u64(&mut buf, ih_off + 0x18, to_va(inst_off));
+        buf[ih_off + 0x48..ih_off + 0x4C].copy_from_slice(b"sgat");
+        put_u64(&mut buf, 0x2E8, to_va(ih_off));
+
+        put_u32(&mut buf, groups_off, u32::from_be_bytes(*b"scnr"));
+        put_u16(&mut buf, inst_off, 0);
+        put_u16(&mut buf, inst_off + 2, 0x200);
+        put_u32(&mut buf, inst_off + 4, to_ptr(scnr_off));
+
+        put_block(&mut buf, scnr_off + 0x0AC, 2, to_ptr(zs_off));
+        // zone_set[0]: "mp", bsp_mask = 0b101 (BSP 0 + BSP 2, excluding BSP 1 _hidden)
+        put_u32(&mut buf, zs_off, 1);
+        put_u32(&mut buf, zs_off + 0x10C, 0b101);
+        put_u32(&mut buf, zs_off + 0x110, 0b111);
+        // zone_set[1]: "set_alt", bsp_mask = 0b010
+        put_u32(&mut buf, zs_off + 0x13C, 2);
+        put_u32(&mut buf, zs_off + 0x13C + 0x10C, 0b010);
+        put_u32(&mut buf, zs_off + 0x13C + 0x110, 0b001);
+
+        let map = CacheFile::from_image("synth_zs".into(), buf).unwrap();
+        let (sets, init_idx, seams) = extract_zone_sets(&map, 3).expect("zone sets");
+        assert_eq!(init_idx, 0);
+        assert!(seams.is_empty());
+        assert_eq!(sets.len(), 2);
+        assert_eq!(sets[0]["name"], "mp");
+        assert_eq!(sets[0]["bsp_mask"], 5);
+        assert_eq!(sets[0]["bsp_indices"], serde_json::json!([0, 2]));
+        assert_eq!(sets[0]["design_mask"], 7);
+        assert_eq!(sets[1]["name"], "set_alt");
+        assert_eq!(sets[1]["bsp_indices"], serde_json::json!([1]));
     }
 }

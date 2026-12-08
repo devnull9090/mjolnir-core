@@ -55,8 +55,21 @@ test("buildSnapshotLua & captureLiveSimSnapshot parse UE4SS snapshot with CM con
           hidden: false,
         },
       ],
-      machines: [],
+      machines: [
+        {
+          handle: 1,
+          name: "BP_LST_Machine0_C",
+          tag_handle: 0,
+          position_wu: [1.0, 2.0, 3.0],
+          device_position: 0.25,
+          target_position: 0.25,
+          power: 1.0,
+          phase_secs: 0.0,
+          current_angle_deg: 90.0,
+        },
+      ],
       triggers: [{ index: 0, name: "hill_a", is_kill: false, is_safe: true, kill_enabled: false, occupant_handles: [7] }],
+      zone_sets: { initialized: true, active_zone: 0, active_bsps: [0], transitions: 0 },
     };
     return { body: `log line\nSIM_SYNC_SNAPSHOT:${JSON.stringify(fakePayload)}` };
   };
@@ -64,13 +77,22 @@ test("buildSnapshotLua & captureLiveSimSnapshot parse UE4SS snapshot with CM con
   const snap = await captureLiveSimSnapshot(mockCallTool, { originWu: [1, 2, 0] });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].name, "game_lua");
-  assert.match(calls[0].args.code, /FindAllOf/);
+  const snapLua = buildSnapshotLua([1, 2, 0]);
+  assert.match(calls[0].args.code, /FindAllOf\('BlamObjectActor'\)/);
   assert.match(calls[0].args.code, /BP_MeteoritePawn_C/);
   assert.match(calls[0].args.code, /Character/);
-  assert.match(buildSnapshotLua([1, 2, 0]), /SIM_SYNC_SNAPSHOT:/);
+  assert.match(calls[0].args.code, /table\.sort/);
+  assert.match(calls[0].args.code, /device_position/);
+  assert.match(calls[0].args.code, /MJOLNIR\.ZoneSets/);
+  assert.match(calls[0].args.code, /GetSharedVariable\('MJOLNIR\.zonesets'\)/);
+  assert.match(snapLua, /SIM_SYNC_SNAPSHOT:/);
 
   assert.equal(snap.tick, 120);
   assert.equal(snap.actors.length, 1);
+  assert.equal(snap.machines.length, 1);
+  assert.equal(snap.machines[0].name, "BP_LST_Machine0_C");
+  assert.equal(snap.zone_sets.initialized, true);
+  assert.deepEqual(snap.zone_sets.active_bsps, [0]);
   assert.ok(Math.abs(snap.actors[0].position_wu[0] - 2.0) < 1e-5);
   assert.ok(Math.abs(snap.actors[0].position_wu[1] - 4.0) < 1e-5);
   assert.ok(Math.abs(snap.actors[0].position_wu[2] - 1.0) < 1e-5);
@@ -109,9 +131,14 @@ test("buildApplySyncCommandsLua & pushSimSyncCommands dispatch structured comman
   ];
 
   const lua = buildApplySyncCommandsLua(commands, [0, 0, 0]);
+  assert.doesNotMatch(lua, /FindAllOf\('Actor'\)/);
+  assert.match(lua, /local bipeds = collectBipeds\(\)/);
+  assert.match(lua, /local machines = collectMachines\(\)/);
   assert.match(lua, /applyPose\(3, 1219\.2000, 609\.6000, 304\.8000, -90\.0000\)/);
-  assert.match(lua, /SetPositionFraction\(0\.7500\)/);
+  assert.match(lua, /applyMachine\(9, 0\.7500\)/);
+  assert.match(lua, /MJOLNIR\.Triggers\.onEvent\("safe_zone", true\)/);
   assert.match(lua, /ZoneSets\.activate\("bsp_02"\)/);
+  assert.match(lua, /SetSharedVariable\('MJOLNIR\.zonesets\.activate', "bsp_02"\)/);
 
   const mockCallTool = async (name, args) => {
     assert.equal(name, "game_lua");

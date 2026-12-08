@@ -273,9 +273,11 @@ pub(crate) fn write_json(path: &Path, v: &Value) -> Result<(), Error> {
     std::fs::write(path, text + "\n").map_err(|e| Error::Io(path.to_path_buf(), e))
 }
 
-/// Write `collision_0.json` and its `.bin`.
-fn write_collision(dir: &Path, sbsp: &Tag<'_>, col: &Collision, materials: Vec<Value>, summary: &Summary) -> Result<Value, Error> {
-    let bin = dir.join("bsp").join("collision_0.bin");
+/// Write `collision_{bsp_idx}.json` and its `.bin`.
+fn write_collision(dir: &Path, bsp_idx: usize, sbsp: &Tag<'_>, col: &Collision, materials: Vec<Value>, summary: &Summary) -> Result<Value, Error> {
+    let bin_name = format!("collision_{bsp_idx}.bin");
+    let json_name = format!("collision_{bsp_idx}.json");
+    let bin = dir.join("bsp").join(&bin_name);
     std::fs::write(&bin, col.to_bin()).map_err(|e| Error::Io(bin.clone(), e))?;
     let (lo, hi) = col.bounds().unwrap_or(([0.0; 3], [0.0; 3]));
     let counts: serde_json::Map<String, Value> =
@@ -287,8 +289,8 @@ fn write_collision(dir: &Path, sbsp: &Tag<'_>, col: &Collision, materials: Vec<V
         "source_layout": "h2_mcc",
         "coordinate_space": "halo_wu",
         "tag_path": sbsp.name(),
-        "bsp_index": 0,
-        "bin": "bsp/collision_0.bin",
+        "bsp_index": bsp_idx,
+        "bin": format!("bsp/{bin_name}"),
         "array_order": ARRAY_ORDER,
         "counts": counts,
         "element_sizes": sizes,
@@ -303,10 +305,10 @@ fn write_collision(dir: &Path, sbsp: &Tag<'_>, col: &Collision, materials: Vec<V
             "note": "Halo 2 instanced geometry baked to world space after the BSP's own surfaces; mjolnir level collision links them into the tree",
         },
     });
-    write_json(&dir.join("bsp").join("collision_0.json"), &meta)?;
+    write_json(&dir.join("bsp").join(&json_name), &meta)?;
     Ok(json!({
-        "collision": "bsp/collision_0.json",
-        "collision_bin": "bsp/collision_0.bin",
+        "collision": format!("bsp/{json_name}"),
+        "collision_bin": format!("bsp/{bin_name}"),
         "collision_counts": counts,
         "collision_materials": summary_materials(&meta),
         "world_bounds": {"min": lo, "max": hi, "units": "halo_wu"},
@@ -1465,40 +1467,64 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
     let mut summary = Summary::default();
     let scnr = cache.scenario()?;
     let bsps = scnr.root.block(0x210, 0x44);
-    if bsps.count > 1 {
-        summary.notes.push(format!("{} structure BSPs; only BSP 0 is staged", bsps.count));
+    if bsps.count == 0 {
+        return Err(Error::Format("the scenario has no structure BSP".into()));
     }
-    let first = bsps.get(0).ok_or_else(|| Error::Format("the scenario has no structure BSP".into()))?;
-    let sbsp = first
-        .tagref(0x10)
-        .and_then(|r| cache.follow(r))
-        .ok_or_else(|| Error::Format("structure BSP 0 has no sbsp data".into()))?;
-
-    let mut notes = Vec::new();
-    let materials = collision_materials(cache, &sbsp, &mut notes);
-    summary.notes.extend(notes);
-    let structure = sbsp.root.block(0x14, 0x40).get(0).ok_or_else(|| Error::Format("the sbsp has no collision BSP".into()))?;
-    let mut col = collision::read(structure);
-    summary.bsp_surfaces = col.surfaces.len();
-    add_instances(&sbsp, &mut col, &mut summary);
-    let collision_info = write_collision(dir, &sbsp, &col, materials, &summary)?;
 
     let mut renderer = Renderer::new(cache, dir);
-    let render = renderer.bsp(&sbsp, first)?;
+    let mut bsp_entries = Vec::with_capacity(bsps.count);
+    let mut all_sbsps = Vec::with_capacity(bsps.count);
+    for bsp_idx in 0..bsps.count {
+        let entry = bsps.get(bsp_idx).ok_or_else(|| Error::Format("missing BSP entry".into()))?;
+        let sbsp = entry
+            .tagref(0x10)
+            .and_then(|r| cache.follow(r))
+            .ok_or_else(|| Error::Format(format!("structure BSP {bsp_idx} has no sbsp data")))?;
+        let mut notes = Vec::new();
+        let materials = collision_materials(cache, &sbsp, &mut notes);
+        summary.notes.extend(notes);
+        let mut col = sbsp
+            .root
+            .block(0x14, 0x40)
+            .get(0)
+            .map(collision::read)
+            .unwrap_or_default();
+        summary.bsp_surfaces += col.surfaces.len();
+        let mut bsp_summary = Summary::default();
+        add_instances(&sbsp, &mut col, &mut bsp_summary);
+        summary.instances += bsp_summary.instances;
+        summary.instance_surfaces += bsp_summary.instance_surfaces;
+        let collision_info = write_collision(dir, bsp_idx, &sbsp, &col, materials, &bsp_summary)?;
+        let render = renderer.bsp_indexed(bsp_idx, &sbsp, entry)?;
+        let mut bsp = json!({
+            "index": bsp_idx,
+            "tag_path": sbsp.name(),
+            "gltf": format!("bsp/bsp_{bsp_idx}.gltf"),
+        });
+        for (k, v) in render.as_object().into_iter().flatten().chain(collision_info.as_object().into_iter().flatten()) {
+            bsp[k] = v.clone();
+        }
+        bsp_entries.push(bsp);
+        all_sbsps.push(sbsp);
+    }
+
+    let primary_sbsp = &all_sbsps[0];
     let mut sounds = Sounds::new(cache, &dir.join("sounds_out"));
     let (mut placement, anim_graphs) = placements(cache, &scnr, dir, &mut summary, &mut renderer, &mut sounds)?;
-    let decorators = decorator_entries(cache, &scnr, &sbsp, &mut renderer, &mut summary)?;
-    if let Some(list) = placement["entries"].as_array_mut() {
-        list.extend(decorators);
+    for sbsp in &all_sbsps {
+        let decorators = decorator_entries(cache, &scnr, sbsp, &mut renderer, &mut summary)?;
+        if let Some(list) = placement["entries"].as_array_mut() {
+            list.extend(decorators);
+        }
     }
-    sounds.scenario(&scnr, &sbsp);
+    sounds.scenario(&scnr, primary_sbsp);
     let (staged, notes) = sounds.finish()?;
     summary.notes.extend(notes);
     if staged > 0 {
         summary.notes.push(format!("{staged} sound(s) -> sounds_out/sounds.json"));
     }
     write_json(&dir.join("placement.json"), &placement)?;
-    let fog = planar_fog(cache, &scnr, &sbsp, &mut summary.notes);
+    let fog = planar_fog(cache, &scnr, primary_sbsp, &mut summary.notes);
     if let Some(fog) = fog {
         write_json(&dir.join("fog.json"), &fog)?;
     }
@@ -1507,13 +1533,24 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
     let mut seen = std::collections::BTreeSet::new();
     summary.notes.retain(|n| seen.insert(n.clone()));
 
-    let mut bsp = json!({
-        "tag_path": sbsp.name(),
-        "gltf": "bsp/bsp_0.gltf",
-    });
-    for (k, v) in render.as_object().into_iter().flatten().chain(collision_info.as_object().into_iter().flatten()) {
-        bsp[k] = v.clone();
-    }
+    let decoded_sets = if bsps.count > 1 {
+        let sets: Vec<Value> = (0..bsps.count)
+            .map(|i| {
+                let mask = 1u64 << i.min(62);
+                json!({
+                    "index": i,
+                    "name": if i == 0 { "default".to_string() } else { format!("bsp_{i}") },
+                    "bsp_mask": mask,
+                    "bsp_indices": [i],
+                    "design_mask": 0,
+                })
+            })
+            .collect();
+        Some((sets, 0usize, Vec::new()))
+    } else {
+        None
+    };
+    let (zone_sets, world_bounds) = crate::ir::legacy::build_zone_sets_and_world_bounds(&bsp_entries, decoded_sets);
     let counts: serde_json::Map<String, Value> = summary.placements.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
     let manifest = json!({
         "generator": concat!("mjolnir cache stage (blam-cache ", env!("CARGO_PKG_VERSION"), ")"),
@@ -1531,8 +1568,8 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
             "yaw_ue_deg": "-degrees(yaw_halo)",
             "halo_wu_to_blam_wu": "identity",
         },
-        "world_bounds": bsp["world_bounds"].clone(),
-        "bsps": [bsp],
+        "world_bounds": world_bounds,
+        "bsps": bsp_entries,
         "models": models,
         "animation_graphs": anim_graphs,
         "placements": {
@@ -1544,11 +1581,6 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
         "notes": summary.notes,
     });
     write_json(&dir.join("manifest.json"), &manifest)?;
-    let zone_sets = json!({
-        "bsps": [{"index": 0, "tag_path": sbsp.name()}],
-        "zone_sets": [{"index": 0, "name": "default", "bsp_mask": 1, "bsp_indices": [0], "design_mask": 0}],
-        "seams": [],
-    });
     crate::ir::legacy::write_wave3_sidecars(
         dir,
         crate::h2::script::extract(cache).as_ref(),

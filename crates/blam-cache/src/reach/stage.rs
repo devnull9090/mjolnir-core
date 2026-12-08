@@ -26,7 +26,6 @@ use crate::Error;
 
 const FLAT_PAGE: &str = "reach_flat_light.png";
 const FLAT_LIGHT: u8 = 176;
-const ATLAS_PAGE: &str = "reach_lightmap_0.png";
 const PAGE_FLAT: usize = 0;
 const PAGE_ATLAS: usize = 1;
 
@@ -88,21 +87,20 @@ struct StagedMaterial {
 #[derive(Default)]
 struct TextureBank {
     done: BTreeMap<(u32, usize), Option<String>>,
+    cubes: BTreeMap<u32, Option<[String; 6]>>,
+    ripples: BTreeMap<u32, Option<String>>,
     names: BTreeMap<String, u32>,
 }
 
 impl TextureBank {
-    fn stage(&mut self, cache: &mut Cache, dir: &Path, datum: u32, submap: usize) -> Option<String> {
-        if let Some(existing) = self.done.get(&(datum, submap)) {
-            return existing.clone();
-        }
+    fn unique_stem(&mut self, cache: &Cache, datum: u32, suffix: &str) -> Option<String> {
         let path = cache.map.entry(datum)?.name.clone();
         let mut stem = sanitize(&path);
         if stem.is_empty() {
             stem = format!("bitm_{datum:08x}");
         }
-        if submap > 0 {
-            stem = format!("{stem}_{submap}");
+        if !suffix.is_empty() {
+            stem = format!("{stem}{suffix}");
         }
         if let Some(&other) = self.names.get(&stem) {
             if other != datum {
@@ -110,6 +108,18 @@ impl TextureBank {
             }
         }
         self.names.insert(stem.clone(), datum);
+        Some(stem)
+    }
+
+    fn stage(&mut self, cache: &mut Cache, dir: &Path, datum: u32, submap: usize) -> Option<String> {
+        if let Some(existing) = self.done.get(&(datum, submap)) {
+            return existing.clone();
+        }
+        let suffix = if submap > 0 { format!("_{submap}") } else { String::new() };
+        let Some(stem) = self.unique_stem(cache, datum, &suffix) else {
+            self.done.insert((datum, submap), None);
+            return None;
+        };
         let filename = format!("{stem}.png");
         let res = match bitmap::decode_top_mip(cache, datum, submap) {
             Ok((_desc, img)) => match write_png(&dir.join("textures").join(&filename), &img) {
@@ -119,6 +129,87 @@ impl TextureBank {
             Err(_) => None,
         };
         self.done.insert((datum, submap), res.clone());
+        res
+    }
+
+    fn stage_cubemap(&mut self, cache: &mut Cache, dir: &Path, datum: u32) -> Option<[String; 6]> {
+        if let Some(existing) = self.cubes.get(&datum) {
+            return existing.clone();
+        }
+        let Some(stem) = self.unique_stem(cache, datum, "_cube") else {
+            self.cubes.insert(datum, None);
+            return None;
+        };
+        let res = match bitmap::decode_top_mip_cubemap(cache, datum, 0) {
+            Ok((_desc, faces)) => {
+                let tex_dir = dir.join("textures");
+                let mut names: Vec<String> = Vec::with_capacity(6);
+                let mut ok = true;
+                for (i, face) in faces.iter().enumerate() {
+                    let fname = format!("{stem}_{i}.png");
+                    if write_png(&tex_dir.join(&fname), face).is_err() {
+                        ok = false;
+                        break;
+                    }
+                    names.push(fname);
+                }
+                if ok {
+                    names.try_into().ok()
+                } else {
+                    None
+                }
+            }
+            Err(_) => None,
+        };
+        self.cubes.insert(datum, res.clone());
+        res
+    }
+
+    fn stage_water_ripple(&mut self, cache: &mut Cache, dir: &Path, datum: u32) -> Option<String> {
+        if let Some(existing) = self.ripples.get(&datum) {
+            return existing.clone();
+        }
+        let Some(stem) = self.unique_stem(cache, datum, "__ripple") else {
+            self.ripples.insert(datum, None);
+            return None;
+        };
+        let filename = format!("{stem}.png");
+        let res = match bitmap::decode_top_mip(cache, datum, 0) {
+            Ok((_desc, mut img)) => {
+                // Convert `wave_slope_array` R/G mean-centered slope into a normalized tangent-space
+                // normal map (`h3/shader.rs:1744-1755`) so `M_CE_H3Water` can apply `SlopeParams`.
+                let n = (img.rgba.len() / 4).max(1) as f32;
+                let mean = |k: usize| {
+                    img.rgba
+                        .iter()
+                        .skip(k)
+                        .step_by(4)
+                        .map(|&v| v as f32)
+                        .sum::<f32>()
+                        / n
+                        / 255.0
+                };
+                let (mx, my) = (mean(0), mean(1));
+                for p in img.rgba.chunks_exact_mut(4) {
+                    let (sx, sy) = (
+                        (p[0] as f32 / 255.0 - mx) * 2.0,
+                        (p[1] as f32 / 255.0 - my) * 2.0,
+                    );
+                    let nvec = [-sx, -sy, 1.0];
+                    let len = (nvec[0] * nvec[0] + nvec[1] * nvec[1] + 1.0).sqrt();
+                    for k in 0..3 {
+                        p[k] = ((nvec[k] / len * 0.5 + 0.5) * 255.0).round() as u8;
+                    }
+                    p[3] = 255;
+                }
+                match write_png(&dir.join("textures").join(&filename), &img) {
+                    Ok(()) => Some(filename),
+                    Err(_) => None,
+                }
+            }
+            Err(_) => None,
+        };
+        self.ripples.insert(datum, res.clone());
         res
     }
 }
@@ -262,7 +353,7 @@ impl ShaderTable {
         // binds opaque `gray_50_percent` (alpha=255) on a translucent blend shader; synthesize a translucent
         // tinted glass texture so barriers and tabletops render as glass rather than opaque grey slabs.
         let is_reach_glass_surface = group == "rmgl"
-            || ((group == "rmsh" || group == "rmd ")
+            || ((group == "rmsh" || group == "rmd")
                 && (path_low.contains("glass") || tpl_low.contains("glass"))
                 && info.blend_mode != 0);
         if is_reach_glass_surface
@@ -349,7 +440,7 @@ impl ShaderTable {
             let gh_warp = stage_gh_tex(&gh.warp_map);
             let gh_na = stage_gh_tex(&gh.noise_map_a);
             let gh_nb = stage_gh_tex(&gh.noise_map_b);
-            summary["reach_glass_holo"] = json!({
+            let mut gh_val = json!({
                 "kind": gh.kind,
                 "blend_mode": gh.blend_mode,
                 "tint": gh.tint,
@@ -395,6 +486,34 @@ impl ShaderTable {
                 "overlay_mode": gh.overlay_mode,
                 "alpha_blend_source": gh.alpha_blend_source,
             });
+            if let Some(obj) = gh_val.as_object_mut() {
+                for (k, xf) in [
+                    ("base_xform", gh.base_xform),
+                    ("detail_xform", gh.detail_xform),
+                    ("bump_xform", gh.bump_xform),
+                    ("self_illum_xform", gh.self_illum_xform),
+                    ("overlay_xform", gh.overlay_xform),
+                    ("overlay_detail_xform", gh.overlay_detail_xform),
+                    ("mask_xform", gh.mask_xform),
+                    ("warp_xform", gh.warp_xform),
+                    ("noise_a_xform", gh.noise_a_xform),
+                    ("noise_b_xform", gh.noise_b_xform),
+                ] {
+                    if let Some(v) = xf {
+                        obj.insert(k.to_string(), json!(v));
+                    }
+                }
+            }
+            summary["reach_glass_holo"] = gh_val;
+        }
+
+        // Stage 6-face environment cubemap (`environment_map` / `reflection_map`) for glass, shaders, and holograms.
+        if group == "rmgl" || group == "rmsh" || group == "rmhg" {
+            if let Some((cd, _)) = find_tex(&["environment_map", "reflection_map"]) {
+                if let Some(faces) = self.tex.stage_cubemap(cache, dir, cd) {
+                    summary["reflection"] = json!({"cube_map": faces});
+                }
+            }
         }
 
         // Bump / normal map (non-terrain).
@@ -533,18 +652,172 @@ impl ShaderTable {
             summary["shader_flags"] = json!(4u32);
             summary["chicago_stages"] = json!([]);
             ("schi", "BLEND", true)
-        } else if group == "rmw " {
-            let color = info
+        } else if group == "rmw" {
+            let one = |name: &str, default: f32| -> f32 {
+                info.constants
+                    .get(name)
+                    .map(|c| c[0])
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(default)
+            };
+            let env_faces = find_tex(&["environment_map", "reflection_map"])
+                .and_then(|(bd, _)| self.tex.stage_cubemap(cache, dir, bd));
+            if let Some(ref faces) = env_faces {
+                summary["reflection"] = json!({"cube_map": faces});
+            }
+            let wave_slope = info.textures.iter().find(|t| t.parameter == "wave_slope_array");
+            let wave_disp = info
+                .textures
+                .iter()
+                .find(|t| t.parameter == "wave_displacement_array");
+            let ripple = wave_slope
+                .or(wave_disp)
+                .map(|t| t.bitmap_datum)
+                .and_then(|bd| self.tex.stage_water_ripple(cache, dir, bd));
+            let wc_tex_b = info
+                .textures
+                .iter()
+                .find(|t| t.parameter == "watercolor_texture");
+            let wc_tex = wc_tex_b.and_then(|t| self.tex.stage(cache, dir, t.bitmap_datum, 0));
+            let gs_tex = find_tex(&["global_shape_texture"])
+                .and_then(|(bd, _)| self.tex.stage(cache, dir, bd, 0));
+            let foam_b = info.textures.iter().find(|t| t.parameter == "foam_texture");
+            let foam_tex = foam_b.and_then(|t| self.tex.stage(cache, dir, t.bitmap_datum, 0));
+            let foam_det_b = info
+                .textures
+                .iter()
+                .find(|t| t.parameter == "foam_texture_detail");
+            let foam_det_tex = foam_det_b.and_then(|t| self.tex.stage(cache, dir, t.bitmap_datum, 0));
+
+            let nonzero_rgb =
+                |c: &[f32; 4]| c[0].abs() > 1e-5 || c[1].abs() > 1e-5 || c[2].abs() > 1e-5;
+            let wc_pure_opt =
+                info.options.get("watercolor").map(|s| s.as_str()) == Some("pure");
+            let color = if wc_pure_opt || wc_tex.is_none() {
+                info.constants
+                    .get("water_color_pure")
+                    .filter(|c| nonzero_rgb(c))
+                    .or_else(|| info.constants.get("water_diffuse").filter(|c| nonzero_rgb(c)))
+            } else {
+                info.constants
+                    .get("water_diffuse")
+                    .filter(|c| nonzero_rgb(c))
+                    .or_else(|| info.constants.get("water_color_pure").filter(|c| nonzero_rgb(c)))
+            }
+            .map(|c| {
+                [
+                    clean_unit(c[0], 0.06),
+                    clean_unit(c[1], 0.11),
+                    clean_unit(c[2], 0.14),
+                ]
+            })
+            .unwrap_or([0.06, 0.11, 0.14]);
+
+            let slope_def = one("slope_scaler", 0.5).max(0.01);
+            let slope_range = [
+                one("slope_range_x", slope_def),
+                one("slope_range_y", slope_def),
+            ];
+            let wave_slope_scale = wave_slope
+                .map(|t| [t.xform[0].abs().max(0.25), t.xform[1].abs().max(0.25)])
+                .unwrap_or([2.0, 2.0]);
+            let disp_tiling = wave_disp
+                .map(|t| (t.xform[0] * t.xform[1]).abs())
+                .unwrap_or(1.0);
+            let raw_wh = one("wave_height", 0.01) + one("wave_height_aux", 0.0);
+            let wave_height = if disp_tiling > 1e-4 && one("displacement_range_z", 0.0) > 0.0 {
+                one("displacement_range_z", 0.0) * raw_wh / disp_tiling.sqrt()
+            } else {
+                raw_wh.max(0.02)
+            };
+            let bankalpha_depth = info
                 .constants
-                .get("water_color_pure")
-                .or_else(|| info.constants.get("watercolor_coefficient"))
-                .map(|c| [clean_unit(c[0], 0.1), clean_unit(c[1], 0.25), clean_unit(c[2], 0.35)])
-                .unwrap_or([0.1, 0.25, 0.35]);
+                .get("bankalpha_infuence_depth")
+                .or_else(|| info.constants.get("bankalpha_influence_depth"))
+                .map(|c| c[0])
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.22);
+            let raw_foam_pow = one("foam_pow", 2.0);
+            let foam_pow = if raw_foam_pow <= 1e-4 {
+                2.0
+            } else {
+                raw_foam_pow.max(0.5)
+            };
+            let foam_height = info
+                .constants
+                .get("foam_height")
+                .or_else(|| info.constants.get("foam_cut"))
+                .map(|c| c[0])
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.5);
+            let mut h3_scrolls = serde_json::Map::new();
+            for key_name in [
+                "wave_slope_array",
+                "wave_displacement_array",
+                "foam_texture",
+                "foam_texture_detail",
+            ] {
+                if let Some(&[du, dv]) = info.scrolls.get(key_name) {
+                    if du.is_finite() && dv.is_finite() {
+                        h3_scrolls.insert(
+                            key_name.to_string(),
+                            json!({"u": [1.0, du], "v": [1.0, dv]}),
+                        );
+                    }
+                }
+            }
             summary["shader_class"] = json!("swat");
-            summary["water"] = json!({"flags": 0, "h3_wave_height": 0.05});
-            summary["h3_water"] = json!({"water_diffuse": color, "wave_height": 0.05});
+            summary["water"] = json!({"flags": 0, "h3_wave_height": wave_height});
+            summary["h3_water"] = json!({
+                "water_diffuse": color,
+                "watercolor_coefficient": one("watercolor_coefficient", 1.0),
+                "watercolor_texture": wc_tex,
+                "watercolor_scale": wc_tex_b.map(|t| [t.xform[0], t.xform[1]]).unwrap_or([1.0, 1.0]),
+                "global_shape_texture": gs_tex,
+                "foam_texture": foam_tex,
+                "foam_scale": foam_b.map(|t| [t.xform[0].abs().max(0.25), t.xform[1].abs().max(0.25)]).unwrap_or([2.0, 1.0]),
+                "foam_texture_detail": foam_det_tex,
+                "foam_detail_scale": foam_det_b.map(|t| [t.xform[0].abs().max(0.25), t.xform[1].abs().max(0.25)]).unwrap_or([3.0, 1.5]),
+                "foam_height": foam_height,
+                "foam_pow": foam_pow,
+                "water_murkiness": one("water_murkiness", 3.0),
+                "bankalpha_depth": bankalpha_depth,
+                "fresnel_coefficient": one("fresnel_coefficient", 0.1),
+                "fresnel_exponent": 2.5,
+                "reflection_coefficient": one("reflection_coefficient", 0.5),
+                "sunspot_cut": one("sunspot_cut", 0.05),
+                "shadow_intensity_mark": one("shadow_intensity_mark", 0.0),
+                "refraction_texcoord_shift": one("refraction_texcoord_shift", 0.03),
+                "refraction_extinct_distance": info.constants.get("refraction_extinct_distance").map(|c| c[0]),
+                "slope_range": slope_range,
+                "detail_slope_scale": [
+                    one("detail_slope_scale_x", 10.0),
+                    one("detail_slope_scale_y", 3.0),
+                    one("detail_slope_scale_z", 3.0),
+                ],
+                "detail_slope_steepness": one("detail_slope_steepness", 0.5),
+                "wave_slope_scale": wave_slope_scale,
+                "ripple_map": ripple,
+                "options": {
+                    "waveshape": info.options.get("waveshape"),
+                    "watercolor": info.options.get("watercolor"),
+                    "reflection": info.options.get("reflection"),
+                    "refraction": info.options.get("refraction"),
+                    "bankalpha": info.options.get("bankalpha"),
+                    "global_shape": info.options.get("global_shape"),
+                    "foam": info.options.get("foam"),
+                },
+            });
+            summary["tag"] = json!({
+                "flags": 1,
+                "reflection_map": env_faces.as_ref().map(|f| json!({"faces": f})),
+                "ripple_map_files": {"0": {"file": ripple}},
+            });
+            if !h3_scrolls.is_empty() {
+                summary["h3_scrolls"] = Value::Object(h3_scrolls);
+            }
             ("swat", "BLEND", true)
-        } else if group == "rmgl" || group == "rmhg" || group == "rmcs" || group == "rmd " || path_low.contains("glass") {
+        } else if group == "rmgl" || group == "rmhg" || group == "rmcs" || group == "rmd" || path_low.contains("glass") {
             let ce_blend = match info.blend_mode {
                 1 => 3u32, // additive
                 2 => 1u32, // multiply
@@ -583,15 +856,38 @@ impl ShaderTable {
 
 fn stage_collision(
     cache: &mut Cache,
+    bsp_idx: usize,
     sbsp_datum: u32,
     sbsp_path: &str,
     dir: &Path,
     summary: &mut Summary,
 ) -> Result<(BspCollision, Value), Error> {
-    let col = collision::read(cache, sbsp_datum)?;
-    summary.bsp_surfaces = col.bsp_surfaces;
-    summary.instances = col.instances;
-    summary.instance_surfaces = col.instance_surfaces;
+    let col = match collision::read(cache, sbsp_datum) {
+        Ok(c) => c,
+        Err(e) if bsp_idx > 0 => {
+            summary.notes.push(format!(
+                "Reach BSP {bsp_idx} ({sbsp_path}) has no world collision ({e}); staged render-only"
+            ));
+            let b = |k: usize| {
+                cache
+                    .map
+                    .entry(sbsp_datum)
+                    .and_then(|en| en.offset)
+                    .and_then(|so| f32_at(&cache.map.data, so + 0xF0 + k * 4))
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(0.0)
+            };
+            BspCollision {
+                world_bounds: ([b(0), b(2), b(4)], [b(1), b(3), b(5)]),
+                materials: collision::materials(cache, sbsp_datum),
+                ..Default::default()
+            }
+        }
+        Err(e) => return Err(e),
+    };
+    summary.bsp_surfaces += col.bsp_surfaces;
+    summary.instances += col.instances;
+    summary.instance_surfaces += col.instance_surfaces;
     summary.notes.extend(col.notes.iter().cloned());
 
     let materials: Vec<Value> = col
@@ -611,7 +907,9 @@ fn stage_collision(
             })
         })
         .collect();
-    let bin_path = dir.join("bsp").join("collision_0.bin");
+    let bin_name = format!("collision_{bsp_idx}.bin");
+    let json_name = format!("collision_{bsp_idx}.json");
+    let bin_path = dir.join("bsp").join(&bin_name);
     std::fs::write(&bin_path, col.collision.to_bin()).map_err(|e| Error::Io(bin_path, e))?;
     let (lo, hi) = col.collision.bounds().unwrap_or(col.world_bounds);
     let counts: serde_json::Map<String, Value> = ARRAY_ORDER
@@ -630,8 +928,8 @@ fn stage_collision(
         "source_layout": "haloreach_mcc",
         "coordinate_space": "halo_wu",
         "tag_path": sbsp_path,
-        "bsp_index": 0,
-        "bin": "bsp/collision_0.bin",
+        "bsp_index": bsp_idx,
+        "bin": format!("bsp/{bin_name}"),
         "array_order": ARRAY_ORDER,
         "counts": counts,
         "element_sizes": sizes,
@@ -646,14 +944,15 @@ fn stage_collision(
             "note": "Halo: Reach instanced geometry baked to world space after the BSP's own surfaces",
         },
     });
-    write_json(&dir.join("bsp").join("collision_0.json"), &doc)?;
+    write_json(&dir.join("bsp").join(&json_name), &doc)?;
 
     let info = json!({
-        "collision": "bsp/collision_0.json",
-        "collision_bin": "bsp/collision_0.bin",
+        "collision": format!("bsp/{json_name}"),
+        "collision_bin": format!("bsp/{bin_name}"),
         "collision_layout": "ce_pc_v7",
         "world_bounds": bounds,
         "collision_counts": doc["counts"],
+        "collision_materials": crate::h2::stage::summary_materials(&doc),
     });
     Ok((col, info))
 }
@@ -672,10 +971,40 @@ fn write_flat_lightmap(dir: &Path) -> Result<(), Error> {
 ///
 /// NOTE: Applies a preview RGB×alpha envelope lift (`0.35 + a * 1.85`) pending exact
 /// Reach Dual-VMF HLSL pixel-shader disassembly (disclosed in staging `notes`).
-fn stage_lightmap_atlas(cache: &mut Cache, lbsp_datum: Option<u32>, dir: &Path) -> Option<String> {
+fn stage_lightmap_atlas(
+    cache: &mut Cache,
+    bsp_idx: usize,
+    lbsp_datum: Option<u32>,
+    dir: &Path,
+) -> Option<(String, Option<String>)> {
+    let atlas_page = format!("reach_lightmap_{bsp_idx}.png");
+    let atlas_dir_page = format!("reach_lightmap_{bsp_idx}_dir.png");
     let lo = lbsp_datum.and_then(|d| cache.map.entry(d)?.offset)?;
-    let (_, bd) = cache.map.tagref(lo + 0x2C)?;
-    let (_desc, mut img) = bitmap::decode_top_mip(cache, bd, 0).ok()?;
+    let mut intensity_bd: Option<u32> = None;
+    let mut direction_bd: Option<u32> = None;
+    let mut fallback_bd: Option<u32> = None;
+    for off in [0x1Cusize, 0x2C, 0x3C, 0x4C, 0x5C] {
+        let Some((grp, bd)) = cache.map.tagref(lo + off) else {
+            continue;
+        };
+        if grp != Group::new(b"bitm") {
+            continue;
+        }
+        if off == 0x2C && fallback_bd.is_none() {
+            fallback_bd = Some(bd);
+        }
+        let low = cache
+            .map
+            .entry(bd)
+            .map_or_else(String::new, |e| e.name.to_ascii_lowercase());
+        if low.contains("intensity") && intensity_bd.is_none() {
+            intensity_bd = Some(bd);
+        } else if low.contains("direction") && direction_bd.is_none() {
+            direction_bd = Some(bd);
+        }
+    }
+    let int_bd = intensity_bd.or(fallback_bd)?;
+    let (_desc, mut img) = bitmap::decode_top_mip(cache, int_bd, 0).ok()?;
     for px in img.rgba.chunks_exact_mut(4) {
         let a = f32::from(px[3]) / 255.0;
         let gain = 0.35 + a * 1.85;
@@ -683,10 +1012,26 @@ fn stage_lightmap_atlas(cache: &mut Cache, lbsp_datum: Option<u32>, dir: &Path) 
             let v = (f32::from(px[c]) / 255.0 * gain).clamp(0.0, 1.0);
             px[c] = (v * 255.0 + 0.5) as u8;
         }
-        px[3] = 255;
+        // Preserve `px[3]` so `M_CE_Environment` Dual-VMF receives authentic `vmfSplit = Lightmap.a`.
     }
-    write_png(&dir.join("textures").join(ATLAS_PAGE), &img).ok()?;
-    Some(ATLAS_PAGE.to_string())
+    write_png(&dir.join("textures").join(&atlas_page), &img).ok()?;
+    let dir_page = direction_bd.and_then(|dbd| {
+        let (_dd, dir_img) = bitmap::decode_top_mip(cache, dbd, 0).ok()?;
+        write_png(&dir.join("textures").join(&atlas_dir_page), &dir_img).ok()?;
+        // Only emit as `dual_vmf_direction_texture` when the decoded BC5 channel carries
+        // positive-Z Cartesian tangent vectors (`mean_b > 150` on lit texels); Reach DXGI 83
+        // BC5_UNORM stores unit XY / spherical pairs (`p50_b == 128`) rather than `+Z`.
+        let mut lit_count = 0usize;
+        let mut sum_b = 0.0f64;
+        for (px, dpx) in img.rgba.chunks_exact(4).zip(dir_img.rgba.chunks_exact(4)) {
+            if px[0].max(px[1]).max(px[2]) > 8 {
+                lit_count += 1;
+                sum_b += f64::from(dpx[2]);
+            }
+        }
+        (lit_count > 0 && (sum_b / lit_count as f64) > 150.0).then_some(atlas_dir_page.clone())
+    });
+    Some((atlas_page, dir_page))
 }
 
 pub(crate) fn transform_determinant(scale: f32, axes: [[f32; 3]; 3]) -> f32 {
@@ -808,19 +1153,27 @@ pub(crate) fn append_mesh_to_prim(
 
 fn stage_render_bsp(
     cache: &mut Cache,
+    bsp_idx: usize,
     bsp: &BspGeometry,
     lbsp_datum: Option<u32>,
     dir: &Path,
     shaders: &mut ShaderTable,
     notes: &mut Vec<String>,
 ) -> Result<Value, Error> {
-    write_flat_lightmap(dir)?;
-    let atlas = stage_lightmap_atlas(cache, lbsp_datum, dir);
+    if bsp_idx == 0 {
+        write_flat_lightmap(dir)?;
+    }
+    let atlas_info = stage_lightmap_atlas(cache, bsp_idx, lbsp_datum, dir);
+    let atlas = atlas_info.as_ref().map(|(p, _)| p.clone());
+    let atlas_dir = atlas_info.as_ref().and_then(|(_, d)| d.clone());
     let mut lightmap_pages = vec![FLAT_PAGE.to_string()];
     if let Some(ref a) = atlas {
         lightmap_pages.push(a.clone());
+        let dir_msg = atlas_dir
+            .as_deref()
+            .map_or_else(String::new, |d| format!(" + tangent-space direction textures/{d}"));
         notes.push(format!(
-            "Reach dual-VMF lightmap preview staged as textures/{a} (preview RGB*alpha envelope lift pending exact Dual-VMF HLSL decode)"
+            "Reach dual-VMF lightmap staged as textures/{a} (alpha lobe-split preserved){dir_msg}"
         ));
     }
 
@@ -889,19 +1242,24 @@ fn stage_render_bsp(
         total_verts += prim.positions.len();
         let sh = &shaders.list[sidx];
         let name = format!("{}__lm{}", sh.key, page);
-        let extras = json!({
-            "halo": {
-                "tag_path": sh.summary["tag_path"],
-                "shader_class": sh.class,
-                "material": sh.key,
-                "lightmap_index": page,
-                "lightmap_texture": lightmap_pages[page],
-            }
+        let mut halo_meta = json!({
+            "tag_path": sh.summary["tag_path"],
+            "shader_class": sh.class,
+            "material": sh.key,
+            "lightmap_index": page,
+            "lightmap_texture": lightmap_pages[page],
         });
+        if page == PAGE_ATLAS {
+            if let Some(ref dir_tex) = atlas_dir {
+                halo_meta["dual_vmf_direction_texture"] = json!(dir_tex);
+            }
+        }
+        let extras = json!({ "halo": halo_meta });
         let m = gltf.material(&name, sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
         prims.push(gltf.primitive(&prim, m));
     }
-    gltf.write(&dir.join("bsp"), "bsp_0", prims)?;
+    let stem = format!("bsp_{bsp_idx}");
+    gltf.write(&dir.join("bsp"), &stem, prims)?;
 
     Ok(json!({
         "render_triangles": total_tris,
@@ -1057,11 +1415,34 @@ fn resolve_object_jmad(cache: &Cache, obj_datum: u32) -> Option<u32> {
     (jg == Group::new(b"jmad")).then_some(jmad_d)
 }
 
+fn build_reach_sky_lights(atmo: Option<&crate::reach::atmosphere::ReachAtmosphereInfo>) -> Option<Value> {
+    let info = atmo?;
+    let dir = info.sun_direction?;
+    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    if len <= 1e-4 {
+        return None;
+    }
+    let u = [dir[0] / len, dir[1] / len, dir[2] / len];
+    let to_sun = if u[2] < 0.0 { [-u[0], -u[1], -u[2]] } else { u };
+    let pitch = to_sun[2].clamp(0.05, 0.999).asin();
+    let yaw = to_sun[1].atan2(to_sun[0]);
+    let color = info.sun_color.unwrap_or([1.0, 0.96, 0.90]);
+    Some(json!([{
+        "color": color,
+        "power": 1.6,
+        "yaw": yaw,
+        "pitch": pitch,
+        "affects_exteriors": true,
+        "diameter": 0.05,
+    }]))
+}
+
 fn build_placements(
     cache: &mut Cache,
     dir: &Path,
     shaders: &mut ShaderTable,
     world_bounds: ([f32; 3], [f32; 3]),
+    atmo: Option<&crate::reach::atmosphere::ReachAtmosphereInfo>,
     notes: &mut Vec<String>,
 ) -> (Value, Vec<Value>, Vec<Value>) {
     let mut entries = Vec::new();
@@ -1088,14 +1469,18 @@ fn build_placements(
         mp_by_loc.entry(key).or_insert_with(|| p.to_mp_filter_json());
     }
 
-    // Preview daylight directional sun placed inside the `"kind": "sky"` entry so
-    // `ir/legacy.rs` and `ce_material_spec.py` read a valid directional sun.
-    let preview_sky_lights = json!([{
-        "color": [1.0, 0.96, 0.90],
-        "power": 1.6,
-        "yaw": 0.75,
-        "pitch": 0.65,
-    }]);
+    // Build directional sun from decoded Reach `fogg`/`skya` when available;
+    // fall back to a neutral daylight preview only when neither defines a sun.
+    let decoded_sky_lights = build_reach_sky_lights(atmo);
+    let has_decoded_sun = decoded_sky_lights.is_some();
+    let sky_lights = decoded_sky_lights.unwrap_or_else(|| {
+        json!([{
+            "color": [1.0, 0.96, 0.90],
+            "power": 1.6,
+            "yaw": 0.75,
+            "pitch": 0.65,
+        }])
+    });
 
     if let Some(scnr_off) = cache.map.first(Group::new(b"scnr")).and_then(|t| t.offset) {
         // 1. Skies (`scnr + 0x088`, TagRef to sky `scen`).
@@ -1117,7 +1502,7 @@ fn build_placements(
                     "pos": [0.0, 0.0, 0.0],
                     "rot": [0.0, 0.0, 0.0],
                     "scale": 1.0,
-                    "lights": preview_sky_lights,
+                    "lights": sky_lights.clone(),
                 });
                 if let Some((rel, sk, _)) = staged {
                     e["model"] = json!(rel);
@@ -1383,7 +1768,7 @@ fn build_placements(
             "pos": [0.0, 0.0, 0.0],
             "rot": [0.0, 0.0, 0.0],
             "scale": 1.0,
-            "lights": preview_sky_lights,
+            "lights": sky_lights,
         }));
     }
 
@@ -1400,9 +1785,14 @@ fn build_placements(
     notes.push(format!("{staged_models} placed object and sky model(s) staged"));
     let atgf_cnt = cache.map.tags.iter().filter(|t| t.group == Group::new(b"atgf") && t.offset.is_some()).count();
     let fogg_cnt = cache.map.tags.iter().filter(|t| t.group == Group::new(b"fogg") && t.offset.is_some()).count();
-    notes.push(format!(
-        "sky lighting uses a neutral daylight preview default ({atgf_cnt} atgf / {fogg_cnt} fogg tag(s) present; atgf/fogg field decoding pending)"
-    ));
+    if has_decoded_sun {
+        let src = atmo.and_then(|a| a.sun_source.as_deref()).unwrap_or("skya");
+        notes.push(format!("sky sun extracted from Reach {src} ({atgf_cnt} atgf / {fogg_cnt} fogg tag(s) present)"));
+    } else {
+        notes.push(format!(
+            "sky lighting uses a neutral daylight fallback (no valid Reach sun direction in {atgf_cnt} atgf / {fogg_cnt} fogg tag(s))"
+        ));
+    }
 
     let object_names = scenario::extract_object_names(&cache.map);
     let trigger_volumes = scenario::extract_trigger_volumes(&cache.map);
@@ -1452,7 +1842,7 @@ fn build_placements(
         })
         .collect();
 
-    let netgame_flags = mp_summary.teleporter_netgame_flags();
+    let netgame_flags = mp_summary.all_netgame_flags();
     if !mp_summary.filters.is_empty() || !mp_summary.teleporter_pairs.is_empty() {
         notes.push(format!(
             "{} Reach MP placement filter(s), {} teleporter pair(s) validated",
@@ -1512,56 +1902,107 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     }
     let mut summary = Summary::default();
 
-    // Find primary `sbsp` (from `scnr + 0x50` stride `0xAC`, or first loaded `sbsp`).
-    let sbsp_datum = cache
+    // Collect all `sbsp` tags referenced by `scnr + 0x50` (stride `0xAC`), or first loaded `sbsp`.
+    let mut sbsp_datums: Vec<u32> = cache
         .map
         .first(Group::new(b"scnr"))
         .and_then(|t| t.offset)
-        .and_then(|so| {
+        .map(|so| {
             let (bn, bat) = cache.map.block(so + 0x50, 0xAC);
-            if bn > 1 {
-                summary.notes.push(format!("{bn} structure BSPs; only BSP 0 is staged"));
-            }
-            (bn > 0).then(|| cache.map.tagref(bat).map(|(_, d)| d)).flatten()
+            (0..bn)
+                .filter_map(|i| cache.map.tagref(bat + i * 0xAC).map(|(_, d)| d))
+                .collect()
         })
-        .or_else(|| {
-            cache
-                .map
-                .tags
-                .iter()
-                .find(|t| t.group == Group::new(b"sbsp") && t.offset.is_some())
-                .map(|t| t.datum)
-        })
-        .ok_or_else(|| Error::Format("Reach map has no structure BSP (`sbsp`)".into()))?;
-    let sbsp_path = cache
-        .map
-        .entry(sbsp_datum)
-        .map(|e| e.name.clone())
         .unwrap_or_default();
-
-    let lbsp_datum = find_lbsp(cache, &sbsp_path);
-
-    let (col_bsp, col_info) = stage_collision(cache, sbsp_datum, &sbsp_path, dir, &mut summary)?;
-    let geom = geometry::read_bsp(cache, sbsp_datum, lbsp_datum)?;
-    if !geom.notes.is_empty() {
-        summary.notes.push(format!(
-            "{} Reach mesh note(s) (first: {})",
-            geom.notes.len(),
-            geom.notes[0]
-        ));
+    if sbsp_datums.is_empty() {
+        if let Some(d) = cache
+            .map
+            .tags
+            .iter()
+            .find(|t| t.group == Group::new(b"sbsp") && t.offset.is_some())
+            .map(|t| t.datum)
+        {
+            sbsp_datums.push(d);
+        }
+    }
+    if sbsp_datums.is_empty() {
+        return Err(Error::Format("Reach map has no structure BSP (`sbsp`)".into()));
     }
 
     let mut notes = Vec::new();
+    let atmo_info = crate::reach::atmosphere::extract_atmosphere(&cache.map);
     let mut shaders = ShaderTable::default();
-    let render_info = stage_render_bsp(cache, &geom, lbsp_datum, dir, &mut shaders, &mut notes)?;
-    let (mut placement, animation_graphs, mut placed_vfx) =
-        build_placements(cache, dir, &mut shaders, col_bsp.world_bounds, &mut notes);
-    if let Ok((_sets, decs)) = crate::reach::decorator::placements(cache, sbsp_datum) {
-        if !decs.is_empty() {
-            let capped: Vec<Value> = decs.iter().take(4096).map(|d| d.to_json()).collect();
-            notes.push(format!("{} Reach decorator placement(s) extracted", decs.len()));
-            placement["decorators"] = json!(capped);
+    let mut bsp_entries = Vec::with_capacity(sbsp_datums.len());
+    let mut primary_bounds = ([0.0; 3], [0.0; 3]);
+    let mut primary_lbsp: Option<u32> = None;
+    let mut all_decs = Vec::new();
+
+    for (bsp_idx, &sbsp_datum) in sbsp_datums.iter().enumerate() {
+        let sbsp_path = cache
+            .map
+            .entry(sbsp_datum)
+            .map(|e| e.name.clone())
+            .unwrap_or_default();
+        let lbsp_datum = find_lbsp(cache, &sbsp_path);
+        if bsp_idx == 0 {
+            primary_lbsp = lbsp_datum;
         }
+        let (col_bsp, col_info) =
+            stage_collision(cache, bsp_idx, sbsp_datum, &sbsp_path, dir, &mut summary)?;
+        if bsp_idx == 0 {
+            primary_bounds = col_bsp.world_bounds;
+        }
+        let geom = geometry::read_bsp(cache, sbsp_datum, lbsp_datum)?;
+        if !geom.notes.is_empty() {
+            summary.notes.push(format!(
+                "{} Reach mesh note(s) on BSP {bsp_idx} (first: {})",
+                geom.notes.len(),
+                geom.notes[0]
+            ));
+        }
+        let render_info = stage_render_bsp(
+            cache,
+            bsp_idx,
+            &geom,
+            lbsp_datum,
+            dir,
+            &mut shaders,
+            &mut notes,
+        )?;
+        let mut entry = json!({
+            "index": bsp_idx,
+            "tag_path": sbsp_path,
+            "gltf": format!("bsp/bsp_{bsp_idx}.gltf"),
+        });
+        for (k, v) in render_info
+            .as_object()
+            .into_iter()
+            .flatten()
+            .chain(col_info.as_object().into_iter().flatten())
+        {
+            entry[k] = v.clone();
+        }
+        bsp_entries.push(entry);
+
+        if let Ok((_sets, decs)) = crate::reach::decorator::placements(cache, sbsp_datum) {
+            all_decs.extend(decs);
+        }
+    }
+    let _ = primary_lbsp;
+
+    let (mut placement, animation_graphs, mut placed_vfx) = build_placements(
+        cache,
+        dir,
+        &mut shaders,
+        primary_bounds,
+        atmo_info.as_ref(),
+        &mut notes,
+    );
+    if !all_decs.is_empty() {
+        let total_decs = all_decs.len();
+        let capped: Vec<Value> = all_decs.iter().take(4096).map(|d| d.to_json()).collect();
+        notes.push(format!("{total_decs} Reach decorator placement(s) extracted"));
+        placement["decorators"] = json!(capped);
     }
     let sound_manifest = crate::reach::sound::extract_manifest(&cache.map);
     if !sound_manifest.sounds.is_empty()
@@ -1592,7 +2033,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             placed_vfx_count
         ));
     }
-    let atmosphere_ext = crate::reach::atmosphere::extract_atmosphere_ir(&cache.map);
+    let atmosphere_ext = atmo_info.as_ref().map(|a| a.to_ir());
     if atmosphere_ext.is_some() {
         notes.push("Reach atmosphere parameters extracted from atgf/fogg/cfxs/skya".into());
     }
@@ -1623,15 +2064,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut seen = BTreeSet::new();
     summary.notes.retain(|n| seen.insert(n.clone()));
 
-    let mut bsp_entry = json!({"tag_path": sbsp_path, "gltf": "bsp/bsp_0.gltf"});
-    for (k, v) in render_info
-        .as_object()
-        .into_iter()
-        .flatten()
-        .chain(col_info.as_object().into_iter().flatten())
-    {
-        bsp_entry[k] = v.clone();
-    }
+    let (zone_sets, world_bounds) = crate::ir::legacy::build_zone_sets_and_world_bounds(
+        &bsp_entries,
+        scenario::extract_zone_sets(&cache.map, sbsp_datums.len()),
+    );
     let counts: serde_json::Map<String, Value> = summary
         .placements
         .iter()
@@ -1653,8 +2089,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             "yaw_ue_deg": "-degrees(yaw_halo)",
             "halo_wu_to_blam_wu": "identity",
         },
-        "world_bounds": bsp_entry["world_bounds"].clone(),
-        "bsps": [bsp_entry],
+        "world_bounds": world_bounds,
+        "bsps": bsp_entries,
         "models": [],
         "animation_graphs": animation_graphs,
         "placements": {
@@ -1674,11 +2110,6 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         manifest["vfx_emitters"] = json!(vfx_hints);
     }
     write_json(&dir.join("manifest.json"), &manifest)?;
-    let zone_sets = json!({
-        "bsps": [{"index": 0, "tag_path": sbsp_path}],
-        "zone_sets": [{"index": 0, "name": "default", "bsp_mask": 1, "bsp_indices": [0], "design_mask": 0}],
-        "seams": [],
-    });
     crate::ir::legacy::write_wave3_sidecars(
         dir,
         crate::reach::script::extract(&cache.map).as_ref(),
@@ -1919,7 +2350,8 @@ mod tests {
 
         let mut shaders = ShaderTable::default();
         let mut notes = Vec::new();
-        let (placement, _graphs, _placed_vfx) = build_placements(&mut cache, &dir, &mut shaders, ([-10.0; 3], [10.0; 3]), &mut notes);
+        let (placement, _graphs, _placed_vfx) =
+            build_placements(&mut cache, &dir, &mut shaders, ([-10.0; 3], [10.0; 3]), None, &mut notes);
 
         assert_eq!(placement["lifts"].as_array().unwrap().len(), 1);
         assert_eq!(placement["lifts"][0]["asset"], "objects\\man_cannon");

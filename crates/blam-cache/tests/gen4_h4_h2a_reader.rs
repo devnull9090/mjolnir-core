@@ -196,7 +196,7 @@ fn build_synthetic_gen4(game_byte: u8, zip_bomb: bool, huge_uncompressed: bool, 
     put_u32(
         &mut img,
         pages_off + 0x10,
-        if huge_uncompressed { 512 * 1024 * 1024 } else { 16 },
+        if huge_uncompressed { 1024 * 1024 * 1024 } else { 16 },
     );
     // Segment 0 (0x18 B): primary=None(-1), secondary=None(-1), tertiary=page 0 @ offset 0
     put_u32(&mut img, segs_off, u32::MAX);

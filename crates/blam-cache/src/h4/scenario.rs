@@ -4,6 +4,8 @@
 //! Verified deltas handled explicitly here:
 //! - `scnr + 0xA4`: structure BSP block (stride `0x150`, `sbsp` tagref @ `+0x00`;
 //!   `sbsp + 0x10C`: `[x0, x1, y0, y1, z0, z1]` world bounds).
+//! - `scnr + 0x100`: `zone_sets` (stride `0x1A0`: `name_sid @ +0x00`,
+//!   inline ASCII `@ +0x04..+0x24`, `bsp_mask: u32 @ +0x10C`, `design_mask: u32 @ +0x110`).
 //! - `scnr + 0x150`: scenery placements (stride `0x17C` in Halo 4, `0x180` in H2A MP).
 //! - `scnr + 0x15C..+0x240`: 16-byte bare-tagref object palettes.
 //! - `sbnk`: Wwise soundbank inventory; `hsdt`/`hscn`: split script container inventory.
@@ -268,6 +270,63 @@ pub fn extract_soft_ceilings(map: &CacheFile) -> Vec<Gen4SoftCeiling> {
         }
     }
     out
+}
+
+/// Extract Gen 4 scenario `zone_sets` (`scnr + 0x100`, stride `0x1A0`:
+/// `name_sid @ +0x00`, inline ASCII fallback `@ +0x04..+0x24`,
+/// `bsp_mask: u32 @ +0x10C`, `design_mask: u32 @ +0x110`).
+pub fn extract_zone_sets(
+    map: &CacheFile,
+    bsp_count: usize,
+) -> Option<(Vec<serde_json::Value>, usize, Vec<serde_json::Value>)> {
+    let scnr_off = map.singleton(Group::new(b"scnr")).and_then(|t| t.offset)?;
+    let (n, at) = map.block_checked(scnr_off + 0x100, 0x1A0)?;
+    if n == 0 || bsp_count == 0 {
+        return None;
+    }
+    let valid_mask: u64 = if bsp_count >= 64 { u64::MAX } else { (1u64 << bsp_count) - 1 };
+    let mut sets = Vec::with_capacity(n);
+    for i in 0..n {
+        let e = at + i * 0x1A0;
+        let sid_name = u32_at(&map.data, e)
+            .filter(|&sid| sid != 0)
+            .and_then(|sid| map.string_id(sid))
+            .filter(|s| !s.is_empty());
+        let name = sid_name
+            .or_else(|| {
+                let raw = map.data.get(e + 4..e + 0x24)?;
+                let len = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+                std::str::from_utf8(&raw[..len])
+                    .ok()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic() || b == b' '))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| format!("zone_set_{i}"));
+        let raw_mask = u64::from(u32_at(&map.data, e + 0x10C).unwrap_or(1));
+        let masked = raw_mask & valid_mask;
+        let mut bsp_indices = crate::ir::legacy::expand_bsp_indices(masked, bsp_count);
+        let bsp_mask = if bsp_indices.is_empty() {
+            bsp_indices.push(0);
+            1u64
+        } else {
+            masked
+        };
+        let design_mask = u64::from(u32_at(&map.data, e + 0x110).unwrap_or(0));
+        sets.push(serde_json::json!({
+            "index": i,
+            "name": name,
+            "bsp_mask": bsp_mask,
+            "bsp_indices": bsp_indices,
+            "design_mask": design_mask,
+        }));
+    }
+    let initial = sets
+        .iter()
+        .find(|z| z["bsp_indices"].as_array().is_some_and(|a| !a.is_empty()))
+        .and_then(|z| z["index"].as_u64())
+        .unwrap_or(0) as usize;
+    Some((sets, initial, Vec::new()))
 }
 
 fn read_palette(map: &CacheFile, block_off: usize) -> Vec<String> {
@@ -665,6 +724,22 @@ mod tests {
             assert_eq!(scs[0].name, "sky_cap");
             assert_eq!(scs[0].kind, "slip_surface");
             assert_eq!(scs[0].plane_count, 1);
+
+            // Also verify Gen 4 zone_sets @ scnr+0x100 (stride 0x1A0).
+            let mut zbuf = map.data;
+            let zs_off = tag_off + 0x1400;
+            if zs_off + 0x1A0 <= zbuf.len() {
+                put_block(&mut zbuf, scnr_off + 0x100, 1, to_ptr(zs_off));
+                put_u32(&mut zbuf, zs_off, 1);
+                put_u32(&mut zbuf, zs_off + 0x10C, 0b11);
+                put_u32(&mut zbuf, zs_off + 0x110, 1);
+                let zmap = CacheFile::from_image("synth_gen4_zs".into(), zbuf).unwrap();
+                let (sets, init_idx, seams) = extract_zone_sets(&zmap, 2).expect("gen4 zone_sets");
+                assert_eq!(init_idx, 0);
+                assert!(seams.is_empty());
+                assert_eq!(sets[0]["bsp_indices"], serde_json::json!([0, 1]));
+                assert_eq!(sets[0]["bsp_mask"], 3);
+            }
         }
     }
 }

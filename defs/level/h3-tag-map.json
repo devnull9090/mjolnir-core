@@ -119,7 +119,8 @@
     ],
     "objects/vehicles/h2a_covenant_turret/h2a_covenant_turret": [
       "shade"
-    ]
+    ],
+    "objects/props/human/oni/security_camera_interior/security_camera_interior": []
   },
   "vehicle_types": {},
   "weapons": {

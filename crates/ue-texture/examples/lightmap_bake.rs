@@ -508,7 +508,8 @@ fn world_blur(pts: &[(V3, V3, f32)], radius: f32, threads: usize) -> Vec<f32> {
                                 for dy in -1..=1 {
                                     for dz in -1..=1 {
                                         let Some(cell) = grid.get(&(kx + dx, ky + dy, kz + dz)) else { continue };
-                                        for &j in cell {
+                                        let step = (cell.len() / 64).max(1);
+                                        for &j in cell.iter().step_by(step) {
                                             let (q, m, v) = pts[j as usize];
                                             let d = sub(q, p);
                                             let d2 = dot(d, d);
@@ -565,6 +566,57 @@ fn read_png_size(path: &Path) -> Option<(usize, usize)> {
     Some((info.width as usize, info.height as usize))
 }
 
+fn parse_lm_index(name: &str) -> Option<usize> {
+    let (_, tail) = name.rsplit_once("__lm")?;
+    let digits = tail.split("__bsp").next()?;
+    digits.parse::<usize>().ok()
+}
+
+fn resolve_receiver_page(
+    mat: &serde_json::Value,
+    stem: &str,
+    named: &[String],
+    page_by_stem: &mut std::collections::HashMap<String, usize>,
+    page_names: &mut std::collections::BTreeMap<usize, String>,
+) -> Option<usize> {
+    let local_page = parse_lm_index(mat["name"].as_str()?)?;
+    let tex_stem = mat["extras"]["halo"]["lightmap_texture"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .and_then(|s| Path::new(s).file_stem())
+        .and_then(|s| s.to_str())
+        .map(str::to_string);
+    if let Some(tex_stem) = tex_stem {
+        if let Some(&idx) = page_by_stem.get(&tex_stem) {
+            return Some(idx);
+        }
+        let idx = if named.is_empty() && !page_names.contains_key(&local_page) {
+            local_page
+        } else {
+            page_names.keys().next_back().map_or(0, |k| k + 1)
+        };
+        page_by_stem.insert(tex_stem.clone(), idx);
+        page_names.insert(idx, tex_stem);
+        return Some(idx);
+    }
+    let fallback_name = named
+        .get(local_page)
+        .filter(|n| !n.is_empty())
+        .cloned()
+        .unwrap_or_else(|| if local_page == 0 { stem.to_string() } else { format!("{stem}_{local_page}") });
+    if let Some(&idx) = page_by_stem.get(&fallback_name) {
+        return Some(idx);
+    }
+    let idx = if !page_names.contains_key(&local_page) {
+        local_page
+    } else {
+        page_names.keys().next_back().map_or(0, |k| k + 1)
+    };
+    page_by_stem.insert(fallback_name.clone(), idx);
+    page_names.insert(idx, fallback_name);
+    Some(idx)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 {
@@ -575,6 +627,27 @@ fn main() {
     let page0 = PathBuf::from(&args[2]);
     let out = PathBuf::from(&args[3]);
     std::fs::create_dir_all(&out).expect("out dir");
+    let stem = page0.file_stem().unwrap().to_string_lossy().to_string();
+    let dir = page0.parent().unwrap().to_path_buf();
+    // `--pages a.png,b.png,...` names page N's file outright (beside page
+    // 0), for a staging whose pages do not follow the `<stem>_N` pattern:
+    // Halo 3's are h3_flat_light, h3_lightmap_0 and h3_vertex_light, and
+    // multi-BSP maps also emit per-BSP pages such as h4_lightmap_1 or
+    // h3_flat_light_1.
+    let named: Vec<String> = args
+        .iter()
+        .position(|a| a == "--pages")
+        .and_then(|i| args.get(i + 1))
+        .map(|l| l.split(',').map(|f| Path::new(f.trim()).file_stem().unwrap_or_default().to_string_lossy().to_string()).collect())
+        .unwrap_or_default();
+    let mut page_by_stem = std::collections::HashMap::new();
+    let mut page_names = std::collections::BTreeMap::new();
+    for (i, n) in named.iter().enumerate() {
+        if !n.is_empty() {
+            page_by_stem.entry(n.clone()).or_insert(i);
+            page_names.entry(i).or_insert_with(|| n.clone());
+        }
+    }
     let max_size: usize = arg(&args, "--max-size", 2048);
     let max_scale: usize = arg(&args, "--max-scale", 16);
     // Every core by default: the trace is most of a conversion's time.
@@ -616,9 +689,8 @@ fn main() {
             let v = |i: u32| -> V3 { let i = i as usize * 3; [pos[i], pos[i + 1], pos[i + 2]] };
             let page = prim["material"]
                 .as_u64()
-                .and_then(|m| gltf.doc["materials"][m as usize]["name"].as_str())
-                .and_then(|name| name.rsplit_once("__lm"))
-                .and_then(|(_, n)| n.parse::<usize>().ok());
+                .and_then(|m| gltf.doc["materials"].get(m as usize))
+                .and_then(|mat| resolve_receiver_page(mat, &stem, &named, &mut page_by_stem, &mut page_names));
             let uv1 = at["TEXCOORD_1"].as_u64().map(|i| gltf.floats(i as usize, 2));
             if let (Some(inc), Some(n)) = (at["_INCIDENT"].as_u64(), &nrm) {
                 let inc = gltf.floats(inc as usize, 3);
@@ -668,8 +740,6 @@ fn main() {
         sun,
     };
 
-    let stem = page0.file_stem().unwrap().to_string_lossy().to_string();
-    let dir = page0.parent().unwrap().to_path_buf();
     let mut pages: Vec<usize> = receivers.iter().map(|r| r.page).collect();
     pages.sort();
     pages.dedup();
@@ -684,24 +754,12 @@ fn main() {
         let keep: Vec<usize> = list.split(',').map(|x| x.trim().parse().expect("--gi-pages 1,2,3")).collect();
         pages.retain(|p| keep.contains(p));
     }
-    // `--pages a.png,b.png,...` names page N's file outright (beside page
-    // 0), for a staging whose pages do not follow the `<stem>_N` pattern:
-    // Halo 3's are h3_flat_light, h3_lightmap_0 and h3_vertex_light, so
-    // every page past the first went unbaked and the level's sun lit
-    // Guardian's canopy shade at full strength.
-    let named: Vec<String> = args
-        .iter()
-        .position(|a| a == "--pages")
-        .and_then(|i| args.get(i + 1))
-        .map(|l| l.split(',').map(|f| Path::new(f.trim()).file_stem().unwrap_or_default().to_string_lossy().to_string()).collect())
-        .unwrap_or_default();
     let mut baked = Vec::new();
     for page in pages {
-        let name = match named.get(page) {
-            Some(n) if !n.is_empty() => n.clone(),
-            _ if page == 0 => stem.clone(),
-            _ => format!("{stem}_{page}"),
-        };
+        let name = page_names
+            .get(&page)
+            .cloned()
+            .unwrap_or_else(|| if page == 0 { stem.clone() } else { format!("{stem}_{page}") });
         let Some((lw, lh)) = read_png_size(&dir.join(format!("{name}.png"))) else {
             println!("page {page}: no {name}.png, skipped");
             continue;
@@ -1008,7 +1066,7 @@ fn main() {
 /// which the traced geometry knows nothing of, and a player in Blood Gulch's
 /// side passages stood in full sun on ground CE had dark (2026-10-05).
 fn sun_mask(baked: &[Baked], dir: &Path, out: &Path, stem: &str, centre: V3, cell: f32) {
-    let cm = cell * 100.0;
+    let mut cm = cell * 100.0;
     let mut pts: Vec<(f32, f32, f32, f32)> = Vec::new();
     for b in baked {
         let file = dir.join(format!("{}.png", b.name));
@@ -1044,6 +1102,11 @@ fn sun_mask(baked: &[Baked], dir: &Path, out: &Path, stem: &str, centre: V3, cel
         y0 = y0.min(p.1);
         x1 = x1.max(p.0);
         y1 = y1.max(p.1);
+    }
+    const MAX_SUNMASK_DIM: f32 = 2048.0;
+    let span = (x1 - x0).max(y1 - y0);
+    if span / cm > MAX_SUNMASK_DIM {
+        cm = (span / MAX_SUNMASK_DIM).ceil();
     }
     let (w, h) = (((x1 - x0) / cm).ceil() as usize + 1, ((y1 - y0) / cm).ceil() as usize + 1);
     let mut top = vec![(f32::MIN, 1.0f32); w * h];
@@ -1128,4 +1191,125 @@ fn read_png_rgb(path: &Path) -> Option<(usize, Vec<u8>)> {
         }
     }
     Some((w, rgb))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::{BTreeMap, HashMap};
+
+    #[test]
+    fn parse_lm_index_handles_multi_bsp_suffixes_and_skips_objects() {
+        assert_eq!(parse_lm_index("floor__lm0"), Some(0));
+        assert_eq!(parse_lm_index("mountain__lm1__bsp1"), Some(1));
+        assert_eq!(parse_lm_index("vista__lm12__bsp3"), Some(12));
+        assert_eq!(parse_lm_index("crate__lmobj"), None);
+        assert_eq!(parse_lm_index("sky_dome"), None);
+    }
+
+    #[test]
+    fn resolve_receiver_page_distinguishes_per_bsp_pages_across_h4_h3_and_legacy() {
+        // Multi-BSP H4 / H2A: both BSP 0 and BSP 1 reuse local __lm1 for distinct textures,
+        // while sharing __lm0 -> h4_flat_light.
+        let named = vec![
+            "h4_flat_light".to_string(),
+            "h4_lightmap_0".to_string(),
+            "h4_lightmap_1".to_string(),
+        ];
+        let mut by_stem: HashMap<String, usize> = named
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.clone(), i))
+            .collect();
+        let mut names: BTreeMap<usize, String> = named
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i, s.clone()))
+            .collect();
+
+        let p0_flat = resolve_receiver_page(
+            &json!({"name": "a__lm0", "extras": {"halo": {"lightmap_texture": "h4_flat_light.png"}}}),
+            "h4_flat_light",
+            &named,
+            &mut by_stem,
+            &mut names,
+        );
+        let p0_lm1 = resolve_receiver_page(
+            &json!({"name": "b__lm1", "extras": {"halo": {"lightmap_texture": "h4_lightmap_0.png"}}}),
+            "h4_flat_light",
+            &named,
+            &mut by_stem,
+            &mut names,
+        );
+        let p1_flat = resolve_receiver_page(
+            &json!({"name": "c__lm0__bsp1", "extras": {"halo": {"lightmap_texture": "h4_flat_light.png"}}}),
+            "h4_flat_light",
+            &named,
+            &mut by_stem,
+            &mut names,
+        );
+        let p1_lm1 = resolve_receiver_page(
+            &json!({"name": "mountain__lm1__bsp1", "extras": {"halo": {"lightmap_texture": "h4_lightmap_1.png"}}}),
+            "h4_flat_light",
+            &named,
+            &mut by_stem,
+            &mut names,
+        );
+        assert_eq!(p0_flat, Some(0));
+        assert_eq!(p0_lm1, Some(1));
+        assert_eq!(p1_flat, Some(0));
+        assert_eq!(p1_lm1, Some(2));
+
+        // Multi-BSP Halo 3: BSP 0 and BSP 1 both use local __lm0 for h3_flat_light vs h3_flat_light_1.
+        let h3_named = vec![
+            "h3_flat_light".to_string(),
+            "h3_lightmap_0".to_string(),
+            "h3_flat_light_1".to_string(),
+        ];
+        let mut h3_by_stem: HashMap<String, usize> = h3_named
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.clone(), i))
+            .collect();
+        let mut h3_names: BTreeMap<usize, String> = h3_named
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i, s.clone()))
+            .collect();
+        assert_eq!(
+            resolve_receiver_page(
+                &json!({"name": "m0__lm0", "extras": {"halo": {"lightmap_texture": "h3_flat_light.png"}}}),
+                "h3_flat_light",
+                &h3_named,
+                &mut h3_by_stem,
+                &mut h3_names,
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            resolve_receiver_page(
+                &json!({"name": "m1__lm0__bsp1", "extras": {"halo": {"lightmap_texture": "h3_flat_light_1.png"}}}),
+                "h3_flat_light",
+                &h3_named,
+                &mut h3_by_stem,
+                &mut h3_names,
+            ),
+            Some(2)
+        );
+
+        // Legacy glTF without extras.halo.lightmap_texture.
+        let mut leg_by_stem = HashMap::new();
+        let mut leg_names = BTreeMap::new();
+        assert_eq!(
+            resolve_receiver_page(&json!({"name": "w__lm0"}), "lightmap", &[], &mut leg_by_stem, &mut leg_names),
+            Some(0)
+        );
+        assert_eq!(
+            resolve_receiver_page(&json!({"name": "w__lm1"}), "lightmap", &[], &mut leg_by_stem, &mut leg_names),
+            Some(1)
+        );
+        assert_eq!(leg_names.get(&0).map(String::as_str), Some("lightmap"));
+        assert_eq!(leg_names.get(&1).map(String::as_str), Some("lightmap_1"));
+    }
 }

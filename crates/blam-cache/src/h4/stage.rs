@@ -31,7 +31,6 @@ use crate::Error;
 
 const FLAT_PAGE: &str = "h4_flat_light.png";
 const FLAT_LIGHT: u8 = 176;
-const ATLAS_PAGE: &str = "h4_lightmap_0.png";
 const PAGE_FLAT: usize = 0;
 const PAGE_ATLAS: usize = 1;
 
@@ -47,15 +46,34 @@ struct StagedMaterial {
 
 #[derive(Default)]
 struct TextureBank {
-    done: BTreeMap<(u32, usize), Option<String>>,
+    done: BTreeMap<(u32, usize, bool), Option<String>>,
+    cubes: BTreeMap<u32, Option<Vec<String>>>,
+    ripples: BTreeMap<u32, Option<String>>,
+    alpha_emissive: BTreeMap<(u32, [u8; 3]), Option<String>>,
     names: BTreeMap<String, u32>,
 }
 
-impl TextureBank {
-    fn stage(&mut self, cache: &mut Cache, dir: &Path, datum: u32, submap: usize) -> Option<String> {
-        if let Some(existing) = self.done.get(&(datum, submap)) {
-            return existing.clone();
+/// Colour stored as linear light (`CURVE_LINEAR`), re-encoded with the sRGB
+/// transfer curve the rest of the pipeline and UE5 materials expect.
+fn encode_srgb(img: &mut Image) {
+    let table: [u8; 256] = std::array::from_fn(|v| {
+        let l = v as f32 / 255.0;
+        let s = if l <= 0.003_130_8 {
+            l * 12.92
+        } else {
+            1.055 * l.powf(1.0 / 2.4) - 0.055
+        };
+        (s * 255.0).round().clamp(0.0, 255.0) as u8
+    });
+    for p in img.rgba.chunks_exact_mut(4) {
+        for c in &mut p[..3] {
+            *c = table[*c as usize];
         }
+    }
+}
+
+impl TextureBank {
+    fn unique_stem(&mut self, cache: &Cache, datum: u32, submap: usize, suffix: &str) -> String {
         let path = cache.map.tag_name(datum).to_string();
         let mut stem = sanitize(&path);
         if stem.is_empty() {
@@ -70,15 +88,141 @@ impl TextureBank {
             }
         }
         self.names.insert(stem.clone(), datum);
-        let filename = format!("{stem}.png");
-        let res = match bitmap::decode_top_mip(cache, datum, submap) {
-            Ok(img) => match write_png(&dir.join("textures").join(&filename), &img) {
-                Ok(()) => Some(filename),
-                Err(_) => None,
-            },
+        if suffix.is_empty() {
+            stem
+        } else {
+            format!("{stem}{suffix}")
+        }
+    }
+
+    /// Stage a bitmap texture as raw data (normals, masks, control/spec).
+    fn stage(&mut self, cache: &mut Cache, dir: &Path, datum: u32, submap: usize) -> Option<String> {
+        self.stage_impl(cache, dir, datum, submap, false)
+    }
+
+    /// Stage a colour bitmap texture (albedo, detail diffuse, sky dome, decorators),
+    /// encoding linear-curve non-sRGB DXGI textures with the sRGB curve (`__srgb`).
+    fn stage_colour(
+        &mut self,
+        cache: &mut Cache,
+        dir: &Path,
+        datum: u32,
+        submap: usize,
+    ) -> Option<String> {
+        self.stage_impl(cache, dir, datum, submap, true)
+    }
+
+    fn stage_impl(
+        &mut self,
+        cache: &mut Cache,
+        dir: &Path,
+        datum: u32,
+        submap: usize,
+        as_colour: bool,
+    ) -> Option<String> {
+        if let Some(existing) = self.done.get(&(datum, submap, as_colour)) {
+            return existing.clone();
+        }
+        let stem_base = self.unique_stem(cache, datum, submap, "");
+        let res = match bitmap::decode_top_mip_with_meta(cache, datum, submap) {
+            Ok((mut img, curve, dxgi)) => {
+                let encoded =
+                    as_colour && curve == bitmap::CURVE_LINEAR && !bitmap::is_srgb_dxgi(dxgi);
+                if encoded {
+                    encode_srgb(&mut img);
+                }
+                let filename = if encoded {
+                    format!("{stem_base}__srgb.png")
+                } else {
+                    format!("{stem_base}.png")
+                };
+                match write_png(&dir.join("textures").join(&filename), &img) {
+                    Ok(()) => Some(filename),
+                    Err(_) => None,
+                }
+            }
             Err(_) => None,
         };
-        self.done.insert((datum, submap), res.clone());
+        self.done.insert((datum, submap, as_colour), res.clone());
+        res
+    }
+
+    /// Stage a 6-face cubemap (`__face0.png` .. `__face5.png` in D3D11 order).
+    fn stage_cubemap(&mut self, cache: &mut Cache, dir: &Path, datum: u32) -> Option<Vec<String>> {
+        if let Some(existing) = self.cubes.get(&datum) {
+            return existing.clone();
+        }
+        let stem = self.unique_stem(cache, datum, 0, "");
+        let res = match bitmap::decode_cubemap_top_mip(cache, datum, 0) {
+            Ok((mut faces, curve, dxgi)) => {
+                let encode = curve == bitmap::CURVE_LINEAR && !bitmap::is_srgb_dxgi(dxgi);
+                let mut names = Vec::with_capacity(6);
+                let mut ok = true;
+                for (k, face) in faces.iter_mut().enumerate() {
+                    if encode {
+                        encode_srgb(face);
+                    }
+                    let fname = format!("{stem}__face{k}.png");
+                    if write_png(&dir.join("textures").join(&fname), face).is_err() {
+                        ok = false;
+                        break;
+                    }
+                    names.push(fname);
+                }
+                ok.then_some(names)
+            }
+            Err(_) => None,
+        };
+        self.cubes.insert(datum, res.clone());
+        res
+    }
+
+    /// When a `selfillum` shader stores its binary mask in the albedo alpha channel,
+    /// synthesize a tinted RGB emissive mask `<stem>__aemissive.png`.
+    fn stage_alpha_emissive(
+        &mut self,
+        cache: &mut Cache,
+        dir: &Path,
+        albedo_datum: u32,
+        emissive_rgb: [f32; 3],
+    ) -> Option<String> {
+        let rgb_u8 = [
+            (emissive_rgb[0].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8,
+            (emissive_rgb[1].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8,
+            (emissive_rgb[2].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8,
+        ];
+        if let Some(existing) = self.alpha_emissive.get(&(albedo_datum, rgb_u8)) {
+            return existing.clone();
+        }
+        let stem = self.unique_stem(cache, albedo_datum, 0, "__aemissive");
+        let filename = format!("{stem}.png");
+        let res = bitmap::decode_top_mip(cache, albedo_datum, 0).ok().and_then(|img| {
+            let total = img.rgba.len() / 4;
+            if total == 0 {
+                return None;
+            }
+            let low_cnt = img.rgba.chunks_exact(4).filter(|p| p[3] < 20).count();
+            let high_cnt = img.rgba.chunks_exact(4).filter(|p| p[3] > 200).count();
+            if low_cnt == 0 || high_cnt * 500 < total {
+                return None;
+            }
+            let mut out = Image {
+                width: img.width,
+                height: img.height,
+                rgba: Vec::with_capacity(img.rgba.len()),
+            };
+            for px in img.rgba.chunks_exact(4) {
+                let a = f32::from(px[3]) / 255.0;
+                out.rgba.push((f32::from(rgb_u8[0]) * a).round().clamp(0.0, 255.0) as u8);
+                out.rgba.push((f32::from(rgb_u8[1]) * a).round().clamp(0.0, 255.0) as u8);
+                out.rgba.push((f32::from(rgb_u8[2]) * a).round().clamp(0.0, 255.0) as u8);
+                out.rgba.push(255);
+            }
+            write_png(&dir.join("textures").join(&filename), &out)
+                .ok()
+                .map(|()| filename)
+        });
+        self.alpha_emissive.insert((albedo_datum, rgb_u8), res.clone());
         res
     }
 
@@ -125,6 +269,50 @@ impl TextureBank {
         write_png(&dir.join("textures").join(filename), &img).ok()?;
         self.names.insert("__gen4_water_ripple".to_string(), 0);
         Some(filename.to_string())
+    }
+
+    fn stage_water_ripple(&mut self, cache: &mut Cache, dir: &Path, datum: u32) -> Option<String> {
+        if let Some(existing) = self.ripples.get(&datum) {
+            return existing.clone();
+        }
+        let stem = self.unique_stem(cache, datum, 0, "__ripple");
+        let filename = format!("{stem}.png");
+        let res = match bitmap::decode_top_mip(cache, datum, 0) {
+            Ok(mut img) => {
+                // Convert `wave_slope_array` R/G mean-centered slope into a normalized tangent-space
+                // normal map (`h3/shader.rs:1744-1755`) so `M_CE_H3Water` can apply `SlopeParams`.
+                let n = (img.rgba.len() / 4).max(1) as f32;
+                let mean = |k: usize| {
+                    img.rgba
+                        .iter()
+                        .skip(k)
+                        .step_by(4)
+                        .map(|&v| v as f32)
+                        .sum::<f32>()
+                        / n
+                        / 255.0
+                };
+                let (mx, my) = (mean(0), mean(1));
+                for p in img.rgba.chunks_exact_mut(4) {
+                    let (sx, sy) = (
+                        (p[0] as f32 / 255.0 - mx) * 2.0,
+                        (p[1] as f32 / 255.0 - my) * 2.0,
+                    );
+                    let nvec = [-sx, -sy, 1.0];
+                    let len = (nvec[0] * nvec[0] + nvec[1] * nvec[1] + 1.0).sqrt();
+                    for k in 0..3 {
+                        p[k] = ((nvec[k] / len * 0.5 + 0.5) * 255.0).round() as u8;
+                    }
+                    p[3] = 255;
+                }
+                write_png(&dir.join("textures").join(&filename), &img)
+                    .ok()
+                    .map(|()| filename)
+            }
+            Err(_) => None,
+        };
+        self.ripples.insert(datum, res.clone());
+        res
     }
 
     fn stage_terrain_splat(&mut self, cache: &mut Cache, dir: &Path, datum: u32, layer_count: usize) -> Option<String> {
@@ -174,10 +362,71 @@ impl TextureBank {
 #[derive(Default)]
 struct MaterialTable {
     has_lbsp: bool,
+    env_cube_faces: Option<Option<Vec<String>>>,
     by_datum: BTreeMap<Option<u32>, usize>,
     list: Vec<StagedMaterial>,
     keys: BTreeMap<String, Option<u32>>,
     tex: TextureBank,
+}
+
+impl MaterialTable {
+    fn ensure_env_cube(
+        &mut self,
+        cache: &mut Cache,
+        dir: &Path,
+        mat_info: Option<&MaterialInfo>,
+    ) -> Option<Vec<String>> {
+        if let Some(info) = mat_info {
+            for t in &info.textures {
+                let low = t.bitmap_path.to_ascii_lowercase();
+                if is_cube_path(&low) && !is_default_standin_path(&low) {
+                    if let Some(faces) = self.tex.stage_cubemap(cache, dir, t.bitmap_datum) {
+                        return Some(faces);
+                    }
+                }
+            }
+        }
+        if let Some(ref cached) = self.env_cube_faces {
+            return cached.clone();
+        }
+        let mut candidates: Vec<(u8, u32)> = cache
+            .map
+            .tags_of(Group::new(b"bitm"))
+            .filter_map(|t| {
+                let low = t.name.to_ascii_lowercase();
+                if is_default_standin_path(&low)
+                    || low.contains("vertical_noise")
+                    || (!low.contains("_cube") && !low.contains("cubemap"))
+                {
+                    return None;
+                }
+                let prio = if (low.contains("levels\\multi\\")
+                    || low.contains("levels/multi/")
+                    || low.contains("levels\\sway\\")
+                    || low.contains("levels/sway/"))
+                    && !low.contains("_int_")
+                    && !low.contains("interior")
+                {
+                    2
+                } else if low.contains("levels\\") || low.contains("levels/") {
+                    1
+                } else {
+                    0
+                };
+                (prio > 0).then_some((prio, t.datum))
+            })
+            .collect();
+        candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let mut resolved = None;
+        for (_, datum) in candidates {
+            if let Some(faces) = self.tex.stage_cubemap(cache, dir, datum) {
+                resolved = Some(faces);
+                break;
+            }
+        }
+        self.env_cube_faces = Some(resolved.clone());
+        resolved
+    }
 }
 
 fn is_normal_path(low: &str) -> bool {
@@ -338,20 +587,27 @@ impl MaterialTable {
 
         for (idx, t) in info.textures.iter().enumerate() {
             let low = t.bitmap_path.to_ascii_lowercase();
-            if is_default_standin_path(&low) || is_cube_path(&low) {
+            let role_hint = detail_info
+                .as_ref()
+                .and_then(|d| d.bindings.get(idx))
+                .map(|b| b.role);
+            if is_default_standin_path(&low)
+                || role_hint == Some(Gen4MaterialRole::Cube)
+                || is_cube_path(&low)
+            {
                 continue;
             }
-            if is_normal_path(&low) {
+            if role_hint == Some(Gen4MaterialRole::Normal) || is_normal_path(&low) {
                 if !shader_low.contains("frost") {
                     bump_datum.get_or_insert(t.bitmap_datum);
                 }
-            } else if is_emissive_path(&low) {
+            } else if role_hint == Some(Gen4MaterialRole::Emissive) || is_emissive_path(&low) {
                 illum_datum.get_or_insert(t.bitmap_datum);
-            } else if is_detail_path(&low) {
+            } else if role_hint == Some(Gen4MaterialRole::Detail) || is_detail_path(&low) {
                 detail_datum.get_or_insert(t.bitmap_datum);
-            } else if is_albedo_path(&low) {
+            } else if role_hint == Some(Gen4MaterialRole::Albedo) || is_albedo_path(&low) {
                 base_idx.get_or_insert(idx);
-            } else if !is_control_or_spec_path(&low) {
+            } else if role_hint != Some(Gen4MaterialRole::Control) && !is_control_or_spec_path(&low) {
                 fallback_non_standin_idx.get_or_insert(idx);
             }
         }
@@ -407,9 +663,16 @@ impl MaterialTable {
                 .unwrap_or([1.0, 1.0, 0.0, 0.0])
         };
 
-        let mut base = base_idx
+        let base_datum = base_idx
             .and_then(|idx| info.textures.get(idx))
-            .and_then(|t| self.tex.stage(cache, dir, t.bitmap_datum, 0));
+            .map(|t| (t.bitmap_datum, t.bitmap_path.to_ascii_lowercase()));
+        let mut base = base_datum.as_ref().and_then(|(d, low)| {
+            if is_normal_path(low) || is_control_or_spec_path(low) {
+                self.tex.stage(cache, dir, *d, 0)
+            } else {
+                self.tex.stage_colour(cache, dir, *d, 0)
+            }
+        });
         let mut base_scale = base_idx
             .map(binding_xform)
             .and_then(clean_scale)
@@ -476,7 +739,7 @@ impl MaterialTable {
                             let mut layers_json = Vec::with_capacity(4);
                             for (li, &(diff_idx, maybe_bump_idx)) in collected.iter().enumerate() {
                                 let diff_tex = &info.textures[diff_idx];
-                                let Some(diff_png) = self.tex.stage(cache, dir, diff_tex.bitmap_datum, 0) else {
+                                let Some(diff_png) = self.tex.stage_colour(cache, dir, diff_tex.bitmap_datum, 0) else {
                                     layers_json.push(json!({"index": li, "on": false}));
                                     continue;
                                 };
@@ -522,6 +785,11 @@ impl MaterialTable {
                 }
             }
         }
+        if !is_invis && !is_terrain_splat {
+            if let Some(tint) = detail_info.as_ref().and_then(material::extract_albedo_tint) {
+                summary["material_color"] = json!(tint);
+            }
+        }
 
         if let Some(bd) = bump_datum {
             if let Some(png) = self.tex.stage(cache, dir, bd, 0) {
@@ -559,7 +827,7 @@ impl MaterialTable {
                 .map(|(idx, _)| idx);
             let frost_albedo = frost_idx
                 .and_then(|idx| info.textures.get(idx))
-                .and_then(|t| self.tex.stage(cache, dir, t.bitmap_datum, 0));
+                .and_then(|t| self.tex.stage_colour(cache, dir, t.bitmap_datum, 0));
             let frost_normal = frost_idx
                 .and_then(|idx| info.textures.get(idx + 1))
                 .filter(|nt| {
@@ -587,29 +855,88 @@ impl MaterialTable {
             }
         }
         if let Some(dd) = detail_datum {
-            if let Some(png) = self.tex.stage(cache, dir, dd, 0) {
+            if let Some(png) = self.tex.stage_colour(cache, dir, dd, 0) {
                 summary["detail"] = json!({"primary": png, "primary_scale": 4.0, "primary_aspect": 1.0});
             }
         }
+        let mut resolved_emissive_map: Option<String> = None;
+        let mut resolved_emissive_inten: Option<f32> = None;
         if let Some(id) = illum_datum {
-            if let Some(png) = self.tex.stage(cache, dir, id, 0) {
+            if let Some(png) = self.tex.stage_colour(cache, dir, id, 0) {
+                let on_col = detail_info
+                    .as_ref()
+                    .and_then(material::extract_self_illum_color_and_intensity)
+                    .map_or([1.5, 1.5, 1.5], |(c, _)| [c[0] * 1.5, c[1] * 1.5, c[2] * 1.5]);
                 summary["self_illum"] = json!({
                     "map": png,
                     "map_scale": 1.0,
-                    "on_color": [1.5, 1.5, 1.5],
+                    "additive": true,
+                    "on_color": on_col,
                     "off_color": [0.0, 0.0, 0.0],
                 });
+                resolved_emissive_map = Some(png);
+            }
+        } else if !is_invis && (shader_low.contains("selfillum") || shader_low.contains("emissive")) {
+            if let Some((em_rgb, em_int)) = detail_info
+                .as_ref()
+                .and_then(material::extract_self_illum_color_and_intensity)
+            {
+                let ctrl_datum = detail_info.as_ref().and_then(|d| {
+                    d.bindings
+                        .iter()
+                        .find(|b| {
+                            b.role == Gen4MaterialRole::Control
+                                && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
+                                && !is_blend_mask_path(&b.bitmap_path.to_ascii_lowercase())
+                                && {
+                                    let bl = b.bitmap_path.to_ascii_lowercase();
+                                    bl.contains("_control") || bl.contains("_combo")
+                                }
+                        })
+                        .or_else(|| {
+                            d.bindings.iter().find(|b| {
+                                b.role == Gen4MaterialRole::Control
+                                    && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
+                                    && !is_blend_mask_path(&b.bitmap_path.to_ascii_lowercase())
+                            })
+                        })
+                        .map(|b| b.bitmap_datum)
+                });
+                let png = ctrl_datum
+                    .and_then(|cd| self.tex.stage_alpha_emissive(cache, dir, cd, em_rgb))
+                    .or_else(|| {
+                        base_datum
+                            .as_ref()
+                            .and_then(|(bd, _)| self.tex.stage_alpha_emissive(cache, dir, *bd, em_rgb))
+                    });
+                if let Some(png) = png {
+                    let half = (em_int * 0.5).max(1.5);
+                    summary["self_illum"] = json!({
+                        "map": png,
+                        "map_scale": 1.0,
+                        "additive": true,
+                        "on_color": [half, half, half],
+                        "off_color": [0.0, 0.0, 0.0],
+                    });
+                    resolved_emissive_map = Some(png);
+                    resolved_emissive_inten = Some(half);
+                }
             }
         }
 
         if let Some(mut g4_ir) = material::parse_gen4_material_ir(&cache.map, info.datum, [1.0, 1.0, 0.0, 0.0]) {
             let role_datum = |role: Gen4MaterialRole| -> Option<u32> {
                 detail_info.as_ref().and_then(|d| {
-                    d.bindings
-                        .iter()
-                        .find(|b| b.role == role && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase()))
-                        .or_else(|| d.bindings.iter().find(|b| b.role == role))
-                        .map(|b| b.bitmap_datum)
+                    let primary = d.bindings.iter().find(|b| {
+                        b.role == role && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
+                    });
+                    if role == Gen4MaterialRole::Emissive {
+                        primary.map(|b| b.bitmap_datum)
+                    } else {
+                        primary
+                            .or_else(|| d.bindings.iter().find(|b| b.role == role))
+                            .map(|b| b.bitmap_datum)
+                    }
                 })
             };
             if is_invis {
@@ -621,11 +948,11 @@ impl MaterialTable {
             } else {
                 g4_ir.albedo_map = if is_terrain_splat {
                     role_datum(Gen4MaterialRole::Albedo)
-                        .and_then(|d| self.tex.stage(cache, dir, d, 0))
+                        .and_then(|d| self.tex.stage_colour(cache, dir, d, 0))
                         .or_else(|| base.clone())
                 } else {
                     base.clone()
-                        .or_else(|| role_datum(Gen4MaterialRole::Albedo).and_then(|d| self.tex.stage(cache, dir, d, 0)))
+                        .or_else(|| role_datum(Gen4MaterialRole::Albedo).and_then(|d| self.tex.stage_colour(cache, dir, d, 0)))
                 };
                 g4_ir.normal_map = if shader_low.contains("frost") {
                     bump_datum.and_then(|d| self.tex.stage(cache, dir, d, 0))
@@ -634,26 +961,51 @@ impl MaterialTable {
                         .or_else(|| role_datum(Gen4MaterialRole::Normal))
                         .and_then(|d| self.tex.stage(cache, dir, d, 0))
                 };
-                g4_ir.control_map = if is_terrain_splat {
-                    None
-                } else {
-                    detail_info
+                if g4_ir.control_map.is_some() && !is_terrain_splat {
+                    g4_ir.control_map = detail_info
                         .as_ref()
                         .and_then(|d| {
-                            d.bindings.iter().find(|b| {
-                                b.role == Gen4MaterialRole::Control
-                                    && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
-                                    && !is_blend_mask_path(&b.bitmap_path.to_ascii_lowercase())
-                            })
+                            d.bindings
+                                .iter()
+                                .find(|b| {
+                                    b.role == Gen4MaterialRole::Control
+                                        && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
+                                        && !is_blend_mask_path(&b.bitmap_path.to_ascii_lowercase())
+                                        && {
+                                            let bl = b.bitmap_path.to_ascii_lowercase();
+                                            bl.contains("_control") || bl.contains("_combo")
+                                        }
+                                })
+                                .or_else(|| {
+                                    d.bindings.iter().find(|b| {
+                                        b.role == Gen4MaterialRole::Control
+                                            && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
+                                            && !is_blend_mask_path(&b.bitmap_path.to_ascii_lowercase())
+                                    })
+                                })
                         })
-                        .and_then(|b| self.tex.stage(cache, dir, b.bitmap_datum, 0))
-                };
+                        .and_then(|b| self.tex.stage(cache, dir, b.bitmap_datum, 0));
+                } else {
+                    g4_ir.control_map = None;
+                }
                 g4_ir.detail_map = detail_datum
                     .or_else(|| role_datum(Gen4MaterialRole::Detail))
-                    .and_then(|d| self.tex.stage(cache, dir, d, 0));
-                g4_ir.emissive_map = illum_datum
-                    .or_else(|| role_datum(Gen4MaterialRole::Emissive))
-                    .and_then(|d| self.tex.stage(cache, dir, d, 0));
+                    .and_then(|d| self.tex.stage_colour(cache, dir, d, 0));
+                if summary.get("self_illum").is_some() {
+                    // SelfIllum (`SelfOn0 * SelfIllumMap`) is already emitted; keep `Gen4Emissive`
+                    // disabled so `M_CE_Environment` never adds both emissive paths on one surface.
+                    g4_ir.emissive_map = None;
+                    g4_ir.emissive_intensity = 0.0;
+                } else {
+                    g4_ir.emissive_map = resolved_emissive_map.or_else(|| {
+                        illum_datum
+                            .or_else(|| role_datum(Gen4MaterialRole::Emissive))
+                            .and_then(|d| self.tex.stage_colour(cache, dir, d, 0))
+                    });
+                    if let Some(em_int) = resolved_emissive_inten {
+                        g4_ir.emissive_intensity = em_int;
+                    }
+                }
             }
             summary["gen4_material"] = json!(g4_ir);
         }
@@ -672,44 +1024,116 @@ impl MaterialTable {
             || path_low.contains("cloudswarp")
             || (path_low.contains("skybox") && path_low.contains("cloud"));
 
+        let is_water_shader = shader_low.contains("\\water\\")
+            || shader_low
+                .rsplit(['\\', '/'])
+                .next()
+                .is_some_and(|l| l == "water" || l.starts_with("srf_water"));
+        let is_waterfall = shader_low.contains("waterfall")
+            || path_low.contains("waterfall")
+            || path_low.contains("water_fall")
+            || path_low.contains("cascade");
+
         let (class, alpha_mode, double_sided) = if is_invis {
             summary["shader_class"] = json!("schi");
             summary["framebuffer_blend_function"] = json!(3);
             summary["shader_flags"] = json!(4u32);
             summary["chicago_stages"] = json!([]);
             ("schi", "BLEND", true)
-        } else if shader_low.contains("water") || path_low.contains("water") {
-            let bump_file = summary
-                .get("bump")
-                .and_then(|v| v.get("map"))
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            let ripple_map = bump_file.or_else(|| self.tex.stage_gen4_water_ripple(dir));
-            let is_waterfall = shader_low.contains("waterfall") || path_low.contains("waterfall");
-            let foam_from_detail = detail_info
-                .as_ref()
-                .and_then(|d| {
+        } else if !is_water_shader && is_waterfall {
+            summary["shader_class"] = json!("schi");
+            summary["framebuffer_blend_function"] = json!(0);
+            summary["shader_flags"] = json!(4u32);
+            summary["chicago_stages"] = if let Some(ref b) = base {
+                json!([{
+                    "map": b,
+                    "u_scale": base_scale[0],
+                    "v_scale": base_scale[1],
+                    "v_animation": [6, 1.0 / 0.35, 0.0, -1.0],
+                }])
+            } else {
+                json!([])
+            };
+            ("schi", "BLEND", true)
+        } else if is_water_shader || path_low.contains("water") {
+            let slot_binding = |slot: &str| {
+                detail_info.as_ref().and_then(|d| {
                     d.bindings.iter().find(|b| {
-                        let bl = b.bitmap_path.to_ascii_lowercase();
-                        !is_default_standin_path(&bl)
-                            && (bl.contains("foam") || bl.contains("waterfall") || bl.contains("splash"))
+                        b.parameter_name.as_deref() == Some(slot)
+                            && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
                     })
                 })
-                .and_then(|b| self.tex.stage(cache, dir, b.bitmap_datum, 0));
+            };
+            let slope_binding = slot_binding("wave_slope_array");
+            let slope_datum = slope_binding
+                .map(|b| b.bitmap_datum)
+                .or_else(|| {
+                    detail_info.as_ref().and_then(|d| {
+                        d.bindings
+                            .iter()
+                            .find(|b| {
+                                b.role == Gen4MaterialRole::Normal
+                                    && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase())
+                            })
+                            .map(|b| b.bitmap_datum)
+                    })
+                })
+                .or(bump_datum);
+            let ripple_map = slope_datum
+                .and_then(|d| self.tex.stage_water_ripple(cache, dir, d))
+                .or_else(|| {
+                    summary
+                        .get("bump")
+                        .and_then(|v| v.get("map"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                })
+                .or_else(|| self.tex.stage_gen4_water_ripple(dir));
+            let foam_from_detail = slot_binding("foam_texture")
+                .or_else(|| {
+                    detail_info.as_ref().and_then(|d| {
+                        d.bindings.iter().find(|b| {
+                            let bl = b.bitmap_path.to_ascii_lowercase();
+                            !is_default_standin_path(&bl)
+                                && (bl.contains("foam")
+                                    || bl.contains("splash")
+                                    || (is_waterfall && bl.contains("waterfall")))
+                        })
+                    })
+                })
+                .and_then(|b| self.tex.stage_colour(cache, dir, b.bitmap_datum, 0));
             let foam_texture = foam_from_detail.or_else(|| is_waterfall.then(|| base.clone()).flatten());
-            let watercolor_texture = (!is_waterfall).then(|| base.clone()).flatten();
+            let watercolor_texture = (!is_waterfall)
+                .then(|| {
+                    slot_binding("watercolor_texture")
+                        .and_then(|b| self.tex.stage_colour(cache, dir, b.bitmap_datum, 0))
+                        .or_else(|| {
+                            base.as_ref()
+                                .filter(|b| !b.to_ascii_lowercase().contains("waterfall"))
+                                .cloned()
+                        })
+                })
+                .flatten();
+            let wave_slope_scale = slope_binding
+                .map(|b| b.uv_scale_offset)
+                .and_then(clean_scale)
+                .filter(|&s| (s[0] - 1.0).abs() > 1e-3 || (s[1] - 1.0).abs() > 1e-3)
+                .unwrap_or([1.4, 1.4]);
+            let wave_h = if is_waterfall { 0.05 } else { 0.03 };
             let mut h3_water = json!({
-                "water_diffuse": [0.03, 0.11, 0.18],
+                "water_diffuse": [0.02, 0.08, 0.14],
                 "water_murkiness": 1.6,
                 "bankalpha_depth": 0.35,
                 "watercolor_coefficient": 0.75,
                 "fresnel_coefficient": 0.18,
                 "reflection_coefficient": 0.72,
                 "sunspot_cut": 0.015,
-                "wave_slope_scale": [3.5, 3.5],
+                "slope_range": [0.85, 0.70],
+                "detail_slope_steepness": 0.75,
+                "wave_slope_scale": wave_slope_scale,
                 "foam_height": 0.28,
                 "foam_pow": 2.2,
-                "wave_height": 0.05,
+                "wave_height": wave_h,
             });
             if let Some(rm) = ripple_map {
                 h3_water["ripple_map"] = json!(rm);
@@ -720,8 +1144,22 @@ impl MaterialTable {
             if let Some(ft) = foam_texture {
                 h3_water["foam_texture"] = json!(ft);
             }
+            let cube_faces = detail_info
+                .as_ref()
+                .and_then(|d| {
+                    d.bindings.iter().find_map(|b| {
+                        (b.role == Gen4MaterialRole::Cube
+                            && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase()))
+                        .then(|| self.tex.stage_cubemap(cache, dir, b.bitmap_datum))
+                        .flatten()
+                    })
+                })
+                .or_else(|| self.ensure_env_cube(cache, dir, Some(info)));
+            if let Some(faces) = cube_faces {
+                summary["reflection"] = json!({"cube_map": faces});
+            }
             summary["shader_class"] = json!("swat");
-            summary["water"] = json!({"flags": 0, "h3_wave_height": 0.05});
+            summary["water"] = json!({"flags": 0, "h3_wave_height": wave_h});
             summary["h3_water"] = h3_water;
             summary["h3_scrolls"] = json!({
                 "wave_slope_array": {"u": [1.0, 0.12], "v": [1.0, 0.04]},
@@ -786,16 +1224,39 @@ impl MaterialTable {
 
 fn stage_collision(
     cache: &mut Cache,
+    bsp_idx: usize,
     sbsp_datum: u32,
     sbsp_path: &str,
     geom: &BspGeometry,
     dir: &Path,
     summary: &mut Summary,
 ) -> Result<(BspCollision, Value), Error> {
-    let col = collision::read(cache, sbsp_datum, geom)?;
-    summary.bsp_surfaces = col.bsp_surfaces;
-    summary.instances = col.instances;
-    summary.instance_surfaces = col.instance_surfaces;
+    let col = match collision::read(cache, sbsp_datum, geom) {
+        Ok(c) => c,
+        Err(e) if bsp_idx > 0 => {
+            summary.notes.push(format!(
+                "Gen 4 BSP {bsp_idx} ({sbsp_path}) has no world collision ({e}); staged render-only"
+            ));
+            let b = |k: usize| {
+                cache
+                    .map
+                    .tag_offset(sbsp_datum)
+                    .and_then(|so| f32_at(&cache.map.data, so + 0x10C + k * 4))
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(0.0)
+            };
+            let (mats, _) = collision::materials(cache, sbsp_datum);
+            BspCollision {
+                world_bounds: ([b(0), b(2), b(4)], [b(1), b(3), b(5)]),
+                materials: mats,
+                ..Default::default()
+            }
+        }
+        Err(e) => return Err(e),
+    };
+    summary.bsp_surfaces += col.bsp_surfaces;
+    summary.instances += col.instances;
+    summary.instance_surfaces += col.instance_surfaces;
     summary.notes.extend(col.notes.iter().cloned());
 
     let source_layout = match cache.map.game {
@@ -819,7 +1280,9 @@ fn stage_collision(
             })
         })
         .collect();
-    let bin_path = dir.join("bsp").join("collision_0.bin");
+    let bin_name = format!("collision_{bsp_idx}.bin");
+    let json_name = format!("collision_{bsp_idx}.json");
+    let bin_path = dir.join("bsp").join(&bin_name);
     std::fs::write(&bin_path, col.collision.to_bin()).map_err(|e| Error::Io(bin_path, e))?;
     let (lo, hi) = col.collision.bounds().unwrap_or(col.world_bounds);
     let counts: serde_json::Map<String, Value> = ARRAY_ORDER
@@ -838,8 +1301,8 @@ fn stage_collision(
         "source_layout": source_layout,
         "coordinate_space": "halo_wu",
         "tag_path": sbsp_path,
-        "bsp_index": 0,
-        "bin": "bsp/collision_0.bin",
+        "bsp_index": bsp_idx,
+        "bin": format!("bsp/{bin_name}"),
         "array_order": ARRAY_ORDER,
         "counts": counts,
         "element_sizes": sizes,
@@ -854,14 +1317,15 @@ fn stage_collision(
             "note": "Gen 4 instanced geometry baked to world space after the BSP's own surfaces",
         },
     });
-    write_json(&dir.join("bsp").join("collision_0.json"), &doc)?;
+    write_json(&dir.join("bsp").join(&json_name), &doc)?;
 
     let info = json!({
-        "collision": "bsp/collision_0.json",
-        "collision_bin": "bsp/collision_0.bin",
+        "collision": format!("bsp/{json_name}"),
+        "collision_bin": format!("bsp/{bin_name}"),
         "collision_layout": "ce_pc_v7",
         "world_bounds": bounds,
         "collision_counts": doc["counts"],
+        "collision_materials": crate::h2::stage::summary_materials(&doc),
     });
     Ok((col, info))
 }
@@ -875,16 +1339,39 @@ fn write_flat_lightmap(dir: &Path) -> Result<(), Error> {
     write_png(&dir.join("textures").join(FLAT_PAGE), &img)
 }
 
-/// Preview-decode Gen 4 `Lbsp + 0x3C` (`..._dualvmf_hybrid_pixel_intensity_dxt5`)
-/// slice 0 into `textures/h4_lightmap_0.png` using a preview RGB×alpha envelope
-/// lift pending exact Gen 4 Dual-VMF HLSL disassembly (disclosed in `notes`).
-fn stage_lightmap_atlas(cache: &mut Cache, lbsp_datum: Option<u32>, dir: &Path) -> Option<String> {
+/// Decode Gen 4 `Lbsp` dual-VMF hybrid intensity (`..._intensity_dxt5`, preserving per-texel
+/// lobe split in alpha) and optional tangent-space direction (`..._direction_dxtn`) atlases.
+fn stage_lightmap_atlas(
+    cache: &mut Cache,
+    bsp_idx: usize,
+    lbsp_datum: Option<u32>,
+    dir: &Path,
+) -> Option<(String, Option<String>)> {
+    let atlas_page = format!("h4_lightmap_{bsp_idx}.png");
+    let atlas_dir_page = format!("h4_lightmap_{bsp_idx}_dir.png");
     let lo = lbsp_datum.and_then(|d| cache.map.tag_offset(d))?;
-    let (grp, bd) = cache.map.tagref(lo + 0x3C)?;
-    if grp != Group::new(b"bitm") {
-        return None;
+    let mut intensity_bd: Option<u32> = None;
+    let mut direction_bd: Option<u32> = None;
+    let mut fallback_bd: Option<u32> = None;
+    for off in [0x3Cusize, 0x4C, 0x5C, 0x2C, 0x1C] {
+        let Some((grp, bd)) = cache.map.tagref(lo + off) else {
+            continue;
+        };
+        if grp != Group::new(b"bitm") {
+            continue;
+        }
+        if off == 0x3C && fallback_bd.is_none() {
+            fallback_bd = Some(bd);
+        }
+        let low = cache.map.tag_name(bd).to_ascii_lowercase();
+        if low.contains("intensity") && intensity_bd.is_none() {
+            intensity_bd = Some(bd);
+        } else if low.contains("direction") && direction_bd.is_none() {
+            direction_bd = Some(bd);
+        }
     }
-    let mut img = bitmap::decode_top_mip(cache, bd, 0).ok()?;
+    let int_bd = intensity_bd.or(fallback_bd)?;
+    let mut img = bitmap::decode_top_mip(cache, int_bd, 0).ok()?;
     for px in img.rgba.chunks_exact_mut(4) {
         let a = f32::from(px[3]) / 255.0;
         let gain = 0.35 + a * 1.85;
@@ -892,27 +1379,40 @@ fn stage_lightmap_atlas(cache: &mut Cache, lbsp_datum: Option<u32>, dir: &Path) 
             let v = (f32::from(px[c]) / 255.0 * gain).clamp(0.0, 1.0);
             px[c] = (v * 255.0 + 0.5) as u8;
         }
-        px[3] = 255;
+        // Preserve `px[3]` so `M_CE_Environment` Dual-VMF receives authentic `vmfSplit = Lightmap.a`.
     }
-    write_png(&dir.join("textures").join(ATLAS_PAGE), &img).ok()?;
-    Some(ATLAS_PAGE.to_string())
+    write_png(&dir.join("textures").join(&atlas_page), &img).ok()?;
+    let dir_page = direction_bd.and_then(|dbd| {
+        let dir_img = bitmap::decode_top_mip(cache, dbd, 0).ok()?;
+        write_png(&dir.join("textures").join(&atlas_dir_page), &dir_img).ok()?;
+        Some(atlas_dir_page.clone())
+    });
+    Some((atlas_page, dir_page))
 }
 
 fn stage_render_bsp(
     cache: &mut Cache,
+    bsp_idx: usize,
     bsp: &BspGeometry,
     lbsp_datum: Option<u32>,
     dir: &Path,
     mats: &mut MaterialTable,
     notes: &mut Vec<String>,
 ) -> Result<Value, Error> {
-    write_flat_lightmap(dir)?;
-    let atlas = stage_lightmap_atlas(cache, lbsp_datum, dir);
+    if bsp_idx == 0 {
+        write_flat_lightmap(dir)?;
+    }
+    let atlas_info = stage_lightmap_atlas(cache, bsp_idx, lbsp_datum, dir);
+    let atlas = atlas_info.as_ref().map(|(p, _)| p.clone());
+    let atlas_dir = atlas_info.as_ref().and_then(|(_, d)| d.clone());
     let mut lightmap_pages = vec![FLAT_PAGE.to_string()];
     if let Some(ref a) = atlas {
         lightmap_pages.push(a.clone());
+        let dir_msg = atlas_dir
+            .as_deref()
+            .map_or_else(String::new, |d| format!(" + tangent-space direction textures/{d}"));
         notes.push(format!(
-            "Gen 4 dual-VMF hybrid lightmap preview staged as textures/{a} (preview RGB*alpha envelope lift pending exact Dual-VMF HLSL decode)"
+            "Gen 4 dual-VMF lightmap staged as textures/{a} (alpha lobe-split preserved){dir_msg}"
         ));
     }
 
@@ -943,9 +1443,18 @@ fn stage_render_bsp(
         }
     }
 
+    let cluster_meshes: BTreeSet<usize> = bsp.clusters.iter().copied().collect();
+    let mut mesh_use_count = vec![0usize; bsp.meshes.len()];
+    for inst in &bsp.instances {
+        if let Some(c) = mesh_use_count.get_mut(inst.mesh) {
+            *c += 1;
+        }
+    }
+
     // Gen 4 instanced geometry shares `decl=5` meshes across distinct world positions
     // (verified: 132 shared `decl=5` meshes on `z11_valhalla.map`). Query `Lbsp + 0xC8`
-    // chart transforms via `material::extract_lightmap_uv_scale_offset`.
+    // chart transforms via `material::extract_lightmap_uv_scale_offset`, promoting only
+    // non-shared instances whose `pixel_map_index == 0` onto `PAGE_ATLAS`.
     let mut non_identity_lm_charts = 0usize;
     for (inst_idx, inst) in bsp.instances.iter().enumerate() {
         let Some(mesh) = bsp.meshes.get(inst.mesh) else { continue };
@@ -957,6 +1466,13 @@ fn stage_render_bsp(
         {
             non_identity_lm_charts += 1;
         }
+        let inst_use_atlas = atlas.is_some()
+            && mesh_use_count.get(inst.mesh).copied() == Some(1)
+            && !cluster_meshes.contains(&inst.mesh)
+            && material::lbsp_instance_pixel_map_index(&cache.map, lbsp_datum, inst_idx) == Some(0)
+            && mesh.lightmap_uv.len() == mesh.vertices.len()
+            && !mesh.lightmap_uv.is_empty();
+        let inst_page = if inst_use_atlas { PAGE_ATLAS } else { PAGE_FLAT };
         for (pi, part) in mesh.parts.iter().enumerate() {
             if !part.is_drawn() {
                 continue;
@@ -966,13 +1482,13 @@ fn stage_render_bsp(
                 .and_then(|k| mat_indices.get(k).copied())
                 .unwrap_or(fallback_mat);
             let scale = mats.list[sidx].base_scale;
-            let prim = groups.entry((sidx, PAGE_FLAT)).or_default();
+            let prim = groups.entry((sidx, inst_page)).or_default();
             append_mesh_to_prim(
                 mesh,
                 pi,
                 Some((inst.scale, inst.axes, inst.origin)),
                 scale,
-                false,
+                inst_use_atlas,
                 prim,
                 0,
             );
@@ -983,6 +1499,71 @@ fn stage_render_bsp(
     let mut prims = Vec::new();
     let mut total_tris = 0usize;
     let mut total_verts = 0usize;
+    /// Median world-space metres per unit UV across a primitive's triangles
+    /// so whole-basin water sheets compute metric wave repeat counts automatically.
+    fn prim_uv_meters_per_unit(prim: &Prim) -> Option<[f32; 2]> {
+        if prim.positions.len() != prim.uv0.len() || prim.indices.len() < 3 {
+            return None;
+        }
+        let mut u_samples = Vec::new();
+        let mut v_samples = Vec::new();
+        let mut step = 3usize;
+        if prim.indices.len() > 24000 {
+            step = ((prim.indices.len() / 24000) * 3).max(3);
+        }
+        let mut i = 0usize;
+        while i + 2 < prim.indices.len() {
+            let (ia, ib, ic) = (
+                prim.indices[i] as usize,
+                prim.indices[i + 1] as usize,
+                prim.indices[i + 2] as usize,
+            );
+            i += step;
+            if ia >= prim.positions.len() || ib >= prim.positions.len() || ic >= prim.positions.len() {
+                continue;
+            }
+            let (pa, pb, pc) = (prim.positions[ia], prim.positions[ib], prim.positions[ic]);
+            let (uva, uvb, uvc) = (prim.uv0[ia], prim.uv0[ib], prim.uv0[ic]);
+            let e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+            let e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+            let du1 = uvb[0] - uva[0];
+            let dv1 = uvb[1] - uva[1];
+            let du2 = uvc[0] - uva[0];
+            let dv2 = uvc[1] - uva[1];
+            let det = du1 * dv2 - dv1 * du2;
+            if !det.is_finite() || det.abs() <= 1e-10 {
+                continue;
+            }
+            let inv_det = 1.0 / det;
+            let dp_du = [
+                (e1[0] * dv2 - e2[0] * dv1) * inv_det,
+                (e1[1] * dv2 - e2[1] * dv1) * inv_det,
+                (e1[2] * dv2 - e2[2] * dv1) * inv_det,
+            ];
+            let dp_dv = [
+                (e2[0] * du1 - e1[0] * du2) * inv_det,
+                (e2[1] * du1 - e1[1] * du2) * inv_det,
+                (e2[2] * du1 - e1[2] * du2) * inv_det,
+            ];
+            let lu = (dp_du[0] * dp_du[0] + dp_du[1] * dp_du[1] + dp_du[2] * dp_du[2]).sqrt();
+            let lv = (dp_dv[0] * dp_dv[0] + dp_dv[1] * dp_dv[1] + dp_dv[2] * dp_dv[2]).sqrt();
+            if lu.is_finite() && lu > 0.01 && lv.is_finite() && lv > 0.01 {
+                u_samples.push(lu);
+                v_samples.push(lv);
+            }
+        }
+        if u_samples.is_empty() {
+            return None;
+        }
+        u_samples.sort_by(f32::total_cmp);
+        v_samples.sort_by(f32::total_cmp);
+        let round4 = |v: f32| (v * 10000.0).round() / 10000.0;
+        Some([
+            round4(u_samples[u_samples.len() / 2]),
+            round4(v_samples[v_samples.len() / 2]),
+        ])
+    }
+
     for ((sidx, page), prim) in groups {
         if prim.indices.is_empty() {
             continue;
@@ -991,19 +1572,29 @@ fn stage_render_bsp(
         total_verts += prim.positions.len();
         let sh = &mats.list[sidx];
         let name = format!("{}__lm{}", sh.key, page);
-        let extras = json!({
-            "halo": {
-                "tag_path": sh.summary["tag_path"],
-                "shader_class": sh.class,
-                "material": sh.key,
-                "lightmap_index": page,
-                "lightmap_texture": lightmap_pages[page],
-            }
+        let mut halo_meta = json!({
+            "tag_path": sh.summary["tag_path"],
+            "shader_class": sh.class,
+            "material": sh.key,
+            "lightmap_index": page,
+            "lightmap_texture": lightmap_pages[page],
         });
+        if sh.class == "swat" {
+            if let Some(uv_m) = prim_uv_meters_per_unit(&prim) {
+                halo_meta["uv_meters_per_unit"] = json!(uv_m);
+            }
+        }
+        if page == PAGE_ATLAS {
+            if let Some(ref dir_tex) = atlas_dir {
+                halo_meta["dual_vmf_direction_texture"] = json!(dir_tex);
+            }
+        }
+        let extras = json!({ "halo": halo_meta });
         let m = gltf.material(&name, sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
         prims.push(gltf.primitive(&prim, m));
     }
-    gltf.write(&dir.join("bsp"), "bsp_0", prims)?;
+    let stem = format!("bsp_{bsp_idx}");
+    gltf.write(&dir.join("bsp"), &stem, prims)?;
     if non_identity_lm_charts > 0 {
         notes.push(format!(
             "{non_identity_lm_charts} Gen 4 instance lightmap UV chart transform(s) decoded from Lbsp"
@@ -1181,9 +1772,84 @@ pub(crate) fn is_static_world_vfx_socket(tc: &str, tag_path: &str) -> bool {
         "impact",
         "firing",
         "brake",
+        "storm_mp_circle",
+        "oddball",
+        "hill_beacon",
+        "flag_stand",
+        "capture_plate",
+        "extraction",
+        "dominion",
+        "koth",
+        "regicide",
     ]
     .iter()
     .any(|bad| low.contains(bad))
+}
+
+fn rotate_halo_euler(rot: [f32; 3], v: [f32; 3]) -> [f32; 3] {
+    let (cy, sy) = (rot[0].cos(), rot[0].sin());
+    let (cp, sp) = (rot[1].cos(), rot[1].sin());
+    let (cr, sr) = (rot[2].cos(), rot[2].sin());
+    let (x1, y1, z1) = (cy * v[0] - sy * v[1], sy * v[0] + cy * v[1], v[2]);
+    let (x2, y2, z2) = (cp * x1 - sp * z1, y1, sp * x1 + cp * z1);
+    [x2, cr * y2 - sr * z2, sr * y2 + cr * z2]
+}
+
+pub(crate) fn halo_dir_to_ue_z_rot_deg(dir_halo: [f32; 3]) -> [f32; 3] {
+    let len = (dir_halo[0] * dir_halo[0] + dir_halo[1] * dir_halo[1] + dir_halo[2] * dir_halo[2]).sqrt();
+    if !len.is_finite() || len < 1e-5 {
+        return [0.0, 0.0, 0.0];
+    }
+    let (dx, dy, dz) = (dir_halo[0] / len, -dir_halo[1] / len, dir_halo[2] / len);
+    let horiz = dx.hypot(dy);
+    if horiz < 1e-4 {
+        return if dz >= 0.0 { [0.0, 0.0, 0.0] } else { [180.0, 0.0, 0.0] };
+    }
+    let pitch = -horiz.atan2(dz).to_degrees();
+    let yaw = dy.atan2(dx).to_degrees();
+    [pitch, yaw, 0.0]
+}
+
+/// Extract authentic Gen 4 sun direction and color from `Lbsp +0x24..+0x3C`.
+/// Returns a sky light array suitable for `placement["entries"][sky]["lights"]`.
+pub(crate) fn extract_lbsp_sun(map: &crate::h4::CacheFile, lbsp_datum: Option<u32>) -> Option<Value> {
+    let lo = lbsp_datum.and_then(|d| map.tag_offset(d))?;
+    let dir = [
+        f32_at(&map.data, lo + 0x24)?,
+        f32_at(&map.data, lo + 0x28)?,
+        f32_at(&map.data, lo + 0x2C)?,
+    ];
+    if !dir.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    if !(0.5..=1.5).contains(&len) {
+        return None;
+    }
+    let u = dir.map(|v| v / len);
+    let to_sun = if u[2] < 0.0 { [-u[0], -u[1], -u[2]] } else { u };
+    let pitch = to_sun[2].clamp(0.05, 0.999).asin();
+    let yaw = to_sun[1].atan2(to_sun[0]);
+
+    let col = [
+        f32_at(&map.data, lo + 0x30).unwrap_or(1.0),
+        f32_at(&map.data, lo + 0x34).unwrap_or(0.96),
+        f32_at(&map.data, lo + 0x38).unwrap_or(0.90),
+    ];
+    let pk = col.iter().copied().fold(0.0f32, f32::max);
+    let norm_col = if col.iter().all(|v| v.is_finite() && *v >= 0.0) && pk > 0.01 {
+        col.map(|v| (v / pk).clamp(0.45, 1.0))
+    } else {
+        [1.0, 0.96, 0.90]
+    };
+    Some(json!([{
+        "color": norm_col,
+        "power": 1.6,
+        "yaw": yaw,
+        "pitch": pitch,
+        "affects_exteriors": true,
+        "diameter": 0.05,
+    }]))
 }
 
 fn png_alpha_is_flat(path: &Path) -> bool {
@@ -1212,6 +1878,7 @@ fn png_alpha_is_flat(path: &Path) -> bool {
 
 fn build_placements(
     cache: &mut Cache,
+    lbsp_datum: Option<u32>,
     dir: &Path,
     mats: &mut MaterialTable,
     world_bounds: ([f32; 3], [f32; 3]),
@@ -1246,7 +1913,12 @@ fn build_placements(
         "power": 1.6,
         "yaw": 0.75,
         "pitch": 0.65,
+        "affects_exteriors": true,
+        "diameter": 0.05,
     }]);
+    let lbsp_sun = extract_lbsp_sun(&cache.map, lbsp_datum);
+    let has_lbsp_sun = lbsp_sun.is_some();
+    let sky_lights = lbsp_sun.unwrap_or_else(|| preview_sky_lights.clone());
 
     // H2A MP (`groundhog`) adds +4 bytes to every scenario placement struct relative to Halo 4.
     let h2a_delta: usize = match cache.map.game {
@@ -1270,7 +1942,7 @@ fn build_placements(
                         "pos": [0.0, 0.0, 0.0],
                         "rot": [0.0, 0.0, 0.0],
                         "scale": 1.0,
-                        "lights": preview_sky_lights,
+                        "lights": sky_lights,
                     });
                     if let Some((rel, sk, _)) = staged {
                         e["model"] = json!(rel);
@@ -1485,7 +2157,7 @@ fn build_placements(
                                     "source_name": s.tag_path,
                                     "suggested_niagara": template,
                                     "pos": pos,
-                                    "rotation_deg": [0.0, 0.0, 0.0],
+                                    "rotation_deg": [rot[1].to_degrees(), -rot[0].to_degrees(), rot[2].to_degrees()],
                                     "scale_hint": scale.clamp(0.25, 4.0),
                                     "world_placed": true,
                                 }));
@@ -1495,16 +2167,19 @@ fn build_placements(
                     }
                 }
                 if !emitted_socket_vfx && matches!(tc, "scen" | "mach" | "bloc") {
-                    let iconic_template = if low.contains("man_cannon")
-                        || low.contains("mancannon")
-                        || low.contains("grav_lift")
-                        || low.contains("launchpad")
-                    {
-                        Some(("NS_CE_TeleporterBeam", 1.25f32))
-                    } else if low.contains("fw_power_core")
+                    let is_man_cannon = !low.contains("_invisible")
+                        && (low.contains("man_cannon")
+                            || low.contains("mancannon")
+                            || low.contains("grav_lift")
+                            || low.contains("launchpad"));
+                    let iconic_template = if is_man_cannon {
+                        Some(("NS_CE_TeleporterBeam", 0.55f32))
+                    } else if (low.contains("fw_power_core")
                         || low.contains("fusion_coil")
                         || low.contains("plasma_battery")
-                        || low.contains("shield_door")
+                        || low.contains("shield_door"))
+                        && !low.contains("oddball")
+                        && !low.contains("storm_mp_circle")
                     {
                         Some(("NS_CE_Sparks", 0.9f32))
                     } else if low.contains("waterfall") {
@@ -1513,17 +2188,42 @@ fn build_placements(
                         None
                     };
                     if let Some((template, hint)) = iconic_template {
-                        placed_vfx.push(json!({
+                        let rot_deg = if is_man_cannon {
+                            let launch_fwd = pushes
+                                .iter()
+                                .filter_map(|p| {
+                                    let f = p.get("forward")?.as_array()?;
+                                    let v = [f.first()?.as_f64()? as f32, f.get(1)?.as_f64()? as f32, f.get(2)?.as_f64()? as f32];
+                                    let speed = p.get("direction")?.as_array()?.first()?.as_f64().unwrap_or(0.0);
+                                    Some((speed, v))
+                                })
+                                .max_by(|a, b| a.0.total_cmp(&b.0))
+                                .map_or([0.0, 0.707, 0.707], |(_, v)| v);
+                            let world_fwd = rotate_halo_euler(rot, launch_fwd);
+                            halo_dir_to_ue_z_rot_deg(world_fwd)
+                        } else {
+                            [rot[1].to_degrees(), -rot[0].to_degrees(), rot[2].to_degrees()]
+                        };
+                        let mut vfx = json!({
                             "id": format!("placed_{}_{}_{}", tc, placed_vfx.len(), sanitize(&asset)),
                             "tag_class": "effe",
                             "tag_path": asset,
                             "source_name": asset,
                             "suggested_niagara": template,
                             "pos": pos,
-                            "rotation_deg": [0.0, 0.0, 0.0],
+                            "rotation_deg": rot_deg,
                             "scale_hint": (scale * hint).clamp(0.25, 4.0),
                             "world_placed": true,
-                        }));
+                        });
+                        if is_man_cannon {
+                            vfx["emissive_boost"] = json!(2.2);
+                            vfx["spawn_rate"] = json!(16.0);
+                            vfx["lifetime"] = json!(0.45);
+                            vfx["sprite_scale"] = json!(0.45);
+                            vfx["velocity_scale"] = json!(1.0);
+                            vfx["color"] = json!([0.35, 0.88, 1.0, 0.65]);
+                        }
+                        placed_vfx.push(vfx);
                     }
                 }
                 entries.push(item);
@@ -1539,7 +2239,7 @@ fn build_placements(
             "pos": [0.0, 0.0, 0.0],
             "rot": [0.0, 0.0, 0.0],
             "scale": 1.0,
-            "lights": preview_sky_lights,
+            "lights": sky_lights,
         }));
     }
 
@@ -1556,11 +2256,13 @@ fn build_placements(
     notes.push(format!("{staged_models} placed object and sky model(s) staged"));
     let atgf_cnt = cache.map.tags_of(Group::new(b"atgf")).count();
     let fogg_cnt = cache.map.tags_of(Group::new(b"fogg")).count();
-    notes.push(format!(
-        "sky lighting uses a neutral daylight preview default ({atgf_cnt} atgf / {fogg_cnt} fogg tag(s) present; atgf/fogg field decoding pending)"
-    ));
+    notes.push(if has_lbsp_sun {
+        format!("sky sun extracted from Gen 4 Lbsp ({atgf_cnt} atgf / {fogg_cnt} fogg tag(s) present)")
+    } else {
+        format!("sky lighting uses a neutral daylight preview default ({atgf_cnt} atgf / {fogg_cnt} fogg tag(s) present)")
+    });
     notes.push(
-        "Gen 4 `mat ` texture roles (albedo/bump/detail/self_illum) use bitmap-path heuristic classification pending compiled `mats` parameter binding decode"
+        "Gen 4 `mat ` texture roles decoded from compiled `mats` bindings with standin-safe path fallback"
             .into(),
     );
 
@@ -1612,7 +2314,7 @@ fn build_placements(
         })
         .collect();
 
-    let netgame_flags = mp_summary.teleporter_netgame_flags();
+    let netgame_flags = mp_summary.all_netgame_flags();
     if !mp_summary.filters.is_empty() || !mp_summary.teleporter_pairs.is_empty() {
         notes.push(format!(
             "{} Gen 4 MP placement filter(s), {} teleporter pair(s) validated",
@@ -1642,6 +2344,187 @@ fn build_placements(
     (placement, graphs, placed_vfx)
 }
 
+fn decorator_material_index(
+    cache: &mut Cache,
+    mats: &mut MaterialTable,
+    dir: &Path,
+    set: &crate::h4::decorator::DecoratorSet,
+    model_mat_datum: Option<u32>,
+) -> usize {
+    let set_tex = set
+        .texture_datum
+        .and_then(|td| mats.tex.stage_colour(cache, dir, td, 0));
+    let model_tex = if set_tex.is_none() {
+        model_mat_datum.and_then(|d| {
+            let idx = mats.resolve(cache, dir, Some(d));
+            mats.list[idx].base.clone().filter(|b| {
+                let low = b.to_ascii_lowercase();
+                !is_default_standin_path(&low) && !low.contains("default_diff")
+            })
+        })
+    } else {
+        None
+    };
+    let chosen_base = set_tex.or(model_tex);
+    let key = mats.unique_key(None, &format!("{}__decorator", set.tag_path));
+    let summary = json!({
+        "tag_path": set.tag_path,
+        "shader_class": "shad",
+        "base_map": chosen_base,
+        "base_map_has_alpha": true,
+        "detail": {},
+        "fogged": true,
+    });
+    let mat_idx = mats.list.len();
+    mats.list.push(StagedMaterial {
+        key,
+        class: "shad",
+        alpha_mode: "MASK",
+        double_sided: true,
+        base: chosen_base,
+        base_scale: [1.0, 1.0],
+        summary,
+    });
+    mat_idx
+}
+
+fn stage_decorators(
+    cache: &mut Cache,
+    sbsp_datum: u32,
+    mats: &mut MaterialTable,
+    placement: &mut Value,
+    dir: &Path,
+    notes: &mut Vec<String>,
+) {
+    const MAX_PER_SET: usize = 1500;
+    let Ok((dec_sets, decs)) = crate::h4::decorator::placements(cache, sbsp_datum) else {
+        return;
+    };
+    if decs.is_empty() {
+        return;
+    }
+    let mut existing = placement
+        .get("decorators")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    existing.extend(decs.iter().map(|d| d.to_json()));
+    existing.truncate(4096);
+    placement["decorators"] = json!(existing);
+
+    let mut set_variants: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut staged_models = 0usize;
+    for set in &dec_sets {
+        let Some(md) = set.model_datum else {
+            continue;
+        };
+        let Ok(model) = geometry::read_model(cache, md) else {
+            continue;
+        };
+        let mut parts_to_write: Vec<(usize, usize)> = Vec::new();
+        for &mi in &model.default_meshes {
+            let Some(mesh) = model.meshes.get(mi) else {
+                continue;
+            };
+            if mesh.vertices.is_empty() || mesh.indices.is_empty() {
+                continue;
+            }
+            for (pi, part) in mesh.parts.iter().enumerate() {
+                if part.is_drawn() && part.count > 0 {
+                    parts_to_write.push((mi, pi));
+                }
+            }
+        }
+        if parts_to_write.is_empty() {
+            continue;
+        }
+        let stem_base = sanitize(&set.tag_path);
+        let mut cached_mat: Option<usize> = None;
+        let mut rels = Vec::with_capacity(parts_to_write.len());
+        for (vi, (mi, pi)) in parts_to_write.into_iter().enumerate() {
+            let mesh = &model.meshes[mi];
+            let part = &mesh.parts[pi];
+            let sidx = *cached_mat.get_or_insert_with(|| {
+                let model_mat = usize::try_from(part.material)
+                    .ok()
+                    .and_then(|k| model.materials.get(k).copied().flatten());
+                decorator_material_index(cache, mats, dir, set, model_mat)
+            });
+            let mut prim = Prim::default();
+            append_mesh_to_prim(mesh, pi, None, mats.list[sidx].base_scale, false, &mut prim, 0);
+            if prim.indices.is_empty() {
+                continue;
+            }
+            let sh = &mats.list[sidx];
+            let mut gltf = Gltf::default();
+            let extras = json!({
+                "halo": {
+                    "tag_path": sh.summary["tag_path"],
+                    "shader_class": sh.class,
+                    "material": sh.key,
+                }
+            });
+            let m = gltf.material(&sh.key, sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
+            let prims = vec![gltf.primitive(&prim, m)];
+            let stem = format!("{stem_base}__decorator{vi}");
+            if gltf.write(&dir.join("models"), &stem, prims).is_ok() {
+                rels.push(format!("models/{stem}.gltf"));
+                staged_models += 1;
+            }
+        }
+        if !rels.is_empty() {
+            set_variants.insert(set.index, rels);
+        }
+    }
+
+    let mut by_set: BTreeMap<usize, Vec<&crate::h4::decorator::DecoratorPlacement>> = BTreeMap::new();
+    for p in &decs {
+        by_set.entry(p.set).or_default().push(p);
+    }
+    let mut new_entries = Vec::new();
+    for (set_idx, bucket) in by_set {
+        let Some(variants) = set_variants.get(&set_idx) else {
+            continue;
+        };
+        let len = bucket.len();
+        let take = len.min(MAX_PER_SET);
+        for k in 0..take {
+            let idx = if len <= MAX_PER_SET { k } else { (k * len) / take };
+            let p = bucket[idx];
+            let v_idx = usize::from(p.variant) % variants.len();
+            let rel = &variants[v_idx];
+            let axes = [
+                crate::h4::decorator::rotate_vec(p.rot, [1.0, 0.0, 0.0]),
+                crate::h4::decorator::rotate_vec(p.rot, [0.0, 1.0, 0.0]),
+                crate::h4::decorator::rotate_vec(p.rot, [0.0, 0.0, 1.0]),
+            ];
+            let scale = if p.scale.is_finite() && p.scale > 0.05 { p.scale } else { 1.0 };
+            new_entries.push(json!({
+                "kind": "scenery",
+                "asset": format!("{}:{}", p.asset, v_idx),
+                "tag_class": "dctr",
+                "model": rel,
+                "skeletal": false,
+                "origin_offset": [0.0, 0.0, 0.0],
+                "pos": p.pos,
+                "rot": [0.0, 0.0, 0.0],
+                "basis": axes,
+                "scale": scale,
+                "decorator": true,
+                "light": [0.75, 0.75, 0.75],
+            }));
+        }
+    }
+    let placed_cnt = new_entries.len();
+    if let Some(entries) = placement.get_mut("entries").and_then(|v| v.as_array_mut()) {
+        entries.extend(new_entries);
+    }
+    notes.push(format!(
+        "{} Gen 4 decorator placement(s) extracted ({placed_cnt} staged across {staged_models} variant mesh(es))",
+        decs.len()
+    ));
+}
+
 /// Stage an MCC Halo 4 or Halo 2: Anniversary MP map into `dir`.
 pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     for sub in ["bsp", "collision", "models", "textures"] {
@@ -1650,53 +2533,76 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut summary = Summary::default();
     let scnr_inv = scenario::inspect_scenario(&cache.map);
 
-    let sbsp_datum = scnr_inv
-        .bsps
-        .first()
-        .map(|b| {
-            if scnr_inv.bsps.len() > 1 {
-                summary.notes.push(format!(
-                    "{} structure BSPs; only BSP 0 is staged",
-                    scnr_inv.bsps.len()
-                ));
-            }
-            b.datum
-        })
-        .or_else(|| {
-            cache
-                .map
-                .tags_of(Group::new(b"sbsp"))
-                .find(|t| t.offset.is_some())
-                .map(|t| t.datum)
-        })
-        .ok_or_else(|| Error::Format("Gen 4 map has no structure BSP (`sbsp`)".into()))?;
-    let sbsp_path = cache.map.tag_name(sbsp_datum).to_string();
-    let lbsp_datum = geometry::find_lbsp(&cache.map, sbsp_datum);
-
-    let geom = geometry::read_bsp(cache, sbsp_datum, lbsp_datum)?;
-    if !geom.notes.is_empty() {
-        summary.notes.push(format!(
-            "{} Gen 4 mesh note(s) (first: {})",
-            geom.notes.len(),
-            geom.notes[0]
-        ));
+    let mut sbsp_datums: Vec<u32> = scnr_inv.bsps.iter().map(|b| b.datum).collect();
+    if sbsp_datums.is_empty() {
+        if let Some(d) = cache
+            .map
+            .tags_of(Group::new(b"sbsp"))
+            .find(|t| t.offset.is_some())
+            .map(|t| t.datum)
+        {
+            sbsp_datums.push(d);
+        }
     }
-    let (col_bsp, col_info) = stage_collision(cache, sbsp_datum, &sbsp_path, &geom, dir, &mut summary)?;
+    if sbsp_datums.is_empty() {
+        return Err(Error::Format("Gen 4 map has no structure BSP (`sbsp`)".into()));
+    }
 
     let mut notes = Vec::new();
-    let mut mats = MaterialTable {
-        has_lbsp: lbsp_datum.is_some(),
-        ..Default::default()
-    };
-    let render_info = stage_render_bsp(cache, &geom, lbsp_datum, dir, &mut mats, &mut notes)?;
-    let (mut placement, animation_graphs, mut placed_vfx) =
-        build_placements(cache, dir, &mut mats, col_bsp.world_bounds, &mut notes);
-    if let Ok((_sets, decs)) = crate::h4::decorator::placements(cache, sbsp_datum) {
-        if !decs.is_empty() {
-            let capped: Vec<Value> = decs.iter().take(4096).map(|d| d.to_json()).collect();
-            notes.push(format!("{} Gen 4 decorator placement(s) extracted", decs.len()));
-            placement["decorators"] = json!(capped);
+    let mut mats = MaterialTable::default();
+    let mut bsp_entries = Vec::with_capacity(sbsp_datums.len());
+    let mut primary_bounds = ([0.0; 3], [0.0; 3]);
+    let mut primary_lbsp: Option<u32> = None;
+
+    for (bsp_idx, &sbsp_datum) in sbsp_datums.iter().enumerate() {
+        let sbsp_path = cache.map.tag_name(sbsp_datum).to_string();
+        let lbsp_datum = geometry::find_lbsp(&cache.map, sbsp_datum);
+        mats.has_lbsp |= lbsp_datum.is_some();
+        if primary_lbsp.is_none() {
+            primary_lbsp = lbsp_datum;
         }
+        let geom = geometry::read_bsp(cache, sbsp_datum, lbsp_datum)?;
+        if !geom.notes.is_empty() {
+            summary.notes.push(format!(
+                "{} Gen 4 mesh note(s) on BSP {bsp_idx} (first: {})",
+                geom.notes.len(),
+                geom.notes[0]
+            ));
+        }
+        let (col_bsp, col_info) =
+            stage_collision(cache, bsp_idx, sbsp_datum, &sbsp_path, &geom, dir, &mut summary)?;
+        if bsp_idx == 0 {
+            primary_bounds = col_bsp.world_bounds;
+        }
+        let render_info = stage_render_bsp(
+            cache,
+            bsp_idx,
+            &geom,
+            lbsp_datum,
+            dir,
+            &mut mats,
+            &mut notes,
+        )?;
+        let mut entry = json!({
+            "index": bsp_idx,
+            "tag_path": sbsp_path,
+            "gltf": format!("bsp/bsp_{bsp_idx}.gltf"),
+        });
+        for (k, v) in render_info
+            .as_object()
+            .into_iter()
+            .flatten()
+            .chain(col_info.as_object().into_iter().flatten())
+        {
+            entry[k] = v.clone();
+        }
+        bsp_entries.push(entry);
+    }
+
+    let (mut placement, animation_graphs, mut placed_vfx) =
+        build_placements(cache, primary_lbsp, dir, &mut mats, primary_bounds, &mut notes);
+    for &sbsp_datum in &sbsp_datums {
+        stage_decorators(cache, sbsp_datum, &mut mats, &mut placement, dir, &mut notes);
     }
     let mut sound_manifest = crate::h4::sound::extract_manifest(&cache.map);
     if !sound_manifest.sounds.is_empty()
@@ -1737,7 +2643,26 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             placed_vfx_count
         ));
     }
-    let atmosphere_ext = crate::h4::atmosphere::extract_atmosphere_ir(&cache.map);
+    let mut atmo_info = crate::h4::atmosphere::extract_atmosphere(&cache.map);
+    if let Some(ref mut atmo) = atmo_info {
+        if let (Some(lut_datum), Some(lut_path)) =
+            (atmo.color_grading_datum, atmo.color_grading_bitmap.as_deref())
+        {
+            if !lut_path
+                .to_ascii_lowercase()
+                .contains("default_16_color_grading")
+            {
+                if let Ok(img) = crate::h4::bitmap::decode_3d_lut_strip(cache, lut_datum, 0) {
+                    let fname = format!("{}__lut.png", sanitize(lut_path));
+                    if write_png(&dir.join("textures").join(&fname), &img).is_ok() {
+                        atmo.color_grading_lut = Some(fname.clone());
+                        notes.push(format!("Gen 4 cfxs color grading LUT staged: {fname}"));
+                    }
+                }
+            }
+        }
+    }
+    let atmosphere_ext = atmo_info.map(|a| a.to_ir());
     if atmosphere_ext.is_some() {
         notes.push("Gen 4 atmosphere parameters extracted from atgf/fogg/cfxs".into());
     }
@@ -1784,15 +2709,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut seen = BTreeSet::new();
     summary.notes.retain(|n| seen.insert(n.clone()));
 
-    let mut bsp_entry = json!({"tag_path": sbsp_path, "gltf": "bsp/bsp_0.gltf"});
-    for (k, v) in render_info
-        .as_object()
-        .into_iter()
-        .flatten()
-        .chain(col_info.as_object().into_iter().flatten())
-    {
-        bsp_entry[k] = v.clone();
-    }
+    let (zone_sets, world_bounds) = crate::ir::legacy::build_zone_sets_and_world_bounds(
+        &bsp_entries,
+        scenario::extract_zone_sets(&cache.map, sbsp_datums.len()),
+    );
     let counts: serde_json::Map<String, Value> = summary
         .placements
         .iter()
@@ -1818,8 +2738,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             "yaw_ue_deg": "-degrees(yaw_halo)",
             "halo_wu_to_blam_wu": "identity",
         },
-        "world_bounds": bsp_entry["world_bounds"].clone(),
-        "bsps": [bsp_entry],
+        "world_bounds": world_bounds,
+        "bsps": bsp_entries,
         "models": [],
         "animation_graphs": animation_graphs,
         "placements": {
@@ -1839,11 +2759,6 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         manifest["vfx_emitters"] = json!(vfx_hints);
     }
     write_json(&dir.join("manifest.json"), &manifest)?;
-    let zone_sets = json!({
-        "bsps": [{"index": 0, "tag_path": sbsp_path}],
-        "zone_sets": [{"index": 0, "name": "default", "bsp_mask": 1, "bsp_indices": [0], "design_mask": 0}],
-        "seams": [],
-    });
     crate::ir::legacy::write_wave3_sidecars(
         dir,
         crate::h4::script::extract(&cache.map).as_ref(),
@@ -2043,7 +2958,8 @@ mod tests {
 
             let mut mats = MaterialTable::default();
             let mut notes = Vec::new();
-            let (placement, _graphs, _placed_vfx) = build_placements(&mut cache, &dir, &mut mats, ([-20.0; 3], [20.0; 3]), &mut notes);
+            let (placement, _graphs, _placed_vfx) =
+                build_placements(&mut cache, None, &dir, &mut mats, ([-20.0; 3], [20.0; 3]), &mut notes);
 
             assert_eq!(placement["lifts"].as_array().unwrap().len(), 2);
             assert_eq!(placement["lifts"][0]["asset"], "objects\\grav_lift");
@@ -2409,8 +3325,22 @@ mod tests {
         assert!(!is_static_world_vfx_socket("vehi", "objects\\vehicles\\covenant\\storm_ghost\\fx\\running\\boost_trails"));
         assert!(!is_static_world_vfx_socket("vehi", "objects\\vehicles\\human\\storm_warthog\\fx\\running\\headlights"));
         assert!(!is_static_world_vfx_socket("scen", "objects\\vehicles\\human\\turrets\\machinegun\\fx\\overheated"));
+        assert!(!is_static_world_vfx_socket("bloc", "objects\\multi\\models\\storm_mp_circle\\ca_oddball_base_01a"));
         assert!(is_static_world_vfx_socket("mach", "environments\\multi\\man_cannon\\fx\\mancannon_beam"));
         assert!(is_static_world_vfx_socket("bloc", "objects\\props\\covenant\\fw_power_core\\fx\\idle"));
+
+        let up_rot = halo_dir_to_ue_z_rot_deg([0.0, 0.0, 1.0]);
+        assert_eq!(up_rot, [0.0, 0.0, 0.0]);
+        let fwd_rot = halo_dir_to_ue_z_rot_deg([0.70710677, 0.0, 0.70710677]);
+        assert!((fwd_rot[0] + 45.0).abs() < 0.05 && fwd_rot[1].abs() < 0.05, "fwd_rot={fwd_rot:?}");
+
+        let mut linear_img = Image {
+            width: 1,
+            height: 1,
+            rgba: vec![55, 55, 55, 255],
+        };
+        encode_srgb(&mut linear_img);
+        assert!(linear_img.rgba[0] >= 120 && linear_img.rgba[0] <= 135, "srgb={}", linear_img.rgba[0]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -43,7 +43,7 @@ const H4_STATIC_CAMERA_VTABLE: u64 = 0xD4_F198;
 const H4_HUD_GLOBALS_PTR: u64 = 0x496_9D28;
 const H4_HUD_SHOWN_MASK: u64 = 0x2A38;
 const H4_FOV_SETTING: u64 = 0x496_9640;
-const H4_RENDER_FOV_SCALE: f32 = 1.0;
+const H4_RENDER_FOV_SCALE: f32 = 0.785;
 
 /// Which MCC title module is loaded in the attached process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -678,9 +678,9 @@ mod tests {
     #[test]
     fn fov_conversions_match_halo3_and_halo4_across_16_9() {
         let h4_v = rendered_vertical_fov_for(MccGame::Halo4, 78.0);
-        assert!((h4_v - 62.544).abs() < 0.05, "h4_v={h4_v}");
+        assert!((h4_v - 49.097).abs() < 0.05, "h4_v={h4_v}");
         let h4_ue_hfov = vertical_to_unreal_hfov(h4_v, 16.0 / 9.0);
-        assert!((h4_ue_hfov - 94.39).abs() < 0.05, "h4_ue_hfov={h4_ue_hfov}");
+        assert!((h4_ue_hfov - 78.15).abs() < 0.05, "h4_ue_hfov={h4_ue_hfov}");
         let back_v = unreal_hfov_to_vertical(h4_ue_hfov, 16.0 / 9.0);
         let back_setting = fov_setting_for_vertical_in(MccGame::Halo4, back_v);
         assert!((back_setting - 78.0).abs() < 0.01, "back_setting={back_setting}");

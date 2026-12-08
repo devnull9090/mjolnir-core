@@ -11,7 +11,7 @@ use crate::h1::collision::{
     collision_meta_json, extract_object_collision_triangles, h1_mod2_node_poses, h1_quat_matrix,
     read_bsp_collision,
 };
-use crate::h1::geometry::{stage_bsp, stage_mod2};
+use crate::h1::geometry::{stage_bsp_indexed, stage_mod2};
 use crate::h1::shader::ShaderTable;
 use crate::h1::Cache;
 use crate::h2::stage::{sanitize, summary_materials, write_json, Summary};
@@ -217,6 +217,7 @@ fn build_fog_json(map: &CacheFile, sbsp: Struct<'_>, indoor_fog: Option<Value>) 
 /// `clusters +0x134` (stride 104: sky i16 +0, fog i16 +2, subclusters +0x34 stride 36,
 /// portals +0x5C stride 2), `cluster_data +0x140` (size u32 +0x140, ptr u32 +0x14C).
 fn build_clusters_json(
+    bsp_idx: usize,
     sbsp: Struct<'_>,
     sky_paths: &[String],
     prim_surfaces: &[(usize, Vec<i32>)],
@@ -291,9 +292,10 @@ fn build_clusters_json(
         })
         .collect();
 
+    let stem = format!("bsp_{bsp_idx}");
     json!({
-        "bsp": "bsp_0",
-        "gltf": "bsp_0.gltf",
+        "bsp": stem,
+        "gltf": format!("{stem}.gltf"),
         "sky_count": sky_paths.len(),
         "skies": sky_paths,
         "cluster_count": clusters_blk.count,
@@ -749,18 +751,15 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         }
         (entry.name.clone(), bsps)
     };
-    if bsp_entries.len() > 1 {
-        summary
-            .notes
-            .push(format!("{} structure BSPs; only BSP 0 is staged", bsp_entries.len()));
+    if bsp_entries.is_empty() {
+        return Err(Error::Format("Halo 1 scenario has no structure BSP".into()));
     }
-    let (bsp_off, _bsp_sz, bsp_va, sbsp_name) = bsp_entries
-        .into_iter()
-        .next()
-        .ok_or_else(|| Error::Format("Halo 1 scenario has no structure BSP".into()))?;
 
-    // 1. Collision BSP (`ce_pc_v7` native with u32 array counts).
-    let (col_meta, world_bounds, bsp_surfaces) = {
+    // 1 + 2. Collision & render BSPs for all scenario structure BSPs.
+    let mut shaders = ShaderTable::default();
+    let mut notes = Vec::new();
+    let mut staged_bsps = Vec::with_capacity(bsp_entries.len());
+    for (bsp_idx, &(bsp_off, _bsp_sz, bsp_va, ref sbsp_name)) in bsp_entries.iter().enumerate() {
         if bsp_off.checked_add(0x18).is_none_or(|e| e > cache.map.data.len()) {
             return Err(Error::Format(format!("Halo 1 sbsp header at {bsp_off:#x} out of bounds")));
         }
@@ -779,19 +778,19 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             .bsp_struct(bsp_va, bsp_off, root_va)
             .ok_or_else(|| Error::Format("Halo 1 sbsp root_va out of bounds".into()))?;
         let col = read_bsp_collision(&cache.map, sbsp)?;
-        let bin_path = dir.join("bsp").join("collision_0.bin");
+        let bin_name = format!("collision_{bsp_idx}.bin");
+        let json_name = format!("collision_{bsp_idx}.json");
+        let bin_path = dir.join("bsp").join(&bin_name);
         std::fs::write(&bin_path, &col.bin).map_err(|e| Error::Io(bin_path, e))?;
-        let meta = collision_meta_json(&sbsp_name, &col, cache.map.header.is_mcc);
-        write_json(&dir.join("bsp").join("collision_0.json"), &meta)?;
-        (meta, col.world_bounds, col.counts[5])
-    };
-    summary.bsp_surfaces = bsp_surfaces;
+        let mut meta = collision_meta_json(sbsp_name, &col, cache.map.header.is_mcc);
+        meta["bsp_index"] = json!(bsp_idx);
+        meta["bin"] = json!(format!("bsp/{bin_name}"));
+        write_json(&dir.join("bsp").join(&json_name), &meta)?;
+        summary.bsp_surfaces += col.counts[5];
 
-    // 2. Render BSP + lightmap pages + clusters sidecar (`bsp/clusters_0.json`).
-    let mut shaders = ShaderTable::default();
-    let mut notes = Vec::new();
-    let staged_bsp = stage_bsp(cache, bsp_off, bsp_va, dir, &mut shaders, &mut notes)?;
-    let lm_pages = staged_bsp.lightmap_pages;
+        let staged_bsp = stage_bsp_indexed(bsp_idx, cache, bsp_off, bsp_va, dir, &mut shaders, &mut notes)?;
+        staged_bsps.push((bsp_off, bsp_va, sbsp_name.clone(), meta, col.world_bounds, staged_bsp));
+    }
 
     // 3. Scenario placements: sky, fog, scenery, vehicles, player starts, netgame flags/equipment, starting equipment.
     let mut entries: Vec<Value> = Vec::new();
@@ -920,8 +919,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         }
     }
 
-    // Emit `fog.json` + `bsp/clusters_0.json` (radiosity & cluster PVS sidecar).
-    {
+    // Emit `fog.json` + `bsp/clusters_{i}.json` (radiosity & cluster PVS sidecar).
+    for (bsp_idx, &(bsp_off, bsp_va, _, _, _, ref staged_bsp)) in staged_bsps.iter().enumerate() {
         let hdr = Struct {
             data: &cache.map.data,
             base_va: bsp_va,
@@ -929,10 +928,12 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             at: bsp_off,
         };
         if let Some(sbsp) = cache.map.bsp_struct(bsp_va, bsp_off, hdr.u32(0x00)) {
-            let fog = build_fog_json(&cache.map, sbsp, indoor_fog_val);
-            write_json(&dir.join("fog.json"), &fog)?;
-            let clusters_doc = build_clusters_json(sbsp, &sky_paths, &staged_bsp.prim_surfaces);
-            write_json(&dir.join("bsp").join("clusters_0.json"), &clusters_doc)?;
+            if bsp_idx == 0 {
+                let fog = build_fog_json(&cache.map, sbsp, indoor_fog_val.take());
+                write_json(&dir.join("fog.json"), &fog)?;
+            }
+            let clusters_doc = build_clusters_json(bsp_idx, sbsp, &sky_paths, &staged_bsp.prim_surfaces);
+            write_json(&dir.join("bsp").join(format!("clusters_{bsp_idx}.json")), &clusters_doc)?;
         }
     }
 
@@ -1340,16 +1341,42 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         .iter()
         .map(|(k, v)| (k.clone(), json!(v)))
         .collect();
-    let bsp_entry = json!({
-        "tag_path": sbsp_name,
-        "gltf": "bsp/bsp_0.gltf",
-        "collision": "bsp/collision_0.json",
-        "collision_bin": "bsp/collision_0.bin",
-        "collision_counts": col_meta["counts"].clone(),
-        "collision_materials": summary_materials(&col_meta),
-        "lightmap_pages": lm_pages,
-        "world_bounds": { "min": world_bounds.0, "max": world_bounds.1, "units": "halo_wu" },
-    });
+    let manifest_bsps: Vec<Value> = staged_bsps
+        .iter()
+        .enumerate()
+        .map(|(bsp_idx, (_, _, sbsp_name, col_meta, world_bounds, staged_bsp))| {
+            json!({
+                "index": bsp_idx,
+                "tag_path": sbsp_name,
+                "gltf": format!("bsp/bsp_{bsp_idx}.gltf"),
+                "collision": format!("bsp/collision_{bsp_idx}.json"),
+                "collision_bin": format!("bsp/collision_{bsp_idx}.bin"),
+                "collision_counts": col_meta["counts"].clone(),
+                "collision_materials": summary_materials(col_meta),
+                "lightmap_pages": staged_bsp.lightmap_pages.clone(),
+                "world_bounds": { "min": world_bounds.0, "max": world_bounds.1, "units": "halo_wu" },
+            })
+        })
+        .collect();
+    let decoded_sets = if manifest_bsps.len() > 1 {
+        let sets: Vec<Value> = (0..manifest_bsps.len())
+            .map(|i| {
+                let mask = 1u64 << i.min(62);
+                json!({
+                    "index": i,
+                    "name": if i == 0 { "default".to_string() } else { format!("bsp_{i}") },
+                    "bsp_mask": mask,
+                    "bsp_indices": [i],
+                    "design_mask": 0,
+                })
+            })
+            .collect();
+        Some((sets, 0usize, Vec::new()))
+    } else {
+        None
+    };
+    let (zone_sets, world_bounds) =
+        crate::ir::legacy::build_zone_sets_and_world_bounds(&manifest_bsps, decoded_sets);
     let manifest = json!({
         "generator": concat!("mjolnir cache stage (blam-cache ", env!("CARGO_PKG_VERSION"), ")"),
         "source": if cache.map.header.is_mcc { "halo1_mcc" } else { "halo1_classic" },
@@ -1366,8 +1393,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             "yaw_ue_deg": "-degrees(yaw_halo)",
             "halo_wu_to_blam_wu": "identity",
         },
-        "world_bounds": { "min": world_bounds.0, "max": world_bounds.1, "units": "halo_wu" },
-        "bsps": [bsp_entry],
+        "world_bounds": world_bounds,
+        "bsps": manifest_bsps,
         "models": model_manifest,
         "animation_graphs": staged_antrs.values().flatten().cloned().collect::<Vec<_>>(),
         "placements": {
@@ -1379,11 +1406,6 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "notes": summary.notes,
     });
     write_json(&dir.join("manifest.json"), &manifest)?;
-    let zone_sets = json!({
-        "bsps": [{"index": 0, "tag_path": sbsp_name}],
-        "zone_sets": [{"index": 0, "name": "default", "bsp_mask": 1, "bsp_indices": [0], "design_mask": 0}],
-        "seams": [],
-    });
     crate::ir::legacy::write_wave3_sidecars(
         dir,
         crate::h1::script::extract(&cache.map).as_ref(),

@@ -59,6 +59,20 @@ pub fn stage_bsp(
     shaders: &mut ShaderTable,
     notes: &mut Vec<String>,
 ) -> Result<StagedBsp, Error> {
+    stage_bsp_indexed(0, cache, bsp_file_offset, bsp_va, dir, shaders, notes)
+}
+
+/// Stage Halo 1 structure BSP `bsp_idx` render geometry and lightmap bitmap pages into
+/// `bsp/bsp_{bsp_idx}.gltf` + `textures/`.
+pub fn stage_bsp_indexed(
+    bsp_idx: usize,
+    cache: &mut Cache,
+    bsp_file_offset: usize,
+    bsp_va: u32,
+    dir: &Path,
+    shaders: &mut ShaderTable,
+    notes: &mut Vec<String>,
+) -> Result<StagedBsp, Error> {
     if bsp_file_offset
         .checked_add(0x18)
         .is_none_or(|end| end > cache.map.data.len())
@@ -304,7 +318,8 @@ pub fn stage_bsp(
         ));
     }
 
-    gltf.write(&dir.join("bsp"), "bsp_0", primitives)?;
+    let stem = format!("bsp_{bsp_idx}");
+    gltf.write(&dir.join("bsp"), &stem, primitives)?;
     Ok(StagedBsp { lightmap_pages: lm_pages, prim_surfaces })
 }
 

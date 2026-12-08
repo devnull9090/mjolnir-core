@@ -101,7 +101,12 @@ pub fn read_resource_descriptor(cache: &Cache, res_idx: usize) -> Result<Resourc
 /// Inspect and decode the top mip of Reach `bitm` submap `index` via its `zone`
 /// `bitmap_texture_interop_resource` (decompressing local or companion `shared.map`
 /// DEFLATE pages on demand).
-pub fn decode_top_mip(cache: &mut Cache, datum: u32, index: usize) -> Result<(ResourceDescriptor, Image), Error> {
+/// Extract descriptor metadata and the active mip pixel slice for a Reach `bitm` submap.
+fn read_submap_pixels(
+    cache: &mut Cache,
+    datum: u32,
+    index: usize,
+) -> Result<(ResourceDescriptor, Vec<u8>), Error> {
     let subs = submaps(&cache.map, datum);
     let sub = *subs
         .get(index)
@@ -155,9 +160,44 @@ pub fn decode_top_mip(cache: &mut Cache, datum: u32, index: usize) -> Result<(Re
             "Reach bitm resource {res_idx} has no primary or secondary pixel bytes"
         )));
     };
+    Ok((desc, pixels.to_vec()))
+}
 
-    let img = decode_dxgi(pixels, desc.width, desc.height, desc.dxgi_format)?;
+pub fn decode_top_mip(cache: &mut Cache, datum: u32, index: usize) -> Result<(ResourceDescriptor, Image), Error> {
+    let (desc, pixels) = read_submap_pixels(cache, datum, index)?;
+    let img = decode_dxgi(&pixels, desc.width, desc.height, desc.dxgi_format)?;
     Ok((desc, img))
+}
+
+/// Decode the top mip level of all 6 faces of a Reach cubemap (`kind == 2`),
+/// reordered from Blam stored face order into D3D11 order (`+X,-X,+Y,-Y,+Z,-Z`).
+///
+/// Reach MCC cubemaps store mips in mip-major layout (`[face0..face5]_mip0`
+/// followed by smaller mips) when multiple levels are packed in `primary`,
+/// so `face_step == top_face_bytes`.
+pub fn decode_top_mip_cubemap(
+    cache: &mut Cache,
+    datum: u32,
+    index: usize,
+) -> Result<(ResourceDescriptor, [Image; 6]), Error> {
+    let (desc, pixels) = read_submap_pixels(cache, datum, index)?;
+    if desc.kind != 2 {
+        return Err(Error::Unsupported(format!(
+            "Reach bitm submap {index} has kind {} (expected cubemap kind 2)",
+            desc.kind
+        )));
+    }
+    let wu = usize::try_from(desc.width).map_err(|_| Error::Format("width overflow".into()))?;
+    let hu = usize::try_from(desc.height).map_err(|_| Error::Format("height overflow".into()))?;
+    let face_bytes = required_input_bytes(desc.dxgi_format, wu, hu)?;
+    let faces = decode_dxgi_cubemap_faces_strided(
+        &pixels,
+        desc.width,
+        desc.height,
+        desc.dxgi_format,
+        face_bytes,
+    )?;
+    Ok((desc, faces))
 }
 
 /// Normalize BC2/BC3 colour blocks so `c0 > c1` (workaround for `texture2ddecoder`
@@ -528,6 +568,45 @@ pub fn decode_dxgi(raw: &[u8], w: u32, h: u32, dxgi: u32) -> Result<Image, Error
     Ok(Image { width: w, height: h, rgba })
 }
 
+/// Decode 6 Blam-ordered cubemap faces (`+X, +Y, -X, -Y, +Z, -Z`) spaced by
+/// `face_step` bytes into D3D11 face order (`+X, -X, +Y, -Y, +Z, -Z`) via
+/// [`CUBE_STORED_FOR_D3D`].
+pub fn decode_dxgi_cubemap_faces_strided(
+    raw: &[u8],
+    w: u32,
+    h: u32,
+    dxgi: u32,
+    face_step: usize,
+) -> Result<[Image; 6], Error> {
+    if w == 0 || h == 0 || w > MAX_TEXTURE_DIM || h > MAX_TEXTURE_DIM {
+        return Err(Error::Format(format!("invalid cubemap dimensions {w}x{h}")));
+    }
+    let wu = usize::try_from(w).map_err(|_| Error::Format("width overflow".into()))?;
+    let hu = usize::try_from(h).map_err(|_| Error::Format("height overflow".into()))?;
+    let face_bytes = required_input_bytes(dxgi, wu, hu)?;
+    if face_step < face_bytes {
+        return Err(Error::Format(format!(
+            "DXGI {dxgi} cubemap face_step {face_step} < face_bytes {face_bytes}"
+        )));
+    }
+    let total = 5usize
+        .checked_mul(face_step)
+        .and_then(|o| o.checked_add(face_bytes))
+        .ok_or_else(|| Error::Format("cubemap byte size overflow".into()))?;
+    if raw.len() < total {
+        return Err(Error::Format(format!(
+            "DXGI {dxgi} cubemap {w}x{h} truncated ({} < {total})",
+            raw.len()
+        )));
+    }
+    let mut stored: Vec<Image> = Vec::with_capacity(6);
+    for f in 0..6 {
+        let start = f * face_step;
+        stored.push(decode_dxgi(&raw[start..start + face_bytes], w, h, dxgi)?);
+    }
+    Ok(std::array::from_fn(|d3d| stored[CUBE_STORED_FOR_D3D[d3d]].clone()))
+}
+
 /// Decode 6 contiguous Blam-ordered cubemap faces (`+X, +Y, -X, -Y, +Z, -Z`)
 /// into D3D11 face order (`+X, -X, +Y, -Y, +Z, -Z`) via [`CUBE_STORED_FOR_D3D`].
 pub fn decode_dxgi_cubemap_faces(
@@ -542,21 +621,7 @@ pub fn decode_dxgi_cubemap_faces(
     let wu = usize::try_from(w).map_err(|_| Error::Format("width overflow".into()))?;
     let hu = usize::try_from(h).map_err(|_| Error::Format("height overflow".into()))?;
     let face_bytes = required_input_bytes(dxgi, wu, hu)?;
-    let total = face_bytes
-        .checked_mul(6)
-        .ok_or_else(|| Error::Format("cubemap byte size overflow".into()))?;
-    if raw.len() < total {
-        return Err(Error::Format(format!(
-            "DXGI {dxgi} cubemap {w}x{h} truncated ({} < {total})",
-            raw.len()
-        )));
-    }
-    let mut stored: Vec<Image> = Vec::with_capacity(6);
-    for f in 0..6 {
-        let start = f * face_bytes;
-        stored.push(decode_dxgi(&raw[start..start + face_bytes], w, h, dxgi)?);
-    }
-    Ok(std::array::from_fn(|d3d| stored[CUBE_STORED_FOR_D3D[d3d]].clone()))
+    decode_dxgi_cubemap_faces_strided(raw, w, h, dxgi, face_bytes)
 }
 
 #[cfg(test)]
@@ -697,7 +762,7 @@ mod tests {
         assert!(decode_dxgi(&[0u8; 8], 4, 4, 95).is_err());
         assert!(decode_dxgi(&[0u8; 8], 4, 4, 98).is_err());
 
-        // Cubemap face reorder `[0, 2, 1, 3, 4, 5]` (Blam -> D3D11 order)
+        // Cubemap face reorder `[0, 2, 1, 3, 4, 5]` (Blam -> D3D11 order) & strided stepping
         let mut cube_raw = Vec::new();
         for face in 0u8..6 {
             cube_raw.extend_from_slice(&[face, 0, 0, 255]);
@@ -706,8 +771,56 @@ mod tests {
         let order: Vec<u8> = faces.iter().map(|f| f.rgba[0]).collect();
         assert_eq!(order, vec![0, 2, 1, 3, 4, 5]);
 
+        let mut strided = Vec::new();
+        for face in 0u8..6 {
+            strided.extend_from_slice(&[face, 10, 20, 255]);
+            strided.extend_from_slice(&[99, 99, 99, 99]); // trailing mip padding
+        }
+        let sfaces = decode_dxgi_cubemap_faces_strided(&strided, 1, 1, 28, 8).unwrap();
+        let sorder: Vec<u8> = sfaces.iter().map(|f| f.rgba[0]).collect();
+        assert_eq!(sorder, vec![0, 2, 1, 3, 4, 5]);
+        assert!(decode_dxgi_cubemap_faces_strided(&strided, 1, 1, 28, 2).is_err());
+
         // Truncation & unknown format rejected cleanly
         assert!(decode_dxgi(&[0u8; 4], 1, 1, 2).is_err());
         assert!(decode_dxgi(&[0u8; 16], 1, 1, 999).is_err());
+    }
+
+    #[test]
+    fn optional_live_decode_top_mip_cubemap() {
+        let cases = [
+            (
+                r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\haloreach\maps\cex_beaver_creek.map",
+                "levels\\dlc\\cex_beaver_creek\\bitmaps\\cubemap_creek",
+            ),
+            (
+                r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\haloreach\maps\20_sword_slayer.map",
+                "levels\\solo\\m20\\bitmaps\\m20_atrium_cubemap",
+            ),
+        ];
+        for (map_str, tag_name) in cases {
+            let p = std::path::Path::new(map_str);
+            if !p.exists() {
+                continue;
+            }
+            let mut cache = Cache::open(p, None).expect("open reach map");
+            let datum = cache
+                .map
+                .tags
+                .iter()
+                .find(|t| t.group.name() == "bitm" && t.name == tag_name)
+                .map(|t| t.datum)
+                .expect("cubemap bitm datum");
+            let (desc, faces) = decode_top_mip_cubemap(&mut cache, datum, 0).expect("decode cubemap");
+            assert_eq!(desc.kind, 2);
+            for (i, face) in faces.iter().enumerate() {
+                assert_eq!(face.width, desc.width);
+                assert_eq!(face.height, desc.height);
+                assert!(
+                    face.rgba.iter().any(|&b| b != 0),
+                    "{tag_name} face {i} is unexpectedly all zeros"
+                );
+            }
+        }
     }
 }

@@ -44,6 +44,8 @@ def main():
     ap.add_argument("--depth", type=float, default=20.0, help="cm behind each face")
     ap.add_argument("--min", type=float, default=3.0, help="cm: faces with less room behind are left out")
     ap.add_argument("--offset", default="0,0,0", help="Unreal cm offset x,y,z added to vertex positions")
+    ap.add_argument("--focus-margin", type=float, default=6000.0,
+                    help="cm margin around playable starts/vehicles/weapons/objects for shadow backing (0 = whole scene)")
     ap.add_argument("--material", default="/Game/MJOLNIR/CE/M_CE_Environment",
                     help="placeholder Unreal material path for build_ce_cliffs.py")
     a = ap.parse_args()
@@ -85,6 +87,23 @@ def main():
     allt = np.concatenate(allt)
     tris = np.concatenate([k[0] for k in keep])
     vn = np.concatenate([k[1] for k in keep])
+    if a.focus_margin > 0:
+        from structure_chunks import playable_focus_box
+        focus = playable_focus_box(level, a.focus_margin)
+        if focus is not None:
+            fx0, fy0, fx1, fy1 = focus
+            pad = max(a.depth * 4.0, 200.0)
+            tri_lo, tri_hi = tris.min(1), tris.max(1)
+            keep_mask = ((tri_hi[:, 0] >= fx0) & (tri_lo[:, 0] <= fx1)
+                         & (tri_hi[:, 1] >= fy0) & (tri_lo[:, 1] <= fy1))
+            if keep_mask.any():
+                tris = tris[keep_mask]
+                vn = vn[keep_mask]
+                all_lo, all_hi = allt.min(1), allt.max(1)
+                all_mask = ((all_hi[:, 0] >= fx0 - pad) & (all_lo[:, 0] <= fx1 + pad)
+                            & (all_hi[:, 1] >= fy0 - pad) & (all_lo[:, 1] <= fy1 + pad))
+                if all_mask.any():
+                    allt = allt[all_mask]
 
     # Face normals, turned to agree with the exported (playable-side) normals.
     n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])

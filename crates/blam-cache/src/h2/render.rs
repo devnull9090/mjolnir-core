@@ -2162,8 +2162,13 @@ impl<'c> Renderer<'c> {
         self.shaders.len() - 1
     }
 
-    /// Stage the BSP's render geometry; the manifest fields it fills.
+    /// Stage BSP 0's render geometry; delegates to [`Self::bsp_indexed`].
     pub fn bsp(&mut self, sbsp: &Tag<'c>, bsp_entry: Struct<'c>) -> Result<Value, Error> {
+        self.bsp_indexed(0, sbsp, bsp_entry)
+    }
+
+    /// Stage BSP `bsp_idx`'s render geometry (`bsp/bsp_{bsp_idx}.gltf`).
+    pub fn bsp_indexed(&mut self, bsp_idx: usize, sbsp: &Tag<'c>, bsp_entry: Struct<'c>) -> Result<Value, Error> {
         let cache = self.cache;
         let lm = lightmap(cache, bsp_entry);
         // Every lightmap submap, as the manifest's page list (index = page).
@@ -2276,7 +2281,12 @@ impl<'c> Renderer<'c> {
             }
             add_section(def, frame, lm.instances.get(i).copied(), Some(i));
         }
-        let listing = self.dir.join("bsp").join("instances.json");
+        let inst_name = if bsp_idx == 0 {
+            "instances.json".to_string()
+        } else {
+            format!("instances_{bsp_idx}.json")
+        };
+        let listing = self.dir.join("bsp").join(inst_name);
         std::fs::create_dir_all(self.dir.join("bsp")).map_err(|e| Error::Io(listing.clone(), e))?;
         let text = serde_json::to_string(&json!({"units": "halo_wu", "instances": placed})).unwrap_or_default();
         std::fs::write(&listing, text).map_err(|e| Error::Io(listing.clone(), e))?;
@@ -2331,7 +2341,8 @@ impl<'c> Renderer<'c> {
             triangles += p.indices.len() / 3;
             primitives.push(gltf.primitive(p, material));
         }
-        gltf.write(&self.dir.join("bsp"), "bsp_0", primitives)?;
+        let stem = format!("bsp_{bsp_idx}");
+        gltf.write(&self.dir.join("bsp"), &stem, primitives)?;
         Ok(json!({
             "surfaces": order.len(),
             "vertices": vertices,

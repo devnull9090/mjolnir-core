@@ -56,49 +56,129 @@ export function ueDegToHaloYawRad(yawDeg) {
   return Number.isFinite(yawDeg) ? (-yawDeg * Math.PI) / 180 : 0;
 }
 
-/**
- * Build a self-contained UE4SS Lua snippet that gathers live actor, machine,
- * and player transforms around `originWu` and prints a single JSON snapshot
- * prefixed with `SIM_SYNC_SNAPSHOT:`.
- */
-export function buildSnapshotLua(originWu = [0, 0, 0]) {
-  const o = normVec3(originWu);
+function luaCollectorsSnippet() {
   return [
     "local function jnum(v) return (type(v) == 'number' and v == v and v > -math.huge and v < math.huge) and string.format('%.6f', v) or '0.0' end",
-    "local function jstr(s) s = tostring(s or ''):gsub('\\\\', '\\\\\\\\'):gsub('\"', '\\\\\"') return '\"' .. s .. '\"' end",
-    `local ox, oy, oz = ${o[0]}, ${o[1]}, ${o[2]}`,
-    `local CM = ${CM_PER_WU}`,
-    "local actors = {}",
-    "local seen = {}",
-    "local function collect(clsName, kind)",
-    "  local list = FindAllOf(clsName)",
-    "  if type(list) ~= 'table' then return end",
-    "  for idx, act in ipairs(list) do",
-    "    if act and act:IsValid() then",
-    "      local okAddr, addr = pcall(function() return act:GetAddress() end)",
-    "      local key = (okAddr and addr) or tostring(act)",
-    "      if not seen[key] then",
-    "        seen[key] = true",
-    "        local ok, loc, rot = pcall(function() return act:K2_GetActorLocation(), act:K2_GetActorRotation() end)",
-    "        if ok and loc then",
-    "          local wx = (loc.X or 0) / CM + ox",
-    "          local wy = -(loc.Y or 0) / CM + oy",
-    "          local wz = (loc.Z or 0) / CM + oz",
-    "          local yawDeg = (rot and rot.Yaw) or 0",
-    "          local yawRad = -yawDeg * math.pi / 180.0",
-    "          actors[#actors + 1] = string.format(",
-    "            '{\"handle\":%d,\"class\":%s,\"tag_handle\":0,\"position_wu\":[%s,%s,%s],\"forward\":[%s,%s,0.0],\"up\":[0.0,0.0,1.0],\"velocity_wu\":[0.0,0.0,0.0],\"yaw_rad\":%s,\"body_vitality\":45.0,\"shield_vitality\":70.0,\"team\":-1,\"alive\":true,\"hidden\":false}',",
-    "            #actors + 1, jstr(kind), jnum(wx), jnum(wy), jnum(wz), jnum(math.cos(yawRad)), jnum(math.sin(yawRad)), jnum(yawRad)",
-    "          )",
+    "local function jstr(s) s = tostring(s or ''):gsub('\\\\', '\\\\\\\\'):gsub('\"', '\\\\\"'):gsub('[\\r\\n]+', ' ') return '\"' .. s .. '\"' end",
+    "local function safeFullName(obj) local ok, n = pcall(function() return obj:GetFullName() end) return (ok and type(n) == 'string') and n or tostring(obj) end",
+    "local function safeAddr(obj) local ok, a = pcall(function() return obj:GetAddress() end) return (ok and a) or tostring(obj) end",
+    "local function collectBipeds()",
+    "  local out, seen = {}, {}",
+    "  for _, clsName in ipairs({'BP_MeteoritePawn_C', 'HaloModularPawn', 'Character'}) do",
+    "    local list = FindAllOf(clsName)",
+    "    if type(list) == 'table' then",
+    "      for _, act in ipairs(list) do",
+    "        if act and act:IsValid() then",
+    "          local k = safeAddr(act)",
+    "          if not seen[k] then",
+    "            seen[k] = true",
+    "            out[#out + 1] = { act = act, name = safeFullName(act), kind = 'biped' }",
+    "          end",
     "        end",
     "      end",
     "    end",
     "  end",
+    "  table.sort(out, function(a, b) return a.name < b.name end)",
+    "  return out",
     "end",
-    "collect('BP_MeteoritePawn_C', 'biped')",
-    "collect('HaloModularPawn', 'biped')",
-    "collect('Character', 'biped')",
-    "print('SIM_SYNC_SNAPSHOT:' .. string.format('{\"tick\":0,\"engine_profile\":\"campaign_evolved\",\"origin_wu\":[%s,%s,%s],\"actors\":[%s],\"machines\":[],\"triggers\":[]}', jnum(ox), jnum(oy), jnum(oz), table.concat(actors, ',')))",
+    "local function collectMachines()",
+    "  local out, seen = {}, {}",
+    "  local list = FindAllOf('BlamObjectActor')",
+    "  if type(list) == 'table' then",
+    "    for _, act in ipairs(list) do",
+    "      if act and act:IsValid() then",
+    "        local full = safeFullName(act)",
+    "        if full:find('BP_.*_Machine.*_C') or full:find('_Machine%d') then",
+    "          local k = safeAddr(act)",
+    "          if not seen[k] then",
+    "            seen[k] = true",
+    "            out[#out + 1] = { act = act, name = full }",
+    "          end",
+    "        end",
+    "      end",
+    "    end",
+    "  end",
+    "  table.sort(out, function(a, b) return a.name < b.name end)",
+    "  return out",
+    "end",
+  ];
+}
+
+/**
+ * Build a self-contained UE4SS Lua snippet that gathers live actor, machine,
+ * trigger, and zone-set state around `originWu` and prints a single JSON
+ * snapshot prefixed with `SIM_SYNC_SNAPSHOT:`.
+ */
+export function buildSnapshotLua(originWu = [0, 0, 0]) {
+  const o = normVec3(originWu);
+  return [
+    ...luaCollectorsSnippet(),
+    `local ox, oy, oz = ${o[0]}, ${o[1]}, ${o[2]}`,
+    `local CM = ${CM_PER_WU}`,
+    "local actors = {}",
+    "for i, item in ipairs(collectBipeds()) do",
+    "  local act = item.act",
+    "  local ok, loc, rot = pcall(function() return act:K2_GetActorLocation(), act:K2_GetActorRotation() end)",
+    "  local wx = (ok and loc and loc.X or 0) / CM + ox",
+    "  local wy = -(ok and loc and loc.Y or 0) / CM + oy",
+    "  local wz = (ok and loc and loc.Z or 0) / CM + oz",
+    "  local yawDeg = (ok and rot and rot.Yaw) or 0",
+    "  local yawRad = -yawDeg * math.pi / 180.0",
+    "  actors[#actors + 1] = string.format(",
+    "    '{\"handle\":%d,\"class\":%s,\"tag_handle\":0,\"position_wu\":[%s,%s,%s],\"forward\":[%s,%s,0.0],\"up\":[0.0,0.0,1.0],\"velocity_wu\":[0.0,0.0,0.0],\"yaw_rad\":%s,\"body_vitality\":45.0,\"shield_vitality\":70.0,\"team\":-1,\"alive\":true,\"hidden\":false}',",
+    "    i, jstr(item.kind), jnum(wx), jnum(wy), jnum(wz), jnum(math.cos(yawRad)), jnum(math.sin(yawRad)), jnum(yawRad)",
+    "  )",
+    "end",
+    "local machines = {}",
+    "for i, item in ipairs(collectMachines()) do",
+    "  local act = item.act",
+    "  local ok, loc, rot = pcall(function() return act:K2_GetActorLocation(), act:K2_GetActorRotation() end)",
+    "  local wx = (ok and loc and loc.X or 0) / CM + ox",
+    "  local wy = -(ok and loc and loc.Y or 0) / CM + oy",
+    "  local wz = (ok and loc and loc.Z or 0) / CM + oz",
+    "  local frac = 0.0",
+    "  pcall(function()",
+    "    if type(act.GetPositionFraction) == 'function' then frac = tonumber(act:GetPositionFraction()) or 0.0",
+    "    elseif act.PositionFraction ~= nil then frac = tonumber(act.PositionFraction) or 0.0 end",
+    "  end)",
+    "  local angleDeg = -((ok and rot and rot.Yaw) or 0)",
+    "  machines[#machines + 1] = string.format(",
+    "    '{\"handle\":%d,\"name\":%s,\"tag_handle\":0,\"position_wu\":[%s,%s,%s],\"device_position\":%s,\"target_position\":%s,\"power\":1.0,\"phase_secs\":0.0,\"current_angle_deg\":%s}',",
+    "    i, jstr(item.name), jnum(wx), jnum(wy), jnum(wz), jnum(frac), jnum(frac), jnum(angleDeg)",
+    "  )",
+    "end",
+    "local triggers = {}",
+    "pcall(function()",
+    "  if MJOLNIR and MJOLNIR.Triggers and type(MJOLNIR.Triggers.snapshot) == 'function' then",
+    "    for idx, tr in ipairs(MJOLNIR.Triggers.snapshot() or {}) do",
+    "      local occ = {}",
+    "      for _, h in ipairs(tr.occupant_handles or {}) do occ[#occ + 1] = tostring(math.floor(tonumber(h) or 0)) end",
+    "      triggers[#triggers + 1] = string.format(",
+    "        '{\"index\":%d,\"name\":%s,\"is_kill\":%s,\"is_safe\":%s,\"kill_enabled\":%s,\"occupant_handles\":[%s]}',",
+    "        tonumber(tr.index) or (idx - 1), jstr(tr.name or ''), tr.is_kill and 'true' or 'false', tr.is_safe and 'true' or 'false', (tr.kill_enabled ~= false) and 'true' or 'false', table.concat(occ, ',')",
+    "      )",
+    "    end",
+    "  end",
+    "end)",
+    "local zsJson = 'null'",
+    "pcall(function()",
+    "  if MJOLNIR and MJOLNIR.ZoneSets and type(MJOLNIR.ZoneSets.state) == 'function' then",
+    "    local st = MJOLNIR.ZoneSets.state()",
+    "    if type(st) == 'table' then",
+    "      local bsps = {}",
+    "      for _, b in ipairs(st.activeBsps or {}) do bsps[#bsps + 1] = tostring(math.floor(tonumber(b) or 0)) end",
+    "      local az = (type(st.activeZone) == 'number') and tostring(math.floor(st.activeZone)) or 'null'",
+    "      zsJson = string.format('{\"initialized\":%s,\"active_zone\":%s,\"active_bsps\":[%s],\"transitions\":%d}', st.initialized and 'true' or 'false', az, table.concat(bsps, ','), math.floor(tonumber(st.transitions) or 0))",
+    "    end",
+    "  else",
+    "    local modRef = rawget(_G, 'ModRef')",
+    "    if modRef then",
+    "      local shared = modRef:GetSharedVariable('MJOLNIR.zonesets')",
+    "      if type(shared) == 'string' and shared:match('^%s*{') then zsJson = shared end",
+    "    end",
+    "  end",
+    "end)",
+    "print('SIM_SYNC_SNAPSHOT:' .. string.format('{\"tick\":0,\"engine_profile\":\"campaign_evolved\",\"origin_wu\":[%s,%s,%s],\"actors\":[%s],\"machines\":[%s],\"triggers\":[%s],\"zone_sets\":%s}', jnum(ox), jnum(oy), jnum(oz), table.concat(actors, ','), table.concat(machines, ','), table.concat(triggers, ','), zsJson))",
   ].join("\n");
 }
 
@@ -111,11 +191,25 @@ export function buildApplySyncCommandsLua(commands = [], originWu = [0, 0, 0]) {
   const cmds = Array.isArray(commands) ? commands : [];
   const lines = [
     "local applied = 0",
-    "local list = FindAllOf('Actor') or {}",
+    ...luaCollectorsSnippet(),
+    "local bipeds = collectBipeds()",
+    "local machines = collectMachines()",
     "local function applyPose(handle, x, y, z, yawDeg)",
-    "  local act = list[handle]",
+    "  local entry = bipeds[handle]",
+    "  local act = entry and entry.act or nil",
     "  if act and act:IsValid() then",
     "    local ok = pcall(function() act:K2_SetActorLocationAndRotation({X=x,Y=y,Z=z}, {Pitch=0.0,Yaw=yawDeg,Roll=0.0}, false, {}, true) end)",
+    "    if ok then applied = applied + 1 end",
+    "  end",
+    "end",
+    "local function applyMachine(handle, posFrac)",
+    "  local entry = machines[handle]",
+    "  local m = entry and entry.act or nil",
+    "  if m and m:IsValid() then",
+    "    local ok = pcall(function()",
+    "      if type(m.SetPositionFraction) == 'function' then m:SetPositionFraction(posFrac)",
+    "      elseif m.PositionFraction ~= nil then m.PositionFraction = posFrac end",
+    "    end)",
     "    if ok then applied = applied + 1 end",
     "  end",
     "end",
@@ -133,17 +227,18 @@ export function buildApplySyncCommandsLua(commands = [], originWu = [0, 0, 0]) {
     } else if (cmd.kind === "SetMachinePosition") {
       const handle = Math.max(0, Math.trunc(finite(cmd.handle, 0)));
       const pos = Math.max(0, Math.min(1, finite(cmd.position, 0)));
-      lines.push(
-        `pcall(function() local m = list[${handle}]; if m and m:IsValid() and m.SetPositionFraction then m:SetPositionFraction(${pos.toFixed(4)}); applied = applied + 1 end end)`
-      );
+      lines.push(`applyMachine(${handle}, ${pos.toFixed(4)})`);
     } else if (cmd.kind === "TriggerVolumeEvent") {
       const volName = JSON.stringify(String(cmd.volume_name ?? ""));
+      const inside = cmd.inside ? "true" : "false";
       lines.push(
-        `applied = applied + 1 -- trigger:${volName}:${cmd.inside ? "enter" : "exit"}`
+        `pcall(function() if MJOLNIR and MJOLNIR.Triggers and type(MJOLNIR.Triggers.onEvent) == 'function' then MJOLNIR.Triggers.onEvent(${volName}, ${inside}) end end); applied = applied + 1`
       );
     } else if (cmd.kind === "SwitchZoneSet") {
       const zone = JSON.stringify(String(cmd.zone_set ?? ""));
-      lines.push(`pcall(function() if MJOLNIR and MJOLNIR.ZoneSets then MJOLNIR.ZoneSets.activate(${zone}); applied = applied + 1 end end)`);
+      lines.push(
+        `pcall(function() if MJOLNIR and MJOLNIR.ZoneSets then MJOLNIR.ZoneSets.activate(${zone}); applied = applied + 1 else local modRef = rawget(_G, 'ModRef'); if modRef then modRef:SetSharedVariable('MJOLNIR.zonesets.activate', ${zone}); applied = applied + 1 end end end)`
+      );
     }
   }
 

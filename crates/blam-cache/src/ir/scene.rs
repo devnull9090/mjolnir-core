@@ -328,6 +328,22 @@ pub struct AtmosphereExtIr {
     pub exposure_max: f32,
     #[serde(default)]
     pub bloom_intensity: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky_fog_color: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky_fog_base_height_wu: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky_fog_height_wu: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky_fog_thickness: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky_fog_distance_wu: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_grading_lut: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bloom_gain: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bloom_inherent: Option<f32>,
 }
 
 /// Unified lighting, sky, fog, and Lumen descriptor.

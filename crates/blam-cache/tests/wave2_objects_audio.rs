@@ -697,8 +697,8 @@ fn reach_and_gen4_decorators_and_models_decode_records_and_sockets() {
             put_ref(tags, 0x1100, b"dctr", 1);
             put_u32(tags, 0x400 + 0x154, 1);
             put_u32(tags, 0x400 + 0x158, to_ptr(0x1200));
-            put_u32(tags, 0x1200 + 0xC4, 1);
-            put_u32(tags, 0x1200 + 0xC8, to_ptr(0x1300));
+            put_u32(tags, 0x1200 + 0x44, 1);
+            put_u32(tags, 0x1200 + 0x48, to_ptr(0x1300));
             put_u16(tags, 0x1300, 2);
             put_f32(tags, 0x1300 + 0x18, 1.0);
             put_f32(tags, 0x1300 + 0x1C, 1.0);

@@ -1011,7 +1011,7 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
             self.assertEqual(gl["scalars"]["FadeMode"], 1.0)
             self.assertAlmostEqual(gl["scalars"]["FresnelPower"], 3.0)
             self.assertAlmostEqual(gl["scalars"]["RefractionScale"], 0.05)
-            self.assertAlmostEqual(gl["vectors"]["Tint"][1], 0.34)
+            self.assertAlmostEqual(gl["vectors"]["Tint"][1], 0.34 ** (1.0 / 2.2), places=5)
             self.assertGreater(gl["scalars"]["Exposure"], 1.0)
 
             # 2. rmhg scanline overlay + mask + HDR Exposure
@@ -1208,19 +1208,85 @@ class TestGenCeLevelSoundResolution(unittest.TestCase):
             self.assertEqual(res["zones"][0]["set"], 0)
 
     def test_gen4_atmosphere_exposure_and_ordnance_weapons(self):
-        to_ue = lambda p: [round(p[0] * 100.0, 1), round(-p[1] * 100.0, 1), round(p[2] * 100.0, 1)]
+        to_ue = lambda p: [round(p[0] * 304.8, 1), round(-p[1] * 304.8, 1), round(p[2] * 304.8, 1)]
         l2a_level = {"schema_version": 1, "name": "l2a", "environment": {"post": {}}}
-        l2a_ir = {"lighting": {"atmosphere_ext": {"exposure_min": 0.0, "exposure_max": 2.0}}}
-        gen_ce_level.apply_ue5_lumen(l2a_level, ".", {"entries": []}, to_ue, l2a_ir, source="halo2a_mcc")
-        self.assertEqual(l2a_level["environment"]["post"]["exposure_bias"], 0.0)
-        self.assertEqual(l2a_level["environment"]["post"]["sky_leak"], 0.45)
-        self.assertEqual(l2a_level["environment"]["skylight"]["cubemap"]["below"], [0.32, 0.36, 0.42])
+        l2a_ir = {
+            "lighting": {
+                "atmosphere_ext": {
+                    "exposure_min": 0.0,
+                    "exposure_max": 2.0,
+                    "sky_fog_color": [0.195, 0.558, 0.638],
+                    "sky_fog_base_height_wu": 6000.0,
+                    "sky_fog_height_wu": 150.0,
+                    "sky_fog_thickness": 0.017,
+                    "sky_fog_distance_wu": 60000.0,
+                    "bloom_gain": 0.55,
+                    "bloom_inherent": 1.0,
+                    "color_grading_lut": "ca_lockout_16_color_grading__lut.png",
+                }
+            }
+        }
+        gen_ce_level.apply_ue5_lumen(l2a_level, ".", {"entries": []}, to_ue, l2a_ir, source="halo2a_mcc", code="L2A")
+        self.assertEqual(l2a_level["environment"]["post"]["exposure_bias"], -0.35)
+        self.assertEqual(l2a_level["environment"]["post"]["sky_leak"], 0.24)
+        self.assertEqual(l2a_level["environment"]["skylight"]["cubemap"]["below"], [0.24, 0.28, 0.34])
+        self.assertNotIn("haze", l2a_level["environment"])
+        self.assertAlmostEqual(l2a_level["environment"]["post"]["bloom"], 0.374, places=3)
+        self.assertEqual(l2a_level["environment"]["post"]["bloom_threshold"], 0.75)
+        self.assertIn("/Game/MJOLNIR/Maps/L2A/Textures/", l2a_level["environment"]["post"]["color_grading_lut"])
 
-        v4h_level = {"schema_version": 1, "name": "v4h", "environment": {"post": {}}}
-        v4h_ir = {"lighting": {"atmosphere_ext": {"exposure_min": -2.0, "exposure_max": 1.0}}}
-        gen_ce_level.apply_ue5_lumen(v4h_level, ".", {"entries": []}, to_ue, v4h_ir, source="halo4_mcc")
+        v4h_level = {"schema_version": 1, "name": "v4h", "environment": {"sun": {"intensity": 6.8}, "post": {}}}
+        v4h_placement = {
+            "entries": [{
+                "kind": "sky",
+                "lights": [{"affects_exteriors": True, "power": 1.6, "pitch": 0.715, "yaw": 1.932, "color": [1.0, 0.8562, 0.7067]}],
+            }]
+        }
+        v4h_ir = {
+            "lighting": {
+                "atmosphere_ext": {
+                    "exposure_min": -2.0,
+                    "exposure_max": 1.0,
+                    "fog_density": 1.0,
+                    "fog_color": [0.528, 0.660, 0.639],
+                    "fog_start_wu": 3.0,
+                    "sky_fog_color": [0.422, 0.919, 1.854],
+                    "sky_fog_base_height_wu": 8.0,
+                    "sky_fog_height_wu": 30.0,
+                    "sky_fog_thickness": 0.6,
+                    "sky_fog_distance_wu": 120.0,
+                    "rayleigh_scatter": [3.79, 4.13, 4.20],
+                    "bloom_gain": 1.25,
+                    "bloom_inherent": 0.15,
+                    "color_grading_lut": "valhalla_color_grading__lut.png",
+                }
+            }
+        }
+        gen_ce_level.apply_ue5_lumen(v4h_level, ".", v4h_placement, to_ue, v4h_ir, source="halo4_mcc", code="V4H")
         self.assertEqual(v4h_level["environment"]["post"]["exposure_bias"], -0.5)
         self.assertEqual(v4h_level["environment"]["post"]["sky_leak"], 0.22)
+        self.assertEqual(v4h_level["environment"]["sun"]["source_angle"], 2.2)
+        self.assertGreater(v4h_level["environment"]["sun"]["color"][0], v4h_level["environment"]["sun"]["color"][2])
+        self.assertAlmostEqual(v4h_level["environment"]["post"]["bloom"], 0.85, places=3)
+        self.assertEqual(v4h_level["environment"]["post"]["bloom_threshold"], -1.0)
+        self.assertAlmostEqual(v4h_level["environment"]["post"]["bloom_size_scale"], 5.5, places=2)
+        self.assertIn("/Game/MJOLNIR/Maps/V4H/Textures/", v4h_level["environment"]["post"]["color_grading_lut"])
+        hz = v4h_level["environment"]["haze"]
+        self.assertGreater(hz["color"][2], hz["color"][0])
+        self.assertAlmostEqual(hz["density"], 0.02367, places=4)
+        self.assertEqual(hz["cutoff"], 0)
+        self.assertAlmostEqual(hz["max_opacity"], 0.68, places=3)
+        self.assertTrue(hz["sun_relative"])
+
+        legacy_level = {"schema_version": 1, "name": "leg", "environment": {"post": {}}}
+        legacy_ir = {"lighting": {"atmosphere_ext": {"fog_density": 1.0, "fog_color": [0.528, 0.660, 0.639], "fog_start_wu": 3.0}}}
+        gen_ce_level.apply_ue5_lumen(legacy_level, ".", {"entries": []}, to_ue, legacy_ir, source="halo4_mcc")
+        self.assertGreaterEqual(legacy_level["environment"]["haze"]["cutoff"], 30000.0)
+
+        h3_water_decor = [{"materials": [{"parent": "/Game/MJOLNIR/CE/M_CE_H3Water.M_CE_H3Water"}]}]
+        v4h_ir_water = {"materials": {"w": {"class": "water", "pbr": {"water_flux": {"wave_height_m": 0.03}}}}}
+        self.assertFalse(gen_ce_level.apply_flux_water_hints(v4h_level, h3_water_decor, v4h_ir_water))
+        self.assertNotIn("water", v4h_level["environment"])
 
         placement = {
             "entries": [
@@ -1257,6 +1323,140 @@ class TestGenCeLevelSoundResolution(unittest.TestCase):
             events = decor[0]["motion"]["events"]
             self.assertEqual(len(events), 1)
             self.assertEqual(events[0]["wave"], "/Game/MJOLNIR/Maps/LCK/Sounds/clank.clank")
+
+    def test_reach_atmosphere_haze_sun_and_bloom(self):
+        to_ue = lambda p: [round(p[0] * 304.8, 1), round(-p[1] * 304.8, 1), round(p[2] * 304.8, 1)]
+        swd_level = {"schema_version": 1, "name": "swd", "environment": {"sun": {"intensity": 6.8}, "post": {}}}
+        swd_placement = {
+            "entries": [{
+                "kind": "sky",
+                "lights": [{"affects_exteriors": True, "power": 1.6, "pitch": 1.116, "yaw": -2.269, "color": [1.0, 0.748, 0.459]}],
+            }]
+        }
+        swd_ir = {
+            "lighting": {
+                "atmosphere_ext": {
+                    "exposure_min": -1.0,
+                    "exposure_max": 0.5,
+                    "sky_fog_color": [0.198, 0.333, 0.336],
+                    "sky_fog_base_height_wu": 0.0,
+                    "sky_fog_height_wu": 5555.0,
+                    "sky_fog_thickness": 0.15,
+                    "sky_fog_distance_wu": 1414.0,
+                    "rayleigh_scatter": [6.52, 4.87, 2.99],
+                    "bloom_gain": 0.3,
+                    "bloom_inherent": 0.1,
+                }
+            }
+        }
+        gen_ce_level.apply_ue5_lumen(swd_level, ".", swd_placement, to_ue, swd_ir, source="haloreach_mcc", code="SWD")
+        self.assertEqual(swd_level["environment"]["sun"]["source_angle"], 1.6)
+        self.assertGreater(swd_level["environment"]["sun"]["color"][0], swd_level["environment"]["sun"]["color"][2])
+        self.assertEqual(swd_level["environment"]["post"]["exposure_bias"], -0.2)
+        self.assertEqual(swd_level["environment"]["post"]["bloom_threshold"], 0.7)
+        self.assertIn("haze", swd_level["environment"])
+        self.assertAlmostEqual(swd_level["environment"]["haze"]["density"], 0.00050, places=4)
+
+        bvr_level = {"schema_version": 1, "name": "bvr", "environment": {"sun": {"intensity": 6.8}, "post": {}}}
+        bvr_ir = {
+            "lighting": {
+                "atmosphere_ext": {
+                    "exposure_min": 0.0,
+                    "exposure_max": 1.8,
+                    "sky_fog_color": [0.356, 0.435, 0.477],
+                    "sky_fog_base_height_wu": 0.0,
+                    "sky_fog_height_wu": 50.0,
+                    "sky_fog_thickness": 0.5,
+                    "sky_fog_distance_wu": 5000.0,
+                    "bloom_gain": 0.8,
+                    "bloom_inherent": 0.2,
+                }
+            }
+        }
+        gen_ce_level.apply_ue5_lumen(bvr_level, ".", {"entries": []}, to_ue, bvr_ir, source="haloreach_mcc", code="BVR")
+        self.assertEqual(bvr_level["environment"]["post"]["bloom_threshold"], 0.25)
+        self.assertAlmostEqual(bvr_level["environment"]["post"]["bloom"], 0.52, places=3)
+        self.assertIn("haze", bvr_level["environment"])
+
+    def test_bake_shore_sloped_river(self):
+        import numpy as np
+        import refine_water_gltf
+
+        def _write_gltf(path: Path, pos: np.ndarray, idx: np.ndarray, uv1: np.ndarray | None = None):
+            pos32 = pos.astype(np.float32)
+            idx32 = idx.astype(np.uint32)
+            pos_b = pos32.tobytes()
+            idx_b = idx32.tobytes()
+            blob = bytearray(pos_b)
+            views = [{"buffer": 0, "byteOffset": 0, "byteLength": len(pos_b)}]
+            accs = [{
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": len(pos32),
+                "type": "VEC3",
+                "min": pos32.min(axis=0).tolist(),
+                "max": pos32.max(axis=0).tolist(),
+            }]
+            attrs = {"POSITION": 0}
+            if uv1 is not None:
+                uv32 = uv1.astype(np.float32)
+                uv_b = uv32.tobytes()
+                views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(uv_b)})
+                accs.append({"bufferView": 1, "componentType": 5126, "count": len(uv32), "type": "VEC2"})
+                attrs["TEXCOORD_1"] = 1
+                blob.extend(uv_b)
+            idx_bv = len(views)
+            idx_acc = len(accs)
+            views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(idx_b)})
+            accs.append({"bufferView": idx_bv, "componentType": 5125, "count": len(idx32), "type": "SCALAR"})
+            blob.extend(idx_b)
+            bin_path = path.with_suffix(".bin")
+            bin_path.write_bytes(bytes(blob))
+            doc = {
+                "asset": {"version": "2.0"},
+                "buffers": [{"uri": bin_path.name, "byteLength": len(blob)}],
+                "bufferViews": views,
+                "accessors": accs,
+                "meshes": [{"primitives": [{"attributes": attrs, "indices": idx_acc}]}],
+            }
+            path.write_text(json.dumps(doc), encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Terrain: riverbed slopes from y=-1.5 at z=0 to y=3.5 at z=20 (x in [-4, 4]),
+            # flanked by dry banks at y=7.0 outside x in [-4, 4].
+            t_pos = np.array([
+                [-4.0, -1.5, 0.0], [4.0, -1.5, 0.0], [4.0, 3.5, 20.0], [-4.0, 3.5, 20.0],
+                [-12.0, 7.0, 0.0], [-4.0, 7.0, 0.0], [-4.0, 7.0, 20.0], [-12.0, 7.0, 20.0],
+                [4.0, 7.0, 0.0], [12.0, 7.0, 0.0], [12.0, 7.0, 20.0], [4.0, 7.0, 20.0],
+            ])
+            t_idx = np.array([
+                0, 1, 2, 0, 2, 3,
+                4, 5, 6, 4, 6, 7,
+                8, 9, 10, 8, 10, 11,
+            ])
+            t_gltf = root / "terrain.gltf"
+            _write_gltf(t_gltf, t_pos, t_idx)
+
+            # Sloped river surface 1.5 m above the riverbed: y=0.0 at z=0 to y=5.0 at z=20.
+            # Notice median(y) ~= 2.5 m, so elevated vertices at z=16..20 (y=4..5 m) exceed sea level.
+            w_pos = np.array([
+                [-3.0, 0.0, 0.0], [3.0, 0.0, 0.0],
+                [-3.0, 2.5, 10.0], [3.0, 2.5, 10.0],
+                [-3.0, 5.0, 20.0], [3.0, 5.0, 20.0],
+            ])
+            w_idx = np.array([0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4])
+            w_gltf = root / "water.gltf"
+            _write_gltf(w_gltf, w_pos, w_idx, np.zeros((len(w_pos), 2)))
+
+            refine_water_gltf.bake_shore(str(w_gltf), str(t_gltf), cell=2.0, limit=50.0, deep=20.0)
+            w_doc = json.loads(w_gltf.read_text(encoding="utf-8"))
+            w_bin = (root / w_doc["buffers"][0]["uri"]).read_bytes()
+            baked = refine_water_gltf.read_accessor(w_doc, w_bin, w_doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"])
+            # Elevated river vertices (rows 4, 5 at y=5.0 m > median 2.5 m) must stay submerged (depth > 0.5 m).
+            self.assertGreater(float(baked[4, 1]), 0.5)
+            self.assertGreater(float(baked[5, 1]), 0.5)
+            self.assertLess(float(baked[4, 0]), 10.0)
 
 
 if __name__ == "__main__":

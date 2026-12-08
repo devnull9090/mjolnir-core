@@ -41,7 +41,7 @@ pub use cache::{CacheFile, Page, Resource, Segment, TagEntry, HEADER_SIZE};
 /// Maximum decompressed or compressed byte size allowed for a single Gen 4 page.
 /// Sized at 384 MiB to accommodate large shared-map `page[0]` blobs while
 /// protecting against crafted OOM headers.
-const MAX_PAGE_BYTES: usize = 384 * 1024 * 1024;
+const MAX_PAGE_BYTES: usize = 768 * 1024 * 1024;
 
 /// Maximum decompressed pages retained simultaneously in the bounded LRU cache.
 const PAGE_CACHE_SLOTS: usize = 4;

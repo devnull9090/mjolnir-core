@@ -697,6 +697,8 @@ if (model && HasModelSelfIllum > 0.5)
         * (HasSICC > 0.5 ? SICC.rgb : 1.0.xxx);
 if (Gen4Material > 0.5 && HasGen4Emissive > 0.5 && Gen4EmissiveIntensity > 0.0)
     G += pow(saturate(Gen4Emissive.rgb), 2.2) * Gen4EmissiveIntensity;
+if (H2Specialized > 0.5 && H2ScopeScreen > 0.5)
+    S = max(S, saturate(Base.rgb * H2PixelColor0.rgb));
 // Halo 3's BSP (IncidentRaw). The dominant light: the lightmap's own texel
 // by texel where the level has the page (HasH3Dominant; DomL already in
 // tangent space), else the vertices'.
@@ -753,15 +755,26 @@ if (DualVMF > 0.5 && HasLightmap > 0.5 && !model)
 {
     float3 vmfRad = pow(saturate(Lightmap.rgb), 2.2);
     float vmfSplit = clamp(Lightmap.a, 0.0, 1.0);
-    float3 dir0 = HasH3Dominant > 0.5 ? (DomL * rsqrt(max(dot(DomL, DomL), 1e-8))) : float3(0.0, 0.0, 1.0);
+    float3 dTanRaw = DomLTan * 2.0 - 1.0;
+    float3 dir0 = (HasH3Dominant > 0.5 && dot(dTanRaw, dTanRaw) > 1e-4 && dTanRaw.z > 0.05)
+        ? normalize(dTanRaw)
+        : float3(0.0, 0.0, 1.0);
     float3 dir1Raw = float3(-dir0.x, -dir0.y, max(dir0.z, 0.25));
-    float3 dir1 = dir1Raw * rsqrt(max(dot(dir1Raw, dir1Raw), 1e-8));
+    float3 dir1 = normalize(dir1Raw);
     float c0 = clamp(dot(N, dir0), -1.0, 1.0);
     float c1 = clamp(dot(N, dir1), -1.0, 1.0);
+    float cf0 = clamp(dir0.z, -1.0, 1.0);
+    float cf1 = clamp(dir1.z, -1.0, 1.0);
+    float w0 = 0.25 + 0.75 * vmfSplit;
+    float w1 = (0.25 + 0.75 * (1.0 - vmfSplit)) * 0.65;
     float r0 = saturate(lerp(saturate(c0 * 0.65 + 0.35), saturate(c0), 0.4375) * (0.35 + 0.65 * exp(3.5 * (c0 - 1.0))));
     float r1 = saturate(lerp(saturate(c1 * 0.65 + 0.35), saturate(c1), 0.1875) * (0.35 + 0.65 * exp(1.5 * (c1 - 1.0))));
+    float rf0 = saturate(lerp(saturate(cf0 * 0.65 + 0.35), saturate(cf0), 0.4375) * (0.35 + 0.65 * exp(3.5 * (cf0 - 1.0))));
+    float rf1 = saturate(lerp(saturate(cf1 * 0.65 + 0.35), saturate(cf1), 0.1875) * (0.35 + 0.65 * exp(1.5 * (cf1 - 1.0))));
+    float rBump = w0 * r0 + w1 * r1;
+    float rFlat = max(w0 * rf0 + w1 * rf1, 1e-3);
     float aoVmf = HasBake > 0.5 ? clamp(BakeRange.z, 0.0, 2.0) : 1.0;
-    float3 vmfDiff = (vmfRad * (0.25 + 0.75 * vmfSplit) * r0 + vmfRad * (0.25 + 0.75 * (1.0 - vmfSplit)) * 0.65 * r1) * aoVmf;
+    float3 vmfDiff = vmfRad * (rBump / rFlat) * aoVmf;
     lit = pow(max(vmfDiff, 0.0), 1.0 / 2.2) * MaterialColor + S;
 }
 // A Halo 3 placed object (H3ObjectLight): its page texel is its brightest
@@ -799,6 +812,27 @@ if (H3HasChangeColor > 0.5)
     if (ch >= 2) ccTint *= lerp(1.0.xxx, H3ChangeColor1, H3ChangeColorMask.g);
     if (ch >= 3) ccTint *= lerp(1.0.xxx, H3ChangeColor2, H3ChangeColorMask.b);
     if (ch >= 4) ccTint *= lerp(1.0.xxx, H3ChangeColor3, H3ChangeColorMask.a);
+}
+if (H3Chameleon > 0.5)
+{
+    float ndv = saturate(dot(normalize(BumpN), normalize(Eye)));
+    float fres = pow(1.0 - ndv, max(H3ChameleonPower, 0.5));
+    float3 chamTint = lerp(H3ChameleonColor0, H3ChameleonColor1, fres);
+    ccTint *= lerp(1.0.xxx, chamTint, saturate(0.5 + 0.5 * fres));
+}
+if (H3Organism > 0.5)
+{
+    ccTint *= lerp(1.0.xxx, H3OrganismTint, saturate(H3OrganismCoeff * 0.5));
+}
+if (H2Specialized > 0.5)
+{
+    if (H2EmblemFlag > 0.5)
+        ccTint *= lerp(H2PixelColor0.rgb, H2PixelColor1.rgb, Base.a);
+    if (H2ActiveCamoOpaque > 0.5)
+    {
+        float fresCamo = pow(1.0 - saturate(dot(normalize(BumpN), normalize(Eye))), 3.0);
+        ccTint *= lerp(1.0.xxx, H2PixelColor0.rgb, fresCamo * 0.75);
+    }
 }
 float3 frame = light * (detailAfter ? B : T) * ccTint;
 
@@ -1071,6 +1105,13 @@ if (GenCount > 0.5) { cur = saturate(Gen); count = 0; }
     cur = saturate(float4(c, a));
 }
 float3 frame = cur.rgb * Tint;
+if (H2Specialized > 0.5)
+{
+    if (H2MeterActiveCamo > 0.5)
+        frame *= lerp(H2PixelColor0.rgb, H2PixelColor1.rgb, cur.a);
+    if (H2WaypointEmblem > 0.5)
+        frame *= lerp(H2PixelColor1.rgb, H2PixelColor0.rgb, cur.a);
+}
 float alpha = cur.a;
 
 float F = 1.0;
@@ -1601,6 +1642,16 @@ if (H3Organism > 0.5)
 {
     A = lerp(A, A * H3OrganismTint, saturate(H3OrganismCoeff * 0.5));
 }
+if (H2Specialized > 0.5)
+{
+    if (H2EmblemFlag > 0.5)
+        A *= lerp(H2PixelColor0.rgb, H2PixelColor1.rgb, Base.a);
+    if (H2ActiveCamoOpaque > 0.5)
+    {
+        float fresCamo = pow(1.0 - saturate(dot(normalize(BumpN), normalize(Eye))), 3.0);
+        A *= lerp(1.0.xxx, H2PixelColor0.rgb, fresCamo * 0.75);
+    }
+}
 float3 lin = pow(saturate(A * MaterialColor), 2.2);
 float specMask = H3Lighting > 0.5
     ? (H3NoMask > 0.5 ? 1.0 : Base.a)
@@ -1638,6 +1689,8 @@ else if (ModelShader > 0.5 && HasModelSelfIllum > 0.5)
 }
 if (Gen4Material > 0.5 && HasGen4Emissive > 0.5 && Gen4EmissiveIntensity > 0.0)
     glow += pow(saturate(Gen4Emissive.rgb), 2.2) * Gen4EmissiveIntensity;
+if (H2Specialized > 0.5 && H2ScopeScreen > 0.5)
+    glow += pow(saturate(Base.rgb * H2PixelColor0.rgb), 2.2);
 return glow * max(LumenEmissiveGain, 0.0);
 """ + WAVE_END
 
@@ -2553,7 +2606,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     inputs.append(("HasLightmap", has_lightmap, ""))
     inputs += [("Bake", bake, "RGBA"), ("HasBake", has_bake, ""), ("BakeAO", g.scalar("BakeAO", 1.0), ""),
                ("SunShare", sunshare, "RGBA"), ("HasSunShare", has_sunshare, ""),
-               ("DomL", h3_dom_l, ""), ("DomW", h3_dominant, "A"),
+               ("DomL", h3_dom_l, ""), ("DomLTan", h3_dominant, "RGB"), ("DomW", h3_dominant, "A"),
                ("HasH3Dominant", g.scalar("HasH3Dominant", 0.0), ""),
                ("H3Intensity", h3_intensity, "RGBA"), ("HasH3Intensity", g.scalar("HasH3Intensity", 0.0), ""),
                ("ObjLightRG", uv(2), ""), ("ObjLightB", uv(3), "")]
@@ -2574,7 +2627,9 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                            ("H3RimFresnelCoef", 0.0), ("H3RimFresnelPower", 1.0), ("H3RimFresnelAlbedoBlend", 0.0),
                            ("H3HasChangeColor", 0.0), ("H3ChangeColorChannels", 0.0),
                            ("H3Chameleon", 0.0), ("H3ChameleonPower", 2.0),
-                           ("H3Organism", 0.0), ("H3OrganismCoeff", 0.35)):
+                           ("H3Organism", 0.0), ("H3OrganismCoeff", 0.35),
+                           ("H2Specialized", 0.0), ("H2ActiveCamoOpaque", 0.0),
+                           ("H2ScopeScreen", 0.0), ("H2EmblemFlag", 0.0)):
         inputs.append((pname, g.scalar(pname, default), ""))
     inputs.append(("Gen4Material", gen4_mat, ""))
     for pname, default in (("MaterialColor", (1, 1, 1, 1)), ("SpecParallel", (1, 1, 1, 1)),
@@ -2585,6 +2640,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                            ("H3OrganismTint", (0.85, 0.35, 0.25, 1)),
                            ("H3ChangeColor0", (1, 1, 1, 1)), ("H3ChangeColor1", (1, 1, 1, 1)),
                            ("H3ChangeColor2", (1, 1, 1, 1)), ("H3ChangeColor3", (1, 1, 1, 1)),
+                           ("H2PixelColor0", (1, 1, 1, 1)), ("H2PixelColor1", (1, 1, 1, 1)),
                            ("SelfOn0", (0, 0, 0, 1)), ("SelfOff0", (0, 0, 0, 1)), ("SelfAnim0", (0, 0, 0, 0)),
                            ("SelfOn1", (0, 0, 0, 1)), ("SelfOff1", (0, 0, 0, 1)), ("SelfAnim1", (0, 0, 0, 0)),
                            ("SelfOn2", (0, 0, 0, 1)), ("SelfOff2", (0, 0, 0, 1)), ("SelfAnim2", (0, 0, 0, 0))):
@@ -2650,14 +2706,16 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         "H3ChangeColor0", "H3ChangeColor1", "H3ChangeColor2", "H3ChangeColor3",
         "H3Chameleon", "H3ChameleonPower", "H3ChameleonColor0", "H3ChameleonColor1",
         "H3Organism", "H3OrganismCoeff", "H3OrganismTint",
+        "H2Specialized", "H2EmblemFlag", "H2ActiveCamoOpaque", "H2PixelColor0", "H2PixelColor1",
         "BumpN", "Eye")],
         output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="Lumen PBR albedo and spec mask")
     lumen_emissive = g.custom(LUMEN_EMISSIVE_CODE, [(name, *by_name[name]) for name in (
-        "SelfIllum", "Multi", "SICC", "Time",
+        "Base", "SelfIllum", "Multi", "SICC", "Time",
         "HasSelfIllum", "SelfIllumAdd", "ModelShader", "HasModelSelfIllum", "HasMulti", "HasSICC",
         "SelfOn0", "SelfOff0", "SelfAnim0", "SelfOn1", "SelfOff1", "SelfAnim1",
         "SelfOn2", "SelfOff2", "SelfAnim2",
-        "Gen4Material", "HasGen4Emissive", "Gen4EmissiveIntensity", "Gen4Emissive")]
+        "Gen4Material", "HasGen4Emissive", "Gen4EmissiveIntensity", "Gen4Emissive",
+        "H2Specialized", "H2ScopeScreen", "H2PixelColor0")]
         + [("LumenEmissiveGain", g.scalar("LumenEmissiveGain", 65.0), "")],
         description="Lumen self-illumination")
     lumen_pbr = g.custom(LUMEN_PBR_CODE, [
@@ -2907,7 +2965,12 @@ def build_transparent(name, blend, defaults, two_sided=False, device=False, para
                ("Count", g.scalar("StageCount", 1.0), ""), ("Tint", g.vector("Tint"), ""),
                ("Premultiply", g.scalar("Premultiply", 0.0), ""),
                ("Blend", g.scalar("BlendFunction", 0.0), ""), ("FadeMode", g.scalar("FadeMode", 0.0), ""),
-               ("ChicagoFlags", chicago_flags, ""), ("VertexN", vertex_n, ""), ("Cam", cam, "")]
+               ("ChicagoFlags", chicago_flags, ""), ("VertexN", vertex_n, ""), ("Cam", cam, ""),
+               ("H2Specialized", g.scalar("H2Specialized", 0.0), ""),
+               ("H2MeterActiveCamo", g.scalar("H2MeterActiveCamo", 0.0), ""),
+               ("H2WaypointEmblem", g.scalar("H2WaypointEmblem", 0.0), ""),
+               ("H2PixelColor0", g.vector("H2PixelColor0", (1, 1, 1, 1)), ""),
+               ("H2PixelColor1", g.vector("H2PixelColor1", (1, 1, 1, 1)), "")]
     # Multiplying into the frame is not exposed: the result is a factor.
     modulate = blend == unreal.BlendMode.BLEND_MODULATE
     inputs.append(("Exposure", g.scalar("Exposure" if not modulate else "Unity", 1.0), ""))
@@ -6147,6 +6210,16 @@ for (int i = 0; i < n; i++)
     w *= Shape.y;
 }
 float3 glow = pow(max(sum / (float)n, 0.0), max(Layer.y, 0.0)) * Colour.rgb;
+if (DetailBlend > 0.5)
+    glow = pow(max(glow, 0.0), 1.15);
+if (HasOverlay > 0.5)
+{
+    float3 ov = pow(saturate(Overlay.rgb), 2.2);
+    int ovMode = (int)clamp(OverlayMode + 0.5, 0.0, 2.0);
+    if (ovMode == 1) glow *= ov;
+    else if (ovMode == 2) glow = glow * ov + ov * 0.5;
+    else glow += ov;
+}
 if (EdgeFade > 0.5)
     glow *= lerp(FadeEdge, FadeCentre, pow(abs(dot(normalize(VertexN), V)), max(FadePower, 0.0)));
 float3 frame = pow(max(glow, 0.0), 1.0 / 2.2);
@@ -6166,11 +6239,20 @@ def build_h3_holo(defaults):
     warp_uv = g.custom("return UV * X.xy + X.zw;", [("UV", uv0, ""), ("X", g.vector4("XformWarp", (1.0, 1.0, 0.0, 0.0)), "")],
                        output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 hologram warp uv")
     warp = g.texture("Warp", defaults["T_CE_White"], warp_uv)
+    ov_uv = g.custom("return UV * X.xy + X.zw + S.xy * Time;",
+                     [("UV", uv0, ""), ("X", g.vector4("H3HoloOverlayXform", (1.0, 1.0, 0.0, 0.0)), ""),
+                      ("S", g.vector4("H3HoloOverlayScroll", (0.0, 0.0, 0.0, 0.0)), ""),
+                      ("Time", g.node(unreal.MaterialExpressionTime), "")],
+                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 hologram overlay uv")
+    overlay = g.texture("H3HoloOverlay", defaults["T_CE_White"], ov_uv)
     tex = g.node(unreal.MaterialExpressionTextureObjectParameter, x=-1100, parameter_name="Map",
                  texture=defaults["T_CE_White"], sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
     c = g.custom(H3_HOLO_CODE, [
         ("UV", uv0, ""), ("Time", g.node(unreal.MaterialExpressionTime), ""), ("Map", tex, ""),
         ("Warp", warp, "RGBA"), ("WarpAmount", g.vector4("WarpAmount", (0.0, 0.0, 0.0, 0.0)), ""),
+        ("Overlay", overlay, "RGBA"), ("HasOverlay", g.scalar("HasH3HoloOverlay", 0.0), ""),
+        ("OverlayMode", g.scalar("H3HoloOverlayMode", 0.0), ""),
+        ("DetailBlend", g.scalar("H3HoloDetailBlend", 0.0), ""),
         ("X", g.vector4("Xform", (1.0, 1.0, 0.0, 0.0)), ""), ("S", g.vector4("Scroll", (0.0, 0.0, 0.0, 0.0)), ""),
         # depth, contrast, unused, layers of four
         ("Layer", g.vector4("Layer", (0.0, 1.0, 0.0, 1.0)), ""),

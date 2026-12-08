@@ -38,18 +38,6 @@ use crate::Error;
 /// its brightness (CE's pages sit near 70%).
 const FLAT_PAGE: &str = "h3_flat_light.png";
 const FLAT_LIGHT: u8 = 176;
-/// The baked pages ([`stage_render`]), by lightmap index.
-const ATLAS_PAGE: &str = "h3_lightmap_0.png";
-/// The atlas's probes, texel for texel with `ATLAS_PAGE` (`stage_render`).
-const ATLAS_PROBES: &str = "h3_lightmap_0.probes";
-/// The atlas's dominant light per texel (`lighting::AtlasPage::dominant_page`).
-const DOMINANT_PAGE: &str = "h3_dominant_0.png";
-/// The atlas's dominant light colour per texel (`lighting::AtlasPage::intensity_page`).
-const INTENSITY_PAGE: &str = "h3_intensity_0.png";
-const VERTEX_PAGE: &str = "h3_vertex_light.png";
-/// The per-vertex light's dominant direction and colour, in its cells.
-const VERTEX_DOMINANT_PAGE: &str = "h3_vertex_dominant.png";
-const VERTEX_INTENSITY_PAGE: &str = "h3_vertex_intensity.png";
 const PAGE_FLAT: usize = 0;
 const PAGE_ATLAS: usize = 1;
 const PAGE_VERTEX: usize = 2;
@@ -662,12 +650,32 @@ fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale:
 /// else on a flat page of the baked mean (`h3_flat_light.png`).
 fn stage_render(
     cache: &mut Cache,
+    bsp_idx: usize,
     bsp: &Bsp,
     lightmap: Option<u32>,
     dir: &Path,
     table: &mut Shaders,
     notes: &mut Vec<String>,
 ) -> Result<Value, Error> {
+    let atlas_page = format!("h3_lightmap_{bsp_idx}.png");
+    let atlas_probes = format!("h3_lightmap_{bsp_idx}.probes");
+    let dominant_page_name = format!("h3_dominant_{bsp_idx}.png");
+    let intensity_page_name = format!("h3_intensity_{bsp_idx}.png");
+    let vertex_page = if bsp_idx == 0 {
+        "h3_vertex_light.png".to_string()
+    } else {
+        format!("h3_vertex_light_{bsp_idx}.png")
+    };
+    let vertex_dominant_page = if bsp_idx == 0 {
+        "h3_vertex_dominant.png".to_string()
+    } else {
+        format!("h3_vertex_dominant_{bsp_idx}.png")
+    };
+    let vertex_intensity_page = if bsp_idx == 0 {
+        "h3_vertex_intensity.png".to_string()
+    } else {
+        format!("h3_vertex_intensity_{bsp_idx}.png")
+    };
     let light = match lightmap.map(|l| lighting::read(cache, l)) {
         Some(Ok(l)) => {
             notes.extend(l.notes.iter().cloned());
@@ -724,7 +732,7 @@ fn stage_render(
                 bytes.extend(texel.map_or(f32::NAN, |sh| sh[k / 3][k % 3]).to_le_bytes());
             }
         }
-        let path = dir.join(ATLAS_PROBES);
+        let path = dir.join(&atlas_probes);
         std::fs::write(&path, bytes).map_err(|e| Error::Io(path.clone(), e))?;
     }
     // The simple lights the placed objects carry, added to the pages'
@@ -825,42 +833,52 @@ fn stage_render(
             }
         }
     }
-    let listing = dir.join("bsp").join("instances.json");
+    let inst_name = if bsp_idx == 0 {
+        "instances.json".to_string()
+    } else {
+        format!("instances_{bsp_idx}.json")
+    };
+    let listing = dir.join("bsp").join(inst_name);
     let text = serde_json::to_string(&json!({"units": "halo_wu", "instances": placed})).unwrap_or_default();
     std::fs::write(&listing, text).map_err(|e| Error::Io(listing.clone(), e))?;
 
     // The pages. The flat one takes the atlas's mean light, so what it
     // lights sits with the rest.
-    let mut pages = vec![FLAT_PAGE.to_string(), ATLAS_PAGE.to_string(), VERTEX_PAGE.to_string()];
+    let flat_page_name = if bsp_idx == 0 {
+        FLAT_PAGE.to_string()
+    } else {
+        format!("h3_flat_light_{bsp_idx}.png")
+    };
+    let mut pages = vec![flat_page_name.clone(), atlas_page.clone(), vertex_page.clone()];
     let mut level = [FLAT_LIGHT; 3];
-    let mut dominant_page = None;
+    let mut dominant_page: Option<&str> = None;
     if let Some(a) = atlas {
         let (dw, dh, drgba) = a.dominant_page();
-        write_png(&dir.join("textures").join(DOMINANT_PAGE), &Image { width: dw, height: dh, rgba: drgba })?;
+        write_png(&dir.join("textures").join(&dominant_page_name), &Image { width: dw, height: dh, rgba: drgba })?;
         let (iw, ih, irgba) = a.intensity_page();
-        write_png(&dir.join("textures").join(INTENSITY_PAGE), &Image { width: iw, height: ih, rgba: irgba })?;
-        dominant_page = Some(DOMINANT_PAGE);
+        write_png(&dir.join("textures").join(&intensity_page_name), &Image { width: iw, height: ih, rgba: irgba })?;
+        dominant_page = Some(dominant_page_name.as_str());
         let (w, h, rgba, mean) = a.finish();
         // Flat surfaces are drawn from the page as it stands (no exact
         // split, nothing divided out), so their page keeps `page_value`.
         level = lighting::page_value(mean);
-        write_png(&dir.join("textures").join(ATLAS_PAGE), &Image { width: w, height: h, rgba })?;
+        write_png(&dir.join("textures").join(&atlas_page), &Image { width: w, height: h, rgba })?;
     } else {
-        pages[PAGE_ATLAS] = FLAT_PAGE.to_string();
+        pages[PAGE_ATLAS] = flat_page_name.clone();
     }
     if let Some(v) = &vpage {
         let (w, h) = (v.width as u32, v.height as u32);
         let p = v.finish();
-        write_png(&dir.join("textures").join(VERTEX_PAGE), &Image { width: w, height: h, rgba: p.light })?;
-        write_png(&dir.join("textures").join(VERTEX_DOMINANT_PAGE), &Image { width: w, height: h, rgba: p.dominant })?;
-        write_png(&dir.join("textures").join(VERTEX_INTENSITY_PAGE), &Image { width: w, height: h, rgba: p.intensity })?;
+        write_png(&dir.join("textures").join(&vertex_page), &Image { width: w, height: h, rgba: p.light })?;
+        write_png(&dir.join("textures").join(&vertex_dominant_page), &Image { width: w, height: h, rgba: p.dominant })?;
+        write_png(&dir.join("textures").join(&vertex_intensity_page), &Image { width: w, height: h, rgba: p.intensity })?;
     } else {
-        pages[PAGE_VERTEX] = FLAT_PAGE.to_string();
+        pages[PAGE_VERTEX] = flat_page_name.clone();
     }
     let flat = Image { width: 4, height: 4, rgba: [level[0], level[1], level[2], 255].repeat(16) };
-    write_png(&dir.join("textures").join(FLAT_PAGE), &flat)?;
+    write_png(&dir.join("textures").join(&flat_page_name), &flat)?;
     notes.push(format!(
-        "lighting: {} cluster(s) and atlas-lit instance(s) on {ATLAS_PAGE}, {} instance(s) lit per vertex on {VERTEX_PAGE} ({vertex_triangles} triangles), {} on {FLAT_PAGE}",
+        "lighting: {} cluster(s) and atlas-lit instance(s) on {atlas_page}, {} instance(s) lit per vertex on {vertex_page} ({vertex_triangles} triangles), {} on {flat_page_name}",
         counts[PAGE_ATLAS], counts[PAGE_VERTEX], counts[PAGE_FLAT]
     ));
 
@@ -880,12 +898,12 @@ fn stage_render(
             "lightmap_gain": if page == PAGE_FLAT { 1.0 } else { 1.0 / lighting::PAGE_HEADROOM },
             "dominant_texture": match page {
                 PAGE_ATLAS => dominant_page,
-                PAGE_VERTEX if vpage.is_some() => Some(VERTEX_DOMINANT_PAGE),
+                PAGE_VERTEX if vpage.is_some() => Some(vertex_dominant_page.as_str()),
                 _ => None,
             },
             "intensity_texture": match page {
-                PAGE_ATLAS => dominant_page.map(|_| INTENSITY_PAGE),
-                PAGE_VERTEX if vpage.is_some() => Some(VERTEX_INTENSITY_PAGE),
+                PAGE_ATLAS => dominant_page.map(|_| intensity_page_name.as_str()),
+                PAGE_VERTEX if vpage.is_some() => Some(vertex_intensity_page.as_str()),
                 _ => None,
             },
         }});
@@ -894,7 +912,8 @@ fn stage_render(
         triangles += p.indices.len() / 3;
         primitives.push(gltf.primitive(p, m));
     }
-    gltf.write(&dir.join("bsp"), "bsp_0", primitives)?;
+    let stem = format!("bsp_{bsp_idx}");
+    gltf.write(&dir.join("bsp"), &stem, primitives)?;
     pages.sort();
     pages.dedup();
     Ok(json!({"surfaces": order.len(), "vertices": vertices, "triangles": triangles, "lightmap_pages": pages}))
@@ -1982,12 +2001,28 @@ fn write_decorator_variant(v: &crate::h3::decorator::Variant, sh: &Material, rel
     gltf.write(&dir.join("models"), stem, primitives)
 }
 
-/// Write `bsp/collision_0.json` and its `.bin`; the manifest fields.
-fn stage_collision(cache: &mut Cache, sbsp: u32, path: &str, dir: &Path, summary: &mut Summary) -> Result<Value, Error> {
-    let col = collision::read(cache, sbsp)?;
-    summary.bsp_surfaces = col.bsp_surfaces;
-    summary.instances = col.instances;
-    summary.instance_surfaces = col.instance_surfaces;
+/// Write `bsp/collision_{bsp_idx}.json` and its `.bin`; the manifest fields.
+fn stage_collision(
+    cache: &mut Cache,
+    bsp_idx: usize,
+    sbsp: u32,
+    path: &str,
+    dir: &Path,
+    summary: &mut Summary,
+) -> Result<Value, Error> {
+    let col = match collision::read(cache, sbsp) {
+        Ok(c) => c,
+        Err(e) if bsp_idx > 0 => {
+            summary.notes.push(format!(
+                "Halo 3 BSP {bsp_idx} ({path}) has no world collision ({e}); staged render-only"
+            ));
+            collision::BspCollision::default()
+        }
+        Err(e) => return Err(e),
+    };
+    summary.bsp_surfaces += col.bsp_surfaces;
+    summary.instances += col.instances;
+    summary.instance_surfaces += col.instance_surfaces;
     summary.notes.extend(col.notes.iter().cloned());
     let materials: Vec<Value> = col
         .materials
@@ -2004,7 +2039,9 @@ fn stage_collision(cache: &mut Cache, sbsp: u32, path: &str, dir: &Path, summary
             })
         })
         .collect();
-    let bin = dir.join("bsp").join("collision_0.bin");
+    let bin_name = format!("collision_{bsp_idx}.bin");
+    let json_name = format!("collision_{bsp_idx}.json");
+    let bin = dir.join("bsp").join(&bin_name);
     std::fs::write(&bin, col.collision.to_bin()).map_err(|e| Error::Io(bin.clone(), e))?;
     let (lo, hi) = col.collision.bounds().unwrap_or(col.world_bounds);
     let counts: serde_json::Map<String, Value> =
@@ -2015,8 +2052,8 @@ fn stage_collision(cache: &mut Cache, sbsp: u32, path: &str, dir: &Path, summary
         "source_layout": "h3_mcc",
         "coordinate_space": "halo_wu",
         "tag_path": path,
-        "bsp_index": 0,
-        "bin": "bsp/collision_0.bin",
+        "bsp_index": bsp_idx,
+        "bin": format!("bsp/{bin_name}"),
         "array_order": ARRAY_ORDER,
         "counts": counts,
         "element_sizes": sizes,
@@ -2031,10 +2068,10 @@ fn stage_collision(cache: &mut Cache, sbsp: u32, path: &str, dir: &Path, summary
             "note": "Halo 3 instanced geometry baked to world space after the BSP's own surfaces; mjolnir level collision links them into the tree",
         },
     });
-    write_json(&dir.join("bsp").join("collision_0.json"), &meta)?;
+    write_json(&dir.join("bsp").join(&json_name), &meta)?;
     Ok(json!({
-        "collision": "bsp/collision_0.json",
-        "collision_bin": "bsp/collision_0.bin",
+        "collision": format!("bsp/{json_name}"),
+        "collision_bin": format!("bsp/{bin_name}"),
         "collision_counts": counts,
         "collision_materials": summary_materials(&meta),
         "world_bounds": {"min": lo, "max": hi, "units": "halo_wu"},
@@ -2095,40 +2132,49 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         std::fs::create_dir_all(dir.join(sub)).map_err(|e| Error::Io(dir.join(sub), e))?;
     }
     let mut summary = Summary::default();
-    let bsps: Vec<(u32, Option<u32>)> =
+    let mut bsps: Vec<(u32, Option<u32>)> =
         scenario::structure_bsps(cache).iter().map(|(s, l)| (s.datum(), l.map(|t| t.datum()))).collect();
-    if bsps.len() > 1 {
-        summary.notes.push(format!("{} structure BSPs; only BSP 0 is staged", bsps.len()));
+    if bsps.is_empty() {
+        let sbsp = cache
+            .first(Group::new(b"sbsp"))
+            .map(|t| t.datum())
+            .ok_or_else(|| Error::Format("the map has no structure BSP".into()))?;
+        let lightmap = cache.first(Group::new(b"Lbsp")).map(|t| t.datum());
+        bsps.push((sbsp, lightmap));
     }
-    let (sbsp, lightmap) = match bsps.first() {
-        Some(&(s, l)) => (s, l),
-        // No BSP block read: the map's only sbsp and lightmap BSP tags.
-        None => (
-            cache.first(Group::new(b"sbsp")).map(|t| t.datum()).ok_or_else(|| Error::Format("the map has no structure BSP".into()))?,
-            cache.first(Group::new(b"Lbsp")).map(|t| t.datum()),
-        ),
-    };
-    let sbsp_path = cache.tag(sbsp).map(|t| t.name().to_string()).unwrap_or_default();
+    let primary_sbsp = bsps[0].0;
+    let primary_sbsp_path = cache.tag(primary_sbsp).map(|t| t.name().to_string()).unwrap_or_default();
+    let primary_lightmap = bsps[0].1;
 
-    let collision_info = stage_collision(cache, sbsp, &sbsp_path, dir, &mut summary)?;
-    let geometry = geometry::bsp(cache, sbsp, lightmap)?;
-    let skipped = geometry.notes.len();
-    if skipped > 0 {
-        summary.notes.push(format!("{skipped} mesh(es) without decoded vertices (first: {})", geometry.notes[0]));
-    }
     let mut notes = Vec::new();
     let mut table = Shaders::default();
     // Dynamic environment maps reflect the level's own cubemaps, or the
     // sky without them (shader::reflection).
     table.tex.sky = scenario::sky_render_model(cache).and_then(|t| sky::SkyLight::read(t.root));
-    table.tex.level_cube = level_cube(cache, &sbsp_path);
+    table.tex.level_cube = level_cube(cache, &primary_sbsp_path);
     if table.tex.level_cube.is_some() {
         notes.push("dynamic environment maps reflect the level's averaged cubemaps".into());
     }
-    let render = stage_render(cache, &geometry, lightmap, dir, &mut table, &mut notes)?;
+
+    let mut bsp_entries = Vec::with_capacity(bsps.len());
+    for (bsp_idx, &(sbsp, lightmap)) in bsps.iter().enumerate() {
+        let sbsp_path = cache.tag(sbsp).map(|t| t.name().to_string()).unwrap_or_default();
+        let collision_info = stage_collision(cache, bsp_idx, sbsp, &sbsp_path, dir, &mut summary)?;
+        let geometry = geometry::bsp(cache, sbsp, lightmap)?;
+        let skipped = geometry.notes.len();
+        if skipped > 0 {
+            summary.notes.push(format!("{skipped} mesh(es) on BSP {bsp_idx} without decoded vertices (first: {})", geometry.notes[0]));
+        }
+        let render = stage_render(cache, bsp_idx, &geometry, lightmap, dir, &mut table, &mut notes)?;
+        let mut bsp = json!({"index": bsp_idx, "tag_path": sbsp_path, "gltf": format!("bsp/bsp_{bsp_idx}.gltf")});
+        for (k, v) in render.as_object().into_iter().flatten().chain(collision_info.as_object().into_iter().flatten()) {
+            bsp[k] = v.clone();
+        }
+        bsp_entries.push(bsp);
+    }
 
     let mut placement = scenario::placements(cache)?;
-    if let Some(l) = lightmap {
+    if let Some(l) = primary_lightmap {
         raise_horizon_sun(cache, l, &mut placement, &mut notes);
     }
     let (moving, doors) = device::stage(cache, &mut placement, dir, &mut notes)?;
@@ -2137,9 +2183,14 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     }
     let (models, anim_graphs) = stage_models(cache, &mut table, &mut placement, dir, &mut notes)?;
     notes.push(format!("{models} placed object and sky model(s) staged"));
-    let (decorators, decorator_models) = stage_decorators(cache, &mut table, sbsp, &mut placement, dir, &mut notes)?;
-    if decorators > 0 {
-        notes.push(format!("{decorators} decorator placement(s) staged through {decorator_models} decorator model(s)"));
+    let (mut total_dec, mut total_dec_models) = (0usize, 0usize);
+    for &(sbsp, _) in &bsps {
+        let (decorators, decorator_models) = stage_decorators(cache, &mut table, sbsp, &mut placement, dir, &mut notes)?;
+        total_dec += decorators;
+        total_dec_models += decorator_models;
+    }
+    if total_dec > 0 {
+        notes.push(format!("{total_dec} decorator placement(s) staged through {total_dec_models} decorator model(s)"));
     }
     let volumes = stage_light_volumes(cache, &mut table, &mut placement, dir, &mut notes)?;
     if volumes > 0 {
@@ -2174,10 +2225,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
 
     let mut seen = std::collections::BTreeSet::new();
     summary.notes.retain(|n| seen.insert(n.clone()));
-    let mut bsp = json!({"tag_path": sbsp_path, "gltf": "bsp/bsp_0.gltf"});
-    for (k, v) in render.as_object().into_iter().flatten().chain(collision_info.as_object().into_iter().flatten()) {
-        bsp[k] = v.clone();
-    }
+    let (zone_sets, world_bounds) = crate::ir::legacy::build_zone_sets_and_world_bounds(
+        &bsp_entries,
+        scenario::extract_zone_sets(cache, bsps.len()),
+    );
     let counts: serde_json::Map<String, Value> = summary.placements.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
     let mut manifest = json!({
         "generator": concat!("mjolnir cache stage (blam-cache ", env!("CARGO_PKG_VERSION"), ")"),
@@ -2195,8 +2246,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             "yaw_ue_deg": "-degrees(yaw_halo)",
             "halo_wu_to_blam_wu": "identity",
         },
-        "world_bounds": bsp["world_bounds"].clone(),
-        "bsps": [bsp],
+        "world_bounds": world_bounds,
+        "bsps": bsp_entries,
         "models": [],
         "animation_graphs": anim_graphs,
         "placements": {
@@ -2212,11 +2263,6 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         manifest["scripts"] = sc;
     }
     write_json(&dir.join("manifest.json"), &manifest)?;
-    let zone_sets = json!({
-        "bsps": [{"index": 0, "tag_path": sbsp_path}],
-        "zone_sets": [{"index": 0, "name": "default", "bsp_mask": 1, "bsp_indices": [0], "design_mask": 0}],
-        "seams": [],
-    });
     crate::ir::legacy::write_wave3_sidecars(
         dir,
         None,
