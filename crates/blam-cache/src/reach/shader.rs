@@ -18,8 +18,8 @@ use crate::reach::cache::{f32_at, i16_at, u32_at};
 use crate::reach::CacheFile;
 
 /// Shader groups sharing Reach's render-method layout.
-pub const RENDER_METHOD_GROUPS: [&[u8; 4]; 8] = [
-    b"rmsh", b"rmtr", b"rmw ", b"rmgl", b"rmhg", b"rmfl", b"rmd ", b"rmcs",
+pub const RENDER_METHOD_GROUPS: [&[u8; 4]; 9] = [
+    b"rmsh", b"rmtr", b"rmw ", b"rmgl", b"rmhg", b"rmfl", b"rmd ", b"rmcs", b"rmss",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -1130,5 +1130,11 @@ mod tests {
         assert!((gh.scanline_speed - (1.0 / 3.0)).abs() < 1e-3);
         assert!(gh.overlay_map.is_some());
         assert!(gh.self_illum_map.is_some());
+    }
+
+    #[test]
+    fn rmss_sky_group_is_recognized_render_method() {
+        assert!(is_render_method(Group::new(b"rmss")));
+        assert!(RENDER_METHOD_GROUPS.contains(&b"rmss"));
     }
 }

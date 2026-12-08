@@ -26,7 +26,10 @@ use crate::h4::phantom;
 use crate::h4::scenario;
 use crate::h4::{Cache, Group};
 use crate::reach::collision::BspCollision;
-use crate::reach::stage::append_mesh_to_prim;
+use crate::reach::stage::{
+    append_mesh_to_prim, append_mesh_to_prim_lm, append_mesh_to_prim_with_node,
+    attach_door_collision_from_tris, stage_object_collision_file,
+};
 use crate::Error;
 
 const FLAT_PAGE: &str = "h4_flat_light.png";
@@ -581,7 +584,9 @@ impl MaterialTable {
 
         let mut base_idx: Option<usize> = None;
         let mut fallback_non_standin_idx: Option<usize> = None;
+        let mut bump_idx: Option<usize> = None;
         let mut bump_datum: Option<u32> = None;
+        let mut detail_idx: Option<usize> = None;
         let mut detail_datum: Option<u32> = None;
         let mut illum_datum: Option<u32> = None;
 
@@ -599,11 +604,13 @@ impl MaterialTable {
             }
             if role_hint == Some(Gen4MaterialRole::Normal) || is_normal_path(&low) {
                 if !shader_low.contains("frost") {
+                    bump_idx.get_or_insert(idx);
                     bump_datum.get_or_insert(t.bitmap_datum);
                 }
             } else if role_hint == Some(Gen4MaterialRole::Emissive) || is_emissive_path(&low) {
                 illum_datum.get_or_insert(t.bitmap_datum);
             } else if role_hint == Some(Gen4MaterialRole::Detail) || is_detail_path(&low) {
+                detail_idx.get_or_insert(idx);
                 detail_datum.get_or_insert(t.bitmap_datum);
             } else if role_hint == Some(Gen4MaterialRole::Albedo) || is_albedo_path(&low) {
                 base_idx.get_or_insert(idx);
@@ -635,6 +642,7 @@ impl MaterialTable {
                 if let Some(nt) = info.textures.get(bi + 1) {
                     let nlow = nt.bitmap_path.to_ascii_lowercase();
                     if !is_default_standin_path(&nlow) && is_normal_path(&nlow) {
+                        bump_idx = Some(bi + 1);
                         bump_datum = Some(nt.bitmap_datum);
                     }
                 }
@@ -791,9 +799,17 @@ impl MaterialTable {
             }
         }
 
+        // Mesh `uv0` already has `base_scale` baked (see `append_mesh_to_prim_lm` callsites).
+        summary["base_uv_baked"] = json!(true);
+        summary["base_uv_scale"] = json!(base_scale);
+        let bsx = if base_scale[0].abs() > 1e-6 { base_scale[0] } else { 1.0 };
+        let bsy = if base_scale[1].abs() > 1e-6 { base_scale[1] } else { 1.0 };
+
         if let Some(bd) = bump_datum {
             if let Some(png) = self.tex.stage(cache, dir, bd, 0) {
-                summary["bump"] = json!({"map": png, "scale": 1.0});
+                let raw_bxf = bump_idx.map(binding_xform).unwrap_or([1.0, 1.0, 0.0, 0.0]);
+                let raw_bx = if raw_bxf[0].is_finite() && raw_bxf[0] != 0.0 { raw_bxf[0] } else { bsx };
+                summary["bump"] = json!({"map": png, "scale": raw_bx / bsx});
             }
         }
         if !is_invis && shader_low.contains("frost") {
@@ -856,7 +872,11 @@ impl MaterialTable {
         }
         if let Some(dd) = detail_datum {
             if let Some(png) = self.tex.stage_colour(cache, dir, dd, 0) {
-                summary["detail"] = json!({"primary": png, "primary_scale": 4.0, "primary_aspect": 1.0});
+                let raw_dxf = detail_idx.map(binding_xform).unwrap_or([1.0, 1.0, 0.0, 0.0]);
+                let dx = if raw_dxf[0].is_finite() && raw_dxf[0] != 0.0 { raw_dxf[0] } else { bsx } / bsx;
+                let dy = if raw_dxf[1].is_finite() && raw_dxf[1] != 0.0 { raw_dxf[1] } else { raw_dxf[0] } / bsy;
+                let aspect = if dx.abs() > 1e-6 { (dy / dx).abs() } else { 1.0 };
+                summary["detail"] = json!({"primary": png, "primary_scale": dx, "primary_aspect": aspect});
             }
         }
         let mut resolved_emissive_map: Option<String> = None;
@@ -1159,6 +1179,7 @@ impl MaterialTable {
                 summary["reflection"] = json!({"cube_map": faces});
             }
             summary["shader_class"] = json!("swat");
+            summary["h3_wave_height"] = json!(wave_h);
             summary["water"] = json!({"flags": 0, "h3_wave_height": wave_h});
             summary["h3_water"] = h3_water;
             summary["h3_scrolls"] = json!({
@@ -1177,19 +1198,99 @@ impl MaterialTable {
             summary["shader_class"] = json!("shad");
             summary["base_map_has_alpha"] = json!(true);
             ("shad", "MASK", true)
+        } else if !is_sky_card && (shader_low.contains("glass") || path_low.contains("glass")) {
+            let cube_faces = detail_info
+                .as_ref()
+                .and_then(|d| {
+                    d.bindings.iter().find_map(|b| {
+                        (b.role == Gen4MaterialRole::Cube
+                            && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase()))
+                        .then(|| self.tex.stage_cubemap(cache, dir, b.bitmap_datum))
+                        .flatten()
+                    })
+                })
+                .or_else(|| self.ensure_env_cube(cache, dir, Some(info)));
+            if let Some(ref faces) = cube_faces {
+                summary["reflection"] = json!({"cube_map": faces});
+            }
+            let bump_map = summary.get("bump").and_then(|v| v.get("map")).and_then(|v| v.as_str()).map(str::to_string);
+            let detail_map = summary.get("detail").and_then(|v| v.get("primary")).and_then(|v| v.as_str()).map(str::to_string);
+            let gt = detail_info
+                .as_ref()
+                .and_then(material::extract_albedo_tint)
+                .unwrap_or([0.55, 0.72, 0.85]);
+            summary["shader_class"] = json!("shad");
+            summary["reach_group"] = json!("rmgl");
+            summary["reach_glass_holo"] = json!({
+                "kind": "glass",
+                "base_map": base,
+                "detail_map": detail_map,
+                "bump_map": bump_map,
+                "tint": [gt[0], gt[1], gt[2], 0.35],
+                "fresnel_power": 3.0,
+                "env_specular_contribution": 1.0,
+                "opacity_fresnel_coefficient": 0.85,
+                "opacity_fresnel_bias": 0.15,
+            });
+            ("shad", "BLEND", true)
+        } else if !is_sky_card
+            && (shader_low.contains("hologram")
+                || shader_low.contains("shield")
+                || shader_low.contains("energy")
+                || path_low.contains("hologram"))
+        {
+            let mut stage_role = |tex: &mut TextureBank, roles: &[Gen4MaterialRole]| -> Option<String> {
+                detail_info.as_ref().and_then(|d| {
+                    d.bindings.iter().find_map(|b| {
+                        (roles.contains(&b.role)
+                            && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase()))
+                        .then(|| tex.stage_colour(cache, dir, b.bitmap_datum, 0))
+                        .flatten()
+                    })
+                })
+            };
+            let ov_map = stage_role(&mut self.tex, &[Gen4MaterialRole::Detail]);
+            let mask_map = stage_role(&mut self.tex, &[Gen4MaterialRole::Control]);
+            let si_map = summary
+                .get("self_illum")
+                .and_then(|v| v.get("map"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .or_else(|| stage_role(&mut self.tex, &[Gen4MaterialRole::Emissive]))
+                .or_else(|| base.clone());
+            let scroll = summary
+                .get("gen4_material")
+                .and_then(|v| v.get("uv_scroll"))
+                .cloned()
+                .unwrap_or_else(|| json!([0.0, 0.0]));
+            summary["shader_class"] = json!("schi");
+            summary["reach_group"] = json!("rmhg");
+            summary["framebuffer_blend_function"] = json!(3u32);
+            summary["shader_flags"] = json!(4u32);
+            summary["chicago_stages"] = if let Some(ref b) = base {
+                json!([{"map": b, "u_scale": 1.0, "v_scale": 1.0}])
+            } else {
+                json!([])
+            };
+            summary["reach_glass_holo"] = json!({
+                "kind": "hologram",
+                "blend_mode": 1,
+                "self_illum_mode": "simple",
+                "base_map": base,
+                "self_illum_map": si_map,
+                "overlay_map": ov_map,
+                "mask_map": mask_map,
+                "scanline_scroll": scroll,
+                "self_illum_scroll": scroll,
+            });
+            ("schi", "BLEND", true)
         } else if is_sky_card
-            || shader_low.contains("glass")
-            || path_low.contains("glass")
-            || shader_low.contains("hologram")
-            || shader_low.contains("energy")
-            || shader_low.contains("shield")
             || shader_low.contains("mist")
             || shader_low.contains("fx_")
             || shader_low.contains("additive")
             || shader_low.contains("transparent")
             || path_low.contains("mist")
             || path_low.contains("beam")
-            || path_low.contains("hologram")
         {
             let use_additive_sky_card = is_sky_card
                 && (path_low.contains("fogpod_dark")
@@ -1206,6 +1307,20 @@ impl MaterialTable {
             };
             ("schi", "BLEND", true)
         } else {
+            if let Some(faces) = detail_info.as_ref().and_then(|d| {
+                d.bindings.iter().find_map(|b| {
+                    (b.role == Gen4MaterialRole::Cube
+                        && !is_default_standin_path(&b.bitmap_path.to_ascii_lowercase()))
+                    .then(|| self.tex.stage_cubemap(cache, dir, b.bitmap_datum))
+                    .flatten()
+                })
+            }) {
+                summary["reflection"] = json!({
+                    "cube_map": faces,
+                    "perp_brightness": 0.12,
+                    "para_brightness": 0.45,
+                });
+            }
             summary["shader_class"] = json!("shad");
             ("shad", "OPAQUE", false)
         };
@@ -1459,15 +1574,15 @@ fn stage_render_bsp(
     for (inst_idx, inst) in bsp.instances.iter().enumerate() {
         let Some(mesh) = bsp.meshes.get(inst.mesh) else { continue };
         let uv_xform = material::extract_lightmap_uv_scale_offset(&cache.map, lbsp_datum, inst_idx);
-        if (uv_xform[0] - 1.0).abs() > 1e-4
+        let has_custom_chart = (uv_xform[0] - 1.0).abs() > 1e-4
             || (uv_xform[1] - 1.0).abs() > 1e-4
             || uv_xform[2].abs() > 1e-4
-            || uv_xform[3].abs() > 1e-4
-        {
+            || uv_xform[3].abs() > 1e-4;
+        if has_custom_chart {
             non_identity_lm_charts += 1;
         }
         let inst_use_atlas = atlas.is_some()
-            && mesh_use_count.get(inst.mesh).copied() == Some(1)
+            && (mesh_use_count.get(inst.mesh).copied() == Some(1) || has_custom_chart)
             && !cluster_meshes.contains(&inst.mesh)
             && material::lbsp_instance_pixel_map_index(&cache.map, lbsp_datum, inst_idx) == Some(0)
             && mesh.lightmap_uv.len() == mesh.vertices.len()
@@ -1483,12 +1598,13 @@ fn stage_render_bsp(
                 .unwrap_or(fallback_mat);
             let scale = mats.list[sidx].base_scale;
             let prim = groups.entry((sidx, inst_page)).or_default();
-            append_mesh_to_prim(
+            append_mesh_to_prim_lm(
                 mesh,
                 pi,
                 Some((inst.scale, inst.axes, inst.origin)),
                 scale,
                 inst_use_atlas,
+                has_custom_chart.then_some(uv_xform),
                 prim,
                 0,
             );
@@ -1693,6 +1809,7 @@ fn stage_one_model(
         } else {
             None
         };
+        let emit_node = model.joints.len() > 1;
         for (pi, part) in mesh.parts.iter().enumerate() {
             if !part.is_drawn() {
                 continue;
@@ -1703,7 +1820,7 @@ fn stage_one_model(
                 .unwrap_or(fallback_mat);
             let scale = mats.list[sidx].base_scale;
             let prim = groups.entry(sidx).or_default();
-            append_mesh_to_prim(mesh, pi, node_xf, scale, false, prim, joint_count);
+            append_mesh_to_prim_with_node(mesh, pi, node_xf, scale, false, prim, joint_count, emit_node);
         }
     }
 
@@ -1810,6 +1927,28 @@ pub(crate) fn halo_dir_to_ue_z_rot_deg(dir_halo: [f32; 3]) -> [f32; 3] {
     [pitch, yaw, 0.0]
 }
 
+/// Convert Blam `(yaw, pitch, roll)` radians (`R_halo = Rx(+roll) * Ry(-pitch) * Rz(+yaw)`)
+/// into UE5 `FRotator(Pitch, Yaw, Roll)` in degrees matching `S * R_halo * S`.
+pub(crate) fn halo_euler_to_ue_frotator(rot: [f32; 3]) -> [f32; 3] {
+    if !rot.iter().all(|v| v.is_finite()) {
+        return [0.0, 0.0, 0.0];
+    }
+    let to_ue = |axis: [f32; 3]| -> [f32; 3] {
+        let v = rotate_halo_euler(rot, axis);
+        [v[0], -v[1], v[2]]
+    };
+    let x = to_ue([1.0, 0.0, 0.0]);
+    let y = to_ue([0.0, -1.0, 0.0]);
+    let z = to_ue([0.0, 0.0, 1.0]);
+    let pitch = x[2].clamp(-1.0, 1.0).asin();
+    let (yaw, roll) = if (1.0 - x[2].abs()) < 1e-5 {
+        ((-y[0]).atan2(y[1]), 0.0)
+    } else {
+        (x[1].atan2(x[0]), (-y[2]).atan2(z[2]))
+    };
+    [pitch.to_degrees(), yaw.to_degrees(), roll.to_degrees()]
+}
+
 /// Extract authentic Gen 4 sun direction and color from `Lbsp +0x24..+0x3C`.
 /// Returns a sky light array suitable for `placement["entries"][sky]["lights"]`.
 pub(crate) fn extract_lbsp_sun(map: &crate::h4::CacheFile, lbsp_datum: Option<u32>) -> Option<Value> {
@@ -1876,6 +2015,36 @@ fn png_alpha_is_flat(path: &Path) -> bool {
     }
 }
 
+fn stage_gen4_lens_flare(
+    cache: &mut Cache,
+    lens_path: &str,
+    dir: &Path,
+    mats: &mut MaterialTable,
+) -> Option<Value> {
+    let lens_entry = cache
+        .map
+        .tags_of(Group::new(b"lens"))
+        .find(|t| cache.map.tag_name(t.datum) == lens_path)?;
+    let lens_off = lens_entry.offset?;
+    let (grp, bd) = cache.map.tagref(lens_off + 0x28)?;
+    if grp != Group::new(b"bitm") {
+        return None;
+    }
+    let png = mats.tex.stage_colour(cache, dir, bd, 0)?;
+    Some(json!({
+        "tag_path": lens_path,
+        "horizontal_scale": 1.0,
+        "vertical_scale": 1.0,
+        "reflections": [{
+            "bitmap": png,
+            "position": 0.0,
+            "radius": [0.35, 0.35],
+            "brightness": [1.0, 1.0],
+            "tint_argb": [1.0, 1.0, 1.0, 1.0],
+        }],
+    }))
+}
+
 fn build_placements(
     cache: &mut Cache,
     lbsp_datum: Option<u32>,
@@ -1893,6 +2062,9 @@ fn build_placements(
     let mut jmad_cache: BTreeMap<u32, Option<(crate::anim::DecodedGraphSummary, bool)>> = BTreeMap::new();
     let mut prop_cache: BTreeMap<u32, serde_json::Map<String, Value>> = BTreeMap::new();
     let mut dev_motion_cache: BTreeMap<u32, crate::h4::device::DeviceMotion> = BTreeMap::new();
+    let mut dev_spec_cache: BTreeMap<u32, Option<crate::h4::device::DeviceTagSpec>> = BTreeMap::new();
+    let mut coll_tris_cache: BTreeMap<u32, Vec<f32>> = BTreeMap::new();
+    let mut coll_rel_cache: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut model_meta_cache: BTreeMap<u32, Option<crate::h4::model::ModelSummary>> = BTreeMap::new();
     let (dev_placements, dev_groups) = crate::h4::device::devices(&cache.map);
     let mut has_sky_entry = false;
@@ -1942,6 +2114,7 @@ fn build_placements(
                         "pos": [0.0, 0.0, 0.0],
                         "rot": [0.0, 0.0, 0.0],
                         "scale": 1.0,
+                        "world_scale": 1.0,
                         "lights": sky_lights,
                     });
                     if let Some((rel, sk, _)) = staged {
@@ -2008,23 +2181,33 @@ fn build_placements(
                     1.0
                 };
 
-                let low = asset.to_ascii_lowercase();
-                if low.contains("respawn_point") || low.contains("initial_spawn_point") || low.contains("mp_spawn_point") {
-                    player_starts.push(json!({
-                        "pos": pos,
-                        "facing": rot[0],
-                        "team": 0,
-                        "team_index": 0,
-                        "source": asset,
-                    }));
-                }
-
                 let mp_key = (
                     tc.to_string(),
                     asset.clone(),
                     pos.map(|v| (v * 100.0).round() as i32),
                 );
                 let mp_f = mp_by_loc.get(&mp_key);
+
+                let low = asset.to_ascii_lowercase();
+                if low.contains("respawn_point") || low.contains("initial_spawn_point") || low.contains("mp_spawn_point") {
+                    let team = mp_f
+                        .and_then(|v| v.get("team"))
+                        .and_then(|v| v.as_i64())
+                        .filter(|&t| t >= 0)
+                        .unwrap_or(0);
+                    let mut start = json!({
+                        "pos": pos,
+                        "facing": rot[0],
+                        "team": team,
+                        "team_index": team,
+                        "source": asset,
+                    });
+                    if let Some(f) = mp_f {
+                        start["mp_filter"] = f.clone();
+                    }
+                    player_starts.push(start);
+                }
+
                 let skip_visual_model = is_editor_only_marker_model(kind, &low, mp_f);
 
                 let jmad_datum = (!skip_visual_model)
@@ -2103,6 +2286,20 @@ fn build_placements(
                         }
                     }
                 }
+                if matches!(tc, "scen" | "bloc" | "mach" | "ctrl") && !skip_visual_model {
+                    let solid_rel = coll_rel_cache
+                        .entry(obj_datum)
+                        .or_insert_with(|| {
+                            let tris = coll_tris_cache
+                                .entry(obj_datum)
+                                .or_insert_with(|| phantom::solid_triangles(&cache.map, obj_datum));
+                            stage_object_collision_file(&asset, tris, dir)
+                        })
+                        .clone();
+                    if let Some(rel) = solid_rel {
+                        item["collision"] = json!(rel);
+                    }
+                }
                 if matches!(tc, "mach" | "ctrl") {
                     if let Some(dp) = dev_placements.iter().find(|d| {
                         d.group == tc
@@ -2119,14 +2316,40 @@ fn build_placements(
                             }
                         }
                     }
+                    let dspec = dev_spec_cache
+                        .entry(obj_datum)
+                        .or_insert_with(|| crate::h4::device::inspect_device_tag(&cache.map, obj_datum))
+                        .as_ref();
+                    if tc == "ctrl" {
+                        if let Some(spec) = dspec {
+                            let h2_dev = item.as_object_mut().and_then(|o| o.get_mut("h2_device")).and_then(|v| v.as_object_mut());
+                            if let Some(h2_dev) = h2_dev {
+                                h2_dev.insert("control_type".into(), json!(spec.control_type));
+                                if let Some(ref ps) = spec.press_sound {
+                                    h2_dev.insert("press_sound".into(), json!(ps));
+                                }
+                            }
+                        }
+                    }
                     if tc == "mach" {
                         let motion = dev_motion_cache.entry(obj_datum).or_insert_with(|| {
                             crate::h4::device::decode_machine_motion(cache, obj_datum)
                                 .unwrap_or(crate::h4::device::DeviceMotion::Static)
                         });
+                        let src_layout = match cache.map.game {
+                            Game::Halo2Anniversary => "halo2a_mcc",
+                            _ => "halo4_mcc",
+                        };
                         match motion {
                             crate::h4::device::DeviceMotion::Gear(v) => item["h2_motion"] = v.clone(),
-                            crate::h4::device::DeviceMotion::Door(v) => item["h2_door"] = v.clone(),
+                            crate::h4::device::DeviceMotion::Door(v) => {
+                                let mut door = v.clone();
+                                let tris = coll_tris_cache
+                                    .entry(obj_datum)
+                                    .or_insert_with(|| phantom::solid_triangles(&cache.map, obj_datum));
+                                attach_door_collision_from_tris(&asset, src_layout, tris, &mut door, dir);
+                                item["h2_door"] = door;
+                            }
                             crate::h4::device::DeviceMotion::Static => {}
                         }
                     }
@@ -2137,11 +2360,47 @@ fn build_placements(
                         .entry(obj_datum)
                         .or_insert_with(|| crate::h4::model::inspect_model(&cache.map, hlmt_d, Some(obj_datum)));
                     if let Some(ms) = ms {
-                        let attached_lights: Vec<Value> = ms
-                            .attached_sockets
-                            .iter()
-                            .filter_map(|s| s.light.as_ref().map(|l| json!(l)))
-                            .collect();
+                        let mut attached_lights: Vec<Value> = Vec::new();
+                        for s in &ms.attached_sockets {
+                            let xfs = crate::h4::model::resolve_marker_transforms(
+                                &s.sockets,
+                                &ms.node_poses,
+                                scale,
+                            );
+                            if let Some(l) = s.light.as_ref() {
+                                let cutoff = l.far.max(l.radius);
+                                for (offset, direction) in xfs {
+                                    attached_lights.push(json!({
+                                        "tag_path": l.tag_path,
+                                        "marker": s.marker,
+                                        "offset": offset,
+                                        "direction": direction,
+                                        "color_rgb": l.color,
+                                        "intensity": l.intensity,
+                                        "radius": l.radius,
+                                        "cutoff_distance": cutoff,
+                                        "light_type": l.light_type,
+                                        "fov_rad": l.outer_cone,
+                                        "inner_cone_rad": l.inner_cone,
+                                        "flags": l.flags,
+                                    }));
+                                }
+                            } else if s.group == "lens" {
+                                if let Some(flare) = stage_gen4_lens_flare(cache, &s.tag_path, dir, mats) {
+                                    for (offset, _) in xfs {
+                                        attached_lights.push(json!({
+                                            "tag_path": s.tag_path,
+                                            "marker": s.marker,
+                                            "offset": offset,
+                                            "color_rgb": [1.0, 1.0, 1.0],
+                                            "intensity": 0.0,
+                                            "radius": 0.0,
+                                            "lens_flare": flare,
+                                        }));
+                                    }
+                                }
+                            }
+                        }
                         if !attached_lights.is_empty() && item.get("lights").is_none() {
                             item["lights"] = json!(attached_lights);
                         }
@@ -2157,7 +2416,7 @@ fn build_placements(
                                     "source_name": s.tag_path,
                                     "suggested_niagara": template,
                                     "pos": pos,
-                                    "rotation_deg": [rot[1].to_degrees(), -rot[0].to_degrees(), rot[2].to_degrees()],
+                                    "rotation_deg": halo_euler_to_ue_frotator(rot),
                                     "scale_hint": scale.clamp(0.25, 4.0),
                                     "world_placed": true,
                                 }));
@@ -2202,7 +2461,7 @@ fn build_placements(
                             let world_fwd = rotate_halo_euler(rot, launch_fwd);
                             halo_dir_to_ue_z_rot_deg(world_fwd)
                         } else {
-                            [rot[1].to_degrees(), -rot[0].to_degrees(), rot[2].to_degrees()]
+                            halo_euler_to_ue_frotator(rot)
                         };
                         let mut vfx = json!({
                             "id": format!("placed_{}_{}_{}", tc, placed_vfx.len(), sanitize(&asset)),
@@ -2239,6 +2498,7 @@ fn build_placements(
             "pos": [0.0, 0.0, 0.0],
             "rot": [0.0, 0.0, 0.0],
             "scale": 1.0,
+            "world_scale": 1.0,
             "lights": sky_lights,
         }));
     }
@@ -3333,6 +3593,34 @@ mod tests {
         assert_eq!(up_rot, [0.0, 0.0, 0.0]);
         let fwd_rot = halo_dir_to_ue_z_rot_deg([0.70710677, 0.0, 0.70710677]);
         assert!((fwd_rot[0] + 45.0).abs() < 0.05 && fwd_rot[1].abs() < 0.05, "fwd_rot={fwd_rot:?}");
+
+        for rot in [[0.5_f32, 0.25, -0.35], [-1.2, 0.6, 0.4], [0.0, std::f32::consts::FRAC_PI_2, 0.3]] {
+            let ue = halo_euler_to_ue_frotator(rot);
+            let (p, y, r) = (ue[0].to_radians(), ue[1].to_radians(), ue[2].to_radians());
+            let (sp, cp) = p.sin_cos();
+            let (sy, cy) = y.sin_cos();
+            let (sr, cr) = r.sin_cos();
+            let ue_cols = [
+                [cp * cy, cp * sy, sp],
+                [sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp],
+                [-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp],
+            ];
+            let s_r_s = |axis: [f32; 3]| -> [f32; 3] {
+                let v = rotate_halo_euler(rot, [axis[0], -axis[1], axis[2]]);
+                [v[0], -v[1], v[2]]
+            };
+            let want = [s_r_s([1.0, 0.0, 0.0]), s_r_s([0.0, 1.0, 0.0]), s_r_s([0.0, 0.0, 1.0])];
+            for c in 0..3 {
+                for k in 0..3 {
+                    assert!(
+                        (ue_cols[c][k] - want[c][k]).abs() < 1e-4,
+                        "rot={rot:?} col={c} k={k}: got {}, want {}",
+                        ue_cols[c][k],
+                        want[c][k]
+                    );
+                }
+            }
+        }
 
         let mut linear_img = Image {
             width: 1,

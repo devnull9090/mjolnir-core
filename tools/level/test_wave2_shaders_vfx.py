@@ -216,7 +216,7 @@ class Wave2ShadersVfxTests(unittest.TestCase):
             scp = by_name[ce_material_spec.asset_name("", "h2_scope")]
             self.assertEqual(scp["scalars"]["H2Specialized"], 1.0)
             self.assertEqual(scp["scalars"]["H2ScopeScreen"], 1.0)
-            self.assertEqual(scp["vectors"]["H2DetailScroll"], [0.5, 0.0, 0.0, 0.0])
+            self.assertEqual(scp["vectors"]["H3DetailScroll"], [0.5, 0.0, 0.0, 0.0])
 
     def test_dual_vmf_hlsl_include_integrity(self):
         ush = os.path.abspath(

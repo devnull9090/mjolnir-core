@@ -197,6 +197,41 @@ fn hull(planes: &[[f32; 4]]) -> Vec<[f32; 3]> {
     tris
 }
 
+pub(crate) fn hull_triangles(planes: &[[f32; 4]]) -> Vec<[f32; 3]> {
+    hull(planes)
+}
+
+pub(crate) fn box_planes(half: [f32; 3], centre: [f32; 3], rows: [[f32; 3]; 3]) -> Vec<[f32; 4]> {
+    let mut planes = Vec::with_capacity(6);
+    for (k, a) in rows.into_iter().enumerate() {
+        let along = dot3(a, centre);
+        planes.push([a[0], a[1], a[2], -along - half[k]]);
+        planes.push([-a[0], -a[1], -a[2], along - half[k]]);
+    }
+    planes
+}
+
+pub(crate) fn capsule_box_planes(a: [f32; 3], b: [f32; 3], r: f32) -> Vec<[f32; 4]> {
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let l = length(d);
+    let x = if l > 1e-6 { d.map(|v| v / l) } else { [0.0, 0.0, 1.0] };
+    let t = if x[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let y = {
+        let c = cross3(x, t);
+        let l = length(c).max(1e-6);
+        c.map(|v| v / l)
+    };
+    let z = cross3(x, y);
+    let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0];
+    let mut p = Vec::with_capacity(6);
+    for (axis, half) in [(x, l / 2.0 + r), (y, r), (z, r)] {
+        let along = dot3(axis, mid);
+        p.push([axis[0], axis[1], axis[2], -along - half]);
+        p.push([-axis[0], -axis[1], -axis[2], along - half]);
+    }
+    p
+}
+
 /// The solid shapes of a physics model (`phmo`) as triangles, in the
 /// object's space (world units): every box, polyhedron and pill whose
 /// material is not a phantom's. A prop with no collision model collides in
@@ -221,24 +256,7 @@ pub fn solid_triangles(cache: &Cache, object: &Tag<'_>) -> Vec<[f32; 3]> {
                 let (Some(ends), Some(r)) = (shape["pill"].as_array(), shape["radius"].as_f64()) else { continue };
                 let pt = |v: &Value| -> [f32; 3] { std::array::from_fn(|i| v[i].as_f64().unwrap_or(0.0) as f32) };
                 let (a, b, r) = (pt(&ends[0]), pt(&ends[1]), r as f32);
-                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-                let l = length(d);
-                let x = if l > 1e-6 { d.map(|v| v / l) } else { [0.0, 0.0, 1.0] };
-                let t = if x[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
-                let y = {
-                    let c = cross3(x, t);
-                    let l = length(c);
-                    c.map(|v| v / l)
-                };
-                let z = cross3(x, y);
-                let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0];
-                let mut p = Vec::new();
-                for (axis, half) in [(x, l / 2.0 + r), (y, r), (z, r)] {
-                    let along = dot3(axis, mid);
-                    p.push([axis[0], axis[1], axis[2], -along - half]);
-                    p.push([-axis[0], -axis[1], -axis[2], along - half]);
-                }
-                p
+                capsule_box_planes(a, b, r)
             } else {
                 let Some(list) = shape["planes"].as_array() else { continue };
                 list.iter().map(|q| std::array::from_fn(|i| q[i].as_f64().unwrap_or(0.0) as f32)).collect()

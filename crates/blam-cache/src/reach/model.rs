@@ -110,6 +110,16 @@ pub struct LightAttachment {
     pub intensity: f32,
     pub radius: f32,
     pub outer_cone: f32,
+    #[serde(default)]
+    pub flags: u32,
+    #[serde(default)]
+    pub light_type: i16,
+    #[serde(default)]
+    pub near: f32,
+    #[serde(default)]
+    pub far: f32,
+    #[serde(default)]
+    pub inner_cone: f32,
 }
 
 /// One `effe`/`ligh`/`lsnd`/`lens` attachment resolved onto `mode` marker sockets.
@@ -133,6 +143,8 @@ pub struct ModelSummary {
     pub variants: Vec<VariantSpec>,
     pub damage_states: Vec<DamageStateSpec>,
     pub attached_sockets: Vec<AttachedSocket>,
+    #[serde(default, skip_serializing)]
+    pub node_poses: Vec<([[f32; 3]; 3], [f32; 3])>,
 }
 
 impl ModelSummary {
@@ -231,20 +243,163 @@ pub fn inspect_mode(map: &CacheFile, mode_datum: u32) -> (Vec<RegionSpec>, Vec<M
     (regions, marker_groups)
 }
 
-/// Extract basic photometric parameters from a Reach `ligh` tag.
+fn decode_color_fn(map: &CacheFile, fn_off: usize) -> Option<[f32; 3]> {
+    let sz = u32_at(&map.data, fn_off)? as usize;
+    let ptr = u32_at(&map.data, fn_off + 0x0C)?;
+    let off = map.offset(ptr)?;
+    let bytes = map.data.get(off..off.checked_add(sz)?)?;
+    if bytes.len() < 8 {
+        return None;
+    }
+    match bytes[0] {
+        // Blam constant mapping function stores BGRA8 at +4..+8 (`[6, 5, 4]` -> RGB).
+        1 => Some([bytes[6], bytes[5], bytes[4]].map(|b| f32::from(b) / 255.0)),
+        3 if bytes.len() >= 12 => Some([
+            0.5 * (f32::from(bytes[6]) + f32::from(bytes[10])) / 255.0,
+            0.5 * (f32::from(bytes[5]) + f32::from(bytes[9])) / 255.0,
+            0.5 * (f32::from(bytes[4]) + f32::from(bytes[8])) / 255.0,
+        ]),
+        _ => None,
+    }
+}
+
+fn decode_scalar_fn(map: &CacheFile, fn_off: usize) -> Option<f32> {
+    let sz = u32_at(&map.data, fn_off)? as usize;
+    let ptr = u32_at(&map.data, fn_off + 0x0C)?;
+    let off = map.offset(ptr)?;
+    let bytes = map.data.get(off..off.checked_add(sz)?)?;
+    if bytes.len() < 8 {
+        return None;
+    }
+    let val = match bytes[0] {
+        1 => f32::from_le_bytes(bytes[4..8].try_into().ok()?),
+        3 if bytes.len() >= 12 => {
+            let a = f32::from_le_bytes(bytes[4..8].try_into().ok()?);
+            let b = f32::from_le_bytes(bytes[8..12].try_into().ok()?);
+            0.5 * (a + b)
+        }
+        0 if bytes.len() >= 12 => f32::from_le_bytes(bytes[8..12].try_into().ok()?),
+        _ => return None,
+    };
+    val.is_finite().then_some(val)
+}
+
+/// Extract photometric and cone parameters from a Reach `ligh` tag
+/// (`flags +0x00`, `type +0x04`, `radius +0x08`, `near +0x14`, `outer_cone +0x1C`,
+/// `inner_cone +0x20`, `far +0x24`, `color_fn +0x48`, `intensity_fn +0x6C`).
 pub fn inspect_light(map: &CacheFile, ligh: &TagEntry) -> Option<LightAttachment> {
     let lo = ligh.offset?;
+    let flags = u32_at(&map.data, lo).unwrap_or(0);
+    let light_type = i16_at(&map.data, lo + 0x04).unwrap_or(0);
+    let raw_radius = clean_f32(f32_at(&map.data, lo + 0x08).unwrap_or(5.0), 5.0);
+    let near = clean_f32(f32_at(&map.data, lo + 0x14).unwrap_or(0.0), 0.0).max(0.0);
+    let outer_cone = clean_f32(f32_at(&map.data, lo + 0x1C).unwrap_or(0.0), 0.0).max(0.0);
+    let inner_cone = clean_f32(f32_at(&map.data, lo + 0x20).unwrap_or(0.0), 0.0).max(0.0);
+    let far = clean_f32(f32_at(&map.data, lo + 0x24).unwrap_or(0.0), 0.0).max(0.0);
+    let radius = if raw_radius > 0.0 {
+        raw_radius
+    } else if far > 0.0 {
+        far
+    } else {
+        5.0
+    };
+    let color = decode_color_fn(map, lo + 0x48).unwrap_or([1.0, 1.0, 1.0]);
+    let intensity = decode_scalar_fn(map, lo + 0x6C).unwrap_or(1.0).max(0.0);
+    if intensity <= 0.0 || color.iter().all(|&c| c <= 0.0) {
+        return None;
+    }
     Some(LightAttachment {
         tag_path: ligh.name.clone(),
-        color: [
-            clean_f32(f32_at(&map.data, lo + 0x08).unwrap_or(1.0), 1.0),
-            clean_f32(f32_at(&map.data, lo + 0x0C).unwrap_or(1.0), 1.0),
-            clean_f32(f32_at(&map.data, lo + 0x10).unwrap_or(1.0), 1.0),
-        ],
-        intensity: clean_f32(f32_at(&map.data, lo + 0x18).unwrap_or(1.0), 1.0),
-        outer_cone: clean_f32(f32_at(&map.data, lo + 0x1C).unwrap_or(0.0), 0.0),
-        radius: clean_f32(f32_at(&map.data, lo + 0x24).unwrap_or(5.0), 5.0),
+        color,
+        intensity,
+        radius,
+        outer_cone,
+        flags,
+        light_type,
+        near,
+        far: if far > 0.0 { far } else { radius },
+        inner_cone,
     })
+}
+
+fn read_node_poses(map: &CacheFile, mode_datum: u32) -> Vec<([[f32; 3]; 3], [f32; 3])> {
+    let Some(mode_off) = map.entry(mode_datum).and_then(|e| e.offset) else {
+        return Vec::new();
+    };
+    let (nc, np) = map.block(mode_off + 0x30, 0x60);
+    let mut poses: Vec<([[f32; 3]; 3], [f32; 3])> = Vec::with_capacity(nc);
+    for i in 0..nc {
+        let o = np + i * 0x60;
+        let parent = i16_at(&map.data, o + 4).unwrap_or(-1);
+        let t = [
+            clean_f32(f32_at(&map.data, o + 12).unwrap_or(0.0), 0.0),
+            clean_f32(f32_at(&map.data, o + 16).unwrap_or(0.0), 0.0),
+            clean_f32(f32_at(&map.data, o + 20).unwrap_or(0.0), 0.0),
+        ];
+        let q = [
+            clean_f32(f32_at(&map.data, o + 24).unwrap_or(0.0), 0.0),
+            clean_f32(f32_at(&map.data, o + 28).unwrap_or(0.0), 0.0),
+            clean_f32(f32_at(&map.data, o + 32).unwrap_or(0.0), 0.0),
+            clean_f32(f32_at(&map.data, o + 36).unwrap_or(1.0), 1.0),
+        ];
+        let [x, y, z, w] = crate::h2::door::norm(q);
+        let (xx, yy, zz) = (x * x, y * y, z * z);
+        let (xy, xz, yz) = (x * y, x * z, y * z);
+        let (wx, wy, wz) = (w * x, w * y, w * z);
+        let r_local = [
+            [1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz), 2.0 * (xz + wy)],
+            [2.0 * (xy + wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx)],
+            [2.0 * (xz - wy), 2.0 * (yz + wx), 1.0 - 2.0 * (xx + yy)],
+        ];
+        let (r_world, t_world) = if parent >= 0 && (parent as usize) < poses.len() {
+            let (pr, pt) = poses[parent as usize];
+            let rt: [f32; 3] = std::array::from_fn(|r| pr[r][0] * t[0] + pr[r][1] * t[1] + pr[r][2] * t[2]);
+            let rm: [[f32; 3]; 3] = std::array::from_fn(|r| {
+                std::array::from_fn(|c| pr[r][0] * r_local[0][c] + pr[r][1] * r_local[1][c] + pr[r][2] * r_local[2][c])
+            });
+            (rm, [pt[0] + rt[0], pt[1] + rt[1], pt[2] + rt[2]])
+        } else {
+            (r_local, t)
+        };
+        poses.push((r_world, t_world));
+    }
+    poses
+}
+
+/// Transform marker instances through `node_poses` and placement `scale` into
+/// `(offset_wu, local_forward_dir)` pairs.
+pub(crate) fn resolve_marker_transforms(
+    sockets: &[MarkerInstance],
+    node_poses: &[([[f32; 3]; 3], [f32; 3])],
+    scale: f32,
+) -> Vec<([f32; 3], [f32; 3])> {
+    if sockets.is_empty() {
+        return vec![([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])];
+    }
+    sockets
+        .iter()
+        .map(|m| {
+            let local_dir = crate::reach::decorator::rotate_vec(m.rot, [1.0, 0.0, 0.0]);
+            if m.node != 255 {
+                if let Some(&(r, t)) = node_poses.get(usize::from(m.node)) {
+                    let pos = [
+                        (r[0][0] * m.pos[0] + r[0][1] * m.pos[1] + r[0][2] * m.pos[2] + t[0]) * scale,
+                        (r[1][0] * m.pos[0] + r[1][1] * m.pos[1] + r[1][2] * m.pos[2] + t[1]) * scale,
+                        (r[2][0] * m.pos[0] + r[2][1] * m.pos[1] + r[2][2] * m.pos[2] + t[2]) * scale,
+                    ];
+                    let dir = [
+                        r[0][0] * local_dir[0] + r[0][1] * local_dir[1] + r[0][2] * local_dir[2],
+                        r[1][0] * local_dir[0] + r[1][1] * local_dir[1] + r[1][2] * local_dir[2],
+                        r[2][0] * local_dir[0] + r[2][1] * local_dir[1] + r[2][2] * local_dir[2],
+                    ];
+                    let dl = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+                    let dir = if dl > 1e-6 { dir.map(|v| v / dl) } else { [1.0, 0.0, 0.0] };
+                    return (pos, dir);
+                }
+            }
+            ([m.pos[0] * scale, m.pos[1] * scale, m.pos[2] * scale], local_dir)
+        })
+        .collect()
 }
 
 /// Inspect a Reach `hlmt` tag (and optional owning `object` datum for attachments).
@@ -257,6 +412,9 @@ pub fn inspect_model(
     let hlmt_off = hlmt_entry.offset?;
 
     let mode_entry = follow_tag(map, hlmt_off);
+    let node_poses = mode_entry
+        .map(|m| read_node_poses(map, m.datum))
+        .unwrap_or_default();
     let (regions, marker_groups) = mode_entry
         .map(|m| inspect_mode(map, m.datum))
         .unwrap_or_default();
@@ -358,5 +516,6 @@ pub fn inspect_model(
         variants,
         damage_states,
         attached_sockets,
+        node_poses,
     })
 }

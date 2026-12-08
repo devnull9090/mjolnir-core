@@ -64,9 +64,9 @@ def death_response(entry):
 
 
 def breakable(entry):
-    """Whether the placement is a prop Halo 2 moves and players can destroy."""
+    """Whether the placement is a prop Halo moves and players can destroy."""
     ph = entry.get("h2_physics")
-    if entry.get("tag_class") != "bloc" or not ph or not entry.get("model"):
+    if entry.get("tag_class") not in ("bloc", "scen") or not ph or not entry.get("model"):
         return False
     if ph.get("bodies", 1) != 1 or ph.get("constraints", 0):
         return False
@@ -139,6 +139,18 @@ def tag_base(code, leaf):
     return f"pakchunk986-MJOLNIRMACH-{code}-PROP-{leaf.replace('_', '-')}"
 
 
+def resolve_sound_entry(sounds, sid):
+    """Look up a staged sound manifest entry by staged ID or normalized tag path / leaf stem."""
+    s = sounds.get(sid)
+    if s or not sid:
+        return s or {}
+    norm_sid = str(sid).replace("/", "\\").lower().strip("\\")
+    leaf_sid = norm_sid.rsplit("\\", 1)[-1]
+    return next((v for k, v in sounds.items()
+                 if k.replace("/", "\\").lower().strip("\\") == norm_sid
+                 or k.replace("/", "\\").lower().rsplit("\\", 1)[-1] == leaf_sid), {})
+
+
 def tags(props, machines, code, paks, cli, staging_sounds=None):
     doc = json.load(open(os.path.join(props, "plan.json"), encoding="utf-8"))
     sounds = {}
@@ -176,7 +188,7 @@ def tags(props, machines, code, paks, cli, staging_sounds=None):
         fx = json.loads(json.dumps(DEATH_FX)) if t["blast"] else {}
         waves, gain = [], 1.0
         for sid in t["death"].get("sounds") or []:
-            s = sounds.get(sid) or {}
+            s = resolve_sound_entry(sounds, sid)
             gain = s.get("gain", gain)
             for f in s.get("files") or []:
                 stem = os.path.splitext(f)[0]

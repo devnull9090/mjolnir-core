@@ -1639,6 +1639,94 @@ fn stage_light_volumes(cache: &mut Cache, table: &mut Shaders, placement: &mut V
     Ok(count)
 }
 
+/// Stage H3 persistent `lens` tag attachments (`h3_attachments` with `group == "lens"`)
+/// into flare-only light entries (`power: 0.0`, `intensity: 0.0`) so `flare_decor` can
+/// emit billboard lens flares without fabricating dynamic lights.
+fn stage_h3_lens_flares(
+    cache: &mut Cache,
+    table: &mut Shaders,
+    placement: &mut Value,
+    dir: &Path,
+    notes: &mut Vec<String>,
+) -> usize {
+    let mut staged_flares: BTreeMap<String, Option<Value>> = BTreeMap::new();
+    let Some(entries) = placement["entries"].as_array_mut() else {
+        return 0;
+    };
+    let mut added = 0usize;
+    for entry in entries.iter_mut() {
+        let Some(atts) = entry.get("h3_attachments").and_then(|v| v.as_array()).cloned() else {
+            continue;
+        };
+        let mut extra_lights = Vec::new();
+        for att in atts {
+            if att.get("group").and_then(|v| v.as_str()) != Some("lens") {
+                continue;
+            }
+            let Some(tag_name) = att.get("tag").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let flare = staged_flares.entry(tag_name.to_string()).or_insert_with(|| {
+                let lens_datum = cache
+                    .map
+                    .tags
+                    .iter()
+                    .find(|t| t.group == Group::new(b"lens") && t.name == tag_name)?
+                    .datum;
+                let lens_tag = cache.tag(lens_datum)?;
+                let bitm_ref = lens_tag.root.tagref(0x24)?;
+                if bitm_ref.group() != Group::new(b"bitm") {
+                    return None;
+                }
+                let png = table.tex.stage_mapped(
+                    cache,
+                    bitm_ref.datum(),
+                    0,
+                    true,
+                    dir,
+                    notes,
+                    "",
+                    &mut |_| {},
+                )?;
+                Some(json!({
+                    "tag_path": tag_name,
+                    "horizontal_scale": 1.0,
+                    "vertical_scale": 1.0,
+                    "reflections": [{
+                        "bitmap": png,
+                        "position": 0.0,
+                        "radius": [0.35, 0.35],
+                        "brightness": [1.0, 1.0],
+                        "tint_argb": [1.0, 1.0, 1.0, 1.0],
+                    }],
+                }))
+            });
+            let Some(flare_val) = flare.clone() else {
+                continue;
+            };
+            let offset = att.get("offset").cloned().unwrap_or_else(|| json!([0.0, 0.0, 0.0]));
+            extra_lights.push(json!({
+                "tag_path": tag_name,
+                "marker": att.get("marker").and_then(|v| v.as_str()).unwrap_or(""),
+                "offset": offset,
+                "color_rgb": [1.0, 1.0, 1.0],
+                "power": 0.0,
+                "intensity": 0.0,
+                "lens_flare": flare_val,
+            }));
+            added += 1;
+        }
+        if !extra_lights.is_empty() {
+            if let Some(arr) = entry.get_mut("lights").and_then(|v| v.as_array_mut()) {
+                arr.extend(extra_lights);
+            } else {
+                entry["lights"] = json!(extra_lights);
+            }
+        }
+    }
+    added
+}
+
 /// A placed object's light volumes as one glTF, a primitive per volume.
 fn write_light_volumes(
     cache: &mut Cache,
@@ -2196,6 +2284,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     if volumes > 0 {
         notes.push(format!("{volumes} light volume placement(s) staged"));
     }
+    let flares = stage_h3_lens_flares(cache, &mut table, &mut placement, dir, &mut notes);
+    if flares > 0 {
+        notes.push(format!("{flares} attached lens flare(s) staged"));
+    }
     summary.notes.extend(notes);
     stage_prop_metadata(cache, &mut placement, &mut summary.notes);
     stage_object_collision(cache, &mut placement, dir, &mut summary.notes)?;
@@ -2334,9 +2426,12 @@ fn stage_prop_metadata(cache: &Cache, placement: &mut Value, notes: &mut Vec<Str
 /// only and equipment stay out.
 fn stage_object_collision(cache: &Cache, placement: &mut Value, dir: &Path, notes: &mut Vec<String>) -> Result<(), Error> {
     let mut by_name: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
-    for e in cache.map.tags.iter().filter(|t| t.group == Group::new(b"coll") || t.group == Group::new(b"mode")) {
+    for e in &cache.map.tags {
         if let Some(t) = cache.tag(e.datum) {
-            by_name.insert(format!("{}.{}", t.name(), t.group().name()), e.datum);
+            let g = t.group().name();
+            if matches!(g.as_str(), "coll" | "mode" | "scen" | "bloc" | "mach" | "ctrl") {
+                by_name.insert(format!("{}.{g}", t.name()), e.datum);
+            }
         }
     }
     let mut written: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
@@ -2356,12 +2451,15 @@ fn stage_object_collision(cache: &Cache, placement: &mut Value, dir: &Path, note
         if e.get("h2_door").is_some() || e.get("h2_motion").is_some() {
             continue;
         }
-        let Some(coll) = e["collision_model"].as_str().map(str::to_string) else { continue };
-        let scale = match e["scale"].as_f64().unwrap_or(1.0) as f32 {
-            s if s == 0.0 || (s - 1.0).abs() < 1e-4 => 1.0,
-            s => s,
+        let asset_name = e["asset"].as_str().unwrap_or("");
+        let coll_opt = e["collision_model"].as_str().map(str::to_string);
+        let Some(coll) = coll_opt.clone().or_else(|| (!asset_name.is_empty()).then(|| asset_name.to_string())) else {
+            continue;
         };
-        let rel = format!("collision/{}{}.json", sanitize(&coll), crate::h2::stage::scale_suffix(scale));
+        // Stage unscaled object-space collision because `h3/scenario.rs` already
+        // emits `"scale"` on `placement.json` entries and `merge_ce_collision.py`
+        // applies entry scale uniformly across engines.
+        let rel = format!("collision/{}.json", sanitize(&coll));
         let staged = match written.get(&rel) {
             Some(r) => r.clone(),
             None => {
@@ -2371,11 +2469,23 @@ fn stage_object_collision(cache: &Cache, placement: &mut Value, dir: &Path, note
                     .and_then(|&d| cache.tag(d))
                     .map(|t| crate::h3::model::node_poses(t.root))
                     .unwrap_or_default();
-                let tris = by_name
-                    .get(&format!("{coll}.coll"))
-                    .and_then(|&d| cache.tag(d))
-                    .map(|t| collision::model_triangles(t.root, &poses, scale))
-                    .unwrap_or_default();
+                let mut tris = if coll_opt.is_some() {
+                    by_name
+                        .get(&format!("{coll}.coll"))
+                        .and_then(|&d| cache.tag(d))
+                        .map(|t| collision::model_triangles(t.root, &poses, 1.0))
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                if tris.is_empty() {
+                    let tc_name = e["tag_class"].as_str().unwrap_or("");
+                    tris = by_name
+                        .get(&format!("{asset_name}.{tc_name}"))
+                        .and_then(|&d| cache.tag(d))
+                        .map(|t| crate::h3::phantom::solid_triangles(&t))
+                        .unwrap_or_default();
+                }
                 let r = if tris.is_empty() {
                     None
                 } else {

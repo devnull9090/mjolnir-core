@@ -420,8 +420,31 @@ pub fn mats_slot_names(shader_path: &str) -> &'static [&'static str] {
             "detail_map",
             "detail_normal_map",
         ],
-        "srf_blinn_selfillum" => &["albedo_map", "normal_map", "spec_map", "detail_normal_map"],
-        "srf_blinn" | "srf_blinn_clip" => &["albedo_map", "normal_map", "control_map"],
+        "srf_blinn_selfillum" => &[
+            "albedo_map",
+            "normal_map",
+            "spec_map",
+            "emissive_map",
+            "detail_normal_map",
+        ],
+        "srf_blinn" | "srf_blinn_clip" | "srf_foliage_clip" | "srf_phong_clip" => {
+            &["albedo_map", "normal_map", "control_map"]
+        }
+        l if l.starts_with("srf_glass")
+            || l.starts_with("srf_ca_glass")
+            || l.starts_with("srf_pbr_glass") =>
+        {
+            &[
+                "albedo_map",
+                "normal_map",
+                "control_map",
+                "environment_map",
+                "detail_map",
+            ]
+        }
+        l if l.starts_with("srf_ca_shield") || l.starts_with("srf_energy") => {
+            &["albedo_map", "overlay_map", "mask_map", "alpha_map"]
+        }
         l if l.starts_with("srf_char_blinn_reflection") => &[
             "albedo_map",
             "normal_map",
@@ -511,7 +534,11 @@ pub fn extract_lightmap_uv_scale_offset(
         let ov = f32::from(
             map.data.get(e + 0x0C..e + 0x0E).map(|b| u16::from_le_bytes([b[0], b[1]])).unwrap_or(0),
         ) / 65535.0;
-        if (0.01..=1.0).contains(&su) && (0.01..=1.0).contains(&sv) {
+        if (0.01..=1.0).contains(&su)
+            && (0.01..=1.0).contains(&sv)
+            && ou + su <= 1.001
+            && ov + sv <= 1.001
+        {
             return [su, sv, ou, ov];
         }
     }
@@ -1103,5 +1130,13 @@ mod tests {
         assert_eq!(lbsp_instance_pixel_map_index(&cache, lbsp, 0), Some(0));
         assert_eq!(lbsp_instance_pixel_map_index(&cache, lbsp, 4), Some(-1));
         assert_eq!(extract_lightmap_uv_scale_offset(&cache, lbsp, 2), [1.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn mats_slot_names_covers_glass_shield_and_selfillum() {
+        assert!(mats_slot_names("srf_glass_two_sided").contains(&"environment_map"));
+        assert!(mats_slot_names("srf_pbr_glass").contains(&"detail_map"));
+        assert!(mats_slot_names("srf_ca_shield").contains(&"overlay_map"));
+        assert!(mats_slot_names("srf_blinn_selfillum").contains(&"emissive_map"));
     }
 }

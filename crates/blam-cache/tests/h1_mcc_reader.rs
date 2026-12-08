@@ -190,8 +190,13 @@ fn sotr_v_anim_offset_and_smet_bounded_layout() {
     buf[sotr_maps_off + 0x3E..sotr_maps_off + 0x40].copy_from_slice(&0u16.to_le_bytes()); // v_anim_fn = 0
     buf[sotr_maps_off + 0x40..sotr_maps_off + 0x44].copy_from_slice(&1.0f32.to_le_bytes()); // v_anim_period = 1.0
 
-    // Populate `smet` (exact 0x104 bytes at EOF): flags @ 0x28 = 3.
-    buf[smet_off + 0x28..smet_off + 0x2A].copy_from_slice(&3u16.to_le_bytes());
+    // Populate `smet` (exact 0x104 bytes at EOF): flags @ 0x28 = 7 (two-sided + flags),
+    // gradient_max @ 0x88 = [0.2, 0.8, 1.0], background_transparency @ 0xBC = 1.0.
+    buf[smet_off + 0x28..smet_off + 0x2A].copy_from_slice(&7u16.to_le_bytes());
+    buf[smet_off + 0x88..smet_off + 0x8C].copy_from_slice(&0.2f32.to_le_bytes());
+    buf[smet_off + 0x8C..smet_off + 0x90].copy_from_slice(&0.8f32.to_le_bytes());
+    buf[smet_off + 0x90..smet_off + 0x94].copy_from_slice(&1.0f32.to_le_bytes());
+    buf[smet_off + 0xBC..smet_off + 0xC0].copy_from_slice(&1.0f32.to_le_bytes());
 
     let map = CacheFile::from_bytes(PathBuf::from("shader_test.map"), buf).unwrap();
     let mut cache = Cache { map, bitmaps: None };
@@ -210,8 +215,12 @@ fn sotr_v_anim_offset_and_smet_bounded_layout() {
     let smet_i = stager.ensure(&mut cache, 0xE174_0002, &out, &mut notes);
     let smet = &stager.list[smet_i];
     assert_eq!(smet.class, "smet");
+    assert_eq!(smet.alpha_mode, "BLEND");
+    assert!(smet.double_sided);
     assert_eq!(smet.summary["shader_class"], "smet");
-    assert_eq!(smet.summary["shader_flags"], 3);
+    assert_eq!(smet.summary["shader_flags"], 7);
+    assert_eq!(smet.summary["framebuffer_blend_function"], 3);
+    assert_eq!(smet.summary["meter"]["gradient_max"], serde_json::json!([0.2f32, 0.8f32, 1.0f32]));
     assert!(smet.summary.get("model").is_none(), "smet must not emit soso model metadata");
     let _ = std::fs::remove_dir_all(&out);
 }

@@ -337,6 +337,115 @@ pub fn lifts(map: &CacheFile, object_datum: u32) -> Vec<Value> {
     out
 }
 
+/// Extract solid (non-phantom) `phmo` triangles in object space (`[x, y, z, ...]`)
+/// from a Gen 4 object's capsules, boxes, and polyhedra.
+pub fn solid_triangles(map: &CacheFile, object_datum: u32) -> Vec<f32> {
+    let Some(obj_off) = map.tag_offset(object_datum) else {
+        return Vec::new();
+    };
+    let Some((hlmt_grp, hlmt_datum)) = map.tagref(obj_off.saturating_add(0x64)) else {
+        return Vec::new();
+    };
+    if hlmt_grp != Group::new(b"hlmt") {
+        return Vec::new();
+    }
+    let Some(hlmt_off) = map.tag_offset(hlmt_datum) else {
+        return Vec::new();
+    };
+    let Some((phmo_grp, phmo_datum)) = map.tagref(hlmt_off.saturating_add(0x30)) else {
+        return Vec::new();
+    };
+    if phmo_grp != Group::new(b"phmo") {
+        return Vec::new();
+    }
+    let Some(phmo_off) = map.tag_offset(phmo_datum) else {
+        return Vec::new();
+    };
+    let (mat_n, mat_at) = map.block_checked(phmo_off.saturating_add(0x68), 0x10).unwrap_or((0, 0));
+    let is_solid = |mat: i16| {
+        if mat < 0 {
+            return true;
+        }
+        let mi = mat as usize;
+        mi < mat_n && i16_at(&map.data, mat_at + mi * 0x10 + 0x0C).unwrap_or(-1) < 0
+    };
+    let mut out = Vec::new();
+    if let Some((cap_n, cap_at)) = map.block_checked(phmo_off.saturating_add(0x8C), 0x70) {
+        for i in 0..cap_n {
+            let c = cap_at + i * 0x70;
+            if !is_solid(i16_at(&map.data, c + 0x04).unwrap_or(-1)) {
+                continue;
+            }
+            let Some(r) = f32_at(&map.data, c + 0x40).filter(|x| x.is_finite() && *x > 0.0) else { continue };
+            let Some(a) = vec3_at(&map.data, c + 0x50) else { continue };
+            let Some(b) = vec3_at(&map.data, c + 0x60) else { continue };
+            let planes = crate::h2::phantom::capsule_box_planes(a, b, r);
+            for v in crate::h2::phantom::hull_triangles(&planes) {
+                out.extend_from_slice(&v);
+            }
+        }
+    }
+    if let Some((box_n, box_at)) = map.block_checked(phmo_off.saturating_add(0x98), 0xE0) {
+        for i in 0..box_n {
+            let b = box_at + i * 0xE0;
+            if !is_solid(i16_at(&map.data, b + 0x04).unwrap_or(-1)) {
+                continue;
+            }
+            let Some(half) = vec3_at(&map.data, b + 0x50) else { continue };
+            if half.iter().any(|&h| h <= 0.0) {
+                continue;
+            }
+            let Some(centre) = vec3_at(&map.data, b + 0xD0) else { continue };
+            let (Some(r0), Some(r1), Some(r2)) = (
+                vec3_at(&map.data, b + 0xA0),
+                vec3_at(&map.data, b + 0xB0),
+                vec3_at(&map.data, b + 0xC0),
+            ) else { continue };
+            let planes = crate::h2::phantom::box_planes(half, centre, [r0, r1, r2]);
+            for v in crate::h2::phantom::hull_triangles(&planes) {
+                out.extend_from_slice(&v);
+            }
+        }
+    }
+    if let (Some((poly_n, poly_at)), Some((plane_n, plane_at))) = (
+        map.block_checked(phmo_off.saturating_add(0xB0), 0xA0),
+        map.block_checked(phmo_off.saturating_add(0xC8), 0x10),
+    ) {
+        let mut cursor = 0usize;
+        for i in 0..poly_n {
+            let p = poly_at + i * 0xA0;
+            let cnt = u32_at(&map.data, p + 0x90).unwrap_or(0) as usize;
+            let first = cursor;
+            cursor = cursor.saturating_add(cnt);
+            let mat = i16_at(&map.data, p + 0x04).unwrap_or(-1);
+            if !is_solid(mat) || cnt < 4 || cursor > plane_n {
+                continue;
+            }
+            let mut planes = Vec::with_capacity(cnt);
+            let mut ok = true;
+            for pi in first..cursor {
+                let pe = plane_at + pi * 0x10;
+                let (Some(a), Some(b), Some(c), Some(d)) = (
+                    f32_at(&map.data, pe),
+                    f32_at(&map.data, pe + 4),
+                    f32_at(&map.data, pe + 8),
+                    f32_at(&map.data, pe + 12),
+                ) else {
+                    ok = false;
+                    break;
+                };
+                planes.push([clean_f32(a), clean_f32(b), clean_f32(c), clean_f32(d)]);
+            }
+            if ok {
+                for v in crate::h2::phantom::hull_triangles(&planes) {
+                    out.extend_from_slice(&v);
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,5 +646,34 @@ mod tests {
             assert_eq!(p["phmo"], "objects\\mancannon_phmo");
             assert_eq!(p["shape"]["planes"].as_array().unwrap().len(), 4);
         }
+    }
+
+    #[test]
+    fn gen4_solid_triangles_extracts_solid_boxes_and_skips_phantom_hulls() {
+        let (mut map, bloc_datum) = build_synth_gen4_phantom_map(4);
+        let obj_off = map.tag_offset(bloc_datum).unwrap();
+        let (_, hlmt_d) = map.tagref(obj_off + 0x64).unwrap();
+        let hlmt_off = map.tag_offset(hlmt_d).unwrap();
+        let (_, phmo_d) = map.tagref(hlmt_off + 0x30).unwrap();
+        let phmo_off = map.tag_offset(phmo_d).unwrap();
+        assert!(solid_triangles(&map, bloc_datum).is_empty());
+
+        // Place solid box inside the allocated 0x4000 tag block at +0x3000.
+        let pbase: u64 = 0x1_8000_0000 - 0x4000;
+        let tag_off = crate::h4::HEADER_SIZE + 0x1000;
+        let box_off = tag_off + 0x3000;
+        put_i16(&mut map.data, box_off + 0x04, -1);
+        put_f32(&mut map.data, box_off + 0x50, 1.0);
+        put_f32(&mut map.data, box_off + 0x54, 1.0);
+        put_f32(&mut map.data, box_off + 0x58, 1.0);
+        put_f32(&mut map.data, box_off + 0xA0, 1.0);
+        put_f32(&mut map.data, box_off + 0xB4, 1.0);
+        put_f32(&mut map.data, box_off + 0xC8, 1.0);
+        let ptr = (((box_off - tag_off) as u64 + pbase) >> 2) as u32;
+        put_block(&mut map.data, phmo_off + 0x98, 1, ptr);
+
+        let tris = solid_triangles(&map, bloc_datum);
+        assert_eq!(tris.len(), 108);
+        assert!(tris.iter().all(|v| v.is_finite()));
     }
 }
