@@ -29,7 +29,10 @@ from authored_decor import PINE_OPTIMIZED, PINE_SAPLING, PWR_MATURE_PINE, PWR_MA
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 PAKS = os.environ.get("HCE_PAKS", "C:/Program Files (x86)/Steam/steamapps/common/Halo Campaign Evolved/Meteorite/Content/Paks")
-MJOLNIR = os.environ.get("MJOLNIR_DEBUG", os.path.join(REPO, "target", "debug", "mjolnir.exe"))
+_DEFAULT_MJOLNIR = os.path.join(REPO, "target", "release", "mjolnir.exe")
+if not os.path.isfile(_DEFAULT_MJOLNIR):
+    _DEFAULT_MJOLNIR = os.path.join(REPO, "target", "debug", "mjolnir.exe")
+MJOLNIR = os.environ.get("MJOLNIR_DEBUG") or os.environ.get("MJOLNIR") or _DEFAULT_MJOLNIR
 WU = 304.8  # cm per CE world unit (3.048 m)
 HULL_POINTS = int(os.environ.get("B30_HULL_POINTS", 48))
 # What collides, by mesh path: (substring, game material). Leaves, ferns,

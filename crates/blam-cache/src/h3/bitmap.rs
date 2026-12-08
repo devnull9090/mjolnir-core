@@ -184,10 +184,17 @@ fn four_colour(data: &[u8]) -> Vec<u8> {
 /// A DXGI format's short name, for reports.
 pub fn dxgi_name(dxgi: u32) -> &'static str {
     match dxgi {
+        2 => "rgba32f",
         10 => "rgba16f",
+        11 => "rgba16",
+        13 => "rgba16_snorm",
+        24 => "r10g10b10a2",
         28 | 29 => "rgba8",
+        31 => "rgba8_snorm",
+        35 => "r16g16",
         49 => "r8g8",
         51 => "r8g8_snorm",
+        54 => "r16f",
         56 => "r16",
         61 => "r8",
         65 => "a8",
@@ -211,6 +218,11 @@ pub fn dxgi_name(dxgi: u32) -> &'static str {
 
 fn is_srgb(dxgi: u32) -> bool {
     matches!(dxgi, 29 | 72 | 75 | 78 | 91 | 93 | 99)
+}
+
+/// Whether `h3::bitmap` decodes this DXGI format id.
+pub fn is_supported_dxgi(dxgi: u32) -> bool {
+    level_bytes(dxgi, 4, 4).is_some()
 }
 
 /// Bytes of one level of a format, or `None` for a format not decoded.
@@ -399,6 +411,28 @@ pub fn describe(cache: &mut Cache, datum: u32, image: usize) -> Result<Descripti
     let index = resource_index(cache, datum, image)?;
     let view = cache.resource(index)?;
     Ok(description(&view)?.0)
+}
+
+/// Header-only description of image `image` of `bitm` tag `datum`, reading
+/// only the uncompressed `zone` control struct (no page I/O or DEFLATE).
+pub fn describe_header(cache: &Cache, datum: u32, image: usize) -> Result<Description, Error> {
+    let index = resource_index(cache, datum, image)?;
+    let view = cache.resource_control(index)?;
+    let def = view
+        .root()
+        .and_then(|r| r.pointer(0))
+        .filter(|d| d.bytes(0, 0x38).len() == 0x38)
+        .ok_or_else(|| Error::Format("the texture resource has no description".into()))?;
+    Ok(Description {
+        width: def.u16(0x28) as u32,
+        height: def.u16(0x2A) as u32,
+        depth: def.u8(0x2C) as u32,
+        levels: def.u8(0x2D) as u32,
+        kind: def.u8(0x2E),
+        dxgi: def.u32(0x30),
+        primary_bytes: def.u32(0) as usize,
+        secondary_bytes: def.u32(0x14) as usize,
+    })
 }
 
 fn resource_index(cache: &Cache, datum: u32, image: usize) -> Result<usize, Error> {
@@ -730,5 +764,120 @@ mod tests {
         assert_eq!(half(0x3C00), 1.0);
         assert_eq!(half(0x0000), 0.0);
         assert_eq!(half(0xC000), -2.0);
+    }
+
+    #[test]
+    fn describe_header_reads_control_without_pages_and_handles_edge_cases() {
+        use std::collections::HashMap;
+        use std::path::PathBuf;
+        use crate::h3::cache::{CacheFile, Resource, TagEntry, HEADER_SIZE};
+
+        // Construct a minimal synthetic Halo 3 CacheFile holding 1 bitm tag + 2 resources
+        // (resource 0: valid 0x38 descriptor; resource 1: truncated 0x10 descriptor).
+        let mut data = vec![0u8; HEADER_SIZE + 0x400];
+        data[0..4].copy_from_slice(b"daeh");
+        data[4..8].copy_from_slice(&13u32.to_le_bytes());
+        data[0x0C] = 2; // Halo 3
+        // Put tag section + bitm tag at HEADER_SIZE + 0x00, control blob at HEADER_SIZE + 0x200.
+        let tag_off = HEADER_SIZE;
+        let bitm_images_off = HEADER_SIZE + 0x100;
+        let bitm_hw_off = HEADER_SIZE + 0x180;
+        let ctrl_base = HEADER_SIZE + 0x200;
+
+        // Tag virtual addressing: virtual_base = 0, tag_section = 0, tag pointers stored >> 2.
+        // bitm + 0x60: images block (count=2, stride=0x38, ptr=bitm_images_off >> 2)
+        data[tag_off + 0x60..tag_off + 0x64].copy_from_slice(&2u32.to_le_bytes());
+        data[tag_off + 0x64..tag_off + 0x68].copy_from_slice(&((bitm_images_off >> 2) as u32).to_le_bytes());
+        // bitm + 0x8C: hardware resources block (count=2, stride=8, ptr=bitm_hw_off >> 2)
+        data[tag_off + 0x8C..tag_off + 0x90].copy_from_slice(&2u32.to_le_bytes());
+        data[tag_off + 0x90..tag_off + 0x94].copy_from_slice(&((bitm_hw_off >> 2) as u32).to_le_bytes());
+        // Two 0x38-byte image entries
+        for i in 0..2 {
+            let e = bitm_images_off + i * 0x38;
+            data[e..e + 4].copy_from_slice(b"mtib");
+            data[e + 4..e + 6].copy_from_slice(&256u16.to_le_bytes());
+            data[e + 6..e + 8].copy_from_slice(&128u16.to_le_bytes());
+        }
+        // Two 8-byte hardware resource handles (resource 0 and resource 1)
+        data[bitm_hw_off..bitm_hw_off + 4].copy_from_slice(&0u32.to_le_bytes());
+        data[bitm_hw_off + 8..bitm_hw_off + 12].copy_from_slice(&1u32.to_le_bytes());
+
+        // Control blob for resource 0 (offset 0, size 0x48):
+        // root struct at control+0 has pointer fixup at 0 -> control+0x10 (Area::Control = 1 << 29 = 0x2000_0000).
+        let d0 = ctrl_base + 0x10;
+        data[d0..d0 + 4].copy_from_slice(&4096u32.to_le_bytes()); // primary_bytes
+        data[d0 + 0x14..d0 + 0x18].copy_from_slice(&16384u32.to_le_bytes()); // secondary_bytes
+        data[d0 + 0x28..d0 + 0x2A].copy_from_slice(&512u16.to_le_bytes()); // width
+        data[d0 + 0x2A..d0 + 0x2C].copy_from_slice(&256u16.to_le_bytes()); // height
+        data[d0 + 0x2C] = 1; // depth
+        data[d0 + 0x2D] = 9; // levels
+        data[d0 + 0x2E] = 2; // kind (cube)
+        data[d0 + 0x30..d0 + 0x34].copy_from_slice(&78u32.to_le_bytes()); // DXGI BC3_SRGB
+
+        let total_len = data.len() as u32;
+        let mut file = CacheFile::from_image(PathBuf::from("test.map"), data).unwrap();
+        file.tag_section = 0;
+        file.tag_section_size = total_len;
+        file.virtual_base = 0;
+        file.set_test_control(ctrl_base, 0x100);
+        file.tags.push(TagEntry {
+            group: Group::new(b"bitm"),
+            datum: 0x0001_0000,
+            offset: Some(tag_off),
+            name: "test\\tex".into(),
+        });
+        file.resources.push(Resource {
+            owner: Some(0x0001_0000),
+            owner_group: Group::new(b"bitm"),
+            kind: Some(0),
+            control_offset: 0,
+            control_size: 0x48,
+            flags: 0,
+            segment: Some(0), // segment missing -> proves describe_header never touches pages!
+            root: 0x2000_0000,
+            fixups: vec![(0, 0x2000_0010)],
+            interops: Vec::new(),
+        });
+        file.resources.push(Resource {
+            owner: Some(0x0001_0000),
+            owner_group: Group::new(b"bitm"),
+            kind: Some(0),
+            control_offset: 0x60,
+            control_size: 0x10, // truncated (< 0x38)
+            flags: 0,
+            segment: None,
+            root: 0x2000_0000,
+            fixups: vec![(0, 0x2000_0004)],
+            interops: Vec::new(),
+        });
+        // Verify overflow safety on control() directly via a resource with u32::MAX offset.
+        let oob_res = Resource {
+            owner: None,
+            owner_group: Group::new(b"bitm"),
+            kind: None,
+            control_offset: u32::MAX,
+            control_size: 16,
+            flags: 0,
+            segment: None,
+            root: 0,
+            fixups: Vec::new(),
+            interops: Vec::new(),
+        };
+        assert!(file.control(&oob_res).is_empty());
+
+        let cache = Cache {
+            map: file,
+            dir: PathBuf::new(),
+            shared: HashMap::new(),
+            recent: Vec::new(),
+        };
+        // End-to-end describe_header on valid resource 0 (zero page I/O even with segment: Some(0)).
+        let desc = describe_header(&cache, 0x0001_0000, 0).unwrap();
+        assert_eq!((desc.width, desc.height, desc.depth, desc.levels, desc.kind, desc.dxgi), (512, 256, 1, 9, 2, 78));
+        assert_eq!((desc.primary_bytes, desc.secondary_bytes), (4096, 16384));
+        // Resource 1 has truncated control data -> describe_header must error cleanly.
+        assert!(describe_header(&cache, 0x0001_0000, 1).is_err());
+        // Out-of-range resource index must error cleanly.
+        assert!(cache.resource_control(99).is_err());
     }
 }

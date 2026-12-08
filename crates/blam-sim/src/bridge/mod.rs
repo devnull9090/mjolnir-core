@@ -6,6 +6,7 @@
 
 pub mod commands;
 pub mod host;
+pub mod live_sync;
 pub mod rvas;
 pub mod shell;
 

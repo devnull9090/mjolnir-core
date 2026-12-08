@@ -31,15 +31,17 @@ pub use games::{
 pub use legacy::{from_legacy_staging, write_stage_ir};
 pub use materials::{
     derive_pbr_hints, roughness_from_phong_power, AlphaMode, ClassicShaderProjection, DetailStackIr,
-    H3TwoLobePhongIr, LumenSurfacePolicy, MaterialClass, MaterialIr, ParallaxIr, ReflectionIr,
-    SelfIllumIr, TerrainBlendIr, TerrainLayerIr, TextureRef, Ue5BlendMode, Ue5PbrHints,
-    WaterClassicIr, WaterFluxSpec,
+    Gen4MaterialIr, H3TwoLobePhongIr, LumenSurfacePolicy, MaterialClass, MaterialIr, ParallaxIr,
+    ReachGlassHoloIr, ReflectionIr, SelfIllumIr, TerrainBlendIr, TerrainLayerIr, TextureRef,
+    Ue5BlendMode, Ue5PbrHints, WaterClassicIr, WaterFluxSpec,
 };
 pub use scene::{
-    AnimationAndDeviceIr, AnimationClipHintIr, AudioSummaryIr, BspIr, CoordinateContract,
+    AiSquadSummaryIr, AnimationAndDeviceIr, AnimationClipHintIr, AnimationNodeMapIr,
+    AtmosphereExtIr, AudioSummaryIr, BspClusterIr, BspIr, CinematicSummaryIr, CoordinateContract,
     DecalSummaryIr, FogIr, FogKind, LightingIr, LightmapEncoding, LumenBridgeHints,
-    LumenLightHintIr, ModelIr, PcgScatterHint, PhysicsHintIr, PlacementSummaryIr, SkyIr, SunIr,
-    WorldBounds,
+    LumenLightHintIr, ModelIr, MpObjectFilterIr, PcgScatterHint, PhysicsHintIr,
+    PlacementSummaryIr, ScriptSummaryIr, SkyIr, SoftCeilingIr, SunIr, SurfaceMaterialHintIr,
+    TriggerVolumeIr, VfxEmitterHintIr, WorldBounds, ZoneSetIr,
 };
 pub use validate::{validate_ir, validate_staging_dir, Diagnostic, Severity, ValidationReport};
 
@@ -94,5 +96,25 @@ pub struct StagedLevelIr {
     pub lumen_lights: Vec<LumenLightHintIr>,
     #[serde(default)]
     pub animation_clips: Vec<AnimationClipHintIr>,
+    #[serde(default)]
+    pub trigger_volumes: Vec<TriggerVolumeIr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surface_materials: Vec<SurfaceMaterialHintIr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub soft_ceilings: Vec<SoftCeilingIr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mp_object_filters: Vec<MpObjectFilterIr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation_node_maps: Vec<AnimationNodeMapIr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_squads: Vec<AiSquadSummaryIr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vfx_emitters: Vec<VfxEmitterHintIr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zone_sets: Vec<ZoneSetIr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scripts: Option<ScriptSummaryIr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cinematics: Option<CinematicSummaryIr>,
     pub notes: Vec<String>,
 }

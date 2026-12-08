@@ -818,6 +818,7 @@ fn validator_catches_cross_game_regressions() {
 
     let mut nan_classic = bad_ir.materials["bad_cube"].classic.clone();
     nan_classic.h3_lighting = Some(blam_cache::ir::H3TwoLobePhongIr {
+        roughness: Some(f32::NAN),
         normal_power: f32::NAN,
         glancing_power: f32::NAN,
         normal_tint: [1.0; 3],
@@ -1117,4 +1118,100 @@ fn optional_live_h3_valhalla_emits_per_layer_terrain_bumps() {
     );
     let rep = validate_staging_dir(tmp.path());
     assert!(rep.is_ok(true), "{:?}", rep.diagnostics);
+}
+
+#[test]
+fn reach_glass_holo_and_animation_node_map_flags_roundtrip_into_ir() {
+    use blam_cache::ir::{write_stage_ir, LumenSurfacePolicy, MaterialClass};
+
+    let tmp = TempDir::new("reach_ir_classes");
+    let d = tmp.path();
+    std::fs::create_dir_all(d.join("textures")).unwrap();
+    std::fs::create_dir_all(d.join("bsp")).unwrap();
+    write_json(
+        &d.join("manifest.json"),
+        &json!({
+            "source": "reach_mcc",
+            "game": "reach",
+            "map_name": "20_sword_slayer",
+            "map_type": "Multiplayer",
+            "units": "meters",
+            "world_unit_meters": 3.048,
+            "gltf_up_axis": "Y",
+            "bsps": [{"tag_path": "levels\\sword", "gltf": "bsp/bsp_0.gltf"}],
+            "models": [],
+            "animation_graphs": [{
+                "tag_path": "objects\\gate\\gate",
+                "engine": "halo3",
+                "node_count": 3,
+                "animation_count": 1,
+                "frame_event_count": 2,
+                "codecs": [1, 4],
+                "has_rigid_node_skin": true,
+                "has_per_mesh_node_map": true,
+            }],
+        }),
+    );
+    write_json(
+        &d.join("materials.json"),
+        &json!({
+            "swd_glass": {
+                "tag_path": "levels\\sword\\shaders\\atrium_glass",
+                "shader_class": "schi",
+                "alpha_mode": "BLEND",
+                "double_sided": true,
+                "base_map": "glass.png",
+                "shader": {
+                    "shader_class": "schi",
+                    "shader_flags": 2,
+                    "reach_group": "rmgl",
+                    "base_map": "glass.png",
+                    "reach_glass_holo": {
+                        "kind": "glass",
+                        "tint": [0.5, 0.7, 0.9, 1.0],
+                        "refraction_scale": 0.04,
+                        "fresnel_power": 3.0,
+                        "scanline_speed": 0.0,
+                        "emissive_intensity": 1.0,
+                        "overlay_map": "glass_ov.png",
+                        "mask_map": "glass_mk.png"
+                    }
+                }
+            },
+            "swd_holo": {
+                "tag_path": "levels\\sword\\shaders\\floor_holo",
+                "shader_class": "schi",
+                "alpha_mode": "BLEND",
+                "double_sided": true,
+                "base_map": "holo.png",
+                "shader": {
+                    "shader_class": "schi",
+                    "shader_flags": 0,
+                    "reach_group": "rmhg",
+                    "base_map": "holo.png",
+                    "reach_glass_holo": {
+                        "kind": "hologram",
+                        "tint": [0.2, 0.6, 1.0, 1.0],
+                        "refraction_scale": 0.0,
+                        "fresnel_power": 2.0,
+                        "scanline_speed": 1.5,
+                        "emissive_intensity": 6.0,
+                        "overlay_map": "scanline.png"
+                    }
+                }
+            }
+        }),
+    );
+    write_json(&d.join("placement.json"), &json!({ "entries": [], "player_starts": [], "netgame_flags": [] }));
+    let ir = write_stage_ir(d).unwrap();
+    let g = &ir.materials["swd_glass"];
+    assert_eq!(g.class, MaterialClass::Glass);
+    assert_eq!(g.pbr.recommended_master, "/Game/MJOLNIR/CE/M_CE_ReachGlass");
+    assert_eq!(g.pbr.lumen_policy, LumenSurfacePolicy::ExcludeFromSurfaceCache);
+    let h = &ir.materials["swd_holo"];
+    assert_eq!(h.class, MaterialClass::Hologram);
+    assert_eq!(h.pbr.lumen_policy, LumenSurfacePolicy::EmissiveCard);
+    assert_eq!(ir.animation_node_maps.len(), 1);
+    assert!(ir.animation_node_maps[0].has_rigid_node_skin);
+    assert!(ir.animation_node_maps[0].has_per_mesh_node_map);
 }

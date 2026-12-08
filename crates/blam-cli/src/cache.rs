@@ -5,9 +5,9 @@
 //!
 //! The pipeline branches on `cache info --field stager`: `halo2ue` for the
 //! classic Halo 1 PC/CE/Xbox builds (HalcyonRing's exporter, unchanged),
-//! `blam-cache` for MCC's Halo 1, Halo 2, and Halo 3 (`cache stage`). Every
-//! other game is identified and its verified header layout and capabilities
-//! can be inspected via `cache inspect`.
+//! `blam-cache` for MCC Halo 1, Halo 2, Halo 3, Halo: Reach, Halo 4, and H2A MP
+//! (`cache stage`). Every other game is identified and its verified header
+//! layout and capabilities can be inspected via `cache inspect`.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -60,9 +60,9 @@ pub enum CacheCommand {
         #[arg(long)]
         all: bool,
     },
-    /// Stage an MCC Halo 1, Halo 2, or Halo 3 map for conversion: collision,
-    /// render geometry, materials, textures, placements, and typed `stage_ir.json`
-    /// (docs/ce_map_conversion.md, docs/h2_map_conversion.md, docs/h3_map_conversion.md, docs/mcc_engine_deltas.md).
+    /// Stage an MCC Halo 1, Halo 2, Halo 3, Halo: Reach, Halo 4, or H2A MP map
+    /// for conversion: collision, render geometry, materials, textures,
+    /// placements, and typed `stage_ir.json`.
     Stage {
         /// The scenario `.map` (`halo1/maps/bloodgulch.map`, `halo2/h2_maps_win64_dx11/lockout.map`, or `halo3/maps/guardian.map`).
         map: PathBuf,
@@ -99,6 +99,19 @@ pub enum CacheCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Audit all `.map` files under a directory (e.g. Steam MCC root) across
+    /// Halo 1, Halo 2, Halo 3, Halo: Reach, Halo 4, and H2A MP to inventory
+    /// bitmap formats, shader options/templates, and subsystem coverage.
+    Census {
+        /// Directory tree or single `.map` file to scan.
+        path: PathBuf,
+        /// Limit deep audit to one game slug (`halo1`, `halo2`, `halo3`, `haloreach`, `halo4`, `halo2a`).
+        #[arg(long)]
+        game: Option<String>,
+        /// Print structured report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub fn run(a: CacheArgs) -> Result<()> {
@@ -108,6 +121,7 @@ pub fn run(a: CacheArgs) -> Result<()> {
         CacheCommand::Stage { map, out, resources, replace } => stage(&map, &out, resources.as_deref(), replace),
         CacheCommand::Inspect { path, json } => inspect(&path, json),
         CacheCommand::Validate { dir, strict, json } => validate(&dir, strict, json),
+        CacheCommand::Census { path, game, json } => census(&path, game.as_deref(), json),
     }
 }
 
@@ -286,14 +300,30 @@ fn is_cache_staging(dir: &Path) -> bool {
     std::fs::read(dir.join("manifest.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .is_some_and(|m| matches!(m["source"].as_str(), Some("halo1_mcc" | "halo1_classic" | "halo2_mcc" | "halo3_mcc")))
+        .is_some_and(|m| {
+            matches!(
+                m["source"].as_str(),
+                Some(
+                    "halo1_mcc"
+                        | "halo1_classic"
+                        | "halo2_mcc"
+                        | "halo3_mcc"
+                        | "haloreach_mcc"
+                        | "halo4_mcc"
+                        | "halo2a_mcc"
+                )
+            )
+        })
 }
 
 fn stage(map: &Path, out: &Path, resources: Option<&Path>, replace: bool) -> Result<()> {
     let id = identify(map)?;
     let is_h1 = id.game == detect::Game::Halo1;
     let is_h3 = (id.game, id.build) == (detect::Game::Halo3, detect::Build::Mcc);
-    if !is_h1 && !is_h3 {
+    let is_reach = (id.game, id.build) == (detect::Game::HaloReach, detect::Build::Mcc);
+    let is_h4 = matches!(id.game, detect::Game::Halo4 | detect::Game::Halo2Anniversary)
+        && id.build == detect::Build::Mcc;
+    if !is_h1 && !is_h3 && !is_reach && !is_h4 {
         require_h2_mcc(map)?;
     }
     if out.exists() {
@@ -318,6 +348,16 @@ fn stage(map: &Path, out: &Path, resources: Option<&Path>, replace: bool) -> Res
     } else if is_h3 {
         let mut cache = blam_cache::h3::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
         let s = blam_cache::h3::stage::stage(&mut cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
+        println!("staged {} -> {}", cache.map.scenario, out.display());
+        s
+    } else if is_reach {
+        let mut cache = blam_cache::reach::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let s = blam_cache::reach::stage::stage(&mut cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
+        println!("staged {} -> {}", cache.map.scenario, out.display());
+        s
+    } else if is_h4 {
+        let mut cache = blam_cache::h4::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let s = blam_cache::h4::stage::stage(&mut cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
         println!("staged {} -> {}", cache.map.scenario, out.display());
         s
     } else {
@@ -594,6 +634,56 @@ fn validate(dir: &Path, strict: bool, as_json: bool) -> Result<()> {
             report.warning_count,
             if strict { ", --strict" } else { "" }
         );
+    }
+    Ok(())
+}
+
+fn census(path: &Path, game: Option<&str>, as_json: bool) -> Result<()> {
+    let report = blam_cache::census::run_census(path, game)?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    println!(
+        "MCC census for {}: {} file(s) seen, {} resource-only skipped, {} unreadable, {} unidentified",
+        report.root,
+        report.total_files_seen,
+        report.skipped_resource_maps,
+        report.unreadable_files.len(),
+        report.unidentified_maps.len()
+    );
+    for (slug, gc) in &report.games {
+        println!(
+            "\n=== {slug} === ({} map(s) scanned, {} failed, {} bitm tags / {} submaps, {} uninspected)",
+            gc.maps_scanned,
+            gc.maps_failed.len(),
+            gc.bitmap_tags,
+            gc.bitmap_submaps,
+            gc.bitmap_submaps_uninspected
+        );
+        if !gc.maps_failed.is_empty() {
+            println!("  FAILED MAPS ({}):", gc.maps_failed.len());
+            for m in gc.maps_failed.iter().take(5) {
+                println!("    {m}");
+            }
+        }
+        println!("  bitmap kinds:   {:?}", gc.bitmap_kinds);
+        println!("  bitmap formats: {:?}", gc.bitmap_formats);
+        if gc.unsupported_bitmap_formats.is_empty() {
+            println!("  UNSUPPORTED BITMAPS: 0 (100% of inspected!)");
+        } else {
+            println!("  UNSUPPORTED BITMAPS: {:?}", gc.unsupported_bitmap_formats);
+        }
+        println!("  shader groups:  {:?}", gc.shader_groups);
+        if !gc.approximated_or_unhandled_shaders.is_empty() {
+            let mut top: Vec<(&String, &usize)> = gc.approximated_or_unhandled_shaders.iter().collect();
+            top.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+            println!("  APPROXIMATED / UNHANDLED SHADERS ({} distinct):", top.len());
+            for (k, v) in top.iter().take(25) {
+                println!("    {v:>6}  {k}");
+            }
+        }
+        println!("  subsystem tags: {:?}", gc.subsystem_tags);
     }
     Ok(())
 }

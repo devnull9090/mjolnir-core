@@ -394,7 +394,7 @@ impl EngineProfile {
                 supports_world_scale_sky: true,
                 supports_jmad_codecs: true,
                 supports_play_zone_resources: true,
-                staging_status: StagingStatus::NativeReaderOnly,
+                staging_status: StagingStatus::NativeBlamCache,
             },
             Self::Halo4Mcc | Self::Halo2AnniversaryMcc => GameCapabilities {
                 shader_family: ShaderFamily::UnifiedMaterial,
@@ -410,7 +410,7 @@ impl EngineProfile {
                 supports_world_scale_sky: true,
                 supports_jmad_codecs: true,
                 supports_play_zone_resources: true,
-                staging_status: StagingStatus::NativeReaderOnly,
+                staging_status: StagingStatus::NativeBlamCache,
             },
         }
     }

@@ -21,12 +21,14 @@ pub use cinematics::{
 };
 pub use collision::{Aabb, CollisionTriangle, CollisionWorld, RayHit};
 pub use devices::{
-    DeviceGroup, DeviceGroupTable, DeviceState, DEVICE_GROUP_DATUM_SIZE, DEVICE_GROUP_FLAG_CHANGED,
-    DEVICE_GROUP_FLAG_CHANGE_ONLY_ONCE, DEVICE_GROUP_MAX_COUNT, DEVICE_GROUP_TLS_OFFSET,
+    DeviceGroup, DeviceGroupTable, DeviceState, MachineMotionState, DEVICE_GROUP_DATUM_SIZE,
+    DEVICE_GROUP_FLAG_CHANGED, DEVICE_GROUP_FLAG_CHANGE_ONLY_ONCE, DEVICE_GROUP_MAX_COUNT,
+    DEVICE_GROUP_TLS_OFFSET,
 };
 pub use volumes::{
-    aabb_contains_point, KillVolumeBitset, SoftCeilingBitset, TriggerVolume, TriggerVolumePrism,
-    TriggerVolumeShape, KILL_VOLUME_DIRTY_MASK, KILL_VOLUME_TLS_OFFSET, SOFT_CEILING_DIRTY_MASK,
+    aabb_contains_point, KillVolumeBitset, PhantomLiftShape, PhantomLiftZone, SoftCeilingBarrier,
+    SoftCeilingBitset, SoftCeilingKind, TriggerVolume, TriggerVolumePrism, TriggerVolumeShape,
+    KILL_VOLUME_DIRTY_MASK, KILL_VOLUME_TLS_OFFSET, SOFT_CEILING_DIRTY_MASK,
     SOFT_CEILING_TLS_OFFSET, TRIGGER_VOLUME_PRISM_STRIDE, TRIGGER_VOLUME_SCALE_EPS_NEG,
     TRIGGER_VOLUME_SCALE_EPS_POS, TRIGGER_VOLUME_TAG_STRIDE,
 };

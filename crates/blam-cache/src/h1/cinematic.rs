@@ -1,0 +1,167 @@
+//! Halo 1 (Classic PC/CE and MCC v13) cutscene flags, camera points,
+//! recorded animations, and cinematic lighting extraction.
+//!
+//! - `scnr + 0x4cc`: `recorded_animations` (stride `0x40`: `char[32] name`,
+//!   `u8 version @ +0x20`, `tag_data raw_data @ +0x2C`).
+//! - `scnr + 0x4f0`: `cutscene_flags` (stride `0x5C`: `char[32] name @ +0x04`,
+//!   `[f32; 3] pos @ +0x24`, `[f32; 2] facing @ +0x30`).
+//! - `scnr + 0x4fc`: `cutscene_camera_points` (stride `0x68`: `char[32] name @ +0x04`,
+//!   `[f32; 3] pos @ +0x24`, `[f32; 3] orientation @ +0x30`, `f32 fov @ +0x3C`).
+
+use serde::{Deserialize, Serialize};
+
+use crate::h1::cache::CacheFile;
+use crate::h1::scenario_ai::{clean_f32, clean_vec3};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CutsceneFlag {
+    pub index: usize,
+    pub name: String,
+    pub position: [f32; 3],
+    pub facing_rad: [f32; 2],
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CutsceneCameraPoint {
+    pub index: usize,
+    pub name: String,
+    pub flags: u16,
+    pub point_type: u16,
+    pub position: [f32; 3],
+    pub orientation_rad: [f32; 3],
+    pub forward: [f32; 3],
+    pub up: [f32; 3],
+    pub fov_deg: f32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RecordedAnimation {
+    pub index: usize,
+    pub name: String,
+    pub version: u8,
+    pub length_ticks: u32,
+    pub byte_length: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CinematicLightingRef {
+    pub index: usize,
+    pub group: String,
+    pub tag_path: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CinematicDump {
+    pub engine: String,
+    pub map_name: String,
+    pub flags: Vec<CutsceneFlag>,
+    pub camera_points: Vec<CutsceneCameraPoint>,
+    pub recorded_animations: Vec<RecordedAnimation>,
+    pub lighting_refs: Vec<CinematicLightingRef>,
+}
+
+/// Convert Blam `(yaw, pitch, roll)` radians into orthonormal `(forward, up)` vectors.
+pub(crate) fn euler_to_basis(yaw: f32, pitch: f32, roll: f32) -> ([f32; 3], [f32; 3]) {
+    let (y, p, r) = (clean_f32(yaw), clean_f32(pitch), clean_f32(roll));
+    let (sy, cy) = y.sin_cos();
+    let (sp, cp) = p.sin_cos();
+    let (sr, cr) = r.sin_cos();
+    let forward = clean_vec3([cp * cy, cp * sy, -sp]);
+    let right = [-sy * cr + cy * sp * sr, cy * cr + sy * sp * sr, cp * sr];
+    let up = clean_vec3([
+        right[1] * forward[2] - right[2] * forward[1],
+        right[2] * forward[0] - right[0] * forward[2],
+        right[0] * forward[1] - right[1] * forward[0],
+    ]);
+    (forward, up)
+}
+
+/// Normalize camera vertical FOV to degrees (`78.0` default when unset or invalid).
+pub(crate) fn normalize_fov_deg(raw: f32) -> f32 {
+    if !raw.is_finite() || raw <= 0.0 {
+        return 78.0;
+    }
+    if raw <= 3.1 {
+        let deg = raw.to_degrees();
+        if (10.0..=170.0).contains(&deg) {
+            deg
+        } else {
+            78.0
+        }
+    } else if raw <= 170.0 {
+        raw
+    } else {
+        78.0
+    }
+}
+
+/// Extract Halo 1 cutscene flags, camera points, and recorded animations.
+pub fn extract(map: &CacheFile) -> Option<CinematicDump> {
+    let (_, scnr) = map.scenario().ok()?;
+
+    let flags: Vec<CutsceneFlag> = scnr
+        .block(0x4f0, 0x5C)
+        .iter()
+        .enumerate()
+        .map(|(index, f)| CutsceneFlag {
+            index,
+            name: f.cstr(0x04, 32),
+            position: clean_vec3(f.vec3(0x24)),
+            facing_rad: [clean_f32(f.f32(0x30)), clean_f32(f.f32(0x34))],
+        })
+        .collect();
+
+    let camera_points: Vec<CutsceneCameraPoint> = scnr
+        .block(0x4fc, 0x68)
+        .iter()
+        .enumerate()
+        .map(|(index, c)| {
+            let orient = clean_vec3(c.vec3(0x30));
+            let (forward, up) = euler_to_basis(orient[0], orient[1], orient[2]);
+            CutsceneCameraPoint {
+                index,
+                name: c.cstr(0x04, 32),
+                flags: c.u16(0x00),
+                point_type: c.u16(0x02),
+                position: clean_vec3(c.vec3(0x24)),
+                orientation_rad: orient,
+                forward,
+                up,
+                fov_deg: normalize_fov_deg(c.f32(0x3C)),
+            }
+        })
+        .collect();
+
+    let recorded_animations: Vec<RecordedAnimation> = scnr
+        .block(0x4cc, 0x40)
+        .iter()
+        .enumerate()
+        .map(|(index, r)| {
+            let byte_length = r.u32(0x2C) as usize;
+            let version = r.u8(0x20);
+            let length_ticks = (byte_length / 8) as u32;
+            RecordedAnimation {
+                index,
+                name: r.cstr(0x00, 32),
+                version,
+                length_ticks,
+                byte_length,
+            }
+        })
+        .collect();
+
+    let engine = if map.header.is_mcc {
+        "halo1_mcc"
+    } else {
+        "halo1_classic"
+    };
+
+    Some(CinematicDump {
+        engine: engine.to_string(),
+        map_name: map.header.name.clone(),
+        flags,
+        camera_points,
+        recorded_animations,
+        lighting_refs: Vec::new(),
+    })
+}

@@ -17,6 +17,7 @@ pub mod codec;
 pub mod graph;
 pub mod member;
 pub mod resource;
+pub mod retarget;
 pub mod spec;
 
 pub use child::{child, Child};

@@ -92,26 +92,22 @@ enum LiveCommand {
         #[arg(long, value_parser = ["skip", "keep"])]
         map_variant_reset: Option<String>,
     },
-    /// Where the local player in the Master Chief Collection's Halo 3 is
+    /// Where the local player in the Master Chief Collection (Halo 3 or Halo 4) is
     /// looking from (`blam_live::mcc`), as JSON: Halo world units, plus the
-    /// same camera in Unreal centimetres and degrees for FlyCam. With
-    /// `--goto X Y Z` (Halo world units, the camera's) the player's biped is
-    /// moved there first; with `--yaw DEGREES` (Halo's, from +x towards +y)
-    /// it is turned to look level along that heading, and with `--pitch
-    /// DEGREES` tilted up (positive) or down.
+    /// same camera in Unreal centimetres and degrees for FlyCam. Supports
+    /// Halo coordinates (`--goto`, `--yaw`, `--pitch`), Unreal FlyCam
+    /// coordinates (`--ue-pos`, `--ue-yaw`, `--ue-pitch`, `--ue-fov`), and
+    /// Campaign Evolved's saved `MJOLNIRFlyCam` shot files (`--map`,
+    /// `--shots-file`, `--shot`, `--list-shots`, `--save-shot`).
     ///
-    /// With `--hold` the three place a still camera instead, with no HUD and
-    /// no first-person weapon (the biped, drawn from outside, is left where
-    /// it stands); `--release` hands the view back to the
-    /// player. `--fov` sets MCC's field of view setting (degrees) and
-    /// `--vfov` the setting that renders that vertical angle.
+    /// With `--hold` this places a still camera instead, with no HUD and
+    /// no first-person weapon (at the given pose or the player's current
+    /// camera if omitted); `--release` hands the view back.
     ///
-    /// `--hold --fly` then flies the held camera until End is pressed, as
-    /// FlyCam does in our game: while MCC has the focus, WASD move, Space or
-    /// E rise, C or Q sink, Shift is faster and Left Alt slower, ] and [
-    /// change the speed, the mouse (the player's own view) or the arrow keys
-    /// look. F9 prints the pose as a judge view line. The biped is held
-    /// where it stood, so the keys cannot walk it off a ledge.
+    /// `--hold --fly` flies the held camera until End is pressed, matching
+    /// MJOLNIRFlyCam: WASD move, Space/E rise, C/Q sink, Shift fast, Alt slow,
+    /// ] / [ speed, Z/X zoom (R reset FOV), 1-0 / PgDn / PgUp jump saved
+    /// shots, mouse or arrows look, F9 print view, F10 save shot.
     Mcc {
         #[arg(long, num_args = 3, allow_negative_numbers = true, value_names = ["X", "Y", "Z"])]
         goto: Option<Vec<f32>>,
@@ -120,7 +116,43 @@ enum LiveCommand {
         /// Degrees, up positive (after the heading).
         #[arg(long, allow_negative_numbers = true)]
         pitch: Option<f32>,
-        #[arg(long, conflicts_with = "release", requires_all = ["goto", "yaw"])]
+        /// Saved shot number ("1") or name ("overview") from MJOLNIRFlyCam shots JSON.
+        #[arg(long, conflicts_with_all = ["release", "goto", "ue_pos"])]
+        shot: Option<String>,
+        /// Map code for Campaign Evolved saved shots (MJOLNIR_FlyCam_shots_<MAP>.json).
+        #[arg(long)]
+        map: Option<String>,
+        /// Explicit path to a MJOLNIRFlyCam shots JSON file.
+        #[arg(long)]
+        shots_file: Option<PathBuf>,
+        /// Print all saved shots in both Unreal and Halo coordinates without attaching.
+        #[arg(long)]
+        list_shots: bool,
+        /// Save MCC's current view into the Campaign Evolved shots JSON as <REF> (number or name).
+        #[arg(long, conflicts_with = "shot")]
+        save_shot: Option<String>,
+        /// Unreal FlyCam position [x y z] in centimetres.
+        #[arg(long, num_args = 3, allow_negative_numbers = true, value_names = ["X", "Y", "Z"], conflicts_with = "goto")]
+        ue_pos: Option<Vec<f32>>,
+        /// Unreal FlyCam yaw in degrees.
+        #[arg(long, allow_negative_numbers = true, conflicts_with = "yaw")]
+        ue_yaw: Option<f32>,
+        /// Unreal FlyCam pitch in degrees.
+        #[arg(long, allow_negative_numbers = true, conflicts_with = "pitch")]
+        ue_pitch: Option<f32>,
+        /// Unreal horizontal field of view in degrees (converted at `--aspect`).
+        #[arg(long, conflicts_with_all = ["fov", "vfov"])]
+        ue_fov: Option<f32>,
+        /// Viewport aspect ratio used to convert Unreal horizontal FOV <-> MCC vertical FOV.
+        #[arg(long, default_value_t = 16.0 / 9.0)]
+        aspect: f32,
+        /// Optional conversion world-unit delta [dx dy dz] applied during `to_ue` (`sbsp.transform.json`).
+        #[arg(long, num_args = 3, allow_negative_numbers = true, value_names = ["DX", "DY", "DZ"])]
+        delta: Option<Vec<f32>>,
+        /// Optional `*.sbsp.transform.json` file supplying `delta` for Unreal <-> Halo conversion.
+        #[arg(long, conflicts_with = "delta")]
+        transform: Option<PathBuf>,
+        #[arg(long, conflicts_with = "release")]
         hold: bool,
         #[arg(long)]
         release: bool,
@@ -199,13 +231,225 @@ pub fn locate_via_table(
 }
 
 /// World units to Unreal centimetres, as the level converter places a map:
-/// x, -y, z times 304.8 (docs/h3_map_conversion.md).
+/// (x + delta.x, -(y + delta.y), z + delta.z) times 304.8.
 const WU_CM: f32 = 304.8;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct FlyCamShot {
+    n: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    x: f32,
+    y: f32,
+    z: f32,
+    pitch: f32,
+    yaw: f32,
+    roll: f32,
+    fov: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct FlyCamShotsFile {
+    version: u32,
+    map: String,
+    shots: Vec<FlyCamShot>,
+}
+
+impl FlyCamShotsFile {
+    fn empty(map: &str) -> Self {
+        Self {
+            version: 1,
+            map: map.to_string(),
+            shots: Vec::new(),
+        }
+    }
+
+    fn decode(text: &str, map: &str) -> Result<Self> {
+        if text.trim().is_empty() {
+            return Ok(Self::empty(map));
+        }
+        let mut parsed: Self = serde_json::from_str(text).context("invalid MJOLNIRFlyCam shots JSON")?;
+        if parsed.map.is_empty() {
+            parsed.map = map.to_string();
+        }
+        parsed.shots.sort_by_key(|s| s.n);
+        Ok(parsed)
+    }
+
+    fn encode_pretty_lines(&self) -> String {
+        fn num(v: f32) -> String {
+            let mut s = format!("{v:.4}");
+            if s.contains('.') {
+                while s.ends_with('0') {
+                    s.pop();
+                }
+                if s.ends_with('.') {
+                    s.pop();
+                }
+            }
+            if s == "-0" {
+                "0".into()
+            } else {
+                s
+            }
+        }
+        let mut lines = Vec::with_capacity(self.shots.len());
+        for s in &self.shots {
+            let mut parts = vec![format!("\"n\": {}", s.n)];
+            if let Some(ref name) = s.name {
+                let escaped = serde_json::to_string(name).unwrap_or_else(|_| format!("\"{name}\""));
+                parts.push(format!("\"name\": {escaped}"));
+            }
+            parts.push(format!("\"x\": {}", num(s.x)));
+            parts.push(format!("\"y\": {}", num(s.y)));
+            parts.push(format!("\"z\": {}", num(s.z)));
+            parts.push(format!("\"pitch\": {}", num(s.pitch)));
+            parts.push(format!("\"yaw\": {}", num(s.yaw)));
+            parts.push(format!("\"roll\": {}", num(s.roll)));
+            parts.push(format!("\"fov\": {}", num(s.fov)));
+            lines.push(format!("    {{{}}}", parts.join(", ")));
+        }
+        let map_json = serde_json::to_string(&self.map).unwrap_or_else(|_| "\"\"".into());
+        let body = if lines.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", lines.join(",\n"))
+        };
+        format!("{{\n  \"version\": {},\n  \"map\": {map_json},\n  \"shots\": [\n{body}  ]\n}}\n", self.version)
+    }
+
+    fn find(&self, reference: &str) -> Option<&FlyCamShot> {
+        if let Ok(n) = reference.parse::<u32>() {
+            return self.shots.iter().find(|s| s.n == n);
+        }
+        self.shots.iter().find(|s| s.name.as_deref() == Some(reference))
+    }
+
+    fn neighbour(&self, from: Option<u32>, step: i32) -> Option<&FlyCamShot> {
+        if self.shots.is_empty() {
+            return None;
+        }
+        let Some(f) = from else {
+            return if step < 0 { self.shots.last() } else { self.shots.first() };
+        };
+        if step > 0 {
+            self.shots.iter().find(|s| s.n > f).or_else(|| self.shots.first())
+        } else {
+            self.shots.iter().rev().find(|s| s.n < f).or_else(|| self.shots.last())
+        }
+    }
+
+    fn next_free(&self) -> Option<u32> {
+        (1..=99).find(|n| !self.shots.iter().any(|s| s.n == *n))
+    }
+
+    fn upsert(&mut self, shot: FlyCamShot) {
+        if let Some(existing) = self.shots.iter_mut().find(|s| s.n == shot.n) {
+            *existing = shot;
+        } else {
+            self.shots.push(shot);
+            self.shots.sort_by_key(|s| s.n);
+        }
+    }
+}
+
+fn default_shots_dir() -> Result<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .context("LOCALAPPDATA is not set: pass --shots-file")?;
+    Ok(base.join("Meteorite").join("Saved"))
+}
+
+fn resolve_shots_path(map: Option<&str>, shots_file: Option<&PathBuf>) -> Result<Option<(PathBuf, String)>> {
+    if let Some(path) = shots_file {
+        let inferred = map
+            .map(|m| m.to_string())
+            .or_else(|| {
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .and_then(|s| s.strip_prefix("MJOLNIR_FlyCam_shots_"))
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_default();
+        return Ok(Some((path.clone(), inferred)));
+    }
+    if let Some(code) = map {
+        let dir = default_shots_dir()?;
+        return Ok(Some((dir.join(format!("MJOLNIR_FlyCam_shots_{code}.json")), code.to_string())));
+    }
+    Ok(None)
+}
+
+fn load_shots_file(path: &PathBuf, map: &str) -> Result<FlyCamShotsFile> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => FlyCamShotsFile::decode(&text, map),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(FlyCamShotsFile::empty(map)),
+        Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
+    }
+}
+
+fn save_shots_file(path: &PathBuf, data: &FlyCamShotsFile) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, data.encode_pretty_lines())?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn unreal_to_halo_pos(pos: [f32; 3], delta: [f32; 3]) -> [f32; 3] {
+    [
+        pos[0] / WU_CM - delta[0],
+        -pos[1] / WU_CM - delta[1],
+        pos[2] / WU_CM - delta[2],
+    ]
+}
+
+fn halo_to_unreal_pos(pos: [f32; 3], delta: [f32; 3]) -> [f32; 3] {
+    [
+        (pos[0] + delta[0]) * WU_CM,
+        -(pos[1] + delta[1]) * WU_CM,
+        (pos[2] + delta[2]) * WU_CM,
+    ]
+}
+
+fn resolve_delta(delta: Option<&Vec<f32>>, transform: Option<&PathBuf>) -> Result<[f32; 3]> {
+    if let Some(d) = delta {
+        return Ok([d[0], d[1], d[2]]);
+    }
+    if let Some(path) = transform {
+        let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+        let val: serde_json::Value = serde_json::from_str(&text).context("invalid transform JSON")?;
+        if let Some(arr) = val.get("delta").and_then(|v| v.as_array()) {
+            if arr.len() >= 3 {
+                return Ok([
+                    arr[0].as_f64().unwrap_or(0.0) as f32,
+                    arr[1].as_f64().unwrap_or(0.0) as f32,
+                    arr[2].as_f64().unwrap_or(0.0) as f32,
+                ]);
+            }
+        }
+    }
+    Ok([0.0, 0.0, 0.0])
+}
 
 struct McCamera {
     goto: Option<Vec<f32>>,
     yaw: Option<f32>,
     pitch: Option<f32>,
+    shot: Option<String>,
+    map: Option<String>,
+    shots_file: Option<PathBuf>,
+    list_shots: bool,
+    save_shot: Option<String>,
+    ue_pos: Option<Vec<f32>>,
+    ue_yaw: Option<f32>,
+    ue_pitch: Option<f32>,
+    ue_fov: Option<f32>,
+    aspect: f32,
+    delta: Option<Vec<f32>>,
+    transform: Option<PathBuf>,
     hold: bool,
     release: bool,
     fly: bool,
@@ -218,56 +462,162 @@ fn mcc(pid: Option<u32>, c: McCamera) -> Result<()> {
         goto,
         yaw,
         pitch,
+        shot,
+        map,
+        shots_file,
+        list_shots,
+        save_shot,
+        ue_pos,
+        ue_yaw,
+        ue_pitch,
+        ue_fov,
+        aspect,
+        delta,
+        transform,
         hold,
         release,
         fly,
         fov,
         vfov,
     } = c;
-    let process = match pid {
-        Some(pid) => blam_live::Process::open(pid)?,
-        None => blam_live::mcc::attach()?,
-    };
-    let fov = vfov.map(blam_live::mcc::fov_setting_for_vertical).or(fov);
-    let setting = blam_live::mcc::fov_setting(&process, fov)?;
-    let fov_json = serde_json::json!({ "setting": setting, "vertical": blam_live::mcc::rendered_vertical_fov(setting) });
-    if release {
-        blam_live::mcc::release_camera(&process)?;
-    }
-    if hold {
-        let g = goto.unwrap_or_default();
-        let (eye, yaw, pitch) = ([g[0], g[1], g[2]], yaw.unwrap_or(0.0), pitch.unwrap_or(0.0));
-        let (yr, pr) = (yaw.to_radians(), pitch.to_radians());
-        // The biped stays where it stands: parked behind the camera it
-        // could step off a ledge or out of the level and die (Guardian's
-        // t0low view, one unit back), and a dead player's camera cannot be
-        // held. It shows only in a view that looks at it.
-        blam_live::mcc::hold_camera(&process, eye, yr, pr)?;
-        if fly {
-            return fly_held(&process, eye, yr, pr);
-        }
-        let look = [yr.cos() * pr.cos(), yr.sin() * pr.cos(), pr.sin()];
-        let [x, y, z] = eye;
+    let delta_wu = resolve_delta(delta.as_ref(), transform.as_ref())?;
+    let shots_loc = resolve_shots_path(map.as_deref(), shots_file.as_ref())?;
+
+    if list_shots {
+        let (path, map_name) = shots_loc
+            .as_ref()
+            .context("--list-shots requires --map <CODE> or --shots-file <PATH>")?;
+        let data = load_shots_file(path, map_name)?;
+        let entries: Vec<serde_json::Value> = data
+            .shots
+            .iter()
+            .map(|s| {
+                let h = unreal_to_halo_pos([s.x, s.y, s.z], delta_wu);
+                serde_json::json!({
+                    "n": s.n,
+                    "name": s.name,
+                    "unreal": { "pos": [s.x, s.y, s.z], "pitch": s.pitch, "yaw": s.yaw, "fov": s.fov },
+                    "halo": { "eye": h, "yaw": -s.yaw, "pitch": s.pitch },
+                })
+            })
+            .collect();
         println!(
             "{}",
             serde_json::json!({
-                "held": true,
-                "halo": { "eye": eye, "look": look },
-                "unreal": { "pos": [x * WU_CM, -y * WU_CM, z * WU_CM], "pitch": pitch, "yaw": -yaw },
-                "fov": fov_json,
+                "map": data.map,
+                "shots_file": path,
+                "shots": entries,
             })
         );
         return Ok(());
     }
-    if let Some(g) = goto {
-        blam_live::mcc::teleport(&process, [g[0], g[1], g[2]])?;
+
+    let process = match pid {
+        Some(pid) => blam_live::Process::open(pid)?,
+        None => blam_live::mcc::attach()?,
+    };
+    let game = blam_live::mcc::detect_game(&process)?;
+
+    let mut active_shot: Option<FlyCamShot> = None;
+    let mut goto_halo = goto.map(|g| [g[0], g[1], g[2]]);
+    let mut yaw_deg = yaw;
+    let mut pitch_deg = pitch;
+    let mut desired_ue_fov = ue_fov;
+    let mut hold_effective = hold;
+
+    if let Some(up) = ue_pos {
+        goto_halo = Some(unreal_to_halo_pos([up[0], up[1], up[2]], delta_wu));
+    }
+    if let Some(uy) = ue_yaw {
+        yaw_deg = Some(-uy);
+    }
+    if let Some(up) = ue_pitch {
+        pitch_deg = Some(up);
+    }
+    if let Some(ref shot_ref) = shot {
+        let (path, map_name) = shots_loc
+            .as_ref()
+            .context("--shot requires --map <CODE> or --shots-file <PATH>")?;
+        let data = load_shots_file(path, &map_name)?;
+        let found = data
+            .find(shot_ref)
+            .cloned()
+            .with_context(|| format!("shot {shot_ref:?} not found in {}", path.display()))?;
+        goto_halo = Some(unreal_to_halo_pos([found.x, found.y, found.z], delta_wu));
+        yaw_deg = Some(-found.yaw);
+        pitch_deg = Some(found.pitch);
+        desired_ue_fov = Some(found.fov);
+        hold_effective = true;
+        active_shot = Some(found);
+    }
+
+    let req_fov = desired_ue_fov
+        .map(|hfov| blam_live::mcc::fov_setting_for_vertical_in(game, blam_live::mcc::unreal_hfov_to_vertical(hfov, aspect)))
+        .or_else(|| vfov.map(|v| blam_live::mcc::fov_setting_for_vertical_in(game, v)))
+        .or(fov);
+    let setting = blam_live::mcc::fov_setting(&process, req_fov)?;
+    let vertical_fov = blam_live::mcc::rendered_vertical_fov_for(game, setting);
+    let ue_hfov = blam_live::mcc::vertical_to_unreal_hfov(vertical_fov, aspect);
+    let fov_json = serde_json::json!({
+        "setting": setting,
+        "vertical": vertical_fov,
+        "unreal_hfov": ue_hfov,
+    });
+
+    if release {
+        blam_live::mcc::release_camera(&process)?;
+    }
+    if hold_effective {
+        let current = blam_live::mcc::held_pose(&process)?
+            .map(Ok)
+            .unwrap_or_else(|| blam_live::mcc::pose(&process));
+        let cur_pose = if goto_halo.is_none() || yaw_deg.is_none() || pitch_deg.is_none() {
+            Some(current?)
+        } else {
+            None
+        };
+        let eye = goto_halo.unwrap_or_else(|| cur_pose.unwrap().eye);
+        let y_deg = yaw_deg.unwrap_or_else(|| {
+            let l = cur_pose.unwrap().look;
+            l[1].atan2(l[0]).to_degrees()
+        });
+        let p_deg = pitch_deg.unwrap_or_else(|| {
+            let l = cur_pose.unwrap().look;
+            l[2].clamp(-1.0, 1.0).asin().to_degrees()
+        });
+        let (yr, pr) = (y_deg.to_radians(), p_deg.to_radians());
+        blam_live::mcc::hold_camera(&process, eye, yr, pr)?;
+        if fly {
+            let loaded_shots = shots_loc
+                .as_ref()
+                .map(|(p, m)| load_shots_file(p, m))
+                .transpose()?;
+            return fly_held(&process, game, eye, yr, pr, setting, shots_loc, loaded_shots, delta_wu, aspect);
+        }
+        let look = [yr.cos() * pr.cos(), yr.sin() * pr.cos(), pr.sin()];
+        let ue_out = halo_to_unreal_pos(eye, delta_wu);
+        println!(
+            "{}",
+            serde_json::json!({
+                "game": game.name(),
+                "held": true,
+                "halo": { "eye": eye, "look": look },
+                "unreal": { "pos": ue_out, "pitch": p_deg, "yaw": -y_deg },
+                "fov": fov_json,
+                "shot": active_shot,
+            })
+        );
+        return Ok(());
+    }
+    if let Some(g) = goto_halo {
+        blam_live::mcc::teleport(&process, g)?;
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    if let Some(deg) = yaw {
+    if let Some(deg) = yaw_deg {
         blam_live::mcc::face(&process, deg.to_radians())?;
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    if let Some(deg) = pitch {
+    if let Some(deg) = pitch_deg {
         blam_live::mcc::tilt(&process, deg.to_radians())?;
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
@@ -276,18 +626,52 @@ fn mcc(pid: Option<u32>, c: McCamera) -> Result<()> {
         Some(pose) => pose,
         None => blam_live::mcc::pose(&process)?,
     };
-    let [x, y, z] = pose.eye;
     let [lx, ly, lz] = pose.look;
     // Unreal's y runs the other way, so its yaw is Halo's negated.
-    let yaw = (-ly).atan2(lx).to_degrees();
-    let pitch = lz.clamp(-1.0, 1.0).asin().to_degrees();
+    let ue_y = (-ly).atan2(lx).to_degrees();
+    let ue_p = lz.clamp(-1.0, 1.0).asin().to_degrees();
+    let ue_out = halo_to_unreal_pos(pose.eye, delta_wu);
+
+    let mut saved_shot: Option<FlyCamShot> = None;
+    if let Some(save_ref) = save_shot {
+        let (path, map_name) = shots_loc
+            .as_ref()
+            .context("--save-shot requires --map <CODE> or --shots-file <PATH>")?;
+        let mut data = load_shots_file(path, &map_name)?;
+        let (n, name) = if let Ok(num) = save_ref.parse::<u32>() {
+            let existing_name = data.find(&save_ref).and_then(|s| s.name.clone());
+            (num, existing_name)
+        } else if let Some(existing) = data.find(&save_ref) {
+            (existing.n, Some(save_ref))
+        } else {
+            let n = data.next_free().context("all 99 FlyCam shot slots are full")?;
+            (n, Some(save_ref))
+        };
+        let entry = FlyCamShot {
+            n,
+            name,
+            x: ue_out[0],
+            y: ue_out[1],
+            z: ue_out[2],
+            pitch: ue_p,
+            yaw: ue_y,
+            roll: 0.0,
+            fov: ue_hfov,
+        };
+        data.upsert(entry.clone());
+        save_shots_file(path, &data)?;
+        saved_shot = Some(entry);
+    }
+
     println!(
         "{}",
         serde_json::json!({
+            "game": game.name(),
             "halo": { "eye": pose.eye, "look": pose.look, "origin": pose.origin },
-            "unreal": { "pos": [x * WU_CM, -y * WU_CM, z * WU_CM], "pitch": pitch, "yaw": yaw },
+            "unreal": { "pos": ue_out, "pitch": ue_p, "yaw": ue_y },
             "fov": fov_json,
             "held": held.is_some(),
+            "shot": saved_shot.or(active_shot),
         })
     );
     Ok(())
@@ -334,13 +718,20 @@ mod keys {
     }
 }
 
-/// Fly MCC's held camera with the keyboard and the player's own mouse look
-/// (see `LiveCommand::Mcc`), from `eye` at `yaw` and `pitch` (radians).
+/// Fly MCC's held camera with keyboard, mouse look, FOV zoom, and saved
+/// Campaign Evolved `MJOLNIRFlyCam` shot recall/saving (`LiveCommand::Mcc`).
+#[allow(clippy::too_many_arguments)]
 fn fly_held(
     process: &blam_live::Process,
+    game: blam_live::mcc::MccGame,
     mut eye: [f32; 3],
     mut yaw: f32,
     mut pitch: f32,
+    mut cur_fov: f32,
+    shots_loc: Option<(PathBuf, String)>,
+    mut shots_data: Option<FlyCamShotsFile>,
+    delta_wu: [f32; 3],
+    aspect: f32,
 ) -> Result<()> {
     use std::time::{Duration, Instant};
     const W: i32 = 0x57;
@@ -350,19 +741,26 @@ fn fly_held(
     const E: i32 = 0x45;
     const Q: i32 = 0x51;
     const C: i32 = 0x43;
+    const Z: i32 = 0x5A;
+    const X: i32 = 0x58;
+    const R: i32 = 0x52;
     const SPACE: i32 = 0x20;
     const SHIFT: i32 = 0x10;
     const LALT: i32 = 0xA4;
+    const PGUP: i32 = 0x21;
+    const PGDN: i32 = 0x22;
     const LEFT: i32 = 0x25;
     const UP: i32 = 0x26;
     const RIGHT: i32 = 0x27;
     const DOWN: i32 = 0x28;
     const END: i32 = 0x23;
     const F9: i32 = 0x78;
+    const F10: i32 = 0x79;
     const FASTER: i32 = 0xDD; // ]
     const SLOWER: i32 = 0xDB; // [
     let d = blam_live::mcc::held_director(process)?;
     let slot = blam_live::mcc::control_slot(process)?;
+    let origin_off = game.biped_origin_offset();
     let angles = |p: &blam_live::Process| -> Result<(f32, f32)> {
         let b = p.read(slot, 8)?;
         Ok((
@@ -374,24 +772,23 @@ fn fly_held(
         let b: Vec<u8> = [y, pt].iter().flat_map(|v| v.to_le_bytes()).collect();
         Ok(p.write(slot, &b)?)
     };
-    // The player's view starts where the camera looks, so the mouse turns
-    // it from there.
     write_angles(process, yaw, pitch)?;
     let mut written = (yaw, pitch);
-    // The biped stays put: the movement keys would otherwise walk it.
     let planted = blam_live::mcc::player_object(process)
         .ok()
-        .and_then(|o| process.read(o + 0x50, 12).ok().map(|b| (o, b)));
-    let mut speed: f32 = 2.0; // world units a second
-    let (mut f9, mut faster, mut slower) = (false, false, false);
-    eprintln!("flying MCC's camera: WASD move, Space/E up, C/Q down, Shift fast, Alt slow, ] [ speed, mouse or arrows look, F9 print view, End stop");
+        .and_then(|o| process.read(o + origin_off, 12).ok().map(|b| (o, b)));
+    let mut speed: f32 = 2.0;
+    let (mut f9, mut f10, mut faster, mut slower) = (false, false, false, false);
+    let (mut pgup, mut pgdn, mut r_prev) = (false, false, false);
+    let mut digits_prev = [false; 10];
+    let mut active_shot_n: Option<u32> = None;
+    eprintln!("flying MCC ({}) camera: WASD move, Space/E up, C/Q down, Z/X zoom, R reset FOV, 1-0/PgDn/PgUp shots, ] [ speed, F9 print, F10 save shot, End stop", game.name());
     let mut last = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(8));
         let dt = last.elapsed().as_secs_f32().min(0.1);
         last = Instant::now();
         let Ok(seen) = angles(process) else { break };
-        // The mouse moved the player's view: take it.
         if (seen.0 - written.0).abs() > 1e-6 || (seen.1 - written.1).abs() > 1e-6 {
             (yaw, pitch) = seen;
         }
@@ -436,13 +833,88 @@ fn fly_held(
             {
                 eye[k] += delta * v;
             }
+
             let edge = |now: bool, was: &mut bool| {
                 let e = now && !*was;
                 *was = now;
                 e
             };
+
+            let zoom = axis(X, Z);
+            if zoom.abs() > 0.0 {
+                cur_fov = (cur_fov * (0.9 * zoom * dt).exp()).clamp(5.0, 150.0);
+                let _ = blam_live::mcc::fov_setting(process, Some(cur_fov));
+            }
+            if edge(keys::down(R), &mut r_prev) {
+                cur_fov = 78.0;
+                let _ = blam_live::mcc::fov_setting(process, Some(cur_fov));
+                eprintln!("fov reset {cur_fov:.1}");
+            }
+
+            let mut jump_to: Option<FlyCamShot> = None;
+            if let Some(ref data) = shots_data {
+                for slot_idx in 0..10usize {
+                    let vk = if slot_idx == 9 { 0x30 } else { 0x31 + slot_idx as i32 };
+                    if edge(keys::down(vk), &mut digits_prev[slot_idx]) {
+                        let ref_str = (slot_idx + 1).to_string();
+                        if let Some(s) = data.find(&ref_str) {
+                            jump_to = Some(s.clone());
+                        }
+                    }
+                }
+                if edge(keys::down(PGDN), &mut pgdn) {
+                    if let Some(s) = data.neighbour(active_shot_n, 1) {
+                        jump_to = Some(s.clone());
+                    }
+                }
+                if edge(keys::down(PGUP), &mut pgup) {
+                    if let Some(s) = data.neighbour(active_shot_n, -1) {
+                        jump_to = Some(s.clone());
+                    }
+                }
+            }
+            if let Some(s) = jump_to {
+                eye = unreal_to_halo_pos([s.x, s.y, s.z], delta_wu);
+                yaw = (-s.yaw).to_radians();
+                pitch = s.pitch.to_radians();
+                cur_fov = blam_live::mcc::fov_setting_for_vertical_in(
+                    game,
+                    blam_live::mcc::unreal_hfov_to_vertical(s.fov, aspect),
+                )
+                .clamp(5.0, 150.0);
+                let _ = blam_live::mcc::fov_setting(process, Some(cur_fov));
+                active_shot_n = Some(s.n);
+                eprintln!("shot {}: {} ({:.1} deg FOV)", s.n, s.name.as_deref().unwrap_or(""), cur_fov);
+            }
+
             if edge(keys::down(F9), &mut f9) {
                 println!("{}", view_line(eye, yaw, pitch));
+            }
+            if edge(keys::down(F10), &mut f10) {
+                if let (Some((ref path, ref map_name)), Some(ref mut data)) = (&shots_loc, &mut shots_data) {
+                    if let Some(n) = data.next_free() {
+                        let ue = halo_to_unreal_pos(eye, delta_wu);
+                        let vf = blam_live::mcc::rendered_vertical_fov_for(game, cur_fov);
+                        let hfov = blam_live::mcc::vertical_to_unreal_hfov(vf, aspect);
+                        let s = FlyCamShot {
+                            n,
+                            name: None,
+                            x: ue[0],
+                            y: ue[1],
+                            z: ue[2],
+                            pitch: pitch.to_degrees(),
+                            yaw: -yaw.to_degrees(),
+                            roll: 0.0,
+                            fov: hfov,
+                        };
+                        data.upsert(s);
+                        let _ = save_shots_file(path, data);
+                        active_shot_n = Some(n);
+                        eprintln!("saved shot {n} -> {}", path.display());
+                    } else {
+                        eprintln!("all 99 shot slots are full in {}", map_name);
+                    }
+                }
             }
             if edge(keys::down(FASTER), &mut faster) {
                 speed = (speed * 1.25).min(40.0);
@@ -459,7 +931,7 @@ fn fly_held(
         let _ = write_angles(process, yaw, pitch);
         written = (yaw, pitch);
         if let Some((o, b)) = &planted {
-            let _ = process.write(*o + 0x50, b);
+            let _ = process.write(*o + origin_off, b);
         }
     }
     println!("{}", view_line(eye, yaw, pitch));
@@ -471,6 +943,18 @@ pub fn run(a: LiveArgs) -> Result<()> {
         goto,
         yaw,
         pitch,
+        shot,
+        map,
+        shots_file,
+        list_shots,
+        save_shot,
+        ue_pos,
+        ue_yaw,
+        ue_pitch,
+        ue_fov,
+        aspect,
+        delta,
+        transform,
         hold,
         release,
         fly,
@@ -484,6 +968,18 @@ pub fn run(a: LiveArgs) -> Result<()> {
                 goto,
                 yaw,
                 pitch,
+                shot,
+                map,
+                shots_file,
+                list_shots,
+                save_shot,
+                ue_pos,
+                ue_yaw,
+                ue_pitch,
+                ue_fov,
+                aspect,
+                delta,
+                transform,
                 hold,
                 release,
                 fly,
@@ -1171,4 +1667,41 @@ fn string_ids(
         println!("written to {}", path.display());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flycam_shots_json_roundtrips_and_resolves_by_number_or_name() {
+        let raw = r#"{
+  "version": 1,
+  "map": "RVW",
+  "shots": [
+    {"n": 1, "name": "overview", "x": 27085.6745, "y": 16206.6545, "z": 1045.7546, "pitch": -9.0358, "yaw": -118.5945, "roll": 0, "fov": 78.18},
+    {"n": 7, "x": 22747.9449, "y": 49686.5904, "z": 2580.801, "pitch": -10.1179, "yaw": -77.3751, "roll": 0, "fov": 76.5683}
+  ]
+}"#;
+        let doc = FlyCamShotsFile::decode(raw, "RVW").unwrap();
+        assert_eq!(doc.shots.len(), 2);
+        assert_eq!(doc.find("overview").unwrap().n, 1);
+        assert_eq!(doc.find("7").unwrap().n, 7);
+        assert_eq!(doc.neighbour(Some(1), 1).unwrap().n, 7);
+        assert_eq!(doc.neighbour(Some(1), -1).unwrap().n, 7);
+        let reencoded = doc.encode_pretty_lines();
+        let reparsed = FlyCamShotsFile::decode(&reencoded, "RVW").unwrap();
+        assert_eq!(reparsed, doc);
+    }
+
+    #[test]
+    fn unreal_halo_coordinate_roundtrip_respects_delta() {
+        let halo = [123.079f32, 88.365, 9.261];
+        let delta = [10.0, -5.0, 2.0];
+        let ue = halo_to_unreal_pos(halo, delta);
+        let back = unreal_to_halo_pos(ue, delta);
+        for (a, b) in halo.iter().zip(back.iter()) {
+            assert!((a - b).abs() < 1e-4, "halo={halo:?} back={back:?}");
+        }
+    }
 }

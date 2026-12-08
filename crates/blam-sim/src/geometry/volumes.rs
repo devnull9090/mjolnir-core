@@ -336,6 +336,262 @@ impl SoftCeilingBitset {
     }
 }
 
+/// Classification of a staged `sddt` soft-ceiling barrier (`reach`/`h4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoftCeilingKind {
+    SoftCeiling,
+    SlipSurface,
+    SoftKill,
+}
+
+/// Half-space barrier extracted from `sddt` soft-ceiling triangles (`[nx, ny, nz, d]`).
+///
+/// Each plane uses Blam `real_plane3d` convention `nx*x + ny*y + nz*z - d = 0`,
+/// where `<= 0` lies on the barrier/blocked side.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoftCeilingBarrier {
+    pub name: String,
+    pub index: usize,
+    pub kind: SoftCeilingKind,
+    pub planes: Vec<[f32; 4]>,
+}
+
+impl SoftCeilingBarrier {
+    /// Returns `true` when `point` lies on the blocked (`<= 0`) side of all
+    /// finite barrier planes (returns `false` when `planes` is empty).
+    pub fn contains_point(&self, point: [f32; 3]) -> bool {
+        if self.planes.is_empty() || !point.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let px = f64::from(point[0]);
+        let py = f64::from(point[1]);
+        let pz = f64::from(point[2]);
+        for pl in &self.planes {
+            if !pl.iter().all(|v| v.is_finite()) {
+                return false;
+            }
+            let dist =
+                f64::from(pl[0]) * px + f64::from(pl[1]) * py + f64::from(pl[2]) * pz - f64::from(pl[3]);
+            if !dist.is_finite() || dist > 0.0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Returns `(signed_distance, unit_normal)` for the shallowest violated plane
+    /// when `contains_point(point)` holds, used to push objects out of barriers.
+    pub fn shallowest_penetration(&self, point: [f32; 3]) -> Option<(f32, [f32; 3])> {
+        if !self.contains_point(point) {
+            return None;
+        }
+        let px = f64::from(point[0]);
+        let py = f64::from(point[1]);
+        let pz = f64::from(point[2]);
+        let mut best: Option<(f64, [f32; 3])> = None;
+        for pl in &self.planes {
+            let n_sq = f64::from(pl[0]) * f64::from(pl[0])
+                + f64::from(pl[1]) * f64::from(pl[1])
+                + f64::from(pl[2]) * f64::from(pl[2]);
+            let len = n_sq.sqrt();
+            if !len.is_finite() || len <= 1e-8 {
+                continue;
+            }
+            let dist = (f64::from(pl[0]) * px + f64::from(pl[1]) * py + f64::from(pl[2]) * pz
+                - f64::from(pl[3]))
+                / len;
+            if dist.is_finite() && best.is_none_or(|(bd, _)| dist > bd) {
+                best = Some((
+                    dist,
+                    [
+                        (f64::from(pl[0]) / len) as f32,
+                        (f64::from(pl[1]) / len) as f32,
+                        (f64::from(pl[2]) / len) as f32,
+                    ],
+                ));
+            }
+        }
+        best.map(|(d, n)| (d as f32, n))
+    }
+}
+
+/// World-space shape of a pushing physics phantom (`lifts` in H2/H3/Reach/Gen4).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PhantomLiftShape {
+    /// Capsule/pill between world-space endpoints `a` and `b` with `radius`.
+    Pill {
+        a: [f32; 3],
+        b: [f32; 3],
+        radius: f32,
+    },
+    /// Convex half-space planes `[nx, ny, nz, d]` in world space (`n·p + d <= 0` inside).
+    Planes { planes: Vec<[f32; 4]> },
+}
+
+/// World-space pushing phantom lift zone (`center` / `axis` / `direction` forces +
+/// optional gravity negation).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhantomLiftZone {
+    pub name: String,
+    pub shape: PhantomLiftShape,
+    /// Broadphase bounding sphere `[cx, cy, cz, radius]` in world space.
+    pub bounds: [f32; 4],
+    /// Push origin in world space.
+    pub origin: [f32; 3],
+    /// Unit push forward direction in world space.
+    pub forward: [f32; 3],
+    /// `[acceleration_wu_s2, max_speed_wu_s]` towards `origin`.
+    pub center: [f32; 2],
+    /// `[acceleration_wu_s2, max_speed_wu_s]` towards axis `(origin, forward)`.
+    pub axis: [f32; 2],
+    /// `[acceleration_wu_s2, max_speed_wu_s]` along `forward`.
+    pub direction: [f32; 2],
+    /// Cancels gravity while an object is inside this lift phantom.
+    pub negates_gravity: bool,
+}
+
+impl PhantomLiftZone {
+    /// Returns `true` when `point` is inside the lift phantom's world-space volume.
+    pub fn contains_point(&self, point: [f32; 3]) -> bool {
+        if !point.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        if self.bounds.iter().all(|v| v.is_finite()) && self.bounds[3] > 0.0 {
+            let dx = f64::from(point[0]) - f64::from(self.bounds[0]);
+            let dy = f64::from(point[1]) - f64::from(self.bounds[1]);
+            let dz = f64::from(point[2]) - f64::from(self.bounds[2]);
+            let r = f64::from(self.bounds[3]);
+            if dx * dx + dy * dy + dz * dz > r * r {
+                return false;
+            }
+        }
+        match &self.shape {
+            PhantomLiftShape::Pill { a, b, radius } => {
+                if !radius.is_finite()
+                    || *radius <= 0.0
+                    || !a.iter().all(|v| v.is_finite())
+                    || !b.iter().all(|v| v.is_finite())
+                {
+                    return false;
+                }
+                let ab = [
+                    f64::from(b[0]) - f64::from(a[0]),
+                    f64::from(b[1]) - f64::from(a[1]),
+                    f64::from(b[2]) - f64::from(a[2]),
+                ];
+                let ap = [
+                    f64::from(point[0]) - f64::from(a[0]),
+                    f64::from(point[1]) - f64::from(a[1]),
+                    f64::from(point[2]) - f64::from(a[2]),
+                ];
+                let ab_sq = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+                let t = if ab_sq > 1e-12 {
+                    ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / ab_sq).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let cx = f64::from(a[0]) + ab[0] * t - f64::from(point[0]);
+                let cy = f64::from(a[1]) + ab[1] * t - f64::from(point[1]);
+                let cz = f64::from(a[2]) + ab[2] * t - f64::from(point[2]);
+                let r = f64::from(*radius);
+                cx * cx + cy * cy + cz * cz <= r * r
+            }
+            PhantomLiftShape::Planes { planes } => {
+                if planes.is_empty() {
+                    return false;
+                }
+                let px = f64::from(point[0]);
+                let py = f64::from(point[1]);
+                let pz = f64::from(point[2]);
+                for pl in planes {
+                    if !pl.iter().all(|v| v.is_finite()) {
+                        return false;
+                    }
+                    let d = f64::from(pl[0]) * px
+                        + f64::from(pl[1]) * py
+                        + f64::from(pl[2]) * pz
+                        + f64::from(pl[3]);
+                    if !d.is_finite() || d > 1e-4 {
+                        return false;
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    /// Applies one 60 Hz tick of `direction`, `axis`, and `center` lift forces to `vel`.
+    pub fn apply_forces(&self, pos: [f32; 3], mut vel: [f32; 3], dt: f32) -> [f32; 3] {
+        if !dt.is_finite() || dt <= 0.0 || !pos.iter().all(|v| v.is_finite()) {
+            return vel;
+        }
+        let apply_along = |vel: &mut [f32; 3], dir: [f32; 3], accel: f32, max_vel: f32| {
+            if !accel.is_finite() || accel <= 0.0 {
+                return;
+            }
+            let len_sq = dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2];
+            if !len_sq.is_finite() || len_sq <= 1e-12 {
+                return;
+            }
+            let inv = 1.0 / len_sq.sqrt();
+            let u = [dir[0] * inv, dir[1] * inv, dir[2] * inv];
+            let current = vel[0] * u[0] + vel[1] * u[1] + vel[2] * u[2];
+            let mut dv = accel * dt;
+            if max_vel.is_finite() && max_vel > 0.0 {
+                if current >= max_vel {
+                    return;
+                }
+                dv = dv.min(max_vel - current);
+            }
+            vel[0] += u[0] * dv;
+            vel[1] += u[1] * dv;
+            vel[2] += u[2] * dv;
+        };
+
+        // 1. Directional push along marker forward
+        apply_along(&mut vel, self.forward, self.direction[0], self.direction[1]);
+
+        // 2. Radial pull towards marker axis (origin + t * forward)
+        if self.axis[0].is_finite() && self.axis[0] > 0.0 {
+            let rel = [
+                pos[0] - self.origin[0],
+                pos[1] - self.origin[1],
+                pos[2] - self.origin[2],
+            ];
+            let fwd_len_sq = self.forward[0] * self.forward[0]
+                + self.forward[1] * self.forward[1]
+                + self.forward[2] * self.forward[2];
+            if fwd_len_sq > 1e-12 {
+                let inv = 1.0 / fwd_len_sq.sqrt();
+                let f = [
+                    self.forward[0] * inv,
+                    self.forward[1] * inv,
+                    self.forward[2] * inv,
+                ];
+                let proj = rel[0] * f[0] + rel[1] * f[1] + rel[2] * f[2];
+                let to_axis = [
+                    -(rel[0] - f[0] * proj),
+                    -(rel[1] - f[1] * proj),
+                    -(rel[2] - f[2] * proj),
+                ];
+                apply_along(&mut vel, to_axis, self.axis[0], self.axis[1]);
+            }
+        }
+
+        // 3. Point pull towards marker origin
+        if self.center[0].is_finite() && self.center[0] > 0.0 {
+            let to_origin = [
+                self.origin[0] - pos[0],
+                self.origin[1] - pos[1],
+                self.origin[2] - pos[2],
+            ];
+            apply_along(&mut vel, to_origin, self.center[0], self.center[1]);
+        }
+
+        vel
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,5 +639,42 @@ mod tests {
         assert!(sc.is_enabled(7));
         assert!(sc.set_enabled(7, false));
         assert!(!sc.is_enabled(7));
+    }
+
+    #[test]
+    fn soft_ceiling_barrier_and_phantom_lift_zone_geometry() {
+        // Plane z <= 10.0 blocked when n = (0, 0, -1), d = -10.0 -> -z - (-10) <= 0 => z >= 10
+        let ceiling = SoftCeilingBarrier {
+            name: "upper_cap".into(),
+            index: 0,
+            kind: SoftCeilingKind::SoftCeiling,
+            planes: vec![[0.0, 0.0, -1.0, -10.0]],
+        };
+        assert!(!ceiling.contains_point([0.0, 0.0, 5.0]));
+        assert!(ceiling.contains_point([0.0, 0.0, 12.0]));
+        let (dist, n) = ceiling.shallowest_penetration([0.0, 0.0, 12.0]).unwrap();
+        assert!((dist - (-2.0)).abs() < 1e-5);
+        assert!((n[2] - (-1.0)).abs() < 1e-5);
+
+        let lift = PhantomLiftZone {
+            name: "man_cannon".into(),
+            shape: PhantomLiftShape::Pill {
+                a: [0.0, 0.0, 0.0],
+                b: [0.0, 0.0, 4.0],
+                radius: 2.0,
+            },
+            bounds: [0.0, 0.0, 2.0, 4.5],
+            origin: [0.0, 0.0, 0.0],
+            forward: [0.0, 0.0, 1.0],
+            center: [0.0, 0.0],
+            axis: [5.0, 3.0],
+            direction: [20.0, 12.0],
+            negates_gravity: true,
+        };
+        assert!(lift.contains_point([1.0, 0.0, 2.0]));
+        assert!(!lift.contains_point([3.5, 0.0, 2.0]));
+        let v = lift.apply_forces([1.0, 0.0, 2.0], [0.0, 0.0, 0.0], 1.0 / 60.0);
+        assert!(v[2] > 0.25);
+        assert!(v[0] < 0.0); // pulled radially toward axis x=0
     }
 }

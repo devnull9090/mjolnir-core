@@ -132,8 +132,8 @@ pub fn unpack(t: &Tables<'_>) -> Result<(Collision, SurfaceExtras), Error> {
             breakable: 0,
             material: i16_at(chunk, 4),
         });
-        x.breakable_set.push(i16_at(chunk, 6));
-        x.breakable.push(i16_at(chunk, 8));
+        x.breakable.push(i16_at(chunk, 6));
+        x.breakable_set.push(i16_at(chunk, 8));
         x.high_flags.push(flags & !0x8f);
         x.best_plane_vertex.push(chunk[12]);
     }

@@ -31,6 +31,8 @@ import struct
 import sys
 
 from ce_objectives import MARKER_TEAM, hill_flags_for, hill_list, objective_objects, race_list
+from import_skinned_anims import build_skinned_plan
+from vfx_niagara_map import build_niagara_manifest
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TAG_MAP = os.path.join(ROOT, "defs", "level", "ce-tag-map.json")
@@ -258,11 +260,14 @@ SOURCE_GAMES = {
     "halo1_mcc": "Halo: Combat Evolved",
     "halo2_mcc": "Halo 2",
     "halo3_mcc": "Halo 3",
+    "haloreach_mcc": "Halo: Reach",
+    "halo4_mcc": "Halo 4",
+    "halo2a_mcc": "Halo 2: Anniversary",
 }
 
-# Stagings `mjolnir cache stage` writes (Halo 2 and Halo 3, MCC): they share
-# the Halo 2 stager's vocabulary, tag map and pipeline defaults.
-CACHE_STAGED = ("halo2_mcc", "halo3_mcc")
+# Stagings `mjolnir cache stage` writes (Halo 2, Halo 3, Reach, Halo 4, H2A MCC):
+# they share the cache-staged pipeline vocabulary and defaults.
+CACHE_STAGED = ("halo2_mcc", "halo3_mcc", "haloreach_mcc", "halo4_mcc", "halo2a_mcc")
 
 
 # Halo 2's planar fog over what no surface covers (docs/h2_map_conversion.md,
@@ -380,25 +385,17 @@ H3_SKY_LEAK = 1.0
 H3_WHITE_CUBE = "/Game/MJOLNIR/CE/T_CE_WhiteCube.T_CE_WhiteCube"
 
 
-def h3_skylight(staging):
+def h3_skylight(staging, placement=None, code=None):
     """A Halo 3 map's sky light: the light its lightmap holds, which is
     what the engine lights a weapon in hand, a player and a vehicle by (the
     probe of the surface under them), as the mean of the atlas's probes.
 
-    Each probe's irradiance on a face looking up and on one looking down
-    (merge_ce_scene.py h3_object_lighting's `irradiance`, the same bands)
-    is averaged over the atlas. A surface the masters draw shows 0.6 of
-    its irradiance times its colour, in the light scale's frame
-    (H3_LIGHT_SCALE), so a sky of one radiance over the upper half, 0.6 x
-    the upward mean x the scale, lights an Unreal surface facing up as the
-    masters would, and the lower half likewise from the downward mean
-    (`below`, as a share of the upper). The sky light is the masters'
-    white cube in those colours (`cubemap`: `texture`, `intensity`,
-    `color`, `below`; the loader's environment.skylight). It is one light for the whole level, split
-    by H3_SKY_LEAK between what Lumen traces and what it lets into closed
-    places: open ground takes the probes' mean, a closed room half of it,
-    whatever the probes there hold. H3_SKYLIGHT where no probes are
-    staged."""
+    When the staging includes a baked Halo 3 directional sky cubemap
+    (`h3_sky_env` from the sky model's 200 radiance samples), it is used in
+    place of `T_CE_WhiteCube` with intensity compensated by `upper_luma` and
+    a gentle chroma balance so dynamic objects keep the exact lightmap probe
+    irradiance while glossy surfaces and Fluid Flux water reflect the map's
+    authentic Halo 3 sky zenith and horizon instead of flat grey."""
     try:
         import numpy as np
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -429,12 +426,25 @@ def h3_skylight(staging):
     peak = float(radiance.max())
     if peak <= 0.0:
         return dict(H3_SKYLIGHT)
-    # H3_SKYLIGHT's keys stay beside the cube: a loader that does not know
-    # `cubemap`, or a runtime pack without the cube, captures the sky as it
-    # draws.
+    cube_tex = H3_WHITE_CUBE
+    intensity = peak / (1.0 + H3_SKY_LEAK)
+    color = [float(c) for c in radiance / peak]
+    if placement and code:
+        sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+        env = (sky or {}).get("h3_sky_env")
+        if isinstance(env, dict) and env.get("faces") and float(env.get("upper_luma") or 0.0) > 1e-3:
+            cube_tex = f"/Game/MJOLNIR/Maps/{code}/Textures/TC_h3_sky_env.TC_h3_sky_env"
+            ul = float(env["upper_luma"])
+            # TC_h3_sky_env already carries the map's directional sky chroma
+            # from the 200 Halo 3 sky radiance samples; scale intensity by
+            # 1/upper_luma and leave LightColor neutral white so glossy water
+            # (Fluid Flux) reflects authentic alpine blue sky while Warthogs
+            # and weapons receive calibrated natural daylight + ground bounce.
+            intensity = intensity / ul
+            color = [1.0, 1.0, 1.0]
     return {**H3_SKYLIGHT,
-            "cubemap": {"texture": H3_WHITE_CUBE, "intensity": round(peak / (1.0 + H3_SKY_LEAK), 3),
-                        "color": [round(float(c), 4) for c in radiance / peak],
+            "cubemap": {"texture": cube_tex, "intensity": round(intensity, 3),
+                        "color": [round(float(c), 4) for c in color],
                         "below": [round(float(dn / u), 4) if u > 1e-6 else 0.0 for dn, u in zip(down, up)]}}
 
 
@@ -533,16 +543,16 @@ H3_EXPOSURE = 0.6  # crates/blam-cache/src/h3/lighting.rs EXPOSURE
 H3_HAZE_GAIN = math.pi / H3_EXPOSURE
 
 
-def flux_sea(decor):
+def flux_sea(decor, staging=None):
     """The level's `flux` for a sea (build_terrain_meshes.py --sea: the decor
     entry carrying `flux_sea`, the sea's level in glTF metres and the
     rectangle it covers), or None: Fluid Flux's coast over the sea's
     rectangle (the loader's Effects.fluxCoast, as the remasters' seas are
     drawn, upgrade_ce_map.flux_coast), the level's terrain as the ground its
     shore is found on, and the sea's own mesh hidden once the coast is up.
-    A glTF metre is 100 cm here, x and z the level's X and Y. The domain's
-    cells are the remasters' 100 cm, its size a multiple of 32 cells as
-    theirs."""
+    When `staging/materials.json` carries Halo 3 `rmw` `h3_water` constants,
+    `water_color`, `scattering`, and `absorption` are derived directly from
+    `water_diffuse` and `water_murkiness`."""
     sea = next((d for d in decor if isinstance(d, dict) and d.get("flux_sea")), None)
     if not sea:
         return None
@@ -559,6 +569,34 @@ def flux_sea(decor):
         # The swell as tall as the water shader's waves (a world unit is
         # 304.8 cm), not the loader's open-ocean default.
         coast["swell"] = round(k["wave_height"] * 304.8, 1)
+    if staging:
+        mp = os.path.join(staging, "materials.json")
+        if os.path.isfile(mp):
+            try:
+                with open(mp, encoding="utf-8") as mf:
+                    mats = json.load(mf)
+                h3w = next(
+                    (m.get("shader", {}).get("h3_water") for m in mats.values()
+                     if isinstance(m, dict) and isinstance(m.get("shader"), dict) and m["shader"].get("h3_water")),
+                    None,
+                )
+                if h3w:
+                    wd = [max(0.0, float(c)) for c in (h3w.get("water_diffuse") or [0.0667, 0.1137, 0.1373])[:3]]
+                    murk = max(0.25, float(h3w.get("water_murkiness") or 3.0))
+                    # Derive Fluid Flux WaterColor, SurfaceScattering0, and
+                    # SurfaceAbsorption0 (cm extinction lengths) from the rmw tag.
+                    peak = max(wd) or 0.1
+                    coast["water_color"] = [round(c, 4) for c in wd]
+                    coast["scattering"] = [round(min(c / peak * 0.72, 1.0), 4) for c in wd]
+                    ext_cm = 304.8 / murk
+                    coast["absorption"] = [
+                        round(ext_cm * max(0.4, wd[0] / peak) * 1.4, 1),
+                        round(ext_cm * max(0.4, wd[1] / peak) * 2.2, 1),
+                        round(ext_cm * max(0.4, wd[2] / peak) * 3.1, 1),
+                        round(murk, 2),
+                    ]
+            except (OSError, ValueError):
+                pass
     return {"coast": coast, "ground": ground, "hide": [sea["id"]]}
 
 
@@ -977,14 +1015,23 @@ def spawn_plan(player_starts, halo2, sets=None):
         # Nothing names a game type we play: every start, as before sets,
         # with no CTF team (CTF parks them).
         served = [(s, set(nonctf)) for s in player_starts]
+    def start_team(s):
+        t = s.get("team")
+        return s.get("team_index") if t is None else t
+
+    def team_sort_key(sf):
+        t = start_team(sf[0])
+        return t if isinstance(t, int) and not isinstance(t, bool) else 999
+
     spots = {}
-    for s, families in sorted(served, key=lambda sf: sf[0]["team"]):
+    for s, families in sorted(served, key=team_sort_key):
         if not families:
             continue
         spot = spots.setdefault(pos_key(s), {"start": s, "families": set(), "team": None})
         spot["families"] |= families
-        if CTF_FAMILY in families and spot["team"] is None and s["team"] in CTF_TEAMS_UE:
-            spot["team"] = CTF_TEAMS_UE[s["team"]]
+        team_val = start_team(s)
+        if CTF_FAMILY in families and spot["team"] is None and team_val in CTF_TEAMS_UE:
+            spot["team"] = CTF_TEAMS_UE[team_val]
     spots = list(spots.values())
     # A family no start serves spawns where Slayer does (or, with no Slayer
     # starts either, at every start some non-CTF family uses).
@@ -1182,6 +1229,263 @@ def h2_lifts(placement, to_ue):
     return out
 
 
+def staged_kill_volumes(placement, to_ue):
+    """Reach/Gen4 kill & safe trigger volumes in Unreal cm for
+    MJOLNIRLevelLoader's kill_floor.lua. Preserves the right-handed Blam box
+    axes (forward, left = up x forward, up) with UE Y-reflection so
+    `0 <= dot(p_ue - pos_ue, axis_ue) <= extent_cm` matches the original box."""
+    out = []
+    for v in placement.get("trigger_volumes") or []:
+        if not isinstance(v, dict):
+            continue
+        is_kill = bool(v.get("is_kill"))
+        is_safe = bool(v.get("is_safe"))
+        if not (is_kill or is_safe):
+            continue
+        obj_name = v.get("object_name")
+        if obj_name is not None and int(obj_name) >= 0:
+            continue
+        pos = v.get("position") or v.get("pos_wu")
+        fwd = v.get("forward")
+        up = v.get("up")
+        ext = v.get("extents") or v.get("extents_wu")
+        if not (pos and fwd and up and ext and len(pos) == 3 and len(fwd) == 3 and len(up) == 3 and len(ext) == 3):
+            continue
+        if not all(math.isfinite(float(c)) for c in (*pos, *fwd, *up, *ext)):
+            continue
+        if any(float(c) <= 0.0 for c in ext):
+            continue
+        fx, fy, fz = (float(c) for c in fwd)
+        ux, uy, uz = (float(c) for c in up)
+        flen = math.sqrt(fx * fx + fy * fy + fz * fz)
+        ulen = math.sqrt(ux * ux + uy * uy + uz * uz)
+        if flen < 1e-6 or ulen < 1e-6:
+            continue
+        fx, fy, fz = fx / flen, fy / flen, fz / flen
+        ux, uy, uz = ux / ulen, uy / ulen, uz / ulen
+        # Blam right-handed left = up x forward; orthogonalize up = forward x left.
+        lx, ly, lz = uy * fz - uz * fy, uz * fx - ux * fz, ux * fy - uy * fx
+        llen = math.sqrt(lx * lx + ly * ly + lz * lz)
+        if llen < 1e-6:
+            continue
+        lx, ly, lz = lx / llen, ly / llen, lz / llen
+        ux, uy, uz = fy * lz - fz * ly, fz * lx - fx * lz, fx * ly - fy * lx
+        out.append({
+            "name": str(v.get("name") or ""),
+            "pos": to_ue([float(c) for c in pos]),
+            "forward": [round(fx, 6), round(-fy, 6), round(fz, 6)],
+            "left": [round(lx, 6), round(-ly, 6), round(lz, 6)],
+            "up": [round(ux, 6), round(-uy, 6), round(uz, 6)],
+            "extents": [round(float(e) * WU_CM, 2) for e in ext],
+            "is_kill": is_kill,
+            "is_safe": is_safe,
+        })
+    return out
+
+
+def staged_soft_ceilings(placement, to_ue):
+    """Reach/Gen4 soft-ceiling & soft-kill planes transformed into Unreal cm
+    using the same convention as `h2_lifts` (`n.p + d = 0`)."""
+    out = []
+    for c in placement.get("soft_ceilings") or []:
+        if not isinstance(c, dict):
+            continue
+        planes = []
+        for q in c.get("planes") or []:
+            if not (isinstance(q, (list, tuple)) and len(q) == 4):
+                continue
+            if not all(math.isfinite(float(x)) for x in q):
+                continue
+            nx, ny, nz, d = (float(x) for x in q)
+            nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if nlen < 1e-6:
+                continue
+            nx, ny, nz, d = nx / nlen, ny / nlen, nz / nlen, d / nlen
+            n_ue = [round(nx, 6), round(-ny, 6), round(nz, 6)]
+            on = to_ue([-d * nx, -d * ny, -d * nz])
+            d_ue = round(-sum(n_ue[k] * on[k] for k in range(3)), 1)
+            planes.append([n_ue[0], n_ue[1], n_ue[2], d_ue])
+        if planes:
+            out.append({
+                "name": str(c.get("name") or ""),
+                "kind": str(c.get("kind") or "soft_ceiling"),
+                "planes": planes,
+            })
+    return out
+
+
+def _read_optional_json(path):
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def staged_cluster_graph(staging, _placement, to_ue):
+    """Build `cluster_graph` in Unreal cm relative to canvas origin for clusters.lua."""
+    cj = _read_optional_json(os.path.join(staging, "bsp", "clusters_0.json"))
+    fj = _read_optional_json(os.path.join(staging, "fog.json"))
+    sj = _read_optional_json(os.path.join(staging, "sounds_out", "sounds.json"))
+    by_idx = {}
+
+    def ensure(idx):
+        return by_idx.setdefault(int(idx), {"index": int(idx), "portals": []})
+
+    if isinstance(cj, dict):
+        for i, c in enumerate(cj.get("clusters") or []):
+            if not isinstance(c, dict):
+                continue
+            idx = int(c.get("index", i))
+            node = ensure(idx)
+            portals = c.get("portals")
+            if isinstance(portals, list):
+                node["portals"] = [int(p) for p in portals if isinstance(p, (int, float))]
+
+    def apply_bounds_list(items):
+        for cb in items or []:
+            if not isinstance(cb, dict) or "cluster" not in cb:
+                continue
+            mn, mx = cb.get("min"), cb.get("max")
+            if isinstance(mn, list) and isinstance(mx, list) and len(mn) >= 3 and len(mx) >= 3:
+                u0, u1 = to_ue(mn[:3]), to_ue(mx[:3])
+                node = ensure(cb["cluster"])
+                node["bounds_min"] = [round(min(u0[k], u1[k]), 2) for k in range(3)]
+                node["bounds_max"] = [round(max(u0[k], u1[k]), 2) for k in range(3)]
+
+    if isinstance(fj, dict):
+        apply_bounds_list(fj.get("cluster_bounds"))
+        for pl in fj.get("planes") or []:
+            if isinstance(pl, dict):
+                apply_bounds_list(pl.get("cluster_bounds"))
+
+    senvs = []
+    if isinstance(sj, dict):
+        for bz in sj.get("background_zones") or []:
+            if not isinstance(bz, dict) or "cluster" not in bz:
+                continue
+            node = ensure(bz["cluster"])
+            senv = bz.get("sound_environment")
+            if isinstance(senv, str) and senv:
+                node["sound_environment"] = senv
+            mn, mx = bz.get("min"), bz.get("max")
+            if "bounds_min" not in node and isinstance(mn, list) and isinstance(mx, list) and len(mn) >= 3 and len(mx) >= 3:
+                u0, u1 = to_ue(mn[:3]), to_ue(mx[:3])
+                node["bounds_min"] = [round(min(u0[k], u1[k]), 2) for k in range(3)]
+                node["bounds_max"] = [round(max(u0[k], u1[k]), 2) for k in range(3)]
+        raw_se = sj.get("sound_environments")
+        if isinstance(raw_se, dict):
+            for name, props in raw_se.items():
+                if isinstance(props, dict):
+                    senvs.append({"name": name, **props})
+                else:
+                    senvs.append({"name": name})
+        elif isinstance(raw_se, list):
+            senvs = [e for e in raw_se if isinstance(e, dict)]
+
+    clusters_out = [by_idx[k] for k in sorted(by_idx) if "bounds_min" in by_idx[k] and "bounds_max" in by_idx[k]]
+    if not clusters_out:
+        return None
+    return {
+        "units": "ue_cm",
+        "clusters": clusters_out,
+        "portals": [],
+        "sound_environments": senvs,
+        "weather_polyhedra": [],
+    }
+
+
+def staged_skinned_anims(staging, code):
+    """Build `skinned_anims` plan when manifest carries skeletal animation_graphs."""
+    manifest = _read_optional_json(os.path.join(staging, "manifest.json")) or {}
+    if not (manifest.get("animation_graphs") or []):
+        return None
+    plan = build_skinned_plan(staging, code=(code.upper() if code else None))
+    return plan if plan.get("assets") else None
+
+
+def staged_niagara_fx(placement, to_ue):
+    """Map staged VFX descriptors onto parametric `niagara_fx` runtime specs."""
+    descs = placement.get("vfx_descriptors") or []
+    if not descs:
+        return None
+    norm = []
+    for d in descs:
+        if not isinstance(d, dict):
+            continue
+        item = dict(d)
+        if "position_cm" not in item:
+            pos_wu = item.get("pos") or item.get("world_pos_wu")
+            if isinstance(pos_wu, (list, tuple)) and len(pos_wu) == 3:
+                item["position_cm"] = to_ue(pos_wu)
+        norm.append(item)
+    if not norm:
+        return None
+    manifest = build_niagara_manifest(norm, filter_unplaced=True)
+    return manifest if manifest.get("emitters") else None
+
+
+def staged_zone_sets(staging, to_ue):
+    """Build `zone_sets` streaming metadata in Unreal cm relative to canvas origin for zonesets.lua."""
+    doc = _read_optional_json(os.path.join(staging, "zone_sets.json"))
+    if not isinstance(doc, dict) or not (doc.get("zone_sets") or []):
+        return None
+    bsps_out = []
+    for bsp in (doc.get("bsps") or []):
+        if not isinstance(bsp, dict):
+            continue
+        item = dict(bsp)
+        wb = item.get("world_bounds")
+        if isinstance(wb, dict) and "min" in wb and "max" in wb:
+            item["world_bounds_wu"] = wb
+            pmin = to_ue(wb["min"])
+            pmax = to_ue(wb["max"])
+            item["world_bounds_cm"] = {
+                "min": [min(pmin[i], pmax[i]) for i in range(3)],
+                "max": [max(pmin[i], pmax[i]) for i in range(3)],
+                "units": "ue_cm",
+            }
+        bsps_out.append(item)
+    seams_out = []
+    for seam in (doc.get("seams") or []):
+        if not isinstance(seam, dict):
+            continue
+        item = dict(seam)
+        if "bounds_min_cm" not in item and "bounds_min" in item:
+            item["bounds_min_wu"] = item["bounds_min"]
+            item["bounds_max_wu"] = item["bounds_max"]
+            bmin = to_ue(item["bounds_min"])
+            bmax = to_ue(item["bounds_max"])
+            cm_min = [min(bmin[i], bmax[i]) for i in range(3)]
+            cm_max = [max(bmin[i], bmax[i]) for i in range(3)]
+            item["bounds_min_cm"] = cm_min
+            item["bounds_max_cm"] = cm_max
+            item["bounds_min"] = cm_min
+            item["bounds_max"] = cm_max
+        seams_out.append(item)
+    return {
+        "units": "ue_cm",
+        "bsps": bsps_out,
+        "zone_sets": doc.get("zone_sets") or [],
+        "seams": seams_out,
+        "initial_zone_set": doc.get("initial_zone_set", 0),
+    }
+
+
+def staged_cinematics(staging):
+    """Build `cinematics` runtime metadata for cinematics.lua."""
+    doc = _read_optional_json(os.path.join(staging, "cinematics.json"))
+    if not isinstance(doc, dict):
+        return None
+    if not any(doc.get(k) for k in ("camera_points", "flags", "recorded_animations", "lighting_refs")):
+        return None
+    return {
+        "camera_points": doc.get("camera_points") or [],
+        "flags": doc.get("flags") or [],
+        "recorded_animations": doc.get("recorded_animations") or [],
+        "lighting_refs": doc.get("lighting_refs") or [],
+    }
+
+
 def flare_decor(placement, texture_root, to_ue):
     """Decor entries for every lens flare on the lights placed objects carry."""
     from ce_material_spec import asset_name
@@ -1189,7 +1493,7 @@ def flare_decor(placement, texture_root, to_ue):
     out = []
     for e in placement["entries"]:
         lights = e.get("lights") or []
-        if not lights:
+        if not lights or e.get("kind") == "sky" or not e.get("pos"):
             continue
         r = ce_rotation(*(e.get("rot") or [0, 0, 0]))
         for light in lights:
@@ -1616,10 +1920,24 @@ def lightmap_sun(scene_gltf, staging, bake_dir, sun=None):
         return None
     try:
         g = json.load(open(scene_gltf, encoding="utf-8"))
-        pages = json.load(open(os.path.join(staging, "manifest.json"), encoding="utf-8"))["bsps"][0]["lightmap_pages"]
+        bsps = json.load(open(os.path.join(staging, "manifest.json"), encoding="utf-8")).get("bsps") or []
+        zs_path = os.path.join(staging, "zone_sets.json")
+        active = None
+        if os.path.exists(zs_path):
+            zs = json.load(open(zs_path, encoding="utf-8"))
+            sets = zs.get("zone_sets") or []
+            init_idx = zs.get("initial_zone_set", 0)
+            chosen = next((z for z in sets if isinstance(z, dict) and z.get("index") == init_idx), None) or (sets[0] if sets else None)
+            if isinstance(chosen, dict) and chosen.get("bsp_indices"):
+                active = {int(i) for i in chosen["bsp_indices"]}
+        pages = list(dict.fromkeys(
+            p for b in bsps
+            if active is None or b.get("index") in active
+            for p in (b.get("lightmap_pages") or [])
+        ))
     except (OSError, KeyError, IndexError):
         return None
-    if not pages or not os.path.isdir(bake_dir or ""):
+    if (not pages and not any(((m.get("extras") or {}).get("halo") or {}).get("lightmap_texture") for m in g.get("materials", []))) or not os.path.isdir(bake_dir or ""):
         return None
     base = os.path.dirname(scene_gltf)
     bufs = [open(os.path.join(base, b["uri"]), "rb").read() for b in g["buffers"]]
@@ -1651,26 +1969,32 @@ def lightmap_sun(scene_gltf, staging, bake_dir, sun=None):
     for mesh in g["meshes"]:
         for prim in mesh["primitives"]:
             at = prim["attributes"]
-            name = g["materials"][prim["material"]]["name"] if "material" in prim else ""
+            mat = g["materials"][prim["material"]] if "material" in prim else {}
+            name = mat.get("name", "")
             tail = name.rsplit("__lm", 1)
-            if len(tail) != 2 or not tail[1].isdigit() or "TEXCOORD_1" not in at or "NORMAL" not in at:
+            lm_digits = tail[1].split("__bsp", 1)[0] if len(tail) == 2 else ""
+            if not lm_digits.isdigit() or "TEXCOORD_1" not in at or "NORMAL" not in at:
                 continue
+            page_file = ((mat.get("extras") or {}).get("halo") or {}).get("lightmap_texture")
+            if not page_file:
+                idx = int(lm_digits)
+                if idx >= len(pages):
+                    continue
+                page_file = pages[idx]
             n = accessor(at["NORMAL"], 3).astype(np.float64)
             if "_INCIDENT" in at:
                 inc = accessor(at["_INCIDENT"], 3).astype(np.float64)
                 flat = (n[:, 1] > 0.95) & (np.linalg.norm(inc, axis=1) > 0.5)
                 total += inc[flat].sum(axis=0)
-            data.append((int(tail[1]), n, accessor(at["TEXCOORD_1"], 2).astype(np.float64)))
+            data.append((page_file, n, accessor(at["TEXCOORD_1"], 2).astype(np.float64)))
     if not data or (sun is None and not total.any()):
         return None
     # The sky tag's sun when known (sky_sun), else the incident average.
     sun = np.asarray(sun, dtype=np.float64) if sun is not None else total / np.linalg.norm(total)
     shadow, sunlit, colours = [], [], []
-    for page, n, uv in data:
-        if page >= len(pages):
-            continue
-        stem = os.path.splitext(pages[page])[0]
-        lm = image(os.path.join(staging, "textures", pages[page]))
+    for page_file, n, uv in data:
+        stem = os.path.splitext(page_file)[0]
+        lm = image(os.path.join(staging, "textures", page_file))
         bake = image(os.path.join(bake_dir, asset_name("T_", stem) + ".png"))
         if lm is None or bake is None:
             continue
@@ -2050,6 +2374,22 @@ CE_MUSIC_CLASSES = (32, 38)
 H2_AMBIENT_LIFT_DB = 10.0
 
 
+def _resolve_sound_stem(sounds_dir, file):
+    """Return the imported SoundWave asset stem if an audio file exists on disk, else None."""
+    if not sounds_dir or not file or not isinstance(file, str):
+        return None
+    norm_rel = file.replace("\\", "/").lstrip("/")
+    stem = os.path.basename(os.path.splitext(norm_rel)[0])
+    if not stem:
+        return None
+    candidates = [os.path.join(sounds_dir, norm_rel), os.path.join(sounds_dir, "sounds", norm_rel)]
+    candidates.extend(os.path.join(sounds_dir, "sounds", stem + ext) for ext in (".wav", ".ogg", ".opus"))
+    for cand in candidates:
+        if os.path.isfile(cand):
+            return stem
+    return None
+
+
 def ambient_sounds(sounds_dir, root, to_ue):
     """The level's ambient sound, for MJOLNIRLevelLoader: the BSP's background
     loops (2D, map-wide) and the sound scenery (3D loops at their CE
@@ -2058,14 +2398,20 @@ def ambient_sounds(sounds_dir, root, to_ue):
     manifest = json.load(open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8"))
 
     def wave(file):
-        stem = os.path.splitext(file)[0]
-        return f"{root}/{stem}.{stem}"
+        stem = _resolve_sound_stem(sounds_dir, file)
+        return f"{root}/{stem}.{stem}" if stem else None
 
     def loops(lsnd):
         out = []
-        for track in manifest["loops"].get(lsnd, {}).get("tracks", []):
+        for raw_track in manifest["loops"].get(lsnd, {}).get("tracks", []):
+            if isinstance(raw_track, str):
+                track = {"loop": raw_track, "gain": 1.0, "fade_in": 0.0}
+            elif isinstance(raw_track, dict):
+                track = raw_track
+            else:
+                continue
             snd = manifest["sounds"].get(track.get("loop") or "")
-            if snd and snd.get("loop"):
+            if snd and (snd.get("loop") or (snd.get("files") or [])):
                 out.append((track, snd))
         return out
 
@@ -2082,7 +2428,10 @@ def ambient_sounds(sounds_dir, root, to_ue):
             snd = manifest["sounds"].get(d.get("sound") or "")
             if not snd or not snd.get("files"):
                 continue
-            out.append({"waves": [wave(f) for f in snd["files"]],
+            waves = [w for f in snd["files"] if (w := wave(f))]
+            if not waves:
+                continue
+            out.append({"waves": waves,
                         "gain": round(snd.get("gain", 1.0) * lift, 3),
                         "period": [round(d["period"][0], 2), round(max(d["period"]), 2)],
                         "source": d["sound"], **where})
@@ -2099,7 +2448,7 @@ def ambient_sounds(sounds_dir, root, to_ue):
         and its sound class's, crate::h2::sound; CE's sounds carry none),
         and its pitch when it is not 1 (Halo 2's
         random pitch bounds, as a multiplier)."""
-        out = {"gain": round(track["gain"] * snd.get("gain", 1.0) * lift, 3)}
+        out = {"gain": round(track.get("gain", 1.0) * snd.get("gain", 1.0) * lift, 3)}
         if abs(snd.get("pitch", 1.0) - 1.0) > 1e-3:
             out["pitch"] = round(snd["pitch"], 3)
         return out
@@ -2107,45 +2456,59 @@ def ambient_sounds(sounds_dir, root, to_ue):
     # Halo 2 plays the background of the BSP cluster the camera is in: each
     # of its loops carries the set it belongs to, and `zones` are the
     # clusters' bounds with their set (the loader fades between sets).
+    bg_list = manifest.get("background") or []
+    bg_index = {s: idx for idx, s in enumerate(bg_list)}
     zoned = manifest.get("background_zones") or []
+    has_zones = any(isinstance(z, dict) and z.get("sound") in bg_index for z in zoned)
     background, emitters, details = [], [], []
-    for k, lsnd in enumerate(manifest["background"]):
-        details += detail_sounds(lsnd, **({"set": k} if zoned else {}))
+    for k, lsnd in enumerate(bg_list):
+        details += detail_sounds(lsnd, **({"set": k} if has_zones else {}))
         for track, snd in loops(lsnd):
-            background.append({"wave": wave(snd["loop"]), **tuned(track, snd),
-                               "fade_in": round(track["fade_in"], 2), "source": lsnd,
-                               **({"set": k} if zoned else {}),
+            w = wave(snd.get("loop") or (snd.get("files") or [None])[0])
+            if not w:
+                continue
+            background.append({"wave": w, **tuned(track, snd),
+                               "fade_in": round(track.get("fade_in", 0.0), 2), "source": lsnd,
+                               **({"set": k} if has_zones else {}),
                                **category(snd)})
     origin = to_ue([0.0, 0.0, 0.0])
     zones = []
     for z in zoned:
+        if not isinstance(z, dict) or z.get("sound") not in bg_index:
+            continue
         a, b = to_ue(z["min"]), to_ue(z["max"])
         zones.append({"min": [round(min(a[i], b[i]), 1) for i in range(3)],
                       "max": [round(max(a[i], b[i]), 1) for i in range(3)],
-                      "set": manifest["background"].index(z["sound"])})
+                      "set": bg_index[z["sound"]]})
 
     def vector(v):
         """A CE offset in Unreal's axes and centimetres (no translation)."""
         u = to_ue(v)
         return [round(u[k] - origin[k], 1) for k in range(3)]
 
-    for e in manifest["emitters"]:
+    for e in manifest.get("emitters") or []:
         # Distance bounds: the placement's override (Halo 2's sound
         # scenery), else the looping sound's own (Halo 2's lsnd; its loops'
         # samples mostly carry none), else the sample's (CE).
         lsnd = manifest["loops"].get(e["sound"], {})
-        lo, hi = e.get("distance") or ((lsnd["min_distance"], lsnd["max_distance"]) if "min_distance" in lsnd else
-                                       (None, None))
+        lo, hi = e.get("distance") or (
+            (lsnd["min_distance"], lsnd["max_distance"])
+            if ("min_distance" in lsnd and "max_distance" in lsnd)
+            else (None, None)
+        )
         # Its details (Zanzibar's shore waves are nothing else), at the
         # emitter, over its own distance bounds.
         if lo is not None:
             details += detail_sounds(e["sound"], pos=to_ue(e["pos"]), inner=round(lo * WU_CM, 1),
                                      falloff=round(max(hi - lo, 0.1) * WU_CM, 1))
         for track, snd in loops(e["sound"]):
-            near = snd["min_distance"] if lo is None else lo
-            far = snd["max_distance"] if hi is None else hi
-            emitter = {"pos": to_ue(e["pos"]), "wave": wave(snd["loop"]),
-                       **tuned(track, snd), "fade_in": round(track["fade_in"], 2),
+            w = wave(snd.get("loop") or (snd.get("files") or [None])[0])
+            if not w:
+                continue
+            near = snd.get("min_distance", 1.0) if lo is None else lo
+            far = snd.get("max_distance", max(near + 0.1, 20.0)) if hi is None else hi
+            emitter = {"pos": to_ue(e["pos"]), "wave": w,
+                       **tuned(track, snd), "fade_in": round(track.get("fade_in", 0.0), 2),
                        "inner": round(near * WU_CM, 1),
                        "falloff": round(max(far - near, 0.1) * WU_CM, 1),
                        "source": e["sound"], **category(snd)}
@@ -2204,7 +2567,10 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root):
         snd = manifest.get(sid) or {}
         if not snd.get("files"):
             return None
-        return {"paths": [f"{sound_root}/{os.path.splitext(f)[0]}.{os.path.splitext(f)[0]}" for f in snd["files"]],
+        stems = [s for f in snd["files"] if (s := _resolve_sound_stem(sounds_dir, f))]
+        if not stems:
+            return None
+        return {"paths": [f"{sound_root}/{s}.{s}" for s in stems],
                 "gain": round(snd.get("gain", 1.0), 3), "source": sid}
 
     from prop_lit import prop_lit
@@ -2315,8 +2681,10 @@ def machine_sounds(decor, sounds_dir, root):
             snd = manifest["sounds"].get(path)
             if not snd or not snd.get("files"):
                 continue
-            stem = os.path.splitext(snd["files"][0])[0]
-            near, far = snd["min_distance"], snd["max_distance"]
+            stem = _resolve_sound_stem(sounds_dir, snd["files"][0])
+            if not stem:
+                continue
+            near, far = snd.get("min_distance", 1.0), snd.get("max_distance", 20.0)
             out.append({"t": t, "wave": f"{root}/{stem}.{stem}", "gain": round(snd.get("gain", 1.0), 3), "source": path,
                         "inner": round(near * WU_CM, 1), "falloff": round(max(far - near, 0.1) * WU_CM, 1)})
         item["motion"]["events"] = out
@@ -2345,21 +2713,436 @@ def load_stage_ir(staging):
     return json.load(open(p, encoding="utf-8"))
 
 
-def apply_ue5_lumen(level, staging, placement, to_ue, ir):
+def emissive_fixture_lights(scene_gltf, decor, offset_cm=(0.0, 0.0, 0.0), max_lights=24, cell_cm=450.0, min_peak=1.5):
+    """Derive soft shadowed UE5 PointLights from bright self-illuminated
+    architectural fixtures in `scene.gltf` (`HasSelfIllum > 0`, `max(SelfOn0)
+    >= min_peak`) so indoor bases, corridors and caves receive authentic
+    fixture lighting and dynamic shadows in `--render-mode ue5`."""
+    if not scene_gltf or not os.path.exists(scene_gltf):
+        return []
+    terrain = next((d for d in (decor or []) if isinstance(d, dict) and str(d.get("id", "")).endswith("_terrain")), None)
+    if not terrain:
+        return []
+    emissive_slots = {}
+    for slot_idx, mat in enumerate(terrain.get("materials") or []):
+        if not isinstance(mat, dict):
+            continue
+        sc = mat.get("scalars") or {}
+        if float(sc.get("HasSelfIllum", 0.0)) < 0.5:
+            continue
+        self_on = (mat.get("vectors") or {}).get("SelfOn0")
+        if not isinstance(self_on, list) or len(self_on) < 3:
+            continue
+        rgb = [max(0.0, float(c)) for c in self_on[:3]]
+        peak = max(rgb)
+        if peak < min_peak:
+            continue
+        norm_rgb = [round(c / peak, 4) for c in rgb]
+        tex_name = str((mat.get("textures") or {}).get("SelfIllumMap") or f"slot_{slot_idx}").rsplit(".", 1)[-1]
+        # Slot 0 on the terrain mesh is the donor fallback; glTF material index is slot_idx - 1.
+        if slot_idx > 0:
+            emissive_slots[slot_idx - 1] = (peak, norm_rgb, tex_name)
+    if not emissive_slots:
+        return []
+    try:
+        import numpy as np
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from refine_water_gltf import read_accessor
+    except ImportError:
+        return []
+    try:
+        with open(scene_gltf, encoding="utf-8") as sf:
+            doc = json.load(sf)
+        with open(os.path.join(os.path.dirname(scene_gltf), doc["buffers"][0]["uri"]), "rb") as bf:
+            data = bf.read()
+    except (OSError, ValueError, KeyError):
+        return []
+    off = np.asarray(offset_cm, dtype=np.float64)
+    buckets = {}  # (gltf_mat, gx, gy, gz) -> [area_sum, pos_sum, nrm_sum]
+    for mesh in doc.get("meshes") or []:
+        for prim in mesh.get("primitives") or []:
+            mi = prim.get("material")
+            if mi not in emissive_slots:
+                continue
+            att = prim.get("attributes") or {}
+            if "POSITION" not in att or "NORMAL" not in att or "indices" not in prim:
+                continue
+            P = read_accessor(doc, data, att["POSITION"]).astype(np.float64)[:, [0, 2, 1]] * 100.0 + off
+            N = read_accessor(doc, data, att["NORMAL"]).astype(np.float64)[:, [0, 2, 1]]
+            idx = read_accessor(doc, data, prim["indices"]).reshape(-1, 3).astype(np.int64)
+            tri = P[idx]
+            fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+            area = 0.5 * np.linalg.norm(fn, axis=1)
+            good = area > 1.0  # > 1 cm^2
+            if not good.any():
+                continue
+            tri, fn, area = tri[good], fn[good], area[good]
+            vn = N[idx[good]].sum(1)
+            fn /= np.maximum(2.0 * area[:, None], 1e-6)
+            fn[(fn * vn).sum(1) < 0] *= -1.0
+            centres = tri.mean(1)
+            for c, n_vec, a_cm2 in zip(centres, fn, area):
+                key = (mi, int(math.floor(c[0] / cell_cm)), int(math.floor(c[1] / cell_cm)),
+                       int(math.floor(c[2] / cell_cm)))
+                b = buckets.get(key)
+                if b is None:
+                    buckets[key] = [float(a_cm2), c * a_cm2, n_vec * a_cm2]
+                else:
+                    b[0] += float(a_cm2)
+                    b[1] = b[1] + c * a_cm2
+                    b[2] = b[2] + n_vec * a_cm2
+    # Merge adjacent buckets of the same fixture material within ~5m so a strip
+    # crossing a grid plane does not produce duplicate overlapping lights.
+    raw = []
+    for (mi, _gx, _gy, _gz), (area_sum, pos_sum, nrm_sum) in buckets.items():
+        if area_sum < 100.0:  # skip tiny < 0.01 m^2 specks
+            continue
+        raw.append([mi, area_sum, pos_sum / area_sum, nrm_sum])
+    raw.sort(key=lambda r: -r[1])
+    merged = []
+    for mi, area_sum, pos, nrm_sum in raw:
+        hit = None
+        for m in merged:
+            if m[0] == mi and float(np.linalg.norm(m[2] - pos)) < cell_cm * 1.15:
+                hit = m
+                break
+        if hit is not None:
+            tot = hit[1] + area_sum
+            hit[2] = (hit[2] * hit[1] + pos * area_sum) / tot
+            hit[3] = hit[3] + nrm_sum
+            hit[1] = tot
+        else:
+            merged.append([mi, area_sum, pos.copy(), nrm_sum.copy()])
+    scored = []
+    for mi, area_sum, pos, nrm_sum in merged:
+        peak, rgb, tex_name = emissive_slots[mi]
+        nlen = float(np.linalg.norm(nrm_sum))
+        n_hat = (nrm_sum / nlen) if nlen > 1e-4 else np.array([0.0, 0.0, -1.0])
+        place = pos + n_hat * 45.0  # step 45 cm into the room along outward normal
+        area_m2 = area_sum / 10000.0
+        power = math.log2(1.0 + peak) * max(0.6, min(2.2, math.sqrt(max(area_m2, 0.05))))
+        intensity = round(max(1.0, min(2.4, 0.55 * power)), 3)
+        radius = round(max(1200.0, min(1900.0, 1100.0 + 300.0 * math.sqrt(max(area_m2, 0.1)))), 1)
+        scored.append((power, {
+            "name": f"fixture_{tex_name}_{len(scored)}",
+            "pos": [round(float(v), 1) for v in place],
+            "colour": rgb,
+            "intensity": intensity,
+            "falloff": 4.0,
+            "radius": radius,
+            "source_radius": 25.0,
+            "shadow_distance": 6000.0,
+            "source": "emissive_fixture",
+        }))
+    scored.sort(key=lambda pair: -pair[0])
+    return [entry for _, entry in scored[:max_lights]]
+
+
+def gen4_haze(ir, to_ue, cutoff_cm=55000.0, sun_intensity=6.8):
+    """Build atmospheric perspective `environment.haze` from Gen 4 `atmosphere_ext`
+    (`atgf`/`fogg` decoded into `stage_ir.json`)."""
+    atmo = ((ir or {}).get("lighting") or {}).get("atmosphere_ext") or {}
+    sky_col = atmo.get("sky_fog_color")
+    sky_thick = atmo.get("sky_fog_thickness")
+    sky_dist = atmo.get("sky_fog_distance_wu")
+    if (
+        isinstance(sky_col, (list, tuple))
+        and len(sky_col) >= 3
+        and max(float(c) for c in sky_col[:3]) > 1e-4
+        and isinstance(sky_thick, (int, float))
+        and float(sky_thick) > 0.0
+        and isinstance(sky_dist, (int, float))
+        and float(sky_dist) > 0.0
+    ):
+        sigma_cm = float(sky_thick) / (max(float(sky_dist), 10.0) * WU_CM)
+        raw_density = sigma_cm * 1000.0 / math.log(2.0)
+        if raw_density < 1e-5:
+            return None
+        density = round(min(0.045, raw_density), 6)
+        comp = [max(0.0, float(c)) / (1.0 + 0.5 * max(0.0, float(c))) for c in sky_col[:3]]
+        peak = max(comp)
+        if peak > 1.15:
+            comp = [c * (1.15 / peak) for c in comp]
+        ground_col = atmo.get("fog_color")
+        if (
+            isinstance(ground_col, (list, tuple))
+            and len(ground_col) >= 3
+            and max(float(c) for c in ground_col[:3]) > 1e-4
+        ):
+            rgb = [
+                round(0.75 * comp[i] + 0.25 * max(0.0, min(1.0, float(ground_col[i]))), 5)
+                for i in range(3)
+            ]
+        else:
+            rgb = [round(c, 5) for c in comp]
+        sky_h = float(atmo.get("sky_fog_height_wu") or 100.0)
+        falloff = round(max(0.015, min(0.12, 1000.0 / (max(sky_h, 10.0) * WU_CM * 2.0 * math.log(2.0)))), 5)
+        base_h_wu = float(atmo.get("sky_fog_base_height_wu") or 0.0)
+        height = round(max(-50000.0, min(50000.0, to_ue([0.0, 0.0, base_h_wu])[2])), 1)
+        start_wu = float(atmo.get("fog_start_wu") or 0.0)
+        start = round(max(1200.0, start_wu * WU_CM), 1)
+        max_opacity = round(max(0.25, min(0.72, 0.35 + float(sky_thick) * 0.55)), 3)
+        out = {
+            "color": rgb,
+            "density": density,
+            "falloff": falloff,
+            "height": height,
+            "start": start,
+            "cutoff": 0,
+            "max_opacity": max_opacity,
+        }
+        scatter = None
+        for key in ("rayleigh_scatter", "mie_scatter"):
+            cand = atmo.get(key)
+            if isinstance(cand, (list, tuple)) and len(cand) >= 3 and max(float(c) for c in cand[:3]) > 1e-4:
+                scatter = [max(0.0, float(c)) for c in cand[:3]]
+                break
+        if scatter is not None:
+            sc_peak = max(scatter)
+            st = [c / sc_peak for c in scatter]
+            out["sun"] = [
+                round(rgb[i] * (0.65 + 0.35 * st[i]) * 0.40 * float(sun_intensity), 5)
+                for i in range(3)
+            ] + [4.0, 3000.0]
+            out["sun_relative"] = True
+        return out
+
+    fog_density = atmo.get("fog_density")
+    fog_color = atmo.get("fog_color")
+    if not (isinstance(fog_density, (int, float)) and float(fog_density) > 0.0):
+        return None
+    if not (isinstance(fog_color, (list, tuple)) and len(fog_color) >= 3):
+        return None
+    rgb = [round(max(0.0, min(1.0, float(c))) ** 2.2 * 0.85, 5) for c in fog_color[:3]]
+    if max(rgb) <= 1e-4:
+        return None
+    start_wu = float(atmo.get("fog_start_wu") or 0.0)
+    return {
+        "color": rgb,
+        "density": round(max(0.003, min(0.015, float(fog_density) * 0.008)), 5),
+        "falloff": 0.015,
+        "height": round(to_ue([0.0, 0.0, 0.0])[2], 1),
+        "start": round(max(3500.0, start_wu * WU_CM * 4.0), 1),
+        "cutoff": round(max(30000.0, float(cutoff_cm)), 1),
+        "max_opacity": 0.35,
+    }
+
+
+def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=None, code=None, offset_cm=(0.0, 0.0, 0.0)):
     """Opt-in UE5 Lumen lighting enhancements (`--lumen` or `--render-mode ue5`).
 
     Never alters default `classic` conversions. When enabled:
+    - For Halo 3 maps (`source == "halo3_mcc"`), unifies lighting onto physical
+      UE5 256-scale exposure with ACES filmic tonemapping, a physical sun +
+      directional `TC_h3_sky_env` skylight, scaled distance haze, and calibrated
+      `sky_leak = 0.18` so Lumen GI, deferred decals, vehicles, and weapons all
+      share one lighting scale.
     - Converts staged `lumen_lights` hints (from `stage_ir.json`, or placed
-      non-sky lights in `placement.json`) into calibrated UE5 cm `level["lights"]`.
+      non-sky lights in `placement.json`) and bright architectural emissive
+      fixtures in `scene.gltf` into calibrated UE5 cm shadowed `PointLight`s.
     - Enriches `environment["skylight"]` with sky `outdoor_ambient` color when
-      absent or blank-template-only, and sets a calibrated `post["sky_leak"]`
-      (keeping H3's halved cubemap at `H3_SKY_LEAK`, using `0.15` for standard
-      H1/H2 skylights so interiors aren't flooded).
+      absent or blank-template-only, and sets hardware RT Lumen reflection
+      culling radius (`350 m`).
     - Records `level["render_mode"] = "ue5"`.
     """
     level["render_mode"] = "ue5"
     env = level.setdefault("environment", {})
     post = env.setdefault("post", {})
+
+    if source == "halo3_mcc":
+        old_scale = float(env.get("light_scale") or 256.0)
+        env["light_scale"] = 256.0
+        sun = env.setdefault("sun", {})
+        sun["intensity"] = 6.8
+        sky_l = sky_sun(placement)
+        if sky_l and sky_l.get("color") and max(sky_l["color"]) > 1e-4:
+            sc = [float(c) / max(sky_l["color"]) for c in sky_l["color"][:3]]
+            if sc[0] >= sc[2]:
+                # Warm / sunset / neutral sun: preserve authored warmth gently under ACES.
+                sun["color"] = [round(0.65 * c + 0.35 * d, 4) for c, d in zip(sc, (1.0, 0.96, 0.91))]
+            else:
+                # Cool sky-fill tint: keep direct sunlight crisp warm daylight so cool
+                # TC_h3_sky_env shadows contrast naturally against sunlit slopes.
+                sun["color"] = [1.0, 0.96, 0.91]
+        else:
+            sun["color"] = [1.0, 0.96, 0.91]
+        sun.setdefault("shadow_normal_bias", 2.0)
+        sun.setdefault("source_angle", 0.54)
+
+        cur_sky = env.get("skylight")
+        if isinstance(cur_sky, dict) and isinstance(cur_sky.get("cubemap"), dict):
+            cm = cur_sky["cubemap"]
+            sky_entry = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+            sky_env = (sky_entry or {}).get("h3_sky_env") or {}
+            uses_sky_env = "TC_h3_sky_env" in str(cm.get("texture") or "")
+            ul = float(sky_env.get("upper_luma") or 0.42) if uses_sky_env else 1.0
+            # ~1.65 * 256 sky radiance vs 6.8 * 256 sun gives rich ~4.1:1 outdoor contrast.
+            cm["intensity"] = round(1.65 * 256.0 / max(ul, 0.05), 2)
+            if uses_sky_env:
+                cm["color"] = [1.0, 1.0, 1.0]
+            below = cm.get("below")
+            if isinstance(below, list) and len(below) >= 3:
+                cm["below"] = [round(max(0.18, min(0.38, float(c))), 4) for c in below[:3]]
+            else:
+                cm["below"] = [0.22, 0.23, 0.19]
+
+        haze = env.get("haze")
+        if isinstance(haze, dict) and old_scale > 0.0 and abs(old_scale - 256.0) > 1e-3:
+            ratio = old_scale / 256.0
+            if isinstance(haze.get("color"), list) and len(haze["color"]) >= 3:
+                haze["color"] = [round(float(c) * ratio, 6) for c in haze["color"][:3]]
+            if isinstance(haze.get("sun"), list) and len(haze["sun"]) >= 3:
+                haze["sun"] = [round(float(c) * ratio, 6) for c in haze["sun"][:3]] + list(haze["sun"][3:])
+
+        env["post"] = {
+            "tone_curve": 1.0,
+            "expand_gamut": 0.0,
+            "blue_correction": 0.0,
+            "manual_exposure": True,
+            "exposure_bias": -0.5,
+            "local_exposure": 1.0,
+            "bloom": 0.35,
+            "bloom_threshold": 1.1,
+            "sky_leak": 0.18,
+        }
+        post = env["post"]
+        env.setdefault("reflections", {"depth_thickness": 0.03, "trace_radius": 35000.0})
+    elif source is not None:
+        # Unify non-Halo-3 maps (Halo 1 / Halo 2 / Halo: Reach / Gen 4) onto the
+        # same physical 256-scale UE5 lighting contract as Halo 3 so `LumenLit = 1`
+        # walls, cliffs, cladding rocks, weapons, and vehicles never fall back to a
+        # black unlit SkyAtmosphere capture (`sun.atmosphere_sun` is false by default).
+        env["light_scale"] = 256.0
+        sun = env.setdefault("sun", {})
+        raw_sun_int = sun.get("intensity")
+        cur_sun_int = float(raw_sun_int) if raw_sun_int is not None else 6.8
+        if cur_sun_int > 6.8:
+            sun["intensity"] = 6.8
+        sun.setdefault("shadow_normal_bias", 2.0)
+        sun.setdefault("source_angle", 0.54)
+
+        atmo = ((ir or {}).get("lighting") or {}).get("atmosphere_ext") or {}
+        if source in ("halo4_mcc", "halo2a_mcc", "haloreach_mcc"):
+            sky_l = sky_sun(placement)
+            if not (sky_l and sky_l.get("color")):
+                suns = (((ir or {}).get("lighting") or {}).get("sky") or {}).get("suns") or []
+                sky_l = suns[0] if suns else None
+            if sky_l and sky_l.get("color") and max(float(c) for c in sky_l["color"][:3]) > 1e-4:
+                pk = max(float(c) for c in sky_l["color"][:3])
+                sc = [float(c) / pk for c in sky_l["color"][:3]]
+                if sc[0] >= sc[2]:
+                    sun["color"] = [round(0.65 * c + 0.35 * d, 4) for c, d in zip(sc, (1.0, 0.96, 0.91))]
+                else:
+                    sun["color"] = [round(0.5 * c + 0.5 * d, 4) for c, d in zip(sc, (0.95, 0.97, 1.0))]
+            sun["source_angle"] = 1.6 if source == "haloreach_mcc" else 2.2
+
+        exp_min = atmo.get("exposure_min")
+        exp_max = atmo.get("exposure_max")
+        exp_bias = -0.5
+        sky_leak = 0.18
+        below_floor = None
+        if source in ("halo4_mcc", "halo2a_mcc", "haloreach_mcc"):
+            sky_leak = 0.22
+            if source in ("halo4_mcc", "halo2a_mcc") and isinstance(exp_min, (int, float)) and float(exp_min) >= 0.0:
+                # Cool / shadowed Gen 4 interiors with non-negative exposure floor (e.g. L2A).
+                exp_bias = -0.35
+                sky_leak = 0.24
+                below_floor = [0.24, 0.28, 0.34]
+            elif (isinstance(exp_min, (int, float)) and float(exp_min) >= -1.0
+                  and isinstance(exp_max, (int, float)) and float(exp_max) <= 0.6):
+                # Shaded Reach atriums / corridors (e.g. SWD).
+                exp_bias = -0.2
+                sky_leak = 0.40
+                below_floor = [0.28, 0.32, 0.36]
+
+        cur_sky = env.get("skylight")
+        if not (isinstance(cur_sky, dict) and isinstance(cur_sky.get("cubemap"), dict)):
+            sky_entry = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+            amb_col = ((sky_entry or {}).get("outdoor_ambient") or {}).get("color")
+            haze_col = (env.get("haze") or {}).get("color")
+            daylight_sky = (0.76, 0.88, 1.0)
+            if isinstance(amb_col, list) and len(amb_col) >= 3 and max(float(c) for c in amb_col[:3]) > 1e-4:
+                pk = max(float(c) for c in amb_col[:3])
+                norm = [float(c) / pk for c in amb_col[:3]]
+                sky_tint = [round(0.55 * a + 0.45 * b, 4) for a, b in zip(norm, daylight_sky)]
+            elif isinstance(haze_col, list) and len(haze_col) >= 3 and max(float(c) for c in haze_col[:3]) > 1e-4:
+                pk = max(float(c) for c in haze_col[:3])
+                norm = [float(c) / pk for c in haze_col[:3]]
+                sky_tint = [round(0.45 * a + 0.55 * b, 4) for a, b in zip(norm, daylight_sky)]
+            else:
+                sky_tint = list(daylight_sky)
+
+            if isinstance(cur_sky, dict) and isinstance(cur_sky.get("lower"), list) and len(cur_sky["lower"]) >= 3:
+                below = [round(max(0.18, min(0.42, float(c))), 4) for c in cur_sky["lower"][:3]]
+            else:
+                sun_col = sun.get("color")
+                warm = (isinstance(sun_col, list) and len(sun_col) >= 3
+                        and float(sun_col[0]) > float(sun_col[2]) + 0.03)
+                below = [0.32, 0.25, 0.19] if warm else [0.22, 0.25, 0.29]
+            if below_floor is not None:
+                below = [round(max(b, fl), 4) for b, fl in zip(below, below_floor)]
+
+            # UE5 Lumen artistic calibration constants (not Halo binary constants):
+            # ~1.65 * 256 skylight vs 6.8 * 256 sun matches Valhalla's ~4.1:1 outdoor
+            # contrast while keeping shaded cliffs, cladding rocks, and interiors readable.
+            sky_level = 1.65
+            env["skylight"] = {
+                "intensity": sky_level,
+                "color": sky_tint,
+                "cubemap": {
+                    "texture": H3_WHITE_CUBE,
+                    "intensity": round(sky_level * 256.0, 2),
+                    "color": sky_tint,
+                    "below": below,
+                },
+            }
+        elif below_floor is not None and isinstance(cur_sky["cubemap"].get("below"), list) and len(cur_sky["cubemap"]["below"]) >= 3:
+            cur_sky["cubemap"]["below"] = [
+                round(max(float(b), fl), 4) for b, fl in zip(cur_sky["cubemap"]["below"][:3], below_floor)
+            ]
+
+        post["tone_curve"] = 1.0
+        post["manual_exposure"] = True
+        post["exposure_bias"] = exp_bias
+        post.setdefault("expand_gamut", 0.0)
+        post.setdefault("blue_correction", 0.0)
+        post.setdefault("local_exposure", 1.0)
+        if source in ("halo4_mcc", "halo2a_mcc", "haloreach_mcc"):
+            bloom_gain = atmo.get("bloom_gain")
+            if isinstance(bloom_gain, (int, float)) and float(bloom_gain) > 0.0:
+                bg = float(bloom_gain)
+                bi = float(atmo.get("bloom_inherent") or 0.0)
+                if source == "haloreach_mcc":
+                    post["bloom"] = round(max(0.30, min(0.90, bg * 0.65)), 3)
+                    post["bloom_threshold"] = 0.7 if bi <= 0.15 else 0.25
+                    post["bloom_size_scale"] = round(max(3.2, min(5.5, 3.2 + bg * 1.5)), 2)
+                else:
+                    post["bloom"] = round(max(0.35, min(1.05, bg * 0.68)), 3)
+                    post["bloom_threshold"] = -1.0 if (bi > 0.02 and bg >= 0.85) else 0.75
+                    post["bloom_size_scale"] = round(max(3.5, min(6.0, 3.5 + bg * 1.6)), 2)
+            lut_png = atmo.get("color_grading_lut")
+            if isinstance(lut_png, str) and lut_png and code:
+                from ce_material_spec import asset_name
+                lut_name = asset_name("T_", os.path.splitext(lut_png)[0])
+                post["color_grading_lut"] = f"/Game/MJOLNIR/Maps/{code.upper()}/Textures/{lut_name}.{lut_name}"
+        post.setdefault("bloom", 0.35)
+        post.setdefault("bloom_threshold", 1.1)
+        post["sky_leak"] = sky_leak
+        if source in ("halo4_mcc", "halo2a_mcc", "haloreach_mcc") and not env.get("haze"):
+            g4_hz = gen4_haze(ir, to_ue, sun_intensity=float(sun.get("intensity") or 6.8))
+            if g4_hz:
+                env["haze"] = g4_hz
+        env.setdefault("reflections", {"depth_thickness": 0.03, "trace_radius": 35000.0})
+
+        # UE5 Lumen artistic calibration (matching upgrade_ce_map.py DECAL_EXPOSURE):
+        # Halo 1 additive scenario decals (e.g. Blood Gulch base symbols, max ~148/255)
+        # sit on bright Unreal-lit surfaces and need Exposure lift to stay legible.
+        for item in level.get("decor") or []:
+            if not isinstance(item, dict) or not str(item.get("id", "")).startswith(("h2_decal_", "ce_decal_")):
+                continue
+            for mat in item.get("materials") or []:
+                if isinstance(mat, dict) and float((mat.get("scalars") or {}).get("BlendFunction", 0.0)) == 3.0:
+                    mat.setdefault("scalars", {}).setdefault("Exposure", 5.0)
 
     # 1. Enrich skylight from sky outdoor_ambient when absent or blank-only.
     cur_sky = env.get("skylight")
@@ -2374,8 +3157,8 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir):
         elif not isinstance(cur_sky, dict) and (ir or {}).get("lighting", {}).get("lumen", {}).get("sun_direction_available"):
             env["skylight"] = {"intensity": 0.35, "color": [0.85, 0.9, 1.0]}
     if "skylight" in env:
-        # H3 halved its cubemap intensity by (1 + H3_SKY_LEAK); unhalved H1/H2
-        # skylights use a subtle indoor Lumen leak instead of 1.0.
+        # H3 halved its cubemap intensity by (1 + H3_SKY_LEAK) in classic mode;
+        # UE5 mode uses a subtle indoor Lumen leak instead of 1.0.
         post.setdefault("sky_leak", H3_SKY_LEAK if has_cubemap else LUMEN_DEFAULT_SKY_LEAK)
 
     # 2. Emit calibrated Lumen point lights from typed IR hints (or placement fallback).
@@ -2387,6 +3170,9 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir):
         for i, h in enumerate(hints):
             pos_wu = h.get("pos_wu")
             if not (isinstance(pos_wu, list) and len(pos_wu) == 3):
+                continue
+            src_name = str(h.get("source_name") or "").lower()
+            if h.get("kind") == "light_volume" and any(w in src_name for w in ("waterfall", "mist", "smoke", "steam", "dust", "splash")):
                 continue
             col = [round(max(0.0, min(4.0, float(c))), 4) for c in (h.get("color") or [1.0, 1.0, 1.0])[:3]]
             if not any(c > 0.0 for c in col):
@@ -2440,8 +3226,11 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir):
                     "source_radius": 20.0,
                     "source": "placement/light",
                 })
+    if scene:
+        lumen_out.extend(emissive_fixture_lights(scene, level.get("decor") or [], offset_cm=offset_cm))
     if lumen_out:
-        existing = [l for l in (level.get("lights") or []) if not str(l.get("source", "")).startswith(("ir/", "placement/"))]
+        existing = [l for l in (level.get("lights") or [])
+                    if not str(l.get("source", "")).startswith(("ir/", "placement/", "emissive_fixture"))]
         level["lights"] = existing + lumen_out
     return len(lumen_out)
 
@@ -2510,11 +3299,43 @@ def export_pcg_candidates(pcg_out_dir, map_name, placement, delta, ir):
     return len(points), cand_path, req_path
 
 
+def synthesize_h4_ordnance_weapons(placement, to_ue, yaw_ue, spawn_time, pickup_flags, item_lift=0.0):
+    """Synthesize symmetric multiplayer weapon pickups from Halo 4 `initial_drop_point`
+    scenery pads when a converted Gen 4 map carries zero direct `weapon_palette` entries."""
+    ordnance_entries = [
+        e for e in (placement or {}).get("entries", [])
+        if str(e.get("asset", "")).replace("\\", "/").lower().endswith("/initial_drop_point")
+        or (e.get("mp_filter") or {}).get("role") == "ordnance_drop"
+    ]
+    cycle = ("sniper_rifle", "rocket_launcher", "shotgun", "battle_rifle", "energy_sword")
+    out = []
+    for idx, e in enumerate(ordnance_entries):
+        pos = [e["pos"][0], e["pos"][1], e["pos"][2] + item_lift]
+        item = {
+            "type": cycle[idx % len(cycle)],
+            "pos": to_ue(pos),
+            "yaw": yaw_ue(e.get("rot", [0, 0, 0])),
+            "set": {"multiplayer data.spawn time": spawn_time(e, idx)},
+        }
+        item["set"].update(pickup_flags(False))
+        out.append(item)
+    return out
+
+
 def apply_flux_water_hints(level, decor, ir):
     """Opt-in Fluid Flux / M_CE_Ocean water binding (`--flux-water` or `--render-mode ue5`)
     derived from typed `stage_ir.json` `MaterialIr.pbr.water_flux` (`WaterFluxSpec`)
-    when the level does not already carry a `flux` domain or `OCEAN_MAPS` entry."""
+    when the level does not already carry a `flux` domain, `OCEAN_MAPS` entry,
+    or native `M_CE_H3Water` water materials."""
     if level.get("flux") or (level.get("environment") or {}).get("water"):
+        return False
+    has_h3_water = any(
+        isinstance(m, dict) and str(m.get("parent", "")).endswith("M_CE_H3Water")
+        for item in (decor or [])
+        if isinstance(item, dict)
+        for m in (item.get("materials") or [])
+    )
+    if has_h3_water:
         return False
     mats = (ir or {}).get("materials") or {}
     water_specs = [
@@ -2528,17 +3349,97 @@ def apply_flux_water_hints(level, decor, ir):
         return False
     w0 = water_specs[0]
     wave_m = float(w0.get("wave_height_m") or 0.0)
-    wave_cm = max(2.0, min(150.0, wave_m * 100.0)) if wave_m > 0.0 else 12.0
+    # M_CE_Ocean WaveAmplitude is dimensionless wave scale (0.06..0.55), not cm.
+    wave_amp = round(max(0.06, min(0.55, wave_m * 3.0)), 2) if wave_m > 0.0 else 0.25
     env = level.setdefault("environment", {})
     # Emit real MJOLNIRLevelLoader / M_CE_Ocean keys (`waves` + numeric `WaveAmplitude`).
     env["water"] = {
         "style": "ocean",
-        "waves": round(wave_cm, 2),
+        "waves": wave_amp,
         "params": {
-            "WaveAmplitude": round(wave_cm, 2),
+            "WaveAmplitude": wave_amp,
         },
     }
     return True
+
+
+def staged_trigger_volumes(placement, to_ue, include_kill_safe=False):
+    """Convert staged world-space scenario trigger volumes (Halo wu, Blam axes;
+    proven in halo3.dll 0x18016f55c) into `blam.trigger_volumes` entries.
+    Excludes object-attached volumes, kill/safe volumes (unless requested),
+    degenerate orthonormal bases, and folded-name duplicates (matching
+    `crates/blam-cli/src/level.rs` trigger volume lookup)."""
+    out, seen = [], set()
+    for v in placement.get("trigger_volumes") or []:
+        if not isinstance(v, dict):
+            continue
+        obj_name = v.get("object_name")
+        if obj_name is not None and int(obj_name) >= 0:
+            continue
+        if not include_kill_safe and (v.get("is_kill") or v.get("is_safe")):
+            continue
+        name = str(v.get("name") or "").strip()
+        folded = re.sub(r"[\s-]", "_", name.lower())
+        if not folded or folded in seen:
+            continue
+        pos = v.get("position") or v.get("pos_wu")
+        fwd = v.get("forward")
+        up = v.get("up")
+        ext = v.get("extents") or v.get("extents_wu")
+        if not (pos and fwd and up and ext and len(pos) == 3 and len(fwd) == 3 and len(up) == 3 and len(ext) == 3):
+            continue
+        if not all(math.isfinite(float(c)) for c in (*pos, *fwd, *up, *ext)):
+            continue
+        if any(float(c) <= 0.0 for c in ext):
+            continue
+        fx, fy, fz = (float(c) for c in fwd)
+        ux, uy, uz = (float(c) for c in up)
+        flen = math.sqrt(fx * fx + fy * fy + fz * fz)
+        ulen = math.sqrt(ux * ux + uy * uy + uz * uz)
+        if flen < 1e-6 or ulen < 1e-6:
+            continue
+        fx, fy, fz = fx / flen, fy / flen, fz / flen
+        ux, uy, uz = ux / ulen, uy / ulen, uz / ulen
+        # Reject collinear forward/up basis (`|cross(fwd, up)| < 1e-6`).
+        cx, cy, cz = fy * uz - fz * uy, fz * ux - fx * uz, fx * uy - fy * ux
+        if math.sqrt(cx * cx + cy * cy + cz * cz) < 1e-6:
+            continue
+        seen.add(folded)
+        out.append({
+            "name": name,
+            "pos": to_ue([float(c) for c in pos]),
+            "forward": [round(fx, 6), round(fy, 6), round(fz, 6)],
+            "up": [round(ux, 6), round(uy, 6), round(uz, 6)],
+            "extents": [float(c) for c in ext],
+        })
+    return out
+
+
+def wire_h3_script(level, staging, placement, out_level_path, code, spec):
+    """Wire a staged or user-provided Halo 3 `.hsc` script into `blam.script`
+    next to `out_level_path`, enabling `blam.clear.scripts`. Raises
+    `FileNotFoundError` if an explicit script path does not exist."""
+    import shutil
+    if spec == "auto":
+        rel = (placement.get("h3_scripts") or {}).get("hsc")
+        src = os.path.join(staging, rel) if rel else None
+        if not src or not os.path.isfile(src):
+            print("warning: --h3-script auto found no staged scripts/<map>.hsc; skipping blam.script", file=sys.stderr)
+            return None
+    else:
+        src = spec
+        if not src or not os.path.isfile(src):
+            raise FileNotFoundError(f"Halo 3 script not found: {src}")
+    script_name = f"{code.lower()}.hsc"
+    dst_dir = os.path.dirname(os.path.abspath(out_level_path))
+    os.makedirs(dst_dir, exist_ok=True)
+    dst = os.path.join(dst_dir, script_name)
+    if os.path.abspath(src) != os.path.abspath(dst):
+        shutil.copyfile(src, dst)
+    blam = level["blam"]
+    blam["script"] = script_name
+    blam.setdefault("clear", {})["scripts"] = True
+    return script_name
 
 
 def main():
@@ -2552,6 +3453,9 @@ def main():
     ap.add_argument("--title")
     ap.add_argument("--tag-map", help="the tag map (default: defs/level/ce-tag-map.json, or h2-tag-map.json "
                     "for a Halo 2 staging)")
+    ap.add_argument("--custom-tag-map",
+                    help="optional JSON overlay mapping custom non-CE asset paths to string candidates or "
+                         "{type, tag} passthrough dicts")
     ap.add_argument("--starting-equipment", help="a CE map's starting equipment, as ce_starting_equipment.py "
                     "writes it (default: the staging's starting_equipment.json)")
     ap.add_argument("--terrain", help="terrain decor entry (JSON object)")
@@ -2589,9 +3493,15 @@ def main():
                     help="classic (default, lossless Halo fidelity) or ue5 (opt-in Lumen/water enhancements)")
     ap.add_argument("--lumen", action="store_true",
                     help="emit opt-in UE5 Lumen lights and skylight hints from stage_ir.json / placement.json")
+    ap.add_argument("--lumen-cells", help="directory of structure_chunks.py SM_<CODE>_Lumen_*.json cell meshes")
+    ap.add_argument("--shadow-shell", help="Unreal asset path or shadow_shell.py JSON for watertight indoor shadows")
     ap.add_argument("--pcg-out", help="directory to export offline Editor PCG decorator candidates & request.json")
     ap.add_argument("--flux-water", action="store_true",
                     help="apply opt-in Fluid Flux / ocean water hints from stage_ir.json when water shaders exist")
+    ap.add_argument("--h3-script",
+                    help="wire a Halo 3 .hsc script into blam.script ('auto' uses staged scripts/<map>.hsc, or pass a .hsc path)")
+    ap.add_argument("--include-trigger-volumes", action="store_true",
+                    help="opt-in: emit staged world-space trigger volumes into blam.trigger_volumes (implied by --h3-script)")
     a = ap.parse_args()
     global NO_SUN_MASK
     NO_SUN_MASK = bool(a.no_sun_mask)
@@ -2609,7 +3519,19 @@ def main():
     seat(placement, a.staging, log=lambda *_: None)
     t = json.load(open(a.transform))
     source = staging_source(a.staging)
-    tag_map = json.load(open(a.tag_map or {"halo2_mcc": H2_TAG_MAP, "halo3_mcc": H3_TAG_MAP}.get(source, TAG_MAP)))
+    tag_map = json.load(open(a.tag_map or {
+        "halo2_mcc": H2_TAG_MAP,
+        "halo3_mcc": H3_TAG_MAP,
+        "haloreach_mcc": H3_TAG_MAP,
+        "halo4_mcc": H3_TAG_MAP,
+        "halo2a_mcc": H3_TAG_MAP,
+    }.get(source, TAG_MAP)))
+    if a.custom_tag_map:
+        overlay = json.load(open(a.custom_tag_map, encoding="utf-8"))
+        for sec, entries in overlay.items():
+            if isinstance(entries, dict) and isinstance(tag_map.get(sec), dict):
+                for k, v in entries.items():
+                    tag_map[sec][norm(k)] = v
     # Every type the bake knows: it adds what the canvas palette lacks.
     palette = json.load(open(PALETTE_MAP))
     canvas = t["canvas"].upper()
@@ -2629,7 +3551,7 @@ def main():
 
     dropped = collections.Counter()
 
-    def resolve(section, asset, vehicle_type=None):
+    def resolve_entry(section, asset, vehicle_type=None):
         candidates = tag_map[section].get(asset)
         if candidates is None and vehicle_type:
             # A custom map's own vehicle, or a protected map's whose name did
@@ -2637,12 +3559,20 @@ def main():
             candidates = tag_map["vehicle_types"].get(vehicle_type)
         if candidates is None:
             dropped[f"{asset} (unmapped)"] += 1
-            return None
+            return None, None
+        if isinstance(candidates, dict):
+            candidates = [candidates]
         for c in candidates:
+            if isinstance(c, dict) and c.get("tag"):
+                ctype = c.get("type") if isinstance(c.get("type"), str) and c.get("type") else "custom"
+                return ctype, str(c["tag"])
             if c in palette[section]:
-                return c
+                return c, None
         dropped[f"{asset} (no equivalent in this game)"] += 1
-        return None
+        return None, None
+
+    def resolve(section, asset, vehicle_type=None):
+        return resolve_entry(section, asset, vehicle_type)[0]
 
     # Starts: one spawn point per position some game type spawns at, by the
     # game types the CE or Halo 2 starts there list (spawn_plan). CTF gives
@@ -2689,7 +3619,7 @@ def main():
             if not flags & VEHICLE_SETS[a.game_type]:
                 dropped[f"{asset} (not in {a.game_type}'s vehicle set)"] += 1
                 continue
-            kind = resolve("vehicles", asset, e.get("vehicle_type"))
+            kind, custom_tag = resolve_entry("vehicles", asset, e.get("vehicle_type"))
             if kind:
                 lift = VEHICLE_LIFT.get(kind, VEHICLE_LIFT_DEFAULT)
                 pos = [e["pos"][0], e["pos"][1], e["pos"][2] + lift]
@@ -2704,6 +3634,8 @@ def main():
                                  str(max(e.get("respawn_on_empty_time") or 0, 0) or VEHICLE_ABANDONMENT),
                              "multiplayer data.owner team": CE_OWNER_TEAMS.get(team, "neutral"),
                              "multiplayer data.spawn flags": HIDE_UNLESS_REQUIRED}}
+                if custom_tag:
+                    v["tag"] = custom_tag
                 if lift:
                     v["set"].update(NOT_AT_REST)
                 if asset in VEHICLE_VARIANTS:
@@ -2711,7 +3643,7 @@ def main():
                 vehicles.append(v)
                 vehicle_sets.append({"type": set_type, "team": team,
                                      "default": flags & 0xF, "allowed": (flags >> 8) & 0xF})
-        elif e["kind"] == "netgame_equipment":
+        elif e["kind"] in ("netgame_equipment", "weapon", "equipment"):
             if asset == HEALTH_PACK:
                 health_spots.append({
                     "tag": HEALTH_SPOT_SCENERY,
@@ -2722,14 +3654,25 @@ def main():
                             "multiplayer data.megalo label": HEALTH_SPOT_LABEL},
                 })
                 continue
-            # The game types that place it. Staging from before the
-            # stagers carried them reads as every game type.
-            families = item_families(e.get("game_types", ["AllGames"]), halo2)
+            mp_filter = e.get("mp_filter") or {}
+            if e["kind"] != "netgame_equipment" and (mp_filter.get("spawn_flags", 0) & 4):
+                dropped[f"{asset} (hidden mode-only placement)"] += 1
+                continue
+            # The game types that place it. Gen 3+/4 stages record them under
+            # `mp_filter.game_modes` on `weapon`/`equipment` entries; older
+            # stagings put `game_types` directly on `netgame_equipment`.
+            raw_modes = e.get("game_types") or mp_filter.get("game_modes") or ["AllGames"]
+            families = item_families(raw_modes, halo2)
             if not families:
                 dropped[f"{asset} (in no game type the game plays)"] += 1
                 continue
-            section = "weapons" if asset in tag_map["weapons"] else "equipment"
-            kind = resolve(section, asset)
+            if asset in tag_map["weapons"]:
+                section = "weapons"
+            elif asset in tag_map["equipment"]:
+                section = "equipment"
+            else:
+                section = "weapons" if e["kind"] == "weapon" else "equipment"
+            kind, custom_tag = resolve_entry(section, asset)
             if not kind:
                 continue
             lift = 0.0 if e.get("levitate") else ITEM_LIFT
@@ -2743,6 +3686,8 @@ def main():
                     raised.append((rise, kind, e["pos"]))
             pos = [e["pos"][0], e["pos"][1], e["pos"][2] + lift]
             item = {"type": kind, "pos": to_ue(pos)}
+            if custom_tag:
+                item["tag"] = custom_tag
             if section == "weapons":
                 item["yaw"] = yaw_ue(e.get("rot", [0, 0, 0]))
             item["set"] = {"multiplayer data.spawn time": spawn_time(e, len(weapons) + len(equipment))}
@@ -2755,6 +3700,11 @@ def main():
                 item["set"]["multiplayer data.spawn flags"] = HIDE_UNLESS_REQUIRED
                 hidden_items += 1
             (weapons if section == "weapons" else equipment).append(item)
+
+    if source == "halo4_mcc" and not weapons:
+        weapons.extend(
+            synthesize_h4_ordnance_weapons(placement, to_ue, yaw_ue, spawn_time, pickup_flags, item_lift=ITEM_LIFT)
+        )
 
     # The object sets, now with the pickups' beside the spawn points'.
     if len(object_sets) > SPAWN_SET_POOL:
@@ -2979,12 +3929,14 @@ def main():
     texture_root = (f"/Game/MJOLNIR/Maps/{a.code.upper()}" if a.code else f"/Game/MJOLNIR/Levels/{name}") + "/Textures"
     flares = flare_decor(placement, texture_root, to_ue)
     decor.extend(flares)
-    decals = decal_decor(placement, scene, texture_root, delta) if source in CACHE_STAGED else []
+    decals = decal_decor(placement, scene, texture_root, delta) if (
+        source in CACHE_STAGED or source in ("halo1_mcc", "halo1_classic")
+    ) else []
     decor.extend(decals)
 
     titles = {"halo2_mcc": H2_TITLES, "halo3_mcc": H3_TITLES}.get(source, STOCK_TITLES)
     title = a.title or titles.get(name, name)
-    flux = flux_sea(decor)
+    flux = flux_sea(decor, a.staging)
     sky_cutoff = None
     if source == "halo3_mcc":
         spec_path = os.path.join(os.path.dirname(os.path.abspath(a.transform)), "materials.spec.json")
@@ -3002,7 +3954,13 @@ def main():
             "spawns, vehicles and weapons from the CE scenario."
         ),
         # The game the map comes from (the menus' and the hub's game filter).
-        "game": {"halo2_mcc": "halo2", "halo3_mcc": "halo3"}.get(source, "halo1"),
+        "game": {
+            "halo2_mcc": "halo2",
+            "halo3_mcc": "halo3",
+            "haloreach_mcc": "haloreach",
+            "halo4_mcc": "halo4",
+            "halo2a_mcc": "halo2a",
+        }.get(source, "halo1"),
         "canvas": {"scenario": canvas, "origin": [0, 0, 0]},
         # Started under the Megalo engine by MJOLNIRLevelLoader's native half.
         "multiplayer": True,
@@ -3029,7 +3987,7 @@ def main():
                            else {}),
                         **({"water": {"style": "ocean", **({"params": OCEAN_MAPS[name]} if OCEAN_MAPS[name] else {})}}
                            if name in OCEAN_MAPS else {}),
-                        **({"light_scale": H3_UNREAL_LIGHT_SCALE, "skylight": (h3_sky := h3_skylight(a.staging))}
+                        **({"light_scale": H3_UNREAL_LIGHT_SCALE, "skylight": (h3_sky := h3_skylight(a.staging, placement, a.code))}
                            if source == "halo3_mcc" else {}),
                         "post": {"tone_curve": 0.0, "expand_gamut": 0.0, "blue_correction": 0.0,
                                  "manual_exposure": True, "exposure_bias": 0.0, "local_exposure": 1.0,
@@ -3081,15 +4039,29 @@ def main():
                 if (isinstance(mat, dict) and (mat.get("scalars") or {}).get("FogDensity")
                         and "/M_CE_Environment" in str(mat.get("parent", ""))):
                     mat["scalars"]["FogDensity"] = 0.0
-    gain = h3_display_gain() if source == "halo3_mcc" else None
-    illum = h3_illum_exposure(placement) if gain else None
-    if gain:
+    if source in ("halo3_mcc", "halo4_mcc", "halo2a_mcc") and a.render_mode == "ue5":
+        # UE5 Lumen mode runs on unified 256 physical exposure + ACES filmic:
+        # non-LumenLit surfaces (sky, water, waterfalls, particles, decals, glass)
+        # stay at 1:1 physical brightness via DisplayGain=1 and ExposureCancel=1.
         for item in decor:
             for mat in item.get("materials") or []:
                 if isinstance(mat, dict) and "/Game/MJOLNIR/CE/M_CE_" in str(mat.get("parent", "")):
-                    mat.setdefault("scalars", {})["DisplayGain"] = gain
-                    mat["scalars"].setdefault("ExposureCancel", 0.0)
-                    mat["scalars"].update(illum or {})
+                    sc = mat.setdefault("scalars", {})
+                    if float(sc.get("LumenLit", 0.0)) < 0.5:
+                        sc["DisplayGain"] = 1.0
+                        sc["ExposureCancel"] = 1.0
+                        sc["IllumUnit"] = 1.0
+                        sc["IllumExposureScale"] = 1.0
+    else:
+        gain = h3_display_gain() if source == "halo3_mcc" else None
+        illum = h3_illum_exposure(placement) if gain else None
+        if gain:
+            for item in decor:
+                for mat in item.get("materials") or []:
+                    if isinstance(mat, dict) and "/Game/MJOLNIR/CE/M_CE_" in str(mat.get("parent", "")):
+                        mat.setdefault("scalars", {})["DisplayGain"] = gain
+                        mat["scalars"].setdefault("ExposureCancel", 0.0)
+                        mat["scalars"].update(illum or {})
     if "koth" in objective_modes:
         level["koth_hills"] = hill_list(objectives)
     if "race" in objective_modes:
@@ -3121,6 +4093,27 @@ def main():
     lifts = h2_lifts(placement, to_ue)
     if lifts:
         level["lifts"] = lifts
+    kill_vols = staged_kill_volumes(placement, to_ue)
+    if kill_vols:
+        level["kill_volumes"] = kill_vols
+    soft_ceils = staged_soft_ceilings(placement, to_ue)
+    if soft_ceils:
+        level["soft_ceilings"] = soft_ceils
+    clusters = staged_cluster_graph(a.staging, placement, to_ue)
+    if clusters:
+        level["cluster_graph"] = clusters
+    skinned = staged_skinned_anims(a.staging, a.code)
+    if skinned:
+        level["skinned_anims"] = skinned
+    niagara = staged_niagara_fx(placement, to_ue)
+    if niagara:
+        level["niagara_fx"] = niagara
+    zone_sets = staged_zone_sets(a.staging, to_ue)
+    if zone_sets:
+        level["zone_sets"] = zone_sets
+    cinematics = staged_cinematics(a.staging)
+    if cinematics:
+        level["cinematics"] = cinematics
     if a.sounds:
         sound_root =f"/Game/MJOLNIR/Maps/{a.code.upper()}/Sounds" if a.code else f"/Game/MJOLNIR/Levels/{name}/Sounds"
         level["environment"]["sounds"] = ambient_sounds(a.sounds, sound_root, to_ue)
@@ -3135,13 +4128,48 @@ def main():
     want_flux = a.flux_water or a.render_mode == "ue5"
     stage_ir = load_stage_ir(a.staging) if (want_lumen or want_flux or a.pcg_out) else None
     if want_lumen:
-        n_lumen = apply_ue5_lumen(level, a.staging, placement, to_ue, stage_ir)
+        offset_cm = (delta[0] * 304.8, -delta[1] * 304.8, delta[2] * 304.8)
+        n_lumen = apply_ue5_lumen(level, a.staging, placement, to_ue, stage_ir,
+                                  scene=scene, source=source, code=a.code, offset_cm=offset_cm)
         print(f"  ue5 lumen: {n_lumen} point/volume light(s), skylight={'yes' if 'skylight' in level['environment'] else 'no'}")
+    if a.lumen_cells and os.path.isdir(a.lumen_cells):
+        code_upper = a.code.upper() if a.code else "MAP"
+        gen_root = f"/Game/MJOLNIR/Maps/{code_upper}/Generated" if a.code else "/Game/MJOLNIR/CETrial"
+        cells, cell_item = [], None
+        for path in sorted(glob.glob(os.path.join(a.lumen_cells, f"SM_{code_upper}_Lumen_*.json"))):
+            spec = json.load(open(path, encoding="utf-8"))
+            stem = os.path.splitext(os.path.basename(path))[0]
+            cells.append({"mesh": f"{gen_root}/{stem}.{stem}", "slots": spec["slots"]})
+            cell_item = spec["item"]
+        if cells and cell_item:
+            level["lumen_cells"] = {"item": cell_item, "cells": cells}
+            print(f"  lumen cells: {len(cells)} cell mesh(es) under {gen_root}")
+    if a.shadow_shell:
+        if a.shadow_shell.startswith("/"):
+            shell_mesh = a.shadow_shell
+        else:
+            code_upper = a.code.upper() if a.code else "MAP"
+            gen_root = f"/Game/MJOLNIR/Maps/{code_upper}/Generated" if a.code else "/Game/MJOLNIR/CETrial"
+            shell_mesh = f"{gen_root}/SM_{code_upper}_ShadowShell.SM_{code_upper}_ShadowShell"
+        level["shadow_shell"] = {"mesh": shell_mesh}
+        print(f"  shadow shell: {shell_mesh}")
     if want_flux and apply_flux_water_hints(level, decor, stage_ir):
         print("  ue5 water: applied Fluid Flux / ocean parameters from stage_ir.json")
     if a.pcg_out:
         n_pcg, cand_path, req_path = export_pcg_candidates(a.pcg_out, name, placement, delta, stage_ir)
         print(f"  ue5 pcg: {n_pcg} decorator candidate(s) -> {cand_path} ({req_path})")
+    if a.h3_script or a.include_trigger_volumes:
+        tvs = staged_trigger_volumes(placement, to_ue)
+        if tvs:
+            level["blam"]["trigger_volumes"] = tvs
+            print(f"  trigger volumes: {len(tvs)} staged volume(s) -> blam.trigger_volumes")
+    if a.h3_script:
+        try:
+            wired = wire_h3_script(level, a.staging, placement, a.out, a.code or name, a.h3_script)
+        except FileNotFoundError as exc:
+            sys.exit(str(exc))
+        if wired:
+            print(f"  h3 script: {wired} -> blam.script")
     with open(a.out, "w") as f:
         json.dump(level, f, indent=2)
         f.write("\n")

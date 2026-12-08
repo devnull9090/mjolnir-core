@@ -138,6 +138,13 @@ for t in spec["textures"]:
         tex.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
         tex.set_editor_property("address_x", unreal.TextureAddress.TA_CLAMP)
         tex.set_editor_property("address_y", unreal.TextureAddress.TA_CLAMP)
+    if t.get("lut"):
+        # Gen 4 cfxs 16x16x16 color-grading strip (256x16): no mips, clamped,
+        # ColorLookupTable group (matching T_H3_DisplayLUT).
+        tex.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+        tex.set_editor_property("lod_group", unreal.TextureGroup.TEXTUREGROUP_COLOR_LOOKUP_TABLE)
+        tex.set_editor_property("address_x", unreal.TextureAddress.TA_CLAMP)
+        tex.set_editor_property("address_y", unreal.TextureAddress.TA_CLAMP)
     if t.get("authored_pbr"):
         configure_authored_texture(tex, t)
     eal.save_loaded_asset(tex)
@@ -155,6 +162,39 @@ for path in eal.list_assets(tex_dir, recursive=True, include_folder=False):
 # cook does not ship them.
 for path in eal.list_assets(mat_dir, recursive=True, include_folder=False) if eal.does_directory_exist(mat_dir) else []:
     eal.delete_asset(path.split(".")[0])
+
+# When rebuilding in classic mode, remove any stale UE5 Lumen cell / shadow-shell
+# StaticMeshes (and their PrimaryAssetLabel) left behind by a prior UE5 cook for
+# this map code so they do not bleed into the classic cooked container.
+if spec.get("render_mode") != "ue5":
+    code_upper = root.rsplit("/", 1)[-1].upper()
+    gen_dir = f"{root}/Generated"
+    lumen_prefix = f"SM_{code_upper}_Lumen_"
+    shell_name = f"SM_{code_upper}_ShadowShell"
+    removed_any = False
+    if eal.does_directory_exist(gen_dir):
+        for path in eal.list_assets(gen_dir, recursive=True, include_folder=False):
+            asset_path = path.split(".")[0]
+            base = asset_path.rsplit("/", 1)[-1]
+            if base.startswith(lumen_prefix) or base == shell_name:
+                eal.delete_asset(asset_path)
+                removed_any = True
+    if removed_any:
+        pal_path = f"/Game/MJOLNIR/CETrial/PAL_MJOLNIR_{code_upper}_Meshes"
+        if eal.does_asset_exist(pal_path):
+            remaining = [
+                p.split(".")[0]
+                for p in (eal.list_assets(gen_dir, recursive=True, include_folder=False) if eal.does_directory_exist(gen_dir) else [])
+            ]
+            if not remaining:
+                eal.delete_asset(pal_path)
+            else:
+                label = unreal.load_asset(pal_path)
+                if label is not None:
+                    kept = [unreal.load_asset(p) for p in remaining]
+                    kept = [a for a in kept if a is not None]
+                    label.set_editor_property("explicit_assets", kept)
+                    eal.save_loaded_asset(label)
 
 shutil.rmtree(renamed, ignore_errors=True)
 

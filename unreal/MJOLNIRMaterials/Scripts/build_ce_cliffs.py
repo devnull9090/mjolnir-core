@@ -92,16 +92,49 @@ def build(code, spec_path):
         f"{mesh.get_editor_property('nanite_settings').get_editor_property('enabled')}")
 
 
-for item in filter(None, os.environ.get("MJ_CLIFF_MESHES", "").split(";")):
+def load_mesh_specs():
+    """Read `NAME=PATH` entries from `MJ_CLIFF_MESHES` (semicolon-separated)
+    and/or `MJ_CLIFF_MESHES_FILE` (newline-separated, avoids Windows' 32 KB
+    environment-variable cap on maps with hundreds of Lumen cells)."""
+    items = [s.strip() for s in os.environ.get("MJ_CLIFF_MESHES", "").split(";") if s.strip()]
+    spec_file = os.environ.get("MJ_CLIFF_MESHES_FILE", "").strip()
+    if spec_file:
+        with open(spec_file, encoding="utf-8-sig") as fh:
+            for line in fh:
+                s = line.strip()
+                if s and not s.startswith("#"):
+                    items.append(s)
+    return items
+
+
+def prune_stale_lumen_meshes(code, keep_names):
+    """Delete orphaned SM_<CODE>_Lumen_* or SM_<CODE>_ShadowShell meshes in
+    /Game/MJOLNIR/Maps/<CODE>/Generated when re-gridding a UE5 Lumen cook."""
+    gen_dir = f"/Game/MJOLNIR/Maps/{code}/Generated"
+    if not eal.does_directory_exist(gen_dir):
+        return
+    keep = set(keep_names)
+    lumen_prefix = f"SM_{code}_Lumen_"
+    shell_name = f"SM_{code}_ShadowShell"
+    for path in eal.list_assets(gen_dir, recursive=True, include_folder=False):
+        asset_path = path.split(".")[0]
+        base = asset_path.rsplit("/", 1)[-1]
+        if (base.startswith(lumen_prefix) or base == shell_name) and base not in keep:
+            eal.delete_asset(asset_path)
+
+
+mesh_specs = load_mesh_specs()
+for item in mesh_specs:
     code, spec_path = item.split("=", 1)
     build(code, spec_path)
 # Original community maps must carry their own generated geometry. Assign
 # only these meshes at higher priority than the shared CETrial directory;
 # dependencies (the shared material masters) stay in the runtime package.
 for code, chunk in OWNED.items():
-    names = [item.split("=", 1)[0] for item in os.environ["MJ_CLIFF_MESHES"].split(";")]
+    names = [item.split("=", 1)[0] for item in mesh_specs]
     names = [f"SM_{name}_CliffTess" if name == code else name for name in names
              if name == code or name.startswith(f"SM_{code}_")]
+    prune_stale_lumen_meshes(code, names)
     meshes = [unreal.load_asset(f"{mesh_root(name)}/{name}") for name in names]
     if not meshes or any(mesh is None for mesh in meshes):
         raise RuntimeError(f"{code}: missing map-owned meshes")

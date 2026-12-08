@@ -15,3 +15,5 @@ thiserror.workspace = true
 # cooked textures with), and staging writes PNGs the material tools import.
 texture2ddecoder = "0.1"
 png = "0.17"
+ww2ogg = "0.1"
+lewton = "0.10"

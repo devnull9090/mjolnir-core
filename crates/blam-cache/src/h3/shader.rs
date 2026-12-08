@@ -319,13 +319,23 @@ fn lit_alpha_blend(sh: &Shader) -> bool {
 }
 
 pub fn convert(sh: &Shader, st: &mut dyn Stager) -> Converted {
+    convert_with_sky(sh, st, false)
+}
+
+/// Convert a Halo 3 render method, preserving smooth alpha blending on sky
+/// models (`is_sky = true`). Sky models are never BSP-lightmapped — their
+/// probe lighting is baked into `__sky_lit.png` by `sky_material` — so
+/// `blend_mode == 3` sky cards (e.g. distant mist/mountain mattes) must stay
+/// smooth `chicago` (`M_CE_TransparentAlphaTwoSided`) instead of being cut at
+/// 0.5 alpha by `lit_alpha_blend`.
+pub fn convert_with_sky(sh: &Shader, st: &mut dyn Stager, is_sky: bool) -> Converted {
     let mut out = match sh.group.as_str() {
         "rmtr" => terrain(sh, st),
         "rmw" => water(sh, st),
         "rmd" => decal(sh, st),
         "rmhg" | "rmcs" if sh.blend_mode != 0 => chicago(sh, st),
         _ if sh.blend_mode != 0 && sh.option("material_model") == Some("glass") => glass(sh, st),
-        _ if lit_alpha_blend(sh) => surface(sh, st),
+        _ if !is_sky && lit_alpha_blend(sh) => surface(sh, st),
         _ if sh.blend_mode != 0 => chicago(sh, st),
         _ => surface(sh, st),
     };
@@ -375,15 +385,15 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
         }
         _ => None,
     };
-    // Alpha test: the compiled flag or the option, cut on the alpha test
-    // map's alpha. Where that is the base map the base cuts as it is; a
-    // stand-in map is one value everywhere, which cuts nothing or all
-    // (`color_black` on invisible light quads); any other map's alpha is
-    // baked into a copy of the base (sampled at the base's tiling).
+    let albedo_mode = option("albedo");
     let tested = sh.flags & 2 != 0 || !matches!(option("alpha_test"), "" | "none" | "off");
     let cut = sh.texture("alpha_test_map").filter(|t| tested && t.bitmap_datum.is_some());
     let mut alpha_mode = "OPAQUE";
     let mut drawn = true;
+    // Pre-decode any separate `alpha_test_map` so it can be composed with
+    // `three_detail_blend` or `change_color` in a single `st.mapped` pass
+    // without overwriting baked RGB composites.
+    let mut separate_cut: Option<(Image, [f32; 2], u32)> = None;
     if let Some(c) = cut {
         let on_base = base_t.is_some_and(|b| b.bitmap == c.bitmap && b.scale == c.scale);
         if on_base {
@@ -395,20 +405,95 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
             }
         } else {
             match (base_t, st.pixels(c)) {
-                (Some(b), Some(cut_img)) => {
+                (Some(_), Some(cut_img)) => {
                     let ratio = [xform(c)[0] / base_scale[0], xform(c)[1] / base_scale[1]];
-                    let suffix = format!("__cut{:04x}{}", c.bitmap_datum.unwrap_or(0) & 0xFFFF, tint_suffix(base_gain));
-                    let g = base_gain.map(|v| v.clamp(0.0, MAX_GAIN));
-                    base = st.mapped(b, &suffix, &mut |img| bake_alpha(img, &cut_img, ratio, g));
+                    separate_cut = Some((cut_img, ratio, c.bitmap_datum.unwrap_or(0)));
                     alpha_mode = "MASK";
                 }
                 (None, _) => {
-                    // No base: the cut map stands in as the base.
                     base = st.texture(c);
                     alpha_mode = "MASK";
                 }
                 _ => notes.push(format!("shader {}: alpha test map not decoded; drawn opaque", sh.name)),
             }
+        }
+    }
+    // Exact DXBC `three_detail_blend` (`shaders\shader_templates\_5_1_0_0_0_0_0_0_0_0_0_0_0`):
+    //   w1 = saturate(base.a * 2.0); d = lerp(detail_map, detail_map2, w1);
+    //   w2 = saturate(base.a * 2.0 - 1.0); d = lerp(d, detail_map3, w2);
+    //   albedo.rgb = base.rgb * d.rgb * 4.594790; albedo.a = d.a;
+    // Composite directly into a copy of base when all three detail maps decode.
+    let mut baked_three_detail = false;
+    let mut baked_base_with_cut = false;
+    if albedo_mode == "three_detail_blend" {
+        if let (Some(bt), Some(d1t), Some(d2t), Some(d3t)) = (
+            base_t,
+            set(sh, "detail_map"),
+            set(sh, "detail_map2"),
+            set(sh, "detail_map3"),
+        ) {
+            if let (Some(d1), Some(d2), Some(d3)) = (st.pixels(d1t), st.pixels(d2t), st.pixels(d3t)) {
+                let (xb, x1, x2, x3) = (xform(bt), xform(d1t), xform(d2t), xform(d3t));
+                let cut_tag = separate_cut
+                    .as_ref()
+                    .map(|(_, _, d)| format!("_cut{:04x}", d & 0xFFFF))
+                    .unwrap_or_default();
+                let suffix = format!(
+                    "__3db{:04x}{:04x}{:04x}{}{}",
+                    d1t.bitmap_datum.unwrap_or(0) & 0xFFFF,
+                    d2t.bitmap_datum.unwrap_or(0) & 0xFFFF,
+                    d3t.bitmap_datum.unwrap_or(0) & 0xFFFF,
+                    tint_suffix(albedo_tint),
+                    cut_tag,
+                );
+                if let Some(comp) = st.mapped(bt, &suffix, &mut |img| {
+                    bake_three_detail_blend(img, &d1, &d2, &d3, xb, x1, x2, x3, albedo_tint);
+                    if let Some((ref cut_img, ratio, _)) = separate_cut {
+                        bake_alpha_only(img, cut_img, ratio);
+                    }
+                }) {
+                    base = Some(comp);
+                    baked_three_detail = true;
+                    baked_base_with_cut = separate_cut.is_some();
+                }
+            }
+        }
+    }
+    // Exact DXBC `two_change_color` / `four_change_color`
+    // (`shaders\shader_templates\_3_2_0_1_1_2_0_0_0_0_0_0_0` & `_4_1_0_1_1_0_0_0_0_1_0_0_0`):
+    //   tint = prod_i lerp(1.0, change_color[i], cc_mask[i])
+    let h3_change_color = build_change_color(sh, st, albedo_mode);
+    if !baked_three_detail {
+        if let (Some(bt), Some(mask_t)) = (base_t, set(sh, "change_color_map")) {
+            if let Some(colors) = change_color_constants(sh, albedo_mode) {
+                let non_white = colors.iter().any(|c| c.iter().any(|&v| (v - 1.0).abs() > 1e-3));
+                if non_white {
+                    if let Some(mask_img) = st.pixels(mask_t) {
+                        let (xb, xm) = (xform(bt), xform(mask_t));
+                        let cut_datum = separate_cut.as_ref().map(|(_, _, d)| *d).unwrap_or(0);
+                        let suffix = format!(
+                            "__cc{:016x}",
+                            change_color_hash(mask_t.bitmap_datum.unwrap_or(0), &colors, albedo_tint, cut_datum)
+                        );
+                        if let Some(comp) = st.mapped(bt, &suffix, &mut |img| {
+                            bake_change_color(img, &mask_img, xb, xm, &colors, albedo_tint);
+                            if let Some((ref cut_img, ratio, _)) = separate_cut {
+                                bake_alpha_only(img, cut_img, ratio);
+                            }
+                        }) {
+                            base = Some(comp);
+                            baked_base_with_cut = separate_cut.is_some();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let (Some(b), Some((cut_img, ratio, cut_datum))) = (base_t, separate_cut.as_ref()) {
+        if !baked_base_with_cut {
+            let suffix = format!("__cut{:04x}{}", cut_datum & 0xFFFF, tint_suffix(base_gain));
+            let g = base_gain.map(|v| v.clamp(0.0, MAX_GAIN));
+            base = st.mapped(b, &suffix, &mut |img| bake_alpha(img, cut_img, *ratio, g));
         }
     }
     if lit_alpha_blend(sh) && alpha_mode == "OPAQUE" {
@@ -417,20 +502,18 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
     }
     let rel = |t: Option<&ShaderTexture>| t.map(|t| xform(t)[0] / base_scale[0]).unwrap_or(1.0);
     let detail_t = set(sh, "detail_map");
-    let micro_t = set(sh, "detail_map2");
+    let detail2_t = set(sh, "detail_map2");
     let bump_t = set(sh, "bump_map");
+    let is_detail_blend = albedo_mode == "detail_blend" && detail_t.is_some() && detail2_t.is_some();
 
     // Specular (CE's lightmap specular, masked by the base map's alpha):
     // only where the shader masks by the diffuse's alpha, the base has an
     // authored mask, and the tints are not black. CE's mask also takes the
     // bump's and primary detail's alpha, so those go in at alpha 1.
     let specular = specular(sh, base_t, alpha_mode, st);
-    // Halo 3's own two-lobe Phong, which the masters draw on the BSP in
-    // place of CE's specular. Its mask is the albedo's alpha, the base's
-    // times the detail's, so the detail keeps its alpha: forced opaque,
-    // Guardian's wall glyphs (where the detail alpha is low) shone as
-    // brightly as the bare metal around them.
-    let h3_lighting = h3_lighting(sh, alpha_mode);
+    // Halo 3's lighting models (two_lobe_phong, cook_torrance family, and
+    // single_lobe_phong), proven from compiled DXBC pixel shaders.
+    let h3_lighting = h3_lighting(sh, alpha_mode, st);
     let opaque_alpha = |st: &mut dyn Stager, t: Option<&ShaderTexture>, keep: bool| -> Option<String> {
         let t = t?;
         if specular.is_some() && !keep {
@@ -439,28 +522,105 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
             st.texture(t)
         }
     };
-    let detail = opaque_alpha(st, detail_t, h3_lighting.is_some());
     let bump = opaque_alpha(st, bump_t, false);
+    // Exact DXBC detail mapping:
+    // - `detail_blend`: lerp(detail_map, detail_map2, base.a) * base * 2^2.2 ->
+    //   CE `shader_type = 1` blends `lerp(Secondary, Primary, Base.a)`, so
+    //   `secondary = detail_map` (base.a == 0) and `primary = detail_map2` (base.a == 1)!
+    // - `three_detail_blend` (when baked into `base`): no extra detail pass.
+    // - `two_detail` / `default`: `primary = detail_map`, `micro = detail_map2`
+    //   (two double-multiplies = 21.112095 = (2^2.2)^2, matching DXBC `_7_*`).
+    let (shader_type, prim_t, sec_t, micro_t) = if baked_three_detail {
+        (0u32, None, None, None)
+    } else if is_detail_blend {
+        (1u32, detail2_t, detail_t, None)
+    } else {
+        (0u32, detail_t, None, detail2_t)
+    };
+    let detail = opaque_alpha(st, prim_t, h3_lighting.is_some() || is_detail_blend);
+    let secondary = opaque_alpha(st, sec_t, h3_lighting.is_some() || is_detail_blend);
     let micro = micro_t.and_then(|t| st.texture(t));
     let mut summary = json!({
         "shader_class": "shad",
-        "shader_type": 0,
+        "shader_type": shader_type,
         "shader_flags": 0,
         "base_map": base,
-        "base_map_has_alpha": alpha_mode == "MASK",
+        "base_map_has_alpha": alpha_mode == "MASK" || is_detail_blend,
         // The albedo colour (`albedo_color`), which the base carries baked
         // in; a constant-colour albedo is this colour alone.
         "albedo_color": albedo_tint,
         "detail": {
             "function": 0,
-            "primary": detail, "primary_scale": rel(detail_t), "primary_aspect": aspect(detail_t, base_scale),
-            "secondary": Value::Null, "secondary_scale": 1.0,
+            "primary": detail, "primary_scale": rel(prim_t), "primary_aspect": aspect(prim_t, base_scale),
+            "secondary": secondary, "secondary_scale": rel(sec_t), "secondary_aspect": aspect(sec_t, base_scale),
             "micro": micro, "micro_scale": rel(micro_t), "micro_aspect": aspect(micro_t, base_scale), "micro_function": 0,
         },
         "bump": {"map": bump, "scale": rel(bump_t)},
         "self_illum": {"map": Value::Null, "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": Value::Null},
         "specular": {"flags": 0, "brightness": 0.0},
     });
+    if let Some(cc) = h3_change_color {
+        summary["h3_change_color"] = cc;
+    }
+    if matches!(albedo_mode, "chameleon" | "chameleon_masked" | "chameleon_albedo_masked") {
+        let c = |name: &str, def: [f32; 3]| sh.constant(name).map_or(def, |v| [v[0], v[1], v[2]]);
+        let f = |name: &str, def: f32| sh.constant(name).map_or(def, |v| v[0]);
+        summary["h3_chameleon"] = json!({
+            "mode": albedo_mode,
+            "color0": c("chameleon_color0", albedo_tint),
+            "color1": c("chameleon_color1", [0.4, 0.7, 1.0]),
+            "color2": c("chameleon_color2", [0.2, 0.4, 0.9]),
+            "color3": c("chameleon_color3", [0.1, 0.2, 0.6]),
+            "offset1": f("chameleon_color_offset1", 0.35),
+            "offset2": f("chameleon_color_offset2", 0.7),
+            "fresnel_power": f("chameleon_fresnel_power", 2.0),
+        });
+    }
+    if option("material_model") == "organism" {
+        let c = |name: &str, def: [f32; 3]| sh.constant(name).map_or(def, |v| [v[0], v[1], v[2]]);
+        let coeff = sh
+            .constant("subsurface_coefficient")
+            .or_else(|| sh.constant("subsurface_coeff"))
+            .map_or(0.35, |v| v[0]);
+        summary["h3_organism"] = json!({
+            "subsurface_tint": c("subsurface_tint", [0.85, 0.35, 0.25]),
+            "subsurface_coeff": coeff,
+            "ambient_tint": c("ambient_tint", [1.0, 0.9, 0.85]),
+        });
+    }
+    // Exact DXBC opaque parallax (`simple` 1-step & `interpolated` 2-step, green
+    // channel `.g`; `shaders\shader_templates\_0_2_0_1_1_2_0_0_1_0_0_0_0` &
+    // `_0_1_1_1_1_2_0_0_2_0_0_0_0`). Vertex `UV0` already carries `base_scale`,
+    // so normalize `height_map` xform relative to `base_scale`.
+    let par_opt = option("parallax");
+    if par_opt.starts_with("simple") || par_opt.starts_with("interpolated") {
+        if let Some(h) = set(sh, "height_map") {
+            if let Some(file) = st.texture(h) {
+                let sc_h = scroll(sh, "height_map");
+                let axis = |m: Option<Slide>| m.map(|(p, r, ph)| json!([p, r, ph]));
+                let xh = xform(h);
+                let rel_xform = [xh[0] / base_scale[0], xh[1] / base_scale[1], xh[2], xh[3]];
+                summary["h3_parallax"] = json!({
+                    "mode": if par_opt.starts_with("interpolated") { "interpolated" } else { "simple" },
+                    "map": file, "xform": rel_xform,
+                    "scale": sh.constant("height_scale").map_or(0.1, |c| c[0]),
+                    "scroll": {"u": axis(sc_h[0]), "v": axis(sc_h[1])},
+                });
+            }
+        }
+    }
+    if lit_alpha_blend(sh) {
+        summary["h3_lit_alpha_blend"] = json!(true);
+        summary["h3_lit_alpha_blend_hard_cut"] = json!({
+            "cut_threshold": 0.5,
+            "alpha_mode": alpha_mode,
+        });
+    }
+    if option("soft_fade") == "on" {
+        summary["h3_soft_fade"] = json!({
+            "scale": sh.constant("soft_fade_scale").map_or(1.0, |c| c[0].max(0.01)),
+        });
+    }
     self_illum(sh, st, &mut summary, base_scale, &mut notes);
     if let Some((facing, glancing, brightness)) = specular {
         let flags = 4 | if extra_shiny(sh) { 2 } else { 0 };
@@ -477,6 +637,9 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
         let axis = |m: Option<Slide>| m.map(|(p, r, ph)| json!([p, r, ph]));
         summary["base_scroll"] = json!({"u": axis(sc[0]), "v": axis(sc[1])});
     }
+    if let Some(scrolls) = collect_h3_scrolls(sh) {
+        summary["h3_scrolls"] = scrolls;
+    }
     let foliage = sh.group == "rmfl" || option("material_model") == "foliage";
     Converted {
         class: "shad",
@@ -490,11 +653,31 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
     }
 }
 
+/// Replace `img`'s alpha channel with `cut`'s alpha sampled nearest at `ratio`.
+fn bake_alpha_only(img: &mut Image, cut: &Image, ratio: [f32; 2]) {
+    if img.width == 0 || img.height == 0 || cut.width == 0 || cut.height == 0 {
+        return;
+    }
+    let (w, h) = (img.width as usize, img.height as usize);
+    let (cw, ch) = (cut.width as usize, cut.height as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let u = ((x as f32 + 0.5) / w as f32 * ratio[0]).rem_euclid(1.0);
+            let v = ((y as f32 + 0.5) / h as f32 * ratio[1]).rem_euclid(1.0);
+            let (cx, cy) = (((u * cw as f32) as usize).min(cw - 1), ((v * ch as f32) as usize).min(ch - 1));
+            img.rgba[(y * w + x) * 4 + 3] = cut.rgba.get((cy * cw + cx) * 4 + 3).copied().unwrap_or(255);
+        }
+    }
+}
+
 /// `img`'s alpha replaced by `cut`'s, sampled nearest at `ratio` times
 /// the base's coordinates, and its colour scaled by `gain`.
 fn bake_alpha(img: &mut Image, cut: &Image, ratio: [f32; 2], gain: [f32; 3]) {
+    if img.width == 0 || img.height == 0 || cut.width == 0 || cut.height == 0 {
+        return;
+    }
     let (w, h) = (img.width as usize, img.height as usize);
-    let (cw, ch) = (cut.width.max(1) as usize, cut.height.max(1) as usize);
+    let (cw, ch) = (cut.width as usize, cut.height as usize);
     for y in 0..h {
         for x in 0..w {
             let u = ((x as f32 + 0.5) / w as f32 * ratio[0]).rem_euclid(1.0);
@@ -514,16 +697,218 @@ fn bake_alpha(img: &mut Image, cut: &Image, ratio: [f32; 2], gain: [f32; 3]) {
 /// between them, as a ratio.
 const SHINY_POWER: f32 = 16.0;
 
+/// Exact Halo 3 Cook-Torrance roughness-to-Phong-power conversion proven from
+/// compiled DXBC pixel shaders (`shaders\shader_templates\_0_1_0_1_1_2_0_0_0_0_0_0_0`,
+/// `log r, roughness; mul r, -2.1973; exp r; mul r, 0.27291`):
+/// `power = 0.27291 * max(roughness, 0.05)^(-2.1973)`.
+pub fn cook_torrance_phong_power(roughness: f32) -> f32 {
+    if !(roughness > 0.0) || !roughness.is_finite() {
+        return 0.0;
+    }
+    0.27291 * roughness.clamp(0.05, 1.0).powf(-2.1973)
+}
+
+/// Composite Halo 3's `three_detail_blend` albedo directly into `img` using the
+/// exact DXBC piecewise-linear weights (`shaders\shader_templates\_5_1_0_0_0_0_0_0_0_0_0_0_0`):
+/// `w1 = saturate(base.a * 2.0)`, `d = lerp(d1, d2, w1)` (in linear space),
+/// `w2 = saturate(base.a * 2.0 - 1.0)`, `d = lerp(d, d3, w2)`,
+/// `out.rgb = base.rgb * d.rgb * 4.594790 * albedo_tint`, `out.a = d.a`.
+#[allow(clippy::too_many_arguments)]
+fn bake_three_detail_blend(
+    img: &mut Image,
+    d1: &Image,
+    d2: &Image,
+    d3: &Image,
+    xb: [f32; 4],
+    x1: [f32; 4],
+    x2: [f32; 4],
+    x3: [f32; 4],
+    albedo_tint: [f32; 3],
+) {
+    if img.width == 0
+        || img.height == 0
+        || d1.width == 0
+        || d1.height == 0
+        || d2.width == 0
+        || d2.height == 0
+        || d3.width == 0
+        || d3.height == 0
+    {
+        return;
+    }
+    let sample = |im: &Image, u: f32, v: f32| -> [f32; 4] {
+        let (iw, ih) = (im.width as f32, im.height as f32);
+        let x = ((u.rem_euclid(1.0) * iw) as usize).min(im.width as usize - 1);
+        let y = ((v.rem_euclid(1.0) * ih) as usize).min(im.height as usize - 1);
+        let p = &im.rgba[(y * im.width as usize + x) * 4..(y * im.width as usize + x) * 4 + 4];
+        [
+            (p[0] as f32 / 255.0).powf(2.2),
+            (p[1] as f32 / 255.0).powf(2.2),
+            (p[2] as f32 / 255.0).powf(2.2),
+            p[3] as f32 / 255.0,
+        ]
+    };
+    let (w, h) = (img.width as usize, img.height as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+            let (tu, tv) = ((u - xb[2]) / xb[0], (v - xb[3]) / xb[1]);
+            let c1 = sample(d1, tu * x1[0] + x1[2], tv * x1[1] + x1[3]);
+            let c2 = sample(d2, tu * x2[0] + x2[2], tv * x2[1] + x2[3]);
+            let c3 = sample(d3, tu * x3[0] + x3[2], tv * x3[1] + x3[3]);
+            let p = &mut img.rgba[(y * w + x) * 4..(y * w + x) * 4 + 4];
+            let ba = p[3] as f32 / 255.0;
+            let w1 = (ba * 2.0).clamp(0.0, 1.0);
+            let w2 = (ba * 2.0 - 1.0).clamp(0.0, 1.0);
+            for k in 0..3 {
+                let d12 = c1[k] * (1.0 - w1) + c2[k] * w1;
+                let d123 = d12 * (1.0 - w2) + c3[k] * w2;
+                let base_lin = (p[k] as f32 / 255.0).powf(2.2);
+                let lin = (base_lin * d123 * DETAIL_GAIN * albedo_tint[k].max(0.0)).clamp(0.0, 1.0);
+                p[k] = (lin.powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+            let a12 = c1[3] * (1.0 - w1) + c2[3] * w1;
+            let a123 = a12 * (1.0 - w2) + c3[3] * w2;
+            p[3] = (a123 * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// FNV-1a 64-bit hash over all change-color bake inputs so distinct channel
+/// colors, albedo tints, masks, or alpha cuts never collide in `st.mapped`.
+fn change_color_hash(mask_datum: u32, colors: &[[f32; 3]], albedo_tint: [f32; 3], cut_datum: u32) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut feed = |bytes: &[u8]| {
+        for &b in bytes {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+    feed(&mask_datum.to_le_bytes());
+    feed(&cut_datum.to_le_bytes());
+    feed(&(colors.len() as u32).to_le_bytes());
+    for c in colors {
+        for v in c {
+            feed(&((v * 1000.0).round() as i32).to_le_bytes());
+        }
+    }
+    for v in albedo_tint {
+        feed(&((v * 1000.0).round() as i32).to_le_bytes());
+    }
+    h
+}
+
+/// Collect all non-base UV scrolling tracks (`u`/`v` slide animations) on `sh`.
+fn collect_h3_scrolls(sh: &Shader) -> Option<Value> {
+    let mut scrolls = serde_json::Map::new();
+    for tex in &sh.textures {
+        if tex.name == "base_map" {
+            continue;
+        }
+        let s_uv = scroll(sh, &tex.name);
+        if s_uv[0].is_some() || s_uv[1].is_some() {
+            let axis = |m: Option<Slide>| m.map(|(p, r, ph)| json!([p, r, ph]));
+            scrolls.insert(tex.name.clone(), json!({"u": axis(s_uv[0]), "v": axis(s_uv[1])}));
+        }
+    }
+    (!scrolls.is_empty()).then_some(Value::Object(scrolls))
+}
+
+fn change_color_constants(sh: &Shader, albedo_mode: &str) -> Option<Vec<[f32; 3]>> {
+    let channels = match albedo_mode {
+        "change_color" => 1,
+        "two_change_color" => 2,
+        "four_change_color" => 4,
+        _ => return None,
+    };
+    let names = [
+        "primary_change_color",
+        "secondary_change_color",
+        "tertiary_change_color",
+        "quaternary_change_color",
+    ];
+    Some(
+        names[..channels]
+            .iter()
+            .map(|n| sh.constant(n).map_or([1.0, 1.0, 1.0], |c| [c[0], c[1], c[2]]))
+            .collect(),
+    )
+}
+
+/// Composite Halo 3's exact DXBC multiplicative change-color tint
+/// (`tint = prod_i lerp(1.0, change_color[i], cc_mask[i])`) into `img`
+/// together with linear `albedo_tint` before clamping and sRGB encoding.
+fn bake_change_color(
+    img: &mut Image,
+    mask: &Image,
+    xb: [f32; 4],
+    xm: [f32; 4],
+    colors: &[[f32; 3]],
+    albedo_tint: [f32; 3],
+) {
+    if img.width == 0 || img.height == 0 || mask.width == 0 || mask.height == 0 {
+        return;
+    }
+    let (w, h) = (img.width as usize, img.height as usize);
+    let (mw, mh) = (mask.width as usize, mask.height as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+            let (tu, tv) = ((u - xb[2]) / xb[0], (v - xb[3]) / xb[1]);
+            let mu = (tu * xm[0] + xm[2]).rem_euclid(1.0);
+            let mv = (tv * xm[1] + xm[3]).rem_euclid(1.0);
+            let mx = ((mu * mw as f32) as usize).min(mw - 1);
+            let my = ((mv * mh as f32) as usize).min(mh - 1);
+            let mp = &mask.rgba[(my * mw + mx) * 4..(my * mw + mx) * 4 + 4];
+            let mut tint = [1.0f32; 3];
+            for (ch, col) in colors.iter().enumerate().take(4) {
+                let w_ch = mp[ch] as f32 / 255.0;
+                for k in 0..3 {
+                    tint[k] *= (1.0 - w_ch) + col[k] * w_ch;
+                }
+            }
+            let p = &mut img.rgba[(y * w + x) * 4..(y * w + x) * 4 + 4];
+            for k in 0..3 {
+                let lin = ((p[k] as f32 / 255.0).powf(2.2) * tint[k].max(0.0) * albedo_tint[k].max(0.0)).clamp(0.0, 1.0);
+                p[k] = (lin.powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// Binary-proven change-color metadata for `two_change_color`, `four_change_color`,
+/// and `rmd:change_color` (`shaders\shader_templates\_3_*`, `_4_*`).
+fn build_change_color(sh: &Shader, st: &mut dyn Stager, albedo_mode: &str) -> Option<Value> {
+    let colors = change_color_constants(sh, albedo_mode)?;
+    let channels = colors.len();
+    let mask_t = set(sh, "change_color_map");
+    let mask_file = mask_t.and_then(|t| st.texture(t));
+    let param_names: [&str; 4] = [
+        "H3ChangeColor0",
+        "H3ChangeColor1",
+        "H3ChangeColor2",
+        "H3ChangeColor3",
+    ];
+    Some(json!({
+        "mode": albedo_mode,
+        "channels": channels,
+        "dynamic": true,
+        "mask_map": mask_file,
+        "mask_xform": mask_t.map(xform),
+        "colors": colors,
+        "parameter_names": &param_names[..channels.min(4)],
+    }))
+}
+
 /// Whether the shader's head-on specular lobe is nearer CE's tight one:
-/// two-lobe Phong's `normal_specular_power`, or a Cook-Torrance roughness
-/// as the Phong power it matches (2 / r^2 - 2). Guardian's walls (power 30)
-/// drew their whole glyph panels lit under the broad lobe, where MCC shows
-/// a small highlight.
+/// two-lobe Phong's `normal_specular_power`, or a Cook-Torrance / single-lobe
+/// Phong roughness converted via Halo 3's exact DXBC formula
+/// `0.27291 * roughness^(-2.1973)`.
 fn extra_shiny(sh: &Shader) -> bool {
     let power = match sh.constant("normal_specular_power") {
         Some(p) => p[0],
         None => match sh.constant("roughness").map(|r| r[0]) {
-            Some(r) if r > 0.0 => 2.0 / (r * r) - 2.0,
+            Some(r) if r > 0.0 => cook_torrance_phong_power(r),
             _ => return false,
         },
     };
@@ -565,13 +950,25 @@ fn specular(sh: &Shader, base: Option<&ShaderTexture>, alpha_mode: &str, st: &mu
     authored.then_some((facing, glancing, brightness))
 }
 
-/// The two-lobe Phong terms the masters' Halo 3 branch draws (H3Lighting),
-/// or `None`: a `two_lobe_phong` material whose specular mask is the
-/// albedo's alpha or none at all, with a positive coefficient, on an opaque
-/// surface (an alpha-tested base's alpha is its cut, not a mask). Absent
-/// constants take the template's defaults.
-fn h3_lighting(sh: &Shader, alpha_mode: &str) -> Option<Value> {
-    if sh.option("material_model") != Some("two_lobe_phong") || alpha_mode != "OPAQUE" {
+/// Halo 3's lighting terms for `two_lobe_phong`, the `cook_torrance*` family
+/// (`cook_torrance`, `cook_torrance_pbr_maps`, `cook_torrance_custom_cube`,
+/// `cook_torrance_rim_fresnel`), and `single_lobe_phong`, proven from compiled
+/// MCC DXBC pixel shaders.
+fn h3_lighting(sh: &Shader, alpha_mode: &str, st: &mut dyn Stager) -> Option<Value> {
+    if alpha_mode != "OPAQUE" {
+        return None;
+    }
+    let model = sh.option("material_model")?;
+    let is_two_lobe = model == "two_lobe_phong";
+    let is_cook = matches!(
+        model,
+        "cook_torrance"
+            | "cook_torrance_pbr_maps"
+            | "cook_torrance_custom_cube"
+            | "cook_torrance_rim_fresnel"
+    );
+    let is_single_phong = model == "single_lobe_phong";
+    if !is_two_lobe && !is_cook && !is_single_phong {
         return None;
     }
     let no_mask = match sh.option("specular_mask").unwrap_or("no_specular_mask") {
@@ -580,24 +977,106 @@ fn h3_lighting(sh: &Shader, alpha_mode: &str) -> Option<Value> {
         _ => return None,
     };
     let one = |n: &str, d: f32| sh.constant(n).map_or(d, |c| c[0]);
-    let coefficient = one("specular_coefficient", 0.0);
+    let tint = |n: &str| sh.constant(n).map_or([1.0; 3], |c| [c[0], c[1], c[2]]);
+    let default_coef = if model == "cook_torrance_pbr_maps" { 1.0 } else { 0.0 };
+    let coefficient = one("specular_coefficient", default_coef);
     if !(coefficient > 0.0) {
         return None;
     }
-    let tint = |n: &str| sh.constant(n).map_or([1.0; 3], |c| [c[0], c[1], c[2]]);
-    Some(json!({
-        "normal_power": one("normal_specular_power", 10.0),
-        "glancing_power": one("glancing_specular_power", 10.0),
-        "normal_tint": tint("normal_specular_tint"),
-        "glancing_tint": tint("glancing_specular_tint"),
-        "fresnel_steepness": one("fresnel_curve_steepness", 5.0),
-        "tint_blend": one("albedo_specular_tint_blend", 0.0),
-        "anti_shadow": one("analytical_anti_shadow_control", 0.0),
+    if is_two_lobe {
+        return Some(json!({
+            "model": model,
+            "normal_power": one("normal_specular_power", 10.0),
+            "glancing_power": one("glancing_specular_power", 10.0),
+            "normal_tint": tint("normal_specular_tint"),
+            "glancing_tint": tint("glancing_specular_tint"),
+            "fresnel_steepness": one("fresnel_curve_steepness", 5.0),
+            "tint_blend": one("albedo_specular_tint_blend", 0.0),
+            "anti_shadow": one("analytical_anti_shadow_control", 0.0),
+            "analytical": one("analytical_specular_contribution", 0.5).max(0.0),
+            "area": one("area_specular_contribution", 0.05).max(0.0),
+            "coefficient": coefficient,
+            "no_mask": no_mask,
+        }));
+    }
+    // Exact DXBC Cook-Torrance / Single-Lobe Phong parameters:
+    // - roughness clamped to >= 0.05 (`shaders\shader_templates\_0_1_0_1_1_2_0_0_0_0_0_0_0`)
+    // - equivalent Phong power = 0.27291 * roughness^(-2.1973)
+    // - F0 = lerp(fresnel_color, albedo, albedo_blend), grazing Fresnel -> 1.0 * specular_tint
+    // - `cook_torrance_pbr_maps` (`shaders\shader_templates\_0_2_0_1_10_2_0_0_1_0_0_0_0` shader[1]):
+    //   samples `material_texture.g` as roughness, `material_texture.r` as specular
+    //   coefficient (`diffuse = 1 - r` when `use_material_texture`), and `spec_tint_map.rgb`.
+    let mut roughness = one("roughness", 0.5).clamp(0.05, 1.0);
+    let mut eff_coefficient = coefficient;
+    let mut spec_tint = tint("specular_tint");
+    let mat_tex = is_cook.then(|| set(sh, "material_texture")).flatten();
+    let spec_tint_tex = is_cook.then(|| set(sh, "spec_tint_map")).flatten();
+    if model == "cook_torrance_pbr_maps" {
+        if let Some(mt_img) = mat_tex.and_then(|t| st.pixels(t)) {
+            let n = (mt_img.rgba.len() / 4).max(1) as f64;
+            let mean_r: f64 = mt_img.rgba.iter().step_by(4).map(|&v| v as f64 / 255.0).sum::<f64>() / n;
+            let mean_g: f64 = mt_img.rgba.iter().skip(1).step_by(4).map(|&v| v as f64 / 255.0).sum::<f64>() / n;
+            roughness = (mean_g as f32).clamp(0.05, 1.0);
+            if mean_r > 1e-4 {
+                eff_coefficient = (eff_coefficient * mean_r as f32).clamp(0.01, 2.0);
+            }
+        }
+        if let Some(st_img) = spec_tint_tex.and_then(|t| st.pixels(t)) {
+            let n = (st_img.rgba.len() / 4).max(1) as f64;
+            let mut mean = [0.0f64; 3];
+            for p in st_img.rgba.chunks_exact(4) {
+                for k in 0..3 {
+                    mean[k] += (p[k] as f64 / 255.0).powf(2.2);
+                }
+            }
+            spec_tint = [0, 1, 2].map(|k| (mean[k] / n) as f32);
+        }
+    }
+    let power = cook_torrance_phong_power(roughness);
+    let fresnel_col = sh.constant("fresnel_color").map_or([0.5, 0.5, 0.5], |c| [c[0], c[1], c[2]]);
+    // For Cook-Torrance (`cook_torrance: true`), `normal_tint` carries raw
+    // `fresnel_color` and `glancing_tint` carries `spec_tint` so the master
+    // computes DXBC `lerp(lerp(fresnel_color, albL, tint_blend), 1.0, fr) * spec_tint`.
+    let normal_tint = if is_cook { fresnel_col } else { spec_tint };
+    let mut obj = json!({
+        "model": model,
+        "cook_torrance": is_cook,
+        "roughness": roughness,
+        "normal_power": power,
+        "glancing_power": power,
+        "normal_tint": normal_tint,
+        "glancing_tint": spec_tint,
+        "fresnel_color": fresnel_col,
+        "fresnel_steepness": if is_cook { one("fresnel_power", 5.0) } else { 1.0 },
+        "tint_blend": if is_cook { one("albedo_blend", 0.0).clamp(0.0, 1.0) } else { 0.0 },
+        "anti_shadow": if is_cook { one("analytical_anti_shadow_control", 0.0) } else { 0.0 },
         "analytical": one("analytical_specular_contribution", 0.5).max(0.0),
         "area": one("area_specular_contribution", 0.05).max(0.0),
-        "coefficient": coefficient,
+        "coefficient": eff_coefficient,
         "no_mask": no_mask,
-    }))
+        "pbr_maps": model == "cook_torrance_pbr_maps",
+    });
+    if is_cook {
+        if let Some(mt) = mat_tex {
+            if let Some(f) = st.texture(mt) {
+                obj["material_texture"] = json!({"file": f, "xform": xform(mt)});
+            }
+        }
+        if let Some(st_map) = spec_tint_tex {
+            if let Some(f) = st.texture(st_map) {
+                obj["spec_tint_map"] = json!({"file": f, "xform": xform(st_map)});
+            }
+        }
+    }
+    if model == "cook_torrance_rim_fresnel" {
+        obj["rim_fresnel"] = json!({
+            "coefficient": one("rim_fresnel_coefficient", 0.0),
+            "color": tint("rim_fresnel_color"),
+            "power": one("rim_fresnel_power", 1.0),
+            "albedo_blend": one("rim_fresnel_albedo_blend", 0.0),
+        });
+    }
+    Some(obj)
 }
 
 /// Self-illumination into the summary's `self_illum`.
@@ -692,7 +1171,9 @@ fn self_illum(sh: &Shader, st: &mut dyn Stager, s: &mut Value, base_scale: [f32;
 /// glows).
 fn reflection(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
     let mode = sh.option("environment_mapping").or(sh.option("environment_map"));
-    if !matches!(mode, Some("per_pixel" | "dynamic")) {
+    let custom_cube = sh.option("material_model") == Some("cook_torrance_custom_cube")
+        && set(sh, "environment_map").is_some();
+    if !matches!(mode, Some("per_pixel" | "dynamic")) && !custom_cube {
         return None;
     }
     let tint = rgb(sh.constant("env_tint_color"));
@@ -784,6 +1265,8 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let mut base = None;
     // Whether all it draws is its glow (the exposure treats a glow apart).
     let mut glows = mode == "plasma";
+    let mut holo_detail_blend = false;
+    let mut holo_overlay_mode: Option<&str> = None;
     if sh.group == "rmcs" && option("albedo") == "waterfall" {
         // A waterfall: its three layers added, times the base mask.
         for l in ["waterfall_layer0", "waterfall_layer1", "waterfall_layer2"] {
@@ -873,6 +1356,72 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
                 }
             }
         }
+        // Exact DXBC `rmhg` overlays (`additive`, `additive_detail`, `multiply`,
+        // `multiply_and_additive_detail`) and `detail_blend` folded into the chicago chain.
+        if sh.group == "rmhg" {
+            if !layered && option("albedo") == "detail_blend" {
+                let d1 = map(st, "detail_map", [1.0; 3], 0, 0);
+                let d2 = map(st, "detail_map2", [1.0; 3], 0, 0);
+                for d in [d1, d2].into_iter().flatten() {
+                    if maps.len() < 4 {
+                        if let Some(last) = maps.last_mut() {
+                            last["color_function"] = json!(3);
+                            last["alpha_function"] = json!(2);
+                        }
+                        maps.push(d);
+                    }
+                }
+                holo_detail_blend = true;
+            }
+            let ov_mode = option("overlay");
+            if matches!(
+                ov_mode,
+                "additive" | "additive_detail" | "multiply" | "multiply_and_additive_detail"
+            ) {
+                holo_overlay_mode = Some(ov_mode);
+                if let Some(ov_t) = present(sh, "overlay_map") {
+                    let ov_lin = scaled(
+                        rgb(sh.constant("overlay_tint")),
+                        sh.constant("overlay_intensity").map_or(1.0, |c| c[0]),
+                    )
+                    .map(|v| v.clamp(0.0, MAX_GAIN));
+                    let ov_disp = display(ov_lin);
+                    let ov_file = if matches!(ov_mode, "additive_detail" | "multiply_and_additive_detail") {
+                        match present(sh, "overlay_detail_map").and_then(|d| st.pixels(d).map(|p| (d, p))) {
+                            Some((d, dp)) => {
+                                let (xo, xd) = (xform(ov_t), xform(d));
+                                let suffix = format!(
+                                    "__ovd_{}{}",
+                                    crate::h2::stage::sanitize(d.bitmap.rsplit('\\').next().unwrap_or(&d.bitmap)),
+                                    tint_suffix(ov_lin)
+                                );
+                                st.mapped(ov_t, &suffix, &mut |img| {
+                                    multiply_tiled(img, &dp, xo, xd);
+                                    for p in img.rgba.chunks_exact_mut(4) {
+                                        for k in 0..3 {
+                                            let lin = ((p[k] as f32 / 255.0).powf(2.2) * DETAIL_GAIN * ov_lin[k]).clamp(0.0, 1.0);
+                                            p[k] = (lin.powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8;
+                                        }
+                                    }
+                                })
+                            }
+                            None => tinted(st, ov_t, ov_disp),
+                        }
+                    } else {
+                        tinted(st, ov_t, ov_disp)
+                    };
+                    if let Some(file) = ov_file {
+                        let fn_id = if ov_mode == "multiply" { 2 } else { 4 }; // 2 = multiply, 4 = add
+                        if let Some(last) = maps.last_mut() {
+                            last["color_function"] = json!(fn_id);
+                        }
+                        if maps.len() < 4 {
+                            maps.push(chicago_map(Some(file), ov_t, scroll(sh, "overlay_map"), 0, 0));
+                        }
+                    }
+                }
+            }
+        }
     }
     for m in &maps {
         if base.is_none() {
@@ -896,6 +1445,12 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
     if option("edge_fade") == "simple" {
         s["tag"]["framebuffer_fade_mode"] = json!(2);
     }
+    // Tag metadata for `rmhg` soft depth-fade (`shaders\halogram_templates\_1_4_1_0_0_0_0_0_1`).
+    if option("soft_fade") == "on" {
+        s["h3_soft_fade"] = json!({
+            "scale": sh.constant("soft_fade_scale").map_or(1.0, |c| c[0].max(0.01)),
+        });
+    }
     // Parallax: every map's coordinates shifted along the eye by the height
     // map's height about its middle, times `height_scale`. A height map
     // that time scrolls makes the surface drift and churn (Guardian's sky
@@ -905,9 +1460,12 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
             if let Some(file) = st.texture(h) {
                 let sc = scroll(sh, "height_map");
                 let axis = |m: Option<Slide>| m.map(|(p, r, ph)| json!([p, r, ph]));
-                s["h3_parallax"] = json!({"map": file, "xform": xform(h),
+                s["h3_parallax"] = json!({
+                    "mode": if option("parallax").starts_with("interpolated") { "interpolated" } else { "simple" },
+                    "map": file, "xform": xform(h),
                     "scale": sh.constant("height_scale").map_or(0.1, |c| c[0]),
-                    "scroll": {"u": axis(sc[0]), "v": axis(sc[1])}});
+                    "scroll": {"u": axis(sc[0]), "v": axis(sc[1])},
+                });
             }
         }
     }
@@ -926,6 +1484,15 @@ fn chicago(sh: &Shader, st: &mut dyn Stager) -> Converted {
     // masters need to know the whole colour here is one.
     if glows {
         s["h3_glow"] = json!(true);
+    }
+    if holo_detail_blend {
+        s["h3_holo_detail_blend"] = json!(true);
+    }
+    if let Some(ov_mode) = holo_overlay_mode {
+        s["h3_holo_overlay"] = json!({"mode": ov_mode});
+    }
+    if let Some(scrolls) = collect_h3_scrolls(sh) {
+        s["h3_scrolls"] = scrolls;
     }
     Converted { class: "schi", alpha_mode: "BLEND", double_sided: true, base, base_scale: [1.0, 1.0], drawn: true, summary: s, notes }
 }
@@ -964,6 +1531,24 @@ fn holo(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
             "power": k("edge_fade_power", 1.0),
         })
     });
+    let detail_blend = sh.group == "rmhg" && sh.option("albedo") == Some("detail_blend");
+    let ov_mode = if sh.group == "rmhg" {
+        sh.option("overlay")
+            .filter(|m| matches!(*m, "additive" | "additive_detail" | "multiply" | "multiply_and_additive_detail"))
+    } else {
+        None
+    };
+    let overlay = ov_mode.and_then(|om| {
+        let ot = present(sh, "overlay_map")?;
+        let file = st.texture(ot)?;
+        let osc = scroll(sh, "overlay_map").map(|m| m.map(|(p, r, _)| r / p).unwrap_or(0.0));
+        Some(json!({
+            "mode": om,
+            "file": file,
+            "xform": xform(ot),
+            "scroll": osc,
+        }))
+    });
     let colour = scaled(rgb(sh.constant("self_illum_color")), k("self_illum_intensity", 1.0)).map(|v| v.clamp(0.0, MAX_GLOW));
     Some(json!({
         "map": {"file": file, "xform": xform(t), "scroll": speed},
@@ -971,6 +1556,8 @@ fn holo(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
         "depth": k("layer_depth", 0.0), "contrast": k("layer_contrast", 1.0).max(0.0),
         "layers_of_4": k("layers_of_4", 1.0).round().clamp(1.0, 4.0),
         "darken": k("depth_darken", 1.0), "aspect": k("texcoord_aspect_ratio", 1.0),
+        "detail_blend": detail_blend,
+        "overlay": overlay,
     }))
 }
 
@@ -998,18 +1585,49 @@ fn plasma(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
     let (a, b, mask) = (layer("noise_map_a")?, layer("noise_map_b")?, layer("alpha_mask_map")?);
     let colour = |n: &str| sh.constant(n).map(|c| [c[0] * c[3], c[1] * c[3], c[2] * c[3]]).unwrap_or([0.0; 3]);
     let k = |n: &str, d: f32| sh.constant(n).map(|c| c[0]).unwrap_or(d);
-    // A halogram's additive overlay is added after the bands, in its tint
-    // times its intensity (the albedo is not drawn); its edge fade tints the
-    // whole from the edge tint to the centre tint by |N.V|^power.
-    let overlay = if sh.option("overlay") == Some("additive") {
-        layer("overlay_map").map(|o| {
+    // A halogram's overlay (`additive`, `additive_detail`, `multiply`) in its
+    // tint times intensity; its edge fade tints the whole from edge tint to
+    // centre tint by |N.V|^power.
+    let ov_mode = sh.option("overlay").unwrap_or("none");
+    let overlay = if matches!(ov_mode, "additive" | "additive_detail" | "multiply") {
+        present(sh, "overlay_map").and_then(|ov_t| {
+            let file = if ov_mode == "additive_detail" {
+                match present(sh, "overlay_detail_map").and_then(|d| st.pixels(d).map(|p| (d, p))) {
+                    Some((d, dp)) => {
+                        let (xo, xd) = (xform(ov_t), xform(d));
+                        let suffix = format!(
+                            "__povd_{}",
+                            crate::h2::stage::sanitize(d.bitmap.rsplit('\\').next().unwrap_or(&d.bitmap))
+                        );
+                        st.mapped(ov_t, &suffix, &mut |img| {
+                            multiply_tiled(img, &dp, xo, xd);
+                            for p in img.rgba.chunks_exact_mut(4) {
+                                for k in 0..3 {
+                                    let lin = (p[k] as f32 / 255.0).powf(2.2) * DETAIL_GAIN;
+                                    p[k] = (lin.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+                                }
+                            }
+                        })
+                    }
+                    None => st.texture(ov_t),
+                }
+            } else {
+                st.texture(ov_t)
+            }?;
+            let speed = scroll(sh, "overlay_map")
+                .map(|m| m.map(|(period, repeats, _)| repeats / period).unwrap_or(0.0));
             let t = rgb(sh.constant("overlay_tint"));
             let i = k("overlay_intensity", 1.0);
-            json!({"map": o, "colour": [t[0] * i, t[1] * i, t[2] * i]})
+            Some(json!({
+                "mode": ov_mode,
+                "map": {"file": file, "xform": xform(ov_t), "scroll": speed},
+                "colour": [t[0] * i, t[1] * i, t[2] * i],
+            }))
         })
     } else {
         None
     };
+    let soft_fade = (sh.option("soft_fade") == Some("on")).then(|| k("soft_fade_scale", 1.0).max(0.01));
     let edge_fade = (sh.option("edge_fade") == Some("simple")).then(|| {
         json!({
             "centre": rgb(sh.constant("edge_fade_center_tint")),
@@ -1018,7 +1636,7 @@ fn plasma(sh: &Shader, st: &mut dyn Stager) -> Option<Value> {
         })
     });
     Some(json!({
-        "overlay": overlay, "edge_fade": edge_fade,
+        "overlay": overlay, "edge_fade": edge_fade, "soft_fade_scale": soft_fade,
         "noise_a": a, "noise_b": b, "mask": mask,
         "medium": colour("color_medium"), "sharp": colour("color_sharp"), "wide": colour("color_wide"),
         "thinness": [k("thinness_medium", 16.0), k("thinness_sharp", 32.0), k("thinness_wide", 4.0)],
@@ -1078,10 +1696,31 @@ fn decal(sh: &Shader, st: &mut dyn Stager) -> Converted {
         Some("none") | None => [1.0; 3],
         _ => scaled(rgb(sh.constant("tint_color")), sh.constant("intensity").map(|v| v[0]).unwrap_or(1.0)),
     };
+    let albedo_mode = sh.option("albedo").unwrap_or("");
     let mut maps = Vec::new();
     let mut base = None;
     if let Some(t) = set(sh, "base_map") {
-        base = tinted(st, t, tint);
+        let mut baked_cc = false;
+        if let (Some(mask_t), Some(colors)) = (set(sh, "change_color_map"), change_color_constants(sh, albedo_mode)) {
+            if colors.iter().any(|c| c.iter().any(|&v| (v - 1.0).abs() > 1e-3)) {
+                if let Some(mask_img) = st.pixels(mask_t) {
+                    let (xb, xm) = (xform(t), xform(mask_t));
+                    let suffix = format!(
+                        "__cc{:016x}",
+                        change_color_hash(mask_t.bitmap_datum.unwrap_or(0), &colors, tint, 0)
+                    );
+                    if let Some(comp) = st.mapped(t, &suffix, &mut |img| {
+                        bake_change_color(img, &mask_img, xb, xm, &colors, tint);
+                    }) {
+                        base = Some(comp);
+                        baked_cc = true;
+                    }
+                }
+            }
+        }
+        if !baked_cc {
+            base = tinted(st, t, tint);
+        }
         let mut m = chicago_map(base.clone(), t, scroll(sh, "base_map"), 0, 0);
         for (axis, n) in [("map_u_scale", "u_tiles"), ("map_v_scale", "v_tiles")] {
             if let Some(k) = sh.constant(n).map(|c| c[0]).filter(|&k| k > 0.0) {
@@ -1091,24 +1730,37 @@ fn decal(sh: &Shader, st: &mut dyn Stager) -> Converted {
         maps.push(m);
     }
     let flags = 2 | 4;
-    let s = json!({
+    let mut s = json!({
         "shader_class": "schi", "shader_flags": flags, "framebuffer_blend_function": blend, "base_map": base,
         "fogged": true, "tag": {"flags": flags, "framebuffer_blend_function": blend, "maps": maps},
     });
+    if let Some(cc) = build_change_color(sh, st, albedo_mode) {
+        s["h3_change_color"] = cc;
+    }
     Converted { class: "schi", alpha_mode: "BLEND", double_sided: true, base, base_scale: [1.0, 1.0], drawn: true, summary: s, notes: Vec::new() }
 }
 
-/// Water as CE's: the static reflection (its environment map) added into
-/// the frame by a fresnel from straight down to grazing, rippled by the
-/// first layer of the wave slope array made a normal map.
+/// Water (`rmw`): extracts both the backward-compatible CE `swat` summary
+/// (for fallback runtimes) and the full Halo 3 `h3_water` payload driving
+/// `M_CE_H3Water` and Fluid Flux sea parameters directly from the `rmw` tag's
+/// real bitmaps and constants (`water_diffuse`, `watercolor_texture`,
+/// `watercolor_coefficient`, `water_murkiness`, `bankalpha_infuence_depth`,
+/// `fresnel_coefficient`, `sunspot_cut`, `foam_texture`, `foam_texture_detail`,
+/// `foam_height`, `foam_pow`, `global_shape_texture`, `wave_slope_array`, and
+/// slope/detail constants).
 fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let mut notes = Vec::new();
-    let faces = set(sh, "environment_map").and_then(|t| st.cube(t, [1.0; 3]));
-    let ripple = set(sh, "wave_slope_array").and_then(|t| {
+    let faces = set(sh, "environment_map").and_then(|t| st.cube(t, [1.0; 3])).or_else(|| st.sky_cube([1.0; 3]));
+    let one = |n: &str| sh.constant(n).map(|c| c[0]).unwrap_or(0.0);
+    let one_d = |n: &str, default: f32| sh.constant(n).map(|c| c[0]).unwrap_or(default);
+    let slope_range = [one_d("slope_range_x", 0.5), one_d("slope_range_y", 0.4)];
+    let wave_slope_t = set(sh, "wave_slope_array");
+    let ripple = wave_slope_t.and_then(|t| {
         st.mapped(t, "__ripple", &mut |img| {
-            // The array is r8g8 signed; as decoded its slopes average about
-            // +0.5 on both axes (a tilt no water has), so they are taken
-            // about their mean.
+            // Normalized unit-slope normal map from `wave_slope_array`
+            // (`shaders\water_templates\_0_1_1_1_1_0_1_3`); `SlopeParams` in
+            // `M_CE_H3Water` applies per-shader `slope_range_x/y` once so
+            // shared slope bitmaps never collide across water shaders.
             let n = (img.rgba.len() / 4).max(1) as f32;
             let mean = |k: usize| img.rgba.iter().skip(k).step_by(4).map(|&v| v as f32).sum::<f32>() / n / 255.0;
             let (mx, my) = (mean(0), mean(1));
@@ -1126,7 +1778,7 @@ fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
     if ripple.is_none() {
         notes.push(format!("water {}: no ripple map (wave slope array not decoded)", sh.name));
     }
-    let k = sh.constant("reflection_coefficient").map(|c| c[0]).unwrap_or(1.0).clamp(0.0, 1.0);
+    let k = one_d("reflection_coefficient", 1.0).clamp(0.0, 1.0);
     let ripples = [(0.6, 0.0, 0.04, 4), (0.4, 1.2, 0.06, 7)].map(|(c, angle, v, repeats)| {
         json!({"contribution_factor": c, "animation_angle": angle, "animation_velocity": v,
                "map_repeats": repeats, "map_index": 0, "map_offset": [0.0, 0.0]})
@@ -1137,12 +1789,80 @@ fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
     // displacement range, one layer times the wave height and the other
     // the auxiliary's, over the root of the array's two tilings (and then
     // by a factor per vertex no greater than one, left out here).
-    let one = |n: &str| sh.constant(n).map(|c| c[0]).unwrap_or(0.0);
     let tiling = sh.textures.iter().find(|t| t.name == "wave_displacement_array").map(|t| t.scale[0] * t.scale[1]).unwrap_or(1.0);
     let wave_height = if tiling > 0.0 { one("displacement_range_z") * (one("wave_height") + one("wave_height_aux")) / tiling.sqrt() } else { 0.0 };
-    let s = json!({
+
+    // Full Halo 3 `rmw` bitmaps & physical constants.
+    let watercolor_t = set(sh, "watercolor_texture");
+    let watercolor_tex = watercolor_t.and_then(|t| st.texture(t));
+    let watercolor_mean = watercolor_t.and_then(|t| st.pixels(t)).map(|img| {
+        let count = (img.rgba.len() / 4).max(1) as f64;
+        let mut s = [0.0f64; 3];
+        for p in img.rgba.chunks_exact(4) {
+            for ch in 0..3 {
+                s[ch] += (p[ch] as f64 / 255.0).powf(2.2);
+            }
+        }
+        [0, 1, 2].map(|ch| (s[ch] / count) as f32)
+    });
+    let global_shape_t = set(sh, "global_shape_texture");
+    let global_shape_tex = global_shape_t.and_then(|t| st.texture(t));
+    let foam_t = set(sh, "foam_texture");
+    let foam_tex = foam_t.and_then(|t| st.texture(t));
+    let foam_detail_t = set(sh, "foam_texture_detail");
+    let foam_detail_tex = foam_detail_t.and_then(|t| st.texture(t));
+    let water_diffuse = sh.constant("water_diffuse").map(|c| [c[0], c[1], c[2]]).unwrap_or([0.06, 0.11, 0.14]);
+    let bankalpha_depth = sh
+        .constant("bankalpha_infuence_depth")
+        .or_else(|| sh.constant("bankalpha_influence_depth"))
+        .map(|c| c[0])
+        .unwrap_or(0.22);
+    let h3_water = json!({
+        "water_diffuse": water_diffuse,
+        "watercolor_coefficient": one_d("watercolor_coefficient", 1.0),
+        "watercolor_texture": watercolor_tex,
+        "watercolor_scale": watercolor_t.map(|t| t.scale).unwrap_or([1.0, 1.0]),
+        "watercolor_mean": watercolor_mean,
+        "global_shape_texture": global_shape_tex,
+        "foam_texture": foam_tex,
+        "foam_scale": foam_t.map(|t| t.scale).unwrap_or([2.0, 1.0]),
+        "foam_texture_detail": foam_detail_tex,
+        "foam_detail_scale": foam_detail_t.map(|t| t.scale).unwrap_or([3.0, 1.5]),
+        "foam_height": one_d("foam_height", 0.5),
+        "foam_pow": one_d("foam_pow", 2.0),
+        "water_murkiness": one_d("water_murkiness", 1.5),
+        "bankalpha_depth": bankalpha_depth,
+        "fresnel_coefficient": one_d("fresnel_coefficient", 0.1),
+        "fresnel_exponent": 2.5,
+        "reflection_coefficient": one_d("reflection_coefficient", 1.0),
+        "sunspot_cut": one_d("sunspot_cut", 0.01),
+        "shadow_intensity_mark": one_d("shadow_intensity_mark", 0.0),
+        "refraction_texcoord_shift": one_d("refraction_texcoord_shift", 0.05),
+        "refraction_extinct_distance": sh.constant("refraction_extinct_distance").map(|c| c[0]),
+        "refraction_depth_dominant_ratio": one_d("refraction_depth_dominant_ratio", 0.95),
+        "slope_range": slope_range,
+        "detail_slope_scale": [
+            one_d("detail_slope_scale_x", 10.0),
+            one_d("detail_slope_scale_y", 3.0),
+            one_d("detail_slope_scale_z", 3.0),
+        ],
+        "detail_slope_steepness": one_d("detail_slope_steepness", 0.5),
+        "wave_slope_scale": wave_slope_t.map(|t| t.scale).unwrap_or([2.0, 2.0]),
+        "ripple_map": ripple,
+        "options": {
+            "waveshape": sh.option("waveshape"),
+            "watercolor": sh.option("watercolor"),
+            "reflection": sh.option("reflection"),
+            "refraction": sh.option("refraction"),
+            "bankalpha": sh.option("bankalpha"),
+            "global_shape": sh.option("global_shape"),
+            "foam": sh.option("foam"),
+        },
+    });
+    let mut s = json!({
         "shader_class": "swat", "base_map": Value::Null, "fogged": true,
         "h3_wave_height": wave_height,
+        "h3_water": h3_water,
         "tag": {
             "flags": 1,
             "reflection_map": faces.map(|f| json!({"faces": f})),
@@ -1153,6 +1873,9 @@ fn water(sh: &Shader, st: &mut dyn Stager) -> Converted {
             "ripple_map_files": {"0": {"file": ripple}},
         },
     });
+    if let Some(scrolls) = collect_h3_scrolls(sh) {
+        s["h3_scrolls"] = scrolls;
+    }
     Converted { class: "swat", alpha_mode: "BLEND", double_sided: true, base: None, base_scale: [1.0, 1.0], drawn: true, summary: s, notes }
 }
 
@@ -1291,6 +2014,9 @@ fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
             summary["reflection"] = r;
         }
     }
+    if let Some(scrolls) = collect_h3_scrolls(sh) {
+        summary["h3_scrolls"] = scrolls;
+    }
     Converted { class: "shad", alpha_mode: "OPAQUE", double_sided: false, base: base.clone(), base_scale, drawn: true, summary, notes }
 }
 
@@ -1309,7 +2035,7 @@ fn terrain_single(sh: &Shader, st: &mut dyn Stager, layer: Option<usize>, notes:
     let detail_scale = detail_t.map(|d| xform(d)[0] / base_scale[0]).unwrap_or(1.0);
     let bump_t = layer.and_then(|i| set(sh, &format!("bump_map_m_{i}")));
     let bump = bump_t.and_then(|b| st.texture(b));
-    let summary = json!({
+    let mut summary = json!({
         "shader_class": "shad", "shader_type": 0, "shader_flags": 0,
         "base_map": base, "base_map_has_alpha": false,
         "detail": {"function": 0, "primary": detail, "primary_scale": detail_scale, "primary_aspect": aspect(detail_t, base_scale),
@@ -1319,6 +2045,9 @@ fn terrain_single(sh: &Shader, st: &mut dyn Stager, layer: Option<usize>, notes:
         "self_illum": {"map": Value::Null, "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": Value::Null},
         "specular": {"flags": 0, "brightness": 0.0},
     });
+    if let Some(scrolls) = collect_h3_scrolls(sh) {
+        summary["h3_scrolls"] = scrolls;
+    }
     Converted { class: "shad", alpha_mode: "OPAQUE", double_sided: false, base, base_scale, drawn: true, summary, notes }
 }
 
@@ -1357,5 +2086,320 @@ mod tests {
     fn cosine_is_not_a_slide() {
         let f = hex("0334000000000000000000400000000000000000000000000000000014000000020000000000803f00000000000000000000803f");
         assert_eq!(slide(10.0, &f), None);
+    }
+
+    struct MockStager;
+    impl Stager for MockStager {
+        fn texture(&mut self, t: &ShaderTexture) -> Option<String> {
+            (!t.bitmap.is_empty()).then(|| format!("{}.png", t.bitmap))
+        }
+        fn mapped(&mut self, t: &ShaderTexture, suffix: &str, _f: &mut dyn FnMut(&mut Image)) -> Option<String> {
+            (!t.bitmap.is_empty()).then(|| format!("{}{suffix}.png", t.bitmap))
+        }
+        fn pixels(&mut self, t: &ShaderTexture) -> Option<Image> {
+            (!t.bitmap.is_empty()).then(|| Image { width: 2, height: 2, rgba: [40, 90, 140, 200].repeat(4) })
+        }
+        fn cube(&mut self, t: &ShaderTexture, _gain: [f32; 3]) -> Option<Vec<String>> {
+            (!t.bitmap.is_empty()).then(|| (0..6).map(|i| format!("{}__face{i}.png", t.bitmap)).collect())
+        }
+        fn sky_cube(&mut self, _gain: [f32; 3]) -> Option<Vec<String>> {
+            Some((0..6).map(|i| format!("sky__face{i}.png")).collect())
+        }
+        fn solid(&mut self, _rgba: [u8; 4]) -> Option<String> {
+            Some("solid.png".to_string())
+        }
+    }
+
+    fn tex(name: &str, bitmap: &str, scale: [f32; 2]) -> ShaderTexture {
+        ShaderTexture {
+            name: name.to_string(),
+            bitmap: bitmap.to_string(),
+            bitmap_datum: Some(1),
+            image: 0,
+            scale,
+            offset: [0.0, 0.0],
+        }
+    }
+
+    fn empty_shader(group: &str, name: &str, blend_mode: u32) -> Shader {
+        Shader {
+            group: group.to_string(),
+            name: name.to_string(),
+            definition: String::new(),
+            template: String::new(),
+            options: Vec::new(),
+            textures: Vec::new(),
+            constants: Vec::new(),
+            material: String::new(),
+            materials: Vec::new(),
+            blend_mode,
+            flags: 0,
+            method_flags: 0,
+            atmosphere: -1,
+            animations: Vec::new(),
+        }
+    }
+
+    /// Sky cards with `blend_mode == 3` (such as distant horizon matte cards)
+    /// must keep smooth chicago alpha (`BLEND`), whereas world `blend_mode == 3`
+    /// surfaces continue to use lit alpha-test (`MASK`).
+    #[test]
+    fn sky_blend_mode_3_keeps_smooth_alpha_chicago() {
+        let mut sh = empty_shader("rmsh", "sky/matte_card", 3);
+        sh.options.push(("albedo".into(), "default".into()));
+        sh.options.push(("material_model".into(), "diffuse_only".into()));
+        sh.options.push(("blend_mode".into(), "alpha_blend".into()));
+        sh.textures.push(tex("base_map", "matte_card", [1.0, 1.0]));
+
+        let mut st = MockStager;
+        let sky_out = convert_with_sky(&sh, &mut st, true);
+        assert_eq!(sky_out.class, "schi");
+        assert_eq!(sky_out.alpha_mode, "BLEND");
+        assert!(sky_out.double_sided);
+
+        let world_out = convert_with_sky(&sh, &mut st, false);
+        assert_eq!(world_out.class, "shad");
+        assert_eq!(world_out.alpha_mode, "MASK");
+    }
+
+    /// Halo 3 `rmw` water emits full tag-driven `h3_water` parameters alongside
+    /// the legacy `swat` tag fields so `M_CE_H3Water` can render depth
+    /// absorption, bank feathering, dual ripples, Fresnel sky reflection, and foam.
+    #[test]
+    fn water_rmw_emits_h3_water_tag_parameters() {
+        let mut sh = empty_shader("rmw", "levels/test/water_rough", 0);
+        sh.options.push(("waveshape".into(), "default".into()));
+        sh.options.push(("watercolor".into(), "texture".into()));
+        sh.options.push(("foam".into(), "both".into()));
+        sh.textures.push(tex("wave_slope_array", "wave_slope", [2.0, 2.0]));
+        sh.textures.push(tex("watercolor_texture", "water_diff", [1.0, 1.0]));
+        sh.textures.push(tex("foam_texture", "water_foam", [2.0, 1.0]));
+        sh.textures.push(tex("foam_texture_detail", "water_foam", [3.0, 1.5]));
+        sh.constants.push(("water_diffuse".into(), [0.0667, 0.1137, 0.1373, 1.0]));
+        sh.constants.push(("water_murkiness".into(), [3.0, 0.0, 0.0, 0.0]));
+        sh.constants.push(("bankalpha_infuence_depth".into(), [0.22, 0.0, 0.0, 0.0]));
+        sh.constants.push(("fresnel_coefficient".into(), [0.1, 0.0, 0.0, 0.0]));
+        sh.constants.push(("sunspot_cut".into(), [0.01, 0.0, 0.0, 0.0]));
+        sh.constants.push(("foam_height".into(), [0.5, 0.0, 0.0, 0.0]));
+        sh.constants.push(("foam_pow".into(), [2.0, 0.0, 0.0, 0.0]));
+        sh.constants.push(("slope_range_x".into(), [0.5, 0.0, 0.0, 0.0]));
+        sh.constants.push(("slope_range_y".into(), [0.4, 0.0, 0.0, 0.0]));
+        sh.constants.push(("detail_slope_steepness".into(), [0.5, 0.0, 0.0, 0.0]));
+
+        let mut st = MockStager;
+        let out = convert_with_sky(&sh, &mut st, false);
+        assert_eq!(out.class, "swat");
+        let h3w = out.summary.get("h3_water").expect("h3_water payload missing");
+        assert_eq!(h3w["watercolor_texture"].as_str(), Some("water_diff.png"));
+        assert_eq!(h3w["foam_texture"].as_str(), Some("water_foam.png"));
+        assert_eq!(h3w["foam_texture_detail"].as_str(), Some("water_foam.png"));
+        assert_eq!(h3w["ripple_map"].as_str(), Some("wave_slope__ripple.png"));
+        assert!((h3w["water_murkiness"].as_f64().unwrap() - 3.0).abs() < 1e-4);
+        assert!((h3w["bankalpha_depth"].as_f64().unwrap() - 0.22).abs() < 1e-4);
+        assert!((h3w["fresnel_coefficient"].as_f64().unwrap() - 0.1).abs() < 1e-4);
+        assert!((h3w["fresnel_exponent"].as_f64().unwrap() - 2.5).abs() < 1e-4);
+        assert!((h3w["sunspot_cut"].as_f64().unwrap() - 0.01).abs() < 1e-4);
+    }
+
+    #[test]
+    fn cook_torrance_phong_power_matches_dxbc_formula() {
+        // DXBC: 0.27291 * max(roughness, 0.05)^(-2.1973)
+        let p_half = cook_torrance_phong_power(0.5);
+        assert!((p_half - 0.27291 * 0.5f32.powf(-2.1973)).abs() < 1e-4);
+        assert!((cook_torrance_phong_power(0.01) - cook_torrance_phong_power(0.05)).abs() < 1e-4);
+        assert_eq!(cook_torrance_phong_power(0.0), 0.0);
+        assert_eq!(cook_torrance_phong_power(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn cook_torrance_and_single_lobe_phong_emit_h3_lighting() {
+        let mut st = MockStager;
+        for (model, has_rim, has_pbr_maps) in [
+            ("cook_torrance", false, false),
+            ("cook_torrance_pbr_maps", false, true),
+            ("cook_torrance_custom_cube", false, false),
+            ("cook_torrance_rim_fresnel", true, false),
+            ("single_lobe_phong", false, false),
+        ] {
+            let mut sh = empty_shader("rmsh", &format!("test/{model}"), 0);
+            sh.options.push(("albedo".into(), "default".into()));
+            sh.options.push(("material_model".into(), model.into()));
+            sh.options.push(("specular_mask".into(), "no_specular_mask".into()));
+            sh.textures.push(tex("base_map", "albedo", [1.0, 1.0]));
+            if has_pbr_maps {
+                sh.textures.push(tex("material_texture", "mat_tex", [1.0, 1.0]));
+                sh.textures.push(tex("spec_tint_map", "tint_tex", [1.0, 1.0]));
+            }
+            sh.constants.push(("specular_coefficient".into(), [0.8, 0.0, 0.0, 0.0]));
+            sh.constants.push(("roughness".into(), [0.25, 0.0, 0.0, 0.0]));
+            sh.constants.push(("fresnel_color".into(), [0.6, 0.6, 0.7, 1.0]));
+            sh.constants.push(("rim_fresnel_coefficient".into(), [0.5, 0.0, 0.0, 0.0]));
+            let out = convert(&sh, &mut st);
+            let hl = out.summary.get("h3_lighting").unwrap_or_else(|| panic!("missing h3_lighting for {model}"));
+            assert_eq!(hl["model"].as_str(), Some(model));
+            assert!(hl["normal_power"].as_f64().unwrap() > 1.0);
+            assert!(hl["roughness"].as_f64().unwrap() >= 0.05);
+            assert_eq!(hl.get("rim_fresnel").is_some(), has_rim);
+            assert_eq!(hl.get("material_texture").is_some(), has_pbr_maps);
+            assert_eq!(hl.get("spec_tint_map").is_some(), has_pbr_maps);
+        }
+    }
+
+    #[test]
+    fn albedo_detail_blend_three_detail_and_change_color_match_dxbc() {
+        let mut st = MockStager;
+        // 1. detail_blend -> CE shader_type 1 with secondary=detail_map, primary=detail_map2
+        let mut db = empty_shader("rmsh", "test/detail_blend", 0);
+        db.options.push(("albedo".into(), "detail_blend".into()));
+        db.textures.push(tex("base_map", "base", [1.0, 1.0]));
+        db.textures.push(tex("detail_map", "det1", [4.0, 4.0]));
+        db.textures.push(tex("detail_map2", "det2", [8.0, 8.0]));
+        let db_out = convert(&db, &mut st);
+        assert_eq!(db_out.summary["shader_type"].as_u64(), Some(1));
+        assert_eq!(db_out.summary["base_map_has_alpha"].as_bool(), Some(true));
+        assert_eq!(db_out.summary["detail"]["secondary"].as_str(), Some("det1.png"));
+        assert_eq!(db_out.summary["detail"]["primary"].as_str(), Some("det2.png"));
+
+        // 2. three_detail_blend -> baked composite base
+        let mut tdb = empty_shader("rmsh", "test/three_detail_blend", 0);
+        tdb.options.push(("albedo".into(), "three_detail_blend".into()));
+        tdb.textures.push(tex("base_map", "base", [1.0, 1.0]));
+        tdb.textures.push(tex("detail_map", "d1", [2.0, 2.0]));
+        tdb.textures.push(tex("detail_map2", "d2", [4.0, 4.0]));
+        tdb.textures.push(tex("detail_map3", "d3", [6.0, 6.0]));
+        let tdb_out = convert(&tdb, &mut st);
+        assert!(tdb_out.summary["base_map"].as_str().unwrap().contains("__3db"));
+        assert!(tdb_out.summary["detail"]["primary"].is_null());
+
+        // 3. four_change_color -> h3_change_color metadata + baked tint when non-white
+        let mut cc = empty_shader("rmsh", "test/four_cc", 0);
+        cc.options.push(("albedo".into(), "four_change_color".into()));
+        cc.textures.push(tex("base_map", "armor", [1.0, 1.0]));
+        cc.textures.push(tex("change_color_map", "armor_cc", [1.0, 1.0]));
+        cc.constants.push(("primary_change_color".into(), [0.2, 0.5, 0.8, 1.0]));
+        let cc_out = convert(&cc, &mut st);
+        assert_eq!(cc_out.summary["h3_change_color"]["channels"].as_u64(), Some(4));
+        assert!(cc_out.summary["base_map"].as_str().unwrap().contains("__cc"));
+    }
+
+    #[test]
+    fn opaque_parallax_scrolls_and_rmhg_overlays_soft_fade() {
+        let mut st = MockStager;
+        // Opaque parallax + non-base detail scroll
+        let mut sh = empty_shader("rmsh", "test/parallax_scroll", 0);
+        sh.options.push(("albedo".into(), "default".into()));
+        sh.options.push(("parallax".into(), "interpolated".into()));
+        sh.textures.push(tex("base_map", "base", [1.0, 1.0]));
+        sh.textures.push(tex("height_map", "height", [2.0, 2.0]));
+        sh.textures.push(tex("detail_map", "det", [4.0, 4.0]));
+        sh.constants.push(("height_scale".into(), [0.06, 0.0, 0.0, 0.0]));
+        sh.animations.push(crate::h3::bitmap::Animation {
+            constant: "detail_map".into(),
+            kind: 5, // U translation
+            driven: false,
+            period: 10.0,
+            function: hex("00340000000000000000803f0000000000000000000000000000000000000000"),
+        });
+        let out = convert(&sh, &mut st);
+        assert_eq!(out.summary["h3_parallax"]["mode"].as_str(), Some("interpolated"));
+        assert_eq!(out.summary["h3_parallax"]["map"].as_str(), Some("height.png"));
+        assert!(out.summary["h3_scrolls"]["detail_map"]["u"].is_array());
+
+        // rmhg overlay=additive_detail + soft_fade=on
+        let mut hg = empty_shader("rmhg", "test/holo_overlay", 1);
+        hg.options.push(("self_illumination".into(), "simple".into()));
+        hg.options.push(("overlay".into(), "additive_detail".into()));
+        hg.options.push(("soft_fade".into(), "on".into()));
+        hg.textures.push(tex("self_illum_map", "glow", [1.0, 1.0]));
+        hg.textures.push(tex("overlay_map", "ov", [1.0, 1.0]));
+        hg.textures.push(tex("overlay_detail_map", "ovd", [2.0, 2.0]));
+        hg.constants.push(("soft_fade_scale".into(), [2.5, 0.0, 0.0, 0.0]));
+        let hg_out = convert(&hg, &mut st);
+        assert_eq!(hg_out.summary["tag"]["maps"].as_array().unwrap().len(), 2);
+        assert!((hg_out.summary["h3_soft_fade"]["scale"].as_f64().unwrap() - 2.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn change_color_cache_hash_alpha_cut_decal_and_parallax_xform_normalization() {
+        let mut st = MockStager;
+        // Distinct secondary_change_color must produce distinct mapped cache suffixes.
+        let mut cc1 = empty_shader("rmsh", "test/cc1", 0);
+        cc1.options.push(("albedo".into(), "four_change_color".into()));
+        cc1.textures.push(tex("base_map", "armor", [4.0, 2.0]));
+        cc1.textures.push(tex("change_color_map", "armor_cc", [1.0, 1.0]));
+        cc1.textures.push(tex("alpha_test_map", "armor_cut", [4.0, 2.0]));
+        cc1.options.push(("alpha_test".into(), "simple".into()));
+        cc1.constants.push(("primary_change_color".into(), [0.2, 0.4, 0.8, 1.0]));
+        cc1.constants.push(("secondary_change_color".into(), [0.9, 0.1, 0.1, 1.0]));
+        let mut cc2 = cc1.clone();
+        cc2.constants[1] = ("secondary_change_color".into(), [0.1, 0.9, 0.1, 1.0]);
+        let out1 = convert(&cc1, &mut st);
+        let out2 = convert(&cc2, &mut st);
+        let b1 = out1.summary["base_map"].as_str().unwrap();
+        let b2 = out2.summary["base_map"].as_str().unwrap();
+        assert!(b1.contains("__cc") && b2.contains("__cc"));
+        assert_ne!(b1, b2, "distinct secondary change colors must not collide");
+        assert_eq!(out1.alpha_mode, "MASK");
+
+        // Opaque parallax xform is normalized by base_scale (8/4=2, 6/2=3).
+        cc1.options.push(("parallax".into(), "simple".into()));
+        cc1.textures.push(tex("height_map", "armor_h", [8.0, 6.0]));
+        let pout = convert(&cc1, &mut st);
+        let px = pout.summary["h3_parallax"]["xform"].as_array().unwrap();
+        assert!((px[0].as_f64().unwrap() - 2.0).abs() < 1e-4);
+        assert!((px[1].as_f64().unwrap() - 3.0).abs() < 1e-4);
+
+        // Decal (`rmd`) with `albedo=change_color` bakes change_color_map into base.
+        let mut rmd = empty_shader("rmd", "test/decal_cc", 3);
+        rmd.options.push(("albedo".into(), "change_color".into()));
+        rmd.textures.push(tex("base_map", "decal", [1.0, 1.0]));
+        rmd.textures.push(tex("change_color_map", "decal_cc", [1.0, 1.0]));
+        rmd.constants.push(("primary_change_color".into(), [0.2, 0.7, 0.3, 1.0]));
+        let dout = convert(&rmd, &mut st);
+        assert!(dout.summary["base_map"].as_str().unwrap().contains("__cc"));
+
+        // Zero-height detail map must never panic in `bake_three_detail_blend`.
+        let mut base_img = Image { width: 2, height: 2, rgba: vec![128; 16] };
+        let empty_h = Image { width: 2, height: 0, rgba: Vec::new() };
+        bake_three_detail_blend(&mut base_img, &empty_h, &empty_h, &empty_h, [1.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0], [1.0; 3]);
+    }
+
+    #[test]
+    fn chameleon_organism_and_rmhg_detail_blend_scrolls() {
+        let mut st = MockStager;
+        let mut ch = empty_shader("rmsh", "test/chameleon", 0);
+        ch.options.push(("albedo".into(), "chameleon_albedo_masked".into()));
+        ch.options.push(("material_model".into(), "organism".into()));
+        ch.textures.push(tex("base_map", "skin", [1.0, 1.0]));
+        ch.constants.push(("chameleon_color0".into(), [0.9, 0.2, 0.1, 1.0]));
+        ch.constants.push(("chameleon_color1".into(), [0.1, 0.4, 0.9, 1.0]));
+        ch.constants.push(("chameleon_fresnel_power".into(), [3.0, 0.0, 0.0, 0.0]));
+        ch.constants.push(("subsurface_tint".into(), [0.8, 0.3, 0.2, 1.0]));
+        ch.constants.push(("subsurface_coefficient".into(), [0.6, 0.0, 0.0, 0.0]));
+        let ch_out = convert(&ch, &mut st);
+        assert_eq!(ch_out.summary["h3_chameleon"]["mode"].as_str(), Some("chameleon_albedo_masked"));
+        assert!((ch_out.summary["h3_chameleon"]["fresnel_power"].as_f64().unwrap() - 3.0).abs() < 1e-4);
+        assert!((ch_out.summary["h3_organism"]["subsurface_coeff"].as_f64().unwrap() - 0.6).abs() < 1e-4);
+
+        let mut hg = empty_shader("rmhg", "test/hg_detail_blend", 1);
+        hg.options.push(("albedo".into(), "detail_blend".into()));
+        hg.options.push(("self_illumination".into(), "simple".into()));
+        hg.options.push(("overlay".into(), "multiply_and_additive_detail".into()));
+        hg.textures.push(tex("self_illum_map", "glow", [1.0, 1.0]));
+        hg.textures.push(tex("detail_map", "d1", [1.0, 1.0]));
+        hg.textures.push(tex("detail_map2", "d2", [2.0, 2.0]));
+        hg.textures.push(tex("overlay_map", "ov", [1.0, 1.0]));
+        hg.textures.push(tex("overlay_detail_map", "ovd", [2.0, 2.0]));
+        hg.animations.push(crate::h3::bitmap::Animation {
+            constant: "overlay_map".into(),
+            kind: 5,
+            driven: false,
+            period: 5.0,
+            function: hex("00340000000000000000803f0000000000000000000000000000000000000000"),
+        });
+        let hg_out = convert(&hg, &mut st);
+        assert_eq!(hg_out.summary["h3_holo_detail_blend"].as_bool(), Some(true));
+        assert_eq!(hg_out.summary["h3_holo_overlay"]["mode"].as_str(), Some("multiply_and_additive_detail"));
+        assert!(hg_out.summary["h3_scrolls"]["overlay_map"]["u"].is_array());
     }
 }

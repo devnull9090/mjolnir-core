@@ -27,29 +27,17 @@ use serde_json::{json, Value};
 
 use crate::h2::bitmap::{write_dds, write_png, Image};
 use crate::h2::collision::{ARRAY_ORDER, CE_SIZES};
-use crate::h2::render::{to_gltf, Gltf, Prim, WU_TO_M};
+use crate::h2::render::{normalize_skin, to_gltf, Gltf, Prim, WU_TO_M};
 use crate::h2::stage::{game_material, sanitize, summary_materials, write_json, Summary};
 use crate::h3::geometry::{Bsp, Mesh, Part};
 use crate::h3::lighting::{self, InstanceLight};
-use crate::h3::{bitmap, collision, decal, device, geometry, model, scenario, shader, sky, Cache, Group};
+use crate::h3::{bitmap, collision, decal, device, geometry, model, scenario, script, shader, sky, Cache, Group};
 use crate::Error;
 
 /// The page every surface is lit by until the lightmaps are converted, and
 /// its brightness (CE's pages sit near 70%).
 const FLAT_PAGE: &str = "h3_flat_light.png";
 const FLAT_LIGHT: u8 = 176;
-/// The baked pages ([`stage_render`]), by lightmap index.
-const ATLAS_PAGE: &str = "h3_lightmap_0.png";
-/// The atlas's probes, texel for texel with `ATLAS_PAGE` (`stage_render`).
-const ATLAS_PROBES: &str = "h3_lightmap_0.probes";
-/// The atlas's dominant light per texel (`lighting::AtlasPage::dominant_page`).
-const DOMINANT_PAGE: &str = "h3_dominant_0.png";
-/// The atlas's dominant light colour per texel (`lighting::AtlasPage::intensity_page`).
-const INTENSITY_PAGE: &str = "h3_intensity_0.png";
-const VERTEX_PAGE: &str = "h3_vertex_light.png";
-/// The per-vertex light's dominant direction and colour, in its cells.
-const VERTEX_DOMINANT_PAGE: &str = "h3_vertex_dominant.png";
-const VERTEX_INTENSITY_PAGE: &str = "h3_vertex_intensity.png";
 const PAGE_FLAT: usize = 0;
 const PAGE_ATLAS: usize = 1;
 const PAGE_VERTEX: usize = 2;
@@ -210,7 +198,9 @@ const CURVE_LINEAR: u8 = 3;
 /// Whether a shader parameter is a colour (a base or detail map), as
 /// against a bump, mask, blend or alpha map whose values are data.
 fn colour_parameter(name: &str) -> bool {
-    name.starts_with("base_map") || (name.starts_with("detail_map") && !name.contains("bump"))
+    name.starts_with("base_map")
+        || (name.starts_with("detail_map") && !name.contains("bump"))
+        || matches!(name, "watercolor_texture" | "foam_texture" | "foam_texture_detail" | "spec_tint_map")
 }
 
 /// Colour stored as linear light, re-encoded with the sRGB curve the rest
@@ -458,7 +448,7 @@ impl shader::Stager for Staging<'_> {
     }
 }
 
-fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textures, notes: &mut Vec<String>) -> Material {
+fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textures, notes: &mut Vec<String>, is_sky: bool) -> Material {
     let missing = || Material {
         key: "halo_shader_missing".into(),
         class: "shad",
@@ -482,7 +472,7 @@ fn material(cache: &mut Cache, shader: Option<u32>, dir: &Path, tex: &mut Textur
     };
     // The class, maps and summary by the render method's own fields
     // (super::shader).
-    let c = shader::convert(&sh, &mut Staging { cache, tex, dir, notes });
+    let c = shader::convert_with_sky(&sh, &mut Staging { cache, tex, dir, notes }, is_sky);
     notes.extend(c.notes);
     Material {
         key,
@@ -577,7 +567,7 @@ fn lift_overlay(sh: &Material, prim: &mut Prim) {
 }
 
 /// Add a part's triangles to a primitive, in glTF space.
-fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale: [f32; 2], mut uv1: Uv1<'_>) {
+fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale: [f32; 2], mut uv1: Uv1<'_>, joint_count: usize) {
     let mut remap: BTreeMap<u32, u32> = BTreeMap::new();
     let push = |prim: &mut Prim, i: u32, lm: [f32; 2], light: Light<'_>| -> u32 {
         let next = prim.positions.len() as u32;
@@ -608,6 +598,16 @@ fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale:
             None => 0,
         };
         prim.node.push([node as f32]);
+        if joint_count > 0 {
+            let (raw_j, raw_w) = mesh
+                .skin
+                .get(i as usize)
+                .copied()
+                .unwrap_or(([node, 0, 0, 0], [255, 0, 0, 0]));
+            let (nj, nw) = normalize_skin(raw_j, raw_w, joint_count);
+            prim.joints.push(nj);
+            prim.weights.push(nw);
+        }
         next
     };
     for t in mesh.triangles(part) {
@@ -650,12 +650,32 @@ fn add_part(prim: &mut Prim, mesh: &Mesh, part: &Part, frame: Frame, base_scale:
 /// else on a flat page of the baked mean (`h3_flat_light.png`).
 fn stage_render(
     cache: &mut Cache,
+    bsp_idx: usize,
     bsp: &Bsp,
     lightmap: Option<u32>,
     dir: &Path,
     table: &mut Shaders,
     notes: &mut Vec<String>,
 ) -> Result<Value, Error> {
+    let atlas_page = format!("h3_lightmap_{bsp_idx}.png");
+    let atlas_probes = format!("h3_lightmap_{bsp_idx}.probes");
+    let dominant_page_name = format!("h3_dominant_{bsp_idx}.png");
+    let intensity_page_name = format!("h3_intensity_{bsp_idx}.png");
+    let vertex_page = if bsp_idx == 0 {
+        "h3_vertex_light.png".to_string()
+    } else {
+        format!("h3_vertex_light_{bsp_idx}.png")
+    };
+    let vertex_dominant_page = if bsp_idx == 0 {
+        "h3_vertex_dominant.png".to_string()
+    } else {
+        format!("h3_vertex_dominant_{bsp_idx}.png")
+    };
+    let vertex_intensity_page = if bsp_idx == 0 {
+        "h3_vertex_intensity.png".to_string()
+    } else {
+        format!("h3_vertex_intensity_{bsp_idx}.png")
+    };
     let light = match lightmap.map(|l| lighting::read(cache, l)) {
         Some(Ok(l)) => {
             notes.extend(l.notes.iter().cloned());
@@ -712,7 +732,7 @@ fn stage_render(
                 bytes.extend(texel.map_or(f32::NAN, |sh| sh[k / 3][k % 3]).to_le_bytes());
             }
         }
-        let path = dir.join(ATLAS_PROBES);
+        let path = dir.join(&atlas_probes);
         std::fs::write(&path, bytes).map_err(|e| Error::Io(path.clone(), e))?;
     }
     // The simple lights the placed objects carry, added to the pages'
@@ -749,7 +769,7 @@ fn stage_render(
                 (PAGE_ATLAS, None) => Uv1::PerVertex(&mesh.lightmap_uv),
                 _ => Uv1::Flat,
             };
-            add_part(prims.entry((s, page)).or_default(), mesh, &part, Frame::IDENTITY, shaders[s].base_scale, uv1);
+            add_part(prims.entry((s, page)).or_default(), mesh, &part, Frame::IDENTITY, shaders[s].base_scale, uv1, 0);
         }
     }
     let mut placed = Vec::new();
@@ -796,7 +816,7 @@ fn stage_render(
                         Some(l) => Uv1::Atlas(uv, l),
                         None => Uv1::PerVertex(uv),
                     };
-                    add_part(prim, mesh, &part, frame, shaders[s].base_scale, uv1);
+                    add_part(prim, mesh, &part, frame, shaders[s].base_scale, uv1, 0);
                 }
                 (PAGE_VERTEX, Some(InstanceLight::Vertices(sh))) => {
                     let page = vpage.as_mut().expect("counted above");
@@ -807,48 +827,58 @@ fn stage_render(
                         let lm = page.triangle(sh, n, at, &lamps);
                         (lm, std::array::from_fn(|k| incident(sh[k], n[k])))
                     };
-                    add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::PerTriangle(&mut cell));
+                    add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::PerTriangle(&mut cell), 0);
                 }
-                _ => add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::Flat),
+                _ => add_part(prim, mesh, &part, frame, shaders[s].base_scale, Uv1::Flat, 0),
             }
         }
     }
-    let listing = dir.join("bsp").join("instances.json");
+    let inst_name = if bsp_idx == 0 {
+        "instances.json".to_string()
+    } else {
+        format!("instances_{bsp_idx}.json")
+    };
+    let listing = dir.join("bsp").join(inst_name);
     let text = serde_json::to_string(&json!({"units": "halo_wu", "instances": placed})).unwrap_or_default();
     std::fs::write(&listing, text).map_err(|e| Error::Io(listing.clone(), e))?;
 
     // The pages. The flat one takes the atlas's mean light, so what it
     // lights sits with the rest.
-    let mut pages = vec![FLAT_PAGE.to_string(), ATLAS_PAGE.to_string(), VERTEX_PAGE.to_string()];
+    let flat_page_name = if bsp_idx == 0 {
+        FLAT_PAGE.to_string()
+    } else {
+        format!("h3_flat_light_{bsp_idx}.png")
+    };
+    let mut pages = vec![flat_page_name.clone(), atlas_page.clone(), vertex_page.clone()];
     let mut level = [FLAT_LIGHT; 3];
-    let mut dominant_page = None;
+    let mut dominant_page: Option<&str> = None;
     if let Some(a) = atlas {
         let (dw, dh, drgba) = a.dominant_page();
-        write_png(&dir.join("textures").join(DOMINANT_PAGE), &Image { width: dw, height: dh, rgba: drgba })?;
+        write_png(&dir.join("textures").join(&dominant_page_name), &Image { width: dw, height: dh, rgba: drgba })?;
         let (iw, ih, irgba) = a.intensity_page();
-        write_png(&dir.join("textures").join(INTENSITY_PAGE), &Image { width: iw, height: ih, rgba: irgba })?;
-        dominant_page = Some(DOMINANT_PAGE);
+        write_png(&dir.join("textures").join(&intensity_page_name), &Image { width: iw, height: ih, rgba: irgba })?;
+        dominant_page = Some(dominant_page_name.as_str());
         let (w, h, rgba, mean) = a.finish();
         // Flat surfaces are drawn from the page as it stands (no exact
         // split, nothing divided out), so their page keeps `page_value`.
         level = lighting::page_value(mean);
-        write_png(&dir.join("textures").join(ATLAS_PAGE), &Image { width: w, height: h, rgba })?;
+        write_png(&dir.join("textures").join(&atlas_page), &Image { width: w, height: h, rgba })?;
     } else {
-        pages[PAGE_ATLAS] = FLAT_PAGE.to_string();
+        pages[PAGE_ATLAS] = flat_page_name.clone();
     }
     if let Some(v) = &vpage {
         let (w, h) = (v.width as u32, v.height as u32);
         let p = v.finish();
-        write_png(&dir.join("textures").join(VERTEX_PAGE), &Image { width: w, height: h, rgba: p.light })?;
-        write_png(&dir.join("textures").join(VERTEX_DOMINANT_PAGE), &Image { width: w, height: h, rgba: p.dominant })?;
-        write_png(&dir.join("textures").join(VERTEX_INTENSITY_PAGE), &Image { width: w, height: h, rgba: p.intensity })?;
+        write_png(&dir.join("textures").join(&vertex_page), &Image { width: w, height: h, rgba: p.light })?;
+        write_png(&dir.join("textures").join(&vertex_dominant_page), &Image { width: w, height: h, rgba: p.dominant })?;
+        write_png(&dir.join("textures").join(&vertex_intensity_page), &Image { width: w, height: h, rgba: p.intensity })?;
     } else {
-        pages[PAGE_VERTEX] = FLAT_PAGE.to_string();
+        pages[PAGE_VERTEX] = flat_page_name.clone();
     }
     let flat = Image { width: 4, height: 4, rgba: [level[0], level[1], level[2], 255].repeat(16) };
-    write_png(&dir.join("textures").join(FLAT_PAGE), &flat)?;
+    write_png(&dir.join("textures").join(&flat_page_name), &flat)?;
     notes.push(format!(
-        "lighting: {} cluster(s) and atlas-lit instance(s) on {ATLAS_PAGE}, {} instance(s) lit per vertex on {VERTEX_PAGE} ({vertex_triangles} triangles), {} on {FLAT_PAGE}",
+        "lighting: {} cluster(s) and atlas-lit instance(s) on {atlas_page}, {} instance(s) lit per vertex on {vertex_page} ({vertex_triangles} triangles), {} on {flat_page_name}",
         counts[PAGE_ATLAS], counts[PAGE_VERTEX], counts[PAGE_FLAT]
     ));
 
@@ -868,12 +898,12 @@ fn stage_render(
             "lightmap_gain": if page == PAGE_FLAT { 1.0 } else { 1.0 / lighting::PAGE_HEADROOM },
             "dominant_texture": match page {
                 PAGE_ATLAS => dominant_page,
-                PAGE_VERTEX if vpage.is_some() => Some(VERTEX_DOMINANT_PAGE),
+                PAGE_VERTEX if vpage.is_some() => Some(vertex_dominant_page.as_str()),
                 _ => None,
             },
             "intensity_texture": match page {
-                PAGE_ATLAS => dominant_page.map(|_| INTENSITY_PAGE),
-                PAGE_VERTEX if vpage.is_some() => Some(VERTEX_INTENSITY_PAGE),
+                PAGE_ATLAS => dominant_page.map(|_| intensity_page_name.as_str()),
+                PAGE_VERTEX if vpage.is_some() => Some(vertex_intensity_page.as_str()),
                 _ => None,
             },
         }});
@@ -882,7 +912,8 @@ fn stage_render(
         triangles += p.indices.len() / 3;
         primitives.push(gltf.primitive(p, m));
     }
-    gltf.write(&dir.join("bsp"), "bsp_0", primitives)?;
+    let stem = format!("bsp_{bsp_idx}");
+    gltf.write(&dir.join("bsp"), &stem, primitives)?;
     pages.sort();
     pages.dedup();
     Ok(json!({"surfaces": order.len(), "vertices": vertices, "triangles": triangles, "lightmap_pages": pages}))
@@ -894,6 +925,7 @@ fn stage_render(
 struct Shaders {
     tex: Textures,
     index: BTreeMap<Option<u32>, usize>,
+    sky_index: BTreeMap<Option<u32>, usize>,
     list: Vec<Material>,
 }
 
@@ -902,9 +934,19 @@ impl Shaders {
         if let Some(&i) = self.index.get(&shader) {
             return i;
         }
-        let m = material(cache, shader, dir, &mut self.tex, notes);
+        let m = material(cache, shader, dir, &mut self.tex, notes, false);
         self.list.push(m);
         self.index.insert(shader, self.list.len() - 1);
+        self.list.len() - 1
+    }
+
+    fn slot_sky(&mut self, cache: &mut Cache, shader: Option<u32>, dir: &Path, notes: &mut Vec<String>) -> usize {
+        if let Some(&i) = self.sky_index.get(&shader) {
+            return i;
+        }
+        let m = material(cache, shader, dir, &mut self.tex, notes, true);
+        self.list.push(m);
+        self.sky_index.insert(shader, self.list.len() - 1);
         self.list.len() - 1
     }
 }
@@ -915,6 +957,14 @@ impl Shaders {
 /// drawn. Placed objects take no lightmap of their own:
 /// tools/level/merge_ce_scene.py lights them from the BSP under them.
 #[allow(clippy::too_many_arguments)]
+#[derive(Clone)]
+struct StagedModelInfo {
+    gltf: String,
+    skeletal: bool,
+    has_rigid_node_skin: bool,
+    has_per_mesh_node_map: bool,
+}
+
 fn stage_model(
     cache: &mut Cache,
     table: &mut Shaders,
@@ -924,7 +974,7 @@ fn stage_model(
     scale: f32,
     dir: &Path,
     notes: &mut Vec<String>,
-) -> Result<Option<String>, Error> {
+) -> Result<Option<StagedModelInfo>, Error> {
     let rel = format!("models/{}{}__{class}.gltf", sanitize(object), crate::h2::stage::scale_suffix(scale));
     let model = match model::read(cache, mode) {
         Ok(m) => m,
@@ -936,12 +986,31 @@ fn stage_model(
     for n in model.notes.iter().take(3) {
         notes.push(format!("{object}: {n}"));
     }
-    let slots: Vec<usize> = model.materials.iter().map(|&d| table.slot(cache, d, dir, notes)).collect();
+    let slots: Vec<usize> = model
+        .materials
+        .iter()
+        .map(|&d| if class == "sky" { table.slot_sky(cache, d, dir, notes) } else { table.slot(cache, d, dir, notes) })
+        .collect();
+    let joint_count = if class == "sky" { 0 } else { model.nodes.len() };
+    let clips = if joint_count > 0 {
+        device::decode_object_clips(cache, object, class, &model.nodes, 8)
+    } else {
+        Vec::new()
+    };
     let shaders = &table.list;
+    let has_per_mesh_node_map = model.per_mesh_node_map.iter().any(|m| !m.is_empty());
     let mut order: Vec<usize> = Vec::new();
     let mut prims: BTreeMap<usize, Prim> = BTreeMap::new();
+    let mut has_skin_data = false;
+    let mut used_rigid_node_skin = false;
     for piece in &model.pieces {
         let Some(mesh) = model.meshes.get(piece.mesh).filter(|m| !m.vertices.is_empty()) else { continue };
+        if mesh.skin.is_empty() && mesh.vertex_type == 1 && mesh.node != 255 && joint_count > 1 {
+            used_rigid_node_skin = true;
+        }
+        if !mesh.skin.is_empty() || (mesh.vertex_type == 1 && mesh.node != 255 && joint_count > 1) {
+            has_skin_data = true;
+        }
         let (r, t) = piece.pose;
         let frame = Frame {
             scale,
@@ -956,12 +1025,19 @@ fn stage_model(
             if !prims.contains_key(&s) {
                 order.push(s);
             }
-            add_part(prims.entry(s).or_default(), mesh, part, frame, shaders[s].base_scale, Uv1::Flat);
+            add_part(prims.entry(s).or_default(), mesh, part, frame, shaders[s].base_scale, Uv1::Flat, joint_count);
         }
     }
     order.retain(|s| !prims[s].indices.is_empty());
     if order.is_empty() {
         return Ok(None);
+    }
+    let emit_skin = joint_count > 0 && (has_skin_data || !clips.is_empty());
+    if !emit_skin {
+        for p in prims.values_mut() {
+            p.joints.clear();
+            p.weights.clear();
+        }
     }
     // A sky is lit by its own light (crate::h3::sky): each surface's
     // material is a copy coloured by it.
@@ -991,9 +1067,18 @@ fn stage_model(
         primitives.push(gltf.primitive(&prims[s], m));
     }
     let stem = rel.trim_start_matches("models/").trim_end_matches(".gltf").to_string();
-    gltf.write(&dir.join("models"), &stem, primitives)?;
+    if emit_skin {
+        gltf.write_skinned(&dir.join("models"), &stem, primitives, &model.nodes, scale, &clips)?;
+    } else {
+        gltf.write(&dir.join("models"), &stem, primitives)?;
+    }
     table.list.extend(own.into_values());
-    Ok(Some(rel))
+    Ok(Some(StagedModelInfo {
+        gltf: rel,
+        skeletal: emit_skin,
+        has_rigid_node_skin: emit_skin && used_rigid_node_skin,
+        has_per_mesh_node_map: emit_skin && has_per_mesh_node_map,
+    }))
 }
 
 /// A sky surface's material, lit by the sky's own light: a surface with no
@@ -1122,7 +1207,16 @@ fn sky_material(light: &sky::SkyLight, sh: &Material, prim: &mut Prim, stem: &st
             let n = halo(prim.normals[i]);
             [acc[0] + n[0], acc[1] + n[1], acc[2] + n[2]]
         });
-        let lit = light.lit(n);
+        let lit = if sh.double_sided {
+            // Overhead cloud canopies and sky sun rays face downward toward
+            // the viewer; evaluating only the downward hemisphere darkened
+            // them 3x against the sky. Use the lit face of two-sided sheets.
+            let a = light.lit(n);
+            let b = light.lit([-n[0], -n[1], -n[2]]);
+            [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])]
+        } else {
+            light.lit(n)
+        };
         for k in 0..3 {
             sum[k] += lit[k] * a;
         }
@@ -1178,7 +1272,13 @@ fn read_png(path: &Path) -> Option<Image> {
 /// scale) and named in its entry (`model`), from the render model path the
 /// entry carries. Only what tools/level/merge_ce_scene.py draws (scenery,
 /// crates, machines and controls placed in every game, the sky) is staged.
-fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, dir: &Path, notes: &mut Vec<String>) -> Result<usize, Error> {
+fn stage_models(
+    cache: &mut Cache,
+    table: &mut Shaders,
+    placement: &mut Value,
+    dir: &Path,
+    notes: &mut Vec<String>,
+) -> Result<(usize, Vec<Value>), Error> {
     let modes: BTreeMap<String, u32> = cache
         .map
         .tags
@@ -1186,9 +1286,10 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
         .filter(|t| t.group == Group::new(b"mode") && t.offset.is_some())
         .map(|t| (t.name.clone(), t.datum))
         .collect();
-    let mut done: BTreeMap<(u32, String, String), Option<String>> = BTreeMap::new();
+    let mut done: BTreeMap<(u32, String, String), Option<StagedModelInfo>> = BTreeMap::new();
+    let mut anim_graphs: BTreeMap<String, Value> = BTreeMap::new();
     let mut staged = 0;
-    let Some(entries) = placement["entries"].as_array_mut() else { return Ok(0) };
+    let Some(entries) = placement["entries"].as_array_mut() else { return Ok((0, Vec::new())) };
     for e in entries.iter_mut() {
         let kind = e["kind"].as_str().unwrap_or("").to_string();
         let kind = kind.as_str();
@@ -1220,8 +1321,46 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
                 r
             }
         };
-        if let Some(rel) = rel {
-            e["model"] = json!(rel);
+        if let Some(info) = rel {
+            e["model"] = json!(info.gltf);
+            if info.skeletal {
+                e["skeletal"] = json!(true);
+            }
+            if info.skeletal || info.has_rigid_node_skin || info.has_per_mesh_node_map {
+                let summary = device::object_jmad_summary(
+                    cache,
+                    &object,
+                    &class,
+                    info.has_rigid_node_skin,
+                    info.has_per_mesh_node_map,
+                )
+                .unwrap_or_else(|| {
+                    json!({
+                        "tag_path": e["render_model"].as_str().unwrap_or(&object),
+                        "engine": "halo3",
+                        "node_count": 0,
+                        "animation_count": 0,
+                        "frame_event_count": 0,
+                        "codecs": [],
+                        "has_rigid_node_skin": info.has_rigid_node_skin,
+                        "has_per_mesh_node_map": info.has_per_mesh_node_map,
+                    })
+                });
+                if let Some(tp) = summary["tag_path"].as_str().map(str::to_string) {
+                    anim_graphs
+                        .entry(tp)
+                        .and_modify(|prev| {
+                            let r = prev["has_rigid_node_skin"].as_bool().unwrap_or(false)
+                                || info.has_rigid_node_skin;
+                            let pm = prev["has_per_mesh_node_map"].as_bool().unwrap_or(false)
+                                || info.has_per_mesh_node_map;
+                            prev["has_rigid_node_skin"] = json!(r);
+                            prev["has_per_mesh_node_map"] = json!(pm);
+                        })
+                        .or_insert_with(|| summary.clone());
+                }
+                e["animation_graph"] = summary;
+            }
             staged += 1;
         }
         // A sky whose dome took the sky's own colour (sky_material): its
@@ -1232,9 +1371,30 @@ fn stage_models(cache: &mut Cache, table: &mut Shaders, placement: &mut Value, d
             if dir.join("textures").join(format!("{stem}__sky_dome.png")).is_file() {
                 e["sky_dome"] = json!(true);
             }
+            if let Some(light) = cache.tag(mode).and_then(|t| sky::SkyLight::read(t.root)) {
+                let (faces_rgba, upper_mean, upper_luma) = light.bake_ue_env_cubemap(SKY_CUBE);
+                let mut face_names = Vec::with_capacity(6);
+                let mut ok = true;
+                for (k, rgba) in faces_rgba.into_iter().enumerate() {
+                    let fname = format!("h3_sky_env__face{k}.png");
+                    let img = Image { width: SKY_CUBE as u32, height: SKY_CUBE as u32, rgba };
+                    if write_png(&dir.join("textures").join(&fname), &img).is_err() {
+                        ok = false;
+                        break;
+                    }
+                    face_names.push(fname);
+                }
+                if ok {
+                    e["h3_sky_env"] = json!({
+                        "faces": face_names,
+                        "upper_mean": upper_mean,
+                        "upper_luma": upper_luma,
+                    });
+                }
+            }
         }
     }
-    Ok(staged)
+    Ok((staged, anim_graphs.into_values().collect()))
 }
 
 /// The decorator set's material: its texture, cut at half alpha, as an
@@ -1636,18 +1796,32 @@ fn particle_cards(
         notes.push(format!("{}: particle {} has no render method", placed.object, system.tag));
         return Ok(None);
     };
-    // The master adds a plain sprite to the frame: distortion, blended
-    // (smoke, mist) and palette particles are left for now.
-    let additive = matches!(shader.option("blend_mode"), Some("additive" | "add_src_times_srcalpha" | "add_src_times_dstalpha"));
-    let plain = matches!(shader.option("albedo"), None | Some("diffuse_only" | "diffuse_plus_sprite_alpha"));
+    // Support both additive and alpha-blended Halo 3 particle sprites,
+    // including billboard alpha masks (`diffuse_plus_billboard_alpha`) and
+    // 1D palette LUT sprites (`palettized`, `palettized_plus_billboard_alpha`).
+    // Distortion particles still require scene-colour refraction and are left out.
+    let blend_mode = shader.option("blend_mode");
+    let albedo = shader.option("albedo");
+    let additive = matches!(blend_mode, Some("additive" | "add_src_times_srcalpha" | "add_src_times_dstalpha"));
+    let alpha_blended = matches!(blend_mode, Some("alpha_blend" | "pre_multiplied_alpha"));
+    let supported_albedo = matches!(
+        albedo,
+        None | Some(
+            "diffuse_only"
+                | "diffuse_plus_sprite_alpha"
+                | "diffuse_plus_billboard_alpha"
+                | "palettized"
+                | "palettized_plus_billboard_alpha"
+        )
+    );
     let distorts = shader.option("specialized_rendering").is_some_and(|o| o.contains("distortion"));
-    if !additive || !plain || distorts {
+    if (!additive && !alpha_blended) || !supported_albedo || distorts {
         notes.push(format!(
-            "{}: particle {} ({:?}, {:?}, {:?}) not staged: only added plain sprites are drawn",
+            "{}: particle {} ({:?}, {:?}, {:?}) not staged: unsupported particle blend/albedo",
             placed.object,
             system.tag,
-            shader.option("blend_mode"),
-            shader.option("albedo"),
+            blend_mode,
+            albedo,
             shader.option("specialized_rendering")
         ));
         return Ok(None);
@@ -1659,21 +1833,49 @@ fn particle_cards(
             notes.push(format!("{}: particle {} has {category} {o}, which is not drawn", placed.object, system.tag));
         }
     }
-    let stage = |name: &str, table: &mut Shaders, cache: &mut Cache, notes: &mut Vec<String>| {
+    let find_tex = |name: &str| {
         shader
             .textures
             .iter()
             .find(|t| t.name == name)
             .and_then(|t| t.bitmap_datum.map(|b| (b, t.image.max(0) as usize)))
-            .and_then(|(b, i)| table.tex.stage_mapped(cache, b, i, true, dir, notes, "", &mut |_| {}))
     };
-    let base = stage("base_map", table, cache, notes);
-    // `diffuse_plus_sprite_alpha`: the colour from the base map, the
-    // alpha from the alpha map.
-    let alpha_map = match shader.option("albedo") {
-        Some("diffuse_plus_sprite_alpha") => stage("alpha_map", table, cache, notes),
+    let stage = |name: &str, table: &mut Shaders, cache: &mut Cache, notes: &mut Vec<String>| {
+        find_tex(name).and_then(|(b, i)| table.tex.stage_mapped(cache, b, i, true, dir, notes, "", &mut |_| {}))
+    };
+    let base = if matches!(albedo, Some("palettized" | "palettized_plus_billboard_alpha")) {
+        let pal_img = find_tex("palette").and_then(|(b, i)| decode_first(cache, b, i, true).ok().map(|(img, _)| img));
+        match (find_tex("base_map"), pal_img) {
+            (Some((b, i)), Some(pal)) if pal.width > 0 && pal.height > 0 => {
+                let pal_w = pal.width as usize;
+                let suffix = format!("__pal{:04x}", find_tex("palette").map(|(pb, _)| pb & 0xFFFF).unwrap_or(0));
+                table.tex.stage_mapped(cache, b, i, false, dir, notes, &suffix, &mut |img| {
+                    for p in img.rgba.chunks_exact_mut(4) {
+                        let idx = (p[0] as usize * (pal_w - 1) + 127) / 255;
+                        let off = idx * 4;
+                        p[0] = pal.rgba[off];
+                        p[1] = pal.rgba[off + 1];
+                        p[2] = pal.rgba[off + 2];
+                        p[3] = ((p[3] as u32 * pal.rgba[off + 3] as u32 + 127) / 255) as u8;
+                    }
+                })
+            }
+            _ => stage("base_map", table, cache, notes),
+        }
+    } else {
+        stage("base_map", table, cache, notes)
+    };
+    let alpha_map = match albedo {
+        Some("diffuse_plus_sprite_alpha" | "diffuse_plus_billboard_alpha" | "palettized_plus_billboard_alpha") => {
+            stage("alpha_map", table, cache, notes)
+        }
         _ => None,
     };
+    let combine_alpha = matches!(albedo, Some("diffuse_plus_billboard_alpha" | "palettized_plus_billboard_alpha"));
+    let black_point = shader.option("black_point") == Some("on");
+    let depth_fade = (shader.option("depth_fade") == Some("on"))
+        .then(|| shader.constant("depth_fade_range").map(|c| c[0]).unwrap_or(0.15))
+        .unwrap_or(0.0);
     let count = ((e.rate * e.life.0.max(e.life.1)).ceil() as usize).clamp(1, MOST_PARTICLES);
     let key = format!(
         "{}__{}__p{si}_{ei}",
@@ -1692,22 +1894,46 @@ fn particle_cards(
     // The size over the life at four places (0, 1/3, 2/3, 1).
     let n = e.size_over_age.len().max(1);
     let size_curve: Vec<f32> = (0..4).map(|i| e.size_over_age.get(i * (n - 1) / 3).copied().unwrap_or(1.0)).collect();
+    // Project Halo 3 emitter self-acceleration into PARTICLE_WPO_CODE's exact
+    // Unreal orthonormal basis (A = UE direction, T = cross(A, ref), B = cross(A, T))
+    // so rotated effect placements accelerate in the right world direction.
+    let to_ue = |v: [f32; 3]| [v[0], -v[1], v[2]];
+    let dot3 = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross3 = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let norm3 = |v: [f32; 3]| {
+        let l = dot3(v, v).sqrt();
+        if l > 1e-6 { v.map(|c| c / l) } else { [1.0, 0.0, 0.0] }
+    };
+    let ue_a = norm3(to_ue(e.direction));
+    let ue_ref = if ue_a[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let ue_t = norm3(cross3(ue_a, ue_ref));
+    let ue_b = cross3(ue_a, ue_t);
+    let proj_acc = |v: [f32; 3]| {
+        let u = to_ue(v);
+        [dot3(u, ue_a), dot3(u, ue_t), dot3(u, ue_b)]
+    };
+    let accel_lo = proj_acc(e.accel.0);
+    let accel_hi = proj_acc(e.accel.1);
     let summary = json!({
         "tag_path": system.tag, "h3_group": "prt3", "shader_class": "h3prt",
         "base_map": base,
         "particle": {
             "ramp": ramp, "alpha_map": alpha_map, "count": count,
+            "combine_alpha": combine_alpha, "black_point": black_point, "depth_fade": depth_fade,
             "billboard": system.billboard, "aspect": system.aspect,
             "sprite": system.sprite, "frame": system.frame,
-            "gain": system.intensity * peak, "colour": system.colour,
-            "life": [e.life.0, e.life.1], "speed": [e.speed.0, e.speed.1], "size": [e.size.0, e.size.1],
+            "gain": system.intensity * peak, "intensity": system.intensity, "alpha_peak": peak,
+            "colour": system.colour,
+            "life": [e.life.0, e.life.1], "speed": [e.speed.0, e.speed.1],
+            "accel_lo": accel_lo, "accel_hi": accel_hi,
+            "size": [e.size.0, e.size.1],
             "size_curve": size_curve, "radius": [e.radius.0, e.radius.1], "cone": [e.cone.0, e.cone.1],
             "alpha": [e.alpha.0, e.alpha.1],
-            "additive": matches!(shader.option("blend_mode"), Some("additive" | "add_src_times_srcalpha" | "add_src_times_dstalpha")),
+            "additive": additive,
             // The particle vertex shader gives `additive` and
             // `add_src_times_srcalpha` a glow's share of the exposure
             // (scenario.rs `illum_scale`); the other blends take all of it.
-            "glow_exposure": matches!(shader.option("blend_mode"), Some("additive" | "add_src_times_srcalpha")),
+            "glow_exposure": matches!(blend_mode, Some("additive" | "add_src_times_srcalpha")),
         },
     });
     if !table.list.iter().any(|x| x.key == key) {
@@ -1775,12 +2001,28 @@ fn write_decorator_variant(v: &crate::h3::decorator::Variant, sh: &Material, rel
     gltf.write(&dir.join("models"), stem, primitives)
 }
 
-/// Write `bsp/collision_0.json` and its `.bin`; the manifest fields.
-fn stage_collision(cache: &mut Cache, sbsp: u32, path: &str, dir: &Path, summary: &mut Summary) -> Result<Value, Error> {
-    let col = collision::read(cache, sbsp)?;
-    summary.bsp_surfaces = col.bsp_surfaces;
-    summary.instances = col.instances;
-    summary.instance_surfaces = col.instance_surfaces;
+/// Write `bsp/collision_{bsp_idx}.json` and its `.bin`; the manifest fields.
+fn stage_collision(
+    cache: &mut Cache,
+    bsp_idx: usize,
+    sbsp: u32,
+    path: &str,
+    dir: &Path,
+    summary: &mut Summary,
+) -> Result<Value, Error> {
+    let col = match collision::read(cache, sbsp) {
+        Ok(c) => c,
+        Err(e) if bsp_idx > 0 => {
+            summary.notes.push(format!(
+                "Halo 3 BSP {bsp_idx} ({path}) has no world collision ({e}); staged render-only"
+            ));
+            collision::BspCollision::default()
+        }
+        Err(e) => return Err(e),
+    };
+    summary.bsp_surfaces += col.bsp_surfaces;
+    summary.instances += col.instances;
+    summary.instance_surfaces += col.instance_surfaces;
     summary.notes.extend(col.notes.iter().cloned());
     let materials: Vec<Value> = col
         .materials
@@ -1797,7 +2039,9 @@ fn stage_collision(cache: &mut Cache, sbsp: u32, path: &str, dir: &Path, summary
             })
         })
         .collect();
-    let bin = dir.join("bsp").join("collision_0.bin");
+    let bin_name = format!("collision_{bsp_idx}.bin");
+    let json_name = format!("collision_{bsp_idx}.json");
+    let bin = dir.join("bsp").join(&bin_name);
     std::fs::write(&bin, col.collision.to_bin()).map_err(|e| Error::Io(bin.clone(), e))?;
     let (lo, hi) = col.collision.bounds().unwrap_or(col.world_bounds);
     let counts: serde_json::Map<String, Value> =
@@ -1808,8 +2052,8 @@ fn stage_collision(cache: &mut Cache, sbsp: u32, path: &str, dir: &Path, summary
         "source_layout": "h3_mcc",
         "coordinate_space": "halo_wu",
         "tag_path": path,
-        "bsp_index": 0,
-        "bin": "bsp/collision_0.bin",
+        "bsp_index": bsp_idx,
+        "bin": format!("bsp/{bin_name}"),
         "array_order": ARRAY_ORDER,
         "counts": counts,
         "element_sizes": sizes,
@@ -1824,10 +2068,10 @@ fn stage_collision(cache: &mut Cache, sbsp: u32, path: &str, dir: &Path, summary
             "note": "Halo 3 instanced geometry baked to world space after the BSP's own surfaces; mjolnir level collision links them into the tree",
         },
     });
-    write_json(&dir.join("bsp").join("collision_0.json"), &meta)?;
+    write_json(&dir.join("bsp").join(&json_name), &meta)?;
     Ok(json!({
-        "collision": "bsp/collision_0.json",
-        "collision_bin": "bsp/collision_0.bin",
+        "collision": format!("bsp/{json_name}"),
+        "collision_bin": format!("bsp/{bin_name}"),
         "collision_counts": counts,
         "collision_materials": summary_materials(&meta),
         "world_bounds": {"min": lo, "max": hi, "units": "halo_wu"},
@@ -1888,62 +2132,78 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         std::fs::create_dir_all(dir.join(sub)).map_err(|e| Error::Io(dir.join(sub), e))?;
     }
     let mut summary = Summary::default();
-    let bsps: Vec<(u32, Option<u32>)> =
+    let mut bsps: Vec<(u32, Option<u32>)> =
         scenario::structure_bsps(cache).iter().map(|(s, l)| (s.datum(), l.map(|t| t.datum()))).collect();
-    if bsps.len() > 1 {
-        summary.notes.push(format!("{} structure BSPs; only BSP 0 is staged", bsps.len()));
+    if bsps.is_empty() {
+        let sbsp = cache
+            .first(Group::new(b"sbsp"))
+            .map(|t| t.datum())
+            .ok_or_else(|| Error::Format("the map has no structure BSP".into()))?;
+        let lightmap = cache.first(Group::new(b"Lbsp")).map(|t| t.datum());
+        bsps.push((sbsp, lightmap));
     }
-    let (sbsp, lightmap) = match bsps.first() {
-        Some(&(s, l)) => (s, l),
-        // No BSP block read: the map's only sbsp and lightmap BSP tags.
-        None => (
-            cache.first(Group::new(b"sbsp")).map(|t| t.datum()).ok_or_else(|| Error::Format("the map has no structure BSP".into()))?,
-            cache.first(Group::new(b"Lbsp")).map(|t| t.datum()),
-        ),
-    };
-    let sbsp_path = cache.tag(sbsp).map(|t| t.name().to_string()).unwrap_or_default();
+    let primary_sbsp = bsps[0].0;
+    let primary_sbsp_path = cache.tag(primary_sbsp).map(|t| t.name().to_string()).unwrap_or_default();
+    let primary_lightmap = bsps[0].1;
 
-    let collision_info = stage_collision(cache, sbsp, &sbsp_path, dir, &mut summary)?;
-    let geometry = geometry::bsp(cache, sbsp, lightmap)?;
-    let skipped = geometry.notes.len();
-    if skipped > 0 {
-        summary.notes.push(format!("{skipped} mesh(es) without decoded vertices (first: {})", geometry.notes[0]));
-    }
     let mut notes = Vec::new();
     let mut table = Shaders::default();
     // Dynamic environment maps reflect the level's own cubemaps, or the
     // sky without them (shader::reflection).
     table.tex.sky = scenario::sky_render_model(cache).and_then(|t| sky::SkyLight::read(t.root));
-    table.tex.level_cube = level_cube(cache, &sbsp_path);
+    table.tex.level_cube = level_cube(cache, &primary_sbsp_path);
     if table.tex.level_cube.is_some() {
         notes.push("dynamic environment maps reflect the level's averaged cubemaps".into());
     }
-    let render = stage_render(cache, &geometry, lightmap, dir, &mut table, &mut notes)?;
+
+    let mut bsp_entries = Vec::with_capacity(bsps.len());
+    for (bsp_idx, &(sbsp, lightmap)) in bsps.iter().enumerate() {
+        let sbsp_path = cache.tag(sbsp).map(|t| t.name().to_string()).unwrap_or_default();
+        let collision_info = stage_collision(cache, bsp_idx, sbsp, &sbsp_path, dir, &mut summary)?;
+        let geometry = geometry::bsp(cache, sbsp, lightmap)?;
+        let skipped = geometry.notes.len();
+        if skipped > 0 {
+            summary.notes.push(format!("{skipped} mesh(es) on BSP {bsp_idx} without decoded vertices (first: {})", geometry.notes[0]));
+        }
+        let render = stage_render(cache, bsp_idx, &geometry, lightmap, dir, &mut table, &mut notes)?;
+        let mut bsp = json!({"index": bsp_idx, "tag_path": sbsp_path, "gltf": format!("bsp/bsp_{bsp_idx}.gltf")});
+        for (k, v) in render.as_object().into_iter().flatten().chain(collision_info.as_object().into_iter().flatten()) {
+            bsp[k] = v.clone();
+        }
+        bsp_entries.push(bsp);
+    }
 
     let mut placement = scenario::placements(cache)?;
-    if let Some(l) = lightmap {
+    if let Some(l) = primary_lightmap {
         raise_horizon_sun(cache, l, &mut placement, &mut notes);
     }
     let (moving, doors) = device::stage(cache, &mut placement, dir, &mut notes)?;
     if moving > 0 {
         notes.push(format!("{moving} moving machine placement(s) staged, {doors} of them in parts (h2_door)"));
     }
-    let models = stage_models(cache, &mut table, &mut placement, dir, &mut notes)?;
+    let (models, anim_graphs) = stage_models(cache, &mut table, &mut placement, dir, &mut notes)?;
     notes.push(format!("{models} placed object and sky model(s) staged"));
-    let (decorators, decorator_models) = stage_decorators(cache, &mut table, sbsp, &mut placement, dir, &mut notes)?;
-    if decorators > 0 {
-        notes.push(format!("{decorators} decorator placement(s) staged through {decorator_models} decorator model(s)"));
+    let (mut total_dec, mut total_dec_models) = (0usize, 0usize);
+    for &(sbsp, _) in &bsps {
+        let (decorators, decorator_models) = stage_decorators(cache, &mut table, sbsp, &mut placement, dir, &mut notes)?;
+        total_dec += decorators;
+        total_dec_models += decorator_models;
+    }
+    if total_dec > 0 {
+        notes.push(format!("{total_dec} decorator placement(s) staged through {total_dec_models} decorator model(s)"));
     }
     let volumes = stage_light_volumes(cache, &mut table, &mut placement, dir, &mut notes)?;
     if volumes > 0 {
         notes.push(format!("{volumes} light volume placement(s) staged"));
     }
     summary.notes.extend(notes);
+    stage_prop_metadata(cache, &mut placement, &mut summary.notes);
     stage_object_collision(cache, &mut placement, dir, &mut summary.notes)?;
     let shaders = &table.list;
     let mut decal_notes = Vec::new();
     placement["decals"] = json!(decal::stage(cache, dir, &mut decal_notes)?);
     summary.notes.extend(decal_notes);
+    let scripts_summary = script::stage(cache, &mut placement, dir, &mut summary.notes)?;
     for (kind, list) in placement.as_object().into_iter().flatten() {
         if let Some(a) = list.as_array() {
             summary.placements.insert(kind.clone(), a.len());
@@ -1965,12 +2225,12 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
 
     let mut seen = std::collections::BTreeSet::new();
     summary.notes.retain(|n| seen.insert(n.clone()));
-    let mut bsp = json!({"tag_path": sbsp_path, "gltf": "bsp/bsp_0.gltf"});
-    for (k, v) in render.as_object().into_iter().flatten().chain(collision_info.as_object().into_iter().flatten()) {
-        bsp[k] = v.clone();
-    }
+    let (zone_sets, world_bounds) = crate::ir::legacy::build_zone_sets_and_world_bounds(
+        &bsp_entries,
+        scenario::extract_zone_sets(cache, bsps.len()),
+    );
     let counts: serde_json::Map<String, Value> = summary.placements.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-    let manifest = json!({
+    let mut manifest = json!({
         "generator": concat!("mjolnir cache stage (blam-cache ", env!("CARGO_PKG_VERSION"), ")"),
         "source": "halo3_mcc",
         "game": "halo3",
@@ -1986,20 +2246,84 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             "yaw_ue_deg": "-degrees(yaw_halo)",
             "halo_wu_to_blam_wu": "identity",
         },
-        "world_bounds": bsp["world_bounds"].clone(),
-        "bsps": [bsp],
+        "world_bounds": world_bounds,
+        "bsps": bsp_entries,
         "models": [],
+        "animation_graphs": anim_graphs,
         "placements": {
             "counts": counts,
             "player_starts": placement["player_starts"].as_array().map(|a| a.len()).unwrap_or(0),
             "netgame_flags": placement["netgame_flags"].as_array().map(|a| a.len()).unwrap_or(0),
             "decals": placement["decals"].as_array().map(|a| a.len()).unwrap_or(0),
+            "trigger_volumes": placement["trigger_volumes"].as_array().map(|a| a.len()).unwrap_or(0),
         },
         "notes": summary.notes,
     });
+    if let Some(sc) = scripts_summary {
+        manifest["scripts"] = sc;
+    }
     write_json(&dir.join("manifest.json"), &manifest)?;
+    crate::ir::legacy::write_wave3_sidecars(
+        dir,
+        None,
+        crate::h3::scenario_ai::extract(cache).as_ref(),
+        crate::h3::cinematic::extract(cache).as_ref(),
+        Some(&zone_sets),
+    )?;
     crate::ir::write_stage_ir(dir)?;
     Ok(summary)
+}
+
+/// Attach destructible physics, damage vitality/responses, and object functions
+/// from `crate::h3::props` to placed `scen` / `bloc` entries.
+fn stage_prop_metadata(cache: &Cache, placement: &mut Value, notes: &mut Vec<String>) {
+    let mut by_key: std::collections::HashMap<(String, String), u32> = std::collections::HashMap::new();
+    for t in cache
+        .map
+        .tags
+        .iter()
+        .filter(|t| t.group == Group::new(b"scen") || t.group == Group::new(b"bloc"))
+    {
+        if let Some(tag) = cache.tag(t.datum) {
+            by_key.insert((tag.group().name().to_string(), tag.name().to_string()), t.datum);
+        }
+    }
+    let mut prop_cache: std::collections::HashMap<u32, serde_json::Map<String, Value>> = std::collections::HashMap::new();
+    let mut enriched = 0usize;
+    for e in placement["entries"].as_array_mut().into_iter().flatten() {
+        let tc = e["tag_class"].as_str().unwrap_or("").to_string();
+        let asset = e["asset"].as_str().unwrap_or("").to_string();
+        if !matches!(tc.as_str(), "scen" | "bloc") || asset.is_empty() {
+            continue;
+        }
+        let Some(&datum) = by_key.get(&(tc, asset)) else {
+            continue;
+        };
+        let props_map = prop_cache.entry(datum).or_insert_with(|| {
+            cache
+                .tag(datum)
+                .map(|obj| crate::h3::props::extract_prop(cache, &obj).to_h2_prop_json())
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default()
+        });
+        if !props_map.is_empty() {
+            if let Some(obj) = e.as_object_mut() {
+                let mut touched = false;
+                for (k, v) in props_map {
+                    if !obj.contains_key(k) {
+                        obj.insert(k.clone(), v.clone());
+                        touched = true;
+                    }
+                }
+                if touched {
+                    enriched += 1;
+                }
+            }
+        }
+    }
+    if enriched > 0 {
+        notes.push(format!("{enriched} H3 scen/bloc placement(s) enriched with prop physics/damage metadata"));
+    }
 }
 
 /// Each placed piece of scenery's collision model as `collision/<name>.json`

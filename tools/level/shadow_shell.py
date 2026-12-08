@@ -25,13 +25,14 @@ Unreal cm at the origin, one section, not Nanite).
 """
 import argparse
 import json
+import math
 import os
 import sys
 
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CELL = 200.0  # cm: the grid the behind-test searches
+CELL = 100.0  # cm: spatial grid cell for the exact ray-segment behind-test
 
 
 def main():
@@ -42,6 +43,11 @@ def main():
     ap.add_argument("--swap", help="scenery_swap.py's swap.json: its hidden slots are left out")
     ap.add_argument("--depth", type=float, default=20.0, help="cm behind each face")
     ap.add_argument("--min", type=float, default=3.0, help="cm: faces with less room behind are left out")
+    ap.add_argument("--offset", default="0,0,0", help="Unreal cm offset x,y,z added to vertex positions")
+    ap.add_argument("--focus-margin", type=float, default=6000.0,
+                    help="cm margin around playable starts/vehicles/weapons/objects for shadow backing (0 = whole scene)")
+    ap.add_argument("--material", default="/Game/MJOLNIR/CE/M_CE_Environment",
+                    help="placeholder Unreal material path for build_ce_cliffs.py")
     a = ap.parse_args()
     sys.path.insert(0, HERE)
     from refine_water_gltf import read_accessor
@@ -62,13 +68,14 @@ def main():
         return (("M_CE_Environment" in parent and "Masked" not in parent)
                 or "/SurfaceMaterials/M_Authored_" in parent)
 
+    off = np.array([float(v) for v in a.offset.split(",")], dtype=np.float64)
     doc = json.load(open(a.scene, encoding="utf-8"))
     data = open(os.path.join(os.path.dirname(a.scene), doc["buffers"][0]["uri"]), "rb").read()
     allt, keep = [], []
     for mesh in doc["meshes"]:
         for p in mesh["primitives"]:
             att = p["attributes"]
-            P = read_accessor(doc, data, att["POSITION"]).astype(np.float64)[:, [0, 2, 1]] * 100.0
+            P = read_accessor(doc, data, att["POSITION"]).astype(np.float64)[:, [0, 2, 1]] * 100.0 + off
             N = read_accessor(doc, data, att["NORMAL"]).astype(np.float64)[:, [0, 2, 1]]
             idx = read_accessor(doc, data, p["indices"]).reshape(-1, 3).astype(np.int64)
             tri = P[idx]
@@ -80,6 +87,23 @@ def main():
     allt = np.concatenate(allt)
     tris = np.concatenate([k[0] for k in keep])
     vn = np.concatenate([k[1] for k in keep])
+    if a.focus_margin > 0:
+        from structure_chunks import playable_focus_box
+        focus = playable_focus_box(level, a.focus_margin)
+        if focus is not None:
+            fx0, fy0, fx1, fy1 = focus
+            pad = max(a.depth * 4.0, 200.0)
+            tri_lo, tri_hi = tris.min(1), tris.max(1)
+            keep_mask = ((tri_hi[:, 0] >= fx0) & (tri_lo[:, 0] <= fx1)
+                         & (tri_hi[:, 1] >= fy0) & (tri_lo[:, 1] <= fy1))
+            if keep_mask.any():
+                tris = tris[keep_mask]
+                vn = vn[keep_mask]
+                all_lo, all_hi = allt.min(1), allt.max(1)
+                all_mask = ((all_hi[:, 0] >= fx0 - pad) & (all_lo[:, 0] <= fx1 + pad)
+                            & (all_hi[:, 1] >= fy0 - pad) & (all_lo[:, 1] <= fy1 + pad))
+                if all_mask.any():
+                    allt = allt[all_mask]
 
     # Face normals, turned to agree with the exported (playable-side) normals.
     n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
@@ -89,59 +113,164 @@ def main():
     n /= ln[:, None]
     n[(n * vn).sum(1) < 0] *= -1.0
 
-    # Every triangle by grid cell (its box), for the behind-test.
+    # Two-level spatial hash (100 cm fine + 1000 cm coarse) so large walls never
+    # flood the fine grid OR force a global overflow scan on every triangle.
+    COARSE = CELL * 10.0
     lo_all = allt.min(1)
     hi_all = allt.max(1)
+    c0_all = np.floor(lo_all / CELL).astype(np.int64)
+    c1_all = np.floor(hi_all / CELL).astype(np.int64)
     grid = {}
+    coarse = {}
+    overflow = []
+    spans = (c1_all - c0_all + 1)
+    small_axis = (spans <= 64).all(1)
     for i in range(len(allt)):
-        c0 = np.floor(lo_all[i] / CELL).astype(int)
-        c1 = np.floor(hi_all[i] / CELL).astype(int)
-        for x in range(c0[0], c1[0] + 1):
-            for y in range(c0[1], c1[1] + 1):
-                for z in range(c0[2], c1[2] + 1):
-                    grid.setdefault((x, y, z), []).append(i)
-    A, B, C = allt[:, 0], allt[:, 1], allt[:, 2]
+        if small_axis[i] and int(spans[i, 0]) * int(spans[i, 1]) * int(spans[i, 2]) <= 64:
+            x0, y0, z0 = int(c0_all[i, 0]), int(c0_all[i, 1]), int(c0_all[i, 2])
+            x1, y1, z1 = int(c1_all[i, 0]), int(c1_all[i, 1]), int(c1_all[i, 2])
+            for x in range(x0, x1 + 1):
+                for y in range(y0, y1 + 1):
+                    for z in range(z0, z1 + 1):
+                        grid.setdefault((x, y, z), []).append(i)
+        else:
+            cx0, cy0, cz0 = math.floor(lo_all[i, 0] / COARSE), math.floor(lo_all[i, 1] / COARSE), math.floor(lo_all[i, 2] / COARSE)
+            cx1, cy1, cz1 = math.floor(hi_all[i, 0] / COARSE), math.floor(hi_all[i, 1] / COARSE), math.floor(hi_all[i, 2] / COARSE)
+            sx, sy, sz = cx1 - cx0 + 1, cy1 - cy0 + 1, cz1 - cz0 + 1
+            if sx <= 128 and sy <= 128 and sz <= 128 and sx * sy * sz <= 128:
+                for x in range(cx0, cx1 + 1):
+                    for y in range(cy0, cy1 + 1):
+                        for z in range(cz0, cz1 + 1):
+                            coarse.setdefault((x, y, z), []).append(i)
+            else:
+                overflow.append(i)
+    grid_np = {k: np.asarray(v, dtype=np.int32) for k, v in grid.items()}
+    coarse_np = {k: np.asarray(v, dtype=np.int32) for k, v in coarse.items()}
+    overflow_np = np.asarray(overflow, dtype=np.int32) if overflow else None
+    del grid, coarse
+
+    A = allt[:, 0]
+    E1 = allt[:, 1] - A
+    E2 = allt[:, 2] - A
     reach = a.depth / 0.45
 
-    def behind(o, d):
-        """Nearest surface along d from o within `reach` (cm), else reach."""
-        cells = set()
-        for s in (0.0, 0.5, 1.0):
-            q = o + d * reach * s
-            c = np.floor(q / CELL).astype(int)
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    for dz in (-1, 0, 1):
-                        cells.add((c[0] + dx, c[1] + dy, c[2] + dz))
-        cand = np.unique(np.fromiter((i for c in cells for i in grid.get(c, ())), dtype=np.int64))
-        if not len(cand):
+    def collect_cells(table, scale, origins, ends, rlo, rhi, parts):
+        """Append arrays from `table` (hashed by `floor(v / scale)`) for the 4 rays.
+
+        Uses the exact `/ scale` division matching insertion (no reciprocal ulp drift),
+        and falls back from the combined 4-ray AABB to the 4 individual ray AABBs when
+        the combined box spans > 32 cells (e.g., large sloped canyon triangles).
+        """
+        x0, y0, z0 = math.floor(rlo[0] / scale), math.floor(rlo[1] / scale), math.floor(rlo[2] / scale)
+        x1, y1, z1 = math.floor(rhi[0] / scale), math.floor(rhi[1] / scale), math.floor(rhi[2] / scale)
+        if x0 == x1 and y0 == y1 and z0 == z1:
+            arr = table.get((x0, y0, z0))
+            if arr is not None:
+                parts.append(arr)
+            return
+        sx, sy, sz = x1 - x0 + 1, y1 - y0 + 1, z1 - z0 + 1
+        if sx <= 32 and sy <= 32 and sz <= 32 and sx * sy * sz <= 32:
+            for x in range(x0, x1 + 1):
+                for y in range(y0, y1 + 1):
+                    for z in range(z0, z1 + 1):
+                        arr = table.get((x, y, z))
+                        if arr is not None:
+                            parts.append(arr)
+            return
+        seen = set()
+        for m in range(4):
+            o, e = origins[m], ends[m]
+            rx0 = math.floor((o[0] if o[0] < e[0] else e[0]) / scale)
+            ry0 = math.floor((o[1] if o[1] < e[1] else e[1]) / scale)
+            rz0 = math.floor((o[2] if o[2] < e[2] else e[2]) / scale)
+            rx1 = math.floor((o[0] if o[0] > e[0] else e[0]) / scale)
+            ry1 = math.floor((o[1] if o[1] > e[1] else e[1]) / scale)
+            rz1 = math.floor((o[2] if o[2] > e[2] else e[2]) / scale)
+            for x in range(rx0, rx1 + 1):
+                for y in range(ry0, ry1 + 1):
+                    for z in range(rz0, rz1 + 1):
+                        cell = (x, y, z)
+                        if cell not in seen:
+                            seen.add(cell)
+                            arr = table.get(cell)
+                            if arr is not None:
+                                parts.append(arr)
+
+    def behind_four(origins, d):
+        """Minimum distance along unit direction `d` across all 4 `origins` within `reach` (cm)."""
+        ends = origins + d * reach
+        rlo = np.minimum(origins.min(0), ends.min(0))
+        rhi = np.maximum(origins.max(0), ends.max(0))
+        parts = []
+        if grid_np:
+            collect_cells(grid_np, CELL, origins, ends, rlo, rhi, parts)
+        if coarse_np:
+            collect_cells(coarse_np, COARSE, origins, ends, rlo, rhi, parts)
+        if overflow_np is not None:
+            parts.append(overflow_np)
+        if not parts:
             return reach
-        a_, b_, c_ = A[cand], B[cand], C[cand]
-        e1, e2 = b_ - a_, c_ - a_
+        cand = parts[0] if len(parts) == 1 else np.unique(np.concatenate(parts))
+        # Exact AABB prefilter against the 4-ray bundle envelope before Moller-Trumbore.
+        lo_c = lo_all[cand]
+        hi_c = hi_all[cand]
+        m_box = (
+            (hi_c[:, 0] >= rlo[0]) & (lo_c[:, 0] <= rhi[0])
+            & (hi_c[:, 1] >= rlo[1]) & (lo_c[:, 1] <= rhi[1])
+            & (hi_c[:, 2] >= rlo[2]) & (lo_c[:, 2] <= rhi[2])
+        )
+        if not m_box.any():
+            return reach
+        cand = cand[m_box]
+        a_ = A[cand]
+        e1 = E1[cand]
+        e2 = E2[cand]
         pv = np.cross(d, e2)
         det = (e1 * pv).sum(1)
         ok = np.abs(det) > 1e-9
-        inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
-        s = o - a_
-        u = (s * pv).sum(1) * inv
-        qv = np.cross(s, e1)
-        v = (qv * d).sum(1) * inv
-        t = (e2 * qv).sum(1) * inv
-        hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0.5) & (t < reach)
-        return float(t[hit].min()) if hit.any() else reach
+        if not ok.any():
+            return reach
+        if not ok.all():
+            a_, e1, e2, pv, det = a_[ok], e1[ok], e2[ok], pv[ok], det[ok]
+        inv = 1.0 / det
+        best = reach
+        for m in range(4):
+            s = origins[m] - a_
+            u = (s * pv).sum(1) * inv
+            mu = (u >= 0.0) & (u <= 1.0)
+            if not mu.any():
+                continue
+            s_u = s[mu]
+            e1_u = e1[mu]
+            e2_u = e2[mu]
+            inv_u = inv[mu]
+            u_u = u[mu]
+            qv = np.cross(s_u, e1_u)
+            v = (qv * d).sum(1) * inv_u
+            mv = (v >= 0.0) & (u_u + v <= 1.0)
+            if not mv.any():
+                continue
+            t = (e2_u[mv] * qv[mv]).sum(1) * inv_u[mv]
+            hit = (t > 0.5) & (t < best)
+            if hit.any():
+                best = float(t[hit].min())
+        return best
 
     out_tris = []
     depth_of = np.zeros(len(tris))
+    centroids = tris.mean(1)
+    # Precompute all 4 test origins per triangle: centroid + 3 inset corners + 0.1*d.
+    origins_all = np.empty((len(tris), 4, 3), dtype=np.float64)
+    origins_all[:, 0, :] = centroids
+    origins_all[:, 1:, :] = tris + (centroids[:, None, :] - tris) * 0.15
+    origins_all -= n[:, None, :] * 0.1
     for i in range(len(tris)):
-        tri, d = tris[i], -n[i]
-        c = tri.mean(0)
-        # The centroid and the corners drawn a little in: the nearest surface
-        # behind any part of the face.
-        room = min(behind(p + d * 0.1, d) for p in (c, *(tri + (c - tri) * 0.15)))
+        d = -n[i]
+        room = behind_four(origins_all[i], d)
         depth = min(a.depth, 0.45 * room)
         if depth < a.min:
             continue
-        out_tris.append(tri + d * depth)
+        out_tris.append(tris[i] + d * depth)
         depth_of[i] = depth
     if not out_tris:
         sys.exit("no faces with room behind them")
@@ -190,7 +319,7 @@ def main():
         "slots": [0],
         "weight": [1.0] * count,
         "nanite": False,
-        "material": "M_CE_Environment",
+        "material": a.material,
     }
     json.dump(out, open(a.out, "w", encoding="utf-8"))
     dep = np.array(depths)

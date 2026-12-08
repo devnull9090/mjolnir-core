@@ -24,6 +24,7 @@ pub use host_trait::{
     BlamHost, EffectSpawnEvent, ObjectSyncRecord, RecordingHost, SoundImpulseEvent,
 };
 pub use world_sim::{
-    DamageOutcome, HsScriptThread, HsThreadState, SimActor, SimObject, SimPlayer, SimulationWorld,
-    WorldMegaloBridge, SIM_TICK_DT, SIM_TICK_RATE_HZ,
+    DamageOutcome, HsScriptThread, HsThreadState, SimActor, SimEngineCapabilities,
+    SimEngineProfile, SimObject, SimPlayer, SimSquad, SimulationWorld, WorldMegaloBridge,
+    SIM_TICK_DT, SIM_TICK_RATE_HZ,
 };

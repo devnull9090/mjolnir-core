@@ -9,6 +9,7 @@
 
 pub mod bitmap;
 pub mod cache;
+pub mod cinematic;
 pub mod collision;
 pub mod geometry;
 pub mod decal;
@@ -20,7 +21,10 @@ pub mod light_volume;
 pub mod lighting;
 pub mod model;
 pub mod phantom;
+pub mod props;
 pub mod scenario;
+pub mod scenario_ai;
+pub mod script;
 pub mod shader;
 pub mod sky;
 pub mod sound;
@@ -160,8 +164,17 @@ impl<'a> RStruct<'a> {
     /// A block field: `u32 count, u32 pointer, u32`.
     pub fn block(&self, off: usize, element_size: usize) -> RBlock<'a> {
         let count = self.u32(off) as usize;
-        let first = if count == 0 { None } else { self.pointer(off + 4) };
-        let fits = first.is_some_and(|f| f.at + count * element_size <= f.buf().len());
+        let first = if count == 0 || element_size == 0 {
+            None
+        } else {
+            self.pointer(off + 4)
+        };
+        let fits = first.is_some_and(|f| {
+            count
+                .checked_mul(element_size)
+                .and_then(|n| f.at.checked_add(n))
+                .is_some_and(|end| end <= f.buf().len())
+        });
         RBlock { first: first.filter(|_| fits), count: if fits { count } else { 0 }, element_size }
     }
     /// A data reference field: `u32 size, 8 bytes, u32 pointer, u32`.
@@ -401,6 +414,21 @@ impl Cache {
             return Err(Error::Format(format!("offset {offset:#x} is past page {page}")));
         }
         Ok(Some((bytes, offset as usize)))
+    }
+
+    /// Resource `index` (a position in [`CacheFile::resources`]) with only its
+    /// uncompressed control data (no primary/secondary page I/O or DEFLATE).
+    pub fn resource_control(&self, index: usize) -> Result<ResourceView, Error> {
+        let r = self.map.resources.get(index).ok_or_else(|| Error::Format(format!("no resource {index}")))?;
+        let control = self.map.control(r).to_vec();
+        Ok(ResourceView {
+            control,
+            primary: None,
+            secondary: None,
+            fixups: r.fixups.iter().copied().collect(),
+            root: r.root,
+            interops: r.interops.clone(),
+        })
     }
 
     /// Resource `index` (a position in [`CacheFile::resources`]) with its

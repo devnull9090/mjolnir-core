@@ -225,6 +225,8 @@ pub struct Emitter {
     pub life: (f32, f32),
     /// World units a second.
     pub speed: (f32, f32),
+    /// Self-acceleration range in object space (world units / s^2, effe emitter +0x188).
+    pub accel: ([f32; 3], [f32; 3]),
     /// World units.
     pub size: (f32, f32),
     /// The size over the particle's life (times `size`).
@@ -297,12 +299,32 @@ fn emitter(e: Struct<'_>, frame: &Frame) -> Option<Emitter> {
     let (c1, c2, w) = colour(e, 0x260);
     let alpha = prop(e, 0x280);
     let tint = w.over_age().iter().map(|&w| std::array::from_fn(|j| c1[j] + (c2[j] - c1[j]) * w.clamp(0.0, 1.0))).collect();
+    // Self-acceleration (+0x188, 0x38 bytes: Prop weight + start/end vec3).
+    let acc_lo_raw = e.vec3(0x188 + 0x20);
+    let acc_hi_raw = e.vec3(0x188 + 0x2C);
+    let acc_prop = prop(e, 0x188);
+    let lerp3 = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] {
+        let t = t.clamp(0.0, 1.0);
+        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+    };
+    let (acc_t0, acc_t1) = match &acc_prop {
+        Prop::Const(t) => (*t, *t),
+        Prop::Random(a, b) => (*a, *b),
+        Prop::Age(s) => {
+            let m = s.iter().sum::<f32>() / s.len().max(1) as f32;
+            (0.0, m.clamp(0.0, 1.0))
+        }
+    };
+    let acc_v0 = lerp3(acc_lo_raw, acc_hi_raw, acc_t0);
+    let acc_v1 = lerp3(acc_lo_raw, acc_hi_raw, acc_t1);
+    let accel = (frame.vector(acc_v0), frame.vector(acc_v1));
     Some(Emitter {
         origin: frame.point(offset),
         direction: unit(frame.vector(dir)),
         rate,
         life: prop(e, 0x148).random(),
         speed: prop(e, 0x1C0).random(),
+        accel,
         size: (size_lo * mid(&scale) * k, size_hi * mid(&scale) * k),
         size_over_age,
         radius: prop(e, 0x88).random(),
@@ -366,7 +388,9 @@ pub fn attached_particles(object: Struct<'_>) -> Vec<Particles> {
                         intensity: (intensity.0 + intensity.1) / 2.0,
                         aspect: (aspect.0 + aspect.1) / 2.0,
                         sprite: rect(p, 0x17C, 0).unwrap_or([-1.0, -1.0, 2.0, 2.0]),
-                        frame: rect(p, 0x188, 1).unwrap_or([0.0, 0.0, 1.0, 1.0]),
+                        frame: rect(p, 0x188, 1)
+                            .filter(|r| r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= 1.01 && r[1] + r[3] <= 1.01)
+                            .unwrap_or([0.0, 0.0, 1.0, 1.0]),
                         emitters,
                     });
                 }

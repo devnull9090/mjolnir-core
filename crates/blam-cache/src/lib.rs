@@ -23,12 +23,15 @@
 //! verified MCC header/capability profiles (Halo 1 through Halo 4 and H2A MP),
 //! and staging contract validation (docs/mcc_engine_deltas.md).
 
+pub mod anim;
+pub mod census;
 pub mod detect;
 pub mod h1;
 pub mod h2;
 pub mod h3;
 pub mod h4;
 pub mod ir;
+pub mod mp_props;
 pub mod reach;
 
 use std::path::PathBuf;

@@ -63,7 +63,64 @@
     ],
     "objects/weapons/turret/missile_pod/missile_pod": [
       "shade"
-    ]
+    ],
+    "objects/vehicles/human/storm_warthog/storm_warthog": [
+      "warthog"
+    ],
+    "objects/vehicles/human/storm_scorpion/storm_scorpion": [
+      "scorpion"
+    ],
+    "objects/vehicles/covenant/storm_ghost/storm_ghost": [
+      "ghost"
+    ],
+    "objects/vehicles/covenant/storm_banshee/storm_banshee_mp": [
+      "banshee"
+    ],
+    "objects/vehicles/human/storm_mongoose/storm_mongoose": [],
+    "objects/vehicles/human/turrets/machinegun/machinegun": [
+      "shade"
+    ],
+    "objects/vehicles/covenant/turrets/plasma_turret/plasma_turret_mounted": [
+      "shade"
+    ],
+    "objects/vehicles/h2a_warthog/h2a_warthog": [
+      "warthog"
+    ],
+    "objects/vehicles/h2a_warthog/h2a_warthog_gauss": [
+      "warthog"
+    ],
+    "objects/vehicles/h2a_warthog_civ/h2a_warthog_civ": [
+      "warthog"
+    ],
+    "objects/vehicles/h2a_ghost/h2a_ghost": [
+      "ghost"
+    ],
+    "objects/vehicles/h2a_scorpion/h2a_scorpion": [
+      "scorpion"
+    ],
+    "objects/vehicles/h2a_wraith/h2a_wraith": [
+      "wraith"
+    ],
+    "objects/vehicles/h2a_banshee/h2a_banshee_mp": [
+      "banshee"
+    ],
+    "objects/vehicles/h2a_banshee_heretic/h2a_banshee_heretic_mp": [
+      "banshee"
+    ],
+    "objects/vehicles/h2a_hornet/h2a_hornet": [
+      "banshee"
+    ],
+    "objects/vehicles/h2a_mongoose/h2a_mongoose": [],
+    "objects/vehicles/h2a_fixed_turret/h2a_fixed_turret": [
+      "shade"
+    ],
+    "objects/vehicles/h2a_mounted_turret/h2a_mounted_turret": [
+      "shade"
+    ],
+    "objects/vehicles/h2a_covenant_turret/h2a_covenant_turret": [
+      "shade"
+    ],
+    "objects/props/human/oni/security_camera_interior/security_camera_interior": []
   },
   "vehicle_types": {},
   "weapons": {
@@ -154,7 +211,152 @@
     "objects/weapons/turret/plasma_cannon/plasma_cannon": [],
     "objects/weapons/multiplayer/flag/flag": [],
     "objects/weapons/multiplayer/ball/ball": [],
-    "objects/weapons/multiplayer/assault_bomb/assault_bomb": []
+    "objects/weapons/multiplayer/assault_bomb/assault_bomb": [],
+    "objects/weapons/rifle/storm_assault_rifle/storm_assault_rifle": [
+      "assault_rifle"
+    ],
+    "objects/weapons/rifle/storm_br/storm_br": [
+      "battle_rifle",
+      "assault_rifle"
+    ],
+    "objects/weapons/rifle/storm_dmr/storm_dmr": [
+      "battle_rifle",
+      "assault_rifle"
+    ],
+    "objects/weapons/pistol/storm_magnum/storm_magnum": [
+      "magnum"
+    ],
+    "objects/weapons/pistol/storm_needler/storm_needler": [
+      "needler"
+    ],
+    "objects/weapons/pistol/storm_plasma_pistol/storm_plasma_pistol": [
+      "plasma_pistol"
+    ],
+    "objects/weapons/rifle/storm_covenant_carbine/storm_covenant_carbine": [
+      "needle_rifle",
+      "plasma_rifle"
+    ],
+    "objects/weapons/rifle/storm_shotgun/storm_shotgun": [
+      "shotgun",
+      "assault_rifle"
+    ],
+    "objects/weapons/rifle/storm_sniper_rifle/storm_sniper_rifle": [
+      "sniper_rifle"
+    ],
+    "objects/weapons/rifle/storm_beam_rifle/storm_beam_rifle": [
+      "beam_rifle",
+      "sniper_rifle"
+    ],
+    "objects/weapons/support_high/storm_rocket_launcher/storm_rocket_launcher": [
+      "rocket_launcher"
+    ],
+    "objects/weapons/support_high/storm_spartan_laser/storm_spartan_laser": [
+      "rocket_launcher"
+    ],
+    "objects/weapons/support_high/storm_fuel_rod_cannon/storm_fuel_rod_cannon": [
+      "fuel_rod_gun"
+    ],
+    "objects/weapons/melee/storm_energy_sword/storm_energy_sword": [
+      "energy_sword"
+    ],
+    "objects/weapons/melee/storm_gravity_hammer/storm_gravity_hammer": [
+      "energy_sword"
+    ],
+    "objects/weapons/h2a_assault_rifle/h2a_assault_rifle": [
+      "assault_rifle"
+    ],
+    "objects/weapons/h2a_battle_rifle/h2a_br": [
+      "battle_rifle",
+      "assault_rifle"
+    ],
+    "objects/weapons/h2a_smg/h2a_smg": [
+      "smg",
+      "assault_rifle"
+    ],
+    "objects/weapons/h2a_smg_suppressed/h2a_smg_suppressed": [
+      "smg",
+      "assault_rifle"
+    ],
+    "objects/weapons/h2a_magnum/h2a_magnum": [
+      "magnum"
+    ],
+    "objects/weapons/h2a_needler/h2a_needler": [
+      "needler"
+    ],
+    "objects/weapons/h2a_plasma_pistol/h2a_plasma_pistol": [
+      "plasma_pistol"
+    ],
+    "objects/weapons/h2a_plasma_rifle/h2a_plasma_rifle": [
+      "plasma_rifle"
+    ],
+    "objects/weapons/h2a_brute_plasma_rifle/h2a_brute_plasma": [
+      "plasma_rifle_red",
+      "plasma_rifle"
+    ],
+    "objects/weapons/h2a_covenant_carbine/h2a_covenant_carbine": [
+      "needle_rifle",
+      "plasma_rifle"
+    ],
+    "objects/weapons/h2a_shotgun/h2a_shotgun": [
+      "shotgun",
+      "assault_rifle"
+    ],
+    "objects/weapons/h2a_sniper_rifle/h2a_sniper_rifle": [
+      "sniper_rifle"
+    ],
+    "objects/weapons/h2a_particle_beam_rifle/h2a_beam_rifle": [
+      "beam_rifle",
+      "sniper_rifle"
+    ],
+    "objects/weapons/h2a_rocket_launcher/h2a_rocket_launcher": [
+      "rocket_launcher"
+    ],
+    "objects/weapons/h2a_fuel_rod_gun/h2a_fuel_rod_gun": [
+      "fuel_rod_gun"
+    ],
+    "objects/weapons/h2a_brute_shot/h2a_brute_shot": [
+      "fuel_rod_gun",
+      "rocket_launcher"
+    ],
+    "objects/weapons/h2a_sentinel_beam/h2a_sentinel_beam": [
+      "sentinel_gun",
+      "plasma_rifle"
+    ],
+    "objects/weapons/h2a_energy_sword/h2a_energy_sword": [
+      "energy_sword"
+    ],
+    "objects/weapons/h2a_flag/h2a_flag": [],
+    "objects/weapons/h2a_oddball/h2a_oddball": [],
+    "objects/weapons/multiplayer/h2a_assault_bomb/h2a_assault_bomb": [],
+    "objects/weapons/rifle/dmr/dmr": [
+      "battle_rifle",
+      "assault_rifle"
+    ],
+    "objects/weapons/melee/energy_sword/energy_sword": [
+      "energy_sword"
+    ],
+    "objects/weapons/rifle/concussion_rifle/concussion_rifle": [
+      "fuel_rod_gun",
+      "plasma_rifle"
+    ],
+    "objects/weapons/rifle/needle_rifle/needle_rifle": [
+      "needle_rifle",
+      "plasma_rifle"
+    ],
+    "objects/weapons/rifle/plasma_repeater/plasma_repeater": [
+      "plasma_rifle"
+    ],
+    "objects/weapons/rifle/focus_rifle/focus_rifle": [
+      "beam_rifle",
+      "sniper_rifle"
+    ],
+    "objects/weapons/support_low/grenade_launcher/grenade_launcher": [
+      "fuel_rod_gun",
+      "rocket_launcher"
+    ],
+    "objects/weapons/support_high/plasma_launcher/plasma_launcher": [
+      "rocket_launcher"
+    ]
   },
   "equipment": {
     "objects/weapons/grenade/frag_grenade/frag_grenade": [
@@ -214,7 +416,43 @@
     "objects/equipment/regenerator_equipment/regenerator_equipment": [],
     "objects/equipment/superflare_equipment/superflare_equipment": [],
     "objects/equipment/tripmine_equipment/tripmine_equipment": [],
-    "objects/equipment/instantcover_equipment/instantcover_equipment_mp": []
+    "objects/equipment/instantcover_equipment/instantcover_equipment_mp": [],
+    "objects/weapons/grenade/storm_frag_grenade/storm_frag_grenade": [
+      "frag_grenade"
+    ],
+    "objects/weapons/grenade/storm_plasma_grenade/storm_plasma_grenade": [
+      "plasma_grenade"
+    ],
+    "objects/weapons/h2a_frag_grenade/h2a_frag_grenade": [
+      "frag_grenade"
+    ],
+    "objects/weapons/h2a_plasma_grenade/h2a_plasma_grenade": [
+      "plasma_grenade"
+    ],
+    "objects/multi/powerups/h2a_activecamo_blue/h2a_activecamo": [
+      "active_camouflage"
+    ],
+    "objects/multi/powerups/h2a_overshield_yellow/h2a_overshield": [
+      "overshield"
+    ],
+    "objects/equipment/storm_active_camo/storm_active_camo": [
+      "active_camouflage"
+    ],
+    "objects/levels/shared/ammo_box/unsc_ammo_box": [
+      "ammo_box"
+    ],
+    "objects/levels/shared/ammo_box/cov_ammo_box": [
+      "ammo_box"
+    ],
+    "objects/levels/shared/ammo_box/fore_ammo_box": [
+      "ammo_box"
+    ],
+    "objects/multi/powerups/h2a_ammo_sniper/h2a_ammo_sniper": [
+      "sniper_rifle_ammo"
+    ],
+    "objects/multi/powerups/h2a_ammo_rocket/h2a_ammo_rocket": [
+      "rocket_launcher_ammo"
+    ]
   },
   "markers": {
     "CtfFlag": "ctf_flag",

@@ -31,8 +31,26 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
     }
 }
 
+fn tangent_handedness(gn: [f32; 3], gt: [f32; 3], gb: [f32; 3]) -> f32 {
+    let cx = gn[1] * gt[2] - gn[2] * gt[1];
+    let cy = gn[2] * gt[0] - gn[0] * gt[2];
+    let cz = gn[0] * gt[1] - gn[1] * gt[0];
+    if cx * gb[0] + cy * gb[1] + cz * gb[2] < 0.0 {
+        -1.0
+    } else {
+        1.0
+    }
+}
+
+/// Staged Halo 1 structure BSP render output (`bsp/bsp_0.gltf` + lightmap pages
+/// + per-primitive `(gltf_material_index, sbsp_surface_indices)` for `bsp/clusters_0.json`).
+pub struct StagedBsp {
+    pub lightmap_pages: Vec<String>,
+    pub prim_surfaces: Vec<(usize, Vec<i32>)>,
+}
+
 /// Stage Halo 1 structure BSP render geometry and lightmap bitmap pages into
-/// `bsp/bsp_0.gltf` + `textures/`. Returns the lightmap page filenames.
+/// `bsp/bsp_0.gltf` + `textures/`.
 pub fn stage_bsp(
     cache: &mut Cache,
     bsp_file_offset: usize,
@@ -40,7 +58,21 @@ pub fn stage_bsp(
     dir: &Path,
     shaders: &mut ShaderTable,
     notes: &mut Vec<String>,
-) -> Result<Vec<String>, Error> {
+) -> Result<StagedBsp, Error> {
+    stage_bsp_indexed(0, cache, bsp_file_offset, bsp_va, dir, shaders, notes)
+}
+
+/// Stage Halo 1 structure BSP `bsp_idx` render geometry and lightmap bitmap pages into
+/// `bsp/bsp_{bsp_idx}.gltf` + `textures/`.
+pub fn stage_bsp_indexed(
+    bsp_idx: usize,
+    cache: &mut Cache,
+    bsp_file_offset: usize,
+    bsp_va: u32,
+    dir: &Path,
+    shaders: &mut ShaderTable,
+    notes: &mut Vec<String>,
+) -> Result<StagedBsp, Error> {
     if bsp_file_offset
         .checked_add(0x18)
         .is_none_or(|end| end > cache.map.data.len())
@@ -151,6 +183,7 @@ pub fn stage_bsp(
 
     let mut gltf = Gltf::default();
     let mut primitives = Vec::new();
+    let mut prim_surfaces: Vec<(usize, Vec<i32>)> = Vec::new();
     let expected_batches = batches.len();
 
     for b in batches {
@@ -173,7 +206,9 @@ pub fn stage_bsp(
                 "lightmap_texture": lm_file,
             }
         });
-        let mat_id = gltf.material(&mat_name, sh.base_map.as_deref(), sh.alpha_mode, sh.double_sided, extras);
+        let base_map = sh.base_map.clone();
+        let alpha_mode = sh.alpha_mode;
+        let double_sided = sh.double_sided;
 
         let data = &cache.map.data;
         let surf_end = surf_start_off.checked_add(surf_count.checked_mul(6).unwrap_or(usize::MAX));
@@ -218,6 +253,9 @@ pub fn stage_bsp(
             let (Some(nx), Some(ny), Some(nz)) = (read_f32_le(data, vo + 12), read_f32_le(data, vo + 16), read_f32_le(data, vo + 20)) else {
                 break;
             };
+            let (Some(bx), Some(by), Some(bz)) = (read_f32_le(data, vo + 24), read_f32_le(data, vo + 28), read_f32_le(data, vo + 32)) else {
+                break;
+            };
             let (Some(tx), Some(ty), Some(tz)) = (read_f32_le(data, vo + 36), read_f32_le(data, vo + 40), read_f32_le(data, vo + 44)) else {
                 break;
             };
@@ -227,10 +265,12 @@ pub fn stage_bsp(
 
             let gp = to_gltf([px, py, pz]).map(|c| c * WU_TO_M);
             let gn = normalize3(to_gltf([nx, ny, nz]));
+            let gb = normalize3(to_gltf([bx, by, bz]));
             let gt = normalize3(to_gltf([tx, ty, tz]));
+            let tw = tangent_handedness(gn, gt, gb);
             prim.positions.push(gp);
             prim.normals.push(gn);
-            prim.tangents.push([gt[0], gt[1], gt[2], 1.0]);
+            prim.tangents.push([gt[0], gt[1], gt[2], tw]);
             prim.uv0.push([u, v]);
             if let Some(ls) = l_start_valid {
                 let lo = ls + vi * 20;
@@ -249,6 +289,7 @@ pub fn stage_bsp(
 
         let v_len = prim.positions.len();
         let surf_hi = b.surf_start.saturating_add(b.surf_cnt).min(surf_count);
+        let mut tri_surfaces = Vec::with_capacity(surf_hi.saturating_sub(b.surf_start));
         for si in b.surf_start..surf_hi {
             let so = si * 6;
             let (Some(i0), Some(i1), Some(i2)) = (
@@ -261,10 +302,13 @@ pub fn stage_bsp(
             if (i0 as usize) < v_len && (i1 as usize) < v_len && (i2 as usize) < v_len {
                 // Halo 1 BSP surfaces wind clockwise relative to glTF's CCW expectation; flip.
                 prim.indices.extend_from_slice(&[i0, i2, i1]);
+                tri_surfaces.push(si as i32);
             }
         }
         if !prim.indices.is_empty() {
+            let mat_id = gltf.material(&mat_name, base_map.as_deref(), alpha_mode, double_sided, extras);
             primitives.push(gltf.primitive(&prim, mat_id));
+            prim_surfaces.push((mat_id, tri_surfaces));
         }
     }
 
@@ -274,8 +318,9 @@ pub fn stage_bsp(
         ));
     }
 
-    gltf.write(&dir.join("bsp"), "bsp_0", primitives)?;
-    Ok(lm_pages)
+    let stem = format!("bsp_{bsp_idx}");
+    gltf.write(&dir.join("bsp"), &stem, primitives)?;
+    Ok(StagedBsp { lightmap_pages: lm_pages, prim_surfaces })
 }
 
 /// Stage a Halo 1 `mod2` (gbxmodel) tag into `models/<stem>.gltf`.
@@ -310,22 +355,36 @@ pub fn stage_mod2(
         .map(|s| s.tagref(0x00).map(|r| r.datum).unwrap_or(0))
         .collect();
 
+    let geoms = root.block(0xD0, 0x30);
     let mut geom_indices = Vec::new();
     for reg in root.block(0xC4, 0x4C).iter() {
         if let Some(perm) = reg.block(0x40, 0x58).get(0) {
-            let g_idx = perm.i16(0x4C);
-            if g_idx >= 0 && !geom_indices.contains(&(g_idx as usize)) {
-                geom_indices.push(g_idx as usize);
+            // `mod2` permutation LOD geometry indices: superlow (+0x40), low (+0x42),
+            // medium (+0x44), high (+0x46), superhigh (+0x48). Select highest valid LOD.
+            let chosen = [
+                perm.i16(0x48),
+                perm.i16(0x46),
+                perm.i16(0x44),
+                perm.i16(0x42),
+                perm.i16(0x40),
+            ]
+            .into_iter()
+            .find(|&g| g >= 0 && (g as usize) < geoms.count);
+            if let Some(g_idx) = chosen {
+                let gi = g_idx as usize;
+                if !geom_indices.contains(&gi) {
+                    geom_indices.push(gi);
+                }
             }
         }
     }
-    let geoms = root.block(0xD0, 0x30);
     if geom_indices.is_empty() {
         geom_indices.extend(0..geoms.count);
     }
 
     struct ModPart {
         shader_datum: u32,
+        tri_cnt: usize,
         idx_cnt: usize,
         idx_off: usize,
         vert_cnt: usize,
@@ -340,13 +399,16 @@ pub fn stage_mod2(
                 .ok()
                 .and_then(|i| model_shaders.get(i).copied())
                 .unwrap_or(0);
-            let idx_cnt = p.u32(0x48) as usize;
+            // `mod2` part `+0x48` stores triangle-strip triangle count (= raw u16 index count - 2).
+            let tri_cnt = p.u32(0x48) as usize;
+            let idx_cnt = tri_cnt.saturating_add(2);
             let idx_off = p.u32(0x4C) as usize;
             let vert_cnt = p.u32(0x58) as usize;
             let vert_off = p.u32(0x64) as usize;
-            if idx_cnt >= 3 && vert_cnt > 0 {
+            if tri_cnt >= 1 && vert_cnt > 0 {
                 parts.push(ModPart {
                     shader_datum,
+                    tri_cnt,
                     idx_cnt,
                     idx_off,
                     vert_cnt,
@@ -396,23 +458,29 @@ pub fn stage_mod2(
             let (Some(nx), Some(ny), Some(nz)) = (read_f32_le(data, vo + 12), read_f32_le(data, vo + 16), read_f32_le(data, vo + 20)) else {
                 break;
             };
+            let (Some(bx), Some(by), Some(bz)) = (read_f32_le(data, vo + 24), read_f32_le(data, vo + 28), read_f32_le(data, vo + 32)) else {
+                break;
+            };
             let (Some(tx), Some(ty), Some(tz)) = (read_f32_le(data, vo + 36), read_f32_le(data, vo + 40), read_f32_le(data, vo + 44)) else {
                 break;
             };
             let (Some(u), Some(v)) = (read_f32_le(data, vo + 48), read_f32_le(data, vo + 52)) else {
                 break;
             };
-            prim.positions.push(to_gltf([px, py, pz]).map(|c| c * WU_TO_M));
-            prim.normals.push(normalize3(to_gltf([nx, ny, nz])));
+            let gn = normalize3(to_gltf([nx, ny, nz]));
+            let gb = normalize3(to_gltf([bx, by, bz]));
             let gt = normalize3(to_gltf([tx, ty, tz]));
-            prim.tangents.push([gt[0], gt[1], gt[2], 1.0]);
+            let tw = tangent_handedness(gn, gt, gb);
+            prim.positions.push(to_gltf([px, py, pz]).map(|c| c * WU_TO_M));
+            prim.normals.push(gn);
+            prim.tangents.push([gt[0], gt[1], gt[2], tw]);
             prim.uv0.push([u * u_scale, v * v_scale]);
             prim.uv1.push([0.0, 0.0]);
             prim.incident.push([0.0, 0.0, 0.0]);
         }
 
         let v_len = prim.positions.len();
-        for k in 0..part.idx_cnt.saturating_sub(2) {
+        for k in 0..part.tri_cnt {
             let (Some(a), Some(b), Some(c)) = (
                 read_u16_le(data, i_start + k * 2).map(u32::from),
                 read_u16_le(data, i_start + (k + 1) * 2).map(u32::from),

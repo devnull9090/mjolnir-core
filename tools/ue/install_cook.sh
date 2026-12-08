@@ -20,3 +20,10 @@ if [ -f "$src/pakchunk981-Windows.utoc" ]; then
   done
   echo "installed pakchunk981-MJOLNIRH2 ($(stat -c %s "$src/pakchunk981-Windows.ucas") bytes)"
 fi
+vfx="$here/../../unreal/MJOLNIRMaterials/Saved/StagedBuilds/Windows/Meteorite/Content/Paks"
+if [ -f "$vfx/pakchunk984-MJOLNIRVFX_P.utoc" ]; then
+  for e in pak utoc ucas; do
+    cp -f "$vfx/pakchunk984-MJOLNIRVFX_P.$e" "$HCE_PAKS/pakchunk984-MJOLNIRVFX_P.$e"
+  done
+  echo "installed pakchunk984-MJOLNIRVFX_P ($(stat -c %s "$vfx/pakchunk984-MJOLNIRVFX_P.ucas") bytes)"
+fi
