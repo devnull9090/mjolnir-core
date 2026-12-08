@@ -98,7 +98,7 @@ def surface_points(s, surfaces, edges, vertices):
     return pts
 
 
-def split_blended_ground(staging, materials, surfaces, edges, vertices):
+def split_blended_ground(staging, materials, surfaces, edges, vertices, base_idx=0):
     """CE's ground shaders paint grass into sand (or dirt) per pixel: a blended
     shader takes its secondary detail map where the base map's alpha is low.
     A collision surface has one material, so each surface of such a shader
@@ -126,7 +126,11 @@ def split_blended_ground(staging, materials, surfaces, edges, vertices):
     if not targets:
         return {}
 
-    gl_path = os.path.join(staging, "bsp", "bsp_0.gltf")
+    gl_path = os.path.join(staging, "bsp", f"bsp_{base_idx}.gltf")
+    if not os.path.exists(gl_path):
+        gl_path = os.path.join(staging, "bsp", "bsp_0.gltf")
+    if not os.path.exists(gl_path):
+        return {}
     g = json.load(open(gl_path, encoding="utf-8"))
     bufs = [open(os.path.join(os.path.dirname(gl_path), b["uri"]), "rb").read() for b in g["buffers"]]
 
@@ -200,8 +204,66 @@ def split_blended_ground(staging, materials, surfaces, edges, vertices):
     return out
 
 
+def active_bsp_indices(staging, override=None):
+    """Return active BSP indices from `--bsps` or `zone_sets.json` initial zone set."""
+    bsp_dir = os.path.join(staging, "bsp")
+    if override:
+        indices = []
+        for tok in str(override).split(","):
+            tok = tok.strip()
+            if not tok:
+                continue
+            idx = int(tok)
+            if idx not in indices and os.path.exists(os.path.join(bsp_dir, f"collision_{idx}.json")):
+                indices.append(idx)
+        return indices or [0]
+
+    zs_path = os.path.join(staging, "zone_sets.json")
+    if os.path.exists(zs_path):
+        try:
+            doc = json.load(open(zs_path, encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = {}
+        sets = doc.get("zone_sets") or []
+        init_idx = doc.get("initial_zone_set", 0)
+        chosen = next((z for z in sets if isinstance(z, dict) and z.get("index") == init_idx), None)
+        if chosen is None and sets:
+            chosen = sets[0]
+        raw = []
+        if isinstance(chosen, dict):
+            if chosen.get("bsp_indices"):
+                raw = [int(i) for i in chosen["bsp_indices"]]
+            elif chosen.get("bsp_mask") is not None:
+                mask = int(chosen["bsp_mask"])
+                count = len(doc.get("bsps") or []) or 64
+                raw = [i for i in range(count) if (mask >> i) & 1]
+        active = [i for i in dict.fromkeys(raw) if os.path.exists(os.path.join(bsp_dir, f"collision_{i}.json"))]
+        if active:
+            return active
+    return [0]
+
+
+def load_collision_arrays(staging, json_path):
+    """Load decoded collision arrays and metadata from a staged `collision_{i}.json` + `.bin`."""
+    meta = json.load(open(json_path, encoding="utf-8"))
+    order = meta.get("array_order") or ORDER_DEFAULT
+    if isinstance(order, int):
+        order = ORDER_DEFAULT
+    data = open(os.path.join(staging, meta["bin"]), "rb").read()
+    arrays, at = {}, 0
+    for name in order:
+        (count,) = struct.unpack_from("<I", data, at)
+        at += 4
+        fmt = FORMATS[name]
+        size = struct.calcsize(fmt)
+        arrays[name] = [struct.unpack_from(fmt, data, at + i * size) for i in range(count)]
+        at += count * size
+    return meta, order, arrays
+
+
 def main():
     staging, out = sys.argv[1:3]
+    bsps_arg = sys.argv[sys.argv.index("--bsps") + 1] if "--bsps" in sys.argv else None
     # --skip-entries / --extra (tools/level/b30_collision.py's output): the
     # placements whose CE collision an upgraded map replaced, and the
     # triangles (CE world units) of what replaced them.
@@ -218,21 +280,10 @@ def main():
         machines = json.load(open(sys.argv[sys.argv.index("--sim-machines") + 1], encoding="utf-8"))
         placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
         skip |= {n for n, e in enumerate(placement["entries"]) if e.get("h2_motion") and machines.get(e.get("asset"), {}).get("collision")}
-    src_json = os.path.join(staging, "bsp", "collision_0.json")
-    meta = json.load(open(src_json, encoding="utf-8"))
-    order = meta.get("array_order") or ORDER_DEFAULT
-    if isinstance(order, int):
-        order = ORDER_DEFAULT
-    data = open(os.path.join(staging, meta["bin"]), "rb").read()
-
-    arrays, at = {}, 0
-    for name in order:
-        (count,) = struct.unpack_from("<I", data, at)
-        at += 4
-        fmt = FORMATS[name]
-        size = struct.calcsize(fmt)
-        arrays[name] = [struct.unpack_from(fmt, data, at + i * size) for i in range(count)]
-        at += count * size
+    bsp_indices = active_bsp_indices(staging, bsps_arg)
+    base_idx = bsp_indices[0] if 0 not in bsp_indices else 0
+    src_json = os.path.join(staging, "bsp", f"collision_{base_idx}.json")
+    meta, order, arrays = load_collision_arrays(staging, src_json)
 
     placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
     # Placed as merge_ce_scene.py places them (ce_seat.py).
@@ -240,7 +291,7 @@ def main():
     seat(placement, staging, log=lambda *_: None)
     planes, surfaces, edges, vertices = arrays["planes"], arrays["surfaces"], arrays["edges"], arrays["vertices"]
     materials = meta.setdefault("materials", [])
-    split = split_blended_ground(staging, materials, surfaces, edges, vertices)
+    split = split_blended_ground(staging, materials, surfaces, edges, vertices, base_idx=base_idx)
     cache, added, objects = {}, 0, 0
     for n, e in enumerate(placement["entries"]):
         if e.get("kind") != "scenery" or not e.get("collision") or n in skip:
@@ -278,7 +329,7 @@ def main():
             added += 1
         objects += 1
 
-    def add_triangle(tri, material):
+    def add_triangle_raw(tri, mat_idx, flags=TWO_SIDED):
         a, b, c = tri
         u = [b[k] - a[k] for k in range(3)]
         v = [c[k] - a[k] for k in range(3)]
@@ -295,8 +346,47 @@ def main():
             vertices.append((tri[j][0], tri[j][1], tri[j][2], e0 + j))
         for j in range(3):
             edges.append((v0 + j, v0 + (j + 1) % 3, e0 + (j + 1) % 3, -1, surface, -1))
-        surfaces.append((plane, e0, TWO_SIDED, -1, add_material(materials, material, "scenery " + material)))
+        surfaces.append((plane, e0, flags, -1, mat_idx))
         return True
+
+    def add_triangle(tri, material):
+        return add_triangle_raw(tri, add_material(materials, material, "scenery " + material), TWO_SIDED)
+
+    extra_bsp_added, extra_bsp_count = 0, 0
+    for bsp_idx in bsp_indices:
+        if bsp_idx == base_idx:
+            continue
+        sub_json = os.path.join(staging, "bsp", f"collision_{bsp_idx}.json")
+        if not os.path.exists(sub_json):
+            continue
+        sub_meta, _, sub_arrays = load_collision_arrays(staging, sub_json)
+        sub_surfaces = sub_arrays.get("surfaces") or []
+        if not sub_surfaces:
+            print(f"  note: skipping empty BSP {bsp_idx} collision (0 surfaces)")
+            continue
+        extra_bsp_count += 1
+        sub_edges = sub_arrays["edges"]
+        sub_vertices = sub_arrays["vertices"]
+        sub_mats = sub_meta.get("materials") or []
+        for s_idx, surf in enumerate(sub_surfaces):
+            pts = surface_points(s_idx, sub_surfaces, sub_edges, sub_vertices)
+            if len(pts) < 3:
+                continue
+            src_mat_idx = surf[4]
+            if 0 <= src_mat_idx < len(sub_mats):
+                sm = sub_mats[src_mat_idx]
+                gm = sm.get("game_material") or "hard_terrain_stone"
+                sp = sm.get("shader_path") or f"bsp{bsp_idx}_mat_{src_mat_idx}"
+                dst_mat_idx = add_material(materials, gm, sp)
+                if sm.get("material_type") is not None and materials[dst_mat_idx].get("material_type") is None:
+                    materials[dst_mat_idx]["material_type"] = sm["material_type"]
+            else:
+                dst_mat_idx = add_material(materials, "hard_terrain_stone", f"bsp{bsp_idx}_default")
+            flags = int(surf[2]) | TWO_SIDED
+            for k in range(1, len(pts) - 1):
+                if add_triangle_raw((pts[0], pts[k], pts[k + 1]), dst_mat_idx, flags):
+                    extra_bsp_added += 1
+    added += extra_bsp_added
 
     extra_added = 0
     if extra:
@@ -324,8 +414,8 @@ def main():
     meta["scenery_surfaces"] = {"objects": objects + prior.get("objects", 0), "surfaces": added + prior.get("surfaces", 0),
                                 "note": "standalone surfaces after the BSP's own; mjolnir level collision links them into the tree"}
     json.dump(meta, open(out, "w", encoding="utf-8"), indent=1)
-    print(f"{objects} scenery placement(s), {len(skip)} replaced: {added} collision surface(s) added "
-          f"({extra_added} for the replacements) -> {out}")
+    print(f"{objects} scenery placement(s), {len(skip)} replaced, {extra_bsp_count} extra BSP(s) ({extra_bsp_added} tris): "
+          f"{added} collision surface(s) added ({extra_added} for the replacements) -> {out}")
     for name, (grass, total) in split.items():
         print(f"  {name}: {grass} of {total} surface(s) are grass")
 

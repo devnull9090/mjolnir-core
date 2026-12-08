@@ -548,4 +548,20 @@ impl CacheFile {
     pub fn resources_of(&self, datum: u32) -> &[usize] {
         self.by_owner.get(&datum).map(Vec::as_slice).unwrap_or(&[])
     }
+
+    /// Find the first resource owned by `datum` whose `zone` type name equals `kind_name`.
+    pub fn resource_of(&self, datum: u32, kind_name: &str) -> Option<usize> {
+        self.resources_of(datum).iter().copied().find(|&ri| {
+            self.resources
+                .get(ri)
+                .and_then(|r| r.kind)
+                .and_then(|k| self.resource_types.get(k))
+                .is_some_and(|name| name == kind_name)
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_control(&mut self, offset: usize, size: usize) {
+        self.control = (offset, size);
+    }
 }

@@ -362,5 +362,84 @@ class SlopeLift(unittest.TestCase):
             self.assertEqual(g.model_reach(os.path.join(d, "missing.gltf"), 3.048), 0.0)
 
 
+class Gen4AndReachPlacements(unittest.TestCase):
+    def test_gen_ce_level_places_weapon_and_equipment_entries(self):
+        import json
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            staging = os.path.join(d, "staging")
+            os.makedirs(staging)
+            placement = {
+                "source": "haloreach_mcc",
+                "world_unit_meters": 3.048,
+                "player_starts": [{"pos": [0.0, 0.0, 1.0], "facing": 0.0, "team": 0, "game_types": ["AllGames"]}],
+                "netgame_flags": [],
+                "entries": [
+                    {
+                        "kind": "weapon",
+                        "asset": "objects\\weapons\\rifle\\dmr\\dmr",
+                        "pos": [1.0, 0.0, 1.0],
+                        "rot": [0.0, 0.0, 0.0],
+                        "mp_filter": {"game_modes": ["AllGames"], "spawn_flags": 0},
+                    },
+                    {
+                        "kind": "weapon",
+                        "asset": "objects\\weapons\\melee\\energy_sword\\energy_sword",
+                        "pos": [2.0, 0.0, 1.0],
+                        "rot": [0.0, 0.0, 0.0],
+                        "mp_filter": {"game_modes": ["AllGames"], "spawn_flags": 1},
+                    },
+                    {
+                        "kind": "weapon",
+                        "asset": "objects\\weapons\\rifle\\concussion_rifle\\concussion_rifle",
+                        "pos": [3.0, 0.0, 1.0],
+                        "rot": [0.0, 0.0, 0.0],
+                        "mp_filter": {"game_modes": ["AllGames"], "spawn_flags": 0},
+                    },
+                    {
+                        "kind": "weapon",
+                        "asset": "objects\\weapons\\h2a_battle_rifle\\h2a_br",
+                        "pos": [4.0, 0.0, 1.0],
+                        "rot": [0.0, 0.0, 0.0],
+                        "mp_filter": {"game_modes": ["AllGames"], "spawn_flags": 4},
+                    },
+                    {
+                        "kind": "equipment",
+                        "asset": "objects\\weapons\\h2a_frag_grenade\\h2a_frag_grenade",
+                        "pos": [5.0, 0.0, 1.0],
+                        "rot": [0.0, 0.0, 0.0],
+                        "mp_filter": {"game_modes": ["AllGames"], "spawn_flags": 0},
+                    },
+                ],
+            }
+            with open(os.path.join(staging, "manifest.json"), "w", encoding="utf-8") as f:
+                json.dump({"source": "haloreach_mcc"}, f)
+            with open(os.path.join(staging, "placement.json"), "w", encoding="utf-8") as f:
+                json.dump(placement, f)
+            transform = {
+                "canvas": "B40",
+                "delta": [0.0, 0.0, 0.0],
+                "bsp_index": 8,
+                "scenario_bsp_index": 0,
+                "own_bsp": True,
+                "world_bounds": {"min": [-10.0, -10.0, -10.0], "max": [10.0, 10.0, 10.0]},
+            }
+            tpath = os.path.join(d, "test.sbsp.transform.json")
+            out = os.path.join(d, "test.level.json")
+            with open(tpath, "w", encoding="utf-8") as f:
+                json.dump(transform, f)
+            old_argv = sys.argv
+            try:
+                sys.argv = ["gen_ce_level.py", staging, tpath, out]
+                g.main()
+            finally:
+                sys.argv = old_argv
+            level = json.load(open(out, encoding="utf-8"))
+            self.assertEqual([w["type"] for w in level["blam"]["weapons"]],
+                             ["battle_rifle", "energy_sword", "fuel_rod_gun"])
+            self.assertEqual([eq["type"] for eq in level["blam"]["equipment"]],
+                             ["frag_grenade"])
+
+
 if __name__ == "__main__":
     unittest.main()

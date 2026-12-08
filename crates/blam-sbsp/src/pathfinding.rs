@@ -51,6 +51,8 @@
 //! because its own sectors all lie on instanced geometry.
 
 use crate::ce::{Collision, Edge};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 /// `sector walkable | floor`, B40's flags for a plain floor sector.
 pub const SECTOR_FLOOR: u16 = 0x11;
@@ -150,8 +152,12 @@ pub struct Pathfinding {
 /// A surface's outward normal: its plane's, negated when the surface's
 /// plane reference carries the sign bit.
 pub fn surface_normal(c: &Collision, surface: usize) -> [f32; 3] {
-    let s = &c.surfaces[surface];
-    let p = &c.planes[(s.plane as u32 & 0x7fff_ffff) as usize];
+    let Some(s) = c.surfaces.get(surface) else {
+        return [0.0, 0.0, 0.0];
+    };
+    let Some(p) = c.planes.get((s.plane as u32 & 0x7fff_ffff) as usize) else {
+        return [0.0, 0.0, 0.0];
+    };
     if (s.plane as u32) & 0x8000_0000 != 0 {
         [-p.n[0], -p.n[1], -p.n[2]]
     } else {
@@ -200,7 +206,13 @@ fn steps(c: &Collision, floor: &[bool]) -> Vec<Option<usize>> {
     // [rises from a floor, reaches a floor] along the step's edges.
     let mut meets = vec![[false; 2]; n];
     for e in &c.edges {
-        let z = |v: i32| c.vertices[v as usize].point[2];
+        let z = |v: i32| {
+            usize::try_from(v)
+                .ok()
+                .and_then(|vi| c.vertices.get(vi))
+                .map(|vx| vx.point[2])
+                .unwrap_or(0.0)
+        };
         let (top, bottom) = (z(e.start).max(z(e.end)), z(e.start).min(z(e.end)));
         for (s, other) in [(e.left, e.right), (e.right, e.left)] {
             if let (Some(s), true) = (step(s), is_floor(other)) {
@@ -749,11 +761,13 @@ impl Pathfinding {
                 if l < 0 {
                     break;
                 }
-                let link = self.links[l as usize];
+                let Some(&link) = self.links.get(l as usize) else {
+                    return Err(format!("sector {s}: invalid link index {l}"));
+                };
                 if link.hint >= 0 {
                     chain.push(link.hint);
                 }
-                let next = if link.left as usize == s {
+                let next = if usize::try_from(link.left).ok() == Some(s) {
                     link.forward
                 } else {
                     link.reverse
@@ -764,7 +778,10 @@ impl Pathfinding {
                 }
             }
             for w in chain.windows(2) {
-                self.hints[w[0] as usize].next = w[1];
+                let Some(hint_slot) = usize::try_from(w[0]).ok().and_then(|hi| self.hints.get_mut(hi)) else {
+                    return Err(format!("sector {s}: invalid hint index {}", w[0]));
+                };
+                hint_slot.next = w[1];
             }
             self.sectors[s].hint = chain.first().copied().unwrap_or(-1);
         }
@@ -779,7 +796,13 @@ impl Pathfinding {
         for (k, l) in self.links.iter().enumerate() {
             if l.flags & LINK_INTERSECTION == 0 {
                 if l.hint >= 0 {
-                    return Err(format!("link {k}: a hint but no intersection flag"));
+                    let h = usize::try_from(l.hint)
+                        .ok()
+                        .and_then(|h| self.hints.get(h))
+                        .ok_or_else(|| format!("link {k}: invalid hint {}", l.hint))?;
+                    if h.kind == HINT_INTERSECTION {
+                        return Err(format!("link {k}: a hint but no intersection flag"));
+                    }
                 }
                 continue;
             }
@@ -804,11 +827,18 @@ impl Pathfinding {
             let mut own = Vec::new();
             let mut l = sector.first_link;
             for _ in 0..4096 {
-                let link = &self.links[l as usize];
-                if link.hint >= 0 {
+                if l < 0 {
+                    break;
+                }
+                let link = usize::try_from(l)
+                    .ok()
+                    .and_then(|li| self.links.get(li))
+                    .ok_or_else(|| format!("sector {s}: invalid link index {l}"))?;
+                let is_left = usize::try_from(link.left).ok() == Some(s);
+                if link.hint >= 0 && is_left {
                     own.push(link.hint);
                 }
-                let next = if link.left as usize == s {
+                let next = if is_left {
                     link.forward
                 } else {
                     link.reverse
@@ -820,13 +850,27 @@ impl Pathfinding {
             }
             let mut chain = Vec::new();
             let mut h = sector.hint;
-            while h >= 0 && chain.len() <= self.hints.len() {
+            while h >= 0 {
+                if chain.len() >= self.hints.len() {
+                    return Err(format!("sector {s}: hint chain loops"));
+                }
+                let hi = usize::try_from(h)
+                    .ok()
+                    .filter(|&hi| hi < self.hints.len())
+                    .ok_or_else(|| format!("sector {s}: invalid hint index {h}"))?;
                 chain.push(h);
-                h = self.hints[h as usize].next;
+                h = self.hints[hi].next;
             }
             own.sort_unstable();
-            chain.sort_unstable();
-            if own != chain {
+            own.dedup();
+            let mut chain_sorted = chain.clone();
+            chain_sorted.sort_unstable();
+            if own.iter().any(|oh| chain_sorted.binary_search(oh).is_err())
+                || chain.iter().any(|&ch| {
+                    self.hints[ch as usize].kind == HINT_INTERSECTION
+                        && own.binary_search(&ch).is_err()
+                })
+            {
                 return Err(format!(
                     "sector {s}: hint chain {chain:?}, its links' hints {own:?}"
                 ));
@@ -907,7 +951,8 @@ impl Pathfinding {
     ) -> Vec<FiringPosition> {
         let mut out = Vec::new();
         for (sector, &surface) in self.sector_surface.iter().enumerate() {
-            if !self.sectors[sector].is_floor()
+            if surface >= c.surfaces.len()
+                || !self.sectors[sector].is_floor()
                 || !components.is_empty() && !components.contains(&self.component[sector])
             {
                 continue;
@@ -950,7 +995,7 @@ impl Pathfinding {
     pub fn sector_at(&self, c: &Collision, p: [f32; 3]) -> Option<(usize, f32)> {
         let mut best: Option<(usize, f32)> = None;
         for (sector, &surface) in self.sector_surface.iter().enumerate() {
-            if !self.sectors[sector].is_floor() {
+            if surface >= c.surfaces.len() || !self.sectors[sector].is_floor() {
                 continue;
             }
             if let Some(z) = Self::surface_z(c, surface, p[0], p[1]) {
@@ -1009,6 +1054,528 @@ impl Pathfinding {
             .iter()
             .flat_map(|p| p.iter().flat_map(|f| f.to_le_bytes()))
             .collect()
+    }
+}
+
+/// Hint kind from original BSP `pathfinding_hints` data (G1.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImportedHintKind {
+    #[serde(alias = "intersection")]
+    Intersection,
+    #[serde(alias = "jump")]
+    Jump,
+    #[serde(alias = "climb")]
+    Climb,
+    #[serde(alias = "well")]
+    Well,
+    #[serde(alias = "flight")]
+    Flight,
+    #[serde(alias = "vehicle")]
+    Vehicle,
+    #[serde(alias = "hoist")]
+    Hoist,
+}
+
+impl ImportedHintKind {
+    /// Engine `pathfinding_hints.hint_type` integer ID.
+    pub fn hint_type_id(&self) -> i16 {
+        match self {
+            ImportedHintKind::Intersection => HINT_INTERSECTION,
+            ImportedHintKind::Jump => 1,
+            ImportedHintKind::Climb => 2,
+            ImportedHintKind::Well => 3,
+            ImportedHintKind::Flight => 4,
+            ImportedHintKind::Vehicle => 5,
+            ImportedHintKind::Hoist => 6,
+        }
+    }
+}
+
+/// Original BSP pathfinding sector staged for import.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedSector {
+    pub flags: u16,
+    pub ring: Vec<[f32; 3]>,
+    #[serde(default)]
+    pub hint_indices: Vec<usize>,
+    #[serde(default)]
+    pub surface_index: Option<usize>,
+}
+
+/// Original BSP pathfinding winged-edge link staged for import.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedLink {
+    pub v1: usize,
+    pub v2: usize,
+    pub flags: u16,
+    pub left: i32,
+    pub right: i32,
+    #[serde(default)]
+    pub hint_index: Option<usize>,
+    #[serde(default)]
+    pub is_vehicle: bool,
+}
+
+/// Original BSP pathfinding hint staged for import.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedHint {
+    pub kind: ImportedHintKind,
+    #[serde(default)]
+    pub data: [i32; 4],
+    #[serde(default)]
+    pub points: Vec<[f32; 3]>,
+}
+
+/// Original BSP AI firing position staged for import.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedFiringPosition {
+    pub point: [f32; 3],
+    #[serde(default)]
+    pub normal: [f32; 3],
+    #[serde(default)]
+    pub area_index: Option<usize>,
+    #[serde(default)]
+    pub cluster_index: Option<usize>,
+}
+
+/// Original BSP `pathfinding_data` bundle staged from a shipped BSP tag.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ImportedPathfinding {
+    pub vertices: Vec<[f32; 3]>,
+    pub sectors: Vec<ImportedSector>,
+    pub links: Vec<ImportedLink>,
+    #[serde(default)]
+    pub hints: Vec<ImportedHint>,
+    #[serde(default)]
+    pub firing_positions: Vec<ImportedFiringPosition>,
+}
+
+fn check_finite_vec3(p: [f32; 3], label: &str) -> Result<(), String> {
+    if p.iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(format!("{label}: non-finite coordinate {p:?}"))
+    }
+}
+
+/// Builds and validates a [`Pathfinding`] table directly from staged original
+/// BSP `pathfinding_data`, preserving hints (`Intersection`, `Jump`, `Climb`,
+/// `Well`, `Flight`, `Vehicle`, `Hoist`), reconstructing closed sector link
+/// rings, computing connected components, mapping `surface_sector` / `refs`,
+/// and verifying `check_limits()`, `check_rings()`, and `check_hints()`.
+pub fn import_original_pathfinding(
+    orig: &ImportedPathfinding,
+    shell: &Collision,
+) -> Result<Pathfinding, String> {
+    if orig.sectors.is_empty() {
+        return Err("original pathfinding has no sectors".to_string());
+    }
+    if orig.sectors.len() > 65534 {
+        return Err(format!(
+            "{} sectors; a BSP's pathfinding holds 65534",
+            orig.sectors.len()
+        ));
+    }
+    if orig.links.len() > INDEX_LIMIT {
+        return Err(format!(
+            "{} links; a BSP's pathfinding holds {INDEX_LIMIT}",
+            orig.links.len()
+        ));
+    }
+    if orig.vertices.len() > INDEX_LIMIT {
+        return Err(format!(
+            "{} vertices; a BSP's pathfinding holds {INDEX_LIMIT}",
+            orig.vertices.len()
+        ));
+    }
+    if orig.hints.len() > 32767 {
+        return Err(format!(
+            "{} hints; a BSP's pathfinding holds 32767",
+            orig.hints.len()
+        ));
+    }
+
+    for (i, &v) in orig.vertices.iter().enumerate() {
+        check_finite_vec3(v, &format!("vertex {i}"))?;
+    }
+    for (i, fp) in orig.firing_positions.iter().enumerate() {
+        check_finite_vec3(fp.point, &format!("firing_position {i}.point"))?;
+        check_finite_vec3(fp.normal, &format!("firing_position {i}.normal"))?;
+    }
+    for (i, h) in orig.hints.iter().enumerate() {
+        for (j, &p) in h.points.iter().enumerate() {
+            check_finite_vec3(p, &format!("hint {i}.points[{j}]"))?;
+        }
+    }
+
+    for (s_idx, sec) in orig.sectors.iter().enumerate() {
+        for (j, &p) in sec.ring.iter().enumerate() {
+            check_finite_vec3(p, &format!("sector {s_idx}.ring[{j}]"))?;
+        }
+        for &h_idx in &sec.hint_indices {
+            if h_idx >= orig.hints.len() {
+                return Err(format!(
+                    "sector {s_idx}: hint index {h_idx} out of range ({})",
+                    orig.hints.len()
+                ));
+            }
+        }
+        if let Some(surf) = sec.surface_index {
+            if surf >= shell.surfaces.len() {
+                return Err(format!(
+                    "sector {s_idx}: surface index {surf} out of range ({})",
+                    shell.surfaces.len()
+                ));
+            }
+        }
+    }
+
+    let mut joining_links: HashSet<usize> = HashSet::new();
+    for (l_idx, link) in orig.links.iter().enumerate() {
+        if link.v1 >= orig.vertices.len() || link.v2 >= orig.vertices.len() {
+            return Err(format!(
+                "link {l_idx}: vertex ({}, {}) out of range ({})",
+                link.v1,
+                link.v2,
+                orig.vertices.len()
+            ));
+        }
+        if link.v1 == link.v2 {
+            return Err(format!("link {l_idx}: degenerate vertex {}", link.v1));
+        }
+        if link.left < 0 || (link.left as usize) >= orig.sectors.len() {
+            return Err(format!(
+                "link {l_idx}: left sector {} out of range ({})",
+                link.left,
+                orig.sectors.len()
+            ));
+        }
+        if link.right < -1 || (link.right >= 0 && (link.right as usize) >= orig.sectors.len()) {
+            return Err(format!(
+                "link {l_idx}: right sector {} out of range ({})",
+                link.right,
+                orig.sectors.len()
+            ));
+        }
+        if link.right == link.left {
+            return Err(format!(
+                "link {l_idx}: left and right both reference sector {}",
+                link.left
+            ));
+        }
+        if let Some(h_idx) = link.hint_index {
+            if h_idx >= orig.hints.len() {
+                return Err(format!(
+                    "link {l_idx}: hint index {h_idx} out of range ({})",
+                    orig.hints.len()
+                ));
+            }
+        }
+        let is_int_flag = link.flags & LINK_INTERSECTION != 0;
+        let is_int_hint = link
+            .hint_index
+            .is_some_and(|h| orig.hints[h].kind == ImportedHintKind::Intersection);
+        if is_int_flag || is_int_hint {
+            if link.right >= 0 {
+                return Err(format!(
+                    "link {l_idx}: intersection link must have right == -1 (got {})",
+                    link.right
+                ));
+            }
+            let h_idx = link
+                .hint_index
+                .ok_or_else(|| format!("link {l_idx}: intersection link missing hint_index"))?;
+            if orig.hints[h_idx].kind != ImportedHintKind::Intersection {
+                return Err(format!(
+                    "link {l_idx}: intersection link points to non-intersection hint {h_idx}"
+                ));
+            }
+            let target = usize::try_from(orig.hints[h_idx].data[0]).map_err(|_| {
+                format!(
+                    "link {l_idx}: intersection hint {h_idx} has negative joining link {}",
+                    orig.hints[h_idx].data[0]
+                )
+            })?;
+            if target >= orig.links.len() || target == l_idx {
+                return Err(format!(
+                    "link {l_idx}: intersection hint {h_idx} names invalid joining link {target}"
+                ));
+            }
+            joining_links.insert(target);
+        }
+    }
+
+    for &t_idx in &joining_links {
+        let t = &orig.links[t_idx];
+        if t.right < 0 || t.flags & LINK_INTERSECTION != 0 {
+            return Err(format!(
+                "joining link {t_idx} must be two-sided and not an intersection boundary link"
+            ));
+        }
+    }
+
+    let mut pf = Pathfinding {
+        sectors: orig
+            .sectors
+            .iter()
+            .map(|s| Sector {
+                flags: s.flags,
+                hint: -1,
+                first_link: -1,
+            })
+            .collect(),
+        links: orig
+            .links
+            .iter()
+            .map(|l| {
+                let is_int = l
+                    .hint_index
+                    .is_some_and(|h| orig.hints[h].kind == ImportedHintKind::Intersection);
+                Link {
+                    v1: l.v1 as i32,
+                    v2: l.v2 as i32,
+                    flags: if is_int {
+                        l.flags | LINK_INTERSECTION
+                    } else {
+                        l.flags
+                    },
+                    hint: l.hint_index.map_or(-1, |h| h as i16),
+                    forward: -1,
+                    reverse: -1,
+                    left: l.left,
+                    right: l.right,
+                }
+            })
+            .collect(),
+        refs: vec![-1; shell.surfaces.len()],
+        vertices: orig.vertices.clone(),
+        hints: orig
+            .hints
+            .iter()
+            .map(|h| Hint {
+                kind: h.kind.hint_type_id(),
+                next: -1,
+                data: h.data,
+            })
+            .collect(),
+        cracks_dropped: 0,
+        surface_sector: vec![None; shell.surfaces.len()],
+        sector_surface: Vec::new(),
+        component: Vec::new(),
+    };
+
+    let any_surface = orig.sectors.iter().any(|s| s.surface_index.is_some());
+    for (s_idx, sec) in orig.sectors.iter().enumerate() {
+        if let Some(surf) = sec.surface_index {
+            if pf.surface_sector[surf].is_none() {
+                pf.surface_sector[surf] = Some(s_idx);
+                pf.refs[surf] = s_idx as i32;
+            }
+            pf.sector_surface.push(surf);
+        } else if any_surface {
+            pf.sector_surface.push(usize::MAX);
+        }
+    }
+
+    // Reconstruct closed winged-edge rings for each sector.
+    for s in 0..orig.sectors.len() {
+        struct SideEdge {
+            link_idx: usize,
+            is_left: bool,
+            start_v: usize,
+            end_v: usize,
+        }
+        let mut sides: Vec<SideEdge> = Vec::new();
+        for (l_idx, link) in orig.links.iter().enumerate() {
+            if joining_links.contains(&l_idx) {
+                continue;
+            }
+            if link.left == s as i32 {
+                sides.push(SideEdge {
+                    link_idx: l_idx,
+                    is_left: true,
+                    start_v: link.v1,
+                    end_v: link.v2,
+                });
+            }
+            if link.right == s as i32 {
+                sides.push(SideEdge {
+                    link_idx: l_idx,
+                    is_left: false,
+                    start_v: link.v2,
+                    end_v: link.v1,
+                });
+            }
+        }
+        if sides.is_empty() {
+            return Err(format!("sector {s} has no links"));
+        }
+
+        let mut by_start: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (pos, edge) in sides.iter().enumerate() {
+            by_start.entry(edge.start_v).or_default().push(pos);
+        }
+
+        let start_pos = if let Some(&p0) = orig.sectors[s].ring.first() {
+            sides
+                .iter()
+                .position(|e| {
+                    let v = orig.vertices[e.start_v];
+                    (v[0] - p0[0]).abs() < 1e-3
+                        && (v[1] - p0[1]).abs() < 1e-3
+                        && (v[2] - p0[2]).abs() < 1e-3
+                })
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
+        let mut used = vec![false; sides.len()];
+        let mut curr = start_pos;
+        let mut visited = 0usize;
+        loop {
+            used[curr] = true;
+            visited += 1;
+            let end_v = sides[curr].end_v;
+            let next = if end_v == sides[start_pos].start_v && visited == sides.len() {
+                start_pos
+            } else {
+                by_start
+                    .get(&end_v)
+                    .and_then(|cands| cands.iter().copied().find(|&p| !used[p]))
+                    .ok_or_else(|| format!("sector {s}: open link ring at vertex {end_v}"))?
+            };
+            let next_link = sides[next].link_idx as i32;
+            if sides[curr].is_left {
+                pf.links[sides[curr].link_idx].forward = next_link;
+            } else {
+                pf.links[sides[curr].link_idx].reverse = next_link;
+            }
+            if next == start_pos {
+                break;
+            }
+            curr = next;
+        }
+        if visited != sides.len() {
+            return Err(format!("sector {s}: disconnected link ring"));
+        }
+        pf.sectors[s].first_link = sides[start_pos].link_idx as i32;
+    }
+
+    // Wire two-sided joining links from intersection boundary links.
+    for u_idx in 0..pf.links.len() {
+        if pf.links[u_idx].flags & LINK_INTERSECTION == 0 {
+            continue;
+        }
+        let h_idx = pf.links[u_idx].hint as usize;
+        let t_idx = pf.hints[h_idx].data[0] as usize;
+        let (u_left, u_fwd, u_v1, u_v2) = {
+            let u = &pf.links[u_idx];
+            (u.left, u.forward, u.v1, u.v2)
+        };
+        let t = &mut pf.links[t_idx];
+        if t.left == u_left {
+            if (t.v1, t.v2) != (u_v1, u_v2) {
+                return Err(format!(
+                    "intersection link {u_idx}: joining link {t_idx} vertices ({}, {}) != ({u_v1}, {u_v2})",
+                    t.v1, t.v2
+                ));
+            }
+            t.forward = u_fwd;
+        } else if t.right == u_left {
+            t.reverse = u_fwd;
+        } else {
+            return Err(format!(
+                "intersection link {u_idx}: joining link {t_idx} does not touch sector {u_left}"
+            ));
+        }
+    }
+
+    // Build disjoint per-sector hint chains covering links' hints + sector hint_indices.
+    let mut hint_owner: Vec<Option<usize>> = vec![None; pf.hints.len()];
+    for s in 0..pf.sectors.len() {
+        let mut chain: Vec<i16> = Vec::new();
+        let first = pf.sectors[s].first_link;
+        let mut l = first;
+        for _ in 0..pf.links.len().max(1) {
+            if l < 0 {
+                break;
+            }
+            let link = pf.links[l as usize];
+            if link.hint >= 0 && link.left as usize == s && !chain.contains(&link.hint) {
+                chain.push(link.hint);
+            }
+            let next = if link.left as usize == s {
+                link.forward
+            } else {
+                link.reverse
+            };
+            l = next;
+            if l == first {
+                break;
+            }
+        }
+        for &h_idx in &orig.sectors[s].hint_indices {
+            let h = h_idx as i16;
+            if !chain.contains(&h) {
+                chain.push(h);
+            }
+        }
+        for slot in &mut chain {
+            let hi = *slot as usize;
+            if hint_owner[hi].is_some() {
+                if pf.hints.len() >= 32767 {
+                    return Err("more than 32767 hints after splitting shared hint chains".into());
+                }
+                let mut cloned = pf.hints[hi];
+                cloned.next = -1;
+                let new_hi = pf.hints.len();
+                pf.hints.push(cloned);
+                hint_owner.push(Some(s));
+                *slot = new_hi as i16;
+            } else {
+                hint_owner[hi] = Some(s);
+            }
+        }
+        for w in chain.windows(2) {
+            pf.hints[w[0] as usize].next = w[1];
+        }
+        pf.sectors[s].hint = chain.first().copied().unwrap_or(-1);
+    }
+
+    // Connected components over sector-to-sector links.
+    let mut parent: Vec<usize> = (0..pf.sectors.len()).collect();
+    for l in &pf.links {
+        if l.right >= 0 {
+            let (a, b) = (
+                find(&mut parent, l.left as usize),
+                find(&mut parent, l.right as usize),
+            );
+            if a != b {
+                parent[a] = b;
+            }
+        }
+    }
+    pf.component = (0..pf.sectors.len())
+        .map(|s| find(&mut parent, s))
+        .collect();
+
+    pf.check_limits()?;
+    pf.check_rings()?;
+    pf.check_hints()?;
+    Ok(pf)
+}
+
+/// Imports `orig` when present and non-empty (`(pf, true)`), otherwise falls
+/// back to [`Pathfinding::build`] on `shell` (`(pf, false)`).
+pub fn build_or_import_pathfinding(
+    shell: &Collision,
+    orig: Option<&ImportedPathfinding>,
+) -> Result<(Pathfinding, bool), String> {
+    if let Some(imported) = orig.filter(|o| !o.sectors.is_empty()) {
+        Ok((import_original_pathfinding(imported, shell)?, true))
+    } else {
+        Ok((Pathfinding::build(shell)?, false))
     }
 }
 
@@ -1837,14 +2404,18 @@ pub fn instance_surfaces(sbsp: &[u8], shell: &Collision) -> Result<Vec<WorldSurf
                 if e < 0 {
                     break;
                 }
-                let edge = &d.edges[e as usize];
-                let next = if edge.left as usize == s {
-                    ring.push(place(d.vertices[edge.start as usize].point));
-                    edge.forward
-                } else {
-                    ring.push(place(d.vertices[edge.end as usize].point));
-                    edge.reverse
+                let Some(edge) = usize::try_from(e).ok().and_then(|ei| d.edges.get(ei)) else {
+                    break;
                 };
+                let (v_idx, next) = if usize::try_from(edge.left).ok() == Some(s) {
+                    (edge.start, edge.forward)
+                } else {
+                    (edge.end, edge.reverse)
+                };
+                let Some(vx) = usize::try_from(v_idx).ok().and_then(|vi| d.vertices.get(vi)) else {
+                    break;
+                };
+                ring.push(place(vx.point));
                 if next == first {
                     break;
                 }

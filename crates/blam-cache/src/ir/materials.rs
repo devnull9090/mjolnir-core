@@ -32,6 +32,7 @@ impl MaterialClass {
         has_terrain: bool,
         has_plasma: bool,
         has_holo: bool,
+        has_glass: bool,
         is_foliage_hint: bool,
         is_waterfall_hint: bool,
     ) -> Self {
@@ -40,6 +41,9 @@ impl MaterialClass {
         }
         if has_holo {
             return Self::Hologram;
+        }
+        if has_glass {
+            return Self::Glass;
         }
         if has_plasma {
             return Self::Plasma;
@@ -174,9 +178,12 @@ pub struct ReflectionIr {
     pub h3_cube_scale: Option<f32>,
 }
 
-/// Halo 3 / Reach two-lobe Phong analytical + area specular model.
+/// Halo 3 / Reach analytical + area specular model (`two_lobe_phong`,
+/// `cook_torrance*`, `single_lobe_phong`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct H3TwoLobePhongIr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roughness: Option<f32>,
     pub normal_power: f32,
     pub glancing_power: f32,
     pub normal_tint: [f32; 3],
@@ -208,6 +215,48 @@ pub struct WaterClassicIr {
     pub para_brightness: f32,
 }
 
+/// Reach / Halo 4 glass (`rmgl`) or hologram (`rmhg`) surface parameters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReachGlassHoloIr {
+    pub kind: String,
+    pub tint: [f32; 4],
+    pub refraction_scale: f32,
+    pub fresnel_power: f32,
+    pub scanline_speed: f32,
+    pub emissive_intensity: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask_map: Option<String>,
+}
+
+/// Gen 4 (`mat `/`mats`) unified PBR material constants and texture bindings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Gen4MaterialIr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub albedo_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail_map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emissive_map: Option<String>,
+    #[serde(default)]
+    pub metallic: f32,
+    #[serde(default)]
+    pub roughness: f32,
+    #[serde(default)]
+    pub emissive_intensity: f32,
+    #[serde(default)]
+    pub uv_scroll: [f32; 2],
+    #[serde(default)]
+    pub lightmap_uv_scale_offset: [f32; 4],
+}
+
 /// Lossless projection of classic CE / H2 / H3 shader semantics.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClassicShaderProjection {
@@ -225,6 +274,12 @@ pub struct ClassicShaderProjection {
     pub h3_lighting: Option<H3TwoLobePhongIr>,
     pub parallax: Option<ParallaxIr>,
     pub water: Option<WaterClassicIr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach_glass_holo: Option<ReachGlassHoloIr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gen4_material: Option<Gen4MaterialIr>,
+    #[serde(default)]
+    pub dual_vmf: bool,
     pub specular_brightness: f32,
     pub extra_shiny: bool,
     pub is_h3_glow: bool,
@@ -290,6 +345,8 @@ pub struct MaterialIr {
     pub double_sided: bool,
     pub classic: ClassicShaderProjection,
     pub pbr: Ue5PbrHints,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lightmap_uv_xform: Option<[f32; 4]>,
 }
 
 /// Clamp a float to `[lo, hi]`, substituting `default` when `v` is non-finite.
@@ -329,7 +386,11 @@ pub fn derive_pbr_hints(
     };
 
     let roughness_estimate = if let Some(ref h3l) = classic.h3_lighting {
-        roughness_from_phong_power(h3l.normal_power)
+        if let Some(r) = h3l.roughness {
+            clamp_finite(r, 0.05, 1.0, 0.5)
+        } else {
+            roughness_from_phong_power(h3l.normal_power)
+        }
     } else {
         match class {
             MaterialClass::Glass | MaterialClass::Water => 0.08,
@@ -396,7 +457,13 @@ pub fn derive_pbr_hints(
     let recommended_master = match class {
         MaterialClass::Terrain => "/Game/MJOLNIR/CETrial/M_CE_LandscapePBR",
         MaterialClass::Water => "/Game/MJOLNIR/Water/M_CE_Ocean",
-        MaterialClass::Glass => "/Game/MJOLNIR/CE/M_CE_Glass",
+        MaterialClass::Glass => {
+            if classic.reach_glass_holo.is_some() {
+                "/Game/MJOLNIR/CE/M_CE_ReachGlass"
+            } else {
+                "/Game/MJOLNIR/CE/M_CE_Glass"
+            }
+        }
         MaterialClass::Plasma => "/Game/MJOLNIR/CE/M_CE_H3Plasma",
         MaterialClass::Hologram => "/Game/MJOLNIR/CE/M_CE_H3Holo",
         MaterialClass::LightVolume => "/Game/MJOLNIR/CE/M_CE_LightVolume",

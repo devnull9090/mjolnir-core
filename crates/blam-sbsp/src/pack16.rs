@@ -780,4 +780,70 @@ mod tests {
         assert_eq!(child16(3), 3);
         assert_eq!(child16(-1), -1);
     }
+
+    #[test]
+    fn pack_breakable_preserves_breakable_and_climbable_flags_and_sets() {
+        use crate::ce::{Edge, Plane, Vertex};
+        let mut c = Collision {
+            planes: vec![
+                Plane { n: [0.0, 0.0, 1.0], d: 0.0 },
+                Plane { n: [1.0, 0.0, 0.0], d: 1.0 },
+            ],
+            vertices: vec![
+                Vertex { point: [0.0, 0.0, 0.0], first_edge: 0 },
+                Vertex { point: [1.0, 0.0, 0.0], first_edge: 1 },
+                Vertex { point: [0.0, 1.0, 0.0], first_edge: 2 },
+                Vertex { point: [1.0, 0.0, 1.0], first_edge: 3 },
+                Vertex { point: [1.0, 1.0, 1.0], first_edge: 4 },
+                Vertex { point: [1.0, 0.0, 2.0], first_edge: 5 },
+            ],
+            edges: vec![
+                Edge { start: 0, end: 1, forward: 1, reverse: -1, left: 0, right: -1 },
+                Edge { start: 1, end: 2, forward: 2, reverse: -1, left: 0, right: -1 },
+                Edge { start: 2, end: 0, forward: 0, reverse: -1, left: 0, right: -1 },
+                Edge { start: 3, end: 4, forward: 4, reverse: -1, left: 1, right: -1 },
+                Edge { start: 4, end: 5, forward: 5, reverse: -1, left: 1, right: -1 },
+                Edge { start: 5, end: 3, forward: 3, reverse: -1, left: 1, right: -1 },
+            ],
+            surfaces: vec![
+                // Surface 0: breakable + two-sided + invisible + negated plane.
+                Surface {
+                    plane: 0x8000_0000u32 as i32,
+                    first_edge: 0,
+                    flags: 0x0b,
+                    breakable: -1,
+                    material: 2,
+                },
+                // Surface 1: climbable ladder (not breakable).
+                Surface {
+                    plane: 1,
+                    first_edge: 3,
+                    flags: 0x05,
+                    breakable: -1,
+                    material: 5,
+                },
+            ],
+            ..Default::default()
+        };
+        let p = pack_breakable(&c, &|m| m + 10).unwrap();
+        assert_eq!(p.breakable_sets, 1);
+        let s0 = &p.surfaces[0..14];
+        assert_eq!(i16::from_le_bytes([s0[4], s0[5]]), 12);
+        assert_eq!(i16::from_le_bytes([s0[6], s0[7]]), 0); // pane 0
+        assert_eq!(i16::from_le_bytes([s0[8], s0[9]]), 0); // set 0
+        assert_eq!(u16::from_le_bytes([s0[10], s0[11]]), 0x8b); // two_sided | invisible | breakable | negated
+
+        let s1 = &p.surfaces[14..28];
+        assert_eq!(i16::from_le_bytes([s1[4], s1[5]]), 15);
+        assert_eq!(i16::from_le_bytes([s1[6], s1[7]]), -1);
+        assert_eq!(i16::from_le_bytes([s1[8], s1[9]]), -1);
+        assert_eq!(u16::from_le_bytes([s1[10], s1[11]]), 0x05); // two_sided | climbable
+
+        // Plain pack() keeps climbable but drops breakable.
+        let plain = pack(&c, &|m| m).unwrap();
+        assert_eq!(plain.breakable_sets, 0);
+        assert_eq!(u16::from_le_bytes([plain.surfaces[10], plain.surfaces[11]]), 0x83);
+        assert_eq!(u16::from_le_bytes([plain.surfaces[24], plain.surfaces[25]]), 0x05);
+        let _ = &mut c;
+    }
 }

@@ -5,11 +5,16 @@
 //! (`0x50000000`) alongside PC/CE builds (`0x40440000`), and reads external
 //! pixel data from companion `bitmaps.map`.
 
+pub use crate::anim::h1_antr as animation;
 pub mod bitmap;
 pub mod cache;
+pub mod cinematic;
 pub mod collision;
 pub mod geometry;
+pub mod scenario_ai;
+pub mod script;
 pub mod shader;
+pub mod sound;
 pub mod stage;
 
 use std::path::Path;

@@ -273,9 +273,11 @@ pub(crate) fn write_json(path: &Path, v: &Value) -> Result<(), Error> {
     std::fs::write(path, text + "\n").map_err(|e| Error::Io(path.to_path_buf(), e))
 }
 
-/// Write `collision_0.json` and its `.bin`.
-fn write_collision(dir: &Path, sbsp: &Tag<'_>, col: &Collision, materials: Vec<Value>, summary: &Summary) -> Result<Value, Error> {
-    let bin = dir.join("bsp").join("collision_0.bin");
+/// Write `collision_{bsp_idx}.json` and its `.bin`.
+fn write_collision(dir: &Path, bsp_idx: usize, sbsp: &Tag<'_>, col: &Collision, materials: Vec<Value>, summary: &Summary) -> Result<Value, Error> {
+    let bin_name = format!("collision_{bsp_idx}.bin");
+    let json_name = format!("collision_{bsp_idx}.json");
+    let bin = dir.join("bsp").join(&bin_name);
     std::fs::write(&bin, col.to_bin()).map_err(|e| Error::Io(bin.clone(), e))?;
     let (lo, hi) = col.bounds().unwrap_or(([0.0; 3], [0.0; 3]));
     let counts: serde_json::Map<String, Value> =
@@ -287,8 +289,8 @@ fn write_collision(dir: &Path, sbsp: &Tag<'_>, col: &Collision, materials: Vec<V
         "source_layout": "h2_mcc",
         "coordinate_space": "halo_wu",
         "tag_path": sbsp.name(),
-        "bsp_index": 0,
-        "bin": "bsp/collision_0.bin",
+        "bsp_index": bsp_idx,
+        "bin": format!("bsp/{bin_name}"),
         "array_order": ARRAY_ORDER,
         "counts": counts,
         "element_sizes": sizes,
@@ -303,10 +305,10 @@ fn write_collision(dir: &Path, sbsp: &Tag<'_>, col: &Collision, materials: Vec<V
             "note": "Halo 2 instanced geometry baked to world space after the BSP's own surfaces; mjolnir level collision links them into the tree",
         },
     });
-    write_json(&dir.join("bsp").join("collision_0.json"), &meta)?;
+    write_json(&dir.join("bsp").join(&json_name), &meta)?;
     Ok(json!({
-        "collision": "bsp/collision_0.json",
-        "collision_bin": "bsp/collision_0.bin",
+        "collision": format!("bsp/{json_name}"),
+        "collision_bin": format!("bsp/{bin_name}"),
         "collision_counts": counts,
         "collision_materials": summary_materials(&meta),
         "world_bounds": {"min": lo, "max": hi, "units": "halo_wu"},
@@ -465,7 +467,7 @@ fn placements<'c>(
     summary: &mut Summary,
     render: &mut Renderer<'c>,
     sounds: &mut Sounds<'c>,
-) -> Result<Value, Error> {
+) -> Result<(Value, Vec<Value>), Error> {
     let root = scnr.root;
     let mut entries = Vec::new();
     let mut notes = Vec::new();
@@ -565,6 +567,7 @@ fn placements<'c>(
 
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     let mut lifts = Vec::new();
+    let mut jmad_summaries: BTreeMap<String, (crate::anim::DecodedGraphSummary, bool)> = BTreeMap::new();
     // Scenery (0x5C), crates (0x4C) and machines (0x48): props, each placed
     // by its palette's object, with the object's collision model staged in
     // object space for tools/level/merge_ce_collision.py to place. A machine
@@ -765,8 +768,20 @@ fn placements<'c>(
                 }
             }
             if let Some(model) = object_model(cache, &object, &mut notes) {
-                if let Some(record) = render.model(&model, object.name(), group, scale)? {
+                let jmad = object_jmad(cache, &object);
+                if let Some(record) = render.model(&model, jmad.as_ref(), object.name(), group, scale)? {
                     entry["model"] = record["gltf"].clone();
+                    if record["skeletal"].as_bool().unwrap_or(false) {
+                        entry["skeletal"] = json!(true);
+                    }
+                    if let Some(ref g) = jmad {
+                        let used_rigid = record["has_rigid_node_skin"].as_bool().unwrap_or(false);
+                        let (graph_sum, rigid_acc) = jmad_summaries
+                            .entry(g.name().to_string())
+                            .or_insert_with(|| (crate::h2::animation::decode_graph_summary(g, &[], 32), false));
+                        *rigid_acc |= used_rigid;
+                        entry["animation_graph"] = graph_sum.to_manifest_json_with_skin(*rigid_acc, false);
+                    }
                 }
             }
             if let Some(turn) = &turn {
@@ -784,7 +799,11 @@ fn placements<'c>(
                     entry["h2_motion"]["events"] = json!(events);
                 }
             }
-            sounds.object(&object, e.vec3(0x08), e.vec3(0x14));
+            let lights = object_lights(cache, &object, scale);
+            if !lights.is_empty() {
+                entry["lights"] = json!(lights);
+            }
+            sounds.object_scaled(&object, e.vec3(0x08), e.vec3(0x14), scale);
             entries.push(entry);
             count(summary, match group { "scen" => "scenery", "bloc" => "crate", "ctrl" => "control", _ => "machine" });
         }
@@ -798,7 +817,7 @@ fn placements<'c>(
     // out around the map. (sky: render model ref at 0x00.)
     if let Some(sky) = root.block(0x08, 0x08).get(0).and_then(|s| follow(cache, s, 0x00, &mut notes)) {
         if let Some(model) = follow(cache, sky.root, 0x00, &mut notes) {
-            if let Some(record) = render.model(&model, sky.name(), "sky", 1.0)? {
+            if let Some(record) = render.model(&model, None, sky.name(), "sky", 1.0)? {
                 let mut entry = json!({
                     "kind": "sky", "asset": sky.name(), "tag_class": "sky", "model": record["gltf"],
                     "skeletal": false, "origin_offset": [0.0, 0.0, 0.0], "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
@@ -880,16 +899,23 @@ fn placements<'c>(
     let starting = starting_equipment(cache, root, &mut notes);
     notes.push(format!("{} starting equipment entr{}", starting.len(), if starting.len() == 1 { "y" } else { "ies" }));
     summary.notes.extend(notes);
-    Ok(json!({
-        "world_unit_meters": 3.048,
-        "rotation_convention": "halo_yaw_pitch_roll_radians",
-        "entries": entries,
-        "player_starts": player_starts,
-        "starting_equipment": starting,
-        "netgame_flags": netgame_flags,
-        "decals": decals,
-        "lifts": lifts,
-    }))
+    let anim_graphs: Vec<Value> = jmad_summaries
+        .into_values()
+        .map(|(s, used_rigid)| s.to_manifest_json_with_skin(used_rigid, false))
+        .collect();
+    Ok((
+        json!({
+            "world_unit_meters": 3.048,
+            "rotation_convention": "halo_yaw_pitch_roll_radians",
+            "entries": entries,
+            "player_starts": player_starts,
+            "starting_equipment": starting,
+            "netgame_flags": netgame_flags,
+            "decals": decals,
+            "lifts": lifts,
+        }),
+        anim_graphs,
+    ))
 }
 
 /// The sky's light, ambient and fog, in the terms halo2ue gives a CE
@@ -939,6 +965,132 @@ fn sky_lighting(sky: &Tag<'_>, entry: &mut Value) {
             "start_distance": f.f32(0x10), "opaque_distance": f.f32(0x14),
         });
     }
+}
+
+/// Resolve ALL instances of a named marker on an object's render model
+/// (`mode +0x58` marker groups, stride `0x0C`: name sid, instances block stride
+/// `0x24`: region i8, permutation i8, node i8, pad, position f32x3 at `+0x04`,
+/// rotation f32x4 at `+0x10`), composed with its node's rest pose (`rest_pose`),
+/// scaled into object space (world units).
+pub(crate) fn marker_local_positions(cache: &Cache, object: &Tag<'_>, marker: &str, scale: f32) -> Vec<[f32; 3]> {
+    let mut out = Vec::new();
+    if marker.is_empty() {
+        return out;
+    }
+    let Some(hlmt) = object.root.tagref(0x34).and_then(|r| cache.follow(r)) else { return out };
+    let Some(mode) = hlmt.root.tagref(0x00).and_then(|r| cache.follow(r)) else { return out };
+    let poses = rest_pose(&mode);
+    for mg in mode.root.block(0x58, 0x0C).iter() {
+        if mg.sid(0x00) != marker {
+            continue;
+        }
+        for inst in mg.block(0x04, 0x24).iter() {
+            let node = inst.u8(0x02) as i8;
+            let local = inst.vec3(0x04);
+            let p = if node >= 0 {
+                match poses.get(node as usize) {
+                    Some(&(r, t)) => [
+                        (r[0][0] * local[0] + r[0][1] * local[1] + r[0][2] * local[2] + t[0]) * scale,
+                        (r[1][0] * local[0] + r[1][1] * local[1] + r[1][2] * local[2] + t[1]) * scale,
+                        (r[2][0] * local[0] + r[2][1] * local[1] + r[2][2] * local[2] + t[2]) * scale,
+                    ],
+                    None => [local[0] * scale, local[1] * scale, local[2] * scale],
+                }
+            } else {
+                [local[0] * scale, local[1] * scale, local[2] * scale]
+            };
+            if p.iter().all(|v| v.is_finite()) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// CE/Halo 2 object Euler rotation (yaw Z, pitch Y, roll X).
+pub(crate) fn rotate_euler(rot: [f32; 3], v: [f32; 3]) -> [f32; 3] {
+    let (sy, cy) = rot[0].sin_cos();
+    let (sp, cp) = rot[1].sin_cos();
+    let (sr, cr) = rot[2].sin_cos();
+    let (x1, y1, z1) = (cy * v[0] - sy * v[1], sy * v[0] + cy * v[1], v[2]);
+    let (x2, y2, z2) = (cp * x1 - sp * z1, y1, sp * x1 + cp * z1);
+    [x2, cr * y2 - sr * z2, sr * y2 + cr * z2]
+}
+
+/// Static `ligh` attachments on a Halo 2 object (`obje +0x94`, stride `0x18`:
+/// tagref at `+0x00`, marker sid at `+0x08`). Binary-verified on `zanzibar.map`
+/// (`hinge_spot`, `sphere_white`): `ligh` flags u32 `+0x00`, type u16 `+0x04`
+/// (0 sphere, 1 orthogonal, 2 project spot, 3 pyramid), radius bounds f32x2
+/// `+0x18..+0x20`, fov f32 `+0x28`, falloff/cutoff `+0x2C/+0x30`, diffuse
+/// colour `+0x64..+0x70`, brightness bounds `+0x70..+0x78`.
+fn object_lights(cache: &Cache, object: &Tag<'_>, scale: f32) -> Vec<Value> {
+    let mut out = Vec::new();
+    for a in object.root.block(0x94, 0x18).iter() {
+        let Some(ligh) = a.tagref(0x00).filter(|r| r.group == Group::new(b"ligh")).and_then(|r| cache.follow(r)) else {
+            continue;
+        };
+        let r = ligh.root;
+        let ltype = r.u16(0x04);
+        let rad = r.f32(0x18).max(r.f32(0x1C));
+        let cutoff = r.f32(0x30);
+        let radius = if ltype == 2 && cutoff.is_finite() && cutoff > 0.0 {
+            cutoff
+        } else if rad.is_finite() && rad > 0.0 {
+            rad
+        } else if cutoff.is_finite() && cutoff > 0.0 {
+            cutoff
+        } else {
+            4.0
+        };
+        let color = r.vec3(0x64);
+        let color = if color.iter().all(|v| v.is_finite()) && color.iter().any(|&v| v > 0.0) {
+            color
+        } else {
+            r.vec3(0x4C)
+        };
+        if !color.iter().all(|v| v.is_finite()) || color.iter().all(|&v| v <= 0.0) {
+            continue;
+        }
+        let b_lo = r.f32(0x70);
+        let b_hi = r.f32(0x74);
+        let brightness = if b_hi.is_finite() && b_hi > 0.0 {
+            if b_lo.is_finite() && b_lo > 0.0 { 0.5 * (b_lo + b_hi) } else { b_hi }
+        } else if b_lo.is_finite() && b_lo > 0.0 {
+            b_lo
+        } else {
+            1.0
+        };
+        let marker = a.sid(0x08);
+        let offsets = {
+            let v = marker_local_positions(cache, object, marker, scale);
+            if v.is_empty() { vec![[0.0, 0.0, 0.0]] } else { v }
+        };
+        for offset in offsets {
+            out.push(json!({
+                "tag_path": ligh.name(),
+                "marker": marker,
+                "offset": offset,
+                "radius": radius,
+                "cutoff_distance": if cutoff.is_finite() && cutoff > 0.0 { cutoff } else { radius },
+                "color_rgb": color,
+                "intensity": brightness,
+                "h2": {
+                    "flags": r.u32(0x00),
+                    "type": ltype,
+                    "fov_rad": r.f32(0x28),
+                    "falloff_distance": r.f32(0x2C),
+                },
+            }));
+        }
+    }
+    out
+}
+
+/// A placed object's animation graph: object +0x34 (`hlmt`), whose `jmad` ref
+/// sits at +0x10.
+fn object_jmad<'a>(cache: &'a Cache, object: &Tag<'a>) -> Option<Tag<'a>> {
+    let hlmt = object.root.tagref(0x34).and_then(|r| cache.follow(r))?;
+    hlmt.root.tagref(0x10).and_then(|r| cache.follow(r))
 }
 
 /// A placed object's render model: object +0x34 the model (`hlmt`), whose
@@ -1315,40 +1467,64 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
     let mut summary = Summary::default();
     let scnr = cache.scenario()?;
     let bsps = scnr.root.block(0x210, 0x44);
-    if bsps.count > 1 {
-        summary.notes.push(format!("{} structure BSPs; only BSP 0 is staged", bsps.count));
+    if bsps.count == 0 {
+        return Err(Error::Format("the scenario has no structure BSP".into()));
     }
-    let first = bsps.get(0).ok_or_else(|| Error::Format("the scenario has no structure BSP".into()))?;
-    let sbsp = first
-        .tagref(0x10)
-        .and_then(|r| cache.follow(r))
-        .ok_or_else(|| Error::Format("structure BSP 0 has no sbsp data".into()))?;
-
-    let mut notes = Vec::new();
-    let materials = collision_materials(cache, &sbsp, &mut notes);
-    summary.notes.extend(notes);
-    let structure = sbsp.root.block(0x14, 0x40).get(0).ok_or_else(|| Error::Format("the sbsp has no collision BSP".into()))?;
-    let mut col = collision::read(structure);
-    summary.bsp_surfaces = col.surfaces.len();
-    add_instances(&sbsp, &mut col, &mut summary);
-    let collision_info = write_collision(dir, &sbsp, &col, materials, &summary)?;
 
     let mut renderer = Renderer::new(cache, dir);
-    let render = renderer.bsp(&sbsp, first)?;
-    let mut sounds = Sounds::new(cache, &dir.join("sounds_out"));
-    let mut placement = placements(cache, &scnr, dir, &mut summary, &mut renderer, &mut sounds)?;
-    let decorators = decorator_entries(cache, &scnr, &sbsp, &mut renderer, &mut summary)?;
-    if let Some(list) = placement["entries"].as_array_mut() {
-        list.extend(decorators);
+    let mut bsp_entries = Vec::with_capacity(bsps.count);
+    let mut all_sbsps = Vec::with_capacity(bsps.count);
+    for bsp_idx in 0..bsps.count {
+        let entry = bsps.get(bsp_idx).ok_or_else(|| Error::Format("missing BSP entry".into()))?;
+        let sbsp = entry
+            .tagref(0x10)
+            .and_then(|r| cache.follow(r))
+            .ok_or_else(|| Error::Format(format!("structure BSP {bsp_idx} has no sbsp data")))?;
+        let mut notes = Vec::new();
+        let materials = collision_materials(cache, &sbsp, &mut notes);
+        summary.notes.extend(notes);
+        let mut col = sbsp
+            .root
+            .block(0x14, 0x40)
+            .get(0)
+            .map(collision::read)
+            .unwrap_or_default();
+        summary.bsp_surfaces += col.surfaces.len();
+        let mut bsp_summary = Summary::default();
+        add_instances(&sbsp, &mut col, &mut bsp_summary);
+        summary.instances += bsp_summary.instances;
+        summary.instance_surfaces += bsp_summary.instance_surfaces;
+        let collision_info = write_collision(dir, bsp_idx, &sbsp, &col, materials, &bsp_summary)?;
+        let render = renderer.bsp_indexed(bsp_idx, &sbsp, entry)?;
+        let mut bsp = json!({
+            "index": bsp_idx,
+            "tag_path": sbsp.name(),
+            "gltf": format!("bsp/bsp_{bsp_idx}.gltf"),
+        });
+        for (k, v) in render.as_object().into_iter().flatten().chain(collision_info.as_object().into_iter().flatten()) {
+            bsp[k] = v.clone();
+        }
+        bsp_entries.push(bsp);
+        all_sbsps.push(sbsp);
     }
-    sounds.scenario(&scnr, &sbsp);
+
+    let primary_sbsp = &all_sbsps[0];
+    let mut sounds = Sounds::new(cache, &dir.join("sounds_out"));
+    let (mut placement, anim_graphs) = placements(cache, &scnr, dir, &mut summary, &mut renderer, &mut sounds)?;
+    for sbsp in &all_sbsps {
+        let decorators = decorator_entries(cache, &scnr, sbsp, &mut renderer, &mut summary)?;
+        if let Some(list) = placement["entries"].as_array_mut() {
+            list.extend(decorators);
+        }
+    }
+    sounds.scenario(&scnr, primary_sbsp);
     let (staged, notes) = sounds.finish()?;
     summary.notes.extend(notes);
     if staged > 0 {
         summary.notes.push(format!("{staged} sound(s) -> sounds_out/sounds.json"));
     }
     write_json(&dir.join("placement.json"), &placement)?;
-    let fog = planar_fog(cache, &scnr, &sbsp, &mut summary.notes);
+    let fog = planar_fog(cache, &scnr, primary_sbsp, &mut summary.notes);
     if let Some(fog) = fog {
         write_json(&dir.join("fog.json"), &fog)?;
     }
@@ -1357,13 +1533,24 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
     let mut seen = std::collections::BTreeSet::new();
     summary.notes.retain(|n| seen.insert(n.clone()));
 
-    let mut bsp = json!({
-        "tag_path": sbsp.name(),
-        "gltf": "bsp/bsp_0.gltf",
-    });
-    for (k, v) in render.as_object().into_iter().flatten().chain(collision_info.as_object().into_iter().flatten()) {
-        bsp[k] = v.clone();
-    }
+    let decoded_sets = if bsps.count > 1 {
+        let sets: Vec<Value> = (0..bsps.count)
+            .map(|i| {
+                let mask = 1u64 << i.min(62);
+                json!({
+                    "index": i,
+                    "name": if i == 0 { "default".to_string() } else { format!("bsp_{i}") },
+                    "bsp_mask": mask,
+                    "bsp_indices": [i],
+                    "design_mask": 0,
+                })
+            })
+            .collect();
+        Some((sets, 0usize, Vec::new()))
+    } else {
+        None
+    };
+    let (zone_sets, world_bounds) = crate::ir::legacy::build_zone_sets_and_world_bounds(&bsp_entries, decoded_sets);
     let counts: serde_json::Map<String, Value> = summary.placements.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
     let manifest = json!({
         "generator": concat!("mjolnir cache stage (blam-cache ", env!("CARGO_PKG_VERSION"), ")"),
@@ -1381,9 +1568,10 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
             "yaw_ue_deg": "-degrees(yaw_halo)",
             "halo_wu_to_blam_wu": "identity",
         },
-        "world_bounds": bsp["world_bounds"].clone(),
-        "bsps": [bsp],
+        "world_bounds": world_bounds,
+        "bsps": bsp_entries,
         "models": models,
+        "animation_graphs": anim_graphs,
         "placements": {
             "counts": counts,
             "player_starts": placement["player_starts"].as_array().map(|a| a.len()).unwrap_or(0),
@@ -1393,6 +1581,13 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
         "notes": summary.notes,
     });
     write_json(&dir.join("manifest.json"), &manifest)?;
+    crate::ir::legacy::write_wave3_sidecars(
+        dir,
+        crate::h2::script::extract(cache).as_ref(),
+        crate::h2::scenario_ai::extract(cache).as_ref(),
+        crate::h2::cinematic::extract(cache).as_ref(),
+        Some(&zone_sets),
+    )?;
     crate::ir::write_stage_ir(dir)?;
     Ok(summary)
 }

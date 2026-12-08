@@ -168,6 +168,7 @@
   "repoOnly": {
     "credits.md": "maintainer process",
     "forge_pack_validation.md": "evidence log",
+    "full_parity_roadmap.md": "engineering gap inventory and parallel subagent execution plan",
     "h2_lifts_release.md": "release log",
     "host_game_settings.md": "plan; cites sources we keep out of the site",
     "lua_native_audit.md": "internal audit",

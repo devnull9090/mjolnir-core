@@ -1,10 +1,24 @@
 //! MCC Halo: Reach cache file reader, DEFLATE `play`/`zone` resource engine,
 //! shader/material parser, bitmap decoder, and scenario/BSP inspector.
 
+pub mod atmosphere;
 pub mod bitmap;
 pub mod cache;
+pub mod cinematic;
+pub mod collision;
+pub mod decorator;
+pub mod device;
+pub mod effect;
+pub mod geometry;
+pub mod model;
+pub mod phantom;
+pub mod props;
 pub mod scenario;
+pub mod scenario_ai;
+pub mod script;
 pub mod shader;
+pub mod sound;
+pub mod stage;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -124,8 +138,20 @@ impl<'a> RStruct<'a> {
         u16::from_le_bytes(self.fixed(off))
     }
 
+    pub fn i16(&self, off: usize) -> i16 {
+        i16::from_le_bytes(self.fixed(off))
+    }
+
     pub fn u32(&self, off: usize) -> u32 {
         u32::from_le_bytes(self.fixed(off))
+    }
+
+    pub fn f32(&self, off: usize) -> f32 {
+        f32::from_le_bytes(self.fixed(off))
+    }
+
+    pub fn vec3(&self, off: usize) -> [f32; 3] {
+        [self.f32(off), self.f32(off + 4), self.f32(off + 8)]
     }
 
     pub fn pointer(&self, off: usize) -> Option<Self> {
@@ -306,6 +332,24 @@ impl Cache {
         let arc = Arc::new(inflated);
         self.cache_page(index, Arc::clone(&arc));
         Ok(arc)
+    }
+
+    /// Open `zone` resource `index` control data only (zero page I/O or DEFLATE).
+    pub fn resource_control(&self, index: usize) -> Result<ResourceView, Error> {
+        let r = self
+            .map
+            .resources
+            .get(index)
+            .ok_or_else(|| Error::Format(format!("Reach resource {index} out of range")))?;
+        let control = self.map.control(r).to_vec();
+        Ok(ResourceView {
+            control,
+            primary: None,
+            secondary: None,
+            fixups: r.fixups.iter().copied().collect(),
+            root: r.root,
+            interops: r.interops.clone(),
+        })
     }
 
     /// Open `zone` resource `index` (control data + primary/secondary page slices).

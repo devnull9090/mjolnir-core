@@ -373,6 +373,34 @@ pub fn validate_ir(ir: &StagedLevelIr) -> ValidationReport {
         }
     }
 
+    for (key, mat) in &ir.materials {
+        if let Some(xform) = mat.lightmap_uv_xform {
+            if !xform.iter().all(|v| v.is_finite()) {
+                report.push(
+                    Severity::Error,
+                    "MATERIAL_NON_FINITE",
+                    format!("materials.{key}.lightmap_uv_xform"),
+                    "lightmap_uv_xform must contain finite floats",
+                );
+            }
+        }
+        if let Some(ref rgh) = mat.classic.reach_glass_holo {
+            if !rgh.tint.iter().all(|v| v.is_finite())
+                || !rgh.refraction_scale.is_finite()
+                || !rgh.fresnel_power.is_finite()
+                || !rgh.scanline_speed.is_finite()
+                || !rgh.emissive_intensity.is_finite()
+            {
+                report.push(
+                    Severity::Error,
+                    "MATERIAL_NON_FINITE",
+                    format!("materials.{key}.classic.reach_glass_holo"),
+                    "reach_glass_holo scalar/tint fields must be finite",
+                );
+            }
+        }
+    }
+
     report
 }
 
@@ -423,6 +451,11 @@ fn collect_material_textures(ir: &StagedLevelIr) -> BTreeSet<String> {
                 files.insert(r.clone());
             }
             for f in &w.reflection_faces {
+                files.insert(f.clone());
+            }
+        }
+        if let Some(ref rgh) = c.reach_glass_holo {
+            for f in [&rgh.overlay_map, &rgh.mask_map].into_iter().flatten() {
                 files.insert(f.clone());
             }
         }
@@ -584,4 +617,88 @@ pub fn validate_staging_dir(dir: &Path) -> ValidationReport {
     }
 
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use crate::ir::games::EngineProfile;
+
+    #[test]
+    fn wave0_optional_ir_fields_preserve_v1_roundtrip_and_validate_finiteness() {
+        let profile = EngineProfile::HaloReachMcc;
+        let ir = StagedLevelIr {
+            schema_version: IR_SCHEMA_VERSION,
+            generator: "test".to_string(),
+            profile,
+            capabilities: profile.capabilities(),
+            render_target: crate::ir::RenderTargetMode::ClassicFaithful,
+            map_name: "sword_base".to_string(),
+            scenario: Some("levels\\solo\\m20\\20_sword_slayer".to_string()),
+            map_type: "Multiplayer".to_string(),
+            coordinate_contract: CoordinateContract::canonical(),
+            world_bounds: None,
+            bsps: vec![crate::ir::BspIr {
+                index: 0,
+                tag_path: "levels\\solo\\m20\\20_sword_slayer".to_string(),
+                gltf: "scene.gltf".to_string(),
+                collision_bin: None,
+                collision_json: None,
+                collision_layout: None,
+                collision_materials: Vec::new(),
+                bsp_surfaces: 10,
+                instance_surfaces: 0,
+                world_bounds: None,
+                lightmap_pages: Vec::new(),
+                split_required_16bit: false,
+                clusters: Vec::new(),
+                breakable_surface_count: 0,
+                has_pathfinding_data: false,
+            }],
+            models: Vec::new(),
+            materials: BTreeMap::new(),
+            lighting: crate::ir::LightingIr {
+                encoding: crate::ir::LightmapEncoding::None,
+                sky: None,
+                fog: None,
+                lumen: crate::ir::LumenBridgeHints {
+                    recommended_skylight_cubemap: None,
+                    sun_direction_available: false,
+                    supports_lumen_cells: true,
+                    supports_shadow_shell: true,
+                    exposure_ev_offset: None,
+                },
+                atmosphere_ext: None,
+            },
+            pcg_decorators: Vec::new(),
+            decals: crate::ir::DecalSummaryIr::default(),
+            animations: crate::ir::AnimationAndDeviceIr::default(),
+            placements: crate::ir::PlacementSummaryIr::default(),
+            audio: crate::ir::AudioSummaryIr::default(),
+            physics: crate::ir::PhysicsHintIr::default(),
+            lumen_lights: Vec::new(),
+            animation_clips: Vec::new(),
+            trigger_volumes: Vec::new(),
+            surface_materials: Vec::new(),
+            soft_ceilings: Vec::new(),
+            mp_object_filters: Vec::new(),
+            animation_node_maps: Vec::new(),
+            ai_squads: Vec::new(),
+            vfx_emitters: Vec::new(),
+            zone_sets: Vec::new(),
+            scripts: None,
+            cinematics: None,
+            notes: Vec::new(),
+        };
+        let v1_json = serde_json::to_string(&ir).expect("serialize");
+        assert!(!v1_json.contains("surface_materials"));
+        assert!(!v1_json.contains("ai_squads"));
+        assert!(!v1_json.contains("zone_sets"));
+        assert!(!v1_json.contains("\"scripts\""));
+        assert!(!v1_json.contains("\"cinematics\""));
+        let decoded: StagedLevelIr = serde_json::from_str(&v1_json).expect("deserialize v1");
+        assert_eq!(decoded, ir);
+        assert!(validate_ir(&decoded).is_ok(true));
+    }
 }

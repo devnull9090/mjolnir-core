@@ -92,8 +92,8 @@ fn main() {
         // only genuine encoding disagreements show.
         let mut surfaces = packed.surfaces.clone();
         for (i, s) in surfaces.chunks_exact_mut(14).enumerate() {
-            s[6..8].copy_from_slice(&extras.breakable_set[i].to_le_bytes());
-            s[8..10].copy_from_slice(&extras.breakable[i].to_le_bytes());
+            s[6..8].copy_from_slice(&extras.breakable[i].to_le_bytes());
+            s[8..10].copy_from_slice(&extras.breakable_set[i].to_le_bytes());
             let flags = u16::from_le_bytes([s[10], s[11]]) | extras.high_flags[i];
             s[10..12].copy_from_slice(&flags.to_le_bytes());
             s[12] = extras.best_plane_vertex[i];

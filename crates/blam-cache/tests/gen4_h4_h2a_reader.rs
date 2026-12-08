@@ -196,7 +196,7 @@ fn build_synthetic_gen4(game_byte: u8, zip_bomb: bool, huge_uncompressed: bool, 
     put_u32(
         &mut img,
         pages_off + 0x10,
-        if huge_uncompressed { 512 * 1024 * 1024 } else { 16 },
+        if huge_uncompressed { 1024 * 1024 * 1024 } else { 16 },
     );
     // Segment 0 (0x18 B): primary=None(-1), secondary=None(-1), tertiary=page 0 @ offset 0
     put_u32(&mut img, segs_off, u32::MAX);
@@ -342,10 +342,10 @@ fn gen4_extra_dxgi_decoders_r8g8_snorm_normal_z_and_rgba_snorm() {
     assert_eq!(&img.rgba[0..4], &[128, 128, 255, 255]);
     assert_eq!(&img.rgba[4..8], &[255, 128, 128, 255]);
 
-    // DXGI 49 (R8G8_UNORM)
+    // DXGI 49 (R8G8_UNORM -> Blam A8Y8 luminance-alpha `[y, y, y, a]`, matching h3 & Reach)
     let raw_rg_unorm: [u8; 2] = [64, 192];
     let img2 = bitmap::decode_dxgi(&raw_rg_unorm, 1, 1, 49).expect("decode R8G8_UNORM");
-    assert_eq!(img2.rgba, vec![64, 192, 0, 255]);
+    assert_eq!(img2.rgba, vec![64, 64, 64, 192]);
 
     // DXGI 31 (R8G8B8A8_SNORM): (-128 -> -1.0 -> 0, 0 -> 128, 127 -> 255, 0 -> 128)
     let raw_rgba_snorm: [u8; 4] = [0x80, 0, 127, 0];
@@ -649,5 +649,122 @@ fn live_mcc_halo4_and_h2a_mp_maps_parse_and_decode_tertiary_bitmaps() {
             "expected to decode at least 3 live tertiary bitmaps from {}",
             map_path.display()
         );
+    }
+}
+
+/// Optional live MCC test: verifies Halo 4 and H2A MP pushing phantoms (`lifts`,
+/// including `bloc` crates), trigger volumes (`is_kill`/`is_safe`), soft ceilings
+/// (`sddt`), and full staging (`placement.json` + `stage_ir.json`).
+#[test]
+fn optional_live_gen4_mcc_extracts_lifts_trigger_volumes_and_soft_ceilings() {
+    let Some(mcc) = find_mcc_dir() else {
+        return;
+    };
+    let targets = [
+        (
+            Game::Halo4,
+            mcc.join("halo4").join("maps").join("z11_valhalla.map"),
+            true,
+        ),
+        (
+            Game::Halo2Anniversary,
+            mcc.join("groundhog").join("maps").join("ca_ascension.map"),
+            false,
+        ),
+        (
+            Game::Halo2Anniversary,
+            mcc.join("groundhog").join("maps").join("ca_lockout.map"),
+            true,
+        ),
+    ];
+
+    for (expected_game, map_path, stage_check) in targets {
+        if !map_path.is_file() {
+            continue;
+        }
+        let mut cache = Cache::open(&map_path, None).expect("open Gen 4 MCC map");
+        assert_eq!(cache.map.game, expected_game);
+
+        let tvs = scenario::extract_trigger_volumes(&cache.map);
+        assert!(
+            !tvs.is_empty(),
+            "{}: expected trigger volumes",
+            map_path.display()
+        );
+        for tv in &tvs {
+            assert!(!tv.name.is_empty());
+            assert!(
+                tv.position.iter().all(|v| v.is_finite())
+                    && tv.extents.iter().all(|v| v.is_finite())
+                    && tv.forward.iter().all(|v| v.is_finite())
+                    && tv.up.iter().all(|v| v.is_finite())
+            );
+        }
+
+        let scs = scenario::extract_soft_ceilings(&cache.map);
+        assert!(
+            !scs.is_empty(),
+            "{}: expected soft ceilings",
+            map_path.display()
+        );
+        for sc in &scs {
+            assert!(sc.plane_count > 0 && sc.plane_count == sc.planes.len());
+        }
+
+        let lift_count: usize = cache
+            .map
+            .tags
+            .iter()
+            .filter(|t| {
+                matches!(t.group.name().as_str(), "scen" | "bloc" | "eqip" | "mach")
+                    && t.offset.is_some()
+            })
+            .map(|t| blam_cache::h4::phantom::lifts(&cache.map, t.datum).len())
+            .sum();
+        assert!(
+            lift_count > 0,
+            "{}: expected pushing physics phantoms",
+            map_path.display()
+        );
+
+        if stage_check {
+            let slug = map_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("gen4");
+            let out_dir = std::env::temp_dir().join(format!("blam_cache_live_gen4_{slug}_lifts"));
+            let _ = std::fs::remove_dir_all(&out_dir);
+            blam_cache::h4::stage::stage(&mut cache, &out_dir).expect("stage Gen 4 map");
+
+            let placement_text = std::fs::read_to_string(out_dir.join("placement.json")).unwrap();
+            let placement: serde_json::Value = serde_json::from_str(&placement_text).unwrap();
+            let lifts = placement["lifts"].as_array().expect("lifts array");
+            assert!(
+                !lifts.is_empty(),
+                "{slug}: expected staged lifts (including bloc crates)"
+            );
+            for l in lifts {
+                assert!(!l["asset"].as_str().unwrap_or("").is_empty());
+                for ph in l["phantoms"].as_array().unwrap() {
+                    let f = &ph["forward"];
+                    let len = (f[0].as_f64().unwrap().powi(2)
+                        + f[1].as_f64().unwrap().powi(2)
+                        + f[2].as_f64().unwrap().powi(2))
+                    .sqrt();
+                    assert!(
+                        (0.99..=1.01).contains(&len),
+                        "{slug}: phantom forward must be unit length, got {len}"
+                    );
+                }
+            }
+            assert!(!placement["trigger_volumes"].as_array().unwrap().is_empty());
+            assert!(!placement["soft_ceilings"].as_array().unwrap().is_empty());
+
+            let ir = blam_cache::ir::from_legacy_staging(&out_dir).unwrap();
+            assert!(ir.placements.lifts_count > 0);
+            assert!(!ir.trigger_volumes.is_empty());
+            assert!(!ir.soft_ceilings.is_empty());
+            let _ = std::fs::remove_dir_all(&out_dir);
+        }
     }
 }

@@ -480,6 +480,17 @@ impl CacheFile {
         self.by_owner.get(&owner_datum).map(Vec::as_slice).unwrap_or(&[])
     }
 
+    /// Find the first resource owned by `owner_datum` whose `zone` type name equals `kind_name`.
+    pub fn resource_of(&self, owner_datum: u32, kind_name: &str) -> Option<usize> {
+        self.resources_of(owner_datum).iter().copied().find(|&ri| {
+            self.resources
+                .get(ri)
+                .and_then(|r| r.kind)
+                .and_then(|k| self.resource_types.get(k))
+                .is_some_and(|name| name == kind_name)
+        })
+    }
+
     /// Control-data slice for resource `index`, as stored inside `zone + 0x154`.
     pub fn resource_control(&self, index: usize) -> Option<&[u8]> {
         let res = self.resources.get(index)?;

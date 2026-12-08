@@ -121,11 +121,106 @@ impl SkyLight {
             (e / std::f32::consts::PI).max(0.0)
         })
     }
+
+    /// Bake a linear RGBA8 6-face sky environment cubemap (D3D/UE face order:
+    /// +X, -X, +Y, -Y, +Z, -Z, with UE +Z up and UE +Y = -Halo Y, matching
+    /// Unreal Engine's `CopyCubemapToCubeFaceColorPS`) from the sky's 200
+    /// directional samples.
+    ///
+    /// Normalised to the upper-hemisphere peak channel so linear RGB fits
+    /// cleanly in `[0, 1]` without clipping zenith blue or horizon warmth.
+    /// Returns `(faces_rgba, upper_mean_rgb, upper_mean_luma)` where the mean
+    /// is cosine-weighted over the upper hemisphere in the encoded `[0, 1]`
+    /// cube space so `SkyLight` intensity can match the level's lightmap
+    /// probes 1:1.
+    pub fn bake_ue_env_cubemap(&self, size: usize) -> ([Vec<u8>; 6], [f32; 3], f32) {
+        let n = size.max(4);
+        let ue_dir = |face: usize, u: f32, v: f32| -> [f32; 3] {
+            match face {
+                0 => [1.0, -v, -u],
+                1 => [-1.0, -v, u],
+                2 => [u, 1.0, v],
+                3 => [u, -1.0, -v],
+                4 => [u, -v, 1.0],
+                _ => [-u, -v, -1.0],
+            }
+        };
+        let mut raw: [Vec<[f32; 3]>; 6] = std::array::from_fn(|_| Vec::with_capacity(n * n));
+        let mut peak = 0.0f32;
+        for face in 0..6 {
+            for py in 0..n {
+                let v = (py as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                for px in 0..n {
+                    let u = (px as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                    let c = ue_dir(face, u, v);
+                    // UE world (x, y, z) -> Halo (x, -y, z).
+                    let rad = self.radiance([c[0], -c[1], c[2]]).map(|x| x.max(0.0));
+                    if c[2] >= 0.0 {
+                        peak = peak.max(rad[0]).max(rad[1]).max(rad[2]);
+                    }
+                    raw[face].push(rad);
+                }
+            }
+        }
+        let scale = if peak > 1e-6 { 1.0 / peak } else { 1.0 };
+        let mut cos_sum = [0.0f64; 3];
+        let mut cos_w = 0.0f64;
+        let faces: [Vec<u8>; 6] = std::array::from_fn(|face| {
+            let mut rgba = Vec::with_capacity(n * n * 4);
+            for (idx, rad) in raw[face].iter().enumerate() {
+                let px = idx % n;
+                let py = idx / n;
+                let u = (px as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                let v = (py as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                let c = ue_dir(face, u, v);
+                let enc = rad.map(|x| (x * scale).clamp(0.0, 1.0));
+                if c[2] > 0.0 {
+                    let r2 = (1.0 + u * u + v * v) as f64;
+                    let len = r2.sqrt();
+                    let dw = 1.0 / (r2 * len);
+                    let w = dw * (c[2] as f64 / len);
+                    for ch in 0..3 {
+                        cos_sum[ch] += enc[ch] as f64 * w;
+                    }
+                    cos_w += w;
+                }
+                for ch in 0..3 {
+                    rgba.push((enc[ch] * 255.0).round() as u8);
+                }
+                rgba.push(255);
+            }
+            rgba
+        });
+        let upper_mean = if cos_w > 1e-9 {
+            [0, 1, 2].map(|ch| (cos_sum[ch] / cos_w) as f32)
+        } else {
+            [1.0; 3]
+        };
+        let upper_luma = luma(upper_mean).max(1e-4);
+        (faces, upper_mean, upper_luma)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bake_ue_env_cubemap_preserves_zenith_on_plus_z_face() {
+        let light = SkyLight {
+            samples: vec![
+                ([0.0, 0.0, 1.0], [0.2, 0.4, 0.8]),
+                ([1.0, 0.0, 0.05], [0.5, 0.45, 0.45]),
+            ],
+            sh: [[0.0; 9]; 3],
+        };
+        let (faces, mean, luma) = light.bake_ue_env_cubemap(8);
+        assert_eq!(faces[4].len(), 8 * 8 * 4);
+        // Face 4 is +Z (zenith): blue channel should exceed red channel.
+        let center = (4 * 8 + 4) * 4;
+        assert!(faces[4][center + 2] > faces[4][center], "expected blue zenith on +Z face: {:?}", &faces[4][center..center + 4]);
+        assert!(luma > 0.1 && luma <= 1.01, "unexpected luma {luma}, mean={mean:?}");
+    }
 
     #[test]
     fn lit_matches_the_constant_term_for_a_uniform_probe() {

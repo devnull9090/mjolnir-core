@@ -3,7 +3,7 @@
 //! AI actor placement & behavior masks, Forge editor requests & replication,
 //! Saved Film playback gates, director/camera modes, and HaloScript threads.
 
-use crate::ai::{AiBehaviorMask, AI_ACTOR_MAX_COUNT};
+use crate::ai::{AiBehaviorMask, AI_ACTOR_MAX_COUNT, AI_SQUAD_MAX_COUNT};
 use crate::audio_fx::{should_replicate_sound_impulse, RumbleState, SoundEventKind};
 use crate::camera::{CameraMode, DirectorMode};
 use crate::chud::{
@@ -17,7 +17,8 @@ use crate::combat::{
 };
 use crate::geometry::{
     CinematicState, CollisionWorld, DeviceGroupTable, DeviceState, KillVolumeBitset,
-    SoftCeilingBitset, TriggerVolume,
+    MachineMotionState, PhantomLiftZone, SoftCeilingBarrier, SoftCeilingBitset, SoftCeilingKind,
+    TriggerVolume,
 };
 use crate::haloscript::{
     parse_shell_determinism_prefix, HsExternHost, HsScriptType, HsStepOutcome, HsValue, HsVm,
@@ -85,8 +86,10 @@ pub struct SimObject {
     pub vehicle_throttle: f32,
     pub vehicle_steer: f32,
     pub device_state: Option<DeviceState>,
+    pub machine_motion: Option<MachineMotionState>,
     pub weapon: Option<WeaponSlotState>,
     pub equipment: Option<EquipmentLoadout>,
+    pub mass: f32,
     pub bounding_radius: f32,
     pub damageable: bool,
     pub forge_properties: ForgeObjectProperties,
@@ -126,8 +129,10 @@ impl SimObject {
                 ObjectClass::Terminal | ObjectClass::Machine | ObjectClass::Control
             )
             .then(DeviceState::default),
+            machine_motion: None,
             weapon: None,
             equipment: None,
+            mass: 1.0,
             bounding_radius: match class {
                 ObjectClass::Vehicle => 2.0,
                 ObjectClass::Giant => 5.0,
@@ -190,6 +195,64 @@ pub struct SimActor {
     pub uses_havok_proxy: bool,
 }
 
+/// Staged AI squad datum inside `SimulationWorld::squads` (`"squad"`, max 512).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SimSquad {
+    pub name: String,
+    pub cell_count: usize,
+    pub initial_count: usize,
+    pub spawned_actors: usize,
+    pub team: i8,
+    pub zone: Option<String>,
+}
+
+/// Blam engine generation/title being simulated by [`SimulationWorld`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum SimEngineProfile {
+    #[default]
+    CampaignEvolved = 0,
+    Halo1Classic = 1,
+    Halo1Mcc = 2,
+    Halo2Classic = 3,
+    Halo2Mcc = 4,
+    Halo3Mcc = 5,
+    Halo3OdstMcc = 6,
+    HaloReachMcc = 7,
+    Halo4Mcc = 8,
+    Halo2AnniversaryMcc = 9,
+}
+
+impl SimEngineProfile {
+    /// Canonical slug matching `blam_cache::ir::EngineProfile::source_slug`.
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::CampaignEvolved => "campaign_evolved",
+            Self::Halo1Classic => "halo1_classic",
+            Self::Halo1Mcc => "halo1_mcc",
+            Self::Halo2Classic => "halo2_classic",
+            Self::Halo2Mcc => "halo2_mcc",
+            Self::Halo3Mcc => "halo3_mcc",
+            Self::Halo3OdstMcc => "halo3odst_mcc",
+            Self::HaloReachMcc => "haloreach_mcc",
+            Self::Halo4Mcc => "halo4_mcc",
+            Self::Halo2AnniversaryMcc => "halo2a_mcc",
+        }
+    }
+}
+
+/// Simulation-relevant capability flags tracked per engine profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SimEngineCapabilities {
+    pub supports_multi_bsp: bool,
+    pub supports_instanced_geometry: bool,
+    pub supports_decorators: bool,
+    pub supports_jmad_codecs: bool,
+    pub supports_play_zone_resources: bool,
+    pub supports_phantom_lifts: bool,
+    pub supports_soft_ceilings: bool,
+}
+
 /// Execution state of a deterministic HaloScript thread (`"det hs thread"`, max 320).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HsThreadState {
@@ -221,6 +284,8 @@ pub struct DamageOutcome {
 #[derive(Debug)]
 pub struct SimulationWorld {
     pub tick: u32,
+    pub engine_profile: SimEngineProfile,
+    pub engine_capabilities: SimEngineCapabilities,
     pub game_mode: GameOptionsMode,
     pub survival_active: bool,
     /// `game_options + 0x11` (`5` = networked host).
@@ -228,6 +293,7 @@ pub struct SimulationWorld {
     pub objects: DataArray<SimObject>,
     pub players: DataArray<SimPlayer>,
     pub actors: DataArray<SimActor>,
+    pub squads: DataArray<SimSquad>,
     pub hs_threads: DataArray<HsScriptThread>,
     pub physics: PhysicsConstants,
     pub rumble: RumbleState,
@@ -241,8 +307,11 @@ pub struct SimulationWorld {
     pub havok_proxies_in_use: usize,
     pub stock_ai_gate_patched: bool,
     pub trigger_volumes: Vec<TriggerVolume>,
+    pub safe_volume_indices: Vec<usize>,
     pub kill_volumes: KillVolumeBitset,
     pub soft_ceilings: SoftCeilingBitset,
+    pub soft_ceiling_barriers: Vec<SoftCeilingBarrier>,
+    pub lift_zones: Vec<PhantomLiftZone>,
     pub device_groups: DeviceGroupTable,
     pub cinematic: CinematicState,
     pub collision: CollisionWorld,
@@ -257,12 +326,15 @@ impl SimulationWorld {
     pub fn new(game_mode: GameOptionsMode, lcg_seed: u32) -> Self {
         Self {
             tick: 0,
+            engine_profile: SimEngineProfile::default(),
+            engine_capabilities: SimEngineCapabilities::default(),
             game_mode,
             survival_active: matches!(game_mode, GameOptionsMode::Survival),
             network_protocol: 5,
             objects: DataArray::new("object", 2048),
             players: DataArray::new("players", 16),
             actors: DataArray::new("actor", AI_ACTOR_MAX_COUNT),
+            squads: DataArray::new("squad", AI_SQUAD_MAX_COUNT),
             hs_threads: DataArray::new("det hs thread", DET_HS_THREAD_MAX),
             physics: PhysicsConstants::default(),
             rumble: RumbleState::default(),
@@ -287,8 +359,11 @@ impl SimulationWorld {
             havok_proxies_in_use: 0,
             stock_ai_gate_patched: false,
             trigger_volumes: Vec::new(),
+            safe_volume_indices: Vec::new(),
             kill_volumes: KillVolumeBitset::default(),
             soft_ceilings: SoftCeilingBitset::default(),
+            soft_ceiling_barriers: Vec::new(),
+            lift_zones: Vec::new(),
             device_groups: DeviceGroupTable::default(),
             cinematic: CinematicState::default(),
             collision: CollisionWorld::default(),
@@ -296,6 +371,20 @@ impl SimulationWorld {
             pending_stopped_cinematic_scenes: Vec::new(),
             next_map_variant_slot: 0,
         }
+    }
+
+    /// Registers a staged AI squad inside `"squad"` (`TLS+0x058`, max 512).
+    pub fn register_squad(&mut self, squad: SimSquad) -> Option<DatumHandle> {
+        self.squads.allocate(squad)
+    }
+
+    /// Returns `true` when `point` lies inside any trigger volume marked `is_safe`.
+    pub fn is_point_in_safe_volume(&self, point: [f32; 3]) -> bool {
+        self.safe_volume_indices.iter().any(|&idx| {
+            self.trigger_volumes
+                .get(idx)
+                .is_some_and(|tv| tv.contains_point(point))
+        })
     }
 
     /// Spawns a world object into `"object"` (`TLS+0x20`).
@@ -1095,11 +1184,21 @@ impl SimulationWorld {
                 mvm.step_role(MegaloTriggerRole::MainTick, SIM_TICK_DT, &mut bridge);
             }
 
-            // 3. Step weapons, equipment, powered devices + integrate 60 Hz physics + shield recharge
+            // 3. Step weapons, equipment, powered/automatic devices, turning machines,
+            //    lift phantom zones, 60 Hz physics + soft ceilings + shield recharge
             let g = self.physics.gravity;
             let vf = self.physics.velocity_frame;
+            let unit_positions: Vec<[f32; 3]> = self
+                .objects
+                .iter()
+                .filter(|(_, o)| o.alive && o.class.is_unit())
+                .map(|(_, o)| o.position)
+                .collect();
             let device_groups_ref = &self.device_groups;
             let collision_ref = &self.collision;
+            let lift_zones_ref = &self.lift_zones;
+            let soft_ceilings_ref = &self.soft_ceilings;
+            let soft_barriers_ref = &self.soft_ceiling_barriers;
             for (_, obj) in self.objects.iter_mut() {
                 let mut thrust_z = 0.0f32;
                 if obj.alive {
@@ -1112,9 +1211,38 @@ impl SimulationWorld {
                     }
                 }
                 if let Some(dev) = obj.device_state.as_mut() {
+                    if dev.operates_automatically
+                        && dev.position_group.is_none()
+                        && dev.automatic_radius.is_finite()
+                        && dev.automatic_radius > 0.0
+                    {
+                        let r_sq = dev.automatic_radius * dev.automatic_radius;
+                        let triggered = unit_positions.iter().any(|up| {
+                            let dx = up[0] - obj.position[0];
+                            let dy = up[1] - obj.position[1];
+                            let dz = up[2] - obj.position[2];
+                            dx * dx + dy * dy + dz * dz <= r_sq
+                        });
+                        dev.target_position = if triggered { 1.0 } else { 0.0 };
+                    }
                     dev.step(device_groups_ref, SIM_TICK_DT);
                 }
+                if let Some(motion) = obj.machine_motion.as_mut() {
+                    let (fwd, up) = motion.step(SIM_TICK_DT);
+                    obj.forward = fwd;
+                    obj.up = up;
+                }
                 if matches!(obj.live_physics, LivePhysicsState::Normal) {
+                    let mut negate_gravity = false;
+                    if obj.alive && !lift_zones_ref.is_empty() {
+                        for lift in lift_zones_ref {
+                            if lift.contains_point(obj.position) {
+                                negate_gravity |= lift.negates_gravity;
+                                obj.velocity = lift.apply_forces(obj.position, obj.velocity, SIM_TICK_DT);
+                            }
+                        }
+                    }
+                    let eff_g = if negate_gravity { 0.0 } else { g };
                     if let (true, Some(spec)) = (obj.alive, obj.vehicle_suspension.as_ref()) {
                         let res = step_vehicle_suspension(
                             obj.position,
@@ -1125,14 +1253,14 @@ impl SimulationWorld {
                             obj.vehicle_steer,
                             spec,
                             collision_ref,
-                            g,
+                            eff_g,
                             SIM_TICK_DT,
                         );
                         obj.position = res.position;
                         obj.forward = res.forward;
                         obj.velocity = res.velocity;
                     } else {
-                        obj.velocity[2] += (thrust_z - g) * SIM_TICK_DT;
+                        obj.velocity[2] += (thrust_z - eff_g) * SIM_TICK_DT;
                         obj.position[0] += (obj.velocity[0] + vf[0]) * SIM_TICK_DT;
                         obj.position[1] += (obj.velocity[1] + vf[1]) * SIM_TICK_DT;
                         obj.position[2] += (obj.velocity[2] + vf[2]) * SIM_TICK_DT;
@@ -1150,6 +1278,34 @@ impl SimulationWorld {
                             }
                             if grounded && obj.velocity[2] < 0.0 {
                                 obj.velocity[2] = 0.0;
+                            }
+                        }
+                    }
+                    if obj.alive && !soft_barriers_ref.is_empty() {
+                        for barrier in soft_barriers_ref {
+                            if !soft_ceilings_ref.is_enabled(barrier.index) {
+                                continue;
+                            }
+                            if matches!(
+                                barrier.kind,
+                                SoftCeilingKind::SoftCeiling | SoftCeilingKind::SlipSurface
+                            ) {
+                                if let Some((signed_dist, n)) = barrier.shallowest_penetration(obj.position) {
+                                    let vn = obj.velocity[0] * n[0]
+                                        + obj.velocity[1] * n[1]
+                                        + obj.velocity[2] * n[2];
+                                    if vn < 0.0 {
+                                        obj.velocity[0] -= n[0] * vn;
+                                        obj.velocity[1] -= n[1] * vn;
+                                        obj.velocity[2] -= n[2] * vn;
+                                    }
+                                    if barrier.kind == SoftCeilingKind::SoftCeiling && signed_dist < 0.0 {
+                                        let push = (-signed_dist).min(0.5);
+                                        obj.position[0] += n[0] * push;
+                                        obj.position[1] += n[1] * push;
+                                        obj.position[2] += n[2] * push;
+                                    }
+                                }
                             }
                         }
                     }
@@ -1308,22 +1464,29 @@ impl SimulationWorld {
                 }
             }
 
-            // 4. Step cinematic fade timer and enforce enabled kill volumes on units/creatures (`TLS+0x340`)
+            // 4. Step cinematic fade timer and enforce enabled kill volumes (`TLS+0x340`)
+            //    and `SoftKill` soft-ceiling barriers, respecting `is_safe` volumes
             self.cinematic.tick();
             let mut kill_targets: Vec<DatumHandle> = Vec::new();
             for (h, obj) in self.objects.iter() {
                 if !obj.alive || !(obj.class.is_unit() || obj.class == ObjectClass::Creature) {
                     continue;
                 }
-                for tv in &self.trigger_volumes {
-                    if let Some(kv) = tv.kill_volume_index {
-                        if self.kill_volumes.is_enabled(kv as usize)
-                            && tv.contains_point(obj.position)
-                        {
-                            kill_targets.push(h);
-                            break;
-                        }
-                    }
+                if self.is_point_in_safe_volume(obj.position) {
+                    continue;
+                }
+                let in_kill_vol = self.trigger_volumes.iter().any(|tv| {
+                    tv.kill_volume_index.is_some_and(|kv| {
+                        self.kill_volumes.is_enabled(kv as usize) && tv.contains_point(obj.position)
+                    })
+                });
+                let in_soft_kill = self.soft_ceiling_barriers.iter().any(|sc| {
+                    sc.kind == SoftCeilingKind::SoftKill
+                        && self.soft_ceilings.is_enabled(sc.index)
+                        && sc.contains_point(obj.position)
+                });
+                if in_kill_vol || in_soft_kill {
+                    kill_targets.push(h);
                 }
             }
             for h in kill_targets {
@@ -1760,6 +1923,7 @@ impl<H: BlamHost> MegaloWorldBridge for WorldMegaloBridge<'_, H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::PhantomLiftShape;
     use crate::sim_core::RecordingHost;
 
     #[test]
@@ -1873,5 +2037,85 @@ mod tests {
         world.step(&mut host);
         assert_eq!(world.tick, frozen_tick);
         assert_eq!(host.flush_count, 4);
+    }
+
+    #[test]
+    fn lifts_safe_volumes_soft_ceilings_auto_doors_and_squads_step_cleanly() {
+        let mut world = SimulationWorld::new(GameOptionsMode::Campaign, 999);
+        let mut host = RecordingHost::default();
+
+        // Safe volume protects a unit inside a SoftKill ceiling; unprotected unit dies.
+        world.trigger_volumes.push(TriggerVolume::axis_aligned_box(
+            "safe_zone",
+            [-5.0, -5.0, -5.0],
+            [10.0, 10.0, 10.0],
+        ));
+        world.safe_volume_indices.push(0);
+        world.soft_ceilings.set_enabled(0, true);
+        world.soft_ceiling_barriers.push(SoftCeilingBarrier {
+            name: "kill_all".into(),
+            index: 0,
+            kind: SoftCeilingKind::SoftKill,
+            planes: vec![[0.0, 0.0, -1.0, 100.0]],
+        });
+
+        let safe_u = world
+            .spawn_object(SimObject::new(ObjectClass::Biped, 1, [0.0, 0.0, 0.0]))
+            .unwrap();
+        let doomed_u = world
+            .spawn_object(SimObject::new(ObjectClass::Biped, 1, [20.0, 0.0, 0.0]))
+            .unwrap();
+
+        // Gravity lift pushes a crate upward
+        world.lift_zones.push(PhantomLiftZone {
+            name: "grav_lift".into(),
+            shape: PhantomLiftShape::Pill {
+                a: [0.0, 10.0, 0.0],
+                b: [0.0, 10.0, 5.0],
+                radius: 2.0,
+            },
+            bounds: [0.0, 10.0, 2.5, 4.5],
+            origin: [0.0, 10.0, 0.0],
+            forward: [0.0, 0.0, 1.0],
+            center: [0.0, 0.0],
+            axis: [0.0, 0.0],
+            direction: [30.0, 15.0],
+            negates_gravity: true,
+        });
+        let crate_h = world
+            .spawn_object(SimObject::new(ObjectClass::Crate, 2, [0.0, 10.0, 1.0]))
+            .unwrap();
+
+        // Automatic door near safe_u opens smoothly
+        let mut door = SimObject::new(ObjectClass::Machine, 3, [2.0, 0.0, 0.0]);
+        door.live_physics = LivePhysicsState::Fixed;
+        door.device_state = Some(DeviceState {
+            operates_automatically: true,
+            automatic_radius: 5.0,
+            position_transition_time_secs: 0.5,
+            ..Default::default()
+        });
+        let door_h = world.spawn_object(door).unwrap();
+
+        let squad_h = world
+            .register_squad(SimSquad {
+                name: "cov_lance".into(),
+                cell_count: 1,
+                initial_count: 2,
+                spawned_actors: 0,
+                team: 1,
+                zone: Some("courtyard".into()),
+            })
+            .unwrap();
+        assert_eq!(world.squads.len(), 1);
+        assert!(world.squads.get(squad_h).is_some());
+
+        for _ in 0..10 {
+            world.step(&mut host);
+        }
+        assert!(world.objects.get(safe_u).unwrap().alive);
+        assert!(!world.objects.get(doomed_u).unwrap().alive);
+        assert!(world.objects.get(crate_h).unwrap().position[2] > 1.05);
+        assert!(world.objects.get(door_h).unwrap().device_state.unwrap().position > 0.2);
     }
 }

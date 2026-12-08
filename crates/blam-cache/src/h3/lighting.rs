@@ -33,10 +33,97 @@
 //! y, z, x, the first-order ones with the sign that makes the light's
 //! direction `(-c3, -c1, c2)`.
 
+use std::collections::HashMap;
+
 use crate::h3::bitmap;
 use crate::h3::dynamic_light::Simple;
 use crate::h3::{Cache, Group, RStruct, ResourceView};
 use crate::Error;
+
+/// Decoded IEEE-754 binary16 half-float.
+pub(crate) fn decode_f16(bits: u16) -> f32 {
+    let sign = ((bits >> 15) & 1) as u32;
+    let exp = ((bits >> 10) & 0x1F) as i32;
+    let frac = (bits & 0x3FF) as u32;
+    let v = match exp {
+        0 => (frac as f32 / 1024.0) * 2.0f32.powi(-14),
+        31 => if frac == 0 { f32::INFINITY } else { f32::NAN },
+        e => (1.0 + frac as f32 / 1024.0) * 2.0f32.powi(e - 15),
+    };
+    if sign != 0 { -v } else { v }
+}
+
+/// One baked per-object spherical-harmonic probe from `sLdT + 0x28` (`0x50` bytes),
+/// binary-verified against `riverworld.map` (143 probes) and `guardian.map` (76 probes):
+///
+/// - `+0x00` (`u32`): scenario object `unique_id` (matches placement `+0x38`)
+/// - `+0x04` (`u32`): flags / validity word
+/// - `+0x08` (`3 × f16` + pad): unit `dominant_dir`
+/// - `+0x10` (`3 × f16` + pad): linear RGB `dominant_intensity`
+/// - `+0x18` (`27 × f16` + pad): 9 Red, 9 Green, 9 Blue Order-3 SH coefficients.
+#[derive(Debug, Clone, Copy)]
+pub struct SceneryProbe {
+    pub unique_id: u32,
+    pub dominant_dir: [f32; 3],
+    pub dominant_intensity: [f32; 3],
+    pub sh_r: [f32; 9],
+    pub sh_g: [f32; 9],
+    pub sh_b: [f32; 9],
+}
+
+impl SceneryProbe {
+    /// Constant (DC) Lambertian ambient RGB (`pi * Y00 * L00 = 0.886227 * sh[0]`).
+    pub fn ambient_rgb(&self) -> [f32; 3] {
+        const A0: f32 = std::f32::consts::PI * 0.282_095;
+        [
+            (A0 * self.sh_r[0]).max(0.0),
+            (A0 * self.sh_g[0]).max(0.0),
+            (A0 * self.sh_b[0]).max(0.0),
+        ]
+    }
+}
+
+/// Decode all baked per-object scenery light probes from the scenario's `sLdT`
+/// tag (`+0x28` block, `0x50`-byte stride), keyed by scenario object `unique_id`.
+pub fn scenery_probes(cache: &Cache) -> HashMap<u32, SceneryProbe> {
+    let Some(scnr) = cache.first(Group::new(b"scnr")) else {
+        return HashMap::new();
+    };
+    let Some(sldt) = scnr.root.tagref(0x6AC) else {
+        return HashMap::new();
+    };
+    if sldt.group() != Group::new(b"sLdT") {
+        return HashMap::new();
+    }
+    let mut out = HashMap::new();
+    for entry in sldt.root.block(0x28, 0x50).iter() {
+        let unique_id = entry.u32(0x00);
+        if unique_id == 0 || unique_id == u32::MAX {
+            continue;
+        }
+        let h = |off: usize| {
+            let v = decode_f16(entry.u16(off));
+            if v.is_finite() { v } else { 0.0 }
+        };
+        let dominant_dir = [h(0x08), h(0x0A), h(0x0C)];
+        let dominant_intensity = [h(0x10).max(0.0), h(0x12).max(0.0), h(0x14).max(0.0)];
+        let sh_r = std::array::from_fn(|i| h(0x18 + i * 2));
+        let sh_g = std::array::from_fn(|i| h(0x2A + i * 2));
+        let sh_b = std::array::from_fn(|i| h(0x3C + i * 2));
+        out.insert(
+            unique_id,
+            SceneryProbe {
+                unique_id,
+                dominant_dir,
+                dominant_intensity,
+                sh_r,
+                sh_g,
+                sh_b,
+            },
+        );
+    }
+    out
+}
 
 /// Four linear spherical harmonic coefficients, each an RGB triple, then
 /// the dominant light's colour (zero where none was stored).
@@ -728,5 +815,38 @@ impl VertexPage {
         }
         let [light, dominant, intensity] = pages;
         VertexPages { light, dominant, intensity }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_f16_handles_normals_negatives_zero_subnormals_and_specials() {
+        assert_eq!(decode_f16(0x0000), 0.0);
+        assert_eq!(decode_f16(0x8000), -0.0);
+        assert!((decode_f16(0x3C00) - 1.0).abs() < 1e-6);
+        assert!((decode_f16(0xC100) - (-2.5)).abs() < 1e-6);
+        assert!((decode_f16(0x0001) - 2.0f32.powi(-24)).abs() < 1e-12);
+        assert!(decode_f16(0x7C00).is_infinite() && decode_f16(0x7C00).is_sign_positive());
+        assert!(decode_f16(0xFC00).is_infinite() && decode_f16(0xFC00).is_sign_negative());
+        assert!(decode_f16(0x7E00).is_nan());
+    }
+
+    #[test]
+    fn scenery_probe_ambient_rgb_scales_dc_term_and_clamps_negative() {
+        let probe = SceneryProbe {
+            unique_id: 42,
+            dominant_dir: [0.0, 0.0, 1.0],
+            dominant_intensity: [1.0, 0.8, 0.6],
+            sh_r: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            sh_g: [0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            sh_b: [-0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        };
+        let amb = probe.ambient_rgb();
+        assert!((amb[0] - std::f32::consts::PI * 0.282_095).abs() < 1e-5);
+        assert!((amb[1] - 0.5 * std::f32::consts::PI * 0.282_095).abs() < 1e-5);
+        assert_eq!(amb[2], 0.0);
     }
 }

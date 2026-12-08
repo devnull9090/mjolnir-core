@@ -238,12 +238,20 @@ impl CacheFile {
     /// is, or when its `size`-byte elements would not fit in the file.
     pub fn block(&self, at: usize, size: usize) -> (usize, usize) {
         let d = &self.data;
-        if at + 12 > d.len() {
+        if size == 0 || at.checked_add(12).is_none_or(|end| end > d.len()) {
             return (0, 0);
         }
         let count = u32_at(d, at) as usize;
         match self.offset(u32_at(d, at + 4)) {
-            Some(first) if count > 0 && count.checked_mul(size).is_some_and(|n| first + n <= d.len()) => (count, first),
+            Some(first)
+                if count > 0
+                    && count
+                        .checked_mul(size)
+                        .and_then(|n| first.checked_add(n))
+                        .is_some_and(|end| end <= d.len()) =>
+            {
+                (count, first)
+            }
             _ => (0, 0),
         }
     }
@@ -368,15 +376,29 @@ impl CacheFile {
     pub fn control(&self, r: &Resource) -> &[u8] {
         let (at, size) = self.control;
         let (o, n) = (r.control_offset as usize, r.control_size as usize);
-        if o + n > size {
+        let Some(rel_end) = o.checked_add(n) else {
+            return &[];
+        };
+        if rel_end > size {
             return &[];
         }
-        &self.data[at + o..at + o + n]
+        let Some(start) = at.checked_add(o) else {
+            return &[];
+        };
+        let Some(end) = start.checked_add(n) else {
+            return &[];
+        };
+        self.data.get(start..end).unwrap_or(&[])
     }
 
     /// The resources a tag owns, as positions in [`CacheFile::resources`].
     pub fn resources_of(&self, datum: u32) -> &[usize] {
         self.by_owner.get(&datum).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_control(&mut self, offset: usize, size: usize) {
+        self.control = (offset, size);
     }
 }
 

@@ -33,7 +33,32 @@ import sys
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OPAQUE = ("M_CE_Environment", "M_CE_EnvironmentMasked", "M_CE_EnvironmentTerrain", "M_CE_EnvironmentTwoSided")
+OPAQUE = (
+    "M_CE_Environment",
+    "M_CE_EnvironmentMasked",
+    "M_CE_EnvironmentMaskedTwoSided",
+    "M_CE_EnvironmentTerrain",
+    "M_CE_EnvironmentTwoSided",
+    "M_CE_TransparentAlphaTwoSided",
+)
+
+
+def playable_focus_box(level, margin_cm):
+    """XY bounding box [x0, y0, x1, y1] (cm) of the playable arena from
+    level.json's starts, vehicles, weapons, equipment and placed objects,
+    expanded by `margin_cm`, or None if unavailable."""
+    blam = level.get("blam") or {}
+    pts = []
+    for key in ("player_starts", "vehicles", "weapons", "equipment", "objects"):
+        for item in blam.get(key) or []:
+            p = item.get("pos") if isinstance(item, dict) else None
+            if isinstance(p, list) and len(p) >= 2:
+                pts.append((float(p[0]), float(p[1])))
+    if not pts:
+        return None
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return (min(xs) - margin_cm, min(ys) - margin_cm, max(xs) + margin_cm, max(ys) + margin_cm)
 
 
 def incident_colour(doc, data, att, N, read_accessor):
@@ -71,11 +96,20 @@ def main():
     ap.add_argument("scene")
     ap.add_argument("out_dir")
     ap.add_argument("--cell", type=float, default=2000.0, help="cell size, cm")
+    ap.add_argument("--outer-cell", type=float, default=0.0,
+                    help="coarser cell size (cm) outside the playable arena box (0 = uniform --cell)")
+    ap.add_argument("--max-outer-cells", type=int, default=32,
+                    help="cap occupied outer-backdrop cells by adaptively coarsening --outer-cell (0 = uncapped)")
+    ap.add_argument("--focus-margin", type=float, default=4500.0,
+                    help="cm margin around playable starts/vehicles/weapons for --cell when --outer-cell > 0")
+    ap.add_argument("--offset", default="0,0,0", help="Unreal cm offset x,y,z added to vertex positions")
     ap.add_argument("--cliff", help="cliff_mesh.py's output: its slots are left out")
     ap.add_argument("--swap", help="scenery_swap.py's swap.json: its hidden slots are left out")
     ap.add_argument("--code", default="MAP")
     ap.add_argument("--cards", type=int, default=32, help="Lumen mesh cards a mesh (build setting)")
     ap.add_argument("--slot-offset", type=int, default=1)
+    ap.add_argument("--material", default="/Game/MJOLNIR/CE/M_CE_Environment",
+                    help="placeholder Unreal material path for build_ce_cliffs.py")
     a = ap.parse_args()
     sys.path.insert(0, HERE)
     from refine_water_gltf import read_accessor
@@ -94,13 +128,14 @@ def main():
             continue
         keep[i - a.slot_offset] = i
 
+    off = np.array([float(v) for v in a.offset.split(",")], dtype=np.float64)
     pos, nrm, uv0, uv1, slot, col = [], [], [], [], [], []
     for p in [q for mesh in doc["meshes"] for q in mesh["primitives"]]:
         s = keep.get(p["material"])
         if s is None:
             continue
         att = p["attributes"]
-        P = read_accessor(doc, data, att["POSITION"]).astype(np.float64)[:, [0, 2, 1]] * 100.0
+        P = read_accessor(doc, data, att["POSITION"]).astype(np.float64)[:, [0, 2, 1]] * 100.0 + off
         N = read_accessor(doc, data, att["NORMAL"]).astype(np.float64)[:, [0, 2, 1]]
         T0 = read_accessor(doc, data, att["TEXCOORD_0"]).astype(np.float64)
         T1 = read_accessor(doc, data, att["TEXCOORD_1"]).astype(np.float64)
@@ -123,14 +158,37 @@ def main():
     col = np.concatenate(col)
 
     centre = pos.mean(1)
-    cell = np.floor(centre[:, :2] / a.cell).astype(np.int64)
+    focus = playable_focus_box(level, a.focus_margin) if a.outer_cell > 0 else None
+    inner_xy = np.floor(centre[:, :2] / a.cell).astype(np.int64)
+    eff_outer = a.outer_cell
+    if focus is not None:
+        x0, y0, x1, y1 = focus
+        inside = ((centre[:, 0] >= x0) & (centre[:, 0] <= x1)
+                  & (centre[:, 1] >= y0) & (centre[:, 1] <= y1))
+        if (~inside).any() and a.max_outer_cells > 0:
+            eff_outer = max(float(a.outer_cell), float(a.cell))
+            outer_pts = centre[~inside, :2]
+            while eff_outer < 1e9:
+                outer_cells = np.floor(outer_pts / eff_outer).astype(np.int64)
+                if len(set(map(tuple, outer_cells.tolist()))) <= a.max_outer_cells:
+                    break
+                eff_outer *= 2.0
+        outer_xy = np.floor(centre[:, :2] / eff_outer).astype(np.int64)
+        keys = [(0, int(inner_xy[i, 0]), int(inner_xy[i, 1])) if inside[i]
+                else (1, int(outer_xy[i, 0]), int(outer_xy[i, 1]))
+                for i in range(len(centre))]
+    else:
+        keys = [(0, int(inner_xy[i, 0]), int(inner_xy[i, 1])) for i in range(len(centre))]
+    by_key = {}
+    for i, k in enumerate(keys):
+        by_key.setdefault(k, []).append(i)
     os.makedirs(a.out_dir, exist_ok=True)
     # A cell left from another run (another cell size) would be listed too.
     for old in glob.glob(os.path.join(a.out_dir, f"SM_{a.code}_Lumen_*.json")):
         os.remove(old)
     specs = []
-    for key in sorted(set(map(tuple, cell))):
-        sel = np.where((cell[:, 0] == key[0]) & (cell[:, 1] == key[1]))[0]
+    for key in sorted(by_key):
+        sel = np.asarray(by_key[key], dtype=np.int64)
         slots = sorted(set(slot[sel].tolist()))
         section = np.array([slots.index(s) for s in slot[sel]])
         # Sections in slot order, so each slot's triangles run together.
@@ -149,21 +207,23 @@ def main():
         # No name may end in `_<digits>`: Unreal reads that as an FName
         # number, and such a package would not load by its path (47 of
         # Zanzibar's 161 cells, 2026-11-14).
-        name = f"SM_{a.code}_Lumen_X{key[0]}_Y{key[1]}".replace("-", "m")
+        prefix = "OX" if key[0] else "X"
+        name = f"SM_{a.code}_Lumen_{prefix}{key[1]}_Y{key[2]}".replace("-", "m")
         out = {
             "item": terrain["id"], "slots": slots,
             "positions": corners[first].round(3).tolist(), "normals": shade[first].round(5).tolist(),
             "indices": index.tolist(), "uv0": c_uv0.round(6).tolist(), "uv1": c_uv1.round(6).tolist(),
             "shade": shade.round(5).tolist(), "sections": section.tolist(), "weight": [0.0] * len(first),
             "colors": colour[first].round(5).tolist(),
-            "nanite": False, "material": "M_CE_CliffTess", "lumen_cards": a.cards,
+            "nanite": False, "material": a.material, "lumen_cards": a.cards,
         }
         path = os.path.join(a.out_dir, name + ".json")
         json.dump(out, open(path, "w", encoding="utf-8"))
         specs.append(f"{name}={path}")
     for s in specs:
         print(s)
-    print(f"{len(slot)} triangle(s) from {len(keep)} slot(s) in {len(specs)} cell mesh(es) of {a.cell:g} cm",
+    outer_note = f" + outer {eff_outer:g} cm" if focus is not None else ""
+    print(f"{len(slot)} triangle(s) from {len(keep)} slot(s) in {len(specs)} cell mesh(es) of {a.cell:g} cm{outer_note}",
           file=sys.stderr)
 
 

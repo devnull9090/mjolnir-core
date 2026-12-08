@@ -323,6 +323,47 @@ fn locate(
         .with_context(|| format!("no package matching {want:?}"))
 }
 
+fn open_package(
+    a_src: &Source,
+    want: &str,
+) -> Result<(
+    Vec<ue_iostore::Container>,
+    Vec<PathBuf>,
+    usize,
+    ue_iostore::ChunkEntry,
+    String,
+    Vec<u8>,
+    ue_asset::package::ZenPackage,
+    ue_asset::Usmap,
+    ue_asset::zen::ScriptObjects,
+)> {
+    let containers = ue_iostore::load_all(&a_src.paks)?;
+    let oodle = a_src.oodle_roots();
+    let (ci, chunk, name) = locate(&containers, want)?;
+    let data = ue_iostore::read_chunk(&containers[ci], &chunk, None, &oodle)?;
+    let pkg = ue_asset::package::ZenPackage::parse(&data)?;
+    let usmap = crate::mesh::usmap()?;
+    let scripts = crate::mesh::script_objects(&containers, &oodle)?;
+    Ok((containers, oodle, ci, chunk, name, data, pkg, usmap, scripts))
+}
+
+fn open_export_edit(
+    pkg: &ue_asset::package::ZenPackage,
+    usmap: &ue_asset::Usmap,
+    scripts: &ue_asset::zen::ScriptObjects,
+    name: &str,
+    export: Option<usize>,
+) -> Result<ue_asset::edit::ExportEdit> {
+    let index = match export {
+        Some(i) => i,
+        None => (0..pkg.export_map.len())
+            .find(|i| ue_asset::edit::export_class(pkg, scripts, *i).is_some())
+            .context("no export with a script class")?,
+    };
+    ue_asset::edit::open_export(pkg, usmap, scripts, index)
+        .map_err(|e| anyhow::anyhow!("{name}: {e}"))
+}
+
 fn open(
     a_src: &Source,
     want: &str,
@@ -339,21 +380,9 @@ fn open(
     ue_asset::zen::ScriptObjects,
     ue_asset::edit::ExportEdit,
 )> {
-    let containers = ue_iostore::load_all(&a_src.paks)?;
-    let oodle = a_src.oodle_roots();
-    let (ci, chunk, name) = locate(&containers, want)?;
-    let data = ue_iostore::read_chunk(&containers[ci], &chunk, None, &oodle)?;
-    let pkg = ue_asset::package::ZenPackage::parse(&data)?;
-    let usmap = crate::mesh::usmap()?;
-    let scripts = crate::mesh::script_objects(&containers, &oodle)?;
-    let index = match export {
-        Some(i) => i,
-        None => (0..pkg.export_map.len())
-            .find(|i| ue_asset::edit::export_class(&pkg, &scripts, *i).is_some())
-            .context("no export with a script class")?,
-    };
-    let edit = ue_asset::edit::open_export(&pkg, &usmap, &scripts, index)
-        .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
+    let (containers, oodle, ci, chunk, name, data, pkg, usmap, scripts) =
+        open_package(a_src, want)?;
+    let edit = open_export_edit(&pkg, &usmap, &scripts, &name, export)?;
     Ok((
         containers, oodle, ci, chunk, name, data, pkg, usmap, scripts, edit,
     ))
@@ -1060,14 +1089,19 @@ fn existing_packages(
 }
 
 fn clone(a: CloneArgs) -> Result<()> {
-    let (containers, oodle, _ci, _chunk, name, _data, mut pkg, usmap, _scripts, mut edit) =
-        open(&a.src, &a.package, a.export)?;
+    let (containers, oodle, _ci, _chunk, name, _data, mut pkg, usmap, scripts) =
+        open_package(&a.src, &a.package)?;
     if a.field.len() != a.value.len() {
         bail!("{} --field but {} --value", a.field.len(), a.value.len());
     }
     if !a.new_name.starts_with('/') || a.new_name.ends_with('/') {
         bail!("--as wants a package path like /Game/MJOLNIR/BGL/MI_Ground");
     }
+    let mut edit = if a.field.is_empty() {
+        None
+    } else {
+        Some(open_export_edit(&pkg, &usmap, &scripts, &name, a.export)?)
+    };
     println!("{name} -> {}", a.new_name);
 
     // The bulk payload rides along unchanged (a texture's mips).
@@ -1109,23 +1143,23 @@ fn clone(a: CloneArgs) -> Result<()> {
         names.hashes[i] = ue_asset::package::name_hash(new);
         println!("  import {old} -> {new}");
     }
-    for (field, value) in a.field.iter().zip(&a.value) {
-        let new = ue_asset::edit::set(
-            &usmap,
-            &edit.class,
-            &mut pkg.names,
-            &mut edit.block,
-            field,
-            value,
-        )
-        .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
-        println!(
-            "  {field} = {}",
-            ue_asset::edit::value_text(&pkg.names.names, None, &new)
-        );
-    }
-    if !a.field.is_empty() {
-        ue_asset::edit::write_export(&mut pkg, &usmap, &edit)
+    if let Some(ref mut edit) = edit {
+        for (field, value) in a.field.iter().zip(&a.value) {
+            let new = ue_asset::edit::set(
+                &usmap,
+                &edit.class,
+                &mut pkg.names,
+                &mut edit.block,
+                field,
+                value,
+            )
+            .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
+            println!(
+                "  {field} = {}",
+                ue_asset::edit::value_text(&pkg.names.names, None, &new)
+            );
+        }
+        ue_asset::edit::write_export(&mut pkg, &usmap, edit)
             .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
     }
     let uasset = pkg.write();

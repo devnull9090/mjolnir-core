@@ -33,6 +33,39 @@ pub struct Manifest {
     /// empty for halo2ue's CE stagings.
     #[serde(default)]
     pub source_layout: String,
+    /// Optional staged BSP cluster nodes, portals, sound environments, and
+    /// weather polyhedra (in Blam world units).
+    #[serde(default)]
+    pub clusters: Vec<crate::clusters::ClusterNode>,
+    #[serde(default)]
+    pub portals: Vec<crate::clusters::ClusterPortal>,
+    #[serde(default)]
+    pub sound_environments: Vec<crate::clusters::SoundEnvironment>,
+    #[serde(default)]
+    pub weather_polyhedra: Vec<crate::clusters::WeatherPolyhedron>,
+}
+
+impl Manifest {
+    /// Returns `true` when the manifest carries any cluster, portal, sound
+    /// environment, or weather polyhedron metadata.
+    pub fn has_cluster_metadata(&self) -> bool {
+        !(self.clusters.is_empty()
+            && self.portals.is_empty()
+            && self.sound_environments.is_empty()
+            && self.weather_polyhedra.is_empty())
+    }
+
+    /// Builds a normalized [`crate::clusters::ClusterGraph`] from staged metadata.
+    pub fn cluster_graph(&self) -> crate::clusters::ClusterGraph {
+        let mut graph = crate::clusters::ClusterGraph {
+            clusters: self.clusters.clone(),
+            portals: self.portals.clone(),
+            sound_environments: self.sound_environments.clone(),
+            weather_polyhedra: self.weather_polyhedra.clone(),
+        };
+        graph.normalize_links();
+        graph
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
@@ -65,6 +98,10 @@ pub struct Material {
     /// in) or where there is no shader (scenery).
     #[serde(default)]
     pub game_material: Option<String>,
+    /// Raw engine global material name staged by H2/H3/Reach/H4/H2A tools
+    /// (`hard_terrain_glass_unbreakable`, `tough_inorganic_plastic`, etc.).
+    #[serde(default)]
+    pub h2_material: Option<String>,
 }
 
 /// One bsp3d node: children are `-1` for none, or `0x8000_0000 | leaf`.
@@ -315,5 +352,58 @@ impl Collision {
         check("edges", self.edges.len(), 0xfffe)?;
         check("vertices", self.vertices.len(), 0xfffe)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_deserializes_with_and_without_cluster_metadata() {
+        let minimal = r#"{
+            "layout": "ce_pc_v7",
+            "world_bounds": { "min": [-10.0, -10.0, -5.0], "max": [10.0, 10.0, 5.0] }
+        }"#;
+        let m_min: Manifest = serde_json::from_str(minimal).unwrap();
+        assert!(!m_min.has_cluster_metadata());
+        assert!(m_min.cluster_graph().clusters.is_empty());
+
+        let with_clusters = r#"{
+            "layout": "ce_pc_v7",
+            "world_bounds": { "min": [-10.0, -10.0, -5.0], "max": [10.0, 10.0, 5.0] },
+            "clusters": [
+                {
+                    "index": 0,
+                    "bounds_min": [-10.0, -10.0, -5.0],
+                    "bounds_max": [0.0, 10.0, 5.0],
+                    "sound_environment": "sound\\snde\\base_interior"
+                },
+                {
+                    "index": 1,
+                    "bounds_min": [0.0, -10.0, -5.0],
+                    "bounds_max": [10.0, 10.0, 5.0],
+                    "sound_environment": "sound\\snde\\exterior_canyon",
+                    "weather": "snow"
+                }
+            ],
+            "portals": [
+                {
+                    "cluster_a": 0,
+                    "cluster_b": 1,
+                    "bounds_min": [-0.1, -2.0, 0.0],
+                    "bounds_max": [0.1, 2.0, 3.0],
+                    "flags": 1
+                }
+            ]
+        }"#;
+        let m: Manifest = serde_json::from_str(with_clusters).unwrap();
+        assert!(m.has_cluster_metadata());
+        let g = m.cluster_graph();
+        assert_eq!(g.clusters.len(), 2);
+        assert_eq!(g.clusters[0].reverb_preset.as_deref(), Some("interior"));
+        assert_eq!(g.clusters[1].reverb_preset.as_deref(), Some("exterior"));
+        assert_eq!(g.clusters[0].portals, vec![0]);
+        assert!(g.are_connected(0, 1));
     }
 }

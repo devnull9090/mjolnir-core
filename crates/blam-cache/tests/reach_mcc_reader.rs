@@ -224,7 +224,7 @@ fn reach_reader_decodes_synthetic_container_deflate_page_and_dxgi_bitmap() {
     assert_eq!(map.resources.len(), 1);
     assert_eq!(
         EngineProfile::HaloReachMcc.capabilities().staging_status,
-        StagingStatus::NativeReaderOnly
+        StagingStatus::NativeBlamCache
     );
 
     let subs = submaps(&map, 0xE181_0002);
@@ -394,5 +394,128 @@ fn optional_live_reach_mcc_maps_read_resources_shaders_and_bitmaps() {
         let (desc, img) = decoded.unwrap_or_else(|| panic!("{fname}: failed to decode any Reach bitm resource"));
         assert!(desc.width > 0 && desc.height > 0);
         assert_eq!(img.rgba.len(), (img.width * img.height * 4) as usize);
+    }
+}
+
+/// Optional live MCC test: verifies Halo: Reach pushing phantoms (`lifts`),
+/// trigger volumes (`is_kill`/`is_safe`), soft ceilings (`sddt`), and full
+/// staging (`placement.json` + `stage_ir.json`) on retail Reach maps.
+#[test]
+fn optional_live_reach_mcc_extracts_lifts_trigger_volumes_and_soft_ceilings() {
+    let mcc_root = std::env::var_os("MCC_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("ProgramFiles(x86)").map(|pf| {
+                PathBuf::from(pf)
+                    .join("Steam")
+                    .join("steamapps")
+                    .join("common")
+                    .join("Halo The Master Chief Collection")
+            })
+        });
+    let Some(reach_dir) = mcc_root
+        .map(|r| r.join("haloreach").join("maps"))
+        .filter(|p| p.is_dir())
+    else {
+        return;
+    };
+
+    for fname in [
+        "20_sword_slayer.map",
+        "35_island.map",
+        "cex_beaver_creek.map",
+        "forge_halo.map",
+    ] {
+        let path = reach_dir.join(fname);
+        if !path.is_file() {
+            continue;
+        }
+        let cache = Cache::open(&path, None).unwrap();
+        let tvs = blam_cache::reach::scenario::extract_trigger_volumes(&cache.map);
+        assert!(!tvs.is_empty(), "{fname}: expected trigger volumes");
+        for tv in &tvs {
+            assert!(!tv.name.is_empty(), "{fname}: empty trigger volume name");
+            assert!(
+                tv.position.iter().all(|v| v.is_finite())
+                    && tv.extents.iter().all(|v| v.is_finite())
+                    && tv.forward.iter().all(|v| v.is_finite())
+                    && tv.up.iter().all(|v| v.is_finite()),
+                "{fname}: non-finite trigger volume fields on {}",
+                tv.name
+            );
+        }
+        if fname == "20_sword_slayer.map" {
+            assert!(
+                tvs.iter().any(|v| v.is_kill),
+                "{fname}: expected kill trigger volumes"
+            );
+        }
+
+        let scs = blam_cache::reach::scenario::extract_soft_ceilings(&cache.map);
+        assert!(!scs.is_empty(), "{fname}: expected soft ceilings");
+        for sc in &scs {
+            assert!(sc.plane_count > 0 && sc.plane_count == sc.planes.len());
+            assert!(matches!(
+                sc.kind.as_str(),
+                "soft_ceiling" | "slip_surface" | "soft_kill"
+            ));
+        }
+
+        // Verify pushing phantoms resolve on placed object definitions in maps with lifts.
+        if matches!(fname, "20_sword_slayer.map" | "forge_halo.map") {
+            let lift_count: usize = cache
+                .map
+                .tags
+                .iter()
+                .filter(|t| {
+                    matches!(t.group.name().as_str(), "scen" | "bloc" | "eqip" | "mach")
+                        && t.offset.is_some()
+                })
+                .map(|t| blam_cache::reach::phantom::lifts(&cache.map, t.datum).len())
+                .sum();
+            assert!(lift_count > 0, "{fname}: expected pushing physics phantoms");
+        }
+    }
+
+    // End-to-end staging check on `20_sword_slayer.map` -> `placement.json` + `stage_ir.json`.
+    let sword = reach_dir.join("20_sword_slayer.map");
+    if sword.is_file() {
+        let mut cache = Cache::open(&sword, None).unwrap();
+        let out_dir = std::env::temp_dir().join("blam_cache_live_reach_sword_lifts_test");
+        let _ = std::fs::remove_dir_all(&out_dir);
+        blam_cache::reach::stage::stage(&mut cache, &out_dir).expect("stage 20_sword_slayer");
+
+        let placement_text = std::fs::read_to_string(out_dir.join("placement.json")).unwrap();
+        let placement: serde_json::Value = serde_json::from_str(&placement_text).unwrap();
+        let lifts = placement["lifts"].as_array().expect("lifts array");
+        assert!(!lifts.is_empty(), "20_sword_slayer must stage lifts");
+        for l in lifts {
+            assert!(!l["asset"].as_str().unwrap_or("").is_empty());
+            for ph in l["phantoms"].as_array().unwrap() {
+                let f = &ph["forward"];
+                let len = (f[0].as_f64().unwrap().powi(2)
+                    + f[1].as_f64().unwrap().powi(2)
+                    + f[2].as_f64().unwrap().powi(2))
+                .sqrt();
+                assert!(
+                    (0.99..=1.01).contains(&len),
+                    "phantom forward must be unit length, got {len}"
+                );
+                assert!(
+                    ph["shape"]["planes"].is_array() || ph["shape"]["pill"].is_array(),
+                    "phantom shape must be planes or pill"
+                );
+            }
+        }
+        assert!(!placement["trigger_volumes"].as_array().unwrap().is_empty());
+        assert!(placement["soft_ceilings"].as_array().unwrap().len() >= 2);
+
+        let ir = blam_cache::ir::from_legacy_staging(&out_dir).unwrap();
+        assert_eq!(ir.profile, EngineProfile::HaloReachMcc);
+        assert!(ir.placements.lifts_count > 0);
+        assert!(!ir.trigger_volumes.is_empty());
+        assert!(ir.trigger_volumes.iter().any(|v| v.is_kill));
+        assert!(ir.soft_ceilings.len() >= 2);
+        let _ = std::fs::remove_dir_all(&out_dir);
     }
 }

@@ -426,6 +426,7 @@ local function resetState()
     Current.skyRecapture = nil
     Current.fluxPending = nil
     Current.fluxRuntime = nil
+    Current.niagaraHandles = nil
     -- The console variables a level changed (the sun's shadows,
     -- spawnEnvironment) back as the game had them.
     if Current.cvars then
@@ -439,15 +440,31 @@ local function resetState()
     end
     -- The game's own flashlight back (flashlight.lua): a level raised it to its light scale.
     if Current.restoreFlashlight then Current.restoreFlashlight() end
+    if Current.resetLandscape then Current.resetLandscape() end
     -- The flags and Spartans of the last world (teams.lua).
     Teams.reset()
 end
+
+local Effects
 
 local function clearActors()
     -- Reloads keep the world but replace its actors. Invalidate any pending
     -- capture before destroying them, and allow the replacement sky to capture.
     Current.skyRecapture = nil
     Current.fluxRuntime = nil
+    if Current.niagaraHandles then
+        if Effects and Effects.NiagaraFx and Effects.NiagaraFx.cleanup then
+            pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
+        end
+        Current.niagaraHandles = nil
+    end
+    if Teams and Teams.ZoneSets then
+        if Teams.ZoneSets.cleanup then pcall(Teams.ZoneSets.cleanup) end
+        Teams.ZoneSets._initLevel = nil
+    end
+    if Teams and Teams.Cinematics and Teams.Cinematics.stop then
+        pcall(Teams.Cinematics.stop)
+    end
     -- A dressing under way stops at its next step; a cleared world counts
     -- as dressed, so the watcher does not dress it again.
     Current.dressGen = Current.dressGen + 1
@@ -469,6 +486,7 @@ local function clearActors()
     Current.sunMids = {}
     Current.scalarMids = {}
     Current.sharedMids = {}
+    if Current.resetLandscape then Current.resetLandscape() end
     Current.movingSounds = {}
     Current.turning = {}
     Current.claimed = {}
@@ -991,6 +1009,11 @@ local function runtimeMaterial(world, spec, name, target)
     if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Holo.M_CE_H3Holo" then
         parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided")
     end
+    -- Reach's rmgl glass (M_CE_ReachGlass) on a runtime pack from before it:
+    -- its alpha-blended diffuse/detail/mask maps on the two-sided translucent master.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_ReachGlass.M_CE_ReachGlass" then
+        parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAlphaTwoSided.M_CE_TransparentAlphaTwoSided")
+    end
     local mid = target
     if not mid then
         if not kml or not parent then return nil, "parent material not found: " .. tostring(spec.parent) end
@@ -1076,11 +1099,14 @@ local function runtimeMaterial(world, spec, name, target)
             end
         end
     end
+    local skyExplicit = type(spec.scalars) == "table" and spec.scalars.ShadowStrength ~= nil
     if TerrainLights.on then
         mid:SetScalarParameterValue(FName("DynamicAlbedo"), TerrainLights.albedo)
         mid:SetScalarParameterValue(FName("SunVisBake"), TerrainLights.proxy and 1.0 or 0.0)
         if TerrainLights.margin then mid:SetScalarParameterValue(FName("BakeMargin"), TerrainLights.margin) end
-        mid:SetScalarParameterValue(FName("UnrealLit"), TerrainLights.unreal and 1.0 or 0.0)
+        if not (skyExplicit and tonumber(spec.scalars.ShadowStrength) == 0) then
+            mid:SetScalarParameterValue(FName("UnrealLit"), TerrainLights.unreal and 1.0 or 0.0)
+        end
         for param, v in pairs(TerrainLights.params or {}) do mid:SetScalarParameterValue(FName(param), v) end
     end
     for _, param in ipairs(missing) do
@@ -1142,8 +1168,12 @@ local function runtimeMaterial(world, spec, name, target)
         -- divides the camera's exposure out of its colour before it works
         -- the share out, so the scene's light scale goes in as well.
         mid:SetScalarParameterValue(FName("SunIlluminance"), sunIlluminance(sun))
-        Current.sunMids[#Current.sunMids + 1] = mid
-        mid:SetScalarParameterValue(FName("ShadowStrength"), sun.shadow_strength or 0.9)
+        if type(spec.scalars) == "table" and spec.scalars.ShadowStrength ~= nil then
+            mid:SetScalarParameterValue(FName("ShadowStrength"), spec.scalars.ShadowStrength)
+        else
+            Current.sunMids[#Current.sunMids + 1] = mid
+            mid:SetScalarParameterValue(FName("ShadowStrength"), sun.shadow_strength or 0.9)
+        end
         local levels = lightmapSun()
         if levels then
             mid:SetVectorParameterValue(FName("LightmapSun"), { R = levels[1], G = levels[2], B = 0, A = 0 })
@@ -2075,6 +2105,7 @@ local function spawnEnvironment(world)
             -- Only what passes it blooms (Halo 3 maps: its display's knee in
             -- the exposed frame); left at -1, the whole frame does.
             set("bloom_threshold", "BloomThreshold", post.bloom_threshold)
+            pcall(function() set("bloom_size_scale", "BloomSizeScale", post.bloom_size_scale) end)
             set("vignette", "VignetteIntensity", post.vignette)
             -- Rougher surfaces reflect from the radiance cache, not traced
             -- rays (docs/level_format.md); a level of glossy metal saves ms.
@@ -2112,6 +2143,9 @@ local function spawnEnvironment(world)
                 if lut then
                     set("color_grading_lut", "ColorGradingLUT", lut)
                     set("color_grading_lut", "ColorGradingIntensity", 1.0)
+                    Log("post color grading LUT applied: " .. post.color_grading_lut)
+                else
+                    Log("post color grading LUT missing: " .. post.color_grading_lut)
                 end
             end
             -- The CE masters write ambient occlusion 0 (they hold their own
@@ -3124,7 +3158,11 @@ local function waterStyle()
 end
 
 local function waveAmplitude()
-    return WaterOverride.waves or waterEnv().waves or WAVES
+    local a = WaterOverride.waves or waterEnv().waves or WAVES
+    if type(a) == "number" and a > 2.0 then
+        a = math.min(0.65, a / 50.0)
+    end
+    return a
 end
 
 --- Every decor slot the level draws with M_CE_Water, from the level file
@@ -3133,6 +3171,20 @@ end
 --- whose maps are named for waves. The tint pass beside some water
 --- (M_CE_WaterBackground) and sky water stay as they are.
 local function ceWaterSlots()
+    local H3_WATER = "/Game/MJOLNIR/CE/M_CE_H3Water.M_CE_H3Water"
+    local isOcean = (WaterOverride.style or waterEnv().style) == "ocean"
+    local function isWaterfallSlot(entry)
+        if type(entry.vectors) == "table" and type(entry.vectors.H3WaterFlags) == "table"
+            and entry.vectors.H3WaterFlags[2] ~= nil then
+            return tonumber(entry.vectors.H3WaterFlags[2]) == 1
+        end
+        for _, tex in pairs(type(entry.textures) == "table" and entry.textures or {}) do
+            if type(tex) == "string" and tex:lower():find("waterfall", 1, true) then
+                return true
+            end
+        end
+        return false
+    end
     local slots, foam = {}, {}
     for _, item in ipairs(type(Current.level.decor) == "table" and Current.level.decor or {}) do
         local actor = type(item) == "table" and Current.actors[item.id]
@@ -3141,7 +3193,8 @@ local function ceWaterSlots()
             local own = type(item.mesh) == "string" and item.mesh:find("_Water%.") ~= nil
             for i, entry in ipairs(item.materials) do
                 local s = { comp = comp, slot = i - 1, spec = entry, id = item.id, own = own }
-                if type(entry) == "table" and entry.parent == CE_WATER then
+                if type(entry) == "table" and (entry.parent == CE_WATER
+                    or (own and isOcean and entry.parent == H3_WATER and not isWaterfallSlot(entry))) then
                     slots[#slots + 1] = s
                 elseif type(entry) == "table" and type(entry.parent) == "string"
                     and entry.parent:find("/M_CE_Transparent", 1, true) then
@@ -3173,9 +3226,18 @@ local function oceanSpec(spec)
     for k, v in pairs(type(spec.scalars) == "table" and spec.scalars or {}) do
         if k == "PerpBrightness" or k == "ParaBrightness" then o.scalars[k] = v end
     end
+    if spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Water.M_CE_H3Water" then
+        o.vectors.PerpTint = { 0.04, 0.22, 0.28, 1 }
+        o.vectors.ParaTint = { 0.01, 0.09, 0.14, 1 }
+        o.scalars.PerpBrightness = 0.55
+        o.scalars.ParaBrightness = 0.35
+    end
     local p = waterEnv().params
     for k, v in pairs(type(p) == "table" and p or {}) do
         if type(v) == "number" then o.scalars[k] = v elseif type(v) == "table" then o.vectors[k] = v end
+    end
+    if type(o.scalars.WaveAmplitude) == "number" and o.scalars.WaveAmplitude > 2.0 then
+        o.scalars.WaveAmplitude = math.min(0.65, o.scalars.WaveAmplitude / 50.0)
     end
     return o
 end
@@ -3404,8 +3466,49 @@ end
 --- beach, butterflies over the grass, leaves falling from a tree, surf on
 --- the shore) and `camera` [system] riding with the player's camera (dust
 --- in the air). `mjolnir_effects off` leaves them out until the game closes.
-local Effects = { on = true }
+Effects = { on = true }
 Effects.Flux = dofile(MOD_DIR .. "\\Scripts\\flux_runtime.lua")
+Effects.NiagaraFx = dofile(MOD_DIR .. "\\Scripts\\niagara_fx.lua")
+
+function Effects.niagara(world)
+    if Current.niagaraHandles then
+        pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
+        Current.niagaraHandles = nil
+    end
+    local nf = Current.level and Current.level.niagara_fx
+    if not Effects.on or type(nf) ~= "table" or type(nf.emitters) ~= "table" or #nf.emitters == 0 then return end
+    local nfl = findObject("/Script/Niagara.Default__NiagaraFunctionLibrary")
+    if not nfl then return end
+    local origin = (Current.level.canvas or {}).origin or { 0, 0, 0 }
+    local translated = {}
+    for i, e in ipairs(nf.emitters) do
+        if type(e) == "table" and type(e.position_cm) == "table" then
+            local copy = {}
+            for k, v in pairs(e) do copy[k] = v end
+            copy.position_cm = {
+                origin[1] + (tonumber(e.position_cm[1]) or 0),
+                origin[2] + (tonumber(e.position_cm[2]) or 0),
+                origin[3] + (tonumber(e.position_cm[3]) or 0),
+            }
+            translated[#translated + 1] = copy
+        end
+    end
+    local api = {
+        LoadAsset = resolveMesh,
+        SpawnSystemAtLocation = function(w, sys, pos, rot, scale, autoDestroy, autoActivate)
+            local ok, comp = pcall(function()
+                return nfl:SpawnSystemAtLocation(w, sys, pos, rot, scale, autoDestroy ~= false, autoActivate ~= false, 0, false)
+            end)
+            if ok and comp and comp:IsValid() then
+                return comp
+            end
+            return nil
+        end,
+    }
+    local res = Effects.NiagaraFx.spawnEmitters(world, translated, api)
+    Current.niagaraHandles = res
+    Log(string.format("niagara fx: %d spawned, %d skipped", #res.spawned, #res.skipped))
+end
 
 function Effects.spawn(world)
     local fx = Current.level and Current.level.effects
@@ -3627,10 +3730,35 @@ function Effects.fluxCoast(w, k, origin, cls, gs, tag)
                 wave.WaveProfileAreaBlend = 1.5
                 surf.OceanWaveActor = wave
                 surf:InitializeStates()
-                -- Two B30 values the actor does not set.
+                -- Two B30 values the actor does not set, plus optional tag-driven
+                -- water colour/scattering/absorption (Halo 3 rmw water_diffuse & murkiness).
                 for _, m in ipairs({ surf.SurfaceOverInstance, surf.SurfaceDistantInstance }) do
                     m:SetScalarParameterValue(FName("WaveGroundPrediction"), 1100)
                     m:SetScalarParameterValue(FName("CoastlineScattringHeight"), 0.004)
+                    if type(k.water_color) == "table" then
+                        m:SetVectorParameterValue(FName("WaterColor"), {
+                            R = tonumber(k.water_color[1]) or 0.0,
+                            G = tonumber(k.water_color[2]) or 0.02,
+                            B = tonumber(k.water_color[3]) or 0.02,
+                            A = tonumber(k.water_color[4]) or 1.0,
+                        })
+                    end
+                    if type(k.scattering) == "table" then
+                        m:SetVectorParameterValue(FName("SurfaceScattering0"), {
+                            R = tonumber(k.scattering[1]) or 0.6,
+                            G = tonumber(k.scattering[2]) or 1.0,
+                            B = tonumber(k.scattering[3]) or 1.0,
+                            A = tonumber(k.scattering[4]) or 0.0,
+                        })
+                    end
+                    if type(k.absorption) == "table" then
+                        m:SetVectorParameterValue(FName("SurfaceAbsorption0"), {
+                            R = tonumber(k.absorption[1]) or 120.0,
+                            G = tonumber(k.absorption[2]) or 250.0,
+                            B = tonumber(k.absorption[3]) or 350.0,
+                            A = tonumber(k.absorption[4]) or 4.0,
+                        })
+                    end
                 end
             end
         end)
@@ -4589,6 +4717,13 @@ end
 --- to the landscape's per-component instances.
 local Land = {}
 
+function Current.resetLandscape()
+    Land.structureMids = {}
+    Land.groundMids = {}
+    Land.cliffMids = {}
+    Foliage.cliffGroups = {}
+end
+
 --- B30's ground (M_CE_LandscapePBR, level.landscape.pbr): the game's
 --- Megascans sand, rippled sand and ground grass, the CE base bake that
 --- says where grass grows (and its rectangle), and the sea's height for the
@@ -5027,11 +5162,15 @@ function Land.lumenCells(world, level)
         for k, slot in ipairs(cell.slots or {}) do c:SetMaterial(k - 1, tc:GetMaterial(slot)) end
     end
     tc:SetVisibility(false, false)
-    for _, mid in ipairs(Land.structureMids or {}) do
-        pcall(function()
-            local f = mid:K2_GetVectorParameterValue(FName("CliffFill"))
-            mid:SetVectorParameterValue(FName("CliffFill"), { R = f.R, G = f.G, B = f.B, A = 0 })
-        end)
+    for _, list in ipairs({ Land.structureMids or {}, Land.groundMids or {} }) do
+        for _, mid in ipairs(list) do
+            if mid and mid:IsValid() then
+                pcall(function()
+                    local f = mid:K2_GetVectorParameterValue(FName("CliffFill"))
+                    mid:SetVectorParameterValue(FName("CliffFill"), { R = f.R, G = f.G, B = f.B, A = 0 })
+                end)
+            end
+        end
     end
     return #spec.cells
 end
@@ -5435,8 +5574,10 @@ function Land.ground(world, spec)
 end
 
 function Land.apply(world)
-    -- Every load starts with none (Land.structures fills it, maybe not at all).
+    -- Every load starts with none (Land.structures/ground/cliffs fill these, maybe not at all).
     Land.structureMids = {}
+    Land.groundMids = {}
+    Land.cliffMids = {}
     local spec = Current.level and Current.level.landscape
     if type(spec) ~= "table" then return end
     -- An indoor map (upgrade_ce_map.py `indoor`: Rat Race's tunnels): no
@@ -6279,6 +6420,7 @@ local function spawnDecor(world)
         -- What the foliage handed on: its baked meshes' dressing.
         step("foliage meshes", Current.dressQueue.step)
         step("effects", function() Effects.spawn(world) end)
+        step("niagara fx", function() Effects.niagara(world) end)
         step("waterfalls", function() Effects.waterfalls(world) end)
         step("flux", function() Effects.flux(world) end, true)
         step("lights", function() Placed.lights(world) end)
@@ -6535,6 +6677,45 @@ local function watch()
     -- the world is dressed: a device binds only once its decor is spawned,
     -- and the dressing spawns it over several frames (spawnDecor).
     every(250, "devices", function() if Teams.Devices and Current.furnished then Teams.Devices.tick() end end)
+    every(250, "anims", function() if Teams.Anims and Current.furnished then Teams.Anims.tick(os.clock()) end end)
+    every(500, "clusters", function() if Teams.Clusters then Teams.Clusters.tick() end end)
+    every(500, "zonesets", function()
+        local modRef = rawget(_G, "ModRef")
+        if Teams.ZoneSets and Current.level then
+            if Teams.ZoneSets._initLevel ~= Current.level then
+                Teams.ZoneSets._initLevel = Current.level
+                pcall(Teams.ZoneSets.init, Current.level, { Log = Log, getWorld = getWorld, getPawn = getPawn })
+            end
+            if modRef then
+                local okReq, req = pcall(function() return modRef:GetSharedVariable("MJOLNIR.zonesets.activate") end)
+                if okReq and type(req) == "string" and req ~= "" then
+                    pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets.activate", "") end)
+                    local num = tonumber(req)
+                    pcall(Teams.ZoneSets.activate, num or req)
+                end
+            end
+            pcall(Teams.ZoneSets.tick)
+            if modRef and type(Teams.ZoneSets.state) == "function" then
+                local okSt, st = pcall(Teams.ZoneSets.state)
+                if okSt and type(st) == "table" then
+                    local bsps = {}
+                    for _, b in ipairs(st.activeBsps or {}) do
+                        bsps[#bsps + 1] = tostring(math.floor(tonumber(b) or 0))
+                    end
+                    local az = (type(st.activeZone) == "number") and tostring(math.floor(st.activeZone)) or "null"
+                    local encoded = string.format(
+                        '{"initialized":%s,"active_zone":%s,"active_bsps":[%s],"transitions":%d}',
+                        st.initialized and "true" or "false", az, table.concat(bsps, ","),
+                        math.floor(tonumber(st.transitions) or 0)
+                    )
+                    pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", encoded) end)
+                end
+            end
+        elseif modRef then
+            pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", "") end)
+        end
+    end)
+    every(33, "cinematics", function() if Teams.Cinematics then pcall(Teams.Cinematics.tick, 0.033) end end)
     -- A converted vehicle's own sounds (vehicle_sounds.lua).
     every(100, "vehicle sounds", function() if Teams.VehicleSounds then Teams.VehicleSounds.tick() end end)
     -- Health packs: new pack actors are reported as they are made
@@ -7630,6 +7811,19 @@ local function initialize()
     Teams.Lifts.init({ Log = Log, getWorld = getWorld, Current = Current, Script = Teams.Script, PackLifts = Teams.PackLifts })
     Teams.Devices = dofile(MOD_DIR .. "\\Scripts\\devices.lua")
     Teams.Devices.init({ Log = Log, Current = Current })
+    Teams.Clusters = dofile(MOD_DIR .. "\\Scripts\\clusters.lua")
+    Teams.Clusters.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, Current = Current })
+    Teams.ZoneSets = dofile(MOD_DIR .. "\\Scripts\\zonesets.lua")
+    Teams.Cinematics = dofile(MOD_DIR .. "\\Scripts\\cinematics.lua")
+    Teams.Cinematics.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, getPawn = getPawn, Current = Current })
+    MJOLNIR = MJOLNIR or {}
+    MJOLNIR.ZoneSets = Teams.ZoneSets
+    MJOLNIR.Cinematics = Teams.Cinematics
+    Teams.Anims = dofile(MOD_DIR .. "\\Scripts\\anims.lua")
+    Teams.Anims.init({
+        Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
+        applyMaterials = applyMaterials, getWorld = getWorld, gameVolume = gameVolume,
+    })
     Teams.VehicleSounds = dofile(MOD_DIR .. "\\Scripts\\vehicle_sounds.lua")
     Teams.VehicleSounds.init({
         Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh, gameVolume = gameVolume,

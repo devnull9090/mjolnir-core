@@ -42,6 +42,62 @@ function KillFloor.below(z, floor)
     return type(z) == "number" and type(floor) == "number" and z < floor
 end
 
+--- Whether a UE point ({X, Y, Z} or {x, y, z}) lies inside an oriented box
+--- emitted by gen_ce_level.py `staged_kill_volumes` (relative to `origin`,
+--- defaulting to `{0, 0, 0}` as in lifts.lua).
+function KillFloor.insideBox(pos, box, origin)
+    if type(pos) ~= "table" or type(box) ~= "table" then return false end
+    local px = pos.X or pos[1]
+    local py = pos.Y or pos[2]
+    local pz = pos.Z or pos[3]
+    local o, f, l, u, e = box.pos, box.forward, box.left, box.up, box.extents
+    if type(px) ~= "number" or type(py) ~= "number" or type(pz) ~= "number" then return false end
+    if type(o) ~= "table" or type(f) ~= "table" or type(l) ~= "table" or type(u) ~= "table" or type(e) ~= "table" then
+        return false
+    end
+    local ox = type(origin) == "table" and (origin.X or origin[1]) or 0
+    local oy = type(origin) == "table" and (origin.Y or origin[2]) or 0
+    local oz = type(origin) == "table" and (origin.Z or origin[3]) or 0
+    local dx, dy, dz = px - (o[1] + ox), py - (o[2] + oy), pz - (o[3] + oz)
+    local pf = dx * f[1] + dy * f[2] + dz * f[3]
+    local pl = dx * l[1] + dy * l[2] + dz * l[3]
+    local pu = dx * u[1] + dy * u[2] + dz * u[3]
+    return pf >= 0 and pf <= e[1] and pl >= 0 and pl <= e[2] and pu >= 0 and pu <= e[3]
+end
+
+--- Whether a player position should be killed by either scalar `kill_floor`
+--- or staged `kill_volumes` (`is_kill` volumes and enclosing `is_safe` arenas).
+function KillFloor.shouldKill(pos, code, level)
+    local z = type(pos) == "table" and (pos.Z or pos[3]) or nil
+    local floor = KillFloor.floorFor(code, level)
+    if KillFloor.below(z, floor) then
+        return true, string.format("fell below %d cm", floor)
+    end
+    local vols = type(level) == "table" and level.kill_volumes or nil
+    if type(vols) ~= "table" or #vols == 0 then
+        return false, nil
+    end
+    local origin = type(level) == "table" and type(level.canvas) == "table" and level.canvas.origin or nil
+    local hasSafe, insideSafe = false, false
+    for _, v in ipairs(vols) do
+        if type(v) == "table" then
+            if v.is_kill and KillFloor.insideBox(pos, v, origin) then
+                return true, "entered kill volume " .. tostring(v.name or "")
+            end
+            if v.is_safe then
+                hasSafe = true
+                if KillFloor.insideBox(pos, v, origin) then
+                    insideSafe = true
+                end
+            end
+        end
+    end
+    if hasSafe and not insideSafe then
+        return true, "left safe volumes"
+    end
+    return false, nil
+end
+
 local env
 local state = { world = nil, seeded = false, bipeds = {}, killed = {}, watched = false }
 
@@ -84,7 +140,8 @@ function KillFloor.tick()
     if not okA then return end
     if address ~= state.world then newWorld(address) end
     local floor = KillFloor.floorFor(env.Current.scenario, env.Current.level)
-    if not floor or not env.isHost() then return end
+    local vols = type(env.Current.level) == "table" and env.Current.level.kill_volumes or nil
+    if (not floor and (type(vols) ~= "table" or #vols == 0)) or not env.isHost() then return end
     if not state.watched then
         state.watched = pcall(NotifyOnNewObject, SPARTAN, remember)
     end
@@ -98,13 +155,17 @@ function KillFloor.tick()
             state.bipeds[key] = nil
         else
             local okL, at = pcall(function() return actor:K2_GetActorLocation() end)
-            if okL and at and KillFloor.below(at.Z, floor) then
-                local index = playerOf(actor)
-                if index and now - (state.killed[index] or -100) >= KillFloor.RETRY_SECONDS then
-                    state.killed[index] = now
-                    if env.Script.send(string.format("(unit_kill (player_get %d))", index)) then
-                        env.Log(string.format("kill floor: player %d fell below %d cm on %s", index, floor,
-                            tostring(env.Current.scenario)))
+            if okL and at then
+                local kill, reason = KillFloor.shouldKill(at, env.Current.scenario, env.Current.level)
+                if kill and now - (state.killed[key] or -100) >= KillFloor.RETRY_SECONDS then
+                    local index = playerOf(actor)
+                    if index and now - (state.killed[index] or -100) >= KillFloor.RETRY_SECONDS then
+                        state.killed[index] = now
+                        state.killed[key] = now
+                        if env.Script.send(string.format("(unit_kill (player_get %d))", index)) then
+                            env.Log(string.format("kill floor: player %d (%s) on %s", index,
+                                tostring(reason or "kill_floor"), tostring(env.Current.scenario)))
+                        end
                     end
                 end
             end

@@ -60,7 +60,10 @@ import sys
 import machine_instances
 from refine_water_gltf import bake_shore, playable_area, refine_file
 
-WATER_PARENT = "/Game/MJOLNIR/CE/M_CE_Water.M_CE_Water"
+WATER_PARENTS = (
+    "/Game/MJOLNIR/CE/M_CE_Water.M_CE_Water",
+    "/Game/MJOLNIR/CE/M_CE_H3Water.M_CE_H3Water",
+)
 # After the sky (-100), before the rest of the translucency: CE's shore foam
 # and wave masks are drawn over the water.
 WATER_SORT_PRIORITY = -50
@@ -238,7 +241,7 @@ def main():
 
     def is_water(name):
         s = by_pattern.get(name.lower() + "$")
-        return bool(s) and s["material"].get("parent") == WATER_PARENT
+        return bool(s) and s["material"].get("parent") in WATER_PARENTS
 
     # The translucent mesh's water becomes a mesh of its own, built last.
     jobs = [mesh.split("=") for mesh in a.meshes]

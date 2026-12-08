@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Capture the game window to a PNG.
 
@@ -44,6 +44,9 @@ param(
     [int]$MaxWidth = 800,
     [switch]$ForceForeground,
     [switch]$BackgroundOnly,
+    # Try PrintWindow first, then CopyFromScreen WITHOUT stealing focus (works when
+    # the game window sits unoccluded on a secondary monitor).
+    [switch]$NoFocus,
     # The whole desktop (every monitor) instead of the game window; needs no game.
     [switch]$Desktop
 )
@@ -216,12 +219,16 @@ $windowBitmap.Dispose()
 if (-not $printed -or (Test-Blank $bitmap) -or $ForceForeground) {
     $bitmap.Dispose()
     if ($BackgroundOnly) { Fail "No readable background game frame. The window stayed in the background." }
-    $method = "CopyFromScreen"
+    $method = if ($NoFocus) { "CopyFromScreenNoFocus" } else { "CopyFromScreen" }
 
-    if ([MjolnirWin]::IsIconic($hwnd)) { [MjolnirWin]::ShowWindow($hwnd, 9) | Out-Null }  # SW_RESTORE
-    if ([MjolnirWin]::GetForegroundWindow() -ne $hwnd) {
-        [MjolnirWin]::SetForegroundWindow($hwnd) | Out-Null
-        Start-Sleep -Milliseconds 250
+    if (-not $NoFocus) {
+        if ([MjolnirWin]::IsIconic($hwnd)) { [MjolnirWin]::ShowWindow($hwnd, 9) | Out-Null }  # SW_RESTORE
+        if ([MjolnirWin]::GetForegroundWindow() -ne $hwnd) {
+            [MjolnirWin]::SetForegroundWindow($hwnd) | Out-Null
+            Start-Sleep -Milliseconds 250
+        }
+    } elseif ([MjolnirWin]::IsIconic($hwnd)) {
+        Fail "Game window is minimized; cannot capture without focus."
     }
 
     $bitmap = New-Object System.Drawing.Bitmap($width, $height)
