@@ -1087,7 +1087,7 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
                 {
                     "name": "upper_cap",
                     "kind": "soft_ceiling",
-                    "planes": [[0.0, 1.0, 0.0, -5.0]],
+                    "planes": [[0.0, 1.0, 0.0, 5.0]],
                 }
             ],
         }
@@ -1104,13 +1104,13 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
         self.assertTrue(k["is_kill"])
         self.assertFalse(k["is_safe"])
 
-        # Verify Y-flipped soft ceiling plane `n.p + d = 0`: Blam point (1, 5, 0.5) satisfies y - 5 = 0.
+        # Verify Y-flipped soft ceiling plane `n.p - d = 0`: Blam point (1, 5, 0.5) satisfies y - 5 = 0.
         ceils = gen_ce_level.staged_soft_ceilings(placement, to_ue)
         self.assertEqual(len(ceils), 1)
         pl = ceils[0]["planes"][0]
         self.assertEqual(pl[:3], [0.0, -1.0, 0.0])
         p_ue = to_ue([1.0, 5.0, 0.5])
-        self.assertAlmostEqual(pl[0] * p_ue[0] + pl[1] * p_ue[1] + pl[2] * p_ue[2] + pl[3], 0.0, places=2)
+        self.assertAlmostEqual(pl[0] * p_ue[0] + pl[1] * p_ue[1] + pl[2] * p_ue[2] - pl[3], 0.0, places=2)
 
 
         # Verify explicit 0.0 glass/hologram scalars are preserved rather than defaulted.

@@ -82,6 +82,46 @@ pub fn materials(cache: &Cache, sbsp_datum: u32) -> (Vec<CollisionMaterial>, Has
     (out, by_mat_datum)
 }
 
+/// Classify CE collision surface flags (`0x01` TWO_SIDED, `0x02` invisible,
+/// `0x04` climbable, `0x08` breakable) for a Gen 4 instanced geometry mesh
+/// part from its collision material's `global_material` and `shader_path`, or
+/// return `None` for non-colliding render-only sky/fog/portal surfaces.
+pub fn instanced_surface_flags(mat: Option<&CollisionMaterial>) -> Option<u8> {
+    let Some(m) = mat else {
+        return Some(TWO_SIDED);
+    };
+    let gm = m.global_material.to_ascii_lowercase();
+    let path = m.shader_path.to_ascii_lowercase();
+    if path.contains("\\sky\\")
+        || path.contains("/sky/")
+        || path.ends_with("sky")
+        || gm == "sky"
+        || path.contains("fog_plane")
+        || path.contains("portal")
+    {
+        return None;
+    }
+    let mut flags: u8 = TWO_SIDED;
+    if gm.contains("invisible")
+        || path.contains("invisible")
+        || path.contains("playerclip")
+        || path.contains("collision_only")
+    {
+        flags |= 0x02;
+    }
+    if gm.contains("ladder") || gm.contains("climb") || path.contains("ladder") || path.contains("climb") {
+        flags |= 0x04;
+    }
+    if (gm.contains("brittle_glass") || gm.contains("breakable") || path.contains("breakable"))
+        && !gm.contains("reinforced")
+        && !gm.contains("unbreakable")
+        && !path.contains("unbreakable")
+    {
+        flags |= 0x08;
+    }
+    Some(flags)
+}
+
 /// Read the Gen 4 world 9-block `collision_bsp` (`sbsp` resource `[0]`) and bake
 /// world-space instanced geometry triangles from `geom` onto the `ce_pc_v7` tail.
 pub fn read(cache: &mut Cache, sbsp_datum: u32, geom: &BspGeometry) -> Result<BspCollision, Error> {
@@ -221,18 +261,22 @@ pub fn read(cache: &mut Cache, sbsp_datum: u32, geom: &BspGeometry) -> Result<Bs
             if !part.is_drawn() {
                 continue;
             }
-            let mat_idx = usize::try_from(part.material)
+            let raw_mat = usize::try_from(part.material)
                 .ok()
                 .and_then(|k| geom.materials.get(k).copied().flatten())
-                .and_then(|d| by_mat_datum.get(&d).copied())
-                .unwrap_or(0);
+                .and_then(|d| by_mat_datum.get(&d).copied());
+            let mat_ref = raw_mat.and_then(|k| usize::try_from(k).ok()).and_then(|k| out.materials.get(k));
+            let Some(flags) = instanced_surface_flags(mat_ref) else {
+                continue;
+            };
+            let mat_idx = raw_mat.unwrap_or(0);
             for tri in mesh.triangles(part) {
                 let pts = [
                     world(mesh.vertices[tri[0] as usize].position),
                     world(mesh.vertices[tri[1] as usize].position),
                     world(mesh.vertices[tri[2] as usize].position),
                 ];
-                added_for_inst += out.collision.push_standalone(&pts, TWO_SIDED, mat_idx);
+                added_for_inst += out.collision.push_standalone(&pts, flags, mat_idx);
             }
         }
         if added_for_inst > 0 {
@@ -242,4 +286,28 @@ pub fn read(cache: &mut Cache, sbsp_datum: u32, geom: &BspGeometry) -> Result<Bs
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mat(gm: &str, path: &str) -> CollisionMaterial {
+        CollisionMaterial {
+            shader_group: "mat ".into(),
+            shader_path: path.into(),
+            global_material: gm.into(),
+        }
+    }
+
+    #[test]
+    fn instanced_surface_flags_preserves_breakable_climbable_invisible_and_skips_sky() {
+        assert_eq!(instanced_surface_flags(Some(&mat("brittle_glass_for", "levels\\sway\\glass"))), Some(0x09));
+        assert_eq!(instanced_surface_flags(Some(&mat("brittle_glass_for_unbreakable", "shaders\\invalid"))), Some(0x01));
+        assert_eq!(instanced_surface_flags(Some(&mat("hard_metal", "levels\\multi\\ladder_rung"))), Some(0x05));
+        assert_eq!(instanced_surface_flags(Some(&mat("invisible", "shaders\\playerclip"))), Some(0x03));
+        assert_eq!(instanced_surface_flags(Some(&mat("default_material", "levels\\sky\\sky_card"))), None);
+        assert_eq!(instanced_surface_flags(Some(&mat("hard_terrain_stone", "levels\\multi\\rock"))), Some(0x01));
+        assert_eq!(instanced_surface_flags(None), Some(0x01));
+    }
 }

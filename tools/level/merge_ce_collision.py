@@ -58,10 +58,19 @@ def ce_rotation(yaw, pitch, roll):
 # Covenant shield (c_field_generator) takes the Jackal shield's material: an
 # energy shield made to stop small-arms fire, where energy_hologram (CE's
 # "force field" type) is the hologram decoy's. Not yet confirmed in game.
-SCENERY_MATERIALS = [(("field_generator",), "energy_shield_thick_cov_jackal"),
+SCENERY_MATERIALS = [(("field_generator", "shield", "barrier", "holo"), "energy_shield_thick_cov_jackal"),
+                     (("glass", "window", "pane"), "brittle_glass"),
+                     (("ice", "icicle", "glacier"), "hard_terrain_ice"),
+                     (("snow",), "soft_terrain_snow"),
                      (("rock", "boulder", "stone", "cliff"), "hard_terrain_stone"),
-                     (("tree", "log", "stump", "wood", "branch"), "tough_organic_wood"),
-                     (("plant", "bush", "shrub", "grass", "fern", "leaf"), "soft_organic_plant")]
+                     (("tree", "log", "stump", "wood", "branch", "pallet", "plank"), "tough_organic_wood"),
+                     (("plant", "bush", "shrub", "grass", "fern", "leaf", "vine"), "soft_organic_plant"),
+                     (("metal", "steel", "crate", "barrel", "coil", "forerunner", "cov",
+                       "panel", "door", "gate", "bridge", "console", "terminal", "keypad",
+                       "machine", "cannon", "lift", "tower", "pillar", "antenna", "dish",
+                       "generator"), "hard_metal_thick"),
+                     (("sand",), "tough_terrain_sand"),
+                     (("dirt", "mud", "soil"), "tough_terrain_dirt")]
 
 
 def add_material(materials, game_material, shader_path):
@@ -294,18 +303,23 @@ def main():
     split = split_blended_ground(staging, materials, surfaces, edges, vertices, base_idx=base_idx)
     cache, added, objects = {}, 0, 0
     for n, e in enumerate(placement["entries"]):
-        if e.get("kind") != "scenery" or not e.get("collision") or n in skip:
+        if (e.get("kind") not in ("scenery", "crate", "control", "machine")
+                or e.get("h2_door") is not None or not e.get("collision") or n in skip):
             continue
         path = os.path.join(staging, e["collision"])
         if path not in cache:
-            cache[path] = json.load(open(path, encoding="utf-8"))["triangles"]
-        flat = cache[path]
+            cdoc = json.load(open(path, encoding="utf-8"))
+            cache[path] = (cdoc["triangles"], cdoc.get("surface_flags") or [])
+        flat, surf_flags = cache[path]
         r = ce_rotation(*e.get("rot", [0, 0, 0]))
         t = e["pos"]
-        for i in range(0, len(flat), 9):
+        sc = float(e.get("scale") or 1.0)
+        if not (math.isfinite(sc) and sc > 0.01 and sc < 100.0):
+            sc = 1.0
+        for tri_idx, i in enumerate(range(0, len(flat), 9)):
             tri = []
             for j in range(3):
-                x, y, z = flat[i + 3 * j: i + 3 * j + 3]
+                x, y, z = (c * sc for c in flat[i + 3 * j: i + 3 * j + 3])
                 tri.append([r[k][0] * x + r[k][1] * y + r[k][2] * z + t[k] for k in range(3)])
             a, b, c = tri
             u = [b[k] - a[k] for k in range(3)]
@@ -325,7 +339,8 @@ def main():
                 # A ring walked from the surface's left: start vertex j, the
                 # forward edge the next one; nothing on the right.
                 edges.append((v0 + j, v0 + (j + 1) % 3, e0 + (j + 1) % 3, -1, surface, -1))
-            surfaces.append((plane, e0, TWO_SIDED, -1, scenery_material(materials, e.get("asset", ""))))
+            s_flag = (int(surf_flags[tri_idx]) & 0x0F) | TWO_SIDED if tri_idx < len(surf_flags) else TWO_SIDED
+            surfaces.append((plane, e0, s_flag, -1, scenery_material(materials, e.get("asset", ""))))
             added += 1
         objects += 1
 

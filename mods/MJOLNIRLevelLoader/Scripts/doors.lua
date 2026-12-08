@@ -217,9 +217,18 @@ function Doors.new(d)
             end
         end
         -- The machine that travels furthest, wearing a part, tells when the
-        -- door moves.
+        -- door moves; purely rotating/hinged doors (`travel == 0`) watch the
+        -- first valid machine actor via its BlamDeviceComponent or rotation.
         for _, m in ipairs(door.machines) do
             if m.partAt and m.travel > 0 and (not door.watch or m.travel > door.watch.travel) then door.watch = m end
+        end
+        if not door.watch then
+            for _, m in ipairs(door.machines) do
+                if m.actor and m.actor:IsValid() then
+                    door.watch = m
+                    break
+                end
+            end
         end
     end
 
@@ -231,13 +240,34 @@ function Doors.new(d)
     local function progress(door)
         local m = door.watch
         if not (m and m.actor and m.actor:IsValid()) then return nil end
-        local oa, a = pcall(m.at, m.actor)
-        local op, p = pcall(m.partAt, m.part)
-        if not (oa and op and a and p) then return nil end
-        local x, y, z = p.X - a.X, p.Y - a.Y, p.Z - a.Z
-        door.rest = door.rest or { x, y, z }
-        local r = door.rest
-        return math.max(0.0, math.min(1.0, math.sqrt((x - r[1]) ^ 2 + (y - r[2]) ^ 2 + (z - r[3]) ^ 2) / m.travel))
+        if m.travel > 0 and m.partAt then
+            local oa, a = pcall(m.at, m.actor)
+            local op, p = pcall(m.partAt, m.part)
+            if not (oa and op and a and p) then return nil end
+            local x, y, z = p.X - a.X, p.Y - a.Y, p.Z - a.Z
+            door.rest = door.rest or { x, y, z }
+            local r = door.rest
+            return math.max(0.0, math.min(1.0, math.sqrt((x - r[1]) ^ 2 + (y - r[2]) ^ 2 + (z - r[3]) ^ 2) / m.travel))
+        end
+        local frac
+        pcall(function()
+            self.devClass = self.devClass or d.findObject("/Script/BlamSynchronization.BlamDeviceComponent")
+            local comp = self.devClass and m.actor:GetComponentByClass(self.devClass)
+            if comp and comp:IsValid() and type(comp.GetPositionFraction) == "function" then
+                frac = tonumber(comp:GetPositionFraction())
+            end
+        end)
+        if type(frac) == "number" then
+            return math.max(0.0, math.min(1.0, frac))
+        end
+        local op, rot = pcall(function() return m.part and m.part:K2_GetComponentRotation() or m.actor:K2_GetActorRotation() end)
+        if op and rot then
+            local yaw = tonumber(rot.Yaw) or 0
+            door.restYaw = door.restYaw or yaw
+            local diff = math.abs(((yaw - door.restYaw + 180) % 360) - 180)
+            return math.max(0.0, math.min(1.0, diff / 90.0))
+        end
+        return nil
     end
 
     --- Set up what is not yet and play the doors' sounds. Returns how long

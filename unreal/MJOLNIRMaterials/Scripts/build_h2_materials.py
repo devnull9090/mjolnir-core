@@ -39,7 +39,10 @@ WHITE = "/Game/MJOLNIR/CE/T_CE_White.T_CE_White"
 PLASMA_ALPHA_CODE = r"""
 float2 ua = UV * XformA.xy + XformA.zw + ScrollA.xy * Time;
 float2 ub = UV * XformB.xy + XformB.zw + ScrollB.xy * Time;
-float2 um = UV * XformM.xy + XformM.zw + ScrollM.xy * Time;
+float2 ubase = UV * XformBase.xy + XformBase.zw + ScrollBase.xy * Time;
+float4 baseS = Texture2DSample(Base, BaseSampler, ubase);
+float2 umOff = H2PlasmaMaskOffset > 0.5 ? (baseS.rg * 2.0 - 1.0) * 0.15 : float2(0.0, 0.0);
+float2 um = UV * XformM.xy + XformM.zw + ScrollM.xy * Time + umOff;
 float a = saturate(Texture2DSample(NoiseA, NoiseASampler, ua).b);
 float b = saturate(Texture2DSample(NoiseB, NoiseBSampler, ub).r);
 float m = saturate(Texture2DSample(Mask, MaskSampler, um).a);
@@ -56,12 +59,17 @@ s = sb1 * 2.0 - 1.0;
 float b2 = round(b1) * s * s;
 s = saturate(b2) * 2.0 - 1.0;
 float b3 = saturate(round(b2) * s * s);
-float3 col = saturate(band0 * saturate(sb1 * Color0.rgb + (1.0 - sb1) * Color1.rgb) + b3 * Color3.rgb);
+float3 c0 = PlasmaChangeColor > 0.5 ? (Color0.rgb * baseS.rgb) : Color0.rgb;
+float3 col = saturate(band0 * saturate(sb1 * c0 + (1.0 - sb1) * Color1.rgb) + b3 * Color3.rgb);
+if (H2PlasmaMaskOffset < 0.5 && PlasmaChangeColor < 0.5)
+    col *= baseS.rgb;
 // The vertex shader's facing term, weighted by constant 2's alpha.
 float e = saturate(abs(dot(normalize(N), normalize(Cam - W))));
 float f = 1.0 - e;
 f = f * f;
 float w = saturate(e * (1.0 - Fade) + (1.0 - f * f) * Fade) * m;
+if (H2PlasmaShield > 0.5)
+    w = max(w, saturate(0.25 + 0.75 * f * f) * m * (H2Overshield > 0.5 ? 1.35 : 1.0));
 float3 frame = col * w;
 float3 lo = frame / 12.92;
 float3 hi = pow((frame + 0.055) / 1.055, 2.4);
@@ -137,19 +145,26 @@ def build_plasma_alpha():
         ("NoiseA", g.texture_object("NoiseA", white), ""),
         ("NoiseB", g.texture_object("NoiseB", white), ""),
         ("Mask", g.texture_object("Mask", white), ""),
+        ("Base", g.texture_object("Base", white), ""),
         # Each map's (u scale, v scale, u offset, v offset) and scroll
         # (u, v per second).
         ("XformA", g.vector4("XformA", (1.0, 1.0, 0.0, 0.0)), ""),
         ("XformB", g.vector4("XformB", (1.0, 1.0, 0.0, 0.0)), ""),
         ("XformM", g.vector4("XformM", (1.0, 1.0, 0.0, 0.0)), ""),
+        ("XformBase", g.vector4("XformBase", (1.0, 1.0, 0.0, 0.0)), ""),
         ("ScrollA", g.vector4("ScrollA", (0.0, 0.0, 0.0, 0.0)), ""),
         ("ScrollB", g.vector4("ScrollB", (0.0, 0.0, 0.0, 0.0)), ""),
         ("ScrollM", g.vector4("ScrollM", (0.0, 0.0, 0.0, 0.0)), ""),
+        ("ScrollBase", g.vector4("ScrollBase", (0.0, 0.0, 0.0, 0.0)), ""),
         # Pixel constants 0, 1 and 3 (gamma-space colours) and 2's alpha.
         ("Color0", g.vector4("Color0", (1.0, 1.0, 1.0, 1.0)), ""),
         ("Color1", g.vector4("Color1", (0.0, 0.0, 0.0, 1.0)), ""),
         ("Color3", g.vector4("Color3", (1.0, 1.0, 1.0, 1.0)), ""),
         ("Fade", g.scalar("Fade", 0.0), ""),
+        ("PlasmaChangeColor", g.scalar("PlasmaChangeColor", 0.0), ""),
+        ("H2PlasmaMaskOffset", g.scalar("H2PlasmaMaskOffset", 0.0), ""),
+        ("H2PlasmaShield", g.scalar("H2PlasmaShield", 0.0), ""),
+        ("H2Overshield", g.scalar("H2Overshield", 0.0), ""),
         ("Exposure", g.scalar("Exposure", 1.0), ""),
     ]
     c = g.node(unreal.MaterialExpressionCustom, x=-500, code=PLASMA_ALPHA_CODE,

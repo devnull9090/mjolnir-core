@@ -84,8 +84,13 @@ def main():
     if not sheets:
         print("breakable glass: no sheets")
         return
-    lo = np.array([s["min"] for s in sheets], dtype=np.float64) - PAD
-    hi = np.array([s["max"] for s in sheets], dtype=np.float64) + PAD
+    raw_lo = np.array([s["min"] for s in sheets], dtype=np.float64)
+    raw_hi = np.array([s["max"] for s in sheets], dtype=np.float64)
+    lo = raw_lo - PAD
+    hi = raw_hi + PAD
+    extents = raw_hi - raw_lo
+    thin_mask = extents.min(axis=1) < 0.15
+    thin_axes = np.argmin(extents, axis=1)
     doc, bins = load(gltf)
     moved = {}
     for mesh in doc["meshes"]:
@@ -98,8 +103,17 @@ def main():
             idx = accessor(doc, bins, prim["indices"]).astype(np.int64).reshape(-1, 3)
             # glTF metres, +Y up -> staged world units (x, -z, y).
             tri = pos[idx]
-            c = np.stack([tri[..., 0], -tri[..., 2], tri[..., 1]], -1).mean(1) / WU_M
+            tri_wu = np.stack([tri[..., 0], -tri[..., 2], tri[..., 1]], -1) / WU_M
+            c = tri_wu.mean(1)
+            normals = np.cross(tri_wu[:, 1] - tri_wu[:, 0], tri_wu[:, 2] - tri_wu[:, 0])
+            nlen = np.linalg.norm(normals, axis=1, keepdims=True)
+            nunit = np.divide(normals, np.maximum(nlen, 1e-12))
             inside = np.all((c[:, None, :] >= lo[None]) & (c[:, None, :] <= hi[None]), axis=2)
+            # For thin sheets (< 0.15 wu thick), reject perpendicular wall/floor triangles
+            # whose normal is orthogonal to the sheet's thin normal axis.
+            for sk in range(len(sheets)):
+                if thin_mask[sk]:
+                    inside[:, sk] &= (nlen[:, 0] > 1e-12) & (np.abs(nunit[:, thin_axes[sk]]) >= 0.5)
             which = np.where(inside.any(1), inside.argmax(1), -1)
             if not (which >= 0).any():
                 out.append(prim)

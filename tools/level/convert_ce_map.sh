@@ -197,30 +197,31 @@ echo "== 2/6 collision"
 machine_args=()
 breakable=0
 case "$source_game" in
-  halo2_mcc|halo3_mcc)
+  halo2_mcc|halo3_mcc|haloreach_mcc|halo4_mcc|halo2a_mcc)
     MJOLNIR="$mjolnir" python "$here/h2_machines.py" "$staging" "$code" "$out/machines" --mjolnir "$mjolnir"
     machine_args=(--sim-machines "$out/machines/machines.json") ;;
 esac
-if [ "$source_game" = halo2_mcc ]; then
-  # The props Halo 2's tags let players destroy (Lockout's power modules,
-  # the fusion coils, pallets: tools/level/h2_breakable_props.py), each a
-  # crate of the simulation's own, its crate tags beside the machines'
-  # (pakchunk986-MJOLNIRMACH-<CODE>-PROP-*). Their collision stays out of the
-  # BSP and their copies out of the merged meshes (step 3); their own meshes
-  # need the cook, so without it they stay static as before.
-  if [ -n "$out" ]; then
-    rm -f -- "$out"/props/*.gltf "$out"/props/*.bin "$out"/props/*.json "$out"/machines/pakchunk986-MJOLNIRMACH-"$code"-PROP-*
-  fi
-  if [ "$cook" = "1" ]; then
-    python "$here/h2_breakable_props.py" plan "$staging" "$out/props" --code "$code"
-    if python -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))['types'] else 1)" "$out/props/plan.json"; then
-      breakable=1
-      machine_args+=(--extra "$out/props/collision.json")
-      python "$here/h2_breakable_props.py" tags "$out/props" "$out/machines" --code "$code" \
-        --paks "$HCE_PAKS" --cli "$mjolnir" --sounds "$staging/sounds_out"
+case "$source_game" in
+  halo2_mcc|halo3_mcc|haloreach_mcc|halo4_mcc|halo2a_mcc)
+    # The props Halo tags let players destroy (Lockout's power modules,
+    # the fusion coils, pallets: tools/level/h2_breakable_props.py), each a
+    # crate of the simulation's own, its crate tags beside the machines'
+    # (pakchunk986-MJOLNIRMACH-<CODE>-PROP-*). Their collision stays out of the
+    # BSP and their copies out of the merged meshes (step 3); their own meshes
+    # need the cook, so without it they stay static as before.
+    if [ -n "$out" ]; then
+      rm -f -- "$out"/props/*.gltf "$out"/props/*.bin "$out"/props/*.json "$out"/machines/pakchunk986-MJOLNIRMACH-"$code"-PROP-*
     fi
-  fi
-fi
+    if [ "$cook" = "1" ]; then
+      python "$here/h2_breakable_props.py" plan "$staging" "$out/props" --code "$code"
+      if python -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))['types'] else 1)" "$out/props/plan.json"; then
+        breakable=1
+        machine_args+=(--extra "$out/props/collision.json")
+        python "$here/h2_breakable_props.py" tags "$out/props" "$out/machines" --code "$code" \
+          --paks "$HCE_PAKS" --cli "$mjolnir" --sounds "$staging/sounds_out"
+      fi
+    fi ;;
+esac
 # The scenery's collision models (rocks, trees), as surfaces the Havok MOPP
 # covers, and the surface materials: grass split from sand and dirt, a
 # material for each piece of scenery (tools/level/merge_ce_collision.py).
@@ -271,9 +272,12 @@ if [ "$cook" = "1" ]; then
   python "$here/merge_ce_scene.py" "$staging" "$out/scene.gltf" --translucent "$out/scene_translucent.gltf" \
     --sky "$out/scene_sky.gltf" --occluders "$out/scene_occluders.gltf" --lights "$out/scene_lights.json" \
     --machines "$out/scene_machine" "${door_scene_args[@]}"
-  # Breakable glass (Halo 2): each sheet `level collision` made breakable gets
-  # mesh slots of its own, which the level loader hides when the game breaks it.
-  [ -f "$out/$name.sbsp.breakables.json" ] && python "$here/split_breakable_glass.py" "$out/scene_translucent.gltf" "$out/$name.sbsp.breakables.json"
+  # Breakable glass and opaque breakable grates/panels: each sheet `level collision`
+  # made breakable gets mesh slots of its own, which the level loader hides when broken.
+  if [ -f "$out/$name.sbsp.breakables.json" ]; then
+    python "$here/split_breakable_glass.py" "$out/scene_translucent.gltf" "$out/$name.sbsp.breakables.json"
+    python "$here/split_breakable_glass.py" "$out/scene.gltf" "$out/$name.sbsp.breakables.json"
+  fi
   # Halo 2's planar fog belongs to the clusters its BSP puts in it, not to
   # everything under the plane (Headlong's harbour water, not the dry rooms
   # below its height): the other clusters' surfaces, and the breakable props

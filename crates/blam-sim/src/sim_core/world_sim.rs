@@ -315,6 +315,9 @@ pub struct SimulationWorld {
     pub device_groups: DeviceGroupTable,
     pub cinematic: CinematicState,
     pub collision: CollisionWorld,
+    /// Optional flat world-Z water plane (wu) applying Blam buoyancy and drag
+    /// to submerged dynamic objects when set.
+    pub water_plane_z: Option<f32>,
     pub projectiles: Vec<ActiveProjectile>,
     /// Scene handles stopped via `cinematic_stop` (`0x211a50`) awaiting flush to `BlamHost::on_cinematic_stop`.
     pub pending_stopped_cinematic_scenes: Vec<i32>,
@@ -367,6 +370,7 @@ impl SimulationWorld {
             device_groups: DeviceGroupTable::default(),
             cinematic: CinematicState::default(),
             collision: CollisionWorld::default(),
+            water_plane_z: None,
             projectiles: Vec::new(),
             pending_stopped_cinematic_scenes: Vec::new(),
             next_map_variant_slot: 0,
@@ -1199,6 +1203,12 @@ impl SimulationWorld {
             let lift_zones_ref = &self.lift_zones;
             let soft_ceilings_ref = &self.soft_ceilings;
             let soft_barriers_ref = &self.soft_ceiling_barriers;
+            let water_z = self.water_plane_z;
+            let water_density = if self.physics.water_density.is_finite() {
+                self.physics.water_density.max(0.0)
+            } else {
+                1.0
+            };
             for (_, obj) in self.objects.iter_mut() {
                 let mut thrust_z = 0.0f32;
                 if obj.alive {
@@ -1261,6 +1271,17 @@ impl SimulationWorld {
                         obj.velocity = res.velocity;
                     } else {
                         obj.velocity[2] += (thrust_z - eff_g) * SIM_TICK_DT;
+                        if let Some(wz) = water_z {
+                            if obj.position[2] < wz {
+                                let sub = ((wz - obj.position[2]) / 0.6).clamp(0.0, 1.0);
+                                let buoyancy_accel = eff_g * 1.15 * water_density * sub;
+                                obj.velocity[2] += buoyancy_accel * SIM_TICK_DT;
+                                let drag = (1.0 - 2.5 * water_density * sub * SIM_TICK_DT).clamp(0.1, 1.0);
+                                obj.velocity[0] *= drag;
+                                obj.velocity[1] *= drag;
+                                obj.velocity[2] *= drag;
+                            }
+                        }
                         obj.position[0] += (obj.velocity[0] + vf[0]) * SIM_TICK_DT;
                         obj.position[1] += (obj.velocity[1] + vf[1]) * SIM_TICK_DT;
                         obj.position[2] += (obj.velocity[2] + vf[2]) * SIM_TICK_DT;
@@ -2117,5 +2138,31 @@ mod tests {
         assert!(!world.objects.get(doomed_u).unwrap().alive);
         assert!(world.objects.get(crate_h).unwrap().position[2] > 1.05);
         assert!(world.objects.get(door_h).unwrap().device_state.unwrap().position > 0.2);
+    }
+
+    #[test]
+    fn water_plane_applies_buoyancy_and_drag_deterministically() {
+        let mut dry = SimulationWorld::new(GameOptionsMode::Multiplayer, 17);
+        let dry_h = dry
+            .spawn_object(SimObject::new(ObjectClass::Crate, 2, [0.0, 0.0, -0.5]))
+            .unwrap();
+        dry.objects.get_mut(dry_h).unwrap().velocity = [4.0, 0.0, -1.0];
+
+        let mut wet = SimulationWorld::new(GameOptionsMode::Multiplayer, 17);
+        wet.water_plane_z = Some(0.0);
+        let wet_h = wet
+            .spawn_object(SimObject::new(ObjectClass::Crate, 2, [0.0, 0.0, -0.5]))
+            .unwrap();
+        wet.objects.get_mut(wet_h).unwrap().velocity = [4.0, 0.0, -1.0];
+
+        let mut host = RecordingHost::default();
+        for _ in 0..20 {
+            dry.step(&mut host);
+            wet.step(&mut host);
+        }
+        let d_obj = dry.objects.get(dry_h).unwrap();
+        let w_obj = wet.objects.get(wet_h).unwrap();
+        assert!(w_obj.velocity[0].abs() < d_obj.velocity[0].abs(), "water should damp horizontal speed");
+        assert!(w_obj.position[2] > d_obj.position[2], "water buoyancy should hold crate higher than free-fall");
     }
 }

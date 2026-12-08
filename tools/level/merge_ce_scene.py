@@ -822,7 +822,7 @@ def main():
         # Machines too (Infinity's beam emitters, whose model is the beam):
         # a part their device animation moves draws with a material of its
         # own that moves it (device_motion); the rest in their rest pose.
-        if e.get("kind") not in ("scenery", "light_fixture", "machine", "sky") or not e.get("model"):
+        if e.get("kind") not in ("scenery", "crate", "control", "light_fixture", "machine", "sky") or not e.get("model"):
             continue
         if e["kind"] == "sky":
             # A scenario can list several skies (Gephyrophobia: its night
@@ -838,7 +838,7 @@ def main():
             g, buf = load_gltf(path)
             cache[path] = primitives(g, buf)
             models[path] = g
-        if e["kind"] in ("scenery", "light_fixture", "machine"):
+        if e["kind"] in ("scenery", "crate", "control", "light_fixture", "machine"):
             r = ce_rotation(*e.get("rot", [0, 0, 0]))
             rn = r
             if e.get("basis"):
@@ -847,6 +847,10 @@ def main():
                 swap = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], dtype=np.float64)
                 rn = swap @ np.array(e["basis"], dtype=np.float64).T @ swap.T
                 r = rn * float(e.get("scale", 1.0))
+            else:
+                sc = float(e.get("scale") or 1.0)
+                if sc > 0.01 and abs(sc - 1.0) > 1e-5:
+                    r = rn * sc
             t = ce_to_gltf(e["pos"])
             own = e.get("light") is not None or any(p.get("light") is not None for p in cache[path])
             if own:
@@ -1451,7 +1455,9 @@ def decal_prims(decals, bsp, shaders=None):
                     queue.append(m)
         if not pos:
             continue
-        g_nrm = ce_to_gltf(np.asarray(nn))
+        nn_arr = np.asarray(nn, dtype=np.float64)
+        g_nrm = np.stack([nn_arr[..., 0], nn_arr[..., 2], -nn_arr[..., 1]], axis=-1)
+        g_nrm /= np.maximum(np.linalg.norm(g_nrm, axis=-1, keepdims=True), 1e-9)
         g_pos = ce_to_gltf(np.asarray(pos))
         # A lit decal is drawn solid, so two that overlap at one height
         # flicker: each lies a step above the highest one already under it,
@@ -1608,7 +1614,7 @@ def write_occluders(staging, placement, path):
     pos, idx, n = [], [], 0
     for e in placement["entries"]:
         rel = e.get("collision")
-        if not rel or e.get("kind") not in ("scenery", "light_fixture", "machine", "control", "device"):
+        if not rel or e.get("kind") not in ("scenery", "crate", "light_fixture", "machine", "control", "device"):
             continue
         try:
             tris = np.asarray(json.load(open(os.path.join(staging, rel), encoding="utf-8"))["triangles"], dtype=np.float64).reshape(-1, 3)

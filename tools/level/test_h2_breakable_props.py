@@ -49,10 +49,13 @@ class Rule(unittest.TestCase):
         del e["h2_physics"]
         self.assertFalse(breakable(e))
 
-    def test_scenery_and_modelless_placements_stay_static(self):
+    def test_destructible_scenery_is_breakable_while_other_classes_and_modelless_stay_static(self):
         e = crate([BLAST])
         e["tag_class"] = "scen"
-        self.assertFalse(breakable(e))
+        self.assertTrue(breakable(e))
+        mach = crate([BLAST])
+        mach["tag_class"] = "mach"
+        self.assertFalse(breakable(mach))
         self.assertFalse(breakable(crate([BLAST], model=None)))
 
     def test_container_names_are_the_maps_own(self):

@@ -1023,12 +1023,67 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
                             .or_else(|| l["h3"]["far"].as_f64().filter(|v| v.is_finite() && *v > 0.0))
                             .map(|v| v as f32)
                             .unwrap_or(4.0);
-                        let light_kind = if l["h3"]["type"].as_i64() == Some(1)
-                            || l["h2"]["type"].as_i64() == Some(2)
-                        {
+                        let is_spot = l["h3"]["type"].as_i64() == Some(1)
+                            || matches!(l["h2"]["type"].as_i64(), Some(2 | 3))
+                            || l["light_type"].as_i64() == Some(1)
+                            || l["type"].as_str() == Some("spot");
+                        let light_kind = if is_spot {
                             "spot_light"
                         } else {
                             "placed_light"
+                        };
+                        let (direction_halo, outer_cone_deg, inner_cone_deg) = if is_spot {
+                            let local_dir = f64_arr3(&l["direction"]).unwrap_or([1.0, 0.0, 0.0]);
+                            let world_dir = ce_rotate(rot, local_dir);
+                            let len = (world_dir[0] * world_dir[0]
+                                + world_dir[1] * world_dir[1]
+                                + world_dir[2] * world_dir[2])
+                                .sqrt();
+                            let dir = if len.is_finite() && len > 1e-6 {
+                                [
+                                    (world_dir[0] / len) as f32,
+                                    (world_dir[1] / len) as f32,
+                                    (world_dir[2] / len) as f32,
+                                ]
+                            } else {
+                                [1.0, 0.0, 0.0]
+                            };
+                            let has_half_rad = l["light_type"].is_number();
+                            let raw_outer = l["outer_cone_deg"]
+                                .as_f64()
+                                .filter(|v| v.is_finite() && *v > 0.0)
+                                .or_else(|| {
+                                    if has_half_rad {
+                                        l["fov_rad"]
+                                            .as_f64()
+                                            .or_else(|| l["cutoff_angle"].as_f64())
+                                            .filter(|v| v.is_finite() && *v > 0.0)
+                                            .map(|r| r.to_degrees())
+                                    } else {
+                                        l["h2"]["fov_rad"]
+                                            .as_f64()
+                                            .or_else(|| l["cutoff_angle"].as_f64())
+                                            .or_else(|| l["fov_rad"].as_f64())
+                                            .filter(|v| v.is_finite() && *v > 0.0)
+                                            .map(|r| 0.5 * r.to_degrees())
+                                    }
+                                })
+                                .unwrap_or(44.0);
+                            let outer = raw_outer.clamp(5.0, 80.0) as f32;
+                            let raw_inner = l["inner_cone_deg"]
+                                .as_f64()
+                                .filter(|v| v.is_finite() && *v >= 0.0)
+                                .or_else(|| {
+                                    l["inner_cone_rad"]
+                                        .as_f64()
+                                        .filter(|v| v.is_finite() && *v > 0.0)
+                                        .map(|r| r.to_degrees())
+                                })
+                                .unwrap_or((outer as f64) * 0.5);
+                            let inner = (raw_inner as f32).clamp(0.0, (outer - 1.0).max(0.0));
+                            (Some(dir), Some(outer), Some(inner))
+                        } else {
+                            (None, None, None)
                         };
                         lumen_lights.push(LumenLightHintIr {
                             source_name: format!(
@@ -1040,6 +1095,9 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
                             color,
                             intensity,
                             radius_wu,
+                            direction_halo,
+                            outer_cone_deg,
+                            inner_cone_deg,
                         });
                     }
                 }
@@ -1061,6 +1119,9 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
                         color,
                         intensity,
                         radius_wu,
+                        direction_halo: None,
+                        outer_cone_deg: None,
+                        inner_cone_deg: None,
                     });
                 }
             }
@@ -1751,5 +1812,85 @@ mod tests {
         assert_eq!(wb["min"], serde_json::json!([-12.0, -20.0, -8.0]));
         assert_eq!(wb["max"], serde_json::json!([20.0, 25.0, 18.0]));
         assert_eq!(wb["units"], "wu");
+    }
+
+    #[test]
+    fn from_legacy_staging_extracts_spot_lights_across_engines_and_skips_flares() {
+        let dir = std::env::temp_dir().join(format!("blam_ir_spot_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let manifest = serde_json::json!({
+            "source": "halo2_mcc",
+            "game": "halo2",
+            "bsps": [],
+            "world_bounds": {"min": [-10.0, -10.0, -10.0], "max": [10.0, 10.0, 10.0], "units": "wu"},
+        });
+        std::fs::write(dir.join("manifest.json"), serde_json::to_string(&manifest).unwrap()).unwrap();
+
+        let pi = std::f64::consts::PI;
+        let placement = serde_json::json!({
+            "entries": [
+                {
+                    "kind": "light",
+                    "asset": "scenarios\\multi\\coagulation\\spot_a",
+                    "tag_class": "ligh",
+                    "pos": [1.0, 2.0, 3.0],
+                    "rot": [pi * 0.5, 0.0, 0.0],
+                    "lights": [{
+                        "offset": [0.0, 0.0, 0.0],
+                        "direction": [1.0, 0.0, 0.0],
+                        "color_rgb": [1.0, 0.8, 0.6],
+                        "intensity": 2.0,
+                        "radius": 6.0,
+                        "h2": { "type": 2, "fov_rad": pi * 0.5, "flags": 0, "falloff_distance": 4.0 }
+                    }]
+                },
+                {
+                    "kind": "scenery",
+                    "asset": "objects\\levels\\solo\\fixture_b",
+                    "tag_class": "scen",
+                    "pos": [0.0, 0.0, 5.0],
+                    "rot": [0.0, 0.0, 0.0],
+                    "lights": [
+                        {
+                            "offset": [0.0, 0.0, 0.0],
+                            "direction": [0.0, 0.0, -1.0],
+                            "color_rgb": [0.4, 0.6, 1.0],
+                            "intensity": 3.0,
+                            "radius": 8.0,
+                            "light_type": 1,
+                            "fov_rad": 30.0f64.to_radians(),
+                            "inner_cone_rad": 15.0f64.to_radians()
+                        },
+                        {
+                            "offset": [0.0, 0.0, 0.0],
+                            "color_rgb": [1.0, 1.0, 1.0],
+                            "intensity": 0.0,
+                            "radius": 0.0,
+                            "lens_flare": { "tag_path": "flare", "reflections": [] }
+                        }
+                    ]
+                }
+            ]
+        });
+        std::fs::write(dir.join("placement.json"), serde_json::to_string(&placement).unwrap()).unwrap();
+
+        let ir = from_legacy_staging(&dir).expect("ir extraction succeeds");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(ir.lumen_lights.len(), 2, "flare-only light must be skipped");
+        let h2_spot = &ir.lumen_lights[0];
+        assert_eq!(h2_spot.kind, "spot_light");
+        let d0 = h2_spot.direction_halo.expect("h2 spot direction");
+        assert!(d0[0].abs() < 1e-4 && (d0[1] - 1.0).abs() < 1e-4 && d0[2].abs() < 1e-4, "{d0:?}");
+        assert!((h2_spot.outer_cone_deg.unwrap() - 45.0).abs() < 1e-3);
+
+        let r_spot = &ir.lumen_lights[1];
+        assert_eq!(r_spot.kind, "spot_light");
+        let d1 = r_spot.direction_halo.expect("reach/gen4 spot direction");
+        assert!(d1[0].abs() < 1e-4 && d1[1].abs() < 1e-4 && (d1[2] + 1.0).abs() < 1e-4, "{d1:?}");
+        assert!((r_spot.outer_cone_deg.unwrap() - 30.0).abs() < 1e-3);
+        assert!((r_spot.inner_cone_deg.unwrap() - 15.0).abs() < 1e-3);
     }
 }

@@ -60,20 +60,19 @@ pub struct CinematicDump {
     pub lighting_refs: Vec<CinematicLightingRef>,
 }
 
-/// Convert Blam `(yaw, pitch, roll)` radians into orthonormal `(forward, up)` vectors.
+/// Convert Blam `(yaw, pitch, roll)` radians into orthonormal `(forward, up)` vectors
+/// matching `R_halo = Rx(+roll) * Ry(-pitch) * Rz(+yaw)`.
 pub(crate) fn euler_to_basis(yaw: f32, pitch: f32, roll: f32) -> ([f32; 3], [f32; 3]) {
     let (y, p, r) = (clean_f32(yaw), clean_f32(pitch), clean_f32(roll));
     let (sy, cy) = y.sin_cos();
     let (sp, cp) = p.sin_cos();
     let (sr, cr) = r.sin_cos();
-    let forward = clean_vec3([cp * cy, cp * sy, -sp]);
-    let right = [-sy * cr + cy * sp * sr, cy * cr + sy * sp * sr, cp * sr];
-    let up = clean_vec3([
-        right[1] * forward[2] - right[2] * forward[1],
-        right[2] * forward[0] - right[0] * forward[2],
-        right[0] * forward[1] - right[1] * forward[0],
-    ]);
-    (forward, up)
+    let rot_axis = |v: [f32; 3]| -> [f32; 3] {
+        let (x1, y1, z1) = (cy * v[0] - sy * v[1], sy * v[0] + cy * v[1], v[2]);
+        let (x2, y2, z2) = (cp * x1 - sp * z1, y1, sp * x1 + cp * z1);
+        clean_vec3([x2, cr * y2 - sr * z2, sr * y2 + cr * z2])
+    };
+    (rot_axis([1.0, 0.0, 0.0]), rot_axis([0.0, 0.0, 1.0]))
 }
 
 /// Normalize camera vertical FOV to degrees (`78.0` default when unset or invalid).
@@ -164,4 +163,25 @@ pub fn extract(map: &CacheFile) -> Option<CinematicDump> {
         recorded_animations,
         lighting_refs: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::euler_to_basis;
+
+    #[test]
+    fn euler_to_basis_matches_halo_world_convention() {
+        let (f0, u0) = euler_to_basis(0.0, 0.0, 0.0);
+        assert!((f0[0] - 1.0).abs() < 1e-6 && f0[1].abs() < 1e-6 && f0[2].abs() < 1e-6);
+        assert!(u0[0].abs() < 1e-6 && u0[1].abs() < 1e-6 && (u0[2] - 1.0).abs() < 1e-6);
+
+        let p = 0.4_f32;
+        let (fp, up) = euler_to_basis(0.0, p, 0.0);
+        assert!((fp[0] - p.cos()).abs() < 1e-5 && (fp[2] - p.sin()).abs() < 1e-5);
+        assert!((up[0] + p.sin()).abs() < 1e-5 && (up[2] - p.cos()).abs() < 1e-5);
+
+        let (f, u) = euler_to_basis(0.9, 0.35, -0.25);
+        let dot = f[0] * u[0] + f[1] * u[1] + f[2] * u[2];
+        assert!(dot.abs() < 1e-5);
+    }
 }

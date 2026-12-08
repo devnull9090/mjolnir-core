@@ -694,24 +694,50 @@ impl ShaderTable {
         };
         let bitm = Group::new(b"bitm");
         let flags = u32::from(root.u16(0x28));
+        let double_sided = (flags & 4) != 0;
         let map_ref = root.tagref_group(0x4C, bitm);
+        let clean_unit_f = |v: f32, d: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { d };
+        let grad_min = clean_vec3(root.vec3(0x7C), [1.0, 1.0, 1.0]);
+        let grad_max = clean_vec3(root.vec3(0x88), [1.0, 1.0, 1.0]);
+        let bg_col = clean_vec3(root.vec3(0x94), [0.0, 0.0, 0.0]);
+        let flash_col = clean_vec3(root.vec3(0xA0), [0.0, 0.0, 0.0]);
+        let tint_col = clean_vec3(root.vec3(0xAC), [1.0, 1.0, 1.0]);
+        let meter_trans = clean_unit_f(root.f32(0xB8), 1.0);
+        let bg_trans = clean_unit_f(root.f32(0xBC), 0.0);
         let base_map = map_ref.and_then(|d| self.tex.stage_2d(cache, d, 0, dir, notes));
+        let ce_blend = if bg_trans >= 0.9 { 3u32 } else { 0u32 };
+        let stages = if let Some(ref b) = base_map {
+            json!([{"map": b, "u_scale": 1.0, "v_scale": 1.0, "color_function": 0, "alpha_function": 0}])
+        } else {
+            json!([])
+        };
         let summary = json!({
             "tag_path": tag_path,
             "shader_class": "smet",
             "shader_flags": flags,
+            "framebuffer_blend_function": ce_blend,
             "base_map": base_map,
+            "chicago_stages": stages,
             "fogged": true,
             "detail": {},
             "bump": {},
             "self_illum": {},
             "specular": { "flags": 0, "brightness": 0.0 },
+            "meter": {
+                "gradient_min": grad_min,
+                "gradient_max": grad_max,
+                "background": bg_col,
+                "flash": flash_col,
+                "tint": tint_col,
+                "meter_transparency": meter_trans,
+                "background_transparency": bg_trans,
+            },
         });
         StagedShader {
             key,
             class: "smet".into(),
-            alpha_mode: "OPAQUE",
-            double_sided: false,
+            alpha_mode: "BLEND",
+            double_sided,
             base_map,
             summary,
         }

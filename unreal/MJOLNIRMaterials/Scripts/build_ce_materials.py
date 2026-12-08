@@ -886,9 +886,10 @@ if (h3)
         : lerp(lerp(H3NormalTint, H3GlancingTint, fr), albL, H3TintBlend);
     if (H3PbrMaps > 0.5)
     {
-        float rMap = clamp(H3Roughness * max(H3MaterialTex.g, 0.1), 0.05, 1.0);
-        P = clamp(2.0 / (rMap * rMap) - 2.0, 1.0, 2048.0);
+        float rMap = clamp(H3MaterialTex.g, 0.05, 1.0);
+        P = clamp(0.27291 * pow(rMap, -2.1973), 1.0, 4096.0);
         tint *= H3SpecTintMap.rgb;
+        diffuseL *= saturate(1.0 - H3MaterialTex.r);
     }
     float3 Rv = 2.0 * nv * N - V;
     float rl = dot(Rv, Lh);
@@ -1721,9 +1722,9 @@ if (Gen4Material > 0.5)
 float specW = saturate(SpecMask * max(SpecBrightness, H3Lighting > 0.5 ? H3SpecCoef : 0.0));
 if (H3PbrMaps > 0.5)
 {
-    Rough = clamp(H3Roughness * max(H3MaterialTex.g, 0.1), 0.05, 1.0);
-    Spec = lerp(0.32, 0.56, specW);
-    Metal = saturate(H3MaterialTex.b);
+    Rough = clamp(H3MaterialTex.g, 0.05, 1.0);
+    Spec = lerp(0.32, 0.56, saturate(H3MaterialTex.r * SpecMask));
+    Metal = 0.0;
     return BumpN;
 }
 float glossRough = clamp(1.0 - 0.13 * log2(max(H3NormalPower, 2.0)), 0.28, 0.85);
@@ -2623,7 +2624,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                            ("H3Analytic", 0.5), ("H3Area", 0.05), ("H3SpecCoef", 1.0), ("H3NoMask", 0.0),
                            ("H3CubeScale", 1.0),
                            ("DualVMF", 0.0), ("Gen4Metallic", 0.0), ("Gen4Roughness", 0.5),
-                           ("Gen4EmissiveIntensity", 0.0), ("HasGen4Emissive", 0.0), ("H3PbrMaps", 0.0), ("H3Roughness", 0.5),
+                           ("Gen4EmissiveIntensity", 0.0), ("HasGen4Emissive", 0.0), ("H3PbrMaps", 0.0),
                            ("H3RimFresnelCoef", 0.0), ("H3RimFresnelPower", 1.0), ("H3RimFresnelAlbedoBlend", 0.0),
                            ("H3HasChangeColor", 0.0), ("H3ChangeColorChannels", 0.0),
                            ("H3Chameleon", 0.0), ("H3ChameleonPower", 2.0),
@@ -2732,7 +2733,6 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         ("Gen4Roughness", *by_name["Gen4Roughness"]),
         ("Gen4Control", *by_name["Gen4Control"]),
         ("H3PbrMaps", *by_name["H3PbrMaps"]),
-        ("H3Roughness", *by_name["H3Roughness"]),
         ("H3MaterialTex", *by_name["H3MaterialTex"]),
         ("HasBake", has_bake, ""), ("BakeRange", bake_range, ""),
         ("BakeAO", *by_name["BakeAO"]),
@@ -3353,7 +3353,8 @@ return float3(R.x, -R.y, R.z);
 
 GLASS_REFLECTION_CODE = r"""
 float3 N = Type < 0.5 ? normalize(BumpN) : normalize(VertexN);
-float x = saturate(dot(N, -View.ViewForward));
+float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
+float x = abs(dot(N, E));
 x *= x;
 float3 tint = lerp(ParaTint.rgb, PerpTint.rgb, x);
 float bright = lerp(ParaBrightness, PerpBrightness, x);
@@ -3376,6 +3377,11 @@ GLASS_DIFFUSE_CODE = r"""
 float3 light = HasLightmap > 0.5 ? Lightmap.rgb * LightmapGain : 1.0.xxx;
 float3 frame = saturate(2.0 * Diffuse.rgb * Detail.rgb * light);
 float alpha = Diffuse.a * Detail.a;
+if (HasSelfIllum > 0.5)
+{
+    frame = saturate(frame + SelfIllum.rgb);
+    alpha = max(alpha, SelfIllum.a);
+}
 if (FogDensity > 0.0)
     alpha *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
 frame = frame / DisplayGain;
@@ -3423,7 +3429,7 @@ def build_glass(defaults, two_sided):
                                                 ("Type", rtype, "")], description="CE glass reflection vector")
     cube = g.cube("ReflectionCube", defaults["T_CE_BlackCube"], direction)
     lightmap = g.texture("Lightmap", white, g.uv(1))
-    inputs = [("Cube", cube, "RGB"), ("Bump", bump, "RGBA"), ("BumpN", bump_w, ""), ("VertexN", vertex_n, ""),
+    inputs = [("Cam", cam, ""), ("Cube", cube, "RGB"), ("Bump", bump, "RGBA"), ("BumpN", bump_w, ""), ("VertexN", vertex_n, ""),
               ("Type", rtype, ""), ("Flags", flags, ""),
               ("Lightmap", lightmap, "RGBA"), ("ReflectionLit", g.scalar("ReflectionLit", 0.0), ""),
               ("LightmapGain", g.scalar("LightmapGain", 1.0), ""),
@@ -3440,8 +3446,10 @@ def build_glass(defaults, two_sided):
     m, g = glass_material(f"M_CE_GlassDiffuse{side}", unreal.BlendMode.BLEND_TRANSLUCENT, two_sided)
     diffuse = g.texture("Diffuse", white, g.uv(0, "DiffuseScale"))
     detail = g.texture("Detail", grey, g.uv(0, "DetailScale"))
+    self_illum = g.texture("SelfIllum", white, g.uv(0, "SelfIllumScale"))
     lightmap = g.texture("Lightmap", white, g.uv(1))
-    inputs = [("Diffuse", diffuse, "RGBA"), ("Detail", detail, "RGBA"), ("Lightmap", lightmap, "RGBA"),
+    inputs = [("Diffuse", diffuse, "RGBA"), ("Detail", detail, "RGBA"), ("SelfIllum", self_illum, "RGBA"),
+              ("HasSelfIllum", g.scalar("HasSelfIllum", 0.0), ""), ("Lightmap", lightmap, "RGBA"),
               ("HasLightmap", g.scalar("HasLightmap", 0.0), ""),
               ("Exposure", g.scalar("Exposure", 1.0), ""),
               ("LightmapGain", g.scalar("LightmapGain", 1.0), ""),

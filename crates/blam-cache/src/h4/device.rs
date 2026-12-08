@@ -25,7 +25,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::anim::{h4_jmad, DecodedClip, DecodedGraphSummary, DEFAULT_FPS};
+use crate::anim::{h4_jmad, DecodedClip, DecodedGraphSummary};
 use crate::detect::Game;
 use crate::h4::cache::{i16_at, u16_at, u32_at, CacheFile, TagEntry};
 use crate::h4::{geometry, Cache, Group};
@@ -263,8 +263,11 @@ pub fn inspect_device_tag(map: &CacheFile, object_datum: u32) -> Option<DeviceTa
     }
 
     let snd_grp = Group::new(b"snd!");
+    // Gen 4 `ctrl` stores `control_type: u16 @ +0x270`, `control_flags: u16 @ +0x272`,
+    // and sound references after `+0x284` (never inspect `+0x270` as a `TagRef` so
+    // `press_sound` and `control_type`/`control_flags` can never overlap).
     let press_sound = if group == "ctrl" {
-        [0x270usize, 0x284, 0x288, 0x290, 0x294]
+        [0x284usize, 0x288, 0x290, 0x294]
             .iter()
             .find_map(|&rel| {
                 let (g, d) = map.tagref(root.checked_add(rel)?)?;
@@ -324,93 +327,19 @@ fn classify_clip_motion(
     summary: &DecodedGraphSummary,
     clip: &DecodedClip,
 ) -> DeviceMotion {
-    let node_count = clip.frames.first().map(|f| f.len()).unwrap_or(0);
-    if clip.frames.is_empty() || node_count == 0 {
-        return DeviceMotion::Static;
+    match crate::reach::device::classify_clip_motion_common(
+        spec.position_transition_time,
+        spec.machine_type,
+        spec.machine_flags,
+        spec.door_open_time,
+        spec.activation_radius,
+        summary,
+        clip,
+    ) {
+        crate::reach::device::DeviceMotion::Gear(v) => DeviceMotion::Gear(v),
+        crate::reach::device::DeviceMotion::Door(v) => DeviceMotion::Door(v),
+        crate::reach::device::DeviceMotion::Static => DeviceMotion::Static,
     }
-    let seconds = if spec.position_transition_time > 0.0 {
-        spec.position_transition_time
-    } else {
-        (clip.frame_count.saturating_sub(1).max(1) as f32) / DEFAULT_FPS
-    };
-
-    let mut moved_nodes = 0usize;
-    let mut rotated_only_node: Option<usize> = None;
-    let mut translated = false;
-    for ni in 0..node_count {
-        let p0 = clip.frames[0][ni];
-        let mut node_moved = false;
-        for f in &clip.frames[1..] {
-            let Some(&pf) = f.get(ni) else { continue };
-            let dt = (pf.t[0] - p0.t[0]).abs() + (pf.t[1] - p0.t[1]).abs() + (pf.t[2] - p0.t[2]).abs();
-            if dt > 1e-4 {
-                translated = true;
-                node_moved = true;
-            }
-            let dot = p0.r[0] * pf.r[0] + p0.r[1] * pf.r[1] + p0.r[2] * pf.r[2] + p0.r[3] * pf.r[3];
-            if dot.abs() < 0.9999 {
-                node_moved = true;
-            }
-        }
-        if node_moved {
-            moved_nodes += 1;
-            rotated_only_node = Some(ni);
-        }
-    }
-
-    if !translated && moved_nodes == 1 && spec.machine_type != 0 {
-        if let Some(ni) = rotated_only_node {
-            let q0 = clip.frames[0][ni].r;
-            let q1 = clip.frames[clip.frames.len() - 1][ni].r;
-            let rel = [
-                q1[0] * q0[3] - q1[3] * q0[0] - q1[1] * q0[2] + q1[2] * q0[1],
-                q1[1] * q0[3] - q1[3] * q0[1] - q1[2] * q0[0] + q1[0] * q0[2],
-                q1[2] * q0[3] - q1[3] * q0[2] - q1[0] * q0[1] + q1[1] * q0[0],
-                q1[3] * q0[3] + q1[0] * q0[0] + q1[1] * q0[1] + q1[2] * q0[2],
-            ];
-            let vlen = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
-            if vlen > 1e-5 {
-                let axis = [rel[0] / vlen, rel[1] / vlen, rel[2] / vlen];
-                let angle = 2.0 * vlen.atan2(rel[3].abs());
-                let rate = if seconds > 0.0 { angle / seconds } else { angle };
-                return DeviceMotion::Gear(json!({
-                    "kind": "gear",
-                    "axis": axis,
-                    "angle": angle,
-                    "seconds": seconds,
-                    "rate_rad_s": rate,
-                    "rate": rate,
-                }));
-            }
-        }
-    }
-
-    let nodes: Vec<Value> = summary
-        .nodes
-        .iter()
-        .map(|j| json!({"name": j.name, "parent": j.parent, "t": j.translation, "r": j.rotation}))
-        .collect();
-    let poses: Vec<Value> = clip
-        .frames
-        .iter()
-        .map(|frame| json!(frame.iter().map(|p| json!([p.t, p.r])).collect::<Vec<_>>()))
-        .collect();
-
-    DeviceMotion::Door(json!({
-        "anchor": "rest",
-        "clip": clip.name,
-        "frames": clip.frame_count,
-        "seconds": seconds,
-        "nodes": nodes,
-        "poses": poses,
-        "machine": {
-            "type": spec.machine_type,
-            "flags": spec.machine_flags,
-            "door_open_time": spec.door_open_time,
-            "automatic_radius": spec.activation_radius,
-            "position_transition_time": spec.position_transition_time,
-        },
-    }))
 }
 
 /// Decode a Gen 4 machine's `device:position` animation into `Gear` (`h2_motion`)
@@ -432,4 +361,65 @@ pub fn decode_machine_motion(cache: &mut Cache, object_datum: u32) -> Result<Dev
         return Ok(DeviceMotion::Static);
     };
     Ok(classify_clip_motion(&spec, &summary, clip))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::h4::cache::TagEntry;
+
+    #[test]
+    fn inspect_ctrl_separates_control_fields_from_press_sound() {
+        let ctrl_datum = 0x0001_0000u32;
+        let ctrl_bad_datum = 0x0002_0001u32;
+        let snd_datum = 0x0003_0002u32;
+        let mut data = vec![0u8; 0x600];
+        let snd_bytes = Group::new(b"snd!").0.to_le_bytes();
+
+        // ctrl 0 (@ 0x000): valid control_type @ +0x270, control_flags @ +0x272, snd! TagRef @ +0x284.
+        data[0x270..0x272].copy_from_slice(&2u16.to_le_bytes());
+        data[0x272..0x274].copy_from_slice(&5u16.to_le_bytes());
+        data[0x284..0x288].copy_from_slice(&snd_bytes);
+        data[0x284 + 12..0x284 + 16].copy_from_slice(&snd_datum.to_le_bytes());
+
+        // ctrl 1 (@ 0x300): bogus snd! TagRef planted at +0x270 (+0x27C), zeroes at +0x284..+0x2A4.
+        data[0x300 + 0x270..0x300 + 0x274].copy_from_slice(&snd_bytes);
+        data[0x300 + 0x27C..0x300 + 0x280].copy_from_slice(&snd_datum.to_le_bytes());
+
+        let map = CacheFile::synthetic_for_test(
+            Game::Halo4,
+            data,
+            vec![
+                TagEntry {
+                    group: Group::new(b"ctrl"),
+                    datum: ctrl_datum,
+                    offset: Some(0x000),
+                    name: "objects\\test\\switch".into(),
+                },
+                TagEntry {
+                    group: Group::new(b"ctrl"),
+                    datum: ctrl_bad_datum,
+                    offset: Some(0x300),
+                    name: "objects\\test\\switch_overlap_guard".into(),
+                },
+                TagEntry {
+                    group: Group::new(b"snd!"),
+                    datum: snd_datum,
+                    offset: None,
+                    name: "sound\\device_controls\\switch_press".into(),
+                },
+            ],
+        );
+
+        let spec = inspect_device_tag(&map, ctrl_datum).expect("ctrl 0 spec");
+        assert_eq!(spec.control_type, 2);
+        assert_eq!(spec.control_flags, 5);
+        assert_eq!(
+            spec.press_sound.as_deref(),
+            Some("sound\\device_controls\\switch_press")
+        );
+
+        let guard = inspect_device_tag(&map, ctrl_bad_datum).expect("ctrl 1 spec");
+        assert_eq!(guard.press_sound, None, "+0x270 must never be scanned as press_sound");
+    }
 }

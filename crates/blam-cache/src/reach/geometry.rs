@@ -420,6 +420,8 @@ pub fn read_meshes(
                 }
                 mesh.indices = indices;
             }
+        } else {
+            expand_unindexed_decorator_strips(&mut mesh);
         }
         out.push(mesh);
     }
@@ -744,4 +746,62 @@ mod tests {
         assert!(decode_vertex_buffer(5, 36, 1, &v2, Some(bounds)).is_err());
         assert!(decode_vertex_buffer(2, 36, 1, &v2, None).is_err());
     }
+
+    #[test]
+    fn unindexed_decorator_strip_expands_into_triangle_list() {
+        let mk = |p: [f32; 3]| Vertex { position: p, ..Vertex::default() };
+        let mut mesh = Mesh {
+            vertices: vec![
+                mk([0.0, 0.0, 0.0]),
+                mk([1.0, 0.0, 0.0]),
+                mk([0.0, 1.0, 0.0]),
+                mk([1.0, 1.0, 0.0]),
+                // Degenerate restart join repeats [1, 1, 0] twice
+                mk([1.0, 1.0, 0.0]),
+            ],
+            parts: vec![Part { material: 0, first: 0, count: 5, kind: 2 }],
+            index_type: 5,
+            ..Mesh::default()
+        };
+        expand_unindexed_decorator_strips(&mut mesh);
+        assert_eq!(mesh.index_type, 3);
+        assert_eq!(mesh.indices, vec![0, 1, 2, 1, 3, 2]);
+        assert_eq!(mesh.parts[0].first, 0);
+        assert_eq!(mesh.parts[0].count, 6);
+        assert_eq!(mesh.triangles(&mesh.parts[0]).len(), 2);
+    }
+}
+
+pub(crate) fn expand_unindexed_decorator_strips(mesh: &mut Mesh) {
+    if !mesh.indices.is_empty() || mesh.vertices.len() < 3 || mesh.parts.is_empty() {
+        return;
+    }
+    // Unindexed decorator triangle strips (`ib = -1`, `decl = 24`): filter strip
+    // restart joins by vertex position equality and emit a triangle list (`index_type = 3`).
+    let mut list_indices = Vec::new();
+    for part in &mut mesh.parts {
+        let start = part.first.min(mesh.vertices.len());
+        let end = start.saturating_add(part.count).min(mesh.vertices.len());
+        let out_first = list_indices.len();
+        for k in start..end.saturating_sub(2) {
+            let i0 = k as u32;
+            let i1 = (k + 1) as u32;
+            let i2 = (k + 2) as u32;
+            let p0 = mesh.vertices[k].position;
+            let p1 = mesh.vertices[k + 1].position;
+            let p2 = mesh.vertices[k + 2].position;
+            if p0 == p1 || p1 == p2 || p0 == p2 {
+                continue;
+            }
+            if (k - start) % 2 == 0 {
+                list_indices.extend_from_slice(&[i0, i1, i2]);
+            } else {
+                list_indices.extend_from_slice(&[i0, i2, i1]);
+            }
+        }
+        part.first = out_first;
+        part.count = list_indices.len() - out_first;
+    }
+    mesh.index_type = 3;
+    mesh.indices = list_indices;
 }

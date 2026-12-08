@@ -463,6 +463,7 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
     // (`shaders\shader_templates\_3_2_0_1_1_2_0_0_0_0_0_0_0` & `_4_1_0_1_1_0_0_0_0_1_0_0_0`):
     //   tint = prod_i lerp(1.0, change_color[i], cc_mask[i])
     let h3_change_color = build_change_color(sh, st, albedo_mode);
+    let mut baked_change_color = false;
     if !baked_three_detail {
         if let (Some(bt), Some(mask_t)) = (base_t, set(sh, "change_color_map")) {
             if let Some(colors) = change_color_constants(sh, albedo_mode) {
@@ -483,6 +484,7 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
                         }) {
                             base = Some(comp);
                             baked_base_with_cut = separate_cut.is_some();
+                            baked_change_color = true;
                         }
                     }
                 }
@@ -559,7 +561,10 @@ fn surface(sh: &Shader, st: &mut dyn Stager) -> Converted {
         "self_illum": {"map": Value::Null, "map_scale": 1.0, "on_color": [1.0, 1.0, 1.0], "channels": Value::Null},
         "specular": {"flags": 0, "brightness": 0.0},
     });
-    if let Some(cc) = h3_change_color {
+    if let Some(mut cc) = h3_change_color {
+        if baked_change_color {
+            cc["baked"] = json!(true);
+        }
         summary["h3_change_color"] = cc;
     }
     if matches!(albedo_mode, "chameleon" | "chameleon_masked" | "chameleon_albedo_masked") {
@@ -955,7 +960,7 @@ fn specular(sh: &Shader, base: Option<&ShaderTexture>, alpha_mode: &str, st: &mu
 /// `cook_torrance_rim_fresnel`), and `single_lobe_phong`, proven from compiled
 /// MCC DXBC pixel shaders.
 fn h3_lighting(sh: &Shader, alpha_mode: &str, st: &mut dyn Stager) -> Option<Value> {
-    if alpha_mode != "OPAQUE" {
+    if !matches!(alpha_mode, "OPAQUE" | "MASK") {
         return None;
     }
     let model = sh.option("material_model")?;
@@ -1011,8 +1016,14 @@ fn h3_lighting(sh: &Shader, alpha_mode: &str, st: &mut dyn Stager) -> Option<Val
     let mut spec_tint = tint("specular_tint");
     let mat_tex = is_cook.then(|| set(sh, "material_texture")).flatten();
     let spec_tint_tex = is_cook.then(|| set(sh, "spec_tint_map")).flatten();
+    let mat_staged = mat_tex.and_then(|mt| st.texture(mt).map(|f| (f, xform(mt))));
+    let spec_tint_staged = spec_tint_tex.and_then(|st_map| st.texture(st_map).map(|f| (f, xform(st_map))));
     if model == "cook_torrance_pbr_maps" {
-        if let Some(mt_img) = mat_tex.and_then(|t| st.pixels(t)) {
+        if mat_staged.is_some() {
+            // Keep the tag constant roughness/coefficient unmodified when the
+            // per-pixel `material_texture` is bound (`ENVIRONMENT_CODE` &
+            // `LUMEN_PBR_CODE` read `H3MaterialTex.g`/`.r` directly when `H3PbrMaps > 0.5`).
+        } else if let Some(mt_img) = mat_tex.and_then(|t| st.pixels(t)) {
             let n = (mt_img.rgba.len() / 4).max(1) as f64;
             let mean_r: f64 = mt_img.rgba.iter().step_by(4).map(|&v| v as f64 / 255.0).sum::<f64>() / n;
             let mean_g: f64 = mt_img.rgba.iter().skip(1).step_by(4).map(|&v| v as f64 / 255.0).sum::<f64>() / n;
@@ -1021,7 +1032,9 @@ fn h3_lighting(sh: &Shader, alpha_mode: &str, st: &mut dyn Stager) -> Option<Val
                 eff_coefficient = (eff_coefficient * mean_r as f32).clamp(0.01, 2.0);
             }
         }
-        if let Some(st_img) = spec_tint_tex.and_then(|t| st.pixels(t)) {
+        if spec_tint_staged.is_some() {
+            spec_tint = [1.0, 1.0, 1.0];
+        } else if let Some(st_img) = spec_tint_tex.and_then(|t| st.pixels(t)) {
             let n = (st_img.rgba.len() / 4).max(1) as f64;
             let mut mean = [0.0f64; 3];
             for p in st_img.rgba.chunks_exact(4) {
@@ -1054,18 +1067,14 @@ fn h3_lighting(sh: &Shader, alpha_mode: &str, st: &mut dyn Stager) -> Option<Val
         "area": one("area_specular_contribution", 0.05).max(0.0),
         "coefficient": eff_coefficient,
         "no_mask": no_mask,
-        "pbr_maps": model == "cook_torrance_pbr_maps",
+        "pbr_maps": model == "cook_torrance_pbr_maps" && mat_staged.is_some(),
     });
     if is_cook {
-        if let Some(mt) = mat_tex {
-            if let Some(f) = st.texture(mt) {
-                obj["material_texture"] = json!({"file": f, "xform": xform(mt)});
-            }
+        if let Some((f, xf)) = mat_staged {
+            obj["material_texture"] = json!({"file": f, "xform": xf});
         }
-        if let Some(st_map) = spec_tint_tex {
-            if let Some(f) = st.texture(st_map) {
-                obj["spec_tint_map"] = json!({"file": f, "xform": xform(st_map)});
-            }
+        if let Some((f, xf)) = spec_tint_staged {
+            obj["spec_tint_map"] = json!({"file": f, "xform": xf});
         }
     }
     if model == "cook_torrance_rim_fresnel" {
@@ -1651,7 +1660,10 @@ fn glass(sh: &Shader, st: &mut dyn Stager) -> Converted {
     let albedo = rgb(sh.constant("albedo_color"));
     let base_t = set(sh, "base_map");
     let base_scale = base_t.map(|t| [xform(t)[0], xform(t)[1]]).unwrap_or([1.0, 1.0]);
-    let base = base_t.and_then(|t| tinted(st, t, albedo));
+    let base = base_t.and_then(|t| tinted(st, t, display(albedo)));
+    let detail_t = set(sh, "detail_map");
+    let detail = detail_t.and_then(|t| st.texture(t));
+    let detail_scale = detail_t.map(|t| xform(t)[0] / base_scale[0]).unwrap_or(1.0);
     let bump_t = set(sh, "bump_map");
     let bump = bump_t.and_then(|t| st.texture(t));
     let refl = reflection(sh, st);
@@ -1666,15 +1678,16 @@ fn glass(sh: &Shader, st: &mut dyn Stager) -> Converted {
     // the tints stay white: passing it again tinted it twice, and Guardian's
     // lift room glass (tint 0.46) drew at under half MCC's reflection.
     let tint = [1.0f32; 3];
-    // No CE flags: bit 3 would take the bump map as a specular mask, and
-    // the reflection drew times a normal map's colour, a periwinkle film
-    // over Guardian's platform glass where MCC's is clear. Halo 3's
-    // `specular_mask_from_texture` names a mask texture of its own.
+    // Flag bit 2 enables two-sided glass geometry (`M_CE_GlassReflectionTwoSided`);
+    // bit 3 remains cleared because Halo 3's `specular_mask_from_texture` uses its own mask.
+    // `diffuse_map` already carries the sRGB `display(albedo)` tint, so `background_tint_color`
+    // stays zero to avoid a second gamma-darkened `M_CE_GlassTint` multiply pass.
     let s = json!({
-        "shader_class": "sgla", "shader_flags": 0, "base_map": base,
+        "shader_class": "sgla", "shader_flags": 4, "base_map": base,
         "tag": {
-            "flags": 0,
+            "flags": 4,
             "diffuse_map": {"file": base}, "diffuse_map_scale": 1.0,
+            "diffuse_detail_map": {"file": detail}, "diffuse_detail_map_scale": detail_scale,
             "bump_map": {"file": bump}, "bump_map_scale": bump_t.map(|t| xform(t)[0] / base_scale[0]).unwrap_or(1.0),
             "reflection_map": faces.map(|f| json!({"faces": f})),
             // Bumped (0) where there is a bump map: Halo 3 reflects along
@@ -1685,7 +1698,7 @@ fn glass(sh: &Shader, st: &mut dyn Stager) -> Converted {
             "background_tint_color": [0.0, 0.0, 0.0],
         },
     });
-    Converted { class: "sgla", alpha_mode: "BLEND", double_sided: false, base, base_scale, drawn: true, summary: s, notes: Vec::new() }
+    Converted { class: "sgla", alpha_mode: "BLEND", double_sided: true, base, base_scale, drawn: true, summary: s, notes: Vec::new() }
 }
 
 /// A decal as a chicago with CE's decal flag: the base tinted by its tint
@@ -1990,11 +2003,14 @@ fn terrain(sh: &Shader, st: &mut dyn Stager) -> Converted {
         "specular": {"flags": 0, "brightness": 0.0},
         "h3_terrain": {"layers": layers, "tint": tint, "weightiest": a, "mean_colour": mean_colour},
     });
-    if let Some(t) = set(sh, "self_illum_map_m_1") {
-        if let Some(file) = st.texture(t) {
-            let g = illum_gain(sh, "_m_1");
-            summary["self_illum"] = json!({"map": file, "map_scale": rel(t), "on_color": [1.0, 1.0, 1.0], "additive": true,
-                "channels": [{"on": g, "off": g, "function": 0, "period": 1.0, "phase": 0.0}]});
+    for i in 0..4 {
+        if let Some(t) = set(sh, &format!("self_illum_map_m_{i}")) {
+            if let Some(file) = st.texture(t) {
+                let g = illum_gain(sh, &format!("_m_{i}"));
+                summary["self_illum"] = json!({"map": file, "map_scale": rel(t), "on_color": [1.0, 1.0, 1.0], "additive": true,
+                    "channels": [{"on": g, "off": g, "function": 0, "period": 1.0, "phase": 0.0}]});
+                break;
+            }
         }
     }
     // A terrain reflects only through its specular materials, each by its
@@ -2401,5 +2417,38 @@ mod tests {
         assert_eq!(hg_out.summary["h3_holo_detail_blend"].as_bool(), Some(true));
         assert_eq!(hg_out.summary["h3_holo_overlay"]["mode"].as_str(), Some("multiply_and_additive_detail"));
         assert!(hg_out.summary["h3_scrolls"]["overlay_map"]["u"].is_array());
+
+        assert!(crate::h3::bitmap::is_render_method(crate::h2::cache::Group::new(b"rmgl")));
+
+        let mut gl = empty_shader("rmgl", "test/mp_glass", 1);
+        gl.options.push(("material_model".into(), "glass".into()));
+        gl.textures.push(tex("base_map", "glass_diff", [1.0, 1.0]));
+        gl.textures.push(tex("detail_map", "glass_det", [2.0, 2.0]));
+        gl.constants.push(("albedo_color".into(), [0.25, 0.5, 0.75, 1.0]));
+        let gl_out = convert(&gl, &mut st);
+        assert_eq!(gl_out.class, "sgla");
+        assert!(gl_out.double_sided);
+        assert_eq!(gl_out.summary["shader_flags"], 4);
+        assert_eq!(gl_out.summary["tag"]["diffuse_detail_map"]["file"], "glass_det.png");
+
+        let mut mask_ct = empty_shader("rmsh", "test/mask_pbr", 0);
+        mask_ct.options.push(("alpha_test".into(), "simple".into()));
+        mask_ct.options.push(("material_model".into(), "cook_torrance_pbr_maps".into()));
+        mask_ct.textures.push(tex("base_map", "grate", [1.0, 1.0]));
+        mask_ct.textures.push(tex("alpha_test_map", "grate", [1.0, 1.0]));
+        mask_ct.textures.push(tex("material_texture", "grate_mat", [1.0, 1.0]));
+        mask_ct.textures.push(tex("spec_tint_map", "grate_tint", [1.0, 1.0]));
+        let mask_out = convert(&mask_ct, &mut st);
+        assert_eq!(mask_out.alpha_mode, "MASK");
+        let h3l = &mask_out.summary["h3_lighting"];
+        assert!(h3l.is_object(), "MASK surface must keep h3_lighting");
+        assert!((h3l["roughness"].as_f64().unwrap() - 0.5).abs() < 1e-6);
+        assert_eq!(h3l["glancing_tint"], json!([1.0, 1.0, 1.0]));
+        assert_eq!(h3l["pbr_maps"], json!(true));
+
+        let mut missing_pbr = empty_shader("rmsh", "test/missing_pbr_tex", 0);
+        missing_pbr.options.push(("material_model".into(), "cook_torrance_pbr_maps".into()));
+        let miss_out = convert(&missing_pbr, &mut st);
+        assert_eq!(miss_out.summary["h3_lighting"]["pbr_maps"], json!(false));
     }
 }

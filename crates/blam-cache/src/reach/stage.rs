@@ -366,15 +366,11 @@ impl ShaderTable {
                 .get("albedo_color")
                 .copied()
                 .unwrap_or([0.42, 0.58, 0.72, 0.28]);
-            let mut rgb = [
+            let rgb = [
                 clean_unit(ac[0], 0.42).clamp(0.15, 0.95),
                 clean_unit(ac[1], 0.58).clamp(0.15, 0.95),
                 clean_unit(ac[2], 0.72).clamp(0.15, 0.95),
             ];
-            let near_neutral = (rgb[0] - rgb[1]).abs() < 0.05 && (rgb[1] - rgb[2]).abs() < 0.05;
-            if near_neutral && rgb[0] >= 0.45 {
-                rgb = [0.42, 0.58, 0.72];
-            }
             let alpha_f = if ac[3].is_finite() && ac[3] > 0.02 && ac[3] < 0.95 {
                 ac[3].clamp(0.18, 0.45)
             } else {
@@ -511,23 +507,57 @@ impl ShaderTable {
         if group == "rmgl" || group == "rmsh" || group == "rmhg" {
             if let Some((cd, _)) = find_tex(&["environment_map", "reflection_map"]) {
                 if let Some(faces) = self.tex.stage_cubemap(cache, dir, cd) {
-                    summary["reflection"] = json!({"cube_map": faces});
+                    let env_contrib = info
+                        .constants
+                        .get("environment_map_specular_contribution")
+                        .map(|c| clean_nonneg(c[0], 0.55))
+                        .unwrap_or(0.55);
+                    summary["reflection"] = json!({
+                        "cube_map": faces,
+                        "perp_brightness": (env_contrib * 0.25).clamp(0.05, 1.0),
+                        "para_brightness": env_contrib.clamp(0.15, 1.0),
+                    });
                 }
             }
         }
+
+        if is_reach_glass_surface && summary.get("reach_glass_holo").is_none() {
+            let ac = info
+                .constants
+                .get("albedo_color")
+                .copied()
+                .unwrap_or([0.55, 0.72, 0.85, 0.35]);
+            summary["reach_glass_holo"] = json!({
+                "kind": "glass",
+                "base_map": base,
+                "tint": [
+                    clean_unit(ac[0], 0.55),
+                    clean_unit(ac[1], 0.72),
+                    clean_unit(ac[2], 0.85),
+                    if ac[3].is_finite() && ac[3] > 0.02 { ac[3].clamp(0.05, 1.0) } else { 0.35 },
+                ],
+            });
+        }
+
+        // Mesh `uv0` already has `base_scale` baked; normalize material texture scales by `base_scale`
+        // so `ce_material_spec.py` does not square UV tiling.
+        summary["base_uv_baked"] = json!(true);
+        summary["base_uv_scale"] = json!(base_scale);
+        let bsx = if base_scale[0].abs() > 1e-6 { base_scale[0] } else { 1.0 };
+        let bsy = if base_scale[1].abs() > 1e-6 { base_scale[1] } else { 1.0 };
 
         // Bump / normal map (non-terrain).
         if group != "rmtr" {
             if let Some((bd, xf)) = find_tex(&["bump_map", "normal_map"]) {
                 if let Some(png) = self.tex.stage(cache, dir, bd, 0) {
-                    let scale = if xf[0].is_finite() && xf[0] != 0.0 { xf[0] } else { 1.0 };
-                    summary["bump"] = json!({"map": png, "scale": scale});
+                    let raw_scale = if xf[0].is_finite() && xf[0] != 0.0 { xf[0] } else { 1.0 };
+                    summary["bump"] = json!({"map": png, "scale": raw_scale / bsx});
                 }
             }
             if let Some((bd, xf)) = find_tex(&["detail_map", "detail_map2"]) {
                 if let Some(png) = self.tex.stage(cache, dir, bd, 0) {
-                    let sx = if xf[0].is_finite() && xf[0] != 0.0 { xf[0] } else { 1.0 };
-                    let sy = if xf[1].is_finite() && xf[1] != 0.0 { xf[1] } else { sx };
+                    let sx = if xf[0].is_finite() && xf[0] != 0.0 { xf[0] } else { 1.0 } / bsx;
+                    let sy = if xf[1].is_finite() && xf[1] != 0.0 { xf[1] } else { xf[0] } / bsy;
                     let aspect = if sx.abs() > 1e-6 { (sy / sx).abs() } else { 1.0 };
                     summary["detail"] = json!({
                         "primary": png,
@@ -539,8 +569,9 @@ impl ShaderTable {
         }
 
         // Self-illumination (aligned with `ir/legacy.rs` & `ce_material_spec.py`: `on_color`).
-        if let Some((bd, _)) = find_tex(&["self_illum_map", "emissive_map"]) {
+        if let Some((bd, xf)) = find_tex(&["self_illum_map", "emissive_map"]) {
             if let Some(png) = self.tex.stage(cache, dir, bd, 0) {
+                let raw_si_scale = if xf[0].is_finite() && xf[0] != 0.0 { xf[0] } else { 1.0 };
                 let intensity = info
                     .constants
                     .get("self_illum_intensity")
@@ -557,7 +588,8 @@ impl ShaderTable {
                     .unwrap_or([intensity, intensity, intensity]);
                 summary["self_illum"] = json!({
                     "map": png,
-                    "map_scale": 1.0,
+                    "map_scale": raw_si_scale / bsx,
+                    "additive": true,
                     "on_color": color,
                     "off_color": [0.0, 0.0, 0.0],
                 });
@@ -767,6 +799,7 @@ impl ShaderTable {
                 }
             }
             summary["shader_class"] = json!("swat");
+            summary["h3_wave_height"] = json!(wave_height);
             summary["water"] = json!({"flags": 0, "h3_wave_height": wave_height});
             summary["h3_water"] = json!({
                 "water_diffuse": color,
@@ -817,23 +850,39 @@ impl ShaderTable {
                 summary["h3_scrolls"] = Value::Object(h3_scrolls);
             }
             ("swat", "BLEND", true)
-        } else if group == "rmgl" || group == "rmhg" || group == "rmcs" || group == "rmd" || path_low.contains("glass") {
+        } else if group == "rmgl"
+            || group == "rmhg"
+            || group == "rmcs"
+            || group == "rmd"
+            || path_low.contains("glass")
+            || (group == "rmsh"
+                && info.blend_mode != 0
+                && info.options.get("alpha_test").is_none_or(|v| v == "none")
+                && find_tex(&["alpha_test_map"]).is_none())
+        {
             let ce_blend = match info.blend_mode {
                 1 => 3u32, // additive
                 2 => 1u32, // multiply
                 4 => 2u32, // double multiply
                 _ => 0u32, // alpha
             };
+            let sflags = if group == "rmd" { 6u32 } else { 4u32 };
             summary["shader_class"] = json!("schi");
             summary["framebuffer_blend_function"] = json!(ce_blend);
-            summary["shader_flags"] = json!(4u32); // two-sided bit for `ce_material_spec.py:chicago()`
+            summary["shader_flags"] = json!(sflags); // two-sided bit (+ decal bit 2 for rmd)
             summary["chicago_stages"] = if let Some(ref b) = base {
                 json!([{"map": b, "u_scale": 1.0, "v_scale": 1.0}])
             } else {
                 json!([])
             };
             ("schi", "BLEND", true)
-        } else if group == "rmfl" || path_low.contains("foliage") || path_low.contains("alpha_test") || tpl_low.contains("alpha_test") {
+        } else if group == "rmfl"
+            || info.options.get("alpha_test").is_some_and(|v| v != "none")
+            || find_tex(&["alpha_test_map"]).is_some()
+            || path_low.contains("foliage")
+            || path_low.contains("alpha_test")
+            || tpl_low.contains("alpha_test")
+        {
             summary["shader_class"] = json!("shad");
             summary["base_map_has_alpha"] = json!(true);
             ("shad", "MASK", true)
@@ -1053,6 +1102,49 @@ pub(crate) fn append_mesh_to_prim(
     prim: &mut Prim,
     joint_count: usize,
 ) {
+    append_mesh_to_prim_lm_opt(mesh, part_idx, transform, uv_scale, has_atlas, None, prim, joint_count, false);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_mesh_to_prim_with_node(
+    mesh: &Mesh,
+    part_idx: usize,
+    transform: Option<(f32, [[f32; 3]; 3], [f32; 3])>,
+    uv_scale: [f32; 2],
+    has_atlas: bool,
+    prim: &mut Prim,
+    joint_count: usize,
+    emit_node: bool,
+) {
+    append_mesh_to_prim_lm_opt(mesh, part_idx, transform, uv_scale, has_atlas, None, prim, joint_count, emit_node);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_mesh_to_prim_lm(
+    mesh: &Mesh,
+    part_idx: usize,
+    transform: Option<(f32, [[f32; 3]; 3], [f32; 3])>,
+    uv_scale: [f32; 2],
+    has_atlas: bool,
+    lm_uv_xform: Option<[f32; 4]>,
+    prim: &mut Prim,
+    joint_count: usize,
+) {
+    append_mesh_to_prim_lm_opt(mesh, part_idx, transform, uv_scale, has_atlas, lm_uv_xform, prim, joint_count, false);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_mesh_to_prim_lm_opt(
+    mesh: &Mesh,
+    part_idx: usize,
+    transform: Option<(f32, [[f32; 3]; 3], [f32; 3])>,
+    uv_scale: [f32; 2],
+    has_atlas: bool,
+    lm_uv_xform: Option<[f32; 4]>,
+    prim: &mut Prim,
+    joint_count: usize,
+    emit_node: bool,
+) {
     let part = &mesh.parts[part_idx];
     let tris = mesh.triangles(part);
     if tris.is_empty() {
@@ -1120,10 +1212,15 @@ pub(crate) fn append_mesh_to_prim(
                 } else {
                     1.0
                 };
-                let lm = if has_atlas {
+                let raw_lm = if has_atlas {
                     mesh.lightmap_uv.get(vi as usize).copied().unwrap_or([0.5, 0.5])
                 } else {
                     [0.5, 0.5]
+                };
+                let lm = if let (true, Some([su, sv, ou, ov])) = (has_atlas, lm_uv_xform) {
+                    [raw_lm[0] * su + ou, raw_lm[1] * sv + ov]
+                } else {
+                    raw_lm
                 };
                 let idx = prim.positions.len() as u32;
                 prim.positions.push(gpos);
@@ -1132,6 +1229,17 @@ pub(crate) fn append_mesh_to_prim(
                 prim.uv0.push([v.uv[0] * uv_scale[0], v.uv[1] * uv_scale[1]]);
                 prim.uv1.push(lm);
                 prim.incident.push([0.0, 0.0, 0.0]);
+                if emit_node {
+                    let node = mesh
+                        .skin
+                        .get(vi as usize)
+                        .map(|(j, w)| {
+                            let best = (0..4).max_by_key(|&k| w[k]).unwrap_or(0);
+                            j[best]
+                        })
+                        .unwrap_or(rigid_joint);
+                    prim.node.push([f32::from(node)]);
+                }
                 // For skinned models, EVERY primitive must carry JOINTS_0/WEIGHTS_0;
                 // rigid submeshes bind cleanly to their rigid node joint.
                 if joint_count > 0 {
@@ -1353,6 +1461,7 @@ fn stage_one_model(
         } else {
             None
         };
+        let emit_node = model.joints.len() > 1;
         for (pi, part) in mesh.parts.iter().enumerate() {
             if !part.is_drawn() {
                 continue;
@@ -1363,7 +1472,7 @@ fn stage_one_model(
                 .unwrap_or(fallback_mat);
             let scale = shaders.list[sidx].base_scale;
             let prim = groups.entry(sidx).or_default();
-            append_mesh_to_prim(mesh, pi, node_xf, scale, false, prim, joint_count);
+            append_mesh_to_prim_with_node(mesh, pi, node_xf, scale, false, prim, joint_count, emit_node);
         }
     }
 
@@ -1437,6 +1546,219 @@ fn build_reach_sky_lights(atmo: Option<&crate::reach::atmosphere::ReachAtmospher
     }]))
 }
 
+fn stage_reach_lens_flare(
+    cache: &mut Cache,
+    lens_path: &str,
+    dir: &Path,
+    shaders: &mut ShaderTable,
+) -> Option<Value> {
+    let lens_off = cache
+        .map
+        .tags
+        .iter()
+        .find(|t| t.group == Group::new(b"lens") && t.name == lens_path && t.offset.is_some())
+        .and_then(|t| t.offset)?;
+    let (grp, bd) = cache.map.tagref(lens_off + 0x24)?;
+    if grp != Group::new(b"bitm") {
+        return None;
+    }
+    let png = shaders.tex.stage(cache, dir, bd, 0)?;
+    Some(json!({
+        "tag_path": lens_path,
+        "horizontal_scale": 1.0,
+        "vertical_scale": 1.0,
+        "reflections": [{
+            "bitmap": png,
+            "position": 0.0,
+            "radius": [0.35, 0.35],
+            "brightness": [1.0, 1.0],
+            "tint_argb": [1.0, 1.0, 1.0, 1.0],
+        }],
+    }))
+}
+
+/// Write a static object collision JSON (`collision/<stem>.json`) from flat
+/// object-space triangles when non-empty. Returns the relative path under `dir`.
+pub(crate) fn stage_object_collision_file(asset: &str, tris: &[f32], dir: &Path) -> Option<String> {
+    if tris.len() < 9 {
+        return None;
+    }
+    let col_dir = dir.join("collision");
+    std::fs::create_dir_all(&col_dir).ok()?;
+    let rel = format!("collision/{}.json", sanitize(asset));
+    let doc = json!({
+        "tag_path": asset,
+        "units": "halo_wu",
+        "triangles": tris,
+    });
+    write_json(&dir.join(&rel), &doc).ok()?;
+    Some(rel)
+}
+
+/// Synthesize a node-local CE collision BSP descriptor + binary from flat
+/// `phmo` solid triangles and attach `door["collision"] = [{"node", "bsp"}]`
+/// when `h2_door["collision"]` is absent or empty.
+pub(crate) fn attach_door_collision_from_tris(
+    asset: &str,
+    source_layout: &str,
+    tris: &[f32],
+    door: &mut Value,
+    dir: &Path,
+) {
+    if tris.len() < 9 || door.get("collision").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty()) {
+        return;
+    }
+    let nodes = door.get("nodes").and_then(|v| v.as_array());
+    let poses = door.get("poses").and_then(|v| v.as_array());
+    let mut target_node = 0usize;
+    if let (Some(nodes), Some(poses)) = (nodes, poses) {
+        let mut best = None;
+        for (ni, nd) in nodes.iter().enumerate() {
+            let rt = nd.get("t").and_then(|v| v.as_array());
+            let rr = nd.get("r").and_then(|v| v.as_array());
+            let moved = poses.iter().any(|frame| {
+                let Some(entry) = frame.as_array().and_then(|f| f.get(ni)).and_then(|e| e.as_array()) else {
+                    return false;
+                };
+                let ft = entry.first().and_then(|v| v.as_array());
+                let fr = entry.get(1).and_then(|v| v.as_array());
+                let dt = match (rt, ft) {
+                    (Some(a), Some(b)) if a.len() >= 3 && b.len() >= 3 => {
+                        (0..3).any(|k| (a[k].as_f64().unwrap_or(0.0) - b[k].as_f64().unwrap_or(0.0)).abs() > 1e-4)
+                    }
+                    _ => false,
+                };
+                let dr = match (rr, fr) {
+                    (Some(a), Some(b)) if a.len() >= 4 && b.len() >= 4 => {
+                        let dot: f64 = (0..4)
+                            .map(|k| a[k].as_f64().unwrap_or(0.0) * b[k].as_f64().unwrap_or(0.0))
+                            .sum();
+                        dot.abs() < 0.9999
+                    }
+                    _ => false,
+                };
+                dt || dr
+            });
+            if moved {
+                best = Some(ni);
+                break;
+            }
+        }
+        if let Some(n) = best {
+            target_node = n;
+        }
+    }
+    // Compute world-space rest pose of `target_node` so object-space `phmo`
+    // triangles transform cleanly into node-local space (`rest[target_node]^-1`),
+    // matching `h2_door_machines.py`'s `rest[:3,:3] * local + rest[:3,3]`.
+    let rest_pose = nodes.and_then(|ns| {
+        let mut world: Vec<([[f32; 3]; 3], [f32; 3])> = Vec::with_capacity(ns.len());
+        let mul3 = |a: [[f32; 3]; 3], b: [[f32; 3]; 3]| -> [[f32; 3]; 3] {
+            std::array::from_fn(|r| {
+                std::array::from_fn(|c| a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c])
+            })
+        };
+        let mul3v = |a: [[f32; 3]; 3], v: [f32; 3]| -> [f32; 3] {
+            std::array::from_fn(|r| a[r][0] * v[0] + a[r][1] * v[1] + a[r][2] * v[2])
+        };
+        for nd in ns {
+            let parent = nd.get("parent").and_then(|v| v.as_i64()).unwrap_or(-1);
+            let t = nd.get("t").and_then(|v| v.as_array());
+            let q = nd.get("r").and_then(|v| v.as_array());
+            let tv = t
+                .filter(|a| a.len() >= 3)
+                .map_or([0.0; 3], |a| {
+                    [
+                        a[0].as_f64().unwrap_or(0.0) as f32,
+                        a[1].as_f64().unwrap_or(0.0) as f32,
+                        a[2].as_f64().unwrap_or(0.0) as f32,
+                    ]
+                });
+            let qv = q
+                .filter(|a| a.len() >= 4)
+                .map_or([0.0, 0.0, 0.0, 1.0], |a| {
+                    [
+                        a[0].as_f64().unwrap_or(0.0) as f32,
+                        a[1].as_f64().unwrap_or(0.0) as f32,
+                        a[2].as_f64().unwrap_or(0.0) as f32,
+                        a[3].as_f64().unwrap_or(1.0) as f32,
+                    ]
+                });
+            let [x, y, z, w] = qv;
+            let r_loc = [
+                [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+                [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+                [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+            ];
+            let pose = if parent >= 0 {
+                world.get(parent as usize).map_or((r_loc, tv), |&(pr, pt)| {
+                    let rt = mul3v(pr, tv);
+                    (mul3(pr, r_loc), [pt[0] + rt[0], pt[1] + rt[1], pt[2] + rt[2]])
+                })
+            } else {
+                (r_loc, tv)
+            };
+            world.push(pose);
+        }
+        world.get(target_node).copied()
+    });
+    let to_node_local = |p: [f32; 3]| -> [f32; 3] {
+        match rest_pose {
+            Some((r, t)) => {
+                let d = [p[0] - t[0], p[1] - t[1], p[2] - t[2]];
+                [
+                    r[0][0] * d[0] + r[1][0] * d[1] + r[2][0] * d[2],
+                    r[0][1] * d[0] + r[1][1] * d[1] + r[2][1] * d[2],
+                    r[0][2] * d[0] + r[1][2] * d[1] + r[2][2] * d[2],
+                ]
+            }
+            None => p,
+        }
+    };
+    let mut col = crate::h2::collision::Collision::default();
+    for chunk in tris.chunks_exact(9) {
+        let pts = [
+            to_node_local([chunk[0], chunk[1], chunk[2]]),
+            to_node_local([chunk[3], chunk[4], chunk[5]]),
+            to_node_local([chunk[6], chunk[7], chunk[8]]),
+        ];
+        col.push_standalone(&pts, crate::h2::collision::TWO_SIDED, 0);
+    }
+    if col.surfaces.is_empty() {
+        return;
+    }
+    let col_dir = dir.join("collision");
+    if std::fs::create_dir_all(&col_dir).is_err() {
+        return;
+    }
+    let stem = format!("{}_door.node{target_node}", sanitize(asset));
+    let bin_name = format!("{stem}.bin");
+    let json_rel = format!("collision/{stem}.json");
+    if std::fs::write(col_dir.join(&bin_name), col.to_bin()).is_err() {
+        return;
+    }
+    let (lo, hi) = col.bounds().unwrap_or(([0.0; 3], [0.0; 3]));
+    let counts: serde_json::Map<String, Value> = crate::h2::collision::ARRAY_ORDER
+        .iter()
+        .zip(col.counts())
+        .map(|(n, c)| (n.to_string(), json!(c)))
+        .collect();
+    let meta = json!({
+        "layout": "ce_pc_v7",
+        "source_layout": source_layout,
+        "coordinate_space": "halo_wu_node_local",
+        "tag_path": asset,
+        "bin": bin_name,
+        "array_order": crate::h2::collision::ARRAY_ORDER,
+        "counts": counts,
+        "world_bounds": {"min": lo, "max": hi},
+        "node": target_node,
+    });
+    if write_json(&dir.join(&json_rel), &meta).is_ok() {
+        door["collision"] = json!([{"node": target_node, "bsp": json_rel}]);
+    }
+}
+
 fn build_placements(
     cache: &mut Cache,
     dir: &Path,
@@ -1454,6 +1776,9 @@ fn build_placements(
     let mut jmad_cache: BTreeMap<u32, Option<(crate::anim::DecodedGraphSummary, bool)>> = BTreeMap::new();
     let mut prop_cache: BTreeMap<u32, serde_json::Map<String, Value>> = BTreeMap::new();
     let mut dev_motion_cache: BTreeMap<u32, crate::reach::device::DeviceMotion> = BTreeMap::new();
+    let mut dev_spec_cache: BTreeMap<u32, Option<crate::reach::device::DeviceTagSpec>> = BTreeMap::new();
+    let mut coll_tris_cache: BTreeMap<u32, Vec<f32>> = BTreeMap::new();
+    let mut coll_rel_cache: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut model_meta_cache: BTreeMap<u32, Option<crate::reach::model::ModelSummary>> = BTreeMap::new();
     let (dev_placements, dev_groups) = crate::reach::device::devices(&cache.map);
     let mut has_sky_entry = false;
@@ -1479,6 +1804,8 @@ fn build_placements(
             "power": 1.6,
             "yaw": 0.75,
             "pitch": 0.65,
+            "affects_exteriors": true,
+            "diameter": 0.05,
         }])
     });
 
@@ -1502,6 +1829,7 @@ fn build_placements(
                     "pos": [0.0, 0.0, 0.0],
                     "rot": [0.0, 0.0, 0.0],
                     "scale": 1.0,
+                    "world_scale": 1.0,
                     "lights": sky_lights.clone(),
                 });
                 if let Some((rel, sk, _)) = staged {
@@ -1566,16 +1894,32 @@ fn build_placements(
                     1.0
                 };
 
+                let mp_key = (
+                    tc.to_string(),
+                    asset.clone(),
+                    pos.map(|v| (v * 100.0).round() as i32),
+                );
+                let mp_f = mp_by_loc.get(&mp_key);
+
                 // Reach MP maps place Megalo spawn points as scenery/crates.
                 let low = asset.to_ascii_lowercase();
                 if low.contains("respawn_point") || low.contains("initial_spawn_point") || low.contains("mp_spawn_point") {
-                    player_starts.push(json!({
+                    let team = mp_f
+                        .and_then(|v| v.get("team"))
+                        .and_then(|v| v.as_i64())
+                        .filter(|&t| t >= 0)
+                        .unwrap_or(0);
+                    let mut start = json!({
                         "pos": pos,
                         "facing": rot[0],
-                        "team": 0,
-                        "team_index": 0,
+                        "team": team,
+                        "team_index": team,
                         "source": asset,
-                    }));
+                    });
+                    if let Some(f) = mp_f {
+                        start["mp_filter"] = f.clone();
+                    }
+                    player_starts.push(start);
                 }
 
                 let skip_visual_model = is_reach_editor_only_marker_model(kind, &low);
@@ -1635,12 +1979,7 @@ fn build_placements(
                 if let Some(ag) = jmad_val {
                     item["animation_graph"] = ag;
                 }
-                let mp_key = (
-                    tc.to_string(),
-                    asset.clone(),
-                    pos.map(|v| (v * 100.0).round() as i32),
-                );
-                if let Some(mp_f) = mp_by_loc.get(&mp_key) {
+                if let Some(mp_f) = mp_f {
                     item["mp_filter"] = mp_f.clone();
                 }
                 if matches!(tc, "scen" | "bloc") {
@@ -1660,6 +1999,20 @@ fn build_placements(
                         }
                     }
                 }
+                if matches!(tc, "scen" | "bloc" | "mach" | "ctrl") && !skip_visual_model {
+                    let solid_rel = coll_rel_cache
+                        .entry(obj_datum)
+                        .or_insert_with(|| {
+                            let tris = coll_tris_cache
+                                .entry(obj_datum)
+                                .or_insert_with(|| phantom::solid_triangles(&cache.map, obj_datum));
+                            stage_object_collision_file(&asset, tris, dir)
+                        })
+                        .clone();
+                    if let Some(rel) = solid_rel {
+                        item["collision"] = json!(rel);
+                    }
+                }
                 if matches!(tc, "mach" | "ctrl") {
                     if let Some(dp) = dev_placements.iter().find(|d| {
                         d.group == tc
@@ -1676,6 +2029,21 @@ fn build_placements(
                             }
                         }
                     }
+                    let dspec = dev_spec_cache
+                        .entry(obj_datum)
+                        .or_insert_with(|| crate::reach::device::inspect_device_tag(&cache.map, obj_datum))
+                        .as_ref();
+                    if tc == "ctrl" {
+                        if let Some(spec) = dspec {
+                            let h2_dev = item.as_object_mut().and_then(|o| o.get_mut("h2_device")).and_then(|v| v.as_object_mut());
+                            if let Some(h2_dev) = h2_dev {
+                                h2_dev.insert("control_type".into(), json!(spec.control_type));
+                                if let Some(ref ps) = spec.press_sound {
+                                    h2_dev.insert("press_sound".into(), json!(ps));
+                                }
+                            }
+                        }
+                    }
                     if tc == "mach" {
                         let motion = dev_motion_cache.entry(obj_datum).or_insert_with(|| {
                             crate::reach::device::decode_machine_motion(cache, obj_datum)
@@ -1683,7 +2051,14 @@ fn build_placements(
                         });
                         match motion {
                             crate::reach::device::DeviceMotion::Gear(v) => item["h2_motion"] = v.clone(),
-                            crate::reach::device::DeviceMotion::Door(v) => item["h2_door"] = v.clone(),
+                            crate::reach::device::DeviceMotion::Door(v) => {
+                                let mut door = v.clone();
+                                let tris = coll_tris_cache
+                                    .entry(obj_datum)
+                                    .or_insert_with(|| phantom::solid_triangles(&cache.map, obj_datum));
+                                attach_door_collision_from_tris(&asset, "haloreach_mcc", tris, &mut door, dir);
+                                item["h2_door"] = door;
+                            }
                             crate::reach::device::DeviceMotion::Static => {}
                         }
                     }
@@ -1694,11 +2069,47 @@ fn build_placements(
                         .entry(obj_datum)
                         .or_insert_with(|| crate::reach::model::inspect_model(&cache.map, hlmt_d, Some(obj_datum)));
                     if let Some(ms) = ms {
-                        let attached_lights: Vec<Value> = ms
-                            .attached_sockets
-                            .iter()
-                            .filter_map(|s| s.light.as_ref().map(|l| json!(l)))
-                            .collect();
+                        let mut attached_lights: Vec<Value> = Vec::new();
+                        for s in &ms.attached_sockets {
+                            let xfs = crate::reach::model::resolve_marker_transforms(
+                                &s.sockets,
+                                &ms.node_poses,
+                                scale,
+                            );
+                            if let Some(l) = s.light.as_ref() {
+                                let cutoff = l.far.max(l.radius);
+                                for (offset, direction) in xfs {
+                                    attached_lights.push(json!({
+                                        "tag_path": l.tag_path,
+                                        "marker": s.marker,
+                                        "offset": offset,
+                                        "direction": direction,
+                                        "color_rgb": l.color,
+                                        "intensity": l.intensity,
+                                        "radius": l.radius,
+                                        "cutoff_distance": cutoff,
+                                        "light_type": l.light_type,
+                                        "fov_rad": l.outer_cone,
+                                        "inner_cone_rad": l.inner_cone,
+                                        "flags": l.flags,
+                                    }));
+                                }
+                            } else if s.group == "lens" {
+                                if let Some(flare) = stage_reach_lens_flare(cache, &s.tag_path, dir, shaders) {
+                                    for (offset, _) in xfs {
+                                        attached_lights.push(json!({
+                                            "tag_path": s.tag_path,
+                                            "marker": s.marker,
+                                            "offset": offset,
+                                            "color_rgb": [1.0, 1.0, 1.0],
+                                            "intensity": 0.0,
+                                            "radius": 0.0,
+                                            "lens_flare": flare,
+                                        }));
+                                    }
+                                }
+                            }
+                        }
                         if !attached_lights.is_empty() && item.get("lights").is_none() {
                             item["lights"] = json!(attached_lights);
                         }
@@ -1714,7 +2125,7 @@ fn build_placements(
                                     "source_name": s.tag_path,
                                     "suggested_niagara": template,
                                     "pos": pos,
-                                    "rotation_deg": [0.0, 0.0, 0.0],
+                                    "rotation_deg": crate::h4::stage::halo_euler_to_ue_frotator(rot),
                                     "scale_hint": scale.clamp(0.25, 4.0),
                                     "world_placed": true,
                                 }));
@@ -1749,7 +2160,7 @@ fn build_placements(
                             "source_name": asset,
                             "suggested_niagara": template,
                             "pos": pos,
-                            "rotation_deg": [0.0, 0.0, 0.0],
+                            "rotation_deg": crate::h4::stage::halo_euler_to_ue_frotator(rot),
                             "scale_hint": (scale * hint).clamp(0.25, 4.0),
                             "world_placed": true,
                         }));
@@ -1768,6 +2179,7 @@ fn build_placements(
             "pos": [0.0, 0.0, 0.0],
             "rot": [0.0, 0.0, 0.0],
             "scale": 1.0,
+            "world_scale": 1.0,
             "lights": sky_lights,
         }));
     }
@@ -1895,6 +2307,191 @@ fn find_lbsp(cache: &Cache, sbsp_path: &str) -> Option<u32> {
         .map(|t| t.datum)
 }
 
+fn decorator_material_index(
+    cache: &mut Cache,
+    shaders: &mut ShaderTable,
+    dir: &Path,
+    set: &crate::reach::decorator::DecoratorSet,
+    model_mat_datum: Option<u32>,
+) -> usize {
+    let set_tex = set
+        .texture_datum
+        .and_then(|td| shaders.tex.stage(cache, dir, td, 0));
+    let model_tex = if set_tex.is_none() {
+        model_mat_datum.and_then(|d| {
+            let idx = shaders.resolve(cache, dir, Some(d));
+            shaders.list[idx]
+                .base
+                .clone()
+                .filter(|b| !is_reach_standin_base(&b.to_ascii_lowercase()))
+        })
+    } else {
+        None
+    };
+    let chosen_base = set_tex.or(model_tex);
+    let key = shaders.unique_key(None, &format!("{}__decorator", set.tag_path));
+    let summary = json!({
+        "tag_path": set.tag_path,
+        "shader_class": "shad",
+        "reach_group": "dctr",
+        "base_map": chosen_base,
+        "base_map_has_alpha": true,
+        "detail": {},
+        "fogged": true,
+    });
+    let mat_idx = shaders.list.len();
+    shaders.list.push(StagedMaterial {
+        key,
+        class: "shad",
+        alpha_mode: "MASK",
+        double_sided: true,
+        base: chosen_base,
+        base_scale: [1.0, 1.0],
+        summary,
+    });
+    mat_idx
+}
+
+/// Stage Reach decorator variant models and emit `entries` with `"basis"`.
+fn stage_reach_decorators(
+    cache: &mut Cache,
+    sbsp_datum: u32,
+    shaders: &mut ShaderTable,
+    placement: &mut Value,
+    dir: &Path,
+    notes: &mut Vec<String>,
+) {
+    const MAX_PER_SET: usize = 1500;
+    let Ok((dec_sets, decs)) = crate::reach::decorator::placements(cache, sbsp_datum) else {
+        return;
+    };
+    if decs.is_empty() {
+        return;
+    }
+    let mut existing = placement
+        .get("decorators")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    existing.extend(decs.iter().map(|d| d.to_json()));
+    existing.truncate(4096);
+    placement["decorators"] = json!(existing);
+
+    let mut set_variants: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut staged_models = 0usize;
+    for set in &dec_sets {
+        let Some(md) = set.model_datum else {
+            continue;
+        };
+        let Ok(model) = geometry::read_model(cache, md) else {
+            continue;
+        };
+        let mut parts_to_write: Vec<(usize, usize)> = Vec::new();
+        for &mi in &model.default_meshes {
+            let Some(mesh) = model.meshes.get(mi) else {
+                continue;
+            };
+            if mesh.vertices.is_empty() || mesh.indices.is_empty() {
+                continue;
+            }
+            for (pi, part) in mesh.parts.iter().enumerate() {
+                if part.is_drawn() && part.count > 0 {
+                    parts_to_write.push((mi, pi));
+                }
+            }
+        }
+        if parts_to_write.is_empty() {
+            continue;
+        }
+        let stem_base = sanitize(&set.tag_path);
+        let mut mat_cache: BTreeMap<Option<u32>, usize> = BTreeMap::new();
+        let mut rels = Vec::with_capacity(parts_to_write.len());
+        for (vi, (mi, pi)) in parts_to_write.into_iter().enumerate() {
+            let mesh = &model.meshes[mi];
+            let part = &mesh.parts[pi];
+            let model_mat = usize::try_from(part.material)
+                .ok()
+                .and_then(|k| model.materials.get(k).copied().flatten());
+            let sidx = *mat_cache
+                .entry(model_mat)
+                .or_insert_with(|| decorator_material_index(cache, shaders, dir, set, model_mat));
+            let mut prim = Prim::default();
+            append_mesh_to_prim(mesh, pi, None, shaders.list[sidx].base_scale, false, &mut prim, 0);
+            if prim.indices.is_empty() {
+                continue;
+            }
+            let sh = &shaders.list[sidx];
+            let mut gltf = Gltf::default();
+            let extras = json!({
+                "halo": {
+                    "tag_path": sh.summary["tag_path"],
+                    "shader_class": sh.class,
+                    "material": sh.key,
+                }
+            });
+            let m = gltf.material(&sh.key, sh.base.as_deref(), sh.alpha_mode, sh.double_sided, extras);
+            let prims = vec![gltf.primitive(&prim, m)];
+            let stem = format!("{stem_base}__decorator{vi}");
+            if gltf.write(&dir.join("models"), &stem, prims).is_ok() {
+                rels.push(format!("models/{stem}.gltf"));
+                staged_models += 1;
+            }
+        }
+        if !rels.is_empty() {
+            set_variants.insert(set.index, rels);
+        }
+    }
+    if set_variants.is_empty() {
+        return;
+    }
+    let mut by_set: BTreeMap<usize, Vec<&crate::reach::decorator::DecoratorPlacement>> = BTreeMap::new();
+    for p in &decs {
+        by_set.entry(p.set).or_default().push(p);
+    }
+    let mut new_entries = Vec::new();
+    for (set_idx, bucket) in by_set {
+        let Some(variants) = set_variants.get(&set_idx) else {
+            continue;
+        };
+        let len = bucket.len();
+        let take = len.min(MAX_PER_SET);
+        for k in 0..take {
+            let idx = if len <= MAX_PER_SET { k } else { (k * len) / take };
+            let p = bucket[idx];
+            let v_idx = usize::from(p.variant) % variants.len();
+            let rel = &variants[v_idx];
+            let axes = [
+                crate::reach::decorator::rotate_vec(p.rot, [1.0, 0.0, 0.0]),
+                crate::reach::decorator::rotate_vec(p.rot, [0.0, 1.0, 0.0]),
+                crate::reach::decorator::rotate_vec(p.rot, [0.0, 0.0, 1.0]),
+            ];
+            let scale = if p.scale.is_finite() && p.scale > 0.05 { p.scale } else { 1.0 };
+            new_entries.push(json!({
+                "kind": "scenery",
+                "asset": format!("{}:{}", p.asset, v_idx),
+                "tag_class": "dctr",
+                "model": rel,
+                "skeletal": false,
+                "origin_offset": [0.0, 0.0, 0.0],
+                "pos": p.pos,
+                "rot": [0.0, 0.0, 0.0],
+                "basis": axes,
+                "scale": scale,
+                "decorator": true,
+                "light": [0.75, 0.75, 0.75],
+            }));
+        }
+    }
+    let placed_cnt = new_entries.len();
+    if let Some(entries) = placement.get_mut("entries").and_then(|v| v.as_array_mut()) {
+        entries.extend(new_entries);
+    }
+    notes.push(format!(
+        "{} Reach decorator placement(s) extracted ({placed_cnt} staged across {staged_models} variant mesh(es))",
+        decs.len()
+    ));
+}
+
 /// Stage an MCC Halo: Reach map into `dir`.
 pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     for sub in ["bsp", "collision", "models", "textures"] {
@@ -1935,7 +2532,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut bsp_entries = Vec::with_capacity(sbsp_datums.len());
     let mut primary_bounds = ([0.0; 3], [0.0; 3]);
     let mut primary_lbsp: Option<u32> = None;
-    let mut all_decs = Vec::new();
+    let mut all_sbsp_datums = Vec::new();
 
     for (bsp_idx, &sbsp_datum) in sbsp_datums.iter().enumerate() {
         let sbsp_path = cache
@@ -1983,10 +2580,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             entry[k] = v.clone();
         }
         bsp_entries.push(entry);
-
-        if let Ok((_sets, decs)) = crate::reach::decorator::placements(cache, sbsp_datum) {
-            all_decs.extend(decs);
-        }
+        all_sbsp_datums.push(sbsp_datum);
     }
     let _ = primary_lbsp;
 
@@ -1998,11 +2592,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         atmo_info.as_ref(),
         &mut notes,
     );
-    if !all_decs.is_empty() {
-        let total_decs = all_decs.len();
-        let capped: Vec<Value> = all_decs.iter().take(4096).map(|d| d.to_json()).collect();
-        notes.push(format!("{total_decs} Reach decorator placement(s) extracted"));
-        placement["decorators"] = json!(capped);
+    for sbsp_datum in all_sbsp_datums {
+        stage_reach_decorators(cache, sbsp_datum, &mut shaders, &mut placement, dir, &mut notes);
     }
     let sound_manifest = crate::reach::sound::extract_manifest(&cache.map);
     if !sound_manifest.sounds.is_empty()
@@ -2484,6 +3075,72 @@ mod tests {
         let glass_png = glass_staged.base.as_ref().expect("synthesized glass png");
         assert!(glass_png.starts_with("reach_glass_tint_"));
         assert_eq!(glass_staged.alpha_mode, "BLEND");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_mesh_to_prim_lm_applies_lightmap_uv_chart_transform() {
+        let mesh = Mesh {
+            vertices: vec![
+                Vertex { position: [0.0, 0.0, 0.0], uv: [0.0, 0.0], normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0], binormal: [0.0, 1.0, 0.0] },
+                Vertex { position: [1.0, 0.0, 0.0], uv: [1.0, 0.0], normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0], binormal: [0.0, 1.0, 0.0] },
+                Vertex { position: [0.0, 1.0, 0.0], uv: [0.0, 1.0], normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0], binormal: [0.0, 1.0, 0.0] },
+            ],
+            lightmap_uv: vec![[0.2, 0.4], [0.8, 0.4], [0.2, 0.8]],
+            parts: vec![Part { material: 0, first: 0, count: 3, kind: 0 }],
+            indices: vec![0, 1, 2],
+            index_type: 3,
+            ..Mesh::default()
+        };
+        let mut prim = Prim::default();
+        append_mesh_to_prim_lm(
+            &mesh,
+            0,
+            None,
+            [1.0, 1.0],
+            true,
+            Some([0.5, 0.25, 0.125, 0.375]),
+            &mut prim,
+            0,
+        );
+        assert!((prim.uv1[0][0] - (0.2 * 0.5 + 0.125)).abs() < 1e-5);
+        assert!((prim.uv1[0][1] - (0.4 * 0.25 + 0.375)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn attach_door_collision_transforms_object_tris_into_node_local_space() {
+        let dir = std::env::temp_dir().join(format!(
+            "blam_reach_door_col_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let mut door = json!({
+            "nodes": [
+                {"name": "root", "parent": -1, "t": [0.0, 0.0, 0.0], "r": [0.0, 0.0, 0.0, 1.0]},
+                {"name": "hinge", "parent": 0, "t": [10.0, 0.0, 0.0], "r": [0.0, 0.0, s, s]}
+            ],
+            "poses": [[
+                [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+                [[12.0, 0.0, 0.0], [0.0, 0.0, s, s]]
+            ]]
+        });
+        let tris = [10.0, 1.0, 2.0, 10.0, 2.0, 2.0, 11.0, 1.0, 2.0];
+        attach_door_collision_from_tris("test\\door", "reach", &tris, &mut door, &dir);
+        let entry = &door["collision"][0];
+        assert_eq!(entry["node"], 1);
+        let bsp_rel = entry["bsp"].as_str().expect("bsp rel path");
+        let meta: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(bsp_rel)).unwrap()).unwrap();
+        assert_eq!(meta["node"], 1);
+        let min = meta["world_bounds"]["min"].as_array().unwrap();
+        let max = meta["world_bounds"]["max"].as_array().unwrap();
+        assert!((min[0].as_f64().unwrap() - 1.0).abs() < 1e-4);
+        assert!((min[1].as_f64().unwrap() + 1.0).abs() < 1e-4);
+        assert!((min[2].as_f64().unwrap() - 2.0).abs() < 1e-4);
+        assert!((max[0].as_f64().unwrap() - 2.0).abs() < 1e-4);
+        assert!((max[1].as_f64().unwrap() - 0.0).abs() < 1e-4);
+        assert!((max[2].as_f64().unwrap() - 2.0).abs() < 1e-4);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

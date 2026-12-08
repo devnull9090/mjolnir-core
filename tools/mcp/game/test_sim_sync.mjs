@@ -79,8 +79,12 @@ test("buildSnapshotLua & captureLiveSimSnapshot parse UE4SS snapshot with CM con
   assert.equal(calls[0].name, "game_lua");
   const snapLua = buildSnapshotLua([1, 2, 0]);
   assert.match(calls[0].args.code, /FindAllOf\('BlamObjectActor'\)/);
+  assert.match(calls[0].args.code, /BP_SpartansBipedActor_C/);
   assert.match(calls[0].args.code, /BP_MeteoritePawn_C/);
   assert.match(calls[0].args.code, /Character/);
+  assert.match(calls[0].args.code, /BlamDeviceComponent/);
+  assert.match(calls[0].args.code, /GetObjectDatumIndex/);
+  assert.match(calls[0].args.code, /MJOLNIR\.triggers/);
   assert.match(calls[0].args.code, /table\.sort/);
   assert.match(calls[0].args.code, /device_position/);
   assert.match(calls[0].args.code, /MJOLNIR\.ZoneSets/);

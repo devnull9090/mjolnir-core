@@ -975,6 +975,8 @@ def start_families(start, halo2):
     CE's starts always list theirs."""
     nonctf = H2_NONCTF_FAMILIES if halo2 else NONCTF_FAMILIES
     kinds = [g for g in start.get("game_types", []) if g != "None"]
+    if not kinds and isinstance(start.get("mp_filter"), dict):
+        kinds = [g for g in start["mp_filter"].get("game_modes", []) if g != "None"]
     if halo2 and not kinds:
         kinds = ["AllGames"]
     out = set()
@@ -1233,7 +1235,8 @@ def staged_kill_volumes(placement, to_ue):
     """Reach/Gen4 kill & safe trigger volumes in Unreal cm for
     MJOLNIRLevelLoader's kill_floor.lua. Preserves the right-handed Blam box
     axes (forward, left = up x forward, up) with UE Y-reflection so
-    `0 <= dot(p_ue - pos_ue, axis_ue) <= extent_cm` matches the original box."""
+    `0 <= dot(p_ue - pos_ue, axis_ue) <= extent_cm` matches the original box,
+    plus object-placed MP boundary volumes (`mp_filter.role`)."""
     out = []
     for v in placement.get("trigger_volumes") or []:
         if not isinstance(v, dict):
@@ -1270,8 +1273,10 @@ def staged_kill_volumes(placement, to_ue):
             continue
         lx, ly, lz = lx / llen, ly / llen, lz / llen
         ux, uy, uz = fy * lz - fz * ly, fz * lx - fx * lz, fx * ly - fy * lx
+        vname = str(v.get("name") or "")
         out.append({
-            "name": str(v.get("name") or ""),
+            "name": vname,
+            "shape": "box",
             "pos": to_ue([float(c) for c in pos]),
             "forward": [round(fx, 6), round(-fy, 6), round(fz, 6)],
             "left": [round(lx, 6), round(-ly, 6), round(lz, 6)],
@@ -1279,13 +1284,95 @@ def staged_kill_volumes(placement, to_ue):
             "extents": [round(float(e) * WU_CM, 2) for e in ext],
             "is_kill": is_kill,
             "is_safe": is_safe,
+            "soft_kill": bool(v.get("soft_kill") or (is_kill and "soft" in vname.lower())),
         })
+
+    # Object-placed Reach/Gen4 MP kill_volume / safe_volume / soft_kill_volume boundaries.
+    for e in placement.get("entries") or []:
+        mp = e.get("mp_filter")
+        if not isinstance(mp, dict):
+            continue
+        role = str(mp.get("role") or "").lower()
+        if role not in ("kill_volume", "safe_volume", "soft_kill_volume"):
+            continue
+        pos = e.get("pos")
+        if not (isinstance(pos, (list, tuple)) and len(pos) == 3 and all(math.isfinite(float(c)) for c in pos)):
+            continue
+        px, py, pz = (float(c) for c in pos)
+        ext = mp.get("area_extents")
+        if isinstance(ext, dict):
+            w = float(ext.get("width") or 0.0)
+            l = float(ext.get("length") or 0.0)
+            h = float(ext.get("height") or 0.0)
+            d = float(ext.get("depth") or 0.0)
+        elif isinstance(ext, (list, tuple)) and len(ext) >= 3:
+            w = float(ext[0] or 0.0)
+            l = float(ext[1] or 0.0)
+            h = float(ext[2] or 0.0)
+            d = float(ext[3] or 0.0) if len(ext) >= 4 else 0.0
+        else:
+            continue
+        shape = str(mp.get("area_shape") or "box").lower()
+        asset_name = str(e.get("asset") or role)
+        vname = str(mp.get("location_name") or asset_name)
+        is_kill = role in ("kill_volume", "soft_kill_volume")
+        is_safe = role == "safe_volume"
+        soft_kill = is_kill and (role == "soft_kill_volume" or "soft" in asset_name.lower() or "soft" in vname.lower())
+        if shape in ("1", "sphere"):
+            if w <= 0.0:
+                continue
+            out.append({
+                "name": vname,
+                "shape": "sphere",
+                "pos": to_ue([px, py, pz]),
+                "radius": round(w * WU_CM, 2),
+                "is_kill": is_kill,
+                "is_safe": is_safe,
+                "soft_kill": soft_kill,
+            })
+        elif shape in ("2", "cylinder"):
+            if w <= 0.0 or (h + d) <= 0.0:
+                continue
+            out.append({
+                "name": vname,
+                "shape": "cylinder",
+                "pos": to_ue([px, py, pz]),
+                "radius": round(w * WU_CM, 2),
+                "top": round(h * WU_CM, 2),
+                "bottom": round(d * WU_CM, 2),
+                "is_kill": is_kill,
+                "is_safe": is_safe,
+                "soft_kill": soft_kill,
+            })
+        elif shape in ("3", "box", ""):
+            if w <= 0.0 or l <= 0.0 or (h + d) <= 0.0:
+                continue
+            rot = e.get("rot") or [0.0, 0.0, 0.0]
+            rm = ce_rotation(*(float(x) for x in rot[:3]))
+            fx, fy, fz = rm[0][0], rm[1][0], rm[2][0]
+            lx, ly, lz = rm[0][1], rm[1][1], rm[2][1]
+            ux, uy, uz = rm[0][2], rm[1][2], rm[2][2]
+            ox = px - 0.5 * w * fx - 0.5 * l * lx - d * ux
+            oy = py - 0.5 * w * fy - 0.5 * l * ly - d * uy
+            oz = pz - 0.5 * w * fz - 0.5 * l * lz - d * uz
+            out.append({
+                "name": vname,
+                "shape": "box",
+                "pos": to_ue([ox, oy, oz]),
+                "forward": [round(fx, 6), round(-fy, 6), round(fz, 6)],
+                "left": [round(lx, 6), round(-ly, 6), round(lz, 6)],
+                "up": [round(ux, 6), round(-uy, 6), round(uz, 6)],
+                "extents": [round(w * WU_CM, 2), round(l * WU_CM, 2), round((h + d) * WU_CM, 2)],
+                "is_kill": is_kill,
+                "is_safe": is_safe,
+                "soft_kill": soft_kill,
+            })
     return out
 
 
 def staged_soft_ceilings(placement, to_ue):
     """Reach/Gen4 soft-ceiling & soft-kill planes transformed into Unreal cm
-    using the same convention as `h2_lifts` (`n.p + d = 0`)."""
+    using Blam's real_plane3d convention (`n.p - d = 0`, <= 0 blocked)."""
     out = []
     for c in placement.get("soft_ceilings") or []:
         if not isinstance(c, dict):
@@ -1302,8 +1389,8 @@ def staged_soft_ceilings(placement, to_ue):
                 continue
             nx, ny, nz, d = nx / nlen, ny / nlen, nz / nlen, d / nlen
             n_ue = [round(nx, 6), round(-ny, 6), round(nz, 6)]
-            on = to_ue([-d * nx, -d * ny, -d * nz])
-            d_ue = round(-sum(n_ue[k] * on[k] for k in range(3)), 1)
+            on = to_ue([d * nx, d * ny, d * nz])
+            d_ue = round(sum(n_ue[k] * on[k] for k in range(3)), 1)
             planes.append([n_ue[0], n_ue[1], n_ue[2], d_ue])
         if planes:
             out.append({
@@ -1674,6 +1761,14 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
         lx = None
         if left:
             lx = -np.array([left[0], -left[1], left[2]], dtype=float)
+            lx -= n * float(lx @ n)
+            lx = lx / np.linalg.norm(lx) if np.linalg.norm(lx) > 1e-3 else None
+        elif d.get("yaw") or d.get("pitch"):
+            dy_rad = float(d.get("yaw") or 0) / 127.0 * math.pi
+            dp_rad = float(d.get("pitch") or 0) / 127.0 * math.pi
+            r_h = ce_rotation(dy_rad, dp_rad, 0.0)
+            halo_neg_left = [-r_h[0][1], -r_h[1][1], -r_h[2][1]]
+            lx = np.array([halo_neg_left[0], -halo_neg_left[1], halo_neg_left[2]], dtype=float)
             lx -= n * float(lx @ n)
             lx = lx / np.linalg.norm(lx) if np.linalg.norm(lx) > 1e-3 else None
         if lx is not None:
@@ -2564,7 +2659,14 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root):
                 if sounds_dir else {})
 
     def waves(sid):
-        snd = manifest.get(sid) or {}
+        snd = manifest.get(sid)
+        if not snd and isinstance(sid, str):
+            norm_sid = sid.replace("/", "\\").lower().strip("\\")
+            leaf_sid = norm_sid.rsplit("\\", 1)[-1]
+            snd = next((v for k, v in manifest.items()
+                        if k.replace("/", "\\").lower().strip("\\") == norm_sid
+                        or k.replace("/", "\\").lower().rsplit("\\", 1)[-1] == leaf_sid), None)
+        snd = snd or {}
         if not snd.get("files"):
             return None
         stems = [s for f in snd["files"] if (s := _resolve_sound_stem(sounds_dir, f))]
@@ -2596,7 +2698,8 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root):
         parts = [{"id": item["id"], "node": item["door_part"]["node"], "mesh": item.get("mesh"),
                   "materials": item.get("materials")} for item in decor
                  if (item.get("door_part") or {}).get("entry") == d["entry"]]
-        sounds = {k: w for k, w in ((k, waves(v)) for k, v in (d.get("sounds") or {}).items()) if w}
+        raw_snds = d.get("sounds") or d.get("h3_sounds") or {}
+        sounds = {k: w for k, w in ((k, waves(v)) for k, v in raw_snds.items()) if w}
         if d.get("press_sound") and waves(d["press_sound"]):
             sounds["press"] = waves(d["press_sound"])
         rec = {"asset": d["asset"], "seconds": d["seconds"], "at_cm": d["at_cm"], "parts": parts,
@@ -2645,10 +2748,19 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
             e = placement["entries"][n]
             x, y, z = e["pos"]
             pos = to_ue([x, y, z + foot + PROP_LIFT])
-            # The bake turns a crate by its yaw alone: a prop on its side
-            # starts upright, as Zanzibar's coils do.
+            r_h = ce_rotation(*(e.get("rot") or [0, 0, 0]))
+            rx = [r_h[0][0], -r_h[1][0], r_h[2][0]]
+            ry = [-r_h[0][1], r_h[1][1], -r_h[2][1]]
+            rz = [r_h[0][2], -r_h[1][2], r_h[2][2]]
+            c_pitch = math.degrees(math.asin(max(-1.0, min(1.0, rx[2]))))
+            if (1.0 - abs(rx[2])) < 1e-5:
+                c_yaw = math.degrees(math.atan2(-ry[0], ry[1]))
+                c_roll = 0.0
+            else:
+                c_yaw = math.degrees(math.atan2(rx[1], rx[0]))
+                c_roll = math.degrees(math.atan2(-ry[2], rz[2]))
             crates.append({"tag": spec["crate"], "group": "crates", "pos": pos,
-                           "rot": [0, yaw_ue(e.get("rot") or [0, 0, 0]), 0], "set": {}})
+                           "rot": [round(c_pitch, 3), round(c_yaw, 3), round(c_roll, 3)], "set": {}})
             spawns.append(pos)
         lift = [0.0, 0.0, -foot * 304.8]
         dress.append({"actor_class": spec["actor_class"], "mesh": spec["mesh"],
@@ -2728,17 +2840,32 @@ def emissive_fixture_lights(scene_gltf, decor, offset_cm=(0.0, 0.0, 0.0), max_li
         if not isinstance(mat, dict):
             continue
         sc = mat.get("scalars") or {}
-        if float(sc.get("HasSelfIllum", 0.0)) < 0.5:
+        vecs = mat.get("vectors") or {}
+        texs = mat.get("textures") or {}
+        peak = 0.0
+        norm_rgb = [1.0, 1.0, 1.0]
+        tex_name = f"slot_{slot_idx}"
+        if float(sc.get("HasSelfIllum", 0.0)) >= 0.5:
+            self_on = vecs.get("SelfOn0")
+            if isinstance(self_on, list) and len(self_on) >= 3:
+                rgb = [max(0.0, float(c)) for c in self_on[:3]]
+                raw_peak = max(rgb)
+                eff_min = min_peak if "IllumExposureScale" in sc else min(min_peak, 0.85)
+                if raw_peak >= eff_min and raw_peak > 0.0:
+                    peak = raw_peak
+                    norm_rgb = [round(c / raw_peak, 4) for c in rgb]
+                    tex_name = str(texs.get("SelfIllumMap") or tex_name).rsplit(".", 1)[-1]
+        elif float(sc.get("HasGen4Emissive", 0.0)) >= 0.5:
+            g4_inten = float(sc.get("Gen4EmissiveIntensity", 0.0))
+            if g4_inten >= 0.5:
+                tint = vecs.get("MaterialColor") or vecs.get("TintColor") or [1.0, 1.0, 1.0]
+                rgb = [max(0.0, float(c)) for c in tint[:3]] if isinstance(tint, list) and len(tint) >= 3 else [1.0, 1.0, 1.0]
+                rgb_peak = max(rgb)
+                peak = g4_inten
+                norm_rgb = [round(c / rgb_peak, 4) for c in rgb] if rgb_peak > 1e-6 else [1.0, 1.0, 1.0]
+                tex_name = str(texs.get("Gen4Emissive") or tex_name).rsplit(".", 1)[-1]
+        if peak <= 0.0:
             continue
-        self_on = (mat.get("vectors") or {}).get("SelfOn0")
-        if not isinstance(self_on, list) or len(self_on) < 3:
-            continue
-        rgb = [max(0.0, float(c)) for c in self_on[:3]]
-        peak = max(rgb)
-        if peak < min_peak:
-            continue
-        norm_rgb = [round(c / peak, 4) for c in rgb]
-        tex_name = str((mat.get("textures") or {}).get("SelfIllumMap") or f"slot_{slot_idx}").rsplit(".", 1)[-1]
         # Slot 0 on the terrain mesh is the donor fallback; glTF material index is slot_idx - 1.
         if slot_idx > 0:
             emissive_slots[slot_idx - 1] = (peak, norm_rgb, tex_name)
@@ -3161,7 +3288,37 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
         # UE5 mode uses a subtle indoor Lumen leak instead of 1.0.
         post.setdefault("sky_leak", H3_SKY_LEAK if has_cubemap else LUMEN_DEFAULT_SKY_LEAK)
 
-    # 2. Emit calibrated Lumen point lights from typed IR hints (or placement fallback).
+    def _halo_dir_to_ue_rot(dir_halo):
+        dx, dy, dz = float(dir_halo[0]), -float(dir_halo[1]), float(dir_halo[2])
+        n = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if not math.isfinite(n) or n < 1e-6:
+            return [0.0, 0.0, 0.0]
+        ux, uy, uz = dx / n, dy / n, dz / n
+        return [
+            round(math.degrees(math.asin(max(-1.0, min(1.0, uz)))), 2),
+            round(math.degrees(math.atan2(uy, ux)), 2),
+            0.0,
+        ]
+
+    def _normalize_light_rgb_intensity(raw_rgb_in, inten_in):
+        raw_rgb = [
+            max(0.0, float(c)) if math.isfinite(float(c)) else 0.0
+            for c in (raw_rgb_in or [1.0, 1.0, 1.0])[:3]
+        ]
+        while len(raw_rgb) < 3:
+            raw_rgb.append(1.0)
+        peak = max(raw_rgb)
+        if peak <= 0.0:
+            return None, inten_in
+        if peak > 1.0:
+            col = [round(c / peak, 4) for c in raw_rgb]
+            inten_out = inten_in * peak
+        else:
+            col = [round(c, 4) for c in raw_rgb]
+            inten_out = inten_in
+        return col, inten_out
+
+    # 2. Emit calibrated Lumen point lights (and spotlights) from typed IR hints (or placement fallback).
     light_scale = float(env.get("light_scale") or 256.0)
     scale_adj = 256.0 / max(light_scale, 1.0)
     hints = (ir or {}).get("lumen_lights") or []
@@ -3174,15 +3331,15 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
             src_name = str(h.get("source_name") or "").lower()
             if h.get("kind") == "light_volume" and any(w in src_name for w in ("waterfall", "mist", "smoke", "steam", "dust", "splash")):
                 continue
-            col = [round(max(0.0, min(4.0, float(c))), 4) for c in (h.get("color") or [1.0, 1.0, 1.0])[:3]]
-            if not any(c > 0.0 for c in col):
-                continue
-            r_wu = max(0.5, min(60.0, float(h.get("radius_wu", 4.0))))
             inten = float(h.get("intensity", 0.0))
             if inten <= 0.0:
                 continue
+            col, inten = _normalize_light_rgb_intensity(h.get("color"), inten)
+            if col is None:
+                continue
+            r_wu = max(0.5, min(60.0, float(h.get("radius_wu", 4.0))))
             inten = min(50.0, inten)
-            lumen_out.append({
+            entry_out = {
                 "name": h.get("source_name") or f"lumen_light_{i}",
                 "pos": to_ue(pos_wu),
                 "colour": col,
@@ -3191,7 +3348,16 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
                 "radius": round(r_wu * 304.8, 1),
                 "source_radius": 20.0,
                 "source": f"ir/{h.get('kind', 'placed_light')}",
-            })
+            }
+            if h.get("kind") == "spot_light":
+                outer = round(max(5.0, min(80.0, float(h.get("outer_cone_deg") or 44.0))), 2)
+                inner_raw = h.get("inner_cone_deg")
+                inner = round(max(0.0, min(outer - 1.0, float(inner_raw if inner_raw is not None else outer * 0.5))), 2)
+                entry_out["type"] = "spot"
+                entry_out["rot"] = _halo_dir_to_ue_rot(h.get("direction_halo") or [1.0, 0.0, 0.0])
+                entry_out["outer_cone"] = outer
+                entry_out["inner_cone"] = inner
+            lumen_out.append(entry_out)
     else:
         for e in placement.get("entries", []):
             if e.get("kind") == "sky" or not e.get("pos"):
@@ -3210,13 +3376,13 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
                            or (argb[1:4] if len(argb) >= 4 and any(argb[1:4]) else None)
                            or l.get("color")
                            or [1.0, 1.0, 1.0])
-                col = [round(max(0.0, min(4.0, float(c))), 4) for c in raw_col[:3]]
-                if not any(c > 0.0 for c in col):
+                col, inten = _normalize_light_rgb_intensity(raw_col, inten)
+                if col is None:
                     continue
                 off = l.get("offset") or l.get("pos") or [0.0, 0.0, 0.0]
                 pos_wu = [e["pos"][k] + sum(r[k][j] * off[j] for j in range(3)) for k in range(3)]
                 r_wu = max(0.5, min(60.0, float(l.get("radius") or l.get("cutoff_distance") or 4.0)))
-                lumen_out.append({
+                entry_out = {
                     "name": f"{e.get('asset') or e.get('kind') or 'light'}_{li}",
                     "pos": to_ue(pos_wu),
                     "colour": col,
@@ -3225,7 +3391,42 @@ def apply_ue5_lumen(level, staging, placement, to_ue, ir, scene=None, source=Non
                     "radius": round(r_wu * 304.8, 1),
                     "source_radius": 20.0,
                     "source": "placement/light",
-                })
+                }
+                is_spot = (
+                    (l.get("h3") or {}).get("type") == 1
+                    or (l.get("h2") or {}).get("type") in (2, 3)
+                    or l.get("light_type") == 1
+                    or l.get("type") == "spot"
+                )
+                if is_spot:
+                    ldir = l.get("direction") or [1.0, 0.0, 0.0]
+                    wdir = [sum(r[k][j] * float(ldir[j]) for j in range(3)) for k in range(3)]
+                    has_half_rad = "light_type" in l
+                    if l.get("outer_cone_deg"):
+                        raw_outer = float(l["outer_cone_deg"])
+                    elif has_half_rad and (l.get("fov_rad") or l.get("cutoff_angle")):
+                        raw_outer = math.degrees(float(l.get("fov_rad") or l.get("cutoff_angle")))
+                    elif (l.get("h2") or {}).get("fov_rad") or l.get("cutoff_angle") or l.get("fov_rad"):
+                        raw_outer = 0.5 * math.degrees(float(
+                            (l.get("h2") or {}).get("fov_rad")
+                            or l.get("cutoff_angle")
+                            or l.get("fov_rad")
+                        ))
+                    else:
+                        raw_outer = 44.0
+                    outer = round(max(5.0, min(80.0, raw_outer)), 2)
+                    if l.get("inner_cone_deg") is not None:
+                        raw_inner = float(l["inner_cone_deg"])
+                    elif l.get("inner_cone_rad"):
+                        raw_inner = math.degrees(float(l["inner_cone_rad"]))
+                    else:
+                        raw_inner = outer * 0.5
+                    inner = round(max(0.0, min(outer - 1.0, raw_inner)), 2)
+                    entry_out["type"] = "spot"
+                    entry_out["rot"] = _halo_dir_to_ue_rot(wdir)
+                    entry_out["outer_cone"] = outer
+                    entry_out["inner_cone"] = inner
+                lumen_out.append(entry_out)
     if scene:
         lumen_out.extend(emissive_fixture_lights(scene, level.get("decor") or [], offset_cm=offset_cm))
     if lumen_out:
@@ -3685,11 +3886,9 @@ def main():
                     lift += rise
                     raised.append((rise, kind, e["pos"]))
             pos = [e["pos"][0], e["pos"][1], e["pos"][2] + lift]
-            item = {"type": kind, "pos": to_ue(pos)}
+            item = {"type": kind, "pos": to_ue(pos), "yaw": yaw_ue(e.get("rot", [0, 0, 0]))}
             if custom_tag:
                 item["tag"] = custom_tag
-            if section == "weapons":
-                item["yaw"] = yaw_ue(e.get("rot", [0, 0, 0]))
             item["set"] = {"multiplayer data.spawn time": spawn_time(e, len(weapons) + len(equipment))}
             item["set"].update(pickup_flags(e.get("levitate")))
             if families != all_families(halo2):
@@ -3802,23 +4001,41 @@ def main():
                     and same_pad(end(ch_b, "TeleportFrom"), end(ch_a, "TeleportTo"))):
                 links[ch_a] = links[ch_b] = (ch_a, ch_b)
                 break
+    # Halo 3 / Reach / H4 / H2A emit two-way pads as BOTH TeleportFrom and TeleportTo
+    # on the same channel at N >= 2 spatial locations (each TeleportFrom paired with a TeleportTo).
+    for ch in sorted(by_channel):
+        if ch in links:
+            continue
+        ends = [f for f in pads if ce_channel(f) == ch]
+        froms = [f for f in ends if f["type"] == "TeleportFrom"]
+        tos = [f for f in ends if f["type"] == "TeleportTo"]
+        if len(froms) >= 2 and len(froms) == len(tos):
+            paired = set()
+            for src in froms:
+                match = next((j for j, dst in enumerate(tos)
+                              if j not in paired and math.dist(src["pos"], dst["pos"]) < TELEPORTER_RADIUS), None)
+                if match is not None:
+                    paired.add(match)
+            if len(paired) == len(froms):
+                links[ch] = (ch, "single_2way")
     for ch in by_channel:
         links.setdefault(ch, (ch,))
 
     # The channel is a char enum naming 26 channels, alpha to zulu. A map
     # with more numbers the rest: the field takes a raw value, and the engine
     # pairs ends by value alone (0x1803e6600 compares the byte).
-    dense = {key: i for i, key in enumerate(sorted(set(links.values())))}
+    dense = {key: i for i, key in enumerate(sorted(set(links.values()), key=lambda k: (k[0], len(k), str(k))))}
     if len(dense) > 127:
         sys.exit(f"{len(dense)} teleporter channels; a char enum holds 127")
     channel_value = lambda i: TELEPORTER_CHANNELS[i] if i < len(TELEPORTER_CHANNELS) else str(i)
     collision = ground if pads else []
     nudged = []
     for f in pads:
-        two_way = len(links[ce_channel(f)]) == 2
+        ch = ce_channel(f)
+        two_way = len(links[ch]) == 2
         if two_way and f["type"] == "TeleportFrom":
             continue   # the pad's 2-way end stands at its "teleport to" flag
-        channel = dense[links[ce_channel(f)]]
+        channel = dense[links[ch]]
         pos = f["pos"]
         if f["type"] == "TeleportTo" and collision:
             d = landing_nudge(collision, pos, f["facing"])
@@ -3887,7 +4104,7 @@ def main():
     for f in placement["netgame_flags"]:
         kind = tag_map["markers"].get(f["type"])
         if kind:
-            markers.append({"type": kind, "team": f["team"], "pos": to_ue(f["pos"]), "yaw": yaw_ue(f["facing"])})
+            markers.append({"type": kind, "team": f.get("team", f.get("team_index", 0)), "pos": to_ue(f["pos"]), "yaw": yaw_ue(f["facing"])})
         else:
             dropped[f"netgame flag {f['type']}"] += 1
     objectives, objective_modes = objective_objects(
@@ -4039,7 +4256,7 @@ def main():
                 if (isinstance(mat, dict) and (mat.get("scalars") or {}).get("FogDensity")
                         and "/M_CE_Environment" in str(mat.get("parent", ""))):
                     mat["scalars"]["FogDensity"] = 0.0
-    if source in ("halo3_mcc", "halo4_mcc", "halo2a_mcc") and a.render_mode == "ue5":
+    if source in ("halo3_mcc", "haloreach_mcc", "halo4_mcc", "halo2a_mcc") and a.render_mode == "ue5":
         # UE5 Lumen mode runs on unified 256 physical exposure + ACES filmic:
         # non-LumenLit surfaces (sky, water, waterfalls, particles, decals, glass)
         # stay at 1:1 physical brightness via DisplayGain=1 and ExposureCancel=1.

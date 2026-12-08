@@ -297,8 +297,32 @@ fn find_position_clip(summary: &DecodedGraphSummary) -> Option<&DecodedClip> {
         .or_else(|| summary.clips.first())
 }
 
-fn classify_clip_motion(
-    spec: &DeviceTagSpec,
+fn round3(v: f32) -> f32 {
+    (v * 1000.0).round() / 1000.0
+}
+
+fn quat_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
+}
+
+fn quat_conj(q: [f32; 4]) -> [f32; 4] {
+    [-q[0], -q[1], -q[2], q[3]]
+}
+
+/// Shared Reach / Gen 4 machine motion classifier producing `h2_motion` (with
+/// `period` and `keys` compatible with `h2_machines.py` & `merge_ce_scene.py`)
+/// or `h2_door` (with rest-relative translation deltas for `h2_door_machines.py`).
+pub(crate) fn classify_clip_motion_common(
+    position_transition_time: f32,
+    machine_type: u16,
+    machine_flags: u16,
+    door_open_time: f32,
+    activation_radius: f32,
     summary: &DecodedGraphSummary,
     clip: &DecodedClip,
 ) -> DeviceMotion {
@@ -306,8 +330,8 @@ fn classify_clip_motion(
     if clip.frames.is_empty() || node_count == 0 {
         return DeviceMotion::Static;
     }
-    let seconds = if spec.position_transition_time > 0.0 {
-        spec.position_transition_time
+    let seconds = if position_transition_time > 0.0 {
+        position_transition_time
     } else {
         (clip.frame_count.saturating_sub(1).max(1) as f32) / DEFAULT_FPS
     };
@@ -337,27 +361,60 @@ fn classify_clip_motion(
         }
     }
 
-    if !translated && moved_nodes == 1 && spec.machine_type != 0 {
+    if !translated && moved_nodes == 1 && machine_type != 0 && clip.frames.len() >= 2 {
         if let Some(ni) = rotated_only_node {
+            // Find the frame with the largest relative rotation from frame 0 so
+            // full-circle (360 deg) gears whose final frame returns to `q0` still
+            // yield an authentic rotation axis and unwrapped key sequence.
             let q0 = clip.frames[0][ni].r;
-            let q1 = clip.frames[clip.frames.len() - 1][ni].r;
-            // Relative rotation q1 * conj(q0)
-            let rel = [
-                q1[0] * q0[3] - q1[3] * q0[0] - q1[1] * q0[2] + q1[2] * q0[1],
-                q1[1] * q0[3] - q1[3] * q0[1] - q1[2] * q0[0] + q1[0] * q0[2],
-                q1[2] * q0[3] - q1[3] * q0[2] - q1[0] * q0[1] + q1[1] * q0[0],
-                q1[3] * q0[3] + q1[0] * q0[0] + q1[1] * q0[1] + q1[2] * q0[2],
-            ];
-            let vlen = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
-            if vlen > 1e-5 {
-                let axis = [rel[0] / vlen, rel[1] / vlen, rel[2] / vlen];
-                let angle = 2.0 * vlen.atan2(rel[3].abs());
-                let rate = if seconds > 0.0 { angle / seconds } else { angle };
+            let mut best_rel = [0.0f32; 4];
+            let mut best_vlen = 0.0f32;
+            for f in &clip.frames[1..] {
+                let rel = quat_mul(f[ni].r, quat_conj(q0));
+                let vlen = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
+                if vlen > best_vlen {
+                    best_vlen = vlen;
+                    best_rel = if rel[3] < 0.0 {
+                        [-rel[0], -rel[1], -rel[2], -rel[3]]
+                    } else {
+                        rel
+                    };
+                }
+            }
+            if best_vlen > 1e-5 {
+                let axis = [best_rel[0] / best_vlen, best_rel[1] / best_vlen, best_rel[2] / best_vlen];
+                let period = if seconds > 0.05 { seconds } else { 1.0 };
+                let denom = (clip.frames.len() - 1).max(1) as f32;
+                let mut keys: Vec<[f32; 2]> = Vec::with_capacity(clip.frames.len());
+                let mut accum_rad = 0.0f32;
+                let mut prev_q = q0;
+                keys.push([0.0, 0.0]);
+                for (fi, f) in clip.frames.iter().enumerate().skip(1) {
+                    let cur_q = f[ni].r;
+                    let step = quat_mul(cur_q, quat_conj(prev_q));
+                    let dot_ax = step[0] * axis[0] + step[1] * axis[1] + step[2] * axis[2];
+                    let step_ang = 2.0 * dot_ax.atan2(step[3]);
+                    // Keep shortest signed step angle in (-pi, pi]
+                    let step_ang = if step_ang > std::f32::consts::PI {
+                        step_ang - std::f32::consts::TAU
+                    } else if step_ang < -std::f32::consts::PI {
+                        step_ang + std::f32::consts::TAU
+                    } else {
+                        step_ang
+                    };
+                    accum_rad += step_ang;
+                    prev_q = cur_q;
+                    keys.push([round3(period * (fi as f32) / denom), round3(accum_rad.to_degrees())]);
+                }
+                let total_angle = accum_rad.abs().max(2.0 * best_vlen.atan2(best_rel[3].abs()));
+                let rate = total_angle / period;
                 return DeviceMotion::Gear(json!({
                     "kind": "gear",
                     "axis": axis,
-                    "angle": angle,
-                    "seconds": seconds,
+                    "angle": total_angle,
+                    "seconds": period,
+                    "period": period,
+                    "keys": keys,
                     "rate_rad_s": rate,
                     "rate": rate,
                 }));
@@ -370,10 +427,24 @@ fn classify_clip_motion(
         .iter()
         .map(|j| json!({"name": j.name, "parent": j.parent, "t": j.translation, "r": j.rotation}))
         .collect();
+    // `h2_door_machines.py:node_matrices` adds key translation to `rest.t` whenever
+    // `tr` differs from `rest.t`. Emit `p.t - rest.t` when moved, else `rest.t`.
     let poses: Vec<Value> = clip
         .frames
         .iter()
-        .map(|frame| json!(frame.iter().map(|p| json!([p.t, p.r])).collect::<Vec<_>>()))
+        .map(|frame| {
+            json!(frame
+                .iter()
+                .enumerate()
+                .map(|(ni, p)| {
+                    let rest_t = summary.nodes.get(ni).map(|j| j.translation).unwrap_or([0.0; 3]);
+                    let d = [p.t[0] - rest_t[0], p.t[1] - rest_t[1], p.t[2] - rest_t[2]];
+                    let moved = d[0].abs().max(d[1].abs()).max(d[2].abs()) > 1e-5;
+                    let t_out = if moved { d } else { rest_t };
+                    json!([t_out, p.r])
+                })
+                .collect::<Vec<_>>())
+        })
         .collect();
 
     DeviceMotion::Door(json!({
@@ -384,13 +455,29 @@ fn classify_clip_motion(
         "nodes": nodes,
         "poses": poses,
         "machine": {
-            "type": spec.machine_type,
-            "flags": spec.machine_flags,
-            "door_open_time": spec.door_open_time,
-            "automatic_radius": spec.activation_radius,
-            "position_transition_time": spec.position_transition_time,
+            "type": machine_type,
+            "flags": machine_flags,
+            "door_open_time": door_open_time,
+            "automatic_radius": activation_radius,
+            "position_transition_time": position_transition_time,
         },
     }))
+}
+
+fn classify_clip_motion(
+    spec: &DeviceTagSpec,
+    summary: &DecodedGraphSummary,
+    clip: &DecodedClip,
+) -> DeviceMotion {
+    classify_clip_motion_common(
+        spec.position_transition_time,
+        spec.machine_type,
+        spec.machine_flags,
+        spec.door_open_time,
+        spec.activation_radius,
+        summary,
+        clip,
+    )
 }
 
 /// Decode a Reach machine's `device:position` animation into `Gear` (`h2_motion`)
@@ -412,4 +499,81 @@ pub fn decode_machine_motion(cache: &mut Cache, object_datum: u32) -> Result<Dev
         return Ok(DeviceMotion::Static);
     };
     Ok(classify_clip_motion(&spec, &summary, clip))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::anim::{CodecKind, DecodedJoint, DecodedPose};
+
+    #[test]
+    fn classify_clip_emits_gear_period_keys_and_door_translation_deltas() {
+        let rest_joint = DecodedJoint {
+            name: "leaf".into(),
+            parent: -1,
+            next_sibling: -1,
+            first_child: -1,
+            translation: [1.0, 2.0, 3.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        };
+        let summary = DecodedGraphSummary {
+            tag_path: "test".into(),
+            engine: "haloreach".into(),
+            node_count: 1,
+            nodes: vec![rest_joint],
+            animation_count: 1,
+            sound_references: Vec::new(),
+            effect_references: Vec::new(),
+            codecs_seen: vec![2],
+            missing_resource_pages: 0,
+            clips: Vec::new(),
+            notes: Vec::new(),
+        };
+        let s45 = std::f32::consts::FRAC_PI_4;
+        let pose = |t: [f32; 3], r: [f32; 4]| DecodedPose { t, r, s: 1.0 };
+        let gear_clip = DecodedClip {
+            name: "device:position".into(),
+            anim_type: 0,
+            frame_count: 3,
+            fps: DEFAULT_FPS,
+            codec: CodecKind::UncompressedAnimated,
+            static_codec: None,
+            frames: vec![
+                vec![pose([1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0])],
+                vec![pose([1.0, 2.0, 3.0], [0.0, 0.0, s45.sin(), s45.cos()])],
+                vec![pose([1.0, 2.0, 3.0], [0.0, 0.0, 1.0, 0.0])],
+            ],
+            events: Vec::new(),
+            decoded_poses: true,
+        };
+        let DeviceMotion::Gear(g) = classify_clip_motion_common(12.0, 2, 0, 0.0, 0.0, &summary, &gear_clip) else {
+            panic!("expected gear");
+        };
+        assert_eq!(g["period"], json!(12.0));
+        let keys = g["keys"].as_array().unwrap();
+        assert_eq!(keys.len(), 3);
+        assert_eq!(keys[0], json!([0.0, 0.0]));
+        assert!((keys[2][1].as_f64().unwrap() - 180.0).abs() < 0.1);
+
+        let door_clip = DecodedClip {
+            name: "device:position".into(),
+            anim_type: 0,
+            frame_count: 2,
+            fps: DEFAULT_FPS,
+            codec: CodecKind::UncompressedAnimated,
+            static_codec: None,
+            frames: vec![
+                vec![pose([1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0])],
+                vec![pose([1.5, 2.0, 4.0], [0.0, 0.0, 0.0, 1.0])],
+            ],
+            events: Vec::new(),
+            decoded_poses: true,
+        };
+        let DeviceMotion::Door(d) = classify_clip_motion_common(2.0, 0, 0, 1.0, 2.0, &summary, &door_clip) else {
+            panic!("expected door");
+        };
+        // Stationary frame 0 matches `rest_t`; moved frame 1 emits delta [0.5, 0.0, 1.0].
+        assert_eq!(d["poses"][0][0][0], json!([1.0, 2.0, 3.0]));
+        assert_eq!(d["poses"][1][0][0], json!([0.5, 0.0, 1.0]));
+    }
 }

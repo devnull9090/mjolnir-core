@@ -610,7 +610,7 @@ impl Shader {
 /// leading layout [`shader`] reads).
 pub fn is_render_method(group: Group) -> bool {
     let n = group.name();
-    n.starts_with("rm") && !matches!(n.as_str(), "rmdf" | "rmt2" | "rmop" | "rmb" | "rmgl")
+    n.starts_with("rm") && !matches!(n.as_str(), "rmdf" | "rmt2" | "rmop" | "rmb")
 }
 
 fn names(s: Struct<'_>, off: usize) -> Vec<String> {

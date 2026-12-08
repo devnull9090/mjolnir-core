@@ -362,6 +362,12 @@ def glass(entry, s, texture, cube, halo):
         tex["Detail"] = detail
     sc["DiffuseScale"] = t.get("diffuse_map_scale") or 1.0
     sc["DetailScale"] = t.get("diffuse_detail_map_scale") or 1.0
+    si = s.get("self_illum") or {}
+    si_tex = texture(si.get("map"))
+    if si_tex:
+        tex["SelfIllum"] = si_tex
+        sc["HasSelfIllum"] = 1.0
+        sc["SelfIllumScale"] = float(si.get("map_scale") or 1.0)
     lm = texture(halo.get("lightmap_texture"), lightmap=True)
     if lm:
         tex["Lightmap"] = lm
@@ -876,7 +882,7 @@ def h3_specialized_options(entry, s, texture):
     if is_env:
         # Dynamic change-color parameters (`two_change_color`, `four_change_color`, `change_color`).
         cc = s.get("h3_change_color")
-        if isinstance(cc, dict):
+        if isinstance(cc, dict) and not cc.get("baked"):
             colors = cc.get("colors") or []
             sc["H3HasChangeColor"] = 1.0
             sc["H3ChangeColorChannels"] = float(len(colors))
@@ -921,7 +927,6 @@ def h3_specialized_options(entry, s, texture):
         if isinstance(h3l, dict):
             if h3l.get("pbr_maps") or h3l.get("material_texture"):
                 sc["H3PbrMaps"] = 1.0
-                sc["H3Roughness"] = max(0.05, min(1.0, float(h3l.get("roughness", 0.5))))
                 if not is_terrain:
                     mt = h3l.get("material_texture") or {}
                     mt_tex = texture(mt.get("file"))
@@ -1045,7 +1050,7 @@ def gen4_material_params(entry, s, ir_mat, halo, texture):
                     continue
             if key == "Gen4Emissive":
                 low_em = str(raw_name or "").lower()
-                if sc.get("HasSelfIllum", 0.0) > 0.5 or any(
+                if is_terrain_mat or sc.get("HasSelfIllum", 0.0) > 0.5 or any(
                     tok in low_em
                     for tok in ("default_diff", "color_white", "color_black", "alpha_white", "gray_50_percent")
                 ):
@@ -1137,34 +1142,45 @@ def reach_glass(entry, s, rgh, texture, cube, halo, enable_pbr=False):
     detail_t = texture(detail_file) if (detail_file and not _is_reach_standin_tex(detail_file)) else None
     mask_t = texture(mask_file) if (mask_file and not _is_reach_standin_tex(mask_file)) else None
 
-    base_xf = _xf(rgh.get("base_xform"), [1.0, 1.0, 0.0, 0.0])
+    base_uv_baked = bool(s.get("base_uv_baked"))
+    raw_base_xf = _xf(rgh.get("base_xform"), [1.0, 1.0, 0.0, 0.0])
+    baked_uv_scale = s.get("base_uv_scale") or [1.0, 1.0]
+    if base_uv_baked:
+        bsx = float(baked_uv_scale[0]) if rgh.get("base_xform") is None and len(baked_uv_scale) >= 2 and abs(float(baked_uv_scale[0])) > 1e-6 else (raw_base_xf[0] if abs(raw_base_xf[0]) > 1e-6 else 1.0)
+        bsy = float(baked_uv_scale[1]) if rgh.get("base_xform") is None and len(baked_uv_scale) >= 2 and abs(float(baked_uv_scale[1])) > 1e-6 else (raw_base_xf[1] if abs(raw_base_xf[1]) > 1e-6 else 1.0)
+        base_xf = [1.0, 1.0, raw_base_xf[2], raw_base_xf[3]]
+    else:
+        bsx, bsy = 1.0, 1.0
+        base_xf = raw_base_xf
     stages = [("Map0", base_t or DEFAULT_WHITE, base_xf, 0.0, 0.0)]
     if detail_t:
         det = s.get("detail") or {}
         dsx = float(det.get("primary_scale") or 1.0)
         dsy = dsx * float(det.get("primary_aspect") or 1.0)
-        det_xf = _xf(rgh.get("detail_xform"), [dsx, dsy, 0.0, 0.0])
+        raw_det = rgh.get("detail_xform")
+        if raw_det is not None:
+            det_xf = _xf(raw_det, [dsx, dsy, 0.0, 0.0])
+            if base_uv_baked:
+                det_xf = [det_xf[0] / bsx, det_xf[1] / bsy, det_xf[2], det_xf[3]]
+        else:
+            det_xf = [dsx, dsy, 0.0, 0.0]
         stages.append(("Map1", detail_t, det_xf, 3.0, 2.0))
     if mask_t and len(stages) < 4:
         mask_xf = _xf(rgh.get("mask_xform"), [1.0, 1.0, 0.0, 0.0])
+        if base_uv_baked and rgh.get("mask_xform") is not None:
+            mask_xf = [mask_xf[0] / bsx, mask_xf[1] / bsy, mask_xf[2], mask_xf[3]]
         stages.append((f"Map{len(stages)}", mask_t, mask_xf, 2.0, 2.0))
 
     color_fns, alpha_fns = [0.0] * 4, [0.0] * 4
     for i, (param, tval, xform, cf, af) in enumerate(stages):
         tex[param] = tval
         vec[f"Stage{i}Xform"] = xform
-        vec[f"Stage{i}UAnim"] = [0.0, 0.0, 0.0, 0.0]
-        vec[f"Stage{i}VAnim"] = [0.0, 0.0, 0.0, 0.0]
-        vec[f"Stage{i}RAnim"] = [0.0, 0.0, 0.0, 0.0]
-        vec[f"Stage{i}Misc"] = [0.0, 0.0, 0.0, 0.0]
         if i > 0:
             color_fns[i - 1] = cf
             alpha_fns[i - 1] = af
     vec["StageColorFunctions"] = color_fns
     vec["StageAlphaFunctions"] = alpha_fns
     sc["StageCount"] = float(len(stages))
-    sc["ChicagoFlags"] = 4.0
-    sc["BlendFunction"] = 0.0
 
     raw_tint = list(rgh.get("tint") or [1.0, 1.0, 1.0, 1.0])
     # Reach `albedo_color` is stored in linear space; `M_CE_ReachGlass` applies `pow(..., 2.4)` to `Tint`.
@@ -1218,13 +1234,33 @@ def reach_hologram(entry, s, rgh, texture, cube, enable_pbr=False):
     base_tex = texture(base_file) if (base_file and not _is_reach_standin_tex(base_file)) else None
     det_tex = texture(det_file) if (det_file and not _is_reach_standin_tex(det_file)) else None
 
-    si_xf = _xf(rgh.get("self_illum_xform"), [1.0, 1.0, 0.0, 0.0])
-    ov_xf = _xf(rgh.get("overlay_xform"), [1.0, 1.0, 0.0, 0.0])
-    ov_det_xf = _xf(rgh.get("overlay_detail_xform"), [1.0, 1.0, 0.0, 0.0])
-    mask_xf = _xf(rgh.get("mask_xform"), [1.0, 1.0, 0.0, 0.0])
-    warp_xf = _xf(rgh.get("warp_xform"), [1.0, 1.0, 0.0, 0.0])
-    base_xf = _xf(rgh.get("base_xform"), [1.0, 1.0, 0.0, 0.0])
-    det_xf = _xf(rgh.get("detail_xform"), [1.0, 1.0, 0.0, 0.0])
+    base_uv_baked = bool(s.get("base_uv_baked"))
+    raw_base_xf = _xf(rgh.get("base_xform"), [1.0, 1.0, 0.0, 0.0])
+    baked_uv_scale = s.get("base_uv_scale") or [1.0, 1.0]
+    bsx = (
+        float(baked_uv_scale[0])
+        if base_uv_baked and rgh.get("base_xform") is None and len(baked_uv_scale) >= 2 and abs(float(baked_uv_scale[0])) > 1e-6
+        else (raw_base_xf[0] if base_uv_baked and abs(raw_base_xf[0]) > 1e-6 else 1.0)
+    )
+    bsy = (
+        float(baked_uv_scale[1])
+        if base_uv_baked and rgh.get("base_xform") is None and len(baked_uv_scale) >= 2 and abs(float(baked_uv_scale[1])) > 1e-6
+        else (raw_base_xf[1] if base_uv_baked and abs(raw_base_xf[1]) > 1e-6 else 1.0)
+    )
+
+    def _rel_xf(raw, fallback):
+        xf = _xf(raw, fallback)
+        if base_uv_baked and raw is not None:
+            return [xf[0] / bsx, xf[1] / bsy, xf[2], xf[3]]
+        return xf
+
+    si_xf = _rel_xf(rgh.get("self_illum_xform"), [1.0, 1.0, 0.0, 0.0])
+    ov_xf = _rel_xf(rgh.get("overlay_xform"), [1.0, 1.0, 0.0, 0.0])
+    ov_det_xf = _rel_xf(rgh.get("overlay_detail_xform"), [1.0, 1.0, 0.0, 0.0])
+    mask_xf = _rel_xf(rgh.get("mask_xform"), [1.0, 1.0, 0.0, 0.0])
+    warp_xf = _rel_xf(rgh.get("warp_xform"), [1.0, 1.0, 0.0, 0.0])
+    base_xf = [1.0, 1.0, raw_base_xf[2], raw_base_xf[3]] if base_uv_baked else raw_base_xf
+    det_xf = _rel_xf(rgh.get("detail_xform"), [1.0, 1.0, 0.0, 0.0])
     na_xf = _xf(rgh.get("noise_a_xform"), [1.0, 1.0, 0.0, 0.0])
     nb_xf = _xf(rgh.get("noise_b_xform"), [1.0, 1.0, 0.0, 0.0])
 
@@ -1366,9 +1402,9 @@ def reach_hologram(entry, s, rgh, texture, cube, enable_pbr=False):
     sc["ChicagoFlags"] = 4.0
     sc["BlendFunction"] = ce_blend
     sc["FadeMode"] = 2.0 if float(rgh.get("edge_fade_power") or 0.0) > 0.0 else 0.0
-    sc["H3Glow"] = 1.0
     vec["Tint"] = [2.0, 2.0, 2.0, 1.0] if ce_blend == 2.0 else [norm_rgb[0], norm_rgb[1], norm_rgb[2], 1.0]
-    if ce_blend != 1.0:
+    if ce_blend not in (1.0, 2.0):
+        sc["H3Glow"] = 1.0
         sc["Exposure"] = hdr_exposure
 
 
@@ -2032,22 +2068,27 @@ def main():
                     if um and len(um) >= 3:
                         ul = max(float(env_info.get("upper_luma") or 1.0), 1e-4)
                         h3_sky_tint = [min(float(c) / ul, 2.0) * 0.34 for c in um[:3]]
-            for atm in e.get("h3_atmospheres", []):
-                d = atm.get("sun_direction")
+            sky_lights = e.get("lights", [])
+            ext_lights = [
+                sl for sl in sky_lights
+                if sl.get("affects_exteriors", True) and float(sl.get("power", 1.0)) > 0.0
+            ]
+            for sl in (ext_lights or sky_lights):
+                d = sl.get("direction")
                 if d and len(d) >= 3:
-                    # Halo -> UE direction (y negated)
                     h3_sky_sun = [float(d[0]), -float(d[1]), float(d[2])]
                     break
+                if "pitch" in sl and "yaw" in sl:
+                    p, y = float(sl["pitch"]), float(sl["yaw"])
+                    cp = math.cos(p)
+                    h3_sky_sun = [cp * math.cos(y), -cp * math.sin(y), math.sin(p)]
+                    break
             if h3_sky_sun is None:
-                for sl in e.get("lights", []):
-                    d = sl.get("direction")
+                for atm in e.get("h3_atmospheres", []):
+                    d = atm.get("sun_direction")
                     if d and len(d) >= 3:
+                        # Halo -> UE direction (y negated)
                         h3_sky_sun = [float(d[0]), -float(d[1]), float(d[2])]
-                        break
-                    if "pitch" in sl and "yaw" in sl:
-                        p, y = float(sl["pitch"]), float(sl["yaw"])
-                        cp = math.cos(p)
-                        h3_sky_sun = [cp * math.cos(y), -cp * math.sin(y), math.sin(p)]
                         break
             break
 
@@ -2099,7 +2140,7 @@ def main():
                 h3_plasma(entry, s["h3_plasma"], texture)
             if s.get("h3_holo"):
                 h3_holo(entry, s["h3_holo"], texture)
-            if s.get("h3_glow"):
+            if s.get("h3_glow") and "M_CE_TransparentMul" not in str(entry.get("parent", "")):
                 # The whole colour is a glow: it takes a glow's share of
                 # the exposure (gen_ce_level.py h3_illum_exposure).
                 entry["scalars"]["H3Glow"] = 1.0
@@ -2119,13 +2160,21 @@ def main():
             light_volume(entry, s, texture)
         elif cls == "h3prt":
             h3_particle(entry, s, texture)
+        elif cls == "smet":
+            chicago(entry, s, texture, cube)
+            meter = s.get("meter") or {}
+            col_m = meter.get("gradient_max") or meter.get("tint")
+            if isinstance(col_m, list) and len(col_m) >= 3 and any(float(c) > 0.0 for c in col_m[:3]):
+                entry["vectors"]["Tint"] = [float(col_m[0]), float(col_m[1]), float(col_m[2]), 1.0]
         elif cls == "h3decal":
             h3_decal(entry, halo["decal"], texture)
         else:
             flags = s.get("shader_flags", 0)
             if cls == "senv":
-                # Alpha tested on the bump map's alpha.
+                # Alpha tested on the bump map's alpha (falling back to base alpha when no bump map is bound).
                 entry["parent"] = master(f"M_CE_Environment{'Masked' if flags & 1 else ''}")
+                if (flags & 1) and not (s.get("bump") or {}).get("map"):
+                    entry["scalars"]["AlphaFromBase"] = 1.0
             else:
                 # Object shaders (soso, scenery): alpha tested on the base
                 # map's alpha, and often two-sided (foliage). Their flag bits
@@ -2253,25 +2302,30 @@ def main():
                 if dom and inten:
                     entry["textures"]["H3Intensity"] = inten
                     sc["HasH3Intensity"] = 1.0
-            # Halo 3's two-lobe Phong (blam-cache h3 shader, `h3_lighting`),
-            # drawn by the masters in place of CE's specular where the
-            # incident direction is the dominant light's own.
+            # Halo 3 / Reach lighting models: always forward roughness/specular constants for
+            # `LUMEN_PBR_CODE` / PBR hints on objects too, while gating `H3Lighting` on `incident_raw`.
             h3l = s.get("h3_lighting")
-            if h3l and halo.get("incident_raw"):
-                sc["H3Lighting"] = 1.0
-                sc["H3CookTorrance"] = 1.0 if h3l.get("cook_torrance") else 0.0
+            if h3l:
                 for key, param in (("normal_power", "H3NormalPower"), ("glancing_power", "H3GlancingPower"),
-                                   ("fresnel_steepness", "H3Fresnel"), ("tint_blend", "H3TintBlend"),
-                                   ("anti_shadow", "H3AntiShadow"), ("analytical", "H3Analytic"),
-                                   ("area", "H3Area"), ("coefficient", "H3SpecCoef")):
-                    sc[param] = float(h3l.get(key, 0.0))
-                sc["H3NoMask"] = 1.0 if h3l.get("no_mask") else 0.0
-                vec_h3 = entry["vectors"]
-                vec_h3["H3NormalTint"] = list(h3l.get("normal_tint") or [1, 1, 1]) + [1.0]
-                vec_h3["H3GlancingTint"] = list(h3l.get("glancing_tint") or [1, 1, 1]) + [1.0]
-                cube_scale = (s.get("reflection") or {}).get("h3_cube_scale")
-                if cube_scale is not None:
-                    sc["H3CubeScale"] = float(cube_scale)
+                                   ("coefficient", "H3SpecCoef")):
+                    if key in h3l:
+                        sc[param] = float(h3l.get(key, 0.0))
+                if h3l.get("cook_torrance"):
+                    sc["H3CookTorrance"] = 1.0
+                if halo.get("incident_raw"):
+                    sc["H3Lighting"] = 1.0
+                    sc["H3CookTorrance"] = 1.0 if h3l.get("cook_torrance") else 0.0
+                    for key, param in (("fresnel_steepness", "H3Fresnel"), ("tint_blend", "H3TintBlend"),
+                                       ("anti_shadow", "H3AntiShadow"), ("analytical", "H3Analytic"),
+                                       ("area", "H3Area")):
+                        sc[param] = float(h3l.get(key, 0.0))
+                    sc["H3NoMask"] = 1.0 if h3l.get("no_mask") else 0.0
+                    vec_h3 = entry["vectors"]
+                    vec_h3["H3NormalTint"] = list(h3l.get("normal_tint") or [1, 1, 1]) + [1.0]
+                    vec_h3["H3GlancingTint"] = list(h3l.get("glancing_tint") or [1, 1, 1]) + [1.0]
+                    cube_scale = (s.get("reflection") or {}).get("h3_cube_scale")
+                    if cube_scale is not None:
+                        sc["H3CubeScale"] = float(cube_scale)
             sc["SpecBrightness"] = spec.get("brightness", 0.0)
             vec = entry["vectors"]
             vec["SpecPerpendicular"] = list(spec.get("perpendicular_color") or [1, 1, 1]) + [1.0]
@@ -2288,7 +2342,7 @@ def main():
                     vec[key] = [6, float(m[0]), float(m[2]), float(m[1])]
             if s.get("h3_parallax") and not terrain:
                 h3_parallax(entry, s["h3_parallax"], texture)
-            if s.get("h3_scrolls") and not terrain:
+            if s.get("h3_scrolls"):
                 h3_opaque_scrolls(entry, s["h3_scrolls"], shader_type=s.get("shader_type", 0))
             if is_h3 or any(k in s for k in ("h3_lighting", "h3_lit_alpha_blend", "h3_lit_alpha_blend_hard_cut", "h3_change_color", "h3_chameleon", "h3_organism", "h3_holo_overlay", "h3_holo_detail_blend")):
                 h3_specialized_options(entry, s, texture)

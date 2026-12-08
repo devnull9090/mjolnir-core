@@ -424,6 +424,12 @@ pub struct LumenLightHintIr {
     pub color: [f32; 3],
     pub intensity: f32,
     pub radius_wu: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction_halo: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outer_cone_deg: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inner_cone_deg: Option<f32>,
 }
 
 /// Per-asset animation/rig metadata hint (`jmad` skeletal rigs & device movers).

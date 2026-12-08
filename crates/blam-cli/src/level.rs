@@ -1463,6 +1463,10 @@ pub struct TypedPlacement {
     pub pos: [f64; 3],
     #[serde(default)]
     pub yaw: f64,
+    #[serde(default)]
+    pub pitch: f64,
+    #[serde(default)]
+    pub roll: f64,
     /// An entry of `blam.object_names`, for a level's script.
     #[serde(default)]
     pub name: Option<String>,
@@ -1882,6 +1886,33 @@ fn ue_to_blam(pos: [f64; 3]) -> (f64, f64, f64) {
 /// axis. Provisional until verified against a live spawn.
 fn ue_yaw_to_blam(yaw_deg: f64) -> f64 {
     (-yaw_deg).to_radians()
+}
+
+/// Convert UE5 `[pitch_deg, yaw_deg, roll_deg]` (`FRotator`) into Blam
+/// `(yaw_rad, pitch_rad, roll_rad)` matching `R_halo = Rx(+r) * Ry(-p) * Rz(+y) = S * R_ue * S`.
+fn ue_rot_to_blam(rot_deg: [f64; 3]) -> (f64, f64, f64) {
+    let (p, y, r) = (rot_deg[0].to_radians(), rot_deg[1].to_radians(), rot_deg[2].to_radians());
+    let (sp, cp) = p.sin_cos();
+    let (sy, cy) = y.sin_cos();
+    let (sr, cr) = r.sin_cos();
+    // Columns of FRotationMatrix(P, Y, R) in UE axes, negated Y for Halo S * R_ue * S:
+    // X_halo = [cp*cy, -cp*sy, sp],
+    // Y_halo = [-(sr*sp*cy - cr*sy), +(sr*sp*sy + cr*cy), -sr*cp] (negated original Y),
+    // Z_halo = [-(cr*sp*cy + sr*sy), -(cy*sr - cr*sp*sy), cr*cp].
+    let m00 = cp * cy;
+    let m01 = -(sr * sp * cy - cr * sy);
+    let m02 = -(cr * sp * cy + sr * sy);
+    let m10 = -(cp * sy);
+    let m11 = sr * sp * sy + cr * cy;
+    let m12 = -(cy * sr - cr * sp * sy);
+    let m22 = cr * cp;
+    let pitch = -m02.clamp(-1.0, 1.0).asin();
+    let (yaw, roll) = if (1.0 - m02.abs()) < 1e-6 {
+        (m10.atan2(m11), 0.0)
+    } else {
+        ((-m01).atan2(m00), (-m12).atan2(m22))
+    };
+    (yaw, pitch, roll)
 }
 
 fn abs_pos(origin: [f64; 3], rel: [f64; 3]) -> [f64; 3] {
@@ -3073,7 +3104,7 @@ impl Baker {
         for (j, (item, palette_idx)) in items.iter().zip(&indices).enumerate() {
             let i = before + j;
             let (x, y, z) = ue_to_blam(abs_pos(self.origin, item.pos));
-            let yaw = ue_yaw_to_blam(item.yaw);
+            let (yaw, pitch, roll) = ue_rot_to_blam([item.pitch, item.yaw, item.roll]);
             let uid = self.unique_id();
             let p = |f: &str| format!("{block}[{i}].{f}");
             apply_set(&mut self.file, &p("type"), &format!("#{palette_idx}"))?;
@@ -3087,7 +3118,7 @@ impl Baker {
             apply_set(
                 &mut self.file,
                 &p("object data.rotation"),
-                &format!("({yaw}, 0, 0)"),
+                &format!("({yaw}, {pitch}, {roll})"),
             )?;
             // Bit 0 is "not automatically" (never spawns without a script);
             // bit 5 is "create at rest". Clones must actually spawn, unless
@@ -3184,7 +3215,7 @@ impl Baker {
             for (j, (o, palette_idx)) in of_group.iter().zip(&indices).enumerate() {
                 let i = before + j;
                 let (x, y, z) = ue_to_blam(abs_pos(self.origin, o.pos));
-                let yaw = ue_yaw_to_blam(o.rot[1]);
+                let (yaw, pitch, roll) = ue_rot_to_blam(o.rot);
                 let uid = self.unique_id();
                 let p = |f: &str| format!("{block}[{i}].{f}");
                 apply_set(&mut self.file, &p("type"), &format!("#{palette_idx}"))?;
@@ -3198,7 +3229,7 @@ impl Baker {
                 apply_set(
                     &mut self.file,
                     &p("object data.rotation"),
-                    &format!("({yaw}, 0, 0)"),
+                    &format!("({yaw}, {pitch}, {roll})"),
                 )?;
                 let flags = if o.placed { "0x20" } else { "0x21" };
                 apply_set(&mut self.file, &p("object data.placement flags"), flags)?;
@@ -4388,7 +4419,7 @@ impl Baker {
                     (format!("{s}.spawn points[0].position"), format!("({}, {}, {})", at[0], at[1], at[2] + 0.1)),
                     (format!("{s}.spawn points[0].reference frame"), "none".to_string()),
                     (format!("{s}.spawn points[0].structure bsp"), format!("#{bsp}")),
-                    (format!("{s}.spawn points[0].facing (yaw, pitch)"), format!("({}, 0)", yaw.to_degrees())),
+                    (format!("{s}.spawn points[0].facing (yaw, pitch)"), format!("({yaw}, 0)")),
                     (format!("{s}.team"), team.clone().unwrap_or_else(|| "covenant".to_string())),
                 ];
                 if let Some(wp) = weapons.get(k % weapons.len().max(1)) {
@@ -6362,5 +6393,50 @@ mod tests {
         assert_eq!(Baker::MAX_SCENARIO_PLAYER_STARTS, 256);
         assert_eq!(Baker::capped_scenario_player_starts(&make(183)).len(), 183);
         assert_eq!(Baker::capped_scenario_player_starts(&make(325)).len(), 256);
+    }
+
+    #[test]
+    fn ue_rot_to_blam_preserves_full_3d_orientation_matrix() {
+        for rot in [
+            [0.0_f64, -90.0, 0.0],
+            [25.0, 0.0, 0.0],
+            [0.0, 0.0, -35.0],
+            [32.0, -115.0, 41.0],
+            [-45.0, 65.0, -20.0],
+        ] {
+            let (p, y, r) = (rot[0].to_radians(), rot[1].to_radians(), rot[2].to_radians());
+            let (sp, cp) = p.sin_cos();
+            let (sy, cy) = y.sin_cos();
+            let (sr, cr) = r.sin_cos();
+            let expected = [
+                [cp * cy, -(sr * sp * cy - cr * sy), -(cr * sp * cy + sr * sy)],
+                [-cp * sy, sr * sp * sy + cr * cy, -(cy * sr - cr * sp * sy)],
+                [sp, sr * cp, cr * cp],
+            ];
+            let (hy, hp, hr) = ue_rot_to_blam(rot);
+            let (hsy, hcy) = hy.sin_cos();
+            let (hsp, hcp) = hp.sin_cos();
+            let (hsr, hcr) = hr.sin_cos();
+            let halo_rot = |v: [f64; 3]| -> [f64; 3] {
+                let (x1, y1, z1) = (hcy * v[0] - hsy * v[1], hsy * v[0] + hcy * v[1], v[2]);
+                let (x2, y2, z2) = (hcp * x1 - hsp * z1, y1, hsp * x1 + hcp * z1);
+                [x2, hcr * y2 - hsr * z2, hsr * y2 + hcr * z2]
+            };
+            let cols = [
+                halo_rot([1.0, 0.0, 0.0]),
+                halo_rot([0.0, 1.0, 0.0]),
+                halo_rot([0.0, 0.0, 1.0]),
+            ];
+            for col in 0..3 {
+                for row in 0..3 {
+                    assert!(
+                        (cols[col][row] - expected[row][col]).abs() < 1e-6,
+                        "rot={rot:?} row={row} col={col}: got {}, want {}",
+                        cols[col][row],
+                        expected[row][col]
+                    );
+                }
+            }
+        }
     }
 }

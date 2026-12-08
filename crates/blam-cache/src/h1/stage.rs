@@ -959,9 +959,9 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         let mut out = Vec::new();
         for (inst_off, pal_off, stride, kind, tc) in [
             (0x210usize, 0x21Cusize, 0x48usize, "scenery", "scen"),
-            (0x294, 0x2A0, 0x40, "scenery", "mach"),
-            (0x2AC, 0x2B8, 0x40, "scenery", "ctrl"),
-            (0x2C4, 0x2D0, 0x58, "scenery", "lifi"),
+            (0x294, 0x2A0, 0x40, "machine", "mach"),
+            (0x2AC, 0x2B8, 0x40, "control", "ctrl"),
+            (0x2C4, 0x2D0, 0x58, "light_fixture", "lifi"),
             (0x2DC, 0x2E8, 0x28, "sound_scenery", "ssce"),
         ] {
             let pal: Vec<Option<(String, u32, Option<u32>, Option<u32>, [f32; 3], Vec<Value>)>> = scnr
@@ -1021,7 +1021,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         } else {
             None
         };
-        let coll_rel = if obj.kind == "scenery" && obj.tag_class == "scen" {
+        let coll_rel = if matches!(obj.tag_class, "scen" | "mach" | "ctrl" | "lifi") {
             if let Some(existing) = staged_collisions.get(&obj.obj_datum) {
                 existing.clone()
             } else {

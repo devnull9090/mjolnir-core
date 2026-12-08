@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Unit tests for Wave MP-4: breakables, movables, object collision & volumes."""
+import json
+import math
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import gen_ce_level
+import h2_breakable_props
+import h2_door_machines
+import merge_ce_collision
+
+
+class WaveMp4Tests(unittest.TestCase):
+    def test_split_breakable_glass_thin_axis_guard_skips_perpendicular_wall(self):
+        # Coplanar quad at Halo Y = 1.0 (glTF Z = -3.048) + perpendicular floor at Halo Z = 0.0 (glTF Y = 0.0)
+        # Halo (x, y, z) -> glTF metres (x * 3.048, z * 3.048, -y * 3.048)
+        wu = 3.048
+        # Coplanar vertical pane facing Y: x in [0, 1], y = 1.0, z in [0.1, 1.1]
+        # Perpendicular floor touching box: x in [0, 1], y in [0.98, 1.02], z = 0.5 (normal along Z)
+        verts = np.array([
+            [0.0 * wu, 0.1 * wu, -1.0 * wu],
+            [1.0 * wu, 0.1 * wu, -1.0 * wu],
+            [1.0 * wu, 1.1 * wu, -1.0 * wu],
+            [0.0 * wu, 1.1 * wu, -1.0 * wu],
+            [0.0 * wu, 0.5 * wu, -0.98 * wu],
+            [1.0 * wu, 0.5 * wu, -0.98 * wu],
+            [1.0 * wu, 0.5 * wu, -1.02 * wu],
+        ], dtype=np.float32)
+        indices = np.array([0, 1, 2, 0, 2, 3, 4, 5, 6], dtype=np.uint32)
+        with tempfile.TemporaryDirectory() as td:
+            bin_path = os.path.join(td, "scene.bin")
+            pos_bytes = verts.tobytes()
+            idx_bytes = indices.tobytes()
+            with open(bin_path, "wb") as f:
+                f.write(pos_bytes + idx_bytes)
+            doc = {
+                "asset": {"version": "2.0"},
+                "buffers": [{"uri": "scene.bin", "byteLength": len(pos_bytes) + len(idx_bytes)}],
+                "bufferViews": [
+                    {"buffer": 0, "byteOffset": 0, "byteLength": len(pos_bytes)},
+                    {"buffer": 0, "byteOffset": len(pos_bytes), "byteLength": len(idx_bytes), "target": 34963},
+                ],
+                "accessors": [
+                    {"bufferView": 0, "componentType": 5126, "count": len(verts), "type": "VEC3"},
+                    {"bufferView": 1, "componentType": 5125, "count": len(indices), "type": "SCALAR"},
+                ],
+                "materials": [{"name": "grate_mat", "extras": {"halo": {}}}],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0, "mode": 4}]}],
+            }
+            gltf = os.path.join(td, "scene.gltf")
+            sheets = os.path.join(td, "test.sbsp.breakables.json")
+            with open(gltf, "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+            with open(sheets, "w", encoding="utf-8") as f:
+                json.dump({"sheets": [{
+                    "instance": 0, "set": 0,
+                    "min": [0.0, 0.99, 0.0],
+                    "max": [1.0, 1.01, 1.2],
+                }]}, f)
+            subprocess.run([sys.executable, os.path.join(HERE, "split_breakable_glass.py"), gltf, sheets], check=True)
+            out = json.load(open(gltf, encoding="utf-8"))
+            prims = out["meshes"][0]["primitives"]
+            self.assertEqual(len(prims), 2)
+            kept_cnt = out["accessors"][prims[0]["indices"]]["count"]
+            split_cnt = out["accessors"][prims[1]["indices"]]["count"]
+            self.assertEqual(kept_cnt, 3, "Perpendicular floor triangle must remain unsplit")
+            self.assertEqual(split_cnt, 6, "Both coplanar pane triangles must split into __brk0")
+            self.assertTrue(out["materials"][1]["name"].endswith("__brk0"))
+
+    def test_h2_breakable_props_accepts_scen_and_resolves_tag_path_sounds(self):
+        entry = {
+            "tag_class": "scen",
+            "model": "models/coil.gltf",
+            "h2_physics": {"bodies": 1, "constraints": 0, "mass": 450.0},
+            "h2_damage": {"vitality": 15.0, "responses": [{"flags": 1, "effect": "fx/boom"}]},
+        }
+        self.assertTrue(h2_breakable_props.breakable(entry))
+        sounds = {"sound\\materials\\glass\\glass_shatter": {"files": ["glass_1.ogg"], "gain": 0.8}}
+        self.assertEqual(h2_breakable_props.resolve_sound_entry(sounds, "sound/materials/glass/glass_shatter")["gain"], 0.8)
+        self.assertEqual(h2_breakable_props.resolve_sound_entry(sounds, "other/glass_shatter")["files"], ["glass_1.ogg"])
+
+    def test_h2_door_machines_pose_deltas_do_not_double_translate(self):
+        door = {
+            "nodes": [{"name": "leaf", "parent": -1, "t": [2.0, 0.0, 0.0], "r": [0.0, 0.0, 0.0, 1.0]}],
+            "poses": [
+                [[[2.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]],
+                [[[0.5, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]],
+            ],
+        }
+        f0 = h2_door_machines.node_matrices(door, 0)[0]
+        f1 = h2_door_machines.node_matrices(door, 1)[0]
+        self.assertTrue(np.allclose(f0[:3, 3], [2.0, 0.0, 0.0]))
+        self.assertTrue(np.allclose(f1[:3, 3], [2.5, 0.0, 0.0]))
+
+    def test_merge_ce_collision_materials_and_scale_and_flags(self):
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "bsp"))
+            os.makedirs(os.path.join(td, "collision"))
+            empty_bin = b"".join(struct.pack("<I", 0) for _ in range(8))
+            with open(os.path.join(td, "bsp", "collision_0.bin"), "wb") as f:
+                f.write(empty_bin)
+            with open(os.path.join(td, "bsp", "collision_0.json"), "w", encoding="utf-8") as f:
+                json.dump({
+                    "bin": "bsp/collision_0.bin",
+                    "array_order": ["bsp3d_nodes", "planes", "leaves", "bsp2d_references",
+                                    "bsp2d_nodes", "surfaces", "edges", "vertices"],
+                    "counts": {k: 0 for k in ["bsp3d_nodes", "planes", "leaves", "bsp2d_references",
+                                               "bsp2d_nodes", "surfaces", "edges", "vertices"]},
+                    "materials": [],
+                }, f)
+            with open(os.path.join(td, "collision", "crate.json"), "w", encoding="utf-8") as f:
+                json.dump({
+                    "triangles": [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                    "surface_flags": [8],
+                }, f)
+            with open(os.path.join(td, "materials.json"), "w", encoding="utf-8") as f:
+                json.dump({}, f)
+            with open(os.path.join(td, "placement.json"), "w", encoding="utf-8") as f:
+                json.dump({"entries": [
+                    {"kind": "crate", "asset": "objects\\crate_metal_box", "pos": [0.0, 0.0, 0.0],
+                     "rot": [0.0, 0.0, 0.0], "scale": 2.0, "collision": "collision/crate.json"},
+                    {"kind": "machine", "asset": "objects\\door_gate", "pos": [5.0, 0.0, 0.0],
+                     "rot": [0.0, 0.0, 0.0], "scale": 1.0, "collision": "collision/crate.json", "h2_door": {}},
+                ]}, f)
+            out_path = os.path.join(td, "merged.json")
+            old_argv = sys.argv
+            try:
+                sys.argv = ["merge_ce_collision.py", td, out_path]
+                merge_ce_collision.main()
+            finally:
+                sys.argv = old_argv
+            merged = json.load(open(out_path, encoding="utf-8"))
+            self.assertEqual(merged["counts"]["surfaces"], 1, "Only non-door crate should merge")
+            self.assertEqual(merged["materials"][0]["game_material"], "hard_metal_thick")
+            # Inspect merged surface flags (bit 0 TWO_SIDED | bit 3 BREAKABLE = 9) and scaled vertices (max x == 2.0)
+            mb = open(os.path.join(td, "merged.bin"), "rb").read()
+            c_order = ["bsp3d_nodes", "planes", "leaves", "bsp2d_references", "bsp2d_nodes", "surfaces", "edges", "vertices"]
+            sizes = [12, 16, 8, 8, 20, 12, 24, 16]
+            off = 0
+            verts = []
+            surf_flag = 0
+            for name, sz in zip(c_order, sizes):
+                cnt = struct.unpack_from("<I", mb, off)[0]
+                off += 4
+                if name == "surfaces":
+                    surf_flag = struct.unpack_from("<B", mb, off + 8)[0]
+                if name == "vertices":
+                    for vi in range(cnt):
+                        verts.append(struct.unpack_from("<3f", mb, off + vi * 16))
+                off += cnt * sz
+            self.assertEqual(surf_flag, 9)
+            self.assertTrue(any(abs(v[0] - 2.0) < 1e-4 for v in verts))
+
+    def test_staged_kill_volumes_decodes_mp_object_box_cylinder_and_sphere(self):
+        to_ue = lambda p: [round(p[0] * 304.8, 2), round(-p[1] * 304.8, 2), round(p[2] * 304.8, 2)]
+        placement = {
+            "trigger_volumes": [],
+            "entries": [
+                {"asset": "objects\\soft_kill_box", "pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0],
+                 "mp_filter": {"role": "kill_volume", "area_shape": "Box",
+                               "area_extents": {"width": 4.0, "length": 2.0, "height": 1.0, "depth": 1.0}}},
+                {"asset": "objects\\safe_cyl", "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
+                 "mp_filter": {"role": "safe_volume", "area_shape": "Cylinder",
+                               "area_extents": {"width": 5.0, "length": 0.0, "height": 3.0, "depth": 1.0}}},
+                {"asset": "objects\\kill_sph", "pos": [2.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
+                 "mp_filter": {"role": "kill_volume", "area_shape": "Sphere",
+                               "area_extents": {"width": 2.5, "length": 0.0, "height": 0.0, "depth": 0.0}}},
+            ],
+        }
+        vols = gen_ce_level.staged_kill_volumes(placement, to_ue)
+        self.assertEqual(len(vols), 3)
+        self.assertEqual(vols[0]["shape"], "box")
+        self.assertTrue(vols[0]["is_kill"] and vols[0]["soft_kill"])
+        self.assertAlmostEqual(vols[0]["extents"][0], 4.0 * 304.8, places=1)
+        self.assertEqual(vols[1]["shape"], "cylinder")
+        self.assertTrue(vols[1]["is_safe"])
+        self.assertAlmostEqual(vols[1]["radius"], 5.0 * 304.8, places=1)
+        self.assertEqual(vols[2]["shape"], "sphere")
+        self.assertAlmostEqual(vols[2]["radius"], 2.5 * 304.8, places=1)
+
+    def test_staged_soft_ceilings_preserves_real_plane3d_convention(self):
+        to_ue = lambda p: [round(p[0] * 304.8, 2), round(-p[1] * 304.8, 2), round(p[2] * 304.8, 2)]
+        placement = {
+            "soft_ceilings": [
+                {
+                    "name": "ceiling_cap",
+                    "kind": "soft_ceiling",
+                    "planes": [[0.0, 0.0, -1.0, -10.0]],
+                }
+            ]
+        }
+        ceils = gen_ce_level.staged_soft_ceilings(placement, to_ue)
+        self.assertEqual(len(ceils), 1)
+        pl = ceils[0]["planes"][0]
+        self.assertEqual(pl, [0.0, 0.0, -1.0, -3048.0])
+        # Point at z = 11 wu (blocked, n.p - d <= 0); point at z = 9 wu (playable, n.p - d > 0).
+        p_blk = to_ue([0.0, 0.0, 11.0])
+        p_ok = to_ue([0.0, 0.0, 9.0])
+        self.assertLessEqual(pl[0] * p_blk[0] + pl[1] * p_blk[1] + pl[2] * p_blk[2] - pl[3], 0.0)
+        self.assertGreater(pl[0] * p_ok[0] + pl[1] * p_ok[1] + pl[2] * p_ok[2] - pl[3], 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
