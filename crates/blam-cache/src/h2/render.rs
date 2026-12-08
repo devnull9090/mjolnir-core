@@ -819,6 +819,15 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
         // pass constants 0x83/0x84/0x85 map to shader pixel constants 8, 9, 10.
         let c = |i: usize| pixel.get(i).map(|c| vec![c[0], c[1], c[2]]).unwrap_or(vec![0.0; 3]);
         glow_channels = json!([{"on": c(8)}, {"on": c(9)}, {"on": [0.0, 0.0, 0.0], "off": c(10)}]);
+    } else if template_name.starts_with("tex_bump_env_illum_3_channel")
+        && role_is_set(&roles, "self_illum")
+        && pixel.len() >= 11
+    {
+        let c = |i: usize| pixel.get(i).map(|c| vec![c[0], c[1], c[2]]).unwrap_or(vec![0.0; 3]);
+        let (c8, c9, c10) = (c(8), c(9), c(10));
+        if c8.iter().chain(&c9).chain(&c10).any(|&v| v > 1e-4) {
+            glow_channels = json!([{"on": c8}, {"on": c9}, {"on": [0.0, 0.0, 0.0], "off": c10}]);
+        }
     }
     if let Some(t) = tags.get("plasma") {
         let c = |i: usize| pixel.get(i).map(|c| vec![c[0], c[1], c[2]]).unwrap_or(vec![0.0; 3]);
@@ -856,29 +865,45 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
         // facing/glancing tints. Pixel constants: 0 env tint, 1 albedo tint;
         // vertex constants: 0 facing tint, 1 glancing tint.
         unlit = true;
-        let albedo = rgb(pixel.get(1));
+        let albedo_idx = if template_name == "roadsign_glass_newmombasa" { 2 } else { 1 };
+        let albedo = rgb(pixel.get(albedo_idx));
         let facing = rgb(constants.get(0));
         let glancing = rgb(constants.get(1));
         let env = rgb(pixel.get(0));
         let tinted = tags.get("base").and_then(|t| tex.stage_with(cache, t, 0, dir, notes, mul(albedo, facing), &tint_suffix(mul(albedo, facing))));
         let reflects = cube_faces.is_some();
-        let s = json!({
+        let norm_refl = |c: [f32; 3]| -> (f32, [f32; 3]) {
+            let lum = c[0].max(c[1]).max(c[2]).max(0.0);
+            if !reflects {
+                (0.0, [1.0, 1.0, 1.0])
+            } else if lum > 1e-4 {
+                (lum, [c[0] / lum, c[1] / lum, c[2] / lum])
+            } else {
+                (0.0, [1.0, 1.0, 1.0])
+            }
+        };
+        let (perp_b, perp_t) = norm_refl(mul(env, facing));
+        let (para_b, para_t) = norm_refl(mul(env, glancing));
+        let mut s = json!({
             "tag_path": shader.name(), "shader_class": "sgla", "h2_template": template_name,
-            "shader_flags": 8, "base_map": tinted,
+            "shader_flags": 12, "base_map": tinted,
             "tag": {
-                "flags": 8,
+                "flags": 12,
                 "diffuse_map": {"file": tinted}, "diffuse_map_scale": 1.0,
                 "bump_map": {"file": role("mask")}, "bump_map_scale": 1.0,
                 "reflection_map": cube_faces.as_ref().map(|f| json!({"faces": f})),
                 "reflection_type": 1,
-                "perpendicular_brightness": if reflects { 1.0 } else { 0.0 },
-                "parallel_brightness": if reflects { 1.0 } else { 0.0 },
-                "perpendicular_tint_color": mul(env, facing),
-                "parallel_tint_color": mul(env, glancing),
+                "perpendicular_brightness": perp_b,
+                "parallel_brightness": para_b,
+                "perpendicular_tint_color": perp_t,
+                "parallel_tint_color": para_t,
                 "background_tint_color": [0.0, 0.0, 0.0],
             },
         });
-        ("sgla", "BLEND", false, tinted, s)
+        if let Some(si) = role("self_illum") {
+            s["self_illum"] = json!({"map": si, "map_scale": 1.0, "additive": true});
+        }
+        ("sgla", "BLEND", true, tinted, s)
     } else if template_name.starts_with("water_pool")
         || matches!(template_name.as_str(), "ocean_static" | "ocean_static_opaque_blend" | "water_static")
     {
@@ -1123,8 +1148,26 @@ fn shader_summary(cache: &Cache, shader: Option<Tag<'_>>, dir: &Path, tex: &mut 
                 (Some(t), Some(c)) if [c[0], c[1], c[2]] != [1.0; 3] => tex.stage_with(cache, t, 0, dir, notes, [c[0], c[1], c[2]], &tint_suffix([c[0], c[1], c[2]])),
                 _ => base,
             };
-            (vec![json!({"map": {"file": tinted}, "color_function": 0, "alpha_function": 0,
-                         "map_u_scale": base_scale[0], "map_v_scale": base_scale[1]})], tinted, true)
+            let mut stages = vec![json!({
+                "map": {"file": tinted},
+                "color_function": if template_name == "overlay" && role("detail").is_some() { 2 } else { 0 },
+                "alpha_function": if template_name == "overlay" && role("detail").is_some() { 2 } else { 0 },
+                "map_u_scale": base_scale[0],
+                "map_v_scale": base_scale[1],
+            })];
+            if template_name == "overlay" {
+                if let Some(det) = role("detail") {
+                    let ds = scale("detail");
+                    stages.push(json!({
+                        "map": {"file": det},
+                        "color_function": 0,
+                        "alpha_function": 0,
+                        "map_u_scale": ds[0],
+                        "map_v_scale": ds[1],
+                    }));
+                }
+            }
+            (stages, tinted, true)
         };
         let flags = if two_sided { 4 } else { 0 };
         // Unfogged: these templates' compiled shaders have no fog term and
@@ -2671,6 +2714,10 @@ impl<'c> Renderer<'c> {
         Some((png, info.width, info.height))
     }
 
+    pub(crate) fn stage_bitmap_submap(&mut self, tag: &Tag<'c>, submap: usize) -> Option<String> {
+        self.tex.stage(self.cache, tag, submap as u32, &self.dir, &mut self.notes)
+    }
+
     pub fn finish(self, summary: &mut Summary) -> Result<Vec<Value>, Error> {
         let mut materials = serde_json::Map::new();
         for sh in &self.shaders {
@@ -3513,5 +3560,12 @@ mod tests {
         assert!(doc3["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"].is_u64());
         assert!(doc3["meshes"][0]["primitives"][0]["attributes"]["WEIGHTS_0"].is_u64());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn roadsign_template_slot_order_puts_self_illum_before_base() {
+        let tpl = template("roadsign_glass_newmombasa");
+        assert_eq!(tpl.slots, ["env", "mask", "self_illum", "base", ""]);
+        assert!(tpl.alpha_tested == false);
     }
 }

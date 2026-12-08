@@ -733,13 +733,26 @@ fn reach_and_gen4_decorators_and_models_decode_records_and_sockets() {
             put_f32(tags, 0x1840 + 0x1C, 1.0);
             put_f32(tags, 0x1840 + 0x20, 1.0);
 
-            // bloc -> ligh attachment
+            // bloc -> ligh attachment (Gen 4 layout: type @ +0x08, rgb @ +0x0C..+0x18,
+            // radius fn @ +0x28, intensity fn @ +0x54, inner/outer cones deg @ +0x70/+0x78)
             put_u32(tags, 0xD00 + 0x118, 1);
             put_u32(tags, 0xD00 + 0x11C, to_ptr(0x1900));
             put_ref(tags, 0x1900, b"ligh", 5);
             put_u32(tags, 0x1900 + 0x10, 3); // fx_glow
-            put_f32(tags, 0xF00 + 0x08, 0.8);
-            put_f32(tags, 0xF00 + 0x24, 9.0);
+            put_u32(tags, 0xF00 + 0x08, 1); // spot/frustum
+            put_f32(tags, 0xF00 + 0x0C, 0.8);
+            put_f32(tags, 0xF00 + 0x10, 0.4);
+            put_f32(tags, 0xF00 + 0x14, 0.2);
+            put_u32(tags, 0xF00 + 0x28, 32);
+            put_u32(tags, 0xF00 + 0x34, to_ptr(0x1A00));
+            tags[0x1A00] = 1; // constant mapping fn
+            put_f32(tags, 0x1A00 + 0x04, 9.0);
+            put_u32(tags, 0xF00 + 0x54, 32);
+            put_u32(tags, 0xF00 + 0x60, to_ptr(0x1A40));
+            tags[0x1A40] = 1; // constant mapping fn
+            put_f32(tags, 0x1A40 + 0x04, 3.5);
+            put_f32(tags, 0xF00 + 0x70, 15.0);
+            put_f32(tags, 0xF00 + 0x78, 30.0);
         },
     );
     let hmap = h4::CacheFile::from_image("synth_h4_dm.map".into(), hbytes).unwrap();
@@ -748,7 +761,13 @@ fn reach_and_gen4_decorators_and_models_decode_records_and_sockets() {
     assert_eq!(dsets[0].tag_path, "env\\grass");
     let dgrps = h4::decorator::groups(&hmap, datum(0));
     assert_eq!(dgrps.len(), 1);
-    let rec = [10, 0, 20, 0, 30, 0, 1, 2, 128, 128, 128, 255, 255, 128, 64, 255];
+    let mut rec = [0u8; 16];
+    let packed: u32 = 2047 | (2047 << 11) | (1023 << 22);
+    rec[0..4].copy_from_slice(&packed.to_le_bytes());
+    rec[4] = 1;
+    rec[7] = 2;
+    rec[8..12].copy_from_slice(&[0u8, 127u8, 0u8, 0u8]);
+    rec[12..16].copy_from_slice(&[255, 128, 64, 255]);
     let dec_r = reach::decorator::decode_record(
         &rec,
         &reach::decorator::DecoratorGroup {
@@ -759,7 +778,7 @@ fn reach_and_gen4_decorators_and_models_decode_records_and_sockets() {
             offset: 0,
             position_offset: [0.0; 3],
             radius: 1.0,
-            position_scale: [1.0; 3],
+            position_scale: [10.0, 20.0, 30.0],
             centre: [0.0; 3],
             variant_ends: vec![],
         },
@@ -767,6 +786,8 @@ fn reach_and_gen4_decorators_and_models_decode_records_and_sockets() {
     );
     let dec_h = h4::decorator::decode_record(&rec, &dgrps[0], "env\\grass".into());
     assert_eq!(dec_r.pos, [10.0, 20.0, 30.0]);
+    assert_eq!(dec_r.rot, dec_h.rot);
+    assert_eq!(dec_r.scale, dec_h.scale);
     assert_eq!(dec_h.to_json()["asset"], "env\\grass");
     let hints = h4::decorator::to_pcg_scatter_hints(&[dec_h]);
     assert_eq!(hints[0].tag_class, "dctr");
@@ -777,7 +798,12 @@ fn reach_and_gen4_decorators_and_models_decode_records_and_sockets() {
     assert_eq!(msum.regions[0].permutations[0].name, "default");
     assert_eq!(msum.attached_sockets.len(), 1);
     assert_eq!(msum.attached_sockets[0].sockets[0].pos[0], 1.5);
-    assert_eq!(msum.attached_sockets[0].light.as_ref().unwrap().radius, 9.0);
+    let hl = msum.attached_sockets[0].light.as_ref().unwrap();
+    assert_eq!(hl.light_type, 1);
+    assert_eq!(hl.radius, 9.0);
+    assert_eq!(hl.intensity, 3.5);
+    assert!((hl.outer_cone - 30.0f32.to_radians()).abs() < 1e-4);
+    assert!((hl.inner_cone - 15.0f32.to_radians()).abs() < 1e-4);
 }
 
 // ============================================================================

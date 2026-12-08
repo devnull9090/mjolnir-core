@@ -644,4 +644,36 @@ impl CacheFile {
         }
         Ok(())
     }
+
+    #[cfg(test)]
+    pub(crate) fn synthetic_for_test(game: Game, data: Vec<u8>, tags: Vec<TagEntry>) -> Self {
+        let tag_section_size = data.len() as u32;
+        Self {
+            path: PathBuf::from("synthetic.map"),
+            game,
+            data,
+            name: "synthetic".into(),
+            scenario: "levels\\synthetic\\synthetic".into(),
+            build: "synthetic".into(),
+            debug_section: 0,
+            resource_section: 0,
+            tag_section: 0,
+            tag_section_size,
+            virtual_base: 0,
+            pointer_base: 0,
+            groups: Vec::new(),
+            tags,
+            set_counts: Vec::new(),
+            string_count: 0,
+            string_index: 0,
+            string_buffer: 0,
+            shared_files: Vec::new(),
+            pages: Vec::new(),
+            segments: Vec::new(),
+            resource_types: Vec::new(),
+            resources: Vec::new(),
+            control: (0, 0),
+            by_owner: HashMap::new(),
+        }
+    }
 }

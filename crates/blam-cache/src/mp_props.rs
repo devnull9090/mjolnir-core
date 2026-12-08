@@ -410,6 +410,7 @@ impl MpScenarioSummary {
                     "type": ty,
                     "pos": p.pos,
                     "facing": p.rot[0],
+                    "channel": u16::from(ch),
                     "team_index": u16::from(ch),
                     "source": p.asset,
                     "mp_filter": mp,
@@ -1177,6 +1178,9 @@ mod tests {
         let count_ty = |t: &str| flags.iter().filter(|f| f["type"].as_str() == Some(t)).count();
         assert_eq!(count_ty("TeleportFrom"), 1);
         assert_eq!(count_ty("TeleportTo"), 1);
+        let tp_from = flags.iter().find(|f| f["type"].as_str() == Some("TeleportFrom")).unwrap();
+        assert_eq!(tp_from["channel"].as_u64(), Some(0));
+        assert_eq!(tp_from["team_index"].as_u64(), Some(0));
         assert_eq!(count_ty("CtfFlag"), 2);
         assert_eq!(count_ty("OddballSpawn"), 1);
         assert_eq!(count_ty("HillFlag"), 4);

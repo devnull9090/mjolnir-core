@@ -799,7 +799,7 @@ fn placements<'c>(
                     entry["h2_motion"]["events"] = json!(events);
                 }
             }
-            let lights = object_lights(cache, &object, scale);
+            let lights = object_lights(cache, &object, scale, render);
             if !lights.is_empty() {
                 entry["lights"] = json!(lights);
             }
@@ -811,6 +811,52 @@ fn placements<'c>(
 
     for (what, n) in skipped {
         notes.push(format!("{n} x {what} not placed"));
+    }
+
+    // Placed scenario lights (`scnr +0xE8`, stride `0x6C`, palette `scnr +0xF0` stride `0x28`).
+    let light_palette = root.block(0xF0, 0x28);
+    for el in root.block(0xE8, 0x6C).iter() {
+        let idx = el.i16(0x00);
+        if idx < 0 {
+            continue;
+        }
+        let Some(pal) = light_palette.get(idx as usize) else {
+            continue;
+        };
+        let Some(ligh) = pal
+            .tagref(0x00)
+            .filter(|r| r.group == Group::new(b"ligh"))
+            .and_then(|r| cache.follow(r))
+        else {
+            continue;
+        };
+        let Some(mut lj) = build_h2_light_json(
+            cache,
+            &ligh,
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            "",
+            render,
+        ) else {
+            continue;
+        };
+        let placed_radius = el.f32(0x68);
+        if placed_radius.is_finite() && placed_radius > 0.0 {
+            lj["radius"] = json!(placed_radius);
+        }
+        entries.push(json!({
+            "kind": "light",
+            "asset": ligh.name(),
+            "tag_class": "ligh",
+            "model": Value::Null,
+            "skeletal": false,
+            "origin_offset": [0.0, 0.0, 0.0],
+            "pos": el.vec3(0x08),
+            "rot": el.vec3(0x14),
+            "scale": 1.0,
+            "lights": [lj],
+        }));
+        count(summary, "light");
     }
 
     // The first sky, at the origin: tools/level/merge_ce_scene.py scales it
@@ -972,7 +1018,41 @@ fn sky_lighting(sky: &Tag<'_>, entry: &mut Value) {
 /// `0x24`: region i8, permutation i8, node i8, pad, position f32x3 at `+0x04`,
 /// rotation f32x4 at `+0x10`), composed with its node's rest pose (`rest_pose`),
 /// scaled into object space (world units).
-pub(crate) fn marker_local_positions(cache: &Cache, object: &Tag<'_>, marker: &str, scale: f32) -> Vec<[f32; 3]> {
+fn rotate_quat(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let n2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if !n2.is_finite() || n2 < 1e-12 {
+        return v;
+    }
+    let s = 1.0 / n2.sqrt();
+    let (qx, qy, qz, qw) = (q[0] * s, q[1] * s, q[2] * s, q[3] * s);
+    let (tx, ty, tz) = (
+        2.0 * (qy * v[2] - qz * v[1]),
+        2.0 * (qz * v[0] - qx * v[2]),
+        2.0 * (qx * v[1] - qy * v[0]),
+    );
+    [
+        v[0] + qw * tx + (qy * tz - qz * ty),
+        v[1] + qw * ty + (qz * tx - qx * tz),
+        v[2] + qw * tz + (qx * ty - qy * tx),
+    ]
+}
+
+fn norm_dir(v: [f32; 3]) -> [f32; 3] {
+    let n2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if n2.is_finite() && n2 > 1e-12 {
+        let s = 1.0 / n2.sqrt();
+        [v[0] * s, v[1] * s, v[2] * s]
+    } else {
+        [1.0, 0.0, 0.0]
+    }
+}
+
+pub(crate) fn marker_local_transforms(
+    cache: &Cache,
+    object: &Tag<'_>,
+    marker: &str,
+    scale: f32,
+) -> Vec<([f32; 3], [f32; 3])> {
     let mut out = Vec::new();
     if marker.is_empty() {
         return out;
@@ -987,24 +1067,42 @@ pub(crate) fn marker_local_positions(cache: &Cache, object: &Tag<'_>, marker: &s
         for inst in mg.block(0x04, 0x24).iter() {
             let node = inst.u8(0x02) as i8;
             let local = inst.vec3(0x04);
-            let p = if node >= 0 {
+            let local_dir = rotate_quat(
+                [inst.f32(0x10), inst.f32(0x14), inst.f32(0x18), inst.f32(0x1C)],
+                [1.0, 0.0, 0.0],
+            );
+            let (p, d) = if node >= 0 {
                 match poses.get(node as usize) {
-                    Some(&(r, t)) => [
-                        (r[0][0] * local[0] + r[0][1] * local[1] + r[0][2] * local[2] + t[0]) * scale,
-                        (r[1][0] * local[0] + r[1][1] * local[1] + r[1][2] * local[2] + t[1]) * scale,
-                        (r[2][0] * local[0] + r[2][1] * local[1] + r[2][2] * local[2] + t[2]) * scale,
-                    ],
-                    None => [local[0] * scale, local[1] * scale, local[2] * scale],
+                    Some(&(r, t)) => (
+                        [
+                            (r[0][0] * local[0] + r[0][1] * local[1] + r[0][2] * local[2] + t[0]) * scale,
+                            (r[1][0] * local[0] + r[1][1] * local[1] + r[1][2] * local[2] + t[1]) * scale,
+                            (r[2][0] * local[0] + r[2][1] * local[1] + r[2][2] * local[2] + t[2]) * scale,
+                        ],
+                        norm_dir([
+                            r[0][0] * local_dir[0] + r[0][1] * local_dir[1] + r[0][2] * local_dir[2],
+                            r[1][0] * local_dir[0] + r[1][1] * local_dir[1] + r[1][2] * local_dir[2],
+                            r[2][0] * local_dir[0] + r[2][1] * local_dir[1] + r[2][2] * local_dir[2],
+                        ]),
+                    ),
+                    None => ([local[0] * scale, local[1] * scale, local[2] * scale], norm_dir(local_dir)),
                 }
             } else {
-                [local[0] * scale, local[1] * scale, local[2] * scale]
+                ([local[0] * scale, local[1] * scale, local[2] * scale], norm_dir(local_dir))
             };
             if p.iter().all(|v| v.is_finite()) {
-                out.push(p);
+                out.push((p, d));
             }
         }
     }
     out
+}
+
+pub(crate) fn marker_local_positions(cache: &Cache, object: &Tag<'_>, marker: &str, scale: f32) -> Vec<[f32; 3]> {
+    marker_local_transforms(cache, object, marker, scale)
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect()
 }
 
 /// CE/Halo 2 object Euler rotation (yaw Z, pitch Y, roll X).
@@ -1017,70 +1115,157 @@ pub(crate) fn rotate_euler(rot: [f32; 3], v: [f32; 3]) -> [f32; 3] {
     [x2, cr * y2 - sr * z2, sr * y2 + cr * z2]
 }
 
+/// Stage an H2 `ligh`'s attached `lens` flare (`ligh +0x90` -> `lens +0x20` bitm,
+/// `lens +0x40` reflection block stride `0x30`).
+fn stage_h2_lens_flare<'c>(cache: &'c Cache, ligh: &Tag<'c>, render: &mut Renderer<'c>) -> Option<Value> {
+    let lens = ligh
+        .root
+        .tagref(0x90)
+        .filter(|r| r.group == Group::new(b"lens"))
+        .and_then(|r| cache.follow(r))?;
+    let bitm = lens
+        .root
+        .tagref(0x20)
+        .filter(|r| r.group == Group::new(b"bitm"))
+        .and_then(|r| cache.follow(r))?;
+    let mut reflections = Vec::new();
+    for rf in lens.root.block(0x40, 0x30).iter() {
+        let bm_idx = rf.i16(0x00).max(0) as usize;
+        let Some(png) = render.stage_bitmap_submap(&bitm, bm_idx) else {
+            continue;
+        };
+        let pos = rf.f32(0x08);
+        let r0 = rf.f32(0x10);
+        let r1 = rf.f32(0x14);
+        let b0 = rf.f32(0x18);
+        let b1 = rf.f32(0x1C);
+        let tr = rf.f32(0x24);
+        let tg = rf.f32(0x28);
+        let tb = rf.f32(0x2C);
+        reflections.push(json!({
+            "bitmap": png,
+            "position": if pos.is_finite() { pos } else { 0.0 },
+            "radius": [
+                if r0.is_finite() && r0 > 0.0 { r0 } else { 0.35 },
+                if r1.is_finite() && r1 > 0.0 { r1 } else { 0.35 },
+            ],
+            "brightness": [
+                if b0.is_finite() && b0 >= 0.0 { b0 } else { 1.0 },
+                if b1.is_finite() && b1 >= 0.0 { b1 } else { 1.0 },
+            ],
+            "tint_argb": [
+                1.0,
+                if tr.is_finite() && tr >= 0.0 { tr } else { 1.0 },
+                if tg.is_finite() && tg >= 0.0 { tg } else { 1.0 },
+                if tb.is_finite() && tb >= 0.0 { tb } else { 1.0 },
+            ],
+        }));
+    }
+    if reflections.is_empty() {
+        let png = render.stage_bitmap_submap(&bitm, 0)?;
+        reflections.push(json!({
+            "bitmap": png,
+            "position": 0.0,
+            "radius": [0.35, 0.35],
+            "brightness": [1.0, 1.0],
+            "tint_argb": [1.0, 1.0, 1.0, 1.0],
+        }));
+    }
+    Some(json!({
+        "tag_path": lens.name(),
+        "horizontal_scale": 1.0,
+        "vertical_scale": 1.0,
+        "reflections": reflections,
+    }))
+}
+
+fn build_h2_light_json<'c>(
+    cache: &'c Cache,
+    ligh: &Tag<'c>,
+    offset: [f32; 3],
+    direction: [f32; 3],
+    marker: &str,
+    render: &mut Renderer<'c>,
+) -> Option<Value> {
+    let r = ligh.root;
+    let ltype = r.u16(0x04);
+    let rad = r.f32(0x18).max(r.f32(0x1C));
+    let cutoff = r.f32(0x30);
+    let radius = if ltype == 2 && cutoff.is_finite() && cutoff > 0.0 {
+        cutoff
+    } else if rad.is_finite() && rad > 0.0 {
+        rad
+    } else if cutoff.is_finite() && cutoff > 0.0 {
+        cutoff
+    } else {
+        4.0
+    };
+    let lens_flare = stage_h2_lens_flare(cache, ligh, render);
+    let color = r.vec3(0x64);
+    let color = if color.iter().all(|v| v.is_finite()) && color.iter().any(|&v| v > 0.0) {
+        color
+    } else {
+        r.vec3(0x4C)
+    };
+    let has_valid_color = color.iter().all(|v| v.is_finite()) && color.iter().any(|&v| v > 0.0);
+    if !has_valid_color && lens_flare.is_none() {
+        return None;
+    }
+    let color = if has_valid_color { color } else { [1.0, 1.0, 1.0] };
+    let b_lo = r.f32(0x70);
+    let b_hi = r.f32(0x74);
+    let brightness = if !has_valid_color {
+        0.0
+    } else if b_hi.is_finite() && b_hi > 0.0 {
+        if b_lo.is_finite() && b_lo > 0.0 { 0.5 * (b_lo + b_hi) } else { b_hi }
+    } else if b_lo.is_finite() && b_lo > 0.0 {
+        b_lo
+    } else {
+        1.0
+    };
+    let mut obj = json!({
+        "tag_path": ligh.name(),
+        "marker": marker,
+        "offset": offset,
+        "direction": direction,
+        "radius": radius,
+        "cutoff_distance": if cutoff.is_finite() && cutoff > 0.0 { cutoff } else { radius },
+        "color_rgb": color,
+        "intensity": brightness,
+        "h2": {
+            "flags": r.u32(0x00),
+            "type": ltype,
+            "fov_rad": r.f32(0x28),
+            "falloff_distance": r.f32(0x2C),
+        },
+    });
+    if let Some(lf) = lens_flare {
+        obj["lens_flare"] = lf;
+    }
+    Some(obj)
+}
+
 /// Static `ligh` attachments on a Halo 2 object (`obje +0x94`, stride `0x18`:
 /// tagref at `+0x00`, marker sid at `+0x08`). Binary-verified on `zanzibar.map`
 /// (`hinge_spot`, `sphere_white`): `ligh` flags u32 `+0x00`, type u16 `+0x04`
 /// (0 sphere, 1 orthogonal, 2 project spot, 3 pyramid), radius bounds f32x2
 /// `+0x18..+0x20`, fov f32 `+0x28`, falloff/cutoff `+0x2C/+0x30`, diffuse
 /// colour `+0x64..+0x70`, brightness bounds `+0x70..+0x78`.
-fn object_lights(cache: &Cache, object: &Tag<'_>, scale: f32) -> Vec<Value> {
+fn object_lights<'c>(cache: &'c Cache, object: &Tag<'c>, scale: f32, render: &mut Renderer<'c>) -> Vec<Value> {
     let mut out = Vec::new();
     for a in object.root.block(0x94, 0x18).iter() {
         let Some(ligh) = a.tagref(0x00).filter(|r| r.group == Group::new(b"ligh")).and_then(|r| cache.follow(r)) else {
             continue;
         };
-        let r = ligh.root;
-        let ltype = r.u16(0x04);
-        let rad = r.f32(0x18).max(r.f32(0x1C));
-        let cutoff = r.f32(0x30);
-        let radius = if ltype == 2 && cutoff.is_finite() && cutoff > 0.0 {
-            cutoff
-        } else if rad.is_finite() && rad > 0.0 {
-            rad
-        } else if cutoff.is_finite() && cutoff > 0.0 {
-            cutoff
-        } else {
-            4.0
-        };
-        let color = r.vec3(0x64);
-        let color = if color.iter().all(|v| v.is_finite()) && color.iter().any(|&v| v > 0.0) {
-            color
-        } else {
-            r.vec3(0x4C)
-        };
-        if !color.iter().all(|v| v.is_finite()) || color.iter().all(|&v| v <= 0.0) {
-            continue;
-        }
-        let b_lo = r.f32(0x70);
-        let b_hi = r.f32(0x74);
-        let brightness = if b_hi.is_finite() && b_hi > 0.0 {
-            if b_lo.is_finite() && b_lo > 0.0 { 0.5 * (b_lo + b_hi) } else { b_hi }
-        } else if b_lo.is_finite() && b_lo > 0.0 {
-            b_lo
-        } else {
-            1.0
-        };
         let marker = a.sid(0x08);
-        let offsets = {
-            let v = marker_local_positions(cache, object, marker, scale);
-            if v.is_empty() { vec![[0.0, 0.0, 0.0]] } else { v }
+        let transforms = {
+            let v = marker_local_transforms(cache, object, marker, scale);
+            if v.is_empty() { vec![([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])] } else { v }
         };
-        for offset in offsets {
-            out.push(json!({
-                "tag_path": ligh.name(),
-                "marker": marker,
-                "offset": offset,
-                "radius": radius,
-                "cutoff_distance": if cutoff.is_finite() && cutoff > 0.0 { cutoff } else { radius },
-                "color_rgb": color,
-                "intensity": brightness,
-                "h2": {
-                    "flags": r.u32(0x00),
-                    "type": ltype,
-                    "fov_rad": r.f32(0x28),
-                    "falloff_distance": r.f32(0x2C),
-                },
-            }));
+        for (offset, dir) in transforms {
+            if let Some(lj) = build_h2_light_json(cache, &ligh, offset, dir, marker, render) {
+                out.push(lj);
+            }
         }
     }
     out
@@ -1631,5 +1816,17 @@ mod tests {
     fn names_sanitize_as_halo2ue_does() {
         assert_eq!(sanitize("scenarios\\multi\\lockout\\Lift Tube"), "scenarios_multi_lockout_lift_tube");
         assert_eq!(sanitize("__a__b__"), "a_b");
+    }
+
+    #[test]
+    fn rotate_quat_and_norm_dir_match_marker_conventions() {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        // +90 deg about +Z rotates +X to +Y.
+        let rotated = rotate_quat([0.0, 0.0, s, s], [1.0, 0.0, 0.0]);
+        assert!(rotated[0].abs() < 1e-5 && (rotated[1] - 1.0).abs() < 1e-5 && rotated[2].abs() < 1e-5, "{rotated:?}");
+        // Zero quaternion falls back cleanly to input direction.
+        assert_eq!(rotate_quat([0.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
+        // Zero vector normalizes to default forward +X.
+        assert_eq!(norm_dir([0.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
     }
 }

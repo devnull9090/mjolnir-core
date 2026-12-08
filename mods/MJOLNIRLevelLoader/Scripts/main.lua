@@ -4249,22 +4249,27 @@ Current.restoreFlashlight = Placed.flashlight.restore
 function Placed.lights(world)
     local lights = Current.level and Current.level.lights
     if type(lights) ~= "table" or #lights == 0 then return end
-    local cls = findObject("/Script/Engine.PointLight")
-    if not cls then return end
+    local pointCls = findObject("/Script/Engine.PointLight")
+    local spotCls = findObject("/Script/Engine.SpotLight")
+    if not pointCls and not spotCls then return end
     local origin = (Current.level.canvas or {}).origin or { 0, 0, 0 }
     local k = lightScale()
     local n = 0
     for i, l in ipairs(lights) do
         local key = "__light_" .. i
         local p = type(l) == "table" and l.pos
-        if type(p) == "table" and not (Current.actors[key] and Current.actors[key]:IsValid()) then
+        local isSpot = type(l) == "table" and (l.type == "spot") and (spotCls ~= nil)
+        local spawnCls = isSpot and spotCls or pointCls
+        if spawnCls and type(p) == "table" and not (Current.actors[key] and Current.actors[key]:IsValid()) then
+            local rot = (isSpot and type(l.rot) == "table")
+                and { Pitch = tonumber(l.rot[1]) or 0, Yaw = tonumber(l.rot[2]) or 0, Roll = tonumber(l.rot[3]) or 0 }
+                or { Pitch = 0, Yaw = 0, Roll = 0 }
             local ok, actor = pcall(function()
-                return world:SpawnActor(cls, { X = origin[1] + p[1], Y = origin[2] + p[2], Z = origin[3] + p[3] },
-                    { Pitch = 0, Yaw = 0, Roll = 0 })
+                return world:SpawnActor(spawnCls, { X = origin[1] + p[1], Y = origin[2] + p[2], Z = origin[3] + p[3] }, rot)
             end)
             if ok and actor and actor:IsValid() then
                 pcall(function()
-                    local c = actor.LightComponent
+                    local c = (isSpot and actor.SpotLightComponent) or actor.LightComponent
                     local colour = type(l.colour) == "table" and l.colour or { 1, 1, 1 }
                     c.Mobility = MOBILITY_MOVABLE
                     if tonumber(l.falloff) then
@@ -4279,6 +4284,10 @@ function Placed.lights(world)
                     c:SetIntensity((tonumber(l.intensity) or 25) * k)
                     c:SetAttenuationRadius(tonumber(l.radius) or 2000)
                     c:SetLightColor({ R = colour[1], G = colour[2], B = colour[3], A = 1 }, true)
+                    if isSpot then
+                        if tonumber(l.outer_cone) then pcall(function() c:SetOuterConeAngle(tonumber(l.outer_cone)) end) end
+                        if tonumber(l.inner_cone) then pcall(function() c:SetInnerConeAngle(tonumber(l.inner_cone)) end) end
+                    end
                     -- The game's lights stop shadowing 25 m from the camera
                     -- (MaxShadowDistance, r.Lighting.DefaultMaxShadowDistance
                     -- 2500, fading over the last 5 m): a room seen through a
@@ -4330,6 +4339,10 @@ function Placed.decals(world)
             if ok and actor and actor:IsValid() then
                 local size = type(d.size) == "table" and d.size or { 30, 100, 100 }
                 pcall(function()
+                    if actor.RootComponent and actor.RootComponent.Mobility ~= nil then
+                        actor.RootComponent.Mobility = MOBILITY_MOVABLE
+                    end
+                    actor:K2_SetActorRotation({ Pitch = r[1] or 0, Yaw = r[2] or 0, Roll = r[3] or 0 }, false)
                     -- `scalars`: the material's own parameters (scalarMid), e.g.
                     -- a Megascans decal's "Opacity Intensity".
                     actor.Decal:SetDecalMaterial(type(d.scalars) == "table" and scalarMid(world, material, d.scalars)
@@ -6714,6 +6727,14 @@ local function watch()
         elseif modRef then
             pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", "") end)
         end
+        if modRef and Teams.Triggers and Current.level then
+            local okTr, encTr = pcall(Teams.Triggers.snapshotEncoded)
+            if okTr and type(encTr) == "string" then
+                pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", encTr) end)
+            end
+        elseif modRef then
+            pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", "") end)
+        end
     end)
     every(33, "cinematics", function() if Teams.Cinematics then pcall(Teams.Cinematics.tick, 0.033) end end)
     -- A converted vehicle's own sounds (vehicle_sounds.lua).
@@ -7804,6 +7825,14 @@ local function initialize()
     Teams.Script.init(MOD_DIR)
     Teams.KillFloor = dofile(MOD_DIR .. "\\Scripts\\kill_floor.lua")
     Teams.KillFloor.init({ Log = Log, getWorld = getWorld, isHost = isHostWorld, Current = Current, Script = Teams.Script })
+    Teams.Triggers = dofile(MOD_DIR .. "\\Scripts\\triggers.lua")
+    Teams.Triggers.init({
+        Log = Log, Current = Current, KillFloor = Teams.KillFloor, findObject = findObject,
+        publishShared = function(enc)
+            local modRef = rawget(_G, "ModRef")
+            if modRef and type(enc) == "string" then modRef:SetSharedVariable("MJOLNIR.triggers", enc) end
+        end,
+    })
     Teams.Lifts = dofile(MOD_DIR .. "\\Scripts\\lifts.lua")
     Teams.PackLifts = dofile(MOD_DIR .. "\\Scripts\\pack_lifts.lua").new({
         inventoryPath = MOD_DIR .. "\\..\\..\\MJOLNIRForgePacks\\installed.json", decode = Json.decode,
@@ -7819,6 +7848,7 @@ local function initialize()
     MJOLNIR = MJOLNIR or {}
     MJOLNIR.ZoneSets = Teams.ZoneSets
     MJOLNIR.Cinematics = Teams.Cinematics
+    MJOLNIR.Triggers = Teams.Triggers
     Teams.Anims = dofile(MOD_DIR .. "\\Scripts\\anims.lua")
     Teams.Anims.init({
         Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,

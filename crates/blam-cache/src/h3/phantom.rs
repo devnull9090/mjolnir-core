@@ -132,3 +132,53 @@ pub fn lifts(object: &Tag<'_>) -> Vec<Value> {
     }
     out
 }
+
+/// Solid (non-phantom) `phmo` capsules and boxes for an H3 object as flat
+/// triangle vertex floats (`[x0, y0, z0, ...]`), used when `coll` is absent.
+pub fn solid_triangles(object: &Tag<'_>) -> Vec<f32> {
+    let Some(model) = object.root.tagref(0x34) else { return Vec::new() };
+    let Some(phmo) = model.root.tagref(0x30) else { return Vec::new() };
+    let root = phmo.root;
+    let materials = root.block(0x64, 0x0C);
+    let is_solid = |mat: i16| {
+        if mat < 0 {
+            return true;
+        }
+        materials.get(mat as usize).is_some_and(|m| m.i16(0x08) < 0)
+    };
+    let mut out = Vec::new();
+    for p in root.block(0x88, 0x70).iter() {
+        if !is_solid(p.i16(0x04)) {
+            continue;
+        }
+        let (a, b, r) = (p.vec3(0x50), p.vec3(0x60), p.f32(0x40));
+        if !a.iter().chain(b.iter()).all(|x| x.is_finite()) || !r.is_finite() || r <= 0.0 {
+            continue;
+        }
+        let planes = crate::h2::phantom::capsule_box_planes(a, b, r);
+        for v in crate::h2::phantom::hull_triangles(&planes) {
+            out.extend_from_slice(&v);
+        }
+    }
+    for b in root.block(0x94, 0xE0).iter() {
+        if !is_solid(b.i16(0x04)) {
+            continue;
+        }
+        let half = b.vec3(0x50);
+        let centre = b.vec3(0xD0);
+        if !half.iter().chain(centre.iter()).all(|x| x.is_finite()) || half.iter().any(|&h| h <= 0.0) {
+            continue;
+        }
+        let mut planes = Vec::with_capacity(6);
+        for (k, row) in [0xA0usize, 0xB0, 0xC0].into_iter().enumerate() {
+            let a = b.vec3(row);
+            let along: f32 = (0..3).map(|j| a[j] * centre[j]).sum();
+            planes.push([a[0], a[1], a[2], -along - half[k]]);
+            planes.push([-a[0], -a[1], -a[2], along - half[k]]);
+        }
+        for v in crate::h2::phantom::hull_triangles(&planes) {
+            out.extend_from_slice(&v);
+        }
+    }
+    out
+}
