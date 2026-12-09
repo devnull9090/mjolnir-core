@@ -336,6 +336,12 @@ pub struct LevelFile {
     /// bake.
     #[serde(default)]
     pub generic_equipment: Option<serde_json::Value>,
+    /// CE's scripted devices (tools/level/add_devices.py), which the loader's
+    /// devices.lua binds to their machine actors; opaque to the bake (the
+    /// machines themselves are `blam.objects`). Without it Yoyorast Island's
+    /// base level file (its gates and panic shields) does not bake.
+    #[serde(default)]
+    pub devices: Option<serde_json::Value>,
     /// Halo 2's machines that move in parts (tools/level/gen_ce_level.py
     /// `add_doors`): each placement's machines and part meshes, which the
     /// loader's doors.lua attaches together; opaque to the bake (the
@@ -6376,6 +6382,32 @@ mod tests {
             "name": "bad",
             "canvas": { "scenario": "C10", "origin": [0.0, 0.0, 0.0] },
             "lumen_cellz": {}
+        });
+        assert!(serde_json::from_value::<LevelFile>(misspelled).is_err());
+    }
+
+    #[test]
+    fn level_file_accepts_opaque_ce_devices_field() {
+        let valid = serde_json::json!({
+            "schema_version": 1,
+            "name": "yoyorast_island_v2",
+            "canvas": { "scenario": "B30", "origin": [0.0, 0.0, 0.0] },
+            "devices": [{
+                "name": "gateflag1_machine",
+                "class": "BP_ElevatorAB40_C",
+                "pos": [-1647.4, 1447.8, -17441.3],
+                "decor": ["dev_gateflag1_machine"],
+                "shield": false
+            }]
+        });
+        let lf: LevelFile = serde_json::from_value(valid).unwrap();
+        assert!(lf.devices.is_some());
+
+        let misspelled = serde_json::json!({
+            "schema_version": 1,
+            "name": "bad",
+            "canvas": { "scenario": "B30", "origin": [0.0, 0.0, 0.0] },
+            "devicez": []
         });
         assert!(serde_json::from_value::<LevelFile>(misspelled).is_err());
     }
