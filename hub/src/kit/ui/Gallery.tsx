@@ -262,7 +262,7 @@ export function MediaGallery({
         <button
           type="button"
           onClick={signIn}
-          className="text-xs text-[var(--mj-gold)] hover:underline cursor-pointer"
+          className="text-xs text-[var(--mj-gold)] hover:underline cursor-pointer [@media(pointer:coarse)]:min-h-9"
         >
           Sign in to add screenshots or videos
         </button>

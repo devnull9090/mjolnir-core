@@ -34,7 +34,7 @@ export default function DownloadPage() {
       <header className="relative mb-12 text-center">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 left-1/2 -z-10 h-64 w-[36rem] -translate-x-1/2 rounded-full bg-[radial-gradient(ellipse_at_center,#d4a84322,transparent_70%)] blur-2xl"
+          className="pointer-events-none absolute inset-x-0 -top-24 -z-10 mx-auto h-64 max-w-[36rem] rounded-full bg-[radial-gradient(ellipse_at_center,#d4a84322,transparent_70%)] blur-2xl"
         />
         <p className="mj-rise marketing-eyebrow">Windows 10 / 11 · Free &amp; Open Source</p>
         <h1 className="mj-rise mj-rise-d1 mt-3 text-4xl font-black tracking-tight text-foreground sm:text-5xl">

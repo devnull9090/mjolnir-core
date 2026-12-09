@@ -103,11 +103,3 @@ export function Pill({
   );
 }
 
-/**
- * The frame a data table sits in: rounded, bordered, and scrolling sideways
- * on a phone. `relative` matters: without it, `sr-only` text in the table
- * (absolutely positioned) escapes the scroller and widens the whole page.
- */
-export function TableFrame({ children }: { children: ReactNode }) {
-  return <div className="relative overflow-x-auto rounded-xl border border-border bg-surface">{children}</div>;
-}

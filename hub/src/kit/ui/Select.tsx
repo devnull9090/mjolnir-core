@@ -163,12 +163,12 @@ export function Select<T extends string = string>({
 
   const triggerSizing =
     size === "sm"
-      ? "min-h-8 px-2.5 py-1 text-xs gap-2"
+      ? "min-h-8 px-2.5 py-1 text-xs gap-2 [@media(pointer:coarse)]:min-h-9"
       : "min-h-10 px-3 py-2 text-sm gap-2.5";
 
   const optionSizing =
     size === "sm"
-      ? "px-2.5 py-1.5 text-xs gap-2"
+      ? "px-2.5 py-1.5 text-xs gap-2 [@media(pointer:coarse)]:min-h-9"
       : "px-3 py-2 text-sm gap-2.5";
 
   return (
