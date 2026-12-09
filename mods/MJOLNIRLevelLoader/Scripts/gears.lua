@@ -23,7 +23,7 @@
 local function inWorld(actor, worldName)
     local path = type(worldName) == "string" and worldName:match("^%S+%s+(.+)$")
     if not path then return false end
-    local ok, name = pcall(function() return actor:GetFullName() end)
+    local ok, name = pcall(function() return actor:IsValid() and actor:GetFullName() or nil end)
     return ok and type(name) == "string" and name:find(path .. ":", 1, true) ~= nil
 end
 
@@ -122,7 +122,9 @@ function Gears.new(d)
                 g.seek, g.tries = now, g.tries + 1
                 if not byClass then
                     byClass = {}
-                    for _, a in ipairs(FindAllOf(Gears.ACTOR_CLASS) or {}) do
+                    local raw = type(d.getBlamObjects) == "function" and d.getBlamObjects(Gears.ACTOR_CLASS) or nil
+                    if not raw or #raw == 0 then raw = FindAllOf(Gears.ACTOR_CLASS) or {} end
+                    for _, a in ipairs(raw) do
                         if inWorld(a, d.Current.worldName) then
                             local ok, name = pcall(function() return a:GetClass():GetFName():ToString() end)
                             if ok and name then byClass[name] = a end

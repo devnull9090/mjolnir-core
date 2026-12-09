@@ -2962,7 +2962,8 @@ def stage_assemble(code, m, p):
     # The redrawn textures, as the decor above: the props drew the
     # conversion's own low-resolution maps (Zanzibar's coils, 2026-11-15).
     if dress and m.get("redrawn") and os.path.exists(manifest):
-        names = {t["name"] for t in json.load(open(manifest, encoding="utf-8"))["textures"]}
+        with open(manifest, encoding="utf-8") as fh:
+            names = {t["name"] for t in json.load(fh)["textures"]}
         root = f"/Game/MJOLNIR/Landscape/{m['landscape']}/Up/"
         swapped = 0
         for look in dress:
@@ -2980,7 +2981,17 @@ def stage_assemble(code, m, p):
     # `blam.bots` is the bake's input; the shipped level file carries none,
     # as add_bots.py packs it (the bake's <CODE>.bots.json goes beside it).
     (level.get("blam") or {}).pop("bots", None)
-    json.dump(level, open(p["out_level"], "w", encoding="utf-8"), indent=1)
+    parity_stage = next((cand for cand in (m.get("parity_staging"), os.path.join(p["conv"], "staging"))
+                         if cand and os.path.isfile(os.path.join(cand, "placement.json"))), None)
+    if parity_stage:
+        import splice_parity
+        sp = splice_parity.splice_parity(level, parity_stage, overwrite=False, bake_flare_pulses=False)
+        if sp["spliced"]:
+            print(f"  {code}: spliced parity fields ({', '.join(f'{k}={v}' for k, v in sorted(sp['spliced'].items()))})")
+    out_tmp = f"{p['out_level']}.tmp.{os.getpid()}"
+    with open(out_tmp, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(level, fh, indent=1)
+    os.replace(out_tmp, p["out_level"])
     print(f"  {code}: level file with {len((level.get('foliage') or {}).get('groups') or [])} foliage group(s), "
           f"{structures} structure slot(s), "
           f"{len(lights)} light(s), {len(decals)} CE decal(s), {len(grime)} grime decal(s)")
@@ -3453,7 +3464,8 @@ def mark_baked_foliage(foliage, path):
     average, which the loader's wind flowmap centres on (it took that from
     the clumps it placed)."""
     import struct
-    raw = open(path, "rb").read()
+    with open(path, "rb") as fh:
+        raw = fh.read()
     tilted, coloured = raw[:4] in (b"MJF2", b"MJF3"), raw[:4] == b"MJF3"
     stride = 19 if coloured else 16 if tilted else 14
     _, count = struct.unpack_from("<II", raw, 4)

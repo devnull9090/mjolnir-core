@@ -189,6 +189,7 @@ function Lights.new(adapter)
         self.definitions = definitions
     end
     function lights:tick()
+        if next(self.definitions) == nil and next(self.live) == nil then return 0 end
         local world = api.world()
         local worldKey = api.valid(world) and api.key(world) or nil
         if self.world ~= worldKey then

@@ -470,6 +470,7 @@ local function resetState()
         Teams.Triggers._lastShared = nil
         if Teams.Triggers.reset then pcall(Teams.Triggers.reset) end
     end
+    if Teams and Teams.Bipeds and Teams.Bipeds.prune then pcall(Teams.Bipeds.prune) end
     if Teams and Teams.Spatial and Teams.Spatial.clear then pcall(Teams.Spatial.clear) end
     Teams.reset()
 end
@@ -502,6 +503,7 @@ local function clearActors()
         Teams.Triggers._lastShared = nil
         if Teams.Triggers.reset then pcall(Teams.Triggers.reset) end
     end
+    if Teams and Teams.Bipeds and Teams.Bipeds.prune then pcall(Teams.Bipeds.prune) end
     if Teams and Teams.Spatial and Teams.Spatial.clear then pcall(Teams.Spatial.clear) end
     -- A dressing under way stops at its next step; a cleared world counts
     -- as dressed, so the watcher does not dress it again.
@@ -6761,9 +6763,9 @@ local KismetSystem = nil
 --- second, and the collections that bought cost 30-150 ms runs (MJOLNIRHud
 --- hitch log, 2026-10-18).
 local function updatePulses()
-    if #Current.pulses == 0 then return end
+    if #Current.pulses == 0 then return 2000 end
     local world = Current.world
-    if not (world and world:IsValid()) then return end
+    if not (world and world:IsValid()) then return 500 end
     KismetSystem = KismetSystem or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
     local t = KismetSystem:GetGameTimeInSeconds(world)
     for _, p in ipairs(Current.pulses) do
@@ -6771,6 +6773,7 @@ local function updatePulses()
             p.set(p.mid, p.param, p.base * ceWave(p.fn, t / p.period))
         end
     end
+    return 40
 end
 
 local function watch()
@@ -6786,8 +6789,8 @@ local function watch()
         retainUIClass = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua").new({ "WBP_MJOLNIRSoundMixer" }, Log),
     })
     every(1500, "tick", tick)
-    -- A 1 s cosine needs ~25 updates a second to read as smooth.
-    every(40, "pulses", updatePulses)
+    -- A 1 s cosine needs ~25 updates a second to read as smooth; backs off to 2 s when idle.
+    every(40, "pulses", updatePulses, true)
     -- Event sounds wait at most a tenth of a second (respawn ticks are a
     -- second apart).
     every(100, "event sounds", drainEvents)
@@ -7155,7 +7158,7 @@ local function watch()
             Current.props = dofile(MOD_DIR .. "\\Scripts\\props.lua").new({
                 Log = Log, resolveMesh = resolveMesh, findObject = findObject, applyMaterials = applyMaterials,
                 hideAllBut = hideAllBut, getWorld = getWorld, Current = Current, gameVolume = gameVolume,
-                MOBILITY_MOVABLE = MOBILITY_MOVABLE, COLLISION_NONE = COLLISION_NONE,
+                getBlamObjects = Teams.getBlamObjects, MOBILITY_MOVABLE = MOBILITY_MOVABLE, COLLISION_NONE = COLLISION_NONE,
             })
         end
         Current.props.tick()
@@ -7174,6 +7177,7 @@ local function watch()
             Current.doors = dofile(MOD_DIR .. "\\Scripts\\doors.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
                 getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+                getBlamObjects = Teams.getBlamObjects,
             })
         end
         return Current.doors
@@ -7193,6 +7197,7 @@ local function watch()
             Current.gears = dofile(MOD_DIR .. "\\Scripts\\gears.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
                 getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+                getBlamObjects = Teams.getBlamObjects,
             })
         end
         return Current.gears
@@ -7964,7 +7969,13 @@ local function initialize()
     -- each Spartan as it is made instead of walking every object for them.
     -- Without MJOLNIRHud, Teams falls back to a scan.
     local okB, bipedWatch = pcall(dofile, MOD_DIR .. "\\..\\MJOLNIRHud\\Scripts\\bipeds.lua")
-    if okB and type(bipedWatch) == "table" and bipedWatch.arm(Log) then Teams.Bipeds = bipedWatch end
+    if okB and type(bipedWatch) == "table" and bipedWatch.arm(Log) then
+        Teams.Bipeds = bipedWatch
+        if bipedWatch.trackAllObjects then bipedWatch.trackAllObjects(true) end
+    end
+    function Teams.getBlamObjects(cls)
+        return Teams.Bipeds and Teams.Bipeds.byClass and Teams.Bipeds.byClass(cls) or nil
+    end
     Teams.Script = dofile(MOD_DIR .. "\\Scripts\\sim_script.lua")
     Teams.Script.init(MOD_DIR)
     Teams.Spatial = dofile(MOD_DIR .. "\\Scripts\\native_spatial.lua").new(
@@ -8102,7 +8113,7 @@ local function initialize()
     Teams.VehicleSounds = dofile(MOD_DIR .. "\\Scripts\\vehicle_sounds.lua")
     Teams.VehicleSounds.init({
         Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh, gameVolume = gameVolume,
-        getWorld = getWorld, readFile = readFile, decode = Json.decode,
+        getWorld = getWorld, readFile = readFile, decode = Json.decode, getBlamObjects = Teams.getBlamObjects,
     })
     Teams.init({
         Log = Log, findObject = findObject, resolveMesh = resolveMesh, applyMaterials = applyMaterials,

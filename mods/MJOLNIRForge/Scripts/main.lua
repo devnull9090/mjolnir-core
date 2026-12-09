@@ -46,6 +46,8 @@
 -- chat is ignored here, and the DLL drops a command the simulation did not
 -- act on within 0.75 s (the pause menu stops it ticking).
 
+pcall(collectgarbage, "generational")
+
 local function modDirectory()
     local source = debug.getinfo(1, "S").source or ""
     local root = source:gsub("^@", ""):gsub("/", "\\")
@@ -666,6 +668,19 @@ local lightTicks, lightsDue, lightError = 0, false, false
 local materialError = false
 local pendingRender, renderError = nil, false
 
+local lastRenderKey = nil
+local function renderStateKey(s)
+    return table.concat({
+        tostring(s.forge), tostring(s.player), tostring(s.editing), tostring(s.held),
+        tostring(s.held_tag), tostring(s.cursor), tostring(s.cursor_tag), tostring(s.distance),
+        tostring(s.team), tostring(s.label), tostring(s.respawn), tostring(s.order),
+        tostring(s.channel), tostring(s.physics), tostring(s.selected), tostring(s.grid),
+        tostring(s.rotation_snap), tostring(s.axes_mode), tostring(s.drop_fixed),
+        tostring(s.budget), tostring(s.spent), tostring(s.last), tostring(s.layout_id), tostring(s.layout),
+        tostring(s.palette_version), tostring(s.labels_version),
+    }, "|")
+end
+
 -- Retain one game-thread callback for the lifetime of the mod. Repeatedly
 -- registering ExecuteInGameThread work from LoopAsync can invalidate a
 -- UE4SS Lua registry ref and remove its shared engine-tick hook (also
@@ -777,7 +792,11 @@ ExecuteInGameThreadWithDelay(5000, function()
                     latestLabels = MenuMod.parseLabels(readFile(LABELS_FILE))
                 end
             end
-            pendingRender = { state = s, title = title, palette = palette }
+            local rk = renderStateKey(s)
+            if rk ~= lastRenderKey or (s.forge == "1" and s.editing == "1") then
+                lastRenderKey = rk
+                pendingRender = { state = s, title = title, palette = palette }
+            end
         end
         return false
     end)

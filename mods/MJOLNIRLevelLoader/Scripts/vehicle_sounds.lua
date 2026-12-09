@@ -310,9 +310,14 @@ local function loadTable(level)
         -- A placed vehicle can be made before this file is read, and a joiner's
         -- before the loader looks: one scan a class, once a level.
         for class in pairs(t) do
-            local found, actors = pcall(FindAllOf, class)
-            if found and type(actors) == "table" then
-                for _, actor in ipairs(actors) do state.new[#state.new + 1] = actor end
+            local cached = type(env.getBlamObjects) == "function" and env.getBlamObjects(class) or nil
+            if type(cached) == "table" and #cached > 0 then
+                for _, actor in ipairs(cached) do state.new[#state.new + 1] = actor end
+            else
+                local found, actors = pcall(FindAllOf, class)
+                if found and type(actors) == "table" then
+                    for _, actor in ipairs(actors) do state.new[#state.new + 1] = actor end
+                end
             end
         end
     else
