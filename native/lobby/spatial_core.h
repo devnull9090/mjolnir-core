@@ -32,7 +32,7 @@
 #define SPATIAL_NAME_LEN 64
 #define SPATIAL_PACKED_HEADER 39
 #define SPATIAL_PACKED_MAX 4096
-#define SPATIAL_FAR 1000000.0f
+#define SPATIAL_FAR 100000000.0f
 
 #define SPATIAL_RETRY_SECONDS 3.0f
 #define SPATIAL_SOFT_KILL_SECONDS 10.0f
@@ -895,11 +895,13 @@ static inline void spatial_step(const spatial_world *w, const roster_snapshot *r
     int64_t soft_ticks = (int64_t)ceilf(SPATIAL_SOFT_KILL_SECONDS * (float)rate);
     const roster_seat *focus_seat = NULL;
     const roster_seat *fallback_seat = NULL;
+    int local_seat_seen = 0;
 
     for (int idx = 0; idx < ROSTER_SEATS; idx++) {
         const roster_seat *s = by_idx[idx];
         spatial_seat_state *ss = &st->seats[idx];
         prev_units[idx] = st->seat_units[idx];
+        if (s && (s->flags & ROSTER_LOCAL) && s->local_user == 0) local_seat_seen = 1;
         if (!s || !(s->flags & ROSTER_ALIVE)) {
             ss->has_soft = 0;
             ss->has_killed = 0;
@@ -1020,10 +1022,11 @@ static inline void spatial_step(const spatial_world *w, const roster_snapshot *r
         }
     }
 
+    const roster_seat *soft_seat = focus_seat ? focus_seat : (local_seat_seen ? NULL : fallback_seat);
     if (!focus_seat) focus_seat = fallback_seat;
     uint16_t rem_ds = 0;
-    if (focus_seat && focus_seat->index >= 0 && focus_seat->index < ROSTER_SEATS) {
-        const spatial_seat_state *fss = &st->seats[focus_seat->index];
+    if (soft_seat && soft_seat->index >= 0 && soft_seat->index < ROSTER_SEATS) {
+        const spatial_seat_state *fss = &st->seats[soft_seat->index];
         if (fss->has_soft) {
             int64_t elapsed = (int64_t)tick - (int64_t)fss->soft_since_tick;
             int64_t rem_ticks = elapsed < 0 ? soft_ticks : (soft_ticks - elapsed);

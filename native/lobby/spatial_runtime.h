@@ -312,7 +312,6 @@ __declspec(dllexport) int mjolnir_spatial_poll(void *L) {
         return 2;
     }
 
-    unsigned long long now = GetTickCount64();
     unsigned char packed[SPATIAL_PACKED_MAX];
     size_t packed_len = 0;
     uint32_t gen = 0;
@@ -320,13 +319,16 @@ __declspec(dllexport) int mjolnir_spatial_poll(void *L) {
     const char *why = NULL;
 
     AcquireSRWLockExclusive(&spatial_lock);
+    unsigned long long now = GetTickCount64();
     if (spatial_faulted) {
         why = "faulted";
+    } else if (spatial_clear_req) {
+        why = "inactive";
     } else if (spatial_pending) {
         why = "pending";
     } else if (!spatial_on) {
         why = "inactive";
-    } else if (!spatial_last_at || (now - spatial_last_at > SPATIAL_STALE_MS)) {
+    } else if (!spatial_last_at || (now > spatial_last_at && (now - spatial_last_at > SPATIAL_STALE_MS))) {
         why = "stale";
     } else {
         gen = spatial_st.generation;
@@ -395,4 +397,23 @@ __declspec(dllexport) int mjolnir_spatial_query_point(void *L) {
         lc_push_nil(&f);
     lc_end(&f);
     return 4;
+}
+
+/* Lua: mjolnir_spatial_soft_kill() -> deciseconds integer (0 = inactive) */
+__declspec(dllexport) int mjolnir_spatial_soft_kill(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    uint16_t rem_ds = 0;
+    if (main_tick_trampoline) {
+        AcquireSRWLockShared(&spatial_lock);
+        unsigned long long now = GetTickCount64();
+        if (spatial_on && !spatial_faulted && !spatial_pending && !spatial_clear_req && spatial_last_at
+            && (now <= spatial_last_at || (now - spatial_last_at <= SPATIAL_STALE_MS))) {
+            rem_ds = spatial_st.local_soft_rem_ds;
+        }
+        ReleaseSRWLockShared(&spatial_lock);
+    }
+    lc_push_integer(&f, (long long)rem_ds);
+    lc_end(&f);
+    return 1;
 }

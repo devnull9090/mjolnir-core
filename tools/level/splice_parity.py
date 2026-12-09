@@ -141,11 +141,13 @@ H4_CODE_MAP = {
     "LGB": "ca_deadlycrossing.map",
     "RAG": "ca_basin.map",
     "SLC": "ca_highrise.map",
+    "V4H": "z11_valhalla.map",
     "VTX": "ca_redoubt.map",
 }
 
 H2A_CODE_MAP = {
     "BLD": "ca_coagulation.map",
+    "L2A": "ca_lockout.map",
     "LCK": "ca_lockout.map",
     "RMN": "ca_relic.map",
     "SHR": "ca_sanctuary.map",

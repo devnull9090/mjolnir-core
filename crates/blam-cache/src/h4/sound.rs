@@ -7,7 +7,7 @@
 //!   `sbnk` TagRef `@ +0x28`.
 //! - `sbnk`: Wwise soundbank event/bank entry blocks `@ +0x0C`, `+0x30`, `+0x54`.
 //! - `lsnd`: `max_distance: f32 @ +0x20`, `tracks` block `@ +0x24`.
-//! - `snde`: acoustic reverb floats (`decay_time @ +0x08`, `reverb_intensity @ +0x1C`).
+//! - `snde`: 20-byte Wwise reverb tag (`preset_hash: u32 @ +0x00`, `send_gain: f32 @ +0x04`, `decay_time: f32 @ +0x08`).
 //! - `sbsp`: `clusters @ +0x154` (stride `0x80`), `sound_env_palette @ +0x1B4`
 //!   (stride `0x98`: `snde @ +0x04`).
 //! - `AKPK` `.pck` packs: `magic="AKPK"`, `hdr_size @ 0x04`, `lang_map_size @ 0x0C`,
@@ -184,12 +184,30 @@ pub struct SoundbankSpec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SoundEnvironment {
     pub tag_path: String,
+    #[serde(default)]
+    pub wwise_preset_hash: u32,
     pub room_intensity: f32,
     pub room_intensity_hf: f32,
+    #[serde(default)]
+    pub reflections_intensity: f32,
     pub decay_time: f32,
     pub decay_hf_ratio: f32,
     pub reflections_delay: f32,
     pub reverb_intensity: f32,
+    #[serde(default = "default_snde_percent")]
+    pub density: f32,
+    #[serde(default = "default_snde_percent")]
+    pub diffusion: f32,
+    #[serde(default = "default_snde_hf_ref")]
+    pub hf_reference: f32,
+}
+
+fn default_snde_percent() -> f32 {
+    100.0
+}
+
+fn default_snde_hf_ref() -> f32 {
+    5000.0
 }
 
 /// Gen 4 `snd!` Wwise event reference.
@@ -297,21 +315,39 @@ pub fn inspect_sbnk(map: &CacheFile, sbnk_datum: u32) -> Option<SoundbankSpec> {
     })
 }
 
-/// Parse a Gen 4 `snde` reverb tag.
+/// Parse a Gen 4 20-byte `snde` reverb tag (`preset_hash @ +0x00`, `send_gain @ +0x04`,
+/// `decay_time @ +0x08`, optional `hf_ratio @ +0x0C`). Never reads past `+0x10`.
 pub fn inspect_snde(map: &CacheFile, snde_datum: u32) -> Option<SoundEnvironment> {
     let entry = map.entry(snde_datum)?;
     if entry.group != SNDE {
         return None;
     }
     let off = entry.offset?;
+    let wwise_preset_hash = u32_at(&map.data, off).unwrap_or(0);
+    let send_raw = clean_f32(f32_at(&map.data, off + 0x04).unwrap_or(0.0), 0.0);
+    let send_gain = if (0.0..=10.0).contains(&send_raw) { send_raw } else { 0.0 };
+    let room_db = if send_gain <= 0.0 {
+        -100.0
+    } else {
+        (20.0 * send_gain.log10()).clamp(-60.0, 6.0)
+    };
+    let decay_raw = clean_f32(f32_at(&map.data, off + 0x08).unwrap_or(1.0), 1.0);
+    let decay_time = if (0.05..=20.0).contains(&decay_raw) { decay_raw } else { 1.0 };
+    let hf_raw = clean_f32(f32_at(&map.data, off + 0x0C).unwrap_or(0.83), 0.83);
+    let decay_hf_ratio = if (0.1..=2.0).contains(&hf_raw) { hf_raw } else { 0.83 };
     Some(SoundEnvironment {
         tag_path: tag_label(entry),
-        room_intensity: clean_f32(f32_at(&map.data, off).unwrap_or(0.0), 0.0),
-        room_intensity_hf: clean_f32(f32_at(&map.data, off + 0x04).unwrap_or(0.0), 0.0),
-        decay_time: clean_f32(f32_at(&map.data, off + 0x08).unwrap_or(1.0), 1.0),
-        decay_hf_ratio: clean_f32(f32_at(&map.data, off + 0x0C).unwrap_or(0.83), 0.83),
-        reflections_delay: clean_f32(f32_at(&map.data, off + 0x14).unwrap_or(0.007), 0.007),
-        reverb_intensity: clean_f32(f32_at(&map.data, off + 0x1C).unwrap_or(0.0), 0.0),
+        wwise_preset_hash,
+        room_intensity: room_db,
+        room_intensity_hf: 0.0,
+        reflections_intensity: -100.0,
+        decay_time,
+        decay_hf_ratio,
+        reflections_delay: 0.007,
+        reverb_intensity: room_db,
+        density: 100.0,
+        diffusion: 100.0,
+        hf_reference: 5000.0,
     })
 }
 
@@ -350,7 +386,7 @@ pub fn inspect_lsnd(map: &CacheFile, lsnd_datum: u32) -> Option<LoopSpec> {
         return None;
     }
     let off = entry.offset?;
-    let max_distance = clean_f32(f32_at(&map.data, off + 0x20).unwrap_or(20.0), 20.0);
+    let max_distance = clean_f32(f32_at(&map.data, off + 0x20).unwrap_or(20.0), 20.0).max(0.0);
     let min_distance = clean_f32(f32_at(&map.data, off + 0x1C).unwrap_or(0.0), 0.0).clamp(0.0, max_distance);
     let mut track_count = 0usize;
     let mut tracks = Vec::new();
@@ -1421,5 +1457,37 @@ mod tests {
             }
         }
         assert!(decoded_vorbis >= 1, "expected at least one decoded live 0xFFFF WEM");
+    }
+
+    #[test]
+    fn optional_live_gen4_snde_and_fogg_stay_physically_bounded() {
+        for p in [
+            r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\halo4\maps\ca_basin.map",
+            r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\halo4\maps\z11_valhalla.map",
+            r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\groundhog\maps\ca_lockout.map",
+        ] {
+            let path = Path::new(p);
+            if !path.is_file() {
+                continue;
+            }
+            let map = CacheFile::open(path).unwrap();
+            let mut count = 0usize;
+            for t in map.tags_of(SNDE) {
+                if let Some(se) = inspect_snde(&map, t.datum) {
+                    assert!(se.room_intensity.is_finite() && (-100.0..=20.0).contains(&se.room_intensity), "{p}: room_intensity={}", se.room_intensity);
+                    assert!(se.reverb_intensity.is_finite() && (-100.0..=20.0).contains(&se.reverb_intensity));
+                    assert!(se.decay_time.is_finite() && (0.05..=20.0).contains(&se.decay_time));
+                    assert!(se.decay_hf_ratio.is_finite() && (0.1..=2.0).contains(&se.decay_hf_ratio));
+                    count += 1;
+                }
+            }
+            assert!(count >= 1, "expected snde tags in {p}");
+            if let Some(atmo) = crate::h4::atmosphere::extract_atmosphere(&map) {
+                assert!(atmo.fog_max_wu.is_finite() && atmo.fog_max_wu >= atmo.fog_start_wu, "{p}: fog_max_wu={}", atmo.fog_max_wu);
+                if let Some(bh) = atmo.sky_fog_base_height_wu {
+                    assert!(bh.is_finite());
+                }
+            }
+        }
     }
 }

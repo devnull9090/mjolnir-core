@@ -181,6 +181,16 @@ class Gen3ParityTests(unittest.TestCase):
             self.assertTrue(
                 splice_parity.resolve_mcc_map_path("BSN", {"game": "halo4"}, None, None, h4_dir=h4_dir).endswith("ca_basin.map")
             )
+            open(os.path.join(h4_dir, "z11_valhalla.map"), "wb").close()
+            self.assertTrue(
+                splice_parity.resolve_mcc_map_path("V4H", {"game": "halo4"}, None, None, h4_dir=h4_dir).endswith("z11_valhalla.map")
+            )
+            h2a_dir = os.path.join(tmp, "h2a")
+            os.makedirs(h2a_dir, exist_ok=True)
+            open(os.path.join(h2a_dir, "ca_lockout.map"), "wb").close()
+            self.assertTrue(
+                splice_parity.resolve_mcc_map_path("L2A", {"game": "halo2a"}, None, None, h2a_dir=h2a_dir).endswith("ca_lockout.map")
+            )
 
             stage = os.path.join(tmp, "stage")
             _write_json(os.path.join(stage, "manifest.json"), {"source": "haloreach_mcc"})

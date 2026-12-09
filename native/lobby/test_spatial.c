@@ -121,6 +121,11 @@ static void test_parse_and_shapes(void) {
     assert(parse_err("mjolnir-spatial 1\nfloor NaN\nend\n", &w) == 2);
     assert(parse_err("mjolnir-spatial 1\nceiling 0 2 C\nplane 0 0 1 0\nend\n", &w) == 4);
     assert(parse_err("mjolnir-spatial 1\nfloor 0\n", &w) != 0);
+    assert(parse_err("mjolnir-spatial 1\nfloor 200000000\nend\n", &w) == 2);
+
+    /* Large outer-BSP skybox cluster bounds (Reach SWD / H2 BVR exceed 1e6 cm). */
+    parse_ok("mjolnir-spatial 1\ncluster 0 2 -1797800 -1693740 -80514.8 -34233.9 1632690 826693\nend\n", &w);
+    assert(w.cluster_count == 1 && w.clusters[0].bsp_index == 2 && w.clusters[0].bmin[0] == -1797800.0f);
 }
 
 static void test_kills_soft_ceilings_and_events(void) {
@@ -381,6 +386,25 @@ static void test_gen3_tris_slip_safe_boundary_and_rem_ds(void) {
     r.tick = 1100;
     spatial_step(&w, &r, 60, 1, &st, &act);
     assert(act.kill_mask == 1);
+
+    /* Dead local player (seat 0) must NOT inherit alive remote player's (seat 1) soft-kill banner */
+    r.tick = 1200;
+    r.count = 2;
+    r.seats[0].flags = ROSTER_LOCAL; /* local alive=0 */
+    r.seats[0].local_user = 0;
+    r.seats[0].salt = 3;
+    r.seats[1].index = 1;
+    r.seats[1].salt = 1;
+    r.seats[1].local_user = -1;
+    r.seats[1].unit = 0x201u;
+    r.seats[1].placed_by = 0x201u;
+    r.seats[1].flags = ROSTER_ALIVE; /* remote outside safe boundary */
+    r.seats[1].at[0] = 500.0f;
+    r.seats[1].at[1] = 500.0f;
+    r.seats[1].at[2] = 50.0f;
+    spatial_step(&w, &r, 60, 0, &st, &act);
+    assert(st.seats[1].has_soft == 1);
+    assert(st.local_soft_rem_ds == 0);
 }
 
 int main(void) {
