@@ -125,4 +125,46 @@ local snap = Triggers.snapshotFrom(combined, { { handle = 0x1001, pos = { X = 20
 eq(#snap, 2, "triggers snapshot emits both volumes")
 eq(snap[2].occupant_handles[1], 0x1001, "triggers snapshot preserves Blam datum handle")
 
+-- When native Spatial is active, KillFloor.tick() skips getWorld() / biped walks completely.
+local worldGets = 0
+KillFloor.init({
+    Log = function() end,
+    getWorld = function() worldGets = worldGets + 1; return nil end,
+    isHost = function() return true end,
+    Current = { scenario = "GPH", level = {} },
+    Script = { send = function() return true end },
+    Spatial = { active = function() return true end },
+})
+KillFloor.tick()
+eq(worldGets, 0, "KillFloor.tick skips getWorld when native spatial is active")
+
+-- Gen3/Reach/H4 parity: triangle-soup soft ceilings, slip surfaces, safe_boundary, kill_enabled=false
+local gen3Lvl = {
+    kill_volumes = {
+        { name = "bound", shape = "sphere", pos = { 0, 0, 0 }, radius = 500, safe_boundary = true },
+        { name = "disabled_kill", shape = "sphere", pos = { 0, 0, 0 }, radius = 100, is_kill = true, kill_enabled = false },
+    },
+    soft_ceilings = {
+        {
+            name = "tri_slip",
+            kind = "slip_surface",
+            triangles = {
+                { 400, -100, 0, 400, 100, 0, 200, 0, 200, 0.707107, 0, 0.707107, 282.8427 },
+            },
+        },
+    },
+}
+local kInBound = KillFloor.shouldKill({ X = 0, Y = 0, Z = 0 }, "GRD", gen3Lvl)
+eq(kInBound, false, "inside safe_boundary with disabled kill volume survives")
+local kOutBound, kOutReason, kOutSoft = KillFloor.shouldKill({ X = 900, Y = 0, Z = 0 }, "GRD", gen3Lvl)
+eq(kOutBound, true, "outside safe_boundary triggers kill")
+eq(kOutSoft, true, "outside safe_boundary is a soft countdown")
+assert(kOutReason == "outside safe zone")
+
+local slipKind, slipName, slipVec = KillFloor.checkSoftCeilings({ X = 290, Y = 0, Z = 100 }, gen3Lvl)
+eq(slipKind, "slip_surface", "triangle-soup slip_surface triggers inside slab")
+eq(slipName, "tri_slip", "slip_surface ceiling name matches")
+assert(slipVec and slipVec[1] > 0 and slipVec[3] < slipVec[1], "slip_surface blends downhill tangent into push")
+eq(KillFloor.checkSoftCeilings({ X = 800, Y = 800, Z = 100 }, gen3Lvl), nil, "outside triangle edge pad does not trigger")
+
 print("test_kill_floor: ok")

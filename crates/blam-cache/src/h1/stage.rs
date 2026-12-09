@@ -13,6 +13,7 @@ use crate::h1::collision::{
 };
 use crate::h1::geometry::{stage_bsp_indexed, stage_mod2};
 use crate::h1::shader::ShaderTable;
+use crate::h1::script::cstr_lossy;
 use crate::h1::Cache;
 use crate::h2::stage::{sanitize, summary_materials, write_json, Summary};
 use crate::Error;
@@ -164,33 +165,43 @@ fn build_fog_json(map: &CacheFile, sbsp: Struct<'_>, indoor_fog: Option<Value>) 
     // and weather polyhedra (`sbsp + 448`, stride `32`, centre/radius `+0..+16`,
     // planes block at `+20` stride `16`), proven against `halo1.dll` `0x180bbee98`.
     let wx_palette = sbsp.block(436, 240);
-    let mut wx_systems: Vec<(usize, String)> = Vec::new();
+    let mut wx_systems: Vec<(usize, String, Option<String>, Option<String>)> = Vec::new();
     for (&w_idx, &count) in &weather_uses {
         if let Some(pal) = wx_palette.get(w_idx) {
-            if let Some(r) = pal.tagref(32) {
-                if let Some(e) = map.entry(r.datum) {
-                    wx_systems.push((count, e.name.clone()));
-                }
+            let name = pal.slice(0, 32).map(cstr_lossy).unwrap_or_default();
+            let rain = pal.tagref(32).and_then(|r| map.entry(r.datum)).map(|e| e.name.clone());
+            let wind = pal.tagref(0x80).and_then(|r| map.entry(r.datum)).map(|e| e.name.clone());
+            if let Some(sys) = rain.clone().or_else(|| (!name.is_empty()).then_some(name.clone())).or_else(|| wind.clone()) {
+                wx_systems.push((count, sys, rain, wind));
             }
         }
     }
     wx_systems.sort_by(|a, b| b.0.cmp(&a.0));
     let systems_json: Vec<Value> = wx_systems
         .into_iter()
-        .map(|(clusters, system)| json!({ "system": system, "clusters": clusters }))
+        .map(|(clusters, system, rain, wind)| {
+            let mut v = json!({ "system": system, "clusters": clusters });
+            if let Some(r) = rain { v["particle_system"] = json!(r); }
+            if let Some(w) = wind { v["wind"] = json!(w); }
+            v
+        })
         .collect();
     let polyhedra_json: Vec<Value> = sbsp
         .block(448, 32)
         .iter()
         .map(|poly| {
+            let ctr = [poly.f32(0), poly.f32(4), poly.f32(8)];
+            let rad = poly.f32(12).max(0.0);
             let planes: Vec<[f32; 4]> = poly
                 .block(20, 16)
                 .iter()
                 .map(|pl| [pl.f32(0), pl.f32(4), pl.f32(8), pl.f32(12)])
                 .collect();
             json!({
-                "centre": [poly.f32(0), poly.f32(4), poly.f32(8)],
-                "radius": poly.f32(12),
+                "centre": ctr,
+                "radius": rad,
+                "bounds_min": [ctr[0] - rad, ctr[1] - rad, ctr[2] - rad],
+                "bounds_max": [ctr[0] + rad, ctr[1] + rad, ctr[2] + rad],
                 "planes": planes,
             })
         })
@@ -202,6 +213,7 @@ fn build_fog_json(map: &CacheFile, sbsp: Struct<'_>, indoor_fog: Option<Value>) 
         "weather": {
             "systems": systems_json,
             "polyhedra": polyhedra_json,
+            "plane_convention": "dot_minus_d_le_0",
         },
     });
     if let Some(inf) = indoor_fog {
@@ -217,6 +229,7 @@ fn build_fog_json(map: &CacheFile, sbsp: Struct<'_>, indoor_fog: Option<Value>) 
 /// `clusters +0x134` (stride 104: sky i16 +0, fog i16 +2, subclusters +0x34 stride 36,
 /// portals +0x5C stride 2), `cluster_data +0x140` (size u32 +0x140, ptr u32 +0x14C).
 fn build_clusters_json(
+    map: &CacheFile,
     bsp_idx: usize,
     sbsp: Struct<'_>,
     sky_paths: &[String],
@@ -224,6 +237,75 @@ fn build_clusters_json(
 ) -> Value {
     let surface_count = sbsp.block(0xF8, 6).count;
     let clusters_blk = sbsp.block(0x134, 104);
+    let wx_pal: Vec<Option<String>> = sbsp
+        .block(0x1B4, 240)
+        .iter()
+        .map(|p| {
+            p.tagref(0x20)
+                .and_then(|r| map.entry(r.datum))
+                .map(|e| e.name.clone())
+        })
+        .collect();
+    let bg_pal: Vec<Option<String>> = sbsp
+        .block(0x1FC, 116)
+        .iter()
+        .map(|p| {
+            p.tagref(0x20)
+                .and_then(|r| map.entry(r.datum))
+                .map(|e| e.name.clone())
+        })
+        .collect();
+    let env_pal: Vec<Option<String>> = sbsp
+        .block(0x208, 80)
+        .iter()
+        .map(|p| {
+            p.tagref(0x20)
+                .and_then(|r| map.entry(r.datum))
+                .map(|e| e.name.clone())
+        })
+        .collect();
+
+    let portals_blk = sbsp.block(0x154, 64);
+    let mut portal_bounds: Vec<([f32; 3], [f32; 3])> = Vec::with_capacity(portals_blk.count);
+    let mut portals_json: Vec<Value> = Vec::with_capacity(portals_blk.count);
+    for (pi, pt) in portals_blk.iter().enumerate() {
+        let cluster_a = pt.i16(0);
+        let cluster_b = pt.i16(2);
+        let centroid = clean_vec3(pt.vec3(8), [0.0, 0.0, 0.0]);
+        let rad = clean_f(pt.f32(20)).max(0.0);
+        let flags = pt.u32(24);
+        let mut pmin = [f32::INFINITY; 3];
+        let mut pmax = [f32::NEG_INFINITY; 3];
+        let mut any_v = false;
+        for v in pt.block(0x34, 12).iter() {
+            let p = v.vec3(0);
+            if p.iter().all(|c| c.is_finite()) {
+                any_v = true;
+                for k in 0..3 {
+                    pmin[k] = pmin[k].min(p[k]);
+                    pmax[k] = pmax[k].max(p[k]);
+                }
+            }
+        }
+        if !any_v {
+            pmin = [centroid[0] - rad, centroid[1] - rad, centroid[2] - rad];
+            pmax = [centroid[0] + rad, centroid[1] + rad, centroid[2] + rad];
+        }
+        portal_bounds.push((pmin, pmax));
+        portals_json.push(json!({
+            "index": pi,
+            "bsp_index": bsp_idx,
+            "cluster_a": cluster_a,
+            "cluster_b": cluster_b,
+            "plane_index": pt.i32(4),
+            "centroid": centroid,
+            "bounding_radius": rad,
+            "flags": flags,
+            "bounds_min": pmin,
+            "bounds_max": pmax,
+        }));
+    }
+
     let mut surface_cluster = vec![-1i32; surface_count];
     let mut multi_cluster_surfaces = 0usize;
     let mut clusters_json = Vec::with_capacity(clusters_blk.count);
@@ -231,7 +313,20 @@ fn build_clusters_json(
     for (ci, c) in clusters_blk.iter().enumerate() {
         let portals: Vec<u16> = c.block(0x5C, 2).iter().map(|p| p.u16(0)).collect();
         let subs = c.block(0x34, 36);
+        let mut bmin = [f32::INFINITY; 3];
+        let mut bmax = [f32::NEG_INFINITY; 3];
+        let mut has_bounds = false;
         for sub in subs.iter() {
+            let [x0, x1, y0, y1, z0, z1] = [sub.f32(0), sub.f32(4), sub.f32(8), sub.f32(12), sub.f32(16), sub.f32(20)];
+            if [x0, x1, y0, y1, z0, z1].iter().all(|v| v.is_finite()) {
+                has_bounds = true;
+                bmin[0] = bmin[0].min(x0.min(x1));
+                bmin[1] = bmin[1].min(y0.min(y1));
+                bmin[2] = bmin[2].min(z0.min(z1));
+                bmax[0] = bmax[0].max(x0.max(x1));
+                bmax[1] = bmax[1].max(y0.max(y1));
+                bmax[2] = bmax[2].max(z0.max(z1));
+            }
             for si in sub.block(0x18, 4).iter() {
                 let s = si.i32(0);
                 if let Some(slot) = usize::try_from(s).ok().and_then(|u| surface_cluster.get_mut(u)) {
@@ -243,12 +338,36 @@ fn build_clusters_json(
                 }
             }
         }
-        clusters_json.push(json!({
+        if !has_bounds {
+            for &pi in &portals {
+                if let Some(&(pmin, pmax)) = portal_bounds.get(pi as usize) {
+                    has_bounds = true;
+                    for k in 0..3 {
+                        bmin[k] = bmin[k].min(pmin[k]);
+                        bmax[k] = bmax[k].max(pmax[k]);
+                    }
+                }
+            }
+        }
+        let bg_sound = usize::try_from(c.i16(4)).ok().and_then(|i| bg_pal.get(i).cloned()).flatten();
+        let senv = usize::try_from(c.i16(6)).ok().and_then(|i| env_pal.get(i).cloned()).flatten();
+        let wx = usize::try_from(c.i16(8)).ok().and_then(|i| wx_pal.get(i).cloned()).flatten();
+        let mut cj = json!({
+            "index": ci,
+            "bsp_index": bsp_idx,
             "sky": c.i16(0),
             "fog": c.i16(2),
             "portals": portals,
             "subclusters": subs.count,
-        }));
+            "background_sound": bg_sound,
+            "sound_environment": senv,
+            "weather": wx,
+        });
+        if has_bounds {
+            cj["bounds_min"] = json!(bmin);
+            cj["bounds_max"] = json!(bmax);
+        }
+        clusters_json.push(cj);
     }
 
     let mut visibility: Vec<Vec<usize>> = Vec::new();
@@ -294,12 +413,14 @@ fn build_clusters_json(
 
     let stem = format!("bsp_{bsp_idx}");
     json!({
+        "bsp_index": bsp_idx,
         "bsp": stem,
         "gltf": format!("{stem}.gltf"),
         "sky_count": sky_paths.len(),
         "skies": sky_paths,
         "cluster_count": clusters_blk.count,
         "clusters": clusters_json,
+        "portals": portals_json,
         "surface_count": surface_cluster.len(),
         "surface_cluster": surface_cluster,
         "multi_cluster_surfaces": multi_cluster_surfaces,
@@ -465,7 +586,18 @@ fn stage_lens_flare(
     }))
 }
 
-/// Extract static `ligh` (with `lens_flare` + `pulse` + `direction`) and `lsnd`
+/// VFX socket attachment extracted from a Halo 1 object (`effe`, `part`, `pctl`, `cont`, `mgs2`).
+#[derive(Clone)]
+struct H1VfxAttach {
+    group: String,
+    tag_path: String,
+    marker: String,
+    bitmaps: Vec<String>,
+    transforms: Vec<([f32; 3], [f32; 3])>,
+    suggested_niagara: String,
+}
+
+/// Extract `ligh` (`lens_flare` + `pulse` + `direction`), `lsnd`, and VFX
 /// attachments on a Halo 1 object (`obje + 0x140`, stride `0x48`: attachment
 /// TagRef at `+0x00`, marker ASCII[32] at `+0x10`, primary_scale u16 at `+0x30`).
 fn h1_object_attachments(
@@ -475,7 +607,7 @@ fn h1_object_attachments(
     dir: &Path,
     shaders: &mut ShaderTable,
     notes: &mut Vec<String>,
-) -> (Vec<Value>, Vec<Value>) {
+) -> (Vec<Value>, Vec<Value>, Vec<H1VfxAttach>) {
     struct RawLightAttach {
         tag_path: String,
         marker: String,
@@ -495,10 +627,11 @@ fn h1_object_attachments(
     }
     let mut raw_lights = Vec::new();
     let mut sounds = Vec::new();
+    let mut vfx = Vec::new();
     let clean_f = |v: f32| if v.is_finite() { v } else { 0.0 };
     {
         let map = &cache.map;
-        let Some((_, obj)) = map.tag(obj_datum) else { return (Vec::new(), Vec::new()) };
+        let Some((_, obj)) = map.tag(obj_datum) else { return (Vec::new(), Vec::new(), Vec::new()) };
         let ligh_g = Group::new(b"ligh");
         let lsnd_g = Group::new(b"lsnd");
         let lens_g = Group::new(b"lens");
@@ -585,6 +718,35 @@ fn h1_object_attachments(
                         }));
                     }
                 }
+            } else {
+                let gname = r.group.name();
+                if matches!(gname.as_str(), "effe" | "part" | "pctl" | "cont" | "mgs2") {
+                    let desc = if gname == "effe" {
+                        crate::h1::effect::parse_effect(map, r.datum)
+                    } else {
+                        crate::h1::effect::parse_emitter(map, r.datum)
+                    };
+                    if let Some(d) = desc {
+                        vfx.push(H1VfxAttach {
+                            group: d.group,
+                            tag_path: d.tag_path,
+                            marker,
+                            bitmaps: d.bitmaps,
+                            transforms,
+                            suggested_niagara: d.suggested_niagara,
+                        });
+                    } else if let Some(se) = map.entry(r.datum) {
+                        let suggested = crate::reach::effect::suggest_niagara_template(&gname, &se.name).to_string();
+                        vfx.push(H1VfxAttach {
+                            group: gname,
+                            tag_path: se.name.clone(),
+                            marker,
+                            bitmaps: Vec::new(),
+                            transforms,
+                            suggested_niagara: suggested,
+                        });
+                    }
+                }
             }
         }
     }
@@ -619,7 +781,85 @@ fn h1_object_attachments(
             lights.push(l);
         }
     }
-    (lights, sounds)
+    (lights, sounds, vfx)
+}
+
+/// Extract Halo 1 `detail_object_data` (`sbsp + 0x1CC`, stride `0x34`) from one BSP.
+fn extract_h1_detail_object_data(sbsp: Struct<'_>, bsp_idx: usize) -> Option<Value> {
+    const MAX_DOBC_CELLS: usize = 4096;
+    const MAX_DOBC_INSTANCES: usize = 32768;
+    let dod = sbsp.block(0x1CC, 0x34).get(0)?;
+    let cells_blk = dod.block(0x00, 0x20);
+    let inst_blk = dod.block(0x0C, 0x06);
+    let cnt_blk = dod.block(0x18, 0x02);
+    if cells_blk.count == 0 && inst_blk.count == 0 {
+        return None;
+    }
+    let cells: Vec<Value> = cells_blk
+        .iter()
+        .take(MAX_DOBC_CELLS)
+        .map(|c| {
+            let zv = c.vec3(0x14);
+            let zvec = if zv.iter().all(|v| v.is_finite()) { zv } else { [0.0, 0.0, 1.0] };
+            json!({
+                "cell": [c.i16(0x00), c.i16(0x02), c.i16(0x04)],
+                "offset_z": c.i16(0x06),
+                "valid_layers": c.u32(0x08),
+                "start_index": c.u32(0x0C),
+                "count_index": c.u32(0x10),
+                "z_reference": zvec,
+            })
+        })
+        .collect();
+    let instances_sample: Vec<Value> = inst_blk
+        .iter()
+        .take(MAX_DOBC_INSTANCES.min(2048))
+        .map(|it| {
+            json!({
+                "pos_i8": [it.u8(0x00) as i8, it.u8(0x01) as i8, it.u8(0x02) as i8],
+                "data": it.u8(0x03),
+                "color": it.u16(0x04),
+            })
+        })
+        .collect();
+    Some(json!({
+        "bsp_index": bsp_idx,
+        "cell_count": cells_blk.count,
+        "instance_count": inst_blk.count,
+        "count_entry_count": cnt_blk.count,
+        "cells": cells,
+        "instances": instances_sample,
+    }))
+}
+
+/// Extract Halo 1 `scnr + 0x3C0` (`dobc` palette) and `sbsp + 0x1CC` detail object cells.
+fn extract_h1_detail_objects(map: &CacheFile, sbsp_roots: &[(usize, usize, u32, u32)]) -> Option<Value> {
+    let (_, scnr) = map.scenario().ok()?;
+    let palette: Vec<Value> = scnr
+        .block(0x3C0, 0x30)
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| {
+            let r = e.tagref(0x00)?;
+            let name = map.entry(r.datum).map(|te| te.name.clone()).unwrap_or_default();
+            (!name.is_empty()).then(|| json!({ "index": i, "tag_path": name, "datum": r.datum }))
+        })
+        .collect();
+    let mut bsp_data = Vec::new();
+    for &(bsp_idx, bsp_off, bsp_va, root_va) in sbsp_roots {
+        if let Some(sbsp) = map.bsp_struct(bsp_va, bsp_off, root_va) {
+            if let Some(d) = extract_h1_detail_object_data(sbsp, bsp_idx) {
+                bsp_data.push(d);
+            }
+        }
+    }
+    if palette.is_empty() && bsp_data.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "palette": palette,
+        "bsps": bsp_data,
+    }))
 }
 
 /// Build `starting_equipment.json` matching `tools/level/ce_starting_equipment.py`
@@ -759,6 +999,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut shaders = ShaderTable::default();
     let mut notes = Vec::new();
     let mut staged_bsps = Vec::with_capacity(bsp_entries.len());
+    let mut sbsp_roots: Vec<(usize, usize, u32, u32)> = Vec::with_capacity(bsp_entries.len());
     for (bsp_idx, &(bsp_off, _bsp_sz, bsp_va, ref sbsp_name)) in bsp_entries.iter().enumerate() {
         if bsp_off.checked_add(0x18).is_none_or(|e| e > cache.map.data.len()) {
             return Err(Error::Format(format!("Halo 1 sbsp header at {bsp_off:#x} out of bounds")));
@@ -773,6 +1014,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             return Err(Error::Format(format!("Halo 1 sbsp at {bsp_off:#x} missing 'psbs' signature")));
         }
         let root_va = hdr.u32(0x00);
+        sbsp_roots.push((bsp_idx, bsp_off, bsp_va, root_va));
         let sbsp = cache
             .map
             .bsp_struct(bsp_va, bsp_off, root_va)
@@ -796,8 +1038,9 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut entries: Vec<Value> = Vec::new();
     let mut staged_models: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut staged_collisions: BTreeMap<u32, Option<String>> = BTreeMap::new();
-    let mut staged_attachments: BTreeMap<u32, (Vec<Value>, Vec<Value>)> = BTreeMap::new();
+    let mut staged_attachments: BTreeMap<u32, (Vec<Value>, Vec<Value>, Vec<H1VfxAttach>)> = BTreeMap::new();
     let mut staged_antrs: BTreeMap<u32, Option<Value>> = BTreeMap::new();
+    let mut placed_vfx: Vec<Value> = Vec::new();
     let mut model_manifest: Vec<Value> = Vec::new();
     let mut indoor_fog_val: Option<Value> = None;
 
@@ -932,7 +1175,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 let fog = build_fog_json(&cache.map, sbsp, indoor_fog_val.take());
                 write_json(&dir.join("fog.json"), &fog)?;
             }
-            let clusters_doc = build_clusters_json(bsp_idx, sbsp, &sky_paths, &staged_bsp.prim_surfaces);
+            let clusters_doc = build_clusters_json(&cache.map, bsp_idx, sbsp, &sky_paths, &staged_bsp.prim_surfaces);
             write_json(&dir.join("bsp").join(format!("clusters_{bsp_idx}.json")), &clusters_doc)?;
         }
     }
@@ -945,6 +1188,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         kind: &'static str,
         tag_class: &'static str,
         asset: String,
+        object_name: Option<String>,
+        device: Option<(i16, i16, Option<String>, Option<String>, u32)>,
         obj_datum: u32,
         mod_datum: Option<u32>,
         antr_datum: Option<u32>,
@@ -953,8 +1198,30 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         pos: [f32; 3],
         rot: [f32; 3],
     }
-    let placed_objs: Vec<PlacedObj> = {
+    let (scnr_object_names, scnr_device_groups, placed_objs): (Vec<Value>, Vec<Value>, Vec<PlacedObj>) = {
         let (_, scnr) = cache.map.scenario()?;
+        let obj_names: Vec<Value> = scnr
+            .block(0x204, 0x24)
+            .iter()
+            .map(|o| {
+                json!({
+                    "name": o.slice(0x00, 32).map(cstr_lossy).unwrap_or_default(),
+                    "object_type": o.i16(0x20),
+                    "placement_index": o.i16(0x22),
+                })
+            })
+            .collect();
+        let dev_groups: Vec<Value> = scnr
+            .block(0x288, 0x34)
+            .iter()
+            .map(|g| {
+                json!({
+                    "name": g.slice(0x00, 32).map(cstr_lossy).unwrap_or_default(),
+                    "initial_value": clean_f(g.f32(0x20)),
+                    "flags": g.u32(0x24),
+                })
+            })
+            .collect();
         let antr_g = Group::new(b"antr");
         let mut out = Vec::new();
         for (inst_off, pal_off, stride, kind, tc) in [
@@ -985,10 +1252,38 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             for inst in scnr.block(inst_off, stride).iter() {
                 let Ok(idx) = usize::try_from(inst.i16(0x00)) else { continue };
                 let Some(Some((name, obj_d, mod_d, antr_d, origin_offset, change_colors))) = pal.get(idx).cloned() else { continue };
+                let name_idx = inst.i16(0x02);
+                let object_name = usize::try_from(name_idx)
+                    .ok()
+                    .and_then(|i| obj_names.get(i))
+                    .and_then(|v| v["name"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let device = if matches!(tc, "mach" | "ctrl" | "lifi") {
+                    let pg = inst.i16(0x30);
+                    let posg = inst.i16(0x32);
+                    let pg_name = usize::try_from(pg)
+                        .ok()
+                        .and_then(|i| dev_groups.get(i))
+                        .and_then(|v| v["name"].as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let posg_name = usize::try_from(posg)
+                        .ok()
+                        .and_then(|i| dev_groups.get(i))
+                        .and_then(|v| v["name"].as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    Some((pg, posg, pg_name, posg_name, inst.u32(0x34)))
+                } else {
+                    None
+                };
                 out.push(PlacedObj {
                     kind,
                     tag_class: tc,
                     asset: name,
+                    object_name,
+                    device,
                     obj_datum: obj_d,
                     mod_datum: mod_d,
                     antr_datum: antr_d,
@@ -999,7 +1294,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 });
             }
         }
-        out
+        (obj_names, dev_groups, out)
     };
     for obj in placed_objs {
         let model_rel = if obj.kind != "sound_scenery" {
@@ -1041,13 +1336,34 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         } else {
             None
         };
-        let (lights, sounds) = if let Some(cached) = staged_attachments.get(&obj.obj_datum) {
+        let (lights, sounds, vfx_atts) = if let Some(cached) = staged_attachments.get(&obj.obj_datum) {
             cached.clone()
         } else {
             let res = h1_object_attachments(cache, obj.obj_datum, obj.mod_datum, dir, &mut shaders, &mut notes);
             staged_attachments.insert(obj.obj_datum, res.clone());
             res
         };
+        for att in &vfx_atts {
+            if !crate::h4::stage::is_static_world_vfx_socket(obj.tag_class, &att.tag_path) {
+                continue;
+            }
+            for &(offset, _) in &att.transforms {
+                let wpos = crate::h1::cinematic::halo_offset_to_world(obj.pos, obj.rot, offset);
+                placed_vfx.push(json!({
+                    "id": format!("placed_{}_{}_{}", obj.tag_class, placed_vfx.len(), sanitize(&att.tag_path)),
+                    "tag_class": att.group,
+                    "tag_path": att.tag_path,
+                    "source_name": att.tag_path,
+                    "marker": att.marker,
+                    "suggested_niagara": att.suggested_niagara,
+                    "pos": wpos,
+                    "rotation_deg": crate::h4::stage::halo_euler_to_ue_frotator(obj.rot),
+                    "scale_hint": 1.0,
+                    "bitmaps": att.bitmaps,
+                    "world_placed": true,
+                }));
+            }
+        }
         let antr_info = decode_antr_summary(&cache.map, obj.antr_datum, &mut notes);
         let mut entry = json!({
             "kind": obj.kind,
@@ -1061,6 +1377,19 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             "scale": 1.0,
             "game_types": ["AllGames"],
         });
+        if let Some(ref oname) = obj.object_name {
+            entry["object_name"] = json!(oname);
+        }
+        if let Some((pg, posg, ref pg_name, ref posg_name, dflags)) = obj.device {
+            let mut h1d = json!({
+                "power_group": pg,
+                "position_group": posg,
+                "device_flags": dflags,
+            });
+            if let Some(s) = pg_name { h1d["power_group_name"] = json!(s); }
+            if let Some(s) = posg_name { h1d["position_group_name"] = json!(s); }
+            entry["h1_device"] = h1d;
+        }
         if let Some(ag) = antr_info {
             entry["animation_graph"] = ag;
         }
@@ -1087,8 +1416,11 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
 
     // Vehicles (`scnr + 0x240`, elem `0x78`; palette `+0x24C`, elem `0x30`),
     // player starts (`+0x354`, `0x34`), netgame flags (`+0x378`, `0x94`),
-    // netgame equipment (`+0x384`, `0x90`), and `starting_equipment.json`.
-    let (vehicles, player_starts, netgame_flags, netgame_equipment, starting_eq_doc) = {
+    // netgame equipment (`+0x384`, `0x90`), object names (`+0x204`, `0x24`),
+    // device groups (`+0x288`, `0x34`), starting profiles (`+0x348`, `0x68`),
+    // `starting_profiles` (`+0x348`, `0x68`), `trigger_volumes` (`+0x360`, `0x60`),
+    // `bsp_switch_trigger_volumes` (`+0x39C`, `0x08`), and `starting_equipment.json`.
+    let (vehicles, player_starts, netgame_flags, netgame_equipment, starting_eq_doc, starting_profiles, trigger_volumes, bsp_switches) = {
         let (_, scnr) = cache.map.scenario()?;
         let antr_g = Group::new(b"antr");
 
@@ -1201,9 +1533,72 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             })
             .collect();
 
-        let se_doc = build_starting_equipment_json(&cache.map, scnr);
-        (vehs, ps, nf, ne, se_doc)
+        // `player_starting_profiles` (`scnr + 0x348`, stride `0x68`):
+        // `name[32]` @ `+0x00`, `health_mod` @ `+0x20`, `shield_mod` @ `+0x24`,
+        // `primary` (`TagRef +0x28`, `loaded +0x38`, `total +0x3A`),
+        // `secondary` (`TagRef +0x3C`, `loaded +0x4C`, `total +0x4E`),
+        // `frag_grenades` @ `+0x50`, `plasma_grenades` @ `+0x51`.
+        let starting_profiles: Vec<Value> = scnr
+            .block(0x348, 0x68)
+            .iter()
+            .map(|p| {
+                let name = p.slice(0x00, 32).map(cstr_lossy).unwrap_or_default();
+                let prim = p
+                    .tagref(0x28)
+                    .and_then(|r| cache.map.entry(r.datum))
+                    .map(|e| e.name.clone());
+                let sec = p
+                    .tagref(0x3C)
+                    .and_then(|r| cache.map.entry(r.datum))
+                    .map(|e| e.name.clone());
+                json!({
+                    "name": name,
+                    "starting_health_modifier": clean_f(p.f32(0x20)),
+                    "starting_shield_modifier": clean_f(p.f32(0x24)),
+                    "primary_weapon": prim,
+                    "primary_rounds_loaded": p.i16(0x38),
+                    "primary_rounds_total": p.i16(0x3A),
+                    "secondary_weapon": sec,
+                    "secondary_rounds_loaded": p.i16(0x4C),
+                    "secondary_rounds_total": p.i16(0x4E),
+                    "frag_grenades": p.u8(0x50),
+                    "plasma_grenades": p.u8(0x51),
+                })
+            })
+            .collect();
+
+        // `trigger_volumes` (`scnr + 0x360`, stride `0x60`).
+        let trigger_volumes: Vec<Value> = scnr
+            .block(0x360, 0x60)
+            .iter()
+            .map(|v| {
+                json!({
+                    "type": v.i16(0x00),
+                    "name": v.slice(0x04, 32).map(cstr_lossy).unwrap_or_default(),
+                    "forward": clean_vec3(v.vec3(0x30), [1.0, 0.0, 0.0]),
+                    "up": clean_vec3(v.vec3(0x3C), [0.0, 0.0, 1.0]),
+                    "pos": clean_vec3(v.vec3(0x48), [0.0, 0.0, 0.0]),
+                    "extents": clean_vec3(v.vec3(0x54), [0.0, 0.0, 0.0]),
+                })
+            })
+            .collect();
+
+        // `bsp_switch_trigger_volumes` (`scnr + 0x39C`, stride `0x08`:
+        // `trigger_volume i16 +0x00`, `source_bsp i16 +0x02`, `dest_bsp i16 +0x04`).
+        let bsp_switches: Vec<(i16, i16, i16)> = scnr
+            .block(0x39C, 0x08)
+            .iter()
+            .map(|s| (s.i16(0x00), s.i16(0x02), s.i16(0x04)))
+            .collect();
+
+        let mut se_doc = build_starting_equipment_json(&cache.map, scnr);
+        if !starting_profiles.is_empty() {
+            se_doc["starting_profiles"] = json!(starting_profiles);
+        }
+        (vehs, ps, nf, ne, se_doc, starting_profiles, trigger_volumes, bsp_switches)
     };
+    let object_names = scnr_object_names;
+    let device_groups = scnr_device_groups;
 
     if !vehicles.is_empty() {
         *summary.placements.entry("vehicle".into()).or_insert(0) += vehicles.len();
@@ -1297,12 +1692,26 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     // so `gen_ce_level.py` reads the complete `starting_equipment.json` with `matg` globals).
     write_json(&dir.join("starting_equipment.json"), &starting_eq_doc)?;
 
-    let placement = json!({
+    for d in crate::h1::effect::collect_vfx_descriptors(&cache.map) {
+        placed_vfx.push(json!(d));
+    }
+    let detail_objects = extract_h1_detail_objects(&cache.map, &sbsp_roots);
+    let mut placement = json!({
         "entries": entries,
         "player_starts": player_starts,
         "netgame_flags": netgame_flags,
         "decals": decals,
+        "object_names": object_names,
+        "device_groups": device_groups,
+        "starting_profiles": starting_profiles,
+        "trigger_volumes": trigger_volumes,
     });
+    if !placed_vfx.is_empty() {
+        placement["vfx_descriptors"] = json!(placed_vfx);
+    }
+    if let Some(dobc) = detail_objects {
+        placement["detail_objects"] = dobc;
+    }
     write_json(&dir.join("placement.json"), &placement)?;
 
     let sound_manifest = crate::h1::sound::extract_manifest(&cache.map);
@@ -1371,13 +1780,19 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 })
             })
             .collect();
-        Some((sets, 0usize, Vec::new()))
+        let seams = crate::ir::legacy::build_bsp_switch_seams(
+            &bsp_switches,
+            &trigger_volumes,
+            manifest_bsps.len(),
+        );
+        Some((sets, 0usize, seams))
     } else {
         None
     };
     let (zone_sets, world_bounds) =
         crate::ir::legacy::build_zone_sets_and_world_bounds(&manifest_bsps, decoded_sets);
-    let manifest = json!({
+    let vfx_hints = crate::h1::effect::collect_vfx_hints(&cache.map);
+    let mut manifest = json!({
         "generator": concat!("mjolnir cache stage (blam-cache ", env!("CARGO_PKG_VERSION"), ")"),
         "source": if cache.map.header.is_mcc { "halo1_mcc" } else { "halo1_classic" },
         "game": "halo1",
@@ -1405,6 +1820,9 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         },
         "notes": summary.notes,
     });
+    if !vfx_hints.is_empty() {
+        manifest["vfx_emitters"] = json!(vfx_hints);
+    }
     write_json(&dir.join("manifest.json"), &manifest)?;
     crate::ir::legacy::write_wave3_sidecars(
         dir,
@@ -1436,6 +1854,56 @@ mod tests {
             r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
         ];
         assert!(out[0].abs() < 1e-6 && (out[1] - 1.0).abs() < 1e-6 && out[2].abs() < 1e-6, "{out:?}");
+    }
+
+    #[test]
+    fn extract_h1_detail_object_data_reads_cells_and_instances() {
+        // Synthetic H1 sbsp with detail_object_data @ +0x1CC:
+        //   VA base = 0x1000, sbsp root at file offset 0x0.
+        //   0x200: detail_object_data (0x34 B):
+        //     +0x00 cells (1 @ VA 0x1240 -> 0x240)
+        //     +0x0C instances (1 @ VA 0x1260 -> 0x260)
+        //     +0x18 counts (1 @ VA 0x1268 -> 0x268)
+        let mut buf = vec![0u8; 0x280];
+        let w_u32 = |b: &mut [u8], o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let w_i16 = |b: &mut [u8], o: usize, v: i16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let w_u16 = |b: &mut [u8], o: usize, v: u16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let w_f32 = |b: &mut [u8], o: usize, v: f32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        w_u32(&mut buf, 0x1CC, 1);
+        w_u32(&mut buf, 0x1D0, 0x1200);
+        w_u32(&mut buf, 0x200, 1);
+        w_u32(&mut buf, 0x204, 0x1240);
+        w_u32(&mut buf, 0x20C, 1);
+        w_u32(&mut buf, 0x210, 0x1260);
+        w_u32(&mut buf, 0x218, 1);
+        w_u32(&mut buf, 0x21C, 0x1268);
+        w_i16(&mut buf, 0x240, 3);
+        w_i16(&mut buf, 0x242, -2);
+        w_i16(&mut buf, 0x244, 1);
+        w_i16(&mut buf, 0x246, 4);
+        w_u32(&mut buf, 0x248, 0x5);
+        w_u32(&mut buf, 0x24C, 0);
+        w_u32(&mut buf, 0x250, 1);
+        w_f32(&mut buf, 0x254, 0.0);
+        w_f32(&mut buf, 0x258, 0.0);
+        w_f32(&mut buf, 0x25C, 1.0);
+        buf[0x260] = 12u8;
+        buf[0x261] = (-5i8) as u8;
+        buf[0x262] = 2u8;
+        buf[0x263] = 1u8;
+        w_u16(&mut buf, 0x264, 0x7FFF);
+        w_i16(&mut buf, 0x268, 1);
+
+        let sbsp = Struct { data: &buf, base_va: 0x1000, base_offset: 0, at: 0 };
+        let val = extract_h1_detail_object_data(sbsp, 2).expect("dobc data");
+        assert_eq!(val["bsp_index"], 2);
+        assert_eq!(val["cell_count"], 1);
+        assert_eq!(val["instance_count"], 1);
+        assert_eq!(val["count_entry_count"], 1);
+        assert_eq!(val["cells"][0]["cell"], json!([3, -2, 1]));
+        assert_eq!(val["cells"][0]["valid_layers"], 5);
+        assert_eq!(val["instances"][0]["pos_i8"], json!([12, -5, 2]));
+        assert_eq!(val["instances"][0]["color"], 0x7FFF);
     }
 
     /// Regression test on live MCC `bloodgulch.map` (skipped cleanly when MCC is absent):
@@ -1527,6 +1995,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(clusters["cluster_count"].as_u64(), Some(30));
+        assert!(clusters["clusters"][0]["bounds_min"].as_array().unwrap().len() == 3);
+        assert!(clusters["clusters"][0]["bounds_max"].as_array().unwrap().len() == 3);
+        assert_eq!(clusters["portals"].as_array().unwrap().len(), 74);
+        assert!(clusters["portals"][0]["bounds_min"].as_array().unwrap().len() == 3);
         let c_prims = clusters["primitives"].as_array().unwrap();
         let g_prims = bsp_gltf["meshes"][0]["primitives"].as_array().unwrap();
         assert_eq!(c_prims.len(), g_prims.len());

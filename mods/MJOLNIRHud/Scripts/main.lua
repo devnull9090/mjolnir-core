@@ -80,6 +80,8 @@ local PlayerRoster = Roster.new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. 
 local MedalBook = Medals.new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
     package and package.loadlib, Log)
 Relay.isMedal = MedalBook.known
+local SoftKillBanner = dofile(MOD_DIR .. "\\Scripts\\soft_kill.lua").new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
+    package and package.loadlib, Log)
 
 --- The match log must never break the HUD: a failure in it is logged, and
 --- the feed, the board and the end of the match go on.
@@ -2095,6 +2097,7 @@ local function endMatch()
     if Feed and Feed:IsValid() then setVisible(Feed, false) end
     if Board and Board:IsValid() then setVisible(Board, false) end
     if Match then Markers.hide(Match) end
+    SoftKillBanner.hide()
     Match, Feed, Board = nil, nil, nil
     Queue = {}
     -- The bots heard belong to the match that ended: kept, a client put them
@@ -2293,6 +2296,7 @@ local function tick()
     pcall(findBipeds)
     Steps.mark("bipeds")
     if Markers.tick(Match, now(), pc, HudHidden, LOCAL_PLAYER, code) then boardDirty = true end
+    if SoftKillBanner and SoftKillBanner.tick then pcall(SoftKillBanner.tick, pc, HudHidden) end
     Steps.mark("markers")
     -- The host finds its fireteam's controllers once, then as they come; a
     -- few seconds in, off the tick that makes the widgets. Its bots start on a

@@ -644,10 +644,10 @@ mod tests {
         assert!(!h1::bitmap::is_supported_format(99));
 
         // Halo 2
-        for f in [0u16, 1, 2, 3, 6, 8, 9, 10, 11, 14, 15, 16, 22, 23] {
+        for f in [0u16, 1, 2, 3, 6, 8, 9, 10, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23] {
             assert!(h2::bitmap::is_supported_format(f), "h2 format {f} should be supported");
         }
-        assert!(!h2::bitmap::is_supported_format(17));
+        assert!(!h2::bitmap::is_supported_format(18));
         assert!(!h2::bitmap::is_supported_format(99));
 
         // Halo 3 DXGI

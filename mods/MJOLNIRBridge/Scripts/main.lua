@@ -96,7 +96,7 @@ end)()
 -- status heartbeat at about a second.
 local POLL_MS = Pipe and 25 or 100
 local SECOND = math.floor(1000 / POLL_MS)
-local FILE_EVERY = math.floor(100 / POLL_MS)
+local FILE_EVERY = math.floor((Pipe and 1000 or 100) / POLL_MS)
 
 --------------------------------------------------------------------------------
 -- Wire format
@@ -368,7 +368,17 @@ local function statusText()
     }, "\n")
 end
 
-local function writeStatus()
+local lastStatusWrite, lastStatusKey = 0, nil
+local function writeStatus(force)
+    local nowSec = os.time()
+    local key = table.concat({
+        served, state.controller, state.world, state.pawn, Pipe and Pipe.name or "none",
+    }, "|")
+    if not force and lastStatusKey == key and nowSec - lastStatusWrite < 5 then
+        return
+    end
+    lastStatusKey = key
+    lastStatusWrite = nowSec
     writeMessage(STATUS, { { "id", served } }, statusText())
 end
 
@@ -462,7 +472,7 @@ end
 
 local function start()
     adoptExistingRequest()
-    writeStatus()
+    writeStatus(true)
 
     LoopAsync(POLL_MS, function()
         polls = polls + 1

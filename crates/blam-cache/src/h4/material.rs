@@ -44,6 +44,14 @@ pub struct MaterialInfo {
     pub textures: Vec<MaterialTexture>,
     pub float_constants: Vec<[f32; 4]>,
     pub int_constant_count: usize,
+    /// Render blend enum at `mat + 0x3C` (`0` = opaque, `1` = additive, `2` = multiply, `3` = alpha blend).
+    pub alpha_blend_mode: u8,
+}
+
+fn read_alpha_blend_mode(map: &CacheFile, root: usize) -> u8 {
+    root.checked_add(0x3C)
+        .and_then(|o| map.data.get(o).copied())
+        .unwrap_or(0)
 }
 
 /// Aggregate material inventory across a Gen 4 cache.
@@ -115,6 +123,7 @@ pub fn parse_material(map: &CacheFile, datum: u32) -> Option<MaterialInfo> {
         textures,
         float_constants,
         int_constant_count,
+        alpha_blend_mode: read_alpha_blend_mode(map, root),
     })
 }
 
@@ -208,6 +217,7 @@ pub struct Gen4MaterialDetail {
     pub scalar_constants: Vec<f32>,
     pub uv_scroll: [f32; 2],
     pub lightmap_uv_scale_offset: [f32; 4],
+    pub alpha_blend_mode: u8,
 }
 
 fn clean_f32(v: f32, fallback: f32) -> f32 {
@@ -676,6 +686,7 @@ pub fn parse_gen4_material_detail(
         scalar_constants,
         uv_scroll,
         lightmap_uv_scale_offset: clean_uv_xform(lightmap_uv_scale_offset),
+        alpha_blend_mode: read_alpha_blend_mode(map, root),
     })
 }
 
@@ -1012,6 +1023,7 @@ mod tests {
             scalar_constants: vec![0.094, 0.094, 0.094, 1.0, 0.094, 0.797, 1.0, 500.0],
             uv_scroll: [0.0, 0.0],
             lightmap_uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+            alpha_blend_mode: 0,
         };
         let (rgb, inten) = extract_self_illum_color_and_intensity(&detail).expect("cyan selfillum");
         assert!((rgb[0] - 0.094).abs() < 1e-4 && (rgb[1] - 0.797).abs() < 1e-4 && (rgb[2] - 1.0).abs() < 1e-4);
@@ -1029,6 +1041,7 @@ mod tests {
             scalar_constants: scalars,
             uv_scroll: [0.0, 0.0],
             lightmap_uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+            alpha_blend_mode: 0,
         };
 
         let blk = extract_albedo_tint(&mk(
@@ -1138,5 +1151,31 @@ mod tests {
         assert!(mats_slot_names("srf_pbr_glass").contains(&"detail_map"));
         assert!(mats_slot_names("srf_ca_shield").contains(&"overlay_map"));
         assert!(mats_slot_names("srf_blinn_selfillum").contains(&"emissive_map"));
+    }
+
+    #[test]
+    fn optional_live_gen4_valhalla_mat_alpha_blend_modes() {
+        let p = std::path::Path::new(
+            r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\halo4\maps\z11_valhalla.map",
+        );
+        if !p.exists() {
+            return;
+        }
+        let cache = CacheFile::open(p).expect("open z11_valhalla");
+        let decal = cache
+            .tags_of(Group::new(b"mat "))
+            .find(|t| t.name.ends_with("valhalla_crash_decal_01"))
+            .expect("valhalla_crash_decal_01");
+        let dinfo = parse_material(&cache, decal.datum).expect("decal info");
+        assert_eq!(dinfo.alpha_blend_mode, 3, "Pelican crash decal must be AlphaBlend (3)");
+        let ddet = parse_gen4_material_detail(&cache, decal.datum, [1.0, 1.0, 0.0, 0.0]).expect("decal detail");
+        assert_eq!(ddet.alpha_blend_mode, 3);
+
+        let terrain = cache
+            .tags_of(Group::new(b"mat "))
+            .find(|t| t.name.ends_with("valhalla_terrain"))
+            .expect("valhalla_terrain");
+        let tinfo = parse_material(&cache, terrain.datum).expect("terrain info");
+        assert_eq!(tinfo.alpha_blend_mode, 0, "valhalla_terrain must be opaque (0)");
     }
 }

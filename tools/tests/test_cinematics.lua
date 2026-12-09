@@ -87,13 +87,24 @@ local mockPc = {
 }
 local mockWorld = { GetAddress = function() return 0x1234 end }
 
+local worldLookups = 0
 Cinematics.init({
     Current = { level = level },
-    getWorld = function() return mockWorld end,
+    getWorld = function()
+        worldLookups = worldLookups + 1
+        return mockWorld
+    end,
     getPlayerController = function() return mockPc end,
     getPawn = function() return mockPawn end,
     spawnCameraActor = function() return mockCamera end,
 })
+
+eq(Cinematics.tick(0.033), false, "idle tick returns false")
+local settled = worldLookups
+for _ = 1, 10 do
+    eq(Cinematics.tick(0.033), false, "repeated idle tick stays false")
+end
+eq(worldLookups, settled, "idle same-level ticks skip getWorld lookups")
 
 Cinematics.start(true)
 eq(Cinematics.state().active, true, "cinematic active")
@@ -104,7 +115,7 @@ eq(updates, 1, "instant shot moved camera actor")
 near(lastFov, 60.0, "cam_a FOV applied")
 
 assert(Cinematics.setShot("cam_b", 30), "30-tick (1.0s) blend to cam_b")
-Cinematics.tick(0.5)
+eq(Cinematics.tick(0.5), true, "active blend tick returns true")
 near(lastFov, 75.0, "halfway blend FOV")
 Cinematics.tick(0.5)
 near(lastFov, 90.0, "completed blend FOV")
@@ -115,6 +126,7 @@ Cinematics.tick(0.1)
 
 Cinematics.stop()
 eq(Cinematics.state().active, false, "cinematic stopped")
+eq(Cinematics.tick(0.033), false, "post-stop idle tick returns false")
 assert(blendedTargets[#blendedTargets] == mockPawn, "restored player pawn view target")
 
 print("test_cinematics.lua: all assertions passed")

@@ -95,7 +95,7 @@ pub(crate) fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     ]
 }
 
-fn nlerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+pub(crate) fn nlerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
     let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
     let b = if dot < 0.0 { b.map(|c| -c) } else { b };
     norm([0, 1, 2, 3].map(|k| a[k] + (b[k] - a[k]) * t))

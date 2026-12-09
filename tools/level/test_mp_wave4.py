@@ -69,7 +69,8 @@ class WaveMp4Tests(unittest.TestCase):
                     "max": [1.0, 1.01, 1.2],
                 }]}, f)
             subprocess.run([sys.executable, os.path.join(HERE, "split_breakable_glass.py"), gltf, sheets], check=True)
-            out = json.load(open(gltf, encoding="utf-8"))
+            with open(gltf, encoding="utf-8") as _fh:
+                out = json.load(_fh)
             prims = out["meshes"][0]["primitives"]
             self.assertEqual(len(prims), 2)
             kept_cnt = out["accessors"][prims[0]["indices"]]["count"]
@@ -140,11 +141,13 @@ class WaveMp4Tests(unittest.TestCase):
                 merge_ce_collision.main()
             finally:
                 sys.argv = old_argv
-            merged = json.load(open(out_path, encoding="utf-8"))
+            with open(out_path, encoding="utf-8") as _fh:
+                merged = json.load(_fh)
             self.assertEqual(merged["counts"]["surfaces"], 1, "Only non-door crate should merge")
             self.assertEqual(merged["materials"][0]["game_material"], "hard_metal_thick")
             # Inspect merged surface flags (bit 0 TWO_SIDED | bit 3 BREAKABLE = 9) and scaled vertices (max x == 2.0)
-            mb = open(os.path.join(td, "merged.bin"), "rb").read()
+            with open(os.path.join(td, "merged.bin"), "rb") as _fh:
+                mb = _fh.read()
             c_order = ["bsp3d_nodes", "planes", "leaves", "bsp2d_references", "bsp2d_nodes", "surfaces", "edges", "vertices"]
             sizes = [12, 16, 8, 8, 20, 12, 24, 16]
             off = 0

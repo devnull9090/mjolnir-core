@@ -149,6 +149,7 @@ local initZone = ZoneSets.init(level, {
 eq(initZone, 0, "init activates initial_zone_set 0")
 listEq(ZoneSets.state().activeBsps, { 0, 1 }, "initial active BSPs")
 listEq(loaded, { 0, 1 }, "init loads BSPs 0 and 1")
+listEq(unloaded, { 2 }, "init unloads inactive BSP 2")
 eq(#zoneChanges, 1, "init emits onZoneChange")
 
 -- Tick outside seam -> no transition.
@@ -163,7 +164,7 @@ eq(ZoneSets.state().activeZone, 1, "state activeZone updated to 1")
 listEq(ZoneSets.state().activeBsps, { 1, 2 }, "state activeBsps updated to {1, 2}")
 eq(ZoneSets.state().transitions, 1, "transition count is 1")
 eq(loaded[3], 2, "BSP 2 loaded")
-eq(unloaded[1], 0, "BSP 0 unloaded")
+eq(unloaded[2], 0, "BSP 0 unloaded")
 
 -- Jitter inside hysteresis -> stays in zone 1.
 playerPos = { X = 1000.0 + 7.8 * WU, Y = -500.0, Z = 100.0 + WU }
@@ -207,11 +208,166 @@ eq(foundCm.name, "cm_seam", "bounds_min_cm preferred in findSeam")
 local trCm = assert(ZoneSets.evaluateTransition(0, { 3048.0, 0.0, 0.0 }, cmGraph, { 0, 0, 0 }))
 eq(trCm.to_zone, 1, "bounds_min_cm preferred in evaluateTransition")
 
--- Cleanup unloads remaining active BSPs and resets state.
+-- Verify real FindAllOf("StaticMeshActor") + StaticMeshComponent.StaticMesh:GetFullName()
+-- visibility path (no setBspVisible mock), initial hiding of inactive BSPs, multi-mesh
+-- per BSP (`decor_meshes`), MJDecor actor-name fallback, and cleanup hiding.
+local function makeFakeActor(actorFull, meshFull)
+    local hidden = false
+    local act = {
+        hidden = hidden,
+        IsValid = function() return true end,
+        GetFullName = function() return actorFull end,
+        SetActorHiddenInGame = function(self, flag)
+            self.hidden = flag == true
+        end,
+    }
+    if meshFull then
+        act.StaticMeshComponent = {
+            IsValid = function() return true end,
+            StaticMesh = {
+                IsValid = function() return true end,
+                GetFullName = function() return meshFull end,
+            },
+        }
+    end
+    return act
+end
+
+local fakeActors = {
+    -- UE auto-generated actor name where only StaticMesh carries SM_b40_bsp0.
+    makeFakeActor(
+        "StaticMeshActor /Game/Levels/b40.b40:PersistentLevel.StaticMeshActor_1001",
+        "StaticMesh /Game/MJOLNIR/Levels/b40/SM_b40_bsp0.SM_b40_bsp0"
+    ),
+    -- Multi-mesh BSP 1: opaque static mesh + secondary water mesh via MJDecor actor fallback.
+    makeFakeActor(
+        "StaticMeshActor /Game/Levels/b40.b40:PersistentLevel.StaticMeshActor_1002",
+        "StaticMesh /Game/MJOLNIR/Levels/b40/SM_b40_bsp1.SM_b40_bsp1"
+    ),
+    makeFakeActor(
+        "StaticMeshActor /Game/Levels/b40.b40:PersistentLevel.MJDecor_b40_water_1",
+        nil
+    ),
+    -- Must NOT collide with "SM_b40_bsp1" substring prefix.
+    makeFakeActor(
+        "StaticMeshActor /Game/Levels/b40.b40:PersistentLevel.StaticMeshActor_1010",
+        "StaticMesh /Game/MJOLNIR/Levels/b40/SM_b40_bsp10.SM_b40_bsp10"
+    ),
+}
+local findAllCalls = 0
+local prevFindAllOf = _G.FindAllOf
+_G.FindAllOf = function(cls)
+    findAllCalls = findAllCalls + 1
+    if cls == "StaticMeshActor" then return fakeActors end
+    return {}
+end
+
+local decorGraph = {
+    units = "ue_cm",
+    bsps = {
+        { index = 0, decor_mesh = "SM_b40_bsp0", decor_meshes = { "SM_b40_bsp0" } },
+        { index = 1, decor_mesh = "SM_b40_bsp1", decor_meshes = { "SM_b40_bsp1", "b40_water_1" } },
+    },
+    zone_sets = {
+        { index = 0, name = "default", bsp_mask = 1, bsp_indices = { 0 } },
+        { index = 1, name = "bsp_1", bsp_mask = 2, bsp_indices = { 1 } },
+    },
+    initial_zone_set = 0,
+    seams = {},
+}
+-- Empty seams -> tick() must skip getPawn() completely, and getDecorActors() avoids FindAllOf().
+local pawnCalls = 0
+local okInitDecor = ZoneSets.init({ zone_sets = decorGraph }, {
+    Log = function() end,
+    getDecorActors = function() return fakeActors end,
+    getPawn = function() pawnCalls = pawnCalls + 1; return nil end,
+})
+eq(okInitDecor, 0, "init decorGraph")
+eq(ZoneSets.tick(), nil, "tick with 0 seams returns nil early")
+eq(pawnCalls, 0, "0-seam tick never queries player pawn")
+eq(findAllCalls, 0, "getDecorActors path avoids FindAllOf")
+eq(fakeActors[1].hidden, false, "initial BSP 0 shown at init")
+eq(fakeActors[2].hidden, true, "inactive BSP 1 primary mesh hidden at init")
+eq(fakeActors[3].hidden, true, "inactive BSP 1 secondary MJDecor mesh hidden at init")
+eq(fakeActors[4].hidden, false, "SM_b40_bsp10 unaffected by SM_b40_bsp1 target")
+
+eq(ZoneSets.activateBsp(1), true, "activateBsp(1) succeeds")
+listEq(ZoneSets.state().activeBsps, { 1 }, "activateBsp(1) sets activeBsps to {1}")
+eq(ZoneSets.activateBsp(99), false, "activateBsp(99) fails cleanly")
+eq(fakeActors[1].hidden, true, "BSP 0 hidden after switching to BSP 1")
+eq(fakeActors[2].hidden, false, "BSP 1 StaticMesh shown after switch")
+eq(fakeActors[3].hidden, false, "BSP 1 secondary MJDecor mesh shown after switch")
+
+-- Cleanup hides remaining active BSP actors and resets state.
 ZoneSets.cleanup()
+eq(fakeActors[2].hidden, true, "cleanup hides remaining active BSP 1 StaticMesh")
+eq(fakeActors[3].hidden, true, "cleanup hides remaining active BSP 1 secondary mesh")
+eq(findAllCalls, 0, "getDecorActors + per-BSP cache needed zero FindAllOf calls")
+_G.FindAllOf = prevFindAllOf
 eq(ZoneSets.state().initialized, false, "cleanup resets initialized")
 eq(ZoneSets.state().activeZone, nil, "cleanup resets activeZone")
 listEq(ZoneSets.state().activeBsps, {}, "cleanup clears activeBsps")
 assert(#logs >= 3, "lifecycle events logged")
+
+-- Native spatial fast path: applies zone transitions directly without querying getPawn().
+local nativePawnCalls, setZoneCalls, nativeZone = 0, 0, 0
+local seamGraph = {
+    units = "ue_cm",
+    zone_sets = {
+        { index = 0, name = "a", bsp_indices = { 0 } },
+        { index = 1, name = "b", bsp_indices = { 1 } },
+    },
+    initial_zone_set = 0,
+    seams = {
+        { index = 0, from_zone = 0, to_zone = 1, bounds_min_cm = { 0, 0, 0 }, bounds_max_cm = { 10, 10, 10 } },
+    },
+}
+ZoneSets.init({ zone_sets = seamGraph }, {
+    Log = function() end,
+    loadBsp = function() end,
+    unloadBsp = function() end,
+    getPawn = function() nativePawnCalls = nativePawnCalls + 1; return nil end,
+    Spatial = {
+        active = function() return true end,
+        state = function() return { hasZone = true, activeZone = nativeZone } end,
+        setZone = function(z) setZoneCalls = setZoneCalls + 1; nativeZone = z end,
+    },
+})
+eq(ZoneSets.tick(), nil, "native zone 0 unchanged returns nil")
+eq(nativePawnCalls, 0, "native spatial skips getPawn even with active seams")
+nativeZone = 1
+local natTr = assert(ZoneSets.tick(), "native transition applies zone 1")
+eq(natTr.to_zone, 1, "native transition recorded")
+eq(ZoneSets.state().activeZone, 1, "activeZone updated to 1")
+eq(setZoneCalls, 1, "init notified native setZone once; native tick did not echo back")
+ZoneSets.activate(0)
+eq(setZoneCalls, 2, "manual ZoneSets.activate syncs zone back to native")
+ZoneSets.cleanup()
+
+-- Bidirectional seam fallback in pure Lua (`bidirectional = true` without explicit reverse seam).
+local bidirGraph = {
+    units = "ue_cm",
+    zone_sets = {
+        { index = 0, name = "a", bsp_indices = { 0 } },
+        { index = 1, name = "b", bsp_indices = { 1 } },
+    },
+    initial_zone_set = 0,
+    seams = {
+        { index = 0, from_zone = 0, to_zone = 1, bidirectional = true, hysteresis_cm = 50,
+          bounds_min_cm = { 100, -50, -50 }, bounds_max_cm = { 200, 50, 150 } },
+    },
+}
+local trBidirFwd = assert(ZoneSets.evaluateTransition(0, { 150, 0, 0 }, bidirGraph, nil), "bidir 0->1")
+eq(trBidirFwd.to_zone, 1, "bidir forward targets 1")
+local trBidirBack = assert(ZoneSets.evaluateTransition(1, { 150, 0, 0 }, bidirGraph, nil), "bidir 1->0")
+eq(trBidirBack.to_zone, 0, "bidir reverse targets 0")
+
+-- Stateful stepPlayer hysteresis latch prevents ping-pong on bidirectional seam.
+ZoneSets.init({ zone_sets = bidirGraph }, { Log = function() end, loadBsp = function() end, unloadBsp = function() end })
+assert(ZoneSets.stepPlayer({ 150, 0, 0 }), "stateful bidir 0->1")
+eq(ZoneSets.stepPlayer({ 150, 0, 0 }), nil, "latched inside core prevents ping-pong")
+eq(ZoneSets.stepPlayer({ 260, 0, 0 }), nil, "stepping outside hysteresis unlatches")
+assert(ZoneSets.stepPlayer({ 150, 0, 0 }).to_zone == 0, "re-entering unlatched bidir seam reverses 1->0")
+ZoneSets.cleanup()
 
 print("test_zonesets: ok")

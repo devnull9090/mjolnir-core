@@ -3202,6 +3202,8 @@ static void warfare_tick(void);
 static int warfare_keep_playing(void);
 static void lifts_tick(void);
 static void roster_tick(void);
+static void spatial_tick(void);
+static void bots_tick(void);
 static unsigned char *watch_globals;
 static unsigned char *sim_game_globals(void);
 static void inject_players(void);
@@ -3225,6 +3227,8 @@ static void __fastcall hook_main_tick(void) {
     if (script_pending) script_tick();
     lifts_tick();
     roster_tick();
+    spatial_tick();
+    bots_tick();
     __try {
         client_teams_tick();
         tracker_teams_tick();
@@ -7688,6 +7692,8 @@ static void sound_trace_arm(void) {
 #include "warfare_runtime.h"
 #include "lifts_runtime.h"
 #include "roster_runtime.h"
+#include "spatial_runtime.h"
+#include "bots_runtime.h"
 #include "medals_runtime.h"
 
 /* Lua: mjolnir_lobby_connection_get() -> the text mjolnir_lobby_connection

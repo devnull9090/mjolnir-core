@@ -1228,7 +1228,9 @@ def machine_parts_plan(code, m, p):
     spec = json.load(open(os.path.join(p["conv"], "materials.spec.json"), encoding="utf-8"))
     for rule in m.get("detail_fill") or []:
         fill_detail(entries, rule, f"{spec['root']}/Textures/{rule['detail']}.{rule['detail']}")
+    import clad_materials
     plan["label"] = {"name": f"PAL_MJOLNIR_{m['landscape']}Parts", "chunk": int(m["chunk"])}
+    plan["standins"] = clad_materials.standins(entries, os.path.join(PROJECT, "Content"))
     out = os.path.join(p["work"], "machine_instances.json")
     # Rewritten only when it changes: the cook stage's check takes a file
     # newer than the editor's record of building it for a run that did not.
@@ -1283,11 +1285,16 @@ def refresh_map_cook(code, m, p):
 
 def finish_cliff(code, m, p, cliff):
     """The landscape's cliff look as the level file carries it: the bake's,
-    with the config's `cliff_look` and `cliff_scalars` and the tessellated
+    with the config's `cliff_look`, `cliff`, and `cliff_scalars` and the tessellated
     copy (cliff_mesh.json, made in the editor stage before the world)."""
     if not isinstance(cliff, dict):
         return
     cliff["fill_dir"] = CLIFF_FILL_DIR
+    for key, value in (m.get("cliff") or {}).items():
+        if isinstance(value, dict) and isinstance(cliff.get(key), dict):
+            cliff[key].update(value)
+        else:
+            cliff[key] = value
     # `cliff_look`: entries over the cliffs' look ([base, CE colour, CE
     # shade, contrast]; null keeps one). Zanzibar's contrast 1.0: at 1.5
     # the rock's white mineral streaks stood out as hard lights.
@@ -1399,6 +1406,8 @@ def clad_plan(code, m, p):
     level = json.load(open(p["level"], encoding="utf-8"))
     land = json.load(open(os.path.join(p["land"], "landscape.json"), encoding="utf-8"))
     level["landscape"] = {k: land[k] for k in ("material", "cut", "pbr", "cliff") if k in land}
+    if isinstance(m.get("pbr"), dict) and isinstance(level["landscape"].get("pbr"), dict):
+        level["landscape"]["pbr"].update(m["pbr"])
     if m.get("sea") is False:
         level["landscape"]["sea"] = False
     finish_cliff(code, m, p, level["landscape"].get("cliff"))
@@ -2375,6 +2384,8 @@ def stage_assemble(code, m, p):
         level["decor"] = [item for item in level.get("decor", [])
                           if f"/SM_{code}_Sky." not in str(item.get("mesh", ""))]
     level["landscape"] = {k: land[k] for k in ("material", "cut", "pbr", "cliff") if k in land}
+    if isinstance(m.get("pbr"), dict) and isinstance(level["landscape"].get("pbr"), dict):
+        level["landscape"]["pbr"].update(m["pbr"])
     # The masters this pipeline builds read the deformation map's centre from
     # the game's globals (FootFromMPC): the loader stops following it.
     if isinstance(level["landscape"].get("pbr"), dict):
@@ -2951,7 +2962,8 @@ def stage_assemble(code, m, p):
     # The redrawn textures, as the decor above: the props drew the
     # conversion's own low-resolution maps (Zanzibar's coils, 2026-11-15).
     if dress and m.get("redrawn") and os.path.exists(manifest):
-        names = {t["name"] for t in json.load(open(manifest, encoding="utf-8"))["textures"]}
+        with open(manifest, encoding="utf-8") as fh:
+            names = {t["name"] for t in json.load(fh)["textures"]}
         root = f"/Game/MJOLNIR/Landscape/{m['landscape']}/Up/"
         swapped = 0
         for look in dress:
@@ -2969,7 +2981,17 @@ def stage_assemble(code, m, p):
     # `blam.bots` is the bake's input; the shipped level file carries none,
     # as add_bots.py packs it (the bake's <CODE>.bots.json goes beside it).
     (level.get("blam") or {}).pop("bots", None)
-    json.dump(level, open(p["out_level"], "w", encoding="utf-8"), indent=1)
+    parity_stage = next((cand for cand in (m.get("parity_staging"), os.path.join(p["conv"], "staging"))
+                         if cand and os.path.isfile(os.path.join(cand, "placement.json"))), None)
+    if parity_stage:
+        import splice_parity
+        sp = splice_parity.splice_parity(level, parity_stage, overwrite=False, bake_flare_pulses=False)
+        if sp["spliced"]:
+            print(f"  {code}: spliced parity fields ({', '.join(f'{k}={v}' for k, v in sorted(sp['spliced'].items()))})")
+    out_tmp = f"{p['out_level']}.tmp.{os.getpid()}"
+    with open(out_tmp, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(level, fh, indent=1)
+    os.replace(out_tmp, p["out_level"])
     print(f"  {code}: level file with {len((level.get('foliage') or {}).get('groups') or [])} foliage group(s), "
           f"{structures} structure slot(s), "
           f"{len(lights)} light(s), {len(decals)} CE decal(s), {len(grime)} grime decal(s)")
@@ -3442,7 +3464,8 @@ def mark_baked_foliage(foliage, path):
     average, which the loader's wind flowmap centres on (it took that from
     the clumps it placed)."""
     import struct
-    raw = open(path, "rb").read()
+    with open(path, "rb") as fh:
+        raw = fh.read()
     tilted, coloured = raw[:4] in (b"MJF2", b"MJF3"), raw[:4] == b"MJF3"
     stride = 19 if coloured else 16 if tilted else 14
     _, count = struct.unpack_from("<II", raw, 4)

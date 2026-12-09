@@ -5,6 +5,8 @@
 //! - `scnr`: `+0x70C` `cfxs` TagRef, `+0x73C` `atgf` TagRef.
 //! - `atgf`: `+0x00` patchy fog `bitm` TagRef, `+0x10..+0x20` density/distance scalars.
 //! - `fogg`: `+0x0C` start distance (wu), `+0x14` fog density, `+0x18..+0x24` fog RGBA,
+//!   `+0x34` sky fog base height (wu), `+0x38` sky fog height (wu),
+//!   `+0x3C` sky fog thickness, `+0x40` sky fog distance (wu),
 //!   `+0x44..+0x50` scatter RGBA, `+0xB8..+0xC4` Rayleigh scatter, `+0xC4..+0xD0` Mie scatter.
 //! - `cfxs`: `+0x10` exposure_min, `+0x14` exposure_max, `+0x54` / `+0x2C` bloom gain/stops,
 //!   `+0xF0` color-grading LUT `bitm` TagRef.
@@ -180,12 +182,18 @@ pub fn extract_atmosphere(map: &CacheFile) -> Option<Gen4AtmosphereInfo> {
     if let Some((_, off)) = fogg {
         let start = clean_f(f32_at(&map.data, off + 0x0C).unwrap_or(0.0), 0.0).max(0.0);
         let density = clean_f(f32_at(&map.data, off + 0x14).unwrap_or(0.0), 0.0).clamp(0.0, 100.0);
-        let max_d = clean_f(f32_at(&map.data, off + 0x34).unwrap_or(6000.0), 6000.0).max(start);
         let fc = clean_rgb(&map.data, off + 0x18, info.fog_color);
         let sky_base_h = clean_f(f32_at(&map.data, off + 0x34).unwrap_or(0.0), 0.0);
         let sky_h_raw = clean_f(f32_at(&map.data, off + 0x38).unwrap_or(100.0), 100.0);
         let sky_thick = clean_f(f32_at(&map.data, off + 0x3C).unwrap_or(0.0), 0.0);
         let sky_dist = clean_f(f32_at(&map.data, off + 0x40).unwrap_or(0.0), 0.0);
+        let max_d = if atgf.is_some() && info.fog_max_wu > 0.0 {
+            info.fog_max_wu.max(start)
+        } else if sky_dist > 0.0 && sky_dist.is_finite() {
+            sky_dist.max(start)
+        } else {
+            6000.0_f32.max(start)
+        };
         let sky_col = clean_rgb(&map.data, off + 0x44, [0.0; 3]);
         let sc = sky_col;
         let ray = clean_rgb(&map.data, off + 0xB8, info.rayleigh_scatter);

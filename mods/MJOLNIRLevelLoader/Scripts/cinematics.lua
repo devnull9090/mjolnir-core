@@ -353,13 +353,16 @@ function Cinematics.init(deps)
 end
 
 function Cinematics.tick(dt)
-    if not env then return end
+    if not env then return false end
+    local level = env.Current and env.Current.level
+    if not state.active and state.level == level and state.world ~= nil then
+        return false
+    end
     local okW, world = pcall(function() return env.getWorld and env.getWorld() end)
     local okA, address = pcall(function() return world and world:GetAddress() end)
-    local level = env.Current and env.Current.level
     if not (okW and okA and address) then
         resetState(nil, nil)
-        return
+        return false
     end
     if state.world == nil then
         state.world = address
@@ -367,7 +370,9 @@ function Cinematics.tick(dt)
     elseif address ~= state.world or level ~= state.level then
         resetState(address, level)
     end
+    if not state.active then return false end
     Cinematics.step(dt)
+    return state.active == true
 end
 
 return Cinematics

@@ -20,6 +20,10 @@ local Bots = {}
 --- records seats 0-15).
 Bots.BASE = 100
 Bots.RESPAWN_SECONDS = 5
+Bots.VERSION = 1
+Bots.HEADER = 12
+Bots.RECORD = 36
+local unpack = string.unpack -- luacheck: ignore 143
 --- How long a placement may take to show an actor before the squad is
 --- taken not to exist on this map.
 local PLACE_TIMEOUT = 4
@@ -77,10 +81,45 @@ Bots.SIDES = {
 
 local state = nil
 local dllDir, mapsDir, levelsDir = nil, nil, nil
-local enable, run, setTeams, put = nil, nil, nil, nil
+local enable, run, setTeams, put, botsSnapshot = nil, nil, nil, nil, nil
+local nativeReaderOverride = nil
 local scriptId = os.time() + 7000
 local log = function() end
 local Bipeds = nil
+
+--- Unpacks the binary snapshot emitted by mjolnir_lobby.dll (`bots_core.h`).
+function Bots.decodeNative(packed)
+    if type(packed) ~= "string" or #packed < Bots.HEADER then return nil, "not a bots snapshot" end
+    local version, size, count, _, tick = unpack("<I2I2I2I2i4", packed)
+    if version ~= Bots.VERSION then return nil, "bots version " .. tostring(version) end
+    if size < Bots.RECORD or count > 64 or #packed ~= Bots.HEADER + count * size then
+        return nil, string.format("bots snapshot size %d invalid for %d x %d", #packed, count, size)
+    end
+    local units = {}
+    local pos = Bots.HEADER + 1
+    for i = 1, count do
+        local handle, placedBy, flags, _, _, x, y, z, vx, vy, vz = unpack("<I4I4BBI2ffffff", packed, pos)
+        units[i] = {
+            handle = handle,
+            placedBy = placedBy,
+            flags = flags,
+            alive = (flags % 2) == 1,
+            seated = (math.floor(flags / 2) % 2) == 1,
+            at = { x, y, z },
+            velocity = { vx, vy, vz },
+        }
+        pos = pos + size
+    end
+    return { tick = tick, count = count, units = units }
+end
+
+function Bots.setNativeReaderForTest(fn)
+    nativeReaderOverride = fn
+end
+
+function Bots.nativeUnits()
+    return state and state.nativeUnits or nil
+end
 
 --- `modsDir`: ue4ss\Mods; MJOLNIRLobby's DLL sits in MJOLNIRLobby\native.
 --- `bipeds`: Scripts/bipeds.lua, armed when the mod loaded.
@@ -141,7 +180,17 @@ local function loadDll()
     run = ok and package.loadlib(dll, "mjolnir_sim_script") or false
     setTeams = ok and package.loadlib(dll, "mjolnir_bots_teams") or false
     put = ok and package.loadlib(dll, "mjolnir_request_put") or false
+    botsSnapshot = ok and package.loadlib(dll, "mjolnir_bots_snapshot") or false
     return run ~= false
+end
+
+local function readNativeAi()
+    local fn = nativeReaderOverride or botsSnapshot
+    if not fn then return nil end
+    local ok, packed = pcall(fn)
+    if not ok or type(packed) ~= "string" then return nil end
+    local snap = Bots.decodeNative(packed)
+    return snap
 end
 
 --- Hands `text` to the DLL as its request file `file`: in memory
@@ -620,6 +669,16 @@ local function pickSquad(s, humans, at)
     for _, o in ipairs(state.slots) do
         if o ~= s and o.status == "alive" then add(at[o.addr], o.side) end
     end
+    if type(state.nativeUnits) == "table" and not state.teams then
+        for _, u in ipairs(state.nativeUnits) do
+            local dup = false
+            for _, p in ipairs(everyone) do
+                local dx, dy = p[1] - u.at[1], p[2] - u.at[2]
+                if dx * dx + dy * dy < 2500 then dup = true; break end
+            end
+            if not dup then add(u.at, nil) end
+        end
+    end
     local function from(j, list) return nearest(starts[j + 1], list) end
 
     local picks = filter(free, function(j) return from(j, everyone) >= CROWD_CM end)
@@ -861,12 +920,12 @@ end
 --- (`before`), which is how a placement tells its actor from the others. A
 --- bot due to be placed: its class, so `before` holds every actor of it
 --- already out. Otherwise every class every FULL_SECONDS, and none between.
-local function fullClasses(now)
+local function fullClasses(now, nativeActive)
     local p = state.placing
     if p then return classesFor(p) end
     if now >= state.nextFull then
         state.nextFull = now + FULL_SECONDS
-        return Bipeds.CLASSES
+        if not nativeActive then return Bipeds.CLASSES end
     end
     local list = nil
     for _, s in ipairs(state.slots) do
@@ -881,7 +940,10 @@ end
 function Bots.tick(now, humans)
     if not state or now < state.nextScan then return end
     state.nextScan = now + SCAN_SECONDS
-    local live, where = liveActors(fullClasses(now))
+    local native = readNativeAi()
+    state.nativeUnits = native and native.units or nil
+    state.nativeTick = native and native.tick or nil
+    local live, where = liveActors(fullClasses(now, native ~= nil))
     step(now, humans or {}, live, where)
     -- Where each actor stood this scan, for the next one's teleport test.
     if state then state.lastWhere = where end

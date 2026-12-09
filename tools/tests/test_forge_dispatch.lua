@@ -141,4 +141,22 @@ step()
 eq(lightScans, oldScans + 1)
 eq(queued[1].callback, persistent)
 eq(#queued, 1)
+
+-- Outside Forge (forge=0), polling backs off 5x on disk/pump and slows gameThreadTick to 500 ms.
+state = "forge=0\nplayer=0\nediting=0\ncursor=ffffffff\nheld=ffffffff\ntick=0\n"
+async()
+step()
+eq(queued[1].delay, 500)
+local idlePumps = nativePumps
+for _ = 1, 4 do async() end
+eq(nativePumps, idlePumps)
+async()
+eq(nativePumps, idlePumps + 1)
+
+-- Returning to Forge restores 100 ms dispatch on the next pump.
+state = "forge=1\nplayer=0\nediting=1\ncursor=ffffffff\nheld=ffffffff\ntick=1\n"
+for _ = 1, 5 do async() end
+step()
+eq(queued[1].delay, 100)
+
 print("Forge game-thread dispatch: " .. checks .. " checks passed")
