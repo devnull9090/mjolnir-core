@@ -3697,7 +3697,7 @@ function Effects.fluxCoast(w, k, origin, cls, gs, tag)
     -- `seabed` (build_landscape.py --sea: the floor shelving away from the
     -- shore) keeps it too: the shelf is what the surf breaks on.
     pcall(function()
-        if k.seabed then return end
+        if k.seabed and not k.ground_mesh then return end
         local land = Current.landscapeActor(w)
         if land and land:IsValid() then
             local t = land.Tags
@@ -3758,6 +3758,49 @@ function Effects.fluxCoast(w, k, origin, cls, gs, tag)
                             B = tonumber(k.absorption[3]) or 350.0,
                             A = tonumber(k.absorption[4]) or 4.0,
                         })
+                    end
+                end
+                if type(k.mesh) == "string" and k.mesh ~= "" then
+                    local cm = resolveMesh(k.mesh)
+                    if cm and cm:IsValid() then
+                        local w2 = getWorld()
+                        local sa = w2 and w2:SpawnActor(findObject("/Script/Engine.StaticMeshActor"),
+                            { X = origin[1], Y = origin[2], Z = origin[3] },
+                            { Pitch = 0, Yaw = 0, Roll = 0 })
+                        if sa and sa:IsValid() then
+                            Current.actors["__flux_coast_mesh"] = sa
+                            local sc = sa.StaticMeshComponent
+                            sc.Mobility = MOBILITY_MOVABLE
+                            sc:SetStaticMesh(cm)
+                            sc:SetCollisionEnabled(COLLISION_NONE)
+                            sc:SetCastShadow(false)
+                            local over = surf.SurfaceOverInstance and surf.SurfaceOverInstance:IsValid()
+                                and surf.SurfaceOverInstance or nil
+                            if over then
+                                sc:SetMaterial(0, over)
+                            end
+                            local dist = over or ((surf.SurfaceDistantInstance and surf.SurfaceDistantInstance:IsValid())
+                                and surf.SurfaceDistantInstance or nil)
+                            if dist then sc:SetMaterial(1, dist) end
+                            if surf.SurfaceUnderInstance and surf.SurfaceUnderInstance:IsValid() then
+                                sc:SetMaterial(2, surf.SurfaceUnderInstance)
+                            end
+                            for _, comp in ipairs({
+                                surf.InfiniteOverPlane, surf.InfiniteOverPlane2,
+                                surf.InfiniteUnderPlane, surf.InfiniteUnderPlane2,
+                                surf.SurfaceOverMesh, surf.SurfaceUnderMesh,
+                            }) do
+                                if comp and comp:IsValid() then
+                                    pcall(function() comp:Deactivate() end)
+                                    pcall(function() comp:SetVisibility(false, true) end)
+                                    pcall(function() comp:SetHiddenInGame(true, true) end)
+                                    pcall(function() comp:SetComponentTickEnabled(false) end)
+                                end
+                            end
+                            Log("flux coast carved water mesh applied: " .. tostring(k.mesh))
+                        end
+                    else
+                        Log("flux coast carved water mesh not found: " .. tostring(k.mesh))
                     end
                 end
             end
@@ -3884,24 +3927,27 @@ function Effects.dryTick()
     if not ok or not cam then return end
     local o = (Current.level.canvas or {}).origin or { 0, 0, 0 }
     local x, y, z = cam.X - o[1], cam.Y - o[2], cam.Z - o[3]
-    local best, near = nil, Effects.DRY_NEAR
-    for i, zone in ipairs(type(dry.cut) == "table" and dry.cut or {}) do
-        local r = zone.rect
-        local dx, dy = math.max(r[1] - x, 0, x - r[3]), math.max(r[2] - y, 0, y - r[4])
-        local d = math.sqrt(dx * dx + dy * dy)
-        if d < near then best, near = i, d end
-    end
-    -- Again now and then: the surface's own ApplyMask can put its back.
-    st.n = st.n + 1
-    if best ~= st.cut or st.n % 30 == 0 then
-        st.cut = best
-        local r = best and dry.cut[best].rect
-        local v = r and { R = o[1] + (r[1] + r[3]) / 2, G = o[2] + (r[2] + r[4]) / 2, B = r[3] - r[1], A = r[4] - r[2] }
-            or { R = 0, G = 0, B = 0, A = 0 }
-        pcall(function()
-            local mis = surf.MaterialInstances
-            for i = 1, #mis do mis[i]:SetVectorParameterValue(FName("SurfaceCutMask"), v) end
-        end)
+    local carved = Current.actors["__flux_coast_mesh"] and Current.actors["__flux_coast_mesh"]:IsValid()
+    if not carved then
+        local best, near = nil, Effects.DRY_NEAR
+        for i, zone in ipairs(type(dry.cut) == "table" and dry.cut or {}) do
+            local r = zone.rect
+            local dx, dy = math.max(r[1] - x, 0, x - r[3]), math.max(r[2] - y, 0, y - r[4])
+            local d = math.sqrt(dx * dx + dy * dy)
+            if d < near then best, near = i, d end
+        end
+        -- Again now and then: the surface's own ApplyMask can put its back.
+        st.n = st.n + 1
+        if best ~= st.cut or st.n % 30 == 0 then
+            st.cut = best
+            local r = best and dry.cut[best].rect
+            local v = r and { R = o[1] + (r[1] + r[3]) / 2, G = o[2] + (r[2] + r[4]) / 2, B = r[3] - r[1], A = r[4] - r[2] }
+                or { R = 0, G = 0, B = 0, A = 0 }
+            pcall(function()
+                local mis = surf.MaterialInstances
+                for i = 1, #mis do mis[i]:SetVectorParameterValue(FName("SurfaceCutMask"), v) end
+            end)
+        end
     end
     local inside = false
     local cx, cy = math.floor(x / st.cell), math.floor(y / st.cell)

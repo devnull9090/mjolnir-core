@@ -1647,6 +1647,16 @@ def build_cliffs(maps, ps):
     for code, m in maps.items():
         if ((m.get("flux") or {}).get("coast") or {}).get("ground_mesh"):
             specs.append(f"SM_{code}_FluxGround={flux_coast_ground(code, m, ps[code])}")
+    for code, m in maps.items():
+        if (m.get("flux") or {}).get("coast"):
+            import coast_water_mesh
+            land = json.load(open(os.path.join(ps[code]["land"], "landscape.json"), encoding="utf-8"))
+            base_lvl = json.load(open(ps[code]["level"], encoding="utf-8"))
+            coast_spec = flux_coast(m["flux"]["coast"], land, code, base_lvl)
+            out_cw = os.path.join(ps[code]["work"], "coast_water_mesh.json")
+            coast_water_mesh.build_coast_water_mesh(os.path.join(ps[code]["scene"], "scene.gltf"),
+                                                    land, coast_spec, out_cw)
+            specs.append(f"SM_{code}_CoastWater={out_cw}")
     specs += shadow_shells(maps, ps)
     # `lumen_chunks` (cell cm): the terrain's walls and floors again as a grid
     # of editor-built meshes with Lumen cards (structure_chunks.py); the
@@ -1971,7 +1981,8 @@ def flux_coast(k, land, code, level):
                 floor.setdefault(item["id"], []).append(i)
     return {"centre": [round(x + w / 2), round(y + h / 2)], "res": res, "cell": cell,
             "height": k.get("height", 10000.0), "water": k["water"], "floor": floor, "swell": k.get("swell", 140),
-            "seabed": bool(k.get("seabed")), **({"max_ray": k["max_ray"]} if "max_ray" in k else {})}
+            "seabed": bool(k.get("seabed")), "ground_mesh": bool(k.get("ground_mesh")),
+            **({"max_ray": k["max_ray"]} if "max_ray" in k else {})}
 
 
 PHANTOM = "/Game/FluidFlux/Simulation/Materials/M_PhantomMesh_3.M_PhantomMesh_3"
@@ -2081,23 +2092,18 @@ def flux_bed(code, m, p, cell=50.0):
     return out
 
 
-def flux_coast_ground(code, m, p, cell=100.0, cap=400.0, under=50.0):
+def flux_coast_ground(code, m, p, cell=100.0, cap=250.0, under=50.0):
     """The sea's ground for Fluid Flux's coastline capture alone (coast
-    `ground_mesh`): CE's scene as a heightfield of its lowest surface, in
-    place of CE's terrain in the capture. Flux captures from above, so at a
-    cliff's foot it took the overhang over the beach for the ground, and the
-    coastline's water stood up in glassy sheets hanging from it along Death
-    Island's sea cliffs (2026-10-18). The lowest surface is the sand under
-    the overhang; walls are stepped back into the rock (below). Surfaces more than `under` cm below the water are left out
-    (the landscape's seabed is the floor there, and CE's flat sea floor lies a
-    metre down everywhere), and nothing stands more than `cap` cm over the
-    water (cliff tops), as for the river beds (flux_bed). The mesh lies 5 cm
-    under what it copies, so the few seconds it is drawn (the loader hides
-    it after the capture) it stays under the sand and inside the rock.
-    Writes <work>/flux_ground.json (cliff_mesh.py's form) and returns it."""
+    `ground_mesh`): combines CE's lowest above-water surface with Landscape
+    seabed depth (when `seabed` is set), steps steep cliffs/ramps 16 m inward
+    to submerged depth (`water - 150 cm`), and caps beaches at `water + 250 cm`
+    to eliminate coastline WPO downward spikes and wall wave climbing while
+    preserving gentle sandy beach surf & foam. Writes <work>/flux_ground.json."""
     import numpy as np
     from refine_water_gltf import read_accessor
     from build_landscape import raster
+    import coast_water_mesh
+
     water = float(m["flux"]["coast"]["water"])
     doc = json.load(open(os.path.join(p["scene"], "scene.gltf"), encoding="utf-8"))
     data = open(os.path.join(p["scene"], doc["buffers"][0]["uri"]), "rb").read()
@@ -2112,53 +2118,62 @@ def flux_coast_ground(code, m, p, cell=100.0, cap=400.0, under=50.0):
             T = P[read_accessor(doc, data, prim["indices"]).reshape(-1, 3)]
             tris.append(T[T[..., 2].max(1) >= water - under])
     tris = np.concatenate(tris)
-    lo = np.floor(tris[..., :2].reshape(-1, 2).min(0) / cell) * cell
-    hi = np.ceil(tris[..., :2].reshape(-1, 2).max(0) / cell) * cell
-    nx, ny = int((hi[0] - lo[0]) / cell) + 1, int((hi[1] - lo[1]) / cell) + 1
-    size = max(nx, ny)
-    z, _ = raster(tris, lo, cell, size, [])
-    z = z[:ny, :nx]
-    z = np.where(np.isfinite(z), np.minimum(z, water + cap), np.nan)
-    # Walls stepped back into the rock. The coastline's water is a heightfield
-    # that also draws a thin film over the ground near the shore: where the
-    # sand at a cliff's foot (Death Island's lies under the water) meets the
-    # wall it bridged the step in one cell, a sheet standing up in front of
-    # the rock. Ground a wall's height within `back` cells of low ground
-    # reads as just over the water, so the step lies that far inside the rock
-    # and the water meets the wall flat. Lowering the captured ground never
-    # shows water: its film then lies under the real surface. At 1.5 m the
-    # ledges at the walls' feet still stood sheets a metre high (2026-10-18).
-    back = 4
-    low = ~np.isfinite(z) | (z <= water + 30.0)
-    near = np.pad(low, back, constant_values=True)
-    grown = np.zeros_like(low)
-    for dy in range(-back, back + 1):
-        for dx in range(-back, back + 1):
-            grown |= near[back + dy:back + dy + ny, back + dx:back + dx + nx]
-    stepped = np.isfinite(z) & (z > water + 40.0) & grown
-    z = np.where(stepped, water + 30.0, z) - 5.0
-    have = np.isfinite(z)
-    index = np.full((ny, nx), -1, np.int64)
-    index[have] = np.arange(int(have.sum()))
-    jj, ii = np.nonzero(have)
-    positions = [[round(float(lo[0] + i * cell), 1), round(float(lo[1] + j * cell), 1), round(float(z[j, i]), 1)]
-                 for j, i in zip(jj, ii)]
-    idx = []
-    quad = have[:-1, :-1] & have[:-1, 1:] & have[1:, :-1] & have[1:, 1:]
-    for j, i in zip(*np.nonzero(quad)):
-        a, b, c, d = index[j, i], index[j, i + 1], index[j + 1, i], index[j + 1, i + 1]
-        # Both windings, as flux_bed: one-sided, the capture culled it.
-        idx += [int(a), int(c), int(b), int(b), int(c), int(d), int(a), int(b), int(c), int(b), int(d), int(c)]
+
+    pts_xy = tris[..., :2].reshape(-1, 2)
+    x_min, y_min = float(pts_xy[:, 0].min()), float(pts_xy[:, 1].min())
+    x_max, y_max = float(pts_xy[:, 0].max()), float(pts_xy[:, 1].max())
+
+    land_path = os.path.join(p["land"], "landscape.json")
+    use_seabed = bool(m["flux"]["coast"].get("seabed")) and os.path.isfile(land_path)
+    land_data = None
+    if use_seabed:
+        land = json.load(open(land_path, encoding="utf-8"))
+        ln, lloc, lscl = land["size"], land["location"], land["scale"]
+        hts = np.fromfile(os.path.join(p["land"], land["heights"]), "<u2").reshape(ln, ln).astype(np.float64)
+        lz = lloc[2] + (hts - 32768.0) * lscl[2] / 128.0
+        x_min = min(x_min, float(lloc[0]))
+        y_min = min(y_min, float(lloc[1]))
+        x_max = max(x_max, float(lloc[0] + (ln - 1) * lscl[0]))
+        y_max = max(y_max, float(lloc[1] + (ln - 1) * lscl[1]))
+        land_data = (ln, lloc, lscl, lz)
+
+    step4 = 4.0 * cell
+    lo = np.array([math.floor(x_min / step4) * step4, math.floor(y_min / step4) * step4], dtype=np.float64)
+    hi = np.array([math.ceil(x_max / step4) * step4, math.ceil(y_max / step4) * step4], dtype=np.float64)
+    nx, ny = int(round((hi[0] - lo[0]) / cell)) + 1, int(round((hi[1] - lo[1]) / cell)) + 1
+
+    z_raw, _ = raster(tris, lo, cell, max(nx, ny), [])
+    z_raw = z_raw[:ny, :nx]
+    _, reached_pad = coast_water_mesh.compute_wet_mask(
+        doc, data, water, lo[0] - 5.5 * cell, lo[1] - 5.5 * cell, nx + 10, ny + 10, set()
+    )
+    reached = reached_pad[5:5 + ny, 5:5 + nx]
+
+    land_grid = None
+    if land_data is not None:
+        ln, lloc, lscl, lz = land_data
+        gx = lo[0] + np.arange(nx) * cell
+        gy = lo[1] + np.arange(ny) * cell
+        li = np.clip(np.round((gx - lloc[0]) / lscl[0]).astype(np.int64), 0, ln - 1)
+        lj = np.clip(np.round((gy - lloc[1]) / lscl[1]).astype(np.int64), 0, ln - 1)
+        land_grid = lz[np.ix_(lj, li)]
+
+    z_out, shore_dry, beach_shore, steep_shore, steep_buf = coast_water_mesh.classify_flux_ground(
+        z_raw, reached, water, land_grid=land_grid, beach_cap=cap
+    )
+    steep_buf_edge = steep_buf ^ coast_water_mesh._dilate_mask(steep_buf, 1, False)
+    fine_mask = coast_water_mesh._dilate_mask(shore_dry | steep_buf_edge, 12, False)
+    positions, idx = coast_water_mesh.build_adaptive_heightfield_mesh(z_out, fine_mask, lo[0], lo[1], cell=cell)
     n = len(positions)
     out = os.path.join(p["work"], "flux_ground.json")
     json.dump({"item": "", "slots": [0], "names": ["flux_ground"], "positions": positions,
                "normals": [[0.0, 0.0, 1.0]] * n, "indices": idx,
                "uv0": [[0.0, 0.0]] * len(idx), "uv1": [[0.0, 0.0]] * len(idx),
                "sections": [0] * (len(idx) // 3), "weight": [1.0] * n, "nanite": False, "material": PHANTOM},
-              open(out, "w", encoding="utf-8"))
-    print(f"  {code}: flux coast ground {nx} x {ny} at {cell:g} cm, {n} point(s), {len(idx) // 12} quad(s) "
-          f"(both sides), {int(stepped.sum())} wall cell(s) stepped back, "
-          f"z {np.nanmin(z) / 100:.1f}..{np.nanmax(z) / 100:.1f} m")
+              open(out, "w", encoding="utf-8", newline="\n"))
+    print(f"  {code}: flux coast ground {nx} x {ny} at {cell:g} cm, {n} verts, {len(idx) // 6} tris/side "
+          f"(beach={int(beach_shore.sum())}, steep={int(steep_shore.sum())}, stepped={int(steep_buf.sum())}), "
+          f"z {np.nanmin(z_out) / 100:.1f}..{np.nanmax(z_out) / 100:.1f} m")
     return out
 
 
@@ -2579,6 +2594,8 @@ def stage_assemble(code, m, p):
                                    "pos": [-origin[0], -origin[1], -origin[2]],
                                    "materials": [BED_MATERIAL], "capture_only": True, "cast_shadow": False})
             flux["ground"] = [f"{code.lower()}_flux_ground"]
+        if os.path.exists(os.path.join(p["work"], "coast_water_mesh.json")):
+            flux["coast"]["mesh"] = generated_mesh(code, m, "CoastWater")
         # The sea is Flux's alone. Our own water mesh (SM_<code>_Water) is
         # hidden (it stays in the level, the loader's sea height), and CE's
         # background water slot with it. Sunk under Flux's as a fallback for
