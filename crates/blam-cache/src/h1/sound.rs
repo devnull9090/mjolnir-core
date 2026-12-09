@@ -384,6 +384,7 @@ pub struct EmitterSpec {
 /// Cluster background soundscape / reverb zone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BackgroundZoneSpec {
+    pub bsp_index: usize,
     pub cluster: usize,
     pub sound: Option<String>,
     pub sound_environment: Option<String>,
@@ -619,9 +620,9 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
             }
         }
 
-        // BSP cluster background sounds and sound environments.
+        // BSP cluster background sounds and sound environments across all BSPs.
         let bsp_grp = Group::new(b"sbsp");
-        for b in scnr.block(0x5A4, 0x20).iter() {
+        for (bsp_idx, b) in scnr.block(0x5A4, 0x20).iter().enumerate() {
             let bsp_size = b.u32(0x04) as usize;
             let bsp_va = b.u32(0x08);
             let bsp_off = b.u32(0x00) as usize;
@@ -662,6 +663,7 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
                     }
                     if sound.is_some() || env.is_some() {
                         background_zones.push(BackgroundZoneSpec {
+                            bsp_index: bsp_idx,
                             cluster: ci,
                             sound,
                             sound_environment: env,
@@ -669,7 +671,6 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
                     }
                 }
             }
-            break;
         }
     }
 

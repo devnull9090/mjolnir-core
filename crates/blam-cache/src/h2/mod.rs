@@ -29,35 +29,47 @@ use cache::{f32_at, i16_at, u16_at, u32_at};
 
 use crate::Error;
 
-/// The scenario map and the shared map its tags lean on.
+/// The scenario map and the shared maps its tags lean on.
 pub struct Cache {
     pub map: CacheFile,
     pub shared: Option<CacheFile>,
+    pub single_player_shared: Option<CacheFile>,
+    pub mainmenu: Option<CacheFile>,
     /// `textures.dat`, where MCC keeps every bitmap's pixels.
     pub textures: Option<PathBuf>,
 }
 
+fn open_companion(dir: &Path, name: &str, self_path: &Path) -> Result<Option<CacheFile>, Error> {
+    let p = dir.join(name);
+    if p.is_file() && p != self_path {
+        Ok(Some(CacheFile::open(&p)?))
+    } else {
+        Ok(None)
+    }
+}
+
 impl Cache {
-    /// Open a scenario map; `shared.map` and `textures.dat` are taken from
-    /// `resources` (the map's own folder when `None`).
+    /// Open a scenario map; `shared.map`, `single_player_shared.map`,
+    /// `mainmenu.map` and `textures.dat` are taken from `resources` (the
+    /// map's own folder when `None`).
     pub fn open(map: &Path, resources: Option<&Path>) -> Result<Cache, Error> {
         let dir = resources
             .map(Path::to_path_buf)
             .or_else(|| map.parent().map(Path::to_path_buf))
             .unwrap_or_default();
         let map = CacheFile::open(map)?;
-        let shared_path = dir.join("shared.map");
-        let shared = if shared_path.is_file() && map.path != shared_path {
-            Some(CacheFile::open(&shared_path)?)
-        } else {
-            None
-        };
+        let shared = open_companion(&dir, "shared.map", &map.path)?;
+        let single_player_shared = open_companion(&dir, "single_player_shared.map", &map.path)?;
+        let mainmenu = open_companion(&dir, "mainmenu.map", &map.path)?;
         let textures = Some(dir.join("textures.dat")).filter(|p| p.is_file());
-        Ok(Cache { map, shared, textures })
+        Ok(Cache { map, shared, single_player_shared, mainmenu, textures })
     }
 
     fn files(&self) -> impl Iterator<Item = &CacheFile> {
-        std::iter::once(&self.map).chain(self.shared.as_ref())
+        std::iter::once(&self.map)
+            .chain(self.shared.as_ref())
+            .chain(self.single_player_shared.as_ref())
+            .chain(self.mainmenu.as_ref())
     }
 
     /// The tag a datum names in `file`'s index, wherever its data is.

@@ -13,6 +13,7 @@ use crate::h1::collision::{
 };
 use crate::h1::geometry::{stage_bsp_indexed, stage_mod2};
 use crate::h1::shader::ShaderTable;
+use crate::h1::script::cstr_lossy;
 use crate::h1::Cache;
 use crate::h2::stage::{sanitize, summary_materials, write_json, Summary};
 use crate::Error;
@@ -1087,8 +1088,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
 
     // Vehicles (`scnr + 0x240`, elem `0x78`; palette `+0x24C`, elem `0x30`),
     // player starts (`+0x354`, `0x34`), netgame flags (`+0x378`, `0x94`),
-    // netgame equipment (`+0x384`, `0x90`), and `starting_equipment.json`.
-    let (vehicles, player_starts, netgame_flags, netgame_equipment, starting_eq_doc) = {
+    // netgame equipment (`+0x384`, `0x90`), object names (`+0x204`, `0x24`),
+    // device groups (`+0x288`, `0x34`), starting profiles (`+0x348`, `0x68`),
+    // trigger volumes (`+0x360`, `0x60`), and `starting_equipment.json`.
+    let (vehicles, player_starts, netgame_flags, netgame_equipment, starting_eq_doc, object_names, device_groups, starting_profiles, trigger_volumes) = {
         let (_, scnr) = cache.map.scenario()?;
         let antr_g = Group::new(b"antr");
 
@@ -1201,8 +1204,84 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             })
             .collect();
 
-        let se_doc = build_starting_equipment_json(&cache.map, scnr);
-        (vehs, ps, nf, ne, se_doc)
+        // `player_starting_profiles` (`scnr + 0x348`, stride `0x68`):
+        // `name[32]` @ `+0x00`, `health_mod` @ `+0x20`, `shield_mod` @ `+0x24`,
+        // `primary` (`TagRef +0x28`, `loaded +0x38`, `total +0x3A`),
+        // `secondary` (`TagRef +0x3C`, `loaded +0x4C`, `total +0x4E`),
+        // `frag_grenades` @ `+0x50`, `plasma_grenades` @ `+0x51`.
+        let starting_profiles: Vec<Value> = scnr
+            .block(0x348, 0x68)
+            .iter()
+            .map(|p| {
+                let name = p.slice(0x00, 32).map(cstr_lossy).unwrap_or_default();
+                let prim = p
+                    .tagref(0x28)
+                    .and_then(|r| cache.map.entry(r.datum))
+                    .map(|e| e.name.clone());
+                let sec = p
+                    .tagref(0x3C)
+                    .and_then(|r| cache.map.entry(r.datum))
+                    .map(|e| e.name.clone());
+                json!({
+                    "name": name,
+                    "starting_health_modifier": clean_f(p.f32(0x20)),
+                    "starting_shield_modifier": clean_f(p.f32(0x24)),
+                    "primary_weapon": prim,
+                    "primary_rounds_loaded": p.i16(0x38),
+                    "primary_rounds_total": p.i16(0x3A),
+                    "secondary_weapon": sec,
+                    "secondary_rounds_loaded": p.i16(0x4C),
+                    "secondary_rounds_total": p.i16(0x4E),
+                    "frag_grenades": p.u8(0x50),
+                    "plasma_grenades": p.u8(0x51),
+                })
+            })
+            .collect();
+
+        // `object_names` (`scnr + 0x204`, stride `0x24`), `device_groups` (`scnr + 0x288`,
+        // stride `0x34`), and `trigger_volumes` (`scnr + 0x360`, stride `0x60`).
+        let object_names: Vec<Value> = scnr
+            .block(0x204, 0x24)
+            .iter()
+            .map(|o| {
+                json!({
+                    "name": o.slice(0x00, 32).map(cstr_lossy).unwrap_or_default(),
+                    "object_type": o.i16(0x20),
+                    "placement_index": o.i16(0x22),
+                })
+            })
+            .collect();
+        let device_groups: Vec<Value> = scnr
+            .block(0x288, 0x34)
+            .iter()
+            .map(|g| {
+                json!({
+                    "name": g.slice(0x00, 32).map(cstr_lossy).unwrap_or_default(),
+                    "initial_value": clean_f(g.f32(0x20)),
+                    "flags": g.u32(0x24),
+                })
+            })
+            .collect();
+        let trigger_volumes: Vec<Value> = scnr
+            .block(0x360, 0x60)
+            .iter()
+            .map(|v| {
+                json!({
+                    "type": v.i16(0x00),
+                    "name": v.slice(0x04, 32).map(cstr_lossy).unwrap_or_default(),
+                    "forward": clean_vec3(v.vec3(0x30), [1.0, 0.0, 0.0]),
+                    "up": clean_vec3(v.vec3(0x3C), [0.0, 0.0, 1.0]),
+                    "pos": clean_vec3(v.vec3(0x48), [0.0, 0.0, 0.0]),
+                    "extents": clean_vec3(v.vec3(0x54), [0.0, 0.0, 0.0]),
+                })
+            })
+            .collect();
+
+        let mut se_doc = build_starting_equipment_json(&cache.map, scnr);
+        if !starting_profiles.is_empty() {
+            se_doc["starting_profiles"] = json!(starting_profiles);
+        }
+        (vehs, ps, nf, ne, se_doc, object_names, device_groups, starting_profiles, trigger_volumes)
     };
 
     if !vehicles.is_empty() {
@@ -1302,6 +1381,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "player_starts": player_starts,
         "netgame_flags": netgame_flags,
         "decals": decals,
+        "object_names": object_names,
+        "device_groups": device_groups,
+        "starting_profiles": starting_profiles,
+        "trigger_volumes": trigger_volumes,
     });
     write_json(&dir.join("placement.json"), &placement)?;
 

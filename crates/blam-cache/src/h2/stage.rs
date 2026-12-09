@@ -25,6 +25,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+use crate::h1::script::cstr_lossy;
 use crate::h2::collision::{self, Collision, ARRAY_ORDER, CE_SIZES, TWO_SIDED};
 use crate::h2::render::Renderer;
 use crate::h2::sound::Sounds;
@@ -582,7 +583,7 @@ fn placements<'c>(
     // cannot be decoded is left out: still, with its collision, a closed
     // gate would block a way Halo 2 opens.
     for (kind_block, palette_block, size, group) in
-        [(0x50usize, 0x58usize, 0x5Cusize, "scen"), (0x328, 0x330, 0x4C, "bloc"), (0xA8, 0xB0, 0x48, "mach"), (0xB8, 0xC0, 0x44, "ctrl")]
+        [(0x50usize, 0x58usize, 0x5Cusize, "scen"), (0x60, 0x68, 0x54, "bipd"), (0x328, 0x330, 0x4C, "bloc"), (0xA8, 0xB0, 0x48, "mach"), (0xB8, 0xC0, 0x44, "ctrl")]
     {
         let palette = root.block(palette_block, 0x28);
         for e in root.block(kind_block, size).iter() {
@@ -654,7 +655,7 @@ fn placements<'c>(
             };
             let collision = if door { None } else { stage_object_collision(cache, &object, dir, &mut notes, scale)? };
             let mut entry = json!({
-                "kind": "scenery",
+                "kind": if group == "bipd" { "biped" } else { "scenery" },
                 "asset": object.name(),
                 "tag_class": group,
                 "model": Value::Null, "skeletal": false, "origin_offset": [0.0, 0.0, 0.0],
@@ -805,7 +806,7 @@ fn placements<'c>(
             }
             sounds.object_scaled(&object, e.vec3(0x08), e.vec3(0x14), scale);
             entries.push(entry);
-            count(summary, match group { "scen" => "scenery", "bloc" => "crate", "ctrl" => "control", _ => "machine" });
+            count(summary, match group { "scen" => "scenery", "bipd" => "biped", "bloc" => "crate", "ctrl" => "control", _ => "machine" });
         }
     }
 
@@ -944,6 +945,75 @@ fn placements<'c>(
     }
     let starting = starting_equipment(cache, root, &mut notes);
     notes.push(format!("{} starting equipment entr{}", starting.len(), if starting.len() == 1 { "y" } else { "ies" }));
+
+    // `object_names` (`scnr + 0x48`, stride `0x24`: `name[32]` @ `+0x00`, `object_type` i16 `+0x20`, `placement_index` i16 `+0x22`).
+    let object_names: Vec<Value> = root
+        .block(0x48, 0x24)
+        .iter()
+        .map(|o| {
+            json!({
+                "name": cstr_lossy(o.bytes(0x00, 32)),
+                "object_type": o.i16(0x20),
+                "placement_index": o.i16(0x22),
+            })
+        })
+        .collect();
+
+    // `device_groups` (`scnr + 0xA0`, stride `0x28`: `name[32]` @ `+0x00`, `initial_value` f32 `+0x20`, `flags` u32 `+0x24`).
+    let device_groups: Vec<Value> = root
+        .block(0xA0, 0x28)
+        .iter()
+        .map(|g| {
+            json!({
+                "name": cstr_lossy(g.bytes(0x00, 32)),
+                "initial_value": g.f32(0x20),
+                "flags": g.u32(0x24),
+            })
+        })
+        .collect();
+
+    // `player_starting_profiles` (`scnr + 0xF8`, stride `0x44`).
+    let starting_profiles: Vec<Value> = root
+        .block(0xF8, 0x44)
+        .iter()
+        .map(|p| {
+            let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
+            let prim = p.tagref(0x28).map(|r| r.name().to_string()).filter(|s| !s.is_empty());
+            let sec = p.tagref(0x34).map(|r| r.name().to_string()).filter(|s| !s.is_empty());
+            json!({
+                "name": cstr_lossy(p.bytes(0x00, 32)),
+                "starting_health_damage": clean(p.f32(0x20)),
+                "starting_shield_damage": clean(p.f32(0x24)),
+                "primary_weapon": prim,
+                "primary_rounds_loaded": p.i16(0x30),
+                "primary_rounds_total": p.i16(0x32),
+                "secondary_weapon": sec,
+                "secondary_rounds_loaded": p.i16(0x3C),
+                "secondary_rounds_total": p.i16(0x3E),
+                "frag_grenades": p.u8(0x40),
+                "plasma_grenades": p.u8(0x41),
+            })
+        })
+        .collect();
+
+    // `trigger_volumes` (`scnr + 0x108`, stride `0x44`).
+    let trigger_volumes: Vec<Value> = root
+        .block(0x108, 0x44)
+        .iter()
+        .map(|v| {
+            json!({
+                "name": v.sid(0x00),
+                "object_name_index": v.i16(0x04),
+                "node_name": v.sid(0x08),
+                "forward": v.vec3(0x0C),
+                "up": v.vec3(0x18),
+                "pos": v.vec3(0x24),
+                "extents": v.vec3(0x30),
+                "kill_trigger_volume_index": v.i16(0x40),
+            })
+        })
+        .collect();
+
     summary.notes.extend(notes);
     let anim_graphs: Vec<Value> = jmad_summaries
         .into_values()
@@ -959,6 +1029,10 @@ fn placements<'c>(
             "netgame_flags": netgame_flags,
             "decals": decals,
             "lifts": lifts,
+            "object_names": object_names,
+            "device_groups": device_groups,
+            "starting_profiles": starting_profiles,
+            "trigger_volumes": trigger_volumes,
         }),
         anim_graphs,
     ))
@@ -1477,7 +1551,7 @@ fn stage_object_collision(
 /// x, y and z ranges), and `leaf_clusters` each collision BSP leaf's cluster
 /// (sbsp 0x2C, 8 each, i16 at 0x00: the leaves match the collision BSP's one
 /// for one), so tools/level/split_planar_fog.py can find a surface's cluster.
-fn planar_fog(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, notes: &mut Vec<String>) -> Option<Value> {
+fn planar_fog_planes(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, bsp_idx: usize, notes: &mut Vec<String>) -> Option<Value> {
     let plane = sbsp.root.block(0x64, 0x1C).get(0)?;
     let index = plane.i16(0);
     let entry = scnr.root.block(0x348, 0x10).get(usize::try_from(index).ok()?);
@@ -1500,7 +1574,8 @@ fn planar_fog(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, notes: &mut Vec<Str
     if clusters.len() < designators.len() {
         notes.push(format!("planar fog {}: {} of {} clusters are in it", fog.name(), clusters.len(), designators.len()));
     }
-    Some(json!({"planes": [{
+    Some(json!({
+        "bsp_index": bsp_idx,
         "tag": fog.name(),
         "plane": [i, j, k, plane.f32(0x10)],
         "color": f.vec3(0x24),
@@ -1511,7 +1586,47 @@ fn planar_fog(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, notes: &mut Vec<Str
         "cluster_bounds": bounds,
         "cluster_count": designators.len(),
         "leaf_clusters": leaf_clusters,
-    }]}))
+    }))
+}
+
+/// Extract one BSP's weather palette (`sbsp + 0x84`, stride `0x88`: `name[32]` @ `+0x00`,
+/// `weat` TagRef @ `+0x20`), weather polyhedra (`sbsp + 0x8C`, stride `0x18`), and cluster
+/// weather assignments (`cluster + 0x76` i16).
+fn bsp_weather(cache: &Cache, sbsp: &Tag<'_>, bsp_idx: usize) -> Vec<Value> {
+    let palette = sbsp.root.block(0x84, 0x88);
+    if palette.count == 0 {
+        return Vec::new();
+    }
+    let poly_count = sbsp.root.block(0x8C, 0x18).count;
+    let pal: Vec<Value> = palette
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let name = cstr_lossy(w.bytes(0x00, 32));
+            let tag_path = w
+                .tagref(0x20)
+                .and_then(|r| cache.follow(r))
+                .map(|t| t.name().to_string())
+                .or_else(|| w.tagref(0x20).map(|r| r.name().to_string()).filter(|s| !s.is_empty()));
+            json!({ "index": i, "name": name, "tag_path": tag_path })
+        })
+        .collect();
+    let clusters: Vec<(usize, i16)> = sbsp
+        .root
+        .block(0x9C, 0xB0)
+        .iter()
+        .enumerate()
+        .filter_map(|(ci, c)| {
+            let wi = c.i16(0x76);
+            (wi >= 0).then_some((ci, wi))
+        })
+        .collect();
+    vec![json!({
+        "bsp_index": bsp_idx,
+        "palette": pal,
+        "polyhedra_count": poly_count,
+        "clusters": clusters.iter().map(|&(ci, wi)| json!({ "cluster": ci, "weather_index": wi })).collect::<Vec<_>>(),
+    })]
 }
 
 /// The BSP's model decorators as scenery entries (crate::h2::decorator): each
@@ -1693,25 +1808,31 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
         all_sbsps.push(sbsp);
     }
 
-    let primary_sbsp = &all_sbsps[0];
     let mut sounds = Sounds::new(cache, &dir.join("sounds_out"));
     let (mut placement, anim_graphs) = placements(cache, &scnr, dir, &mut summary, &mut renderer, &mut sounds)?;
-    for sbsp in &all_sbsps {
+    sounds.scenario_scenery(&scnr);
+    let mut weather_entries = Vec::new();
+    let mut fog_planes = Vec::new();
+    for (bsp_idx, sbsp) in all_sbsps.iter().enumerate() {
         let decorators = decorator_entries(cache, &scnr, sbsp, &mut renderer, &mut summary)?;
         if let Some(list) = placement["entries"].as_array_mut() {
             list.extend(decorators);
         }
+        sounds.bsp(sbsp, bsp_idx);
+        weather_entries.extend(bsp_weather(cache, sbsp, bsp_idx));
+        if let Some(plane) = planar_fog_planes(cache, &scnr, sbsp, bsp_idx, &mut summary.notes) {
+            fog_planes.push(plane);
+        }
     }
-    sounds.scenario(&scnr, primary_sbsp);
+    placement["weather"] = json!(weather_entries);
     let (staged, notes) = sounds.finish()?;
     summary.notes.extend(notes);
     if staged > 0 {
         summary.notes.push(format!("{staged} sound(s) -> sounds_out/sounds.json"));
     }
     write_json(&dir.join("placement.json"), &placement)?;
-    let fog = planar_fog(cache, &scnr, primary_sbsp, &mut summary.notes);
-    if let Some(fog) = fog {
-        write_json(&dir.join("fog.json"), &fog)?;
+    if !fog_planes.is_empty() {
+        write_json(&dir.join("fog.json"), &json!({ "planes": fog_planes }))?;
     }
     let models = renderer.finish(&mut summary)?;
     // One note per fact, not per placement of the same prop.
@@ -1828,5 +1949,59 @@ mod tests {
         assert_eq!(rotate_quat([0.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
         // Zero vector normalizes to default forward +X.
         assert_eq!(norm_dir([0.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn optional_live_h2_zanzibar_lockout_containment_headlong_parity() {
+        let dir = Path::new(r"C:\Program Files (x86)\Steam\steamapps\common\Halo The Master Chief Collection\halo2\h2_maps_win64_dx11");
+        if !dir.join("zanzibar.map").exists() {
+            return;
+        }
+        let stage_tmp = |name: &str, tag: &str| -> (std::path::PathBuf, Value, Value) {
+            let tmp = std::env::temp_dir().join(format!("blam_cache_test_h2_{tag}"));
+            let _ = std::fs::remove_dir_all(&tmp);
+            let cache = Cache::open(&dir.join(name), None).expect("open h2 map");
+            stage(&cache, &tmp).expect("stage h2 map");
+            let placement: Value = serde_json::from_slice(&std::fs::read(tmp.join("placement.json")).unwrap()).unwrap();
+            let sounds: Value = serde_json::from_slice(&std::fs::read(tmp.join("sounds_out/sounds.json")).unwrap()).unwrap_or(Value::Null);
+            (tmp, placement, sounds)
+        };
+
+        // 1. Zanzibar: object_names ('bob'), device_groups ('gate'), trigger_volumes ('kill_sharks'), bipeds (2).
+        let (t1, zan_p, _) = stage_tmp("zanzibar.map", "zan_parity");
+        assert!(zan_p["object_names"].as_array().unwrap().iter().any(|o| o["name"].as_str() == Some("bob")));
+        assert!(zan_p["device_groups"].as_array().unwrap().iter().any(|g| g["name"].as_str() == Some("gate")));
+        assert!(zan_p["trigger_volumes"].as_array().unwrap().iter().any(|v| v["name"].as_str() == Some("kill_sharks")));
+        let bipeds = zan_p["entries"].as_array().unwrap().iter().filter(|e| e["kind"].as_str() == Some("biped")).count();
+        assert_eq!(bipeds, 2);
+        let _ = std::fs::remove_dir_all(&t1);
+
+        // 2. Containment: starting_profiles with primary/secondary weapon + 4 grenades.
+        if dir.join("containment.map").exists() {
+            let (t2, cnt_p, _) = stage_tmp("containment.map", "cnt_parity");
+            let profs = cnt_p["starting_profiles"].as_array().unwrap();
+            assert!(!profs.is_empty());
+            assert!(profs[0]["primary_weapon"].as_str().is_some());
+            let _ = std::fs::remove_dir_all(&t2);
+        }
+
+        // 3. Lockout: weather ('snow_fallling', 5 outdoor clusters) and snde sound_environments + zones.
+        if dir.join("lockout.map").exists() {
+            let (t3, lck_p, lck_s) = stage_tmp("lockout.map", "lck_parity");
+            let w = lck_p["weather"].as_array().unwrap();
+            assert_eq!(w.len(), 1);
+            assert_eq!(w[0]["palette"][0]["name"].as_str(), Some("snow_fallling"));
+            assert_eq!(w[0]["clusters"].as_array().unwrap().len(), 5);
+            assert_eq!(lck_s["sound_environments"].as_object().unwrap().len(), 3);
+            assert_eq!(lck_s["background_zones"].as_array().unwrap().len(), 16);
+            let _ = std::fs::remove_dir_all(&t3);
+        }
+
+        // 4. Headlong: 9 trigger volumes.
+        if dir.join("headlong.map").exists() {
+            let (t4, hdl_p, _) = stage_tmp("headlong.map", "hdl_parity");
+            assert_eq!(hdl_p["trigger_volumes"].as_array().unwrap().len(), 9);
+            let _ = std::fs::remove_dir_all(&t4);
+        }
     }
 }

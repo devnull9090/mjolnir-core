@@ -108,7 +108,7 @@ fn level_byte_size(w: u32, h: u32, format: u16) -> Option<usize> {
 /// index `124` is the exact flat normal `(128, 128, 255, 255)`. Indices
 /// `249..=254` are zeroed and index `255` is the transparent flat normal
 /// `(128, 128, 255, 0)`.
-fn p8_bump_palette() -> &'static [[u8; 4]; 256] {
+pub(crate) fn p8_bump_palette() -> &'static [[u8; 4]; 256] {
     static PALETTE: std::sync::OnceLock<[[u8; 4]; 256]> = std::sync::OnceLock::new();
     PALETTE.get_or_init(|| {
         let mut table = [[0u8; 4]; 256];
