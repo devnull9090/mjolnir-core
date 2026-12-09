@@ -73,7 +73,9 @@ local Browser
 local Shapes
 
 local POLL_MS = 100
+local IDLE_POLL_MS = 500
 local OVERLAY_POLL_MS = 33
+local idleAsyncTicks = 0
 
 -- Keys the Blam keyboard preset leaves free (read in game through
 -- BlamInputMapper:GetKeyForAction, 2026-10-24): G and C throw grenades, Z
@@ -752,7 +754,8 @@ local function gameThreadTick()
         reportWork("pack surfaces", started)
     end
     local overlayActive = (Menu and Menu:isOpen()) or (Browser and Browser:isOpen()) or false
-    ExecuteInGameThreadWithDelay(overlayActive and OVERLAY_POLL_MS or POLL_MS, gameThreadTick)
+    local delay = overlayActive and OVERLAY_POLL_MS or (latestState.forge == "1" and POLL_MS or IDLE_POLL_MS)
+    ExecuteInGameThreadWithDelay(delay, gameThreadTick)
 end
 
 ExecuteInGameThreadWithDelay(5000, function()
@@ -760,10 +763,21 @@ ExecuteInGameThreadWithDelay(5000, function()
     pcall(native.open)
     ExecuteInGameThreadWithDelay(POLL_MS, gameThreadTick)
     LoopAsync(POLL_MS, function()
+        local activeForge = latestState.forge == "1"
+        if not activeForge and lastState ~= false then
+            idleAsyncTicks = idleAsyncTicks + 1
+            if idleAsyncTicks < 5 then
+                return false
+            end
+            idleAsyncTicks = 0
+        else
+            idleAsyncTicks = 0
+        end
         -- Lamp actors also exist in Slayer and after saved-layout startup;
         -- they do not depend on the Forge editor producing a new snapshot.
         lightTicks = lightTicks + 1
-        if lightTicks >= 5 and not lightsDue then
+        local lightPeriod = activeForge and 5 or 10
+        if lightTicks >= lightPeriod and not lightsDue then
             lightTicks, lightsDue = 0, true
             refreshPackInventory()
         end

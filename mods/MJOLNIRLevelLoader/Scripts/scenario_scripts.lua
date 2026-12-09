@@ -153,14 +153,20 @@ function ScenarioScripts.evaluate(level, events, deps, st)
 end
 
 function ScenarioScripts.tick()
-    if not env or not env.Current then return 0 end
+    if not env or not env.Current then return 0, false end
     local level = env.Current.level
-    if type(level) ~= "table" or type(level.scenario_scripts) ~= "table" then return 0 end
+    if type(level) ~= "table" or type(level.scenario_scripts) ~= "table" then return 0, false end
+    local sc = level.scenario_scripts
+    local hasVolumeRules = (type(sc.on_volume_enter) == "table" and #sc.on_volume_enter > 0)
+        or (type(sc.on_volume_exit) == "table" and #sc.on_volume_exit > 0)
+    if state.ranStartup and state.level == level and not hasVolumeRules then
+        return 0, false
+    end
     local okW, world = pcall(function() return env.getWorld and env.getWorld() end)
     local okA, address = pcall(function() return world and world:GetAddress() end)
     if not (okW and okA and address) then
         ScenarioScripts.reset()
-        return 0
+        return 0, false
     end
     if address ~= state.world or level ~= state.level then
         ScenarioScripts.reset()
@@ -168,11 +174,8 @@ function ScenarioScripts.tick()
         state.level = level
     end
 
-    local sc = level.scenario_scripts
-    local hasVolumeRules = (type(sc.on_volume_enter) == "table" and #sc.on_volume_enter > 0)
-        or (type(sc.on_volume_exit) == "table" and #sc.on_volume_exit > 0)
     if state.ranStartup and not hasVolumeRules then
-        return 0
+        return 0, false
     end
 
     local events = {}
@@ -190,7 +193,7 @@ function ScenarioScripts.tick()
             end
         end
     end
-    return ScenarioScripts.evaluate(level, events, env, state)
+    return ScenarioScripts.evaluate(level, events, env, state), hasVolumeRules
 end
 
 return ScenarioScripts

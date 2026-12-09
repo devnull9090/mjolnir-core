@@ -3126,7 +3126,7 @@ local function updateWeather()
     end
     local env = Current.furnished and Current.level and Current.level.environment
     local w = type(env) == "table" and env.weather
-    if type(w) ~= "table" or type(w.system) ~= "string" then return end
+    if type(w) ~= "table" or type(w.system) ~= "string" then return 2000 end
     local pc = getPlayerController()
     local cm = pc and pc.PlayerCameraManager
     if not (cm and cm:IsValid()) then return end
@@ -3988,7 +3988,7 @@ function Effects.dryTick()
     local dry = type(spec) == "table" and type(spec.dry) == "table" and spec.dry
     local dom = dry and Current.actors["__flux_coast"]
     local surf = dom and dom:IsValid() and dom.SurfaceActorRenderer
-    if not (surf and surf:IsValid()) then return end
+    if not (surf and surf:IsValid()) then return 2000 end
     local st = Effects.dry
     -- By address, and the camera through getPlayerController: a name
     -- string and a GameplayStatics StaticFindObject every 100 ms read
@@ -6189,7 +6189,7 @@ function Footprints.tick()
     if Footprints.deformTick() then return end
     local land = Current.level and Current.level.landscape
     -- Not indoors: no Landscape to find, and looking for one every tick costs.
-    if not (Footprints.on and Current.furnished and type(land) == "table" and not land.indoor) then return end
+    if not (Footprints.on and Current.furnished and type(land) == "table" and not land.indoor) then return 2000 end
     local world = getWorld()
     if not (world and Footprints.targets(world)) then return end
     local me = not Footprints.hold and getPawn()
@@ -6792,11 +6792,11 @@ local function watch()
     -- A 1 s cosine needs ~25 updates a second to read as smooth; backs off to 2 s when idle.
     every(40, "pulses", updatePulses, true)
     -- Event sounds wait at most a tenth of a second (respawn ticks are a
-    -- second apart).
-    every(100, "event sounds", drainEvents)
-    every(100, "weather", updateWeather)
-    every(100, "footprints", Footprints.tick)
-    every(100, "dry zones", Effects.dryTick)
+    -- second apart). Weather, dry zones and footprints back off to 2 s when idle.
+    every(100, "event sounds", function() drainEvents(); return Current.furnished and 100 or 500 end, true)
+    every(100, "weather", updateWeather, true)
+    every(100, "footprints", Footprints.tick, true)
+    every(100, "dry zones", Effects.dryTick, true)
     -- A slider moved in the pause menu is heard within half a second.
     every(500, "sound volume", syncVolumes)
     -- CTF flags: new flag actors are dressed as they are made, and a slow
@@ -6817,38 +6817,104 @@ local function watch()
     -- A CE map's gates and shields ride their machines (devices.lua), once
     -- the world is dressed: a device binds only once its decor is spawned,
     -- and the dressing spawns it over several frames (spawnDecor).
-    every(250, "devices", function() if Teams.Devices and Current.furnished then Teams.Devices.tick() end end)
-    every(250, "anims", function() if Teams.Anims and Current.furnished then Teams.Anims.tick(os.clock()) end end)
-    every(500, "clusters", function() if Teams.Clusters then Teams.Clusters.tick() end end)
-    every(250, "scenario scripts", function()
-        if Teams.ScenarioScripts and Current.furnished and Teams.ZoneSets and Teams.ZoneSets._initLevel == Current.level then
-            if Teams.pollSpatial then pcall(Teams.pollSpatial) end
-            Teams.ScenarioScripts.tick()
+    every(250, "devices", function()
+        local lv = Current.furnished and Current.level
+        if not (Teams.Devices and type(lv) == "table" and type(lv.devices) == "table" and #lv.devices > 0) then
+            return 2000
         end
-    end)
-    every(500, "zonesets", function()
-        local modRef = rawget(_G, "ModRef")
-        if Teams.ZoneSets and Current.level and Current.furnished then
-            if Teams.ZoneSets._initLevel ~= Current.level then
-                Teams.ZoneSets._initLevel = Current.level
-                pcall(Teams.ZoneSets.init, Current.level, {
-                    Log = Log,
-                    getWorld = getWorld,
-                    getPawn = getPawn,
-                    getDecorActors = function() return Current.actors end,
-                    Spatial = Teams.Spatial,
-                })
-            end
-            if modRef then
-                local okReq, req = pcall(function() return modRef:GetSharedVariable("MJOLNIR.zonesets.activate") end)
-                if okReq and type(req) == "string" and req ~= "" then
-                    pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets.activate", "") end)
-                    local num = tonumber(req)
-                    pcall(Teams.ZoneSets.activate, num or req)
+        Teams.Devices.tick()
+        return 250
+    end, true)
+    local animsLv, animsAny = nil, false
+    every(250, "anims", function()
+        local lv = Current.furnished and Current.level
+        if not (Teams.Anims and type(lv) == "table") then
+            return 2000
+        end
+        if animsLv ~= lv then
+            animsLv = lv
+            animsAny = type(lv.skinned_anims) == "table" and next(lv.skinned_anims) ~= nil
+            if not animsAny then
+                for _, field in ipairs({ "devices", "decor" }) do
+                    local list = lv[field]
+                    if type(list) == "table" then
+                        for _, entry in ipairs(list) do
+                            if type(entry) == "table" and (entry.skeletal or type(entry.skeletal_mesh) == "string") then
+                                animsAny = true
+                                break
+                            end
+                        end
+                    end
+                    if animsAny then break end
                 end
             end
-            if Teams.pollSpatial then pcall(Teams.pollSpatial) end
-            pcall(Teams.ZoneSets.tick)
+        end
+        if not animsAny then
+            return 2000
+        end
+        Teams.Anims.tick(os.clock())
+        return 250
+    end, true)
+    every(500, "clusters", function() if Teams.Clusters then Teams.Clusters.tick() end end)
+    every(250, "scenario scripts", function()
+        if not Current.level then return 2000 end
+        if not (Teams.ScenarioScripts and Current.furnished and Teams.ZoneSets and Teams.ZoneSets._initLevel == Current.level) then
+            return 500
+        end
+        local sc = type(Current.level) == "table" and Current.level.scenario_scripts
+        if type(sc) ~= "table" then return 2000 end
+        local hasVol = (type(sc.on_volume_enter) == "table" and #sc.on_volume_enter > 0)
+            or (type(sc.on_volume_exit) == "table" and #sc.on_volume_exit > 0)
+        if hasVol and Teams.pollSpatial then pcall(Teams.pollSpatial) end
+        local ok, _, active = pcall(Teams.ScenarioScripts.tick)
+        return (ok and active) and 250 or 2000
+    end, true)
+    every(500, "zonesets", function()
+        local modRef = rawget(_G, "ModRef")
+        if not (Teams.ZoneSets and Current.level and Current.furnished) then
+            if modRef and Teams.ZoneSets and Teams.ZoneSets._lastShared ~= "" then
+                Teams.ZoneSets._lastShared = ""
+                pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", "") end)
+            end
+            if modRef and Teams.Triggers and Teams.Triggers._lastShared ~= "" then
+                Teams.Triggers._lastShared = ""
+                pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", "") end)
+            end
+            return Current.level and 500 or 1500
+        end
+        if Teams.ZoneSets._initLevel ~= Current.level then
+            Teams.ZoneSets._initLevel = Current.level
+            Teams.ZoneSets._lastSpatialGen = nil
+            pcall(Teams.ZoneSets.init, Current.level, {
+                Log = Log,
+                getWorld = getWorld,
+                getPawn = getPawn,
+                getDecorActors = function() return Current.actors end,
+                Spatial = Teams.Spatial,
+            })
+        end
+        local reqActivated = false
+        if modRef then
+            local okReq, req = pcall(function() return modRef:GetSharedVariable("MJOLNIR.zonesets.activate") end)
+            if okReq and type(req) == "string" and req ~= "" then
+                reqActivated = true
+                pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets.activate", "") end)
+                local num = tonumber(req)
+                pcall(Teams.ZoneSets.activate, num or req)
+            end
+        end
+        if Teams.pollSpatial then pcall(Teams.pollSpatial) end
+        pcall(Teams.ZoneSets.tick)
+        local spatialActive = Teams.Spatial and type(Teams.Spatial.active) == "function" and Teams.Spatial.active()
+        local spatialGen = nil
+        if spatialActive and type(Teams.Spatial.state) == "function" then
+            local okSp, sp = pcall(Teams.Spatial.state)
+            if okSp and type(sp) == "table" then spatialGen = sp.generation end
+        end
+        local unchangedGen = spatialActive and not reqActivated
+            and spatialGen ~= nil and spatialGen == Teams.ZoneSets._lastSpatialGen
+        if not unchangedGen then
+            Teams.ZoneSets._lastSpatialGen = spatialGen
             if modRef and type(Teams.ZoneSets.state) == "function" then
                 local okSt, st = pcall(Teams.ZoneSets.state)
                 if okSt and type(st) == "table" then
@@ -6868,24 +6934,29 @@ local function watch()
                     end
                 end
             end
-        elseif modRef and Teams.ZoneSets and Teams.ZoneSets._lastShared ~= "" then
-            Teams.ZoneSets._lastShared = ""
-            pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", "") end)
-        end
-        if modRef and Teams.Triggers and Current.level and Current.furnished then
-            local okTr, encTr = pcall(Teams.Triggers.snapshotEncoded)
-            if okTr and type(encTr) == "string" and encTr ~= Teams.Triggers._lastShared then
-                Teams.Triggers._lastShared = encTr
-                pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", encTr) end)
+            if modRef and Teams.Triggers then
+                local okTr, encTr = pcall(Teams.Triggers.snapshotEncoded)
+                if okTr and type(encTr) == "string" and encTr ~= Teams.Triggers._lastShared then
+                    Teams.Triggers._lastShared = encTr
+                    pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", encTr) end)
+                end
             end
-        elseif modRef and Teams.Triggers and Teams.Triggers._lastShared ~= "" then
-            Teams.Triggers._lastShared = ""
-            pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", "") end)
         end
-    end)
-    every(33, "cinematics", function() if Teams.Cinematics then pcall(Teams.Cinematics.tick, 0.033) end end)
+        return 500
+    end, true)
+    every(33, "cinematics", function()
+        if not (Teams.Cinematics and Current.furnished) then return 1000 end
+        local ok, active = pcall(Teams.Cinematics.tick, 0.033)
+        return (ok and active == true) and 33 or 1000
+    end, true)
     -- A converted vehicle's own sounds (vehicle_sounds.lua).
-    every(100, "vehicle sounds", function() if Teams.VehicleSounds then Teams.VehicleSounds.tick() end end)
+    every(100, "vehicle sounds", function()
+        if Current.furnished and Teams.VehicleSounds then
+            Teams.VehicleSounds.tick()
+            return 100
+        end
+        return 1000
+    end, true)
     -- Health packs: new pack actors are reported as they are made
     -- (watchHealthPacks); the first ones can come before the watch does, so
     -- the pass that arms it sweeps for them too, once: a FindAllOf is a
