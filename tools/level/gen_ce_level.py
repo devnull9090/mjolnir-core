@@ -4421,8 +4421,18 @@ def main():
         "halo4_mcc": H4_TAG_MAP,
         "halo2a_mcc": H3_TAG_MAP,
     }.get(source, TAG_MAP)
-    with open(tag_map_path, encoding="utf-8") as _fh:
-        tag_map = json.load(_fh)
+    if not a.tag_map and source in ("haloreach_mcc", "halo4_mcc"):
+        with open(H3_TAG_MAP, encoding="utf-8") as _fh:
+            tag_map = json.load(_fh)
+        with open(tag_map_path, encoding="utf-8") as _fh:
+            game_overlay = json.load(_fh)
+        for sec, entries in game_overlay.items():
+            if isinstance(entries, dict) and isinstance(tag_map.get(sec), dict):
+                for k, v in entries.items():
+                    tag_map[sec][norm(k)] = v
+    else:
+        with open(tag_map_path, encoding="utf-8") as _fh:
+            tag_map = json.load(_fh)
     if a.custom_tag_map:
         with open(a.custom_tag_map, encoding="utf-8") as _fh:
             overlay = json.load(_fh)
