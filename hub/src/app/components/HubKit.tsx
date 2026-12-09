@@ -74,7 +74,7 @@ export function ReleaseDownloadList({ releases }: { releases: Release[] }) {
       action={(r) => (
         <a
           href={`/api/v1/releases/${r.id}/download`}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-gold/10 text-gold hover:bg-gold/20 transition-colors"
+          className="flex min-h-9 shrink-0 items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold sm:[@media(pointer:fine)]:min-h-0 sm:px-2.5 bg-gold/10 text-gold hover:bg-gold/20 transition-colors"
         >
           <Download className="w-3 h-3" />
           {formatBytes(r.file_size)}

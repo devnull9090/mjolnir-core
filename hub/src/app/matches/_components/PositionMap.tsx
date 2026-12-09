@@ -1,3 +1,7 @@
+"use client";
+
+import { useState } from "react";
+
 import type { DeathMark, KillMark, Point } from "./positions";
 
 const SIZE = 560;
@@ -26,6 +30,8 @@ export function PositionMap({
   /** What the gold and the red dots mean. */
   legend?: [string, string];
 }) {
+  /** The dot last tapped or clicked: a touch screen has no hover for its title. */
+  const [picked, setPicked] = useState<string | null>(null);
   const kills = time === null ? allKills : allKills.filter((k) => k.t_ms <= time);
   const deaths = time === null ? allDeaths : allDeaths.filter((d) => d.t_ms <= time);
   /** 1 for a mark that just happened, 0 for an old one (or no replay). */
@@ -67,7 +73,7 @@ export function PositionMap({
           if (!k.from) return null;
           const [x, y] = at(k.from);
           return (
-            <circle key={`k${k.seq}`} cx={x} cy={y} r={4 * (1 + freshness(k.t_ms))} className="fill-gold" fillOpacity={0.85 * opacity(k.t_ms)}>
+            <circle key={`k${k.seq}`} cx={x} cy={y} r={4 * (1 + freshness(k.t_ms))} className="fill-gold cursor-pointer" fillOpacity={0.85 * opacity(k.t_ms)} stroke="transparent" strokeWidth={14} onClick={() => setPicked(k.label)}>
               <title>{k.label}</title>
             </circle>
           );
@@ -75,16 +81,21 @@ export function PositionMap({
         {[...kills.filter((k) => !k.alone).map((k) => ({ seq: k.seq, t_ms: k.t_ms, at: k.to, label: k.label })), ...deaths].map((d) => {
           const [x, y] = at(d.at);
           return (
-            <circle key={`d${d.seq}`} cx={x} cy={y} r={4.5 * (1 + freshness(d.t_ms))} fill="#ef4444" fillOpacity={0.8 * opacity(d.t_ms)}>
+            <circle key={`d${d.seq}`} cx={x} cy={y} r={4.5 * (1 + freshness(d.t_ms))} fill="#ef4444" fillOpacity={0.8 * opacity(d.t_ms)} stroke="transparent" strokeWidth={14} className="cursor-pointer" onClick={() => setPicked(d.label)}>
               <title>{d.label}</title>
             </circle>
           );
         })}
       </svg>
-      <figcaption className="mt-2 flex gap-4 text-xs text-text-muted">
+      <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
         <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-gold" /> {legend[0]}</span>
         <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-red-500" /> {legend[1]}</span>
-        <span>Top-down; hover a dot for what happened.</span>
+        <span>Top-down; hover or tap a dot for what happened.</span>
+        {picked && (
+          <span role="status" className="basis-full break-words text-foreground">
+            {picked}
+          </span>
+        )}
       </figcaption>
     </figure>
   );

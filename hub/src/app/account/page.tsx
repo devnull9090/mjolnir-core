@@ -55,7 +55,7 @@ export default function AccountPage() {
                 {(user.display_name ?? user.username).slice(0, 1).toUpperCase()}
               </span>
             )}
-            <div className="flex-1 min-w-0">
+            <div className="flex-[1_1_10rem] min-w-0">
               <p className="text-lg font-bold text-foreground truncate">{user.display_name ?? user.username}</p>
               <p className="text-sm text-text-muted truncate">@{user.username} on Discord</p>
             </div>

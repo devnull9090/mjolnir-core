@@ -66,6 +66,10 @@ export class MapViewer {
   private resize: ResizeObserver;
   private raycaster = new THREE.Raycaster();
   private hovered: string | null = null;
+  /** Whether drags and the wheel move the camera; off, a finger on the map scrolls the page. */
+  private interactive = true;
+  /** Where a touch went down, to tell a tap from a drag. */
+  private tapFrom: { x: number; y: number } | null = null;
 
   private constructor(
     private container: HTMLElement,
@@ -90,6 +94,8 @@ export class MapViewer {
     this.resize.observe(container);
     canvas.addEventListener("pointermove", this.pointerMove);
     canvas.addEventListener("pointerleave", this.pointerLeave);
+    canvas.addEventListener("pointerdown", this.pointerDown);
+    canvas.addEventListener("pointerup", this.pointerUp);
   }
 
   /** Throws when the browser has no WebGL or the model does not load. */
@@ -202,6 +208,23 @@ export class MapViewer {
     this.requestRender();
   }
 
+  /**
+   * Let drags and the wheel move the camera, or leave them to the page. A
+   * phone starts with this off: the map is as wide as the screen, and a map
+   * that took every drag would leave no way to scroll past it.
+   */
+  setInteractive(on: boolean) {
+    this.interactive = on;
+    this.applyInteractive();
+  }
+
+  private applyInteractive() {
+    if (this.controls) this.controls.enabled = this.interactive;
+    // The controls claim every touch gesture when they connect; give vertical
+    // scrolling back while they are off.
+    this.renderer.domElement.style.touchAction = this.interactive ? "none" : "pan-y";
+  }
+
   /** Back to the framing the marks were set with. */
   reset() {
     this.controls?.dispose();
@@ -230,6 +253,7 @@ export class MapViewer {
     }
     controls.addEventListener("change", () => this.requestRender());
     this.controls = controls;
+    this.applyInteractive();
     this.fit();
     controls.update();
   }
@@ -241,6 +265,8 @@ export class MapViewer {
     const canvas = this.renderer.domElement;
     canvas.removeEventListener("pointermove", this.pointerMove);
     canvas.removeEventListener("pointerleave", this.pointerLeave);
+    canvas.removeEventListener("pointerdown", this.pointerDown);
+    canvas.removeEventListener("pointerup", this.pointerUp);
     this.scene.traverse((o) => {
       if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
         o.geometry.dispose();
@@ -353,27 +379,59 @@ export class MapViewer {
   }
 
   private pointerMove = (e: PointerEvent) => {
-    if (e.buttons) return;
+    // A finger has no hover: its dots answer to a tap (pointerUp).
+    if (e.buttons || e.pointerType === "touch") return;
+    this.pick(e);
+  };
+
+  private pointerDown = (e: PointerEvent) => {
+    this.tapFrom = e.pointerType === "touch" ? { x: e.clientX, y: e.clientY } : null;
+  };
+
+  /** A touch that ends where it began is a tap: show the dot under it, or clear the last one. */
+  private pointerUp = (e: PointerEvent) => {
+    const from = this.tapFrom;
+    this.tapFrom = null;
+    if (!from || Math.hypot(e.clientX - from.x, e.clientY - from.y) > 10) return;
+    this.pick(e, 14);
+  };
+
+  /** Show the label of the dot at the pointer, if any. `slop` widens the search for a fingertip, in CSS pixels. */
+  private pick(e: PointerEvent, slop = 0) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(
       ((e.clientX - rect.left) / rect.width) * 2 - 1,
       -((e.clientY - rect.top) / rect.height) * 2 + 1,
     );
-    this.raycaster.setFromCamera(ndc, this.mode === "top" ? this.top : this.persp);
+    const camera = this.mode === "top" ? this.top : this.persp;
     const targets = [this.victims, this.killers].filter((m): m is THREE.InstancedMesh => !!m);
-    // A dot cut away is not there to hover.
-    const hit = this.raycaster
-      .intersectObjects(targets, false)
-      .find((h) => this.cut.distanceToPoint(h.point) >= 0 && h.instanceId !== undefined);
+    // The pointer itself first, then a ring around it for a fingertip.
+    const offsets: [number, number][] = [[0, 0]];
+    for (let i = 0; slop && i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      offsets.push([Math.cos(a) * slop, Math.sin(a) * slop]);
+    }
+    let hit: THREE.Intersection | undefined;
+    for (const [dx, dy] of offsets) {
+      const at = new THREE.Vector2(ndc.x + (dx / rect.width) * 2, ndc.y - (dy / rect.height) * 2);
+      this.raycaster.setFromCamera(at, camera);
+      // A dot cut away is not there to hover.
+      hit = this.raycaster
+        .intersectObjects(targets, false)
+        .find((h) => this.cut.distanceToPoint(h.point) >= 0 && h.instanceId !== undefined);
+      if (hit) break;
+    }
     const text = hit ? (hit.object === this.killers ? this.killerLabel : this.victimLabel)[hit.instanceId!] : null;
     this.renderer.domElement.style.cursor = text ? "pointer" : "";
     if (text === this.hovered && !text) return;
     this.hovered = text;
     const x = e.clientX - rect.left;
     this.onHover(text ? { x, y: e.clientY - rect.top, flip: x > rect.width / 2, text } : null);
-  };
+  }
 
-  private pointerLeave = () => {
+  private pointerLeave = (e: PointerEvent) => {
+    // A finger "leaves" the moment it lifts; its label stays until the next tap.
+    if (e.pointerType === "touch") return;
     this.hovered = null;
     this.onHover(null);
   };

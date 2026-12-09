@@ -8,7 +8,8 @@ export { PageShell } from "./PageShell";
 export { ButtonLink, PageHeader, SectionHeading } from "./PageHeader";
 export { FilterBar, FilterChips, SelectNav, ToggleChip, type FilterOption } from "./Filters";
 export { ViewToggle } from "./ViewToggle";
-export { EmptyState, Pager, Pill, StatGrid, StatTile, TableFrame } from "./Display";
+export { EmptyState, Pager, Pill, StatGrid, StatTile } from "./Display";
+export { TableFrame } from "./TableFrame";
 export { MapCover } from "./MapCover";
 export {
   PlaceBadge,

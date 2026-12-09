@@ -129,11 +129,11 @@ export function MatchReplay({
         )}
         {hasPositions && (
           <div className="mt-4 max-w-xl">
-            <div className="flex items-center gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
               <button
                 type="button"
                 onClick={toggle}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-gold text-background hover:bg-gold-dim"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full sm:[@media(pointer:fine)]:h-8 sm:[@media(pointer:fine)]:w-8 bg-gold text-background hover:bg-gold-dim"
                 aria-label={playing ? "Pause the replay" : "Play the replay"}
               >
                 {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" className="ml-0.5" />}
@@ -149,7 +149,7 @@ export function MatchReplay({
                     type="button"
                     onClick={() => setSpeed(s)}
                     aria-pressed={speed === s}
-                    className={`rounded px-1.5 py-0.5 tabular-nums ${speed === s ? "bg-gold/15 text-gold" : "text-text-muted hover:text-foreground"}`}
+                    className={`min-h-9 min-w-9 rounded px-1.5 py-0.5 tabular-nums sm:[@media(pointer:fine)]:min-h-0 sm:[@media(pointer:fine)]:min-w-0 ${speed === s ? "bg-gold/15 text-gold" : "text-text-muted hover:text-foreground"}`}
                   >
                     {s}×
                   </button>
@@ -162,7 +162,7 @@ export function MatchReplay({
                   setTime(null);
                 }}
                 disabled={time === null}
-                className="text-text-muted hover:text-foreground disabled:opacity-40"
+                className="min-h-9 whitespace-nowrap text-text-muted hover:text-foreground disabled:opacity-40 sm:[@media(pointer:fine)]:min-h-0"
               >
                 Show all
               </button>

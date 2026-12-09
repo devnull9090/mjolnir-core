@@ -52,7 +52,7 @@ export function ReportButton({
       <button
         type="button"
         onClick={() => (user ? setOpen(true) : signIn())}
-        className="inline-flex items-center gap-1 text-xs text-[var(--mj-text-dim)] hover:text-[var(--mj-red)] cursor-pointer"
+        className="inline-flex items-center gap-1 text-xs text-[var(--mj-text-dim)] hover:text-[var(--mj-red)] cursor-pointer [@media(pointer:coarse)]:min-h-9"
         title={user ? undefined : "Sign in to report"}
       >
         <AlertIcon className="w-3.5 h-3.5" />

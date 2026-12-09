@@ -89,9 +89,9 @@ export default async function ModDetailPage({
     <PageShell width="5xl">
         {/* Header */}
         <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-3 mb-2">
-              <h1 className="text-3xl md:text-4xl font-black text-foreground">{mod.name}</h1>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
+              <h1 className="min-w-0 break-words text-3xl md:text-4xl font-black text-foreground">{mod.name}</h1>
               <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-surface-card border border-border text-text-dim">
                 {mod.category}
               </span>

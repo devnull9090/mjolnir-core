@@ -257,7 +257,7 @@ export default function DocsPage() {
                 <Icon className="h-5 w-5 text-gold" />
                 <EvidenceBadge level={status} />
               </div>
-              <h3 className="mt-5 text-lg font-bold group-hover:text-gold">{title}</h3>
+              <h3 className="mt-5 break-words text-lg font-bold group-hover:text-gold">{title}</h3>
               <p className="mt-2 text-sm leading-6 text-text-muted">{description}</p>
             </Link>
           ))}
