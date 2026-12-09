@@ -1054,6 +1054,8 @@ impl MaterialTable {
             || path_low.contains("water_fall")
             || path_low.contains("cascade");
 
+        let alpha_blend_mode = info.alpha_blend_mode;
+
         let (class, alpha_mode, double_sided) = if is_invis {
             summary["shader_class"] = json!("schi");
             summary["framebuffer_blend_function"] = json!(3);
@@ -1291,17 +1293,26 @@ impl MaterialTable {
             || shader_low.contains("transparent")
             || path_low.contains("mist")
             || path_low.contains("beam")
+            || (alpha_blend_mode != 0 && !is_terrain_splat)
         {
-            let use_additive_sky_card = is_sky_card
-                && (path_low.contains("fogpod_dark")
+            let fb_blend = if is_sky_card && alpha_blend_mode == 0 {
+                if path_low.contains("fogpod_dark")
                     || base
                         .as_deref()
-                        .is_some_and(|b| png_alpha_is_flat(&dir.join("textures").join(b))));
+                        .is_some_and(|b| png_alpha_is_flat(&dir.join("textures").join(b)))
+                {
+                    3
+                } else {
+                    0
+                }
+            } else {
+                gen4_alpha_blend_function(alpha_blend_mode)
+            };
             summary["shader_class"] = json!("schi");
-            summary["framebuffer_blend_function"] = json!(if use_additive_sky_card { 3 } else { 0 });
+            summary["framebuffer_blend_function"] = json!(fb_blend);
             summary["shader_flags"] = json!(4u32); // two-sided transparent master
             summary["chicago_stages"] = if let Some(ref b) = base {
-                json!([{"map": b, "u_scale": 1.0, "v_scale": 1.0}])
+                json!([{"map": b, "u_scale": base_scale[0], "v_scale": base_scale[1]}])
             } else {
                 json!([])
             };
@@ -1991,6 +2002,16 @@ pub(crate) fn extract_lbsp_sun(map: &crate::h4::CacheFile, lbsp_datum: Option<u3
     }]))
 }
 
+fn gen4_alpha_blend_function(alpha_blend_mode: u8) -> u32 {
+    match alpha_blend_mode {
+        1 | 6 | 7 | 8 | 9 => 3, // Additive / Modulated Additive -> M_CE_TransparentAddTwoSided
+        2 => 1,                 // Multiply -> M_CE_TransparentMulTwoSided
+        4 => 2,                 // DoubleMultiply -> M_CE_TransparentMulTwoSided
+        5 => 7,                 // PreMultipliedAlpha -> CE alpha-multiply add (matches h3::shader::ce_blend)
+        _ => 0,                 // AlphaBlend (3), etc. -> M_CE_TransparentAlphaTwoSided
+    }
+}
+
 fn png_alpha_is_flat(path: &Path) -> bool {
     let Ok(file) = std::fs::File::open(path) else {
         return false;
@@ -2570,6 +2591,7 @@ fn build_placements(
                 "plane_count": c.plane_count,
                 "sddt": c.sddt,
                 "planes": c.planes,
+                "triangles": c.triangles,
             })
         })
         .collect();
@@ -2595,6 +2617,16 @@ fn build_placements(
     });
     if !object_names.is_empty() {
         placement["object_names"] = json!(object_names);
+    }
+    if !dev_groups.is_empty() {
+        placement["device_groups"] = json!(dev_groups
+            .iter()
+            .map(|g| json!({
+                "name": g.name,
+                "initial_value": g.initial_value,
+                "flags": g.flags,
+            }))
+            .collect::<Vec<_>>());
     }
     let graphs: Vec<Value> = jmad_cache
         .into_values()
@@ -2861,8 +2893,12 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
 
     let (mut placement, animation_graphs, mut placed_vfx) =
         build_placements(cache, primary_lbsp, dir, &mut mats, primary_bounds, &mut notes);
-    for &sbsp_datum in &sbsp_datums {
+    for (bsp_idx, &sbsp_datum) in sbsp_datums.iter().enumerate() {
         stage_decorators(cache, sbsp_datum, &mut mats, &mut placement, dir, &mut notes);
+        if let Some(sbsp_off) = cache.map.entry(sbsp_datum).and_then(|e| e.offset) {
+            let clusters_doc = scenario::extract_clusters_json(&cache.map, sbsp_off, bsp_idx);
+            write_json(&dir.join(format!("bsp/clusters_{bsp_idx}.json")), &clusters_doc)?;
+        }
     }
     let mut sound_manifest = crate::h4::sound::extract_manifest(&cache.map);
     if !sound_manifest.sounds.is_empty()
@@ -2988,7 +3024,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "game": game_slug,
         "map_name": cache.map.name,
         "scenario": cache.map.scenario,
-        "map_type": "Multiplayer",
+        "map_type": scenario::map_type_name(&cache.map.scenario),
         "units": "meters",
         "world_unit_meters": 3.048,
         "gltf_up_axis": "Y",
@@ -3588,6 +3624,63 @@ mod tests {
         assert!(!is_static_world_vfx_socket("bloc", "objects\\multi\\models\\storm_mp_circle\\ca_oddball_base_01a"));
         assert!(is_static_world_vfx_socket("mach", "environments\\multi\\man_cannon\\fx\\mancannon_beam"));
         assert!(is_static_world_vfx_socket("bloc", "objects\\props\\covenant\\fw_power_core\\fx\\idle"));
+
+        // Non-zero binary mat alpha_blend_mode routes decals and overlays to schi/BLEND
+        for (mode, shader, path, expected_class, expected_alpha, expected_fb) in [
+            (
+                3u8,
+                "shaders\\material_shaders\\materials\\srf_blinn_detail",
+                "levels\\multi\\z11_valhalla\\materials\\valhalla_crash_decal_01",
+                "schi",
+                "BLEND",
+                Some(0u64),
+            ),
+            (
+                1u8,
+                "shaders\\material_shaders\\materials\\srf_constant",
+                "objects\\vehicles\\human\\storm_warthog\\materials\\headlight_glow",
+                "schi",
+                "BLEND",
+                Some(3u64),
+            ),
+            (
+                2u8,
+                "shaders\\material_shaders\\materials\\srf_blinn",
+                "levels\\multi\\test\\multiply_decal",
+                "schi",
+                "BLEND",
+                Some(1u64),
+            ),
+            (
+                0u8,
+                "shaders\\material_shaders\\materials\\srf_blinn_detail",
+                "levels\\multi\\z11_valhalla\\materials\\valhalla_metal_floor",
+                "shad",
+                "OPAQUE",
+                None,
+            ),
+        ] {
+            let img = build_synth_mat_cache(
+                &[("levels\\multi\\z11_valhalla\\textures\\damage_burn_03", [120, 120, 120, 180], [1.0, 1.0, 0.0, 0.0])],
+                shader,
+                path,
+            );
+            let mut cf = CacheFile::from_image(PathBuf::from("synth_decal"), img).unwrap();
+            let mat_off = cf.singleton(Group::new(b"mat ")).unwrap().offset.unwrap();
+            cf.data[mat_off + 0x3C] = mode;
+            let mut dc = Cache::from_cache_file(cf, PathBuf::new());
+            let mut dt = MaterialTable::default();
+            let ddatum = dc.map.singleton(Group::new(b"mat ")).unwrap().datum;
+            let dinfo = material::parse_material(&dc.map, ddatum).unwrap();
+            let dst = dt.build_material(&mut dc, &dir, &dinfo);
+            assert_eq!(dst.class, expected_class, "mode={mode}");
+            assert_eq!(dst.alpha_mode, expected_alpha, "mode={mode}");
+            assert_eq!(
+                dst.summary.get("framebuffer_blend_function").and_then(|v| v.as_u64()),
+                expected_fb,
+                "mode={mode}"
+            );
+        }
 
         let up_rot = halo_dir_to_ue_z_rot_deg([0.0, 0.0, 1.0]);
         assert_eq!(up_rot, [0.0, 0.0, 0.0]);

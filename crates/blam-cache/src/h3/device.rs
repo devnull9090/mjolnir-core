@@ -99,7 +99,7 @@ fn devices(cache: &Cache) -> (Vec<Device>, Vec<Value>) {
         .map(|g| {
             let b = g.bytes(0, 32);
             let name = String::from_utf8_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]).into_owned();
-            json!({"name": name, "initial": g.f32(0x20), "flags": g.u16(0x24)})
+            json!({"name": name, "initial": g.f32(0x20), "initial_value": g.f32(0x20), "flags": g.u16(0x24)})
         })
         .collect();
     for (group, at, size, palette_at) in [("mach", 0x138usize, 0x88usize, 0x144usize), ("ctrl", 0x168, 0x78, 0x174)] {
@@ -623,6 +623,9 @@ fn motion(cache: &mut Cache, object: u32, dir: &Path, notes: &mut Vec<String>) -
 /// doors among them).
 pub fn stage(cache: &mut Cache, placement: &mut Value, dir: &Path, notes: &mut Vec<String>) -> Result<(usize, usize), Error> {
     let (devices, groups) = devices(cache);
+    if !groups.is_empty() {
+        placement["device_groups"] = json!(groups);
+    }
     let mut motions: BTreeMap<u32, Motion> = BTreeMap::new();
     for d in devices.iter().filter(|d| d.group == "mach") {
         if let std::collections::btree_map::Entry::Vacant(slot) = motions.entry(d.object) {

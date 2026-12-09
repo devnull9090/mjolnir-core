@@ -92,7 +92,8 @@ def sky_fog(staging):
     scenario sky's outdoor fog, or sky 0's indoor fog where no cluster draws
     a sky (ce_fog.py's fog.json), as CE fogs those (Chill Out)."""
     try:
-        cefog = json.load(open(os.path.join(staging, "fog.json"), encoding="utf-8"))
+        with open(os.path.join(staging, "fog.json"), encoding="utf-8") as _fh:
+            cefog = json.load(_fh)
     except (OSError, ValueError):
         cefog = {}
     indoor = cefog.get("indoor_fog")
@@ -104,7 +105,8 @@ def sky_fog(staging):
                             "FogOpaque": indoor["opaque_distance"] * WU_TO_CM},
                 "vectors": {"FogColor": list(indoor["color"]) + [1.0]}}
     try:
-        placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
+        with open(os.path.join(staging, "placement.json"), encoding="utf-8") as _fh:
+            placement = json.load(_fh)
     except FileNotFoundError:
         return {}
     for e in placement.get("entries", []):
@@ -134,7 +136,8 @@ def h3_atmosphere_vectors(staging, index, delta):
     in Halo 3 and is drawn at 0.6 a E here (the light pages' exposure), so a
     unit of radiance is 0.6 pi."""
     try:
-        placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
+        with open(os.path.join(staging, "placement.json"), encoding="utf-8") as _fh:
+            placement = json.load(_fh)
     except FileNotFoundError:
         return None
     sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
@@ -167,7 +170,8 @@ def planar_fog(staging, delta):
     (maximum density, opaque distance cm, opaque depth cm, on). One plane per
     map is all the stock maps have; a second is left out."""
     try:
-        planes = json.load(open(os.path.join(staging, "fog.json"), encoding="utf-8")).get("planes") or []
+        with open(os.path.join(staging, "fog.json"), encoding="utf-8") as _fh:
+            planes = json.load(_fh).get("planes") or []
     except FileNotFoundError:
         return {}
     if not planes:
@@ -1689,7 +1693,8 @@ def device(entry, motion, part, mesh, delta):
 def gltf_boxes(scene):
     """Each material's box and the whole mesh's, glTF metres, from the
     POSITION accessors' bounds."""
-    g = json.load(open(scene, encoding="utf-8"))
+    with open(scene, encoding="utf-8") as _fh:
+        g = json.load(_fh)
     boxes, lo, hi = {}, [math.inf] * 3, [-math.inf] * 3
     for mesh in g.get("meshes", []):
         for prim in mesh["primitives"]:
@@ -1769,7 +1774,8 @@ def load_stage_ir_materials(staging):
     ir_path = os.path.join(staging, "stage_ir.json")
     if not os.path.exists(ir_path):
         return {}, {}
-    doc = json.load(open(ir_path, encoding="utf-8"))
+    with open(ir_path, encoding="utf-8") as _fh:
+        doc = json.load(_fh)
     by_key = doc.get("materials") or {}
     by_tag = {}
     for m in by_key.values():
@@ -1838,7 +1844,8 @@ def apply_ue5_pbr_hints(entry, ir_mat):
 def _read_atmo_lut(path):
     if not os.path.exists(path):
         return None
-    doc = json.load(open(path, encoding="utf-8"))
+    with open(path, encoding="utf-8") as _fh:
+        doc = json.load(_fh)
     atmo = doc.get("atmosphere_ext") or (doc.get("lighting") or {}).get("atmosphere_ext") or {}
     return atmo.get("color_grading_lut")
 
@@ -1864,7 +1871,8 @@ def default_bsp_scenes(staging):
     zs_path = os.path.join(staging, "zone_sets.json")
     if os.path.exists(zs_path):
         try:
-            doc = json.load(open(zs_path, encoding="utf-8"))
+            with open(zs_path, encoding="utf-8") as _fh:
+                doc = json.load(_fh)
         except (OSError, ValueError):
             doc = {}
         sets = doc.get("zone_sets") or []
@@ -1952,7 +1960,9 @@ def main():
                         bsp_suffix = f"__bsp{base[4:-5]}"
                 except ValueError:
                     pass
-        for m in json.load(open(scene, encoding="utf-8"))["materials"]:
+        with open(scene, encoding="utf-8") as _fh:
+            scene_mats = json.load(_fh)["materials"]
+        for m in scene_mats:
             m = dict(m)
             raw_name = m["name"]
             if bsp_suffix and not raw_name.endswith(bsp_suffix):
@@ -1969,13 +1979,18 @@ def main():
     delta = [0.0, 0.0, 0.0]
     transform = os.path.join(os.path.dirname(os.path.abspath(dest)), f"{name}.sbsp.transform.json")
     if os.path.exists(transform):
-        delta = json.load(open(transform, encoding="utf-8")).get("delta", delta)
-    shaders = json.load(open(os.path.join(staging, "materials.json"), encoding="utf-8"))
+        with open(transform, encoding="utf-8") as _fh:
+            delta = json.load(_fh).get("delta", delta)
+    with open(os.path.join(staging, "materials.json"), encoding="utf-8") as _fh:
+        shaders = json.load(_fh)
     ir_by_key, ir_by_tag = load_stage_ir_materials(staging)
     pbr_applied = 0
     manifest_path = os.path.join(staging, "manifest.json")
-    is_h3 = os.path.exists(manifest_path) and \
-        json.load(open(manifest_path, encoding="utf-8")).get("source") == "halo3_mcc"
+    if os.path.exists(manifest_path):
+        with open(manifest_path, encoding="utf-8") as _fh:
+            is_h3 = json.load(_fh).get("source") == "halo3_mcc"
+    else:
+        is_h3 = False
     root =f"/Game/MJOLNIR/Maps/{code}" if code else f"/Game/MJOLNIR/Levels/{asset_name('', name)}"
 
     textures = {}
@@ -1984,7 +1999,11 @@ def main():
     # The CE sky's origin from its mesh's actor (merge_ce_scene.py): the
     # masters draw the sky around the camera, as CE does (SKY_WPO_CODE).
     sky_origin = os.path.join(os.path.dirname(os.path.abspath(dest)), "scene_sky.origin.json")
-    sky_origin = json.load(open(sky_origin, encoding="utf-8"))["sky_origin_cm"] if os.path.exists(sky_origin) else None
+    if os.path.exists(sky_origin):
+        with open(sky_origin, encoding="utf-8") as _fh:
+            sky_origin = json.load(_fh)["sky_origin_cm"]
+    else:
+        sky_origin = None
     cubes_dir = os.path.join(os.path.dirname(os.path.abspath(dest)), "cubes")
 
     def cube(faces):
@@ -2052,7 +2071,11 @@ def main():
     # Pre-read placement.json for Halo 3 baked sky environment cubemap and sun
     # direction so M_CE_H3Water and gen_ce_level.py can reference TC_h3_sky_env.
     placement_path = os.path.join(staging, "placement.json")
-    placement_doc = json.load(open(placement_path, encoding="utf-8")) if os.path.exists(placement_path) else {}
+    if os.path.exists(placement_path):
+        with open(placement_path, encoding="utf-8") as _fh:
+            placement_doc = json.load(_fh)
+    else:
+        placement_doc = {}
     h3_sky_env = None
     h3_sky_env_cube = None
     h3_sky_sun = None
@@ -2521,7 +2544,8 @@ def main():
     if render_mode != "classic" or enable_pbr:
         out_doc["render_mode"] = render_mode
         out_doc["pbr_overrides"] = pbr_applied
-    json.dump(out_doc, open(dest, "w", encoding="utf-8"), indent=1)
+    with open(dest, "w", encoding="utf-8") as _fh:
+        json.dump(out_doc, _fh, indent=1)
     print(f"{name}: {len(textures)} texture(s), {len(materials)} material(s) -> {dest}")
 
 

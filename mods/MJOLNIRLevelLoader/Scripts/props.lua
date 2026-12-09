@@ -363,7 +363,9 @@ function Props.new(d)
             local classes, n = {}, 0
             for _, spec in ipairs(specs()) do classes[shortClass(spec.actor_class)] = true end
             for class in pairs(classes) do
-                for _, actor in ipairs(FindAllOf(class) or {}) do
+                local raw = type(d.getBlamObjects) == "function" and d.getBlamObjects(class) or nil
+                if not raw or #raw == 0 then raw = FindAllOf(class) or {} end
+                for _, actor in ipairs(raw) do
                     if tryDress(world, actor) then n = n + 1 end
                 end
             end

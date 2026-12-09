@@ -422,6 +422,22 @@ local function resetState()
     Current.water = nil
     Current.weatherHidden = nil
     Current.weatherAt = nil
+    Current.cluster = nil
+    Current.clusterBsp = nil
+    Current.clusterWeather = nil
+    Current.clusterHasWeatherMap = nil
+    Current.clusterWeatherMasked = nil
+    if Current.reverbActive then
+        pcall(function()
+            local gs = findObject("/Script/Engine.Default__GameplayStatics")
+            local w = getWorld()
+            if gs and w then gs:DeactivateReverbEffect(w, FName("MJOLNIR_ClusterReverb")) end
+        end)
+        Current.reverbActive = nil
+    end
+    Current.reverbEffect = nil
+    Current.reverbPool = nil
+    Current.reverbSlot = nil
     Current.world = nil
     Current.skyRecapture = nil
     Current.fluxPending = nil
@@ -442,6 +458,20 @@ local function resetState()
     if Current.restoreFlashlight then Current.restoreFlashlight() end
     if Current.resetLandscape then Current.resetLandscape() end
     -- The flags and Spartans of the last world (teams.lua).
+    if Teams and Teams.ZoneSets then
+        if Teams.ZoneSets.cleanup then pcall(Teams.ZoneSets.cleanup) end
+        Teams.ZoneSets._initLevel = nil
+        Teams.ZoneSets._lastShared = nil
+    end
+    if Teams and Teams.ScenarioScripts and Teams.ScenarioScripts.reset then
+        pcall(Teams.ScenarioScripts.reset)
+    end
+    if Teams and Teams.Triggers then
+        Teams.Triggers._lastShared = nil
+        if Teams.Triggers.reset then pcall(Teams.Triggers.reset) end
+    end
+    if Teams and Teams.Bipeds and Teams.Bipeds.prune then pcall(Teams.Bipeds.prune) end
+    if Teams and Teams.Spatial and Teams.Spatial.clear then pcall(Teams.Spatial.clear) end
     Teams.reset()
 end
 
@@ -461,10 +491,20 @@ local function clearActors()
     if Teams and Teams.ZoneSets then
         if Teams.ZoneSets.cleanup then pcall(Teams.ZoneSets.cleanup) end
         Teams.ZoneSets._initLevel = nil
+        Teams.ZoneSets._lastShared = nil
     end
     if Teams and Teams.Cinematics and Teams.Cinematics.stop then
         pcall(Teams.Cinematics.stop)
     end
+    if Teams and Teams.ScenarioScripts and Teams.ScenarioScripts.reset then
+        pcall(Teams.ScenarioScripts.reset)
+    end
+    if Teams and Teams.Triggers then
+        Teams.Triggers._lastShared = nil
+        if Teams.Triggers.reset then pcall(Teams.Triggers.reset) end
+    end
+    if Teams and Teams.Bipeds and Teams.Bipeds.prune then pcall(Teams.Bipeds.prune) end
+    if Teams and Teams.Spatial and Teams.Spatial.clear then pcall(Teams.Spatial.clear) end
     -- A dressing under way stops at its next step; a cleared world counts
     -- as dressed, so the watcher does not dress it again.
     Current.dressGen = Current.dressGen + 1
@@ -483,6 +523,22 @@ local function clearActors()
     end
     Current.actors = {}
     Current.broken = nil
+    Current.cluster = nil
+    Current.clusterBsp = nil
+    Current.clusterWeather = nil
+    Current.clusterHasWeatherMap = nil
+    Current.clusterWeatherMasked = nil
+    if Current.reverbActive then
+        pcall(function()
+            local gs = findObject("/Script/Engine.Default__GameplayStatics")
+            local w = getWorld()
+            if gs and w then gs:DeactivateReverbEffect(w, FName("MJOLNIR_ClusterReverb")) end
+        end)
+        Current.reverbActive = nil
+    end
+    Current.reverbEffect = nil
+    Current.reverbPool = nil
+    Current.reverbSlot = nil
     Current.sunMids = {}
     Current.scalarMids = {}
     Current.sharedMids = {}
@@ -2723,14 +2779,37 @@ local function relayed(e)
         or (e[3] ~= nil and EventWaves[name .. ":" .. tostring(e[3])] ~= nil)
 end
 
---- The world's controllers, from one FindAllOf every few seconds: a walk
---- per relay held the host's game thread ~20 ms each time an event came in.
-local Controllers = { list = {}, at = -100, world = nil }
+--- The world's controllers, cached until GameState.PlayerArray changes (matching
+--- MJOLNIRLobby/Scripts/net.lua): skips FindAllOf completely for a solo host.
+local Controllers = { list = {}, key = nil, at = -100, world = nil }
 local function controllers()
     local world = Current.worldName
-    if world ~= Controllers.world or os.clock() - Controllers.at > 5 then
+    if world ~= Controllers.world then
+        Controllers.list, Controllers.key, Controllers.at, Controllers.world = {}, nil, -100, world
+    end
+    local okP, key, solo = pcall(function()
+        local pc = getPlayerController()
+        if not pc then error("no local controller") end
+        local addrs = {}
+        pc:GetWorld().GameState.PlayerArray:ForEach(function(_, element)
+            addrs[#addrs + 1] = tostring(element:get():GetAddress())
+        end)
+        table.sort(addrs)
+        local locals = #Engine.GameViewport.GameInstance.LocalPlayers
+        return table.concat(addrs, ","), (#addrs <= locals)
+    end)
+    if okP then
+        if solo then return {} end
+        if key ~= Controllers.key then
+            Controllers.list = FindAllOf("PlayerController") or {}
+            Controllers.key = key
+            Controllers.at = os.clock()
+        end
+        return Controllers.list
+    end
+    if os.clock() - Controllers.at > 5 then
         Controllers.list = FindAllOf("PlayerController") or {}
-        Controllers.at, Controllers.world = os.clock(), world
+        Controllers.at = os.clock()
     end
     return Controllers.list
 end
@@ -3047,13 +3126,15 @@ local function updateWeather()
     end
     local env = Current.furnished and Current.level and Current.level.environment
     local w = type(env) == "table" and env.weather
-    if type(w) ~= "table" or type(w.system) ~= "string" then return end
+    if type(w) ~= "table" or type(w.system) ~= "string" then return 2000 end
     local pc = getPlayerController()
     local cm = pc and pc.PlayerCameraManager
     if not (cm and cm:IsValid()) then return end
     local at = cm:GetCameraLocation()
     local here = { X = at.X, Y = at.Y, Z = at.Z }
     local hidden = underRoof(w.roofs, here)
+        or (Current.clusterWeatherMasked == true)
+        or (Current.clusterHasWeatherMap == true and Current.clusterWeather == nil)
     local changed = hidden ~= (Current.weatherHidden or false)
     Current.weatherHidden = hidden
     if changed then Log(hidden and "weather: under a roof, hidden" or "weather: in the open, shown") end
@@ -3907,7 +3988,7 @@ function Effects.dryTick()
     local dry = type(spec) == "table" and type(spec.dry) == "table" and spec.dry
     local dom = dry and Current.actors["__flux_coast"]
     local surf = dom and dom:IsValid() and dom.SurfaceActorRenderer
-    if not (surf and surf:IsValid()) then return end
+    if not (surf and surf:IsValid()) then return 2000 end
     local st = Effects.dry
     -- By address, and the camera through getPlayerController: a name
     -- string and a GameplayStatics StaticFindObject every 100 ms read
@@ -6108,7 +6189,7 @@ function Footprints.tick()
     if Footprints.deformTick() then return end
     local land = Current.level and Current.level.landscape
     -- Not indoors: no Landscape to find, and looking for one every tick costs.
-    if not (Footprints.on and Current.furnished and type(land) == "table" and not land.indoor) then return end
+    if not (Footprints.on and Current.furnished and type(land) == "table" and not land.indoor) then return 2000 end
     local world = getWorld()
     if not (world and Footprints.targets(world)) then return end
     local me = not Footprints.hold and getPawn()
@@ -6682,9 +6763,9 @@ local KismetSystem = nil
 --- second, and the collections that bought cost 30-150 ms runs (MJOLNIRHud
 --- hitch log, 2026-10-18).
 local function updatePulses()
-    if #Current.pulses == 0 then return end
+    if #Current.pulses == 0 then return 2000 end
     local world = Current.world
-    if not (world and world:IsValid()) then return end
+    if not (world and world:IsValid()) then return 500 end
     KismetSystem = KismetSystem or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
     local t = KismetSystem:GetGameTimeInSeconds(world)
     for _, p in ipairs(Current.pulses) do
@@ -6692,6 +6773,7 @@ local function updatePulses()
             p.set(p.mid, p.param, p.base * ceWave(p.fn, t / p.period))
         end
     end
+    return 40
 end
 
 local function watch()
@@ -6707,14 +6789,14 @@ local function watch()
         retainUIClass = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua").new({ "WBP_MJOLNIRSoundMixer" }, Log),
     })
     every(1500, "tick", tick)
-    -- A 1 s cosine needs ~25 updates a second to read as smooth.
-    every(40, "pulses", updatePulses)
+    -- A 1 s cosine needs ~25 updates a second to read as smooth; backs off to 2 s when idle.
+    every(40, "pulses", updatePulses, true)
     -- Event sounds wait at most a tenth of a second (respawn ticks are a
-    -- second apart).
-    every(100, "event sounds", drainEvents)
-    every(100, "weather", updateWeather)
-    every(100, "footprints", Footprints.tick)
-    every(100, "dry zones", Effects.dryTick)
+    -- second apart). Weather, dry zones and footprints back off to 2 s when idle.
+    every(100, "event sounds", function() drainEvents(); return Current.furnished and 100 or 500 end, true)
+    every(100, "weather", updateWeather, true)
+    every(100, "footprints", Footprints.tick, true)
+    every(100, "dry zones", Effects.dryTick, true)
     -- A slider moved in the pause menu is heard within half a second.
     every(500, "sound volume", syncVolumes)
     -- CTF flags: new flag actors are dressed as they are made, and a slow
@@ -6735,25 +6817,104 @@ local function watch()
     -- A CE map's gates and shields ride their machines (devices.lua), once
     -- the world is dressed: a device binds only once its decor is spawned,
     -- and the dressing spawns it over several frames (spawnDecor).
-    every(250, "devices", function() if Teams.Devices and Current.furnished then Teams.Devices.tick() end end)
-    every(250, "anims", function() if Teams.Anims and Current.furnished then Teams.Anims.tick(os.clock()) end end)
-    every(500, "clusters", function() if Teams.Clusters then Teams.Clusters.tick() end end)
-    every(500, "zonesets", function()
-        local modRef = rawget(_G, "ModRef")
-        if Teams.ZoneSets and Current.level then
-            if Teams.ZoneSets._initLevel ~= Current.level then
-                Teams.ZoneSets._initLevel = Current.level
-                pcall(Teams.ZoneSets.init, Current.level, { Log = Log, getWorld = getWorld, getPawn = getPawn })
-            end
-            if modRef then
-                local okReq, req = pcall(function() return modRef:GetSharedVariable("MJOLNIR.zonesets.activate") end)
-                if okReq and type(req) == "string" and req ~= "" then
-                    pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets.activate", "") end)
-                    local num = tonumber(req)
-                    pcall(Teams.ZoneSets.activate, num or req)
+    every(250, "devices", function()
+        local lv = Current.furnished and Current.level
+        if not (Teams.Devices and type(lv) == "table" and type(lv.devices) == "table" and #lv.devices > 0) then
+            return 2000
+        end
+        Teams.Devices.tick()
+        return 250
+    end, true)
+    local animsLv, animsAny = nil, false
+    every(250, "anims", function()
+        local lv = Current.furnished and Current.level
+        if not (Teams.Anims and type(lv) == "table") then
+            return 2000
+        end
+        if animsLv ~= lv then
+            animsLv = lv
+            animsAny = type(lv.skinned_anims) == "table" and next(lv.skinned_anims) ~= nil
+            if not animsAny then
+                for _, field in ipairs({ "devices", "decor" }) do
+                    local list = lv[field]
+                    if type(list) == "table" then
+                        for _, entry in ipairs(list) do
+                            if type(entry) == "table" and (entry.skeletal or type(entry.skeletal_mesh) == "string") then
+                                animsAny = true
+                                break
+                            end
+                        end
+                    end
+                    if animsAny then break end
                 end
             end
-            pcall(Teams.ZoneSets.tick)
+        end
+        if not animsAny then
+            return 2000
+        end
+        Teams.Anims.tick(os.clock())
+        return 250
+    end, true)
+    every(500, "clusters", function() if Teams.Clusters then Teams.Clusters.tick() end end)
+    every(250, "scenario scripts", function()
+        if not Current.level then return 2000 end
+        if not (Teams.ScenarioScripts and Current.furnished and Teams.ZoneSets and Teams.ZoneSets._initLevel == Current.level) then
+            return 500
+        end
+        local sc = type(Current.level) == "table" and Current.level.scenario_scripts
+        if type(sc) ~= "table" then return 2000 end
+        local hasVol = (type(sc.on_volume_enter) == "table" and #sc.on_volume_enter > 0)
+            or (type(sc.on_volume_exit) == "table" and #sc.on_volume_exit > 0)
+        if hasVol and Teams.pollSpatial then pcall(Teams.pollSpatial) end
+        local ok, _, active = pcall(Teams.ScenarioScripts.tick)
+        return (ok and active) and 250 or 2000
+    end, true)
+    every(500, "zonesets", function()
+        local modRef = rawget(_G, "ModRef")
+        if not (Teams.ZoneSets and Current.level and Current.furnished) then
+            if modRef and Teams.ZoneSets and Teams.ZoneSets._lastShared ~= "" then
+                Teams.ZoneSets._lastShared = ""
+                pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", "") end)
+            end
+            if modRef and Teams.Triggers and Teams.Triggers._lastShared ~= "" then
+                Teams.Triggers._lastShared = ""
+                pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", "") end)
+            end
+            return Current.level and 500 or 1500
+        end
+        if Teams.ZoneSets._initLevel ~= Current.level then
+            Teams.ZoneSets._initLevel = Current.level
+            Teams.ZoneSets._lastSpatialGen = nil
+            pcall(Teams.ZoneSets.init, Current.level, {
+                Log = Log,
+                getWorld = getWorld,
+                getPawn = getPawn,
+                getDecorActors = function() return Current.actors end,
+                Spatial = Teams.Spatial,
+            })
+        end
+        local reqActivated = false
+        if modRef then
+            local okReq, req = pcall(function() return modRef:GetSharedVariable("MJOLNIR.zonesets.activate") end)
+            if okReq and type(req) == "string" and req ~= "" then
+                reqActivated = true
+                pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets.activate", "") end)
+                local num = tonumber(req)
+                pcall(Teams.ZoneSets.activate, num or req)
+            end
+        end
+        if Teams.pollSpatial then pcall(Teams.pollSpatial) end
+        pcall(Teams.ZoneSets.tick)
+        local spatialActive = Teams.Spatial and type(Teams.Spatial.active) == "function" and Teams.Spatial.active()
+        local spatialGen = nil
+        if spatialActive and type(Teams.Spatial.state) == "function" then
+            local okSp, sp = pcall(Teams.Spatial.state)
+            if okSp and type(sp) == "table" then spatialGen = sp.generation end
+        end
+        local unchangedGen = spatialActive and not reqActivated
+            and spatialGen ~= nil and spatialGen == Teams.ZoneSets._lastSpatialGen
+        if not unchangedGen then
+            Teams.ZoneSets._lastSpatialGen = spatialGen
             if modRef and type(Teams.ZoneSets.state) == "function" then
                 local okSt, st = pcall(Teams.ZoneSets.state)
                 if okSt and type(st) == "table" then
@@ -6767,24 +6928,35 @@ local function watch()
                         st.initialized and "true" or "false", az, table.concat(bsps, ","),
                         math.floor(tonumber(st.transitions) or 0)
                     )
-                    pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", encoded) end)
+                    if encoded ~= Teams.ZoneSets._lastShared then
+                        Teams.ZoneSets._lastShared = encoded
+                        pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", encoded) end)
+                    end
                 end
             end
-        elseif modRef then
-            pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", "") end)
-        end
-        if modRef and Teams.Triggers and Current.level then
-            local okTr, encTr = pcall(Teams.Triggers.snapshotEncoded)
-            if okTr and type(encTr) == "string" then
-                pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", encTr) end)
+            if modRef and Teams.Triggers then
+                local okTr, encTr = pcall(Teams.Triggers.snapshotEncoded)
+                if okTr and type(encTr) == "string" and encTr ~= Teams.Triggers._lastShared then
+                    Teams.Triggers._lastShared = encTr
+                    pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", encTr) end)
+                end
             end
-        elseif modRef then
-            pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", "") end)
         end
-    end)
-    every(33, "cinematics", function() if Teams.Cinematics then pcall(Teams.Cinematics.tick, 0.033) end end)
+        return 500
+    end, true)
+    every(33, "cinematics", function()
+        if not (Teams.Cinematics and Current.furnished) then return 1000 end
+        local ok, active = pcall(Teams.Cinematics.tick, 0.033)
+        return (ok and active == true) and 33 or 1000
+    end, true)
     -- A converted vehicle's own sounds (vehicle_sounds.lua).
-    every(100, "vehicle sounds", function() if Teams.VehicleSounds then Teams.VehicleSounds.tick() end end)
+    every(100, "vehicle sounds", function()
+        if Current.furnished and Teams.VehicleSounds then
+            Teams.VehicleSounds.tick()
+            return 100
+        end
+        return 1000
+    end, true)
     -- Health packs: new pack actors are reported as they are made
     -- (watchHealthPacks); the first ones can come before the watch does, so
     -- the pass that arms it sweeps for them too, once: a FindAllOf is a
@@ -7057,7 +7229,7 @@ local function watch()
             Current.props = dofile(MOD_DIR .. "\\Scripts\\props.lua").new({
                 Log = Log, resolveMesh = resolveMesh, findObject = findObject, applyMaterials = applyMaterials,
                 hideAllBut = hideAllBut, getWorld = getWorld, Current = Current, gameVolume = gameVolume,
-                MOBILITY_MOVABLE = MOBILITY_MOVABLE, COLLISION_NONE = COLLISION_NONE,
+                getBlamObjects = Teams.getBlamObjects, MOBILITY_MOVABLE = MOBILITY_MOVABLE, COLLISION_NONE = COLLISION_NONE,
             })
         end
         Current.props.tick()
@@ -7076,6 +7248,7 @@ local function watch()
             Current.doors = dofile(MOD_DIR .. "\\Scripts\\doors.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
                 getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+                getBlamObjects = Teams.getBlamObjects,
             })
         end
         return Current.doors
@@ -7095,6 +7268,7 @@ local function watch()
             Current.gears = dofile(MOD_DIR .. "\\Scripts\\gears.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
                 getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+                getBlamObjects = Teams.getBlamObjects,
             })
         end
         return Current.gears
@@ -7866,17 +8040,54 @@ local function initialize()
     -- each Spartan as it is made instead of walking every object for them.
     -- Without MJOLNIRHud, Teams falls back to a scan.
     local okB, bipedWatch = pcall(dofile, MOD_DIR .. "\\..\\MJOLNIRHud\\Scripts\\bipeds.lua")
-    if okB and type(bipedWatch) == "table" and bipedWatch.arm(Log) then Teams.Bipeds = bipedWatch end
+    if okB and type(bipedWatch) == "table" and bipedWatch.arm(Log) then
+        Teams.Bipeds = bipedWatch
+        if bipedWatch.trackAllObjects then bipedWatch.trackAllObjects(true) end
+    end
+    function Teams.getBlamObjects(cls)
+        return Teams.Bipeds and Teams.Bipeds.byClass and Teams.Bipeds.byClass(cls) or nil
+    end
     Teams.Script = dofile(MOD_DIR .. "\\Scripts\\sim_script.lua")
     Teams.Script.init(MOD_DIR)
+    Teams.Spatial = dofile(MOD_DIR .. "\\Scripts\\native_spatial.lua").new(
+        Teams.Script.dir(), package and package.loadlib, Log
+    )
+    function Teams.pollSpatial()
+        if not (Teams.Spatial and Current.level) then return end
+        local w = getWorld()
+        local okA, addr = pcall(function() return w and w:GetAddress() end)
+        local worldAddr = okA and addr or nil
+        local floorFn = Teams.KillFloor and Teams.KillFloor.floorFor
+        local az = Teams.ZoneSets and Teams.ZoneSets.state and Teams.ZoneSets.state().activeZone or nil
+        if Teams.Spatial.sync(worldAddr, Current.level, Current.scenario, isHostWorld(), floorFn, az) then
+            Teams.Spatial.poll()
+        end
+    end
     Teams.KillFloor = dofile(MOD_DIR .. "\\Scripts\\kill_floor.lua")
-    Teams.KillFloor.init({ Log = Log, getWorld = getWorld, isHost = isHostWorld, Current = Current, Script = Teams.Script })
+    Teams.KillFloor.init({
+        Log = Log,
+        getWorld = getWorld,
+        isHost = isHostWorld,
+        Current = Current,
+        Script = Teams.Script,
+        Spatial = Teams.Spatial,
+        getBipeds = function() return Teams.Bipeds and Teams.Bipeds.of("BP_SpartansBipedActor_C") or nil end,
+    })
     Teams.Triggers = dofile(MOD_DIR .. "\\Scripts\\triggers.lua")
     Teams.Triggers.init({
-        Log = Log, Current = Current, KillFloor = Teams.KillFloor, findObject = findObject,
+        Log = Log,
+        Current = Current,
+        KillFloor = Teams.KillFloor,
+        findObject = findObject,
+        getWorld = getWorld,
+        Spatial = Teams.Spatial,
+        getBipeds = function() return Teams.Bipeds and Teams.Bipeds.of("BP_SpartansBipedActor_C") or nil end,
         publishShared = function(enc)
             local modRef = rawget(_G, "ModRef")
-            if modRef and type(enc) == "string" then modRef:SetSharedVariable("MJOLNIR.triggers", enc) end
+            if modRef and type(enc) == "string" and enc ~= Teams.Triggers._lastShared then
+                Teams.Triggers._lastShared = enc
+                modRef:SetSharedVariable("MJOLNIR.triggers", enc)
+            end
         end,
     })
     Teams.Lifts = dofile(MOD_DIR .. "\\Scripts\\lifts.lua")
@@ -7887,14 +8098,84 @@ local function initialize()
     Teams.Devices = dofile(MOD_DIR .. "\\Scripts\\devices.lua")
     Teams.Devices.init({ Log = Log, Current = Current })
     Teams.Clusters = dofile(MOD_DIR .. "\\Scripts\\clusters.lua")
-    Teams.Clusters.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, Current = Current })
+    Teams.Clusters.init({
+        Log = Log,
+        getWorld = getWorld,
+        getPlayerController = getPlayerController,
+        Current = Current,
+        Spatial = Teams.Spatial,
+        getActiveBsps = function()
+            local st = Teams.ZoneSets and Teams.ZoneSets.state and Teams.ZoneSets.state()
+            return st and st.activeBsps or nil
+        end,
+        onReverbChange = function(reverb)
+            local w = getWorld()
+            local gs = findObject("/Script/Engine.Default__GameplayStatics")
+            if not (w and gs) then return end
+            if not reverb then
+                if Current.reverbActive then
+                    pcall(function() gs:DeactivateReverbEffect(w, FName("MJOLNIR_ClusterReverb")) end)
+                    Current.reverbActive = nil
+                end
+                return
+            end
+            local params = Teams.Clusters.reverbEffectParams(reverb)
+            if not params then return end
+            local revClass = findObject("/Script/Engine.ReverbEffect")
+            if not revClass then return end
+            pcall(function()
+                Current.reverbPool = Current.reverbPool or {}
+                local slot = (Current.reverbSlot == 1) and 2 or 1
+                Current.reverbSlot = slot
+                local eff = Current.reverbPool[slot]
+                if not (eff and eff:IsValid()) then
+                    eff = StaticConstructObject(revClass, w, FName("MJOLNIR_ClusterReverb_" .. slot))
+                    Current.reverbPool[slot] = eff
+                end
+                if eff and eff:IsValid() then
+                    eff.Density = params.Density
+                    eff.Diffusion = params.Diffusion
+                    eff.Gain = params.Gain
+                    eff.GainHF = params.GainHF
+                    eff.DecayTime = params.DecayTime
+                    eff.DecayHFRatio = params.DecayHFRatio
+                    eff.ReflectionsGain = params.ReflectionsGain
+                    eff.ReflectionsDelay = params.ReflectionsDelay
+                    eff.LateGain = params.LateGain
+                    eff.LateDelay = params.LateDelay
+                    eff.AirAbsorptionGainHF = params.AirAbsorptionGainHF
+                    gs:ActivateReverbEffect(w, eff, FName("MJOLNIR_ClusterReverb"), params.Priority, params.Volume, 0.5)
+                    Current.reverbEffect = eff
+                    Current.reverbActive = true
+                end
+            end)
+        end,
+    })
     Teams.ZoneSets = dofile(MOD_DIR .. "\\Scripts\\zonesets.lua")
+    Teams.ScenarioScripts = dofile(MOD_DIR .. "\\Scripts\\scenario_scripts.lua")
+    Teams.ScenarioScripts.init({
+        Log = Log,
+        getWorld = getWorld,
+        Current = Current,
+        Triggers = Teams.Triggers,
+        Script = Teams.Script,
+        ZoneSets = Teams.ZoneSets,
+        Spatial = Teams.Spatial,
+    })
     Teams.Cinematics = dofile(MOD_DIR .. "\\Scripts\\cinematics.lua")
     Teams.Cinematics.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, getPawn = getPawn, Current = Current })
     MJOLNIR = MJOLNIR or {}
     MJOLNIR.ZoneSets = Teams.ZoneSets
     MJOLNIR.Cinematics = Teams.Cinematics
     MJOLNIR.Triggers = Teams.Triggers
+    MJOLNIR.Spatial = Teams.Spatial
+    MJOLNIR.StartingProfiles = {
+        getAll = function() return Current.level and Current.level.starting_profiles or {} end,
+        find = function(name) return Teams.ScenarioScripts and Teams.ScenarioScripts.findProfile(Current.level, name) or nil end,
+    }
+    MJOLNIR.AiEncounters = {
+        get = function() return Current.level and Current.level.ai_encounters or nil end,
+    }
     Teams.Anims = dofile(MOD_DIR .. "\\Scripts\\anims.lua")
     Teams.Anims.init({
         Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
@@ -7903,7 +8184,7 @@ local function initialize()
     Teams.VehicleSounds = dofile(MOD_DIR .. "\\Scripts\\vehicle_sounds.lua")
     Teams.VehicleSounds.init({
         Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh, gameVolume = gameVolume,
-        getWorld = getWorld, readFile = readFile, decode = Json.decode,
+        getWorld = getWorld, readFile = readFile, decode = Json.decode, getBlamObjects = Teams.getBlamObjects,
     })
     Teams.init({
         Log = Log, findObject = findObject, resolveMesh = resolveMesh, applyMaterials = applyMaterials,

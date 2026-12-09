@@ -132,11 +132,12 @@ local function toFName(name)
     return name
 end
 
---- Apply scalar, linear color, and vector parameters onto a spawned Niagara component.
-function NiagaraFx.applyParameters(component, params, scale)
-    if not component or type(params) ~= "table" then return 0 end
+--- Apply scalar, linear color, vector, and texture parameters onto a spawned Niagara component.
+function NiagaraFx.applyParameters(component, params, scale, spriteTexture)
+    if not component or (type(params) ~= "table" and spriteTexture == nil) then return 0 end
     if component.IsValid and not component:IsValid() then return 0 end
     local applied = 0
+    params = type(params) == "table" and params or {}
 
     local floatKeys = {
         { key = "SpawnRate", user = "User.SpawnRate", lo = 0.0, hi = 5000.0 },
@@ -169,6 +170,12 @@ function NiagaraFx.applyParameters(component, params, scale)
     if scale ~= nil and isVec3(scale) and component.SetVariableVec3 then
         local svec = toVecTable(scale)
         local ok = pcall(function() component:SetVariableVec3(toFName("User.Scale"), svec) end)
+        if ok then applied = applied + 1 end
+    end
+
+    local tex = spriteTexture or params.SpriteTexture
+    if tex ~= nil and component.SetVariableTexture then
+        local ok = pcall(function() component:SetVariableTexture(toFName("User.SpriteTexture"), tex) end)
         if ok then applied = applied + 1 end
     end
 
@@ -238,7 +245,12 @@ function NiagaraFx.spawnEmitters(world, specs, api)
                         local scale = spec.scale and toVecTable(spec.scale) or { X = 1.0, Y = 1.0, Z = 1.0 }
                         local comp = api.SpawnSystemAtLocation(world, system, pos, rot, scale, false, true)
                         if comp and (not comp.IsValid or comp:IsValid()) then
-                            NiagaraFx.applyParameters(comp, spec.params, scale)
+                            local tex = nil
+                            if isValidAssetPath(spec.sprite_texture) and api.LoadAsset then
+                                local okT, loaded = pcall(api.LoadAsset, spec.sprite_texture)
+                                if okT then tex = loaded end
+                            end
+                            NiagaraFx.applyParameters(comp, spec.params, scale, tex)
                             out.spawned[#out.spawned + 1] = {
                                 id = spec.id or ("emitter_" .. i),
                                 template = spec.template,

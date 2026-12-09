@@ -58,6 +58,7 @@ use crate::Error;
 const UGH: Group = Group::new(b"ugh!");
 const LSND: Group = Group::new(b"lsnd");
 const SND: Group = Group::new(b"snd!");
+const SNDE: Group = Group::new(b"snde");
 /// The banks, searched in this order for a permutation's id.
 const BANKS: [&str; 2] = ["sfx.fsb", "english.fsb"];
 
@@ -198,6 +199,7 @@ pub struct Sounds<'c> {
     /// distance), which a sound's playback falls back to.
     classes: Vec<(i16, f32, f32)>,
     zones: Vec<Value>,
+    sound_environments: BTreeMap<String, Value>,
     sounds: BTreeMap<String, Value>,
     loops: BTreeMap<String, Value>,
     emitters: Vec<Value>,
@@ -244,12 +246,44 @@ impl<'c> Sounds<'c> {
             tool,
             gestalt,
             zones: Vec::new(),
+            sound_environments: BTreeMap::new(),
             sounds: BTreeMap::new(),
             loops: BTreeMap::new(),
             emitters: Vec::new(),
             background: Vec::new(),
             notes,
         }
+    }
+
+    fn clean(v: f32, default: f32) -> f32 {
+        if v.is_finite() { v } else { default }
+    }
+
+    /// Record a `snde` acoustic reverb preset into `sound_environments`.
+    pub fn sound_env(&mut self, tag: &Tag<'c>) -> String {
+        let path = tag.name().to_string();
+        if self.sound_environments.contains_key(&path) {
+            return path;
+        }
+        let r = tag.root;
+        self.sound_environments.insert(
+            path.clone(),
+            json!({
+                "tag_path": path,
+                "room_intensity": Self::clean(r.f32(0x00), 0.0),
+                "room_intensity_hf": Self::clean(r.f32(0x04), 0.0),
+                "decay_time": Self::clean(r.f32(0x0C), 1.49),
+                "decay_hf_ratio": Self::clean(r.f32(0x10), 0.83),
+                "reflections_intensity": Self::clean(r.f32(0x14), 0.0),
+                "reflections_delay": Self::clean(r.f32(0x18), 0.007),
+                "reverb_intensity": Self::clean(r.f32(0x1C), 0.0),
+                "reverb_delay": Self::clean(r.f32(0x20), 0.011),
+                "diffusion": Self::clean(r.f32(0x24), 100.0),
+                "density": Self::clean(r.f32(0x28), 100.0),
+                "hf_reference": Self::clean(r.f32(0x2C), 5000.0),
+            }),
+        );
+        path
     }
 
     /// The bank entries (bank, subsong, source path) of a `snd!`'s
@@ -470,32 +504,46 @@ impl<'c> Sounds<'c> {
         }
         let Some(sbsp) = sbsp else { return };
         let palette = sbsp.root.block(0x118, 0x54);
-        for c in sbsp.root.block(0xC4, 0x118).iter() {
-            let Some(t) = usize::try_from(c.i16(0x1C)).ok().and_then(|i| palette.get(i)).and_then(|p| self.follow(p, 0x1C, LSND))
-            else {
+        for (cluster, c) in sbsp.root.block(0xC4, 0x118).iter().enumerate() {
+            let Some(pal_idx) = usize::try_from(c.i16(0x1C)).ok() else { continue };
+            let Some(entry) = palette.get(pal_idx) else { continue };
+            let senv = self.follow(entry, 0x04, SNDE).map(|s| self.sound_env(&s));
+            let path = self.follow(entry, 0x1C, LSND).map(|t| self.looping(&t));
+            if path.is_none() && senv.is_none() {
                 continue;
-            };
-            let path = self.looping(&t);
+            }
             let b: Vec<f32> = (0..6).map(|k| c.f32(4 * k)).collect();
             if b.iter().all(|v| v.is_finite() && v.abs() < 1.0e6) {
-                self.zones.push(json!({"min": [b[0], b[2], b[4]], "max": [b[1], b[3], b[5]], "sound": path}));
+                self.zones.push(json!({
+                    "cluster": cluster,
+                    "min": [b[0], b[2], b[4]],
+                    "max": [b[1], b[3], b[5]],
+                    "sound": path,
+                    "sound_environment": senv,
+                }));
             }
-            if !self.background.contains(&path) {
-                self.background.push(path);
+            if let Some(p) = path {
+                if !self.background.contains(&p) {
+                    self.background.push(p);
+                }
             }
         }
     }
 
     /// Write `sounds.json`; the number of sounds staged.
     pub fn finish(self) -> Result<(usize, Vec<String>), Error> {
-        if self.sounds.is_empty() {
+        if self.sounds.is_empty() && self.sound_environments.is_empty() && self.zones.is_empty() && self.emitters.is_empty() {
             return Ok((0, self.notes));
         }
+        std::fs::create_dir_all(&self.out).map_err(|e| Error::Io(self.out.clone(), e))?;
         let manifest = json!({
             "source": "halo3_mcc",
-            "emitters": self.emitters, "background": self.background,
+            "emitters": self.emitters,
+            "background": self.background,
             "background_zones": self.zones,
-            "loops": self.loops, "sounds": self.sounds,
+            "sound_environments": self.sound_environments,
+            "loops": self.loops,
+            "sounds": self.sounds,
         });
         let path = self.out.join("sounds.json");
         let text = serde_json::to_string_pretty(&manifest).map_err(|e| Error::Format(e.to_string()))?;
@@ -508,9 +556,45 @@ impl<'c> Sounds<'c> {
 /// notes for the summary.
 pub fn stage(cache: &Cache, dir: &Path, placement: &mut Value) -> Result<Vec<String>, Error> {
     let Some(scnr) = cache.first(Group::new(b"scnr")) else { return Ok(Vec::new()) };
-    let sbsp = crate::h3::scenario::structure_bsps(cache).into_iter().next().map(|(s, _)| s);
+    let bsps = crate::h3::scenario::structure_bsps(cache);
     let mut sounds = Sounds::new(cache, &dir.join("sounds_out"));
-    sounds.scenario(&scnr, sbsp.as_ref());
+    if bsps.is_empty() {
+        sounds.scenario(&scnr, None);
+    } else {
+        for (i, (sbsp, _)) in bsps.iter().enumerate() {
+            if i == 0 {
+                sounds.scenario(&scnr, Some(sbsp));
+            } else {
+                // Additional BSPs contribute cluster zones & snde presets.
+                let palette = sbsp.root.block(0x118, 0x54);
+                for (cluster, c) in sbsp.root.block(0xC4, 0x118).iter().enumerate() {
+                    let Some(pal_idx) = usize::try_from(c.i16(0x1C)).ok() else { continue };
+                    let Some(entry) = palette.get(pal_idx) else { continue };
+                    let senv = sounds.follow(entry, 0x04, SNDE).map(|s| sounds.sound_env(&s));
+                    let path = sounds.follow(entry, 0x1C, LSND).map(|t| sounds.looping(&t));
+                    if path.is_none() && senv.is_none() {
+                        continue;
+                    }
+                    let b: Vec<f32> = (0..6).map(|k| c.f32(4 * k)).collect();
+                    if b.iter().all(|v| v.is_finite() && v.abs() < 1.0e6) {
+                        sounds.zones.push(json!({
+                            "cluster": cluster,
+                            "bsp_index": i,
+                            "min": [b[0], b[2], b[4]],
+                            "max": [b[1], b[3], b[5]],
+                            "sound": path,
+                            "sound_environment": senv,
+                        }));
+                    }
+                    if let Some(p) = path {
+                        if !sounds.background.contains(&p) {
+                            sounds.background.push(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
     devices(cache, &mut sounds, placement);
     let (staged, mut notes) = sounds.finish()?;
     if staged > 0 {

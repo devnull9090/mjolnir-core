@@ -4,8 +4,8 @@
 //! Covers:
 //! - Tag metadata for `snd!`, `lsnd`, and `snde` (acoustic reverb presets),
 //!   plus scenario `sound_scenery` (`+0x2DC`/`+0x2E8`), object `lsnd` attachments
-//!   (`+0x140`), and `sbsp` cluster background soundscapes (`+0x1B4`) and sound
-//!   environments (`+0x1A8`).
+//!   (`+0x140`), and `sbsp` cluster background soundscapes (`+0x1FC`) and sound
+//!   environments (`+0x208`).
 //! - H1 MCC `sound/pc/lst/*.lst.bin` index tables and `FSB5` bank headers
 //!   (`sounds_adpcm.fsb`, `sounds_stream.fsb`, `sounds_music.fsb`, etc.).
 //! - Classic PC/CE `sounds.map` header/path index and inline `snd!` PCM/ADPCM
@@ -384,6 +384,7 @@ pub struct EmitterSpec {
 /// Cluster background soundscape / reverb zone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BackgroundZoneSpec {
+    pub bsp_index: usize,
     pub cluster: usize,
     pub sound: Option<String>,
     pub sound_environment: Option<String>,
@@ -619,9 +620,9 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
             }
         }
 
-        // BSP cluster background sounds and sound environments.
+        // BSP cluster background sounds and sound environments across all BSPs.
         let bsp_grp = Group::new(b"sbsp");
-        for b in scnr.block(0x5A4, 0x20).iter() {
+        for (bsp_idx, b) in scnr.block(0x5A4, 0x20).iter().enumerate() {
             let bsp_size = b.u32(0x04) as usize;
             let bsp_va = b.u32(0x08);
             let bsp_off = b.u32(0x00) as usize;
@@ -636,8 +637,12 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
                 at: bsp_off,
             };
             if let Some(sbsp) = map.bsp_struct(bsp_va, bsp_off, hdr.u32(0x00)) {
+                // Proven live on MCC H1 `sidewinder.map`, `icefields.map`, `gephyrophobia.map`:
+                // `sbsp + 0x1B4` is `weather_palette` (stride 240); `background_sound_palette`
+                // sits at `sbsp + 0x1FC` (stride 116, `lsnd` @ `+0x20`) and
+                // `sound_environment_palette` sits at `sbsp + 0x208` (stride 80, `snde` @ `+0x20`).
                 let bg_pal: Vec<Option<String>> = sbsp
-                    .block(0x1B4, 116)
+                    .block(0x1FC, 116)
                     .iter()
                     .map(|p| {
                         let tr = p.tagref(0x20)?;
@@ -645,7 +650,7 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
                     })
                     .collect();
                 let env_pal: Vec<Option<String>> = sbsp
-                    .block(0x1A8, 80)
+                    .block(0x208, 80)
                     .iter()
                     .map(|p| {
                         let tr = p.tagref(0x20)?;
@@ -662,6 +667,7 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
                     }
                     if sound.is_some() || env.is_some() {
                         background_zones.push(BackgroundZoneSpec {
+                            bsp_index: bsp_idx,
                             cluster: ci,
                             sound,
                             sound_environment: env,
@@ -669,7 +675,6 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
                     }
                 }
             }
-            break;
         }
     }
 

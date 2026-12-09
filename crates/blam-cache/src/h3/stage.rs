@@ -2254,6 +2254,10 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             summary.notes.push(format!("{skipped} mesh(es) on BSP {bsp_idx} without decoded vertices (first: {})", geometry.notes[0]));
         }
         let render = stage_render(cache, bsp_idx, &geometry, lightmap, dir, &mut table, &mut notes)?;
+        if let Some(sbsp_tag) = cache.tag(sbsp) {
+            let clusters_doc = scenario::extract_clusters_json(&sbsp_tag, bsp_idx);
+            write_json(&dir.join(format!("bsp/clusters_{bsp_idx}.json")), &clusters_doc)?;
+        }
         let mut bsp = json!({"index": bsp_idx, "tag_path": sbsp_path, "gltf": format!("bsp/bsp_{bsp_idx}.gltf")});
         for (k, v) in render.as_object().into_iter().flatten().chain(collision_info.as_object().into_iter().flatten()) {
             bsp[k] = v.clone();
@@ -2296,6 +2300,61 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     placement["decals"] = json!(decal::stage(cache, dir, &mut decal_notes)?);
     summary.notes.extend(decal_notes);
     let scripts_summary = script::stage(cache, &mut placement, dir, &mut summary.notes)?;
+
+    // Synthesize canonical `vfx_descriptors` and `weather` from placed Halo 3 tags so
+    // `gen_ce_level.py` (staged_niagara_fx / sky_and_weather) consumes H3 effects uniformly.
+    let mut vfx_descriptors: Vec<Value> = Vec::new();
+    let mut vfx_hints: Vec<Value> = Vec::new();
+    let mut seen_vfx_hints = std::collections::BTreeSet::new();
+    let mut wx_found: Option<String> = None;
+    if let Some(entries_arr) = placement["entries"].as_array() {
+        for (ei, e) in entries_arr.iter().enumerate() {
+            let base_pos = e["pos"].as_array();
+            if let Some(atts) = e["h3_attachments"].as_array() {
+                for (ai, att) in atts.iter().enumerate() {
+                    let grp = att["group"].as_str().unwrap_or("");
+                    let tag_name = att["tag"].as_str().unwrap_or("");
+                    if tag_name.is_empty() {
+                        continue;
+                    }
+                    let ox = att["offset"][0].as_f64().unwrap_or(0.0);
+                    let oy = att["offset"][1].as_f64().unwrap_or(0.0);
+                    let oz = att["offset"][2].as_f64().unwrap_or(0.0);
+                    let px = base_pos.and_then(|p| p.first()?.as_f64()).unwrap_or(0.0) + ox;
+                    let py = base_pos.and_then(|p| p.get(1)?.as_f64()).unwrap_or(0.0) + oy;
+                    let pz = base_pos.and_then(|p| p.get(2)?.as_f64()).unwrap_or(0.0) + oz;
+                    vfx_descriptors.push(json!({
+                        "id": format!("h3_att_{ei}_{ai}"),
+                        "source_name": tag_name,
+                        "tag_class": grp,
+                        "pos": [px, py, pz],
+                    }));
+                    if seen_vfx_hints.insert((tag_name.to_string(), grp.to_string())) {
+                        vfx_hints.push(json!({"source_name": tag_name, "tag_class": grp}));
+                    }
+                }
+            }
+            if wx_found.is_none() {
+                if let Some(wx) = e["h3_atmosphere"]["weather"].as_str().filter(|s| !s.is_empty()) {
+                    wx_found = Some(wx.to_string());
+                }
+            }
+        }
+    }
+    if let Some(wx) = wx_found {
+        if placement.get("weather").is_none() {
+            placement["weather"] = json!([{
+                "name": wx,
+                "palette": [{"index": 0, "tag_path": wx, "name": wx}],
+                "systems": [{"system": wx}],
+            }]);
+        }
+    }
+    if !vfx_descriptors.is_empty() {
+        summary.notes.push(format!("{} Halo 3 placed VFX attachment(s) staged", vfx_descriptors.len()));
+        placement["vfx_descriptors"] = json!(vfx_descriptors);
+    }
+
     for (kind, list) in placement.as_object().into_iter().flatten() {
         if let Some(a) = list.as_array() {
             summary.placements.insert(kind.clone(), a.len());
@@ -2328,7 +2387,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "game": "halo3",
         "map_name": cache.map.name,
         "scenario": cache.map.scenario,
-        "map_type": "Multiplayer",
+        "map_type": scenario::map_type_name(cache),
         "units": "meters",
         "world_unit_meters": 3.048,
         "gltf_up_axis": "Y",
@@ -2353,6 +2412,9 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     });
     if let Some(sc) = scripts_summary {
         manifest["scripts"] = sc;
+    }
+    if !vfx_hints.is_empty() {
+        manifest["vfx_emitters"] = json!(vfx_hints);
     }
     write_json(&dir.join("manifest.json"), &manifest)?;
     crate::ir::legacy::write_wave3_sidecars(

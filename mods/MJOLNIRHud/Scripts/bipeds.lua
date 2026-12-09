@@ -43,6 +43,14 @@ for _, name in ipairs(Bipeds.CLASSES) do wanted[name] = true end
 local known = {} -- class name -> { [address] = actor }
 for name in pairs(wanted) do known[name] = {} end
 local armed = false
+local allTracked = false
+local allObjects = {} -- exact class name -> { [address] = actor }
+
+local function leafClassName(className)
+    if type(className) ~= "string" then return nil end
+    local leaf = className:match("%.([^%.]+)$") or className
+    return leaf:match("([^/]+)$") or leaf
+end
 
 --- How far up a class's parents a biped Blueprint is looked for: FindAllOf,
 --- which this replaces, counted a Blueprint derived from one of them too.
@@ -90,6 +98,21 @@ local function seen(new)
         return c, nameOf(c)
     end)
     if not ok then return end
+    if allTracked then
+        local okN, own = pcall(nameOf, new)
+        if okN and not Bipeds.isDefault(own) then
+            local exact = leafClassName(name)
+            local okA, at = pcall(function() return new:GetAddress() end)
+            if exact and okA and at then
+                local bucket = allObjects[exact]
+                if not bucket then
+                    bucket = {}
+                    allObjects[exact] = bucket
+                end
+                bucket[at] = new
+            end
+        end
+    end
     local class = Bipeds.resolve(name, function()
         local names, at = { name }, cls
         for _ = 1, MAX_PARENTS do
@@ -147,6 +170,39 @@ function Bipeds.scan(class)
     return n
 end
 
+--- Enable/disable tracking all non-default BlamObjectActor instances by exact
+--- class name so LevelLoader props/doors/gears/vehicles need no FindAllOf scans.
+function Bipeds.trackAllObjects(enable)
+    allTracked = enable == true
+    if not allTracked then allObjects = {} end
+end
+
+--- Live cached actors matching `className` (or all tracked BlamObjectActors when
+--- `className` is nil or "BlamObjectActor"). Nil when all-object tracking is off.
+--- Filters invalid/freed entries before returning them so callers never touch dead pointers.
+function Bipeds.byClass(className)
+    if not (armed and allTracked) then return nil end
+    local leaf = leafClassName(className)
+    local out = {}
+    local function collectBucket(bucket)
+        for at, act in pairs(bucket) do
+            local ok, valid = pcall(function() return act:IsValid() end)
+            if ok and valid then
+                out[#out + 1] = act
+            else
+                bucket[at] = nil
+            end
+        end
+    end
+    if not leaf or leaf == "BlamObjectActor" then
+        for _, bucket in pairs(allObjects) do collectBucket(bucket) end
+        return out
+    end
+    local bucket = allObjects[leaf]
+    if bucket then collectBucket(bucket) end
+    return out
+end
+
 --- Drop every kept actor that is gone, or whose address now holds another
 --- class's object (a freed actor's memory reused): on each world change and
 --- when bots start, so actors from earlier maps do not pile up.
@@ -160,6 +216,16 @@ function Bipeds.prune()
             if not (ok and same) then
                 set[at] = nil
                 dropped = dropped + 1
+            end
+        end
+    end
+    if allTracked then
+        for clsName, bucket in pairs(allObjects) do
+            for at, actor in pairs(bucket) do
+                local ok, same = pcall(function()
+                    return actor:IsValid() and leafClassName(nameOf(actor:GetClass())) == clsName
+                end)
+                if not (ok and same) then bucket[at] = nil end
             end
         end
     end

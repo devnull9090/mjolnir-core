@@ -10,6 +10,7 @@ pub mod bitmap;
 pub mod cache;
 pub mod cinematic;
 pub mod collision;
+pub mod effect;
 pub mod geometry;
 pub mod scenario_ai;
 pub mod script;

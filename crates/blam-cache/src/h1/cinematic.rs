@@ -75,6 +75,21 @@ pub(crate) fn euler_to_basis(yaw: f32, pitch: f32, roll: f32) -> ([f32; 3], [f32
     (rot_axis([1.0, 0.0, 0.0]), rot_axis([0.0, 0.0, 1.0]))
 }
 
+/// Transform a local-space offset by Blam `(yaw, pitch, roll)` radians and add `origin`.
+pub(crate) fn halo_offset_to_world(origin: [f32; 3], rot: [f32; 3], local: [f32; 3]) -> [f32; 3] {
+    let (fwd, up) = euler_to_basis(rot[0], rot[1], rot[2]);
+    let left = [
+        up[1] * fwd[2] - up[2] * fwd[1],
+        up[2] * fwd[0] - up[0] * fwd[2],
+        up[0] * fwd[1] - up[1] * fwd[0],
+    ];
+    [
+        origin[0] + local[0] * fwd[0] + local[1] * left[0] + local[2] * up[0],
+        origin[1] + local[0] * fwd[1] + local[1] * left[1] + local[2] * up[1],
+        origin[2] + local[0] * fwd[2] + local[1] * left[2] + local[2] * up[2],
+    ]
+}
+
 /// Normalize camera vertical FOV to degrees (`78.0` default when unset or invalid).
 pub(crate) fn normalize_fov_deg(raw: f32) -> f32 {
     if !raw.is_finite() || raw <= 0.0 {

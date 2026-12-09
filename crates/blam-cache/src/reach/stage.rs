@@ -2250,6 +2250,7 @@ fn build_placements(
                 "plane_count": c.plane_count,
                 "sddt": c.sddt,
                 "planes": c.planes,
+                "triangles": c.triangles,
             })
         })
         .collect();
@@ -2275,6 +2276,16 @@ fn build_placements(
     });
     if !object_names.is_empty() {
         placement["object_names"] = json!(object_names);
+    }
+    if !dev_groups.is_empty() {
+        placement["device_groups"] = json!(dev_groups
+            .iter()
+            .map(|g| json!({
+                "name": g.name,
+                "initial_value": g.initial_value,
+                "flags": g.flags,
+            }))
+            .collect::<Vec<_>>());
     }
     let graphs: Vec<Value> = jmad_cache
         .into_values()
@@ -2592,8 +2603,19 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         atmo_info.as_ref(),
         &mut notes,
     );
-    for sbsp_datum in all_sbsp_datums {
+    for (bsp_idx, sbsp_datum) in all_sbsp_datums.into_iter().enumerate() {
         stage_reach_decorators(cache, sbsp_datum, &mut shaders, &mut placement, dir, &mut notes);
+        if let Some(sbsp_off) = cache.map.entry(sbsp_datum).and_then(|e| e.offset) {
+            let clusters_doc = scenario::extract_clusters_json(&cache.map, sbsp_off, bsp_idx);
+            write_json(&dir.join(format!("bsp/clusters_{bsp_idx}.json")), &clusters_doc)?;
+        }
+    }
+    if let Some(wx) = atmo_info.as_ref().and_then(|a| a.weather_effect.as_ref()) {
+        placement["weather"] = json!([{
+            "name": wx,
+            "palette": [{"index": 0, "tag_path": wx, "name": wx}],
+            "systems": [{"system": wx}],
+        }]);
     }
     let sound_manifest = crate::reach::sound::extract_manifest(&cache.map);
     if !sound_manifest.sounds.is_empty()
@@ -2670,7 +2692,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "game": "haloreach",
         "map_name": cache.map.name,
         "scenario": cache.map.scenario,
-        "map_type": "Multiplayer",
+        "map_type": scenario::map_type_name(&cache.map),
         "units": "meters",
         "world_unit_meters": 3.048,
         "gltf_up_axis": "Y",

@@ -922,8 +922,9 @@ fn reach_and_gen4_sound_manifests_serialize_sounds_json() {
             put_u32(tags, 0x600 + 0x28, to_ptr(0x980));
             put_u32(tags, 0x980, 1);
 
+            put_u32(tags, 0x700, 0x811c_9dc5);
+            put_f32(tags, 0x700 + 0x04, 0.25);
             put_f32(tags, 0x700 + 0x08, 1.8);
-            put_f32(tags, 0x700 + 0x1C, -12.0);
         },
     );
     let hmap = h4::CacheFile::from_image("synth_h4_snd.map".into(), hbytes).unwrap();
@@ -932,7 +933,10 @@ fn reach_and_gen4_sound_manifests_serialize_sounds_json() {
     assert_eq!(manifest.sounds["sound\\event_fire"].wwise_short_id, 0xABCD_1234);
     assert_eq!(manifest.soundbanks["sound\\bank_main"].primary_ids, vec![0xDEAD_BEEF]);
     assert_eq!(manifest.loops["sound\\wind_loop"].tracks, vec!["main"]);
-    assert_eq!(manifest.sound_environments["sound\\cave_reverb"].reverb_intensity, -12.0);
+    let env = &manifest.sound_environments["sound\\cave_reverb"];
+    assert_eq!(env.wwise_preset_hash, 0x811c_9dc5);
+    assert!((env.decay_time - 1.8).abs() < 1e-4);
+    assert!((env.reverb_intensity - (-12.0412)).abs() < 0.05);
     let doc = manifest.to_sounds_json();
     assert_eq!(doc["source"], "halo4_mcc");
 }

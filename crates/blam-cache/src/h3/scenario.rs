@@ -95,6 +95,113 @@ pub fn structure_bsps(cache: &Cache) -> Vec<(Tag<'_>, Option<Tag<'_>>)> {
         .collect()
 }
 
+/// Decode Halo 3 `scnr + 0x00` `i16` map type into canonical manifest string.
+pub fn map_type_name(cache: &Cache) -> &'static str {
+    let raw = cache.first(Group::new(b"scnr")).map(|s| s.root.i16(0));
+    match raw {
+        Some(0) => "Campaign",
+        Some(2) => "UI",
+        _ => "Multiplayer",
+    }
+}
+
+/// Build canonical `bsp/clusters_{bsp_idx}.json` for a Halo 3 `sbsp`.
+/// Verified on live MCC `guardian.map`:
+/// `sbsp + 0x07C` portals (stride `0x28`: `back @ 0`, `front @ 2`, `plane_idx @ 4`,
+/// `centroid @ 8`, `bounding_radius @ 0x14`, `flags @ 0x18`, `vertices @ 0x1C` stride `12`),
+/// `sbsp + 0xC4` clusters (stride `0x118`: bounds `0..0x18`, `sound_idx: i16 @ 0x1C`,
+/// `portals @ 0x3C` stride `2`), `sbsp + 0x118` sound palette (`snde @ 4`, `lsnd @ 0x1C`).
+pub fn extract_clusters_json(sbsp: &Tag<'_>, bsp_idx: usize) -> Value {
+    let palette: Vec<(Option<String>, Option<String>)> = sbsp
+        .root
+        .block(0x118, 0x54)
+        .iter()
+        .map(|p| {
+            let snde = p.tagref(0x04).filter(|t| t.group().name() == "snde").map(|t| t.name().to_string());
+            let lsnd = p.tagref(0x1C).filter(|t| t.group().name() == "lsnd").map(|t| t.name().to_string());
+            (lsnd, snde)
+        })
+        .collect();
+
+    let portals: Vec<Value> = sbsp
+        .root
+        .block(0x07C, 0x28)
+        .iter()
+        .enumerate()
+        .map(|(pi, pt)| {
+            let back = pt.i16(0);
+            let front = pt.i16(2);
+            let centroid = pt.vec3(0x08);
+            let rad = if pt.f32(0x14).is_finite() { pt.f32(0x14).max(0.0) } else { 0.0 };
+            let mut pmin = [f32::INFINITY; 3];
+            let mut pmax = [f32::NEG_INFINITY; 3];
+            let mut any_v = false;
+            for v in pt.block(0x1C, 12).iter() {
+                let p = v.vec3(0);
+                if p.iter().all(|c| c.is_finite()) {
+                    any_v = true;
+                    for k in 0..3 {
+                        pmin[k] = pmin[k].min(p[k]);
+                        pmax[k] = pmax[k].max(p[k]);
+                    }
+                }
+            }
+            if !any_v {
+                pmin = [centroid[0] - rad, centroid[1] - rad, centroid[2] - rad];
+                pmax = [centroid[0] + rad, centroid[1] + rad, centroid[2] + rad];
+            }
+            json!({
+                "index": pi,
+                "bsp_index": bsp_idx,
+                "cluster_a": back,
+                "cluster_b": front,
+                "plane_index": pt.u32(0x04) as i32,
+                "centroid": centroid,
+                "bounding_radius": rad,
+                "flags": pt.u32(0x18),
+                "bounds_min": pmin,
+                "bounds_max": pmax,
+            })
+        })
+        .collect();
+
+    let clusters: Vec<Value> = sbsp
+        .root
+        .block(0xC4, 0x118)
+        .iter()
+        .enumerate()
+        .map(|(ci, c)| {
+            let b: Vec<f32> = (0..6).map(|k| c.f32(4 * k)).collect();
+            let valid_b = b.iter().all(|v| v.is_finite() && v.abs() < 1.0e6);
+            let (bg, senv) = usize::try_from(c.i16(0x1C))
+                .ok()
+                .and_then(|u| palette.get(u).cloned())
+                .unwrap_or((None, None));
+            let c_portals: Vec<u16> = c.block(0x03C, 2).iter().map(|p| p.u16(0)).collect();
+            let mut item = json!({
+                "index": ci,
+                "bsp_index": bsp_idx,
+                "portals": c_portals,
+                "background_sound": bg,
+                "sound_environment": senv,
+            });
+            if valid_b {
+                item["bounds_min"] = json!([b[0], b[2], b[4]]);
+                item["bounds_max"] = json!([b[1], b[3], b[5]]);
+            }
+            item
+        })
+        .collect();
+
+    json!({
+        "bsp_index": bsp_idx,
+        "bsp": format!("bsp_{bsp_idx}"),
+        "cluster_count": clusters.len(),
+        "clusters": clusters,
+        "portals": portals,
+    })
+}
+
 /// Extract Halo 3 scenario `zone_sets` (`scnr + 0x040`, stride `0x2C`:
 /// `name_sid @ +0x00`, `design_mask: u32 @ +0x04`), defaulting `bsp_indices` to
 /// all loaded BSPs when the map is single-BSP or no bitmask override is encoded.
@@ -648,6 +755,34 @@ fn starting_equipment(root: Struct<'_>) -> Vec<Value> {
         .collect()
 }
 
+/// Extract Halo 3 scenario `starting_profiles` (`scnr + 0x240`, stride `0x58`).
+fn starting_profiles(root: Struct<'_>) -> Vec<Value> {
+    root.block(0x240, 0x58)
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let b = p.bytes(0, 32);
+            let name_raw = String::from_utf8_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]).into_owned();
+            let name = if name_raw.is_empty() { format!("profile_{i}") } else { name_raw };
+            let prim = p.tagref(0x28).map(|t| t.name().to_string());
+            let sec = p.tagref(0x3C).map(|t| t.name().to_string());
+            json!({
+                "name": name,
+                "starting_health_modifier": p.f32(0x20),
+                "starting_shield_modifier": p.f32(0x24),
+                "primary_weapon": prim,
+                "primary_rounds_loaded": p.i16(0x38),
+                "primary_rounds_total": p.i16(0x3A),
+                "secondary_weapon": sec,
+                "secondary_rounds_loaded": p.i16(0x4C),
+                "secondary_rounds_total": p.i16(0x4E),
+                "frag_grenades": p.u8(0x50),
+                "plasma_grenades": p.u8(0x51),
+            })
+        })
+        .collect()
+}
+
 fn collect_teleporter_endpoints(all: &[Placed<'_>]) -> Vec<TeleporterEndpoint> {
     all.iter()
         .filter_map(|p| {
@@ -955,6 +1090,7 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
     }
 
     let starting = starting_equipment(root);
+    let profiles = starting_profiles(root);
     let tele_endpoints = collect_teleporter_endpoints(&all);
     let (tele_pairs, tele_warnings) = validate_teleporter_channels(&tele_endpoints);
     notes.extend(tele_warnings);
@@ -975,6 +1111,7 @@ pub fn placements(cache: &Cache) -> Result<Value, Error> {
         "entries": entries,
         "player_starts": player_starts,
         "starting_equipment": starting,
+        "starting_profiles": profiles,
         "netgame_flags": netgame_flags,
         "h3_respawn_zones": zones,
         "decals": [],

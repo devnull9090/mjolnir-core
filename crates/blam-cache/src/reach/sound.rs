@@ -106,6 +106,9 @@ pub struct SoundEnvironment {
     pub tag_path: String,
     pub room_intensity_mb: f32,
     pub room_intensity_hf_mb: f32,
+    pub room_intensity: f32,
+    pub room_intensity_hf: f32,
+    pub reflections_intensity: f32,
     pub decay_time: f32,
     pub decay_hf_ratio: f32,
     pub reflections_delay: f32,
@@ -137,6 +140,8 @@ pub struct SoundSpec {
 pub struct LoopTrackSpec {
     pub name: String,
     pub sound: Option<String>,
+    #[serde(rename = "loop")]
+    pub r#loop: Option<String>,
 }
 
 /// Looping soundscape extracted from a Reach `lsnd` tag.
@@ -201,10 +206,16 @@ pub fn inspect_snde(map: &CacheFile, snde_datum: u32) -> Option<SoundEnvironment
         return None;
     }
     let off = entry.offset?;
+    let ri = clean_f32(f32_at(&map.data, off).unwrap_or(0.0), 0.0);
+    let rihf = clean_f32(f32_at(&map.data, off + 0x04).unwrap_or(0.0), 0.0);
+    let refl_i = clean_f32(f32_at(&map.data, off + 0x14).unwrap_or(0.0), 0.0);
     Some(SoundEnvironment {
         tag_path: entry.name.clone(),
-        room_intensity_mb: clean_f32(f32_at(&map.data, off).unwrap_or(0.0), 0.0),
-        room_intensity_hf_mb: clean_f32(f32_at(&map.data, off + 0x04).unwrap_or(0.0), 0.0),
+        room_intensity_mb: ri,
+        room_intensity_hf_mb: rihf,
+        room_intensity: ri,
+        room_intensity_hf: rihf,
+        reflections_intensity: refl_i,
         decay_time: clean_f32(f32_at(&map.data, off + 0x0C).unwrap_or(1.49), 1.49),
         decay_hf_ratio: clean_f32(f32_at(&map.data, off + 0x10).unwrap_or(0.83), 0.83),
         reflections_delay: clean_f32(f32_at(&map.data, off + 0x18).unwrap_or(0.007), 0.007),
@@ -361,7 +372,7 @@ pub fn inspect_lsnd(
             sounds.entry(p.clone()).or_insert(spec);
             Some(p)
         });
-        tracks.push(LoopTrackSpec { name, sound });
+        tracks.push(LoopTrackSpec { name, sound: sound.clone(), r#loop: sound });
     }
 
     Some(LoopSpec {
@@ -460,7 +471,7 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
         }
     }
 
-    if let Some(sbsp_off) = map.first(Group::new(b"sbsp")).and_then(|t| t.offset) {
+    for sbsp_off in map.tags.iter().filter(|t| t.group == Group::new(b"sbsp")).filter_map(|t| t.offset) {
         let (pc, pp) = map.block(sbsp_off + 0x18C, STRIDE_BSP_SOUND_PALETTE);
         let palette: Vec<(Option<String>, Option<String>)> = (0..pc)
             .map(|i| {

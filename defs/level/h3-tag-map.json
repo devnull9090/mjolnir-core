@@ -73,6 +73,9 @@
     "objects/vehicles/covenant/storm_ghost/storm_ghost": [
       "ghost"
     ],
+    "objects/vehicles/covenant/storm_wraith/storm_wraith": [
+      "wraith"
+    ],
     "objects/vehicles/covenant/storm_banshee/storm_banshee_mp": [
       "banshee"
     ],
@@ -456,10 +459,16 @@
   },
   "markers": {
     "CtfFlag": "ctf_flag",
+    "CtfFlagReturn": "ctf_flag_return",
     "OddballSpawn": "oddball",
     "HillFlag": "hill",
     "RaceTrack": "race_track",
     "TeleportFrom": "teleport_from",
-    "TeleportTo": "teleport_to"
+    "TeleportTo": "teleport_to",
+    "AssaultBombSpawn": "assault_bomb",
+    "AssaultBombReturn": "assault_return",
+    "Territory": "territory",
+    "JuggernautDestination": "juggernaut_destination",
+    "VipDestination": "vip_destination"
   }
 }

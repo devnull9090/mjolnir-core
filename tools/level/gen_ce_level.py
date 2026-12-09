@@ -39,6 +39,8 @@ TAG_MAP = os.path.join(ROOT, "defs", "level", "ce-tag-map.json")
 # Halo 2 stagings (mjolnir cache stage) name Halo 2 tag paths.
 H2_TAG_MAP = os.path.join(ROOT, "defs", "level", "h2-tag-map.json")
 H3_TAG_MAP = os.path.join(ROOT, "defs", "level", "h3-tag-map.json")
+REACH_TAG_MAP = os.path.join(ROOT, "defs", "level", "reach-tag-map.json")
+H4_TAG_MAP = os.path.join(ROOT, "defs", "level", "h4-tag-map.json")
 PALETTE_MAP = os.path.join(ROOT, "defs", "level", "palette-map.json")
 
 # Per canvas: the blank level whose environment and clear list strip the
@@ -93,7 +95,10 @@ VEHICLE_SETS = {"slayer": 1 << 0, "ctf": 1 << 1, "king": 1 << 2, "oddball": 1 <<
 # though it spawns as the chaingun Warthog (VEHICLE_VARIANTS).
 VEHICLE_SET_TYPES = (("rwarthog", "rwarthog"), ("rocket", "rwarthog"), ("warthog", "warthog"),
                      ("scorpion", "scorpion"), ("ghost", "ghost"), ("banshee", "banshee"),
-                     ("turret", "turret"))
+                     ("wraith", "wraith"), ("hornet", "hornet"),
+                     ("brute_chopper", "brute_chopper"), ("chopper", "brute_chopper"),
+                     ("falcon", "falcon"), ("revenant", "revenant"),
+                     ("mantis", "mantis"), ("shade", "shade"), ("turret", "turret"))
 # A custom map's aircraft (human_plane: Coldsnap's fighter-bombers, the
 # community Pelicans) spawn as Banshees, so they count as Banshees.
 CE_VEHICLE_TYPE_SETS = {"human_jeep": "warthog", "human_tank": "scorpion", "alien_scout": "ghost",
@@ -252,6 +257,40 @@ H2_TITLES = {
     "turf": "Turf", "warlock": "Warlock", "waterworks": "Waterworks", "zanzibar": "Zanzibar",
 }
 
+REACH_TITLES = {
+    "20_sword_slayer": "Sword Base", "30_settlement": "Powerhouse", "35_island": "Spire",
+    "45_aftship": "Zealot", "45_launch_station": "Countdown", "50_panopticon": "Boardwalk",
+    "52_ivory_tower": "Reflection", "70_boneyard": "Boneyard", "condemned": "Condemned",
+    "dlc_invasion": "Breakpoint", "dlc_medium": "Tempest", "dlc_slayer": "Anchor 9",
+    "forge_halo": "Forge World", "trainingpreserve": "Highlands",
+    "cex_beaver_creek": "Battle Canyon", "cex_damnation": "Penance", "cex_ff_halo": "Installation 04",
+    "cex_hangemhigh": "High Noon", "cex_headlong": "Breakneck", "cex_prisoner": "Solitary",
+    "cex_timberland": "Ridgeline", "ff10_prototype": "Overlook", "ff20_courtyard": "Courtyard",
+    "ff30_waterfront": "Waterfront", "ff45_corvette": "Corvette", "ff50_park": "Beachhead",
+    "ff60_airview": "Outpost", "ff60_icecave": "Glacier", "ff70_holdout": "Holdout",
+    "ff_unearthed": "Unearthed",
+}
+
+H4_TITLES = {
+    "ca_basin": "Ragnarok", "ca_blood_cavern": "Abandon", "ca_blood_crash": "Exile",
+    "ca_canyon": "Meltdown", "ca_creeper": "Pitfall", "ca_deadlycrossing": "Longbow",
+    "ca_dropoff": "Skyline", "ca_forge_bonanza": "Impact", "ca_forge_erosion": "Erosion",
+    "ca_forge_ravine": "Ravine", "ca_gore_valley": "Complex", "ca_highrise": "Solace",
+    "ca_port": "Adrift", "ca_rattler": "Monolith", "ca_redoubt": "Vortex",
+    "ca_spiderweb": "Daybreak", "ca_tower": "Haven", "ca_warhouse": "Harvest",
+    "dlc01_engine": "Landfall", "dlc01_factory": "Outcast", "dlc_dejewel": "Shatter",
+    "dlc_dejunkyard": "Wreckage", "dlc_forge_island": "Forge Island",
+    "wraparound": "Wraparound", "z05_cliffside": "Vertigo", "z11_valhalla": "Ragnarok",
+    "zd_02_grind": "Perdition",
+}
+
+H2A_TITLES = {
+    "ca_ascension": "Zenith", "ca_coagulation": "Bloodline", "ca_forge_skybox01": "Nebula",
+    "ca_forge_skybox02": "Awash", "ca_forge_skybox03": "Skyward", "ca_lockout": "Lockdown",
+    "ca_relic": "Remnant", "ca_sanctuary": "Shrine", "ca_warlock": "Warlord",
+    "ca_zanzibar": "Stonetown",
+}
+
 # The game a staging came from (its manifest's `source`): which tag map and
 # menu names apply, and what the description says.
 SOURCE_GAMES = {
@@ -289,7 +328,8 @@ def h2_fog_fill(staging, to_ue):
     in the fog's colour fills it, past the level's own surfaces. A plane that
     is not level gets none."""
     try:
-        planes = json.load(open(os.path.join(staging, "fog.json"), encoding="utf-8")).get("planes") or []
+        with open(os.path.join(staging, "fog.json"), encoding="utf-8") as _fh:
+            planes = json.load(_fh).get("planes") or []
     except (OSError, ValueError):
         return None
     if not planes or planes[0]["plane"][2] < 0.99:
@@ -616,7 +656,8 @@ def h3_sky_atmosphere(staging, placement, spec_path, bounds):
     there is no such distance and the haze is left as it was)."""
     import numpy as np
     try:
-        spec = json.load(open(spec_path, encoding="utf-8"))
+        with open(spec_path, encoding="utf-8") as _fh:
+            spec = json.load(_fh)
     except (OSError, ValueError):
         return None
     mats = spec.get("materials", spec) if isinstance(spec, dict) else spec
@@ -629,8 +670,12 @@ def h3_sky_atmosphere(staging, placement, spec_path, bounds):
     sky["h3_sky_atmosphere"] = True
     path = os.path.join(staging, sky["model"])
     try:
-        g = json.load(open(path, encoding="utf-8"))
-        buffers = [open(os.path.join(os.path.dirname(path), b["uri"]), "rb").read() for b in g["buffers"]]
+        with open(path, encoding="utf-8") as _fh:
+            g = json.load(_fh)
+        buffers = []
+        for b in g["buffers"]:
+            with open(os.path.join(os.path.dirname(path), b["uri"]), "rb") as _fh:
+                buffers.append(_fh.read())
     except (OSError, ValueError, KeyError):
         return None
     lo, hi = np.array(bounds["min"][:2]), np.array(bounds["max"][:2])
@@ -768,7 +813,8 @@ def staging_source(staging):
     path = os.path.join(staging, "manifest.json")
     if not os.path.exists(path):
         return "halo_ce"
-    return json.load(open(path, encoding="utf-8")).get("source", "halo_ce")
+    with open(path, encoding="utf-8") as _fh:
+        return json.load(_fh).get("source", "halo_ce")
 
 
 # Maps whose CE water the loader draws as rolling, see-through water
@@ -1241,14 +1287,16 @@ def staged_kill_volumes(placement, to_ue):
     for v in placement.get("trigger_volumes") or []:
         if not isinstance(v, dict):
             continue
-        is_kill = bool(v.get("is_kill"))
+        is_kill = bool(v.get("is_kill")) or (
+            v.get("kill_trigger_volume_index") is not None and int(v["kill_trigger_volume_index"]) >= 0
+        )
         is_safe = bool(v.get("is_safe"))
         if not (is_kill or is_safe):
             continue
-        obj_name = v.get("object_name")
+        obj_name = v.get("object_name") if v.get("object_name") is not None else v.get("object_name_index")
         if obj_name is not None and int(obj_name) >= 0:
             continue
-        pos = v.get("position") or v.get("pos_wu")
+        pos = v.get("position") or v.get("pos_wu") or v.get("pos")
         fwd = v.get("forward")
         up = v.get("up")
         ext = v.get("extents") or v.get("extents_wu")
@@ -1371,8 +1419,8 @@ def staged_kill_volumes(placement, to_ue):
 
 
 def staged_soft_ceilings(placement, to_ue):
-    """Reach/Gen4 soft-ceiling & soft-kill planes transformed into Unreal cm
-    using Blam's real_plane3d convention (`n.p - d = 0`, <= 0 blocked)."""
+    """Reach/Gen4 soft-ceiling, slip-surface & soft-kill planes/triangles
+    transformed into Unreal cm using Blam's real_plane3d convention (`n.p - d = 0`, <= 0 blocked)."""
     out = []
     for c in placement.get("soft_ceilings") or []:
         if not isinstance(c, dict):
@@ -1392,12 +1440,38 @@ def staged_soft_ceilings(placement, to_ue):
             on = to_ue([d * nx, d * ny, d * nz])
             d_ue = round(sum(n_ue[k] * on[k] for k in range(3)), 1)
             planes.append([n_ue[0], n_ue[1], n_ue[2], d_ue])
-        if planes:
-            out.append({
+        triangles = []
+        for t in c.get("triangles") or []:
+            if not (isinstance(t, (list, tuple)) and len(t) == 13):
+                continue
+            if not all(math.isfinite(float(x)) for x in t):
+                continue
+            v0 = to_ue([float(t[0]), float(t[1]), float(t[2])])
+            v1 = to_ue([float(t[3]), float(t[4]), float(t[5])])
+            v2 = to_ue([float(t[6]), float(t[7]), float(t[8])])
+            nx, ny, nz, d = (float(t[9]), float(t[10]), float(t[11]), float(t[12]))
+            nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if nlen < 1e-6:
+                continue
+            nx, ny, nz, d = nx / nlen, ny / nlen, nz / nlen, d / nlen
+            n_ue = [round(nx, 6), round(-ny, 6), round(nz, 6)]
+            on = to_ue([d * nx, d * ny, d * nz])
+            d_ue = round(sum(n_ue[k] * on[k] for k in range(3)), 1)
+            triangles.append([
+                round(v0[0], 2), round(v0[1], 2), round(v0[2], 2),
+                round(v1[0], 2), round(v1[1], 2), round(v1[2], 2),
+                round(v2[0], 2), round(v2[1], 2), round(v2[2], 2),
+                n_ue[0], n_ue[1], n_ue[2], d_ue,
+            ])
+        if planes or triangles:
+            entry = {
                 "name": str(c.get("name") or ""),
                 "kind": str(c.get("kind") or "soft_ceiling"),
                 "planes": planes,
-            })
+            }
+            if triangles:
+                entry["triangles"] = triangles
+            out.append(entry)
     return out
 
 
@@ -1408,34 +1482,104 @@ def _read_optional_json(path):
         return json.load(f)
 
 
-def staged_cluster_graph(staging, _placement, to_ue):
+def _clamp(v, lo, hi):
+    return lo if v < lo else (hi if v > hi else v)
+
+
+def _snde_gain(val, is_db):
+    v = float(val)
+    if not math.isfinite(v):
+        return 0.0
+    if is_db or v < 0.0:
+        return 10.0 ** (_clamp(v, -100.0, 20.0) / 20.0)
+    return max(0.0, v)
+
+
+def _blam_plane_to_ue(plane, to_ue, convention="dot_minus_d_le_0"):
+    """Transform a Blam half-space plane [nx, ny, nz, d] into UE cm matching
+    clusters.lua (`dot(n_ue, p_ue) + d_ue <= 0`). Blam weather polyhedra
+    store `dot(n, p) - d <= 0` (`dot_minus_d_le_0`)."""
+    if not (isinstance(plane, (list, tuple)) and len(plane) >= 4):
+        return None
+    if not all(math.isfinite(float(c)) for c in plane[:4]):
+        return None
+    nx, ny, nz, d = (float(c) for c in plane[:4])
+    nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if nlen < 1e-6:
+        return None
+    nx, ny, nz, d = nx / nlen, ny / nlen, nz / nlen, d / nlen
+    sign = -1.0 if convention == "dot_plus_d_le_0" else 1.0
+    p0_blam = [sign * d * nx, sign * d * ny, sign * d * nz]
+    on = to_ue(p0_blam)
+    n_ue = [round(nx, 6), round(-ny, 6), round(nz, 6)]
+    d_ue = round(-sum(n_ue[k] * on[k] for k in range(3)), 2)
+    return [n_ue[0], n_ue[1], n_ue[2], d_ue]
+
+
+def staged_cluster_graph(staging, placement, to_ue):
     """Build `cluster_graph` in Unreal cm relative to canvas origin for clusters.lua."""
-    cj = _read_optional_json(os.path.join(staging, "bsp", "clusters_0.json"))
     fj = _read_optional_json(os.path.join(staging, "fog.json"))
     sj = _read_optional_json(os.path.join(staging, "sounds_out", "sounds.json"))
     by_idx = {}
+    portals_out = []
 
-    def ensure(idx):
-        return by_idx.setdefault(int(idx), {"index": int(idx), "portals": []})
+    def ensure(idx, bsp_idx=0):
+        key = (int(bsp_idx), int(idx))
+        return by_idx.setdefault(key, {"index": int(idx), "bsp_index": int(bsp_idx), "portals": []})
 
-    if isinstance(cj, dict):
+    cluster_files = sorted(glob.glob(os.path.join(staging, "bsp", "clusters_*.json")))
+    for cpath in cluster_files:
+        cj = _read_optional_json(cpath)
+        if not isinstance(cj, dict):
+            continue
+        m_bsp = re.search(r"clusters_(\d+)\.json$", os.path.basename(cpath))
+        file_bsp = int(cj.get("bsp_index", int(m_bsp.group(1)) if m_bsp else 0))
         for i, c in enumerate(cj.get("clusters") or []):
             if not isinstance(c, dict):
                 continue
             idx = int(c.get("index", i))
-            node = ensure(idx)
+            bsp_i = int(c.get("bsp_index", file_bsp))
+            node = ensure(idx, bsp_i)
             portals = c.get("portals")
             if isinstance(portals, list):
                 node["portals"] = [int(p) for p in portals if isinstance(p, (int, float))]
+            if isinstance(c.get("sound_environment"), str) and c["sound_environment"]:
+                node["sound_environment"] = c["sound_environment"]
+            if isinstance(c.get("weather"), str) and c["weather"]:
+                node["weather"] = c["weather"]
+            mn, mx = c.get("bounds_min"), c.get("bounds_max")
+            if isinstance(mn, list) and isinstance(mx, list) and len(mn) >= 3 and len(mx) >= 3:
+                u0, u1 = to_ue(mn[:3]), to_ue(mx[:3])
+                node["bounds_min"] = [round(min(u0[k], u1[k]), 2) for k in range(3)]
+                node["bounds_max"] = [round(max(u0[k], u1[k]), 2) for k in range(3)]
+        for pt in cj.get("portals") or []:
+            if not isinstance(pt, dict):
+                continue
+            p_bsp = int(pt.get("bsp_index", file_bsp))
+            item = {
+                "index": int(pt.get("index", len(portals_out))),
+                "bsp_index": p_bsp,
+                "cluster_a": int(pt.get("cluster_a", -1)),
+                "cluster_b": int(pt.get("cluster_b", -1)),
+                "flags": int(pt.get("flags", 0)),
+            }
+            if isinstance(pt.get("centroid"), list) and len(pt["centroid"]) >= 3:
+                item["centroid"] = to_ue(pt["centroid"][:3])
+            mn, mx = pt.get("bounds_min"), pt.get("bounds_max")
+            if isinstance(mn, list) and isinstance(mx, list) and len(mn) >= 3 and len(mx) >= 3:
+                u0, u1 = to_ue(mn[:3]), to_ue(mx[:3])
+                item["bounds_min"] = [round(min(u0[k], u1[k]), 2) for k in range(3)]
+                item["bounds_max"] = [round(max(u0[k], u1[k]), 2) for k in range(3)]
+            portals_out.append(item)
 
-    def apply_bounds_list(items):
+    def apply_bounds_list(items, bsp_idx=0):
         for cb in items or []:
             if not isinstance(cb, dict) or "cluster" not in cb:
                 continue
             mn, mx = cb.get("min"), cb.get("max")
             if isinstance(mn, list) and isinstance(mx, list) and len(mn) >= 3 and len(mx) >= 3:
                 u0, u1 = to_ue(mn[:3]), to_ue(mx[:3])
-                node = ensure(cb["cluster"])
+                node = ensure(cb["cluster"], cb.get("bsp_index", bsp_idx))
                 node["bounds_min"] = [round(min(u0[k], u1[k]), 2) for k in range(3)]
                 node["bounds_max"] = [round(max(u0[k], u1[k]), 2) for k in range(3)]
 
@@ -1443,14 +1587,15 @@ def staged_cluster_graph(staging, _placement, to_ue):
         apply_bounds_list(fj.get("cluster_bounds"))
         for pl in fj.get("planes") or []:
             if isinstance(pl, dict):
-                apply_bounds_list(pl.get("cluster_bounds"))
+                apply_bounds_list(pl.get("cluster_bounds"), int(pl.get("bsp_index", 0)))
 
     senvs = []
     if isinstance(sj, dict):
+        is_db = str(sj.get("source") or "").startswith(("halo2", "halo3", "haloreach", "halo4"))
         for bz in sj.get("background_zones") or []:
             if not isinstance(bz, dict) or "cluster" not in bz:
                 continue
-            node = ensure(bz["cluster"])
+            node = ensure(bz["cluster"], bz.get("bsp_index", 0))
             senv = bz.get("sound_environment")
             if isinstance(senv, str) and senv:
                 node["sound_environment"] = senv
@@ -1462,12 +1607,83 @@ def staged_cluster_graph(staging, _placement, to_ue):
         raw_se = sj.get("sound_environments")
         if isinstance(raw_se, dict):
             for name, props in raw_se.items():
-                if isinstance(props, dict):
-                    senvs.append({"name": name, **props})
-                else:
+                if not isinstance(props, dict):
                     senvs.append({"name": name})
+                    continue
+                room_g = _snde_gain(props.get("room_intensity", 0.0), is_db)
+                room_hf_g = _snde_gain(props.get("room_intensity_hf", 0.0), is_db)
+                refl_g = _snde_gain(props["reflections_intensity"], is_db) if "reflections_intensity" in props else 0.0
+                late_g = _snde_gain(props.get("reverb_intensity", 0.0), is_db)
+                density = float(props.get("density", 1.0))
+                diffusion = float(props.get("diffusion", 1.0))
+                hf_ref = float(props.get("hf_reference", 5000.0)) or 5000.0
+                decay = float(props.get("decay_time", 1.49))
+                wet_gain = _clamp(room_g * max(late_g, refl_g, 0.35), 0.0, 1.0)
+                lp_hz = _clamp(hf_ref * math.sqrt(max(room_hf_g, 1e-4)), 400.0, 20000.0)
+                senvs.append({
+                    "name": name,
+                    **props,
+                    "gain": round(_clamp(room_g, 0.0, 1.0), 4),
+                    "gain_hf": round(_clamp(room_hf_g, 0.0, 1.0), 4),
+                    "reflections_gain": round(_clamp(refl_g, 0.0, 3.16), 4),
+                    "late_gain": round(_clamp(late_g, 0.0, 10.0), 4),
+                    "density_norm": round(_clamp(density / 100.0 if density > 1.0 else density, 0.0, 1.0), 4),
+                    "diffusion_norm": round(_clamp(diffusion / 100.0 if diffusion > 1.0 else diffusion, 0.0, 1.0), 4),
+                    "wet_gain": round(wet_gain, 4),
+                    "decay_time_s": round(_clamp(decay, 0.1, 20.0), 4),
+                    "lowpass_cutoff_hz": round(lp_hz, 1),
+                })
         elif isinstance(raw_se, list):
             senvs = [e for e in raw_se if isinstance(e, dict)]
+
+    # Attach weather tag per cluster from placement["weather"] when present.
+    if isinstance(placement, dict):
+        for wblock in placement.get("weather") or []:
+            if not isinstance(wblock, dict):
+                continue
+            wbsp = int(wblock.get("bsp_index", 0))
+            raw_pal = wblock.get("palette")
+            pal = ({int(p["index"]): (p.get("tag_path") or p.get("name"))
+                    for p in raw_pal if isinstance(p, dict) and "index" in p}
+                   if isinstance(raw_pal, list) else ({0: raw_pal} if isinstance(raw_pal, str) and raw_pal else {}))
+            for cw in wblock.get("clusters") or []:
+                if not isinstance(cw, dict) or "cluster" not in cw:
+                    continue
+                node = ensure(cw["cluster"], wbsp)
+                wtag = pal.get(int(cw.get("weather_index", -1)))
+                if isinstance(wtag, str) and wtag and "weather" not in node:
+                    node["weather"] = wtag
+
+    polys_out = []
+    poly_sources = []
+    if isinstance(fj, dict) and isinstance(fj.get("weather"), dict):
+        conv = fj["weather"].get("plane_convention", "dot_minus_d_le_0")
+        for p in fj["weather"].get("polyhedra") or []:
+            poly_sources.append((p, conv))
+    if not poly_sources and isinstance(placement, dict):
+        for wblock in placement.get("weather") or []:
+            if isinstance(wblock, dict):
+                conv = wblock.get("plane_convention", "dot_minus_d_le_0")
+                for p in wblock.get("polyhedra") or []:
+                    poly_sources.append((p, conv))
+    for i, (poly, conv) in enumerate(poly_sources):
+        if not isinstance(poly, dict):
+            continue
+        planes = [tp for tp in (_blam_plane_to_ue(pl, to_ue, conv) for pl in (poly.get("planes") or [])) if tp]
+        if not planes:
+            continue
+        item = {"name": str(poly.get("name") or f"weather_poly_{i}"), "planes": planes}
+        if isinstance(poly.get("bsp_index"), int):
+            item["bsp_index"] = poly["bsp_index"]
+        ctr = poly.get("centre") or poly.get("center")
+        rad = poly.get("radius")
+        if isinstance(ctr, list) and len(ctr) >= 3 and isinstance(rad, (int, float)) and math.isfinite(float(rad)):
+            r = abs(float(rad)) + 1.0
+            u0 = to_ue([float(ctr[k]) - r for k in range(3)])
+            u1 = to_ue([float(ctr[k]) + r for k in range(3)])
+            item["bounds_min"] = [round(min(u0[k], u1[k]), 2) for k in range(3)]
+            item["bounds_max"] = [round(max(u0[k], u1[k]), 2) for k in range(3)]
+        polys_out.append(item)
 
     clusters_out = [by_idx[k] for k in sorted(by_idx) if "bounds_min" in by_idx[k] and "bounds_max" in by_idx[k]]
     if not clusters_out:
@@ -1475,9 +1691,9 @@ def staged_cluster_graph(staging, _placement, to_ue):
     return {
         "units": "ue_cm",
         "clusters": clusters_out,
-        "portals": [],
+        "portals": portals_out,
         "sound_environments": senvs,
-        "weather_polyhedra": [],
+        "weather_polyhedra": polys_out,
     }
 
 
@@ -1511,11 +1727,12 @@ def staged_niagara_fx(placement, to_ue):
     return manifest if manifest.get("emitters") else None
 
 
-def staged_zone_sets(staging, to_ue):
+def staged_zone_sets(staging, to_ue, decor=None):
     """Build `zone_sets` streaming metadata in Unreal cm relative to canvas origin for zonesets.lua."""
     doc = _read_optional_json(os.path.join(staging, "zone_sets.json"))
     if not isinstance(doc, dict) or not (doc.get("zone_sets") or []):
         return None
+    decor_list = decor if isinstance(decor, list) else []
     bsps_out = []
     for bsp in (doc.get("bsps") or []):
         if not isinstance(bsp, dict):
@@ -1532,6 +1749,43 @@ def staged_zone_sets(staging, to_ue):
                 "units": "ue_cm",
             }
         bsps_out.append(item)
+    if decor_list and len(bsps_out) > 1:
+        for item in bsps_out:
+            idx = item.get("index")
+            if not isinstance(idx, int):
+                continue
+            pat = re.compile(rf"(?:^|[_-])bsp_?{idx}(?:\b|_|\.)", re.I)
+            stems = []
+            seen_stems = set()
+
+            def _add_stem(val):
+                if isinstance(val, str) and val and val not in seen_stems:
+                    seen_stems.add(val)
+                    stems.append(val)
+
+            if isinstance(item.get("decor_meshes"), list):
+                for m in item["decor_meshes"]:
+                    _add_stem(m)
+            _add_stem(item.get("decor_mesh"))
+
+            for d in decor_list:
+                if not isinstance(d, dict):
+                    continue
+                cand_id = str(d.get("id") or "")
+                cand_mesh = str(d.get("mesh") or "")
+                if d.get("bsp_index") != idx and not (pat.search(cand_id) or pat.search(cand_mesh)):
+                    continue
+                stem = cand_mesh.rsplit("/", 1)[-1].split(".", 1)[0] if cand_mesh else ""
+                if not stem:
+                    stem = cand_id
+                _add_stem(stem)
+                if cand_id and cand_id != stem:
+                    _add_stem(cand_id)
+
+            if stems:
+                item["decor_meshes"] = stems
+                if not item.get("decor_mesh"):
+                    item["decor_mesh"] = stems[0]
     seams_out = []
     for seam in (doc.get("seams") or []):
         if not isinstance(seam, dict):
@@ -1558,18 +1812,118 @@ def staged_zone_sets(staging, to_ue):
     }
 
 
-def staged_cinematics(staging):
-    """Build `cinematics` runtime metadata for cinematics.lua."""
+def staged_cinematics(staging, delta=None, to_ue=None):
+    """Build `cinematics` runtime metadata for cinematics.lua (`position` stays
+    in shifted Blam world units because Cinematics.blamToUePos multiplies by 304.8;
+    `position_cm` is also emitted when `to_ue` is provided)."""
     doc = _read_optional_json(os.path.join(staging, "cinematics.json"))
     if not isinstance(doc, dict):
         return None
     if not any(doc.get(k) for k in ("camera_points", "flags", "recorded_animations", "lighting_refs")):
         return None
+    dx, dy, dz = (float(delta[0]), float(delta[1]), float(delta[2])) if (delta and len(delta) >= 3) else (0.0, 0.0, 0.0)
+
+    def _xform_items(items):
+        out = []
+        for raw in items or []:
+            if not isinstance(raw, dict):
+                out.append(raw)
+                continue
+            item = dict(raw)
+            pos = item.get("position") if isinstance(item.get("position"), (list, tuple)) else item.get("pos")
+            if isinstance(pos, (list, tuple)) and len(pos) >= 3 and all(math.isfinite(float(c)) for c in pos[:3]):
+                p_wu = [float(pos[0]), float(pos[1]), float(pos[2])]
+                item["position"] = [round(p_wu[0] + dx, 4), round(p_wu[1] + dy, 4), round(p_wu[2] + dz, 4)]
+                if to_ue is not None:
+                    item["position_cm"] = to_ue(p_wu)
+            out.append(item)
+        return out
+
     return {
-        "camera_points": doc.get("camera_points") or [],
-        "flags": doc.get("flags") or [],
+        "camera_points": _xform_items(doc.get("camera_points")),
+        "flags": _xform_items(doc.get("flags")),
         "recorded_animations": doc.get("recorded_animations") or [],
         "lighting_refs": doc.get("lighting_refs") or [],
+    }
+
+
+def staged_ai_encounters(staging, to_ue, yaw_ue):
+    """Build `ai_encounters` runtime metadata in UE cm / degrees from staging `ai_squads.json`."""
+    doc = _read_optional_json(os.path.join(staging, "ai_squads.json"))
+    if not isinstance(doc, dict):
+        return None
+    keys = ("characters", "squad_groups", "squads", "zones", "objectives", "point_sets")
+    if not any(doc.get(k) for k in keys):
+        return None
+
+    squads_out = []
+    for sq in (doc.get("squads") or []):
+        if not isinstance(sq, dict):
+            continue
+        item = dict(sq)
+        pts = sq.get("spawn_points")
+        if isinstance(pts, list):
+            item["spawn_points"] = [
+                to_ue(pt) for pt in pts if isinstance(pt, list) and len(pt) >= 3
+            ]
+        squads_out.append(item)
+
+    zones_out = []
+    for z in (doc.get("zones") or []):
+        if not isinstance(z, dict):
+            continue
+        z_out = dict(z)
+        areas_out = []
+        for ar in (z.get("areas") or []):
+            if not isinstance(ar, dict):
+                continue
+            a_out = dict(ar)
+            ctr = ar.get("center")
+            if isinstance(ctr, list) and len(ctr) >= 3:
+                a_out["center"] = to_ue(ctr)
+            rad = ar.get("radius")
+            if isinstance(rad, (int, float)):
+                a_out["radius_cm"] = round(float(rad) * 304.8, 1)
+            areas_out.append(a_out)
+        z_out["areas"] = areas_out
+
+        fps_out = []
+        for fp in (z.get("firing_positions") or []):
+            if not isinstance(fp, dict):
+                continue
+            f_out = dict(fp)
+            pos = fp.get("position")
+            if isinstance(pos, list) and len(pos) >= 3:
+                f_out["position"] = to_ue(pos)
+            facing = fp.get("facing_rad")
+            if isinstance(facing, list) and len(facing) >= 1 and isinstance(facing[0], (int, float)):
+                f_out["yaw_deg"] = yaw_ue([float(facing[0]), 0.0, 0.0])
+            fps_out.append(f_out)
+        z_out["firing_positions"] = fps_out
+        zones_out.append(z_out)
+
+    point_sets_out = []
+    for ps in (doc.get("point_sets") or []):
+        if not isinstance(ps, dict):
+            continue
+        p_out = dict(ps)
+        pts = ps.get("points")
+        if isinstance(pts, list):
+            p_out["points"] = [
+                to_ue(pt) for pt in pts if isinstance(pt, list) and len(pt) >= 3
+            ]
+        point_sets_out.append(p_out)
+
+    return {
+        "units": "ue_cm",
+        "engine": doc.get("engine") or "",
+        "map_name": doc.get("map_name") or "",
+        "characters": doc.get("characters") or [],
+        "squad_groups": doc.get("squad_groups") or [],
+        "squads": squads_out,
+        "zones": zones_out,
+        "objectives": doc.get("objectives") or [],
+        "point_sets": point_sets_out,
     }
 
 
@@ -1831,12 +2185,15 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
 
 
 def spawn_seconds(e):
-    """A pickup's or a Halo 2 vehicle's respawn time: the placement's own,
-    else its collection's (`collection_spawn_time`), else None for the
-    game's default."""
+    """A pickup's or vehicle's respawn time: the placement's own, else its
+    collection's (`collection_spawn_time`), else `mp_filter.spawn_time`
+    (Reach/H4), else None for the game's default."""
     for key in ("spawn_time", "collection_spawn_time"):
         if (e.get(key) or 0) > 0:
             return int(e[key])
+    mp = e.get("mp_filter")
+    if isinstance(mp, dict) and (mp.get("spawn_time") or 0) > 0:
+        return int(mp["spawn_time"])
     return None
 
 
@@ -1844,7 +2201,8 @@ def spawn_time(e, k):
     """`multiplayer data.spawn time` of placement `e`, the `k`-th of its
     kind. Halo 2 never brings back a placement whose own time is negative
     (Uplift's two overshields), which is what a spawn time of 0 does here."""
-    if (e.get("spawn_time") or 0) < 0:
+    mp = e.get("mp_filter") if isinstance(e.get("mp_filter"), dict) else {}
+    if (e.get("spawn_time") or 0) < 0 or (mp.get("spawn_time") or 0) < 0:
         return "0"
     return str(spread(spawn_seconds(e) or DEFAULT_RESPAWN, k))
 
@@ -1932,11 +2290,15 @@ def sun_rotation(scene_gltf):
     except ImportError:
         return None
     try:
-        g = json.load(open(scene_gltf, encoding="utf-8"))
+        with open(scene_gltf, encoding="utf-8") as _fh:
+            g = json.load(_fh)
     except OSError:
         return None
     base = os.path.dirname(scene_gltf)
-    bufs = [open(os.path.join(base, b["uri"]), "rb").read() for b in g["buffers"]]
+    bufs = []
+    for b in g["buffers"]:
+        with open(os.path.join(base, b["uri"]), "rb") as _fh:
+            bufs.append(_fh.read())
 
     def accessor(i):
         a = g["accessors"][i]
@@ -1975,7 +2337,8 @@ def lightmap_tint(staging):
     except ImportError:
         return None
     try:
-        manifest = json.load(open(os.path.join(staging, "manifest.json"), encoding="utf-8"))
+        with open(os.path.join(staging, "manifest.json"), encoding="utf-8") as _fh:
+            manifest = json.load(_fh)
     except OSError:
         return None
     total, count = np.zeros(3), 0
@@ -2014,12 +2377,15 @@ def lightmap_sun(scene_gltf, staging, bake_dir, sun=None):
     except ImportError:
         return None
     try:
-        g = json.load(open(scene_gltf, encoding="utf-8"))
-        bsps = json.load(open(os.path.join(staging, "manifest.json"), encoding="utf-8")).get("bsps") or []
+        with open(scene_gltf, encoding="utf-8") as _fh:
+            g = json.load(_fh)
+        with open(os.path.join(staging, "manifest.json"), encoding="utf-8") as _fh:
+            bsps = json.load(_fh).get("bsps") or []
         zs_path = os.path.join(staging, "zone_sets.json")
         active = None
         if os.path.exists(zs_path):
-            zs = json.load(open(zs_path, encoding="utf-8"))
+            with open(zs_path, encoding="utf-8") as _fh:
+                zs = json.load(_fh)
             sets = zs.get("zone_sets") or []
             init_idx = zs.get("initial_zone_set", 0)
             chosen = next((z for z in sets if isinstance(z, dict) and z.get("index") == init_idx), None) or (sets[0] if sets else None)
@@ -2035,7 +2401,10 @@ def lightmap_sun(scene_gltf, staging, bake_dir, sun=None):
     if (not pages and not any(((m.get("extras") or {}).get("halo") or {}).get("lightmap_texture") for m in g.get("materials", []))) or not os.path.isdir(bake_dir or ""):
         return None
     base = os.path.dirname(scene_gltf)
-    bufs = [open(os.path.join(base, b["uri"]), "rb").read() for b in g["buffers"]]
+    bufs = []
+    for b in g["buffers"]:
+        with open(os.path.join(base, b["uri"]), "rb") as _fh:
+            bufs.append(_fh.read())
 
     def accessor(i, n):
         a = g["accessors"][i]
@@ -2115,7 +2484,8 @@ def sun_mask(bake, root):
     cooked texture (ce_material_spec.py cooks it under <root>/Textures) and
     its placement relative to the terrain actor; None without one."""
     for f in sorted(glob.glob(os.path.join(bake or "", "*_sunmask.json"))):
-        spec = json.load(open(f, encoding="utf-8"))
+        with open(f, encoding="utf-8") as _fh:
+            spec = json.load(_fh)
         name = os.path.splitext(os.path.basename(f))[0]
         return {"texture": f"{root}/Textures/{name}.{name}", **spec}
     return None
@@ -2190,6 +2560,12 @@ WEATHER_SYSTEMS = {
     "snow": {"system": "/Game/FX/Library/Environment/PNW/Atmospherics/Snow/"
                        "NS_PNW_AmbientFallingSnow_System.NS_PNW_AmbientFallingSnow_System",
              "copies": 1, "params": {"User.Mote Brightness": 1.0, "User.Snow Size": 1.0}},
+    "blizzard": {"system": "/Game/FX/Library/Environment/PNW/Atmospherics/Snow/"
+                           "NS_PNW_AmbientFallingSnow_System.NS_PNW_AmbientFallingSnow_System",
+                 "copies": 1, "params": {"User.Mote Brightness": 1.0, "User.Snow Size": 1.0}},
+    "flurry": {"system": "/Game/FX/Library/Environment/PNW/Atmospherics/Snow/"
+                         "NS_PNW_AmbientFallingSnow_System.NS_PNW_AmbientFallingSnow_System",
+               "copies": 1, "params": {"User.Mote Brightness": 1.0, "User.Snow Size": 1.0}},
 }
 
 
@@ -2263,7 +2639,8 @@ def sky_and_weather(placement, staging, to_ue=None):
     (its rooms take the sky's indoor fog, ce_material_spec.sky_fog)."""
     out = {}
     try:
-        cefog = json.load(open(os.path.join(staging, "fog.json"), encoding="utf-8"))
+        with open(os.path.join(staging, "fog.json"), encoding="utf-8") as _fh:
+            cefog = json.load(_fh)
     except (OSError, ValueError):
         cefog = {}
     sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
@@ -2286,15 +2663,31 @@ def sky_and_weather(placement, staging, to_ue=None):
         systems = cefog["weather"]["systems"]
     except (KeyError, TypeError):
         systems = []
+    if not systems and isinstance(placement, dict):
+        for wblock in placement.get("weather") or []:
+            if not isinstance(wblock, dict):
+                continue
+            raw_sys = wblock.get("systems") or wblock.get("palette")
+            if isinstance(raw_sys, str) and raw_sys:
+                systems.append({"system": raw_sys})
+            elif isinstance(raw_sys, list):
+                for s in raw_sys:
+                    if isinstance(s, dict):
+                        sys_name = s.get("system") or s.get("tag_path") or s.get("name")
+                        if isinstance(sys_name, str) and sys_name:
+                            systems.append({"system": sys_name})
+                    elif isinstance(s, str) and s:
+                        systems.append({"system": s})
     for s in systems:
-        kind = next((k for k in WEATHER_SYSTEMS if k in s["system"].lower()), None)
+        sys_str = s.get("system") or ""
+        kind = next((k for k in WEATHER_SYSTEMS if k in sys_str.lower()), None)
         if kind:
-            out["weather"] = {**WEATHER_SYSTEMS[kind], "source": s["system"]}
+            out["weather"] = {**WEATHER_SYSTEMS[kind], "source": sys_str}
             roofs = to_ue and weather_roofs(staging, to_ue)
             if roofs:
                 out["weather"]["roofs"] = roofs
             break
-        print(f"  weather {s['system']}: no Unreal system for it, left out", file=sys.stderr)
+        print(f"  weather {sys_str}: no Unreal system for it, left out", file=sys.stderr)
     return out
 
 
@@ -2306,8 +2699,10 @@ def collision_triangles(staging):
     for name in sorted(os.listdir(bsp)) if os.path.isdir(bsp) else []:
         if not re.fullmatch(r"collision_\d+\.json", name):
             continue
-        meta = json.load(open(os.path.join(bsp, name), encoding="utf-8"))
-        data = open(os.path.join(bsp, name[:-5] + ".bin"), "rb").read()
+        with open(os.path.join(bsp, name), encoding="utf-8") as _fh:
+            meta = json.load(_fh)
+        with open(os.path.join(bsp, name[:-5] + ".bin"), "rb") as _fh:
+            data = _fh.read()
         arrays, off = {}, 0
         for key in meta["array_order"]:
             count = struct.unpack_from("<I", data, off)[0]
@@ -2371,7 +2766,8 @@ def model_reach(path, unit_meters):
     origin, in world units: the farthest corner of its meshes' horizontal
     bounds. 0.0 without the file or a mesh."""
     try:
-        gltf = json.load(open(path, encoding="utf-8"))
+        with open(path, encoding="utf-8") as _fh:
+            gltf = json.load(_fh)
     except (OSError, ValueError):
         return 0.0
     bounds = [gltf["accessors"][p["attributes"]["POSITION"]]
@@ -2490,7 +2886,8 @@ def ambient_sounds(sounds_dir, root, to_ue):
     loops (2D, map-wide) and the sound scenery (3D loops at their CE
     positions, falling off over CE's distance bounds), as the SoundWaves
     unreal/MJOLNIRMaterials/Scripts/build_ce_sounds.py imports."""
-    manifest = json.load(open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8"))
+    with open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8") as _fh:
+        manifest = json.load(_fh)
 
     def wave(file):
         stem = _resolve_sound_stem(sounds_dir, file)
@@ -2655,8 +3052,11 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root):
     loader (doors.lua): each placement's machines and the decor ids of its
     part meshes (build_terrain_meshes.py `door_part`, by staging entry), and
     its sounds as waves."""
-    manifest = (json.load(open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8"))["sounds"]
-                if sounds_dir else {})
+    if sounds_dir:
+        with open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8") as _fh:
+            manifest = json.load(_fh)["sounds"]
+    else:
+        manifest = {}
 
     def waves(sid):
         snd = manifest.get(sid)
@@ -2687,7 +3087,9 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root):
     blam = level["blam"]
     groups = blam.setdefault("device_groups", [])
     out = []
-    for d in json.load(open(doors_json, encoding="utf-8")):
+    with open(doors_json, encoding="utf-8") as _fh:
+        doors_data = json.load(_fh)
+    for d in doors_data:
         blam["objects"] += d["blam"]["objects"]
         for g in d["blam"]["device_groups"]:
             if not any(x["name"] == g["name"] for x in groups):
@@ -2731,7 +3133,8 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
     where it sits on the crate. Its copy in the merged meshes and its
     collision are already gone (convert_ce_map.sh)."""
     from prop_lit import prop_lit
-    specs = json.load(open(props_json, encoding="utf-8"))
+    with open(props_json, encoding="utf-8") as _fh:
+        specs = json.load(_fh)
     offset = [delta[0] * 304.8, -delta[1] * 304.8, delta[2] * 304.8]
     by_mesh = {item.get("mesh"): item for item in decor}
     crates, dress = [], []
@@ -2783,7 +3186,8 @@ def machine_sounds(decor, sounds_dir, root):
     build_terrain_meshes.py), as the waves build_ce_sounds.py imports, each
     falling off over its sound's distance bounds: the loader plays one as
     the machine's turn passes its time. A sound not staged is dropped."""
-    manifest = json.load(open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8"))
+    with open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8") as _fh:
+        manifest = json.load(_fh)
     for item in decor:
         events = (item.get("motion") or {}).get("events")
         if not events:
@@ -2822,7 +3226,8 @@ def load_stage_ir(staging):
     p = os.path.join(staging, "stage_ir.json")
     if not os.path.exists(p):
         return None
-    return json.load(open(p, encoding="utf-8"))
+    with open(p, encoding="utf-8") as _fh:
+        return json.load(_fh)
 
 
 def emissive_fixture_lights(scene_gltf, decor, offset_cm=(0.0, 0.0, 0.0), max_lights=24, cell_cm=450.0, min_peak=1.5):
@@ -3564,6 +3969,281 @@ def apply_flux_water_hints(level, decor, ir):
     return True
 
 
+def staged_runtime_trigger_volumes(placement, to_ue):
+    """All staged world-space & kill/safe trigger volumes in Unreal cm matching
+    KillFloor.insideBox / triggers.lua (`pos`, `forward`, `left`, `up`, `extents` in cm)."""
+    out, seen = [], set()
+    for idx, v in enumerate(placement.get("trigger_volumes") or []):
+        if not isinstance(v, dict):
+            continue
+        obj_name = v.get("object_name") if v.get("object_name") is not None else v.get("object_name_index")
+        if obj_name is not None and int(obj_name) >= 0:
+            continue
+        name = str(v.get("name") or "").strip()
+        folded = _fold_blam_name(name)
+        if not folded or folded in seen:
+            continue
+        pos = v.get("position") or v.get("pos_wu") or v.get("pos")
+        fwd = v.get("forward")
+        up = v.get("up")
+        ext = v.get("extents") or v.get("extents_wu")
+        if not (pos and fwd and up and ext and len(pos) == 3 and len(fwd) == 3 and len(up) == 3 and len(ext) == 3):
+            continue
+        if not all(math.isfinite(float(c)) for c in (*pos, *fwd, *up, *ext)):
+            continue
+        if any(float(c) <= 0.0 for c in ext):
+            continue
+        fx, fy, fz = (float(c) for c in fwd)
+        ux, uy, uz = (float(c) for c in up)
+        flen = math.sqrt(fx * fx + fy * fy + fz * fz)
+        ulen = math.sqrt(ux * ux + uy * uy + uz * uz)
+        if flen < 1e-6 or ulen < 1e-6:
+            continue
+        fx, fy, fz = fx / flen, fy / flen, fz / flen
+        ux, uy, uz = ux / ulen, uy / ulen, uz / ulen
+        lx, ly, lz = uy * fz - uz * fy, uz * fx - ux * fz, ux * fy - uy * fx
+        llen = math.sqrt(lx * lx + ly * ly + lz * lz)
+        if llen < 1e-6:
+            continue
+        lx, ly, lz = lx / llen, ly / llen, lz / llen
+        ux, uy, uz = fy * lz - fz * ly, fz * lx - fx * lz, fx * ly - fy * lx
+        seen.add(folded)
+        out.append({
+            "index": int(v.get("index", idx)),
+            "name": name,
+            "shape": "box",
+            "pos": to_ue([float(c) for c in pos]),
+            "forward": [round(fx, 6), round(-fy, 6), round(fz, 6)],
+            "left": [round(lx, 6), round(-ly, 6), round(lz, 6)],
+            "up": [round(ux, 6), round(-uy, 6), round(uz, 6)],
+            "extents": [round(float(c) * WU_CM, 2) for c in ext],
+            "is_kill": bool(v.get("is_kill")),
+            "is_safe": bool(v.get("is_safe")),
+        })
+    return out
+
+
+def _fold_blam_name(name):
+    return str(name or "").strip().lower().replace(" ", "_").replace("-", "_")
+
+
+def staged_device_groups_and_names(placement, level):
+    """Merge staged H1/H2 `device_groups` and claimed `blam` placement `object_names`
+    into `level['blam']` without colliding with `add_doors` entries, emitting
+    unclaimed names, or exceeding Blam's 31-char limit."""
+    blam = level.setdefault("blam", {})
+    groups = blam.setdefault("device_groups", [])
+    seen_exact = {g.get("name") for g in groups if isinstance(g, dict) and g.get("name")}
+    seen_g = {_fold_blam_name(g.get("name")) for g in groups if isinstance(g, dict)}
+    for g in (placement or {}).get("device_groups") or []:
+        if not isinstance(g, dict):
+            continue
+        name = str(g.get("name") or "").strip()[:31]
+        folded = _fold_blam_name(name)
+        if not folded or name in seen_exact or folded in seen_g:
+            continue
+        seen_exact.add(name)
+        seen_g.add(folded)
+        init_val = float(g.get("initial_value") or 0.0)
+        if not math.isfinite(init_val):
+            init_val = 0.0
+        groups.append({
+            "name": name,
+            "initial_value": init_val,
+            "flags": int(g.get("flags") or 0),
+        })
+
+    names = blam.setdefault("object_names", [])
+    seen_n = {_fold_blam_name(n) for n in names if isinstance(n, str)}
+
+    def add_name(raw):
+        s = str(raw or "").strip()[:31]
+        fn = _fold_blam_name(s)
+        if fn and fn not in seen_n:
+            seen_n.add(fn)
+            names.append(s)
+
+    for grp in ("vehicles", "weapons", "equipment", "objects"):
+        for p in blam.get(grp) or []:
+            if isinstance(p, dict) and p.get("name"):
+                add_name(p["name"])
+    return groups, names
+
+
+def starting_profile_kits(placement, staging, resolve, trait_weapons, halo2, grenades=STARTING_GRENADES):
+    """Extract scenario `starting_profiles` (H1/H2 campaign/custom profiles) and
+    optional fallback `starting_equipment` kit when MP starting_equipment is absent."""
+    raw = (placement or {}).get("starting_profiles")
+    if not raw:
+        se = _read_optional_json(os.path.join(staging, "starting_equipment.json"))
+        if isinstance(se, dict):
+            raw = se.get("starting_profiles")
+    if not raw or not isinstance(raw, list):
+        return [], []
+    profiles_out = []
+    fallback_kits = []
+    for idx, p in enumerate(raw):
+        if not isinstance(p, dict):
+            continue
+        prim_raw = p.get("primary_weapon")
+        sec_raw = p.get("secondary_weapon")
+        prim = resolve("weapons", norm(prim_raw)) if prim_raw else None
+        sec = resolve("weapons", norm(sec_raw)) if sec_raw else None
+        frag = int(p.get("frag_grenades", grenades[0]) or 0)
+        plasma = int(p.get("plasma_grenades", grenades[1]) or 0)
+        rec = {
+            "index": idx,
+            "name": str(p.get("name") or f"profile_{idx}"),
+            "primary_weapon": prim or prim_raw,
+            "secondary_weapon": sec or sec_raw,
+            "primary_rounds_loaded": int(p.get("primary_rounds_loaded", 0) or 0),
+            "primary_rounds_total": int(p.get("primary_rounds_total", 0) or 0),
+            "secondary_rounds_loaded": int(p.get("secondary_rounds_loaded", 0) or 0),
+            "secondary_rounds_total": int(p.get("secondary_rounds_total", 0) or 0),
+            "frag_grenades": frag,
+            "plasma_grenades": plasma,
+        }
+        for k in ("starting_health_modifier", "starting_shield_modifier",
+                  "starting_health_damage", "starting_shield_damage"):
+            if k in p and isinstance(p[k], (int, float)) and math.isfinite(float(p[k])):
+                rec[k] = round(float(p[k]), 4)
+        profiles_out.append(rec)
+        if not fallback_kits and (prim or sec):
+            weps = [w for w in (prim, sec) if w]
+            if len(weps) == 2 and weps[0] == weps[1]:
+                weps = [weps[0]]
+            kit = {
+                "families": sorted(all_families(halo2)),
+                "weapons": weps,
+                "frag_grenades": frag,
+                "plasma_grenades": plasma,
+                "profile": True,
+                "traits": {
+                    "primary_weapon": TRAIT_WEAPON_MAP_DEFAULT,
+                    "secondary_weapon": TRAIT_WEAPON_MAP_DEFAULT,
+                    "grenades": TRAIT_GRENADES_MAP_DEFAULT,
+                },
+            }
+            fallback_kits.append(kit)
+    return profiles_out, fallback_kits
+
+
+_SCRIPT_VOL_NOT_RE = re.compile(r"\(\s*not\s+\(\s*volume_test_(?:objects?|players(?:_all)?)\s+([A-Za-z0-9_.\-]+)\b", re.I)
+_SCRIPT_VOL_RE = re.compile(r"\(\s*volume_test_(?:objects?|players(?:_all)?)\s+([A-Za-z0-9_.\-]+)\b", re.I)
+_SCRIPT_DEV_POS_RE = re.compile(r"\(\s*device_set_position\s+([A-Za-z0-9_.\-]+)\s+([-+]?\d*\.?\d+)\s*\)", re.I)
+_SCRIPT_DEV_POS_IMM_RE = re.compile(r"\(\s*device_set_position_immediate\s+([A-Za-z0-9_.\-]+)\s+([-+]?\d*\.?\d+)\s*\)", re.I)
+_SCRIPT_DEV_PWR_RE = re.compile(r"\(\s*device_set_power\s+([A-Za-z0-9_.\-]+)\s+([-+]?\d*\.?\d+)\s*\)", re.I)
+_SCRIPT_BSP_RE = re.compile(r"\(\s*switch_bsp\s+(\d+)\s*\)", re.I)
+_SCRIPT_ZONE_SET_RE = re.compile(r"\(\s*switch_zone_set\s+([A-Za-z0-9_.\-]+)\s*\)", re.I)
+_SCRIPT_CREATE_RE = re.compile(r"\(\s*object_create(?:_anew)?\s+([A-Za-z0-9_.\-]+)\s*\)", re.I)
+_SCRIPT_AI_PLACE_RE = re.compile(r"\(\s*ai_place\s+([A-Za-z0-9_.\-]+)\s*\)", re.I)
+_SCRIPT_FADE_RE = re.compile(
+    r"\(\s*fade_in(?:\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+(\d+))?\b",
+    re.I,
+)
+
+
+def _extract_script_actions(body):
+    actions = []
+    for m in _SCRIPT_DEV_POS_RE.finditer(body):
+        actions.append((m.start(), {"action": "device_set_position", "target": m.group(1), "value": float(m.group(2))}))
+    for m in _SCRIPT_DEV_POS_IMM_RE.finditer(body):
+        actions.append((m.start(), {"action": "device_set_position_immediate", "target": m.group(1), "value": float(m.group(2))}))
+    for m in _SCRIPT_DEV_PWR_RE.finditer(body):
+        actions.append((m.start(), {"action": "device_set_power", "target": m.group(1), "value": float(m.group(2))}))
+    for m in _SCRIPT_BSP_RE.finditer(body):
+        actions.append((m.start(), {"action": "switch_bsp", "bsp": int(m.group(1))}))
+    for m in _SCRIPT_ZONE_SET_RE.finditer(body):
+        raw = m.group(1)
+        zone = int(raw) if raw.isdigit() else raw
+        actions.append((m.start(), {"action": "switch_zone_set", "zone": zone}))
+    for m in _SCRIPT_CREATE_RE.finditer(body):
+        actions.append((m.start(), {"action": "object_create", "target": m.group(1)}))
+    for m in _SCRIPT_AI_PLACE_RE.finditer(body):
+        actions.append((m.start(), {"action": "ai_place", "target": m.group(1)}))
+    for m in _SCRIPT_FADE_RE.finditer(body):
+        act = {"action": "fade_in"}
+        if m.group(1) is not None:
+            act.update({
+                "r": float(m.group(1)),
+                "g": float(m.group(2)),
+                "b": float(m.group(3)),
+                "ticks": int(m.group(4)),
+            })
+        actions.append((m.start(), act))
+    actions.sort(key=lambda item: item[0])
+    return [act for _, act in actions]
+
+
+def staged_scenario_scripts(staging):
+    """Build declarative `scenario_scripts` (`startup`, `on_volume_enter`,
+    `on_volume_exit`, `scripts`) from staged `scripts.json` (`blam-cache`
+    H1/H2/H3 HSC decompilation)."""
+    doc = (_read_optional_json(os.path.join(staging, "scripts.json"))
+           or _read_optional_json(os.path.join(staging, "scripts", "scripts.json")))
+    if not isinstance(doc, dict):
+        return None
+    raw_scripts = doc.get("scripts") or []
+    if not raw_scripts and not (doc.get("globals") or []):
+        return None
+    startup = []
+    on_volume_enter = []
+    on_volume_exit = []
+    summary = []
+    for sc in raw_scripts:
+        if not isinstance(sc, dict):
+            continue
+        sname = str(sc.get("name") or "")
+        stype = str(sc.get("script_type") or "").lower()
+        body = str(sc.get("body_hsc") or sc.get("body") or "")
+        actions = _extract_script_actions(body)
+        summary.append({
+            "name": sname,
+            "script_type": stype,
+            "opcodes_used": sc.get("opcodes_used") or [],
+        })
+        if not actions:
+            continue
+        if stype == "startup":
+            startup.extend(actions)
+        elif stype in ("continuous", "dormant"):
+            neg_spans = []
+            seen_exit = set()
+            for mnot in _SCRIPT_VOL_NOT_RE.finditer(body):
+                neg_spans.append((mnot.start(), mnot.end()))
+                vname = mnot.group(1)
+                fv = _fold_blam_name(vname)
+                if fv and fv not in seen_exit:
+                    seen_exit.add(fv)
+                    on_volume_exit.append({
+                        "script": sname,
+                        "volume": vname,
+                        "once": stype == "dormant",
+                        "actions": actions,
+                    })
+            seen_enter = set()
+            for mvol in _SCRIPT_VOL_RE.finditer(body):
+                if any(s <= mvol.start() <= e for s, e in neg_spans):
+                    continue
+                vname = mvol.group(1)
+                fv = _fold_blam_name(vname)
+                if fv and fv not in seen_enter:
+                    seen_enter.add(fv)
+                    on_volume_enter.append({
+                        "script": sname,
+                        "volume": vname,
+                        "once": stype == "dormant",
+                        "actions": actions,
+                    })
+    return {
+        "engine": str(doc.get("engine") or ""),
+        "startup": startup,
+        "on_volume_enter": on_volume_enter,
+        "on_volume_exit": on_volume_exit,
+        "scripts": summary,
+    }
+
+
 def staged_trigger_volumes(placement, to_ue, include_kill_safe=False):
     """Convert staged world-space scenario trigger volumes (Halo wu, Blam axes;
     proven in halo3.dll 0x18016f55c) into `blam.trigger_volumes` entries.
@@ -3574,7 +4254,7 @@ def staged_trigger_volumes(placement, to_ue, include_kill_safe=False):
     for v in placement.get("trigger_volumes") or []:
         if not isinstance(v, dict):
             continue
-        obj_name = v.get("object_name")
+        obj_name = v.get("object_name") if v.get("object_name") is not None else v.get("object_name_index")
         if obj_name is not None and int(obj_name) >= 0:
             continue
         if not include_kill_safe and (v.get("is_kill") or v.get("is_safe")):
@@ -3583,7 +4263,7 @@ def staged_trigger_volumes(placement, to_ue, include_kill_safe=False):
         folded = re.sub(r"[\s-]", "_", name.lower())
         if not folded or folded in seen:
             continue
-        pos = v.get("position") or v.get("pos_wu")
+        pos = v.get("position") or v.get("pos_wu") or v.get("pos")
         fwd = v.get("forward")
         up = v.get("up")
         ext = v.get("extents") or v.get("extents_wu")
@@ -3616,21 +4296,25 @@ def staged_trigger_volumes(placement, to_ue, include_kill_safe=False):
     return out
 
 
-def wire_h3_script(level, staging, placement, out_level_path, code, spec):
-    """Wire a staged or user-provided Halo 3 `.hsc` script into `blam.script`
-    next to `out_level_path`, enabling `blam.clear.scripts`. Raises
-    `FileNotFoundError` if an explicit script path does not exist."""
+def wire_scenario_script(level, staging, placement, out_level_path, code, spec):
+    """Wire a staged or user-provided `.hsc` script (H1/H2 `translated.hsc` or H3
+    `scripts/<map>.hsc`) into `blam.script` next to `out_level_path`, enabling
+    `blam.clear.scripts`. Raises `FileNotFoundError` if an explicit path is missing."""
     import shutil
     if spec == "auto":
         rel = (placement.get("h3_scripts") or {}).get("hsc")
-        src = os.path.join(staging, rel) if rel else None
-        if not src or not os.path.isfile(src):
-            print("warning: --h3-script auto found no staged scripts/<map>.hsc; skipping blam.script", file=sys.stderr)
+        candidates = ([os.path.join(staging, rel)] if rel else []) + [
+            os.path.join(staging, "translated.hsc"),
+            os.path.join(staging, "scripts", "translated.hsc"),
+        ]
+        src = next((c for c in candidates if c and os.path.isfile(c)), None)
+        if not src:
+            print("warning: --scenario-script auto found no staged .hsc; skipping blam.script", file=sys.stderr)
             return None
     else:
         src = spec
         if not src or not os.path.isfile(src):
-            raise FileNotFoundError(f"Halo 3 script not found: {src}")
+            raise FileNotFoundError(f"Scenario script not found: {src}")
     script_name = f"{code.lower()}.hsc"
     dst_dir = os.path.dirname(os.path.abspath(out_level_path))
     os.makedirs(dst_dir, exist_ok=True)
@@ -3641,6 +4325,11 @@ def wire_h3_script(level, staging, placement, out_level_path, code, spec):
     blam["script"] = script_name
     blam.setdefault("clear", {})["scripts"] = True
     return script_name
+
+
+def wire_h3_script(level, staging, placement, out_level_path, code, spec):
+    """Backward-compatible alias for `wire_scenario_script`."""
+    return wire_scenario_script(level, staging, placement, out_level_path, code, spec)
 
 
 def main():
@@ -3700,45 +4389,65 @@ def main():
     ap.add_argument("--flux-water", action="store_true",
                     help="apply opt-in Fluid Flux / ocean water hints from stage_ir.json when water shaders exist")
     ap.add_argument("--h3-script",
-                    help="wire a Halo 3 .hsc script into blam.script ('auto' uses staged scripts/<map>.hsc, or pass a .hsc path)")
+                    help="alias for --scenario-script (wire staged Halo 3 scripts/<map>.hsc or path into blam.script)")
+    ap.add_argument("--scenario-script",
+                    help="wire an H1/H2/H3 .hsc script into blam.script ('auto' checks h3_scripts.hsc / translated.hsc)")
     ap.add_argument("--include-trigger-volumes", action="store_true",
                     help="opt-in: emit staged world-space trigger volumes into blam.trigger_volumes (implied by --h3-script)")
     a = ap.parse_args()
     global NO_SUN_MASK
     NO_SUN_MASK = bool(a.no_sun_mask)
     if a.sky_sun:
-        s = sky_sun(json.load(open(os.path.join(a.staging, "placement.json"))))
+        with open(os.path.join(a.staging, "placement.json"), encoding="utf-8") as _fh:
+            s = sky_sun(json.load(_fh))
         if s:
             print(",".join(f"{c:.6f}" for c in s["gltf"]))
         return
     scene = a.scene or (os.path.join(os.path.dirname(a.terrain), "scene.gltf") if a.terrain else None)
     bake = a.bake or (os.path.join(os.path.dirname(a.terrain), "bake") if a.terrain else None)
 
-    placement = json.load(open(os.path.join(a.staging, "placement.json")))
+    with open(os.path.join(a.staging, "placement.json")) as _fh:
+        placement = json.load(_fh)
     # A seated beacon's flares go where merge_ce_scene.py put its model (ce_seat.py).
     from ce_seat import seat
     seat(placement, a.staging, log=lambda *_: None)
-    t = json.load(open(a.transform))
+    with open(a.transform) as _fh:
+        t = json.load(_fh)
     source = staging_source(a.staging)
-    tag_map = json.load(open(a.tag_map or {
+    tag_map_path = a.tag_map or {
         "halo2_mcc": H2_TAG_MAP,
         "halo3_mcc": H3_TAG_MAP,
-        "haloreach_mcc": H3_TAG_MAP,
-        "halo4_mcc": H3_TAG_MAP,
+        "haloreach_mcc": REACH_TAG_MAP,
+        "halo4_mcc": H4_TAG_MAP,
         "halo2a_mcc": H3_TAG_MAP,
-    }.get(source, TAG_MAP)))
+    }.get(source, TAG_MAP)
+    if not a.tag_map and source in ("haloreach_mcc", "halo4_mcc"):
+        with open(H3_TAG_MAP, encoding="utf-8") as _fh:
+            tag_map = json.load(_fh)
+        with open(tag_map_path, encoding="utf-8") as _fh:
+            game_overlay = json.load(_fh)
+        for sec, entries in game_overlay.items():
+            if isinstance(entries, dict) and isinstance(tag_map.get(sec), dict):
+                for k, v in entries.items():
+                    tag_map[sec][norm(k)] = v
+    else:
+        with open(tag_map_path, encoding="utf-8") as _fh:
+            tag_map = json.load(_fh)
     if a.custom_tag_map:
-        overlay = json.load(open(a.custom_tag_map, encoding="utf-8"))
+        with open(a.custom_tag_map, encoding="utf-8") as _fh:
+            overlay = json.load(_fh)
         for sec, entries in overlay.items():
             if isinstance(entries, dict) and isinstance(tag_map.get(sec), dict):
                 for k, v in entries.items():
                     tag_map[sec][norm(k)] = v
     # Every type the bake knows: it adds what the canvas palette lacks.
-    palette = json.load(open(PALETTE_MAP))
+    with open(PALETTE_MAP) as _fh:
+        palette = json.load(_fh)
     canvas = t["canvas"].upper()
     if canvas not in CANVASES:
         raise SystemExit(f"no blank level known for canvas {canvas}")
-    blank = json.load(open(CANVASES[canvas]["blank"]))
+    with open(CANVASES[canvas]["blank"]) as _fh:
+        blank = json.load(_fh)
     delta = t["delta"]
     name = a.name or os.path.basename(os.path.normpath(a.staging))
 
@@ -3816,7 +4525,23 @@ def main():
             # A CE scenario stacks every game type's vehicles on the same
             # spots and spawns only the set its game type selects. Staging
             # that predates the spawn-flag fix reads 0 for every vehicle.
-            flags = e.get("spawn_flags", 0) or ALL_GAME_TYPES
+            mp_filter = e.get("mp_filter") or {}
+            if mp_filter.get("spawn_flags", 0) & 4:
+                dropped[f"{asset} (hidden mode-only placement)"] += 1
+                continue
+            v_modes = mp_filter.get("game_modes")
+            if isinstance(v_modes, list) and v_modes and not item_families(v_modes, halo2):
+                dropped[f"{asset} (in no game type the game plays)"] += 1
+                continue
+            raw_flags = e.get("spawn_flags")
+            if raw_flags:
+                flags = raw_flags
+            elif isinstance(v_modes, list) and v_modes:
+                v_fams = item_families(v_modes, False)
+                bits = sum(VEHICLE_SETS[f] for f in v_fams if f in VEHICLE_SETS)
+                flags = ALL_GAME_TYPES if bits == 0xF else (bits | (bits << 8))
+            else:
+                flags = ALL_GAME_TYPES
             if not flags & VEHICLE_SETS[a.game_type]:
                 dropped[f"{asset} (not in {a.game_type}'s vehicle set)"] += 1
                 continue
@@ -3825,14 +4550,14 @@ def main():
                 lift = VEHICLE_LIFT.get(kind, VEHICLE_LIFT_DEFAULT)
                 pos = [e["pos"][0], e["pos"][1], e["pos"][2] + lift]
                 set_type = vehicle_set_type(asset, e.get("vehicle_type"))
-                team = CE_TEAMS.get(e.get("team"), "neutral")
+                raw_team = e.get("team") if e.get("team") is not None else mp_filter.get("team")
+                team = CE_TEAMS.get(raw_team, "neutral")
+                abandon = max(e.get("respawn_on_empty_time") or mp_filter.get("abandon_time") or 0, 0) or VEHICLE_ABANDONMENT
                 v = {"type": kind, "pos": to_ue(pos), "yaw": yaw_ue(e["rot"]),
-                     # Halo 2's vehicles are netgame equipment with a
-                     # spawn time of their own and a "respawn on empty"
-                     # time, the abandonment time here; CE's have neither.
+                     # Halo 2+ vehicles carry spawn and abandonment timers;
+                     # Reach/H4 carry them on `mp_filter`.
                      "set": {"multiplayer data.spawn time": spawn_time(e, len(vehicles)),
-                             "multiplayer data.abandonment time":
-                                 str(max(e.get("respawn_on_empty_time") or 0, 0) or VEHICLE_ABANDONMENT),
+                             "multiplayer data.abandonment time": str(abandon),
                              "multiplayer data.owner team": CE_OWNER_TEAMS.get(team, "neutral"),
                              "multiplayer data.spawn flags": HIDE_UNLESS_REQUIRED}}
                 if custom_tag:
@@ -3917,12 +4642,18 @@ def main():
     kit_grenades, kit_fallback, kit_generic = STARTING_GRENADES, None, None
     sidecar = a.starting_equipment or os.path.join(a.staging, "starting_equipment.json")
     if staged_kits is None and os.path.exists(sidecar):
-        staged = json.load(open(sidecar, encoding="utf-8"))
+        with open(sidecar, encoding="utf-8") as _fh:
+            staged = json.load(_fh)
         staged_kits = staged["starting_equipment"]
         kit_grenades = tuple(staged.get("grenades", STARTING_GRENADES))
         kit_fallback = staged.get("fallback_weapons")
         kit_generic = staged.get("generic_weapons")
     kits = starting_kits(staged_kits, halo2, resolve, palette.get("trait_weapons", []), kit_grenades, kit_fallback)
+    starting_profiles, profile_fallback_kits = starting_profile_kits(
+        placement, a.staging, resolve, palette.get("trait_weapons", []), halo2, kit_grenades
+    )
+    if not kits and profile_fallback_kits:
+        kits = profile_fallback_kits
     generic = generic_kit(kit_generic, resolve, palette.get("trait_weapons", []), kit_grenades)
 
     # The vehicle set labels: by type and team, the vehicles default in the
@@ -4114,7 +4845,11 @@ def main():
     # at the parts' places and full rotation (Zanzibar's flywheels are
     # tilted). The mesh merge_ce_scene.py wrote for each part names its
     # staging entry; it rides that machine's Unreal actor.
-    machines = json.load(open(a.machines, encoding="utf-8")) if a.machines else {}
+    if a.machines:
+        with open(a.machines, encoding="utf-8") as _fh:
+            machines = json.load(_fh)
+    else:
+        machines = {}
     sim_machines, follow, gear_actors = [], {}, {}
     for n, e in enumerate(placement["entries"]):
         m = machines.get(e.get("asset")) if e.get("h2_motion") else None
@@ -4134,7 +4869,8 @@ def main():
 
     decor = []
     if a.terrain:
-        terrain = json.load(open(a.terrain))
+        with open(a.terrain) as _fh:
+            terrain = json.load(_fh)
         # One entry, or several (the opaque terrain and its transparent
         # sections, which are a mesh of their own).
         for i, item in enumerate(terrain if isinstance(terrain, list) else [terrain]):
@@ -4151,7 +4887,13 @@ def main():
     ) else []
     decor.extend(decals)
 
-    titles = {"halo2_mcc": H2_TITLES, "halo3_mcc": H3_TITLES}.get(source, STOCK_TITLES)
+    titles = {
+        "halo2_mcc": H2_TITLES,
+        "halo3_mcc": H3_TITLES,
+        "haloreach_mcc": REACH_TITLES,
+        "halo4_mcc": H4_TITLES,
+        "halo2a_mcc": H2A_TITLES,
+    }.get(source, STOCK_TITLES)
     title = a.title or titles.get(name, name)
     flux = flux_sea(decor, a.staging)
     sky_cutoff = None
@@ -4300,9 +5042,15 @@ def main():
         level["spawn_sets"] = spawn_sets
     if kits:
         level["starting_equipment"] = kits
+    if starting_profiles:
+        level["starting_profiles"] = starting_profiles
     if generic:
         level["generic_equipment"] = generic
-    foliage = json.load(open(a.foliage, encoding="utf-8")) if a.foliage else {}
+    if a.foliage:
+        with open(a.foliage, encoding="utf-8") as _fh:
+            foliage = json.load(_fh)
+    else:
+        foliage = {}
     if foliage.get("groups"):
         # The game's grass, tufts and shore stones (scatter_foliage.py), with
         # a steady breeze for the grass (MJOLNIRLevelLoader Foliage.wind).
@@ -4313,6 +5061,9 @@ def main():
     kill_vols = staged_kill_volumes(placement, to_ue)
     if kill_vols:
         level["kill_volumes"] = kill_vols
+    runtime_tvs = staged_runtime_trigger_volumes(placement, to_ue)
+    if runtime_tvs:
+        level["trigger_volumes"] = runtime_tvs
     soft_ceils = staged_soft_ceilings(placement, to_ue)
     if soft_ceils:
         level["soft_ceilings"] = soft_ceils
@@ -4325,12 +5076,15 @@ def main():
     niagara = staged_niagara_fx(placement, to_ue)
     if niagara:
         level["niagara_fx"] = niagara
-    zone_sets = staged_zone_sets(a.staging, to_ue)
+    zone_sets = staged_zone_sets(a.staging, to_ue, decor=decor)
     if zone_sets:
         level["zone_sets"] = zone_sets
-    cinematics = staged_cinematics(a.staging)
+    cinematics = staged_cinematics(a.staging, delta=delta, to_ue=to_ue)
     if cinematics:
         level["cinematics"] = cinematics
+    ai_encounters = staged_ai_encounters(a.staging, to_ue, yaw_ue)
+    if ai_encounters:
+        level["ai_encounters"] = ai_encounters
     if a.sounds:
         sound_root =f"/Game/MJOLNIR/Maps/{a.code.upper()}/Sounds" if a.code else f"/Game/MJOLNIR/Levels/{name}/Sounds"
         level["environment"]["sounds"] = ambient_sounds(a.sounds, sound_root, to_ue)
@@ -4343,7 +5097,38 @@ def main():
         add_physics_props(level, decor, a.physics_props, placement, to_ue, yaw_ue, delta)
     want_lumen = a.lumen or a.render_mode == "ue5"
     want_flux = a.flux_water or a.render_mode == "ue5"
-    stage_ir = load_stage_ir(a.staging) if (want_lumen or want_flux or a.pcg_out) else None
+    stage_ir = load_stage_ir(a.staging) if (want_lumen or want_flux or a.pcg_out or source in ("haloreach_mcc", "halo4_mcc", "halo2a_mcc")) else None
+    if source in ("haloreach_mcc", "halo4_mcc", "halo2a_mcc") and stage_ir and not want_lumen:
+        env_d = level["environment"]
+        post_d = env_d.setdefault("post", {})
+        atmo = ((stage_ir or {}).get("lighting") or {}).get("atmosphere_ext") or {}
+        if not env_d.get("haze"):
+            g4_hz = gen4_haze(stage_ir, to_ue, sun_intensity=float((env_d.get("sun") or {}).get("intensity") or 8.0))
+            if g4_hz:
+                env_d["haze"] = g4_hz
+        bloom_gain = atmo.get("bloom_gain")
+        if isinstance(bloom_gain, (int, float)) and float(bloom_gain) > 0.0:
+            bg = float(bloom_gain)
+            bi = float(atmo.get("bloom_inherent") or 0.0)
+            post_d.setdefault("bloom", round(max(0.30, min(1.05, bg * 0.65)), 3))
+            post_d.setdefault("bloom_threshold", -1.0 if (bi > 0.02 and bg >= 0.85) else 0.75)
+        exp_min, exp_max = atmo.get("exposure_min"), atmo.get("exposure_max")
+        if isinstance(exp_min, (int, float)) and isinstance(exp_max, (int, float)):
+            if float(exp_min) >= -1.0 and float(exp_max) <= 0.6:
+                post_d["exposure_bias"] = -0.2
+        lut_png = atmo.get("color_grading_lut")
+        if isinstance(lut_png, str) and lut_png and a.code:
+            from ce_material_spec import asset_name
+            lut_name = asset_name("T_", os.path.splitext(lut_png)[0])
+            post_d["color_grading_lut"] = f"/Game/MJOLNIR/Maps/{a.code.upper()}/Textures/{lut_name}.{lut_name}"
+        if not isinstance((env_d.get("skylight") or {}).get("cubemap"), dict):
+            sky_entry = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+            amb_col = ((sky_entry or {}).get("outdoor_ambient") or {}).get("color")
+            if isinstance(amb_col, list) and len(amb_col) >= 3 and max(float(c) for c in amb_col[:3]) > 1e-4:
+                pk = max(float(c) for c in amb_col[:3])
+                sky_d = env_d.setdefault("skylight", {})
+                sky_d.setdefault("intensity", 1.65)
+                sky_d["color"] = [round(float(c) / pk, 4) for c in amb_col[:3]]
     if want_lumen:
         offset_cm = (delta[0] * 304.8, -delta[1] * 304.8, delta[2] * 304.8)
         n_lumen = apply_ue5_lumen(level, a.staging, placement, to_ue, stage_ir,
@@ -4354,7 +5139,8 @@ def main():
         gen_root = f"/Game/MJOLNIR/Maps/{code_upper}/Generated" if a.code else "/Game/MJOLNIR/CETrial"
         cells, cell_item = [], None
         for path in sorted(glob.glob(os.path.join(a.lumen_cells, f"SM_{code_upper}_Lumen_*.json"))):
-            spec = json.load(open(path, encoding="utf-8"))
+            with open(path, encoding="utf-8") as _fh:
+                spec = json.load(_fh)
             stem = os.path.splitext(os.path.basename(path))[0]
             cells.append({"mesh": f"{gen_root}/{stem}.{stem}", "slots": spec["slots"]})
             cell_item = spec["item"]
@@ -4375,18 +5161,23 @@ def main():
     if a.pcg_out:
         n_pcg, cand_path, req_path = export_pcg_candidates(a.pcg_out, name, placement, delta, stage_ir)
         print(f"  ue5 pcg: {n_pcg} decorator candidate(s) -> {cand_path} ({req_path})")
-    if a.h3_script or a.include_trigger_volumes:
+    script_spec = getattr(a, "scenario_script", None) or a.h3_script
+    staged_device_groups_and_names(placement, level)
+    sc_scripts = staged_scenario_scripts(a.staging)
+    if sc_scripts:
+        level["scenario_scripts"] = sc_scripts
+    if script_spec or a.include_trigger_volumes:
         tvs = staged_trigger_volumes(placement, to_ue)
         if tvs:
             level["blam"]["trigger_volumes"] = tvs
             print(f"  trigger volumes: {len(tvs)} staged volume(s) -> blam.trigger_volumes")
-    if a.h3_script:
+    if script_spec:
         try:
-            wired = wire_h3_script(level, a.staging, placement, a.out, a.code or name, a.h3_script)
+            wired = wire_scenario_script(level, a.staging, placement, a.out, a.code or name, script_spec)
         except FileNotFoundError as exc:
             sys.exit(str(exc))
         if wired:
-            print(f"  h3 script: {wired} -> blam.script")
+            print(f"  scenario script: {wired} -> blam.script")
     with open(a.out, "w") as f:
         json.dump(level, f, indent=2)
         f.write("\n")

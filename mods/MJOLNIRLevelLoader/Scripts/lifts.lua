@@ -46,9 +46,11 @@ local function point(p, o)
     return { (p[1] + o[1]) / WU, -(p[2] + o[2]) / WU, (p[3] + o[3]) / WU }
 end
 
-local function pair(v)
+local function clampPair(v)
     if not vector(v, 2) then return { 0, 0 } end
-    return { v[1] / WU, v[2] / WU }
+    local acc = math.max(0, math.min(1000, v[1] / WU))
+    local spd = math.max(0, math.min(100, v[2] / WU))
+    return { acc, spd }
 end
 
 --- A plain name for the DLL's log: the asset's last path part.
@@ -67,6 +69,7 @@ function Lifts.toSim(lift, origin)
     if not (vector(lift.origin, 3) and vector(lift.forward, 3) and vector(lift.bounds, 4)) then
         return nil, "no origin, forward or bounds"
     end
+    if lift.bounds[4] <= 0 then return nil, "bounds radius must be positive" end
     local f = lift.forward
     local length = math.sqrt(f[1] * f[1] + f[2] * f[2] + f[3] * f[3])
     if length < 0.99 or length > 1.01 then return nil, "forward is not a unit vector" end
@@ -75,7 +78,7 @@ function Lifts.toSim(lift, origin)
         name = Lifts.name(lift.asset), negates = lift.negates_gravity and true or false,
         origin = point(lift.origin, o), forward = { f[1] / length, -f[2] / length, f[3] / length },
         bounds = { b[1], b[2], b[3], lift.bounds[4] / WU },
-        direction = pair(lift.direction), axis = pair(lift.axis), center = pair(lift.center),
+        direction = clampPair(lift.direction), axis = clampPair(lift.axis), center = clampPair(lift.center),
     }
     if type(lift.planes) == "table" then
         if #lift.planes < 1 or #lift.planes > Lifts.MAX_PLANES then return nil, "too many planes" end

@@ -120,7 +120,8 @@ def split_blended_ground(staging, materials, surfaces, edges, vertices, base_idx
         from PIL import Image
     except ImportError:
         return {}
-    shaders = json.load(open(os.path.join(staging, "materials.json"), encoding="utf-8"))
+    with open(os.path.join(staging, "materials.json"), encoding="utf-8") as _fh:
+        shaders = json.load(_fh)
     by_path = {m["shader"].get("tag_path", "").lower(): m for m in shaders.values() if isinstance(m, dict) and "shader" in m}
     targets = {}
     for m in materials:
@@ -140,8 +141,12 @@ def split_blended_ground(staging, materials, surfaces, edges, vertices, base_idx
         gl_path = os.path.join(staging, "bsp", "bsp_0.gltf")
     if not os.path.exists(gl_path):
         return {}
-    g = json.load(open(gl_path, encoding="utf-8"))
-    bufs = [open(os.path.join(os.path.dirname(gl_path), b["uri"]), "rb").read() for b in g["buffers"]]
+    with open(gl_path, encoding="utf-8") as _fh:
+        g = json.load(_fh)
+    bufs = []
+    for b in g["buffers"]:
+        with open(os.path.join(os.path.dirname(gl_path), b["uri"]), "rb") as _fh:
+            bufs.append(_fh.read())
 
     def acc(i):
         a = g["accessors"][i]
@@ -230,7 +235,8 @@ def active_bsp_indices(staging, override=None):
     zs_path = os.path.join(staging, "zone_sets.json")
     if os.path.exists(zs_path):
         try:
-            doc = json.load(open(zs_path, encoding="utf-8"))
+            with open(zs_path, encoding="utf-8") as _fh:
+                doc = json.load(_fh)
         except (OSError, ValueError):
             doc = {}
         sets = doc.get("zone_sets") or []
@@ -254,11 +260,13 @@ def active_bsp_indices(staging, override=None):
 
 def load_collision_arrays(staging, json_path):
     """Load decoded collision arrays and metadata from a staged `collision_{i}.json` + `.bin`."""
-    meta = json.load(open(json_path, encoding="utf-8"))
+    with open(json_path, encoding="utf-8") as _fh:
+        meta = json.load(_fh)
     order = meta.get("array_order") or ORDER_DEFAULT
     if isinstance(order, int):
         order = ORDER_DEFAULT
-    data = open(os.path.join(staging, meta["bin"]), "rb").read()
+    with open(os.path.join(staging, meta["bin"]), "rb") as _fh:
+        data = _fh.read()
     arrays, at = {}, 0
     for name in order:
         (count,) = struct.unpack_from("<I", data, at)
@@ -278,7 +286,8 @@ def main():
     # triangles (CE world units) of what replaced them.
     extra = None
     if "--extra" in sys.argv:
-        extra = json.load(open(sys.argv[sys.argv.index("--extra") + 1], encoding="utf-8"))
+        with open(sys.argv[sys.argv.index("--extra") + 1], encoding="utf-8") as _fh:
+            extra = json.load(_fh)
     skip = set(extra.get("skip_entries", [])) if extra else set()
     # --sim-machines <machines.json>: Halo 2's turning parts made machines of
     # the simulation's own (tools/level/h2_machines.py), whose collision
@@ -286,15 +295,18 @@ def main():
     # sometimes is. A part whose machine has no collision of its own keeps
     # the BSP's.
     if "--sim-machines" in sys.argv:
-        machines = json.load(open(sys.argv[sys.argv.index("--sim-machines") + 1], encoding="utf-8"))
-        placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
+        with open(sys.argv[sys.argv.index("--sim-machines") + 1], encoding="utf-8") as _fh:
+            machines = json.load(_fh)
+        with open(os.path.join(staging, "placement.json"), encoding="utf-8") as _fh:
+            placement = json.load(_fh)
         skip |= {n for n, e in enumerate(placement["entries"]) if e.get("h2_motion") and machines.get(e.get("asset"), {}).get("collision")}
     bsp_indices = active_bsp_indices(staging, bsps_arg)
     base_idx = bsp_indices[0] if 0 not in bsp_indices else 0
     src_json = os.path.join(staging, "bsp", f"collision_{base_idx}.json")
     meta, order, arrays = load_collision_arrays(staging, src_json)
 
-    placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
+    with open(os.path.join(staging, "placement.json"), encoding="utf-8") as _fh:
+        placement = json.load(_fh)
     # Placed as merge_ce_scene.py places them (ce_seat.py).
     from ce_seat import seat
     seat(placement, staging, log=lambda *_: None)
@@ -308,7 +320,8 @@ def main():
             continue
         path = os.path.join(staging, e["collision"])
         if path not in cache:
-            cdoc = json.load(open(path, encoding="utf-8"))
+            with open(path, encoding="utf-8") as _fh:
+                cdoc = json.load(_fh)
             cache[path] = (cdoc["triangles"], cdoc.get("surface_flags") or [])
         flat, surf_flags = cache[path]
         r = ce_rotation(*e.get("rot", [0, 0, 0]))
@@ -419,7 +432,8 @@ def main():
     bin_name = os.path.splitext(os.path.basename(out))[0] + ".bin"
     out_dir = os.path.dirname(os.path.abspath(out))
     os.makedirs(out_dir, exist_ok=True)
-    open(os.path.join(out_dir, bin_name), "wb").write(blob)
+    with open(os.path.join(out_dir, bin_name), "wb") as _fh:
+        _fh.write(blob)
     meta["bin"] = bin_name
     meta["counts"] = {name: len(arrays[name]) for name in order}
     # A staging may arrive with a tail of its own (Halo 2's instanced
@@ -428,7 +442,8 @@ def main():
     prior = meta.get("scenery_surfaces") or {}
     meta["scenery_surfaces"] = {"objects": objects + prior.get("objects", 0), "surfaces": added + prior.get("surfaces", 0),
                                 "note": "standalone surfaces after the BSP's own; mjolnir level collision links them into the tree"}
-    json.dump(meta, open(out, "w", encoding="utf-8"), indent=1)
+    with open(out, "w", encoding="utf-8") as _fh:
+        json.dump(meta, _fh, indent=1)
     print(f"{objects} scenery placement(s), {len(skip)} replaced, {extra_bsp_count} extra BSP(s) ({extra_bsp_added} tris): "
           f"{added} collision surface(s) added ({extra_added} for the replacements) -> {out}")
     for name, (grass, total) in split.items():

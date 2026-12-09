@@ -22,6 +22,10 @@ function Script.init(modDir)
     dir = modDir:gsub("[\\/]MJOLNIRLevelLoader[\\/]?$", "") .. "\\MJOLNIRLobby\\native\\"
 end
 
+function Script.dir()
+    return dir
+end
+
 local function export(name)
     if not dir then return false end
     if exports[name] == nil then

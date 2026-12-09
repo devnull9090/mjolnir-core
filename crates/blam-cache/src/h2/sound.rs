@@ -58,6 +58,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use crate::h1::sound::SoundEnvironment;
 use crate::h2::{Cache, Group, Struct, Tag};
 use crate::Error;
 
@@ -269,6 +270,7 @@ pub struct Sounds<'c> {
     zones: Vec<Value>,
     open: BTreeMap<PathBuf, Option<File>>,
     sounds: BTreeMap<String, Value>,
+    sound_environments: BTreeMap<String, SoundEnvironment>,
     loops: BTreeMap<String, Value>,
     emitters: Vec<Value>,
     background: Vec<String>,
@@ -306,6 +308,7 @@ impl<'c> Sounds<'c> {
             zones: Vec::new(),
             open: BTreeMap::new(),
             sounds: BTreeMap::new(),
+            sound_environments: BTreeMap::new(),
             loops: BTreeMap::new(),
             emitters: Vec::new(),
             background: Vec::new(),
@@ -563,12 +566,36 @@ impl<'c> Sounds<'c> {
         }
     }
 
-    /// The scenario's sound scenery (0xD8, 0x50 each: palette index 0x00,
-    /// position 0x08, rotation 0x14, distance override 0x3C; palette 0xE0,
-    /// 0x28 each, the `ssce` at 0x00) and the BSP's background sounds
-    /// (clusters 0x9C, 0xB0 each, background index i16 0x72, into the
-    /// palette at 0xD4, 0x64 each, its `lsnd` at 0x20).
-    pub fn scenario(&mut self, scnr: &Tag<'_>, sbsp: &Tag<'_>) {
+    fn snde(&mut self, tag: &Tag<'_>) -> String {
+        let path = tag.name().to_string();
+        if !self.sound_environments.contains_key(&path) {
+            let s = tag.root;
+            let clean = |v: f32, d: f32| if v.is_finite() { v } else { d };
+            self.sound_environments.insert(
+                path.clone(),
+                SoundEnvironment {
+                    tag_path: path.clone(),
+                    priority: s.i16(0x04),
+                    room_intensity: clean(s.f32(0x08), 0.0),
+                    room_intensity_hf: clean(s.f32(0x0C), 0.0),
+                    room_rolloff: clean(s.f32(0x10), 0.0),
+                    decay_time: clean(s.f32(0x14), 1.49),
+                    decay_hf_ratio: clean(s.f32(0x18), 0.83),
+                    reflections_intensity: clean(s.f32(0x1C), 0.0),
+                    reflections_delay: clean(s.f32(0x20), 0.007),
+                    reverb_intensity: clean(s.f32(0x24), 0.0),
+                    reverb_delay: clean(s.f32(0x28), 0.011),
+                    diffusion: clean(s.f32(0x2C), 100.0),
+                    density: clean(s.f32(0x30), 100.0),
+                    hf_reference: clean(s.f32(0x34), 5000.0),
+                },
+            );
+        }
+        path
+    }
+
+    /// Stage the scenario's placed `sound_scenery` (`scnr + 0xD8` / `+0xE0`).
+    pub fn scenario_scenery(&mut self, scnr: &Tag<'_>) {
         let palette = scnr.root.block(0xE0, 0x28);
         for s in scnr.root.block(0xD8, 0x50).iter() {
             let Some(ssce) = usize::try_from(s.i16(0x00))
@@ -588,39 +615,70 @@ impl<'c> Sounds<'c> {
                 }
             }
         }
-        let palette = sbsp.root.block(0xD4, 0x64);
-        for c in sbsp.root.block(0x9C, 0xB0).iter() {
-            let Some(t) = usize::try_from(c.i16(0x72))
+    }
+
+    /// Stage one BSP's cluster background loops (`sbsp + 0xD4`, `cluster + 0x72`)
+    /// and `snde` acoustic reverb environments (`sbsp + 0xDC`, `cluster + 0x74`).
+    pub fn bsp(&mut self, sbsp: &Tag<'_>, bsp_idx: usize) {
+        let bg_pal = sbsp.root.block(0xD4, 0x64);
+        let env_pal = sbsp.root.block(0xDC, 0x48);
+        for (ci, c) in sbsp.root.block(0x9C, 0xB0).iter().enumerate() {
+            let sound = usize::try_from(c.i16(0x72))
                 .ok()
-                .and_then(|i| palette.get(i))
+                .and_then(|i| bg_pal.get(i))
                 .and_then(|p| p.tagref(0x20))
                 .and_then(|r| self.cache.follow(r))
-            else {
+                .map(|t| {
+                    let path = self.looping(&t);
+                    if !self.background.contains(&path) {
+                        self.background.push(path.clone());
+                    }
+                    path
+                });
+            let sound_env = usize::try_from(c.i16(0x74))
+                .ok()
+                .and_then(|i| env_pal.get(i))
+                .and_then(|p| p.tagref(0x20))
+                .and_then(|r| self.cache.follow(r))
+                .map(|t| self.snde(&t));
+            if sound.is_none() && sound_env.is_none() {
                 continue;
-            };
-            let path = self.looping(&t);
+            }
             // The cluster's bounds (x, y and z ranges at 0x54): the loader
-            // plays the loop of the cluster the camera is in.
+            // plays the loop/environment of the cluster the camera is in.
             let b: Vec<f32> = (0..6).map(|k| c.f32(0x54 + 4 * k)).collect();
             if b.iter().all(|v| v.is_finite() && v.abs() < 1.0e6) {
-                self.zones.push(json!({"min": [b[0], b[2], b[4]], "max": [b[1], b[3], b[5]], "sound": path}));
-            }
-            if !self.background.contains(&path) {
-                self.background.push(path);
+                self.zones.push(json!({
+                    "bsp_index": bsp_idx,
+                    "cluster": ci,
+                    "min": [b[0], b[2], b[4]],
+                    "max": [b[1], b[3], b[5]],
+                    "sound": sound,
+                    "sound_environment": sound_env,
+                }));
             }
         }
     }
 
+    /// Stage scenario sound scenery and BSP 0's cluster background loops/environments.
+    pub fn scenario(&mut self, scnr: &Tag<'_>, sbsp: &Tag<'_>) {
+        self.scenario_scenery(scnr);
+        self.bsp(sbsp, 0);
+    }
+
     /// Write `sounds.json`; the number of sounds staged.
     pub fn finish(self) -> Result<(usize, Vec<String>), Error> {
-        if self.sounds.is_empty() {
+        if self.sounds.is_empty() && self.sound_environments.is_empty() && self.zones.is_empty() {
             return Ok((0, self.notes));
         }
         let manifest = json!({
             "source": "halo2_mcc",
-            "emitters": self.emitters, "background": self.background,
+            "emitters": self.emitters,
+            "background": self.background,
             "background_zones": self.zones,
-            "loops": self.loops, "sounds": self.sounds,
+            "sound_environments": self.sound_environments,
+            "loops": self.loops,
+            "sounds": self.sounds,
         });
         let path = self.out.join("sounds.json");
         let text = serde_json::to_string_pretty(&manifest).map_err(|e| Error::Format(e.to_string()))?;

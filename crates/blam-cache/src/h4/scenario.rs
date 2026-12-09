@@ -117,6 +117,7 @@ pub struct Gen4SoftCeiling {
     pub plane_count: usize,
     pub sddt: String,
     pub planes: Vec<[f32; 4]>,
+    pub triangles: Vec<[f32; 13]>,
 }
 
 fn clean_f32(x: f32) -> f32 {
@@ -243,8 +244,10 @@ pub fn extract_soft_ceilings(map: &CacheFile) -> Vec<Gen4SoftCeiling> {
             }
             .to_string();
             let mut planes = Vec::new();
+            let mut triangles = Vec::new();
             if let Some((tn, tat)) = map.block_checked(c + 0x08, 0x44) {
                 planes.reserve(tn);
+                triangles.reserve(tn);
                 for ti in 0..tn {
                     let t = tat + ti * 0x44;
                     let (Some(a), Some(b), Some(cc), Some(d)) = (
@@ -255,8 +258,23 @@ pub fn extract_soft_ceilings(map: &CacheFile) -> Vec<Gen4SoftCeiling> {
                     ) else {
                         continue;
                     };
-                    if a.is_finite() && b.is_finite() && cc.is_finite() && d.is_finite() {
-                        planes.push([clean_f32(a), clean_f32(b), clean_f32(cc), clean_f32(d)]);
+                    if !(a.is_finite() && b.is_finite() && cc.is_finite() && d.is_finite()) {
+                        continue;
+                    }
+                    let (na, nb, nc, nd) = (clean_f32(a), clean_f32(b), clean_f32(cc), clean_f32(d));
+                    planes.push([na, nb, nc, nd]);
+                    let v = |vo: usize| -> Option<[f32; 3]> {
+                        let x = f32_at(&map.data, vo)?;
+                        let y = f32_at(&map.data, vo + 4)?;
+                        let z = f32_at(&map.data, vo + 8)?;
+                        (x.is_finite() && y.is_finite() && z.is_finite())
+                            .then_some([clean_f32(x), clean_f32(y), clean_f32(z)])
+                    };
+                    if let (Some(v0), Some(v1), Some(v2)) = (v(t + 0x20), v(t + 0x2C), v(t + 0x38)) {
+                        triangles.push([
+                            v0[0], v0[1], v0[2], v1[0], v1[1], v1[2], v2[0], v2[1], v2[2], na,
+                            nb, nc, nd,
+                        ]);
                     }
                 }
             }
@@ -266,6 +284,7 @@ pub fn extract_soft_ceilings(map: &CacheFile) -> Vec<Gen4SoftCeiling> {
                 plane_count: planes.len(),
                 sddt: sddt_name.clone(),
                 planes,
+                triangles,
             });
         }
     }
@@ -327,6 +346,144 @@ pub fn extract_zone_sets(
         .and_then(|z| z["index"].as_u64())
         .unwrap_or(0) as usize;
     Some((sets, initial, Vec::new()))
+}
+
+/// Infer Gen 4 `map_type` ("Campaign", "Multiplayer", "UI") from `scenario_path`.
+pub fn map_type_name(scenario_path: &str) -> &'static str {
+    let lower = scenario_path.to_ascii_lowercase();
+    if lower.contains("\\solo\\") || lower.contains("/solo/") || lower.starts_with("levels\\solo") {
+        "Campaign"
+    } else if lower.contains("\\ui\\") || lower.contains("mainmenu") {
+        "UI"
+    } else {
+        "Multiplayer"
+    }
+}
+
+/// Build canonical `bsp/clusters_{bsp_idx}.json` for a Gen 4 `sbsp`.
+/// Verified on live MCC `ca_basin.map`:
+/// `sbsp + 0x13C` portals (stride `0x50`: `back @ +0x28`, `front @ +0x2A`, `flags @ +0x2C`,
+/// `centroid @ +0x30`, `bounding_radius @ +0x3C`, `vertices @ +0x40` stride `12`),
+/// `sbsp + 0x154` clusters (stride `0x80`: bounds `0..0x18`, `sound_idx: i16 @ +0x1C`,
+/// `portals @ +0x28` stride `2`), `sbsp + 0x1B4` sound palette (stride `0x98`).
+pub fn extract_clusters_json(map: &CacheFile, sbsp_off: usize, bsp_idx: usize) -> serde_json::Value {
+    let palette: Vec<(Option<String>, Option<String>)> = map
+        .block_checked(sbsp_off + 0x1B4, 0x98)
+        .map(|(pc, pp)| {
+            (0..pc)
+                .map(|i| {
+                    let po = pp + i * 0x98;
+                    let snde = map
+                        .tagref(po + 0x04)
+                        .filter(|(g, _)| *g == Group::new(b"snde"))
+                        .map(|(_, d)| map.tag_name(d).to_string())
+                        .filter(|s| !s.is_empty());
+                    let lsnd = (0..=0x98usize.saturating_sub(16))
+                        .step_by(4)
+                        .find_map(|rel| {
+                            map.tagref(po + rel)
+                                .filter(|(g, _)| *g == Group::new(b"lsnd"))
+                                .map(|(_, d)| map.tag_name(d).to_string())
+                                .filter(|s| !s.is_empty())
+                        });
+                    (lsnd, snde)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut portals = Vec::new();
+    if let Some((pt_c, pt_p)) = map.block_checked(sbsp_off + 0x13C, 0x50) {
+        portals.reserve(pt_c);
+        for pi in 0..pt_c {
+            let po = pt_p + pi * 0x50;
+            let back = i16_at(&map.data, po + 0x28).unwrap_or(-1);
+            let front = i16_at(&map.data, po + 0x2A).unwrap_or(-1);
+            let flags = u32_at(&map.data, po + 0x2C).unwrap_or(0);
+            let cx = clean_f32(f32_at(&map.data, po + 0x30).unwrap_or(0.0));
+            let cy = clean_f32(f32_at(&map.data, po + 0x34).unwrap_or(0.0));
+            let cz = clean_f32(f32_at(&map.data, po + 0x38).unwrap_or(0.0));
+            let centroid = [cx, cy, cz];
+            let rad = clean_f32(f32_at(&map.data, po + 0x3C).unwrap_or(0.0)).max(0.0);
+            let mut pmin = [f32::INFINITY; 3];
+            let mut pmax = [f32::NEG_INFINITY; 3];
+            let mut any_v = false;
+            if let Some((vc, vp)) = map.block_checked(po + 0x40, 12) {
+                for vi in 0..vc {
+                    let vo = vp + vi * 12;
+                    if let (Some(vx), Some(vy), Some(vz)) = (
+                        f32_at(&map.data, vo),
+                        f32_at(&map.data, vo + 4),
+                        f32_at(&map.data, vo + 8),
+                    ) {
+                        if vx.is_finite() && vy.is_finite() && vz.is_finite() {
+                            any_v = true;
+                            pmin[0] = pmin[0].min(vx);
+                            pmin[1] = pmin[1].min(vy);
+                            pmin[2] = pmin[2].min(vz);
+                            pmax[0] = pmax[0].max(vx);
+                            pmax[1] = pmax[1].max(vy);
+                            pmax[2] = pmax[2].max(vz);
+                        }
+                    }
+                }
+            }
+            if !any_v {
+                pmin = [cx - rad, cy - rad, cz - rad];
+                pmax = [cx + rad, cy + rad, cz + rad];
+            }
+            portals.push(serde_json::json!({
+                "index": pi,
+                "bsp_index": bsp_idx,
+                "cluster_a": back,
+                "cluster_b": front,
+                "centroid": centroid,
+                "bounding_radius": rad,
+                "flags": flags,
+                "bounds_min": pmin,
+                "bounds_max": pmax,
+            }));
+        }
+    }
+
+    let mut clusters = Vec::new();
+    if let Some((cc, cp)) = map.block_checked(sbsp_off + 0x154, 0x80) {
+        clusters.reserve(cc);
+        for ci in 0..cc {
+            let co = cp + ci * 0x80;
+            let b: [f32; 6] = std::array::from_fn(|k| f32_at(&map.data, co + 4 * k).unwrap_or(0.0));
+            let valid_b = b.iter().all(|v| v.is_finite() && v.abs() < 1.0e6);
+            let idx = i16_at(&map.data, co + 0x1C).unwrap_or(-1);
+            let (bg, senv) = usize::try_from(idx)
+                .ok()
+                .and_then(|u| palette.get(u).cloned())
+                .unwrap_or((None, None));
+            let c_portals: Vec<u16> = map
+                .block_checked(co + 0x28, 2)
+                .map(|(pc_i, pp_i)| (0..pc_i).filter_map(|k| u16_at(&map.data, pp_i + k * 2)).collect())
+                .unwrap_or_default();
+            let mut item = serde_json::json!({
+                "index": ci,
+                "bsp_index": bsp_idx,
+                "portals": c_portals,
+                "background_sound": bg,
+                "sound_environment": senv,
+            });
+            if valid_b {
+                item["bounds_min"] = serde_json::json!([b[0], b[2], b[4]]);
+                item["bounds_max"] = serde_json::json!([b[1], b[3], b[5]]);
+            }
+            clusters.push(item);
+        }
+    }
+
+    serde_json::json!({
+        "bsp_index": bsp_idx,
+        "bsp": format!("bsp_{bsp_idx}"),
+        "cluster_count": clusters.len(),
+        "clusters": clusters,
+        "portals": portals,
+    })
 }
 
 fn read_palette(map: &CacheFile, block_off: usize) -> Vec<String> {

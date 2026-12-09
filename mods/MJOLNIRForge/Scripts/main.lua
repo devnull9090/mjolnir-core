@@ -46,6 +46,8 @@
 -- chat is ignored here, and the DLL drops a command the simulation did not
 -- act on within 0.75 s (the pause menu stops it ticking).
 
+pcall(collectgarbage, "generational")
+
 local function modDirectory()
     local source = debug.getinfo(1, "S").source or ""
     local root = source:gsub("^@", ""):gsub("/", "\\")
@@ -71,7 +73,9 @@ local Browser
 local Shapes
 
 local POLL_MS = 100
+local IDLE_POLL_MS = 500
 local OVERLAY_POLL_MS = 33
+local idleAsyncTicks = 0
 
 -- Keys the Blam keyboard preset leaves free (read in game through
 -- BlamInputMapper:GetKeyForAction, 2026-10-24): G and C throw grenades, Z
@@ -666,6 +670,19 @@ local lightTicks, lightsDue, lightError = 0, false, false
 local materialError = false
 local pendingRender, renderError = nil, false
 
+local lastRenderKey = nil
+local function renderStateKey(s)
+    return table.concat({
+        tostring(s.forge), tostring(s.player), tostring(s.editing), tostring(s.held),
+        tostring(s.held_tag), tostring(s.cursor), tostring(s.cursor_tag), tostring(s.distance),
+        tostring(s.team), tostring(s.label), tostring(s.respawn), tostring(s.order),
+        tostring(s.channel), tostring(s.physics), tostring(s.selected), tostring(s.grid),
+        tostring(s.rotation_snap), tostring(s.axes_mode), tostring(s.drop_fixed),
+        tostring(s.budget), tostring(s.spent), tostring(s.last), tostring(s.layout_id), tostring(s.layout),
+        tostring(s.palette_version), tostring(s.labels_version),
+    }, "|")
+end
+
 -- Retain one game-thread callback for the lifetime of the mod. Repeatedly
 -- registering ExecuteInGameThread work from LoopAsync can invalidate a
 -- UE4SS Lua registry ref and remove its shared engine-tick hook (also
@@ -737,7 +754,8 @@ local function gameThreadTick()
         reportWork("pack surfaces", started)
     end
     local overlayActive = (Menu and Menu:isOpen()) or (Browser and Browser:isOpen()) or false
-    ExecuteInGameThreadWithDelay(overlayActive and OVERLAY_POLL_MS or POLL_MS, gameThreadTick)
+    local delay = overlayActive and OVERLAY_POLL_MS or (latestState.forge == "1" and POLL_MS or IDLE_POLL_MS)
+    ExecuteInGameThreadWithDelay(delay, gameThreadTick)
 end
 
 ExecuteInGameThreadWithDelay(5000, function()
@@ -745,10 +763,21 @@ ExecuteInGameThreadWithDelay(5000, function()
     pcall(native.open)
     ExecuteInGameThreadWithDelay(POLL_MS, gameThreadTick)
     LoopAsync(POLL_MS, function()
+        local activeForge = latestState.forge == "1"
+        if not activeForge and lastState ~= false then
+            idleAsyncTicks = idleAsyncTicks + 1
+            if idleAsyncTicks < 5 then
+                return false
+            end
+            idleAsyncTicks = 0
+        else
+            idleAsyncTicks = 0
+        end
         -- Lamp actors also exist in Slayer and after saved-layout startup;
         -- they do not depend on the Forge editor producing a new snapshot.
         lightTicks = lightTicks + 1
-        if lightTicks >= 5 and not lightsDue then
+        local lightPeriod = activeForge and 5 or 10
+        if lightTicks >= lightPeriod and not lightsDue then
             lightTicks, lightsDue = 0, true
             refreshPackInventory()
         end
@@ -777,7 +806,11 @@ ExecuteInGameThreadWithDelay(5000, function()
                     latestLabels = MenuMod.parseLabels(readFile(LABELS_FILE))
                 end
             end
-            pendingRender = { state = s, title = title, palette = palette }
+            local rk = renderStateKey(s)
+            if rk ~= lastRenderKey or (s.forge == "1" and s.editing == "1") then
+                lastRenderKey = rk
+                pendingRender = { state = s, title = title, palette = palette }
+            end
         end
         return false
     end)

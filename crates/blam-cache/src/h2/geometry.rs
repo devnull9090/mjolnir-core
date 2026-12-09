@@ -168,8 +168,13 @@ fn f32s<const N: usize>(b: &[u8], at: usize) -> [f32; N] {
 pub(crate) fn block<'a>(cache: &'a Cache, owner: &'a CacheFile, raw: u32) -> Result<(&'a CacheFile, usize), Error> {
     let file = match raw >> 30 {
         0 => owner,
+        1 => cache.mainmenu.as_ref().ok_or_else(|| Error::Unsupported("section data in mainmenu.map, which is not open".into()))?,
         2 => cache.shared.as_ref().ok_or_else(|| Error::Unsupported("section data in shared.map, which is not open".into()))?,
-        loc => return Err(Error::Unsupported(format!("section data in shared file {loc} (mainmenu or single-player shared)"))),
+        3 => cache
+            .single_player_shared
+            .as_ref()
+            .ok_or_else(|| Error::Unsupported("section data in single_player_shared.map, which is not open".into()))?,
+        loc => return Err(Error::Unsupported(format!("unknown shared resource file locator {loc}"))),
     };
     Ok((file, (raw & 0x3FFF_FFFF) as usize))
 }

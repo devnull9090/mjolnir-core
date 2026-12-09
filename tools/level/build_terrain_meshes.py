@@ -74,7 +74,8 @@ def gltf_subset(src, dst, keep):
     `keep` accepts, its materials pruned and renumbered. The buffers stay
     where they are: `dst` sits beside `src`, so their URIs still resolve.
     Returns the number of primitives kept."""
-    doc = json.load(open(src, encoding="utf-8"))
+    with open(src, encoding="utf-8") as fh:
+        doc = json.load(fh)
     names = [m["name"] for m in doc.get("materials", [])]
     for mesh in doc.get("meshes", []):
         mesh["primitives"] = [p for p in mesh.get("primitives", [])
@@ -85,8 +86,65 @@ def gltf_subset(src, dst, keep):
     for mesh in doc.get("meshes", []):
         for p in mesh["primitives"]:
             p["material"] = renumber[p["material"]]
-    json.dump(doc, open(dst, "w", encoding="utf-8"))
+    with open(dst, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
     return sum(len(m["primitives"]) for m in doc.get("meshes", []))
+
+
+def _job_bsp_indices(gltf_path):
+    if not os.path.isfile(gltf_path):
+        return []
+    with open(gltf_path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    idxs = set()
+    for m in doc.get("materials", []):
+        b = (m.get("extras") or {}).get("halo", {}).get("bsp_index")
+        if isinstance(b, int):
+            idxs.add(b)
+    return sorted(idxs)
+
+
+def split_multi_bsp_jobs(jobs):
+    """Split any glTF job spanning multiple `extras.halo.bsp_index` values into per-BSP jobs.
+
+    Returns `(expanded_jobs, bsp_by_package, opaque_packages)`:
+    - Untagged scenery/decorator materials (`bsp_index` omitted) stay on BSP `0`.
+    - When `jobs[0]` (the opaque terrain job) splits, all of its per-BSP packages are
+      returned in `opaque_packages` so every split opaque BSP keeps slot 0's `--fallback`.
+    """
+    expanded = []
+    bsp_by_package = {}
+    opaque_packages = set()
+    for job_idx, job in enumerate(jobs):
+        gltf, donor, package = job
+        bsps = _job_bsp_indices(gltf)
+        if any(b > 0 for b in bsps) and 0 not in bsps:
+            bsps = sorted(set(bsps) | {0})
+        if len(bsps) <= 1:
+            if len(bsps) == 1:
+                bsp_by_package[package] = bsps[0]
+            if job_idx == 0:
+                opaque_packages.add(package)
+            expanded.append(job)
+            continue
+        base = gltf[: -len(".gltf")] if gltf.endswith(".gltf") else gltf
+        with open(gltf, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        mat_bsp = {
+            m["name"]: ((m.get("extras") or {}).get("halo", {}).get("bsp_index")
+                        if isinstance((m.get("extras") or {}).get("halo", {}).get("bsp_index"), int)
+                        else 0)
+            for m in doc.get("materials", [])
+        }
+        for bsp_idx in bsps:
+            sub_gltf = f"{base}_bsp{bsp_idx}.gltf"
+            sub_pkg = f"{package}_BSP{bsp_idx}"
+            if gltf_subset(gltf, sub_gltf, lambda n, bi=bsp_idx: mat_bsp.get(n, 0) == bi):
+                expanded.append([sub_gltf, donor, sub_pkg])
+                bsp_by_package[sub_pkg] = bsp_idx
+                if job_idx == 0:
+                    opaque_packages.add(sub_pkg)
+    return expanded, bsp_by_package, opaque_packages
 
 
 SEA_FLAT = 0.05
@@ -101,9 +159,11 @@ def split_sea(src, sea_dst, rest_dst):
     within SEA_FLAT metres of the lowest vertex (riverworld's sea is authored
     2 cm uneven)."""
     import numpy as np
-    doc = json.load(open(src, encoding="utf-8"))
+    with open(src, encoding="utf-8") as _fh:
+        doc = json.load(_fh)
     folder = os.path.dirname(os.path.abspath(src))
-    data = open(os.path.join(folder, doc["buffers"][0]["uri"]), "rb").read()
+    with open(os.path.join(folder, doc["buffers"][0]["uri"]), "rb") as _fh:
+        data = _fh.read()
     width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
     kinds = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 
@@ -170,8 +230,10 @@ def split_sea(src, sea_dst, rest_dst):
         name = os.path.splitext(os.path.basename(dst))[0] + ".bin"
         out["buffers"] = [{"uri": name, "byteLength": len(blob)}]
         out["bufferViews"], out["accessors"] = views, accessors
-        open(os.path.join(os.path.dirname(os.path.abspath(dst)), name), "wb").write(bytes(blob))
-        json.dump(out, open(dst, "w", encoding="utf-8"))
+        with open(os.path.join(os.path.dirname(os.path.abspath(dst)), name), "wb") as _fh:
+            _fh.write(bytes(blob))
+        with open(dst, "w", encoding="utf-8") as _fh:
+            json.dump(out, _fh)
 
     write(sea_dst, lambda f: f)
     if counts[1]:
@@ -227,6 +289,8 @@ def main():
     ap.add_argument("--machine-part", action="append", default=[], metavar="/Game/PACKAGE",
                     help="a mesh that is a moving machine's part though no motion or door file lies beside its "
                          "glTF (h2_physics_props.py's door parts)")
+    ap.add_argument("--split-bsp", action="store_true",
+                    help="split multi-BSP terrain/translucent glTF jobs per `extras.halo.bsp_index`")
     here = os.path.dirname(os.path.abspath(__file__))
     repo = os.path.normpath(os.path.join(here, "..", ".."))
     ap.add_argument("--repo", default=repo)
@@ -234,7 +298,8 @@ def main():
     ap.add_argument("meshes", nargs="+", help="<gltf>=<donor path substring>=</Game/new/package/Path>")
     a = ap.parse_args()
 
-    spec = json.load(open(a.spec, encoding="utf-8"))
+    with open(a.spec, encoding="utf-8") as fh:
+        spec = json.load(fh)
     by_pattern = {s["pattern"]: s for s in spec["slots"]}
     entries, added = [], []
     exe = lambda n: os.path.join(a.examples, n + (".exe" if os.name == "nt" else ""))
@@ -281,14 +346,24 @@ def main():
                 print(f"water: shore baked, {surface}, {shallow} of {n} vertices over < 3 m of water")
                 water_jobs.append([part + "_dense.gltf", "basicshapes/cube", part_package])
     jobs = append_native_detail_jobs(jobs, water_jobs, a.native_detail)
+    bsp_by_package = {}
+    opaque_packages = {jobs[0][2]} if jobs else set()
+    if a.split_bsp:
+        jobs, bsp_by_package, opaque_packages = split_multi_bsp_jobs(jobs)
+        for sub_pkg, bsp_idx in bsp_by_package.items():
+            base_pkg = re.sub(r"_BSP\d+$", "", sub_pkg)
+            if base_pkg in seas and sub_pkg not in seas:
+                seas[sub_pkg] = seas[base_pkg]
     instances = []
     instance_folder = a.instance_root or f"{jobs[0][2].rsplit('/', 1)[0]}/{machine_instances.FOLDER}"
 
     for k, (gltf, donor, package) in enumerate(jobs):
+        is_opaque = package in opaque_packages
         leaf = package.rsplit("/", 1)[-1]
         uasset = os.path.join(a.out, f"{leaf}.uasset")
-        doc = json.load(open(gltf, encoding="utf-8"))
-        if k > 0 and not any(m.get("primitives") for m in doc.get("meshes", [])):
+        with open(gltf, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if not is_opaque and not any(m.get("primitives") for m in doc.get("meshes", [])):
             # An indoor map (Chill Out) has no sky, a map without glass or
             # teleporter fields no translucent pieces: no mesh to build.
             print(f"{leaf}: {os.path.basename(gltf)} is empty, skipped")
@@ -304,22 +379,22 @@ def main():
             if b and m["name"] in slot_names:
                 sheet = sheets.setdefault(b["sheet"], {"sheet": b["sheet"], "instance": b["instance"], "set": b["set"],
                                                         "min": b["min"], "max": b["max"], "slots": []})
-                sheet["slots"].append(slot_names.index(m["name"]) + (1 if k == 0 else 0))
+                sheet["slots"].append(slot_names.index(m["name"]) + (1 if is_opaque else 0))
         args = [exe("mesh_rewrite"), a.paks, donor, gltf, uasset, "--offset", a.offset, "--lightmap-uvs",
                 "--rename", package]
         motion = gltf[: -len(".gltf")] + ".motion.json"
         door = gltf[: -len(".gltf")] + ".door.json"
         # A moving machine's part wears cooked instances in real slots
         # (machine_instances.py): no material for the loader to set.
-        cooked = bool(a.machine_instances) and k > 0 and (
+        cooked = bool(a.machine_instances) and not is_opaque and (
             os.path.isfile(motion) or os.path.isfile(door) or package in a.machine_part)
         materials = []
-        if k == 0:
+        if is_opaque:
             args += ["--material", f"Terrain={a.fallback}=*"]
             materials.append(a.fallback + "." + a.fallback.rsplit("/", 1)[-1])
         for j, s in enumerate(slots):
-            # On a later mesh the first section claims slot 0 ("*").
-            pattern = s["pattern"] + ("|*" if k > 0 and j == 0 else "")
+            # On a non-opaque mesh the first section claims slot 0 ("*").
+            pattern = s["pattern"] + ("|*" if not is_opaque and j == 0 else "")
             if cooked:
                 target = machine_instances.slot(s["material"], instance_folder, leaf, j, instances)
             else:
@@ -334,7 +409,8 @@ def main():
         with open(rsp, "w", encoding="utf-8") as f:
             f.write("\n".join(args[9:]) + "\n")
         log = subprocess.run(args[:9] + ["@" + rsp], cwd=a.repo, capture_output=True, text=True)
-        open(os.path.join(a.out, f"{leaf}.log"), "w").write(log.stdout + log.stderr)
+        with open(os.path.join(a.out, f"{leaf}.log"), "w", encoding="utf-8") as fh:
+            fh.write(log.stdout + log.stderr)
         if log.returncode != 0 or "MISMATCH" in log.stdout:
             sys.exit(f"mesh_rewrite failed for {gltf}:\n{(log.stdout + log.stderr)[-2000:]}")
         for line in log.stdout.splitlines():
@@ -355,18 +431,22 @@ def main():
         if os.path.isfile(motion):
             # A turning machine (merge_ce_scene.py --machines): the level
             # loader turns it about its pivot by the keys.
-            entry["motion"] = json.load(open(motion, encoding="utf-8"))
+            with open(motion, encoding="utf-8") as fh:
+                entry["motion"] = json.load(fh)
         if os.path.isfile(door):
             # A moving Halo 2 machine's part (merge_ce_scene.py --doors): an
             # id of its own, which gen_ce_level.py --doors names in the
             # level's `doors` for the loader to attach to its machine.
-            part = json.load(open(door, encoding="utf-8"))
+            with open(door, encoding="utf-8") as fh:
+                part = json.load(fh)
             entry["door_part"] = part
             entry["id"] = f"{a.name}_door{part['entry']}_{leaf.lower()}"
-        if leaf.endswith("_Sky"):
+        if package in bsp_by_package:
+            entry["bsp_index"] = bsp_by_package[package]
+        if re.search(r"_Sky(?:_BSP\d+)?$", leaf):
             # Drawn before every other translucent thing, as CE's sky is.
             entry["sort_priority"] = -100
-        elif leaf.endswith(("_Water", "_Sea")):
+        elif re.search(r"_(?:Water|Sea)(?:_BSP\d+)?$", leaf):
             entry["sort_priority"] = WATER_SORT_PRIORITY
         if package in seas:
             entry["flux_sea"] = seas[package]
@@ -377,7 +457,8 @@ def main():
     print(po.stdout.strip())
     if po.returncode != 0:
         sys.exit(f"package_add failed:\n{po.stderr[-2000:]}")
-    json.dump(entries, open(os.path.join(a.out, "terrain.json"), "w", encoding="utf-8"), indent=2)
+    with open(os.path.join(a.out, "terrain.json"), "w", encoding="utf-8") as fh:
+        json.dump(entries, fh, indent=2)
     if a.machine_instances:
         machine_instances.plan(instance_folder, instances, a.machine_instances)
     print(f"{len(entries)} terrain mesh(es) in {a.container} -> {os.path.join(a.out, 'terrain.json')}")
