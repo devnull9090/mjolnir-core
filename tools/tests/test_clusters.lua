@@ -215,4 +215,86 @@ fakeWorld = { GetAddress = function() return 0x5678 end }
 Clusters.tick()
 eq(#reverbEvents, 3, "re-entering new world emits fresh transition")
 
+-- 8. Exact snde I3DL2 parameter pass-through -> UE5 UReverbEffect params + multi-BSP duplicate 0-based index parity.
+local sndeGraph = {
+    clusters = {
+        { index = 0, bsp_index = 0, bounds_min = { -500, -500, -500 }, bounds_max = { 500, 500, 500 },
+          sound_environment = "sound\\dsp_effects\\reverbs\\cpaul_small_enclosed", weather = "snow" },
+        { index = 0, bsp_index = 1, bounds_min = { -500, -500, -500 }, bounds_max = { 500, 500, 500 },
+          sound_environment = "sound\\dsp_effects\\reverbs\\cpaul_alley" },
+    },
+    sound_environments = {
+        {
+            name = "sound\\dsp_effects\\reverbs\\cpaul_small_enclosed",
+            priority = 9,
+            gain = 0.3162,
+            gain_hf = 0.71,
+            decay_time_s = 0.3,
+            decay_hf_ratio = 0.36,
+            reflections_gain = 0.4395,
+            reflections_delay = 0.012,
+            late_gain = 1.1,
+            late_delay = 0.0099,
+            density_norm = 1.0,
+            diffusion_norm = 0.79,
+            wet_gain = 0.3478,
+            lowpass_cutoff_hz = 4212.0,
+        },
+        {
+            name = "sound\\dsp_effects\\reverbs\\cpaul_alley",
+            priority = 20,
+            gain = 0.2239,
+            gain_hf = 0.8913,
+            decay_time_s = 1.301,
+            decay_hf_ratio = 1.37,
+            reflections_gain = 0.0014,
+            reflections_delay = 0.007,
+            late_gain = 1.2589,
+            late_delay = 0.011,
+            density_norm = 1.0,
+            diffusion_norm = 1.0,
+            wet_gain = 0.2819,
+            lowpass_cutoff_hz = 4720.0,
+        },
+    },
+}
+local cIdx1, cBsp1 = Clusters.findCluster({ 0, 0, 0 }, sndeGraph, nil, { 1 })
+eq(cIdx1, 0, "BSP 1 cluster uses real 0-based per-BSP index")
+eq(cBsp1, 1, "activeBsps filters overlapping cluster to BSP 1")
+local rSnde = assert(Clusters.reverbFor(0, sndeGraph, 0))
+local eff = assert(Clusters.reverbEffectParams(rSnde))
+near(eff.Gain, 0.3162, "snde Gain preserved")
+near(eff.GainHF, 0.71, "snde GainHF preserved")
+near(eff.DecayTime, 0.3, "snde DecayTime preserved")
+near(eff.DecayHFRatio, 0.36, "snde DecayHFRatio preserved")
+near(eff.ReflectionsGain, 0.4395, "snde ReflectionsGain preserved")
+near(eff.LateGain, 1.1, "snde LateGain preserved")
+near(eff.Diffusion, 0.79, "snde Diffusion preserved")
+eq(eff.Priority, 9, "snde Priority preserved")
+
+local wxState = { level = { canvas = { origin = { 0, 0, 0 } }, cluster_graph = sndeGraph } }
+camPos = { X = 0, Y = 0, Z = 0 }
+local activeBspList = { 0 }
+local multiEvents = {}
+Clusters.init({
+    Log = function() end,
+    getWorld = function() return { GetAddress = function() return 0x9999 end } end,
+    getCamera = function() return camPos end,
+    getActiveBsps = function() return activeBspList end,
+    onReverbChange = function(rev, tr) multiEvents[#multiEvents + 1] = { rev = rev, tr = tr } end,
+    Current = wxState,
+})
+Clusters.tick()
+eq(wxState.cluster, 0, "BSP 0 starts in cluster 0")
+eq(wxState.clusterBsp, 0, "BSP 0 tracked")
+eq(wxState.clusterHasWeatherMap, true, "graph with weather marks clusterHasWeatherMap")
+eq(wxState.clusterWeather, "snow", "active BSP 0 cluster exposes weather")
+activeBspList = { 1 }
+Clusters.tick()
+eq(wxState.cluster, 0, "BSP 1 cluster also uses 0-based index 0")
+eq(wxState.clusterBsp, 1, "switching activeBsps transitions to BSP 1 even when cluster index is also 0")
+eq(wxState.clusterWeather, nil, "BSP 1 cluster 0 clears outdoor weather")
+eq(#multiEvents, 2, "transition from (bsp=0, index=0) to (bsp=1, index=0) fired")
+near(Clusters.reverbEffectParams(multiEvents[2].rev).LateGain, 1.2589, "BSP 1 cluster 0 resolved alley LateGain")
+
 print("test_clusters: ok")

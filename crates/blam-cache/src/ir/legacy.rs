@@ -545,9 +545,6 @@ fn parse_bsp_clusters(
     fog_json: Option<&Value>,
     sounds_json: Option<&Value>,
 ) -> Result<Vec<BspClusterIr>, Error> {
-    if bsp_idx > 0 {
-        return Ok(Vec::new());
-    }
     let mut by_idx: BTreeMap<usize, BspClusterIr> = BTreeMap::new();
     fn ensure_cluster(map: &mut BTreeMap<usize, BspClusterIr>, index: usize) -> &mut BspClusterIr {
         map.entry(index).or_insert_with(|| BspClusterIr {
@@ -562,7 +559,7 @@ fn parse_bsp_clusters(
         })
     }
 
-    if let Some(cj) = read_optional_json(&dir.join("bsp").join("clusters_0.json"))? {
+    if let Some(cj) = read_optional_json(&dir.join("bsp").join(format!("clusters_{bsp_idx}.json")))? {
         for (i, c) in cj["clusters"].as_array().into_iter().flatten().enumerate() {
             let idx = c["index"].as_u64().map(|v| v as usize).unwrap_or(i);
             let node = ensure_cluster(&mut by_idx, idx);
@@ -574,6 +571,19 @@ fn parse_bsp_clusters(
                 .collect();
             node.portal_count = portals.len();
             node.portals = portals;
+            if let Some(senv) = c["sound_environment"].as_str().filter(|s| !s.is_empty()) {
+                node.sound_environment = Some(senv.to_string());
+                if node.reverb_preset.is_none() {
+                    node.reverb_preset = Some(classify_reverb_preset_tag(senv).to_string());
+                }
+            }
+            if let Some(wx) = c["weather"].as_str().filter(|s| !s.is_empty()) {
+                node.weather = Some(wx.to_string());
+            }
+            if let (Some(mn), Some(mx)) = (f64_arr3(&c["bounds_min"]), f64_arr3(&c["bounds_max"])) {
+                node.bounds_min = Some([mn[0] as f32, mn[1] as f32, mn[2] as f32]);
+                node.bounds_max = Some([mx[0] as f32, mx[1] as f32, mx[2] as f32]);
+            }
         }
     }
 
@@ -590,14 +600,21 @@ fn parse_bsp_clusters(
                 }
             }
         };
-        apply_bounds_arr(fj["cluster_bounds"].as_array());
+        if bsp_idx == 0 {
+            apply_bounds_arr(fj["cluster_bounds"].as_array());
+        }
         for p in fj["planes"].as_array().into_iter().flatten() {
-            apply_bounds_arr(p["cluster_bounds"].as_array());
+            if p["bsp_index"].as_u64().map(|v| v as usize).unwrap_or(0) == bsp_idx {
+                apply_bounds_arr(p["cluster_bounds"].as_array());
+            }
         }
     }
 
     if let Some(sj) = sounds_json {
         for bz in sj["background_zones"].as_array().into_iter().flatten() {
+            if bz["bsp_index"].as_u64().map(|v| v as usize).unwrap_or(0) != bsp_idx {
+                continue;
+            }
             let idx = bz["cluster"].as_u64().map(|v| v as usize).unwrap_or(0);
             let node = ensure_cluster(&mut by_idx, idx);
             if let Some(senv) = bz["sound_environment"].as_str().filter(|s| !s.is_empty()) {
@@ -1127,7 +1144,7 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
             }
         }
         // Real H3 `device::stage` attaches `h3_device_groups: {"power": ..., "position": ...}`
-        // inside machine/control entries.
+        // inside machine/control entries; H1/H2 attach `h1_device` / `h2_device`.
         if let Some(dg) = entry["h3_device_groups"].as_object() {
             for (slot, val) in dg {
                 let gname = val["name"]
@@ -1135,6 +1152,15 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
                     .map(str::to_string)
                     .unwrap_or_else(|| format!("{slot}:{val}"));
                 device_group_names.insert(gname);
+            }
+        }
+        for key in ["h1_device", "h2_device"] {
+            if let Some(hd) = entry[key].as_object() {
+                for field in ["power_group_name", "position_group_name"] {
+                    if let Some(s) = hd.get(field).and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                        device_group_names.insert(s.to_string());
+                    }
+                }
             }
         }
 
@@ -1177,6 +1203,11 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         }
     }
 
+    for g in placement["device_groups"].as_array().into_iter().flatten() {
+        if let Some(s) = g["name"].as_str().filter(|s| !s.is_empty()) {
+            device_group_names.insert(s.to_string());
+        }
+    }
     let models: Vec<ModelIr> = model_map.into_values().collect();
     animations.skeletal_model_count = models.iter().filter(|m| m.skeletal).count();
     animations.device_group_count = device_group_names.len().max(
@@ -1303,7 +1334,9 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         .flatten()
         .filter_map(|v| {
             let name = v["name"].as_str()?.to_string();
-            let pos_wu = f64_arr3(&v["position"]).or_else(|| f64_arr3(&v["pos_wu"]))?;
+            let pos_wu = f64_arr3(&v["position"])
+                .or_else(|| f64_arr3(&v["pos_wu"]))
+                .or_else(|| f64_arr3(&v["pos"]))?;
             let forward = f64_arr3(&v["forward"])?;
             let up = f64_arr3(&v["up"])?;
             let extents_wu = f64_arr3(&v["extents"]).or_else(|| f64_arr3(&v["extents_wu"]))?;
@@ -1320,7 +1353,10 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
                 forward,
                 up,
                 extents_wu,
-                object_name: v["object_name"].as_i64().unwrap_or(-1) as i16,
+                object_name: v["object_name"]
+                    .as_i64()
+                    .or_else(|| v["object_name_index"].as_i64())
+                    .unwrap_or(-1) as i16,
                 is_kill: v["is_kill"].as_bool().unwrap_or(false),
                 is_safe: v["is_safe"].as_bool().unwrap_or(false),
             })
@@ -1624,6 +1660,130 @@ pub(crate) fn expand_bsp_indices(mask: u64, bsp_count: usize) -> Vec<usize> {
         .collect()
 }
 
+/// Compute the world-space axis-aligned bounding box enclosing a Blam
+/// corner-origin oriented bounding box (`pos + sx*ext[0]*f + sy*ext[1]*left + sz*ext[2]*up`
+/// for `sx, sy, sz in {0, 1}`).
+pub(crate) fn obb_world_aabb(
+    pos: [f32; 3],
+    forward: [f32; 3],
+    up: [f32; 3],
+    extents: [f32; 3],
+) -> Option<([f32; 3], [f32; 3])> {
+    if !pos.iter().all(|v| v.is_finite())
+        || !forward.iter().all(|v| v.is_finite())
+        || !up.iter().all(|v| v.is_finite())
+        || !extents.iter().all(|&v| v.is_finite() && v > 0.0)
+    {
+        return None;
+    }
+    let norm = |v: [f32; 3], fb: [f64; 3]| -> [f64; 3] {
+        let (x, y, z) = (v[0] as f64, v[1] as f64, v[2] as f64);
+        let len = (x * x + y * y + z * z).sqrt();
+        if len > 1e-6 { [x / len, y / len, z / len] } else { fb }
+    };
+    let cross = |a: [f64; 3], b: [f64; 3]| -> [f64; 3] {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let f = norm(forward, [1.0, 0.0, 0.0]);
+    let u0 = norm(up, [0.0, 0.0, 1.0]);
+    let mut l_raw = cross(u0, f);
+    let mut l_len = (l_raw[0] * l_raw[0] + l_raw[1] * l_raw[1] + l_raw[2] * l_raw[2]).sqrt();
+    if l_len <= 1e-6 {
+        let alt = if f[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] };
+        l_raw = cross(alt, f);
+        l_len = (l_raw[0] * l_raw[0] + l_raw[1] * l_raw[1] + l_raw[2] * l_raw[2]).sqrt();
+    }
+    if l_len <= 1e-6 {
+        return None;
+    }
+    let l = [l_raw[0] / l_len, l_raw[1] / l_len, l_raw[2] / l_len];
+    let u = cross(f, l);
+    let mut mn = [f64::INFINITY; 3];
+    let mut mx = [f64::NEG_INFINITY; 3];
+    let ex = [extents[0] as f64, extents[1] as f64, extents[2] as f64];
+    for sx in [0.0f64, 1.0f64] {
+        for sy in [0.0f64, 1.0f64] {
+            for sz in [0.0f64, 1.0f64] {
+                for k in 0..3 {
+                    let c = pos[k] as f64 + sx * ex[0] * f[k] + sy * ex[1] * l[k] + sz * ex[2] * u[k];
+                    mn[k] = mn[k].min(c);
+                    mx[k] = mx[k].max(c);
+                }
+            }
+        }
+    }
+    Some((
+        [mn[0] as f32, mn[1] as f32, mn[2] as f32],
+        [mx[0] as f32, mx[1] as f32, mx[2] as f32],
+    ))
+}
+
+/// Build `zone_sets.json["seams"]` entries from scenario `(trigger_volume, source_bsp, dest_bsp)`
+/// records and staged trigger volume objects in Halo world units.
+pub(crate) fn build_bsp_switch_seams(
+    switches: &[(i16, i16, i16)],
+    trigger_volumes: &[Value],
+    bsp_count: usize,
+) -> Vec<Value> {
+    let val_f32_3 = |v: &Value| -> Option<[f32; 3]> {
+        let arr = v.as_array()?;
+        if arr.len() < 3 {
+            return None;
+        }
+        let out = [
+            arr[0].as_f64()? as f32,
+            arr[1].as_f64()? as f32,
+            arr[2].as_f64()? as f32,
+        ];
+        if out.iter().all(|c| c.is_finite()) { Some(out) } else { None }
+    };
+    let mut seams = Vec::new();
+    for &(tv_i, src_i, dst_i) in switches {
+        if tv_i < 0 || src_i < 0 || dst_i < 0 || src_i == dst_i {
+            continue;
+        }
+        if (src_i as usize) >= bsp_count || (dst_i as usize) >= bsp_count {
+            continue;
+        }
+        let Some(tv) = trigger_volumes.get(tv_i as usize) else {
+            continue;
+        };
+        let Some(pos) = tv.get("pos").or_else(|| tv.get("position")).and_then(val_f32_3) else {
+            continue;
+        };
+        let Some(extents) = tv.get("extents").and_then(val_f32_3) else {
+            continue;
+        };
+        let forward = tv.get("forward").and_then(val_f32_3).unwrap_or([1.0, 0.0, 0.0]);
+        let up = tv.get("up").and_then(val_f32_3).unwrap_or([0.0, 0.0, 1.0]);
+        let Some((bmin, bmax)) = obb_world_aabb(pos, forward, up, extents) else {
+            continue;
+        };
+        let raw_name = tv["name"].as_str().unwrap_or("").trim();
+        let name = if raw_name.is_empty() {
+            format!("bsp_{src_i}_to_{dst_i}_{tv_i}")
+        } else {
+            raw_name.to_string()
+        };
+        seams.push(serde_json::json!({
+            "index": seams.len(),
+            "name": name,
+            "trigger_volume": tv_i,
+            "from_zone": src_i,
+            "to_zone": dst_i,
+            "bsp_a": src_i,
+            "bsp_b": dst_i,
+            "bounds_min": bmin,
+            "bounds_max": bmax,
+        }));
+    }
+    seams
+}
+
 /// Build the canonical `zone_sets.json` document from staged BSP manifest entries
 /// and optional `(zone_sets, initial_zone_set, seams)` extracted from `scnr`, plus
 /// the union `world_bounds` over initial-zone-set collision-bearing BSPs (falling
@@ -1892,5 +2052,56 @@ mod tests {
         assert!(d1[0].abs() < 1e-4 && d1[1].abs() < 1e-4 && (d1[2] + 1.0).abs() < 1e-4, "{d1:?}");
         assert!((r_spot.outer_cone_deg.unwrap() - 30.0).abs() < 1e-3);
         assert!((r_spot.inner_cone_deg.unwrap() - 15.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn obb_world_aabb_and_bsp_switch_seams_compute_exact_envelopes() {
+        let (mn0, mx0) = obb_world_aabb([1.0, -2.0, 3.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [4.0, 5.0, 6.0])
+            .expect("axis-aligned obb");
+        assert!((mn0[0] - 1.0).abs() < 1e-5 && (mn0[1] + 2.0).abs() < 1e-5 && (mn0[2] - 3.0).abs() < 1e-5);
+        assert!((mx0[0] - 5.0).abs() < 1e-5 && (mx0[1] - 3.0).abs() < 1e-5 && (mx0[2] - 9.0).abs() < 1e-5);
+
+        let inv_s2 = std::f32::consts::FRAC_1_SQRT_2;
+        let (mn45, mx45) = obb_world_aabb([0.0, 0.0, 0.0], [inv_s2, inv_s2, 0.0], [0.0, 0.0, 1.0], [2.0, 2.0, 3.0])
+            .expect("45 deg rotated obb");
+        let s2 = std::f32::consts::SQRT_2;
+        assert!((mn45[0] + s2).abs() < 1e-5 && (mn45[1] - 0.0).abs() < 1e-5 && (mn45[2] - 0.0).abs() < 1e-5);
+        assert!((mx45[0] - s2).abs() < 1e-5 && (mx45[1] - 2.0 * s2).abs() < 1e-5 && (mx45[2] - 3.0).abs() < 1e-5);
+
+        assert!(obb_world_aabb([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0]).is_none());
+
+        let tvs = vec![
+            serde_json::json!({
+                "name": "switch_0_to_1",
+                "pos": [10.0, 20.0, -5.0],
+                "forward": [1.0, 0.0, 0.0],
+                "up": [0.0, 0.0, 1.0],
+                "extents": [2.0, 4.0, 3.0],
+            }),
+            serde_json::json!({
+                "name": "switch_1_to_0",
+                "position": [8.0, 20.0, -5.0],
+                "extents": [2.0, 4.0, 3.0],
+            }),
+        ];
+        let switches = [
+            (0i16, 0i16, 1i16),
+            (1, 1, 0),
+            (0, 0, 0),   // same src/dst skipped
+            (99, 0, 1),  // OOB trigger volume skipped
+            (0, 0, 2),   // OOB bsp skipped (bsp_count = 2)
+        ];
+        let seams = build_bsp_switch_seams(&switches, &tvs, 2);
+        assert_eq!(seams.len(), 2);
+        assert_eq!(seams[0]["name"], "switch_0_to_1");
+        assert_eq!(seams[0]["from_zone"], 0);
+        assert_eq!(seams[0]["to_zone"], 1);
+        assert_eq!(seams[0]["bounds_min"], serde_json::json!([10.0, 20.0, -5.0]));
+        assert_eq!(seams[0]["bounds_max"], serde_json::json!([12.0, 24.0, -2.0]));
+        assert_eq!(seams[1]["name"], "switch_1_to_0");
+        assert_eq!(seams[1]["from_zone"], 1);
+        assert_eq!(seams[1]["to_zone"], 0);
+        assert_eq!(seams[1]["bounds_min"], serde_json::json!([8.0, 20.0, -5.0]));
+        assert_eq!(seams[1]["bounds_max"], serde_json::json!([10.0, 24.0, -2.0]));
     }
 }

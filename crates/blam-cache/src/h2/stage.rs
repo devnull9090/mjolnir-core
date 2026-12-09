@@ -566,6 +566,31 @@ fn placements<'c>(
         }
     }
 
+    // `object_names` (`scnr + 0x48`, stride `0x24`) & `device_groups` (`scnr + 0xA0`, stride `0x28`)
+    // decoded up front so placed objects/machines/controls resolve their symbolic names.
+    let object_names: Vec<Value> = root
+        .block(0x48, 0x24)
+        .iter()
+        .map(|o| {
+            json!({
+                "name": cstr_lossy(o.bytes(0x00, 32)),
+                "object_type": o.i16(0x20),
+                "placement_index": o.i16(0x22),
+            })
+        })
+        .collect();
+    let device_groups: Vec<Value> = root
+        .block(0xA0, 0x28)
+        .iter()
+        .map(|g| {
+            json!({
+                "name": cstr_lossy(g.bytes(0x00, 32)),
+                "initial_value": g.f32(0x20),
+                "flags": g.u32(0x24),
+            })
+        })
+        .collect();
+
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     let mut lifts = Vec::new();
     let mut jmad_summaries: BTreeMap<String, (crate::anim::DecodedGraphSummary, bool)> = BTreeMap::new();
@@ -661,6 +686,14 @@ fn placements<'c>(
                 "model": Value::Null, "skeletal": false, "origin_offset": [0.0, 0.0, 0.0],
                 "pos": e.vec3(0x08), "rot": e.vec3(0x14),
             });
+            if let Some(oname) = usize::try_from(e.i16(0x02))
+                .ok()
+                .and_then(|idx| object_names.get(idx))
+                .and_then(|v| v["name"].as_str())
+                .filter(|s| !s.is_empty())
+            {
+                entry["object_name"] = json!(oname);
+            }
             if let Some(c) = collision {
                 entry["collision"] = json!(c);
             }
@@ -668,7 +701,16 @@ fn placements<'c>(
             // (Zanzibar's keypad) sets its position group, and the machine
             // of the same position group (the house gate) opens.
             if group == "mach" || group == "ctrl" {
-                entry["h2_device"] = json!({"power_group": e.i16(0x34), "position_group": e.i16(0x36)});
+                let pg = e.i16(0x34);
+                let posg = e.i16(0x36);
+                let mut dev = json!({"power_group": pg, "position_group": posg});
+                if let Some(s) = usize::try_from(pg).ok().and_then(|idx| device_groups.get(idx)).and_then(|v| v["name"].as_str()).filter(|s| !s.is_empty()) {
+                    dev["power_group_name"] = json!(s);
+                }
+                if let Some(s) = usize::try_from(posg).ok().and_then(|idx| device_groups.get(idx)).and_then(|v| v["name"].as_str()).filter(|s| !s.is_empty()) {
+                    dev["position_group_name"] = json!(s);
+                }
+                entry["h2_device"] = dev;
             }
             // A machine placement's own flags (device 0x38: initially open,
             // initially off, position reversed...; machine 0x3C: bit 0 does
@@ -946,32 +988,6 @@ fn placements<'c>(
     let starting = starting_equipment(cache, root, &mut notes);
     notes.push(format!("{} starting equipment entr{}", starting.len(), if starting.len() == 1 { "y" } else { "ies" }));
 
-    // `object_names` (`scnr + 0x48`, stride `0x24`: `name[32]` @ `+0x00`, `object_type` i16 `+0x20`, `placement_index` i16 `+0x22`).
-    let object_names: Vec<Value> = root
-        .block(0x48, 0x24)
-        .iter()
-        .map(|o| {
-            json!({
-                "name": cstr_lossy(o.bytes(0x00, 32)),
-                "object_type": o.i16(0x20),
-                "placement_index": o.i16(0x22),
-            })
-        })
-        .collect();
-
-    // `device_groups` (`scnr + 0xA0`, stride `0x28`: `name[32]` @ `+0x00`, `initial_value` f32 `+0x20`, `flags` u32 `+0x24`).
-    let device_groups: Vec<Value> = root
-        .block(0xA0, 0x28)
-        .iter()
-        .map(|g| {
-            json!({
-                "name": cstr_lossy(g.bytes(0x00, 32)),
-                "initial_value": g.f32(0x20),
-                "flags": g.u32(0x24),
-            })
-        })
-        .collect();
-
     // `player_starting_profiles` (`scnr + 0xF8`, stride `0x44`).
     let starting_profiles: Vec<Value> = root
         .block(0xF8, 0x44)
@@ -1001,6 +1017,7 @@ fn placements<'c>(
         .block(0x108, 0x44)
         .iter()
         .map(|v| {
+            let kill_idx = v.i16(0x40);
             json!({
                 "name": v.sid(0x00),
                 "object_name_index": v.i16(0x04),
@@ -1009,7 +1026,9 @@ fn placements<'c>(
                 "up": v.vec3(0x18),
                 "pos": v.vec3(0x24),
                 "extents": v.vec3(0x30),
-                "kill_trigger_volume_index": v.i16(0x40),
+                "kill_trigger_volume_index": kill_idx,
+                "is_kill": kill_idx >= 0,
+                "is_safe": false,
             })
         })
         .collect();
@@ -1590,14 +1609,15 @@ fn planar_fog_planes(cache: &Cache, scnr: &Tag<'_>, sbsp: &Tag<'_>, bsp_idx: usi
 }
 
 /// Extract one BSP's weather palette (`sbsp + 0x84`, stride `0x88`: `name[32]` @ `+0x00`,
-/// `weat` TagRef @ `+0x20`), weather polyhedra (`sbsp + 0x8C`, stride `0x18`), and cluster
-/// weather assignments (`cluster + 0x76` i16).
-fn bsp_weather(cache: &Cache, sbsp: &Tag<'_>, bsp_idx: usize) -> Vec<Value> {
+/// `weat` TagRef @ `+0x20`), weather polyhedra (`sbsp + 0x8C`, stride `0x18`: `centre` @ `+0x00`,
+/// `radius` @ `+0x0C`, `planes` block @ `+0x10` stride `16`), and cluster weather assignments
+/// (`cluster + 0x76` i16).
+fn bsp_weather(cache: &Cache, sbsp: &Tag<'_>, bsp_idx: usize) -> Option<Value> {
     let palette = sbsp.root.block(0x84, 0x88);
-    if palette.count == 0 {
-        return Vec::new();
+    let polys_blk = sbsp.root.block(0x8C, 0x18);
+    if palette.count == 0 && polys_blk.count == 0 {
+        return None;
     }
-    let poly_count = sbsp.root.block(0x8C, 0x18).count;
     let pal: Vec<Value> = palette
         .iter()
         .enumerate()
@@ -1611,6 +1631,7 @@ fn bsp_weather(cache: &Cache, sbsp: &Tag<'_>, bsp_idx: usize) -> Vec<Value> {
             json!({ "index": i, "name": name, "tag_path": tag_path })
         })
         .collect();
+    let mut wx_uses: BTreeMap<usize, usize> = BTreeMap::new();
     let clusters: Vec<(usize, i16)> = sbsp
         .root
         .block(0x9C, 0xB0)
@@ -1618,15 +1639,172 @@ fn bsp_weather(cache: &Cache, sbsp: &Tag<'_>, bsp_idx: usize) -> Vec<Value> {
         .enumerate()
         .filter_map(|(ci, c)| {
             let wi = c.i16(0x76);
-            (wi >= 0).then_some((ci, wi))
+            if wi >= 0 {
+                *wx_uses.entry(wi as usize).or_insert(0) += 1;
+                Some((ci, wi))
+            } else {
+                None
+            }
         })
         .collect();
-    vec![json!({
+    let polyhedra: Vec<Value> = polys_blk
+        .iter()
+        .enumerate()
+        .map(|(pi, poly)| {
+            let ctr = poly.vec3(0x00);
+            let rad = poly.f32(0x0C).max(0.0);
+            let planes: Vec<[f32; 4]> = poly
+                .block(0x10, 16)
+                .iter()
+                .map(|pl| [pl.f32(0), pl.f32(4), pl.f32(8), pl.f32(12)])
+                .collect();
+            json!({
+                "index": pi,
+                "bsp_index": bsp_idx,
+                "centre": ctr,
+                "radius": rad,
+                "bounds_min": [ctr[0] - rad, ctr[1] - rad, ctr[2] - rad],
+                "bounds_max": [ctr[0] + rad, ctr[1] + rad, ctr[2] + rad],
+                "planes": planes,
+            })
+        })
+        .collect();
+    let systems: Vec<Value> = palette
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| {
+            let clusters_n = wx_uses.get(&i).copied().unwrap_or(0);
+            let name = cstr_lossy(w.bytes(0x00, 32));
+            let tag_path = w
+                .tagref(0x20)
+                .and_then(|r| cache.follow(r))
+                .map(|t| t.name().to_string())
+                .or_else(|| w.tagref(0x20).map(|r| r.name().to_string()).filter(|s| !s.is_empty()));
+            let sys = tag_path.clone().or_else(|| (!name.is_empty()).then_some(name.clone()))?;
+            Some(json!({ "index": i, "name": name, "system": sys, "tag_path": tag_path, "clusters": clusters_n }))
+        })
+        .collect();
+    Some(json!({
         "bsp_index": bsp_idx,
         "palette": pal,
-        "polyhedra_count": poly_count,
+        "systems": systems,
+        "polyhedra_count": polyhedra.len(),
+        "polyhedra": polyhedra,
+        "plane_convention": "dot_minus_d_le_0",
         "clusters": clusters.iter().map(|&(ci, wi)| json!({ "cluster": ci, "weather_index": wi })).collect::<Vec<_>>(),
-    })]
+    }))
+}
+
+/// Build `bsp/clusters_{bsp_idx}.json` for a Halo 2 structure BSP:
+/// clusters (`sbsp + 0x9C`, stride `0xB0`: bounds `+0x54..+0x6C`, fog `u8 +0x70`,
+/// background_sound `i16 +0x72`, sound_environment `i16 +0x74`, weather `i16 +0x76`,
+/// portals block `+0x8C` stride `2`) and cluster portals (`sbsp + 0x5C`, stride `0x24`:
+/// back `i16 +0`, front `i16 +2`, centroid `+8`, radius `+20`, flags `+24`, vertices `+0x1C`).
+fn build_h2_clusters_json(cache: &Cache, sbsp: &Tag<'_>, bsp_idx: usize) -> Value {
+    let wx_pal: Vec<Option<String>> = sbsp
+        .root
+        .block(0x84, 0x88)
+        .iter()
+        .map(|w| {
+            w.tagref(0x20)
+                .and_then(|r| cache.follow(r))
+                .map(|t| t.name().to_string())
+                .or_else(|| {
+                    let s = cstr_lossy(w.bytes(0x00, 32));
+                    (!s.is_empty()).then_some(s)
+                })
+        })
+        .collect();
+    let bg_pal: Vec<Option<String>> = sbsp
+        .root
+        .block(0xD4, 0x64)
+        .iter()
+        .map(|p| p.tagref(0x20).and_then(|r| cache.follow(r)).map(|t| t.name().to_string()))
+        .collect();
+    let env_pal: Vec<Option<String>> = sbsp
+        .root
+        .block(0xDC, 0x48)
+        .iter()
+        .map(|p| p.tagref(0x20).and_then(|r| cache.follow(r)).map(|t| t.name().to_string()))
+        .collect();
+
+    let portals: Vec<Value> = sbsp
+        .root
+        .block(0x5C, 0x24)
+        .iter()
+        .enumerate()
+        .map(|(pi, pt)| {
+            let back = pt.i16(0);
+            let front = pt.i16(2);
+            let centroid = pt.vec3(0x08);
+            let rad = pt.f32(0x14).max(0.0);
+            let mut pmin = [f32::INFINITY; 3];
+            let mut pmax = [f32::NEG_INFINITY; 3];
+            let mut any_v = false;
+            for v in pt.block(0x1C, 12).iter() {
+                let p = v.vec3(0);
+                if p.iter().all(|c| c.is_finite()) {
+                    any_v = true;
+                    for k in 0..3 {
+                        pmin[k] = pmin[k].min(p[k]);
+                        pmax[k] = pmax[k].max(p[k]);
+                    }
+                }
+            }
+            if !any_v {
+                pmin = [centroid[0] - rad, centroid[1] - rad, centroid[2] - rad];
+                pmax = [centroid[0] + rad, centroid[1] + rad, centroid[2] + rad];
+            }
+            json!({
+                "index": pi,
+                "bsp_index": bsp_idx,
+                "cluster_a": back,
+                "cluster_b": front,
+                "plane_index": pt.u32(0x04) as i32,
+                "centroid": centroid,
+                "bounding_radius": rad,
+                "flags": pt.u32(0x18),
+                "bounds_min": pmin,
+                "bounds_max": pmax,
+            })
+        })
+        .collect();
+
+    let clusters_blk = sbsp.root.block(0x9C, 0xB0);
+    let clusters: Vec<Value> = clusters_blk
+        .iter()
+        .enumerate()
+        .map(|(ci, c)| {
+            let b: Vec<f32> = (0..6).map(|k| c.f32(0x54 + 4 * k)).collect();
+            let valid_b = b.iter().all(|v| v.is_finite() && v.abs() < 1.0e6);
+            let bg = usize::try_from(c.i16(0x72)).ok().and_then(|i| bg_pal.get(i).cloned()).flatten();
+            let senv = usize::try_from(c.i16(0x74)).ok().and_then(|i| env_pal.get(i).cloned()).flatten();
+            let wx = usize::try_from(c.i16(0x76)).ok().and_then(|i| wx_pal.get(i).cloned()).flatten();
+            let c_portals: Vec<u16> = c.block(0x8C, 2).iter().map(|p| p.u16(0)).collect();
+            let mut item = json!({
+                "index": ci,
+                "bsp_index": bsp_idx,
+                "fog": c.u8(0x70),
+                "portals": c_portals,
+                "background_sound": bg,
+                "sound_environment": senv,
+                "weather": wx,
+            });
+            if valid_b {
+                item["bounds_min"] = json!([b[0], b[2], b[4]]);
+                item["bounds_max"] = json!([b[1], b[3], b[5]]);
+            }
+            item
+        })
+        .collect();
+
+    json!({
+        "bsp_index": bsp_idx,
+        "bsp": format!("bsp_{bsp_idx}"),
+        "cluster_count": clusters.len(),
+        "clusters": clusters,
+        "portals": portals,
+    })
 }
 
 /// The BSP's model decorators as scenery entries (crate::h2::decorator): each
@@ -1812,6 +1990,8 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
     let (mut placement, anim_graphs) = placements(cache, &scnr, dir, &mut summary, &mut renderer, &mut sounds)?;
     sounds.scenario_scenery(&scnr);
     let mut weather_entries = Vec::new();
+    let mut weather_systems = Vec::new();
+    let mut weather_polyhedra = Vec::new();
     let mut fog_planes = Vec::new();
     for (bsp_idx, sbsp) in all_sbsps.iter().enumerate() {
         let decorators = decorator_entries(cache, &scnr, sbsp, &mut renderer, &mut summary)?;
@@ -1819,7 +1999,17 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
             list.extend(decorators);
         }
         sounds.bsp(sbsp, bsp_idx);
-        weather_entries.extend(bsp_weather(cache, sbsp, bsp_idx));
+        let clusters_doc = build_h2_clusters_json(cache, sbsp, bsp_idx);
+        write_json(&dir.join("bsp").join(format!("clusters_{bsp_idx}.json")), &clusters_doc)?;
+        if let Some(wx) = bsp_weather(cache, sbsp, bsp_idx) {
+            if let Some(sys) = wx["systems"].as_array() {
+                weather_systems.extend(sys.iter().cloned());
+            }
+            if let Some(polys) = wx["polyhedra"].as_array() {
+                weather_polyhedra.extend(polys.iter().cloned());
+            }
+            weather_entries.push(wx);
+        }
         if let Some(plane) = planar_fog_planes(cache, &scnr, sbsp, bsp_idx, &mut summary.notes) {
             fog_planes.push(plane);
         }
@@ -1831,8 +2021,16 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
         summary.notes.push(format!("{staged} sound(s) -> sounds_out/sounds.json"));
     }
     write_json(&dir.join("placement.json"), &placement)?;
-    if !fog_planes.is_empty() {
-        write_json(&dir.join("fog.json"), &json!({ "planes": fog_planes }))?;
+    if !fog_planes.is_empty() || !weather_systems.is_empty() || !weather_polyhedra.is_empty() {
+        let mut fog_doc = json!({ "planes": fog_planes });
+        if !weather_systems.is_empty() || !weather_polyhedra.is_empty() {
+            fog_doc["weather"] = json!({
+                "systems": weather_systems,
+                "polyhedra": weather_polyhedra,
+                "plane_convention": "dot_minus_d_le_0",
+            });
+        }
+        write_json(&dir.join("fog.json"), &fog_doc)?;
     }
     let models = renderer.finish(&mut summary)?;
     // One note per fact, not per placement of the same prop.
@@ -1852,7 +2050,17 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
                 })
             })
             .collect();
-        Some((sets, 0usize, Vec::new()))
+        // `structure_bsp_switch_trigger_volumes` (`scnr + 0x130`, stride `0x0E`:
+        // `trigger_volume i16 +0x00`, `source_bsp i16 +0x02`, `dest_bsp i16 +0x04`).
+        let bsp_switches: Vec<(i16, i16, i16)> = scnr
+            .root
+            .block(0x130, 0x0E)
+            .iter()
+            .map(|s| (s.i16(0x00), s.i16(0x02), s.i16(0x04)))
+            .collect();
+        let tvs = placement["trigger_volumes"].as_array().map(|v| v.as_slice()).unwrap_or(&[]);
+        let seams = crate::ir::legacy::build_bsp_switch_seams(&bsp_switches, tvs, bsps.count);
+        Some((sets, 0usize, seams))
     } else {
         None
     };
@@ -1976,22 +2184,28 @@ mod tests {
         assert_eq!(bipeds, 2);
         let _ = std::fs::remove_dir_all(&t1);
 
-        // 2. Containment: starting_profiles with primary/secondary weapon + 4 grenades.
+        // 2. Containment: starting_profiles with primary/secondary weapon + object_name/device_group links.
         if dir.join("containment.map").exists() {
             let (t2, cnt_p, _) = stage_tmp("containment.map", "cnt_parity");
             let profs = cnt_p["starting_profiles"].as_array().unwrap();
             assert!(!profs.is_empty());
             assert!(profs[0]["primary_weapon"].as_str().is_some());
+            assert!(cnt_p["entries"].as_array().unwrap().iter().any(|e| e["object_name"].as_str().is_some()));
+            assert!(cnt_p["entries"].as_array().unwrap().iter().any(|e| e["h2_device"]["position_group_name"].as_str().is_some()));
             let _ = std::fs::remove_dir_all(&t2);
         }
 
-        // 3. Lockout: weather ('snow_fallling', 5 outdoor clusters) and snde sound_environments + zones.
+        // 3. Lockout: weather ('snow_fallling', 5 outdoor clusters), 10 weather polyhedra, portals, and snde.
         if dir.join("lockout.map").exists() {
             let (t3, lck_p, lck_s) = stage_tmp("lockout.map", "lck_parity");
             let w = lck_p["weather"].as_array().unwrap();
             assert_eq!(w.len(), 1);
             assert_eq!(w[0]["palette"][0]["name"].as_str(), Some("snow_fallling"));
             assert_eq!(w[0]["clusters"].as_array().unwrap().len(), 5);
+            assert_eq!(w[0]["polyhedra"].as_array().unwrap().len(), 10);
+            let lck_c: Value = serde_json::from_slice(&std::fs::read(t3.join("bsp/clusters_0.json")).unwrap()).unwrap();
+            assert_eq!(lck_c["cluster_count"].as_u64(), Some(16));
+            assert_eq!(lck_c["portals"].as_array().unwrap().len(), 41);
             assert_eq!(lck_s["sound_environments"].as_object().unwrap().len(), 3);
             assert_eq!(lck_s["background_zones"].as_array().unwrap().len(), 16);
             let _ = std::fs::remove_dir_all(&t3);

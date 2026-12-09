@@ -369,6 +369,18 @@ pub struct LevelFile {
     /// UE5 upgrade tooling; opaque to the bake.
     #[serde(default)]
     pub render_mode: Option<String>,
+    /// World-space & kill/safe trigger volumes for `triggers.lua`; opaque to the bake.
+    #[serde(default)]
+    pub trigger_volumes: Vec<serde_json::Value>,
+    /// Scenario starting profiles (H1/H2 `starting_profiles`) carried into runtime; opaque to the bake.
+    #[serde(default)]
+    pub starting_profiles: Vec<serde_json::Value>,
+    /// Declarative H1/H2/H3 scenario script bindings (startup & volume triggers) for `scenario_scripts.lua`; opaque to the bake.
+    #[serde(default)]
+    pub scenario_scripts: Option<serde_json::Value>,
+    /// Staged campaign AI encounters / squads / zones / firing positions (Wave 3); opaque to the bake.
+    #[serde(default)]
+    pub ai_encounters: Option<serde_json::Value>,
     /// Opt-in Lumen point/emissive lights (`tools/level/emissive_lights.py`,
     /// `gen_ce_level.py --lumen`); opaque to the bake.
     #[serde(default)]
@@ -6376,6 +6388,21 @@ mod tests {
         assert!(lf.lights.is_some());
         assert!(lf.lumen_cells.is_some());
         assert!(lf.shadow_shell.is_some());
+
+        let with_wave2 = serde_json::json!({
+            "schema_version": 1,
+            "name": "zanzibar_runtime",
+            "canvas": { "scenario": "ZAN", "origin": [0.0, 0.0, 0.0] },
+            "trigger_volumes": [{ "index": 0, "name": "kill_sharks", "is_kill": true }],
+            "starting_profiles": [{ "name": "default", "primary_weapon": "battle_rifle" }],
+            "scenario_scripts": { "startup": [{ "action": "fade_in" }] },
+            "ai_encounters": { "encounters": [] }
+        });
+        let lf2: LevelFile = serde_json::from_value(with_wave2).unwrap();
+        assert_eq!(lf2.trigger_volumes.len(), 1);
+        assert_eq!(lf2.starting_profiles.len(), 1);
+        assert!(lf2.scenario_scripts.is_some());
+        assert!(lf2.ai_encounters.is_some());
 
         let misspelled = serde_json::json!({
             "schema_version": 1,

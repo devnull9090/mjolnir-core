@@ -422,6 +422,22 @@ local function resetState()
     Current.water = nil
     Current.weatherHidden = nil
     Current.weatherAt = nil
+    Current.cluster = nil
+    Current.clusterBsp = nil
+    Current.clusterWeather = nil
+    Current.clusterHasWeatherMap = nil
+    Current.clusterWeatherMasked = nil
+    if Current.reverbActive then
+        pcall(function()
+            local gs = findObject("/Script/Engine.Default__GameplayStatics")
+            local w = getWorld()
+            if gs and w then gs:DeactivateReverbEffect(w, FName("MJOLNIR_ClusterReverb")) end
+        end)
+        Current.reverbActive = nil
+    end
+    Current.reverbEffect = nil
+    Current.reverbPool = nil
+    Current.reverbSlot = nil
     Current.world = nil
     Current.skyRecapture = nil
     Current.fluxPending = nil
@@ -442,6 +458,12 @@ local function resetState()
     if Current.restoreFlashlight then Current.restoreFlashlight() end
     if Current.resetLandscape then Current.resetLandscape() end
     -- The flags and Spartans of the last world (teams.lua).
+    if Teams and Teams.ScenarioScripts and Teams.ScenarioScripts.reset then
+        pcall(Teams.ScenarioScripts.reset)
+    end
+    if Teams and Teams.Triggers and Teams.Triggers.reset then
+        pcall(Teams.Triggers.reset)
+    end
     Teams.reset()
 end
 
@@ -465,6 +487,12 @@ local function clearActors()
     if Teams and Teams.Cinematics and Teams.Cinematics.stop then
         pcall(Teams.Cinematics.stop)
     end
+    if Teams and Teams.ScenarioScripts and Teams.ScenarioScripts.reset then
+        pcall(Teams.ScenarioScripts.reset)
+    end
+    if Teams and Teams.Triggers and Teams.Triggers.reset then
+        pcall(Teams.Triggers.reset)
+    end
     -- A dressing under way stops at its next step; a cleared world counts
     -- as dressed, so the watcher does not dress it again.
     Current.dressGen = Current.dressGen + 1
@@ -483,6 +511,22 @@ local function clearActors()
     end
     Current.actors = {}
     Current.broken = nil
+    Current.cluster = nil
+    Current.clusterBsp = nil
+    Current.clusterWeather = nil
+    Current.clusterHasWeatherMap = nil
+    Current.clusterWeatherMasked = nil
+    if Current.reverbActive then
+        pcall(function()
+            local gs = findObject("/Script/Engine.Default__GameplayStatics")
+            local w = getWorld()
+            if gs and w then gs:DeactivateReverbEffect(w, FName("MJOLNIR_ClusterReverb")) end
+        end)
+        Current.reverbActive = nil
+    end
+    Current.reverbEffect = nil
+    Current.reverbPool = nil
+    Current.reverbSlot = nil
     Current.sunMids = {}
     Current.scalarMids = {}
     Current.sharedMids = {}
@@ -3054,6 +3098,8 @@ local function updateWeather()
     local at = cm:GetCameraLocation()
     local here = { X = at.X, Y = at.Y, Z = at.Z }
     local hidden = underRoof(w.roofs, here)
+        or (Current.clusterWeatherMasked == true)
+        or (Current.clusterHasWeatherMap == true and Current.clusterWeather == nil)
     local changed = hidden ~= (Current.weatherHidden or false)
     Current.weatherHidden = hidden
     if changed then Log(hidden and "weather: under a roof, hidden" or "weather: in the open, shown") end
@@ -6738,9 +6784,14 @@ local function watch()
     every(250, "devices", function() if Teams.Devices and Current.furnished then Teams.Devices.tick() end end)
     every(250, "anims", function() if Teams.Anims and Current.furnished then Teams.Anims.tick(os.clock()) end end)
     every(500, "clusters", function() if Teams.Clusters then Teams.Clusters.tick() end end)
+    every(250, "scenario scripts", function()
+        if Teams.ScenarioScripts and Current.furnished and Teams.ZoneSets and Teams.ZoneSets._initLevel == Current.level then
+            Teams.ScenarioScripts.tick()
+        end
+    end)
     every(500, "zonesets", function()
         local modRef = rawget(_G, "ModRef")
-        if Teams.ZoneSets and Current.level then
+        if Teams.ZoneSets and Current.level and Current.furnished then
             if Teams.ZoneSets._initLevel ~= Current.level then
                 Teams.ZoneSets._initLevel = Current.level
                 pcall(Teams.ZoneSets.init, Current.level, { Log = Log, getWorld = getWorld, getPawn = getPawn })
@@ -7887,8 +7938,68 @@ local function initialize()
     Teams.Devices = dofile(MOD_DIR .. "\\Scripts\\devices.lua")
     Teams.Devices.init({ Log = Log, Current = Current })
     Teams.Clusters = dofile(MOD_DIR .. "\\Scripts\\clusters.lua")
-    Teams.Clusters.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, Current = Current })
+    Teams.Clusters.init({
+        Log = Log,
+        getWorld = getWorld,
+        getPlayerController = getPlayerController,
+        Current = Current,
+        getActiveBsps = function()
+            local st = Teams.ZoneSets and Teams.ZoneSets.state and Teams.ZoneSets.state()
+            return st and st.activeBsps or nil
+        end,
+        onReverbChange = function(reverb)
+            local w = getWorld()
+            local gs = findObject("/Script/Engine.Default__GameplayStatics")
+            if not (w and gs) then return end
+            if not reverb then
+                if Current.reverbActive then
+                    pcall(function() gs:DeactivateReverbEffect(w, FName("MJOLNIR_ClusterReverb")) end)
+                    Current.reverbActive = nil
+                end
+                return
+            end
+            local params = Teams.Clusters.reverbEffectParams(reverb)
+            if not params then return end
+            local revClass = findObject("/Script/Engine.ReverbEffect")
+            if not revClass then return end
+            pcall(function()
+                Current.reverbPool = Current.reverbPool or {}
+                local slot = (Current.reverbSlot == 1) and 2 or 1
+                Current.reverbSlot = slot
+                local eff = Current.reverbPool[slot]
+                if not (eff and eff:IsValid()) then
+                    eff = StaticConstructObject(revClass, w, FName("MJOLNIR_ClusterReverb_" .. slot))
+                    Current.reverbPool[slot] = eff
+                end
+                if eff and eff:IsValid() then
+                    eff.Density = params.Density
+                    eff.Diffusion = params.Diffusion
+                    eff.Gain = params.Gain
+                    eff.GainHF = params.GainHF
+                    eff.DecayTime = params.DecayTime
+                    eff.DecayHFRatio = params.DecayHFRatio
+                    eff.ReflectionsGain = params.ReflectionsGain
+                    eff.ReflectionsDelay = params.ReflectionsDelay
+                    eff.LateGain = params.LateGain
+                    eff.LateDelay = params.LateDelay
+                    eff.AirAbsorptionGainHF = params.AirAbsorptionGainHF
+                    gs:ActivateReverbEffect(w, eff, FName("MJOLNIR_ClusterReverb"), params.Priority, params.Volume, 0.5)
+                    Current.reverbEffect = eff
+                    Current.reverbActive = true
+                end
+            end)
+        end,
+    })
     Teams.ZoneSets = dofile(MOD_DIR .. "\\Scripts\\zonesets.lua")
+    Teams.ScenarioScripts = dofile(MOD_DIR .. "\\Scripts\\scenario_scripts.lua")
+    Teams.ScenarioScripts.init({
+        Log = Log,
+        getWorld = getWorld,
+        Current = Current,
+        Triggers = Teams.Triggers,
+        Script = Teams.Script,
+        ZoneSets = Teams.ZoneSets,
+    })
     Teams.Cinematics = dofile(MOD_DIR .. "\\Scripts\\cinematics.lua")
     Teams.Cinematics.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, getPawn = getPawn, Current = Current })
     MJOLNIR = MJOLNIR or {}

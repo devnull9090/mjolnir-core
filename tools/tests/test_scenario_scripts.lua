@@ -1,0 +1,121 @@
+-- Run from repository root with Lua 5.4:
+--   lua tools/tests/test_scenario_scripts.lua
+package.path = "mods/MJOLNIRLevelLoader/Scripts/?.lua;" .. package.path
+local Triggers = require("triggers")
+local ZoneSets = require("zonesets")
+local ScenarioScripts = require("scenario_scripts")
+
+local function eq(a, b, msg)
+    assert(a == b, (msg or "value") .. ": expected " .. tostring(b) .. ", got " .. tostring(a))
+end
+
+local sentLines = {}
+local loadedBsps = {}
+local mockSnap = {
+    { index = 0, name = "tv_door", is_kill = false, is_safe = false, kill_enabled = true, occupant_handles = {} },
+}
+
+-- Real ZoneSets state backed by zone_sets where zone 10 activates BSP 2.
+ZoneSets.init({
+    zone_sets = {
+        bsps = { { index = 0 }, { index = 2 } },
+        zone_sets = {
+            { index = 0, name = "default", bsp_indices = { 0 } },
+            { index = 10, name = "zone_b", bsp_indices = { 2 } },
+        },
+        initial_zone_set = 0,
+    },
+}, {
+    loadBsp = function(b) loadedBsps[#loadedBsps + 1] = b end,
+    unloadBsp = function() end,
+})
+
+local fakeWorldAddr = 0x1111
+local current = {
+    level = {
+        scenario_scripts = {
+            startup = {
+                { action = "fade_in", r = 0, g = 0, b = 0, ticks = 30 },
+                { action = "object_create", target = "chief_hog" },
+            },
+            on_volume_enter = {
+                {
+                    script = "open_gate",
+                    volume = "tv_door",
+                    once = true,
+                    actions = {
+                        { action = "device_set_power", target = "door_power", value = 1.0 },
+                        { action = "device_set_position", target = "gate", value = 1.0 },
+                        { action = "switch_bsp", bsp = 2 },
+                    },
+                },
+            },
+            on_volume_exit = {
+                {
+                    script = "close_gate",
+                    volume = "tv_door",
+                    once = false,
+                    actions = {
+                        { action = "device_set_position", target = "gate", value = 0.0 },
+                    },
+                },
+            },
+        },
+    },
+}
+
+ScenarioScripts.init({
+    Current = current,
+    getWorld = function()
+        if not fakeWorldAddr then return nil end
+        return { GetAddress = function() return fakeWorldAddr end }
+    end,
+    Triggers = {
+        snapshot = function() return mockSnap end,
+        stepTransitions = Triggers.stepTransitions,
+    },
+    Script = {
+        send = function(lines)
+            for _, l in ipairs(lines) do sentLines[#sentLines + 1] = l end
+            return true
+        end,
+    },
+    ZoneSets = ZoneSets,
+})
+
+local c1 = ScenarioScripts.tick()
+eq(c1, 2, "startup ran 2 actions")
+eq(sentLines[1], "(fade_in 0 0 0 30)", "fade_in preserves args")
+eq(sentLines[2], "(object_create chief_hog)", "object_create sent")
+eq(ScenarioScripts.tick(), 0, "startup does not repeat")
+
+-- Entering tv_door triggers real ZoneSets.activateBsp(2) -> switches to zone 10 (BSP 2).
+mockSnap[1].occupant_handles = { 7 }
+local c3 = ScenarioScripts.tick()
+eq(c3, 3, "enter tv_door fired 3 actions")
+eq(sentLines[3], "(device_set_power door_power 1)", "device_set_power line")
+eq(sentLines[4], "(device_set_position gate 1)", "device_set_position line")
+eq(loadedBsps[#loadedBsps], 2, "real ZoneSets.activateBsp resolved BSP 2 -> zone 10")
+
+-- When activateBsp fails (no matching BSP in zone_sets), fallback sends Blam `(switch_bsp 9)`.
+local fallbackOk = ScenarioScripts.dispatchAction({ action = "switch_bsp", bsp = 9 })
+eq(fallbackOk, true, "unmatched BSP falls back to Script.send")
+eq(sentLines[#sentLines], "(switch_bsp 9)", "fallback sent switch_bsp Blam line")
+
+-- Exiting tv_door fires on_volume_exit.
+mockSnap[1].occupant_handles = {}
+local cExit = ScenarioScripts.tick()
+eq(cExit, 1, "exit fired close_gate")
+eq(sentLines[#sentLines], "(device_set_position gate 0)", "exit set gate 0")
+
+-- Re-entering respects once=true.
+mockSnap[1].occupant_handles = { 7 }
+eq(ScenarioScripts.tick(), 0, "once=true prevents re-trigger")
+
+fakeWorldAddr = nil
+ScenarioScripts.tick()
+fakeWorldAddr = 0x2222
+mockSnap[1].occupant_handles = {}
+eq(ScenarioScripts.tick(), 2, "new world runs startup again")
+
+print("test_scenario_scripts: ok")

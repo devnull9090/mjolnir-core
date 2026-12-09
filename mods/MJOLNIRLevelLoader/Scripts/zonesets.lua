@@ -277,6 +277,64 @@ local function isValidUeObj(obj)
     return true
 end
 
+local function collectDecorTargets(bsp)
+    local out, seen = {}, {}
+    local function add(v)
+        if type(v) == "string" and v ~= "" and not seen[v] then
+            seen[v] = true
+            out[#out + 1] = v
+        end
+    end
+    if type(bsp.decor_meshes) == "table" then
+        for _, m in ipairs(bsp.decor_meshes) do add(m) end
+    end
+    add(bsp.decor_mesh)
+    return out
+end
+
+local function matchesTarget(haystack, needle)
+    if type(haystack) ~= "string" or type(needle) ~= "string" or needle == "" then
+        return false
+    end
+    local pos = 1
+    while true do
+        local s, e = haystack:find(needle, pos, true)
+        if not s then return false end
+        local before = (s > 1) and haystack:sub(s - 1, s - 1) or ""
+        local after = haystack:sub(e + 1, e + 1)
+        if (before == "" or before:match("[^%w]") ~= nil)
+            and (after == "" or after:match("[^%w]") ~= nil) then
+            return true
+        end
+        pos = e + 1
+    end
+end
+
+local function actorMatchesTargets(act, targets)
+    if not isValidUeObj(act) then return false end
+    local okComp, comp = pcall(function() return act.StaticMeshComponent end)
+    if okComp and isValidUeObj(comp) then
+        local okSm, sm = pcall(function() return comp.StaticMesh end)
+        if okSm and isValidUeObj(sm) and type(sm.GetFullName) == "function" then
+            local okFull, full = pcall(function() return sm:GetFullName() end)
+            if okFull and type(full) == "string" then
+                for _, t in ipairs(targets) do
+                    if matchesTarget(full, t) then return true end
+                end
+            end
+        end
+    end
+    if type(act.GetFullName) == "function" then
+        local okAct, actFull = pcall(function() return act:GetFullName() end)
+        if okAct and type(actFull) == "string" then
+            for _, t in ipairs(targets) do
+                if matchesTarget(actFull, t) then return true end
+            end
+        end
+    end
+    return false
+end
+
 local function streamBspUe4ss(bspIdx, load, graph, ctx)
     local bsp = getBsp(bspIdx, graph)
     if not bsp then return end
@@ -299,18 +357,13 @@ local function streamBspUe4ss(bspIdx, load, graph, ctx)
         end)
         return
     end
-    local decorMesh = bsp.decor_mesh
-    if type(decorMesh) == "string" and decorMesh ~= "" and type(FindAllOf) == "function" then
+    local targets = collectDecorTargets(bsp)
+    if #targets > 0 and type(FindAllOf) == "function" then
         pcall(function()
             local actors = FindAllOf("StaticMeshActor") or {}
             for _, act in ipairs(actors) do
-                if isValidUeObj(act) and type(act.GetFullName) == "function" then
-                    local ok, full = pcall(function() return act:GetFullName() end)
-                    if ok and type(full) == "string" and full:find(decorMesh, 1, true) then
-                        if type(act.SetActorHiddenInGame) == "function" then
-                            act:SetActorHiddenInGame(not load)
-                        end
-                    end
+                if actorMatchesTargets(act, targets) and type(act.SetActorHiddenInGame) == "function" then
+                    act:SetActorHiddenInGame(not load)
                 end
             end
         end)
@@ -392,6 +445,27 @@ function ZoneSets.activate(zoneNameOrIdx, graphOpt, ctxOpt)
     return nil
 end
 
+--- Activates the first zone set whose `bsp_indices` contains `bspIdx`.
+--- Returns `true` when switched, or `false` when no matching zone set exists.
+function ZoneSets.activateBsp(bspIdx, graphOpt, ctxOpt)
+    if type(bspIdx) ~= "number" then return false end
+    local graph = graphOpt or runtime.graph
+    if type(graph) ~= "table" or type(graph.zone_sets) ~= "table" then
+        return false
+    end
+    for i, z in ipairs(graph.zone_sets) do
+        if type(z) == "table" and type(z.bsp_indices) == "table" then
+            for _, b in ipairs(z.bsp_indices) do
+                if b == bspIdx then
+                    local idx = (z.index ~= nil) and z.index or i
+                    return ZoneSets.applyZoneSet(idx, graph, ctxOpt) ~= nil
+                end
+            end
+        end
+    end
+    return false
+end
+
 --- Steps the player position against the active zone graph, applying any
 --- triggered seam transition and returning the transition table (or nil).
 function ZoneSets.stepPlayer(playerPos, graphOpt, originOpt)
@@ -430,6 +504,25 @@ function ZoneSets.init(level, ctx)
             initZone = (type(first) == "table" and first.index ~= nil) and first.index or 1
         end
         ZoneSets.applyZoneSet(initZone, graph, ctx)
+        -- Hide/unload every BSP outside `initial_zone_set` right after initial apply
+        -- (`diffBspSets({}, nextBsps)` produces an empty `unload` set).
+        if type(graph.bsps) == "table" and type(ctx) == "table" then
+            local activeSet = {}
+            for _, id in ipairs(runtime.activeBsps) do activeSet[id] = true end
+            for _, bsp in ipairs(graph.bsps) do
+                local idx = type(bsp) == "table" and tonumber(bsp.index) or nil
+                if idx ~= nil then
+                    idx = math.floor(idx)
+                    if not activeSet[idx] then
+                        if type(ctx.unloadBsp) == "function" then
+                            pcall(ctx.unloadBsp, idx, bsp)
+                        else
+                            streamBspUe4ss(idx, false, graph, ctx)
+                        end
+                    end
+                end
+            end
+        end
     end
 
     return runtime.activeZone
@@ -462,9 +555,13 @@ end
 
 --- Unloads active BSPs (if callback provided) and resets all runtime state.
 function ZoneSets.cleanup()
-    if type(runtime.ctx) == "table" and type(runtime.ctx.unloadBsp) == "function" then
+    if type(runtime.ctx) == "table" then
         for _, bspIdx in ipairs(runtime.activeBsps) do
-            pcall(runtime.ctx.unloadBsp, bspIdx, getBsp(bspIdx, runtime.graph))
+            if type(runtime.ctx.unloadBsp) == "function" then
+                pcall(runtime.ctx.unloadBsp, bspIdx, getBsp(bspIdx, runtime.graph))
+            else
+                streamBspUe4ss(bspIdx, false, runtime.graph, runtime.ctx)
+            end
         end
     end
     runtime.initialized = false

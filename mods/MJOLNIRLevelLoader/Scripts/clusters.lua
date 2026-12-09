@@ -55,14 +55,17 @@ local function hasExplicitIndices(list)
     return false
 end
 
-local function getCluster(clusterIdx, graph)
+local function getCluster(clusterIdx, graph, bspIdx)
     if clusterIdx == nil or type(graph) ~= "table" or type(graph.clusters) ~= "table" then
         return nil
     end
     local explicit = hasExplicitIndices(graph.clusters)
     if explicit then
         for _, c in ipairs(graph.clusters) do
-            if type(c) == "table" and c.index == clusterIdx then return c end
+            if type(c) == "table" and c.index == clusterIdx
+                and (bspIdx == nil or c.bsp_index == nil or c.bsp_index == bspIdx) then
+                return c
+            end
         end
         return nil
     end
@@ -135,30 +138,81 @@ function Clusters.reverbPresetDefaults(preset)
 end
 
 --- Finds the tightest (smallest-volume) cluster containing UE point `pos`
---- relative to `origin` (`{0, 0, 0}` by default). Returns cluster index or nil.
-function Clusters.findCluster(pos, graph, origin)
+--- relative to `origin` (`{0, 0, 0}` by default). Optional `activeBsps`
+--- restricts matching to loaded BSP indices when `c.bsp_index` is present.
+function Clusters.findCluster(pos, graph, origin, activeBsps)
     if type(graph) ~= "table" or type(graph.clusters) ~= "table" then return nil end
     local px, py, pz = unpackVec3(pos)
     if not px then return nil end
     local ox, oy, oz = originOffsets(origin)
     local lx, ly, lz = px - ox, py - oy, pz - oz
+    local allowed
+    if type(activeBsps) == "table" and #activeBsps > 0 then
+        allowed = {}
+        for _, b in ipairs(activeBsps) do allowed[b] = true end
+    end
 
-    local bestIdx, bestVol = nil, math.huge
+    local bestIdx, bestBspIdx, bestVol = nil, nil, math.huge
     for i, c in ipairs(graph.clusters) do
-        if type(c) == "table" and aabbContains(c.bounds_min, c.bounds_max, lx, ly, lz) then
+        local bspOk = not allowed or c.bsp_index == nil or allowed[c.bsp_index] == true
+        if bspOk and type(c) == "table" and aabbContains(c.bounds_min, c.bounds_max, lx, ly, lz) then
             local id = (c.index ~= nil) and c.index or i
+            local bsp = c.bsp_index
             local vol = aabbVolume(c.bounds_min, c.bounds_max)
-            if bestIdx == nil or vol < bestVol or (vol == bestVol and id < bestIdx) then
-                bestIdx, bestVol = id, vol
+            if bestIdx == nil or vol < bestVol or (vol == bestVol and (id < bestIdx or (id == bestIdx and (bsp or 0) < (bestBspIdx or 0)))) then
+                bestIdx, bestBspIdx, bestVol = id, bsp, vol
             end
         end
     end
-    return bestIdx
+    return bestIdx, bestBspIdx
 end
 
---- Resolves the acoustic sound environment / reverb preset table for `clusterIdx`.
-function Clusters.reverbFor(clusterIdx, graph)
-    local c = getCluster(clusterIdx, graph)
+local function clamp(v, lo, hi)
+    if not finite(v) then return lo end
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+--- Maps a resolved reverb entry (preserving Blam `snde` fields when present)
+--- onto UE5 `UReverbEffect` properties + `priority` / `volume`.
+function Clusters.reverbEffectParams(reverb)
+    if type(reverb) ~= "table" then return nil end
+    local density = finite(reverb.density_norm) and reverb.density_norm
+        or (finite(reverb.density) and (reverb.density > 1.0 and reverb.density / 100.0 or reverb.density) or 1.0)
+    local diffusion = finite(reverb.diffusion_norm) and reverb.diffusion_norm
+        or (finite(reverb.diffusion) and (reverb.diffusion > 1.0 and reverb.diffusion / 100.0 or reverb.diffusion) or 1.0)
+    local gain = finite(reverb.gain) and reverb.gain or (reverb.wet_gain or 0.25)
+    local gainHf = finite(reverb.gain_hf) and reverb.gain_hf
+        or (finite(reverb.lowpass_cutoff_hz) and clamp((reverb.lowpass_cutoff_hz / 20000.0), 0.05, 1.0) or 0.6)
+    local decay = finite(reverb.decay_time_s) and reverb.decay_time_s
+        or (finite(reverb.decay_time) and reverb.decay_time or 1.49)
+    local decayHf = finite(reverb.decay_hf_ratio) and reverb.decay_hf_ratio or 0.83
+    local reflGain = finite(reverb.reflections_gain) and reverb.reflections_gain or 0.5
+    local reflDelay = finite(reverb.reflections_delay) and reverb.reflections_delay or 0.02
+    local lateGain = finite(reverb.late_gain) and reverb.late_gain or 1.0
+    local lateDelay = finite(reverb.late_delay) and reverb.late_delay
+        or (finite(reverb.reverb_delay) and reverb.reverb_delay or 0.011)
+    return {
+        Density = clamp(density, 0.0, 1.0),
+        Diffusion = clamp(diffusion, 0.0, 1.0),
+        Gain = clamp(gain, 0.0, 1.0),
+        GainHF = clamp(gainHf, 0.0, 1.0),
+        DecayTime = clamp(decay, 0.1, 20.0),
+        DecayHFRatio = clamp(decayHf, 0.1, 2.0),
+        ReflectionsGain = clamp(reflGain, 0.0, 3.16),
+        ReflectionsDelay = clamp(reflDelay, 0.0, 0.3),
+        LateGain = clamp(lateGain, 0.0, 10.0),
+        LateDelay = clamp(lateDelay, 0.0, 0.1),
+        AirAbsorptionGainHF = 0.994,
+        Priority = finite(reverb.priority) and math.max(0.0, reverb.priority) or 1.0,
+        Volume = clamp(finite(reverb.wet_gain) and reverb.wet_gain or gain, 0.0, 1.0),
+    }
+end
+
+--- Resolves the acoustic sound environment / reverb preset table for `clusterIdx` (and optional `bspIdx`).
+function Clusters.reverbFor(clusterIdx, graph, bspIdx)
+    local c = getCluster(clusterIdx, graph, bspIdx)
     if not c then return nil end
 
     local senvName = type(c.sound_environment) == "string" and c.sound_environment or nil
@@ -175,7 +229,23 @@ function Clusters.reverbFor(clusterIdx, graph)
                     wet_gain = finite(envEntry.wet_gain) and envEntry.wet_gain or defaults.wet_gain,
                     lowpass_cutoff_hz = finite(envEntry.lowpass_cutoff_hz) and envEntry.lowpass_cutoff_hz
                         or defaults.lowpass_cutoff_hz,
-                    decay_time_s = finite(envEntry.decay_time_s) and envEntry.decay_time_s or defaults.decay_time_s,
+                    decay_time_s = finite(envEntry.decay_time_s) and envEntry.decay_time_s
+                        or (finite(envEntry.decay_time) and envEntry.decay_time or defaults.decay_time_s),
+                    priority = finite(envEntry.priority) and envEntry.priority or 0,
+                    density = envEntry.density,
+                    density_norm = envEntry.density_norm,
+                    diffusion = envEntry.diffusion,
+                    diffusion_norm = envEntry.diffusion_norm,
+                    gain = envEntry.gain,
+                    gain_hf = envEntry.gain_hf,
+                    decay_time = envEntry.decay_time,
+                    decay_hf_ratio = envEntry.decay_hf_ratio,
+                    reflections_gain = envEntry.reflections_gain,
+                    reflections_delay = envEntry.reflections_delay,
+                    late_gain = envEntry.late_gain,
+                    late_delay = envEntry.late_delay,
+                    reverb_delay = envEntry.reverb_delay,
+                    hf_reference = envEntry.hf_reference,
                 }
             end
         end
@@ -202,7 +272,7 @@ end
 --- Evaluates convex weather polyhedra (`planes` `[nx, ny, nz, d]` with `n.p + d <= 0` inside)
 --- against UE point `pos` shifted by `origin` (matching `lifts.lua`).
 --- Returns `(masked, polyhedron_or_nil)`.
-function Clusters.weatherMasked(pos, graph, origin)
+function Clusters.weatherMasked(pos, graph, origin, activeBsps)
     if type(graph) ~= "table" or type(graph.weather_polyhedra) ~= "table" then
         return false, nil
     end
@@ -210,9 +280,15 @@ function Clusters.weatherMasked(pos, graph, origin)
     if not px then return false, nil end
     local ox, oy, oz = originOffsets(origin)
     local lx, ly, lz = px - ox, py - oy, pz - oz
+    local allowed
+    if type(activeBsps) == "table" and #activeBsps > 0 then
+        allowed = {}
+        for _, b in ipairs(activeBsps) do allowed[b] = true end
+    end
 
     for _, poly in ipairs(graph.weather_polyhedra) do
-        if type(poly) == "table" and type(poly.planes) == "table" and #poly.planes > 0 then
+        local bspOk = not allowed or poly.bsp_index == nil or allowed[poly.bsp_index] == true
+        if bspOk and type(poly) == "table" and type(poly.planes) == "table" and #poly.planes > 0 then
             local inBounds = true
             if poly.bounds_min ~= nil or poly.bounds_max ~= nil then
                 inBounds = aabbContains(poly.bounds_min, poly.bounds_max, lx, ly, lz)
@@ -236,14 +312,16 @@ function Clusters.weatherMasked(pos, graph, origin)
     return false, nil
 end
 
---- Computes cluster transition metadata when moving from `prevIdx` to `nextIdx`.
---- Returns nil when `prevIdx == nextIdx`.
-function Clusters.onTransition(prevIdx, nextIdx, graph)
-    if prevIdx == nextIdx then return nil end
+--- Computes cluster transition metadata when moving from `(prevIdx, prevBspIdx)` to `(nextIdx, nextBspIdx)`.
+--- Returns nil when both index and BSP are unchanged.
+function Clusters.onTransition(prevIdx, nextIdx, graph, prevBspIdx, nextBspIdx)
+    if prevIdx == nextIdx and prevBspIdx == nextBspIdx then return nil end
     local portal, portalIdx = nil, nil
-    if prevIdx ~= nil and nextIdx ~= nil and type(graph) == "table" and type(graph.portals) == "table" then
+    local sameBsp = (prevBspIdx == nextBspIdx)
+    if prevIdx ~= nil and nextIdx ~= nil and sameBsp and type(graph) == "table" and type(graph.portals) == "table" then
         for i, p in ipairs(graph.portals) do
-            if type(p) == "table" and ((p.cluster_a == prevIdx and p.cluster_b == nextIdx)
+            local pBspOk = p.bsp_index == nil or nextBspIdx == nil or p.bsp_index == nextBspIdx
+            if type(p) == "table" and pBspOk and ((p.cluster_a == prevIdx and p.cluster_b == nextIdx)
                 or (p.cluster_b == prevIdx and p.cluster_a == nextIdx)) then
                 portal = p
                 portalIdx = (p.index ~= nil) and p.index or i
@@ -251,25 +329,38 @@ function Clusters.onTransition(prevIdx, nextIdx, graph)
             end
         end
     end
-    local nextCluster = getCluster(nextIdx, graph)
+    local nextCluster = getCluster(nextIdx, graph, nextBspIdx)
     return {
         from = prevIdx,
+        from_bsp = prevBspIdx,
         to = nextIdx,
+        to_bsp = nextBspIdx,
         connected = portal ~= nil,
         portal = portal,
         portal_index = portalIdx,
-        reverb = Clusters.reverbFor(nextIdx, graph),
+        reverb = Clusters.reverbFor(nextIdx, graph, nextBspIdx),
         weather = nextCluster and nextCluster.weather or nil,
     }
 end
 
 local env
-local state = { world = nil, level = nil, cluster = nil, weatherMasked = nil, reverb = nil }
+local state = { world = nil, level = nil, cluster = nil, bsp = nil, weatherMasked = nil, reverb = nil }
+
+local function hasClusterWeather(graph)
+    if type(graph) ~= "table" or type(graph.clusters) ~= "table" then return false end
+    for _, c in ipairs(graph.clusters) do
+        if type(c) == "table" and type(c.weather) == "string" and c.weather ~= "" then
+            return true
+        end
+    end
+    return false
+end
 
 local function resetState(world, level)
     state.world = world
     state.level = level
     state.cluster = nil
+    state.bsp = nil
     state.weatherMasked = nil
     state.reverb = nil
 end
@@ -334,19 +425,27 @@ function Clusters.tick()
     if not pos then return end
     local origin = type(level.canvas) == "table" and level.canvas.origin or nil
 
-    local nextCluster = Clusters.findCluster(pos, graph, origin)
-    if nextCluster ~= state.cluster then
-        local transition = Clusters.onTransition(state.cluster, nextCluster, graph)
+    local activeBsps = type(env.getActiveBsps) == "function" and env.getActiveBsps() or nil
+    local hasWx = hasClusterWeather(graph)
+    if env.Current then env.Current.clusterHasWeatherMap = hasWx end
+
+    local nextCluster, nextBsp = Clusters.findCluster(pos, graph, origin, activeBsps)
+    if nextCluster ~= state.cluster or nextBsp ~= state.bsp then
+        local transition = Clusters.onTransition(state.cluster, nextCluster, graph, state.bsp, nextBsp)
         state.cluster = nextCluster
+        state.bsp = nextBsp
         if transition then
             state.reverb = transition.reverb
             if env.Current then
                 env.Current.cluster = nextCluster
+                env.Current.clusterBsp = nextBsp
+                env.Current.clusterWeather = transition.weather
                 env.Current.reverbPreset = transition.reverb and transition.reverb.reverb_preset or nil
             end
             if env.Log then
-                env.Log(string.format("clusters: %s -> %s (portal=%s, reverb=%s)",
+                env.Log(string.format("clusters: %s -> %s (bsp=%s, portal=%s, reverb=%s)",
                     tostring(transition.from), tostring(transition.to),
+                    tostring(nextBsp),
                     tostring(transition.connected),
                     tostring(transition.reverb and transition.reverb.reverb_preset or "none")))
             end
@@ -356,7 +455,7 @@ function Clusters.tick()
         end
     end
 
-    local masked, poly = Clusters.weatherMasked(pos, graph, origin)
+    local masked, poly = Clusters.weatherMasked(pos, graph, origin, activeBsps)
     if masked ~= state.weatherMasked then
         state.weatherMasked = masked
         if env.Current then

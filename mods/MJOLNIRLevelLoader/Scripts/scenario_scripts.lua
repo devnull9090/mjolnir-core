@@ -1,0 +1,153 @@
+-- MJOLNIR Level Loader: Declarative H1/H2/H3 scenario script bridge (Wave 2)
+--
+-- Executes safe declarative actions emitted by `gen_ce_level.py` (`level.scenario_scripts`):
+-- - `startup`: one-shot initialization actions per loaded (world, level)
+-- - `on_volume_enter` / `on_volume_exit`: trigger-volume edge rules from `Triggers.stepTransitions`
+--
+-- Pure Lua helpers (`dispatchAction`, `evaluate`, `init`, `reset`, `tick`) run
+-- under stock Lua 5.4 in `tools/tests/test_scenario_scripts.lua` without UE4SS.
+
+local ScenarioScripts = {}
+
+local env
+local state = {
+    world = nil,
+    level = nil,
+    ranStartup = false,
+    prevOcc = {},
+    firedOnce = {},
+}
+
+local function fold(s)
+    return tostring(s or ""):lower():gsub("[%s%-]", "_")
+end
+
+function ScenarioScripts.reset()
+    state.world = nil
+    state.level = nil
+    state.ranStartup = false
+    state.prevOcc = {}
+    state.firedOnce = {}
+end
+
+function ScenarioScripts.init(deps)
+    env = deps
+    ScenarioScripts.reset()
+end
+
+local function formatActionLine(act)
+    if type(act) ~= "table" or type(act.action) ~= "string" then return nil end
+    local a = act.action
+    if a == "fade_in" then
+        local r = tonumber(act.r) or 0
+        local g = tonumber(act.g) or 0
+        local b = tonumber(act.b) or 0
+        local ticks = math.floor(tonumber(act.ticks) or 15)
+        return string.format("(fade_in %g %g %g %d)", r, g, b, ticks)
+    elseif a == "device_set_position" and type(act.target) == "string" and act.target ~= "" then
+        local v = tonumber(act.value) or 1.0
+        return string.format("(device_set_position %s %g)", act.target, v)
+    elseif a == "device_set_power" and type(act.target) == "string" and act.target ~= "" then
+        local v = tonumber(act.value) or 1.0
+        return string.format("(device_set_power %s %g)", act.target, v)
+    elseif a == "object_create" and type(act.target) == "string" and act.target ~= "" then
+        return string.format("(object_create %s)", act.target)
+    elseif a == "switch_bsp" and tonumber(act.bsp) ~= nil then
+        return string.format("(switch_bsp %d)", math.floor(tonumber(act.bsp)))
+    end
+    return nil
+end
+
+--- Executes a single declarative action via `ZoneSets.activateBsp` or `Script.send`.
+function ScenarioScripts.dispatchAction(act, deps)
+    deps = deps or env
+    if type(act) ~= "table" or type(act.action) ~= "string" then return false end
+    if act.action == "switch_bsp" and tonumber(act.bsp) ~= nil then
+        local bsp = math.floor(tonumber(act.bsp))
+        if deps and deps.ZoneSets and type(deps.ZoneSets.activateBsp) == "function" then
+            local ok, res = pcall(deps.ZoneSets.activateBsp, bsp)
+            if ok and res == true then return true end
+        end
+    end
+    local line = formatActionLine(act)
+    if line and deps and deps.Script and type(deps.Script.send) == "function" then
+        local ok, res = pcall(deps.Script.send, { line })
+        return ok and res == true
+    end
+    return false
+end
+
+--- Evaluates `startup` (if not yet run in `st`) and any `on_volume_enter` / `on_volume_exit`
+--- rules matching `events`. Returns count of dispatched actions.
+function ScenarioScripts.evaluate(level, events, deps, st)
+    deps = deps or env
+    st = st or state
+    local sc = type(level) == "table" and level.scenario_scripts
+    if type(sc) ~= "table" then return 0 end
+
+    local sent = 0
+    if not st.ranStartup then
+        st.ranStartup = true
+        for _, act in ipairs(type(sc.startup) == "table" and sc.startup or {}) do
+            if ScenarioScripts.dispatchAction(act, deps) then
+                sent = sent + 1
+            end
+        end
+    end
+
+    if type(events) == "table" and #events > 0 then
+        local fired = st.firedOnce
+        for _, ev in ipairs(events) do
+            if type(ev) == "table" then
+                local listKey = (ev.kind == "exit") and "on_volume_exit" or "on_volume_enter"
+                local rules = type(sc[listKey]) == "table" and sc[listKey] or {}
+                local evFold = fold(ev.folded or ev.volume)
+                for idx, rule in ipairs(rules) do
+                    if type(rule) == "table" and fold(rule.volume) == evFold then
+                        local onceKey = listKey .. ":" .. tostring(rule.script or idx) .. ":" .. evFold
+                        if not (rule.once and fired[onceKey]) then
+                            if rule.once then fired[onceKey] = true end
+                            for _, act in ipairs(type(rule.actions) == "table" and rule.actions or {}) do
+                                if ScenarioScripts.dispatchAction(act, deps) then
+                                    sent = sent + 1
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return sent
+end
+
+function ScenarioScripts.tick()
+    if not env or not env.Current then return 0 end
+    local level = env.Current.level
+    if type(level) ~= "table" or type(level.scenario_scripts) ~= "table" then return 0 end
+    local okW, world = pcall(function() return env.getWorld and env.getWorld() end)
+    local okA, address = pcall(function() return world and world:GetAddress() end)
+    if not (okW and okA and address) then
+        ScenarioScripts.reset()
+        return 0
+    end
+    if address ~= state.world or level ~= state.level then
+        ScenarioScripts.reset()
+        state.world = address
+        state.level = level
+    end
+
+    local events = {}
+    if env.Triggers and type(env.Triggers.snapshot) == "function"
+        and type(env.Triggers.stepTransitions) == "function" then
+        local okS, snap = pcall(env.Triggers.snapshot)
+        if okS and type(snap) == "table" then
+            local nextMap, trEvents = env.Triggers.stepTransitions(state.prevOcc, snap)
+            state.prevOcc = nextMap
+            events = trEvents or {}
+        end
+    end
+    return ScenarioScripts.evaluate(level, events, env, state)
+end
+
+return ScenarioScripts

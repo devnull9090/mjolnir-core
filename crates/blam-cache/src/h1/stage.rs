@@ -165,33 +165,43 @@ fn build_fog_json(map: &CacheFile, sbsp: Struct<'_>, indoor_fog: Option<Value>) 
     // and weather polyhedra (`sbsp + 448`, stride `32`, centre/radius `+0..+16`,
     // planes block at `+20` stride `16`), proven against `halo1.dll` `0x180bbee98`.
     let wx_palette = sbsp.block(436, 240);
-    let mut wx_systems: Vec<(usize, String)> = Vec::new();
+    let mut wx_systems: Vec<(usize, String, Option<String>, Option<String>)> = Vec::new();
     for (&w_idx, &count) in &weather_uses {
         if let Some(pal) = wx_palette.get(w_idx) {
-            if let Some(r) = pal.tagref(32) {
-                if let Some(e) = map.entry(r.datum) {
-                    wx_systems.push((count, e.name.clone()));
-                }
+            let name = pal.slice(0, 32).map(cstr_lossy).unwrap_or_default();
+            let rain = pal.tagref(32).and_then(|r| map.entry(r.datum)).map(|e| e.name.clone());
+            let wind = pal.tagref(0x80).and_then(|r| map.entry(r.datum)).map(|e| e.name.clone());
+            if let Some(sys) = rain.clone().or_else(|| (!name.is_empty()).then_some(name.clone())).or_else(|| wind.clone()) {
+                wx_systems.push((count, sys, rain, wind));
             }
         }
     }
     wx_systems.sort_by(|a, b| b.0.cmp(&a.0));
     let systems_json: Vec<Value> = wx_systems
         .into_iter()
-        .map(|(clusters, system)| json!({ "system": system, "clusters": clusters }))
+        .map(|(clusters, system, rain, wind)| {
+            let mut v = json!({ "system": system, "clusters": clusters });
+            if let Some(r) = rain { v["particle_system"] = json!(r); }
+            if let Some(w) = wind { v["wind"] = json!(w); }
+            v
+        })
         .collect();
     let polyhedra_json: Vec<Value> = sbsp
         .block(448, 32)
         .iter()
         .map(|poly| {
+            let ctr = [poly.f32(0), poly.f32(4), poly.f32(8)];
+            let rad = poly.f32(12).max(0.0);
             let planes: Vec<[f32; 4]> = poly
                 .block(20, 16)
                 .iter()
                 .map(|pl| [pl.f32(0), pl.f32(4), pl.f32(8), pl.f32(12)])
                 .collect();
             json!({
-                "centre": [poly.f32(0), poly.f32(4), poly.f32(8)],
-                "radius": poly.f32(12),
+                "centre": ctr,
+                "radius": rad,
+                "bounds_min": [ctr[0] - rad, ctr[1] - rad, ctr[2] - rad],
+                "bounds_max": [ctr[0] + rad, ctr[1] + rad, ctr[2] + rad],
                 "planes": planes,
             })
         })
@@ -203,6 +213,7 @@ fn build_fog_json(map: &CacheFile, sbsp: Struct<'_>, indoor_fog: Option<Value>) 
         "weather": {
             "systems": systems_json,
             "polyhedra": polyhedra_json,
+            "plane_convention": "dot_minus_d_le_0",
         },
     });
     if let Some(inf) = indoor_fog {
@@ -218,6 +229,7 @@ fn build_fog_json(map: &CacheFile, sbsp: Struct<'_>, indoor_fog: Option<Value>) 
 /// `clusters +0x134` (stride 104: sky i16 +0, fog i16 +2, subclusters +0x34 stride 36,
 /// portals +0x5C stride 2), `cluster_data +0x140` (size u32 +0x140, ptr u32 +0x14C).
 fn build_clusters_json(
+    map: &CacheFile,
     bsp_idx: usize,
     sbsp: Struct<'_>,
     sky_paths: &[String],
@@ -225,6 +237,75 @@ fn build_clusters_json(
 ) -> Value {
     let surface_count = sbsp.block(0xF8, 6).count;
     let clusters_blk = sbsp.block(0x134, 104);
+    let wx_pal: Vec<Option<String>> = sbsp
+        .block(0x1B4, 240)
+        .iter()
+        .map(|p| {
+            p.tagref(0x20)
+                .and_then(|r| map.entry(r.datum))
+                .map(|e| e.name.clone())
+        })
+        .collect();
+    let bg_pal: Vec<Option<String>> = sbsp
+        .block(0x1FC, 116)
+        .iter()
+        .map(|p| {
+            p.tagref(0x20)
+                .and_then(|r| map.entry(r.datum))
+                .map(|e| e.name.clone())
+        })
+        .collect();
+    let env_pal: Vec<Option<String>> = sbsp
+        .block(0x208, 80)
+        .iter()
+        .map(|p| {
+            p.tagref(0x20)
+                .and_then(|r| map.entry(r.datum))
+                .map(|e| e.name.clone())
+        })
+        .collect();
+
+    let portals_blk = sbsp.block(0x154, 64);
+    let mut portal_bounds: Vec<([f32; 3], [f32; 3])> = Vec::with_capacity(portals_blk.count);
+    let mut portals_json: Vec<Value> = Vec::with_capacity(portals_blk.count);
+    for (pi, pt) in portals_blk.iter().enumerate() {
+        let cluster_a = pt.i16(0);
+        let cluster_b = pt.i16(2);
+        let centroid = clean_vec3(pt.vec3(8), [0.0, 0.0, 0.0]);
+        let rad = clean_f(pt.f32(20)).max(0.0);
+        let flags = pt.u32(24);
+        let mut pmin = [f32::INFINITY; 3];
+        let mut pmax = [f32::NEG_INFINITY; 3];
+        let mut any_v = false;
+        for v in pt.block(0x34, 12).iter() {
+            let p = v.vec3(0);
+            if p.iter().all(|c| c.is_finite()) {
+                any_v = true;
+                for k in 0..3 {
+                    pmin[k] = pmin[k].min(p[k]);
+                    pmax[k] = pmax[k].max(p[k]);
+                }
+            }
+        }
+        if !any_v {
+            pmin = [centroid[0] - rad, centroid[1] - rad, centroid[2] - rad];
+            pmax = [centroid[0] + rad, centroid[1] + rad, centroid[2] + rad];
+        }
+        portal_bounds.push((pmin, pmax));
+        portals_json.push(json!({
+            "index": pi,
+            "bsp_index": bsp_idx,
+            "cluster_a": cluster_a,
+            "cluster_b": cluster_b,
+            "plane_index": pt.i32(4),
+            "centroid": centroid,
+            "bounding_radius": rad,
+            "flags": flags,
+            "bounds_min": pmin,
+            "bounds_max": pmax,
+        }));
+    }
+
     let mut surface_cluster = vec![-1i32; surface_count];
     let mut multi_cluster_surfaces = 0usize;
     let mut clusters_json = Vec::with_capacity(clusters_blk.count);
@@ -232,7 +313,20 @@ fn build_clusters_json(
     for (ci, c) in clusters_blk.iter().enumerate() {
         let portals: Vec<u16> = c.block(0x5C, 2).iter().map(|p| p.u16(0)).collect();
         let subs = c.block(0x34, 36);
+        let mut bmin = [f32::INFINITY; 3];
+        let mut bmax = [f32::NEG_INFINITY; 3];
+        let mut has_bounds = false;
         for sub in subs.iter() {
+            let [x0, x1, y0, y1, z0, z1] = [sub.f32(0), sub.f32(4), sub.f32(8), sub.f32(12), sub.f32(16), sub.f32(20)];
+            if [x0, x1, y0, y1, z0, z1].iter().all(|v| v.is_finite()) {
+                has_bounds = true;
+                bmin[0] = bmin[0].min(x0.min(x1));
+                bmin[1] = bmin[1].min(y0.min(y1));
+                bmin[2] = bmin[2].min(z0.min(z1));
+                bmax[0] = bmax[0].max(x0.max(x1));
+                bmax[1] = bmax[1].max(y0.max(y1));
+                bmax[2] = bmax[2].max(z0.max(z1));
+            }
             for si in sub.block(0x18, 4).iter() {
                 let s = si.i32(0);
                 if let Some(slot) = usize::try_from(s).ok().and_then(|u| surface_cluster.get_mut(u)) {
@@ -244,12 +338,36 @@ fn build_clusters_json(
                 }
             }
         }
-        clusters_json.push(json!({
+        if !has_bounds {
+            for &pi in &portals {
+                if let Some(&(pmin, pmax)) = portal_bounds.get(pi as usize) {
+                    has_bounds = true;
+                    for k in 0..3 {
+                        bmin[k] = bmin[k].min(pmin[k]);
+                        bmax[k] = bmax[k].max(pmax[k]);
+                    }
+                }
+            }
+        }
+        let bg_sound = usize::try_from(c.i16(4)).ok().and_then(|i| bg_pal.get(i).cloned()).flatten();
+        let senv = usize::try_from(c.i16(6)).ok().and_then(|i| env_pal.get(i).cloned()).flatten();
+        let wx = usize::try_from(c.i16(8)).ok().and_then(|i| wx_pal.get(i).cloned()).flatten();
+        let mut cj = json!({
+            "index": ci,
+            "bsp_index": bsp_idx,
             "sky": c.i16(0),
             "fog": c.i16(2),
             "portals": portals,
             "subclusters": subs.count,
-        }));
+            "background_sound": bg_sound,
+            "sound_environment": senv,
+            "weather": wx,
+        });
+        if has_bounds {
+            cj["bounds_min"] = json!(bmin);
+            cj["bounds_max"] = json!(bmax);
+        }
+        clusters_json.push(cj);
     }
 
     let mut visibility: Vec<Vec<usize>> = Vec::new();
@@ -295,12 +413,14 @@ fn build_clusters_json(
 
     let stem = format!("bsp_{bsp_idx}");
     json!({
+        "bsp_index": bsp_idx,
         "bsp": stem,
         "gltf": format!("{stem}.gltf"),
         "sky_count": sky_paths.len(),
         "skies": sky_paths,
         "cluster_count": clusters_blk.count,
         "clusters": clusters_json,
+        "portals": portals_json,
         "surface_count": surface_cluster.len(),
         "surface_cluster": surface_cluster,
         "multi_cluster_surfaces": multi_cluster_surfaces,
@@ -933,7 +1053,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 let fog = build_fog_json(&cache.map, sbsp, indoor_fog_val.take());
                 write_json(&dir.join("fog.json"), &fog)?;
             }
-            let clusters_doc = build_clusters_json(bsp_idx, sbsp, &sky_paths, &staged_bsp.prim_surfaces);
+            let clusters_doc = build_clusters_json(&cache.map, bsp_idx, sbsp, &sky_paths, &staged_bsp.prim_surfaces);
             write_json(&dir.join("bsp").join(format!("clusters_{bsp_idx}.json")), &clusters_doc)?;
         }
     }
@@ -946,6 +1066,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         kind: &'static str,
         tag_class: &'static str,
         asset: String,
+        object_name: Option<String>,
+        device: Option<(i16, i16, Option<String>, Option<String>, u32)>,
         obj_datum: u32,
         mod_datum: Option<u32>,
         antr_datum: Option<u32>,
@@ -954,8 +1076,30 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         pos: [f32; 3],
         rot: [f32; 3],
     }
-    let placed_objs: Vec<PlacedObj> = {
+    let (scnr_object_names, scnr_device_groups, placed_objs): (Vec<Value>, Vec<Value>, Vec<PlacedObj>) = {
         let (_, scnr) = cache.map.scenario()?;
+        let obj_names: Vec<Value> = scnr
+            .block(0x204, 0x24)
+            .iter()
+            .map(|o| {
+                json!({
+                    "name": o.slice(0x00, 32).map(cstr_lossy).unwrap_or_default(),
+                    "object_type": o.i16(0x20),
+                    "placement_index": o.i16(0x22),
+                })
+            })
+            .collect();
+        let dev_groups: Vec<Value> = scnr
+            .block(0x288, 0x34)
+            .iter()
+            .map(|g| {
+                json!({
+                    "name": g.slice(0x00, 32).map(cstr_lossy).unwrap_or_default(),
+                    "initial_value": clean_f(g.f32(0x20)),
+                    "flags": g.u32(0x24),
+                })
+            })
+            .collect();
         let antr_g = Group::new(b"antr");
         let mut out = Vec::new();
         for (inst_off, pal_off, stride, kind, tc) in [
@@ -986,10 +1130,38 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             for inst in scnr.block(inst_off, stride).iter() {
                 let Ok(idx) = usize::try_from(inst.i16(0x00)) else { continue };
                 let Some(Some((name, obj_d, mod_d, antr_d, origin_offset, change_colors))) = pal.get(idx).cloned() else { continue };
+                let name_idx = inst.i16(0x02);
+                let object_name = usize::try_from(name_idx)
+                    .ok()
+                    .and_then(|i| obj_names.get(i))
+                    .and_then(|v| v["name"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let device = if matches!(tc, "mach" | "ctrl" | "lifi") {
+                    let pg = inst.i16(0x30);
+                    let posg = inst.i16(0x32);
+                    let pg_name = usize::try_from(pg)
+                        .ok()
+                        .and_then(|i| dev_groups.get(i))
+                        .and_then(|v| v["name"].as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let posg_name = usize::try_from(posg)
+                        .ok()
+                        .and_then(|i| dev_groups.get(i))
+                        .and_then(|v| v["name"].as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    Some((pg, posg, pg_name, posg_name, inst.u32(0x34)))
+                } else {
+                    None
+                };
                 out.push(PlacedObj {
                     kind,
                     tag_class: tc,
                     asset: name,
+                    object_name,
+                    device,
                     obj_datum: obj_d,
                     mod_datum: mod_d,
                     antr_datum: antr_d,
@@ -1000,7 +1172,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 });
             }
         }
-        out
+        (obj_names, dev_groups, out)
     };
     for obj in placed_objs {
         let model_rel = if obj.kind != "sound_scenery" {
@@ -1062,6 +1234,19 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             "scale": 1.0,
             "game_types": ["AllGames"],
         });
+        if let Some(ref oname) = obj.object_name {
+            entry["object_name"] = json!(oname);
+        }
+        if let Some((pg, posg, ref pg_name, ref posg_name, dflags)) = obj.device {
+            let mut h1d = json!({
+                "power_group": pg,
+                "position_group": posg,
+                "device_flags": dflags,
+            });
+            if let Some(s) = pg_name { h1d["power_group_name"] = json!(s); }
+            if let Some(s) = posg_name { h1d["position_group_name"] = json!(s); }
+            entry["h1_device"] = h1d;
+        }
         if let Some(ag) = antr_info {
             entry["animation_graph"] = ag;
         }
@@ -1090,8 +1275,9 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     // player starts (`+0x354`, `0x34`), netgame flags (`+0x378`, `0x94`),
     // netgame equipment (`+0x384`, `0x90`), object names (`+0x204`, `0x24`),
     // device groups (`+0x288`, `0x34`), starting profiles (`+0x348`, `0x68`),
-    // trigger volumes (`+0x360`, `0x60`), and `starting_equipment.json`.
-    let (vehicles, player_starts, netgame_flags, netgame_equipment, starting_eq_doc, object_names, device_groups, starting_profiles, trigger_volumes) = {
+    // `starting_profiles` (`+0x348`, `0x68`), `trigger_volumes` (`+0x360`, `0x60`),
+    // `bsp_switch_trigger_volumes` (`+0x39C`, `0x08`), and `starting_equipment.json`.
+    let (vehicles, player_starts, netgame_flags, netgame_equipment, starting_eq_doc, starting_profiles, trigger_volumes, bsp_switches) = {
         let (_, scnr) = cache.map.scenario()?;
         let antr_g = Group::new(b"antr");
 
@@ -1238,30 +1424,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             })
             .collect();
 
-        // `object_names` (`scnr + 0x204`, stride `0x24`), `device_groups` (`scnr + 0x288`,
-        // stride `0x34`), and `trigger_volumes` (`scnr + 0x360`, stride `0x60`).
-        let object_names: Vec<Value> = scnr
-            .block(0x204, 0x24)
-            .iter()
-            .map(|o| {
-                json!({
-                    "name": o.slice(0x00, 32).map(cstr_lossy).unwrap_or_default(),
-                    "object_type": o.i16(0x20),
-                    "placement_index": o.i16(0x22),
-                })
-            })
-            .collect();
-        let device_groups: Vec<Value> = scnr
-            .block(0x288, 0x34)
-            .iter()
-            .map(|g| {
-                json!({
-                    "name": g.slice(0x00, 32).map(cstr_lossy).unwrap_or_default(),
-                    "initial_value": clean_f(g.f32(0x20)),
-                    "flags": g.u32(0x24),
-                })
-            })
-            .collect();
+        // `trigger_volumes` (`scnr + 0x360`, stride `0x60`).
         let trigger_volumes: Vec<Value> = scnr
             .block(0x360, 0x60)
             .iter()
@@ -1277,12 +1440,22 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             })
             .collect();
 
+        // `bsp_switch_trigger_volumes` (`scnr + 0x39C`, stride `0x08`:
+        // `trigger_volume i16 +0x00`, `source_bsp i16 +0x02`, `dest_bsp i16 +0x04`).
+        let bsp_switches: Vec<(i16, i16, i16)> = scnr
+            .block(0x39C, 0x08)
+            .iter()
+            .map(|s| (s.i16(0x00), s.i16(0x02), s.i16(0x04)))
+            .collect();
+
         let mut se_doc = build_starting_equipment_json(&cache.map, scnr);
         if !starting_profiles.is_empty() {
             se_doc["starting_profiles"] = json!(starting_profiles);
         }
-        (vehs, ps, nf, ne, se_doc, object_names, device_groups, starting_profiles, trigger_volumes)
+        (vehs, ps, nf, ne, se_doc, starting_profiles, trigger_volumes, bsp_switches)
     };
+    let object_names = scnr_object_names;
+    let device_groups = scnr_device_groups;
 
     if !vehicles.is_empty() {
         *summary.placements.entry("vehicle".into()).or_insert(0) += vehicles.len();
@@ -1454,7 +1627,12 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 })
             })
             .collect();
-        Some((sets, 0usize, Vec::new()))
+        let seams = crate::ir::legacy::build_bsp_switch_seams(
+            &bsp_switches,
+            &trigger_volumes,
+            manifest_bsps.len(),
+        );
+        Some((sets, 0usize, seams))
     } else {
         None
     };
@@ -1610,6 +1788,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(clusters["cluster_count"].as_u64(), Some(30));
+        assert!(clusters["clusters"][0]["bounds_min"].as_array().unwrap().len() == 3);
+        assert!(clusters["clusters"][0]["bounds_max"].as_array().unwrap().len() == 3);
+        assert_eq!(clusters["portals"].as_array().unwrap().len(), 74);
+        assert!(clusters["portals"][0]["bounds_min"].as_array().unwrap().len() == 3);
         let c_prims = clusters["primitives"].as_array().unwrap();
         let g_prims = bsp_gltf["meshes"][0]["primitives"].as_array().unwrap();
         assert_eq!(c_prims.len(), g_prims.len());

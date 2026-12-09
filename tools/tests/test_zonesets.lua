@@ -149,6 +149,7 @@ local initZone = ZoneSets.init(level, {
 eq(initZone, 0, "init activates initial_zone_set 0")
 listEq(ZoneSets.state().activeBsps, { 0, 1 }, "initial active BSPs")
 listEq(loaded, { 0, 1 }, "init loads BSPs 0 and 1")
+listEq(unloaded, { 2 }, "init unloads inactive BSP 2")
 eq(#zoneChanges, 1, "init emits onZoneChange")
 
 -- Tick outside seam -> no transition.
@@ -163,7 +164,7 @@ eq(ZoneSets.state().activeZone, 1, "state activeZone updated to 1")
 listEq(ZoneSets.state().activeBsps, { 1, 2 }, "state activeBsps updated to {1, 2}")
 eq(ZoneSets.state().transitions, 1, "transition count is 1")
 eq(loaded[3], 2, "BSP 2 loaded")
-eq(unloaded[1], 0, "BSP 0 unloaded")
+eq(unloaded[2], 0, "BSP 0 unloaded")
 
 -- Jitter inside hysteresis -> stays in zone 1.
 playerPos = { X = 1000.0 + 7.8 * WU, Y = -500.0, Z = 100.0 + WU }
@@ -207,8 +208,90 @@ eq(foundCm.name, "cm_seam", "bounds_min_cm preferred in findSeam")
 local trCm = assert(ZoneSets.evaluateTransition(0, { 3048.0, 0.0, 0.0 }, cmGraph, { 0, 0, 0 }))
 eq(trCm.to_zone, 1, "bounds_min_cm preferred in evaluateTransition")
 
--- Cleanup unloads remaining active BSPs and resets state.
+-- Verify real FindAllOf("StaticMeshActor") + StaticMeshComponent.StaticMesh:GetFullName()
+-- visibility path (no setBspVisible mock), initial hiding of inactive BSPs, multi-mesh
+-- per BSP (`decor_meshes`), MJDecor actor-name fallback, and cleanup hiding.
+local function makeFakeActor(actorFull, meshFull)
+    local hidden = false
+    local act = {
+        hidden = hidden,
+        IsValid = function() return true end,
+        GetFullName = function() return actorFull end,
+        SetActorHiddenInGame = function(self, flag)
+            self.hidden = flag == true
+        end,
+    }
+    if meshFull then
+        act.StaticMeshComponent = {
+            IsValid = function() return true end,
+            StaticMesh = {
+                IsValid = function() return true end,
+                GetFullName = function() return meshFull end,
+            },
+        }
+    end
+    return act
+end
+
+local fakeActors = {
+    -- UE auto-generated actor name where only StaticMesh carries SM_b40_bsp0.
+    makeFakeActor(
+        "StaticMeshActor /Game/Levels/b40.b40:PersistentLevel.StaticMeshActor_1001",
+        "StaticMesh /Game/MJOLNIR/Levels/b40/SM_b40_bsp0.SM_b40_bsp0"
+    ),
+    -- Multi-mesh BSP 1: opaque static mesh + secondary water mesh via MJDecor actor fallback.
+    makeFakeActor(
+        "StaticMeshActor /Game/Levels/b40.b40:PersistentLevel.StaticMeshActor_1002",
+        "StaticMesh /Game/MJOLNIR/Levels/b40/SM_b40_bsp1.SM_b40_bsp1"
+    ),
+    makeFakeActor(
+        "StaticMeshActor /Game/Levels/b40.b40:PersistentLevel.MJDecor_b40_water_1",
+        nil
+    ),
+    -- Must NOT collide with "SM_b40_bsp1" substring prefix.
+    makeFakeActor(
+        "StaticMeshActor /Game/Levels/b40.b40:PersistentLevel.StaticMeshActor_1010",
+        "StaticMesh /Game/MJOLNIR/Levels/b40/SM_b40_bsp10.SM_b40_bsp10"
+    ),
+}
+local prevFindAllOf = _G.FindAllOf
+_G.FindAllOf = function(cls)
+    if cls == "StaticMeshActor" then return fakeActors end
+    return {}
+end
+
+local decorGraph = {
+    units = "ue_cm",
+    bsps = {
+        { index = 0, decor_mesh = "SM_b40_bsp0", decor_meshes = { "SM_b40_bsp0" } },
+        { index = 1, decor_mesh = "SM_b40_bsp1", decor_meshes = { "SM_b40_bsp1", "b40_water_1" } },
+    },
+    zone_sets = {
+        { index = 0, name = "default", bsp_mask = 1, bsp_indices = { 0 } },
+        { index = 1, name = "bsp_1", bsp_mask = 2, bsp_indices = { 1 } },
+    },
+    initial_zone_set = 0,
+    seams = {},
+}
+local okInitDecor = ZoneSets.init({ zone_sets = decorGraph }, { Log = function() end })
+eq(okInitDecor, 0, "init decorGraph")
+eq(fakeActors[1].hidden, false, "initial BSP 0 shown at init")
+eq(fakeActors[2].hidden, true, "inactive BSP 1 primary mesh hidden at init")
+eq(fakeActors[3].hidden, true, "inactive BSP 1 secondary MJDecor mesh hidden at init")
+eq(fakeActors[4].hidden, false, "SM_b40_bsp10 unaffected by SM_b40_bsp1 target")
+
+eq(ZoneSets.activateBsp(1), true, "activateBsp(1) succeeds")
+listEq(ZoneSets.state().activeBsps, { 1 }, "activateBsp(1) sets activeBsps to {1}")
+eq(ZoneSets.activateBsp(99), false, "activateBsp(99) fails cleanly")
+eq(fakeActors[1].hidden, true, "BSP 0 hidden after switching to BSP 1")
+eq(fakeActors[2].hidden, false, "BSP 1 StaticMesh shown after switch")
+eq(fakeActors[3].hidden, false, "BSP 1 secondary MJDecor mesh shown after switch")
+
+-- Cleanup hides remaining active BSP actors and resets state.
 ZoneSets.cleanup()
+eq(fakeActors[2].hidden, true, "cleanup hides remaining active BSP 1 StaticMesh")
+eq(fakeActors[3].hidden, true, "cleanup hides remaining active BSP 1 secondary mesh")
+_G.FindAllOf = prevFindAllOf
 eq(ZoneSets.state().initialized, false, "cleanup resets initialized")
 eq(ZoneSets.state().activeZone, nil, "cleanup resets activeZone")
 listEq(ZoneSets.state().activeBsps, {}, "cleanup clears activeBsps")

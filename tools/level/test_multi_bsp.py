@@ -424,6 +424,82 @@ class MultiBspPipelineTests(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(bake_out2, "T_h4_lightmap_n0.png")))
             self.assertTrue(os.path.exists(os.path.join(bake_out2, "T_h4_lightmap_n1.png")))
 
+    def test_staged_zone_sets_seams_decor_linking_and_ai_encounters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "zone_sets.json"), "w", encoding="utf-8") as fh:
+                json.dump({
+                    "bsps": [
+                        {"index": 0, "tag_path": "levels\\b40\\b40_a", "world_bounds": {"min": [0, 0, 0], "max": [10, 10, 5]}},
+                        {"index": 1, "tag_path": "levels\\b40\\b40_b", "world_bounds": {"min": [10, 0, 0], "max": [20, 10, 5]}},
+                    ],
+                    "zone_sets": [
+                        {"index": 0, "name": "default", "bsp_mask": 1, "bsp_indices": [0]},
+                        {"index": 1, "name": "bsp_1", "bsp_mask": 2, "bsp_indices": [1]},
+                    ],
+                    "initial_zone_set": 0,
+                    "seams": [
+                        {
+                            "index": 0,
+                            "name": "switch_0_to_1",
+                            "trigger_volume": 0,
+                            "from_zone": 0,
+                            "to_zone": 1,
+                            "bsp_a": 0,
+                            "bsp_b": 1,
+                            "bounds_min": [9.0, -2.0, 0.0],
+                            "bounds_max": [11.0, 2.0, 3.0],
+                        }
+                    ],
+                }, fh)
+            decor = [
+                {"id": "b40_terrain_0", "mesh": "/Game/MJOLNIR/Levels/b40/SM_b40_bsp0.SM_b40_bsp0", "bsp_index": 0},
+                {"id": "b40_terrain_1", "mesh": "/Game/MJOLNIR/Levels/b40/SM_b40_bsp1.SM_b40_bsp1"},
+                {"id": "b40_terrain_1_water", "mesh": "/Game/MJOLNIR/Levels/b40/SM_b40_bsp1_water.SM_b40_bsp1_water", "bsp_index": 1},
+            ]
+            to_ue = lambda p: [round(p[0] * 304.8, 1), round(-p[1] * 304.8, 1), round(p[2] * 304.8, 1)]
+            yaw_ue = lambda r: round(-np.degrees(r[0]), 1)
+
+            zs = gen_ce_level.staged_zone_sets(tmp, to_ue, decor=decor)
+            self.assertIsNotNone(zs)
+            self.assertEqual(zs["bsps"][0]["decor_mesh"], "SM_b40_bsp0")
+            self.assertEqual(zs["bsps"][0]["decor_meshes"], ["SM_b40_bsp0", "b40_terrain_0"])
+            self.assertEqual(zs["bsps"][1]["decor_mesh"], "SM_b40_bsp1")
+            self.assertEqual(zs["bsps"][1]["decor_meshes"], [
+                "SM_b40_bsp1", "b40_terrain_1", "SM_b40_bsp1_water", "b40_terrain_1_water"
+            ])
+            seam = zs["seams"][0]
+            self.assertEqual(seam["from_zone"], 0)
+            self.assertEqual(seam["to_zone"], 1)
+            self.assertEqual(seam["bounds_min_cm"], [2743.2, -609.6, 0.0])
+            self.assertEqual(seam["bounds_max_cm"], [3352.8, 609.6, 914.4])
+            self.assertEqual(seam["bounds_min_wu"], [9.0, -2.0, 0.0])
+
+            with open(os.path.join(tmp, "ai_squads.json"), "w", encoding="utf-8") as fh:
+                json.dump({
+                    "engine": "halo1",
+                    "map_name": "b40",
+                    "characters": [{"index": 0, "tag_path": "characters\\elite\\elite", "display_name": "elite"}],
+                    "squad_groups": [{"index": 0, "name": "grp0", "parent_index": -1, "initial_orders": 0}],
+                    "squads": [{"index": 0, "name": "sq0", "spawn_points": [[1.0, 2.0, 0.5]]}],
+                    "zones": [{
+                        "index": 0,
+                        "name": "enc0",
+                        "areas": [{"index": 0, "name": "a0", "center": [2.0, -1.0, 0.0], "radius": 3.0}],
+                        "firing_positions": [{"position": [4.0, 1.0, 0.0], "facing_rad": [np.pi / 2, 0.0]}],
+                    }],
+                    "objectives": [],
+                    "point_sets": [{"index": 0, "name": "ps0", "bsp_index": 0, "points": [[0.0, 1.0, 2.0]], "point_names": ["p0"]}],
+                }, fh)
+            ai_out = gen_ce_level.staged_ai_encounters(tmp, to_ue, yaw_ue)
+            self.assertIsNotNone(ai_out)
+            self.assertEqual(ai_out["units"], "ue_cm")
+            self.assertEqual(ai_out["squads"][0]["spawn_points"], [[304.8, -609.6, 152.4]])
+            self.assertEqual(ai_out["zones"][0]["areas"][0]["center"], [609.6, 304.8, 0.0])
+            self.assertAlmostEqual(ai_out["zones"][0]["areas"][0]["radius_cm"], 914.4, places=1)
+            self.assertEqual(ai_out["zones"][0]["firing_positions"][0]["position"], [1219.2, -304.8, 0.0])
+            self.assertEqual(ai_out["zones"][0]["firing_positions"][0]["yaw_deg"], -90.0)
+            self.assertEqual(ai_out["point_sets"][0]["points"], [[0.0, -304.8, 609.6]])
+
 
 if __name__ == "__main__":
     unittest.main()
