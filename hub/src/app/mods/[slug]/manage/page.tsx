@@ -251,17 +251,17 @@ export default function ManagePage({ params }: { params: Promise<{ slug: string 
                         onClick={() => makeCover(m.id)}
                         aria-label={`Make ${m.alt_text} the cover`}
                         title="Make this the cover shown in the game and launcher"
-                        className="absolute top-1.5 right-10 sm:right-8 p-2 sm:p-1 rounded bg-background/80 text-text-dim hover:text-accent-blue sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100 transition-opacity"
+                        className="absolute top-1.5 right-12 [@media(hover:hover)]:right-8 p-2.5 [@media(hover:hover)]:p-1 rounded bg-background/80 text-text-dim hover:text-accent-blue [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus:opacity-100 transition-opacity"
                       >
                         <Star className="w-3.5 h-3.5" />
                       </button>
                     )
                   )}
-                  {/* Kept visible on touch, where there is no hover to reveal it. */}
+                  {/* Revealed on hover only where there is a hover; a touch screen always shows it. */}
                   <button
                     onClick={() => deleteShot(m.id)}
                     aria-label={`Delete ${m.alt_text}`}
-                    className="absolute top-1.5 right-1.5 p-2 sm:p-1 rounded bg-background/80 text-text-dim hover:text-red-400 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100 transition-opacity"
+                    className="absolute top-1.5 right-1.5 p-2.5 [@media(hover:hover)]:p-1 rounded bg-background/80 text-text-dim hover:text-red-400 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus:opacity-100 transition-opacity"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>

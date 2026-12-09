@@ -138,6 +138,10 @@ function ChatLog({
                     >
                       {l.display_name || l.name}
                     </span>
+                    {/* The in-game name, where there is no hover to show it. */}
+                    {l.display_name && l.display_name !== l.name && (
+                      <span className="text-text-dim [@media(hover:hover)]:hidden"> ({l.name})</span>
+                    )}
                     <span className="text-text-dim">: </span>
                     <span className="text-foreground whitespace-pre-wrap">{l.text}</span>
                   </span>

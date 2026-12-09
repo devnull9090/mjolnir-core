@@ -142,7 +142,7 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
             <button
               type="button"
               onClick={() => setWriting(true)}
-              className="text-[11px] text-[var(--mj-text-dim)] hover:text-[var(--mj-text)] cursor-pointer"
+              className="text-[11px] text-[var(--mj-text-dim)] hover:text-[var(--mj-text)] cursor-pointer [@media(pointer:coarse)]:min-h-9"
             >
               Write a review →
             </button>
@@ -152,7 +152,7 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
         <button
           type="button"
           onClick={signIn}
-          className="text-[11px] text-[var(--mj-gold)] hover:underline cursor-pointer"
+          className="text-[11px] text-[var(--mj-gold)] hover:underline cursor-pointer [@media(pointer:coarse)]:min-h-9"
         >
           Sign in to rate this mod
         </button>

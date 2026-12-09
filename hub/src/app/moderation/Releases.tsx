@@ -15,7 +15,7 @@ import Link from "next/link";
 import { AlertTriangle, Check, X } from "lucide-react";
 
 import type { HubClient, QueuedRelease } from "@mjolnir/hub-kit";
-import { formatBytes } from "@mjolnir/hub-kit";
+import { Explain, formatBytes } from "@mjolnir/hub-kit";
 
 const STATES = ["pending", "approved", "rejected"] as const;
 type State = (typeof STATES)[number];
@@ -30,12 +30,9 @@ function when(sqlite: string): string {
 function BanksChip({ banks }: { banks: string[] | null }) {
   if (banks === null) {
     return (
-      <span
-        title="Scanned before the hub kept this, so it may or may not have banks"
-        className={`${CHIP} bg-yellow-500/15 text-yellow-400`}
-      >
-        Banks not recorded
-      </span>
+      <Explain tip="Scanned before the hub kept this, so it may or may not have banks">
+        <span className={`${CHIP} bg-yellow-500/15 text-yellow-400`}>Banks not recorded</span>
+      </Explain>
     );
   }
   if (banks.length === 0) return <span className="text-xs text-text-dim">No banks</span>;

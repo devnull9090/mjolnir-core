@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { BenchReport, BenchSummaryRow, BenchTimes, HubClient } from "@mjolnir/hub-kit";
+import { Explain } from "@mjolnir/hub-kit";
 
 const QUALITY = ["Low", "Medium", "High", "Epic", "Cinematic"];
 
@@ -122,7 +123,7 @@ export function Benches({ client, onError }: { client: HubClient; onError: (mess
       <p className="text-xs text-text-dim mb-4">
         Sent with /bench in match chat: the map with and without its foliage, at the player&apos;s held camera.
         A frame is as slow as the slowest of the game thread, the render thread (draw) and the GPU; taking
-        foliage away helps only the one it lands on. Hover a run&apos;s savings for each condition&apos;s split.
+        foliage away helps only the one it lands on. Hover or tap a run&apos;s savings for each condition&apos;s split.
       </p>
 
       {summary === null ? (
@@ -191,14 +192,18 @@ export function Benches({ client, onError }: { client: HubClient; onError: (mess
                 <th className={TH}>Drawn at</th>
                 <th className={TH}>Foliage</th>
                 <th className={`${TH} text-right`}>Frame rate</th>
-                <th className={TH} title="stat unit: game thread (with its wait for the GPU) / render thread / GPU, ms">
-                  Game / draw / GPU (ms)
+                <th className={TH}>
+                  <Explain tip="stat unit: game thread (with its wait for the GPU) / render thread / GPU, ms">
+                    Game / draw / GPU (ms)
+                  </Explain>
                 </th>
-                <th className={`${TH} text-right`} title="Frame time saved without the foliage, its shadows, its wind">
-                  Foliage / shadows / wind (ms)
+                <th className={`${TH} text-right`}>
+                  <Explain tip="Frame time saved without the foliage, its shadows, its wind">
+                    Foliage / shadows / wind (ms)
+                  </Explain>
                 </th>
-                <th className={TH} title="The held camera: position in metres, yaw">
-                  View
+                <th className={TH}>
+                  <Explain tip="The held camera: position in metres, yaw">View</Explain>
                 </th>
               </tr>
             </thead>
@@ -208,8 +213,8 @@ export function Benches({ client, onError }: { client: HubClient; onError: (mess
                   <td className={`${TD} text-text-dim whitespace-nowrap`}>{when(b.created_at)}</td>
                   <td className={`${TD} text-text-muted`}>{b.user.name}</td>
                   <td className={`${TD} text-foreground`}>{b.map_code}</td>
-                  <td className={`${TD} text-text-muted`} title={b.cpu ?? undefined}>
-                    {b.gpu_name ?? "Unknown GPU"}
+                  <td className={`${TD} text-text-muted`}>
+                    {b.cpu ? <Explain tip={b.cpu}>{b.gpu_name ?? "Unknown GPU"}</Explain> : (b.gpu_name ?? "Unknown GPU")}
                   </td>
                   <td className={`${TD} text-text-muted whitespace-nowrap`}>
                     {b.viewport_w && b.viewport_h ? `${b.viewport_w}×${b.viewport_h}` : "?"}
@@ -219,13 +224,19 @@ export function Benches({ client, onError }: { client: HubClient; onError: (mess
                   <td className={`${TD} text-text-muted`}>{quality(b.sg.Foliage)}</td>
                   <td className={`${TD} text-right text-foreground font-semibold`}>{fps(b.base_ms)} fps</td>
                   <td className={`${TD} text-text-muted whitespace-nowrap`}>{split(b.base_times)}</td>
-                  <td className={`${TD} text-right text-text-muted whitespace-nowrap`} title={splitDeltas(b)}>
-                    {b.kind === "foliage"
-                      ? `${saved(b, "no foliage")} / ${saved(b, "no foliage shadows")} / ${saved(b, "no foliage wind")}`
-                      : b.label}
+                  <td className={`${TD} text-right text-text-muted whitespace-nowrap`}>
+                    {(() => {
+                      const text =
+                        b.kind === "foliage"
+                          ? `${saved(b, "no foliage")} / ${saved(b, "no foliage shadows")} / ${saved(b, "no foliage wind")}`
+                          : b.label;
+                      const tip = splitDeltas(b);
+                      return tip ? <Explain tip={tip}>{text}</Explain> : text;
+                    })()}
                   </td>
                   <td className={`${TD} text-text-dim whitespace-nowrap`} title={b.view ? `pitch ${Math.round(b.view.pitch)}°` : undefined}>
                     {where(b)}
+                    {b.view && <span className="[@media(hover:hover)]:hidden">, pitch {Math.round(b.view.pitch)}°</span>}
                   </td>
                 </tr>
               ))}

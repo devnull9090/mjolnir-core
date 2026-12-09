@@ -11,7 +11,7 @@ import type { ReactNode } from "react";
 
 import type { Release } from "../types";
 import { formatBytes, shortHash, timeAgo } from "./format";
-import { Badge } from "./primitives";
+import { Badge, Explain } from "./primitives";
 
 export function ReleaseList({
   releases,
@@ -39,25 +39,21 @@ export function ReleaseList({
               {r.channel !== "stable" && <Badge tone="amber">{r.channel}</Badge>}
               {highlight === r.version && <Badge tone="green">installed</Badge>}
               {r.signature && (
-                <Badge tone="blue" title="Carries an Ed25519 signature over its hash.">
-                  signed
-                </Badge>
+                <Explain tip="Carries an Ed25519 signature over its hash.">
+                  <Badge tone="blue">signed</Badge>
+                </Explain>
               )}
               {r.signer_fingerprint &&
                 (r.signer_key_revoked ? (
-                  <Badge
-                    tone="amber"
-                    title="Author-signed, but the signing key has since been revoked."
-                  >
-                    key revoked
-                  </Badge>
+                  <Explain tip="Author-signed, but the signing key has since been revoked.">
+                    <Badge tone="amber">key revoked</Badge>
+                  </Explain>
                 ) : (
-                  <Badge
-                    tone="green"
-                    title={`Author-signed: the archive contents verified against key ${r.signer_fingerprint.slice(0, 16)}… at publish.`}
+                  <Explain
+                    tip={`Author-signed: the archive contents verified against key ${r.signer_fingerprint.slice(0, 16)}… at publish.`}
                   >
-                    author-signed
-                  </Badge>
+                    <Badge tone="green">author-signed</Badge>
+                  </Explain>
                 ))}
             </div>
             {action?.(r)}
@@ -67,11 +63,10 @@ export function ReleaseList({
             {r.published_by_username && <> · published by {r.published_by_username}</>}
           </div>
           {r.sha256 && (
-            <div
-              className="mt-1 font-mono text-[10px] text-[var(--mj-text-dim)] truncate"
-              title={`sha256: ${r.sha256}`}
-            >
-              sha256 {shortHash(r.sha256)}
+            <div className="mt-1 font-mono text-[10px] text-[var(--mj-text-dim)]">
+              <Explain tip={`sha256: ${r.sha256}`} className="[@media(pointer:coarse)]:min-h-8">
+                sha256 {shortHash(r.sha256)}
+              </Explain>
             </div>
           )}
           {r.changelog_md && (

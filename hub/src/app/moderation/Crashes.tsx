@@ -126,7 +126,13 @@ export function Crashes({ client, onError }: { client: HubClient; onError: (mess
                       >
                         {s.crash_type}
                       </span>
-                      <span title={s.build_version}>{shortBuild(s.build_version)}</span>
+                      <span title={s.build_version} className="break-all">
+                        {shortBuild(s.build_version)}
+                        {/* The whole build, where there is no hover to show it. */}
+                        {shortBuild(s.build_version) !== s.build_version && (
+                          <span className="[@media(hover:hover)]:hidden"> ({s.build_version})</span>
+                        )}
+                      </span>
                       <span>
                         {s.reports} report{s.reports === 1 ? "" : "s"} · {s.players} player{s.players === 1 ? "" : "s"}
                       </span>

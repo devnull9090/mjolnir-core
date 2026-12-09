@@ -98,6 +98,16 @@ html {
   }
 }
 
+/* A link or button that stands on its own line of a page (an arrow link, a
+   back link, a chip) gets a finger-sized height on a touch screen. Links
+   set inside a sentence are `align-middle` or plain inline, and keep the
+   line's height. */
+@media (pointer: coarse) {
+  main :is(a, button).inline-flex:not(.align-middle) {
+    min-height: 36px;
+  }
+}
+
 /* One keyboard focus ring for the whole site. Pointer clicks never show it.
    In the base layer so a utility (`focus-visible:outline-none`, an offset)
    still wins; the outline follows each element's own corner radius. */
