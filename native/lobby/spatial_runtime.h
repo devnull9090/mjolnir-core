@@ -220,7 +220,8 @@ __declspec(dllexport) int mjolnir_spatial_set(void *L) {
         find_hs_evaluate("spatial kills disabled");
     }
     for (int i = 0; i < spatial_scratch.ceil_count; i++) {
-        if (spatial_scratch.ceils[i].kind == SPATIAL_CEIL_PUSH) {
+        if (spatial_scratch.ceils[i].kind == SPATIAL_CEIL_PUSH
+            || spatial_scratch.ceils[i].kind == SPATIAL_CEIL_SLIP) {
             lifts_find_setter();
             break;
         }

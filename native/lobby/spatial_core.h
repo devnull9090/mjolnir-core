@@ -23,6 +23,7 @@
 #define SPATIAL_MAX_VOLUMES 256
 #define SPATIAL_MAX_SOFT_CEILINGS 64
 #define SPATIAL_MAX_PLANES 4096
+#define SPATIAL_MAX_CEIL_TRIS 2048
 #define SPATIAL_MAX_ZONES 32
 #define SPATIAL_MAX_SEAMS 128
 #define SPATIAL_MAX_CLUSTERS 512
@@ -42,7 +43,8 @@ enum {
     SPATIAL_VOL_SAFE = 2,
     SPATIAL_VOL_SOFT_KILL = 4,
     SPATIAL_VOL_KILL_ENABLED = 8,
-    SPATIAL_VOL_TRIGGER = 16
+    SPATIAL_VOL_TRIGGER = 16,
+    SPATIAL_VOL_SAFE_BOUNDARY = 32
 };
 
 enum {
@@ -53,7 +55,8 @@ enum {
 
 enum {
     SPATIAL_CEIL_PUSH = 0,
-    SPATIAL_CEIL_KILL = 1
+    SPATIAL_CEIL_KILL = 1,
+    SPATIAL_CEIL_SLIP = 2
 };
 
 enum {
@@ -83,6 +86,8 @@ typedef struct {
     uint8_t kind;
     uint16_t first_plane;
     uint16_t plane_count;
+    uint16_t first_tri;
+    uint16_t tri_count;
     char name[SPATIAL_NAME_LEN];
 } spatial_ceiling;
 
@@ -124,8 +129,10 @@ typedef struct {
     float floor_z;
     uint8_t has_init_zone;
     int32_t init_zone;
+    uint8_t has_safe_boundary;
     int vol_count;
     int ceil_count;
+    int ceil_tri_count;
     int zone_count;
     int seam_count;
     int cluster_count;
@@ -138,6 +145,7 @@ typedef struct {
     spatial_cluster clusters[SPATIAL_MAX_CLUSTERS];
     spatial_wpoly wpolys[SPATIAL_MAX_WPOLYS];
     float planes[SPATIAL_MAX_PLANES][4];
+    float ceil_tris[SPATIAL_MAX_CEIL_TRIS][13];
 } spatial_world;
 
 typedef struct {
@@ -170,6 +178,7 @@ typedef struct {
     uint8_t weather_masked;
     uint8_t has_wpoly;
     int32_t wpoly_idx;
+    uint16_t local_soft_rem_ds;
     uint32_t generation;
     int32_t last_tick;
     int event_count;
@@ -356,6 +365,7 @@ static inline int spatial_parse(char *text, spatial_world *out) {
             if (planes_due == 0) plane_mode = 0;
         } else {
             if (planes_due) return line_no;
+            if (strcmp(kw, "tri") != 0 && strcmp(kw, "ceiling") != 0) cur_ceil = NULL;
             if (!strcmp(kw, "end")) {
                 char *rest = NULL;
                 if (spatial_split_head(args, t, 0, 0, &rest) != 0) return line_no;
@@ -421,16 +431,27 @@ static inline int spatial_parse(char *text, spatial_world *out) {
                 char *name = NULL;
                 if (spatial_split_head(args, t, 2, 1, &name) != 2) return line_no;
                 int32_t kind = 0, pcount = 0;
-                if (!spatial_parse_i32(t[0], &kind, 0, 1) || !spatial_parse_i32(t[1], &pcount, 1, SPATIAL_MAX_PLANES))
+                if (!spatial_parse_i32(t[0], &kind, 0, 2) || !spatial_parse_i32(t[1], &pcount, 0, SPATIAL_MAX_PLANES))
                     return line_no;
                 if (out->plane_count + pcount > SPATIAL_MAX_PLANES) return line_no;
                 cur_ceil = &out->ceils[out->ceil_count++];
                 cur_ceil->kind = (uint8_t)kind;
                 cur_ceil->first_plane = (uint16_t)out->plane_count;
                 cur_ceil->plane_count = 0;
+                cur_ceil->first_tri = (uint16_t)out->ceil_tri_count;
+                cur_ceil->tri_count = 0;
                 spatial_copy_name(name, cur_ceil->name, sizeof cur_ceil->name);
                 planes_due = pcount;
-                plane_mode = 1;
+                plane_mode = pcount > 0 ? 1 : 0;
+            } else if (!strcmp(kw, "tri")) {
+                if (!cur_ceil || out->ceil_tri_count >= SPATIAL_MAX_CEIL_TRIS) return line_no;
+                if (spatial_split_head(args, t, 13, 0, NULL) != 13) return line_no;
+                float *tr = out->ceil_tris[out->ceil_tri_count];
+                for (int k = 0; k < 13; k++) {
+                    if (!spatial_parse_f32(t[k], &tr[k], -SPATIAL_FAR, SPATIAL_FAR)) return line_no;
+                }
+                out->ceil_tri_count++;
+                cur_ceil->tri_count++;
             } else if (!strcmp(kw, "wpoly")) {
                 if (out->wpoly_count >= SPATIAL_MAX_WPOLYS) return line_no;
                 if (spatial_split_head(args, t, 10, 0, NULL) != 10) return line_no;
@@ -467,6 +488,10 @@ static inline int spatial_parse(char *text, spatial_world *out) {
                     || !spatial_parse_i32(t[2], &shape, 0, 2))
                     return line_no;
                 v->flags = (uint8_t)flags;
+                if (v->flags & SPATIAL_VOL_SAFE_BOUNDARY) {
+                    v->flags |= SPATIAL_VOL_SAFE;
+                    out->has_safe_boundary = 1;
+                }
                 v->shape = (uint8_t)shape;
                 for (int k = 0; k < 3; k++) {
                     if (!spatial_parse_f32(t[3 + k], &v->pos[k], -SPATIAL_FAR, SPATIAL_FAR)) return line_no;
@@ -522,13 +547,132 @@ static inline int spatial_inside_volume(const float pos[3], const spatial_volume
     return 0;
 }
 
+static inline float spatial_point_tri_dist_sq(const float p[3], const float a[3], const float b[3],
+                                               const float c[3]) {
+    float ab[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    float ac[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    float ap[3] = {p[0] - a[0], p[1] - a[1], p[2] - a[2]};
+    float d1 = ab[0] * ap[0] + ab[1] * ap[1] + ab[2] * ap[2];
+    float d2 = ac[0] * ap[0] + ac[1] * ap[1] + ac[2] * ap[2];
+    float q[3];
+    if (d1 <= 0.0f && d2 <= 0.0f) {
+        q[0] = a[0];
+        q[1] = a[1];
+        q[2] = a[2];
+    } else {
+        float bp[3] = {p[0] - b[0], p[1] - b[1], p[2] - b[2]};
+        float d3 = ab[0] * bp[0] + ab[1] * bp[1] + ab[2] * bp[2];
+        float d4 = ac[0] * bp[0] + ac[1] * bp[1] + ac[2] * bp[2];
+        if (d3 >= 0.0f && d4 <= d3) {
+            q[0] = b[0];
+            q[1] = b[1];
+            q[2] = b[2];
+        } else {
+            float vc = d1 * d4 - d3 * d2;
+            if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f && (d1 - d3) > 0.0f) {
+                float v = d1 / (d1 - d3);
+                q[0] = a[0] + v * ab[0];
+                q[1] = a[1] + v * ab[1];
+                q[2] = a[2] + v * ab[2];
+            } else {
+                float cp[3] = {p[0] - c[0], p[1] - c[1], p[2] - c[2]};
+                float d5 = ab[0] * cp[0] + ab[1] * cp[1] + ab[2] * cp[2];
+                float d6 = ac[0] * cp[0] + ac[1] * cp[1] + ac[2] * cp[2];
+                if (d6 >= 0.0f && d5 <= d6) {
+                    q[0] = c[0];
+                    q[1] = c[1];
+                    q[2] = c[2];
+                } else {
+                    float vb = d5 * d2 - d1 * d6;
+                    if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f && (d2 - d6) > 0.0f) {
+                        float w = d2 / (d2 - d6);
+                        q[0] = a[0] + w * ac[0];
+                        q[1] = a[1] + w * ac[1];
+                        q[2] = a[2] + w * ac[2];
+                    } else {
+                        float va = d3 * d6 - d5 * d4;
+                        float edge = (d4 - d3) + (d5 - d6);
+                        if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f && edge > 0.0f) {
+                            float w = (d4 - d3) / edge;
+                            q[0] = b[0] + w * (c[0] - b[0]);
+                            q[1] = b[1] + w * (c[1] - b[1]);
+                            q[2] = b[2] + w * (c[2] - b[2]);
+                        } else {
+                            float denom = 1.0f / (va + vb + vc);
+                            float v = vb * denom;
+                            float w = vc * denom;
+                            q[0] = a[0] + ab[0] * v + ac[0] * w;
+                            q[1] = a[1] + ab[1] * v + ac[1] * w;
+                            q[2] = a[2] + ab[2] * v + ac[2] * w;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2];
+    return dx * dx + dy * dy + dz * dz;
+}
+
+static inline void spatial_soft_ceiling_normal(const float *n_in, uint8_t kind, float out[3]) {
+    float nx = n_in[0], ny = n_in[1], nz = n_in[2];
+    if (kind == SPATIAL_CEIL_SLIP) {
+        float gx = nz * nx, gy = nz * ny, gz = nz * nz - 1.0f;
+        float glen = sqrtf(gx * gx + gy * gy + gz * gz);
+        if (glen > 1e-3f) {
+            float bx = 0.65f * nx + 0.35f * (gx / glen);
+            float by = 0.65f * ny + 0.35f * (gy / glen);
+            float bz = 0.65f * nz + 0.35f * (gz / glen);
+            float blen = sqrtf(bx * bx + by * by + bz * bz);
+            if (blen > 1e-4f) {
+                nx = bx / blen;
+                ny = by / blen;
+                nz = bz / blen;
+            }
+        }
+    }
+    out[0] = nx;
+    out[1] = ny;
+    out[2] = nz;
+}
+
 static inline int spatial_check_soft_ceilings(const float pos[3], const spatial_world *w, float normal_out[3],
                                               float *pen_out, int *kind_out, int *ceil_idx_out) {
     float rx = pos[0] - w->origin[0];
     float ry = pos[1] - w->origin[1];
     float rz = pos[2] - w->origin[2];
+    float rvec[3] = {rx, ry, rz};
     for (int i = 0; i < w->ceil_count; i++) {
         const spatial_ceiling *c = &w->ceils[i];
+        if (c->tri_count > 0) {
+            int has_best = 0;
+            float best_dist = 0.0f;
+            const float *best_tri = NULL;
+            for (uint16_t k = 0; k < c->tri_count; k++) {
+                const float *tr = w->ceil_tris[c->first_tri + k];
+                const float *n = &tr[9];
+                float sd = n[0] * rx + n[1] * ry + n[2] * rz - tr[12];
+                if (sd > 0.0f || sd < -300.0f) continue;
+                float q[3] = {rvec[0] - n[0] * sd, rvec[1] - n[1] * sd, rvec[2] - n[2] * sd};
+                if (spatial_point_tri_dist_sq(q, &tr[0], &tr[3], &tr[6]) > 3600.0f) continue;
+                if (!has_best || sd > best_dist) {
+                    has_best = 1;
+                    best_dist = sd;
+                    best_tri = tr;
+                }
+            }
+            if (has_best && best_tri) {
+                float push = -best_dist + 2.0f;
+                if (push > 150.0f) push = 150.0f;
+                if (push < 0.0f) push = 0.0f;
+                if (normal_out) spatial_soft_ceiling_normal(&best_tri[9], c->kind, normal_out);
+                if (pen_out) *pen_out = push;
+                if (kind_out) *kind_out = c->kind;
+                if (ceil_idx_out) *ceil_idx_out = i;
+                return 1;
+            }
+            continue;
+        }
         if (!c->plane_count) continue;
         int blocked = 1, has_best = 0;
         float best_dist = 0.0f;
@@ -550,11 +694,7 @@ static inline int spatial_check_soft_ceilings(const float pos[3], const spatial_
             float push = -best_dist + 2.0f;
             if (push > 150.0f) push = 150.0f;
             if (push < 0.0f) push = 0.0f;
-            if (normal_out) {
-                normal_out[0] = best_plane[0];
-                normal_out[1] = best_plane[1];
-                normal_out[2] = best_plane[2];
-            }
+            if (normal_out) spatial_soft_ceiling_normal(best_plane, c->kind, normal_out);
             if (pen_out) *pen_out = push;
             if (kind_out) *kind_out = c->kind;
             if (ceil_idx_out) *ceil_idx_out = i;
@@ -790,19 +930,21 @@ static inline void spatial_step(const spatial_world *w, const roster_snapshot *r
             }
         }
 
-        if (is_host) {
-            if (w->has_floor && s->at[2] < w->floor_z) {
-                kill = 1;
-            } else if (!inside_safe) {
-                for (int v = 0; v < w->vol_count; v++) {
-                    const spatial_volume *vol = &w->vols[v];
-                    if ((vol->flags & SPATIAL_VOL_KILL) && (vol->flags & SPATIAL_VOL_KILL_ENABLED)
-                        && spatial_inside_volume(s->at, vol, w->origin)) {
-                        kill = 1;
-                        soft = (vol->flags & SPATIAL_VOL_SOFT_KILL) != 0;
-                        break;
-                    }
+        if (w->has_floor && s->at[2] < w->floor_z) {
+            kill = 1;
+        } else if (!inside_safe) {
+            for (int v = 0; v < w->vol_count; v++) {
+                const spatial_volume *vol = &w->vols[v];
+                if ((vol->flags & SPATIAL_VOL_KILL) && (vol->flags & SPATIAL_VOL_KILL_ENABLED)
+                    && spatial_inside_volume(s->at, vol, w->origin)) {
+                    kill = 1;
+                    soft = (vol->flags & SPATIAL_VOL_SOFT_KILL) != 0;
+                    break;
                 }
+            }
+            if (!kill && w->has_safe_boundary) {
+                kill = 1;
+                soft = 1;
             }
         }
 
@@ -811,7 +953,7 @@ static inline void spatial_step(const spatial_world *w, const roster_snapshot *r
             float cpen = 0.0f;
             int ckind = SPATIAL_CEIL_PUSH;
             if (spatial_check_soft_ceilings(s->at, w, cnorm, &cpen, &ckind, NULL)) {
-                if (ckind == SPATIAL_CEIL_PUSH) {
+                if (ckind == SPATIAL_CEIL_PUSH || ckind == SPATIAL_CEIL_SLIP) {
                     if (!(s->flags & ROSTER_SEATED) && cpen > 0.0f) {
                         actions->push_mask |= (uint16_t)(1u << (unsigned)idx);
                         actions->push_normal[idx][0] = cnorm[0];
@@ -819,36 +961,35 @@ static inline void spatial_step(const spatial_world *w, const roster_snapshot *r
                         actions->push_normal[idx][2] = cnorm[2];
                         actions->push_pen[idx] = cpen;
                     }
-                } else if (is_host && !kill && !inside_safe) {
+                } else if (!kill && !inside_safe) {
                     kill = 1;
                     soft = 1;
                 }
             }
         }
 
-        if (is_host) {
-            if (!kill) {
+        if (!kill) {
+            ss->has_soft = 0;
+        } else if (soft) {
+            if (!ss->has_soft || tick < ss->soft_since_tick) {
+                ss->has_soft = 1;
+                ss->soft_since_tick = tick;
+            } else if (is_host && (int64_t)(tick - ss->soft_since_tick) >= soft_ticks
+                       && (!ss->has_killed || tick < ss->killed_at_tick
+                           || (int64_t)(tick - ss->killed_at_tick) >= retry_ticks)) {
+                ss->has_killed = 1;
+                ss->killed_at_tick = tick;
                 ss->has_soft = 0;
-            } else if (soft) {
-                if (!ss->has_soft || tick < ss->soft_since_tick) {
-                    ss->has_soft = 1;
-                    ss->soft_since_tick = tick;
-                } else if ((int64_t)(tick - ss->soft_since_tick) >= soft_ticks
-                           && (!ss->has_killed || tick < ss->killed_at_tick
-                               || (int64_t)(tick - ss->killed_at_tick) >= retry_ticks)) {
-                    ss->has_killed = 1;
-                    ss->killed_at_tick = tick;
-                    ss->has_soft = 0;
-                    actions->kill_mask |= (uint16_t)(1u << (unsigned)idx);
-                }
-            } else {
-                ss->has_soft = 0;
-                if (!ss->has_killed || tick < ss->killed_at_tick
-                    || (int64_t)(tick - ss->killed_at_tick) >= retry_ticks) {
-                    ss->has_killed = 1;
-                    ss->killed_at_tick = tick;
-                    actions->kill_mask |= (uint16_t)(1u << (unsigned)idx);
-                }
+                actions->kill_mask |= (uint16_t)(1u << (unsigned)idx);
+            }
+        } else {
+            ss->has_soft = 0;
+            if (is_host
+                && (!ss->has_killed || tick < ss->killed_at_tick
+                    || (int64_t)(tick - ss->killed_at_tick) >= retry_ticks)) {
+                ss->has_killed = 1;
+                ss->killed_at_tick = tick;
+                actions->kill_mask |= (uint16_t)(1u << (unsigned)idx);
             }
         }
     }
@@ -880,6 +1021,22 @@ static inline void spatial_step(const spatial_world *w, const roster_snapshot *r
     }
 
     if (!focus_seat) focus_seat = fallback_seat;
+    uint16_t rem_ds = 0;
+    if (focus_seat && focus_seat->index >= 0 && focus_seat->index < ROSTER_SEATS) {
+        const spatial_seat_state *fss = &st->seats[focus_seat->index];
+        if (fss->has_soft) {
+            int64_t elapsed = (int64_t)tick - (int64_t)fss->soft_since_tick;
+            int64_t rem_ticks = elapsed < 0 ? soft_ticks : (soft_ticks - elapsed);
+            if (rem_ticks < 0) rem_ticks = 0;
+            int64_t ds = (rem_ticks * 10 + rate - 1) / rate;
+            if (ds > 65535) ds = 65535;
+            rem_ds = (uint16_t)ds;
+        }
+    }
+    if (rem_ds != st->local_soft_rem_ds) {
+        st->local_soft_rem_ds = rem_ds;
+        st->generation++;
+    }
     if (focus_seat) {
         if (w->seam_count > 0) spatial_evaluate_seams(w, focus_seat->at, st);
         if (w->cluster_count > 0 || w->wpoly_count > 0) {
@@ -903,7 +1060,7 @@ static inline void spatial_step(const spatial_world *w, const roster_snapshot *r
     }
 }
 
-/* Packs `<I2 I2 I4 i4 B B i4 I4 i4 i4 B i4 I2 I2` (39 bytes) + 16*u32 handles
+/* Packs `<I2 I2 I4 i4 I2 i4 I4 i4 i4 B i4 I2 I2` (39 bytes) + 16*u32 handles
    + events (`<I2 B B I4`) + nonempty volume masks (`<I2 I2`). Returns bytes written. */
 static inline size_t spatial_pack(const spatial_world *w, const spatial_state *st, unsigned char *buf, size_t cap) {
     if (!w || !st || cap < SPATIAL_PACKED_HEADER + ROSTER_SEATS * 4) return 0;
@@ -932,8 +1089,7 @@ static inline size_t spatial_pack(const spatial_world *w, const spatial_state *s
     p = roster_put16(p, flags);
     p = roster_put32(p, st->generation);
     p = roster_put32(p, (uint32_t)st->last_tick);
-    *p++ = 0;
-    *p++ = 0;
+    p = roster_put16(p, st->local_soft_rem_ds);
     p = roster_put32(p, (uint32_t)st->active_zone);
     p = roster_put32(p, st->active_bsp_mask);
     p = roster_put32(p, (uint32_t)st->cluster_idx);

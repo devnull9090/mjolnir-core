@@ -14,7 +14,7 @@ local NativeSpatial = {}
 NativeSpatial.VERSION = 1
 NativeSpatial.HEADER_BYTES = 39
 NativeSpatial.SEATS = 16
-NativeSpatial.HEADER_FORM = "<I2I2I4i4BBi4I4i4i4Bi4I2I2"
+NativeSpatial.HEADER_FORM = "<I2I2I4i4I2i4I4i4i4Bi4I2I2"
 NativeSpatial.EVENT_FORM = "<I2BBI4"
 NativeSpatial.OCC_FORM = "<I2I2"
 NativeSpatial.U32_FORM = "<I4"
@@ -28,6 +28,7 @@ local VOL_SAFE = 2
 local VOL_SOFT_KILL = 4
 local VOL_KILL_ENABLED = 8
 local VOL_TRIGGER = 16
+local VOL_SAFE_BOUNDARY = 32
 
 local function finite(n)
     return type(n) == "number" and n == n and n > -math.huge and n < math.huge
@@ -266,10 +267,11 @@ function NativeSpatial.serialize(level, scenarioCode, killFloorFn, activeZone)
         local folded = foldName(name)
         local flags = 0
         if v.is_kill == true then flags = flags + VOL_KILL end
-        if v.is_safe == true then flags = flags + VOL_SAFE end
+        if v.is_safe == true or v.safe_boundary == true then flags = flags + VOL_SAFE end
         if v.soft_kill == true then flags = flags + VOL_SOFT_KILL end
         if v.kill_enabled ~= false then flags = flags + VOL_KILL_ENABLED end
         if item.isTrigger then flags = flags + VOL_TRIGGER end
+        if v.safe_boundary == true then flags = flags + VOL_SAFE_BOUNDARY end
 
         local shape = v.shape or "box"
         local vx, vy, vz = vec3All(v.pos)
@@ -319,30 +321,68 @@ function NativeSpatial.serialize(level, scenarioCode, killFloorFn, activeZone)
         end
     end
 
-    -- Soft ceilings (shared plane budget SPATIAL_MAX_PLANES = 4096)
+    -- Soft ceilings (shared plane budget 4096 + triangle-soup budget 2048)
     local planesBudget = 4096
+    local trisBudget = 2048
     if type(level.soft_ceilings) == "table" then
         local cCount = 0
         for _, c in ipairs(level.soft_ceilings) do
-            if type(c) == "table" and type(c.planes) == "table" and #c.planes > 0
-                and cCount < 64 and planesBudget >= #c.planes then
-                local validPlanes = {}
-                for _, q in ipairs(c.planes) do
-                    if type(q) == "table" and finite(q[1]) and finite(q[2]) and finite(q[3]) and finite(q[4]) then
-                        validPlanes[#validPlanes + 1] = string.format("plane %.6g %.6g %.6g %.6g", q[1], q[2], q[3], q[4])
-                    else
-                        validPlanes = nil
-                        break
+            if type(c) == "table" and cCount < 64 then
+                local kname = tostring(c.kind or "")
+                local kind = (kname == "soft_kill") and 1 or ((kname == "slip_surface") and 2 or 0)
+                local cname = cleanName(c.name)
+                local rawTris = type(c.triangles) == "table" and c.triangles or nil
+                local hasTris = rawTris ~= nil and #rawTris > 0
+                local emitted = false
+                if hasTris and trisBudget >= #rawTris then
+                    local validTris = {}
+                    for _, tr in ipairs(rawTris) do
+                        local ok = type(tr) == "table" and #tr >= 13
+                        if ok then
+                            for k = 1, 13 do
+                                if not finite(tr[k]) then
+                                    ok = false
+                                    break
+                                end
+                            end
+                        end
+                        if ok then
+                            validTris[#validTris + 1] = string.format(
+                                "tri %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g",
+                                tr[1], tr[2], tr[3], tr[4], tr[5], tr[6],
+                                tr[7], tr[8], tr[9], tr[10], tr[11], tr[12], tr[13]
+                            )
+                        else
+                            validTris = nil
+                            break
+                        end
+                    end
+                    if validTris then
+                        lines[#lines + 1] = string.format("ceiling %d 0 %s", kind, cname)
+                        appendSortedKeys(lines, validTris)
+                        trisBudget = trisBudget - #validTris
+                        cCount = cCount + 1
+                        hasAny = true
+                        emitted = true
                     end
                 end
-                if validPlanes then
-                    local kind = (tostring(c.kind or "") == "soft_kill") and 1 or 0
-                    local cname = cleanName(c.name)
-                    lines[#lines + 1] = string.format("ceiling %d %d %s", kind, #validPlanes, cname)
-                    appendSortedKeys(lines, validPlanes)
-                    planesBudget = planesBudget - #validPlanes
-                    cCount = cCount + 1
-                    hasAny = true
+                if not hasTris and not emitted and type(c.planes) == "table" and #c.planes > 0 and planesBudget >= #c.planes then
+                    local validPlanes = {}
+                    for _, q in ipairs(c.planes) do
+                        if type(q) == "table" and finite(q[1]) and finite(q[2]) and finite(q[3]) and finite(q[4]) then
+                            validPlanes[#validPlanes + 1] = string.format("plane %.6g %.6g %.6g %.6g", q[1], q[2], q[3], q[4])
+                        else
+                            validPlanes = nil
+                            break
+                        end
+                    end
+                    if validPlanes then
+                        lines[#lines + 1] = string.format("ceiling %d %d %s", kind, #validPlanes, cname)
+                        appendSortedKeys(lines, validPlanes)
+                        planesBudget = planesBudget - #validPlanes
+                        cCount = cCount + 1
+                        hasAny = true
+                    end
                 end
             end
         end
@@ -422,7 +462,7 @@ function NativeSpatial.decode(packed)
     if type(packed) ~= "string" or #packed < NativeSpatial.HEADER_BYTES + NativeSpatial.SEATS * 4 then
         return nil, "truncated spatial payload"
     end
-    local ver, flags, gen, tick, _, _, activeZone, activeBspMask, clusterIdx, clusterBsp,
+    local ver, flags, gen, tick, softRemDs, activeZone, activeBspMask, clusterIdx, clusterBsp,
         weatherMasked, wpolyIdx, evCount, occCount, pos = unpack(NativeSpatial.HEADER_FORM, packed)
     if ver ~= NativeSpatial.VERSION then
         return nil, "spatial version mismatch: " .. tostring(ver)
@@ -464,6 +504,7 @@ function NativeSpatial.decode(packed)
         weatherMasked = bit(flags, 8) or (weatherMasked ~= 0),
         hasWpoly = bit(flags, 16),
         wpolyIdx = wpolyIdx,
+        softKillRemaining = (softRemDs and softRemDs > 0) and (softRemDs / 10.0) or nil,
         seatUnits = seatUnits,
         events = events,
         occBySlot = occBySlot,
@@ -713,6 +754,7 @@ function NativeSpatial.new(dllDir, loadlib, log)
             clusterBsp = (d.hasCluster and d.hasClusterBsp) and d.clusterBsp or nil,
             weatherMasked = d.weatherMasked,
             wpoly = (d.hasWpoly and st.wpolyMeta[d.wpolyIdx]) or nil,
+            softKillRemaining = d.softKillRemaining,
         }
     end
 

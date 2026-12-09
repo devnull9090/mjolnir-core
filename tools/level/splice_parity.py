@@ -1,10 +1,10 @@
-"""Splice H1/H2 runtime parity data non-destructively into converted/remastered level.json files.
+"""Splice H1/H2/H3/Reach/H4/H2A runtime parity data non-destructively into converted/remastered level.json files.
 
 Usage:
   Single map:
     python tools/level/splice_parity.py --level path/to/level.json --staging path/to/stage_dir [--out out.json] [--overwrite] [--bake-pulses]
 
-  Batch installed maps against local MCC H1/H2 .map caches:
+  Batch installed maps against local MCC .map caches:
     python tools/level/splice_parity.py --batch-installed <MJOLNIRMaps_dir> --stage-root <scratch_dir> --mjolnir <mjolnir.exe>
 """
 import argparse
@@ -29,6 +29,7 @@ PARITY_KEYS = (
     "trigger_volumes",
     "soft_ceilings",
     "cluster_graph",
+    "lifts",
     "niagara_fx",
     "zone_sets",
     "cinematics",
@@ -86,6 +87,71 @@ H2_CODE_MAP = {
     "WLK": "warlock.map",
     "WTR": "waterworks.map",
     "ZAN": "zanzibar.map",
+}
+
+H3_CODE_MAP = {
+    "ARM": "armory.map",
+    "BLK": "lockout.map",
+    "CIT": "fortress.map",
+    "CST": "construct.map",
+    "CYB": "cyberdyne.map",
+    "DSC": "descent.map",
+    "EDG": "s3d_edge.map",
+    "EPI": "salvation.map",
+    "FND": "warehouse.map",
+    "GRD": "guardian.map",
+    "HGD": "deadlock.map",
+    "ICE": "s3d_turf.map",
+    "ISO": "isolation.map",
+    "LRS": "zanzibar.map",
+    "NRW": "chill.map",
+    "ORB": "spacecamp.map",
+    "PIT": "cyberdyne.map",
+    "RVW": "riverworld.map",
+    "SBX": "sandbox.map",
+    "SHR": "shrine.map",
+    "SNW": "snowbound.map",
+    "STD": "bunkerworld.map",
+    "VAL": "riverworld.map",
+    "WTF": "s3d_waterfall.map",
+}
+
+REACH_CODE_MAP = {
+    "ANC": "dlc_slayer.map",
+    "BDW": "50_panopticon.map",
+    "BNY": "70_boneyard.map",
+    "BRK": "cex_headlong.map",
+    "CND": "condemned.map",
+    "CTD": "45_launch_station.map",
+    "FRG": "forge_halo.map",
+    "PWR": "30_settlement.map",
+    "RFL": "52_ivory_tower.map",
+    "SPI": "35_island.map",
+    "SWD": "20_sword_slayer.map",
+    "TMP": "dlc_medium.map",
+    "ZLT": "45_aftship.map",
+}
+
+H4_CODE_MAP = {
+    "ADR": "ca_port.map",
+    "BSN": "ca_basin.map",
+    "CMP": "ca_gore_valley.map",
+    "EXL": "ca_blood_crash.map",
+    "HVN": "ca_tower.map",
+    "LGB": "ca_deadlycrossing.map",
+    "RAG": "ca_basin.map",
+    "SLC": "ca_highrise.map",
+    "VTX": "ca_redoubt.map",
+}
+
+H2A_CODE_MAP = {
+    "BLD": "ca_coagulation.map",
+    "LCK": "ca_lockout.map",
+    "RMN": "ca_relic.map",
+    "SHR": "ca_sanctuary.map",
+    "STN": "ca_zanzibar.map",
+    "WRL": "ca_warlock.map",
+    "ZNT": "ca_ascension.map",
 }
 
 
@@ -184,14 +250,30 @@ def verify_spawn_alignment_wu(level, placement, delta):
     return round(dists[len(dists) // 2], 4)
 
 
-def _build_weapon_resolver(is_h2):
-    tag_path = gen_ce_level.H2_TAG_MAP if is_h2 else gen_ce_level.TAG_MAP
+def _build_weapon_resolver(game_or_is_h2):
+    if isinstance(game_or_is_h2, bool):
+        tag_path = gen_ce_level.H2_TAG_MAP if game_or_is_h2 else gen_ce_level.TAG_MAP
+    else:
+        g = str(game_or_is_h2 or "").lower()
+        tag_path = {
+            "halo2": gen_ce_level.H2_TAG_MAP,
+            "halo2_mcc": gen_ce_level.H2_TAG_MAP,
+            "halo3": gen_ce_level.H3_TAG_MAP,
+            "halo3_mcc": gen_ce_level.H3_TAG_MAP,
+            "haloreach": gen_ce_level.REACH_TAG_MAP,
+            "haloreach_mcc": gen_ce_level.REACH_TAG_MAP,
+            "halo4": gen_ce_level.H4_TAG_MAP,
+            "halo4_mcc": gen_ce_level.H4_TAG_MAP,
+            "halo2a": gen_ce_level.H3_TAG_MAP,
+            "halo2a_mcc": gen_ce_level.H3_TAG_MAP,
+        }.get(g, gen_ce_level.TAG_MAP)
     tag_map = _read_json(tag_path) or {}
     palette = _read_json(gen_ce_level.PALETTE_MAP) or {}
     pal_weaps = set(palette.get("weapons") or [])
 
     def resolve(section, asset):
-        cands = (tag_map.get(section) or {}).get(asset)
+        key = gen_ce_level.norm(str(asset or ""))
+        cands = (tag_map.get(section) or {}).get(key)
         if cands is None:
             return None
         if isinstance(cands, dict):
@@ -252,18 +334,24 @@ def splice_parity(
         yaw = rot[0] if isinstance(rot, (list, tuple)) else rot
         return round(-math.degrees(float(yaw)), 1)
 
-    is_h2 = str(level.get("game") or "").lower() in ("halo2", "halo2_mcc") or bool(placement.get("rotation_convention"))
-    resolve_fn, trait_weaps = _build_weapon_resolver(is_h2)
+    manifest = _read_json(os.path.join(staging_dir, "manifest.json")) or {}
+    game_key = str(level.get("game") or manifest.get("source") or "").lower()
+    is_h2_plus = game_key in (
+        "halo2", "halo2_mcc", "halo3", "halo3_mcc", "haloreach", "haloreach_mcc",
+        "halo4", "halo4_mcc", "halo2a", "halo2a_mcc",
+    ) or bool(placement.get("rotation_convention"))
+    resolve_fn, trait_weaps = _build_weapon_resolver(game_key if game_key else is_h2_plus)
 
-    profiles, _ = gen_ce_level.starting_profile_kits(placement, staging_dir, resolve_fn, trait_weaps, is_h2)
+    profiles, _ = gen_ce_level.starting_profile_kits(placement, staging_dir, resolve_fn, trait_weaps, is_h2_plus)
     candidates = {
         "kill_volumes": gen_ce_level.staged_kill_volumes(placement, to_ue),
         "trigger_volumes": gen_ce_level.staged_runtime_trigger_volumes(placement, to_ue),
         "soft_ceilings": gen_ce_level.staged_soft_ceilings(placement, to_ue),
         "cluster_graph": gen_ce_level.staged_cluster_graph(staging_dir, placement, to_ue),
+        "lifts": gen_ce_level.h2_lifts(placement, to_ue),
         "niagara_fx": gen_ce_level.staged_niagara_fx(placement, to_ue),
         "zone_sets": gen_ce_level.staged_zone_sets(staging_dir, to_ue, decor=level.get("decor")),
-        "cinematics": gen_ce_level.staged_cinematics(staging_dir),
+        "cinematics": gen_ce_level.staged_cinematics(staging_dir, delta=resolved_delta, to_ue=to_ue),
         "ai_encounters": gen_ce_level.staged_ai_encounters(staging_dir, to_ue, yaw_ue),
         "scenario_scripts": gen_ce_level.staged_scenario_scripts(staging_dir),
         "starting_profiles": profiles,
@@ -321,26 +409,43 @@ def splice_parity(
     }
 
 
-def resolve_mcc_map_path(code, level, h1_dir, h2_dir):
-    """Locate the matching MCC H1 or H2 `.map` cache file for an installed map code, if any."""
+def resolve_mcc_map_path(code, level, h1_dir, h2_dir, h3_dir=None, reach_dir=None, h4_dir=None, h2a_dir=None):
+    """Locate the matching MCC H1/H2/H3/Reach/H4/H2A `.map` cache file for an installed map code, if any."""
     code = code.upper()
-    game = str(level.get("game") or "").lower()
+    game = str(level.get("game") or "").lower().removesuffix("_mcc").removesuffix("_classic")
     name = str(level.get("name") or "").strip().lower()
 
-    if h2_dir and (code in H2_CODE_MAP or game in ("halo2", "halo2_mcc")):
-        fname = H2_CODE_MAP.get(code) or (f"{name}.map" if name else None)
+    def _probe(directory, code_map):
+        if not directory:
+            return None
+        fname = code_map.get(code) or (f"{name}.map" if name else None)
         if fname:
-            cand = os.path.join(h2_dir, fname)
+            cand = os.path.join(directory, fname)
             if os.path.isfile(cand):
                 return cand
+        return None
 
-    if h1_dir and (code in H1_CODE_MAP or game in ("", "none", "halo1", "haloce")):
-        fname = H1_CODE_MAP.get(code) or (f"{name}.map" if name else None)
-        if fname:
-            cand = os.path.join(h1_dir, fname)
-            if os.path.isfile(cand):
-                return cand
-
+    if game == "halo3":
+        return _probe(h3_dir, H3_CODE_MAP)
+    if game == "haloreach":
+        return _probe(reach_dir, REACH_CODE_MAP)
+    if game == "halo4":
+        return _probe(h4_dir, H4_CODE_MAP)
+    if game == "halo2a":
+        return _probe(h2a_dir, H2A_CODE_MAP)
+    if game == "halo2":
+        return _probe(h2_dir, H2_CODE_MAP)
+    if game in ("halo1", "haloce"):
+        return _probe(h1_dir, H1_CODE_MAP)
+    if game in ("", "none"):
+        if code in H2_CODE_MAP:
+            hit = _probe(h2_dir, H2_CODE_MAP)
+            if hit:
+                return hit
+        if code in H1_CODE_MAP:
+            hit = _probe(h1_dir, H1_CODE_MAP)
+            if hit:
+                return hit
     return None
 
 
@@ -356,7 +461,16 @@ def _run_batch(args):
         level = _read_json(lpath)
         if not isinstance(level, dict):
             continue
-        map_path = resolve_mcc_map_path(code, level, args.h1_maps, args.h2_maps)
+        map_path = resolve_mcc_map_path(
+            code,
+            level,
+            args.h1_maps,
+            args.h2_maps,
+            h3_dir=getattr(args, "h3_maps", None),
+            reach_dir=getattr(args, "reach_maps", None),
+            h4_dir=getattr(args, "h4_maps", None),
+            h2a_dir=getattr(args, "h2a_maps", None),
+        )
         did_change = False
 
         if map_path:
@@ -418,6 +532,10 @@ def main(argv=None):
     ap.add_argument("--mjolnir", default="mjolnir", help="Path to mjolnir executable.")
     ap.add_argument("--h1-maps", help="MCC Halo 1 maps directory.")
     ap.add_argument("--h2-maps", help="MCC Halo 2 maps directory.")
+    ap.add_argument("--h3-maps", help="MCC Halo 3 maps directory.")
+    ap.add_argument("--reach-maps", help="MCC Halo: Reach maps directory.")
+    ap.add_argument("--h4-maps", help="MCC Halo 4 maps directory.")
+    ap.add_argument("--h2a-maps", help="MCC Halo 2: Anniversary maps directory.")
     ap.add_argument("--restage", action="store_true", help="Force re-staging even if placement.json exists.")
 
     args = ap.parse_args(argv)

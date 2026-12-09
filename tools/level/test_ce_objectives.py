@@ -69,6 +69,10 @@ class Objectives(unittest.TestCase):
         whole, _ = co.objective_objects(twelve + [far], None)
         self.assertGreater(whole[0]["pos"][0], 1000)
         self.assertEqual(co.hill_flags_for("halo2"), None)
+        self.assertEqual(co.hill_flags_for("halo2a"), None)
+        self.assertEqual(co.hill_flags_for("halo3"), None)
+        self.assertEqual(co.hill_flags_for("haloreach"), None)
+        self.assertEqual(co.hill_flags_for("halo4"), None)
         self.assertEqual(co.hill_flags_for("halo1"), co.HILL_MAX_FLAGS)
         self.assertEqual(co.hill_flags_for(None), co.HILL_MAX_FLAGS)
 

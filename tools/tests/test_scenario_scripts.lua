@@ -164,4 +164,26 @@ eq(sentLines[#sentLines], "(object_create hog_1)", "object_create dispatched fro
 eq(drainCalls, 1, "drained native events")
 eq(volSnapCalls, 0, "skipped Triggers.snapshot when native spatial active")
 
+-- Gen3 H3/Reach/H4 actions: switch_zone_set -> ZoneSets.activate, device_set_position_immediate, ai_place
+local activatedZone
+ScenarioScripts.reset()
+local gen3Level = {
+    scenario_scripts = {
+        startup = {
+            { action = "switch_zone_set", zone = "zs_boneyard" },
+            { action = "device_set_position_immediate", target = "door_a", value = 1.0 },
+            { action = "ai_place", target = "sq_elites" },
+        },
+    },
+}
+local gen3Sent = {}
+local dispatched = ScenarioScripts.evaluate(gen3Level, {}, {
+    ZoneSets = { activate = function(z) activatedZone = z; return { load = {}, unload = {} } end },
+    Script = { send = function(lines) gen3Sent[#gen3Sent + 1] = lines[1]; return true end },
+}, {})
+eq(dispatched, 3, "dispatched all 3 Gen3 startup actions")
+eq(activatedZone, "zs_boneyard", "switch_zone_set routed through ZoneSets.activate")
+eq(gen3Sent[1], "(device_set_position_immediate door_a 1)", "device_set_position_immediate formatted cleanly")
+eq(gen3Sent[2], "(ai_place sq_elites)", "ai_place formatted cleanly")
+
 print("test_scenario_scripts: ok")

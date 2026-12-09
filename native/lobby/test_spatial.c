@@ -305,6 +305,7 @@ static void test_seams_clusters_and_pack(void) {
     assert(rd16(buf + 0) == SPATIAL_VERSION);
     assert(rd32(buf + 4) == st.generation);
     assert(rdi32(buf + 8) == 14);
+    assert(rd16(buf + 12) == 0);
     assert(rdi32(buf + 14) == 0);
     assert(rd32(buf + 18) == 0x1u);
     assert(rd16(buf + 35) == 1);
@@ -312,10 +313,81 @@ static void test_seams_clusters_and_pack(void) {
     assert(rd32(buf + SPATIAL_PACKED_HEADER) == 0xabcdu);
 }
 
+static void test_gen3_tris_slip_safe_boundary_and_rem_ds(void) {
+    static spatial_world w;
+    /* Triangle-soup soft_ceiling (horizontal roof z=500, n=(0,0,-1), d=-500) +
+       slanted slip_surface (x in [200..400], n=(0.707107, 0, 0.707107), d=282.8427) +
+       opt-in boundary safe_volume [0..100]^3 */
+    const char *doc =
+        "mjolnir-spatial 1\n"
+        "vol 0 34 0 0 0 0 1 0 0 0 1 0 0 0 1 100 100 100 Play Boundary\n"
+        "ceiling 0 0 Tri Roof\n"
+        "tri -100 -100 500 100 -100 500 0 100 500 0 0 -1 -500\n"
+        "ceiling 2 0 Steep Slip\n"
+        "tri 400 -100 0 400 100 0 200 0 200 0.707107 0 0.707107 282.8427\n"
+        "end\n";
+    parse_ok(doc, &w);
+    assert(w.has_safe_boundary == 1);
+    assert((w.vols[0].flags & SPATIAL_VOL_SAFE) != 0);
+    assert(w.ceil_count == 2 && w.ceil_tri_count == 2);
+    assert(w.ceils[0].tri_count == 1 && w.ceils[1].kind == SPATIAL_CEIL_SLIP);
+
+    static spatial_state st;
+    static spatial_actions act;
+    spatial_state_init(&w, &st);
+
+    /* Inside triangle-soup slab (z=510 -> sd=-10, within XY triangle): pushes along (0,0,-1) */
+    roster_snapshot r = make_roster(0, 0.0f, 10.0f, 510.0f, 1, 1, 1, 0, 0x101u);
+    spatial_step(&w, &r, 60, 0, &st, &act);
+    assert(act.push_mask == 1);
+    assert(fabsf(act.push_normal[0][2] + 1.0f) < 1e-4f);
+    assert(fabsf(act.push_pen[0] - 12.0f) < 1e-3f);
+
+    /* Outside XY triangle extent (> 60cm edge pad) does NOT trigger push */
+    r = make_roster(1, 500.0f, 500.0f, 510.0f, 1, 1, 1, 0, 0x101u);
+    spatial_step(&w, &r, 60, 0, &st, &act);
+    assert(act.push_mask == 0);
+
+    /* Slip surface at (290, 0, 100): n=(0.707,0,0.707), downhill tangent=(0.707,0,-0.707) -> blend nz < 0.55 */
+    r = make_roster(2, 290.0f, 0.0f, 100.0f, 1, 1, 1, 0, 0x101u);
+    spatial_step(&w, &r, 60, 1, &st, &act);
+    assert(act.push_mask == 1 && act.kill_mask == 0);
+    assert(act.push_normal[0][0] > 0.70f && act.push_normal[0][2] < 0.55f);
+
+    /* Safe boundary soft-kill countdown on client (!is_host) updates packed local_soft_rem_ds */
+    r = make_roster(100, 500.0f, 500.0f, 50.0f, 2, 1, 1, 0, 0x102u);
+    spatial_step(&w, &r, 60, 0, &st, &act);
+    assert(act.kill_mask == 0);
+    assert(st.local_soft_rem_ds == 100);
+    unsigned char buf[SPATIAL_PACKED_MAX];
+    size_t n = spatial_pack(&w, &st, buf, sizeof buf);
+    assert(n >= SPATIAL_PACKED_HEADER);
+    assert(rd16(buf + 12) == 100);
+
+    /* At +300 ticks (5.0s left) rem_ds == 50 */
+    r.tick = 400;
+    spatial_step(&w, &r, 60, 0, &st, &act);
+    assert(st.local_soft_rem_ds == 50);
+
+    /* Back inside safe boundary [0..100]^3 clears countdown to 0 */
+    r = make_roster(410, 50.0f, 50.0f, 50.0f, 2, 1, 1, 0, 0x102u);
+    spatial_step(&w, &r, 60, 1, &st, &act);
+    assert(st.local_soft_rem_ds == 0 && act.kill_mask == 0);
+
+    /* Outside safe boundary on host for 10s (600 ticks) kills */
+    r = make_roster(500, 500.0f, 500.0f, 50.0f, 2, 1, 1, 0, 0x102u);
+    spatial_step(&w, &r, 60, 1, &st, &act);
+    assert(act.kill_mask == 0);
+    r.tick = 1100;
+    spatial_step(&w, &r, 60, 1, &st, &act);
+    assert(act.kill_mask == 1);
+}
+
 int main(void) {
     test_parse_and_shapes();
     test_kills_soft_ceilings_and_events();
     test_seams_clusters_and_pack();
+    test_gen3_tris_slip_safe_boundary_and_rem_ds();
     printf("spatial_core: all tests passed\n");
     return 0;
 }

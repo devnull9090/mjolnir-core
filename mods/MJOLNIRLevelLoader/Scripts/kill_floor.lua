@@ -98,27 +98,30 @@ function KillFloor.insideVolume(pos, vol, origin)
     return false
 end
 
---- Whether `level` defines safe volumes and whether `pos` lies inside one.
+--- Whether `level` defines safe volumes (`is_safe` / `safe_boundary`) and whether `pos` lies inside one.
 function KillFloor.inSafeVolume(pos, level)
     local vols = type(level) == "table" and level.kill_volumes or nil
     if type(vols) ~= "table" or #vols == 0 then
-        return false, false
+        return false, false, false
     end
     local origin = type(level) == "table" and type(level.canvas) == "table" and level.canvas.origin or nil
-    local hasSafe, insideSafe = false, false
+    local hasSafe, insideSafe, hasBoundarySafe = false, false, false
     for _, v in ipairs(vols) do
-        if type(v) == "table" and v.is_safe then
+        if type(v) == "table" and (v.is_safe or v.safe_boundary) then
             hasSafe = true
+            if v.safe_boundary then
+                hasBoundarySafe = true
+            end
             if KillFloor.insideVolume(pos, v, origin) then
                 insideSafe = true
             end
         end
     end
-    return hasSafe, insideSafe
+    return hasSafe, insideSafe, hasBoundarySafe
 end
 
---- Whether a player position should be killed by either scalar `kill_floor`
---- or staged `kill_volumes` (`is_safe` arenas exempt overlapping `is_kill` and `soft_kill`).
+--- Whether a player position should be killed by either scalar `kill_floor`,
+--- staged `kill_volumes`, or leaving an opt-in `safe_boundary` (`safe_boundary = true`).
 --- Returns `kill, reason, isSoft`.
 function KillFloor.shouldKill(pos, code, level)
     local z = type(pos) == "table" and (pos.Z or pos[3]) or nil
@@ -131,21 +134,96 @@ function KillFloor.shouldKill(pos, code, level)
         return false, nil, false
     end
     local origin = type(level) == "table" and type(level.canvas) == "table" and level.canvas.origin or nil
-    local _, insideSafe = KillFloor.inSafeVolume(pos, level)
+    local _, insideSafe, hasBoundarySafe = KillFloor.inSafeVolume(pos, level)
     if insideSafe then
         return false, nil, false
     end
     for _, v in ipairs(vols) do
-        if type(v) == "table" and v.is_kill and KillFloor.insideVolume(pos, v, origin) then
+        if type(v) == "table" and v.is_kill and v.kill_enabled ~= false and KillFloor.insideVolume(pos, v, origin) then
             return true, "entered kill volume " .. tostring(v.name or ""), v.soft_kill == true
         end
+    end
+    if hasBoundarySafe then
+        return true, "outside safe zone", true
     end
     return false, nil, false
 end
 
---- Evaluate `level.soft_ceilings` against `pos` (UE cm). When every plane of a
---- ceiling entry satisfies Blam's real_plane3d blocked side (`n.p - d <= 0`),
---- returns `kind, name, pushVec` pushing along `+n` across the shallowest plane.
+local function pointTriDistSq(px, py, pz, tr)
+    local ax, ay, az = tr[1], tr[2], tr[3]
+    local bx, by, bz = tr[4], tr[5], tr[6]
+    local cx, cy, cz = tr[7], tr[8], tr[9]
+    local abx, aby, abz = bx - ax, by - ay, bz - az
+    local acx, acy, acz = cx - ax, cy - ay, cz - az
+    local apx, apy, apz = px - ax, py - ay, pz - az
+    local d1 = abx * apx + aby * apy + abz * apz
+    local d2 = acx * apx + acy * apy + acz * apz
+    local qx, qy, qz
+    if d1 <= 0 and d2 <= 0 then
+        qx, qy, qz = ax, ay, az
+    else
+        local bpx, bpy, bpz = px - bx, py - by, pz - bz
+        local d3 = abx * bpx + aby * bpy + abz * bpz
+        local d4 = acx * bpx + acy * bpy + acz * bpz
+        if d3 >= 0 and d4 <= d3 then
+            qx, qy, qz = bx, by, bz
+        else
+            local vc = d1 * d4 - d3 * d2
+            if vc <= 0 and d1 >= 0 and d3 <= 0 and (d1 - d3) > 0 then
+                local v = d1 / (d1 - d3)
+                qx, qy, qz = ax + v * abx, ay + v * aby, az + v * abz
+            else
+                local cpx, cpy, cpz = px - cx, py - cy, pz - cz
+                local d5 = abx * cpx + aby * cpy + abz * cpz
+                local d6 = acx * cpx + acy * cpy + acz * cpz
+                if d6 >= 0 and d5 <= d6 then
+                    qx, qy, qz = cx, cy, cz
+                else
+                    local vb = d5 * d2 - d1 * d6
+                    if vb <= 0 and d2 >= 0 and d6 <= 0 and (d2 - d6) > 0 then
+                        local w = d2 / (d2 - d6)
+                        qx, qy, qz = ax + w * acx, ay + w * acy, az + w * acz
+                    else
+                        local va = d3 * d6 - d5 * d4
+                        local edge = (d4 - d3) + (d5 - d6)
+                        if va <= 0 and (d4 - d3) >= 0 and (d5 - d6) >= 0 and edge > 0 then
+                            local w = (d4 - d3) / edge
+                            qx, qy, qz = bx + w * (cx - bx), by + w * (cy - by), bz + w * (cz - bz)
+                        else
+                            local denom = 1.0 / (va + vb + vc)
+                            local v = vb * denom
+                            local w = vc * denom
+                            qx, qy, qz = ax + abx * v + acx * w, ay + aby * v + acy * w, az + abz * v + acz * w
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local dx, dy, dz = px - qx, py - qy, pz - qz
+    return dx * dx + dy * dy + dz * dz
+end
+
+local function ceilingNormal(nx, ny, nz, kind)
+    if kind == "slip_surface" then
+        local gx, gy, gz = nz * nx, nz * ny, nz * nz - 1.0
+        local glen = math.sqrt(gx * gx + gy * gy + gz * gz)
+        if glen > 1e-3 then
+            local bx = 0.65 * nx + 0.35 * (gx / glen)
+            local by = 0.65 * ny + 0.35 * (gy / glen)
+            local bz = 0.65 * nz + 0.35 * (gz / glen)
+            local blen = math.sqrt(bx * bx + by * by + bz * bz)
+            if blen > 1e-4 then
+                return bx / blen, by / blen, bz / blen
+            end
+        end
+    end
+    return nx, ny, nz
+end
+
+--- Evaluate `level.soft_ceilings` against `pos` (UE cm). Supports triangle-soup
+--- barriers (`triangles`) as well as convex half-space `planes`.
+--- Returns `kind, name, pushVec` pushing along `+n` across the shallowest plane.
 function KillFloor.checkSoftCeilings(pos, level)
     local ceilings = type(level) == "table" and level.soft_ceilings or nil
     if type(pos) ~= "table" or type(ceilings) ~= "table" or #ceilings == 0 then
@@ -164,32 +242,53 @@ function KillFloor.checkSoftCeilings(pos, level)
     local rx, ry, rz = px - ox, py - oy, pz - oz
 
     for _, c in ipairs(ceilings) do
-        local planes = type(c) == "table" and c.planes or nil
-        if type(planes) == "table" and #planes > 0 then
-            local allBlocked, bestDist, bestPlane = true, nil, nil
-            for _, q in ipairs(planes) do
-                if type(q) == "table" and #q >= 4 then
-                    local sd = q[1] * rx + q[2] * ry + q[3] * rz - q[4]
-                    if sd > 0 then
+        local kind = tostring((type(c) == "table" and c.kind) or "soft_ceiling")
+        local tris = type(c) == "table" and c.triangles or nil
+        if type(tris) == "table" and #tris > 0 then
+            local bestDist, bestTri = nil, nil
+            for _, tr in ipairs(tris) do
+                if type(tr) == "table" and #tr >= 13 then
+                    local nx, ny, nz, d = tr[10], tr[11], tr[12], tr[13]
+                    local sd = nx * rx + ny * ry + nz * rz - d
+                    if sd <= 0.0 and sd >= -300.0 then
+                        local qx, qy, qz = rx - nx * sd, ry - ny * sd, rz - nz * sd
+                        if pointTriDistSq(qx, qy, qz, tr) <= 3600.0 then
+                            if not bestDist or sd > bestDist then
+                                bestDist, bestTri = sd, tr
+                            end
+                        end
+                    end
+                end
+            end
+            if bestTri then
+                local push = math.max(0.0, math.min(-bestDist + 2.0, 150.0))
+                local pnx, pny, pnz = ceilingNormal(bestTri[10], bestTri[11], bestTri[12], kind)
+                return kind, tostring(c.name or ""), { pnx * push, pny * push, pnz * push }
+            end
+        else
+            local planes = type(c) == "table" and c.planes or nil
+            if type(planes) == "table" and #planes > 0 then
+                local allBlocked, bestDist, bestPlane = true, nil, nil
+                for _, q in ipairs(planes) do
+                    if type(q) == "table" and #q >= 4 then
+                        local sd = q[1] * rx + q[2] * ry + q[3] * rz - q[4]
+                        if sd > 0 then
+                            allBlocked = false
+                            break
+                        end
+                        if not bestDist or sd > bestDist then
+                            bestDist, bestPlane = sd, q
+                        end
+                    else
                         allBlocked = false
                         break
                     end
-                    if not bestDist or sd > bestDist then
-                        bestDist, bestPlane = sd, q
-                    end
-                else
-                    allBlocked = false
-                    break
                 end
-            end
-            if allBlocked and bestPlane then
-                local kind = tostring(c.kind or "soft_ceiling")
-                local push = math.min(-bestDist + 2.0, 150.0)
-                return kind, tostring(c.name or ""), {
-                    bestPlane[1] * push,
-                    bestPlane[2] * push,
-                    bestPlane[3] * push,
-                }
+                if allBlocked and bestPlane then
+                    local push = math.max(0.0, math.min(-bestDist + 2.0, 150.0))
+                    local pnx, pny, pnz = ceilingNormal(bestPlane[1], bestPlane[2], bestPlane[3], kind)
+                    return kind, tostring(c.name or ""), { pnx * push, pny * push, pnz * push }
+                end
             end
         end
     end
@@ -279,7 +378,7 @@ function KillFloor.tick()
                 local kill, reason, isSoft = KillFloor.shouldKill(at, env.Current.scenario, env.Current.level)
                 local _, insideSafe = KillFloor.inSafeVolume(at, env.Current.level)
                 local scKind, scName, scPush = KillFloor.checkSoftCeilings(at, env.Current.level)
-                if scKind == "soft_ceiling" and scPush then
+                if (scKind == "soft_ceiling" or scKind == "slip_surface") and scPush then
                     pcall(function()
                         actor:K2_SetActorLocation({
                             X = at.X + scPush[1],

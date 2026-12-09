@@ -413,10 +413,13 @@ pub fn decompile_hsc(
         scripts_meta.push(json!({
             "name": s.name,
             "type": st,
+            "script_type": st,
             "return_type": ret,
             "param_count": s.params.len(),
             "is_global_stub": is_stub,
             "opcodes": ops_vec,
+            "opcodes_used": ops_vec,
+            "body_hsc": body,
         }));
     }
     (hsc, opcodes.into_iter().collect(), globals_meta, scripts_meta)
@@ -525,6 +528,7 @@ pub fn extract(cache: &Cache) -> Option<ScenarioScripts> {
         .collect();
 
     let scripts_json = json!({
+        "engine": "halo3_mcc",
         "map": cache.map.name,
         "script_count": scripts.len(),
         "map_script_count": map_script_count,
@@ -572,8 +576,11 @@ pub fn stage(cache: &Cache, placement: &mut Value, dir: &Path, notes: &mut Vec<S
     if !sc.hsc_source.is_empty() {
         let p = dir.join(&hsc_rel);
         std::fs::write(&p, &sc.hsc_source).map_err(|e| Error::Io(p, e))?;
+        let root_hsc = dir.join("translated.hsc");
+        std::fs::write(&root_hsc, &sc.hsc_source).map_err(|e| Error::Io(root_hsc, e))?;
     }
     write_json(&dir.join(&json_rel), &sc.scripts_json)?;
+    write_json(&dir.join("scripts.json"), &sc.scripts_json)?;
     let summary = json!({
         "hsc": if sc.hsc_source.is_empty() { Value::Null } else { json!(hsc_rel) },
         "metadata": json_rel,
@@ -675,5 +682,8 @@ mod tests {
         assert_eq!(ops, vec!["effect_new".to_string()]);
         assert_eq!(g_meta.len(), 1);
         assert_eq!(s_meta.len(), 3);
+        assert_eq!(s_meta[0]["script_type"], "static");
+        assert_eq!(s_meta[0]["opcodes_used"], json!(["effect_new"]));
+        assert!(s_meta[0]["body_hsc"].as_str().is_some_and(|b| b.contains("effect_new")));
     }
 }

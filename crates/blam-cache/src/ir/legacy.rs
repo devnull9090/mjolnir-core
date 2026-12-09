@@ -1528,7 +1528,15 @@ pub fn from_legacy_staging(dir: &Path) -> Result<StagedLevelIr, Error> {
         let translated_hsc_path = dir
             .join("translated.hsc")
             .exists()
-            .then(|| "translated.hsc".to_string());
+            .then(|| "translated.hsc".to_string())
+            .or_else(|| {
+                std::fs::read_dir(dir.join("scripts")).ok().and_then(|rd| {
+                    rd.flatten()
+                        .map(|e| e.path())
+                        .find(|p| p.extension().is_some_and(|x| x == "hsc"))
+                        .and_then(|p| p.file_name().map(|n| format!("scripts/{}", n.to_string_lossy())))
+                })
+            });
         Some(ScriptSummaryIr {
             source_engine,
             script_count,
@@ -1882,6 +1890,52 @@ pub(crate) fn build_zone_sets_and_world_bounds(
         wb
     } else {
         fallback_bounds
+    };
+
+    let seams = if seams.is_empty() && zs_bsps.len() > 1 {
+        let mut inferred = Vec::new();
+        for i in 0..zs_bsps.len() {
+            let Some((min_a, max_a)) = (
+                f64_arr3(&zs_bsps[i]["world_bounds"]["min"]),
+                f64_arr3(&zs_bsps[i]["world_bounds"]["max"]),
+            )
+                .into_option()
+            else {
+                continue;
+            };
+            for j in (i + 1)..zs_bsps.len() {
+                let Some((min_b, max_b)) = (
+                    f64_arr3(&zs_bsps[j]["world_bounds"]["min"]),
+                    f64_arr3(&zs_bsps[j]["world_bounds"]["max"]),
+                )
+                    .into_option()
+                else {
+                    continue;
+                };
+                let margin = 2.0f64;
+                let lo = [
+                    min_a[0].max(min_b[0]) - margin,
+                    min_a[1].max(min_b[1]) - margin,
+                    min_a[2].max(min_b[2]) - margin,
+                ];
+                let hi = [
+                    max_a[0].min(max_b[0]) + margin,
+                    max_a[1].min(max_b[1]) + margin,
+                    max_a[2].min(max_b[2]) + margin,
+                ];
+                if lo[0] <= hi[0] && lo[1] <= hi[1] && lo[2] <= hi[2] {
+                    inferred.push(serde_json::json!({
+                        "bsp_a": i,
+                        "bsp_b": j,
+                        "bounds_min": [lo[0] as f32, lo[1] as f32, lo[2] as f32],
+                        "bounds_max": [hi[0] as f32, hi[1] as f32, hi[2] as f32],
+                    }));
+                }
+            }
+        }
+        inferred
+    } else {
+        seams
     };
 
     let zone_sets_doc = serde_json::json!({

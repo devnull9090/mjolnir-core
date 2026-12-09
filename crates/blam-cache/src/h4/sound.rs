@@ -212,6 +212,7 @@ pub struct SoundSpec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LoopSpec {
     pub tag_path: String,
+    pub min_distance: f32,
     pub max_distance: f32,
     pub track_count: usize,
     pub tracks: Vec<String>,
@@ -350,6 +351,7 @@ pub fn inspect_lsnd(map: &CacheFile, lsnd_datum: u32) -> Option<LoopSpec> {
     }
     let off = entry.offset?;
     let max_distance = clean_f32(f32_at(&map.data, off + 0x20).unwrap_or(20.0), 20.0);
+    let min_distance = clean_f32(f32_at(&map.data, off + 0x1C).unwrap_or(0.0), 0.0).clamp(0.0, max_distance);
     let mut track_count = 0usize;
     let mut tracks = Vec::new();
     let mut seen_tracks = BTreeSet::new();
@@ -374,6 +376,7 @@ pub fn inspect_lsnd(map: &CacheFile, lsnd_datum: u32) -> Option<LoopSpec> {
     }
     Some(LoopSpec {
         tag_path: tag_label(entry),
+        min_distance,
         max_distance,
         track_count,
         tracks,
@@ -482,7 +485,7 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
         }
     }
 
-    if let Some(sbsp_off) = map.singleton(Group::new(b"sbsp")).and_then(|t| t.offset) {
+    for sbsp_off in map.tags_of(Group::new(b"sbsp")).filter_map(|t| t.offset) {
         let palette: Vec<(Option<String>, Option<String>)> = map
             .block_checked(sbsp_off + 0x1B4, STRIDE_BSP_SOUND_PALETTE)
             .map(|(pc, pp)| {
@@ -1330,6 +1333,7 @@ mod tests {
                 tag_path: "sound\\environments\\valhalla\\amb_mancannon".into(),
                 tracks: vec!["sound\\environments\\valhalla\\mancannon_in".into()],
                 track_count: 1,
+                min_distance: 1.0,
                 max_distance: 20.0,
             },
         );
@@ -1339,6 +1343,7 @@ mod tests {
                 tag_path: "sound\\environments\\valhalla\\amb_ext_main".into(),
                 tracks: vec!["sound\\environments\\valhalla\\wind_loop".into()],
                 track_count: 1,
+                min_distance: 1.0,
                 max_distance: 20.0,
             },
         );
@@ -1348,6 +1353,7 @@ mod tests {
                 tag_path: "sound\\ca\\ca_beep_01".into(),
                 tracks: vec!["sound\\ca\\ca_beep_01_start".into()],
                 track_count: 1,
+                min_distance: 0.5,
                 max_distance: 7.0,
             },
         );

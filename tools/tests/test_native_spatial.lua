@@ -94,7 +94,7 @@ assert(ser.volMeta[2].slot == 1 and ser.volMeta[2].index == 1 and ser.volMeta[2]
 local function packSample()
     -- flags: hasZone(1) + hasCluster(2) + hasClusterBsp(4) + weatherMasked(8) + hasWpoly(16) = 31
     local hdr = string.pack(NativeSpatial.HEADER_FORM,
-        1, 31, 42, 1200, 0, 0,
+        1, 31, 42, 1200, 45,
         1, 6, 10, 0, 1, 1,
         1, 1)
     local units = { 0x1111, 0x2222 }
@@ -115,6 +115,7 @@ assert(decoded.generation == 42 and decoded.tick == 1200)
 assert(decoded.hasZone and decoded.activeZone == 1 and decoded.activeBspMask == 6)
 assert(decoded.hasCluster and decoded.clusterIdx == 10 and decoded.clusterBsp == 0)
 assert(decoded.weatherMasked == true and decoded.wpolyIdx == 1)
+assert(decoded.softKillRemaining == 4.5)
 assert(decoded.seatUnits[0] == 0x1111 and decoded.seatUnits[1] == 0x2222)
 
 local snap = NativeSpatial.buildTriggersSnapshot(decoded, ser.volMeta, { pit_kill_box = false })
@@ -157,7 +158,7 @@ assert(ns.poll() == true and ns.active() == true) -- unchanged fast path
 assert(pollCalls == 2)
 
 local st = ns.state()
-assert(st.activeZone == 1 and st.clusterIdx == 10 and st.weatherMasked == true and st.wpoly.name == "cave_mask")
+assert(st.activeZone == 1 and st.clusterIdx == 10 and st.weatherMasked == true and st.wpoly.name == "cave_mask" and st.softKillRemaining == 4.5)
 local drained = ns.drainEvents()
 assert(#drained == 1 and drained[1].kind == "enter")
 assert(#ns.drainEvents() == 0)
@@ -186,5 +187,37 @@ end, function() end)
 assert(failNs.sync("0xW", level, "GPH", true) == false)
 assert(failNs.sync("0xW", level, "GPH", true) == false)
 assert(failCalls == 1)
+
+-- 4) Gen3/Reach/H4 triangle-soup soft ceilings, slip surfaces, and safe_boundary volumes
+local gen3Level = {
+    kill_volumes = {
+        { name = "Forge Safe", shape = "sphere", pos = { 0, 0, 0 }, radius = 1000, safe_boundary = true },
+    },
+    soft_ceilings = {
+        {
+            name = "Slip Mesh",
+            kind = "slip_surface",
+            triangles = {
+                { -100, -100, 0, 100, -100, 0, 0, 100, 200, 0, -0.707107, 0.707107, 141.421 },
+            },
+        },
+    },
+}
+local gen3Ser = NativeSpatial.serialize(gen3Level, "GRD", nil, nil)
+assert(gen3Ser.text:find("\nvol 0 42 1 0 0 0 1000 Forge Safe\n", 1, true) ~= nil)
+assert(gen3Ser.text:find("\nceiling 2 0 Slip Mesh\n", 1, true) ~= nil)
+assert(gen3Ser.text:find("\ntri -100 -100 0 ", 1, true) ~= nil)
+
+-- Non-convex triangle-soup ceilings exceeding the 2048-tri budget never degrade into convex c.planes
+local tooManyTris = {}
+for i = 1, 2049 do
+    tooManyTris[i] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0 }
+end
+local overSer = NativeSpatial.serialize({
+    soft_ceilings = {
+        { name = "Over Budget", kind = "soft_ceiling", triangles = tooManyTris, planes = { { 0, 0, -1, -100 } } },
+    },
+}, "SWD", nil, nil)
+assert(not overSer.text:find("\nplane ", 1, true), "must not fall back to convex planes when triangles exist")
 
 print("test_native_spatial: ok")

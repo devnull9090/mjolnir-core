@@ -47,11 +47,16 @@ local function formatActionLine(act)
     elseif a == "device_set_position" and type(act.target) == "string" and act.target ~= "" then
         local v = tonumber(act.value) or 1.0
         return string.format("(device_set_position %s %g)", act.target, v)
+    elseif a == "device_set_position_immediate" and type(act.target) == "string" and act.target ~= "" then
+        local v = tonumber(act.value) or 1.0
+        return string.format("(device_set_position_immediate %s %g)", act.target, v)
     elseif a == "device_set_power" and type(act.target) == "string" and act.target ~= "" then
         local v = tonumber(act.value) or 1.0
         return string.format("(device_set_power %s %g)", act.target, v)
     elseif a == "object_create" and type(act.target) == "string" and act.target ~= "" then
         return string.format("(object_create %s)", act.target)
+    elseif a == "ai_place" and type(act.target) == "string" and act.target ~= "" then
+        return string.format("(ai_place %s)", act.target)
     elseif a == "player_add_equipment" and type(act.profile or act.target) == "string" then
         local prof = act.profile or act.target
         if prof ~= "" then
@@ -59,6 +64,8 @@ local function formatActionLine(act)
         end
     elseif a == "switch_bsp" and tonumber(act.bsp) ~= nil then
         return string.format("(switch_bsp %d)", math.floor(tonumber(act.bsp)))
+    elseif a == "switch_zone_set" and act.zone ~= nil and tostring(act.zone) ~= "" then
+        return string.format("(switch_zone_set %s)", tostring(act.zone))
     end
     return nil
 end
@@ -85,6 +92,12 @@ function ScenarioScripts.dispatchAction(act, deps)
         if deps and deps.ZoneSets and type(deps.ZoneSets.activateBsp) == "function" then
             local ok, res = pcall(deps.ZoneSets.activateBsp, bsp)
             if ok and res == true then return true end
+        end
+    elseif act.action == "switch_zone_set" and act.zone ~= nil then
+        local target = tonumber(act.zone) or tostring(act.zone)
+        if target ~= "" and deps and deps.ZoneSets and type(deps.ZoneSets.activate) == "function" then
+            local ok, res = pcall(deps.ZoneSets.activate, target)
+            if ok and res ~= nil then return true end
         end
     end
     local line = formatActionLine(act)

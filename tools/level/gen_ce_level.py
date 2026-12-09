@@ -39,6 +39,8 @@ TAG_MAP = os.path.join(ROOT, "defs", "level", "ce-tag-map.json")
 # Halo 2 stagings (mjolnir cache stage) name Halo 2 tag paths.
 H2_TAG_MAP = os.path.join(ROOT, "defs", "level", "h2-tag-map.json")
 H3_TAG_MAP = os.path.join(ROOT, "defs", "level", "h3-tag-map.json")
+REACH_TAG_MAP = os.path.join(ROOT, "defs", "level", "reach-tag-map.json")
+H4_TAG_MAP = os.path.join(ROOT, "defs", "level", "h4-tag-map.json")
 PALETTE_MAP = os.path.join(ROOT, "defs", "level", "palette-map.json")
 
 # Per canvas: the blank level whose environment and clear list strip the
@@ -93,7 +95,10 @@ VEHICLE_SETS = {"slayer": 1 << 0, "ctf": 1 << 1, "king": 1 << 2, "oddball": 1 <<
 # though it spawns as the chaingun Warthog (VEHICLE_VARIANTS).
 VEHICLE_SET_TYPES = (("rwarthog", "rwarthog"), ("rocket", "rwarthog"), ("warthog", "warthog"),
                      ("scorpion", "scorpion"), ("ghost", "ghost"), ("banshee", "banshee"),
-                     ("turret", "turret"))
+                     ("wraith", "wraith"), ("hornet", "hornet"),
+                     ("brute_chopper", "brute_chopper"), ("chopper", "brute_chopper"),
+                     ("falcon", "falcon"), ("revenant", "revenant"),
+                     ("mantis", "mantis"), ("shade", "shade"), ("turret", "turret"))
 # A custom map's aircraft (human_plane: Coldsnap's fighter-bombers, the
 # community Pelicans) spawn as Banshees, so they count as Banshees.
 CE_VEHICLE_TYPE_SETS = {"human_jeep": "warthog", "human_tank": "scorpion", "alien_scout": "ghost",
@@ -250,6 +255,40 @@ H2_TITLES = {
     "gemini": "Gemini", "headlong": "Headlong", "highplains": "Tombstone", "lockout": "Lockout",
     "midship": "Midship", "needle": "Uplift", "street_sweeper": "District", "triplicate": "Terminal",
     "turf": "Turf", "warlock": "Warlock", "waterworks": "Waterworks", "zanzibar": "Zanzibar",
+}
+
+REACH_TITLES = {
+    "20_sword_slayer": "Sword Base", "30_settlement": "Powerhouse", "35_island": "Spire",
+    "45_aftship": "Zealot", "45_launch_station": "Countdown", "50_panopticon": "Boardwalk",
+    "52_ivory_tower": "Reflection", "70_boneyard": "Boneyard", "condemned": "Condemned",
+    "dlc_invasion": "Breakpoint", "dlc_medium": "Tempest", "dlc_slayer": "Anchor 9",
+    "forge_halo": "Forge World", "trainingpreserve": "Highlands",
+    "cex_beaver_creek": "Battle Canyon", "cex_damnation": "Penance", "cex_ff_halo": "Installation 04",
+    "cex_hangemhigh": "High Noon", "cex_headlong": "Breakneck", "cex_prisoner": "Solitary",
+    "cex_timberland": "Ridgeline", "ff10_prototype": "Overlook", "ff20_courtyard": "Courtyard",
+    "ff30_waterfront": "Waterfront", "ff45_corvette": "Corvette", "ff50_park": "Beachhead",
+    "ff60_airview": "Outpost", "ff60_icecave": "Glacier", "ff70_holdout": "Holdout",
+    "ff_unearthed": "Unearthed",
+}
+
+H4_TITLES = {
+    "ca_basin": "Ragnarok", "ca_blood_cavern": "Abandon", "ca_blood_crash": "Exile",
+    "ca_canyon": "Meltdown", "ca_creeper": "Pitfall", "ca_deadlycrossing": "Longbow",
+    "ca_dropoff": "Skyline", "ca_forge_bonanza": "Impact", "ca_forge_erosion": "Erosion",
+    "ca_forge_ravine": "Ravine", "ca_gore_valley": "Complex", "ca_highrise": "Solace",
+    "ca_port": "Adrift", "ca_rattler": "Monolith", "ca_redoubt": "Vortex",
+    "ca_spiderweb": "Daybreak", "ca_tower": "Haven", "ca_warhouse": "Harvest",
+    "dlc01_engine": "Landfall", "dlc01_factory": "Outcast", "dlc_dejewel": "Shatter",
+    "dlc_dejunkyard": "Wreckage", "dlc_forge_island": "Forge Island",
+    "wraparound": "Wraparound", "z05_cliffside": "Vertigo", "z11_valhalla": "Ragnarok",
+    "zd_02_grind": "Perdition",
+}
+
+H2A_TITLES = {
+    "ca_ascension": "Zenith", "ca_coagulation": "Bloodline", "ca_forge_skybox01": "Nebula",
+    "ca_forge_skybox02": "Awash", "ca_forge_skybox03": "Skyward", "ca_lockout": "Lockdown",
+    "ca_relic": "Remnant", "ca_sanctuary": "Shrine", "ca_warlock": "Warlord",
+    "ca_zanzibar": "Stonetown",
 }
 
 # The game a staging came from (its manifest's `source`): which tag map and
@@ -1380,8 +1419,8 @@ def staged_kill_volumes(placement, to_ue):
 
 
 def staged_soft_ceilings(placement, to_ue):
-    """Reach/Gen4 soft-ceiling & soft-kill planes transformed into Unreal cm
-    using Blam's real_plane3d convention (`n.p - d = 0`, <= 0 blocked)."""
+    """Reach/Gen4 soft-ceiling, slip-surface & soft-kill planes/triangles
+    transformed into Unreal cm using Blam's real_plane3d convention (`n.p - d = 0`, <= 0 blocked)."""
     out = []
     for c in placement.get("soft_ceilings") or []:
         if not isinstance(c, dict):
@@ -1401,12 +1440,38 @@ def staged_soft_ceilings(placement, to_ue):
             on = to_ue([d * nx, d * ny, d * nz])
             d_ue = round(sum(n_ue[k] * on[k] for k in range(3)), 1)
             planes.append([n_ue[0], n_ue[1], n_ue[2], d_ue])
-        if planes:
-            out.append({
+        triangles = []
+        for t in c.get("triangles") or []:
+            if not (isinstance(t, (list, tuple)) and len(t) == 13):
+                continue
+            if not all(math.isfinite(float(x)) for x in t):
+                continue
+            v0 = to_ue([float(t[0]), float(t[1]), float(t[2])])
+            v1 = to_ue([float(t[3]), float(t[4]), float(t[5])])
+            v2 = to_ue([float(t[6]), float(t[7]), float(t[8])])
+            nx, ny, nz, d = (float(t[9]), float(t[10]), float(t[11]), float(t[12]))
+            nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if nlen < 1e-6:
+                continue
+            nx, ny, nz, d = nx / nlen, ny / nlen, nz / nlen, d / nlen
+            n_ue = [round(nx, 6), round(-ny, 6), round(nz, 6)]
+            on = to_ue([d * nx, d * ny, d * nz])
+            d_ue = round(sum(n_ue[k] * on[k] for k in range(3)), 1)
+            triangles.append([
+                round(v0[0], 2), round(v0[1], 2), round(v0[2], 2),
+                round(v1[0], 2), round(v1[1], 2), round(v1[2], 2),
+                round(v2[0], 2), round(v2[1], 2), round(v2[2], 2),
+                n_ue[0], n_ue[1], n_ue[2], d_ue,
+            ])
+        if planes or triangles:
+            entry = {
                 "name": str(c.get("name") or ""),
                 "kind": str(c.get("kind") or "soft_ceiling"),
                 "planes": planes,
-            })
+            }
+            if triangles:
+                entry["triangles"] = triangles
+            out.append(entry)
     return out
 
 
@@ -1526,7 +1591,7 @@ def staged_cluster_graph(staging, placement, to_ue):
 
     senvs = []
     if isinstance(sj, dict):
-        is_db = str(sj.get("source") or "").startswith("halo2")
+        is_db = str(sj.get("source") or "").startswith(("halo2", "halo3", "haloreach", "halo4"))
         for bz in sj.get("background_zones") or []:
             if not isinstance(bz, dict) or "cluster" not in bz:
                 continue
@@ -1547,7 +1612,7 @@ def staged_cluster_graph(staging, placement, to_ue):
                     continue
                 room_g = _snde_gain(props.get("room_intensity", 0.0), is_db)
                 room_hf_g = _snde_gain(props.get("room_intensity_hf", 0.0), is_db)
-                refl_g = _snde_gain(props.get("reflections_intensity", 0.0), is_db)
+                refl_g = _snde_gain(props["reflections_intensity"], is_db) if "reflections_intensity" in props else 0.0
                 late_g = _snde_gain(props.get("reverb_intensity", 0.0), is_db)
                 density = float(props.get("density", 1.0))
                 diffusion = float(props.get("diffusion", 1.0))
@@ -1577,8 +1642,10 @@ def staged_cluster_graph(staging, placement, to_ue):
             if not isinstance(wblock, dict):
                 continue
             wbsp = int(wblock.get("bsp_index", 0))
-            pal = {int(p["index"]): (p.get("tag_path") or p.get("name"))
-                   for p in (wblock.get("palette") or []) if isinstance(p, dict) and "index" in p}
+            raw_pal = wblock.get("palette")
+            pal = ({int(p["index"]): (p.get("tag_path") or p.get("name"))
+                    for p in raw_pal if isinstance(p, dict) and "index" in p}
+                   if isinstance(raw_pal, list) else ({0: raw_pal} if isinstance(raw_pal, str) and raw_pal else {}))
             for cw in wblock.get("clusters") or []:
                 if not isinstance(cw, dict) or "cluster" not in cw:
                     continue
@@ -1745,16 +1812,36 @@ def staged_zone_sets(staging, to_ue, decor=None):
     }
 
 
-def staged_cinematics(staging):
-    """Build `cinematics` runtime metadata for cinematics.lua."""
+def staged_cinematics(staging, delta=None, to_ue=None):
+    """Build `cinematics` runtime metadata for cinematics.lua (`position` stays
+    in shifted Blam world units because Cinematics.blamToUePos multiplies by 304.8;
+    `position_cm` is also emitted when `to_ue` is provided)."""
     doc = _read_optional_json(os.path.join(staging, "cinematics.json"))
     if not isinstance(doc, dict):
         return None
     if not any(doc.get(k) for k in ("camera_points", "flags", "recorded_animations", "lighting_refs")):
         return None
+    dx, dy, dz = (float(delta[0]), float(delta[1]), float(delta[2])) if (delta and len(delta) >= 3) else (0.0, 0.0, 0.0)
+
+    def _xform_items(items):
+        out = []
+        for raw in items or []:
+            if not isinstance(raw, dict):
+                out.append(raw)
+                continue
+            item = dict(raw)
+            pos = item.get("position") if isinstance(item.get("position"), (list, tuple)) else item.get("pos")
+            if isinstance(pos, (list, tuple)) and len(pos) >= 3 and all(math.isfinite(float(c)) for c in pos[:3]):
+                p_wu = [float(pos[0]), float(pos[1]), float(pos[2])]
+                item["position"] = [round(p_wu[0] + dx, 4), round(p_wu[1] + dy, 4), round(p_wu[2] + dz, 4)]
+                if to_ue is not None:
+                    item["position_cm"] = to_ue(p_wu)
+            out.append(item)
+        return out
+
     return {
-        "camera_points": doc.get("camera_points") or [],
-        "flags": doc.get("flags") or [],
+        "camera_points": _xform_items(doc.get("camera_points")),
+        "flags": _xform_items(doc.get("flags")),
         "recorded_animations": doc.get("recorded_animations") or [],
         "lighting_refs": doc.get("lighting_refs") or [],
     }
@@ -2098,12 +2185,15 @@ def decal_decor(placement, scene_gltf, texture_root, delta):
 
 
 def spawn_seconds(e):
-    """A pickup's or a Halo 2 vehicle's respawn time: the placement's own,
-    else its collection's (`collection_spawn_time`), else None for the
-    game's default."""
+    """A pickup's or vehicle's respawn time: the placement's own, else its
+    collection's (`collection_spawn_time`), else `mp_filter.spawn_time`
+    (Reach/H4), else None for the game's default."""
     for key in ("spawn_time", "collection_spawn_time"):
         if (e.get(key) or 0) > 0:
             return int(e[key])
+    mp = e.get("mp_filter")
+    if isinstance(mp, dict) and (mp.get("spawn_time") or 0) > 0:
+        return int(mp["spawn_time"])
     return None
 
 
@@ -2111,7 +2201,8 @@ def spawn_time(e, k):
     """`multiplayer data.spawn time` of placement `e`, the `k`-th of its
     kind. Halo 2 never brings back a placement whose own time is negative
     (Uplift's two overshields), which is what a spawn time of 0 does here."""
-    if (e.get("spawn_time") or 0) < 0:
+    mp = e.get("mp_filter") if isinstance(e.get("mp_filter"), dict) else {}
+    if (e.get("spawn_time") or 0) < 0 or (mp.get("spawn_time") or 0) < 0:
         return "0"
     return str(spread(spawn_seconds(e) or DEFAULT_RESPAWN, k))
 
@@ -2576,11 +2667,17 @@ def sky_and_weather(placement, staging, to_ue=None):
         for wblock in placement.get("weather") or []:
             if not isinstance(wblock, dict):
                 continue
-            for s in wblock.get("systems") or wblock.get("palette") or []:
-                if isinstance(s, dict):
-                    sys_name = s.get("system") or s.get("tag_path") or s.get("name")
-                    if isinstance(sys_name, str) and sys_name:
-                        systems.append({"system": sys_name})
+            raw_sys = wblock.get("systems") or wblock.get("palette")
+            if isinstance(raw_sys, str) and raw_sys:
+                systems.append({"system": raw_sys})
+            elif isinstance(raw_sys, list):
+                for s in raw_sys:
+                    if isinstance(s, dict):
+                        sys_name = s.get("system") or s.get("tag_path") or s.get("name")
+                        if isinstance(sys_name, str) and sys_name:
+                            systems.append({"system": sys_name})
+                    elif isinstance(s, str) and s:
+                        systems.append({"system": s})
     for s in systems:
         sys_str = s.get("system") or ""
         kind = next((k for k in WEATHER_SYSTEMS if k in sys_str.lower()), None)
@@ -4031,12 +4128,15 @@ def starting_profile_kits(placement, staging, resolve, trait_weapons, halo2, gre
     return profiles_out, fallback_kits
 
 
-_SCRIPT_VOL_NOT_RE = re.compile(r"\(\s*not\s+\(\s*volume_test_objects?\s+([A-Za-z0-9_.\-]+)\b", re.I)
-_SCRIPT_VOL_RE = re.compile(r"\(\s*volume_test_objects?\s+([A-Za-z0-9_.\-]+)\b", re.I)
+_SCRIPT_VOL_NOT_RE = re.compile(r"\(\s*not\s+\(\s*volume_test_(?:objects?|players(?:_all)?)\s+([A-Za-z0-9_.\-]+)\b", re.I)
+_SCRIPT_VOL_RE = re.compile(r"\(\s*volume_test_(?:objects?|players(?:_all)?)\s+([A-Za-z0-9_.\-]+)\b", re.I)
 _SCRIPT_DEV_POS_RE = re.compile(r"\(\s*device_set_position\s+([A-Za-z0-9_.\-]+)\s+([-+]?\d*\.?\d+)\s*\)", re.I)
+_SCRIPT_DEV_POS_IMM_RE = re.compile(r"\(\s*device_set_position_immediate\s+([A-Za-z0-9_.\-]+)\s+([-+]?\d*\.?\d+)\s*\)", re.I)
 _SCRIPT_DEV_PWR_RE = re.compile(r"\(\s*device_set_power\s+([A-Za-z0-9_.\-]+)\s+([-+]?\d*\.?\d+)\s*\)", re.I)
 _SCRIPT_BSP_RE = re.compile(r"\(\s*switch_bsp\s+(\d+)\s*\)", re.I)
+_SCRIPT_ZONE_SET_RE = re.compile(r"\(\s*switch_zone_set\s+([A-Za-z0-9_.\-]+)\s*\)", re.I)
 _SCRIPT_CREATE_RE = re.compile(r"\(\s*object_create(?:_anew)?\s+([A-Za-z0-9_.\-]+)\s*\)", re.I)
+_SCRIPT_AI_PLACE_RE = re.compile(r"\(\s*ai_place\s+([A-Za-z0-9_.\-]+)\s*\)", re.I)
 _SCRIPT_FADE_RE = re.compile(
     r"\(\s*fade_in(?:\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+(\d+))?\b",
     re.I,
@@ -4047,12 +4147,20 @@ def _extract_script_actions(body):
     actions = []
     for m in _SCRIPT_DEV_POS_RE.finditer(body):
         actions.append((m.start(), {"action": "device_set_position", "target": m.group(1), "value": float(m.group(2))}))
+    for m in _SCRIPT_DEV_POS_IMM_RE.finditer(body):
+        actions.append((m.start(), {"action": "device_set_position_immediate", "target": m.group(1), "value": float(m.group(2))}))
     for m in _SCRIPT_DEV_PWR_RE.finditer(body):
         actions.append((m.start(), {"action": "device_set_power", "target": m.group(1), "value": float(m.group(2))}))
     for m in _SCRIPT_BSP_RE.finditer(body):
         actions.append((m.start(), {"action": "switch_bsp", "bsp": int(m.group(1))}))
+    for m in _SCRIPT_ZONE_SET_RE.finditer(body):
+        raw = m.group(1)
+        zone = int(raw) if raw.isdigit() else raw
+        actions.append((m.start(), {"action": "switch_zone_set", "zone": zone}))
     for m in _SCRIPT_CREATE_RE.finditer(body):
         actions.append((m.start(), {"action": "object_create", "target": m.group(1)}))
+    for m in _SCRIPT_AI_PLACE_RE.finditer(body):
+        actions.append((m.start(), {"action": "ai_place", "target": m.group(1)}))
     for m in _SCRIPT_FADE_RE.finditer(body):
         act = {"action": "fade_in"}
         if m.group(1) is not None:
@@ -4309,8 +4417,8 @@ def main():
     tag_map_path = a.tag_map or {
         "halo2_mcc": H2_TAG_MAP,
         "halo3_mcc": H3_TAG_MAP,
-        "haloreach_mcc": H3_TAG_MAP,
-        "halo4_mcc": H3_TAG_MAP,
+        "haloreach_mcc": REACH_TAG_MAP,
+        "halo4_mcc": H4_TAG_MAP,
         "halo2a_mcc": H3_TAG_MAP,
     }.get(source, TAG_MAP)
     with open(tag_map_path, encoding="utf-8") as _fh:
@@ -4407,7 +4515,23 @@ def main():
             # A CE scenario stacks every game type's vehicles on the same
             # spots and spawns only the set its game type selects. Staging
             # that predates the spawn-flag fix reads 0 for every vehicle.
-            flags = e.get("spawn_flags", 0) or ALL_GAME_TYPES
+            mp_filter = e.get("mp_filter") or {}
+            if mp_filter.get("spawn_flags", 0) & 4:
+                dropped[f"{asset} (hidden mode-only placement)"] += 1
+                continue
+            v_modes = mp_filter.get("game_modes")
+            if isinstance(v_modes, list) and v_modes and not item_families(v_modes, halo2):
+                dropped[f"{asset} (in no game type the game plays)"] += 1
+                continue
+            raw_flags = e.get("spawn_flags")
+            if raw_flags:
+                flags = raw_flags
+            elif isinstance(v_modes, list) and v_modes:
+                v_fams = item_families(v_modes, False)
+                bits = sum(VEHICLE_SETS[f] for f in v_fams if f in VEHICLE_SETS)
+                flags = ALL_GAME_TYPES if bits == 0xF else (bits | (bits << 8))
+            else:
+                flags = ALL_GAME_TYPES
             if not flags & VEHICLE_SETS[a.game_type]:
                 dropped[f"{asset} (not in {a.game_type}'s vehicle set)"] += 1
                 continue
@@ -4416,14 +4540,14 @@ def main():
                 lift = VEHICLE_LIFT.get(kind, VEHICLE_LIFT_DEFAULT)
                 pos = [e["pos"][0], e["pos"][1], e["pos"][2] + lift]
                 set_type = vehicle_set_type(asset, e.get("vehicle_type"))
-                team = CE_TEAMS.get(e.get("team"), "neutral")
+                raw_team = e.get("team") if e.get("team") is not None else mp_filter.get("team")
+                team = CE_TEAMS.get(raw_team, "neutral")
+                abandon = max(e.get("respawn_on_empty_time") or mp_filter.get("abandon_time") or 0, 0) or VEHICLE_ABANDONMENT
                 v = {"type": kind, "pos": to_ue(pos), "yaw": yaw_ue(e["rot"]),
-                     # Halo 2's vehicles are netgame equipment with a
-                     # spawn time of their own and a "respawn on empty"
-                     # time, the abandonment time here; CE's have neither.
+                     # Halo 2+ vehicles carry spawn and abandonment timers;
+                     # Reach/H4 carry them on `mp_filter`.
                      "set": {"multiplayer data.spawn time": spawn_time(e, len(vehicles)),
-                             "multiplayer data.abandonment time":
-                                 str(max(e.get("respawn_on_empty_time") or 0, 0) or VEHICLE_ABANDONMENT),
+                             "multiplayer data.abandonment time": str(abandon),
                              "multiplayer data.owner team": CE_OWNER_TEAMS.get(team, "neutral"),
                              "multiplayer data.spawn flags": HIDE_UNLESS_REQUIRED}}
                 if custom_tag:
@@ -4753,7 +4877,13 @@ def main():
     ) else []
     decor.extend(decals)
 
-    titles = {"halo2_mcc": H2_TITLES, "halo3_mcc": H3_TITLES}.get(source, STOCK_TITLES)
+    titles = {
+        "halo2_mcc": H2_TITLES,
+        "halo3_mcc": H3_TITLES,
+        "haloreach_mcc": REACH_TITLES,
+        "halo4_mcc": H4_TITLES,
+        "halo2a_mcc": H2A_TITLES,
+    }.get(source, STOCK_TITLES)
     title = a.title or titles.get(name, name)
     flux = flux_sea(decor, a.staging)
     sky_cutoff = None
@@ -4939,7 +5069,7 @@ def main():
     zone_sets = staged_zone_sets(a.staging, to_ue, decor=decor)
     if zone_sets:
         level["zone_sets"] = zone_sets
-    cinematics = staged_cinematics(a.staging)
+    cinematics = staged_cinematics(a.staging, delta=delta, to_ue=to_ue)
     if cinematics:
         level["cinematics"] = cinematics
     ai_encounters = staged_ai_encounters(a.staging, to_ue, yaw_ue)
@@ -4957,7 +5087,38 @@ def main():
         add_physics_props(level, decor, a.physics_props, placement, to_ue, yaw_ue, delta)
     want_lumen = a.lumen or a.render_mode == "ue5"
     want_flux = a.flux_water or a.render_mode == "ue5"
-    stage_ir = load_stage_ir(a.staging) if (want_lumen or want_flux or a.pcg_out) else None
+    stage_ir = load_stage_ir(a.staging) if (want_lumen or want_flux or a.pcg_out or source in ("haloreach_mcc", "halo4_mcc", "halo2a_mcc")) else None
+    if source in ("haloreach_mcc", "halo4_mcc", "halo2a_mcc") and stage_ir and not want_lumen:
+        env_d = level["environment"]
+        post_d = env_d.setdefault("post", {})
+        atmo = ((stage_ir or {}).get("lighting") or {}).get("atmosphere_ext") or {}
+        if not env_d.get("haze"):
+            g4_hz = gen4_haze(stage_ir, to_ue, sun_intensity=float((env_d.get("sun") or {}).get("intensity") or 8.0))
+            if g4_hz:
+                env_d["haze"] = g4_hz
+        bloom_gain = atmo.get("bloom_gain")
+        if isinstance(bloom_gain, (int, float)) and float(bloom_gain) > 0.0:
+            bg = float(bloom_gain)
+            bi = float(atmo.get("bloom_inherent") or 0.0)
+            post_d.setdefault("bloom", round(max(0.30, min(1.05, bg * 0.65)), 3))
+            post_d.setdefault("bloom_threshold", -1.0 if (bi > 0.02 and bg >= 0.85) else 0.75)
+        exp_min, exp_max = atmo.get("exposure_min"), atmo.get("exposure_max")
+        if isinstance(exp_min, (int, float)) and isinstance(exp_max, (int, float)):
+            if float(exp_min) >= -1.0 and float(exp_max) <= 0.6:
+                post_d["exposure_bias"] = -0.2
+        lut_png = atmo.get("color_grading_lut")
+        if isinstance(lut_png, str) and lut_png and a.code:
+            from ce_material_spec import asset_name
+            lut_name = asset_name("T_", os.path.splitext(lut_png)[0])
+            post_d["color_grading_lut"] = f"/Game/MJOLNIR/Maps/{a.code.upper()}/Textures/{lut_name}.{lut_name}"
+        if not isinstance((env_d.get("skylight") or {}).get("cubemap"), dict):
+            sky_entry = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
+            amb_col = ((sky_entry or {}).get("outdoor_ambient") or {}).get("color")
+            if isinstance(amb_col, list) and len(amb_col) >= 3 and max(float(c) for c in amb_col[:3]) > 1e-4:
+                pk = max(float(c) for c in amb_col[:3])
+                sky_d = env_d.setdefault("skylight", {})
+                sky_d.setdefault("intensity", 1.65)
+                sky_d["color"] = [round(float(c) / pk, 4) for c in amb_col[:3]]
     if want_lumen:
         offset_cm = (delta[0] * 304.8, -delta[1] * 304.8, delta[2] * 304.8)
         n_lumen = apply_ue5_lumen(level, a.staging, placement, to_ue, stage_ir,

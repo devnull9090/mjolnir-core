@@ -120,13 +120,13 @@ def classify_niagara_template(descriptor: dict[str, Any]) -> str:
 
     if any(k in source for k in ("waterfall", "cascade", "water_fall", "splash", "mist_water")):
         return "NS_CE_Waterfall"
-    if any(k in source for k in ("teleporter", "grav_lift", "tower_beam", "launchpad")) or tag_class == "beam":
+    if any(k in source for k in ("teleporter", "grav_lift", "tower_beam", "launchpad", "mancannon", "man_cannon", "portal")) or tag_class == "beam":
         return "NS_CE_TeleporterBeam"
-    if any(k in source for k in ("lens", "flare", "flashlight")) or tag_class == "ltvl":
+    if any(k in source for k in ("lens", "flare", "flashlight", "holo")) or tag_class == "ltvl":
         return "NS_CE_LensFlare"
-    if any(k in source for k in ("ribbon", "contrail", "trail", "slipstream")) or tag_class == "cntl":
+    if any(k in source for k in ("ribbon", "contrail", "trail", "slipstream", "shield", "barrier")) or tag_class == "cntl":
         return "NS_CE_EnergyRibbon"
-    if any(k in source for k in ("explosion", "detonation", "blast", "grenade", "rocket")):
+    if any(k in source for k in ("explosion", "detonation", "blast", "grenade", "rocket", "fire", "flame")):
         return "NS_CE_Explosion"
     if any(k in source for k in ("spark", "electric", "plasma", "discharge", "crackle", "arc")):
         return "NS_CE_Sparks"
@@ -220,14 +220,25 @@ def _is_unplaced_origin(desc: dict[str, Any], pos_cm: list[float]) -> bool:
     return abs(pos_cm[0]) < 1e-3 and abs(pos_cm[1]) < 1e-3 and abs(pos_cm[2]) < 1e-3
 
 
+_TEMPLATE_PRIORITY = {
+    "NS_CE_TeleporterBeam": 0,
+    "NS_CE_EnergyRibbon": 1,
+    "NS_CE_Waterfall": 2,
+    "NS_CE_Explosion": 3,
+    "NS_CE_Sparks": 4,
+    "NS_CE_LensFlare": 5,
+    "NS_CE_Steam": 6,
+}
+
+
 def build_niagara_manifest(
     descriptors: list[dict[str, Any]],
     *,
     max_emitters: int = MAX_EMITTERS_PER_MAP,
     filter_unplaced: bool = False,
 ) -> dict[str, Any]:
-    """Map Halo VFX descriptors into a deduplicated, capped UE5 Niagara spawn manifest."""
-    emitters = []
+    """Map Halo VFX descriptors into a deduplicated, prioritized, capped UE5 Niagara spawn manifest."""
+    candidates = []
     seen: set[tuple[str, int, int, int]] = set()
     limit = max(1, int(max_emitters))
     for i, desc in enumerate(descriptors):
@@ -239,9 +250,9 @@ def build_niagara_manifest(
         if dedup_key in seen:
             continue
         seen.add(dedup_key)
-        emitters.append(mapped)
-        if len(emitters) >= limit:
-            break
+        candidates.append((_TEMPLATE_PRIORITY.get(mapped["template"], 9), i, mapped))
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    emitters = [item[2] for item in candidates[:limit]]
     templates_used = sorted({e["template"] for e in emitters})
     return {
         "schema": "mjolnir-niagara-vfx-v1",

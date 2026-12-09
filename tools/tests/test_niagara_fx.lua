@@ -179,4 +179,27 @@ local clearPos = mainSrc:find("\nlocal function clearActors%(%)")
 assert(declPos and clearPos and declPos < clearPos, "local Effects must be forward-declared before clearActors()")
 assert(not mainSrc:find("\nlocal Effects%s*="), "main.lua must not shadow forward-declared local Effects")
 
+-- Sprite texture binding via User.SpriteTexture when sprite_texture is a /Game/ asset path
+local texBound
+local texApi = makeMockApi()
+local origSpawn = texApi.SpawnSystemAtLocation
+texApi.SpawnSystemAtLocation = function(w, sys, pos, rot, scale, autoDestroy, autoActivate)
+    local comp = origSpawn(w, sys, pos, rot, scale, autoDestroy, autoActivate)
+    comp.SetVariableTexture = function(_, k, v)
+        if k == "User.SpriteTexture" then texBound = v end
+    end
+    return comp
+end
+local texRes = NiagaraFx.spawnEmitters({ name = "MockWorld" }, {
+    {
+        id = "tex_1",
+        template = "NS_CE_TeleporterBeam",
+        position_cm = { 10, 20, 30 },
+        sprite_texture = "/Game/MJOLNIR/VFX/T_Mancannon.T_Mancannon",
+        params = { SpawnRate = 10.0 },
+    },
+}, texApi)
+assert(#texRes.spawned == 1)
+assert(type(texBound) == "table" and texBound.asset == "/Game/MJOLNIR/VFX/T_Mancannon.T_Mancannon", "User.SpriteTexture bound from loaded sprite_texture asset")
+
 print("test_niagara_fx: ok")
