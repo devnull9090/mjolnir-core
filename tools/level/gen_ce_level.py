@@ -289,7 +289,8 @@ def h2_fog_fill(staging, to_ue):
     in the fog's colour fills it, past the level's own surfaces. A plane that
     is not level gets none."""
     try:
-        planes = json.load(open(os.path.join(staging, "fog.json"), encoding="utf-8")).get("planes") or []
+        with open(os.path.join(staging, "fog.json"), encoding="utf-8") as _fh:
+            planes = json.load(_fh).get("planes") or []
     except (OSError, ValueError):
         return None
     if not planes or planes[0]["plane"][2] < 0.99:
@@ -616,7 +617,8 @@ def h3_sky_atmosphere(staging, placement, spec_path, bounds):
     there is no such distance and the haze is left as it was)."""
     import numpy as np
     try:
-        spec = json.load(open(spec_path, encoding="utf-8"))
+        with open(spec_path, encoding="utf-8") as _fh:
+            spec = json.load(_fh)
     except (OSError, ValueError):
         return None
     mats = spec.get("materials", spec) if isinstance(spec, dict) else spec
@@ -629,8 +631,12 @@ def h3_sky_atmosphere(staging, placement, spec_path, bounds):
     sky["h3_sky_atmosphere"] = True
     path = os.path.join(staging, sky["model"])
     try:
-        g = json.load(open(path, encoding="utf-8"))
-        buffers = [open(os.path.join(os.path.dirname(path), b["uri"]), "rb").read() for b in g["buffers"]]
+        with open(path, encoding="utf-8") as _fh:
+            g = json.load(_fh)
+        buffers = []
+        for b in g["buffers"]:
+            with open(os.path.join(os.path.dirname(path), b["uri"]), "rb") as _fh:
+                buffers.append(_fh.read())
     except (OSError, ValueError, KeyError):
         return None
     lo, hi = np.array(bounds["min"][:2]), np.array(bounds["max"][:2])
@@ -768,7 +774,8 @@ def staging_source(staging):
     path = os.path.join(staging, "manifest.json")
     if not os.path.exists(path):
         return "halo_ce"
-    return json.load(open(path, encoding="utf-8")).get("source", "halo_ce")
+    with open(path, encoding="utf-8") as _fh:
+        return json.load(_fh).get("source", "halo_ce")
 
 
 # Maps whose CE water the loader draws as rolling, see-through water
@@ -2192,11 +2199,15 @@ def sun_rotation(scene_gltf):
     except ImportError:
         return None
     try:
-        g = json.load(open(scene_gltf, encoding="utf-8"))
+        with open(scene_gltf, encoding="utf-8") as _fh:
+            g = json.load(_fh)
     except OSError:
         return None
     base = os.path.dirname(scene_gltf)
-    bufs = [open(os.path.join(base, b["uri"]), "rb").read() for b in g["buffers"]]
+    bufs = []
+    for b in g["buffers"]:
+        with open(os.path.join(base, b["uri"]), "rb") as _fh:
+            bufs.append(_fh.read())
 
     def accessor(i):
         a = g["accessors"][i]
@@ -2235,7 +2246,8 @@ def lightmap_tint(staging):
     except ImportError:
         return None
     try:
-        manifest = json.load(open(os.path.join(staging, "manifest.json"), encoding="utf-8"))
+        with open(os.path.join(staging, "manifest.json"), encoding="utf-8") as _fh:
+            manifest = json.load(_fh)
     except OSError:
         return None
     total, count = np.zeros(3), 0
@@ -2274,12 +2286,15 @@ def lightmap_sun(scene_gltf, staging, bake_dir, sun=None):
     except ImportError:
         return None
     try:
-        g = json.load(open(scene_gltf, encoding="utf-8"))
-        bsps = json.load(open(os.path.join(staging, "manifest.json"), encoding="utf-8")).get("bsps") or []
+        with open(scene_gltf, encoding="utf-8") as _fh:
+            g = json.load(_fh)
+        with open(os.path.join(staging, "manifest.json"), encoding="utf-8") as _fh:
+            bsps = json.load(_fh).get("bsps") or []
         zs_path = os.path.join(staging, "zone_sets.json")
         active = None
         if os.path.exists(zs_path):
-            zs = json.load(open(zs_path, encoding="utf-8"))
+            with open(zs_path, encoding="utf-8") as _fh:
+                zs = json.load(_fh)
             sets = zs.get("zone_sets") or []
             init_idx = zs.get("initial_zone_set", 0)
             chosen = next((z for z in sets if isinstance(z, dict) and z.get("index") == init_idx), None) or (sets[0] if sets else None)
@@ -2295,7 +2310,10 @@ def lightmap_sun(scene_gltf, staging, bake_dir, sun=None):
     if (not pages and not any(((m.get("extras") or {}).get("halo") or {}).get("lightmap_texture") for m in g.get("materials", []))) or not os.path.isdir(bake_dir or ""):
         return None
     base = os.path.dirname(scene_gltf)
-    bufs = [open(os.path.join(base, b["uri"]), "rb").read() for b in g["buffers"]]
+    bufs = []
+    for b in g["buffers"]:
+        with open(os.path.join(base, b["uri"]), "rb") as _fh:
+            bufs.append(_fh.read())
 
     def accessor(i, n):
         a = g["accessors"][i]
@@ -2375,7 +2393,8 @@ def sun_mask(bake, root):
     cooked texture (ce_material_spec.py cooks it under <root>/Textures) and
     its placement relative to the terrain actor; None without one."""
     for f in sorted(glob.glob(os.path.join(bake or "", "*_sunmask.json"))):
-        spec = json.load(open(f, encoding="utf-8"))
+        with open(f, encoding="utf-8") as _fh:
+            spec = json.load(_fh)
         name = os.path.splitext(os.path.basename(f))[0]
         return {"texture": f"{root}/Textures/{name}.{name}", **spec}
     return None
@@ -2529,7 +2548,8 @@ def sky_and_weather(placement, staging, to_ue=None):
     (its rooms take the sky's indoor fog, ce_material_spec.sky_fog)."""
     out = {}
     try:
-        cefog = json.load(open(os.path.join(staging, "fog.json"), encoding="utf-8"))
+        with open(os.path.join(staging, "fog.json"), encoding="utf-8") as _fh:
+            cefog = json.load(_fh)
     except (OSError, ValueError):
         cefog = {}
     sky = next((e for e in placement.get("entries", []) if e.get("kind") == "sky"), None)
@@ -2582,8 +2602,10 @@ def collision_triangles(staging):
     for name in sorted(os.listdir(bsp)) if os.path.isdir(bsp) else []:
         if not re.fullmatch(r"collision_\d+\.json", name):
             continue
-        meta = json.load(open(os.path.join(bsp, name), encoding="utf-8"))
-        data = open(os.path.join(bsp, name[:-5] + ".bin"), "rb").read()
+        with open(os.path.join(bsp, name), encoding="utf-8") as _fh:
+            meta = json.load(_fh)
+        with open(os.path.join(bsp, name[:-5] + ".bin"), "rb") as _fh:
+            data = _fh.read()
         arrays, off = {}, 0
         for key in meta["array_order"]:
             count = struct.unpack_from("<I", data, off)[0]
@@ -2647,7 +2669,8 @@ def model_reach(path, unit_meters):
     origin, in world units: the farthest corner of its meshes' horizontal
     bounds. 0.0 without the file or a mesh."""
     try:
-        gltf = json.load(open(path, encoding="utf-8"))
+        with open(path, encoding="utf-8") as _fh:
+            gltf = json.load(_fh)
     except (OSError, ValueError):
         return 0.0
     bounds = [gltf["accessors"][p["attributes"]["POSITION"]]
@@ -2766,7 +2789,8 @@ def ambient_sounds(sounds_dir, root, to_ue):
     loops (2D, map-wide) and the sound scenery (3D loops at their CE
     positions, falling off over CE's distance bounds), as the SoundWaves
     unreal/MJOLNIRMaterials/Scripts/build_ce_sounds.py imports."""
-    manifest = json.load(open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8"))
+    with open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8") as _fh:
+        manifest = json.load(_fh)
 
     def wave(file):
         stem = _resolve_sound_stem(sounds_dir, file)
@@ -2931,8 +2955,11 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root):
     loader (doors.lua): each placement's machines and the decor ids of its
     part meshes (build_terrain_meshes.py `door_part`, by staging entry), and
     its sounds as waves."""
-    manifest = (json.load(open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8"))["sounds"]
-                if sounds_dir else {})
+    if sounds_dir:
+        with open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8") as _fh:
+            manifest = json.load(_fh)["sounds"]
+    else:
+        manifest = {}
 
     def waves(sid):
         snd = manifest.get(sid)
@@ -2963,7 +2990,9 @@ def add_doors(level, decor, doors_json, sounds_dir, sound_root):
     blam = level["blam"]
     groups = blam.setdefault("device_groups", [])
     out = []
-    for d in json.load(open(doors_json, encoding="utf-8")):
+    with open(doors_json, encoding="utf-8") as _fh:
+        doors_data = json.load(_fh)
+    for d in doors_data:
         blam["objects"] += d["blam"]["objects"]
         for g in d["blam"]["device_groups"]:
             if not any(x["name"] == g["name"] for x in groups):
@@ -3007,7 +3036,8 @@ def add_physics_props(level, decor, props_json, placement, to_ue, yaw_ue, delta)
     where it sits on the crate. Its copy in the merged meshes and its
     collision are already gone (convert_ce_map.sh)."""
     from prop_lit import prop_lit
-    specs = json.load(open(props_json, encoding="utf-8"))
+    with open(props_json, encoding="utf-8") as _fh:
+        specs = json.load(_fh)
     offset = [delta[0] * 304.8, -delta[1] * 304.8, delta[2] * 304.8]
     by_mesh = {item.get("mesh"): item for item in decor}
     crates, dress = [], []
@@ -3059,7 +3089,8 @@ def machine_sounds(decor, sounds_dir, root):
     build_terrain_meshes.py), as the waves build_ce_sounds.py imports, each
     falling off over its sound's distance bounds: the loader plays one as
     the machine's turn passes its time. A sound not staged is dropped."""
-    manifest = json.load(open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8"))
+    with open(os.path.join(sounds_dir, "sounds.json"), encoding="utf-8") as _fh:
+        manifest = json.load(_fh)
     for item in decor:
         events = (item.get("motion") or {}).get("events")
         if not events:
@@ -3098,7 +3129,8 @@ def load_stage_ir(staging):
     p = os.path.join(staging, "stage_ir.json")
     if not os.path.exists(p):
         return None
-    return json.load(open(p, encoding="utf-8"))
+    with open(p, encoding="utf-8") as _fh:
+        return json.load(_fh)
 
 
 def emissive_fixture_lights(scene_gltf, decor, offset_cm=(0.0, 0.0, 0.0), max_lights=24, cell_cm=450.0, min_peak=1.5):
@@ -4258,38 +4290,46 @@ def main():
     global NO_SUN_MASK
     NO_SUN_MASK = bool(a.no_sun_mask)
     if a.sky_sun:
-        s = sky_sun(json.load(open(os.path.join(a.staging, "placement.json"))))
+        with open(os.path.join(a.staging, "placement.json"), encoding="utf-8") as _fh:
+            s = sky_sun(json.load(_fh))
         if s:
             print(",".join(f"{c:.6f}" for c in s["gltf"]))
         return
     scene = a.scene or (os.path.join(os.path.dirname(a.terrain), "scene.gltf") if a.terrain else None)
     bake = a.bake or (os.path.join(os.path.dirname(a.terrain), "bake") if a.terrain else None)
 
-    placement = json.load(open(os.path.join(a.staging, "placement.json")))
+    with open(os.path.join(a.staging, "placement.json")) as _fh:
+        placement = json.load(_fh)
     # A seated beacon's flares go where merge_ce_scene.py put its model (ce_seat.py).
     from ce_seat import seat
     seat(placement, a.staging, log=lambda *_: None)
-    t = json.load(open(a.transform))
+    with open(a.transform) as _fh:
+        t = json.load(_fh)
     source = staging_source(a.staging)
-    tag_map = json.load(open(a.tag_map or {
+    tag_map_path = a.tag_map or {
         "halo2_mcc": H2_TAG_MAP,
         "halo3_mcc": H3_TAG_MAP,
         "haloreach_mcc": H3_TAG_MAP,
         "halo4_mcc": H3_TAG_MAP,
         "halo2a_mcc": H3_TAG_MAP,
-    }.get(source, TAG_MAP)))
+    }.get(source, TAG_MAP)
+    with open(tag_map_path, encoding="utf-8") as _fh:
+        tag_map = json.load(_fh)
     if a.custom_tag_map:
-        overlay = json.load(open(a.custom_tag_map, encoding="utf-8"))
+        with open(a.custom_tag_map, encoding="utf-8") as _fh:
+            overlay = json.load(_fh)
         for sec, entries in overlay.items():
             if isinstance(entries, dict) and isinstance(tag_map.get(sec), dict):
                 for k, v in entries.items():
                     tag_map[sec][norm(k)] = v
     # Every type the bake knows: it adds what the canvas palette lacks.
-    palette = json.load(open(PALETTE_MAP))
+    with open(PALETTE_MAP) as _fh:
+        palette = json.load(_fh)
     canvas = t["canvas"].upper()
     if canvas not in CANVASES:
         raise SystemExit(f"no blank level known for canvas {canvas}")
-    blank = json.load(open(CANVASES[canvas]["blank"]))
+    with open(CANVASES[canvas]["blank"]) as _fh:
+        blank = json.load(_fh)
     delta = t["delta"]
     name = a.name or os.path.basename(os.path.normpath(a.staging))
 
@@ -4468,7 +4508,8 @@ def main():
     kit_grenades, kit_fallback, kit_generic = STARTING_GRENADES, None, None
     sidecar = a.starting_equipment or os.path.join(a.staging, "starting_equipment.json")
     if staged_kits is None and os.path.exists(sidecar):
-        staged = json.load(open(sidecar, encoding="utf-8"))
+        with open(sidecar, encoding="utf-8") as _fh:
+            staged = json.load(_fh)
         staged_kits = staged["starting_equipment"]
         kit_grenades = tuple(staged.get("grenades", STARTING_GRENADES))
         kit_fallback = staged.get("fallback_weapons")
@@ -4670,7 +4711,11 @@ def main():
     # at the parts' places and full rotation (Zanzibar's flywheels are
     # tilted). The mesh merge_ce_scene.py wrote for each part names its
     # staging entry; it rides that machine's Unreal actor.
-    machines = json.load(open(a.machines, encoding="utf-8")) if a.machines else {}
+    if a.machines:
+        with open(a.machines, encoding="utf-8") as _fh:
+            machines = json.load(_fh)
+    else:
+        machines = {}
     sim_machines, follow, gear_actors = [], {}, {}
     for n, e in enumerate(placement["entries"]):
         m = machines.get(e.get("asset")) if e.get("h2_motion") else None
@@ -4690,7 +4735,8 @@ def main():
 
     decor = []
     if a.terrain:
-        terrain = json.load(open(a.terrain))
+        with open(a.terrain) as _fh:
+            terrain = json.load(_fh)
         # One entry, or several (the opaque terrain and its transparent
         # sections, which are a mesh of their own).
         for i, item in enumerate(terrain if isinstance(terrain, list) else [terrain]):
@@ -4860,7 +4906,11 @@ def main():
         level["starting_profiles"] = starting_profiles
     if generic:
         level["generic_equipment"] = generic
-    foliage = json.load(open(a.foliage, encoding="utf-8")) if a.foliage else {}
+    if a.foliage:
+        with open(a.foliage, encoding="utf-8") as _fh:
+            foliage = json.load(_fh)
+    else:
+        foliage = {}
     if foliage.get("groups"):
         # The game's grass, tufts and shore stones (scatter_foliage.py), with
         # a steady breeze for the grass (MJOLNIRLevelLoader Foliage.wind).
@@ -4918,7 +4968,8 @@ def main():
         gen_root = f"/Game/MJOLNIR/Maps/{code_upper}/Generated" if a.code else "/Game/MJOLNIR/CETrial"
         cells, cell_item = [], None
         for path in sorted(glob.glob(os.path.join(a.lumen_cells, f"SM_{code_upper}_Lumen_*.json"))):
-            spec = json.load(open(path, encoding="utf-8"))
+            with open(path, encoding="utf-8") as _fh:
+                spec = json.load(_fh)
             stem = os.path.splitext(os.path.basename(path))[0]
             cells.append({"mesh": f"{gen_root}/{stem}.{stem}", "slots": spec["slots"]})
             cell_item = spec["item"]

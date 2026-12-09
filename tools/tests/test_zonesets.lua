@@ -254,8 +254,10 @@ local fakeActors = {
         "StaticMesh /Game/MJOLNIR/Levels/b40/SM_b40_bsp10.SM_b40_bsp10"
     ),
 }
+local findAllCalls = 0
 local prevFindAllOf = _G.FindAllOf
 _G.FindAllOf = function(cls)
+    findAllCalls = findAllCalls + 1
     if cls == "StaticMeshActor" then return fakeActors end
     return {}
 end
@@ -273,8 +275,17 @@ local decorGraph = {
     initial_zone_set = 0,
     seams = {},
 }
-local okInitDecor = ZoneSets.init({ zone_sets = decorGraph }, { Log = function() end })
+-- Empty seams -> tick() must skip getPawn() completely, and getDecorActors() avoids FindAllOf().
+local pawnCalls = 0
+local okInitDecor = ZoneSets.init({ zone_sets = decorGraph }, {
+    Log = function() end,
+    getDecorActors = function() return fakeActors end,
+    getPawn = function() pawnCalls = pawnCalls + 1; return nil end,
+})
 eq(okInitDecor, 0, "init decorGraph")
+eq(ZoneSets.tick(), nil, "tick with 0 seams returns nil early")
+eq(pawnCalls, 0, "0-seam tick never queries player pawn")
+eq(findAllCalls, 0, "getDecorActors path avoids FindAllOf")
 eq(fakeActors[1].hidden, false, "initial BSP 0 shown at init")
 eq(fakeActors[2].hidden, true, "inactive BSP 1 primary mesh hidden at init")
 eq(fakeActors[3].hidden, true, "inactive BSP 1 secondary MJDecor mesh hidden at init")
@@ -291,6 +302,7 @@ eq(fakeActors[3].hidden, false, "BSP 1 secondary MJDecor mesh shown after switch
 ZoneSets.cleanup()
 eq(fakeActors[2].hidden, true, "cleanup hides remaining active BSP 1 StaticMesh")
 eq(fakeActors[3].hidden, true, "cleanup hides remaining active BSP 1 secondary mesh")
+eq(findAllCalls, 0, "getDecorActors + per-BSP cache needed zero FindAllOf calls")
 _G.FindAllOf = prevFindAllOf
 eq(ZoneSets.state().initialized, false, "cleanup resets initialized")
 eq(ZoneSets.state().activeZone, nil, "cleanup resets activeZone")

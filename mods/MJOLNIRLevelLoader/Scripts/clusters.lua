@@ -420,6 +420,10 @@ function Clusters.tick()
 
     local graph = levelGraph(level)
     if not graph then return end
+    if (type(graph.clusters) ~= "table" or #graph.clusters == 0)
+        and (type(graph.weather_polyhedra) ~= "table" or #graph.weather_polyhedra == 0) then
+        return
+    end
 
     local pos = listenerLocation()
     if not pos then return end

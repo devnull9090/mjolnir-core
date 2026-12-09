@@ -95,8 +95,6 @@ pub fn build_group(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn offsets_stop_once_a_size_is_unknown() {
         // Exercised end to end by `mjolnir defs`; this guards the offset rule

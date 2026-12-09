@@ -118,4 +118,25 @@ fakeWorldAddr = 0x2222
 mockSnap[1].occupant_handles = {}
 eq(ScenarioScripts.tick(), 2, "new world runs startup again")
 
+-- Startup-only script skips Triggers.snapshot after initial tick, plus profile lookup/dispatch.
+local snapCount = 0
+local startupOnly = {
+    starting_profiles = { { name = "Assault-Start", primary_weapon = "assault_rifle" } },
+    scenario_scripts = { startup = { { action = "player_add_equipment", profile = "assault_start" } } },
+}
+eq(ScenarioScripts.findProfile(startupOnly, "assault start").primary_weapon, "assault_rifle", "findProfile folds names")
+ScenarioScripts.init({
+    getWorld = function() return { GetAddress = function() return 0x3333 end } end,
+    Current = { level = startupOnly },
+    Triggers = {
+        snapshot = function() snapCount = snapCount + 1; return {} end,
+        stepTransitions = function() return {}, {} end,
+    },
+    Script = { send = function(lines) sentLines[#sentLines + 1] = lines[1]; return true end },
+})
+eq(ScenarioScripts.tick(), 1, "startup-only dispatches player_add_equipment")
+eq(sentLines[#sentLines], "(player_add_equipment (unit (list_get (players) 0)) assault_start true)", "profile action line")
+eq(ScenarioScripts.tick(), 0, "subsequent startup-only ticks exit early")
+eq(snapCount, 0, "startup-only skips Triggers.snapshot completely")
+
 print("test_scenario_scripts: ok")

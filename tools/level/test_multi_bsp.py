@@ -152,7 +152,8 @@ class MultiBspPipelineTests(unittest.TestCase):
             out_gltf = os.path.join(tmp, "scene.gltf")
             res = subprocess.run([sys.executable, os.path.join(HERE, "merge_ce_scene.py"), tmp, out_gltf],
                                  capture_output=True, text=True, check=True)
-            doc = json.load(open(out_gltf, encoding="utf-8"))
+            with open(out_gltf, encoding="utf-8") as _fh:
+                doc = json.load(_fh)
             mat_names = [m["name"] for m in doc["materials"]]
             self.assertEqual(mat_names, ["wall__lm0", "wall__lm0__bsp2"], res.stdout)
             lm_textures = [m["extras"]["halo"]["lightmap_texture"] for m in doc["materials"]]
@@ -195,7 +196,8 @@ class MultiBspPipelineTests(unittest.TestCase):
             out_json = os.path.join(tmp, "collision_scene.json")
             res = subprocess.run([sys.executable, os.path.join(HERE, "merge_ce_collision.py"), tmp, out_json],
                                  capture_output=True, text=True, check=True)
-            meta = json.load(open(out_json, encoding="utf-8"))
+            with open(out_json, encoding="utf-8") as _fh:
+                meta = json.load(_fh)
             self.assertEqual(meta["counts"]["surfaces"], 2, res.stdout)
             self.assertEqual(meta["scenery_surfaces"]["surfaces"], 1)
             shader_paths = [m["shader_path"] for m in meta["materials"]]
@@ -253,7 +255,8 @@ class MultiBspPipelineTests(unittest.TestCase):
             _write_gltf(scene_gltf, "scene.bin", pos, nrm, uv, uv, inc, idx,
                         "mat0", {"material": "levels\\test\\wall", "lightmap_index": 0, "lightmap_texture": "lm.png"})
             # Add valid TANGENT attribute needed by structure_chunks.py.
-            gdoc = json.load(open(scene_gltf, encoding="utf-8"))
+            with open(scene_gltf, encoding="utf-8") as _fh:
+                gdoc = json.load(_fh)
             tan = np.tile([1.0, 0.0, 0.0, 1.0], (len(pos), 1)).astype(np.float32).tobytes()
             bpath = os.path.join(tmp, "scene.bin")
             with open(bpath, "ab") as bf:
@@ -263,19 +266,21 @@ class MultiBspPipelineTests(unittest.TestCase):
             gdoc["bufferViews"].append({"buffer": 0, "byteOffset": off, "byteLength": len(tan), "target": 34962})
             gdoc["accessors"].append({"bufferView": len(gdoc["bufferViews"]) - 1, "componentType": 5126, "count": len(pos), "type": "VEC4"})
             gdoc["meshes"][0]["primitives"][0]["attributes"]["TANGENT"] = len(gdoc["accessors"]) - 1
-            json.dump(gdoc, open(scene_gltf, "w", encoding="utf-8"))
+            with open(scene_gltf, "w", encoding="utf-8") as _fh:
+                json.dump(gdoc, _fh)
 
             level_json = os.path.join(tmp, "test.level.json")
-            json.dump({
-                "decor": [{
-                    "id": "test_terrain",
-                    "materials": [
-                        "/Game/Fallback.Fallback",
-                        {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment"},
-                    ],
-                }],
-                "blam": {"player_starts": [{"pos": [200.0, -200.0, 50.0]}]},
-            }, open(level_json, "w", encoding="utf-8"))
+            with open(level_json, "w", encoding="utf-8") as _fh:
+                json.dump({
+                    "decor": [{
+                        "id": "test_terrain",
+                        "materials": [
+                            "/Game/Fallback.Fallback",
+                            {"parent": "/Game/MJOLNIR/CE/M_CE_Environment.M_CE_Environment"},
+                        ],
+                    }],
+                    "blam": {"player_starts": [{"pos": [200.0, -200.0, 50.0]}]},
+                }, _fh)
 
             cells_dir = os.path.join(tmp, "lumen_cells")
             sc = subprocess.run(
@@ -286,8 +291,10 @@ class MultiBspPipelineTests(unittest.TestCase):
             cell_files = glob_cells = [f for f in os.listdir(cells_dir) if f.endswith(".json")]
             outer_files = [f for f in glob_cells if "_OX" in f]
             self.assertLessEqual(len(outer_files), 16, sc.stderr)
-            kept_tris = sum(len(json.load(open(os.path.join(cells_dir, f), encoding="utf-8"))["indices"]) // 3
-                            for f in cell_files)
+            kept_tris = 0
+            for f in cell_files:
+                with open(os.path.join(cells_dir, f), encoding="utf-8") as _fh:
+                    kept_tris += len(json.load(_fh)["indices"]) // 3
             self.assertEqual(kept_tris, len(idx_list) // 3)
 
             shell_json = os.path.join(tmp, "shadow_shell.json")
@@ -295,7 +302,8 @@ class MultiBspPipelineTests(unittest.TestCase):
                 [sys.executable, os.path.join(HERE, "shadow_shell.py"), level_json, scene_gltf, shell_json],
                 capture_output=True, text=True, check=True,
             )
-            sh_doc = json.load(open(shell_json, encoding="utf-8"))
+            with open(shell_json, encoding="utf-8") as _fh:
+                sh_doc = json.load(_fh)
             self.assertEqual(len(sh_doc["indices"]) // 3, 2, ss.stdout)
 
     def test_nonzero_initial_bsp_suffix_parity_and_multi_bsp_lightmap_sun(self):
@@ -331,7 +339,8 @@ class MultiBspPipelineTests(unittest.TestCase):
             out_gltf = os.path.join(tmp, "scene.gltf")
             subprocess.run([sys.executable, os.path.join(HERE, "merge_ce_scene.py"), tmp, out_gltf],
                            capture_output=True, text=True, check=True)
-            merged_doc = json.load(open(out_gltf, encoding="utf-8"))
+            with open(out_gltf, encoding="utf-8") as _fh:
+                merged_doc = json.load(_fh)
             out_spec = os.path.join(tmp, "standalone.spec.json")
             old_argv = sys.argv
             try:
@@ -339,7 +348,8 @@ class MultiBspPipelineTests(unittest.TestCase):
                 ce_material_spec.main()
             finally:
                 sys.argv = old_argv
-            spec_doc = json.load(open(out_spec, encoding="utf-8"))
+            with open(out_spec, encoding="utf-8") as _fh:
+                spec_doc = json.load(_fh)
             self.assertEqual([m["name"] for m in merged_doc["materials"]], ["wall__lm0__bsp1"])
             self.assertEqual([m["name"] for m in spec_doc["materials"]], ["wall__lm0__bsp1"])
 
@@ -499,6 +509,60 @@ class MultiBspPipelineTests(unittest.TestCase):
             self.assertEqual(ai_out["zones"][0]["firing_positions"][0]["position"], [1219.2, -304.8, 0.0])
             self.assertEqual(ai_out["zones"][0]["firing_positions"][0]["yaw_deg"], -90.0)
             self.assertEqual(ai_out["point_sets"][0]["points"], [[0.0, -304.8, 609.6]])
+
+    def test_split_multi_bsp_terrain_jobs(self):
+        import build_terrain_meshes
+        with tempfile.TemporaryDirectory() as tmp:
+            scene = os.path.join(tmp, "scene.gltf")
+            water = os.path.join(tmp, "scene_water.gltf")
+            with open(scene, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "asset": {"version": "2.0"},
+                    "meshes": [{"primitives": [
+                        {"material": 0, "mode": 4},
+                        {"material": 1, "mode": 4},
+                        {"material": 2, "mode": 4},
+                    ]}],
+                    "materials": [
+                        {"name": "mat_bsp0_untagged", "extras": {"halo": {"shader_class": "senv"}}},
+                        {"name": "mat_scenery_untagged", "extras": {"halo": {}}},
+                        {"name": "mat_bsp2", "extras": {"halo": {"bsp_index": 2}}},
+                    ],
+                }, fh)
+            with open(water, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "asset": {"version": "2.0"},
+                    "meshes": [{"primitives": [{"material": 0, "mode": 4}, {"material": 1, "mode": 4}]}],
+                    "materials": [
+                        {"name": "w0", "extras": {"halo": {"bsp_index": 0}}},
+                        {"name": "w2", "extras": {"halo": {"bsp_index": 2}}},
+                    ],
+                }, fh)
+            jobs, by_pkg, opaque_pkgs = build_terrain_meshes.split_multi_bsp_jobs([
+                [scene, "cube", "/Game/MJOLNIR/Levels/b40/SM_B40_Terrain"],
+                [water, "cube", "/Game/MJOLNIR/Levels/b40/SM_B40_Water"],
+            ])
+            self.assertEqual(len(jobs), 4)
+            self.assertEqual(jobs[0][2], "/Game/MJOLNIR/Levels/b40/SM_B40_Terrain_BSP0")
+            self.assertEqual(jobs[1][2], "/Game/MJOLNIR/Levels/b40/SM_B40_Terrain_BSP2")
+            self.assertEqual(jobs[2][2], "/Game/MJOLNIR/Levels/b40/SM_B40_Water_BSP0")
+            self.assertEqual(jobs[3][2], "/Game/MJOLNIR/Levels/b40/SM_B40_Water_BSP2")
+            self.assertEqual(opaque_pkgs, {
+                "/Game/MJOLNIR/Levels/b40/SM_B40_Terrain_BSP0",
+                "/Game/MJOLNIR/Levels/b40/SM_B40_Terrain_BSP2",
+            })
+            self.assertEqual(by_pkg, {
+                "/Game/MJOLNIR/Levels/b40/SM_B40_Terrain_BSP0": 0,
+                "/Game/MJOLNIR/Levels/b40/SM_B40_Terrain_BSP2": 2,
+                "/Game/MJOLNIR/Levels/b40/SM_B40_Water_BSP0": 0,
+                "/Game/MJOLNIR/Levels/b40/SM_B40_Water_BSP2": 2,
+            })
+            with open(os.path.join(tmp, "scene_bsp0.gltf"), encoding="utf-8") as fh:
+                b0_mats = [m["name"] for m in json.load(fh)["materials"]]
+            with open(os.path.join(tmp, "scene_bsp2.gltf"), encoding="utf-8") as fh:
+                b2_mats = [m["name"] for m in json.load(fh)["materials"]]
+            self.assertEqual(b0_mats, ["mat_bsp0_untagged", "mat_scenery_untagged"])
+            self.assertEqual(b2_mats, ["mat_bsp2"])
 
 
 if __name__ == "__main__":

@@ -54,8 +54,10 @@ LUMA = np.array([0.2126, 0.7152, 0.0722])
 
 
 def load_gltf(path):
-    g = json.load(open(path, encoding="utf-8"))
-    buf = open(os.path.join(os.path.dirname(path), g["buffers"][0]["uri"]), "rb").read()
+    with open(path, encoding="utf-8") as _fh:
+        g = json.load(_fh)
+    with open(os.path.join(os.path.dirname(path), g["buffers"][0]["uri"]), "rb") as _fh:
+        buf = _fh.read()
     return g, buf
 
 
@@ -424,7 +426,8 @@ def h3_probes(staging, bsp_idx=0):
     path = os.path.join(staging, name)
     if not os.path.exists(path):
         return None
-    wid, hgt = struct.unpack("<II", open(path, "rb").read(8))
+    with open(path, "rb") as _fh:
+        wid, hgt = struct.unpack("<II", _fh.read(8))
     return np.memmap(path, dtype="<f4", mode="r", offset=8, shape=(hgt, wid, 5, 3))
 
 
@@ -623,7 +626,8 @@ def active_bsp_indices(staging, override=None):
     zs_path = os.path.join(staging, "zone_sets.json")
     if os.path.exists(zs_path):
         try:
-            doc = json.load(open(zs_path, encoding="utf-8"))
+            with open(zs_path, encoding="utf-8") as _fh:
+                doc = json.load(_fh)
         except (OSError, ValueError):
             doc = {}
         sets = doc.get("zone_sets") or []
@@ -680,14 +684,14 @@ def main():
     for bsp_idx in bsp_indices:
         bsp_g, bsp_buf = load_gltf(os.path.join(a.staging, "bsp", f"bsp_{bsp_idx}.gltf"))
         prims = primitives(bsp_g, bsp_buf)
-        if bsp_idx > 0:
-            suffix = f"__bsp{bsp_idx}"
+        if len(bsp_indices) > 1 or bsp_idx > 0:
+            suffix = f"__bsp{bsp_idx}" if bsp_idx > 0 else ""
             for p in prims:
                 halo = dict(p.get("extras", {}).get("halo") or {})
                 halo.setdefault("bsp_index", bsp_idx)
                 has_lm = bool(halo.get("lightmap_texture") or halo.get("dominant_texture")
                               or halo.get("lightmap_index") is not None)
-                if has_lm and not p["material"].endswith(suffix):
+                if suffix and has_lm and not p["material"].endswith(suffix):
                     p["material"] = f"{p['material']}{suffix}"
                 p["extras"] = {**p.get("extras", {}), "halo": halo}
         bsp.extend(prims)
@@ -727,7 +731,8 @@ def main():
         y = min(hgt - 1, max(0, int(uv[1] % 1.0 * hgt)))
         return px[y, x]
 
-    shaders = json.load(open(os.path.join(a.staging, "materials.json"), encoding="utf-8"))
+    with open(os.path.join(a.staging, "materials.json"), encoding="utf-8") as _fh:
+        shaders = json.load(_fh)
     base_colours = {}
     probes = h3_probes_map(a.staging, bsp_indices)
     h3_lit = {"probe": 0, "page": 0, "mean": 0}
@@ -791,7 +796,8 @@ def main():
                 object_texels.append([colour, np.ones(3)] + [np.ones(3)] * 4)
         return shade_rows[key] + np.round(facing * (SHADE_STEPS - 1)).astype(np.int64)
 
-    placement = json.load(open(os.path.join(a.staging, "placement.json"), encoding="utf-8"))
+    with open(os.path.join(a.staging, "placement.json"), encoding="utf-8") as _fh:
+        placement = json.load(_fh)
     # Beacons that would rock on one edge of their base sit on the ground
     # (ce_seat.py); the collision merge and the flares seat them the same way.
     from ce_seat import seat
@@ -1603,7 +1609,8 @@ def write_lights(placement, path):
                 "cutoff_angle": float(l.get("cutoff_angle") or 0.0),
                 **({"h3": l["h3"]} if l.get("h3") else {}),
             })
-    json.dump({"lights": out}, open(path, "w", encoding="utf-8"), indent=1)
+    with open(path, "w", encoding="utf-8") as _fh:
+        json.dump({"lights": out}, _fh, indent=1)
     print(f"{len(out)} placed light(s) -> {path}")
 
 
@@ -1617,7 +1624,8 @@ def write_occluders(staging, placement, path):
         if not rel or e.get("kind") not in ("scenery", "crate", "light_fixture", "machine", "control", "device"):
             continue
         try:
-            tris = np.asarray(json.load(open(os.path.join(staging, rel), encoding="utf-8"))["triangles"], dtype=np.float64).reshape(-1, 3)
+            with open(os.path.join(staging, rel), encoding="utf-8") as _fh:
+                tris = np.asarray(json.load(_fh)["triangles"], dtype=np.float64).reshape(-1, 3)
         except (OSError, KeyError, ValueError):
             continue
         if not len(tris):
@@ -1656,7 +1664,8 @@ def write_occluders(staging, placement, path):
         "scenes": [{"nodes": [0]}],
         "scene": 0,
     }
-    json.dump(g, open(path, "w", encoding="utf-8"))
+    with open(path, "w", encoding="utf-8") as _fh:
+        json.dump(g, _fh)
     print(f"{len(idx) // 3} collision triangle(s) of placed objects -> {path}")
 
 
@@ -1715,7 +1724,8 @@ def write_gltf(prims, path):
         "bufferViews": views,
         "accessors": accessors,
     }
-    json.dump(g, open(path, "w", encoding="utf-8"))
+    with open(path, "w", encoding="utf-8") as _fh:
+        json.dump(g, _fh)
 
 
 if __name__ == "__main__":

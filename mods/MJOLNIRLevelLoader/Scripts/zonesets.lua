@@ -250,6 +250,7 @@ local runtime = {
     origin = nil,
     activeZone = nil,
     activeBsps = {},
+    bspActors = {},
     lastTransition = nil,
     transitions = 0,
 }
@@ -358,15 +359,50 @@ local function streamBspUe4ss(bspIdx, load, graph, ctx)
         return
     end
     local targets = collectDecorTargets(bsp)
-    if #targets > 0 and type(FindAllOf) == "function" then
-        pcall(function()
-            local actors = FindAllOf("StaticMeshActor") or {}
-            for _, act in ipairs(actors) do
-                if actorMatchesTargets(act, targets) and type(act.SetActorHiddenInGame) == "function" then
-                    act:SetActorHiddenInGame(not load)
+    if #targets > 0 then
+        local cached = runtime.bspActors[bspIdx]
+        local validCache = {}
+        if type(cached) == "table" then
+            for _, act in ipairs(cached) do
+                if isValidUeObj(act) and type(act.SetActorHiddenInGame) == "function" then
+                    validCache[#validCache + 1] = act
                 end
             end
-        end)
+        end
+        if #validCache > 0 then
+            for _, act in ipairs(validCache) do
+                pcall(function() act:SetActorHiddenInGame(not load) end)
+            end
+            runtime.bspActors[bspIdx] = validCache
+            return
+        end
+
+        local matched = {}
+        if type(ctx) == "table" and type(ctx.getDecorActors) == "function" then
+            local okD, decorActors = pcall(ctx.getDecorActors)
+            if okD and type(decorActors) == "table" then
+                for _, act in pairs(decorActors) do
+                    if actorMatchesTargets(act, targets) and type(act.SetActorHiddenInGame) == "function" then
+                        matched[#matched + 1] = act
+                    end
+                end
+            end
+        end
+        if #matched == 0 and type(FindAllOf) == "function" then
+            pcall(function()
+                for _, act in ipairs(FindAllOf("StaticMeshActor") or {}) do
+                    if actorMatchesTargets(act, targets) and type(act.SetActorHiddenInGame) == "function" then
+                        matched[#matched + 1] = act
+                    end
+                end
+            end)
+        end
+        if #matched > 0 then
+            runtime.bspActors[bspIdx] = matched
+            for _, act in ipairs(matched) do
+                pcall(function() act:SetActorHiddenInGame(not load) end)
+            end
+        end
     end
 end
 
@@ -548,6 +584,9 @@ end
 --- Periodic tick evaluating `playerPos` (or querying `ctx`) for seam transitions.
 function ZoneSets.tick(playerPos)
     if not runtime.initialized or not runtime.graph then return nil end
+    if type(runtime.graph.seams) ~= "table" or #runtime.graph.seams == 0 then
+        return nil
+    end
     local pos = resolvePlayerPos(playerPos, runtime.ctx)
     if not pos then return nil end
     return ZoneSets.stepPlayer(pos, runtime.graph, runtime.origin)
@@ -571,6 +610,7 @@ function ZoneSets.cleanup()
     runtime.origin = nil
     runtime.activeZone = nil
     runtime.activeBsps = {}
+    runtime.bspActors = {}
     runtime.lastTransition = nil
     runtime.transitions = 0
 end

@@ -297,4 +297,14 @@ eq(wxState.clusterWeather, nil, "BSP 1 cluster 0 clears outdoor weather")
 eq(#multiEvents, 2, "transition from (bsp=0, index=0) to (bsp=1, index=0) fired")
 near(Clusters.reverbEffectParams(multiEvents[2].rev).LateGain, 1.2589, "BSP 1 cluster 0 resolved alley LateGain")
 
+local camCalls = 0
+Clusters.init({
+    Log = function() end,
+    getWorld = function() return { GetAddress = function() return 0xAAAA end } end,
+    getCamera = function() camCalls = camCalls + 1; return { X = 0, Y = 0, Z = 0 } end,
+    Current = { level = { cluster_graph = { clusters = {}, weather_polyhedra = {} } } },
+})
+Clusters.tick()
+eq(camCalls, 0, "empty cluster_graph skips camera lookup")
+
 print("test_clusters: ok")

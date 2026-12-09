@@ -11,6 +11,7 @@ pub mod cinematic;
 pub mod collision;
 pub mod decorator;
 pub mod door;
+pub mod effect;
 pub mod animation;
 pub mod bitmap;
 pub mod geometry;

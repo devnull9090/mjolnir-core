@@ -52,8 +52,26 @@ local function formatActionLine(act)
         return string.format("(device_set_power %s %g)", act.target, v)
     elseif a == "object_create" and type(act.target) == "string" and act.target ~= "" then
         return string.format("(object_create %s)", act.target)
+    elseif a == "player_add_equipment" and type(act.profile or act.target) == "string" then
+        local prof = act.profile or act.target
+        if prof ~= "" then
+            return string.format("(player_add_equipment (unit (list_get (players) 0)) %s true)", prof)
+        end
     elseif a == "switch_bsp" and tonumber(act.bsp) ~= nil then
         return string.format("(switch_bsp %d)", math.floor(tonumber(act.bsp)))
+    end
+    return nil
+end
+
+--- Finds a named profile in `level.starting_profiles` using 1-to-1 Blam name folding.
+function ScenarioScripts.findProfile(level, profileName)
+    if type(level) ~= "table" or type(level.starting_profiles) ~= "table" then return nil end
+    local want = fold(profileName)
+    if want == "" then return nil end
+    for _, prof in ipairs(level.starting_profiles) do
+        if type(prof) == "table" and fold(prof.name) == want then
+            return prof
+        end
     end
     return nil
 end
@@ -137,8 +155,15 @@ function ScenarioScripts.tick()
         state.level = level
     end
 
+    local sc = level.scenario_scripts
+    local hasVolumeRules = (type(sc.on_volume_enter) == "table" and #sc.on_volume_enter > 0)
+        or (type(sc.on_volume_exit) == "table" and #sc.on_volume_exit > 0)
+    if state.ranStartup and not hasVolumeRules then
+        return 0
+    end
+
     local events = {}
-    if env.Triggers and type(env.Triggers.snapshot) == "function"
+    if hasVolumeRules and env.Triggers and type(env.Triggers.snapshot) == "function"
         and type(env.Triggers.stepTransitions) == "function" then
         local okS, snap = pcall(env.Triggers.snapshot)
         if okS and type(snap) == "table" then

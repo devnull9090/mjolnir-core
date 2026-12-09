@@ -586,7 +586,18 @@ fn stage_lens_flare(
     }))
 }
 
-/// Extract static `ligh` (with `lens_flare` + `pulse` + `direction`) and `lsnd`
+/// VFX socket attachment extracted from a Halo 1 object (`effe`, `part`, `pctl`, `cont`, `mgs2`).
+#[derive(Clone)]
+struct H1VfxAttach {
+    group: String,
+    tag_path: String,
+    marker: String,
+    bitmaps: Vec<String>,
+    transforms: Vec<([f32; 3], [f32; 3])>,
+    suggested_niagara: String,
+}
+
+/// Extract `ligh` (`lens_flare` + `pulse` + `direction`), `lsnd`, and VFX
 /// attachments on a Halo 1 object (`obje + 0x140`, stride `0x48`: attachment
 /// TagRef at `+0x00`, marker ASCII[32] at `+0x10`, primary_scale u16 at `+0x30`).
 fn h1_object_attachments(
@@ -596,7 +607,7 @@ fn h1_object_attachments(
     dir: &Path,
     shaders: &mut ShaderTable,
     notes: &mut Vec<String>,
-) -> (Vec<Value>, Vec<Value>) {
+) -> (Vec<Value>, Vec<Value>, Vec<H1VfxAttach>) {
     struct RawLightAttach {
         tag_path: String,
         marker: String,
@@ -616,10 +627,11 @@ fn h1_object_attachments(
     }
     let mut raw_lights = Vec::new();
     let mut sounds = Vec::new();
+    let mut vfx = Vec::new();
     let clean_f = |v: f32| if v.is_finite() { v } else { 0.0 };
     {
         let map = &cache.map;
-        let Some((_, obj)) = map.tag(obj_datum) else { return (Vec::new(), Vec::new()) };
+        let Some((_, obj)) = map.tag(obj_datum) else { return (Vec::new(), Vec::new(), Vec::new()) };
         let ligh_g = Group::new(b"ligh");
         let lsnd_g = Group::new(b"lsnd");
         let lens_g = Group::new(b"lens");
@@ -706,6 +718,35 @@ fn h1_object_attachments(
                         }));
                     }
                 }
+            } else {
+                let gname = r.group.name();
+                if matches!(gname.as_str(), "effe" | "part" | "pctl" | "cont" | "mgs2") {
+                    let desc = if gname == "effe" {
+                        crate::h1::effect::parse_effect(map, r.datum)
+                    } else {
+                        crate::h1::effect::parse_emitter(map, r.datum)
+                    };
+                    if let Some(d) = desc {
+                        vfx.push(H1VfxAttach {
+                            group: d.group,
+                            tag_path: d.tag_path,
+                            marker,
+                            bitmaps: d.bitmaps,
+                            transforms,
+                            suggested_niagara: d.suggested_niagara,
+                        });
+                    } else if let Some(se) = map.entry(r.datum) {
+                        let suggested = crate::reach::effect::suggest_niagara_template(&gname, &se.name).to_string();
+                        vfx.push(H1VfxAttach {
+                            group: gname,
+                            tag_path: se.name.clone(),
+                            marker,
+                            bitmaps: Vec::new(),
+                            transforms,
+                            suggested_niagara: suggested,
+                        });
+                    }
+                }
             }
         }
     }
@@ -740,7 +781,85 @@ fn h1_object_attachments(
             lights.push(l);
         }
     }
-    (lights, sounds)
+    (lights, sounds, vfx)
+}
+
+/// Extract Halo 1 `detail_object_data` (`sbsp + 0x1CC`, stride `0x34`) from one BSP.
+fn extract_h1_detail_object_data(sbsp: Struct<'_>, bsp_idx: usize) -> Option<Value> {
+    const MAX_DOBC_CELLS: usize = 4096;
+    const MAX_DOBC_INSTANCES: usize = 32768;
+    let dod = sbsp.block(0x1CC, 0x34).get(0)?;
+    let cells_blk = dod.block(0x00, 0x20);
+    let inst_blk = dod.block(0x0C, 0x06);
+    let cnt_blk = dod.block(0x18, 0x02);
+    if cells_blk.count == 0 && inst_blk.count == 0 {
+        return None;
+    }
+    let cells: Vec<Value> = cells_blk
+        .iter()
+        .take(MAX_DOBC_CELLS)
+        .map(|c| {
+            let zv = c.vec3(0x14);
+            let zvec = if zv.iter().all(|v| v.is_finite()) { zv } else { [0.0, 0.0, 1.0] };
+            json!({
+                "cell": [c.i16(0x00), c.i16(0x02), c.i16(0x04)],
+                "offset_z": c.i16(0x06),
+                "valid_layers": c.u32(0x08),
+                "start_index": c.u32(0x0C),
+                "count_index": c.u32(0x10),
+                "z_reference": zvec,
+            })
+        })
+        .collect();
+    let instances_sample: Vec<Value> = inst_blk
+        .iter()
+        .take(MAX_DOBC_INSTANCES.min(2048))
+        .map(|it| {
+            json!({
+                "pos_i8": [it.u8(0x00) as i8, it.u8(0x01) as i8, it.u8(0x02) as i8],
+                "data": it.u8(0x03),
+                "color": it.u16(0x04),
+            })
+        })
+        .collect();
+    Some(json!({
+        "bsp_index": bsp_idx,
+        "cell_count": cells_blk.count,
+        "instance_count": inst_blk.count,
+        "count_entry_count": cnt_blk.count,
+        "cells": cells,
+        "instances": instances_sample,
+    }))
+}
+
+/// Extract Halo 1 `scnr + 0x3C0` (`dobc` palette) and `sbsp + 0x1CC` detail object cells.
+fn extract_h1_detail_objects(map: &CacheFile, sbsp_roots: &[(usize, usize, u32, u32)]) -> Option<Value> {
+    let (_, scnr) = map.scenario().ok()?;
+    let palette: Vec<Value> = scnr
+        .block(0x3C0, 0x30)
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| {
+            let r = e.tagref(0x00)?;
+            let name = map.entry(r.datum).map(|te| te.name.clone()).unwrap_or_default();
+            (!name.is_empty()).then(|| json!({ "index": i, "tag_path": name, "datum": r.datum }))
+        })
+        .collect();
+    let mut bsp_data = Vec::new();
+    for &(bsp_idx, bsp_off, bsp_va, root_va) in sbsp_roots {
+        if let Some(sbsp) = map.bsp_struct(bsp_va, bsp_off, root_va) {
+            if let Some(d) = extract_h1_detail_object_data(sbsp, bsp_idx) {
+                bsp_data.push(d);
+            }
+        }
+    }
+    if palette.is_empty() && bsp_data.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "palette": palette,
+        "bsps": bsp_data,
+    }))
 }
 
 /// Build `starting_equipment.json` matching `tools/level/ce_starting_equipment.py`
@@ -880,6 +999,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut shaders = ShaderTable::default();
     let mut notes = Vec::new();
     let mut staged_bsps = Vec::with_capacity(bsp_entries.len());
+    let mut sbsp_roots: Vec<(usize, usize, u32, u32)> = Vec::with_capacity(bsp_entries.len());
     for (bsp_idx, &(bsp_off, _bsp_sz, bsp_va, ref sbsp_name)) in bsp_entries.iter().enumerate() {
         if bsp_off.checked_add(0x18).is_none_or(|e| e > cache.map.data.len()) {
             return Err(Error::Format(format!("Halo 1 sbsp header at {bsp_off:#x} out of bounds")));
@@ -894,6 +1014,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             return Err(Error::Format(format!("Halo 1 sbsp at {bsp_off:#x} missing 'psbs' signature")));
         }
         let root_va = hdr.u32(0x00);
+        sbsp_roots.push((bsp_idx, bsp_off, bsp_va, root_va));
         let sbsp = cache
             .map
             .bsp_struct(bsp_va, bsp_off, root_va)
@@ -917,8 +1038,9 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut entries: Vec<Value> = Vec::new();
     let mut staged_models: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut staged_collisions: BTreeMap<u32, Option<String>> = BTreeMap::new();
-    let mut staged_attachments: BTreeMap<u32, (Vec<Value>, Vec<Value>)> = BTreeMap::new();
+    let mut staged_attachments: BTreeMap<u32, (Vec<Value>, Vec<Value>, Vec<H1VfxAttach>)> = BTreeMap::new();
     let mut staged_antrs: BTreeMap<u32, Option<Value>> = BTreeMap::new();
+    let mut placed_vfx: Vec<Value> = Vec::new();
     let mut model_manifest: Vec<Value> = Vec::new();
     let mut indoor_fog_val: Option<Value> = None;
 
@@ -1214,13 +1336,34 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         } else {
             None
         };
-        let (lights, sounds) = if let Some(cached) = staged_attachments.get(&obj.obj_datum) {
+        let (lights, sounds, vfx_atts) = if let Some(cached) = staged_attachments.get(&obj.obj_datum) {
             cached.clone()
         } else {
             let res = h1_object_attachments(cache, obj.obj_datum, obj.mod_datum, dir, &mut shaders, &mut notes);
             staged_attachments.insert(obj.obj_datum, res.clone());
             res
         };
+        for att in &vfx_atts {
+            if !crate::h4::stage::is_static_world_vfx_socket(obj.tag_class, &att.tag_path) {
+                continue;
+            }
+            for &(offset, _) in &att.transforms {
+                let wpos = crate::h1::cinematic::halo_offset_to_world(obj.pos, obj.rot, offset);
+                placed_vfx.push(json!({
+                    "id": format!("placed_{}_{}_{}", obj.tag_class, placed_vfx.len(), sanitize(&att.tag_path)),
+                    "tag_class": att.group,
+                    "tag_path": att.tag_path,
+                    "source_name": att.tag_path,
+                    "marker": att.marker,
+                    "suggested_niagara": att.suggested_niagara,
+                    "pos": wpos,
+                    "rotation_deg": crate::h4::stage::halo_euler_to_ue_frotator(obj.rot),
+                    "scale_hint": 1.0,
+                    "bitmaps": att.bitmaps,
+                    "world_placed": true,
+                }));
+            }
+        }
         let antr_info = decode_antr_summary(&cache.map, obj.antr_datum, &mut notes);
         let mut entry = json!({
             "kind": obj.kind,
@@ -1549,7 +1692,11 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     // so `gen_ce_level.py` reads the complete `starting_equipment.json` with `matg` globals).
     write_json(&dir.join("starting_equipment.json"), &starting_eq_doc)?;
 
-    let placement = json!({
+    for d in crate::h1::effect::collect_vfx_descriptors(&cache.map) {
+        placed_vfx.push(json!(d));
+    }
+    let detail_objects = extract_h1_detail_objects(&cache.map, &sbsp_roots);
+    let mut placement = json!({
         "entries": entries,
         "player_starts": player_starts,
         "netgame_flags": netgame_flags,
@@ -1559,6 +1706,12 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         "starting_profiles": starting_profiles,
         "trigger_volumes": trigger_volumes,
     });
+    if !placed_vfx.is_empty() {
+        placement["vfx_descriptors"] = json!(placed_vfx);
+    }
+    if let Some(dobc) = detail_objects {
+        placement["detail_objects"] = dobc;
+    }
     write_json(&dir.join("placement.json"), &placement)?;
 
     let sound_manifest = crate::h1::sound::extract_manifest(&cache.map);
@@ -1638,7 +1791,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     };
     let (zone_sets, world_bounds) =
         crate::ir::legacy::build_zone_sets_and_world_bounds(&manifest_bsps, decoded_sets);
-    let manifest = json!({
+    let vfx_hints = crate::h1::effect::collect_vfx_hints(&cache.map);
+    let mut manifest = json!({
         "generator": concat!("mjolnir cache stage (blam-cache ", env!("CARGO_PKG_VERSION"), ")"),
         "source": if cache.map.header.is_mcc { "halo1_mcc" } else { "halo1_classic" },
         "game": "halo1",
@@ -1666,6 +1820,9 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         },
         "notes": summary.notes,
     });
+    if !vfx_hints.is_empty() {
+        manifest["vfx_emitters"] = json!(vfx_hints);
+    }
     write_json(&dir.join("manifest.json"), &manifest)?;
     crate::ir::legacy::write_wave3_sidecars(
         dir,
@@ -1697,6 +1854,56 @@ mod tests {
             r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
         ];
         assert!(out[0].abs() < 1e-6 && (out[1] - 1.0).abs() < 1e-6 && out[2].abs() < 1e-6, "{out:?}");
+    }
+
+    #[test]
+    fn extract_h1_detail_object_data_reads_cells_and_instances() {
+        // Synthetic H1 sbsp with detail_object_data @ +0x1CC:
+        //   VA base = 0x1000, sbsp root at file offset 0x0.
+        //   0x200: detail_object_data (0x34 B):
+        //     +0x00 cells (1 @ VA 0x1240 -> 0x240)
+        //     +0x0C instances (1 @ VA 0x1260 -> 0x260)
+        //     +0x18 counts (1 @ VA 0x1268 -> 0x268)
+        let mut buf = vec![0u8; 0x280];
+        let w_u32 = |b: &mut [u8], o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let w_i16 = |b: &mut [u8], o: usize, v: i16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let w_u16 = |b: &mut [u8], o: usize, v: u16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let w_f32 = |b: &mut [u8], o: usize, v: f32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        w_u32(&mut buf, 0x1CC, 1);
+        w_u32(&mut buf, 0x1D0, 0x1200);
+        w_u32(&mut buf, 0x200, 1);
+        w_u32(&mut buf, 0x204, 0x1240);
+        w_u32(&mut buf, 0x20C, 1);
+        w_u32(&mut buf, 0x210, 0x1260);
+        w_u32(&mut buf, 0x218, 1);
+        w_u32(&mut buf, 0x21C, 0x1268);
+        w_i16(&mut buf, 0x240, 3);
+        w_i16(&mut buf, 0x242, -2);
+        w_i16(&mut buf, 0x244, 1);
+        w_i16(&mut buf, 0x246, 4);
+        w_u32(&mut buf, 0x248, 0x5);
+        w_u32(&mut buf, 0x24C, 0);
+        w_u32(&mut buf, 0x250, 1);
+        w_f32(&mut buf, 0x254, 0.0);
+        w_f32(&mut buf, 0x258, 0.0);
+        w_f32(&mut buf, 0x25C, 1.0);
+        buf[0x260] = 12u8;
+        buf[0x261] = (-5i8) as u8;
+        buf[0x262] = 2u8;
+        buf[0x263] = 1u8;
+        w_u16(&mut buf, 0x264, 0x7FFF);
+        w_i16(&mut buf, 0x268, 1);
+
+        let sbsp = Struct { data: &buf, base_va: 0x1000, base_offset: 0, at: 0 };
+        let val = extract_h1_detail_object_data(sbsp, 2).expect("dobc data");
+        assert_eq!(val["bsp_index"], 2);
+        assert_eq!(val["cell_count"], 1);
+        assert_eq!(val["instance_count"], 1);
+        assert_eq!(val["count_entry_count"], 1);
+        assert_eq!(val["cells"][0]["cell"], json!([3, -2, 1]));
+        assert_eq!(val["cells"][0]["valid_layers"], 5);
+        assert_eq!(val["instances"][0]["pos_i8"], json!([12, -5, 2]));
+        assert_eq!(val["instances"][0]["color"], 0x7FFF);
     }
 
     /// Regression test on live MCC `bloodgulch.map` (skipped cleanly when MCC is absent):

@@ -101,4 +101,32 @@ assert(sawEnterKill, "enter kill_sharks detected")
 assert(sawExitBridge, "exit tv_bridge detected")
 assert(occ2["kill_sharks"][42] == true and occ2["tv_bridge"][42] == nil, "occupancy map updated")
 
+-- Triggers.snapshot() uses cached getBipeds() with ZERO FindAllOf calls and skips volume-free levels.
+local findCalls = 0
+local prevFind = _G.FindAllOf
+_G.FindAllOf = function() findCalls = findCalls + 1; return {} end
+local emptyCur = { level = { canvas = { origin = origin } } }
+Triggers.init({ Current = emptyCur, KillFloor = KillFloor, getBipeds = function() return {} end })
+eq(#Triggers.snapshot(), 0, "volume-free level returns empty snapshot")
+eq(findCalls, 0, "no FindAllOf on volume-free level")
+
+local bipedMap = {
+    ["0xBEEF"] = {
+        IsValid = function() return true end,
+        K2_GetActorLocation = function() return { X = 1150, Y = -200, Z = 150 } end,
+        GetComponentByClass = function() return { GetObjectDatumIndex = function() return 77 end } end,
+    },
+}
+Triggers.init({
+    Current = { level = level },
+    KillFloor = KillFloor,
+    findObject = function() return {} end,
+    getBipeds = function() return bipedMap end,
+})
+local snapCached = Triggers.snapshot()
+eq(findCalls, 0, "getBipeds cache avoids FindAllOf")
+eq(#snapCached, 2, "cached biped snapshot preserves both volumes")
+eq(snapCached[2].occupant_handles[1], 77, "datum handle read from cached biped")
+_G.FindAllOf = prevFind
+
 print("test_triggers: ok")

@@ -593,6 +593,7 @@ fn placements<'c>(
 
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     let mut lifts = Vec::new();
+    let mut placed_vfx: Vec<Value> = Vec::new();
     let mut jmad_summaries: BTreeMap<String, (crate::anim::DecodedGraphSummary, bool)> = BTreeMap::new();
     // Scenery (0x5C), crates (0x4C) and machines (0x48): props, each placed
     // by its palette's object, with the object's collision model staged in
@@ -846,6 +847,45 @@ fn placements<'c>(
             if !lights.is_empty() {
                 entry["lights"] = json!(lights);
             }
+            for (gname, marker, fx_tag) in crate::h2::effect::object_vfx_refs(cache, &object) {
+                if !crate::h4::stage::is_static_world_vfx_socket(group, fx_tag.name()) {
+                    continue;
+                }
+                let local_xf = marker_local_transforms(cache, &object, marker, scale);
+                let xfs = if local_xf.is_empty() {
+                    vec![([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])]
+                } else {
+                    local_xf
+                };
+                let obj_pos = e.vec3(0x08);
+                let obj_rot = e.vec3(0x14);
+                let parsed_fx = if gname == "effe" {
+                    crate::h2::effect::parse_effect(cache, &fx_tag)
+                } else {
+                    crate::h2::effect::parse_emitter(cache, &fx_tag)
+                };
+                let suggested = parsed_fx
+                    .as_ref()
+                    .map(|d| d.suggested_niagara.clone())
+                    .unwrap_or_else(|| crate::reach::effect::suggest_niagara_template(&gname, fx_tag.name()).to_string());
+                let bitmaps = parsed_fx.map(|d| d.bitmaps).unwrap_or_default();
+                for (offset, _) in xfs {
+                    let wpos = crate::h1::cinematic::halo_offset_to_world(obj_pos, obj_rot, offset);
+                    placed_vfx.push(json!({
+                        "id": format!("placed_{}_{}_{}", group, placed_vfx.len(), sanitize(fx_tag.name())),
+                        "tag_class": gname,
+                        "tag_path": fx_tag.name(),
+                        "source_name": fx_tag.name(),
+                        "marker": marker,
+                        "suggested_niagara": suggested,
+                        "pos": wpos,
+                        "rotation_deg": crate::h4::stage::halo_euler_to_ue_frotator(obj_rot),
+                        "scale_hint": scale.clamp(0.25, 4.0),
+                        "bitmaps": bitmaps,
+                        "world_placed": true,
+                    }));
+                }
+            }
             sounds.object_scaled(&object, e.vec3(0x08), e.vec3(0x14), scale);
             entries.push(entry);
             count(summary, match group { "scen" => "scenery", "bipd" => "biped", "bloc" => "crate", "ctrl" => "control", _ => "machine" });
@@ -1038,23 +1078,27 @@ fn placements<'c>(
         .into_values()
         .map(|(s, used_rigid)| s.to_manifest_json_with_skin(used_rigid, false))
         .collect();
-    Ok((
-        json!({
-            "world_unit_meters": 3.048,
-            "rotation_convention": "halo_yaw_pitch_roll_radians",
-            "entries": entries,
-            "player_starts": player_starts,
-            "starting_equipment": starting,
-            "netgame_flags": netgame_flags,
-            "decals": decals,
-            "lifts": lifts,
-            "object_names": object_names,
-            "device_groups": device_groups,
-            "starting_profiles": starting_profiles,
-            "trigger_volumes": trigger_volumes,
-        }),
-        anim_graphs,
-    ))
+    for d in crate::h2::effect::collect_vfx_descriptors(cache) {
+        placed_vfx.push(json!(d));
+    }
+    let mut placement_doc = json!({
+        "world_unit_meters": 3.048,
+        "rotation_convention": "halo_yaw_pitch_roll_radians",
+        "entries": entries,
+        "player_starts": player_starts,
+        "starting_equipment": starting,
+        "netgame_flags": netgame_flags,
+        "decals": decals,
+        "lifts": lifts,
+        "object_names": object_names,
+        "device_groups": device_groups,
+        "starting_profiles": starting_profiles,
+        "trigger_volumes": trigger_volumes,
+    });
+    if !placed_vfx.is_empty() {
+        placement_doc["vfx_descriptors"] = json!(placed_vfx);
+    }
+    Ok((placement_doc, anim_graphs))
 }
 
 /// The sky's light, ambient and fog, in the terms halo2ue gives a CE
@@ -2066,7 +2110,8 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
     };
     let (zone_sets, world_bounds) = crate::ir::legacy::build_zone_sets_and_world_bounds(&bsp_entries, decoded_sets);
     let counts: serde_json::Map<String, Value> = summary.placements.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-    let manifest = json!({
+    let vfx_hints = crate::h2::effect::collect_vfx_hints(cache);
+    let mut manifest = json!({
         "generator": concat!("mjolnir cache stage (blam-cache ", env!("CARGO_PKG_VERSION"), ")"),
         "source": "halo2_mcc",
         "game": "halo2",
@@ -2094,6 +2139,9 @@ pub fn stage(cache: &Cache, dir: &Path) -> Result<Summary, Error> {
         },
         "notes": summary.notes,
     });
+    if !vfx_hints.is_empty() {
+        manifest["vfx_emitters"] = json!(vfx_hints);
+    }
     write_json(&dir.join("manifest.json"), &manifest)?;
     crate::ir::legacy::write_wave3_sidecars(
         dir,

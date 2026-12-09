@@ -458,11 +458,17 @@ local function resetState()
     if Current.restoreFlashlight then Current.restoreFlashlight() end
     if Current.resetLandscape then Current.resetLandscape() end
     -- The flags and Spartans of the last world (teams.lua).
+    if Teams and Teams.ZoneSets then
+        if Teams.ZoneSets.cleanup then pcall(Teams.ZoneSets.cleanup) end
+        Teams.ZoneSets._initLevel = nil
+        Teams.ZoneSets._lastShared = nil
+    end
     if Teams and Teams.ScenarioScripts and Teams.ScenarioScripts.reset then
         pcall(Teams.ScenarioScripts.reset)
     end
-    if Teams and Teams.Triggers and Teams.Triggers.reset then
-        pcall(Teams.Triggers.reset)
+    if Teams and Teams.Triggers then
+        Teams.Triggers._lastShared = nil
+        if Teams.Triggers.reset then pcall(Teams.Triggers.reset) end
     end
     Teams.reset()
 end
@@ -483,6 +489,7 @@ local function clearActors()
     if Teams and Teams.ZoneSets then
         if Teams.ZoneSets.cleanup then pcall(Teams.ZoneSets.cleanup) end
         Teams.ZoneSets._initLevel = nil
+        Teams.ZoneSets._lastShared = nil
     end
     if Teams and Teams.Cinematics and Teams.Cinematics.stop then
         pcall(Teams.Cinematics.stop)
@@ -490,8 +497,9 @@ local function clearActors()
     if Teams and Teams.ScenarioScripts and Teams.ScenarioScripts.reset then
         pcall(Teams.ScenarioScripts.reset)
     end
-    if Teams and Teams.Triggers and Teams.Triggers.reset then
-        pcall(Teams.Triggers.reset)
+    if Teams and Teams.Triggers then
+        Teams.Triggers._lastShared = nil
+        if Teams.Triggers.reset then pcall(Teams.Triggers.reset) end
     end
     -- A dressing under way stops at its next step; a cleared world counts
     -- as dressed, so the watcher does not dress it again.
@@ -6794,7 +6802,12 @@ local function watch()
         if Teams.ZoneSets and Current.level and Current.furnished then
             if Teams.ZoneSets._initLevel ~= Current.level then
                 Teams.ZoneSets._initLevel = Current.level
-                pcall(Teams.ZoneSets.init, Current.level, { Log = Log, getWorld = getWorld, getPawn = getPawn })
+                pcall(Teams.ZoneSets.init, Current.level, {
+                    Log = Log,
+                    getWorld = getWorld,
+                    getPawn = getPawn,
+                    getDecorActors = function() return Current.actors end,
+                })
             end
             if modRef then
                 local okReq, req = pcall(function() return modRef:GetSharedVariable("MJOLNIR.zonesets.activate") end)
@@ -6818,18 +6831,24 @@ local function watch()
                         st.initialized and "true" or "false", az, table.concat(bsps, ","),
                         math.floor(tonumber(st.transitions) or 0)
                     )
-                    pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", encoded) end)
+                    if encoded ~= Teams.ZoneSets._lastShared then
+                        Teams.ZoneSets._lastShared = encoded
+                        pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", encoded) end)
+                    end
                 end
             end
-        elseif modRef then
+        elseif modRef and Teams.ZoneSets and Teams.ZoneSets._lastShared ~= "" then
+            Teams.ZoneSets._lastShared = ""
             pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", "") end)
         end
-        if modRef and Teams.Triggers and Current.level then
+        if modRef and Teams.Triggers and Current.level and Current.furnished then
             local okTr, encTr = pcall(Teams.Triggers.snapshotEncoded)
-            if okTr and type(encTr) == "string" then
+            if okTr and type(encTr) == "string" and encTr ~= Teams.Triggers._lastShared then
+                Teams.Triggers._lastShared = encTr
                 pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", encTr) end)
             end
-        elseif modRef then
+        elseif modRef and Teams.Triggers and Teams.Triggers._lastShared ~= "" then
+            Teams.Triggers._lastShared = ""
             pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", "") end)
         end
     end)
@@ -7924,10 +7943,18 @@ local function initialize()
     Teams.KillFloor.init({ Log = Log, getWorld = getWorld, isHost = isHostWorld, Current = Current, Script = Teams.Script })
     Teams.Triggers = dofile(MOD_DIR .. "\\Scripts\\triggers.lua")
     Teams.Triggers.init({
-        Log = Log, Current = Current, KillFloor = Teams.KillFloor, findObject = findObject,
+        Log = Log,
+        Current = Current,
+        KillFloor = Teams.KillFloor,
+        findObject = findObject,
+        getWorld = getWorld,
+        getBipeds = function() return Teams.Bipeds and Teams.Bipeds.of("BP_SpartansBipedActor_C") or nil end,
         publishShared = function(enc)
             local modRef = rawget(_G, "ModRef")
-            if modRef and type(enc) == "string" then modRef:SetSharedVariable("MJOLNIR.triggers", enc) end
+            if modRef and type(enc) == "string" and enc ~= Teams.Triggers._lastShared then
+                Teams.Triggers._lastShared = enc
+                modRef:SetSharedVariable("MJOLNIR.triggers", enc)
+            end
         end,
     })
     Teams.Lifts = dofile(MOD_DIR .. "\\Scripts\\lifts.lua")
@@ -8006,6 +8033,13 @@ local function initialize()
     MJOLNIR.ZoneSets = Teams.ZoneSets
     MJOLNIR.Cinematics = Teams.Cinematics
     MJOLNIR.Triggers = Teams.Triggers
+    MJOLNIR.StartingProfiles = {
+        getAll = function() return Current.level and Current.level.starting_profiles or {} end,
+        find = function(name) return Teams.ScenarioScripts and Teams.ScenarioScripts.findProfile(Current.level, name) or nil end,
+    }
+    MJOLNIR.AiEncounters = {
+        get = function() return Current.level and Current.level.ai_encounters or nil end,
+    }
     Teams.Anims = dofile(MOD_DIR .. "\\Scripts\\anims.lua")
     Teams.Anims.init({
         Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
