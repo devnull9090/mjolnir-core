@@ -608,7 +608,7 @@ export function RejectionNote({
       <AlertIcon className="mt-0.5 w-3.5 h-3.5 shrink-0" />
       <ul className="min-w-0 flex-1 space-y-0.5">
         {problems.map((p, i) => (
-          <li key={i}>{p}</li>
+          <li key={i} className="break-words">{p}</li>
         ))}
       </ul>
       <button

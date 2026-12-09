@@ -109,7 +109,7 @@ export default function NewModPage() {
                 className="w-full px-3 py-2 text-sm font-mono rounded-lg bg-background border border-border text-foreground focus:border-gold/60 focus:outline-none"
                 placeholder="my-texture-pack"
               />
-              <p className="text-[11px] text-text-dim mt-1">mjolnircore.com/mods/{slug || "…"}</p>
+              <p className="text-[11px] text-text-dim mt-1 break-all">mjolnircore.com/mods/{slug || "…"}</p>
             </div>
             <div>
               <label htmlFor="summary" className="block text-sm font-semibold text-foreground mb-1">
@@ -124,7 +124,7 @@ export default function NewModPage() {
                 placeholder="One line shown on the mod card"
               />
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label id="category-label" htmlFor="category" className="block text-sm font-semibold text-foreground mb-1">
                   Category

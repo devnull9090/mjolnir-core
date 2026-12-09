@@ -345,7 +345,7 @@ export default function ManagePage({ params }: { params: Promise<{ slug: string 
                 )}
 
                 {r.status === "rejected" && r.review_reason && (
-                  <p className="mt-2 text-xs text-red-300 whitespace-pre-wrap">
+                  <p className="mt-2 text-xs text-red-300 whitespace-pre-wrap break-words">
                     Rejected by a moderator: {r.review_reason}
                   </p>
                 )}
@@ -366,7 +366,7 @@ export default function ManagePage({ params }: { params: Promise<{ slug: string 
                             f.level === "error" ? "text-red-400" : "text-yellow-400"
                           }`}
                         />
-                        <span className="text-text-muted">
+                        <span className="min-w-0 break-words text-text-muted">
                           <span className="font-mono text-text-dim">{f.code}</span> {f.message}
                         </span>
                       </li>

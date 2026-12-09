@@ -278,6 +278,8 @@ export function PlayerReports({
                     <p className="text-xs text-text-dim">
                       @{p.player.username} · {p.open_reports} open · {p.counted_reports} public
                     </p>
+                    {/* In the row, not only the chip's tooltip: a touch screen has no hover. */}
+                    {p.ban?.reason && <p className="text-xs text-red-400 break-words">Banned for: {p.ban.reason}</p>}
                   </div>
                   {p.ban && (
                     <span
@@ -343,7 +345,7 @@ export function PlayerReports({
                           </span>
                         )}
                       </div>
-                      {r.detail && <p className="text-sm text-text-muted mt-1.5 whitespace-pre-wrap">{r.detail}</p>}
+                      {r.detail && <p className="text-sm text-text-muted mt-1.5 whitespace-pre-wrap break-words">{r.detail}</p>}
                       {r.host_match_id && !!r.chat_lines && (
                         <ChatLog
                           client={client}
@@ -396,7 +398,7 @@ export function PlayerReports({
                   <Link href={`/users/${b.player.id}`} className="text-sm font-semibold text-gold hover:underline">
                     {b.player.name}
                   </Link>
-                  <p className="text-xs text-text-dim">
+                  <p className="text-xs text-text-dim break-words">
                     {until(b.expires_at)} · by {b.banned_by ?? "?"} on {when(b.created_at)} — {b.reason}
                   </p>
                 </div>

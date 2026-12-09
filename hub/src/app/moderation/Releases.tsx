@@ -152,7 +152,7 @@ function ReleaseCard({
           </button>
         </div>
       ) : (
-        r.reason && <p className="mt-2 text-sm text-text-muted whitespace-pre-wrap">{r.reason}</p>
+        r.reason && <p className="mt-2 text-sm text-text-muted whitespace-pre-wrap break-words">{r.reason}</p>
       )}
     </div>
   );

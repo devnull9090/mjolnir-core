@@ -34,7 +34,7 @@ export function ReleaseList({
       {releases.map((r) => (
         <div key={r.id} className="rounded-lg border border-[var(--mj-border)] p-3">
           <div className="flex items-center justify-between gap-2 mb-1">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
               <span className="font-mono text-sm text-[var(--mj-text)]">v{r.version}</span>
               {r.channel !== "stable" && <Badge tone="amber">{r.channel}</Badge>}
               {highlight === r.version && <Badge tone="green">installed</Badge>}

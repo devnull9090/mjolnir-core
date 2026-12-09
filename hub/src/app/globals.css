@@ -68,6 +68,36 @@ body > * {
   min-width: 0;
 }
 
+/* A decoration wider than a phone must never widen the page: the fixed
+   navbar follows the layout width, so its menu button would sit off screen.
+   `clip` (not `hidden`) keeps `position: sticky` working. */
+html {
+  overflow-x: clip;
+}
+
+/* iOS Safari zooms the page when a focused field's text is under 16px, and
+   does not zoom back. Unlayered, so it wins over the `text-sm` utilities;
+   a field that asks for larger text (`text-lg`, `text-xl`…) keeps it. */
+@media (pointer: coarse), (max-width: 767px) {
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea):not(
+      [class*="text-lg"],
+      [class*="text-xl"],
+      [class*="text-2xl"],
+      [class*="text-3xl"]
+    ) {
+    font-size: 16px;
+  }
+}
+
+/* Dense tool pages (moderation) keep their compact buttons for a mouse and
+   give a finger a 36px target. Inline text links are untouched: min-height
+   does not apply to them. */
+@media (pointer: coarse) {
+  .touch-targets :is(button, a[href], label:has(input[type="checkbox"])) {
+    min-height: 36px;
+  }
+}
+
 /* One keyboard focus ring for the whole site. Pointer clicks never show it.
    In the base layer so a utility (`focus-visible:outline-none`, an offset)
    still wins; the outline follows each element's own corner radius. */

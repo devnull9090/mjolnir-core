@@ -130,6 +130,9 @@ export function RatingPanel({ slug, compact = false }: { slug: string; compact?:
                 >
                   Post review
                 </ActionButton>
+                {!summary.mine && (
+                  <span className="self-center text-[11px] text-[var(--mj-text-dim)]">Pick a score first</span>
+                )}
                 <ActionButton size="sm" tone="neutral" onClick={() => setWriting(false)}>
                   Cancel
                 </ActionButton>
