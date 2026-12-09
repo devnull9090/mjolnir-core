@@ -470,6 +470,7 @@ local function resetState()
         Teams.Triggers._lastShared = nil
         if Teams.Triggers.reset then pcall(Teams.Triggers.reset) end
     end
+    if Teams and Teams.Spatial and Teams.Spatial.clear then pcall(Teams.Spatial.clear) end
     Teams.reset()
 end
 
@@ -501,6 +502,7 @@ local function clearActors()
         Teams.Triggers._lastShared = nil
         if Teams.Triggers.reset then pcall(Teams.Triggers.reset) end
     end
+    if Teams and Teams.Spatial and Teams.Spatial.clear then pcall(Teams.Spatial.clear) end
     -- A dressing under way stops at its next step; a cleared world counts
     -- as dressed, so the watcher does not dress it again.
     Current.dressGen = Current.dressGen + 1
@@ -2775,14 +2777,37 @@ local function relayed(e)
         or (e[3] ~= nil and EventWaves[name .. ":" .. tostring(e[3])] ~= nil)
 end
 
---- The world's controllers, from one FindAllOf every few seconds: a walk
---- per relay held the host's game thread ~20 ms each time an event came in.
-local Controllers = { list = {}, at = -100, world = nil }
+--- The world's controllers, cached until GameState.PlayerArray changes (matching
+--- MJOLNIRLobby/Scripts/net.lua): skips FindAllOf completely for a solo host.
+local Controllers = { list = {}, key = nil, at = -100, world = nil }
 local function controllers()
     local world = Current.worldName
-    if world ~= Controllers.world or os.clock() - Controllers.at > 5 then
+    if world ~= Controllers.world then
+        Controllers.list, Controllers.key, Controllers.at, Controllers.world = {}, nil, -100, world
+    end
+    local okP, key, solo = pcall(function()
+        local pc = getPlayerController()
+        if not pc then error("no local controller") end
+        local addrs = {}
+        pc:GetWorld().GameState.PlayerArray:ForEach(function(_, element)
+            addrs[#addrs + 1] = tostring(element:get():GetAddress())
+        end)
+        table.sort(addrs)
+        local locals = #Engine.GameViewport.GameInstance.LocalPlayers
+        return table.concat(addrs, ","), (#addrs <= locals)
+    end)
+    if okP then
+        if solo then return {} end
+        if key ~= Controllers.key then
+            Controllers.list = FindAllOf("PlayerController") or {}
+            Controllers.key = key
+            Controllers.at = os.clock()
+        end
+        return Controllers.list
+    end
+    if os.clock() - Controllers.at > 5 then
         Controllers.list = FindAllOf("PlayerController") or {}
-        Controllers.at, Controllers.world = os.clock(), world
+        Controllers.at = os.clock()
     end
     return Controllers.list
 end
@@ -6794,6 +6819,7 @@ local function watch()
     every(500, "clusters", function() if Teams.Clusters then Teams.Clusters.tick() end end)
     every(250, "scenario scripts", function()
         if Teams.ScenarioScripts and Current.furnished and Teams.ZoneSets and Teams.ZoneSets._initLevel == Current.level then
+            if Teams.pollSpatial then pcall(Teams.pollSpatial) end
             Teams.ScenarioScripts.tick()
         end
     end)
@@ -6807,6 +6833,7 @@ local function watch()
                     getWorld = getWorld,
                     getPawn = getPawn,
                     getDecorActors = function() return Current.actors end,
+                    Spatial = Teams.Spatial,
                 })
             end
             if modRef then
@@ -6817,6 +6844,7 @@ local function watch()
                     pcall(Teams.ZoneSets.activate, num or req)
                 end
             end
+            if Teams.pollSpatial then pcall(Teams.pollSpatial) end
             pcall(Teams.ZoneSets.tick)
             if modRef and type(Teams.ZoneSets.state) == "function" then
                 local okSt, st = pcall(Teams.ZoneSets.state)
@@ -7939,8 +7967,30 @@ local function initialize()
     if okB and type(bipedWatch) == "table" and bipedWatch.arm(Log) then Teams.Bipeds = bipedWatch end
     Teams.Script = dofile(MOD_DIR .. "\\Scripts\\sim_script.lua")
     Teams.Script.init(MOD_DIR)
+    Teams.Spatial = dofile(MOD_DIR .. "\\Scripts\\native_spatial.lua").new(
+        Teams.Script.dir(), package and package.loadlib, Log
+    )
+    function Teams.pollSpatial()
+        if not (Teams.Spatial and Current.level) then return end
+        local w = getWorld()
+        local okA, addr = pcall(function() return w and w:GetAddress() end)
+        local worldAddr = okA and addr or nil
+        local floorFn = Teams.KillFloor and Teams.KillFloor.floorFor
+        local az = Teams.ZoneSets and Teams.ZoneSets.state and Teams.ZoneSets.state().activeZone or nil
+        if Teams.Spatial.sync(worldAddr, Current.level, Current.scenario, isHostWorld(), floorFn, az) then
+            Teams.Spatial.poll()
+        end
+    end
     Teams.KillFloor = dofile(MOD_DIR .. "\\Scripts\\kill_floor.lua")
-    Teams.KillFloor.init({ Log = Log, getWorld = getWorld, isHost = isHostWorld, Current = Current, Script = Teams.Script })
+    Teams.KillFloor.init({
+        Log = Log,
+        getWorld = getWorld,
+        isHost = isHostWorld,
+        Current = Current,
+        Script = Teams.Script,
+        Spatial = Teams.Spatial,
+        getBipeds = function() return Teams.Bipeds and Teams.Bipeds.of("BP_SpartansBipedActor_C") or nil end,
+    })
     Teams.Triggers = dofile(MOD_DIR .. "\\Scripts\\triggers.lua")
     Teams.Triggers.init({
         Log = Log,
@@ -7948,6 +7998,7 @@ local function initialize()
         KillFloor = Teams.KillFloor,
         findObject = findObject,
         getWorld = getWorld,
+        Spatial = Teams.Spatial,
         getBipeds = function() return Teams.Bipeds and Teams.Bipeds.of("BP_SpartansBipedActor_C") or nil end,
         publishShared = function(enc)
             local modRef = rawget(_G, "ModRef")
@@ -7970,6 +8021,7 @@ local function initialize()
         getWorld = getWorld,
         getPlayerController = getPlayerController,
         Current = Current,
+        Spatial = Teams.Spatial,
         getActiveBsps = function()
             local st = Teams.ZoneSets and Teams.ZoneSets.state and Teams.ZoneSets.state()
             return st and st.activeBsps or nil
@@ -8026,6 +8078,7 @@ local function initialize()
         Triggers = Teams.Triggers,
         Script = Teams.Script,
         ZoneSets = Teams.ZoneSets,
+        Spatial = Teams.Spatial,
     })
     Teams.Cinematics = dofile(MOD_DIR .. "\\Scripts\\cinematics.lua")
     Teams.Cinematics.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, getPawn = getPawn, Current = Current })
@@ -8033,6 +8086,7 @@ local function initialize()
     MJOLNIR.ZoneSets = Teams.ZoneSets
     MJOLNIR.Cinematics = Teams.Cinematics
     MJOLNIR.Triggers = Teams.Triggers
+    MJOLNIR.Spatial = Teams.Spatial
     MJOLNIR.StartingProfiles = {
         getAll = function() return Current.level and Current.level.starting_profiles or {} end,
         find = function(name) return Teams.ScenarioScripts and Teams.ScenarioScripts.findProfile(Current.level, name) or nil end,

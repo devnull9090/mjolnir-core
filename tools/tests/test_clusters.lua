@@ -307,4 +307,26 @@ Clusters.init({
 Clusters.tick()
 eq(camCalls, 0, "empty cluster_graph skips camera lookup")
 
+-- Active native Spatial path updates cluster, reverb and weather without querying camera.
+local natCamCalls = 0
+local natClusterState = { level = { canvas = { origin = { 0, 0, 0 } }, cluster_graph = sndeGraph } }
+Clusters.init({
+    Log = function() end,
+    getWorld = function() return { GetAddress = function() return 0xBBBB end } end,
+    getCamera = function() natCamCalls = natCamCalls + 1; return { X = 0, Y = 0, Z = 0 } end,
+    Current = natClusterState,
+    Spatial = {
+        active = function() return true end,
+        state = function()
+            return { clusterIdx = 0, clusterBsp = 1, weatherMasked = true, wpoly = { name = "roofed" } }
+        end,
+    },
+})
+Clusters.tick()
+eq(natCamCalls, 0, "native spatial skips camera lookup in Clusters.tick")
+eq(natClusterState.cluster, 0, "native clusterIdx applied")
+eq(natClusterState.clusterBsp, 1, "native clusterBsp applied")
+eq(natClusterState.weatherMasked, nil, "typo check: uses clusterWeatherMasked")
+eq(natClusterState.clusterWeatherMasked, true, "native weatherMasked applied")
+
 print("test_clusters: ok")

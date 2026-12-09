@@ -139,4 +139,29 @@ eq(sentLines[#sentLines], "(player_add_equipment (unit (list_get (players) 0)) a
 eq(ScenarioScripts.tick(), 0, "subsequent startup-only ticks exit early")
 eq(snapCount, 0, "startup-only skips Triggers.snapshot completely")
 
+-- Native spatial volume events dispatch rules without calling Triggers.snapshot().
+local volSnapCalls, drainCalls = 0, 0
+local pendingEvs = { { kind = "enter", volume = "bridge trigger", folded = "bridge_trigger", handle = 5 } }
+local volLevel = {
+    scenario_scripts = {
+        on_volume_enter = {
+            { volume = "Bridge Trigger", once = true, actions = { { action = "object_create", target = "hog_1" } } },
+        },
+    },
+}
+ScenarioScripts.init({
+    getWorld = function() return { GetAddress = function() return 0x4444 end } end,
+    Current = { level = volLevel },
+    Triggers = { snapshot = function() volSnapCalls = volSnapCalls + 1; return {} end, stepTransitions = function() return {}, {} end },
+    Spatial = {
+        active = function() return true end,
+        drainEvents = function() drainCalls = drainCalls + 1; local out = pendingEvs; pendingEvs = {}; return out end,
+    },
+    Script = { send = function(lines) sentLines[#sentLines + 1] = lines[1]; return true end },
+})
+eq(ScenarioScripts.tick(), 1, "native trigger event dispatches on_volume_enter action")
+eq(sentLines[#sentLines], "(object_create hog_1)", "object_create dispatched from native trigger event")
+eq(drainCalls, 1, "drained native events")
+eq(volSnapCalls, 0, "skipped Triggers.snapshot when native spatial active")
+
 print("test_scenario_scripts: ok")

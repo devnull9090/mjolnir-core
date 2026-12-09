@@ -197,7 +197,7 @@ function KillFloor.checkSoftCeilings(pos, level)
 end
 
 local env
-local state = { world = nil, seeded = false, bipeds = {}, killed = {}, softSince = {}, watched = false }
+local state = { world = nil, seeded = false, watched = false, unitClass = nil, bipeds = {}, killed = {}, softSince = {} }
 
 local SPARTAN = "/Game/_Prototypes/SynchronizationTestContent/TestActor/BP_SpartansBipedActor.BP_SpartansBipedActor_C"
 
@@ -212,7 +212,11 @@ end
 local function playerOf(actor)
     local index
     pcall(function()
-        local cls = StaticFindObject("/Script/BlamSynchronization.BlamUnitComponent")
+        if state.unitClass == nil and type(StaticFindObject) == "function" then
+            state.unitClass = StaticFindObject("/Script/BlamSynchronization.BlamUnitComponent") or false
+        end
+        local cls = state.unitClass ~= false and state.unitClass or nil
+        if not cls then return end
         local unit = actor:GetComponentByClass(cls)
         if not unit:IsControlledByAnyPlayer() then return end
         local datum = unit:GetControllingPlayerDatumIndex()
@@ -224,6 +228,7 @@ end
 local function newWorld(world)
     state.world = world
     state.seeded = false
+    state.unitClass = nil
     state.bipeds = {}
     state.killed = {}
     state.softSince = {}
@@ -232,6 +237,9 @@ end
 --- MJOLNIRLevelLoader's half-second loop.
 function KillFloor.tick()
     if not env then return end
+    if env.Spatial and type(env.Spatial.active) == "function" and env.Spatial.active() then
+        return
+    end
     local world = env.getWorld()
     if not world then return end
     -- Two UE4SS handles on one UObject never compare equal: compare addresses.
@@ -245,17 +253,25 @@ function KillFloor.tick()
         or not env.isHost() then
         return
     end
-    if not state.watched then
-        state.watched = pcall(NotifyOnNewObject, SPARTAN, remember)
+    local rawBipeds = nil
+    if type(env.getBipeds) == "function" then
+        local okB, b = pcall(env.getBipeds)
+        if okB and type(b) == "table" then rawBipeds = b end
     end
-    if not state.seeded then
-        state.seeded = true
-        for _, actor in ipairs(FindAllOf("BP_SpartansBipedActor_C") or {}) do remember(actor) end
+    if not rawBipeds then
+        if not state.watched and type(NotifyOnNewObject) == "function" then
+            state.watched = pcall(NotifyOnNewObject, SPARTAN, remember)
+        end
+        if not state.seeded and type(FindAllOf) == "function" then
+            state.seeded = true
+            for _, actor in ipairs(FindAllOf("BP_SpartansBipedActor_C") or {}) do remember(actor) end
+        end
+        rawBipeds = state.bipeds
     end
     local now = os.clock()
-    for key, actor in pairs(state.bipeds) do
+    for key, actor in pairs(rawBipeds) do
         if not (actor and actor:IsValid()) then
-            state.bipeds[key] = nil
+            if rawBipeds == state.bipeds then state.bipeds[key] = nil end
             state.softSince[key] = nil
         else
             local okL, at = pcall(function() return actor:K2_GetActorLocation() end)

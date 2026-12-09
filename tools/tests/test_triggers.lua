@@ -129,4 +129,33 @@ eq(#snapCached, 2, "cached biped snapshot preserves both volumes")
 eq(snapCached[2].occupant_handles[1], 77, "datum handle read from cached biped")
 _G.FindAllOf = prevFind
 
+-- When native Spatial is active, Triggers.snapshot() uses triggersSnapshot without touching bipeds,
+-- and Triggers.onEvent propagates kill overrides to native Spatial.
+local bipedGets, overrideCalls = 0, 0
+local lastOverrideKey, lastOverrideVal
+Triggers.init({
+    Current = { level = level },
+    KillFloor = KillFloor,
+    getBipeds = function() bipedGets = bipedGets + 1; return {} end,
+    Spatial = {
+        active = function() return true end,
+        triggersSnapshot = function(ovs)
+            return { { index = 0, name = "Kill Sharks", is_kill = true, is_safe = false, kill_enabled = ovs.kill_sharks ~= false, occupant_handles = { 99 } } }
+        end,
+        override = function(k, v)
+            overrideCalls = overrideCalls + 1
+            lastOverrideKey, lastOverrideVal = k, v
+        end,
+    },
+})
+Triggers.onEvent("Kill Sharks", false)
+eq(overrideCalls, 1, "onEvent notifies native spatial override")
+eq(lastOverrideKey, "kill_sharks", "override passes folded name")
+eq(lastOverrideVal, false, "override passes flag")
+local snapNative = Triggers.snapshot()
+eq(bipedGets, 0, "native spatial skips getBipeds completely")
+eq(#snapNative, 1, "native spatial snapshot returned")
+eq(snapNative[1].occupant_handles[1], 99, "native handle preserved")
+eq(snapNative[1].kill_enabled, false, "native override reflected")
+
 print("test_triggers: ok")

@@ -309,4 +309,65 @@ eq(ZoneSets.state().activeZone, nil, "cleanup resets activeZone")
 listEq(ZoneSets.state().activeBsps, {}, "cleanup clears activeBsps")
 assert(#logs >= 3, "lifecycle events logged")
 
+-- Native spatial fast path: applies zone transitions directly without querying getPawn().
+local nativePawnCalls, setZoneCalls, nativeZone = 0, 0, 0
+local seamGraph = {
+    units = "ue_cm",
+    zone_sets = {
+        { index = 0, name = "a", bsp_indices = { 0 } },
+        { index = 1, name = "b", bsp_indices = { 1 } },
+    },
+    initial_zone_set = 0,
+    seams = {
+        { index = 0, from_zone = 0, to_zone = 1, bounds_min_cm = { 0, 0, 0 }, bounds_max_cm = { 10, 10, 10 } },
+    },
+}
+ZoneSets.init({ zone_sets = seamGraph }, {
+    Log = function() end,
+    loadBsp = function() end,
+    unloadBsp = function() end,
+    getPawn = function() nativePawnCalls = nativePawnCalls + 1; return nil end,
+    Spatial = {
+        active = function() return true end,
+        state = function() return { hasZone = true, activeZone = nativeZone } end,
+        setZone = function(z) setZoneCalls = setZoneCalls + 1; nativeZone = z end,
+    },
+})
+eq(ZoneSets.tick(), nil, "native zone 0 unchanged returns nil")
+eq(nativePawnCalls, 0, "native spatial skips getPawn even with active seams")
+nativeZone = 1
+local natTr = assert(ZoneSets.tick(), "native transition applies zone 1")
+eq(natTr.to_zone, 1, "native transition recorded")
+eq(ZoneSets.state().activeZone, 1, "activeZone updated to 1")
+eq(setZoneCalls, 1, "init notified native setZone once; native tick did not echo back")
+ZoneSets.activate(0)
+eq(setZoneCalls, 2, "manual ZoneSets.activate syncs zone back to native")
+ZoneSets.cleanup()
+
+-- Bidirectional seam fallback in pure Lua (`bidirectional = true` without explicit reverse seam).
+local bidirGraph = {
+    units = "ue_cm",
+    zone_sets = {
+        { index = 0, name = "a", bsp_indices = { 0 } },
+        { index = 1, name = "b", bsp_indices = { 1 } },
+    },
+    initial_zone_set = 0,
+    seams = {
+        { index = 0, from_zone = 0, to_zone = 1, bidirectional = true, hysteresis_cm = 50,
+          bounds_min_cm = { 100, -50, -50 }, bounds_max_cm = { 200, 50, 150 } },
+    },
+}
+local trBidirFwd = assert(ZoneSets.evaluateTransition(0, { 150, 0, 0 }, bidirGraph, nil), "bidir 0->1")
+eq(trBidirFwd.to_zone, 1, "bidir forward targets 1")
+local trBidirBack = assert(ZoneSets.evaluateTransition(1, { 150, 0, 0 }, bidirGraph, nil), "bidir 1->0")
+eq(trBidirBack.to_zone, 0, "bidir reverse targets 0")
+
+-- Stateful stepPlayer hysteresis latch prevents ping-pong on bidirectional seam.
+ZoneSets.init({ zone_sets = bidirGraph }, { Log = function() end, loadBsp = function() end, unloadBsp = function() end })
+assert(ZoneSets.stepPlayer({ 150, 0, 0 }), "stateful bidir 0->1")
+eq(ZoneSets.stepPlayer({ 150, 0, 0 }), nil, "latched inside core prevents ping-pong")
+eq(ZoneSets.stepPlayer({ 260, 0, 0 }), nil, "stepping outside hysteresis unlatches")
+assert(ZoneSets.stepPlayer({ 150, 0, 0 }).to_zone == 0, "re-entering unlatched bidir seam reverses 1->0")
+ZoneSets.cleanup()
+
 print("test_zonesets: ok")

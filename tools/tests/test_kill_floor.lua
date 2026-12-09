@@ -125,4 +125,17 @@ local snap = Triggers.snapshotFrom(combined, { { handle = 0x1001, pos = { X = 20
 eq(#snap, 2, "triggers snapshot emits both volumes")
 eq(snap[2].occupant_handles[1], 0x1001, "triggers snapshot preserves Blam datum handle")
 
+-- When native Spatial is active, KillFloor.tick() skips getWorld() / biped walks completely.
+local worldGets = 0
+KillFloor.init({
+    Log = function() end,
+    getWorld = function() worldGets = worldGets + 1; return nil end,
+    isHost = function() return true end,
+    Current = { scenario = "GPH", level = {} },
+    Script = { send = function() return true end },
+    Spatial = { active = function() return true end },
+})
+KillFloor.tick()
+eq(worldGets, 0, "KillFloor.tick skips getWorld when native spatial is active")
+
 print("test_kill_floor: ok")

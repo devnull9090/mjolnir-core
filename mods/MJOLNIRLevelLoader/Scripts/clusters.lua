@@ -425,15 +425,46 @@ function Clusters.tick()
         return
     end
 
-    local pos = listenerLocation()
-    if not pos then return end
     local origin = type(level.canvas) == "table" and level.canvas.origin or nil
-
     local activeBsps = type(env.getActiveBsps) == "function" and env.getActiveBsps() or nil
     local hasWx = hasClusterWeather(graph)
     if env.Current then env.Current.clusterHasWeatherMap = hasWx end
 
-    local nextCluster, nextBsp = Clusters.findCluster(pos, graph, origin, activeBsps)
+    local nextCluster, nextBsp, masked, poly
+    local usedNative = false
+    if env.Spatial and type(env.Spatial.active) == "function" and env.Spatial.active() then
+        local flycam = type(env.isFlycamActive) == "function" and env.isFlycamActive() == true
+        if flycam and type(env.Spatial.queryPoint) == "function" then
+            local pos = listenerLocation()
+            if not pos then return end
+            local bspMask = 0
+            if type(activeBsps) == "table" then
+                for _, b in ipairs(activeBsps) do
+                    if finite(b) and b >= 0 and b < 32 then bspMask = bspMask + (2 ^ math.floor(b)) end
+                end
+            end
+            local okQ, cIdx, cBsp, m, p = pcall(env.Spatial.queryPoint, pos, bspMask)
+            if okQ then
+                nextCluster, nextBsp, masked, poly = cIdx, cBsp, m == true, p
+                usedNative = true
+            end
+        else
+            local okS, st = pcall(env.Spatial.state)
+            if okS and type(st) == "table" then
+                nextCluster, nextBsp = st.clusterIdx, st.clusterBsp
+                masked, poly = st.weatherMasked == true, st.wpoly
+                usedNative = true
+            end
+        end
+    end
+
+    if not usedNative then
+        local pos = listenerLocation()
+        if not pos then return end
+        nextCluster, nextBsp = Clusters.findCluster(pos, graph, origin, activeBsps)
+        masked, poly = Clusters.weatherMasked(pos, graph, origin, activeBsps)
+    end
+
     if nextCluster ~= state.cluster or nextBsp ~= state.bsp then
         local transition = Clusters.onTransition(state.cluster, nextCluster, graph, state.bsp, nextBsp)
         state.cluster = nextCluster
@@ -459,7 +490,6 @@ function Clusters.tick()
         end
     end
 
-    local masked, poly = Clusters.weatherMasked(pos, graph, origin, activeBsps)
     if masked ~= state.weatherMasked then
         state.weatherMasked = masked
         if env.Current then

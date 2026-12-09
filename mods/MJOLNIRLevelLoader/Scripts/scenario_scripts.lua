@@ -163,13 +163,18 @@ function ScenarioScripts.tick()
     end
 
     local events = {}
-    if hasVolumeRules and env.Triggers and type(env.Triggers.snapshot) == "function"
-        and type(env.Triggers.stepTransitions) == "function" then
-        local okS, snap = pcall(env.Triggers.snapshot)
-        if okS and type(snap) == "table" then
-            local nextMap, trEvents = env.Triggers.stepTransitions(state.prevOcc, snap)
-            state.prevOcc = nextMap
-            events = trEvents or {}
+    if hasVolumeRules then
+        if env.Spatial and type(env.Spatial.active) == "function" and env.Spatial.active() then
+            local okE, trEvents = pcall(env.Spatial.drainEvents)
+            if okE and type(trEvents) == "table" then events = trEvents end
+        elseif env.Triggers and type(env.Triggers.snapshot) == "function"
+            and type(env.Triggers.stepTransitions) == "function" then
+            local okS, snap = pcall(env.Triggers.snapshot)
+            if okS and type(snap) == "table" then
+                local nextMap, trEvents = env.Triggers.stepTransitions(state.prevOcc, snap)
+                state.prevOcc = nextMap
+                events = trEvents or {}
+            end
         end
     end
     return ScenarioScripts.evaluate(level, events, env, state)

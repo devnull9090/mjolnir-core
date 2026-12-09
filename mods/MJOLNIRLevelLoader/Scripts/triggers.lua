@@ -60,6 +60,9 @@ function Triggers.onEvent(volumeName, inside)
     local key = foldName(raw)
     local flag = inside == true
     state.overrides[key] = flag
+    if env and env.Spatial and type(env.Spatial.override) == "function" then
+        pcall(env.Spatial.override, key, flag)
+    end
     state.lastEvents[#state.lastEvents + 1] = { name = raw, folded = key, inside = flag }
     if #state.lastEvents > 64 then
         table.remove(state.lastEvents, 1)
@@ -158,6 +161,11 @@ function Triggers.snapshot()
     local hasKill = type(level.kill_volumes) == "table" and #level.kill_volumes > 0
     local hasTrig = type(level.trigger_volumes) == "table" and #level.trigger_volumes > 0
     if not (hasKill or hasTrig) then return {} end
+
+    if env.Spatial and type(env.Spatial.active) == "function" and env.Spatial.active() then
+        local okN, snap = pcall(env.Spatial.triggersSnapshot, state.overrides)
+        if okN and type(snap) == "table" then return snap end
+    end
 
     if state.unitClass == nil and type(env.findObject) == "function" then
         state.unitClass = env.findObject("/Script/BlamSynchronization.BlamObjectComponent")
