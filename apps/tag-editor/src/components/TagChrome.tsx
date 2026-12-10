@@ -43,20 +43,21 @@ function LinkedAssets() {
             <button
               key={l.package}
               type="button"
-              disabled={l.index === null}
               title={
                 l.index === null
-                  ? `${l.package}\n\nAn Unreal ${l.label.startsWith("BP_") ? "Blueprint" : "asset"}; the editor cannot open this kind yet.`
+                  ? `${l.package}\n\nClick to inspect & edit this cooked Unreal asset`
                   : l.package
               }
               onClick={() => {
                 if (l.index !== null) {
                   void openTab(l.kind === "texture" ? "texture" : "tag", l.index, l.label);
+                } else {
+                  void openTab("ue_asset", -1, l.label, { path: l.package });
                 }
               }}
               className={`border px-1.5 py-0.5 font-mono text-[10px] ${
                 l.index === null
-                  ? "cursor-default border-border-subtle/60 text-text-dim"
+                  ? "border-accent-purple/40 text-accent-purple hover:bg-accent-purple/10"
                   : l.kind === "texture"
                     ? "border-accent-blue/40 text-accent-blue hover:bg-accent-blue/10"
                     : "border-mjolnir-gold/40 text-mjolnir-gold hover:bg-mjolnir-gold/10"

@@ -40,12 +40,18 @@ pub struct Lod {
     pub positions: Vec<f32>,
     /// Unpacked tangent-frame normals, xyz per vertex.
     pub normals: Vec<f32>,
+    /// Unpacked tangent vectors + handedness sign (`tx, ty, tz, tw` per vertex).
+    pub tangents: Vec<f32>,
     /// First UV channel, uv per vertex.
     pub uvs: Vec<f32>,
     /// Remaining UV channels, in native order starting at TEXCOORD_1.
     pub extra_uvs: Vec<Vec<f32>>,
     /// Linear normalized vertex color bytes in RGBA order (native FColor is BGRA).
     pub colors: Vec<u8>,
+    /// Global skeleton bone indices (up to 4 influences per vertex; empty on rigid meshes).
+    pub bone_indices: Vec<[u16; 4]>,
+    /// Normalized 0..255 vertex skinning weights summing near 255.
+    pub bone_weights: Vec<[u8; 4]>,
     /// Known source counts distinguish absent attributes from an incomplete decoder.
     /// Nanite geometry and skeletal colors currently leave these unknown.
     pub source_uv_channels: Option<u32>,
@@ -387,24 +393,9 @@ fn read_buffers(w: &mut Walker<'_>, lod: &mut Lod, trace: bool) -> Result<(), Er
         )));
     }
     let tangents = w.bytes(t_elem as usize * t_num as usize)?;
-    lod.normals = Vec::with_capacity(vertices as usize * 3);
-    for v in 0..vertices as usize {
-        // The normal is the second packed vector (Z of the tangent basis).
-        let n = if high_precision_tangents {
-            let at = v * 16 + 8;
-            let x = i16::from_le_bytes([tangents[at], tangents[at + 1]]) as f32 / 32767.0;
-            let y = i16::from_le_bytes([tangents[at + 2], tangents[at + 3]]) as f32 / 32767.0;
-            let z = i16::from_le_bytes([tangents[at + 4], tangents[at + 5]]) as f32 / 32767.0;
-            [x, y, z]
-        } else {
-            let at = v * 8 + 4;
-            let x = tangents[at] as i8 as f32 / 127.0;
-            let y = tangents[at + 1] as i8 as f32 / 127.0;
-            let z = tangents[at + 2] as i8 as f32 / 127.0;
-            [x, y, z]
-        };
-        lod.normals.extend_from_slice(&n);
-    }
+    let (normals, tangents_xyzw) = unpack_tangents(tangents, vertices as usize, high_precision_tangents);
+    lod.normals = normals;
+    lod.tangents = tangents_xyzw;
     // Texcoords: half2 or float2 per channel per vertex.
     let (u_elem, u_num) = (w.u32()?, w.u32()?);
     let uv_size = if full_precision_uvs { 8 } else { 4 };
@@ -759,8 +750,9 @@ fn read_skeletal_lod(
             "{section_count} sections is implausible"
         )));
     }
+    let mut section_meta = Vec::with_capacity(section_count as usize);
     for _ in 0..section_count {
-        read_skeletal_section(w, lod, trace)?;
+        section_meta.push(read_skeletal_section(w, lod, trace)?);
     }
 
     // A second bone-index array follows the sections (the LOD keeps both
@@ -780,7 +772,7 @@ fn read_skeletal_lod(
     if inlined {
         lod.inlined = true;
         let start = w.pos;
-        read_skeletal_buffers(w, lod, trace)?;
+        read_skeletal_buffers(w, lod, &section_meta, trace)?;
         w.pos = start + buffers_size;
     } else {
         // Streamed: bulk header into the ubulk, then availability metadata.
@@ -800,14 +792,24 @@ fn read_skeletal_lod(
                 .get(offset..offset + size_on_disk)
                 .ok_or(Error::Eof(offset))?;
             let mut bw = Walker::new(ctx, slice);
-            read_skeletal_buffers(&mut bw, lod, trace)?;
+            read_skeletal_buffers(&mut bw, lod, &section_meta, trace)?;
         }
     }
     Ok(())
 }
 
+struct SkeletalSectionMeta {
+    base_vertex_index: u32,
+    num_vertices: u32,
+    bone_map: Vec<u16>,
+}
+
 /// One `FSkelMeshRenderSection`, empirically decoded for this cook.
-fn read_skeletal_section(w: &mut Walker<'_>, lod: &mut Lod, trace: bool) -> Result<(), Error> {
+fn read_skeletal_section(
+    w: &mut Walker<'_>,
+    lod: &mut Lod,
+    trace: bool,
+) -> Result<SkeletalSectionMeta, Error> {
     if trace {
         let peek = w.peek(192);
         eprint!("    section head at {:#x}:", w.pos);
@@ -829,7 +831,7 @@ fn read_skeletal_section(w: &mut Walker<'_>, lod: &mut Lod, trace: bool) -> Resu
     let _recompute_tangent_channel = w.u8()?;
     let _cast_shadow = w.u32()?;
     let _visible_in_ray_tracing = w.u32()?;
-    let _base_vertex_index = w.u32()?;
+    let base_vertex_index = w.u32()?;
     // Cloth mapping data, one array per cloth LOD bias.
     let cloth_lods = w.u32()? as usize;
     if cloth_lods > 8 {
@@ -841,14 +843,17 @@ fn read_skeletal_section(w: &mut Walker<'_>, lod: &mut Lod, trace: bool) -> Resu
         let n = w.u32()? as usize;
         w.skip(n * 96)?; // FMeshToMeshVertData
     }
-    let bone_map = w.u32()? as usize;
-    if bone_map > 4096 {
+    let bone_map_len = w.u32()? as usize;
+    if bone_map_len > 4096 {
         return Err(Error::Format(format!(
-            "{bone_map} bone-map entries is implausible"
+            "{bone_map_len} bone-map entries is implausible"
         )));
     }
-    w.skip(bone_map * 2)?;
-    let _num_vertices = w.u32()?;
+    let mut bone_map = Vec::with_capacity(bone_map_len);
+    for _ in 0..bone_map_len {
+        bone_map.push(w.u16()?);
+    }
+    let num_vertices = w.u32()?;
     let _max_bone_influences = w.u32()?;
     let _cloth_asset_index = w.u16()?;
     w.skip(20)?; // FClothingSectionData: guid + asset lod index
@@ -858,7 +863,8 @@ fn read_skeletal_section(w: &mut Walker<'_>, lod: &mut Lod, trace: bool) -> Resu
     let _disabled = w.u32()?;
     if trace {
         eprintln!(
-            "    section: mat {material_index}, first {base_index}, tris {num_triangles}, at {:#x}",
+            "    section: mat {material_index}, first {base_index}, tris {num_triangles}, base_v {base_vertex_index}, verts {num_vertices}, bones {}, at {:#x}",
+            bone_map.len(),
             w.pos
         );
     }
@@ -867,7 +873,11 @@ fn read_skeletal_section(w: &mut Walker<'_>, lod: &mut Lod, trace: bool) -> Resu
         first_index: base_index,
         num_triangles,
     });
-    Ok(())
+    Ok(SkeletalSectionMeta {
+        base_vertex_index,
+        num_vertices,
+        bone_map,
+    })
 }
 
 /// FDuplicatedVerticesBuffer: duplicated-vertex indices, then per-vertex
@@ -891,7 +901,12 @@ fn read_duplicated_vertices(w: &mut Walker<'_>) -> Result<(), Error> {
 }
 
 /// `FSkeletalMeshLODRenderData::SerializeStreamedData`.
-fn read_skeletal_buffers(w: &mut Walker<'_>, lod: &mut Lod, trace: bool) -> Result<(), Error> {
+fn read_skeletal_buffers(
+    w: &mut Walker<'_>,
+    lod: &mut Lod,
+    sections: &[SkeletalSectionMeta],
+    trace: bool,
+) -> Result<(), Error> {
     let _strip = w.u16()?;
 
     // FMultiSizeIndexContainer: index width byte, then bulk-serialized
@@ -920,12 +935,227 @@ fn read_skeletal_buffers(w: &mut Walker<'_>, lod: &mut Lod, trace: bool) -> Resu
             .collect()
     };
 
-    // The static-mesh vertex buffers, same shapes as the static path. The
-    // skin-weight, colour and profile buffers that follow are not read: the
-    // caller jumps over them with the block size, and a rest-pose preview
-    // needs none of them (skeletal vertices are stored in component space).
     read_buffers_positions_tangents(w, lod, trace)?;
+    // Parse FSkinWeightVertexBuffer defensively; if layout differs on a rare mesh, keep rest-pose.
+    let _ = read_skeletal_skin_weights(w, lod, sections, trace);
     Ok(())
+}
+
+/// Parse `FSkinWeightVertexBuffer` (`FSkinWeightDataVertexBuffer` + optional lookup)
+/// and map each vertex's top 4 section-local bone influences to global skeleton bones.
+fn read_skeletal_skin_weights(
+    w: &mut Walker<'_>,
+    lod: &mut Lod,
+    sections: &[SkeletalSectionMeta],
+    trace: bool,
+) -> Result<(), Error> {
+    let verts = lod.positions.len() / 3;
+    if verts == 0 || sections.is_empty() {
+        return Ok(());
+    }
+    if trace {
+        let peek = w.peek(96);
+        eprint!("    skin_weights_head at {:#x}:", w.pos);
+        for (i, b) in peek.iter().enumerate() {
+            if i % 16 == 0 {
+                eprint!("\n      ");
+            }
+            eprint!("{b:02x} ");
+        }
+        eprintln!();
+    }
+    // UE 5 FSkinWeightDataVertexBuffer::SerializeMetaData:
+    //   FStripDataFlags (u16)
+    //   bVariableBonesPerVertex / flags (u32)
+    //   MaxBoneInfluences (u32)
+    //   NumBoneWeights (u32)
+    //   NumVertices (u32)
+    //   bUse16BitBoneIndex (u32)
+    //   bUse16BitBoneWeight (u32)
+    //   BulkSerialize(elem_size, elem_count, bytes)
+    let _strip = w.u16()?;
+    let flags_word = w.u32()?;
+    let variable_bones = (flags_word & 1) != 0;
+    let max_influences = w.u32()? as usize;
+    let _num_bone_weights = w.u32()? as usize;
+    let num_verts = w.u32()? as usize;
+    let use_16bit_idx = w.u32()? != 0;
+    let use_16bit_weight = w.u32()? != 0;
+
+    if trace {
+        eprintln!(
+            "    skin weights: flags={flags_word:#x} var={variable_bones} max_inf={max_influences} num_verts={num_verts} (lod_verts={verts}) 16idx={use_16bit_idx} 16w={use_16bit_weight} at {:#x}",
+            w.pos
+        );
+    }
+
+    if num_verts != verts || max_influences == 0 || max_influences > 16 {
+        return Err(Error::Format("unrecognized skin weight header".into()));
+    }
+
+    let (elem_size, elem_count) = (w.u32()? as usize, w.u32()? as usize);
+    let data_bytes = w.bytes(elem_size.saturating_mul(elem_count))?;
+
+    let mut offsets = Vec::new();
+    let mut counts = Vec::new();
+    if variable_bones {
+        // FSkinWeightLookupVertexBuffer
+        let _lkp_strip = w.u16()?;
+        let _lkp_var = w.u32()?;
+        let lkp_verts = w.u32()? as usize;
+        let (l_elem, l_num) = (w.u32()? as usize, w.u32()? as usize);
+        let lkp_bytes = w.bytes(l_elem.saturating_mul(l_num))?;
+        if lkp_verts == verts && lkp_bytes.len() >= verts * 4 {
+            offsets.reserve(verts);
+            counts.reserve(verts);
+            for v in 0..verts {
+                let raw = u32::from_le_bytes(lkp_bytes[v * 4..v * 4 + 4].try_into().unwrap());
+                offsets.push((raw >> 8) as usize);
+                counts.push((raw & 0xFF) as usize);
+            }
+        }
+    }
+
+    let idx_bytes = if use_16bit_idx { 2 } else { 1 };
+    let w_bytes = if use_16bit_weight { 2 } else { 1 };
+    let stride_per_inf = idx_bytes + w_bytes;
+
+    // Build lookup from vertex index -> section bone_map.
+    let global_bone = |v: usize, local: u16| -> u16 {
+        for s in sections {
+            let start = s.base_vertex_index as usize;
+            let end = start + s.num_vertices as usize;
+            if v >= start && v < end {
+                return s.bone_map.get(local as usize).copied().unwrap_or(0);
+            }
+        }
+        sections
+            .first()
+            .and_then(|s| s.bone_map.get(local as usize).copied())
+            .unwrap_or(0)
+    };
+
+    let mut out_joints = vec![[0u16; 4]; verts];
+    let mut out_weights = vec![[0u8; 4]; verts];
+
+    if variable_bones && offsets.len() == verts {
+        for v in 0..verts {
+            let byte_off = offsets[v];
+            let inf_cnt = counts[v].min(max_influences);
+            let mut pairs: Vec<(u16, u16)> = Vec::with_capacity(inf_cnt);
+            for k in 0..inf_cnt {
+                let idx_pos = byte_off + k * idx_bytes;
+                let w_pos = byte_off + inf_cnt * idx_bytes + k * w_bytes;
+                if w_pos + w_bytes > data_bytes.len() {
+                    break;
+                }
+                let lb = if use_16bit_idx {
+                    u16::from_le_bytes([data_bytes[idx_pos], data_bytes[idx_pos + 1]])
+                } else {
+                    data_bytes[idx_pos] as u16
+                };
+                let wt = if use_16bit_weight {
+                    u16::from_le_bytes([data_bytes[w_pos], data_bytes[w_pos + 1]])
+                } else {
+                    (data_bytes[w_pos] as u16) * 257
+                };
+                if wt > 0 {
+                    pairs.push((global_bone(v, lb), wt));
+                }
+            }
+            pack_top4_weights(&mut pairs, &mut out_joints[v], &mut out_weights[v]);
+        }
+    } else {
+        let fixed_inf = max_influences;
+        let v_stride = fixed_inf * stride_per_inf;
+        for v in 0..verts {
+            let base = v * v_stride;
+            if base + v_stride > data_bytes.len() {
+                break;
+            }
+            let mut pairs: Vec<(u16, u16)> = Vec::with_capacity(fixed_inf);
+            for k in 0..fixed_inf {
+                let idx_pos = base + k * idx_bytes;
+                let w_pos = base + fixed_inf * idx_bytes + k * w_bytes;
+                let lb = if use_16bit_idx {
+                    u16::from_le_bytes([data_bytes[idx_pos], data_bytes[idx_pos + 1]])
+                } else {
+                    data_bytes[idx_pos] as u16
+                };
+                let wt = if use_16bit_weight {
+                    u16::from_le_bytes([data_bytes[w_pos], data_bytes[w_pos + 1]])
+                } else {
+                    (data_bytes[w_pos] as u16) * 257
+                };
+                if wt > 0 {
+                    pairs.push((global_bone(v, lb), wt));
+                }
+            }
+            pack_top4_weights(&mut pairs, &mut out_joints[v], &mut out_weights[v]);
+        }
+    }
+
+    lod.bone_indices = out_joints;
+    lod.bone_weights = out_weights;
+    Ok(())
+}
+
+fn pack_top4_weights(pairs: &mut Vec<(u16, u16)>, joints: &mut [u16; 4], weights: &mut [u8; 4]) {
+    if pairs.is_empty() {
+        weights[0] = 255;
+        return;
+    }
+    pairs.sort_by(|a, b| b.1.cmp(&a.1));
+    pairs.truncate(4);
+    let sum: u32 = pairs.iter().map(|p| p.1 as u32).sum();
+    if sum == 0 {
+        weights[0] = 255;
+        return;
+    }
+    let mut rem: u32 = 255;
+    for (i, &(bone, w)) in pairs.iter().enumerate() {
+        joints[i] = bone;
+        if i + 1 == pairs.len() {
+            weights[i] = rem.min(255) as u8;
+        } else {
+            let q = ((w as u32 * 255 + sum / 2) / sum).min(rem);
+            weights[i] = q as u8;
+            rem -= q;
+        }
+    }
+}
+
+fn unpack_tangents(tangents: &[u8], vertices: usize, high_precision: bool) -> (Vec<f32>, Vec<f32>) {
+    let mut normals = Vec::with_capacity(vertices * 3);
+    let mut tangents_xyzw = Vec::with_capacity(vertices * 4);
+    for v in 0..vertices {
+        if high_precision {
+            let ta = v * 16;
+            let tx = i16::from_le_bytes([tangents[ta], tangents[ta + 1]]) as f32 / 32767.0;
+            let ty = i16::from_le_bytes([tangents[ta + 2], tangents[ta + 3]]) as f32 / 32767.0;
+            let tz = i16::from_le_bytes([tangents[ta + 4], tangents[ta + 5]]) as f32 / 32767.0;
+            let na = ta + 8;
+            let nx = i16::from_le_bytes([tangents[na], tangents[na + 1]]) as f32 / 32767.0;
+            let ny = i16::from_le_bytes([tangents[na + 2], tangents[na + 3]]) as f32 / 32767.0;
+            let nz = i16::from_le_bytes([tangents[na + 4], tangents[na + 5]]) as f32 / 32767.0;
+            let nw = i16::from_le_bytes([tangents[na + 6], tangents[na + 7]]);
+            normals.extend_from_slice(&[nx, ny, nz]);
+            tangents_xyzw.extend_from_slice(&[tx, ty, tz, if nw < 0 { -1.0 } else { 1.0 }]);
+        } else {
+            let ta = v * 8;
+            let tx = tangents[ta] as i8 as f32 / 127.0;
+            let ty = tangents[ta + 1] as i8 as f32 / 127.0;
+            let tz = tangents[ta + 2] as i8 as f32 / 127.0;
+            let na = ta + 4;
+            let nx = tangents[na] as i8 as f32 / 127.0;
+            let ny = tangents[na + 1] as i8 as f32 / 127.0;
+            let nz = tangents[na + 2] as i8 as f32 / 127.0;
+            let nw = tangents[na + 3] as i8;
+            normals.extend_from_slice(&[nx, ny, nz]);
+            tangents_xyzw.extend_from_slice(&[tx, ty, tz, if nw < 0 { -1.0 } else { 1.0 }]);
+        }
+    }
+    (normals, tangents_xyzw)
 }
 
 /// The position + tangent/uv buffers shared with the static path, minus the
@@ -973,23 +1203,9 @@ fn read_buffers_positions_tangents(
         )));
     }
     let tangents = w.bytes(t_elem as usize * t_num as usize)?;
-    lod.normals = Vec::with_capacity(vertices as usize * 3);
-    for v in 0..vertices as usize {
-        let n = if high_precision_tangents {
-            let at = v * 16 + 8;
-            let x = i16::from_le_bytes([tangents[at], tangents[at + 1]]) as f32 / 32767.0;
-            let y = i16::from_le_bytes([tangents[at + 2], tangents[at + 3]]) as f32 / 32767.0;
-            let z = i16::from_le_bytes([tangents[at + 4], tangents[at + 5]]) as f32 / 32767.0;
-            [x, y, z]
-        } else {
-            let at = v * 8 + 4;
-            let x = tangents[at] as i8 as f32 / 127.0;
-            let y = tangents[at + 1] as i8 as f32 / 127.0;
-            let z = tangents[at + 2] as i8 as f32 / 127.0;
-            [x, y, z]
-        };
-        lod.normals.extend_from_slice(&n);
-    }
+    let (normals, tangents_xyzw) = unpack_tangents(tangents, vertices as usize, high_precision_tangents);
+    lod.normals = normals;
+    lod.tangents = tangents_xyzw;
     let (u_elem, u_num) = (w.u32()?, w.u32()?);
     let uv_size = if full_precision_uvs { 8 } else { 4 };
     if u_elem as usize * u_num as usize != uv_size * num_texcoords as usize * vertices as usize {
