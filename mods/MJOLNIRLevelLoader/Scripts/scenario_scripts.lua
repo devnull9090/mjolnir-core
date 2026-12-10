@@ -16,6 +16,8 @@ local state = {
     ranStartup = false,
     prevOcc = {},
     firedOnce = {},
+    bspIndex = 0,
+    riderEjection = true,
 }
 
 local function fold(s)
@@ -28,11 +30,25 @@ function ScenarioScripts.reset()
     state.ranStartup = false
     state.prevOcc = {}
     state.firedOnce = {}
+    state.bspIndex = 0
+    state.riderEjection = true
+end
+
+function ScenarioScripts.structureBspIndex()
+    return state.bspIndex or 0
 end
 
 function ScenarioScripts.init(deps)
     env = deps
     ScenarioScripts.reset()
+end
+
+local function formatStringId(raw)
+    local s = tostring(raw or "")
+    if s:match("^[A-Za-z_][A-Za-z0-9_]*$") then
+        return s
+    end
+    return string.format('"%s"', s:gsub('"', '\\"'))
 end
 
 local function formatActionLine(act)
@@ -57,15 +73,40 @@ local function formatActionLine(act)
         return string.format("(object_create %s)", act.target)
     elseif a == "ai_place" and type(act.target) == "string" and act.target ~= "" then
         return string.format("(ai_place %s)", act.target)
+    elseif (a == "ai_kill" or a == "ai_erase") and type(act.target) == "string" and act.target ~= "" then
+        return string.format("(%s %s)", a, act.target)
+    elseif a == "ai_allegiance" and type(act.team_a) == "string" and type(act.team_b) == "string" then
+        return string.format("(ai_allegiance %s %s)", act.team_a, act.team_b)
+    elseif a == "ai_migrate" and type(act.from) == "string" and type(act.to) == "string" then
+        return string.format("(ai_migrate %s %s)", act.from, act.to)
     elseif a == "player_add_equipment" and type(act.profile or act.target) == "string" then
         local prof = act.profile or act.target
         if prof ~= "" then
             return string.format("(player_add_equipment (unit (list_get (players) 0)) %s true)", prof)
         end
     elseif a == "switch_bsp" and tonumber(act.bsp) ~= nil then
-        return string.format("(switch_bsp %d)", math.floor(tonumber(act.bsp)))
+        local bsp = math.floor(tonumber(act.bsp))
+        local zname = (bsp <= 0) and "default" or string.format("bsp_%d", bsp)
+        return string.format("(switch_zone_set %s)", zname)
     elseif a == "switch_zone_set" and act.zone ~= nil and tostring(act.zone) ~= "" then
         return string.format("(switch_zone_set %s)", tostring(act.zone))
+    elseif (a == "sv_say" or a == "print") and type(act.text) == "string" and act.text ~= "" then
+        return string.format('(print "%s")', act.text:gsub('"', '\\"'))
+    elseif a == "hud_set_objective_text" and type(act.text) == "string" and act.text ~= "" then
+        return string.format("(chud_show_screen_objective %s)", formatStringId(act.text))
+    elseif a == "hud_set_help_text" and type(act.text) == "string" and act.text ~= "" then
+        return string.format("(hud_set_training_text %s)", formatStringId(act.text))
+    elseif a == "show_hud" then
+        return string.format("(chud_show %s)", act.value == false and "false" or "true")
+    elseif a == "object_set_collideable" and type(act.target) == "string" and act.target ~= "" then
+        return string.format("(object_set_physics %s %s)", act.target, act.value == false and "false" or "true")
+    elseif a == "device_group_set" and type(act.target) == "string" and act.target ~= "" then
+        return string.format("(device_group_set none %s %g)", act.target, tonumber(act.value) or 1.0)
+    elseif a == "unit_set_desired_flashlight_state" then
+        local unit = (type(act.target) == "string" and act.target ~= "") and act.target or "(unit (list_get (players) 0))"
+        return string.format("(unit_set_integrated_flashlight %s %s)", unit, act.value == false and "false" or "true")
+    elseif a == "rider_ejection" then
+        return string.format("(set rider_ejection %s)", act.value == false and "false" or "true")
     end
     return nil
 end
@@ -91,19 +132,57 @@ function ScenarioScripts.dispatchAction(act, deps)
         local bsp = math.floor(tonumber(act.bsp))
         if deps and deps.ZoneSets and type(deps.ZoneSets.activateBsp) == "function" then
             local ok, res = pcall(deps.ZoneSets.activateBsp, bsp)
-            if ok and res == true then return true end
+            if ok and res == true then
+                state.bspIndex = bsp
+                return true
+            end
         end
     elseif act.action == "switch_zone_set" and act.zone ~= nil then
         local target = tonumber(act.zone) or tostring(act.zone)
         if target ~= "" and deps and deps.ZoneSets and type(deps.ZoneSets.activate) == "function" then
             local ok, res = pcall(deps.ZoneSets.activate, target)
-            if ok and res ~= nil then return true end
+            if ok and res ~= nil then
+                if type(target) == "number" then state.bspIndex = math.floor(target) end
+                return true
+            end
+        end
+    elseif act.action == "ai_place" and type(act.target) == "string" and act.target ~= "" then
+        if deps and deps.AiEncounters and type(deps.AiEncounters.place) == "function" then
+            pcall(deps.AiEncounters.place, act.target)
+            return true
+        end
+    elseif (act.action == "ai_kill" or act.action == "ai_erase") and type(act.target) == "string" and act.target ~= "" then
+        if deps and deps.AiEncounters and type(deps.AiEncounters.kill) == "function" then
+            pcall(deps.AiEncounters.kill, act.target, act.action == "ai_erase")
+            return true
+        end
+    elseif act.action == "ai_allegiance" and type(act.team_a) == "string" and type(act.team_b) == "string" then
+        if deps and deps.AiEncounters and type(deps.AiEncounters.setAllegiance) == "function" then
+            pcall(deps.AiEncounters.setAllegiance, act.team_a, act.team_b)
+            return true
+        end
+    elseif act.action == "ai_migrate" and type(act.from) == "string" and type(act.to) == "string" then
+        if deps and deps.AiEncounters and type(deps.AiEncounters.migrate) == "function" then
+            pcall(deps.AiEncounters.migrate, act.from, act.to)
+            return true
+        end
+    elseif act.action == "rider_ejection" then
+        state.riderEjection = (act.value ~= false)
+    elseif (act.action == "sv_say" or act.action == "print") and type(act.text) == "string" and act.text ~= "" then
+        if deps and type(deps.Toast) == "function" then
+            pcall(deps.Toast, act.text)
         end
     end
     local line = formatActionLine(act)
     if line and deps and deps.Script and type(deps.Script.send) == "function" then
         local ok, res = pcall(deps.Script.send, { line })
-        return ok and res == true
+        if ok and res == true then
+            if act.action == "switch_bsp" and tonumber(act.bsp) ~= nil then
+                state.bspIndex = math.floor(tonumber(act.bsp))
+            end
+            return true
+        end
+        return false
     end
     return false
 end

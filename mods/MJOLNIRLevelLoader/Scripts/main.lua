@@ -466,6 +466,9 @@ local function resetState()
     if Teams and Teams.ScenarioScripts and Teams.ScenarioScripts.reset then
         pcall(Teams.ScenarioScripts.reset)
     end
+    if Teams and Teams.AiEncounters and Teams.AiEncounters.reset then
+        pcall(Teams.AiEncounters.reset)
+    end
     if Teams and Teams.Triggers then
         Teams.Triggers._lastShared = nil
         if Teams.Triggers.reset then pcall(Teams.Triggers.reset) end
@@ -498,6 +501,9 @@ local function clearActors()
     end
     if Teams and Teams.ScenarioScripts and Teams.ScenarioScripts.reset then
         pcall(Teams.ScenarioScripts.reset)
+    end
+    if Teams and Teams.AiEncounters and Teams.AiEncounters.reset then
+        pcall(Teams.AiEncounters.reset)
     end
     if Teams and Teams.Triggers then
         Teams.Triggers._lastShared = nil
@@ -6892,6 +6898,9 @@ local function watch()
                 getDecorActors = function() return Current.actors end,
                 Spatial = Teams.Spatial,
             })
+            if Teams.AiEncounters and Teams.AiEncounters.init then
+                pcall(Teams.AiEncounters.init, Current.level.ai_encounters, { Log = Log, Script = Teams.Script })
+            end
         end
         local reqActivated = false
         if modRef then
@@ -8152,6 +8161,7 @@ local function initialize()
         end,
     })
     Teams.ZoneSets = dofile(MOD_DIR .. "\\Scripts\\zonesets.lua")
+    Teams.AiEncounters = dofile(MOD_DIR .. "\\Scripts\\ai_encounters.lua")
     Teams.ScenarioScripts = dofile(MOD_DIR .. "\\Scripts\\scenario_scripts.lua")
     Teams.ScenarioScripts.init({
         Log = Log,
@@ -8161,6 +8171,7 @@ local function initialize()
         Script = Teams.Script,
         ZoneSets = Teams.ZoneSets,
         Spatial = Teams.Spatial,
+        AiEncounters = Teams.AiEncounters,
     })
     Teams.Cinematics = dofile(MOD_DIR .. "\\Scripts\\cinematics.lua")
     Teams.Cinematics.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, getPawn = getPawn, Current = Current })
@@ -8175,6 +8186,10 @@ local function initialize()
     }
     MJOLNIR.AiEncounters = {
         get = function() return Current.level and Current.level.ai_encounters or nil end,
+        status = function() return Teams.AiEncounters and Teams.AiEncounters.status() or nil end,
+        place = function(name) return Teams.AiEncounters and Teams.AiEncounters.place(name) or 0 end,
+        kill = function(name) return Teams.AiEncounters and Teams.AiEncounters.kill(name) or 0 end,
+        livingCount = function(name) return Teams.AiEncounters and Teams.AiEncounters.livingCount(name) or 0 end,
     }
     Teams.Anims = dofile(MOD_DIR .. "\\Scripts\\anims.lua")
     Teams.Anims.init({

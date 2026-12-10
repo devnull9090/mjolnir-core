@@ -40,6 +40,8 @@ def translator(scripts, globals_=(), objects=None, flags=None, volumes=None):
     t.groups = set()
     console = json.load(open(os.path.join(ct.REPO, "defs", "hce", "console.json")))
     t.console = {f["name"]: f for f in console["functions"]}
+    t.engine_globals = {g["name"] for g in console["globals"]}
+    t.bsp_count = 1
     t.tag_paths = {"ce\\effect": "cu4\\effect"}
     t.string_ids = {"known"}
     t.notes = collections.defaultdict(collections.Counter)
@@ -276,6 +278,37 @@ class Yoyorast(unittest.TestCase):
         self.assertIn("begin_random", self.made)
         self.assertIn("(object_teleport (unit (list_get (players) plyrnum)) thecrater)", self.made)
         self.assertIn("volume_test_object deathbox", self.made)
+
+
+class Wave3Halomaps(unittest.TestCase):
+    def test_wave3_renames_emulated_globals_and_multibsp(self):
+        body = [
+            Call("sv_say", [lit("welcome", "string")]),
+            Call("set", [flag("rider_ejection"), ct.FALSE]),
+            Call("unit_set_desired_flashlight_state", [Lit("0", "unit"), ct.FALSE]),
+            Call("object_set_collideable", [lit("gate", "object"), ct.FALSE]),
+            Call("hud_set_objective_text", [lit("known", "string_id")]),
+            Call("device_set_position_containing", [lit("gate", "string"), real(1.0)]),
+            Call("vehicle_test_seat", [lit("gate", "vehicle"), lit("w-driver", "string")]),
+            Call("unit_set_seat", [lit("gate", "unit"), lit("w-driver", "string")]),
+            Call("switch_bsp", [Lit("1", "short")]),
+        ]
+        t = translator([("s", "continuous", [
+            Call("if", [Call("and", [flag("rider_ejection"), Call("not", [Call("unit_get_current_flashlight_state", [Lit("0", "unit")], "boolean")], "boolean")], "boolean"),
+                        Call("begin", body + [Call("if", [Call("=", [Call("structure_bsp_index", [], "short"), Lit("0", "short")], "boolean"), Call("sv_say", [lit("in bsp0", "string")])])])])
+        ])], objects={"gate_1": obj("machine"), "gate": obj("machine")})
+        t.bsp_count = 2
+        t.run()
+        text = t.text()
+        self.assertIn("(global boolean rider_ejection true)", text)
+        self.assertIn('(print "welcome")', text)
+        self.assertIn("(unit_set_integrated_flashlight", text)
+        self.assertIn("(object_set_physics gate false)", text)
+        self.assertIn('(chud_show_screen_objective "known")', text)
+        self.assertIn("(device_set_position gate_1 1.0)", text)
+        self.assertIn('(vehicle_test_seat gate "")', text)
+        self.assertIn("(switch_zone_set bsp_1)", text)
+        self.assertIn("(current_zone_set)", text)
 
 
 if __name__ == "__main__":

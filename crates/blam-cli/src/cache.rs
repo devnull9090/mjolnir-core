@@ -69,10 +69,14 @@ pub enum CacheCommand {
         /// Where to write the staging (created; must not exist yet).
         #[arg(long)]
         out: PathBuf,
-        /// The folder holding `bitmaps.map`, `shared.map`, or `textures.dat` (default: the
-        /// map's own).
+        /// The folder holding `bitmaps.map`, `sounds.map`, `shared.map`, or `textures.dat`
+        /// (default: the map's own).
         #[arg(long)]
         resources: Option<PathBuf>,
+        /// Optional folder of stock unprotected `.map` files for recovering
+        /// singleton tag names on protected Halo 1 Custom Edition maps.
+        #[arg(long)]
+        reference_maps: Option<PathBuf>,
         /// Replace `--out` when it is an earlier blam-cache staging (its
         /// manifest says so); any other existing folder is still refused.
         #[arg(long)]
@@ -118,7 +122,19 @@ pub fn run(a: CacheArgs) -> Result<()> {
     match a.command {
         CacheCommand::Info { file, field, json } => info(&file, field, json),
         CacheCommand::Tags { file, group, all } => tags(&file, group.as_deref(), all),
-        CacheCommand::Stage { map, out, resources, replace } => stage(&map, &out, resources.as_deref(), replace),
+        CacheCommand::Stage {
+            map,
+            out,
+            resources,
+            reference_maps,
+            replace,
+        } => stage(
+            &map,
+            &out,
+            resources.as_deref(),
+            reference_maps.as_deref(),
+            replace,
+        ),
         CacheCommand::Inspect { path, json } => inspect(&path, json),
         CacheCommand::Validate { dir, strict, json } => validate(&dir, strict, json),
         CacheCommand::Census { path, game, json } => census(&path, game.as_deref(), json),
@@ -316,7 +332,13 @@ fn is_cache_staging(dir: &Path) -> bool {
         })
 }
 
-fn stage(map: &Path, out: &Path, resources: Option<&Path>, replace: bool) -> Result<()> {
+fn stage(
+    map: &Path,
+    out: &Path,
+    resources: Option<&Path>,
+    reference_maps: Option<&Path>,
+    replace: bool,
+) -> Result<()> {
     let id = identify(map)?;
     let is_h1 = id.game == detect::Game::Halo1;
     let is_h3 = (id.game, id.build) == (detect::Game::Halo3, detect::Build::Mcc);
@@ -338,9 +360,25 @@ fn stage(map: &Path, out: &Path, resources: Option<&Path>, replace: bool) -> Res
         std::fs::remove_dir_all(out).with_context(|| format!("clearing {}", out.display()))?;
     }
     let s = if is_h1 {
-        let mut cache = blam_cache::h1::Cache::open(map, resources).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut cache =
+            blam_cache::h1::Cache::open_with_options(map, resources, reference_maps)
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
         if cache.bitmaps.is_none() {
             println!("warning: no bitmaps.map beside the map; external bitmaps will be missing");
+        }
+        if !cache.map.header.is_mcc && cache.sounds_map_path.is_none() {
+            println!("warning: no sounds.map beside the map; external CE sounds will be skipped");
+        }
+        if cache.repair_report.protected_detected {
+            let r = &cache.repair_report;
+            println!(
+                "  repair     {} class(es), {} name(s), {} synth, {} dedup ({} unresolved)",
+                r.classes_recovered,
+                r.names_recovered,
+                r.names_synthesized,
+                r.names_deduplicated,
+                r.unresolved_classes
+            );
         }
         let s = blam_cache::h1::stage::stage(&mut cache, out).map_err(|e| anyhow::anyhow!("{e}"))?;
         println!("staged {} -> {}", cache.map.header.name, out.display());

@@ -298,7 +298,7 @@ impl EngineProfile {
                 supports_world_scale_sky: false,
                 supports_jmad_codecs: false,
                 supports_play_zone_resources: false,
-                staging_status: StagingStatus::ExternalHalo2Ue,
+                staging_status: StagingStatus::NativeBlamCache,
             },
             Self::Halo1Mcc => GameCapabilities {
                 shader_family: ShaderFamily::LegacyClassed,

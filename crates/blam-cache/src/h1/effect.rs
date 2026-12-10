@@ -38,6 +38,35 @@ pub struct H1VfxDescriptor {
     pub bitmaps: Vec<String>,
     pub suggested_niagara: String,
     pub scale_hint: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifetime: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn_rate: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_scale: Option<f32>,
+}
+
+fn bounded_range_avg(a: f32, b: f32, lo: f32, hi: f32) -> Option<f32> {
+    let valid = |v: f32| v.is_finite() && v >= lo && v <= hi;
+    match (valid(a), valid(b)) {
+        (true, true) => Some((a + b) * 0.5),
+        (true, false) => Some(a),
+        (false, true) => Some(b),
+        (false, false) => None,
+    }
+}
+
+fn part_params(map: &CacheFile, part_datum: u32) -> (Option<f32>, Option<f32>) {
+    let Some((entry, root)) = map.tag(part_datum) else {
+        return (None, None);
+    };
+    if entry.group != Group::new(b"part") {
+        return (None, None);
+    }
+    // Empirically verified on H1 `part`: lifespan min/max @ +0x38/+0x3C, sprite scale @ +0x74/+0x78.
+    let lifetime = bounded_range_avg(root.f32(0x38), root.f32(0x3C), 0.01, 120.0);
+    let sprite_scale = bounded_range_avg(root.f32(0x74), root.f32(0x78), 0.01, 50.0);
+    (lifetime, sprite_scale)
 }
 
 fn collect_part_bitmaps(map: &CacheFile, part_datum: u32, out: &mut Vec<String>, seen: &mut HashSet<u32>) {
@@ -102,6 +131,10 @@ pub fn parse_effect(map: &CacheFile, datum: u32) -> Option<H1VfxDescriptor> {
     let mut bitmaps = Vec::new();
     let mut seen_bitm = HashSet::new();
 
+    let mut lifetime: Option<f32> = None;
+    let mut sprite_scale: Option<f32> = None;
+    let mut particle_rate_sum: f32 = 0.0;
+
     for ev in events.iter().take(MAX_EFFECT_EVENTS) {
         for p in ev.block(0x2C, 0x68).iter().take(MAX_EVENT_PARTS) {
             if let Some(r) = p.tagref(0x18) {
@@ -113,10 +146,23 @@ pub fn parse_effect(map: &CacheFile, datum: u32) -> Option<H1VfxDescriptor> {
                         datum: r.datum,
                     });
                     collect_part_bitmaps(map, r.datum, &mut bitmaps, &mut seen_bitm);
+                    if lifetime.is_none() || sprite_scale.is_none() {
+                        let (lt, sc) = part_params(map, r.datum);
+                        if lifetime.is_none() {
+                            lifetime = lt;
+                        }
+                        if sprite_scale.is_none() {
+                            sprite_scale = sc;
+                        }
+                    }
                 }
             }
         }
         for pt in ev.block(0x38, 0xE8).iter().take(MAX_EVENT_PARTS) {
+            let cnt = pt.u16(0x48);
+            if cnt > 0 {
+                particle_rate_sum += f32::from(cnt);
+            }
             if let Some(r) = pt.tagref(0x54) {
                 if seen_parts.insert(r.datum) {
                     let tag_path = map.entry(r.datum).map(|e| e.name.clone()).unwrap_or_default();
@@ -126,11 +172,25 @@ pub fn parse_effect(map: &CacheFile, datum: u32) -> Option<H1VfxDescriptor> {
                         datum: r.datum,
                     });
                     collect_part_bitmaps(map, r.datum, &mut bitmaps, &mut seen_bitm);
+                    if lifetime.is_none() || sprite_scale.is_none() {
+                        let (lt, sc) = part_params(map, r.datum);
+                        if lifetime.is_none() {
+                            lifetime = lt;
+                        }
+                        if sprite_scale.is_none() {
+                            sprite_scale = sc;
+                        }
+                    }
                 }
             }
         }
     }
 
+    let spawn_rate = if particle_rate_sum > 0.0 {
+        Some(particle_rate_sum.clamp(1.0, 5000.0))
+    } else {
+        None
+    };
     let suggested = crate::reach::effect::suggest_niagara_template("effe", &entry.name).to_string();
     Some(H1VfxDescriptor {
         datum,
@@ -143,6 +203,9 @@ pub fn parse_effect(map: &CacheFile, datum: u32) -> Option<H1VfxDescriptor> {
         bitmaps,
         suggested_niagara: suggested,
         scale_hint: 1.0,
+        lifetime,
+        spawn_rate,
+        sprite_scale,
     })
 }
 
@@ -157,6 +220,11 @@ pub fn parse_emitter(map: &CacheFile, datum: u32) -> Option<H1VfxDescriptor> {
     let mut bitmaps = Vec::new();
     let mut seen_bitm = HashSet::new();
     collect_part_bitmaps(map, datum, &mut bitmaps, &mut seen_bitm);
+    let (lifetime, sprite_scale) = if gs == "part" {
+        part_params(map, datum)
+    } else {
+        (None, None)
+    };
 
     let suggested = crate::reach::effect::suggest_niagara_template(&gs, &entry.name).to_string();
     Some(H1VfxDescriptor {
@@ -170,6 +238,9 @@ pub fn parse_emitter(map: &CacheFile, datum: u32) -> Option<H1VfxDescriptor> {
         bitmaps,
         suggested_niagara: suggested,
         scale_hint: 1.0,
+        lifetime,
+        spawn_rate: None,
+        sprite_scale,
     })
 }
 
@@ -245,5 +316,86 @@ mod tests {
                 "expected beam VFX hints on deathisland"
             );
         }
+    }
+
+    #[test]
+    fn extract_h1_part_and_effe_parameters() {
+        let index_off = 0x800usize;
+        let vbase = 0x4044_0000u32;
+        let tags_size = 40 + 2 * 32;
+        let names = b"effects\\test\\spark_burst\0effects\\particles\\spark\0";
+        let names_rel = tags_size;
+
+        let effe_rel = (names_rel + names.len() + 3) & !3;
+        let ev_rel = effe_rel + 0x100;
+        let pt_rel = ev_rel + 0x60;
+        let part_rel = pt_rel + 0x100;
+        let meta_size = part_rel + 0x180;
+
+        let mut data = vec![0u8; index_off + meta_size];
+        let total_len = data.len() as u32;
+        data[0..4].copy_from_slice(b"daeh");
+        data[4..8].copy_from_slice(&609u32.to_le_bytes());
+        data[8..12].copy_from_slice(&total_len.to_le_bytes());
+        data[0x10..0x14].copy_from_slice(&(index_off as u32).to_le_bytes());
+        data[0x14..0x18].copy_from_slice(&(meta_size as u32).to_le_bytes());
+        data[0x7FC..0x800].copy_from_slice(b"toof");
+
+        let tag_arr_va = vbase + 40;
+        data[index_off..index_off + 4].copy_from_slice(&tag_arr_va.to_le_bytes());
+        data[index_off + 4..index_off + 8].copy_from_slice(&0xE174_0001u32.to_le_bytes());
+        data[index_off + 12..index_off + 16].copy_from_slice(&2u32.to_le_bytes());
+        data[index_off + 36..index_off + 40].copy_from_slice(b"sgat");
+        data[index_off + names_rel..index_off + names_rel + names.len()].copy_from_slice(names);
+
+        let name_va = |needle: &[u8]| -> u32 {
+            let pos = names.windows(needle.len()).position(|w| w == needle).unwrap();
+            vbase + (names_rel + pos) as u32
+        };
+
+        let entries: [(&[u8; 4], u32, &[u8], usize); 2] = [
+            (b"effe", 0xE174_0001, b"effects\\test\\spark_burst", effe_rel),
+            (b"trap", 0xE175_0002, b"effects\\particles\\spark", part_rel),
+        ];
+        for (i, (g, datum, nm, rel)) in entries.into_iter().enumerate() {
+            let te = index_off + 40 + i * 32;
+            data[te..te + 4].copy_from_slice(g);
+            data[te + 12..te + 16].copy_from_slice(&datum.to_le_bytes());
+            data[te + 16..te + 20].copy_from_slice(&name_va(nm).to_le_bytes());
+            data[te + 20..te + 24].copy_from_slice(&(vbase + rel as u32).to_le_bytes());
+        }
+
+        let va = |rel: usize| vbase + rel as u32;
+        let off = |rel: usize| index_off + rel;
+        let w_u32 = |b: &mut [u8], o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let w_u16 = |b: &mut [u8], o: usize, v: u16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let w_f32 = |b: &mut [u8], o: usize, v: f32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let w_tagref = |b: &mut [u8], o: usize, grp: &[u8; 4], datum: u32| {
+            let mut rev = *grp;
+            rev.reverse();
+            b[o..o + 4].copy_from_slice(&rev);
+            b[o + 12..o + 16].copy_from_slice(&datum.to_le_bytes());
+        };
+
+        w_u32(&mut data, off(effe_rel) + 0x34, 1);
+        w_u32(&mut data, off(effe_rel) + 0x38, va(ev_rel));
+        w_u32(&mut data, off(ev_rel) + 0x38, 1);
+        w_u32(&mut data, off(ev_rel) + 0x3C, va(pt_rel));
+        w_u16(&mut data, off(pt_rel) + 0x48, 24);
+        w_tagref(&mut data, off(pt_rel) + 0x54, b"part", 0xE175_0002);
+        w_f32(&mut data, off(part_rel) + 0x38, 1.0);
+        w_f32(&mut data, off(part_rel) + 0x3C, 2.0);
+        w_f32(&mut data, off(part_rel) + 0x74, 1.5);
+        w_f32(&mut data, off(part_rel) + 0x78, 2.5);
+
+        let map = CacheFile::from_bytes("synthetic_vfx.map".into(), data).expect("parse synthetic vfx");
+        let p = parse_emitter(&map, 0xE175_0002).expect("part emitter");
+        assert!((p.lifetime.unwrap() - 1.5).abs() < 1e-6);
+        assert!((p.sprite_scale.unwrap() - 2.0).abs() < 1e-6);
+
+        let e = parse_effect(&map, 0xE174_0001).expect("effe descriptor");
+        assert!((e.lifetime.unwrap() - 1.5).abs() < 1e-6);
+        assert!((e.sprite_scale.unwrap() - 2.0).abs() < 1e-6);
+        assert!((e.spawn_rate.unwrap() - 24.0).abs() < 1e-6);
     }
 }
