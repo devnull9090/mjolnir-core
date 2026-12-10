@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::detect::{self, Game};
 use crate::Error;
@@ -65,23 +66,55 @@ pub struct TagEntry {
     pub externally_indexed: bool,
 }
 
+/// One resource record in a classic CE `bitmaps.map` or `sounds.map` archive.
+#[derive(Debug, Clone)]
+pub struct ResourceEntry {
+    pub name: String,
+    pub offset: u32,
+    pub size: u32,
+}
+
 /// Companion `bitmaps.map` resource archive used by PC/CE and MCC Halo 1 maps
 /// whenever a bitmap's `flags & 0x100` (external) bit is set.
 pub struct BitmapsFile {
     pub path: PathBuf,
-    file: File,
+    file: Mutex<File>,
     pub len: u64,
+    /// Populated for classic PC/CE `bitmaps.map` (`kind == 1`), empty on MCC.
+    pub entries: Vec<ResourceEntry>,
 }
 
 impl BitmapsFile {
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let file = File::open(path).map_err(|e| Error::Io(path.to_path_buf(), e))?;
+        let mut file = File::open(path).map_err(|e| Error::Io(path.to_path_buf(), e))?;
         let len = file.metadata().map_err(|e| Error::Io(path.to_path_buf(), e))?.len();
-        Ok(Self { path: path.to_path_buf(), file, len })
+        let entries = parse_ce_resource_index(&mut file, len, 1).unwrap_or_default();
+        Ok(Self {
+            path: path.to_path_buf(),
+            file: Mutex::new(file),
+            len,
+            entries,
+        })
+    }
+
+    /// Return the classic CE tag name for resource `index`, if indexed.
+    pub fn entry_name(&self, index: usize) -> Option<&str> {
+        self.entries.get(index).map(|e| e.name.as_str())
+    }
+
+    /// Read the indexed resource blob for classic CE `bitmaps.map` entry `index`.
+    pub fn entry_bytes(&self, index: usize) -> Result<Vec<u8>, Error> {
+        let entry = self.entries.get(index).ok_or_else(|| {
+            Error::Format(format!(
+                "bitmaps.map entry index {index} out of range (len {})",
+                self.entries.len()
+            ))
+        })?;
+        self.read_slice(u64::from(entry.offset), entry.size as usize)
     }
 
     /// Read `size` raw bytes at `offset` from `bitmaps.map`.
-    pub fn read_slice(&mut self, offset: u64, size: usize) -> Result<Vec<u8>, Error> {
+    pub fn read_slice(&self, offset: u64, size: usize) -> Result<Vec<u8>, Error> {
         let end = offset
             .checked_add(size as u64)
             .ok_or_else(|| Error::Format("bitmaps.map slice overflow".into()))?;
@@ -91,15 +124,64 @@ impl BitmapsFile {
                 self.len
             )));
         }
-        self.file
-            .seek(SeekFrom::Start(offset))
+        let mut file = self
+            .file
+            .lock()
+            .map_err(|_| Error::Format("bitmaps.map mutex poisoned".into()))?;
+        file.seek(SeekFrom::Start(offset))
             .map_err(|e| Error::Io(self.path.clone(), e))?;
         let mut buf = vec![0u8; size];
-        self.file
-            .read_exact(&mut buf)
+        file.read_exact(&mut buf)
             .map_err(|e| Error::Io(self.path.clone(), e))?;
         Ok(buf)
     }
+}
+
+/// Parse a classic PC/CE `bitmaps.map` (`kind=1`) or `sounds.map` (`kind=2`) resource header + table.
+pub(crate) fn parse_ce_resource_index(
+    file: &mut File,
+    len: u64,
+    expected_kind: u32,
+) -> Option<Vec<ResourceEntry>> {
+    if len < 16 {
+        return None;
+    }
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut hdr = [0u8; 16];
+    file.read_exact(&mut hdr).ok()?;
+    let kind = u32::from_le_bytes(hdr[0..4].try_into().ok()?);
+    let names_off = u32::from_le_bytes(hdr[4..8].try_into().ok()?) as u64;
+    let index_off = u32::from_le_bytes(hdr[8..12].try_into().ok()?) as u64;
+    let count = u32::from_le_bytes(hdr[12..16].try_into().ok()?) as usize;
+    if kind != expected_kind || count == 0 || names_off >= index_off || index_off > len {
+        return None;
+    }
+    let idx_bytes_len = count.checked_mul(12)?;
+    if index_off.checked_add(idx_bytes_len as u64)? > len {
+        return None;
+    }
+    let names_len = (index_off - names_off) as usize;
+    let mut names_buf = vec![0u8; names_len];
+    file.seek(SeekFrom::Start(names_off)).ok()?;
+    file.read_exact(&mut names_buf).ok()?;
+    let mut idx_buf = vec![0u8; idx_bytes_len];
+    file.seek(SeekFrom::Start(index_off)).ok()?;
+    file.read_exact(&mut idx_buf).ok()?;
+
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let base = i * 12;
+        let name_rel = u32::from_le_bytes(idx_buf[base..base + 4].try_into().ok()?) as usize;
+        let size = u32::from_le_bytes(idx_buf[base + 4..base + 8].try_into().ok()?);
+        let offset = u32::from_le_bytes(idx_buf[base + 8..base + 12].try_into().ok()?);
+        let name = if name_rel < names_buf.len() {
+            cstr_at(&names_buf, name_rel, names_buf.len() - name_rel)
+        } else {
+            String::new()
+        };
+        out.push(ResourceEntry { name, offset, size });
+    }
+    Some(out)
 }
 
 /// Opened Halo 1 `.map` cache file.
@@ -276,6 +358,28 @@ impl CacheFile {
             return None;
         }
         self.by_datum.get(&datum).and_then(|&i| self.tags.get(i))
+    }
+
+    /// Look up a tag array index by full 32-bit datum ID.
+    pub fn entry_index(&self, datum: u32) -> Option<usize> {
+        if datum == u32::MAX || datum == 0 {
+            return None;
+        }
+        self.by_datum.get(&datum).copied()
+    }
+
+    /// Mutable reference to a tag entry by full 32-bit datum ID.
+    pub fn entry_mut(&mut self, datum: u32) -> Option<&mut TagEntry> {
+        let idx = self.entry_index(datum)?;
+        self.tags.get_mut(idx)
+    }
+
+    /// Rebuild the `by_datum` lookup index from `tags`.
+    pub fn rebuild_index(&mut self) {
+        self.by_datum.clear();
+        for (i, t) in self.tags.iter().enumerate() {
+            self.by_datum.insert(t.datum, i);
+        }
     }
 
     /// Open a tag's root [`Struct`] in the metadata region.

@@ -4,7 +4,7 @@
 //! Halo: Reach, Halo 4, and H2A MP `.hsc` sources into CU4 (Campaign Evolved)
 //! HaloScript that compiles cleanly with [`crate::Compiler`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -311,6 +311,7 @@ struct Translator<'a> {
     corpus_by_name: HashMap<&'a str, &'a FunctionDef>,
     user_scripts: BTreeSet<String>,
     user_globals: BTreeSet<String>,
+    emulated_bool_globals: BTreeMap<String, bool>,
     rewritten_calls: usize,
     stripped_calls: usize,
     diagnostics: Vec<TranslationDiagnostic>,
@@ -339,6 +340,7 @@ impl<'a> Translator<'a> {
             corpus_by_name,
             user_scripts: BTreeSet::new(),
             user_globals: BTreeSet::new(),
+            emulated_bool_globals: BTreeMap::new(),
             rewritten_calls: 0,
             stripped_calls: 0,
             diagnostics: Vec::new(),
@@ -519,6 +521,11 @@ impl<'a> Translator<'a> {
         expected_type: Option<&str>,
         locals: &BTreeSet<String>,
     ) -> Expr {
+        if let Token::Word(ref w) = tok {
+            if w == "rider_ejection" && !locals.contains(w) && !self.user_globals.contains(w) {
+                self.emulated_bool_globals.entry(w.clone()).or_insert(true);
+            }
+        }
         let Some(ty) = expected_type else {
             return Expr::Atom(tok);
         };
@@ -585,7 +592,17 @@ impl<'a> Translator<'a> {
                 let mut args: Vec<Expr> = items.drain(1..).collect();
                 if let Some(first) = args.first_mut() {
                     if let Expr::Atom(Token::Num(n)) = first {
-                        let zname = format!("zone_set_{}", *n as i64);
+                        let idx = *n as i64;
+                        let zname = match self.engine {
+                            SourceEngine::Halo1 | SourceEngine::Halo2 => {
+                                if idx <= 0 {
+                                    "default".to_string()
+                                } else {
+                                    format!("bsp_{idx}")
+                                }
+                            }
+                            _ => format!("zone_set_{idx}"),
+                        };
                         *first = Expr::Atom(Token::Word(zname));
                     }
                 }
@@ -720,6 +737,103 @@ impl<'a> Translator<'a> {
                 });
                 return Expr::Atom(Token::Word("false".to_string()));
             }
+            "sv_say" if !self.has_corpus_fn("sv_say") => {
+                let mut args: Vec<Expr> = items.drain(1..).collect();
+                if args.len() > 1 {
+                    args.truncate(1);
+                }
+                self.rewritten_calls += 1;
+                self.diagnostics.push(TranslationDiagnostic {
+                    severity: TranslationSeverity::Info,
+                    original_call: "sv_say".to_string(),
+                    message: "rewrote `sv_say` -> `print`".to_string(),
+                });
+                return self.finish_call("print", args, locals, depth);
+            }
+            "unit_set_desired_flashlight_state"
+                if !self.has_corpus_fn("unit_set_desired_flashlight_state") =>
+            {
+                let args: Vec<Expr> = items.drain(1..).collect();
+                self.rewritten_calls += 1;
+                self.diagnostics.push(TranslationDiagnostic {
+                    severity: TranslationSeverity::Info,
+                    original_call: "unit_set_desired_flashlight_state".to_string(),
+                    message: "rewrote `unit_set_desired_flashlight_state` -> `unit_set_integrated_flashlight`".to_string(),
+                });
+                return self.finish_call("unit_set_integrated_flashlight", args, locals, depth);
+            }
+            "unit_get_current_flashlight_state"
+                if !self.has_corpus_fn("unit_get_current_flashlight_state") =>
+            {
+                self.stripped_calls += 1;
+                self.diagnostics.push(TranslationDiagnostic {
+                    severity: TranslationSeverity::Warning,
+                    original_call: callee,
+                    message: "stubbed `unit_get_current_flashlight_state` -> `false`".to_string(),
+                });
+                return Expr::Atom(Token::Word("false".to_string()));
+            }
+            "show_hud"
+            | "show_hud_help_text"
+            | "hud_set_help_text"
+            | "hud_set_objective_text"
+            | "hud_show_motion_sensor"
+            | "hud_show_shield"
+            | "hud_show_health"
+            | "hud_show_crosshair"
+            | "object_set_collideable"
+            | "vehicle_test_seat_list"
+                if !self.has_corpus_fn(&callee) =>
+            {
+                let target = match callee.as_str() {
+                    "show_hud" => "chud_show",
+                    "show_hud_help_text" => "hud_show_training_text",
+                    "hud_set_help_text" => "hud_set_training_text",
+                    "hud_set_objective_text" => "chud_show_screen_objective",
+                    "hud_show_motion_sensor" => "chud_show_motion_sensor",
+                    "hud_show_shield" | "hud_show_health" => "chud_show_shield",
+                    "hud_show_crosshair" => "chud_show_crosshair",
+                    "object_set_collideable" => "object_set_physics",
+                    "vehicle_test_seat_list" => "vehicle_test_seat_unit_list",
+                    _ => unreachable!(),
+                };
+                let args: Vec<Expr> = items.drain(1..).collect();
+                self.rewritten_calls += 1;
+                self.diagnostics.push(TranslationDiagnostic {
+                    severity: TranslationSeverity::Info,
+                    original_call: callee,
+                    message: format!("rewrote to CU4 `{target}`"),
+                });
+                return self.finish_call(target, args, locals, depth);
+            }
+            "objects_in_volume" if !self.has_corpus_fn("objects_in_volume") => {
+                let args: Vec<Expr> = items.drain(1..).collect();
+                if args.len() == 2 && self.has_corpus_fn("volume_test_objects") {
+                    self.rewritten_calls += 1;
+                    self.diagnostics.push(TranslationDiagnostic {
+                        severity: TranslationSeverity::Info,
+                        original_call: "objects_in_volume".to_string(),
+                        message: "rewrote `objects_in_volume` -> `volume_test_objects`".to_string(),
+                    });
+                    return self.finish_call("volume_test_objects", args, locals, depth);
+                }
+                self.stripped_calls += 1;
+                self.diagnostics.push(TranslationDiagnostic {
+                    severity: TranslationSeverity::Warning,
+                    original_call: "objects_in_volume".to_string(),
+                    message: "stripped unsupported `objects_in_volume` call".to_string(),
+                });
+                return self.stub_for_context(expected_type);
+            }
+            "unit_set_seat" if !self.has_corpus_fn("unit_set_seat") => {
+                self.stripped_calls += 1;
+                self.diagnostics.push(TranslationDiagnostic {
+                    severity: TranslationSeverity::Warning,
+                    original_call: "unit_set_seat".to_string(),
+                    message: "stripped unsupported `unit_set_seat` call".to_string(),
+                });
+                return Expr::List(vec![Expr::Atom(Token::Word("begin".to_string()))]);
+            }
             _ => {}
         }
 
@@ -843,15 +957,21 @@ pub fn translate_hsc(
         .collect();
     translator.collect_declarations(&exprs);
 
-    let mut rendered = String::new();
+    let mut rendered_forms = String::new();
     for (i, expr) in exprs.into_iter().enumerate() {
         let translated = translator.translate_top(expr);
         if i > 0 {
-            rendered.push('\n');
+            rendered_forms.push('\n');
         }
-        rendered.push_str(&translated.render(0));
-        rendered.push('\n');
+        rendered_forms.push_str(&translated.render(0));
+        rendered_forms.push('\n');
     }
+
+    let mut rendered = String::new();
+    for (name, init) in &translator.emulated_bool_globals {
+        rendered.push_str(&format!("(global boolean {name} {init})\n"));
+    }
+    rendered.push_str(&rendered_forms);
 
     TranslationResult {
         source_engine: engine,
@@ -876,4 +996,94 @@ pub fn translate_and_compile(
     }
     let compiled = compiler.compile(&[("translated.hsc", &result.source_hsc)]);
     Ok((result, compiled))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::corpus::FunctionDef;
+
+    fn corpus_with(names: &[&str]) -> ScriptCorpus {
+        let mut corpus = ScriptCorpus {
+            value_types: vec![
+                "void".into(),
+                "boolean".into(),
+                "short".into(),
+                "long".into(),
+                "real".into(),
+                "string".into(),
+                "string_id".into(),
+                "object".into(),
+                "unit".into(),
+                "vehicle".into(),
+                "zone_set".into(),
+                "object_list".into(),
+                "trigger_volume".into(),
+                "unit_seat_mapping".into(),
+            ],
+            ..ScriptCorpus::default()
+        };
+        for (idx, &nm) in names.iter().enumerate() {
+            corpus.functions.insert(
+                idx as u16 + 1,
+                FunctionDef {
+                    name: nm.to_string(),
+                    ..FunctionDef::default()
+                },
+            );
+        }
+        corpus
+    }
+
+    #[test]
+    fn rewrites_wave3_halomaps_functions_and_emulates_rider_ejection() {
+        let corpus = corpus_with(&[
+            "print",
+            "switch_zone_set",
+            "current_zone_set",
+            "unit_set_integrated_flashlight",
+            "chud_show",
+            "hud_show_training_text",
+            "hud_set_training_text",
+            "chud_show_screen_objective",
+            "object_set_physics",
+            "vehicle_test_seat_unit_list",
+            "vehicle_test_seat",
+            "vehicle_load_magic",
+            "vehicle_unload",
+            "volume_test_objects",
+        ]);
+        let src = r#"
+(script continuous wave3_test
+    (sv_say "hello map")
+    (set rider_ejection false)
+    (if (and rider_ejection (unit_get_current_flashlight_state (player0)))
+        (begin
+            (unit_set_desired_flashlight_state (player0) false)
+            (switch_bsp 1)
+            (show_hud false)
+            (show_hud_help_text true)
+            (hud_set_help_text help_id)
+            (hud_set_objective_text obj_id)
+            (object_set_collideable crate_a false)
+            (vehicle_test_seat_list hog "w-driver" (players))
+            (objects_in_volume vol_a (players))
+            (unit_set_seat hog "w-driver")
+        )
+    )
+)
+"#;
+        let res = translate_hsc(SourceEngine::Halo1, src, Some(&corpus));
+        assert!(res.source_hsc.contains("(global boolean rider_ejection true)"));
+        assert!(res.source_hsc.contains("(print \"hello map\")"));
+        assert!(res.source_hsc.contains("(unit_set_integrated_flashlight"));
+        assert!(res.source_hsc.contains("(switch_zone_set bsp_1)"));
+        assert!(res.source_hsc.contains("(chud_show false)"));
+        assert!(res.source_hsc.contains("(hud_show_training_text true)"));
+        assert!(res.source_hsc.contains("(hud_set_training_text"));
+        assert!(res.source_hsc.contains("(chud_show_screen_objective"));
+        assert!(res.source_hsc.contains("(object_set_physics"));
+        assert!(res.source_hsc.contains("(vehicle_test_seat_unit_list"));
+        assert!(res.source_hsc.contains("(volume_test_objects"));
+    }
 }

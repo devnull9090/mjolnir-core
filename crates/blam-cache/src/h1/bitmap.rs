@@ -2,6 +2,7 @@
 //! `bitmaps.map` storage (`flags & 0x100`), 2D textures, mip chains, and 6-face
 //! cubemaps.
 
+use crate::h1::cache::Struct;
 use crate::h1::Cache;
 use crate::h2::bitmap::Image;
 use crate::Error;
@@ -31,35 +32,58 @@ impl SubmapInfo {
     }
 }
 
+fn with_bitm_root<T>(cache: &Cache, datum: u32, f: impl FnOnce(Struct<'_>) -> T) -> Option<T> {
+    let entry = cache.map.entry(datum)?;
+    if !cache.map.header.is_mcc
+        && entry.externally_indexed
+        && entry.data_va < cache.map.virtual_base
+    {
+        let raw = cache
+            .bitmaps
+            .as_ref()?
+            .entry_bytes(entry.data_va as usize)
+            .ok()?;
+        let root = Struct {
+            data: &raw,
+            base_va: 0,
+            base_offset: 0,
+            at: 0,
+        };
+        return Some(f(root));
+    }
+    cache.map.tag(datum).map(|(_, root)| f(root))
+}
+
 /// Read all submap descriptors from a Halo 1 `bitm` tag.
 pub fn submaps(cache: &Cache, datum: u32) -> Vec<SubmapInfo> {
-    let Some((_, root)) = cache.map.tag(datum) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for b in root.block(0x60, 0x30).iter() {
-        out.push(SubmapInfo {
-            width: u32::from(b.u16(0x04)),
-            height: u32::from(b.u16(0x06)),
-            depth: u32::from(b.u16(0x08)).max(1),
-            kind: b.u16(0x0A),
-            format: b.u16(0x0C),
-            flags: b.u16(0x0E),
-            mipmap_count: b.u16(0x14),
-            pixels_offset: b.u32(0x18),
-            pixels_size: b.u32(0x1C),
-        });
-    }
-    out
+    with_bitm_root(cache, datum, |root| {
+        let mut out = Vec::new();
+        for b in root.block(0x60, 0x30).iter() {
+            out.push(SubmapInfo {
+                width: u32::from(b.u16(0x04)),
+                height: u32::from(b.u16(0x06)),
+                depth: u32::from(b.u16(0x08)).max(1),
+                kind: b.u16(0x0A),
+                format: b.u16(0x0C),
+                flags: b.u16(0x0E),
+                mipmap_count: b.u16(0x14),
+                pixels_offset: b.u32(0x18),
+                pixels_size: b.u32(0x1C),
+            });
+        }
+        out
+    })
+    .unwrap_or_default()
 }
 
 /// Whether this Halo 1 bitmap fades its mipmaps toward neutral grey
 /// (`bitm + 0x08` `detail_fade_factor > 0`, typical on CE detail maps).
 pub fn has_faded_mips(cache: &Cache, datum: u32) -> bool {
-    cache.map.tag(datum).is_some_and(|(_, root)| {
+    with_bitm_root(cache, datum, |root| {
         let f = root.f32(0x08);
         f.is_finite() && f > 0.0
     })
+    .unwrap_or(false)
 }
 
 /// Whether `h1::bitmap` decodes this Halo 1 bitmap format id.

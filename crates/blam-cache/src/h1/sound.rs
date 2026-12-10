@@ -35,7 +35,15 @@ fn cstr(bytes: &[u8]) -> String {
 }
 
 fn safe_stem(path: &str) -> String {
-    path.replace(['\\', ' ', '.'], "_").to_lowercase()
+    path.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 /// Decoded PCM16 audio frame buffer ready for WAV export.
@@ -292,8 +300,10 @@ pub fn parse_ce_sounds_map_index(bytes: &[u8]) -> Result<Vec<CeSoundsMapEntry>, 
     }
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let e = index_off.saturating_add(i * 12);
-        let Some(rec) = bytes.get(e..e + 12) else {
+        let Some(e) = i.checked_mul(12).and_then(|o| index_off.checked_add(o)) else {
+            break;
+        };
+        let Some(rec) = e.checked_add(12).and_then(|end| bytes.get(e..end)) else {
             break;
         };
         let name_rel = u32::from_le_bytes([rec[0], rec[1], rec[2], rec[3]]) as usize;
@@ -340,6 +350,8 @@ pub struct SoundSpec {
     pub gain: f32,
     pub pitch: f32,
     pub files: Vec<String>,
+    #[serde(rename = "loop", skip_serializing_if = "Option::is_none")]
+    pub loop_file: Option<String>,
 }
 
 /// Track inside an H1 `lsnd` looping soundscape.
@@ -352,6 +364,8 @@ pub struct LoopTrackSpec {
     #[serde(rename = "loop")]
     pub loop_sound: Option<String>,
     pub end: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alternate_loop: Option<String>,
 }
 
 /// Detail layer inside an H1 `lsnd` looping soundscape.
@@ -402,10 +416,15 @@ pub struct SoundManifest {
 }
 
 impl SoundManifest {
-    /// Emit `sounds.json` matching `h2`/`h3` manifest schema.
+    /// Emit `sounds.json` matching `h2`/`h3` manifest schema (`"halo1_mcc"` source).
     pub fn to_sounds_json(&self) -> Value {
+        self.to_sounds_json_for("halo1_mcc")
+    }
+
+    /// Emit `sounds.json` with an explicit `"source"` identifier (`"halo1_mcc"` or `"halo1_classic"`).
+    pub fn to_sounds_json_for(&self, source: &str) -> Value {
         json!({
-            "source": "halo1_mcc",
+            "source": source,
             "emitters": self.emitters,
             "background": self.background,
             "background_zones": self.background_zones,
@@ -414,6 +433,333 @@ impl SoundManifest {
             "sounds": self.sounds,
         })
     }
+}
+
+struct CePermPart<'a> {
+    compression: u16,
+    next: u16,
+    data: &'a [u8],
+}
+
+fn write_ce_chains(
+    stem: &str,
+    rate: u32,
+    channels: u16,
+    chains: Vec<Vec<CePermPart<'_>>>,
+    write_loop: bool,
+    sounds_dir: &Path,
+) -> Result<(Vec<String>, Option<String>), Error> {
+    let mut files = Vec::new();
+    let mut joined_pcm: Vec<i16> = Vec::new();
+    let mut first_ogg: Option<String> = None;
+
+    for (k, chain) in chains.into_iter().enumerate() {
+        let Some(first) = chain.first() else {
+            continue;
+        };
+        if first.compression == 3 {
+            let rel = format!("sounds/{stem}_v{k}.ogg");
+            let mut ogg = Vec::new();
+            for part in chain {
+                ogg.extend_from_slice(part.data);
+            }
+            if !ogg.is_empty() {
+                let dst = sounds_dir.join(format!("{stem}_v{k}.ogg"));
+                std::fs::write(&dst, ogg).map_err(|e| Error::Io(dst, e))?;
+                if first_ogg.is_none() {
+                    first_ogg = Some(rel.clone());
+                }
+                files.push(rel);
+            }
+            continue;
+        }
+        let mut pcm: Vec<i16> = Vec::new();
+        let mut supported = true;
+        for part in chain {
+            match part.compression {
+                0 => {
+                    for pair in part.data.chunks_exact(2) {
+                        pcm.push(i16::from_le_bytes([pair[0], pair[1]]));
+                    }
+                }
+                1 => pcm.extend(decode_xbox_adpcm(part.data, channels)),
+                _ => {
+                    supported = false;
+                    break;
+                }
+            }
+        }
+        if supported && !pcm.is_empty() {
+            let rel = format!("sounds/{stem}_v{k}.wav");
+            let dst = sounds_dir.join(format!("{stem}_v{k}.wav"));
+            write_wav_pcm16(&dst, rate, channels, &pcm)?;
+            files.push(rel);
+            if write_loop {
+                joined_pcm.extend_from_slice(&pcm);
+            }
+        }
+    }
+
+    let loop_file = if write_loop {
+        if !joined_pcm.is_empty() {
+            let rel = format!("sounds/{stem}_loop.wav");
+            let dst = sounds_dir.join(format!("{stem}_loop.wav"));
+            write_wav_pcm16(&dst, rate, channels, &joined_pcm)?;
+            Some(rel)
+        } else {
+            first_ogg
+        }
+    } else {
+        None
+    };
+
+    Ok((files, loop_file))
+}
+
+fn chain_permutations<'a>(
+    raw: Vec<CePermPart<'a>>,
+    actual: usize,
+) -> Vec<Vec<CePermPart<'a>>> {
+    let count = raw.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    let starts = if actual == 0 { count } else { actual.min(count) };
+    let mut chains = Vec::with_capacity(starts);
+    for k in 0..starts {
+        let mut chain = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut cur = k;
+        while cur != 0xFFFF && cur < count && seen.insert(cur) {
+            let p = &raw[cur];
+            chain.push(CePermPart {
+                compression: p.compression,
+                next: p.next,
+                data: p.data,
+            });
+            cur = usize::from(p.next);
+        }
+        if !chain.is_empty() {
+            chains.push(chain);
+        }
+    }
+    chains
+}
+
+fn u16_le_at(b: &[u8], off: usize) -> Option<u16> {
+    let s = b.get(off..off.checked_add(2)?)?;
+    Some(u16::from_le_bytes([s[0], s[1]]))
+}
+
+fn u32_le_at(b: &[u8], off: usize) -> Option<u32> {
+    let s = b.get(off..off.checked_add(4)?)?;
+    Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+}
+
+/// Extract classic CE `.wav`/`.ogg` audio for all referenced sounds plus inline custom `snd!` tags.
+///
+/// Updates [`SoundSpec::files`] with the exact files emitted under `sounds_out_dir/sounds/`
+/// and returns `(extracted_tag_count, missing_external_count)`.
+pub fn stage_ce_sounds(
+    map: &CacheFile,
+    sounds_map_path: Option<&Path>,
+    manifest: &mut SoundManifest,
+    sounds_out_dir: &Path,
+) -> Result<(usize, usize), Error> {
+    let sounds_sub = sounds_out_dir.join("sounds");
+    std::fs::create_dir_all(&sounds_sub).map_err(|e| Error::Io(sounds_sub.clone(), e))?;
+
+    let sounds_bytes = if let Some(p) = sounds_map_path.filter(|p| p.is_file()) {
+        Some(std::fs::read(p).map_err(|e| Error::Io(p.to_path_buf(), e))?)
+    } else {
+        None
+    };
+
+    let ce_index: BTreeMap<String, (u32, u32)> = if let Some(ref sb) = sounds_bytes {
+        parse_ce_sounds_map_index(sb)?
+            .into_iter()
+            .filter(|e| !e.path.ends_with("__permutations"))
+            .map(|e| (e.path.to_ascii_lowercase(), (e.offset, e.size)))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+
+    // Ensure every inline custom `snd!` tag in the `.map` is also represented in `manifest.sounds`.
+    for t in &map.tags {
+        if t.group == SND && !t.externally_indexed && !manifest.sounds.contains_key(&t.name) {
+            if let Some(spec) = inspect_snd(map, t.datum) {
+                manifest.sounds.insert(t.name.clone(), spec);
+            }
+        }
+    }
+
+    let mut looped_paths: BTreeSet<String> = BTreeSet::new();
+    for ls in manifest.loops.values() {
+        for tr in &ls.tracks {
+            if let Some(ref s) = tr.loop_sound {
+                looped_paths.insert(s.to_ascii_lowercase());
+            }
+            if let Some(ref s) = tr.alternate_loop {
+                looped_paths.insert(s.to_ascii_lowercase());
+            }
+        }
+    }
+
+    let mut extracted = 0usize;
+    let mut missing_external = 0usize;
+    let map_by_name: BTreeMap<String, usize> = map
+        .tags
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.group == SND)
+        .map(|(i, t)| (t.name.to_ascii_lowercase(), i))
+        .collect();
+
+    for (tag_path, spec) in manifest.sounds.iter_mut() {
+        spec.files.clear();
+        spec.loop_file = None;
+        let stem = safe_stem(tag_path);
+        let key = tag_path.to_ascii_lowercase();
+        let write_loop = looped_paths.contains(&key);
+        let entry = map_by_name.get(&key).and_then(|&i| map.tags.get(i));
+
+        // Prefer inline `.map` extraction whenever the tag is inline (`!externally_indexed`).
+        if let Some(t) = entry.filter(|e| !e.externally_indexed) {
+            if let Some((_, s)) = map.tag(t.datum) {
+                let pr_blk = s.block(0x98, 0x48);
+                let mut chains = Vec::new();
+                if let Some(pr0) = pr_blk.get(0) {
+                    let actual = usize::from(pr0.u16(0x2C));
+                    let perms = pr0.block(0x3C, 0x7C);
+                    let mut raw = Vec::with_capacity(perms.count);
+                    for p in perms.iter() {
+                        let comp = p.u16(0x28);
+                        let next = p.u16(0x2A);
+                        let dsize = p.u32(0x40) as usize;
+                        let doff = p.u32(0x48) as usize;
+                        let data = doff
+                            .checked_add(dsize)
+                            .and_then(|end| map.data.get(doff..end))
+                            .unwrap_or(&[]);
+                        if !data.is_empty() {
+                            raw.push(CePermPart {
+                                compression: comp,
+                                next,
+                                data,
+                            });
+                        }
+                    }
+                    chains = chain_permutations(raw, actual);
+                }
+                if !chains.is_empty() {
+                    let (emitted, loop_file) = write_ce_chains(
+                        &stem,
+                        spec.rate,
+                        spec.channels,
+                        chains,
+                        write_loop,
+                        &sounds_sub,
+                    )?;
+                    if !emitted.is_empty() {
+                        spec.files = emitted;
+                        spec.loop_file = loop_file;
+                        extracted += 1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // Otherwise extract from companion `sounds.map`.
+        if let (Some(sb), Some(&(off, size))) = (sounds_bytes.as_ref(), ce_index.get(&key)) {
+            let start = off as usize;
+            let end = start.saturating_add(size as usize);
+            if let Some(tag_blob) = sb.get(start..end) {
+                const SND_MAIN: usize = 0xA4;
+                const SND_PITCH: usize = 0x48;
+                const SND_PERM: usize = 0x7C;
+                let rate = if u16_le_at(tag_blob, 0x06) == Some(1) {
+                    44100
+                } else {
+                    22050
+                };
+                let channels = if u16_le_at(tag_blob, 0x6C) == Some(1) {
+                    2
+                } else {
+                    1
+                };
+                let raw_pitch = u32_le_at(tag_blob, 0x98).unwrap_or(0) as usize;
+                let max_pitch = tag_blob.len().saturating_sub(SND_MAIN) / SND_PITCH;
+                let n_pitch = raw_pitch.min(max_pitch).min(64);
+                let mut at = SND_MAIN.saturating_add(n_pitch.saturating_mul(SND_PITCH));
+                let mut first_range = None;
+                for p in 0..n_pitch {
+                    let Some(pr) = p.checked_mul(SND_PITCH).and_then(|o| SND_MAIN.checked_add(o)) else {
+                        break;
+                    };
+                    if pr.checked_add(SND_PITCH).is_none_or(|end| end > tag_blob.len()) {
+                        break;
+                    }
+                    let actual = usize::from(u16_le_at(tag_blob, pr + 0x2C).unwrap_or(0));
+                    let count = u32_le_at(tag_blob, pr + 0x3C).unwrap_or(0) as usize;
+                    if p == 0 {
+                        first_range = Some((actual, at, count));
+                    }
+                    at = at.saturating_add(count.saturating_mul(SND_PERM));
+                }
+                if let Some((actual, perm_start, count)) = first_range {
+                    let max_perms = tag_blob.len().saturating_sub(perm_start) / SND_PERM;
+                    let safe_count = count.min(max_perms).min(MAX_LST_ENTRIES);
+                    let mut raw = Vec::with_capacity(safe_count);
+                    for k in 0..safe_count {
+                        let Some(e) = k.checked_mul(SND_PERM).and_then(|o| perm_start.checked_add(o)) else {
+                            break;
+                        };
+                        if e.checked_add(SND_PERM).is_none_or(|end| end > tag_blob.len()) {
+                            break;
+                        }
+                        let comp = u16_le_at(tag_blob, e + 0x28).unwrap_or(0);
+                        let next = u16_le_at(tag_blob, e + 0x2A).unwrap_or(0xFFFF);
+                        let dsize = u32_le_at(tag_blob, e + 0x40).unwrap_or(0) as usize;
+                        let doff = u32_le_at(tag_blob, e + 0x48).unwrap_or(0) as usize;
+                        let data = doff
+                            .checked_add(dsize)
+                            .and_then(|end| sb.get(doff..end))
+                            .unwrap_or(&[]);
+                        if !data.is_empty() {
+                            raw.push(CePermPart {
+                                compression: comp,
+                                next,
+                                data,
+                            });
+                        }
+                    }
+                    let chains = chain_permutations(raw, actual);
+                    if !chains.is_empty() {
+                        let (emitted, loop_file) = write_ce_chains(
+                            &stem,
+                            rate,
+                            channels,
+                            chains,
+                            write_loop,
+                            &sounds_sub,
+                        )?;
+                        if !emitted.is_empty() {
+                            spec.files = emitted;
+                            spec.loop_file = loop_file;
+                            extracted += 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        } else if entry.is_some_and(|e| e.externally_indexed) || entry.is_none() {
+            missing_external += 1;
+        }
+    }
+
+    Ok((extracted, missing_external))
 }
 
 /// Parse an H1 `snde` tag.
@@ -460,17 +806,19 @@ pub fn inspect_snd(map: &CacheFile, snd_datum: u32) -> Option<SoundSpec> {
     let compression = s.u16(0x6E);
     let pr = s.block(0x98, 0x48);
     let mut files = Vec::new();
-    let stem = safe_stem(&entry.name);
-    for i in 0..pr.count {
-        if let Some(p) = pr.get(i) {
-            let perms = p.block(0x3C, 0x7C);
-            for k in 0..perms.count {
-                files.push(format!("sounds/{stem}_{i}_{k}.wav"));
+    if map.header.is_mcc {
+        let stem = safe_stem(&entry.name);
+        for i in 0..pr.count {
+            if let Some(p) = pr.get(i) {
+                let perms = p.block(0x3C, 0x7C);
+                for k in 0..perms.count {
+                    files.push(format!("sounds/{stem}_{i}_{k}.wav"));
+                }
             }
         }
-    }
-    if files.is_empty() {
-        files.push(format!("sounds/{stem}_0_0.wav"));
+        if files.is_empty() {
+            files.push(format!("sounds/{stem}_0_0.wav"));
+        }
     }
     Some(SoundSpec {
         tag_path: entry.name.clone(),
@@ -483,6 +831,7 @@ pub fn inspect_snd(map: &CacheFile, snd_datum: u32) -> Option<SoundSpec> {
         gain: 1.0,
         pitch: 1.0,
         files,
+        loop_file: None,
     })
 }
 
@@ -508,6 +857,9 @@ pub fn inspect_lsnd(
         Some(path)
     };
 
+    // Proven against H1 CE `lsnd` layout (`ce_sounds.py` & retail `sidewinder.map`):
+    // `tracks` (`+0x3C`, stride `0xA0`): `start` @ `+0x30`, `loop` @ `+0x40`,
+    // `end` @ `+0x50`, `alternate_loop` @ `+0x80`.
     let tracks = s
         .block(0x3C, 0xA0)
         .iter()
@@ -515,9 +867,10 @@ pub fn inspect_lsnd(
             gain: clean_f32(t.f32(0x04), 1.0),
             fade_in: clean_f32(t.f32(0x08), 0.0),
             fade_out: clean_f32(t.f32(0x0C), 0.0),
-            start: resolve_snd(t.tagref(0x58)),
-            loop_sound: resolve_snd(t.tagref(0x68)),
-            end: resolve_snd(t.tagref(0x78)),
+            start: resolve_snd(t.tagref(0x30)),
+            loop_sound: resolve_snd(t.tagref(0x40)),
+            end: resolve_snd(t.tagref(0x50)),
+            alternate_loop: resolve_snd(t.tagref(0x80)),
         })
         .collect();
 
@@ -685,5 +1038,165 @@ pub fn extract_manifest(map: &CacheFile) -> SoundManifest {
         sound_environments,
         loops,
         sounds,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use crate::h1::cache::CacheFile;
+
+    #[test]
+    fn safe_stem_strips_windows_illegal_chars_and_stage_ce_sounds_exports_inline_ogg_and_pcm() {
+        assert_eq!(safe_stem(r"sound\test\<zteam>:foo?.bar!"), "sound_test__zteam__foo__bar_");
+
+        // Build minimal inline CE cache containing one PCM16 snd! and one Ogg snd!.
+        let index_off = 0x800usize;
+        let vbase = 0x4044_0000u32;
+        let tags_size = 40 + 2 * 32;
+        let names_rel = tags_size;
+        let names = b"sound\\custom\\pcm_sfx\0sound\\custom\\ogg_sfx\0";
+        let snd0_rel = (names_rel + names.len() + 3) & !3;
+        let pr0_rel = snd0_rel + 0xA4;
+        let pm0_rel = pr0_rel + 0x48;
+        let snd1_rel = pm0_rel + 0x7C;
+        let pr1_rel = snd1_rel + 0xA4;
+        let pm1_rel = pr1_rel + 0x48;
+        let pcm_rel = pm1_rel + 0x7C;
+        let pcm_bytes = [0x10u8, 0x00, 0x20, 0x00, 0x30, 0x00, 0x40, 0x00];
+        let ogg_rel = pcm_rel + pcm_bytes.len();
+        let ogg_bytes = b"OggS\x00\x02dummy_vorbis";
+        let meta_size = ogg_rel + ogg_bytes.len();
+
+        let mut buf = vec![0u8; index_off + meta_size];
+        let total_len = buf.len() as u32;
+        buf[0..4].copy_from_slice(b"daeh");
+        buf[4..8].copy_from_slice(&609u32.to_le_bytes());
+        buf[8..12].copy_from_slice(&total_len.to_le_bytes());
+        buf[0x10..0x14].copy_from_slice(&(index_off as u32).to_le_bytes());
+        buf[0x14..0x18].copy_from_slice(&(meta_size as u32).to_le_bytes());
+        buf[0x7FC..0x800].copy_from_slice(b"toof");
+
+        let tag_arr_va = vbase + 40;
+        buf[index_off..index_off + 4].copy_from_slice(&tag_arr_va.to_le_bytes());
+        buf[index_off + 8..index_off + 12].copy_from_slice(&0xE174_0000u32.to_le_bytes());
+        buf[index_off + 12..index_off + 16].copy_from_slice(&2u32.to_le_bytes());
+        buf[index_off + 36..index_off + 40].copy_from_slice(b"sgat");
+        buf[index_off + names_rel..index_off + names_rel + names.len()].copy_from_slice(names);
+
+        let write_snd = |b: &mut [u8],
+                         idx: usize,
+                         datum: u32,
+                         n_off: usize,
+                         snd_r: usize,
+                         pr_r: usize,
+                         pm_r: usize,
+                         comp: u16,
+                         payload_off: usize,
+                         payload_len: usize| {
+            let te = index_off + 40 + idx * 32;
+            b[te..te + 4].copy_from_slice(b"!dns");
+            b[te + 12..te + 16].copy_from_slice(&datum.to_le_bytes());
+            b[te + 16..te + 20].copy_from_slice(&(vbase + (names_rel + n_off) as u32).to_le_bytes());
+            b[te + 20..te + 24].copy_from_slice(&(vbase + snd_r as u32).to_le_bytes());
+
+            let s = index_off + snd_r;
+            b[s + 6..s + 8].copy_from_slice(&1u16.to_le_bytes()); // 44100 Hz
+            b[s + 0x98..s + 0x9C].copy_from_slice(&1u32.to_le_bytes());
+            b[s + 0x9C..s + 0xA0].copy_from_slice(&(vbase + pr_r as u32).to_le_bytes());
+
+            let p = index_off + pr_r;
+            b[p + 0x2C..p + 0x2E].copy_from_slice(&1u16.to_le_bytes());
+            b[p + 0x3C..p + 0x40].copy_from_slice(&1u32.to_le_bytes());
+            b[p + 0x40..p + 0x44].copy_from_slice(&(vbase + pm_r as u32).to_le_bytes());
+
+            let m = index_off + pm_r;
+            b[m + 0x28..m + 0x2A].copy_from_slice(&comp.to_le_bytes());
+            b[m + 0x2A..m + 0x2C].copy_from_slice(&0xFFFFu16.to_le_bytes());
+            b[m + 0x40..m + 0x44].copy_from_slice(&(payload_len as u32).to_le_bytes());
+            b[m + 0x48..m + 0x4C].copy_from_slice(&((index_off + payload_off) as u32).to_le_bytes());
+        };
+
+        buf[index_off + pcm_rel..index_off + pcm_rel + pcm_bytes.len()].copy_from_slice(&pcm_bytes);
+        buf[index_off + ogg_rel..index_off + ogg_rel + ogg_bytes.len()].copy_from_slice(ogg_bytes);
+        write_snd(&mut buf, 0, 0xE174_0000, 0, snd0_rel, pr0_rel, pm0_rel, 0, pcm_rel, pcm_bytes.len());
+        write_snd(&mut buf, 1, 0xE175_0001, 21, snd1_rel, pr1_rel, pm1_rel, 3, ogg_rel, ogg_bytes.len());
+
+        let map = CacheFile::from_bytes("snd_test.map".into(), buf).expect("parse snd map");
+        let mut manifest = SoundManifest {
+            emitters: Vec::new(),
+            background: Vec::new(),
+            background_zones: Vec::new(),
+            sound_environments: BTreeMap::new(),
+            loops: BTreeMap::new(),
+            sounds: BTreeMap::new(),
+        };
+        let tmp = std::env::temp_dir().join("blam_cache_test_ce_sounds");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (extracted, missing) = stage_ce_sounds(&map, None, &mut manifest, &tmp).expect("stage ce sounds");
+        assert_eq!(extracted, 2);
+        assert_eq!(missing, 0);
+        assert!(tmp.join("sounds/sound_custom_pcm_sfx_v0.wav").is_file());
+        assert!(tmp.join("sounds/sound_custom_ogg_sfx_v0.ogg").is_file());
+        assert_eq!(manifest.sounds["sound\\custom\\pcm_sfx"].files, vec!["sounds/sound_custom_pcm_sfx_v0.wav"]);
+        assert_eq!(manifest.sounds["sound\\custom\\ogg_sfx"].files, vec!["sounds/sound_custom_ogg_sfx_v0.ogg"]);
+
+        // Now mark `sound\custom\pcm_sfx` as a loop track and verify `*_loop.wav` emission + clearance on missing external sound.
+        manifest.loops.insert(
+            "sound\\custom\\loop_test".into(),
+            LoopSpec {
+                tag_path: "sound\\custom\\loop_test".into(),
+                min_distance: 0.0,
+                max_distance: 20.0,
+                tracks: vec![LoopTrackSpec {
+                    gain: 1.0,
+                    fade_in: 0.0,
+                    fade_out: 0.0,
+                    start: None,
+                    loop_sound: Some("sound\\custom\\pcm_sfx".into()),
+                    end: None,
+                    alternate_loop: None,
+                }],
+                details: Vec::new(),
+            },
+        );
+        manifest.sounds.insert(
+            "sound\\missing\\ext".into(),
+            SoundSpec {
+                tag_path: "sound\\missing\\ext".into(),
+                rate: 22050,
+                channels: 1,
+                compression: 1,
+                class: 0,
+                min_distance: 1.0,
+                max_distance: 10.0,
+                gain: 1.0,
+                pitch: 1.0,
+                files: vec!["sounds/should_be_cleared_0_0.wav".into()],
+                loop_file: None,
+            },
+        );
+        let (ex2, miss2) = stage_ce_sounds(&map, None, &mut manifest, &tmp).expect("stage loop + missing");
+        assert_eq!(ex2, 2);
+        assert_eq!(miss2, 1);
+        assert!(tmp.join("sounds/sound_custom_pcm_sfx_loop.wav").is_file());
+        assert_eq!(
+            manifest.sounds["sound\\custom\\pcm_sfx"].loop_file.as_deref(),
+            Some("sounds/sound_custom_pcm_sfx_loop.wav")
+        );
+        assert!(manifest.sounds["sound\\missing\\ext"].files.is_empty());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn malformed_ce_sounds_counts_never_overflow_or_oom() {
+        let mut hdr = vec![0u8; 32];
+        hdr[0..4].copy_from_slice(&2u32.to_le_bytes());
+        hdr[4..8].copy_from_slice(&16u32.to_le_bytes());
+        hdr[8..12].copy_from_slice(&0xFFFF_FFFCu32.to_le_bytes());
+        hdr[12..16].copy_from_slice(&4u32.to_le_bytes());
+        let entries = parse_ce_sounds_map_index(&hdr).expect("index parse handles near-max offset safely");
+        assert!(entries.is_empty());
     }
 }

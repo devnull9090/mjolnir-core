@@ -817,14 +817,59 @@ def built_points(doc, data, spec, off, step=100.0):
     return np.array(pts) if pts else np.zeros((0, 3))
 
 
+MAX_GRID_CELLS = 1_500_000
+MAX_TRI_GRID_CELLS = 200_000
+NORMAL_GROUND_AREA_M2 = 350_000.0
+
+
+def _adaptive_grid_cell(doc, data, skip, exclude_suffix, sign_z, min_z, default_cell, label):
+    """Choose a cell size (cm) keeping expected grid cells within MAX_GRID_CELLS."""
+    area_m2 = 0.0
+    for mesh in doc["meshes"]:
+        for prim in mesh["primitives"]:
+            name = doc["materials"][prim["material"]]["name"].lower()
+            if any(w in name for w in skip) or (exclude_suffix and name.endswith(exclude_suffix)):
+                continue
+            pos = read_accessor(doc, data, prim["attributes"]["POSITION"]).astype(np.float64)
+            idx = read_accessor(doc, data, prim["indices"]).reshape(-1, 3)
+            if len(idx) == 0:
+                continue
+            p0, p1, p2 = pos[idx[:, 0]], pos[idx[:, 1]], pos[idx[:, 2]]
+            n = np.cross(p1 - p0, p2 - p0)
+            ln = np.linalg.norm(n, axis=1)
+            valid = ln > 0
+            if not np.any(valid):
+                continue
+            # glTF Y-up -> UE Z-up swaps Y/Z: UE n[2] == -n_gltf[1].
+            nz_ue = -n[:, 1]
+            keep = valid & ((sign_z * nz_ue / np.where(valid, ln, 1.0)) >= min_z)
+            if np.any(keep):
+                area_m2 += float(np.sum(np.abs(nz_ue[keep])) * 0.5)
+    cells_at_default = area_m2 * (100.0 / default_cell) ** 2
+    if cells_at_default <= MAX_GRID_CELLS:
+        return default_cell
+    cell = float(max(default_cell, math.ceil(math.sqrt(area_m2 / MAX_GRID_CELLS) * 100.0)))
+    print(f"{label}: large map ({area_m2 / 1e6:.2f} km^2 surface), using {cell:.0f} cm grid cells")
+    return cell
+
+
+def giant_density_scale(total_area_m2, max_ground_area=NORMAL_GROUND_AREA_M2):
+    """Scale density down smoothly when total matching ground area exceeds max_ground_area."""
+    if max_ground_area <= 0.0 or total_area_m2 <= max_ground_area:
+        return 1.0
+    return max_ground_area / total_area_m2
+
+
 class CoverGrid:
     """The surfaces facing down (a roof, an overhang, a tunnel's ceiling:
     normal under -0.2, any shader but water and sky, and not CE's scenery
     models, `__lmobj`: its trees' canopies took the grass from a circle
     under each) over each `cell` cm square, sampled at the cell's centre."""
-    def __init__(self, doc, data, off, cell=100.0):
-        self.cell, self.top = cell, {}
+    def __init__(self, doc, data, off, cell=None):
         skip = ("water", "sky", "fog", "wave", "flare", "light")
+        if cell is None:
+            cell = _adaptive_grid_cell(doc, data, skip, "__lmobj", 1.0, 0.2, 100.0, "CoverGrid")
+        self.cell, self.top = cell, {}
         for mesh in doc["meshes"]:
             for prim in mesh["primitives"]:
                 name = doc["materials"][prim["material"]]["name"].lower()
@@ -845,9 +890,13 @@ class CoverGrid:
                     if abs(det) < 1e-6:
                         continue
                     xs, ys = (a[0], b[0], c[0]), (a[1], b[1], c[1])
-                    for ix in range(math.floor(min(xs) / cell), math.floor(max(xs) / cell) + 1):
+                    ix0, ix1 = math.floor(min(xs) / cell), math.floor(max(xs) / cell)
+                    iy0, iy1 = math.floor(min(ys) / cell), math.floor(max(ys) / cell)
+                    if (ix1 - ix0 + 1) * (iy1 - iy0 + 1) > MAX_TRI_GRID_CELLS:
+                        continue
+                    for ix in range(ix0, ix1 + 1):
                         px = (ix + 0.5) * cell
-                        for iy in range(math.floor(min(ys) / cell), math.floor(max(ys) / cell) + 1):
+                        for iy in range(iy0, iy1 + 1):
                             py = (iy + 0.5) * cell
                             w1 = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / det
                             w2 = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / det
@@ -1000,9 +1049,11 @@ class WalkGrid:
     normal is at least WALK_Z up: ground, ledges, ramps, floors, of any
     shader but water and sky), by 1 m cell, sampled at each cell's centre:
     a cladding rock keeps out of the space above them (`blocks`)."""
-    def __init__(self, doc, data, off, cell=50.0):
-        self.cell, self.cells, self.planes = cell, {}, {}
+    def __init__(self, doc, data, off, cell=None):
         skip = ("water", "sky", "fog", "wave", "flare", "light")
+        if cell is None:
+            cell = _adaptive_grid_cell(doc, data, skip, None, -1.0, WALK_Z, 50.0, "WalkGrid")
+        self.cell, self.cells, self.planes = cell, {}, {}
         for mesh in doc["meshes"]:
             for prim in mesh["primitives"]:
                 name = doc["materials"][prim["material"]]["name"].lower()
@@ -1025,9 +1076,13 @@ class WalkGrid:
                     ux, uy, uz = -n[0] / ln, -n[1] / ln, -n[2] / ln
                     gx, gy = -ux / uz, -uy / uz
                     xs, ys = (a[0], b[0], c[0]), (a[1], b[1], c[1])
-                    for ix in range(math.floor(min(xs) / cell), math.floor(max(xs) / cell) + 1):
+                    ix0, ix1 = math.floor(min(xs) / cell), math.floor(max(xs) / cell)
+                    iy0, iy1 = math.floor(min(ys) / cell), math.floor(max(ys) / cell)
+                    if (ix1 - ix0 + 1) * (iy1 - iy0 + 1) > MAX_TRI_GRID_CELLS:
+                        continue
+                    for ix in range(ix0, ix1 + 1):
                         px = (ix + 0.5) * cell
-                        for iy in range(math.floor(min(ys) / cell), math.floor(max(ys) / cell) + 1):
+                        for iy in range(iy0, iy1 + 1):
                             py = (iy + 0.5) * cell
                             w1 = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / det
                             w2 = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / det
@@ -1377,6 +1432,8 @@ def main():
                     help="an optional rule (sea rocks) or another biome's rule (flowers) to add; repeatable")
     ap.add_argument("--staging", help="the conversion's staging folder (placement.json, models/) when it is not "
                                       "beside the scene")
+    ap.add_argument("--max-ground-area", type=float, default=NORMAL_GROUND_AREA_M2,
+                    help="m^2: scale foliage densities down when ground area exceeds this (0 disables; default 350000)")
     ap.add_argument("--rule-tint", action="append", default=[], metavar="RULE=R,G,B[:PARAM]",
                     help="a rule's tint for this map (and the material parameter it goes through; Megascans "
                          "3D assets take 'Albedo Tint'): Blood Gulch's pebbles in its red earth; repeatable")
@@ -1508,6 +1565,23 @@ def main():
     cover = CoverGrid(doc, data, off)
     ground = WalkGrid(doc, data, off) if any(r.get("support") or r.get("seat") or r.get("shore") for r in rules) else None
     shore = ShoreGrid(ground, a.sea) if a.sea is not None and any(r.get("shore") for r in rules) else None
+    total_ground_area = 0.0
+    for mesh in doc["meshes"]:
+        for prim in mesh["primitives"]:
+            name = doc["materials"][prim["material"]]["name"].lower()
+            if not slots.get(name) or swapped(name):
+                continue
+            pos = read_accessor(doc, data, prim["attributes"]["POSITION"]).astype(np.float64)
+            idx = read_accessor(doc, data, prim["indices"]).reshape(-1, 3)
+            if len(idx) == 0:
+                continue
+            p0, p1, p2 = pos[idx[:, 0]], pos[idx[:, 1]], pos[idx[:, 2]]
+            total_ground_area += float(np.sum(np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1)) * 0.5)
+    area_scale = giant_density_scale(total_ground_area, a.max_ground_area)
+    if area_scale < 1.0:
+        print(f"giant map ({total_ground_area / 1e6:.2f} km^2 ground): scaling foliage density by {area_scale:.3f}x")
+        for r in rules:
+            r["density"] *= area_scale
     rng_centre = random.Random(a.seed + 17)
     images = {}
     groups = {}  # mesh -> (rule, instances)

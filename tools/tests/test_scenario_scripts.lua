@@ -96,17 +96,37 @@ eq(c3, 3, "enter tv_door fired 3 actions")
 eq(sentLines[3], "(device_set_power door_power 1)", "device_set_power line")
 eq(sentLines[4], "(device_set_position gate 1)", "device_set_position line")
 eq(loadedBsps[#loadedBsps], 2, "real ZoneSets.activateBsp resolved BSP 2 -> zone 10")
+eq(ScenarioScripts.structureBspIndex(), 2, "switch_bsp 2 updates structureBspIndex")
 
--- When activateBsp fails (no matching BSP in zone_sets), fallback sends Blam `(switch_bsp 9)`.
+-- When activateBsp fails (no matching BSP in zone_sets), fallback sends CU4 `(switch_zone_set bsp_9)`.
 local fallbackOk = ScenarioScripts.dispatchAction({ action = "switch_bsp", bsp = 9 })
 eq(fallbackOk, true, "unmatched BSP falls back to Script.send")
-eq(sentLines[#sentLines], "(switch_bsp 9)", "fallback sent switch_bsp Blam line")
+eq(sentLines[#sentLines], "(switch_zone_set bsp_9)", "fallback sent valid switch_zone_set CU4 line")
+eq(ScenarioScripts.structureBspIndex(), 9, "fallback switch_bsp 9 updates structureBspIndex")
 
 -- Exiting tv_door fires on_volume_exit.
 mockSnap[1].occupant_handles = {}
 local cExit = ScenarioScripts.tick()
 eq(cExit, 1, "exit fired close_gate")
 eq(sentLines[#sentLines], "(device_set_position gate 0)", "exit set gate 0")
+
+-- Wave 3 HALOMAPS script actions & BSP tracking:
+eq(ScenarioScripts.dispatchAction({ action = "sv_say", text = "Round start" }), true, "sv_say sends print")
+eq(sentLines[#sentLines], '(print "Round start")', "sv_say formatted as print")
+eq(ScenarioScripts.dispatchAction({ action = "object_set_collideable", target = "crate_1", value = false }), true, "object_set_collideable sends")
+eq(sentLines[#sentLines], "(object_set_physics crate_1 false)", "object_set_collideable rewrites to object_set_physics")
+eq(ScenarioScripts.dispatchAction({ action = "show_hud", value = false }), true, "show_hud sends chud_show")
+eq(sentLines[#sentLines], "(chud_show false)", "show_hud formatted as chud_show")
+eq(ScenarioScripts.dispatchAction({ action = "hud_set_objective_text", text = "obj_1" }), true, "hud_set_objective_text sends")
+eq(sentLines[#sentLines], "(chud_show_screen_objective obj_1)", "hud_set_objective_text passes string_id unquoted")
+eq(ScenarioScripts.dispatchAction({ action = "hud_set_help_text", text = "help_1" }), true, "hud_set_help_text sends")
+eq(sentLines[#sentLines], "(hud_set_training_text help_1)", "hud_set_help_text formats hud_set_training_text")
+eq(ScenarioScripts.dispatchAction({ action = "device_group_set", target = "grp_1", value = 1.0 }), true, "device_group_set sends")
+eq(sentLines[#sentLines], "(device_group_set none grp_1 1)", "device_group_set formats 3-arg CU4 call")
+eq(ScenarioScripts.dispatchAction({ action = "unit_set_desired_flashlight_state", value = true }), true, "flashlight sends")
+eq(sentLines[#sentLines], "(unit_set_integrated_flashlight (unit (list_get (players) 0)) true)", "flashlight mapped")
+eq(ScenarioScripts.dispatchAction({ action = "rider_ejection", value = false }), true, "rider_ejection sends")
+eq(sentLines[#sentLines], "(set rider_ejection false)", "rider_ejection formatted")
 
 -- Re-entering respects once=true.
 mockSnap[1].occupant_handles = { 7 }

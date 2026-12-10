@@ -199,7 +199,12 @@ fn sotr_v_anim_offset_and_smet_bounded_layout() {
     buf[smet_off + 0xBC..smet_off + 0xC0].copy_from_slice(&1.0f32.to_le_bytes());
 
     let map = CacheFile::from_bytes(PathBuf::from("shader_test.map"), buf).unwrap();
-    let mut cache = Cache { map, bitmaps: None };
+    let mut cache = Cache {
+        map,
+        bitmaps: None,
+        sounds_map_path: None,
+        repair_report: Default::default(),
+    };
     let out = temp_dir("sotr_smet");
     let mut stager = ShaderTable::default();
     let mut notes = Vec::new();

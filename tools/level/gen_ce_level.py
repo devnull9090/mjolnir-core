@@ -95,7 +95,9 @@ VEHICLE_SETS = {"slayer": 1 << 0, "ctf": 1 << 1, "king": 1 << 2, "oddball": 1 <<
 # though it spawns as the chaingun Warthog (VEHICLE_VARIANTS).
 VEHICLE_SET_TYPES = (("rwarthog", "rwarthog"), ("rocket", "rwarthog"), ("warthog", "warthog"),
                      ("scorpion", "scorpion"), ("ghost", "ghost"), ("banshee", "banshee"),
-                     ("wraith", "wraith"), ("hornet", "hornet"),
+                     ("wraith", "wraith"), ("scarab", "wraith"),
+                     ("pelican", "banshee"), ("seraph", "banshee"),
+                     ("hornet", "hornet"),
                      ("brute_chopper", "brute_chopper"), ("chopper", "brute_chopper"),
                      ("falcon", "falcon"), ("revenant", "revenant"),
                      ("mantis", "mantis"), ("shade", "shade"), ("turret", "turret"))
@@ -156,6 +158,160 @@ def pickup_flags(levitate):
     levitating pickup keeps the at-rest flag, which MJOLNIR Lobby reads as
     "hold it here"; every other one clears it and falls into place."""
     return {} if levitate else dict(NOT_AT_REST)
+
+
+def _norm_key(path):
+    return str(path or "").replace("\\", "/").strip().lower()
+
+
+def infer_weapon_role(spec, asset=""):
+    """Classify an unmapped or protected CE `weap` into CU4 weapon role candidates.
+
+    Uses staged binary metrics (`weapons.json` from `blam-cache::h1::objects`)
+    plus normalized asset name tokens so community weapons and protected maps
+    map onto playable CU4 equivalents instead of dropping silently.
+    """
+    low = _norm_key(asset)
+    leaf = low.rsplit("/", 1)[-1]
+    label = str((spec or {}).get("label") or "").strip().lower()
+    if label in ("b", "f") or leaf in ("ball", "flag", "bomb", "c4"):
+        return []
+    if "c4" in leaf.split("_") or "/c4/" in low:
+        return []
+
+    spec = spec or {}
+    uses_battery = bool(spec.get("uses_battery"))
+    zoom = int(spec.get("zoom_levels") or 0)
+    trigs = spec.get("triggers") or []
+    mags = spec.get("magazines") or []
+    t0 = trigs[0] if trigs else {}
+    m0 = mags[0] if mags else {}
+    pps = int(t0.get("projectiles_per_shot") or 1)
+    rps = max(float(t0.get("rounds_per_second_upper") or 0.0), float(t0.get("rounds_per_second_lower") or 0.0))
+    mag_max = int(m0.get("rounds_loaded_max") or 0)
+    proj = t0.get("projectile") or {}
+    init_vel = float(proj.get("initial_velocity") or 0.0)
+    guided = float(proj.get("guided_angular_velocity") or 0.0)
+    det_dmg = proj.get("detonation_damage") or {}
+    imp_dmg = proj.get("impact_damage") or {}
+    max_rad = max(float(det_dmg.get("radius_upper") or 0.0), float(imp_dmg.get("radius_upper") or 0.0))
+    max_dmg = max(
+        float(det_dmg.get("damage_upper_max") or 0.0),
+        float(imp_dmg.get("damage_upper_max") or 0.0),
+        float(det_dmg.get("damage_lower") or 0.0),
+        float(imp_dmg.get("damage_lower") or 0.0),
+    )
+
+    # Melee/flag/sword check
+    if "sword" in low or (not trigs and (spec.get("flags", 0) & 0x80) == 0 and label in ("es", "sw")):
+        return ["energy_sword", "assault_rifle"]
+    # Explicit launcher labels & explosive splash / fuel rod cannons
+    if label in ("rl", "pc", "fc") or max_rad >= 1.1 or any(
+        tok in low for tok in ("rocket", "rpg", "launcher", "spnkr", "flak", "fuel_rod", "fuel rod", "plasma_cannon", "brute_shot", "bruteshot")
+    ):
+        if uses_battery or label in ("pc", "fc") or any(tok in low for tok in ("flak", "fuel", "plasma_cannon", "cannon")):
+            return ["fuel_rod_gun", "rocket_launcher"]
+        return ["rocket_launcher", "assault_rifle"]
+    # Guided needle launchers
+    if guided > 0.35 or "needl" in low or label == "ne":
+        return ["needler", "plasma_rifle", "assault_rifle"]
+    # Multi-pellet shotguns
+    if pps >= 4 or "shotgun" in low or label == "sg":
+        return ["shotgun", "assault_rifle"]
+    # Long-range precision / multi-zoom sniper & beam rifles (high dmg single-zoom excludes hitscan BRs)
+    if zoom >= 2 or "sniper" in low or "beam" in low or label == "sr" or (zoom >= 1 and max_dmg >= 65.0 and not uses_battery):
+        if uses_battery or "beam" in low:
+            return ["beam_rifle", "sniper_rifle"]
+        return ["sniper_rifle", "battle_rifle"]
+    # Energy weapons using battery charge
+    if uses_battery or "plasma" in low or label in ("pp", "pr"):
+        if "pistol" in low or label == "pp" or (len(trigs) >= 2 and rps <= 4.0) or (rps > 0.0 and rps <= 3.0):
+            return ["plasma_pistol", "plasma_rifle"]
+        return ["plasma_rifle", "plasma_pistol"]
+    # Flamethrower / short-range stream
+    if "flame" in low or label == "ft" or (0.0 < init_vel < 0.7 and rps >= 8.0 and not uses_battery):
+        return ["flamethrower", "assault_rifle"]
+    # Mid-range precision rifles (battle rifle, carbine, DMR)
+    if any(tok in low for tok in ("battle", "br55", "carbine", "dmr", "rifle")) and "assault" not in low and "sniper" not in low:
+        return ["battle_rifle", "assault_rifle"]
+    if zoom >= 1:
+        if rps <= 4.5 and 0 < mag_max <= 16:
+            return ["magnum", "assault_rifle"]
+        return ["battle_rifle", "assault_rifle"]
+    # Pistols / magnums
+    if any(tok in low for tok in ("pistol", "magnum", "deagle", "revolver", "sidearm")) or label == "hp":
+        return ["magnum", "assault_rifle"]
+    # High-ROF compact SMGs
+    if "smg" in low or (rps >= 11.0 and 30 <= mag_max <= 64 and max_dmg <= 16.0):
+        return ["smg", "assault_rifle"]
+    return ["assault_rifle"]
+
+
+def infer_equipment_role(spec, asset=""):
+    """Classify an unmapped or protected CE `eqip` into CU4 equipment roles."""
+    low = _norm_key(asset)
+    spec = spec or {}
+    ptype = str(spec.get("powerup_type_name") or "").lower()
+    if ptype == "health" or "health" in low:
+        return ["health_pack"]
+    if ptype == "overshield" or "shield" in low:
+        return ["overshield"]
+    if ptype == "active_camouflage" or "camo" in low:
+        return ["active_camouflage"]
+    if ptype in ("double_speed", "full_spectrum_vision"):
+        return ["overshield", "active_camouflage"]
+    if ptype == "grenade" or "grenade" in low:
+        if spec.get("grenade_type") == 1 or "plasma" in low:
+            return ["plasma_grenade"]
+        return ["frag_grenade"]
+    for tok, role in (
+        ("sniper", "sniper_rifle_ammo"),
+        ("rocket", "rocket_launcher_ammo"),
+        ("shotgun", "shotgun_ammo"),
+        ("needl", "needler_ammo"),
+        ("pistol", "pistol_ammo"),
+        ("magnum", "pistol_ammo"),
+        ("battle", "battle_rifle_ammo"),
+        ("br_", "battle_rifle_ammo"),
+    ):
+        if tok in low:
+            return [role, "assault_rifle_ammo"]
+    if ptype == "none" or "ammo" in low or not ptype:
+        return ["assault_rifle_ammo"]
+    return []
+
+
+def infer_vehicle_role(spec, asset="", vehicle_type=None, vehicle_types_map=None):
+    """Classify an unmapped or protected CE `vehi` into CU4 vehicle roles."""
+    vtypes = vehicle_types_map or {}
+    spec = spec or {}
+    vtype = vehicle_type or spec.get("vehicle_type_name")
+    mapped = vtypes.get(vtype) if vtype else None
+    if mapped:
+        return list(mapped)
+    low = _norm_key(asset)
+    for tok, roles in (
+        ("scorpion", ["scorpion"]),
+        ("tank", ["scorpion"]),
+        ("wraith", ["wraith", "scorpion"]),
+        ("pelican", ["pelican", "banshee"]),
+        ("phantom", ["pelican", "banshee"]),
+        ("seraph", ["seraph", "banshee"]),
+        ("banshee", ["banshee"]),
+        ("hornet", ["banshee"]),
+        ("falcon", ["banshee"]),
+        ("jet", ["banshee"]),
+        ("ghost", ["ghost"]),
+        ("spectre", ["ghost"]),
+        ("turret", ["shade"]),
+        ("shade", ["shade"]),
+    ):
+        if tok in low:
+            return roles
+    seats = spec.get("seats") or []
+    if len(seats) >= 2 or any(s.get("is_gunner") for s in seats):
+        return ["warthog"]
+    return ["ghost"]
 
 # Vehicles that start inside the floor at CE's height: Blood Gulch's
 # Banshees on the base roofs and its Scorpions were thrown on their sides
@@ -922,6 +1078,9 @@ def explicit_traits(kit, trait_weapons):
             "grenades": grenade_trait(kit["frag_grenades"], kit["plasma_grenades"])}
 
 
+NON_TRAIT_WEAPONS = frozenset({"skull", "custom"})
+
+
 def generic_kit(weapons, resolve, trait_weapons, grenades):
     """The level's `generic_equipment`: CE's "generic" starting equipment,
     which its Pro game types use on every map. A generic variant skips the
@@ -933,7 +1092,7 @@ def generic_kit(weapons, resolve, trait_weapons, grenades):
     carried = []
     for w in weapons or ():
         kind = resolve("weapons", norm(w["asset"]))
-        if kind and kind not in carried:
+        if kind and kind not in NON_TRAIT_WEAPONS and kind not in carried:
             carried.append(kind)
     if not carried:
         return None
@@ -973,12 +1132,13 @@ def starting_kits(entries, halo2, resolve, trait_weapons, grenades=STARTING_GREN
                 continue
             best = max(items, key=lambda i: i.get("weight", 0.0))
             kind = resolve("weapons", norm(best["asset"]))
-            if not kind:
+            if not kind or kind in NON_TRAIT_WEAPONS:
                 # Said aloud: the player would otherwise spawn without it
                 # and nothing would show why.
-                print(f"starting equipment: {best['asset']} has no weapon of this game's "
-                      "(the tag map's weapons); the kit is left without it", file=sys.stderr)
-            if kind and kind not in weapons:
+                print(f"starting equipment: {best['asset']} has no multiplayer trait weapon of this game's; "
+                      "the kit is left without it", file=sys.stderr)
+                continue
+            if kind not in weapons:
                 weapons.append(kind)
         weapons = weapons[:2]
         frag, plasma = grenades
@@ -996,7 +1156,7 @@ def starting_kits(entries, halo2, resolve, trait_weapons, grenades=STARTING_GREN
         weapons = []
         for w in fallback:
             kind = resolve("weapons", norm(w["asset"]))
-            if kind and kind not in weapons:
+            if kind and kind not in NON_TRAIT_WEAPONS and kind not in weapons:
                 weapons.append(kind)
         kits.append({"families": sorted(left), "weapons": weapons[:2],
                      "frag_grenades": grenades[0], "plasma_grenades": grenades[1]})
@@ -1748,6 +1908,22 @@ def staged_zone_sets(staging, to_ue, decor=None):
                 "max": [max(pmin[i], pmax[i]) for i in range(3)],
                 "units": "ue_cm",
             }
+        idx = item.get("index")
+        fog_rel = item.get("fog") or (f"bsp/fog_{idx}.json" if isinstance(idx, int) else None)
+        fog_doc = _read_optional_json(os.path.join(staging, str(fog_rel))) if fog_rel else None
+        if isinstance(fog_doc, dict):
+            atmo = {}
+            if fog_doc.get("sky_clusters") is not None:
+                atmo["sky_clusters"] = fog_doc["sky_clusters"]
+            if isinstance(fog_doc.get("indoor_fog"), dict):
+                atmo["indoor_fog"] = fog_doc["indoor_fog"]
+            if isinstance(fog_doc.get("planes"), list) and fog_doc["planes"]:
+                atmo["water_planes"] = fog_doc["planes"]
+            wx = fog_doc.get("weather")
+            if isinstance(wx, dict) and (wx.get("systems") or []):
+                atmo["weather_systems"] = wx["systems"]
+            if atmo:
+                item["atmosphere"] = atmo
         bsps_out.append(item)
     if decor_list and len(bsps_out) > 1:
         for item in bsps_out:
@@ -1852,7 +2028,7 @@ def staged_ai_encounters(staging, to_ue, yaw_ue):
     doc = _read_optional_json(os.path.join(staging, "ai_squads.json"))
     if not isinstance(doc, dict):
         return None
-    keys = ("characters", "squad_groups", "squads", "zones", "objectives", "point_sets")
+    keys = ("characters", "squad_groups", "squads", "zones", "objectives", "point_sets", "command_lists")
     if not any(doc.get(k) for k in keys):
         return None
 
@@ -1924,6 +2100,7 @@ def staged_ai_encounters(staging, to_ue, yaw_ue):
         "zones": zones_out,
         "objectives": doc.get("objectives") or [],
         "point_sets": point_sets_out,
+        "command_lists": doc.get("command_lists") or [],
     }
 
 
@@ -3208,9 +3385,10 @@ def machine_sounds(decor, sounds_dir, root):
 
 def norm(asset):
     # A protected map's second copy of a stock tag comes back from halo2ue
-    # as `<stock path>__p<index>` (map-core deprotect.rs): place it as the
-    # stock tag.
-    return re.sub(r"__p\d+$", "", asset.replace("\\", "/"))
+    # as `<stock path>__p<index>` or from blam-cache as `<path>__<index>`:
+    # normalize separators, dedup suffixes, and lowercase so tag-map and
+    # metadata lookups are case-insensitive.
+    return re.sub(r"__p?\d+$", "", str(asset or "").replace("\\", "/")).lower()
 
 
 MAX_PCG_POINTS = 2_000_000
@@ -4087,15 +4265,17 @@ def starting_profile_kits(placement, staging, resolve, trait_weapons, halo2, gre
             continue
         prim_raw = p.get("primary_weapon")
         sec_raw = p.get("secondary_weapon")
-        prim = resolve("weapons", norm(prim_raw)) if prim_raw else None
-        sec = resolve("weapons", norm(sec_raw)) if sec_raw else None
+        prim_cand = resolve("weapons", norm(prim_raw)) if prim_raw else None
+        sec_cand = resolve("weapons", norm(sec_raw)) if sec_raw else None
+        prim = prim_cand if (prim_cand and prim_cand not in NON_TRAIT_WEAPONS) else None
+        sec = sec_cand if (sec_cand and sec_cand not in NON_TRAIT_WEAPONS) else None
         frag = int(p.get("frag_grenades", grenades[0]) or 0)
         plasma = int(p.get("plasma_grenades", grenades[1]) or 0)
         rec = {
             "index": idx,
             "name": str(p.get("name") or f"profile_{idx}"),
-            "primary_weapon": prim or prim_raw,
-            "secondary_weapon": sec or sec_raw,
+            "primary_weapon": prim,
+            "secondary_weapon": sec,
             "primary_rounds_loaded": int(p.get("primary_rounds_loaded", 0) or 0),
             "primary_rounds_total": int(p.get("primary_rounds_total", 0) or 0),
             "secondary_rounds_loaded": int(p.get("secondary_rounds_loaded", 0) or 0),
@@ -4136,7 +4316,18 @@ _SCRIPT_DEV_PWR_RE = re.compile(r"\(\s*device_set_power\s+([A-Za-z0-9_.\-]+)\s+(
 _SCRIPT_BSP_RE = re.compile(r"\(\s*switch_bsp\s+(\d+)\s*\)", re.I)
 _SCRIPT_ZONE_SET_RE = re.compile(r"\(\s*switch_zone_set\s+([A-Za-z0-9_.\-]+)\s*\)", re.I)
 _SCRIPT_CREATE_RE = re.compile(r"\(\s*object_create(?:_anew)?\s+([A-Za-z0-9_.\-]+)\s*\)", re.I)
-_SCRIPT_AI_PLACE_RE = re.compile(r"\(\s*ai_place\s+([A-Za-z0-9_.\-]+)\s*\)", re.I)
+_SCRIPT_AI_PLACE_RE = re.compile(r"\(\s*ai_place\s+([A-Za-z0-9_.\-/]+)\s*\)", re.I)
+_SCRIPT_AI_KILL_RE = re.compile(r"\(\s*(ai_kill|ai_erase)\s+([A-Za-z0-9_.\-/]+)\s*\)", re.I)
+_SCRIPT_AI_ALLEGIANCE_RE = re.compile(r"\(\s*ai_allegiance\s+([A-Za-z0-9_.\-]+)\s+([A-Za-z0-9_.\-]+)\s*\)", re.I)
+_SCRIPT_AI_MIGRATE_RE = re.compile(r"\(\s*ai_migrate\s+([A-Za-z0-9_.\-/]+)\s+([A-Za-z0-9_.\-/]+)\s*\)", re.I)
+_SCRIPT_SV_SAY_RE = re.compile(r'\(\s*(?:sv_say|print)\s+"((?:[^"\\]|\\.)*)"\s*\)', re.I)
+_SCRIPT_OBJ_COLL_RE = re.compile(r"\(\s*(?:object_set_collideable|object_set_physics)\s+([A-Za-z0-9_.\-]+)\s+(true|false|0|1)\s*\)", re.I)
+_SCRIPT_HUD_OBJ_RE = re.compile(r'\(\s*(?:hud_set_objective_text|chud_show_screen_objective)\s+(?:"((?:[^"\\]|\\.)*)"|([^\s)]+))\s*\)', re.I)
+_SCRIPT_HUD_HELP_RE = re.compile(r'\(\s*(?:hud_set_help_text|hud_set_training_text)\s+(?:"((?:[^"\\]|\\.)*)"|([^\s)]+))\s*\)', re.I)
+_SCRIPT_SHOW_HUD_RE = re.compile(r"\(\s*(?:show_hud|chud_show)\s+(true|false|0|1)\s*\)", re.I)
+_SCRIPT_DEV_GRP_RE = re.compile(r"\(\s*device_group_set(?:_immediate)?\s+(?:none\s+)?([A-Za-z0-9_.\-]+)\s+([-+]?\d*\.?\d+)\s*\)", re.I)
+_SCRIPT_FLASH_RE = re.compile(r"\(\s*(?:unit_set_desired_flashlight_state|unit_set_integrated_flashlight)\s+(?:(\((?:[^()]|\([^()]*\))*\)|[A-Za-z0-9_.\-]+)\s+)?(true|false|0|1)\s*\)", re.I)
+_SCRIPT_RIDER_EJ_RE = re.compile(r"\(\s*set\s+rider_ejection\s+(true|false|0|1)\s*\)", re.I)
 _SCRIPT_FADE_RE = re.compile(
     r"\(\s*fade_in(?:\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+(\d+))?\b",
     re.I,
@@ -4161,6 +4352,36 @@ def _extract_script_actions(body):
         actions.append((m.start(), {"action": "object_create", "target": m.group(1)}))
     for m in _SCRIPT_AI_PLACE_RE.finditer(body):
         actions.append((m.start(), {"action": "ai_place", "target": m.group(1)}))
+    for m in _SCRIPT_AI_KILL_RE.finditer(body):
+        actions.append((m.start(), {"action": m.group(1).lower(), "target": m.group(2)}))
+    for m in _SCRIPT_AI_ALLEGIANCE_RE.finditer(body):
+        actions.append((m.start(), {"action": "ai_allegiance", "team_a": m.group(1), "team_b": m.group(2)}))
+    for m in _SCRIPT_AI_MIGRATE_RE.finditer(body):
+        actions.append((m.start(), {"action": "ai_migrate", "from": m.group(1), "to": m.group(2)}))
+    for m in _SCRIPT_SV_SAY_RE.finditer(body):
+        actions.append((m.start(), {"action": "sv_say", "text": m.group(1)}))
+    for m in _SCRIPT_OBJ_COLL_RE.finditer(body):
+        val = m.group(2).lower() in ("true", "1")
+        actions.append((m.start(), {"action": "object_set_collideable", "target": m.group(1), "value": val}))
+    for m in _SCRIPT_HUD_OBJ_RE.finditer(body):
+        actions.append((m.start(), {"action": "hud_set_objective_text", "text": m.group(1) if m.group(1) is not None else m.group(2)}))
+    for m in _SCRIPT_HUD_HELP_RE.finditer(body):
+        actions.append((m.start(), {"action": "hud_set_help_text", "text": m.group(1) if m.group(1) is not None else m.group(2)}))
+    for m in _SCRIPT_SHOW_HUD_RE.finditer(body):
+        val = m.group(1).lower() in ("true", "1")
+        actions.append((m.start(), {"action": "show_hud", "value": val}))
+    for m in _SCRIPT_DEV_GRP_RE.finditer(body):
+        actions.append((m.start(), {"action": "device_group_set", "target": m.group(1), "value": float(m.group(2))}))
+    for m in _SCRIPT_FLASH_RE.finditer(body):
+        val = m.group(2).lower() in ("true", "1")
+        tgt = (m.group(1) or "").strip()
+        act = {"action": "unit_set_desired_flashlight_state", "value": val}
+        if tgt and not tgt.startswith("("):
+            act["target"] = tgt
+        actions.append((m.start(), act))
+    for m in _SCRIPT_RIDER_EJ_RE.finditer(body):
+        val = m.group(1).lower() in ("true", "1")
+        actions.append((m.start(), {"action": "rider_ejection", "value": val}))
     for m in _SCRIPT_FADE_RE.finditer(body):
         act = {"action": "fade_in"}
         if m.group(1) is not None:
@@ -4460,13 +4681,41 @@ def main():
         return round(-math.degrees(yaw), 1)
 
     dropped = collections.Counter()
+    weapons_meta = {}
+    equipment_meta = {}
+    vehicles_meta = {}
+    weapons_sidecar = os.path.join(a.staging, "weapons.json")
+    if os.path.isfile(weapons_sidecar):
+        try:
+            with open(weapons_sidecar, encoding="utf-8") as _fh:
+                _wm = json.load(_fh)
+            weapons_meta = {_norm_key(k): v for k, v in (_wm.get("weapons") or {}).items()}
+            equipment_meta = {_norm_key(k): v for k, v in (_wm.get("equipment") or {}).items()}
+        except (OSError, ValueError) as exc:
+            print(f"warning: failed to load {weapons_sidecar}: {exc}", file=sys.stderr)
+    vehicles_sidecar = os.path.join(a.staging, "vehicles.json")
+    if os.path.isfile(vehicles_sidecar):
+        try:
+            with open(vehicles_sidecar, encoding="utf-8") as _fh:
+                _vm = json.load(_fh)
+            vehicles_meta = {_norm_key(k): v for k, v in (_vm.get("vehicles") or {}).items()}
+        except (OSError, ValueError) as exc:
+            print(f"warning: failed to load {vehicles_sidecar}: {exc}", file=sys.stderr)
 
-    def resolve_entry(section, asset, vehicle_type=None):
+    def resolve_entry(section, asset, vehicle_type=None, allow_infer=False):
         candidates = tag_map[section].get(asset)
-        if candidates is None and vehicle_type:
-            # A custom map's own vehicle, or a protected map's whose name did
-            # not come back: placed by the CE vehicle type it declares.
-            candidates = tag_map["vehicle_types"].get(vehicle_type)
+        if candidates is None:
+            if section == "vehicles":
+                candidates = infer_vehicle_role(
+                    vehicles_meta.get(asset),
+                    asset=asset,
+                    vehicle_type=vehicle_type,
+                    vehicle_types_map=tag_map.get("vehicle_types"),
+                )
+            elif section == "weapons" and (allow_infer or asset in weapons_meta or asset.startswith("weapons/")):
+                candidates = infer_weapon_role(weapons_meta.get(asset), asset=asset)
+            elif section == "equipment" and (allow_infer or asset in equipment_meta or asset.startswith("powerups/")):
+                candidates = infer_equipment_role(equipment_meta.get(asset), asset=asset)
         if candidates is None:
             dropped[f"{asset} (unmapped)"] += 1
             return None, None
@@ -4478,7 +4727,8 @@ def main():
                 return ctype, str(c["tag"])
             if c in palette[section]:
                 return c, None
-        dropped[f"{asset} (no equivalent in this game)"] += 1
+        if candidates:
+            dropped[f"{asset} (no equivalent in this game)"] += 1
         return None, None
 
     def resolve(section, asset, vehicle_type=None):
@@ -4570,7 +4820,8 @@ def main():
                 vehicle_sets.append({"type": set_type, "team": team,
                                      "default": flags & 0xF, "allowed": (flags >> 8) & 0xF})
         elif e["kind"] in ("netgame_equipment", "weapon", "equipment"):
-            if asset == HEALTH_PACK:
+            eq_spec = equipment_meta.get(asset)
+            if asset == HEALTH_PACK or (eq_spec and eq_spec.get("powerup_type_name") == "health"):
                 health_spots.append({
                     "tag": HEALTH_SPOT_SCENERY,
                     "group": "scenery",
@@ -4596,9 +4847,20 @@ def main():
                 section = "weapons"
             elif asset in tag_map["equipment"]:
                 section = "equipment"
+            elif e.get("tag_class") == "weap" or asset in weapons_meta:
+                section = "weapons"
+            elif e.get("tag_class") == "eqip" or eq_spec is not None:
+                section = "equipment"
             else:
                 section = "weapons" if e["kind"] == "weapon" else "equipment"
-            kind, custom_tag = resolve_entry(section, asset)
+            kind, custom_tag = resolve_entry(
+                section,
+                asset,
+                allow_infer=(
+                    e.get("tag_class") in ("weap", "eqip")
+                    or e["kind"] in ("weapon", "equipment")
+                ),
+            )
             if not kind:
                 continue
             lift = 0.0 if e.get("levitate") else ITEM_LIFT

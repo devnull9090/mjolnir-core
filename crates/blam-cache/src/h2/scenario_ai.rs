@@ -39,6 +39,7 @@ pub fn extract(cache: &Cache) -> Option<ScenarioAiDump> {
                     index: i,
                     display_name: short_tag_name(&tag_path),
                     tag_path,
+                    ..Default::default()
                 }
             })
             .collect(),
@@ -207,5 +208,6 @@ pub fn extract(cache: &Cache) -> Option<ScenarioAiDump> {
         zones,
         objectives: Vec::new(),
         point_sets,
+        ..Default::default()
     })
 }

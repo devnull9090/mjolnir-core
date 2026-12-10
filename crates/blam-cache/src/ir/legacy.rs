@@ -1636,6 +1636,7 @@ pub(crate) fn write_wave3_sidecars(
             || !ai_dump.characters.is_empty()
             || !ai_dump.objectives.is_empty()
             || !ai_dump.point_sets.is_empty()
+            || !ai_dump.command_lists.is_empty()
         {
             let doc = serde_json::to_value(ai_dump).map_err(|e| Error::Format(e.to_string()))?;
             write_pretty(&dir.join("ai_squads.json"), &doc)?;
@@ -1817,6 +1818,15 @@ pub(crate) fn build_zone_sets_and_world_bounds(
             });
             if let Some(wb) = b.get("world_bounds") {
                 item["world_bounds"] = wb.clone();
+            }
+            if let Some(fog) = b.get("fog").filter(|v| !v.is_null()) {
+                item["fog"] = fog.clone();
+            }
+            if let Some(clusters) = b.get("clusters").filter(|v| !v.is_null()) {
+                item["clusters"] = clusters.clone();
+            }
+            if let Some(skies) = b.get("sky_indices").filter(|v| v.as_array().is_some_and(|a| !a.is_empty())) {
+                item["sky_indices"] = skies.clone();
             }
             item
         })
@@ -2026,6 +2036,40 @@ mod tests {
         assert_eq!(wb["min"], serde_json::json!([-12.0, -20.0, -8.0]));
         assert_eq!(wb["max"], serde_json::json!([20.0, 25.0, 18.0]));
         assert_eq!(wb["units"], "wu");
+    }
+
+    #[test]
+    fn zone_sets_propagates_per_bsp_fog_clusters_and_skies() {
+        let bsps = vec![
+            serde_json::json!({
+                "index": 0,
+                "tag_path": "levels\\multi\\ext\\bsp0",
+                "gltf": "bsp/bsp_0.gltf",
+                "collision": "bsp/collision_0.json",
+                "fog": "bsp/fog_0.json",
+                "clusters": "bsp/clusters_0.json",
+                "sky_indices": [0],
+                "collision_counts": {"surfaces": 10},
+                "world_bounds": {"min": [-5.0, -5.0, -5.0], "max": [5.0, 5.0, 5.0], "units": "halo_wu"},
+            }),
+            serde_json::json!({
+                "index": 1,
+                "tag_path": "levels\\multi\\ext\\bsp1",
+                "gltf": "bsp/bsp_1.gltf",
+                "collision": "bsp/collision_1.json",
+                "fog": "bsp/fog_1.json",
+                "clusters": "bsp/clusters_1.json",
+                "sky_indices": [1],
+                "collision_counts": {"surfaces": 10},
+                "world_bounds": {"min": [-5.0, -5.0, -5.0], "max": [5.0, 5.0, 5.0], "units": "halo_wu"},
+            }),
+        ];
+        let (zs, _) = build_zone_sets_and_world_bounds(&bsps, None);
+        assert_eq!(zs["bsps"][0]["fog"], "bsp/fog_0.json");
+        assert_eq!(zs["bsps"][0]["clusters"], "bsp/clusters_0.json");
+        assert_eq!(zs["bsps"][0]["sky_indices"], serde_json::json!([0]));
+        assert_eq!(zs["bsps"][1]["fog"], "bsp/fog_1.json");
+        assert_eq!(zs["bsps"][1]["sky_indices"], serde_json::json!([1]));
     }
 
     #[test]

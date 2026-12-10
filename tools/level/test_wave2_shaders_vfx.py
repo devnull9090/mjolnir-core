@@ -260,12 +260,12 @@ class Wave2ShadersVfxTests(unittest.TestCase):
         }
         self.assertEqual(set(manifest["templates_used"]), expected)
 
-        wf = manifest["emitters"][0]
+        wf = next(e for e in manifest["emitters"] if e["template"] == "NS_CE_Waterfall")
         self.assertAlmostEqual(wf["position_cm"][0], 304.8, places=3)
         self.assertAlmostEqual(wf["position_cm"][1], -609.6, places=3)
         self.assertAlmostEqual(wf["position_cm"][2], 914.4, places=3)
 
-        boom = manifest["emitters"][6]
+        boom = next(e for e in manifest["emitters"] if e["template"] == "NS_CE_Explosion")
         self.assertTrue(math.isfinite(boom["params"]["SpawnRate"]))
         self.assertGreaterEqual(boom["params"]["SpriteScale"], 0.05)
 
