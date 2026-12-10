@@ -16,6 +16,26 @@ use wgpu::util::DeviceExt;
 /// the driver's watchdog (Windows resets a GPU after two seconds of one).
 const CHUNK: usize = 65536;
 
+/// Target chunks when packing huge pools (> `max_storage_buffer_binding_size`).
+const PACK_CHUNK: usize = 1_048_576;
+
+fn cap_growth(cur: u64, bytes: u64, max_bind: u64) -> u64 {
+    let grown = bytes.max(cur * 3 / 2).next_multiple_of(256);
+    if bytes <= max_bind {
+        grown.min(max_bind)
+    } else {
+        grown
+    }
+}
+
+fn bind_slice(buf: &wgpu::Buffer, bytes: u64) -> wgpu::BindingResource<'_> {
+    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+        buffer: buf,
+        offset: 0,
+        size: wgpu::BufferSize::new(bytes.max(16)),
+    })
+}
+
 /// A storage buffer that grows to fit what it is given.
 struct Grow {
     buf: wgpu::Buffer,
@@ -31,12 +51,14 @@ impl Grow {
     }
 
     /// Room for `bytes`; true when the buffer was replaced (its contents and
-    /// bind groups are gone).
+    /// bind groups are gone). Clamps `3/2` growth to `max_storage_buffer_binding_size`
+    /// whenever `bytes` itself fits within that limit.
     fn fit(&mut self, device: &wgpu::Device, bytes: u64) -> bool {
         if bytes <= self.cap {
             return false;
         }
-        let cap = bytes.max(self.cap * 3 / 2).next_multiple_of(256);
+        let max_bind = (device.limits().max_storage_buffer_binding_size as u64) & !255u64;
+        let cap = cap_growth(self.cap, bytes, max_bind);
         self.buf = device.create_buffer(&wgpu::BufferDescriptor { label: Some(self.label), size: cap, usage: self.usage, mapped_at_creation: false });
         self.cap = cap;
         true
@@ -474,26 +496,17 @@ impl Gpu {
         if targets.is_empty() {
             return Ok(Vec::new());
         }
-        self.sync_vertices(&elements.pool.vertices);
-        // Which shooter lights which vertex: the groups of the vertices made
-        // or moved since the last batch, and the rows and group lists when a
-        // new group appeared.
         if vis.group.len() < elements.pool.vertices.len() {
             vis.group.resize(elements.pool.vertices.len(), 0);
         }
-        if self.vgroup.fit(&self.device, (vis.group.len() * 4) as u64) {
-            self.vgroup_uploaded = 0;
-        }
-        let from = vis.dirty_from.min(self.vgroup_uploaded);
-        if from < vis.group.len() {
-            self.queue.write_buffer(&self.vgroup.buf, (from * 4) as u64, bytemuck::cast_slice(&vis.group[from..]));
-        }
-        self.vgroup_uploaded = vis.group.len();
-        vis.dirty_from = usize::MAX;
+        let mut vis_bytes = (self.vis.cap).max(16);
         if vis.groups_dirty {
             let (flat, table, lists) = vis.flat();
-            self.vis.fit(&self.device, (flat.len() * 4) as u64);
-            self.queue.write_buffer(&self.vis.buf, 0, bytemuck::cast_slice(&flat));
+            vis_bytes = ((flat.len() * 4) as u64).max(16);
+            self.vis.fit(&self.device, vis_bytes);
+            if !flat.is_empty() {
+                self.queue.write_buffer(&self.vis.buf, 0, bytemuck::cast_slice(&flat));
+            }
             self.vis_tables = (table, lists);
             vis.groups_dirty = false;
         }
@@ -514,56 +527,150 @@ impl Gpu {
                 ]
             })
             .collect();
-        if self.targets.fit(&self.device, (targets.len() * 4) as u64) {
-            self.targets_generation = None;
+        let shooters_bytes = ((shooter_data.len() * 16) as u64).max(16);
+        self.shooters.fit(&self.device, shooters_bytes);
+        if !shooter_data.is_empty() {
+            self.queue.write_buffer(&self.shooters.buf, 0, bytemuck::cast_slice(&shooter_data));
         }
-        self.shooters.fit(&self.device, (shooter_data.len() * 16) as u64);
-        let out_bytes = (targets.len() * 24) as u64;
-        self.gathered.fit(&self.device, out_bytes);
-        if self.targets_generation != Some(generation) {
-            self.queue.write_buffer(&self.targets.buf, 0, bytemuck::cast_slice(targets));
-            self.targets_generation = Some(generation);
+
+        let max_bind = (self.device.limits().max_storage_buffer_binding_size as u64) & !255u64;
+        let verts_bytes = ((elements.pool.vertices.len() * 32) as u64).max(16);
+        let vgroup_bytes = ((vis.group.len() * 4) as u64).max(16);
+        let targets_bytes = ((targets.len() * 4) as u64).max(16);
+        let out_bytes = ((targets.len() * 24) as u64).max(16);
+
+        if verts_bytes <= max_bind && vgroup_bytes <= max_bind && targets_bytes <= max_bind && out_bytes <= max_bind {
+            self.sync_vertices(&elements.pool.vertices);
+            // Which shooter lights which vertex: the groups of the vertices made
+            // or moved since the last batch, and the rows and group lists when a
+            // new group appeared.
+            if self.vgroup.fit(&self.device, vgroup_bytes) {
+                self.vgroup_uploaded = 0;
+            }
+            let from = vis.dirty_from.min(self.vgroup_uploaded);
+            if from < vis.group.len() {
+                self.queue.write_buffer(&self.vgroup.buf, (from * 4) as u64, bytemuck::cast_slice(&vis.group[from..]));
+            }
+            self.vgroup_uploaded = vis.group.len();
+            vis.dirty_from = usize::MAX;
+            if self.targets.fit(&self.device, targets_bytes) {
+                self.targets_generation = None;
+            }
+            self.gathered.fit(&self.device, out_bytes);
+            if self.targets_generation != Some(generation) {
+                self.queue.write_buffer(&self.targets.buf, 0, bytemuck::cast_slice(targets));
+                self.targets_generation = Some(generation);
+            }
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("gather"),
+                layout: &self.gather_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: bind_slice(&self.verts.buf, verts_bytes) },
+                    wgpu::BindGroupEntry { binding: 1, resource: bind_slice(&self.targets.buf, targets_bytes) },
+                    wgpu::BindGroupEntry { binding: 2, resource: bind_slice(&self.shooters.buf, shooters_bytes) },
+                    wgpu::BindGroupEntry { binding: 3, resource: bind_slice(&self.gathered.buf, out_bytes) },
+                    wgpu::BindGroupEntry { binding: 4, resource: self.gather_params.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: bind_slice(&self.vgroup.buf, vgroup_bytes) },
+                    wgpu::BindGroupEntry { binding: 6, resource: bind_slice(&self.vis.buf, vis_bytes.min(self.vis.cap)) },
+                ],
+            });
+            // One dispatch, two-dimensional past 65535 workgroups, and the copy
+            // back in the same submission: a batch costs one round trip.
+            let (table, lists) = self.vis_tables;
+            let params = GatherParams {
+                targets: targets.len() as u32,
+                shooters: shooters.len() as u32,
+                cull,
+                offset: 0,
+                all: vis.all as u32,
+                words: vis.words as u32,
+                table,
+                lists,
+            };
+            self.queue.write_buffer(&self.gather_params, 0, bytemuck::bytes_of(&params));
+            let groups = targets.len().div_ceil(64);
+            let (x, y) = (groups.min(65535), groups.div_ceil(groups.min(65535)));
+            let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gather") });
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("gather"), timestamp_writes: None });
+                pass.set_pipeline(&self.gather);
+                pass.set_bind_group(0, &self.scene, &[]);
+                pass.set_bind_group(1, &group, &[]);
+                pass.dispatch_workgroups(x as u32, y as u32, 1);
+            }
+            let buf = self.gathered.buf.clone();
+            return self.read(enc, &buf, out_bytes, |raw| raw.chunks_exact(6).map(|c| ([c[0], c[1], c[2]], [c[3], c[4], c[5]])).collect());
         }
-        self.queue.write_buffer(&self.shooters.buf, 0, bytemuck::cast_slice(&shooter_data));
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gather"),
-            layout: &self.gather_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.verts.buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.targets.buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: self.shooters.buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: self.gathered.buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: self.gather_params.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: self.vgroup.buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: self.vis.buf.as_entire_binding() },
-            ],
-        });
-        // One dispatch, two-dimensional past 65535 workgroups, and the copy
-        // back in the same submission: a batch costs one round trip.
+
+        // Giant pools (> 2 GiB vertex buffer): pack each target chunk tightly so
+        // every storage buffer binding stays far below `max_storage_buffer_binding_size`.
+        self.uploaded = 0;
+        self.vgroup_uploaded = 0;
+        self.targets_generation = None;
+        vis.dirty_from = usize::MAX;
         let (table, lists) = self.vis_tables;
-        let params = GatherParams {
-            targets: targets.len() as u32,
-            shooters: shooters.len() as u32,
-            cull,
-            offset: 0,
-            all: vis.all as u32,
-            words: vis.words as u32,
-            table,
-            lists,
-        };
-        self.queue.write_buffer(&self.gather_params, 0, bytemuck::bytes_of(&params));
-        let groups = targets.len().div_ceil(64);
-        let (x, y) = (groups.min(65535), groups.div_ceil(groups.min(65535)));
-        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gather") });
-        {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("gather"), timestamp_writes: None });
-            pass.set_pipeline(&self.gather);
-            pass.set_bind_group(0, &self.scene, &[]);
-            pass.set_bind_group(1, &group, &[]);
-            pass.dispatch_workgroups(x as u32, y as u32, 1);
+        let mut out = Vec::with_capacity(targets.len());
+        for chunk in targets.chunks(PACK_CHUNK) {
+            let chunk_verts: Vec<[f32; 4]> = chunk
+                .iter()
+                .flat_map(|&vi| {
+                    let v = &elements.pool.vertices[vi as usize];
+                    [[v.p[0], v.p[1], v.p[2], 0.0], [v.n[0], v.n[1], v.n[2], 0.0]]
+                })
+                .collect();
+            let chunk_vgroup: Vec<u32> = chunk.iter().map(|&vi| vis.group[vi as usize]).collect();
+            let chunk_idx: Vec<u32> = (0..chunk.len() as u32).collect();
+            let cv_bytes = ((chunk_verts.len() * 16) as u64).max(16);
+            let cg_bytes = ((chunk_vgroup.len() * 4) as u64).max(16);
+            let ct_bytes = ((chunk_idx.len() * 4) as u64).max(16);
+            let co_bytes = ((chunk.len() * 24) as u64).max(16);
+            self.verts.fit(&self.device, cv_bytes);
+            self.vgroup.fit(&self.device, cg_bytes);
+            self.targets.fit(&self.device, ct_bytes);
+            self.gathered.fit(&self.device, co_bytes);
+            self.queue.write_buffer(&self.verts.buf, 0, bytemuck::cast_slice(&chunk_verts));
+            self.queue.write_buffer(&self.vgroup.buf, 0, bytemuck::cast_slice(&chunk_vgroup));
+            self.queue.write_buffer(&self.targets.buf, 0, bytemuck::cast_slice(&chunk_idx));
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("gather_chunk"),
+                layout: &self.gather_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: bind_slice(&self.verts.buf, cv_bytes) },
+                    wgpu::BindGroupEntry { binding: 1, resource: bind_slice(&self.targets.buf, ct_bytes) },
+                    wgpu::BindGroupEntry { binding: 2, resource: bind_slice(&self.shooters.buf, shooters_bytes) },
+                    wgpu::BindGroupEntry { binding: 3, resource: bind_slice(&self.gathered.buf, co_bytes) },
+                    wgpu::BindGroupEntry { binding: 4, resource: self.gather_params.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: bind_slice(&self.vgroup.buf, cg_bytes) },
+                    wgpu::BindGroupEntry { binding: 6, resource: bind_slice(&self.vis.buf, vis_bytes.min(self.vis.cap)) },
+                ],
+            });
+            let params = GatherParams {
+                targets: chunk.len() as u32,
+                shooters: shooters.len() as u32,
+                cull,
+                offset: 0,
+                all: vis.all as u32,
+                words: vis.words as u32,
+                table,
+                lists,
+            };
+            self.queue.write_buffer(&self.gather_params, 0, bytemuck::bytes_of(&params));
+            let groups = chunk.len().div_ceil(64);
+            let (x, y) = (groups.min(65535), groups.div_ceil(groups.min(65535)));
+            let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gather_chunk") });
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("gather_chunk"), timestamp_writes: None });
+                pass.set_pipeline(&self.gather);
+                pass.set_bind_group(0, &self.scene, &[]);
+                pass.set_bind_group(1, &group, &[]);
+                pass.dispatch_workgroups(x as u32, y as u32, 1);
+            }
+            let buf = self.gathered.buf.clone();
+            self.read(enc, &buf, co_bytes, |raw| {
+                out.extend(raw.chunks_exact(6).map(|c| ([c[0], c[1], c[2]], [c[3], c[4], c[5]])));
+            })?;
         }
-        let buf = self.gathered.buf.clone();
-        self.read(enc, &buf, out_bytes, |raw| raw.chunks_exact(6).map(|c| ([c[0], c[1], c[2]], [c[3], c[4], c[5]])).collect())
+        Ok(out)
     }
 
     /// `direct_terms_placed` at every sample (position, normal, set: 0
@@ -675,5 +782,17 @@ impl Gpu {
             self.read(enc, &buf, out_bytes, |raw| out.extend(raw.chunks_exact(12).map(|c| ([c[0], c[1], c[2]], [c[4], c[5], c[6]], [c[8], c[9], c[10]], c[3]))))?;
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cap_growth;
+
+    #[test]
+    fn cap_growth_clamps_to_max_storage_binding_size() {
+        let max_bind = 2_147_483_392u64;
+        assert_eq!(cap_growth(1_800_000_000, 1_900_000_000, max_bind), max_bind);
+        assert_eq!(cap_growth(256, 1024, max_bind), 1024);
     }
 }

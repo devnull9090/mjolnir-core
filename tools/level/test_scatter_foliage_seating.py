@@ -228,6 +228,41 @@ class ScatterFoliageSeatingTest(unittest.TestCase):
         self.assertGreater(by_mesh["SM_DryBranches_02"], 0.0)
         self.assertLess(by_mesh["SM_DryBranches_02"], 1.0)
 
+    def test_giant_map_grids_and_density_scale_bound_memory(self):
+        # Normal-sized ground area keeps 1.0x density and default cell size
+        self.assertEqual(sf.giant_density_scale(100_000.0), 1.0)
+        self.assertEqual(sf.giant_density_scale(sf.NORMAL_GROUND_AREA_M2), 1.0)
+        self.assertAlmostEqual(sf.giant_density_scale(3_500_000.0), 0.1, places=6)
+        self.assertEqual(sf.giant_density_scale(10_000_000.0, 0.0), 1.0)
+
+        # Synthetic 40 km^2 (~6.3km x 6.3km, 4x4 grid) walkable mesh: WalkGrid auto-scales cell size
+        # beyond 50 cm instead of allocating >160M dict entries, keeping cell count <= MAX_GRID_CELLS.
+        # Keep winding matching glTF -> UE (-n[2] > 0).
+        s = 632_500.0  # cm (6325 m) -> 40.005 km^2
+        n_div = 4
+        pts = [(ix * s / n_div, iy * s / n_div, 0.0) for iy in range(n_div + 1) for ix in range(n_div + 1)]
+        up_tris, dn_tris = [], []
+        for iy in range(n_div):
+            for ix in range(n_div):
+                a = iy * (n_div + 1) + ix
+                b = a + 1
+                c = a + (n_div + 1)
+                d = c + 1
+                up_tris.extend([(a, c, d), (a, d, b)])
+                dn_tris.extend([(a, d, c), (a, b, d)])
+        doc, data = _make_sloped_gltf(pts, up_tris)
+        wg = sf.WalkGrid(doc, data, (0.0, 0.0, 0.0))
+        self.assertGreater(wg.cell, 50.0)
+        self.assertGreater(len(wg.cells), 0)
+        self.assertLessEqual(len(wg.cells), sf.MAX_GRID_CELLS)
+
+        # Downward roof spanning 40 km^2 triggers CoverGrid adaptive cell sizing without OOM
+        doc_roof, data_roof = _make_sloped_gltf(pts, dn_tris)
+        cg = sf.CoverGrid(doc_roof, data_roof, (0.0, 0.0, 0.0))
+        self.assertGreater(cg.cell, 100.0)
+        self.assertGreater(len(cg.top), 0)
+        self.assertLessEqual(len(cg.top), sf.MAX_GRID_CELLS)
+
 
 if __name__ == "__main__":
     unittest.main()
