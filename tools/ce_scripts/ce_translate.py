@@ -46,6 +46,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 
 # CE's name for a function CU4 has under another.
 RENAMES = {
+    "sv_say": "print",
     "show_hud": "chud_show",
     "hud_show_motion_sensor": "chud_show_motion_sensor",
     "hud_show_shield": "chud_show_shield",
@@ -53,14 +54,17 @@ RENAMES = {
     "hud_show_crosshair": "chud_show_crosshair",
     "object_pvs_set_camera": "pvs_set_camera",
     "object_pvs_set_object": "pvs_set_object",
+    "object_set_collideable": "object_set_physics",
     "show_hud_help_text": "hud_show_training_text",
     "hud_set_help_text": "hud_set_training_text",
+    "hud_set_objective_text": "chud_show_screen_objective",
+    "unit_set_desired_flashlight_state": "unit_set_integrated_flashlight",
     "vehicle_test_seat_list": "vehicle_test_seat_unit_list",
 }
-# Dropped with nothing in their place: saves, prediction, the camera a converted
-# map's cleared cutscene blocks would drive, and the one BSP switch.
+# Dropped with nothing in their place: saves, prediction, and the camera a converted
+# map's cleared cutscene blocks would drive.
 DROPS = {"game_save_totally_unsafe", "game_save", "game_save_no_timeout", "game_save_cancel", "rasterizer_decals_flush",
-         "objects_predict", "switch_bsp", "object_pvs_activate", "camera_control", "camera_set",
+         "objects_predict", "object_pvs_activate", "camera_control", "camera_set",
          "cinematic_start", "cinematic_stop", "cinematic_show_letterbox", "cinematic_set_title",
          "cinematic_screen_effect_start", "cinematic_screen_effect_stop", "object_pvs_clear"}
 DROP_SUFFIX = ("_predict",)
@@ -199,6 +203,7 @@ class Translator:
     def __init__(self, path, tags=None, staging=None):
         m, s, syntax, strings, scripts, globs, info = ce_hs.load(path)
         self.scenario = ce_scenario.Scenario(path, tags)
+        self.bsp_count = self.scenario.bsp_count()
         self.objects = self.scenario.named_objects()
         self.names = [n for n in info["object_names"] if n]
         self.volumes = {v["name"]: v for v in self.scenario.trigger_volumes()}
@@ -214,6 +219,19 @@ class Translator:
         self.startup = []
         self.promote = set()
         self.staging = staging
+        self.zone_set_names = {}
+        if staging:
+            zs_path = os.path.join(staging, "zone_sets.json")
+            if os.path.isfile(zs_path):
+                try:
+                    with open(zs_path, encoding="utf-8") as _fh:
+                        zs_doc = json.load(_fh)
+                    for zs in zs_doc.get("zone_sets") or ():
+                        if isinstance(zs, dict) and zs.get("name"):
+                            for b_idx in zs.get("bsp_indices") or ():
+                                self.zone_set_names.setdefault(int(b_idx), str(zs["name"]))
+                except (OSError, ValueError):
+                    pass
         self.globals, self.scripts = [], []
         if not syntax:
             return
@@ -518,14 +536,38 @@ class Translator:
     def containing(self):
         """`*_containing` over the object names that hold its text."""
         def stmt(e):
-            if isinstance(e, Call) and e.fn in ("object_create_containing", "object_create_anew_containing",
-                                                "object_destroy_containing"):
+            if isinstance(e, Call) and e.fn in (
+                "object_create_containing",
+                "object_create_anew_containing",
+                "object_destroy_containing",
+                "device_set_position_containing",
+                "device_set_position_immediate_containing",
+                "device_set_power_containing",
+            ):
+                if not e.args or not isinstance(e.args[0], Lit):
+                    return e
                 fn = e.fn.replace("_containing", "")
                 text = e.args[0].text
-                return Call("begin", [Call(fn, [Lit(n, "object_name")]) for n in self.names if text in n])
+                extra = e.args[1:]
+                arg_type = "device" if fn.startswith("device_") else "object_name"
+                return Call("begin", [Call(fn, [Lit(n, arg_type)] + list(extra)) for n in self.names if text in n])
             return e
         self.each(stmt)
         self.fold_all()
+
+    def emulate_globals(self):
+        """Promote referenced CE engine globals missing from CU4 (e.g. `rider_ejection`) to user globals."""
+        have = {g[0] for g in self.globals}
+        engine = getattr(self, "engine_globals", set())
+        seen_rider = False
+        for s in self.scripts:
+            for x in s.body:
+                for e in walk(x):
+                    if isinstance(e, Lit) and e.text == "rider_ejection" and (e.is_global or e.vtype == "boolean"):
+                        seen_rider = True
+        if seen_rider and "rider_ejection" not in have and "rider_ejection" not in engine:
+            self.globals.insert(0, ["rider_ejection", "boolean", TRUE])
+            self.each(lambda e: Lit("rider_ejection", "boolean", True) if isinstance(e, Lit) and e.text == "rider_ejection" else e)
 
     def animated(self, name):
         o = self.objects.get(name)
@@ -570,8 +612,31 @@ class Translator:
                 return e
             if e.script:
                 return e
+            if e.fn == "switch_bsp":
+                if getattr(self, "bsp_count", 1) > 1 and e.args:
+                    arg = e.args[0]
+                    if isinstance(arg, Lit) and number(arg) is not None:
+                        idx = int(number(arg))
+                        znames = getattr(self, "zone_set_names", {})
+                        zname = znames.get(idx) or ("default" if idx <= 0 else f"bsp_{idx}")
+                        arg = Lit(zname, "zone_set")
+                    return Call("switch_zone_set", [arg], "void")
+                return Call("begin", [], "void")
             if e.fn == "structure_bsp_index":
+                if getattr(self, "bsp_count", 1) > 1 and "current_zone_set" in self.console:
+                    return Call("current_zone_set", [], "long")
                 return Lit("0", "short")
+            if e.fn == "unit_get_current_flashlight_state":
+                self.note("stubbed function", "unit_get_current_flashlight_state")
+                return FALSE
+            if e.fn == "unit_set_seat":
+                self.note("stubbed function", "unit_set_seat")
+                return Call("begin", [], "void")
+            if e.fn == "objects_in_volume" and "objects_in_volume" not in self.console:
+                if len(e.args) == 2 and "volume_test_objects" in self.console:
+                    return Call("volume_test_objects", e.args, "boolean")
+                self.note("stubbed function", "objects_in_volume")
+                return Call("begin", [], "void")
             if e.fn in RENAMES:
                 e = Call(RENAMES[e.fn], e.args, e.vtype)
             # CU4 added an argument to each of these.
@@ -778,6 +843,7 @@ class Translator:
         if not self.scripts:
             return
         self.normalise()
+        self.emulate_globals()
         self.host()
         self.containing()
         self.control_rules()

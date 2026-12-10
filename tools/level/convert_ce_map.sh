@@ -137,10 +137,14 @@ else
   # builds, mjolnir cache stage for MCC's Halo 2. Other games are named and
   # refused. A mjolnir that cannot tell keeps the old route.
   stager="$("$mjolnir" cache info --field stager "$src" 2>/dev/null | tr -d '\r' || true)"
+  [ "${HALO2UE_STAGER:-0}" = "1" ] && [ "$stager" = "blam-cache" ] && stager="halo2ue"
   case "$stager" in
     blam-cache)
       echo "== 1/6 staging $src (mjolnir cache stage)"
-      "$mjolnir" cache stage "$src" --out "$staging" --replace
+      stage_args=(--out "$staging" --replace)
+      [ -n "${HALO2UE_RESOURCES:-}" ] && stage_args+=(--resources "$HALO2UE_RESOURCES")
+      [ -n "${HALO2UE_REFERENCE_MAPS:-}" ] && stage_args+=(--reference-maps "$HALO2UE_REFERENCE_MAPS")
+      "$mjolnir" cache stage "$src" "${stage_args[@]}"
       ;;
     none)
       "$mjolnir" cache info "$src" >&2
@@ -190,11 +194,47 @@ ue_editor="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor
 cook="${CE_COOK:-$([ -x "$ue_editor" ] && echo 1 || echo 0)}"
 
 echo "== 2/6 collision"
+# For Halo 1 caches (classic CE, PC, and MCC), translate scripts (`CE_AUTO_SCRIPTS=1`)
+# and build scripted/door machines (`CE_AUTO_DEVICES=1`) automatically so custom-map
+# triggers, gates, and switches carry through into collision & level generation.
+machine_args=()
+auto_script_arg=()
+if { [ "$source_game" = halo1_classic ] || [ "$source_game" = halo_ce ] || [ "$source_game" = halo1_mcc ]; }; then
+  if [ "${CE_AUTO_SCRIPTS:-1}" != "0" ] && [ -f "$staging/scripts.json" ]; then
+    has_scripts="$(python -c "import json,sys; d=json.load(open(sys.argv[1], encoding='utf-8')); print(1 if d.get('scripts') else 0)" "$staging/scripts.json" 2>/dev/null | tr -d '\r' || echo 0)"
+    if [ "$has_scripts" = "1" ]; then
+      if [ -f "$src" ] && [ "$source_game" != halo1_mcc ]; then
+        tag_arg=()
+        [ -f "$staging/tags.json" ] && tag_arg=(--tags "$staging/tags.json")
+        if python "$here/../ce_scripts/ce_translate.py" "$src" "$out/translated.hsc" "${tag_arg[@]}" --staging "$staging" --report "$out/scripts_report.json"; then
+          if grep -Eq '\((script|global)\b' "$out/translated.hsc"; then
+            auto_script_arg=(--scenario-script "$out/translated.hsc")
+          fi
+        else
+          echo "  note: ce_translate.py skipped for $src (non-fatal)" >&2
+        fi
+      elif [ -s "$staging/translated.hsc" ]; then
+        auto_script_arg=(--scenario-script "$staging/translated.hsc")
+      fi
+    fi
+  fi
+  if [ "${CE_AUTO_DEVICES:-1}" != "0" ] && [ "$cook" = "1" ] && [ -f "$src" ] && [ "$source_game" != halo1_mcc ] && [ ! -f "$out/machines/machines.json" ]; then
+    has_dev="$(python -c "import json,sys; es=json.load(open(sys.argv[1], encoding='utf-8')).get('entries',[]); print(1 if any(e.get('kind') in ('machine','control') for e in es) else 0)" "$staging/placement.json" 2>/dev/null | tr -d '\r' || echo 0)"
+    if [ "$has_dev" = "1" ]; then
+      mach_rep=()
+      [ -f "$out/scripts_report.json" ] && mach_rep=(--report "$out/scripts_report.json")
+      if python "$here/ce_machines.py" "$src" "$staging" "$code" "$out/machines" --auto --mjolnir "$mjolnir" "${mach_rep[@]}"; then
+        [ -f "$out/machines/machines.json" ] && machine_args=(--sim-machines "$out/machines/machines.json")
+      else
+        echo "  note: ce_machines.py --auto skipped for $src (non-fatal)" >&2
+      fi
+    fi
+  fi
+fi
 # Halo 2's and Halo 3's turning parts (antennas, wheels, fans: staging's
 # `h2_motion`) as machines of the simulation's own, whose collision turns
 # with them (tools/level/h2_machines.py, containers
 # pakchunk986-MJOLNIRMACH-<CODE>-*): their collision stays out of the BSP.
-machine_args=()
 breakable=0
 case "$source_game" in
   halo2_mcc|halo3_mcc|haloreach_mcc|halo4_mcc|halo2a_mcc)
@@ -545,21 +585,18 @@ log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
 if "MJOLNIR CE level:" not in log or "Traceback" in log or "LogPython: Error" in log:
     raise SystemExit("CE level material import failed; inspect " + sys.argv[1])
 PY_SURFACE_CHECK
-  # The ambient sound (sound scenery and the BSP's background loops), from
-  # the CE map and sounds.map beside it, imported beside the materials.
+  # Prefer already-staged sounds_out/ (written by blam-cache for classic CE,
+  # Halo 1 MCC, Halo 2, Halo 3), falling back to ce_sounds.py for halo2ue stagings.
   sounds_map="${SOUNDS_MAP:-$(dirname "$src")/sounds.map}"
-  if [ -f "$src" ] && [ "$source_game" = halo_ce ] && [ -f "$sounds_map" ]; then
-    python "$here/ce_sounds.py" "$src" "$sounds_map" "$staging" "$out/sounds_out"
-    # The sound root is an object path: kept out of Git Bash's rewriting of
-    # "/"-led environment values into Windows paths (C:/Program Files/Git/Game/...).
-    MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds"       powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
-  elif [ "$cache_staged" = 1 ] && [ -f "$staging/sounds_out/sounds.json" ]; then
-    # Halo 2's and Halo 3's, staged by mjolnir cache stage (crates/blam-cache
-    # h2::sound from the sounds_*.dat beside the map, h3::sound from MCC's
-    # FMOD banks through vgmstream), in the same shape.
+  if [ -f "$staging/sounds_out/sounds.json" ]; then
     mkdir -p "$out/sounds_out"
     cp -rf "$staging/sounds_out/." "$out/sounds_out/"
-    MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds"       powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
+    MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds" \
+      powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
+  elif [ -f "$src" ] && [ "$source_game" = halo_ce ] && [ -f "$sounds_map" ]; then
+    python "$here/ce_sounds.py" "$src" "$sounds_map" "$staging" "$out/sounds_out"
+    MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds" \
+      powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
   fi
   if [ -f "$out/machines/instances.json" ]; then
     MJ_CE_INSTANCES="$(cygpath -w "$out/machines/instances.json")" powershell -NoProfile -ExecutionPolicy Bypass \
@@ -681,6 +718,13 @@ if [ "$render_mode" = "ue5" ] && [ "$remaster" != "1" ] && [ "$cook" = "1" ]; th
 fi
 [ "${UE5_FLUX_WATER:-0}" = "1" ] && ue5_level_args+=(--flux-water)
 [ "${UE5_PCG:-0}" = "1" ] && ue5_level_args+=(--pcg-out "$out/pcg")
+[ -n "${CE_SCENARIO_SCRIPT:-}" ] && auto_script_arg=(--scenario-script "$CE_SCENARIO_SCRIPT")
+if [ "${#auto_script_arg[@]}" -gt 0 ]; then
+  ue5_level_args+=("${auto_script_arg[@]}")
+fi
+if [ "${CE_CUSTOM_WEAPONS:-1}" != "0" ] && { [ -f "$staging/weapons.json" ] || [ -f "$staging/vehicles.json" ]; }; then
+  python "$here/ce_weapon.py" "$staging" --out "$out/custom_objects.json"
+fi
 python "$here/gen_ce_level.py" "$staging" "$out/$name.sbsp.transform.json" "$out/$name.level.json"   --name "$name" --code "$code" --terrain "$out/terrain.json" "${sound_args[@]}" "${title_args[@]}" "${mask_args[@]}" "${foliage_args[@]}" "${start_args[@]}" "${ue5_level_args[@]}"
 
 echo "== 5/6 bake"

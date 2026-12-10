@@ -127,8 +127,9 @@ impl Identity {
     /// The tool that stages the map for conversion, if any does yet.
     pub fn stager(&self) -> Option<&'static str> {
         match (self.game, self.build) {
-            // Classic Halo 1 builds (PC, Custom Edition, Xbox) keep routing to halo2ue.
-            (Game::Halo1, Build::Pc | Build::CustomEdition | Build::Xbox | Build::Classic) => Some("halo2ue"),
+            // Classic Halo 1 Xbox stays on halo2ue; PC/Custom Edition/MCC stage natively through blam-cache.
+            (Game::Halo1, Build::Xbox | Build::Classic) => Some("halo2ue"),
+            (Game::Halo1, Build::Pc | Build::CustomEdition) => Some("blam-cache"),
             // MCC Halo 1, Halo 2, Halo 3, Halo: Reach, Halo 4, and H2A MP stage natively through blam-cache.
             (
                 Game::Halo1
@@ -270,15 +271,17 @@ mod tests {
         assert_eq!(identify(&header(13, 9, 0x1000), 1000), Err(NotCache::UnknownMccGame(9)));
     }
 
-    /// The classic builds stay on their version numbers, so the stock-map
-    /// conversions (Custom Edition, 609) keep going to halo2ue.
+    /// Classic Halo 1 PC (7) and Custom Edition (609) now stage natively
+    /// through blam-cache alongside MCC (13); Xbox (5) stays on halo2ue.
     #[test]
-    fn classic_halo_1_builds_go_to_halo2ue() {
+    fn classic_halo_1_builds_route_to_expected_stager() {
         let ce = identify(&header(609, 0, 0x800), 1000).unwrap();
         assert_eq!((ce.game, ce.build), (Game::Halo1, Build::CustomEdition));
-        assert_eq!(ce.stager(), Some("halo2ue"));
+        assert_eq!(ce.stager(), Some("blam-cache"));
         assert!(!ce.compressed);
-        assert_eq!(identify(&header(7, 0, 0x800), 1000).unwrap().build, Build::Pc);
+        let pc = identify(&header(7, 0, 0x800), 1000).unwrap();
+        assert_eq!(pc.build, Build::Pc);
+        assert_eq!(pc.stager(), Some("blam-cache"));
         // Version-13 Halo 1 MCC maps stage natively through blam-cache (which
         // resolves both retail 0x50000000 and HEK 0x40440000 tag bases).
         let mcc = identify(&header(13, 0, 0x800), 1000).unwrap();

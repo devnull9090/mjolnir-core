@@ -1042,7 +1042,6 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     let mut staged_antrs: BTreeMap<u32, Option<Value>> = BTreeMap::new();
     let mut placed_vfx: Vec<Value> = Vec::new();
     let mut model_manifest: Vec<Value> = Vec::new();
-    let mut indoor_fog_val: Option<Value> = None;
 
     let mut decode_antr_summary = |map: &CacheFile, antr_datum: Option<u32>, notes: &mut Vec<String>| -> Option<Value> {
         let ad = antr_datum?;
@@ -1094,7 +1093,9 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         }
         (ds, ps)
     };
-    if let Some(&sky_datum) = sky_datums.first() {
+    let mut sky_indoor_fogs: Vec<Option<Value>> = Vec::with_capacity(sky_datums.len());
+    let mut staged_sky_mods: std::collections::HashMap<u32, Option<String>> = std::collections::HashMap::new();
+    for (sky_idx, &sky_datum) in sky_datums.iter().enumerate() {
         let sky_info = cache.map.tag(sky_datum).map(|(e, sky)| {
             let mod_datum = sky.tagref(0x00).map(|r| r.datum);
             let indoor_ambient = json!({
@@ -1138,17 +1139,23 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         });
         if let Some((sky_name, mod_datum, indoor_ambient, outdoor_ambient, outdoor_fog, indoor_fog, lights)) = sky_info {
             let sky_gltf = if let Some(md) = mod_datum {
-                let stem = format!("{}__sky", sanitize(&sky_name));
-                let res = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
-                if let Some(ref rel) = res {
-                    model_manifest.push(json!({ "tag_path": sky_name, "gltf": rel, "skeletal": false }));
+                if let Some(cached) = staged_sky_mods.get(&md) {
+                    cached.clone()
+                } else {
+                    let stem = format!("{}__sky", sanitize(&sky_name));
+                    let res = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
+                    if let Some(ref rel) = res {
+                        model_manifest.push(json!({ "tag_path": sky_name, "gltf": rel, "skeletal": false }));
+                    }
+                    staged_sky_mods.insert(md, res.clone());
+                    res
                 }
-                res
             } else {
                 None
             };
             entries.push(json!({
                 "kind": "sky",
+                "sky_index": sky_idx,
                 "asset": sky_name,
                 "tag_class": "sky ",
                 "model": sky_gltf,
@@ -1158,11 +1165,14 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 "lights": lights,
             }));
             *summary.placements.entry("sky".into()).or_insert(0) += 1;
-            indoor_fog_val = Some(indoor_fog);
+            sky_indoor_fogs.push(Some(indoor_fog));
+        } else {
+            sky_indoor_fogs.push(None);
         }
     }
 
-    // Emit `fog.json` + `bsp/clusters_{i}.json` (radiosity & cluster PVS sidecar).
+    // Emit `fog.json`, per-BSP `bsp/fog_{i}.json`, and `bsp/clusters_{i}.json`.
+    let mut bsp_sky_indices: Vec<Vec<usize>> = vec![Vec::new(); staged_bsps.len()];
     for (bsp_idx, &(bsp_off, bsp_va, _, _, _, ref staged_bsp)) in staged_bsps.iter().enumerate() {
         let hdr = Struct {
             data: &cache.map.data,
@@ -1171,8 +1181,23 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             at: bsp_off,
         };
         if let Some(sbsp) = cache.map.bsp_struct(bsp_va, bsp_off, hdr.u32(0x00)) {
+            let mut sky_set: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+            for c in sbsp.block(308, 104).iter() {
+                let si = c.i16(0);
+                if si >= 0 {
+                    sky_set.insert(si as usize);
+                }
+            }
+            let skies_for_bsp: Vec<usize> = sky_set.into_iter().collect();
+            let primary_sky = skies_for_bsp.first().copied().unwrap_or(0);
+            bsp_sky_indices[bsp_idx] = skies_for_bsp;
+            let indoor = sky_indoor_fogs
+                .get(primary_sky)
+                .and_then(|v| v.clone())
+                .or_else(|| sky_indoor_fogs.first().and_then(|v| v.clone()));
+            let fog = build_fog_json(&cache.map, sbsp, indoor);
+            write_json(&dir.join("bsp").join(format!("fog_{bsp_idx}.json")), &fog)?;
             if bsp_idx == 0 {
-                let fog = build_fog_json(&cache.map, sbsp, indoor_fog_val.take());
                 write_json(&dir.join("fog.json"), &fog)?;
             }
             let clusters_doc = build_clusters_json(&cache.map, bsp_idx, sbsp, &sky_paths, &staged_bsp.prim_surfaces);
@@ -1260,8 +1285,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
                 let device = if matches!(tc, "mach" | "ctrl" | "lifi") {
-                    let pg = inst.i16(0x30);
-                    let posg = inst.i16(0x32);
+                    let pg = inst.i16(0x28);
+                    let posg = inst.i16(0x2A);
                     let pg_name = usize::try_from(pg)
                         .ok()
                         .and_then(|i| dev_groups.get(i))
@@ -1274,7 +1299,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                         .and_then(|v| v["name"].as_str())
                         .filter(|s| !s.is_empty())
                         .map(str::to_string);
-                    Some((pg, posg, pg_name, posg_name, inst.u32(0x34)))
+                    Some((pg, posg, pg_name, posg_name, inst.u32(0x2C)))
                 } else {
                     None
                 };
@@ -1713,16 +1738,61 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         placement["detail_objects"] = dobc;
     }
     write_json(&dir.join("placement.json"), &placement)?;
+    if let Some(weapons_doc) = crate::h1::objects::extract_weapons_json(&cache.map) {
+        write_json(&dir.join("weapons.json"), &weapons_doc)?;
+    }
+    if let Some(vehicles_doc) = crate::h1::objects::extract_vehicles_json(&cache.map) {
+        write_json(&dir.join("vehicles.json"), &vehicles_doc)?;
+    }
 
-    let sound_manifest = crate::h1::sound::extract_manifest(&cache.map);
+    let mut sound_manifest = crate::h1::sound::extract_manifest(&cache.map);
+    let has_inline_snd = !cache.map.header.is_mcc
+        && cache
+            .map
+            .tags
+            .iter()
+            .any(|t| t.group == Group::new(b"snd!") && !t.externally_indexed);
     if !sound_manifest.sounds.is_empty()
         || !sound_manifest.emitters.is_empty()
         || !sound_manifest.sound_environments.is_empty()
         || !sound_manifest.loops.is_empty()
+        || has_inline_snd
     {
         let sounds_dir = dir.join("sounds_out");
         std::fs::create_dir_all(&sounds_dir).map_err(|e| Error::Io(sounds_dir.clone(), e))?;
-        write_json(&sounds_dir.join("sounds.json"), &sound_manifest.to_sounds_json())?;
+        if !cache.map.header.is_mcc {
+            match crate::h1::sound::stage_ce_sounds(
+                &cache.map,
+                cache.sounds_map_path.as_deref(),
+                &mut sound_manifest,
+                &sounds_dir,
+            ) {
+                Ok((extracted, missing)) => {
+                    if extracted > 0 {
+                        notes.push(format!(
+                            "Extracted {extracted} classic CE sound tag(s) to sounds_out/sounds/"
+                        ));
+                    }
+                    if missing > 0 {
+                        notes.push(format!(
+                            "Skipped {missing} external CE sound(s) (companion sounds.map absent or missing entry)"
+                        ));
+                    }
+                }
+                Err(err) => {
+                    notes.push(format!("CE sound audio extraction failed ({err})"));
+                }
+            }
+        }
+        let sound_source = if cache.map.header.is_mcc {
+            "halo1_mcc"
+        } else {
+            "halo1_classic"
+        };
+        write_json(
+            &sounds_dir.join("sounds.json"),
+            &sound_manifest.to_sounds_json_for(sound_source),
+        )?;
     }
 
     // Write materials.json.
@@ -1741,6 +1811,17 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     }
     write_json(&dir.join("materials.json"), &Value::Object(materials))?;
 
+    if cache.repair_report.protected_detected {
+        let r = &cache.repair_report;
+        notes.push(format!(
+            "Repaired protected/obfuscated CE map: {} class(es) recovered, {} name(s) restored, {} synthesized, {} deduplicated ({} unresolved)",
+            r.classes_recovered,
+            r.names_recovered,
+            r.names_synthesized,
+            r.names_deduplicated,
+            r.unresolved_classes
+        ));
+    }
     summary.notes.extend(notes);
     let mut seen = std::collections::BTreeSet::new();
     summary.notes.retain(|n| seen.insert(n.clone()));
@@ -1754,12 +1835,16 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         .iter()
         .enumerate()
         .map(|(bsp_idx, (_, _, sbsp_name, col_meta, world_bounds, staged_bsp))| {
+            let skies = bsp_sky_indices.get(bsp_idx).cloned().unwrap_or_default();
             json!({
                 "index": bsp_idx,
                 "tag_path": sbsp_name,
                 "gltf": format!("bsp/bsp_{bsp_idx}.gltf"),
                 "collision": format!("bsp/collision_{bsp_idx}.json"),
                 "collision_bin": format!("bsp/collision_{bsp_idx}.bin"),
+                "fog": format!("bsp/fog_{bsp_idx}.json"),
+                "clusters": format!("bsp/clusters_{bsp_idx}.json"),
+                "sky_indices": skies,
                 "collision_counts": col_meta["counts"].clone(),
                 "collision_materials": summary_materials(col_meta),
                 "lightmap_pages": staged_bsp.lightmap_pages.clone(),
@@ -1823,7 +1908,31 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     if !vfx_hints.is_empty() {
         manifest["vfx_emitters"] = json!(vfx_hints);
     }
+    if cache.repair_report.protected_detected {
+        let r = &cache.repair_report;
+        manifest["protected_repair"] = json!({
+            "classes_recovered": r.classes_recovered,
+            "names_recovered": r.names_recovered,
+            "names_synthesized": r.names_synthesized,
+            "names_deduplicated": r.names_deduplicated,
+            "unresolved_classes": r.unresolved_classes,
+        });
+    }
     write_json(&dir.join("manifest.json"), &manifest)?;
+    let tags_json: Vec<Value> = cache
+        .map
+        .tags
+        .iter()
+        .map(|t| {
+            json!({
+                "index": t.index,
+                "datum": t.datum,
+                "class": t.group.name(),
+                "path": t.name,
+            })
+        })
+        .collect();
+    write_json(&dir.join("tags.json"), &json!({ "tags": tags_json }))?;
     crate::ir::legacy::write_wave3_sidecars(
         dir,
         crate::h1::script::extract(&cache.map).as_ref(),
@@ -2008,5 +2117,19 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn h1_device_placement_reads_power_position_and_flags_at_0x28() {
+        let mut buf = vec![0u8; 0x40];
+        // power_group = -1 @ +0x28, position_group = 2 @ +0x2A, device_flags = 0x100 @ +0x2C,
+        // machine_flags = 0 @ +0x30 (must NOT be misread as power_group).
+        buf[0x28..0x2A].copy_from_slice(&(-1i16).to_le_bytes());
+        buf[0x2A..0x2C].copy_from_slice(&2i16.to_le_bytes());
+        buf[0x2C..0x30].copy_from_slice(&0x100u32.to_le_bytes());
+        let s = Struct { data: &buf, base_va: 0, base_offset: 0, at: 0 };
+        assert_eq!(s.i16(0x28), -1);
+        assert_eq!(s.i16(0x2A), 2);
+        assert_eq!(s.u32(0x2C), 0x100);
     }
 }

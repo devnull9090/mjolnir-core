@@ -50,6 +50,7 @@ pub fn extract(map: &CacheFile) -> Option<ScenarioAiDump> {
             index: i,
             display_name: short_tag_name(&tag_path),
             tag_path,
+            ..Default::default()
         });
     }
 
@@ -246,5 +247,6 @@ pub fn extract(map: &CacheFile) -> Option<ScenarioAiDump> {
         zones,
         objectives,
         point_sets,
+        ..Default::default()
     })
 }

@@ -694,6 +694,7 @@ impl ShaderTable {
         };
         let bitm = Group::new(b"bitm");
         let flags = u32::from(root.u16(0x28));
+        let meter_source = root.u16(0x2A);
         let double_sided = (flags & 4) != 0;
         let map_ref = root.tagref_group(0x4C, bitm);
         let clean_unit_f = |v: f32, d: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { d };
@@ -704,6 +705,7 @@ impl ShaderTable {
         let tint_col = clean_vec3(root.vec3(0xAC), [1.0, 1.0, 1.0]);
         let meter_trans = clean_unit_f(root.f32(0xB8), 1.0);
         let bg_trans = clean_unit_f(root.f32(0xBC), 0.0);
+        let opacity_source = root.u16(0xC0);
         let base_map = map_ref.and_then(|d| self.tex.stage_2d(cache, d, 0, dir, notes));
         let ce_blend = if bg_trans >= 0.9 { 3u32 } else { 0u32 };
         let stages = if let Some(ref b) = base_map {
@@ -711,6 +713,13 @@ impl ShaderTable {
         } else {
             json!([])
         };
+        let tag_maps = json!([{
+            "map": { "file": base_map },
+            "map_u_scale": 1.0,
+            "map_v_scale": 1.0,
+            "color_function": 0,
+            "alpha_function": 0,
+        }]);
         let summary = json!({
             "tag_path": tag_path,
             "shader_class": "smet",
@@ -723,6 +732,11 @@ impl ShaderTable {
             "bump": {},
             "self_illum": {},
             "specular": { "flags": 0, "brightness": 0.0 },
+            "tag": {
+                "flags": flags,
+                "framebuffer_blend_function": ce_blend,
+                "maps": tag_maps,
+            },
             "meter": {
                 "gradient_min": grad_min,
                 "gradient_max": grad_max,
@@ -731,6 +745,8 @@ impl ShaderTable {
                 "tint": tint_col,
                 "meter_transparency": meter_trans,
                 "background_transparency": bg_trans,
+                "meter_source": meter_source,
+                "opacity_source": opacity_source,
             },
         });
         StagedShader {
@@ -1207,6 +1223,10 @@ impl ShaderTable {
         // +0xC0 primary_animation_period, +0xC4 primary_animation_direction, +0xD0 primary_noise_map_scale,
         // +0xD4 primary_noise_map, +0x108 secondary_animation_period, +0x10C secondary_animation_direction,
         // +0x118 secondary_noise_map_scale, +0x11C secondary_noise_map.
+        let clean_f = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let intensity_src = root.u16(0x2A);
+        let offset_amount = clean_f(root.f32(0x48));
+        let offset_exponent = clean_f(root.f32(0x4C));
         let perp_b = clamp01(root.f32(0x60), 1.0);
         let perp_t = clean_vec3(root.vec3(0x64), [1.0, 1.0, 1.0]);
         let para_b = clamp01(root.f32(0x70), 1.0);
@@ -1235,6 +1255,9 @@ impl ShaderTable {
             "self_illum": {},
             "specular": { "flags": 0, "brightness": 0.0 },
             "tag": {
+                "intensity_source": intensity_src,
+                "offset_amount": offset_amount,
+                "offset_exponent": offset_exponent,
                 "perpendicular_brightness": perp_b,
                 "perpendicular_tint_color": perp_t,
                 "parallel_brightness": para_b,
@@ -1289,5 +1312,30 @@ mod tests {
     #[test]
     fn clean_vec3_sanitizes_non_finite_values() {
         assert_eq!(clean_vec3([f32::NAN, 0.5, f32::INFINITY], [1.0, 1.0, 1.0]), [1.0, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn h1_smet_and_spla_field_bounds_and_offsets() {
+        let mut buf = vec![0u8; 0x140];
+        let w_u16 = |b: &mut [u8], o: usize, v: u16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let w_f32 = |b: &mut [u8], o: usize, v: f32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        w_u16(&mut buf, 0x28, 4);
+        w_u16(&mut buf, 0x2A, 2);
+        w_f32(&mut buf, 0x48, 0.05);
+        w_f32(&mut buf, 0x4C, 2.5);
+        w_f32(&mut buf, 0x60, 0.9);
+        w_f32(&mut buf, 0xB8, 0.75);
+        w_f32(&mut buf, 0xBC, 0.25);
+        w_u16(&mut buf, 0xC0, 3);
+        let s = Struct { data: &buf, base_va: 0, base_offset: 0, at: 0 };
+        assert_eq!(s.u16(0x28), 4);
+        assert_eq!(s.u16(0x2A), 2);
+        let clean_f = |v: f32| if v.is_finite() { v } else { 0.0 };
+        assert!((clean_f(s.f32(0x48)) - 0.05).abs() < 1e-6);
+        assert!((clean_f(s.f32(0x4C)) - 2.5).abs() < 1e-6);
+        assert!((clamp01(s.f32(0x60), 1.0) - 0.9).abs() < 1e-6);
+        assert!((s.f32(0xB8) - 0.75).abs() < 1e-6);
+        assert!((s.f32(0xBC) - 0.25).abs() < 1e-6);
+        assert_eq!(s.u16(0xC0), 3);
     }
 }
