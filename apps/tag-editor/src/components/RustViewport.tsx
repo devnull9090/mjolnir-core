@@ -16,6 +16,8 @@ type Props = {
   renderNonce: number;
   cameraMode?: ViewportCameraMode;
   gizmoEnabled?: boolean;
+  placeMode?: boolean;
+  onPlaceClick?: (hit: RayHit) => void;
   onPick?: (target: PickTarget, mods: { shiftKey: boolean; altKey: boolean }) => void;
   onGizmoTransform?: (res: GizmoTransformResult, phase: "drag" | "end") => void;
   onRayHit?: (hit: RayHit | null) => void;
@@ -34,6 +36,8 @@ export function RustViewport({
   renderNonce,
   cameraMode = "orbit",
   gizmoEnabled = false,
+  placeMode = false,
+  onPlaceClick,
   onPick,
   onGizmoTransform,
   onRayHit,
@@ -298,6 +302,13 @@ export function RustViewport({
 
     if (!d.moved && d.button === 0) {
       const { px, py, w, h } = localCoords(e.clientX, e.clientY);
+      if (placeMode && !d.shiftKey && onPlaceClick) {
+        void api.viewportRaycastScreen(viewportId, px, py, w, h, false).then((hit) => {
+          if (hit) onPlaceClick(hit);
+          scheduleRender();
+        });
+        return;
+      }
       if (d.shiftKey && onRayHit) {
         void api.viewportRaycastScreen(viewportId, px, py, w, h, false).then((hit) => {
           onRayHit(hit);

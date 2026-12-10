@@ -24,6 +24,7 @@ import { ContextMenuHost } from "./components/ContextMenu";
 import { NewTagDialog } from "./components/NewTagDialog";
 import { TsvPasteDialog } from "./components/TsvPasteDialog";
 import { DiffDialog } from "./components/DiffDialog";
+import { BatchEditDialog } from "./components/BatchEditDialog";
 import { RefTreeDialog } from "./components/RefTreeDialog";
 import { TagHeader } from "./components/TagChrome";
 import { MODEL_GROUPS, activeViewMode } from "./stores/editor-store";
@@ -82,6 +83,7 @@ function Editor() {
       <NewTagDialog />
       <TsvPasteDialog />
       <DiffDialog />
+      <BatchEditDialog />
       <RefTreeDialog />
       <ContextMenuHost />
       <TagTree />

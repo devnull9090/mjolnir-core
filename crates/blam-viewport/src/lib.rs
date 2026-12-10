@@ -21,8 +21,8 @@ pub use scene::{
     basis_from_forward_up, compute_tangents, placement_matrix, unit_box_mesh, AtmosphereSettings,
     DrawCall, LayerVisibility, LineVertex, LiveEntityDesc, MeshData, MeshInstance, MeshSubmesh,
     MeshVertex, NavmeshOverlay, PbrMaterial, PickTarget, PlacementItem, RayVisual, RenderMode,
-    Scene, SpawnItem, TextureData, INST_FLAG_ALPHA_MASK, INST_FLAG_FLAT, INST_FLAG_SKINNED,
-    INST_FLAG_TEXTURED, INST_FLAG_UNLIT, PICK_NONE, PICK_WORLD_MIN,
+    Scene, SpawnItem, TextureData, TriggerVolumeItem, INST_FLAG_ALPHA_MASK, INST_FLAG_FLAT,
+    INST_FLAG_SKINNED, INST_FLAG_TEXTURED, INST_FLAG_UNLIT, PICK_NONE, PICK_WORLD_MIN,
 };
 
 use std::path::Path;

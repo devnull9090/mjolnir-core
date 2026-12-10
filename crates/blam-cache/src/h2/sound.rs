@@ -656,3 +656,108 @@ mod tests {
         assert!((linear(-6.0) - 0.501).abs() < 1e-3);
     }
 }
+
+#[derive(Debug, Clone)]
+pub struct SoundPreview {
+    pub codec: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Decode a Halo 2 `snd!` tag's first permutation into an in-memory playable WAV or Ogg Opus stream.
+pub fn decode_preview(cache: &Cache, tag: &Tag<'_>) -> Result<SoundPreview, Error> {
+    let dats = cache.map.path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let root = tag.root;
+    let (flags, class) = (root.u16(0x00), root.u8(0x02) as usize);
+    let gestalt = tag
+        .file
+        .tags
+        .iter()
+        .find(|e| e.group == UGH && e.address.is_some())
+        .and_then(|e| cache.tag(tag.file, e.datum))
+        .ok_or_else(|| Error::Format("no sound gestalt (ugh!) in cache".into()))?;
+    let g = gestalt.root;
+    let codec = g
+        .block(0x00, 3)
+        .get(root.u8(0x03) as i8 as usize)
+        .ok_or_else(|| Error::Format("missing codec entry".into()))?;
+    let rate = [22050, 44100, 32000, 48000]
+        .get(codec.u8(0) as usize)
+        .copied()
+        .unwrap_or(22050);
+    let channels: u16 = match codec.u8(1) {
+        0 => 1,
+        1 => 2,
+        n => return Err(Error::Unsupported(format!("unsupported sound encoding {n}"))),
+    };
+    let compression = codec.u8(2);
+    let dat_name = if flags & REMASTERED_ONLY != 0 {
+        "sounds_remastered.dat"
+    } else if MULTILINGUAL.contains(&class) {
+        "sounds_en.dat"
+    } else {
+        "sounds_neutral.dat"
+    };
+    let dat_path = dats.join(dat_name);
+    let mut f = File::open(&dat_path).map_err(|e| Error::Io(dat_path.clone(), e))?;
+    let chunks = g
+        .block(0x60, 8)
+        .get(0)
+        .map(|l| l.block(0x00, 0x10))
+        .ok_or_else(|| Error::Format("no sound chunk table".into()))?;
+    let ranges = g.block(0x28, 0x0C);
+    let perms = g.block(0x30, 0x10);
+    let first = root.i16(0x08).max(0) as usize;
+    let range = ranges
+        .get(first)
+        .ok_or_else(|| Error::Format("sound has no pitch ranges".into()))?;
+    let p0 = range.i16(0x08).max(0) as usize;
+    let language = perms
+        .get(p0)
+        .and_then(|perm| perm.block(0x08, 8).get(0))
+        .ok_or_else(|| Error::Format("sound permutation has no language entry".into()))?;
+    let (c0, n) = (
+        language.i16(0x04).max(0) as usize,
+        language.i16(0x06).max(0) as usize,
+    );
+    let mut packets = Vec::new();
+    let mut pcm = Vec::new();
+    for q in c0..c0 + n {
+        let Some(chunk) = chunks.get(q) else { continue };
+        let offset = u64::try_from(chunk.u32(0) as i32)
+            .map_err(|_| Error::Format("negative sound chunk offset".into()))?;
+        let size = (chunk.u32(4) & 0x00FF_FFFF) as usize;
+        f.seek(SeekFrom::Start(offset))
+            .map_err(|e| Error::Io(dat_path.clone(), e))?;
+        let mut data = vec![0u8; size];
+        f.read_exact(&mut data)
+            .map_err(|e| Error::Io(dat_path.clone(), e))?;
+        match compression {
+            5 => {
+                let p = opus_packets(&data)
+                    .ok_or_else(|| Error::Format("corrupt Opus packet chain".into()))?;
+                packets.extend(p);
+            }
+            1 => pcm.extend(xbox_adpcm(&data, channels as usize)),
+            3 => pcm.extend(data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]))),
+            0 => pcm.extend(data.chunks_exact(2).map(|b| i16::from_be_bytes([b[0], b[1]]))),
+            c => return Err(Error::Unsupported(format!("compression {c} not decodable"))),
+        }
+    }
+    let (codec_name, sample_rate, mime, bytes) = match compression {
+        5 => ("Opus", 48_000, "audio/ogg", ogg_opus(&packets, channels as u8, 0x4D4A_4F4C)),
+        1 => ("Xbox ADPCM", rate, "audio/wav", wav(&pcm, rate, channels)),
+        3 => ("PCM LE", rate, "audio/wav", wav(&pcm, rate, channels)),
+        0 => ("PCM BE", rate, "audio/wav", wav(&pcm, rate, channels)),
+        c => return Err(Error::Unsupported(format!("compression {c} not decodable"))),
+    };
+    Ok(SoundPreview {
+        codec: codec_name.to_string(),
+        sample_rate,
+        channels,
+        mime: mime.to_string(),
+        bytes,
+    })
+}

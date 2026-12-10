@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
+import { api } from "../lib/api";
 import {
   MODEL_GROUPS,
   activeViewMode,
@@ -366,6 +367,8 @@ export function TagHeader() {
   const expert = useEditor((s) => s.expert);
   const setExpert = useEditor((s) => s.setExpert);
   const openDiffEdits = useEditor((s) => s.openDiffEdits);
+  const openDiff = useEditor((s) => s.openDiff);
+  const tags = useEditor((s) => s.tags);
   const openRefTree = useEditor((s) => s.openRefTree);
   const selectedTag = useEditor((s) => s.selectedTag);
 
@@ -475,6 +478,22 @@ export function TagHeader() {
             className="ml-2 border border-border-subtle px-2 py-0.5 font-mono text-[11px] text-text-secondary hover:bg-surface-hover disabled:opacity-40"
           >
             diff
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              if (selectedTag === null) return;
+              const sibling =
+                tags.find((t) => t.group === tag.group && t.index !== selectedTag) ??
+                (await api.listTags(tag.group)).find(
+                  (t) => t.index !== selectedTag,
+                );
+              if (sibling) void openDiff(selectedTag, sibling.index);
+            }}
+            title="Compare this tag side-by-side with any other tag in its group"
+            className="ml-1 border border-border-subtle px-2 py-0.5 font-mono text-[11px] text-text-secondary hover:bg-surface-hover"
+          >
+            compare…
           </button>
           <button
             type="button"

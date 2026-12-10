@@ -2,11 +2,12 @@ import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import {
   api,
-  type CacheMapSummary,
   type LevelJsonSummary,
+  type RadiosityPreviewReport,
   type RadiosityResultView,
 } from "../lib/api";
 import { RustViewport } from "./RustViewport";
+import { CacheMapBrowser } from "./CacheMapBrowser";
 
 type SubTab = "level_json" | "radiosity" | "cache_map";
 
@@ -35,11 +36,9 @@ export function LevelStudio({ initialSubTab = "level_json" }: { initialSubTab?: 
   const [radBusy, setRadBusy] = useState(false);
   const [radRes, setRadRes] = useState<RadiosityResultView | null>(null);
   const [radErr, setRadErr] = useState<string | null>(null);
-
-  // `blam-cache` `.map` state
-  const [mapSummary, setMapSummary] = useState<CacheMapSummary | null>(null);
-  const [mapFilter, setMapFilter] = useState("");
-  const [mapErr, setMapErr] = useState<string | null>(null);
+  const [radChannel, setRadChannel] = useState<"total" | "sun" | "ambient" | "potential">("total");
+  const [rad3dRep, setRad3dRep] = useState<RadiosityPreviewReport | null>(null);
+  const [rad3dNonce, setRad3dNonce] = useState(0);
 
   useEffect(() => {
     void api.radiosityCheckGpu().then(setGpuName).catch(() => setGpuName("CPU fallback"));
@@ -103,6 +102,14 @@ export function LevelStudio({ initialSubTab = "level_json" }: { initialSubTab?: 
     try {
       const res = await api.radiositySolve(stagingDir, sceneFile, scale, useGpu);
       setRadRes(res);
+      setRadChannel("total");
+      try {
+        const rep = await api.viewportOpenRadiosityPreview("radiosity-3d", "total");
+        setRad3dRep(rep);
+        setRad3dNonce((n) => n + 1);
+      } catch {
+        // Preview optional if empty
+      }
     } catch (e) {
       setRadErr(String(e));
     } finally {
@@ -110,18 +117,40 @@ export function LevelStudio({ initialSubTab = "level_json" }: { initialSubTab?: 
     }
   }
 
-  async function onOpenMap() {
-    const picked = await openDialog({
-      title: "Inspect classic Halo .map cache",
-      filters: [{ name: "Halo Map Cache", extensions: ["map"] }],
-    });
-    if (!picked || Array.isArray(picked)) return;
-    setMapErr(null);
+  async function onSwitchRadChannel(ch: "total" | "sun" | "ambient" | "potential") {
+    setRadChannel(ch);
+    setRadErr(null);
     try {
-      const sum = await api.cacheInspectMap(picked);
-      setMapSummary(sum);
+      const rep = await api.viewportOpenRadiosityPreview("radiosity-3d", ch);
+      setRad3dRep(rep);
+      setRad3dNonce((n) => n + 1);
     } catch (e) {
-      setMapErr(String(e));
+      setRadErr(String(e));
+    }
+  }
+
+  async function onPreviewStagingIn3d() {
+    if (!stagingDir.trim()) return;
+    setRadErr(null);
+    try {
+      const rep = await api.radiosityPreviewStaging("radiosity-3d", stagingDir);
+      setRad3dRep(rep);
+      setRad3dNonce((n) => n + 1);
+    } catch (e) {
+      setRadErr(String(e));
+    }
+  }
+
+  async function onOpenStagedInRadiosity(dir: string) {
+    setStagingDir(dir);
+    setSub("radiosity");
+    setRadErr(null);
+    try {
+      const rep = await api.radiosityPreviewStaging("radiosity-3d", dir);
+      setRad3dRep(rep);
+      setRad3dNonce((n) => n + 1);
+    } catch (e) {
+      setRadErr(String(e));
     }
   }
 
@@ -207,18 +236,18 @@ export function LevelStudio({ initialSubTab = "level_json" }: { initialSubTab?: 
       )}
 
       {sub === "radiosity" && (
-        <div className="min-h-0 flex-1 overflow-y-auto p-6 font-mono text-xs">
-          <div className="max-w-3xl space-y-4">
+        <div className="grid min-h-0 flex-1 grid-cols-1 font-mono text-xs lg:grid-cols-5">
+          <div className="min-h-0 space-y-4 overflow-y-auto p-5 lg:col-span-2">
             <p className="text-text-secondary">
-              Solve Halo CE lightmaps using <code className="text-mjolnir-gold">blam-radiosity</code>.{" "}
-              Detected GPU adapter: <span className="text-accent-blue">{gpuName}</span>
+              Solve &amp; inspect lightmaps using <code className="text-mjolnir-gold">blam-radiosity</code>.{" "}
+              GPU: <span className="text-accent-blue">{gpuName}</span>
             </p>
             <div className="grid gap-3">
               <div className="flex gap-2">
                 <input
                   value={stagingDir}
                   onChange={(e) => setStagingDir(e.target.value)}
-                  placeholder="Lightmap staging directory…"
+                  placeholder="Lightmap / map staging directory…"
                   className="flex-1 border border-border-subtle bg-surface-card px-2 py-1.5 text-text-primary outline-none focus:border-mjolnir-gold"
                 />
                 <button
@@ -233,7 +262,7 @@ export function LevelStudio({ initialSubTab = "level_json" }: { initialSubTab?: 
                 <input
                   value={sceneFile}
                   onChange={(e) => setSceneFile(e.target.value)}
-                  placeholder="Scene geometry path…"
+                  placeholder="Scene glTF path (optional for Staging Preview)…"
                   className="flex-1 border border-border-subtle bg-surface-card px-2 py-1.5 text-text-primary outline-none focus:border-mjolnir-gold"
                 />
                 <button
@@ -244,46 +273,79 @@ export function LevelStudio({ initialSubTab = "level_json" }: { initialSubTab?: 
                   browse…
                 </button>
               </div>
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="flex items-center gap-2 text-text-secondary">
-                  <span>Scale (1-4):</span>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-1.5 text-text-secondary">
+                  <span>Scale:</span>
                   <input
                     type="number"
                     min={1}
                     max={4}
                     value={scale}
                     onChange={(e) => setScale(Number(e.target.value))}
-                    className="w-16 border border-border-subtle bg-surface-card px-2 py-1 text-text-primary outline-none focus:border-mjolnir-gold"
+                    className="w-14 border border-border-subtle bg-surface-card px-2 py-1 text-text-primary outline-none focus:border-mjolnir-gold"
                   />
                 </label>
-                <label className="flex items-center gap-2 text-text-secondary">
+                <label className="flex items-center gap-1.5 text-text-secondary">
                   <input
                     type="checkbox"
                     checked={useGpu}
                     onChange={(e) => setUseGpu(e.target.checked)}
                     className="accent-mjolnir-gold"
                   />
-                  Use WebGPU Compute Hemicube Solver
+                  WebGPU Solver
                 </label>
-                <button
-                  type="button"
-                  disabled={radBusy || !stagingDir || !sceneFile}
-                  onClick={() => void onRunRadiosity()}
-                  className="ml-auto border border-mjolnir-gold/60 bg-mjolnir-gold/10 px-4 py-1.5 text-mjolnir-gold hover:bg-mjolnir-gold/20 disabled:opacity-40"
-                >
-                  {radBusy ? "baking…" : "bake lightmaps"}
-                </button>
+                <div className="ml-auto flex gap-2">
+                  <button
+                    type="button"
+                    disabled={!stagingDir.trim()}
+                    onClick={() => void onPreviewStagingIn3d()}
+                    className="border border-border-subtle px-3 py-1.5 text-text-secondary hover:border-mjolnir-gold hover:text-mjolnir-gold disabled:opacity-40"
+                  >
+                    preview staged 3D
+                  </button>
+                  <button
+                    type="button"
+                    disabled={radBusy || !stagingDir || !sceneFile}
+                    onClick={() => void onRunRadiosity()}
+                    className="border border-mjolnir-gold/60 bg-mjolnir-gold/10 px-3 py-1.5 text-mjolnir-gold hover:bg-mjolnir-gold/20 disabled:opacity-40"
+                  >
+                    {radBusy ? "baking…" : "bake lightmaps"}
+                  </button>
+                </div>
               </div>
             </div>
             {radErr && <p className="text-accent-red">{radErr}</p>}
             {radRes && (
-              <div className="space-y-3 border border-border-subtle bg-surface-secondary/50 p-4">
+              <div className="space-y-3 border border-border-subtle bg-surface-secondary/50 p-3">
                 <p className="text-accent-green">
                   Solved via {radRes.backend}: {radRes.elements.toLocaleString()} elements ·{" "}
-                  {radRes.vertices.toLocaleString()} vertices · {radRes.steps} bounces · residual{" "}
-                  {radRes.residual.toFixed(5)} · {radRes.pages} lightmap pages
+                  {radRes.vertices.toLocaleString()} verts · {radRes.steps} bounces · residual{" "}
+                  {radRes.residual.toFixed(5)} · {radRes.pages} pages
                 </p>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ["total", "Full Lightmap"],
+                      ["sun", "Sun Visibility"],
+                      ["ambient", "Ambient + Bounce"],
+                      ["potential", "Sun Potential"],
+                    ] as const
+                  ).map(([ch, label]) => (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => void onSwitchRadChannel(ch)}
+                      className={`border px-2 py-0.5 text-[11px] ${
+                        radChannel === ch
+                          ? "border-mjolnir-gold bg-mjolnir-gold/15 text-mjolnir-gold"
+                          : "border-border-subtle text-text-secondary hover:bg-surface-hover"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
                   {radRes.page_previews.map((src, i) => (
                     <img
                       key={i}
@@ -296,52 +358,30 @@ export function LevelStudio({ initialSubTab = "level_json" }: { initialSubTab?: 
               </div>
             )}
           </div>
+          <div className="flex min-h-0 flex-col border-l border-border-subtle lg:col-span-3">
+            <div className="flex items-center justify-between border-b border-border-subtle px-3 py-1.5 text-[11px] text-text-dim">
+              <span>3D Lightmap Preview</span>
+              {rad3dRep && (
+                <span className="text-mjolnir-gold">
+                  {rad3dRep.channel} · {rad3dRep.triangles.toLocaleString()} tris · {rad3dRep.pages} pages
+                </span>
+              )}
+            </div>
+            <div className="min-h-0 flex-1">
+              {rad3dNonce > 0 ? (
+                <RustViewport viewportId="radiosity-3d" renderNonce={rad3dNonce} />
+              ) : (
+                <div className="flex h-full items-center justify-center px-6 text-center text-text-dim">
+                  Run a lightmap bake or click "preview staged 3D" on a staged directory to inspect baked lighting in 3D.
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
       {sub === "cache_map" && (
-        <div className="flex min-h-0 flex-1 flex-col p-6 font-mono text-xs">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => void onOpenMap()}
-              className="border border-mjolnir-gold/60 bg-mjolnir-gold/10 px-3 py-1.5 text-mjolnir-gold hover:bg-mjolnir-gold/20"
-            >
-              open classic .map cache…
-            </button>
-            {mapSummary && (
-              <input
-                value={mapFilter}
-                onChange={(e) => setMapFilter(e.target.value)}
-                placeholder="Filter tags…"
-                className="ml-auto w-64 border border-border-subtle bg-surface-card px-2 py-1 text-text-primary outline-none focus:border-mjolnir-gold"
-              />
-            )}
-          </div>
-          {mapErr && <p className="mt-3 text-accent-red">{mapErr}</p>}
-          {mapSummary && (
-            <div className="mt-4 flex min-h-0 flex-1 flex-col gap-3">
-              <div className="border border-border-subtle bg-surface-secondary/50 p-3 text-text-secondary">
-                <p className="text-mjolnir-gold">
-                  {mapSummary.title} ({mapSummary.build}) — {mapSummary.scenario_name || mapSummary.path}
-                </p>
-                <p className="mt-1 text-text-dim">
-                  game slug: {mapSummary.game} · tags: {mapSummary.tag_count.toLocaleString()}
-                  {mapSummary.stager ? ` · stager: ${mapSummary.stager}` : ""}
-                </p>
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto border border-border-subtle p-3">
-                {mapSummary.sample_tags
-                  .filter((t) => !mapFilter || t.toLowerCase().includes(mapFilter.toLowerCase()))
-                  .map((t, i) => (
-                    <div key={i} className="border-b border-border-subtle/40 py-1 text-text-secondary">
-                      {t}
-                    </div>
-                  ))}
-              </div>
-            </div>
-          )}
-        </div>
+        <CacheMapBrowser onOpenStagedInRadiosity={(dir) => void onOpenStagedInRadiosity(dir)} />
       )}
     </div>
   );

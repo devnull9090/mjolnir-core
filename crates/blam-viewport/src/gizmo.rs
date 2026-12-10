@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 pub enum GizmoMode {
     Translate,
     Rotate,
+    Scale,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +36,7 @@ pub struct GizmoDrag {
     pub mode: GizmoMode,
     pub start_pos: Vec3,
     pub start_rot: Quat,
+    pub start_extents: Vec3,
     pub start_hit: Vec3,
     pub start_angle: f32,
 }
@@ -45,6 +47,7 @@ pub struct GizmoState {
     pub visible: bool,
     pub position: Vec3,
     pub rotation: Quat,
+    pub extents: Vec3,
     pub hovered: Option<GizmoAxis>,
     pub drag: Option<GizmoDrag>,
     /// Lock rotation to Z only (e.g. AI squad spawn points).
@@ -58,6 +61,7 @@ impl Default for GizmoState {
             visible: false,
             position: Vec3::ZERO,
             rotation: Quat::IDENTITY,
+            extents: Vec3::ONE,
             hovered: None,
             drag: None,
             yaw_only: false,
@@ -90,6 +94,7 @@ impl GizmoState {
             mode: self.mode,
             start_pos: self.position,
             start_rot: self.rotation,
+            start_extents: self.extents,
             start_hit,
             start_angle,
         });
@@ -120,6 +125,17 @@ impl GizmoState {
                 let delta_angle = angle - drag.start_angle;
                 let dq = Quat::from_axis_angle(axis_dir, delta_angle);
                 self.rotation = dq.mul(drag.start_rot).normalized();
+            }
+            GizmoMode::Scale => {
+                let hit = closest_point_on_axis(drag.start_pos, axis_dir, ray_o, ray_d)?;
+                let signed = (hit - drag.start_hit).dot(axis_dir);
+                let mut e = drag.start_extents;
+                match drag.axis {
+                    GizmoAxis::X => e.x = (drag.start_extents.x + signed).max(0.1),
+                    GizmoAxis::Y => e.y = (drag.start_extents.y + signed).max(0.1),
+                    GizmoAxis::Z => e.z = (drag.start_extents.z + signed).max(0.1),
+                }
+                self.extents = e;
             }
         }
         Some((self.position, self.rotation))
@@ -166,4 +182,30 @@ pub fn plane_angle(center: Vec3, normal: Vec3, ray_o: Vec3, ray_d: Vec3) -> Opti
     let u = n.cross(ref_a).normalized();
     let v = n.cross(u).normalized();
     Some(p.dot(v).atan2(p.dot(u)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scale_mode_updates_extents_and_clamps_minimum() {
+        let cam = Camera::default();
+        let mut g = GizmoState {
+            mode: GizmoMode::Scale,
+            visible: true,
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            extents: Vec3::new(2.0, 3.0, 4.0),
+            hovered: None,
+            drag: None,
+            yaw_only: false,
+        };
+        g.begin_drag(GizmoAxis::Z, &cam, 400.0, 240.0, 800.0, 480.0);
+        assert!(g.drag.is_some());
+        let res = g.update_drag(&cam, 400.0, 140.0, 800.0, 480.0);
+        assert!(res.is_some());
+        assert!(g.extents.z >= 0.1);
+        assert_eq!((g.extents.x, g.extents.y), (2.0, 3.0));
+    }
 }
