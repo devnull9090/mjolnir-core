@@ -325,3 +325,47 @@ pub fn live_player_pose(
         .cloned()
         .ok_or_else(|| "no player found".into())
 }
+
+#[tauri::command]
+pub fn live_teleport_player(
+    player_index: Option<usize>,
+    position: [f32; 3],
+) -> Result<String, String> {
+    world::validate_position(position).map_err(|e| e.to_string())?;
+    let process = Process::attach().map_err(|e| e.to_string())?;
+    let gs = GameState::attach(&process).map_err(|e| e.to_string())?;
+    let pls = world::players(&process, &gs).map_err(|e| e.to_string())?;
+    let objs = world::objects(&process, &gs).map_err(|e| e.to_string())?;
+    let p_idx = player_index.unwrap_or(0);
+    let player = pls
+        .get(p_idx)
+        .or_else(|| pls.first())
+        .ok_or("no active player in mission")?;
+    let unit_handle = player.unit.ok_or("player has no spawned biped")?;
+    let unit = objs
+        .iter()
+        .find(|o| o.handle == unit_handle)
+        .ok_or("player unit object datum not found")?;
+    world::set_object_position(&process, unit.datum, position, true).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "Teleported player {} to ({:.2}, {:.2}, {:.2})",
+        player.index, position[0], position[1], position[2]
+    ))
+}
+
+#[tauri::command]
+pub fn live_move_object(object_handle: u32, position: [f32; 3]) -> Result<String, String> {
+    world::validate_position(position).map_err(|e| e.to_string())?;
+    let process = Process::attach().map_err(|e| e.to_string())?;
+    let gs = GameState::attach(&process).map_err(|e| e.to_string())?;
+    let objs = world::objects(&process, &gs).map_err(|e| e.to_string())?;
+    let obj = objs
+        .iter()
+        .find(|o| o.handle == object_handle)
+        .ok_or_else(|| format!("live object {object_handle:#x} not found"))?;
+    world::set_object_position(&process, obj.datum, position, true).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "Moved object {object_handle:#x} to ({:.2}, {:.2}, {:.2})",
+        position[0], position[1], position[2]
+    ))
+}

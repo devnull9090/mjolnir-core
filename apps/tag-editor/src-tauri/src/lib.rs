@@ -13,6 +13,7 @@ use serde::Serialize;
 use tauri::{Manager, State};
 
 pub mod bnk;
+pub mod cache_browser;
 pub mod catalog;
 pub mod census;
 pub mod changelog;
@@ -3891,6 +3892,37 @@ fn read_scripts(index: usize, state: State<'_, AppState>) -> Result<scripts::Scr
     })
 }
 
+/// Engine scripting vocabulary (functions, return types, parameter types, value
+/// types) for the interactive HSC editor.
+#[tauri::command]
+fn script_vocabulary() -> Result<scripts::ScriptVocabulary, String> {
+    scripts::vocabulary()
+}
+
+/// Inspect the compiled HSC expression datum array of a scenario tag.
+#[tauri::command]
+fn script_datums(
+    index: usize,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<scripts::DatumNode>, String> {
+    let key = tag_key(&state, index)?;
+    let pending = pending_for(&state, &key)?;
+    let script = script_for(&state, &key)?;
+    with_catalog(&state, |c| {
+        let file = patched_with_script(c, index, &pending, script.as_deref())?;
+        let entry = c.entry(index).ok_or("tag index out of range")?;
+        if entry.group != "scenario" {
+            return Err(format!("{} tags carry no script", entry.group));
+        }
+        let tag = blam_tag::TagFile::parse(&file, Some(file.len()))
+            .map_err(|e| e.to_string())?;
+        let layout = tag.layout().map_err(|e| e.to_string())?;
+        let block = tag.read_data(&layout).map_err(|e| e.to_string())?;
+        scripts::inspect_datums(&layout, &block, &file, limit.unwrap_or(2000))
+    })
+}
+
 /// Compile edited script source without changing anything.
 ///
 /// The editor calls this as the user types so diagnostics are live; nothing is
@@ -4123,13 +4155,20 @@ async fn referencing_tags(
 #[derive(Serialize)]
 struct FieldDiffView {
     path: String,
+    patch_path: String,
     a: Option<String>,
     b: Option<String>,
+    a_edit: Option<String>,
+    b_edit: Option<String>,
+    numeric: bool,
 }
 
 /// Two tags compared field by field.
 #[derive(Serialize)]
 struct DiffView {
+    group: Option<String>,
+    a_index: Option<usize>,
+    b_index: Option<usize>,
     a: String,
     b: String,
     /// Fields both sides decode to, with values.
@@ -4140,25 +4179,160 @@ struct DiffView {
     error: Option<String>,
 }
 
+/// Format a decoded scalar into a canonical string accepted by `set_field` /
+/// `blam_tag::value::parse`.
+pub fn scalar_edit_string(scalar: &blam_tag::Scalar) -> Option<String> {
+    use blam_tag::Scalar;
+    match scalar {
+        Scalar::Int(v) => Some(v.to_string()),
+        Scalar::Real(_) | Scalar::Reals(_) | Scalar::Ints(_) | Scalar::Color(_) => {
+            Some(scalar.display())
+        }
+        Scalar::Enum { raw, .. } => Some(raw.to_string()),
+        Scalar::Flags { raw, .. } => Some(format!("0x{raw:x}")),
+        Scalar::BlockIndex(i) => Some(if *i < 0 { "none".into() } else { i.to_string() }),
+        Scalar::Text(s) => Some(s.clone()),
+        Scalar::Reference { group, path } => {
+            if path.is_empty() && group.is_empty() {
+                Some("none".into())
+            } else {
+                Some(format!("{group}:{path}"))
+            }
+        }
+        Scalar::FourCc(_) | Scalar::Raw(_) | Scalar::Empty => None,
+    }
+}
+
+/// Walk a decoded tag tree and emit `(slash_path, dot_patch_path, type_name,
+/// display_value, edit_value, is_numeric, is_ref)` for every leaf field.
+#[derive(Debug, Clone)]
+pub struct FlatFieldEntry {
+    pub slash_path: String,
+    pub patch_path: String,
+    pub type_name: String,
+    pub display: String,
+    pub edit_value: Option<String>,
+    pub numeric: bool,
+    pub ref_target: Option<(String, String)>,
+}
+
+pub fn flatten_tag_fields(bytes: &[u8], chunk_len: usize, max_elements: usize) -> Option<Vec<FlatFieldEntry>> {
+    use blam_tag::view::{Kind, Node};
+    let tag = blam_tag::TagFile::parse(bytes, Some(chunk_len)).ok()?;
+    let layout = tag.layout().ok()?;
+    let block = tag.read_data(&layout).ok()?;
+    let nodes = blam_tag::view::root_capped(&layout, &block, max_elements);
+    let mut out = Vec::new();
+    fn walk(node: &Node, slash: &str, dot: &str, out: &mut Vec<FlatFieldEntry>) {
+        let s_path = if slash.is_empty() {
+            node.name.clone()
+        } else if node.kind == Kind::Element {
+            format!("{slash}{}", node.name)
+        } else {
+            format!("{slash}/{}", node.name)
+        };
+        let d_path = if dot.is_empty() {
+            node.name.clone()
+        } else if node.kind == Kind::Element {
+            format!("{dot}{}", node.name)
+        } else {
+            format!("{dot}.{}", node.name)
+        };
+        match node.kind {
+            Kind::Field => {
+                let shown = node.value.display();
+                if shown.is_empty() {
+                    return;
+                }
+                let numeric = matches!(
+                    node.value,
+                    blam_tag::Scalar::Int(_) | blam_tag::Scalar::Real(_)
+                );
+                let ref_target = match &node.value {
+                    blam_tag::Scalar::Reference { group, path } if !path.is_empty() => {
+                        Some((group.clone(), path.clone()))
+                    }
+                    _ => None,
+                };
+                out.push(FlatFieldEntry {
+                    slash_path: s_path,
+                    patch_path: d_path,
+                    type_name: node.type_name.clone(),
+                    display: shown,
+                    edit_value: scalar_edit_string(&node.value),
+                    numeric,
+                    ref_target,
+                });
+            }
+            Kind::Block | Kind::Array | Kind::Struct | Kind::Element => {
+                for child in &node.children {
+                    walk(child, &s_path, &d_path, out);
+                }
+            }
+        }
+    }
+    for n in &nodes {
+        walk(n, "", "", &mut out);
+    }
+    Some(out)
+}
+
 /// Elements per block the diff materialises. Past this a block is compared
 /// by count alone, which the view says.
 const DIFF_ELEMENTS: usize = 64;
 
-fn diff_of(a_label: String, a_bytes: &[u8], b_label: String, b_bytes: &[u8]) -> DiffView {
+fn diff_of(
+    group: Option<String>,
+    a_index: Option<usize>,
+    b_index: Option<usize>,
+    a_label: String,
+    a_bytes: &[u8],
+    b_label: String,
+    b_bytes: &[u8],
+) -> DiffView {
     let fa = blam_tag::diff::flatten(a_bytes, a_bytes.len(), DIFF_ELEMENTS);
     let fb = blam_tag::diff::flatten(b_bytes, b_bytes.len(), DIFF_ELEMENTS);
+    let ea: std::collections::HashMap<String, FlatFieldEntry> =
+        flatten_tag_fields(a_bytes, a_bytes.len(), DIFF_ELEMENTS)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.slash_path.clone(), e))
+            .collect();
+    let eb: std::collections::HashMap<String, FlatFieldEntry> =
+        flatten_tag_fields(b_bytes, b_bytes.len(), DIFF_ELEMENTS)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.slash_path.clone(), e))
+            .collect();
     match (fa, fb) {
         (Some(fa), Some(fb)) => {
             let fields: Vec<FieldDiffView> = blam_tag::diff::diff_maps(&fa, &fb)
                 .into_iter()
-                .map(|d| FieldDiffView {
-                    path: d.path,
-                    a: d.before,
-                    b: d.after,
+                .map(|d| {
+                    let meta_a = ea.get(&d.path);
+                    let meta_b = eb.get(&d.path);
+                    let patch_path = meta_a
+                        .or(meta_b)
+                        .map(|m| m.patch_path.clone())
+                        .unwrap_or_else(|| d.path.replace('/', "."));
+                    let numeric = meta_a.is_some_and(|m| m.numeric)
+                        || meta_b.is_some_and(|m| m.numeric);
+                    FieldDiffView {
+                        path: d.path,
+                        patch_path,
+                        a: d.before,
+                        b: d.after,
+                        a_edit: meta_a.and_then(|m| m.edit_value.clone()),
+                        b_edit: meta_b.and_then(|m| m.edit_value.clone()),
+                        numeric,
+                    }
                 })
                 .collect();
             let same = fa.iter().filter(|(k, v)| fb.get(*k) == Some(v)).count();
             DiffView {
+                group,
+                a_index,
+                b_index,
                 a: a_label,
                 b: b_label,
                 fields,
@@ -4167,6 +4341,9 @@ fn diff_of(a_label: String, a_bytes: &[u8], b_label: String, b_bytes: &[u8]) -> 
             }
         }
         (fa, fb) => DiffView {
+            group,
+            a_index,
+            b_index,
             a: a_label,
             b: b_label,
             fields: Vec::new(),
@@ -4198,6 +4375,9 @@ fn diff_tags(a: usize, b: usize, state: State<'_, AppState>) -> Result<DiffView,
         let bytes_a = patched_bytes(c, a, &pending_a)?;
         let bytes_b = patched_bytes(c, b, &pending_b)?;
         Ok(diff_of(
+            Some(key_a.0.clone()),
+            Some(a),
+            Some(b),
             format!("{}.{}", key_a.1, key_a.0),
             &bytes_a,
             format!("{}.{}", key_b.1, key_b.0),
@@ -4217,12 +4397,153 @@ fn diff_edits(index: usize, state: State<'_, AppState>) -> Result<DiffView, Stri
         let shipped = c.read_tag(index)?;
         let edited = patched_with_script(c, index, &pending, script.as_deref())?;
         Ok(diff_of(
+            Some(key.0.clone()),
+            None,
+            Some(index),
             "as shipped".into(),
             &shipped,
             "with this mod's edits".into(),
             &edited,
         ))
     })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchFieldHit {
+    pub tag_index: usize,
+    pub tag_path: String,
+    pub group: String,
+    pub field_path: String,
+    pub value: String,
+    pub edit_value: Option<String>,
+    pub field_kind: String,
+    pub numeric: bool,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct BatchFieldEdit {
+    pub tag_index: usize,
+    pub field_path: String,
+    pub new_value: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchEditFailure {
+    pub tag_index: usize,
+    pub field_path: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchEditReport {
+    pub applied: usize,
+    pub failed: Vec<BatchEditFailure>,
+}
+
+/// Search decoded fields across a tag group (or `*` for every group) using
+/// case-insensitive substring matching on field patch path and optional value.
+pub fn batch_search_in_catalog(
+    c: &Catalog,
+    edits: &BTreeMap<TagKey, Vec<PendingEdit>>,
+    group: &str,
+    field_pattern: &str,
+    value_filter: Option<&str>,
+    limit: usize,
+) -> Vec<BatchFieldHit> {
+    let f_q = field_pattern.trim().to_ascii_lowercase();
+    if f_q.is_empty() {
+        return Vec::new();
+    }
+    let v_q = value_filter
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let cap = limit.clamp(1, 2000);
+    let mut hits = Vec::new();
+
+    let indices: Vec<usize> = if group == "*" || group.is_empty() {
+        (0..c.tags.len()).collect()
+    } else {
+        c.tags_in(group, usize::MAX)
+            .into_iter()
+            .map(|t| t.index)
+            .collect()
+    };
+
+    for idx in indices {
+        if hits.len() >= cap {
+            break;
+        }
+        let Some(entry) = c.entry(idx) else { continue };
+        let key = (entry.group.clone(), entry.short.clone());
+        let pending = edits.get(&key).cloned().unwrap_or_default();
+        let Ok(bytes) = patched_bytes(c, idx, &pending) else { continue };
+        let Some(fields) = flatten_tag_fields(&bytes, bytes.len(), 32) else { continue };
+        for f in fields {
+            if !f.patch_path.to_ascii_lowercase().contains(&f_q) {
+                continue;
+            }
+            if let Some(ref vq) = v_q {
+                if !f.display.to_ascii_lowercase().contains(vq) {
+                    continue;
+                }
+            }
+            hits.push(BatchFieldHit {
+                tag_index: idx,
+                tag_path: entry.short.clone(),
+                group: entry.group.clone(),
+                field_path: f.patch_path,
+                value: f.display,
+                edit_value: f.edit_value,
+                field_kind: f.type_name,
+                numeric: f.numeric,
+            });
+            if hits.len() >= cap {
+                break;
+            }
+        }
+    }
+    hits
+}
+
+#[tauri::command]
+fn batch_search_fields(
+    group: String,
+    field_pattern: String,
+    value_filter: Option<String>,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<BatchFieldHit>, String> {
+    let edits = state.work.lock().map_err(|e| e.to_string())?.edits.clone();
+    with_catalog(&state, |c| {
+        Ok(batch_search_in_catalog(
+            c,
+            &edits,
+            &group,
+            &field_pattern,
+            value_filter.as_deref(),
+            limit.unwrap_or(500),
+        ))
+    })
+}
+
+#[tauri::command]
+fn batch_apply_field_edits(
+    edits: Vec<BatchFieldEdit>,
+    state: State<'_, AppState>,
+) -> Result<BatchEditReport, String> {
+    let mut applied = 0usize;
+    let mut failed = Vec::new();
+    for edit in edits {
+        match set_field_inner(edit.tag_index, edit.field_path.clone(), edit.new_value, &state, true) {
+            Ok(_) => applied += 1,
+            Err(error) => failed.push(BatchEditFailure {
+                tag_index: edit.tag_index,
+                field_path: edit.field_path,
+                error,
+            }),
+        }
+    }
+    Ok(BatchEditReport { applied, failed })
 }
 
 /// One tag in a reference tree.
@@ -4843,8 +5164,8 @@ struct TextureChange {
 }
 
 /// One tag the mod adds, for the project change list.
-#[derive(Serialize)]
-struct NewTagView {
+#[derive(Debug, Clone, Serialize)]
+pub struct NewTagView {
     group: String,
     tag: String,
     /// The shipped tag it was cloned from.
@@ -5123,21 +5444,13 @@ fn save_new_tags(work: &Workbench) -> Result<(), String> {
     p.save_edits_and_new_tags(&work.saved_edits(), &work.saved_new_tags())
 }
 
-/// Add a tag to the mod: a clone of the shipped tag at `from`, under a new
-/// path in the same group, optionally bound to a different Unreal asset.
-///
-/// The clone starts as the donor currently is in the mod — the donor's
-/// pending edits are copied to it — and is opened like any other tag. Its
-/// bytes only exist at bake time; until then it reads as the donor plus the
-/// edits recorded under its own name.
-#[tauri::command]
-fn project_new_tag(
+fn create_new_tag_inner(
     from: usize,
-    path: String,
+    path: &str,
     asset_reference: Option<String>,
-    state: State<'_, AppState>,
+    state: &State<'_, AppState>,
 ) -> Result<NewTagView, String> {
-    let short = blam_pack::newtag::normalize_path(&path)?;
+    let short = blam_pack::newtag::normalize_path(path)?;
     let asset_reference = asset_reference
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
@@ -5185,6 +5498,171 @@ fn project_new_tag(
         asset_reference,
         index: Some(index),
         edits,
+    })
+}
+
+/// Add a tag to the mod: a clone of the shipped tag at `from`, under a new
+/// path in the same group, optionally bound to a different Unreal asset.
+///
+/// The clone starts as the donor currently is in the mod — the donor's
+/// pending edits are copied to it — and is opened like any other tag. Its
+/// bytes only exist at bake time; until then it reads as the donor plus the
+/// edits recorded under its own name.
+#[tauri::command]
+fn project_new_tag(
+    from: usize,
+    path: String,
+    asset_reference: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<NewTagView, String> {
+    create_new_tag_inner(from, &path, asset_reference, &state)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DepSummary {
+    pub index: usize,
+    pub group: String,
+    pub four_cc: String,
+    pub short_path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CloneWithDepsReport {
+    pub root: NewTagView,
+    pub created: Vec<NewTagView>,
+    pub repointed_refs: usize,
+    pub warnings: Vec<String>,
+}
+
+/// Direct tag dependencies referenced from `index`'s decoded body that resolve
+/// inside the current installation.
+#[tauri::command]
+fn tag_direct_dependencies(
+    index: usize,
+    state: State<'_, AppState>,
+) -> Result<Vec<DepSummary>, String> {
+    let key = tag_key(&state, index)?;
+    let pending = pending_for(&state, &key)?;
+    with_catalog(&state, |c| {
+        let refs = body_refs(c, index, &pending)?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for (_cc, _path, hit) in refs {
+            let Some(dep_idx) = hit else { continue };
+            if dep_idx == index || !seen.insert(dep_idx) {
+                continue;
+            }
+            let Some(e) = c.entry(dep_idx) else { continue };
+            let four_cc = c.four_cc_of_group(&e.group).unwrap_or(&e.group).to_string();
+            out.push(DepSummary {
+                index: dep_idx,
+                group: e.group.clone(),
+                four_cc,
+                short_path: e.short.clone(),
+            });
+        }
+        Ok(out)
+    })
+}
+
+/// Build `(group, normalized_old_short) -> new_ref_value` remap and find
+/// `(patch_path, new_ref_value)` edits to repoint references inside `tag_bytes`.
+pub fn collect_repoint_edits(
+    tag_bytes: &[u8],
+    remaps: &std::collections::HashMap<(String, String), (String, String)>,
+) -> Vec<(String, String)> {
+    let Some(fields) = flatten_tag_fields(tag_bytes, tag_bytes.len(), DIFF_ELEMENTS) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for f in fields {
+        let Some((ref ref_group, ref ref_path)) = f.ref_target else { continue };
+        let key = (
+            ref_group.clone(),
+            catalog::normalize_ref_path(ref_path),
+        );
+        if let Some((new_group, new_short)) = remaps.get(&key) {
+            let backslash = new_short.replace('/', "\\");
+            out.push((f.patch_path, format!("{new_group}:{backslash}")));
+        }
+    }
+    out
+}
+
+/// Clone a root tag plus selected direct dependency tags under a suffix, and
+/// repoint internal `tag reference` fields inside the cloned set.
+#[tauri::command]
+fn clone_tag_with_deps(
+    root_index: usize,
+    new_root_path: String,
+    asset_reference: Option<String>,
+    dep_indices: Vec<usize>,
+    suffix: String,
+    state: State<'_, AppState>,
+) -> Result<CloneWithDepsReport, String> {
+    let clean_suffix = suffix
+        .trim()
+        .trim_matches('/')
+        .replace(' ', "_");
+    if !dep_indices.is_empty() && clean_suffix.is_empty() {
+        return Err("provide a non-empty suffix for cloned dependencies".into());
+    }
+
+    let mut remaps: std::collections::HashMap<(String, String), (String, String)> =
+        std::collections::HashMap::new();
+    let mut created = Vec::new();
+    let mut warnings = Vec::new();
+
+    for dep_idx in dep_indices {
+        if dep_idx == root_index {
+            continue;
+        }
+        let (dep_group, dep_short, dep_cc) = with_catalog(&state, |c| {
+            let e = c.entry(dep_idx).ok_or("dependency tag index out of range")?;
+            let cc = c.four_cc_of_group(&e.group).unwrap_or(&e.group).to_string();
+            Ok((e.group.clone(), e.short.clone(), cc))
+        })?;
+        let new_dep_path = format!("{dep_short}{clean_suffix}");
+        match create_new_tag_inner(dep_idx, &new_dep_path, None, &state) {
+            Ok(view) => {
+                let norm_old = catalog::normalize_ref_path(&dep_short);
+                remaps.insert((dep_cc, norm_old.clone()), (dep_group.clone(), view.tag.clone()));
+                remaps.insert((dep_group, norm_old), (view.group.clone(), view.tag.clone()));
+                created.push(view);
+            }
+            Err(e) => warnings.push(format!("{dep_short}: {e}")),
+        }
+    }
+
+    let root = create_new_tag_inner(root_index, &new_root_path, asset_reference, &state)?;
+    let mut targets_to_repoint: Vec<(usize, String, String)> = created
+        .iter()
+        .filter_map(|v| v.index.map(|i| (i, v.group.clone(), v.tag.clone())))
+        .collect();
+    if let Some(root_new_idx) = root.index {
+        targets_to_repoint.push((root_new_idx, root.group.clone(), root.tag.clone()));
+    }
+
+    let mut repointed_refs = 0usize;
+    for (idx, g, s) in targets_to_repoint {
+        let pending = pending_for(&state, &(g, s))?;
+        let edits = with_catalog(&state, |c| {
+            let bytes = patched_bytes(c, idx, &pending)?;
+            Ok(collect_repoint_edits(&bytes, &remaps))
+        })?;
+        for (path, new_val) in edits {
+            match set_field_inner(idx, path.clone(), new_val, &state, true) {
+                Ok(_) => repointed_refs += 1,
+                Err(e) => warnings.push(format!("repoint {path}: {e}")),
+            }
+        }
+    }
+
+    Ok(CloneWithDepsReport {
+        root,
+        created,
+        repointed_refs,
+        warnings,
     })
 }
 
@@ -5957,6 +6435,8 @@ pub fn run() {
         .manage(AppState::default())
         .manage(live::Live::default())
         .manage(viewport::ViewportManager::default())
+        .manage(level_studio::RadiosityPreviewCache::default())
+        .manage(cache_browser::CacheBrowserState::default())
         .invoke_handler(tauri::generate_handler![
             changelog::fetch_changelog,
             detect_install,
@@ -6017,6 +6497,8 @@ pub fn run() {
             read_texture,
             read_texture_thumb,
             read_scripts,
+            script_vocabulary,
+            script_datums,
             decompile_script,
             export_script,
             compile_scripts,
@@ -6036,6 +6518,10 @@ pub fn run() {
             tag_links,
             diff_tags,
             diff_edits,
+            batch_search_fields,
+            batch_apply_field_edits,
+            tag_direct_dependencies,
+            clone_tag_with_deps,
             reference_tree,
             unreferenced_tags,
             list_dir,
@@ -6062,6 +6548,8 @@ pub fn run() {
             live_world::live_push_to_viewport,
             live_world::live_sync_camera,
             live_world::live_player_pose,
+            live_world::live_teleport_player,
+            live_world::live_move_object,
             jmad::model_animations,
             jmad::viewport_load_animation,
             jmad::viewport_set_animation_frame,
@@ -6080,6 +6568,12 @@ pub fn run() {
             level_studio::cache_inspect_map,
             level_studio::radiosity_check_gpu,
             level_studio::radiosity_solve,
+            level_studio::viewport_open_radiosity_preview,
+            level_studio::radiosity_preview_staging,
+            cache_browser::cache_open_map,
+            cache_browser::cache_inspect_h2_tag,
+            cache_browser::cache_preview_h2_3d,
+            cache_browser::cache_stage_h2_map,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -6660,11 +7154,11 @@ mod tests {
         let weapons = c.tags_in("weapon", 3);
         let a = c.read_tag(weapons[0].index).unwrap();
         let b = c.read_tag(weapons[1].index).unwrap();
-        let same = diff_of("a".into(), &a, "a".into(), &a);
+        let same = diff_of(Some("weapon".into()), None, None, "a".into(), &a, "a".into(), &a);
         assert!(same.error.is_none());
         assert!(same.fields.is_empty());
         assert!(same.same > 50);
-        let differ = diff_of("a".into(), &a, "b".into(), &b);
+        let differ = diff_of(Some("weapon".into()), None, None, "a".into(), &a, "b".into(), &b);
         assert!(differ.error.is_none());
         assert!(!differ.fields.is_empty());
 
@@ -7004,6 +7498,36 @@ mod tests {
                 "structure bsps[7].structure lighting_info",
                 "stli:levels\\halo1\\solo\\a30\\landing_zone_p1_mk4",
             )],
+        );
+    }
+
+    #[test]
+    fn scalar_edit_string_formats_patchable_scalars() {
+        use blam_tag::Scalar;
+        assert_eq!(scalar_edit_string(&Scalar::Int(42)).as_deref(), Some("42"));
+        assert_eq!(
+            scalar_edit_string(&Scalar::Enum { raw: 3, option: Some("auto".into()) }).as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            scalar_edit_string(&Scalar::Flags { raw: 0xA, set: vec!["x".into()] }).as_deref(),
+            Some("0xa")
+        );
+        assert_eq!(
+            scalar_edit_string(&Scalar::BlockIndex(-1)).as_deref(),
+            Some("none")
+        );
+        assert_eq!(
+            scalar_edit_string(&Scalar::BlockIndex(5)).as_deref(),
+            Some("5")
+        );
+        assert_eq!(
+            scalar_edit_string(&Scalar::Reference {
+                group: "proj".into(),
+                path: r"objects\weapons\pistol\bullet".into()
+            })
+            .as_deref(),
+            Some(r"proj:objects\weapons\pistol\bullet")
         );
     }
 }

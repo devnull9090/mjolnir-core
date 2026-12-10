@@ -8,7 +8,7 @@ use crate::scene::{
     LineVertex, MeshData, MeshInstance, MeshSubmesh, MeshVertex, PbrMaterial, PickTarget,
     RenderMode, Scene, INST_FLAG_FLAT, INST_FLAG_SKINNED, INST_FLAG_TEXTURED, INST_FLAG_UNLIT,
     INST_FLAG_WIRE_FORCE, PICK_GIZMO_X, PICK_GIZMO_Y, PICK_GIZMO_Z, PICK_NONE,
-    encode_live_pick, encode_placement_pick, encode_spawn_pick,
+    encode_live_pick, encode_placement_pick, encode_spawn_pick, encode_trigger_pick,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1610,8 +1610,19 @@ impl ViewportGpu {
         }
         if scene.layers.trigger_volumes && !scene.trigger_boxes.is_empty() {
             let mut insts = Vec::with_capacity(scene.trigger_boxes.len());
-            for m in &scene.trigger_boxes {
-                insts.push(MeshInstance::new(*m, [0.95, 0.58, 0.14, 0.24], PICK_NONE, INST_FLAG_UNLIT));
+            for tb in &scene.trigger_boxes {
+                let is_sel = matches!(scene.selected, PickTarget::TriggerVolume { index } if index == tb.index);
+                let col = if is_sel {
+                    [1.0, 0.85, 0.25, 0.24]
+                } else {
+                    [0.95, 0.58, 0.14, 0.05]
+                };
+                insts.push(MeshInstance::new(
+                    tb.matrix(),
+                    col,
+                    encode_trigger_pick(tb.index as u32),
+                    INST_FLAG_UNLIT,
+                ));
             }
             let dc = DrawCall { mesh_id: scene.prim_box, instances: insts };
             push_draws(&mut all_instances, &mut batches, &[dc], &self.meshes, true, false, supports_wire, false);
@@ -1671,8 +1682,15 @@ impl ViewportGpu {
             }
         }
         if scene.layers.trigger_volumes {
-            for m in &scene.trigger_boxes {
-                push_wire_box(&mut depth_lines, Vec3::new(-0.5, -0.5, -0.5), Vec3::new(0.5, 0.5, 0.5), Some(*m), [0.98, 0.65, 0.18, 0.92], PICK_NONE);
+            for tb in &scene.trigger_boxes {
+                push_wire_box(
+                    &mut depth_lines,
+                    Vec3::new(-0.5, -0.5, -0.5),
+                    Vec3::new(0.5, 0.5, 0.5),
+                    Some(tb.matrix()),
+                    [0.98, 0.65, 0.18, 0.92],
+                    encode_trigger_pick(tb.index as u32),
+                );
             }
         }
         match &scene.selected {
@@ -1691,6 +1709,18 @@ impl ViewportGpu {
                 if let Some(ent) = scene.live_entities.iter().find(|e| e.index == *index) {
                     let c = Vec3::from_array(ent.position);
                     push_wire_box(&mut xray_lines, c - Vec3::new(0.35, 0.35, 0.05), c + Vec3::new(0.35, 0.35, 0.75), None, [0.25, 0.95, 0.95, 1.0], PICK_NONE);
+                }
+            }
+            PickTarget::TriggerVolume { index } => {
+                if let Some(tb) = scene.trigger_boxes.iter().find(|t| t.index == *index) {
+                    push_wire_box(
+                        &mut xray_lines,
+                        Vec3::new(-0.5, -0.5, -0.5),
+                        Vec3::new(0.5, 0.5, 0.5),
+                        Some(tb.matrix()),
+                        [1.0, 0.9, 0.28, 1.0],
+                        PICK_NONE,
+                    );
                 }
             }
             _ => {}
@@ -1744,6 +1774,23 @@ impl ViewportGpu {
                         gizmo_insts.push(MeshInstance::new(z_aligned_matrix(pos, dir, s), color, pid, INST_FLAG_UNLIT));
                     }
                     gizmo_batches.push((scene.prim_ring, first_ring, 3));
+                }
+                GizmoMode::Scale => {
+                    let first_cyl = gizmo_insts.len() as u32;
+                    for (ax, dir, pid, col) in axes {
+                        let hl = gizmo.hovered == Some(ax) || gizmo.drag.as_ref().is_some_and(|d| d.axis == ax);
+                        let color = if hl { [1.0, 0.88, 0.22, 1.0] } else { col };
+                        gizmo_insts.push(MeshInstance::new(z_aligned_matrix(pos, dir, s * 1.0), color, pid, INST_FLAG_UNLIT));
+                    }
+                    gizmo_batches.push((scene.prim_cylinder, first_cyl, 3));
+
+                    let first_box = gizmo_insts.len() as u32;
+                    for (ax, dir, pid, col) in axes {
+                        let hl = gizmo.hovered == Some(ax) || gizmo.drag.as_ref().is_some_and(|d| d.axis == ax);
+                        let color = if hl { [1.0, 0.88, 0.22, 1.0] } else { col };
+                        gizmo_insts.push(MeshInstance::new(z_aligned_matrix(pos + dir * s, dir, s * 0.2), color, pid, INST_FLAG_UNLIT));
+                    }
+                    gizmo_batches.push((scene.prim_box, first_box, 3));
                 }
             }
         }

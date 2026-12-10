@@ -102,7 +102,7 @@ function ScenarioWorld({
   openReport: ScenarioOpenReport;
 }) {
   const viewportId = "scenario-world";
-  const layout = view.layout;
+  const [curLayout, setCurLayout] = useState(view.layout);
   const exportLevel = useEditor((s) => s.exportLevel);
 
   const [renderMode, setRenderMode] = useState<ViewportRenderMode>("hybrid");
@@ -118,6 +118,20 @@ function ScenarioWorld({
   const [selected, setSelected] = useState<PickTarget>({ kind: "none" });
   const [rayHit, setRayHit] = useState<RayHit | null>(null);
   const [camInfo, setCamInfo] = useState<CameraView | null>(null);
+
+  // Sapien Palette Placement Brush & Transform Clipboard
+  const [paletteDrawer, setPaletteDrawer] = useState(false);
+  const [placing, setPlacing] = useState<{
+    categoryIdx: number;
+    block: string;
+    paletteIdx: number;
+    label: string;
+  } | null>(null);
+  const [alignToNormal, setAlignToNormal] = useState(false);
+  const [copiedTransform, setCopiedTransform] = useState<{
+    position: [number, number, number];
+    rotation: [number, number, number];
+  } | null>(null);
 
   // Navmesh overlay
   const [navStats, setNavStats] = useState<NavmeshStats | null>(null);
@@ -143,8 +157,20 @@ function ScenarioWorld({
   const [liveNote, setLiveNote] = useState<string | null>(null);
 
   // Mutable squads copy for spawn duplication & cell edits
-  const squadsRef = useRef<ScenarioSquad[]>(structuredClone(layout.squads));
+  const squadsRef = useRef<ScenarioSquad[]>(structuredClone(curLayout.squads));
   const [squadsVersion, setSquadsVersion] = useState(0);
+  const [layoutVersion, setLayoutVersion] = useState(0);
+
+  async function refreshWorldScene() {
+    const [fresh] = await Promise.all([
+      api.readScenarioLayout(scenarioIndex),
+      api.viewportOpenScenario(viewportId, scenarioIndex),
+    ]);
+    setCurLayout(fresh.layout);
+    squadsRef.current = structuredClone(fresh.layout.squads);
+    setSquadsVersion((v) => v + 1);
+    setRenderNonce((n) => n + 1);
+  }
 
   // Load cell list once for this scenario
   useEffect(() => {
@@ -301,7 +327,7 @@ function ScenarioWorld({
   function commitGizmoTransform(res: GizmoTransformResult) {
     const tgt = res.target;
     if (tgt.kind === "placement") {
-      const cat = layout.categories[tgt.category];
+      const cat = curLayout.categories[tgt.category];
       const pl = cat?.placements.find((p) => p.element === tgt.element);
       if (!cat || !pl) return;
       pl.position = res.position;
@@ -322,8 +348,216 @@ function ScenarioWorld({
         [`${base}.position`, vec(sp.position)],
         [`${base}.facing (yaw, pitch)`, `(${fmt(sp.facing[0])}, ${fmt(sp.facing[1])})`],
       ]);
+    } else if (tgt.kind === "trigger_volume") {
+      const tv = curLayout.trigger_volumes[tgt.index];
+      if (!tv) return;
+      tv.position = res.position;
+      if (res.extents) tv.extents = res.extents;
+      if (res.forward) tv.forward = res.forward;
+      if (res.up) tv.up = res.up;
+      const base = `trigger volumes[${tgt.index}]`;
+      const edits: [string, string][] = [[`${base}.position`, vec(tv.position)]];
+      if (res.extents) edits.push([`${base}.extents`, vec(res.extents)]);
+      if (res.forward) edits.push([`${base}.forward`, vec(res.forward)]);
+      if (res.up) edits.push([`${base}.up`, vec(res.up)]);
+      void writeBack(edits);
+    }
+    setLayoutVersion((v) => v + 1);
+  }
+
+  async function onPlaceAtHit(hit: RayHit) {
+    if (!placing) return;
+    setSaving(`placing ${placing.label}…`);
+    setRayHit(hit);
+    try {
+      const added = await api.addElement(scenarioIndex, placing.block);
+      const idxMatch = /#(\d+)/.exec(added.after);
+      const catCur = curLayout.categories[placing.categoryIdx];
+      const newElem = idxMatch
+        ? Math.max(0, Number(idxMatch[1]) - 1)
+        : catCur?.placements.length ?? 0;
+      const rot: [number, number, number] = alignToNormal
+        ? [
+            0,
+            -Math.asin(Math.max(-1, Math.min(1, hit.normal[0]))),
+            Math.atan2(hit.normal[1], Math.max(1e-4, hit.normal[2])),
+          ]
+        : [0, 0, 0];
+      const prefix = `${placing.block}[${newElem}]`;
+      const ok = await writeBack([
+        [`${prefix}.type`, String(placing.paletteIdx)],
+        [`${prefix}.object data.position`, vec(hit.position)],
+        [`${prefix}.object data.rotation`, vec(rot)],
+      ]);
+      if (ok) {
+        await refreshWorldScene();
+        setSelected({
+          kind: "placement",
+          category: placing.categoryIdx,
+          element: newElem,
+        });
+        setSaving(`placed ${placing.label}`);
+      }
+    } catch (e) {
+      setSaving(String(e));
     }
   }
+
+  async function onDuplicatePlacement() {
+    if (selected.kind !== "placement") return;
+    const cat = curLayout.categories[selected.category];
+    const pl = cat?.placements.find((p) => p.element === selected.element);
+    if (!cat || !pl) return;
+    setSaving("duplicating placement…");
+    try {
+      await api.duplicateElement(scenarioIndex, cat.block, pl.element);
+      const newElem = pl.element + 1;
+      const offsetPos: [number, number, number] = [
+        pl.position[0] + DUP_STEP,
+        pl.position[1],
+        pl.position[2],
+      ];
+      await writeBack([
+        [`${cat.block}[${newElem}].object data.position`, vec(offsetPos)],
+      ]);
+      await refreshWorldScene();
+      setSelected({ kind: "placement", category: selected.category, element: newElem });
+      setSaving(`duplicated ${cat.block}[${newElem}]`);
+    } catch (e) {
+      setSaving(String(e));
+    }
+  }
+
+  async function onDeleteSelected() {
+    if (selected.kind === "placement") {
+      const cat = curLayout.categories[selected.category];
+      if (!cat) return;
+      setSaving("removing placement…");
+      try {
+        await api.removeElement(scenarioIndex, cat.block, selected.element);
+        afterTagEdit();
+        await refreshWorldScene();
+        setSelected({ kind: "none" });
+        setSaving("removed placement");
+      } catch (e) {
+        setSaving(String(e));
+      }
+    } else if (selected.kind === "spawn") {
+      const sq = squadsRef.current[selected.squad];
+      if (!sq) return;
+      setSaving("removing spawn point…");
+      try {
+        await api.removeElement(
+          scenarioIndex,
+          `squads[${sq.element}].spawn points`,
+          selected.point,
+        );
+        afterTagEdit();
+        await refreshWorldScene();
+        setSelected({ kind: "none" });
+        setSaving("removed spawn point");
+      } catch (e) {
+        setSaving(String(e));
+      }
+    }
+  }
+
+  function onCopyTransform() {
+    if (selected.kind === "placement") {
+      const pl = curLayout.categories[selected.category]?.placements.find(
+        (x) => x.element === selected.element,
+      );
+      if (pl) {
+        setCopiedTransform({ position: [...pl.position], rotation: [...pl.rotation] });
+        setSaving("copied placement transform");
+      }
+    } else if (selected.kind === "spawn") {
+      const sp = squadsRef.current[selected.squad]?.spawn_points.find(
+        (x) => x.element === selected.point,
+      );
+      if (sp) {
+        setCopiedTransform({
+          position: [...sp.position],
+          rotation: [sp.facing[0], sp.facing[1], 0],
+        });
+        setSaving("copied spawn transform");
+      }
+    } else if (selected.kind === "trigger_volume") {
+      const tv = curLayout.trigger_volumes[selected.index];
+      if (tv) {
+        setCopiedTransform({ position: [...tv.position], rotation: [0, 0, 0] });
+        setSaving("copied trigger position");
+      }
+    }
+  }
+
+  async function onPasteTransform() {
+    if (!copiedTransform) return;
+    if (selected.kind !== "placement" && selected.kind !== "spawn") return;
+    const res = await api.viewportGizmo(viewportId, {
+      op: "set_selected_transform",
+      position: copiedTransform.position,
+      rotation: copiedTransform.rotation,
+      scale: null,
+    });
+    if (res) {
+      commitGizmoTransform(res);
+      setRenderNonce((n) => n + 1);
+      setSaving("pasted transform");
+    }
+  }
+
+  async function onTeleportPlayer(pos: [number, number, number]) {
+    try {
+      const msg = await api.liveTeleportPlayer(0, [pos[0], pos[1], pos[2] + 0.35]);
+      setLiveNote(msg);
+      setSaving(msg);
+    } catch (e) {
+      setLiveNote(String(e));
+    }
+  }
+
+  async function onMoveLiveEntity(handle: number, pos: [number, number, number]) {
+    try {
+      const msg = await api.liveMoveObject(handle, [pos[0], pos[1], pos[2] + 0.35]);
+      setLiveNote(msg);
+      setSaving(msg);
+    } catch (e) {
+      setLiveNote(String(e));
+    }
+  }
+
+  // Hotkeys while ScenarioViewer is open: Ctrl+D duplicate, Delete remove, Ctrl+Shift+C/V transform copy/paste.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = document.activeElement;
+      if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
+      if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "d") {
+        if (selected.kind === "placement") {
+          e.preventDefault();
+          void onDuplicatePlacement();
+        } else if (selected.kind === "spawn") {
+          e.preventDefault();
+          void onDuplicateSpawn();
+        }
+      } else if (e.key === "Delete") {
+        if (selected.kind === "placement" || selected.kind === "spawn") {
+          e.preventDefault();
+          void onDeleteSelected();
+        }
+      } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        onCopyTransform();
+      } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        void onPasteTransform();
+      } else if (e.key === "Escape" && placing) {
+        setPlacing(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   async function onSnapToFloor() {
     const res = await api.viewportSnapSelectedToFloor(viewportId);
@@ -513,15 +747,30 @@ function ScenarioWorld({
 
   const categoryToggles: [string, string][] = useMemo(() => {
     const rows: [string, string][] = [];
-    for (const c of layout.categories) {
+    for (const c of curLayout.categories) {
       if (c.placements.length > 0) rows.push([c.block, BLOCK_LABELS[c.block] ?? c.block]);
     }
-    if (layout.squads.length > 0) rows.push(["spawns", "spawns"]);
-    if (layout.player_starts.length > 0) rows.push(["player starts", "player starts"]);
-    if (layout.trigger_volumes.length > 0) rows.push(["trigger volumes", "triggers"]);
+    if (curLayout.squads.length > 0) rows.push(["spawns", "spawns"]);
+    if (curLayout.player_starts.length > 0) rows.push(["player starts", "player starts"]);
+    if (curLayout.trigger_volumes.length > 0) rows.push(["trigger volumes", "triggers"]);
     rows.push(["invisible structure", "invisible"]);
     return rows;
-  }, [layout]);
+  }, [curLayout]);
+
+  const paletteCategories = useMemo(
+    () =>
+      curLayout.categories
+        .map((c, idx) => ({ idx, block: c.block, palette: c.palette }))
+        .filter((c) => c.palette.length > 0),
+    [curLayout],
+  );
+
+  const triggerInfo = useMemo(() => {
+    if (selected.kind !== "trigger_volume") return null;
+    const tv = curLayout.trigger_volumes[selected.index];
+    return tv ? { index: selected.index, tv } : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, curLayout, layoutVersion]);
 
   const spawnInfo = useMemo(() => {
     if (selected.kind !== "spawn") return null;
@@ -542,13 +791,14 @@ function ScenarioWorld({
 
   const selectedInfo = useMemo(() => {
     if (selected.kind !== "placement") return null;
-    const cat = layout.categories[selected.category];
+    const cat = curLayout.categories[selected.category];
     const p = cat?.placements.find((x) => x.element === selected.element);
     if (!cat || !p) return null;
     const palette = p.palette >= 0 ? cat.palette[p.palette] : undefined;
-    const name = p.name >= 0 ? layout.object_names[p.name] : undefined;
+    const name = p.name >= 0 ? curLayout.object_names[p.name] : undefined;
     return { cat, p, palette, name };
-  }, [selected, layout]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, curLayout, layoutVersion]);
 
   const selectedLive = useMemo(() => {
     if (selected.kind !== "live_entity" || !liveSnap) return null;
@@ -607,11 +857,20 @@ function ScenarioWorld({
         <span className="mx-1 h-4 w-px bg-border-subtle" />
         <ChipButton active={gizmoMode === "translate"} onClick={() => setGizmoMode("translate")} label="move" />
         <ChipButton active={gizmoMode === "rotate"} onClick={() => setGizmoMode("rotate")} label="rotate" />
+        <ChipButton active={gizmoMode === "scale"} onClick={() => setGizmoMode("scale")} label="scale" />
+        <ChipButton
+          active={paletteDrawer}
+          onClick={() => {
+            setPaletteDrawer((v) => !v);
+            if (paletteDrawer) setPlacing(null);
+          }}
+          label={placing ? `place: ${tagName(placing.label)}` : "palette"}
+        />
         <button
           type="button"
-          disabled={selected.kind !== "placement" && selected.kind !== "spawn"}
+          disabled={selected.kind !== "placement" && selected.kind !== "spawn" && selected.kind !== "trigger_volume"}
           onClick={() => void onSnapToFloor()}
-          title="Snap selected placement or spawn onto the SBSP floor directly underneath"
+          title="Snap selected placement, spawn, or trigger onto the SBSP floor directly underneath"
           className="border border-border-subtle px-1.5 py-0.5 font-mono text-[10px] text-text-secondary hover:bg-surface-hover hover:text-mjolnir-gold disabled:opacity-35"
         >
           snap floor
@@ -712,19 +971,123 @@ function ScenarioWorld({
               >
                 move selected → player
               </button>
+              <button
+                type="button"
+                disabled={!rayHit}
+                onClick={() => rayHit && void onTeleportPlayer(rayHit.position)}
+                title="Teleport live player biped in running game to last raycast hit (Shift+click)"
+                className="border border-mjolnir-gold/50 px-1.5 py-0.5 text-mjolnir-gold hover:bg-mjolnir-gold/10 disabled:opacity-35"
+              >
+                teleport player → hit
+              </button>
+              <button
+                type="button"
+                disabled={!selectedInfo && !spawnInfo && !triggerInfo}
+                onClick={() => {
+                  const p =
+                    selectedInfo?.p.position ?? spawnInfo?.point.position ?? triggerInfo?.tv.position;
+                  if (p) void onTeleportPlayer(p);
+                }}
+                className="border border-mjolnir-gold/50 px-1.5 py-0.5 text-mjolnir-gold hover:bg-mjolnir-gold/10 disabled:opacity-35"
+              >
+                teleport player → selected
+              </button>
             </>
           )}
         </div>
       )}
 
-      {/* Main Viewport + Optional Cell Streamer Side Drawer */}
+      {/* Main Viewport + Optional Side Drawers */}
       <div className="relative flex min-h-0 flex-1">
+        {paletteDrawer && (
+          <div className="flex w-64 shrink-0 flex-col border-r border-border-subtle bg-surface-secondary font-mono text-[10px]">
+            <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
+              <span className="uppercase tracking-wider text-mjolnir-gold">
+                Palette Brush
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPaletteDrawer(false);
+                  setPlacing(null);
+                }}
+                className="text-text-dim hover:text-text-primary"
+              >
+                ×
+              </button>
+            </div>
+            <div className="flex items-center justify-between border-b border-border-subtle px-3 py-1.5 text-text-secondary">
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={alignToNormal}
+                  onChange={(e) => setAlignToNormal(e.target.checked)}
+                />
+                align to normal
+              </label>
+              {placing && (
+                <button
+                  type="button"
+                  onClick={() => setPlacing(null)}
+                  className="text-accent-red hover:underline"
+                >
+                  stop placing
+                </button>
+              )}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+              {paletteCategories.map((cat) => (
+                <div key={cat.block} className="mb-2">
+                  <div className="px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-text-dim">
+                    {BLOCK_LABELS[cat.block] ?? cat.block} ({cat.palette.length})
+                  </div>
+                  {cat.palette.map((entry, pIdx) => {
+                    const active =
+                      placing?.categoryIdx === cat.idx && placing.paletteIdx === pIdx;
+                    return (
+                      <button
+                        key={`${cat.block}-${pIdx}`}
+                        type="button"
+                        onClick={() =>
+                          setPlacing(
+                            active
+                              ? null
+                              : {
+                                  categoryIdx: cat.idx,
+                                  block: cat.block,
+                                  paletteIdx: pIdx,
+                                  label: entry || `#${pIdx}`,
+                                },
+                          )
+                        }
+                        title={entry}
+                        className={`block w-full truncate px-2 py-0.5 text-left ${
+                          active
+                            ? "bg-mjolnir-gold/20 text-mjolnir-gold"
+                            : "text-text-secondary hover:bg-surface-hover"
+                        }`}
+                      >
+                        {tagName(entry || `#${pIdx}`)}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="relative min-h-0 flex-1">
           <RustViewport
             viewportId={viewportId}
             renderNonce={renderNonce}
             cameraMode={cameraMode}
-            gizmoEnabled={selected.kind === "placement" || selected.kind === "spawn"}
+            gizmoEnabled={
+              selected.kind === "placement" ||
+              selected.kind === "spawn" ||
+              selected.kind === "trigger_volume"
+            }
+            placeMode={placing !== null}
+            onPlaceClick={(hit) => void onPlaceAtHit(hit)}
             onPick={(target) => {
               if (target.kind !== "gizmo_axis") setSelected(target);
             }}
@@ -750,8 +1113,96 @@ function ScenarioWorld({
               <p className="mt-1 text-text-dim">
                 pos: ({selectedInfo.p.position.map((v) => v.toFixed(2)).join(", ")})
               </p>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => void onDuplicatePlacement()}
+                  className="border border-border-subtle px-1.5 py-0.5 text-text-secondary hover:bg-surface-hover hover:text-mjolnir-gold"
+                >
+                  dup (Ctrl+D)
+                </button>
+                <button
+                  type="button"
+                  onClick={onCopyTransform}
+                  className="border border-border-subtle px-1.5 py-0.5 text-text-secondary hover:bg-surface-hover"
+                >
+                  copy xform
+                </button>
+                <button
+                  type="button"
+                  disabled={!copiedTransform}
+                  onClick={() => void onPasteTransform()}
+                  className="border border-border-subtle px-1.5 py-0.5 text-text-secondary hover:bg-surface-hover disabled:opacity-40"
+                >
+                  paste xform
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onDeleteSelected()}
+                  className="border border-accent-red/40 px-1.5 py-0.5 text-accent-red hover:bg-accent-red/10"
+                >
+                  del
+                </button>
+              </div>
               <p className="mt-1 text-text-dim">
                 drag gizmo axes or press snap floor; edits autosave
+              </p>
+            </div>
+          )}
+
+          {triggerInfo && (
+            <div className="absolute right-2 top-2 w-80 border border-mjolnir-gold/50 bg-surface-primary/90 p-2 font-mono text-[10px]">
+              <p className="text-mjolnir-gold">
+                trigger volumes[{triggerInfo.index}] — {triggerInfo.tv.name || "unnamed"}
+              </p>
+              <p className="mt-1 text-text-dim">
+                pos: ({triggerInfo.tv.position.map((v) => v.toFixed(2)).join(", ")})
+              </p>
+              <div className="mt-1 grid grid-cols-3 gap-1">
+                {(["X", "Y", "Z"] as const).map((axis, k) => (
+                  <label key={axis} className="flex flex-col text-text-dim">
+                    <span>ext {axis}</span>
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={0.1}
+                      value={Number(triggerInfo.tv.extents[k].toFixed(2))}
+                      onChange={(e) => {
+                        const val = Math.max(0.1, Number(e.target.value) || 0.1);
+                        const nextExt: [number, number, number] = [...triggerInfo.tv.extents] as [
+                          number,
+                          number,
+                          number,
+                        ];
+                        nextExt[k] = val;
+                        const center = triggerWorldCenter(
+                          triggerInfo.tv.position,
+                          triggerInfo.tv.forward,
+                          triggerInfo.tv.up,
+                          nextExt,
+                        );
+                        void api
+                          .viewportGizmo(viewportId, {
+                            op: "set_selected_transform",
+                            position: center,
+                            rotation: null,
+                            scale: null,
+                            extents: nextExt,
+                          })
+                          .then((res) => {
+                            if (res) {
+                              commitGizmoTransform(res);
+                              setRenderNonce((n) => n + 1);
+                            }
+                          });
+                      }}
+                      className="border border-border-subtle bg-surface-card px-1 py-0.5 text-text-primary"
+                    />
+                  </label>
+                ))}
+              </div>
+              <p className="mt-1 text-text-dim">
+                Use move / rotate / scale gizmo to adjust volume in 3D
               </p>
             </div>
           )}
@@ -835,6 +1286,15 @@ function ScenarioWorld({
               </p>
               {selectedLive.health !== null && (
                 <p className="text-text-secondary">health: {(selectedLive.health * 100).toFixed(0)}%</p>
+              )}
+              {rayHit && (
+                <button
+                  type="button"
+                  onClick={() => void onMoveLiveEntity(selectedLive.handle, rayHit.position)}
+                  className="mt-1.5 border border-accent-green/50 px-1.5 py-0.5 text-accent-green hover:bg-accent-green/10"
+                >
+                  move entity → ray hit
+                </button>
               )}
             </div>
           )}
@@ -1039,4 +1499,34 @@ function CellContents({ cell, point }: { cell: ScenarioSquadCell; point: Scenari
 
 function vec(v: [number, number, number]): string {
   return `(${fmt(v[0])}, ${fmt(v[1])}, ${fmt(v[2])})`;
+}
+
+function norm3(v: [number, number, number]): [number, number, number] {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+
+function cross3(a: [number, number, number], b: [number, number, number]): [number, number, number] {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+function triggerWorldCenter(
+  pos: [number, number, number],
+  forward: [number, number, number],
+  up: [number, number, number],
+  extents: [number, number, number],
+): [number, number, number] {
+  const fwd = norm3(forward);
+  const upN = norm3(up);
+  const left = norm3(cross3(upN, fwd));
+  const upO = norm3(cross3(fwd, left));
+  return [
+    pos[0] + fwd[0] * (extents[0] * 0.5) + left[0] * (extents[1] * 0.5) + upO[0] * (extents[2] * 0.5),
+    pos[1] + fwd[1] * (extents[0] * 0.5) + left[1] * (extents[1] * 0.5) + upO[1] * (extents[2] * 0.5),
+    pos[2] + fwd[2] * (extents[0] * 0.5) + left[2] * (extents[1] * 0.5) + upO[2] * (extents[2] * 0.5),
+  ];
 }

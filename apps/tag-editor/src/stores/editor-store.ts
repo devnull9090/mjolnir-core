@@ -294,6 +294,12 @@ type EditorState = {
   closeNewTag: () => void;
   /** Create the clone. Resolves to a problem to show, or null on success. */
   createNewTag: (path: string, assetReference: string) => Promise<string | null>;
+  cloneWithDeps: (
+    path: string,
+    assetReference: string,
+    depIndices: number[],
+    suffix: string,
+  ) => Promise<{ ok: true; created: number; repointed: number; warnings: string[] } | { ok: false; error: string }>;
   removeNewTag: (group: string, tag: string) => Promise<void>;
   exportMod: () => Promise<void>;
   /** Bake even when an edit sets a string id the shipped registry lacks. */
@@ -410,6 +416,12 @@ type EditorState = {
   /** Compare the active tag as shipped against the mod's edits. */
   openDiffEdits: () => Promise<void>;
   closeDiff: () => void;
+
+  /** Batch field search & bulk edit dialog open state. */
+  batchEditOpen: boolean;
+  openBatchEdit: () => void;
+  closeBatchEdit: () => void;
+  reloadOpenTag: () => Promise<void>;
 
   /** The reference tree dialog's contents while one is open. */
   refTree: RefNode | null;
@@ -1536,6 +1548,25 @@ export const useEditor = create<EditorState>((set, get) => {
       set({ diff: null, diffLoading: false });
     },
 
+    batchEditOpen: false,
+    openBatchEdit() {
+      set({ batchEditOpen: true });
+    },
+    closeBatchEdit() {
+      set({ batchEditOpen: false });
+    },
+    async reloadOpenTag() {
+      const idx = get().selectedTag;
+      if (idx !== null) {
+        try {
+          set({ tag: await api.readTag(idx) });
+        } catch {
+          // ignore
+        }
+      }
+      if (get().project) await get().refreshProject();
+    },
+
     refTree: null,
     refTreeLoading: false,
     refTreeDepth: 2,
@@ -1985,6 +2016,40 @@ export const useEditor = create<EditorState>((set, get) => {
         await get().openTab("tag", made.index, label, { group: made.group, path: made.tag });
       }
       return null;
+    },
+
+    async cloneWithDeps(path, assetReference, depIndices, suffix) {
+      const from = get().newTagFrom;
+      if (!from) return { ok: false, error: "nothing to clone" };
+      let rep;
+      try {
+        rep = await api.cloneTagWithDeps(
+          from.index,
+          path,
+          assetReference.trim() || null,
+          depIndices,
+          suffix,
+        );
+      } catch (e) {
+        return { ok: false, error: String(e) };
+      }
+      set({ newTagFrom: null, projectError: null });
+      refreshTagLists(rep.root.group);
+      for (const c of rep.created) refreshTagLists(c.group);
+      if (get().project) await get().refreshProject();
+      if (rep.root.index !== null) {
+        const label = `${rep.root.tag.split("/").pop() ?? rep.root.tag}.${rep.root.group}`;
+        await get().openTab("tag", rep.root.index, label, {
+          group: rep.root.group,
+          path: rep.root.tag,
+        });
+      }
+      return {
+        ok: true,
+        created: rep.created.length + 1,
+        repointed: rep.repointed_refs,
+        warnings: rep.warnings,
+      };
     },
 
     async removeNewTag(group, tag) {

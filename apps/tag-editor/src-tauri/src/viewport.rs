@@ -10,9 +10,9 @@ use blam_viewport::{
     compute_tangents, hsl_to_rgb, hue_of, placement_matrix, CameraMode,
     CollisionDef, DrawCall, GizmoAxis, GizmoMode, GpuContext, LineVertex, Mat4, MeshData,
     MeshInstance, MeshSubmesh, MeshVertex, NavmeshOverlay, PbrMaterial, PickTarget,
-    PlacementItem, Quat, RayHit, RayVisual, RenderMode, Scene, SpawnItem, TextureData, Vec3,
-    Viewport, INST_FLAG_ALPHA_MASK, INST_FLAG_FLAT, INST_FLAG_SKINNED, INST_FLAG_TEXTURED,
-    PICK_NONE, PICK_WORLD_MIN,
+    PlacementItem, Quat, RayHit, RayVisual, RenderMode, Scene, SpawnItem, TextureData,
+    TriggerVolumeItem, Vec3, Viewport, INST_FLAG_ALPHA_MASK, INST_FLAG_FLAT, INST_FLAG_SKINNED,
+    INST_FLAG_TEXTURED, PICK_NONE, PICK_WORLD_MIN,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -111,6 +111,19 @@ impl ViewportManager {
             .entry(id.to_string())
             .or_insert_with(|| ViewportSession::new(ctx));
         Ok(())
+    }
+
+    pub fn replace_session<T>(
+        &self,
+        id: &str,
+        f: impl FnOnce(&mut ViewportSession) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let ctx = self.gpu()?;
+        let mut session = ViewportSession::new(ctx);
+        let res = f(&mut session)?;
+        let mut guard = self.sessions.lock().map_err(|e| e.to_string())?;
+        guard.insert(id.to_string(), session);
+        Ok(res)
     }
 }
 
@@ -1060,21 +1073,15 @@ pub fn open_scenario_into_session(
             .push((ps.position, ps.facing[0]));
     }
 
-    for tv in &layout.trigger_volumes {
-        let fwd = Vec3::from_array(tv.forward);
-        let up = Vec3::from_array(tv.up);
-        let left = up.cross(fwd);
-        let center_local = Vec3::new(tv.extents[0] * 0.5, tv.extents[1] * 0.5, tv.extents[2] * 0.5);
-        let basis = Mat4::from_basis(fwd, left, up, 1.0, Vec3::from_array(tv.position));
-        let world_center = basis.transform_point(center_local);
-        let m = Mat4::from_basis(
-            fwd * tv.extents[0],
-            left * tv.extents[1],
-            up * tv.extents[2],
-            1.0,
-            world_center,
-        );
-        session.vp.scene.trigger_boxes.push(m);
+    for (i, tv) in layout.trigger_volumes.iter().enumerate() {
+        session.vp.scene.trigger_boxes.push(TriggerVolumeItem {
+            index: i,
+            name: tv.name.clone(),
+            position: tv.position,
+            forward: tv.forward,
+            up: tv.up,
+            extents: tv.extents,
+        });
     }
 
     session.vp.frame_scene();
@@ -2313,6 +2320,20 @@ pub fn viewport_pick(
                     s.vp.gizmo.rotation = Quat::from_axis_angle(Vec3::Z, sp.yaw);
                 }
             }
+            PickTarget::TriggerVolume { index } => {
+                s.vp.scene.selected = hit.clone();
+                if let Some(tb) = s.vp.scene.trigger_boxes.iter().find(|t| t.index == *index) {
+                    s.vp.gizmo.visible = true;
+                    s.vp.gizmo.yaw_only = false;
+                    s.vp.gizmo.position = tb.world_center();
+                    let fwd = Vec3::from_array(tb.forward).normalized();
+                    let up = Vec3::from_array(tb.up).normalized();
+                    let left = up.cross(fwd).normalized();
+                    let up_ortho = fwd.cross(left).normalized();
+                    s.vp.gizmo.rotation = Quat::from_basis(fwd, left, up_ortho);
+                    s.vp.gizmo.extents = Vec3::from_array(tb.extents);
+                }
+            }
             PickTarget::LiveEntity { .. } => {
                 s.vp.scene.selected = hit.clone();
                 s.vp.gizmo.visible = false;
@@ -2335,7 +2356,12 @@ pub enum GizmoCommand {
     Begin { axis: GizmoAxis, px: f32, py: f32, width: u32, height: u32 },
     Update { px: f32, py: f32, width: u32, height: u32 },
     End,
-    SetSelectedTransform { position: [f32; 3], rotation: Option<[f32; 3]>, scale: Option<f32> },
+    SetSelectedTransform {
+        position: [f32; 3],
+        rotation: Option<[f32; 3]>,
+        scale: Option<f32>,
+        extents: Option<[f32; 3]>,
+    },
 }
 
 #[derive(Serialize)]
@@ -2343,9 +2369,51 @@ pub struct GizmoTransformResult {
     pub target: PickTarget,
     pub position: [f32; 3],
     pub rotation: [f32; 3],
+    pub extents: Option<[f32; 3]>,
+    pub forward: Option<[f32; 3]>,
+    pub up: Option<[f32; 3]>,
 }
 
-fn apply_selected_transform(s: &mut ViewportSession, pos: Vec3, rot: Quat, scale_override: Option<f32>) {
+fn rotate_vec(q: Quat, v: Vec3) -> Vec3 {
+    let m = Mat4::from_scale_rotation_translation(Vec3::ONE, q, Vec3::ZERO);
+    Vec3::new(
+        m.cols[0][0] * v.x + m.cols[1][0] * v.y + m.cols[2][0] * v.z,
+        m.cols[0][1] * v.x + m.cols[1][1] * v.y + m.cols[2][1] * v.z,
+        m.cols[0][2] * v.x + m.cols[1][2] * v.y + m.cols[2][2] * v.z,
+    )
+    .normalized()
+}
+
+fn build_gizmo_result(s: &ViewportSession, pos: Vec3, rot: Quat) -> GizmoTransformResult {
+    if let PickTarget::TriggerVolume { index } = s.vp.scene.selected {
+        if let Some(tb) = s.vp.scene.trigger_boxes.iter().find(|t| t.index == index) {
+            return GizmoTransformResult {
+                target: s.vp.scene.selected.clone(),
+                position: tb.position,
+                rotation: rot.to_halo_euler(),
+                extents: Some(tb.extents),
+                forward: Some(tb.forward),
+                up: Some(tb.up),
+            };
+        }
+    }
+    GizmoTransformResult {
+        target: s.vp.scene.selected.clone(),
+        position: pos.to_array(),
+        rotation: rot.to_halo_euler(),
+        extents: None,
+        forward: None,
+        up: None,
+    }
+}
+
+fn apply_selected_transform(
+    s: &mut ViewportSession,
+    pos: Vec3,
+    rot: Quat,
+    scale_override: Option<f32>,
+    extents_override: Option<[f32; 3]>,
+) {
     match s.vp.scene.selected.clone() {
         PickTarget::Placement { category, element } => {
             if let Some(p) = s
@@ -2371,6 +2439,21 @@ fn apply_selected_transform(s: &mut ViewportSession, pos: Vec3, rot: Quat, scale
             {
                 sp.position = pos.to_array();
                 sp.yaw = rot.to_halo_euler()[0];
+            }
+        }
+        PickTarget::TriggerVolume { index } => {
+            if let Some(tb) = s.vp.scene.trigger_boxes.iter_mut().find(|t| t.index == index) {
+                let fwd = rotate_vec(rot, Vec3::X);
+                let up = rotate_vec(rot, Vec3::Z);
+                let left = up.cross(fwd).normalized();
+                let ex = extents_override
+                    .unwrap_or(s.vp.gizmo.extents.to_array())
+                    .map(|v| v.max(0.1));
+                tb.forward = fwd.to_array();
+                tb.up = up.to_array();
+                tb.extents = ex;
+                let corner = pos - (fwd * (ex[0] * 0.5) + left * (ex[1] * 0.5) + up * (ex[2] * 0.5));
+                tb.position = corner.to_array();
             }
         }
         _ => {}
@@ -2412,38 +2495,29 @@ pub fn viewport_gizmo(
             }
             GizmoCommand::Update { px, py, width, height } => {
                 if let Some((pos, rot)) = s.vp.gizmo.update_drag(&s.vp.camera, px, py, width as f32, height as f32) {
-                    apply_selected_transform(s, pos, rot, None);
-                    return Ok(Some(GizmoTransformResult {
-                        target: s.vp.scene.selected.clone(),
-                        position: pos.to_array(),
-                        rotation: rot.to_halo_euler(),
-                    }));
+                    apply_selected_transform(s, pos, rot, None, None);
+                    return Ok(Some(build_gizmo_result(s, pos, rot)));
                 }
                 Ok(None)
             }
             GizmoCommand::End => {
                 if let Some((pos, rot)) = s.vp.gizmo.end_drag() {
-                    return Ok(Some(GizmoTransformResult {
-                        target: s.vp.scene.selected.clone(),
-                        position: pos.to_array(),
-                        rotation: rot.to_halo_euler(),
-                    }));
+                    return Ok(Some(build_gizmo_result(s, pos, rot)));
                 }
                 Ok(None)
             }
-            GizmoCommand::SetSelectedTransform { position, rotation, scale } => {
+            GizmoCommand::SetSelectedTransform { position, rotation, scale, extents } => {
                 let pos = Vec3::from_array(position);
                 let rot = rotation
                     .map(Quat::from_halo_euler)
                     .unwrap_or(s.vp.gizmo.rotation);
                 s.vp.gizmo.position = pos;
                 s.vp.gizmo.rotation = rot;
-                apply_selected_transform(s, pos, rot, scale);
-                Ok(Some(GizmoTransformResult {
-                    target: s.vp.scene.selected.clone(),
-                    position: pos.to_array(),
-                    rotation: rot.to_halo_euler(),
-                }))
+                if let Some(ex) = extents {
+                    s.vp.gizmo.extents = Vec3::from_array(ex.map(|v| v.max(0.1)));
+                }
+                apply_selected_transform(s, pos, rot, scale, extents);
+                Ok(Some(build_gizmo_result(s, pos, rot)))
             }
         }
     })
@@ -2584,12 +2658,8 @@ pub fn viewport_snap_selected_to_floor(
         let pos = Vec3::from_array(hit.position);
         s.vp.gizmo.position = pos;
         let rot = s.vp.gizmo.rotation;
-        apply_selected_transform(s, pos, rot, None);
-        Ok(Some(GizmoTransformResult {
-            target: s.vp.scene.selected.clone(),
-            position: pos.to_array(),
-            rotation: rot.to_halo_euler(),
-        }))
+        apply_selected_transform(s, pos, rot, None, None);
+        Ok(Some(build_gizmo_result(s, pos, rot)))
     })
 }
 

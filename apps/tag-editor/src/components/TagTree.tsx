@@ -114,6 +114,7 @@ function TagList() {
   const openRefTree = useEditor((s) => s.openRefTree);
   const openTab = useEditor((s) => s.openTab);
   const openNewTag = useEditor((s) => s.openNewTag);
+  const openBatchEdit = useEditor((s) => s.openBatchEdit);
   const search = useEditor((s) => s.search);
 
   return (
@@ -126,18 +127,28 @@ function TagList() {
           placeholder="Search tags…"
           className="w-full border border-border-subtle bg-surface-card px-3 py-2 text-sm outline-none placeholder:text-text-dim focus:border-mjolnir-gold"
         />
-        <label
-          className="mt-2 flex items-center gap-2 text-[10px] text-text-dim"
-          title="Only tags no other tag's body references. A tag the Unreal side loads directly — a scenario, the globals — is unreferenced by this measure and still in use. The first use builds the reverse index, which takes a while."
-        >
-          <input
-            type="checkbox"
-            checked={unreferencedOnly}
-            onChange={(e) => void setUnreferencedOnly(e.target.checked)}
-          />
-          unreferenced only
-          {unreferencedLoading && <span className="text-mjolnir-gold">scanning…</span>}
-        </label>
+        <div className="mt-2 flex items-center gap-2">
+          <label
+            className="flex items-center gap-2 text-[10px] text-text-dim"
+            title="Only tags no other tag's body references. A tag the Unreal side loads directly — a scenario, the globals — is unreferenced by this measure and still in use. The first use builds the reverse index, which takes a while."
+          >
+            <input
+              type="checkbox"
+              checked={unreferencedOnly}
+              onChange={(e) => void setUnreferencedOnly(e.target.checked)}
+            />
+            unreferenced only
+            {unreferencedLoading && <span className="text-mjolnir-gold">scanning…</span>}
+          </label>
+          <button
+            type="button"
+            onClick={openBatchEdit}
+            title="Search fields across a tag group and batch-edit values"
+            className="ml-auto border border-border-subtle px-2 py-0.5 font-mono text-[10px] text-text-secondary hover:border-mjolnir-gold hover:text-mjolnir-gold"
+          >
+            batch edit…
+          </button>
+        </div>
       </div>
 
       <div className="flex min-h-0 flex-1">

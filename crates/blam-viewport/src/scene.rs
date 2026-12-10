@@ -18,6 +18,7 @@ pub const PICK_PLACEMENT_TAG: u32 = 0x1000_0000;
 pub const PICK_SPAWN_TAG: u32 = 0x2000_0000;
 pub const PICK_LIVE_TAG: u32 = 0x3000_0000;
 pub const PICK_MODEL_NODE_TAG: u32 = 0x4000_0000;
+pub const PICK_TRIGGER_TAG: u32 = 0x5000_0000;
 
 pub fn encode_placement_pick(category: u16, element: u16) -> u32 {
     PICK_PLACEMENT_TAG | ((category as u32) << 16) | (element as u32)
@@ -31,6 +32,10 @@ pub fn encode_live_pick(index: u32) -> u32 {
     PICK_LIVE_TAG | (index & 0x0FFF_FFFF)
 }
 
+pub fn encode_trigger_pick(index: u32) -> u32 {
+    PICK_TRIGGER_TAG | (index & 0x0FFF_FFFF)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PickTarget {
@@ -40,6 +45,7 @@ pub enum PickTarget {
     Placement { category: usize, element: usize },
     Spawn { squad: usize, point: usize },
     LiveEntity { index: usize },
+    TriggerVolume { index: usize },
 }
 
 pub fn decode_pick_id(id: u32) -> PickTarget {
@@ -66,6 +72,9 @@ pub fn decode_pick_id(id: u32) -> PickTarget {
             point: (id & 0xFFFF) as usize,
         },
         PICK_LIVE_TAG => PickTarget::LiveEntity {
+            index: (id & 0x0FFF_FFFF) as usize,
+        },
+        PICK_TRIGGER_TAG => PickTarget::TriggerVolume {
             index: (id & 0x0FFF_FFFF) as usize,
         },
         _ => PickTarget::World,
@@ -448,8 +457,8 @@ pub struct Scene {
     pub spawns: Vec<SpawnItem>,
     /// Player starts `(pos, yaw)`.
     pub player_starts: Vec<([f32; 3], f32)>,
-    /// Trigger volume transforms (unit box scaled by extents, positioned at corner).
-    pub trigger_boxes: Vec<Mat4>,
+    /// Trigger volumes (pickable, movable, rotatable, resizable).
+    pub trigger_boxes: Vec<TriggerVolumeItem>,
     /// AI pathfinding overlay.
     pub navmesh: Option<NavmeshOverlay>,
     /// Live simulation entities.
@@ -891,6 +900,37 @@ pub fn basis_from_forward_up(pos: Vec3, forward: Vec3, up: Vec3, scale: f32) -> 
     Mat4::from_basis(f, l, u_ortho, scale, pos)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TriggerVolumeItem {
+    pub index: usize,
+    pub name: String,
+    pub position: [f32; 3],
+    pub forward: [f32; 3],
+    pub up: [f32; 3],
+    pub extents: [f32; 3],
+}
+
+impl TriggerVolumeItem {
+    /// Model transform mapping a centered unit box `[-0.5, 0.5]^3` onto this trigger volume.
+    pub fn matrix(&self) -> Mat4 {
+        let fwd = Vec3::from_array(self.forward).normalized();
+        let up = Vec3::from_array(self.up).normalized();
+        let left = up.cross(fwd).normalized();
+        let up_ortho = fwd.cross(left).normalized();
+        let ex = self.extents[0].max(0.05);
+        let ey = self.extents[1].max(0.05);
+        let ez = self.extents[2].max(0.05);
+        let center_local = Vec3::new(ex * 0.5, ey * 0.5, ez * 0.5);
+        let basis = Mat4::from_basis(fwd, left, up_ortho, 1.0, Vec3::from_array(self.position));
+        let world_center = basis.transform_point(center_local);
+        Mat4::from_basis(fwd * ex, left * ey, up_ortho * ez, 1.0, world_center)
+    }
+
+    pub fn world_center(&self) -> Vec3 {
+        self.matrix().translation()
+    }
+}
+
 /// Build placement transform from Halo position, `[yaw, pitch, roll]` radians, and scale.
 pub fn placement_matrix(pos: [f32; 3], rot: [f32; 3], scale: f32) -> Mat4 {
     let s = if scale > 0.0 { scale } else { 1.0 };
@@ -899,4 +939,15 @@ pub fn placement_matrix(pos: [f32; 3], rot: [f32; 3], scale: f32) -> Mat4 {
         Quat::from_halo_euler(rot),
         Vec3::from_array(pos),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trigger_volume_pick_roundtrips() {
+        let id = encode_trigger_pick(42);
+        assert_eq!(decode_pick_id(id), PickTarget::TriggerVolume { index: 42 });
+    }
 }
