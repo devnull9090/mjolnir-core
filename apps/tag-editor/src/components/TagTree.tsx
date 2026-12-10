@@ -3,13 +3,15 @@ import { copyText } from "../lib/clipboard";
 import { showContextMenu } from "./ContextMenu";
 import { FileBrowser } from "./FileBrowser";
 import { ModPanel } from "./ModPanel";
+import { StudioPanel } from "./StudioPanel";
 
-/** What each left-panel mode is for, since five tabs need distinguishing. */
+/** What each left-panel mode is for, since six tabs need distinguishing. */
 const MODES = [
   { id: "files", label: "files", hint: "Browse every asset by path, like a file dialog" },
   { id: "tags", label: "groups", hint: "Browse tags by their Blam group" },
   { id: "textures", label: "textures", hint: "Browse texture assets only" },
   { id: "sounds", label: "sounds", hint: "Browse the Wwise audio banks" },
+  { id: "studio", label: "studio", hint: "Cooked Unreal assets, Megalo gametypes, Level Studio, Radiosity & .map cache" },
   { id: "mod", label: "mod", hint: "Your mod: its changes, test install, export and publish" },
 ] as const;
 
@@ -54,6 +56,8 @@ export function TagTree() {
         <TextureList />
       ) : browse === "sounds" ? (
         <SoundList />
+      ) : browse === "studio" ? (
+        <StudioPanel />
       ) : (
         <ModPanel />
       )}

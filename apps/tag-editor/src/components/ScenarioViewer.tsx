@@ -1,68 +1,75 @@
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
-import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import {
   api,
-  type ModelGeometry,
+  type CameraView,
+  type GizmoMode,
+  type GizmoTransformResult,
+  type LiveWorldSnapshot,
+  type NavmeshStats,
+  type PickTarget,
+  type RayHit,
   type ScenarioCellChoice,
+  type ScenarioOpenReport,
   type ScenarioSpawnPoint,
   type ScenarioSquad,
   type ScenarioSquadCell,
   type ScenarioWorldView,
+  type ViewportCameraMode,
+  type ViewportRenderMode,
+  type WorldCellInfo,
 } from "../lib/api";
-import { buildModelGroup, hueOf, parseSbspWorld } from "../lib/three-model";
-import {
-  loadRenderGroup,
-  type MeshCache,
-  type TextureCache,
-} from "../lib/render-mesh";
 import { useEditor } from "../stores/editor-store";
+import { RustViewport } from "./RustViewport";
 
-/**
- * The World view of a scenario: the level's collision world with every
- * placement drawn on it, selectable and movable — the beginnings of a Sapien.
- *
- * Placements are edited through the same field-patch pipeline as the form
- * view: moving a vehicle writes `vehicles[3].object data.position`, which the
- * open mod project records like any other edit.
- */
+const SPAWN_POINTS_MAX = 32;
+const DUP_STEP = 0.6;
+
+const BLOCK_LABELS: Record<string, string> = {
+  "invisible structure": "invisible surfaces",
+  "object names": "names",
+  "player starting locations": "player starts",
+  "trigger volumes": "triggers",
+  scenery: "scenery",
+  bipeds: "bipeds",
+  vehicles: "vehicles",
+  equipment: "equipment",
+  weapons: "weapons",
+  crates: "crates",
+};
+
 export function ScenarioViewer() {
   const index = useEditor((s) => s.selectedTag);
   const [view, setView] = useState<ScenarioWorldView | null>(null);
+  const [openReport, setOpenReport] = useState<ScenarioOpenReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
-  const [worlds, setWorlds] = useState<ArrayBuffer[]>([]);
 
   useEffect(() => {
     if (index === null) return;
     let stale = false;
     setView(null);
-    setWorlds([]);
+    setOpenReport(null);
     setError(null);
-    setProgress("reading scenario…");
-    (async () => {
-      try {
-        const v = await api.readScenarioLayout(index);
+    setProgress("opening scenario in blam-viewport…");
+
+    Promise.all([
+      api.readScenarioLayout(index),
+      api.viewportOpenScenario("scenario-world", index),
+    ])
+      .then(([v, rep]) => {
         if (stale) return;
         setView(v);
-        const buffers: ArrayBuffer[] = [];
-        const bsps = v.bsp_indices.filter((b): b is number => b !== null);
-        for (let i = 0; i < bsps.length; i++) {
-          setProgress(`reading structure bsp ${i + 1} of ${bsps.length}…`);
-          buffers.push(await api.readSbspWorld(bsps[i]));
-          if (stale) return;
-        }
-        setWorlds(buffers);
+        setOpenReport(rep);
         setProgress(null);
-      } catch (e) {
+      })
+      .catch((e) => {
         if (!stale) {
           setError(String(e));
           setProgress(null);
         }
-      }
-    })();
+      });
+
     return () => {
       stale = true;
     };
@@ -75,71 +82,401 @@ export function ScenarioViewer() {
       </div>
     );
   }
-  if (progress || !view) {
+  if (progress || !view || !openReport || index === null) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-text-dim">
-        {progress ?? "…"}
+        {progress ?? "Preparing Sapien viewport…"}
       </div>
     );
   }
-  return <World key={index} view={view} worlds={worlds} scenarioIndex={index!} />;
+  return <ScenarioWorld key={index} scenarioIndex={index} view={view} openReport={openReport} />;
 }
 
-/** What the gizmo is on: a placed object, or one squad spawn point. Spawn
- *  `squad` and `point` are positions in the view's own squad list; their
- *  `element` fields give the tag paths. */
-type Pick =
-  | { kind: "placement"; category: number; element: number }
-  | { kind: "spawn"; squad: number; point: number };
-
-type Selected = Pick & {
-  /** The placement's group, or the stand-in a spawn point is dragged by. */
-  object: THREE.Group;
-};
-
-/** How far a duplicated spawn point steps sideways, in world units. */
-const DUP_STEP = 0.3;
-/** The squad definition's limit on spawn points. */
-const SPAWN_POINTS_MAX = 128;
-
-/** Category display colours, keyed by block name; anything else is hashed. */
-const CATEGORY_HUES: Record<string, number> = {
-  vehicles: 0.32,
-  bipeds: 0.02,
-  weapons: 0.12,
-  equipment: 0.55,
-  machines: 0.68,
-  controls: 0.78,
-  crates: 0.08,
-  scenery: 0.45,
-  "effect scenery": 0.88,
-};
-
-function categoryColor(block: string): THREE.Color {
-  const hue = CATEGORY_HUES[block] ?? hueOf(block);
-  return new THREE.Color().setHSL(hue, 0.55, 0.6);
-}
-
-/** Halo euler (yaw, pitch, roll — radians, applied Z then Y then X in tag
- *  space) as a quaternion. */
-function haloEuler(r: [number, number, number]): THREE.Quaternion {
-  return new THREE.Quaternion().setFromEuler(new THREE.Euler(r[2], r[1], r[0], "ZYX"));
-}
-
-function World(props: {
-  view: ScenarioWorldView;
-  worlds: ArrayBuffer[];
+function ScenarioWorld({
+  scenarioIndex,
+  view,
+  openReport,
+}: {
   scenarioIndex: number;
+  view: ScenarioWorldView;
+  openReport: ScenarioOpenReport;
 }) {
-  const mountRef = useRef<HTMLDivElement | null>(null);
-  const [selected, setSelected] = useState<Pick | null>(null);
-  // Bumped when the view's own squad copy changes, so the panel re-reads it.
-  const [squadsVersion, setSquadsVersion] = useState(0);
-  const [mode, setMode] = useState<"translate" | "rotate">("translate");
-  const [hidden, setHidden] = useState<Set<string>>(new Set(["trigger volumes"]));
-  const [saving, setSaving] = useState<string | null>(null);
+  const viewportId = "scenario-world";
+  const layout = view.layout;
   const exportLevel = useEditor((s) => s.exportLevel);
+
+  const [renderMode, setRenderMode] = useState<ViewportRenderMode>("hybrid");
+  const [cameraMode, setCameraMode] = useState<ViewportCameraMode>("orbit");
+  const [gizmoMode, setGizmoMode] = useState<GizmoMode>("translate");
+  const [hidden, setHidden] = useState<Set<string>>(
+    () => new Set(["invisible structure", "trigger volumes"]),
+  );
+
+  const [renderNonce, setRenderNonce] = useState(1);
+  const [saving, setSaving] = useState<string | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
+  const [selected, setSelected] = useState<PickTarget>({ kind: "none" });
+  const [rayHit, setRayHit] = useState<RayHit | null>(null);
+  const [camInfo, setCamInfo] = useState<CameraView | null>(null);
+
+  // Navmesh overlay
+  const [navStats, setNavStats] = useState<NavmeshStats | null>(null);
+  const [showNavmesh, setShowNavmesh] = useState(false);
+  const [navLoading, setNavLoading] = useState(false);
+
+  // Lighting & Atmosphere PBR controls
+  const [shadowsEnabled, setShadowsEnabled] = useState(true);
+  const [bloomEnabled, setBloomEnabled] = useState(true);
+  const [skyFogEnabled, setSkyFogEnabled] = useState(true);
+  const [sunPreset, setSunPreset] = useState<"mission" | "noon" | "sunset" | "night">("mission");
+
+  // World Partition Unreal cells
+  const [cellsDrawer, setCellsDrawer] = useState(false);
+  const [cells, setCells] = useState<WorldCellInfo[]>([]);
+  const [cellFilter, setCellFilter] = useState("");
+  const [cellsBusy, setCellsBusy] = useState(false);
+  const [cellsNote, setCellsNote] = useState<string | null>(null);
+
+  // Live Simulation "God View"
+  const [liveGodView, setLiveGodView] = useState(false);
+  const [liveSnap, setLiveSnap] = useState<LiveWorldSnapshot | null>(null);
+  const [liveNote, setLiveNote] = useState<string | null>(null);
+
+  // Mutable squads copy for spawn duplication & cell edits
+  const squadsRef = useRef<ScenarioSquad[]>(structuredClone(layout.squads));
+  const [squadsVersion, setSquadsVersion] = useState(0);
+
+  // Load cell list once for this scenario
+  useEffect(() => {
+    void api
+      .viewportListCells(viewportId, scenarioIndex)
+      .then(setCells)
+      .catch(() => {});
+  }, [scenarioIndex]);
+
+  // Sync render mode + layer toggles + atmosphere into `blam-viewport`
+  useEffect(() => {
+    const hiddenCats = [...hidden].filter(
+      (k) =>
+        k !== "invisible structure" &&
+        k !== "trigger volumes" &&
+        k !== "spawns" &&
+        k !== "player starts" &&
+        k !== "unreal visuals" &&
+        k !== "collision bsp",
+    );
+    const presetAtmo =
+      sunPreset === "noon"
+        ? {
+            sun_dir: [0.35, 0.25, 0.90] as [number, number, number],
+            sun_color: [1.0, 0.97, 0.92] as [number, number, number],
+            sun_intensity: 4.8,
+            sky_zenith: [0.11, 0.25, 0.56] as [number, number, number],
+            sky_horizon: [0.40, 0.56, 0.74] as [number, number, number],
+            fog_color: [0.36, 0.48, 0.62] as [number, number, number],
+            fog_density: 0.0009,
+            exposure: 1.0,
+          }
+        : sunPreset === "sunset"
+          ? {
+              sun_dir: [-0.72, 0.62, 0.24] as [number, number, number],
+              sun_color: [1.0, 0.52, 0.20] as [number, number, number],
+              sun_intensity: 4.4,
+              sky_zenith: [0.06, 0.11, 0.28] as [number, number, number],
+              sky_horizon: [0.64, 0.28, 0.12] as [number, number, number],
+              fog_color: [0.44, 0.22, 0.12] as [number, number, number],
+              fog_density: 0.0014,
+              exposure: 1.08,
+            }
+          : sunPreset === "night"
+            ? {
+                sun_dir: [0.45, -0.55, 0.70] as [number, number, number],
+                sun_color: [0.34, 0.48, 0.85] as [number, number, number],
+                sun_intensity: 1.5,
+                sky_zenith: [0.012, 0.022, 0.06] as [number, number, number],
+                sky_horizon: [0.04, 0.065, 0.13] as [number, number, number],
+                fog_color: [0.03, 0.05, 0.095] as [number, number, number],
+                fog_density: 0.0014,
+                exposure: 1.2,
+              }
+            : {
+                sun_dir: [0.58, 0.36, 0.73] as [number, number, number],
+                sun_color: [1.0, 0.94, 0.84] as [number, number, number],
+                sun_intensity: 4.6,
+                sky_zenith: [0.12, 0.24, 0.52] as [number, number, number],
+                sky_horizon: [0.38, 0.52, 0.68] as [number, number, number],
+                fog_color: [0.34, 0.44, 0.56] as [number, number, number],
+                fog_density: 0.0010,
+                exposure: 1.02,
+              };
+    void api
+      .viewportSetOptions(viewportId, {
+        render_mode: renderMode,
+        textured: true,
+        layers: {
+          unreal_visuals: !hidden.has("unreal visuals"),
+          collision_bsp: !hidden.has("collision bsp"),
+          invisible_surfaces: !hidden.has("invisible structure"),
+          placements: true,
+          spawn_points: !hidden.has("spawns"),
+          player_starts: !hidden.has("player starts"),
+          trigger_volumes: !hidden.has("trigger volumes"),
+          navmesh: showNavmesh,
+          live_entities: liveGodView,
+          skeleton: false,
+          markers: false,
+          hidden_categories: hiddenCats,
+        },
+        atmosphere: {
+          ...presetAtmo,
+          shadows_enabled: shadowsEnabled,
+          bloom_enabled: bloomEnabled,
+          sky_enabled: skyFogEnabled,
+          fog_enabled: skyFogEnabled,
+        },
+      })
+      .then(() => setRenderNonce((n) => n + 1));
+  }, [renderMode, hidden, showNavmesh, liveGodView, shadowsEnabled, bloomEnabled, skyFogEnabled, sunPreset]);
+
+  // Sync gizmo mode
+  useEffect(() => {
+    void api
+      .viewportGizmo(viewportId, { op: "set_mode", mode: gizmoMode })
+      .then(() => setRenderNonce((n) => n + 1));
+  }, [gizmoMode]);
+
+  // Live God View 250ms poller
+  useEffect(() => {
+    if (!liveGodView) return;
+    let alive = true;
+    const tick = async () => {
+      try {
+        const [sync, snap] = await Promise.all([
+          api.livePushToViewport(viewportId),
+          api.liveWorldSnapshot(false),
+        ]);
+        if (!alive) return;
+        setLiveSnap(snap);
+        setLiveNote(
+          sync.in_mission
+            ? `${sync.entity_count} live objects`
+            : sync.error ?? (sync.running ? "menu / not in mission" : "game not running"),
+        );
+        setRenderNonce((n) => n + 1);
+      } catch (e) {
+        if (alive) setLiveNote(String(e));
+      }
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), 250);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [liveGodView]);
+
+  function afterTagEdit() {
+    useEditor.setState((s) => ({
+      dirtyTags: { ...s.dirtyTags, [scenarioIndex]: true },
+    }));
+    const store = useEditor.getState();
+    if (store.project) void store.refreshProject();
+  }
+
+  async function writeBack(edits: [string, string][]): Promise<boolean> {
+    setSaving("saving…");
+    try {
+      for (const [path, value] of edits) {
+        await api.setField(scenarioIndex, path, value);
+      }
+      afterTagEdit();
+      setSaving(null);
+      return true;
+    } catch (e) {
+      setSaving(String(e));
+      return false;
+    }
+  }
+
+  function commitGizmoTransform(res: GizmoTransformResult) {
+    const tgt = res.target;
+    if (tgt.kind === "placement") {
+      const cat = layout.categories[tgt.category];
+      const pl = cat?.placements.find((p) => p.element === tgt.element);
+      if (!cat || !pl) return;
+      pl.position = res.position;
+      pl.rotation = res.rotation;
+      const block = `${cat.block}[${pl.element}]`;
+      void writeBack([
+        [`${block}.object data.position`, vec(res.position)],
+        [`${block}.object data.rotation`, vec(res.rotation)],
+      ]);
+    } else if (tgt.kind === "spawn") {
+      const sq = squadsRef.current[tgt.squad];
+      const sp = sq?.spawn_points.find((p) => p.element === tgt.point);
+      if (!sq || !sp) return;
+      sp.position = res.position;
+      sp.facing = [res.rotation[0], sp.facing[1]];
+      const base = `squads[${sq.element}].spawn points[${sp.element}]`;
+      void writeBack([
+        [`${base}.position`, vec(sp.position)],
+        [`${base}.facing (yaw, pitch)`, `(${fmt(sp.facing[0])}, ${fmt(sp.facing[1])})`],
+      ]);
+    }
+  }
+
+  async function onSnapToFloor() {
+    const res = await api.viewportSnapSelectedToFloor(viewportId);
+    if (res) {
+      commitGizmoTransform(res);
+      setRenderNonce((n) => n + 1);
+    }
+  }
+
+  async function onDuplicateSpawn() {
+    if (selected.kind !== "spawn") return;
+    const sq = squadsRef.current[selected.squad];
+    const pIdx = sq?.spawn_points.findIndex((p) => p.element === selected.point) ?? -1;
+    if (!sq || pIdx < 0) return;
+    const p = sq.spawn_points[pIdx];
+    const list = `squads[${sq.element}].spawn points`;
+    const yaw = p.facing[0];
+    const position: [number, number, number] = [
+      p.position[0] - Math.sin(yaw) * DUP_STEP,
+      p.position[1] + Math.cos(yaw) * DUP_STEP,
+      p.position[2],
+    ];
+    setSaving("duplicating…");
+    try {
+      await api.duplicateElement(scenarioIndex, list, p.element);
+      for (const q of sq.spawn_points) if (q.element > p.element) q.element += 1;
+      const copy: ScenarioSpawnPoint = { ...p, element: p.element + 1, name: "", position };
+      sq.spawn_points.splice(pIdx + 1, 0, copy);
+      setSquadsVersion((v) => v + 1);
+      afterTagEdit();
+      await writeBack([
+        [`${list}[${copy.element}].position`, vec(position)],
+        [`${list}[${copy.element}].name`, ""],
+      ]);
+      await api.viewportOpenScenario(viewportId, scenarioIndex);
+      setSelected({ kind: "spawn", squad: selected.squad, point: copy.element });
+      setRenderNonce((n) => n + 1);
+    } catch (e) {
+      setSaving(String(e));
+    }
+  }
+
+  async function onSetCellCount(squadIdx: number, cellIdx: number, count: number) {
+    const sq = squadsRef.current[squadIdx];
+    const cell = sq?.cells[cellIdx];
+    if (!sq || !cell || count < 0) return;
+    const prev = cell.normal_count;
+    cell.normal_count = count;
+    setSquadsVersion((v) => v + 1);
+    const ok = await writeBack([
+      [`squads[${sq.element}].cells[${cellIdx}].normal diff count`, String(count)],
+    ]);
+    if (!ok) {
+      cell.normal_count = prev;
+      setSquadsVersion((v) => v + 1);
+    }
+  }
+
+  async function onToggleNavmesh() {
+    if (showNavmesh) {
+      setShowNavmesh(false);
+      return;
+    }
+    if (navStats) {
+      setShowNavmesh(true);
+      return;
+    }
+    setNavLoading(true);
+    try {
+      const stats = await api.viewportLoadNavmesh(viewportId, scenarioIndex);
+      setNavStats(stats);
+      setShowNavmesh(true);
+      setRenderNonce((n) => n + 1);
+    } catch (e) {
+      setSaving(String(e));
+    } finally {
+      setNavLoading(false);
+    }
+  }
+
+  async function onLoadCellBatch(pkgs: string[]) {
+    if (pkgs.length === 0) return;
+    setCellsBusy(true);
+    try {
+      const rep = await api.viewportLoadCells(viewportId, pkgs);
+      setCellsNote(
+        `+${rep.loaded_cells} cells, +${rep.placements_added.toLocaleString()} instances`,
+      );
+      const refreshed = await api.viewportListCells(viewportId, scenarioIndex);
+      setCells(refreshed);
+      setRenderNonce((n) => n + 1);
+    } catch (e) {
+      setCellsNote(String(e));
+    } finally {
+      setCellsBusy(false);
+    }
+  }
+
+  async function onStreamNearCamera() {
+    setCellsBusy(true);
+    try {
+      const rep = await api.viewportStreamAroundCamera(viewportId, 140, 24);
+      setCellsNote(
+        `streamed +${rep.loaded_cells} cells (+${rep.placements_added.toLocaleString()} meshes · ${rep.total_loaded_cells}/${rep.total_mission_cells})`,
+      );
+      const refreshed = await api.viewportListCells(viewportId, scenarioIndex);
+      setCells(refreshed);
+      setRenderNonce((n) => n + 1);
+    } catch (e) {
+      setCellsNote(String(e));
+    } finally {
+      setCellsBusy(false);
+    }
+  }
+
+  async function onUnloadCell(cellId: string) {
+    await api.viewportUnloadCell(viewportId, cellId);
+    setCells((prev) => prev.map((c) => (c.id === cellId ? { ...c, loaded: false } : c)));
+    setRenderNonce((n) => n + 1);
+  }
+
+  async function onCameraToPlayer() {
+    try {
+      await api.liveSyncCamera(viewportId, 0);
+      setRenderNonce((n) => n + 1);
+    } catch (e) {
+      setLiveNote(String(e));
+    }
+  }
+
+  async function onMoveSelectedToPlayer() {
+    if (selected.kind !== "placement" && selected.kind !== "spawn") return;
+    try {
+      const player = await api.livePlayerPose(0);
+      if (!player.position) {
+        setLiveNote("player position unavailable");
+        return;
+      }
+      const res = await api.viewportGizmo(viewportId, {
+        op: "set_selected_transform",
+        position: player.position,
+        rotation: null,
+        scale: null,
+      });
+      if (res) {
+        commitGizmoTransform(res);
+        setRenderNonce((n) => n + 1);
+      }
+    } catch (e) {
+      setLiveNote(String(e));
+    }
+  }
+
   async function onExportLevel() {
     const dest = await openDialog({ directory: true, title: "Folder for the level's .glb files" });
     if (!dest || Array.isArray(dest)) return;
@@ -154,794 +491,492 @@ function World(props: {
       `wrote ${summary.files} of ${summary.cells} cells, ${summary.placements.toLocaleString()} placements, ${mb} MB`,
     );
   }
-  const selectedRef = useRef<Selected | null>(null);
-  const categoryGroups = useRef<Map<string, THREE.Group>>(new Map());
-  const invisibleMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
-  const sceneRef = useRef<{
-    placements: THREE.Group;
-    gizmo: TransformControls;
-    highlight: THREE.BoxHelper;
-    duplicateSpawn: () => Promise<void>;
-    setCellCount: (squad: number, cell: number, count: number) => Promise<void>;
-  } | null>(null);
 
-  const layout = props.view.layout;
-  // The squads as this view has edited them: spawn points move, duplicate
-  // and renumber here without reading the whole scenario back.
-  const [firstSquads] = useState(() => structuredClone(layout.squads));
-  const squadsRef = useRef<ScenarioSquad[]>(firstSquads);
-
-  // Everything three.js lives in one effect keyed by the loaded data; the
-  // cheap toggles poke into it through refs.
-  useEffect(() => {
-    const mount = mountRef.current;
-    if (!mount) return;
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(window.devicePixelRatio);
-    mount.appendChild(renderer.domElement);
-
-    const scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight(0xbfc8d6, 0x2c3036, 1.5));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.2);
-    sun.position.set(400, 900, 300);
-    scene.add(sun);
-
-    const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 20000);
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-
-    // Tag space is Z-up; one rotation on the root maps it to three's Y-up.
-    const model = new THREE.Group();
-    model.rotation.x = -Math.PI / 2;
-    scene.add(model);
-
-    // --- the world ---------------------------------------------------------
-    // One muted tint per collision material: no textures ship in the tag
-    // data, but material boundaries (rock/dirt/metal) still read clearly.
-    const materialTints = new Map<number, THREE.MeshStandardMaterial>();
-    const tintFor = (id: number) => {
-      let mat = materialTints.get(id);
-      if (!mat) {
-        const hue = (id * 0.618034) % 1;
-        mat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color().setHSL(hue, 0.14, 0.5 + ((id * 0.37) % 0.2)),
-          flatShading: true,
-          side: THREE.DoubleSide,
-          metalness: 0.05,
-          roughness: 0.9,
-        });
-        materialTints.set(id, mat);
-      }
-      return mat;
-    };
-    const invisibleMat = new THREE.MeshStandardMaterial({
-      color: 0xd06040,
-      transparent: true,
-      opacity: 0.25,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      visible: false,
+  async function onScreenshot() {
+    const dest = await save({
+      defaultPath: `${openReport.mission}-sapien.png`,
+      filters: [{ name: "PNG image", extensions: ["png"] }],
     });
-    const worldGroup = new THREE.Group();
-    for (const buffer of props.worlds) {
-      const parsed = parseSbspWorld(buffer);
-      const byDef: THREE.Matrix4[][] = parsed.defs.map(() => []);
-      for (const inst of parsed.instances) {
-        byDef[inst.def]?.push(inst.matrix);
-      }
-      const materialsOf = (mesh: NonNullable<typeof parsed.world>) =>
-        mesh.groups.map((g) => (g === "invisible" ? invisibleMat : tintFor(g)));
-      parsed.defs.forEach((def, d) => {
-        if (!def || byDef[d].length === 0) return;
-        const mesh = new THREE.InstancedMesh(def.geometry, materialsOf(def), byDef[d].length);
-        byDef[d].forEach((m, i) => mesh.setMatrixAt(i, m));
-        mesh.instanceMatrix.needsUpdate = true;
-        worldGroup.add(mesh);
-      });
-      if (parsed.world) {
-        worldGroup.add(new THREE.Mesh(parsed.world.geometry, materialsOf(parsed.world)));
-      }
-    }
-    model.add(worldGroup);
+    if (!dest) return;
+    await api.viewportScreenshot(viewportId, dest, 1920, 1080);
+    setSaving(`saved ${dest.split(/[\\/]/).pop()}`);
+  }
 
-    // --- placements --------------------------------------------------------
-    const placements = new THREE.Group();
-    model.add(placements);
-    categoryGroups.current = new Map();
-
-    const fallback = new THREE.BoxGeometry(0.3, 0.3, 0.3);
-    const modelCache = new Map<number, Promise<ModelGeometry | null>>();
-    const proxyCache = new Map<string, THREE.Group>();
-    // Render models: mesh geometry and texture caches span the whole level,
-    // template groups are keyed by the set of meshes an object binds.
-    const meshCache: MeshCache = new Map();
-    const textureCache: TextureCache = new Map();
-    const renderCache = new Map<string, Promise<THREE.Group | null>>();
-    let alive = true;
-
-    layout.categories.forEach((cat, ci) => {
-      const group = new THREE.Group();
-      group.name = cat.block;
-      categoryGroups.current.set(cat.block, group);
-      placements.add(group);
-      const material = new THREE.MeshStandardMaterial({
-        color: categoryColor(cat.block),
-        flatShading: true,
-        side: THREE.DoubleSide,
-        metalness: 0.1,
-        roughness: 0.8,
-      });
-
-      // The collision shell (or a box), for objects with no reachable or no
-      // readable render mesh.
-      const attachProxy = (holder: THREE.Group, hlmt: number | null) => {
-        if (hlmt === null) {
-          holder.add(new THREE.Mesh(fallback, material));
-          return;
-        }
-        const key = `${hlmt}`;
-        const cached = proxyCache.get(key);
-        if (cached) {
-          holder.add(cached.clone());
-          return;
-        }
-        if (!modelCache.has(hlmt)) {
-          modelCache.set(
-            hlmt,
-            api.readModelGeometry(hlmt).catch(() => null),
-          );
-        }
-        void modelCache.get(hlmt)!.then((geo) => {
-          if (!alive) return;
-          if (!geo || geo.meshes.length === 0) {
-            holder.add(new THREE.Mesh(fallback, material));
-            return;
-          }
-          let template = proxyCache.get(key);
-          if (!template) {
-            template = buildModelGroup(geo, material);
-            proxyCache.set(key, template);
-          }
-          holder.add(template.clone());
-        });
-      };
-
-      for (const p of cat.placements) {
-        const holder = new THREE.Group();
-        holder.position.set(...p.position);
-        holder.quaternion.copy(haloEuler(p.rotation));
-        if (p.scale > 0 && p.scale !== 1) holder.scale.setScalar(p.scale);
-        holder.userData.placement = { category: ci, element: p.element };
-        group.add(holder);
-
-        const hlmt = props.view.palette_models[ci]?.[p.palette] ?? null;
-        const refs = props.view.palette_render[ci]?.[p.palette] ?? [];
-        if (refs.length === 0) {
-          attachProxy(holder, hlmt);
-          continue;
-        }
-        // The real textured mesh; instances of one object share a template
-        // (clones share geometries and materials).
-        const key = refs.map((r) => r.mesh).join(",");
-        if (!renderCache.has(key)) {
-          renderCache.set(
-            key,
-            loadRenderGroup(refs, meshCache, textureCache, () => alive),
-          );
-        }
-        void renderCache.get(key)!.then((template) => {
-          if (!alive) return;
-          if (!template) {
-            // Skeletal-Nanite placeholders and unreadable meshes land here.
-            attachProxy(holder, hlmt);
-            return;
-          }
-          holder.add(template.children.length > 0 ? template.clone() : template);
-        });
-      }
-    });
-
-    // --- overlays ----------------------------------------------------------
-    const overlays: [string, THREE.Group][] = [];
-
-    const triggers = new THREE.Group();
-    const triggerMat = new THREE.MeshBasicMaterial({
-      color: 0xd8b64a,
-      transparent: true,
-      opacity: 0.15,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    for (const t of layout.trigger_volumes) {
-      const geo = new THREE.BoxGeometry(t.extents[0], t.extents[1], t.extents[2]);
-      geo.translate(t.extents[0] / 2, t.extents[1] / 2, t.extents[2] / 2);
-      const mesh = new THREE.Mesh(geo, triggerMat);
-      const forward = new THREE.Vector3(...t.forward);
-      const up = new THREE.Vector3(...t.up);
-      const left = new THREE.Vector3().crossVectors(up, forward);
-      mesh.matrixAutoUpdate = false;
-      mesh.matrix.makeBasis(forward, left, up).setPosition(new THREE.Vector3(...t.position));
-      triggers.add(mesh);
-    }
-    overlays.push(["trigger volumes", triggers]);
-
-    // Spawn points: one instanced cone each, coloured by squad, built from
-    // the view's own squad copy so a duplicate can rebuild it in place.
-    squadsRef.current = structuredClone(layout.squads);
-    const spawns = new THREE.Group();
-    const spawnGeo = new THREE.ConeGeometry(0.12, 0.4, 6);
-    // Cones point +Y; rotate to tag-space +Z so they stand up.
-    spawnGeo.rotateX(Math.PI / 2);
-    const spawnMat = new THREE.MeshStandardMaterial({ flatShading: true });
-    let spawnMesh: THREE.InstancedMesh | null = null;
-    // Instance id -> which squad and point it draws.
-    let spawnAt: { squad: number; point: number }[] = [];
-    const spawnMatrix = (position: number[], yaw: number) =>
-      new THREE.Matrix4()
-        .makeRotationZ(yaw)
-        .setPosition(position[0], position[1], position[2] + 0.2);
-    const buildSpawns = () => {
-      if (spawnMesh) {
-        spawns.remove(spawnMesh);
-        spawnMesh.dispose();
-        spawnMesh = null;
-      }
-      spawnAt = [];
-      squadsRef.current.forEach((squad, s) =>
-        squad.spawn_points.forEach((_, p) => spawnAt.push({ squad: s, point: p })),
-      );
-      if (spawnAt.length === 0) return;
-      const mesh = new THREE.InstancedMesh(spawnGeo, spawnMat, spawnAt.length);
-      spawnAt.forEach(({ squad, point }, i) => {
-        const sq = squadsRef.current[squad];
-        const p = sq.spawn_points[point];
-        mesh.setMatrixAt(i, spawnMatrix(p.position, p.facing[0]));
-        mesh.setColorAt(i, new THREE.Color().setHSL(hueOf(sq.name), 0.6, 0.55));
-      });
-      mesh.instanceMatrix.needsUpdate = true;
-      spawns.add(mesh);
-      spawnMesh = mesh;
-    };
-    buildSpawns();
-    overlays.push(["spawn points", spawns]);
-
-    // The ring a selected spawn point wears, inside its drag stand-in.
-    const ringGeo = new THREE.TorusGeometry(0.28, 0.03, 6, 24);
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0xf0d060 });
-
-    const starts = new THREE.Group();
-    if (layout.player_starts.length > 0) {
-      const geo = new THREE.CapsuleGeometry(0.15, 0.4, 3, 8);
-      geo.rotateX(Math.PI / 2);
-      const mesh = new THREE.InstancedMesh(
-        geo,
-        new THREE.MeshStandardMaterial({ color: 0x58c470, flatShading: true }),
-        layout.player_starts.length,
-      );
-      const m = new THREE.Matrix4();
-      layout.player_starts.forEach((p, i) => {
-        m.makeRotationZ(p.facing[0]).setPosition(p.position[0], p.position[1], p.position[2] + 0.35);
-        mesh.setMatrixAt(i, m);
-      });
-      mesh.instanceMatrix.needsUpdate = true;
-      starts.add(mesh);
-    }
-    overlays.push(["player starts", starts]);
-
-    for (const [, g] of overlays) model.add(g);
-    for (const [name, g] of overlays) categoryGroups.current.set(name, g);
-    invisibleMatRef.current = invisibleMat;
-
-    // --- selection + gizmo -------------------------------------------------
-    const highlight = new THREE.BoxHelper(new THREE.Object3D(), 0xf0d060);
-    highlight.visible = false;
-    scene.add(highlight);
-
-    const gizmo = new TransformControls(camera, renderer.domElement);
-    gizmo.addEventListener("dragging-changed", (e) => {
-      controls.enabled = !(e as unknown as { value: boolean }).value;
-      if (!(e as unknown as { value: boolean }).value) commitTransform();
-    });
-    // A spawn point's cone follows its stand-in while it is dragged.
-    gizmo.addEventListener("objectChange", () => {
-      const sel = selectedRef.current;
-      if (sel?.kind !== "spawn" || !spawnMesh) return;
-      const i = spawnAt.findIndex((a) => a.squad === sel.squad && a.point === sel.point);
-      if (i < 0) return;
-      const o = sel.object;
-      spawnMesh.setMatrixAt(i, spawnMatrix([o.position.x, o.position.y, o.position.z], yawOf(o)));
-      spawnMesh.instanceMatrix.needsUpdate = true;
-    });
-    scene.add(gizmo.getHelper());
-
-    // The stand-in a selected spawn point is dragged by, in tag space.
-    const spawnHandle = new THREE.Group();
-    spawnHandle.add(new THREE.Mesh(ringGeo, ringMat));
-    spawnHandle.visible = false;
-    model.add(spawnHandle);
-
-    sceneRef.current = { placements, gizmo, highlight, duplicateSpawn, setCellCount };
-
-    const raycaster = new THREE.Raycaster();
-    let downAt: [number, number] | null = null;
-    const onDown = (e: PointerEvent) => {
-      downAt = [e.clientX, e.clientY];
-    };
-    const onUp = (e: PointerEvent) => {
-      if (!downAt) return;
-      const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]);
-      downAt = null;
-      if (moved > 5 || gizmo.dragging) return;
-      const rect = renderer.domElement.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      raycaster.setFromCamera(ndc, camera);
-      // The nearest of a placement and a spawn point wins.
-      let placementHit: { distance: number; object: THREE.Group } | null = null;
-      for (const hit of raycaster.intersectObjects(placements.children, true)) {
-        let o: THREE.Object3D | null = hit.object;
-        while (o && !o.userData.placement) o = o.parent;
-        if (o?.userData.placement && o.visible && o.parent?.visible) {
-          placementHit = { distance: hit.distance, object: o as THREE.Group };
-          break;
-        }
-      }
-      const spawnHit =
-        spawnMesh && spawns.visible
-          ? raycaster.intersectObject(spawnMesh, false).find((h) => h.instanceId !== undefined)
-          : undefined;
-      if (spawnHit && (!placementHit || spawnHit.distance < placementHit.distance)) {
-        const at = spawnAt[spawnHit.instanceId!];
-        selectSpawn(at.squad, at.point);
-        return;
-      }
-      if (placementHit) {
-        const p = placementHit.object.userData.placement;
-        select(p.category, p.element, placementHit.object);
-        return;
-      }
-      select(null);
-    };
-    renderer.domElement.addEventListener("pointerdown", onDown);
-    renderer.domElement.addEventListener("pointerup", onUp);
-
-    // Double-click retargets the orbit pivot — the only sane way to walk a
-    // level a kilometre wide.
-    const onDouble = (e: MouseEvent) => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      raycaster.setFromCamera(ndc, camera);
-      const hit = raycaster.intersectObjects([worldGroup, placements], true)[0];
-      if (hit) controls.target.copy(hit.point);
-    };
-    renderer.domElement.addEventListener("dblclick", onDouble);
-
-    function clearSelection() {
-      selectedRef.current = null;
-      gizmo.detach();
-      highlight.visible = false;
-      spawnHandle.visible = false;
-      setSelected(null);
-    }
-
-    function select(category: number | null, element?: number, object?: THREE.Group) {
-      if (category === null || element === undefined || !object) {
-        clearSelection();
-        return;
-      }
-      spawnHandle.visible = false;
-      selectedRef.current = { kind: "placement", category, element, object };
-      gizmo.showX = gizmo.showY = gizmo.showZ = true;
-      gizmo.attach(object);
-      highlight.setFromObject(object);
-      highlight.visible = true;
-      setSelected({ kind: "placement", category, element });
-    }
-
-    /** A spawn point only turns about the up axis (three's Y, tag Z). */
-    function applySpawnAxes() {
-      const rotating = gizmo.getMode() === "rotate";
-      gizmo.showX = gizmo.showZ = !rotating;
-      gizmo.showY = true;
-    }
-
-    /** Put the gizmo on one spawn point, by its squad and point position. */
-    function selectSpawn(squad: number, point: number) {
-      const p = squadsRef.current[squad]?.spawn_points[point];
-      if (!p) {
-        clearSelection();
-        return;
-      }
-      spawnHandle.position.set(p.position[0], p.position[1], p.position[2]);
-      spawnHandle.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), p.facing[0]);
-      spawnHandle.visible = true;
-      highlight.visible = false;
-      selectedRef.current = { kind: "spawn", squad, point, object: spawnHandle };
-      gizmo.attach(spawnHandle);
-      applySpawnAxes();
-      setSelected({ kind: "spawn", squad, point });
-    }
-
-    function commitTransform() {
-      const sel = selectedRef.current;
-      if (!sel) return;
-      const o = sel.object;
-      if (sel.kind === "spawn") {
-        const sq = squadsRef.current[sel.squad];
-        const p = sq.spawn_points[sel.point];
-        p.position = [o.position.x, o.position.y, o.position.z];
-        p.facing = [yawOf(o), p.facing[1]];
-        const base = `squads[${sq.element}].spawn points[${p.element}]`;
-        void writeBack([
-          [`${base}.position`, vec(p.position)],
-          [`${base}.facing (yaw, pitch)`, `(${fmt(p.facing[0])}, ${fmt(p.facing[1])})`],
-        ]);
-        return;
-      }
-      const p = o.position;
-      const block = `${layout.categories[sel.category].block}[${sel.element}]`;
-      const euler = new THREE.Euler().setFromQuaternion(o.quaternion, "ZYX");
-      highlight.setFromObject(o);
-      void writeBack([
-        [`${block}.object data.position`, `(${fmt(p.x)}, ${fmt(p.y)}, ${fmt(p.z)})`],
-        [`${block}.object data.rotation`, `(${fmt(euler.z)}, ${fmt(euler.y)}, ${fmt(euler.x)})`],
-      ]);
-    }
-
-    /** Record field edits through the same pipeline as the form view. */
-    async function writeBack(edits: [string, string][]): Promise<boolean> {
-      setSaving("saving…");
-      try {
-        for (const [path, value] of edits) {
-          await api.setField(props.scenarioIndex, path, value);
-        }
-        afterEdit();
-        setSaving(null);
-        return true;
-      } catch (e) {
-        setSaving(String(e));
-        return false;
-      }
-    }
-
-    function afterEdit() {
-      useEditor.setState((s) => ({
-        dirtyTags: { ...s.dirtyTags, [props.scenarioIndex]: true },
-      }));
-      const store = useEditor.getState();
-      if (store.project) void store.refreshProject();
-    }
-
-    /**
-     * Copy the selected spawn point into the same squad and cell, a step to
-     * its side, and select the copy. The copy's name is cleared so a script
-     * naming the original still finds exactly one point.
-     */
-    async function duplicateSpawn() {
-      const sel = selectedRef.current;
-      if (sel?.kind !== "spawn") return;
-      const sq = squadsRef.current[sel.squad];
-      const p = sq.spawn_points[sel.point];
-      const list = `squads[${sq.element}].spawn points`;
-      const yaw = p.facing[0];
-      const position: [number, number, number] = [
-        p.position[0] - Math.sin(yaw) * DUP_STEP,
-        p.position[1] + Math.cos(yaw) * DUP_STEP,
-        p.position[2],
-      ];
-      setSaving("duplicating…");
-      try {
-        await api.duplicateElement(props.scenarioIndex, list, p.element);
-      } catch (e) {
-        setSaving(String(e));
-        return;
-      }
-      // The copy sits directly after the original; everything after it in
-      // this squad moves up one.
-      for (const q of sq.spawn_points) if (q.element > p.element) q.element += 1;
-      const copy = { ...p, element: p.element + 1, name: "", position };
-      sq.spawn_points.splice(sel.point + 1, 0, copy);
-      buildSpawns();
-      selectSpawn(sel.squad, sel.point + 1);
-      setSquadsVersion((v) => v + 1);
-      afterEdit();
-      const ok = await writeBack([
-        [`${list}[${copy.element}].position`, vec(position)],
-        [`${list}[${copy.element}].name`, ""],
-      ]);
-      if (ok) void useEditor.getState().refreshTag();
-    }
-
-    /** Set how many actors one designer cell of a squad spawns. */
-    async function setCellCount(squad: number, cell: number, count: number) {
-      const sq = squadsRef.current[squad];
-      const c = sq?.cells[cell];
-      if (!c || count < 0) return;
-      const ok = await writeBack([
-        [`squads[${sq.element}].designer.cells[${cell}].normal diff count`, String(count)],
-      ]);
-      if (!ok) return;
-      c.normal_count = count;
-      setSquadsVersion((v) => v + 1);
-      void useEditor.getState().refreshTag();
-    }
-
-    // Frame the whole world.
-    const bounds = new THREE.Box3().setFromObject(worldGroup);
-    if (!bounds.isEmpty()) {
-      const center = bounds.getCenter(new THREE.Vector3());
-      const size = bounds.getSize(new THREE.Vector3()).length() || 10;
-      camera.position.copy(center).add(new THREE.Vector3(0.4, 0.5, 0.4).multiplyScalar(size));
-      controls.target.copy(center);
-      controls.update();
-    }
-
-    let frame = 0;
-    const draw = () => {
-      controls.update();
-      renderer.render(scene, camera);
-      frame = requestAnimationFrame(draw);
-    };
-    frame = requestAnimationFrame(draw);
-
-    const resize = new ResizeObserver(() => {
-      const w = mount.clientWidth;
-      const h = mount.clientHeight;
-      if (w === 0 || h === 0) return;
-      renderer.setSize(w, h);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-    });
-    resize.observe(mount);
-
-    return () => {
-      alive = false;
-      cancelAnimationFrame(frame);
-      resize.disconnect();
-      renderer.domElement.removeEventListener("pointerdown", onDown);
-      renderer.domElement.removeEventListener("pointerup", onUp);
-      renderer.domElement.removeEventListener("dblclick", onDouble);
-      gizmo.dispose();
-      controls.dispose();
-      spawnGeo.dispose();
-      spawnMat.dispose();
-      scene.traverse((o) => {
-        if (o instanceof THREE.Mesh || o instanceof THREE.InstancedMesh) {
-          o.geometry.dispose();
-          const m = o.material;
-          for (const mat of Array.isArray(m) ? m : [m]) {
-            if (mat instanceof THREE.MeshStandardMaterial) mat.map?.dispose();
-            mat.dispose();
-          }
-        }
-      });
-      renderer.dispose();
-      mount.removeChild(renderer.domElement);
-      sceneRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.view, props.worlds]);
-
-  // Gizmo mode + visibility toggles.
-  useEffect(() => {
-    const gizmo = sceneRef.current?.gizmo;
-    if (!gizmo) return;
-    gizmo.setMode(mode);
-    // A spawn point only turns about the up axis (three's Y, tag Z).
-    if (selectedRef.current?.kind === "spawn") {
-      gizmo.showX = gizmo.showZ = mode !== "rotate";
-      gizmo.showY = true;
-    }
-  }, [mode]);
-  useEffect(() => {
-    for (const [name, group] of categoryGroups.current) {
-      group.visible = !hidden.has(name);
-    }
-    if (invisibleMatRef.current) {
-      invisibleMatRef.current.visible = !hidden.has("invisible surfaces");
-    }
-  }, [hidden]);
-
-  const spawnInfo = useMemo(() => {
-    if (selected?.kind !== "spawn") return null;
-    const squad = squadsRef.current[selected.squad];
-    const point = squad?.spawn_points[selected.point];
-    if (!squad || !point) return null;
-    const cell = point.cell >= 0 ? squad.cells[point.cell] : undefined;
-    const cellPoints = squad.spawn_points.filter((p) => p.cell === point.cell).length;
-    return { squad, point, cell, cellPoints, full: squad.spawn_points.length >= SPAWN_POINTS_MAX };
-    // squadsVersion: the copy is edited in place.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, squadsVersion]);
-
-  const selectedInfo = useMemo(() => {
-    if (selected?.kind !== "placement") return null;
-    const cat = layout.categories[selected.category];
-    const p = cat?.placements.find((x) => x.element === selected.element);
-    if (!cat || !p) return null;
-    const palette = p.palette >= 0 ? cat.palette[p.palette] : null;
-    const name = p.name >= 0 ? layout.object_names[p.name] : null;
-    return { cat, p, palette, name };
-  }, [selected, layout]);
-
-  function toggle(name: string) {
+  const toggleLayer = (name: string) => {
     setHidden((prev) => {
       const next = new Set(prev);
       if (next.has(name)) next.delete(name);
       else next.add(name);
       return next;
     });
-  }
+  };
 
-  const toggles = [
-    ...layout.categories.map((c) => [c.block, `${c.block} · ${c.placements.length}`] as const),
-    ["trigger volumes", `trigger volumes · ${layout.trigger_volumes.length}`] as const,
-    [
-      "spawn points",
-      `spawn points · ${squadsRef.current.reduce((n, s) => n + s.spawn_points.length, 0)}`,
-    ] as const,
-    ["player starts", `player starts · ${layout.player_starts.length}`] as const,
-    ["invisible surfaces", "invisible surfaces"] as const,
-  ];
+  const categoryToggles: [string, string][] = useMemo(() => {
+    const rows: [string, string][] = [];
+    for (const c of layout.categories) {
+      if (c.placements.length > 0) rows.push([c.block, BLOCK_LABELS[c.block] ?? c.block]);
+    }
+    if (layout.squads.length > 0) rows.push(["spawns", "spawns"]);
+    if (layout.player_starts.length > 0) rows.push(["player starts", "player starts"]);
+    if (layout.trigger_volumes.length > 0) rows.push(["trigger volumes", "triggers"]);
+    rows.push(["invisible structure", "invisible"]);
+    return rows;
+  }, [layout]);
+
+  const spawnInfo = useMemo(() => {
+    if (selected.kind !== "spawn") return null;
+    const squad = squadsRef.current[selected.squad];
+    const point = squad?.spawn_points.find((p) => p.element === selected.point);
+    if (!squad || !point) return null;
+    const cell = point.cell >= 0 ? squad.cells[point.cell] : undefined;
+    const cellPoints = squad.spawn_points.filter((p) => p.cell === point.cell).length;
+    return {
+      squad,
+      point,
+      cell,
+      cellPoints,
+      full: squad.spawn_points.length >= SPAWN_POINTS_MAX,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, squadsVersion]);
+
+  const selectedInfo = useMemo(() => {
+    if (selected.kind !== "placement") return null;
+    const cat = layout.categories[selected.category];
+    const p = cat?.placements.find((x) => x.element === selected.element);
+    if (!cat || !p) return null;
+    const palette = p.palette >= 0 ? cat.palette[p.palette] : undefined;
+    const name = p.name >= 0 ? layout.object_names[p.name] : undefined;
+    return { cat, p, palette, name };
+  }, [selected, layout]);
+
+  const selectedLive = useMemo(() => {
+    if (selected.kind !== "live_entity" || !liveSnap) return null;
+    return liveSnap.objects[selected.index] ?? null;
+  }, [selected, liveSnap]);
+
+  const filteredCells = useMemo(() => {
+    const q = cellFilter.trim().toLowerCase();
+    return cells.filter(
+      (c) => !q || c.id.toLowerCase().includes(q) || c.package.toLowerCase().includes(q),
+    );
+  }, [cells, cellFilter]);
+
+  const loadedCount = cells.filter((c) => c.loaded).length;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-4 py-1.5">
-        <button
-          type="button"
-          onClick={() => setMode("translate")}
-          aria-pressed={mode === "translate"}
-          className={`border px-1.5 py-0.5 font-mono text-[10px] ${
-            mode === "translate"
-              ? "border-mjolnir-gold/60 bg-mjolnir-gold/10 text-mjolnir-gold"
-              : "border-border-subtle text-text-dim hover:bg-surface-hover"
-          }`}
-        >
-          move
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode("rotate")}
-          aria-pressed={mode === "rotate"}
-          className={`border px-1.5 py-0.5 font-mono text-[10px] ${
-            mode === "rotate"
-              ? "border-mjolnir-gold/60 bg-mjolnir-gold/10 text-mjolnir-gold"
-              : "border-border-subtle text-text-dim hover:bg-surface-hover"
-          }`}
-        >
-          rotate
-        </button>
-        <span className="mx-1 h-4 w-px bg-border-subtle" />
-        {toggles.map(([name, label]) => (
-          <button
-            key={name}
-            type="button"
-            onClick={() => toggle(name)}
-            aria-pressed={!hidden.has(name)}
-            className={`border px-1.5 py-0.5 font-mono text-[10px] ${
-              !hidden.has(name)
-                ? "border-mjolnir-gold/60 bg-mjolnir-gold/10 text-mjolnir-gold"
-                : "border-border-subtle text-text-dim hover:bg-surface-hover"
-            }`}
-          >
-            {label}
-          </button>
+      {/* Row 1: Sapien Render Mode, Camera Mode, Transform Gizmo, Actions */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-3 py-1.5">
+        <span className="font-mono text-[10px] uppercase tracking-wider text-text-dim">view:</span>
+        {(["hybrid", "visuals", "collision", "wireframe"] as const).map((m) => (
+          <ChipButton
+            key={m}
+            active={renderMode === m}
+            onClick={() => setRenderMode(m)}
+            label={m}
+          />
         ))}
         <span className="mx-1 h-4 w-px bg-border-subtle" />
+        <span className="font-mono text-[10px] uppercase tracking-wider text-text-dim">cam:</span>
+        {(["orbit", "fly", "walk"] as const).map((cm) => (
+          <ChipButton
+            key={cm}
+            active={cameraMode === cm}
+            onClick={() => {
+              setCameraMode(cm);
+              void api
+                .viewportCameraInput(viewportId, { op: "set_mode", mode: cm })
+                .then((c) => {
+                  setCamInfo(c);
+                  setRenderNonce((n) => n + 1);
+                });
+            }}
+            label={cm === "fly" ? "fly (WASD)" : cm === "walk" ? "walk (MC)" : "orbit"}
+          />
+        ))}
+        <ChipButton
+          active={false}
+          onClick={() =>
+            void api
+              .viewportCameraInput(viewportId, { op: "frame_scene" })
+              .then(() => setRenderNonce((n) => n + 1))
+          }
+          label="frame"
+        />
+        <span className="mx-1 h-4 w-px bg-border-subtle" />
+        <ChipButton active={gizmoMode === "translate"} onClick={() => setGizmoMode("translate")} label="move" />
+        <ChipButton active={gizmoMode === "rotate"} onClick={() => setGizmoMode("rotate")} label="rotate" />
+        <button
+          type="button"
+          disabled={selected.kind !== "placement" && selected.kind !== "spawn"}
+          onClick={() => void onSnapToFloor()}
+          title="Snap selected placement or spawn onto the SBSP floor directly underneath"
+          className="border border-border-subtle px-1.5 py-0.5 font-mono text-[10px] text-text-secondary hover:bg-surface-hover hover:text-mjolnir-gold disabled:opacity-35"
+        >
+          snap floor
+        </button>
+        <span className="mx-1 h-4 w-px bg-border-subtle" />
+        <ChipButton
+          active={showNavmesh}
+          onClick={() => void onToggleNavmesh()}
+          label={navLoading ? "navmesh…" : navStats ? `navmesh (${navStats.sectors.toLocaleString()})` : "AI navmesh"}
+        />
+        <ChipButton
+          active={cellsDrawer}
+          onClick={() => setCellsDrawer((v) => !v)}
+          label={`UE cells (${loadedCount}/${cells.length})`}
+        />
+        <button
+          type="button"
+          disabled={cellsBusy}
+          onClick={() => void onStreamNearCamera()}
+          title="Load closest World Partition cells around the active camera"
+          className="border border-border-subtle px-1.5 py-0.5 font-mono text-[10px] text-text-secondary hover:bg-surface-hover hover:text-mjolnir-gold disabled:opacity-40"
+        >
+          {cellsBusy ? "streaming…" : "stream near cam"}
+        </button>
+        <ChipButton active={shadowsEnabled} onClick={() => setShadowsEnabled((v) => !v)} label="shadows" />
+        <ChipButton active={bloomEnabled} onClick={() => setBloomEnabled((v) => !v)} label="bloom" />
+        <ChipButton active={skyFogEnabled} onClick={() => setSkyFogEnabled((v) => !v)} label="sky/fog" />
+        <select
+          value={sunPreset}
+          onChange={(e) => setSunPreset(e.target.value as typeof sunPreset)}
+          title="Lighting mood preset"
+          className="border border-border-subtle bg-surface-card px-1.5 py-0.5 font-mono text-[10px] text-text-secondary outline-none focus:border-mjolnir-gold"
+        >
+          <option value="mission">sun: mission</option>
+          <option value="noon">sun: noon</option>
+          <option value="sunset">sun: sunset</option>
+          <option value="night">sun: night</option>
+        </select>
+        <ChipButton
+          active={liveGodView}
+          onClick={() => setLiveGodView((v) => !v)}
+          label="live god view"
+        />
+        <button
+          type="button"
+          onClick={() => void onScreenshot()}
+          className="ml-auto border border-border-subtle px-1.5 py-0.5 font-mono text-[10px] text-text-dim hover:bg-surface-hover hover:text-mjolnir-gold"
+        >
+          screenshot…
+        </button>
         <button
           type="button"
           onClick={onExportLevel}
-          title="Every placed Unreal static mesh of this mission, one glTF binary per World Partition cell, at its world transform"
           className="border border-border-subtle px-1.5 py-0.5 font-mono text-[10px] text-text-dim hover:bg-surface-hover"
         >
-          export level geometry…
+          export .glb…
         </button>
-        {exporting && <span className="font-mono text-[10px] text-text-dim">{exporting}</span>}
-        {saving && (
-          <span className="ml-auto font-mono text-[10px] text-text-dim">{saving}</span>
+      </div>
+
+      {/* Row 2: Layer & Category Toggles + Status */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle bg-surface-secondary/40 px-3 py-1">
+        {categoryToggles.map(([name, label]) => (
+          <ChipButton
+            key={name}
+            active={!hidden.has(name)}
+            onClick={() => toggleLayer(name)}
+            label={label}
+          />
+        ))}
+        {exporting && <span className="ml-2 font-mono text-[10px] text-accent-blue">{exporting}</span>}
+        {saving && <span className="ml-auto font-mono text-[10px] text-mjolnir-gold">{saving}</span>}
+        {!saving && camInfo && (
+          <span className="ml-auto font-mono text-[10px] text-text-dim">
+            cam ({camInfo.position.map((v) => v.toFixed(1)).join(", ")})
+          </span>
         )}
       </div>
-      <div className="relative min-h-0 flex-1">
-        <div ref={mountRef} className="absolute inset-0" />
-        {selectedInfo && (
-          <div className="absolute right-2 top-2 w-64 border border-border-subtle bg-surface-primary/90 p-2 font-mono text-[10px]">
-            <p className="text-mjolnir-gold">
-              {selectedInfo.cat.block}[{selectedInfo.p.element}]
-            </p>
-            {selectedInfo.name && <p className="text-text-secondary">name: {selectedInfo.name}</p>}
-            {selectedInfo.palette && (
-              <p className="truncate text-text-secondary" title={selectedInfo.palette}>
-                {selectedInfo.palette}
-              </p>
-            )}
-            <p className="mt-1 text-text-dim">
-              drag the gizmo to move; edits are recorded like any field edit
-            </p>
-          </div>
-        )}
-        {selected?.kind === "spawn" && spawnInfo && (
-          <div className="absolute right-2 top-2 w-80 border border-border-subtle bg-surface-primary/90 p-2 font-mono text-[10px]">
-            <p className="text-mjolnir-gold">
-              squads[{spawnInfo.squad.element}].spawn points[{spawnInfo.point.element}]
-            </p>
-            <p className="truncate text-text-secondary" title={spawnInfo.squad.name}>
-              squad: {spawnInfo.squad.name || <em>unnamed</em>}
-            </p>
-            {spawnInfo.point.name && (
-              <p className="truncate text-text-secondary">point: {spawnInfo.point.name}</p>
-            )}
-            {spawnInfo.cell ? (
-              <div className="mt-1 flex items-center gap-1.5 text-text-secondary">
-                <span className="min-w-0 truncate" title={spawnInfo.cell.name}>
-                  cell {spawnInfo.cell.name || spawnInfo.point.cell}:
-                </span>
-                <button
-                  type="button"
-                  className="border border-border-subtle px-1 hover:bg-surface-hover disabled:opacity-40"
-                  disabled={spawnInfo.cell.normal_count <= 0}
-                  title="Spawn one fewer actor from this cell"
-                  onClick={() =>
-                    void sceneRef.current?.setCellCount(
-                      selected.squad,
-                      spawnInfo.point.cell,
-                      spawnInfo.cell!.normal_count - 1,
-                    )
-                  }
-                >
-                  −
-                </button>
-                <span className="text-text-primary">{spawnInfo.cell.normal_count}</span>
-                <button
-                  type="button"
-                  className="border border-border-subtle px-1 hover:bg-surface-hover"
-                  title="Spawn one more actor from this cell (normal diff count)"
-                  onClick={() =>
-                    void sceneRef.current?.setCellCount(
-                      selected.squad,
-                      spawnInfo.point.cell,
-                      spawnInfo.cell!.normal_count + 1,
-                    )
-                  }
-                >
-                  +
-                </button>
-                <span className="text-text-dim">
-                  actors · {spawnInfo.cellPoints} point{spawnInfo.cellPoints === 1 ? "" : "s"}
-                </span>
-              </div>
-            ) : (
-              <p className="mt-1 text-text-dim">no designer cell</p>
-            )}
-            {spawnInfo.cell && <CellContents cell={spawnInfo.cell} point={spawnInfo.point} />}
-            <div className="mt-1.5 flex items-center gap-2">
+
+      {/* Optional Live Simulation Control Bar */}
+      {liveGodView && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-accent-green/30 bg-accent-green/5 px-3 py-1.5 font-mono text-[10px]">
+          <span className="uppercase tracking-wider text-accent-green">god view:</span>
+          <span className="text-text-secondary">{liveNote ?? "connecting…"}</span>
+          {liveSnap?.in_mission && (
+            <>
               <button
                 type="button"
-                className="border border-border-subtle px-1.5 py-0.5 text-text-secondary hover:bg-surface-hover hover:text-mjolnir-gold disabled:opacity-40"
-                disabled={spawnInfo.full}
-                title={
-                  spawnInfo.full
-                    ? `A squad holds at most ${SPAWN_POINTS_MAX} spawn points`
-                    : "Copy this spawn point a step to its side, in the same squad and cell"
-                }
-                onClick={() => void sceneRef.current?.duplicateSpawn()}
+                onClick={() => void onCameraToPlayer()}
+                className="border border-accent-green/50 px-1.5 py-0.5 text-accent-green hover:bg-accent-green/10"
               >
-                dup
+                camera → player
               </button>
-              <span className="text-text-dim">drag to move · rotate turns the facing</span>
+              <button
+                type="button"
+                disabled={selected.kind !== "placement" && selected.kind !== "spawn"}
+                onClick={() => void onMoveSelectedToPlayer()}
+                className="border border-border-subtle px-1.5 py-0.5 text-text-secondary hover:bg-surface-hover disabled:opacity-35"
+              >
+                move selected → player
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Main Viewport + Optional Cell Streamer Side Drawer */}
+      <div className="relative flex min-h-0 flex-1">
+        <div className="relative min-h-0 flex-1">
+          <RustViewport
+            viewportId={viewportId}
+            renderNonce={renderNonce}
+            cameraMode={cameraMode}
+            gizmoEnabled={selected.kind === "placement" || selected.kind === "spawn"}
+            onPick={(target) => {
+              if (target.kind !== "gizmo_axis") setSelected(target);
+            }}
+            onGizmoTransform={(res, phase) => {
+              if (phase === "end") commitGizmoTransform(res);
+            }}
+            onRayHit={(hit) => setRayHit(hit)}
+            onCameraMove={setCamInfo}
+          />
+
+          {/* Selection HUD */}
+          {selectedInfo && (
+            <div className="absolute right-2 top-2 w-72 border border-border-subtle bg-surface-primary/90 p-2 font-mono text-[10px]">
+              <p className="text-mjolnir-gold">
+                {selectedInfo.cat.block}[{selectedInfo.p.element}]
+              </p>
+              {selectedInfo.name && <p className="text-text-secondary">name: {selectedInfo.name}</p>}
+              {selectedInfo.palette && (
+                <p className="truncate text-text-secondary" title={selectedInfo.palette}>
+                  {selectedInfo.palette}
+                </p>
+              )}
+              <p className="mt-1 text-text-dim">
+                pos: ({selectedInfo.p.position.map((v) => v.toFixed(2)).join(", ")})
+              </p>
+              <p className="mt-1 text-text-dim">
+                drag gizmo axes or press snap floor; edits autosave
+              </p>
+            </div>
+          )}
+
+          {selected.kind === "spawn" && spawnInfo && (
+            <div className="absolute right-2 top-2 w-80 border border-border-subtle bg-surface-primary/90 p-2 font-mono text-[10px]">
+              <p className="text-mjolnir-gold">
+                squads[{spawnInfo.squad.element}].spawn points[{spawnInfo.point.element}]
+              </p>
+              <p className="truncate text-text-secondary" title={spawnInfo.squad.name}>
+                squad: {spawnInfo.squad.name || <em>unnamed</em>}
+              </p>
+              {spawnInfo.point.name && (
+                <p className="truncate text-text-secondary">point: {spawnInfo.point.name}</p>
+              )}
+              {spawnInfo.cell ? (
+                <div className="mt-1 flex items-center gap-1.5 text-text-secondary">
+                  <span className="min-w-0 truncate" title={spawnInfo.cell.name}>
+                    cell {spawnInfo.cell.name || spawnInfo.point.cell}:
+                  </span>
+                  <button
+                    type="button"
+                    className="border border-border-subtle px-1 hover:bg-surface-hover disabled:opacity-40"
+                    disabled={spawnInfo.cell.normal_count <= 0}
+                    onClick={() =>
+                      void onSetCellCount(
+                        selected.squad,
+                        spawnInfo.point.cell,
+                        spawnInfo.cell!.normal_count - 1,
+                      )
+                    }
+                  >
+                    −
+                  </button>
+                  <span className="text-text-primary">{spawnInfo.cell.normal_count}</span>
+                  <button
+                    type="button"
+                    className="border border-border-subtle px-1 hover:bg-surface-hover"
+                    onClick={() =>
+                      void onSetCellCount(
+                        selected.squad,
+                        spawnInfo.point.cell,
+                        spawnInfo.cell!.normal_count + 1,
+                      )
+                    }
+                  >
+                    +
+                  </button>
+                  <span className="text-text-dim">
+                    actors · {spawnInfo.cellPoints} pt{spawnInfo.cellPoints === 1 ? "" : "s"}
+                  </span>
+                </div>
+              ) : (
+                <p className="mt-1 text-text-dim">no designer cell</p>
+              )}
+              {spawnInfo.cell && <CellContents cell={spawnInfo.cell} point={spawnInfo.point} />}
+              <div className="mt-1.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  className="border border-border-subtle px-1.5 py-0.5 text-text-secondary hover:bg-surface-hover hover:text-mjolnir-gold disabled:opacity-40"
+                  disabled={spawnInfo.full}
+                  onClick={() => void onDuplicateSpawn()}
+                >
+                  dup
+                </button>
+                <span className="text-text-dim">drag gizmo · rotate turns facing</span>
+              </div>
+            </div>
+          )}
+
+          {selectedLive && (
+            <div className="absolute right-2 top-2 w-72 border border-accent-green/40 bg-surface-primary/90 p-2 font-mono text-[10px]">
+              <p className="text-accent-green">
+                live {selectedLive.kind} #{selectedLive.index} {selectedLive.is_player ? "(PLAYER)" : ""}
+              </p>
+              <p className="truncate text-text-secondary" title={selectedLive.tag_path}>
+                {selectedLive.tag_path}
+              </p>
+              <p className="mt-1 text-text-dim">
+                pos: ({selectedLive.position.map((v) => v.toFixed(2)).join(", ")})
+              </p>
+              {selectedLive.health !== null && (
+                <p className="text-text-secondary">health: {(selectedLive.health * 100).toFixed(0)}%</p>
+              )}
+            </div>
+          )}
+
+          {rayHit && (
+            <div className="absolute bottom-8 left-2 border border-accent-blue/40 bg-surface-primary/90 px-2 py-1 font-mono text-[10px] text-text-secondary">
+              <span className="text-accent-blue">raytest ({rayHit.source}): </span>
+              pos ({rayHit.position.map((v) => v.toFixed(2)).join(", ")}) · mat {rayHit.material} · surf{" "}
+              {rayHit.surface}
+            </div>
+          )}
+
+          {showNavmesh && navStats && (
+            <div className="absolute bottom-8 right-2 border border-accent-blue/40 bg-surface-primary/90 px-2 py-1 font-mono text-[10px] text-text-dim">
+              navmesh ({navStats.source}): {navStats.sectors.toLocaleString()} sectors ·{" "}
+              {navStats.links.toLocaleString()} links · {navStats.components} components
+            </div>
+          )}
+
+          <p className="pointer-events-none absolute bottom-2 left-2 font-mono text-[10px] text-text-dim">
+            click: pick · drag: orbit · middle/Alt+drag: pan · right-click: focus · Shift+click: raytest · WASD/QE (click viewport first): fly/walk
+          </p>
+        </div>
+
+        {/* World Partition Unreal Cell Streamer Drawer */}
+        {cellsDrawer && (
+          <div className="flex w-72 shrink-0 flex-col border-l border-border-subtle bg-surface-secondary">
+            <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2 font-mono text-[10px]">
+              <span className="uppercase tracking-wider text-mjolnir-gold">
+                Unreal World Cells ({loadedCount}/{cells.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setCellsDrawer(false)}
+                className="text-text-dim hover:text-text-primary"
+              >
+                ×
+              </button>
+            </div>
+            <div className="flex flex-col gap-1.5 border-b border-border-subtle p-2 font-mono text-[10px]">
+              <input
+                value={cellFilter}
+                onChange={(e) => setCellFilter(e.target.value)}
+                placeholder="Filter cell ID…"
+                className="border border-border-subtle bg-surface-card px-2 py-1 text-text-primary outline-none focus:border-mjolnir-gold"
+              />
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  disabled={cellsBusy}
+                  onClick={() =>
+                    void onLoadCellBatch(
+                      filteredCells
+                        .filter((c) => !c.loaded)
+                        .slice(0, 30)
+                        .map((c) => c.package),
+                    )
+                  }
+                  className="flex-1 border border-mjolnir-gold/60 bg-mjolnir-gold/10 py-1 text-mjolnir-gold hover:bg-mjolnir-gold/20 disabled:opacity-40"
+                >
+                  {cellsBusy ? "streaming…" : "stream +30 cells"}
+                </button>
+                <button
+                  type="button"
+                  disabled={cellsBusy}
+                  onClick={() =>
+                    void onLoadCellBatch(
+                      filteredCells
+                        .filter((c) => !c.loaded)
+                        .slice(0, 100)
+                        .map((c) => c.package),
+                    )
+                  }
+                  className="border border-border-subtle px-2 py-1 text-text-secondary hover:bg-surface-hover disabled:opacity-40"
+                >
+                  +100
+                </button>
+              </div>
+              {cellsNote && <span className="text-accent-green">{cellsNote}</span>}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto font-mono text-[10px]">
+              {filteredCells.slice(0, 300).map((c) => (
+                <div
+                  key={c.package}
+                  className="flex items-center gap-2 border-b border-border-subtle/50 px-2 py-1"
+                >
+                  <span
+                    className={`min-w-0 flex-1 truncate ${c.loaded ? "text-mjolnir-gold" : "text-text-dim"}`}
+                    title={c.package}
+                  >
+                    {c.id}
+                  </span>
+                  {c.loaded ? (
+                    <button
+                      type="button"
+                      onClick={() => void onUnloadCell(c.id)}
+                      className="text-text-dim hover:text-accent-red"
+                    >
+                      unload
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={cellsBusy}
+                      onClick={() => void onLoadCellBatch([c.package])}
+                      className="text-accent-blue hover:underline disabled:opacity-40"
+                    >
+                      load
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
           </div>
         )}
-        <p className="absolute bottom-2 left-2 font-mono text-[10px] text-text-dim">
-          click: select · double-click: focus camera · drag gizmo: edit
-        </p>
       </div>
     </div>
+  );
+}
+
+function ChipButton({
+  active,
+  onClick,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`border px-1.5 py-0.5 font-mono text-[10px] ${
+        active
+          ? "border-mjolnir-gold/60 bg-mjolnir-gold/10 text-mjolnir-gold"
+          : "border-border-subtle text-text-dim hover:bg-surface-hover"
+      }`}
+    >
+      {label}
+    </button>
   );
 }
 
@@ -949,15 +984,10 @@ function fmt(v: number): string {
   return Number.isFinite(v) ? v.toFixed(6) : "0";
 }
 
-/** The last part of a tag path: `crewman` for `…\ai\crewman`. */
 function tagName(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
-/**
- * A weighted choice list as one line: `crewman 50% · crewman_female 50%`.
- * A single choice is just its name; null when the list is empty.
- */
 function describeChoices(choices: ScenarioCellChoice[]): string | null {
   const named = choices.filter((c) => c.path !== "");
   if (named.length === 0) return null;
@@ -972,7 +1002,6 @@ function describeChoices(choices: ScenarioCellChoice[]): string | null {
     .join(" · ");
 }
 
-/** What one designer cell spawns, with the selected point's own overrides. */
 function CellContents({ cell, point }: { cell: ScenarioSquadCell; point: ScenarioSpawnPoint }) {
   const rows: [string, string | null, string?][] = [
     ["actor", describeChoices(cell.characters), point.character],
@@ -1010,9 +1039,4 @@ function CellContents({ cell, point }: { cell: ScenarioSquadCell; point: Scenari
 
 function vec(v: [number, number, number]): string {
   return `(${fmt(v[0])}, ${fmt(v[1])}, ${fmt(v[2])})`;
-}
-
-/** Yaw of an object turned only about tag-space Z. */
-function yawOf(o: THREE.Object3D): number {
-  return new THREE.Euler().setFromQuaternion(o.quaternion, "ZYX").z;
 }

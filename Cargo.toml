@@ -13,6 +13,7 @@ members = [
     "crates/blam-megalo",
     "crates/blam-live",
     "crates/blam-radiosity",
+    "crates/blam-viewport",
     "crates/blam-cache",
     "crates/mjolnir-sign",
     "crates/mjolnir-mglo-cabi",
