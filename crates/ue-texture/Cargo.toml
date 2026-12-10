@@ -13,6 +13,13 @@ texture2ddecoder = "0.1"
 # no ISPC toolchain or prebuilt binaries.
 texpresso = "2"
 png = "0.17"
+# Optional GPU ray tracing (`gpu` feature) for the `lightmap_bake` example via wgpu.
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12", "vulkan", "metal"], optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
+
+[features]
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
