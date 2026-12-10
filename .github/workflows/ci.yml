@@ -125,8 +125,11 @@ jobs:
           lua5.4 tools/tests/test_pack_lifts.lua
           lua5.4 tools/tests/test_lifts_runtime.lua
 
-      - name: Test a CE map's device helpers
-        run: lua5.4 tools/tests/test_devices.lua
+      - name: Test a CE map's device, scenario script, and AI encounter helpers
+        run: |
+          lua5.4 tools/tests/test_devices.lua
+          lua5.4 tools/tests/test_scenario_scripts.lua
+          lua5.4 tools/tests/test_ai_encounters.lua
 
       - name: Test a map's load spread over frames, and its level file decoded once
         run: |
@@ -369,10 +372,13 @@ jobs:
           python -m unittest discover -s tools/level -p test_ce_place_vehicles.py
       - name: Spawn set tests
         run: python -m unittest discover -s tools/level -p test_spawn_sets.py
-      - name: Netgame equipment tests
+      - name: Netgame equipment, custom CE weapon, custom tag, and shader/VFX tests
         run: |
           python -m unittest discover -s tools/level -p test_netgame_items.py
           python -m unittest discover -s tools/level -p test_upgrade_netgame.py
+          python -m unittest discover -s tools/level -p test_ce_weapon.py
+          python -m unittest discover -s tools/level -p test_custom_tags.py
+          python -m unittest discover -s tools/level -p test_wave2_shaders_vfx.py
       - name: Baked river water pack tests
         run: python -m unittest discover -s tools/level -p test_add_flux_state.py
       - name: Wwise bank tests
