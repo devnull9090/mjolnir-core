@@ -1242,6 +1242,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         obj_datum: u32,
         mod_datum: Option<u32>,
         antr_datum: Option<u32>,
+        machine_flags: u32,
         origin_offset: [f32; 3],
         change_colors: Vec<Value>,
         pos: [f32; 3],
@@ -1336,6 +1337,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                     obj_datum: obj_d,
                     mod_datum: mod_d,
                     antr_datum: antr_d,
+                    machine_flags: if tc == "mach" { inst.u32(0x30) } else { 0 },
                     origin_offset,
                     change_colors,
                     pos: inst.vec3(0x08),
@@ -1438,6 +1440,11 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             if let Some(s) = pg_name { h1d["power_group_name"] = json!(s); }
             if let Some(s) = posg_name { h1d["position_group_name"] = json!(s); }
             entry["h1_device"] = h1d;
+            if obj.tag_class == "mach" {
+                if let Some(dev) = h1_machine_device(&cache.map, obj.obj_datum, obj.antr_datum, (pg, posg, dflags, obj.machine_flags)) {
+                    entry["device"] = dev;
+                }
+            }
         }
         if let Some(ag) = antr_info {
             entry["animation_graph"] = ag;
@@ -2012,6 +2019,51 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     )?;
     crate::ir::write_stage_ir(dir)?;
     Ok(summary)
+}
+
+/// A machine's own motion, as the scene and machine tools read it: the
+/// device and machine fields of its tag, its placement's groups and flags,
+/// and every node's pose on each frame of its "device position" animation
+/// (the frames as the tag stores them, a replacement animation's poses
+/// being whole local transforms). None when the tag cannot be read.
+fn h1_machine_device(map: &CacheFile, obj_datum: u32, antr_datum: Option<u32>, placement: (i16, i16, u32, u32)) -> Option<Value> {
+    let (_, tag) = map.tag(obj_datum)?;
+    let machine_type = match tag.i16(0x290) {
+        0 => "door",
+        1 => "platform",
+        2 => "gear",
+        _ => "",
+    };
+    let mut dev = json!({
+        "device_flags": tag.u32(0x17C),
+        "power_transition": clean_f(tag.f32(0x180)),
+        "power_acceleration": clean_f(tag.f32(0x184)),
+        "position_transition": clean_f(tag.f32(0x188)),
+        "position_acceleration": clean_f(tag.f32(0x18C)),
+        "depowered_position_transition": clean_f(tag.f32(0x190)),
+        "depowered_position_acceleration": clean_f(tag.f32(0x194)),
+        "machine_type": machine_type,
+        "machine_flags": tag.u16(0x292),
+        "door_open_time": clean_f(tag.f32(0x294)),
+        "placement": {
+            "power_group": placement.0,
+            "position_group": placement.1,
+            "device_flags": placement.2,
+            "machine_flags": placement.3,
+        },
+    });
+    if let Some(graph) = antr_datum.and_then(|d| crate::anim::h1_antr::decode_graph(map, d, 64).ok()) {
+        if let Some(clip) = graph.clips.iter().find(|c| c.name == "device position" && c.decoded_poses && !c.frames.is_empty()) {
+            dev["animation"] = json!({
+                "name": clip.name,
+                "type": clip.anim_type,
+                "frames": clip.frames.iter().map(|f| f.iter().map(|n| json!({
+                    "t": n.t, "q": n.r, "s": n.s,
+                })).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            });
+        }
+    }
+    Some(dev)
 }
 
 #[cfg(test)]
