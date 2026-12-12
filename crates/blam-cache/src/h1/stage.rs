@@ -99,6 +99,17 @@ fn resolve_itmc(map: &CacheFile, datum: u32) -> Option<(String, i16, Vec<(String
     Some((entry.name.clone(), spawn_time, items))
 }
 
+/// An item collection's item to place: the highest weight, and on a tie the
+/// first listed (Blood Gulch's `shield-invisibility` lists active
+/// camouflage, then over shield, at equal weight; the shipped maps place
+/// the camouflage).
+fn heaviest_first(items: Vec<(String, String, f32)>) -> Option<(String, String, f32)> {
+    items.into_iter().fold(None, |best, item| match best {
+        Some(b) if b.2 >= item.2 => Some(b),
+        _ => Some(item),
+    })
+}
+
 /// Build `fog.json` matching `tools/level/ce_fog.py` (clusters at `+308` elem `104`,
 /// fog planes at `+376` elem `32`, fog regions at `+388` elem `40`, fog palette at
 /// `+400` elem `136`, weather palette at `+436` elem `240`, weather polyhedra at
@@ -1527,9 +1538,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                     .and_then(|r| resolve_itmc(&cache.map, r.datum));
                 let (item_collection, col_spawn_time, asset, tag_class) = match resolved {
                     Some((col_name, cst, items)) => {
-                        let best = items
-                            .into_iter()
-                            .max_by(|a, b| a.2.total_cmp(&b.2));
+                        let best = heaviest_first(items);
                         match best {
                             Some((a, tc, _)) => (col_name, cst, a, tc),
                             None => (col_name.clone(), cst, col_name, "itmc".to_string()),
@@ -2131,5 +2140,27 @@ mod tests {
         assert_eq!(s.i16(0x28), -1);
         assert_eq!(s.i16(0x2A), 2);
         assert_eq!(s.u32(0x2C), 0x100);
+    }
+}
+
+#[cfg(test)]
+mod heaviest_first_tests {
+    use super::heaviest_first;
+
+    fn item(name: &str, w: f32) -> (String, String, f32) {
+        (name.to_string(), "eqip".to_string(), w)
+    }
+
+    #[test]
+    fn a_tie_keeps_the_first_listed() {
+        let got = heaviest_first(vec![item("camo", 1.0), item("shield", 1.0)]).unwrap();
+        assert_eq!(got.0, "camo");
+    }
+
+    #[test]
+    fn a_heavier_item_wins_wherever_it_is() {
+        let got = heaviest_first(vec![item("camo", 1.0), item("shield", 2.0)]).unwrap();
+        assert_eq!(got.0, "shield");
+        assert!(heaviest_first(Vec::new()).is_none());
     }
 }
