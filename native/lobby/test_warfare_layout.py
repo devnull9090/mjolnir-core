@@ -48,6 +48,37 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"distinct"):
             generator.generate(data)
 
+    def test_warmup_spots_are_flags_outside_the_guard(self):
+        data=copy.deepcopy(self.data)
+        spots=data["warmup_spots_m"]
+        self.assertEqual(len(spots),16)
+        header=generator.generate(data)
+        self.assertIn("#define WARFARE_WARMUP_SPOTS 16",header)
+        flags=generator.warmup_spots(data)
+        self.assertAlmostEqual(flags[0][2],spots[0][2]+.8)
+        # The guard does not grow: a map baked before the spots still matches.
+        self.assertEqual(len(generator.marker_points(data)),10)
+        bare=copy.deepcopy(data); del bare["warmup_spots_m"]
+        self.assertEqual(generator.marker_points(bare),generator.marker_points(data))
+        empty=generator.generate(bare)
+        self.assertIn("#define WARFARE_WARMUP_SPOTS 0",empty)
+        table=empty.split("warfare_warmup_spots[WARFARE_WARMUP_SPOT_MAX][3] = {")[1].split("};")[0]
+        self.assertEqual(table.count("{0.0f, 0.0f, 0.0f},"),16)
+
+    def test_bad_warmup_spots_are_rejected(self):
+        warmup=self.data["warmup_m"]
+        for message,mutate in (
+            ("at most",lambda s: s.extend([[0,600+k,129.7] for k in range(20)])),
+            ("apart",lambda s: s.__setitem__(1,[s[0][0]+1,s[0][1],s[0][2]])),
+            ("play volume",lambda s: s.__setitem__(0,[0,990,129.7])),
+            ("guarded marker",lambda s: s.__setitem__(0,warmup[:])),
+            ("three",lambda s: s.__setitem__(0,[0,600])),
+        ):
+            data=copy.deepcopy(self.data)
+            mutate(data["warmup_spots_m"])
+            with self.assertRaisesRegex(ValueError,message):
+                generator.generate(data)
+
 
 if __name__ == "__main__":
     unittest.main()

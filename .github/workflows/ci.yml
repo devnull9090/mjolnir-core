@@ -58,12 +58,15 @@ jobs:
           lua5.4 tools/tests/test_hud_color.lua
           lua5.4 tools/tests/test_mod_settings.lua
           lua5.4 tools/tests/test_player_card.lua
+          lua5.4 tools/tests/test_team_picker.lua
           lua5.4 tools/tests/test_flycam_shots.lua
           lua5.4 tools/tests/test_lobby_startup.lua
+          lua5.4 tools/tests/test_title_skip.lua
           lua5.4 tools/tests/test_hill_marker.lua
           lua5.4 tools/tests/test_flag_marker.lua
           lua5.4 tools/tests/test_markers_players.lua
           lua5.4 tools/tests/test_roster.lua
+          lua5.4 tools/tests/test_leave_reason.lua
           lua5.4 tools/tests/test_match_report.lua
           lua5.4 tools/tests/test_bipeds.lua
           lua5.4 tools/tests/test_bots_scan.lua
@@ -122,8 +125,11 @@ jobs:
           lua5.4 tools/tests/test_pack_lifts.lua
           lua5.4 tools/tests/test_lifts_runtime.lua
 
-      - name: Test a CE map's device helpers
-        run: lua5.4 tools/tests/test_devices.lua
+      - name: Test a CE map's device, scenario script, and AI encounter helpers
+        run: |
+          lua5.4 tools/tests/test_devices.lua
+          lua5.4 tools/tests/test_scenario_scripts.lua
+          lua5.4 tools/tests/test_ai_encounters.lua
 
       - name: Test a map's load spread over frames, and its level file decoded once
         run: |
@@ -150,11 +156,15 @@ jobs:
       - name: Test team colours (CTF flags and team armour)
         run: lua5.4 tools/tests/test_teams.lua
 
-      - name: Test Forge labels, controls, dispatch, lights and materials
+      - name: Test Forge labels, controls, dispatch, menu, browser, gamepad, shapes, lights and materials
         run: |
           lua5.4 tools/tests/test_forge_pack_labels.lua
           lua5.4 tools/tests/test_forge_controls.lua
           lua5.4 tools/tests/test_forge_dispatch.lua
+          lua5.4 tools/tests/test_forge_menu.lua
+          lua5.4 tools/tests/test_forge_shapes.lua
+          lua5.4 tools/tests/test_forge_browser.lua
+          lua5.4 tools/tests/test_forge_gamepad_ui.lua
           lua5.4 tools/tests/test_forge_lights.lua
           lua5.4 tools/tests/test_forge_materials.lua
 
@@ -244,6 +254,22 @@ jobs:
       - name: Test join in progress (a rejoining player waits or the stale machine is retired)
         shell: pwsh
         run: .\native\lobby\test-jip.ps1
+
+      - name: Test the world listener guard (a destroyed listener leaves its tracker before a pass, #262)
+        shell: pwsh
+        run: .\native\lobby\test-listener-guard.ps1
+
+      - name: Test the network statistics (per-device lines, quiet endpoints, departures, #498)
+        shell: pwsh
+        run: .\native\lobby\test-net-stats.ps1
+
+      - name: Test the lobby team picker (teams kept at the start, the desired team sent, #516)
+        shell: pwsh
+        run: .\native\lobby\test-teams.ps1
+
+      - name: Test levitating pickups (at-rest placements Fixed, carried ones released, #535)
+        shell: pwsh
+        run: .\native\lobby\test-levitate.ps1
 
       - name: Build mjolnir_frame_times.dll
         shell: pwsh
@@ -346,14 +372,23 @@ jobs:
           python -m unittest discover -s tools/level -p test_ce_place_vehicles.py
       - name: Spawn set tests
         run: python -m unittest discover -s tools/level -p test_spawn_sets.py
-      - name: Netgame equipment tests
-        run: python -m unittest discover -s tools/level -p test_netgame_items.py
+      - name: Netgame equipment, custom CE weapon, custom tag, and shader/VFX tests
+        run: |
+          python -m unittest discover -s tools/level -p test_netgame_items.py
+          python -m unittest discover -s tools/level -p test_upgrade_netgame.py
+          python -m unittest discover -s tools/level -p test_ce_weapon.py
+          python -m unittest discover -s tools/level -p test_custom_tags.py
+          python -m unittest discover -s tools/level -p test_wave2_shaders_vfx.py
       - name: Baked river water pack tests
         run: python -m unittest discover -s tools/level -p test_add_flux_state.py
       - name: Wwise bank tests
         run: python -m unittest discover -s tools/level -p test_wwise_bank.py
       - name: Map tag container list tests
         run: python -m unittest discover -s tools/level -p test_machine_containers.py
+      - name: Halo 2 machine physics shape tests
+        run: python -m unittest discover -s tools/level -p "test_h2_*machines.py"
+      - name: Halo 2 breakable prop rule tests
+        run: python -m unittest discover -s tools/level -p test_h2_breakable_props.py
       - name: Cladding rock material tests
         run: python -m unittest discover -s tools/level -p test_clad_materials.py
       - name: Release loss guard tests

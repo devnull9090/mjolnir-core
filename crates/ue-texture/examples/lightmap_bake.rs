@@ -5,7 +5,7 @@
 //! cargo run --release -p ue-texture --example lightmap_bake -- \
 //!     <scene.gltf> <lightmap page 0.png> <out dir> \
 //!     [--max-size 2048] [--max-scale 16] [--ao-radius 1.0] [--ao-rays 48] \
-//!     [--sun-rays 8] [--threads 6] [--ao-smooth 0] [--ao-knee 0.85]
+//!     [--sun-rays 8] [--threads <cores>] [--ao-smooth 0] [--ao-knee 0.85]
 //!     [--ao-curve 1.3] [--sun-mask-cell 1.0] [--sun x,y,z]
 //! ```
 //!
@@ -33,7 +33,8 @@
 //! sun). A page is baked at a multiple of its lightmap's size, the largest
 //! that keeps it within `--max-size` and `--max-scale`: the lightmaps are far
 //! too coarse to hold a corner. Pages are named for the glTF materials' `__lmN`
-//! suffix: page N is `<page 0 stem>_N.png` beside page 0; the output is named
+//! suffix: page N is `<page 0 stem>_N.png` beside page 0, or the Nth file
+//! of `--pages a.png,b.png,...` (Halo 3's stagings); the output is named
 //! for the cooked lightmap texture it goes with (`T_<stem>`, `T_<stem>_nN`).
 //! glTF units are metres, y up.
 //!
@@ -507,7 +508,8 @@ fn world_blur(pts: &[(V3, V3, f32)], radius: f32, threads: usize) -> Vec<f32> {
                                 for dy in -1..=1 {
                                     for dz in -1..=1 {
                                         let Some(cell) = grid.get(&(kx + dx, ky + dy, kz + dz)) else { continue };
-                                        for &j in cell {
+                                        let step = (cell.len() / 64).max(1);
+                                        for &j in cell.iter().step_by(step) {
                                             let (q, m, v) = pts[j as usize];
                                             let d = sub(q, p);
                                             let d2 = dot(d, d);
@@ -564,6 +566,57 @@ fn read_png_size(path: &Path) -> Option<(usize, usize)> {
     Some((info.width as usize, info.height as usize))
 }
 
+fn parse_lm_index(name: &str) -> Option<usize> {
+    let (_, tail) = name.rsplit_once("__lm")?;
+    let digits = tail.split("__bsp").next()?;
+    digits.parse::<usize>().ok()
+}
+
+fn resolve_receiver_page(
+    mat: &serde_json::Value,
+    stem: &str,
+    named: &[String],
+    page_by_stem: &mut std::collections::HashMap<String, usize>,
+    page_names: &mut std::collections::BTreeMap<usize, String>,
+) -> Option<usize> {
+    let local_page = parse_lm_index(mat["name"].as_str()?)?;
+    let tex_stem = mat["extras"]["halo"]["lightmap_texture"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .and_then(|s| Path::new(s).file_stem())
+        .and_then(|s| s.to_str())
+        .map(str::to_string);
+    if let Some(tex_stem) = tex_stem {
+        if let Some(&idx) = page_by_stem.get(&tex_stem) {
+            return Some(idx);
+        }
+        let idx = if named.is_empty() && !page_names.contains_key(&local_page) {
+            local_page
+        } else {
+            page_names.keys().next_back().map_or(0, |k| k + 1)
+        };
+        page_by_stem.insert(tex_stem.clone(), idx);
+        page_names.insert(idx, tex_stem);
+        return Some(idx);
+    }
+    let fallback_name = named
+        .get(local_page)
+        .filter(|n| !n.is_empty())
+        .cloned()
+        .unwrap_or_else(|| if local_page == 0 { stem.to_string() } else { format!("{stem}_{local_page}") });
+    if let Some(&idx) = page_by_stem.get(&fallback_name) {
+        return Some(idx);
+    }
+    let idx = if !page_names.contains_key(&local_page) {
+        local_page
+    } else {
+        page_names.keys().next_back().map_or(0, |k| k + 1)
+    };
+    page_by_stem.insert(fallback_name.clone(), idx);
+    page_names.insert(idx, fallback_name);
+    Some(idx)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 {
@@ -574,13 +627,37 @@ fn main() {
     let page0 = PathBuf::from(&args[2]);
     let out = PathBuf::from(&args[3]);
     std::fs::create_dir_all(&out).expect("out dir");
+    let stem = page0.file_stem().unwrap().to_string_lossy().to_string();
+    let dir = page0.parent().unwrap().to_path_buf();
+    // `--pages a.png,b.png,...` names page N's file outright (beside page
+    // 0), for a staging whose pages do not follow the `<stem>_N` pattern:
+    // Halo 3's are h3_flat_light, h3_lightmap_0 and h3_vertex_light, and
+    // multi-BSP maps also emit per-BSP pages such as h4_lightmap_1 or
+    // h3_flat_light_1.
+    let named: Vec<String> = args
+        .iter()
+        .position(|a| a == "--pages")
+        .and_then(|i| args.get(i + 1))
+        .map(|l| l.split(',').map(|f| Path::new(f.trim()).file_stem().unwrap_or_default().to_string_lossy().to_string()).collect())
+        .unwrap_or_default();
+    let mut page_by_stem = std::collections::HashMap::new();
+    let mut page_names = std::collections::BTreeMap::new();
+    for (i, n) in named.iter().enumerate() {
+        if !n.is_empty() {
+            page_by_stem.entry(n.clone()).or_insert(i);
+            page_names.entry(i).or_insert_with(|| n.clone());
+        }
+    }
     let max_size: usize = arg(&args, "--max-size", 2048);
     let max_scale: usize = arg(&args, "--max-scale", 16);
-    let threads: usize = arg(&args, "--threads", 6);
+    // Every core by default: the trace is most of a conversion's time.
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(6);
+    let threads: usize = arg(&args, "--threads", cores).max(1);
     // `--sun-mask-only`: no trace and no bake pages, only the sun mask, from
     // the pages in `--sun-mask-pages` (default: page 0's folder) at whatever
     // size they are (sharpen_lightmap.py's, at the bake's resolution).
     let mask_only = args.iter().any(|a| a == "--sun-mask-only");
+    let force_cpu = args.iter().any(|a| a == "--cpu");
     let mask_pages: Option<PathBuf> =
         args.iter().position(|a| a == "--sun-mask-pages").and_then(|i| args.get(i + 1)).map(PathBuf::from);
 
@@ -613,9 +690,8 @@ fn main() {
             let v = |i: u32| -> V3 { let i = i as usize * 3; [pos[i], pos[i + 1], pos[i + 2]] };
             let page = prim["material"]
                 .as_u64()
-                .and_then(|m| gltf.doc["materials"][m as usize]["name"].as_str())
-                .and_then(|name| name.rsplit_once("__lm"))
-                .and_then(|(_, n)| n.parse::<usize>().ok());
+                .and_then(|m| gltf.doc["materials"].get(m as usize))
+                .and_then(|mat| resolve_receiver_page(mat, &stem, &named, &mut page_by_stem, &mut page_names));
             let uv1 = at["TEXCOORD_1"].as_u64().map(|i| gltf.floats(i as usize, 2));
             if let (Some(inc), Some(n)) = (at["_INCIDENT"].as_u64(), &nrm) {
                 let inc = gltf.floats(inc as usize, 3);
@@ -656,7 +732,6 @@ fn main() {
         None => norm(sun_sum),
     };
     println!("{} triangle(s), {} on lightmap pages; sun (towards) {:?}", tris.len(), receivers.len(), sun);
-    let bvh = Bvh::build(tris);
     let cfg = Settings {
         ao_radius: arg(&args, "--ao-radius", 1.0),
         ao_rays: arg(&args, "--ao-rays", 48),
@@ -664,9 +739,32 @@ fn main() {
         sky_rays: arg(&args, "--sky-rays", 128),
         sun,
     };
+    #[cfg(feature = "gpu")]
+    let gpu = if mask_only || force_cpu {
+        None
+    } else {
+        match gpu_rt::Gpu::new(&tris) {
+            Ok(g) => {
+                println!("lightmap_bake: rays on {}", g.name);
+                Some(g)
+            }
+            Err(e) => {
+                println!("lightmap_bake: CPU fallback ({e})");
+                None
+            }
+        }
+    };
+    #[cfg(not(feature = "gpu"))]
+    let gpu: Option<()> = {
+        let _ = force_cpu;
+        None
+    };
+    let bvh = if mask_only || gpu.is_some() {
+        None
+    } else {
+        Some(Bvh::build(tris))
+    };
 
-    let stem = page0.file_stem().unwrap().to_string_lossy().to_string();
-    let dir = page0.parent().unwrap().to_path_buf();
     let mut pages: Vec<usize> = receivers.iter().map(|r| r.page).collect();
     pages.sort();
     pages.dedup();
@@ -683,7 +781,10 @@ fn main() {
     }
     let mut baked = Vec::new();
     for page in pages {
-        let name = if page == 0 { stem.clone() } else { format!("{stem}_{page}") };
+        let name = page_names
+            .get(&page)
+            .cloned()
+            .unwrap_or_else(|| if page == 0 { stem.clone() } else { format!("{stem}_{page}") });
         let Some((lw, lh)) = read_png_size(&dir.join(format!("{name}.png"))) else {
             println!("page {page}: no {name}.png, skipped");
             continue;
@@ -743,39 +844,64 @@ fn main() {
             baked.push(Baked { page, name, lw, lh, scale, w, h, samples, results: Vec::new(), sky: Vec::new(), secs: 0.0 });
             continue;
         }
-        let chunk = samples.len().div_ceil(threads).max(1);
-        let full: Vec<(usize, f32, f32, f32)> = std::thread::scope(|scope| {
-            let handles: Vec<_> = samples
-                .chunks(chunk)
-                .enumerate()
-                .map(|(k, part)| {
-                    let bvh = &bvh;
-                    let cfg = &cfg;
-                    let gi_cfg = &gi_cfg;
-                    scope.spawn(move || {
-                        let _ = k;
-                        part.iter()
-                            .map(|s| {
-                                // Seeded per texel, so neighbours never share
-                                // a run of the sequence.
-                                let mut seed = (s.pixel as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                                    ^ ((page as u64) << 48);
-                                seed ^= seed >> 31;
-                                let mut rng = Rng(seed | 1);
-                                let (ao, vis, sky) = if gi_mode {
-                                    let mut rng = Rng((seed ^ 0xD1B5_4A32_D192_ED03) | 1);
-                                    gi(bvh, s, cfg, gi_cfg, &mut rng)
-                                } else {
-                                    bake(bvh, s, cfg, &mut rng)
-                                };
-                                (s.pixel, ao, vis, sky)
+        #[cfg(feature = "gpu")]
+        let gpu_full = gpu.as_ref().map(|g| g.trace_samples(&samples, page, &cfg, &gi_cfg, gi_mode));
+        #[cfg(not(feature = "gpu"))]
+        let gpu_full: Option<Result<Vec<(usize, f32, f32, f32)>, String>> = None;
+        let full: Vec<(usize, f32, f32, f32)> = match gpu_full {
+            Some(res) => res.expect("GPU ray trace"),
+            None => {
+                let bvh = bvh.as_ref().expect("CPU BVH");
+                // Small batches handed out as threads come free: texels in open
+                // ground trace far faster than ones in a corner, so equal shares
+                // left most threads idle waiting on the slowest. Each texel seeds
+                // its own stream, so the result does not depend on who traced it.
+                let batch = 256;
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = (0..threads)
+                        .map(|_| {
+                            let cfg = &cfg;
+                            let gi_cfg = &gi_cfg;
+                            let samples = &samples;
+                            let next = &next;
+                            scope.spawn(move || {
+                                let mut done = Vec::new();
+                                loop {
+                                    let start = next.fetch_add(batch, std::sync::atomic::Ordering::Relaxed);
+                                    if start >= samples.len() {
+                                        break;
+                                    }
+                                    let part = &samples[start..(start + batch).min(samples.len())];
+                                    done.extend(part.iter().enumerate()
+                                    .map(|(i, s)| {
+                                        // Seeded per texel, so neighbours never share
+                                        // a run of the sequence.
+                                        let mut seed = (s.pixel as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                                            ^ ((page as u64) << 48);
+                                        seed ^= seed >> 31;
+                                        let mut rng = Rng(seed | 1);
+                                        let (ao, vis, sky) = if gi_mode {
+                                            let mut rng = Rng((seed ^ 0xD1B5_4A32_D192_ED03) | 1);
+                                            gi(bvh, s, cfg, gi_cfg, &mut rng)
+                                        } else {
+                                            bake(bvh, s, cfg, &mut rng)
+                                        };
+                                        (start + i, (s.pixel, ao, vis, sky))
+                                    }));
+                                }
+                                done
                             })
-                            .collect::<Vec<_>>()
-                    })
+                        })
+                        .collect();
+                    // Back in sample order, as the rest reads them.
+                    let mut all: Vec<(usize, (usize, f32, f32, f32))> =
+                        handles.into_iter().flat_map(|h| h.join().unwrap()).collect();
+                    all.sort_unstable_by_key(|r| r.0);
+                    all.into_iter().map(|r| r.1).collect()
                 })
-                .collect();
-            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
-        });
+            }
+        };
         let results: Vec<(usize, f32, f32)> = full.iter().map(|r| (r.0, r.1, r.2)).collect();
         let sky: Vec<f32> = full.iter().map(|r| r.3).collect();
         baked.push(Baked { page, name, lw, lh, scale, w, h, samples, results, sky, secs: started.elapsed().as_secs_f32() });
@@ -974,7 +1100,7 @@ fn main() {
 /// which the traced geometry knows nothing of, and a player in Blood Gulch's
 /// side passages stood in full sun on ground CE had dark (2026-10-05).
 fn sun_mask(baked: &[Baked], dir: &Path, out: &Path, stem: &str, centre: V3, cell: f32) {
-    let cm = cell * 100.0;
+    let mut cm = cell * 100.0;
     let mut pts: Vec<(f32, f32, f32, f32)> = Vec::new();
     for b in baked {
         let file = dir.join(format!("{}.png", b.name));
@@ -1010,6 +1136,11 @@ fn sun_mask(baked: &[Baked], dir: &Path, out: &Path, stem: &str, centre: V3, cel
         y0 = y0.min(p.1);
         x1 = x1.max(p.0);
         y1 = y1.max(p.1);
+    }
+    const MAX_SUNMASK_DIM: f32 = 2048.0;
+    let span = (x1 - x0).max(y1 - y0);
+    if span / cm > MAX_SUNMASK_DIM {
+        cm = (span / MAX_SUNMASK_DIM).ceil();
     }
     let (w, h) = (((x1 - x0) / cm).ceil() as usize + 1, ((y1 - y0) / cm).ceil() as usize + 1);
     let mut top = vec![(f32::MIN, 1.0f32); w * h];
@@ -1094,4 +1225,752 @@ fn read_png_rgb(path: &Path) -> Option<(usize, Vec<u8>)> {
         }
     }
     Some((w, rgb))
+}
+
+#[cfg(feature = "gpu")]
+mod gpu_rt {
+    use super::{cross, norm, sub, Gi, Sample, Settings, V3};
+    use wgpu::util::DeviceExt;
+
+    const CHUNK: usize = 65536;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+    struct GpuSample {
+        px: f32,
+        py: f32,
+        pz: f32,
+        seed_lo: u32,
+        fx: f32,
+        fy: f32,
+        fz: f32,
+        seed_hi: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+    struct Params {
+        count: u32,
+        ao_rays: u32,
+        ao_side: u32,
+        sun_rays: u32,
+        sky_rays: u32,
+        gi_rays: u32,
+        gi_side: u32,
+        mode: u32,
+        sun_x: f32,
+        sun_y: f32,
+        sun_z: f32,
+        ao_radius: f32,
+        sun_cone: f32,
+        gi_sky: f32,
+        gi_albedo: f32,
+        pad: u32,
+    }
+
+    pub struct Gpu {
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        pub name: String,
+        pipeline: wgpu::ComputePipeline,
+        bind_group_base: wgpu::BindGroup,
+        samples_buf: wgpu::Buffer,
+        out_buf: wgpu::Buffer,
+        readback_buf: wgpu::Buffer,
+        params_buf: wgpu::Buffer,
+        _blas: wgpu::Blas,
+        _tlas: wgpu::Tlas,
+    }
+
+    const SHADER: &str = r#"
+enable wgpu_ray_query;
+
+struct GpuSample {
+    px: f32,
+    py: f32,
+    pz: f32,
+    seed_lo: u32,
+    fx: f32,
+    fy: f32,
+    fz: f32,
+    seed_hi: u32,
+}
+
+struct Params {
+    count: u32,
+    ao_rays: u32,
+    ao_side: u32,
+    sun_rays: u32,
+    sky_rays: u32,
+    gi_rays: u32,
+    gi_side: u32,
+    mode: u32,
+    sun_x: f32,
+    sun_y: f32,
+    sun_z: f32,
+    ao_radius: f32,
+    sun_cone: f32,
+    gi_sky: f32,
+    gi_albedo: f32,
+    pad: u32,
+}
+
+@group(0) @binding(0) var bvh_tlas: acceleration_structure;
+@group(0) @binding(1) var<storage, read> tri_normals: array<vec4f>;
+@group(0) @binding(2) var<storage, read> samples: array<GpuSample>;
+@group(0) @binding(3) var<storage, read_write> results: array<vec4f>;
+@group(0) @binding(4) var<uniform> params: Params;
+
+const TAU: f32 = 6.283185307179586;
+
+fn norm3(a: vec3f) -> vec3f {
+    let l = length(a);
+    return select(vec3f(0.0, 1.0, 0.0), a * (1.0 / l), l > 1e-12);
+}
+
+struct Basis {
+    t: vec3f,
+    b: vec3f,
+}
+
+fn make_frame(n: vec3f) -> Basis {
+    let a = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.x) > 0.9);
+    let t = norm3(cross(a, n));
+    return Basis(t, cross(n, t));
+}
+
+fn shl64(v: vec2<u32>, k: u32) -> vec2<u32> {
+    return vec2<u32>(v.x << k, (v.y << k) | (v.x >> (32u - k)));
+}
+
+fn shr64(v: vec2<u32>, k: u32) -> vec2<u32> {
+    return vec2<u32>((v.x >> k) | (v.y << (32u - k)), v.y >> k);
+}
+
+fn rng_next(st: ptr<function, vec2<u32>>) -> f32 {
+    var x = *st;
+    x = x ^ shl64(x, 13u);
+    x = x ^ shr64(x, 7u);
+    x = x ^ shl64(x, 17u);
+    *st = x;
+    return f32(x.y >> 8u) / 16777216.0;
+}
+
+struct Hit {
+    found: bool,
+    t: f32,
+    prim: u32,
+}
+
+fn trace_closest(o: vec3f, d: vec3f, tmax: f32) -> Hit {
+    if (tmax <= 1e-5) {
+        return Hit(false, tmax, 0u);
+    }
+    var rq: ray_query;
+    rayQueryInitialize(&rq, bvh_tlas, RayDesc(0u, 0xFFu, 1e-5, tmax, o, d));
+    while (rayQueryProceed(&rq)) {}
+    let inter = rayQueryGetCommittedIntersection(&rq);
+    if (inter.kind == RAY_QUERY_INTERSECTION_NONE) {
+        return Hit(false, tmax, 0u);
+    }
+    return Hit(true, inter.t, inter.primitive_index);
+}
+
+fn trace_any(o: vec3f, d: vec3f, tmax: f32) -> bool {
+    if (tmax <= 1e-5) {
+        return false;
+    }
+    var rq: ray_query;
+    rayQueryInitialize(&rq, bvh_tlas, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xFFu, 1e-5, tmax, o, d));
+    while (rayQueryProceed(&rq)) {}
+    return rayQueryGetCommittedIntersection(&rq).kind != RAY_QUERY_INTERSECTION_NONE;
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) groups: vec3u, @builtin(local_invocation_index) lane: u32) {
+    let idx = (wg.y * groups.x + wg.x) * 64u + lane;
+    if (idx >= params.count) {
+        return;
+    }
+    let s = samples[idx];
+    let p = vec3f(s.px, s.py, s.pz);
+    let face = vec3f(s.fx, s.fy, s.fz);
+    let o = p + face * 0.02;
+    let sun = vec3f(params.sun_x, params.sun_y, params.sun_z);
+    let fb = make_frame(face);
+    var rng = vec2<u32>(s.seed_lo, s.seed_hi);
+
+    if (params.mode == 1u) {
+        var open = 0u;
+        var bounce = 0.0;
+        var rays = 0u;
+        let side = params.gi_side;
+        for (var i = 0u; i < side; i++) {
+            for (var j = 0u; j < side; j++) {
+                if (rays == params.gi_rays) {
+                    break;
+                }
+                rays++;
+                let u1 = (f32(i) + rng_next(&rng)) / f32(side);
+                let u2 = (f32(j) + rng_next(&rng)) / f32(side);
+                let r = sqrt(u1);
+                let phi = TAU * u2;
+                let z = sqrt(max(1.0 - u1, 0.0));
+                let d = norm3(fb.t * (r * cos(phi)) + fb.b * (r * sin(phi)) + face * z);
+                let h = trace_closest(o, d, 1e5);
+                if (!h.found) {
+                    open++;
+                } else {
+                    var n = tri_normals[h.prim].xyz;
+                    if (dot(n, d) > 0.0) {
+                        n = -n;
+                    }
+                    let hp = o + d * h.t + n * 0.02;
+                    var light = params.gi_sky * (0.5 + 0.5 * n.y);
+                    let c = dot(n, sun);
+                    if (c > 0.0 && !trace_any(hp, sun, 1e5)) {
+                        light += c;
+                    }
+                    bounce += params.gi_albedo * light;
+                }
+            }
+        }
+        let sky = f32(open) / f32(max(rays, 1u));
+        let lit = select(0.0, 1.0, dot(face, sun) > 0.0 && !trace_any(o, sun, 1e5));
+        results[idx] = vec4f(params.gi_sky * sky + bounce / f32(max(rays, 1u)), lit, sky, 0.0);
+        return;
+    }
+
+    var occluded = 0.0;
+    var rays = 0u;
+    let ao_side = params.ao_side;
+    for (var i = 0u; i < ao_side; i++) {
+        for (var j = 0u; j < ao_side; j++) {
+            if (rays == params.ao_rays) {
+                break;
+            }
+            rays++;
+            let u1 = (f32(i) + rng_next(&rng)) / f32(ao_side);
+            let u2 = (f32(j) + rng_next(&rng)) / f32(ao_side);
+            let r = sqrt(u1);
+            let phi = TAU * u2;
+            let z = sqrt(max(1.0 - u1, 0.0));
+            let d = norm3(fb.t * (r * cos(phi)) + fb.b * (r * sin(phi)) + face * z);
+            if (dot(d, face) <= 0.0) {
+                occluded += 1.0;
+                continue;
+            }
+            let h = trace_closest(o, d, params.ao_radius);
+            if (h.found) {
+                occluded += 1.0 - h.t / params.ao_radius;
+            }
+        }
+    }
+    let ao = select(1.0, 1.0 - occluded / f32(max(rays, 1u)), rays > 0u);
+
+    var lit = 0u;
+    if (dot(face, sun) > 0.0 && params.sun_rays > 0u) {
+        let sb = make_frame(sun);
+        for (var k = 0u; k < params.sun_rays; k++) {
+            let r = sqrt(rng_next(&rng)) * params.sun_cone;
+            let phi = TAU * rng_next(&rng);
+            let d = norm3(sun + sb.t * (r * cos(phi)) + sb.b * (r * sin(phi)));
+            if (!trace_any(o, d, 1e5)) {
+                lit++;
+            }
+        }
+    }
+
+    var open = 0u;
+    for (var k = 0u; k < params.sky_rays; k++) {
+        let u1 = rng_next(&rng);
+        let u2 = rng_next(&rng);
+        let r = sqrt(u1);
+        let phi = TAU * u2;
+        let z = sqrt(max(1.0 - u1, 0.0));
+        let d = norm3(fb.t * (r * cos(phi)) + fb.b * (r * sin(phi)) + face * z);
+        if (!trace_any(o, d, 1e5)) {
+            open++;
+        }
+    }
+    let sky = select(1.0, f32(open) / f32(params.sky_rays), params.sky_rays > 0u);
+    let vis = f32(lit) / f32(max(params.sun_rays, 1u));
+    results[idx] = vec4f(ao, vis, sky, 0.0);
+}
+"#;
+
+    impl Gpu {
+        pub fn new(tris: &[[V3; 3]]) -> Result<Self, String> {
+            if tris.is_empty() {
+                return Err("no triangles".into());
+            }
+            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            let backends = wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL;
+            desc.backends = backends;
+            let instance = wgpu::Instance::new(desc);
+            let adapters = pollster::block_on(instance.enumerate_adapters(backends));
+            let rank = |a: &wgpu::Adapter| {
+                let info = a.get_info();
+                let kind = match info.device_type {
+                    wgpu::DeviceType::DiscreteGpu => 0,
+                    wgpu::DeviceType::IntegratedGpu => 1,
+                    wgpu::DeviceType::VirtualGpu | wgpu::DeviceType::Other => 2,
+                    wgpu::DeviceType::Cpu => 9,
+                };
+                let backend = match info.backend {
+                    wgpu::Backend::Vulkan | wgpu::Backend::Metal => 0,
+                    _ => 1,
+                };
+                (kind, backend)
+            };
+            let adapter = adapters
+                .into_iter()
+                .filter(|a| rank(a).0 < 9)
+                .min_by_key(rank)
+                .ok_or_else(|| "no GPU adapter".to_string())?;
+            let info = adapter.get_info();
+            if !adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+                return Err(format!("{}: no ray queries", info.name));
+            }
+            let name = format!("{} ({:?}, driver {}, ray tracing hardware)", info.name, info.backend, info.driver_info);
+            let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("lightmap_bake"),
+                required_features: wgpu::Features::EXPERIMENTAL_RAY_QUERY,
+                required_limits: adapter.limits(),
+                experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
+                ..Default::default()
+            }))
+            .map_err(|e| format!("{name}: {e}"))?;
+
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("lightmap_bake.wgsl"),
+                source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            });
+            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("lightmap_bake"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::AccelerationStructure { vertex_return: false },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                        count: None,
+                    },
+                ],
+            });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("lightmap_bake"),
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
+            });
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("lightmap_bake"),
+                layout: Some(&pl),
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+
+            let mut verts: Vec<[f32; 3]> = Vec::with_capacity(tris.len() * 3);
+            let mut normals: Vec<[f32; 4]> = Vec::with_capacity(tris.len());
+            for t in tris {
+                verts.extend_from_slice(t);
+                let n = norm(cross(sub(t[1], t[0]), sub(t[2], t[0])));
+                normals.push([n[0], n[1], n[2], 0.0]);
+            }
+            let size_desc = wgpu::BlasTriangleGeometrySizeDescriptor {
+                vertex_format: wgpu::VertexFormat::Float32x3,
+                vertex_count: verts.len() as u32,
+                index_format: None,
+                index_count: None,
+                flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
+            };
+            let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("tris"),
+                contents: bytemuck::cast_slice(&verts),
+                usage: wgpu::BufferUsages::BLAS_INPUT,
+            });
+            let nbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("tri_normals"),
+                contents: bytemuck::cast_slice(&normals),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let blas = device.create_blas(
+                &wgpu::CreateBlasDescriptor {
+                    label: Some("scene"),
+                    flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
+                    update_mode: wgpu::AccelerationStructureUpdateMode::Build,
+                },
+                wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: vec![size_desc.clone()] },
+            );
+            let mut tlas = device.create_tlas(&wgpu::CreateTlasDescriptor {
+                label: Some("scene"),
+                max_instances: 1,
+                flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
+                update_mode: wgpu::AccelerationStructureUpdateMode::Build,
+            });
+            *tlas.get_mut_single(0).ok_or("tlas instance")? = Some(wgpu::TlasInstance::new(
+                &blas,
+                [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                0,
+                0xff,
+            ));
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("as build") });
+            let entry = wgpu::BlasBuildEntry {
+                blas: &blas,
+                geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry {
+                    size: &size_desc,
+                    vertex_buffer: &vbuf,
+                    first_vertex: 0,
+                    vertex_stride: 12,
+                    index_buffer: None,
+                    first_index: None,
+                    transform_buffer: None,
+                    transform_buffer_offset: None,
+                }]),
+            };
+            enc.build_acceleration_structures(std::iter::once(&entry), std::iter::once(&tlas));
+            queue.submit([enc.finish()]);
+
+            let samples_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("samples"),
+                size: (CHUNK * std::mem::size_of::<GpuSample>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let out_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("results"),
+                size: (CHUNK * 16) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("readback"),
+                size: (CHUNK * 16) as u64,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("params"),
+                size: std::mem::size_of::<Params>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bind_group_base = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("lightmap_bake"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: tlas.as_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: nbuf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: samples_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: out_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: params_buf.as_entire_binding() },
+                ],
+            });
+
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            if let Some(err) = pollster::block_on(scope.pop()) {
+                return Err(format!("{name}: {err}"));
+            }
+            Ok(Gpu {
+                device,
+                queue,
+                name,
+                pipeline,
+                bind_group_base,
+                samples_buf,
+                out_buf,
+                readback_buf,
+                params_buf,
+                _blas: blas,
+                _tlas: tlas,
+            })
+        }
+
+        pub fn trace_samples(
+            &self,
+            samples: &[Sample],
+            page: usize,
+            cfg: &Settings,
+            gi_cfg: &Gi,
+            gi_mode: bool,
+        ) -> Result<Vec<(usize, f32, f32, f32)>, String> {
+            let mut out = Vec::with_capacity(samples.len());
+            if samples.is_empty() {
+                return Ok(out);
+            }
+            let ao_side = (cfg.ao_rays as f32).sqrt().ceil() as u32;
+            let gi_side = (gi_cfg.rays as f32).sqrt().ceil() as u32;
+            let sun_cone = 1.0f32.to_radians().tan();
+            for chunk in samples.chunks(CHUNK) {
+                let packed: Vec<GpuSample> = chunk
+                    .iter()
+                    .map(|s| {
+                        let mut seed = (s.pixel as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                            ^ ((page as u64) << 48);
+                        seed ^= seed >> 31;
+                        if gi_mode {
+                            seed ^= 0xD1B5_4A32_D192_ED03;
+                        }
+                        seed |= 1;
+                        GpuSample {
+                            px: s.p[0],
+                            py: s.p[1],
+                            pz: s.p[2],
+                            seed_lo: seed as u32,
+                            fx: s.face[0],
+                            fy: s.face[1],
+                            fz: s.face[2],
+                            seed_hi: (seed >> 32) as u32,
+                        }
+                    })
+                    .collect();
+                let params = Params {
+                    count: chunk.len() as u32,
+                    ao_rays: cfg.ao_rays as u32,
+                    ao_side,
+                    sun_rays: cfg.sun_rays as u32,
+                    sky_rays: cfg.sky_rays as u32,
+                    gi_rays: gi_cfg.rays as u32,
+                    gi_side,
+                    mode: u32::from(gi_mode),
+                    sun_x: cfg.sun[0],
+                    sun_y: cfg.sun[1],
+                    sun_z: cfg.sun[2],
+                    ao_radius: cfg.ao_radius,
+                    sun_cone,
+                    gi_sky: gi_cfg.sky,
+                    gi_albedo: gi_cfg.albedo,
+                    pad: 0,
+                };
+                self.queue.write_buffer(&self.samples_buf, 0, bytemuck::cast_slice(&packed));
+                self.queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&params));
+                let groups = chunk.len().div_ceil(64);
+                let gx = groups.min(65535) as u32;
+                let gy = groups.div_ceil(groups.min(65535)) as u32;
+                let bytes = (chunk.len() * 16) as u64;
+                let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("trace") });
+                {
+                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("trace"), timestamp_writes: None });
+                    pass.set_pipeline(&self.pipeline);
+                    pass.set_bind_group(0, &self.bind_group_base, &[]);
+                    pass.dispatch_workgroups(gx, gy, 1);
+                }
+                enc.copy_buffer_to_buffer(&self.out_buf, 0, &self.readback_buf, 0, bytes);
+                self.queue.submit([enc.finish()]);
+                let slice = self.readback_buf.slice(..bytes);
+                let (tx, rx) = std::sync::mpsc::channel();
+                slice.map_async(wgpu::MapMode::Read, move |r| {
+                    let _ = tx.send(r);
+                });
+                self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("GPU: {e}"))?;
+                rx.recv().map_err(|e| format!("GPU readback: {e}"))?.map_err(|e| format!("GPU readback: {e}"))?;
+                {
+                    let view = slice.get_mapped_range().map_err(|e| format!("GPU readback: {e}"))?;
+                    let floats: &[f32] = bytemuck::cast_slice(&view);
+                    for (s, c) in chunk.iter().zip(floats.chunks_exact(4)) {
+                        out.push((s.pixel, c[0], c[1], c[2]));
+                    }
+                }
+                self.readback_buf.unmap();
+            }
+            Ok(out)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::{BTreeMap, HashMap};
+
+    #[test]
+    fn parse_lm_index_handles_multi_bsp_suffixes_and_skips_objects() {
+        assert_eq!(parse_lm_index("floor__lm0"), Some(0));
+        assert_eq!(parse_lm_index("mountain__lm1__bsp1"), Some(1));
+        assert_eq!(parse_lm_index("vista__lm12__bsp3"), Some(12));
+        assert_eq!(parse_lm_index("crate__lmobj"), None);
+        assert_eq!(parse_lm_index("sky_dome"), None);
+    }
+
+    #[test]
+    fn resolve_receiver_page_distinguishes_per_bsp_pages_across_h4_h3_and_legacy() {
+        // Multi-BSP H4 / H2A: both BSP 0 and BSP 1 reuse local __lm1 for distinct textures,
+        // while sharing __lm0 -> h4_flat_light.
+        let named = vec![
+            "h4_flat_light".to_string(),
+            "h4_lightmap_0".to_string(),
+            "h4_lightmap_1".to_string(),
+        ];
+        let mut by_stem: HashMap<String, usize> = named
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.clone(), i))
+            .collect();
+        let mut names: BTreeMap<usize, String> = named
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i, s.clone()))
+            .collect();
+
+        let p0_flat = resolve_receiver_page(
+            &json!({"name": "a__lm0", "extras": {"halo": {"lightmap_texture": "h4_flat_light.png"}}}),
+            "h4_flat_light",
+            &named,
+            &mut by_stem,
+            &mut names,
+        );
+        let p0_lm1 = resolve_receiver_page(
+            &json!({"name": "b__lm1", "extras": {"halo": {"lightmap_texture": "h4_lightmap_0.png"}}}),
+            "h4_flat_light",
+            &named,
+            &mut by_stem,
+            &mut names,
+        );
+        let p1_flat = resolve_receiver_page(
+            &json!({"name": "c__lm0__bsp1", "extras": {"halo": {"lightmap_texture": "h4_flat_light.png"}}}),
+            "h4_flat_light",
+            &named,
+            &mut by_stem,
+            &mut names,
+        );
+        let p1_lm1 = resolve_receiver_page(
+            &json!({"name": "mountain__lm1__bsp1", "extras": {"halo": {"lightmap_texture": "h4_lightmap_1.png"}}}),
+            "h4_flat_light",
+            &named,
+            &mut by_stem,
+            &mut names,
+        );
+        assert_eq!(p0_flat, Some(0));
+        assert_eq!(p0_lm1, Some(1));
+        assert_eq!(p1_flat, Some(0));
+        assert_eq!(p1_lm1, Some(2));
+
+        // Multi-BSP Halo 3: BSP 0 and BSP 1 both use local __lm0 for h3_flat_light vs h3_flat_light_1.
+        let h3_named = vec![
+            "h3_flat_light".to_string(),
+            "h3_lightmap_0".to_string(),
+            "h3_flat_light_1".to_string(),
+        ];
+        let mut h3_by_stem: HashMap<String, usize> = h3_named
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.clone(), i))
+            .collect();
+        let mut h3_names: BTreeMap<usize, String> = h3_named
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i, s.clone()))
+            .collect();
+        assert_eq!(
+            resolve_receiver_page(
+                &json!({"name": "m0__lm0", "extras": {"halo": {"lightmap_texture": "h3_flat_light.png"}}}),
+                "h3_flat_light",
+                &h3_named,
+                &mut h3_by_stem,
+                &mut h3_names,
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            resolve_receiver_page(
+                &json!({"name": "m1__lm0__bsp1", "extras": {"halo": {"lightmap_texture": "h3_flat_light_1.png"}}}),
+                "h3_flat_light",
+                &h3_named,
+                &mut h3_by_stem,
+                &mut h3_names,
+            ),
+            Some(2)
+        );
+
+        // Legacy glTF without extras.halo.lightmap_texture.
+        let mut leg_by_stem = HashMap::new();
+        let mut leg_names = BTreeMap::new();
+        assert_eq!(
+            resolve_receiver_page(&json!({"name": "w__lm0"}), "lightmap", &[], &mut leg_by_stem, &mut leg_names),
+            Some(0)
+        );
+        assert_eq!(
+            resolve_receiver_page(&json!({"name": "w__lm1"}), "lightmap", &[], &mut leg_by_stem, &mut leg_names),
+            Some(1)
+        );
+        assert_eq!(leg_names.get(&0).map(String::as_str), Some("lightmap"));
+        assert_eq!(leg_names.get(&1).map(String::as_str), Some("lightmap_1"));
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn gpu_rt_matches_cpu_bake_and_gi() {
+        // Box corner: floor + vertical wall + overhead occluder.
+        let tris = vec![
+            [[-5.0, 0.0, -5.0], [5.0, 0.0, -5.0], [5.0, 0.0, 5.0]],
+            [[-5.0, 0.0, -5.0], [5.0, 0.0, 5.0], [-5.0, 0.0, 5.0]],
+            [[0.0, 0.0, -3.0], [0.0, 3.0, -3.0], [0.0, 3.0, 3.0]],
+            [[0.0, 0.0, -3.0], [0.0, 3.0, 3.0], [0.0, 0.0, 3.0]],
+            [[-2.0, 2.0, -2.0], [0.0, 2.0, -2.0], [0.0, 2.0, 2.0]],
+        ];
+        let Ok(gpu) = gpu_rt::Gpu::new(&tris) else {
+            return;
+        };
+        let bvh = Bvh::build(tris);
+        let cfg = Settings {
+            ao_radius: 1.5,
+            ao_rays: 64,
+            sun_rays: 8,
+            sky_rays: 64,
+            sun: norm([0.6, 0.7, 0.3]),
+        };
+        let gi_cfg = Gi { rays: 64, sky: 0.35, albedo: 0.4 };
+        let samples = vec![
+            Sample { pixel: 1, p: [-0.25, 0.0, 0.0], face: [0.0, 1.0, 0.0] },
+            Sample { pixel: 42, p: [-1.2, 0.0, 0.5], face: [0.0, 1.0, 0.0] },
+            Sample { pixel: 105, p: [3.0, 0.0, 0.0], face: [0.0, 1.0, 0.0] },
+        ];
+        for &gi_mode in &[false, true] {
+            let gpu_res = gpu.trace_samples(&samples, 2, &cfg, &gi_cfg, gi_mode).unwrap();
+            for (idx, s) in samples.iter().enumerate() {
+                let mut seed = (s.pixel as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (2u64 << 48);
+                seed ^= seed >> 31;
+                let (cao, cvis, csky) = if gi_mode {
+                    let mut rng = Rng((seed ^ 0xD1B5_4A32_D192_ED03) | 1);
+                    gi(&bvh, s, &cfg, &gi_cfg, &mut rng)
+                } else {
+                    let mut rng = Rng(seed | 1);
+                    bake(&bvh, s, &cfg, &mut rng)
+                };
+                let (gpx, gao, gvis, gsky) = gpu_res[idx];
+                assert_eq!(gpx, s.pixel);
+                assert!((gao - cao).abs() < 2e-3, "gi={gi_mode} px={gpx} ao gpu={gao} cpu={cao}");
+                assert!((gvis - cvis).abs() < 2e-3, "gi={gi_mode} px={gpx} vis gpu={gvis} cpu={cvis}");
+                assert!((gsky - csky).abs() < 2e-3, "gi={gi_mode} px={gpx} sky gpu={gsky} cpu={csky}");
+            }
+        }
+    }
 }

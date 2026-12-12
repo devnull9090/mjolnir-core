@@ -93,4 +93,23 @@ fixture:close()
 assert(text == expected:gsub("\r\n", "\n"), "the fixture is what serialize writes:\n" .. text)
 assert(Lifts.serialize({}) == Lifts.EMPTY)
 
+-- Reach/H4 extreme mancannon velocities/accelerations clamp to DLL bounds instead of failing the file,
+-- while non-positive bounds radius is cleanly rejected.
+local clamped = assert(Lifts.toSim({
+    asset = "fx_man_cannon",
+    origin = { 0, 0, 0 },
+    forward = { 1, 0, 0 },
+    bounds = { 0, 0, 0, 304.8 },
+    direction = { 9999999, 9999999 },
+    axis = { -50, 999999 },
+    center = { 304.8 * 2, 304.8 * 3 },
+    pill = { { 0, 0, 0 }, { 100, 0, 0 } },
+    radius = 152.4,
+}))
+near(clamped.direction[1], 1000, "direction accel clamped to 1000 wu/s^2")
+near(clamped.direction[2], 100, "direction speed clamped to 100 wu/s")
+near(clamped.axis[1], 0, "negative accel clamped to 0")
+near(clamped.axis[2], 100, "axis speed clamped to 100 wu/s")
+assert(not Lifts.toSim({ origin = { 0, 0, 0 }, forward = { 1, 0, 0 }, bounds = { 0, 0, 0, 0 }, pill = pill.pill, radius = 1 }))
+
 print("test_lifts: ok")

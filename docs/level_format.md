@@ -147,6 +147,33 @@ effects) come down to their designed strength next to it. At scale 1 a
 Warthog headlight was 160 times the sun and turned whatever it reached white.
 `mjolnir_light_scale <k>` tries a value live; `default` hands it back to the file.
 
+`skylight` takes more than `intensity`. `color` tints it. `physical: true`
+leaves the intensity as written (not multiplied by the light scale), for a
+sky that already draws in the scale's frame. `realtime: false` makes it one
+capture of the scene in place of the real-time capture, which holds only the
+atmosphere, clouds and height fog; `recapture_after_load: true` takes that
+capture once the level is dressed. `cubemap` (`texture`, `intensity`, `color`,
+`below`) names a cube texture to use in place of any capture, at its own
+strength and colour, with `below` the lower half's one colour as a share of
+the upper's: a Halo 3 map names the masters' white cube and colours it from
+its lightmap (docs/h3_map_conversion.md), since the level's own surfaces take
+no sky light and the game's weapons, players and vehicles take all of theirs
+from it. The keys beside `cubemap` are what a loader older than 0.23.2, or a
+runtime pack without the cube, lights by. Such a level also sets
+`post.sky_leak` to 1, past the range below: half its sky light is traced and
+half let through, so a closed room is not black.
+
+`post.auto_exposure` replaces the fixed exposure with Unreal's own auto
+exposure: `min_brightness` and `max_brightness` (EV100, the range the metered
+brightness is held in), `bias`, and optionally `speed_up` and `speed_down`.
+The loader sets them once. The light scale still applies, and the level's
+bounds and materials must already include it. Halo 3 maps set it from their
+camera FX (docs/h3_map_conversion.md).
+
+`post.bloom` sets the bloom's intensity and `post.bloom_threshold` the exposed
+brightness below which nothing blooms (Unreal's default, -1, blooms the whole
+frame). Halo 3 maps set both from their camera FX (docs/h3_map_conversion.md).
+
 `post.max_traced_roughness` caps which surfaces get ray-traced Lumen
 reflections: anything rougher reflects from Lumen's radiance cache instead.
 Use it only where the surfaces are actually rough. The cache is too coarse for
@@ -320,6 +347,12 @@ elevator room.
 A `blam.objects`, `vehicles`, `weapons` or `equipment` element also takes `set`:
 fields of the placement, relative to its element
 (`"multiplayer data.owner team": "neutral"`).
+
+The bake creates every placed object at rest (`object data.placement flags`
+0x20). With `blam.map_variant`, MJOLNIR Lobby holds an at-rest weapon or
+equipment where it is placed, as a levitating pickup (#535). A pickup meant to
+fall into place sets `"object data.placement flags": "0x0"`, as the CE
+conversions and Crossline do.
 
 ### `blam.forge_packs` and `blam.forge_objects`
 

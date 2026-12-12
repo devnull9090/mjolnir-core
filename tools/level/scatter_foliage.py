@@ -185,7 +185,7 @@ RULES = [
                 "materials": WATERLINE, "cull": [6000, 11000], "shadow": True},
      "cull": [8000, 14000], "shadow": True},
     {"name": "stones", "align": True, "on": "sand", "share": [0.5, 0.8], "density": 0.15, "slope": 30, "above": [-0.5, 2.5],
-     "cluster": [14.0, 0.55],
+     "cluster": [14.0, 0.55], "seat": [140.0, 35.0],
      "meshes": [(ROCKS + "Rock_Uluwatu_Med_A/SM_Rock_Uluwatu_Med_A", 0.06, 0.25, 40),
                 (ROCKS + "Rock_Uluwatu_Med_B/SM_Rock_Uluwatu_Med_B", 0.04, 0.14, 60),
                 (ROCKS + "Rock_Uluwatu_Med_C/SM_Rock_Uluwatu_Med_C", 0.04, 0.10, 80)],
@@ -221,26 +221,27 @@ RULES = [
     # and LG_B30_stone_assets): shell-sized coral and beach rocks, 10 to 35 cm,
     # and dry branches half a metre long, all lying in the sand.
     {"name": "shells", "align": True, "on": "sand", "share": [0.5, 0.8], "density": 0.5, "slope": 25, "above": [-0.3, 3.0],
-     "cluster": [9.0, 0.45],
+     "cluster": [9.0, 0.45], "seat": [13.0, 3.5],
      "meshes": [(MEGA3D + "Thai_Beach_Corals_Pack_ufzkbcjfa/S_Thai_Beach_Corals_Pack_ufzkbcjfa_high_Var2", 0.7, 1.2, 4),
                 (MEGA3D + "Thai_Beach_Corals_Pack_ufzkbcjfa/S_Thai_Beach_Corals_Pack_ufzkbcjfa_high_Var3", 0.7, 1.2, 2),
                 (MEGA3D + "Thai_Beach_Corals_Pack_ufzkbcjfa/S_Thai_Beach_Corals_Pack_ufzkbcjfa_high_Var4", 0.7, 1.2, 2),
                 (MEGA3D + "Thai_Beach_Corals_Pack_ufzkbcjfa/S_Thai_Beach_Corals_Pack_ufzkbcjfa_high_Var5", 0.7, 1.2, 1),
-                (MEGA3D + "Coral_Stone_wfcmegzr/S_Coral_Stone_wfcmegzr_lod0_Var1", 0.8, 1.4, 0)],
+                (MEGA3D + "Coral_Stone_wfcmegzr/S_Coral_Stone_wfcmegzr_lod0_Var1", 0.8, 1.4, 1)],
      "cull": [2500, 4000], "shadow": True},
     {"name": "pebbles", "align": True, "on": "sand", "share": [0.4, 0.8], "density": 0.8, "slope": 30, "above": [-0.5, None],
-     "cluster": [5.0, 0.64],
+     "cluster": [5.0, 0.64], "seat": [10.0, 3.5],
      "meshes": [(MEGA3D + "Small_Beach_Rock_wfbscavr/S_Small_Beach_Rock_wfbscavr_lod0_Var1", 0.6, 1.6, 1),
                 (MEGA3D + "Small_Beach_Rock_wd5nfa1/S_Small_Beach_Rock_wd5nfa1_high", 0.6, 1.4, 2),
-                (MEGA3D + "Small_Beach_Rock_webhcal/S_Small_Beach_Rock_webhcal_high_Var1", 0.6, 1.6, 1),
-                (MEGA3D + "Small_Beach_Rock_wd3nech/S_Small_Beach_Rock_wd3nech_lod0_Var1", 0.6, 1.6, 1),
+                (MEGA3D + "Small_Beach_Rock_webhcal/S_Small_Beach_Rock_webhcal_high_Var1", 0.6, 1.6, 1.5),
+                (MEGA3D + "Small_Beach_Rock_wd3nech/S_Small_Beach_Rock_wd3nech_lod0_Var1", 0.6, 1.6, 2),
                 (MEGA3D + "Small_Beach_Rock_wd2ocdo/S_Small_Beach_Rock_wd2ocdo_high", 0.6, 1.4, 2),
-                (MEGA3D + "Small_Beach_Rock_wd5mfgo/S_Small_Beach_Rock_wd5mfgo_high_Var1", 0.6, 1.4, 1),
-                (MEGA3D + "Small_Beach_Rock_wfcpeggr/S_Small_Beach_Rock_wfcpeggr_lod0_Var1", 0.8, 2.0, 1)],
+                (MEGA3D + "Small_Beach_Rock_wd5mfgo/S_Small_Beach_Rock_wd5mfgo_high_Var1", 0.6, 1.4, 1.5),
+                (MEGA3D + "Small_Beach_Rock_wfcpeggr/S_Small_Beach_Rock_wfcpeggr_lod0_Var1", 0.8, 2.0, 1.5)],
      "cull": [3000, 5000], "shadow": True},
     {"name": "driftwood", "align": True, "on": "sand", "share": [0.5, 0.8], "density": 0.025, "slope": 20, "above": [0.3, None],
-     "meshes": [(MEGA3D + "DryBranches/SM_DryBranches_01", 1.0, 2.2, 0),
-                (MEGA3D + "DryBranches/SM_DryBranches_02", 1.0, 2.2, 0)],
+     "seat": [24.0, 1.5],
+     "meshes": [(MEGA3D + "DryBranches/SM_DryBranches_01", 1.0, 2.2, 0.5),
+                (MEGA3D + "DryBranches/SM_DryBranches_02", 1.0, 2.2, 0.4)],
      "cull": [4000, 6500], "shadow": True},
 ]
 
@@ -481,7 +482,7 @@ CLADDING = {
 GLACIAL = "/Game/Env/Bio/Rock/Glacial/"
 SNOW_RULES = [
     {"name": "snow stones", "align": True, "on": "any", "share": [0.0, 0.0], "density": 0.12, "slope": 35,
-     "support": 20.0,
+     "support": 20.0, "seat": [11.0, 4.0],
      "above": [None, None], "cluster": [10.0, 0.55],
      # Half buried, as B40 lays them (sunk 1 to 2 cm a unit of scale they
      # stood on the snow, their shadows showing the gap, 2026-10-13).
@@ -493,7 +494,7 @@ SNOW_RULES = [
     # Where walls meet the ground (the edge map's feet): B40's snowy scree
     # and rubble banked along them, as its own walls stand.
     {"name": "foot rubble", "wall": "foot", "align": True, "on": "any", "share": [0.0, 0.0], "density": 1.0,
-     "support": 25.0,
+     "support": 25.0, "seat": [18.0, 6.0],
      "slope": 40, "above": [None, None], "cluster": [6.0, 0.35],
      "meshes": [("/Game/Env/Bio/Rock/Scree/Scree_Rock_A/SM_Scree_Rock_01", 0.8, 2.6, 6),
                 ("/Game/Env/Bio/Rock/Scree/Scree_Rock_B/SM_Scree_Rock_02", 0.8, 2.6, 5),
@@ -567,7 +568,7 @@ DESERT_RULES = [r for r in RULES if r["name"] in DESERT_KEEP] + [
      "cull": [12000, 26000], "bands": 3, "shadow": True},
     # Scree and desert stones banked along the walls' feet.
     {"name": "foot rubble", "wall": "foot", "align": True, "on": "any", "share": [0.0, 0.0], "density": 0.9,
-     "support": 25.0, "slope": 40, "above": [None, None], "cluster": [6.0, 0.35],
+     "support": 25.0, "seat": [24.0, 8.0], "slope": 40, "above": [None, None], "cluster": [6.0, 0.35],
      "meshes": [(DESERT_ROCK + "Rock_Desert_Stone_A/SM_Rock_Desert_Stone_A", 0.6, 1.6, 8),
                 (DESERT_ROCK + "Rock_Desert_Stone_B/SM_Rock_Desert_Stone_B", 0.6, 1.8, 8),
                 (DESERT_ROCK + "Rock_Desert_Stone_C/SM_Rock_Desert_Stone_C", 0.6, 2.0, 6)],
@@ -575,14 +576,14 @@ DESERT_RULES = [r for r in RULES if r["name"] in DESERT_KEEP] + [
     # Granite rocks and small boulders set into the dirt, in loose groups
     # (8 to 25 cm; the pack lays them at 0.5 a square metre, sunk).
     {"name": "stones", "align": True, "on": "sand", "share": [0.5, 0.8], "density": 0.2, "slope": 30,
-     "above": [None, None], "cluster": [10.0, 0.5],
+     "above": [None, None], "cluster": [10.0, 0.5], "seat": [12.0, 4.0],
      "meshes": nama("General", "namaqualand_rocks_01", "abcd", 1.4, 2.5, 1)
      + nama("General", "namaqualand_boulders_01", "ab", 1.0, 1.8, 6),
      "cull": [4000, 7000], "shadow": True},
     # Small stones thick over the dirt (the pack's own scatter lays them at
     # 6 a square metre; the beach's pebbles lie at 0.8), culled close.
     {"name": "pebbles", "align": True, "on": "sand", "share": [0.4, 0.8], "density": 2.2, "slope": 30,
-     "above": [None, None], "cluster": [4.0, 0.3, 0.75],
+     "above": [None, None], "cluster": [4.0, 0.3, 0.75], "seat": [5.0, 2.0],
      "meshes": nama("General", "namaqualand_stones_01", "abcde", 1.5, 2.5, 1),
      "cull": [2000, 3500], "shadow": False},
     # Flowers where the grass thins toward the dirt: gazanias, ursinias,
@@ -626,8 +627,8 @@ DESERT_RULES = [r for r in RULES if r["name"] in DESERT_KEEP] + [
      "cull": [8000, 14000], "shadow": True},
     # Dead branches here and there, on any ground.
     {"name": "dead wood", "align": True, "on": "any", "share": [0.0, 0.0], "density": 0.02, "slope": 25,
-     "above": [None, None], "cluster": [14.0, 0.55], "static": True,
-     "meshes": [(MEGA3D + f"Dead_Branches_qjuwd/S_Dead_Branches_qjuwd_high_Var{i}", 1.0, 2.4, 0) for i in (1, 3)],
+     "above": [None, None], "cluster": [14.0, 0.55], "static": True, "seat": [18.0, 1.5],
+     "meshes": [(MEGA3D + f"Dead_Branches_qjuwd/S_Dead_Branches_qjuwd_high_Var{i}", 1.0, 2.4, 0.5) for i in (1, 3)],
      "cull": [3500, 6000], "shadow": True},
 ]
 
@@ -685,7 +686,7 @@ COAST_RULES = [dict(r, static=True) if r["name"] in STILL else r for r in RULES]
                 ("/Game/Env/Bio/Rock/Limestone/Limestone_Slab_A/SM_Limestone_Slab_A", 0.5, 0.9, 6)],
      "cull": [8000, 14000], "shadow": True},
     {"name": "drift branches", "align": True, "on": "sand", "share": [0.5, 0.8], "density": 0.006, "slope": 15,
-     "above": [0.1, 2.0], "static": True,
+     "above": [0.1, 2.0], "static": True, "seat": [75.0, 10.0],
      "meshes": [(MEGA3D + "Drift_Wood_Branch_1_we0nehh/S_Drift_Wood_Branch_1_we0nehh_lod0_Var1", 0.7, 1.3, 2)],
      "cull": [5000, 9000], "shadow": True},
     # A dune's own: ice plants creeping over the dry sand, a succulent
@@ -816,14 +817,59 @@ def built_points(doc, data, spec, off, step=100.0):
     return np.array(pts) if pts else np.zeros((0, 3))
 
 
+MAX_GRID_CELLS = 1_500_000
+MAX_TRI_GRID_CELLS = 200_000
+NORMAL_GROUND_AREA_M2 = 350_000.0
+
+
+def _adaptive_grid_cell(doc, data, skip, exclude_suffix, sign_z, min_z, default_cell, label):
+    """Choose a cell size (cm) keeping expected grid cells within MAX_GRID_CELLS."""
+    area_m2 = 0.0
+    for mesh in doc["meshes"]:
+        for prim in mesh["primitives"]:
+            name = doc["materials"][prim["material"]]["name"].lower()
+            if any(w in name for w in skip) or (exclude_suffix and name.endswith(exclude_suffix)):
+                continue
+            pos = read_accessor(doc, data, prim["attributes"]["POSITION"]).astype(np.float64)
+            idx = read_accessor(doc, data, prim["indices"]).reshape(-1, 3)
+            if len(idx) == 0:
+                continue
+            p0, p1, p2 = pos[idx[:, 0]], pos[idx[:, 1]], pos[idx[:, 2]]
+            n = np.cross(p1 - p0, p2 - p0)
+            ln = np.linalg.norm(n, axis=1)
+            valid = ln > 0
+            if not np.any(valid):
+                continue
+            # glTF Y-up -> UE Z-up swaps Y/Z: UE n[2] == -n_gltf[1].
+            nz_ue = -n[:, 1]
+            keep = valid & ((sign_z * nz_ue / np.where(valid, ln, 1.0)) >= min_z)
+            if np.any(keep):
+                area_m2 += float(np.sum(np.abs(nz_ue[keep])) * 0.5)
+    cells_at_default = area_m2 * (100.0 / default_cell) ** 2
+    if cells_at_default <= MAX_GRID_CELLS:
+        return default_cell
+    cell = float(max(default_cell, math.ceil(math.sqrt(area_m2 / MAX_GRID_CELLS) * 100.0)))
+    print(f"{label}: large map ({area_m2 / 1e6:.2f} km^2 surface), using {cell:.0f} cm grid cells")
+    return cell
+
+
+def giant_density_scale(total_area_m2, max_ground_area=NORMAL_GROUND_AREA_M2):
+    """Scale density down smoothly when total matching ground area exceeds max_ground_area."""
+    if max_ground_area <= 0.0 or total_area_m2 <= max_ground_area:
+        return 1.0
+    return max_ground_area / total_area_m2
+
+
 class CoverGrid:
     """The surfaces facing down (a roof, an overhang, a tunnel's ceiling:
     normal under -0.2, any shader but water and sky, and not CE's scenery
     models, `__lmobj`: its trees' canopies took the grass from a circle
     under each) over each `cell` cm square, sampled at the cell's centre."""
-    def __init__(self, doc, data, off, cell=100.0):
-        self.cell, self.top = cell, {}
+    def __init__(self, doc, data, off, cell=None):
         skip = ("water", "sky", "fog", "wave", "flare", "light")
+        if cell is None:
+            cell = _adaptive_grid_cell(doc, data, skip, "__lmobj", 1.0, 0.2, 100.0, "CoverGrid")
+        self.cell, self.top = cell, {}
         for mesh in doc["meshes"]:
             for prim in mesh["primitives"]:
                 name = doc["materials"][prim["material"]]["name"].lower()
@@ -844,9 +890,13 @@ class CoverGrid:
                     if abs(det) < 1e-6:
                         continue
                     xs, ys = (a[0], b[0], c[0]), (a[1], b[1], c[1])
-                    for ix in range(math.floor(min(xs) / cell), math.floor(max(xs) / cell) + 1):
+                    ix0, ix1 = math.floor(min(xs) / cell), math.floor(max(xs) / cell)
+                    iy0, iy1 = math.floor(min(ys) / cell), math.floor(max(ys) / cell)
+                    if (ix1 - ix0 + 1) * (iy1 - iy0 + 1) > MAX_TRI_GRID_CELLS:
+                        continue
+                    for ix in range(ix0, ix1 + 1):
                         px = (ix + 0.5) * cell
-                        for iy in range(math.floor(min(ys) / cell), math.floor(max(ys) / cell) + 1):
+                        for iy in range(iy0, iy1 + 1):
                             py = (iy + 0.5) * cell
                             w1 = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / det
                             w2 = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / det
@@ -861,14 +911,149 @@ class CoverGrid:
         return bool(zs) and any(z + COVER_OVER < q <= z + COVER_UNDER for q in zs)
 
 
+class LandscapeSurface:
+    """Exact rendered UE5 Landscape surface (heights.r16 + holes.r8) with
+    hole masking, UE5 diagonal triangulation, and POM recess computation."""
+
+    def __init__(self, zs, holes, loc, sc, n, lift, pom_sand, pom_grass):
+        self.zs = zs
+        self.holes = holes
+        self.ox, self.oy = float(loc[0]), float(loc[1])
+        self.sx, self.sy = float(sc[0]), float(sc[1])
+        self.n = int(n)
+        self.lift = float(lift)
+        self.pom_sand = float(pom_sand)
+        self.pom_grass = float(pom_grass)
+
+    @classmethod
+    def load(cls, edge_path, cli_lift=0.0):
+        """Load heights, hole mask, and POM recess beside `edge_path`."""
+        with open(edge_path, encoding="utf-8") as f:
+            land = json.load(f)
+        if not all(k in land for k in ("heights", "size", "location", "scale")):
+            return None
+        base_dir = os.path.dirname(os.path.abspath(edge_path))
+        hts_path = os.path.join(base_dir, land["heights"])
+        if not os.path.isfile(hts_path):
+            return None
+        n = int(land["size"])
+        loc = land["location"]
+        sc = land["scale"]
+        hts = np.fromfile(hts_path, "<u2").reshape(n, n)
+        zs = float(loc[2]) + (hts.astype(np.float64) - 32768.0) * (float(sc[2]) / 128.0)
+        holes_name = land.get("holes")
+        holes_path = os.path.join(base_dir, holes_name) if holes_name else ""
+        if holes_path and os.path.isfile(holes_path):
+            holes = np.fromfile(holes_path, np.uint8).reshape(n, n)
+        else:
+            holes = np.zeros((n, n), dtype=np.uint8)
+        lift = float(land.get("lift", 0.0))
+        pbr = land.get("pbr") or {}
+        par = pbr.get("parallax") or []
+        par_x = float(par[0]) if par else 0.0
+        inland = pbr.get("inland") or []
+        inland_all = (len(inland) >= 4 and float(inland[0]) <= 0.0
+                      and float(inland[1]) <= 0.0 and float(inland[3]) >= 0.99)
+        if par_x > 0.0:
+            pom_sand = min(1.5, 0.25 * par_x) if inland_all else min(2.5, 0.5 * par_x)
+        else:
+            pom_sand = 0.0
+        if cli_lift > 0.0 and lift >= cli_lift:
+            pom_grass = min(2.0, max(0.0, lift - cli_lift))
+        else:
+            pom_grass = 0.0
+        return cls(zs, holes, loc, sc, n, lift, pom_sand, pom_grass)
+
+    def _eval_quad(self, x, y):
+        fx = (x - self.ox) / self.sx
+        fy = (y - self.oy) / self.sy
+        if fx < 0.0 or fy < 0.0 or fx >= self.n - 1 or fy >= self.n - 1:
+            return None
+        ix, iy = int(math.floor(fx)), int(math.floor(fy))
+        tx, ty = fx - ix, fy - iy
+        z00 = self.zs[iy, ix]
+        z10 = self.zs[iy, ix + 1]
+        z01 = self.zs[iy + 1, ix]
+        z11 = self.zs[iy + 1, ix + 1]
+        h00 = float(self.holes[iy, ix])
+        h10 = float(self.holes[iy, ix + 1])
+        h01 = float(self.holes[iy + 1, ix])
+        h11 = float(self.holes[iy + 1, ix + 1])
+        h_bilin = ((1.0 - tx) * (1.0 - ty) * h00 + tx * (1.0 - ty) * h10
+                   + (1.0 - tx) * ty * h01 + tx * ty * h11)
+        visible = h_bilin <= 127.5
+        if tx >= ty:
+            z = z00 + tx * (z10 - z00) + ty * (z11 - z10)
+            dzdx = (z10 - z00) / self.sx
+            dzdy = (z11 - z10) / self.sy
+        else:
+            z = z00 + ty * (z01 - z00) + tx * (z11 - z01)
+            dzdx = (z11 - z01) / self.sx
+            dzdy = (z01 - z00) / self.sy
+        inv = 1.0 / math.sqrt(dzdx * dzdx + dzdy * dzdy + 1.0)
+        return (float(z), (-dzdx * inv, -dzdy * inv), visible)
+
+    def sample(self, x, y, ce_z, cliff=False, recess=0.0, max_delta=50.0):
+        """Return `(surface_z, norm_xy_or_None, on_landscape)` for (x, y)."""
+        if cliff:
+            return (ce_z, None, False)
+        q = self._eval_quad(x, y)
+        if q is None:
+            return (ce_z, None, False)
+        lz, lnorm, visible = q
+        if not visible or abs(lz - ce_z) > max_delta:
+            return (ce_z, None, False)
+        return (lz - recess, lnorm, True)
+
+    def surface_z_at(self, x, y, ref_z, walk=None, recess=0.0, cliff=False, max_delta=50.0):
+        """Height (cm) of whichever surface is drawn at (x, y) near `ref_z`."""
+        if not cliff:
+            q = self._eval_quad(x, y)
+            if q is not None:
+                lz, _, visible = q
+                if visible and abs(lz - ref_z) <= max_delta:
+                    return lz - recess
+        return walk.height_at(x, y, ref_z) if walk is not None else None
+
+    def floor_z(self, x, y):
+        i = int(round((x - self.ox) / self.sx))
+        j = int(round((y - self.oy) / self.sy))
+        return float(self.zs[j, i]) if 0 <= i < self.n and 0 <= j < self.n else None
+
+
+def rim_drop(x, y, z, tilt, r, surface=None, walk=None, recess=0.0, cliff=False):
+    """Drop (cm) so an aligned piece of radius `r` meets the rendered surface
+    around its 8-point rim without overhanging."""
+    nx, ny = tilt
+    nz = math.sqrt(max(1e-6, 1.0 - nx * nx - ny * ny))
+    worst = 0.0
+    for k in range(8):
+        ang = k * math.pi / 4.0
+        dx, dy = r * math.cos(ang), r * math.sin(ang)
+        plane_z = z - (nx * dx + ny * dy) / nz
+        if surface is not None:
+            actual_z = surface.surface_z_at(x + dx, y + dy, plane_z, walk=walk,
+                                            recess=recess, cliff=cliff)
+        elif walk is not None:
+            actual_z = walk.height_at(x + dx, y + dy, plane_z)
+        else:
+            actual_z = None
+        if actual_z is None:
+            return None
+        worst = max(worst, plane_z - actual_z)
+    return worst
+
+
 class WalkGrid:
     """The heights of everything a player can stand on (a triangle whose
     normal is at least WALK_Z up: ground, ledges, ramps, floors, of any
     shader but water and sky), by 1 m cell, sampled at each cell's centre:
     a cladding rock keeps out of the space above them (`blocks`)."""
-    def __init__(self, doc, data, off, cell=50.0):
-        self.cell, self.cells = cell, {}
+    def __init__(self, doc, data, off, cell=None):
         skip = ("water", "sky", "fog", "wave", "flare", "light")
+        if cell is None:
+            cell = _adaptive_grid_cell(doc, data, skip, None, -1.0, WALK_Z, 50.0, "WalkGrid")
+        self.cell, self.cells, self.planes = cell, {}, {}
         for mesh in doc["meshes"]:
             for prim in mesh["primitives"]:
                 name = doc["materials"][prim["material"]]["name"].lower()
@@ -888,16 +1073,41 @@ class WalkGrid:
                     det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
                     if abs(det) < 1e-6:
                         continue
+                    ux, uy, uz = -n[0] / ln, -n[1] / ln, -n[2] / ln
+                    gx, gy = -ux / uz, -uy / uz
                     xs, ys = (a[0], b[0], c[0]), (a[1], b[1], c[1])
-                    for ix in range(math.floor(min(xs) / cell), math.floor(max(xs) / cell) + 1):
+                    ix0, ix1 = math.floor(min(xs) / cell), math.floor(max(xs) / cell)
+                    iy0, iy1 = math.floor(min(ys) / cell), math.floor(max(ys) / cell)
+                    if (ix1 - ix0 + 1) * (iy1 - iy0 + 1) > MAX_TRI_GRID_CELLS:
+                        continue
+                    for ix in range(ix0, ix1 + 1):
                         px = (ix + 0.5) * cell
-                        for iy in range(math.floor(min(ys) / cell), math.floor(max(ys) / cell) + 1):
+                        for iy in range(iy0, iy1 + 1):
                             py = (iy + 0.5) * cell
                             w1 = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / det
                             w2 = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / det
                             if min(w1, w2, 1 - w1 - w2) < 0:
                                 continue
-                            self.cells.setdefault((ix, iy), []).append(w1 * a[2] + w2 * b[2] + (1 - w1 - w2) * c[2])
+                            pz = w1 * a[2] + w2 * b[2] + (1 - w1 - w2) * c[2]
+                            self.cells.setdefault((ix, iy), []).append(pz)
+                            self.planes.setdefault((ix, iy), []).append((pz, gx, gy))
+
+    def height_at(self, x, y, ref_z, max_dist=40.0):
+        """Planar height (cm) of the nearest walkable triangle under (x, y)."""
+        ix, iy = math.floor(x / self.cell), math.floor(y / self.cell)
+        planes = self.planes.get((ix, iy))
+        if planes:
+            px, py = (ix + 0.5) * self.cell, (iy + 0.5) * self.cell
+            dx, dy = x - px, y - py
+            near = []
+            for pz, gx, gy in planes:
+                hz = pz + gx * dx + gy * dy
+                if abs(hz - ref_z) <= max_dist:
+                    near.append(hz)
+            return max(near) if near else None
+        zs = self.cells.get((ix, iy))
+        near = [q for q in zs or () if abs(q - ref_z) <= max_dist]
+        return max(near) if near else None
 
     def supports(self, x, y, z, r):
         """Whether ground a player can stand on lies under (x, y) and r cm
@@ -915,18 +1125,7 @@ class WalkGrid:
         stands over the ground: the most the ground falls below that plane
         at eight points round its rim (0 where it rises). None if no ground
         within 40 cm is known under one of them."""
-        nx, ny = tilt
-        nz = math.sqrt(max(1e-6, 1.0 - nx * nx - ny * ny))
-        worst = 0.0
-        for k in range(8):
-            dx, dy = r * math.cos(k * math.pi / 4), r * math.sin(k * math.pi / 4)
-            plane = z - (nx * dx + ny * dy) / nz
-            zs = self.cells.get((math.floor((x + dx) / self.cell), math.floor((y + dy) / self.cell)))
-            near = [q for q in zs or () if abs(q - plane) <= 40.0]
-            if not near:
-                return None
-            worst = max(worst, plane - max(near))
-        return worst
+        return rim_drop(x, y, z, tilt, r, walk=self)
 
     def blocks(self, c, reach, across=PLAYER_R):
         """Whether a rock (a sphere: centre `c`, cm, radius `reach`) enters
@@ -1233,6 +1432,8 @@ def main():
                     help="an optional rule (sea rocks) or another biome's rule (flowers) to add; repeatable")
     ap.add_argument("--staging", help="the conversion's staging folder (placement.json, models/) when it is not "
                                       "beside the scene")
+    ap.add_argument("--max-ground-area", type=float, default=NORMAL_GROUND_AREA_M2,
+                    help="m^2: scale foliage densities down when ground area exceeds this (0 disables; default 350000)")
     ap.add_argument("--rule-tint", action="append", default=[], metavar="RULE=R,G,B[:PARAM]",
                     help="a rule's tint for this map (and the material parameter it goes through; Megascans "
                          "3D assets take 'Albedo Tint'): Blood Gulch's pebbles in its red earth; repeatable")
@@ -1304,12 +1505,14 @@ def main():
         # without one: unbounded, the shore stones would cover every sand.
         rules = [r for r in rules if r["above"][1] is None]
     edge = None
+    surface = None
     if a.edge:
         land = json.load(open(a.edge, encoding="utf-8"))
         e = land["pbr"]["edge"]
         img = np.asarray(Image.open(os.path.join(os.path.dirname(os.path.abspath(a.edge)), "edge.png")).convert("RGBA"),
                          dtype=np.float32) / 255.0
         edge = (img, e["rect"], e["range"])
+        surface = LandscapeSurface.load(a.edge, a.lift)
     else:
         rules = [r for r in rules if not r.get("edge")]
     # The landscape's own floor under the sea (build_landscape.py --sea
@@ -1317,31 +1520,18 @@ def main():
     # over it is left out. CE's sandbars half a metre down lie metres over
     # Death Island's seabed, and its stones floated in the troughs
     # (2026-10-14).
-    floor = None
-    if a.edge and a.sea is not None:
-        land = json.load(open(a.edge, encoding="utf-8"))
-        n = land["size"]
-        hts = np.fromfile(os.path.join(os.path.dirname(os.path.abspath(a.edge)), land["heights"]), "<u2")
-        zs = land["location"][2] + (hts.reshape(n, n).astype(np.float64) - 32768) * land["scale"][2] / 128.0
-        floor = (zs, land["location"], land["scale"])
-
     def floor_z(x, y):
-        if floor is None:
+        if surface is None or a.sea is None:
             return None
-        zs, loc, sc = floor
-        i = int(round((x - loc[0]) / sc[0]))
-        j = int(round((y - loc[1]) / sc[1]))
-        return float(zs[j, i]) if 0 <= i < zs.shape[1] and 0 <= j < zs.shape[0] else None
+        return surface.floor_z(x, y)
 
     def under_floor(x, y, z):
-        if floor is None or z >= a.sea:
+        if surface is None or a.sea is None or z >= a.sea:
             return False
-        zs, loc, sc = floor
-        i = int(round((x - loc[0]) / sc[0]))
-        j = int(round((y - loc[1]) / sc[1]))
-        if not (0 <= i < zs.shape[1] and 0 <= j < zs.shape[0]):
+        fz = surface.floor_z(x, y)
+        if fz is None:
             return False
-        return z - zs[j, i] > 30.0
+        return z - fz > 30.0
     spec = json.load(open(a.spec, encoding="utf-8"))
     slots = ground_slots(spec)
     only = [x.lower() for x in a.ground_shaders.split(",") if x]
@@ -1375,6 +1565,23 @@ def main():
     cover = CoverGrid(doc, data, off)
     ground = WalkGrid(doc, data, off) if any(r.get("support") or r.get("seat") or r.get("shore") for r in rules) else None
     shore = ShoreGrid(ground, a.sea) if a.sea is not None and any(r.get("shore") for r in rules) else None
+    total_ground_area = 0.0
+    for mesh in doc["meshes"]:
+        for prim in mesh["primitives"]:
+            name = doc["materials"][prim["material"]]["name"].lower()
+            if not slots.get(name) or swapped(name):
+                continue
+            pos = read_accessor(doc, data, prim["attributes"]["POSITION"]).astype(np.float64)
+            idx = read_accessor(doc, data, prim["indices"]).reshape(-1, 3)
+            if len(idx) == 0:
+                continue
+            p0, p1, p2 = pos[idx[:, 0]], pos[idx[:, 1]], pos[idx[:, 2]]
+            total_ground_area += float(np.sum(np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1)) * 0.5)
+    area_scale = giant_density_scale(total_ground_area, a.max_ground_area)
+    if area_scale < 1.0:
+        print(f"giant map ({total_ground_area / 1e6:.2f} km^2 ground): scaling foliage density by {area_scale:.3f}x")
+        for r in rules:
+            r["density"] *= area_scale
     rng_centre = random.Random(a.seed + 17)
     images = {}
     groups = {}  # mesh -> (rule, instances)
@@ -1452,27 +1659,27 @@ def main():
                     for j, (p, sh) in enumerate(zip(pts, share)):
                         if R.random() > keep_share(sh, lo, hi, rule.get("falloff")) * (1.0 if thin is None else thin[j]):
                             continue
-                        x, y, z = p[0] * 100.0 + off[0], p[2] * 100.0 + off[1], p[1] * 100.0 + off[2] + a.lift
-                        if a.surface_policy and not a.surface_policy.allows(x-off[0], y-off[1], z-a.lift-off[2], "ground"):
+                        x, y, ce_z = p[0] * 100.0 + off[0], p[2] * 100.0 + off[1], p[1] * 100.0 + off[2]
+                        if a.surface_policy and not a.surface_policy.allows(x - off[0], y - off[1], ce_z - off[2], "ground"):
                             continue
                         if center and math.hypot(x - center[0], y - center[1]) > a.radius:
                             continue
-                        if a.ceiling is not None and z - a.lift > a.ceiling:
+                        if a.ceiling is not None and ce_z > a.ceiling:
                             continue
                         if a.sea is not None:
                             low, high = rule["above"]
-                            h = (z - a.lift - a.sea) / 100.0
+                            h = (ce_z - a.sea) / 100.0
                             if (low is not None and h < low) or (high is not None and h > high):
                                 continue
-                        if not rule.get("floor") and under_floor(x, y, z - a.lift):
+                        if not rule.get("floor") and under_floor(x, y, ce_z):
                             continue
-                        if rule.get("edge") and not on_lip(edge, x, y, z, rule["edge"]):
+                        if rule.get("edge") and not on_lip(edge, x, y, ce_z, rule["edge"]):
                             continue
-                        if rule.get("wall") and not getattr(walls, rule["wall"])(x, y, z - a.lift):
+                        if rule.get("wall") and not getattr(walls, rule["wall"])(x, y, ce_z):
                             continue
-                        if under_scenery(scenery, x, y, z - a.lift):
+                        if under_scenery(scenery, x, y, ce_z):
                             continue
-                        if (rule["on"] == "grass" or rule.get("edge") == "lip") and cover.covered(x, y, z - a.lift):
+                        if (rule["on"] == "grass" or rule.get("edge") == "lip") and cover.covered(x, y, ce_z):
                             continue
                         cl = rule.get("cluster")
                         if cl:
@@ -1492,7 +1699,7 @@ def main():
                         # all of it on walkable ground (on Ice Fields' cliff
                         # ledges the drifts and rubble hung in the air).
                         sup = rule.get("support")
-                        if sup and not ground.supports(x, y, z - a.lift, sup * scale):
+                        if sup and not ground.supports(x, y, ce_z, sup * scale):
                             continue
                         pt = rule.get("patch")
                         if pt:
@@ -1505,14 +1712,24 @@ def main():
                             v = value_noise(x + 7919.0, y - 3571.0, rule.get("tint_cell", 15.0), a.seed + 11)
                             v = min(0.999, max(0.0, v + (R.random() - 0.5) * 0.2))
                             key = f"{path}|tint{int(v * len(rule['tints']))}"
+                        is_grass = rule["on"] == "grass" or bool(rule.get("edge"))
+                        if surface is not None:
+                            recess = surface.pom_grass if is_grass else surface.pom_sand
+                            z, land_tilt, _ = surface.sample(x, y, ce_z, cliff=cliff, recess=recess)
+                        else:
+                            recess = 0.0
+                            z, land_tilt = ce_z + a.lift, None
                         # Along the ground: its normal in Unreal's axes (y and z
                         # swapped from the glTF's, which flips the cross product).
                         tilt = (0.0, 0.0)
                         if rule.get("align"):
-                            nu = np.array([n[0], n[2], n[1]]) / (2 * area)
-                            if nu[2] < 0:
-                                nu = -nu
-                            tilt = (float(nu[0]), float(nu[1]))
+                            if land_tilt is not None:
+                                tilt = land_tilt
+                            else:
+                                nu = np.array([n[0], n[2], n[1]]) / (2 * area)
+                                if nu[2] < 0:
+                                    nu = -nu
+                                tilt = (float(nu[0]), float(nu[1]))
                         fl = rule.get("floor")
                         if fl:
                             # On the landscape's own sea floor (it shelves away
@@ -1528,7 +1745,8 @@ def main():
                                 continue
                         seat = rule.get("seat")
                         if seat:
-                            down = ground.drop(x, y, z - a.lift, tilt, seat[0] * scale)
+                            down = rim_drop(x, y, z, tilt, seat[0] * scale, surface=surface, walk=ground,
+                                            recess=recess, cliff=cliff)
                             if down is None or down > seat[1] * scale:
                                 continue
                             z -= down

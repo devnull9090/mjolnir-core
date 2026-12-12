@@ -264,7 +264,8 @@ def race_list(objects):
 
 def hill_flags_for(game):
     """How many flags of a hill count on a map from this game."""
-    return None if game == "halo2" else HILL_MAX_FLAGS
+    base = str(game or "").lower().removesuffix("_mcc")
+    return None if base in ("halo2", "halo2a", "halo3", "haloreach", "halo4") else HILL_MAX_FLAGS
 
 
 def apply(level, race=True):

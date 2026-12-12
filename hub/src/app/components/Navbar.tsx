@@ -12,7 +12,12 @@ import { NavbarShell } from "./NavbarShell";
 export function AlphaBanner() {
   return (
     <div className="bg-gradient-to-r from-gold/12 via-gold/5 to-gold/12 border-b border-gold/20">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-sm text-center">
+      {/* One line on a phone: the sentence is the link there, and the
+          "Play the alpha" label joins it from sm up. */}
+      <Link
+        href="/multiplayer"
+        className="group max-w-6xl mx-auto px-3 sm:w-fit sm:px-6 py-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs sm:text-sm text-center"
+      >
         <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
           <span className="mj-live-ring absolute inline-flex size-full rounded-full bg-gold/75" />
           <span className="relative inline-flex size-1.5 rounded-full bg-gold" />
@@ -22,13 +27,10 @@ export function AlphaBanner() {
         <span className="text-text-muted">
           Classic Halo multiplayer is here.
         </span>
-        <Link
-          href="/multiplayer"
-          className="text-gold hover:underline font-medium"
-        >
-          Play the alpha →
-        </Link>
-      </div>
+        <span className="text-gold group-hover:underline font-medium">
+          <span className="hidden sm:inline">Play the alpha </span>→
+        </span>
+      </Link>
     </div>
   );
 }
@@ -39,7 +41,7 @@ export function Navbar() {
   return (
     <NavbarShell>
       <AlphaBanner />
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
         {/* Brand */}
         <Link href="/" aria-label="MJOLNIR Core home" className="group flex items-center gap-2.5 shrink-0">
           <Logo className="w-8 h-8 transition-transform duration-200 group-hover:scale-105 motion-reduce:transition-none" />

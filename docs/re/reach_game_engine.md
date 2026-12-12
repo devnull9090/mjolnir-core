@@ -297,17 +297,25 @@ team count):
 - teams off: team = player slot index (0-15);
 - teams on: a valid desired team replaces the current assignment; unassigned
   players join the candidate team with the fewest members, lowest index on a
-  tie; at least two teams are kept as candidates. Nobody is ever moved after
-  joining (no caller passes the "reassign all" mode).
+  tie; at least two teams are kept as candidates. No caller passes the
+  "reassign all" mode, but a member whose scratch (`+0xa9`) is invalid, or
+  whose valid desired team differs from it, is placed again when the
+  assignment re-runs (variant team settings changed, or membership), and
+  that reaches the running game (below).
 
 The result reaches each simulation as player-update message 9 (sub-type 3
 add, 4 update), through `0x5468c0` → `0x4db920` → `0x4feac0`, and at game
 start through the options' player list (`0x55e1c0` copies 16 x 0xb0
 entries; `0x20f530` creates the players). VERIFIED, except that the session
 player list `0x55e1c0` copies is the same membership data (INFERRED).
-MJOLNIR's lobby writes no team, so every player is balanced over teams 0
-and 1 in join order (INFERRED: no exe path writing the membership team was
-looked for).
+Before MJOLNIRLobby 0.38.9 nothing set a desired team, so every player was
+balanced over teams 0 and 1 in join order. Since then each machine writes
+its lobby team into the configuration it sends (`player-add`,
+`player-properties`), and the host gives every member the published list's
+team (`+0xa8`, scratch `+0xa9`): the assignment that runs once the team
+variant is in does reach the running game as team changes, which put a host
+with no desired team on the other team from its list (two PCs, 2026-11-30;
+docs/game_modes.md, "Choosing a team"). VERIFIED.
 
 **The only writer of `P+0xac` and `P+0xad`** is sim `0x1823c0` (byte stores
 at `0x1827be`, `0x1827c6`; a scan of every store to those offsets found no

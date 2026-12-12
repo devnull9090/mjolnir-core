@@ -64,6 +64,9 @@ typedef struct {
      * WARFARE_WAIT_MAX_SECONDS (waited). */
     int fresh;
     float wait_origin[2], waited;
+    /* declined: this life chose to play from home (walked out of its wait, or
+     * took a vehicle), so no reinforcement Pelican boards it (#492). */
+    int declined;
     /* fall_sink: the body's own sink (m/s) at the last airborne sample with a
      * velocity. With no canopy it decides a splat (warfare_landing_sink). */
     float fall_sink;
@@ -252,6 +255,36 @@ static unsigned warfare_layout_flag(const float position[3]) {
         if (match) found |= 1u << marker;
     }
     return found;
+}
+
+/* Warmup player starts (warfare_layout.h warfare_warmup_spots): the spots
+ * whose flag the baked scenario has, matched by position as the guard is. A
+ * map baked before them has none, and still passes the guard. */
+static unsigned warfare_warmup_flag(const float position[3]) {
+    unsigned found = 0;
+    for (int spot = 0; spot < WARFARE_WARMUP_SPOTS; spot++) {
+        const float *wanted = warfare_warmup_spots[spot];
+        int match = 1;
+        for (int k = 0; k < 3; k++) if (!isfinite(position[k]) || fabsf(position[k] - wanted[k]) > 0.05f) match = 0;
+        if (match) found |= 1u << spot;
+    }
+    return found;
+}
+
+/* How many spots the map can be sent to: flag pwr_warmup_<k> is used only
+ * when the map has every spot before it too, so names stay in step. */
+static int warfare_warmup_spot_count(unsigned found) {
+    int count = 0;
+    while (count < WARFARE_WARMUP_SPOTS && (found >> count & 1u)) count++;
+    return count;
+}
+
+/* The warmup spot for a player's absolute slot: its own spot when the map
+ * has one per player, shared in turn when it has fewer. -1: none, so the
+ * one pwr_warmup flag (a map baked before the spots). */
+static int warfare_warmup_spot(int slot, int count) {
+    if (slot < 0 || slot >= WARFARE_PLAYERS || count <= 0) return -1;
+    return slot % count;
 }
 
 /* HaloScript player_get takes a rank in the valid player data array, not
@@ -533,7 +566,7 @@ static void warfare_step(warfare_player *p, const warfare_sample *s, int phase,
         p->carrier = s->parent; p->elapsed = 0; p->protected_fall = 1; o->flags |= WF_PROTECT;
     }
     if (sortie->boarding && !p->saw_insertion && on_foot && sortie->id >= p->next_sortie
-        && (sortie->id == 0 || warfare_waiting_at_home(s))) {
+        && (sortie->id == 0 || (warfare_waiting_at_home(s) && !p->declined))) {
         /* A waiting body keeps its weapon lowered for the ride: it comes
          * back on landing, as for every rider. */
         if (p->stage == WF_WAITING) o->flags |= WF_UNSHIELD;
@@ -556,13 +589,24 @@ static void warfare_step(warfare_player *p, const warfare_sample *s, int phase,
     }
     /* Walked off or drove away first: this life plays from home, and a later
      * walk back to base is not a wait. */
-    if (p->stage == WF_GROUND && p->fresh && (s->parent != WARFARE_NONE || !warfare_waiting_at_home(s))) p->fresh = 0;
+    if (p->stage == WF_GROUND && p->fresh && (s->parent != WARFARE_NONE || !warfare_waiting_at_home(s))) {
+        p->fresh = 0;
+        if (s->parent != WARFARE_NONE) p->declined = 1; /* a vehicle is a choice; a sample away from home may not be */
+    }
     if (p->stage == WF_WAITING) {
         p->last_phase = phase;
         p->waited += dt;
-        if (s->parent != WARFARE_NONE || p->waited > WARFARE_WAIT_MAX_SECONDS
-            || hypotf(s->position[0] - p->wait_origin[0], s->position[1] - p->wait_origin[1]) > WARFARE_WAIT_MOVE)
-            warfare_end_wait(p, o); /* in a vehicle, timed out, or walking: play from home */
+        /* In a vehicle or walking: this life plays from home, and no later
+         * Pelican takes it (the status line said MOVE TO PLAY FROM BASE). The
+         * cap only ends a wait nobody chose to leave: the next Pelican still
+         * boards a body that stood there. */
+        int walked = hypotf(s->position[0] - p->wait_origin[0], s->position[1] - p->wait_origin[1]) > WARFARE_WAIT_MOVE;
+        if (s->parent != WARFARE_NONE || walked) {
+            p->declined = 1;
+            warfare_end_wait(p, o);
+        } else if (p->waited > WARFARE_WAIT_MAX_SECONDS) {
+            warfare_end_wait(p, o);
+        }
         return;
     }
     p->last_phase = phase;
@@ -706,6 +750,14 @@ static int warfare_wave_tier(int n, int tiers) {
     if (tiers <= 0) return 0;
     int t = n > 0 ? (n - 1) / WARFARE_WAVES_PER_TIER : 0;
     return t < tiers ? t : tiers - 1;
+}
+
+/* Whether a wave of `tier` calls its wave_vitality_t<tier>: only when the
+ * map has that script. The bake writes one only for a tier whose vitality
+ * changes (PWR 0.1.4: tiers 1-3, none for 0); `scripts` has bit t set for
+ * each tier the host found one for (looked for once a world). */
+static int warfare_wave_vitality_call(unsigned scripts, int tier) {
+    return tier >= 0 && tier < WARFARE_WAVE_TIERS && (scripts >> tier & 1u);
 }
 
 /* Which wave the combat clock is in: 0 before the first, then 1, 2, ... */

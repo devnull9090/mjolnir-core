@@ -14,10 +14,12 @@ MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
 - **`WBP_MJOLNIRScoreboard`**: shown while **Tab** (or the gamepad's View
   button) is held. It has the game type and map, the score to win (or the
   team scores in CTF and Team Slayer), and up to 16 players with score, kills
-  and deaths. Team games have separate Red and Blue sections, with team
-  totals and player counts; players without a reported team appear under
-  Awaiting assignment. Each section is sorted by score. A gold YOU marker
-  identifies the local player in addition to the row highlight.
+  and deaths. Team games have separate Red and Blue sections. Each team's row
+  gives its player count ("RED TEAM / 2 PLAYERS"), its score, and its
+  players' total kills and deaths, still counting players who left (#495).
+  Players without a reported team appear under Awaiting assignment. Each
+  section is sorted by score. A gold YOU marker identifies the local player
+  in addition to the row highlight.
 
 - **`WBP_MJOLNIRChat`**: match chat, above the kill feed (see
   [Chat](#chat) below).
@@ -282,8 +284,10 @@ through the same handlers. It takes each incident once: one that also came
 from its own handler, or from the level loader's sound relay (which carries
 the medals), within 2.5 s and with the same name, cause and effect, is
 dropped. Two from the same source are never merged, so a quick respawn
-killed twice by the same player counts twice. The host ignores its own
-relay, which its `ClientMessage` hook also sees.
+killed twice by the same player counts twice. The host never takes a
+relay. It only sends them: a `ClientMessage` it calls on a client's
+controller runs on that client, so the host's own hook never sees it
+(checked on a live host, 2026-12-02).
 
 The host finds its fireteam's controllers once, three seconds into the match
 (`FindAllOf`, ~20 ms), then each new one as it is made
@@ -293,6 +297,75 @@ share uses the same list. The first send of a match logs
 
 A client running an older HUD ignores `MJOLNIR|feed|` messages; a client
 whose host runs an older HUD still gets the loader's medals.
+
+## Why a player left
+
+The game's `player_quit` says only that a player went. The feed's line says
+why when the HUD can tell:
+
+```text
+| (-) Emile  left the game             SAVE AND EXIT, or MJOLNIRLobby leaving for them
+| (-) Emile  lost connection           the game closed or crashed, or the network went
+| (x) Emile  was kicked                the host kicked them
+| (x) Emile  was banned
+| (x) Emile  was removed by the host   any other send-back, such as a missing map
+```
+
+`Scripts/leave.lua` decides, from what the host hears over the same
+controller RPCs MJOLNIRLobby's messages use:
+
+- **Hello.** A client whose HUD sends notices tells the host so
+  (`ServerExecRPC "MJOLNIR|leaves"`) with each match-id ask and once more
+  when its seat is settled. The host keeps it under the player's name, so a
+  join that never reached the game does not speak for the next player in
+  that seat.
+- **Notice.** When that client leaves on purpose, it says so first:
+  `MJOLNIR|leaving` from a hook on `BlamCampaignFlowGameSubsystem`'s
+  `EndCampaign` (SAVE AND EXIT) and `LeaveGame` (MJOLNIRLobby's own
+  leaves). If the host had just sent it back (`MJOLNIR|kick|<why>|<code>`,
+  within 30 s), the notice names that: `MJOLNIR|leaving|kicked`, `banned` or
+  `removed`. The host cannot tell from its side, as its own hook never sees
+  the kick it sends (see [On fireteam clients](#on-fireteam-clients)).
+- **The host's call,** when the game says the player quit: a notice from the
+  last 30 s gives its reason. No notice from a player who said hello means
+  the connection was lost. No hello (an older HUD) gives the plain "left the
+  game", as before. Bots get the plain line at once.
+- **The host's word** goes to every client:
+  `ClientMessage "MJOLNIR|left|<seat>|<why>"`.
+
+A notice crosses on Unreal's connection and the quit in the Blam simulation,
+so either can come first. The host holds a quit's line up to 3 s for a
+notice, so "lost connection" shows 3 s after the game's quit. A client holds
+its line up to 6 s for the host's word and shows the plain line without it.
+The line's name and colour are taken when the quit arrives.
+
+The host and the leaving player both need MJOLNIRHud 0.27.0 for a reason;
+any other mix gives the plain line. The other clients need it to show the
+host's reason, and show the plain line otherwise.
+
+The log says what happened:
+
+| Who | Line |
+| --- | --- |
+| host | `leave: seat 1's HUD says when it leaves` (its first hello) |
+| host | `leave: seat 1 says it is leaving (kicked)` |
+| host | `leave: seat 1 lost`, or `left (its HUD does not say why)` |
+| leaver | `leave: told the host this player is leaving (EndCampaign, MJOLNIR\|leaving)` |
+| client | `leave: seat 1 lost, the host says`, or `left (no word from the host)` |
+
+Tested on 2026-12-02, with PC 1 hosting public Blood Gulch Slayer and PC 3
+joining:
+
+- **SAVE AND EXIT**, six times: each notice reached the host 60-140 ms
+  before the quit, and the feed said "left the game".
+- **Closing the game** and **killing its process**: the game's quit came
+  about 15 s later, when the host gave up on the connection, and the feed
+  said "lost connection".
+- **A kick** (`mjolnir_auto kick`): "was kicked".
+- **A client's view:** the host sent PC 3 test quits with and without its
+  word. PC 3 showed the reason at once, took a word sent 2 s late, and
+  showed the plain line after 6 s without one. Seeing a real third player
+  leave from a client needs a third account.
 
 ## Scores
 

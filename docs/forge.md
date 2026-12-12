@@ -1,17 +1,20 @@
 # Forge
 
-Forge lets you build with a map's palette, change object properties and save
-layouts for play. **F3** selects physics modes, **F4** sets the position grid
-and **F10** selects rotation increments. Custom packs add modular building
-pieces and utilities. Forge editing is host-only.
+Forge lets you build with a map's palette using either an **Xbox Controller**
+or **Keyboard & Mouse**, spawn items from the **Create Object Browser (`F1` / `Y` / `B`)**,
+edit every native object property, shape volume, 3-axis coordinate, quota and
+Forge tool through the visual **Forge Inspector (`M` / `X`)**, and save layouts
+for play. **F3** selects physics modes, **F4** sets the position grid, and **F10**
+selects rotation increments. Custom packs add modular building pieces and
+utilities. Forge editing is host-only.
 
 Use the mods the launcher installs (mods 0.45.0 or newer: **MJOLNIRForge 0.4.2**,
 **MJOLNIRLobby 0.21.0**), with the matching CE runtime and map dependencies.
 
 New to building? Start with [Your first Forge build](forge_guide.md), a raised
 courtyard walkthrough with doors, lifts and teleporters. This page is the
-complete control reference. See [how the engine works](re/forge_engine.md)
-for implementation details.
+complete control reference. See [the Forge engine reference](engine_forge.md)
+and [how the engine works](re/forge_engine.md) for implementation details.
 
 Halo Reach's Forge is still inside Halo: Campaign Evolved's simulation.
 MJOLNIR switches it on: you turn into the Monitor, fly around the map, and
@@ -28,8 +31,9 @@ For a model-to-pack walkthrough, see [Community pack authoring](forge_pack_autho
 
 ## Starting a Forge game
 
-After a fresh launch, press **Enter** at the title screen and wait for sign-in
-to finish and the main menu to appear.
+After a fresh launch, wait for sign-in to finish and the main menu to appear.
+MJOLNIRLobby presses start at the title screen for you; with **Skip the title
+screen** turned off in its launcher settings, press **Enter** there yourself.
 
 1. MULTIPLAYER → HOST GAME, pick a map.
 2. Pick **FORGE** as the game type. It is listed once MJOLNIRForge is
@@ -96,15 +100,62 @@ Without it, a plain text panel shows the same things.
 | **F3** | Cycle the target's physics: Normal → Fixed → Phased |
 | **F4** | Cycle the position grid: off → 0.25 → 0.5 → 1 → 2 → 4 m |
 | **F10** | Cycle rotation snapping: off → 90° → 45° → 30° → 15° → 5° |
+| **M** | Open or close the **Forge Inspector & Tools Menu** (5 tabs: Properties, Shape, Coords, Quotas, Tools) |
+| **F1** | Open or close the **Create Object Browser** (category tabs, quotas, costs, map budget bar, instant place) |
+| **-** (`OEM_MINUS`) | Toggle Global / Local rotation axes |
+| **=** (`OEM_PLUS`) | Drop the held object frozen as Fixed |
+| **Enter** / **End** | Confirm / apply active Inspector or Create Browser row; close the active overlay |
 
-As the Monitor you move with your usual movement keys and the mouse; jump
-flies up.
+While the **Create Object Browser (`F1`)** or **Forge Inspector (`M`)** is open,
+**Up / Down** selects a row, **Left / Right** switches categories or adjusts a
+value, **Page Down / Page Up** jumps pages or switches Inspector tabs, and
+**Enter** places/applies or confirms actions (destructive actions require
+pressing **Enter** twice within 4 seconds, highlighted in amber). Closing the
+overlay restores normal palette and distance controls.
+
+## Xbox Controller Controls
+
+MJOLNIR Forge reads Xbox controllers natively through XInput and automatically
+switches all HUD prompts, Target Card hints, Create Browser controls, and
+Inspector footers between **Xbox glyphs** and **KB+M keycaps** as soon as you
+touch either device.
+
+Two controller presets are built in and switchable live under **Inspector (`X`) → TOOLS → Controller Layout**:
+
+| Action | **Hybrid (Default — Zero Conflict)** | **Reach Classic** |
+|---|---|---|
+| **Monitor / Spartan Toggle** | **D-Pad Up** | **D-Pad Up** |
+| **Fly Up / Down** | **A** / **LS Click** (native HCE) | **Hold A** / **LS Click** (native HCE) |
+| **Grab / Drop Object** | **RT** | **Tap A** |
+| **Drop Frozen (Fixed)** | **LB + RT** | **LB + A** |
+| **3-Axis Analog Rotate** | **Hold LT + Right Stick** (Yaw/Pitch) + **LB / RB** (Roll) | **Hold LT + Right Stick** (Yaw/Pitch) + **LB / RB** (Roll) |
+| **Reset Rotation (Held) / Global↔Local Axes (Free)** | **RS Click** | **RS Click** |
+| **Push / Pull Distance (Holding)** | **RB** / **LB** (continuous smooth) | **RB** / **LB** (continuous smooth) |
+| **Duplicate Object (Aiming)** | **RB** | **RB** |
+| **Cycle Physics Mode (Aiming)** | **LB** | **LB** |
+| **Delete Object** | **Y** (while holding/aiming, or **D-Pad Down**) | **Y** |
+| **Create Object Browser** | **Y** (when not targeting) | **B** |
+| **Object Properties Inspector / Tools** | **X** (`PROPERTIES` on target, `TOOLS` when empty; **D-Pad Down** in Spartan) | **X** (`PROPERTIES` on target, `TOOLS` when empty; **D-Pad Down** in Spartan) |
+| **Position Grid / Rotation Snap (Free)** | **D-Pad Left** / **D-Pad Right** | **D-Pad Left** / **D-Pad Right** |
+| **Snap-Turn Yaw Left / Right (Holding)** | **D-Pad Left** / **D-Pad Right** | **D-Pad Left** / **D-Pad Right** |
+
+While holding **LT** to rotate an object, the Monitor camera locks automatically
+so the Right Stick smoothly pitches and yaws the object with a live **3-Axis
+Pose Telemetry Pill** beneath the reticle; releasing **LT** restores camera
+look immediately. While the **Create Browser** or **Forge Inspector** is open,
+gameplay input is captured safely so **D-Pad / Left Stick** navigates rows and
+values, **LB / RB** switches tabs/categories, **LT / RT** pages, **A** confirms
+or places, **X / Y** flips between Browser and Inspector, and **B** closes.
+
+As the Monitor you move with your usual movement keys and the mouse (or left
+and right sticks on controller); jump flies up.
 
 To use other keys, create `keys.txt` in the MJOLNIRForge mod folder with
 lines like `grab=H` (actions `toggle`, `grab`, `duplicate`, `delete`,
 `nearer`, `farther`, `place`, `prev_category`, `next_category`, `prev_item`,
 `next_item`, `save`, `load`, `revert`, `team`, `label`, `respawn`, `order`, `channel`,
-`rotate_left`, `rotate_right`, `physics`, `grid` and `rotation_snap`;
+`rotate_left`, `rotate_right`, `physics`, `grid`, `rotation_snap`, `axes_mode`,
+`drop_fixed`, `create_menu`, `menu`, `menu_confirm` and `menu_close`;
 key names as UE4SS spells them, such as `PAGE_UP` or
 `LEFT_ARROW`).
 The defaults are keys the game does not use. G, C, Z and X are taken;
@@ -127,11 +178,65 @@ can also include original namespaced model sets such as Foundry through
 [Forge packs](forge_packs.md). Per-kind quotas and overall object capacity
 still depend on the map and engine (*Budgets and quotas*).
 
+## Create Object Browser (**F1** / **Y** / **B**)
+
+Press **F1** (keyboard) or **Y** / **B** (controller) to open the **Create
+Object Browser**, modeled after Halo Reach's Forge spawn menu:
+
+- **Category Tab Pills**: Browse Weapons, Vehicles, Equipment, Scenery, Crates,
+  and installed Forge Packs using **LB / RB** or **← / →**.
+- **Quotas, Costs & Map Budget**: Every row shows placed/limit counts, unit
+  cost, and availability (dimmed when quota or budget is full), with a live
+  **Map Budget** fill bar at the bottom.
+- **Instant Atomic Spawn**: Pressing **A** / **Enter** on a placeable object
+  selects and places it in one simulation tick and drops you straight back into
+  Monitor mode holding the new piece. Press **X** to flip directly to the
+  **Forge Inspector**.
+
+## Forge Inspector & Tools Menu (**M** / **X**)
+
+Press **M** (keyboard) or **X** (controller) in any Forge game to open the
+rounded glass five-tab **Forge Inspector** (with team color swatches, ON/OFF
+toggle pills, inline range bars, amber 2-press safety highlights, and native
+Halo UI audio cues). While holding an object with menus closed, a live **3-Axis
+Pose Telemetry Pill** below the reticle tracks real-time `X/Y/Z` metres,
+`Yaw/Pitch/Roll` degrees, active axes, snap, and rotation mode:
+
+1. **PROPERTIES**: Physics (`Normal / Fixed / Phased`), all 9 Teams (`Red`
+   through `Pink`, `Neutral`, `None`), every map Megalo Label, Respawn Time
+   (`0–255 s`), Spawn Order (`-128..127`), Primary Change Color (`Default` or
+   `0–7`), Symmetry (`Both / Symmetric / Asymmetric`), Place at Start,
+   Game-Specific, Unique Spawn, and Shortcut Object. When aiming at or holding
+   a **Weapon**, **Spare Clips (`0–255`)** appears; on a **Teleporter**,
+   **Channel (`alpha..31`)** and all five **Passability** toggles (`Players`,
+   `Light Vehicles`, `Heavy Vehicles`, `Flying`, `Projectiles`) appear; on a
+   **Named Location Area**, **Location Index (`None, 0–254`)** appears.
+2. **SHAPE**: Boundary Shape (`None / Sphere / Cylinder / Box`), Width / Radius,
+   Length, Top Height, and Bottom Depth (in metres, quantized to Blam's
+   `0–200` wu range), step size (`0.25–10 m`), Clear Shape, and a **Boundary
+   Preview** toggle that draws a translucent, team-tinted holographic volume in
+   Unreal while editing in Monitor mode.
+3. **COORDS**: Exact X / Y / Z position and 3-axis **Yaw / Pitch / Roll**
+   stepping (press **Enter** on a position row to snap that axis to the step
+   size, or on an angle row to zero it), Global vs Local Rotation Axes, Rotation
+   Snap, Position Grid, **Reset Rotation**, and **Drop Frozen (Fixed)**.
+4. **QUOTAS**: **Run-Time Minimum** and **Run-Time Maximum** quotas for the
+   targeted object's palette entry, alongside Placed / Palette Limit, Unit Cost,
+   Object Variant, and Map Budget.
+5. **TOOLS**: **Controller Layout** (`Hybrid` / `Reach Classic`), **Delete All
+   of Target Type** (with optional Match Label toggle), **Delete All in
+   Category**, **Start New Round**, **Live Megalo Scripts (Test Mode)**,
+   host-only live **Sandbox Session Options** (Edit Mode All/Leader, Monitor
+   Respawn `0–60 s`, Open Voice, Require All Objects, Monitor Invulnerability,
+   Monitor Speed `50%–300%`, Monitor Radar), and Save / Load / Revert Layout.
+
 ## Object properties
 
-Every object Forge places carries properties the game types read. K, L, J
-and O change the target's (what you hold, else what you aim at); the target
-card shows its team and label.
+Every object Forge places carries properties the game types read. Quick keys
+**K, L, J, O, P, F3** cycle the common fields directly, and **M → PROPERTIES**
+exposes the full set (all 9 teams, flags, colors, spare clips, teleporter
+passability and named locations). The target card summarizes active physics,
+team, label, channel and boundary shape.
 
 - **Team**: a red flag stand is where the red flag starts in CTF; spawn
   points with a team are that team's. Include neutral spawn markers for
@@ -165,8 +270,9 @@ on the grid.
 **F10** starts with rotation snapping off and cycles through **90°, 45°,
 30°, 15° and 5°**, then off again. With a snap selected, comma and period
 request a turn to the next angle on that world yaw grid.
-With snapping off, they turn by **22.5°**. Turning is around the vertical
-axis; pitch and roll controls are not available.
+With snapping off, they turn by **22.5°**. For full 3-axis **Pitch, Yaw and
+Roll** tilting, exact coordinates, **Global vs Local axes (`-`)**, **Reset
+Rotation** and **Drop Frozen (`=`)**, use the **M → COORDS** tab.
 
 Use **Phased** for precise construction and check the angle after dropping.
 A held Fixed object can resist a requested turn when it encounters collision,
@@ -300,10 +406,12 @@ map then plays its original layout. Layouts saved in game always pass.
 
 - **Several layouts per map, and picking one in the lobby.** One saved layout
   per map for now; `layouts\history` keeps the older ones.
-- **Layouts for your fireteam.** A saved layout is used when you host;
-  players who join see the host's objects.
-- **A Forge menu** (object lists, properties).
-- **Tilting.** , and . turn about the vertical only.
-- **Markers are invisible**: aim near where you put them.
+- **Fireteam live Forge testing.** Native Request 5 (`+0x08`) and network
+  requests are wired in the DLL, but live two-PC fireteam Forge editing still
+  needs in-game verification; saved layouts already replicate to everyone when
+  you host a match.
+- **Markers without a boundary shape are invisible**: aim near where you put
+  them (markers with a Sphere, Cylinder or Box shape now render a holographic
+  preview in Monitor mode).
 - The cursor only reaches things in plain view: it stops at walls and the
   ground.

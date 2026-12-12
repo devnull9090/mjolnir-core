@@ -281,6 +281,20 @@ from prop_lit import (PLAIN_GLOW_BRIGHTNESS, PROP_FUSION, PROP_GLOW, PROP_GLOW_P
                       PROP_LIT, PROP_OVERLAY, prop_lit)
 
 
+def breakable_props_guard(code, m):
+    """Stop on a conversion that made breakable props (convert_ce_map.sh,
+    h2_breakable_props.py: its `props/plan.json` lists types). Their copies
+    are gone from that conversion's merged meshes and its level places their
+    crates, but this pipeline re-merges the collision with its own skip list
+    and builds its own level, so the props would stand invisible and solid
+    with no crate. Upgrading such a conversion has to take its props over
+    first (#497)."""
+    plan = os.path.join(m["conversion"], "props", "plan.json")
+    if os.path.exists(plan) and json.load(open(plan, encoding="utf-8")).get("types"):
+        sys.exit(f"{code}: {m['conversion']} made breakable props ({plan}); upgrade_ce_map.py does not take "
+                 "them over yet, so they would stay solid and unseen (#497)")
+
+
 def physics_props(m):
     """The map's `physics_props`: a list, or the path of the
     physics_props.json tools/level/h2_physics_props.py writes from a Halo 2
@@ -375,11 +389,48 @@ def vehicle_sounds(m):
     return path or None
 
 
+def netgame_level(code, m, level):
+    """`level` with its map's netgame lanes, from `netgame_level` (#474).
+
+    A base level predates the netgame equipment (#464): no starting kit, no
+    pickup sets, every pickup in every game type. Those lanes went into the
+    published packs alone (add_netgame.py), so a rebuild from the base level
+    shipped without them. `netgame_level` is the level gen_ce_level.py writes
+    from a fresh staging (add_netgame.py's --levels), and its lanes are
+    spliced in the way add_netgame.py does it for a pack. A base level that
+    has no starting kit and names no netgame level stops the rebuild, unless
+    the map says why it has none (`no_netgame`). Returns the level's path:
+    the spliced one is written beside the base level, as moved_level does,
+    since the bake reads files beside the level."""
+    with open(level, encoding="utf-8") as f:
+        base = json.load(f)
+    fresh_path = m.get("netgame_level")
+    if not fresh_path:
+        if base.get("starting_equipment") or m.get("no_netgame"):
+            return level
+        sys.exit(f"{code}: {level} has no starting kit or pickup sets, and the map names no netgame_level: a "
+                 "rebuild would ship without them (#474). Point netgame_level at gen_ce_level.py's level for this "
+                 "map, or set no_netgame to the reason it has none")
+    if not os.path.isfile(fresh_path):
+        sys.exit(f"{code}: netgame_level: no {fresh_path}")
+    import add_netgame
+    with open(fresh_path, encoding="utf-8") as f:
+        fresh = json.load(f)
+    spliced, why = add_netgame.splice(base, fresh)
+    if spliced is None:
+        sys.exit(f"{code}: netgame_level {fresh_path} does not fit {level}: {why}")
+    out = level[:-len(".level.json")] + ".netgame.level.json" if level.endswith(".level.json") else level + ".netgame.json"
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(spliced, f, indent=1)
+    print(f"  {code}: netgame lanes from {fresh_path}", flush=True)
+    return out
+
+
 def paths(code, m, work):
     conv = m["conversion"]
     scene = m.get("scene", conv)
     w = os.path.join(work, code)
-    level = m.get("base_level") or os.path.join(conv, m["level"])
+    level = netgame_level(code, m, m.get("base_level") or os.path.join(conv, m["level"]))
     objects = (m.get("objects") or []) + physics_prop_objects(m)
     groups = []
     if m.get("doors") and os.path.exists(m["doors"]):
@@ -753,6 +804,8 @@ def stage_land(code, m, p):
     cmd = [sys.executable, os.path.join(HERE, "build_landscape.py"), os.path.join(p["scene"], "scene.gltf"),
            os.path.join(p["scene"], "materials.spec.json"), p["land"], "--shader", ",".join(m["shaders"]),
            "--name", m["landscape"]]
+    if m.get("look"):
+        cmd += ["--look", str(m["look"])]
     if m.get("components"):
         cmd += ["--components", str(m["components"])]
     if m.get("heightfield"):
@@ -1175,7 +1228,9 @@ def machine_parts_plan(code, m, p):
     spec = json.load(open(os.path.join(p["conv"], "materials.spec.json"), encoding="utf-8"))
     for rule in m.get("detail_fill") or []:
         fill_detail(entries, rule, f"{spec['root']}/Textures/{rule['detail']}.{rule['detail']}")
+    import clad_materials
     plan["label"] = {"name": f"PAL_MJOLNIR_{m['landscape']}Parts", "chunk": int(m["chunk"])}
+    plan["standins"] = clad_materials.standins(entries, os.path.join(PROJECT, "Content"))
     out = os.path.join(p["work"], "machine_instances.json")
     # Rewritten only when it changes: the cook stage's check takes a file
     # newer than the editor's record of building it for a run that did not.
@@ -1230,11 +1285,16 @@ def refresh_map_cook(code, m, p):
 
 def finish_cliff(code, m, p, cliff):
     """The landscape's cliff look as the level file carries it: the bake's,
-    with the config's `cliff_look` and `cliff_scalars` and the tessellated
+    with the config's `cliff_look`, `cliff`, and `cliff_scalars` and the tessellated
     copy (cliff_mesh.json, made in the editor stage before the world)."""
     if not isinstance(cliff, dict):
         return
     cliff["fill_dir"] = CLIFF_FILL_DIR
+    for key, value in (m.get("cliff") or {}).items():
+        if isinstance(value, dict) and isinstance(cliff.get(key), dict):
+            cliff[key].update(value)
+        else:
+            cliff[key] = value
     # `cliff_look`: entries over the cliffs' look ([base, CE colour, CE
     # shade, contrast]; null keeps one). Zanzibar's contrast 1.0: at 1.5
     # the rock's white mineral streaks stood out as hard lights.
@@ -1264,6 +1324,76 @@ def merge_environment(env, m):
     return env
 
 
+def reconcile_ue5_environment(level, m):
+    """Reconcile a Stage-1 `--render-mode ue5` level's environment with a
+    full Landscape PBR remaster (`BGL`/`COA` lighting contract).
+
+    Stage-1 UE5 mode attaches a fallback `T_CE_WhiteCube` cubemap skylight and
+    clamps sun intensity / filmic tone curve for bare-mesh maps without a
+    Landscape or `M_CE_CliffPBR`. On a remastered Landscape map with
+    `atmosphere != false`, removing that fallback cubemap restores real-time
+    `SkyAtmosphere` + `VolumetricCloud` + `skylight.lower` bounce +
+    `landscapeLight()` scaling. Classic conversions and explicit Halo 3
+    `TC_h3_sky_env` cubemaps are untouched."""
+    if level.get("render_mode") != "ue5" or m.get("indoor"):
+        return False
+    if not isinstance((level.get("landscape") or {}).get("pbr"), dict):
+        return False
+    env = level.setdefault("environment", {})
+    m_env = m.get("environment") or {}
+    if env.get("atmosphere") is False or m.get("keep_whitecube_skylight"):
+        return False
+    sky = env.get("skylight")
+    cm = sky.get("cubemap") if isinstance(sky, dict) else None
+    if not (isinstance(cm, dict) and "T_CE_WhiteCube" in str(cm.get("texture") or "")):
+        return False
+    sky.pop("cubemap", None)
+    if "intensity" not in (m_env.get("skylight") or {}):
+        sky["intensity"] = 3.0
+    sun = env.get("sun")
+    if (isinstance(sun, dict) and sun.get("ce_light")
+            and "intensity" not in (m_env.get("sun") or {})
+            and abs(float(sun.get("intensity") or 0.0) - 6.8) < 1e-3):
+        sun["intensity"] = 8.0
+    post = env.get("post")
+    if isinstance(post, dict) and "tone_curve" not in (m_env.get("post") or {}):
+        post["tone_curve"] = 0.0
+    return True
+
+
+def reconcile_ue5_materials(level, m):
+    """When a remastered Landscape level runs on the classic `SkyAtmosphere` +
+    8x radiosity structure contract (`not atmosphere_sun` and no skylight
+    cubemap), reset `LumenLit` on lightmapped `M_CE_Environment*` structure
+    slots so bases keep their crisp radiosity bounce + `SurfaceWear` PBR
+    instead of losing ambient in shade."""
+    if level.get("render_mode") != "ue5" or m.get("indoor"):
+        return 0
+    env = level.get("environment") or {}
+    sky = env.get("skylight") or {}
+    sun = env.get("sun") or {}
+    if isinstance(sky.get("cubemap"), dict) or sun.get("atmosphere_sun") is True:
+        return 0
+    reset = 0
+    for item in level.get("decor") or []:
+        if not isinstance(item, dict):
+            continue
+        for mat in item.get("materials") or []:
+            if not isinstance(mat, dict):
+                continue
+            parent = str(mat.get("parent") or "")
+            if "/M_CE_Environment" not in parent:
+                continue
+            sc = mat.get("scalars") or {}
+            if float(sc.get("LumenLit") or 0.0) < 0.5:
+                continue
+            if float(sc.get("HasLightmap") or 0.0) > 0.5 or float(sc.get("HasSunShare") or 0.0) > 0.5:
+                sc["LumenLit"] = 0.0
+                sc.pop("LumenEmissiveGain", None)
+                reset += 1
+    return reset
+
+
 def clad_plan(code, m, p):
     """The cladding rocks' cooked materials (clad_materials.py), as
     ce_vehicle_instances_editor.py's file: from the level as assemble will
@@ -1276,10 +1406,13 @@ def clad_plan(code, m, p):
     level = json.load(open(p["level"], encoding="utf-8"))
     land = json.load(open(os.path.join(p["land"], "landscape.json"), encoding="utf-8"))
     level["landscape"] = {k: land[k] for k in ("material", "cut", "pbr", "cliff") if k in land}
+    if isinstance(m.get("pbr"), dict) and isinstance(level["landscape"].get("pbr"), dict):
+        level["landscape"]["pbr"].update(m["pbr"])
     if m.get("sea") is False:
         level["landscape"]["sea"] = False
     finish_cliff(code, m, p, level["landscape"].get("cliff"))
     merge_environment(level.setdefault("environment", {}), m)
+    reconcile_ue5_environment(level, m)
     groups = json.load(open(os.path.join(p["foliage"], "foliage.json"), encoding="utf-8"))["groups"]
     entries = clad_materials.entries(level, groups, m["landscape"])
     if not entries:
@@ -1523,6 +1656,20 @@ def build_cliffs(maps, ps):
     for code, m in maps.items():
         if ((m.get("flux") or {}).get("coast") or {}).get("ground_mesh"):
             specs.append(f"SM_{code}_FluxGround={flux_coast_ground(code, m, ps[code])}")
+    # The sea as a mesh of our own with the dry ground cut out (coast `carve`).
+    # Asked for by name: drawn with Fluid Flux's surface material it came out
+    # as a foam sheet in slabs on Zanzibar's beach and showed a seam across
+    # Yoyorast's sea (2026-12-12), so no map takes it by default.
+    for code, m in maps.items():
+        if ((m.get("flux") or {}).get("coast") or {}).get("carve"):
+            import coast_water_mesh
+            land = json.load(open(os.path.join(ps[code]["land"], "landscape.json"), encoding="utf-8"))
+            base_lvl = json.load(open(ps[code]["level"], encoding="utf-8"))
+            coast_spec = flux_coast(m["flux"]["coast"], land, code, base_lvl)
+            out_cw = os.path.join(ps[code]["work"], "coast_water_mesh.json")
+            coast_water_mesh.build_coast_water_mesh(os.path.join(ps[code]["scene"], "scene.gltf"),
+                                                    land, coast_spec, out_cw)
+            specs.append(f"SM_{code}_CoastWater={out_cw}")
     specs += shadow_shells(maps, ps)
     # `lumen_chunks` (cell cm): the terrain's walls and floors again as a grid
     # of editor-built meshes with Lumen cards (structure_chunks.py); the
@@ -1540,8 +1687,14 @@ def build_cliffs(maps, ps):
         specs += chunks
     if not specs:
         return
+    # Pass mesh specs via file so large Lumen-cell maps never hit Windows' 32 KB
+    # environment variable limit (`build_ce_cliffs.py` reads MJ_CLIFF_MESHES_FILE).
+    specs_file = os.path.join(next(iter(ps.values()))["work"], "cliff_meshes.specs.txt")
+    with open(specs_file, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(specs) + "\n")
     powershell(os.path.join(REPO, "tools", "ue", "editor_cmd.ps1"), ["-Script", "Scripts/build_ce_cliffs.py"],
-               env={"MJ_CLIFF_MESHES": ";".join(specs),
+               env={"MJ_CLIFF_MESHES": "",
+                    "MJ_CLIFF_MESHES_FILE": os.path.abspath(specs_file),
                     "MJ_MAP_MESH_CHUNKS": json.dumps({code: m["chunk"] for code, m in maps.items()
                                                        if m.get("map_mesh_chunk")})})
     log = open(os.path.join(PROJECT, "Saved_build_ce_cliffs.log"), encoding="utf-8", errors="replace").read()
@@ -1618,12 +1771,20 @@ def stage_cook(maps):
     print("  " + "\n  ".join(l for l in out.splitlines() if l.startswith(("cook exit", "retarget"))))
 
 
+def _default_examples_dir():
+    rel = os.path.join(REPO, "target", "release", "examples")
+    if (os.path.isfile(os.path.join(rel, "extract_file.exe"))
+            and os.path.isfile(os.path.join(rel, "retarget_package.exe"))):
+        return rel
+    return os.path.join(REPO, "target", "debug", "examples")
+
+
 def stage_bake(code, m, p):
     # This checkout's CLI and examples: a path to another worktree's build
     # baked a Halo 2 level with a CLI too old to read its `game` field.
     tool_env = {"HCE_PAKS": PAKS,
                 "MJOLNIR": os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe")),
-                "EXAMPLES": os.environ.get("EXAMPLES", os.path.join(REPO, "target", "debug", "examples"))}
+                "EXAMPLES": os.environ.get("EXAMPLES", _default_examples_dir())}
     # Validate collision before clearing an earlier complete bake.
     sbsp=bake_sbsp(m,p)
     world = bake_world_path(code, m)
@@ -1833,7 +1994,8 @@ def flux_coast(k, land, code, level):
                 floor.setdefault(item["id"], []).append(i)
     return {"centre": [round(x + w / 2), round(y + h / 2)], "res": res, "cell": cell,
             "height": k.get("height", 10000.0), "water": k["water"], "floor": floor, "swell": k.get("swell", 140),
-            "seabed": bool(k.get("seabed")), **({"max_ray": k["max_ray"]} if "max_ray" in k else {})}
+            "seabed": bool(k.get("seabed")), "ground_mesh": bool(k.get("ground_mesh")),
+            **({"max_ray": k["max_ray"]} if "max_ray" in k else {})}
 
 
 PHANTOM = "/Game/FluidFlux/Simulation/Materials/M_PhantomMesh_3.M_PhantomMesh_3"
@@ -1943,23 +2105,18 @@ def flux_bed(code, m, p, cell=50.0):
     return out
 
 
-def flux_coast_ground(code, m, p, cell=100.0, cap=400.0, under=50.0):
+def flux_coast_ground(code, m, p, cell=100.0, cap=250.0, under=50.0):
     """The sea's ground for Fluid Flux's coastline capture alone (coast
-    `ground_mesh`): CE's scene as a heightfield of its lowest surface, in
-    place of CE's terrain in the capture. Flux captures from above, so at a
-    cliff's foot it took the overhang over the beach for the ground, and the
-    coastline's water stood up in glassy sheets hanging from it along Death
-    Island's sea cliffs (2026-10-18). The lowest surface is the sand under
-    the overhang; walls are stepped back into the rock (below). Surfaces more than `under` cm below the water are left out
-    (the landscape's seabed is the floor there, and CE's flat sea floor lies a
-    metre down everywhere), and nothing stands more than `cap` cm over the
-    water (cliff tops), as for the river beds (flux_bed). The mesh lies 5 cm
-    under what it copies, so the few seconds it is drawn (the loader hides
-    it after the capture) it stays under the sand and inside the rock.
-    Writes <work>/flux_ground.json (cliff_mesh.py's form) and returns it."""
+    `ground_mesh`): combines CE's lowest above-water surface with Landscape
+    seabed depth (when `seabed` is set), steps steep cliffs/ramps 16 m inward
+    to submerged depth (`water - 150 cm`), and caps beaches at `water + 250 cm`
+    to eliminate coastline WPO downward spikes and wall wave climbing while
+    preserving gentle sandy beach surf & foam. Writes <work>/flux_ground.json."""
     import numpy as np
     from refine_water_gltf import read_accessor
     from build_landscape import raster
+    import coast_water_mesh
+
     water = float(m["flux"]["coast"]["water"])
     doc = json.load(open(os.path.join(p["scene"], "scene.gltf"), encoding="utf-8"))
     data = open(os.path.join(p["scene"], doc["buffers"][0]["uri"]), "rb").read()
@@ -1974,53 +2131,62 @@ def flux_coast_ground(code, m, p, cell=100.0, cap=400.0, under=50.0):
             T = P[read_accessor(doc, data, prim["indices"]).reshape(-1, 3)]
             tris.append(T[T[..., 2].max(1) >= water - under])
     tris = np.concatenate(tris)
-    lo = np.floor(tris[..., :2].reshape(-1, 2).min(0) / cell) * cell
-    hi = np.ceil(tris[..., :2].reshape(-1, 2).max(0) / cell) * cell
-    nx, ny = int((hi[0] - lo[0]) / cell) + 1, int((hi[1] - lo[1]) / cell) + 1
-    size = max(nx, ny)
-    z, _ = raster(tris, lo, cell, size, [])
-    z = z[:ny, :nx]
-    z = np.where(np.isfinite(z), np.minimum(z, water + cap), np.nan)
-    # Walls stepped back into the rock. The coastline's water is a heightfield
-    # that also draws a thin film over the ground near the shore: where the
-    # sand at a cliff's foot (Death Island's lies under the water) meets the
-    # wall it bridged the step in one cell, a sheet standing up in front of
-    # the rock. Ground a wall's height within `back` cells of low ground
-    # reads as just over the water, so the step lies that far inside the rock
-    # and the water meets the wall flat. Lowering the captured ground never
-    # shows water: its film then lies under the real surface. At 1.5 m the
-    # ledges at the walls' feet still stood sheets a metre high (2026-10-18).
-    back = 4
-    low = ~np.isfinite(z) | (z <= water + 30.0)
-    near = np.pad(low, back, constant_values=True)
-    grown = np.zeros_like(low)
-    for dy in range(-back, back + 1):
-        for dx in range(-back, back + 1):
-            grown |= near[back + dy:back + dy + ny, back + dx:back + dx + nx]
-    stepped = np.isfinite(z) & (z > water + 40.0) & grown
-    z = np.where(stepped, water + 30.0, z) - 5.0
-    have = np.isfinite(z)
-    index = np.full((ny, nx), -1, np.int64)
-    index[have] = np.arange(int(have.sum()))
-    jj, ii = np.nonzero(have)
-    positions = [[round(float(lo[0] + i * cell), 1), round(float(lo[1] + j * cell), 1), round(float(z[j, i]), 1)]
-                 for j, i in zip(jj, ii)]
-    idx = []
-    quad = have[:-1, :-1] & have[:-1, 1:] & have[1:, :-1] & have[1:, 1:]
-    for j, i in zip(*np.nonzero(quad)):
-        a, b, c, d = index[j, i], index[j, i + 1], index[j + 1, i], index[j + 1, i + 1]
-        # Both windings, as flux_bed: one-sided, the capture culled it.
-        idx += [int(a), int(c), int(b), int(b), int(c), int(d), int(a), int(b), int(c), int(b), int(d), int(c)]
+
+    pts_xy = tris[..., :2].reshape(-1, 2)
+    x_min, y_min = float(pts_xy[:, 0].min()), float(pts_xy[:, 1].min())
+    x_max, y_max = float(pts_xy[:, 0].max()), float(pts_xy[:, 1].max())
+
+    land_path = os.path.join(p["land"], "landscape.json")
+    use_seabed = bool(m["flux"]["coast"].get("seabed")) and os.path.isfile(land_path)
+    land_data = None
+    if use_seabed:
+        land = json.load(open(land_path, encoding="utf-8"))
+        ln, lloc, lscl = land["size"], land["location"], land["scale"]
+        hts = np.fromfile(os.path.join(p["land"], land["heights"]), "<u2").reshape(ln, ln).astype(np.float64)
+        lz = lloc[2] + (hts - 32768.0) * lscl[2] / 128.0
+        x_min = min(x_min, float(lloc[0]))
+        y_min = min(y_min, float(lloc[1]))
+        x_max = max(x_max, float(lloc[0] + (ln - 1) * lscl[0]))
+        y_max = max(y_max, float(lloc[1] + (ln - 1) * lscl[1]))
+        land_data = (ln, lloc, lscl, lz)
+
+    step4 = 4.0 * cell
+    lo = np.array([math.floor(x_min / step4) * step4, math.floor(y_min / step4) * step4], dtype=np.float64)
+    hi = np.array([math.ceil(x_max / step4) * step4, math.ceil(y_max / step4) * step4], dtype=np.float64)
+    nx, ny = int(round((hi[0] - lo[0]) / cell)) + 1, int(round((hi[1] - lo[1]) / cell)) + 1
+
+    z_raw, _ = raster(tris, lo, cell, max(nx, ny), [])
+    z_raw = z_raw[:ny, :nx]
+    _, reached_pad = coast_water_mesh.compute_wet_mask(
+        doc, data, water, lo[0] - 5.5 * cell, lo[1] - 5.5 * cell, nx + 10, ny + 10, set()
+    )
+    reached = reached_pad[5:5 + ny, 5:5 + nx]
+
+    land_grid = None
+    if land_data is not None:
+        ln, lloc, lscl, lz = land_data
+        gx = lo[0] + np.arange(nx) * cell
+        gy = lo[1] + np.arange(ny) * cell
+        li = np.clip(np.round((gx - lloc[0]) / lscl[0]).astype(np.int64), 0, ln - 1)
+        lj = np.clip(np.round((gy - lloc[1]) / lscl[1]).astype(np.int64), 0, ln - 1)
+        land_grid = lz[np.ix_(lj, li)]
+
+    z_out, shore_dry, beach_shore, steep_shore, steep_buf = coast_water_mesh.classify_flux_ground(
+        z_raw, reached, water, land_grid=land_grid, beach_cap=cap
+    )
+    steep_buf_edge = steep_buf ^ coast_water_mesh._dilate_mask(steep_buf, 1, False)
+    fine_mask = coast_water_mesh._dilate_mask(shore_dry | steep_buf_edge, 12, False)
+    positions, idx = coast_water_mesh.build_adaptive_heightfield_mesh(z_out, fine_mask, lo[0], lo[1], cell=cell)
     n = len(positions)
     out = os.path.join(p["work"], "flux_ground.json")
     json.dump({"item": "", "slots": [0], "names": ["flux_ground"], "positions": positions,
                "normals": [[0.0, 0.0, 1.0]] * n, "indices": idx,
                "uv0": [[0.0, 0.0]] * len(idx), "uv1": [[0.0, 0.0]] * len(idx),
                "sections": [0] * (len(idx) // 3), "weight": [1.0] * n, "nanite": False, "material": PHANTOM},
-              open(out, "w", encoding="utf-8"))
-    print(f"  {code}: flux coast ground {nx} x {ny} at {cell:g} cm, {n} point(s), {len(idx) // 12} quad(s) "
-          f"(both sides), {int(stepped.sum())} wall cell(s) stepped back, "
-          f"z {np.nanmin(z) / 100:.1f}..{np.nanmax(z) / 100:.1f} m")
+              open(out, "w", encoding="utf-8", newline="\n"))
+    print(f"  {code}: flux coast ground {nx} x {ny} at {cell:g} cm, {n} verts, {len(idx) // 6} tris/side "
+          f"(beach={int(beach_shore.sum())}, steep={int(steep_shore.sum())}, stepped={int(steep_buf.sum())}), "
+          f"z {np.nanmin(z_out) / 100:.1f}..{np.nanmax(z_out) / 100:.1f} m")
     return out
 
 
@@ -2211,11 +2377,19 @@ def stage_assemble(code, m, p):
     land = json.load(open(os.path.join(p["land"], "landscape.json"), encoding="utf-8"))
     fol = None if m.get("indoor") else json.load(open(os.path.join(p["foliage"], "foliage.json"), encoding="utf-8"))
     level = json.load(open(p["level"], encoding="utf-8"))
+    # Drop any unfiltered Stage-1 `lumen_cells` before assemble installs
+    # cliff/swap-excluded Lumen cells (if `lumen_chunks` is configured);
+    # leaving unfiltered Stage-1 cells would double-draw raw cliffs & boulders
+    # over SM_<CODE>_CliffTess and swapped B30/B40 scenery.
+    if level.get("render_mode") == "ue5":
+        level.pop("lumen_cells", None)
     # Retain CE lighting metadata while replacing the rendered sky mesh.
     if m.get("sky_mesh") is False:
         level["decor"] = [item for item in level.get("decor", [])
                           if f"/SM_{code}_Sky." not in str(item.get("mesh", ""))]
     level["landscape"] = {k: land[k] for k in ("material", "cut", "pbr", "cliff") if k in land}
+    if isinstance(m.get("pbr"), dict) and isinstance(level["landscape"].get("pbr"), dict):
+        level["landscape"]["pbr"].update(m["pbr"])
     # The masters this pipeline builds read the deformation map's centre from
     # the game's globals (FootFromMPC): the loader stops following it.
     if isinstance(level["landscape"].get("pbr"), dict):
@@ -2266,12 +2440,22 @@ def stage_assemble(code, m, p):
     # The masked CE master is lit as the wall behind it is. Additive decals
     # stay as they are.
     lit = 0
+    lifted_add = 0
     for item in level.get("decor") or []:
         mats = item.get("materials") if isinstance(item, dict) else None
-        if not (mats and str(item.get("id", "")).startswith("h2_decal_")):
+        if not (mats and str(item.get("id", "")).startswith(("h2_decal_", "ce_decal_"))):
             continue
         entry = mats[0]
-        if not isinstance(entry, dict) or "M_CE_TransparentAlpha" not in str(entry.get("parent", "")):
+        if not isinstance(entry, dict):
+            continue
+        parent_str = str(entry.get("parent", ""))
+        if "M_CE_TransparentAdd" in parent_str:
+            sc = entry.setdefault("scalars", {})
+            if float(sc.get("Exposure", 1.0)) < DECAL_EXPOSURE:
+                sc["Exposure"] = DECAL_EXPOSURE
+                lifted_add += 1
+            continue
+        if not (str(item.get("id", "")).startswith("h2_decal_") and "M_CE_TransparentAlpha" in parent_str):
             continue
         texture = (entry.get("textures") or {}).get("Map0")
         if not texture:
@@ -2285,6 +2469,8 @@ def stage_assemble(code, m, p):
         lit += 1
     if lit:
         print(f"  {code}: {lit} wall decal(s) as lit cut-outs")
+    if lifted_add:
+        print(f"  {code}: {lifted_add} additive scenario decal(s) lifted to Exposure {DECAL_EXPOSURE}")
     # `structure_surfaces`: structure shaders drawn in a PBR surface
     # (MJOLNIRLevelLoader Land.structures; the surfaces are
     # unreal/MJOLNIRMaterials Scripts/build_surfaces.py's). Each names its
@@ -2423,6 +2609,8 @@ def stage_assemble(code, m, p):
                                    "pos": [-origin[0], -origin[1], -origin[2]],
                                    "materials": [BED_MATERIAL], "capture_only": True, "cast_shadow": False})
             flux["ground"] = [f"{code.lower()}_flux_ground"]
+        if m["flux"]["coast"].get("carve") and os.path.exists(os.path.join(p["work"], "coast_water_mesh.json")):
+            flux["coast"]["mesh"] = generated_mesh(code, m, "CoastWater")
         # The sea is Flux's alone. Our own water mesh (SM_<code>_Water) is
         # hidden (it stays in the level, the loader's sea height), and CE's
         # background water slot with it. Sunk under Flux's as a fallback for
@@ -2549,6 +2737,11 @@ def stage_assemble(code, m, p):
     # The level's sky (ce_upgrade_maps.json "environment"): merged into
     # environment, a key at a time (skylight.lower, clouds, ...).
     env = merge_environment(level.setdefault("environment", {}), m)
+    reconciled_env = reconcile_ue5_environment(level, m)
+    reset_lumen = reconcile_ue5_materials(level, m)
+    if reconciled_env or reset_lumen:
+        print(f"  {code}: reconciled Stage-1 UE5 mode for Landscape PBR remaster "
+              f"(skylight={'restored' if reconciled_env else 'kept'}, {reset_lumen} lightmapped slot(s) restored)")
     # `weather: "snow"`: falling snow the CE map never had (Ice Fields, in
     # B40's), the game's snow as Coldsnap's is (gen_ce_level.WEATHER_SYSTEMS),
     # kept out from under the map's roofs and caves (weather_roofs).
@@ -2773,7 +2966,8 @@ def stage_assemble(code, m, p):
     # The redrawn textures, as the decor above: the props drew the
     # conversion's own low-resolution maps (Zanzibar's coils, 2026-11-15).
     if dress and m.get("redrawn") and os.path.exists(manifest):
-        names = {t["name"] for t in json.load(open(manifest, encoding="utf-8"))["textures"]}
+        with open(manifest, encoding="utf-8") as fh:
+            names = {t["name"] for t in json.load(fh)["textures"]}
         root = f"/Game/MJOLNIR/Landscape/{m['landscape']}/Up/"
         swapped = 0
         for look in dress:
@@ -2791,7 +2985,17 @@ def stage_assemble(code, m, p):
     # `blam.bots` is the bake's input; the shipped level file carries none,
     # as add_bots.py packs it (the bake's <CODE>.bots.json goes beside it).
     (level.get("blam") or {}).pop("bots", None)
-    json.dump(level, open(p["out_level"], "w", encoding="utf-8"), indent=1)
+    parity_stage = next((cand for cand in (m.get("parity_staging"), os.path.join(p["conv"], "staging"))
+                         if cand and os.path.isfile(os.path.join(cand, "placement.json"))), None)
+    if parity_stage:
+        import splice_parity
+        sp = splice_parity.splice_parity(level, parity_stage, overwrite=False, bake_flare_pulses=False)
+        if sp["spliced"]:
+            print(f"  {code}: spliced parity fields ({', '.join(f'{k}={v}' for k, v in sorted(sp['spliced'].items()))})")
+    out_tmp = f"{p['out_level']}.tmp.{os.getpid()}"
+    with open(out_tmp, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(level, fh, indent=1)
+    os.replace(out_tmp, p["out_level"])
     print(f"  {code}: level file with {len((level.get('foliage') or {}).get('groups') or [])} foliage group(s), "
           f"{structures} structure slot(s), "
           f"{len(lights)} light(s), {len(decals)} CE decal(s), {len(grime)} grime decal(s)")
@@ -3264,7 +3468,8 @@ def mark_baked_foliage(foliage, path):
     average, which the loader's wind flowmap centres on (it took that from
     the clumps it placed)."""
     import struct
-    raw = open(path, "rb").read()
+    with open(path, "rb") as fh:
+        raw = fh.read()
     tilted, coloured = raw[:4] in (b"MJF2", b"MJF3"), raw[:4] == b"MJF3"
     stride = 19 if coloured else 16 if tilted else 14
     _, count = struct.unpack_from("<II", raw, 4)
@@ -3436,7 +3641,10 @@ def require_hub_map(m):
 
 
 def cli_path():
-    return os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe"))
+    p = os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe"))
+    if not os.path.isfile(p) and os.path.isfile(p + ".exe"):
+        p = p + ".exe"
+    return p
 
 
 def require_game_closed():
@@ -3553,13 +3761,41 @@ def local_install_plan(code, m, p, *, shared=True, runtime_aliases=None):
     return files, cli, containers
 
 
+def _dev_install_container(cli, paks, base, name):
+    """Install `base` via `mjolnir dev install`.
+
+    When `base` is an `owned_map_cook` snapshot stored under the legacy `985`
+    distribution name while its actual UE shader library was cooked under
+    `owned-cook.json`'s `source_chunk` (e.g. `25028`), stage a temporary
+    hard-linked alias carrying `pakchunk<source_chunk>-...` so `mjolnir dev
+    install` renumbers `Meteorite_Chunk<source_chunk>` cleanly."""
+    p = Path(base)
+    receipt_path = p.parent.parent / "owned-cook.json"
+    if p.parent.name.startswith("owned-cook-") and receipt_path.is_file():
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        src_chunk = receipt.get("source_chunk")
+        m_num = re.fullmatch(r"pakchunk(\d+)-(.+)", p.name)
+        if src_chunk and m_num and int(m_num.group(1)) != int(src_chunk):
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="mj-dev-install-") as tmp:
+                alias = Path(tmp) / f"pakchunk{int(src_chunk)}-{m_num.group(2)}"
+                for ext in ("utoc", "ucas"):
+                    src_f, dst_f = Path(f"{base}.{ext}"), Path(f"{alias}.{ext}")
+                    try:
+                        os.link(src_f, dst_f)
+                    except OSError:
+                        shutil.copyfile(src_f, dst_f)
+                return run(dev_paks.install_command(cli, paks, str(alias), name)).strip()
+    return run(dev_paks.install_command(cli, paks, base, name)).strip()
+
+
 def install_local(code, plan):
     files, cli, containers = plan
     for src, dest in files:
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copyfile(src, dest)
     for base, name in containers:
-        print("  " + run(dev_paks.install_command(cli, PAKS, base, name)).strip())
+        print("  " + _dev_install_container(cli, PAKS, base, name))
     print(f"  {code}: local containers and map data installed")
 
 
@@ -3613,7 +3849,7 @@ def stage_install(code, m, p):
     if missing:
         sys.exit(f"{code}: install is incomplete:\n  " + "\n  ".join(missing))
     for base, name in builds:
-        print("  " + run(dev_paks.install_command(cli, PAKS, base, name)).strip())
+        print("  " + _dev_install_container(cli, PAKS, base, name))
     data = os.path.join(UE4SS, "MJOLNIRMaps", code)
     shutil.copyfile(p["out_level"], os.path.join(data, "level.json"))
     shutil.copyfile(os.path.join(p["work"], "foliage.bin"), os.path.join(data, "foliage.bin"))
@@ -3655,7 +3891,7 @@ def install_shared():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("maps", nargs="+", help="map codes in ce_upgrade_maps.json")
+    ap.add_argument("maps", nargs="+", help="map codes in ce_upgrade_maps.json (or one new code with --auto)")
     ap.add_argument("--stages", default=",".join(s for s in STAGES if s != "install"),
                     help="comma-separated, of " + ", ".join(STAGES))
     install = ap.add_mutually_exclusive_group()
@@ -3663,16 +3899,48 @@ def main():
     install.add_argument("--local-install", action="store_true", help="add the install stage for a fresh local map (no hub)")
     ap.add_argument("--work", default="C:/haloce/ce_conversions/upgrade")
     ap.add_argument("--no-masters", action="store_true", help="skip rebuilding the trial masters in the editor stage")
+    ap.add_argument("--auto", action="store_true",
+                    help="synthesize a remaster config from --conversion without editing ce_upgrade_maps.json")
+    ap.add_argument("--conversion", help="Stage-1 convert_ce_map.sh output folder (required with --auto)")
+    ap.add_argument("--landscape", help="override 3-character landscape world codename (with --auto)")
+    ap.add_argument("--chunk", type=int, help="override landscape chunk ID (with --auto)")
+    ap.add_argument("--lumen-chunks", type=int,
+                    help="Lumen cell size in cm (0 disables; with --auto)")
+    ap.add_argument("--biome", choices=("desert", "coast", "snow", "temperate", "indoor"),
+                    help="override auto-detected biome (with --auto)")
+    ap.add_argument("--pcg-foliage", help="optional PCG-generated foliage.json to merge (with --auto)")
+    ap.add_argument("--pcg-trees", help="optional PCG-selected tree placements JSON (with --auto)")
     a = ap.parse_args()
     with open(CONFIG, encoding="utf-8") as f:
         config = json.load(f)
     stages = [s for s in a.stages.split(",") if s]
     if (a.install or a.local_install) and "install" not in stages:
         stages.append("install")
-    bad = [s for s in stages if s not in STAGES] + [c for c in a.maps if c not in config]
-    if bad:
-        sys.exit(f"unknown: {bad}")
-    maps = {c: config[c] for c in a.maps}
+    bad_stages = [s for s in stages if s not in STAGES]
+    if bad_stages:
+        sys.exit(f"unknown stages: {bad_stages}")
+    if a.auto:
+        if len(a.maps) != 1 or not a.conversion:
+            sys.exit("--auto requires exactly one 3-character map code and --conversion <dir>")
+        from remaster_auto import derive_remaster_config
+        code = a.maps[0].upper()
+        derived = derive_remaster_config(
+            code, a.conversion, config_path=CONFIG, landscape=a.landscape, chunk=a.chunk,
+            lumen_chunks=a.lumen_chunks, pcg_foliage=a.pcg_foliage, pcg_trees=a.pcg_trees,
+            biome_override=a.biome,
+        )
+        print(f"== auto-remaster {code}: preset={derived.get('_preset')} indoor={bool(derived.get('indoor'))} "
+              f"landscape={derived.get('landscape')} look={derived.get('look')} chunk={derived.get('chunk')} "
+              f"shaders={derived.get('shaders')} rocks={derived.get('rocks')} lumen_chunks={derived.get('lumen_chunks')}",
+              flush=True)
+        maps = {code: derived}
+    else:
+        bad = [c for c in a.maps if c not in config]
+        if bad:
+            sys.exit(f"unknown: {bad}")
+        maps = {c: config[c] for c in a.maps}
+    for c, m in maps.items():
+        breakable_props_guard(c, m)
     if "cook" in stages and any(m.get("map_mesh_chunk") for m in maps.values()):
         if "editor" not in stages or a.no_masters:
             sys.exit("Map-owned generated meshes require editor and cook in the same run; omit --no-masters.")
@@ -3710,7 +3978,7 @@ def main():
                                      ).strip().splitlines()[-1])
             for code, m in maps.items():
                 if m.get("map_mesh_chunk"):
-                    cli = os.environ.get("MJOLNIR", os.path.join(REPO, "target", "release", "mjolnir.exe"))
+                    cli = cli_path()
                     snap = snapshot_owned_cook(code, m, ps[code]["work"], STAGED, cli)
                     print(f"  {code}: verified map cook snapshot {snap}")
             continue

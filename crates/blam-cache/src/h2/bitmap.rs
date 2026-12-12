@@ -85,17 +85,25 @@ pub fn format_name(format: u16) -> &'static str {
     }
 }
 
+/// Whether `h2::bitmap` decodes this Halo 2 bitmap format id.
+pub fn is_supported_format(format: u16) -> bool {
+    level_bytes(format, 4, 4).is_some()
+}
+
 /// Bytes one level of `format` takes at `w` x `h`, or `None` when the format
 /// is not decoded here.
 fn level_bytes(format: u16, w: u32, h: u32) -> Option<usize> {
     let (w, h) = (w as usize, h as usize);
     let blocks = w.div_ceil(4) * h.div_ceil(4);
     Some(match format {
-        0 | 1 | 2 => w * h,
+        0 | 1 | 2 | 17 => w * h,
         3 | 6 | 8 | 9 | 22 | 23 => w * h * 2,
         10 | 11 => w * h * 4,
         14 => blocks * 8,
         15 | 16 => blocks * 16,
+        19 => w * h * 16,
+        20 => w * h * 12,
+        21 => w * h * 6,
         _ => return None,
     })
 }
@@ -142,6 +150,39 @@ fn rgb565(v: u16) -> [u8; 3] {
     [(r * 255 / 31) as u8, (g * 255 / 63) as u8, (b * 255 / 31) as u8]
 }
 
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = ((bits >> 15) & 1) as u32;
+    let exp = ((bits >> 10) & 0x1F) as u32;
+    let frac = (bits & 0x03FF) as u32;
+    let f_bits = if exp == 0 {
+        if frac == 0 {
+            sign << 31
+        } else {
+            let mut e = 127 - 14u32;
+            let mut m = frac;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            (sign << 31) | (e << 23) | ((m & 0x03FF) << 13)
+        }
+    } else if exp == 31 {
+        (sign << 31) | (0xFF << 23) | (frac << 13)
+    } else {
+        (sign << 31) | ((exp + (127 - 15)) << 23) | (frac << 13)
+    };
+    f32::from_bits(f_bits)
+}
+
+fn hdr_to_u8(v: f32) -> u8 {
+    if !v.is_finite() || v <= 0.0 {
+        return 0;
+    }
+    let mapped = v / (1.0 + v.max(0.0));
+    let srgb = if v <= 1.0 { v } else { mapped };
+    (srgb * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
 /// Decode one level to RGBA8.
 fn decode_level(format: u16, w: u32, h: u32, data: &[u8]) -> Result<Vec<u8>, Error> {
     let n = (w * h) as usize;
@@ -183,6 +224,32 @@ fn decode_level(format: u16, w: u32, h: u32, data: &[u8]) -> Result<Vec<u8>, Err
             let z = (1.0 - u * u - v * v).max(0.0).sqrt();
             let b = |x: f32| ((x * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
             px(&mut rgba, i, [b(u), b(v), b(z), 255])
+        }),
+        17 => {
+            let palette = crate::h1::bitmap::p8_bump_palette();
+            (0..n).for_each(|i| px(&mut rgba, i, palette[data[i] as usize]));
+        }
+        19 => (0..n).for_each(|i| {
+            let o = i * 16;
+            let r = f32::from_le_bytes(data[o..o + 4].try_into().unwrap());
+            let g = f32::from_le_bytes(data[o + 4..o + 8].try_into().unwrap());
+            let b = f32::from_le_bytes(data[o + 8..o + 12].try_into().unwrap());
+            let a = f32::from_le_bytes(data[o + 12..o + 16].try_into().unwrap());
+            px(&mut rgba, i, [hdr_to_u8(r), hdr_to_u8(g), hdr_to_u8(b), (a.clamp(0.0, 1.0) * 255.0).round() as u8]);
+        }),
+        20 => (0..n).for_each(|i| {
+            let o = i * 12;
+            let r = f32::from_le_bytes(data[o..o + 4].try_into().unwrap());
+            let g = f32::from_le_bytes(data[o + 4..o + 8].try_into().unwrap());
+            let b = f32::from_le_bytes(data[o + 8..o + 12].try_into().unwrap());
+            px(&mut rgba, i, [hdr_to_u8(r), hdr_to_u8(g), hdr_to_u8(b), 255]);
+        }),
+        21 => (0..n).for_each(|i| {
+            let o = i * 6;
+            let r = f16_to_f32(u16::from_le_bytes([data[o], data[o + 1]]));
+            let g = f16_to_f32(u16::from_le_bytes([data[o + 2], data[o + 3]]));
+            let b = f16_to_f32(u16::from_le_bytes([data[o + 4], data[o + 5]]));
+            px(&mut rgba, i, [hdr_to_u8(r), hdr_to_u8(g), hdr_to_u8(b), 255]);
         }),
         14 | 15 | 16 => {
             // Decode on whole blocks, then crop to the level.
@@ -320,5 +387,29 @@ mod tests {
     fn a_chain_runs_to_one_pixel() {
         let total: usize = (0..10).map(|k| level_bytes(10, (512u32 >> k).max(1), (256u32 >> k).max(1)).unwrap()).sum();
         assert_eq!(total, 699_052);
+    }
+
+    #[test]
+    fn p8_bump_and_hdr_float_formats_decode() {
+        for fmt in [17u16, 19, 20, 21] {
+            assert!(is_supported_format(fmt), "format {fmt} should be supported");
+        }
+        assert_eq!(decode_level(17, 1, 1, &[124]).unwrap(), vec![128, 128, 255, 255]);
+        let mut fp32_rgba = Vec::new();
+        for v in [1.0f32, 0.5, 0.0, 1.0] {
+            fp32_rgba.extend_from_slice(&v.to_le_bytes());
+        }
+        assert_eq!(decode_level(19, 1, 1, &fp32_rgba).unwrap(), vec![255, 128, 0, 255]);
+        let mut fp32_rgb = Vec::new();
+        for v in [0.0f32, 1.0, 0.5] {
+            fp32_rgb.extend_from_slice(&v.to_le_bytes());
+        }
+        assert_eq!(decode_level(20, 1, 1, &fp32_rgb).unwrap(), vec![0, 255, 128, 255]);
+        // IEEE f16: 1.0 = 0x3C00, 0.5 = 0x3800, 0.0 = 0x0000
+        let mut fp16_rgb = Vec::new();
+        for h in [0x3C00u16, 0x3800, 0x0000] {
+            fp16_rgb.extend_from_slice(&h.to_le_bytes());
+        }
+        assert_eq!(decode_level(21, 1, 1, &fp16_rgb).unwrap(), vec![255, 128, 0, 255]);
     }
 }

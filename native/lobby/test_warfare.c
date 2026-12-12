@@ -536,6 +536,18 @@ static void test_waves(void) {
     assert(warfare_wave_tier(1, 4) == 0 && warfare_wave_tier(3, 4) == 0 && warfare_wave_tier(4, 4) == 1);
     assert(warfare_wave_tier(9, 4) == 2 && warfare_wave_tier(10, 4) == 3 && warfare_wave_tier(40, 4) == 3);
     assert(warfare_wave_tier(5, 1) == 0 && warfare_wave_tier(0, 4) == 0 && warfare_wave_tier(3, 0) == 0);
+    /* Vitality: called only for a tier the map has a script for. PWR 0.1.4
+     * bakes tiers 1-3 (no wave_vitality_t0), so its first three waves skip it. */
+    unsigned pwr = 1u << 1 | 1u << 2 | 1u << 3;
+    assert(!warfare_wave_vitality_call(pwr, 0));
+    assert(warfare_wave_vitality_call(pwr, 1) && warfare_wave_vitality_call(pwr, 2) && warfare_wave_vitality_call(pwr, 3));
+    assert(!warfare_wave_vitality_call(pwr, 4) && !warfare_wave_vitality_call(pwr, WARFARE_WAVE_TIERS - 1));
+    for (int t = 0; t < WARFARE_WAVE_TIERS; t++) {
+        assert(!warfare_wave_vitality_call(0, t));       /* a map without any */
+        assert(warfare_wave_vitality_call(~0u, t));      /* a map with every one */
+        assert(warfare_wave_vitality_call(pwr, warfare_wave_tier(3 * t + 1, 4)) == (t >= 1));
+    }
+    assert(!warfare_wave_vitality_call(~0u, -1) && !warfare_wave_vitality_call(~0u, WARFARE_WAVE_TIERS));
     assert(warfare_wave_size(0, 16) == 16 && warfare_wave_size(WARFARE_WAVE_CAP - 2, 16) == 2);
     assert(warfare_wave_size(WARFARE_WAVE_CAP, 4) == 0 && warfare_wave_size(WARFARE_WAVE_CAP + 8, 4) == 0 && warfare_wave_size(0, 0) == 0);
     /* A piloted Spirit is home within 40 m in plan of where it came in, at any height. */
@@ -616,12 +628,34 @@ static void test_waiting(void) {
     assert(p.stage == WF_GROUND && (o.flags & WF_UNSHIELD) && (o.flags & WF_RAISE_WEAPON));
     s.position[0] -= 2.5f; warfare_step(&p, &s, 2, &away, dt, 0, &o);
     assert(p.stage == WF_GROUND && !(o.flags & WF_SHIELD));
-    /* A vehicle ends it. */
+    /* Walked off but still at home: no Pelican takes this life, this wave or
+     * a later one (#492: players who moved were boarded anyway). */
+    warfare_sortie due; warfare_reinforcement_sortie(50, 60, 30, &due);
+    for (int n = 0; n < 120; n++) {
+        warfare_step(&p, &s, 2, &due, dt, 0, &o);
+        assert(p.stage == WF_GROUND && !(o.flags & WF_BOARD));
+    }
+    warfare_reinforcement_sortie(95, 60, 30, &due); /* parked for wave 2 */
+    for (int n = 0; n < 120; n++) {
+        warfare_step(&p, &s, 2, &due, dt, 0, &o);
+        assert(p.stage == WF_GROUND && !(o.flags & WF_BOARD));
+    }
+    /* The next life is boarded again. */
+    s.unit = 90; warfare_step(&p, &s, 2, &due, dt, 0, &o);
+    assert(p.stage == WF_BOARDING && (o.flags & WF_BOARD) && !p.declined);
+    /* A vehicle ends it, and back on foot at home the Pelican still leaves it. */
     waiting_spawn(&p, &s, 82);
     warfare_step(&p, &s, 2, &away, dt, 0, &o); assert(p.stage == WF_WAITING);
     s.parent = 99; warfare_step(&p, &s, 2, &away, dt, 0, &o);
-    assert(p.stage == WF_GROUND && (o.flags & WF_UNSHIELD));
-    /* So does the cap, if the Pelican never comes. */
+    assert(p.stage == WF_GROUND && (o.flags & WF_UNSHIELD) && p.declined);
+    s.parent = WARFARE_NONE;
+    warfare_reinforcement_sortie(50, 60, 30, &due);
+    for (int n = 0; n < 60; n++) {
+        warfare_step(&p, &s, 2, &due, dt, 0, &o);
+        assert(p.stage == WF_GROUND && !(o.flags & WF_BOARD));
+    }
+    /* So does the cap, if the Pelican never comes; but nobody chose to leave,
+     * so when it does park it boards the body that stood there. */
     waiting_spawn(&p, &s, 83);
     warfare_step(&p, &s, 2, &away, dt, 0, &o);
     int ended = 0;
@@ -629,7 +663,9 @@ static void test_waiting(void) {
         warfare_step(&p, &s, 2, &away, dt, 0, &o);
         if (o.flags & WF_UNSHIELD) ended = 1;
     }
-    assert(ended && p.stage == WF_GROUND);
+    assert(ended && p.stage == WF_GROUND && !p.declined);
+    warfare_step(&p, &s, 2, &due, dt, 0, &o);
+    assert(p.stage == WF_BOARDING && (o.flags & WF_BOARD));
     /* The match ending, or a new warmup. */
     waiting_spawn(&p, &s, 84);
     warfare_step(&p, &s, 2, &away, dt, 0, &o); assert(p.stage == WF_WAITING);
@@ -648,7 +684,8 @@ static void test_waiting(void) {
     warfare_step(&p, &s, 2, &none, dt, 0, &o); assert(p.stage == WF_GROUND && !(o.flags & WF_SHIELD));
     waiting_spawn(&p, &s, 88); s.support_world = 0;
     warfare_step(&p, &s, 2, &away, dt, 0, &o); assert(p.stage == WF_WAITING && (o.flags & WF_SHIELD));
-    printf("waiting: shield on a fresh home spawn, off by boarding, walking, vehicle, cap, match end, warmup, client seat\n");
+    printf("waiting: shield on a fresh home spawn, off by boarding, walking, vehicle, cap, match end, warmup, client seat; "
+           "walking or driving off declines every later Pelican, the cap does not\n");
 }
 
 /* The host never sees a joiner's parachute pull (only the cabin jump is
@@ -847,7 +884,47 @@ static void test_hold(void) {
            "locals never are\n", "the second after the canopy");
 }
 
+/* Warmup spreads players over the neutral base: one spot per player slot,
+ * found in the scenario by position, never part of the map guard. */
+static void test_warmup_spots(void) {
+    assert(WARFARE_WARMUP_SPOTS == WARFARE_PLAYERS); /* PWR bakes one per player */
+    unsigned all = 0;
+    for (int spot = 0; spot < WARFARE_WARMUP_SPOTS; spot++) {
+        assert(warfare_warmup_flag(warfare_warmup_spots[spot]) == 1u << spot);
+        assert(warfare_layout_flag(warfare_warmup_spots[spot]) == 0); /* not a guarded marker */
+        float stale[3]; memcpy(stale, warfare_warmup_spots[spot], sizeof stale); stale[2] += 0.1f;
+        assert(warfare_warmup_flag(stale) == 0);
+        for (int other = 0; other < spot; other++) {
+            float dx = warfare_warmup_spots[spot][0] - warfare_warmup_spots[other][0];
+            float dy = warfare_warmup_spots[spot][1] - warfare_warmup_spots[other][1];
+            assert(dx * dx + dy * dy >= 4.0f); /* two bipeds never share a spot */
+        }
+        all |= warfare_warmup_flag(warfare_warmup_spots[spot]);
+    }
+    for (int marker = 0; marker < WARFARE_LAYOUT_MARKERS; marker++)
+        assert(warfare_warmup_flag(warfare_layout_markers[marker]) == 0);
+    assert(warfare_warmup_spot_count(all) == WARFARE_WARMUP_SPOTS);
+    /* A map baked before the spots: none found, everyone on pwr_warmup. */
+    assert(warfare_warmup_spot_count(0) == 0);
+    for (int slot = 0; slot < WARFARE_PLAYERS; slot++) assert(warfare_warmup_spot(slot, 0) == -1);
+    /* A gap ends the run: pwr_warmup_7 is not used without pwr_warmup_6. */
+    assert(warfare_warmup_spot_count(0x1fu | 1u << 6) == 5);
+    assert(warfare_warmup_spot(7, 5) == 2);
+    /* Every slot its own spot when the map has them all. */
+    unsigned used = 0;
+    for (int slot = 0; slot < WARFARE_PLAYERS; slot++) {
+        int spot = warfare_warmup_spot(slot, WARFARE_WARMUP_SPOTS);
+        assert(spot >= 0 && spot < WARFARE_WARMUP_SPOTS && !(used & 1u << spot));
+        used |= 1u << spot;
+    }
+    assert(warfare_warmup_spot(-1, WARFARE_WARMUP_SPOTS) == -1);
+    assert(warfare_warmup_spot(WARFARE_PLAYERS, WARFARE_WARMUP_SPOTS) == -1);
+    printf("warmup: %d spots, one per slot, old map falls back to pwr_warmup, outside the guard\n",
+           WARFARE_WARMUP_SPOTS);
+}
+
 int main(void) {
+    test_warmup_spots();
     test_paths();
     test_waiting();
     test_remote_landing();

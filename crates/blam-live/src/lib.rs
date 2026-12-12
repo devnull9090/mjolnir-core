@@ -61,6 +61,7 @@ mod sys;
 
 pub mod cache;
 pub mod gamestate;
+pub mod mcc;
 pub mod names;
 pub mod package_id;
 pub mod objects;

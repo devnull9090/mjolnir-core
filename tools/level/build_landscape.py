@@ -372,11 +372,185 @@ MAP_LOOKS = {
                 "inland": [0, 0, 0, 1.0], "dirt_tint": [0.92, 0.84, 0.64, 1.0]},
         "cliff": {"mix": [0.6, 1.6, 0.9, 1.0], "look": [2.2, 0.5, 0.3, 1.5], "tint": [0.85, 0.78, 0.7, 1.0]},
     },
+    # Valhalla / Riverworld alpine valley (LRV): meadow grass, packed dirt tracks,
+    # alpine snow/grass transitions from 4-layer splat, and granite cliffs without
+    # tropical beach sand or ocean wetness.
+    "LRV": {
+        "pbr": {"grass_tint": [0.92, 1.02, 0.86, 1.0],
+                "sand_tint": [0.76, 0.74, 0.68, 1.0],
+                "dirt_tint": [0.74, 0.70, 0.62, 1.0],
+                "mix": [0.25, 0.72, 0.45, 0.25],
+                "look": [1.35, 1.15, 0.2, 0.25],
+                "tiles": [260, 450, 260, 1000],
+                "slope": [0.92, 0.8, 0.85, 0.15],
+                "macro": [0.20, 4000, 18000, 10],
+                "inland": [0, 100, 0, 0.25],
+                "sea": [0, 0],
+                "wet": [0.0, 0.8, 0, 0],
+                "dirt": [0.60, 0.20, 2200, 0.18],
+                "surfaces": {
+                    "RockD": "Rock_Jagged_udemcebew/T_Rock_Jagged_udemcebew_NSVT_D",
+                    "RockN": "Rock_Jagged_udemcebew/T_Rock_Jagged_udemcebew_NSVT_N",
+                    "RipD": "Windswept_Snow_uephfgudy/T_Windswept_Snow_NSVT_D",
+                    "RipN": "Windswept_Snow_uephfgudy/T_Windswept_Snow_NSVT_N",
+                    "RipO": "Windswept_Snow_uephfgudy/T_Windswept_Snow_uephfgudy_NSVT_ORHG",
+                    "SandD": "Trampled_Forest_Path_ub4jdihkw/T_Trampled_Forest_Path_ub4jdihkw_NSVT_D",
+                    "SandN": "Trampled_Forest_Path_ub4jdihkw/T_Trampled_Forest_Path_ub4jdihkw_NSVT_N",
+                    "SandO": "Trampled_Forest_Path_ub4jdihkw/T_Trampled_Forest_Path_ub4jdihkw_NSVT_ORHG",
+                    "SandBD": "Ground_Gravel_uconcitg/T_Ground_Gravel_uconcitg_sbs_NSVT_D",
+                    "SandBN": "Ground_Gravel_uconcitg/T_Ground_Gravel_uconcitg_sbs_NSVT_N",
+                    "GrassD": "Wild_Grass_and_Weeds_rm5krfp0/T_Wild_Grass_NSVT_D_A30",
+                    "GrassN": "Wild_Grass_and_Weeds_rm5krfp0/T_Wild_Grass_and_Weeds_rm5krfp0_NSVT_N",
+                    "GrassO": "Wild_Grass_and_Weeds_rm5krfp0/T_Wild_Grass_NSVT_ORHG",
+                    "MidD": "Stones_on_Soil_rmsijrp0/T_Soil_Stone_NSVT_A30_D",
+                    "MidN": "Stones_on_Soil_rmsijrp0/T_Soil_Stone_NSVT_N",
+                    "MidO": "Stones_on_Soil_rmsijrp0/T_Soil_Stone_NSVT_ORHG"}},
+        "cliff": {"tint": [0.80, 0.82, 0.84, 1.0],
+                  "fill": [0.86, 0.92, 0.98, 0.25],
+                  "mix": [0.6, 1.3, 1.0, 1.0],
+                  "look": [1.6, 0.3, 0.2, 1.15]},
+    },
 }
 
 
 def load_image(path):
     return np.asarray(Image.open(path).convert("RGBA"), dtype=np.float32)
+
+
+DETAIL_GAIN = 4.594794
+_TERRAIN_GRASS_TOKENS = ("grass", "meadow", "moss", "turf", "clover", "fern", "lawn", "foliage")
+_TERRAIN_NONGRA_TOKENS = ("sand", "dirt", "mud", "rock", "cliff", "stone", "gravel", "snow", "ice", "road", "path", "soil")
+
+
+def _resolve_tex_file(ref, files, base_dir=None):
+    if not ref:
+        return None
+    s = str(ref)
+    leaf = s.rsplit(".", 1)[-1]
+    if leaf in files:
+        return files[leaf]
+    if s in files:
+        return files[s]
+    if os.path.isfile(s):
+        return s
+    if base_dir:
+        for cand in (os.path.join(base_dir, s), os.path.join(base_dir, "textures", s)):
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
+def _layer_grass_hint(base_ref, detail_ref):
+    blob = f"{base_ref or ''} {detail_ref or ''}".lower()
+    has_grass = any(tok in blob for tok in _TERRAIN_GRASS_TOKENS)
+    has_non_grass = any(tok in blob for tok in _TERRAIN_NONGRA_TOKENS)
+    if has_grass and not has_non_grass:
+        return 1.0
+    if has_non_grass and not has_grass:
+        return 0.0
+    return None
+
+
+def extract_terrain_config(slot, files, gltf_mat=None, base_dir=None):
+    """Extract 4-layer splat compositing parameters from a `M_CE_EnvironmentTerrain`
+    slot (or `terrain_layers` in glTF material extras), or `None` for plain/1-layer slots."""
+    mat = (slot or {}).get("material") or {}
+    parent = str(mat.get("parent") or "").rsplit(".", 1)[-1]
+    tex = mat.get("textures") or {}
+    sc = mat.get("scalars") or {}
+    vec = mat.get("vectors") or {}
+    extras = (gltf_mat or {}).get("extras") or {}
+    halo = extras.get("halo") if isinstance(extras, dict) else {}
+    t_layers = (halo.get("terrain_layers") if isinstance(halo, dict) else None) or (
+        extras.get("terrain_layers") if isinstance(extras, dict) else None
+    ) or (gltf_mat or {}).get("terrain_layers")
+
+    is_terrain = (
+        parent == "M_CE_EnvironmentTerrain"
+        or "TerrainOn" in vec
+        or any(f"Layer{i}" in tex for i in range(4))
+        or bool(t_layers)
+    )
+    if not is_terrain:
+        return None
+
+    t_list = list(t_layers or [])
+    raw_on = vec.get("TerrainOn")
+    on = []
+    layers = []
+    for i in range(4):
+        tl = t_list[i] if i < len(t_list) and isinstance(t_list[i], dict) else {}
+        l_ref = tex.get(f"Layer{i}") or tl.get("base") or tl.get("base_map")
+        d_ref = tex.get(f"Detail{i}") or tl.get("detail") or tl.get("detail_map")
+        l_file = _resolve_tex_file(l_ref, files, base_dir)
+        d_file = _resolve_tex_file(d_ref, files, base_dir)
+        l_active = float(raw_on[i]) if raw_on and i < len(raw_on) else (
+            1.0 if (l_file or d_file or tl.get("on", False)) else 0.0
+        )
+        on.append(l_active)
+        l_su = float(sc.get(f"Layer{i}Scale") or tl.get("base_scale") or 1.0)
+        l_asp = float(sc.get(f"Layer{i}Aspect") or tl.get("base_aspect") or 1.0)
+        d_su = float(sc.get(f"Detail{i}Scale") or tl.get("detail_scale") or 1.0)
+        d_asp = float(sc.get(f"Detail{i}Aspect") or tl.get("detail_aspect") or 1.0)
+        layers.append({
+            "base_file": l_file,
+            "base_scale": (l_su, l_su * l_asp),
+            "detail_file": d_file,
+            "detail_scale": (d_su, d_su * d_asp),
+            "grass_hint": _layer_grass_hint(l_ref, d_ref),
+        })
+    tint = [float(v) for v in (vec.get("TerrainTint") or [1.0, 1.0, 1.0])[:3]]
+    return {"on": tuple(on), "tint": tuple(tint), "layers": tuple(layers)}
+
+
+def composite_terrain_base(splat_rgba, uv0, terrain_cfg, image_loader):
+    """Blend up to 4 terrain layers (`Layer0..3` + `Detail0..3`) using normalized
+    RGBA splat weights (`R=L0, G=L1, B=L2, A=L3`, matching `TERRAIN_CODE`), and
+    emit a grass coverage mask in output alpha (`0` = grass, `255` = non-grass
+    for `M_CE_LandscapePBR`)."""
+    n_px = len(splat_rgba)
+    if n_px == 0:
+        return np.zeros((0, 4), dtype=np.float32)
+    on = np.asarray(terrain_cfg["on"], dtype=np.float32)
+    w = (splat_rgba.astype(np.float32) / 255.0) * on[None, :]
+    s = w.sum(axis=1, keepdims=True)
+    on_norm = on / max(float(on.sum()), 1.0)
+    w = np.where(s > 1e-4, w / np.maximum(s, 1e-4), on_norm[None, :])
+
+    c_lin = np.zeros((n_px, 3), dtype=np.float32)
+    grass_cov = np.zeros(n_px, dtype=np.float32)
+    for i, layer in enumerate(terrain_cfg["layers"]):
+        if on[i] <= 0.5:
+            continue
+        wi = w[:, i:i + 1]
+        if layer["base_file"]:
+            b_img = image_loader(layer["base_file"])
+            b_uv = uv0 * np.array([layer["base_scale"][0], layer["base_scale"][1]], dtype=np.float64)
+            b_srgb = np.clip(sample(b_img, b_uv)[:, :3] / 255.0, 0.0, 1.0)
+            b_lin = np.power(b_srgb, 2.2)
+        else:
+            b_srgb = np.ones((n_px, 3), dtype=np.float32)
+            b_lin = b_srgb
+        if layer["detail_file"]:
+            d_img = image_loader(layer["detail_file"])
+            d_uv = uv0 * np.array([layer["detail_scale"][0], layer["detail_scale"][1]], dtype=np.float64)
+            d_srgb = np.clip(sample(d_img, d_uv)[:, :3] / 255.0, 0.0, 1.0)
+            d_lin = np.power(d_srgb, 2.2) * DETAIL_GAIN
+        else:
+            d_lin = np.ones((n_px, 3), dtype=np.float32)
+        c_lin += wi * b_lin * d_lin
+
+        gh = layer["grass_hint"]
+        if gh is not None:
+            grass_cov += w[:, i] * float(gh)
+        else:
+            green_dom = np.clip((b_srgb[:, 1] - np.maximum(b_srgb[:, 0], b_srgb[:, 2])) / 0.12, 0.0, 1.0)
+            grass_cov += w[:, i] * green_dom
+
+    tint = np.asarray(terrain_cfg["tint"], dtype=np.float32)
+    rgb_srgb = np.power(np.clip(c_lin * tint[None, :], 0.0, 1.0), 1.0 / 2.2) * 255.0
+    alpha = (1.0 - np.clip(grass_cov, 0.0, 1.0)) * 255.0
+    return np.concatenate([rgb_srgb, alpha[:, None]], axis=1).astype(np.float32)
 
 
 def sample(img, uv):
@@ -725,6 +899,8 @@ def main():
     ap.add_argument("--offset", default="0,0,0", help="the terrain mesh's offset (cm)")
     ap.add_argument("--name", default="LTS",
                     help="the landscape's name, one a map (build_ce_landscape.py MJ_LANDSCAPE_NAME): its bakes' folder")
+    ap.add_argument("--look", default="",
+                    help="optional MAP_LOOKS preset name (e.g. LBG, LIF, LSW, LTT) when the landscape codename differs")
     a = ap.parse_args()
     global FOLDER
     FOLDER = f"/Game/MJOLNIR/Landscape/{a.name}"
@@ -770,23 +946,38 @@ def main():
     # Every ground triangle with its base UVs and its lightmap page's UVs.
     tris, uv0s, uv1s, pages, blended, firsts = [], [], [], [], [], []
     page_files = []
+    page_terrain = []
+    gltf_dir = os.path.dirname(os.path.abspath(a.gltf))
     for mesh in doc["meshes"]:
         for prim in mesh["primitives"]:
-            slot = slots.get(doc["materials"][prim["material"]]["name"].lower())
+            gltf_mat = doc["materials"][prim["material"]]
+            slot = slots.get(gltf_mat["name"].lower())
             if not slot:
                 continue
             tex = slot["material"]["textures"]
             leaf = lambda k: files[tex[k].rsplit(".", 1)[-1]] if k in tex else None
+            terrain_cfg = extract_terrain_config(slot, files, gltf_mat=gltf_mat, base_dir=gltf_dir)
+            is_blended = (slot["material"].get("scalars") or {}).get("Type", 0) > 0.5 or terrain_cfg is not None
             # The last element: this slot's alpha is grass where CE's is sand.
             primary = str(tex.get("Primary", "")).lower()
-            flipped = bool(grass_primary) and any(g in primary for g in grass_primary)                 and (slot["material"].get("scalars") or {}).get("Type", 0) > 0.5
-            key = tuple(leaf(k) for k in BAKED) + (flipped,)
+            flipped = bool(grass_primary) and any(g in primary for g in grass_primary) \
+                and (slot["material"].get("scalars") or {}).get("Type", 0) > 0.5
+            terrain_sig = (
+                (terrain_cfg["on"], terrain_cfg["tint"], tuple(
+                    (l["base_file"], l["base_scale"], l["detail_file"], l["detail_scale"], l["grass_hint"])
+                    for l in terrain_cfg["layers"]
+                ))
+                if terrain_cfg is not None else None
+            )
+            key = tuple(leaf(k) for k in BAKED) + (flipped, terrain_sig)
             if key not in page_files:
                 page_files.append(key)
+                page_terrain.append(terrain_cfg)
             pos = read_accessor(doc, data, prim["attributes"]["POSITION"]).astype(np.float64)
             pos = np.stack([pos[:, 0] * 100.0, pos[:, 2] * 100.0, pos[:, 1] * 100.0], 1) + off
             uv0 = read_accessor(doc, data, prim["attributes"]["TEXCOORD_0"]).astype(np.float64)
-            uv1 = read_accessor(doc, data, prim["attributes"]["TEXCOORD_1"]).astype(np.float64)
+            uv1 = (read_accessor(doc, data, prim["attributes"]["TEXCOORD_1"]).astype(np.float64)
+                   if "TEXCOORD_1" in prim["attributes"] else uv0)
             idx = read_accessor(doc, data, prim["indices"]).reshape(-1, 3)
             tris.append(pos[idx])
             uv0s.append(uv0[idx])
@@ -794,7 +985,7 @@ def main():
             pages.append(np.full(len(idx), page_files.index(key)))
             # A blended shader picks sand or grass by its base alpha; any other
             # ground (Death Island's sea floor) is plain sand.
-            blended.append(np.full(len(idx), 1.0 if (slot["material"].get("scalars") or {}).get("Type", 0) > 0.5 else 0.0))
+            blended.append(np.full(len(idx), 1.0 if is_blended else 0.0))
             firsts.append(np.full(len(idx), any(x in slot["pattern"] for x in square)))
     tris, uv0s, uv1s, pages, blended, firsts = map(np.concatenate, (tris, uv0s, uv1s, pages, blended, firsts))
     if a.min_z is not None:
@@ -981,21 +1172,31 @@ def main():
     pg = np.round(pg[..., 0]).astype(int)
     images = {}
     written = {}
+    def cached_image(path):
+        if path not in images:
+            images[path] = load_image(path)
+        return images[path]
+
     for k, name in enumerate(BAKED):
         out = np.zeros((n, n, 4), np.float32)
         for pi, key in enumerate(page_files):
             f = key[k]
             if not f:
                 continue
-            if f not in images:
-                images[f] = load_image(f)
+            img = cached_image(f)
             sel = on & (pg == pi)
             if sel.any():
-                out[sel] = sample(images[f], (uv0g if name == "Base" else uv1g)[sel])
-                if name == "Base" and key[-1]:
-                    flip = out[sel]
-                    flip[:, 3] = 255.0 - flip[:, 3]
-                    out[sel] = flip
+                uv_sel = (uv0g if name == "Base" else uv1g)[sel]
+                t_cfg = page_terrain[pi] if name == "Base" else None
+                if t_cfg is not None:
+                    splat = sample(img, uv_sel)
+                    out[sel] = composite_terrain_base(splat, uv_sel, t_cfg, cached_image)
+                else:
+                    out[sel] = sample(img, uv_sel)
+                    if name == "Base" and key[4]:
+                        flip = out[sel]
+                        flip[:, 3] = 255.0 - flip[:, 3]
+                        out[sel] = flip
         if name == "Base" and not a.real_base:
             # Plain sand: alpha 1 (sand), and a grey that tints nothing
             # (M_CE_LandscapePBR's CE colour is relative to 0.25 linear).
@@ -1164,7 +1365,8 @@ def main():
                                            if any(x in mt.get("name", "").lower() for x in cliff_shaders)
                                            and "__lmobj" not in mt.get("name", "").lower())
     # The map's own look over the defaults (tuned on Death Island's dusk).
-    for section, fields in MAP_LOOKS.get(a.name, {}).items():
+    look_key = a.look.strip().upper() if a.look else a.name
+    for section, fields in MAP_LOOKS.get(look_key, {}).items():
         doc_out[section].update(fields)
     if a.geology:
         from alpine_geology import apply_to_bake

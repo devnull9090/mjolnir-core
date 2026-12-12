@@ -43,6 +43,7 @@ local Rows = dofile(MOD_DIR .. "\\Scripts\\feed.lua")
 local Anim = dofile(MOD_DIR .. "\\Scripts\\anim.lua")
 local Icons = dofile(MOD_DIR .. "\\Scripts\\hudicons.lua")
 local Relay = dofile(MOD_DIR .. "\\Scripts\\relay.lua")
+local Leave = dofile(MOD_DIR .. "\\Scripts\\leave.lua")
 local Hitches = dofile(MOD_DIR .. "\\Scripts\\hitches.lua")
 local Bench = dofile(MOD_DIR .. "\\Scripts\\bench.lua")
 local Chat = dofile(MOD_DIR .. "\\Scripts\\chat.lua")
@@ -79,6 +80,8 @@ local PlayerRoster = Roster.new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. 
 local MedalBook = Medals.new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
     package and package.loadlib, Log)
 Relay.isMedal = MedalBook.known
+local SoftKillBanner = dofile(MOD_DIR .. "\\Scripts\\soft_kill.lua").new((MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR) .. "\\MJOLNIRLobby\\native\\mjolnir_lobby.dll",
+    package and package.loadlib, Log)
 
 --- The match log must never break the HUD: a failure in it is logged, and
 --- the feed, the board and the end of the match go on.
@@ -282,6 +285,37 @@ local function now()
     return os.clock()
 end
 
+--- Where a slow tick's time went. `Steps.mark(name)` ends the step `name`
+--- and starts the next. A tick over 50 ms lists its steps of 2 ms or more in
+--- its "slow:" line: a host's first match tick held the game thread 1054 ms
+--- (2026-12-02) and the line could not say why. It costs about 30 os.clock
+--- calls a tick, at ten ticks a second. The names are constants and the
+--- arrays are reused, so a tick makes no garbage.
+local Steps = { names = {}, times = {}, n = 0, at = 0 }
+
+function Steps.reset()
+    Steps.n, Steps.at = 0, os.clock()
+end
+
+function Steps.mark(name)
+    local t = os.clock()
+    Steps.n = Steps.n + 1
+    Steps.names[Steps.n], Steps.times[Steps.n] = name, t - Steps.at
+    Steps.at = t
+end
+
+--- The steps of 2 ms or more, longest first: "feed widget 30 ms, chat 28 ms".
+function Steps.summary()
+    local order = {}
+    for i = 1, Steps.n do
+        if Steps.times[i] >= 0.002 then order[#order + 1] = i end
+    end
+    table.sort(order, function(a, b) return Steps.times[a] > Steps.times[b] end)
+    local parts = {}
+    for _, i in ipairs(order) do parts[#parts + 1] = string.format("%s %.0f ms", Steps.names[i], Steps.times[i] * 1000) end
+    return #parts > 0 and table.concat(parts, ", ") or "no step over 2 ms"
+end
+
 local function refreshLocalPlayer()
     local ok, index = pcall(function()
         return playerController().PlayerState.BlamPlayerStateComponent.BlamAbsolutePlayerIndex
@@ -316,25 +350,67 @@ local function loadClass(path)
     return nil
 end
 
--- One widget made a HUD tick. A join's first tick made the kill feed, the
--- scoreboard and the chat at once, ~45 ms of a 60 ms tick on PC 3
--- (2026-11-25). Every caller asks again on a later tick when it gets nil.
-local WidgetBudget = { tick = 0, spent = -1 }
+-- One costly one-time setup step a HUD tick: making a widget, hooking the
+-- incident event (~18 ms), arming the name tag watch (~20 ms). A join's
+-- first tick made the kill feed, the scoreboard and the chat at once, ~45 ms
+-- of a 60 ms tick on PC 3 (2026-11-25), and a host's first match tick still
+-- held 67 ms with the hook and the watch in it (2026-12-02). Every caller
+-- tries again on a later tick when `take` says no.
+local SetupBudget = { tick = 0, spent = -1 }
+
+function SetupBudget.take()
+    if SetupBudget.spent == SetupBudget.tick then return false end
+    SetupBudget.spent = SetupBudget.tick
+    return true
+end
 
 local function createWidget(path, zOrder)
-    if WidgetBudget.spent == WidgetBudget.tick then return nil end
-    WidgetBudget.spent = WidgetBudget.tick
+    if not SetupBudget.take() then return nil end
+    Steps.mark("before a widget")
     local cls = loadClass(path)
+    Steps.mark("widget class")
     local pc = playerController()
     if not cls or not pc then return nil end
     local ok, w = pcall(function()
         local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
         local created = wbl:Create(pc, cls, pc)
+        Steps.mark("widget create")
         created:AddToViewport(zOrder)
+        Steps.mark("widget to viewport")
         return created
     end)
     if ok and w and w:IsValid() then return w end
     return nil
+end
+
+--- Our widget classes, loaded (and kept: class_lifetime.lua) in the main
+--- menu, one a poll, once a session. The kill feed's class, loaded first as
+--- a host's match started, held the game thread 977 ms (2026-12-02): a
+--- blocking load waits out the map's own loads in flight. In the menu, with
+--- nothing loading, it took 3 ms. The menu gets PRELOAD_SETTLE seconds for its
+--- own loads first. A class not loaded here loads with its widget, as before.
+local PRELOAD = { "WBP_MJOLNIRKillFeed", "WBP_MJOLNIRScoreboard", "WBP_MJOLNIRChat", "WBP_MJOLNIRWarfareZones",
+    "WBP_MJOLNIRTacticalMap" }
+local PRELOAD_SETTLE = 5
+local Preload = { done = 0, loaded = 0, menuSince = nil }
+
+local function preloadClasses(code)
+    if Preload.done >= #PRELOAD then return end
+    if code ~= "FRONTEND" then
+        Preload.menuSince = nil
+        return
+    end
+    Preload.menuSince = Preload.menuSince or now()
+    if now() - Preload.menuSince < PRELOAD_SETTLE then return end
+    Preload.done = Preload.done + 1
+    local name = PRELOAD[Preload.done]
+    local started = os.clock()
+    if loadClass(UI_ROOT .. name .. "." .. name .. "_C") then Preload.loaded = Preload.loaded + 1 end
+    Preload.took = (Preload.took or 0) + (os.clock() - started)
+    if Preload.done == #PRELOAD then
+        Log(string.format("widget classes loaded in the menu: %d of %d, %.0f ms", Preload.loaded, #PRELOAD,
+            Preload.took * 1000))
+    end
 end
 
 local function setText(block, text)
@@ -600,9 +676,13 @@ local function feedPush(entry)
 end
 
 --- A line about one player: a glyph, the name, and what happened.
+local function lineFor(index, glyph, glyphColor, words, wordsColor)
+    return { glyph = glyph, glyphColor = glyphColor, lead = short(nameOf(index)), leadColor = nameColor(index),
+        leadAvatar = avatarOf(index), tail = words, tailColor = wordsColor or FEED.words, accent = glyphColor, you = index == LOCAL_PLAYER }
+end
+
 local function eventLine(index, glyph, glyphColor, words, wordsColor)
-    feedPush({ glyph = glyph, glyphColor = glyphColor, lead = short(nameOf(index)), leadColor = nameColor(index),
-        leadAvatar = avatarOf(index), tail = words, tailColor = wordsColor or FEED.words, accent = glyphColor, you = index == LOCAL_PLAYER })
+    feedPush(lineFor(index, glyph, glyphColor, words, wordsColor))
 end
 
 local function score(p)
@@ -897,9 +977,48 @@ local function botScoreReached()
 end
 HANDLERS.game_over = function() finishMatch("game over") end
 
+--- Why players left (Scripts/leave.lua): this match's record.
+local function leaveState()
+    Match.leave = Match.leave or Leave.new()
+    return Match.leave
+end
+
+--- The held "left" lines whose reason is known, or whose wait is over. The
+--- host tells its clients each reason it settles.
+local function announceLeaves()
+    for _, d in ipairs(Leave.due(leaveState(), now())) do
+        local kicked = Leave.KICKS[d.why]
+        local line = d.line
+        line.glyph = kicked and "Kicked" or "Left"
+        line.glyphColor = kicked and FEED.kicked or FEED.words
+        line.accent = line.glyphColor
+        line.tail = Leave.words(d.why)
+        feedPush(line)
+        if not d.host then
+            Log(string.format("leave: seat %d %s", d.index, d.why and (d.why .. ", the host says") or "left (no word from the host)"))
+        else
+            Log(string.format("leave: seat %d %s", d.index, d.why or "left (its HUD does not say why)"))
+            if d.why then
+                local msg, kind = Leave.encode(d.index, d.why), FName("MJOLNIR")
+                for _, other in ipairs(Relay.controllers()) do
+                    pcall(function() other:ClientMessage(msg, kind, 0) end)
+                end
+            end
+        end
+    end
+end
+
 HANDLERS.player_quit = function(inc)
     if type(inc.cause) ~= "number" or inc.cause < 0 then return end
-    eventLine(inc.cause, "Left", FEED.words, "left the game")
+    if Bots.isBot(inc.cause) then
+        eventLine(inc.cause, "Left", FEED.words, Leave.PLAIN)
+    else
+        -- The line waits for its reason (Scripts/leave.lua); its name and
+        -- colour are taken now.
+        Leave.quit(leaveState(), inc.cause, now(), Match.host == true, lineFor(inc.cause, "Left", FEED.words, Leave.PLAIN),
+            stats(inc.cause).name)
+        announceLeaves()
+    end
     stats(inc.cause).left = true
     stats(inc.cause).leftName = stats(inc.cause).name
     stats(inc.cause).biped = nil
@@ -925,8 +1044,11 @@ end
 --- Every incident, queued with what the handlers read. Reading the struct is
 --- all the hook does; while the match log records (the host), that includes
 --- where the cause's and the effect's objects stand at that moment.
+local nextIncidentTry = 0
 local function hookIncidents()
-    if incidentHooked then return end
+    if incidentHooked or now() < nextIncidentTry or not SetupBudget.take() then return end
+    -- A try that fails waits a second, so the rest of the setup gets its ticks.
+    nextIncidentTry = now() + 1
     incidentHooked = pcall(function()
         RegisterHook(INCIDENT_EVENT, function(_, incident)
             if #Queue >= 64 then return end
@@ -1007,9 +1129,10 @@ local function drain()
             held[#held + 1] = inc
             goto continue
         end
-        -- A host ignores the relay it sends (its own ClientMessage hook sees
-        -- it); anyone takes an incident once, from its handler or a relay
-        -- (Scripts/relay.lua).
+        -- A host never takes a relay: it only sends them, and a ClientMessage
+        -- it calls on a client's controller runs on that client, not in its
+        -- own hook. Anyone takes an incident once, from its handler or a
+        -- relay (Scripts/relay.lua).
         local skip = not Match or (inc.relayed and Match.host)
         -- A client with bots in its match hears a bot's kills and deaths
         -- from the host by seat; its own copies name the AI as -1.
@@ -1152,7 +1275,7 @@ local function relayed(text)
     if WarfareJump.heard and WarfareJump.heard(text) then return end
     local teams = Relay.decodeTeams(text)
     if teams then
-        -- The host's own hook sees what it sends: never take it there.
+        -- Only the host sends these; never take one there.
         if Match and Match.host then return end
         HeardTeams = teams
         if applyHeardTeams() then boardDirty = true end
@@ -1384,9 +1507,11 @@ local function drawBoard()
             local team = entry.team or (p and mode.teams and Scoreboard.team(p.team))
             local tint = TEAM_COLORS[team]
             local you = p and p.index == LOCAL_PLAYER
+            -- A team row says how many players it has in words: a bare
+            -- number beside the scores read as one (#495).
             local name = p and (p.display or p.name or ("Player " .. tostring(p.index + 1))) or
                 ((team == "Unassigned" and "AWAITING ASSIGNMENT" or string.upper(team) .. " TEAM") ..
-                    "  /  " .. tostring(entry.count))
+                    "  /  " .. tostring(entry.count) .. (entry.count == 1 and " PLAYER" or " PLAYERS"))
             setText(Board["Name" .. i], name)
             -- The hub avatar; a board from an older UI container has none.
             local okA, image = pcall(function() return Board["Avatar" .. i] end)
@@ -1402,8 +1527,9 @@ local function drawBoard()
             local dead = p and p.dead
             setText(Board["Marker" .. i], dead and "DEAD" or (you and "YOU" or ""))
             setText(Board["Score" .. i], p and (mode.teamOnlyScore and "-" or tostring(score(p))) or (entry.total and tostring(entry.total) or ""))
-            setText(Board["Kills" .. i], p and tostring(p.kills) or "")
-            setText(Board["Deaths" .. i], p and tostring(p.deaths) or "")
+            -- A team row: its players' totals, those who left included (#495).
+            setText(Board["Kills" .. i], p and tostring(p.kills) or (entry.kills and tostring(entry.kills) or ""))
+            setText(Board["Deaths" .. i], p and tostring(p.deaths) or (entry.deaths and tostring(entry.deaths) or ""))
             local color = you and ROW_YOU or ((i % 2 == 0) and ROW_EVEN or ROW_ODD)
             if tint then color = { R = tint.R, G = tint.G, B = tint.B, A = entry.team and 0.24 or (you and 0.20 or 0.06) } end
             pcall(function()
@@ -1442,11 +1568,67 @@ local function isHostWorld(pc)
     return ok and yes == true
 end
 
+--- On the host: the seat whose controller `pc` is, once it is settled (the
+--- seat recorded under that index has the controller's name: a player
+--- joining a match under way reads index 0 for a few seconds). Read in the
+--- RPC itself, as a leaving player's controller may not last the tick.
+local function settledSeat(pc)
+    local index, name
+    pcall(function() index = pc.PlayerState.BlamPlayerStateComponent.BlamAbsolutePlayerIndex end)
+    pcall(function() name = pc.PlayerState:GetPlayerName():ToString() end)
+    local p = type(index) == "number" and index ~= LOCAL_PLAYER and Match.players[index]
+    if p and p.name and p.name == name then return index, name end
+    return nil, index
+end
+
+--- A client's word about its own leaving (Scripts/leave.lua), on the host.
+local function heardLeaveWord(pc, text)
+    if not (Match and Match.host) then return end
+    local index, other = settledSeat(pc)
+    local why = Leave.parseNotice(text)
+    if not index then
+        if why then Log("leave: a leaving notice from seat " .. tostring(other) .. ", not settled yet") end
+        return
+    end
+    if text == Leave.HELLO then
+        if Leave.hello(leaveState(), index, other) then Log("leave: seat " .. index .. "'s HUD says when it leaves") end
+    elseif why then
+        Leave.notice(leaveState(), index, why, now())
+        Log("leave: seat " .. index .. " says it is leaving (" .. why .. ")")
+    end
+end
+
+--- What a client's game says as it leaves a match on purpose: the pause
+--- menu's SAVE AND EXIT ends in EndCampaign, and MJOLNIRLobby leaves with
+--- LeaveGame (a kick, a modded host). The notice goes before the leave.
+local leaveHooked = false
+local function hookLeaving()
+    if leaveHooked then return end
+    leaveHooked = true
+    for _, fn in ipairs({ "EndCampaign", "LeaveGame" }) do
+        local ok = pcall(RegisterHook, "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:" .. fn, function()
+            if not Match or Match.host or Match.over then return end
+            local pc = playerController()
+            local kick = Match.kickedFor and now() - (Match.kickedAt or 0) <= Leave.NOTICE_SECONDS and Match.kickedFor
+            local notice = Leave.noticeText(kick)
+            if pc and pcall(function() pc:ServerExecRPC(notice) end) then
+                Log("leave: told the host this player is leaving (" .. fn .. ", " .. notice .. ")")
+            end
+        end)
+        if not ok then Log("leave: " .. fn .. " not hooked, so that leave reads as a lost connection on the host") end
+    end
+end
+
 local function hookMatchLog()
+    hookLeaving()
     if logHooked then return end
     logHooked = pcall(function()
         RegisterHook("/Script/Engine.PlayerController:ServerExecRPC", function(self, msg)
             local okM, text = pcall(function() return msg:get():ToString() end)
+            if okM and (text == Leave.HELLO or Leave.parseNotice(text)) then
+                heardLeaveWord(self:get(), text)
+                return
+            end
             if okM and Chat.heardSay(self:get(), text) then return end
             if okM and WarfareJump.take and WarfareJump.take(text) then return end
             -- A fireteam player asking for the bots' names (Relay.BOTS_ASK).
@@ -1482,6 +1664,21 @@ local function hookMatchLog()
             if not okK or name ~= "MJOLNIR" then return end
             local okS, text = pcall(function() return s:get():ToString() end)
             if okS and Chat.heardLine(text) then return end
+            -- Why a player left (Scripts/leave.lua): a kick MJOLNIRLobby's
+            -- host sent this client, which its leaving notice will name; and
+            -- the host's word on another player.
+            if okS and Match and not Match.host then
+                local kick = Leave.kickWhy(text)
+                if kick then
+                    Match.kickedFor, Match.kickedAt = kick, now()
+                    return
+                end
+                local index, said = Leave.decode(text)
+                if index then
+                    Leave.heard(leaveState(), index, said, now())
+                    return
+                end
+            end
             if okS and type(text) == "string" and text:sub(1, 14) == "MJOLNIR|match|" and #Told < 8 then
                 Told[#Told + 1] = text
             end
@@ -1513,7 +1710,7 @@ local function matchLogTick(pc)
     MatchLog.tick(Match, Scoreboard, LOCAL_PLAYER, now())
     local told = Told
     Told = {}
-    -- The host's own hook sees the answers it sends its clients.
+    -- The answers are the host's, for its clients: a host takes none.
     if MatchLog.recording() or isHostWorld(pc) then told = {} end
     for _, text in ipairs(told) do
         local ownName = nil
@@ -1524,6 +1721,8 @@ local function matchLogTick(pc)
             Match.claimed = claimed
             -- A private match may go public: ask again now and then.
             Match.nextAsk = now() + (claimed and math.huge or 30)
+            -- The host knows this seat now, so it takes the hello for it.
+            if claimed then pcall(function() pc:ServerExecRPC(Leave.HELLO) end) end
         end
     end
     -- The round clock: a client takes the host's; the host shares its own.
@@ -1544,6 +1743,8 @@ local function matchLogTick(pc)
         and not isHostWorld(pc) then
         Match.nextAsk = now() + MatchLog.ASK_SECONDS
         pcall(function() pc:ServerExecRPC(ASK) end)
+        -- This HUD tells the host when it leaves (Scripts/leave.lua).
+        pcall(function() pc:ServerExecRPC(Leave.HELLO) end)
     end
 end
 
@@ -1613,22 +1814,32 @@ local function applyTag(tag)
     pcall(function() tag:SetVisibility(show and NAVPOINT_SHOWN or COLLAPSED) end)
 end
 
+--- The name tag watch, once a session: each tag the game makes is tracked as
+--- it is made, and the tags already made are found with one walk of the
+--- object array (~20 ms). It takes a tick of its own (SetupBudget), the tick
+--- after the incident hook's: the widgets, which may try every tick for
+--- seconds while the world comes up, come after it. A try that fails waits
+--- a second.
+local nextTagWatchTry = 0
+local function armTagWatch()
+    if tagWatch or now() < nextTagWatchTry or not SetupBudget.take() then return end
+    nextTagWatchTry = now() + 1
+    tagWatch = pcall(function()
+        NotifyOnNewObject(NAVPOINT_CLASS, function(tag)
+            trackTag(tag)
+            ExecuteInGameThreadWithDelay(50, function()
+                if tag:IsValid() then applyTag(tag) end
+            end)
+        end)
+    end)
+    if tagWatch then
+        for _, tag in ipairs(FindAllOf("WBP_NavpointWidgetPlayer_C") or {}) do trackTag(tag) end
+    end
+end
+
 local function sweepTags()
     if now() < nextTagSweep then return end
     nextTagSweep = now() + 1
-    if not tagWatch then
-        tagWatch = pcall(function()
-            NotifyOnNewObject(NAVPOINT_CLASS, function(tag)
-                trackTag(tag)
-                ExecuteInGameThreadWithDelay(50, function()
-                    if tag:IsValid() then applyTag(tag) end
-                end)
-            end)
-        end)
-        if tagWatch then
-            for _, tag in ipairs(FindAllOf("WBP_NavpointWidgetPlayer_C") or {}) do trackTag(tag) end
-        end
-    end
     for address, tag in pairs(Tags) do
         if tag:IsValid() then applyTag(tag) else Tags[address] = nil end
     end
@@ -1787,7 +1998,9 @@ local function ensureWidgets()
         Feed = createWidget(FEED_CLASS, 40)
         if Feed then
             setText(Feed.Watermark, BuildLine.text(MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR))
+            Steps.mark("feed build line")
             applyFonts(Feed)
+            Steps.mark("feed fonts")
             if HudHidden then setVisible(Feed, false) end
             local okE, edge = pcall(function() return Feed.FeedEdge0 end)
             local okV, isRow = pcall(function() return edge:IsValid() end)
@@ -1808,15 +2021,18 @@ local function ensureWidgets()
         -- A new board is filled from the model, as the feed is.
         if Board then
             applyBoardFonts(Board)
+            Steps.mark("board fonts")
             setVisible(Board, false)
             boardDirty = true
         end
-        -- Made a tick after the feed (WidgetBudget): ask again next tick.
+        -- Made a tick after the feed (SetupBudget): ask again next tick.
         if not Board then nextWidgetTry = now() end
     end
     if Feed and Board then
         Log("kill feed and scoreboard up")
+        Steps.mark("widgets up")
         refreshNames()
+        Steps.mark("names for the board")
     elseif widgetTries == 30 then
         Log("WIDGETS MISSING after 30 s (is pakchunk984-MJOLNIRUI installed?)")
     end
@@ -1881,6 +2097,7 @@ local function endMatch()
     if Feed and Feed:IsValid() then setVisible(Feed, false) end
     if Board and Board:IsValid() then setVisible(Board, false) end
     if Match then Markers.hide(Match) end
+    SoftKillBanner.hide()
     Match, Feed, Board = nil, nil, nil
     Queue = {}
     -- The bots heard belong to the match that ended: kept, a client put them
@@ -2031,7 +2248,7 @@ pcall(RegisterConsoleCommandHandler, "mjolnir_feed_demo", function(_, _, ar)
 end)
 
 local function tick()
-    WidgetBudget.tick = WidgetBudget.tick + 1
+    SetupBudget.tick = SetupBudget.tick + 1
     local pc = playerController()
     local world = pc and pc:GetWorld()
     local code = world and scenarioOf(world)
@@ -2041,6 +2258,7 @@ local function tick()
     elseif timed then
         ensureFrameHook()
     end
+    Steps.mark("hitch log")
     if code ~= lastWorld then
         lastWorld = code
         -- The last world's bipeds are gone; campaign missions make hundreds.
@@ -2055,18 +2273,31 @@ local function tick()
         local running = runningMatch()
         if running and code == running.code then startMatch(running, code) end
     end
+    Steps.mark("match start")
     if not Match then
         Queue = {}
         publishPresence(nil, LOCAL_PLAYER)
+        Steps.mark("presence")
+        preloadClasses(code)
+        Steps.mark("class preload")
         return
     end
     hookIncidents()
+    Steps.mark("incident hook")
+    armTagWatch()
+    Steps.mark("name tag watch")
     ensureWidgets()
+    Steps.mark("widgets")
     ensureFrameHook()
+    Steps.mark("frame hook")
     refreshLocalPlayer()
     Match.host = isHostWorld(pc)
+    Steps.mark("local player")
     pcall(findBipeds)
+    Steps.mark("bipeds")
     if Markers.tick(Match, now(), pc, HudHidden, LOCAL_PLAYER, code) then boardDirty = true end
+    if SoftKillBanner and SoftKillBanner.tick then pcall(SoftKillBanner.tick, pc, HudHidden) end
+    Steps.mark("markers")
     -- The host finds its fireteam's controllers once, then as they come; a
     -- few seconds in, off the tick that makes the widgets. Its bots start on a
     -- later poll than that search (a FindAllOf, about 25 ms in a match): the
@@ -2078,6 +2309,7 @@ local function tick()
         Match.botsChecked = true
         startBots(Bots.wanted(LOADER_DIR))
     end
+    Steps.mark("relay and bot start")
     -- The humans in seat order: `player_get <n>` is the nth player there is.
     -- Their bipeds tell the bots where each side is.
     local humans = {}
@@ -2089,21 +2321,28 @@ local function tick()
     end
     local okBots, errBots = pcall(Bots.tick, now(), humans)
     if not okBots then Log("bots: " .. tostring(errBots)) end
+    Steps.mark("bots")
     if now() >= (Match.nextBotRoster or 0) then
         Match.nextBotRoster = now() + 1
         syncBotNames()
         syncTeams()
+        Steps.mark("bot names and teams")
     end
     if now() >= nextRosterRefresh then
         nextRosterRefresh = now() + 1
         refreshNames()
         boardDirty = true
+        Steps.mark("names")
     end
     if Match.joins and #Match.joins > 0 then announceJoins() end
+    if Match.leave and #Match.leave.held > 0 then announceLeaves() end
+    Steps.mark("joins and leaves")
     -- Before the drain: the host's log is recording by the first incident.
     logSafely("tick", matchLogTick, pc)
+    Steps.mark("match log")
     local okChat, errChat = pcall(Chat.tick, Match)
     if not okChat then Log("chat: " .. tostring(errChat)) end
+    Steps.mark("chat")
     if Tactical then
         local okMap, errMap = pcall(Tactical.tick)
         if not okMap then Tactical.close(); Log("tactical map: " .. tostring(errMap)) end
@@ -2112,7 +2351,9 @@ local function tick()
         local okZones, errZones = pcall(WarfareSites.tick, pc)
         if not okZones then Log("warfare zones: " .. tostring(errZones)) end
     end
+    Steps.mark("map and zones")
     drain()
+    Steps.mark("incidents")
     if Match.warfareEnd and not Match.over then
         local snapshot = Match.warfare and Match.warfare.snapshot
         if (snapshot and snapshot.phase == 3) or now() >= Match.warfareEnd.at then
@@ -2127,9 +2368,12 @@ local function tick()
         Match.demoUntil = nil
         boardDirty = true
     end
+    Steps.mark("samples and presence")
     sweepTags()
+    Steps.mark("name tags")
     drawRespawn()
     drawClock()
+    Steps.mark("respawn and clock")
     local held = boardHeld(pc) or Match.over ~= nil
     if Match.travelAt and now() >= Match.travelAt then
         Match.travelAt = nil
@@ -2158,15 +2402,18 @@ local function tick()
             if tag:IsValid() then applyTag(tag) else Tags[address] = nil end
         end
     end
+    Steps.mark("board state")
     if boardDirty then
         boardDirty = false
         drawScoreStrip()
         if boardShown then drawBoard() end
+        Steps.mark("board")
     end
     -- The per-frame hook animates between polls; the poll draws too, so the
     -- HUD still moves (at its rate) if the hook never armed.
     animate(now())
     pcall(Chat.frame, now())
+    Steps.mark("animate")
 end
 
 -- The Lua collector in generational mode. The HUD keeps ~0.5 MB but makes
@@ -2178,18 +2425,21 @@ end
 pcall(collectgarbage, "generational")
 
 --- A tick that holds the game thread past 50 ms is logged (at most every
---- 30 s): a CTF host froze ~250 ms every 3.24 s in Lua, and nothing said
---- which mod's loop it was (playtest, 2026-10-03).
+--- 30 s) with its longest steps (Steps): a CTF host froze ~250 ms every
+--- 3.24 s in Lua, and nothing said which mod's loop it was (playtest,
+--- 2026-10-03).
 local slowReportedAt = -100
 local function poll()
-    local started = os.clock()
+    Steps.reset()
+    local started = Steps.at
     local ok, err = pcall(tick)
     if not ok then Log("tick: " .. tostring(err)) end
     local took = os.clock() - started
     Hitches.work("Hud", "tick", started, took)
     if took > 0.05 and started - slowReportedAt > 30 then
         slowReportedAt = started
-        Log(string.format("slow: the HUD tick held the game thread %.0f ms", took * 1000))
+        Steps.mark("the rest")
+        Log(string.format("slow: the HUD tick held the game thread %.0f ms (%s)", took * 1000, Steps.summary()))
     end
     ExecuteInGameThreadWithDelay(POLL_MS, poll)
 end

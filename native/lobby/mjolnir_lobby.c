@@ -88,12 +88,22 @@ enum {
     SCAN_SEGMENT_DECODE,
     SCAN_AI_UNIT_TEAM,
     SCAN_LIFT_SET_VELOCITY,
+    SCAN_LG_ADD,
+    SCAN_LG_REMOVE,
+    SCAN_LG_WALK,
+    SCAN_LG_WALK5,
+    SCAN_CHANNEL_CLOSE,
+    SCAN_PROPS_REG,
+    SCAN_VIEW_SET_MODE,
+    SCAN_VIEW_KILL,
+    SCAN_MV_BUILD,
     SCAN_COUNT
 };
 static void scans_start(void);
 static int scan_ready(int id);
 static int scans_ready_all(void);
 static unsigned char *scan_get(int id, int *hits);
+static void lg_travel_note(void); /* listener_guard.h */
 
 /* The directory this DLL sits in, with a trailing backslash. Every export
    asks for it first, so this also starts the code searches' worker thread
@@ -981,16 +991,27 @@ static const char *party_error_text(unsigned detail) {
     return text;
 }
 
+#include "net_stats.h"
+
 static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count, const void *const **changes) {
     unsigned err = real_party_start_changes(handle, count, changes);
+    /* The net: lines (net_stats.h), by whichever thread pumps Party. */
+    int net = InterlockedCompareExchange(&ns_busy, 1, 0) == 0;
+    ULONGLONG now = GetTickCount64();
+    if (net) net_stats_pump(now);
     if (err == 0 && count && changes && *changes) {
         for (unsigned i = 0; i < *count; i++) {
             const unsigned *change = (const unsigned *)(*changes)[i];
             if (!change) continue;
             unsigned type = *change;
-            /* Messages and returned buffers come every frame; chat and audio
-               (32 and up) are not the join. */
-            if (type == 21 || type == 22 || type >= 32) continue;
+            /* Messages come every frame: counted per sender, not logged. */
+            if (type == 21) {
+                if (net) net_stats_received((const unsigned char *)change, now);
+                continue;
+            }
+            /* Returned buffers come every frame; chat and audio (32 and up)
+               are not the join. */
+            if (type == 22 || type >= 32) continue;
             /* Why a step failed: the "...Completed" changes carry a result and
                an error detail after the type; LocalUserRemoved a reason after
                its network and local user. */
@@ -1003,6 +1024,12 @@ static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count
             case 7:
                 reason = change[6], has_reason = 1;
                 break;
+            case 13: /* EndpointDestroyed: network, endpoint, then reason and detail at +24 */
+                reason = change[6], detail = change[7], has_reason = 1;
+                break;
+            case 17: /* RemoteDeviceLeftNetwork: reason and detail, then the device at +16 */
+                reason = change[1], detail = change[2], has_reason = 1;
+                break;
             }
             if (test_instance()) {
                 if (type == 10 && result == 0) note_local_endpoint((const unsigned char *)change);
@@ -1011,15 +1038,29 @@ static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count
                     publish_own_endpoints();
                 }
             }
+            /* Why a device or an endpoint went, and when its device was last heard. */
+            const char *why = type == 13 || type == 17 ? party_destroyed_reason(reason) : "";
+            char heard[64] = "";
+            if (net && type == 13) ns_forget_endpoint(&ns_st, *(const uint64_t *)(change + 4));
+            if (net && type == 17) {
+                double heard_s = -1;
+                int peer = ns_device_left(&ns_st, *(const uint64_t *)(change + 4), now, &heard_s);
+                if (peer && heard_s >= 0) snprintf(heard, sizeof heard, "; net: peer %d, last heard %.2f s before", peer, heard_s);
+                else if (peer) snprintf(heard, sizeof heard, "; net: peer %d, never heard", peer);
+            }
             if (has_result && (result || detail))
                 fireteam_log("party: %s (%u) result %u detail 0x%x%s%s", party_change_name(type), type, result, detail,
                              detail ? " " : "", detail ? party_error_text(detail) : "");
             else if (has_reason)
-                fireteam_log("party: %s (%u) reason %u detail 0x%x%s%s", party_change_name(type), type, reason, detail,
-                             detail ? " " : "", detail ? party_error_text(detail) : "");
+                fireteam_log("party: %s (%u) reason %u%s detail 0x%x%s%s%s", party_change_name(type), type, reason, why,
+                             detail, detail ? " " : "", detail ? party_error_text(detail) : "", heard);
             else
                 fireteam_log("party: %s (%u)", party_change_name(type), type);
         }
+    }
+    if (net) {
+        net_stats_tick(handle, now);
+        InterlockedExchange(&ns_busy, 0);
     }
     return err;
 }
@@ -1035,6 +1076,7 @@ static unsigned __stdcall hook_party_start_changes(void *handle, unsigned *count
    The prologue it displaces is 17 bytes of pushes and `sub rsp, 28h`, with
    nothing position-dependent, so the trampoline is a plain copy. */
 typedef unsigned long long(__fastcall *sim_send_t)(void *, void *, unsigned, unsigned, const unsigned char *);
+static const char *close_reason_text(int reason, char *text, size_t size);
 
 static sim_send_t sim_send_trampoline;
 static unsigned char *sim_base;
@@ -1053,9 +1095,11 @@ static const char *sim_message_name(unsigned type) {
 
 static unsigned long long __fastcall hook_sim_send(void *gateway, void *address, unsigned type, unsigned size,
                                                    const unsigned char *data) {
-    /* Every message, at most a few per type every 30 s (some go out each tick).
-       Joins, aborts and refusals carry the session id first (64 bits); a
-       refusal's reason follows at +8. */
+    /* Every message, at most a few per type every 30 s (some go out each tick),
+       but more connect-requests and connect-closeds, so a log counts the
+       rounds of a reconnect. Joins, aborts and refusals carry the session id
+       first (64 bits); a refusal's reason follows at +8. A connect-closed is
+       {the peer's id for the channel, ours, the close reason}. */
     static DWORD window[64];
     static unsigned sent[64];
     if (type < 64 && data) {
@@ -1064,7 +1108,7 @@ static unsigned long long __fastcall hook_sim_send(void *gateway, void *address,
             window[type] = now;
             sent[type] = 0;
         }
-        if (sent[type]++ < 6 || type == 4 || type == 6 || type == 7) {
+        if (sent[type]++ < (type == 0 || type == 3 ? 24u : 6u) || type == 4 || type == 6 || type == 7) {
             unsigned char *caller = (unsigned char *)_ReturnAddress();
             const char *name = sim_message_name(type);
             char label[24];
@@ -1108,7 +1152,14 @@ static unsigned long long __fastcall hook_sim_send(void *gateway, void *address,
                             fireteam_log("sim: join-request carries an identity with first byte %02x at +%u (own %02x)",
                                          data[b], b, sim_identity_flag[1]);
             }
-            if ((type == 4 || type == 6 || type == 7 || type == 1) && size >= 8)
+            if (type == 3 && size >= 12) {
+                char reason_name[48];
+                int reason = *(const int *)(data + 8);
+                fireteam_log("sim: send %s (size %u) ids %08x %08x reason %d%s, from sim+%llx", name, size,
+                             *(const unsigned *)data, *(const unsigned *)(data + 4), reason,
+                             close_reason_text(reason, reason_name, sizeof reason_name),
+                             (unsigned long long)(caller - sim_base));
+            } else if ((type == 4 || type == 6 || type == 7 || type == 1) && size >= 8)
                 fireteam_log("sim: send %s (size %u) session %016llx%s%u, from sim+%llx", name, size,
                              *(const unsigned long long *)data, size >= 12 ? " reason " : " ",
                              size >= 12 ? *(const unsigned *)(data + 8) : 0u, (unsigned long long)(caller - sim_base));
@@ -2367,6 +2418,7 @@ static void __fastcall hook_pre_client_travel(void *pc, struct fstring *url, int
     char text[200];
     fstring_text(url, text, sizeof text);
     fireteam_log("travel: PreClientTravel \"%s\" type %d seamless %u", text, travel_type, seamless);
+    lg_travel_note();
     real_pre_client_travel(pc, url, travel_type, seamless);
 }
 
@@ -3144,10 +3196,14 @@ static volatile LONG end_game_request;
 static void end_game_tick(void);
 static volatile DWORD sim_thread_id;
 static void forge_doors_tick(void);
+static const char *hook_levitate(void);
+static void levitate_tick(void);
 static void warfare_tick(void);
 static int warfare_keep_playing(void);
 static void lifts_tick(void);
 static void roster_tick(void);
+static void spatial_tick(void);
+static void bots_tick(void);
 static unsigned char *watch_globals;
 static unsigned char *sim_game_globals(void);
 static void inject_players(void);
@@ -3157,6 +3213,8 @@ static void jip_watch_tick(void);
 static void seats_tick(void);
 static void client_teams_tick(void);
 static void tracker_teams_tick(void);
+static void lobby_team_tick(void);
+static void list_teams_tick(void);
 
 static void __fastcall hook_main_tick(void) {
     if (trace_on) trace_tick();
@@ -3169,9 +3227,13 @@ static void __fastcall hook_main_tick(void) {
     if (script_pending) script_tick();
     lifts_tick();
     roster_tick();
+    spatial_tick();
+    bots_tick();
     __try {
         client_teams_tick();
         tracker_teams_tick();
+        lobby_team_tick();
+        list_teams_tick();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         static int said;
         if (!said++) fireteam_log("teams: the client and tracker team fixes faulted (%08lx)", GetExceptionCode());
@@ -3305,11 +3367,17 @@ static void __fastcall hook_main_tick(void) {
     }
     main_tick_trampoline();
     forge_doors_tick();
+    levitate_tick();
     warfare_tick();
 }
 
-/* Move `stolen` bytes of `fn` to a trampoline and jump from `fn` to `hook`. */
-static void *inline_hook(unsigned char *fn, size_t stolen, void *hook) {
+/* Move `stolen` bytes of `fn` to a trampoline and jump from `fn` to `hook`:
+   jmp [rip+0] (14 bytes), or with `via_rax` mov rax, imm64; jmp rax (12
+   bytes) for a prologue whose 13th byte starts a relative jump that cannot
+   be moved. rax is free only at a function's entry, where it holds no
+   argument. */
+static void *hook_entry(unsigned char *fn, size_t stolen, void *hook, int via_rax) {
+    if (stolen < (via_rax ? 12u : 14u) || stolen > 32) return NULL;
     unsigned char *tramp = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!tramp) return NULL;
     memcpy(tramp, fn, stolen);
@@ -3322,14 +3390,26 @@ static void *inline_hook(unsigned char *fn, size_t stolen, void *hook) {
     if (!VirtualProtect(fn, stolen, PAGE_EXECUTE_READWRITE, &old)) return NULL;
     unsigned char patch[32];
     memset(patch, 0x90, stolen);
-    patch[0] = 0xFF;
-    patch[1] = 0x25;
-    memset(patch + 2, 0, 4);
-    *(void **)(patch + 6) = hook;
+    if (via_rax) {
+        patch[0] = 0x48;
+        patch[1] = 0xB8;
+        *(void **)(patch + 2) = hook;
+        patch[10] = 0xFF;
+        patch[11] = 0xE0;
+    } else {
+        patch[0] = 0xFF;
+        patch[1] = 0x25;
+        memset(patch + 2, 0, 4);
+        *(void **)(patch + 6) = hook;
+    }
     memcpy(fn, patch, stolen);
     VirtualProtect(fn, stolen, old, &old);
     FlushInstructionCache(GetCurrentProcess(), fn, stolen);
     return tramp;
+}
+
+static void *inline_hook(unsigned char *fn, size_t stolen, void *hook) {
+    return hook_entry(fn, stolen, hook, 0);
 }
 
 /* native\life_cycle.txt: a state to request on the simulation thread, or -1
@@ -3724,35 +3804,286 @@ __declspec(dllexport) int mjolnir_sim_trace(void *L) {
 /* Channel closes (sim 0x4cfe10: channel, closure reason). A joiner that has
    loaded its game loses the host three seconds later, both sides sending
    connect-closed; this logs every close with its reason, the channel's state
-   (+0x10cc, 5 = established) and the callers. */
+   (+0x10cc, 5 = established) and the callers. On for every player since
+   #498, where both mass drops on 2026-11-28 began with a joiner's own
+   connect-closed: each close also has the next Party pump write the net:
+   lines at once (net_stats_snapshot), so the log shows how long each device
+   had been quiet. The close sends the peer connect-closed (message 3:
+   {the peer's id for the channel, ours, the reason}) only from state 5. */
 typedef void(__fastcall *channel_close_t)(unsigned char *channel, int reason);
 static channel_close_t channel_close_trampoline;
 static const unsigned char CHANNEL_CLOSE[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x60, 0x83, 0xB9,
                                               0xCC, 0x10, 0x00, 0x00, 0x05, 0x8B, 0xFA, 0x48, 0x8B, 0xD9, 0x0F, 0x85};
 #define CHANNEL_CLOSE_STOLEN 17
 
-static void __fastcall hook_channel_close(unsigned char *channel, int reason) {
-    char line[32 * 16 + 1];
-    sim_stack(line, sizeof line, 1);
-    int state = -1;
+/* What a close reason means, as the CU4 code that passes it shows; NULL
+   where that is not worked out, and the number is logged either way.
+   4: connecting outlasted its limit (sim 0x4d0c40, from the idle check);
+   7: the channel idle check (sim 0x4cfa80) found it still setting up past
+   the time its settings allow; 9: the same check found the channel flagged
+   unreachable; 11 and 12: the connection under it reported itself lost (it
+   picks the number); 10: the peer sent connect-closed; 14: the channel's
+   owner let go of it (0x5225d0, 2026-10-03). */
+static const char *close_reason_name(int reason) {
+    switch (reason) {
+    case 0: return "no reason";
+    case 4: return "connecting took too long";
+    case 7: return "set-up took too long";
+    case 9: return "unreachable";
+    case 10: return "the peer closed it";
+    case 11:
+    case 12: return "connection lost";
+    case 14: return "its owner let go";
+    default: return NULL;
+    }
+}
+
+/* " (name)", or "" when the reason has none. */
+static const char *close_reason_text(int reason, char *text, size_t size) {
+    const char *name = close_reason_name(reason);
+    if (!name) return "";
+    snprintf(text, size, " (%s)", name);
+    return text;
+}
+
+/* At most `limit` lines in any 30 s for each budget, then one line saying
+   the rest are not logged. 1: log this one. */
+struct log_budget {
+    volatile LONG window, count;
+};
+
+static int log_budget_take(struct log_budget *b, LONG limit, const char *what) {
+    DWORD now = GetTickCount();
+    LONG window = b->window;
+    if (now - (DWORD)window > 30000 && InterlockedCompareExchange(&b->window, (LONG)now, window) == window)
+        InterlockedExchange(&b->count, 0);
+    LONG n = InterlockedIncrement(&b->count);
+    if (n == limit + 1) fireteam_log("%s: more than %ld in 30 s; the rest are not logged", what, limit);
+    return n <= limit;
+}
+
+static struct log_budget close_budget;
+
+/* The peer's own reason for the connect-closed that made this close (reason
+   10). The message handler (sim 0x52fa90) holds the decoded message on its
+   stack and tests its first id against the channel's before it closes:
+   mov ecx, [rsp+disp32]; cmp [rax+10C4h], ecx; jne; mov edx, 10;
+   mov rcx, rax; call. The message's decoder (sim 0x533410) writes two
+   32-bit ids and then the reason, so it is at the handler's rsp + disp32 +
+   8, with disp32 read from the handler's own code; the decoder takes 0-19.
+   -1 when the code before `ret` is not that, or the word is not a
+   reason. */
+static int peer_close_reason(const unsigned char *ret, const unsigned char *caller_rsp) {
+    static const unsigned char compare[] = {0x39, 0x88, 0xC4, 0x10, 0x00, 0x00, 0x0F, 0x85};
+    static const unsigned char close10[] = {0xBA, 0x0A, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xC8, 0xE8};
+    const unsigned char *at = ret - 32;
+    int reason = -1;
     __try {
-        state = *(int *)(channel + 0x10cc);
+        if (at[0] == 0x8B && at[1] == 0x8C && at[2] == 0x24 && !memcmp(at + 7, compare, sizeof compare) &&
+            !memcmp(at + 19, close10, sizeof close10))
+            reason = *(const int *)(caller_rsp + *(const int *)(at + 3) + 8);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        reason = -1;
+    }
+    return reason >= 0 && reason <= 19 ? reason : -1;
+}
+
+static void __fastcall hook_channel_close(unsigned char *channel, int reason) {
+    /* Here, not in a helper: the caller's frame starts just above the
+       return address. */
+    int peer = reason == 10 ? peer_close_reason((const unsigned char *)_ReturnAddress(),
+                                                (const unsigned char *)_AddressOfReturnAddress() + 8)
+                            : -1;
+    if (log_budget_take(&close_budget, 12, "close: channel closes")) {
+        char line[32 * 16 + 1], name[48], peer_name[48], peer_text[80] = "";
+        sim_stack(line, sizeof line, 1);
+        int state = -1;
+        __try {
+            state = *(int *)(channel + 0x10cc);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        if (peer >= 0)
+            snprintf(peer_text, sizeof peer_text, "; the peer's reason %d%s", peer,
+                     close_reason_text(peer, peer_name, sizeof peer_name));
+        fireteam_log("close: channel %p state %d reason %d%s%s from%s", (void *)channel, state, reason,
+                     close_reason_text(reason, name, sizeof name), peer_text, line);
+        net_stats_snapshot("a channel close");
+    }
+    channel_close_trampoline(channel, reason);
+}
+
+/* --- Why the simulation lets a machine go (#488, #498) ---------------------
+
+   The simulation keeps a view of each remote machine. Its mode (view +0x40,
+   with an id at +0x44) climbs as the machine joins: 5 is in the game, and
+   the world's drop to joining (sim 0x4fcc20) moves every in-game view from
+   5 to 4. Each mode change goes through one setter (sim 0x50c770 on CU4:
+   view, mode, id). A view that is killed is set to mode 0, and the caller
+   then stores why at view +0x3c, in the instruction right after the call:
+   mov dword [reg+3Ch], imm32. The reason is read from that instruction, so
+   no address here names one. The one caller that stores a register instead
+   (sim 0x50d050: view, reason) is hooked on its own. Each line names the
+   view's channel (+0x58), the one the close: lines name.
+
+   A view is killed by the machine that decides to, usually the host, so a
+   joiner's log alone does not say why the host let it go. */
+typedef void(__fastcall *view_set_mode_t)(unsigned char *view, int mode, int id);
+typedef void(__fastcall *view_kill_t)(unsigned char *view, int reason);
+static view_set_mode_t view_set_mode_trampoline;
+static view_kill_t view_kill_trampoline;
+static unsigned char *view_sim;
+static struct log_budget view_kill_budget, view_mode_budget;
+
+/* The setter's first 12 bytes (push rbx; sub rsp, 20h; mov rbx, rcx;
+   cmp edx, 2) are moved; the jl after them stays, so the hook is the
+   12-byte form and the compare's flags carry over to it. */
+static const unsigned char VIEW_SET_MODE[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B,
+                                              0xD9, 0x83, 0xFA, 0x02, 0x7C, 0x70, 0x75, 0x4D};
+#define VIEW_SET_MODE_STOLEN 12
+static const unsigned char VIEW_KILL[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83,
+                                          0xEC, 0x20, 0x83, 0x79, 0x3C, 0x00, 0x8B, 0xFA};
+#define VIEW_KILL_STOLEN 14
+
+/* What a view's reason means, from the CU4 code that stores it; NULL where
+   that is not worked out. 1: a view's channel-closed handler (sim 0x4dc2a0);
+   6: the other machine's view message says it has no view of this one;
+   7: a mode change the setter refuses, or a join that stopped making
+   progress (the world's join code; its tests are not worked out);
+   8: a machine acknowledged fewer players than this one has in the game
+   (sim 0x4c9989); 9, 10 and 11: three checks in the view's update (sim
+   0x50c560), read as replication failures but not traced further. */
+static const char *view_reason_name(int reason) {
+    switch (reason) {
+    case 1: return "its channel closed";
+    case 6: return "the other machine dropped its view";
+    case 7: return "refused change or stalled join";
+    case 8: return "players not acknowledged";
+    case 9:
+    case 10:
+    case 11: return "replication failed";
+    default: return NULL;
+    }
+}
+
+/* The reason a setter's caller stores at view +0x3c right after the call:
+   mov dword [reg+3Ch], imm32 ([REX] C7 /0 3C imm32). -1: nothing is stored
+   there (a mode change or a teardown); -2: a register is stored (the view
+   kill, logged by its own hook). */
+static int view_reason_after(const unsigned char *ret) {
+    int reason = -1;
+    __try {
+        const unsigned char *p = ret;
+        if (p[0] >= 0x40 && p[0] <= 0x47) p++; /* REX without W: still a dword */
+        int disp8_no_sib = (p[1] & 0xC0) == 0x40 && (p[1] & 7) != 4 && p[2] == 0x3C;
+        if (p[0] == 0xC7 && (p[1] & 0x38) == 0 && disp8_no_sib) reason = *(const int *)(p + 3);
+        else if (p[0] == 0x89 && disp8_no_sib) reason = -2;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        reason = -1;
+    }
+    return reason;
+}
+
+/* The view's type (+4), its channel (+0x58) and that channel's state. */
+static void view_describe(unsigned char *view, char *text, size_t size) {
+    int type = -1, state = -1;
+    unsigned char *channel = NULL;
+    __try {
+        type = *(int *)(view + 4);
+        channel = *(unsigned char **)(view + 0x58);
+        if (channel) state = *(int *)(channel + 0x10cc);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
-    fireteam_log("close: channel %p state %d reason %d from%s", (void *)channel, state, reason, line);
-    channel_close_trampoline(channel, reason);
+    snprintf(text, size, "view %p (type %d, channel %p state %d)", (void *)view, type, (void *)channel, state);
+}
+
+static void view_kill_log(unsigned char *view, int was_mode, int reason, const unsigned char *ret) {
+    if (!log_budget_take(&view_kill_budget, 16, "view: kills")) return;
+    char line[32 * 16 + 1], about[112];
+    sim_stack(line, sizeof line, 2);
+    view_describe(view, about, sizeof about);
+    const char *name = view_reason_name(reason);
+    fireteam_log("view: %s killed in mode %d, reason %d%s%s%s, at sim+%llx; from%s", about, was_mode, reason,
+                 name ? " (" : "", name ? name : "", name ? ")" : "", (unsigned long long)(ret - view_sim), line);
+    net_stats_snapshot("a view kill");
+}
+
+static void __fastcall hook_view_set_mode(unsigned char *view, int mode, int id) {
+    const unsigned char *ret = (const unsigned char *)_ReturnAddress();
+    int was_mode = -1, was_id = -1, now_mode = -1, now_id = -1;
+    __try {
+        was_mode = *(int *)(view + 0x40);
+        was_id = *(int *)(view + 0x44);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    view_set_mode_trampoline(view, mode, id);
+    __try {
+        now_mode = *(int *)(view + 0x40);
+        now_id = *(int *)(view + 0x44);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    if (was_mode < 0 || (now_mode == was_mode && now_id == was_id)) return;
+    /* A change the setter refused: it killed the view itself, and that
+       inner call logged the kill. */
+    if (mode != 0 && now_mode == 0) return;
+    if (now_mode == 0) {
+        int reason = view_reason_after(ret);
+        if (reason == -2) return;
+        if (reason >= 0) {
+            view_kill_log(view, was_mode, reason, ret);
+            return;
+        }
+    }
+    if (!log_budget_take(&view_mode_budget, 48, "view: mode changes")) return;
+    char line[32 * 16 + 1], about[112];
+    sim_stack(line, sizeof line, 1);
+    view_describe(view, about, sizeof about);
+    fireteam_log("view: %s mode %d -> %d (id %d)%s, at sim+%llx; from%s", about, was_mode, now_mode, now_id,
+                 now_mode == 0 ? " without a reason" : "", (unsigned long long)(ret - view_sim), line);
+}
+
+static void __fastcall hook_view_kill(unsigned char *view, int reason) {
+    const unsigned char *ret = (const unsigned char *)_ReturnAddress();
+    int mode = -1, set = 1;
+    __try {
+        set = *(int *)(view + 0x3c) != 0;
+        mode = *(int *)(view + 0x40);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    /* It does nothing to a view that already has a reason. */
+    if (!set) view_kill_log(view, mode, reason, ret);
+    view_kill_trampoline(view, reason);
+}
+
+/* The watches, from the code search (scans_worker); once is enough. */
+static void close_watch_install(void) {
+    unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
+    if (!sim) return;
+    view_sim = sim;
+    int hits;
+    if (!channel_close_trampoline) {
+        unsigned char *fn = scan_get(SCAN_CHANNEL_CLOSE, &hits);
+        if (fn)
+            channel_close_trampoline = (channel_close_t)inline_hook(fn, CHANNEL_CLOSE_STOLEN, (void *)hook_channel_close);
+        fireteam_log("close: channel-close watch %s (%d matches)", channel_close_trampoline ? "on" : "failed", hits);
+    }
+    if (!view_kill_trampoline) {
+        unsigned char *fn = scan_get(SCAN_VIEW_KILL, &hits);
+        if (fn) view_kill_trampoline = (view_kill_t)inline_hook(fn, VIEW_KILL_STOLEN, (void *)hook_view_kill);
+        fireteam_log("view: kill watch %s (%d matches)", view_kill_trampoline ? "on" : "failed", hits);
+    }
+    if (!view_set_mode_trampoline) {
+        unsigned char *fn = scan_get(SCAN_VIEW_SET_MODE, &hits);
+        if (fn)
+            view_set_mode_trampoline =
+                (view_set_mode_t)hook_entry(fn, VIEW_SET_MODE_STOLEN, (void *)hook_view_set_mode, 1);
+        fireteam_log("view: mode watch %s (%d matches)", view_set_mode_trampoline ? "on" : "failed", hits);
+    }
 }
 
 __declspec(dllexport) int mjolnir_sim_watch_close(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
-    if (channel_close_trampoline) return 0;
-    unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
-    if (!sim) return 0;
-    int hits;
-    unsigned char *fn = find_in_module(sim, CHANNEL_CLOSE, NULL, sizeof CHANNEL_CLOSE, 1, &hits);
-    if (fn) channel_close_trampoline = (channel_close_t)inline_hook(fn, CHANNEL_CLOSE_STOLEN, (void *)hook_channel_close);
-    fireteam_log("close: channel-close watch %s (%d matches)", channel_close_trampoline ? "on" : "failed", hits);
+    close_watch_install();
     return 0;
 }
 
@@ -4356,6 +4687,145 @@ static const char *hook_player_new_install(void) {
     return "hooked";
 }
 
+/* --- The team each player chose in the lobby (#516) -----------------------
+
+   teams_core.h says what the desired team is and why the players list is
+   where it is kept. This half: MJOLNIRLobby tells each machine its own lobby
+   team (mjolnir_team_want), and the session's player-add and
+   player-properties encoders, wrapped in the session's message table (no
+   code patched), write it into the configuration this machine sends the
+   host. Checked on two PCs (2026-11-30): the joiner's player-properties
+   went out with the whole configuration (mask 0x7f) as the match's session
+   formed, and the host's players list had that player's +0x86 set to the
+   team asked for, just before teams_balance ran. The host sends itself
+   nothing, so teams_balance uses the host's own team for its own player.
+   Also checked there: both players on red, then a move to blue between
+   matches (the next match's session took the new team), and a player kicked
+   and joining again in progress (the smaller team, on both PCs, once the
+   host's list followed its game). */
+#include "teams_core.h"
+
+static const unsigned char PROPS_REG[] = {0xC7, 0x80, 0x54, 0x07, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0xC7, 0x80,
+                                          0x58, 0x07, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x0D, 0x00,
+                                          0x00, 0x00, 0x00, 0x48, 0x89, 0x88, 0x60, 0x07, 0x00, 0x00};
+static const unsigned char PROPS_REG_MASK[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                                               1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1};
+typedef char props_reg_fits[sizeof PROPS_REG == TEAMS_PROPS_PATTERN && sizeof PROPS_REG_MASK == sizeof PROPS_REG
+                                ? 1
+                                : -1];
+
+typedef void(__fastcall *message_encode_t)(void *stream, void *size, unsigned char *message);
+static message_encode_t teams_real_add, teams_real_props;
+/* This machine's lobby team: 0 red, 1 blue, -1 none (the game's own 0xff). */
+static volatile LONG teams_wanted = -1;
+static volatile LONG teams_sent = -2;
+
+static void teams_note(const char *message, unsigned char *config, unsigned char *mask) {
+    LONG wanted = InterlockedCompareExchange(&teams_wanted, 0, 0);
+    if (wanted != 0 && wanted != 1) return;
+    /* Only into a team game, as this machine's start wrote it
+       (team_game.txt: the host's START, a client's "starting"): a lobby
+       message still naming the last game type can hand over a team just
+       after a free-for-all's start (two PCs, 2026-11-30). A file, read only
+       when one of these two messages goes out. */
+    if (!lobby_team_game(NULL)) return;
+    if (!teams_mark(config, mask, wanted)) return;
+    if (InterlockedExchange(&teams_sent, wanted) != wanted)
+        fireteam_log("teams: this machine's %s asks the host for team %ld", message, wanted);
+}
+
+static void __fastcall teams_encode_add(void *stream, void *size, unsigned char *message) {
+    __try {
+        teams_note("player-add", message + TEAMS_ADD_CONFIG, NULL);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    teams_real_add(stream, size, message);
+}
+
+static void __fastcall teams_encode_props(void *stream, void *size, unsigned char *message) {
+    __try {
+        teams_note("player-properties", message + TEAMS_PROPS_CONFIG, message + TEAMS_PROPS_MASK);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    teams_real_props(stream, size, message);
+}
+
+/* Wrap the two encoders, once. The table is the session's own (made at
+   startup, before any lobby); its player-properties entry must hold the
+   encoder the code search found, and player-add is wrapped only where its
+   entry is named so. A short reason when it is not on. */
+static const char *teams_install(void) {
+    static const char *state;
+    if (teams_real_props) return "on";
+    if (!GetModuleHandleA("HaloSimulation_tag_release.dll")) return "simulation DLL not loaded";
+    if (!scan_ready(SCAN_PROPS_REG)) return "code search not finished";
+    int hits;
+    unsigned char *at = scan_get(SCAN_PROPS_REG, &hits);
+    long encoder_at, global_at;
+    const char *why = NULL;
+    if (!at) why = "the session's message table was not found";
+    else if (!teams_table_offsets(at, TEAMS_PROPS_GLOBAL_MAX, &encoder_at, &global_at))
+        why = "the message table's code has another shape";
+    else {
+        __try {
+            unsigned char *encoder = at + encoder_at;
+            unsigned char *table = *(unsigned char **)(at + global_at);
+            if (!table) why = "the message table is not made yet";
+            else if (strcmp(*(const char **)(table + TEAMS_PROPS_NAME), "player-properties") ||
+                     *(unsigned char **)(table + TEAMS_PROPS_ENCODER) != encoder)
+                why = "the message table holds something else";
+            else {
+                teams_real_props = (message_encode_t)encoder;
+                InterlockedExchangePointer((void **)(table + TEAMS_PROPS_ENCODER), (void *)teams_encode_props);
+                if (!strcmp(*(const char **)(table + TEAMS_ADD_NAME), "player-add")) {
+                    teams_real_add = *(message_encode_t *)(table + TEAMS_ADD_ENCODER);
+                    InterlockedExchangePointer((void **)(table + TEAMS_ADD_ENCODER), (void *)teams_encode_add);
+                }
+                fireteam_log("teams: a lobby team goes to the host in this machine's player-properties%s",
+                             teams_real_add ? " and player-add" : " (player-add's entry not found)");
+                return "on";
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            why = "the message table was unreadable";
+        }
+    }
+    if (state != why) {
+        state = why;
+        fireteam_log("teams: lobby teams off: %s (%d matches)", why, hits);
+    }
+    return why;
+}
+
+/* A lobby team counts at a match's start only. Once a multiplayer game runs
+   here (simulation thread), this machine asks for no team again: a join in
+   progress goes to the smaller team, and a desired team on it would be
+   honoured by the host's session but not by the players list the joiner is
+   given. On two PCs (2026-11-30) a joiner who came back asking for red, the
+   larger team, was red on the host's board and blue in its own game.
+   MJOLNIRLobby hands the team over again at every start ("starting"). */
+static void lobby_team_tick(void) {
+    if (InterlockedCompareExchange(&teams_wanted, 0, 0) < 0) return;
+    unsigned char *g = sim_game_globals();
+    if (!g || !g[1] || g[0x10] != 3) return;
+    LONG was = InterlockedExchange(&teams_wanted, -1);
+    InterlockedExchange(&teams_sent, -2); /* the next start says what it sends */
+    if (was >= 0)
+        fireteam_log("teams: the match is running: this machine asks for no team now (its lobby team was %s)",
+                     was ? "blue" : "red");
+}
+
+/* The session member for players-list entry `e`: the one with the entry's
+   identifier (+0x12 = member +4); NULL when none. */
+static unsigned char *teams_member(unsigned char *e, unsigned char *session) {
+    unsigned members = *(unsigned *)(session + 0x140c);
+    unsigned long long id = *(unsigned long long *)(e + 0x12);
+    for (int p = 0; p < 16; p++) {
+        unsigned char *member = session + 0x1410 + p * 0xb0;
+        if ((members & (1u << p)) && *(unsigned long long *)(member + 4) == id) return member;
+    }
+    return NULL;
+}
+
 /* The pre-game handler (sim 0x55b2c0) builds the game's player entries from
    the session's members and publishes them as the players parameter, which
    the host's game and every client's are built from. A free-for-all numbers
@@ -4367,7 +4837,9 @@ static const char *hook_player_new_install(void) {
    (#229). A detour just before the publish (sim 0x55b803, `lea rcx,
    [r13+0x44f8]; vzeroupper; call 0x4c1220`) hands the entries (rbp+0x40,
    0xb0 apart, team at +0xa8) and the session (r13) to teams_balance, which
-   puts the players on red and blue in turn. */
+   puts each player on the team they chose in the lobby (their desired
+   team, +0x86; the host's own from mjolnir_team_want) and the rest on red
+   and blue in turn (teams_assign). */
 static const unsigned char PUBLISH_AT[] = {0x83, 0xF9, 0xFF, 0x0F, 0x85, 0xB1, 0xFE, 0xFF, 0xFF, 0x49,
                                            0x8D, 0x8D, 0xF8, 0x44, 0x00, 0x00, 0xC5, 0xF8, 0x77, 0xE8};
 #define PUBLISH_SKIP 9 /* the cmp/jnz before the detoured lea */
@@ -4385,18 +4857,47 @@ static void __fastcall teams_balance(unsigned char *entries, unsigned char *sess
             }
             return;
         }
-        char line[200];
-        size_t at = 0;
-        int k = 0;
-        line[0] = 0;
-        for (int i = 0; i < 16; i++) {
+        unsigned char present[TEAMS_SEATS], *member[TEAMS_SEATS];
+        signed char desired[TEAMS_SEATS], teams[TEAMS_SEATS];
+        LONG mine = InterlockedCompareExchange(&teams_wanted, 0, 0);
+        int own = *(int *)(session + 0x3e04);
+        for (int i = 0; i < TEAMS_SEATS; i++) {
             unsigned char *e = entries + i * 0xb0;
-            if (!e[0]) continue;
-            signed char before = (signed char)e[0xa8];
-            e[0xa8] = (unsigned char)(k++ & 1);
-            at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d", i, before, e[0xa8]);
+            present[i] = e[0] != 0;
+            member[i] = present[i] ? teams_member(e, session) : NULL;
+            desired[i] = present[i] ? (signed char)teams_desired(e[0x86]) : -1;
+            if (member[i] && (mine == 0 || mine == 1) && *(int *)(member[i] + 0xc) == own) desired[i] = (signed char)mine;
         }
-        fireteam_log("teams: the game's players go red and blue in turn:%s", line);
+        int kept = teams_assign(present, desired, teams);
+        char line[240];
+        size_t at = 0;
+        line[0] = 0;
+        for (int i = 0; i < TEAMS_SEATS; i++) {
+            unsigned char *e = entries + i * 0xb0;
+            if (!present[i]) continue;
+            signed char before = (signed char)e[0xa8];
+            e[0xa8] = (unsigned char)teams[i];
+            /* The session assigns teams again once the team variant is in
+               (sim 0x4ba330 -> 0x4bab20), and that assignment reaches the
+               running game as a team change: a valid desired team wins,
+               anyone else goes to the smaller team. The host never sends
+               itself a configuration, so its own player had none, and with
+               the joiner asking for red the session put the host on blue
+               while this list said red (two PCs, 2026-11-30). Every
+               member's team (+0xa8) and the assignment's scratch (+0xa9,
+               which it keeps for a player with no desired team, or when it
+               ignores desired teams) are set to the team given here. A
+               player who asked has that team as their desired team already,
+               so the session's answer is this list's and nothing changes.
+               The desired team itself is left alone: the next match's list
+               would read a written one as a lobby choice. */
+            if (member[i]) member[i][0xa8] = member[i][0xa9] = (unsigned char)teams[i];
+            at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d%s", i, before, teams[i],
+                                   desired[i] >= 0 ? "(lobby)" : "");
+        }
+        fireteam_log("teams: the game's players go on their teams, %d from the lobby and the rest red and blue in "
+                     "turn:%s",
+                     kept, line);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         fireteam_log("teams: the players list was unreadable; teams left as they were");
     }
@@ -4464,6 +4965,65 @@ static void publish_players(unsigned char *session, unsigned char *g) {
     *(unsigned long long *)(session + 0x4528) = 0;
     typedef void(__fastcall * changed_t)(void *);
     (*(changed_t *)*(void **)(session + 0x44f8))(session + 0x44f8);
+}
+
+/* The host, in a running team game: the players list it publishes keeps
+   each player's team as its own game has it (player +0xad), twice a second.
+   Clients take every player's team from that list (client_teams_tick,
+   #350), and the list otherwise keeps the start's teams. A player who left
+   and came back takes their old seat, whose entry still held the team chosen
+   in the lobby, while the game put them on the smaller team: on two PCs
+   (2026-11-30) the host's board had the joiner on blue and the joiner's own
+   game, from the list, on red (#516). The entry, and its session member
+   (team +0xa8, the assignment's scratch +0xa9), take the game's team, and
+   the list is published again. */
+static void list_teams_tick(void) {
+    static unsigned ticks;
+    if (++ticks % 30) return;
+    unsigned char *g = sim_game_globals();
+    if (!g || !g[1] || g[0x10] != 3 || !sim_sessions || !*sim_sessions) return;
+    unsigned char *session = NULL;
+    for (int si = 0; si < 2; si++) {
+        unsigned char *s = *sim_sessions + si * 0x5b9e8;
+        if (*(int *)(s + 0x5b460) == 6 && *(unsigned *)(s + 0x5c)) session = s;
+    }
+    /* A team game as the lobby started it (team_game.txt, then the variant):
+       the session's variant can say teams off in a team game even mid-match
+       (client_teams_tick). Read once a match: it is a file. */
+    if (!session) return;
+    static unsigned long long instance;
+    static int team_game;
+    unsigned long long now = *(unsigned long long *)(g + 0x18);
+    if (now != instance) {
+        instance = now;
+        team_game = lobby_team_game(session);
+        if (team_game) fireteam_log("teams: this team game's players list follows the game's teams");
+    }
+    if (!team_game) return;
+    unsigned char *players = sim_tls_slot(0x30);
+    unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
+    if (!data) return;
+    char line[160];
+    size_t at = 0;
+    line[0] = 0;
+    for (int p = 0; p < 16; p++) {
+        unsigned char *record = data + (size_t)p * 0x4b0;
+        if (!*(unsigned short *)record) continue;
+        int team = (signed char)record[0xad];
+        if (team != 0 && team != 1) continue;
+        unsigned long long id = *(unsigned long long *)(record + 8);
+        for (int e = 0; e < 16; e++) {
+            unsigned char *entry = g + 0x2e0 + e * 0xb0;
+            if (!entry[0] || *(unsigned long long *)(entry + 0x12) != id || entry[0xa8] == team) continue;
+            at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d", e, (signed char)entry[0xa8], team);
+            entry[0xa8] = (unsigned char)team;
+            unsigned char *member = teams_member(entry, session);
+            if (member) member[0xa8] = member[0xa9] = (unsigned char)team;
+        }
+    }
+    if (!at) return;
+    publish_players(session, g);
+    fireteam_log("teams: the players list follows the game's teams again:%s", line);
 }
 
 /* A seat that changes hands keeps nothing of its last player (#236).
@@ -5522,6 +6082,14 @@ __declspec(dllexport) int mjolnir_jip_tick(void *L) {
         if (!main_tick_failed && !install_main_tick(sim)) main_tick_failed = 1;
         sound_trace_arm();
         teams_balance_once();
+        static int close_watch_tried;
+        if (!close_watch_tried) {
+            close_watch_tried = 1;
+            close_watch_install();
+        }
+        /* Until it is on: the session's table is made at startup, so this
+           is normally the first try. */
+        if (!teams_real_props) teams_install();
         if (!set_up) {
             set_up = 1;
             fireteam_log("setup: the main tick, sound and teams hooks took %.2f ms on the game thread", qpc_ms(started));
@@ -6383,6 +6951,8 @@ __declspec(dllexport) int mjolnir_scans_start(void *L) {
     return 0;
 }
 
+#include "listener_guard.h"
+
 __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     (void)L;
     LONGLONG started = qpc_now();
@@ -6407,6 +6977,7 @@ __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     fireteam_log("PFLobbyPostUpdate: %s", swap_import("PlayFabMultiplayerWin.dll", "PFLobbyPostUpdate",
                                                       (void *)hook_lobby_post_update, (void **)&real_lobby_post_update));
     fireteam_log("simulation send (join refusals): %s", hook_sim_send_routine());
+    fireteam_log("levitating pickups stay Fixed in the map's own layout (#535): %s", hook_levitate());
     fireteam_log("PartyStartProcessingStateChanges: %s",
                  swap_import("PartyWin.dll", "PartyStartProcessingStateChanges", (void *)hook_party_start_changes,
                              (void **)&real_party_start_changes));
@@ -6447,6 +7018,8 @@ __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     fireteam_log("world NotifyBeginPlay (held for a joiner's Blam game): %s", hook_notify_begin_play_slots());
     fireteam_log("Blam shell commands (logged with their callers): %s", hook_shell_commands());
     fireteam_log("PreClientTravel (a client's Blam start): %s", hook_pre_client_travel_slots());
+    fireteam_log("world listeners (one destroyed in its tracker leaves before it is called, #262): %s",
+                 hook_listener_guard());
     fireteam_log("setup: the fireteam and session hooks took %.2f ms on the game thread", qpc_ms(started));
     return 0;
 }
@@ -7115,9 +7688,12 @@ static void sound_trace_arm(void) {
    finds the same module, statics and all, and the install guards skip a
    second install. */
 #include "forge_doors_runtime.h"
+#include "levitate_runtime.h"
 #include "warfare_runtime.h"
 #include "lifts_runtime.h"
 #include "roster_runtime.h"
+#include "spatial_runtime.h"
+#include "bots_runtime.h"
 #include "medals_runtime.h"
 
 /* Lua: mjolnir_lobby_connection_get() -> the text mjolnir_lobby_connection
@@ -7320,6 +7896,50 @@ __declspec(dllexport) int mjolnir_reply_take(void *L) {
     return 2;
 }
 
+/* Lua: mjolnir_net_note(text) -> true when written. A `net:` line from
+   MJOLNIRLobby into fireteam.log, beside the Party lines (net_stats.h):
+   each player's ping as the game measures it (#498). At most one line in
+   five seconds and 1,000 characters (cut, not dropped: sixteen players with
+   32-character names come to about 700), so a script cannot flood the log. */
+__declspec(dllexport) int mjolnir_net_note(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    char text[1001];
+    size_t length = 0;
+    int ok = lc_take_string(&f, 1, text, sizeof text, &length);
+    static DWORD last;
+    DWORD now = GetTickCount();
+    int written = 0;
+    if (ok && text[0] && (!last || now - last >= 5000)) {
+        last = now;
+        for (char *c = text; *c; c++)
+            if (*c == '\r' || *c == '\n') *c = ' ';
+        fireteam_log("net: %s", text);
+        written = 1;
+    }
+    lc_push_bool(&f, written);
+    lc_end(&f);
+    return 1;
+}
+
+/* Lua: mjolnir_team_want(team) -> "on", or why a lobby team cannot reach
+   the host (teams_install). team: 0 red, 1 blue, anything else none (a
+   free-for-all, or no lobby team). MJOLNIRLobby calls it whenever this
+   machine's lobby team changes. */
+__declspec(dllexport) int mjolnir_team_want(void *L) {
+    lc_frame f;
+    if (!lc_begin(&f, L)) return 0;
+    long long asked = lc_take_integer(&f, 1, -1);
+    LONG want = asked == 0 || asked == 1 ? (LONG)asked : -1;
+    LONG was = InterlockedExchange(&teams_wanted, want);
+    const char *state = teams_install();
+    if (was != want)
+        fireteam_log("teams: this machine's lobby team is %s (%s)", want < 0 ? "none" : want ? "blue" : "red", state);
+    lc_push_string(&f, state, strlen(state));
+    lc_end(&f);
+    return 1;
+}
+
 /* Lua: mjolnir_jip_held() -> whether a joined world is held (held_flag). */
 __declspec(dllexport) int mjolnir_jip_held(void *L) {
     lc_frame f;
@@ -7397,6 +8017,15 @@ static struct scan scans[SCAN_COUNT] = {
     SCAN_SIM(SCAN_SEGMENT_DECODE, "segment decode", SEGMENT_DECODE, SEGMENT_DECODE_MASK),
     SCAN_SIM(SCAN_AI_UNIT_TEAM, "unit team store", AI_UNIT_TEAM, NULL),
     SCAN_SIM(SCAN_LIFT_SET_VELOCITY, "object_set_velocity", LIFT_SET_VELOCITY, LIFT_SET_VELOCITY_MASK),
+    SCAN_EXE(SCAN_LG_ADD, "world tracker add", LG_ADD, NULL),
+    SCAN_EXE(SCAN_LG_REMOVE, "world tracker remove", LG_REMOVE, NULL),
+    SCAN_EXE(SCAN_LG_WALK, "world tracker update pass", LG_WALK, NULL),
+    SCAN_EXE(SCAN_LG_WALK5, "world tracker slot-5 pass", LG_WALK5, NULL),
+    SCAN_SIM(SCAN_CHANNEL_CLOSE, "channel close", CHANNEL_CLOSE, NULL),
+    SCAN_SIM(SCAN_PROPS_REG, "session message table", PROPS_REG, PROPS_REG_MASK),
+    SCAN_SIM(SCAN_VIEW_SET_MODE, "view mode setter", VIEW_SET_MODE, NULL),
+    SCAN_SIM(SCAN_VIEW_KILL, "view kill", VIEW_KILL, NULL),
+    SCAN_SIM(SCAN_MV_BUILD, "variant build from the scenario", MV_BUILD, MV_BUILD_MASK),
 };
 #undef SCAN_SIM
 #undef SCAN_EXE

@@ -608,14 +608,14 @@ export function RejectionNote({
       <AlertIcon className="mt-0.5 w-3.5 h-3.5 shrink-0" />
       <ul className="min-w-0 flex-1 space-y-0.5">
         {problems.map((p, i) => (
-          <li key={i}>{p}</li>
+          <li key={i} className="break-words">{p}</li>
         ))}
       </ul>
       <button
         type="button"
         onClick={onDismiss}
         aria-label="Dismiss"
-        className="-m-1 shrink-0 rounded p-1 hover:text-[var(--mj-text)] cursor-pointer"
+        className="-m-1 shrink-0 rounded p-1 hover:text-[var(--mj-text)] cursor-pointer [@media(pointer:coarse)]:-m-2.5 [@media(pointer:coarse)]:p-2.5"
       >
         <CloseIcon className="w-3.5 h-3.5" />
       </button>

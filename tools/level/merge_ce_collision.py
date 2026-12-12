@@ -58,10 +58,19 @@ def ce_rotation(yaw, pitch, roll):
 # Covenant shield (c_field_generator) takes the Jackal shield's material: an
 # energy shield made to stop small-arms fire, where energy_hologram (CE's
 # "force field" type) is the hologram decoy's. Not yet confirmed in game.
-SCENERY_MATERIALS = [(("field_generator",), "energy_shield_thick_cov_jackal"),
+SCENERY_MATERIALS = [(("field_generator", "shield", "barrier", "holo"), "energy_shield_thick_cov_jackal"),
+                     (("glass", "window", "pane"), "brittle_glass"),
+                     (("ice", "icicle", "glacier"), "hard_terrain_ice"),
+                     (("snow",), "soft_terrain_snow"),
                      (("rock", "boulder", "stone", "cliff"), "hard_terrain_stone"),
-                     (("tree", "log", "stump", "wood", "branch"), "tough_organic_wood"),
-                     (("plant", "bush", "shrub", "grass", "fern", "leaf"), "soft_organic_plant")]
+                     (("tree", "log", "stump", "wood", "branch", "pallet", "plank"), "tough_organic_wood"),
+                     (("plant", "bush", "shrub", "grass", "fern", "leaf", "vine"), "soft_organic_plant"),
+                     (("metal", "steel", "crate", "barrel", "coil", "forerunner", "cov",
+                       "panel", "door", "gate", "bridge", "console", "terminal", "keypad",
+                       "machine", "cannon", "lift", "tower", "pillar", "antenna", "dish",
+                       "generator"), "hard_metal_thick"),
+                     (("sand",), "tough_terrain_sand"),
+                     (("dirt", "mud", "soil"), "tough_terrain_dirt")]
 
 
 def add_material(materials, game_material, shader_path):
@@ -98,7 +107,7 @@ def surface_points(s, surfaces, edges, vertices):
     return pts
 
 
-def split_blended_ground(staging, materials, surfaces, edges, vertices):
+def split_blended_ground(staging, materials, surfaces, edges, vertices, base_idx=0):
     """CE's ground shaders paint grass into sand (or dirt) per pixel: a blended
     shader takes its secondary detail map where the base map's alpha is low.
     A collision surface has one material, so each surface of such a shader
@@ -111,7 +120,8 @@ def split_blended_ground(staging, materials, surfaces, edges, vertices):
         from PIL import Image
     except ImportError:
         return {}
-    shaders = json.load(open(os.path.join(staging, "materials.json"), encoding="utf-8"))
+    with open(os.path.join(staging, "materials.json"), encoding="utf-8") as _fh:
+        shaders = json.load(_fh)
     by_path = {m["shader"].get("tag_path", "").lower(): m for m in shaders.values() if isinstance(m, dict) and "shader" in m}
     targets = {}
     for m in materials:
@@ -126,9 +136,17 @@ def split_blended_ground(staging, materials, surfaces, edges, vertices):
     if not targets:
         return {}
 
-    gl_path = os.path.join(staging, "bsp", "bsp_0.gltf")
-    g = json.load(open(gl_path, encoding="utf-8"))
-    bufs = [open(os.path.join(os.path.dirname(gl_path), b["uri"]), "rb").read() for b in g["buffers"]]
+    gl_path = os.path.join(staging, "bsp", f"bsp_{base_idx}.gltf")
+    if not os.path.exists(gl_path):
+        gl_path = os.path.join(staging, "bsp", "bsp_0.gltf")
+    if not os.path.exists(gl_path):
+        return {}
+    with open(gl_path, encoding="utf-8") as _fh:
+        g = json.load(_fh)
+    bufs = []
+    for b in g["buffers"]:
+        with open(os.path.join(os.path.dirname(gl_path), b["uri"]), "rb") as _fh:
+            bufs.append(_fh.read())
 
     def acc(i):
         a = g["accessors"][i]
@@ -200,31 +218,55 @@ def split_blended_ground(staging, materials, surfaces, edges, vertices):
     return out
 
 
-def main():
-    staging, out = sys.argv[1:3]
-    # --skip-entries / --extra (tools/level/b30_collision.py's output): the
-    # placements whose CE collision an upgraded map replaced, and the
-    # triangles (CE world units) of what replaced them.
-    extra = None
-    if "--extra" in sys.argv:
-        extra = json.load(open(sys.argv[sys.argv.index("--extra") + 1], encoding="utf-8"))
-    skip = set(extra.get("skip_entries", [])) if extra else set()
-    # --sim-machines <machines.json>: Halo 2's turning parts made machines of
-    # the simulation's own (tools/level/h2_machines.py), whose collision
-    # turns with them; at rest in the BSP it would stand where the part only
-    # sometimes is. A part whose machine has no collision of its own keeps
-    # the BSP's.
-    if "--sim-machines" in sys.argv:
-        machines = json.load(open(sys.argv[sys.argv.index("--sim-machines") + 1], encoding="utf-8"))
-        placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
-        skip |= {n for n, e in enumerate(placement["entries"]) if e.get("h2_motion") and machines.get(e.get("asset"), {}).get("collision")}
-    src_json = os.path.join(staging, "bsp", "collision_0.json")
-    meta = json.load(open(src_json, encoding="utf-8"))
+def active_bsp_indices(staging, override=None):
+    """Return active BSP indices from `--bsps` or `zone_sets.json` initial zone set."""
+    bsp_dir = os.path.join(staging, "bsp")
+    if override:
+        indices = []
+        for tok in str(override).split(","):
+            tok = tok.strip()
+            if not tok:
+                continue
+            idx = int(tok)
+            if idx not in indices and os.path.exists(os.path.join(bsp_dir, f"collision_{idx}.json")):
+                indices.append(idx)
+        return indices or [0]
+
+    zs_path = os.path.join(staging, "zone_sets.json")
+    if os.path.exists(zs_path):
+        try:
+            with open(zs_path, encoding="utf-8") as _fh:
+                doc = json.load(_fh)
+        except (OSError, ValueError):
+            doc = {}
+        sets = doc.get("zone_sets") or []
+        init_idx = doc.get("initial_zone_set", 0)
+        chosen = next((z for z in sets if isinstance(z, dict) and z.get("index") == init_idx), None)
+        if chosen is None and sets:
+            chosen = sets[0]
+        raw = []
+        if isinstance(chosen, dict):
+            if chosen.get("bsp_indices"):
+                raw = [int(i) for i in chosen["bsp_indices"]]
+            elif chosen.get("bsp_mask") is not None:
+                mask = int(chosen["bsp_mask"])
+                count = len(doc.get("bsps") or []) or 64
+                raw = [i for i in range(count) if (mask >> i) & 1]
+        active = [i for i in dict.fromkeys(raw) if os.path.exists(os.path.join(bsp_dir, f"collision_{i}.json"))]
+        if active:
+            return active
+    return [0]
+
+
+def load_collision_arrays(staging, json_path):
+    """Load decoded collision arrays and metadata from a staged `collision_{i}.json` + `.bin`."""
+    with open(json_path, encoding="utf-8") as _fh:
+        meta = json.load(_fh)
     order = meta.get("array_order") or ORDER_DEFAULT
     if isinstance(order, int):
         order = ORDER_DEFAULT
-    data = open(os.path.join(staging, meta["bin"]), "rb").read()
-
+    with open(os.path.join(staging, meta["bin"]), "rb") as _fh:
+        data = _fh.read()
     arrays, at = {}, 0
     for name in order:
         (count,) = struct.unpack_from("<I", data, at)
@@ -233,28 +275,64 @@ def main():
         size = struct.calcsize(fmt)
         arrays[name] = [struct.unpack_from(fmt, data, at + i * size) for i in range(count)]
         at += count * size
+    return meta, order, arrays
 
-    placement = json.load(open(os.path.join(staging, "placement.json"), encoding="utf-8"))
+
+def main():
+    staging, out = sys.argv[1:3]
+    bsps_arg = sys.argv[sys.argv.index("--bsps") + 1] if "--bsps" in sys.argv else None
+    # --skip-entries / --extra (tools/level/b30_collision.py's output): the
+    # placements whose CE collision an upgraded map replaced, and the
+    # triangles (CE world units) of what replaced them.
+    extra = None
+    if "--extra" in sys.argv:
+        with open(sys.argv[sys.argv.index("--extra") + 1], encoding="utf-8") as _fh:
+            extra = json.load(_fh)
+    skip = set(extra.get("skip_entries", [])) if extra else set()
+    # --sim-machines <machines.json>: Halo 2's turning parts made machines of
+    # the simulation's own (tools/level/h2_machines.py), whose collision
+    # turns with them; at rest in the BSP it would stand where the part only
+    # sometimes is. A part whose machine has no collision of its own keeps
+    # the BSP's.
+    if "--sim-machines" in sys.argv:
+        with open(sys.argv[sys.argv.index("--sim-machines") + 1], encoding="utf-8") as _fh:
+            machines = json.load(_fh)
+        with open(os.path.join(staging, "placement.json"), encoding="utf-8") as _fh:
+            placement = json.load(_fh)
+        skip |= {n for n, e in enumerate(placement["entries"]) if e.get("h2_motion") and machines.get(e.get("asset"), {}).get("collision")}
+    bsp_indices = active_bsp_indices(staging, bsps_arg)
+    base_idx = bsp_indices[0] if 0 not in bsp_indices else 0
+    src_json = os.path.join(staging, "bsp", f"collision_{base_idx}.json")
+    meta, order, arrays = load_collision_arrays(staging, src_json)
+
+    with open(os.path.join(staging, "placement.json"), encoding="utf-8") as _fh:
+        placement = json.load(_fh)
     # Placed as merge_ce_scene.py places them (ce_seat.py).
     from ce_seat import seat
     seat(placement, staging, log=lambda *_: None)
     planes, surfaces, edges, vertices = arrays["planes"], arrays["surfaces"], arrays["edges"], arrays["vertices"]
     materials = meta.setdefault("materials", [])
-    split = split_blended_ground(staging, materials, surfaces, edges, vertices)
+    split = split_blended_ground(staging, materials, surfaces, edges, vertices, base_idx=base_idx)
     cache, added, objects = {}, 0, 0
     for n, e in enumerate(placement["entries"]):
-        if e.get("kind") != "scenery" or not e.get("collision") or n in skip:
+        if (e.get("kind") not in ("scenery", "crate", "control", "machine")
+                or e.get("h2_door") is not None or not e.get("collision") or n in skip):
             continue
         path = os.path.join(staging, e["collision"])
         if path not in cache:
-            cache[path] = json.load(open(path, encoding="utf-8"))["triangles"]
-        flat = cache[path]
+            with open(path, encoding="utf-8") as _fh:
+                cdoc = json.load(_fh)
+            cache[path] = (cdoc["triangles"], cdoc.get("surface_flags") or [])
+        flat, surf_flags = cache[path]
         r = ce_rotation(*e.get("rot", [0, 0, 0]))
         t = e["pos"]
-        for i in range(0, len(flat), 9):
+        sc = float(e.get("scale") or 1.0)
+        if not (math.isfinite(sc) and sc > 0.01 and sc < 100.0):
+            sc = 1.0
+        for tri_idx, i in enumerate(range(0, len(flat), 9)):
             tri = []
             for j in range(3):
-                x, y, z = flat[i + 3 * j: i + 3 * j + 3]
+                x, y, z = (c * sc for c in flat[i + 3 * j: i + 3 * j + 3])
                 tri.append([r[k][0] * x + r[k][1] * y + r[k][2] * z + t[k] for k in range(3)])
             a, b, c = tri
             u = [b[k] - a[k] for k in range(3)]
@@ -274,11 +352,12 @@ def main():
                 # A ring walked from the surface's left: start vertex j, the
                 # forward edge the next one; nothing on the right.
                 edges.append((v0 + j, v0 + (j + 1) % 3, e0 + (j + 1) % 3, -1, surface, -1))
-            surfaces.append((plane, e0, TWO_SIDED, -1, scenery_material(materials, e.get("asset", ""))))
+            s_flag = (int(surf_flags[tri_idx]) & 0x0F) | TWO_SIDED if tri_idx < len(surf_flags) else TWO_SIDED
+            surfaces.append((plane, e0, s_flag, -1, scenery_material(materials, e.get("asset", ""))))
             added += 1
         objects += 1
 
-    def add_triangle(tri, material):
+    def add_triangle_raw(tri, mat_idx, flags=TWO_SIDED):
         a, b, c = tri
         u = [b[k] - a[k] for k in range(3)]
         v = [c[k] - a[k] for k in range(3)]
@@ -295,8 +374,47 @@ def main():
             vertices.append((tri[j][0], tri[j][1], tri[j][2], e0 + j))
         for j in range(3):
             edges.append((v0 + j, v0 + (j + 1) % 3, e0 + (j + 1) % 3, -1, surface, -1))
-        surfaces.append((plane, e0, TWO_SIDED, -1, add_material(materials, material, "scenery " + material)))
+        surfaces.append((plane, e0, flags, -1, mat_idx))
         return True
+
+    def add_triangle(tri, material):
+        return add_triangle_raw(tri, add_material(materials, material, "scenery " + material), TWO_SIDED)
+
+    extra_bsp_added, extra_bsp_count = 0, 0
+    for bsp_idx in bsp_indices:
+        if bsp_idx == base_idx:
+            continue
+        sub_json = os.path.join(staging, "bsp", f"collision_{bsp_idx}.json")
+        if not os.path.exists(sub_json):
+            continue
+        sub_meta, _, sub_arrays = load_collision_arrays(staging, sub_json)
+        sub_surfaces = sub_arrays.get("surfaces") or []
+        if not sub_surfaces:
+            print(f"  note: skipping empty BSP {bsp_idx} collision (0 surfaces)")
+            continue
+        extra_bsp_count += 1
+        sub_edges = sub_arrays["edges"]
+        sub_vertices = sub_arrays["vertices"]
+        sub_mats = sub_meta.get("materials") or []
+        for s_idx, surf in enumerate(sub_surfaces):
+            pts = surface_points(s_idx, sub_surfaces, sub_edges, sub_vertices)
+            if len(pts) < 3:
+                continue
+            src_mat_idx = surf[4]
+            if 0 <= src_mat_idx < len(sub_mats):
+                sm = sub_mats[src_mat_idx]
+                gm = sm.get("game_material") or "hard_terrain_stone"
+                sp = sm.get("shader_path") or f"bsp{bsp_idx}_mat_{src_mat_idx}"
+                dst_mat_idx = add_material(materials, gm, sp)
+                if sm.get("material_type") is not None and materials[dst_mat_idx].get("material_type") is None:
+                    materials[dst_mat_idx]["material_type"] = sm["material_type"]
+            else:
+                dst_mat_idx = add_material(materials, "hard_terrain_stone", f"bsp{bsp_idx}_default")
+            flags = int(surf[2]) | TWO_SIDED
+            for k in range(1, len(pts) - 1):
+                if add_triangle_raw((pts[0], pts[k], pts[k + 1]), dst_mat_idx, flags):
+                    extra_bsp_added += 1
+    added += extra_bsp_added
 
     extra_added = 0
     if extra:
@@ -314,7 +432,8 @@ def main():
     bin_name = os.path.splitext(os.path.basename(out))[0] + ".bin"
     out_dir = os.path.dirname(os.path.abspath(out))
     os.makedirs(out_dir, exist_ok=True)
-    open(os.path.join(out_dir, bin_name), "wb").write(blob)
+    with open(os.path.join(out_dir, bin_name), "wb") as _fh:
+        _fh.write(blob)
     meta["bin"] = bin_name
     meta["counts"] = {name: len(arrays[name]) for name in order}
     # A staging may arrive with a tail of its own (Halo 2's instanced
@@ -323,9 +442,10 @@ def main():
     prior = meta.get("scenery_surfaces") or {}
     meta["scenery_surfaces"] = {"objects": objects + prior.get("objects", 0), "surfaces": added + prior.get("surfaces", 0),
                                 "note": "standalone surfaces after the BSP's own; mjolnir level collision links them into the tree"}
-    json.dump(meta, open(out, "w", encoding="utf-8"), indent=1)
-    print(f"{objects} scenery placement(s), {len(skip)} replaced: {added} collision surface(s) added "
-          f"({extra_added} for the replacements) -> {out}")
+    with open(out, "w", encoding="utf-8") as _fh:
+        json.dump(meta, _fh, indent=1)
+    print(f"{objects} scenery placement(s), {len(skip)} replaced, {extra_bsp_count} extra BSP(s) ({extra_bsp_added} tris): "
+          f"{added} collision surface(s) added ({extra_added} for the replacements) -> {out}")
     for name, (grass, total) in split.items():
         print(f"  {name}: {grass} of {total} surface(s) are grass")
 

@@ -119,12 +119,14 @@ do
     local named = Settings.variantLine()
     assert((";" .. named .. ";"):find(";trait.primary_weapon=1;", 1, true), "the battle rifle's place: " .. named)
     assert((";" .. named .. ";"):find(";trait.secondary_weapon=16;", 1, true), "the sentinel beam's place: " .. named)
-    eq(table.concat(Settings.changes("slayer"), "|"), "PRIMARY WEAPON: BATTLE RIFLE|SECONDARY WEAPON: SENTINEL BEAM",
+    -- The card's shorter labels, so the weapon fits its narrow column (#494).
+    eq(table.concat(Settings.changes("slayer"), "|"), "PRIMARY: BATTLE RIFLE|SECONDARY: SENTINEL BEAM",
         "the lobby card names both")
+    eq(primary.label, "PRIMARY WEAPON", "the settings screen keeps the full label")
     local kept = Settings.save()
     Settings.reset()
     eq(table.concat(Settings.describe(named, "slayer"), "|"),
-        "PRIMARY WEAPON: BATTLE RIFLE|SECONDARY WEAPON: SENTINEL BEAM", "a client reads them back")
+        "PRIMARY: BATTLE RIFLE|SECONDARY: SENTINEL BEAM", "a client reads them back")
     Settings.load(kept)
     eq(Settings.variantLine(), named, "named weapons save and load")
     -- The loader hands both to the variant as fields.

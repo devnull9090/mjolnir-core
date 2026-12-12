@@ -345,6 +345,15 @@ mjolnir map pack out/bgl --code BGL --version 1.0.0 --sign
   stops if the level places one no container holds. The map would still load,
   with no error and those objects gone, and a PC with the containers loose in its
   Paks folder would never show it, as Yoyorast 2.6.0 and 2.7.0 didn't.
+- A Halo 2 map's turning parts and doors also need the actors that draw them:
+  `pakchunk987-MJOLNIRGEAR-<CODE>_P` and `pakchunk987-MJOLNIRACT-<CODE>_P`,
+  which the conversion writes into `machines/` as well. `map pack` takes them
+  from there, and stops if the level's `gears` or `doors` name a Blueprint
+  (`class`) no container holds: without it the machines turn unseen.
+  Foundation's fans went missing that way in its first plain pack
+  (an unpublished candidate, 2026-12-01; Ivory Tower's and Waterworks' lacked
+  their door actors too), and the loader looked for the fans every 2 s for a
+  minute, 28 ms a look.
 - The tag editor publishes it, as it publishes content mods: it signs the
   archive with the publisher's device key, then creates or updates the hub
   mod and uploads the release (`POST /mods`, `POST /mods/{slug}/releases`,

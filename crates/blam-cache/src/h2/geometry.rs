@@ -84,6 +84,12 @@ pub struct Section {
     /// vertex types (section-local unless the section has no node map);
     /// empty when the vertices carry none.
     pub vertex_nodes: Vec<u8>,
+    /// Per-vertex skinning `(joints, weights)` for rigid boned (`0x02`/`0x03`,
+    /// stride 16: `BLENDINDICES0` at `+12`, weight `[255,0,0,0]`) and skinned
+    /// (`0x04..=0x09`, stride 20: `BLENDINDICES0` at `+12..16`, `BLENDWEIGHT0`
+    /// at `+16..20`; proven in `halo2.dll` `0xb6aeea..0xb6af85` and
+    /// `FUN_180964470`). Indices are section-local (map via `node_map`).
+    pub skin: Vec<([u8; 4], [u8; 4])>,
     /// Every resource entry as (type, locator, index or element size, size),
     /// for decoding the ones not read here.
     pub resources: Vec<(u8, u16, i16, usize)>,
@@ -162,8 +168,13 @@ fn f32s<const N: usize>(b: &[u8], at: usize) -> [f32; N] {
 pub(crate) fn block<'a>(cache: &'a Cache, owner: &'a CacheFile, raw: u32) -> Result<(&'a CacheFile, usize), Error> {
     let file = match raw >> 30 {
         0 => owner,
+        1 => cache.mainmenu.as_ref().ok_or_else(|| Error::Unsupported("section data in mainmenu.map, which is not open".into()))?,
         2 => cache.shared.as_ref().ok_or_else(|| Error::Unsupported("section data in shared.map, which is not open".into()))?,
-        loc => return Err(Error::Unsupported(format!("section data in shared file {loc} (mainmenu or single-player shared)"))),
+        3 => cache
+            .single_player_shared
+            .as_ref()
+            .ok_or_else(|| Error::Unsupported("section data in single_player_shared.map, which is not open".into()))?,
+        loc => return Err(Error::Unsupported(format!("unknown shared resource file locator {loc}"))),
     };
     Ok((file, (raw & 0x3FFF_FFFF) as usize))
 }
@@ -236,16 +247,32 @@ pub fn read(
         for (i, v) in s.vertices.iter_mut().enumerate().take(n) {
             let o = i * stride;
             match (ty, stride) {
-                // Plain (0x01), rigid boned (0x02) and skinned (0x04, 0x06,
-                // 0x08) positions, all in object space already: the node
-                // indices and weights after the first 12 bytes only matter
-                // for animation.
-                (0x01, 12) | (0x02, 16) | (0x04 | 0x06 | 0x08, 20) => {
+                // Plain (0x01), rigid boned (0x02/0x03) and skinned (0x04..=0x09)
+                // positions (`halo2.dll` `0xb6aeea..0xb6af85` & `FUN_180964470`:
+                // `0x02`/`0x03` = pos + BLENDINDICES0 u8x4 @+12; `0x04..=0x09` =
+                // pos + BLENDINDICES0 @+12 + BLENDWEIGHT0 @+16). Mask trailing
+                // unused weight lanes on 2-bone (`0x04`/`0x05`) and 3-bone
+                // (`0x06`/`0x07`) vertices against non-zero padding bytes.
+                (0x01, 12) | (0x02 | 0x03, 16) | (0x04..=0x09, 20) => {
                     if stride > 12 {
                         if s.vertex_nodes.len() < n {
                             s.vertex_nodes.resize(n, 0);
                         }
+                        if s.skin.len() < n {
+                            s.skin.resize(n, ([0; 4], [255, 0, 0, 0]));
+                        }
                         s.vertex_nodes[i] = bytes[o + 12];
+                        let joints = [bytes[o + 12], bytes[o + 13], bytes[o + 14], bytes[o + 15]];
+                        let weights = if stride >= 20 {
+                            match ty {
+                                0x04 | 0x05 => [bytes[o + 16], bytes[o + 17], 0, 0],
+                                0x06 | 0x07 => [bytes[o + 16], bytes[o + 17], bytes[o + 18], 0],
+                                _ => [bytes[o + 16], bytes[o + 17], bytes[o + 18], bytes[o + 19]],
+                            }
+                        } else {
+                            [255, 0, 0, 0]
+                        };
+                        s.skin[i] = (joints, weights);
                     }
                     let p: [f32; 3] = f32s(bytes, o);
                     v.position = match compression.position {
@@ -271,7 +298,7 @@ pub fn read(
             }
         }
         match (ty, stride) {
-            (0x01, 12) | (0x02, 16) | (0x04 | 0x06 | 0x08, 20) => has_position = true,
+            (0x01, 12) | (0x02 | 0x03, 16) | (0x04..=0x09, 20) => has_position = true,
             (0x1D, _) => s.has_lightmap_uv = true,
             (0x2F, _) => s.has_incident = true,
             _ => {}

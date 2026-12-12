@@ -74,6 +74,9 @@ class Scenario:
     def names(self):
         return [self.name32(o) for o in self.block(self.s, 0x204, 36)]
 
+    def bsp_count(self):
+        return len(self.block(self.s, 0x5A4, 32))
+
     def placements(self, field, palette_field):
         """Machines or controls: 64-byte placements."""
         names, palette, out = self.names(), self.palette(palette_field), []

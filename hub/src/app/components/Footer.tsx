@@ -64,7 +64,7 @@ export function Footer() {
                 href="https://github.com/devnull9090/mjolnir-core"
                 target="_blank"
                 aria-label="GitHub"
-                className="text-text-dim hover:text-foreground transition-colors"
+                className="-m-2.5 p-2.5 text-text-dim hover:text-foreground transition-colors"
               >
                 <GitHubIcon className="w-5 h-5" />
               </Link>
@@ -72,7 +72,7 @@ export function Footer() {
                 href="https://discord.gg/9gxYZsByW9"
                 target="_blank"
                 aria-label="Discord"
-                className="text-text-dim hover:text-foreground transition-colors"
+                className="-m-2.5 p-2.5 text-text-dim hover:text-foreground transition-colors"
               >
                 <DiscordIcon className="w-5 h-5" />
               </Link>

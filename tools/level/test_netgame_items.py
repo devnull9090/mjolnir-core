@@ -67,6 +67,14 @@ class Families(unittest.TestCase):
 
 
 class Respawn(unittest.TestCase):
+    def test_only_a_levitating_pickup_stays_at_rest(self):
+        # MJOLNIR Lobby holds every at-rest weapon and equipment where it was
+        # placed (#535), so the flag must stay on levitating pickups alone.
+        self.assertEqual(g.pickup_flags(True), {})
+        self.assertEqual(g.pickup_flags(False), {"object data.placement flags": "0x0"})
+        g.pickup_flags(False)["object data.placement flags"] = "0x20"
+        self.assertEqual(g.NOT_AT_REST, {"object data.placement flags": "0x0"})
+
     def test_spawn_time(self):
         self.assertEqual(g.spawn_time({"spawn_time": 45, "collection_spawn_time": 0}, 0), "45")
         self.assertEqual(g.spawn_time({"spawn_time": 0, "collection_spawn_time": 60}, 0), "60")
@@ -84,6 +92,33 @@ class Kits(unittest.TestCase):
         self.assertEqual((kits[0]["frag_grenades"], kits[0]["plasma_grenades"]), (2, 0))
         self.assertTrue(kits[0]["profile"])
         self.assertEqual(kits[0]["traits"], {"primary_weapon": 254, "secondary_weapon": 254, "grenades": 1})
+
+    def test_halo3_profile_through_its_tag_map(self):
+        """A Halo 3 starting profile as scenario.rs stages it, its weapons
+        named through the Halo 3 tag map: a battle rifle and SMG start
+        comes out as one, with the profile's own grenade counts."""
+        import json
+        import os
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        tags = json.load(open(os.path.join(root, "defs", "level", "h3-tag-map.json")))["weapons"]
+        palette = json.load(open(os.path.join(root, "defs", "level", "palette-map.json")))
+
+        def h3(section, asset):
+            return next((c for c in tags.get(asset, []) if c in palette[section]), None)
+
+        profile = {"game_types": ["AllGames", "None", "None", "None"], "flags": 0, "no_grenades": False,
+                   "plasma_grenades": False, "h3_grenades": [1, 3, 0, 0],
+                   "item_collections": [
+                       {"item_collection": None, "items": [{"asset": "objects\\weapons\\rifle\\battle_rifle\\battle_rifle",
+                                                            "tag_class": "weap", "weight": 1.0}]},
+                       {"item_collection": None, "items": [{"asset": "objects\\weapons\\rifle\\smg\\smg",
+                                                            "tag_class": "weap", "weight": 1.0}]}]}
+        kits = g.starting_kits([profile], True, h3, palette["trait_weapons"])
+        self.assertEqual(len(kits), 1)
+        self.assertEqual(kits[0]["weapons"], ["battle_rifle", "smg"])
+        self.assertEqual((kits[0]["frag_grenades"], kits[0]["plasma_grenades"]), (1, 3))
+        self.assertTrue(kits[0]["profile"])
+        self.assertEqual(len(kits[0]["families"]), len(g.all_families(True)))
 
     def test_flags(self):
         none = g.starting_kits([entry(["AllGames"], ["w/smg"], 1)], True, resolve, WEAPONS)[0]
@@ -268,6 +303,13 @@ class Splice(unittest.TestCase):
         self.assertIsNone(level)
         self.assertIn("not this pack's conversion", why)
 
+    def test_a_pickup_started_higher_is_still_this_conversion(self):
+        shipped = self.level(weapons=[{"type": "smg", "pos": [100.0, 200.0, 300.0]}])
+        fresh = self.level(weapons=[{"type": "smg", "pos": [100.0, 200.0, 371.9]}])
+        level, why = add_netgame.splice(shipped, fresh)
+        self.assertIsNone(why)
+        self.assertEqual(level["blam"]["weapons"], fresh["blam"]["weapons"])
+
     def test_shipped_spawn_sets_must_lead(self):
         shipped = self.level()
         shipped["spawn_sets"] = [{"label": "spawn_set_0", "families": ["slayer"]}]
@@ -276,6 +318,127 @@ class Splice(unittest.TestCase):
         level, why = add_netgame.splice(shipped, fresh)
         self.assertIsNone(level)
         self.assertIn("spawn sets", why)
+
+
+def square(z_at, half=5.0):
+    """Two up-facing triangles (anticlockwise seen from above, as CE stages
+    a floor) over [-half, half]^2, at heights z_at(x, y)."""
+    p = lambda x, y: (x, y, z_at(x, y))
+    a, b, c, d = p(-half, -half), p(half, -half), p(half, half), p(-half, half)
+    return [(a, b, c), (a, c, d)]
+
+
+class SlopeLift(unittest.TestCase):
+    def test_flat_ground_adds_nothing(self):
+        self.assertEqual(g.ground_rise(square(lambda x, y: 2.0), [0.0, 0.0, 2.01], 0.3), 0.0)
+
+    def test_a_slope_lifts_by_the_rise_within_reach(self):
+        # 45 degrees uphill along +x: the ground 0.3 away stands 0.3 higher.
+        rise = g.ground_rise(square(lambda x, y: 2.0 + x), [0.0, 0.0, 2.001], 0.3)
+        self.assertAlmostEqual(rise, 0.3, places=6)
+        # Uphill between two bearings is still found on the ring.
+        tilted = square(lambda x, y: 2.0 + 0.6 * x + 0.3 * y)
+        self.assertGreater(g.ground_rise(tilted, [0.0, 0.0, 2.001], 0.3), 0.18)
+
+    def test_a_ceiling_or_a_ledge_overhead_does_not_count(self):
+        floor = square(lambda x, y: 0.0)
+        ceiling = [(a, c, b) for a, b, c in square(lambda x, y: 0.2)]   # faces down
+        ledge = square(lambda x, y: 0.5, half=0.2)                       # faces up, out of reach
+        self.assertEqual(g.ground_rise(floor + ceiling + ledge, [0.0, 0.0, 0.001], 0.3), 0.0)
+
+    def test_no_ground_under_the_origin_adds_nothing(self):
+        self.assertEqual(g.ground_rise([], [0.0, 0.0, 1.0], 0.3), 0.0)
+        self.assertEqual(g.ground_rise(square(lambda x, y: x), [9.0, 9.0, 9.0], 0.3), 0.0)
+        self.assertEqual(g.ground_rise(square(lambda x, y: x), [0.0, 0.0, 0.0], 0.0), 0.0)
+
+    def test_reach_is_the_models_farthest_corner_across(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "gun.gltf")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"accessors": [{"min": [-0.3, -0.1, -0.4], "max": [0.9, 0.2, 0.4]}],'
+                        ' "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}]}')
+            # glTF is y up in metres: across is x and z, 3.048 m to the unit.
+            self.assertAlmostEqual(g.model_reach(path, 3.048), (0.9 ** 2 + 0.4 ** 2) ** 0.5 / 3.048)
+            self.assertEqual(g.model_reach(os.path.join(d, "missing.gltf"), 3.048), 0.0)
+
+
+class Gen4AndReachPlacements(unittest.TestCase):
+    def test_gen_ce_level_places_weapon_and_equipment_entries(self):
+        import json
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            staging = os.path.join(d, "staging")
+            os.makedirs(staging)
+            placement = {
+                "source": "haloreach_mcc",
+                "world_unit_meters": 3.048,
+                "player_starts": [{"pos": [0.0, 0.0, 1.0], "facing": 0.0, "team": 0, "game_types": ["AllGames"]}],
+                "netgame_flags": [],
+                "entries": [
+                    {
+                        "kind": "weapon",
+                        "asset": "objects\\weapons\\rifle\\dmr\\dmr",
+                        "pos": [1.0, 0.0, 1.0],
+                        "rot": [0.0, 0.0, 0.0],
+                        "mp_filter": {"game_modes": ["AllGames"], "spawn_flags": 0},
+                    },
+                    {
+                        "kind": "weapon",
+                        "asset": "objects\\weapons\\melee\\energy_sword\\energy_sword",
+                        "pos": [2.0, 0.0, 1.0],
+                        "rot": [0.0, 0.0, 0.0],
+                        "mp_filter": {"game_modes": ["AllGames"], "spawn_flags": 1},
+                    },
+                    {
+                        "kind": "weapon",
+                        "asset": "objects\\weapons\\rifle\\concussion_rifle\\concussion_rifle",
+                        "pos": [3.0, 0.0, 1.0],
+                        "rot": [0.0, 0.0, 0.0],
+                        "mp_filter": {"game_modes": ["AllGames"], "spawn_flags": 0},
+                    },
+                    {
+                        "kind": "weapon",
+                        "asset": "objects\\weapons\\h2a_battle_rifle\\h2a_br",
+                        "pos": [4.0, 0.0, 1.0],
+                        "rot": [0.0, 0.0, 0.0],
+                        "mp_filter": {"game_modes": ["AllGames"], "spawn_flags": 4},
+                    },
+                    {
+                        "kind": "equipment",
+                        "asset": "objects\\weapons\\h2a_frag_grenade\\h2a_frag_grenade",
+                        "pos": [5.0, 0.0, 1.0],
+                        "rot": [0.0, 0.0, 0.0],
+                        "mp_filter": {"game_modes": ["AllGames"], "spawn_flags": 0},
+                    },
+                ],
+            }
+            with open(os.path.join(staging, "manifest.json"), "w", encoding="utf-8") as f:
+                json.dump({"source": "haloreach_mcc"}, f)
+            with open(os.path.join(staging, "placement.json"), "w", encoding="utf-8") as f:
+                json.dump(placement, f)
+            transform = {
+                "canvas": "B40",
+                "delta": [0.0, 0.0, 0.0],
+                "bsp_index": 8,
+                "scenario_bsp_index": 0,
+                "own_bsp": True,
+                "world_bounds": {"min": [-10.0, -10.0, -10.0], "max": [10.0, 10.0, 10.0]},
+            }
+            tpath = os.path.join(d, "test.sbsp.transform.json")
+            out = os.path.join(d, "test.level.json")
+            with open(tpath, "w", encoding="utf-8") as f:
+                json.dump(transform, f)
+            old_argv = sys.argv
+            try:
+                sys.argv = ["gen_ce_level.py", staging, tpath, out]
+                g.main()
+            finally:
+                sys.argv = old_argv
+            level = json.load(open(out, encoding="utf-8"))
+            self.assertEqual([w["type"] for w in level["blam"]["weapons"]],
+                             ["battle_rifle", "energy_sword", "fuel_rod_gun"])
+            self.assertEqual([eq["type"] for eq in level["blam"]["equipment"]],
+                             ["frag_grenade"])
 
 
 if __name__ == "__main__":

@@ -28,6 +28,14 @@ def transport_routes():
 SPIRIT_SCRIPT = "pwr_transports.hsc"
 
 
+def warmup_spot_flags():
+    """Warmup player starts on the neutral base (plan_warmup_spots.py), one per
+    player: pwr_warmup_1..N, 0.8 m above each support floor and facing out as
+    pwr_warmup does. A map rebuild that changes nothing else adds just these."""
+    return [{"name": f"pwr_warmup_{k}", "pos": layout.ue([s[0], s[1], s[2]+.8]), "yaw": 90}
+            for k, s in enumerate(layout.WARMUP_SPOTS, 1)]
+
+
 def spirit_leave_script(point_sets):
     """A command script per Spirit route, cs_spirit_leave_<place>, which the
     host runs on the Spirit's pilot once its troops are off (warfare_spirits).
@@ -251,6 +259,8 @@ def apply(source):
     for team, flight in layout.FLIGHTS.items():
         flag(team+"_flight_start", flight["start"], flight["yaw"])
         flag(team+"_flight_end", flight["end"], flight["yaw"])
+    # Last, so no earlier flag moves; pwr_warmup stays for a DLL without them.
+    flags.extend(warmup_spot_flags())
     # All starts and mode state are native/simulation-owned. These lists are data.
     return level
 
@@ -262,7 +272,9 @@ def validate(level):
         expected["capture_candidates"] = [[layout.ue(p) for p in site] for site in candidate_spots()]
     assert level["warfare"] == expected
     flags={f["name"]:f for f in blam["cutscene_flags"] if f.get("name","").startswith("pwr_")}
-    assert len(flags)==12, "Expected warmup, homes, drops, three captures and four flight endpoint flags"
+    spots=len(layout.WARMUP_SPOTS)
+    assert len(flags)==12+spots, "Expected warmup, homes, drops, three captures, four flight endpoints and the warmup spots"
+    assert all(f"pwr_warmup_{k}" in flags for k in range(1, spots+1))
     transports=[v for v in blam["vehicles"] if v.get("tag")==PELICAN_TAG]
     assert len(transports)==2
     assert all(v["placed"] is False and not v.get("set") for v in transports)

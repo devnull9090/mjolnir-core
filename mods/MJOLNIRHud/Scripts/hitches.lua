@@ -40,10 +40,13 @@ local LINES_PER_MINUTE = 30
 local SO_FAR_SECONDS = 300 -- this often, a summary so far into hitches.log
 local FILE_CAP = 512 * 1024
 local TOP_LOOPS = 8
+local FLUSH_INTERVAL = 2.0
 
 local log = print
 local filePath = nil
 local modRef = rawget(_G, "ModRef")
+local pendingLines = {}
+local lastFlushAt = 0
 
 --- This world's numbers; nil in the menu.
 local S = nil
@@ -60,17 +63,28 @@ local function fresh(world)
     }
 end
 
-local function append(lines)
-    if not filePath then return end
+local function flushLog(force, now)
+    if not filePath or #pendingLines == 0 then return end
+    local t = now or os.clock()
+    if not force and t - lastFlushAt < FLUSH_INTERVAL then return end
     local f = io.open(filePath, "ab")
     if not f then return end
+    local lines = pendingLines
+    pendingLines = {}
+    lastFlushAt = t
     for _, line in ipairs(lines) do f:write(line, "\n") end
     f:close()
 end
 
+local function append(lines, immediate)
+    if not filePath then return end
+    for _, line in ipairs(lines) do pendingLines[#pendingLines + 1] = line end
+    if immediate then flushLog(true) end
+end
+
 local function say(line, fileOnly)
     if not fileOnly then log(line) end
-    append({ os.date("%H:%M:%S ") .. line })
+    append({ os.date("%H:%M:%S ") .. line }, false)
 end
 
 --------------------------------------------------------------------------------
@@ -171,6 +185,7 @@ local function cameraOf(ctx)
 end
 
 local function hitch(s, ctx, from, to, ms)
+    collect(s)
     s.hitches = s.hitches + 1
     local b = ms < 50 and 1 or ms < 100 and 2 or ms < 250 and 3 or 4
     s.buckets[b] = s.buckets[b] + 1
@@ -188,6 +203,7 @@ local function hitch(s, ctx, from, to, ms)
 end
 
 local function longFrame(s, from, to, ms)
+    collect(s)
     s.long[#s.long + 1] = ms
     say(string.format("long frame: %.1f s on %s, %s; Lua: %s", ms / 1000, s.world,
         s.live and string.format("%.1f s in", from - s.liveAt) or "before the player was in the world",
@@ -203,7 +219,11 @@ function Hitches.frame(ctx, t)
     if not (state.on and s and state.pc) then return end
     local ok, address = pcall(addressOf, ctx)
     if not ok or address ~= state.pc then return end
-    collect(s)
+    s.workPoll = (s.workPoll or 0) + 1
+    if s.workPoll >= 30 then
+        s.workPoll = 0
+        collect(s)
+    end
     local from = state.last
     state.last = t
     if s.live and state.listener then pcall(state.listener, t) end
@@ -238,6 +258,7 @@ local function summary(s, label, fileOnly)
         s.world, label, duration(played), s.frames, percentile(s, 0.5), percentile(s, 0.95),
         percentile(s, 0.99), s.worst, s.hitches, s.buckets[1], s.buckets[2], s.buckets[3], s.buckets[4],
         s.unprinted > 0 and string.format(" (%d not logged one by one)", s.unprinted) or "", long), fileOnly)
+    collect(s)
     local loops = {}
     for name, w in pairs(s.work) do loops[#loops + 1] = { name = name, ms = w.ms, worst = w.worst } end
     table.sort(loops, function(a, b) return a.ms > b.ms end)
@@ -248,6 +269,7 @@ local function summary(s, label, fileOnly)
     end
     say(string.format("Lua on %s%s: %s", s.world, label,
         #parts > 0 and table.concat(parts, ", ") or "no loop run read a millisecond"), fileOnly)
+    flushLog(true)
 end
 
 --------------------------------------------------------------------------------
@@ -278,17 +300,18 @@ function Hitches.poll(pc, world)
             local lines = { "", os.date("== %Y-%m-%d %H:%M:%S ") .. world .. " ==" }
             local okS, settings = pcall(function() return state.settings and state.settings() end)
             if okS and settings then lines[3] = settings end
-            append(lines)
+            append(lines, true)
         end
     end
+    local t = os.clock()
     if not (S and pc) then
         state.pc = nil
+        flushLog(false, t)
         return false
     end
     local ok, address = pcall(addressOfPc, pc)
     address = ok and address or nil
     if address ~= state.pc then state.pc, state.last = address, nil end
-    local t = os.clock()
     if not S.live then
         local okPawn, here = pcall(pawnOf, pc)
         if okPawn and here then S.live, S.liveAt, S.soFarAt = true, t, t end
@@ -296,6 +319,7 @@ function Hitches.poll(pc, world)
         S.soFarAt = t
         summary(S, " so far", true)
     end
+    flushLog(false, t)
     return timed
 end
 

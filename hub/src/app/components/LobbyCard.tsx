@@ -18,12 +18,12 @@ export function LobbyCard({ lobby: l, coverUrl, compact = false }: { lobby: Lobb
       <MapCover
         src={coverUrl}
         code={l.map_code}
-        className={`${compact ? "w-28" : "w-32 sm:w-44"} shrink-0 !aspect-auto`}
+        className={`${compact ? "w-20 min-[400px]:w-28" : "w-20 min-[400px]:w-32 sm:w-44"} shrink-0 !aspect-auto`}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-2 p-3 sm:p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h3 className="truncate font-bold text-foreground">{l.name}</h3>
+            <h3 className="line-clamp-2 break-words font-bold text-foreground sm:line-clamp-1">{l.name}</h3>
             <p className="truncate text-sm text-text-muted">
               {l.map_title ?? l.map_code} · {GAME_TYPE_NAMES[l.game_type] ?? l.game_type}
             </p>

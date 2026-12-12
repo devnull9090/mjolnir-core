@@ -104,4 +104,18 @@ logged = {}
 eq(Again.arm(function(line) logged[#logged + 1] = line end), false, "a refused watch")
 assert(logged[1]:find("cannot watch", 1, true), "says the bipeds come from scans")
 
+-- Optional trackAllObjects indexes non-biped BlamObjectActors without changing Bipeds.count().
+Bipeds.trackAllObjects(true)
+local crateClass = class("BP_UNSC_Gen_Crate_F_C", ancestor)
+local c1 = actor(crateClass, "Crate_1")
+made(c1)
+eq(Bipeds.count(), 4, "trackAllObjects keeps Bipeds.count() limited to bipeds")
+eq(#Bipeds.byClass("BP_UNSC_Gen_Crate_F_C"), 1, "byClass finds exact crate actor")
+eq(#Bipeds.byClass("BlamObjectActor"), 1, "byClass BlamObjectActor returns tracked pool")
+c1.valid = false
+eq(#Bipeds.byClass("BP_UNSC_Gen_Crate_F_C"), 0, "byClass filters invalid actor before prune")
+Bipeds.prune()
+eq(#Bipeds.byClass("BP_UNSC_Gen_Crate_F_C"), 0, "prune drops invalid allObjects")
+Bipeds.trackAllObjects(false)
+
 print("Bipeds: one watch from load, classes and derived Blueprints, class defaults, pruning, scans")

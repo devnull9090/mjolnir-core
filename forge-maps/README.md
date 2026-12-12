@@ -1,7 +1,7 @@
 # Forge Canvas, Crossline and Roadworks Circuit
 
 Forge Canvas is an empty 64 × 64 metre deck with a two-metre grid and open sky.
-Crossline **0.3.0** is a **96 × 160 metre** Red versus Blue arena and construction
+Crossline **0.3.1** is a **96 × 160 metre** Red versus Blue arena and construction
 showcase with raised bases, broad ramps, galleries, linked green teleporters
 and two stock Warthogs. A continuous perimeter of 96 long wall panels forms a
 9 m boundary around the 4.5 m raised routes. Separate utility lanes display
@@ -177,7 +177,7 @@ pack and canvas inputs. `--pack-manifest` can be repeated when supplying
 several exact built pack releases.
 
 The default map versions are Roadworks Circuit **0.2.0**, Forge Canvas
-**0.1.0** and Crossline **0.3.0**. `--version` explicitly overrides the version
+**0.1.0** and Crossline **0.3.1**. `--version` explicitly overrides the version
 for the selected build.
 
 Every run creates a new retained directory under `forge-maps/build/`. It

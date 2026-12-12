@@ -63,7 +63,25 @@ fi
 src="$1"
 code="$2"
 out="$3"
-install="${4:-}"
+shift 3
+install=""
+remaster="${REMASTER:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --install) install="--install" ;;
+    --remaster) remaster="1" ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+raw_render_mode="${RENDER_MODE:-classic}"
+if [ "$raw_render_mode" = "remaster" ]; then
+  remaster="1"
+  render_mode="classic"
+else
+  render_mode="$raw_render_mode"
+fi
+stage1_install="$install"
+[ "$remaster" = "1" ] && stage1_install=""
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 mjolnir="${MJOLNIR:-$repo/target/release/mjolnir}"
@@ -119,10 +137,14 @@ else
   # builds, mjolnir cache stage for MCC's Halo 2. Other games are named and
   # refused. A mjolnir that cannot tell keeps the old route.
   stager="$("$mjolnir" cache info --field stager "$src" 2>/dev/null | tr -d '\r' || true)"
+  [ "${HALO2UE_STAGER:-0}" = "1" ] && [ "$stager" = "blam-cache" ] && stager="halo2ue"
   case "$stager" in
     blam-cache)
-      echo "== 1/6 staging $src (Halo 2: mjolnir cache stage)"
-      "$mjolnir" cache stage "$src" --out "$staging" --replace
+      echo "== 1/6 staging $src (mjolnir cache stage)"
+      stage_args=(--out "$staging" --replace)
+      [ -n "${HALO2UE_RESOURCES:-}" ] && stage_args+=(--resources "$HALO2UE_RESOURCES")
+      [ -n "${HALO2UE_REFERENCE_MAPS:-}" ] && stage_args+=(--reference-maps "$HALO2UE_REFERENCE_MAPS")
+      "$mjolnir" cache stage "$src" "${stage_args[@]}"
       ;;
     none)
       "$mjolnir" cache info "$src" >&2
@@ -152,6 +174,11 @@ fi
 # itself, the lightmap solver is CE's radiosity, the foliage follows CE's
 # detail maps) run for Halo 1 only.
 source_game="$(python -c "import json,sys; print(json.load(open(sys.argv[1])).get('source', 'halo_ce'))" "$staging/manifest.json" | tr -d '\r')"
+# Halo 2, Halo 3, Halo: Reach, Halo 4 and Halo 2 Anniversary stagings
+# (`mjolnir cache stage`) share the pipeline's defaults; the steps built on
+# Halo 2's own tags stay Halo 2's.
+cache_staged=0
+case "$source_game" in halo2_mcc|halo3_mcc|haloreach_mcc|halo4_mcc|halo2a_mcc) cache_staged=1 ;; esac
 name="$(basename "$(cd "$staging" && pwd)")"
 [ "$name" = "staging" ] && name="$(basename "$src" .map)"
 # Custom maps carry spaces and capitals ("Yoyorast Island V2.map"); the name
@@ -160,19 +187,81 @@ name="$(printf '%s' "$name" | tr 'A-Z ' 'a-z_' | tr -cd 'a-z0-9_')"
 
 collision="$staging/bsp/collision_0.json"
 if [ -e "$staging/bsp/collision_1.json" ]; then
-  echo "note: $name has more than one BSP; only BSP 0 is converted" >&2
+  echo "note: $name has multiple BSPs; merging active initial-zone-set BSPs per zone_sets.json" >&2
 fi
 
+ue_editor="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
+cook="${CE_COOK:-$([ -x "$ue_editor" ] && echo 1 || echo 0)}"
+
 echo "== 2/6 collision"
-# Halo 2's turning parts (antennas, wheels, fans) as machines of the
-# simulation's own, whose collision turns with them
-# (tools/level/h2_machines.py, containers pakchunk986-MJOLNIRMACH-<CODE>-*):
-# their collision stays out of the BSP.
+# For Halo 1 caches (classic CE, PC, and MCC), translate scripts (`CE_AUTO_SCRIPTS=1`)
+# and build scripted/door machines (`CE_AUTO_DEVICES=1`) automatically so custom-map
+# triggers, gates, and switches carry through into collision & level generation.
 machine_args=()
-if [ "$source_game" = halo2_mcc ]; then
-  MJOLNIR="$mjolnir" python "$here/h2_machines.py" "$staging" "$code" "$out/machines" --mjolnir "$mjolnir"
-  machine_args=(--sim-machines "$out/machines/machines.json")
+auto_script_arg=()
+if { [ "$source_game" = halo1_classic ] || [ "$source_game" = halo_ce ] || [ "$source_game" = halo1_mcc ]; }; then
+  if [ "${CE_AUTO_SCRIPTS:-1}" != "0" ] && [ -f "$staging/scripts.json" ]; then
+    has_scripts="$(python -c "import json,sys; d=json.load(open(sys.argv[1], encoding='utf-8')); print(1 if d.get('scripts') else 0)" "$staging/scripts.json" 2>/dev/null | tr -d '\r' || echo 0)"
+    if [ "$has_scripts" = "1" ]; then
+      if [ -f "$src" ] && [ "$source_game" != halo1_mcc ]; then
+        tag_arg=()
+        [ -f "$staging/tags.json" ] && tag_arg=(--tags "$staging/tags.json")
+        if python "$here/../ce_scripts/ce_translate.py" "$src" "$out/translated.hsc" "${tag_arg[@]}" --staging "$staging" --report "$out/scripts_report.json"; then
+          if grep -Eq '\((script|global)\b' "$out/translated.hsc"; then
+            auto_script_arg=(--scenario-script "$out/translated.hsc")
+          fi
+        else
+          echo "  note: ce_translate.py skipped for $src (non-fatal)" >&2
+        fi
+      elif [ -s "$staging/translated.hsc" ]; then
+        auto_script_arg=(--scenario-script "$staging/translated.hsc")
+      fi
+    fi
+  fi
+  if [ "${CE_AUTO_DEVICES:-1}" != "0" ] && [ "$cook" = "1" ] && [ -f "$src" ] && [ "$source_game" != halo1_mcc ] && [ ! -f "$out/machines/machines.json" ]; then
+    has_dev="$(python -c "import json,sys; es=json.load(open(sys.argv[1], encoding='utf-8')).get('entries',[]); print(1 if any(e.get('kind') in ('machine','control') for e in es) else 0)" "$staging/placement.json" 2>/dev/null | tr -d '\r' || echo 0)"
+    if [ "$has_dev" = "1" ]; then
+      mach_rep=()
+      [ -f "$out/scripts_report.json" ] && mach_rep=(--report "$out/scripts_report.json")
+      if python "$here/ce_machines.py" "$src" "$staging" "$code" "$out/machines" --auto --mjolnir "$mjolnir" "${mach_rep[@]}"; then
+        [ -f "$out/machines/machines.json" ] && machine_args=(--sim-machines "$out/machines/machines.json")
+      else
+        echo "  note: ce_machines.py --auto skipped for $src (non-fatal)" >&2
+      fi
+    fi
+  fi
 fi
+# Halo 2's and Halo 3's turning parts (antennas, wheels, fans: staging's
+# `h2_motion`) as machines of the simulation's own, whose collision turns
+# with them (tools/level/h2_machines.py, containers
+# pakchunk986-MJOLNIRMACH-<CODE>-*): their collision stays out of the BSP.
+breakable=0
+case "$source_game" in
+  halo2_mcc|halo3_mcc|haloreach_mcc|halo4_mcc|halo2a_mcc)
+    MJOLNIR="$mjolnir" python "$here/h2_machines.py" "$staging" "$code" "$out/machines" --mjolnir "$mjolnir"
+    machine_args=(--sim-machines "$out/machines/machines.json") ;;
+esac
+case "$source_game" in
+  halo2_mcc|halo3_mcc|haloreach_mcc|halo4_mcc|halo2a_mcc)
+    # The props Halo tags let players destroy (Lockout's power modules,
+    # the fusion coils, pallets: tools/level/h2_breakable_props.py), each a
+    # crate of the simulation's own, its crate tags beside the machines'
+    # (pakchunk986-MJOLNIRMACH-<CODE>-PROP-*). Their collision stays out of the
+    # BSP and their copies out of the merged meshes (step 3); their own meshes
+    # need the cook, so without it they stay static as before.
+    if [ -n "$out" ]; then
+      rm -f -- "$out"/props/*.gltf "$out"/props/*.bin "$out"/props/*.json "$out"/machines/pakchunk986-MJOLNIRMACH-"$code"-PROP-*
+    fi
+    if [ "$cook" = "1" ]; then
+      python "$here/h2_breakable_props.py" plan "$staging" "$out/props" --code "$code"
+      if python -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))['types'] else 1)" "$out/props/plan.json"; then
+        breakable=1
+        machine_args+=(--extra "$out/props/collision.json")
+        python "$here/h2_breakable_props.py" tags "$out/props" "$out/machines" --code "$code" \
+          --paks "$HCE_PAKS" --cli "$mjolnir" --sounds "$staging/sounds_out"
+      fi
+    fi ;;
+esac
 # The scenery's collision models (rocks, trees), as surfaces the Havok MOPP
 # covers, and the surface materials: grass split from sand and dirt, a
 # material for each piece of scenery (tools/level/merge_ce_collision.py).
@@ -188,21 +277,21 @@ bsp_args=(--bsp-index 0)
 [ "${CANVAS_BSPS:-0}" = "1" ] && bsp_args=()
 rm -f -- "$out/$name.sbsp.breakables.json"
 "$mjolnir" level collision "$collision" --out "$out/$name.sbsp" --own-bsp "${bsp_args[@]}" "${delta_args[@]}"
-# Halo 2's machines that move in parts (doors, platforms, gears of several
-# parts: staging's `h2_door`) as machines of the simulation's own, one a
-# part, their collision with them (tools/level/h2_door_machines.py; their
-# containers beside the turning parts', installed with them). The positions
-# follow the map's move (the transform `level collision` just wrote).
+# Halo 2's and Halo 3's machines that move in parts (doors, platforms,
+# gears of several parts: staging's `h2_door`) as machines of the
+# simulation's own, one a part, their collision with them
+# (tools/level/h2_door_machines.py; their containers beside the turning
+# parts', installed with them). The positions follow the map's move (the
+# transform `level collision` just wrote).
 door_scene_args=()
-if [ "$source_game" = halo2_mcc ]; then
-  MJOLNIR="$mjolnir" python "$here/h2_door_machines.py" "$staging" "$code" "$out/machines"     --transform "$out/$name.sbsp.transform.json" --mjolnir "$mjolnir"
-  door_scene_args=(--doors)
-fi
+case "$source_game" in
+  halo2_mcc|halo3_mcc|haloreach_mcc|halo4_mcc|halo2a_mcc)
+    MJOLNIR="$mjolnir" python "$here/h2_door_machines.py" "$staging" "$code" "$out/machines"     --transform "$out/$name.sbsp.transform.json" --mjolnir "$mjolnir"
+    door_scene_args=(--doors) ;;
+esac
 
 echo "== 3/6 terrain mesh and materials"
 delta="$(python -c "import json,sys; d=json.load(open(sys.argv[1]))['delta']; print(f'{d[0]*304.8},{-d[1]*304.8},{d[2]*304.8}')" "$out/$name.sbsp.transform.json")"
-ue_editor="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
-cook="${CE_COOK:-$([ -x "$ue_editor" ] && echo 1 || echo 0)}"
 if [ -n "${CE_NATIVE_DETAIL:-}" ]; then
   [ "$code" = "TST" ] || { echo "CE_NATIVE_DETAIL is currently supported for TST only" >&2; exit 2; }
   [ "$cook" = "1" ] || { echo "CE_NATIVE_DETAIL requires CE_COOK=1" >&2; exit 2; }
@@ -223,9 +312,21 @@ if [ "$cook" = "1" ]; then
   python "$here/merge_ce_scene.py" "$staging" "$out/scene.gltf" --translucent "$out/scene_translucent.gltf" \
     --sky "$out/scene_sky.gltf" --occluders "$out/scene_occluders.gltf" --lights "$out/scene_lights.json" \
     --machines "$out/scene_machine" "${door_scene_args[@]}"
-  # Breakable glass (Halo 2): each sheet `level collision` made breakable gets
-  # mesh slots of its own, which the level loader hides when the game breaks it.
-  [ -f "$out/$name.sbsp.breakables.json" ] && python "$here/split_breakable_glass.py" "$out/scene_translucent.gltf" "$out/$name.sbsp.breakables.json"
+  # Breakable glass and opaque breakable grates/panels: each sheet `level collision`
+  # made breakable gets mesh slots of its own, which the level loader hides when broken.
+  if [ -f "$out/$name.sbsp.breakables.json" ]; then
+    python "$here/split_breakable_glass.py" "$out/scene_translucent.gltf" "$out/$name.sbsp.breakables.json"
+    python "$here/split_breakable_glass.py" "$out/scene.gltf" "$out/$name.sbsp.breakables.json"
+  fi
+  # Halo 2's planar fog belongs to the clusters its BSP puts in it, not to
+  # everything under the plane (Headlong's harbour water, not the dry rooms
+  # below its height): the other clusters' surfaces, and the breakable props
+  # standing in them, take copies of their materials without it.
+  if [ "$source_game" = halo2_mcc ]; then
+    fog_props_args=()
+    [ "$breakable" = "1" ] && fog_props_args=(--props "$out/props/plan.json")
+    python "$here/split_planar_fog.py" "$staging" "$out/scene.gltf" "$out/scene_translucent.gltf" "${fog_props_args[@]}"
+  fi
   machine_gltfs=()
   machine_jobs=()
   for g in "$out"/scene_machine_*.gltf; do
@@ -242,9 +343,13 @@ if [ "$cook" = "1" ]; then
   # LIGHTMAP_ARGS adds solver flags (e.g. "--cpu" to keep the rays off the
   # GPU, which the solver uses by default).
   lightmaps_args=()
-  # Halo 2 keeps its own lightmap pages: the solver is CE's radiosity.
+  # Both halo2ue and native Halo 1 (`blam-cache::h1`) stagings write the radiosity
+  # inputs (`bsp/clusters_0.json` + 40-byte `shdr` headers) that `mjolnir level lightmaps`
+  # re-solves; Halo 2/3/Reach/4/H2A stagings (`cache_staged=1`) keep shipped lightmap pages.
   lightmap_default=auto
-  [ "$source_game" = halo2_mcc ] && lightmap_default=0
+  if [ "$cache_staged" = 1 ] || [ ! -f "$staging/bsp/clusters_0.json" ]; then
+    lightmap_default=0
+  fi
   lightmap_scale="${LIGHTMAP_SCALE:-$lightmap_default}"
   read -r -a lightmap_extra <<< "${LIGHTMAP_ARGS:-}"
   if [ "$lightmap_scale" != "0" ]; then
@@ -257,8 +362,31 @@ if [ "$cook" = "1" ]; then
   # darken the corners with the one and keep object shadows to the sunlit
   # ground with the other; gen_ce_level.py measures the lightmap's shadow and
   # sun levels against it.
-  page0="$(python -c "import json,sys; p=json.load(open(sys.argv[1]))['bsps'][0].get('lightmap_pages') or ['']; print(p[0])" "$staging/manifest.json")"
-  page0="${page0%%[[:space:]]}"
+  pages="$(python - "$staging/manifest.json" "$staging/zone_sets.json" <<'PY_LM_PAGES'
+import json, os, sys
+man = json.load(open(sys.argv[1], encoding="utf-8"))
+bsps = man.get("bsps") or []
+active = None
+if os.path.exists(sys.argv[2]):
+    zs = json.load(open(sys.argv[2], encoding="utf-8"))
+    sets = zs.get("zone_sets") or []
+    init_idx = zs.get("initial_zone_set", 0)
+    chosen = next((z for z in sets if isinstance(z, dict) and z.get("index") == init_idx), None) or (sets[0] if sets else None)
+    if isinstance(chosen, dict) and chosen.get("bsp_indices"):
+        active = set(int(i) for i in chosen["bsp_indices"])
+seen, out = set(), []
+for b in bsps:
+    if active is not None and b.get("index") not in active:
+        continue
+    for p in b.get("lightmap_pages") or []:
+        if p and p not in seen:
+            seen.add(p)
+            out.append(p)
+print(",".join(out))
+PY_LM_PAGES
+)"
+  pages="${pages%%[[:space:]]}"
+  page0="${pages%%,*}"
   if [ -n "$page0" ] && [ -x "$examples/lightmap_bake" -o -x "$examples/lightmap_bake.exe" ]; then
     # The sun from the sky tag (gen_ce_level.py sky_sun), when it has one:
     # the lightmap's incident average sits far too steep (2026-10-07).
@@ -277,18 +405,50 @@ if [ "$cook" = "1" ]; then
     # texels), which the bake's default 16x would each take to 2,048: at most
     # 4x keeps them within 512.
     bake_default=""
-    [ "$source_game" = halo2_mcc ] && bake_default="--max-scale 4"
+    [ "$cache_staged" = 1 ] && bake_default="--max-scale 4"
     read -r -a bake_extra <<< "${BAKE_ARGS:-$bake_default}"
-    "$examples/lightmap_bake" "$out/scene.gltf" "$size_page" "$out/bake" --ao-rays 64 "${sun_args[@]}" "${bake_extra[@]}" | sed 's/ -> .*//'
+    page_args=()
+    [ -n "$pages" ] && page_args=(--pages "$pages")
+    bake_args=(--ao-rays 64 "${sun_args[@]}" "${page_args[@]}" "${bake_extra[@]}")
+    # The bake reads only the opaque scene, the page sizes, its flags and
+    # its own code, and takes minutes: a rebuild that changed none of them
+    # (materials, transparent sections, decals) takes the last result from
+    # BAKE_CACHE (default: .bake_cache beside the output; BAKE_CACHE=off
+    # always traces).
+    bake_bin="$examples/lightmap_bake"
+    [ -f "$bake_bin.exe" ] && bake_bin="$bake_bin.exe"
+    bake_cache="${BAKE_CACHE:-$(dirname "$out")/.bake_cache}"
+    bake_key=""
+    if [ "$bake_cache" != off ]; then
+      bake_key="$({ cat "$out/scene.gltf" "$out/scene.bin" "$size_page" "$bake_bin"; printf '%s
+' "${bake_args[@]}"; }         | sha1sum | cut -c1-20)"
+    fi
+    if [ -n "$bake_key" ] && [ -f "$bake_cache/$bake_key/done" ]; then
+      mkdir -p "$out/bake"
+      cp -r "$bake_cache/$bake_key/bake/." "$out/bake/"
+      echo "bake: unchanged inputs, reused $bake_cache/$bake_key"
+    else
+      "$examples/lightmap_bake" "$out/scene.gltf" "$size_page" "$out/bake" "${bake_args[@]}" | sed 's/ -> .*//'
+      if [ -n "$bake_key" ]; then
+        mkdir -p "$bake_cache/$bake_key/bake"
+        cp -r "$out/bake/." "$bake_cache/$bake_key/bake/"
+        touch "$bake_cache/$bake_key/done"
+      fi
+    fi
   fi
   # The map's planar fog (Damnation's shaft, the water), which halo2ue does
-  # not stage: fog.json beside the staging, for the material spec.
-  [ -f "$src" ] && [ "$source_game" = halo_ce ] && python "$here/ce_fog.py" "$src" "$staging"
+  # not stage (native halo1_mcc staging already writes fog.json): fog.json
+  # beside the staging, for the material spec.
+  [ -f "$src" ] && [ "$source_game" = halo_ce ] && [ ! -f "$staging/fog.json" ] && python "$here/ce_fog.py" "$src" "$staging"
   # One material per glTF material, i.e. per (shader, lightmap page).
+  # Opt-in dual-path UE5 controls (default: classic, zero regression).
+  mat_ue5_args=()
+  [ "$render_mode" != "classic" ] && mat_ue5_args+=(--render-mode "$render_mode")
+  [ "${UE5_PBR:-0}" = "1" ] && mat_ue5_args+=(--pbr)
   surface_args=()
   [ -z "${CE_SURFACE_LIBRARY:-}" ] || surface_args+=(--surface-library "$CE_SURFACE_LIBRARY")
   [ -z "${CE_NATIVE_DETAIL:-}" ] || surface_args+=(--authored-extra-gltf "$CE_NATIVE_DETAIL")
-  python "$here/ce_material_spec.py" "${surface_args[@]}" --code "$code" --bake "$out/bake" "${lightmaps_args[@]}" "$staging" "$name" "$out/materials.spec.json" \
+  python "$here/ce_material_spec.py" "${mat_ue5_args[@]}" "${surface_args[@]}" --code "$code" --bake "$out/bake" "${lightmaps_args[@]}" "$staging" "$name" "$out/materials.spec.json" \
     "$out/scene_sky.gltf" "$out/scene_translucent.gltf" "$out/scene.gltf" "${machine_gltfs[@]}"
   if [ ${#native_verify[@]} -gt 0 ]; then
     "${native_verify[@]}" --spec "$out/materials.spec.json" --out "$out/tst-native-detail-receipt.json" > /dev/null
@@ -300,10 +460,34 @@ if [ "$cook" = "1" ]; then
   root="$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['root'])" "$out/materials.spec.json")"
   root="${root%%[[:space:]]}"   # Windows Python ends its lines with CRLF
   leaf="${root##*/}"
+  # The breakable props (step 2) leave the merged meshes, now the spec has
+  # their slots: their triangles collapse to a point (remove_placed_props.py),
+  # so the mesh keeps its slots. Each type's own mesh, in the prop's own space,
+  # goes into the map's mesh container beside the terrain.
+  prop_jobs=()
+  if [ "$breakable" = "1" ]; then
+    asset_args=()
+    while IFS= read -r line; do
+      line="${line%%[[:space:]]}"
+      [ -n "$line" ] && asset_args+=(--asset "$line")
+    done < <(python -c "import json,sys; [print(t['asset']) for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
+    for f in scene scene_translucent; do
+      python "$here/remove_placed_props.py" "$staging" "$out/$f.gltf" "$out/$f.gltf" "${asset_args[@]}" | tail -1
+    done
+    # (The package root is added here: passed to Python as an argument,
+    # Git Bash rewrote /Game/... into a Windows path.)
+    while IFS= read -r line; do
+      line="${line%%[[:space:]]}"
+      [ -n "$line" ] && prop_jobs+=("${line%=*}=$root/${line##*=}")
+    done < <(python -c "import json,sys; [print(f\"{t['gltf']}={t['donor']}={t['mesh']}\") for t in json.load(open(sys.argv[1]))['types']]" "$out/props/plan.json")
+  fi
   native_detail_args=()
   [ -z "${CE_NATIVE_DETAIL:-}" ] || native_detail_args+=(--native-detail "$CE_NATIVE_DETAIL=basicshapes/cylinder=$root/SM_${leaf}_FacilityDetail")
   heightfield_args=()
   [ -z "${FROZEN_HEIGHTFIELD:-}" ] || heightfield_args+=(--heightfield "$FROZEN_HEIGHTFIELD")
+  # A Halo 3 map's sea (its water flat at the lowest level) is Fluid Flux's
+  # coast: a mesh of its own, which gen_ce_level.py puts the coast over.
+  [ "$source_game" != halo3_mcc ] || heightfield_args+=(--sea)
   # The parts of moving machines wear material instances cooked with the
   # map (tools/level/machine_instances.py), when there is a cook to make them.
   rm -f "$out/machines/instances.json"
@@ -318,7 +502,7 @@ if [ "$cook" = "1" ]; then
     "$out/scene.gltf=basicshapes/cylinder=$root/SM_${leaf}_Terrain" \
     "$out/scene_translucent.gltf=basicshapes/cone=$root/SM_${leaf}_Translucent" \
     "$out/scene_sky.gltf=basicshapes/sphere=$root/SM_${leaf}_Sky" \
-    "${machine_jobs[@]//MACHINE/$root/SM_${leaf}_Machine}"
+    "${machine_jobs[@]//MACHINE/$root/SM_${leaf}_Machine}" "${prop_jobs[@]}"
   # Each moving Halo 2 machine's actor wears its part meshes, now they are
   # placed (h2_door_machines.py actors: B40's elevator Blueprint cloned per
   # machine, pakchunk987-MJOLNIRACT-<CODE>_P beside the machine tags).
@@ -339,14 +523,14 @@ if [ "$cook" = "1" ]; then
   # Coldsnap's snow in 14 million blades of grass (2026-10-13). Off by
   # default for Halo 2, whose shaders have no CE detail maps to read.
   foliage_default=1
-  [ "$source_game" = halo2_mcc ] && foliage_default=0
+  [ "$cache_staged" = 1 ] && foliage_default=0
   if [ "${FOLIAGE:-$foliage_default}" != "0" ]; then
   sea="$(python -c "import json,sys; w=[e for e in json.load(open(sys.argv[1])) if e['mesh'].split('.')[0].endswith('_Water')]; print(w[0]['pos'][2] if w else '')" "$out/terrain.json")"
   sea="${sea%%[[:space:]]}"
   sea_args=()
   [ -n "$sea" ] && sea_args=(--sea "$sea")
   python "$here/scatter_foliage.py" "$out/scene.gltf" "$out/materials.spec.json" "$out/foliage.json" \
-    --bin "$out/$name.foliage.bin" --offset "$delta" "${sea_args[@]}"
+    --bin "$out/$name.foliage.bin" --offset "$delta" --no-cladding "${sea_args[@]}"
   fi
 else
   python "$here/ce_textures.py" "$staging" "$out/textures/$name" --prefix "textures/$name" | tail -1
@@ -401,26 +585,73 @@ log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
 if "MJOLNIR CE level:" not in log or "Traceback" in log or "LogPython: Error" in log:
     raise SystemExit("CE level material import failed; inspect " + sys.argv[1])
 PY_SURFACE_CHECK
-  # The ambient sound (sound scenery and the BSP's background loops), from
-  # the CE map and sounds.map beside it, imported beside the materials.
+  # Prefer already-staged sounds_out/ (written by blam-cache for classic CE,
+  # Halo 1 MCC, Halo 2, Halo 3), falling back to ce_sounds.py for halo2ue stagings.
   sounds_map="${SOUNDS_MAP:-$(dirname "$src")/sounds.map}"
-  if [ -f "$src" ] && [ "$source_game" = halo_ce ] && [ -f "$sounds_map" ]; then
-    python "$here/ce_sounds.py" "$src" "$sounds_map" "$staging" "$out/sounds_out"
-    # The sound root is an object path: kept out of Git Bash's rewriting of
-    # "/"-led environment values into Windows paths (C:/Program Files/Git/Game/...).
-    MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds"       powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
-  elif [ "$source_game" = halo2_mcc ] && [ -f "$staging/sounds_out/sounds.json" ]; then
-    # Halo 2's, staged by mjolnir cache stage from the sounds_*.dat beside
-    # the map (crates/blam-cache h2::sound), in the same shape.
+  if [ -f "$staging/sounds_out/sounds.json" ]; then
     mkdir -p "$out/sounds_out"
     cp -rf "$staging/sounds_out/." "$out/sounds_out/"
-    MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds"       powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
+    MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds" \
+      powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
+  elif [ -f "$src" ] && [ "$source_game" = halo_ce ] && [ -f "$sounds_map" ]; then
+    python "$here/ce_sounds.py" "$src" "$sounds_map" "$staging" "$out/sounds_out"
+    MSYS2_ENV_CONV_EXCL="MJ_CE_SOUND_ROOT" MJ_CE_SOUNDS="$(cygpath -w "$out/sounds_out")" MJ_CE_SOUND_ROOT="/Game/MJOLNIR/Maps/$code/Sounds" \
+      powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script Scripts/build_ce_sounds.py | grep -E "editor exit|MJOLNIR CE sounds"
   fi
   if [ -f "$out/machines/instances.json" ]; then
     MJ_CE_INSTANCES="$(cygpath -w "$out/machines/instances.json")" powershell -NoProfile -ExecutionPolicy Bypass \
       -File "$(cygpath -w "$ue/editor_cmd.ps1")" -Script ..\\..\\tools\\level\\ce_vehicle_instances_editor.py | grep -E "editor exit|MJOLNIR vehicle instances"
   fi
-  cook_out="$(powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/cook.ps1")")"
+  cook_classes="Material,MaterialInstanceConstant"
+  if [ "$render_mode" = "ue5" ] && [ "$remaster" != "1" ] && [ -f "$out/scene.gltf" ] && [ -f "$out/terrain.json" ]; then
+    echo "  ue5 lumen: building adaptive Lumen cells and watertight shadow shell"
+    code_upper="$(printf '%s' "$code" | tr '[:lower:]' '[:upper:]')"
+    rm -rf -- "$out/lumen_cells" "$out/shadow_shell.json" "$out/lumen_cells.specs.txt" "$out/lumen_meshes.win.txt"
+    lumen_pass1_sound=()
+    [ -f "$out/sounds_out/sounds.json" ] && lumen_pass1_sound=(--sounds "$out/sounds_out")
+    python "$here/gen_ce_level.py" "$staging" "$out/$name.sbsp.transform.json" "$out/$name.level.json" \
+      --name "$name" --code "$code" --terrain "$out/terrain.json" --render-mode ue5 --no-sun-mask \
+      "${lumen_pass1_sound[@]}"
+    lumen_offset="$(python -c "import json,sys; d=json.load(open(sys.argv[1]))['delta']; print(f'{d[0]*304.8:.3f},{-d[1]*304.8:.3f},{d[2]*304.8:.3f}')" "$out/$name.sbsp.transform.json" | tr -d '\r')"
+    python "$here/structure_chunks.py" "$out/$name.level.json" "$out/scene.gltf" "$out/lumen_cells" \
+      --cell "${UE5_LUMEN_CELL:-3000}" --outer-cell "${UE5_LUMEN_OUTER_CELL:-25000}" \
+      --focus-margin "${UE5_LUMEN_MARGIN:-4500}" --offset "$lumen_offset" --code "$code_upper" --cards 32 \
+      > "$out/lumen_cells.specs.txt"
+    python "$here/shadow_shell.py" "$out/$name.level.json" "$out/scene.gltf" "$out/shadow_shell.json" \
+      --offset "$lumen_offset"
+    python - "$out/lumen_cells.specs.txt" "$out/shadow_shell.json" "$code_upper" "$out/lumen_meshes.win.txt" <<'PY_WIN_SPECS'
+import sys
+from pathlib import Path
+specs_in, shell_in, code_upper, specs_out = sys.argv[1:5]
+lines = []
+with open(specs_in, encoding="utf-8") as fh:
+    for line in fh:
+        line = line.strip()
+        if "=" in line:
+            k, p = line.split("=", 1)
+            lines.append(f"{k}={Path(p).resolve()}")
+if Path(shell_in).is_file():
+    lines.append(f"SM_{code_upper}_ShadowShell={Path(shell_in).resolve()}")
+if not lines:
+    raise SystemExit("UE5 Lumen cell builder emitted zero mesh specs")
+Path(specs_out).write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY_WIN_SPECS
+    lumen_chunk="$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['chunk'])" "$out/materials.spec.json" | tr -d '\r')"
+    MJ_CLIFF_MESHES="" \
+    MJ_MAP_MESH_CHUNKS="{\"$code_upper\": $lumen_chunk}" \
+    MJ_CLIFF_MESHES_FILE="$(cygpath -w "$out/lumen_meshes.win.txt")" \
+      powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/editor_cmd.ps1")" \
+      -Script Scripts/build_ce_cliffs.py | grep -E "editor exit|MJOLNIR cliffs:|LogPython: Error"
+    python - "$repo/unreal/MJOLNIRMaterials/Saved_build_ce_cliffs.log" <<'PY_CLIFFS_CHECK'
+import sys
+from pathlib import Path
+log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+if "MJOLNIR cliffs: built" not in log or "Traceback" in log or "LogPython: Error" in log:
+    raise SystemExit("UE5 Lumen mesh import failed; inspect " + sys.argv[1])
+PY_CLIFFS_CHECK
+    cook_classes="Material,MaterialInstanceConstant,StaticMesh"
+  fi
+  cook_out="$(powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ue/cook.ps1")" -Classes "$cook_classes")"
   printf '%s\n' "$cook_out"
   # A failed cook leaves the last good one's chunk staged, and copying it
   # shipped the wrong textures without a word (Coldsnap's 2048 bake pages
@@ -462,10 +693,13 @@ sound_args=()
 [ -f "$out/sounds_out/sounds.json" ] && sound_args=(--sounds "$out/sounds_out")
 [ -f "$out/machines/machines.json" ] && sound_args+=(--machines "$out/machines/machines.json")
 [ -f "$out/machines/doors.json" ] && sound_args+=(--doors "$out/machines/doors.json")
+[ "$breakable" = "1" ] && sound_args+=(--physics-props "$out/props/physics_props.json")
 # TITLE="Yoyorast Island" names a custom map in the menus (stock maps have
 # theirs in gen_ce_level.py).
 title_args=()
 [ -n "${TITLE:-}" ] && title_args=(--title "$TITLE")
+# DESCRIPTION="..." is a custom map's own description for the menus.
+[ -n "${DESCRIPTION:-}" ] && title_args+=(--description "$DESCRIPTION")
 # With the solver's lightmaps the terrain copy's shadows are the sun's
 # shadows; the sun mask would soften every one (gen_ce_level.py).
 mask_args=()
@@ -476,17 +710,34 @@ foliage_args=()
 # maps need lower starts; this applies to starts and their spawn scenery.
 start_args=()
 [ -n "${CE_START_LIFT:-}" ] && start_args=(--start-lift "$CE_START_LIFT")
-python "$here/gen_ce_level.py" "$staging" "$out/$name.sbsp.transform.json" "$out/$name.level.json"   --name "$name" --code "$code" --terrain "$out/terrain.json" "${sound_args[@]}" "${title_args[@]}" "${mask_args[@]}" "${foliage_args[@]}" "${start_args[@]}"
+ue5_level_args=()
+[ "$render_mode" != "classic" ] && ue5_level_args+=(--render-mode "$render_mode")
+[ "$render_mode" = "ue5" ] && mask_args=(--no-sun-mask)
+[ "${UE5_LUMEN:-0}" = "1" ] && ue5_level_args+=(--lumen)
+if [ "$render_mode" = "ue5" ] && [ "$remaster" != "1" ] && [ "$cook" = "1" ]; then
+  [ -d "$out/lumen_cells" ] && ue5_level_args+=(--lumen-cells "$out/lumen_cells")
+  [ -f "$out/shadow_shell.json" ] && ue5_level_args+=(--shadow-shell "$out/shadow_shell.json")
+fi
+[ "${UE5_FLUX_WATER:-0}" = "1" ] && ue5_level_args+=(--flux-water)
+[ "${UE5_PCG:-0}" = "1" ] && ue5_level_args+=(--pcg-out "$out/pcg")
+[ -n "${CE_SCENARIO_SCRIPT:-}" ] && auto_script_arg=(--scenario-script "$CE_SCENARIO_SCRIPT")
+if [ "${#auto_script_arg[@]}" -gt 0 ]; then
+  ue5_level_args+=("${auto_script_arg[@]}")
+fi
+if [ "${CE_CUSTOM_WEAPONS:-1}" != "0" ] && { [ -f "$staging/weapons.json" ] || [ -f "$staging/vehicles.json" ]; }; then
+  python "$here/ce_weapon.py" "$staging" --out "$out/custom_objects.json"
+fi
+python "$here/gen_ce_level.py" "$staging" "$out/$name.sbsp.transform.json" "$out/$name.level.json"   --name "$name" --code "$code" --terrain "$out/terrain.json" "${sound_args[@]}" "${title_args[@]}" "${mask_args[@]}" "${foliage_args[@]}" "${start_args[@]}" "${ue5_level_args[@]}"
 
 echo "== 5/6 bake"
 bake=("$mjolnir" level bake "$out/$name.level.json" --standalone "$code" --bsp "8=$out/$name.sbsp" --out-dir "$out")
 world="${WORLD:-$repo/defs/level/empty_world.umap}"
 [ "$world" != "none" ] && bake+=(--world "$world")
-[ "$install" = "--install" ] && bake+=(--install-test)
+[ "$stage1_install" = "--install" ] && bake+=(--install-test)
 "${bake[@]}"
 
 echo "== 6/6 spawn points and teleporters"
-if [ "$install" = "--install" ]; then
+if [ "$stage1_install" = "--install" ]; then
   MJOLNIR="$mjolnir" "$here/build_spawn_point.sh" "$HCE_PAKS"
   # A stub .pak sibling is what makes the game mount a .utoc/.ucas pair.
   stub="$HCE_PAKS/pakchunk997-MJOLNIRMAP-${code}_P.pak"
@@ -533,5 +784,43 @@ if [ "$install" = "--install" ]; then
 else
   MJOLNIR="$mjolnir" "$here/build_spawn_point.sh" "$out"
   write_variants "$out"
+fi
+if [ "$remaster" = "1" ]; then
+  if [ "$cook" != "1" ]; then
+    echo "remaster requires Unreal Editor cook (CE_COOK=1)" >&2
+    exit 2
+  fi
+  echo "== 7/7 remaster (UE5 Landscape, tessellated cliffs, scenery swap, baked foliage/PCG)"
+  remaster_work="${REMASTER_WORK:-$out/remaster}"
+  remaster_args=(python "$here/upgrade_ce_map.py" "$code" --auto --conversion "$out" --work "$remaster_work")
+  # Respect each curated recipe's tested `lumen_chunks` setting unless the
+  # caller explicitly overrides it via REMASTER_LUMEN_CHUNKS (0 disables).
+  if [ -n "${REMASTER_LUMEN_CHUNKS:-}" ]; then
+    remaster_args+=(--lumen-chunks "$REMASTER_LUMEN_CHUNKS")
+  fi
+  [ -n "${REMASTER_LANDSCAPE:-}" ] && remaster_args+=(--landscape "$REMASTER_LANDSCAPE")
+  [ -n "${REMASTER_CHUNK:-}" ] && remaster_args+=(--chunk "$REMASTER_CHUNK")
+  [ -n "${REMASTER_BIOME:-}" ] && remaster_args+=(--biome "$REMASTER_BIOME")
+  [ -n "${REMASTER_PCG_FOLIAGE:-}" ] && remaster_args+=(--pcg-foliage "$REMASTER_PCG_FOLIAGE")
+  [ -n "${REMASTER_PCG_TREES:-}" ] && remaster_args+=(--pcg-trees "$REMASTER_PCG_TREES")
+  remaster_env=()
+  mjolnir_cli="$mjolnir"
+  [ ! -f "$mjolnir_cli" ] && [ -f "$mjolnir_cli.exe" ] && mjolnir_cli="$mjolnir_cli.exe"
+  if command -v cygpath >/dev/null 2>&1; then
+    mjolnir_cli="$(cygpath -w "$mjolnir_cli")"
+  fi
+  remaster_env+=(MJOLNIR="$mjolnir_cli")
+  if [ -z "${HCE_GAME:-}" ] && [ -n "${HCE_PAKS:-}" ]; then
+    hce_root="$(cd "$HCE_PAKS/../../.." && pwd)"
+    command -v cygpath >/dev/null 2>&1 && hce_root="$(cygpath -w "$hce_root")"
+    remaster_env+=(HCE_GAME="$hce_root")
+  fi
+  if [ "$install" = "--install" ]; then
+    variants="$HCE_PAKS/../../Binaries/Win64/ue4ss/Mods/MJOLNIRLevelLoader/variants"
+    mkdir -p "$variants"
+    write_variants "$variants"
+    remaster_args+=(--local-install)
+  fi
+  env "${remaster_env[@]}" "${remaster_args[@]}"
 fi
 echo "done: $out"

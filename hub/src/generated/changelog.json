@@ -39,6 +39,247 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.67.0",
+      "tag": "mods-v0.67.0",
+      "title": "Mystic, community map support and a lighter idle load",
+      "date": "2026-12-12",
+      "summary": "Mystic, the first map converted from the halomaps.org archive, is on the hub. The Level Loader can now run maps like it, and the mods do less work while nothing changes.",
+      "body": "### Added\n\n- **Mystic** (MJOLNIRLevelLoader 0.24.0, CE runtime 1.32.1). Jahrain's\n  Custom Edition map of two forest shrines in a misty valley is on the hub\n  as the first map converted from the halomaps.org archive. It has its own\n  lighting, spawns, vehicles and weapons, and you start with an assault\n  rifle, a magnum and two frag grenades. Its teleporter beams, waterfall\n  spray and sparks are drawn with CE runtime 1.32.1. It is new and rough\n  in places: its custom bikes are Warthogs here.\n- **Groundwork for more community maps** (MJOLNIRLevelLoader 0.24.0). The\n  Level Loader reads more of a converted map's own data: its scripts,\n  trigger volumes, starting kits and, on maps with more than one\n  structure, which one to show. Maps that mark out-of-bounds areas get a\n  \"Return to battlefield\" countdown before they kill you (MJOLNIRHud\n  0.28.0, MJOLNIRLobby 0.41.0). No map on the hub uses these yet.\n\n### Fixed\n\n- Bots and players' bodies are found as the game makes them instead of by\n  searching every object, which took up to 160 ms at the start of a match\n  with bots (MJOLNIRHud 0.28.0).\n- Less work while nothing changes: the Level Loader's map scripts, devices,\n  animations and sounds wait longer between checks when the map has none,\n  the frame log writes its file every two seconds instead of every hitch,\n  and Forge checks for edits twice a second while you are not in Forge\n  (MJOLNIRLevelLoader 0.24.0, MJOLNIRHud 0.28.0, MJOLNIRForge 0.5.1).",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Mystic (MJOLNIRLevelLoader 0.24.0, CE runtime 1.32.1). Jahrain's Custom Edition map of two forest shrines in a misty valley is on the hub as the first map converted from the halomaps.org archive. It has its own lighting, spawns, vehicles and weapons, and you start with an assault rifle, a magnum and two frag grenades. Its teleporter beams, waterfall spray and sparks are drawn with CE runtime 1.32.1. It is new and rough in places: its custom bikes are Warthogs here.",
+            "Groundwork for more community maps (MJOLNIRLevelLoader 0.24.0). The Level Loader reads more of a converted map's own data: its scripts, trigger volumes, starting kits and, on maps with more than one structure, which one to show. Maps that mark out-of-bounds areas get a \"Return to battlefield\" countdown before they kill you (MJOLNIRHud 0.28.0, MJOLNIRLobby 0.41.0). No map on the hub uses these yet."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Bots and players' bodies are found as the game makes them instead of by searching every object, which took up to 160 ms at the start of a match with bots (MJOLNIRHud 0.28.0).",
+            "Less work while nothing changes: the Level Loader's map scripts, devices, animations and sounds wait longer between checks when the map has none, the frame log writes its file every two seconds instead of every hitch, and Forge checks for edits twice a second while you are not in Forge (MJOLNIRLevelLoader 0.24.0, MJOLNIRHud 0.28.0, MJOLNIRForge 0.5.1)."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.67.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.67.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.67.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.66.0",
+      "tag": "mods-v0.66.0",
+      "title": "Halo 3 maps, a new Forge menu, and pickups that float again",
+      "date": "2026-12-05",
+      "summary": "The Level Loader runs the first converted Halo 3 maps (Guardian and Valhalla), Forge gets an object browser and inspector, and floating weapons and powerups stay where the map puts them.",
+      "body": "### Added\n\n- **Halo 3 maps** (MJOLNIRLevelLoader 0.23.2). Guardian and Valhalla,\n  converted from the Master Chief Collection, are on the hub as the first\n  two. They need this release and CE runtime 1.31.1. Weapons, players and\n  vehicles are lit from the map's own lightmap, and you start with what the\n  map's tags say: an assault rifle and two frag grenades. These maps are\n  new and rough in places: Valhalla's sea is grey, and a rifle can look\n  too bright in direct sun.\n- **Forge: an object browser and an inspector** (MJOLNIRForge 0.5.0). Pick\n  what to create from a browser, edit the selected object in an inspector,\n  see a boundary's shape in the world before you place it, and do all of it\n  from a controller.\n\n### Fixed\n\n- **Levitating pickups fell as the match started** (MJOLNIRLobby 0.40.0,\n  #535). Halo 1 and Halo 2 hang some weapons and powerups in the air, such\n  as Battle Creek's camouflage and Zanzibar's SMG. In our maps every one of them fell when the match began, and\n  Zanzibar's SMG fell through a gap and out of the world. They now float\n  where the map puts them, and each respawn floats again. You pick one up as\n  usual. Dropped, or left by a player who dies, it falls like any other\n  weapon.\n- A Forge layout you saved keeps the physics it was saved with.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Halo 3 maps (MJOLNIRLevelLoader 0.23.2). Guardian and Valhalla, converted from the Master Chief Collection, are on the hub as the first two. They need this release and CE runtime 1.31.1. Weapons, players and vehicles are lit from the map's own lightmap, and you start with what the map's tags say: an assault rifle and two frag grenades. These maps are new and rough in places: Valhalla's sea is grey, and a rifle can look too bright in direct sun.",
+            "Forge: an object browser and an inspector (MJOLNIRForge 0.5.0). Pick what to create from a browser, edit the selected object in an inspector, see a boundary's shape in the world before you place it, and do all of it from a controller."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Levitating pickups fell as the match started (MJOLNIRLobby 0.40.0, #535). Halo 1 and Halo 2 hang some weapons and powerups in the air, such as Battle Creek's camouflage and Zanzibar's SMG. In our maps every one of them fell when the match began, and Zanzibar's SMG fell through a gap and out of the world. They now float where the map puts them, and each respawn floats again. You pick one up as usual. Dropped, or left by a player who dies, it falls like any other weapon.",
+            "A Forge layout you saved keeps the physics it was saved with."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.66.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.66.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.66.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.65.1",
+      "tag": "mods-v0.65.1",
+      "title": "No freeze as the first match starts",
+      "date": "2026-12-02",
+      "summary": "The first match after starting the game no longer freezes for about a second as it loads.",
+      "body": "### Fixed\n\n- **The first match of a session froze for about a second** (MJOLNIRHud\n  0.27.1). As the first match loaded, the HUD loaded its kill feed while the\n  map was still loading, and had to wait for the whole map: 1041 ms on a\n  host's PC. The HUD now loads its parts in the main menu instead, where it\n  takes a few milliseconds. It also sets itself up in smaller steps as a\n  match starts, so no step holds the game up.\n- **Slow moments name their cause.** When the HUD holds the game up for more\n  than 50 ms, `UE4SS.log` now says which of its steps took the time.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "The first match of a session froze for about a second (MJOLNIRHud 0.27.1). As the first match loaded, the HUD loaded its kill feed while the map was still loading, and had to wait for the whole map: 1041 ms on a host's PC. The HUD now loads its parts in the main menu instead, where it takes a few milliseconds. It also sets itself up in smaller steps as a match starts, so no step holds the game up.",
+            "Slow moments name their cause. When the HUD holds the game up for more than 50 ms, UE4SS.log now says which of its steps took the time."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.65.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.65.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.65.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.65.0",
+      "tag": "mods-v0.65.0",
+      "title": "The kill feed says why a player left",
+      "date": "2026-12-02",
+      "summary": "When a player leaves a match, the kill feed now says whether they left, lost their connection, or were kicked by the host.",
+      "body": "### Added\n\n- **Why a player left** (MJOLNIRHud 0.27.0). The kill feed's line for a\n  player leaving used to say \"left the game\" every time. It now says why:\n  - **left the game**: they chose SAVE AND EXIT from the pause menu.\n  - **lost connection**: their game closed or crashed, or their network\n    dropped. This line shows up to 3 seconds after the leave, while the host\n    waits to be sure no word is coming.\n  - **was kicked**, **was banned** or **was removed by the host**: the host\n    sent them back, for example with a kick from the lobby or because they\n    did not have the map.\n\n  Every player on this version sees the same reason. The host and the\n  player who leaves both need it. With an older version on either side, the\n  line says \"left the game\" as before, a few seconds later while the HUD\n  waits for a reason. Bots' lines say \"left the game\" at once.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Why a player left (MJOLNIRHud 0.27.0). The kill feed's line for a player leaving used to say \"left the game\" every time. It now says why:"
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.65.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.65.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.65.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.64.1",
+      "tag": "mods-v0.64.1",
+      "title": "Logs say why a player was dropped",
+      "date": "2026-12-02",
+      "summary": "fireteam.log now records why the game let another player go, so a log sent after a drop names the cause.",
+      "body": "### Added\n\nConnection logging in MJOLNIRLobby 0.39.1. It changes nothing in game:\n\n- **Why the game let a player go.** The game keeps a record of each other\n  player in a match, and when it drops one it notes a reason: the\n  connection closed, the other side left, the player list got out of step,\n  and a few more. That reason is now written to `fireteam.log` on every\n  player's PC, along with which connection it was. In the mass drops at the\n  2026-11-28 playtest the logs showed connections closing but not why the\n  host let everyone go; the host's log now says.\n- **Reasons have names.** The log already noted a number when a connection\n  closed. The common ones now come with a few words, such as \"unreachable\"\n  or \"the peer closed it\". When the other player's game closed the\n  connection, the log also gives that game's own reason.\n\nSending your logs from the launcher (**Send developer logs** in the account\nmenu) after a drop gives us these lines. The host's log matters most.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Why the game let a player go. The game keeps a record of each other player in a match, and when it drops one it notes a reason: the connection closed, the other side left, the player list got out of step, and a few more. That reason is now written to fireteam.log on every player's PC, along with which connection it was. In the mass drops at the 2026-11-28 playtest the logs showed connections closing but not why the host let everyone go; the host's log now says.",
+            "Reasons have names. The log already noted a number when a connection closed. The common ones now come with a few words, such as \"unreachable\" or \"the peer closed it\". When the other player's game closed the connection, the log also gives that game's own reason."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.64.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.64.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.64.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.64.0",
+      "tag": "mods-v0.64.0",
+      "title": "Straight from launch to the main menu",
+      "date": "2026-12-02",
+      "summary": "The game now goes from launch straight to the main menu, with no key to press at the title screen. Sign-in prompts and errors still show.",
+      "body": "### Added\n\n- **No more PRESS ENTER TO START** (MJOLNIRLobby 0.39.0). As soon as the\n  title screen is ready, the game signs you in and opens the main menu, about\n  seven seconds later, without a key press. Anything the sign-in needs from\n  you still shows, such as a sign-in error, which waits for you as before.\n  After an error, press Enter at the title screen to try again. To keep the\n  title screen, open MJOLNIRLobby's **Settings** in the launcher's\n  **My Mods** and turn off **Skip the title screen**.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "No more PRESS ENTER TO START (MJOLNIRLobby 0.39.0). As soon as the title screen is ready, the game signs you in and opens the main menu, about seven seconds later, without a key press. Anything the sign-in needs from you still shows, such as a sign-in error, which waits for you as before. After an error, press Enter at the title screen to try again. To keep the title screen, open MJOLNIRLobby's Settings in the launcher's My Mods and turn off Skip the title screen."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.64.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.64.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.64.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.27.1",
+      "tag": "launcher-v0.27.1",
+      "title": "The launcher finds its own updates while it stays open",
+      "date": "2026-12-01",
+      "summary": "Check again now finds a launcher update published after the launcher started, and a launcher left open notices new releases by itself.",
+      "body": "### Fixed\n\n- **Check again finds a new launcher.** A launcher that had been open since before a release said \"Everything is up to date\" until it was restarted: Check again looked for updates to the game, your mods and your tools, but never asked about the launcher itself again. It does now, and the update shows in the list and in the banner at the top.\n- **A launcher left open checks by itself.** It looks for a new launcher again when you come back to its window (at most every 20 minutes) and once an hour, so a release published during a long session shows up without pressing anything.\n- **\"Not now\" is respected, but not forever.** If you dismissed the update banner, those background checks leave it hidden for that version. Pressing Check again lists it again, and a newer release shows the banner again.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Check again finds a new launcher. A launcher that had been open since before a release said \"Everything is up to date\" until it was restarted: Check again looked for updates to the game, your mods and your tools, but never asked about the launcher itself again. It does now, and the update shows in the list and in the banner at the top.",
+            "A launcher left open checks by itself. It looks for a new launcher again when you come back to its window (at most every 20 minutes) and once an hour, so a release published during a long session shows up without pressing anything.",
+            "\"Not now\" is respected, but not forever. If you dismissed the update banner, those background checks leave it hidden for that version. Pressing Check again lists it again, and a newer release shows the banner again."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.27.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.27.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.27.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.63.5",
+      "tag": "mods-v0.63.5",
+      "title": "Pick your team in the lobby, connection logging, and team totals on the TAB board",
+      "date": "2026-11-30",
+      "summary": "Choose red or blue in a team game's lobby and the host can move anyone; logs show each player's connection; the TAB board totals team kills and deaths.",
+      "body": "### Added\n\n- **Choose your team** (MJOLNIRLobby 0.38.9). In a team game the lobby now\n  shows who is on red and who is on blue before the match, and the match\n  starts on those teams. Players who join the lobby go to the smaller team.\n  To switch, click your name and choose **JOIN BLUE TEAM** (or red). The\n  host can move anyone: click their name and choose **MOVE TO BLUE** (or\n  red); clicking outside the card closes it as before. When someone leaves,\n  players the lobby placed may move to keep the teams even, but a team\n  someone chose stays. Someone joining a match already under way still goes\n  to the smaller team. Everyone in the fireteam needs this update for their\n  choice to count; a player on an older version is put on a team by the\n  game as before. Changing team during a match is not in yet.\n\nConnection logging, also in MJOLNIRLobby 0.38.9, changes nothing in game:\n\n- **What each connection was doing before a drop.** At the 2026-11-28\n  playtest players kept dropping out of matches, and nothing in the logs said\n  whether a connection had been getting worse or was cut all at once. Every\n  10 seconds during a multiplayer game, `fireteam.log` now records each\n  other player's connection: how much it sent, when it was last heard from,\n  and how many of the messages sent to it were waiting or lost. When a\n  player goes quiet it writes a line each second for the first 10 seconds\n  and then every 5 seconds. Once they are heard again it notes how long they\n  were quiet, and if they drop, how long it had been since they were last\n  heard.\n- **Why the game closed a connection.** When the game closes its connection\n  to another player, the log records the reason and how long each player had\n  been quiet at that moment.\n- **Each player's ping.** Every 10 seconds of a match with other players,\n  the log also records each player's ping as the game itself measures it,\n  which follows lag as it happens.\n\nSending your logs from the launcher (**Send developer logs** in the account\nmenu) after a drop now gives us that history. The new lines add about\n0.3 MB to `fireteam.log` for an hour with seven players.\n\n### Fixed\n\n- **Team kills and deaths on the TAB board** (MJOLNIRHud 0.26.4). A team's\n  row showed its score but left KILLS and DEATHS blank. It now shows the\n  team's totals, still counting players who left during the match. The\n  number after the team's name now reads \"2 PLAYERS\" rather than a bare\n  \"2\", which looked like a score.\n- **Settings running into each other on the lobby card** (MJOLNIRLobby\n  0.38.9). With Halo 2's starting weapons chosen, a long label such as\n  SECONDARY WEAPON was drawn under its value. A label that doesn't fit now\n  ends in \"…\" before its value, and the card calls the weapons PRIMARY and\n  SECONDARY, so most weapon names fit in full. The two longest, BRUTE\n  PLASMA RIFLE and ROCKET LAUNCHER, still shorten the label.\n- **No medals for killing AI** (MJOLNIRLobby 0.38.9, MJOLNIRLevelLoader\n  0.22.1). In Pelican Warfare a grenade into a wave's squad gave Double\n  Kills, Headshots and sprees as if the Covenant were players, with a line\n  in everyone's feed. Medals for kills and assists now count only against\n  players (lobby bots still count). Medals for a capture, a hill or a\n  survival are unchanged, and an AI's own multi-kill is no longer announced\n  to everyone.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Choose your team (MJOLNIRLobby 0.38.9). In a team game the lobby now shows who is on red and who is on blue before the match, and the match starts on those teams. Players who join the lobby go to the smaller team. To switch, click your name and choose JOIN BLUE TEAM (or red). The host can move anyone: click their name and choose MOVE TO BLUE (or red); clicking outside the card closes it as before. When someone leaves, players the lobby placed may move to keep the teams even, but a team someone chose stays. Someone joining a match already under way still goes to the smaller team. Everyone in the fireteam needs this update for their choice to count; a player on an older version is put on a team by the game as before. Changing team during a match is not in yet.",
+            "What each connection was doing before a drop. At the 2026-11-28 playtest players kept dropping out of matches, and nothing in the logs said whether a connection had been getting worse or was cut all at once. Every 10 seconds during a multiplayer game, fireteam.log now records each other player's connection: how much it sent, when it was last heard from, and how many of the messages sent to it were waiting or lost. When a player goes quiet it writes a line each second for the first 10 seconds and then every 5 seconds. Once they are heard again it notes how long they were quiet, and if they drop, how long it had been since they were last heard.",
+            "Why the game closed a connection. When the game closes its connection to another player, the log records the reason and how long each player had been quiet at that moment.",
+            "Each player's ping. Every 10 seconds of a match with other players, the log also records each player's ping as the game itself measures it, which follows lag as it happens."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Team kills and deaths on the TAB board (MJOLNIRHud 0.26.4). A team's row showed its score but left KILLS and DEATHS blank. It now shows the team's totals, still counting players who left during the match. The number after the team's name now reads \"2 PLAYERS\" rather than a bare \"2\", which looked like a score.",
+            "Settings running into each other on the lobby card (MJOLNIRLobby 0.38.9). With Halo 2's starting weapons chosen, a long label such as SECONDARY WEAPON was drawn under its value. A label that doesn't fit now ends in \"…\" before its value, and the card calls the weapons PRIMARY and SECONDARY, so most weapon names fit in full. The two longest, BRUTE PLASMA RIFLE and ROCKET LAUNCHER, still shorten the label.",
+            "No medals for killing AI (MJOLNIRLobby 0.38.9, MJOLNIRLevelLoader 0.22.1). In Pelican Warfare a grenade into a wave's squad gave Double Kills, Headshots and sprees as if the Covenant were players, with a line in everyone's feed. Medals for kills and assists now count only against players (lobby bots still count). Medals for a capture, a hill or a survival are unchanged, and an AI's own multi-kill is no longer announced to everyone."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.63.5",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.5.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.5"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.63.4",
+      "tag": "mods-v0.63.4",
+      "title": "Walking off base keeps you out of the next Pelican",
+      "date": "2026-11-30",
+      "summary": "In Pelican Warfare, a player who chooses to play from base after dying is no longer pulled into the next reinforcement Pelican anyway.",
+      "body": "### Fixed\n\nIn MJOLNIRLobby 0.38.8. It takes effect when the host has it.\n\n- **Pulled into the Pelican after walking off.** After dying, a player\n  waits at their base for their team's Pelican, and the screen says to move\n  to play from base instead. Players who moved did play from base, but when\n  the Pelican landed near their base a few seconds later, it took them\n  anyway, as long as they hadn't gone far. Moving away, or getting into a\n  vehicle, now keeps that player out of every later Pelican until they die\n  again. A player who stands and waits still boards, even after a long\n  wait.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Pulled into the Pelican after walking off. After dying, a player waits at their base for their team's Pelican, and the screen says to move to play from base instead. Players who moved did play from base, but when the Pelican landed near their base a few seconds later, it took them anyway, as long as they hadn't gone far. Moving away, or getting into a vehicle, now keeps that player out of every later Pelican until they die again. A player who stands and waits still boards, even after a long wait."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.63.4",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.4.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.4"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.63.3",
+      "tag": "mods-v0.63.3",
+      "title": "A guard against the most common joiner crash",
+      "date": "2026-11-30",
+      "summary": "The Lobby now guards against the crash players who joined someone else's game hit most often, a few seconds into a new map.",
+      "body": "### Fixed\n\nIn MJOLNIRLobby 0.38.7.\n\n- **A joiner's game crashing a few seconds into a map.** This was the most\n  common crash in the reports players send from the launcher: four reports\n  from three players, all joiners, three of them from the 2026-11-28\n  playtest. To the host and everyone else it looked like the player\n  dropping. Early in each map, a joiner's game walks a list of game\n  objects, and the crash came from one that had already been destroyed but\n  was still on the list. Why it was left on the list is not yet known for\n  certain. The Lobby now notices when one of those objects is destroyed\n  while still listed, and takes it off before the walk reaches it. On two\n  PCs, a destroyed object planted on the list was taken off and the walk\n  ran normally; without the guard, the same test crashed exactly as the\n  reports did.\n\nThe host's and the joiner's `fireteam.log` now count these objects at every\nmap change. If one ever has to be taken off, the log names the code that put\nit on the list, so the next playtest's logs can show where they come from.\nThe guard is for the Steam build; the Game Pass build has not been tested.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "A joiner's game crashing a few seconds into a map. This was the most common crash in the reports players send from the launcher: four reports from three players, all joiners, three of them from the 2026-11-28 playtest. To the host and everyone else it looked like the player dropping. Early in each map, a joiner's game walks a list of game objects, and the crash came from one that had already been destroyed but was still on the list. Why it was left on the list is not yet known for certain. The Lobby now notices when one of those objects is destroyed while still listed, and takes it off before the walk reaches it. On two PCs, a destroyed object planted on the list was taken off and the walk ran normally; without the guard, the same test crashed exactly as the reports did."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.63.3",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.3.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.3"
+    },
+    {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
       "version": "0.27.0",
@@ -81,6 +322,34 @@
       "path": "/changelog/launcher/0.26.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.26.0.md",
       "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.26.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.63.2",
+      "tag": "mods-v0.63.2",
+      "title": "Pelican Warfare warmup spreads players over the top base, and early waves log no false errors",
+      "date": "2026-11-29",
+      "summary": "In Pelican Warfare's warmup, players wait on their own spots at the top base, and the host no longer logs a false script error on the first waves.",
+      "body": "### Changed\n\nIn MJOLNIRLobby 0.38.6, with Pelican Warfare map 0.1.5.\n\n- **Warmup on the top base.** Warmup used to drop every player on the\n  same point beside the red base, stacked on top of each other. On map\n  0.1.5 each player gets a spot of their own on the court in front of the\n  base at the top of the map, sixteen spots 8 m apart, one per player.\n  They were placed from the map's collision, on open floor with nothing\n  standing near them.\n- **Older maps still work.** On map 0.1.4 or older, warmup is the same as\n  before, beside the red base. A player whose mods are not updated also\n  warms up there on 0.1.5.\n\n### Fixed\n\nIn MJOLNIRLobby 0.38.6, on any map version. It takes effect when the host\nhas it.\n\n- **A script error on every early wave.** After placing each Covenant\n  wave, the host runs the map's script that toughens that wave's tier. The\n  map has one only for tiers that are tougher than normal, and the first\n  tier is not, so waves 1 to 3 each logged a failed call. The host keeps\n  only four such lines a match, so these used up three of them, and a real\n  script failure later in the match could go unrecorded. The host now\n  checks once a match which tiers have a script and calls only those. Its\n  log lists them on the line that counts the waves. The waves play as\n  before.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Warmup on the top base. Warmup used to drop every player on the same point beside the red base, stacked on top of each other. On map 0.1.5 each player gets a spot of their own on the court in front of the base at the top of the map, sixteen spots 8 m apart, one per player. They were placed from the map's collision, on open floor with nothing standing near them.",
+            "Older maps still work. On map 0.1.4 or older, warmup is the same as before, beside the red base. A player whose mods are not updated also warms up there on 0.1.5."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "A script error on every early wave. After placing each Covenant wave, the host runs the map's script that toughens that wave's tier. The map has one only for tiers that are tougher than normal, and the first tier is not, so waves 1 to 3 each logged a failed call. The host keeps only four such lines a match, so these used up three of them, and a real script failure later in the match could go unrecorded. The host now checks once a match which tiers have a script and calls only those. Its log lists them on the line that counts the waves. The waves play as before."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.63.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.63.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.63.2"
     },
     {
       "product": "mods",

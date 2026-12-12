@@ -47,8 +47,8 @@ from ce_machines import CONTROL_DONOR
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ce_scripts"))
 import ce_scenario  # noqa: E402
-from h2_machines import (DONOR, DONOR_CLASS, boxes, matrix_quat, mesh_list_edits, physics_args,  # noqa: E402
-                         pose_resource, write_actor_container)
+from h2_machines import (DONOR, DONOR_CLASS, matrix_quat, mesh_list_edits, physics_args, pose_resource,  # noqa: E402
+                         slabs, write_actor_container)
 
 # wu between a placement's machines (15 cm), on a grid about its origin.
 SPACING = 0.05
@@ -130,25 +130,38 @@ def placement_flags(entry):
     return out
 
 
-def moving_parts(door, frames):
+def rest_matrices(door):
+    """Object-space matrices of every node at the render model's rest pose,
+    where the scene's part meshes are drawn (merge_ce_scene.py --doors)."""
+    out = []
+    for nd in door["nodes"]:
+        m = np.eye(4)
+        m[:3, :3] = quat_matrix(nd["r"])
+        m[:3, 3] = nd["t"]
+        out.append(m if nd["parent"] < 0 else out[nd["parent"]] @ m)
+    return out
+
+
+def moving_parts(door, frames, rest):
     """(node, collision BSP or None) for each machine to build: one a
-    collision BSP, and one a node that moves without collision."""
+    collision BSP, and one a node that moves (or stands away from `rest`,
+    the pose it moves from) without collision."""
     parts = [(c["node"], c["bsp"]) for c in door.get("collision") or []]
     with_collision = {n for n, _ in parts}
     parts += [(n, None) for n in range(len(door["nodes"])) if n not in with_collision
-              and any(not np.allclose(f[n], frames[0][n], atol=1e-4) for f in frames)]
+              and any(not np.allclose(f[n], rest[n], atol=1e-4) for f in frames)]
     return parts
 
 
-def root_frames(frames, n, origin):
+def root_frames(frames, n, origin, rest):
     """The root's (quaternion, translation) at every frame for node n of a
     machine standing at `origin` (object space): it moves machine-local
-    points as the node moves the object's (node_f rest^-1), shifted to the
-    machine's origin."""
+    points as the node moves the object's (node_f rest^-1, `rest` the
+    node's rest pose matrix), shifted to the machine's origin."""
     shift = np.eye(4)
     shift[:3, 3] = origin
     shift_i = np.linalg.inv(shift)
-    rest_i = np.linalg.inv(frames[0][n])
+    rest_i = np.linalg.inv(rest)
     out = []
     for f in frames:
         m = shift_i @ f[n] @ rest_i @ shift
@@ -173,11 +186,18 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
     donor = open(next(os.path.join(dp, f) for dp, _, fs in os.walk(work) for f in fs
                       if f.endswith(".model_animation_graph")), "rb").read()
     built = []
-    parts = moving_parts(door, frames)
+    # Where each part moves from. A door staged with `"anchor": "rest"`
+    # (Halo 3's, whose animations overlay the rest pose: Bunkerworld's
+    # tunnel doors are modelled open and close at position 0) moves from
+    # the rest pose its mesh is drawn in. Halo 2's move from frame 0, as
+    # they always have: Triplicate's train cars rest turned half round from
+    # their first frame.
+    rests = rest_matrices(door) if door.get("anchor") == "rest" else frames[0]
+    parts = moving_parts(door, frames, rests)
     for k, (n, bsp) in enumerate(parts):
-        rest = frames[0][n]
+        rest = rests[n]
         origin = spot(first + k)
-        root = root_frames(frames, n, origin)
+        root = root_frames(frames, n, origin, rest)
         platform_q = matrix_quat(rest[:3, :3])
         platform_t = (rest[:3, 3] - origin).tolist()
         base = os.path.join(work, f"g{k}")
@@ -202,12 +222,13 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
             run("level", "machine-collision", base + ".bsp.json", "--donor", DONOR, "--out", base + ".coll")
             run("new-tag", "--group", "collision_model", "--from", DONOR, "--to", tag, "--payload", base + ".coll",
                 "--out-dir", out, "--name", name("C"))
-            # Physics boxes over the BSP's own triangles (a box over its
-            # bounds filled a barred gate's gaps and a ramp's whole swing),
+            # Physics boxes lying in the BSP's own faces (a box over its
+            # bounds filled a barred gate's gaps and a ramp's whole swing; a
+            # grid of boxes made a ramp a stair no one could walk up, #496),
             # in the root's space at rest: under the platform.
             tris = np.array(ce_scenario.triangles(ce_scenario.read_bsp(base + ".bsp.json")), dtype=float).reshape(-1, 3)
             tris = tris @ rest[:3, :3].T + np.array(platform_t)
-            pargs = physics_args(boxes(tris.reshape(-1).tolist()))
+            pargs = physics_args(slabs(tris.reshape(-1).tolist()))
             sets = base + ".sets"
             open(sets, "w", encoding="utf-8").write("\n".join(v for f, v in zip(pargs[::2], pargs[1::2]) if f == "--set"))
             resizes = [x for f, v in zip(pargs[::2], pargs[1::2]) if f == "--resize" for x in (f, v)]
@@ -234,6 +255,35 @@ def build_tags(fresh_dir, entry, code, out, mjolnir, prefix, first=0):
     return built
 
 
+def _halo_rot_matrix(rot):
+    yaw, pitch, roll = (float(rot[0]), float(rot[1]), float(rot[2])) if len(rot) >= 3 else (float(rot[0]), 0.0, 0.0)
+    cy, sy = np.cos(yaw), np.sin(yaw)
+    cp, sp = np.cos(pitch), np.sin(pitch)
+    cr, sr = np.cos(roll), np.sin(roll)
+    rz = np.array([[cy, -sy, 0.0], [sy, cy, 0.0], [0.0, 0.0, 1.0]])
+    ry = np.array([[cp, 0.0, -sp], [0.0, 1.0, 0.0], [sp, 0.0, cp]])
+    rx = np.array([[1.0, 0.0, 0.0], [0.0, cr, -sr], [0.0, sr, cr]])
+    return rx @ ry @ rz
+
+
+def _halo_rot_to_ue_matrix(r_halo):
+    s = np.diag([1.0, -1.0, 1.0])
+    return s @ r_halo @ s
+
+
+def _ue_frotator_from_halo(rot):
+    r_ue = _halo_rot_to_ue_matrix(_halo_rot_matrix(rot))
+    x, y, z = r_ue[:, 0], r_ue[:, 1], r_ue[:, 2]
+    pitch = float(np.degrees(np.arcsin(max(-1.0, min(1.0, x[2])))))
+    if (1.0 - abs(x[2])) < 1e-5:
+        yaw = float(np.degrees(np.arctan2(-y[0], y[1])))
+        roll = 0.0
+    else:
+        yaw = float(np.degrees(np.arctan2(x[1], x[0])))
+        roll = float(np.degrees(np.arctan2(-y[2], z[2])))
+    return [round(pitch, 3), round(yaw, 3), round(roll, 3)]
+
+
 def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0, 0.0, 0.0)):
     """Machines, control and device group for one placed machine. `cache` (a
     dict shared across a map's placements) keeps each Halo 2 tag's machine
@@ -249,8 +299,11 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
         tags_of[asset] = build_tags(fresh_dir, entry, code, out, mjolnir, f"D{len(tags_of)}" if tags_of else "", first)
     tags = tags_of[asset]
     pos = np.array(entry["pos"], dtype=float) + np.array(delta, dtype=float)
-    yaw = float((entry.get("rot") or [0, 0, 0])[0])
-    rz = np.array([[np.cos(yaw), -np.sin(yaw), 0], [np.sin(yaw), np.cos(yaw), 0], [0, 0, 1]])
+    rot3 = entry.get("rot") or [0.0, 0.0, 0.0]
+    yaw = float(rot3[0])
+    rz = _halo_rot_matrix(rot3)
+    rot_ue = _ue_frotator_from_halo(rot3)
+    r_ue_mat = _halo_rot_to_ue_matrix(rz).tolist()
 
     def ue(v):
         return [round(float(v[0]) * WU_CM, 2), round(-float(v[1]) * WU_CM, 2), round(float(v[2]) * WU_CM, 2)]
@@ -287,10 +340,11 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
                        check=True, capture_output=True, text=True,
                        env=dict(os.environ, MSYS2_ARG_CONV_EXCL="*"))
         machines.append({"tag": m_tag, "class": actor.rsplit("/", 1)[1] + "_C", "actor": actor, "node": t["node"],
-                         "at_cm": at_cm, "yaw_ue": round(-float(np.degrees(yaw)), 4),
+                         "at_cm": at_cm, "yaw_ue": round(-float(np.degrees(yaw)), 4), "rot_ue": rot_ue,
+                         "r_ue_mat": r_ue_mat,
                          "travel_cm": ue(rz @ np.array(t["root"][-1][1])),
                          "containers": t["containers"] + [m_name, f"pakchunk987-MJOLNIRACT-{code}"]})
-        obj = {"tag": m_tag, "group": "machines", "pos": at_cm, "rot": [0, round(-np.degrees(yaw), 2), 0]}
+        obj = {"tag": m_tag, "group": "machines", "pos": at_cm, "rot": rot_ue}
         # A device group only where Halo 2 gives the machine a position group
         # (a control or a script moves it); a gear, or a door that opens by
         # itself, has none.
@@ -301,7 +355,12 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
     groups = []
     if machines and grp >= 0 and group not in cache.setdefault("groups", set()):
         cache["groups"].add(group)
-        groups.append({"name": group, "initial_value": 0.0, "flags": 0})
+        # The scenario's own group when the staging names it (`h3_device_groups`
+        # or Reach/Gen4 `device_groups`: Bunkerworld's base groups change only once,
+        # flag bit 0, so its shutters stay open); else Halo 2's default.
+        own = (entry.get("h3_device_groups") or entry.get("device_groups") or {}).get("position") or {}
+        groups.append({"name": group, "initial_value": float(own.get("initial") or 0.0),
+                       "flags": int(own.get("flags") or 0)})
     # Its controls: each control of the same position group becomes B40's
     # switch panel (one tag a map), placed once however many machines share
     # the group. `control` is the first, for the loader (its press sound,
@@ -322,16 +381,20 @@ def build(fresh_dir, entry, controls, code, out, mjolnir, cache=None, delta=(0.0
         if tuple(at) not in cache.setdefault("placed_controls", set()):
             cache["placed_controls"].add(tuple(at))
             objects.append({"tag": tag, "group": "controls", "pos": at,
-                            "rot": [0, round(-np.degrees(float(ctl["rot"][0])), 2), 0], "position_group": group})
+                            "rot": _ue_frotator_from_halo(ctl.get("rot") or [0.0, 0.0, 0.0]),
+                            "position_group": group})
     return {"machines": machines, "control": control, "blam": {"objects": objects, "device_groups": groups}}
 
 
 def actor_edits(machine, items):
     """vehicle_actor edits that make the elevator Blueprint wear a placed
     machine's part meshes (h2_machines.mesh_list_edits), its actor turned by
-    the placement's yaw."""
-    psi = np.radians(machine["yaw_ue"])
-    rot = [[np.cos(psi), -np.sin(psi), 0.0], [np.sin(psi), np.cos(psi), 0.0], [0.0, 0.0, 1.0]]
+    the placement's full 3D orientation (falling back to yaw)."""
+    if "r_ue_mat" in machine:
+        rot = machine["r_ue_mat"]
+    else:
+        psi = np.radians(machine["yaw_ue"])
+        rot = [[np.cos(psi), -np.sin(psi), 0.0], [np.sin(psi), np.cos(psi), 0.0], [0.0, 0.0, 1.0]]
     return mesh_list_edits(items, machine["at_cm"], rot)
 
 
@@ -410,7 +473,7 @@ def main():
         ctl = next((c for c in controls if grp >= 0 and (c.get("h2_device") or {}).get("position_group") == grp), None)
         pos = [c + d for c, d in zip(e["pos"], delta)]
         doors.append({"entry": index, "asset": e["asset"], "seconds": e["h2_door"]["seconds"],
-                      "sounds": e["h2_door"].get("sounds") or {},
+                      "sounds": e["h2_door"].get("sounds") or e["h2_door"].get("h3_sounds") or {},
                       "press_sound": ((ctl or {}).get("h2_device") or {}).get("press_sound"),
                       "at_cm": [round(pos[0] * WU_CM, 1), round(-pos[1] * WU_CM, 1), round(pos[2] * WU_CM, 1)],
                       **({"control_cm": built["control"]["at_cm"], "sim_control": built["control"]}
