@@ -1047,6 +1047,9 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
 
     // 3. Scenario placements: sky, fog, scenery, vehicles, player starts, netgame flags/equipment, starting equipment.
     let mut entries: Vec<Value> = Vec::new();
+    // The skies go last, after every placed object, as halo2ue lists them:
+    // the scenery swap picks a tree's or rock's variant by its entry's index.
+    let mut sky_entries: Vec<Value> = Vec::new();
     let mut staged_models: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut staged_collisions: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut staged_attachments: BTreeMap<u32, (Vec<Value>, Vec<Value>, Vec<H1VfxAttach>)> = BTreeMap::new();
@@ -1164,7 +1167,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             } else {
                 None
             };
-            entries.push(json!({
+            sky_entries.push(json!({
                 "kind": "sky",
                 "sky_index": sky_idx,
                 "asset": sky_name,
@@ -1651,6 +1654,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         *summary.placements.entry("netgame_equipment".into()).or_insert(0) += netgame_equipment.len();
         entries.extend(netgame_equipment);
     }
+    entries.extend(sky_entries);
 
     // Scenario decals (`scnr + 0x3A8` stride `0x10`, palette `+0x3B4` stride `0x10` -> `deca`:
     // sort layer u16 at `+0x04`, radius bounds f32x2 at `+0x18`,
