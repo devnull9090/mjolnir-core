@@ -99,6 +99,16 @@ fn resolve_itmc(map: &CacheFile, datum: u32) -> Option<(String, i16, Vec<(String
     Some((entry.name.clone(), spawn_time, items))
 }
 
+/// The datum of the item named `asset` in an item collection.
+fn itmc_item_datum(map: &CacheFile, itmc_datum: u32, asset: &str, tag_class: &str) -> Option<u32> {
+    let (_, root) = map.tag(itmc_datum)?;
+    root.block(0x00, 0x54).iter().find_map(|perm| {
+        let d = perm.tagref(0x24)?.datum;
+        let e = map.entry(d)?;
+        (e.name == asset && e.group.name() == tag_class).then_some(d)
+    })
+}
+
 /// An item collection's item to place: the highest weight, and on a tie the
 /// first listed (Blood Gulch's `shield-invisibility` lists active
 /// camouflage, then over shield, at equal weight; the shipped maps place
@@ -1557,8 +1567,12 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                     }
                     None => (String::new(), 0, String::new(), "itmc".to_string()),
                 };
+                let item_datum = e
+                    .tagref(0x50)
+                    .and_then(|r| itmc_item_datum(&cache.map, r.datum, &asset, &tag_class));
                 json!({
                     "kind": "netgame_equipment",
+                    "item_datum": item_datum,
                     "asset": asset,
                     "tag_class": tag_class,
                     "item_collection": item_collection,
@@ -1649,6 +1663,40 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     if !vehicles.is_empty() {
         *summary.placements.entry("vehicle".into()).or_insert(0) += vehicles.len();
         entries.extend(vehicles);
+    }
+    // Each pickup's own model and origin offset, as halo2ue staged them: the
+    // level generator measures an item's reach from the model to lift it
+    // clear of sloping ground.
+    let mut netgame_equipment = netgame_equipment;
+    for e in netgame_equipment.iter_mut() {
+        let item_datum = e["item_datum"].as_u64().map(|d| d as u32);
+        if let Some(o) = e.as_object_mut() {
+            o.remove("item_datum");
+        }
+        let Some(item_d) = item_datum else { continue };
+        let Some((name, mod_d, origin_offset)) = cache.map.tag(item_d).map(|(entry, obj)| {
+            let raw = obj.vec3(0x14);
+            let off = if raw.iter().all(|v| v.is_finite()) { raw } else { [0.0, 0.0, 0.0] };
+            (entry.name.clone(), obj.tagref(0x28).map(|r| r.datum), off)
+        }) else {
+            continue;
+        };
+        e["origin_offset"] = json!(origin_offset);
+        let Some(md) = mod_d else { continue };
+        let model_rel = if let Some(existing) = staged_models.get(&md) {
+            existing.clone()
+        } else {
+            let stem = format!("{}__{}", sanitize(&name), e["tag_class"].as_str().unwrap_or("item"));
+            let staged = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
+            if let Some(ref rel) = staged {
+                model_manifest.push(json!({ "tag_path": name, "gltf": rel, "skeletal": false }));
+            }
+            staged_models.insert(md, staged.clone());
+            staged
+        };
+        if let Some(rel) = model_rel {
+            e["model"] = json!(rel);
+        }
     }
     if !netgame_equipment.is_empty() {
         *summary.placements.entry("netgame_equipment".into()).or_insert(0) += netgame_equipment.len();
