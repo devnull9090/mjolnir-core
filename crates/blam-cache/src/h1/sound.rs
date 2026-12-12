@@ -379,7 +379,11 @@ pub struct LoopDetailSpec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LoopSpec {
     pub tag_path: String,
-    pub min_distance: f32,
+    /// The Halo 1 looping sound tag has a maximum distance and no minimum:
+    /// left out, so a loop's samples keep their own (the level generator
+    /// takes a loop's bounds only when it has both).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_distance: Option<f32>,
     pub max_distance: f32,
     pub tracks: Vec<LoopTrackSpec>,
     pub details: Vec<LoopDetailSpec>,
@@ -885,7 +889,7 @@ pub fn inspect_lsnd(
 
     Some(LoopSpec {
         tag_path: entry.name.clone(),
-        min_distance: 0.0,
+        min_distance: None,
         max_distance,
         tracks,
         details,
