@@ -3832,7 +3832,7 @@ fn append_section_to_buckets(
         buckets
             .entry(sh_idx)
             .or_default()
-            .add(section, part, frame, sh.base_scale, None, None);
+            .add(section, part, frame, sh.base_scale, None, None, 0);
     }
 }
 
