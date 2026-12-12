@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- Reproduce with Chrome headless: --window-size=1200,630 --hide-scrollbars
+ --screenshot=<absolute-output.png> file:///<repo>/blog/featured/weekly-update-6.html
+ Encode the PNG to JPEG at quality 90. Uses no images: the lobby team rows and the
+ kill feed lines are drawn in CSS from changelog/mods/0.63.5.md and 0.65.0.md, in
+ system fonts. The player names are placeholders. -->
+<html lang="en"><meta charset="utf-8"><title>Weekly update 6 — featured image</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:1200px;height:630px;overflow:hidden;background:#070d13;font-family:Bahnschrift,"Segoe UI",sans-serif;color:#f1f7fb}
+.glow{position:absolute;left:600px;top:10px;width:660px;height:660px;border-radius:50%;background:radial-gradient(circle,#6aa8e61f 0,#6aa8e60a 42%,#070d1300 70%)}
+.panel{position:absolute;left:650px;top:60px;width:498px;height:510px;background:#12202bd9;border:1px solid #9de6f033;border-radius:6px;padding:24px 30px;box-shadow:0 20px 60px #000a}
+.crumb{font-size:12px;letter-spacing:2px;color:#9de6f0}.ptitle{font-size:32px;font-weight:700;margin:4px 0 2px}.pmeta{font-size:11px;letter-spacing:1.4px;color:#a5bdcd;padding-bottom:10px;border-bottom:1px solid #ffffff22}
+.team{font-size:11px;letter-spacing:2px;margin:12px 0 4px}.team.r{color:#ff8f86}.team.b{color:#8fc1ff}
+.row{display:flex;align-items:center;height:36px;padding:0 12px;margin-bottom:4px;border-radius:3px;font-size:16px;letter-spacing:.6px}
+.row.r{background:#e2574c24;border-left:3px solid #e2574c}.row.b{background:#4c93e224;border-left:3px solid #4c93e2}
+.row span{margin-left:auto;font-size:11px;letter-spacing:1.4px;padding:4px 8px;border-radius:3px;background:#9de6f01f;border:1px solid #9de6f055;color:#d9f4f8}
+.feed{margin-top:14px;padding-top:12px;border-top:1px solid #ffffff22;font-size:14px;letter-spacing:.5px;color:#d4e1e9;line-height:1.75}
+.feed small{display:block;font-size:11px;letter-spacing:2px;color:#9de6f0;margin-bottom:2px}.feed b{color:#e6c26a;font-weight:600}
+.text{position:absolute;left:52px;top:44px;width:580px}.brand{font-size:16px;letter-spacing:4px;color:#e6c26a}
+.tag{margin-top:64px;font-size:14px;letter-spacing:3px;color:#9de6f0}h1{font-size:68px;line-height:1.02;letter-spacing:-2px;margin:16px 0 22px;font-weight:800}h1 span{color:#e6c26a}
+.sub{font-size:23px;line-height:1.4;color:#d4e1e9}.footer{position:absolute;left:52px;bottom:36px;font-size:12px;letter-spacing:1.8px;color:#a5bdcd}
+</style><body>
+<div class="glow"></div>
+<div class="panel">
+<div class="crumb">LOBBY / TEAM SLAYER</div><div class="ptitle">CHOOSE YOUR TEAM</div><div class="pmeta">CLICK YOUR NAME / THE HOST CAN MOVE ANYONE</div>
+<div class="team r">RED TEAM / 2 PLAYERS</div>
+<div class="row r">SPARTAN 117</div>
+<div class="row r">PLAYER TWO<span>JOIN BLUE TEAM</span></div>
+<div class="team b">BLUE TEAM / 2 PLAYERS</div>
+<div class="row b">PLAYER THREE</div>
+<div class="row b">PLAYER FOUR<span>MOVE TO RED</span></div>
+<div class="feed"><small>KILL FEED</small>PLAYER THREE <b>lost connection</b><br>PLAYER FOUR <b>left the game</b><br>PLAYER TWO <b>was kicked</b></div>
+</div>
+<div class="text"><div class="brand">MJOLNIR / WEEKLY UPDATE 6</div><div class="tag">STABILITY, TEAMS AND 19 MAPS</div>
+<h1>PICK YOUR<br><span>TEAM.</span></h1><div class="sub">Fixes from last Saturday's drops.<br>Things to blow up on nine Halo 2 maps.<br>Playtest Saturday, 6 PM MST.</div></div>
+<div class="footer">MJOLNIRCORE.COM/BLOG</div></body></html>
