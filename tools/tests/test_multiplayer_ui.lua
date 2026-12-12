@@ -16,6 +16,15 @@ eq(rows[1].team, "Red"); eq(rows[1].total, 3)
 eq(rows[2].player.index, 4); eq(rows[3].player.index, 1)
 eq(rows[4].team, "Blue"); eq(rows[6].team, "Unassigned")
 eq(rows[7].player.index, 0)
+-- A team row's kills and deaths are its players', those who left included,
+-- as the team's score keeps what they earned (#495).
+local quit = player(3, "Red", 5, 0, 4)
+quit.left = true
+rows = model.rows({ player(4, "Red", 3, 0, 2), player(1, "Red", 9, 0, 1), player(7, "Blue", 20, 0, 6), quit },
+    model.modes.team_slayer, { Red = 17, Blue = 20 })
+eq(rows[1].team, "Red"); eq(rows[1].count, 2); eq(rows[1].kills, 17); eq(rows[1].deaths, 7)
+eq(rows[4].team, "Blue"); eq(rows[4].kills, 20); eq(rows[4].deaths, 6)
+eq(#rows, 5)
 -- Both empty teams remain legible. Unknown/non-player teams are never Red.
 eq(#model.rows({}, model.modes.ctf, {}), 2)
 eq(model.team("None"), nil); eq(model.team("Green"), nil)
@@ -99,7 +108,9 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
             return { ToString = function() return "EBlamMultiplayerTeam::" .. (teams[index] or "None") end }
         end } }
     end
-    local world = { GetFullName = function() return "World /Game/Levels/Halo1/Solo/DCN/DCN.DCN" end,
+    -- The world the controller is in (setWorld moves it); every class loaded.
+    local worldName, loads = "World /Game/Levels/Halo1/Solo/DCN/DCN.DCN", {}
+    local world = { GetFullName = function() return worldName end,
         AuthorityGameMode = { IsValid = function() return not client end },
         GameState = { PlayerArray = { ForEach = function(_, fn)
             for i, name in ipairs(names) do
@@ -208,7 +219,10 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
             if path:find("KismetSystemLibrary") then
                 return { MakeSoftClassPath = function(_, p) return p end,
                     Conv_SoftClassPathToSoftClassRef = function(_, p) return p end,
-                    LoadClassAsset_Blocking = function(_, p) return { IsValid = function() return true end, path = p } end,
+                    LoadClassAsset_Blocking = function(_, p)
+                        loads[#loads + 1] = p
+                        return { IsValid = function() return true end, path = p }
+                    end,
                     ExecuteConsoleCommand = function(_, _, command) commands[#commands + 1] = command end }
             end
             return { SetInputMode_UIOnlyEx = function(_, _, focus) modes[#modes + 1] = focus and "ui" or "ui-nofocus" end,
@@ -248,9 +262,12 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
         for _, i in ipairs(list) do raise(i[1], i[2], i[3], i[4], i[5]) end
         poll()
     end
-    -- One widget a tick (WidgetBudget): the feed, then the board on a
-    -- second tick at the same moment.
+    -- One setup step a tick (SetupBudget): the incident hook, the name tag
+    -- watch, the feed, then the board, each on a tick of its own at the same
+    -- moment.
     poll()
+    scheduled()
+    scheduled()
     scheduled()
     -- The feed and the board by their class: other parts of the HUD make
     -- widgets too, in an order that depends on the tick.
@@ -265,6 +282,7 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
         hold = function(v) held = v; poll() end,
         written = function() return table.concat(written) end, commands = commands,
         hooks = hooks, asked = asked, remote = remote, binds = binds, widgets = widgets, modes = modes, pumps = pumps,
+        loads = loads, setWorld = function(name) worldName = name end,
         --- The match log's file whose name matches `pattern`, and its name.
         file = function(pattern)
             for path, data in pairs(files) do
@@ -366,13 +384,13 @@ for mode, line in pairs({ juggernaut = "is the Juggernaut", stalker = "is the St
 end
 
 local ctf = runHUD("ctf")
-eq(ctf.board.Name0.text, "RED TEAM  /  0")
-eq(ctf.board.Name2.text, "AWAITING ASSIGNMENT  /  3")
+eq(ctf.board.Name0.text, "RED TEAM  /  0 PLAYERS")
+eq(ctf.board.Name2.text, "AWAITING ASSIGNMENT  /  3 PLAYERS")
 ctf.teams[0] = "Red"; ctf.teams[1] = "Blue"
 ctf.incident("player_spawn", 0, -1, 0); ctf.incident("player_spawn", 1, -1, 0)
 ctf.incident("flag_scored", 1, -1, 0)
 eq(ctf.board.ScoreH.text, "CAPTURES")
-eq(ctf.board.Name2.text, "BLUE TEAM  /  1"); eq(ctf.board.Score2.text, "1")
+eq(ctf.board.Name2.text, "BLUE TEAM  /  1 PLAYER"); eq(ctf.board.Score2.text, "1")
 eq(ctf.board.Name3.text, "Bravo"); eq(ctf.board.Marker3.text, "YOU")
 eq(ctf.board.Score3.text, "1")
 eq(ctf.feed.ScoreLeftValue.text, "0"); eq(ctf.feed.ScoreRightValue.text, "1")
@@ -405,6 +423,11 @@ slayer.teams[0] = "Red"; slayer.teams[1] = "Blue"
 slayer.poll()
 eq(slayer.board.ScoreH.text, "SCORE"); eq(slayer.board.Score0.text, "1")
 eq(slayer.board.Score1.text, "1"); eq(slayer.board.Kills1.text, "1")
+-- The team rows carry their players' kills and deaths (#495).
+eq(slayer.board.Kills0.text, "1"); eq(slayer.board.Deaths0.text, "0")
+-- An empty team shows its zeros rather than blanks.
+eq(slayer.board.Name2.text, "BLUE TEAM  /  0 PLAYERS")
+eq(slayer.board.Kills2.text, "0"); eq(slayer.board.Deaths2.text, "0")
 slayer.teams[0] = "Blue"; slayer.incident("player_spawn", 0, -1, 0)
 eq(slayer.board.Score0.text, "1") -- earned team point stays Red after a switch
 slayer.incident("player_quit", 0, -1, 0)
@@ -531,7 +554,7 @@ eq(f["FeedEdge" .. feedRow(kills, "Bravo", "Charlie")].translation.Y, -48)
 eq(f["FeedEdge" .. feedRow(kills, "Charlie", "Alpha")].translation.Y, -96)
 -- A medal arrives before the kill that earned it, in the same tick; the feed
 -- lists it after the kill, and the local player's comes up in the middle.
-kills.burst({ { "multikill_x2", 1, -1, 0 }, { "Kill", 1, 0, 0, { damage = DT .. "AssaultRifle" } } })
+kills.burst({ { "multikill_x2", 1, 0, 0 }, { "Kill", 1, 0, 0, { damage = DT .. "AssaultRifle" } } })
 local medalRow, killRow = feedRow(kills, "Bravo", "Double Kill"), feedRow(kills, "Bravo", "Alpha")
 assert(medalRow and killRow, "the medal and the kill")
 eq(f.Callout.visibility, 3); eq(f.CalloutTitle.text, "DOUBLE KILL")
@@ -542,6 +565,13 @@ eq(f.Callout.visibility, 1)
 -- Lines leave after six seconds; past six on screen, the oldest goes at once.
 for _ = 1, 6 do kills.poll() end
 for i = 0, 6 do assert(f["FeedEdge" .. i].visibility ~= 3, "row " .. i .. " after its time") end
+-- Against AI (#491): a Pelican Warfare wave's AI is no player (index -1).
+-- A grenade into a squad gives no medal line and no callout (the kill lines
+-- for an AI victim were never shown); every row expired just above.
+kills.burst({ { "multikill_x2", 1, -1, 0 }, { "headshot_kill", 1, -1, 0 }, { "Kill", 1, -1, 0 },
+    { "Kill", 1, -1, 0 } })
+for i = 0, 6 do assert(f["FeedEdge" .. i].visibility ~= 3, "no line for AI kills: row " .. i) end
+eq(f.Callout.visibility, 1)
 local many = {}
 for _ = 1, 8 do many[#many + 1] = { "Kill", 0, 2, 0, { damage = DT .. "Shotgun" } } end
 kills.burst(many)
@@ -725,11 +755,11 @@ assert(medalWire:find("|feed|kill,1,2,0,1,SniperRifle;sniper_headshot_kill,1,2,0
 assert(not medalWire:find("[|;]headshot_kill,"), "the hidden headshot stays home: " .. medalWire)
 -- A client shows a relayed feed medal as a line.
 local medalJoiner = runHUD("slayer", true)
-hear(medalJoiner, "MJOLNIR|feed|kill,2,0,0,0,;multikill_x2,2,-1,0,0,")
+hear(medalJoiner, "MJOLNIR|feed|kill,2,0,0,0,;multikill_x2,2,0,0,0,")
 assert(feedRow(medalJoiner, "Charlie", "Double Kill"), "the relayed Double Kill")
 -- The results carry each player's medals to the post-game screen: a line
 -- after the player's, most earned first, and none for a player without any.
-medalHost.burst({ { "headshot_kill", 1, 2, 0 }, { "multikill_x2", 1, -1, 0 },
+medalHost.burst({ { "headshot_kill", 1, 2, 0 }, { "multikill_x2", 1, 2, 0 },
     { "Kill", 1, 2, 0, { damage = DT .. "Pistol" } } })
 medalHost.burst({ { "headshot_kill", 1, 0, 0 }, { "Kill", 1, 0, 0, { damage = DT .. "Pistol" } } })
 medalHost.incident("round_over", -1, -1, 0)
@@ -780,18 +810,18 @@ local seated = runHUD("team_slayer", true)
 seated.teams[0] = "Red"; seated.teams[1] = "Blue"; seated.teams[2] = "Green"
 for i = 0, 2 do seated.incident("player_spawn", i, -1, 0) end
 seated.hold(true)
-assert(boardHas(seated, "AWAITING ASSIGNMENT  /  1"), "the client's own read leaves seat 2 unassigned")
+assert(boardHas(seated, "AWAITING ASSIGNMENT  /  1 PLAYER"), "the client's own read leaves seat 2 unassigned")
 hear(seated, "MJOLNIR|teams|0R;1B;2R")
 seated.hold(true)
-assert(boardHas(seated, "RED TEAM  /  2"), "the host's roster puts seat 2 on Red")
-assert(not boardHas(seated, "AWAITING ASSIGNMENT  /  1"), "and nobody waits")
+assert(boardHas(seated, "RED TEAM  /  2 PLAYERS"), "the host's roster puts seat 2 on Red")
+assert(not boardHas(seated, "AWAITING ASSIGNMENT  /  1 PLAYER"), "and nobody waits")
 seated.incident("player_spawn", 2, -1, 0)
 for _ = 1, 2 do seated.poll() end
-assert(boardHas(seated, "RED TEAM  /  2"), "a later read of the component does not undo it")
+assert(boardHas(seated, "RED TEAM  /  2 PLAYERS"), "a later read of the component does not undo it")
 -- The host takes no roster, its own included.
 hear(teamHost, "MJOLNIR|teams|0B;1B;2B")
 teamHost.hold(true)
-assert(boardHas(teamHost, "RED TEAM  /  1"), "the host keeps its own reads")
+assert(boardHas(teamHost, "RED TEAM  /  1 PLAYER"), "the host keeps its own reads")
 print("Multiplayer UI: a fireteam client takes each seat's team from the host")
 
 -- An older UI container (no feed rows): the lines go to its six text lines,
@@ -800,6 +830,9 @@ local old = runHUD("slayer", false, nil, nil, nil, true)
 old.incident("Kill", 2, 0, 0, { modifier = 1, damage = DT .. "SniperRifle" })
 eq(old.feed.Line5.text, "Charlie  [Sniper Rifle]  Alpha")
 old.incident("player_quit", 0, -1, 0)
+-- The host holds a quit's line up to 3 s for word of why (Scripts/leave.lua).
+eq(old.feed.Line5.text, "Charlie  [Sniper Rifle]  Alpha")
+for _ = 1, 3 do old.poll() end
 eq(old.feed.Line5.text, "Alpha left the game"); eq(old.feed.Line4.text, "Charlie  [Sniper Rifle]  Alpha")
 old.incident("death", -1, 1, 0)
 eq(old.feed.Respawn.text, "Respawning")
@@ -930,6 +963,96 @@ eq(#ask(1, "Bravo"), 0)       -- the host's own seat (LOCAL_PLAYER) is never han
 eq(#ask(2, "Somebody"), 0)    -- a seat recorded under another name
 eq(ask(2, "Charlie")[1], "MJOLNIR MJOLNIR|match|" .. hostId .. "|1|2|Charlie")
 
+-- Why a player left (Scripts/leave.lua). On the host: a seat's hello, then
+-- its notice or none, names the quit's line and goes to every client.
+do
+    local function from(index, name)
+        return { IsValid = function() return true end, ClientMessage = function() end,
+            PlayerState = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = index },
+                GetPlayerName = function() return { ToString = function() return name end } end } }
+    end
+    local function rpc(h, pc, text)
+        h.hooks["/Script/Engine.PlayerController:ServerExecRPC"](
+            { get = function() return pc end },
+            { get = function() return { ToString = function() return text end } end })
+    end
+    --- The host told its client this, in any order with the relayed quit.
+    local function told(h, text)
+        for _, m in ipairs(h.remote.sent) do if m == "MJOLNIR " .. text then return true end end
+        return false
+    end
+
+    local lost = runHUD("slayer")
+    for _ = 1, 3 do lost.poll() end -- the host finds its fireteam a few seconds in
+    rpc(lost, from(2, "Charlie"), "MJOLNIR|leaves")
+    lost.incident("player_quit", 2, -1, 0)
+    assert(not feedHas(lost, "Charlie"), "the line waits for a notice")
+    for _ = 1, 3 do lost.poll() end
+    assert(feedHas(lost, "Charlie", "lost connection"), "no notice from a HUD that sends them")
+    assert(told(lost, "MJOLNIR|left|2|lost"), "the host tells its clients")
+
+    local left = runHUD("slayer")
+    for _ = 1, 3 do left.poll() end
+    rpc(left, from(2, "Charlie"), "MJOLNIR|leaves")
+    rpc(left, from(2, "Charlie"), "MJOLNIR|leaving")
+    left.incident("player_quit", 2, -1, 0)
+    assert(feedHas(left, "Charlie", "left the game"), "a notice names the quit at once")
+    assert(told(left, "MJOLNIR|left|2|left"), "and why")
+
+    local kicked = runHUD("slayer")
+    for _ = 1, 3 do kicked.poll() end
+    rpc(kicked, from(2, "Charlie"), "MJOLNIR|leaves")
+    rpc(kicked, from(2, "Charlie"), "MJOLNIR|leaving|kicked")
+    kicked.incident("player_quit", 2, -1, 0)
+    local row = feedRow(kicked, "Charlie", "was kicked")
+    assert(row, "the kick's line")
+    assert(kicked.feed["FeedGlyph" .. row].brush.path:find("T_MJHud_Kicked", 1, true), "with the kick's glyph")
+
+    local unsettled = runHUD("slayer")
+    for _ = 1, 3 do unsettled.poll() end
+    rpc(unsettled, from(0, "Charlie"), "MJOLNIR|leaves") -- a joiner reads index 0 for a moment
+    unsettled.incident("player_quit", 2, -1, 0)
+    for _ = 1, 3 do unsettled.poll() end
+    assert(feedHas(unsettled, "Charlie", "left the game"), "a hello from an unsettled seat counts for nothing")
+
+    local after = runHUD("slayer")
+    for _ = 1, 3 do after.poll() end
+    rpc(after, from(2, "Charlie"), "MJOLNIR|leaves")
+    after.incident("round_over", -1, -1, 0)
+    after.incident("player_quit", 2, -1, 0)
+    -- (No incident is handled once the match is over: the standings are final.)
+    for _ = 1, 3 do after.poll() end
+    assert(not told(after, "MJOLNIR|left|2|lost"), "and no lost connection for the post-game screen")
+end
+
+-- A client: the host's word names a line it holds, up to 6 s; it tells the
+-- host as it leaves, naming a kick the host sent it.
+do
+    local function hearIt(h, text)
+        h.hooks["/Script/Engine.PlayerController:ClientMessage"](nil,
+            { get = function() return { ToString = function() return text end } end },
+            { get = function() return { ToString = function() return "MJOLNIR" end } end })
+        h.poll()
+    end
+    local c = runHUD("slayer", true)
+    hearIt(c, "MJOLNIR|feed|player_quit,2,-1,0,0,")
+    assert(not feedHas(c, "Charlie"), "held for the host's word")
+    hearIt(c, "MJOLNIR|left|2|lost")
+    assert(feedHas(c, "Charlie", "lost connection"), "the host's word")
+    hearIt(c, "MJOLNIR|feed|player_quit,0,-1,0,0,")
+    for _ = 1, 4 do c.poll() end
+    assert(not feedHas(c, "Alpha"), "still waiting")
+    c.poll(); c.poll() -- 6.6 s after the quit
+    assert(feedHas(c, "Alpha", "left the game"), "no word: the plain line")
+
+    local leaver = runHUD("slayer", true)
+    leaver.hooks["/Script/BlamEngine.BlamCampaignFlowGameSubsystem:EndCampaign"]()
+    eq(leaver.asked[#leaver.asked], "MJOLNIR|leaving")
+    hearIt(leaver, "MJOLNIR|kick|You were banned by the host.|")
+    leaver.hooks["/Script/BlamEngine.BlamCampaignFlowGameSubsystem:LeaveGame"]()
+    eq(leaver.asked[#leaver.asked], "MJOLNIR|leaving|banned")
+end
+
 -- The host answers a client's question for the match id with nothing to
 -- send while it records nothing; a client asks until it is told, then claims
 -- the seat the host named, once.
@@ -954,7 +1077,8 @@ local askedBefore = #guest.asked
 tell("MJOLNIR|match|" .. hexId .. "|1|1|Bravo")
 for _ = 1, 20 do guest.poll() end
 eq(guest.file("^match_outbox%.txt$"), "claim " .. hexId .. "\n") -- once
-eq(#guest.asked, askedBefore) -- and no more questions
+eq(#guest.asked, askedBefore + 1) -- no more questions, only the hello (Scripts/leave.lua)
+eq(guest.asked[#guest.asked], "MJOLNIR|leaves")
 print("Multiplayer UI: the match log records public matches with positions and claims seats")
 
 -- Winners: a shared lead, or nobody scoring, is a draw.
@@ -1255,3 +1379,26 @@ eq(cmdClient.asked[#cmdClient.asked], "MJOLNIR|cmd|/suicide") -- not sent: host 
 cmdClient.poll()
 eq(cw2.ChatText9.text, "/kick is for the host.")
 print("Multiplayer UI: slash commands in a match, on the host and a client")
+
+-- The widget classes load in the main menu, once a session, one a poll, after
+-- the menu has had its 5 s: a blocking load at a match's start waits for the
+-- map's own loads (977 ms on a host, 2026-12-02).
+do
+    local menu = runHUD("slayer")
+    local before = #menu.loads
+    menu.setWorld("World /Game/Levels/UI/Frontend/Frontend.Frontend")
+    for _ = 1, 4 do menu.poll() end -- 4.4 s in the menu
+    eq(#menu.loads, before, "the menu's own loads go first")
+    for _ = 1, 12 do menu.poll() end
+    local loaded = {}
+    for i = before + 1, #menu.loads do loaded[#loaded + 1] = menu.loads[i]:match("([%w_]+)_C$") end
+    eq(table.concat(loaded, " "), "WBP_MJOLNIRKillFeed WBP_MJOLNIRScoreboard WBP_MJOLNIRChat WBP_MJOLNIRWarfareZones "
+        .. "WBP_MJOLNIRTacticalMap", "each class once, in order")
+    menu.setWorld("World /Game/Levels/Halo1/Solo/DCN/DCN.DCN")
+    menu.poll()
+    menu.setWorld("World /Game/Levels/UI/Frontend/Frontend.Frontend")
+    local after = #menu.loads
+    for _ = 1, 12 do menu.poll() end
+    eq(#menu.loads, after, "once a session")
+end
+print("Multiplayer UI: the widget classes load in the main menu")

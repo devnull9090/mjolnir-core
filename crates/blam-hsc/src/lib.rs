@@ -23,6 +23,7 @@ pub mod expr;
 pub mod lex;
 pub mod parse;
 pub mod read;
+pub mod translate;
 
 pub use compile::{Compiled, Compiler, Diagnostic, Severity};
 pub use corpus::{CorpusBuilder, DeclaredFunction, FunctionDef, ScriptCorpus};

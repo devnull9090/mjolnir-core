@@ -104,7 +104,7 @@ function CommentItem({
               <button
                 type="button"
                 onClick={() => setReplyTo(replyTo === comment.id ? null : comment.id)}
-                className="text-[11px] text-[var(--mj-text-dim)] hover:text-[var(--mj-text)] flex items-center gap-1 cursor-pointer"
+                className="text-[11px] text-[var(--mj-text-dim)] hover:text-[var(--mj-text)] flex items-center gap-1 cursor-pointer [@media(pointer:coarse)]:min-h-9 [@media(pointer:coarse)]:pr-2"
               >
                 <ReplyIcon className="w-3 h-3" />
                 Reply
@@ -113,7 +113,7 @@ function CommentItem({
                 <button
                   type="button"
                   onClick={() => onDelete(comment.id)}
-                  className="text-[11px] text-[var(--mj-text-dim)] hover:text-[var(--mj-red)] flex items-center gap-1 cursor-pointer"
+                  className="text-[11px] text-[var(--mj-text-dim)] hover:text-[var(--mj-red)] flex items-center gap-1 cursor-pointer [@media(pointer:coarse)]:min-h-9 [@media(pointer:coarse)]:pr-2"
                 >
                   <TrashIcon className="w-3 h-3" />
                   Delete
@@ -232,7 +232,7 @@ export function CommentThread({ slug }: { slug: string }) {
           <button
             type="button"
             onClick={signIn}
-            className="text-[var(--mj-gold)] hover:underline cursor-pointer"
+            className="text-[var(--mj-gold)] hover:underline cursor-pointer [@media(pointer:coarse)]:min-h-9"
           >
             Sign in
           </button>{" "}

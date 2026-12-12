@@ -383,7 +383,7 @@ def main():
         if not t or (i not in exact if exact else (t.get("Primary") or "").split(".")[-1] not in details):
             continue
         lm = t.get("Lightmap") or ""
-        if "object_lighting" not in lm and page_of(name) != texture_page(lm):
+        if lm and "object_lighting" not in lm and page_of(name) != texture_page(lm):
             sys.exit(f"terrain slot {i}: glTF material {name} is not on the slot's lightmap page {lm}")
         slots.append((i, g, name))
     if not slots:

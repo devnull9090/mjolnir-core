@@ -82,10 +82,12 @@ local Pipe = (function()
     local listen = load(dll, "mjolnir_bridge_listen")
     local take = load(dll, "mjolnir_bridge_take")
     local reply = load(dll, "mjolnir_bridge_reply")
+    local window_pos = load(dll, "mjolnir_bridge_window_pos")
+    local capture = load(dll, "mjolnir_bridge_capture")
     if not (listen and take and reply) then return nil end
     local ok, name = pcall(listen)
     if not ok or type(name) ~= "string" then return nil end
-    return { name = name, take = take, reply = reply }
+    return { name = name, take = take, reply = reply, window_pos = window_pos, capture = capture }
 end)()
 
 -- Request latency is the poll. A check of the pipe is one C call that returns
@@ -94,7 +96,7 @@ end)()
 -- status heartbeat at about a second.
 local POLL_MS = Pipe and 25 or 100
 local SECOND = math.floor(1000 / POLL_MS)
-local FILE_EVERY = math.floor(100 / POLL_MS)
+local FILE_EVERY = math.floor((Pipe and 1000 or 100) / POLL_MS)
 
 --------------------------------------------------------------------------------
 -- Wire format
@@ -366,7 +368,17 @@ local function statusText()
     }, "\n")
 end
 
-local function writeStatus()
+local lastStatusWrite, lastStatusKey = 0, nil
+local function writeStatus(force)
+    local nowSec = os.time()
+    local key = table.concat({
+        served, state.controller, state.world, state.pawn, Pipe and Pipe.name or "none",
+    }, "|")
+    if not force and lastStatusKey == key and nowSec - lastStatusWrite < 5 then
+        return
+    end
+    lastStatusKey = key
+    lastStatusWrite = nowSec
     writeMessage(STATUS, { { "id", served } }, statusText())
 end
 
@@ -395,6 +407,23 @@ local function serve(id, op, payload, respond)
         ok, body = runConsole(payload)
     elseif op == "lua" then
         ok, body = runLua(payload)
+    elseif op == "window" then
+        if not (Pipe and Pipe.window_pos) then
+            ok, body = false, "mjolnir_bridge.dll does not export mjolnir_bridge_window_pos"
+        else
+            local screen, slot, cw, ch, top = (payload or ""):match("^(%S+)%s+(%S+)%s+(%d+)%s+(%d+)%s+(%d+)")
+            local res = Pipe.window_pos(screen or "secondary", slot or "right", tonumber(cw) or 1906, tonumber(ch) or 1072, tonumber(top) or 300)
+            ok, body = (type(res) == "string" and res:find('"ok":true', 1, true) ~= nil), tostring(res or "")
+        end
+    elseif op == "capture" then
+        if not (Pipe and Pipe.capture) then
+            ok, body = false, "mjolnir_bridge.dll does not export mjolnir_bridge_capture"
+        else
+            local printOnly, outPath = (payload or ""):match("^(%d)%s+(.+)$")
+            outPath = outPath or (DIR .. "capture.bmp")
+            local res = Pipe.capture(outPath, tonumber(printOnly) or 0)
+            ok, body = (type(res) == "string" and res:find('"ok":true', 1, true) ~= nil), tostring(res or "")
+        end
     else
         ok, body = false, "unknown op: " .. tostring(op)
     end
@@ -443,7 +472,7 @@ end
 
 local function start()
     adoptExistingRequest()
-    writeStatus()
+    writeStatus(true)
 
     LoopAsync(POLL_MS, function()
         polls = polls + 1

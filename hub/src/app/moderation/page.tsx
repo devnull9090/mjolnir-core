@@ -165,7 +165,7 @@ export default function ModerationPage() {
   };
 
   return (
-    <PageShell width="6xl">
+    <PageShell width="6xl" className="touch-targets">
         <div className="flex items-center gap-3 mb-8">
           <ShieldCheck className="w-7 h-7 text-gold" />
           <h1 className="text-3xl font-black text-foreground">Moderation</h1>
@@ -190,7 +190,7 @@ export default function ModerationPage() {
               </div>
             )}
 
-            <nav role="tablist" className="mb-8 flex flex-wrap gap-x-1 border-b border-border">
+            <nav role="tablist" className="-mx-4 mb-8 flex gap-x-1 overflow-x-auto border-b border-border px-4 pb-px sm:pb-0 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
               {tabs.map((t, i) => {
                 const count =
                   t.key === "gallery" ? queue?.length : t.key === "releases" ? heldReleases : t.key === "hidden" ? hidden?.length : t.key === "reports" ? reports?.length : undefined;
@@ -200,7 +200,7 @@ export default function ModerationPage() {
                     role="tab"
                     aria-selected={active === t.key}
                     onClick={() => pick(t.key)}
-                    className={`-mb-px border-b-2 px-3 py-2 text-sm font-semibold transition-colors cursor-pointer ${
+                    className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors cursor-pointer sm:py-2 ${
                       t.admin && !tabs[i - 1]?.admin ? "ml-3" : ""
                     } ${
                       active === t.key
@@ -250,7 +250,7 @@ export default function ModerationPage() {
                         />
                       )}
                       <div className="flex-1 min-w-48">
-                        <p className="text-sm text-foreground mb-1">{m.alt_text}</p>
+                        <p className="text-sm text-foreground mb-1 break-words">{m.alt_text}</p>
                         <p className="text-xs text-text-dim mb-3">
                           {m.kind} · {m.file_size ? formatBytes(m.file_size) : "size unknown"} · by{" "}
                           <span className="text-text-muted">{m.uploader}</span> · for{" "}
@@ -370,7 +370,7 @@ export default function ModerationPage() {
                           reported by <span className="text-text-muted">{r.reporter}</span>
                         </span>
                       </div>
-                      {r.detail && <p className="text-sm text-text-muted mb-2">{r.detail}</p>}
+                      {r.detail && <p className="text-sm text-text-muted mb-2 break-words">{r.detail}</p>}
                       <div className="flex gap-2">
                         <button
                           onClick={() => decideReport(r.id, "resolve")}

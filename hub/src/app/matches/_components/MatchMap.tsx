@@ -1,9 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { DeathMark, KillMark } from "./positions";
 import type { Hover, MapViewer, ViewMode } from "./mapViewer";
+
+const COARSE = "(pointer: coarse)";
+const isCoarse = () => window.matchMedia(COARSE).matches;
+function subscribeCoarse(changed: () => void) {
+  const query = window.matchMedia(COARSE);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+}
 
 /**
  * The kills and deaths over the map they happened on: a top-down minimap,
@@ -40,6 +48,11 @@ export function MatchMap({
   const [mode, setMode] = useState<ViewMode>("top");
   const [cut, setCut] = useState(1);
   const [hover, setHover] = useState<Hover>(null);
+  // A touch screen starts with the map still, so a finger on it scrolls the
+  // page; "Move map" hands the drags to the map. A mouse always moves it.
+  const touch = useSyncExternalStore(subscribeCoarse, isCoarse, () => false);
+  const [moving, setMoving] = useState(false);
+  const interactive = !touch || moving;
 
   useEffect(() => {
     let live = true;
@@ -63,6 +76,7 @@ export function MatchMap({
   useEffect(() => viewer?.setMarks(kills, deaths), [viewer, kills, deaths]);
   useEffect(() => viewer?.setMode(mode), [viewer, mode]);
   useEffect(() => viewer?.setCut(cut), [viewer, cut]);
+  useEffect(() => viewer?.setInteractive(interactive), [viewer, interactive]);
   useEffect(() => viewer?.setTime(time, fresh), [viewer, time, fresh]);
 
   if (failed) return <>{fallback}</>;
@@ -72,7 +86,7 @@ export function MatchMap({
       type="button"
       onClick={() => setMode(m)}
       aria-pressed={mode === m}
-      className={`px-3 py-1 rounded-md ${mode === m ? "bg-gold/15 text-gold" : "text-text-muted hover:text-foreground"}`}
+      className={`min-h-9 px-3.5 py-1 rounded-md sm:[@media(pointer:fine)]:min-h-0 sm:px-3 ${mode === m ? "bg-gold/15 text-gold" : "text-text-muted hover:text-foreground"}`}
     >
       {label}
     </button>
@@ -104,10 +118,22 @@ export function MatchMap({
             setCut(1);
             viewer?.reset();
           }}
-          className="text-text-muted hover:text-foreground"
+          className="-mx-2 min-h-9 px-2 text-text-muted hover:text-foreground sm:[@media(pointer:fine)]:min-h-0"
         >
           Reset
         </button>
+        {touch && (
+          <button
+            type="button"
+            onClick={() => setMoving((v) => !v)}
+            aria-pressed={moving}
+            className={`ml-auto min-h-9 rounded-lg border px-3 font-semibold ${
+              moving ? "border-gold/50 bg-gold/15 text-gold" : "border-border text-text-muted"
+            }`}
+          >
+            {moving ? "Done moving" : "Move map"}
+          </button>
+        )}
       </div>
       <div
         ref={box}
@@ -134,8 +160,13 @@ export function MatchMap({
         <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-gold" /> {legend[0]}</span>
         <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-red-500" /> {legend[1]}</span>
         <span>
-          {mode === "top" ? "Drag to pan, scroll to zoom" : "Drag to orbit, right-drag to pan, scroll to zoom"}; hover a
-          dot for what happened.
+          {touch
+            ? moving
+              ? mode === "top"
+                ? "Drag to pan, pinch to zoom; tap a dot for what happened."
+                : "Drag to orbit, two fingers to pan and zoom; tap a dot for what happened."
+              : "Tap a dot for what happened. Move map lets you pan and zoom."
+            : `${mode === "top" ? "Drag to pan, scroll to zoom" : "Drag to orbit, right-drag to pan, scroll to zoom"}; hover a dot for what happened.`}
         </span>
       </figcaption>
     </figure>

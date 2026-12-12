@@ -380,13 +380,17 @@ local function startGame(map, mode)
     local settings = Settings.variantLine()
     writeVariantSettings(settings)
     writeTeamGame(mode.teams)
+    -- The host's own lobby team (#516): its players list keeps it as the
+    -- game starts (teams_balance). Every player's goes out with "starting".
+    UI.applyTeam(true)
     -- A guest without the map leaves rather than hold everyone's start. The
     -- third field is the exact game type: every start says it, a post-game
     -- vote's too, whose winner no lobby message carries. The fourth is the
     -- settings line as it stands now: the lobby message carries it too, but
     -- only on the lobby's poll, so a setting changed in the moment before
     -- the start reached the host's own variant and nobody else's (#471).
-    pcall(Net.toClients, "starting", map.code, (MapLive.release(map.code) or {}).id or "", mode.id, settings)
+    pcall(Net.toClients, "starting", map.code, (MapLive.release(map.code) or {}).id or "", mode.id, settings,
+        UI.teams and UI.teams.encoded() or "")
     -- Online through the start, even alone: the game can go public later.
     -- FORGE is never public, and stays as shipped.
     Games.hosting(not mode.forge)
@@ -884,6 +888,13 @@ Net.on("starting", function(f)
     end
     local mode = MODES.byId(f[3])
     if mode then writeTeamGame(mode.teams) end
+    -- The teams as the host starts (#516): a move just before START has
+    -- not reached the lobby's poll yet. Sent to the host as this player's
+    -- desired team when the match's session forms, just after this.
+    if f[5] and UI.teams then
+        UI.teams.follow(f[5])
+        UI.applyTeam(true)
+    end
     local have = false
     for _, map in ipairs(installedMaps()) do
         if map.code == f[1] then have = true end
@@ -911,6 +922,8 @@ end
 --- LeaveGame only leaves a match. true when a leave was asked for.
 function Live.leaveFireteam()
     Games.leavePresence()
+    -- This fireteam's teams go with it, and no team is asked of the next host.
+    if UI.teams then UI.teams.forget() end
     for _, vm in ipairs(FindAllOf("MeteoritePlayerViewModel") or {}) do
         local ok, can = pcall(function() return vm:CanLeaveFireteam() end)
         if ok and can then
@@ -1489,15 +1502,27 @@ local function drawLobby()
     setText(Lobby.ModeDescription, mode and mode.description or "")
     local roster = rosterPlayers()
     local teams = mode and mode.teams
+    -- A fireteam client sees the host's choice; only the host changes it or
+    -- starts the game.
+    local host = Net.isHost()
+    -- The lobby's teams (team_picker.lua, #516): the host's list follows the
+    -- fireteam; a client shows the one its host sent. A host from before
+    -- them sends none, and its players wait for the game's assignment.
+    local picker = teams and UI.teams and UI.teams.active(host)
+    if host and UI.teams then
+        local names = {}
+        for _, player in ipairs(roster) do names[#names + 1] = player.name end
+        UI.teams.sync(names)
+    end
     setText(Lobby.PlayersHeading, "PLAYERS  /  " .. tostring(#roster))
     setText(Lobby.MatchFormat, Pick.format(mode))
     -- The player card is in UI containers built with MJOLNIRLobby 0.37.0 or
     -- later: an older one has nothing to open, so it is not offered.
-    setText(Lobby.TeamHint, (teams and "Teams are assigned by the game when the match starts." or "Every Spartan for themselves.")
-        .. (Pick.has(Lobby, "PlayerCard") and "  Right-click a player for profile." or ""))
-    -- A fireteam client sees the host's choice; only the host changes it or
-    -- starts the game.
-    local host = Net.isHost()
+    local card = Pick.has(Lobby, "PlayerCard")
+    setText(Lobby.TeamHint, (picker and (card and "Click your name to change team. The host can move any player."
+                or "The match starts on these teams.")
+            or (teams and "Teams are assigned by the game when the match starts." or "Every Spartan for themselves."))
+        .. (card and "  Right-click a player for profile." or ""))
     -- The card's tiles open their pickers for the host and only show for a
     -- fireteam client (HitTestInvisible); CHANGE marks the ones that open.
     for _, key in ipairs({ "MapTile", "ModeTile", "RulesButton" }) do
@@ -1570,11 +1595,13 @@ local function drawLobby()
         return UI.valid(pc) and pc.PlayerState:GetPlayerName():ToString() or nil
     end)
     local mine = okMine and mineName or nil
+    if UI.teams then UI.teams.apply(mine, UI.teams.active(host)) end
     local cardSlots = {}
     for _, group in ipairs({ "FFA", "Red", "Blue", "Unassigned" }) do
         local members = {}
         for _, player in ipairs(roster) do
-            if (not teams and group == "FFA") or (teams and player.team == group) then
+            local playerGroup = picker and UI.teams.group(player.name) or player.team
+            if (not teams and group == "FFA") or (teams and playerGroup == group) then
                 -- The hub account, once known (docs/player_identity.md).
                 local hub = Identity.lookup(player.name)
                 local isLocal = mine ~= nil and player.name == mine
@@ -2456,6 +2483,9 @@ local function joinGame(g)
     Found.joining = g
     findNote("Joining " .. tostring(g.host) .. "...")
     showGame(shownGame())
+    -- Another fireteam: the last one's teams go, and its team is not asked
+    -- of this host, which may be mid-match (#516). Its lobby sends its own.
+    if UI.teams then UI.teams.forget() end
     Games.join(g, function(ok, why)
         Found.joining = nil
         if not alive(Find) then return end
@@ -3351,6 +3381,38 @@ Live.FORCED_TIMEOUT = 1
 --- PC its one trigger would be a false one: a client in the frontend ahead
 --- of a slow host's game state, sent away from a working fireteam.
 Live.STRANDED_WATCH = os.getenv("MJOLNIR_INSTANCE") ~= nil
+--- Each player's ping as the game measures it (PlayerState.CompressedPing,
+--- a quarter of the milliseconds) into fireteam.log every PING_SECONDS
+--- during a match, beside the Party lines (#498). Party's own round-trip
+--- average moves too slowly to show lag: it stayed at 8 ms through a minute
+--- of 200 ms added, while CompressedPing read 59 (236 ms). Lua because the
+--- value lives on the replicated player states; a few reads each time.
+Live.PING_SECONDS = 10
+function Live.logPings()
+    local now = os.clock()
+    if now - (Live.pingAt or -1000) < Live.PING_SECONDS then return end
+    Live.pingAt = now
+    local parts = {}
+    pcall(function()
+        UI.playerController():GetWorld().GameState.PlayerArray:ForEach(function(_, element)
+            local ps = element:get()
+            local okB, bot = pcall(function() return ps.bIsABot end)
+            if okB and bot then return end
+            local okN, name = pcall(function() return ps:GetPlayerName():ToString() end)
+            local okP, ping = pcall(function() return ps.CompressedPing end)
+            if okN and okP and type(ping) == "number" then
+                parts[#parts + 1] = string.format("%s %d ms", name, math.floor(ping) * 4)
+            end
+        end)
+    end)
+    if #parts < 2 then return end -- alone: nobody to measure
+    if Live.pingNote == nil then
+        Live.pingNote = package and package.loadlib and
+            package.loadlib(MOD_DIR .. "\\native\\mjolnir_lobby.dll", "mjolnir_net_note") or false
+    end
+    if Live.pingNote then pcall(Live.pingNote, "game ping: " .. table.concat(parts, ", ")) end
+end
+
 function Live.watchStranded()
     if not Live.STRANDED_WATCH then return end
     local world
@@ -4405,6 +4467,16 @@ Net.on("lobby", function(f)
         end
     end
     Game.map, Game.mode = map, mode
+    -- Field 7: the host's teams (#516); a host from before them sends none.
+    -- Handed to the native half here too: the lobby may not be up yet.
+    if f[7] and UI.teams then
+        UI.teams.follow(f[7])
+        UI.applyTeam()
+    elseif UI.teams then
+        -- A host from before them: no list here, and no team asked of it,
+        -- whatever the last fireteam's was.
+        UI.teams.forget()
+    end
     -- The exact game type, for the loader (the slot names only the engine).
     MODES.follow(LOADER_DIR, f[1], f[2], log)
     writeVariantSettings(f[3] or "")
@@ -4446,11 +4518,54 @@ local function broadcastLobby()
     -- client's must match for the map to start (MapLive.follow).
     -- The fifth and sixth: the hub release of the map, and its version, which
     -- a client with another release updates to (Live.offerHostMap).
+    -- The seventh: who is on which team (team_picker.lua, #516).
     local index = MapLive.register(Game.map.code) and MapLive.place(Game.map.code)
     local release = MapLive.release(Game.map.code) or {}
     Net.toClients("lobby", Game.map.code, Game.mode.id, Settings.variantLine(), index or "", release.id or "",
-        release.version or "")
+        release.version or "", UI.teams and UI.teams.encoded() or "")
 end
+
+--- Hand this machine's lobby team to the native half (team_picker.lua): its own
+--- team from the list, none without one. Whatever the lobby's game type: the
+--- native half sends it only into a match its start called a team game
+--- (team_game.txt), as a lobby message naming the last game type can come
+--- just after a start. `force` at a start: the native half drops the team
+--- once a match runs.
+function UI.applyTeam(force)
+    if not UI.teams then return end
+    local ok, mine = pcall(function() return UI.playerController().PlayerState:GetPlayerName():ToString() end)
+    UI.teams.apply(ok and mine or nil, UI.teams.active(Net.isHost()), force)
+end
+
+--- This machine's player changes team in the lobby (the card's JOIN): the
+--- host moves itself, a client asks the host. true when done or asked.
+function UI.joinTeam(team)
+    if not UI.teams then return false end
+    if not Net.isHost() then
+        Net.toHost("team", team)
+        return true
+    end
+    local ok, mine = pcall(function() return UI.playerController().PlayerState:GetPlayerName():ToString() end)
+    return ok and UI.moveTeam(mine, team)
+end
+
+--- The host puts `name` on `team` (0 red, 1 blue) and tells the fireteam.
+function UI.moveTeam(name, team)
+    if not (UI.teams and Net.isHost() and Game.mode and Game.mode.teams) then return false end
+    if UI.teams.choose(name, team) then
+        log(string.format("teams: %s is on %s", tostring(name), team == 1 and "blue" or "red"))
+        if alive(Lobby) then drawLobby() end
+        pcall(broadcastLobby)
+    end
+    return true
+end
+
+-- A fireteam client asking for a team; the team is always the sender's own.
+Net.on("team", function(f, sender)
+    local team = tonumber(f[1] or "")
+    if not Net.isHost() or not inFrontend() or (team ~= 0 and team ~= 1) then return end
+    UI.moveTeam(sender, team)
+end)
 
 local function watchPostGame()
     local function poll()
@@ -4557,7 +4672,10 @@ local function watchMainMenu()
             -- after is wrong.
             local watched, notWatched = pcall(Live.watchStranded)
             if not watched then log("stranded watch: " .. tostring(notWatched)) end
-            if not inFrontend() then return end
+            if not inFrontend() then
+                pcall(Live.logPings)
+                return
+            end
             -- Retried until they are in: without them the lobby shows but
             -- does nothing. Both return at once when already done.
             pcall(watchNewLobbies)
@@ -4691,6 +4809,27 @@ local function kick(player, why, code)
     return ok
 end
 
+-- The lobby's teams (#516). The native half sends this machine's team to the
+-- host as the match's session forms (mjolnir_team_want).
+UI.teams = (function(ok, m)
+    if not ok or type(m) ~= "table" or type(m.new) ~= "function" then
+        log("team_picker.lua did not load: " .. tostring(m))
+        return nil
+    end
+    return m.new({
+        log = log,
+        want = function(team)
+            if UI.teamWant == nil then
+                UI.teamWant = package and package.loadlib and
+                    package.loadlib(MOD_DIR .. "\\native\\mjolnir_lobby.dll", "mjolnir_team_want") or false
+            end
+            if not UI.teamWant then return "no native export" end
+            local okW, state = pcall(UI.teamWant, team)
+            return okW and tostring(state) or ("failed: " .. tostring(state))
+        end,
+    })
+end)(pcall(dofile, MOD_DIR .. "\\Scripts\\team_picker.lua")) or false
+
 Pick.playerCard = UI.guarded((function(ok, m)
     if not ok then log("player_card.lua did not load: " .. tostring(m)) end
     return ok and type(m) == "table" and m.new and m.new({
@@ -4699,6 +4838,14 @@ Pick.playerCard = UI.guarded((function(ok, m)
         log = log,
         getLobby = function() return Lobby end,
         isHost = Net.isHost,
+        -- A team game's lobby with a list (#516): the player's team there.
+        teamOf = function(name)
+            local mode = Game.mode
+            return mode and mode.teams and UI.teams and UI.teams.active(Net.isHost()) and UI.teams.group(name)
+                or nil
+        end,
+        joinTeam = function(team) return UI.joinTeam(team) end,
+        moveTeam = function(name, team) return UI.moveTeam(name, team) end,
         showAvatar = Report.showAvatar,
         launchUrl = Pick.launch,
         hubCall = Games.call,
@@ -5189,6 +5336,7 @@ local AUTO = {
                 end
                 autoState({ result = "joining " .. tostring(chosen.host) })
                 MapLive.register(chosen.map_code)
+                if UI.teams then UI.teams.forget() end
                 Games.join(chosen, function(ok, err)
                     autoState({ result = ok and ("joined " .. tostring(chosen.host)) or ("error " .. tostring(err)) })
                 end)
@@ -5470,5 +5618,16 @@ do
     local start = package and package.loadlib and package.loadlib(MOD_DIR .. "\\native\\mjolnir_lobby.dll", "mjolnir_scans_start")
     if start then pcall(start) end
 end
+-- Straight past PRESS ENTER TO START (Scripts/title.lua). Armed now, not in
+-- initialize: the title is often up before the mods load, and initialize
+-- waits 5 s. Its settings file is <ue4ss>\mjolnir-settings\MJOLNIRLobby.json.
+-- No local here: the main chunk is at Lua's limit of 200.
+xpcall(function()
+    dofile(MOD_DIR .. "\\Scripts\\title.lua").start({
+        log = log,
+        json = Json,
+        settingsPath = (MODS_DIR:match("^(.*)\\[^\\]*$") or MODS_DIR) .. "\\mjolnir-settings\\MJOLNIRLobby.json",
+    })
+end, function(err) log("title screen: " .. tostring(err)) end)
 ExecuteInGameThreadWithDelay(5000, initialize)
 print("[MJOLNIR Lobby] Module loaded.\n")

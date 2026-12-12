@@ -172,6 +172,7 @@ function Materials.new(data, adapter)
     end
     function materials:tick()
         if not enabled then return 0 end
+        if next(self.definitions) == nil and next(self.live) == nil then return 0 end
         local world = api.world()
         local key = api.valid(world) and api.key(world) or nil
         if key ~= self.world then self.live, self.failed, self.world = {}, {}, key end

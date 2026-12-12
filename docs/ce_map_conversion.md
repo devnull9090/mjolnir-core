@@ -450,7 +450,18 @@ Transparent chicago shaders (lights, the teleporter field) work like this:
   blend by alpha);
 - the result is drawn with the shader's framebuffer blend: alpha blend, add,
   or multiply. Subtract, min and max have no Unreal blend mode and fall back
-  to alpha blending;
+  to alpha blending. A multiply (the chicago multiply, the glass tint and
+  the water's background pass) is not Unreal's Modulate blend: the game
+  renders translucency into separate targets and never composites the
+  modulate one, so a Modulate material drew nothing, whichever pass it
+  asked for (Sandbox's block glyphs came back only with
+  `r.SeparateTranslucency 0`, 2026-12-03). Reading the scene colour in
+  the material does not work either: in that pass it reads black. The
+  multiply is drawn as premultiplied alpha instead: black, at an opacity
+  of one minus the factor's luminance, with Unreal's fog off (the frame
+  behind is fogged already). That is exact for a grey factor. A coloured
+  factor darkens by its brightness but loses its hue (Chill Out's tinted
+  glass greys), and a factor above one leaves the frame as it is;
 - a shader with no bitmap on any stage (Danger Canyon's and Ice Fields'
   light shaders reference none) draws nothing, as in CE: it is added at a
   zero tint. Drawn with the master's default white map, it was a solid
@@ -687,9 +698,40 @@ opening spawn raises no `player_spawn` (only respawns do), or at the first
   with the at-rest flag cleared, and fall into place. CE places items
   0.001 wu over the floor, and the bake creates objects at rest (placement
   flag `0x20`), so the part of a weapon below its origin stayed in the floor
-  (playtest, 2026-10-03). Levitating powerups (CE's `levitate`, on Battle
-  Creek, Hang 'Em High, Rat Race and Timberland) stay at rest where CE put
-  them.
+  (playtest, 2026-10-03). Levitating pickups (CE's and Halo 2's `levitate`
+  netgame equipment, such as Battle Creek's camouflage or Zanzibar's SMG)
+  keep the at-rest flag at CE's height, and nothing else does.
+
+  At rest alone did not hold them: a multiplayer game makes its objects from
+  the map variant, and the variant built from the scenario leaves every
+  entry's physics Normal, so every levitating pickup fell at the start and
+  Zanzibar's SMG fell out of the world (#535). MJOLNIR Lobby therefore makes
+  each weapon or equipment entry that stands on an at-rest placement Fixed,
+  the variant's own physics mode, once the engine has built it. The pickup
+  floats where the map put it, a player picks it up as usual, and each
+  respawn floats again. A carried one loses its fixed flag, so it falls when
+  dropped. A saved Forge layout keeps the modes it was saved with. Any level
+  that places a pickup above the floor to fall must clear the flag, as
+  Crossline's generator does (`forge-maps/generate.py`).
+
+  On sloping ground an item also starts higher by the most the ground rises
+  within its reach (`ground_rise`). The reach is the horizontal extent of the
+  item's model from its origin (`model_reach`, read from its render model as
+  staged). The ground comes from the CE collision BSP, sampled under the
+  origin and on two rings. Up-facing surfaces count only up to the reach
+  above the item, so a ceiling or a ledge overhead never lifts it.
+
+  Death Island's shotgun spawns on a 43-degree slope. With the plain 0.05 wu
+  lift it started partly inside the hill. It was under the terrain within
+  0.6 s, fell through the single-sheet ground, and was deleted below the
+  world, on every respawn (#523, 2026-12-02).
+
+  Across the 19 stock maps, the largest lifts are 0.2-0.3 wu, for sniper
+  rifles and shotguns on hillsides: Death Island, Ice Fields, Infinity,
+  Prisoner and Battle Creek. Items on flat ground keep their plain lift.
+
+  Halo 2 stagings carry no item models, so their pickups keep the plain
+  lift.
 - **Respawn times.** Each weapon and pickup respawns after CE's time: its
   placement's, else its item collection's (halo2ue's
   `collection_spawn_time`), else 30 s. Vehicles respawn after 30 s and are
@@ -1156,6 +1198,17 @@ installed releases:
 takes the weapons, equipment, vehicle times, sets and kits of a freshly
 generated level, keeps everything else the pack ships, and rebakes the
 scenario alone.
+
+A rebuild through `tools/level/upgrade_ce_map.py` starts from the
+conversion's base level, which predates all of this. So each map in
+`ce_upgrade_maps.json` names its fresh level as `netgame_level`, and the
+rebuild splices those lanes into the base level the same way
+(`add_netgame.splice`, written beside the base level as
+`<stem>.netgame.level.json`). A base level with no starting kit and no
+`netgame_level` stops the rebuild, unless the map says why it has none
+(`no_netgame`: Yoyorast's tags can't be read for its kit, #473). Before
+this, the next rebuild of any of these maps would have shipped without
+kits or pickup sets (#474).
 
 Not done: CE's weapon sets are not in GAME SETTINGS, which also change a
 generic kit (Classic Rockets starts everyone with a rocket launcher); Halo

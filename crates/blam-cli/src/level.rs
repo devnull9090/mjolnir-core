@@ -282,6 +282,40 @@ pub struct LevelFile {
     /// lifts) did not bake.
     #[serde(default)]
     pub lifts: Option<serde_json::Value>,
+    /// Reach/Gen4 kill & safe trigger volumes (tools/level/gen_ce_level.py
+    /// `staged_kill_volumes`), which the loader's kill_floor.lua evaluates;
+    /// opaque to the bake.
+    #[serde(default)]
+    pub kill_volumes: Option<serde_json::Value>,
+    /// Soft ceiling / soft-kill plane clusters (tools/level/gen_ce_level.py
+    /// `staged_soft_ceilings`); opaque to the bake.
+    #[serde(default)]
+    pub soft_ceilings: Option<serde_json::Value>,
+    /// BSP acoustic cluster / portal / weather-polyhedron graph
+    /// (tools/level/gen_ce_level.py `staged_cluster_graph`), which
+    /// MJOLNIRLevelLoader's clusters.lua evaluates; opaque to the bake.
+    #[serde(default)]
+    pub cluster_graph: Option<serde_json::Value>,
+    /// Skinned glTF asset & AnimSequence clip bindings
+    /// (tools/level/gen_ce_level.py `staged_skinned_anims`), which
+    /// MJOLNIRLevelLoader's anims.lua attaches; opaque to the bake.
+    #[serde(default)]
+    pub skinned_anims: Option<serde_json::Value>,
+    /// Parametric UE5 Niagara VFX emitter specs
+    /// (tools/level/gen_ce_level.py `staged_niagara_fx`), which
+    /// MJOLNIRLevelLoader's niagara_fx.lua spawns; opaque to the bake.
+    #[serde(default)]
+    pub niagara_fx: Option<serde_json::Value>,
+    /// Multi-BSP zone-set masks & seam streaming volumes
+    /// (tools/level/gen_ce_level.py `staged_zone_sets`), which
+    /// MJOLNIRLevelLoader's zonesets.lua evaluates; opaque to the bake.
+    #[serde(default)]
+    pub zone_sets: Option<serde_json::Value>,
+    /// Cutscene camera points, flags & recorded animations
+    /// (tools/level/gen_ce_level.py `staged_cinematics`), which
+    /// MJOLNIRLevelLoader's cinematics.lua drives; opaque to the bake.
+    #[serde(default)]
+    pub cinematics: Option<serde_json::Value>,
     /// The game's grass, tufts and stones on the map's ground
     /// (tools/level/scatter_foliage.py), which the loader spawns; opaque to
     /// the bake.
@@ -302,6 +336,12 @@ pub struct LevelFile {
     /// bake.
     #[serde(default)]
     pub generic_equipment: Option<serde_json::Value>,
+    /// CE's scripted devices (tools/level/add_devices.py), which the loader's
+    /// devices.lua binds to their machine actors; opaque to the bake (the
+    /// machines themselves are `blam.objects`). Without it Yoyorast Island's
+    /// base level file (its gates and panic shields) does not bake.
+    #[serde(default)]
+    pub devices: Option<serde_json::Value>,
     /// Halo 2's machines that move in parts (tools/level/gen_ce_level.py
     /// `add_doors`): each placement's machines and part meshes, which the
     /// loader's doors.lua attaches together; opaque to the bake (the
@@ -313,6 +353,46 @@ pub struct LevelFile {
     /// gears.lua dresses and plays the sounds of; opaque to the bake.
     #[serde(default)]
     pub gears: Option<serde_json::Value>,
+    /// The look the loader's props.lua puts on a prop's crates (a fresh
+    /// Halo 2 conversion's breakable props, tools/level/gen_ce_level.py
+    /// `add_physics_props`; an upgrade's `physics_props`): the prop's mesh,
+    /// materials and death effects; opaque to the bake (the crates
+    /// themselves are `blam.objects`).
+    #[serde(default)]
+    pub dress: Option<serde_json::Value>,
+    /// Fluid Flux over the level's water (the loader's Effects.flux: a
+    /// coast domain for a sea, tools/level/gen_ce_level.py `flux_sea`);
+    /// opaque to the bake.
+    #[serde(default)]
+    pub flux: Option<serde_json::Value>,
+    /// Opt-in UE5 render mode (`"classic"` or `"ue5"`), recorded for downstream
+    /// UE5 upgrade tooling; opaque to the bake.
+    #[serde(default)]
+    pub render_mode: Option<String>,
+    /// World-space & kill/safe trigger volumes for `triggers.lua`; opaque to the bake.
+    #[serde(default)]
+    pub trigger_volumes: Vec<serde_json::Value>,
+    /// Scenario starting profiles (H1/H2 `starting_profiles`) carried into runtime; opaque to the bake.
+    #[serde(default)]
+    pub starting_profiles: Vec<serde_json::Value>,
+    /// Declarative H1/H2/H3 scenario script bindings (startup & volume triggers) for `scenario_scripts.lua`; opaque to the bake.
+    #[serde(default)]
+    pub scenario_scripts: Option<serde_json::Value>,
+    /// Staged campaign AI encounters / squads / zones / firing positions (Wave 3); opaque to the bake.
+    #[serde(default)]
+    pub ai_encounters: Option<serde_json::Value>,
+    /// Opt-in Lumen point/emissive lights (`tools/level/emissive_lights.py`,
+    /// `gen_ce_level.py --lumen`); opaque to the bake.
+    #[serde(default)]
+    pub lights: Option<serde_json::Value>,
+    /// Opt-in Lumen mesh-card structure cells (`tools/level/structure_chunks.py`);
+    /// opaque to the bake.
+    #[serde(default)]
+    pub lumen_cells: Option<serde_json::Value>,
+    /// Opt-in Lumen shadow shell mesh (`tools/level/shadow_shell.py`);
+    /// opaque to the bake.
+    #[serde(default)]
+    pub shadow_shell: Option<serde_json::Value>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -330,6 +410,7 @@ pub struct WarfareMetadata {
     /// Moving zones: extra capture spots per site, Unreal cm (the HUD's fields;
     /// the simulation reads `koth_hill` markers with spawn order site + 3 * k).
     #[serde(default)]
+    #[allow(dead_code)]
     pub capture_candidates: Option<Vec<Vec<[f64; 3]>>>,
 }
 
@@ -493,6 +574,11 @@ pub struct InstancePathfinding {
     /// Water too deep to walk in, from the level's baked Fluid Flux states.
     #[serde(default)]
     pub water: Option<PathfindingWater>,
+    /// Optional path (relative to level file) to extracted `ImportedPathfinding` JSON.
+    /// When present and non-empty, imports original BSP sectors/links/hints directly
+    /// before falling back to regenerated geometry pathfinding.
+    #[serde(default)]
+    pub original_pathfinding: Option<PathBuf>,
 }
 
 /// Standing and running water an AI must not walk into, from the level's
@@ -1396,6 +1482,10 @@ pub struct TypedPlacement {
     pub pos: [f64; 3],
     #[serde(default)]
     pub yaw: f64,
+    #[serde(default)]
+    pub pitch: f64,
+    #[serde(default)]
+    pub roll: f64,
     /// An entry of `blam.object_names`, for a level's script.
     #[serde(default)]
     pub name: Option<String>,
@@ -1815,6 +1905,33 @@ fn ue_to_blam(pos: [f64; 3]) -> (f64, f64, f64) {
 /// axis. Provisional until verified against a live spawn.
 fn ue_yaw_to_blam(yaw_deg: f64) -> f64 {
     (-yaw_deg).to_radians()
+}
+
+/// Convert UE5 `[pitch_deg, yaw_deg, roll_deg]` (`FRotator`) into Blam
+/// `(yaw_rad, pitch_rad, roll_rad)` matching `R_halo = Rx(+r) * Ry(-p) * Rz(+y) = S * R_ue * S`.
+fn ue_rot_to_blam(rot_deg: [f64; 3]) -> (f64, f64, f64) {
+    let (p, y, r) = (rot_deg[0].to_radians(), rot_deg[1].to_radians(), rot_deg[2].to_radians());
+    let (sp, cp) = p.sin_cos();
+    let (sy, cy) = y.sin_cos();
+    let (sr, cr) = r.sin_cos();
+    // Columns of FRotationMatrix(P, Y, R) in UE axes, negated Y for Halo S * R_ue * S:
+    // X_halo = [cp*cy, -cp*sy, sp],
+    // Y_halo = [-(sr*sp*cy - cr*sy), +(sr*sp*sy + cr*cy), -sr*cp] (negated original Y),
+    // Z_halo = [-(cr*sp*cy + sr*sy), -(cy*sr - cr*sp*sy), cr*cp].
+    let m00 = cp * cy;
+    let m01 = -(sr * sp * cy - cr * sy);
+    let m02 = -(cr * sp * cy + sr * sy);
+    let m10 = -(cp * sy);
+    let m11 = sr * sp * sy + cr * cy;
+    let m12 = -(cy * sr - cr * sp * sy);
+    let m22 = cr * cp;
+    let pitch = -m02.clamp(-1.0, 1.0).asin();
+    let (yaw, roll) = if (1.0 - m02.abs()) < 1e-6 {
+        (m10.atan2(m11), 0.0)
+    } else {
+        ((-m01).atan2(m00), (-m12).atan2(m22))
+    };
+    (yaw, pitch, roll)
 }
 
 fn abs_pos(origin: [f64; 3], rel: [f64; 3]) -> [f64; 3] {
@@ -2613,12 +2730,28 @@ impl Baker {
         id
     }
 
+    /// Maximum elements in Blam's `player starting locations` scenario block.
+    const MAX_SCENARIO_PLAYER_STARTS: usize = 256;
+
+    fn capped_scenario_player_starts(starts: &[PlayerStart]) -> &[PlayerStart] {
+        &starts[..starts.len().min(Self::MAX_SCENARIO_PLAYER_STARTS)]
+    }
+
     /// Rewrite mission-start player spawns: the elements with insertion point
     /// 0 are re-pointed in place, and extras are cloned as needed.
     fn player_starts(&mut self, starts: &[PlayerStart]) -> Result<()> {
         if starts.is_empty() {
             return Ok(());
         }
+        if starts.len() > Self::MAX_SCENARIO_PLAYER_STARTS {
+            println!(
+                "  starts  capping scenario player starting locations from {} to {} (Blam block limit; all {} multiplayer player_spawn scenery placements remain)",
+                starts.len(),
+                Self::MAX_SCENARIO_PLAYER_STARTS,
+                starts.len()
+            );
+        }
+        let starts = Self::capped_scenario_player_starts(starts);
         let count = block_count(&self.file, "player starting locations")?;
         let mut mission_starts = Vec::new();
         for i in 0..count {
@@ -2990,7 +3123,7 @@ impl Baker {
         for (j, (item, palette_idx)) in items.iter().zip(&indices).enumerate() {
             let i = before + j;
             let (x, y, z) = ue_to_blam(abs_pos(self.origin, item.pos));
-            let yaw = ue_yaw_to_blam(item.yaw);
+            let (yaw, pitch, roll) = ue_rot_to_blam([item.pitch, item.yaw, item.roll]);
             let uid = self.unique_id();
             let p = |f: &str| format!("{block}[{i}].{f}");
             apply_set(&mut self.file, &p("type"), &format!("#{palette_idx}"))?;
@@ -3004,7 +3137,7 @@ impl Baker {
             apply_set(
                 &mut self.file,
                 &p("object data.rotation"),
-                &format!("({yaw}, 0, 0)"),
+                &format!("({yaw}, {pitch}, {roll})"),
             )?;
             // Bit 0 is "not automatically" (never spawns without a script);
             // bit 5 is "create at rest". Clones must actually spawn, unless
@@ -3101,7 +3234,7 @@ impl Baker {
             for (j, (o, palette_idx)) in of_group.iter().zip(&indices).enumerate() {
                 let i = before + j;
                 let (x, y, z) = ue_to_blam(abs_pos(self.origin, o.pos));
-                let yaw = ue_yaw_to_blam(o.rot[1]);
+                let (yaw, pitch, roll) = ue_rot_to_blam(o.rot);
                 let uid = self.unique_id();
                 let p = |f: &str| format!("{block}[{i}].{f}");
                 apply_set(&mut self.file, &p("type"), &format!("#{palette_idx}"))?;
@@ -3115,7 +3248,7 @@ impl Baker {
                 apply_set(
                     &mut self.file,
                     &p("object data.rotation"),
-                    &format!("({yaw}, 0, 0)"),
+                    &format!("({yaw}, {pitch}, {roll})"),
                 )?;
                 let flags = if o.placed { "0x20" } else { "0x21" };
                 apply_set(&mut self.file, &p("object data.placement flags"), flags)?;
@@ -3328,6 +3461,34 @@ impl Baker {
     /// cloned from such an object with its child blocks. Every other ref (the
     /// shell's, and objects that are not instances) becomes none: the sectors
     /// they named are gone.
+    fn shell_pathfinding(&mut self, bsp: usize, pf: &blam_sbsp::pathfinding::Pathfinding) -> Result<()> {
+        use blockedit::NestedReplace;
+        let pfp = format!("ai pathfinding data[{bsp}]");
+        let refs_bytes: Vec<u8> = pf.refs.iter().flat_map(|r| r.to_le_bytes()).collect();
+        let table = |name: &str, count: usize, elements: Vec<u8>| NestedReplace {
+            path: format!("{pfp}.{name}"),
+            count: count as u32,
+            elements,
+            wrappers: None,
+        };
+        let edits = vec![
+            table("sectors", pf.sectors.len(), pf.sectors_bytes()),
+            table("links", pf.links.len(), pf.links_bytes()),
+            table("bsp2d refs", pf.refs.len(), refs_bytes),
+            table("bsp2d nodes", 0, Vec::new()),
+            table("vertices", pf.vertices.len(), pf.vertices_bytes()),
+            table("pathfinding hints", pf.hints.len(), pf.hints_bytes()),
+        ];
+        self.file = blockedit::replace_nested(&self.file, &edits)?;
+        println!(
+            "  path    bsp {bsp}: imported {} sector(s), {} link(s), {} hint(s) from original pathfinding",
+            pf.sectors.len(),
+            pf.links.len(),
+            pf.hints.len()
+        );
+        Ok(())
+    }
+
     fn instance_pathfinding(&mut self, bsp: usize, ground: &Ground) -> Result<()> {
         use blockedit::{element_with_wrapper, NestedReplace};
         let Ground { instances, mesh, pf, refs, .. } = ground;
@@ -4277,7 +4438,7 @@ impl Baker {
                     (format!("{s}.spawn points[0].position"), format!("({}, {}, {})", at[0], at[1], at[2] + 0.1)),
                     (format!("{s}.spawn points[0].reference frame"), "none".to_string()),
                     (format!("{s}.spawn points[0].structure bsp"), format!("#{bsp}")),
-                    (format!("{s}.spawn points[0].facing (yaw, pitch)"), format!("({}, 0)", yaw.to_degrees())),
+                    (format!("{s}.spawn points[0].facing (yaw, pitch)"), format!("({yaw}, 0)")),
                     (format!("{s}.team"), team.clone().unwrap_or_else(|| "covenant".to_string())),
                 ];
                 if let Some(wp) = weapons.get(k % weapons.len().max(1)) {
@@ -4720,21 +4881,57 @@ fn bake(a: BakeArgs) -> Result<()> {
     }
     if let Some(cfg) = &level.blam.pathfinding {
         let canvas_bsp = level_bsp.context("pathfinding: name the level's BSP with single_bsp or active_bsps")?;
-        if ground.is_none() {
-            // A level on a canvas BSP as it ships: nothing to change in the
-            // BSP, so only instances that are static already.
-            if cfg.instances == PathfindingInstances::Ground {
-                bail!("pathfinding: instances \"ground\" changes the BSP, so it needs --bsp {canvas_bsp}=<payload>");
-            }
-            let payload = a
-                .pathfinding_bsp
-                .as_ref()
-                .with_context(|| format!("pathfinding: --bsp {canvas_bsp}=<payload> or --pathfinding-bsp <payload> is needed"))?;
-            let sbsp = std::fs::read(payload).with_context(|| format!("cannot read BSP payload {}", payload.display()))?;
-            ground = Some(generate_ground(cfg, &sbsp, level_dir)?);
-        }
         let bsp = if level.blam.single_bsp.is_some() { 0 } else { canvas_bsp };
-        baker.instance_pathfinding(bsp, ground.as_ref().expect("generated"))?;
+        let mut imported_pf: Option<blam_sbsp::pathfinding::Pathfinding> = None;
+        if let Some(rel_pf) = &cfg.original_pathfinding {
+            let pf_path = if rel_pf.is_absolute() {
+                rel_pf.clone()
+            } else {
+                level_dir.join(rel_pf)
+            };
+            if pf_path.exists() {
+                let raw = std::fs::read(&pf_path)
+                    .with_context(|| format!("cannot read original pathfinding {}", pf_path.display()))?;
+                let orig: blam_sbsp::pathfinding::ImportedPathfinding = serde_json::from_slice(&raw)
+                    .with_context(|| format!("invalid ImportedPathfinding JSON in {}", pf_path.display()))?;
+                let payload = a
+                    .bsps
+                    .iter()
+                    .filter_map(|s| s.split_once('='))
+                    .find(|(i, _)| i.parse::<usize>().ok() == Some(canvas_bsp))
+                    .map(|(_, p)| std::path::PathBuf::from(p))
+                    .or_else(|| a.pathfinding_bsp.clone());
+                if let Some(p) = payload {
+                    let sbsp = std::fs::read(&p)
+                        .with_context(|| format!("cannot read BSP payload {}", p.display()))?;
+                    let shell = blam_sbsp::pathfinding::shell_collision(&sbsp)
+                        .map_err(|e| anyhow::anyhow!("pathfinding: {e}"))?;
+                    let (pf, used_orig) = blam_sbsp::pathfinding::build_or_import_pathfinding(&shell, Some(&orig))
+                        .map_err(|e| anyhow::anyhow!("pathfinding: {e}"))?;
+                    if used_orig {
+                        imported_pf = Some(pf);
+                    }
+                }
+            }
+        }
+        if let Some(pf) = imported_pf {
+            baker.shell_pathfinding(bsp, &pf)?;
+        } else {
+            if ground.is_none() {
+                // A level on a canvas BSP as it ships: nothing to change in the
+                // BSP, so only instances that are static already.
+                if cfg.instances == PathfindingInstances::Ground {
+                    bail!("pathfinding: instances \"ground\" changes the BSP, so it needs --bsp {canvas_bsp}=<payload>");
+                }
+                let payload = a
+                    .pathfinding_bsp
+                    .as_ref()
+                    .with_context(|| format!("pathfinding: --bsp {canvas_bsp}=<payload> or --pathfinding-bsp <payload> is needed"))?;
+                let sbsp = std::fs::read(payload).with_context(|| format!("cannot read BSP payload {}", payload.display()))?;
+                ground = Some(generate_ground(cfg, &sbsp, level_dir)?);
+            }
+            baker.instance_pathfinding(bsp, ground.as_ref().expect("generated"))?;
+        }
     }
     if let (Some(b), Some(ix)) = (&level.blam.bots, &bots) {
         // The bots walk the BSP the level plays on: its `--bsp` payload.
@@ -5847,6 +6044,70 @@ mod tests {
     }
 
     #[test]
+    fn level_file_accepts_kill_volumes_and_soft_ceilings() {
+        let level: LevelFile = serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "name": "swd_test",
+            "canvas": {"scenario": "A30", "origin": [0, 0, 0]},
+            "kill_volumes": [{
+                "name": "kill_pit",
+                "pos": [0.0, 0.0, -500.0],
+                "forward": [1.0, 0.0, 0.0],
+                "left": [0.0, -1.0, 0.0],
+                "up": [0.0, 0.0, 1.0],
+                "extents": [1000.0, 1000.0, 500.0],
+                "is_kill": true,
+                "is_safe": false
+            }],
+            "soft_ceilings": [{
+                "name": "upper_cap",
+                "kind": "soft_ceiling",
+                "planes": [[0.0, 0.0, 1.0, -9144.0]]
+            }],
+            "cluster_graph": {
+                "clusters": [{"index": 0, "bounds_min": [-1000, -1000, -1000], "bounds_max": [1000, 1000, 1000], "reverb_preset": "exterior"}],
+                "portals": []
+            },
+            "skinned_anims": {
+                "assets": [{"id": "crate_anim", "skeletal_mesh": "/Game/MJOLNIR/Maps/TST/Anims/SK_Crate.SK_Crate"}]
+            },
+            "niagara_fx": {
+                "emitters": [{"id": "steam_0", "template": "NS_CE_Steam", "position_cm": [0, 0, 100]}]
+            },
+            "zone_sets": {
+                "zone_sets": [{"index": 0, "name": "default", "bsp_mask": 3, "bsp_indices": [0, 1]}],
+                "seams": []
+            },
+            "cinematics": {
+                "camera_points": [{"index": 0, "name": "intro_cam", "position": [0, 0, 1], "fov_deg": 78.0}]
+            },
+            "blam": {
+                "map_variant": true,
+                "active_bsps": [0, 1],
+                "pathfinding": {
+                    "instances": "static",
+                    "original_pathfinding": "imported_pf.json"
+                }
+            }
+        }))
+        .unwrap();
+        validate_level(&level).unwrap();
+        assert!(level.cluster_graph.is_some());
+        assert!(level.skinned_anims.is_some());
+        assert!(level.niagara_fx.is_some());
+        assert!(level.zone_sets.is_some());
+        assert!(level.cinematics.is_some());
+        assert_eq!(level.blam.active_bsps, vec![0, 1]);
+        assert!(level.blam.single_bsp.is_none());
+        assert_eq!(
+            level.blam.pathfinding.as_ref().and_then(|p| p.original_pathfinding.as_ref()).map(|p| p.to_str().unwrap()),
+            Some("imported_pf.json")
+        );
+        assert_eq!(level.kill_volumes.as_ref().unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(level.soft_ceilings.as_ref().unwrap().as_array().unwrap().len(), 1);
+    }
+
+    #[test]
     fn names_fold_as_the_engine_keeps_them() {
         assert_eq!(fold_name("Gate-Main Control"), "gate_main_control");
     }
@@ -6110,5 +6371,132 @@ mod tests {
         assert_eq!(tasks[0], serde_json::json!([0]));
         assert_eq!(tasks[1], serde_json::json!([1]));
         assert_eq!(tasks[15], serde_json::json!([1]));
+    }
+
+    #[test]
+    fn ue5_dual_path_level_fields_deserialize_without_relaxing_unknown_field_checks() {
+        let valid = serde_json::json!({
+            "schema_version": 1,
+            "name": "bloodgulch_ue5",
+            "canvas": { "scenario": "C10", "origin": [0.0, 0.0, 0.0] },
+            "render_mode": "ue5",
+            "lights": [{ "name": "lamp_0", "pos": [0.0, 0.0, 300.0], "colour": [1.0, 0.9, 0.8], "intensity": 1500.0, "radius": 1200.0 }],
+            "lumen_cells": { "item": "terrain", "cells": [] },
+            "shadow_shell": { "mesh": "/Game/MJOLNIR/Maps/TST/SM_TST_ShadowShell.SM_TST_ShadowShell" }
+        });
+        let lf: LevelFile = serde_json::from_value(valid).unwrap();
+        assert_eq!(lf.render_mode.as_deref(), Some("ue5"));
+        assert!(lf.lights.is_some());
+        assert!(lf.lumen_cells.is_some());
+        assert!(lf.shadow_shell.is_some());
+
+        let with_wave2 = serde_json::json!({
+            "schema_version": 1,
+            "name": "zanzibar_runtime",
+            "canvas": { "scenario": "ZAN", "origin": [0.0, 0.0, 0.0] },
+            "trigger_volumes": [{ "index": 0, "name": "kill_sharks", "is_kill": true }],
+            "starting_profiles": [{ "name": "default", "primary_weapon": "battle_rifle" }],
+            "scenario_scripts": { "startup": [{ "action": "fade_in" }] },
+            "ai_encounters": { "encounters": [] }
+        });
+        let lf2: LevelFile = serde_json::from_value(with_wave2).unwrap();
+        assert_eq!(lf2.trigger_volumes.len(), 1);
+        assert_eq!(lf2.starting_profiles.len(), 1);
+        assert!(lf2.scenario_scripts.is_some());
+        assert!(lf2.ai_encounters.is_some());
+
+        let misspelled = serde_json::json!({
+            "schema_version": 1,
+            "name": "bad",
+            "canvas": { "scenario": "C10", "origin": [0.0, 0.0, 0.0] },
+            "lumen_cellz": {}
+        });
+        assert!(serde_json::from_value::<LevelFile>(misspelled).is_err());
+    }
+
+    #[test]
+    fn level_file_accepts_opaque_ce_devices_field() {
+        let valid = serde_json::json!({
+            "schema_version": 1,
+            "name": "yoyorast_island_v2",
+            "canvas": { "scenario": "B30", "origin": [0.0, 0.0, 0.0] },
+            "devices": [{
+                "name": "gateflag1_machine",
+                "class": "BP_ElevatorAB40_C",
+                "pos": [-1647.4, 1447.8, -17441.3],
+                "decor": ["dev_gateflag1_machine"],
+                "shield": false
+            }]
+        });
+        let lf: LevelFile = serde_json::from_value(valid).unwrap();
+        assert!(lf.devices.is_some());
+
+        let misspelled = serde_json::json!({
+            "schema_version": 1,
+            "name": "bad",
+            "canvas": { "scenario": "B30", "origin": [0.0, 0.0, 0.0] },
+            "devicez": []
+        });
+        assert!(serde_json::from_value::<LevelFile>(misspelled).is_err());
+    }
+
+    #[test]
+    fn scenario_player_starts_caps_at_256_block_limit() {
+        let make = |n: usize| -> Vec<PlayerStart> {
+            (0..n)
+                .map(|i| PlayerStart {
+                    pos: [i as f64, 0.0, 0.0],
+                    yaw: 0.0,
+                })
+                .collect()
+        };
+        assert_eq!(Baker::MAX_SCENARIO_PLAYER_STARTS, 256);
+        assert_eq!(Baker::capped_scenario_player_starts(&make(183)).len(), 183);
+        assert_eq!(Baker::capped_scenario_player_starts(&make(325)).len(), 256);
+    }
+
+    #[test]
+    fn ue_rot_to_blam_preserves_full_3d_orientation_matrix() {
+        for rot in [
+            [0.0_f64, -90.0, 0.0],
+            [25.0, 0.0, 0.0],
+            [0.0, 0.0, -35.0],
+            [32.0, -115.0, 41.0],
+            [-45.0, 65.0, -20.0],
+        ] {
+            let (p, y, r) = (rot[0].to_radians(), rot[1].to_radians(), rot[2].to_radians());
+            let (sp, cp) = p.sin_cos();
+            let (sy, cy) = y.sin_cos();
+            let (sr, cr) = r.sin_cos();
+            let expected = [
+                [cp * cy, -(sr * sp * cy - cr * sy), -(cr * sp * cy + sr * sy)],
+                [-cp * sy, sr * sp * sy + cr * cy, -(cy * sr - cr * sp * sy)],
+                [sp, sr * cp, cr * cp],
+            ];
+            let (hy, hp, hr) = ue_rot_to_blam(rot);
+            let (hsy, hcy) = hy.sin_cos();
+            let (hsp, hcp) = hp.sin_cos();
+            let (hsr, hcr) = hr.sin_cos();
+            let halo_rot = |v: [f64; 3]| -> [f64; 3] {
+                let (x1, y1, z1) = (hcy * v[0] - hsy * v[1], hsy * v[0] + hcy * v[1], v[2]);
+                let (x2, y2, z2) = (hcp * x1 - hsp * z1, y1, hsp * x1 + hcp * z1);
+                [x2, hcr * y2 - hsr * z2, hsr * y2 + hcr * z2]
+            };
+            let cols = [
+                halo_rot([1.0, 0.0, 0.0]),
+                halo_rot([0.0, 1.0, 0.0]),
+                halo_rot([0.0, 0.0, 1.0]),
+            ];
+            for col in 0..3 {
+                for row in 0..3 {
+                    assert!(
+                        (cols[col][row] - expected[row][col]).abs() < 1e-6,
+                        "rot={rot:?} row={row} col={col}: got {}, want {}",
+                        cols[col][row],
+                        expected[row][col]
+                    );
+                }
+            }
+        }
     }
 }

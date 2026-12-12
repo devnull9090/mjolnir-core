@@ -44,6 +44,9 @@
 set -euo pipefail
 out="${1:-$HCE_PAKS}"
 mjolnir="${MJOLNIR:-target/release/mjolnir}"
+# The anchor's 30 wu bounding sphere put every marker in every nearby
+# explosion's 64-object damage search; see build_spawn_point.sh (#526).
+MARKER_RADIUS=0.25
 stub_for() {
   local stub
   # None installed is fine (the stub only matters when $out is Paks); under
@@ -79,6 +82,7 @@ stub_for pakchunk990-MJOLNIRFLAGB
   --to 'objects\multi\ctf\flag_stand' \
   --graft "object.multiplayer object=weapon:assault_rifle-weapon:item.object.multiplayer object" \
   --set 'object.model=hlmt:objects\props\unsc\unsc_data_pad\unsc_data_pad' \
+  --set "object.bounding radius=$MARKER_RADIUS" \
   --set "object.multiplayer object[0].type=ordinary" \
   --set "object.multiplayer object[0].flags=none" \
   --out-dir "$out" --name pakchunk990-MJOLNIRSTAND
@@ -93,6 +97,7 @@ stub_for pakchunk990-MJOLNIRHPACK
   --to 'objects\multi\powerups\health_pack_spot' \
   --graft "object.multiplayer object=weapon:assault_rifle-weapon:item.object.multiplayer object" \
   --set 'object.model=hlmt:objects\props\unsc\unsc_data_pad\unsc_data_pad' \
+  --set "object.bounding radius=$MARKER_RADIUS" \
   --set "object.multiplayer object[0].type=ordinary" \
   --set "object.multiplayer object[0].flags=none" \
   --out-dir "$out" --name pakchunk990-MJOLNIRHPSPOT

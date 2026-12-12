@@ -78,8 +78,31 @@ foreach ($mod in $Mods) {
         continue
     }
     $destination = Join-Path $ModsDir $mod
+    # Preserve gitignored native DLLs (such as mjolnir_test_input.dll) already
+    # installed under native\ if the checkout does not carry its own copy.
+    $preservedNative = @()
+    $destNative = Join-Path $destination "native"
+    $srcNative = Join-Path $source "native"
+    if (Test-Path $destNative) {
+        $tmpKeep = Join-Path ([System.IO.Path]::GetTempPath()) ("mjolnir-bridge-keep-" + [Guid]::NewGuid().ToString("N"))
+        foreach ($dll in (Get-ChildItem $destNative -Filter "*.dll" -File -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path (Join-Path $srcNative $dll.Name))) {
+                New-Item -ItemType Directory -Path $tmpKeep -Force | Out-Null
+                Copy-Item $dll.FullName (Join-Path $tmpKeep $dll.Name) -Force
+                $preservedNative += (Join-Path $tmpKeep $dll.Name)
+            }
+        }
+    }
     if (Test-Path $destination) { Remove-Item $destination -Recurse -Force }
     Copy-Item $source $destination -Recurse
+    if ($preservedNative.Count -gt 0) {
+        New-Item -ItemType Directory -Path $destNative -Force | Out-Null
+        foreach ($kept in $preservedNative) {
+            Copy-Item $kept (Join-Path $destNative (Split-Path $kept -Leaf)) -Force
+            Write-Host "  preserved native\$(Split-Path $kept -Leaf)" -ForegroundColor DarkGray
+        }
+        Remove-Item (Split-Path $preservedNative[0] -Parent) -Recurse -Force -ErrorAction SilentlyContinue
+    }
     Write-Host "  copied $mod" -ForegroundColor Green
 
     $lines = if (Test-Path $ModsTxt) { @(Get-Content $ModsTxt) } else { @() }

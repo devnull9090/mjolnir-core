@@ -37,6 +37,48 @@ export function Badge({
 }
 
 /**
+ * Something with an explanation behind it. A mouse reads the explanation as
+ * a tooltip; a tap (or Enter) opens it as a line of text underneath, because
+ * a touch screen has no hover. In a wrapping flex row that line takes the
+ * full width.
+ */
+export function Explain({
+  tip,
+  className = "",
+  children,
+}: {
+  tip: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        title={tip}
+        aria-expanded={open}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        className={`inline-flex shrink-0 items-center cursor-help text-left ${className}`}
+      >
+        {children}
+      </button>
+      {open && (
+        <span
+          role="note"
+          className="block w-full basis-full whitespace-normal break-words text-left text-[11px] font-normal normal-case tracking-normal text-[var(--mj-text-muted)]"
+        >
+          {tip}
+        </span>
+      )}
+    </>
+  );
+}
+
+/**
  * Trust tier as a badge. `content` mods are inert data anyone may upload;
  * `script` and `native` execute and therefore only ever come from the
  * signed, reviewed set — worth saying on every card that shows one.
@@ -109,7 +151,7 @@ export function StarPicker({
 }) {
   const [hover, setHover] = useState(0);
   return (
-    <div className="flex gap-1" onMouseLeave={() => setHover(0)}>
+    <div className="flex gap-1 [@media(pointer:coarse)]:-mx-2 [@media(pointer:coarse)]:gap-0" onMouseLeave={() => setHover(0)}>
       {[1, 2, 3, 4, 5].map((s) => (
         <button
           key={s}
@@ -120,7 +162,7 @@ export function StarPicker({
           onMouseEnter={() => setHover(s)}
           onFocus={() => setHover(s)}
           onClick={() => onRate(s)}
-          className="disabled:opacity-40 cursor-pointer"
+          className="disabled:opacity-40 cursor-pointer [@media(pointer:coarse)]:p-2"
         >
           <StarIcon
             filled={s <= (hover || value || 0)}
@@ -177,7 +219,7 @@ export function ActionButton({
       "border-[var(--mj-border-bright)] bg-[var(--mj-surface-raised)]/40 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:border-[var(--mj-text-dim)]/60 hover:bg-[var(--mj-surface-hover)]/60",
     danger: "border-[var(--mj-red)]/30 bg-[var(--mj-red)]/5 text-[var(--mj-red)] hover:bg-[var(--mj-red)]/15 hover:border-[var(--mj-red)]/55",
   };
-  const sizes = { sm: "px-2.5 py-1 text-xs", md: "px-3 py-1.5 text-sm" };
+  const sizes = { sm: "px-2.5 py-1 text-xs [@media(pointer:coarse)]:min-h-9", md: "px-3 py-1.5 text-sm [@media(pointer:coarse)]:min-h-10" };
   return (
     <button
       type="button"

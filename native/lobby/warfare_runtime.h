@@ -49,6 +49,9 @@ static warfare_controls warfare_local_controls[2];
 static struct {
     unsigned char *base;
     int supported, last_tick, last_phase, map_ok, disabled, was_client, transport_created, hs_failures, duration_valid;
+    /* Warmup player starts this map has (warfare_warmup_spot_count); 0 on a
+     * map baked before them, which warms everyone up on pwr_warmup. */
+    int warmup_spots;
     /* Ticks this world reached the warfare tick more than one at a time. */
     int gapped_ticks;
     float insertion_seconds;
@@ -66,9 +69,11 @@ static struct {
     int clock_seconds, clock_tick, parked[2];
     /* Covenant waves (warfare_waves): looked for once a world; per site its
      * place (marker order); the map's tiers, forks per tier and squads per
-     * fork; and the site each fork was last sent to (-1 free). */
+     * fork; the tiers with a vitality script (bit per tier); and the site
+     * each fork was last sent to (-1 free). */
     int wave_probed, wave_off, wave_place[WARFARE_SITES];
     int wave_tiers, wave_forks, wave_seats, wave_fork_site[WARFARE_WAVE_TIERS][WARFARE_WAVE_FORKS];
+    unsigned wave_vitality;
     int wave_last_seconds, wave_last_target, wave_count;
     /* The Covenant count last written to each site marker (-1 none yet). */
     int contest[WARFARE_SITES];
@@ -115,12 +120,14 @@ static int warfare_map_layout(const unsigned char *scenario) {
     unsigned char **bases = (unsigned char **)(warfare.base + 0x2c2ccc0);
     if (!count || count > 512 || handle == WARFARE_NONE || !bases[handle >> 28]) return 0;
     const unsigned char *flags = bases[handle >> 28] + (uint64_t)handle * 4;
-    unsigned found = 0;
+    unsigned found = 0, spots = 0;
     for (unsigned i = 0; i < count; i++) {
         const float *p = (const float *)(flags + i * 32 + 8);
         float metres[3]; for (int k = 0; k < 3; k++) metres[k] = p[k] * WARFARE_METRES_PER_WU;
         found |= warfare_layout_flag(metres);
+        spots |= warfare_warmup_flag(metres);
     }
+    warfare.warmup_spots = warfare_warmup_spot_count(spots);
     return found == WARFARE_LAYOUT_MARKER_MASK;
 }
 
@@ -129,6 +136,7 @@ static int warfare_map_layout(const unsigned char *scenario) {
 static int warfare_map(void) {
     unsigned char *scenario = *(unsigned char **)(warfare.base + 0x10c3558);
     unsigned char *table = *(unsigned char **)(warfare.base + 0x182d1e8);
+    warfare.warmup_spots = 0;
     if (!scenario || !table) return 0;
     unsigned count = *(unsigned *)(table + 0x44);
     if (count > 65536) return 0;
@@ -147,8 +155,9 @@ static int warfare_map(void) {
             fireteam_log("warfare: PWR baked gameplay flags do not match layout %d; disabled", WARFARE_LAYOUT_REVISION);
             return 0;
         }
-        fireteam_log("warfare: active scenario %s: %s (layout %d)", name,
-                     ok ? "PWR accepted" : "not PWR; disabled", WARFARE_LAYOUT_REVISION);
+        fireteam_log("warfare: active scenario %s: %s (layout %d, %d of %d warmup spots)", name,
+                     ok ? "PWR accepted" : "not PWR; disabled", WARFARE_LAYOUT_REVISION,
+                     warfare.warmup_spots, WARFARE_WARMUP_SPOTS);
         return ok;
     }
     return 0;
@@ -487,13 +496,13 @@ static int warfare_wave_living(int tier, int fork, int k) {
 
 /* Covenant waves, on the host in combat. The map bakes a pool of squads per
  * tier, each pool `forks` Spirits' worth (one per seat): wave_t<tier>_<fork>_<k>.
- * Once a world the host counts them; then on each wave time
- * (warfare_wave_due) it takes the tier for the wave number
- * (warfare_wave_tier: the waves get harder), picks the site
- * (warfare_wave_target), places a free fork of that tier, sends its squads to
- * the site's chosen spot (its task koth_hill_<place>), loads them into the
- * site's Spirit and calls the tier's wave_vitality_t<tier>. Nothing runs
- * between wave times but the due check. */
+ * Once a world the host counts them and looks for each tier's
+ * wave_vitality_t<tier>; then on each wave time (warfare_wave_due) it takes
+ * the tier for the wave number (warfare_wave_tier: the waves get harder),
+ * picks the site (warfare_wave_target), places a free fork of that tier,
+ * sends its squads to the site's chosen spot (its task koth_hill_<place>),
+ * loads them into the site's Spirit and, when the map has one, calls the
+ * tier's vitality script. Nothing runs between wave times but the due check. */
 static void warfare_waves(const warfare_snapshot *s) {
     if (!s->host || s->globals[0] != 2 || warfare.wave_off) return;
     int seconds = s->globals[3];
@@ -513,8 +522,23 @@ static void warfare_waves(const warfare_snapshot *s) {
         warfare.wave_tiers = t; warfare.wave_forks = f; warfare.wave_seats = k;
         for (int a = 0; a < WARFARE_WAVE_TIERS; a++)
             for (int b = 0; b < WARFARE_WAVE_FORKS; b++) warfare.wave_fork_site[a][b] = -1;
-        fireteam_log("warfare: waves: %d tier(s) of %d fork(s) of %d squad(s); spots A koth_hill_%d, B koth_hill_%d, C koth_hill_%d%s",
-                     t, f, k, warfare.wave_place[0], warfare.wave_place[1], warfare.wave_place[2],
+        /* The bake writes a tier's vitality script only when it changes
+         * vitality, so ask quietly which tiers have one: a missing tier is an
+         * answer, not an HS failure for the log. Nothing is placed yet, so
+         * running a script here raises no one. */
+        char tiers_vital[3 * WARFARE_WAVE_TIERS + 8] = "none";
+        size_t said = 0;
+        warfare.wave_vitality = 0;
+        for (int a = 0; a < t; a++) {
+            char line[64];
+            int value = 0;
+            snprintf(line, sizeof line, "(wave_vitality_t%d)", a);
+            if (!warfare_hs_value(line, &value)) continue;
+            warfare.wave_vitality |= 1u << a;
+            said += (size_t)snprintf(tiers_vital + said, sizeof tiers_vital - said, "%s%d", said ? " " : "", a);
+        }
+        fireteam_log("warfare: waves: %d tier(s) of %d fork(s) of %d squad(s), vitality for tier(s) %s; spots A koth_hill_%d, B koth_hill_%d, C koth_hill_%d%s",
+                     t, f, k, tiers_vital, warfare.wave_place[0], warfare.wave_place[1], warfare.wave_place[2],
                      t > 0 && f > 0 && k > 0 ? "" : "; this map has none, so no waves");
         if (t <= 0 || f <= 0 || k <= 0) { warfare.wave_off = 1; return; }
     }
@@ -597,9 +621,10 @@ static void warfare_waves(const warfare_snapshot *s) {
     }
     /* The tier's vitality (the bake's wave_vitality_t<tier>; a Megalo match
      * plays at Normal). Maximum only, so a hurt survivor is not healed. A tier
-     * without one has no script: the call fails and nothing changes. */
+     * the bake wrote no script for keeps its normal vitality and is not
+     * called, so a failure the log does show is a real one. */
     int tough = 0;
-    if (placed > 0) {
+    if (placed > 0 && warfare_wave_vitality_call(warfare.wave_vitality, tier)) {
         snprintf(line, sizeof line, "(wave_vitality_t%d)", tier);
         tough = warfare_hs(line);
     }
@@ -818,7 +843,18 @@ static void warfare_apply(unsigned char *tls, const warfare_sample all[WARFARE_P
     if (out->flags & (WF_HOME | WF_WARMUP)) {
         const char *flag = out->flags & WF_WARMUP ? "pwr_warmup"
             : s->team == 0 ? "pwr_red_home" : "pwr_blue_home";
-        snprintf(line, sizeof line, "(object_teleport (player_get %d) %s)", hs_player, flag); warfare_hs(line);
+        /* Warmup goes to the player's own spot on the neutral base, by their
+         * slot in the simulation's player table (warfare_samples). A map
+         * without the spots, or a name the scenario does not resolve, uses
+         * the one pwr_warmup. */
+        int spot = out->flags & WF_WARMUP ? warfare_warmup_spot(i, warfare.warmup_spots) : -1, sent = 0;
+        if (spot >= 0) {
+            snprintf(line, sizeof line, "(object_teleport (player_get %d) pwr_warmup_%d)", hs_player, spot + 1);
+            sent = warfare_hs(line);
+        }
+        if (!sent) {
+            snprintf(line, sizeof line, "(object_teleport (player_get %d) %s)", hs_player, flag); warfare_hs(line);
+        }
     }
     if (out->flags & WF_PROTECT) {
         snprintf(line, sizeof line, "(unit_falling_damage_disable (player_get %d) true)", hs_player); warfare_hs(line);

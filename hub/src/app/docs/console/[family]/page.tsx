@@ -254,7 +254,7 @@ export default async function ConsoleFamilyPage({
           </div>
 
           {!fn.stub && (
-            <p className="mt-3 font-mono text-xs text-text-muted">
+            <p className="mt-3 break-words font-mono text-xs text-text-muted">
               <span className="text-text-dim">console: </span>
               {consoleForm(
                 fn.name,

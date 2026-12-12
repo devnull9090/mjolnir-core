@@ -10,6 +10,7 @@
 //! than a tag assembled from nothing.
 
 pub mod ce;
+pub mod clusters;
 pub mod convert;
 pub mod mopp;
 pub mod navmesh;
@@ -21,6 +22,7 @@ pub mod split;
 pub mod transplant;
 pub mod unpack16;
 pub mod validate;
+pub mod zonesets;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

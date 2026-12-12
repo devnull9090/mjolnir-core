@@ -256,6 +256,19 @@ fn window(tokens: &[Token], at: usize) -> String {
         .join(" ")
 }
 
+/// Translate `.hsc` source from a legacy Halo engine (`h1`, `h2`, `h3`,
+/// `reach`, `h4`, `h2a`) into normalized CU4 HaloScript.
+#[allow(dead_code)]
+pub fn translate_source(
+    engine: &str,
+    src: &str,
+    corpus: Option<&blam_hsc::ScriptCorpus>,
+) -> anyhow::Result<blam_hsc::translate::TranslationResult> {
+    let source_engine = blam_hsc::translate::SourceEngine::parse(engine)
+        .ok_or_else(|| anyhow::anyhow!("unsupported source engine `{engine}`"))?;
+    Ok(blam_hsc::translate::translate_hsc(source_engine, src, corpus))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

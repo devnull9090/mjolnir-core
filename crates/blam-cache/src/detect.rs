@@ -20,9 +20,10 @@
 //! The classic builds are told apart by version: Halo 1 Xbox 5, Halo 1 PC 7,
 //! Custom Edition 609, Halo 2 Xbox and Vista 8.
 //!
-//! The conversion pipeline branches on [`Identity::stager`]: every Halo 1
-//! build goes through halo2ue (HalcyonRing), Halo 2 MCC through this crate's
-//! [`crate::h2`], and the other games are refused by name.
+//! The conversion pipeline branches on [`Identity::stager`]: classic Halo 1
+//! builds (PC, Custom Edition, Xbox) go through halo2ue (HalcyonRing), while
+//! MCC Halo 1, Halo 2, Halo 3, Halo: Reach, Halo 4, and H2A MP go through this
+//! crate's native stagers; other builds are refused by name.
 
 use std::fmt;
 
@@ -126,13 +127,19 @@ impl Identity {
     /// The tool that stages the map for conversion, if any does yet.
     pub fn stager(&self) -> Option<&'static str> {
         match (self.game, self.build) {
-            // Every Halo 1 build goes to halo2ue, as every map did before
-            // the games were told apart: it reads the PC and Custom Edition
-            // builds, and the HEK-built version-13 maps padded to its tag
-            // memory base (tools/level, proto_rad); a retail MCC or Xbox map
-            // still fails inside it, as it always has.
-            (Game::Halo1, _) => Some("halo2ue"),
-            (Game::Halo2, Build::Mcc) => Some("blam-cache"),
+            // Classic Halo 1 Xbox stays on halo2ue; PC/Custom Edition/MCC stage natively through blam-cache.
+            (Game::Halo1, Build::Xbox | Build::Classic) => Some("halo2ue"),
+            (Game::Halo1, Build::Pc | Build::CustomEdition) => Some("blam-cache"),
+            // MCC Halo 1, Halo 2, Halo 3, Halo: Reach, Halo 4, and H2A MP stage natively through blam-cache.
+            (
+                Game::Halo1
+                | Game::Halo2
+                | Game::Halo3
+                | Game::HaloReach
+                | Game::Halo4
+                | Game::Halo2Anniversary,
+                Build::Mcc,
+            ) => Some("blam-cache"),
             _ => None,
         }
     }
@@ -257,23 +264,28 @@ mod tests {
         assert_eq!((h2.name.as_str(), h2.scenario.as_deref()), ("lockout", Some("a\\b\\c")));
         assert!(h2.compressed, "a file shorter than its recorded size is compressed");
         assert_eq!(identify(&header(13, 6, 0x1000), 1000).unwrap().game, Game::HaloReach);
+        assert_eq!(identify(&header(13, 6, 0x1000), 1000).unwrap().stager(), Some("blam-cache"));
+        assert_eq!(identify(&header(13, 3, 0x1000), 1000).unwrap().stager(), Some("blam-cache"));
         assert_eq!(identify(&header(13, 4, 0x1000), 1000).unwrap().game, Game::Halo2Anniversary);
+        assert_eq!(identify(&header(13, 4, 0x1000), 1000).unwrap().stager(), Some("blam-cache"));
         assert_eq!(identify(&header(13, 9, 0x1000), 1000), Err(NotCache::UnknownMccGame(9)));
     }
 
-    /// The classic builds stay on their version numbers, so the stock-map
-    /// conversions (Custom Edition, 609) keep going to halo2ue.
+    /// Classic Halo 1 PC (7) and Custom Edition (609) now stage natively
+    /// through blam-cache alongside MCC (13); Xbox (5) stays on halo2ue.
     #[test]
-    fn classic_halo_1_builds_go_to_halo2ue() {
+    fn classic_halo_1_builds_route_to_expected_stager() {
         let ce = identify(&header(609, 0, 0x800), 1000).unwrap();
         assert_eq!((ce.game, ce.build), (Game::Halo1, Build::CustomEdition));
-        assert_eq!(ce.stager(), Some("halo2ue"));
+        assert_eq!(ce.stager(), Some("blam-cache"));
         assert!(!ce.compressed);
-        assert_eq!(identify(&header(7, 0, 0x800), 1000).unwrap().build, Build::Pc);
-        // A version-13 Halo 1 map stays on halo2ue: the HEK-built ones,
-        // padded to its tag base, stage there.
+        let pc = identify(&header(7, 0, 0x800), 1000).unwrap();
+        assert_eq!(pc.build, Build::Pc);
+        assert_eq!(pc.stager(), Some("blam-cache"));
+        // Version-13 Halo 1 MCC maps stage natively through blam-cache (which
+        // resolves both retail 0x50000000 and HEK 0x40440000 tag bases).
         let mcc = identify(&header(13, 0, 0x800), 1000).unwrap();
-        assert_eq!(mcc.stager(), Some("halo2ue"));
+        assert_eq!(mcc.stager(), Some("blam-cache"));
         assert_eq!(identify(&header(5, 0, 0x800), 1000).unwrap().stager(), Some("halo2ue"));
     }
 

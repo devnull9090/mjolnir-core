@@ -42,6 +42,7 @@ used to undo: docs/re/fork_renderer.md.) CE's colours reach the screen as CE
 drew them. There
 are no static switches: one shader map per parent.
 """
+import math
 import os
 import struct
 import zlib
@@ -89,21 +90,127 @@ def fresh(path, name, cls, factory):
     return assets.create_asset(name, path, cls, factory)
 
 
+def set_blend(m, blend):
+    """The material's blend mode. A multiply is not Unreal's Modulate: the
+    game renders translucency into separate targets, and the modulate
+    target is never composited, so a Modulate material drew nothing in any
+    translucency pass (Sandbox's block glyph strips; back only with
+    r.SeparateTranslucency 0). It is premultiplied alpha instead
+    (multiply_by), with no fog of Unreal's own: the frame it darkens is
+    already fogged. Reading the scene colour behind the surface would keep
+    a coloured factor's hue, but in the game's separate pass it reads
+    black."""
+    if blend == unreal.BlendMode.BLEND_MODULATE:
+        m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ALPHA_COMPOSITE)
+        m.set_editor_property("use_translucency_vertex_fog", False)
+    else:
+        m.set_editor_property("blend_mode", blend)
+
+
+MULTIPLY_CODE = r"""
+return 1.0 - saturate(dot(max(F, 0.0), float3(0.2126, 0.7152, 0.0722)));
+"""
+
+
+def multiply_by(g, factor):
+    """A multiply's output (set_blend): black at opacity 1 - the factor's
+    luminance, which premultiplied blending turns into frame x luminance.
+    Exact for a grey factor (CE's and Halo 3's multiply decals and glyphs);
+    a coloured one (tinted glass) darkens by its luminance without its hue,
+    and a factor above 1 (a double multiply's bright half) leaves the frame
+    as it is."""
+    black = g.node(unreal.MaterialExpressionConstant3Vector, x=-100, constant=unreal.LinearColor(0, 0, 0, 1))
+    mel.connect_material_property(black, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    a = g.custom(MULTIPLY_CODE, [("F", factor, "")], output=unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+                 description="CE multiply as premultiplied alpha")
+    mel.connect_material_property(a, "", unreal.MaterialProperty.MP_OPACITY)
+
+
 # --- default textures -------------------------------------------------------
 
 def write_png(path, rgba, size=4):
     """A size x size PNG of one colour, written without any imaging library."""
-    row = b"\0" + bytes(rgba) * size
-    raw = zlib.compress(row * size)
+    write_png_rows(path, [bytes(rgba) * size] * size, size)
+
+
+def write_png_rows(path, rows, width):
+    """An RGBA8 PNG from its rows of bytes, without any imaging library."""
+    raw = zlib.compress(b"".join(b"\0" + r for r in rows))
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
 
     with open(path, "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n")
-        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)))
+        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", width, len(rows), 8, 6, 0, 0, 0)))
         f.write(chunk(b"IDAT", raw))
         f.write(chunk(b"IEND", b""))
+
+
+# Where Halo 3's tone curve reaches white: its final composite draws
+# 1.0041494 t - 0.15 t^3 of the exposed light t and stops at this knee,
+# where the cubic's slope is zero and its value 1.
+H3_DISPLAY_WHITE = 1.4938016  # tools/level/gen_ce_level.py takes the same value
+# What the tone curve leaves MCC's colour grading table at when the map's
+# camera FX does not grade (the table's last texel), and the code MCC's
+# screen then sits below an sRGB encode by: h3_display_lut_rows.
+H3_GRADE_TOP = 15.0 / 16.0
+H3_BLACK_OFFSET = 1.0 / 16.0
+
+
+def h3_display_lut_rows():
+    """Halo 3 MCC's display response as an Unreal colour grading LUT (16
+    slices of 16 x 16 side by side: red across a slice, green down it, blue
+    by slice). Unreal looks the table up with the sRGB-encoded colour and
+    shows what it holds, so each texel holds MCC's screen code for the
+    linear colour its coordinates encode.
+
+    Per channel, with x the exposed light (1 at the screen's white, which
+    is the texel's coordinate: our light over H3_DISPLAY_WHITE):
+
+    - the tone curve, 1.5 x - 0.5 x^3 with x held at 1. Read from the
+      running game's composite constants (2026-12-05); it is the engine's
+      own cubic, 1.0041494 t - 0.15 t^3, in units of its knee. The hue,
+      saturation and contrast steps before it were all at identity.
+    - the colour grading table. MCC builds it from the camera FX tag and,
+      with grading off there (every map but one), fills a plain ramp whose
+      16 texels hold 0 to 15/16, so the curve leaves at H3_GRADE_TOP of
+      itself (h3 scenario.rs `grading`). Both tables the running game
+      held on Guardian were read and are that ramp.
+    - an sRGB encode, less H3_BLACK_OFFSET. These two are measured, not
+      read (2026-12-04): a material's diffuse coefficient was stepped in
+      the running game over a held view and three surfaces whose light
+      keeps fixed ratios were read off the screen at each step, which
+      cancels the auto exposure. With the ramp before it and no gain of
+      its own, an sRGB encode with about 1/16 taken off keeps those
+      ratios to 2% over a 250 times range of light (the offset's best
+      fit is 0.055 to 0.0625) and puts the screen's white at code 232,
+      where the lit world piles up in MCC's frames. A plain encode, an
+      offset before the encode and a 1.95 or 2.2 power miss one or the
+      other unless given a free gain. Where MCC takes the offset off is
+      not found, so H3_BLACK_OFFSET is a fitted value. It is why the shade is crushed (black below
+      0.4% of white) and why a tinted shade leaves more saturated than
+      its light."""
+    def srgb_to_linear(s):
+        return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
+
+    def srgb_from_linear(v):
+        return 12.92 * v if v <= 0.0031308 else 1.055 * v ** (1.0 / 2.4) - 0.055
+
+    def shown(i):
+        x = min(srgb_to_linear(i / 15.0), 1.0)
+        y = srgb_from_linear(H3_GRADE_TOP * (1.5 * x - 0.5 * x ** 3)) - H3_BLACK_OFFSET
+        return int(round(min(max(y, 0.0), 1.0) * 255.0))
+
+    table = [shown(i) for i in range(16)]
+    rows = []
+    for g in range(16):
+        row = bytearray()
+        for b in range(16):
+            for r in range(16):
+                row += bytes((table[r], table[g], table[b], 255))
+        rows.append(bytes(row))
+    return rows
 
 
 def write_cube_dds(path, faces_bgra, size):
@@ -165,6 +272,27 @@ def build_defaults():
     ce_texture_settings(cube)
     eal.save_loaded_asset(cube)
     out["T_CE_BlackCube"] = cube
+    # A cube of one white, for a sky light that is one colour of light all
+    # round (MJOLNIRLevelLoader environment.skylight.cubemap): a Halo 3
+    # map's, which the level file colours from its lightmap's probes.
+    file = os.path.join(scratch, "T_CE_WhiteCube.dds")
+    write_cube_dds(file, [bytes((255, 255, 255, 255)) * 16] * 6, 4)
+    cube = import_texture(file, ROOT, "T_CE_WhiteCube")
+    ce_texture_settings(cube)
+    eal.save_loaded_asset(cube)
+    out["T_CE_WhiteCube"] = cube
+    # Halo 3 maps' display curve (MJOLNIRLevelLoader environment.post
+    # color_grading_lut): read as it is stored, one texel per entry.
+    file = os.path.join(scratch, "T_H3_DisplayLUT.png")
+    write_png_rows(file, h3_display_lut_rows(), 256)
+    lut = import_texture(file, ROOT, "T_H3_DisplayLUT")
+    ce_texture_settings(lut)
+    lut.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+    lut.set_editor_property("lod_group", unreal.TextureGroup.TEXTUREGROUP_COLOR_LOOKUP_TABLE)
+    lut.set_editor_property("address_x", unreal.TextureAddress.TA_CLAMP)
+    lut.set_editor_property("address_y", unreal.TextureAddress.TA_CLAMP)
+    eal.save_loaded_asset(lut)
+    out["T_H3_DisplayLUT"] = lut
     return out
 
 
@@ -243,14 +371,66 @@ class Graph:
 
     def to_screen(self, linear):
         """Divides by the camera's exposure, so `linear` is the value the
-        tonemapper receives however the game's auto exposure moves."""
+        tonemapper receives however the game's auto exposure moves.
+        `ExposureCancel` 0 leaves the value to the camera instead: a Halo 3
+        map's frame is exposed by Unreal's auto exposure, between the
+        bounds its camera FX tag gives (tools/level/gen_ce_level.py)."""
         e = self.node(unreal.MaterialExpressionEyeAdaptationInverse, x=-100)
-        # The input is the LightValueInput property; its pin name is the
-        # property's display name (alpha is left at its default, 1).
+        # The inputs are the LightValueInput and AlphaInput properties;
+        # their pin names are the properties' display names.
+        cancel = self.scalar("ExposureCancel", 1.0)
+        if not any(mel.connect_material_expressions(cancel, "", e, pin)
+                   for pin in ("Alpha Input", "AlphaInput", "Alpha")):
+            raise RuntimeError("EyeAdaptationInverse: no alpha pin")
         for pin in ("Light Value Input", "LightValueInput", "Light Value", "LightValue"):
             if mel.connect_material_expressions(linear, "", e, pin):
                 return e
         raise RuntimeError("EyeAdaptationInverse: no light value pin")
+
+    def illum_exposure(self, glow=None, always_light=False):
+        """Halo 3's share of the exposure for self-illumination, as a
+        factor on a glow in linear light. The engine exposes what glows by
+        fewer stops than what is lit: by (stops - offset) x scale + offset,
+        the offset and scale from the camera FX tag, so the factor on a
+        glow is 2^((scale - 1) x (stops - offset)). The stops are read off
+        the camera: `IllumExposureRef` times the inverse of its multiplier
+        is 2^(offset - stops) (tools/level/gen_ce_level.py h3_exposure).
+        `IllumExposureScale` 1 (the default) is no change. `glow` gates it
+        (a scalar, 1 where the surface's colour is a glow).
+
+        The factor also carries `IllumUnit` (1 off a Halo 3 map): what one
+        unit of Halo 3's light is in the frame's. A lit surface's light
+        arrives as the lightmap page's (0.6 of the irradiance, where Halo
+        3's shader takes the irradiance over pi), so a glow, which the tag
+        gives in Halo 3's own units, is multiplied up to match
+        (gen_ce_level.py h3_illum_exposure). `always_light` applies the
+        unit whatever `glow` says (a light volume or particle is light
+        under every blend)."""
+        one = self.node(unreal.MaterialExpressionConstant3Vector, x=-300, constant=unreal.LinearColor(1, 1, 1, 1))
+        e = self.node(unreal.MaterialExpressionEyeAdaptationInverse, x=-200)
+        on = self.node(unreal.MaterialExpressionConstant, x=-300, r=1.0)
+        if not any(mel.connect_material_expressions(on, "", e, pin)
+                   for pin in ("Alpha Input", "AlphaInput", "Alpha")):
+            raise RuntimeError("EyeAdaptationInverse: no alpha pin")
+        if not any(mel.connect_material_expressions(one, "", e, pin)
+                   for pin in ("Light Value Input", "LightValueInput", "Light Value", "LightValue")):
+            raise RuntimeError("EyeAdaptationInverse: no light value pin")
+        inputs = [("Inv", e, ""), ("Ref", self.scalar("IllumExposureRef", 1.0), ""),
+                  ("Scale", self.scalar("IllumExposureScale", 1.0), ""),
+                  ("Unit", self.scalar("IllumUnit", 1.0), "")]
+        code = "return Unit * pow(max(Inv.x * Ref, 1e-12), 1.0 - Scale);"
+        if glow is not None:
+            inputs.append(("Glow", glow, ""))
+            unit = "Unit" if always_light else "lerp(1.0, Unit, saturate(Glow))"
+            code = "return %s * pow(max(Inv.x * Ref, 1e-12), (1.0 - Scale) * saturate(Glow));" % unit
+        return self.custom(code, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+                           description="H3 self-illumination exposure")
+
+    def times(self, a, b):
+        m = self.node(unreal.MaterialExpressionMultiply, x=-150)
+        link(a, "", m, "A")
+        link(b, "", m, "B")
+        return m
 
 
 # CE's periodic functions (self-illumination and UV animation) as 0..1:
@@ -358,6 +538,100 @@ float3 T = MicroFunc < 0.5 ? 2.0 * R * M : (MicroFunc < 1.5 ? R * M : R + 2.0 * 
 T = saturate(T);
 """
 
+# Halo 3's terrain shader (M_CE_EnvironmentTerrain): the blend map's four
+# channels weigh four materials, each its base map times its detail map
+# (the detail at Halo 3's 2^2.2 in linear light), summed by weight and
+# tinted. The result stands in for the environment's base map, with the
+# weight of the specular materials as its alpha (the specular mask), so
+# everything after the texture pass is the environment's own.
+TERRAIN_CODE = r"""
+float4 w = W * On;
+float s = w.r + w.g + w.b + w.a;
+float on = On.r + On.g + On.b + On.a;
+w = s > 1e-4 ? w / s : On / max(on, 1.0);
+float3 c = 0.0.xxx;
+c += w.r * (HasBase.r > 0.5 ? pow(L0, 2.2) : 1.0.xxx) * (HasDetail.r > 0.5 ? pow(D0, 2.2) * 4.59479 : 1.0.xxx);
+c += w.g * (HasBase.g > 0.5 ? pow(L1, 2.2) : 1.0.xxx) * (HasDetail.g > 0.5 ? pow(D1, 2.2) * 4.59479 : 1.0.xxx);
+c += w.b * (HasBase.b > 0.5 ? pow(L2, 2.2) : 1.0.xxx) * (HasDetail.b > 0.5 ? pow(D2, 2.2) * 4.59479 : 1.0.xxx);
+c += w.a * (HasBase.a > 0.5 ? pow(L3, 2.2) : 1.0.xxx) * (HasDetail.a > 0.5 ? pow(D3, 2.2) * 4.59479 : 1.0.xxx);
+return float4(pow(saturate(c * Tint), 1.0 / 2.2), dot(w, Spec));
+"""
+
+# Per-layer blended tangent-space normal maps for M_CE_EnvironmentTerrain.
+# Falls back verbatim to Fallback when TerrainHasBump is all zeros so existing
+# maps cooked with a single Bump map render byte-for-byte identically.
+TERRAIN_BUMP_CODE = r"""
+float4 w = W * On;
+float s = w.r + w.g + w.b + w.a;
+float on = On.r + On.g + On.b + On.a;
+w = s > 1e-4 ? w / s : On / max(on, 1.0);
+if (dot(HasBump, On) < 0.5) return Fallback;
+float3 n = 0.0.xxx;
+float a = 0.0;
+n += w.r * (HasBump.r > 0.5 ? (B0.rgb * 2.0 - 1.0) : float3(0.0, 0.0, 1.0));
+n += w.g * (HasBump.g > 0.5 ? (B1.rgb * 2.0 - 1.0) : float3(0.0, 0.0, 1.0));
+n += w.b * (HasBump.b > 0.5 ? (B2.rgb * 2.0 - 1.0) : float3(0.0, 0.0, 1.0));
+n += w.a * (HasBump.a > 0.5 ? (B3.rgb * 2.0 - 1.0) : float3(0.0, 0.0, 1.0));
+a += w.r * (HasBump.r > 0.5 ? B0.a : 1.0);
+a += w.g * (HasBump.g > 0.5 ? B1.a : 1.0);
+a += w.b * (HasBump.b > 0.5 ? B2.a : 1.0);
+a += w.a * (HasBump.a > 0.5 ? B3.a : 1.0);
+float nl = length(n);
+n = nl > 1e-4 ? n / nl : float3(0.0, 0.0, 1.0);
+return float4(n * 0.5 + 0.5, saturate(a));
+"""
+
+# Halo 3's atmosphere on a surface that names its own setting (a sky
+# shader: tools/level/ce_material_spec.py `h3_atmosphere_vectors`), as MCC's
+# compiled vertex shaders work it out from the seven constants the engine
+# packs from the `skya` setting. With d the distance to the eye plus the
+# setting's bias (world units, never past its maximum thickness), h the
+# heights of the eye and the surface above its sea level and H a height
+# scale, the path through each gas is d H (e^(-h_surface / H) - e^(-h_eye /
+# H)) / (h_eye - h_surface); the surface's colour is left times
+# e^(-(Rayleigh coefficient x its path + Mie coefficient x its path)), and
+# what the air scatters in is (Rayleigh term (1 + cos^2) + Mie term (1 + g
+# + 2 g cos)^-1.5) x the sun's colour over the summed coefficients x what
+# the first took away, cos between the ray to the eye and the sun.
+# H3Atm0: the sun's direction (Unreal's axes), the distance bias.
+# H3Atm1: the sun's colour over the summed coefficients, at the frame's
+#         scale (0.6 pi a unit of radiance); the maximum thickness.
+# H3Atm2: the Rayleigh coefficient, 1 + g.  H3Atm3: the Mie one, sea level.
+# H3Atm4: the Rayleigh colour term, its height scale.
+# H3Atm5: the Mie colour term (times 1 - g^2), its height scale.
+# H3Atm6: 2 g, centimetres a world unit, unused, 1 when the surface has one.
+H3_ATMOSPHERE = r"""
+float3 atmE = 1.0.xxx;
+float3 atmI = 0.0.xxx;
+if (H3Atm6.w > 0.5)
+{
+    float wu = max(H3Atm6.y, 1.0);
+    float3 av = (AtmC - AtmW) / wu;
+    float ad = length(av);
+    float ac = dot(av / max(ad, 1e-6), H3Atm0.xyz);
+    ad = min(max(ad + H3Atm0.w, 0.0), H3Atm1.w);
+    float hc = max(AtmC.z / wu - H3Atm3.w, 0.0);
+    float hp = max(AtmW.z / wu - H3Atm3.w, 0.0);
+    float dh = hc - hp;
+    float HR = max(H3Atm4.w, 1e-3);
+    float HM = max(H3Atm5.w, 1e-3);
+    float sR, sM;
+    if (dh * dh > 0.001)
+    {
+        sR = ad * HR * (exp(-hp / HR) - exp(-hc / HR)) / dh;
+        sM = ad * HM * (exp(-hp / HM) - exp(-hc / HM)) / dh;
+    }
+    else
+    {
+        sR = ad * exp(-hc / HR);
+        sM = ad * exp(-hc / HM);
+    }
+    atmE = exp(-(H3Atm2.xyz * sR + H3Atm3.xyz * sM));
+    float3 ph = H3Atm4.xyz * (1.0 + ac * ac) + H3Atm5.xyz * pow(max(H3Atm2.w + H3Atm6.x * ac, 1e-4), -1.5);
+    atmI = ph * H3Atm1.xyz * (1.0 - atmE);
+}
+"""
+
 ENVIRONMENT_CODE = WAVE + TEXTURE_PASS_CODE + r"""
 // The specular mask: normal base.a * lerp(secondary.a, primary.a,
 // secondary.a), blended lerp(secondary.a, primary.a, base.a), blended base
@@ -369,7 +643,19 @@ bool bumpIsMask = BumpIsSpecMask > 0.5;
 float3 N = BumpN;
 float3 L = Incident.rgb * 2.0 - 1.0;
 L *= rsqrt(max(dot(L, L), 1e-8));
-float bumpTerm = lerp(1.0, saturate(dot(N, L)), IncidentWeight);
+// Halo 3's (IncidentRaw): L is the dominant light's own direction, which
+// the specular lobe below aims along; the bump turns against it leaned to
+// within 30 degrees of the normal (blam-cache lighting::bump_light, whose
+// unbumped term the page was divided by).
+float3 Lb = L;
+if (IncidentRaw > 0.5)
+{
+    float2 side = L.xy;
+    float sl = length(side);
+    float tilt = min(acos(clamp(L.z, -1.0, 1.0)), 0.5235988);
+    Lb = sl > 1e-5 ? float3(side / sl * sin(tilt), cos(tilt)) : float3(0.0, 0.0, 1.0);
+}
+float bumpTerm = lerp(1.0, saturate(dot(N, Lb)), IncidentWeight);
 float3 lm = HasLightmap > 0.5 ? Lightmap.rgb : 1.0.xxx;
 // The level's baked corners (lightmap_bake: red, on the lightmap's UVs),
 // which CE's lightmaps are too coarse to hold.
@@ -397,25 +683,256 @@ if (HasSelfIllum > 0.5)
 float3 G = 0.0.xxx;
 if (HasSelfIllum > 0.5 && SelfIllumAdd > 0.5)
 {
-    G = saturate(SelfIllum.rgb * lerp(SelfOff0, SelfOn0, CE_WAVE(SelfAnim0.x, CE_PHASE(SelfAnim0, Time))));
+    float3 glowGain = lerp(SelfOff0, SelfOn0, CE_WAVE(SelfAnim0.x, CE_PHASE(SelfAnim0, Time)));
+    // Halo 3 (H3Hdr): its glow in linear light, at the tag's own intensity
+    // (blam-cache h3 shader, MAX_GLOW); added to the frame below in linear
+    // light too, at a glow's share of the exposure (IllumExposure, 1 off
+    // a Halo 3 map).
+    G = H3Hdr > 0.5 ? pow(saturate(SelfIllum.rgb), 2.2) * max(glowGain, 0.0) * IllumExposure
+                    : saturate(SelfIllum.rgb * glowGain);
     S = 0.0.xxx;
 }
 if (model && HasModelSelfIllum > 0.5)
     S = MP.g * lerp(SelfOff1, SelfOn1, CE_WAVE(SelfAnim1.x, CE_PHASE(SelfAnim1, Time)))
         * (HasSICC > 0.5 ? SICC.rgb : 1.0.xxx);
-float3 lit = lm * MaterialColor * bumpTerm + S;
+if (Gen4Material > 0.5 && HasGen4Emissive > 0.5 && Gen4EmissiveIntensity > 0.0)
+    G += pow(saturate(Gen4Emissive.rgb), 2.2) * Gen4EmissiveIntensity;
+if (H2Specialized > 0.5 && H2ScopeScreen > 0.5)
+    S = max(S, saturate(Base.rgb * H2PixelColor0.rgb));
+// Halo 3's BSP (IncidentRaw). The dominant light: the lightmap's own texel
+// by texel where the level has the page (HasH3Dominant; DomL already in
+// tangent space), else the vertices'.
+float w = saturate(IncidentWeight);
+float3 Lh = L;
+if (HasH3Dominant > 0.5)
+{
+    Lh = DomL * rsqrt(max(dot(DomL, DomL), 1e-8));
+    w = saturate(DomW);
+}
+// The baked light before the page's division by the flat bump term (the
+// normal leaned to within 30 degrees of the dominant light).
+// The page sits under white by blam-cache's PAGE_HEADROOM (0.866), so
+// its division by the flat bump term never clips; divided back out here.
+float3 Ld = pow(saturate(lm * lerp(1.0, max(Lh.z, 0.8660254), w) / 0.8660254), 2.2);
+// The page holds E (1 - e^(-0.6 m)) / m, m E's brightest channel
+// (blam-cache lit_scale), a shoulder that keeps a sunlit wall within 8 bits;
+// its brightest channel is 1 - e^(-0.6 m), so the light is brought back to
+// 0.6 E exactly. Left on, the shoulder drew Guardian's sunlit pillars at
+// under half of MCC's while the shade matched.
+float Yv = min(max(Ld.r, max(Ld.g, Ld.b)), 0.95);
+float unshoulder = Yv > 1e-4 ? -log(1.0 - Yv) / Yv : 1.0;
+Ld *= unshoulder;
+// Halo 3's own split (HasH3Intensity), for every surface of the level: the
+// dominant light's colour Ip comes from the lightmap texel by texel; the
+// ambient is the page's light less what that light gives this face through
+// the probe (its constant, linear and rebuilt quadratic terms: 1/4, c/2 and
+// 5/32 (3c^2 - 1) of it, c its angle to the face), and the light itself
+// shines 0.281 pi of its colour along the bumped normal. With the light
+// left in the page, faces turned from Guardian's sun kept a tenth of it
+// and its shaded stone stood grey where MCC's is near black.
+bool exact = IncidentRaw > 0.5 && HasH3Intensity > 0.5 && !model;
+float3 Ip = 0.0.xxx;
+float3 Eres = 0.0.xxx;
+float3 h3Light = 0.0.xxx;
+if (exact)
+{
+    Ip = pow(saturate(H3Intensity.rgb), 2.2) * 4.0 * unshoulder;
+    float c = clamp(Lh.z, -1.0, 1.0);
+    Eres = max(Ld - Ip * (0.25 + 0.5 * c + 0.15625 * (3.0 * c * c - 1.0)), 0.0);
+    // Halo 3 turns the probe's whole linear term with the bumped normal,
+    // not the dominant light's alone. The page holds that term at the flat
+    // normal; its size along the dominant light, B, follows from the
+    // directional share w (b / (a + b), blam-cache bump_light) as
+    // w (Ld - Q) / (1 - w + w c), Q the rebuilt quadratic. The light's own
+    // half of it (0.5 Ip) is in its lobe already. On Guardian, where the
+    // dominant light carries most of the probe, it adds about a tenth to
+    // the walls' relief.
+    float3 B = w * max(Ld - Ip * 0.15625 * (3.0 * c * c - 1.0), 0.0) / max(1.0 - w + w * c, 0.1);
+    h3Light = max(Eres + max(B - 0.5 * Ip, 0.0) * (dot(N, Lh) - c), 0.0) + 0.8828 * Ip * saturate(dot(N, Lh));
+}
+float3 lit = exact ? pow(h3Light, 1.0 / 2.2) * MaterialColor + S : lm * MaterialColor * bumpTerm + S;
+if (DualVMF > 0.5 && HasLightmap > 0.5 && !model)
+{
+    float3 vmfRad = pow(saturate(Lightmap.rgb), 2.2);
+    float vmfSplit = clamp(Lightmap.a, 0.0, 1.0);
+    float3 dTanRaw = DomLTan * 2.0 - 1.0;
+    float3 dir0 = (HasH3Dominant > 0.5 && dot(dTanRaw, dTanRaw) > 1e-4 && dTanRaw.z > 0.05)
+        ? normalize(dTanRaw)
+        : float3(0.0, 0.0, 1.0);
+    float3 dir1Raw = float3(-dir0.x, -dir0.y, max(dir0.z, 0.25));
+    float3 dir1 = normalize(dir1Raw);
+    float c0 = clamp(dot(N, dir0), -1.0, 1.0);
+    float c1 = clamp(dot(N, dir1), -1.0, 1.0);
+    float cf0 = clamp(dir0.z, -1.0, 1.0);
+    float cf1 = clamp(dir1.z, -1.0, 1.0);
+    float w0 = 0.25 + 0.75 * vmfSplit;
+    float w1 = (0.25 + 0.75 * (1.0 - vmfSplit)) * 0.65;
+    float r0 = saturate(lerp(saturate(c0 * 0.65 + 0.35), saturate(c0), 0.4375) * (0.35 + 0.65 * exp(3.5 * (c0 - 1.0))));
+    float r1 = saturate(lerp(saturate(c1 * 0.65 + 0.35), saturate(c1), 0.1875) * (0.35 + 0.65 * exp(1.5 * (c1 - 1.0))));
+    float rf0 = saturate(lerp(saturate(cf0 * 0.65 + 0.35), saturate(cf0), 0.4375) * (0.35 + 0.65 * exp(3.5 * (cf0 - 1.0))));
+    float rf1 = saturate(lerp(saturate(cf1 * 0.65 + 0.35), saturate(cf1), 0.1875) * (0.35 + 0.65 * exp(1.5 * (cf1 - 1.0))));
+    float rBump = w0 * r0 + w1 * r1;
+    float rFlat = max(w0 * rf0 + w1 * rf1, 1e-3);
+    float aoVmf = HasBake > 0.5 ? clamp(BakeRange.z, 0.0, 2.0) : 1.0;
+    float3 vmfDiff = vmfRad * (rBump / rFlat) * aoVmf;
+    lit = pow(max(vmfDiff, 0.0), 1.0 / 2.2) * MaterialColor + S;
+}
+// A Halo 3 placed object (H3ObjectLight): its page texel is its brightest
+// light under the same shoulder as the BSP pages' (on the brightest
+// channel, tools/level/merge_ce_scene.py h3_page_peak), taken back off
+// here as it is for Ld above; bumpTerm is the vertex's share of it, on the
+// page's gamma. Left on, the shoulder held Sandbox's sunlit Forge blocks
+// to a fraction of the sand they stand on.
+if (H3ObjectLight > 0.5 && !exact)
+{
+    float3 pl = pow(saturate(lm), 2.2);
+    float ym = min(max(pl.r, max(pl.g, pl.b)), 0.95);
+    lit = lm * pow(ym > 1e-4 ? -log(1.0 - ym) / ym : 1.0, 1.0 / 2.2) * MaterialColor * bumpTerm + S;
+    // Where the mesh carries each vertex's own light (its third and fourth
+    // coordinates: red and green, then blue and a 2 that marks them;
+    // merge_ce_scene.py), that light as it is, at the pages' 0.6: one
+    // texel's colour cannot redden the faces turned to a base's light and
+    // leave the rest pale. A mesh without them reads its lightmap
+    // coordinate there, which is never over 1.
+    if (ObjLightB.y > 1.5)
+        lit = pow(max(0.6 * float3(ObjLightRG.xy, ObjLightB.x), 0.0), 1.0 / 2.2) * MaterialColor + S;
+}
 // An object's change colour tints its light (self-illumination included)
 // where the multipurpose map's alpha says.
 if (model && ModelCC > 0.5)
     lit *= lerp(1.0.xxx, ObjCC.rgb, MP.a);
-float3 light = saturate(lit);
+float3 light = exact || H3ObjectLight > 0.5 ? max(lit, 0.0) : saturate(lit);
 // "Detail after reflection" leaves the detail for last.
 bool detailAfter = model && DetailAfter > 0.5;
-float3 frame = light * (detailAfter ? B : T);
+float3 ccTint = 1.0.xxx;
+if (H3HasChangeColor > 0.5)
+{
+    int ch = (int)clamp(H3ChangeColorChannels, 0.0, 4.0);
+    if (ch >= 1) ccTint *= lerp(1.0.xxx, H3ChangeColor0, H3ChangeColorMask.r);
+    if (ch >= 2) ccTint *= lerp(1.0.xxx, H3ChangeColor1, H3ChangeColorMask.g);
+    if (ch >= 3) ccTint *= lerp(1.0.xxx, H3ChangeColor2, H3ChangeColorMask.b);
+    if (ch >= 4) ccTint *= lerp(1.0.xxx, H3ChangeColor3, H3ChangeColorMask.a);
+}
+if (H3Chameleon > 0.5)
+{
+    float ndv = saturate(dot(normalize(BumpN), normalize(Eye)));
+    float fres = pow(1.0 - ndv, max(H3ChameleonPower, 0.5));
+    float3 chamTint = lerp(H3ChameleonColor0, H3ChameleonColor1, fres);
+    ccTint *= lerp(1.0.xxx, chamTint, saturate(0.5 + 0.5 * fres));
+}
+if (H3Organism > 0.5)
+{
+    ccTint *= lerp(1.0.xxx, H3OrganismTint, saturate(H3OrganismCoeff * 0.5));
+}
+if (H2Specialized > 0.5)
+{
+    if (H2EmblemFlag > 0.5)
+        ccTint *= lerp(H2PixelColor0.rgb, H2PixelColor1.rgb, Base.a);
+    if (H2ActiveCamoOpaque > 0.5)
+    {
+        float fresCamo = pow(1.0 - saturate(dot(normalize(BumpN), normalize(Eye))), 3.0);
+        ccTint *= lerp(1.0.xxx, H2PixelColor0.rgb, fresCamo * 0.75);
+    }
+}
+float3 frame = light * (detailAfter ? B : T) * ccTint;
 
 float frameAlpha = (HasBump > 0.5 ? Bump.a : 1.0) * specMask;
 float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
-if (SpecLightmap > 0.5)
+// Halo 3's two-lobe Phong (H3Lighting; MCC's static per-pixel pixel shader,
+// docs/h3_map_conversion.md "Shaders"). The page's light splits into an
+// ambient part and a dominant light along L (its directional share w);
+// the bump turns against the dominant light alone, and the specular, the
+// lightmap's light along the reflection and the cube are added to the
+// diffuse in linear light. MCC's light before albedo is the page's over
+// 0.6 pi; its terms are drawn here at our diffuse's scale (x 0.6 pi / 0.8).
+bool h3 = H3Lighting > 0.5 && IncidentRaw > 0.5 && !model;
+if (h3)
+{
+    float3 albL = pow(saturate(T), 2.2);
+    // The probe's irradiance is a + b (n . d) with w = b / (a + b); without
+    // the intensity page MCC's split is guessed from it: the dominant light
+    // (1.5 b at normal incidence: a lone light's own constant term goes
+    // with it) and the ambient left over (a - 0.5 b), so a lone light has
+    // no ambient at all. T = a + b, from the page's light at this normal.
+    const float toMcc = 1.0 / (0.6 * 3.14159265);
+    const float fromMcc = 0.6 * 3.14159265 / 0.8;
+    float3 lightL, Am, Dm;
+    float anti = 1.0;
+    if (exact)
+    {
+        lightL = h3Light;
+        Am = Eres * toMcc;
+        Dm = Ip / 0.6;
+        // The highlight fades by what is left of the probe without the
+        // dominant light (alpha), as Halo 3's anti-shadow control has it.
+        anti = pow(saturate(1.0 - H3Intensity.a), 100.0 * H3AntiShadow);
+    }
+    else
+    {
+        float3 T3 = Ld / max(1.0 - w + w * saturate(Lh.z), 0.1);
+        float3 Aw = max(1.0 - 1.5 * w, 0.0) * T3;
+        float3 Dw = 1.5 * w * T3;
+        lightL = Aw + Dw * saturate(dot(N, Lh));
+        Am = Aw * toMcc;
+        Dm = Dw * toMcc / 0.281;
+    }
+    float3 diffuseL = albL * pow(max(pow(lightL, 1.0 / 2.2) * MaterialColor + S, 0.0), 2.2);
+    float3 V = Eye * rsqrt(max(dot(Eye, Eye), 1e-8));
+    float nv = saturate(dot(N, V));
+    float fr = pow(1.0 - nv, H3Fresnel);
+    float P = lerp(H3NormalPower, H3GlancingPower, fr);
+    float3 tint = H3CookTorrance > 0.5
+        ? lerp(lerp(H3NormalTint, albL, H3TintBlend), 1.0.xxx, fr) * H3GlancingTint
+        : lerp(lerp(H3NormalTint, H3GlancingTint, fr), albL, H3TintBlend);
+    if (H3PbrMaps > 0.5)
+    {
+        float rMap = clamp(H3MaterialTex.g, 0.05, 1.0);
+        P = clamp(0.27291 * pow(rMap, -2.1973), 1.0, 4096.0);
+        tint *= H3SpecTintMap.rgb;
+        diffuseL *= saturate(1.0 - H3MaterialTex.r);
+    }
+    float3 Rv = 2.0 * nv * N - V;
+    float rl = dot(Rv, Lh);
+    // The anti-shadow weighs the ambient left once the dominant light is
+    // taken out of the probe (its own constant term, 0.282 of it, too),
+    // over the dominant light: w is b / (a + b) of the irradiance, so the
+    // probe's constant over its linear part is 1.1547 (1 - w) / w and that
+    // residual is 0.5642 (1 - w) / w - 0.282, nothing for a lone light.
+    // Counted with the dominant light's own constant, Guardian's walls
+    // dimmed their lobe to a twentieth and showed no highlight. (Without
+    // the intensity page only; with it, alpha holds the exact share.)
+    if (!exact)
+    {
+        float a = max(0.5642 * (1.0 - w) / max(w, 1e-3) - 0.282, 0.0);
+        anti = pow(saturate(1.0 - a * a / ((0.282 + a) * (0.282 + a) + 0.2387)), 100.0 * H3AntiShadow);
+    }
+    float3 analytic = Dm * tint * pow(saturate(rl), P) * (P + 1.0) / 6.2831853 * anti;
+    // The area term (and the cube's weight) reads the whole probe, the
+    // dominant light's share of it included: 0.423 of its constant less
+    // 0.381 of its linear terms along the reflection.
+    // MCC's pixel shader takes the constant part from the red channel
+    // alone, for all three (its scalar L0): under a cyan light the sheen
+    // is that much weaker in green and blue.
+    float3 shr = (1.5 * Am.r + 0.1194 * Dm.r).xxx + 0.1859 * Dm * rl;
+    // The mask goes as the square of the albedo's alpha in MCC: on
+    // Guardian's ramp, a detail alpha of 0.98 drew 3.4 times the sheen of
+    // the map's own (mean 0.49) and 0.165 drew 0.03 of 0.98's. Taken as
+    // it is, flat metal shone some twice MCC's.
+    float mask = H3NoMask > 0.5 ? 1.0 : specMask * specMask;
+    float3 specL = mask * H3SpecCoef * (H3Analytic * analytic + H3Area * max(tint * shr, 0.0));
+    if (H3RimFresnelCoef > 0.0)
+    {
+        float rimF = pow(1.0 - nv, max(H3RimFresnelPower, 0.01)) * H3RimFresnelCoef;
+        specL += max(lerp(H3RimFresnelColor, albL, saturate(H3RimFresnelAlbedoBlend)), 0.0) * Dm * rimF * mask;
+    }
+    // The cube holds radiance times the tint, contribution and coefficient
+    // (and blam-cache's LEVEL_CUBE_LIGHT), drawn at ReflPerp.
+    float3 envL = 0.0.xxx;
+    if (HasReflection > 0.5)
+        envL = pow(saturate(Cube.rgb), 2.2) * pow(max(ReflPerp, 1.0), 2.2) * H3CubeScale * mask * max(tint * shr, 0.001);
+    frame = pow(max(diffuseL + (specL + envL) * fromMcc, 0.0), 1.0 / 2.2);
+}
+if (SpecLightmap > 0.5 && !h3)
 {
     float3 Et = Eye * rsqrt(max(dot(Eye, Eye), 1e-8));
     float ne = dot(N, Et);
@@ -428,20 +945,30 @@ if (SpecLightmap > 0.5)
     if (bumpIsMask && HasBump > 0.5) spec *= Bump.rgb;
     frame += saturate(spec) * frameAlpha;
 }
-if (HasReflection > 0.5)
+if (HasReflection > 0.5 && !h3)
 {
     float3 Vn = VertexN * rsqrt(max(dot(VertexN, VertexN), 1e-8));
     float3 Bn = BumpW * rsqrt(max(dot(BumpW, BumpW), 1e-8));
-    float v = (ReflectFlat > 0.5 && HasBump > 0.5 && !bumpIsMask) ? saturate(dot(E, Bn)) : saturate(dot(Vn, E));
-    v *= v;
+    float ndv = (ReflectFlat > 0.5 && HasBump > 0.5 && !bumpIsMask) ? saturate(dot(E, Bn)) : saturate(dot(Vn, E));
+    float v = ndv * ndv;
     float3 c = Cube.rgb;
     float3 c8 = c * c; c8 *= c8; c8 *= c8;
-    float3 refl = lerp(c8, c, lerp(SpecParallel, SpecPerpendicular, v)) * lerp(ReflPara, ReflPerp, v);
+    float3 refl = H2LinearRefl > 0.5
+        ? c * lerp(ReflPara, ReflPerp, ndv)
+        : lerp(c8, c, lerp(SpecParallel, SpecPerpendicular, v)) * lerp(ReflPara, ReflPerp, v);
     if (bumpIsMask && HasBump > 0.5) refl *= Bump.rgb;
     float reflMask = frameAlpha;
     // The reflection lightmap mask: reflections dim in dark lightmap areas.
+    // Halo 2 `lightmap_tex_env` DXBC (lines 91-101) evaluates `dp3(lm_raw, 0.752941)`
+    // BEFORE doubling diffuse (`add r1, r1, r1`); because `h2/render.rs` stages
+    // pre-doubled lightmaps (`LIGHTMAP_GAIN = 2.0`), dividing by 2 yields `0.376471`.
     if (!model && HasLightmap > 0.5 && LightmapReflScale < 1.0)
-        reflMask *= lerp(LightmapReflScale, 1.0, saturate(dot(lm, float3(0.502, 0.690, 0.314))));
+    {
+        float lmLuma = H2LinearRefl > 0.5
+            ? saturate(dot(lm, float3(0.376471, 0.376471, 0.376471)))
+            : saturate(dot(lm, float3(0.502, 0.690, 0.314)));
+        reflMask *= lerp(LightmapReflScale, 1.0, lmLuma);
+    }
     if (model)
     {
         // shader_model: the cube colour as it is, times the tint and
@@ -458,7 +985,10 @@ if (HasReflection > 0.5)
     if (ObjectPage > 0.5) refl *= ObjTint.rgb;
     frame += saturate(refl) * reflMask;
 }
-frame = saturate(frame);
+// Halo 3 (H3Hdr) draws past white, to its display curve and bloom; CE's
+// frame stops at 1.
+bool hdr = H3Hdr > 0.5;
+frame = hdr ? max(frame, 0.0) : saturate(frame);
 if (detailAfter)
     frame = saturate(Func < 0.5 ? 2.0 * frame * D : (Func < 1.5 ? frame * D : frame + 2.0 * D - 1.0));
 if (FogDensity > 0.0)
@@ -466,6 +996,21 @@ if (FogDensity > 0.0)
     float f = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
     frame = lerp(frame, FogColor, f);
 }
+""" + H3_ATMOSPHERE + r"""
+if (H3Atm6.w > 0.5)
+    frame = pow(pow(max(frame, 0.0), 2.2) * atmE + atmI, 1.0 / 2.2);
+// A Halo 3 frame is light to the 1/2.2 so far, and leaves as light. Sent
+// through the sRGB decode below, the mismatch lifted the darks (x1.7 at
+// 0.005, x1.2 at 0.02), and a dark panel beside a light one read flat and
+// washed out next to MCC's.
+// It is scaled here in linear light and returned: DisplayGain is a
+// display-space divisor (the 1/2.2 power of the light's scale), and
+// dividing an sRGB code by it cut the darks by 1.7 where it cut the rest
+// by 3.2 (sRGB's linear toe), so the darks stood near twice too bright
+// and the dimmest channel most of all: Guardian's cyan shade went grey.
+float3 hdrL = pow(max(frame, 0.0), 2.2) + G * atmE;
+if (hdr)
+    return hdrL * pow(max(DisplayGain, 1e-4), -2.2) * Exposure;
 frame = saturate(frame + G);
 """ + SRGB_TO_LINEAR + WAVE_END
 
@@ -561,6 +1106,13 @@ if (GenCount > 0.5) { cur = saturate(Gen); count = 0; }
     cur = saturate(float4(c, a));
 }
 float3 frame = cur.rgb * Tint;
+if (H2Specialized > 0.5)
+{
+    if (H2MeterActiveCamo > 0.5)
+        frame *= lerp(H2PixelColor0.rgb, H2PixelColor1.rgb, cur.a);
+    if (H2WaypointEmblem > 0.5)
+        frame *= lerp(H2PixelColor1.rgb, H2PixelColor0.rgb, cur.a);
+}
 float alpha = cur.a;
 
 float F = 1.0;
@@ -579,6 +1131,15 @@ else if (blend == 2) frame = lerp(0.5.xxx, frame, F);
 else if (blend == 7) { frame *= F; alpha *= F; }
 else frame *= F;
 frame *= Premultiply > 0.5 ? alpha : 1.0;
+// Halo 3's atmosphere: an alpha blended surface is dimmed and takes the
+// air's light as an opaque one does; any other is only dimmed.
+""" + H3_ATMOSPHERE + r"""
+if (H3Atm6.w > 0.5 && blend != 1 && blend != 2 && blend != 5)
+{
+    float3 fl = pow(max(frame, 0.0), 2.2) * atmE;
+    if (blend == 0) fl += atmI * (Premultiply > 0.5 ? alpha : 1.0);
+    frame = pow(fl, 1.0 / 2.2);
+}
 
 frame = max(frame, 0.0) / DisplayGain;
 float3 lo = frame / 12.92;
@@ -1048,9 +1609,135 @@ float reach = HasBake > 0.5 ? saturate(Bake.g) : 1.0;
 return lerp(Screen.rgb, open, reach);
 """
 
+# True UE5 Lumen-lit PBR path (`LumenLit 1`, `--render-mode ue5`):
+# - `LUMEN_BASE_CODE`: pure linear PBR albedo from the original Halo texture pass
+#   (CE base/detail/micro, Halo 2, Halo 3 base/detail, and 4-layer Halo 3 terrain)
+#   clamped <= 0.85 for stable multi-bounce Lumen GI, with the authored specular
+#   mask packed into alpha.
+# - `LUMEN_EMISSIVE_CODE`: strictly true self-illumination (lights, glowing trims,
+#   plasma strips) scaled by `LumenEmissiveGain`; zero on walls/terrain/rocks so
+#   deferred bullet-hole decals, shadows, and Lumen GI operate at full fidelity.
+# - `LUMEN_PBR_CODE`: routes tangent-space normals (including 4-layer terrain bump
+#   and structure relief), tag-driven Roughness/Specular/Metallic, and baked AO
+#   (unlocking Lumen SkyLight and indirect GI instead of AO = 0).
+LUMEN_BASE_CODE = TEXTURE_PASS_CODE + r"""
+float3 A = (model && DetailAfter > 0.5) ? B : T;
+if (model && ModelCC > 0.5)
+    A = lerp(A, A * ObjCC.rgb, MP.a);
+if (H3HasChangeColor > 0.5)
+{
+    int ch = (int)clamp(H3ChangeColorChannels, 0.0, 4.0);
+    if (ch >= 1) A *= lerp(1.0.xxx, H3ChangeColor0, H3ChangeColorMask.r);
+    if (ch >= 2) A *= lerp(1.0.xxx, H3ChangeColor1, H3ChangeColorMask.g);
+    if (ch >= 3) A *= lerp(1.0.xxx, H3ChangeColor2, H3ChangeColorMask.b);
+    if (ch >= 4) A *= lerp(1.0.xxx, H3ChangeColor3, H3ChangeColorMask.a);
+}
+if (H3Chameleon > 0.5)
+{
+    float ndv = saturate(dot(normalize(BumpN), normalize(Eye)));
+    float fres = pow(1.0 - ndv, max(H3ChameleonPower, 0.5));
+    float3 chamTint = lerp(H3ChameleonColor0, H3ChameleonColor1, fres);
+    A = lerp(A, A * chamTint, saturate(0.5 + 0.5 * fres));
+}
+if (H3Organism > 0.5)
+{
+    A = lerp(A, A * H3OrganismTint, saturate(H3OrganismCoeff * 0.5));
+}
+if (H2Specialized > 0.5)
+{
+    if (H2EmblemFlag > 0.5)
+        A *= lerp(H2PixelColor0.rgb, H2PixelColor1.rgb, Base.a);
+    if (H2ActiveCamoOpaque > 0.5)
+    {
+        float fresCamo = pow(1.0 - saturate(dot(normalize(BumpN), normalize(Eye))), 3.0);
+        A *= lerp(1.0.xxx, H2PixelColor0.rgb, fresCamo * 0.75);
+    }
+}
+float3 lin = pow(saturate(A * MaterialColor), 2.2);
+float specMask = H3Lighting > 0.5
+    ? (H3NoMask > 0.5 ? 1.0 : Base.a)
+    : (model ? MP.b : (Type < 0.5 ? Base.a * lerp(Qa, Pa, Qa) : Type < 1.5 ? lerp(Qa, Pa, Base.a) : Base.a));
+return float4(min(lin, 0.85.xxx), saturate(specMask));
+"""
+
+LUMEN_EMISSIVE_CODE = WAVE + r"""
+float3 glow = 0.0.xxx;
+if (HasSelfIllum > 0.5)
+{
+    if (SelfIllumAdd > 0.5)
+    {
+        float3 g = lerp(SelfOff0, SelfOn0, CE_WAVE(SelfAnim0.x, CE_PHASE(SelfAnim0, Time)));
+        glow = pow(saturate(SelfIllum.rgb), 2.2) * max(g, 0.0);
+    }
+    else
+    {
+        float3 p = lerp(SelfOff0, SelfOn0, CE_WAVE(SelfAnim0.x, CE_PHASE(SelfAnim0, Time)));
+        float3 s = lerp(SelfOff1, SelfOn1, CE_WAVE(SelfAnim1.x, CE_PHASE(SelfAnim1, Time)));
+        float pl = CE_WAVE(SelfAnim2.x, CE_PHASE(SelfAnim2, Time));
+        float pr = 1.0 - 2.0 * abs(pl - SelfIllum.a);
+        pr *= pr;
+        float q = pr * pr >= 0.5 ? (2.0 * pr * pr - 1.0) * (2.0 * pr * pr - 1.0) : 0.0;
+        float3 c = SelfIllum.r * p + SelfIllum.g * s + SelfIllum.b * (q * SelfOn2 + SelfOff2);
+        glow = pow(max(c, 0.0), 2.2);
+    }
+}
+else if (ModelShader > 0.5 && HasModelSelfIllum > 0.5)
+{
+    float4 MP = HasMulti > 0.5 ? Multi : float4(0.0, 0.0, 1.0, 0.0);
+    float3 c = MP.g * lerp(SelfOff1, SelfOn1, CE_WAVE(SelfAnim1.x, CE_PHASE(SelfAnim1, Time)))
+             * (HasSICC > 0.5 ? SICC.rgb : 1.0.xxx);
+    glow = pow(max(c, 0.0), 2.2);
+}
+if (Gen4Material > 0.5 && HasGen4Emissive > 0.5 && Gen4EmissiveIntensity > 0.0)
+    glow += pow(saturate(Gen4Emissive.rgb), 2.2) * Gen4EmissiveIntensity;
+if (H2Specialized > 0.5 && H2ScopeScreen > 0.5)
+    glow += pow(saturate(Base.rgb * H2PixelColor0.rgb), 2.2);
+return glow * max(LumenEmissiveGain, 0.0);
+""" + WAVE_END
+
+LUMEN_PBR_CODE = r"""
+if (LumenLit < 0.5)
+{
+    Rough = SurfRough;
+    Spec = SurfSpec;
+    Metal = SurfMetal;
+    AO = 0.0;
+    return UnrealLit > 0.5 ? SurfN : float3(0.0, 0.0, 1.0);
+}
+AO = HasBake > 0.5 ? lerp(1.0, pow(saturate(BakeRange.z), max(BakeAO * 0.5, 0.2)), 0.72) : 1.0;
+if (Surface.x > 0.0)
+{
+    Rough = SurfRough;
+    Spec = max(SurfSpec, 0.42);
+    Metal = SurfMetal;
+    return SurfN;
+}
+if (Gen4Material > 0.5)
+{
+    Rough = clamp(Gen4Roughness * max(Gen4Control.g, 0.25), 0.04, 1.0);
+    Spec = 0.5;
+    Metal = saturate(Gen4Metallic * Gen4Control.b);
+    return BumpN;
+}
+float specW = saturate(SpecMask * max(SpecBrightness, H3Lighting > 0.5 ? H3SpecCoef : 0.0));
+if (H3PbrMaps > 0.5)
+{
+    Rough = clamp(H3MaterialTex.g, 0.05, 1.0);
+    Spec = lerp(0.32, 0.56, saturate(H3MaterialTex.r * SpecMask));
+    Metal = 0.0;
+    return BumpN;
+}
+float glossRough = clamp(1.0 - 0.13 * log2(max(H3NormalPower, 2.0)), 0.28, 0.85);
+Rough = lerp(0.88, glossRough, specW);
+Spec = lerp(0.32, 0.52, specW);
+Metal = 0.0;
+return BumpN;
+"""
+
 
 def sun_split(g, screen, lightmap, has_lightmap, bake, has_bake, bake_range, sun_mask, dynamic=True,
-              sunlit=None, bump_n=None, sunshare=None, has_sunshare=None, ambient=None, debug_extra=None):
+              sunlit=None, bump_n=None, sunshare=None, has_sunshare=None, ambient=None, debug_extra=None,
+              lumen_lit=None, lumen_base=None, lumen_emissive=None, lumen_pbr=None):
     """Connects `screen` (the colour to_screen made) to emissive and base
     colour, split for object shadows (SUN_WEIGHT_CODE), with the base colour
     topped up for the other lights (DYNAMIC_ALBEDO_CODE) when `dynamic`.
@@ -1105,9 +1792,10 @@ def sun_split(g, screen, lightmap, has_lightmap, bake, has_bake, bake_range, sun
         topped = g.custom(pick, [("U", unreal_lit, ""), ("A", u_base, ""), ("B", topped, "")], description="base, by mode")
         emissive = g.custom(pick, [("U", unreal_lit, ""), ("A", u_amb, ""), ("B", emissive, "")],
                             description="emissive, by mode")
-        normal = g.custom("return U > 0.5 ? N.rgb : float3(0, 0, 1);", [("U", unreal_lit, ""), ("N", bump_n, "")],
-                          description="CE bump normal, Unreal-lit only")
-        mel.connect_material_property(normal, "", unreal.MaterialProperty.MP_NORMAL)
+        if lumen_pbr is None:
+            normal = g.custom("return U > 0.5 ? N.rgb : float3(0, 0, 1);", [("U", unreal_lit, ""), ("N", bump_n, "")],
+                              description="CE bump normal, Unreal-lit only")
+            mel.connect_material_property(normal, "", unreal.MaterialProperty.MP_NORMAL)
     # CE's planar fog over the whole surface (PLANAR_FOG_CODE): the colour CE
     # draws fades to the fog's (as screen colour, like every CE colour), and
     # the share Unreal's lights draw fades with it.
@@ -1120,6 +1808,13 @@ def sun_split(g, screen, lightmap, has_lightmap, bake, has_bake, bake_range, sun
                         description="CE planar fog over the emissive")
     topped = g.custom("return B.rgb * (1.0 - P);", [("B", topped, ""), ("P", pf, "")],
                       description="CE planar fog over the lit share")
+    if lumen_lit is not None and lumen_base is not None and lumen_emissive is not None:
+        topped = g.custom("return L > 0.5 ? A.rgb : B.rgb;",
+                          [("L", lumen_lit, ""), ("A", lumen_base, ""), ("B", topped, "")],
+                          description="Lumen-lit PBR base colour")
+        emissive = g.custom("return L > 0.5 ? A.rgb : B.rgb;",
+                            [("L", lumen_lit, ""), ("A", lumen_emissive, ""), ("B", emissive, "")],
+                            description="Lumen-lit self-illumination")
     debug_view = g.scalar("DebugView", 0.0)
     debug = g.to_screen(g.custom(DEBUG_CODE, [
         ("DebugView", debug_view, ""), ("Lightmap", lightmap, "RGB"), ("Bake", bake, "RGBA"),
@@ -1140,10 +1835,17 @@ return m == 0 || m == 10 ? B.rgb : 0.0.xxx;
 """, [("DebugView", debug_view, ""), ("B", topped, "")], description="CE debug base")
     mel.connect_material_property(emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.connect_material_property(topped, "", unreal.MaterialProperty.MP_BASE_COLOR)
-    for prop, value in ((unreal.MaterialProperty.MP_SPECULAR, 0.0), (unreal.MaterialProperty.MP_METALLIC, 0.0),
-                        (unreal.MaterialProperty.MP_ROUGHNESS, 1.0), (unreal.MaterialProperty.MP_AMBIENT_OCCLUSION, 0.0)):
-        c = g.node(unreal.MaterialExpressionConstant, x=-300, r=value)
-        mel.connect_material_property(c, "", prop)
+    if lumen_pbr is not None:
+        mel.connect_material_property(lumen_pbr, "", unreal.MaterialProperty.MP_NORMAL)
+        mel.connect_material_property(lumen_pbr, "Rough", unreal.MaterialProperty.MP_ROUGHNESS)
+        mel.connect_material_property(lumen_pbr, "Spec", unreal.MaterialProperty.MP_SPECULAR)
+        mel.connect_material_property(lumen_pbr, "Metal", unreal.MaterialProperty.MP_METALLIC)
+        mel.connect_material_property(lumen_pbr, "AO", unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
+    else:
+        for prop, value in ((unreal.MaterialProperty.MP_SPECULAR, 0.0), (unreal.MaterialProperty.MP_METALLIC, 0.0),
+                            (unreal.MaterialProperty.MP_ROUGHNESS, 1.0), (unreal.MaterialProperty.MP_AMBIENT_OCCLUSION, 0.0)):
+            c = g.node(unreal.MaterialExpressionConstant, x=-300, r=value)
+            mel.connect_material_property(c, "", prop)
 
 
 def build_sun_light(defaults):
@@ -1220,6 +1922,14 @@ def planar_fog_node(g):
         ("WorldPos", g.node(unreal.MaterialExpressionWorldPosition), ""),
         ("CameraPos", g.node(unreal.MaterialExpressionCameraPositionWS), ""),
     ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="CE planar fog")
+
+
+def atmosphere_inputs(g):
+    """H3_ATMOSPHERE's inputs: the surface's and the eye's positions and
+    the seven constants (all zero: no atmosphere)."""
+    return ([("AtmW", g.node(unreal.MaterialExpressionWorldPosition), ""),
+             ("AtmC", g.node(unreal.MaterialExpressionCameraPositionWS), "")]
+            + [(f"H3Atm{i}", g.vector4(f"H3Atm{i}", (0, 0, 0, 0)), "") for i in range(7)])
 
 
 def fog_inputs(g):
@@ -1450,6 +2160,7 @@ else
 {
     Rough = saturate(lerp(lerp(Surface.z, 0.85, seam) - Wear * 0.25, 0.95, paint));
     Spec = 0.35 * Surface.x * (1.0 - paint);
+    Metal = SurfaceMetal.x * Surface.x * (1.0 - paint) * (1.0 - seam * 0.7);
 }
 return n;
 """
@@ -1480,9 +2191,13 @@ return o;
 """
 
 
-def build_environment(name, masked, defaults, two_sided=False, land=False, offset=None):
+def build_environment(name, masked, defaults, two_sided=False, land=False, offset=None, terrain=False):
     """`offset(g, m)`, when given, wires a World Position Offset into the
     graph before it compiles (build_flag_cloth.py).
+
+    `terrain`: Halo 3's terrain master (TERRAIN_CODE). Its Base is the
+    blend map; Layer0-3 and Detail0-3 are the four materials' base and
+    detail maps, each at its own scale of the blend map's coordinates.
 
     `land`: the landscape master (tools/level/build_landscape.py). A
     landscape has no CE texture coordinates, so its base and lightmap UVs
@@ -1527,16 +2242,83 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         ("Misc", g.vector4("BaseMisc", (0, 0, 0, 0)), ""), ("First", zero, ""), ("ChicagoFlags", zero, ""),
     ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="CE base uv")
 
-    def scaled(scale, aspect=None):
+    cam = g.node(unreal.MaterialExpressionCameraVectorWS)
+    eye = g.node(unreal.MaterialExpressionTransform, x=-1100,
+                 transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+                 transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+    link(cam, "", eye, "")
+    if not terrain and not land:
+        # Exact DXBC Halo 3 opaque parallax
+        # (`shaders\shader_templates\_0_2_0_1_1_2_0_0_1_0_0_0_0` simple &
+        # `_0_1_1_1_1_2_0_0_2_0_0_0_0` interpolated): samples `height_map.g`
+        # (green channel) in height-map UV space (`par_uv0`), performs 1-step
+        # or 2-step root-finding in height-map UV space, then divides the shift
+        # by `ParallaxXform.xy` back into base `UV` space.
+        par_xform = g.vector4("ParallaxXform", (1, 1, 0, 0))
+        par_scale = g.scalar("ParallaxScale", 0.0)
+        par_has = g.scalar("HasParallax", 0.0)
+        par_mode = g.scalar("ParallaxMode", 0.0)
+        par_uv0 = g.custom(STAGE_UV_CODE, [
+            ("UV", uv0, ""), ("Time", time0, ""), ("Depth", zero, ""),
+            ("Xform", par_xform, ""),
+            ("UAnim", g.vector4("ParallaxUAnim", (1, 0, 0, 0)), ""),
+            ("VAnim", g.vector4("ParallaxVAnim", (1, 0, 0, 0)), ""),
+            ("RAnim", g.vector4("ParallaxRAnim", (1, 0, 0, 0)), ""),
+            ("Misc", g.vector4("ParallaxMisc", (0, 0, 0, 0)), ""), ("First", zero, ""), ("ChicagoFlags", zero, ""),
+        ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 opaque parallax uv0")
+        par_h0 = g.texture("ParallaxMap", grey, par_uv0)
+        par_h0.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+        par_uv1 = g.custom("return UV + (P.g - 0.5) * S * E.xy;",
+                           [("UV", par_uv0, ""), ("P", par_h0, "RGBA"), ("S", par_scale, ""), ("E", eye, "")],
+                           output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 opaque parallax uv1")
+        par_h1 = g.texture("ParallaxMap", grey, par_uv1)
+        par_h1.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+        uv0 = g.custom(
+            "if (H < 0.5) return UV;\n"
+            "float2 invX = float2(abs(X.x) > 1e-4 ? 1.0 / X.x : 1.0, abs(X.y) > 1e-4 ? 1.0 / X.y : 1.0);\n"
+            "float h0 = (P0.g - 0.5) * S;\n"
+            "float2 step1 = h0 * E.xy;\n"
+            "if (M < 0.5) return UV + step1 * invX;\n"
+            "float h1 = (P1.g - 0.5) * S;\n"
+            "float ray1 = E.z * h0;\n"
+            "float d0 = h0 - ray1;\n"
+            "float d1 = h1 - ray1;\n"
+            "float denom = h0 + ray1 - h1;\n"
+            "float2 deltaInt = abs(denom) > 1e-5 ? (h0 / denom) * step1 : step1;\n"
+            "float2 deltaS2 = step1 + d1 * E.xy;\n"
+            "return UV + ((d0 * d1 < 0.0) ? deltaInt : deltaS2) * invX;\n",
+            [("UV", uv0, ""), ("P0", par_h0, "RGBA"), ("P1", par_h1, "RGBA"),
+             ("X", par_xform, ""), ("S", par_scale, ""), ("E", eye, ""), ("H", par_has, ""), ("M", par_mode, "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 opaque parallax")
+
+    gen4_mat = g.scalar("Gen4Material", 0.0)
+    uv0 = g.custom(
+        "return G > 0.5 ? (UV + Time * Scr.xy) : UV;",
+        [("UV", uv0, ""), ("Time", time0, ""), ("Scr", g.vector4("Gen4UVScroll", (0, 0, 0, 0)), ""),
+         ("G", gen4_mat, "")],
+        output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="Gen4 UV scroll",
+    )
+
+    h3_detail_scroll = g.vector4("H3DetailScroll", (0, 0, 0, 0))
+    h3_bump_scroll = g.vector4("H3BumpScroll", (0, 0, 0, 0))
+    h3_alpha_scroll = g.vector4("H3AlphaScroll", (0, 0, 0, 0))
+
+    def scaled(scale, aspect=None, scroll_vec=None, scroll_zw=False):
         """The base UV times a map's scale, its v also times `aspect` (a
-        detail map's v scale or rescale)."""
+        detail map's v scale or rescale), plus optional Halo 3 per-layer scroll."""
         inputs = [("UV", uv0, ""), ("S", g.scalar(scale, 1.0), "")]
         inputs.append(("A", g.scalar(aspect, 1.0) if aspect else g.node(unreal.MaterialExpressionConstant, x=-1900, r=1.0), ""))
+        if scroll_vec is not None:
+            inputs += [("Time", time0, ""), ("Scr", scroll_vec, "")]
+            swiz = "Scr.zw" if scroll_zw else "Scr.xy"
+            return g.custom(f"return UV * float2(S, S * A) + Time * {swiz};", inputs,
+                            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description=f"CE {scale} uv")
         return g.custom("return UV * float2(S, S * A);", inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
                         description=f"CE {scale} uv")
 
     base = g.texture("Base", white, uv0)
     base_pin = "RGBA"
+    raw_base_tex = base
     if land:
         # Footprints (MJOLNIRLevelLoader Footprints): the players' steps drawn
         # into a render target (FootRT) over a square around the local player
@@ -1554,13 +2336,91 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                         [("B", base, "RGBA"), ("F", foot, ""), ("Dark", g.scalar("FootDark", 0.45), "")],
                         output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="footprint shade")
         base_pin = ""
-    primary = g.texture("Primary", grey, scaled("PrimaryScale", "PrimaryAspect"))
-    secondary = g.texture("Secondary", grey, scaled("SecondaryScale", "SecondaryAspect"))
-    micro = g.texture("Micro", grey, scaled("MicroScale", "MicroAspect"))
-    bump = g.texture("Bump", flat, scaled("BumpScale"))
-    lightmap = g.texture("Lightmap", white, uv(1))
+    raw_blend = base
+    raw_blend_pin = base_pin
+    terrain_on = None
+    terrain_layer_fn = None
+    if terrain:
+        def layer(kind, i, default):
+            t = g.texture(f"{kind}{i}", default, scaled(f"{kind}{i}Scale", f"{kind}{i}Aspect"))
+            # One shared wrapping sampler for all layer maps: with their own the
+            # master passes the sixteen a pixel shader may hold.
+            t.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+            return t
+        terrain_layer_fn = layer
+        terrain_on = g.vector4("TerrainOn", (1, 0, 0, 0))
+        base = g.custom(TERRAIN_CODE, [("W", raw_blend, raw_blend_pin)]
+                        + [(f"L{i}", layer("Layer", i, white), "RGB") for i in range(4)]
+                        + [(f"D{i}", layer("Detail", i, grey), "RGB") for i in range(4)]
+                        + [("On", terrain_on, ""),
+                           ("HasBase", g.vector4("TerrainHasBase", (0, 0, 0, 0)), ""),
+                           ("HasDetail", g.vector4("TerrainHasDetail", (0, 0, 0, 0)), ""),
+                           ("Spec", g.vector4("TerrainSpec", (0, 0, 0, 0)), ""),
+                           ("Tint", g.vector("TerrainTint", (1, 1, 1, 1)), "")],
+                        output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="H3 terrain layers")
+        base_pin = ""
+    primary = g.texture("Primary", grey, scaled("PrimaryScale", "PrimaryAspect", h3_detail_scroll, False))
+    secondary = g.texture("Secondary", grey, scaled("SecondaryScale", "SecondaryAspect", h3_detail_scroll, True))
+    micro = g.texture("Micro", grey, scaled("MicroScale", "MicroAspect", h3_detail_scroll, True))
+    bump = g.texture("Bump", flat, scaled("BumpScale", None, h3_bump_scroll, False))
+    bump_pin = "RGBA"
+    if terrain:
+        bump = g.custom(TERRAIN_BUMP_CODE, [("W", raw_blend, raw_blend_pin), ("Fallback", bump, "RGBA"),
+                                            ("On", terrain_on, ""),
+                                            ("HasBump", g.vector4("TerrainHasBump", (0, 0, 0, 0)), "")]
+                        + [(f"B{i}", terrain_layer_fn("Bump", i, flat), "RGBA") for i in range(4)],
+                        output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="H3 terrain bump layers")
+        bump_pin = ""
+    elif not land:
+        frost_uv_mask = g.custom(
+            "return UV / max(Div.xy, 1.0);",
+            [("UV", uv0, ""), ("Div", g.vector4("Gen4FrostMaskDiv", (1, 1, 1, 1)), "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+            description="Gen4 frost mask uv",
+        )
+        frost_uv_tile = g.custom(
+            "return UV * Tile.xy;",
+            [("UV", uv0, ""), ("Tile", g.vector4("Gen4FrostTiling", (4, 4, 0, 0)), "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+            description="Gen4 frost tile uv",
+        )
+        frost_mask = g.texture("Gen4FrostMask", white, frost_uv_mask)
+        frost_mask.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+        frost_albedo = g.texture("Gen4FrostAlbedo", white, frost_uv_tile)
+        frost_albedo.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+        frost_normal = g.texture("Gen4FrostNormal", flat, frost_uv_tile)
+        frost_normal.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+        frost_weight = g.custom(
+            "return Over > 0.5 ? saturate(M.r * Strength) : 0.0;",
+            [("Over", g.scalar("Gen4FrostOverlay", 0.0), ""), ("M", frost_mask, "RGBA"),
+             ("Strength", g.scalar("Gen4FrostStrength", 0.65), "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+            description="Gen4 frost weight",
+        )
+        base = g.custom(
+            "return lerp(B, float4(F.rgb, B.a), W);",
+            [("B", base, base_pin), ("F", frost_albedo, "RGBA"), ("W", frost_weight, "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+            description="Gen4 frost albedo",
+        )
+        base_pin = ""
+        bump = g.custom(
+            "return lerp(B, float4(N.rgb, B.a), W);",
+            [("B", bump, bump_pin), ("N", frost_normal, "RGBA"), ("W", frost_weight, "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+            description="Gen4 frost bump",
+        )
+        bump_pin = ""
+    raw_uv1 = uv(1)
+    lm_uv = g.custom(
+        "return H > 0.5 ? (UV * X.xy + X.zw) : UV;",
+        [("UV", raw_uv1, ""), ("X", g.vector4("LightmapUVXform", (1, 1, 0, 0)), ""),
+         ("H", g.scalar("HasLightmapUVXform", 0.0), "")],
+        output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="Lightmap UV chart xform",
+    )
+    lightmap = g.texture("Lightmap", white, lm_uv)
     # tools: crates/ue-texture/examples/lightmap_bake.rs, on the same UVs.
-    bake = g.texture("Bake", white, uv(1))
+    bake = g.texture("Bake", white, lm_uv)
     # Its full size only (as BAKE_RANGE_CODE reads it): the bake dilates its
     # charts six texels, then leaves the gutter white (open, sunlit), and the
     # smaller mips averaged that white into the charts' edges, a speckled
@@ -1572,37 +2432,65 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
     # The solver's sun shares on the lightmap's UVs (ce_material_spec.py
     # SunShare, from `mjolnir level lightmaps`): R the sun's share of the
     # texel's light, G its share with the sun unblocked.
-    sunshare = g.texture("SunShare", white, uv(1))
+    sunshare = g.texture("SunShare", white, lm_uv)
     has_sunshare = g.scalar("HasSunShare", 0.0)
+    # Halo 3's dominant light per lightmap texel (blam-cache h3 stage,
+    # h3_dominant_0.png: the direction in Halo axes, its share in alpha),
+    # brought into the frame the environment code works in: Halo's y is
+    # Unreal's -y, then world to tangent as the eye vector is.
+    h3_dominant = g.texture("H3Dominant", white, lm_uv)
+    h3_dom_world = g.custom("float3 v = D.rgb * 2.0 - 1.0; return float3(v.x, -v.y, v.z);",
+                            [("D", h3_dominant, "RGB")], description="H3 dominant light, world")
+    h3_dom_l = g.node(unreal.MaterialExpressionTransform, x=-800,
+                      transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+                      transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+    link(h3_dom_world, "", h3_dom_l, "")
+    # And its colour on the page's scale (h3_intensity_0.png, over
+    # INTENSITY_HEADROOM, gamma 2.2), what is left of the probe without it in
+    # alpha.
+    h3_intensity = g.texture("H3Intensity", white, lm_uv)
     # A placed object's lightmap is its block of the object lighting page
     # (tools/level/merge_ce_scene.py): its light in the first of eight
     # columns, its reflection tint in the second, change colours A-D in the
     # third to sixth. These read the same texture beside the first.
-    obj_tint = g.texture("Lightmap", white, g.custom("return UV + float2(0.125, 0.0);", [("UV", uv(1), "")],
+    obj_tint = g.texture("Lightmap", white, g.custom("return UV + float2(0.125, 0.0);", [("UV", lm_uv, "")],
                                                       output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
                                                       description="object reflection tint"))
     obj_cc = g.texture("Lightmap", white, g.custom("return UV + float2(CCOffset, 0.0);",
-                                                    [("UV", uv(1), ""), ("CCOffset", g.scalar("CCOffset", 0.25), "")],
+                                                    [("UV", lm_uv, ""), ("CCOffset", g.scalar("CCOffset", 0.25), "")],
                                                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
                                                     description="object change colour"))
     # shader_model's multipurpose map (read only with HasMulti).
     multi = g.texture("Multipurpose", white, uv0)
-    self_illum = g.texture("SelfIllumMap", white, scaled("SelfIllumScale"))
+    illum_uv = scaled("SelfIllumScale", None, h3_bump_scroll, True)
+    self_illum_map = g.texture("SelfIllumMap", white, illum_uv)
+    # Halo 3's scrolling glow detail (illum_detail with an animated detail
+    # map): a second map on the glow's coordinates at IllumDetailXform,
+    # sliding in u and v as the base does, its colour multiplied into the
+    # glow's. Without it (HasIllumDetail 0) the glow is the map alone.
+    illum_detail_uv = g.custom(STAGE_UV_CODE, [
+        ("UV", illum_uv, ""), ("Time", time0, ""), ("Depth", zero, ""),
+        ("Xform", g.vector4("IllumDetailXform", (1, 1, 0, 0)), ""),
+        ("UAnim", g.vector4("IllumDetailUAnim", (1, 0, 0, 0)), ""),
+        ("VAnim", g.vector4("IllumDetailVAnim", (1, 0, 0, 0)), ""),
+        ("RAnim", g.vector4("IllumDetailRAnim", (1, 0, 0, 0)), ""),
+        ("Misc", g.vector4("IllumDetailMisc", (0, 0, 0, 0)), ""), ("First", zero, ""), ("ChicagoFlags", zero, ""),
+    ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 glow detail uv")
+    illum_detail = g.texture("SelfIllumDetail", white, illum_detail_uv)
+    self_illum = g.custom("return float4(S.rgb * (H > 0.5 ? D.rgb : 1.0), S.a);",
+                          [("S", self_illum_map, "RGBA"), ("D", illum_detail, "RGBA"),
+                           ("H", g.scalar("HasIllumDetail", 0.0), "")],
+                          output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="H3 glow x detail")
     # A model's self-illumination colour source: a change colour of the
     # object lighting page, like CCOffset's.
     si_cc = g.texture("Lightmap", white, g.custom("return UV + float2(SICCOffset, 0.0);",
-                                                   [("UV", uv(1), ""), ("SICCOffset", g.scalar("SICCOffset", 0.25), "")],
+                                                   [("UV", lm_uv, ""), ("SICCOffset", g.scalar("SICCOffset", 0.25), "")],
                                                    output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
                                                    description="object self-illumination colour"))
     vc = g.node(unreal.MaterialExpressionVertexColor)
-    cam = g.node(unreal.MaterialExpressionCameraVectorWS)
-    eye = g.node(unreal.MaterialExpressionTransform, x=-1100,
-                 transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
-                 transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
-    link(cam, "", eye, "")
     has_bump = g.scalar("HasBump", 0.0)
     bump_is_mask = g.scalar("BumpIsSpecMask", 0.0)
-    bump_n = g.custom(NORMAL_CODE, [("Bump", bump, "RGBA"), ("HasBump", has_bump, ""),
+    bump_n = g.custom(NORMAL_CODE, [("Bump", bump, bump_pin), ("HasBump", has_bump, ""),
                                     ("BumpIsSpecMask", bump_is_mask, "")], description="CE bump normal")
     primary_in, secondary_in = (primary, "RGBA"), (secondary, "RGBA")
     if GAME_DETAIL:
@@ -1673,7 +2561,7 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                     texture=defaults["T_CE_Grey"], sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
     surf = g.custom(SURFACE_CODE, [
         ("BumpN", bump_n, ""), ("BaseT", base_t, ""), ("UV", uv0, ""), ("MicroT", micro_t, ""),
-        ("MUV", scaled("MicroScale", "MicroAspect"), ""), ("HasMicro", g.scalar("HasMicro", 0.0), ""),
+        ("MUV", scaled("MicroScale", "MicroAspect", h3_detail_scroll, True), ""), ("HasMicro", g.scalar("HasMicro", 0.0), ""),
         ("Texel", g.vector4("SurfaceTexel", (1.0 / 256.0, 1.0 / 256.0, 1.0 / 128.0, 1.0 / 128.0)), ""),
         ("Surface", surface, ""), ("W", world_pos, ""), ("Nw", nw_vertex, ""), ("WearT", wear_t, ""),
         ("SurfaceMetal", surface_metal, "")],
@@ -1685,8 +2573,9 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         o.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
         outs.append(o)
     surf.set_editor_property("additional_outputs", outs)
+    raw_bump_n = bump_n
     bump_n = surf
-    base_tex = base
+    base_tex = raw_base_tex
     base = g.custom(SURFACE_BASE_CODE, [("B", base, base_pin), ("Surface", surface, ""), ("W", world_pos, ""),
                                         ("Nw", nw_vertex, ""), ("Wear", surf, "Wear"),
                                         ("SurfaceMetal", surface_metal, ""),
@@ -1703,8 +2592,8 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
 
     inputs = [
         ("Base", base, base_pin), ("Primary", *primary_in), ("Secondary", *secondary_in),
-        ("Micro", micro, "RGBA"), ("Bump", bump, "RGBA"), ("Lightmap", lightmap, "RGBA"),
-        ("SelfIllum", self_illum, "RGBA"), ("Incident", vc, ""), ("IncidentWeight", vc, "A"),
+        ("Micro", micro, "RGBA"), ("Bump", bump, bump_pin), ("Lightmap", lightmap, "RGBA"),
+        ("SelfIllum", self_illum, ""), ("Incident", vc, ""), ("IncidentWeight", vc, "A"),
         ("Multi", multi, "RGBA"), ("ObjTint", obj_tint, "RGBA"), ("ObjCC", obj_cc, "RGBA"),
         ("SICC", si_cc, "RGBA"), ("HasSICC", g.scalar("HasSICC", 0.0), ""),
         ("LightmapReflScale", g.scalar("LightmapReflScale", 1.0), ""),
@@ -1712,22 +2601,47 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         ("VertexN", vertex_n, ""), ("Cube", cube, "RGB"), ("Time", time, ""),
         ("HasBump", has_bump, ""), ("BumpIsSpecMask", bump_is_mask, ""), ("ReflectFlat", reflect_flat, ""),
         ("Exposure", g.scalar("Exposure", 1.0), ""), ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
-    ] + fog_inputs(g)
+        ("IllumExposure", g.illum_exposure(), ""),
+    ] + fog_inputs(g) + atmosphere_inputs(g)
     has_lightmap = g.scalar("HasLightmap", 0.0)
     inputs.append(("HasLightmap", has_lightmap, ""))
     inputs += [("Bake", bake, "RGBA"), ("HasBake", has_bake, ""), ("BakeAO", g.scalar("BakeAO", 1.0), ""),
-               ("SunShare", sunshare, "RGBA"), ("HasSunShare", has_sunshare, "")]
+               ("SunShare", sunshare, "RGBA"), ("HasSunShare", has_sunshare, ""),
+               ("DomL", h3_dom_l, ""), ("DomLTan", h3_dominant, "RGB"), ("DomW", h3_dominant, "A"),
+               ("HasH3Dominant", g.scalar("HasH3Dominant", 0.0), ""),
+               ("H3Intensity", h3_intensity, "RGBA"), ("HasH3Intensity", g.scalar("HasH3Intensity", 0.0), ""),
+               ("ObjLightRG", uv(2), ""), ("ObjLightB", uv(3), "")]
     for pname, default in (("Type", 0.0), ("Func", 0.0), ("MicroFunc", 0.0), ("HasPrimary", 0.0),
                            ("HasSecondary", 0.0), ("HasMicro", 0.0),
                            ("HasSelfIllum", 0.0), ("SpecLightmap", 0.0), ("ExtraShiny", 0.0),
                            ("Overbright", 0.0), ("SpecBrightness", 0.0), ("HasReflection", 0.0),
-                           ("ReflPerp", 0.0), ("ReflPara", 0.0), ("HasMulti", 0.0), ("ModelShader", 0.0),
+                           ("ReflPerp", 0.0), ("ReflPara", 0.0), ("H2LinearRefl", 0.0), ("HasMulti", 0.0), ("ModelShader", 0.0),
                            ("DetailMask", 0.0), ("DetailAfter", 0.0), ("ModelCC", 0.0),
                            ("HasModelSelfIllum", 0.0), ("ObjectPage", 0.0), ("ReflFalloff", 0.0),
-                           ("ReflCutoff", 0.0), ("SelfIllumAdd", 0.0)):
+                           ("ReflCutoff", 0.0), ("SelfIllumAdd", 0.0), ("IncidentRaw", 0.0), ("H3Hdr", 0.0), ("H3ObjectLight", 0.0),
+                           ("H3Lighting", 0.0), ("H3CookTorrance", 0.0), ("H3NormalPower", 30.0), ("H3GlancingPower", 10.0),
+                           ("H3Fresnel", 5.0), ("H3TintBlend", 0.0), ("H3AntiShadow", 0.0),
+                           ("H3Analytic", 0.5), ("H3Area", 0.05), ("H3SpecCoef", 1.0), ("H3NoMask", 0.0),
+                           ("H3CubeScale", 1.0),
+                           ("DualVMF", 0.0), ("Gen4Metallic", 0.0), ("Gen4Roughness", 0.5),
+                           ("Gen4EmissiveIntensity", 0.0), ("HasGen4Emissive", 0.0), ("H3PbrMaps", 0.0),
+                           ("H3RimFresnelCoef", 0.0), ("H3RimFresnelPower", 1.0), ("H3RimFresnelAlbedoBlend", 0.0),
+                           ("H3HasChangeColor", 0.0), ("H3ChangeColorChannels", 0.0),
+                           ("H3Chameleon", 0.0), ("H3ChameleonPower", 2.0),
+                           ("H3Organism", 0.0), ("H3OrganismCoeff", 0.35),
+                           ("H2Specialized", 0.0), ("H2ActiveCamoOpaque", 0.0),
+                           ("H2ScopeScreen", 0.0), ("H2EmblemFlag", 0.0)):
         inputs.append((pname, g.scalar(pname, default), ""))
+    inputs.append(("Gen4Material", gen4_mat, ""))
     for pname, default in (("MaterialColor", (1, 1, 1, 1)), ("SpecParallel", (1, 1, 1, 1)),
                            ("SpecPerpendicular", (1, 1, 1, 1)),
+                           ("H3NormalTint", (1, 1, 1, 1)), ("H3GlancingTint", (1, 1, 1, 1)),
+                           ("H3RimFresnelColor", (1, 1, 1, 1)),
+                           ("H3ChameleonColor0", (1, 1, 1, 1)), ("H3ChameleonColor1", (1, 1, 1, 1)),
+                           ("H3OrganismTint", (0.85, 0.35, 0.25, 1)),
+                           ("H3ChangeColor0", (1, 1, 1, 1)), ("H3ChangeColor1", (1, 1, 1, 1)),
+                           ("H3ChangeColor2", (1, 1, 1, 1)), ("H3ChangeColor3", (1, 1, 1, 1)),
+                           ("H2PixelColor0", (1, 1, 1, 1)), ("H2PixelColor1", (1, 1, 1, 1)),
                            ("SelfOn0", (0, 0, 0, 1)), ("SelfOff0", (0, 0, 0, 1)), ("SelfAnim0", (0, 0, 0, 0)),
                            ("SelfOn1", (0, 0, 0, 1)), ("SelfOff1", (0, 0, 0, 1)), ("SelfAnim1", (0, 0, 0, 0)),
                            ("SelfOn2", (0, 0, 0, 1)), ("SelfOff2", (0, 0, 0, 1)), ("SelfAnim2", (0, 0, 0, 0))):
@@ -1735,9 +2649,33 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
         # keeps all four.
         node = g.vector4(pname, default) if pname.startswith("SelfAnim") else g.vector(pname, default)
         inputs.append((pname, node, ""))
+    # Extra shared-sampler textures (skipped on terrain=True to preserve SM5 16-sampler budget).
+    def opt_shared_tex(in_name, tname, default_tex, uvs, fallback_rgba):
+        if terrain:
+            c4 = g.node(unreal.MaterialExpressionConstant4Vector, x=-300, constant=unreal.LinearColor(*fallback_rgba))
+            inputs.append((in_name, c4, ""))
+        else:
+            t = g.texture(tname, default_tex, uvs)
+            t.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+            inputs.append((in_name, t, "RGBA"))
+
+    def xform_uv(vec_name, scroll_node=None):
+        xv = g.vector4(vec_name, (1, 1, 0, 0))
+        if scroll_node is not None:
+            return g.custom("return UV * X.xy + X.zw + Time * Scr.zw;",
+                            [("UV", uv0, ""), ("X", xv, ""), ("Time", time0, ""), ("Scr", scroll_node, "")],
+                            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description=f"{vec_name} uv")
+        return g.custom("return UV * X.xy + X.zw;", [("UV", uv0, ""), ("X", xv, "")],
+                        output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description=f"{vec_name} uv")
+
+    opt_shared_tex("Gen4Control", "Gen4Control", white, uv0, (1.0, 0.85, 0.0, 1.0))
+    opt_shared_tex("Gen4Emissive", "Gen4Emissive", defaults["T_CE_White"], uv0, (0.0, 0.0, 0.0, 1.0))
+    opt_shared_tex("H3MaterialTex", "H3MaterialTex", grey, xform_uv("H3MaterialTexXform"), (0.5, 0.5, 0.0, 1.0))
+    opt_shared_tex("H3SpecTintMap", "H3SpecTintMap", white, xform_uv("H3SpecTintXform"), (1.0, 1.0, 1.0, 1.0))
+    opt_shared_tex("H3ChangeColorMask", "H3ChangeColorMask", white, xform_uv("H3ChangeColorMaskXform", h3_alpha_scroll), (1.0, 1.0, 1.0, 1.0))
     bake_obj = g.node(unreal.MaterialExpressionTextureObjectParameter, x=-1100, parameter_name="Bake",
                       texture=white, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
-    bake_range = g.custom(BAKE_RANGE_CODE, [("Bake", bake_obj, ""), ("UV", uv(1), ""),
+    bake_range = g.custom(BAKE_RANGE_CODE, [("Bake", bake_obj, ""), ("UV", lm_uv, ""),
                                             ("BakeMargin", g.scalar("BakeMargin", 1.5), "")],
                           output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="CE bake neighbourhood")
     inputs.append(("BakeRange", bake_range, ""))
@@ -1759,27 +2697,81 @@ def build_environment(name, masked, defaults, two_sided=False, land=False, offse
                        [(name, (sunshare if name == "Lightmap" else src), pin) for name, src, pin in inputs],
                        description="CE shader_environment, ambient")
     ambient = g.to_screen(amb_raw)
+    lumen_lit = g.scalar("LumenLit", 0.0)
+    lumen_base = g.custom(LUMEN_BASE_CODE, [(name, *by_name[name]) for name in (
+        "Base", "Primary", "Secondary", "Micro", "Multi", "ObjCC",
+        "Type", "Func", "MicroFunc", "HasPrimary", "HasSecondary", "HasMicro", "HasMulti",
+        "ModelShader", "DetailMask", "DetailAfter", "ModelCC", "MaterialColor",
+        "H3Lighting", "H3NoMask",
+        "H3HasChangeColor", "H3ChangeColorChannels", "H3ChangeColorMask",
+        "H3ChangeColor0", "H3ChangeColor1", "H3ChangeColor2", "H3ChangeColor3",
+        "H3Chameleon", "H3ChameleonPower", "H3ChameleonColor0", "H3ChameleonColor1",
+        "H3Organism", "H3OrganismCoeff", "H3OrganismTint",
+        "H2Specialized", "H2EmblemFlag", "H2ActiveCamoOpaque", "H2PixelColor0", "H2PixelColor1",
+        "BumpN", "Eye")],
+        output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="Lumen PBR albedo and spec mask")
+    lumen_emissive = g.custom(LUMEN_EMISSIVE_CODE, [(name, *by_name[name]) for name in (
+        "Base", "SelfIllum", "Multi", "SICC", "Time",
+        "HasSelfIllum", "SelfIllumAdd", "ModelShader", "HasModelSelfIllum", "HasMulti", "HasSICC",
+        "SelfOn0", "SelfOff0", "SelfAnim0", "SelfOn1", "SelfOff1", "SelfAnim1",
+        "SelfOn2", "SelfOff2", "SelfAnim2",
+        "Gen4Material", "HasGen4Emissive", "Gen4EmissiveIntensity", "Gen4Emissive",
+        "H2Specialized", "H2ScopeScreen", "H2PixelColor0")]
+        + [("LumenEmissiveGain", g.scalar("LumenEmissiveGain", 65.0), "")],
+        description="Lumen self-illumination")
+    lumen_pbr = g.custom(LUMEN_PBR_CODE, [
+        ("LumenLit", lumen_lit, ""), ("Surface", surface, ""),
+        ("SurfN", surf, ""), ("SurfRough", surf, "Rough"), ("SurfSpec", surf, "Spec"), ("SurfMetal", surf, "Metal"),
+        ("BumpN", raw_bump_n, ""), ("UnrealLit", g.scalar("UnrealLit", 0.0), ""),
+        ("SpecMask", g.mask(lumen_base, a=True), ""),
+        ("SpecBrightness", *by_name["SpecBrightness"]),
+        ("H3Lighting", *by_name["H3Lighting"]),
+        ("H3SpecCoef", *by_name["H3SpecCoef"]),
+        ("H3NormalPower", *by_name["H3NormalPower"]),
+        ("Gen4Material", *by_name["Gen4Material"]),
+        ("Gen4Metallic", *by_name["Gen4Metallic"]),
+        ("Gen4Roughness", *by_name["Gen4Roughness"]),
+        ("Gen4Control", *by_name["Gen4Control"]),
+        ("H3PbrMaps", *by_name["H3PbrMaps"]),
+        ("H3MaterialTex", *by_name["H3MaterialTex"]),
+        ("HasBake", has_bake, ""), ("BakeRange", bake_range, ""),
+        ("BakeAO", *by_name["BakeAO"]),
+    ], description="Lumen PBR outputs")
+    pbr_outs = []
+    for oname in ("Rough", "Spec", "Metal", "AO"):
+        o = unreal.CustomOutput()
+        o.set_editor_property("output_name", oname)
+        o.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+        pbr_outs.append(o)
+    lumen_pbr.set_editor_property("additional_outputs", pbr_outs)
     sun_split(g, g.to_screen(c), lightmap, has_lightmap, bake, has_bake, bake_range, sun_mask_node(g, white),
               sunlit=sunlit, bump_n=bump_n, sunshare=sunshare, has_sunshare=has_sunshare, ambient=ambient,
-              debug_extra=[("Full", sunlit, ""), ("Amb", amb_raw, "")])
-    # A structure's own roughness and specular (SURFACE_CODE); sun_split
-    # left CE's matte constants on them.
-    mel.connect_material_property(surf, "Rough", unreal.MaterialProperty.MP_ROUGHNESS)
-    mel.connect_material_property(surf, "Spec", unreal.MaterialProperty.MP_SPECULAR)
-    mel.connect_material_property(surf, "Metal", unreal.MaterialProperty.MP_METALLIC)
+              debug_extra=[("Full", sunlit, ""), ("Amb", amb_raw, "")],
+              lumen_lit=lumen_lit, lumen_base=lumen_base, lumen_emissive=lumen_emissive, lumen_pbr=lumen_pbr)
     if masked:
         # shader_environment tests the bump map's alpha; object shaders the
         # base map's (AlphaFromBase 1).
         pick = g.node(unreal.MaterialExpressionLinearInterpolate, x=-300)
-        link(bump, "A", pick, "A")
+        if bump_pin == "RGBA":
+            link(bump, "A", pick, "A")
+        else:
+            bump_a = g.custom("return B.a;", [("B", bump, bump_pin)],
+                              output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="bump alpha")
+            link(bump_a, "", pick, "A")
         link(base_tex, "A", pick, "B")
         link(g.scalar("AlphaFromBase", 0.0), "", pick, "Alpha")
+        pick_cut = g.custom(
+            "return H > 0.5 ? saturate(P - C + 0.5) : P;",
+            [("P", pick, ""), ("H", g.scalar("H3LitAlphaHardCut", 0.0), ""),
+             ("C", g.scalar("OpacityMaskClipValue", 0.5), "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="H3 lit alpha hard cut",
+        )
         # A ground slot a Landscape draws (MJOLNIRLevelLoader, LandCut 1,
         # AlphaTest 0): the mesh keeps only the landscape's holes, from the
         # same hole mask over the same rectangle (build_landscape.py
         # landmask.png, a texel a landscape vertex), so the two meet.
         mask = g.custom(LAND_CUT_CODE, [
-            ("Pick", pick, ""), ("AlphaTest", g.scalar("AlphaTest", 1.0), ""),
+            ("Pick", pick_cut, ""), ("AlphaTest", g.scalar("AlphaTest", 1.0), ""),
             ("LandCut", g.scalar("LandCut", 0.0), ""),
             ("W", g.node(unreal.MaterialExpressionWorldPosition, x=-2000), ""),
             ("R", g.vector4("LandRect", (0.0, 0.0, 50400.0, 50400.0)), ""),
@@ -1870,7 +2862,7 @@ def sky_offset(g, m):
 def build_transparent(name, blend, defaults, two_sided=False, device=False, parameter_defaults=None):
     m = fresh(ROOT, name, unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    m.set_editor_property("blend_mode", blend)
+    set_blend(m, blend)
     m.set_editor_property("two_sided", two_sided)
     m.set_editor_property("used_with_static_lighting", False)
     g = Graph(m, parameter_defaults)
@@ -1884,6 +2876,54 @@ def build_transparent(name, blend, defaults, two_sided=False, device=False, para
     object_pos = g.node(unreal.MaterialExpressionObjectPositionWS)
     chicago_flags = g.scalar("ChicagoFlags", 0.0)
     first_type = g.scalar("FirstMapType", 0.0)
+    # Halo 3's parallax (HasParallax): every stage's coordinates shifted
+    # along the eye, in tangent space, by the height map's height about its
+    # middle times ParallaxScale. The height map slides as a stage does, so
+    # a scrolling one makes the surface churn (a sky fog plane).
+    eye_ts = g.node(unreal.MaterialExpressionTransform, x=-2100,
+                    transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+                    transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+    link(cam, "", eye_ts, "")
+    no_first = g.node(unreal.MaterialExpressionConstant, x=-1900, r=0.0)
+    par_xform = g.vector4("ParallaxXform", (1, 1, 0, 0))
+    parallax_uv = g.custom(STAGE_UV_CODE, [
+        ("UV", uv0, ""), ("Time", time, ""), ("Depth", depth, ""),
+        ("Xform", par_xform, ""),
+        ("UAnim", g.vector4("ParallaxUAnim", (1, 0, 0, 0)), ""),
+        ("VAnim", g.vector4("ParallaxVAnim", (1, 0, 0, 0)), ""),
+        ("RAnim", g.vector4("ParallaxRAnim", (1, 0, 0, 0)), ""),
+        ("Misc", g.vector4("ParallaxMisc", (0, 0, 0, 0)), ""), ("First", no_first, ""),
+        ("ChicagoFlags", chicago_flags, ""),
+    ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 parallax height uv")
+    par_scale = g.scalar("ParallaxScale", 0.0)
+    par_has = g.scalar("HasParallax", 0.0)
+    par_mode = g.scalar("ParallaxMode", 0.0)
+    height = g.texture("ParallaxMap", defaults["T_CE_Grey"], parallax_uv)
+    height.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+    parallax_uv1 = g.custom("return UV + (P.g - 0.5) * S * E.xy;",
+                            [("UV", parallax_uv, ""), ("P", height, "RGBA"), ("S", par_scale, ""), ("E", eye_ts, "")],
+                            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 parallax uv1")
+    height1 = g.texture("ParallaxMap", defaults["T_CE_Grey"], parallax_uv1)
+    height1.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+    # Exact DXBC `height_map.g` (green channel) + 1-step simple / 2-step interpolated parallax
+    # (`shaders\shader_templates\_0_2_0_1_1_2_0_0_1_0_0_0_0` & `_0_1_1_1_1_2_0_0_2_0_0_0_0`).
+    uv0 = g.custom(
+        "if (H < 0.5) return UV;\n"
+        "float2 invX = float2(abs(X.x) > 1e-4 ? 1.0 / X.x : 1.0, abs(X.y) > 1e-4 ? 1.0 / X.y : 1.0);\n"
+        "float h0 = (P0.g - 0.5) * S;\n"
+        "float2 step1 = h0 * E.xy;\n"
+        "if (M < 0.5) return UV + step1 * invX;\n"
+        "float h1 = (P1.g - 0.5) * S;\n"
+        "float ray1 = E.z * h0;\n"
+        "float d0 = h0 - ray1;\n"
+        "float d1 = h1 - ray1;\n"
+        "float denom = h0 + ray1 - h1;\n"
+        "float2 deltaInt = abs(denom) > 1e-5 ? (h0 / denom) * step1 : step1;\n"
+        "float2 deltaS2 = step1 + d1 * E.xy;\n"
+        "return UV + ((d0 * d1 < 0.0) ? deltaInt : deltaS2) * invX;\n",
+        [("UV", uv0, ""), ("P0", height, "RGBA"), ("P1", height1, "RGBA"),
+         ("X", par_xform, ""), ("S", par_scale, ""), ("E", eye_ts, ""), ("H", par_has, ""), ("M", par_mode, "")],
+        output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 parallax uv")
     samples, miscs = [], []
     for i in range(4):
         misc = g.vector4(f"Stage{i}Misc", (0, 0, 0, 0))
@@ -1925,18 +2965,29 @@ def build_transparent(name, blend, defaults, two_sided=False, device=False, para
                ("Count", g.scalar("StageCount", 1.0), ""), ("Tint", g.vector("Tint"), ""),
                ("Premultiply", g.scalar("Premultiply", 0.0), ""),
                ("Blend", g.scalar("BlendFunction", 0.0), ""), ("FadeMode", g.scalar("FadeMode", 0.0), ""),
-               ("ChicagoFlags", chicago_flags, ""), ("VertexN", vertex_n, ""), ("Cam", cam, "")]
+               ("ChicagoFlags", chicago_flags, ""), ("VertexN", vertex_n, ""), ("Cam", cam, ""),
+               ("H2Specialized", g.scalar("H2Specialized", 0.0), ""),
+               ("H2MeterActiveCamo", g.scalar("H2MeterActiveCamo", 0.0), ""),
+               ("H2WaypointEmblem", g.scalar("H2WaypointEmblem", 0.0), ""),
+               ("H2PixelColor0", g.vector("H2PixelColor0", (1, 1, 1, 1)), ""),
+               ("H2PixelColor1", g.vector("H2PixelColor1", (1, 1, 1, 1)), "")]
     # Multiplying into the frame is not exposed: the result is a factor.
     modulate = blend == unreal.BlendMode.BLEND_MODULATE
     inputs.append(("Exposure", g.scalar("Exposure" if not modulate else "Unity", 1.0), ""))
     # A multiply blend's result is a factor on the frame, not a colour shown.
     inputs.append(("DisplayGain", g.scalar("DisplayGain" if not modulate else "UnityGain",
                                            DISPLAY_GAIN if not modulate else 1.0), ""))
-    inputs += fog_inputs(g)
+    inputs += fog_inputs(g) + atmosphere_inputs(g)
     c = g.custom(TRANSPARENT_CODE, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
                  description="CE shader_transparent_chicago")
     rgb = g.mask(c, r=True, g=True, b=True)
-    mel.connect_material_property(rgb if modulate else g.to_screen(rgb), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    if modulate:
+        multiply_by(g, rgb)
+    else:
+        # A Halo 3 surface that only glows (H3Glow 1: a halogram) takes
+        # the glow's share of the exposure.
+        rgb = g.times(rgb, g.illum_exposure(g.scalar("H3Glow", 0.0)))
+        mel.connect_material_property(g.to_screen(rgb), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     if blend == unreal.BlendMode.BLEND_TRANSLUCENT:
         mel.connect_material_property(g.mask(c, a=True), "", unreal.MaterialProperty.MP_OPACITY)
     if device:
@@ -2078,10 +3129,183 @@ def build_water(defaults, name="M_CE_Water", blend=unreal.BlendMode.BLEND_ADDITI
     eal.save_loaded_asset(m)
 
 
+# Halo 3 shader_water (`rmw`, M_CE_H3Water): true tag-driven Beer-Lambert depth
+# absorption (`water_murkiness`, `water_diffuse`, `watercolor_coefficient`,
+# `watercolor_texture`), smooth shoreline feathering (`bankalpha_infuence_depth`),
+# dual scrolling ripple normals (`wave_slope_array`, `slope_range`,
+# `detail_slope_scale`, `detail_slope_steepness`), Fresnel sky/cubemap
+# reflection (`fresnel_coefficient`), directional sunspot sparkles
+# (`sunspot_cut`), and shoreline/chop foam (`foam_texture`,
+# `foam_texture_detail`, `foam_height`, `foam_pow`). Uses `UV1` pre-baked by
+# `refine_water_gltf.py` (`x` = shore distance m, `y` = riverbed depth m).
+H3_WATER_NORMAL_CODE = r"""
+float3 n0 = R0.rgb * 2.0 - 1.0;
+float3 n1 = R1.rgb * 2.0 - 1.0;
+float2 s = max(SlopeParams.xy, 0.02.xx);
+float ds = max(SlopeParams.z, 0.0);
+float2 xy = (n0.xy + n1.xy * ds) * s;
+float3 n = float3(xy, 1.0);
+return n * rsqrt(max(dot(n, n), 1e-8));
+"""
+
+H3_WATER_REFLECT_CODE = r"""
+float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
+float3 R = 2.0 * dot(N, E) * N - E;
+// Exact DXBC horizon clamp (`shaders\water_templates\_0_1_1_1_1_0_1_3`): R.z = abs(R.z).
+return float3(R.x, R.y * CubeFlipY, abs(R.z));
+"""
+
+H3_WATER_CODE = r"""
+float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
+float3 N = normalize(WorldN);
+float3 S = normalize(SunDir.xyz);
+float shoreM = max(ShoreUV.x, 0.0);
+float depthM = max(ShoreUV.y, 0.0);
+float depthWU = depthM / 3.048;
+
+// Halo 3 bankalpha (smooth shoreline feathering), Beer-Lambert absorption,
+// and exact DXBC `refraction_extinct_distance` camera-distance extinction
+// (`shaders\water_templates\_0_1_1_1_1_0_1_3`: `saturate(1 - view_dist / extinct_dist)`).
+float bankAlpha = saturate(depthWU / max(DepthParams.y, 0.005));
+float extinct = DepthParams.w > 0.0 ? saturate(1.0 - (Depth / 304.8) / DepthParams.w) : 1.0;
+float murk = 1.0 - exp(-depthWU * max(DepthParams.x, 0.01)) * extinct;
+
+// Water body diffuse colour from `water_diffuse` & optional `watercolor_texture`,
+// including Halo 3 DXBC `saturate(N.z) * water_diffuse` ambient surface fill.
+float3 wDiff = max(WaterDiffuse.rgb, 0.0) * max(DepthParams.z, 0.0);
+if (Flags.x > 0.5)
+{
+    float3 wTex = pow(saturate(WatercolorTex.rgb), 2.2) * max(DepthParams.z, 0.0);
+    wDiff = lerp(wDiff, wTex, 0.45);
+}
+float ndl = saturate(dot(N, S));
+float3 waterBody = wDiff * (SkyTint.rgb * 0.85 + SunColor.rgb * (0.25 + 0.75 * ndl) * 0.65);
+float3 waterDiffuseFill = max(WaterDiffuse.rgb, 0.0) * saturate(N.z) * SkyTint.rgb * 0.35;
+
+// Exact DXBC Schlick Fresnel curve (`shaders\water_templates\_0_1_1_1_1_0_1_3`, default exponent 2.5).
+float ndv = saturate(dot(N, E));
+float fresnelExp = FresnelParams.w > 0.05 ? FresnelParams.w : 2.5;
+float fresnel = saturate(FresnelParams.x + (1.0 - FresnelParams.x) * pow(1.0 - ndv, fresnelExp));
+float3 refl = max(Cube.rgb, 0.0) * ReflTint.rgb * max(FresnelParams.y, 0.0);
+
+// Sunspot specular highlights driven by `sunspot_cut`.
+float3 H = normalize(E + S);
+float sunCut = clamp(FresnelParams.z, 0.001, 0.25);
+float sunspot = smoothstep(1.0 - sunCut, 1.0, saturate(dot(N, H))) * SunColor.rgb * 1.4;
+
+// Shoreline & chop foam from `foam_texture` + `foam_texture_detail`.
+// Halo 3 foam bitmaps carry the froth mask in alpha and foam colour in RGB.
+float foam = 0.0;
+float3 foamTint = 1.0.xxx;
+if (Flags.y > 0.5)
+{
+    float fPat = FoamTex.a * 0.65 + (Flags.z > 0.5 ? FoamDetailTex.a * 0.55 : FoamTex.a * 0.35);
+    fPat = pow(saturate(fPat), max(FoamParams.y * 0.5, 0.5));
+    float shoreBand = (1.0 - smoothstep(0.05, 1.05, shoreM)) * smoothstep(0.0, 0.07, depthM);
+    float chopBand = saturate((1.0 - saturate(TangentN.z)) * 16.0);
+    foam = saturate((shoreBand * 0.85 + chopBand * 0.45) * FoamParams.x * fPat);
+    foamTint = pow(saturate(FoamTex.rgb), 2.2);
+}
+float3 foamCol = foamTint * (SkyTint.rgb * 0.70 + SunColor.rgb * 0.45) * 0.92;
+
+float3 col = lerp(waterBody, refl, fresnel) + waterDiffuseFill + sunspot;
+col = lerp(col, foamCol, foam);
+
+// Atmospheric distance fog.
+if (FogDensity > 0.0)
+{
+    float fogT = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+    float3 fogLin = pow(saturate(FogColor.rgb), 2.2);
+    col = lerp(col, fogLin, fogT);
+}
+
+// Map Halo 3 linear radiance to UE5 frame exposure identically to M_CE_Water.
+float3 frame = pow(max(col, 0.0), 1.0 / 2.2) / max(DisplayGain, 1e-4);
+float3 lo = frame / 12.92;
+float3 hi = pow((frame + 0.055) / 1.055, 2.4);
+float3 outRgb = lerp(hi, lo, step(frame, 0.04045)) * Exposure;
+float outAlpha = saturate((lerp(murk, 1.0, fresnel * 0.72) + foam * 0.85) * bankAlpha);
+return float4(outRgb, outAlpha);
+"""
+
+
+def build_h3_water(defaults):
+    """M_CE_H3Water: Halo 3 `rmw` water shader with depth absorption, bank
+    alpha feathering, dual scrolling wave ripples, Fresnel sky reflection,
+    sunspot highlights, and shoreline/rapids foam."""
+    m = fresh(ROOT, "M_CE_H3Water", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    uv1 = g.uv(1)
+    time = g.node(unreal.MaterialExpressionTime)
+
+    wave_scale = g.vector4("WaveScale", (2.0, 2.0, 6.0, 4.0))
+    wave_scroll = g.vector4("WaveScroll", (0.12, 0.02, 0.22, -0.06))
+    r0_uv = g.custom("return UV * S.xy + Time * V.xy;", [("UV", uv0, ""), ("Time", time, ""), ("S", wave_scale, ""), ("V", wave_scroll, "")],
+                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 water ripple0 uv")
+    r1_uv = g.custom("return UV * S.zw + Time * V.zw;", [("UV", uv0, ""), ("Time", time, ""), ("S", wave_scale, ""), ("V", wave_scroll, "")],
+                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 water ripple1 uv")
+    r0 = g.texture("RippleMap0", defaults["T_CE_Flat"], r0_uv)
+    r1 = g.texture("RippleMap1", defaults["T_CE_Flat"], r1_uv)
+    n_tan = g.custom(H3_WATER_NORMAL_CODE, [
+        ("R0", r0, "RGBA"), ("R1", r1, "RGBA"),
+        ("SlopeParams", g.vector4("SlopeParams", (0.5, 0.4, 0.5, 0.0)), ""),
+    ], description="H3 water tangent normal")
+    nw = g.node(unreal.MaterialExpressionTransform, x=-800,
+                transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_TANGENT,
+                transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+    link(n_tan, "", nw, "")
+
+    cam = g.node(unreal.MaterialExpressionCameraVectorWS)
+    refl_dir = g.custom(H3_WATER_REFLECT_CODE, [
+        ("Cam", cam, ""), ("N", nw, ""), ("CubeFlipY", g.scalar("CubeFlipY", -1.0), ""),
+    ], description="H3 water reflection dir")
+    cube = g.cube("ReflectionCube", defaults["T_CE_WhiteCube"], refl_dir)
+
+    wc_tex = g.texture("WatercolorTex", defaults["T_CE_White"], uv0)
+
+    foam_scale = g.vector4("FoamScale", (2.0, 1.0, 3.0, 1.5))
+    foam_scroll = g.vector4("FoamScroll", (0.14, 0.0, 0.24, 0.04))
+    f0_uv = g.custom("return UV * S.xy + Time * V.xy;", [("UV", uv0, ""), ("Time", time, ""), ("S", foam_scale, ""), ("V", foam_scroll, "")],
+                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 foam uv")
+    f1_uv = g.custom("return UV * S.zw + Time * V.zw;", [("UV", uv0, ""), ("Time", time, ""), ("S", foam_scale, ""), ("V", foam_scroll, "")],
+                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 foam detail uv")
+    foam_tex = g.texture("FoamTex", defaults["T_CE_White"], f0_uv)
+    foam_detail = g.texture("FoamDetailTex", defaults["T_CE_White"], f1_uv)
+
+    inputs = [
+        ("Cam", cam, ""), ("WorldN", nw, ""), ("TangentN", n_tan, ""), ("ShoreUV", uv1, ""),
+        ("Cube", cube, "RGB"), ("WatercolorTex", wc_tex, "RGB"),
+        ("FoamTex", foam_tex, "RGBA"), ("FoamDetailTex", foam_detail, "RGBA"),
+        ("WaterDiffuse", g.vector4("WaterDiffuse", (0.0667, 0.1137, 0.1373, 1.0)), ""),
+        ("DepthParams", g.vector4("DepthParams", (3.0, 0.22, 1.0, 0.0)), ""),
+        ("FresnelParams", g.vector4("FresnelParams", (0.1, 0.85, 0.01, 2.5)), ""),
+        ("FoamParams", g.vector4("FoamParams", (0.5, 2.0, 0.0, 0.0)), ""),
+        ("Flags", g.vector4("H3WaterFlags", (0.0, 0.0, 0.0, 0.0)), ""),
+        ("SunDir", g.vector4("SunDir", (0.4, 0.4, 0.8, 0.0)), ""),
+        ("SunColor", g.vector4("SunColor", (1.0, 0.96, 0.9, 1.0)), ""),
+        ("SkyTint", g.vector4("SkyTint", (0.55, 0.68, 0.88, 1.0)), ""),
+        ("ReflTint", g.vector4("ReflTint", (1.0, 1.0, 1.0, 1.0)), ""),
+        ("Exposure", g.scalar("Exposure", 1.0), ""),
+        ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+    ] + fog_inputs(g)
+    c = g.custom(H3_WATER_CODE, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+                 description="Halo 3 rmw water")
+    mel.connect_material_property(g.to_screen(g.mask(c, r=True, g=True, b=True)), "",
+                                  unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.connect_material_property(g.mask(c, a=True), "", unreal.MaterialProperty.MP_OPACITY)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
 def build_water_background(defaults):
     m = fresh(ROOT, "M_CE_WaterBackground", unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MODULATE)
+    set_blend(m, unreal.BlendMode.BLEND_MODULATE)
     m.set_editor_property("two_sided", True)
     m.set_editor_property("used_with_static_lighting", False)
     g = Graph(m)
@@ -2090,7 +3314,7 @@ def build_water_background(defaults):
     base = g.texture("Base", defaults["T_CE_White"], clamped)
     inputs = [("Base", base, "RGBA"), ("Flags", g.scalar("WaterFlags", 0.0), "")] + fog_inputs(g)
     c = g.custom(WATER_BACKGROUND_CODE, inputs, description="CE water background")
-    mel.connect_material_property(c, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    multiply_by(g, c)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
 
@@ -2129,13 +3353,17 @@ return float3(R.x, -R.y, R.z);
 
 GLASS_REFLECTION_CODE = r"""
 float3 N = Type < 0.5 ? normalize(BumpN) : normalize(VertexN);
-float x = saturate(dot(N, -View.ViewForward));
+float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));
+float x = abs(dot(N, E));
 x *= x;
 float3 tint = lerp(ParaTint.rgb, PerpTint.rgb, x);
 float bright = lerp(ParaBrightness, PerpBrightness, x);
 float3 c = Cube.rgb;
 float3 c8 = c * c; c8 *= c8; c8 *= c8;
 float3 frame = lerp(c8, c, tint) * bright;
+// A Halo 3 level cube, weighted by the light page (display values multiply
+// as the linear ones do).
+if (ReflectionLit > 0.5) frame *= Lightmap.rgb * LightmapGain;
 if ((int)Flags & 8) frame *= Bump.rgb;
 if (FogDensity > 0.0)
     frame *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
@@ -2146,9 +3374,14 @@ return lerp(hi, lo, step(frame, 0.04045)) * Exposure;
 """
 
 GLASS_DIFFUSE_CODE = r"""
-float3 light = HasLightmap > 0.5 ? Lightmap.rgb : 1.0.xxx;
+float3 light = HasLightmap > 0.5 ? Lightmap.rgb * LightmapGain : 1.0.xxx;
 float3 frame = saturate(2.0 * Diffuse.rgb * Detail.rgb * light);
 float alpha = Diffuse.a * Detail.a;
+if (HasSelfIllum > 0.5)
+{
+    frame = saturate(frame + SelfIllum.rgb);
+    alpha = max(alpha, SelfIllum.a);
+}
 if (FogDensity > 0.0)
     alpha *= 1.0 - FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
 frame = frame / DisplayGain;
@@ -2161,7 +3394,7 @@ return float4(lerp(hi, lo, step(frame, 0.04045)) * Exposure, alpha);
 def glass_material(name, blend, two_sided):
     m = fresh(ROOT, name, unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    m.set_editor_property("blend_mode", blend)
+    set_blend(m, blend)
     m.set_editor_property("two_sided", two_sided)
     m.set_editor_property("used_with_static_lighting", False)
     return m, Graph(m)
@@ -2175,7 +3408,7 @@ def build_glass(defaults, two_sided):
     tint = g.texture("TintMap", white, g.uv(0, "TintScale"))
     c = g.custom(GLASS_TINT_CODE, [("Tint", tint, "RGBA"), ("TintColor", g.vector("TintColor"), "")] + fog_inputs(g),
                  description="CE glass tint")
-    mel.connect_material_property(c, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    multiply_by(g, c)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
 
@@ -2195,8 +3428,11 @@ def build_glass(defaults, two_sided):
     direction = g.custom(GLASS_DIRECTION_CODE, [("Cam", cam, ""), ("BumpN", bump_w, ""), ("VertexN", vertex_n, ""),
                                                 ("Type", rtype, "")], description="CE glass reflection vector")
     cube = g.cube("ReflectionCube", defaults["T_CE_BlackCube"], direction)
-    inputs = [("Cube", cube, "RGB"), ("Bump", bump, "RGBA"), ("BumpN", bump_w, ""), ("VertexN", vertex_n, ""),
+    lightmap = g.texture("Lightmap", white, g.uv(1))
+    inputs = [("Cam", cam, ""), ("Cube", cube, "RGB"), ("Bump", bump, "RGBA"), ("BumpN", bump_w, ""), ("VertexN", vertex_n, ""),
               ("Type", rtype, ""), ("Flags", flags, ""),
+              ("Lightmap", lightmap, "RGBA"), ("ReflectionLit", g.scalar("ReflectionLit", 0.0), ""),
+              ("LightmapGain", g.scalar("LightmapGain", 1.0), ""),
               ("PerpBrightness", g.scalar("PerpBrightness", 0.0), ""),
               ("ParaBrightness", g.scalar("ParaBrightness", 0.0), ""),
               ("PerpTint", g.vector("PerpTint"), ""), ("ParaTint", g.vector("ParaTint"), ""),
@@ -2210,13 +3446,129 @@ def build_glass(defaults, two_sided):
     m, g = glass_material(f"M_CE_GlassDiffuse{side}", unreal.BlendMode.BLEND_TRANSLUCENT, two_sided)
     diffuse = g.texture("Diffuse", white, g.uv(0, "DiffuseScale"))
     detail = g.texture("Detail", grey, g.uv(0, "DetailScale"))
+    self_illum = g.texture("SelfIllum", white, g.uv(0, "SelfIllumScale"))
     lightmap = g.texture("Lightmap", white, g.uv(1))
-    inputs = [("Diffuse", diffuse, "RGBA"), ("Detail", detail, "RGBA"), ("Lightmap", lightmap, "RGBA"),
+    inputs = [("Diffuse", diffuse, "RGBA"), ("Detail", detail, "RGBA"), ("SelfIllum", self_illum, "RGBA"),
+              ("HasSelfIllum", g.scalar("HasSelfIllum", 0.0), ""), ("Lightmap", lightmap, "RGBA"),
               ("HasLightmap", g.scalar("HasLightmap", 0.0), ""),
               ("Exposure", g.scalar("Exposure", 1.0), ""),
+              ("LightmapGain", g.scalar("LightmapGain", 1.0), ""),
               ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), "")] + fog_inputs(g)
     c = g.custom(GLASS_DIFFUSE_CODE, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
                  description="CE glass diffuse")
+    mel.connect_material_property(g.to_screen(g.mask(c, r=True, g=True, b=True)), "",
+                                  unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.connect_material_property(g.mask(c, a=True), "", unreal.MaterialProperty.MP_OPACITY)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
+REACH_GLASS_CODE = r"""
+float4 maps[3] = { M0, M1, M2 };
+float4 cur = saturate(maps[0]);
+int count = min((int)StageCount, 3);
+[unroll] for (int i = 0; i < 2; ++i)
+{
+    if (i + 1 >= count) break;
+    float4 nxt = saturate(maps[i + 1]);
+    float cf = Fn[i], af = AFn[i];
+    float3 c = cf < 0.5 ? cur.rgb : cf < 1.5 ? nxt.rgb : cf < 2.5 ? cur.rgb * nxt.rgb : cf < 3.5 ? 2.0 * cur.rgb * nxt.rgb
+        : cf < 4.5 ? cur.rgb + nxt.rgb : cf < 5.5 ? nxt.rgb + 2.0 * cur.rgb - 1.0 : cf < 6.5 ? cur.rgb + 2.0 * nxt.rgb - 1.0
+        : cf < 7.5 ? nxt.rgb - cur.rgb : cf < 8.5 ? cur.rgb - nxt.rgb : cf < 9.5 ? lerp(cur.rgb, nxt.rgb, cur.a)
+        : cf < 10.5 ? lerp(nxt.rgb, cur.rgb, cur.a) : cf < 11.5 ? lerp(cur.rgb, nxt.rgb, nxt.a) : lerp(nxt.rgb, cur.rgb, nxt.a);
+    float a = af < 0.5 ? cur.a : af < 1.5 ? nxt.a : af < 2.5 ? cur.a * nxt.a : af < 3.5 ? 2.0 * cur.a * nxt.a
+        : af < 4.5 ? cur.a + nxt.a : af < 5.5 ? nxt.a + 2.0 * cur.a - 1.0 : af < 6.5 ? cur.a + 2.0 * nxt.a - 1.0
+        : af < 7.5 ? nxt.a - cur.a : af < 8.5 ? cur.a - nxt.a : af < 9.5 ? lerp(cur.a, nxt.a, cur.a)
+        : af < 10.5 ? lerp(nxt.a, cur.a, cur.a) : af < 11.5 ? lerp(cur.a, nxt.a, nxt.a) : lerp(nxt.a, cur.a, nxt.a);
+    cur = saturate(float4(c, a));
+}
+float3 N = normalize(WorldN);
+float3 E = normalize(Cam);
+float fres = pow(1.0 - saturate(abs(dot(N, E))), max(FresnelPower, 0.25));
+float refl_w = lerp(ReflPerp, ReflPara, fres);
+float3 frame = cur.rgb * Tint.rgb + Cube.rgb * refl_w;
+float alpha = cur.a;
+if (FadeMode > 0.5) alpha = saturate(alpha + refl_w * (1.0 - alpha));
+if (FogDensity > 0.0)
+{
+    float fog = FogDensity * saturate((Depth - FogStart) / max(FogOpaque - FogStart, 1.0));
+    frame = lerp(frame, FogColor.rgb, fog);
+}
+frame = max(frame, 0.0) / max(DisplayGain, 1e-4);
+float3 lo = frame / 12.92;
+float3 hi = pow((frame + 0.055) / 1.055, 2.4);
+return float4(lerp(hi, lo, step(frame, 0.04045)) * Exposure, saturate(alpha));
+"""
+
+
+def build_reach_glass(defaults):
+    """M_CE_ReachGlass: Reach `rmgl` translucent glass with bump refraction,
+    stage tint/detail blending, Fresnel cube reflection, and Exposure."""
+    m = fresh(ROOT, "M_CE_ReachGlass", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    set_blend(m, unreal.BlendMode.BLEND_TRANSLUCENT)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    bump = g.texture("Bump", defaults["T_CE_Flat"], g.uv(0, "BumpScale"))
+    refract = g.scalar("RefractionScale", 0.02)
+    ruv = g.custom(
+        "return UV + (Bump.rg * 2.0 - 1.0) * Scale;",
+        [("UV", uv0, ""), ("Bump", bump, "RGBA"), ("Scale", refract, "")],
+        output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+        description="Reach glass refracted uv",
+    )
+    samples = []
+    for i in range(3):
+        suv = g.custom(
+            "return UV * X.xy + X.zw;",
+            [("UV", ruv, ""), ("X", g.vector4(f"Stage{i}Xform", (1, 1, 0, 0)), "")],
+            output=unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+            description=f"Reach glass stage {i} uv",
+        )
+        samples.append(g.texture(f"Map{i}", defaults["T_CE_White"], suv))
+    has_bump = g.node(unreal.MaterialExpressionConstant, x=-1900, r=1.0)
+    no_mask = g.node(unreal.MaterialExpressionConstant, x=-1900, r=0.0)
+    bump_n = g.custom(
+        NORMAL_CODE,
+        [("Bump", bump, "RGBA"), ("HasBump", has_bump, ""), ("BumpIsSpecMask", no_mask, "")],
+        description="Reach glass bump normal",
+    )
+    bump_w = g.node(
+        unreal.MaterialExpressionTransform,
+        x=-800,
+        transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_TANGENT,
+        transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD,
+    )
+    link(bump_n, "", bump_w, "")
+    cam = g.node(unreal.MaterialExpressionCameraVectorWS)
+    direction = g.custom(
+        "float3 E = Cam * rsqrt(max(dot(Cam, Cam), 1e-8));\n"
+        "float3 N = normalize(BumpN);\n"
+        "float3 R = 2.0 * dot(N, E) * N - E;\n"
+        "return float3(R.x, -R.y, R.z);\n",
+        [("Cam", cam, ""), ("BumpN", bump_w, "")],
+        description="Reach glass reflection vector",
+    )
+    cube = g.cube("ReflectionCube", defaults["T_CE_BlackCube"], direction)
+    inputs = [(f"M{i}", s, "RGBA") for i, s in enumerate(samples)] + [
+        ("Fn", g.vector4("StageColorFunctions", (0, 0, 0, 0)), ""),
+        ("AFn", g.vector4("StageAlphaFunctions", (0, 0, 0, 0)), ""),
+        ("StageCount", g.scalar("StageCount", 1.0), ""),
+        ("Tint", g.vector("Tint", (1.0, 1.0, 1.0, 1.0)), ""),
+        ("FadeMode", g.scalar("FadeMode", 1.0), ""),
+        ("FresnelPower", g.scalar("FresnelPower", 3.0), ""),
+        ("ReflPerp", g.scalar("ReflPerp", 0.25), ""),
+        ("ReflPara", g.scalar("ReflPara", 1.0), ""),
+        ("Cube", cube, "RGBA"),
+        ("WorldN", bump_w, ""),
+        ("Cam", cam, ""),
+        ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+        ("Exposure", g.scalar("Exposure", 1.0), ""),
+    ] + fog_inputs(g)
+    c = g.custom(REACH_GLASS_CODE, inputs, output=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+                 description="Reach glass")
     mel.connect_material_property(g.to_screen(g.mask(c, r=True, g=True, b=True)), "",
                                   unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.connect_material_property(g.mask(c, a=True), "", unreal.MaterialProperty.MP_OPACITY)
@@ -2318,6 +3670,8 @@ if not LIBRARY_ONLY:
     build_environment("M_CE_EnvironmentMaskedTwoSided", True, defaults, two_sided=True)
     # shader_model's two-sided flag on an opaque (not alpha-tested) model.
     build_environment("M_CE_EnvironmentTwoSided", False, defaults, two_sided=True)
+    # Halo 3's terrain shader: four blended materials.
+    build_environment("M_CE_EnvironmentTerrain", False, defaults, terrain=True)
     build_sun_light(defaults)
     build_linear_copy(defaults)
 
@@ -4491,6 +5845,444 @@ def build_prop_overlay(defaults):
     eal.save_loaded_asset(m)
 
 
+# A light volume card (blam-cache h3 stage, `stage_light_volumes`) turned
+# about the volume's axis, its vertex normal, to face the camera: the way to
+# its point on the axis (TEXCOORD_2, TEXCOORD_3.x, Unreal cm) and its offset
+# across (TEXCOORD_3.y), as merge_ce_scene.py writes them. As Halo 3's light
+# volume vertex shader does, the card is lerp(thickness, profile length, s)
+# long, s the sine of the angle between the view and the axis (staged at the
+# profile length; UV0's fraction is the way along it).
+LIGHT_VOLUME_WPO_CODE = r"""
+float3 D = float3(UV2.x, UV2.y, UV3.x);
+float across = UV3.y;
+float3 A = normalize(N);
+float3 V = Cam - (W + D);
+float3 shift = float3(0.0, 0.0, 0.0);
+if (PLen > 0.0)
+{
+    float vl = length(V);
+    float s = vl > 1.0 ? length(cross(V / vl, A)) : 1.0;
+    float along = (frac(UV.y) - 0.001) / 0.998 * 2.0 - 1.0;
+    shift = A * along * 0.5 * (lerp(Thick, PLen, s) - PLen);
+}
+V -= A * dot(V, A);
+float l = length(V);
+if (l < 1.0) return float3(0.0, 0.0, 0.0);
+return D - A * dot(D, A) + cross(A, V / l) * across + shift;
+"""
+
+# Halo 3's light volume alpha by the view: (ratio + s (1 - ratio)) over how
+# many cards overlap along the axis there, min(card length / (s x profile
+# distance), profiles). 1 for a volume staged without its profile length.
+LIGHT_VOLUME_VIEW_CODE = r"""
+if (PLen <= 0.0) return 1.0;
+float3 A = normalize(N);
+float3 V = normalize(P - Cam);
+float s = length(cross(V, A));
+float len = lerp(Thick, PLen, s);
+float overlap = min(len / max(s * Dist, 1e-3), max(Profiles, 1.0));
+return (Ratio + s * (1.0 - Ratio)) / max(overlap, 1e-3);
+"""
+
+# The card's texel of the ramp (V's whole part is the card) and its own
+# place on the glow map (V's fraction).
+LIGHT_VOLUME_UV_CODE = r"""
+float card = floor(UV.y);
+return Ramp > 0.5 ? float2((card + 0.5) / max(Profiles, 1.0), 0.5) : float2(UV.x, UV.y - card);
+"""
+
+# Halo 3's light volume pixel: the glow map's colour times the profile's,
+# added at the map's alpha times the profile's. The ramp holds the light
+# as it is (no sRGB); the glow map is gamma-encoded as every staged bitmap.
+# Halo 3's vertex shader exposes the colour as a glow (`IllumExposure`,
+# Graph.illum_exposure) and the camera does the rest: the light goes out at
+# the loader's light scale (DisplayGain, as the environment master's glow).
+LIGHT_VOLUME_CODE = r"""
+float3 glow = pow(saturate(Glow.rgb), 2.2);
+return glow * Glow.a * Ramp.rgb * Ramp.a * View * Gain * pow(max(DisplayGain, 1e-4), -2.2) * IllumExposure;
+"""
+
+
+def build_light_volume(defaults):
+    """M_CE_LightVolume: a Halo 3 light volume's cards, added to the frame
+    unlit, each turned to face the camera (ce_material_spec.py light_volume)."""
+    m = fresh(ROOT, "M_CE_LightVolume", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    profiles = g.scalar("Profiles", 1.0)
+    uvs = []
+    for ramp in (0.0, 1.0):
+        uvs.append(g.custom(LIGHT_VOLUME_UV_CODE, [
+            ("UV", uv0, ""), ("Profiles", profiles, ""),
+            ("Ramp", g.node(unreal.MaterialExpressionConstant, x=-1900, r=ramp), ""),
+        ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="light volume uv"))
+    glow = g.texture("Base", defaults["T_CE_White"], uvs[0])
+    ramp = g.texture("Ramp", defaults["T_CE_White"], uvs[1])
+    plen, thick = g.scalar("ProfileLength", 0.0), g.scalar("Thickness", 0.0)
+    cam = g.node(unreal.MaterialExpressionCameraPositionWS)
+    normal = g.node(unreal.MaterialExpressionVertexNormalWS)
+    view = g.custom(LIGHT_VOLUME_VIEW_CODE, [
+        ("N", normal, ""), ("P", g.node(unreal.MaterialExpressionWorldPosition), ""), ("Cam", cam, ""),
+        ("PLen", plen, ""), ("Thick", thick, ""), ("Dist", g.scalar("ProfileDistance", 0.0), ""),
+        ("Profiles", profiles, ""), ("Ratio", g.scalar("BrightnessRatio", 1.0), ""),
+    ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="light volume view")
+    c = g.custom(LIGHT_VOLUME_CODE, [("Glow", glow, "RGBA"), ("Ramp", ramp, "RGBA"), ("View", view, ""),
+                                     ("Gain", g.scalar("Gain", 0.31), ""),
+                                     ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+                                     ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0), always_light=True), "")],
+                 description="light volume")
+    mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    wpo = g.custom(LIGHT_VOLUME_WPO_CODE, [
+        ("UV", uv0, ""),
+        ("UV2", g.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=2), ""),
+        ("UV3", g.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=3), ""),
+        ("N", normal, ""),
+        ("W", g.node(unreal.MaterialExpressionWorldPosition,
+                     world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS), ""),
+        ("Cam", cam, ""), ("PLen", plen, ""), ("Thick", thick, ""),
+    ], description="light volume card facing the camera")
+    if not unreal.MjolnirUIBuilderLibrary.connect_world_position_offset(m, wpo, ""):
+        raise RuntimeError("cannot connect World Position Offset on M_CE_LightVolume")
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
+# A Halo 3 particle card (blam-cache h3 stage, `particle_cards`): every
+# corner sits at the emitter, its normal the emitter's direction, UV0 (corner
+# u, corner v + 2 x the card's number). Card k lives `life` seconds (picked
+# by k), staggered by k over the cards, and starts again each cycle with new
+# picks: a speed, a size, a start off the axis within the radius and a
+# heading within the cone. The corner sits in the particle tag's sprite
+# rectangle (Sprite: left, bottom, width, height, in sizes; its x times the
+# aspect), and samples the sprite's frame in the bitmap (Frame). Billboard 2
+# lays the card along its heading (x along it), turned about it to the
+# camera; the rest face the camera.
+PARTICLE_PICKS = r"""
+#define H3H(x) frac(sin((x) * 12.9898 + 78.233) * 43758.5453)
+float k = floor(UV.y * 0.5);
+float life = max(lerp(Life.x, Life.y, H3H(k + 0.13)), 0.01);
+float t = Time / life + k / max(Count, 1.0) + H3H(k + 0.71);
+float cycle = floor(t);
+float age = t - cycle;
+float s = k * 17.0 + cycle * 3.1;
+"""
+
+PARTICLE_WPO_CODE = PARTICLE_PICKS + r"""
+float2 c = Sprite.xy + float2(UV.x, UV.y - 2.0 * k) * Sprite.zw;
+float3 A = normalize(N);
+float3 T = normalize(abs(A.z) < 0.9 ? cross(A, float3(0.0, 0.0, 1.0)) : cross(A, float3(1.0, 0.0, 0.0)));
+float3 B = cross(A, T);
+float cone = lerp(Cone.x, Cone.y, H3H(s + 0.2));
+float az = H3H(s + 0.3) * 6.2831853;
+float3 D = normalize(A * cos(cone) + (T * cos(az) + B * sin(az)) * sin(cone));
+float az2 = H3H(s + 0.5) * 6.2831853;
+float tSec = age * life;
+float3 al = lerp(AccelLo.xyz, AccelHi.xyz, H3H(s + 0.9));
+float3 acc = A * al.x + T * al.y + B * al.z;
+float3 P = W + (T * cos(az2) + B * sin(az2)) * lerp(Radius.x, Radius.y, H3H(s + 0.4))
+         + D * lerp(Speed.x, Speed.y, H3H(s + 0.1)) * tSec
+         + 0.5 * acc * (tSec * tSec / (1.0 + 0.6 * tSec));
+float a3 = age * 3.0;
+float grow = a3 < 1.0 ? lerp(SizeCurve.x, SizeCurve.y, a3)
+           : a3 < 2.0 ? lerp(SizeCurve.y, SizeCurve.z, a3 - 1.0) : lerp(SizeCurve.z, SizeCurve.w, saturate(a3 - 2.0));
+float size = lerp(Size.x, Size.y, H3H(s + 0.6)) * grow;
+float3 V = normalize(Cam - P);
+float3 X, Y;
+if (abs(Billboard - 2.0) < 0.5)
+{
+    X = D;
+    Y = cross(D, V);
+    Y = dot(Y, Y) > 1e-6 ? normalize(Y) : T;
+}
+else
+{
+    X = cross(float3(0.0, 0.0, 1.0), V);
+    X = dot(X, X) > 1e-6 ? normalize(X) : float3(1.0, 0.0, 0.0);
+    Y = cross(V, X);
+}
+return P + (X * c.x * Aspect + Y * c.y) * size - W;
+#undef H3H
+"""
+
+# The card's age (0 at birth, 1 at death) and its alpha pick.
+PARTICLE_AGE_CODE = PARTICLE_PICKS + r"""
+float2 r = float2(age, lerp(AlphaRange.x, AlphaRange.y, H3H(s + 0.8)));
+#undef H3H
+return r;
+"""
+
+# The sprite (gamma-encoded, as every staged bitmap) times its alpha (the
+# alpha map's for a sprite-alpha particle), the ramp's colour and alpha at
+# the card's age (linear), the alpha pick and the particle's own colour and
+# gain, added to the frame. Halo 3's vertex shader exposes an added
+# particle as a glow (`IllumExposure`, Graph.illum_exposure, by `H3Glow`)
+# and the camera does the rest (DisplayGain, as the light volume's).
+PARTICLE_CODE = r"""
+float a = HasAlphaMap > 0.5 ? (CombineAlpha > 0.5 ? Sprite.a * AlphaMap.a : AlphaMap.a) : Sprite.a;
+return pow(saturate(Sprite.rgb), 2.2) * a * Ramp.rgb * Ramp.a * Age.y * Colour.rgb * Gain
+     * pow(max(DisplayGain, 1e-4), -2.2) * IllumExposure;
+"""
+
+PARTICLE_ALPHA_CODE = r"""
+float a = HasAlphaMap > 0.5 ? (CombineAlpha > 0.5 ? Sprite.a * AlphaMap.a : AlphaMap.a) : Sprite.a;
+float ra = saturate(Ramp.a * Age.y * AlphaPeak);
+if (BlackPoint > 0.5)
+    a = saturate((a - (1.0 - ra)) / max(ra, 0.05)) * ra;
+else
+    a = saturate(a * ra);
+float3 rgb = pow(saturate(Sprite.rgb), 2.2) * Ramp.rgb * Colour.rgb * Intensity
+           * pow(max(DisplayGain, 1e-4), -2.2) * IllumExposure;
+return float4(rgb, a);
+"""
+
+
+def build_h3_particle(defaults, name="M_CE_H3Particle", blend=unreal.BlendMode.BLEND_ADDITIVE):
+    """M_CE_H3Particle / M_CE_H3ParticleAlpha: a Halo 3 particle emitter's
+    cards (additive or alpha-blended), moved and turned by age
+    (ce_material_spec.py h3_particle)."""
+    alpha_mode = blend == unreal.BlendMode.BLEND_TRANSLUCENT
+    m = fresh(ROOT, name, unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", blend)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    time = g.node(unreal.MaterialExpressionTime)
+    life, count = g.vector4("Life", (1, 1, 0, 0)), g.scalar("Count", 1.0)
+    age = g.custom(PARTICLE_AGE_CODE, [
+        ("UV", uv0, ""), ("Time", time, ""), ("Life", life, ""), ("Count", count, ""),
+        ("AlphaRange", g.vector4("AlphaRange", (1, 1, 0, 0)), ""),
+    ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="particle age")
+    sprite_uv = g.custom("return saturate(F.xy + float2(UV.x, UV.y - 2.0 * floor(UV.y * 0.5)) * F.zw);",
+                         [("UV", uv0, ""), ("F", g.vector4("Frame", (0, 0, 1, 1)), "")],
+                         output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="particle sprite uv")
+    ramp_uv = g.custom("return float2(Age.x * (31.0 / 32.0) + 0.5 / 32.0, 0.5);", [("Age", age, "")],
+                       output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="particle ramp uv")
+    sprite = g.texture("Base", defaults["T_CE_White"], sprite_uv)
+    alpha_map = g.texture("AlphaMap", defaults["T_CE_White"], sprite_uv)
+    ramp = g.texture("Ramp", defaults["T_CE_White"], ramp_uv)
+    if alpha_mode:
+        c = g.custom(PARTICLE_ALPHA_CODE, [
+            ("Sprite", sprite, "RGBA"), ("AlphaMap", alpha_map, "RGBA"),
+            ("HasAlphaMap", g.scalar("HasAlphaMap", 0.0), ""),
+            ("CombineAlpha", g.scalar("CombineAlpha", 0.0), ""),
+            ("BlackPoint", g.scalar("BlackPoint", 0.0), ""),
+            ("AlphaPeak", g.scalar("AlphaPeak", 1.0), ""),
+            ("Intensity", g.scalar("Intensity", 1.0), ""),
+            ("Ramp", ramp, "RGBA"), ("Age", age, ""), ("Colour", g.vector4("Colour", (1, 1, 1, 1)), ""),
+            ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+            ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0), always_light=True), ""),
+        ], output=unreal.CustomMaterialOutputType.CMOT_FLOAT4, description="alpha particle")
+        mel.connect_material_property(g.to_screen(g.mask(c, r=True, g=True, b=True)), "",
+                                      unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        mel.connect_material_property(g.mask(c, a=True), "", unreal.MaterialProperty.MP_OPACITY)
+    else:
+        c = g.custom(PARTICLE_CODE, [
+            ("Sprite", sprite, "RGBA"), ("AlphaMap", alpha_map, "RGBA"),
+            ("HasAlphaMap", g.scalar("HasAlphaMap", 0.0), ""),
+            ("CombineAlpha", g.scalar("CombineAlpha", 0.0), ""),
+            ("Ramp", ramp, "RGBA"), ("Age", age, ""), ("Colour", g.vector4("Colour", (1, 1, 1, 1)), ""),
+            ("Gain", g.scalar("Gain", 0.31), ""),
+            ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+            ("IllumExposure", g.illum_exposure(g.scalar("H3Glow", 0.0), always_light=True), ""),
+        ], description="particle")
+        mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    wpo = g.custom(PARTICLE_WPO_CODE, [
+        ("UV", uv0, ""), ("Time", time, ""), ("Life", life, ""), ("Count", count, ""),
+        ("N", g.node(unreal.MaterialExpressionVertexNormalWS), ""),
+        ("W", g.node(unreal.MaterialExpressionWorldPosition,
+                     world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS), ""),
+        ("Cam", g.node(unreal.MaterialExpressionCameraPositionWS), ""),
+        ("Speed", g.vector4("Speed", (0, 0, 0, 0)), ""), ("Size", g.vector4("Size", (10, 10, 0, 0)), ""),
+        ("AccelLo", g.vector4("AccelLo", (0, 0, 0, 0)), ""), ("AccelHi", g.vector4("AccelHi", (0, 0, 0, 0)), ""),
+        ("Radius", g.vector4("Radius", (0, 0, 0, 0)), ""), ("Cone", g.vector4("Cone", (0, 0, 0, 0)), ""),
+        ("SizeCurve", g.vector4("SizeCurve", (1, 1, 1, 1)), ""),
+        ("Billboard", g.scalar("Billboard", 0.0), ""), ("Aspect", g.scalar("Aspect", 1.0), ""),
+        ("Sprite", g.vector4("Sprite", (-1, -1, 2, 2)), ""),
+    ], description="particle card")
+    if not unreal.MjolnirUIBuilderLibrary.connect_world_position_offset(m, wpo, ""):
+        raise RuntimeError(f"cannot connect World Position Offset on {name}")
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
+# A Halo 3 plasma map's coordinate: its transform, then its scroll (u, v
+# per second) from there.
+H3_PLASMA_UV_CODE = r"""
+return UV * X.xy + X.zw + S.xy * Time;
+"""
+
+# Halo 3's plasma glow, as MCC's compiled pixel shader draws it: the two
+# noises' difference banded three ways (each band 1 - |a - b| raised to its
+# thinness, the narrower subtracted from the wider), each band in its own
+# colour (linear, its alpha already in), times the mask's alpha and the
+# intensity. A halogram adds its overlay map in its colour after the bands,
+# and its edge fade tints the whole from the edge tint to the centre tint by
+# |N.V|^power. It is added in the frame's linear light, which the masters
+# take to the screen through DisplayGain as the environment master's glow.
+H3_PLASMA_CODE = r"""
+float d = saturate(1.0 - abs(A.r - B.r));
+float medium = pow(d, max(Thin.x, 0.0));
+float sharp = pow(d, max(Thin.y, 0.0));
+float wide = pow(d, max(Thin.z, 0.0));
+float3 glow = ColorSharp * sharp + ColorMedium * (medium - sharp) + ColorWide * (wide - medium);
+glow = max(glow, 0.0) * M.a * Intensity;
+if (OverlayMode > 0.5) glow *= O.rgb * OverlayColor;
+else glow += O.rgb * OverlayColor;
+if (EdgeFade > 0.5)
+    glow *= lerp(FadeEdge, FadeCentre, pow(abs(dot(normalize(VertexN), normalize(Cam))), max(FadePower, 0.0)));
+float3 frame = pow(glow, 1.0 / 2.2);
+""" + SRGB_TO_LINEAR
+
+
+def build_h3_plasma(defaults):
+    """M_CE_H3Plasma: a Halo 3 plasma glow (ce_material_spec.py h3_plasma),
+    added to the frame unlit, two-sided."""
+    m = fresh(ROOT, "M_CE_H3Plasma", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    time = g.node(unreal.MaterialExpressionTime)
+    samples = {}
+    for name, xform, scroll in (("NoiseA", "XformA", "ScrollA"), ("NoiseB", "XformB", "ScrollB"),
+                                ("Mask", "XformM", "ScrollM"), ("Overlay", "XformO", "ScrollO")):
+        uv = g.custom(H3_PLASMA_UV_CODE, [("UV", uv0, ""), ("Time", time, ""),
+                                          ("X", g.vector4(xform, (1.0, 1.0, 0.0, 0.0)), ""),
+                                          ("S", g.vector4(scroll, (0.0, 0.0, 0.0, 0.0)), "")],
+                      output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description=f"H3 plasma {name} uv")
+        samples[name] = g.texture(name, defaults["T_CE_White"], uv)
+    c = g.custom(H3_PLASMA_CODE, [
+        ("A", samples["NoiseA"], "RGBA"), ("B", samples["NoiseB"], "RGBA"), ("M", samples["Mask"], "RGBA"),
+        ("O", samples["Overlay"], "RGBA"),
+        ("OverlayColor", g.vector("OverlayColor", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("OverlayMode", g.scalar("OverlayMode", 0.0), ""),
+        ("EdgeFade", g.scalar("EdgeFade", 0.0), ""),
+        ("FadeCentre", g.vector("FadeCentre", (1.0, 1.0, 1.0, 1.0)), ""),
+        ("FadeEdge", g.vector("FadeEdge", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("FadePower", g.scalar("FadePower", 1.0), ""),
+        ("VertexN", g.node(unreal.MaterialExpressionVertexNormalWS), ""),
+        ("Cam", g.node(unreal.MaterialExpressionCameraVectorWS), ""),
+        ("ColorMedium", g.vector("ColorMedium", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("ColorSharp", g.vector("ColorSharp", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("ColorWide", g.vector("ColorWide", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("Thin", g.vector4("Thinness", (16.0, 32.0, 4.0, 0.0)), ""),
+        ("Intensity", g.scalar("Intensity", 1.0), ""),
+        ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+        ("Exposure", g.scalar("Exposure", 1.0), ""),
+    ], description="H3 plasma")
+    c = g.times(c, g.illum_exposure())
+    mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
+# Halo 3's layered hologram (self-illumination `multilayer_additive`), as
+# MCC's compiled pixel shader draws it: 4 x LayerCount samples of the map,
+# each a step further along the eye (the eye's direction in the surface's
+# own u and v, times the map's scale and the layer depth, u also times the
+# aspect ratio, over the sample count), each weighted `darken` times the
+# one before; their sum over the sample count, raised to the contrast,
+# times the colour (already times the intensity). Seen square on the
+# samples coincide; from any angle a thin line is spread over the steps
+# and the contrast leaves little of it, so the outlines thin out and
+# ghost as the view turns. The warp map shifts the coordinate first. The
+# surface's u and v directions come from the screen derivatives, so the
+# mesh needs no tangents.
+H3_HOLO_CODE = r"""
+float2 uv0 = (UV + Warp.rg * WarpAmount.xy) * X.xy + X.zw + S.xy * Time;
+float2 gx = ddx(UV) * X.xy, gy = ddy(UV) * X.xy;
+float3 dp1 = ddx(P), dp2 = ddy(P);
+float2 du1 = ddx(UV), du2 = ddy(UV);
+float3 Ng = cross(dp1, dp2);
+float3 p2 = cross(dp2, Ng), p1 = cross(Ng, dp1);
+float3 T = p2 * du1.x + p1 * du2.x, B = p2 * du1.y + p1 * du2.y;
+T *= rsqrt(max(dot(T, T), 1e-30));
+B *= rsqrt(max(dot(B, B), 1e-30));
+float3 V = normalize(Cam);
+int n = 4 * (int)clamp(Layer.w + 0.5, 1.0, 4.0);
+float2 shift = float2(dot(T, V) * Shape.x, dot(B, V)) * X.xy * Layer.x / (float)n;
+float3 sum = 0.0;
+float w = 1.0;
+for (int i = 0; i < n; i++)
+{
+    float3 c = Texture2DSampleGrad(Map, MapSampler, uv0 - shift * (float)i, gx, gy).rgb;
+    sum += w * pow(saturate(c), 2.2);
+    w *= Shape.y;
+}
+float3 glow = pow(max(sum / (float)n, 0.0), max(Layer.y, 0.0)) * Colour.rgb;
+if (DetailBlend > 0.5)
+    glow = pow(max(glow, 0.0), 1.15);
+if (HasOverlay > 0.5)
+{
+    float3 ov = pow(saturate(Overlay.rgb), 2.2);
+    int ovMode = (int)clamp(OverlayMode + 0.5, 0.0, 2.0);
+    if (ovMode == 1) glow *= ov;
+    else if (ovMode == 2) glow = glow * ov + ov * 0.5;
+    else glow += ov;
+}
+if (EdgeFade > 0.5)
+    glow *= lerp(FadeEdge, FadeCentre, pow(abs(dot(normalize(VertexN), V)), max(FadePower, 0.0)));
+float3 frame = pow(max(glow, 0.0), 1.0 / 2.2);
+""" + SRGB_TO_LINEAR
+
+
+def build_h3_holo(defaults):
+    """M_CE_H3Holo: a Halo 3 layered hologram (ce_material_spec.py
+    h3_holo), added to the frame unlit, two-sided."""
+    m = fresh(ROOT, "M_CE_H3Holo", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_static_lighting", False)
+    g = Graph(m)
+    uv0 = g.uv(0)
+    warp_uv = g.custom("return UV * X.xy + X.zw;", [("UV", uv0, ""), ("X", g.vector4("XformWarp", (1.0, 1.0, 0.0, 0.0)), "")],
+                       output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 hologram warp uv")
+    warp = g.texture("Warp", defaults["T_CE_White"], warp_uv)
+    ov_uv = g.custom("return UV * X.xy + X.zw + S.xy * Time;",
+                     [("UV", uv0, ""), ("X", g.vector4("H3HoloOverlayXform", (1.0, 1.0, 0.0, 0.0)), ""),
+                      ("S", g.vector4("H3HoloOverlayScroll", (0.0, 0.0, 0.0, 0.0)), ""),
+                      ("Time", g.node(unreal.MaterialExpressionTime), "")],
+                     output=unreal.CustomMaterialOutputType.CMOT_FLOAT2, description="H3 hologram overlay uv")
+    overlay = g.texture("H3HoloOverlay", defaults["T_CE_White"], ov_uv)
+    tex = g.node(unreal.MaterialExpressionTextureObjectParameter, x=-1100, parameter_name="Map",
+                 texture=defaults["T_CE_White"], sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+    c = g.custom(H3_HOLO_CODE, [
+        ("UV", uv0, ""), ("Time", g.node(unreal.MaterialExpressionTime), ""), ("Map", tex, ""),
+        ("Warp", warp, "RGBA"), ("WarpAmount", g.vector4("WarpAmount", (0.0, 0.0, 0.0, 0.0)), ""),
+        ("Overlay", overlay, "RGBA"), ("HasOverlay", g.scalar("HasH3HoloOverlay", 0.0), ""),
+        ("OverlayMode", g.scalar("H3HoloOverlayMode", 0.0), ""),
+        ("DetailBlend", g.scalar("H3HoloDetailBlend", 0.0), ""),
+        ("X", g.vector4("Xform", (1.0, 1.0, 0.0, 0.0)), ""), ("S", g.vector4("Scroll", (0.0, 0.0, 0.0, 0.0)), ""),
+        # depth, contrast, unused, layers of four
+        ("Layer", g.vector4("Layer", (0.0, 1.0, 0.0, 1.0)), ""),
+        # aspect ratio, depth darken
+        ("Shape", g.vector4("Shape", (1.0, 1.0, 0.0, 0.0)), ""),
+        ("Colour", g.vector("Colour", (1.0, 1.0, 1.0, 1.0)), ""),
+        ("EdgeFade", g.scalar("EdgeFade", 0.0), ""),
+        ("FadeCentre", g.vector("FadeCentre", (1.0, 1.0, 1.0, 1.0)), ""),
+        ("FadeEdge", g.vector("FadeEdge", (0.0, 0.0, 0.0, 1.0)), ""),
+        ("FadePower", g.scalar("FadePower", 1.0), ""),
+        ("VertexN", g.node(unreal.MaterialExpressionVertexNormalWS), ""),
+        ("Cam", g.node(unreal.MaterialExpressionCameraVectorWS), ""),
+        ("P", g.node(unreal.MaterialExpressionWorldPosition), ""),
+        ("DisplayGain", g.scalar("DisplayGain", DISPLAY_GAIN), ""),
+        ("Exposure", g.scalar("Exposure", 1.0), ""),
+    ], description="H3 hologram")
+    c = g.times(c, g.illum_exposure())
+    mel.connect_material_property(g.to_screen(c), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+
+
 def build_hidden():
     """M_CE_Hidden: draws nothing, casts nothing. A terrain slot whose CE
     scenery B30's own assets replace (tools/level/scenery_swap.py) points
@@ -4551,9 +6343,16 @@ else:
     build_water(defaults)
     # Sky water replaces the frame rather than adding to it.
     build_water(defaults, "M_CE_WaterSky", unreal.BlendMode.BLEND_OPAQUE)
+    build_h3_water(defaults)
     build_water_background(defaults)
     for two_sided in (False, True):
         build_glass(defaults, two_sided)
     build_flare(defaults)
     build_plasma(defaults)
+    build_light_volume(defaults)
+    build_h3_particle(defaults)
+    build_h3_particle(defaults, "M_CE_H3ParticleAlpha", unreal.BlendMode.BLEND_TRANSLUCENT)
+    build_h3_plasma(defaults)
+    build_h3_holo(defaults)
+    build_reach_glass(defaults)
     unreal.log("MJOLNIR CE materials built")

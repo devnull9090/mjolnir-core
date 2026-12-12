@@ -41,6 +41,7 @@
         "pwr_ai_feasibility.md",
         "pwr_map_0.1.2.md",
         "pwr_map_0.1.3.md",
+        "pwr_map_0.1.5.md",
         "pwr_detail_plan.md",
         "pwr_tactical_map.md",
         "live_map_install.md",
@@ -71,11 +72,12 @@
     {
       "id": "maps",
       "title": "Maps and levels",
-      "blurb": "Converting Halo CE and Halo 2 maps, building new levels, collision, water, custom vehicles, and how maps reach players.",
+      "blurb": "Converting Halo CE, Halo 2 and Halo 3 maps, building new levels, collision, water, custom vehicles, and how maps reach players.",
       "docs": [
         "level_format.md",
         "ce_map_conversion.md",
         "h2_map_conversion.md",
+        "h3_map_conversion.md",
         "map_distribution.md",
         "chunk_numbering.md",
         "ce_custom_content.md",
@@ -88,7 +90,9 @@
         "flux_water.md",
         "custom_ui.md",
         "h2_cache_format.md",
-        "h2_shader_census.md"
+        "h2_shader_census.md",
+        "h3_cache_format.md",
+        "mcc_engine_deltas.md"
       ]
     },
     {
@@ -97,7 +101,28 @@
       "blurb": "How the simulation works, subsystem by subsystem: the tag data that drives it, where its code lives, and how we know. Every claim is labelled traced, measured, seen live or inferred.",
       "docs": [
         "engine_reference.md",
+        "engine_ai_behavior.md",
         "engine_ai_pathfinding.md",
+        "engine_animation.md",
+        "engine_area_damage.md",
+        "engine_audio_effects.md",
+        "engine_camera_director.md",
+        "engine_chud_profiles.md",
+        "engine_collision_devices_cinematics.md",
+        "engine_combat_weapons.md",
+        "engine_forge.md",
+        "engine_haloscript.md",
+        "engine_level_and_tags.md",
+        "engine_megalo.md",
+        "engine_multiplayer.md",
+        "engine_network_drops.md",
+        "engine_physics_vehicles.md",
+        "engine_replication.md",
+        "engine_sim_core.md",
+        "engine_survival_and_ai.md",
+        "engine_theater.md",
+        "engine_ue5_bridge.md",
+        "engine_world_sync.md",
         "engine_research_method.md"
       ]
     },
@@ -143,6 +168,7 @@
   "repoOnly": {
     "credits.md": "maintainer process",
     "forge_pack_validation.md": "evidence log",
+    "full_parity_roadmap.md": "engineering gap inventory and parallel subagent execution plan",
     "h2_lifts_release.md": "release log",
     "host_game_settings.md": "plan; cites sources we keep out of the site",
     "lua_native_audit.md": "internal audit",

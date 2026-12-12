@@ -308,7 +308,34 @@ units and axes, so every later step reads them unchanged:
   haze below the map, the water of Dune, Needle and Zanzibar) goes to
   `fog.json` as `ce_fog.py` writes a CE map's, so the masters fog what lies
   below the plane by its depth under it and its distance, as CE's planar
-  fog does. Halo 2 draws planar fog per surface only (every opaque
+  fog does. The fog belongs to the clusters the BSP puts in it, not to
+  everything under the plane: each cluster's planar fog designator (byte
+  0x70 of the cluster block, 0xFF for none, else the plane's index in its
+  low seven bits; what its high bit, set on most, means is not known) names
+  the plane it is in. Headlong's plane is its harbour's water surface
+  (olive, 90% at most, opaque a world unit away), and only the harbour, 1
+  of its 65 clusters, is in it; drawn under the whole plane, it filled dry
+  rooms elsewhere whose floors sit a world unit below the water's height
+  (the room of fusion coils 159 and 160, cluster 39) with that murk, and
+  from inside them it fogged their walls above the plane too (the eye under
+  the plane). Ascension puts every cluster in its cloud deck, Lockout only
+  the space below the map, Waterworks two clusters under its plane at z
+  -9.58 (2 of 56, from z -9.2 down to -113),
+  Zanzibar, Needle and Dune their water. The staging writes the clusters in
+  the fog into `fog.json` with each collision BSP leaf's cluster (sbsp
+  0x2C, 8 bytes each), and `split_planar_fog.py` moves every triangle of a
+  cluster outside the fog onto a `<shader>__nofog__lm<k>` copy of its material
+  without the planar fog: its cluster is the leaf the collision BSP finds
+  just in front of it (Headlong: 42,623 of 42,717 triangles out, the
+  harbour's 94 kept), and a breakable prop type standing only outside the
+  fog takes those copies too. A face no leaf claims keeps the fog only
+  inside a fog cluster's box. Checked in game on Headlong (PC 1,
+  2026-12-01): the coil room is clear, and from under the harbour's water
+  the harbour is still fogged; the lightmap bake took the same
+  triangles onto the same pages as without the split, on Headlong and
+  Waterworks. CE maps keep their fog under the whole plane
+  (docs/ce_map_conversion.md): they were matched to MCC that way. Halo 2
+  draws planar fog per surface only (every opaque
   template's `fog_planar` pass; no fog-plane mesh, no full-screen pass), so
   that is all there is to it. The cloud sea MCC shows under Ascension's
   island, wisps drifting through it, is not fog: it is a transparent cloud
@@ -343,10 +370,11 @@ units and axes, so every later step reads them unchanged:
   world's +Z, the axis in
   Unreal's axes beside it (`.motion.json`); the level's decor entry carries
   them as `motion`, and MJOLNIRLevelLoader turns the actor about the pivot.
-  Every other machine's motion (doors, lifts, Triplicate's train, Backwash's
-  monitor) is left out as before, listed in staging's notes: still, a
-  closed gate or a parked train would block a way Halo 2 opens. A lift's
-  push does not need its motion; see the next item.
+  A machine that opens or runs in several parts (doors, Triplicate's train)
+  becomes machines of the simulation's own (see "A door" under "Props that
+  move and break" below). One whose motion does not decode (Backwash's
+  monitor) is left out, listed in staging's notes. A lift's push does not
+  need its motion; see the next item.
 - **Lifts, jump pads and vents.** Halo 2 pushes through physics model
   phantoms (`crate::h2::phantom`): shapes nothing collides with, each with a
   phantom type (accelerations and top speeds along a render model marker's
@@ -388,11 +416,27 @@ units and axes, so every later step reads them unchanged:
     uncompressed copy and object-space frames the resource carries;
   - a collision model holding the part's own Halo 2 collision BSP, which
     staging writes as `collision/<part>.bsp.json` and `mjolnir level
-    machine-collision` packs with its Havok MOPP. Bipeds meet a machine's
-    collision model, not its physics model's shapes: a player dropped on an
-    arm built of physics boxes alone fell through it;
-  - a physics model of boxes over the part's triangles, for what moves
-    through Havok (the elevator's lift phantom goes with it);
+    machine-collision` packs with its Havok MOPP. The simulation's own
+    line tests use it (what projectiles hit);
+  - a physics model of boxes lying in the part's own collision faces
+    (`h2_machines.slabs`): what players and vehicles stand on and bump
+    into. A machine with a collision model and no physics model let a
+    player walk straight through it, and where the physics model left a
+    hole a player fell through though the collision model was whole
+    (Containment's gate ramp, #496). Each face that is a rectangle is one
+    box whose top is the face, turned with it (the convex transform's
+    rotation i, j and k are the box's own axes) and reaching up to 0.25 wu
+    in behind it, less where the part is thinner; any other face is bands
+    inside its outline (half as high on a face players stand on), so no box
+    stands proud of the part, and the notches the bands leave along a
+    face's slanting edges hold no disc of radius over 0.12 wu on a
+    walkable face or 0.16 wu elsewhere, on every Halo 2 door and gear
+    converted so far (a Spartan's capsule radius is 0.175 wu). A part needing more
+    than 400 boxes keeps the grid (Zanzibar's big wheel). A grid of
+    axis-aligned boxes over the triangles, which this replaced, stood up to
+    a cell above every slope: a ramp was a stair of 0.25 wu (76 cm) risers
+    that players could not walk up and wheels bumped down. The elevator's
+    lift phantom goes with it;
   - a model, and a gear machine whose "position transition time" is the
     rate 1 / period (the engine reads it as a rate: 40 ran the antennas 40
     times a second, aliased into a seven-second wobble). The engine shows a
@@ -433,7 +477,100 @@ units and axes, so every later step reads them unchanged:
   healthy orange with the object's `health` function; read as a picture
   its green channel drew the coils green. A prop's `overlay` stencil (the
   crates' MKT1 EMERGENCY FOOD) is drawn as masked paint on the prop: the
-  level's darkening copy loses text that brightens. A door (machine type 1:
+  level's darkening copy loses text that brightens.
+
+  **A fresh conversion makes the props players can destroy** (#497,
+  `tools/level/h2_breakable_props.py`, run by convert_ce_map.sh when it
+  cooks). A prop is one when its tags say Halo 2 moves it and kills it: a
+  crate with one rigid body, no constraints, vitality, and an instant
+  response with flags & 0x81 and an effect. No map is named; on the 25
+  multiplayer maps that is 12 maps (10 of them plain conversions, see
+  below), from Lockout's 14 power modules to
+  Waterworks' 39 fusion coils. Each placement leaves the static collision
+  (merge_ce_collision.py `--extra` skip_entries) and the merged meshes
+  (remove_placed_props.py, after the material spec has its slots), its type's
+  mesh is built into the map's mesh container in the prop's own space, its
+  crate tags go into the conversion's `machines` folder as
+  `pakchunk986-MJOLNIRMACH-<CODE>-PROP-<leaf>-<P|H|C>` (so the install and
+  `mjolnir map pack` carry them as they carry the machines), and
+  gen_ce_level.py `--physics-props` places a crate at each prop and writes the
+  level's `dress`. A death with a damage effect (the fusion coil's
+  explosion) blows up as Zanzibar's coils do; a death without one (District
+  and Turf's pallets, Ivory Tower's benches, Headlong's barrel) breaks:
+  destroyed, with no blast (physics_prop_tags.py `--die`). A crate Halo 2
+  moves but never kills (District's 100-odd packing crates, Beaver Creek's
+  rocks) stays static, as before.
+
+  This is the plain conversion's. Two of the 12 maps ship as remasters
+  through `upgrade_ce_map.py`, which does not take a conversion's breakable
+  props over: Zanzibar keeps its hand-made `physics_props` (every crate
+  Halo 2 moves) on an older conversion, and Containment's expelled cores stay
+  static. The upgrade stops on a conversion whose `props/plan.json` lists
+  types (`breakable_props_guard`): it re-merges the collision with its own
+  skip list and builds its own level, so the props would stand invisible
+  and solid with no crate.
+
+  The crate's origin is the prop's foot, whatever the model's: a power
+  module's origin is its middle, so its crate stands 0.41 wu lower than the
+  placement and the loader draws the module that much above it (`dress`
+  `pos`). What bullets hit is still crate_space_a's collision model, 0.72 wu
+  up from the crate's origin and wider than a coil or a module: from the
+  foot it covers most of a module (from the middle it covered the top half
+  and the air above), but a shot just over a module's top or beside it can
+  miss or hit it. Lockout, checked on PC 1 (2026-12-01): 14 crates of 30
+  vitality rest where Halo 2 puts the modules; each is dressed as the module
+  once the player can see it (the game culls the others), knocked over it
+  stays drawn, and no copy is left in the static mesh or collision. A burst
+  from the SMG kills one; it burns and stays charred. Its blast hurt nothing,
+  but neither did frags at the player's feet on Lockout, Ivory Tower and
+  Tombstone (two throws at one spawn each with the grenade count read
+  before and after, one more throw at another spawn; Lockout on its hub
+  release and on this build), while Midship, Turf and Zanzibar took the
+  grenade's damage. The cause was not the props: an explosion considers only
+  the first 64 objects whose bounding spheres reach it, and our multiplayer
+  markers (spawn points, teleporters, flag stands, health pack spots) carried
+  a 30 wu sphere each, so where 64 or more stood in reach they filled the list
+  (#526). The runtime's markers are 0.25 wu since #529, which needs no map
+  rebuilt.
+
+  Midship, converted with this and checked on PC 1 (2026-12-01): its 5
+  batteries (vitality 50; a battery's origin is its foot, so its crate stands
+  on the placement) rest where Halo 2 puts them, and the two looked at are
+  drawn as batteries. Plasma rifle bursts from a player start 1.8 wu away
+  took one battery to 58%, then 16%, then killed it. Its blast killed the
+  battery 1.1 wu behind it (from 100% to -400% of 50 in the one sample, after
+  two bursts that left it whole) and the player (shield and health to 0).
+  The two were thrown 1.6 and 1.8 wu and lie charred, and no copy is left
+  where they stood. Halo 2's battery response lists a threshold of 0.25 and a delay
+  of 5 s, which this does not read: ours blows the moment the crate dies.
+
+  The other eight plain maps with such props, converted with this and
+  checked on PC 1 (2026-12-01; Slayer solo, every crate compared with its
+  placement, one prop shot from the nearest player start or pickup):
+  Colossus's 6 crates and District's 4 rest on their placements, and most
+  others within 0.03 wu. A few settle 0.13-0.17 wu: Ivory Tower's benches,
+  Turf's two pallets, two coils each on Headlong and Waterworks, one on
+  Tombstone, and Foundation's coil 71 onto its stack. Some leave their spot
+  within 3 s of the start and stay where they land (the same 25 s later).
+  On Foundation it is coil 66, 1.47 wu away; Halo 2 places it 0.22 wu above
+  the floor, beside rubble. On Waterworks it is five of the 39: one falls
+  2 wu off a ledge and lands 2.4 wu from its spot, the others 0.44-1.62 wu.
+  Why is not known.
+  Benches and pallets break and vanish: Ivory Tower's bench 78 in one
+  burst, District's pallet 207 in four, Turf's pallet 92 in three. Fusion
+  coils die in one burst and lie charred. On Waterworks a coil's blast set
+  off its neighbour 0.6 wu away, threw both, and took the player 3 wu away
+  to shield 0 and health 63%. On Foundation, Headlong and Tombstone the
+  blast hurt nothing, and frags at the player's feet did nothing on
+  Foundation, Headlong and Colossus either: explosions were dead on Lockout,
+  Ivory Tower, Tombstone, Foundation, Headlong and Colossus, for the marker
+  reason above (#526). With #529's markers installed, a coil on Foundation
+  set off its neighbour and a frag at the player's feet hurt.
+  Colossus's six full gas containers stand in two stacks of three at one
+  point each (three empty ones share the points), above the ceiling and out
+  of reach.
+
+  A door (machine type 1:
   Zanzibar's house gate) opens from its control (the keypad, staged as a
   `ctrl` placement; the two share position group 0). `crate::h2::door`
   reads its render model's nodes (0x48, 0x60 each: parent 0x04, default
@@ -453,7 +590,7 @@ units and axes, so every later step reads them unchanged:
   node exactly, turning and sliding at once (`h2_machines.pose_resource`:
   codec 3 with the root's rotation and translation both animated, so a
   ramp swinging about its hinge is one machine); its collision is the
-  node's own BSP, its physics boxes cover the BSP's triangles. Each machine
+  node's own BSP, its physics boxes lie in the BSP's faces. Each machine
   stands on a grid about the door's origin, 0.05 wu (15 cm) apart, every
   machine of a map on a cell of its own.
 

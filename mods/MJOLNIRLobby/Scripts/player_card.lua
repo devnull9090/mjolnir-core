@@ -63,6 +63,20 @@ local function humanWeapon(raw)
     return string.upper((snake:gsub("_", " ")))
 end
 
+M.TEAM_NUMBERS = { Red = 0, Blue = 1 }
+
+--- What the card offers about teams (#516): "join" on your own card, "move"
+--- on the host's card for another player, nil outside a team game's lobby
+--- (`group`, the player's team there: "Red" or "Blue", else nil). The
+--- second value is the other team, the one the button goes to.
+function M.teamAction(player, isHost, group)
+    local other = group == "Red" and "Blue" or (group == "Blue" and "Red") or nil
+    if not other then return nil, nil end
+    if player.isLocal then return "join", other end
+    if isHost then return "move", other end
+    return nil, nil
+end
+
 function M.profileUrl(player)
     if type(player) ~= "table" then return "https://mjolnircore.com/leaderboards" end
     if type(player.userId) == "string" and player.userId ~= "" then
@@ -161,6 +175,16 @@ function M.new(deps)
         return valid(s) and (not deps.alive or deps.alive(s))
     end
 
+    --- Whether the mouse is over the card's CLOSE button: its click and the
+    --- backdrop's send the same event. A keyboard press reads false, so it
+    --- closes, as it always did.
+    local function closeHovered()
+        local s = lobby()
+        if not valid(s) then return false end
+        local ok, over = pcall(function() return s.PlayerCardClose:IsHovered() end)
+        return ok and over == true
+    end
+
     local function groupLabel(group)
         if group == "Red" then return "RED TEAM"
         elseif group == "Blue" then return "BLUE TEAM"
@@ -254,12 +278,25 @@ function M.new(deps)
             end
         end
 
-        local canReport = (not p.isLocal) and (type(p.userId) == "string" and p.userId ~= "")
-        setShown(s.PlayerCardReport, not p.isLocal)
-        pcall(function() s.PlayerCardReport:SetIsEnabled(canReport) end)
-        setText(s.PlayerCardReportLabel, reported[p.userId or ""] and "REPORTED" or "REPORT PLAYER")
-
         local isHost = deps.isHost and deps.isHost() or false
+        -- A team game's lobby (#516): on your own card the REPORT slot (never
+        -- shown there) switches your team; on the host's card for another
+        -- player CLOSE moves them, and a click outside the card still closes
+        -- it.
+        active.teamAction, active.otherTeam = M.teamAction(p, isHost, deps.teamOf and deps.teamOf(p.name))
+        if active.teamAction == "join" then
+            setShown(s.PlayerCardReport, true)
+            pcall(function() s.PlayerCardReport:SetIsEnabled(true) end)
+            setText(s.PlayerCardReportLabel, "JOIN " .. string.upper(active.otherTeam) .. " TEAM")
+        else
+            local canReport = (not p.isLocal) and (type(p.userId) == "string" and p.userId ~= "")
+            setShown(s.PlayerCardReport, not p.isLocal)
+            pcall(function() s.PlayerCardReport:SetIsEnabled(canReport) end)
+            setText(s.PlayerCardReportLabel, reported[p.userId or ""] and "REPORTED" or "REPORT PLAYER")
+        end
+        setText(s.PlayerCardCloseLabel,
+            active.teamAction == "move" and ("MOVE TO " .. string.upper(active.otherTeam)) or "CLOSE")
+
         local canModerate = isHost and not p.isLocal
         setShown(s.PlayerCardHostActions, canModerate)
         if canModerate then
@@ -459,7 +496,25 @@ function M.new(deps)
         end
 
         if event == "pcard_close" then
+            -- The backdrop sends this too: only a click on the button itself
+            -- (the mouse is over it) moves the player.
+            if active and active.teamAction == "move" and closeHovered() then
+                local p, team = active.player, M.TEAM_NUMBERS[active.otherTeam]
+                local ok = deps.moveTeam and deps.moveTeam(p.name, team) or false
+                log(string.format("lobby card: %s %s to %s", ok and "moved" or "could not move", tostring(p.name),
+                    tostring(active.otherTeam)))
+            end
             self.close()
+            return true
+        elseif event == "pcard_report" and active and active.teamAction == "join" then
+            local team = M.TEAM_NUMBERS[active.otherTeam]
+            local ok = deps.joinTeam and deps.joinTeam(team) or false
+            active.status = ok and ("JOINING " .. string.upper(active.otherTeam) .. " TEAM") or "COULD NOT CHANGE TEAM."
+            drawCard()
+            if ok and deps.delay then
+                local ref = active
+                deps.delay(600, function() if active == ref then self.close() end end)
+            end
             return true
         elseif event == "pcard_profile" and active then
             local url = M.profileUrl(active.player)

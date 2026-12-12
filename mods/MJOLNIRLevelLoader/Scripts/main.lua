@@ -422,10 +422,27 @@ local function resetState()
     Current.water = nil
     Current.weatherHidden = nil
     Current.weatherAt = nil
+    Current.cluster = nil
+    Current.clusterBsp = nil
+    Current.clusterWeather = nil
+    Current.clusterHasWeatherMap = nil
+    Current.clusterWeatherMasked = nil
+    if Current.reverbActive then
+        pcall(function()
+            local gs = findObject("/Script/Engine.Default__GameplayStatics")
+            local w = getWorld()
+            if gs and w then gs:DeactivateReverbEffect(w, FName("MJOLNIR_ClusterReverb")) end
+        end)
+        Current.reverbActive = nil
+    end
+    Current.reverbEffect = nil
+    Current.reverbPool = nil
+    Current.reverbSlot = nil
     Current.world = nil
     Current.skyRecapture = nil
     Current.fluxPending = nil
     Current.fluxRuntime = nil
+    Current.niagaraHandles = nil
     -- The console variables a level changed (the sun's shadows,
     -- spawnEnvironment) back as the game had them.
     if Current.cvars then
@@ -439,15 +456,61 @@ local function resetState()
     end
     -- The game's own flashlight back (flashlight.lua): a level raised it to its light scale.
     if Current.restoreFlashlight then Current.restoreFlashlight() end
+    if Current.resetLandscape then Current.resetLandscape() end
     -- The flags and Spartans of the last world (teams.lua).
+    if Teams and Teams.ZoneSets then
+        if Teams.ZoneSets.cleanup then pcall(Teams.ZoneSets.cleanup) end
+        Teams.ZoneSets._initLevel = nil
+        Teams.ZoneSets._lastShared = nil
+    end
+    if Teams and Teams.ScenarioScripts and Teams.ScenarioScripts.reset then
+        pcall(Teams.ScenarioScripts.reset)
+    end
+    if Teams and Teams.AiEncounters and Teams.AiEncounters.reset then
+        pcall(Teams.AiEncounters.reset)
+    end
+    if Teams and Teams.Triggers then
+        Teams.Triggers._lastShared = nil
+        if Teams.Triggers.reset then pcall(Teams.Triggers.reset) end
+    end
+    if Teams and Teams.Bipeds and Teams.Bipeds.prune then pcall(Teams.Bipeds.prune) end
+    if Teams and Teams.Spatial and Teams.Spatial.clear then pcall(Teams.Spatial.clear) end
     Teams.reset()
 end
+
+local Effects
 
 local function clearActors()
     -- Reloads keep the world but replace its actors. Invalidate any pending
     -- capture before destroying them, and allow the replacement sky to capture.
     Current.skyRecapture = nil
     Current.fluxRuntime = nil
+    if Current.niagaraHandles then
+        if Effects and Effects.NiagaraFx and Effects.NiagaraFx.cleanup then
+            pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
+        end
+        Current.niagaraHandles = nil
+    end
+    if Teams and Teams.ZoneSets then
+        if Teams.ZoneSets.cleanup then pcall(Teams.ZoneSets.cleanup) end
+        Teams.ZoneSets._initLevel = nil
+        Teams.ZoneSets._lastShared = nil
+    end
+    if Teams and Teams.Cinematics and Teams.Cinematics.stop then
+        pcall(Teams.Cinematics.stop)
+    end
+    if Teams and Teams.ScenarioScripts and Teams.ScenarioScripts.reset then
+        pcall(Teams.ScenarioScripts.reset)
+    end
+    if Teams and Teams.AiEncounters and Teams.AiEncounters.reset then
+        pcall(Teams.AiEncounters.reset)
+    end
+    if Teams and Teams.Triggers then
+        Teams.Triggers._lastShared = nil
+        if Teams.Triggers.reset then pcall(Teams.Triggers.reset) end
+    end
+    if Teams and Teams.Bipeds and Teams.Bipeds.prune then pcall(Teams.Bipeds.prune) end
+    if Teams and Teams.Spatial and Teams.Spatial.clear then pcall(Teams.Spatial.clear) end
     -- A dressing under way stops at its next step; a cleared world counts
     -- as dressed, so the watcher does not dress it again.
     Current.dressGen = Current.dressGen + 1
@@ -466,9 +529,26 @@ local function clearActors()
     end
     Current.actors = {}
     Current.broken = nil
+    Current.cluster = nil
+    Current.clusterBsp = nil
+    Current.clusterWeather = nil
+    Current.clusterHasWeatherMap = nil
+    Current.clusterWeatherMasked = nil
+    if Current.reverbActive then
+        pcall(function()
+            local gs = findObject("/Script/Engine.Default__GameplayStatics")
+            local w = getWorld()
+            if gs and w then gs:DeactivateReverbEffect(w, FName("MJOLNIR_ClusterReverb")) end
+        end)
+        Current.reverbActive = nil
+    end
+    Current.reverbEffect = nil
+    Current.reverbPool = nil
+    Current.reverbSlot = nil
     Current.sunMids = {}
     Current.scalarMids = {}
     Current.sharedMids = {}
+    if Current.resetLandscape then Current.resetLandscape() end
     Current.movingSounds = {}
     Current.turning = {}
     Current.claimed = {}
@@ -895,7 +975,10 @@ local LightScale = { value = nil } -- `mjolnir_light_scale`, until the game clos
 
 local function lightScale()
     local env = Current.level and Current.level.environment
-    if type(env) ~= "table" or type(env.post) ~= "table" or not env.post.manual_exposure then return 1.0 end
+    if type(env) ~= "table" or type(env.post) ~= "table" then return 1.0 end
+    -- A level whose exposure adapts between bounds (post.auto_exposure)
+    -- has the scale in those bounds and in its materials already.
+    if not env.post.manual_exposure and type(env.post.auto_exposure) ~= "table" then return 1.0 end
     local k = LightScale.value or env.light_scale or DEFAULT_LIGHT_SCALE
     return (type(k) == "number" and k > 0) and k or 1.0
 end
@@ -973,6 +1056,25 @@ local function runtimeMaterial(world, spec, name, target)
     -- runtime pack from before it: still cards, drawn unturned.
     if not parent and spec.parent == "/Game/MJOLNIR/H2/M_H2_Billboard.M_H2_Billboard" then
         parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_EnvironmentMaskedTwoSided.M_CE_EnvironmentMaskedTwoSided")
+    end
+    -- Halo 3's light volumes (M_CE_LightVolume) on a runtime pack from
+    -- before it: hidden, not the donor's material on cards that never turn.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_LightVolume.M_CE_LightVolume" then
+        parent = resolveMesh(TRIAL_MASTERS .. "M_CE_Hidden.M_CE_Hidden")
+    end
+    -- Halo 3's plasma glow (M_CE_H3Plasma) likewise: its chicago maps, which
+    -- the spec keeps beside it, on the additive master.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Plasma.M_CE_H3Plasma" then
+        parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided")
+    end
+    -- Halo 3's layered hologram (M_CE_H3Holo) the same way: its baked map.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Holo.M_CE_H3Holo" then
+        parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAddTwoSided.M_CE_TransparentAddTwoSided")
+    end
+    -- Reach's rmgl glass (M_CE_ReachGlass) on a runtime pack from before it:
+    -- its alpha-blended diffuse/detail/mask maps on the two-sided translucent master.
+    if not parent and spec.parent == "/Game/MJOLNIR/CE/M_CE_ReachGlass.M_CE_ReachGlass" then
+        parent = resolveMesh("/Game/MJOLNIR/CE/M_CE_TransparentAlphaTwoSided.M_CE_TransparentAlphaTwoSided")
     end
     local mid = target
     if not mid then
@@ -1059,11 +1161,14 @@ local function runtimeMaterial(world, spec, name, target)
             end
         end
     end
+    local skyExplicit = type(spec.scalars) == "table" and spec.scalars.ShadowStrength ~= nil
     if TerrainLights.on then
         mid:SetScalarParameterValue(FName("DynamicAlbedo"), TerrainLights.albedo)
         mid:SetScalarParameterValue(FName("SunVisBake"), TerrainLights.proxy and 1.0 or 0.0)
         if TerrainLights.margin then mid:SetScalarParameterValue(FName("BakeMargin"), TerrainLights.margin) end
-        mid:SetScalarParameterValue(FName("UnrealLit"), TerrainLights.unreal and 1.0 or 0.0)
+        if not (skyExplicit and tonumber(spec.scalars.ShadowStrength) == 0) then
+            mid:SetScalarParameterValue(FName("UnrealLit"), TerrainLights.unreal and 1.0 or 0.0)
+        end
         for param, v in pairs(TerrainLights.params or {}) do mid:SetScalarParameterValue(FName(param), v) end
     end
     for _, param in ipairs(missing) do
@@ -1125,8 +1230,12 @@ local function runtimeMaterial(world, spec, name, target)
         -- divides the camera's exposure out of its colour before it works
         -- the share out, so the scene's light scale goes in as well.
         mid:SetScalarParameterValue(FName("SunIlluminance"), sunIlluminance(sun))
-        Current.sunMids[#Current.sunMids + 1] = mid
-        mid:SetScalarParameterValue(FName("ShadowStrength"), sun.shadow_strength or 0.9)
+        if type(spec.scalars) == "table" and spec.scalars.ShadowStrength ~= nil then
+            mid:SetScalarParameterValue(FName("ShadowStrength"), spec.scalars.ShadowStrength)
+        else
+            Current.sunMids[#Current.sunMids + 1] = mid
+            mid:SetScalarParameterValue(FName("ShadowStrength"), sun.shadow_strength or 0.9)
+        end
         local levels = lightmapSun()
         if levels then
             mid:SetVectorParameterValue(FName("LightmapSun"), { R = levels[1], G = levels[2], B = 0, A = 0 })
@@ -1867,7 +1976,15 @@ local function spawnEnvironment(world)
     place("__sky", "/Script/Engine.SkyLight", nil, function(actor)
         local c = actor.LightComponent
         c.Mobility = MOBILITY_MOVABLE
-        c.bRealTimeCapture = true
+        -- `skylight.realtime: false`: the sky light is one capture of the
+        -- scene (asked for once the level is dressed, with
+        -- `recapture_after_load`), not the real-time capture, which takes
+        -- in only the atmosphere, clouds and height fog. A level whose sky
+        -- is a mesh drawing its own light (a Halo 3 map's dome) has no
+        -- light in the real-time one but its haze (Guardian's rifle mint
+        -- green, Valhalla's white, 2026-12-05). With
+        -- `physical` the capture lights at the strength the sky draws.
+        c.bRealTimeCapture = skylight.realtime ~= false
         -- A physical atmosphere already captures the scaled sun radiance.
         -- Multiplying its capture by k again washes native foliage white.
         c:SetIntensity((skylight.intensity or 3.0) * (skylight.physical and 1 or k))
@@ -1883,6 +2000,41 @@ local function spawnEnvironment(world)
                 c.LowerHemisphereColor = { R = skylight.lower[1], G = skylight.lower[2], B = skylight.lower[3], A = 1.0 }
                 c.bLowerHemisphereIsBlack = false
             end)
+        end
+        -- `skylight.cubemap` (`texture`, `intensity`, `color`, `below`): the
+        -- sky light is that cube and no capture at all, at that strength
+        -- and colour as they stand, its lower half the one colour `below`
+        -- (a share of the upper's). A Halo 3 map names the masters' white
+        -- cube and colours it from its lightmap's probes: the light the
+        -- level's surfaces were baked under is then what a weapon in hand,
+        -- a player and a vehicle stand in, where a capture gave them the
+        -- haze and the sky's mesh (Guardian's rifle mint green) or, at the
+        -- strength the sky draws, next to nothing under a canopy. The
+        -- level's own surfaces take none of it (their materials' ambient
+        -- occlusion is 0). Without the cube (an older runtime pack) the
+        -- sky light stays what the keys beside `cubemap` make it.
+        local cubemap = type(skylight.cubemap) == "table" and skylight.cubemap
+        if cubemap and type(cubemap.texture) == "string" then
+            local cube = resolveMesh(cubemap.texture)
+            if cube then
+                c.bRealTimeCapture = false
+                pcall(function()
+                    c.SourceType = 1 -- SLS_SpecifiedCubemap
+                    c:SetCubemap(cube)
+                end)
+                c:SetIntensity(tonumber(cubemap.intensity) or 1.0)
+                local tint = type(cubemap.color) == "table" and cubemap.color or { 1.0, 1.0, 1.0 }
+                c:SetLightColor({ R = tint[1], G = tint[2], B = tint[3], A = 1.0 })
+                local below = cubemap.below
+                if type(below) == "table" then
+                    pcall(function()
+                        c.LowerHemisphereColor = { R = below[1], G = below[2], B = below[3], A = 1.0 }
+                        c.bLowerHemisphereIsBlack = true
+                    end)
+                end
+            else
+                Log("skylight cubemap not found (runtime pack too old?): " .. cubemap.texture)
+            end
         end
         c:RecaptureSky()
     end)
@@ -1957,11 +2109,19 @@ local function spawnEnvironment(world)
                 end)
             end
             -- `haze.sun` {r, g, b, exponent, start cm}: the haze glows
-            -- towards the sun (directional inscattering).
+            -- towards the sun (directional inscattering). Unreal multiplies
+            -- that colour by the sun light's intensity; `haze.sun_relative`
+            -- (Halo 3's, gen_ce_level.h3_haze) gives it in the fog colour's
+            -- own units, so the intensity is divided back out. Left in, it
+            -- drew Guardian's sky white 60 degrees off the sun (2026-12-03).
             if type(haze.sun) == "table" then
                 local sc = haze.sun
+                local per = 1.0
+                if haze.sun_relative then
+                    per = 1.0 / math.max((sun.intensity or 8.0) * k, 1e-3)
+                end
                 pcall(function()
-                    c:SetDirectionalInscatteringColor({ R = (sc[1] or 1) * k, G = (sc[2] or 1) * k, B = (sc[3] or 1) * k, A = 1.0 })
+                    c:SetDirectionalInscatteringColor({ R = (sc[1] or 1) * k * per, G = (sc[2] or 1) * k * per, B = (sc[3] or 1) * k * per, A = 1.0 })
                     c:SetDirectionalInscatteringExponent(sc[4] or 8.0)
                     c:SetDirectionalInscatteringStartDistance(sc[5] or 3000.0)
                 end)
@@ -2004,6 +2164,10 @@ local function spawnEnvironment(world)
             set("expand_gamut", "ExpandGamut", post.expand_gamut)
             set("blue_correction", "BlueCorrection", post.blue_correction)
             set("bloom", "BloomIntensity", post.bloom)
+            -- Only what passes it blooms (Halo 3 maps: its display's knee in
+            -- the exposed frame); left at -1, the whole frame does.
+            set("bloom_threshold", "BloomThreshold", post.bloom_threshold)
+            pcall(function() set("bloom_size_scale", "BloomSizeScale", post.bloom_size_scale) end)
             set("vignette", "VignetteIntensity", post.vignette)
             -- Rougher surfaces reflect from the radiance cache, not traced
             -- rays (docs/level_format.md); a level of glossy metal saves ms.
@@ -2018,8 +2182,34 @@ local function spawnEnvironment(world)
             end
             -- Down by the light scale (lightScale), in stops.
             set("exposure_bias", "AutoExposureBias", (post.exposure_bias or 0.0) - math.log(k, 2))
+            -- Unreal's own auto exposure between two brightness bounds
+            -- (Halo 3 maps: the camera FX tag's exposure range,
+            -- gen_ce_level.h3_exposure). Set once; the engine adapts. The
+            -- bounds already hold the level's light scale.
+            local auto = post.auto_exposure
+            if type(auto) == "table" then
+                set("auto_exposure", "AutoExposureMethod", 1) -- AEM_Basic
+                set("auto_exposure", "AutoExposureApplyPhysicalCameraExposure", false)
+                set("auto_exposure", "AutoExposureMinBrightness", auto.min_brightness)
+                set("auto_exposure", "AutoExposureMaxBrightness", auto.max_brightness)
+                set("auto_exposure", "AutoExposureBias", auto.bias)
+                set("auto_exposure", "AutoExposureSpeedUp", auto.speed_up)
+                set("auto_exposure", "AutoExposureSpeedDown", auto.speed_down)
+            end
             set("local_exposure", "LocalExposureHighlightContrastScale", post.local_exposure)
             set("local_exposure", "LocalExposureShadowContrastScale", post.local_exposure)
+            -- A display curve as a colour grading table (Halo 3 maps: MCC's
+            -- final composite, build_ce_materials.h3_display_lut_rows).
+            if type(post.color_grading_lut) == "string" then
+                local lut = resolveMesh(post.color_grading_lut)
+                if lut then
+                    set("color_grading_lut", "ColorGradingLUT", lut)
+                    set("color_grading_lut", "ColorGradingIntensity", 1.0)
+                    Log("post color grading LUT applied: " .. post.color_grading_lut)
+                else
+                    Log("post color grading LUT missing: " .. post.color_grading_lut)
+                end
+            end
             -- The CE masters write ambient occlusion 0 (they hold their own
             -- ambient in the emissive). Where Lumen cannot run (no hardware
             -- ray tracing: a GTX 1080 Ti), the renderer multiplies the whole
@@ -2502,6 +2692,10 @@ local function playEvent(name, cause, value, effect)
         Log(string.format("incident %s (cause %s, effect %s, value %s)%s", name, tostring(cause),
             tostring(effect), tostring(value), heard and "" or ": no sound"))
     end
+    -- A multi-kill or a spree is its killer's alone, never "nobody's, so
+    -- everyone's": an AI's multi-kill in a Pelican Warfare wave (cause -1)
+    -- was announced to every player (#491).
+    if (name:find("^multikill_x") or name:find("_in_a_row$")) and cause ~= LOCAL_PLAYER then return end
     if personalEvent(name) and not isLocal(cause, effect) then return end
     if START_EVENT_SET[name] then
         if Current.announced then return end
@@ -2591,14 +2785,37 @@ local function relayed(e)
         or (e[3] ~= nil and EventWaves[name .. ":" .. tostring(e[3])] ~= nil)
 end
 
---- The world's controllers, from one FindAllOf every few seconds: a walk
---- per relay held the host's game thread ~20 ms each time an event came in.
-local Controllers = { list = {}, at = -100, world = nil }
+--- The world's controllers, cached until GameState.PlayerArray changes (matching
+--- MJOLNIRLobby/Scripts/net.lua): skips FindAllOf completely for a solo host.
+local Controllers = { list = {}, key = nil, at = -100, world = nil }
 local function controllers()
     local world = Current.worldName
-    if world ~= Controllers.world or os.clock() - Controllers.at > 5 then
+    if world ~= Controllers.world then
+        Controllers.list, Controllers.key, Controllers.at, Controllers.world = {}, nil, -100, world
+    end
+    local okP, key, solo = pcall(function()
+        local pc = getPlayerController()
+        if not pc then error("no local controller") end
+        local addrs = {}
+        pc:GetWorld().GameState.PlayerArray:ForEach(function(_, element)
+            addrs[#addrs + 1] = tostring(element:get():GetAddress())
+        end)
+        table.sort(addrs)
+        local locals = #Engine.GameViewport.GameInstance.LocalPlayers
+        return table.concat(addrs, ","), (#addrs <= locals)
+    end)
+    if okP then
+        if solo then return {} end
+        if key ~= Controllers.key then
+            Controllers.list = FindAllOf("PlayerController") or {}
+            Controllers.key = key
+            Controllers.at = os.clock()
+        end
+        return Controllers.list
+    end
+    if os.clock() - Controllers.at > 5 then
         Controllers.list = FindAllOf("PlayerController") or {}
-        Controllers.at, Controllers.world = os.clock(), world
+        Controllers.at = os.clock()
     end
     return Controllers.list
 end
@@ -2915,13 +3132,15 @@ local function updateWeather()
     end
     local env = Current.furnished and Current.level and Current.level.environment
     local w = type(env) == "table" and env.weather
-    if type(w) ~= "table" or type(w.system) ~= "string" then return end
+    if type(w) ~= "table" or type(w.system) ~= "string" then return 2000 end
     local pc = getPlayerController()
     local cm = pc and pc.PlayerCameraManager
     if not (cm and cm:IsValid()) then return end
     local at = cm:GetCameraLocation()
     local here = { X = at.X, Y = at.Y, Z = at.Z }
     local hidden = underRoof(w.roofs, here)
+        or (Current.clusterWeatherMasked == true)
+        or (Current.clusterHasWeatherMap == true and Current.clusterWeather == nil)
     local changed = hidden ~= (Current.weatherHidden or false)
     Current.weatherHidden = hidden
     if changed then Log(hidden and "weather: under a roof, hidden" or "weather: in the open, shown") end
@@ -3026,7 +3245,11 @@ local function waterStyle()
 end
 
 local function waveAmplitude()
-    return WaterOverride.waves or waterEnv().waves or WAVES
+    local a = WaterOverride.waves or waterEnv().waves or WAVES
+    if type(a) == "number" and a > 2.0 then
+        a = math.min(0.65, a / 50.0)
+    end
+    return a
 end
 
 --- Every decor slot the level draws with M_CE_Water, from the level file
@@ -3035,6 +3258,20 @@ end
 --- whose maps are named for waves. The tint pass beside some water
 --- (M_CE_WaterBackground) and sky water stay as they are.
 local function ceWaterSlots()
+    local H3_WATER = "/Game/MJOLNIR/CE/M_CE_H3Water.M_CE_H3Water"
+    local isOcean = (WaterOverride.style or waterEnv().style) == "ocean"
+    local function isWaterfallSlot(entry)
+        if type(entry.vectors) == "table" and type(entry.vectors.H3WaterFlags) == "table"
+            and entry.vectors.H3WaterFlags[2] ~= nil then
+            return tonumber(entry.vectors.H3WaterFlags[2]) == 1
+        end
+        for _, tex in pairs(type(entry.textures) == "table" and entry.textures or {}) do
+            if type(tex) == "string" and tex:lower():find("waterfall", 1, true) then
+                return true
+            end
+        end
+        return false
+    end
     local slots, foam = {}, {}
     for _, item in ipairs(type(Current.level.decor) == "table" and Current.level.decor or {}) do
         local actor = type(item) == "table" and Current.actors[item.id]
@@ -3043,7 +3280,8 @@ local function ceWaterSlots()
             local own = type(item.mesh) == "string" and item.mesh:find("_Water%.") ~= nil
             for i, entry in ipairs(item.materials) do
                 local s = { comp = comp, slot = i - 1, spec = entry, id = item.id, own = own }
-                if type(entry) == "table" and entry.parent == CE_WATER then
+                if type(entry) == "table" and (entry.parent == CE_WATER
+                    or (own and isOcean and entry.parent == H3_WATER and not isWaterfallSlot(entry))) then
                     slots[#slots + 1] = s
                 elseif type(entry) == "table" and type(entry.parent) == "string"
                     and entry.parent:find("/M_CE_Transparent", 1, true) then
@@ -3075,9 +3313,18 @@ local function oceanSpec(spec)
     for k, v in pairs(type(spec.scalars) == "table" and spec.scalars or {}) do
         if k == "PerpBrightness" or k == "ParaBrightness" then o.scalars[k] = v end
     end
+    if spec.parent == "/Game/MJOLNIR/CE/M_CE_H3Water.M_CE_H3Water" then
+        o.vectors.PerpTint = { 0.04, 0.22, 0.28, 1 }
+        o.vectors.ParaTint = { 0.01, 0.09, 0.14, 1 }
+        o.scalars.PerpBrightness = 0.55
+        o.scalars.ParaBrightness = 0.35
+    end
     local p = waterEnv().params
     for k, v in pairs(type(p) == "table" and p or {}) do
         if type(v) == "number" then o.scalars[k] = v elseif type(v) == "table" then o.vectors[k] = v end
+    end
+    if type(o.scalars.WaveAmplitude) == "number" and o.scalars.WaveAmplitude > 2.0 then
+        o.scalars.WaveAmplitude = math.min(0.65, o.scalars.WaveAmplitude / 50.0)
     end
     return o
 end
@@ -3306,8 +3553,49 @@ end
 --- beach, butterflies over the grass, leaves falling from a tree, surf on
 --- the shore) and `camera` [system] riding with the player's camera (dust
 --- in the air). `mjolnir_effects off` leaves them out until the game closes.
-local Effects = { on = true }
+Effects = { on = true }
 Effects.Flux = dofile(MOD_DIR .. "\\Scripts\\flux_runtime.lua")
+Effects.NiagaraFx = dofile(MOD_DIR .. "\\Scripts\\niagara_fx.lua")
+
+function Effects.niagara(world)
+    if Current.niagaraHandles then
+        pcall(Effects.NiagaraFx.cleanup, Current.niagaraHandles)
+        Current.niagaraHandles = nil
+    end
+    local nf = Current.level and Current.level.niagara_fx
+    if not Effects.on or type(nf) ~= "table" or type(nf.emitters) ~= "table" or #nf.emitters == 0 then return end
+    local nfl = findObject("/Script/Niagara.Default__NiagaraFunctionLibrary")
+    if not nfl then return end
+    local origin = (Current.level.canvas or {}).origin or { 0, 0, 0 }
+    local translated = {}
+    for i, e in ipairs(nf.emitters) do
+        if type(e) == "table" and type(e.position_cm) == "table" then
+            local copy = {}
+            for k, v in pairs(e) do copy[k] = v end
+            copy.position_cm = {
+                origin[1] + (tonumber(e.position_cm[1]) or 0),
+                origin[2] + (tonumber(e.position_cm[2]) or 0),
+                origin[3] + (tonumber(e.position_cm[3]) or 0),
+            }
+            translated[#translated + 1] = copy
+        end
+    end
+    local api = {
+        LoadAsset = resolveMesh,
+        SpawnSystemAtLocation = function(w, sys, pos, rot, scale, autoDestroy, autoActivate)
+            local ok, comp = pcall(function()
+                return nfl:SpawnSystemAtLocation(w, sys, pos, rot, scale, autoDestroy ~= false, autoActivate ~= false, 0, false)
+            end)
+            if ok and comp and comp:IsValid() then
+                return comp
+            end
+            return nil
+        end,
+    }
+    local res = Effects.NiagaraFx.spawnEmitters(world, translated, api)
+    Current.niagaraHandles = res
+    Log(string.format("niagara fx: %d spawned, %d skipped", #res.spawned, #res.skipped))
+end
 
 function Effects.spawn(world)
     local fx = Current.level and Current.level.effects
@@ -3496,7 +3784,7 @@ function Effects.fluxCoast(w, k, origin, cls, gs, tag)
     -- `seabed` (build_landscape.py --sea: the floor shelving away from the
     -- shore) keeps it too: the shelf is what the surf breaks on.
     pcall(function()
-        if k.seabed then return end
+        if k.seabed and not k.ground_mesh then return end
         local land = Current.landscapeActor(w)
         if land and land:IsValid() then
             local t = land.Tags
@@ -3529,10 +3817,78 @@ function Effects.fluxCoast(w, k, origin, cls, gs, tag)
                 wave.WaveProfileAreaBlend = 1.5
                 surf.OceanWaveActor = wave
                 surf:InitializeStates()
-                -- Two B30 values the actor does not set.
+                -- Two B30 values the actor does not set, plus optional tag-driven
+                -- water colour/scattering/absorption (Halo 3 rmw water_diffuse & murkiness).
                 for _, m in ipairs({ surf.SurfaceOverInstance, surf.SurfaceDistantInstance }) do
                     m:SetScalarParameterValue(FName("WaveGroundPrediction"), 1100)
                     m:SetScalarParameterValue(FName("CoastlineScattringHeight"), 0.004)
+                    if type(k.water_color) == "table" then
+                        m:SetVectorParameterValue(FName("WaterColor"), {
+                            R = tonumber(k.water_color[1]) or 0.0,
+                            G = tonumber(k.water_color[2]) or 0.02,
+                            B = tonumber(k.water_color[3]) or 0.02,
+                            A = tonumber(k.water_color[4]) or 1.0,
+                        })
+                    end
+                    if type(k.scattering) == "table" then
+                        m:SetVectorParameterValue(FName("SurfaceScattering0"), {
+                            R = tonumber(k.scattering[1]) or 0.6,
+                            G = tonumber(k.scattering[2]) or 1.0,
+                            B = tonumber(k.scattering[3]) or 1.0,
+                            A = tonumber(k.scattering[4]) or 0.0,
+                        })
+                    end
+                    if type(k.absorption) == "table" then
+                        m:SetVectorParameterValue(FName("SurfaceAbsorption0"), {
+                            R = tonumber(k.absorption[1]) or 120.0,
+                            G = tonumber(k.absorption[2]) or 250.0,
+                            B = tonumber(k.absorption[3]) or 350.0,
+                            A = tonumber(k.absorption[4]) or 4.0,
+                        })
+                    end
+                end
+                if type(k.mesh) == "string" and k.mesh ~= "" then
+                    local cm = resolveMesh(k.mesh)
+                    if cm and cm:IsValid() then
+                        local w2 = getWorld()
+                        local sa = w2 and w2:SpawnActor(findObject("/Script/Engine.StaticMeshActor"),
+                            { X = origin[1], Y = origin[2], Z = origin[3] },
+                            { Pitch = 0, Yaw = 0, Roll = 0 })
+                        if sa and sa:IsValid() then
+                            Current.actors["__flux_coast_mesh"] = sa
+                            local sc = sa.StaticMeshComponent
+                            sc.Mobility = MOBILITY_MOVABLE
+                            sc:SetStaticMesh(cm)
+                            sc:SetCollisionEnabled(COLLISION_NONE)
+                            sc:SetCastShadow(false)
+                            local over = surf.SurfaceOverInstance and surf.SurfaceOverInstance:IsValid()
+                                and surf.SurfaceOverInstance or nil
+                            if over then
+                                sc:SetMaterial(0, over)
+                            end
+                            local dist = over or ((surf.SurfaceDistantInstance and surf.SurfaceDistantInstance:IsValid())
+                                and surf.SurfaceDistantInstance or nil)
+                            if dist then sc:SetMaterial(1, dist) end
+                            if surf.SurfaceUnderInstance and surf.SurfaceUnderInstance:IsValid() then
+                                sc:SetMaterial(2, surf.SurfaceUnderInstance)
+                            end
+                            for _, comp in ipairs({
+                                surf.InfiniteOverPlane, surf.InfiniteOverPlane2,
+                                surf.InfiniteUnderPlane, surf.InfiniteUnderPlane2,
+                                surf.SurfaceOverMesh, surf.SurfaceUnderMesh,
+                            }) do
+                                if comp and comp:IsValid() then
+                                    pcall(function() comp:Deactivate() end)
+                                    pcall(function() comp:SetVisibility(false, true) end)
+                                    pcall(function() comp:SetHiddenInGame(true, true) end)
+                                    pcall(function() comp:SetComponentTickEnabled(false) end)
+                                end
+                            end
+                            Log("flux coast carved water mesh applied: " .. tostring(k.mesh))
+                        end
+                    else
+                        Log("flux coast carved water mesh not found: " .. tostring(k.mesh))
+                    end
                 end
             end
         end)
@@ -3638,7 +3994,7 @@ function Effects.dryTick()
     local dry = type(spec) == "table" and type(spec.dry) == "table" and spec.dry
     local dom = dry and Current.actors["__flux_coast"]
     local surf = dom and dom:IsValid() and dom.SurfaceActorRenderer
-    if not (surf and surf:IsValid()) then return end
+    if not (surf and surf:IsValid()) then return 2000 end
     local st = Effects.dry
     -- By address, and the camera through getPlayerController: a name
     -- string and a GameplayStatics StaticFindObject every 100 ms read
@@ -3658,24 +4014,27 @@ function Effects.dryTick()
     if not ok or not cam then return end
     local o = (Current.level.canvas or {}).origin or { 0, 0, 0 }
     local x, y, z = cam.X - o[1], cam.Y - o[2], cam.Z - o[3]
-    local best, near = nil, Effects.DRY_NEAR
-    for i, zone in ipairs(type(dry.cut) == "table" and dry.cut or {}) do
-        local r = zone.rect
-        local dx, dy = math.max(r[1] - x, 0, x - r[3]), math.max(r[2] - y, 0, y - r[4])
-        local d = math.sqrt(dx * dx + dy * dy)
-        if d < near then best, near = i, d end
-    end
-    -- Again now and then: the surface's own ApplyMask can put its back.
-    st.n = st.n + 1
-    if best ~= st.cut or st.n % 30 == 0 then
-        st.cut = best
-        local r = best and dry.cut[best].rect
-        local v = r and { R = o[1] + (r[1] + r[3]) / 2, G = o[2] + (r[2] + r[4]) / 2, B = r[3] - r[1], A = r[4] - r[2] }
-            or { R = 0, G = 0, B = 0, A = 0 }
-        pcall(function()
-            local mis = surf.MaterialInstances
-            for i = 1, #mis do mis[i]:SetVectorParameterValue(FName("SurfaceCutMask"), v) end
-        end)
+    local carved = Current.actors["__flux_coast_mesh"] and Current.actors["__flux_coast_mesh"]:IsValid()
+    if not carved then
+        local best, near = nil, Effects.DRY_NEAR
+        for i, zone in ipairs(type(dry.cut) == "table" and dry.cut or {}) do
+            local r = zone.rect
+            local dx, dy = math.max(r[1] - x, 0, x - r[3]), math.max(r[2] - y, 0, y - r[4])
+            local d = math.sqrt(dx * dx + dy * dy)
+            if d < near then best, near = i, d end
+        end
+        -- Again now and then: the surface's own ApplyMask can put its back.
+        st.n = st.n + 1
+        if best ~= st.cut or st.n % 30 == 0 then
+            st.cut = best
+            local r = best and dry.cut[best].rect
+            local v = r and { R = o[1] + (r[1] + r[3]) / 2, G = o[2] + (r[2] + r[4]) / 2, B = r[3] - r[1], A = r[4] - r[2] }
+                or { R = 0, G = 0, B = 0, A = 0 }
+            pcall(function()
+                local mis = surf.MaterialInstances
+                for i = 1, #mis do mis[i]:SetVectorParameterValue(FName("SurfaceCutMask"), v) end
+            end)
+        end
     end
     local inside = false
     local cx, cy = math.floor(x / st.cell), math.floor(y / st.cell)
@@ -4023,22 +4382,27 @@ Current.restoreFlashlight = Placed.flashlight.restore
 function Placed.lights(world)
     local lights = Current.level and Current.level.lights
     if type(lights) ~= "table" or #lights == 0 then return end
-    local cls = findObject("/Script/Engine.PointLight")
-    if not cls then return end
+    local pointCls = findObject("/Script/Engine.PointLight")
+    local spotCls = findObject("/Script/Engine.SpotLight")
+    if not pointCls and not spotCls then return end
     local origin = (Current.level.canvas or {}).origin or { 0, 0, 0 }
     local k = lightScale()
     local n = 0
     for i, l in ipairs(lights) do
         local key = "__light_" .. i
         local p = type(l) == "table" and l.pos
-        if type(p) == "table" and not (Current.actors[key] and Current.actors[key]:IsValid()) then
+        local isSpot = type(l) == "table" and (l.type == "spot") and (spotCls ~= nil)
+        local spawnCls = isSpot and spotCls or pointCls
+        if spawnCls and type(p) == "table" and not (Current.actors[key] and Current.actors[key]:IsValid()) then
+            local rot = (isSpot and type(l.rot) == "table")
+                and { Pitch = tonumber(l.rot[1]) or 0, Yaw = tonumber(l.rot[2]) or 0, Roll = tonumber(l.rot[3]) or 0 }
+                or { Pitch = 0, Yaw = 0, Roll = 0 }
             local ok, actor = pcall(function()
-                return world:SpawnActor(cls, { X = origin[1] + p[1], Y = origin[2] + p[2], Z = origin[3] + p[3] },
-                    { Pitch = 0, Yaw = 0, Roll = 0 })
+                return world:SpawnActor(spawnCls, { X = origin[1] + p[1], Y = origin[2] + p[2], Z = origin[3] + p[3] }, rot)
             end)
             if ok and actor and actor:IsValid() then
                 pcall(function()
-                    local c = actor.LightComponent
+                    local c = (isSpot and actor.SpotLightComponent) or actor.LightComponent
                     local colour = type(l.colour) == "table" and l.colour or { 1, 1, 1 }
                     c.Mobility = MOBILITY_MOVABLE
                     if tonumber(l.falloff) then
@@ -4053,6 +4417,10 @@ function Placed.lights(world)
                     c:SetIntensity((tonumber(l.intensity) or 25) * k)
                     c:SetAttenuationRadius(tonumber(l.radius) or 2000)
                     c:SetLightColor({ R = colour[1], G = colour[2], B = colour[3], A = 1 }, true)
+                    if isSpot then
+                        if tonumber(l.outer_cone) then pcall(function() c:SetOuterConeAngle(tonumber(l.outer_cone)) end) end
+                        if tonumber(l.inner_cone) then pcall(function() c:SetInnerConeAngle(tonumber(l.inner_cone)) end) end
+                    end
                     -- The game's lights stop shadowing 25 m from the camera
                     -- (MaxShadowDistance, r.Lighting.DefaultMaxShadowDistance
                     -- 2500, fading over the last 5 m): a room seen through a
@@ -4104,6 +4472,10 @@ function Placed.decals(world)
             if ok and actor and actor:IsValid() then
                 local size = type(d.size) == "table" and d.size or { 30, 100, 100 }
                 pcall(function()
+                    if actor.RootComponent and actor.RootComponent.Mobility ~= nil then
+                        actor.RootComponent.Mobility = MOBILITY_MOVABLE
+                    end
+                    actor:K2_SetActorRotation({ Pitch = r[1] or 0, Yaw = r[2] or 0, Roll = r[3] or 0 }, false)
                     -- `scalars`: the material's own parameters (scalarMid), e.g.
                     -- a Megascans decal's "Opacity Intensity".
                     actor.Decal:SetDecalMaterial(type(d.scalars) == "table" and scalarMid(world, material, d.scalars)
@@ -4490,6 +4862,13 @@ end
 --- over world XY (tools/level/build_landscape.py leaves those out). They go
 --- to the landscape's per-component instances.
 local Land = {}
+
+function Current.resetLandscape()
+    Land.structureMids = {}
+    Land.groundMids = {}
+    Land.cliffMids = {}
+    Foliage.cliffGroups = {}
+end
 
 --- B30's ground (M_CE_LandscapePBR, level.landscape.pbr): the game's
 --- Megascans sand, rippled sand and ground grass, the CE base bake that
@@ -4929,11 +5308,15 @@ function Land.lumenCells(world, level)
         for k, slot in ipairs(cell.slots or {}) do c:SetMaterial(k - 1, tc:GetMaterial(slot)) end
     end
     tc:SetVisibility(false, false)
-    for _, mid in ipairs(Land.structureMids or {}) do
-        pcall(function()
-            local f = mid:K2_GetVectorParameterValue(FName("CliffFill"))
-            mid:SetVectorParameterValue(FName("CliffFill"), { R = f.R, G = f.G, B = f.B, A = 0 })
-        end)
+    for _, list in ipairs({ Land.structureMids or {}, Land.groundMids or {} }) do
+        for _, mid in ipairs(list) do
+            if mid and mid:IsValid() then
+                pcall(function()
+                    local f = mid:K2_GetVectorParameterValue(FName("CliffFill"))
+                    mid:SetVectorParameterValue(FName("CliffFill"), { R = f.R, G = f.G, B = f.B, A = 0 })
+                end)
+            end
+        end
     end
     return #spec.cells
 end
@@ -5337,8 +5720,10 @@ function Land.ground(world, spec)
 end
 
 function Land.apply(world)
-    -- Every load starts with none (Land.structures fills it, maybe not at all).
+    -- Every load starts with none (Land.structures/ground/cliffs fill these, maybe not at all).
     Land.structureMids = {}
+    Land.groundMids = {}
+    Land.cliffMids = {}
     local spec = Current.level and Current.level.landscape
     if type(spec) ~= "table" then return end
     -- An indoor map (upgrade_ce_map.py `indoor`: Rat Race's tunnels): no
@@ -5810,7 +6195,7 @@ function Footprints.tick()
     if Footprints.deformTick() then return end
     local land = Current.level and Current.level.landscape
     -- Not indoors: no Landscape to find, and looking for one every tick costs.
-    if not (Footprints.on and Current.furnished and type(land) == "table" and not land.indoor) then return end
+    if not (Footprints.on and Current.furnished and type(land) == "table" and not land.indoor) then return 2000 end
     local world = getWorld()
     if not (world and Footprints.targets(world)) then return end
     local me = not Footprints.hold and getPawn()
@@ -6181,6 +6566,7 @@ local function spawnDecor(world)
         -- What the foliage handed on: its baked meshes' dressing.
         step("foliage meshes", Current.dressQueue.step)
         step("effects", function() Effects.spawn(world) end)
+        step("niagara fx", function() Effects.niagara(world) end)
         step("waterfalls", function() Effects.waterfalls(world) end)
         step("flux", function() Effects.flux(world) end, true)
         step("lights", function() Placed.lights(world) end)
@@ -6383,9 +6769,9 @@ local KismetSystem = nil
 --- second, and the collections that bought cost 30-150 ms runs (MJOLNIRHud
 --- hitch log, 2026-10-18).
 local function updatePulses()
-    if #Current.pulses == 0 then return end
+    if #Current.pulses == 0 then return 2000 end
     local world = Current.world
-    if not (world and world:IsValid()) then return end
+    if not (world and world:IsValid()) then return 500 end
     KismetSystem = KismetSystem or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
     local t = KismetSystem:GetGameTimeInSeconds(world)
     for _, p in ipairs(Current.pulses) do
@@ -6393,6 +6779,7 @@ local function updatePulses()
             p.set(p.mid, p.param, p.base * ceWave(p.fn, t / p.period))
         end
     end
+    return 40
 end
 
 local function watch()
@@ -6408,14 +6795,14 @@ local function watch()
         retainUIClass = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua").new({ "WBP_MJOLNIRSoundMixer" }, Log),
     })
     every(1500, "tick", tick)
-    -- A 1 s cosine needs ~25 updates a second to read as smooth.
-    every(40, "pulses", updatePulses)
+    -- A 1 s cosine needs ~25 updates a second to read as smooth; backs off to 2 s when idle.
+    every(40, "pulses", updatePulses, true)
     -- Event sounds wait at most a tenth of a second (respawn ticks are a
-    -- second apart).
-    every(100, "event sounds", drainEvents)
-    every(100, "weather", updateWeather)
-    every(100, "footprints", Footprints.tick)
-    every(100, "dry zones", Effects.dryTick)
+    -- second apart). Weather, dry zones and footprints back off to 2 s when idle.
+    every(100, "event sounds", function() drainEvents(); return Current.furnished and 100 or 500 end, true)
+    every(100, "weather", updateWeather, true)
+    every(100, "footprints", Footprints.tick, true)
+    every(100, "dry zones", Effects.dryTick, true)
     -- A slider moved in the pause menu is heard within half a second.
     every(500, "sound volume", syncVolumes)
     -- CTF flags: new flag actors are dressed as they are made, and a slow
@@ -6436,9 +6823,149 @@ local function watch()
     -- A CE map's gates and shields ride their machines (devices.lua), once
     -- the world is dressed: a device binds only once its decor is spawned,
     -- and the dressing spawns it over several frames (spawnDecor).
-    every(250, "devices", function() if Teams.Devices and Current.furnished then Teams.Devices.tick() end end)
+    every(250, "devices", function()
+        local lv = Current.furnished and Current.level
+        if not (Teams.Devices and type(lv) == "table" and type(lv.devices) == "table" and #lv.devices > 0) then
+            return 2000
+        end
+        Teams.Devices.tick()
+        return 250
+    end, true)
+    local animsLv, animsAny = nil, false
+    every(250, "anims", function()
+        local lv = Current.furnished and Current.level
+        if not (Teams.Anims and type(lv) == "table") then
+            return 2000
+        end
+        if animsLv ~= lv then
+            animsLv = lv
+            animsAny = type(lv.skinned_anims) == "table" and next(lv.skinned_anims) ~= nil
+            if not animsAny then
+                for _, field in ipairs({ "devices", "decor" }) do
+                    local list = lv[field]
+                    if type(list) == "table" then
+                        for _, entry in ipairs(list) do
+                            if type(entry) == "table" and (entry.skeletal or type(entry.skeletal_mesh) == "string") then
+                                animsAny = true
+                                break
+                            end
+                        end
+                    end
+                    if animsAny then break end
+                end
+            end
+        end
+        if not animsAny then
+            return 2000
+        end
+        Teams.Anims.tick(os.clock())
+        return 250
+    end, true)
+    every(500, "clusters", function() if Teams.Clusters then Teams.Clusters.tick() end end)
+    every(250, "scenario scripts", function()
+        if not Current.level then return 2000 end
+        if not (Teams.ScenarioScripts and Current.furnished and Teams.ZoneSets and Teams.ZoneSets._initLevel == Current.level) then
+            return 500
+        end
+        local sc = type(Current.level) == "table" and Current.level.scenario_scripts
+        if type(sc) ~= "table" then return 2000 end
+        local hasVol = (type(sc.on_volume_enter) == "table" and #sc.on_volume_enter > 0)
+            or (type(sc.on_volume_exit) == "table" and #sc.on_volume_exit > 0)
+        if hasVol and Teams.pollSpatial then pcall(Teams.pollSpatial) end
+        local ok, _, active = pcall(Teams.ScenarioScripts.tick)
+        return (ok and active) and 250 or 2000
+    end, true)
+    every(500, "zonesets", function()
+        local modRef = rawget(_G, "ModRef")
+        if not (Teams.ZoneSets and Current.level and Current.furnished) then
+            if modRef and Teams.ZoneSets and Teams.ZoneSets._lastShared ~= "" then
+                Teams.ZoneSets._lastShared = ""
+                pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", "") end)
+            end
+            if modRef and Teams.Triggers and Teams.Triggers._lastShared ~= "" then
+                Teams.Triggers._lastShared = ""
+                pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", "") end)
+            end
+            return Current.level and 500 or 1500
+        end
+        if Teams.ZoneSets._initLevel ~= Current.level then
+            Teams.ZoneSets._initLevel = Current.level
+            Teams.ZoneSets._lastSpatialGen = nil
+            pcall(Teams.ZoneSets.init, Current.level, {
+                Log = Log,
+                getWorld = getWorld,
+                getPawn = getPawn,
+                getDecorActors = function() return Current.actors end,
+                Spatial = Teams.Spatial,
+            })
+            if Teams.AiEncounters and Teams.AiEncounters.init then
+                pcall(Teams.AiEncounters.init, Current.level.ai_encounters, { Log = Log, Script = Teams.Script })
+            end
+        end
+        local reqActivated = false
+        if modRef then
+            local okReq, req = pcall(function() return modRef:GetSharedVariable("MJOLNIR.zonesets.activate") end)
+            if okReq and type(req) == "string" and req ~= "" then
+                reqActivated = true
+                pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets.activate", "") end)
+                local num = tonumber(req)
+                pcall(Teams.ZoneSets.activate, num or req)
+            end
+        end
+        if Teams.pollSpatial then pcall(Teams.pollSpatial) end
+        pcall(Teams.ZoneSets.tick)
+        local spatialActive = Teams.Spatial and type(Teams.Spatial.active) == "function" and Teams.Spatial.active()
+        local spatialGen = nil
+        if spatialActive and type(Teams.Spatial.state) == "function" then
+            local okSp, sp = pcall(Teams.Spatial.state)
+            if okSp and type(sp) == "table" then spatialGen = sp.generation end
+        end
+        local unchangedGen = spatialActive and not reqActivated
+            and spatialGen ~= nil and spatialGen == Teams.ZoneSets._lastSpatialGen
+        if not unchangedGen then
+            Teams.ZoneSets._lastSpatialGen = spatialGen
+            if modRef and type(Teams.ZoneSets.state) == "function" then
+                local okSt, st = pcall(Teams.ZoneSets.state)
+                if okSt and type(st) == "table" then
+                    local bsps = {}
+                    for _, b in ipairs(st.activeBsps or {}) do
+                        bsps[#bsps + 1] = tostring(math.floor(tonumber(b) or 0))
+                    end
+                    local az = (type(st.activeZone) == "number") and tostring(math.floor(st.activeZone)) or "null"
+                    local encoded = string.format(
+                        '{"initialized":%s,"active_zone":%s,"active_bsps":[%s],"transitions":%d}',
+                        st.initialized and "true" or "false", az, table.concat(bsps, ","),
+                        math.floor(tonumber(st.transitions) or 0)
+                    )
+                    if encoded ~= Teams.ZoneSets._lastShared then
+                        Teams.ZoneSets._lastShared = encoded
+                        pcall(function() modRef:SetSharedVariable("MJOLNIR.zonesets", encoded) end)
+                    end
+                end
+            end
+            if modRef and Teams.Triggers then
+                local okTr, encTr = pcall(Teams.Triggers.snapshotEncoded)
+                if okTr and type(encTr) == "string" and encTr ~= Teams.Triggers._lastShared then
+                    Teams.Triggers._lastShared = encTr
+                    pcall(function() modRef:SetSharedVariable("MJOLNIR.triggers", encTr) end)
+                end
+            end
+        end
+        return 500
+    end, true)
+    every(33, "cinematics", function()
+        if not (Teams.Cinematics and Current.furnished) then return 1000 end
+        local ok, active = pcall(Teams.Cinematics.tick, 0.033)
+        return (ok and active == true) and 33 or 1000
+    end, true)
     -- A converted vehicle's own sounds (vehicle_sounds.lua).
-    every(100, "vehicle sounds", function() if Teams.VehicleSounds then Teams.VehicleSounds.tick() end end)
+    every(100, "vehicle sounds", function()
+        if Current.furnished and Teams.VehicleSounds then
+            Teams.VehicleSounds.tick()
+            return 100
+        end
+        return 1000
+    end, true)
     -- Health packs: new pack actors are reported as they are made
     -- (watchHealthPacks); the first ones can come before the watch does, so
     -- the pass that arms it sweeps for them too, once: a FindAllOf is a
@@ -6711,7 +7238,7 @@ local function watch()
             Current.props = dofile(MOD_DIR .. "\\Scripts\\props.lua").new({
                 Log = Log, resolveMesh = resolveMesh, findObject = findObject, applyMaterials = applyMaterials,
                 hideAllBut = hideAllBut, getWorld = getWorld, Current = Current, gameVolume = gameVolume,
-                MOBILITY_MOVABLE = MOBILITY_MOVABLE, COLLISION_NONE = COLLISION_NONE,
+                getBlamObjects = Teams.getBlamObjects, MOBILITY_MOVABLE = MOBILITY_MOVABLE, COLLISION_NONE = COLLISION_NONE,
             })
         end
         Current.props.tick()
@@ -6730,6 +7257,7 @@ local function watch()
             Current.doors = dofile(MOD_DIR .. "\\Scripts\\doors.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
                 getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+                getBlamObjects = Teams.getBlamObjects,
             })
         end
         return Current.doors
@@ -6749,6 +7277,7 @@ local function watch()
             Current.gears = dofile(MOD_DIR .. "\\Scripts\\gears.lua").new({
                 Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
                 getWorld = getWorld, gameVolume = gameVolume, applyMaterials = applyMaterials,
+                getBlamObjects = Teams.getBlamObjects,
             })
         end
         return Current.gears
@@ -6965,7 +7494,7 @@ local function setLightScale(args)
         local a = actor("__light_" .. i)
         if a then pcall(function() a.LightComponent:SetIntensity((tonumber(l.intensity) or 25) * k) end) end
     end
-    if post then
+    if post and type((env.post or {}).auto_exposure) ~= "table" then
         pcall(function()
             local s = post.Settings
             s.bOverride_AutoExposureBias = true
@@ -7520,11 +8049,56 @@ local function initialize()
     -- each Spartan as it is made instead of walking every object for them.
     -- Without MJOLNIRHud, Teams falls back to a scan.
     local okB, bipedWatch = pcall(dofile, MOD_DIR .. "\\..\\MJOLNIRHud\\Scripts\\bipeds.lua")
-    if okB and type(bipedWatch) == "table" and bipedWatch.arm(Log) then Teams.Bipeds = bipedWatch end
+    if okB and type(bipedWatch) == "table" and bipedWatch.arm(Log) then
+        Teams.Bipeds = bipedWatch
+        if bipedWatch.trackAllObjects then bipedWatch.trackAllObjects(true) end
+    end
+    function Teams.getBlamObjects(cls)
+        return Teams.Bipeds and Teams.Bipeds.byClass and Teams.Bipeds.byClass(cls) or nil
+    end
     Teams.Script = dofile(MOD_DIR .. "\\Scripts\\sim_script.lua")
     Teams.Script.init(MOD_DIR)
+    Teams.Spatial = dofile(MOD_DIR .. "\\Scripts\\native_spatial.lua").new(
+        Teams.Script.dir(), package and package.loadlib, Log
+    )
+    function Teams.pollSpatial()
+        if not (Teams.Spatial and Current.level) then return end
+        local w = getWorld()
+        local okA, addr = pcall(function() return w and w:GetAddress() end)
+        local worldAddr = okA and addr or nil
+        local floorFn = Teams.KillFloor and Teams.KillFloor.floorFor
+        local az = Teams.ZoneSets and Teams.ZoneSets.state and Teams.ZoneSets.state().activeZone or nil
+        if Teams.Spatial.sync(worldAddr, Current.level, Current.scenario, isHostWorld(), floorFn, az) then
+            Teams.Spatial.poll()
+        end
+    end
     Teams.KillFloor = dofile(MOD_DIR .. "\\Scripts\\kill_floor.lua")
-    Teams.KillFloor.init({ Log = Log, getWorld = getWorld, isHost = isHostWorld, Current = Current, Script = Teams.Script })
+    Teams.KillFloor.init({
+        Log = Log,
+        getWorld = getWorld,
+        isHost = isHostWorld,
+        Current = Current,
+        Script = Teams.Script,
+        Spatial = Teams.Spatial,
+        getBipeds = function() return Teams.Bipeds and Teams.Bipeds.of("BP_SpartansBipedActor_C") or nil end,
+    })
+    Teams.Triggers = dofile(MOD_DIR .. "\\Scripts\\triggers.lua")
+    Teams.Triggers.init({
+        Log = Log,
+        Current = Current,
+        KillFloor = Teams.KillFloor,
+        findObject = findObject,
+        getWorld = getWorld,
+        Spatial = Teams.Spatial,
+        getBipeds = function() return Teams.Bipeds and Teams.Bipeds.of("BP_SpartansBipedActor_C") or nil end,
+        publishShared = function(enc)
+            local modRef = rawget(_G, "ModRef")
+            if modRef and type(enc) == "string" and enc ~= Teams.Triggers._lastShared then
+                Teams.Triggers._lastShared = enc
+                modRef:SetSharedVariable("MJOLNIR.triggers", enc)
+            end
+        end,
+    })
     Teams.Lifts = dofile(MOD_DIR .. "\\Scripts\\lifts.lua")
     Teams.PackLifts = dofile(MOD_DIR .. "\\Scripts\\pack_lifts.lua").new({
         inventoryPath = MOD_DIR .. "\\..\\..\\MJOLNIRForgePacks\\installed.json", decode = Json.decode,
@@ -7532,10 +8106,100 @@ local function initialize()
     Teams.Lifts.init({ Log = Log, getWorld = getWorld, Current = Current, Script = Teams.Script, PackLifts = Teams.PackLifts })
     Teams.Devices = dofile(MOD_DIR .. "\\Scripts\\devices.lua")
     Teams.Devices.init({ Log = Log, Current = Current })
+    Teams.Clusters = dofile(MOD_DIR .. "\\Scripts\\clusters.lua")
+    Teams.Clusters.init({
+        Log = Log,
+        getWorld = getWorld,
+        getPlayerController = getPlayerController,
+        Current = Current,
+        Spatial = Teams.Spatial,
+        getActiveBsps = function()
+            local st = Teams.ZoneSets and Teams.ZoneSets.state and Teams.ZoneSets.state()
+            return st and st.activeBsps or nil
+        end,
+        onReverbChange = function(reverb)
+            local w = getWorld()
+            local gs = findObject("/Script/Engine.Default__GameplayStatics")
+            if not (w and gs) then return end
+            if not reverb then
+                if Current.reverbActive then
+                    pcall(function() gs:DeactivateReverbEffect(w, FName("MJOLNIR_ClusterReverb")) end)
+                    Current.reverbActive = nil
+                end
+                return
+            end
+            local params = Teams.Clusters.reverbEffectParams(reverb)
+            if not params then return end
+            local revClass = findObject("/Script/Engine.ReverbEffect")
+            if not revClass then return end
+            pcall(function()
+                Current.reverbPool = Current.reverbPool or {}
+                local slot = (Current.reverbSlot == 1) and 2 or 1
+                Current.reverbSlot = slot
+                local eff = Current.reverbPool[slot]
+                if not (eff and eff:IsValid()) then
+                    eff = StaticConstructObject(revClass, w, FName("MJOLNIR_ClusterReverb_" .. slot))
+                    Current.reverbPool[slot] = eff
+                end
+                if eff and eff:IsValid() then
+                    eff.Density = params.Density
+                    eff.Diffusion = params.Diffusion
+                    eff.Gain = params.Gain
+                    eff.GainHF = params.GainHF
+                    eff.DecayTime = params.DecayTime
+                    eff.DecayHFRatio = params.DecayHFRatio
+                    eff.ReflectionsGain = params.ReflectionsGain
+                    eff.ReflectionsDelay = params.ReflectionsDelay
+                    eff.LateGain = params.LateGain
+                    eff.LateDelay = params.LateDelay
+                    eff.AirAbsorptionGainHF = params.AirAbsorptionGainHF
+                    gs:ActivateReverbEffect(w, eff, FName("MJOLNIR_ClusterReverb"), params.Priority, params.Volume, 0.5)
+                    Current.reverbEffect = eff
+                    Current.reverbActive = true
+                end
+            end)
+        end,
+    })
+    Teams.ZoneSets = dofile(MOD_DIR .. "\\Scripts\\zonesets.lua")
+    Teams.AiEncounters = dofile(MOD_DIR .. "\\Scripts\\ai_encounters.lua")
+    Teams.ScenarioScripts = dofile(MOD_DIR .. "\\Scripts\\scenario_scripts.lua")
+    Teams.ScenarioScripts.init({
+        Log = Log,
+        getWorld = getWorld,
+        Current = Current,
+        Triggers = Teams.Triggers,
+        Script = Teams.Script,
+        ZoneSets = Teams.ZoneSets,
+        Spatial = Teams.Spatial,
+        AiEncounters = Teams.AiEncounters,
+    })
+    Teams.Cinematics = dofile(MOD_DIR .. "\\Scripts\\cinematics.lua")
+    Teams.Cinematics.init({ Log = Log, getWorld = getWorld, getPlayerController = getPlayerController, getPawn = getPawn, Current = Current })
+    MJOLNIR = MJOLNIR or {}
+    MJOLNIR.ZoneSets = Teams.ZoneSets
+    MJOLNIR.Cinematics = Teams.Cinematics
+    MJOLNIR.Triggers = Teams.Triggers
+    MJOLNIR.Spatial = Teams.Spatial
+    MJOLNIR.StartingProfiles = {
+        getAll = function() return Current.level and Current.level.starting_profiles or {} end,
+        find = function(name) return Teams.ScenarioScripts and Teams.ScenarioScripts.findProfile(Current.level, name) or nil end,
+    }
+    MJOLNIR.AiEncounters = {
+        get = function() return Current.level and Current.level.ai_encounters or nil end,
+        status = function() return Teams.AiEncounters and Teams.AiEncounters.status() or nil end,
+        place = function(name) return Teams.AiEncounters and Teams.AiEncounters.place(name) or 0 end,
+        kill = function(name) return Teams.AiEncounters and Teams.AiEncounters.kill(name) or 0 end,
+        livingCount = function(name) return Teams.AiEncounters and Teams.AiEncounters.livingCount(name) or 0 end,
+    }
+    Teams.Anims = dofile(MOD_DIR .. "\\Scripts\\anims.lua")
+    Teams.Anims.init({
+        Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh,
+        applyMaterials = applyMaterials, getWorld = getWorld, gameVolume = gameVolume,
+    })
     Teams.VehicleSounds = dofile(MOD_DIR .. "\\Scripts\\vehicle_sounds.lua")
     Teams.VehicleSounds.init({
         Log = Log, Current = Current, findObject = findObject, resolveMesh = resolveMesh, gameVolume = gameVolume,
-        getWorld = getWorld, readFile = readFile, decode = Json.decode,
+        getWorld = getWorld, readFile = readFile, decode = Json.decode, getBlamObjects = Teams.getBlamObjects,
     })
     Teams.init({
         Log = Log, findObject = findObject, resolveMesh = resolveMesh, applyMaterials = applyMaterials,

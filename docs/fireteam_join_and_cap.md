@@ -101,12 +101,20 @@ app host was verified 2026-10-10.
 - ~~The Party ini values.~~ Read 2026-10-02 as the game creates its network:
   users 4, devices 4, users/device 2, devices/user 1, endpoints/device 3
   (`fireteam.log` below).
-- Where the sim raises `0x50000a`, and `net_maximum_player_count`'s value.
+- ~~Where the sim raises `0x50000a`, and `net_maximum_player_count`'s value.~~
+  Settled statically on CU4 (2026-12-05, see [engine_multiplayer.md](engine_multiplayer.md)):
+  `net_maximum_player_count` (`0x9a3dd8`) and all other `net_*` console globals
+  in `0x9a3d60..0x9a3f70` have `ptr = NULL` in `tag_release`; the simulation's
+  network co-op refusal (`too many for net coop`, game-start error `10`) is
+  enforced in `0x55aafe` (`c_life_cycle_state_handler_pre_game::get_game_start_status`)
+  against `g_network_configuration[0x1252a64] = 4` (with Forge capped at
+  `g_network_configuration[0x1252a68] = 8` and Survival at literal `8`).
 - Whether Steam presence lobbies cap at 4 elsewhere.
 
 None of this can be settled without a second machine or account in the
 lobby. **Update 2026-10-21:** the first two were settled on two PCs on
-2026-10-02; the other two are still open.
+2026-10-02; **Update 2026-12-05:** the simulation cap and console-global
+questions were settled statically on CU4; Steam presence lobbies remain open.
 
 ## Other CU4 RVAs
 

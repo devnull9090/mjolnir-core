@@ -32,6 +32,7 @@ mod mesh;
 mod newtag;
 mod rename;
 mod signkey;
+mod sim;
 mod tagdiff;
 mod texture;
 mod ue;
@@ -196,6 +197,9 @@ enum Command {
     /// tags, stage a map for conversion (docs/h2_map_conversion.md).
     #[command(subcommand_help_heading = "Cache")]
     Cache(cache::CacheArgs),
+    /// Load staged scenarios into the clean-room `blam-sim` 60 Hz simulation world.
+    #[command(subcommand_help_heading = "Simulation")]
+    Sim(sim::SimArgs),
     /// Catalog shipped meshes for the level exporter's asset library.
     #[command(subcommand_help_heading = "Mesh")]
     Mesh(mesh::MeshArgs),
@@ -226,6 +230,10 @@ struct CompileArgs {
     /// resolve as they would in that scenario.
     #[arg(long)]
     names: Option<PathBuf>,
+    /// Translate legacy `.hsc` syntax/commands from another Halo engine (`h1`,
+    /// `h2`, `h3`, `reach`, `h4`, `h2a`) into CU4 HaloScript before compiling.
+    #[arg(long, value_name = "ENGINE")]
+    translate: Option<String>,
 }
 
 #[derive(Args)]
@@ -601,6 +609,7 @@ fn main() -> Result<()> {
         Command::Map(a) => map::run(a),
         Command::Forge(a) => forge::run(a),
         Command::Cache(a) => cache::run(a),
+        Command::Sim(a) => sim::run(a),
         Command::Mesh(a) => mesh::run(a),
         Command::Ue(a) => ue::run(a),
         Command::Dev(a) => dev::run(a),
@@ -2743,10 +2752,32 @@ fn compile(a: CompileArgs) -> Result<()> {
             )
         })?;
 
+    let source_engine = a
+        .translate
+        .as_deref()
+        .map(|s| {
+            blam_hsc::translate::SourceEngine::parse(s)
+                .with_context(|| format!("unsupported --translate engine `{s}`"))
+        })
+        .transpose()?;
+
     let mut sources = Vec::new();
     for path in &a.files {
-        let text = std::fs::read_to_string(path)
+        let mut text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {}", path.display()))?;
+        if let Some(engine) = source_engine {
+            let tr = blam_hsc::translate::translate_hsc(engine, &text, Some(&corpus));
+            for d in &tr.diagnostics {
+                eprintln!("[translate {:?}] {}: {}", d.severity, d.original_call, d.message);
+            }
+            println!(
+                "  translated {}: {} rewritten call(s), {} stripped call(s)",
+                path.display(),
+                tr.rewritten_calls,
+                tr.stripped_calls
+            );
+            text = tr.source_hsc;
+        }
         let name = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())

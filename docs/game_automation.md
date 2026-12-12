@@ -70,6 +70,36 @@ already running will not see it until it restarts.
 | `game_screenshot` | Photograph the window |
 | `game_input` | Drive the player from inside the game: key, hold, mouse button, `move` look, `release`, `wait` steps. `method: "sendinput"` goes through the desktop instead, for menus, and adds absolute `click` |
 | `game_log` | Tail `UE4SS.log` |
+| `mcc_pose` | MCC Halo 3's camera, read from MCC's memory (`mjolnir live mcc`), in Halo and Unreal units |
+| `mcc_screenshot` | Photograph MCC's window |
+| `match_view` | Put our FlyCam at MCC's camera (position, angles, field of view) and return both frames, ours first |
+
+The MCC tools compare a converted Halo 3 map with the original. They only read MCC, so run MCC
+with anti-cheat off and walk its player to the spot to compare. The one write is
+`mjolnir live mcc --goto X Y Z`, which moves the local player's biped so its camera stands at that
+Halo point (the biped then falls from there). `--yaw DEGREES` turns the view to that heading,
+level (Halo's, from +x towards +y): it writes the heading MCC keeps 0x32CC past the `players`
+array's elements, after checking that slot holds the current view's heading. A point inside a
+wall or over the edge kills the player; wait for the respawn before the next `--goto`.
+`--hold` with `--goto`, `--yaw` and `--pitch` places a still camera there instead, with no
+HUD or weapon, and `--release` hands the view back. `--hold --fly` then flies it as FlyCam
+does in our game, until End: while MCC has the focus WASD move, Space or E rise, C or Q
+sink, Shift is faster and Left Alt slower, `]` and `[` change the speed, and the mouse
+(the player's own view, which keeps turning while the camera is held) or the arrow keys
+look. F9 prints the pose as a judge view line, with Unreal's position and angles for
+FlyCam. The biped is held where it stood, so the keys cannot walk it off a ledge. Stop
+the flight before a scripted `--hold`, or it moves the camera back.
+`crates/blam-live/examples/mcc_find_f32.rs` and `mcc_poke_f32.rs` are how that slot was found:
+search MCC's game state for a value, then write each copy and watch the pose. `match_view`
+needs our game in a match on the same map. Near objects line up only when both games run the
+same map variant, because Forge variants move the blocks. Distant terrain, skies and fog line up
+regardless. The field of view defaults to 83° horizontal, MCC's default. That was measured on
+Guardian by scaling our frame against MCC's until their edge maps correlated best: a sharp peak
+at 1.00 with 83°, where the earlier 70° (taken from Sandbox's distant tower, sun and planet, all
+near the middle of the frame) needed our frame scaled by 0.79. MCC's window is a little wider
+than ours (800×412 against 800×450 at the same width), so crop ours to MCC's height about its
+centre before comparing pixels. From the shell, `node tools/mcp/game/cli.mjs match_view` writes
+`shot.png` (ours) and `shot-2.png` (MCC).
 
 `game_lua` is the one that matters. Tag values, ammo, pawn state and loaded assets are all
 reachable by reflection but not through any fixed command, so the useful shape is an eval rather
@@ -129,10 +159,12 @@ Run on 2026-07-27, in this order, all of it without touching the keyboard:
 5. `game_console` → `stat fps`, dispatched via the Kismet fallback, visible in the next capture.
 6. `game_input` → fire and reload, and the HUD reflected it.
 
-For automated multiplayer or Forge tests after a fresh launch, clear the
-**PRESS ENTER TO START** screen and finish sign-in before issuing
-`mjolnir_auto host`. Wait for `MULTIPLAYER is on the main menu` in the current
-`UE4SS.log`; `tools/remote/jip-test.mjs` also checks `signed_in` before hosting.
+For automated multiplayer or Forge tests after a fresh launch, let sign-in
+finish before issuing `mjolnir_auto host`. MJOLNIRLobby presses start at the
+**PRESS ENTER TO START** screen itself, as soon as the screen takes input
+(`Scripts/title.lua`; it logs `title screen: pressed start`). Wait for
+`MULTIPLAYER is on the main menu` in the current `UE4SS.log`;
+`tools/remote/jip-test.mjs` also checks `signed_in` before hosting.
 Starting from the title screen can load the Unreal world and its pawn while
 the native simulation remains inactive, producing a black scene. This was
 reproduced with an unchanged Roadworks installation on 2026-11-02; signing
@@ -307,16 +339,22 @@ the menus: `state`, `host <CODE> <mode> [private]`, `public on|off`, `join [host
 `download <CODE>` and `install <CODE>`. `host` lists the game publicly unless given `private`,
 and a listed game is joinable by anyone on the hub, so solo tests use `private`.
 
-After every fresh launch, clear **PRESS ENTER TO START** and wait for the stock
-main menu before hosting. A responsive bridge or a signed-in hub identity is
-not sufficient: skipping the stock login/profile initialization can load the
+After every fresh launch, wait for the stock main menu before hosting.
+MJOLNIRLobby presses start at **PRESS ENTER TO START** by itself, once a run,
+unless **Skip the title screen** is off in its launcher settings
+(`ue4ss\mjolnir-settings\MJOLNIRLobby.json`, `"skip_title_screen": false`).
+A responsive bridge or a signed-in hub identity is not sufficient before
+then: skipping the stock login/profile initialization can load the
 Unreal map while the Blam mission never starts. `mjolnir_auto state` must report
 `signed_in=1`; `host` refuses earlier requests without changing the map or
 starting a countdown. The readiness flag survives MJOLNIR menu overlays and
 post-game voting, and resets when the title screen becomes active again.
-For input-free sign-in, `remote.mjs signin` calls the title screen's own click
-event and waits for `MULTIPLAYER is on the main menu`. The two-PC test's
-`signIn()` step performs this prerequisite before hosting.
+`remote.mjs signin`, `pc1.mjs menu` and `instances.mjs menu` wait for
+`MULTIPLAYER is on the main menu`, and say whether MJOLNIRLobby pressed start.
+Only if the menu has not come after 45 s do they press start themselves, with
+the title screen's own click event, and only while the title takes input and
+no sign-in runs. The two-PC tests' `signIn()` steps wait the same way before
+they send keys.
 
 [`tools/remote/remote.mjs`](../tools/remote/remote.mjs) drives a second PC's game through
 [`tools/remote/mjolnir-agent.ps1`](../tools/remote/mjolnir-agent.ps1) running there: status,

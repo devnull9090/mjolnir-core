@@ -40,6 +40,11 @@ requires sign-in. See the header comment in `lobby.ts`.
   forwarding. The game opens only UDP 57716+.
   - The exe carries `DirectPeerConnectivity` strings. The game's setting for
     it is unread.
+  - **Not always relays:** two PCs on one LAN got a direct peer connection
+    (2026-11-30, the `net:` lines in [log_reports.md](log_reports.md)). When
+    the host was killed, Party moved the joiner's dead link to the relay
+    after 13 s. Whether players on different networks connect directly is
+    not known yet.
 - The lobby is Private, with no owner migration. **When the host leaves, the
   game ends.** That is the main argument for always-on hosts.
 - Joining needs only the lobby's connection string, which reaches
@@ -295,9 +300,11 @@ by script. Tested 2026-10-02 on PC 1, as a second process launched directly
 | `-nullrhi -nosound -unattended` | Yes. No GPU driver loads; reaches the frontend in about 2 min | **No.** `StartCountdown` never returned. The game thread hung (190 s and counting), with about 9 cores busy. |
 | `-RenderOffScreen -nosound -unattended` | Yes | **Yes.** BGL, Slayer under Megalo, HUD hooks armed, one Spartan spawned |
 
-Sign-in without input: call the title screen's own click event,
-`WBP_TitleMenu_C:BndEvt__WBP_TitleMenu_WBP_MeteoriteStandaloneButtonDefault_K2Node_ComponentBoundEvent_1_CommonButtonBaseClicked__DelegateSignature(nil)`.
-Then wait for `MULTIPLAYER is on the main menu`. The account is whatever
+Sign-in needs no input: MJOLNIRLobby presses start at the title screen as
+soon as it is ready (`Scripts/title.lua`, which calls the title screen's own
+click event,
+`WBP_TitleMenu_C:BndEvt__WBP_TitleMenu_WBP_MeteoriteStandaloneButtonDefault_K2Node_ComponentBoundEvent_1_CommonButtonBaseClicked__DelegateSignature(nil)`).
+Wait for `MULTIPLAYER is on the main menu`. The account is whatever
 Steam is signed in as.
 
 Cost at BGL with no players: about 6–7 CPU cores, 55–60% of the GPU's 3D

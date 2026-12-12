@@ -28,7 +28,8 @@ VehicleSets.SETS = { "DEFAULT", "NONE", "WARTHOGS", "GHOSTS", "SCORPIONS", "ROCK
 VehicleSets.DEFAULT, VehicleSets.NONE, VehicleSets.CUSTOM = 0, 1, 8
 -- The type each one-type set places, and the custom counts' keys, in CE's
 -- order (`vehicles.red.warthog=2`).
-VehicleSets.TYPES = { "warthog", "ghost", "scorpion", "rwarthog", "banshee", "turret" }
+VehicleSets.TYPES = { "warthog", "ghost", "scorpion", "rwarthog", "banshee", "turret",
+    "wraith", "hornet", "brute_chopper", "falcon", "revenant", "mantis", "shade" }
 local PRESET_TYPE = { [2] = "warthog", [3] = "ghost", [4] = "scorpion", [5] = "rwarthog",
     [6] = "banshee", [7] = "turret" }
 -- A game type's bit in CE's spawn flags (default bits 0-3, allowed 8-11).
@@ -134,12 +135,16 @@ local MODE_FAMILY = { slayer = "slayer", team_slayer = "slayer", forge = "slayer
     juggernaut = "oddball",
     race = "race", team_race = "race", rally = "race", team_rally = "race" }
 
---- The family game type `mode` spawns as on a map from `game` ("halo1" or
---- "halo2"). Halo 2 has Juggernaut starts of its own; CE's Juggernaut is an
---- Oddball ball type and spawns where Oddball does.
+local GEN2_PLUS_JUGGERNAUT = {
+    halo2 = true, halo3 = true, haloreach = true, halo4 = true, halo2a = true,
+}
+
+--- The family game type `mode` spawns as on a map from `game` ("halo1",
+--- "halo2", "halo3", "haloreach", "halo4", or "halo2a"). Halo 2+ have
+--- Juggernaut starts of their own; CE's Juggernaut spawns as Oddball.
 function VehicleSets.spawnFamily(mode, game)
     mode = tostring(mode)
-    if mode == "juggernaut" and game == "halo2" then return "juggernaut" end
+    if mode == "juggernaut" and GEN2_PLUS_JUGGERNAUT[tostring(game)] then return "juggernaut" end
     return MODE_FAMILY[mode] or "slayer"
 end
 

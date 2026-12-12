@@ -105,7 +105,7 @@ export function HeroRotator({
               </Link>
 
               {scenes.length > 1 && (
-                <div className="flex items-center gap-1.5" role="tablist" aria-label="Hero map captures">
+                <div className="-mx-1.5 flex items-center sm:[@media(pointer:fine)]:-mx-[3px]" role="tablist" aria-label="Hero map captures">
                   {scenes.map((scene, i) => {
                     const isCurrent = i === index;
                     const label = scene.tag ? `${scene.name} (${scene.tag})` : scene.name;
@@ -118,7 +118,7 @@ export function HeroRotator({
                         aria-label={`Show ${label}`}
                         title={label}
                         onClick={() => setIndex(i)}
-                        className="group py-2 cursor-pointer"
+                        className="group px-1.5 py-4 cursor-pointer sm:[@media(pointer:fine)]:px-[3px] sm:[@media(pointer:fine)]:py-2"
                       >
                         <span
                           className={`relative block h-[3px] overflow-hidden rounded-full transition-all duration-300 ${

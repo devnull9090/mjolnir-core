@@ -37,7 +37,7 @@ export function FormLine({ matches, ratios }: { matches: RecordMatch[]; ratios: 
     <figure className="relative">
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="block w-full touch-none"
+        className="block w-full touch-pan-y"
         role="img"
         aria-label={`Career kills per death over ${n} matches, now ${ratios[n - 1]?.toFixed(2) ?? "0.00"}`}
         onPointerMove={onMove}

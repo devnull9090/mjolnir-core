@@ -35,7 +35,10 @@
 //! `surfaces` is every collision polygon of the shell and the instances: what
 //! a line of sight is tested against.
 use anyhow::{Context, Result};
-use blam_sbsp::pathfinding::{shell_collision, Pathfinding};
+use blam_sbsp::pathfinding::{
+    build_or_import_pathfinding, shell_collision, ImportedHintKind, ImportedPathfinding,
+    Pathfinding, WorldSurface,
+};
 use clap::Args;
 use std::path::PathBuf;
 
@@ -64,6 +67,9 @@ pub struct NavmeshArgs {
     /// Where to write the navmesh JSON.
     #[arg(long)]
     pub out: PathBuf,
+    /// Optional staged original-BSP pathfinding JSON (`ImportedPathfinding`).
+    #[arg(long)]
+    pub original_pathfinding: Option<PathBuf>,
 }
 
 /// The vertices around sector `s`, in the order the simulation walks them.
@@ -271,9 +277,28 @@ fn blocked(
     (flags, sides)
 }
 
-pub fn build(sbsp: &[u8]) -> Result<serde_json::Value> {
-    let shell = shell_collision(sbsp).map_err(|e| anyhow::anyhow!("navmesh: {e}"))?;
-    let pf = Pathfinding::build(&shell).map_err(|e| anyhow::anyhow!("navmesh: {e}"))?;
+fn hint_kind_name(kind: i16) -> &'static str {
+    match kind {
+        0 => "Intersection",
+        1 => "Jump",
+        2 => "Climb",
+        3 => "Well",
+        4 => "Flight",
+        5 => "Vehicle",
+        6 => "Hoist",
+        _ => "Unknown",
+    }
+}
+
+/// Builds a navmesh JSON from an already-unpacked collision `shell`, optional
+/// instanced `extra` surfaces, and optional staged `ImportedPathfinding`.
+pub fn build_from_shell(
+    shell: &Collision,
+    extra: &[WorldSurface],
+    orig: Option<&ImportedPathfinding>,
+) -> Result<serde_json::Value> {
+    let (pf, imported) =
+        build_or_import_pathfinding(shell, orig).map_err(|e| anyhow::anyhow!("navmesh: {e}"))?;
     let mut sizes = std::collections::HashMap::<usize, usize>::new();
     for &c in &pf.component {
         *sizes.entry(c).or_default() += 1;
@@ -284,9 +309,7 @@ pub fn build(sbsp: &[u8]) -> Result<serde_json::Value> {
         .map(|(c, _)| *c)
         .unwrap_or(0);
     let rings: Vec<Vec<[f32; 3]>> = (0..pf.sectors.len()).map(|s| ring(&pf, s)).collect();
-    let extra = blam_sbsp::pathfinding::instance_surfaces(sbsp, &shell)
-        .map_err(|e| anyhow::anyhow!("navmesh: {e}"))?;
-    let (blocked, walls) = blocked(&pf, &shell, &rings, &extra);
+    let (blocked, walls) = blocked(&pf, shell, &rings, extra);
     // Everything solid, for line of sight: the shell's surfaces, walkable or
     // not, and the instances'. Rounded to a millimetre to keep the file small.
     let round = |ring: &[[f32; 3]]| -> Vec<[f32; 3]> {
@@ -295,7 +318,7 @@ pub fn build(sbsp: &[u8]) -> Result<serde_json::Value> {
             .collect()
     };
     let mut solid: Vec<Vec<[f32; 3]>> = (0..shell.surfaces.len())
-        .map(|s| surface_ring(&shell, s))
+        .map(|s| surface_ring(shell, s))
         .filter(|r| r.len() >= 3)
         .map(|r| round(&r))
         .collect();
@@ -323,19 +346,135 @@ pub fn build(sbsp: &[u8]) -> Result<serde_json::Value> {
             ])
         })
         .collect();
+
+    let hints: Vec<serde_json::Value> = if imported {
+        let orig_data = orig.expect("imported implies Some(orig)");
+        pf.hints
+            .iter()
+            .enumerate()
+            .map(|(idx, h)| {
+                let points = orig_data
+                    .hints
+                    .get(idx)
+                    .map(|oh| oh.points.as_slice())
+                    .unwrap_or(&[]);
+                serde_json::json!({
+                    "index": idx,
+                    "kind": hint_kind_name(h.kind),
+                    "kind_id": h.kind,
+                    "next": h.next,
+                    "data": h.data,
+                    "points": points,
+                })
+            })
+            .collect()
+    } else {
+        pf.hints
+            .iter()
+            .enumerate()
+            .map(|(idx, h)| {
+                serde_json::json!({
+                    "index": idx,
+                    "kind": hint_kind_name(h.kind),
+                    "kind_id": h.kind,
+                    "next": h.next,
+                    "data": h.data,
+                    "points": [],
+                })
+            })
+            .collect()
+    };
+
+    let vehicle_links: Vec<serde_json::Value> = if imported {
+        let orig_data = orig.expect("imported implies Some(orig)");
+        orig_data
+            .links
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| {
+                l.is_vehicle
+                    || l.hint_index.is_some_and(|hi| {
+                        orig_data
+                            .hints
+                            .get(hi)
+                            .is_some_and(|h| h.kind == ImportedHintKind::Vehicle)
+                    })
+            })
+            .map(|(idx, l)| {
+                serde_json::json!({
+                    "index": idx,
+                    "left": l.left,
+                    "right": l.right,
+                    "v1": pf.vertices[l.v1],
+                    "v2": pf.vertices[l.v2],
+                    "flags": l.flags,
+                    "hint_index": l.hint_index,
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let firing_positions: Vec<serde_json::Value> = if imported {
+        let orig_data = orig.expect("imported implies Some(orig)");
+        orig_data
+            .firing_positions
+            .iter()
+            .map(|fp| {
+                serde_json::json!({
+                    "point": fp.point,
+                    "normal": fp.normal,
+                    "area_index": fp.area_index,
+                    "cluster_index": fp.cluster_index,
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     Ok(serde_json::json!({
         "version": 1,
+        "source": if imported { "original_pathfinding" } else { "generated" },
         "sectors": sectors,
         "doors": doors,
         "main_component": main,
         "walls": walls,
         "surfaces": solid,
+        "hints": hints,
+        "vehicle_links": vehicle_links,
+        "firing_positions": firing_positions,
     }))
+}
+
+pub fn build_with_original(
+    sbsp: &[u8],
+    orig: Option<&ImportedPathfinding>,
+) -> Result<serde_json::Value> {
+    let shell = shell_collision(sbsp).map_err(|e| anyhow::anyhow!("navmesh: {e}"))?;
+    let extra = blam_sbsp::pathfinding::instance_surfaces(sbsp, &shell)
+        .map_err(|e| anyhow::anyhow!("navmesh: {e}"))?;
+    build_from_shell(&shell, &extra, orig)
+}
+
+#[allow(dead_code)]
+pub fn build(sbsp: &[u8]) -> Result<serde_json::Value> {
+    build_with_original(sbsp, None)
 }
 
 pub fn run(a: NavmeshArgs) -> Result<()> {
     let sbsp = std::fs::read(&a.sbsp).with_context(|| format!("reading {}", a.sbsp.display()))?;
-    let mesh = build(&sbsp)?;
+    let orig = if let Some(ref path) = a.original_pathfinding {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let parsed: ImportedPathfinding = serde_json::from_str(&text)
+            .with_context(|| format!("parsing {}", path.display()))?;
+        Some(parsed)
+    } else {
+        None
+    };
+    let mesh = build_with_original(&sbsp, orig.as_ref())?;
     let sectors = mesh["sectors"].as_array().map_or(0, Vec::len);
     let doors = mesh["doors"].as_array().map_or(0, Vec::len);
     let blocked = mesh["sectors"]
@@ -348,4 +487,205 @@ pub fn run(a: NavmeshArgs) -> Result<()> {
         a.out.display()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blam_sbsp::ce::{Edge, Plane, Surface, Vertex};
+    use blam_sbsp::pathfinding::{
+        ImportedFiringPosition, ImportedHint, ImportedLink, ImportedSector, SECTOR_FLOOR,
+    };
+    use clap::Parser;
+
+    fn sample_floor_shell() -> Collision {
+        let v = |x: f32, y: f32| Vertex {
+            point: [x, y, 0.0],
+            first_edge: -1,
+        };
+        let e = |start, end, forward, reverse, left, right| Edge {
+            start,
+            end,
+            forward,
+            reverse,
+            left,
+            right,
+        };
+        let s = |first_edge| Surface {
+            plane: 0,
+            first_edge,
+            flags: 0,
+            breakable: -1,
+            material: 0,
+        };
+        Collision {
+            planes: vec![Plane {
+                n: [0.0, 0.0, 1.0],
+                d: 0.0,
+            }],
+            surfaces: vec![s(0), s(3)],
+            edges: vec![
+                e(0, 1, 1, -1, 0, -1),
+                e(1, 2, 2, -1, 0, -1),
+                e(2, 0, 0, 3, 0, 1),
+                e(2, 3, 4, -1, 1, -1),
+                e(3, 0, 2, -1, 1, -1),
+            ],
+            vertices: vec![v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn generated_fallback_emits_additive_fields() {
+        let shell = sample_floor_shell();
+        let mesh = build_from_shell(&shell, &[], None).expect("generated fallback");
+        assert_eq!(mesh["version"], 1);
+        assert_eq!(mesh["source"], "generated");
+        assert_eq!(mesh["sectors"].as_array().unwrap().len(), 2);
+        assert_eq!(mesh["doors"].as_array().unwrap().len(), 1);
+        assert!(mesh["hints"].as_array().unwrap().is_empty());
+        assert!(mesh["vehicle_links"].as_array().unwrap().is_empty());
+        assert!(mesh["firing_positions"].as_array().unwrap().is_empty());
+
+        let empty_orig = ImportedPathfinding::default();
+        let mesh_empty = build_from_shell(&shell, &[], Some(&empty_orig)).expect("empty fallback");
+        assert_eq!(mesh_empty["source"], "generated");
+    }
+
+    #[test]
+    fn original_pathfinding_import_preserves_hints_vehicle_links_and_firing_positions() {
+        let shell = sample_floor_shell();
+        let orig = ImportedPathfinding {
+            vertices: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+            ],
+            sectors: vec![
+                ImportedSector {
+                    flags: SECTOR_FLOOR,
+                    ring: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+                    hint_indices: vec![1],
+                    surface_index: Some(0),
+                },
+                ImportedSector {
+                    flags: SECTOR_FLOOR,
+                    ring: vec![[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+                    hint_indices: vec![],
+                    surface_index: Some(1),
+                },
+            ],
+            links: vec![
+                ImportedLink {
+                    v1: 0,
+                    v2: 1,
+                    flags: 0x80,
+                    left: 0,
+                    right: -1,
+                    hint_index: Some(0),
+                    is_vehicle: false,
+                },
+                ImportedLink {
+                    v1: 1,
+                    v2: 2,
+                    flags: 0x80,
+                    left: 0,
+                    right: -1,
+                    hint_index: None,
+                    is_vehicle: false,
+                },
+                ImportedLink {
+                    v1: 2,
+                    v2: 0,
+                    flags: 0,
+                    left: 0,
+                    right: 1,
+                    hint_index: Some(2),
+                    is_vehicle: true,
+                },
+                ImportedLink {
+                    v1: 2,
+                    v2: 3,
+                    flags: 0x80,
+                    left: 1,
+                    right: -1,
+                    hint_index: None,
+                    is_vehicle: false,
+                },
+                ImportedLink {
+                    v1: 3,
+                    v2: 0,
+                    flags: 0x80,
+                    left: 1,
+                    right: -1,
+                    hint_index: None,
+                    is_vehicle: false,
+                },
+            ],
+            hints: vec![
+                ImportedHint {
+                    kind: ImportedHintKind::Jump,
+                    data: [0, 1, 2, 0],
+                    points: vec![[0.5, 0.0, 0.0], [0.5, -1.0, 0.5]],
+                },
+                ImportedHint {
+                    kind: ImportedHintKind::Flight,
+                    data: [10, 0, 0, 0],
+                    points: vec![[0.5, 0.5, 3.0]],
+                },
+                ImportedHint {
+                    kind: ImportedHintKind::Vehicle,
+                    data: [2, 0, 0, 0],
+                    points: vec![[0.5, 0.5, 0.0]],
+                },
+            ],
+            firing_positions: vec![ImportedFiringPosition {
+                point: [0.4, 0.2, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                area_index: Some(0),
+                cluster_index: Some(1),
+            }],
+        };
+
+        let mesh = build_from_shell(&shell, &[], Some(&orig)).expect("imported pathfinding");
+        assert_eq!(mesh["source"], "original_pathfinding");
+        assert_eq!(mesh["sectors"].as_array().unwrap().len(), 2);
+        assert_eq!(mesh["doors"].as_array().unwrap().len(), 1);
+        assert_eq!(mesh["hints"].as_array().unwrap().len(), 3);
+        assert_eq!(mesh["hints"][0]["kind"], "Jump");
+        assert_eq!(mesh["hints"][1]["kind"], "Flight");
+        assert_eq!(mesh["hints"][2]["kind"], "Vehicle");
+        assert_eq!(mesh["vehicle_links"].as_array().unwrap().len(), 1);
+        assert_eq!(mesh["vehicle_links"][0]["left"], 0);
+        assert_eq!(mesh["vehicle_links"][0]["right"], 1);
+        assert_eq!(mesh["firing_positions"].as_array().unwrap().len(), 1);
+        assert_eq!(mesh["firing_positions"][0]["area_index"], 0);
+        assert_eq!(mesh["firing_positions"][0]["cluster_index"], 1);
+    }
+
+    #[derive(Parser)]
+    struct TestCli {
+        #[command(flatten)]
+        nav: NavmeshArgs,
+    }
+
+    #[test]
+    fn cli_parses_optional_original_pathfinding_flag() {
+        let parsed = TestCli::try_parse_from([
+            "navmesh",
+            "--sbsp",
+            "a.sbsp",
+            "--out",
+            "out.json",
+            "--original-pathfinding",
+            "pf.json",
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed.nav.original_pathfinding.as_deref(),
+            Some(std::path::Path::new("pf.json"))
+        );
+    }
 }

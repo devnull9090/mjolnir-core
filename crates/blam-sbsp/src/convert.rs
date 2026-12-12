@@ -175,6 +175,15 @@ pub fn convert(
     collision: Collision,
     opts: &Options,
 ) -> Result<(Vec<u8>, Report), Error> {
+    convert_impl(donor, collision, opts, true)
+}
+
+fn convert_impl(
+    donor: &[u8],
+    collision: Collision,
+    opts: &Options,
+    build_structure_mopp: bool,
+) -> Result<(Vec<u8>, Report), Error> {
     check_host(donor, opts.host)?;
     let shelled;
     let donor = match &opts.shell {
@@ -226,10 +235,16 @@ pub fn convert(
     // a canvas lists the host only around its old box, and a donor BSP names
     // it under the donor's own BSP index.
     let (file, kd_roots) = add_to_kd_roots(&file, opts.host.instance, opts.bsp_index)?;
-    // What Havok movement actually stands on: the BSP's one static body.
-    let (file, structure) = rebuild_structure_mopp_impl(
-        &file, &[opts.host.instance], &parked, &[], opts.shell.is_some(),
-    )?;
+    // What Havok movement actually stands on: the BSP's one static body. When
+    // standalone scenery/shed pieces follow in `convert_own_with`, defer this
+    // compile until those instances are added so an empty host definition does
+    // not build an empty MOPP before its pieces arrive.
+    let (file, structure) = if build_structure_mopp {
+        rebuild_structure_mopp_impl(&file, &[opts.host.instance], &parked, &[], opts.shell.is_some())?
+    } else {
+        check_walks(&file)?;
+        (file, StructureMopp::default())
+    };
     check_walks(&file)?;
     Ok((
         file,
@@ -738,8 +753,8 @@ fn collision_part(donor: &[u8], part: CollisionPart) -> Result<Vec<u8>, Error> {
     let mut file = replace_nested(donor, &edits)?;
 
     let q = mopp::Quant::fit(b.min, b.max);
-    let prims: Vec<(u32, mopp::Aabb)> = (0..collision.surfaces.len())
-        .map(|s| (s as u32, q.box_of(&unpack16::polygon(&collision, s))))
+    let prims: Vec<(u32, mopp::Fixed)> = (0..collision.surfaces.len())
+        .map(|s| (s as u32, q.fixed_of(&unpack16::polygon(&collision, s))))
         .collect();
     let code = build_checked(&prims, "collision model")?;
     let (mut element, _) = transplant::donor_element(&file, &format!("{perm}.mopp_codes"), 0)
@@ -838,10 +853,10 @@ pub fn compile_definition_mopps(
                 }
             }
             let q = mopp::Quant::fit(lo, hi);
-            let prims: Vec<(u32, mopp::Aabb)> = polys
+            let prims: Vec<(u32, mopp::Fixed)> = polys
                 .iter()
                 .enumerate()
-                .map(|(i, p)| (i as u32, q.box_of(p)))
+                .map(|(i, p)| (i as u32, q.fixed_of(p)))
                 .collect();
             let code = build_checked(&prims, &format!("definition {d}"))?;
             let (mut element, _) =
@@ -950,17 +965,13 @@ pub fn instances_of(file: &[u8], d: usize) -> Result<Vec<usize>, Error> {
 /// Build a MOPP and require every primitive to answer a query of its own box,
 /// or the floor has holes in it. Checked here so a bad tree never reaches a
 /// container.
-fn build_checked(prims: &[(u32, mopp::Aabb)], label: &str) -> Result<Vec<u8>, Error> {
-    let code =
-        mopp::build(prims).map_err(|e| Error::Other(format!("{label}: build mopp: {e:?}")))?;
+fn build_checked(prims: &[(u32, mopp::Fixed)], label: &str) -> Result<Vec<u8>, Error> {
+    let code = mopp::build_fixed(prims)
+        .map_err(|e| Error::Other(format!("{label}: build mopp: {e:?}")))?;
     let mut miss = 0;
     for (id, b) in prims {
-        let ql = [b.lo[0] as i32 - 1, b.lo[1] as i32 - 1, b.lo[2] as i32 - 1];
-        let qh = [b.hi[0] as i32 + 1, b.hi[1] as i32 + 1, b.hi[2] as i32 + 1];
-        if !mopp::query_bytes(&code, ql, qh)
-            .map_err(other)?
-            .contains(id)
-        {
+        let q = mopp::Query { lo: b.lo, hi: b.hi };
+        if !mopp::query(&code, &q).map_err(other)?.contains(id) {
             miss += 1;
         }
     }
@@ -985,9 +996,9 @@ fn fit_and_build(
         }
     }
     let q = mopp::Quant::fit(lo, hi);
-    let boxes: Vec<(u32, mopp::Aabb)> = prims
+    let boxes: Vec<(u32, mopp::Fixed)> = prims
         .iter()
-        .map(|(id, l, h)| (*id, q.box_of(&[*l, *h])))
+        .map(|(id, l, h)| (*id, q.fixed_of(&[*l, *h])))
         .collect();
     Ok((build_checked(&boxes, label)?, q))
 }
@@ -1669,7 +1680,7 @@ pub fn convert_own_with(
         keep_materials,
         breakable,
     };
-    let (file, mut report) = convert(donor, collision, &opts)?;
+    let (file, mut report) = convert_impl(donor, collision, &opts, scenery.is_empty())?;
     if scenery.is_empty() {
         let (file, panes, sheets) = if breakable { rebuild_breakable(&file)? } else { (file, 0, Vec::new()) };
         report.breakable_panes = panes;
@@ -1694,8 +1705,9 @@ pub fn convert_own_with(
     // piece's own MOPP, fitted to the piece. As surface keys they share the
     // structure tree's quantisation, about 10 wu a step on Death Island, so
     // a pawn's query there came back with 10,000-20,000 candidates, and
-    // players fell through the terrain (2026-10-12).
-    let (file, structure) = rebuild_structure_mopp(&file, &hosts, &[], &added.instances)?;
+    // players fell through the terrain (2026-10-12). Pass `shell_replaced = true`
+    // because the donor shell keys were deferred above and must be dropped here.
+    let (file, structure) = rebuild_structure_mopp_impl(&file, &hosts, &[], &added.instances, true)?;
     let (file, panes, sheets) = if breakable { rebuild_breakable(&file)? } else { (file, 0, Vec::new()) };
     report.breakable_panes = panes;
     report.breakable_sheets = sheets;
@@ -1748,8 +1760,8 @@ pub fn rebuild_breakable(file: &[u8]) -> Result<(Vec<u8>, usize, Vec<BreakableSh
                 if c.surfaces[s].flags & 0x08 == 0 || x.breakable_set[s] < 0 || x.breakable[s] < 0 {
                     continue;
                 }
-                // +6 is the pane's index in its set, +8 the set (cryo).
-                let id = (x.breakable[s] as u8, x.breakable_set[s] as u8);
+                // +6 is the pane's index in its set (`breakable`), +8 the set (`breakable_set`).
+                let id = (x.breakable_set[s] as u8, x.breakable[s] as u8);
                 let Some((lo, hi)) = surface_box(&c, s, Some(&fr)) else { continue };
                 match panes.get(&id) {
                     Some(&k) => {
@@ -2039,5 +2051,18 @@ mod tests {
         let (c, r) = bounding_sphere(b);
         assert_eq!(c, [0.0, 0.0, 0.0]);
         assert!((r - 14f32.sqrt()).abs() < 1e-5);
+    }
+
+    #[test]
+    fn empty_prims_fails_structure_mopp_while_shed_instance_keys_succeed() {
+        let empty = fit_and_build(&[], "structure_physics");
+        assert!(empty.is_err(), "empty structure_physics primitives must fail MOPP build");
+        let (code, _) = fit_and_build(
+            &[(instance_key(1), [-10.0, -10.0, -2.0], [10.0, 10.0, 5.0])],
+            "structure_physics",
+        )
+        .expect("shed instance piece primitives must build structure_physics MOPP");
+        assert!(!code.is_empty());
+        assert!(!keep_existing_structure_key(shell_key(5, 0), &[0, 1], &[], true));
     }
 }

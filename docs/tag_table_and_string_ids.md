@@ -100,6 +100,14 @@ itself answers `false` for a loaded, in-use weapon, so "active" means something 
 `tag_unload_force` the same evaluator address (`0x1b1bb0`), distinct from the shared stub, so it
 is most likely a second "accept a string, do nothing" body.
 
+**Update 2026-12-05 (CU4 static trace settled):** disassembly confirms both findings —
+`tag_is_active` (`0x1f1210`) reads a 4 KiB active-tag-filter bitset at `0xb6cb68` (enforced in
+`object_new` `0x5a0fc0` only when `0x2c3de40 != 0`, and zeroed at startup), *not* the loaded-tag
+allocation bitset `[0x182d1e8] + 0x58`; `tag_load_force` / `tag_unload_force` (`0x1b1bb0`) is a
+compiled-out no-op returning `0`; and `g_tag_segments` (`0x2c2ccc0`) stores pre-biased bases
+`aligned_base - (seg << 30)` with segment `15` (`0x2c2cd38`) holding the DLL's own `.data` 1 GiB
+window. See [`engine_level_and_tags.md`](engine_level_and_tags.md).
+
 `tag_reload_force` is real and live: the tag was re-read and re-relocated in place, its handle
 unchanged. That is the primitive a hot-reload needs; what it re-reads is the mounted container,
 which the game holds open, so feeding it new bytes is the open question. It is also why a

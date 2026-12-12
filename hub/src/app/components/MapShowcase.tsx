@@ -33,9 +33,9 @@ export function MapShowcase({ maps }: { maps: FeaturedMapItem[] }) {
   if (!current) return null;
 
   return (
-    <div className="mt-10 grid gap-5 lg:grid-cols-[1.55fr_0.95fr]">
+    <div className="mt-10 grid grid-cols-1 gap-5 lg:grid-cols-[1.55fr_0.95fr]">
       {/* Main cinematic preview stage */}
-      <div className="mj-hud-corners group relative overflow-hidden rounded-xl border border-border-bright bg-surface">
+      <div className="mj-hud-corners group relative overflow-hidden rounded-xl border border-border-bright bg-background">
         <div className="relative aspect-[16/10] w-full overflow-hidden bg-surface-raised">
           {maps.map((map, idx) => (
             // eslint-disable-next-line @next/next/no-img-element
@@ -74,8 +74,16 @@ export function MapShowcase({ maps }: { maps: FeaturedMapItem[] }) {
             )}
           </div>
 
-          {/* Bottom info overlay */}
-          <div key={current.slug} className="mj-tab-fade absolute inset-x-5 bottom-5 sm:inset-x-6 sm:bottom-6">
+        </div>
+
+        {/* Map info. From sm up it lies over the foot of the picture. A phone's
+            picture is too short to hold it (the chips and actions wrap), so
+            there it follows the picture, pulled up into its fade. */}
+        <div
+          key={current.slug}
+          className="mj-tab-fade relative -mt-12 px-5 pb-5 sm:absolute sm:inset-x-6 sm:bottom-6 sm:mt-0 sm:px-0 sm:pb-0"
+        >
+          <div>
             <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
               {current.modes.slice(0, 4).map((mode) => (
                 <span

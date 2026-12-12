@@ -119,11 +119,18 @@ hides the main menu beneath, and Back (Escape, B) pops them
   A fireteam client without the host's map, or with another release of it,
   sees START GAME as DOWNLOAD MAP or UPDATE MAP (since mods-v0.20.0;
   [live_map_install.md](live_map_install.md)).
-  - Team modes (CTF and Team Slayer) show separate Red/Blue roster sections.
-    These reflect the game's team assignments, with an Awaiting assignment
-    section when the frontend has no simulation team yet. No local team
-    choices or fabricated alternating assignments are written to the game.
-    Free-for-all uses one list. The roster supports up to 16 players and
+  - Team modes (CTF, Team Slayer and the other team game types) show
+    separate Red/Blue roster sections, and the match starts on those teams
+    (#516, MJOLNIRLobby 0.38.9). The host keeps the list: a newcomer joins
+    the smaller team; a player switches on their own card (click your name,
+    JOIN BLUE TEAM); the host moves anyone (their card's MOVE TO BLUE, where
+    CLOSE usually is; a click outside the card still closes it). When someone
+    leaves, players the lobby placed may move to keep the teams even; a
+    choice is kept. A player joining a match in progress goes to the smaller
+    team. A host from before 0.38.9 sends no list, and its players wait under
+    Awaiting assignment as before. How the teams reach the game:
+    [game_modes.md](game_modes.md), "Choosing a team". Free-for-all uses one
+    list. The roster supports up to 16 players and
     scrolls without moving the surrounding controls.
   - INVITE FRIENDS opens the game's own Friends screen (`WBP_Roster_C`:
     Platform and Cross-Platform friends, each with + Invite). It does this by
@@ -224,6 +231,39 @@ viewport, keeping columns together at lower resolutions and ultrawide
 aspect ratios. Flat translucent navy panels, fine cyan rules, regular
 weight type and gold primary actions share the scoreboard's visual style.
 The game's animated background and CommonUI menu stack remain in use.
+
+## Past the title screen
+
+`Scripts/title.lua` (MJOLNIRLobby 0.39.0) takes the game from launch to the
+main menu with no key press. The title screen's start button is the whole
+sign-in: its click event (`WBP_TitleMenu_C`'s
+`BndEvt__..._CommonButtonBaseClicked__DelegateSignature`) logs the player in,
+links a Microsoft account on a first launch, loads settings and opens the main
+menu. The module presses it once a run, when the screen is ready: activated
+and visible, `IsInteractive` set, `IsLoginInProgress` clear, and nothing on
+its layout's `PopupsStack`.
+
+- **Arming.** At module load, not in `initialize`: the title is usually up
+  before the mods load (about 25 s after launch on one PC, 6 s on another).
+  A title already made is checked at once. One made later is caught by
+  `NotifyOnNewObject` on its Blueprint class, which UE4SS accepts before the
+  class loads.
+- **Hooks.** `BP_OnActivated` and `SetIsInteractive` on the title's class,
+  registered once a title exists. Each defers a check to the next game-thread
+  run and returns at once after the press.
+- **Once a run.** A sign-in failure's popup waits for the player, and a
+  sign-out back to the title is theirs to press. The title widget lives on
+  the game instance's UI layout, so a trip back to the frontend makes no new
+  one.
+- **Off switch.** **Skip the title screen** in the launcher's settings for
+  the mod (`mod.json` `settings`, key `skip_title_screen`), saved to
+  `ue4ss\mjolnir-settings\MJOLNIRLobby.json`. With no file, the title is
+  skipped.
+
+Pressing on time matters: a start before sign-in loads the Unreal world with
+no simulation ([game_automation.md](game_automation.md)). The press starts
+the stock sign-in, so `UI.startupReady` still waits for the main menu before
+any host.
 
 ## The main menu's own MULTIPLAYER button
 

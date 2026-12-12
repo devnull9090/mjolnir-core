@@ -1078,6 +1078,17 @@ def next_candidates(archive: Archive, retry_failed: bool) -> list[dict]:
     return sorted(out, key=priority, reverse=True)
 
 
+
+def map_description(rec):
+    """The menus' line for a map: the archive's description and its author,
+    so a community map is never presented as one of the shipped games'."""
+    desc = (rec.get("description") or "").strip()
+    author = (rec.get("author") or "").strip()
+    by = f"By {author}, from the halomaps.org archive." if author else "From the halomaps.org archive."
+    if len(desc) > 160:
+        desc = desc[:157].rsplit(" ", 1)[0] + "..."
+    return f"{desc} {by}".strip()
+
 def run_convert(a, archive: Archive, rec: dict, m: dict) -> dict:
     taken = taken_codes(archive)
     code = next((c["code"] for c in rec.get("conversions") or [] if c.get("map") == m["file"] and c.get("code")), None)
@@ -1091,6 +1102,7 @@ def run_convert(a, archive: Archive, rec: dict, m: dict) -> dict:
     env = dict(os.environ)
     env.setdefault("HCE_PAKS", str(DEFAULT_HCE_PAKS))
     env["TITLE"] = rec.get("title") or m.get("name") or code
+    env["DESCRIPTION"] = map_description(rec)
     env["SOUNDS_MAP"] = str(stock_dir / "sounds.map")
     env["HALO2UE_RESOURCES"] = str(stock_dir)
     env["HALO2UE_REFERENCE_MAPS"] = str(stock_dir)
