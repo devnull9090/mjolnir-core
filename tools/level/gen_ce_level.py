@@ -4562,6 +4562,8 @@ def main():
     ap.add_argument("--code", help="the map's codename: its packages live under /Game/MJOLNIR/Maps/<CODE> "
                     "(docs/map_distribution.md); without it, the older /Game/MJOLNIR/Levels/<name>")
     ap.add_argument("--title")
+    ap.add_argument("--description", help="the map's description in the menus (a custom map's own; "
+                    "stock maps get one built from their title and source game)")
     ap.add_argument("--tag-map", help="the tag map (default: defs/level/ce-tag-map.json, or h2-tag-map.json "
                     "for a Halo 2 staging)")
     ap.add_argument("--custom-tag-map",
@@ -5166,7 +5168,7 @@ def main():
         "schema_version": 1,
         "name": name,
         "title": title,
-        "description": (
+        "description": a.description or (
             f"{title}, from {SOURCE_GAMES.get(source, 'Halo')}: its own collision, spawns, vehicles, "
             "weapons and teleporters."
             if t.get("own_bsp")
