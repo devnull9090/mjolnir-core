@@ -1656,8 +1656,12 @@ def build_cliffs(maps, ps):
     for code, m in maps.items():
         if ((m.get("flux") or {}).get("coast") or {}).get("ground_mesh"):
             specs.append(f"SM_{code}_FluxGround={flux_coast_ground(code, m, ps[code])}")
+    # The sea as a mesh of our own with the dry ground cut out (coast `carve`).
+    # Asked for by name: drawn with Fluid Flux's surface material it came out
+    # as a foam sheet in slabs on Zanzibar's beach and showed a seam across
+    # Yoyorast's sea (2026-12-12), so no map takes it by default.
     for code, m in maps.items():
-        if (m.get("flux") or {}).get("coast"):
+        if ((m.get("flux") or {}).get("coast") or {}).get("carve"):
             import coast_water_mesh
             land = json.load(open(os.path.join(ps[code]["land"], "landscape.json"), encoding="utf-8"))
             base_lvl = json.load(open(ps[code]["level"], encoding="utf-8"))
@@ -2605,7 +2609,7 @@ def stage_assemble(code, m, p):
                                    "pos": [-origin[0], -origin[1], -origin[2]],
                                    "materials": [BED_MATERIAL], "capture_only": True, "cast_shadow": False})
             flux["ground"] = [f"{code.lower()}_flux_ground"]
-        if os.path.exists(os.path.join(p["work"], "coast_water_mesh.json")):
+        if m["flux"]["coast"].get("carve") and os.path.exists(os.path.join(p["work"], "coast_water_mesh.json")):
             flux["coast"]["mesh"] = generated_mesh(code, m, "CoastWater")
         # The sea is Flux's alone. Our own water mesh (SM_<code>_Water) is
         # hidden (it stays in the level, the loader's sea height), and CE's
