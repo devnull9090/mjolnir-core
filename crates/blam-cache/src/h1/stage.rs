@@ -1536,6 +1536,14 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 let resolved = e
                     .tagref(0x50)
                     .and_then(|r| resolve_itmc(&cache.map, r.datum));
+                // Every permutation with its weight: the engine draws one at
+                // random by weight each time the pickup spawns. `asset` is the
+                // single item a fixed placement shows.
+                let permutations: Vec<Value> = resolved
+                    .iter()
+                    .flat_map(|(_, _, items)| items.iter())
+                    .map(|(a, tc, w)| json!({ "asset": a, "tag_class": tc, "weight": w }))
+                    .collect();
                 let (item_collection, col_spawn_time, asset, tag_class) = match resolved {
                     Some((col_name, cst, items)) => {
                         let best = heaviest_first(items);
@@ -1551,6 +1559,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                     "asset": asset,
                     "tag_class": tag_class,
                     "item_collection": item_collection,
+                    "permutations": permutations,
                     "levitate": (flags & 1) != 0,
                     "pos": e.vec3(0x40),
                     "rot": [e.f32(0x4C), 0.0, 0.0],
