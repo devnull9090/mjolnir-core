@@ -230,7 +230,7 @@ def infer_weapon_role(spec, asset=""):
         return ["plasma_rifle", "plasma_pistol"]
     # Flamethrower / short-range stream
     if "flame" in low or label == "ft" or (0.0 < init_vel < 0.7 and rps >= 8.0 and not uses_battery):
-        return ["flamethrower", "assault_rifle"]
+        return ["flamethrower"]
     # Mid-range precision rifles (battle rifle, carbine, DMR)
     if any(tok in low for tok in ("battle", "br55", "carbine", "dmr", "rifle")) and "assault" not in low and "sniper" not in low:
         return ["battle_rifle", "assault_rifle"]
