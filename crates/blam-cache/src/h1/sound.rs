@@ -1151,7 +1151,7 @@ mod tests {
             "sound\\custom\\loop_test".into(),
             LoopSpec {
                 tag_path: "sound\\custom\\loop_test".into(),
-                min_distance: 0.0,
+                min_distance: None,
                 max_distance: 20.0,
                 tracks: vec![LoopTrackSpec {
                     gain: 1.0,
