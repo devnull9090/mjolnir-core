@@ -1134,7 +1134,7 @@ impl ShaderTable {
         let mut ripple_indices = BTreeSet::new();
         ripple_indices.insert(0usize);
         let ripples: Vec<Value> = root
-            .block(0x104, 0x4C)
+            .block(0x124, 0x4C)
             .iter()
             .map(|r| {
                 let mi = r.u16(0x3A) as usize;
