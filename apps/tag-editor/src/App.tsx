@@ -14,6 +14,9 @@ import { ScriptViewer } from "./components/ScriptViewer";
 import { ScenarioViewer } from "./components/ScenarioViewer";
 import { ModelViewer } from "./components/ModelViewer";
 import { MeshViewer } from "./components/MeshViewer";
+import { UeAssetViewer } from "./components/UeAssetViewer";
+import { MegaloViewer } from "./components/MegaloViewer";
+import { LevelStudio } from "./components/LevelStudio";
 import { TabBar } from "./components/TabBar";
 import { Shortcuts } from "./components/Shortcuts";
 import { QuickOpen } from "./components/QuickOpen";
@@ -21,6 +24,7 @@ import { ContextMenuHost } from "./components/ContextMenu";
 import { NewTagDialog } from "./components/NewTagDialog";
 import { TsvPasteDialog } from "./components/TsvPasteDialog";
 import { DiffDialog } from "./components/DiffDialog";
+import { BatchEditDialog } from "./components/BatchEditDialog";
 import { RefTreeDialog } from "./components/RefTreeDialog";
 import { TagHeader } from "./components/TagChrome";
 import { MODEL_GROUPS, activeViewMode } from "./stores/editor-store";
@@ -79,6 +83,7 @@ function Editor() {
       <NewTagDialog />
       <TsvPasteDialog />
       <DiffDialog />
+      <BatchEditDialog />
       <RefTreeDialog />
       <ContextMenuHost />
       <TagTree />
@@ -94,6 +99,12 @@ function Editor() {
           <SoundViewer />
         ) : active.kind === "mesh" ? (
           <MeshViewer />
+        ) : active.kind === "ue_asset" ? (
+          <UeAssetViewer packagePath={active.path ?? active.label} />
+        ) : active.kind === "megalo" ? (
+          <MegaloViewer />
+        ) : active.kind === "level_studio" ? (
+          <LevelStudio />
         ) : viewMode === "script" && scriptable ? (
           // The special views keep the tag header, and with it the view
           // switcher: it is the only way back to the fields.

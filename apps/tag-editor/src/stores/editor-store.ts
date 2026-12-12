@@ -57,14 +57,28 @@ export type FieldsView = "form" | "tree";
 export type SpecialView = "script" | "model" | "world";
 export type ViewMode = FieldsView | SpecialView;
 
-/** Groups whose geometry the Model view can draw. */
-export const MODEL_GROUPS = ["model", "collision_model", "skeleton_model"];
+/** Groups whose geometry and/or jmad animations the Model view can draw. */
+export const MODEL_GROUPS = [
+  "model",
+  "collision_model",
+  "skeleton_model",
+  "model_animation_graph",
+  "biped",
+  "vehicle",
+  "weapon",
+  "scenery",
+  "crate",
+  "equipment",
+  "projectile",
+  "device_machine",
+  "device_control",
+];
 
-/** One open document: a tag, a texture, a sound or a mesh, shown as a tab. */
+/** One open document or studio tool, shown as a tab. */
 export type Tab = {
   id: number;
-  kind: "tag" | "texture" | "sound" | "mesh";
-  /** Catalog index within its kind. */
+  kind: "tag" | "texture" | "sound" | "mesh" | "ue_asset" | "megalo" | "level_studio";
+  /** Catalog index within its kind (-1 for studio/UE package tools). */
   index: number;
   label: string;
   /** Blam group, for tags — half of the identity that survives game updates. */
@@ -240,10 +254,9 @@ type EditorState = {
    *  preference; a special view is the active tab's alone. */
   setViewMode: (mode: ViewMode) => void;
 
-  /** What the left panel browses: assets, tag groups, textures, sounds, or
-   * the mod. */
-  browse: "files" | "tags" | "textures" | "sounds" | "mod";
-  setBrowse: (browse: "files" | "tags" | "textures" | "sounds" | "mod") => void;
+  /** What the left panel browses: assets, tag groups, textures, sounds, studio, or the mod. */
+  browse: "files" | "tags" | "textures" | "sounds" | "studio" | "mod";
+  setBrowse: (browse: "files" | "tags" | "textures" | "sounds" | "studio" | "mod") => void;
 
   /** The open mod project; edits autosave into it while one is open. */
   project: ProjectView | null;
@@ -281,6 +294,12 @@ type EditorState = {
   closeNewTag: () => void;
   /** Create the clone. Resolves to a problem to show, or null on success. */
   createNewTag: (path: string, assetReference: string) => Promise<string | null>;
+  cloneWithDeps: (
+    path: string,
+    assetReference: string,
+    depIndices: number[],
+    suffix: string,
+  ) => Promise<{ ok: true; created: number; repointed: number; warnings: string[] } | { ok: false; error: string }>;
   removeNewTag: (group: string, tag: string) => Promise<void>;
   exportMod: () => Promise<void>;
   /** Bake even when an edit sets a string id the shipped registry lacks. */
@@ -397,6 +416,12 @@ type EditorState = {
   /** Compare the active tag as shipped against the mod's edits. */
   openDiffEdits: () => Promise<void>;
   closeDiff: () => void;
+
+  /** Batch field search & bulk edit dialog open state. */
+  batchEditOpen: boolean;
+  openBatchEdit: () => void;
+  closeBatchEdit: () => void;
+  reloadOpenTag: () => Promise<void>;
 
   /** The reference tree dialog's contents while one is open. */
   refTree: RefNode | null;
@@ -908,7 +933,14 @@ export const useEditor = create<EditorState>((set, get) => {
     },
 
     async openTab(kind, index, label, ident) {
-      const existing = get().tabs.find((t) => t.kind === kind && t.index === index);
+      const existing =
+        kind === "ue_asset" || kind === "megalo" || kind === "level_studio"
+          ? get().tabs.find(
+              (t) =>
+                t.kind === kind &&
+                (ident?.path ? t.path === ident.path : t.label === label),
+            )
+          : get().tabs.find((t) => t.kind === kind && t.index === index);
       if (existing) {
         await get().activateTab(existing.id);
         return;
@@ -990,8 +1022,15 @@ export const useEditor = create<EditorState>((set, get) => {
           selectedTexture: null,
           selectedSound: null,
         });
-      } else {
+      } else if (tab.kind === "texture") {
         await loadTexture(tab.index);
+      } else {
+        set({
+          selectedTag: null,
+          selectedTexture: null,
+          selectedSound: null,
+          selectedMesh: null,
+        });
       }
     },
 
@@ -1509,6 +1548,25 @@ export const useEditor = create<EditorState>((set, get) => {
       set({ diff: null, diffLoading: false });
     },
 
+    batchEditOpen: false,
+    openBatchEdit() {
+      set({ batchEditOpen: true });
+    },
+    closeBatchEdit() {
+      set({ batchEditOpen: false });
+    },
+    async reloadOpenTag() {
+      const idx = get().selectedTag;
+      if (idx !== null) {
+        try {
+          set({ tag: await api.readTag(idx) });
+        } catch {
+          // ignore
+        }
+      }
+      if (get().project) await get().refreshProject();
+    },
+
     refTree: null,
     refTreeLoading: false,
     refTreeDepth: 2,
@@ -1958,6 +2016,40 @@ export const useEditor = create<EditorState>((set, get) => {
         await get().openTab("tag", made.index, label, { group: made.group, path: made.tag });
       }
       return null;
+    },
+
+    async cloneWithDeps(path, assetReference, depIndices, suffix) {
+      const from = get().newTagFrom;
+      if (!from) return { ok: false, error: "nothing to clone" };
+      let rep;
+      try {
+        rep = await api.cloneTagWithDeps(
+          from.index,
+          path,
+          assetReference.trim() || null,
+          depIndices,
+          suffix,
+        );
+      } catch (e) {
+        return { ok: false, error: String(e) };
+      }
+      set({ newTagFrom: null, projectError: null });
+      refreshTagLists(rep.root.group);
+      for (const c of rep.created) refreshTagLists(c.group);
+      if (get().project) await get().refreshProject();
+      if (rep.root.index !== null) {
+        const label = `${rep.root.tag.split("/").pop() ?? rep.root.tag}.${rep.root.group}`;
+        await get().openTab("tag", rep.root.index, label, {
+          group: rep.root.group,
+          path: rep.root.tag,
+        });
+      }
+      return {
+        ok: true,
+        created: rep.created.length + 1,
+        repointed: rep.repointed_refs,
+        warnings: rep.warnings,
+      };
     },
 
     async removeNewTag(group, tag) {

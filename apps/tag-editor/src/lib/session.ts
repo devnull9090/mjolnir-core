@@ -110,7 +110,15 @@ function sanitizedUi(raw: unknown): TabUiState | null {
   return ui;
 }
 
-const KINDS: Tab["kind"][] = ["tag", "texture", "sound", "mesh"];
+const KINDS: Tab["kind"][] = [
+  "tag",
+  "texture",
+  "sound",
+  "mesh",
+  "ue_asset",
+  "megalo",
+  "level_studio",
+];
 
 /** The stored session, validated row by row; garbage clears itself. */
 export function loadStoredSession(): PersistedSession | null {

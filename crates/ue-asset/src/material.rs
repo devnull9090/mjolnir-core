@@ -31,12 +31,22 @@ pub struct ColorParameter {
     pub value: [f64; 4],
 }
 
+#[derive(Debug, Clone)]
+pub struct ScalarParameter {
+    pub name: String,
+    pub value: f64,
+}
+
 #[derive(Debug, Default)]
 pub struct MaterialInfo {
     /// Package name of the parent material or instance, when imported.
     pub parent: Option<String>,
     pub textures: Vec<TextureParameter>,
     pub colors: Vec<ColorParameter>,
+    pub scalars: Vec<ScalarParameter>,
+    pub two_sided: Option<bool>,
+    pub blend_mode: Option<String>,
+    pub opacity_mask_clip: Option<f32>,
 }
 
 /// The imported package a `FPackageIndex` object reference points into, if it
@@ -66,7 +76,13 @@ pub fn parse_material_instance(
     let mut w = Walker::new(ctx, data);
     let props = w.read_object(
         "MaterialInstanceConstant",
-        Keep::Names(&["Parent", "TextureParameterValues", "VectorParameterValues"]),
+        Keep::Names(&[
+            "Parent",
+            "TextureParameterValues",
+            "VectorParameterValues",
+            "ScalarParameterValues",
+            "BasePropertyOverrides",
+        ]),
     )?;
 
     let mut out = MaterialInfo::default();
@@ -125,6 +141,45 @@ pub fn parse_material_instance(
                 name,
                 value: [f(0), f(1), f(2), f(3)],
             });
+        }
+    }
+    if let Some(Value::Array(list)) = props.get("ScalarParameterValues") {
+        for entry in list {
+            let Value::Struct(fields) = entry else {
+                continue;
+            };
+            let name = fields
+                .get("ParameterInfo")
+                .and_then(|v| match v {
+                    Value::Struct(info) => info.get("Name").and_then(|n| n.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("")
+                .to_string();
+            let val = match fields.get("ParameterValue") {
+                Some(Value::Float(x)) => *x,
+                _ => continue,
+            };
+            out.scalars.push(ScalarParameter { name, value: val });
+        }
+    }
+    if let Some(Value::Struct(ovr)) = props.get("BasePropertyOverrides") {
+        if let Some(Value::Bool(b)) = ovr.get("TwoSided") {
+            out.two_sided = Some(*b);
+        }
+        if let Some(bm) = ovr.get("BlendMode") {
+            out.blend_mode = match bm {
+                Value::Name(s) | Value::Str(s) => Some(s.clone()),
+                Value::Int(0) => Some("BLEND_Opaque".into()),
+                Value::Int(1) => Some("BLEND_Masked".into()),
+                Value::Int(2) => Some("BLEND_Translucent".into()),
+                Value::Int(3) => Some("BLEND_Additive".into()),
+                Value::Int(4) => Some("BLEND_Modulate".into()),
+                _ => None,
+            };
+        }
+        if let Some(Value::Float(x)) = ovr.get("OpacityMaskClipValue") {
+            out.opacity_mask_clip = Some(*x as f32);
         }
     }
     Ok(out)
@@ -188,4 +243,75 @@ pub fn base_color_tint(colors: &[ColorParameter]) -> Option<[f64; 4]> {
             lum(&a.value).total_cmp(&lum(&b.value))
         })
         .map(|c| c.value)
+}
+
+fn find_tex<'a>(
+    textures: &'a [TextureParameter],
+    param_keys: &[&str],
+    suffixes: &[&str],
+) -> Option<&'a TextureParameter> {
+    let by_param = textures.iter().find(|t| {
+        let n = t.name.to_ascii_lowercase();
+        param_keys.iter().any(|k| n.contains(k))
+    });
+    if by_param.is_some() {
+        return by_param;
+    }
+    textures.iter().find(|t| {
+        let leaf = t.package.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+        suffixes.iter().any(|s| leaf.ends_with(s))
+    })
+}
+
+pub fn normal_map<'a>(textures: &'a [TextureParameter]) -> Option<&'a TextureParameter> {
+    find_tex(
+        textures,
+        &["normal", "normmap", "nrm", "bump"],
+        &["_n", "_nrm", "_normal", "_nm"],
+    )
+}
+
+/// Packed ORM / RMA / roughness-metallic-AO texture.
+pub fn orm_map<'a>(textures: &'a [TextureParameter]) -> Option<&'a TextureParameter> {
+    find_tex(
+        textures,
+        &["orm", "rma", "roughness", "metallic", "ao_r_m", "mask_comp", "arm"],
+        &["_orm", "_rma", "_ord", "_arm", "_comp", "_rm", "_r"],
+    )
+}
+
+pub fn emissive_map<'a>(textures: &'a [TextureParameter]) -> Option<&'a TextureParameter> {
+    find_tex(
+        textures,
+        &["emissive", "emiss", "glow"],
+        &["_e", "_em", "_emissive", "_glow"],
+    )
+}
+
+pub fn opacity_map<'a>(textures: &'a [TextureParameter]) -> Option<&'a TextureParameter> {
+    find_tex(
+        textures,
+        &["opacity", "opacitymask", "alphamask", "cutout"],
+        &["_opacity", "_op", "_alpha"],
+    )
+}
+
+pub fn emissive_color(colors: &[ColorParameter]) -> Option<[f64; 4]> {
+    colors
+        .iter()
+        .find(|c| {
+            let n = c.name.to_ascii_lowercase();
+            n.contains("emiss") || n.contains("glow")
+        })
+        .map(|c| c.value)
+}
+
+pub fn scalar_value(scalars: &[ScalarParameter], keys: &[&str]) -> Option<f64> {
+    scalars
+        .iter()
+        .find(|s| {
+            let n = s.name.to_ascii_lowercase();
+            keys.iter().any(|k| n.contains(k))
+        })
+        .map(|s| s.value)
 }

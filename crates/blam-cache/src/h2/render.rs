@@ -367,6 +367,37 @@ fn sample_alpha(img: &Image, u: f32, v: f32) -> u8 {
     (top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8
 }
 
+/// Composite `alpha` (and optional second cutout `also`) into each mip's alpha channel.
+fn composite_cutout(mips: &mut Vec<Image>, a: &Image, b: Option<&Image>, combine: bool) {
+    if let Some(m0) = mips.first() {
+        if (m0.width as u64) * (m0.height as u64) < (a.width as u64) * (a.height as u64) {
+            let mut rgba = Vec::with_capacity((a.width * a.height * 4) as usize);
+            for y in 0..a.height {
+                for x in 0..a.width {
+                    let (sx, sy) = (x * m0.width / a.width, y * m0.height / a.height);
+                    let at = ((sy * m0.width + sx) * 4) as usize;
+                    rgba.extend_from_slice(&m0.rgba[at..at + 4]);
+                }
+            }
+            *mips = vec![Image { width: a.width, height: a.height, rgba }];
+        }
+    }
+    for m in mips.iter_mut() {
+        for y in 0..m.height {
+            for x in 0..m.width {
+                let u = (x as f32 + 0.5) / m.width as f32;
+                let v = (y as f32 + 0.5) / m.height as f32;
+                let at = ((y * m.width + x) * 4 + 3) as usize;
+                let mut cut = sample_alpha(a, u, v);
+                if let Some(b) = b {
+                    cut = ((cut as u32 * sample_alpha(b, u, v) as u32 + 127) / 255) as u8;
+                }
+                m.rgba[at] = if combine { ((m.rgba[at] as u32 * cut as u32 + 127) / 255) as u8 } else { cut };
+            }
+        }
+    }
+}
+
 /// The plasma_one_channel_self_illumination pass's band, as compiled: 1
 /// where the map's alpha is at `level` (pixel constant 2's alpha), falling
 /// to 0 a quarter away, sharpened twice by (2x - 1)^2. The pass adds red x
@@ -585,35 +616,7 @@ impl Textures {
                 Some(t) => decode_bitmap(cache, t, 0)?.into_iter().next(),
                 None => None,
             };
-            // A base smaller than the cut-out (a placeholder colour) is
-            // taken to the cut-out's size first, as one level.
-            if let Some(m0) = mips.first() {
-                if (m0.width as u64) * (m0.height as u64) < (a.width as u64) * (a.height as u64) {
-                    let mut rgba = Vec::with_capacity((a.width * a.height * 4) as usize);
-                    for y in 0..a.height {
-                        for x in 0..a.width {
-                            let (sx, sy) = (x * m0.width / a.width, y * m0.height / a.height);
-                            let at = ((sy * m0.width + sx) * 4) as usize;
-                            rgba.extend_from_slice(&m0.rgba[at..at + 4]);
-                        }
-                    }
-                    *mips = vec![Image { width: a.width, height: a.height, rgba }];
-                }
-            }
-            for m in mips.iter_mut() {
-                for y in 0..m.height {
-                    for x in 0..m.width {
-                        let u = (x as f32 + 0.5) / m.width as f32;
-                        let v = (y as f32 + 0.5) / m.height as f32;
-                        let at = ((y * m.width + x) * 4 + 3) as usize;
-                        let mut cut = sample_alpha(&a, u, v);
-                        if let Some(b) = &b {
-                            cut = ((cut as u32 * sample_alpha(b, u, v) as u32 + 127) / 255) as u8;
-                        }
-                        m.rgba[at] = if combine { ((m.rgba[at] as u32 * cut as u32 + 127) / 255) as u8 } else { cut };
-                    }
-                }
-            }
+            composite_cutout(mips, &a, b.as_ref(), combine);
             Ok(())
         })
     }
@@ -3568,4 +3571,406 @@ mod tests {
         assert_eq!(tpl.slots, ["env", "mask", "self_illum", "base", ""]);
         assert!(tpl.alpha_tested == false);
     }
+}
+
+// --- In-memory Halo 2 3D preview extraction for blam-viewport ----------------
+
+#[derive(Debug, Clone)]
+pub struct PreviewTexture {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreviewSubmesh {
+    pub shader_name: String,
+    pub texture_index: Option<usize>,
+    pub base_color: [f32; 4],
+    pub alpha_tested: bool,
+    pub transparent: bool,
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreviewScene {
+    pub name: String,
+    pub textures: Vec<PreviewTexture>,
+    pub submeshes: Vec<PreviewSubmesh>,
+    pub spawns: Vec<[f32; 3]>,
+}
+
+struct PreviewShader {
+    name: String,
+    texture: Option<usize>,
+    base_scale: [f32; 2],
+    alpha_tested: bool,
+    transparent: bool,
+    drawn: bool,
+}
+
+struct PreviewCache<'c> {
+    cache: &'c Cache,
+    textures: Vec<PreviewTexture>,
+    tex_map: BTreeMap<(usize, u32, u32), Option<usize>>,
+    shaders: Vec<PreviewShader>,
+    shader_map: BTreeMap<(usize, u32), usize>,
+}
+
+impl<'c> PreviewCache<'c> {
+    fn new(cache: &'c Cache) -> Self {
+        Self {
+            cache,
+            textures: Vec::new(),
+            tex_map: BTreeMap::new(),
+            shaders: Vec::new(),
+            shader_map: BTreeMap::new(),
+        }
+    }
+
+    fn decode_image(&self, tag: &Tag<'c>, submap: u32) -> Option<bitmap::Image> {
+        let tex_path = self.cache.textures.as_ref()?;
+        let infos = bitmap::infos(tag);
+        let info = infos.get(submap as usize).or_else(|| infos.first())?;
+        let raw = bitmap::read_entry(tex_path, info.offset, info.size).ok()?;
+        let imgs = if info.kind == 2 {
+            bitmap::decode_cube(info, &raw).ok()
+        } else {
+            bitmap::decode(info, &raw).ok()
+        }?;
+        imgs.into_iter().next()
+    }
+
+    fn decode_bitm(&mut self, tag: &Tag<'c>, submap: u32) -> Option<usize> {
+        let key = (tag.file as *const CacheFile as usize, tag.entry.datum, submap);
+        if let Some(hit) = self.tex_map.get(&key) {
+            return *hit;
+        }
+        let top = self.decode_image(tag, submap)?;
+        let idx = self.textures.len();
+        self.textures.push(PreviewTexture {
+            name: tag.name().to_string(),
+            width: top.width,
+            height: top.height,
+            rgba: top.rgba,
+        });
+        self.tex_map.insert(key, Some(idx));
+        Some(idx)
+    }
+
+    fn decode_bitm_cutout(
+        &mut self,
+        base: &Tag<'c>,
+        submap: u32,
+        alpha: &Tag<'c>,
+        also: Option<&Tag<'c>>,
+        combine: bool,
+    ) -> Option<usize> {
+        let key = (
+            base.file as *const CacheFile as usize,
+            base.entry.datum ^ alpha.entry.datum.rotate_left(13),
+            submap,
+        );
+        if let Some(hit) = self.tex_map.get(&key) {
+            return *hit;
+        }
+        let Some(base_img) = self.decode_image(base, submap) else {
+            return None;
+        };
+        let mut mips = vec![base_img];
+        if let Some(a_img) = self.decode_image(alpha, 0) {
+            let b_img = also.and_then(|t| self.decode_image(t, 0));
+            composite_cutout(&mut mips, &a_img, b_img.as_ref(), combine);
+        }
+        let top = mips.into_iter().next()?;
+        let idx = self.textures.len();
+        self.textures.push(PreviewTexture {
+            name: base.name().to_string(),
+            width: top.width,
+            height: top.height,
+            rgba: top.rgba,
+        });
+        self.tex_map.insert(key, Some(idx));
+        Some(idx)
+    }
+
+    fn shader(&mut self, tag: Option<Tag<'c>>) -> usize {
+        let key = tag
+            .map(|t| (t.file as *const CacheFile as usize, t.entry.datum))
+            .unwrap_or((0, u32::MAX));
+        if let Some(&idx) = self.shader_map.get(&key) {
+            return idx;
+        }
+        let sh = if let Some(sh_tag) = tag {
+            let root = sh_tag.root;
+            let tpl_name = root
+                .tagref(0x00)
+                .map(|r| r.name().rsplit('\\').next().unwrap_or("").to_string())
+                .unwrap_or_default();
+            let tpl = template(&tpl_name);
+            let mut base_tag: Option<(Tag<'c>, u32)> = None;
+            let mut placeholder_base: Option<(Tag<'c>, u32)> = None;
+            let mut role_tags: BTreeMap<&str, Tag<'c>> = BTreeMap::new();
+            let mut constants: Vec<[f32; 4]> = Vec::new();
+            if let Some(p) = root.block(0x20, 0x7C).get(0) {
+                for (slot, b) in p.block(0x04, 0x0C).iter().enumerate() {
+                    let Some(&role) = tpl.slots.get(slot) else { break };
+                    if role.is_empty() {
+                        continue;
+                    }
+                    let Some(t) = self.cache.tag(sh_tag.file, b.u32(0)) else {
+                        continue;
+                    };
+                    if is_placeholder(t.name()) {
+                        if role == "base" && tpl.alpha_tested && tpl.alpha_from != "base" && placeholder_base.is_none() {
+                            placeholder_base = Some((t, b.u32(4)));
+                        }
+                        continue;
+                    }
+                    role_tags.entry(role).or_insert(t);
+                    if role == "base" && base_tag.is_none() {
+                        base_tag = Some((t, b.u32(4)));
+                    }
+                }
+                constants = p
+                    .block(0x14, 0x10)
+                    .iter()
+                    .map(|c| [c.f32(0), c.f32(4), c.f32(8), c.f32(12)])
+                    .collect();
+            }
+            if base_tag.is_none() {
+                if let Some(t) = root
+                    .block(0x0C, 0x50)
+                    .get(0)
+                    .and_then(|rp| rp.tagref(0x00))
+                    .and_then(|r| self.cache.follow(r))
+                {
+                    if !is_placeholder(t.name()) {
+                        base_tag = Some((t, 0));
+                    }
+                }
+            }
+            if base_tag.is_none() {
+                base_tag = placeholder_base;
+            }
+            let base_scale = tpl
+                .tiling
+                .iter()
+                .find(|(n, _)| *n == "base")
+                .and_then(|&(_, i)| constants.get(i))
+                .map(|c| {
+                    [
+                        if c[0] == 0.0 { 1.0 } else { c[0] },
+                        if c[1] == 0.0 { 1.0 } else { c[1] },
+                    ]
+                })
+                .unwrap_or([1.0, 1.0]);
+            let texture = match base_tag {
+                Some((bt, sub)) if tpl.alpha_tested && tpl.alpha_from != "base" => {
+                    let bump = if tpl.alpha_combined && tpl.alpha_from != "bump" {
+                        role_tags.get("bump").copied()
+                    } else {
+                        None
+                    };
+                    let (alpha, also) = match role_tags.get(tpl.alpha_from).copied() {
+                        Some(a) => (Some(a), bump),
+                        None => (bump, None),
+                    };
+                    if let Some(a) = alpha {
+                        self.decode_bitm_cutout(&bt, sub, &a, also.as_ref(), tpl.alpha_combined)
+                    } else {
+                        self.decode_bitm(&bt, sub)
+                    }
+                }
+                Some((bt, sub)) => self.decode_bitm(&bt, sub),
+                None => None,
+            };
+            PreviewShader {
+                name: sh_tag.name().to_string(),
+                texture,
+                base_scale,
+                alpha_tested: tpl.alpha_tested,
+                transparent: tpl.transparent != 0,
+                drawn: tpl_name != "water_edge_blend",
+            }
+        } else {
+            PreviewShader {
+                name: "missing_shader".into(),
+                texture: None,
+                base_scale: [1.0, 1.0],
+                alpha_tested: false,
+                transparent: false,
+                drawn: true,
+            }
+        };
+        let idx = self.shaders.len();
+        self.shaders.push(sh);
+        self.shader_map.insert(key, idx);
+        idx
+    }
+}
+
+fn append_section_to_buckets(
+    buckets: &mut BTreeMap<usize, Prim>,
+    materials: &[usize],
+    shaders: &[PreviewShader],
+    section: &Section,
+    frame: Frame,
+) {
+    for part in section.parts.iter().filter(|p| p.is_drawn()) {
+        let Some(&sh_idx) = materials.get(part.material.max(0) as usize) else {
+            continue;
+        };
+        let sh = &shaders[sh_idx];
+        if !sh.drawn {
+            continue;
+        }
+        buckets
+            .entry(sh_idx)
+            .or_default()
+            .add(section, part, frame, sh.base_scale, None, None, 0);
+    }
+}
+
+fn finalize_preview(name: String, cache: PreviewCache<'_>, buckets: BTreeMap<usize, Prim>, spawns: Vec<[f32; 3]>) -> PreviewScene {
+    let mut submeshes = Vec::with_capacity(buckets.len());
+    for (sh_idx, prim) in buckets {
+        if prim.indices.is_empty() {
+            continue;
+        }
+        let sh = &cache.shaders[sh_idx];
+        let positions: Vec<[f32; 3]> = prim
+            .positions
+            .into_iter()
+            .map(|p| [p[0] / WU_TO_M, -p[2] / WU_TO_M, p[1] / WU_TO_M])
+            .collect();
+        let normals: Vec<[f32; 3]> = prim
+            .normals
+            .into_iter()
+            .map(|n| [n[0], -n[2], n[1]])
+            .collect();
+        submeshes.push(PreviewSubmesh {
+            shader_name: sh.name.clone(),
+            texture_index: sh.texture,
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            alpha_tested: sh.alpha_tested,
+            transparent: sh.transparent,
+            positions,
+            normals,
+            uvs: prim.uv0,
+            indices: prim.indices,
+        });
+    }
+    PreviewScene {
+        name,
+        textures: cache.textures,
+        submeshes,
+        spawns,
+    }
+}
+
+/// Extract textured 3D render geometry for a Halo 2 structure BSP (`sbsp`) or the scenario's first BSP.
+pub fn extract_bsp_preview(cache: &Cache, bsp_tag: Option<Tag<'_>>) -> Result<PreviewScene, Error> {
+    let scnr = cache.scenario().ok();
+    let sbsp = match bsp_tag {
+        Some(t) => t,
+        None => {
+            let s = scnr
+                .as_ref()
+                .ok_or_else(|| Error::Format("the map has no scenario tag".into()))?;
+            let bsps = s.root.block(0x210, 0x44);
+            let first = bsps
+                .get(0)
+                .ok_or_else(|| Error::Format("the scenario has no structure BSP".into()))?;
+            first
+                .tagref(0x10)
+                .and_then(|r| cache.follow(r))
+                .ok_or_else(|| Error::Format("structure BSP 0 has no sbsp data".into()))?
+        }
+    };
+
+    let mut pcache = PreviewCache::new(cache);
+    let materials: Vec<usize> = sbsp
+        .root
+        .block(0xA4, 0x20)
+        .iter()
+        .map(|m| m.tagref(0x08).or_else(|| m.tagref(0x00)).and_then(|r| cache.follow(r)))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|t| pcache.shader(t))
+        .collect();
+
+    let mut buckets: BTreeMap<usize, Prim> = BTreeMap::new();
+    for c in sbsp.root.block(0x9C, 0xB0).iter() {
+        if let Ok(section) = geometry::read(cache, sbsp.file, c.at(0x28), c.u16(0) as usize, section_compression(c)) {
+            append_section_to_buckets(&mut buckets, &materials, &pcache.shaders, &section, Frame::IDENTITY);
+        }
+    }
+
+    let defs: Vec<Option<Section>> = sbsp
+        .root
+        .block(0x138, 0xC8)
+        .iter()
+        .map(|d| geometry::read(cache, sbsp.file, d.at(0x28), d.u16(0) as usize, section_compression(d)).ok())
+        .collect();
+    for inst in sbsp.root.block(0x140, 0x58).iter() {
+        let Some(Some(def)) = defs.get(inst.i16(0x34).max(0) as usize) else {
+            continue;
+        };
+        let scale = if inst.f32(0) == 0.0 { 1.0 } else { inst.f32(0) };
+        let frame = Frame {
+            scale,
+            axes: [inst.vec3(0x04), inst.vec3(0x10), inst.vec3(0x1C)],
+            origin: inst.vec3(0x28),
+        };
+        append_section_to_buckets(&mut buckets, &materials, &pcache.shaders, def, frame);
+    }
+
+    let spawns: Vec<[f32; 3]> = scnr
+        .map(|s| s.root.block(0x100, 0x34).iter().map(|e| e.vec3(0x00)).collect())
+        .unwrap_or_default();
+
+    Ok(finalize_preview(sbsp.name().to_string(), pcache, buckets, spawns))
+}
+
+/// Extract textured 3D render geometry for a Halo 2 render model (`mode`).
+pub fn extract_model_preview(cache: &Cache, mode_tag: &Tag<'_>) -> Result<PreviewScene, Error> {
+    let mut pcache = PreviewCache::new(cache);
+    let root = mode_tag.root;
+    let materials: Vec<usize> = root
+        .block(0x60, 0x20)
+        .iter()
+        .map(|m| m.tagref(0x08).or_else(|| m.tagref(0x00)).and_then(|r| cache.follow(r)))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|t| pcache.shader(t))
+        .collect();
+    let sections = root.block(0x24, 0x5C);
+    let mut wanted = Vec::new();
+    for region in root.block(0x1C, 0x10).iter() {
+        let Some(perm) = region.block(0x08, 0x10).get(0) else {
+            continue;
+        };
+        if let Some(s) = (0..6).rev().map(|k| perm.i16(0x04 + 2 * k)).find(|&s| s >= 0) {
+            if !wanted.contains(&s) {
+                wanted.push(s);
+            }
+        }
+    }
+    let mut buckets: BTreeMap<usize, Prim> = BTreeMap::new();
+    for s in wanted {
+        let Some(sec) = sections.get(s as usize) else {
+            continue;
+        };
+        let bounds = sec.block(0x1C, 0x38).get(0).or_else(|| root.block(0x14, 0x38).get(0));
+        let compression = Compression::from(sec.u16(0x1A), bounds);
+        if let Ok(section) = geometry::read(cache, mode_tag.file, sec.at(0x38), sec.u16(0x04) as usize, compression) {
+            append_section_to_buckets(&mut buckets, &materials, &pcache.shaders, &section, Frame::IDENTITY);
+        }
+    }
+    Ok(finalize_preview(mode_tag.name().to_string(), pcache, buckets, Vec::new()))
 }

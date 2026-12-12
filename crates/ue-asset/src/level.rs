@@ -238,6 +238,18 @@ pub struct Cell {
     pub skips: BTreeMap<String, usize>,
 }
 
+/// Atmosphere & sun lighting extracted from a persistent level package.
+#[derive(Debug, Default, Clone)]
+pub struct LevelAtmosphere {
+    /// Direction *toward* the primary sun light in Unreal world space.
+    pub sun_dir: Option<[f32; 3]>,
+    pub sun_color: Option<[f32; 3]>,
+    pub sun_intensity: Option<f32>,
+    pub sky_color: Option<[f32; 3]>,
+    pub fog_color: Option<[f32; 3]>,
+    pub fog_density: Option<f32>,
+}
+
 impl Cell {
     pub fn unique_meshes(&self) -> usize {
         let mut seen: Vec<&MeshRef> = self.placements.iter().map(|p| &p.mesh).collect();
@@ -676,6 +688,117 @@ impl<'a> CellReader<'a> {
             }
         }
         Ok(cell)
+    }
+
+    /// Extract directional sun, sky light, and exponential height fog from a level package.
+    pub fn read_atmosphere(&self, data: &[u8]) -> Result<LevelAtmosphere, crate::zen::Error> {
+        let package = Package::parse(data)?;
+        let mut out = LevelAtmosphere::default();
+
+        const ATMOS_KEEP: &[&str] = &[
+            "RelativeRotation",
+            "Intensity",
+            "LightColor",
+            "bVisible",
+            "FogInscatteringLuminance",
+            "FogInscatteringColor",
+            "FogDensity",
+        ];
+
+        fn parse_rgb(v: Option<&Value>) -> Option<[f32; 3]> {
+            match v? {
+                Value::Array(items) if items.len() >= 3 => {
+                    let f = |i: usize| match items[i] {
+                        Value::Float(x) => x as f32,
+                        Value::Int(x) => x as f32,
+                        _ => 1.0,
+                    };
+                    let rgb = [f(0), f(1), f(2)];
+                    if rgb.iter().any(|&c| c > 1.5) {
+                        Some([
+                            (rgb[0] / 255.0).powf(2.2),
+                            (rgb[1] / 255.0).powf(2.2),
+                            (rgb[2] / 255.0).powf(2.2),
+                        ])
+                    } else {
+                        Some(rgb)
+                    }
+                }
+                Value::Struct(s) => {
+                    let get = |k: &str| match s.get(k) {
+                        Some(Value::Float(x)) => Some(*x as f32),
+                        Some(Value::Int(x)) => Some(*x as f32),
+                        _ => None,
+                    };
+                    let r = get("R")?;
+                    let g = get("G")?;
+                    let b = get("B")?;
+                    if r > 1.5 || g > 1.5 || b > 1.5 {
+                        Some([
+                            (r / 255.0).powf(2.2),
+                            (g / 255.0).powf(2.2),
+                            (b / 255.0).powf(2.2),
+                        ])
+                    } else {
+                        Some([r, g, b])
+                    }
+                }
+                _ => None,
+            }
+        }
+
+        for ei in 0..package.exports.len() {
+            let class = self.class_leaf(&package, ei);
+            if class.starts_with("bp:") || class.starts_with("export:") {
+                continue;
+            }
+            let is_sun = self.derives(&class, "DirectionalLightComponent");
+            let is_sky = self.derives(&class, "SkyLightComponent");
+            let is_fog = self.derives(&class, "ExponentialHeightFogComponent");
+            if !is_sun && !is_sky && !is_fog {
+                continue;
+            }
+            let Ok(bytes) = package.export_data(data, ei) else {
+                continue;
+            };
+            let ctx = Ctx {
+                usmap: self.usmap,
+                names: &package.names,
+            };
+            let mut w = Walker::new(&ctx, bytes);
+            let Ok(props) = w.read_object(&class, Keep::Names(ATMOS_KEEP)) else {
+                continue;
+            };
+            if matches!(props.get("bVisible"), Some(Value::Bool(false))) {
+                continue;
+            }
+            if is_sun && out.sun_dir.is_none() {
+                if let Some(rot_val) = props.get("RelativeRotation") {
+                    let rot = vec3(Some(rot_val), 0.0);
+                    let m = transform_matrix([0.0; 3], rot, [1.0; 3]);
+                    let dir = [-m[0][0] as f32, -m[0][1] as f32, -m[0][2] as f32];
+                    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+                    if len > 1e-4 && dir[2] / len > 0.12 {
+                        out.sun_dir = Some([dir[0] / len, dir[1] / len, dir[2] / len]);
+                    }
+                }
+                out.sun_color = parse_rgb(props.get("LightColor"));
+                if let Some(Value::Float(i)) = props.get("Intensity") {
+                    if *i > 0.05 {
+                        out.sun_intensity = Some(*i as f32);
+                    }
+                }
+            } else if is_sky && out.sky_color.is_none() {
+                out.sky_color = parse_rgb(props.get("LightColor"));
+            } else if is_fog && out.fog_color.is_none() {
+                out.fog_color = parse_rgb(props.get("FogInscatteringLuminance"))
+                    .or_else(|| parse_rgb(props.get("FogInscatteringColor")));
+                if let Some(Value::Float(d)) = props.get("FogDensity") {
+                    out.fog_density = Some(*d as f32);
+                }
+            }
+        }
+        Ok(out)
     }
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
+import { api } from "../lib/api";
 import {
   MODEL_GROUPS,
   activeViewMode,
@@ -43,20 +44,21 @@ function LinkedAssets() {
             <button
               key={l.package}
               type="button"
-              disabled={l.index === null}
               title={
                 l.index === null
-                  ? `${l.package}\n\nAn Unreal ${l.label.startsWith("BP_") ? "Blueprint" : "asset"}; the editor cannot open this kind yet.`
+                  ? `${l.package}\n\nClick to inspect & edit this cooked Unreal asset`
                   : l.package
               }
               onClick={() => {
                 if (l.index !== null) {
                   void openTab(l.kind === "texture" ? "texture" : "tag", l.index, l.label);
+                } else {
+                  void openTab("ue_asset", -1, l.label, { path: l.package });
                 }
               }}
               className={`border px-1.5 py-0.5 font-mono text-[10px] ${
                 l.index === null
-                  ? "cursor-default border-border-subtle/60 text-text-dim"
+                  ? "border-accent-purple/40 text-accent-purple hover:bg-accent-purple/10"
                   : l.kind === "texture"
                     ? "border-accent-blue/40 text-accent-blue hover:bg-accent-blue/10"
                     : "border-mjolnir-gold/40 text-mjolnir-gold hover:bg-mjolnir-gold/10"
@@ -365,6 +367,8 @@ export function TagHeader() {
   const expert = useEditor((s) => s.expert);
   const setExpert = useEditor((s) => s.setExpert);
   const openDiffEdits = useEditor((s) => s.openDiffEdits);
+  const openDiff = useEditor((s) => s.openDiff);
+  const tags = useEditor((s) => s.tags);
   const openRefTree = useEditor((s) => s.openRefTree);
   const selectedTag = useEditor((s) => s.selectedTag);
 
@@ -474,6 +478,22 @@ export function TagHeader() {
             className="ml-2 border border-border-subtle px-2 py-0.5 font-mono text-[11px] text-text-secondary hover:bg-surface-hover disabled:opacity-40"
           >
             diff
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              if (selectedTag === null) return;
+              const sibling =
+                tags.find((t) => t.group === tag.group && t.index !== selectedTag) ??
+                (await api.listTags(tag.group)).find(
+                  (t) => t.index !== selectedTag,
+                );
+              if (sibling) void openDiff(selectedTag, sibling.index);
+            }}
+            title="Compare this tag side-by-side with any other tag in its group"
+            className="ml-1 border border-border-subtle px-2 py-0.5 font-mono text-[11px] text-text-secondary hover:bg-surface-hover"
+          >
+            compare…
           </button>
           <button
             type="button"
