@@ -107,6 +107,16 @@ default), the built `mjolnir` and example tools, the halo2ue exporter, and
 the Unreal editor for the materials cook (`CE_COOK=0` for the textured
 fallback).
 
+The menus' description is the archive's description and the author
+(`DESCRIPTION`), so a community map is never shown as one of Bungie's.
+
+**Lighting.** By default the conversion re-solves the lightmaps (`mjolnir
+level lightmaps`) from the sun and the sky alone. A map lit from inside by
+glowing shaders (lamps, torches, panels) comes out much darker that way:
+Mystic's shrines were near black (2026-12-11). `LIGHTMAP_SCALE=0` keeps the
+map's own pages, as its author baked them in tool.exe, and is the safer
+choice for a map with interiors until the solver counts emitting shaders.
+
 The codename is proposed from the title (`GRE`, then the initials, then a
 letter and the file id in base 36), never one taken: the game's missions, the
 stock conversions, every code in the archive, and `reserved_codes.json` in

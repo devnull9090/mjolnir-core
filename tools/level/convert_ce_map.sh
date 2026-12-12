@@ -698,6 +698,8 @@ sound_args=()
 # theirs in gen_ce_level.py).
 title_args=()
 [ -n "${TITLE:-}" ] && title_args=(--title "$TITLE")
+# DESCRIPTION="..." is a custom map's own description for the menus.
+[ -n "${DESCRIPTION:-}" ] && title_args+=(--description "$DESCRIPTION")
 # With the solver's lightmaps the terrain copy's shadows are the sun's
 # shadows; the sun mask would soften every one (gen_ce_level.py).
 mask_args=()
