@@ -58,8 +58,10 @@ impl TextureStager {
             .entry(datum)
             .map(|e| e.name.clone())
             .unwrap_or_else(|| format!("bitm_{datum:08x}"));
-        let faded = bitmap::has_faded_mips(cache, datum);
-        let result = bitmap::decode_2d(cache, datum, index, faded).and_then(|levels| {
+        // Every level the tag ships: the mipmaps are the tag's own (faded
+        // towards grey on detail maps, cut for alpha-tested ones), so they go
+        // out beside the PNG for the import to keep, as halo2ue wrote them.
+        let result = bitmap::decode_2d(cache, datum, index, true).and_then(|levels| {
             let raw_stem = texture_stem(&path);
             let base_stem = if raw_stem.is_empty() {
                 format!("bitm_{datum:08x}")
@@ -74,7 +76,7 @@ impl TextureStager {
             let png_path = dir.join("textures").join(&name);
             let has_alpha = levels[0].rgba.chunks_exact(4).any(|p| p[3] < 255);
             write_png(&png_path, &levels[0])?;
-            if faded && levels.len() > 1 {
+            if levels.len() > 1 {
                 let dds_path = dir.join("textures").join(name.replace(".png", ".dds"));
                 write_dds(&dds_path, &levels)?;
             }
@@ -363,7 +365,7 @@ impl ShaderTable {
         let bitm = Group::new(b"bitm");
         let env_flags = root.u16(0x28);
         let shader_type = root.u16(0x2A);
-        let diffuse_flags = root.u16(0x84);
+        let diffuse_flags = root.u16(0x6C);
         let base_ref = root.tagref_group(0x88, bitm);
         let det_func = root.u16(0xB0);
         let prim_scale = clean_scale(root.f32(0xB4));
