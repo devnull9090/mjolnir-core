@@ -182,6 +182,51 @@ int main(void) {
     free(film);
     free(gz);
 
+    /* 9. Pause-toggle speed helper */
+    assert(fabsf(mjolnir_theater_toggle_pause_speed(1.0f, 1.0f) - 0.0f) < 1e-6f);
+    assert(fabsf(mjolnir_theater_toggle_pause_speed(1.5f, 1.0f) - 0.0f) < 1e-6f);
+    assert(fabsf(mjolnir_theater_toggle_pause_speed(0.0f, 1.5f) - 1.5f) < 1e-6f);
+    assert(fabsf(mjolnir_theater_toggle_pause_speed(0.0f, 0.0f) - 1.0f) < 1e-6f);
+
+    /* 10. BLF Saved Film header parser */
+    size_t hdr_len = (size_t)BLAM_CU4_SAVED_FILM_HEADER_BYTES;
+    uint8_t *hdr = (uint8_t *)calloc(1u, hdr_len);
+    assert(hdr != NULL);
+    MjolnirFilmHeaderInfo hinfo;
+    assert(mjolnir_theater_parse_film_header(hdr, 128u, "short.film", &hinfo) == 0);
+    assert(mjolnir_theater_parse_film_header(hdr, hdr_len, "bad.film", &hinfo) == 0);
+
+    memcpy(hdr, "_blf", 4u);
+    const char *desc_u16 = " on bgl, Saturday December 12, 2026 18:07:03";
+    for (size_t i = 0; desc_u16[i]; i++) {
+        hdr[0x01c0u + i * 2u] = (uint8_t)desc_u16[i];
+    }
+    hdr[0x045cu] = 0x10u; /* 0x0e10 = 3600 ticks = 60s @ 60Hz */
+    hdr[0x045du] = 0x0eu;
+    uint8_t *opts = hdr + 0x08e8u;
+    opts[0] = 3u;  /* multiplayer */
+    opts[1] = 5u;  /* dist-server */
+    opts[6] = 60u; /* 60 Hz */
+    memcpy(opts + 0x44u, "levels\\halo1\\solo\\bgl\\bgl", 24u);
+    opts[0x15e0u] = 2u; /* Megalo */
+    opts[0x02d0u] = 1u; /* player 0 valid */
+    const char *gt0 = "MasterChief";
+    for (size_t i = 0; gt0[i]; i++) {
+        opts[0x02d0u + 0x20u + i * 2u] = (uint8_t)gt0[i];
+    }
+
+    assert(mjolnir_theater_parse_film_header(hdr, hdr_len, "asq_megalo--1_bgl_ctf_test.film", &hinfo) == 1);
+    assert(hinfo.valid == 1u);
+    assert(strcmp(hinfo.map_code, "BGL") == 0);
+    assert(strcmp(hinfo.game_type, "ctf") == 0);
+    assert(hinfo.tick_count == 3600u);
+    assert(hinfo.tick_rate == 60u);
+    assert(hinfo.duration_ms == 60000u);
+    assert(hinfo.player_count == 1u);
+    assert(strcmp(hinfo.recorded, "Saturday December 12, 2026 18:07:03") == 0);
+    assert(strcmp(hinfo.players, "MasterChief") == 0);
+    free(hdr);
+
     printf("theater_core tests passed.\n");
     return 0;
 }

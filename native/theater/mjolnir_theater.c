@@ -31,11 +31,27 @@
 #include "theater_gzip.h"
 
 #define HUB_DEFAULT L"https://mjolnircore.com/api/v1"
+#define HUB_SITE_BASE "https://mjolnircore.com"
 
 typedef uint8_t (__fastcall *queue_cat4_fn)(void *embedded_queue, uint32_t subtype, const void *payload);
 typedef void (__fastcall *director_update_fn)(void *dir, float dt);
 typedef void (__fastcall *director_set_cam_fn)(void *dir, int32_t mode, float blend_time, uint8_t force);
+typedef int32_t (__fastcall *cam_get_i32_fn)(void *cam);
+typedef void (__fastcall *dir_select_player_fn)(void *dir);
 typedef void (__fastcall *sim_lifecycle_fn)(void);
+typedef void (__fastcall *set_out_of_sync_fn)(uint8_t *world, uint8_t is_determinism);
+typedef void (__fastcall *launch_map_fn)(void *payload, const char *scenario);
+typedef void (__fastcall *game_launch_saved_film_fn)(const void *desc);
+typedef uint8_t (__fastcall *saved_film_open_fn)(const void *desc);
+typedef void (__fastcall *saved_film_close_fn)(void);
+typedef uint8_t (__fastcall *game_options_validate_fn)(uint8_t *options);
+typedef void (__fastcall *variant_finish_fn)(void *variant_buf);
+typedef void (__fastcall *map_variant_finish_fn)(void *map_var_buf, int32_t arg2);
+typedef uint8_t (__fastcall *saved_film_seek_tick_fn)(int32_t target_tick);
+typedef void (__fastcall *saved_film_skip_kf_fn)(int32_t kind);
+typedef uint8_t (__fastcall *saved_film_set_speed_fn)(float speed);
+typedef void *(__fastcall *physical_alloc_fn)(uint32_t pool_index, size_t size);
+typedef void (__fastcall *physical_free_fn)(uint32_t pool_index, void *ptr);
 
 static volatile LONG g_initialized = 0;
 static volatile LONG g_upload_busy = 0;
@@ -54,24 +70,46 @@ static volatile LONG g_sim_init_hooked = 0;
 static void **g_sim_dispose_slot = NULL;
 static void *g_orig_sim_dispose = NULL;
 static volatile LONG g_sim_dispose_hooked = 0;
+static set_out_of_sync_fn g_orig_set_out_of_sync = NULL;
+static volatile LONG g_out_of_sync_hooked = 0;
+static launch_map_fn g_orig_launch_map = NULL;
+static volatile LONG g_launch_map_hooked = 0;
+static void **g_film_alloc_slot = NULL;
+static void *g_orig_film_alloc = NULL;
+static volatile LONG g_film_alloc_hooked = 0;
+static void **g_film_free_slot = NULL;
+static void *g_orig_film_free = NULL;
+static volatile LONG g_film_free_hooked = 0;
+static volatile LONG g_pool_patch_ok = 0;
 static volatile LONG g_auto_record = 1;
 static volatile LONG g_match_recording_active = 0;
 static volatile LONG g_finalized_matches = 0;
 static volatile LONG g_published_finalized_matches = 0;
 static volatile LONG g_pending_camera_mode = -1;
+static volatile LONG g_pending_seek_tick = -1;
+static volatile LONG g_pending_seek_ff = 0;
+static volatile LONG g_play_armed = 0;
 static volatile LONG g_live_film_mode = -1;
 static volatile LONG g_live_camera_mode = -1;
 static char g_dir[MAX_PATH] = {0};
 static MjolnirReplayPolicy g_policy;
 static MjolnirTheaterBookmarkList g_bookmarks;
-static int32_t g_requested_camera_mode = 2; /* Flying */
+static int32_t g_requested_camera_mode = 3; /* FirstPerson */
+static float g_resume_speed = 1.0f;
 static int g_recording = 1;
+static char g_play_path[MAX_PATH] = "";
+static char g_play_state[48] = "idle";
+static char g_play_error[128] = "";
 static char g_last_film_name[128] = "";
 static uint64_t g_last_raw_bytes = 0;
 static uint64_t g_last_compressed_bytes = 0;
 static char g_last_upload_state[256] = "idle";
 static char g_last_replay_id[80] = "";
+static char g_last_replay_url[256] = "";
 static char g_last_decision[48] = "none";
+
+static int find_latest_film(char *out_path, size_t cap);
+static void list_films_to_json(void);
 
 static BOOL CALLBACK init_lock_cb(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
@@ -129,45 +167,240 @@ static const uint8_t *tls_block(void) {
     return tls_block_mut();
 }
 
+static int extract_json_str(const char *json, const char *key, char *out, size_t cap);
+
+static void parse_bookmarks_sidecar(const char *film_path, MjolnirTheaterBookmarkList *out, uint32_t preroll_ticks) {
+    if (!out) return;
+    mjolnir_theater_bookmarks_init(out, preroll_ticks);
+    if (!film_path || !film_path[0]) return;
+    char bm_path[MAX_PATH];
+    snprintf(bm_path, sizeof(bm_path), "%s.bookmarks.json", film_path);
+    FILE *f = fopen(bm_path, "rb");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0 || sz > 256 * 1024) {
+        fclose(f);
+        return;
+    }
+    char *text = (char *)malloc((size_t)sz + 1u);
+    if (!text) {
+        fclose(f);
+        return;
+    }
+    size_t n = fread(text, 1, (size_t)sz, f);
+    fclose(f);
+    text[n] = '\0';
+
+    const char *p = text;
+    while ((p = strchr(p, '{')) != NULL && out->count < MJOLNIR_THEATER_MAX_BOOKMARKS) {
+        const char *end = strchr(p, '}');
+        if (!end) break;
+        size_t obj_len = (size_t)(end - p + 1);
+        if (obj_len < 512u) {
+            char obj[512];
+            memcpy(obj, p, obj_len);
+            obj[obj_len] = '\0';
+            uint32_t t_ms = 0u, tick = 0u;
+            int p_idx = -1;
+            char kind[24] = "kill", label[64] = "Highlight";
+            const char *kt = strstr(obj, "\"t_ms\"");
+            if (kt && (kt = strchr(kt, ':')) != NULL) t_ms = (uint32_t)strtoul(kt + 1, NULL, 10);
+            const char *kck = strstr(obj, "\"tick\"");
+            if (kck && (kck = strchr(kck, ':')) != NULL) tick = (uint32_t)strtoul(kck + 1, NULL, 10);
+            const char *kp = strstr(obj, "\"player_index\"");
+            if (kp && (kp = strchr(kp, ':')) != NULL) p_idx = atoi(kp + 1);
+            extract_json_str(obj, "kind", kind, sizeof(kind));
+            extract_json_str(obj, "label", label, sizeof(label));
+            mjolnir_theater_bookmarks_push(out, t_ms, tick, (int8_t)p_idx, kind, label);
+        }
+        p = end + 1;
+    }
+    free(text);
+}
+
 static void __fastcall theater_director_update_hook(void *dir, float dt) {
     const uint8_t *tls = tls_block();
+    int32_t user = dir ? *(const int32_t *)((const uint8_t *)dir + 0x180u) : 0;
+    int user_ok = (user >= 0 && user < 4);
+    const uint8_t *pmap = tls ? *(const uint8_t *const *)(tls + 0x118u) : NULL;
+    const uint8_t *players = tls ? *(const uint8_t *const *)(tls + 0x30u) : NULL;
     if (tls) {
         const uint8_t *opts = *(const uint8_t *const *)(tls + BLAM_CU4_TLS_GAME_OPTIONS_OFFSET);
         if (opts) {
             uint8_t fm = *(const uint8_t *)(opts + BLAM_CU4_GAME_OPTIONS_FILM_MODE_OFF);
             InterlockedExchange(&g_live_film_mode, (LONG)fm);
         }
-        const uint8_t *dir_glob = *(const uint8_t *const *)(tls + BLAM_CU4_TLS_DIRECTOR_GLOBALS_OFFSET);
-        if (dir_glob) {
-            int32_t cam = *(const int32_t *)(dir_glob + BLAM_CU4_DIRECTOR_MODES_TABLE_OFF + 8u);
-            InterlockedExchange(&g_live_camera_mode, (LONG)cam);
+    }
+    if (dir && pmap && players && user_ok) {
+        int32_t pmap_p = *(const int32_t *)(pmap + 0xb8u + (size_t)user * 4u);
+        int32_t players_n = *(const int32_t *)(players + 0x44u);
+        if (pmap_p == -1 && players_n > 0) {
+            void *const *dir_vt = *(void *const *const *)dir;
+            if (dir_vt && dir_vt[11]) {
+                ((dir_select_player_fn)(uintptr_t)dir_vt[11])(dir);
+            }
         }
     }
 
     LONG want = InterlockedExchange(&g_pending_camera_mode, -1);
     if (want >= 0 && mjolnir_theater_is_valid_camera_mode((int32_t)want) && dir && g_sim_base) {
+        *(int32_t *)((uint8_t *)dir + 0x190u) = (int32_t)want;
         director_set_cam_fn set_cam = (director_set_cam_fn)blam_cu4_ptr(g_sim_base, BLAM_CU4_DLL_DIRECTOR_SET_CAM_MODE);
         set_cam(dir, (int32_t)want, 0.25f, 1u);
+    }
+
+    LONG want_seek = InterlockedCompareExchange(&g_pending_seek_tick, -1, -1);
+    if (want_seek >= 0 && g_sim_base) {
+        int32_t cur_tick = *(const int32_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_GAME_ENGINE_G_TICK);
+        uint8_t is_seeking = *(const uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PLAYBACK_SEEKING);
+        if (!is_seeking) {
+            if ((int32_t)want_seek <= cur_tick) {
+                InterlockedExchange(&g_pending_seek_tick, -1);
+                if (InterlockedExchange(&g_pending_seek_ff, 0) != 0) {
+                    saved_film_set_speed_fn set_sp = (saved_film_set_speed_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_SET_SPEED);
+                    ensure_lock();
+                    EnterCriticalSection(&g_lock);
+                    float sp = g_resume_speed >= 0.25f ? g_resume_speed : 1.0f;
+                    LeaveCriticalSection(&g_lock);
+                    set_sp(mjolnir_theater_clamp_speed(sp));
+                }
+                saved_film_seek_tick_fn seek_fn = (saved_film_seek_tick_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_SEEK_TICK);
+                if (!seek_fn((int32_t)want_seek)) {
+                    saved_film_skip_kf_fn skip_fn = (saved_film_skip_kf_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_SKIP_KEYFRAME);
+                    skip_fn(2);
+                }
+            } else {
+                InterlockedExchange(&g_pending_seek_ff, 1);
+                saved_film_set_speed_fn set_sp = (saved_film_set_speed_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_SET_SPEED);
+                set_sp(3.0f);
+            }
+        }
     }
 
     if (g_orig_dir_update) {
         director_update_fn orig = (director_update_fn)(uintptr_t)g_orig_dir_update;
         orig(dir, dt);
     }
+
+    if (dir) {
+        uint8_t *m_camera = (uint8_t *)dir + 8u;
+        void *const *cam_vt = *(void *const *const *)m_camera;
+        int32_t cam_type = (cam_vt && cam_vt[0]) ? ((cam_get_i32_fn)(uintptr_t)cam_vt[0])(m_camera) : -1;
+        InterlockedExchange(&g_live_camera_mode, (LONG)cam_type);
+    }
+}
+
+static void __fastcall theater_set_out_of_sync_hook(uint8_t *world, uint8_t is_determinism) {
+    int32_t wtype = world ? *(const int32_t *)(world + 0x10u) : -1;
+    if (world && wtype == 2 && is_determinism != 0u) {
+        return;
+    }
+    if (g_orig_set_out_of_sync) {
+        g_orig_set_out_of_sync(world, is_determinism);
+    }
+}
+
+static void __fastcall theater_launch_map_hook(void *payload, const char *scenario) {
+    if (InterlockedExchange(&g_play_armed, 0) == 1 && g_sim_base) {
+        char film_path[MAX_PATH] = {0};
+        uint32_t preroll = 180u;
+        ensure_lock();
+        EnterCriticalSection(&g_lock);
+        snprintf(film_path, sizeof(film_path), "%s", g_play_path);
+        preroll = g_bookmarks.preroll_ticks;
+        LeaveCriticalSection(&g_lock);
+
+        if (film_path[0]) {
+            /* Allow loading historical playtest .film files across minor build diffs. */
+            *(uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_DISABLE_VERSION_CHECK) = 1u;
+
+            saved_film_close_fn close_fn = (saved_film_close_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_CLOSE);
+            close_fn();
+
+            *(uint32_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_DESC_VALID) = 0u;
+
+            uint8_t desc[0x204];
+            memset(desc, 0, sizeof(desc));
+            *(uint32_t *)desc = 1u;
+            snprintf((char *)(desc + 4), 256u, "%s", film_path);
+
+            game_launch_saved_film_fn launch_fn =
+                (game_launch_saved_film_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_GAME_LAUNCH_SAVED_FILM);
+            launch_fn(desc);
+
+            uint32_t desc_valid = *(const uint32_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_DESC_VALID);
+            char *mglo_buf = (char *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_MGLO_NAME);
+            uint32_t engine_index = 0u;
+            if (desc_valid == 1u) {
+                HANDLE hf = CreateFileA(film_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+                if (hf != INVALID_HANDLE_VALUE) {
+                    uint8_t eb[4] = {0};
+                    DWORD br = 0;
+                    if (SetFilePointer(hf, 0x1ec8L, NULL, FILE_BEGIN) == 0x1ec8u &&
+                        ReadFile(hf, eb, 4u, &br, NULL) && br == 4u) {
+                        engine_index = mjolnir_theater_read_le32(eb);
+                    }
+                    CloseHandle(hf);
+                }
+                if (engine_index != 2u) {
+                    DWORD old_prot = 0;
+                    if (VirtualProtect(mglo_buf, 16u, PAGE_READWRITE, &old_prot)) {
+                        mglo_buf[0] = '\0';
+                        VirtualProtect(mglo_buf, 16u, old_prot, &old_prot);
+                    }
+                }
+            }
+
+            if (desc_valid == 1u) {
+                char line[MAX_PATH + 2];
+                snprintf(line, sizeof(line), "%s\n", film_path);
+                EnterCriticalSection(&g_file_lock);
+                write_text_file("last_film.txt", line);
+                LeaveCriticalSection(&g_file_lock);
+
+                MjolnirTheaterBookmarkList loaded_bms;
+                parse_bookmarks_sidecar(film_path, &loaded_bms, preroll);
+
+                EnterCriticalSection(&g_lock);
+                g_bookmarks = loaded_bms;
+                g_resume_speed = 1.0f;
+                snprintf(g_last_film_name, sizeof(g_last_film_name), "%s", mjolnir_theater_basename(film_path));
+                snprintf(g_play_state, sizeof(g_play_state), "playing");
+                g_play_error[0] = '\0';
+                LeaveCriticalSection(&g_lock);
+                return;
+            }
+
+            EnterCriticalSection(&g_lock);
+            snprintf(g_play_state, sizeof(g_play_state), "error");
+            snprintf(g_play_error, sizeof(g_play_error), "launch_saved_film_failed");
+            LeaveCriticalSection(&g_lock);
+        }
+    }
+
+    if (g_orig_launch_map) {
+        g_orig_launch_map(payload, scenario);
+    }
 }
 
 static void __fastcall theater_sim_init_new_map_hook(void) {
     uint8_t *tls = tls_block_mut();
+    uint8_t gm = 0, fm = 0, rec = 0;
     if (tls) {
         uint8_t *opts = *(uint8_t **)(tls + BLAM_CU4_TLS_GAME_OPTIONS_OFFSET);
         if (opts && (opts[0] != 0u || opts[1] != 0u)) {
-            uint8_t gm = opts[BLAM_CU4_GAME_OPTIONS_GAME_MODE_OFF];
-            uint8_t fm = opts[BLAM_CU4_GAME_OPTIONS_FILM_MODE_OFF];
+            gm = opts[BLAM_CU4_GAME_OPTIONS_GAME_MODE_OFF];
+            fm = opts[BLAM_CU4_GAME_OPTIONS_FILM_MODE_OFF];
             int want_auto = (int)InterlockedCompareExchange(&g_auto_record, 0, 0);
             if (mjolnir_theater_should_auto_record(want_auto, gm, fm)) {
                 opts[BLAM_CU4_GAME_OPTIONS_RECORD_FILM_OFF] = 1u;
             }
-            InterlockedExchange(&g_match_recording_active, opts[BLAM_CU4_GAME_OPTIONS_RECORD_FILM_OFF] != 0u ? 1 : 0);
+            rec = opts[BLAM_CU4_GAME_OPTIONS_RECORD_FILM_OFF];
+            InterlockedExchange(&g_live_film_mode, (LONG)fm);
+            InterlockedExchange(&g_match_recording_active, rec != 0u ? 1 : 0);
         }
     }
     if (g_orig_sim_init) {
@@ -181,6 +414,14 @@ static void __fastcall theater_sim_dispose_old_map_hook(void) {
         sim_lifecycle_fn orig = (sim_lifecycle_fn)(uintptr_t)g_orig_sim_dispose;
         orig();
     }
+    InterlockedExchange(&g_live_film_mode, 0);
+    InterlockedExchange(&g_live_camera_mode, -1);
+    ensure_lock();
+    EnterCriticalSection(&g_lock);
+    if (strcmp(g_play_state, "playing") == 0) {
+        snprintf(g_play_state, sizeof(g_play_state), "idle");
+    }
+    LeaveCriticalSection(&g_lock);
     if (InterlockedExchange(&g_match_recording_active, 0) != 0) {
         InterlockedIncrement(&g_finalized_matches);
     }
@@ -254,6 +495,225 @@ static void install_recorder_hooks(void) {
     );
 }
 
+static void install_set_out_of_sync_hook(void) {
+    if (InterlockedCompareExchange(&g_out_of_sync_hooked, 0, 0) || !g_sim_base) return;
+    static const uint8_t kExpected[14] = {
+        0x48, 0x89, 0x5C, 0x24, 0x10,
+        0x57,
+        0x48, 0x83, 0xEC, 0x20,
+        0x80, 0x79, 0x4C, 0x00
+    };
+    uint8_t *fn = (uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_WORLD_SET_OUT_OF_SYNC);
+    if (memcmp(fn, kExpected, sizeof(kExpected)) != 0) return;
+
+    uint8_t *tramp = (uint8_t *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!tramp) return;
+    memcpy(tramp, kExpected, sizeof(kExpected));
+    uint8_t *j = tramp + sizeof(kExpected);
+    j[0] = 0xFF;
+    j[1] = 0x25;
+    memset(j + 2, 0, 4);
+    *(uint8_t **)(j + 6) = fn + sizeof(kExpected);
+
+    DWORD old = 0;
+    if (!VirtualProtect(fn, sizeof(kExpected), PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(tramp, 0, MEM_RELEASE);
+        return;
+    }
+    uint8_t patch[14];
+    patch[0] = 0xFF;
+    patch[1] = 0x25;
+    memset(patch + 2, 0, 4);
+    *(void **)(patch + 6) = (void *)(uintptr_t)theater_set_out_of_sync_hook;
+    memcpy(fn, patch, sizeof(patch));
+    VirtualProtect(fn, sizeof(kExpected), old, &old);
+    FlushInstructionCache(GetCurrentProcess(), fn, sizeof(kExpected));
+
+    g_orig_set_out_of_sync = (set_out_of_sync_fn)(uintptr_t)tramp;
+    InterlockedExchange(&g_out_of_sync_hooked, 1);
+}
+
+static void install_launch_map_hook(void) {
+    if (InterlockedCompareExchange(&g_launch_map_hooked, 0, 0) || !g_sim_base) return;
+    static const uint8_t kExpected[15] = {
+        0x48, 0x89, 0x54, 0x24, 0x10,
+        0x48, 0x89, 0x4C, 0x24, 0x08,
+        0xB8, 0xA8, 0xFC, 0x00, 0x00
+    };
+    uint8_t *fn = (uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_LAUNCH_MAP_FN);
+    if (memcmp(fn, kExpected, sizeof(kExpected)) != 0) return;
+
+    uint8_t *tramp = (uint8_t *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!tramp) return;
+    memcpy(tramp, kExpected, sizeof(kExpected));
+    uint8_t *j = tramp + sizeof(kExpected);
+    j[0] = 0xFF;
+    j[1] = 0x25;
+    memset(j + 2, 0, 4);
+    *(uint8_t **)(j + 6) = fn + sizeof(kExpected);
+
+    DWORD old = 0;
+    if (!VirtualProtect(fn, sizeof(kExpected), PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(tramp, 0, MEM_RELEASE);
+        return;
+    }
+    uint8_t patch[15];
+    memset(patch, 0x90, sizeof(patch));
+    patch[0] = 0xFF;
+    patch[1] = 0x25;
+    memset(patch + 2, 0, 4);
+    *(void **)(patch + 6) = (void *)(uintptr_t)theater_launch_map_hook;
+    memcpy(fn, patch, sizeof(patch));
+    VirtualProtect(fn, sizeof(kExpected), old, &old);
+    FlushInstructionCache(GetCurrentProcess(), fn, sizeof(kExpected));
+
+    g_orig_launch_map = (launch_map_fn)(uintptr_t)tramp;
+    InterlockedExchange(&g_launch_map_hooked, 1);
+}
+
+static void install_rdata_slot_hook(
+    uint32_t slot_rva,
+    uint32_t expected_rva,
+    void *hook_fn,
+    void ***out_slot,
+    void **out_orig,
+    volatile LONG *out_flag
+);
+
+static void *__fastcall theater_pool1_alloc(void *self, size_t size) {
+    (void)self;
+    if (!g_sim_base) return NULL;
+    physical_alloc_fn palloc = (physical_alloc_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PHYSICAL_ALLOC);
+    uint8_t *raw = (uint8_t *)palloc(1u, size + 0x10000u);
+    if (!raw) return NULL;
+    uintptr_t aligned = ((uintptr_t)raw + 0x10000u) & ~(uintptr_t)0xFFFFu;
+    uint64_t delta = (uint64_t)(aligned - (uintptr_t)raw);
+    *(uint64_t *)(aligned - 0x10u) = (uint64_t)size;
+    *(uint64_t *)(aligned - 0x08u) = delta;
+    return (void *)aligned;
+}
+
+static void __fastcall theater_pool1_free(void *self, void *ptr) {
+    (void)self;
+    if (!ptr || !g_sim_base) return;
+    uint8_t *p = (uint8_t *)ptr;
+    uint64_t delta = *(const uint64_t *)(p - 8u);
+    physical_free_fn pfree = (physical_free_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PHYSICAL_FREE);
+    pfree(1u, p - delta);
+}
+
+static uint8_t *alloc_near_sim(void) {
+    if (!g_sim_base) return NULL;
+    const uintptr_t max_dist = 0x60000000ULL; /* 1.5 GiB within rel32 reach */
+    uintptr_t start_up = g_sim_base + 0x03000000ULL;
+    for (uintptr_t addr = start_up; addr >= start_up && (addr - g_sim_base) < max_dist; addr += 0x10000ULL) {
+        void *p = VirtualAlloc((LPVOID)addr, 4096u, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (p) return (uint8_t *)p;
+    }
+    uintptr_t min_down = g_sim_base > max_dist ? (g_sim_base - max_dist) : 0x10000ULL;
+    for (uintptr_t addr = (g_sim_base & ~(uintptr_t)0xFFFFULL) - 0x10000ULL; addr >= min_down; addr -= 0x10000ULL) {
+        void *p = VirtualAlloc((LPVOID)addr, 4096u, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (p) return (uint8_t *)p;
+        if (addr < 0x10000ULL) break;
+    }
+    return NULL;
+}
+
+static void install_pool1_redirect(void) {
+    if (InterlockedCompareExchange(&g_pool_patch_ok, 0, 0) || !g_sim_base) return;
+
+    install_rdata_slot_hook(
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_VT_ALLOC,
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_ORIG_ALLOC,
+        (void *)(uintptr_t)theater_pool1_alloc,
+        &g_film_alloc_slot,
+        &g_orig_film_alloc,
+        &g_film_alloc_hooked
+    );
+    install_rdata_slot_hook(
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_VT_FREE,
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_ORIG_FREE,
+        (void *)(uintptr_t)theater_pool1_free,
+        &g_film_free_slot,
+        &g_orig_film_free,
+        &g_film_free_hooked
+    );
+
+    if (!InterlockedCompareExchange(&g_film_alloc_hooked, 0, 0) ||
+        !InterlockedCompareExchange(&g_film_free_hooked, 0, 0)) {
+        return;
+    }
+
+    static const uint8_t kExpectAllocCall[5] = { 0xE8, 0x21, 0xF9, 0xE2, 0xFF };
+    static const uint8_t kExpectFreeCall[5]  = { 0xE8, 0xDE, 0xF2, 0xE2, 0xFF };
+    uint8_t *site_alloc = (uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_FILM_BUF_ALLOC_CALL);
+    uint8_t *site_free  = (uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_FILM_BUF_FREE_CALL);
+    if (memcmp(site_alloc, kExpectAllocCall, 5) != 0 || memcmp(site_free, kExpectFreeCall, 5) != 0) {
+        return;
+    }
+
+    uint8_t *relay = alloc_near_sim();
+    if (!relay) return;
+
+    uint8_t *stub_alloc = relay + 0u;
+    uint8_t *stub_free  = relay + 32u;
+
+    int64_t rel_alloc = (int64_t)(stub_alloc - (site_alloc + 5u));
+    int64_t rel_free  = (int64_t)(stub_free - (site_free + 5u));
+    if (rel_alloc < INT32_MIN || rel_alloc > INT32_MAX || rel_free < INT32_MIN || rel_free > INT32_MAX) {
+        VirtualFree(relay, 0, MEM_RELEASE);
+        return;
+    }
+
+    /* mov ecx, 1 ; jmp qword ptr [rip+0] <target> */
+    stub_alloc[0] = 0xB9;
+    *(uint32_t *)(stub_alloc + 1) = 1u;
+    stub_alloc[5] = 0xFF;
+    stub_alloc[6] = 0x25;
+    memset(stub_alloc + 7, 0, 4);
+    *(uint64_t *)(stub_alloc + 11) = (uint64_t)(uintptr_t)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PHYSICAL_ALLOC);
+
+    stub_free[0] = 0xB9;
+    *(uint32_t *)(stub_free + 1) = 1u;
+    stub_free[5] = 0xFF;
+    stub_free[6] = 0x25;
+    memset(stub_free + 7, 0, 4);
+    *(uint64_t *)(stub_free + 11) = (uint64_t)(uintptr_t)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PHYSICAL_FREE);
+
+    FlushInstructionCache(GetCurrentProcess(), relay, 64u);
+
+    DWORD old_alloc = 0, old_free = 0;
+    if (!VirtualProtect(site_alloc, 5u, PAGE_EXECUTE_READWRITE, &old_alloc)) {
+        return;
+    }
+    if (!VirtualProtect(site_free, 5u, PAGE_EXECUTE_READWRITE, &old_free)) {
+        VirtualProtect(site_alloc, 5u, old_alloc, &old_alloc);
+        return;
+    }
+    *(int32_t *)(site_alloc + 1) = (int32_t)rel_alloc;
+    *(int32_t *)(site_free + 1)  = (int32_t)rel_free;
+    VirtualProtect(site_free, 5u, old_free, &old_free);
+    VirtualProtect(site_alloc, 5u, old_alloc, &old_alloc);
+    FlushInstructionCache(GetCurrentProcess(), site_alloc, 5u);
+    FlushInstructionCache(GetCurrentProcess(), site_free, 5u);
+
+    InterlockedExchange(&g_pool_patch_ok, 1);
+}
+
+static void install_quit_safety_patch(void) {
+    if (!g_sim_base) return;
+    static const uint8_t kShipped[6] = { 0x0F, 0x85, 0x0D, 0x05, 0x00, 0x00 };
+    static const uint8_t kPatched[6] = { 0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00 };
+    uint8_t *site = (uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_QUIT_MODE_CHECK_JNE);
+    if (memcmp(site, kShipped, sizeof(kShipped)) != 0) return;
+    DWORD old = 0;
+    if (VirtualProtect(site, sizeof(kShipped), PAGE_EXECUTE_READWRITE, &old)) {
+        memcpy(site, kPatched, sizeof(kPatched));
+        VirtualProtect(site, sizeof(kShipped), old, &old);
+        FlushInstructionCache(GetCurrentProcess(), site, sizeof(kShipped));
+    }
+}
+
 static void remove_director_hook(void) {
     remove_rdata_slot_hook(
         g_dir_slot,
@@ -300,6 +760,10 @@ static int resolve_sim(void) {
     g_sim_ts = ts;
     install_director_hook();
     install_recorder_hooks();
+    install_set_out_of_sync_hook();
+    install_launch_map_hook();
+    install_pool1_redirect();
+    install_quit_safety_patch();
     return 1;
 }
 
@@ -363,6 +827,20 @@ static void read_status_snapshot(MjolnirTheaterControlState *out_st, float *out_
     out_st->film_subsystem_active = (out_st->film_open_state == 0) ? 1u : 0u;
 }
 
+static void get_saved_dir_suffix(char *out, size_t cap) {
+    out[0] = '\0';
+    const char *cmd = GetCommandLineA();
+    const char *at = cmd ? strstr(cmd, "-saveddirsuffix=") : NULL;
+    if (!at) return;
+    at += strlen("-saveddirsuffix=");
+    size_t k = 0u;
+    while (at[k] && at[k] != ' ' && at[k] != '"' && k + 1u < cap) {
+        out[k] = at[k];
+        k++;
+    }
+    out[k] = '\0';
+}
+
 static void scan_dir_latest_film(const char *dir, char *best_path, size_t best_cap, ULARGE_INTEGER *best_time) {
     if (!dir || !dir[0]) return;
     char pattern[MAX_PATH];
@@ -390,6 +868,13 @@ static int find_latest_film(char *out_path, size_t cap) {
     out_path[0] = 0;
     const char *local_app = getenv("LOCALAPPDATA");
     if (local_app) {
+        char suffix[64];
+        get_saved_dir_suffix(suffix, sizeof(suffix));
+        if (suffix[0]) {
+            char suffixed_dir[MAX_PATH];
+            snprintf(suffixed_dir, sizeof(suffixed_dir), "%s\\Meteorite\\Saved_%s\\BlamData\\autosave", local_app, suffix);
+            scan_dir_latest_film(suffixed_dir, out_path, cap, &best_time);
+        }
         char autosave_dir[MAX_PATH];
         snprintf(autosave_dir, sizeof(autosave_dir), "%s\\Meteorite\\Saved\\BlamData\\autosave", local_app);
         scan_dir_latest_film(autosave_dir, out_path, cap, &best_time);
@@ -405,6 +890,195 @@ static int find_latest_film(char *out_path, size_t cap) {
         scan_dir_latest_film(mod_films, out_path, cap, &best_time);
     }
     return out_path[0] != 0;
+}
+
+typedef struct ListedFilmItem {
+    char     film_name[128];
+    char     path[MAX_PATH];
+    uint64_t bytes;
+    uint64_t mtime;
+    MjolnirFilmHeaderInfo hdr;
+    uint32_t bookmark_count;
+    char     replay_id[80];
+    char     replay_url[256];
+} ListedFilmItem;
+
+static uint32_t count_bookmarks_sidecar(const char *film_path) {
+    MjolnirTheaterBookmarkList list;
+    parse_bookmarks_sidecar(film_path, &list, 180u);
+    return list.count;
+}
+
+static void read_uploaded_sidecar(const char *film_path, char *out_id, size_t id_cap, char *out_url, size_t url_cap) {
+    out_id[0] = '\0';
+    out_url[0] = '\0';
+    char up_path[MAX_PATH];
+    snprintf(up_path, sizeof(up_path), "%s.uploaded.json", film_path);
+    FILE *f = fopen(up_path, "rb");
+    if (!f) return;
+    char text[1024];
+    size_t n = fread(text, 1, sizeof(text) - 1u, f);
+    fclose(f);
+    text[n] = '\0';
+    extract_json_str(text, "id", out_id, id_cap);
+    extract_json_str(text, "url", out_url, url_cap);
+}
+
+static void write_uploaded_sidecar(const char *film_path, const char *replay_id, const char *replay_url) {
+    if (!film_path || !film_path[0] || !replay_id || !replay_id[0]) return;
+    char up_path[MAX_PATH], tmp_path[MAX_PATH];
+    snprintf(up_path, sizeof(up_path), "%s.uploaded.json", film_path);
+    snprintf(tmp_path, sizeof(tmp_path), "%s.uploaded.json.tmp", film_path);
+    char esc_id[160], esc_url[520];
+    mjolnir_theater_json_escape(replay_id, esc_id, sizeof(esc_id));
+    mjolnir_theater_json_escape(replay_url, esc_url, sizeof(esc_url));
+    char json[768];
+    snprintf(json, sizeof(json), "{\"id\":\"%s\",\"url\":\"%s\"}\n", esc_id, esc_url);
+    FILE *f = fopen(tmp_path, "wb");
+    if (!f) return;
+    fwrite(json, 1, strlen(json), f);
+    fclose(f);
+    MoveFileExA(tmp_path, up_path, MOVEFILE_REPLACE_EXISTING);
+}
+
+static void collect_dir_films(const char *dir, ListedFilmItem *items, uint32_t *count) {
+    if (!dir || !dir[0] || !items || !count) return;
+    char pattern[MAX_PATH];
+    snprintf(pattern, sizeof(pattern), "%s\\*.film*", dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (!mjolnir_theater_is_film_filename(fd.cFileName)) continue;
+        int dup = 0;
+        for (uint32_t i = 0u; i < *count; i++) {
+            if (_stricmp(items[i].film_name, fd.cFileName) == 0) {
+                dup = 1;
+                break;
+            }
+        }
+        if (dup) continue;
+        if (*count >= MJOLNIR_THEATER_MAX_LISTED_FILMS) break;
+
+        ListedFilmItem *it = &items[*count];
+        memset(it, 0, sizeof(*it));
+        snprintf(it->film_name, sizeof(it->film_name), "%s", fd.cFileName);
+        snprintf(it->path, sizeof(it->path), "%s\\%s", dir, fd.cFileName);
+        ULARGE_INTEGER sz, ft;
+        sz.LowPart = fd.nFileSizeLow;
+        sz.HighPart = fd.nFileSizeHigh;
+        ft.LowPart = fd.ftLastWriteTime.dwLowDateTime;
+        ft.HighPart = fd.ftLastWriteTime.dwHighDateTime;
+        it->bytes = sz.QuadPart;
+        it->mtime = ft.QuadPart;
+
+        FILE *f = fopen(it->path, "rb");
+        if (f) {
+            uint8_t *hdr = (uint8_t *)malloc((size_t)BLAM_CU4_SAVED_FILM_HEADER_BYTES);
+            if (hdr) {
+                size_t got = fread(hdr, 1u, (size_t)BLAM_CU4_SAVED_FILM_HEADER_BYTES, f);
+                mjolnir_theater_parse_film_header(hdr, got, it->film_name, &it->hdr);
+                free(hdr);
+            }
+            fclose(f);
+        }
+        it->bookmark_count = count_bookmarks_sidecar(it->path);
+        read_uploaded_sidecar(it->path, it->replay_id, sizeof(it->replay_id), it->replay_url, sizeof(it->replay_url));
+        (*count)++;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+
+static int compare_film_items_desc(const void *a, const void *b) {
+    const ListedFilmItem *ia = (const ListedFilmItem *)a;
+    const ListedFilmItem *ib = (const ListedFilmItem *)b;
+    if (ib->mtime > ia->mtime) return 1;
+    if (ib->mtime < ia->mtime) return -1;
+    return strcmp(ia->film_name, ib->film_name);
+}
+
+static void list_films_to_json(void) {
+    ListedFilmItem *items = (ListedFilmItem *)calloc(MJOLNIR_THEATER_MAX_LISTED_FILMS, sizeof(ListedFilmItem));
+    if (!items) return;
+    uint32_t count = 0u;
+    const char *local_app = getenv("LOCALAPPDATA");
+    if (local_app) {
+        char suffix[64];
+        get_saved_dir_suffix(suffix, sizeof(suffix));
+        if (suffix[0]) {
+            char suffixed_dir[MAX_PATH];
+            snprintf(suffixed_dir, sizeof(suffixed_dir), "%s\\Meteorite\\Saved_%s\\BlamData\\autosave", local_app, suffix);
+            collect_dir_films(suffixed_dir, items, &count);
+        }
+        char autosave_dir[MAX_PATH];
+        snprintf(autosave_dir, sizeof(autosave_dir), "%s\\Meteorite\\Saved\\BlamData\\autosave", local_app);
+        collect_dir_films(autosave_dir, items, &count);
+
+        char saved_films[MAX_PATH];
+        snprintf(saved_films, sizeof(saved_films), "%s\\HaloCampaignEvolved\\Saved\\SavedFilms", local_app);
+        collect_dir_films(saved_films, items, &count);
+    }
+    find_dir();
+    if (g_dir[0]) {
+        char mod_films[MAX_PATH];
+        snprintf(mod_films, sizeof(mod_films), "%sfilms", g_dir);
+        collect_dir_films(mod_films, items, &count);
+    }
+    if (count > 1u) {
+        qsort(items, count, sizeof(ListedFilmItem), compare_film_items_desc);
+    }
+
+    size_t cap = 128u * 1024u;
+    char *buf = (char *)malloc(cap);
+    if (!buf) {
+        free(items);
+        return;
+    }
+    size_t pos = 0u;
+    int head = snprintf(buf, cap, "{\"count\":%u,\"films\":[", count);
+    if (head > 0 && (size_t)head < cap) {
+        pos = (size_t)head;
+        for (uint32_t i = 0u; i < count; i++) {
+            const ListedFilmItem *it = &items[i];
+            char e_name[260], e_path[MAX_PATH * 2], e_map[16], e_gt[64], e_rec[260], e_pl[520], e_rid[160], e_rurl[520];
+            mjolnir_theater_json_escape(it->film_name, e_name, sizeof(e_name));
+            mjolnir_theater_json_escape(it->path, e_path, sizeof(e_path));
+            mjolnir_theater_json_escape(it->hdr.map_code, e_map, sizeof(e_map));
+            mjolnir_theater_json_escape(it->hdr.game_type, e_gt, sizeof(e_gt));
+            mjolnir_theater_json_escape(it->hdr.recorded, e_rec, sizeof(e_rec));
+            mjolnir_theater_json_escape(it->hdr.players, e_pl, sizeof(e_pl));
+            mjolnir_theater_json_escape(it->replay_id, e_rid, sizeof(e_rid));
+            mjolnir_theater_json_escape(it->replay_url, e_rurl, sizeof(e_rurl));
+            int n = snprintf(buf + pos, cap - pos,
+                "%s{\"film_name\":\"%s\",\"path\":\"%s\",\"bytes\":%llu,"
+                "\"valid\":%s,\"map_code\":\"%s\",\"game_type\":\"%s\","
+                "\"tick_count\":%u,\"tick_rate\":%u,\"duration_ms\":%u,"
+                "\"engine_index\":%u,\"recorded\":\"%s\",\"players\":\"%s\","
+                "\"player_count\":%u,\"bookmarks\":%u,\"replay_id\":\"%s\",\"replay_url\":\"%s\"}",
+                i > 0u ? "," : "",
+                e_name, e_path, (unsigned long long)it->bytes,
+                it->hdr.valid ? "true" : "false",
+                e_map, e_gt,
+                it->hdr.tick_count, (unsigned)it->hdr.tick_rate, it->hdr.duration_ms,
+                it->hdr.engine_index, e_rec, e_pl,
+                (unsigned)it->hdr.player_count, it->bookmark_count, e_rid, e_rurl);
+            if (n < 0 || pos + (size_t)n >= cap - 8u) break;
+            pos += (size_t)n;
+        }
+        if (pos + 4u <= cap) {
+            buf[pos++] = ']';
+            buf[pos++] = '}';
+            buf[pos++] = '\n';
+            buf[pos] = '\0';
+            ensure_lock();
+            EnterCriticalSection(&g_file_lock);
+            write_text_file("theater_films.json", buf);
+            LeaveCriticalSection(&g_file_lock);
+        }
+    }
+    free(buf);
+    free(items);
 }
 
 static void publish_status(void) {
@@ -429,11 +1103,17 @@ static void publish_status(void) {
         }
     }
 
+    int32_t total_ticks = 0;
+    if (st.film_open_state == 0 && g_sim_base) {
+        int32_t hdr_ticks = *(const int32_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_FILM_LENGTH_TICKS);
+        if (hdr_ticks > 0) total_ticks = hdr_ticks;
+    }
+
     MjolnirTheaterBookmarkList bm_snap;
     int32_t cam_mode = 2;
     int rec = 0;
     uint64_t raw_bytes = 0, comp_bytes = 0;
-    char film_name[128], decision[48], upload_state[256], replay_id[80];
+    char film_name[128], decision[48], upload_state[256], replay_id[80], replay_url[256], play_state[48], play_error[128];
     EnterCriticalSection(&g_lock);
     bm_snap = g_bookmarks;
     cam_mode = g_requested_camera_mode;
@@ -444,33 +1124,58 @@ static void publish_status(void) {
     snprintf(decision, sizeof(decision), "%s", g_last_decision);
     snprintf(upload_state, sizeof(upload_state), "%s", g_last_upload_state);
     snprintf(replay_id, sizeof(replay_id), "%s", g_last_replay_id);
+    snprintf(replay_url, sizeof(replay_url), "%s", g_last_replay_url);
+    snprintf(play_state, sizeof(play_state), "%s", g_play_state);
+    snprintf(play_error, sizeof(play_error), "%s", g_play_error);
     LeaveCriticalSection(&g_lock);
 
     size_t cap = 8192u;
     char *buf = (char *)malloc(cap);
     if (!buf) return;
-    char esc_film[260], esc_dec[100], esc_up[520], esc_id[160];
+    char esc_film[260], esc_dec[100], esc_up[520], esc_id[160], esc_url[520], esc_ps[100], esc_pe[260];
     mjolnir_theater_json_escape(film_name, esc_film, sizeof(esc_film));
     mjolnir_theater_json_escape(decision, esc_dec, sizeof(esc_dec));
     mjolnir_theater_json_escape(upload_state, esc_up, sizeof(esc_up));
     mjolnir_theater_json_escape(replay_id, esc_id, sizeof(esc_id));
+    mjolnir_theater_json_escape(replay_url, esc_url, sizeof(esc_url));
+    mjolnir_theater_json_escape(play_state, esc_ps, sizeof(esc_ps));
+    mjolnir_theater_json_escape(play_error, esc_pe, sizeof(esc_pe));
 
     LONG dir_hooked = InterlockedCompareExchange(&g_dir_hooked, 0, 0);
     LONG rec_hooked = InterlockedCompareExchange(&g_sim_init_hooked, 0, 0);
+    LONG sync_hooked = InterlockedCompareExchange(&g_out_of_sync_hooked, 0, 0);
+    LONG launch_hooked = InterlockedCompareExchange(&g_launch_map_hooked, 0, 0);
+    LONG pool_ok = InterlockedCompareExchange(&g_pool_patch_ok, 0, 0);
     LONG rec_active = InterlockedCompareExchange(&g_match_recording_active, 0, 0);
     LONG live_fm = g_live_film_mode;
     LONG live_cam = g_live_camera_mode;
+    int32_t world_type = -1;
+    if (g_sim_base) {
+        const uint8_t *world = *(const uint8_t *const *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_G_SIMULATION_WORLD);
+        if (world) {
+            world_type = *(const int32_t *)(world + 0x10u);
+        }
+    }
+    int playback_active = (st.film_open_state == 0 && (live_fm == 1 || live_fm == 2 || world_type == 2 || world_type == 5)) ? 1 : 0;
+    int is_paused = (speed <= 0.001f) ? 1 : 0;
     int head = snprintf(buf, cap,
-        "{\"sim_resolved\":%s,\"director_hooked\":%s,\"record_hooked\":%s,\"match_recording_active\":%s,"
+        "{\"sim_resolved\":%s,\"director_hooked\":%s,\"record_hooked\":%s,\"sync_hooked\":%s,\"launch_hooked\":%s,\"pool_redirected\":%s,"
+        "\"match_recording_active\":%s,\"playback_active\":%s,"
         "\"finalized_matches\":%ld,\"saved_film_mode\":%ld,\"live_camera_mode\":%ld,"
-        "\"timestamp\":\"0x%08x\",\"film_open\":%s,\"recording\":%s,\"tick\":%d,"
-        "\"speed\":%.3f,\"paused\":%s,\"seeking\":%s,\"camera_mode\":%d,"
+        "\"timestamp\":\"0x%08x\",\"film_open\":%s,\"recording\":%s,\"tick\":%d,\"total_ticks\":%d,"
+        "\"speed\":%.3f,\"paused\":%s,\"revert_ended\":%s,\"seeking\":%s,\"camera_mode\":%d,"
+        "\"play_state\":\"%s\",\"play_error\":\"%s\","
         "\"film_name\":\"%s\",\"raw_bytes\":%llu,\"compressed_bytes\":%llu,\"bookmarks\":%u,"
-        "\"last_decision\":\"%s\",\"upload_state\":\"%s\",\"last_replay_id\":\"%s\",\"recent_bookmarks\":[",
+        "\"last_decision\":\"%s\",\"upload_state\":\"%s\",\"last_replay_id\":\"%s\",\"last_replay_url\":\"%s\","
+        "\"recent_bookmarks\":[",
         g_sim_base ? "true" : "false",
         dir_hooked ? "true" : "false",
         rec_hooked ? "true" : "false",
+        sync_hooked ? "true" : "false",
+        launch_hooked ? "true" : "false",
+        pool_ok ? "true" : "false",
         rec_active ? "true" : "false",
+        playback_active ? "true" : "false",
         (long)fin,
         (long)live_fm,
         (long)live_cam,
@@ -478,17 +1183,22 @@ static void publish_status(void) {
         st.film_open_state == 0 ? "true" : "false",
         rec ? "true" : "false",
         st.current_tick,
+        total_ticks,
         speed,
+        is_paused ? "true" : "false",
         st.paused_or_blocked ? "true" : "false",
         st.seeking ? "true" : "false",
         cam_mode,
+        esc_ps,
+        esc_pe,
         esc_film,
         (unsigned long long)raw_bytes,
         (unsigned long long)comp_bytes,
         bm_snap.count,
         esc_dec,
         esc_up,
-        esc_id);
+        esc_id,
+        esc_url);
     if (head > 0 && (size_t)head < cap) {
         size_t pos = (size_t)head;
         uint32_t start = bm_snap.count > 24u ? (bm_snap.count - 24u) : 0u;
@@ -639,8 +1349,10 @@ typedef struct UploadJob {
     char map_code[8];
     char game_type[25];
     uint32_t duration_ms;
+    uint32_t tick_rate;
     int is_public;
     int manual_share;
+    int standalone_share;
 } UploadJob;
 
 static const char *decision_slug(MjolnirReplayUploadTier tier) {
@@ -670,12 +1382,57 @@ static int extract_json_str(const char *json, const char *key, char *out, size_t
     return i > 0;
 }
 
-static void set_upload_status(const char *decision, const char *upload_state, const char *replay_id) {
+static const char *parse_arg_path(const char *args, char *out, size_t cap) {
+    if (!args || !out || cap == 0u) return NULL;
+    while (*args == ' ' || *args == '\t') args++;
+    if (!*args || *args == '\r' || *args == '\n') return NULL;
+    if (*args == '"') {
+        const char *start = args + 1;
+        const char *endq = strchr(start, '"');
+        if (!endq) return NULL;
+        size_t len = (size_t)(endq - start);
+        if (len == 0u || len >= cap) return NULL;
+        memcpy(out, start, len);
+        out[len] = '\0';
+        return endq + 1;
+    }
+    size_t len = 0u;
+    while (args[len] && args[len] != ' ' && args[len] != '\t' && args[len] != '\r' && args[len] != '\n') {
+        if (len + 1u >= cap) return NULL;
+        out[len] = args[len];
+        len++;
+    }
+    if (len == 0u) return NULL;
+    out[len] = '\0';
+    return args + len;
+}
+
+static void build_replay_web_url(const char *rid, char *out, size_t cap) {
+    if (!rid || !rid[0]) {
+        if (cap) out[0] = '\0';
+        return;
+    }
+    const char *ovr = getenv("MJOLNIR_HUB_URL");
+    if (ovr && ovr[0]) {
+        char base[256];
+        snprintf(base, sizeof(base), "%s", ovr);
+        char *api = strstr(base, "/api/v1");
+        if (api) *api = '\0';
+        size_t blen = strlen(base);
+        while (blen > 0u && base[blen - 1u] == '/') base[--blen] = '\0';
+        snprintf(out, cap, "%s/replays/%s", base, rid);
+    } else {
+        snprintf(out, cap, "%s/replays/%s", HUB_SITE_BASE, rid);
+    }
+}
+
+static void set_upload_status(const char *decision, const char *upload_state, const char *replay_id, const char *replay_url) {
     ensure_lock();
     EnterCriticalSection(&g_lock);
     if (decision) snprintf(g_last_decision, sizeof(g_last_decision), "%s", decision);
     if (upload_state) snprintf(g_last_upload_state, sizeof(g_last_upload_state), "%s", upload_state);
     if (replay_id) snprintf(g_last_replay_id, sizeof(g_last_replay_id), "%s", replay_id);
+    if (replay_url) snprintf(g_last_replay_url, sizeof(g_last_replay_url), "%s", replay_url);
     LeaveCriticalSection(&g_lock);
 }
 
@@ -692,14 +1449,14 @@ static DWORD WINAPI upload_worker(LPVOID arg) {
     UploadJob *job = (UploadJob *)arg;
     if (strcmp(job->file_path, "AUTO") == 0) {
         if (!find_latest_film(job->file_path, sizeof(job->file_path))) {
-            set_upload_status("none", "skipped:no_film_found", NULL);
+            set_upload_status("none", "skipped:no_film_found", NULL, NULL);
             goto finish;
         }
     }
 
     FILE *f = fopen(job->file_path, "rb");
     if (!f) {
-        set_upload_status(NULL, "error:open_failed", NULL);
+        set_upload_status(NULL, "error:open_failed", NULL, NULL);
         goto finish;
     }
     fseek(f, 0, SEEK_END);
@@ -707,30 +1464,56 @@ static DWORD WINAPI upload_worker(LPVOID arg) {
     fseek(f, 0, SEEK_SET);
     if (fsz <= 0) {
         fclose(f);
-        set_upload_status("empty", "skipped:empty", NULL);
+        set_upload_status("empty", "skipped:empty", NULL, NULL);
         goto finish;
     }
     uint64_t raw_bytes = (uint64_t)fsz;
     if (raw_bytes > 256ULL * 1024ULL * 1024ULL) {
         fclose(f);
         set_upload_metrics(mjolnir_theater_basename(job->file_path), raw_bytes, raw_bytes);
-        set_upload_status("too_large_for_hub", "local_only:too_large", NULL);
+        set_upload_status("too_large_for_hub", "local_only:too_large", NULL, NULL);
         goto finish;
     }
 
     uint8_t *raw_buf = (uint8_t *)malloc((size_t)raw_bytes);
     if (!raw_buf) {
         fclose(f);
-        set_upload_status(NULL, "error:oom", NULL);
+        set_upload_status(NULL, "error:oom", NULL, NULL);
         goto finish;
     }
     if (fread(raw_buf, 1, (size_t)raw_bytes, f) != (size_t)raw_bytes) {
         free(raw_buf);
         fclose(f);
-        set_upload_status(NULL, "error:read_failed", NULL);
+        set_upload_status(NULL, "error:read_failed", NULL, NULL);
         goto finish;
     }
     fclose(f);
+
+    if (job->standalone_share || job->match_id[0] == '\0') {
+        MjolnirFilmHeaderInfo hdr;
+        if (mjolnir_theater_parse_film_header(raw_buf, (size_t)raw_bytes, job->file_path, &hdr)) {
+            snprintf(job->map_code, sizeof(job->map_code), "%s", hdr.map_code);
+            snprintf(job->game_type, sizeof(job->game_type), "%s", hdr.game_type);
+            job->duration_ms = hdr.duration_ms > 0u ? hdr.duration_ms : 1000u;
+            job->tick_rate = hdr.tick_rate ? (uint32_t)hdr.tick_rate : 60u;
+        } else {
+            if (!job->map_code[0]) snprintf(job->map_code, sizeof(job->map_code), "UNK");
+            if (!job->game_type[0]) snprintf(job->game_type, sizeof(job->game_type), "slayer");
+            if (job->duration_ms == 0u) job->duration_ms = 1000u;
+            job->tick_rate = 60u;
+        }
+        if (job->match_id[0] == '\0') {
+            char hdr_sha[65] = {0};
+            size_t hash_len = raw_bytes >= (uint64_t)BLAM_CU4_SAVED_FILM_HEADER_BYTES
+                ? (size_t)BLAM_CU4_SAVED_FILM_HEADER_BYTES
+                : (size_t)raw_bytes;
+            if (compute_sha256_hex(raw_buf, hash_len, hdr_sha)) {
+                memcpy(job->match_id, hdr_sha, 32u);
+                job->match_id[32] = '\0';
+            }
+        }
+    }
+    if (job->tick_rate == 0u) job->tick_rate = 60u;
 
     uint8_t *buf = raw_buf;
     uint64_t bytes_len = raw_bytes;
@@ -740,7 +1523,7 @@ static DWORD WINAPI upload_worker(LPVOID arg) {
         size_t gz_len = 0u;
         if (!mjolnir_gzip_compress(raw_buf, (size_t)raw_bytes, &gz_buf, &gz_len)) {
             free(raw_buf);
-            set_upload_status(NULL, "error:gzip_failed", NULL);
+            set_upload_status(NULL, "error:gzip_failed", NULL, NULL);
             goto finish;
         }
         free(raw_buf);
@@ -753,29 +1536,34 @@ static DWORD WINAPI upload_worker(LPVOID arg) {
     ensure_lock();
     EnterCriticalSection(&g_lock);
     policy_snap = g_policy;
-    bm_snap = g_bookmarks;
+    if (!job->standalone_share) {
+        bm_snap = g_bookmarks;
+    }
     LeaveCriticalSection(&g_lock);
+    if (job->standalone_share) {
+        parse_bookmarks_sidecar(job->file_path, &bm_snap, 180u);
+    }
 
     set_upload_metrics(mjolnir_theater_basename(job->file_path), raw_bytes, bytes_len);
     MjolnirReplayUploadTier tier = mjolnir_replay_evaluate_upload(bytes_len, job->duration_ms, job->is_public, &policy_snap);
     const char *slug = decision_slug(tier);
-    set_upload_status(slug, NULL, NULL);
+    set_upload_status(slug, NULL, NULL, NULL);
 
     if (tier == MJOLNIR_REPLAY_TIER_TOO_LARGE_FOR_HUB) {
         free(buf);
-        set_upload_status(slug, "local_only:too_large", NULL);
+        set_upload_status(slug, "local_only:too_large", NULL, NULL);
         goto finish;
     }
     if (tier != MJOLNIR_REPLAY_TIER_AUTO_UPLOAD && !job->manual_share) {
         free(buf);
-        set_upload_status(slug, "ready_for_optional_share", NULL);
+        set_upload_status(slug, "ready_for_optional_share", NULL, NULL);
         goto finish;
     }
 
     char sha[65];
     if (!compute_sha256_hex(buf, (size_t)bytes_len, sha)) {
         free(buf);
-        set_upload_status(slug, "error:sha256_failed", NULL);
+        set_upload_status(slug, "error:sha256_failed", NULL, NULL);
         goto finish;
     }
 
@@ -784,7 +1572,7 @@ static DWORD WINAPI upload_worker(LPVOID arg) {
     char *req_json = (char *)malloc(req_cap);
     if (!req_json) {
         free(buf);
-        set_upload_status(slug, "error:oom", NULL);
+        set_upload_status(slug, "error:oom", NULL, NULL);
         goto finish;
     }
     size_t req_len = mjolnir_theater_build_announce_json(
@@ -799,14 +1587,14 @@ static DWORD WINAPI upload_worker(LPVOID arg) {
         bytes_len,
         sha,
         job->duration_ms,
-        60u,
-        (tier == MJOLNIR_REPLAY_TIER_AUTO_UPLOAD) ? 1 : 0,
+        job->tick_rate,
+        (tier == MJOLNIR_REPLAY_TIER_AUTO_UPLOAD && !job->standalone_share) ? 1 : 0,
         &bm_snap
     );
     if (req_len == 0u) {
         free(req_json);
         free(buf);
-        set_upload_status(slug, "error:json_overflow", NULL);
+        set_upload_status(slug, "error:json_overflow", NULL, NULL);
         goto finish;
     }
 
@@ -816,26 +1604,31 @@ static DWORD WINAPI upload_worker(LPVOID arg) {
     free(req_json);
 
     if (st == 200 || st == 201) {
-        char rid[80] = {0}, put_url[256] = {0};
+        char rid[80] = {0}, put_url[256] = {0}, web_url[256] = {0};
         extract_json_str(rep, "id", rid, sizeof(rid));
         extract_json_str(rep, "url", put_url, sizeof(put_url));
-        if (rid[0]) set_upload_status(NULL, NULL, rid);
+        build_replay_web_url(rid, web_url, sizeof(web_url));
+        if (rid[0]) set_upload_status(NULL, NULL, rid, web_url);
         if (put_url[0]) {
             DWORD st2 = winhttp_request("PUT", put_url, "application/octet-stream", buf, (size_t)bytes_len, rep, sizeof(rep));
-            char st_msg[64];
             if (st2 == 200 || st2 == 201) {
-                snprintf(st_msg, sizeof(st_msg), "uploaded");
+                write_uploaded_sidecar(job->file_path, rid, web_url);
+                list_films_to_json();
+                set_upload_status(NULL, "uploaded", NULL, NULL);
             } else {
+                char st_msg[64];
                 snprintf(st_msg, sizeof(st_msg), "error:put_%lu", (unsigned long)st2);
+                set_upload_status(NULL, st_msg, NULL, NULL);
             }
-            set_upload_status(NULL, st_msg, NULL);
         } else {
-            set_upload_status(NULL, "uploaded", NULL);
+            write_uploaded_sidecar(job->file_path, rid, web_url);
+            list_films_to_json();
+            set_upload_status(NULL, "already_uploaded", NULL, NULL);
         }
     } else {
         char st_msg[64];
         snprintf(st_msg, sizeof(st_msg), "error:post_%lu", (unsigned long)st);
-        set_upload_status(NULL, st_msg, NULL);
+        set_upload_status(NULL, st_msg, NULL, NULL);
     }
     free(buf);
 finish:
@@ -846,6 +1639,12 @@ finish:
 }
 
 __declspec(dllexport) void mjolnir_theater_init(void) {
+    HMODULE pinned = NULL;
+    GetModuleHandleExA(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+        (LPCSTR)(uintptr_t)&mjolnir_theater_init,
+        &pinned
+    );
     find_dir();
     if (InterlockedCompareExchange(&g_initialized, 1, 0) == 0) {
         load_settings();
@@ -856,6 +1655,23 @@ __declspec(dllexport) void mjolnir_theater_init(void) {
 
 __declspec(dllexport) void mjolnir_theater_poll_status(void) {
     publish_status();
+}
+
+static void start_upload_job(UploadJob *job) {
+    if (!job) return;
+    if (InterlockedCompareExchange(&g_upload_busy, 1, 0) != 0) {
+        free(job);
+        return;
+    }
+    set_upload_status(NULL, "uploading", "", "");
+    HANDLE th = CreateThread(NULL, 0, upload_worker, job, 0, NULL);
+    if (th) {
+        CloseHandle(th);
+    } else {
+        free(job);
+        set_upload_status(NULL, "error:thread_failed", NULL, NULL);
+        InterlockedExchange(&g_upload_busy, 0);
+    }
 }
 
 __declspec(dllexport) void mjolnir_theater_exec_cmd(void) {
@@ -871,13 +1687,35 @@ __declspec(dllexport) void mjolnir_theater_exec_cmd(void) {
 
     if (strncmp(line, "speed ", 6) == 0) {
         float sp = mjolnir_theater_clamp_speed((float)atof(line + 6));
+        if (sp > 0.001f) {
+            ensure_lock();
+            EnterCriticalSection(&g_lock);
+            g_resume_speed = sp;
+            LeaveCriticalSection(&g_lock);
+        }
         send_cat4_command(0u, &sp);
     } else if (strncmp(line, "pause", 5) == 0) {
-        uint32_t zero = 0u;
-        send_cat4_command(1u, &zero);
+        MjolnirTheaterControlState st;
+        float cur_sp = 1.0f;
+        read_status_snapshot(&st, &cur_sp);
+        ensure_lock();
+        EnterCriticalSection(&g_lock);
+        if (cur_sp > 0.001f) {
+            g_resume_speed = cur_sp;
+        }
+        float next_sp = mjolnir_theater_toggle_pause_speed(cur_sp, g_resume_speed);
+        LeaveCriticalSection(&g_lock);
+        send_cat4_command(0u, &next_sp);
     } else if (strncmp(line, "seek ", 5) == 0) {
         int32_t tick = atoi(line + 5);
-        send_cat4_command(2u, &tick);
+        if (tick < 0) tick = 0;
+        InterlockedExchange(&g_pending_seek_tick, (LONG)tick);
+    } else if (strncmp(line, "skip_back_large", 15) == 0) {
+        int32_t zero = 0;
+        send_cat4_command(2u, &zero);
+    } else if (strncmp(line, "skip_back", 9) == 0) {
+        int32_t one = 1;
+        send_cat4_command(2u, &one);
     } else if (strncmp(line, "record_start", 12) == 0) {
         InterlockedExchange(&g_auto_record, 1);
         ensure_lock();
@@ -890,9 +1728,31 @@ __declspec(dllexport) void mjolnir_theater_exec_cmd(void) {
         EnterCriticalSection(&g_lock);
         g_recording = 0;
         LeaveCriticalSection(&g_lock);
+    } else if (strncmp(line, "list_films", 10) == 0) {
+        list_films_to_json();
+    } else if (strncmp(line, "play_film ", 10) == 0) {
+        char fpath[MAX_PATH] = {0};
+        if (parse_arg_path(line + 10, fpath, sizeof(fpath))) {
+            resolve_sim();
+            ensure_lock();
+            EnterCriticalSection(&g_lock);
+            snprintf(g_play_path, sizeof(g_play_path), "%s", fpath);
+            snprintf(g_last_film_name, sizeof(g_last_film_name), "%s", mjolnir_theater_basename(fpath));
+            snprintf(g_play_state, sizeof(g_play_state), "armed");
+            g_play_error[0] = '\0';
+            LeaveCriticalSection(&g_lock);
+            InterlockedExchange(&g_play_armed, 1);
+        }
+    } else if (strncmp(line, "cancel_play", 11) == 0) {
+        InterlockedExchange(&g_play_armed, 0);
+        ensure_lock();
+        EnterCriticalSection(&g_lock);
+        g_play_path[0] = '\0';
+        snprintf(g_play_state, sizeof(g_play_state), "idle");
+        LeaveCriticalSection(&g_lock);
     } else if (strncmp(line, "open_film ", 10) == 0) {
-        char fname[128] = {0};
-        if (sscanf(line + 10, "%127s", fname) == 1) {
+        char fname[MAX_PATH] = {0};
+        if (parse_arg_path(line + 10, fname, sizeof(fname))) {
             ensure_lock();
             EnterCriticalSection(&g_lock);
             snprintf(g_last_film_name, sizeof(g_last_film_name), "%s", mjolnir_theater_basename(fname));
@@ -917,8 +1777,10 @@ __declspec(dllexport) void mjolnir_theater_exec_cmd(void) {
         int ok = mjolnir_theater_prev_bookmark_tick(&g_bookmarks, (uint32_t)(st.current_tick > 0 ? st.current_tick : 0), &target);
         LeaveCriticalSection(&g_lock);
         if (ok) {
-            int32_t itick = (int32_t)target;
-            send_cat4_command(2u, &itick);
+            InterlockedExchange(&g_pending_seek_tick, (LONG)target);
+        } else {
+            int32_t one = 1;
+            send_cat4_command(2u, &one);
         }
     } else if (strncmp(line, "next_bookmark", 13) == 0) {
         MjolnirTheaterControlState st;
@@ -930,8 +1792,7 @@ __declspec(dllexport) void mjolnir_theater_exec_cmd(void) {
         int ok = mjolnir_theater_next_bookmark_tick(&g_bookmarks, (uint32_t)(st.current_tick > 0 ? st.current_tick : 0), &target);
         LeaveCriticalSection(&g_lock);
         if (ok) {
-            int32_t itick = (int32_t)target;
-            send_cat4_command(2u, &itick);
+            InterlockedExchange(&g_pending_seek_tick, (LONG)target);
         }
     } else if (strncmp(line, "bookmark ", 9) == 0) {
         uint32_t t_ms = 0, tick = 0;
@@ -943,41 +1804,28 @@ __declspec(dllexport) void mjolnir_theater_exec_cmd(void) {
             mjolnir_theater_bookmarks_push(&g_bookmarks, t_ms, tick, (int8_t)p_idx, kind, label);
             LeaveCriticalSection(&g_lock);
         }
-    } else if (strncmp(line, "eval_upload ", 12) == 0) {
-        if (InterlockedCompareExchange(&g_upload_busy, 1, 0) == 0) {
-            UploadJob *job = (UploadJob *)calloc(1, sizeof(UploadJob));
-            if (job) {
-                const char *args = line + 12;
-                int parsed_all = 0;
-                if (args[0] == '"') {
-                    const char *endq = strchr(args + 1, '"');
-                    if (endq && (size_t)(endq - (args + 1)) < sizeof(job->file_path)) {
-                        size_t flen = (size_t)(endq - (args + 1));
-                        memcpy(job->file_path, args + 1, flen);
-                        job->file_path[flen] = '\0';
-                        parsed_all = (sscanf(endq + 1, " %64s %7s %24s %u %d %d",
-                                             job->match_id, job->map_code, job->game_type,
-                                             &job->duration_ms, &job->is_public, &job->manual_share) == 6);
-                    }
-                } else {
-                    parsed_all = (sscanf(args, "%259s %64s %7s %24s %u %d %d",
-                                         job->file_path, job->match_id, job->map_code, job->game_type,
-                                         &job->duration_ms, &job->is_public, &job->manual_share) == 7);
-                }
-                if (parsed_all) {
-                    HANDLE th = CreateThread(NULL, 0, upload_worker, job, 0, NULL);
-                    if (th) {
-                        CloseHandle(th);
-                    } else {
-                        free(job);
-                        InterlockedExchange(&g_upload_busy, 0);
-                    }
-                } else {
-                    free(job);
-                    InterlockedExchange(&g_upload_busy, 0);
-                }
+    } else if (strncmp(line, "share_film ", 11) == 0) {
+        UploadJob *job = (UploadJob *)calloc(1, sizeof(UploadJob));
+        if (job) {
+            if (parse_arg_path(line + 11, job->file_path, sizeof(job->file_path))) {
+                job->manual_share = 1;
+                job->standalone_share = 1;
+                job->is_public = 1;
+                start_upload_job(job);
             } else {
-                InterlockedExchange(&g_upload_busy, 0);
+                free(job);
+            }
+        }
+    } else if (strncmp(line, "eval_upload ", 12) == 0) {
+        UploadJob *job = (UploadJob *)calloc(1, sizeof(UploadJob));
+        if (job) {
+            const char *rest = parse_arg_path(line + 12, job->file_path, sizeof(job->file_path));
+            if (rest && sscanf(rest, " %64s %7s %24s %u %d %d",
+                               job->match_id, job->map_code, job->game_type,
+                               &job->duration_ms, &job->is_public, &job->manual_share) == 6) {
+                start_upload_job(job);
+            } else {
+                free(job);
             }
         }
     }

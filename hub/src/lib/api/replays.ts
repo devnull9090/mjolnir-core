@@ -18,9 +18,10 @@ import { HTTPException } from "hono/http-exception";
 
 import type { ApiEnv } from "./bindings";
 import { requireScoped, sha256Hex } from "./auth";
-import { ErrorSchema } from "./schemas";
+import { ErrorSchema, avatarUrl, mediaUrl } from "./schemas";
 
 type Ctx = Context<ApiEnv>;
+export type ReplayDb = ApiEnv["Bindings"]["DB"];
 
 export const AUTO_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
 export const MAX_REPLAY_BYTES = 24 * 1024 * 1024;
@@ -65,6 +66,25 @@ export const MatchReplaySummarySchema = z
 
 export type ReplayBookmark = z.infer<typeof ReplayBookmarkSchema>;
 export type MatchReplaySummary = z.infer<typeof MatchReplaySummarySchema>;
+
+export const ReplayUploaderSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    avatar_url: z.string().nullable(),
+  })
+  .openapi("ReplayUploader");
+
+export const ListedReplaySchema = MatchReplaySummarySchema.extend({
+  map_code: z.string(),
+  game_type: z.string(),
+  map_title: z.string().nullable(),
+  cover_url: z.string().nullable(),
+  match_id: z.string().nullable(),
+  uploader: ReplayUploaderSchema.nullable(),
+}).openapi("ListedReplay");
+
+export type ListedReplay = z.infer<typeof ListedReplaySchema>;
 
 const ReplayCreateSchema = z
   .object({
@@ -136,6 +156,93 @@ export function replaySummaryFromRow(r: Record<string, unknown>): MatchReplaySum
     download_url: `/api/v1/matches/replays/${id}/download`,
     created_at: r.created_at as string,
   };
+}
+
+export function listedReplayFromRow(r: Record<string, unknown>): ListedReplay {
+  return {
+    ...replaySummaryFromRow(r),
+    map_code: (r.map_code as string) ?? "UNK",
+    game_type: (r.game_type as string) ?? "slayer",
+    map_title: (r.map_title as string) ?? null,
+    cover_url: r.map_cover_id ? mediaUrl(r.map_cover_id as string) : null,
+    match_id: (r.match_id as string) ?? null,
+    uploader: r.u_id
+      ? {
+          id: r.u_id as string,
+          name: ((r.u_display_name ?? r.u_username) as string) ?? "",
+          avatar_url: avatarUrl(r.u_discord_id as string, r.u_avatar as string | null),
+        }
+      : null,
+  };
+}
+
+const REPLAY_LIST_COLUMNS = `
+  r.*,
+  ml.title AS map_title,
+  m.id AS match_id,
+  u.id AS u_id,
+  u.display_name AS u_display_name,
+  u.discord_username AS u_username,
+  u.discord_id AS u_discord_id,
+  u.discord_avatar AS u_avatar,
+  (SELECT md.id FROM media md
+   WHERE md.mod_id = mo.id AND md.status = 'approved' AND md.kind <> 'video'
+   ORDER BY md.position, md.created_at LIMIT 1) AS map_cover_id`;
+
+const REPLAY_LIST_JOINS = `
+  JOIN users u ON u.id = r.uploader_user_id AND u.banned_at IS NULL
+  LEFT JOIN map_listings ml ON ml.code = r.map_code
+  LEFT JOIN mods mo ON mo.id = ml.mod_id AND mo.status = 'published'
+  LEFT JOIN matches m ON m.host_match_id = r.host_match_id AND m.reporter_user_id = r.uploader_user_id`;
+
+export interface ReplayListQuery {
+  map?: string;
+  game_type?: string;
+  before?: string;
+  limit?: number;
+}
+
+export async function listReplays(
+  db: ReplayDb,
+  q: ReplayListQuery,
+): Promise<{ replays: ListedReplay[]; next: string | null }> {
+  const limit = Math.min(Math.max(q.limit ?? 24, 1), 50);
+  const clauses: string[] = ["r.r2_key IS NOT NULL", "r.stored_at IS NOT NULL"];
+  const binds: unknown[] = [];
+  const bind = (v: unknown) => {
+    binds.push(v);
+    return `?${binds.length}`;
+  };
+  if (q.map) clauses.push(`r.map_code = ${bind(q.map)}`);
+  if (q.game_type) clauses.push(`r.game_type = ${bind(q.game_type)}`);
+  if (q.before) clauses.push(`r.created_at < ${bind(q.before)}`);
+  const rows = await db
+    .prepare(
+      `SELECT ${REPLAY_LIST_COLUMNS}
+       FROM match_replays r
+       ${REPLAY_LIST_JOINS}
+       WHERE ${clauses.join(" AND ")}
+       ORDER BY r.created_at DESC, r.id DESC
+       LIMIT ${limit + 1}`,
+    )
+    .bind(...binds)
+    .all<Record<string, unknown>>();
+  const replays = rows.results.slice(0, limit).map(listedReplayFromRow);
+  const next = rows.results.length > limit ? replays[replays.length - 1].created_at : null;
+  return { replays, next };
+}
+
+export async function getReplay(db: ReplayDb, id: string): Promise<ListedReplay | null> {
+  const row = await db
+    .prepare(
+      `SELECT ${REPLAY_LIST_COLUMNS}
+       FROM match_replays r
+       ${REPLAY_LIST_JOINS}
+       WHERE r.id = ?1 AND r.r2_key IS NOT NULL AND r.stored_at IS NOT NULL`,
+    )
+    .bind(id)
+    .first<Record<string, unknown>>();
+  return row ? listedReplayFromRow(row) : null;
 }
 
 async function sweepExpired(c: Ctx) {
@@ -377,24 +484,54 @@ export function registerReplayRoutes(app: OpenAPIHono<ApiEnv>) {
   app.openapi(
     createRoute({
       method: "get",
+      path: "/matches/replays",
+      tags: ["matches"],
+      summary: "List shared Theater Saved Film replays",
+      request: {
+        query: z.object({
+          map: z.string().regex(/^[A-Z0-9]{3}$/).optional(),
+          game_type: z.string().regex(/^[a-z_]{1,24}$/).optional(),
+          before: z.string().optional(),
+          limit: z.coerce.number().int().min(1).max(50).optional(),
+        }),
+      },
+      responses: {
+        200: {
+          description: "Stored match replays, newest first.",
+          content: {
+            "application/json": {
+              schema: z.object({
+                replays: z.array(ListedReplaySchema),
+                next: z.string().nullable(),
+              }),
+            },
+          },
+        },
+      },
+    }),
+    async (c) => {
+      const q = c.req.valid("query");
+      return c.json(await listReplays(c.env.DB, q), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
       path: "/matches/replays/{id}",
       tags: ["matches"],
       summary: "Metadata and bookmark index for a stored match replay",
       request: { params: z.object({ id: z.string() }) },
       responses: {
-        200: { description: "Replay metadata.", content: { "application/json": { schema: MatchReplaySummarySchema } } },
+        200: { description: "Replay metadata.", content: { "application/json": { schema: ListedReplaySchema } } },
         404: Err("Replay not found."),
       },
     }),
     async (c) => {
       const { id } = c.req.valid("param");
-      const row = await c.env.DB.prepare(
-        `SELECT * FROM match_replays WHERE id = ?1 AND r2_key IS NOT NULL AND stored_at IS NOT NULL`,
-      )
-        .bind(id)
-        .first<Record<string, unknown>>();
-      if (!row) return c.json({ error: "not_found" }, 404);
-      return c.json(replaySummaryFromRow(row), 200);
+      const replay = await getReplay(c.env.DB, id);
+      if (!replay) return c.json({ error: "not_found" }, 404);
+      return c.json(replay, 200);
     },
   );
 

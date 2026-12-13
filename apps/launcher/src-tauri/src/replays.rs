@@ -59,12 +59,162 @@ pub struct InstalledReplayResult {
     pub bookmark_count: usize,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct LocalReplayEntry {
     pub film_name: String,
     pub path: String,
     pub bytes: u64,
     pub has_bookmarks: bool,
+    pub map_code: Option<String>,
+    pub game_type: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub tick_count: Option<u64>,
+    pub recorded_label: Option<String>,
+    pub uploaded_url: Option<String>,
+    pub bookmark_count: usize,
+}
+
+#[derive(Default)]
+pub struct FilmHeaderMeta {
+    map_code: Option<String>,
+    game_type: Option<String>,
+    duration_ms: Option<u64>,
+    tick_count: Option<u64>,
+    recorded_label: Option<String>,
+}
+
+fn read_le_u16(bytes: &[u8], off: usize) -> Option<u16> {
+    let b = bytes.get(off..off + 2)?;
+    Some(u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn read_le_u32(bytes: &[u8], off: usize) -> Option<u32> {
+    let b = bytes.get(off..off + 4)?;
+    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn read_le_i32(bytes: &[u8], off: usize) -> Option<i32> {
+    let b = bytes.get(off..off + 4)?;
+    Some(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn parse_utf16le_z(bytes: &[u8], off: usize, max_units: usize) -> Option<String> {
+    let mut units = Vec::with_capacity(max_units);
+    for idx in 0..max_units {
+        let Some(u) = read_le_u16(bytes, off + idx * 2) else {
+            break;
+        };
+        if u == 0 {
+            break;
+        }
+        units.push(u);
+    }
+    if units.is_empty() {
+        return None;
+    }
+    let s = String::from_utf16_lossy(&units);
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+pub fn parse_film_header_meta(bytes: &[u8]) -> FilmHeaderMeta {
+    const BLF_HEADER_READ_BYTES: usize = 0x2000;
+    const OFF_CHDR_DESC_UTF16: usize = 0x01c0;
+    const OFF_FLMH_TICKS: usize = 0x045c;
+    const OFF_GAME_OPTIONS: usize = 0x08e8;
+    const OFF_TICK_RATE: usize = OFF_GAME_OPTIONS + 0x06;
+    const OFF_SCENARIO_PATH: usize = OFF_GAME_OPTIONS + 0x44;
+    const OFF_ENGINE_INDEX: usize = OFF_GAME_OPTIONS + 0x15e0;
+
+    let _ = BLF_HEADER_READ_BYTES;
+    if bytes.get(0..4) != Some(b"_blf") || bytes.len() < OFF_ENGINE_INDEX + 4 {
+        return FilmHeaderMeta::default();
+    }
+
+    let raw_ticks = read_le_i32(bytes, OFF_FLMH_TICKS).unwrap_or(0);
+    let tick_count = if raw_ticks > 0 { Some(raw_ticks as u64) } else { None };
+    let tick_rate = read_le_u16(bytes, OFF_TICK_RATE).filter(|&r| r > 0).unwrap_or(60) as u64;
+    let duration_ms = tick_count.map(|t| (t * 1000) / tick_rate);
+
+    let recorded_label = parse_utf16le_z(bytes, OFF_CHDR_DESC_UTF16, 128).and_then(|s| {
+        let cleaned = if let Some(rest) = s.strip_prefix("on ") {
+            rest.split_once(',').map(|(_, tail)| tail.trim()).unwrap_or(&s)
+        } else {
+            s.as_str()
+        };
+        if cleaned.is_empty() { None } else { Some(cleaned.to_string()) }
+    });
+
+    let map_code = bytes.get(OFF_SCENARIO_PATH..OFF_SCENARIO_PATH + 256).and_then(|slice| {
+        let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
+        let raw = std::str::from_utf8(&slice[..end]).ok()?.trim();
+        let leaf = raw.rsplit(['\\', '/']).next()?.trim();
+        if leaf.is_empty() {
+            None
+        } else {
+            Some(leaf.to_ascii_uppercase())
+        }
+    });
+
+    let game_type = match read_le_u32(bytes, OFF_ENGINE_INDEX) {
+        Some(1) => Some("Campaign".to_string()),
+        Some(2) => Some("Multiplayer".to_string()),
+        Some(3) => Some("Forge".to_string()),
+        _ => None,
+    };
+
+    FilmHeaderMeta {
+        map_code,
+        game_type,
+        duration_ms,
+        tick_count,
+        recorded_label,
+    }
+}
+
+fn read_film_header_meta(path: &Path) -> FilmHeaderMeta {
+    let Ok(mut f) = fs::File::open(path) else {
+        return FilmHeaderMeta::default();
+    };
+    let mut buf = [0u8; 0x2000];
+    let mut filled = 0;
+    while filled < buf.len() {
+        match f.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(_) => return FilmHeaderMeta::default(),
+        }
+    }
+    parse_film_header_meta(&buf[..filled])
+}
+
+fn read_uploaded_url(dir: &Path, film_name: &str) -> Option<String> {
+    let raw = fs::read_to_string(dir.join(format!("{film_name}.uploaded.json"))).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let url = v
+        .get("url")
+        .or_else(|| v.get("replay_url"))?
+        .as_str()?
+        .trim();
+    if url.starts_with("https://") {
+        Some(url.to_string())
+    } else {
+        None
+    }
+}
+
+fn read_bookmark_count(bm_path: &Path) -> usize {
+    let Ok(raw) = fs::read_to_string(bm_path) else {
+        return 0;
+    };
+    serde_json::from_str::<serde_json::Value>(&raw)
+        .ok()
+        .and_then(|v| v.as_array().map(|a| a.len()))
+        .unwrap_or(0)
 }
 
 pub fn validate_replay_id(id: &str) -> Result<&str, String> {
@@ -274,7 +424,11 @@ pub fn list_replays_in_dirs(dirs: &[PathBuf]) -> Result<Vec<LocalReplayEntry>, S
             let modified = meta
                 .and_then(|m| m.modified().ok())
                 .unwrap_or(SystemTime::UNIX_EPOCH);
-            let has_bookmarks = dir.join(format!("{name}.bookmarks.json")).exists();
+            let bm_path = dir.join(format!("{name}.bookmarks.json"));
+            let has_bookmarks = bm_path.exists();
+            let bookmark_count = if has_bookmarks { read_bookmark_count(&bm_path) } else { 0 };
+            let header = read_film_header_meta(&p);
+            let uploaded_url = read_uploaded_url(dir, &name);
             items.push((
                 modified,
                 LocalReplayEntry {
@@ -282,6 +436,13 @@ pub fn list_replays_in_dirs(dirs: &[PathBuf]) -> Result<Vec<LocalReplayEntry>, S
                     path: p.display().to_string(),
                     bytes,
                     has_bookmarks,
+                    map_code: header.map_code,
+                    game_type: header.game_type,
+                    duration_ms: header.duration_ms,
+                    tick_count: header.tick_count,
+                    recorded_label: header.recorded_label,
+                    uploaded_url,
+                    bookmark_count,
                 },
             ));
         }
@@ -398,5 +559,49 @@ mod tests {
         assert_eq!(b.bytes, 8);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extracts_blf_header_metadata_and_uploaded_sidecar() {
+        let dir = std::env::temp_dir().join(format!("mjolnir-replay-blf-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut film = vec![0u8; 0x2000];
+        film[0..4].copy_from_slice(b"_blf");
+        // UTF-16LE " on bgl, Saturday December 12, 2026" at 0x01c0
+        for (idx, ch) in " on bgl, Saturday December 12, 2026".encode_utf16().enumerate() {
+            film[0x01c0 + idx * 2..0x01c0 + idx * 2 + 2].copy_from_slice(&ch.to_le_bytes());
+        }
+        film[0x045c..0x0460].copy_from_slice(&(5400i32).to_le_bytes()); // 90s at 60Hz
+        film[0x08e8 + 0x06..0x08e8 + 0x08].copy_from_slice(&(60u16).to_le_bytes());
+        let scen = b"levels\\multi\\bgl\\bgl";
+        film[0x08e8 + 0x44..0x08e8 + 0x44 + scen.len()].copy_from_slice(scen);
+        film[0x08e8 + 0x15e0..0x08e8 + 0x15e4].copy_from_slice(&(2u32).to_le_bytes());
+
+        fs::write(dir.join("saturday.film"), &film).unwrap();
+        fs::write(
+            dir.join("saturday.film.uploaded.json"),
+            br#"{"replay_id":"rep-sat","replay_url":"https://mjolnircore.com/replays/rep-sat"}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("saturday.film.bookmarks.json"),
+            br#"[{"t_ms":1000,"tick":60,"kind":"kill","label":"First","player_index":0}]"#,
+        )
+        .unwrap();
+
+        let entries = list_replays_in_dirs(&[dir.clone()]).unwrap();
+        assert_eq!(entries.len(), 1);
+        let e = &entries[0];
+        assert_eq!(e.map_code.as_deref(), Some("BGL"));
+        assert_eq!(e.game_type.as_deref(), Some("Multiplayer"));
+        assert_eq!(e.tick_count, Some(5400));
+        assert_eq!(e.duration_ms, Some(90_000));
+        assert_eq!(e.recorded_label.as_deref(), Some("Saturday December 12, 2026"));
+        assert_eq!(e.uploaded_url.as_deref(), Some("https://mjolnircore.com/replays/rep-sat"));
+        assert_eq!(e.bookmark_count, 1);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

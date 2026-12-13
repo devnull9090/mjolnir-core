@@ -1,0 +1,805 @@
+-- In-game Saved Films browser (`WBP_MJOLNIRTheaterBrowser`).
+-- Pure formatting, filtering, and JSON parsing functions can be required and
+-- unit tested directly under Lua / LuaJIT without UE4SS.
+
+local M = {}
+
+M.CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRTheaterBrowser.WBP_MJOLNIRTheaterBrowser_C"
+M.ROWS = 48
+
+local WHITE = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
+local ACCENT = { R = 0.55, G = 0.85, B = 1.0, A = 1.0 }
+local GOLD = { R = 1.0, G = 0.80, B = 0.35, A = 1.0 }
+local GREY = { R = 0.62, G = 0.68, B = 0.74, A = 1.0 }
+local GREEN = { R = 0.42, G = 0.90, B = 0.62, A = 1.0 }
+local RED = { R = 0.96, G = 0.42, B = 0.42, A = 1.0 }
+local NORMAL_BG = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
+local ZEBRA_BG = { R = 1.12, G = 1.18, B = 1.24, A = 1.0 }
+local SELECTED_BG = { R = 3.0, G = 3.5, B = 3.5, A = 1.0 }
+
+-------------------------------------------------------------------------------
+-- Minimal self-contained JSON decoder (arrays, objects, strings, numbers, bool)
+-------------------------------------------------------------------------------
+
+local function skipWs(s, i)
+    local _, nextI = s:find("^[ \t\r\n]*", i)
+    return (nextI or (i - 1)) + 1
+end
+
+local parseValue
+
+local function parseString(s, i)
+    if s:sub(i, i) ~= '"' then return nil, i end
+    i = i + 1
+    local out = {}
+    local n = #s
+    while i <= n do
+        local b = s:byte(i)
+        if b == 34 then -- '"'
+            return table.concat(out), i + 1
+        elseif b == 92 then -- '\'
+            local c = s:sub(i + 1, i + 1)
+            if c == '"' or c == "\\" or c == "/" then
+                out[#out + 1] = c
+                i = i + 2
+            elseif c == "n" then
+                out[#out + 1] = "\n"
+                i = i + 2
+            elseif c == "r" then
+                out[#out + 1] = "\r"
+                i = i + 2
+            elseif c == "t" then
+                out[#out + 1] = "\t"
+                i = i + 2
+            elseif c == "b" then
+                out[#out + 1] = "\b"
+                i = i + 2
+            elseif c == "f" then
+                out[#out + 1] = "\f"
+                i = i + 2
+            elseif c == "u" then
+                local hex = s:sub(i + 2, i + 5)
+                local cp = tonumber(hex, 16) or 63
+                if cp < 128 then
+                    out[#out + 1] = string.char(cp)
+                else
+                    out[#out + 1] = "?"
+                end
+                i = i + 6
+            else
+                out[#out + 1] = c
+                i = i + 2
+            end
+        else
+            local nextEscOrQuote = s:find('["\\]', i)
+            if not nextEscOrQuote then return nil, i end
+            if nextEscOrQuote > i then
+                out[#out + 1] = s:sub(i, nextEscOrQuote - 1)
+                i = nextEscOrQuote
+            else
+                out[#out + 1] = s:sub(i, i)
+                i = i + 1
+            end
+        end
+    end
+    return nil, i
+end
+
+local function parseArray(s, i)
+    i = skipWs(s, i + 1)
+    local arr = {}
+    if s:sub(i, i) == "]" then return arr, i + 1 end
+    while i <= #s do
+        local v
+        v, i = parseValue(s, i)
+        if i == nil then return nil, nil end
+        arr[#arr + 1] = v
+        i = skipWs(s, i)
+        local ch = s:sub(i, i)
+        if ch == "," then
+            i = skipWs(s, i + 1)
+        elseif ch == "]" then
+            return arr, i + 1
+        else
+            return nil, i
+        end
+    end
+    return nil, i
+end
+
+local function parseObject(s, i)
+    i = skipWs(s, i + 1)
+    local obj = {}
+    if s:sub(i, i) == "}" then return obj, i + 1 end
+    while i <= #s do
+        local k, v
+        k, i = parseString(s, i)
+        if not k then return nil, i end
+        i = skipWs(s, i)
+        if s:sub(i, i) ~= ":" then return nil, i end
+        i = skipWs(s, i + 1)
+        v, i = parseValue(s, i)
+        if i == nil then return nil, nil end
+        obj[k] = v
+        i = skipWs(s, i)
+        local ch = s:sub(i, i)
+        if ch == "," then
+            i = skipWs(s, i + 1)
+        elseif ch == "}" then
+            return obj, i + 1
+        else
+            return nil, i
+        end
+    end
+    return nil, i
+end
+
+parseValue = function(s, i)
+    i = skipWs(s, i)
+    local ch = s:sub(i, i)
+    if ch == '"' then
+        return parseString(s, i)
+    elseif ch == "{" then
+        return parseObject(s, i)
+    elseif ch == "[" then
+        return parseArray(s, i)
+    elseif s:sub(i, i + 3) == "true" then
+        return true, i + 4
+    elseif s:sub(i, i + 4) == "false" then
+        return false, i + 5
+    elseif s:sub(i, i + 3) == "null" then
+        return nil, i + 4
+    else
+        local numStr = s:match("^%-?%d+%.?%d*[eE]?[+-]?%d*", i)
+        if numStr and #numStr > 0 then
+            return tonumber(numStr), i + #numStr
+        end
+    end
+    return nil, nil
+end
+
+function M.decodeJson(raw)
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local val, nextI = parseValue(raw, 1)
+    if nextI == nil then return nil end
+    return val
+end
+
+-------------------------------------------------------------------------------
+-- Pure helpers (unit tested without UE4SS)
+-------------------------------------------------------------------------------
+
+function M.parseFilmsJson(raw)
+    local doc = M.decodeJson(raw)
+    if type(doc) ~= "table" or type(doc.films) ~= "table" then return {} end
+    local out = {}
+    for _, f in ipairs(doc.films) do
+        if type(f) == "table" then
+            local plist = {}
+            if type(f.players) == "table" then
+                for _, p in ipairs(f.players) do
+                    local s = tostring(p or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                    if s ~= "" then plist[#plist + 1] = s end
+                end
+            elseif type(f.players) == "string" and f.players ~= "" then
+                for part in f.players:gmatch("[^,]+") do
+                    local s = part:gsub("^%s+", ""):gsub("%s+$", "")
+                    if s ~= "" then plist[#plist + 1] = s end
+                end
+            end
+            out[#out + 1] = {
+                film_name = tostring(f.film_name or ""),
+                path = tostring(f.path or ""),
+                bytes = tonumber(f.bytes) or 0,
+                valid = f.valid == true,
+                map_code = tostring(f.map_code or ""),
+                game_type = tostring(f.game_type or ""),
+                tick_count = tonumber(f.tick_count) or 0,
+                tick_rate = tonumber(f.tick_rate) or 60,
+                duration_ms = tonumber(f.duration_ms) or 0,
+                engine_index = tonumber(f.engine_index) or 0,
+                recorded = tostring(f.recorded or ""),
+                players = plist,
+                player_count = tonumber(f.player_count) or #plist,
+                bookmarks = tonumber(f.bookmarks) or 0,
+                replay_id = tostring(f.replay_id or ""),
+                replay_url = tostring(f.replay_url or ""),
+            }
+        end
+    end
+    return out
+end
+
+function M.formatDuration(ms)
+    local n = math.floor((tonumber(ms) or 0) / 1000)
+    if n < 0 then n = 0 end
+    local h = math.floor(n / 3600)
+    local m = math.floor((n % 3600) / 60)
+    local s = n % 60
+    if h > 0 then
+        return string.format("%d:%02d:%02d", h, m, s)
+    end
+    return string.format("%d:%02d", m, s)
+end
+
+function M.formatBytes(bytes)
+    local b = tonumber(bytes) or 0
+    if b >= 1024 * 1024 then
+        return string.format("%.2f MiB", b / (1024 * 1024))
+    elseif b >= 1024 then
+        return string.format("%.1f KiB", b / 1024)
+    end
+    return string.format("%d B", b)
+end
+
+function M.formatRecorded(raw)
+    if type(raw) ~= "string" then return "DATE UNKNOWN" end
+    local trimmed = raw:gsub("^%s+", ""):gsub("%s+$", "")
+    -- Header description often begins with " on <map>, Saturday December 12, 2026 ..."
+    trimmed = trimmed:gsub("^on [^,]+,%s*", "")
+    if trimmed == "" then return "DATE UNKNOWN" end
+    return string.upper(trimmed)
+end
+
+function M.resolveMapTitle(code, maps)
+    local up = string.upper(tostring(code or ""))
+    if up == "" then return "UNKNOWN MAP" end
+    if type(maps) == "function" then
+        local title = maps(up)
+        if type(title) == "string" and title ~= "" then
+            return string.upper(title):gsub(" %(CLASSIC CE%)$", "")
+        end
+    elseif type(maps) == "table" then
+        for _, m in ipairs(maps) do
+            if type(m) == "table" and string.upper(tostring(m.code or "")) == up then
+                local title = m.title or m.name or up
+                return string.upper(tostring(title)):gsub(" %(CLASSIC CE%)$", "")
+            end
+        end
+    end
+    return up
+end
+
+function M.tierInfo(film)
+    if not film then return "UNKNOWN", GREY end
+    if film.replay_url and film.replay_url ~= "" then
+        return "ON MJOLNIR HUB", GREEN
+    end
+    local bytes = tonumber(film.bytes) or 0
+    if bytes > 64 * 1024 * 1024 then
+        return "LOCAL ONLY (> 24 MIB GZ)", GREY
+    end
+    return "READY TO SHARE", ACCENT
+end
+
+local function isForgeFilm(film)
+    if (tonumber(film.engine_index) or 0) == 3 then return true end
+    local gt = string.lower(tostring(film.game_type or ""))
+    return gt:find("forge", 1, true) ~= nil
+end
+
+function M.filterFilms(films, filterKey, query, maps)
+    local fk = string.lower(tostring(filterKey or "all"))
+    local q = string.lower(tostring(query or "")):gsub("^%s+", ""):gsub("%s+$", "")
+    local tokens = {}
+    if q ~= "" then
+        for tok in q:gmatch("%S+") do
+            tokens[#tokens + 1] = tok
+        end
+    end
+
+    local out = {}
+    for _, f in ipairs(films or {}) do
+        local keep = true
+        if fk == "mp" then
+            keep = f.valid and not isForgeFilm(f)
+        elseif fk == "forge" then
+            keep = f.valid and isForgeFilm(f)
+        elseif fk == "shared" then
+            keep = (f.replay_id and f.replay_id ~= "") or (f.replay_url and f.replay_url ~= "")
+        elseif fk == "bookmarked" then
+            keep = (tonumber(f.bookmarks) or 0) > 0
+        end
+
+        if keep and #tokens > 0 then
+            local haystackParts = {
+                f.film_name or "",
+                f.map_code or "",
+                M.resolveMapTitle(f.map_code, maps),
+                f.game_type or "",
+                f.recorded or "",
+            }
+            for _, p in ipairs(f.players or {}) do
+                haystackParts[#haystackParts + 1] = tostring(p)
+            end
+            local hay = string.lower(table.concat(haystackParts, " "))
+            for _, tok in ipairs(tokens) do
+                if not hay:find(tok, 1, true) then
+                    keep = false
+                    break
+                end
+            end
+        end
+
+        if keep then
+            out[#out + 1] = f
+        end
+    end
+    return out
+end
+
+function M.rowModel(film, maps)
+    local code = string.upper(tostring(film.map_code or ""))
+    if code == "" then code = "---" end
+    local mapTitle = M.resolveMapTitle(film.map_code, maps)
+    local mode = string.upper(tostring(film.game_type or ""))
+    if mode == "" then mode = film.valid and "MULTIPLAYER" or "INVALID FILM" end
+    local title = mapTitle .. "  /  " .. mode
+
+    local subParts = { M.formatRecorded(film.recorded) }
+    local pc = tonumber(film.player_count) or #(film.players or {})
+    if pc > 0 then
+        subParts[#subParts + 1] = string.format("%d %s", pc, pc == 1 and "PLAYER" or "PLAYERS")
+    end
+    if not film.valid then
+        subParts[#subParts + 1] = "UNSUPPORTED HEADER"
+    end
+
+    local badge = "LOCAL"
+    local badgeColor = GREY
+    if not film.valid then
+        badge = "INVALID"
+        badgeColor = RED
+    elseif film.replay_url and film.replay_url ~= "" then
+        badge = "ON HUB"
+        badgeColor = GREEN
+    elseif (tonumber(film.bookmarks) or 0) > 0 then
+        badge = string.format("%d BM", tonumber(film.bookmarks))
+        badgeColor = GOLD
+    end
+
+    return {
+        code = code,
+        title = title,
+        sub = table.concat(subParts, "  •  "),
+        duration = M.formatDuration(film.duration_ms),
+        size = M.formatBytes(film.bytes),
+        badge = badge,
+        badgeColor = badgeColor,
+    }
+end
+
+-------------------------------------------------------------------------------
+-- Runtime Unreal / Native DLL controller
+-------------------------------------------------------------------------------
+
+function M.create(deps)
+    deps = deps or {}
+    local ui = deps.ui
+    local theaterNativeDir = deps.theaterNativeDir
+    local loaderDir = deps.loaderDir
+    local log = deps.log or function() end
+
+    local ctrl = {
+        screen = nil,
+        films = {},
+        shown = {},
+        selected = nil,
+        filter = "all",
+        query = "",
+        uploading = false,
+        nativeReady = false,
+        nativeExports = nil,
+    }
+
+    local function readFile(path)
+        local f = io.open(path, "rb")
+        if not f then return nil end
+        local d = f:read("*a")
+        f:close()
+        return d
+    end
+
+    local function writeFile(path, text)
+        local f = io.open(path, "wb")
+        if not f then return false end
+        f:write(text)
+        f:close()
+        return true
+    end
+
+    local function setText(w, value)
+        if not (w and ui.valid(w)) then return end
+        pcall(function() w:SetText(FText(tostring(value or ""))) end)
+    end
+
+    local function setShown(w, shown)
+        if not (w and ui.valid(w)) then return end
+        pcall(function() w:SetVisibility(shown and 0 or 1) end)
+    end
+
+    local function setTint(w, color)
+        if not (w and ui.valid(w)) then return end
+        pcall(function() w:SetColorAndOpacity({ SpecifiedColor = color, ColorUseRule = 0 }) end)
+    end
+
+    local function ensureNative()
+        if ctrl.nativeReady and ctrl.nativeExports then return true end
+        local dll = theaterNativeDir .. "\\mjolnir_theater.dll"
+        local fnInit = package and package.loadlib and package.loadlib(dll, "mjolnir_theater_init")
+        local fnCmd = package and package.loadlib and package.loadlib(dll, "mjolnir_theater_exec_cmd")
+        local fnPoll = package and package.loadlib and package.loadlib(dll, "mjolnir_theater_poll_status")
+        if not (fnInit and fnCmd) then
+            log("theater browser: could not load mjolnir_theater.dll exports")
+            return false
+        end
+        pcall(fnInit)
+        ctrl.nativeExports = { exec = fnCmd, poll = fnPoll }
+        ctrl.nativeReady = true
+        return true
+    end
+
+    local function sendCmd(cmd)
+        if not ensureNative() then return false end
+        if not writeFile(theaterNativeDir .. "\\theater_cmd.txt", cmd .. "\n") then
+            return false
+        end
+        local ok = pcall(ctrl.nativeExports.exec)
+        return ok
+    end
+
+    local function setNotice(text, color)
+        local s = ctrl.screen
+        if not ui.valid(s) then return end
+        if not text or text == "" then
+            setShown(s.ShareNotice, false)
+            return
+        end
+        setText(s.ShareNoticeText, text)
+        setTint(s.ShareNoticeText, color or ACCENT)
+        setShown(s.ShareNotice, true)
+    end
+
+    local function findByPath(list, path)
+        for _, f in ipairs(list) do
+            if f.path == path then return f end
+        end
+        return nil
+    end
+
+    local function drawInspector(film)
+        local s = ctrl.screen
+        if not ui.valid(s) then return end
+        if not film then
+            if deps.showCover then pcall(deps.showCover, s, nil, "DetailCover") end
+            setText(s.DetailMode, "THEATER")
+            setText(s.DetailTitle, "NO FILM SELECTED")
+            setText(s.DetailRecorded, "Select a saved .film capture on the left to inspect, watch, or share.")
+            setText(s.StatDurationValue, "—")
+            setText(s.StatSizeValue, "—")
+            setText(s.StatTierValue, "—")
+            setText(s.StatBookmarksValue, "—")
+            setText(s.StatPlayersValue, "—")
+            setText(s.StatFileValue, "—")
+            setShown(s.OpenHub, false)
+            pcall(function() s.PlayFilm:SetIsEnabled(false) end)
+            pcall(function() s.ShareFilm:SetIsEnabled(false) end)
+            return
+        end
+
+        local title = M.resolveMapTitle(film.map_code, deps.mapTitle)
+        local mode = string.upper(tostring(film.game_type ~= "" and film.game_type or "MULTIPLAYER"))
+        setText(s.DetailMode, string.format("%s  /  %d HZ", mode, tonumber(film.tick_rate) or 60))
+        setText(s.DetailTitle, title)
+        setText(s.DetailRecorded, M.formatRecorded(film.recorded))
+
+        if deps.showCover and film.map_code ~= "" then
+            pcall(deps.showCover, s, film.map_code, "DetailCover")
+        elseif deps.showCover then
+            pcall(deps.showCover, s, nil, "DetailCover")
+        end
+
+        setText(s.StatDurationValue, string.format("%s (%d TICKS)", M.formatDuration(film.duration_ms), film.tick_count))
+        setText(s.StatSizeValue, M.formatBytes(film.bytes))
+        local tierText, tierColor = M.tierInfo(film)
+        setText(s.StatTierValue, tierText)
+        setTint(s.StatTierValue, tierColor)
+        setText(s.StatBookmarksValue, tostring(film.bookmarks))
+
+        local playersText = "SOLO / UNKNOWN"
+        if #(film.players or {}) > 0 then
+            playersText = table.concat(film.players, ", ")
+        elseif film.player_count > 0 then
+            playersText = string.format("%d PLAYERS", film.player_count)
+        end
+        setText(s.StatPlayersValue, playersText)
+        setText(s.StatFileValue, film.film_name)
+
+        local canPlay = film.valid and film.map_code ~= ""
+        pcall(function() s.PlayFilm:SetIsEnabled(canPlay) end)
+        pcall(function() s.ShareFilm:SetIsEnabled(film.valid and not ctrl.uploading) end)
+        local hasHub = type(film.replay_url) == "string" and film.replay_url ~= ""
+        setShown(s.OpenHub, hasHub)
+        setText(s.ShareFilmLabel, hasHub and "RE-CHECK HUB" or "SHARE TO HUB")
+    end
+
+    local function drawList()
+        local s = ctrl.screen
+        if not ui.valid(s) then return end
+
+        local filterButtons = {
+            all = s.FilterAll,
+            mp = s.FilterMp,
+            forge = s.FilterForge,
+            shared = s.FilterShared,
+            bookmarked = s.FilterBookmarked,
+        }
+        for key, btn in pairs(filterButtons) do
+            local on = ctrl.filter == key
+            pcall(function() btn:SetBackgroundColor(on and SELECTED_BG or NORMAL_BG) end)
+        end
+        setShown(s.SearchClear, ctrl.query ~= "")
+
+        ctrl.shown = M.filterFilms(ctrl.films, ctrl.filter, ctrl.query, deps.mapTitle)
+        if ctrl.selected then
+            ctrl.selected = findByPath(ctrl.shown, ctrl.selected.path)
+        end
+        if not ctrl.selected and #ctrl.shown > 0 then
+            ctrl.selected = ctrl.shown[1]
+        end
+
+        setText(s.CountLabel, string.format("%d %s", #ctrl.shown, #ctrl.shown == 1 and "SAVED FILM" or "SAVED FILMS"))
+        setShown(s.EmptyBox, #ctrl.shown == 0)
+
+        for i = 0, M.ROWS - 1 do
+            local f = ctrl.shown[i + 1]
+            local row = s["FilmRow" .. i]
+            if f and row and ui.valid(row) then
+                local rm = M.rowModel(f, deps.mapTitle)
+                local active = ctrl.selected and ctrl.selected.path == f.path
+                setText(s["FilmRow" .. i .. "Code"], rm.code)
+                setText(s["FilmRow" .. i .. "Title"], rm.title)
+                setText(s["FilmRow" .. i .. "Sub"], rm.sub)
+                setText(s["FilmRow" .. i .. "Duration"], rm.duration)
+                setText(s["FilmRow" .. i .. "Size"], rm.size)
+                setText(s["FilmRow" .. i .. "Badge"], rm.badge)
+                setTint(s["FilmRow" .. i .. "Badge"], rm.badgeColor)
+                setTint(s["FilmRow" .. i .. "Title"], active and ACCENT or WHITE)
+                pcall(function()
+                    row:SetBackgroundColor(active and SELECTED_BG or (i % 2 == 1 and ZEBRA_BG or NORMAL_BG))
+                end)
+                setShown(row, true)
+            elseif row and ui.valid(row) then
+                setShown(row, false)
+            end
+        end
+
+        drawInspector(ctrl.selected)
+    end
+
+    local function reloadFilms()
+        local prevPath = ctrl.selected and ctrl.selected.path or nil
+        if sendCmd("list_films") then
+            local raw = readFile(theaterNativeDir .. "\\theater_films.json")
+            ctrl.films = M.parseFilmsJson(raw)
+        else
+            ctrl.films = {}
+        end
+        if prevPath then
+            ctrl.selected = findByPath(ctrl.films, prevPath)
+        else
+            ctrl.selected = nil
+        end
+        drawList()
+    end
+
+    local function pollUploadStatus(attempts)
+        if not ctrl.uploading or attempts > 150 then
+            ctrl.uploading = false
+            return
+        end
+        if ctrl.nativeExports and ctrl.nativeExports.poll then
+            pcall(ctrl.nativeExports.poll)
+        end
+        local raw = readFile(theaterNativeDir .. "\\theater_status.json")
+        local st = M.decodeJson(raw)
+        local ustate = st and tostring(st.upload_state or "") or ""
+        if ustate == "uploading" or ustate == "" then
+            ExecuteInGameThreadWithDelay(400, function() pollUploadStatus(attempts + 1) end)
+            return
+        end
+
+        ctrl.uploading = false
+        reloadFilms()
+        if ustate == "uploaded" or ustate == "already_uploaded" then
+            local url = st and tostring(st.last_replay_url or "") or ""
+            setNotice(ustate == "already_uploaded"
+                and "ALREADY ON MJOLNIR HUB — READY TO OPEN."
+                or "UPLOADED TO MJOLNIR HUB!", GREEN)
+            if url ~= "" and ctrl.selected then
+                ctrl.selected.replay_url = url
+                drawInspector(ctrl.selected)
+            end
+        elseif ustate == "local_only:too_large" then
+            setNotice("FILM EXCEEDS 24 MIB HUB LIMIT (KEPT LOCALLY).", GOLD)
+        elseif ustate:find("^error:", 1) then
+            local why = ustate:sub(7)
+            setNotice("HUB SHARE FAILED: " .. string.upper(why), RED)
+        else
+            setNotice("HUB STATUS: " .. string.upper(ustate), ACCENT)
+        end
+    end
+
+    function ctrl.isOpen()
+        return ui.valid(ctrl.screen)
+    end
+
+    function ctrl.close()
+        local s = ctrl.screen
+        ctrl.screen = nil
+        ctrl.uploading = false
+        if ui.valid(s) then
+            pcall(function() s:DeactivateWidget() end)
+        end
+    end
+
+    function ctrl.open()
+        if not ensureNative() then
+            log("theater browser: native DLL missing")
+            return false
+        end
+        local s = deps.pushScreen(M.CLASS)
+        if not ui.valid(s) then
+            log("theater browser: could not push " .. M.CLASS)
+            return false
+        end
+        ctrl.screen = s
+        ctrl.filter = "all"
+        ctrl.query = ""
+        ctrl.uploading = false
+        pcall(function() s.SearchBox:SetText(FText("")) end)
+        setNotice(nil)
+        setText(s.Status, "SELECT A SAVED FILM TO WATCH IN THEATER OR SHARE TO MJOLNIRCORE.COM")
+        reloadFilms()
+        pcall(function() s.PlayFilm:SetFocus() end)
+        return true
+    end
+
+    function ctrl.handleEvent(event)
+        if not ui.valid(ctrl.screen) then return end
+        local s = ctrl.screen
+
+        if event == "back" then
+            sendCmd("cancel_play")
+            ctrl.close()
+            return
+        elseif event == "refresh" then
+            setNotice(nil)
+            reloadFilms()
+            return
+        elseif event == "search" then
+            local ok, txt = pcall(function() return s.SearchBox:GetText():ToString() end)
+            local q = ok and tostring(txt or ""):gsub("^%s+", ""):gsub("%s+$", "") or ""
+            if q ~= ctrl.query then
+                ctrl.query = q
+                drawList()
+            end
+            return
+        elseif event == "search_clear" then
+            pcall(function()
+                s.SearchBox:SetText(FText(""))
+                s.SearchBox:SetKeyboardFocus()
+            end)
+            ctrl.query = ""
+            drawList()
+            return
+        elseif event == "searched" then
+            local ok, focused = pcall(function()
+                return s.SearchBox:HasKeyboardFocus() or s.SearchBox:HasFocusedDescendants()
+            end)
+            if ok and focused and ctrl.selected then
+                ctrl.handleEvent("play")
+            end
+            return
+        elseif event == "play" then
+            local f = ctrl.selected
+            if not (f and f.valid and f.map_code ~= "") then
+                setNotice("SELECT A VALID SAVED FILM FIRST.", RED)
+                return
+            end
+            local installed = deps.hasMap and deps.hasMap(f.map_code)
+            if not installed then
+                if deps.openDownload then
+                    local started = deps.openDownload(f.map_code, "THIS FILM NEEDS " .. M.resolveMapTitle(f.map_code, deps.mapTitle) .. " INSTALLED TO PLAY.")
+                    if started then return end
+                end
+                setNotice("MAP " .. string.upper(f.map_code) .. " IS NOT INSTALLED ON THIS PC.", RED)
+                return
+            end
+            local gt = tostring(f.game_type or ""):lower():gsub("[^%w_]", "")
+            local pending = string.format("%s\t%d\t%s\t%s\n", f.map_code, tonumber(f.engine_index) or 2, f.path, gt)
+            writeFile(loaderDir .. "\\pending_theater.txt", pending)
+            writeFile(theaterNativeDir .. "\\last_film.txt", f.path .. "\n")
+            if not sendCmd('play_film "' .. f.path .. '"') then
+                os.remove(loaderDir .. "\\pending_theater.txt")
+                setNotice("COULD NOT ARM THEATER PLAYBACK ENGINE.", RED)
+                return
+            end
+            ctrl.screen = nil
+            ctrl.uploading = false
+            pcall(function() s:DeactivateWidget() end)
+            local ok, err = deps.launchTheaterMap(f.map_code)
+            if not ok then
+                sendCmd("cancel_play")
+                os.remove(loaderDir .. "\\pending_theater.txt")
+                log("theater play failed: " .. tostring(err))
+            end
+            return
+        elseif event == "share" then
+            local f = ctrl.selected
+            if not (f and f.valid) then
+                setNotice("SELECT A VALID SAVED FILM TO SHARE.", RED)
+                return
+            end
+            if ctrl.uploading then return end
+            ctrl.uploading = true
+            setNotice("COMPRESSING & UPLOADING TO MJOLNIR HUB...", ACCENT)
+            drawInspector(f)
+            if not sendCmd('share_film "' .. f.path .. '"') then
+                ctrl.uploading = false
+                setNotice("COULD NOT START HUB UPLOAD.", RED)
+                drawInspector(f)
+                return
+            end
+            ExecuteInGameThreadWithDelay(400, function() pollUploadStatus(0) end)
+            return
+        elseif event == "open_hub" then
+            local f = ctrl.selected
+            local url = f and f.replay_url or ""
+            if url:sub(1, 8) == "https://" and deps.launchUrl then
+                deps.launchUrl(url)
+                setText(s.Status, "OPENING REPLAY ON MJOLNIRCORE.COM")
+            end
+            return
+        end
+
+        local filterKey = event:match("^filter:(%a+)$")
+        if filterKey then
+            ctrl.filter = filterKey
+            drawList()
+            return
+        end
+
+        local idxStr = event:match("^film:(%d+)$")
+        if idxStr then
+            local idx = tonumber(idxStr) + 1
+            local f = ctrl.shown[idx]
+            if f then
+                local same = ctrl.selected and ctrl.selected.path == f.path
+                ctrl.selected = f
+                drawList()
+                if same and ctrl.clickAt and os.clock() - ctrl.clickAt < 0.5 then
+                    ctrl.handleEvent("play")
+                end
+                ctrl.clickAt = os.clock()
+            end
+            return
+        end
+
+        local hIdxStr = event:match("^film_hover:(%d+)$")
+        if hIdxStr then
+            local f = ctrl.shown[tonumber(hIdxStr) + 1]
+            if f then
+                setText(s.Status, M.resolveMapTitle(f.map_code, deps.mapTitle) .. "  /  " .. f.film_name)
+            end
+            return
+        end
+        if event:match("^film_unhover:%d+$") then
+            setText(s.Status, "SELECT A SAVED FILM TO WATCH IN THEATER OR SHARE TO MJOLNIRCORE.COM")
+        end
+    end
+
+    return ctrl
+end
+
+return M

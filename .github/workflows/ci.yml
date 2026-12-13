@@ -58,6 +58,7 @@ jobs:
           lua5.4 tools/tests/test_hud_color.lua
           lua5.4 tools/tests/test_mod_settings.lua
           lua5.4 tools/tests/test_theater_hud.lua
+          lua5.4 tools/tests/test_theater_browser.lua
           lua5.4 tools/tests/test_player_card.lua
           lua5.4 tools/tests/test_team_picker.lua
           lua5.4 tools/tests/test_flycam_shots.lua

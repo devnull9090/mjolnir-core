@@ -481,8 +481,9 @@ registerCodeSyncRoutes(app);
 registerMapRoutes(app);
 registerLobbyRoutes(app);
 // Public match history (docs/match_stats.md) and Theater replays (docs/theater_replays.md).
-registerMatchRoutes(app);
+// Register replays before matches so GET /matches/replays takes precedence over /matches/{id}.
 registerReplayRoutes(app);
+registerMatchRoutes(app);
 // Hub identities in game, player reports, matchmaking bans (docs/player_identity.md).
 registerPlayerRoutes(app);
 // Crash reports from the launcher (docs/crash_reports.md).

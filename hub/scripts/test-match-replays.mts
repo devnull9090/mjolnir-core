@@ -303,3 +303,61 @@ test("small replay auto-attaches to reported match and downloads cleanly", async
   assert.equal(byMatchId.get(matchId), true);
   assert.equal(byMatchId.get(hostMatch.body.id as string), false);
 });
+
+test("replay gallery lists standalone and match-linked replays with filters", async () => {
+  const gz = sampleFilmGz();
+  const standaloneId = "e5e5e5e5e5e5e5e5e5e5";
+
+  const createStandalone = await call(
+    "POST",
+    "/matches/replays",
+    host,
+    announcePayload(standaloneId, gz, {
+      map_code: "SDW",
+      game_type: "ctf",
+      film_name: "saturday_sidewinder.film",
+      auto_uploaded: false,
+    }),
+  );
+  assert.equal(createStandalone.status, 201);
+  const sId = createStandalone.body.id as string;
+  assert.equal(
+    (await raw("PUT", `/matches/replays/${sId}/file`, host, gz, "application/octet-stream")).status,
+    200,
+  );
+
+  // List all replays
+  const all = await call("GET", "/matches/replays", null);
+  assert.equal(all.status, 200);
+  const replays = all.body.replays as {
+    id: string;
+    map_code: string;
+    game_type: string;
+    match_id: string | null;
+    uploader: { id: string; name: string } | null;
+  }[];
+  assert.ok(replays.length >= 2);
+  const standalone = replays.find((r) => r.id === sId);
+  assert.ok(standalone);
+  assert.equal(standalone.map_code, "SDW");
+  assert.equal(standalone.game_type, "ctf");
+  assert.equal(standalone.match_id, null);
+  assert.ok(standalone.uploader);
+
+  // Linked replay carries match_id
+  const linked = replays.find((r) => r.map_code === "BGL" && r.match_id !== null);
+  assert.ok(linked);
+
+  // Filter by map & mode
+  const filtered = await call("GET", "/matches/replays?map=SDW&game_type=ctf", null);
+  assert.equal(filtered.status, 200);
+  const fList = filtered.body.replays as { id: string }[];
+  assert.equal(fList.length, 1);
+  assert.equal(fList[0].id, sId);
+
+  // Single replay detail returns enriched fields
+  const one = await call("GET", `/matches/replays/${sId}`, null);
+  assert.equal(one.status, 200);
+  assert.equal(one.body.map_code, "SDW");
+  assert.equal(one.body.match_id, null);
+});

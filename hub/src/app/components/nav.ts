@@ -8,6 +8,7 @@ export type NavIconKey =
   | "gamepad"
   | "radio"
   | "swords"
+  | "film"
   | "trophy"
   | "map"
   | "package"
@@ -61,6 +62,12 @@ export const DESKTOP_NAV: readonly DesktopNavEntry[] = [
         label: "Matches",
         description: "Recent scoreboards & 3D kill maps",
         icon: "swords",
+      },
+      {
+        href: "/replays",
+        label: "Theater Replays",
+        description: "Watch & download saved match films",
+        icon: "film",
       },
       {
         href: "/leaderboards",
