@@ -16,7 +16,7 @@ connected in CU4.
 | Simulation code | `HaloSimulation_tag_release.dll` and `HaloCampaignEvolved.exe`, CU4 (build pin below) |
 | Our code | `crates/blam-sim/src/theater/` (`rvas.rs`, `film.rs`, `stream.rs`, `runner.rs`), `crates/blam-sim/src/bridge/` (`commands.rs`, `host.rs`), `crates/blam-cli/src/sim.rs` (`mjolnir sim replay synth/inspect/pack/play`) |
 | Tools | `cargo test -p blam-sim`, `cargo test -p blam-cli`, `mjolnir sim replay` |
-| Status | Full CU4 static trace of both sides of the Theater ABI (`game_options+0x1da`, speed clamping, keyframe seek, `Host[43]` `/Script/BlamSavedFilm`) **plus** the complete `.film` BLF header (`0x1f9b8` B, `game_options` at `0x08e8`), Jenkins `lookup3` (`0x2f0d10`) gamestate hash, 2-bit stream record framing, `c_simulation_update` / `player_action` bitstreams, and `c_simulation_queue` (`0x500858`) codecs with clean-room `SimulationWorld` execution and `mjolnir sim replay play/synth`. |
+| Status | Full CU4 static trace of both sides of the Theater ABI (`game_options+0x1da`, speed clamping, keyframe seek, `Host[43]` `/Script/BlamSavedFilm`) **plus** the complete `.film` BLF header (`0x1f9b8` B, `game_options` at `0x08e8`), Jenkins `lookup3` (`0x2f0d10`) gamestate hash, 2-bit stream record framing, `c_simulation_update` / `player_action` bitstreams, `c_simulation_queue` (`0x500858`) codecs, live CU4 auto-record hook & `.temp` → `.film` finalization verification on Blood Gulch, and clean-room `SimulationWorld` execution (`mjolnir sim replay play/synth`). |
 
 Every claim carries one of four labels, defined in
 [how to research and verify](engine_research_method.md):

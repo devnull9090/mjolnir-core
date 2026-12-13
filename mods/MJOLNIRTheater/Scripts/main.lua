@@ -20,6 +20,7 @@ local LOBBY_DIR = MODS_ROOT .. "\\MJOLNIRLobby"
 local NATIVE_DIR = MOD_DIR .. "\\native"
 
 local ModSettings = dofile(MOD_DIR .. "\\Scripts\\ModSettings.lua")
+local ClassLifetime = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua")
 local Hud = dofile(MOD_DIR .. "\\Scripts\\hud.lua")
 local SETTINGS, _, _ = ModSettings.load("MJOLNIRTheater", {
     auto_record_matches = true,
@@ -113,6 +114,7 @@ local State = {
 Hud.init({
     log = log,
     pc = function() return FindFirstOf and FindFirstOf("PlayerController") or nil end,
+    retainClass = ClassLifetime.new({ "WBP_MJOLNIRTheater" }, log),
 })
 
 if SETTINGS.auto_record_matches then
@@ -282,8 +284,10 @@ if LoopAsync then
             end
             if ExecuteInGameThread then
                 ExecuteInGameThread(function()
-                    if not Hud.render(st, State.totalTicks, State.hudVisible) and st.film_open then
-                        log(Hud.buildFallbackLine(st, State.totalTicks))
+                    local effective = Hud.getPreview() or st
+                    if not Hud.render(effective, State.totalTicks, State.hudVisible)
+                        and Hud.shouldShow(effective, State.hudVisible) then
+                        log(Hud.buildFallbackLine(effective, State.totalTicks))
                     end
                 end)
             end

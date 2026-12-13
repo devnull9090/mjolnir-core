@@ -4096,7 +4096,7 @@ function Report.hold(v, dt)
     end
 end
 
-local function readTheaterStatus()
+function Report.readTheaterStatus()
     local modsRoot = MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR
     local f = io.open(modsRoot .. "\\MJOLNIRTheater\\native\\theater_status.json", "rb")
     if not f then return nil end
@@ -4106,26 +4106,29 @@ local function readTheaterStatus()
     return (ok and type(data) == "table") and data or nil
 end
 
-local function drawPostReplayBar()
+function Report.drawReplayBar()
     local s = Post and Post.screen
     if not (s and UI.valid(s.ReplayBar)) then return end
-    local st = readTheaterStatus()
+    local st = Report.readTheaterStatus()
     if not st or ((tonumber(st.compressed_bytes) or 0) == 0 and (st.upload_state or "idle") == "idle") then
         setShown(s.ReplayBar, false)
         return
     end
-    local mb = (tonumber(st.compressed_bytes) or 0) / (1024 * 1024)
+    local comp = tonumber(st.compressed_bytes) or 0
+    local sizeStr = comp >= 1048576
+        and string.format("%.2f MiB", comp / 1048576)
+        or string.format("%.0f KiB", comp / 1024)
     local msg, canShare = "", false
     local up = st.upload_state or "idle"
     if up == "uploaded" or up == "already_uploaded" then
-        msg = string.format("Auto-attached to match page (%.2f MiB gzipped)", mb)
+        msg = string.format("Auto-attached to match page (%s gzipped)", sizeStr)
     elseif up == "ready_for_optional_share" or st.last_decision == "optional_manual_share" or st.last_decision == "too_short_for_auto" then
-        msg = string.format("Saved locally (%.2f MiB gzipped) — optional Hub upload", mb)
+        msg = string.format("Saved locally (%s gzipped) - optional Hub upload", sizeStr)
         canShare = true
     elseif up == "local_only:too_large" or st.last_decision == "too_large_for_hub" then
-        msg = string.format("Saved locally only (%.2f MiB exceeds 24 MiB Hub cap)", mb)
+        msg = string.format("Saved locally only (%s exceeds 24 MiB Hub cap)", sizeStr)
     else
-        msg = string.format("%s (%.2f MiB)", tostring(up), mb)
+        msg = string.format("%s (%s)", tostring(up), sizeStr)
     end
     setShown(s.ReplayBar, true)
     setText(s.ReplaySummary, msg)
@@ -4133,7 +4136,7 @@ local function drawPostReplayBar()
     pcall(function() s.ShareReplay:SetIsEnabled(canShare) end)
 end
 
-local function triggerPostReplayShare()
+function Report.triggerReplayShare()
     local modsRoot = MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR
     local req = io.open(modsRoot .. "\\MJOLNIRTheater\\native\\share_request.txt", "wb")
     if req then
@@ -4150,7 +4153,7 @@ local function drawPostGame()
     if not (Post and alive(Post.screen)) then return end
     drawResults()
     drawVote()
-    drawPostReplayBar()
+    Report.drawReplayBar()
     Report.draw()
 end
 
@@ -4194,7 +4197,7 @@ local function hookPostGame()
                     elseif event == "report_cancel" then
                         Report.close()
                     elseif event == "share_replay" then
-                        triggerPostReplayShare()
+                        Report.triggerReplayShare()
                     end
                 end)
                 if not okH then log("post-game event " .. event .. ": " .. tostring(err)) end

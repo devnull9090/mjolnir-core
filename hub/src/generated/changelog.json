@@ -41,6 +41,27 @@
     {
       "product": "cli",
       "productName": "MJOLNIR CLI",
+      "version": "0.15.0",
+      "tag": "cli-v0.15.0",
+      "title": "Saved Film inspection, player rosters and offline replay",
+      "date": "2026-12-12",
+      "summary": "Inspect Halo Saved Film headers, extract player rosters, compress replays for Hub upload, and deterministically replay matches offline in Rust.",
+      "body": "### Added\n\n- **Theater Saved Film CLI (`mjolnir sim replay`).** Added `inspect`, `pack`, `play`, and `synth` subcommands to decode `.film` containers, extract player gamertags, service tags, teams, and armor colors, evaluate gzip compression ratios and Hub size tiers, and run deterministic tick-by-tick offline simulation replays (`--verify-determinism`).",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Theater Saved Film CLI (mjolnir sim replay). Added inspect, pack, play, and synth subcommands to decode .film containers, extract player gamertags, service tags, teams, and armor colors, evaluate gzip compression ratios and Hub size tiers, and run deterministic tick-by-tick offline simulation replays (--verify-determinism)."
+          ]
+        }
+      ],
+      "path": "/changelog/cli/0.15.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.15.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.15.0"
+    },
+    {
+      "product": "cli",
+      "productName": "MJOLNIR CLI",
       "version": "0.14.0",
       "tag": "cli-v0.14.0",
       "title": "Halo 1 maps through the CLI's own stager",
@@ -73,6 +94,50 @@
       "path": "/changelog/cli/0.14.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.14.0.md",
       "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.14.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.28.0",
+      "tag": "launcher-v0.28.0",
+      "title": "Theater Saved Film installs and local replay browser",
+      "date": "2026-12-12",
+      "summary": "Install shared multiplayer replays from the Hub in one click, verify downloads with SHA-256, and browse your saved matches inside the launcher.",
+      "body": "### Added\n\n- **One-click Theater replay installs.** Clicking **Open in Theater** on a Hub match page launches the **Theater Replay** modal, verifies the archive's SHA-256 digest and gzip stream, writes the `.film` and `.bookmarks.json` into `%LOCALAPPDATA%\\Meteorite\\Saved\\BlamData\\autosave`, and lets you boot straight into the game.\n- **Local Saved Theater Replays tool.** Under **Tools → Saved Theater Replays**, browse recorded and downloaded `.film` files across your game profiles and open them in Explorer.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "One-click Theater replay installs. Clicking Open in Theater on a Hub match page launches the Theater Replay modal, verifies the archive's SHA-256 digest and gzip stream, writes the .film and .bookmarks.json into %LOCALAPPDATA%\\Meteorite\\Saved\\BlamData\\autosave, and lets you boot straight into the game.",
+            "Local Saved Theater Replays tool. Under Tools → Saved Theater Replays, browse recorded and downloaded .film files across your game profiles and open them in Explorer."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.28.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.28.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.28.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.68.0",
+      "tag": "mods-v0.68.0",
+      "title": "Automatic match recording, Theater HUD and highlight bookmarks",
+      "date": "2026-12-12",
+      "summary": "Every match records automatically as a lightweight Saved Film with kill bookmarks, a Theater HUD overlay, and one-click Hub sharing for compressed replays.",
+      "body": "### Added\n\n- **MJOLNIRTheater 0.1.0.** Automatically records Campaign, Firefight, Multiplayer, and Forge matches to `%LOCALAPPDATA%\\Meteorite\\Saved\\BlamData\\autosave`, captures kill, multi-kill, spree, and objective bookmarks (`[` / `]` with 3-second pre-roll), cycles Theater cameras (`F6`), adjusts playback speed (`-` / `+`, `P`), toggles the `WBP_MJOLNIRTheater` HUD (`H`), and gzip-compresses finalized replays for size-tiered Hub upload (`<= 4 MiB` auto-attach, `4–24 MiB` optional share with `F7`).\n- **Post-Game replay share bar (MJOLNIRLobby 0.42.0).** The Post-Game screen now displays whether your match's compressed replay auto-attached to its Hub match page or offers a **SHARE REPLAY** button for optional uploads.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "MJOLNIRTheater 0.1.0. Automatically records Campaign, Firefight, Multiplayer, and Forge matches to %LOCALAPPDATA%\\Meteorite\\Saved\\BlamData\\autosave, captures kill, multi-kill, spree, and objective bookmarks ([ / ] with 3-second pre-roll), cycles Theater cameras (F6), adjusts playback speed (- / +, P), toggles the WBPMJOLNIRTheater HUD (H), and gzip-compresses finalized replays for size-tiered Hub upload (<= 4 MiB auto-attach, 4–24 MiB optional share with F7).",
+            "Post-Game replay share bar (MJOLNIRLobby 0.42.0). The Post-Game screen now displays whether your match's compressed replay auto-attached to its Hub match page or offers a SHARE REPLAY button for optional uploads."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.68.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.68.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.68.0"
     },
     {
       "product": "mods",

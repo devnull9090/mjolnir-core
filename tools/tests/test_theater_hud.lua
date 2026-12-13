@@ -80,4 +80,11 @@ local nilTier = Hud.tierSummary(nil)
 eq(nilTier, "SAVED FILM", "nil status safe")
 assert(Hud.buildFallbackLine(nil, 0):find("[THEATER]", 1, true), "nil fallback safe")
 
+-- Live match recording must never auto-show the Theater playback overlay
+eq(Hud.shouldShow({ film_open = true, match_recording_active = true, saved_film_mode = 3 }, true), false, "suppress HUD during live recording flag")
+eq(Hud.shouldShow({ film_open = true, match_recording_active = false, saved_film_mode = 3 }, true), false, "suppress HUD during saved_film_mode == 3")
+eq(Hud.shouldShow({ film_open = true, match_recording_active = false, saved_film_mode = 1 }, true), true, "show HUD during LocalPlayback")
+eq(Hud.shouldShow({ film_open = true, match_recording_active = false, saved_film_mode = 1 }, false), false, "hide HUD when toggled off with H")
+eq(Hud.shouldShow({ film_open = false, preview = true }, true), true, "allow explicit preview override")
+
 print("test_theater_hud: all assertions passed")
