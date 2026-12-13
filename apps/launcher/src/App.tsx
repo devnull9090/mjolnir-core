@@ -10,6 +10,7 @@ import Header from "./components/Header";
 import UpdaterBanner, { useUpdater } from "./components/UpdaterBanner";
 import SignInBanner from "./components/SignInBanner";
 import CrashBanner from "./components/CrashBanner";
+import ReplayModal from "./components/ReplayModal";
 import Settings from "./components/Settings";
 import Tools from "./components/Tools";
 import Multiplayer from "./components/Multiplayer";
@@ -36,14 +37,15 @@ export type View = "home" | "mods" | "multiplayer" | "tools" | "browse" | "updat
 
 /**
  * A `mjolnir://` link, as the Rust side parsed it (src-tauri/src/links.rs):
- * a mod's page, a map's page, a lobby to join, or the game's out-of-date
- * prompt asking for an update and a restart. Discord's separate launch
- * protocol starts the game; the game receives the join over Discord IPC.
+ * a mod's page, a map's page, a lobby to join, a match replay to download/open,
+ * or the game's out-of-date prompt asking for an update and a restart. Discord's
+ * separate launch protocol starts the game; the game receives the join over Discord IPC.
  */
 type HubLink =
   | { kind: "mod"; slug: string }
   | { kind: "map"; code: string }
   | { kind: "join"; lobby: string }
+  | { kind: "replay"; id: string }
   | { kind: "update" }
   | { kind: "discordlaunch" };
 
@@ -107,6 +109,7 @@ function AppBody({
   const [openMod, setOpenMod] = useState<string | null>(null);
   const [browseTab, setBrowseTab] = useState<BrowseTab>("content");
   const [joinLobby, setJoinLobby] = useState<string | null>(null);
+  const [replayId, setReplayId] = useState<string | null>(null);
   const [updateRequest, setUpdateRequest] = useState(0);
   const [discordRequest, setDiscordRequest] = useState(0);
   // Both the library and the update manager read this; keeping one instance
@@ -204,6 +207,11 @@ function AppBody({
         setOpenMod(null);
         setActiveView("multiplayer");
         setJoinLobby(link.lobby);
+        break;
+      case "replay":
+        setOpenMod(null);
+        setActiveView("multiplayer");
+        setReplayId(link.id);
         break;
       case "update":
         setOpenMod(null);
@@ -339,6 +347,7 @@ function AppBody({
         onClose={whatsNew.dismiss}
         onOpenLink={(url) => void openUrl(url)}
       />
+      <ReplayModal replayId={replayId} onClose={() => setReplayId(null)} />
     </div>
     </PreflightProvider>
   );

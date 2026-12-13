@@ -17,6 +17,7 @@
         "custom_map_walkthrough.md",
         "forge_guide.md",
         "forge_pack_authoring.md",
+        "theater_guide.md",
         "game_automation.md"
       ]
     },
@@ -32,6 +33,7 @@
         "multiplayer_hud.md",
         "multiplayer_postgame.md",
         "match_stats.md",
+        "theater_replays.md",
         "player_identity.md",
         "bots.md",
         "sound_mixer.md",
@@ -114,6 +116,7 @@
         "engine_haloscript.md",
         "engine_level_and_tags.md",
         "engine_megalo.md",
+        "engine_mjolnir_hooks.md",
         "engine_multiplayer.md",
         "engine_network_drops.md",
         "engine_physics_vehicles.md",

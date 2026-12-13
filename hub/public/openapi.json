@@ -3797,6 +3797,9 @@
               "left_early",
               "is_host"
             ]
+          },
+          "has_replay": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -3821,7 +3824,8 @@
           "event_count",
           "host",
           "podium",
-          "player"
+          "player",
+          "has_replay"
         ]
       },
       "MatchPodiumSeat": {
@@ -4020,6 +4024,9 @@
           "host": {
             "type": "string"
           },
+          "has_replay": {
+            "type": "boolean"
+          },
           "players": {
             "type": "array",
             "items": {
@@ -4037,6 +4044,9 @@
             "items": {
               "$ref": "#/components/schemas/MatchChatEntry"
             }
+          },
+          "replay": {
+            "$ref": "#/components/schemas/MatchReplaySummary"
           }
         },
         "required": [
@@ -4060,9 +4070,11 @@
           "player_count",
           "event_count",
           "host",
+          "has_replay",
           "players",
           "events",
-          "chat"
+          "chat",
+          "replay"
         ]
       },
       "MatchPlayer": {
@@ -4335,6 +4347,118 @@
           "text"
         ]
       },
+      "MatchReplaySummary": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "host_match_id": {
+            "type": "string"
+          },
+          "film_name": {
+            "type": "string"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "gzip",
+              "raw"
+            ]
+          },
+          "raw_bytes": {
+            "type": "integer"
+          },
+          "compressed_bytes": {
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "type": "integer"
+          },
+          "tick_count": {
+            "type": "integer"
+          },
+          "tick_rate": {
+            "type": "integer"
+          },
+          "auto_uploaded": {
+            "type": "boolean"
+          },
+          "downloads": {
+            "type": "integer"
+          },
+          "bookmarks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReplayBookmark"
+            }
+          },
+          "download_url": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "host_match_id",
+          "film_name",
+          "encoding",
+          "raw_bytes",
+          "compressed_bytes",
+          "sha256",
+          "duration_ms",
+          "tick_count",
+          "tick_rate",
+          "auto_uploaded",
+          "downloads",
+          "bookmarks",
+          "download_url",
+          "created_at"
+        ]
+      },
+      "ReplayBookmark": {
+        "type": "object",
+        "properties": {
+          "t_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 21600000
+          },
+          "tick": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,24}$",
+            "default": "kill"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "player_index": {
+            "type": "integer",
+            "minimum": -1,
+            "maximum": 15,
+            "default": -1
+          }
+        },
+        "required": [
+          "t_ms",
+          "tick",
+          "label"
+        ]
+      },
       "PlayerTotals": {
         "type": "object",
         "properties": {
@@ -4402,6 +4526,137 @@
           "captures",
           "last_played",
           "weapons"
+        ]
+      },
+      "MatchReplayCreated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "policy": {
+            "type": "string",
+            "enum": [
+              "auto_upload",
+              "optional_manual_share"
+            ]
+          },
+          "auto_limit_bytes": {
+            "type": "integer"
+          },
+          "max_bytes": {
+            "type": "integer"
+          },
+          "upload": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "PUT"
+                ]
+              },
+              "url": {
+                "type": "string"
+              },
+              "max_bytes": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "method",
+              "url",
+              "max_bytes"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "policy",
+          "auto_limit_bytes",
+          "max_bytes"
+        ]
+      },
+      "MatchReplayCreate": {
+        "type": "object",
+        "properties": {
+          "host_match_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16,64}$"
+          },
+          "map_code": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{3}$"
+          },
+          "game_type": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,24}$"
+          },
+          "film_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[A-Za-z0-9._-]+$"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "gzip",
+              "raw"
+            ],
+            "default": "gzip"
+          },
+          "raw_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 268435456
+          },
+          "compressed_bytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 21600000
+          },
+          "tick_count": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "tick_rate": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 240,
+            "default": 60
+          },
+          "auto_uploaded": {
+            "type": "boolean",
+            "default": false
+          },
+          "bookmarks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReplayBookmark"
+            },
+            "maxItems": 256,
+            "default": []
+          }
+        },
+        "required": [
+          "host_match_id",
+          "map_code",
+          "game_type",
+          "film_name",
+          "raw_bytes",
+          "compressed_bytes",
+          "sha256",
+          "duration_ms"
         ]
       },
       "IdentityTicket": {
@@ -11186,6 +11441,284 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PlayerTotals"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matches/replays": {
+      "post": {
+        "tags": [
+          "matches"
+        ],
+        "summary": "Announce a match Theater replay for size-tiered Hub attachment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchReplayCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Already announced by this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchReplayCreated"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Announcement accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchReplayCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid replay announcement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing lobbies:write scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "That host_match_id belongs to another account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Replay exceeds size cap for this tier.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matches/replays/{id}/file": {
+      "put": {
+        "tags": [
+          "matches"
+        ],
+        "summary": "Upload a previously announced match Theater replay file",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored in R2 and verified against announced SHA-256.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "sha256",
+                    "bytes"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid payload or SHA-256 mismatch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing lobbies:write scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Replay announcement not found for this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Replay file exceeds limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matches/replays/{id}": {
+      "get": {
+        "tags": [
+          "matches"
+        ],
+        "summary": "Metadata and bookmark index for a stored match replay",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replay metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchReplaySummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Replay not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matches/replays/{id}/download": {
+      "get": {
+        "tags": [
+          "matches"
+        ],
+        "summary": "Download a stored match Theater replay (.film or .film.gz)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replay file stream."
+          },
+          "404": {
+            "description": "Replay not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }

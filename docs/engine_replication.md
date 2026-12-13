@@ -15,7 +15,7 @@ see [Network drops](engine_network_drops.md).
 | Subsystem | Network message gateway, `c_network_channel`, adaptive congestion controller, `c_simulation_world`, `c_simulation_view`, `c_simulation_distributed_view`, `c_replication_entity_manager`, `c_replication_event_manager`, `c_replication_control_view`, and `c_game_results_replicator` |
 | Tag data | `s_simulation_interpolation_definition`, `s_simulation_single_domain_interpolation_configuration`, `s_simulation_single_domain_velocity_bumps_configuration`, `simulation_globals_block`, `simulation_runtime_block` |
 | Simulation code | `HaloSimulation_tag_release.dll`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/replication/` (`rvas.rs`, `messages.rs`, `drops.rs`, `entities.rs`, `events.rs`, `engine.rs`, `motion.rs`), `native/lobby/mjolnir_lobby.c` |
+| Our code | `crates/blam-sim/src/replication/` (`rvas.rs`, `messages.rs`, `drops.rs`, `entities.rs`, `events.rs`, `engine.rs`, `motion.rs`, `biped_codec.rs`, `vehicle_codec.rs`, `game_engine_codec.rs`), `native/lobby/mjolnir_lobby.c` |
 | Tools | `cargo test -p blam-sim`, `fireteam.log` |
 | Status | Full CU4 static trace of all 48 messages, both dispatchers, all channel close reasons (`0..18`), all 5 congestion states, all 5 view types, all 6 view modes, all view kill reasons (`0..15`), all 30 entity vtables, and all 71 event vtables; clean-room Rust model implemented and unit-tested in `crates/blam-sim`. |
 
@@ -400,6 +400,31 @@ packs one `0x4c`-byte `s_player_motion` record per active player (`player_index`
 | `+0x1d..+0x26` | `action_flags[4]`, `selected_item`, `weapon_slot_a/b` | 1-bit present + 4×1b + 3b (`-1..=6`) + optional 1b/2b slots | Slots `0..=3` or `0xff`; `0x5651ce` rejects `slot_a == slot_b` when `!= 0xff` |
 | `+0x28..+0x4c` | `s_aim_assist_targeting_result` (`0x5651f0` / `0x5654f0`) | 1-bit present + 2b `aim_type` (`1`/`2`) + entity index + optional 5b `model_target` + 4b+4b strengths | `1..=14` → `((c-1) + 0.5) * 0x3d924925` (`1/14`) or world-space point (`0x3e2140`) |
 
+### Inherited entity bit-schemas: `unit`, `biped`, `vehicle`, and game-engine entities
+
+CU4 entity state encoders compose via strict parent-before-child tail calls, each
+masking down the dirty bitmask and prepending section-skip bits at sorted group
+boundaries **[traced]**:
+
+1. **`unit` (`entity 19`, flags `23..=26`, `0x420..0x4d8` B, `0x54c520` / `0x54cfd0`)** **[traced]**:
+   - Flag `23` (`0x17`, `0x4dd6d0`/`0x4dde40`): AI preset tag (`4b` index into `0x8bd2e0` table or `32b` raw datum), 17-bit compressed `control_flags` word, `3 × 5b` throttle axes (`encode_throttle_5bit`), optional `2 × 1b` crouch/boost flags, `3 × 19b` unit vectors (`0x3f57d0`), optional `3 × 16b` gaze world position, and `5b` trigger level.
+   - Flag `24` (`0x18`, `0x512060`/`0x5120d0`): `weapon_set_selection` (`3b` `(desired_set + 1)`, `2 ×` optional `2b` weapon slots with `slot_a != slot_b` validation).
+   - Flag `25` (`0x19`): sync action (`1b` active, `5b` type, `1b` is_flag + optional `jmad` tag, opt `32b` object datum, `28b` entity ref, optional `12b` log-quantized origin time, optional `11b` log-quantized duration).
+   - Flag `26` (`0x1a`): animation baseline (`opt 3b` state A + `11b` state B + `12b` `[0.0, 1.0]` fraction when `state_b >= 0`).
+2. **`biped` (`entity 20`, flags `27..=63`, `1592` B, `0x4e6b70` / `0x4e8e10`)** **[traced]**:
+   - Delegates `0..=26` to `unit` (`0x4d8` B) and partitions `28..=63` with **6 section-skip boundaries** `[28, 33, 38, 43, 48, 52]`.
+   - Flag `27`: 23-bit polar aiming direction (`12b` elevation + `11b` azimuth, validated unit norm error `< 0.001`).
+   - Flags `28..=47`: 4 weapon state slots (`5` flags each: `9b` counter, `11b` rounds, `7b+1b` heat, `7b+2×1b` battery, `15b+4b+19b` firing vector).
+   - Flags `48..=51`: 4 weapon inventory entries (`weap` tag, opt `6b` backpack slot, `11b` rounds, `weapon_set_selection`).
+   - Flags `52..=63`: grenades (`2 × 8b >= 0`), control context (`2b` or `4b` in Survival MP), zoom (`3b` biased), 3 linked entity refs (`55..=57`), boolean (`58`), vehicle/turret mount (`59`), 7-bit action mode with variant `13`/`14`/`29`/`30` payloads (`60`), booleans/nibble/tail (`61..=63`).
+3. **`vehicle` (`entity 25`, flags `27..=32`, `1312` B, `0x58a080` / `0x58b0e0`)** **[traced]**:
+   - Delegates `0..=26` to `unit` (`0x4d8` B) and uses **2 section-skip boundaries** `[27, 29]`.
+   - Flag `27`: 2 entity refs, optional seat/trick block (`9b` seat, `2 × 16b` `[0, 250]` speeds, `12b` `[0, 10]` turn rate), `1b` active flag; Flag `28`: tether entity ref; Flags `29..=31`: `3 × 1b`; Flag `32`: `7b` width `<= 64` + two `n`-bit seat masks.
+4. **Game-engine entities (`custom` `552` B `0x56f520`, `sandbox` `692` B `0x56ec10`, `player` `352` B `0x570de0`)** **[traced]**:
+   - `custom-engine-globals` extends the base engine state (`0xa0` B, flags `0..=37` at `0x593890`) with Megalo global variable groups (`38..=39`) and 4 HUD widgets (`40..=43`, section skip at `40`).
+   - `sandbox-engine-globals` appends flags `44..=47` (`16b` masks in `44`/`46`, **16** per-player held-object entity refs in `45`, `1b` in `47`) — confirming full 16-player replication slots.
+   - `game-engine-player` (`flags 0..=31`) uses **6 section-skip boundaries** `[0, 2, 8, 17, 24, 29]` covering player role/status, 5 trait blocks (`2..=6`), killer/target player refs (`11`, `19`), Megalo per-player variable groups (`24..=25`), HUD tokens (`26..=28`), world position/orientation (`29..=30`), and waypoint/scale (`31`).
+
 ## What a writer must get right
 
 1. **Keep replicated entity count within `0x600` (1,536).** Every
@@ -447,6 +472,10 @@ model of CU4's transport and replication layer:
   world-space point and `0x9c`-byte `0x565800` feedback body modeled as
   presence flags), plus `reconcile_predicted_position` emitting event `31`
   (`AuthorityIgnoredPredictedPosition`).
+- `biped_codec.rs`, `vehicle_codec.rs`, `game_engine_codec.rs` — bit-schema
+  codecs for `unit` (`flags 23..=26`), `biped` (`27..=63`), `vehicle` (`27..=32`),
+  `custom-engine-globals` (`38..=43`), `sandbox-engine-globals` (`44..=47`), and
+  `game-engine-player` (`0..=31`) with exact section-skip framing and field validation.
 
 Run the tests with:
 
@@ -456,11 +485,15 @@ cargo test -p blam-sim
 
 ## Open questions
 
-| Question | Why it matters | How to settle it |
-|---|---|---|
-| What are the exact bit-level field schemas of `biped` (64 flags, 1592 B) and `vehicle` (33 flags, 1312 B) state encoders (`0x4e6b70`, `0x58a080`)? | Needed for a full packet-level clean-room server or replay decoder. | Trace `0x4e6b70` / `0x4e8e10` and `0x58a080` / `0x58b0e0` flag-by-flag into `crates/blam-sim/src/replication/`. |
+None for `unit`, `biped`, `vehicle`, `custom-engine-globals`, `sandbox-engine-globals`, or `game-engine-player` extension bit-schemas; all section boundaries and field widths are traced **[traced]**. Base `mover` (`0..=22`, `0x54e4a0`) and shared engine base (`0..=37`, `0x593890`) remain summarized via their child codecs if needed for low-level object telemetry **[traced]**.
 
 ## History
+
+- **2026-12-12:** Settled inherited entity bit-schemas for `unit` (`0x54c520`),
+  `biped` (`0x4e6b70`), `vehicle` (`0x58a080`), `custom-engine-globals` (`0x56f520`),
+  `sandbox-engine-globals` (`0x56ec10`, confirming 16 per-player held-object slots),
+  and `game-engine-player` (`0x570de0`) in `biped_codec.rs`, `vehicle_codec.rs`,
+  and `game_engine_codec.rs` **[traced]**.
 
 - **2026-12-05 (update 2):** Settled `c_replication_control_view`'s `0x4c`-byte
   player motion bitstream (`0x549330`, `0x549bc0`, `0x564ee0`, `0x4de6d0`,

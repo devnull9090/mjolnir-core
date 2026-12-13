@@ -215,6 +215,7 @@ dependencies = [
  "blam-tag",
  "clap",
  "exr",
+ "flate2",
  "mjolnir-sign",
  "semver",
  "serde",

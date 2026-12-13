@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { Swords } from "lucide-react";
+import { Film, Swords } from "lucide-react";
 
 import { GAME_TYPE_NAMES } from "@/kit/types";
 import type { MatchSummary, PlayerTotals } from "@/lib/api/matches";
-import { EmptyState, PlaceBadge, PlayerAvatar, StatGrid, StatTile, TableFrame, TeamDot, TEAM_TEXT } from "../../components/ui";
+import { EmptyState, Pill, PlaceBadge, PlayerAvatar, StatGrid, StatTile, TableFrame, TeamDot, TEAM_TEXT } from "../../components/ui";
 import { LocalTime } from "./LocalTime";
 import { duration, kd, mapHref, playerHref, weaponName, winnerText } from "./format";
 
@@ -53,9 +53,17 @@ export function MatchTable({ matches, seat = false }: { matches: MatchSummary[];
           {matches.map((m) => (
             <tr key={m.id} className="border-t border-border transition-colors hover:bg-surface-raised/60">
               <td className="px-4 py-3 whitespace-nowrap">
-                <Link href={`/matches/${m.id}`} className="text-foreground font-medium hover:text-gold">
-                  <LocalTime sql={m.ended_at} />
-                </Link>
+                <span className="inline-flex items-center gap-2">
+                  <Link href={`/matches/${m.id}`} className="text-foreground font-medium hover:text-gold">
+                    <LocalTime sql={m.ended_at} />
+                  </Link>
+                  {m.has_replay && (
+                    <Pill tone="gold">
+                      <Film aria-hidden className="h-3 w-3" />
+                      Replay
+                    </Pill>
+                  )}
+                </span>
               </td>
               <td className="px-4 py-3 text-text-muted">
                 {mapHref(m) ? (

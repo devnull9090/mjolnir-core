@@ -21,4 +21,6 @@ pub use engine::{
     SURVIVAL_ENGINE_INDEX, SURVIVAL_GLOBALS_SIZE, SURVIVAL_MAX_TEAMS, SURVIVAL_OVERRIDE_COUNT,
     SURVIVAL_VARIANT_INFINITE_LIVES_OFFSET, SURVIVAL_VARIANT_SIZE, SURVIVAL_VTABLE_OVERRIDES,
 };
-pub use runtime::{FirefightConfig, FirefightPhase, FirefightRuntime, SurvivalSkull};
+pub use runtime::{
+    FirefightConfig, FirefightPhase, FirefightRuntime, SurvivalBootConfig, SurvivalSkull,
+};

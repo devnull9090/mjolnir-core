@@ -2576,6 +2576,7 @@ dependencies = [
  "blam-pack",
  "dirs",
  "ed25519-dalek",
+ "flate2",
  "hex",
  "mjolnir-sign",
  "reqwest 0.12.28",

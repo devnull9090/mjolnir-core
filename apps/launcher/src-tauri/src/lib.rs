@@ -19,6 +19,7 @@ mod maps;
 mod minidump;
 mod mod_settings;
 mod preflight;
+mod replays;
 mod tools;
 mod transfer;
 mod unsupported;
@@ -2297,6 +2298,9 @@ pub fn run() {
             hub_join_lobby,
             discord_launch_game,
             links::take_pending_link,
+            replays::fetch_hub_replay,
+            replays::install_hub_replay,
+            replays::list_local_replays,
             hub_uninstall,
             hub_state,
             hub_local_builds,

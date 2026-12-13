@@ -98,4 +98,6 @@ pub mod views {
     pub const AIM_ASSIST_DECODE: u32 = 0x5654f0;
     /// `0x9c`-byte prediction feedback writer.
     pub const PREDICTION_FEEDBACK_ENCODE: u32 = 0x565800;
+    /// Sandbox-only 21-bit world position + 20b/14b held-object transform encoder.
+    pub const CONTROL_VIEW_WRITE_SANDBOX_TRANSFORM: u32 = 0x565d90;
 }

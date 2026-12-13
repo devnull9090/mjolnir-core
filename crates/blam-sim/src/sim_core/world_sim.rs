@@ -29,16 +29,22 @@ use crate::megalo::{
     MegaloWorldBridge,
 };
 use crate::physics::{
-    local_to_world_velocity, step_vehicle_suspension, PhysicsConstants, VehiclePhysicsType,
-    VehicleSuspensionSpec,
+    detect_sphere_sphere_contacts, local_to_world_velocity, solve_contacts,
+    step_vehicle_suspension, ContactSolverConfig, PhysicsConstants, RigidBodyMaterial,
+    RigidBodyState, VehiclePhysicsType, VehicleSuspensionSpec,
 };
 use crate::sandbox::{
     physics::{release_transition, resolve_physics_state, ReleaseOutcome},
     properties::BoundaryShapeType, EditorRequest, EntryDirtyMask, ForgeObjectProperties,
-    LivePhysicsState, MapVariantReplicationTracker, PhysicsMode, SettlingList, Vec3,
+    LivePhysicsState, MapVariantReplicationTracker, ObjectTagCodec, PhysicsMode,
+    SettlingList, Vec3, WorldBounds,
 };
 use crate::survival::{allows_ai_place_in_stock_cu4, GameOptionsMode, HAVOK_PROXIES_MAX_COUNT};
-use crate::theater::{clamp_playback_speed, SavedFilmControlState, SavedFilmMode};
+use crate::theater::{
+    clamp_playback_speed, player_control_flag, PlayerAction, SavedFilmControlState,
+    SavedFilmMode, SimulationQueueElement, SimulationQueueKind,
+};
+use crate::replication::SimulationEventType;
 use crate::world::ObjectClass;
 
 use super::{
@@ -91,6 +97,7 @@ pub struct SimObject {
     pub equipment: Option<EquipmentLoadout>,
     pub mass: f32,
     pub bounding_radius: f32,
+    pub material: RigidBodyMaterial,
     pub damageable: bool,
     pub forge_properties: ForgeObjectProperties,
     pub map_variant_entry: Option<usize>,
@@ -137,6 +144,11 @@ impl SimObject {
                 ObjectClass::Vehicle => 2.0,
                 ObjectClass::Giant => 5.0,
                 _ => 0.5,
+            },
+            material: if matches!(class, ObjectClass::Biped) {
+                RigidBodyMaterial::biped()
+            } else {
+                RigidBodyMaterial::default()
             },
             damageable: matches!(
                 class,
@@ -269,6 +281,36 @@ pub struct HsScriptThread {
     pub pending_commands: Vec<String>,
 }
 
+/// Outcome of applying one [`PlayerAction`] frame to a [`SimulationWorld`] player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PlayerActionEffects {
+    pub unit_found: bool,
+    pub fired_weapon: bool,
+    pub jumped: bool,
+    pub toggled_equipment: bool,
+}
+
+/// Outcome of dispatching one [`SimulationQueueElement`] from a `.film` update.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilmQueueDispatchOutcome {
+    ForgeEditorRequest {
+        request_type: u16,
+        applied: bool,
+        handle: Option<u32>,
+    },
+    SimulationEvent {
+        event_id: u8,
+        event_name: &'static str,
+        emitted_incident: bool,
+    },
+    RecordedQueueElement {
+        kind: u8,
+        subtype_a: u8,
+        subtype_b: u8,
+        payload_len: usize,
+    },
+}
+
 /// Result returned by [`SimulationWorld::apply_damage`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DamageOutcome {
@@ -296,6 +338,8 @@ pub struct SimulationWorld {
     pub squads: DataArray<SimSquad>,
     pub hs_threads: DataArray<HsScriptThread>,
     pub physics: PhysicsConstants,
+    pub contact_solver_config: ContactSolverConfig,
+    pub enable_rigid_body_contacts: bool,
     pub rumble: RumbleState,
     pub incident_props: IncidentGlobalProperties,
     pub rng: BlamLcg,
@@ -340,6 +384,8 @@ impl SimulationWorld {
             squads: DataArray::new("squad", AI_SQUAD_MAX_COUNT),
             hs_threads: DataArray::new("det hs thread", DET_HS_THREAD_MAX),
             physics: PhysicsConstants::default(),
+            contact_solver_config: ContactSolverConfig::default(),
+            enable_rigid_body_contacts: true,
             rumble: RumbleState::default(),
             incident_props: IncidentGlobalProperties::default(),
             rng: BlamLcg::new(lcg_seed),
@@ -1343,6 +1389,57 @@ impl SimulationWorld {
                 }
             }
 
+            // 3a. Sequential-impulse rigid-body sphere contact solver across dynamic objects
+            if self.enable_rigid_body_contacts {
+                let mut dyn_handles = Vec::new();
+                let mut bodies = Vec::new();
+                for (h, obj) in self.objects.iter() {
+                    let is_dynamic_class = matches!(
+                        obj.class,
+                        ObjectClass::Biped
+                            | ObjectClass::Vehicle
+                            | ObjectClass::Crate
+                            | ObjectClass::Weapon
+                            | ObjectClass::Equipment
+                            | ObjectClass::Creature
+                            | ObjectClass::Giant
+                    );
+                    if obj.alive
+                        && is_dynamic_class
+                        && !obj.forge_held
+                        && matches!(obj.live_physics, LivePhysicsState::Normal)
+                        && obj.vehicle_suspension.is_none()
+                        && obj.mass.is_finite()
+                        && obj.mass > 0.0
+                        && obj.bounding_radius.is_finite()
+                        && obj.bounding_radius > 0.0
+                    {
+                        dyn_handles.push(h);
+                        bodies.push(RigidBodyState::from_mass(
+                            obj.position,
+                            obj.velocity,
+                            obj.mass,
+                            obj.bounding_radius,
+                            obj.material,
+                        ));
+                    }
+                }
+                if bodies.len() >= 2 {
+                    let contacts = detect_sphere_sphere_contacts(&bodies);
+                    if !contacts.is_empty() {
+                        solve_contacts(&mut bodies, &contacts, SIM_TICK_DT, &self.contact_solver_config);
+                        for (idx, h) in dyn_handles.into_iter().enumerate() {
+                            if let Some(obj) = self.objects.get_mut(h) {
+                                if bodies[idx].is_finite() {
+                                    obj.position = bodies[idx].position;
+                                    obj.velocity = bodies[idx].velocity;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // 3b. Step active projectiles & resolve direct or 64-object splash impacts
             let mut active_projs = std::mem::take(&mut self.projectiles);
             let mut impacts: Vec<(ActiveProjectile, Option<DatumHandle>)> = Vec::new();
@@ -1618,6 +1715,205 @@ impl SimulationWorld {
             .iter()
             .find(|v| v.name.eq_ignore_ascii_case(vol_name))
             .is_some_and(|v| v.contains_point(obj.position))
+    }
+
+    /// Resolves a player slot index (`local_slot == Some(slot)` or `slot`-th active player).
+    pub fn find_player_by_slot(&self, slot: u8) -> Option<DatumHandle> {
+        self.players
+            .iter()
+            .find(|(_, p)| p.local_slot == Some(slot))
+            .or_else(|| self.players.iter().nth(usize::from(slot)))
+            .map(|(h, _)| h)
+    }
+
+    /// Applies one decoded [`PlayerAction`] frame (`0x50fca0`) to the corresponding
+    /// player's unit inside [`SimulationWorld`]: updates aim direction, horizontal
+    /// movement/vehicle steering, jump impulse, equipment activation, and primary weapon fire.
+    pub fn apply_player_action(
+        &mut self,
+        player_slot: u8,
+        action: &PlayerAction,
+        host: &mut impl BlamHost,
+    ) -> PlayerActionEffects {
+        let Some(player_handle) = self.find_player_by_slot(player_slot) else {
+            return PlayerActionEffects::default();
+        };
+        let Some(unit_handle) = self.players.get(player_handle).map(|p| p.unit_handle) else {
+            return PlayerActionEffects::default();
+        };
+        let mut effects = PlayerActionEffects {
+            unit_found: true,
+            ..PlayerActionEffects::default()
+        };
+
+        let yaw = if action.yaw.is_finite() { action.yaw } else { 0.0 };
+        let pitch = if action.pitch.is_finite() {
+            action.pitch.clamp(-1.48, 1.48)
+        } else {
+            0.0
+        };
+        let (sin_y, cos_y) = yaw.sin_cos();
+        let (sin_p, cos_p) = pitch.sin_cos();
+        let fwd = [cos_y * cos_p, sin_y * cos_p, sin_p];
+        let (unit_fwd, _, unit_up) = orthonormalize_basis(fwd, [0.0, 0.0, 1.0]);
+
+        let tx = if action.throttle[0].is_finite() {
+            action.throttle[0].clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let ty = if action.throttle[1].is_finite() {
+            action.throttle[1].clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+
+        if let Some(obj) = self.objects.get_mut(unit_handle) {
+            if !obj.alive {
+                return effects;
+            }
+            obj.forward = unit_fwd;
+            obj.up = unit_up;
+
+            if obj.vehicle_suspension.is_some() {
+                obj.vehicle_throttle = tx;
+                obj.vehicle_steer = ty;
+            } else {
+                let speed_mult = obj
+                    .equipment
+                    .as_ref()
+                    .map_or(1.0, |e| e.movement_speed_multiplier());
+                let max_walk = 2.8 * speed_mult;
+                let fwd_xy = [cos_y, sin_y];
+                let left_xy = [-sin_y, cos_y];
+                obj.velocity[0] = (fwd_xy[0] * tx + left_xy[0] * ty) * max_walk;
+                obj.velocity[1] = (fwd_xy[1] * tx + left_xy[1] * ty) * max_walk;
+                if (action.control_flags & player_control_flag::JUMP) != 0
+                    && obj.velocity[2].abs() < 0.05
+                {
+                    obj.velocity[2] = 2.4;
+                    effects.jumped = true;
+                }
+            }
+
+            if (action.control_flags & player_control_flag::EQUIPMENT) != 0 {
+                if let Some(eq) = obj.equipment.as_mut() {
+                    if eq.set_active(!eq.active) {
+                        effects.toggled_equipment = true;
+                    }
+                }
+            }
+        } else {
+            return PlayerActionEffects::default();
+        }
+
+        if action.primary_trigger > 0.25
+            || (action.control_flags & player_control_flag::FIRE_PRIMARY) != 0
+        {
+            effects.fired_weapon = self.fire_weapon(unit_handle, fwd, host);
+        }
+
+        effects
+    }
+
+    /// Dispatches one decoded `.film` [`SimulationQueueElement`] (`0x500858`) into
+    /// [`SimulationWorld`] (Forge `EditorRequest` kind `0xb` and simulation `Event` kind `2` / `1`).
+    pub fn dispatch_film_queue_element<C: ObjectTagCodec>(
+        &mut self,
+        elem: &SimulationQueueElement,
+        bounds: &WorldBounds,
+        codec: &C,
+        host: &mut impl BlamHost,
+    ) -> FilmQueueDispatchOutcome {
+        match SimulationQueueKind::from_u8(elem.kind) {
+            Some(SimulationQueueKind::EditorRequest) => {
+                if let Ok(req) = EditorRequest::decode_local_queue_0b(&elem.payload, bounds, codec) {
+                    let request_type = req.request_type();
+                    let handle = self.execute_editor_request(&req);
+                    FilmQueueDispatchOutcome::ForgeEditorRequest {
+                        request_type,
+                        applied: handle.is_some(),
+                        handle: handle.map(|h| h.0),
+                    }
+                } else {
+                    FilmQueueDispatchOutcome::ForgeEditorRequest {
+                        request_type: u16::from(elem.subtype_a),
+                        applied: false,
+                        handle: None,
+                    }
+                }
+            }
+            Some(SimulationQueueKind::SimulationEvent) => {
+                let event_raw = if elem.subtype_a == 0 && !elem.payload.is_empty() {
+                    elem.payload[0] >> 1
+                } else {
+                    elem.subtype_a
+                };
+                if let Some(ev) = SimulationEventType::from_raw(event_raw) {
+                    let mut emitted_incident = false;
+                    if ev == SimulationEventType::Incident
+                        && elem.subtype_a == event_raw
+                        && elem.payload.len() >= 20
+                    {
+                        let incident_id = u32::from_le_bytes([
+                            elem.payload[0],
+                            elem.payload[1],
+                            elem.payload[2],
+                            elem.payload[3],
+                        ]);
+                        let cause_player_index = i32::from_le_bytes([
+                            elem.payload[4],
+                            elem.payload[5],
+                            elem.payload[6],
+                            elem.payload[7],
+                        ]);
+                        let effect_player_index = i32::from_le_bytes([
+                            elem.payload[8],
+                            elem.payload[9],
+                            elem.payload[10],
+                            elem.payload[11],
+                        ]);
+                        let value = i32::from_le_bytes([
+                            elem.payload[12],
+                            elem.payload[13],
+                            elem.payload[14],
+                            elem.payload[15],
+                        ]);
+                        let payload = BlamIncidentPayload {
+                            incident_string_id: incident_id,
+                            cause_player_index,
+                            cause_object_handle: u32::MAX,
+                            effect_player_index,
+                            effect_object_handle: u32::MAX,
+                            value,
+                            flags: 0,
+                            cause_team: elem.payload[16],
+                            effect_team: elem.payload[17],
+                        };
+                        host.on_incident(payload, self.tick);
+                        emitted_incident = true;
+                    }
+                    FilmQueueDispatchOutcome::SimulationEvent {
+                        event_id: ev as u8,
+                        event_name: ev.spec().name,
+                        emitted_incident,
+                    }
+                } else {
+                    FilmQueueDispatchOutcome::RecordedQueueElement {
+                        kind: elem.kind,
+                        subtype_a: elem.subtype_a,
+                        subtype_b: elem.subtype_b,
+                        payload_len: elem.payload.len(),
+                    }
+                }
+            }
+            _ => FilmQueueDispatchOutcome::RecordedQueueElement {
+                kind: elem.kind,
+                subtype_a: elem.subtype_a,
+                subtype_b: elem.subtype_b,
+                payload_len: elem.payload.len(),
+            },
+        }
     }
 }
 
@@ -2164,5 +2460,39 @@ mod tests {
         let w_obj = wet.objects.get(wet_h).unwrap();
         assert!(w_obj.velocity[0].abs() < d_obj.velocity[0].abs(), "water should damp horizontal speed");
         assert!(w_obj.position[2] > d_obj.position[2], "water buoyancy should hold crate higher than free-fall");
+    }
+
+    #[test]
+    fn rigid_body_contacts_separate_colliding_crates_and_conserve_momentum() {
+        let mut world = SimulationWorld::new(GameOptionsMode::Multiplayer, 29);
+        world.physics.gravity = 0.0;
+
+        let mut left = SimObject::new(ObjectClass::Crate, 1, [-0.55, 0.0, 0.0]);
+        left.velocity = [4.0, 0.0, 0.0];
+        left.mass = 2.0;
+        left.bounding_radius = 0.5;
+        left.material = RigidBodyMaterial::elastic();
+
+        let mut right = SimObject::new(ObjectClass::Crate, 2, [0.55, 0.0, 0.0]);
+        right.velocity = [-2.0, 0.0, 0.0];
+        right.mass = 1.0;
+        right.bounding_radius = 0.5;
+        right.material = RigidBodyMaterial::elastic();
+
+        let h_left = world.spawn_object(left).unwrap();
+        let h_right = world.spawn_object(right).unwrap();
+        let p_initial = 2.0 * 4.0 + 1.0 * (-2.0);
+
+        let mut host = RecordingHost::default();
+        for _ in 0..10 {
+            world.step(&mut host);
+        }
+
+        let a = world.objects.get(h_left).unwrap();
+        let b = world.objects.get(h_right).unwrap();
+        let p_final = a.mass * a.velocity[0] + b.mass * b.velocity[0];
+        assert!((p_final - p_initial).abs() < 1e-3);
+        assert!(b.position[0] - a.position[0] > 1.0);
+        assert!(b.velocity[0] > 0.0);
     }
 }

@@ -17,6 +17,7 @@
 //!   then decrementing `T = (T - dt).max(0.0)`.
 
 use crate::camera::director::{observer_user_offsets, OBSERVER_USER_STRIDE};
+use crate::geometry::CollisionWorld;
 
 /// Number of independently timed observer interpolation groups (`0..=5`).
 pub const OBSERVER_GROUP_COUNT: usize = 6;
@@ -453,6 +454,110 @@ impl ObserverCamera {
             p[2] + o[2] - f[2] * dist,
         ]
     }
+
+    /// Evaluates third-person frustum/sphere camera collision (`dll+0x233640` `observer_collide`)
+    /// against `world` static collision geometry, pulling the camera eye along the focus arm and
+    /// pushing out of corner bevels by `camera_radius`.
+    pub fn collide(&self, world: &CollisionWorld, camera_radius: f32) -> ObserverCollisionResult {
+        let p = self.current.focus_position;
+        let o = self.current.focus_offset;
+        let pivot = [p[0] + o[0], p[1] + o[1], p[2] + o[2]];
+        let fwd_raw = self.current.forward;
+        let fwd_len_sq =
+            fwd_raw[0] * fwd_raw[0] + fwd_raw[1] * fwd_raw[1] + fwd_raw[2] * fwd_raw[2];
+        let fwd = if fwd_len_sq.is_finite() && fwd_len_sq > 1e-12 {
+            let inv = 1.0 / fwd_len_sq.sqrt();
+            [fwd_raw[0] * inv, fwd_raw[1] * inv, fwd_raw[2] * inv]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let desired_dist = if self.current.focus_distance.is_finite() {
+            self.current.focus_distance.max(0.0)
+        } else {
+            0.0
+        };
+        let desired_eye = [
+            pivot[0] - fwd[0] * desired_dist,
+            pivot[1] - fwd[1] * desired_dist,
+            pivot[2] - fwd[2] * desired_dist,
+        ];
+
+        if !self.current.is_finite() || world.is_empty() || !desired_eye.iter().all(|v| v.is_finite())
+        {
+            return ObserverCollisionResult {
+                eye_position: desired_eye,
+                effective_distance: desired_dist,
+                collided: false,
+                hit_normal: None,
+            };
+        }
+
+        let r = if camera_radius.is_finite() {
+            camera_radius.max(0.05)
+        } else {
+            0.05
+        };
+
+        let mut candidate = desired_eye;
+        let mut collided = false;
+        let mut hit_normal = None;
+
+        if desired_dist > 1e-4 {
+            if let Some(hit) = world.segment_cast(pivot, desired_eye) {
+                let pulled = (hit.distance - r).max(0.0);
+                candidate = [
+                    pivot[0] - fwd[0] * pulled,
+                    pivot[1] - fwd[1] * pulled,
+                    pivot[2] - fwd[2] * pulled,
+                ];
+                collided = true;
+                hit_normal = Some(hit.normal);
+            }
+        }
+
+        let (resolved, _) = world.resolve_sphere_contacts(candidate, r);
+        if resolved.iter().all(|v| v.is_finite()) {
+            let dx = resolved[0] - candidate[0];
+            let dy = resolved[1] - candidate[1];
+            let dz = resolved[2] - candidate[2];
+            if dx * dx + dy * dy + dz * dz > 1e-8 {
+                candidate = resolved;
+                collided = true;
+            }
+        }
+
+        let ex = candidate[0] - pivot[0];
+        let ey = candidate[1] - pivot[1];
+        let ez = candidate[2] - pivot[2];
+        let effective_distance = (ex * ex + ey * ey + ez * ez).sqrt();
+
+        ObserverCollisionResult {
+            eye_position: candidate,
+            effective_distance,
+            collided,
+            hit_normal,
+        }
+    }
+
+    /// Steps the minimum-jerk interpolator by `dt` seconds and resolves camera world collision.
+    pub fn step_and_collide(
+        &mut self,
+        dt: f32,
+        world: &CollisionWorld,
+        camera_radius: f32,
+    ) -> ObserverCollisionResult {
+        self.step(dt);
+        self.collide(world, camera_radius)
+    }
+}
+
+/// Output of [`ObserverCamera::collide`] (`dll+0x233640`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ObserverCollisionResult {
+    pub eye_position: [f32; 3],
+    pub effective_distance: f32,
+    pub collided: bool,
+    pub hit_normal: Option<[f32; 3]>,
 }
 
 fn normalize3_f64(v: [f64; 3]) -> Option<[f64; 3]> {
@@ -727,5 +832,72 @@ mod tests {
         bad_vel.step(1.0 / 60.0);
         assert_eq!(bad_vel.current, bad_snap.current);
         assert_eq!(bad_vel.timers, bad_snap.timers);
+    }
+
+    #[test]
+    fn observer_collide_pulls_in_for_walls_and_pushes_corner_bevels() {
+        use crate::geometry::CollisionTriangle;
+
+        let wall_tris = vec![
+            CollisionTriangle {
+                v0: [-2.0, -5.0, -5.0],
+                v1: [-2.0, 5.0, -5.0],
+                v2: [-2.0, 5.0, 5.0],
+                material_index: 0,
+                double_sided: true,
+            },
+            CollisionTriangle {
+                v0: [-2.0, -5.0, -5.0],
+                v1: [-2.0, 5.0, 5.0],
+                v2: [-2.0, -5.0, 5.0],
+                material_index: 0,
+                double_sided: true,
+            },
+        ];
+        let world = CollisionWorld::build(wall_tris);
+
+        // Unobstructed arm looking away from wall (+x = -1 -> eye extends along +x)
+        let unobstructed = ObserverCamera::new(ObserverPose {
+            focus_position: [2.0, 0.0, 1.0],
+            forward: [-1.0, 0.0, 0.0],
+            focus_distance: 4.0,
+            ..Default::default()
+        });
+        let clear = unobstructed.collide(&world, 0.25);
+        assert!(!clear.collided);
+        assert!((clear.effective_distance - 4.0).abs() < 1e-4);
+
+        // Obstructed arm: pivot at x=0 looking along +x, arm extends back to x=-4 through wall x=-2
+        let obstructed = ObserverCamera::new(ObserverPose {
+            focus_position: [0.0, 0.0, 1.0],
+            forward: [1.0, 0.0, 0.0],
+            focus_distance: 4.0,
+            ..Default::default()
+        });
+        let blocked = obstructed.collide(&world, 0.25);
+        assert!(blocked.collided);
+        assert!(blocked.eye_position[0] > -2.0);
+        assert!((blocked.effective_distance - 1.75).abs() < 1e-3);
+        assert!(blocked.hit_normal.is_some());
+
+        // First-person zero distance
+        let fp = ObserverCamera::new(ObserverPose {
+            focus_position: [5.0, 0.0, 1.0],
+            focus_distance: 0.0,
+            ..Default::default()
+        });
+        let fp_res = fp.collide(&world, 0.25);
+        assert!(!fp_res.collided);
+        assert_eq!(fp_res.effective_distance, 0.0);
+
+        // Corner/surface bevel sphere clearance without segment hit (eye near x=-1.9 inside radius 0.25)
+        let near_surface = ObserverCamera::new(ObserverPose {
+            focus_position: [-1.9, 0.0, 0.0],
+            focus_distance: 0.0,
+            ..Default::default()
+        });
+        let pushed = near_surface.collide(&world, 0.25);
+        assert!(pushed.collided);
+        assert!(pushed.eye_position[0] >= -1.75 - 1e-4);
     }
 }

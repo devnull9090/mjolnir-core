@@ -23,6 +23,7 @@ import { registerCodeSyncRoutes } from "./codesync";
 import { registerLobbyRoutes } from "./lobby";
 import { registerMapRoutes } from "./maps";
 import { registerMatchRoutes } from "./matches";
+import { registerReplayRoutes } from "./replays";
 import { registerPlayerRoutes } from "./players";
 import { registerCrashRoutes } from "./crashes";
 import { registerLogRoutes } from "./logs";
@@ -479,8 +480,9 @@ registerCodeSyncRoutes(app);
 // Maps and the multiplayer lobby browser (docs/multiplayer_release_plan.md).
 registerMapRoutes(app);
 registerLobbyRoutes(app);
-// Public match history (docs/match_stats.md).
+// Public match history (docs/match_stats.md) and Theater replays (docs/theater_replays.md).
 registerMatchRoutes(app);
+registerReplayRoutes(app);
 // Hub identities in game, player reports, matchmaking bans (docs/player_identity.md).
 registerPlayerRoutes(app);
 // Crash reports from the launcher (docs/crash_reports.md).

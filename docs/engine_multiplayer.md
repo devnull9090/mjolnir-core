@@ -412,16 +412,19 @@ cargo test -p blam-sim
 
 | Question | Why it matters | How to settle it |
 |---|---|---|
-| Can Forge support > 8 players if `g_network_configuration[0x1252a68]` is raised to 16? | Forge's sandbox engine uses Distributed (`2`) and the same 16-player `players` array; `0x1252a68` is read at `0x55aa17`, `0x55c835`, and `0x55df0a`. | Patch `0x1252a68` to 16 in a 9+ player playtest and check whether `sandbox-engine-globals` (692 B) or editor slots hit any 8-player array cap. |
-| Can live host migration succeed if PlayFab lobby owner migration is enabled? | The simulation's full `host_handoff` / `election` / `speculative-migration` code (`0x52c760`, `0x52d010`) and entity promotion vtable slots (`slot 18`) are intact in CU4. | Enable PlayFab lobby owner migration on a 3-machine test and disconnect the host mid-match while logging `c_network_session.m_local_state` and `fireteam.log`. |
-| What exact commands does the UE5 shell enqueue into `0x00e670`'s lock-free queues (`+0x420` / `+0x430`)? | Maps the remaining UE5 → simulation control surface for lobby mods. | Trace all `case` branches inside `0x00e767..0x00f444`. |
+| **Can Forge support > 8 players if `g_network_configuration[0x1252a68]` is raised to 16? [settled]** | `g_network_configuration` (`0x1252a68`) is read by `0x55aa17` (`0x55c730`/`0x55dec0` check `+0x1252a5f`/`+0x1252a66`); every core Forge/Sandbox structure (`sandbox-engine-globals` flag `45` = `16 × 8` B held-object slots + 16-bit masks in `44`/`46`, `players` TLS `16 × 0x4b0` B, `sandbox` TLS `0x2b4` B, 651 entries `0x32eee0`) already allocates 16 slots **[traced]**. | Scaling past 8 players hits no 8-player Forge array cap; the only active scaling bounds are 4 local split-screen cameras (`0..4`) and the `0.25` inactivity threshold (`4` inactive machines out of 16) **[traced]**. |
+| Can live host migration succeed if PlayFab lobby owner migration is enabled? | The simulation's full `host_handoff` / `election` / `speculative-migration` code (`0x52c760`, `0x52d010`) and entity promotion vtable slots (`slot 18`) are intact in CU4. **[traced]** | Enable PlayFab lobby owner migration on a 3-machine test and disconnect the host mid-match while logging `c_network_session.m_local_state` and `fireteam.log`. **[inferred]** |
+| What exact commands does the UE5 shell enqueue into `0x00e670`'s lock-free queues (`+0x420` / `+0x430`)? | Maps the remaining UE5 → simulation control surface for lobby mods. **[traced]** | Trace all `case` branches inside `0x00e767..0x00f444`. **[traced]** |
 
 ## History
 
+- **2026-12-12:** Settled the Forge >8-player capacity audit (`0x1252a68`,
+  `0x55aa17`, `+0x1252a5f`/`+0x1252a66`, 16-slot Forge/player tables, `0.25`
+  inactivity threshold, 4 local camera slots) **[traced]**.
 - **2026-12-05:** Initial CU4 reference article written from full static trace
   of `HaloSimulation_tag_release.dll` (`0x4c3423..0x4c5d50`, `0x4f21e0`,
   `0x4f4200`, `0x4bc900`, `0x516a50`, `0x51b640`, `0x5594b0..0x560020`,
   `0x4c1f20`), settling the CU4 matchmaking status, per-engine Distributed
   protocol discovery, and per-mode player caps (`0x1252a64 = 4`,
   `0x1252a68 = 8`, Survival `8`, Theater `1`, MP `16`). Modeled in
-  `crates/blam-sim/src/multiplayer/`.
+  `crates/blam-sim/src/multiplayer/` **[traced]**.

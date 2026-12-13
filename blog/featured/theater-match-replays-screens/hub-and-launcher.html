@@ -1,0 +1,229 @@
+<!doctype html>
+<!-- Reproduce with Chrome headless: --window-size=1600,900 --hide-scrollbars
+ --screenshot=<absolute-output.png> file:///<repo>/blog/featured/theater-match-replays-screens/hub-and-launcher.html
+ Encode PNG to WebP at quality=90. UI preview of Hub TheaterReplayCard + Post-Game ReplayBar + Launcher ReplayModal. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hub &amp; Launcher Theater Replay UI Preview</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 1600px;
+    height: 900px;
+    overflow: hidden;
+    background: #090e14;
+    font-family: Bahnschrift, "Segoe UI", system-ui, sans-serif;
+    color: #eef5fa;
+  }
+  .frame {
+    padding: 36px 46px;
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 28px;
+    height: 100%;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .panel {
+    background: #101720;
+    border: 1px solid #223040;
+    border-radius: 16px;
+    padding: 22px 24px;
+  }
+  .eyebrow {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #d9ab4c;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+  .heading { font-size: 20px; font-weight: 800; margin: 0 0 14px; color: #f6fbff; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .file { font-size: 17px; font-weight: 800; color: #fff; }
+  .pills { display: inline-flex; gap: 8px; margin-left: 8px; }
+  .pill {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(217, 171, 76, 0.18);
+    color: #f4cd74;
+    border: 1px solid rgba(217, 171, 76, 0.35);
+  }
+  .pill.g { background: rgba(74, 222, 128, 0.14); color: #7ef0a6; border-color: rgba(74, 222, 128, 0.32); }
+  .sub { font-size: 13px; color: #8ea5b8; margin-top: 6px; }
+  .btns { display: flex; gap: 10px; }
+  .btn {
+    border-radius: 8px;
+    padding: 9px 14px;
+    font-size: 13px;
+    font-weight: 800;
+    border: 1px solid #2b3c4f;
+    background: #16202b;
+    color: #eef5fa;
+  }
+  .btn.gold { background: #d9ab4c; color: #0a1017; border-color: #d9ab4c; }
+  .bms {
+    margin-top: 16px;
+    border-top: 1px solid #223040;
+    padding-top: 14px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+  .bm {
+    background: #141e29;
+    border: 1px solid #233243;
+    border-radius: 9px;
+    padding: 9px 11px;
+    font-size: 12px;
+  }
+  .bm-t { color: #d9ab4c; font-weight: 800; font-family: Consolas, monospace; }
+  .bm-k { color: #8ca4b8; font-size: 10px; text-transform: uppercase; margin-left: 6px; }
+  .bm-l { margin-top: 4px; color: #edf5fc; font-weight: 700; }
+  .postgame {
+    background: #081522;
+    border: 1px solid rgba(117, 201, 240, 0.3);
+    border-radius: 12px;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+  }
+  .pg-k { font-size: 11px; font-weight: 800; letter-spacing: 1.5px; color: #75c9f0; }
+  .pg-s { font-size: 16px; font-weight: 700; color: #eef7ff; margin-top: 4px; }
+  .pg-btn {
+    background: rgba(117, 201, 240, 0.16);
+    border: 1px solid rgba(117, 201, 240, 0.55);
+    color: #e6f6ff;
+    font-weight: 800;
+    font-size: 14px;
+    padding: 11px 18px;
+    border-radius: 8px;
+  }
+  .modal {
+    background: #111923;
+    border: 1px solid #293849;
+    border-radius: 16px;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    height: 100%;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    background: #0b1118;
+    border: 1px solid #212e3d;
+    border-radius: 10px;
+    padding: 12px;
+    margin: 16px 0;
+  }
+  .stat-k { font-size: 11px; color: #879eb2; }
+  .stat-v { font-size: 14px; font-weight: 800; color: #fff; margin-top: 3px; }
+  .ok {
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.38);
+    border-radius: 9px;
+    padding: 11px 14px;
+    font-size: 13px;
+    color: #a7f3d0;
+    font-weight: 700;
+    margin-bottom: 16px;
+  }
+  .mlist {
+    background: #0b1118;
+    border: 1px solid #212e3d;
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 12px;
+    line-height: 1.8;
+  }
+  .mlist b { color: #d9ab4c; font-family: Consolas, monospace; margin-right: 8px; }
+  .footer-btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+</style>
+</head>
+<body>
+  <div class="frame">
+    <div class="col">
+      <div class="panel">
+        <div class="eyebrow">Hub Match Detail · /matches/[id]</div>
+        <div class="heading">Theater Replay Card</div>
+        <div class="row">
+          <div>
+            <div>
+              <span class="file">match_bgl_20261212.film</span>
+              <span class="pills">
+                <span class="pill">Auto-attached</span>
+                <span class="pill g">19.1× smaller</span>
+              </span>
+            </div>
+            <div class="sub">114 KiB (gzip from 2.13 MiB raw) · 60 Hz · 6 highlights · 14 downloads</div>
+          </div>
+          <div class="btns">
+            <div class="btn">Download .film.gz</div>
+            <div class="btn gold">Open in Theater</div>
+          </div>
+        </div>
+        <div class="bms">
+          <div class="bm"><span class="bm-t">0:19</span><span class="bm-k">Kill</span><div class="bm-l">First Strike (Tick 1140)</div></div>
+          <div class="bm"><span class="bm-t">0:42</span><span class="bm-k">Multi-kill</span><div class="bm-l">Double Kill (Tick 2550)</div></div>
+          <div class="bm"><span class="bm-t">1:08</span><span class="bm-k">Objective</span><div class="bm-l">Flag Captured (Tick 4080)</div></div>
+          <div class="bm"><span class="bm-t">1:48</span><span class="bm-k">Medal</span><div class="bm-l">Triple Kill (Tick 6480)</div></div>
+          <div class="bm"><span class="bm-t">2:31</span><span class="bm-k">Medal</span><div class="bm-l">Killing Spree (Tick 9060)</div></div>
+          <div class="bm"><span class="bm-t">3:12</span><span class="bm-k">Round</span><div class="bm-l">Game Over (Tick 11520)</div></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="eyebrow">In-Game Post-Game · WBP_MJOLNIRPostGame (ReplayBar)</div>
+        <div class="postgame">
+          <div>
+            <div class="pg-k">THEATER REPLAY</div>
+            <div class="pg-s">Saved locally (7.40 MiB gzipped) — optional Hub upload</div>
+          </div>
+          <div class="pg-btn">SHARE REPLAY</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal">
+      <div>
+        <div class="eyebrow">MJOLNIR Launcher · mjolnir://replay/&lt;id&gt;</div>
+        <h2 style="margin:4px 0 0;font-size:24px;">match_bgl_20261212.film</h2>
+        <div class="stats">
+          <div><div class="stat-k">Download</div><div class="stat-v">114 KiB</div></div>
+          <div><div class="stat-k">Uncompressed</div><div class="stat-v">2.13 MiB</div></div>
+          <div><div class="stat-k">Duration</div><div class="stat-v">3:12</div></div>
+          <div><div class="stat-k">Highlights</div><div class="stat-v">6</div></div>
+        </div>
+        <div class="mlist">
+          <div><b>0:19</b> First Strike · tick 1140</div>
+          <div><b>0:42</b> Double Kill · tick 2550</div>
+          <div><b>1:08</b> Flag Captured · tick 4080</div>
+          <div><b>1:48</b> Triple Kill · tick 6480</div>
+          <div><b>2:31</b> Killing Spree · tick 9060</div>
+        </div>
+      </div>
+      <div>
+        <div class="ok">SHA-256 verified · gunzipped safely to BlamData\autosave\match_bgl_20261212.film (+ .bookmarks.json)</div>
+        <div class="footer-btns">
+          <div class="btn">Download .film.gz</div>
+          <div class="btn">Install to BlamData\autosave</div>
+          <div class="btn gold">Install &amp; Launch Game</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

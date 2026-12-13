@@ -120,39 +120,41 @@ fn step_with_vms(world, host, hs_vm, megalo_vm):
 
 All 21 modules live under `crates/blam-sim/src/`:
 
-- **Core runtime & ABI**: `build_pin`, `bitstream`, `bridge`, `runtime`, `world`, `sim_core` (plus crate-root `SimError` / `Result`).
-- **Gameplay & scripting**: `sandbox`, `megalo` (`executor.rs`), `haloscript` (`eval.rs`, `bytecode.rs`), `survival` (`runtime.rs`), `combat` (`runtime.rs`), `geometry` (`volumes.rs`, `devices.rs`, `cinematics.rs`, `collision.rs`).
-- **Physics, presentation, & networking**: `physics`, `audio_fx` (`XInputSetState` rumble pipeline), `chud`, `camera` (`observer.rs` quintic minimum-jerk camera), `theater`, `animation` (`pose.rs`), `ai` (`command_scripts.rs` + `0x993320` behavior taxonomy), `multiplayer`, `replication` (`engine.rs`, `motion.rs`).
+- **Core runtime & ABI**: `build_pin`, `hooks` (44-entry CU4 MJOLNIR hook catalog), `bitstream`, `bridge`, `runtime`, `world`, `sim_core` (plus crate-root `SimError` / `Result`).
+- **Gameplay & scripting**: `sandbox`, `megalo` (`executor.rs`), `haloscript` (`eval.rs`, `bytecode.rs`), `survival` (`runtime.rs`, `SurvivalBootConfig`), `combat` (`runtime.rs`), `geometry` (`volumes.rs`, `devices.rs`, `cinematics.rs`, `collision.rs`).
+- **Physics, presentation, & networking**: `physics` (`vehicles.rs` + `contacts.rs` sequential-impulse rigid-body contact solver), `audio_fx` (`XInputSetState` rumble pipeline), `chud`, `camera` (`observer.rs` quintic minimum-jerk camera + `ObserverCamera::collide`), `theater` (`TheaterBootConfig`), `animation` (`pose.rs`), `ai` (`command_scripts.rs` + `0x993320` behavior taxonomy), `multiplayer`, `replication` (`engine.rs`, `motion.rs`, `biped_codec.rs`, `vehicle_codec.rs`, `game_engine_codec.rs`).
 
-Verify the entire crate (unit + cross-subsystem integration tests + strict clippy):
+Verify the entire crate and CLI tooling (`mjolnir sim hooks`, `decode-match-state`, `run-scenario`):
 
 ```powershell
 cargo test -p blam-sim
-cargo clippy -p blam-sim --no-deps --all-targets -- -D warnings
+cargo test -p blam-cli
+cargo clippy -p blam-sim -p blam-cli --no-deps --all-targets -- -D warnings
 ```
 
 ## Open questions
 
-- **Multi-body Havok angular-inertia & stacking constraint solver**: `sim_core`
-  now runs static world triangle-mesh BVH raycasting, continuous swept
-  projectile-vs-entity/wall collision, area-damage LOS occlusion, dynamic
-  sphere-triangle grounding, and 4-point raycast vehicle suspension
-  (`physics::step_vehicle_suspension`), but does not yet solve full 3D angular
-  inertia or dynamic object-to-object stacking impulses. *Why it matters:*
-  stacking dynamic Forge physics piles without loading the proprietary Havok
-  binary. *How to settle:* add a sequential-impulse rigid-body contact solver
-  on top of `CollisionWorld`.
-- **Direct `scnr` / `sbsp` tag-file adapter crate wiring into `blam-sim`**:
-  `HsSyntaxTable::from_raw_bytes` and `CollisionWorld::build` consume raw CU4
-  binary syntax tables and triangle slices cleanly with zero tag-reader
-  dependencies, leaving direct `.scenario` / `.structure_bsp` file loading to an
-  adapter crate pairing `blam-sim` with `blam-hsc` and `blam-sbsp`. *Why it
-  matters:* one-command headless campaign mission simulation straight from
-  unpacked tag files. *How to settle:* add a thin loader bridge in `blam-cli`
-  passing `blam-hsc` / `blam-sbsp` slices into `SimulationWorld`.
+- **Multi-body Havok rigid-body contact solver [settled for spheres/worlds]**:
+  `physics::contacts` now provides an iterative projected Gauss-Seidel
+  sequential-impulse contact solver (`solve_contacts`, Coulomb friction,
+  restitution, and Baumgarte stabilization) wired into `SimulationWorld` over
+  dynamic objects and `CollisionWorld` BVH triangles (`bipeds` default `0.0`
+  restitution; crates/vehicles default `0.2`) **[inferred]**. Extending beyond
+  bounding spheres to arbitrary convex polytope rotational inertia tensors
+  remains future work **[inferred]**.
+- **Direct `scnr` / `sbsp` runner wiring into `blam-sim` [settled]**:
+  `mjolnir sim run-scenario`, `mjolnir sim hooks`, and `mjolnir sim decode-match-state`
+  (`crates/blam-cli/src/sim.rs`) now feed `.scenario`/placement descriptors and
+  `ce` / `pack16` BSP collision geometry directly into `SimulationWorld`
+  with zero external runtime dependencies in `blam-sim` **[inferred]**.
 
 ## History
 
+- **2026-12-12**: Added `physics::contacts` sequential-impulse rigid-body solver
+  wired into `SimulationWorld`, `ObserverCamera::collide` BSP sweep/sphere
+  pushout, `hooks.rs` (44 CU4 hooks across DLL & EXE), `native/include/blam_cu4_abi.h`,
+  and `mjolnir sim hooks` / `decode-match-state` / `run-scenario` CLI
+  subcommands **[traced, inferred]**.
 - **2026-12-05 (update 3)**: Settled AI `g_behavior_definitions` (`0x993320`:
   81 impulses, 27 composites, 80 leaf actions, 7 `@`-substate decorators, 26
   dividers) and the 33-opcode, 4-channel `cs_atom` command-script runtime

@@ -4096,10 +4096,61 @@ function Report.hold(v, dt)
     end
 end
 
+local function readTheaterStatus()
+    local modsRoot = MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR
+    local f = io.open(modsRoot .. "\\MJOLNIRTheater\\native\\theater_status.json", "rb")
+    if not f then return nil end
+    local raw = f:read("*a")
+    f:close()
+    local ok, data = pcall(Json.decode, raw)
+    return (ok and type(data) == "table") and data or nil
+end
+
+local function drawPostReplayBar()
+    local s = Post and Post.screen
+    if not (s and UI.valid(s.ReplayBar)) then return end
+    local st = readTheaterStatus()
+    if not st or ((tonumber(st.compressed_bytes) or 0) == 0 and (st.upload_state or "idle") == "idle") then
+        setShown(s.ReplayBar, false)
+        return
+    end
+    local mb = (tonumber(st.compressed_bytes) or 0) / (1024 * 1024)
+    local msg, canShare = "", false
+    local up = st.upload_state or "idle"
+    if up == "uploaded" or up == "already_uploaded" then
+        msg = string.format("Auto-attached to match page (%.2f MiB gzipped)", mb)
+    elseif up == "ready_for_optional_share" or st.last_decision == "optional_manual_share" or st.last_decision == "too_short_for_auto" then
+        msg = string.format("Saved locally (%.2f MiB gzipped) — optional Hub upload", mb)
+        canShare = true
+    elseif up == "local_only:too_large" or st.last_decision == "too_large_for_hub" then
+        msg = string.format("Saved locally only (%.2f MiB exceeds 24 MiB Hub cap)", mb)
+    else
+        msg = string.format("%s (%.2f MiB)", tostring(up), mb)
+    end
+    setShown(s.ReplayBar, true)
+    setText(s.ReplaySummary, msg)
+    setShown(s.ShareReplay, canShare)
+    pcall(function() s.ShareReplay:SetIsEnabled(canShare) end)
+end
+
+local function triggerPostReplayShare()
+    local modsRoot = MOD_DIR:match("^(.*)\\[^\\]*$") or MOD_DIR
+    local req = io.open(modsRoot .. "\\MJOLNIRTheater\\native\\share_request.txt", "wb")
+    if req then
+        req:write("share\n")
+        req:close()
+    end
+    if Post and alive(Post.screen) and UI.valid(Post.screen.ReplaySummary) then
+        setText(Post.screen.ReplaySummary, "SHARING REPLAY TO HUB...")
+        setShown(Post.screen.ShareReplay, false)
+    end
+end
+
 local function drawPostGame()
     if not (Post and alive(Post.screen)) then return end
     drawResults()
     drawVote()
+    drawPostReplayBar()
     Report.draw()
 end
 
@@ -4142,6 +4193,8 @@ local function hookPostGame()
                         Report.send()
                     elseif event == "report_cancel" then
                         Report.close()
+                    elseif event == "share_replay" then
+                        triggerPostReplayShare()
                     end
                 end)
                 if not okH then log("post-game event " .. event .. ": " .. tostring(err)) end
