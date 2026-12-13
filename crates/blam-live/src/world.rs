@@ -319,6 +319,43 @@ pub fn objects(m: &impl Memory, gs: &GameState) -> Result<Vec<LiveObject>> {
     Ok(out)
 }
 
+/// Validate coordinates and write an object's world position directly into the
+/// live simulation's object datum, optionally zeroing linear velocity so gravity
+/// restarts cleanly from rest.
+pub fn validate_position(position: [f32; 3]) -> Result<()> {
+    if position.iter().any(|v| !v.is_finite()) {
+        return Err(Error::Layout {
+            what: "object position",
+            detail: "coordinates must be finite".into(),
+        });
+    }
+    Ok(())
+}
+
+pub fn set_object_position(
+    proc: &crate::Process,
+    datum: u64,
+    position: [f32; 3],
+    zero_velocity: bool,
+) -> Result<()> {
+    if datum == 0 {
+        return Err(Error::Layout {
+            what: "object datum",
+            detail: "null datum address".into(),
+        });
+    }
+    validate_position(position)?;
+    let mut pos_bytes = [0u8; 12];
+    for (i, v) in position.iter().enumerate() {
+        pos_bytes[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    proc.write(datum + DATUM_POSITION as u64, &pos_bytes)?;
+    if zero_velocity {
+        proc.write(datum + DATUM_VELOCITY as u64, &[0u8; 12])?;
+    }
+    Ok(())
+}
+
 /// Every player, in slot order.
 pub fn players(m: &impl Memory, gs: &GameState) -> Result<Vec<LivePlayer>> {
     let array = open(m, gs, PLAYER_ARRAY)?;
@@ -549,5 +586,12 @@ mod tests {
         assert_eq!(ObjectKind::from_code(13), ObjectKind::EffectScenery);
         assert_eq!(ObjectKind::from_code(2).name(), "weapon");
         assert_eq!(ObjectKind::from_code(40).name(), "type 40");
+    }
+
+    #[test]
+    fn validate_position_rejects_non_finite() {
+        assert!(validate_position([1.0, 2.0, 3.0]).is_ok());
+        assert!(validate_position([f32::NAN, 0.0, 0.0]).is_err());
+        assert!(validate_position([0.0, f32::INFINITY, 0.0]).is_err());
     }
 }

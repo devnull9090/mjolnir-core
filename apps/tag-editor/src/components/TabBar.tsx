@@ -10,6 +10,9 @@ const KINDS: Record<Tab["kind"], { badge: string; color: string }> = {
   texture: { badge: "tex", color: "text-accent-blue" },
   sound: { badge: "snd", color: "text-accent-green" },
   mesh: { badge: "msh", color: "text-accent-purple" },
+  ue_asset: { badge: "ue", color: "text-accent-purple" },
+  megalo: { badge: "mglo", color: "text-accent-green" },
+  level_studio: { badge: "lvl", color: "text-mjolnir-gold" },
 };
 
 /** The strip of open documents: tags, textures and sounds, with dirty markers. */

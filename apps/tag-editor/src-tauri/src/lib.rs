@@ -13,6 +13,7 @@ use serde::Serialize;
 use tauri::{Manager, State};
 
 pub mod bnk;
+pub mod cache_browser;
 pub mod catalog;
 pub mod census;
 pub mod changelog;
@@ -20,8 +21,12 @@ pub mod decode;
 pub mod geometry;
 pub mod hub;
 pub mod install;
+pub mod jmad;
 pub mod keystore;
+pub mod level_studio;
 pub mod live;
+pub mod live_world;
+pub mod megalo;
 pub mod modpack;
 pub mod present;
 pub mod project;
@@ -33,6 +38,8 @@ pub mod tagtable;
 pub mod sounds;
 /// Cooked texture reading and rewriting, shared with the `mjolnir` CLI.
 pub use ue_texture as textures;
+pub mod ue_edit;
+pub mod viewport;
 pub mod wwise;
 pub mod zen;
 
@@ -46,33 +53,35 @@ const MAX_ROWS: usize = 500;
 /// Edits are keyed by this rather than by catalog index, because an index is
 /// an artifact of one scan of one build of the game — a project keyed by
 /// index would silently edit the wrong tags after a game update.
-type TagKey = (String, String);
+pub type TagKey = (String, String);
 
 /// Everything the user is working on: their edits, and the project the edits
 /// belong to when one is open.
 #[derive(Default)]
-struct Workbench {
-    edits: BTreeMap<TagKey, Vec<PendingEdit>>,
+pub struct Workbench {
+    pub edits: BTreeMap<TagKey, Vec<PendingEdit>>,
     /// Scenarios whose Blam script the mod replaces, as `.hsc` source keyed by
     /// file name. Held as source rather than as a compiled tree so the recipe
     /// stays readable and re-applies against whatever the player's game ships,
     /// exactly like a field edit does.
-    scripts: BTreeMap<TagKey, Vec<(String, String)>>,
+    pub scripts: BTreeMap<TagKey, Vec<(String, String)>>,
     /// Textures whose pixels the mod replaces, keyed by catalog path and held
     /// as the replacement PNG. Held as the source image rather than as an
     /// encoded payload for the same reason scripts are held as source: the
     /// recipe re-encodes against whatever the player's game ships.
-    textures: BTreeMap<String, Vec<u8>>,
+    pub textures: BTreeMap<String, Vec<u8>>,
+    /// Cooked Unreal package property edits, keyed by mounted package path.
+    pub ue_edits: BTreeMap<String, Vec<project::SavedUeEdit>>,
     /// Tags the mod adds, keyed like everything else by `(group, short)`.
     /// A new tag's own field edits live in `edits` under the same key and
     /// apply over the donor's bytes.
-    new_tags: BTreeMap<TagKey, NewTagSpec>,
+    pub new_tags: BTreeMap<TagKey, NewTagSpec>,
     /// Undo and redo per tag: snapshots of the tag's edit list as it stood
     /// before each change. In memory only — the project file holds the
     /// current recipe, not its history.
     history: BTreeMap<TagKey, Journal>,
     /// When set, every change to `edits` is mirrored to the project folder.
-    project: Option<project::Project>,
+    pub project: Option<project::Project>,
 }
 
 /// One tag's undo and redo stacks. Each entry is a whole edit list, so undoing
@@ -96,7 +105,7 @@ struct HistoryView {
 
 /// Where a new tag's bytes come from and how it binds to Unreal.
 #[derive(Clone)]
-struct NewTagSpec {
+pub struct NewTagSpec {
     /// The shipped tag of the same group it was cloned from.
     from: String,
     /// Package path of the Unreal asset to bind to; `None` keeps the donor's.
@@ -191,13 +200,17 @@ impl Workbench {
             .collect()
     }
 
+    pub fn saved_ue_edits(&self) -> Vec<project::SavedUeEdit> {
+        self.ue_edits.values().flatten().cloned().collect()
+    }
+
     /// Mirror the edits to disk, when a project is open.
     ///
     /// The edit already happened in memory either way; a failed write is
     /// reported so the user knows the folder is not keeping up.
-    fn autosave(&self) -> Result<(), String> {
+    pub fn autosave(&self) -> Result<(), String> {
         match &self.project {
-            Some(p) => p.save_edits(&self.saved_edits()),
+            Some(p) => p.save_edits_and_ue(&self.saved_edits(), &self.saved_ue_edits()),
             None => Ok(()),
         }
     }
@@ -224,19 +237,20 @@ impl Workbench {
             p.write_texture_file(path, png)?;
             textures.push(project::SavedTexture { path: path.clone() });
         }
-        p.save_all(
+        p.save_all_with_ue(
             &self.saved_edits(),
             &scripts,
             &textures,
             &self.saved_new_tags(),
+            &self.saved_ue_edits(),
         )
     }
 }
 
 #[derive(Default)]
-struct AppState {
-    catalog: Mutex<Option<Catalog>>,
-    work: Mutex<Workbench>,
+pub struct AppState {
+    pub catalog: Mutex<Option<Catalog>>,
+    pub work: Mutex<Workbench>,
 }
 
 #[derive(Clone, Serialize)]
@@ -509,7 +523,7 @@ fn open_install(
     })
 }
 
-fn with_catalog<T>(
+pub fn with_catalog<T>(
     state: &State<'_, AppState>,
     f: impl FnOnce(&Catalog) -> Result<T, String>,
 ) -> Result<T, String> {
@@ -724,7 +738,7 @@ pub fn apply_pending(
 
 /// The tag as the user currently sees it: the shipped bytes with any pending
 /// edits applied.
-fn patched_bytes(c: &Catalog, index: usize, pending: &[PendingEdit]) -> Result<Vec<u8>, String> {
+pub fn patched_bytes(c: &Catalog, index: usize, pending: &[PendingEdit]) -> Result<Vec<u8>, String> {
     patched_with_script(c, index, pending, None)
 }
 
@@ -795,7 +809,7 @@ fn tag_key(state: &State<'_, AppState>, index: usize) -> Result<TagKey, String> 
 }
 
 /// The pending edits for a catalog tag, cloned out of the lock.
-fn pending_for(state: &State<'_, AppState>, key: &TagKey) -> Result<Vec<PendingEdit>, String> {
+pub fn pending_for(state: &State<'_, AppState>, key: &TagKey) -> Result<Vec<PendingEdit>, String> {
     let work = state.work.lock().map_err(|e| e.to_string())?;
     Ok(work.edits.get(key).cloned().unwrap_or_default())
 }
@@ -2080,7 +2094,7 @@ fn count(nodes: &[NodeView]) -> usize {
 /// Find a tag by group and reference path — an exact, indexed lookup; the
 /// path normalization it depends on lives with the index, at
 /// [`catalog::normalize_ref_path`].
-fn tag_by_ref(c: &Catalog, group: &str, path: &str) -> Option<usize> {
+pub fn tag_by_ref(c: &Catalog, group: &str, path: &str) -> Option<usize> {
     c.resolve_ref(group, path)
 }
 
@@ -2470,16 +2484,264 @@ struct MeshSection {
 }
 
 #[derive(Serialize)]
-struct MeshMaterial {
-    slot: String,
+pub struct MeshMaterial {
+    pub slot: String,
     /// Texture catalog index of the base colour, when the chain resolved.
-    texture: Option<usize>,
-    texture_path: Option<String>,
-    material_path: Option<String>,
+    pub texture: Option<usize>,
+    pub texture_path: Option<String>,
+    pub material_path: Option<String>,
     /// Flat base colour (linear RGBA) from the instance's vector parameters —
     /// what the material library's layered materials use instead of an albedo
     /// texture. The viewer's stand-in when `texture` is absent.
-    tint: Option<[f64; 4]>,
+    pub tint: Option<[f64; 4]>,
+    pub normal_texture: Option<usize>,
+    pub orm_texture: Option<usize>,
+    pub emissive_texture: Option<usize>,
+    pub opacity_texture: Option<usize>,
+    pub emissive_color: Option<[f64; 4]>,
+    pub roughness: Option<f32>,
+    pub metallic: Option<f32>,
+    pub two_sided: bool,
+    pub alpha_masked: bool,
+    pub alpha_cutoff: Option<f32>,
+    pub translucent: bool,
+    pub is_decal: bool,
+}
+
+/// Chase a material slot's import reference through up to 4 parent MaterialInstanceConstants
+/// to collect PBR texture maps (albedo, normal, ORM, emissive, opacity) and scalar/base overrides.
+pub fn resolve_mesh_material(
+    c: &Catalog,
+    usmap: &ue_asset::Usmap,
+    scripts: &ue_asset::zen::ScriptObjects,
+    package: &ue_asset::zen::Package,
+    slot: &str,
+    object: i32,
+) -> MeshMaterial {
+    let material_path = ue_asset::material::import_package_name(package, object);
+    let mut texture_path = None;
+    let mut normal_path = None;
+    let mut orm_path = None;
+    let mut emissive_path = None;
+    let mut opacity_path = None;
+    let mut tint = None;
+    let mut emissive_color = None;
+    let mut roughness = None;
+    let mut metallic = None;
+    let mut emissive_strength: Option<f32> = None;
+    let mut two_sided: Option<bool> = None;
+    let mut alpha_masked = false;
+    let mut alpha_cutoff: Option<f32> = None;
+
+    let mut blend_mode: Option<String> = None;
+    let mut material_domain_is_decal = false;
+    let mut query = material_path.clone();
+    for _ in 0..4 {
+        let Some(pkg_name) = query.take() else { break };
+        let Some(bytes) = c.read_package(&pkg_name) else { break };
+        let Ok(mi_package) = ue_asset::zen::Package::parse(&bytes) else { break };
+        if let Some(mi_export) = mi_package.exports.iter().position(|e| {
+            scripts.leaf(e.class) == Some("MaterialInstanceConstant")
+        }) {
+            let Ok(mi_bytes) = mi_package.export_data(&bytes, mi_export) else { break };
+            let mi_ctx = ue_asset::unversioned::Ctx {
+                usmap,
+                names: &mi_package.names,
+            };
+            let Ok(info) =
+                ue_asset::material::parse_material_instance(&mi_ctx, &mi_package, mi_bytes)
+            else {
+                break;
+            };
+            if tint.is_none() {
+                tint = ue_asset::material::base_color_tint(&info.colors);
+            }
+            if emissive_color.is_none() {
+                emissive_color = ue_asset::material::emissive_color(&info.colors);
+            }
+            if texture_path.is_none() {
+                if let Some(base) = ue_asset::material::base_color(&info.textures) {
+                    texture_path = Some(base.package.clone());
+                }
+            }
+            if normal_path.is_none() {
+                if let Some(nrm) = ue_asset::material::normal_map(&info.textures) {
+                    normal_path = Some(nrm.package.clone());
+                }
+            }
+            if orm_path.is_none() {
+                if let Some(orm) = ue_asset::material::orm_map(&info.textures) {
+                    orm_path = Some(orm.package.clone());
+                }
+            }
+            if emissive_path.is_none() {
+                if let Some(em) = ue_asset::material::emissive_map(&info.textures) {
+                    emissive_path = Some(em.package.clone());
+                }
+            }
+            if opacity_path.is_none() {
+                if let Some(op) = ue_asset::material::opacity_map(&info.textures) {
+                    opacity_path = Some(op.package.clone());
+                }
+            }
+            if roughness.is_none() {
+                roughness = ue_asset::material::scalar_value(
+                    &info.scalars,
+                    &["Roughness", "RoughnessMin", "RoughnessMultiplier"],
+                )
+                .map(|v| v as f32);
+            }
+            if metallic.is_none() {
+                metallic = ue_asset::material::scalar_value(
+                    &info.scalars,
+                    &["Metallic", "Metalness", "MetallicMultiplier"],
+                )
+                .map(|v| v as f32);
+            }
+            if emissive_strength.is_none() {
+                emissive_strength = ue_asset::material::scalar_value(
+                    &info.scalars,
+                    &["EmissiveIntensity", "EmissiveStrength", "EmissivePower", "EmissiveBrightness"],
+                )
+                .map(|v| v as f32);
+            }
+            if two_sided.is_none() {
+                two_sided = info.two_sided;
+            }
+            if !alpha_masked && info.blend_mode.as_deref().is_some_and(|b| b.contains("Masked")) {
+                alpha_masked = true;
+            }
+            if alpha_cutoff.is_none() {
+                alpha_cutoff = info.opacity_mask_clip;
+            }
+            if blend_mode.is_none() {
+                blend_mode = info.blend_mode;
+            }
+            query = info.parent;
+        } else if let Some(mat_export) = mi_package.exports.iter().position(|e| {
+            scripts.leaf(e.class) == Some("Material")
+        }) {
+            if let Ok(mat_bytes) = mi_package.export_data(&bytes, mat_export) {
+                let mat_ctx = ue_asset::unversioned::Ctx {
+                    usmap,
+                    names: &mi_package.names,
+                };
+                let mut w = ue_asset::unversioned::Walker::new(&mat_ctx, mat_bytes);
+                if let Ok(mprops) = w.read_object(
+                    "Material",
+                    ue_asset::unversioned::Keep::Names(&[
+                        "MaterialDomain",
+                        "BlendMode",
+                        "TwoSided",
+                        "OpacityMaskClipValue",
+                    ]),
+                ) {
+                    if let Some(dm) = mprops.get("MaterialDomain") {
+                        material_domain_is_decal |= match dm {
+                            ue_asset::unversioned::Value::Name(s)
+                            | ue_asset::unversioned::Value::Str(s) => s.contains("DeferredDecal"),
+                            ue_asset::unversioned::Value::Int(1) => true,
+                            _ => false,
+                        };
+                    }
+                    if two_sided.is_none() {
+                        if let Some(ue_asset::unversioned::Value::Bool(b)) = mprops.get("TwoSided") {
+                            two_sided = Some(*b);
+                        }
+                    }
+                    if blend_mode.is_none() {
+                        blend_mode = mprops.get("BlendMode").and_then(|v| match v {
+                            ue_asset::unversioned::Value::Name(s)
+                            | ue_asset::unversioned::Value::Str(s) => Some(s.clone()),
+                            ue_asset::unversioned::Value::Int(0) => Some("BLEND_Opaque".into()),
+                            ue_asset::unversioned::Value::Int(1) => Some("BLEND_Masked".into()),
+                            ue_asset::unversioned::Value::Int(2) => Some("BLEND_Translucent".into()),
+                            ue_asset::unversioned::Value::Int(3) => Some("BLEND_Additive".into()),
+                            ue_asset::unversioned::Value::Int(4) => Some("BLEND_Modulate".into()),
+                            _ => None,
+                        });
+                    }
+                    if !alpha_masked && blend_mode.as_deref().is_some_and(|b| b.contains("Masked")) {
+                        alpha_masked = true;
+                    }
+                    if alpha_cutoff.is_none() {
+                        if let Some(ue_asset::unversioned::Value::Float(x)) =
+                            mprops.get("OpacityMaskClipValue")
+                        {
+                            alpha_cutoff = Some(*x as f32);
+                        }
+                    }
+                }
+            }
+            break;
+        } else {
+            break;
+        }
+    }
+
+    if let Some(s) = emissive_strength {
+        if let Some(ec) = &mut emissive_color {
+            ec[0] *= s as f64;
+            ec[1] *= s as f64;
+            ec[2] *= s as f64;
+        } else if emissive_path.is_some() && s > 0.0 {
+            emissive_color = Some([s as f64, s as f64, s as f64, 1.0]);
+        }
+    }
+    // Suppress un-scaled neutral emissive color inherited from master templates when no emissive map or strength is active.
+    if emissive_path.is_none() && emissive_strength.is_none_or(|s| s <= 0.01) {
+        let is_chromatic = emissive_color.is_some_and(|c| {
+            let max_c = c[0].max(c[1]).max(c[2]);
+            let min_c = c[0].min(c[1]).min(c[2]);
+            (max_c - min_c) > 0.08 || max_c > 1.05
+        });
+        if !is_chromatic {
+            emissive_color = None;
+        }
+    }
+    let slot_l = slot.to_ascii_lowercase();
+    let mat_l = material_path.as_deref().unwrap_or("").to_ascii_lowercase();
+    let is_decal = material_domain_is_decal || slot_l.contains("decal") || mat_l.contains("decal");
+    let translucent = !alpha_masked
+        && (blend_mode.as_deref().is_some_and(|b| b.contains("Translucent"))
+            || slot_l.contains("glass")
+            || mat_l.contains("glass")
+            || mat_l.contains("transluc"));
+    if translucent && texture_path.is_none() {
+        tint = Some([0.06, 0.10, 0.14, 0.36]);
+        if roughness.is_none() {
+            roughness = Some(0.06);
+        }
+        if metallic.is_none() {
+            metallic = Some(0.15);
+        }
+    }
+
+    let texture = texture_path.as_deref().and_then(|p| c.texture_by_package(p));
+    let normal_texture = normal_path.as_deref().and_then(|p| c.texture_by_package(p));
+    let orm_texture = orm_path.as_deref().and_then(|p| c.texture_by_package(p));
+    let emissive_texture = emissive_path.as_deref().and_then(|p| c.texture_by_package(p));
+    let opacity_texture = opacity_path.as_deref().and_then(|p| c.texture_by_package(p));
+
+    MeshMaterial {
+        slot: slot.to_string(),
+        texture,
+        texture_path,
+        material_path,
+        tint,
+        normal_texture,
+        orm_texture,
+        emissive_texture,
+        opacity_texture,
+        emissive_color,
+        roughness,
+        metallic,
+        two_sided: two_sided.unwrap_or(false),
+        alpha_masked,
+        alpha_cutoff,
+        translucent,
+        is_decal,
+    }
 }
 
 #[derive(Serialize)]
@@ -2541,48 +2803,7 @@ fn read_mesh(index: usize, state: State<'_, AppState>) -> Result<tauri::ipc::Res
         let materials: Vec<MeshMaterial> = mesh
             .materials
             .iter()
-            .map(|(slot, object)| {
-                let material_path = ue_asset::material::import_package_name(&package, *object);
-                let mut texture_path = None;
-                let mut tint = None;
-                let mut query = material_path.clone();
-                for _ in 0..4 {
-                    let Some(pkg_name) = query.take() else { break };
-                    let Some(bytes) = c.read_package(&pkg_name) else { break };
-                    let Ok(mi_package) = ue_asset::zen::Package::parse(&bytes) else { break };
-                    let Some(mi_export) = mi_package.exports.iter().position(|e| {
-                        scripts.leaf(e.class) == Some("MaterialInstanceConstant")
-                    }) else {
-                        break;
-                    };
-                    let Ok(mi_bytes) = mi_package.export_data(&bytes, mi_export) else { break };
-                    let mi_ctx = ue_asset::unversioned::Ctx {
-                        usmap,
-                        names: &mi_package.names,
-                    };
-                    let Ok(info) =
-                        ue_asset::material::parse_material_instance(&mi_ctx, &mi_package, mi_bytes)
-                    else {
-                        break;
-                    };
-                    if tint.is_none() {
-                        tint = ue_asset::material::base_color_tint(&info.colors);
-                    }
-                    if let Some(base) = ue_asset::material::base_color(&info.textures) {
-                        texture_path = Some(base.package.clone());
-                        break;
-                    }
-                    query = info.parent;
-                }
-                let texture = texture_path.as_deref().and_then(|p| c.texture_by_package(p));
-                MeshMaterial {
-                    slot: slot.clone(),
-                    texture,
-                    texture_path,
-                    material_path,
-                    tint,
-                }
-            })
+            .map(|(slot, object)| resolve_mesh_material(c, usmap, scripts, &package, slot, *object))
             .collect();
 
         // The Nanite mesh at full detail when its pages decoded, else the
@@ -2809,7 +3030,7 @@ fn rotator_to_quat(r: [f64; 3]) -> [f64; 4] {
 }
 
 /// Object groups whose tags bind an actor Blueprint worth chasing.
-const OBJECT_GROUPS: &[&str] = &[
+pub const OBJECT_GROUPS: &[&str] = &[
     "biped",
     "vehicle",
     "weapon",
@@ -2837,6 +3058,78 @@ fn vec3_of(v: Option<&ue_asset::unversioned::Value>, default: f64) -> [f64; 3] {
     }
 }
 
+fn skeletal_world_bones(
+    c: &Catalog,
+    mesh_idx: usize,
+) -> Option<(Vec<ue_asset::mesh::Bone>, Vec<([f64; 3], [f64; 4])>)> {
+    let usmap = usmap().ok()?;
+    let scripts = c.script_objects()?;
+    let data = c.read_mesh_uasset(mesh_idx).ok()?;
+    let ubulk = c.read_mesh_ubulk(mesh_idx).ok()?;
+    let package = ue_asset::zen::Package::parse(&data).ok()?;
+    let export = package
+        .exports
+        .iter()
+        .position(|e| scripts.leaf(e.class) == Some("SkeletalMesh"))?;
+    let bytes = package.export_data(&data, export).ok()?;
+    let ctx = ue_asset::unversioned::Ctx {
+        usmap,
+        names: &package.names,
+    };
+    let sk = ue_asset::mesh::parse_skeletal_mesh(&ctx, bytes, ubulk.as_deref()).ok()?;
+
+    let mut world: Vec<([f64; 3], [f64; 4])> = Vec::with_capacity(sk.bones.len());
+    for (i, b) in sk.bones.iter().enumerate() {
+        let t = [
+            b.translation[0] as f64,
+            b.translation[1] as f64,
+            b.translation[2] as f64,
+        ];
+        let q = [
+            b.rotation[0] as f64,
+            b.rotation[1] as f64,
+            b.rotation[2] as f64,
+            b.rotation[3] as f64,
+        ];
+        let w = match b.parent {
+            p if p >= 0 && (p as usize) < i => {
+                let (pt, pq) = world[p as usize];
+                let rt = quat_rotate(pq, t);
+                ([pt[0] + rt[0], pt[1] + rt[1], pt[2] + rt[2]], quat_mul(pq, q))
+            }
+            _ => (t, q),
+        };
+        world.push(w);
+    }
+    Some((sk.bones, world))
+}
+
+fn skeletal_bone_pose(
+    c: &Catalog,
+    mesh_idx: usize,
+    socket: Option<&str>,
+) -> Option<([f64; 3], [f64; 4])> {
+    let (bones, world) = skeletal_world_bones(c, mesh_idx)?;
+    if let Some(sname) = socket {
+        if let Some(bi) = bones.iter().position(|b| b.name.eq_ignore_ascii_case(sname)) {
+            return world.get(bi).copied();
+        }
+        let stok = rig_tokens(sname);
+        if !stok.is_empty() {
+            if let Some(bi) = bones.iter().position(|b| {
+                let btok = rig_tokens(&b.name);
+                stok.iter().all(|t| btok.contains(t))
+            }) {
+                return world.get(bi).copied();
+            }
+        }
+    }
+    bones
+        .iter()
+        .position(|b| b.name == "Body" || b.name == "Chassis")
+        .and_then(|bi| world.get(bi).copied())
+}
+
 /// The render meshes reachable from one object tag: its imported `BP_*` actor
 /// packages, each mesh component template's mesh reference resolved through
 /// the import map (or a soft object path), hidden components skipped.
@@ -2859,9 +3152,21 @@ pub fn render_mesh_refs(c: &Catalog, tag_index: usize) -> Vec<RenderMeshRef> {
         let Ok(package) = ue_asset::zen::Package::parse(&bytes) else {
             continue;
         };
+        struct BpComp {
+            export: usize,
+            mesh: Option<usize>,
+            skeletal: bool,
+            label: String,
+            location: [f64; 3],
+            rotation: [f64; 3],
+            scale: [f64; 3],
+            attach_parent: Option<usize>,
+            attach_socket: Option<String>,
+        }
+        let mut bp_comps: Vec<BpComp> = Vec::new();
         for (ei, export) in package.exports.iter().enumerate() {
             let class = scripts.leaf(export.class);
-            if !matches!(class, Some("SkeletalMeshComponent" | "StaticMeshComponent")) {
+            if !matches!(class, Some("SkeletalMeshComponent" | "StaticMeshComponent" | "SceneComponent")) {
                 continue;
             }
             let Ok(data) = package.export_data(&bytes, ei) else { continue };
@@ -2880,6 +3185,8 @@ pub fn render_mesh_refs(c: &Catalog, tag_index: usize) -> Vec<RenderMeshRef> {
                     "RelativeLocation",
                     "RelativeRotation",
                     "RelativeScale3D",
+                    "AttachParent",
+                    "AttachSocketName",
                     "bHiddenInGame",
                     "bRenderInMainPass",
                 ]),
@@ -2895,6 +3202,16 @@ pub fn render_mesh_refs(c: &Catalog, tag_index: usize) -> Vec<RenderMeshRef> {
             if hidden("bHiddenInGame", true) || hidden("bRenderInMainPass", false) {
                 continue;
             }
+            let attach_parent = props
+                .get("AttachParent")
+                .and_then(|v| v.as_object())
+                .and_then(|o| if o > 0 { Some((o - 1) as usize) } else { None });
+            let attach_socket = props
+                .get("AttachSocketName")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty() && *s != "None")
+                .map(|s| s.to_string());
+
             let mesh_package = ["SkinnedAsset", "SkeletalMesh", "SkeletalMeshAsset", "StaticMesh"]
                 .iter()
                 .find_map(|key| {
@@ -2906,25 +3223,154 @@ pub fn render_mesh_refs(c: &Catalog, tag_index: usize) -> Vec<RenderMeshRef> {
                     let s = v.as_str()?;
                     Some(s.split('.').next().unwrap_or(s).to_string())
                 });
-            let Some(mesh_package) = mesh_package else { continue };
-            let Some(mesh) = c.mesh_by_package(&mesh_package) else {
-                continue;
-            };
-            if out.iter().any(|r| r.mesh == mesh) {
-                continue;
-            }
-            out.push(RenderMeshRef {
+            let mesh = mesh_package.as_deref().and_then(|mp| c.mesh_by_package(mp));
+            let label = mesh_package
+                .as_deref()
+                .map(|mp| mp.rsplit('/').next().unwrap_or(mp).to_string())
+                .unwrap_or_default();
+            bp_comps.push(BpComp {
+                export: ei,
                 mesh,
-                skeletal: c.meshes[mesh].skeletal,
-                label: mesh_package
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&mesh_package)
-                    .to_string(),
+                skeletal: mesh.is_some_and(|m| c.meshes[m].skeletal),
+                label,
                 location: vec3_of(props.get("RelativeLocation"), 0.0),
                 rotation: vec3_of(props.get("RelativeRotation"), 0.0),
                 scale: vec3_of(props.get("RelativeScale3D"), 1.0),
-                quat: None,
+                attach_parent,
+                attach_socket,
+            });
+        }
+
+        // Wire SCS_Node child relationships (ComponentTemplate, ChildNodes, AttachToName) onto component exports.
+        struct ScsInfo {
+            template: usize,
+            attach_to: Option<String>,
+            children: Vec<usize>,
+        }
+        let mut scs_nodes: std::collections::HashMap<usize, ScsInfo> = Default::default();
+        for (ei, export) in package.exports.iter().enumerate() {
+            if scripts.leaf(export.class) != Some("SCS_Node") {
+                continue;
+            }
+            let Ok(data) = package.export_data(&bytes, ei) else { continue };
+            let ctx = ue_asset::unversioned::Ctx {
+                usmap,
+                names: &package.names,
+            };
+            let mut w = ue_asset::unversioned::Walker::new(&ctx, data);
+            let Ok(props) = w.read_object(
+                "SCS_Node",
+                ue_asset::unversioned::Keep::Names(&[
+                    "ComponentTemplate",
+                    "ChildNodes",
+                    "AttachToName",
+                ]),
+            ) else {
+                continue;
+            };
+            let Some(template) = props
+                .get("ComponentTemplate")
+                .and_then(|v| v.as_object())
+                .and_then(|o| if o > 0 { Some((o - 1) as usize) } else { None })
+            else {
+                continue;
+            };
+            let attach_to = props
+                .get("AttachToName")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty() && *s != "None")
+                .map(|s| s.to_string());
+            let mut children = Vec::new();
+            if let Some(ue_asset::unversioned::Value::Array(items)) = props.get("ChildNodes") {
+                for item in items {
+                    if let Some(o) = item.as_object() {
+                        if o > 0 {
+                            children.push((o - 1) as usize);
+                        }
+                    }
+                }
+            }
+            scs_nodes.insert(
+                ei,
+                ScsInfo {
+                    template,
+                    attach_to,
+                    children,
+                },
+            );
+        }
+        for node in scs_nodes.values() {
+            for &child_ei in &node.children {
+                if let Some(child_node) = scs_nodes.get(&child_ei) {
+                    if let Some(ccomp) = bp_comps
+                        .iter_mut()
+                        .find(|c| c.export == child_node.template)
+                    {
+                        if ccomp.attach_parent.is_none() {
+                            ccomp.attach_parent = Some(node.template);
+                        }
+                        if ccomp.attach_socket.is_none() {
+                            ccomp.attach_socket = child_node.attach_to.clone();
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compose AttachParent chain (and skeletal bone/socket attachment when attached to a skeletal component).
+        for ci in 0..bp_comps.len() {
+            let Some(mesh) = bp_comps[ci].mesh else { continue };
+            if out.iter().any(|r| r.mesh == mesh) {
+                continue;
+            }
+            let mut acc_t = bp_comps[ci].location;
+            let mut acc_q = rotator_to_quat(bp_comps[ci].rotation);
+            let acc_s = bp_comps[ci].scale;
+            let mut cur_parent = bp_comps[ci].attach_parent;
+            let mut cur_socket = bp_comps[ci].attach_socket.clone();
+            for _ in 0..8 {
+                let Some(pe) = cur_parent else { break };
+                let Some(pcomp) = bp_comps.iter().find(|c| c.export == pe) else { break };
+                // Apply parent bone transform if attached to a skeletal socket/bone or Body root when socketed.
+                if let (Some(pmesh), true) = (pcomp.mesh, pcomp.skeletal) {
+                    if cur_socket.is_some() {
+                        if let Some((bt, bq)) = skeletal_bone_pose(c, pmesh, cur_socket.as_deref()) {
+                            let bt_scaled = [
+                                bt[0] * pcomp.scale[0],
+                                bt[1] * pcomp.scale[1],
+                                bt[2] * pcomp.scale[2],
+                            ];
+                            let rot_t = quat_rotate(bq, acc_t);
+                            acc_t = [bt_scaled[0] + rot_t[0], bt_scaled[1] + rot_t[1], bt_scaled[2] + rot_t[2]];
+                            acc_q = quat_mul(bq, acc_q);
+                        }
+                    }
+                }
+                let p_q = rotator_to_quat(pcomp.rotation);
+                let scaled = [
+                    acc_t[0] * pcomp.scale[0],
+                    acc_t[1] * pcomp.scale[1],
+                    acc_t[2] * pcomp.scale[2],
+                ];
+                let rt = quat_rotate(p_q, scaled);
+                acc_t = [
+                    pcomp.location[0] + rt[0],
+                    pcomp.location[1] + rt[1],
+                    pcomp.location[2] + rt[2],
+                ];
+                acc_q = quat_mul(p_q, acc_q);
+                cur_parent = pcomp.attach_parent;
+                cur_socket = pcomp.attach_socket.clone();
+            }
+            let has_attachment = bp_comps[ci].attach_parent.is_some();
+            out.push(RenderMeshRef {
+                mesh,
+                skeletal: bp_comps[ci].skeletal,
+                label: bp_comps[ci].label.clone(),
+                location: acc_t,
+                rotation: bp_comps[ci].rotation,
+                scale: acc_s,
+                quat: if has_attachment { Some(acc_q) } else { None },
                 fallback: false,
             });
         }
@@ -3039,68 +3485,16 @@ fn rig_static_refs(c: &Catalog, sk_ref: &RenderMeshRef) -> Vec<RenderMeshRef> {
     }
 
     // The SK's reference skeleton, posed to rest in component space.
-    let Ok(usmap) = usmap() else { return Vec::new() };
-    let Some(scripts) = c.script_objects() else {
-        return Vec::new();
-    };
-    let Ok(data) = c.read_mesh_uasset(sk_ref.mesh) else {
-        return Vec::new();
-    };
-    let Ok(ubulk) = c.read_mesh_ubulk(sk_ref.mesh) else {
-        return Vec::new();
-    };
-    let Ok(package) = ue_asset::zen::Package::parse(&data) else {
-        return Vec::new();
-    };
-    let Some(export) = package
-        .exports
-        .iter()
-        .position(|e| scripts.leaf(e.class) == Some("SkeletalMesh"))
-    else {
-        return Vec::new();
-    };
-    let Ok(bytes) = package.export_data(&data, export) else {
-        return Vec::new();
-    };
-    let ctx = ue_asset::unversioned::Ctx {
-        usmap,
-        names: &package.names,
-    };
-    let Ok(sk) = ue_asset::mesh::parse_skeletal_mesh(&ctx, bytes, ubulk.as_deref()) else {
+    let Some((sk_bones, world)) = skeletal_world_bones(c, sk_ref.mesh) else {
         return Vec::new();
     };
 
-    let mut world: Vec<([f64; 3], [f64; 4])> = Vec::new();
-    for (i, b) in sk.bones.iter().enumerate() {
-        let t = [
-            b.translation[0] as f64,
-            b.translation[1] as f64,
-            b.translation[2] as f64,
-        ];
-        let q = [
-            b.rotation[0] as f64,
-            b.rotation[1] as f64,
-            b.rotation[2] as f64,
-            b.rotation[3] as f64,
-        ];
-        let w = match b.parent {
-            p if p >= 0 && (p as usize) < i => {
-                let (pt, pq) = world[p as usize];
-                let rt = quat_rotate(pq, t);
-                ([pt[0] + rt[0], pt[1] + rt[1], pt[2] + rt[2]], quat_mul(pq, q))
-            }
-            _ => (t, q),
-        };
-        world.push(w);
-    }
-
-    let bone_sets: Vec<Vec<String>> = sk.bones.iter().map(|b| rig_tokens(&b.name)).collect();
+    let bone_sets: Vec<Vec<String>> = sk_bones.iter().map(|b| rig_tokens(&b.name)).collect();
     let bone_keys: Vec<String> = bone_sets.iter().map(|t| t.concat()).collect();
-    let body = sk
-        .bones
+    let body = sk_bones
         .iter()
         .position(|b| b.name == "Body")
-        .or_else(|| sk.bones.iter().position(|b| b.name == "Chassis"));
+        .or_else(|| sk_bones.iter().position(|b| b.name == "Chassis"));
 
     // The owning component's transform, to compose the pieces into.
     let comp_q = rotator_to_quat(sk_ref.rotation);
@@ -3214,22 +3608,83 @@ fn meshsync_fallback(c: &Catalog, tag_index: usize) -> Vec<usize> {
 /// An object tag chases its own Blueprint. A `model`, `collision_model` or
 /// `skeleton_model` tag finds the object tag that names it — by convention
 /// they share the same path.
+pub fn resolve_object_render_refs(c: &Catalog, index: usize) -> Vec<RenderMeshRef> {
+    let Some(entry) = c.entry(index) else {
+        return Vec::new();
+    };
+    if OBJECT_GROUPS.contains(&entry.group.as_str()) {
+        return render_mesh_refs(c, index);
+    }
+    if !matches!(entry.group.as_str(), "model" | "collision_model" | "skeleton_model") {
+        return Vec::new();
+    }
+    let short = entry.short.clone();
+    let object = c.tags.iter().position(|t| {
+        OBJECT_GROUPS.contains(&t.group.as_str()) && t.short.eq_ignore_ascii_case(&short)
+    });
+    object.map(|oi| render_mesh_refs(c, oi)).unwrap_or_default()
+}
+
 #[tauri::command]
 fn object_render_model(index: usize, state: State<'_, AppState>) -> Result<Vec<RenderMeshRef>, String> {
-    with_catalog(&state, |c| {
-        let entry = c.entry(index).ok_or("tag index out of range")?;
-        if OBJECT_GROUPS.contains(&entry.group.as_str()) {
-            return Ok(render_mesh_refs(c, index));
+    with_catalog(&state, |c| Ok(resolve_object_render_refs(c, index)))
+}
+
+pub fn load_model_geometry(
+    c: &Catalog,
+    index: usize,
+    read: impl Fn(usize) -> Result<Vec<u8>, String>,
+) -> Result<geometry::ModelGeometry, String> {
+    let entry = c.entry(index).ok_or("tag index out of range")?;
+    let short = entry.short.clone();
+    let (coll, skel) = match entry.group.as_str() {
+        "model" => {
+            let file = read(index)?;
+            let mut coll = None;
+            let mut skel = None;
+            for r in geometry::model_refs(&file)? {
+                let found = tag_by_ref(c, r.group, &r.path);
+                match r.group {
+                    "collision_model" => coll = found,
+                    _ => skel = found,
+                }
+            }
+            (coll, skel)
         }
-        if !matches!(entry.group.as_str(), "model" | "collision_model" | "skeleton_model") {
-            return Ok(Vec::new());
+        "collision_model" => (Some(index), tag_by_ref(c, "skeleton_model", &short)),
+        "skeleton_model" => (tag_by_ref(c, "collision_model", &short), Some(index)),
+        "model_animation_graph" => (
+            tag_by_ref(c, "collision_model", &short),
+            tag_by_ref(c, "skeleton_model", &short),
+        ),
+        other if OBJECT_GROUPS.contains(&other) => {
+            let obj_file = read(index)?;
+            let hlmt_path = geometry::object_model_ref(&obj_file)
+                .ok_or_else(|| format!("{short}: object has no model reference"))?;
+            let hlmt_idx = tag_by_ref(c, "model", &hlmt_path)
+                .ok_or_else(|| format!("{hlmt_path}: model tag not found"))?;
+            return load_model_geometry(c, hlmt_idx, read);
         }
-        let short = entry.short.clone();
-        let object = c.tags.iter().position(|t| {
-            OBJECT_GROUPS.contains(&t.group.as_str()) && t.short.eq_ignore_ascii_case(&short)
-        });
-        Ok(object.map(|oi| render_mesh_refs(c, oi)).unwrap_or_default())
-    })
+        other => return Err(format!("a {other} tag has no viewable geometry")),
+    };
+    if coll.is_none() && skel.is_none() {
+        return Err("no collision_model or skeleton_model reachable from this tag".into());
+    }
+
+    let mut geo = geometry::ModelGeometry::default();
+    if let Some(ci) = coll {
+        let file = read(ci)?;
+        geo.meshes = geometry::collision_meshes(&file)?;
+        geo.collision = c.entry(ci).map(|e| e.short.clone());
+    }
+    if let Some(si) = skel {
+        let file = read(si)?;
+        let (nodes, marker_groups) = geometry::skeleton(&file)?;
+        geo.nodes = nodes;
+        geo.marker_groups = marker_groups;
+        geo.skeleton = c.entry(si).map(|e| e.short.clone());
+    }
+    Ok(geo)
 }
 
 /// Geometry for the model viewer: collision meshes plus the skeleton that
@@ -3244,53 +3699,12 @@ fn read_model_geometry(
     state: State<'_, AppState>,
 ) -> Result<geometry::ModelGeometry, String> {
     with_catalog(&state, |c| {
-        // Each tag is read as the user currently sees it: with its own
-        // pending edits applied.
-        let read = |i: usize| -> Result<Vec<u8>, String> {
+        load_model_geometry(c, index, |i| {
             let e = c.entry(i).ok_or("tag index out of range")?;
             let key = (e.group.clone(), e.short.clone());
             let pending = pending_for(&state, &key)?;
             patched_bytes(c, i, &pending)
-        };
-
-        let entry = c.entry(index).ok_or("tag index out of range")?;
-        let short = entry.short.clone();
-        let (coll, skel) = match entry.group.as_str() {
-            "model" => {
-                let file = read(index)?;
-                let mut coll = None;
-                let mut skel = None;
-                for r in geometry::model_refs(&file)? {
-                    let found = tag_by_ref(c, r.group, &r.path);
-                    match r.group {
-                        "collision_model" => coll = found,
-                        _ => skel = found,
-                    }
-                }
-                (coll, skel)
-            }
-            "collision_model" => (Some(index), tag_by_ref(c, "skeleton_model", &short)),
-            "skeleton_model" => (tag_by_ref(c, "collision_model", &short), Some(index)),
-            other => return Err(format!("a {other} tag has no viewable geometry")),
-        };
-        if coll.is_none() && skel.is_none() {
-            return Err("no collision_model or skeleton_model reachable from this tag".into());
-        }
-
-        let mut geo = geometry::ModelGeometry::default();
-        if let Some(ci) = coll {
-            let file = read(ci)?;
-            geo.meshes = geometry::collision_meshes(&file)?;
-            geo.collision = c.entry(ci).map(|e| e.short.clone());
-        }
-        if let Some(si) = skel {
-            let file = read(si)?;
-            let (nodes, marker_groups) = geometry::skeleton(&file)?;
-            geo.nodes = nodes;
-            geo.marker_groups = marker_groups;
-            geo.skeleton = c.entry(si).map(|e| e.short.clone());
-        }
-        Ok(geo)
+        })
     })
 }
 
@@ -3426,7 +3840,7 @@ fn list_textures(query: String, state: State<'_, AppState>) -> Result<Vec<Textur
 
 /// Decode a texture and return it as PNG. Large textures are served at the
 /// first mip at or below `max_dim` to keep the IPC payload sane.
-fn decode_texture(
+pub fn decode_texture(
     c: &Catalog,
     index: usize,
     max_dim: u32,
@@ -3444,7 +3858,10 @@ fn decode_texture(
         }
         mip += 1;
     }
-    let img = textures::assemble_mip(&tex, &ubulk, mip)?;
+    let img = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        textures::assemble_mip(&tex, &ubulk, mip)
+    }))
+    .map_err(|_| format!("texture decode panicked for index {index}"))??;
     Ok((tex, img))
 }
 
@@ -3472,6 +3889,37 @@ fn read_scripts(index: usize, state: State<'_, AppState>) -> Result<scripts::Scr
         let layout = tag.layout().map_err(|e| e.to_string())?;
         let block = tag.read_data(&layout).map_err(|e| e.to_string())?;
         scripts::view(path, &layout, &block, &file, script.is_some())
+    })
+}
+
+/// Engine scripting vocabulary (functions, return types, parameter types, value
+/// types) for the interactive HSC editor.
+#[tauri::command]
+fn script_vocabulary() -> Result<scripts::ScriptVocabulary, String> {
+    scripts::vocabulary()
+}
+
+/// Inspect the compiled HSC expression datum array of a scenario tag.
+#[tauri::command]
+fn script_datums(
+    index: usize,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<scripts::DatumNode>, String> {
+    let key = tag_key(&state, index)?;
+    let pending = pending_for(&state, &key)?;
+    let script = script_for(&state, &key)?;
+    with_catalog(&state, |c| {
+        let file = patched_with_script(c, index, &pending, script.as_deref())?;
+        let entry = c.entry(index).ok_or("tag index out of range")?;
+        if entry.group != "scenario" {
+            return Err(format!("{} tags carry no script", entry.group));
+        }
+        let tag = blam_tag::TagFile::parse(&file, Some(file.len()))
+            .map_err(|e| e.to_string())?;
+        let layout = tag.layout().map_err(|e| e.to_string())?;
+        let block = tag.read_data(&layout).map_err(|e| e.to_string())?;
+        scripts::inspect_datums(&layout, &block, &file, limit.unwrap_or(2000))
     })
 }
 
@@ -3707,13 +4155,20 @@ async fn referencing_tags(
 #[derive(Serialize)]
 struct FieldDiffView {
     path: String,
+    patch_path: String,
     a: Option<String>,
     b: Option<String>,
+    a_edit: Option<String>,
+    b_edit: Option<String>,
+    numeric: bool,
 }
 
 /// Two tags compared field by field.
 #[derive(Serialize)]
 struct DiffView {
+    group: Option<String>,
+    a_index: Option<usize>,
+    b_index: Option<usize>,
     a: String,
     b: String,
     /// Fields both sides decode to, with values.
@@ -3724,25 +4179,160 @@ struct DiffView {
     error: Option<String>,
 }
 
+/// Format a decoded scalar into a canonical string accepted by `set_field` /
+/// `blam_tag::value::parse`.
+pub fn scalar_edit_string(scalar: &blam_tag::Scalar) -> Option<String> {
+    use blam_tag::Scalar;
+    match scalar {
+        Scalar::Int(v) => Some(v.to_string()),
+        Scalar::Real(_) | Scalar::Reals(_) | Scalar::Ints(_) | Scalar::Color(_) => {
+            Some(scalar.display())
+        }
+        Scalar::Enum { raw, .. } => Some(raw.to_string()),
+        Scalar::Flags { raw, .. } => Some(format!("0x{raw:x}")),
+        Scalar::BlockIndex(i) => Some(if *i < 0 { "none".into() } else { i.to_string() }),
+        Scalar::Text(s) => Some(s.clone()),
+        Scalar::Reference { group, path } => {
+            if path.is_empty() && group.is_empty() {
+                Some("none".into())
+            } else {
+                Some(format!("{group}:{path}"))
+            }
+        }
+        Scalar::FourCc(_) | Scalar::Raw(_) | Scalar::Empty => None,
+    }
+}
+
+/// Walk a decoded tag tree and emit `(slash_path, dot_patch_path, type_name,
+/// display_value, edit_value, is_numeric, is_ref)` for every leaf field.
+#[derive(Debug, Clone)]
+pub struct FlatFieldEntry {
+    pub slash_path: String,
+    pub patch_path: String,
+    pub type_name: String,
+    pub display: String,
+    pub edit_value: Option<String>,
+    pub numeric: bool,
+    pub ref_target: Option<(String, String)>,
+}
+
+pub fn flatten_tag_fields(bytes: &[u8], chunk_len: usize, max_elements: usize) -> Option<Vec<FlatFieldEntry>> {
+    use blam_tag::view::{Kind, Node};
+    let tag = blam_tag::TagFile::parse(bytes, Some(chunk_len)).ok()?;
+    let layout = tag.layout().ok()?;
+    let block = tag.read_data(&layout).ok()?;
+    let nodes = blam_tag::view::root_capped(&layout, &block, max_elements);
+    let mut out = Vec::new();
+    fn walk(node: &Node, slash: &str, dot: &str, out: &mut Vec<FlatFieldEntry>) {
+        let s_path = if slash.is_empty() {
+            node.name.clone()
+        } else if node.kind == Kind::Element {
+            format!("{slash}{}", node.name)
+        } else {
+            format!("{slash}/{}", node.name)
+        };
+        let d_path = if dot.is_empty() {
+            node.name.clone()
+        } else if node.kind == Kind::Element {
+            format!("{dot}{}", node.name)
+        } else {
+            format!("{dot}.{}", node.name)
+        };
+        match node.kind {
+            Kind::Field => {
+                let shown = node.value.display();
+                if shown.is_empty() {
+                    return;
+                }
+                let numeric = matches!(
+                    node.value,
+                    blam_tag::Scalar::Int(_) | blam_tag::Scalar::Real(_)
+                );
+                let ref_target = match &node.value {
+                    blam_tag::Scalar::Reference { group, path } if !path.is_empty() => {
+                        Some((group.clone(), path.clone()))
+                    }
+                    _ => None,
+                };
+                out.push(FlatFieldEntry {
+                    slash_path: s_path,
+                    patch_path: d_path,
+                    type_name: node.type_name.clone(),
+                    display: shown,
+                    edit_value: scalar_edit_string(&node.value),
+                    numeric,
+                    ref_target,
+                });
+            }
+            Kind::Block | Kind::Array | Kind::Struct | Kind::Element => {
+                for child in &node.children {
+                    walk(child, &s_path, &d_path, out);
+                }
+            }
+        }
+    }
+    for n in &nodes {
+        walk(n, "", "", &mut out);
+    }
+    Some(out)
+}
+
 /// Elements per block the diff materialises. Past this a block is compared
 /// by count alone, which the view says.
 const DIFF_ELEMENTS: usize = 64;
 
-fn diff_of(a_label: String, a_bytes: &[u8], b_label: String, b_bytes: &[u8]) -> DiffView {
+fn diff_of(
+    group: Option<String>,
+    a_index: Option<usize>,
+    b_index: Option<usize>,
+    a_label: String,
+    a_bytes: &[u8],
+    b_label: String,
+    b_bytes: &[u8],
+) -> DiffView {
     let fa = blam_tag::diff::flatten(a_bytes, a_bytes.len(), DIFF_ELEMENTS);
     let fb = blam_tag::diff::flatten(b_bytes, b_bytes.len(), DIFF_ELEMENTS);
+    let ea: std::collections::HashMap<String, FlatFieldEntry> =
+        flatten_tag_fields(a_bytes, a_bytes.len(), DIFF_ELEMENTS)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.slash_path.clone(), e))
+            .collect();
+    let eb: std::collections::HashMap<String, FlatFieldEntry> =
+        flatten_tag_fields(b_bytes, b_bytes.len(), DIFF_ELEMENTS)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.slash_path.clone(), e))
+            .collect();
     match (fa, fb) {
         (Some(fa), Some(fb)) => {
             let fields: Vec<FieldDiffView> = blam_tag::diff::diff_maps(&fa, &fb)
                 .into_iter()
-                .map(|d| FieldDiffView {
-                    path: d.path,
-                    a: d.before,
-                    b: d.after,
+                .map(|d| {
+                    let meta_a = ea.get(&d.path);
+                    let meta_b = eb.get(&d.path);
+                    let patch_path = meta_a
+                        .or(meta_b)
+                        .map(|m| m.patch_path.clone())
+                        .unwrap_or_else(|| d.path.replace('/', "."));
+                    let numeric = meta_a.is_some_and(|m| m.numeric)
+                        || meta_b.is_some_and(|m| m.numeric);
+                    FieldDiffView {
+                        path: d.path,
+                        patch_path,
+                        a: d.before,
+                        b: d.after,
+                        a_edit: meta_a.and_then(|m| m.edit_value.clone()),
+                        b_edit: meta_b.and_then(|m| m.edit_value.clone()),
+                        numeric,
+                    }
                 })
                 .collect();
             let same = fa.iter().filter(|(k, v)| fb.get(*k) == Some(v)).count();
             DiffView {
+                group,
+                a_index,
+                b_index,
                 a: a_label,
                 b: b_label,
                 fields,
@@ -3751,6 +4341,9 @@ fn diff_of(a_label: String, a_bytes: &[u8], b_label: String, b_bytes: &[u8]) -> 
             }
         }
         (fa, fb) => DiffView {
+            group,
+            a_index,
+            b_index,
             a: a_label,
             b: b_label,
             fields: Vec::new(),
@@ -3782,6 +4375,9 @@ fn diff_tags(a: usize, b: usize, state: State<'_, AppState>) -> Result<DiffView,
         let bytes_a = patched_bytes(c, a, &pending_a)?;
         let bytes_b = patched_bytes(c, b, &pending_b)?;
         Ok(diff_of(
+            Some(key_a.0.clone()),
+            Some(a),
+            Some(b),
             format!("{}.{}", key_a.1, key_a.0),
             &bytes_a,
             format!("{}.{}", key_b.1, key_b.0),
@@ -3801,12 +4397,153 @@ fn diff_edits(index: usize, state: State<'_, AppState>) -> Result<DiffView, Stri
         let shipped = c.read_tag(index)?;
         let edited = patched_with_script(c, index, &pending, script.as_deref())?;
         Ok(diff_of(
+            Some(key.0.clone()),
+            None,
+            Some(index),
             "as shipped".into(),
             &shipped,
             "with this mod's edits".into(),
             &edited,
         ))
     })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchFieldHit {
+    pub tag_index: usize,
+    pub tag_path: String,
+    pub group: String,
+    pub field_path: String,
+    pub value: String,
+    pub edit_value: Option<String>,
+    pub field_kind: String,
+    pub numeric: bool,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct BatchFieldEdit {
+    pub tag_index: usize,
+    pub field_path: String,
+    pub new_value: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchEditFailure {
+    pub tag_index: usize,
+    pub field_path: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchEditReport {
+    pub applied: usize,
+    pub failed: Vec<BatchEditFailure>,
+}
+
+/// Search decoded fields across a tag group (or `*` for every group) using
+/// case-insensitive substring matching on field patch path and optional value.
+pub fn batch_search_in_catalog(
+    c: &Catalog,
+    edits: &BTreeMap<TagKey, Vec<PendingEdit>>,
+    group: &str,
+    field_pattern: &str,
+    value_filter: Option<&str>,
+    limit: usize,
+) -> Vec<BatchFieldHit> {
+    let f_q = field_pattern.trim().to_ascii_lowercase();
+    if f_q.is_empty() {
+        return Vec::new();
+    }
+    let v_q = value_filter
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let cap = limit.clamp(1, 2000);
+    let mut hits = Vec::new();
+
+    let indices: Vec<usize> = if group == "*" || group.is_empty() {
+        (0..c.tags.len()).collect()
+    } else {
+        c.tags_in(group, usize::MAX)
+            .into_iter()
+            .map(|t| t.index)
+            .collect()
+    };
+
+    for idx in indices {
+        if hits.len() >= cap {
+            break;
+        }
+        let Some(entry) = c.entry(idx) else { continue };
+        let key = (entry.group.clone(), entry.short.clone());
+        let pending = edits.get(&key).cloned().unwrap_or_default();
+        let Ok(bytes) = patched_bytes(c, idx, &pending) else { continue };
+        let Some(fields) = flatten_tag_fields(&bytes, bytes.len(), 32) else { continue };
+        for f in fields {
+            if !f.patch_path.to_ascii_lowercase().contains(&f_q) {
+                continue;
+            }
+            if let Some(ref vq) = v_q {
+                if !f.display.to_ascii_lowercase().contains(vq) {
+                    continue;
+                }
+            }
+            hits.push(BatchFieldHit {
+                tag_index: idx,
+                tag_path: entry.short.clone(),
+                group: entry.group.clone(),
+                field_path: f.patch_path,
+                value: f.display,
+                edit_value: f.edit_value,
+                field_kind: f.type_name,
+                numeric: f.numeric,
+            });
+            if hits.len() >= cap {
+                break;
+            }
+        }
+    }
+    hits
+}
+
+#[tauri::command]
+fn batch_search_fields(
+    group: String,
+    field_pattern: String,
+    value_filter: Option<String>,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<BatchFieldHit>, String> {
+    let edits = state.work.lock().map_err(|e| e.to_string())?.edits.clone();
+    with_catalog(&state, |c| {
+        Ok(batch_search_in_catalog(
+            c,
+            &edits,
+            &group,
+            &field_pattern,
+            value_filter.as_deref(),
+            limit.unwrap_or(500),
+        ))
+    })
+}
+
+#[tauri::command]
+fn batch_apply_field_edits(
+    edits: Vec<BatchFieldEdit>,
+    state: State<'_, AppState>,
+) -> Result<BatchEditReport, String> {
+    let mut applied = 0usize;
+    let mut failed = Vec::new();
+    for edit in edits {
+        match set_field_inner(edit.tag_index, edit.field_path.clone(), edit.new_value, &state, true) {
+            Ok(_) => applied += 1,
+            Err(error) => failed.push(BatchEditFailure {
+                tag_index: edit.tag_index,
+                field_path: edit.field_path,
+                error,
+            }),
+        }
+    }
+    Ok(BatchEditReport { applied, failed })
 }
 
 /// One tag in a reference tree.
@@ -4427,8 +5164,8 @@ struct TextureChange {
 }
 
 /// One tag the mod adds, for the project change list.
-#[derive(Serialize)]
-struct NewTagView {
+#[derive(Debug, Clone, Serialize)]
+pub struct NewTagView {
     group: String,
     tag: String,
     /// The shipped tag it was cloned from.
@@ -4450,6 +5187,8 @@ struct ProjectView {
     textures: Vec<TextureChange>,
     /// Tags the mod adds.
     new_tags: Vec<NewTagView>,
+    /// Cooked Unreal package property edits.
+    ue_edits: Vec<project::SavedUeEdit>,
     /// Files a test install left in the Paks folder, so the panel can show
     /// that the mod is currently installed for testing.
     test_files: Vec<String>,
@@ -4509,7 +5248,7 @@ fn changes_for(
 
 /// The current project rendered for the UI, or `None` when none is open.
 fn project_view(state: &State<'_, AppState>) -> Result<Option<ProjectView>, String> {
-    let (root, meta, edits, swaps, added) = {
+    let (root, meta, edits, swaps, added, ue_edits) = {
         let work = state.work.lock().map_err(|e| e.to_string())?;
         match &work.project {
             None => return Ok(None),
@@ -4519,6 +5258,7 @@ fn project_view(state: &State<'_, AppState>) -> Result<Option<ProjectView>, Stri
                 work.edits.clone(),
                 work.textures.clone(),
                 work.new_tags.clone(),
+                work.saved_ue_edits(),
             ),
         }
     };
@@ -4555,6 +5295,7 @@ fn project_view(state: &State<'_, AppState>) -> Result<Option<ProjectView>, Stri
         changes,
         textures,
         new_tags,
+        ue_edits,
         test_files,
     }))
 }
@@ -4624,6 +5365,10 @@ fn project_open(dir: String, state: State<'_, AppState>) -> Result<ProjectView, 
             )
         })
         .collect();
+    let mut ue_edits_map: BTreeMap<String, Vec<project::SavedUeEdit>> = BTreeMap::new();
+    for ue in p.load_ue_edits()? {
+        ue_edits_map.entry(ue.package.clone()).or_default().push(ue);
+    }
     {
         let mut work = state.work.lock().map_err(|e| e.to_string())?;
         let mut edits: BTreeMap<TagKey, Vec<PendingEdit>> = BTreeMap::new();
@@ -4639,6 +5384,7 @@ fn project_open(dir: String, state: State<'_, AppState>) -> Result<ProjectView, 
         work.edits = edits;
         work.scripts = scripts;
         work.textures = textures;
+        work.ue_edits = ue_edits_map;
         work.new_tags = new_tags.clone();
         work.history.clear();
         work.project = Some(p);
@@ -4663,6 +5409,7 @@ fn project_close(state: State<'_, AppState>) -> Result<(), String> {
         work.edits.clear();
         work.scripts.clear();
         work.textures.clear();
+        work.ue_edits.clear();
         work.new_tags.clear();
         work.history.clear();
     }
@@ -4697,21 +5444,13 @@ fn save_new_tags(work: &Workbench) -> Result<(), String> {
     p.save_edits_and_new_tags(&work.saved_edits(), &work.saved_new_tags())
 }
 
-/// Add a tag to the mod: a clone of the shipped tag at `from`, under a new
-/// path in the same group, optionally bound to a different Unreal asset.
-///
-/// The clone starts as the donor currently is in the mod — the donor's
-/// pending edits are copied to it — and is opened like any other tag. Its
-/// bytes only exist at bake time; until then it reads as the donor plus the
-/// edits recorded under its own name.
-#[tauri::command]
-fn project_new_tag(
+fn create_new_tag_inner(
     from: usize,
-    path: String,
+    path: &str,
     asset_reference: Option<String>,
-    state: State<'_, AppState>,
+    state: &State<'_, AppState>,
 ) -> Result<NewTagView, String> {
-    let short = blam_pack::newtag::normalize_path(&path)?;
+    let short = blam_pack::newtag::normalize_path(path)?;
     let asset_reference = asset_reference
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
@@ -4759,6 +5498,171 @@ fn project_new_tag(
         asset_reference,
         index: Some(index),
         edits,
+    })
+}
+
+/// Add a tag to the mod: a clone of the shipped tag at `from`, under a new
+/// path in the same group, optionally bound to a different Unreal asset.
+///
+/// The clone starts as the donor currently is in the mod — the donor's
+/// pending edits are copied to it — and is opened like any other tag. Its
+/// bytes only exist at bake time; until then it reads as the donor plus the
+/// edits recorded under its own name.
+#[tauri::command]
+fn project_new_tag(
+    from: usize,
+    path: String,
+    asset_reference: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<NewTagView, String> {
+    create_new_tag_inner(from, &path, asset_reference, &state)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DepSummary {
+    pub index: usize,
+    pub group: String,
+    pub four_cc: String,
+    pub short_path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CloneWithDepsReport {
+    pub root: NewTagView,
+    pub created: Vec<NewTagView>,
+    pub repointed_refs: usize,
+    pub warnings: Vec<String>,
+}
+
+/// Direct tag dependencies referenced from `index`'s decoded body that resolve
+/// inside the current installation.
+#[tauri::command]
+fn tag_direct_dependencies(
+    index: usize,
+    state: State<'_, AppState>,
+) -> Result<Vec<DepSummary>, String> {
+    let key = tag_key(&state, index)?;
+    let pending = pending_for(&state, &key)?;
+    with_catalog(&state, |c| {
+        let refs = body_refs(c, index, &pending)?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for (_cc, _path, hit) in refs {
+            let Some(dep_idx) = hit else { continue };
+            if dep_idx == index || !seen.insert(dep_idx) {
+                continue;
+            }
+            let Some(e) = c.entry(dep_idx) else { continue };
+            let four_cc = c.four_cc_of_group(&e.group).unwrap_or(&e.group).to_string();
+            out.push(DepSummary {
+                index: dep_idx,
+                group: e.group.clone(),
+                four_cc,
+                short_path: e.short.clone(),
+            });
+        }
+        Ok(out)
+    })
+}
+
+/// Build `(group, normalized_old_short) -> new_ref_value` remap and find
+/// `(patch_path, new_ref_value)` edits to repoint references inside `tag_bytes`.
+pub fn collect_repoint_edits(
+    tag_bytes: &[u8],
+    remaps: &std::collections::HashMap<(String, String), (String, String)>,
+) -> Vec<(String, String)> {
+    let Some(fields) = flatten_tag_fields(tag_bytes, tag_bytes.len(), DIFF_ELEMENTS) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for f in fields {
+        let Some((ref ref_group, ref ref_path)) = f.ref_target else { continue };
+        let key = (
+            ref_group.clone(),
+            catalog::normalize_ref_path(ref_path),
+        );
+        if let Some((new_group, new_short)) = remaps.get(&key) {
+            let backslash = new_short.replace('/', "\\");
+            out.push((f.patch_path, format!("{new_group}:{backslash}")));
+        }
+    }
+    out
+}
+
+/// Clone a root tag plus selected direct dependency tags under a suffix, and
+/// repoint internal `tag reference` fields inside the cloned set.
+#[tauri::command]
+fn clone_tag_with_deps(
+    root_index: usize,
+    new_root_path: String,
+    asset_reference: Option<String>,
+    dep_indices: Vec<usize>,
+    suffix: String,
+    state: State<'_, AppState>,
+) -> Result<CloneWithDepsReport, String> {
+    let clean_suffix = suffix
+        .trim()
+        .trim_matches('/')
+        .replace(' ', "_");
+    if !dep_indices.is_empty() && clean_suffix.is_empty() {
+        return Err("provide a non-empty suffix for cloned dependencies".into());
+    }
+
+    let mut remaps: std::collections::HashMap<(String, String), (String, String)> =
+        std::collections::HashMap::new();
+    let mut created = Vec::new();
+    let mut warnings = Vec::new();
+
+    for dep_idx in dep_indices {
+        if dep_idx == root_index {
+            continue;
+        }
+        let (dep_group, dep_short, dep_cc) = with_catalog(&state, |c| {
+            let e = c.entry(dep_idx).ok_or("dependency tag index out of range")?;
+            let cc = c.four_cc_of_group(&e.group).unwrap_or(&e.group).to_string();
+            Ok((e.group.clone(), e.short.clone(), cc))
+        })?;
+        let new_dep_path = format!("{dep_short}{clean_suffix}");
+        match create_new_tag_inner(dep_idx, &new_dep_path, None, &state) {
+            Ok(view) => {
+                let norm_old = catalog::normalize_ref_path(&dep_short);
+                remaps.insert((dep_cc, norm_old.clone()), (dep_group.clone(), view.tag.clone()));
+                remaps.insert((dep_group, norm_old), (view.group.clone(), view.tag.clone()));
+                created.push(view);
+            }
+            Err(e) => warnings.push(format!("{dep_short}: {e}")),
+        }
+    }
+
+    let root = create_new_tag_inner(root_index, &new_root_path, asset_reference, &state)?;
+    let mut targets_to_repoint: Vec<(usize, String, String)> = created
+        .iter()
+        .filter_map(|v| v.index.map(|i| (i, v.group.clone(), v.tag.clone())))
+        .collect();
+    if let Some(root_new_idx) = root.index {
+        targets_to_repoint.push((root_new_idx, root.group.clone(), root.tag.clone()));
+    }
+
+    let mut repointed_refs = 0usize;
+    for (idx, g, s) in targets_to_repoint {
+        let pending = pending_for(&state, &(g, s))?;
+        let edits = with_catalog(&state, |c| {
+            let bytes = patched_bytes(c, idx, &pending)?;
+            Ok(collect_repoint_edits(&bytes, &remaps))
+        })?;
+        for (path, new_val) in edits {
+            match set_field_inner(idx, path.clone(), new_val, &state, true) {
+                Ok(_) => repointed_refs += 1,
+                Err(e) => warnings.push(format!("repoint {path}: {e}")),
+            }
+        }
+    }
+
+    Ok(CloneWithDepsReport {
+        root,
+        created,
+        repointed_refs,
+        warnings,
     })
 }
 
@@ -4865,6 +5769,7 @@ type Resolved = (
 /// from it is refused unless `allow_unknown_string_ids`; a name present there
 /// but set fresh still earns a warning, since one mission's registry is a
 /// lower bound for another's.
+#[cfg_attr(not(test), allow(dead_code))]
 fn resolved_edits(
     c: &Catalog,
     edits: &BTreeMap<TagKey, Vec<PendingEdit>>,
@@ -4873,9 +5778,64 @@ fn resolved_edits(
     new_tags: &BTreeMap<TagKey, NewTagSpec>,
     allow_unknown_string_ids: bool,
 ) -> Result<Resolved, String> {
+    resolved_edits_with_ue(
+        c,
+        edits,
+        scripts,
+        textures,
+        new_tags,
+        &BTreeMap::new(),
+        allow_unknown_string_ids,
+    )
+}
+
+fn resolve_ue_packages(
+    c: &Catalog,
+    ue_edits: &BTreeMap<String, Vec<project::SavedUeEdit>>,
+    out: &mut Vec<modpack::ResolvedEdit>,
+) -> Result<(), String> {
+    if ue_edits.is_empty() {
+        return Ok(());
+    }
+    let usmap = usmap()?;
+    let scripts = c.script_objects().ok_or("no script-object table")?;
+    for (package_name, list) in ue_edits {
+        if list.is_empty() {
+            continue;
+        }
+        let (container, chunk) = c
+            .package_entry(package_name)
+            .ok_or_else(|| format!("{package_name}: cooked package not found in installation"))?;
+        let raw = c
+            .read_package(package_name)
+            .ok_or_else(|| format!("{package_name}: failed to read package"))?;
+        let patched = ue_edit::apply_ue_edits_to_package(&raw, scripts, usmap, list)?;
+        if patched != raw {
+            out.push(modpack::ResolvedEdit {
+                label: package_name.clone(),
+                container,
+                chunk,
+                original_len: raw.len(),
+                patched,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn resolved_edits_with_ue(
+    c: &Catalog,
+    edits: &BTreeMap<TagKey, Vec<PendingEdit>>,
+    scripts: &BTreeMap<TagKey, Vec<(String, String)>>,
+    textures: &BTreeMap<String, Vec<u8>>,
+    new_tags: &BTreeMap<TagKey, NewTagSpec>,
+    ue_edits: &BTreeMap<String, Vec<project::SavedUeEdit>>,
+    allow_unknown_string_ids: bool,
+) -> Result<Resolved, String> {
     let mut out = Vec::new();
     let mut warnings = Vec::new();
     resolve_textures(c, textures, &mut out)?;
+    resolve_ue_packages(c, ue_edits, &mut out)?;
     // A scenario may be changed only by its script, with no field edits at all,
     // so the two sets are walked together rather than iterating `edits` alone.
     let keys: std::collections::BTreeSet<&TagKey> = edits.keys().chain(scripts.keys()).collect();
@@ -5162,7 +6122,7 @@ fn export_archive(
     allow_sign: bool,
     allow_unknown_string_ids: bool,
 ) -> Result<(ExportView, std::path::PathBuf, project::Meta), String> {
-    let (root, meta, (edits, scripts, swaps, added)) = {
+    let (root, meta, (edits, scripts, swaps, added, ue_edits)) = {
         let work = state.work.lock().map_err(|e| e.to_string())?;
         let p = work.project.as_ref().ok_or("no project is open")?;
         (
@@ -5173,6 +6133,7 @@ fn export_archive(
                 work.scripts.clone(),
                 work.textures.clone(),
                 work.new_tags.clone(),
+                work.ue_edits.clone(),
             ),
         )
     };
@@ -5188,7 +6149,7 @@ fn export_archive(
         install::recall_author().map(|(id, username)| mjolnir_sign::Author { id, username });
     with_catalog(state, |c| {
         let (resolved, additions, mut warnings) =
-            resolved_edits(c, &edits, &scripts, &swaps, &added, allow_unknown_string_ids)?;
+            resolved_edits_with_ue(c, &edits, &scripts, &swaps, &added, &ue_edits, allow_unknown_string_ids)?;
         let baked = modpack::bake(c, &meta.slug, resolved, additions)?;
         let build_dir = root.join("build");
         modpack::write_and_verify(&build_dir, &baked, c.oodle_paths())?;
@@ -5316,7 +6277,7 @@ fn project_test(
     allow_unknown_string_ids: bool,
     state: State<'_, AppState>,
 ) -> Result<TestView, String> {
-    let (meta, (edits, scripts, swaps, added)) = {
+    let (meta, (edits, scripts, swaps, added, ue_edits)) = {
         let work = state.work.lock().map_err(|e| e.to_string())?;
         let p = work.project.as_ref().ok_or("no project is open")?;
         (
@@ -5326,12 +6287,13 @@ fn project_test(
                 work.scripts.clone(),
                 work.textures.clone(),
                 work.new_tags.clone(),
+                work.ue_edits.clone(),
             ),
         )
     };
     with_catalog(&state, |c| {
         let (resolved, additions, warnings) =
-            resolved_edits(c, &edits, &scripts, &swaps, &added, allow_unknown_string_ids)?;
+            resolved_edits_with_ue(c, &edits, &scripts, &swaps, &added, &ue_edits, allow_unknown_string_ids)?;
         let baked = modpack::bake(c, &meta.slug, resolved, additions)?;
         let resized = baked.iter().any(|b| b.built.resized());
         let files = modpack::install_test(c.paks(), &baked, c.oodle_paths())?;
@@ -5472,6 +6434,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
         .manage(live::Live::default())
+        .manage(viewport::ViewportManager::default())
+        .manage(level_studio::RadiosityPreviewCache::default())
+        .manage(cache_browser::CacheBrowserState::default())
         .invoke_handler(tauri::generate_handler![
             changelog::fetch_changelog,
             detect_install,
@@ -5532,6 +6497,8 @@ pub fn run() {
             read_texture,
             read_texture_thumb,
             read_scripts,
+            script_vocabulary,
+            script_datums,
             decompile_script,
             export_script,
             compile_scripts,
@@ -5551,10 +6518,62 @@ pub fn run() {
             tag_links,
             diff_tags,
             diff_edits,
+            batch_search_fields,
+            batch_apply_field_edits,
+            tag_direct_dependencies,
+            clone_tag_with_deps,
             reference_tree,
             unreferenced_tags,
             list_dir,
             search_files,
+            viewport::viewport_open_scenario,
+            viewport::viewport_list_cells,
+            viewport::viewport_load_cells,
+            viewport::viewport_stream_around_camera,
+            viewport::viewport_unload_cell,
+            viewport::viewport_load_navmesh,
+            viewport::viewport_open_model,
+            viewport::viewport_open_mesh,
+            viewport::viewport_render,
+            viewport::viewport_camera_input,
+            viewport::viewport_pick,
+            viewport::viewport_gizmo,
+            viewport::viewport_set_options,
+            viewport::viewport_raycast_screen,
+            viewport::viewport_raycast_segment,
+            viewport::viewport_snap_selected_to_floor,
+            viewport::viewport_screenshot,
+            viewport::viewport_close,
+            live_world::live_world_snapshot,
+            live_world::live_push_to_viewport,
+            live_world::live_sync_camera,
+            live_world::live_player_pose,
+            live_world::live_teleport_player,
+            live_world::live_move_object,
+            jmad::model_animations,
+            jmad::viewport_load_animation,
+            jmad::viewport_set_animation_frame,
+            ue_edit::ue_list_packages,
+            ue_edit::ue_read_asset,
+            ue_edit::ue_set_property,
+            ue_edit::ue_revert_property,
+            ue_edit::ue_revert_asset,
+            megalo::megalo_list_templates,
+            megalo::megalo_open,
+            megalo::megalo_create_template,
+            megalo::megalo_save,
+            level_studio::level_json_open,
+            level_studio::level_json_save,
+            level_studio::viewport_open_level_json,
+            level_studio::cache_inspect_map,
+            level_studio::radiosity_check_gpu,
+            level_studio::radiosity_solve,
+            level_studio::viewport_open_radiosity_preview,
+            level_studio::radiosity_preview_staging,
+            cache_browser::cache_open_map,
+            cache_browser::cache_inspect_h2_tag,
+            cache_browser::cache_preview_h2_3d,
+            cache_browser::cache_stage_h2_map,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -6135,11 +7154,11 @@ mod tests {
         let weapons = c.tags_in("weapon", 3);
         let a = c.read_tag(weapons[0].index).unwrap();
         let b = c.read_tag(weapons[1].index).unwrap();
-        let same = diff_of("a".into(), &a, "a".into(), &a);
+        let same = diff_of(Some("weapon".into()), None, None, "a".into(), &a, "a".into(), &a);
         assert!(same.error.is_none());
         assert!(same.fields.is_empty());
         assert!(same.same > 50);
-        let differ = diff_of("a".into(), &a, "b".into(), &b);
+        let differ = diff_of(Some("weapon".into()), None, None, "a".into(), &a, "b".into(), &b);
         assert!(differ.error.is_none());
         assert!(!differ.fields.is_empty());
 
@@ -6479,6 +7498,36 @@ mod tests {
                 "structure bsps[7].structure lighting_info",
                 "stli:levels\\halo1\\solo\\a30\\landing_zone_p1_mk4",
             )],
+        );
+    }
+
+    #[test]
+    fn scalar_edit_string_formats_patchable_scalars() {
+        use blam_tag::Scalar;
+        assert_eq!(scalar_edit_string(&Scalar::Int(42)).as_deref(), Some("42"));
+        assert_eq!(
+            scalar_edit_string(&Scalar::Enum { raw: 3, option: Some("auto".into()) }).as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            scalar_edit_string(&Scalar::Flags { raw: 0xA, set: vec!["x".into()] }).as_deref(),
+            Some("0xa")
+        );
+        assert_eq!(
+            scalar_edit_string(&Scalar::BlockIndex(-1)).as_deref(),
+            Some("none")
+        );
+        assert_eq!(
+            scalar_edit_string(&Scalar::BlockIndex(5)).as_deref(),
+            Some("5")
+        );
+        assert_eq!(
+            scalar_edit_string(&Scalar::Reference {
+                group: "proj".into(),
+                path: r"objects\weapons\pistol\bullet".into()
+            })
+            .as_deref(),
+            Some(r"proj:objects\weapons\pistol\bullet")
         );
     }
 }
