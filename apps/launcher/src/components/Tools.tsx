@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ActionButton, ErrorNote, RefreshIcon, Spinner } from "@mjolnir/hub-kit";
 
 interface ToolStatus {
@@ -28,6 +28,23 @@ interface LocalReplayEntry {
   path: string;
   bytes: number;
   has_bookmarks: boolean;
+  map_code?: string | null;
+  game_type?: string | null;
+  duration_ms?: number | null;
+  tick_count?: number | null;
+  recorded_label?: string | null;
+  uploaded_url?: string | null;
+  bookmark_count?: number;
+}
+
+function replayDuration(ms?: number | null): string | null {
+  if (!ms || ms <= 0) return null;
+  const totalSec = Math.floor(ms / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${m}:${String(s).padStart(2, "0")}`;
 }
 
 function humanSize(bytes: number): string {
@@ -257,33 +274,63 @@ export default function Tools() {
           </div>
         ) : (
           <div className="space-y-2">
-            {replays.map((entry) => (
-              <div
-                key={entry.path}
-                className="flex items-center justify-between gap-4 rounded-xl border border-border-subtle bg-surface-secondary px-4 py-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="truncate font-semibold text-sm text-text-primary">{entry.film_name}</span>
-                    {entry.has_bookmarks && (
-                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-mjolnir-gold/15 text-mjolnir-gold font-medium">
-                        Bookmarks
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-text-secondary mt-0.5 tabular-nums">
-                    {replaySize(entry.bytes)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void revealItemInDir(entry.path)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium border border-border-subtle text-text-secondary hover:text-text-primary hover:border-mjolnir-gold/40 cursor-pointer shrink-0"
+            {replays.map((entry) => {
+              const duration = replayDuration(entry.duration_ms);
+              const bmCount = entry.bookmark_count ?? 0;
+              return (
+                <div
+                  key={entry.path}
+                  className="flex items-center justify-between gap-4 rounded-xl border border-border-subtle bg-surface-secondary px-4 py-3"
                 >
-                  Reveal
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {entry.map_code && (
+                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono font-semibold">
+                          {entry.map_code}
+                        </span>
+                      )}
+                      {entry.game_type && (
+                        <span className="text-[11px] px-1.5 py-0.5 rounded border border-border-subtle text-text-secondary font-medium">
+                          {entry.game_type}
+                        </span>
+                      )}
+                      <span className="truncate font-semibold text-sm text-text-primary">{entry.film_name}</span>
+                      {(entry.has_bookmarks || bmCount > 0) && (
+                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-mjolnir-gold/15 text-mjolnir-gold font-medium">
+                          {bmCount > 0 ? `${bmCount} Bookmark${bmCount === 1 ? "" : "s"}` : "Bookmarks"}
+                        </span>
+                      )}
+                      {entry.uploaded_url && (
+                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-medium">
+                          On Hub
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-text-secondary mt-0.5 tabular-nums truncate">
+                      {[duration, replaySize(entry.bytes), entry.recorded_label].filter(Boolean).join(" · ")}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {entry.uploaded_url && (
+                      <button
+                        type="button"
+                        onClick={() => void openUrl(entry.uploaded_url!)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-medium border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 cursor-pointer"
+                      >
+                        View on Hub
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void revealItemInDir(entry.path)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium border border-border-subtle text-text-secondary hover:text-text-primary hover:border-mjolnir-gold/40 cursor-pointer"
+                    >
+                      Reveal
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

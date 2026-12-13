@@ -78,13 +78,28 @@ eq(escParsed.recent_bookmarks[1].label, 'Quick "Shot" {wow}', "unescaped label m
 
 local nilTier = Hud.tierSummary(nil)
 eq(nilTier, "SAVED FILM", "nil status safe")
+local _, playSize = Hud.tierSummary({ playback_active = true, recording = true, film_open = true })
+eq(playSize, "PLAYBACK ACTIVE", "playback active badge overrides recording label")
 assert(Hud.buildFallbackLine(nil, 0):find("[THEATER]", 1, true), "nil fallback safe")
 
 -- Live match recording must never auto-show the Theater playback overlay
 eq(Hud.shouldShow({ film_open = true, match_recording_active = true, saved_film_mode = 3 }, true), false, "suppress HUD during live recording flag")
 eq(Hud.shouldShow({ film_open = true, match_recording_active = false, saved_film_mode = 3 }, true), false, "suppress HUD during saved_film_mode == 3")
+eq(Hud.shouldShow({ film_open = false, playback_active = false, saved_film_mode = 0 }, true), false, "suppress HUD when saved_film_mode == 0")
+eq(Hud.shouldShow({ film_open = true, match_recording_active = false, saved_film_mode = 0 }, true), false, "suppress HUD when saved_film_mode == 0 even if file open")
 eq(Hud.shouldShow({ film_open = true, match_recording_active = false, saved_film_mode = 1 }, true), true, "show HUD during LocalPlayback")
+eq(Hud.shouldShow({ film_open = false, playback_active = true, saved_film_mode = 2 }, true), true, "show HUD when playback_active true")
 eq(Hud.shouldShow({ film_open = true, match_recording_active = false, saved_film_mode = 1 }, false), false, "hide HUD when toggled off with H")
 eq(Hud.shouldShow({ film_open = false, preview = true }, true), true, "allow explicit preview override")
+
+local playJson = [[
+{"sim_resolved":true,"film_open":true,"playback_active":true,"saved_film_mode":1,"tick":600,"total_ticks":5273,"paused":false,"revert_ended":false,"play_state":"playing","last_replay_url":"https://mjolnircore.com/replays/rep-42"}
+]]
+local playParsed = Hud.parseStatusJson(playJson)
+assert(playParsed, "playback status json parsed")
+eq(playParsed.playback_active, true, "playback_active parsed")
+eq(playParsed.total_ticks, 5273, "total_ticks parsed")
+eq(playParsed.play_state, "playing", "play_state parsed")
+eq(playParsed.last_replay_url, "https://mjolnircore.com/replays/rep-42", "last_replay_url parsed")
 
 print("test_theater_hud: all assertions passed")

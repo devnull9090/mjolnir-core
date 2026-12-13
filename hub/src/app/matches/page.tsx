@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Radio, Search, Swords } from "lucide-react";
+import { Film, Radio, Search, Swords } from "lucide-react";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 
 import { LobbyCard } from "../components/LobbyCard";
@@ -96,6 +96,10 @@ export default async function MatchesPage({
             <ButtonLink href="/games" variant="secondary">
               <Radio aria-hidden className="h-4 w-4 text-accent-green" />
               Live games
+            </ButtonLink>
+            <ButtonLink href="/replays" variant="secondary">
+              <Film aria-hidden className="h-4 w-4 text-gold" />
+              Theater replays
             </ButtonLink>
           </>
         }

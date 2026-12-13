@@ -6669,6 +6669,7 @@ local function tick()
         -- the same map was taken as already switched.
         if Current.scenario == "FRONTEND" then
             os.remove(MOD_DIR .. "\\running.txt")
+            os.remove(MOD_DIR .. "\\theater_running.txt")
             return
         end
 
@@ -7770,7 +7771,7 @@ local function loadMegaloSwitch()
     --- stayed in the campaign engine and its screen black (two PCs,
     --- 2026-10-01).
     local switched = { code = nil, at = -1000 }
-    local function switchFor(code, pending, how)
+    local function switchFor(code, pending, how, theaterInfo)
         local readAt = os.clock()
         local level = multiplayerLevel(code)
         if code then
@@ -7780,6 +7781,7 @@ local function loadMegaloSwitch()
         -- The match for other mods (MJOLNIRHud): "CODE<TAB>game
         -- type<TAB>title", or no file while no multiplayer map runs.
         os.remove(MOD_DIR .. "\\running.txt")
+        os.remove(MOD_DIR .. "\\theater_running.txt")
         if not level and not code then
             Teams.warfare.select(nil, nil)
             -- A travel that names no scenario: the way back to the frontend.
@@ -7800,23 +7802,20 @@ local function loadMegaloSwitch()
             switched.code = nil
             return
         end
-        -- The game type: the host's choice from the multiplayer menu, which a
-        -- client has from match_variant.txt or the travel's slot; else the
-        -- map's default.
-        local chosen = pending or level.variant
-        Teams.warfare.select(code, chosen, level.warfare)
-        switched.code, switched.at = code, os.clock()
-        if chosen == "forge" then
-            if not forgeOn then
-                Log("multiplayer switch: FORGE needs a newer mjolnir_map_registry.dll; " .. tostring(code)
-                    .. " starts as Slayer")
-                chosen = "slayer"
-            else
+        local chosen
+        if theaterInfo then
+            Teams.warfare.select(nil, nil)
+            switched.code, switched.at = code, os.clock()
+            local isForge = (tonumber(theaterInfo.engine) == 1) or (theaterInfo.gameType == "forge")
+            RunningVariant = "theater"
+            local running = io.open(MOD_DIR .. "\\theater_running.txt", "w")
+            if running then
+                running:write(tostring(code), "\ttheater\t", tostring(level.title or level.name or code), "\n")
+                running:close()
+            end
+            if isForge and forgeOn then
                 forgeOn()
-                RunningVariant = chosen
                 teamArmor(false)
-                -- The sandbox's own variant has no filters to show the map's
-                -- vehicles: MJOLNIRForge's DLL shows these (vehicle_sets.lua).
                 local shown = io.open(MOD_DIR .. "\\forge_vehicles.txt", "wb")
                 if shown then
                     local okL, layout = pcall(Json.decode, readFile(MOD_DIR .. "\\variants\\slayer.layout.json") or "")
@@ -7824,24 +7823,62 @@ local function loadMegaloSwitch()
                     shown:write(VehicleSets.forgeLines(list, okL and layout or nil, level.spawn_sets, level.game))
                     shown:close()
                 end
-                local running = io.open(MOD_DIR .. "\\running.txt", "w")
-                if running then
-                    running:write(tostring(code), "\tforge\t", tostring(level.title or level.name or code), "\n")
-                    running:close()
-                end
-                Log("multiplayer switch: " .. tostring(code) .. " starts under the sandbox engine, FORGE (" .. how .. ")")
+                Log("theater switch: " .. tostring(code) .. " prepared under sandbox engine for film playback")
                 return
             end
-        end
-        on()
-        Log("multiplayer switch: " .. tostring(code) .. " starts under the Megalo engine (" .. how .. ")")
-        RunningVariant = chosen
-        teamArmor(Teams.TEAM_GAMES[string.lower(tostring(chosen))] == true)
-        local running = io.open(MOD_DIR .. "\\running.txt", "w")
-        if running then
-            running:write(tostring(code), "\t", tostring(chosen or ""), "\t",
-                tostring(level.title or level.name or code), "\n")
-            running:close()
+            local gt = theaterInfo.gameType
+            if gt and readFile(MOD_DIR .. "\\variants\\" .. tostring(gt) .. ".mglo") then
+                chosen = gt
+            else
+                chosen = level.variant or "slayer"
+            end
+            on()
+            teamArmor(Teams.TEAM_GAMES[string.lower(tostring(chosen))] == true)
+            Log("theater switch: " .. tostring(code) .. " prepared under Megalo engine (" .. tostring(chosen) .. ") for film playback")
+        else
+            -- The game type: the host's choice from the multiplayer menu, which a
+            -- client has from match_variant.txt or the travel's slot; else the
+            -- map's default.
+            chosen = pending or level.variant
+            Teams.warfare.select(code, chosen, level.warfare)
+            switched.code, switched.at = code, os.clock()
+            if chosen == "forge" then
+                if not forgeOn then
+                    Log("multiplayer switch: FORGE needs a newer mjolnir_map_registry.dll; " .. tostring(code)
+                        .. " starts as Slayer")
+                    chosen = "slayer"
+                else
+                    forgeOn()
+                    RunningVariant = chosen
+                    teamArmor(false)
+                    -- The sandbox's own variant has no filters to show the map's
+                    -- vehicles: MJOLNIRForge's DLL shows these (vehicle_sets.lua).
+                    local shown = io.open(MOD_DIR .. "\\forge_vehicles.txt", "wb")
+                    if shown then
+                        local okL, layout = pcall(Json.decode, readFile(MOD_DIR .. "\\variants\\slayer.layout.json") or "")
+                        local list = type(level.vehicle_sets) == "table" and level.vehicle_sets or {}
+                        shown:write(VehicleSets.forgeLines(list, okL and layout or nil, level.spawn_sets, level.game))
+                        shown:close()
+                    end
+                    local running = io.open(MOD_DIR .. "\\running.txt", "w")
+                    if running then
+                        running:write(tostring(code), "\tforge\t", tostring(level.title or level.name or code), "\n")
+                        running:close()
+                    end
+                    Log("multiplayer switch: " .. tostring(code) .. " starts under the sandbox engine, FORGE (" .. how .. ")")
+                    return
+                end
+            end
+            on()
+            Log("multiplayer switch: " .. tostring(code) .. " starts under the Megalo engine (" .. how .. ")")
+            RunningVariant = chosen
+            teamArmor(Teams.TEAM_GAMES[string.lower(tostring(chosen))] == true)
+            local running = io.open(MOD_DIR .. "\\running.txt", "w")
+            if running then
+                running:write(tostring(code), "\t", tostring(chosen or ""), "\t",
+                    tostring(level.title or level.name or code), "\n")
+                running:close()
+            end
         end
         if chosen and variant then
             local name = tostring(chosen)
@@ -7849,7 +7886,7 @@ local function loadMegaloSwitch()
             -- The host's game settings (MJOLNIRLobby writes them here on the
             -- host and on every fireteam client), patched into the copy the
             -- simulation loads, so every machine runs the same rules.
-            local settingsText = readFile(MOD_DIR .. "\\variant_settings.txt")
+            local settingsText = (not theaterInfo) and readFile(MOD_DIR .. "\\variant_settings.txt") or nil
             local parsed = VariantSettings.parse(settingsText)
             -- The map's starting kit, which the source map's tags give per
             -- game type (level.starting_equipment): the variant's weapon and
@@ -7970,6 +8007,20 @@ local function loadMegaloSwitch()
             function(_, _, scenario)
                 local code
                 pcall(function() code = string.upper(scenario:get():ToString()) end)
+                local pendingTheater = readFile(MOD_DIR .. "\\pending_theater.txt")
+                if pendingTheater then
+                    os.remove(MOD_DIR .. "\\pending_theater.txt")
+                    local tCode, tEngine, tPath, tGameType = pendingTheater:match("^([^\t]+)\t([^\t]+)\t([^\t\r\n]+)\t?([^\r\n]*)")
+                    if tCode then
+                        switchFor(code, nil, "theater", {
+                            code = tCode,
+                            engine = tonumber(tEngine) or 2,
+                            path = tPath,
+                            gameType = (tGameType and tGameType ~= "") and tGameType or nil,
+                        })
+                        return
+                    end
+                end
                 -- A game type chosen in the multiplayer menu (MJOLNIRLobby)
                 -- arrives as pending_variant.txt; it is used once.
                 local pending = readFile(MOD_DIR .. "\\pending_variant.txt")

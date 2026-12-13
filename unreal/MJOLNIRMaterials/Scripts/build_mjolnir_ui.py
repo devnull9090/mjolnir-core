@@ -230,7 +230,8 @@ def rounded(border, radius, color, padding=0):
     brush.set_editor_property("outline_settings", outline)
     border.set_editor_property("background", brush)
     border.set_editor_property("brush_color", unreal.LinearColor(*color))
-    border.set_editor_property("padding", unreal.Margin(padding, padding, padding, padding))
+    margin = unreal.Margin(*padding) if isinstance(padding, (tuple, list)) else unreal.Margin(padding, padding, padding, padding)
+    border.set_editor_property("padding", margin)
     return border
 
 
@@ -692,7 +693,7 @@ def button_style(button, primary=False, padding=(36, 16, 36, 16)):
 def menu_button(bp, name, label, parent, size=30, events=None, align="left", padding=(36, 16, 36, 16)):
     """A button with a text label (`<name>Label`), styled with Halo UNSC glass
     and twin focus pips (Spartan gold for primary actions)."""
-    primary = name in ("Start", "Select", "Join", "Download", "ReportSend")
+    primary = name in ("Start", "Select", "Join", "Download", "ReportSend", "PlayFilm")
     button = widget(bp, unreal.Button, name, parent)
     button_style(button, primary=primary, padding=padding)
     block = widget(bp, unreal.TextBlock, f"{name}Label", name)
@@ -711,7 +712,8 @@ def medallion(bp, name, parent, padding=16):
     if CHROME.get("MedallionRing"):
         border.set_editor_property("background", image_brush(CHROME["MedallionRing"]))
         border.set_editor_property("brush_color", unreal.LinearColor(1.0, 1.0, 1.0, 1.0))
-        border.set_editor_property("padding", unreal.Margin(padding, padding, padding, padding))
+        margin = unreal.Margin(*padding) if isinstance(padding, (tuple, list)) else unreal.Margin(padding, padding, padding, padding)
+        border.set_editor_property("padding", margin)
     else:
         rounded(border, 85, (0.06, 0.16, 0.22, 0.60), padding=padding)
     return border
@@ -1024,7 +1026,7 @@ def build_lobby():
 
     # Signature Campaign Evolved vertical left cyan guide rail beside the menu.
     if CHROME.get("LeftRail"):
-        rail_size = sized(bp, "MenuRailSize", "Root", width=10, height=685)
+        rail_size = sized(bp, "MenuRailSize", "Root", width=10, height=745)
         place(rail_size, (0.048, 0.28), (0.5, 0.0))
         rail_img = widget(bp, unreal.Image, "MenuRail", rail_size.get_name())
         rail_img.set_brush_from_texture(CHROME["LeftRail"], False)
@@ -1040,8 +1042,8 @@ def build_lobby():
     # GameSettings: the host's game settings (WBP_MJOLNIRGameSettings).
     for key, label in (("Start", "START GAME"), ("Invite", "INVITE FRIENDS"), ("ChangeMap", "CHANGE MAP"),
                        ("GameType", "GAME TYPE"), ("GameSettings", "GAME SETTINGS"), ("Listing", "PRIVATE GAME"),
-                       ("FindGames", "FIND GAMES"), ("Back", "BACK")):
-        gap(menu_button(bp, key, label, "Menu", size=25, events=events, padding=(34, 15, 34, 15)), bottom=6)
+                       ("FindGames", "FIND GAMES"), ("Theater", "THEATER"), ("Back", "BACK")):
+        gap(menu_button(bp, key, label, "Menu", size=25, events=events, padding=(34, 13, 34, 13)), bottom=5)
         events.append((key, "OnClicked", key.lower()))
         if key == "Listing":
             events += share_row(bp, "Menu")
@@ -3589,6 +3591,7 @@ def build_forge_label():
 THEATER_SCRUB_WIDTH = 1120
 THEATER_SCRUB_HEIGHT = 10
 THEATER_MARKS = 24
+THEATER_BROWSER_ROWS = 48
 THEATER_CONTROLS = (
     ("[", "PREV BOOKMARK"),
     ("]", "NEXT BOOKMARK"),
@@ -3600,35 +3603,48 @@ THEATER_CONTROLS = (
 )
 
 
+def theater_card_chrome(bp, name, parent, padding):
+    if CHROME.get("PanelGlass"):
+        return panel(bp, name, parent, alpha=0.84, padding=padding, glass=True)
+    card = rounded(widget(bp, unreal.Border, name, parent), 10, FORGE_FILL)
+    card.set_editor_property("padding", unreal.Margin(*padding))
+    return card
+
+
 def build_theater_hud():
     """The in-game Theater overlay (`WBP_MJOLNIRTheater`, mods/MJOLNIRTheater/Scripts/hud.lua):
     active camera/film badge, Hub tier & compression status card, bottom scrub timeline with
-    up to 24 highlight markers, bookmark callout, toast banner, and control bar."""
+    up to 24 highlight markers, playhead, bookmark callout, toast banner, and control bar."""
     name = "WBP_MJOLNIRTheater"
     bp = fresh_widget(name)
     hud_root(bp)
 
     # Top-left badge.
-    badge = widget(bp, unreal.VerticalBox, "TheaterBadge", "Root")
-    place(badge, (0.018, 0.035), (0.0, 0.0))
-    title = widget(bp, unreal.TextBlock, "TheaterTitle", badge.get_name())
-    text_style(title, "THEATER", 38, ACCENT, "Bold")
+    badge = theater_card_chrome(bp, "TheaterBadgeCard", "Root", (20, 14, 24, 16))
+    place(badge, (0.018, 0.032), (0.0, 0.0))
+    bstack = widget(bp, unreal.VerticalBox, "TheaterBadge", badge.get_name())
+    title = widget(bp, unreal.TextBlock, "TheaterTitle", bstack.get_name())
+    text_style(title, "THEATER", 36, ACCENT, "Bold")
     shadowed(title)
-    line = rule(bp, "TheaterRule", badge.get_name(), color=LINE, height=2)
+    line = rule(bp, "TheaterRule", bstack.get_name(), color=LINE, height=2)
     line.set_width_override(280)
     gap(line, top=6)
-    cam = widget(bp, unreal.TextBlock, "CameraMode", badge.get_name())
+    cam = widget(bp, unreal.TextBlock, "CameraMode", bstack.get_name())
     text_style(cam, "FLYING", 21, WHITE, "Bold")
     gap(cam, top=8)
     shadowed(cam)
-    meta = widget(bp, unreal.TextBlock, "FilmMeta", badge.get_name())
-    text_style(meta, "WAITING FOR SAVED FILM", 16, GREY)
+    sub = widget(bp, unreal.TextBlock, "FilmSubtitle", bstack.get_name())
+    text_style(sub, "", 15, ACCENT, "Bold")
+    gap(sub, top=2)
+    sub.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    meta = widget(bp, unreal.TextBlock, "FilmMeta", bstack.get_name())
+    text_style(meta, "WAITING FOR SAVED FILM", 15, GREY)
+    gap(meta, top=2)
     shadowed(meta)
 
     # Top-right replay / Hub attachment card.
-    rcard = rounded(widget(bp, unreal.Border, "ReplayStatusCard", "Root"), 10, FORGE_FILL)
-    rcard.set_editor_property("padding", unreal.Margin(18, 12, 18, 14))
-    place(rcard, (0.982, 0.035), (1.0, 0.0))
+    rcard = theater_card_chrome(bp, "ReplayStatusCard", "Root", (20, 14, 20, 16))
+    place(rcard, (0.982, 0.032), (1.0, 0.0))
     rstack = widget(bp, unreal.VerticalBox, "ReplayStatusStack", rcard.get_name())
     rtier = widget(bp, unreal.TextBlock, "ReplayTier", rstack.get_name())
     text_style(rtier, "SAVED FILM", 14, ACCENT, "Bold")
@@ -3639,8 +3655,7 @@ def build_theater_hud():
     text_style(rstate, "AUTO-ATTACH <= 4 MIB  |  SHARE <= 24 MIB", 14, GREY)
 
     # Bottom scrub timeline & highlight markers.
-    scrub = rounded(widget(bp, unreal.Border, "ScrubPanel", "Root"), 10, FORGE_FILL)
-    scrub.set_editor_property("padding", unreal.Margin(22, 12, 22, 14))
+    scrub = theater_card_chrome(bp, "ScrubPanel", "Root", (24, 14, 24, 16))
     place(scrub, (0.5, 0.885), (0.5, 1.0))
     sstack = widget(bp, unreal.VerticalBox, "ScrubStack", scrub.get_name())
     stop = widget(bp, unreal.HorizontalBox, "ScrubTop", sstack.get_name())
@@ -3681,14 +3696,17 @@ def build_theater_hud():
         mbox.set_visibility(unreal.SlateVisibility.COLLAPSED)
         rounded(widget(bp, unreal.Border, f"Mark{i}Ink", mbox.get_name()), 2, GOLD)
 
+    shead = sized(bp, "ScrubHead", scanvas.get_name(), width=8, height=24)
+    place(shead, (0.0, 0.5), (0.5, 0.5), (0.0, 0.0))
+    rounded(widget(bp, unreal.Border, "ScrubHeadInk", shead.get_name()), 3, WHITE)
+
     bnow = widget(bp, unreal.TextBlock, "BookmarkNow", sstack.get_name())
     text_style(bnow, "", 16, GOLD, "Bold")
     gap(bnow, top=6)
     bnow.set_visibility(unreal.SlateVisibility.COLLAPSED)
 
     # Toast above scrub panel.
-    toast = rounded(widget(bp, unreal.Border, "Toast", "Root"), 8, FORGE_FILL)
-    toast.set_editor_property("padding", unreal.Margin(0, 0, 20, 0))
+    toast = theater_card_chrome(bp, "Toast", "Root", (0, 0, 20, 0))
     place(toast, (0.5, 0.77), (0.5, 1.0))
     toast.set_visibility(unreal.SlateVisibility.COLLAPSED)
     trow = widget(bp, unreal.HorizontalBox, "ToastRow", toast.get_name())
@@ -3700,8 +3718,7 @@ def build_theater_hud():
     middle(tsaid)
 
     # Bottom control bar.
-    strip = rounded(widget(bp, unreal.Border, "ControlBar", "Root"), 10, FORGE_FILL)
-    strip.set_editor_property("padding", unreal.Margin(22, 12, 4, 12))
+    strip = theater_card_chrome(bp, "ControlBar", "Root", (22, 12, 4, 12))
     place(strip, (0.5, 0.955), (0.5, 1.0))
     crow = widget(bp, unreal.HorizontalBox, "ControlRow", strip.get_name())
     for i, (key, action) in enumerate(THEATER_CONTROLS):
@@ -3709,6 +3726,281 @@ def build_theater_hud():
         control.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 22, 0))
 
     finish(bp, name)
+
+
+def build_theater_browser():
+    """In-game Saved Films browser (`WBP_MJOLNIRTheaterBrowser`,
+    mods/MJOLNIRLobby/Scripts/theater_browser.lua): lists all local `.film`
+    captures across autosave & SavedFilms with filter chips, search, live map
+    cover preview, telemetry stats, PLAY FILM, and SHARE TO HUB."""
+    name = "WBP_MJOLNIRTheaterBrowser"
+    bp = fresh_widget(name, unreal.CommonActivatableWidget)
+    screen_canvas(bp)
+    screen_header(bp, "THEATER", "SAVED FILMS")
+    events = []
+
+    # Top filter & search bar across the full content width.
+    bar_wrap = sized(bp, "TopBarSize", "Root", width=2252)
+    place(bar_wrap, (0.06, 0.202), (0.0, 0.0))
+    bar = widget(bp, unreal.HorizontalBox, "TopBar", bar_wrap.get_name())
+
+    for key, label in (
+        ("All", "ALL FILMS"),
+        ("Mp", "MULTIPLAYER"),
+        ("Forge", "FORGE"),
+        ("Shared", "ON HUB"),
+        ("Bookmarked", "BOOKMARKS"),
+    ):
+        chip = widget(bp, unreal.Button, f"Filter{key}", bar.get_name())
+        row_button_style(chip, padding=(18, 9, 18, 9))
+        chip.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 10, 0))
+        middle(chip)
+        txt = widget(bp, unreal.TextBlock, f"Filter{key}Label", chip.get_name())
+        text_style(txt, label, 17, WHITE, "Bold")
+        ev_key = key.lower()
+        events += [
+            (chip.get_name(), "OnClicked", f"filter:{ev_key}"),
+            (chip.get_name(), "OnHovered", f"btn_hover:Filter{key}"),
+            (chip.get_name(), "OnUnhovered", f"btn_unhover:Filter{key}"),
+        ]
+
+    sbox_wrap = sized(bp, "SearchWrap", bar.get_name(), width=430)
+    sbox_wrap.get_editor_property("slot").set_padding(unreal.Margin(8, 0, 10, 0))
+    middle(sbox_wrap)
+    sbar = widget(bp, unreal.Border, "SearchBorder", sbox_wrap.get_name())
+    if CHROME.get("PanelSubtle"):
+        sbar.set_editor_property("background", box_brush(CHROME["PanelSubtle"], (0.08, 0.12, 0.08, 0.12)))
+        sbar.set_editor_property("brush_color", unreal.LinearColor(1.0, 1.0, 1.0, 1.0))
+    else:
+        rounded(sbar, 8, (0.005, 0.018, 0.03, 0.82))
+    sbar.set_editor_property("padding", unreal.Margin(14, 4, 8, 4))
+    srow = widget(bp, unreal.HorizontalBox, "SearchRow", sbar.get_name())
+    sinput = widget(bp, unreal.EditableTextBox, "SearchBox", srow.get_name())
+    sinput.set_editor_property("hint_text", unreal.Text("SEARCH MAP, FILE, DATE"))
+    sinput.set_editor_property("clear_keyboard_focus_on_commit", False)
+    text_input_style(sinput, 19)
+    fill(sinput, 1)
+    middle(sinput)
+    sclear = widget(bp, unreal.Button, "SearchClear", srow.get_name())
+    flat_style(sclear, (0, 0, 0, 0), (0.12, 0.32, 0.43, 0.8), (0.20, 0.48, 0.60, 0.95), padding=(10, 5, 10, 5))
+    middle(sclear)
+    sclear.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    text_style(widget(bp, unreal.TextBlock, "SearchClearLabel", sclear.get_name()), "CLEAR", 14, GREY)
+    events += [
+        ("SearchBox", "OnTextChanged", "search"),
+        ("SearchBox", "OnTextCommitted", "searched"),
+        ("SearchClear", "OnClicked", "search_clear"),
+    ]
+
+    ref = widget(bp, unreal.Button, "Refresh", bar.get_name())
+    row_button_style(ref, padding=(18, 9, 18, 9))
+    middle(ref)
+    text_style(widget(bp, unreal.TextBlock, "RefreshLabel", ref.get_name()), "REFRESH", 17, ACCENT, "Bold")
+    events += [
+        ("Refresh", "OnClicked", "refresh"),
+        ("Refresh", "OnHovered", "btn_hover:Refresh"),
+        ("Refresh", "OnUnhovered", "btn_unhover:Refresh"),
+    ]
+
+    cnt = widget(bp, unreal.TextBlock, "CountLabel", bar.get_name())
+    text_style(cnt, "0 SAVED FILMS", 18, GREY, "Bold")
+    cnt.set_editor_property("justification", unreal.TextJustify.RIGHT)
+    fill(cnt, 1)
+    middle(cnt)
+
+    # Signature left cyan guide rail beside the film table.
+    if CHROME.get("LeftRail"):
+        rail_size = sized(bp, "BrowserRailSize", "Root", width=10, height=850)
+        place(rail_size, (0.048, 0.265), (0.5, 0.0))
+        rail_img = widget(bp, unreal.Image, "BrowserRail", rail_size.get_name())
+        rail_img.set_brush_from_texture(CHROME["LeftRail"], False)
+        rail_img.set_visibility(unreal.SlateVisibility.HIT_TEST_INVISIBLE)
+
+    # Left list panel.
+    list_panel = panel(bp, "ListPanel", "Root", padding=(20, 18, 20, 16))
+    place(list_panel, (0.06, 0.265), (0.0, 0.0))
+    sized(bp, "ListSize", "ListPanel", width=1310, height=816)
+    widget(bp, unreal.VerticalBox, "ListStack", "ListSize")
+    top_rule(bp, "ListRule", "ListStack")
+
+    thead = widget(bp, unreal.HorizontalBox, "TableHeader", "ListStack")
+    thead.get_editor_property("slot").set_padding(unreal.Margin(14, 2, 14, 8))
+    h_map = widget(bp, unreal.TextBlock, "HeadMap", thead.get_name())
+    text_style(h_map, "MAP / MODE / RECORDED", 15, ACCENT, "Bold")
+    fill(h_map, 1)
+    for hkey, htitle, hwidth in (("Duration", "LENGTH", 115), ("Size", "SIZE", 125), ("Hub", "STATUS", 120)):
+        hbox = sized(bp, f"Head{hkey}Size", thead.get_name(), width=hwidth)
+        htxt = widget(bp, unreal.TextBlock, f"Head{hkey}", hbox.get_name())
+        text_style(htxt, htitle, 15, ACCENT, "Bold")
+        htxt.set_editor_property("justification", unreal.TextJustify.RIGHT)
+    sized(bp, "HeadScrollGap", thead.get_name(), width=sum(SCROLLBAR))
+    gap(rule(bp, "TableHeaderRule", "ListStack"), bottom=8)
+
+    scroll_box = sized(bp, "FilmScrollSize", "ListStack", height=740)
+    scroll = widget(bp, unreal.ScrollBox, "FilmScroll", scroll_box.get_name())
+    slim_scroll(scroll, "FilmScroll")
+
+    empty_box = widget(bp, unreal.VerticalBox, "EmptyBox", scroll.get_name())
+    empty_box.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    empty_box.get_editor_property("slot").set_padding(unreal.Margin(24, 36, 24, 24))
+    etitle = widget(bp, unreal.TextBlock, "EmptyTitle", empty_box.get_name())
+    text_style(etitle, "NO SAVED FILMS FOUND", 26, WHITE, "Bold")
+    ebody = widget(bp, unreal.TextBlock, "EmptyBody", empty_box.get_name())
+    text_style(ebody, "Play a multiplayer or Forge match with MJOLNIRTheater enabled, or open a replay from the Hub.", 18, GREY)
+    wrapped(ebody)
+    gap(ebody, top=8)
+
+    for i in range(THEATER_BROWSER_ROWS):
+        row = widget(bp, unreal.Button, f"FilmRow{i}", scroll.get_name())
+        row_button_style(row, padding=(14, 10, 14, 10))
+        row.set_visibility(unreal.SlateVisibility.COLLAPSED)
+        gap(row, bottom=5)
+        cols = widget(bp, unreal.HorizontalBox, f"FilmRow{i}Cols", row.get_name())
+        unpadded(cols)
+        cols.get_editor_property("slot").set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_FILL)
+        cols.get_editor_property("slot").set_vertical_alignment(unreal.VerticalAlignment.V_ALIGN_CENTER)
+
+        cbox = sized(bp, f"FilmRow{i}CodeSize", cols.get_name(), width=70)
+        middle(cbox)
+        cpill = widget(bp, unreal.Border, f"FilmRow{i}CodeBox", cbox.get_name())
+        rounded(cpill, 6, (0.04, 0.13, 0.19, 0.85), padding=(8, 6, 8, 6))
+        ctxt = widget(bp, unreal.TextBlock, f"FilmRow{i}Code", cpill.get_name())
+        text_style(ctxt, "BGL", 16, ACCENT, "Bold")
+        ctxt.set_editor_property("justification", unreal.TextJustify.CENTER)
+
+        mcol = widget(bp, unreal.VerticalBox, f"FilmRow{i}Meta", cols.get_name())
+        mcol.get_editor_property("slot").set_padding(unreal.Margin(14, 0, 12, 0))
+        fill(mcol, 1)
+        middle(mcol)
+        ftitle = widget(bp, unreal.TextBlock, f"FilmRow{i}Title", mcol.get_name())
+        text_style(ftitle, "", 21, WHITE, "Bold")
+        ftitle.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
+        fsub = widget(bp, unreal.TextBlock, f"FilmRow{i}Sub", mcol.get_name())
+        text_style(fsub, "", 15, GREY)
+        fsub.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
+        gap(fsub, top=2)
+
+        dbox = sized(bp, f"FilmRow{i}DurationSize", cols.get_name(), width=115)
+        middle(dbox)
+        dtxt = widget(bp, unreal.TextBlock, f"FilmRow{i}Duration", dbox.get_name())
+        text_style(dtxt, "", 18, WHITE, "Bold")
+        dtxt.set_editor_property("justification", unreal.TextJustify.RIGHT)
+
+        sbox = sized(bp, f"FilmRow{i}SizeBox", cols.get_name(), width=125)
+        middle(sbox)
+        stxt = widget(bp, unreal.TextBlock, f"FilmRow{i}Size", sbox.get_name())
+        text_style(stxt, "", 16, GREY)
+        stxt.set_editor_property("justification", unreal.TextJustify.RIGHT)
+
+        bbox = sized(bp, f"FilmRow{i}BadgeBox", cols.get_name(), width=120)
+        middle(bbox)
+        btxt = widget(bp, unreal.TextBlock, f"FilmRow{i}Badge", bbox.get_name())
+        text_style(btxt, "", 15, GOLD, "Bold")
+        btxt.set_editor_property("justification", unreal.TextJustify.RIGHT)
+
+        events += [
+            (f"FilmRow{i}", "OnClicked", f"film:{i}"),
+            (f"FilmRow{i}", "OnHovered", f"film_hover:{i}"),
+            (f"FilmRow{i}", "OnUnhovered", f"film_unhover:{i}"),
+        ]
+
+    # Right Selected Film Inspector panel.
+    detail = panel(bp, "DetailPanel", "Root", padding=(28, 22, 28, 22))
+    place(detail, (0.94, 0.265), (1.0, 0.0))
+    sized(bp, "DetailSize", "DetailPanel", width=846, height=810)
+    dstack = widget(bp, unreal.VerticalBox, "DetailStack", "DetailSize")
+    top_rule(bp, "DetailRule", "DetailStack")
+
+    dhead = widget(bp, unreal.HorizontalBox, "DetailHead", dstack.get_name())
+    gap(dhead, bottom=4)
+    cover = map_image(bp, "DetailCover", dhead.get_name(), 448, 252)
+    cover.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 20, 0))
+
+    dmeta = widget(bp, unreal.VerticalBox, "DetailMeta", dhead.get_name())
+    fill(dmeta, 1)
+    middle(dmeta)
+    dmode = widget(bp, unreal.TextBlock, "DetailMode", dmeta.get_name())
+    text_style(dmode, "SLAYER  /  60 HZ", 16, ACCENT, "Bold")
+    dtitle = widget(bp, unreal.TextBlock, "DetailTitle", dmeta.get_name())
+    text_style(dtitle, "SELECT A SAVED FILM", 30, WHITE, "Bold")
+    wrapped(dtitle)
+    gap(dtitle, top=6)
+    drec = widget(bp, unreal.TextBlock, "DetailRecorded", dmeta.get_name())
+    text_style(drec, "", 15, GREY)
+    wrapped(drec)
+    gap(drec, top=6)
+
+    gap(rule(bp, "DetailStatsRule", dstack.get_name()), top=12, bottom=12)
+
+    stat_rows = (
+        (("StatDuration", "DURATION"), ("StatSize", "FILE SIZE")),
+        (("StatTier", "HUB TIER"), ("StatBookmarks", "BOOKMARKS")),
+        (("StatPlayers", "PLAYERS"), ("StatFile", "FILE NAME")),
+    )
+    for ridx, pair in enumerate(stat_rows):
+        sgrid = widget(bp, unreal.HorizontalBox, f"DetailStatRow{ridx}", dstack.get_name())
+        gap(sgrid, bottom=10)
+        for cidx, (skey, slabel) in enumerate(pair):
+            tile = widget(bp, unreal.Border, f"{skey}Tile", sgrid.get_name())
+            if CHROME.get("PanelSubtle"):
+                tile.set_editor_property("background", box_brush(CHROME["PanelSubtle"], (0.08, 0.12, 0.08, 0.12)))
+                tile.set_editor_property("brush_color", unreal.LinearColor(1.0, 1.0, 1.0, 1.0))
+            else:
+                tile.set_editor_property("brush_color", unreal.LinearColor(0.02, 0.05, 0.08, 0.72))
+            tile.set_editor_property("padding", unreal.Margin(14, 10, 14, 10))
+            tile.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
+            fill(tile, 1)
+            tile.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 10 if cidx == 0 else 0, 0))
+            scol = widget(bp, unreal.VerticalBox, f"{skey}Col", tile.get_name())
+            lbl = widget(bp, unreal.TextBlock, f"{skey}Label", scol.get_name())
+            text_style(lbl, slabel, 13, ACCENT, "Bold")
+            val = widget(bp, unreal.TextBlock, f"{skey}Value", scol.get_name())
+            text_style(val, "—", 18, WHITE, "Bold")
+            val.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
+            gap(val, top=3)
+
+    notice = widget(bp, unreal.Border, "ShareNotice", dstack.get_name())
+    rounded(notice, 8, (0.03, 0.11, 0.16, 0.90), padding=(14, 10, 14, 10))
+    gap(notice, top=4, bottom=6)
+    notice.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    ntext = widget(bp, unreal.TextBlock, "ShareNoticeText", notice.get_name())
+    text_style(ntext, "", 16, ACCENT, "Bold")
+    wrapped(ntext)
+
+    fill(widget(bp, unreal.Spacer, "DetailSpacer", dstack.get_name()), 1)
+
+    play_btn = menu_button(bp, "PlayFilm", "PLAY FILM", dstack.get_name(), size=24, events=events,
+                           align="center", padding=(28, 14, 28, 14))
+    gap(play_btn, bottom=8)
+    events.append(("PlayFilm", "OnClicked", "play"))
+
+    act_row = widget(bp, unreal.HorizontalBox, "DetailActions", dstack.get_name())
+    for idx, (bkey, blabel, bev, collapsed) in enumerate((
+        ("ShareFilm", "SHARE TO HUB", "share", False),
+        ("OpenHub", "OPEN ON HUB", "open_hub", True),
+        ("Back", "BACK", "back", False),
+    )):
+        btn = menu_button(bp, bkey, blabel, act_row.get_name(), size=18, events=events,
+                          align="center", padding=(14, 12, 14, 12))
+        fill(btn, 1)
+        btn.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 8 if idx < 2 else 0, 0))
+        if collapsed:
+            btn.set_visibility(unreal.SlateVisibility.COLLAPSED)
+        events.append((bkey, "OnClicked", bev))
+
+    text_style(
+        footer(bp, hints=(("ENTER", "PLAY FILM"), ("F7", "SHARE"), ("ESC", "BACK"))),
+        "SELECT A SAVED FILM TO WATCH IN THEATER OR SHARE TO MJOLNIRCORE.COM",
+        19,
+        GREY,
+    )
+
+    if not ui.compile_widget(bp):
+        fail(f"{name} does not compile (widget tree)")
+    if not ui.add_string_function(bp, "MJ_Event", "Name", ""):
+        fail("MJ_Event")
+    bind_events(bp, events)
+    finish_screen(bp, name)
 
 
 def build_label():
@@ -3747,6 +4039,7 @@ build_game_settings()
 build_chat()
 build_sound_mixer()
 build_theater_hud()
+build_theater_browser()
 build_label()
 build_forge_hud(import_hud_icons("ForgeIcons", FORGE_ICON_ROOT, "T_MJForge_"))
 build_forge_label()
