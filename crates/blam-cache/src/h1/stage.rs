@@ -455,7 +455,7 @@ fn build_clusters_json(
 /// `mod2` (`+0xAC` markers, stride `0x40`, instances at `+0x34` stride `0x20`:
 /// `node` i8 at `+0x02`, `pos` f32x3 at `+0x04`, `rot` quat at `+0x10`),
 /// composed with its node's rest pose (`+0xB8`, stride `0x9C`).
-fn h1_marker_local_transforms(map: &CacheFile, mod_datum: u32, marker: &str) -> Vec<([f32; 3], [f32; 3])> {
+pub(crate) fn h1_marker_local_transforms(map: &CacheFile, mod_datum: u32, marker: &str) -> Vec<([f32; 3], [f32; 3])> {
     let mut out = Vec::new();
     if marker.is_empty() {
         return out;
