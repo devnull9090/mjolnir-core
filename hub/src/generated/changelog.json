@@ -39,6 +39,42 @@
   ],
   "releases": [
     {
+      "product": "cli",
+      "productName": "MJOLNIR CLI",
+      "version": "0.14.0",
+      "tag": "cli-v0.14.0",
+      "title": "Halo 1 maps through the CLI's own stager",
+      "date": "2026-12-12",
+      "summary": "mjolnir cache stage stages Halo 1 maps as the released remasters were built, and reads Halo 3, Reach, Halo 4 and Halo 2 Anniversary caches.",
+      "body": "### Added\n\n- **More games' caches.** `mjolnir cache info` and `mjolnir cache stage` read\n  MCC caches from Halo 1, Halo 3, Halo: Reach, Halo 4 and Halo 2 Anniversary\n  multiplayer, beside Halo 2.\n- **A machine's device record.** A staged Halo 1 machine carries its tag's\n  device and machine fields, its placement's groups and flags, and the frames\n  of its device position animation.\n\n### Fixed\n\n- **Halo 1 staging matches the released packs.** Pickups carry every\n  permutation, weight, model and origin offset; equally weighted collection\n  entries keep the first listed; skies follow the placed objects; a BSP has\n  one primitive per material; a texture is named by its whole tag path and\n  keeps its mipmaps.\n- **Shader fields read from their own offsets.** An environment shader's\n  diffuse flags and a water shader's ripples.\n- **Looping sounds** no longer get a minimum distance the tag does not give.\n\n### Known issues\n\n- A Halo 1 machine's model is staged as a static mesh, without its nodes and\n  markers, so a moving machine stands still in a rebuilt remaster.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "More games' caches. mjolnir cache info and mjolnir cache stage read MCC caches from Halo 1, Halo 3, Halo: Reach, Halo 4 and Halo 2 Anniversary multiplayer, beside Halo 2.",
+            "A machine's device record. A staged Halo 1 machine carries its tag's device and machine fields, its placement's groups and flags, and the frames of its device position animation."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Halo 1 staging matches the released packs. Pickups carry every permutation, weight, model and origin offset; equally weighted collection entries keep the first listed; skies follow the placed objects; a BSP has one primitive per material; a texture is named by its whole tag path and keeps its mipmaps.",
+            "Shader fields read from their own offsets. An environment shader's diffuse flags and a water shader's ripples.",
+            "Looping sounds no longer get a minimum distance the tag does not give."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "A Halo 1 machine's model is staged as a static mesh, without its nodes and markers, so a moving machine stands still in a rebuilt remaster."
+          ]
+        }
+      ],
+      "path": "/changelog/cli/0.14.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.14.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.14.0"
+    },
+    {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
       "version": "0.67.0",
@@ -66,6 +102,39 @@
       "path": "/changelog/mods/0.67.0",
       "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.67.0.md",
       "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.67.0"
+    },
+    {
+      "product": "tag-editor",
+      "productName": "MJOLNIR Tag Editor",
+      "version": "0.26.0",
+      "tag": "tag-editor-v0.26.0",
+      "title": "A native 3D viewport, script editor and map browser",
+      "date": "2026-12-12",
+      "summary": "The 3D views are drawn by a new native renderer, and the editor gains scenario editing in 3D, a script editor, batch edits and a browser for the games' map files.",
+      "body": "### Added\n\n- **A native 3D viewport.** Scenario, model and mesh views are drawn by the\n  editor's own renderer: sun shadows, physically based materials, sky, fog\n  and bloom, with skinned models and animation playback.\n- **Scenario editing in 3D.** Move, rotate and scale gizmos, a placement\n  brush that follows the surface, snap to floor, pickable trigger volumes,\n  duplicate, delete and copy and paste of transforms.\n- **A script editor.** Completion, a parameter bar, and errors that jump to\n  their line.\n- **Tag productivity.** Merge single fields between two tags in the diff\n  view, search and replace a field across many tags, and clone a tag with\n  the tags it depends on.\n- **A map file browser.** Open Halo 1, 2, 3, ODST, Reach, 4 and Halo 2\n  Anniversary map files, preview Halo 2 geometry, bitmaps and sounds, and\n  stage a map for conversion.\n- **Lightmap preview.** A level's baked lighting in 3D, by channel.\n- **Live view.** A snapshot of the running game's world, and moving the\n  player or an object from the editor.\n\n### Changed\n\n- **The earlier browser-drawn 3D views are replaced** by the native viewport.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "A native 3D viewport. Scenario, model and mesh views are drawn by the editor's own renderer: sun shadows, physically based materials, sky, fog and bloom, with skinned models and animation playback.",
+            "Scenario editing in 3D. Move, rotate and scale gizmos, a placement brush that follows the surface, snap to floor, pickable trigger volumes, duplicate, delete and copy and paste of transforms.",
+            "A script editor. Completion, a parameter bar, and errors that jump to their line.",
+            "Tag productivity. Merge single fields between two tags in the diff view, search and replace a field across many tags, and clone a tag with the tags it depends on.",
+            "A map file browser. Open Halo 1, 2, 3, ODST, Reach, 4 and Halo 2 Anniversary map files, preview Halo 2 geometry, bitmaps and sounds, and stage a map for conversion.",
+            "Lightmap preview. A level's baked lighting in 3D, by channel.",
+            "Live view. A snapshot of the running game's world, and moving the player or an object from the editor."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "The earlier browser-drawn 3D views are replaced by the native viewport."
+          ]
+        }
+      ],
+      "path": "/changelog/tag-editor/0.26.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/tag-editor/0.26.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/tag-editor-v0.26.0"
     },
     {
       "product": "mods",

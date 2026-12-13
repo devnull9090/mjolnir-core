@@ -2396,6 +2396,9 @@ def stage_assemble(code, m, p):
         level["landscape"]["pbr"]["foot_mpc"] = True
     if m.get("indoor"):
         level["landscape"]["indoor"] = True
+        # An indoor map has no foliage stage: the conversion's own scatter
+        # (the plain map's grass, on by default) is not the remaster's.
+        level.pop("foliage", None)
     # `ground_looks`: some ground slots' own parameters over the ground's
     # (MJOLNIRLevelLoader cut.looks), by shader name substring: Ice Fields'
     # ice patches as ice.

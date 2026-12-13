@@ -83,7 +83,7 @@
     "weapons/shotgun/shotgun": ["shotgun", "assault_rifle"],
     "weapons/shotgun/c3_shotgun": ["shotgun", "assault_rifle"],
     "weapons/hshotgun/hshotgun": ["shotgun", "assault_rifle"],
-    "weapons/flamethrower/flamethrower": ["flamethrower", "assault_rifle"],
+    "weapons/flamethrower/flamethrower": ["flamethrower"],
     "weapons/plasma_cannon/plasma_cannon": ["fuel_rod_gun"],
     "weapons/flak_cannon/d_flak_cannon": ["fuel_rod_gun"],
     "weapons/energy_sword/energy_sword": ["energy_sword"],
