@@ -58,9 +58,11 @@ impl TextureStager {
             .entry(datum)
             .map(|e| e.name.clone())
             .unwrap_or_else(|| format!("bitm_{datum:08x}"));
-        let faded = bitmap::has_faded_mips(cache, datum);
-        let result = bitmap::decode_2d(cache, datum, index, faded).and_then(|levels| {
-            let raw_stem = sanitize(path.rsplit('\\').next().unwrap_or(&path));
+        // Every level the tag ships: the mipmaps are the tag's own (faded
+        // towards grey on detail maps, cut for alpha-tested ones), so they go
+        // out beside the PNG for the import to keep, as halo2ue wrote them.
+        let result = bitmap::decode_2d(cache, datum, index, true).and_then(|levels| {
+            let raw_stem = texture_stem(&path);
             let base_stem = if raw_stem.is_empty() {
                 format!("bitm_{datum:08x}")
             } else {
@@ -74,7 +76,7 @@ impl TextureStager {
             let png_path = dir.join("textures").join(&name);
             let has_alpha = levels[0].rgba.chunks_exact(4).any(|p| p[3] < 255);
             write_png(&png_path, &levels[0])?;
-            if faded && levels.len() > 1 {
+            if levels.len() > 1 {
                 let dds_path = dir.join("textures").join(name.replace(".png", ".dds"));
                 write_dds(&dds_path, &levels)?;
             }
@@ -133,7 +135,7 @@ impl TextureStager {
                     p.copy_from_slice(&[0, 0, 0, (a * 255.0).round().clamp(0.0, 255.0) as u8]);
                 }
             }
-            let raw_stem = sanitize(path.rsplit('\\').next().unwrap_or(&path));
+            let raw_stem = texture_stem(&path);
             let base_stem = if raw_stem.is_empty() {
                 format!("bitm_{datum:08x}")
             } else {
@@ -180,7 +182,7 @@ impl TextureStager {
             .map(|e| e.name.clone())
             .unwrap_or_else(|| format!("cube_{datum:08x}"));
         let result = bitmap::decode_cube(cache, datum, index).and_then(|faces| {
-            let raw_stem = sanitize(path.rsplit('\\').next().unwrap_or(&path));
+            let raw_stem = texture_stem(&path);
             let stem = if raw_stem.is_empty() {
                 format!("cube_{datum:08x}")
             } else {
@@ -188,7 +190,7 @@ impl TextureStager {
             };
             let mut names = Vec::with_capacity(6);
             for (fi, face) in faces.iter().enumerate() {
-                let name = format!("{stem}_{:04x}__face{fi}.png", datum & 0xFFFF);
+                let name = if index == 0 { format!("{stem}__face{fi}.png") } else { format!("{stem}_{index}__face{fi}.png") };
                 write_png(&dir.join("textures").join(&name), face)?;
                 names.push(name);
             }
@@ -363,7 +365,7 @@ impl ShaderTable {
         let bitm = Group::new(b"bitm");
         let env_flags = root.u16(0x28);
         let shader_type = root.u16(0x2A);
-        let diffuse_flags = root.u16(0x84);
+        let diffuse_flags = root.u16(0x6C);
         let base_ref = root.tagref_group(0x88, bitm);
         let det_func = root.u16(0xB0);
         let prim_scale = clean_scale(root.f32(0xB4));
@@ -1132,7 +1134,7 @@ impl ShaderTable {
         let mut ripple_indices = BTreeSet::new();
         ripple_indices.insert(0usize);
         let ripples: Vec<Value> = root
-            .block(0x104, 0x4C)
+            .block(0x124, 0x4C)
             .iter()
             .map(|r| {
                 let mi = r.u16(0x3A) as usize;
@@ -1337,5 +1339,28 @@ mod tests {
         assert!((s.f32(0xB8) - 0.75).abs() < 1e-6);
         assert!((s.f32(0xBC) - 0.25).abs() < 1e-6);
         assert_eq!(s.u16(0xC0), 3);
+    }
+}
+
+/// A staged texture's file stem: the bitmap tag's whole path, as halo2ue
+/// and the Halo 2 stager name it (`levels\test\x\bitmaps\y` becomes
+/// `levels_test_x_bitmaps_y`). The name is the same on every map that holds
+/// the tag, which map settings, the loader's texture tables and the cooked
+/// `T_<stem>` assets all rely on.
+fn texture_stem(path: &str) -> String {
+    sanitize(path)
+}
+
+#[cfg(test)]
+mod texture_stem_tests {
+    use super::texture_stem;
+
+    #[test]
+    fn the_whole_tag_path_names_the_texture() {
+        assert_eq!(
+            texture_stem("levels\\test\\timberland\\bitmaps\\timberland stream"),
+            "levels_test_timberland_bitmaps_timberland_stream"
+        );
+        assert_ne!(texture_stem("levels\\a30\\bitmaps\\detail grass"), texture_stem("levels\\b30\\bitmaps\\detail grass"));
     }
 }

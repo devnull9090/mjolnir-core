@@ -230,7 +230,7 @@ def infer_weapon_role(spec, asset=""):
         return ["plasma_rifle", "plasma_pistol"]
     # Flamethrower / short-range stream
     if "flame" in low or label == "ft" or (0.0 < init_vel < 0.7 and rps >= 8.0 and not uses_battery):
-        return ["flamethrower", "assault_rifle"]
+        return ["flamethrower"]
     # Mid-range precision rifles (battle rifle, carbine, DMR)
     if any(tok in low for tok in ("battle", "br55", "carbine", "dmr", "rifle")) and "assault" not in low and "sniper" not in low:
         return ["battle_rifle", "assault_rifle"]
@@ -3127,8 +3127,11 @@ def ambient_sounds(sounds_dir, root, to_ue):
     # clusters' bounds with their set (the loader fades between sets).
     bg_list = manifest.get("background") or []
     bg_index = {s: idx for idx, s in enumerate(bg_list)}
-    zoned = manifest.get("background_zones") or []
-    has_zones = any(isinstance(z, dict) and z.get("sound") in bg_index for z in zoned)
+    # Only zones with bounds place a set: the Halo 1 stager names each
+    # cluster's set with no box (the cluster records carry the bounds).
+    zoned = [z for z in manifest.get("background_zones") or []
+             if isinstance(z, dict) and isinstance(z.get("min"), list) and isinstance(z.get("max"), list)]
+    has_zones = any(z.get("sound") in bg_index for z in zoned)
     background, emitters, details = [], [], []
     for k, lsnd in enumerate(bg_list):
         details += detail_sounds(lsnd, **({"set": k} if has_zones else {}))
@@ -3143,7 +3146,7 @@ def ambient_sounds(sounds_dir, root, to_ue):
     origin = to_ue([0.0, 0.0, 0.0])
     zones = []
     for z in zoned:
-        if not isinstance(z, dict) or z.get("sound") not in bg_index:
+        if z.get("sound") not in bg_index:
             continue
         a, b = to_ue(z["min"]), to_ue(z["max"])
         zones.append({"min": [round(min(a[i], b[i]), 1) for i in range(3)],
