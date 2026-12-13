@@ -81,6 +81,7 @@ local log = UI.log
 local retainUIClass = dofile(MOD_DIR .. "\\Scripts\\class_lifetime.lua").new({
     "WBP_MJOLNIRLobby", "WBP_MJOLNIRMapSelect", "WBP_MJOLNIRFindGames", "WBP_MJOLNIRGameSettings",
     "WBP_MJOLNIRMapDownload", "WBP_MJOLNIRGameTypeSelect", "WBP_MJOLNIRPostGame",
+    "WBP_MJOLNIRTheaterBrowser",
 }, log)
 Presence.init({ modDir = MOD_DIR, json = Json, log = log, reportSlow = UI.reportSlow })
 
@@ -527,6 +528,13 @@ local Find = nil                         -- FIND GAMES, while it is up
 local Found = { all = {}, games = {}, maps = {}, matching = 0, chosen = nil, loading = false }
 local listingStatus = nil                -- the lobby footer's last listing line
 local Pick = { map = nil, mode = nil }   -- the map select's choice, until SELECT
+Pick.theater = {
+    class = UI_ROOT .. "WBP_MJOLNIRTheaterBrowser.WBP_MJOLNIRTheaterBrowser_C",
+    available = nil,
+    browser = nil,
+    entry = { menu = nil, button = nil },
+    menuHook = false,
+}
 
 -- The map select's rows: the installed maps, then the hub's maps this PC
 -- does not have (`missing`), which SELECT downloads first (Live.prompt).
@@ -713,6 +721,11 @@ local gameSettings = nil
 local function hasGameSettings()
     if gameSettings == nil then gameSettings = loadClass(SETTINGS_CLASS) ~= nil end
     return gameSettings
+end
+
+Pick.theater.availableFn = function()
+    if Pick.theater.available == nil then Pick.theater.available = loadClass(Pick.theater.class) ~= nil end
+    return Pick.theater.available
 end
 
 --- Push one of our screens onto the game's menu stack.
@@ -1566,6 +1579,7 @@ local function drawLobby()
         setShown(Lobby.RulesBox, #rules > 0)
     end
     setShown(Lobby.FindGames, hasFindGames())
+    setShown(Lobby.Theater, Pick.theater.availableFn())
     local status = host and Games.status() or MODES.missingNote()
     -- A fireteam client that cannot play the host's map yet: what START
     -- (DOWNLOAD MAP or UPDATE MAP) does about it.
@@ -2729,6 +2743,9 @@ local LOBBY_EVENTS = {
     gametype = function()
         Pick.gameType.open()
     end,
+    theater = function()
+        if Pick.theater.open then Pick.theater.open() end
+    end,
     listing = function()
         if not Net.isHost() then return end
         Games.setPublic(not Games.isPublic())
@@ -2945,21 +2962,101 @@ local function onSettingsEvent(event)
     end
 end
 
+Pick.theater.launchMap = function(code)
+    if not UI.startupReady() then
+        return false, "finish title-screen sign-in before starting Theater"
+    end
+    local up = string.upper(tostring(code or ""))
+    local pc = UI.playerController()
+    local helpers = StaticFindObject(HELPERS)
+    local table_ = StaticFindObject(SCENARIOS)
+    if not (UI.valid(pc) and UI.valid(helpers) and UI.valid(table_)) then
+        return false, "frontend is not ready"
+    end
+    local known = MapLive.worlds({ up }, true)
+    if known and known[up] == false then
+        return false, up .. " is not installed on this PC"
+    end
+    local registered, why = MapLive.register(up)
+    if not registered then return false, up .. " is not registered: " .. tostring(why) end
+    local row = FName(up)
+    helpers:SetCampaignMode(pc, CAMPAIGN_MODE, pc)
+    local out = {}
+    helpers:GetCampaignSetup(pc, pc, out)
+    local setup = out.CampaignSetup
+    if not UI.valid(setup) then return false, "no campaign setup" end
+    helpers:SelectedMission(pc, setup, table_, row, pc, {})
+    helpers:SelectedDifficulty(pc, setup, DIFFICULTY_NORMAL, pc)
+    helpers:SelectedInsertionPoint(pc, setup, 0, pc)
+    helpers:SetClientLobbyMission(table_, row, pc)
+    helpers:SetClientLobbyDifficulty(DIFFICULTY_NORMAL, pc)
+    Games.hosting(false)
+    helpers:StartCountdown(setup, pc)
+    log(string.format("theater launching %s (solo countdown)", up))
+    Games.changed()
+    return true
+end
+
+Pick.theater.ensure = function()
+    if Pick.theater.browser then return Pick.theater.browser end
+    local okM, mod = pcall(dofile, MOD_DIR .. "\\Scripts\\theater_browser.lua")
+    if not okM or type(mod) ~= "table" then
+        log("theater browser load failed: " .. tostring(mod))
+        return nil
+    end
+    Pick.theater.browser = mod.create({
+        ui = UI,
+        theaterNativeDir = MODS_DIR .. "\\MJOLNIRTheater\\native",
+        loaderDir = LOADER_DIR,
+        log = log,
+        pushScreen = pushScreen,
+        showCover = Live.showCover,
+        launchUrl = Pick.launch,
+        mapTitle = function(code) return Live.title(code) end,
+        hasMap = function(code)
+            local up = string.upper(tostring(code or ""))
+            local known = MapLive.worlds({ up }, true)
+            if known and known[up] == false then return false end
+            return MapLive.register(up) == true
+        end,
+        openDownload = function(code, reason)
+            if not Live or not Live.prompt then return false end
+            Live.prompt(code, {
+                reason = reason,
+                action = "DOWNLOAD MAP",
+                readyText = "READY FOR THEATER",
+                onReady = function()
+                    if Pick.theater.open then Pick.theater.open() end
+                end,
+            })
+            return true
+        end,
+        launchTheaterMap = Pick.theater.launchMap,
+    })
+    return Pick.theater.browser
+end
+
 --- One event from a screen: "start", "map:3", "hover:3", "mode:1" ...
 local function onScreenEvent(isLobby, event, source)
+    local tb = Pick.theater.browser
     local activeScreen = (isLobby == true and Lobby) or (isLobby == false and Select)
         or (isLobby == "find" and Find) or (isLobby == "settings" and Tweak.screen)
-        or (isLobby == "gametype" and source) or nil
+        or (isLobby == "gametype" and source) or (isLobby == "theater" and tb and tb.screen) or nil
     local screenKind = (isLobby == true and "lobby") or (isLobby == false and "mapselect")
         or (isLobby == "find" and "findgames") or (isLobby == "settings" and "settings")
-        or (isLobby == "gametype" and "gametype") or nil
+        or (isLobby == "gametype" and "gametype") or (isLobby == "theater" and "theater") or nil
     if UI.polish.onEvent(activeScreen, event, screenKind) then return end
     if event == "logo" then
         local screens = { [true] = { Lobby, "lobby" }, [false] = { Select, "map-select" },
             find = { Find, "find-games" }, settings = { Tweak.screen, "game-settings" },
-            gametype = { source, "game-type" } }
+            gametype = { source, "game-type" }, theater = { tb and tb.screen, "theater" } }
         local s = screens[isLobby]
         if s then Pick.openSite(s[1], s[2]) end
+        return
+    end
+    if isLobby == "theater" then
+        local ctrl = Pick.theater.ensure()
+        if ctrl then ctrl.handleEvent(event, source) end
         return
     end
     if isLobby == "gametype" then return Pick.gameType.onEvent(event, source) end
@@ -3022,6 +3119,7 @@ local function hookScreenEvents()
     if hasFindGames() then specs[#specs + 1] = { FIND_CLASS, "find" } end
     if hasGameSettings() then specs[#specs + 1] = { SETTINGS_CLASS, "settings" } end
     if Pick.gameType.available() then specs[#specs + 1] = { Pick.gameType.class, "gametype" } end
+    if Pick.theater.availableFn() then specs[#specs + 1] = { Pick.theater.class, "theater" } end
     local all = true
     for _, spec in ipairs(specs) do
         if not screenEvents.hooked[spec[1]] then
@@ -3109,6 +3207,15 @@ local function openLobby()
         return
     end
     adoptLobby(screen)
+end
+
+Pick.theater.open = function()
+    hookScreenEvents()
+    local ctrl = Pick.theater.ensure()
+    if not ctrl then return end
+    if not ctrl.open() then
+        log("theater: could not push " .. Pick.theater.class)
+    end
 end
 
 --- The main menu's own MULTIPLAYER button (pakchunk985-MJOLNIRMENU) pushes
@@ -3215,6 +3322,61 @@ local function injectMainMenu()
         pcall(function() button.widget:SetVisibility(0) end)
     end)
     log("MULTIPLAYER added to the main menu (injected: pakchunk985-MJOLNIRMENU is not installed)")
+end
+
+--- Insert THEATER on WBP_MainMenu right below MULTIPLAYER (both with and without
+--- pakchunk985-MJOLNIRMENU), using MainButtonContainer.
+Pick.theater.injectMainMenu = function(menu)
+    menu = menu or liveMainMenu()
+    if not UI.valid(menu) then return end
+    if not Pick.theater.availableFn() then return end
+    local te = Pick.theater.entry
+    if te.menu == UI.addressOf(menu) and te.button and UI.valid(te.button.widget) then
+        UI.label(te.button, "THEATER")
+        return
+    end
+    local container = menu.MainButtonContainer
+    if not UI.valid(container) then return end
+    local mpAddr
+    local okN, mpBtn = pcall(function() return menu.MultiplayerButton end)
+    if okN and UI.valid(mpBtn) then
+        mpAddr = UI.addressOf(mpBtn)
+    elseif entry.button and UI.valid(entry.button.widget) then
+        mpAddr = UI.addressOf(entry.button.widget)
+    end
+    local mpIndex
+    local count = 0
+    pcall(function() count = container:GetChildrenCount() end)
+    for i = 0, count - 1 do
+        local okC, child = pcall(function() return container:GetChildAt(i) end)
+        if okC and mpAddr and UI.addressOf(child) == mpAddr then
+            mpIndex = i
+        end
+    end
+    local button, err = UI.button(menu, "THEATER", function()
+        if Pick.theater.open then Pick.theater.open() end
+    end)
+    if not button then
+        log("main menu theater entry: " .. tostring(err))
+        return
+    end
+    local added = false
+    if mpIndex then
+        added = pcall(function() container:InsertChildAt(mpIndex + 1, button.widget) end)
+    end
+    if not added then
+        added = pcall(function() container:AddChildToButtonContainer(button.widget) end)
+    end
+    if not added then
+        log("main menu theater entry: could not add to MainButtonContainer")
+        return
+    end
+    te.menu, te.button = UI.addressOf(menu), button
+    ExecuteInGameThreadWithDelay(60, function()
+        UI.label(button, "THEATER")
+        pcall(function() button.widget:SetVisibility(0) end)
+    end)
+    log("THEATER added to the main menu")
 end
 
 -------------------------------------------------------------------------------
@@ -4760,11 +4922,22 @@ local function watchMainMenu()
                 if not checked then log("update check: " .. tostring(err)) end
             end
             if not UI.valid(menu) then return end
+            if not Pick.theater.menuHook then
+                Pick.theater.menuHook = pcall(function()
+                    RegisterHook(MAIN_MENU .. ":BP_OnActivated", function()
+                        ExecuteInGameThreadWithDelay(60, function()
+                            if not nativeEntry(liveMainMenu()) then injectMainMenu() end
+                            Pick.theater.injectMainMenu()
+                        end)
+                    end)
+                end)
+            end
             if nativeEntry(menu) then
                 if nativeSeen ~= UI.addressOf(menu) then
                     nativeSeen = UI.addressOf(menu)
                     log("MULTIPLAYER is on the main menu (its own button)")
                 end
+                Pick.theater.injectMainMenu(menu)
                 return
             end
             if not menuHook then
@@ -4777,6 +4950,7 @@ local function watchMainMenu()
             if entry.menu ~= UI.addressOf(menu) or not (entry.button and UI.valid(entry.button.widget)) then
                 injectMainMenu()
             end
+            Pick.theater.injectMainMenu(menu)
         end)
         if not ok then log("main menu watch: " .. tostring(err)) end
         UI.reportSlow("main menu watch", started)
@@ -5145,7 +5319,21 @@ local function inMultiplayerMatch()
 end
 
 local function fixPauseMenu(menu)
-    if not UI.valid(menu) or not inMultiplayerMatch() then return end
+    if not UI.valid(menu) then return end
+    if not inFrontend() and readFile(LOADER_DIR .. "\\theater_running.txt") ~= nil then
+        local title = (readFile(LOADER_DIR .. "\\theater_running.txt") or ""):match("^[^\t]*\t[^\t]*\t([^\r\n]+)")
+        pcall(function() menu.HeaderText:SetText(FText((title or "SAVED FILM") .. "  —  THEATER")) end)
+        pcall(function() menu.RestartMissionButton:SetVisibility(1) end)
+        pcall(function() menu.ReloadCheckpointButton:SetVisibility(1) end)
+        pcall(function()
+            if UI.valid(menu.SaveQuitButton) then UI.label({ widget = menu.SaveQuitButton }, "LEAVE THEATER") end
+        end)
+        pcall(function()
+            if UI.valid(menu.QuitButton) then UI.label({ widget = menu.QuitButton }, "LEAVE THEATER") end
+        end)
+        return
+    end
+    if not inMultiplayerMatch() then return end
     -- The header is the mission's title, and every converted map is a
     -- mission clone (B40's "Assault on the Control Room"): name the map.
     local title = (readFile(LOADER_DIR .. "\\running.txt") or ""):match("^[^\t]*\t[^\t]*\t([^\r\n]+)")
@@ -5663,6 +5851,10 @@ local function initialize()
     watchPostGame()
     RegisterConsoleCommandHandler("mjolnir_lobby", function()
         openLobby()
+        return true
+    end)
+    RegisterConsoleCommandHandler("mjolnir_theater", function()
+        if Pick.theater.open then Pick.theater.open() end
         return true
     end)
     log("ready (" .. #installedMaps() .. " map(s) installed)")

@@ -20,13 +20,46 @@
 /* CU4 Saved Film runtime RVAs (HaloSimulation_tag_release.dll) */
 #define MJOLNIR_THEATER_DLL_GAME_ENGINE_G_TICK       0x013b3c68u /* i32 current playback tick */
 #define MJOLNIR_THEATER_DLL_FILM_OPEN_STATE          0x013b3e88u /* i32 (-1 closed, 0 open) */
+#define MJOLNIR_THEATER_DLL_SAVED_FILM_HEADER_BUF    0x013b3e90u /* 0x1f9b8 B loaded BLF header */
+#define MJOLNIR_THEATER_DLL_FILM_LENGTH_TICKS        0x013b42ecu /* i32 flmh length_in_ticks */
+#define MJOLNIR_THEATER_DLL_FILM_GAME_OPTIONS        0x013b4778u /* 0x1ebb0 B game_options in header */
 #define MJOLNIR_THEATER_DLL_PLAYBACK_SPEED           0x013d440cu /* f32 (0.0..=3.0) */
-#define MJOLNIR_THEATER_DLL_PLAYBACK_PAUSED          0x013d4410u /* u8 */
+#define MJOLNIR_THEATER_DLL_PLAYBACK_PAUSED          0x013d4410u /* u8 (revert/end flag) */
 #define MJOLNIR_THEATER_DLL_PLAYBACK_SEEKING         0x013d4412u /* u8 */
 #define MJOLNIR_THEATER_DLL_SEEK_TARGET_TICK         0x013d4420u /* i32 */
 #define MJOLNIR_THEATER_DLL_PLAYBACK_END_TICK        0x013d4428u /* i32 (-1 = unset) */
+#define MJOLNIR_THEATER_DLL_DISABLE_VERSION_CHECK    0x013d4460u /* u8 */
+#define MJOLNIR_THEATER_DLL_MGLO_NAME                0x0152a7c0u /* hot-reload .mglo stem */
 #define MJOLNIR_THEATER_DLL_G_BLAM_ENGINE_SHELL      0x02c40028u /* ptr -> IBlamEngineShell */
 #define MJOLNIR_THEATER_SHELL_EMBEDDED_QUEUE_OFFSET  0x140u
+
+/* CU4 Saved Film boot / seek / lifecycle RVAs */
+#define MJOLNIR_THEATER_DLL_LAUNCH_MAP_FN          0x0000f650u /* 15-byte prologue */
+#define MJOLNIR_THEATER_DLL_QUIT_MODE_CHECK_JNE      0x0000ef18u /* 6-byte jne -> nop for MP quit */
+#define MJOLNIR_THEATER_DLL_GAME_LAUNCH_SAVED_FILM 0x00205500u /* official saved film launch */
+#define MJOLNIR_THEATER_DLL_GAME_OPTIONS_VALIDATE    0x00208cb0u
+#define MJOLNIR_THEATER_DLL_WORLD_SET_OUT_OF_SYNC  0x004f8fa0u /* 14-byte prologue */
+#define MJOLNIR_THEATER_DLL_SAVED_FILM_CLOSE         0x00214960u
+#define MJOLNIR_THEATER_DLL_SAVED_FILM_SET_SPEED     0x002149f0u
+#define MJOLNIR_THEATER_DLL_SAVED_FILM_SKIP_KEYFRAME 0x00214d50u
+#define MJOLNIR_THEATER_DLL_SAVED_FILM_SEEK_TICK     0x002150a0u
+#define MJOLNIR_THEATER_DLL_GAME_VARIANT_FINISH      0x0021c240u
+#define MJOLNIR_THEATER_DLL_MAP_VARIANT_FINISH       0x0032c500u
+#define MJOLNIR_THEATER_DLL_LAUNCH_STATE           0x013574e0u /* i32 launch state machine */
+#define MJOLNIR_THEATER_DLL_SAVED_FILM_DESC_VALID  0x013762ccu /* u32 (0x13760c8 + 0x204) */
+#define MJOLNIR_THEATER_DLL_G_SIMULATION_WORLD     0x02c0c978u /* ptr -> c_simulation_world */
+#define MJOLNIR_THEATER_DLL_PHYSICAL_ALLOC         0x000430b0u
+#define MJOLNIR_THEATER_DLL_PHYSICAL_FREE          0x00043160u
+#define MJOLNIR_THEATER_DLL_FILM_BUF_ALLOC_CALL    0x0021378au
+#define MJOLNIR_THEATER_DLL_FILM_BUF_FREE_CALL     0x00213e7du
+#define MJOLNIR_THEATER_DLL_FILM_ALLOC_VT_ALLOC    0x0083c158u
+#define MJOLNIR_THEATER_DLL_FILM_ALLOC_VT_FREE     0x0083c160u
+#define MJOLNIR_THEATER_DLL_FILM_ALLOC_ORIG_ALLOC  0x0029ea00u
+#define MJOLNIR_THEATER_DLL_FILM_ALLOC_ORIG_FREE   0x002136c0u
+#define MJOLNIR_THEATER_DLL_GAME_OPTIONS_BYTES       0x1ebb0u
+#define MJOLNIR_THEATER_GAME_OPTIONS_FILM_MODE_OFF   0x01cau
+#define MJOLNIR_THEATER_GAME_OPTIONS_RECORD_FILM_OFF 0x01cbu
+#define MJOLNIR_THEATER_MAX_LISTED_FILMS             64u
 
 #define MJOLNIR_THEATER_MIN_SPEED                    0.0f
 #define MJOLNIR_THEATER_MAX_SPEED                    3.0f
@@ -446,6 +479,217 @@ static inline size_t mjolnir_theater_build_announce_json(
     out[pos++] = '}';
     out[pos] = '\0';
     return pos;
+}
+
+typedef struct MjolnirFilmHeaderInfo {
+    uint8_t  valid;
+    uint8_t  game_mode;
+    uint8_t  simulation_type;
+    uint8_t  player_count;
+    uint16_t tick_rate;
+    uint32_t engine_index;
+    uint32_t tick_count;
+    uint32_t duration_ms;
+    char     map_code[4];
+    char     game_type[25];
+    char     scenario_path[260];
+    char     recorded[128];
+    char     players[256];
+} MjolnirFilmHeaderInfo;
+
+/**
+ * Returns the target playback speed for a Pause/Resume toggle:
+ * if `current_speed > 0.001f`, pauses (`0.0f`); otherwise resumes at `resume_speed`
+ * (defaulting to `1.0f` if `resume_speed <= 0.001f`).
+ */
+static inline float mjolnir_theater_toggle_pause_speed(float current_speed, float resume_speed) {
+    if (isfinite(current_speed) && current_speed > 0.001f) {
+        return 0.0f;
+    }
+    float target = (isfinite(resume_speed) && resume_speed >= 0.25f) ? resume_speed : 1.0f;
+    return mjolnir_theater_clamp_speed(target);
+}
+
+static inline uint16_t mjolnir_theater_read_le16(const uint8_t *p) {
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static inline uint32_t mjolnir_theater_read_le32(const uint8_t *p) {
+    return (uint32_t)p[0]
+        | ((uint32_t)p[1] << 8)
+        | ((uint32_t)p[2] << 16)
+        | ((uint32_t)p[3] << 24);
+}
+
+static inline size_t mjolnir_theater_decode_utf16le_ascii(
+    const uint8_t *src,
+    size_t max_bytes,
+    char *dst,
+    size_t dst_cap
+) {
+    if (!dst || dst_cap == 0u) return 0u;
+    size_t out = 0u;
+    for (size_t i = 0u; i + 1u < max_bytes && out + 1u < dst_cap; i += 2u) {
+        uint16_t ch = mjolnir_theater_read_le16(src + i);
+        if (ch == 0u) break;
+        if (ch >= 0x20u && ch < 0x7fu) {
+            dst[out++] = (char)ch;
+        }
+    }
+    dst[out] = '\0';
+    return out;
+}
+
+static inline void mjolnir_theater_derive_map_code(
+    const char *scenario_path,
+    const char *filename,
+    char out_code[4]
+) {
+    char raw[16] = {0};
+    if (scenario_path && scenario_path[0]) {
+        const char *base = mjolnir_theater_basename(scenario_path);
+        size_t n = 0u;
+        for (const char *p = base; *p && n + 1u < sizeof(raw); p++) {
+            unsigned char c = (unsigned char)*p;
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+                if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 'a' + 'A');
+                raw[n++] = (char)c;
+            }
+        }
+    }
+    if (strlen(raw) < 3u && filename && filename[0]) {
+        const char *base = mjolnir_theater_basename(filename);
+        const char *hit = strstr(base, "--1_");
+        if (hit) {
+            hit += 4;
+            size_t n = 0u;
+            while (hit[n] && hit[n] != '_' && n < 3u) {
+                unsigned char c = (unsigned char)hit[n];
+                if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 'a' + 'A');
+                if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+                    raw[n] = (char)c;
+                }
+                n++;
+            }
+            raw[n] = '\0';
+        }
+    }
+    if (strlen(raw) >= 3u) {
+        out_code[0] = raw[0];
+        out_code[1] = raw[1];
+        out_code[2] = raw[2];
+        out_code[3] = '\0';
+    } else {
+        strcpy(out_code, "UNK");
+    }
+}
+
+static inline void mjolnir_theater_infer_game_type(
+    uint32_t engine_index,
+    const char *filename,
+    char out_type[25]
+) {
+    if (engine_index == 1u) {
+        snprintf(out_type, 25u, "forge");
+        return;
+    }
+    if (engine_index == 3u) {
+        snprintf(out_type, 25u, "campaign");
+        return;
+    }
+    if (engine_index == 4u) {
+        snprintf(out_type, 25u, "firefight");
+        return;
+    }
+    const char *base = mjolnir_theater_basename(filename);
+    if (base && base[0]) {
+        if (strstr(base, "ctf")) { snprintf(out_type, 25u, "ctf"); return; }
+        if (strstr(base, "koth") || strstr(base, "king")) { snprintf(out_type, 25u, "koth"); return; }
+        if (strstr(base, "oddball")) { snprintf(out_type, 25u, "oddball"); return; }
+        if (strstr(base, "infection") || strstr(base, "zombie")) { snprintf(out_type, 25u, "infection"); return; }
+        if (strstr(base, "assault")) { snprintf(out_type, 25u, "assault"); return; }
+        if (strstr(base, "race")) { snprintf(out_type, 25u, "race"); return; }
+        if (strstr(base, "juggernaut")) { snprintf(out_type, 25u, "juggernaut"); return; }
+        if (strstr(base, "warfare")) { snprintf(out_type, 25u, "warfare"); return; }
+        if (strstr(base, "forge")) { snprintf(out_type, 25u, "forge"); return; }
+    }
+    snprintf(out_type, 25u, "slayer");
+}
+
+/**
+ * Parses a CU4 `.film` BLF header (`>= 0x1f9b8` bytes) into `out`.
+ * Returns 1 when `_blf` magic and size checks succeed, 0 otherwise.
+ */
+static inline int mjolnir_theater_parse_film_header(
+    const uint8_t *buf,
+    size_t len,
+    const char *filename,
+    MjolnirFilmHeaderInfo *out
+) {
+    if (!out) return 0;
+    memset(out, 0, sizeof(*out));
+    strcpy(out->map_code, "UNK");
+    strcpy(out->game_type, "slayer");
+    out->tick_rate = 60u;
+
+    if (!buf || len < (size_t)BLAM_CU4_SAVED_FILM_HEADER_BYTES) {
+        return 0;
+    }
+    if (memcmp(buf, "_blf", 4u) != 0) {
+        return 0;
+    }
+
+    const uint8_t *opts = buf + 0x08e8u;
+    out->valid = 1u;
+    out->game_mode = opts[0];
+    out->simulation_type = opts[1];
+    uint16_t hz = mjolnir_theater_read_le16(opts + 6u);
+    out->tick_rate = (hz >= 1u && hz <= 240u) ? hz : 60u;
+    out->engine_index = mjolnir_theater_read_le32(opts + 0x15e0u);
+
+    int32_t raw_ticks = (int32_t)mjolnir_theater_read_le32(buf + 0x045cu);
+    out->tick_count = raw_ticks > 0 ? (uint32_t)raw_ticks : 0u;
+    out->duration_ms = (uint32_t)(((uint64_t)out->tick_count * 1000ULL) / (uint64_t)out->tick_rate);
+
+    size_t slen = 0u;
+    while (slen < 0x104u && slen + 1u < sizeof(out->scenario_path) && opts[0x44u + slen] != 0u) {
+        out->scenario_path[slen] = (char)opts[0x44u + slen];
+        slen++;
+    }
+    out->scenario_path[slen] = '\0';
+
+    mjolnir_theater_derive_map_code(out->scenario_path, filename, out->map_code);
+    mjolnir_theater_infer_game_type(out->engine_index, filename, out->game_type);
+
+    char raw_desc[128] = {0};
+    mjolnir_theater_decode_utf16le_ascii(buf + 0x01c0u, 0x0100u, raw_desc, sizeof(raw_desc));
+    const char *d = raw_desc;
+    while (*d == ' ') d++;
+    if (strncmp(d, "on ", 3u) == 0) {
+        const char *comma = strstr(d, ", ");
+        if (comma && comma[2]) {
+            d = comma + 2;
+        }
+    }
+    snprintf(out->recorded, sizeof(out->recorded), "%s", d);
+
+    size_t ppos = 0u;
+    for (uint32_t i = 0u; i < 16u; i++) {
+        const uint8_t *slot = opts + 0x02d0u + ((size_t)i * 0xb0u);
+        if (slot[0] == 0u) continue;
+        char gt[32] = {0};
+        mjolnir_theater_decode_utf16le_ascii(slot + 0x20u, 0x20u, gt, sizeof(gt));
+        if (!gt[0]) continue;
+        out->player_count++;
+        int n = snprintf(out->players + ppos, sizeof(out->players) - ppos, "%s%s", ppos > 0u ? ", " : "", gt);
+        if (n > 0 && ppos + (size_t)n < sizeof(out->players)) {
+            ppos += (size_t)n;
+        } else {
+            break;
+        }
+    }
+
+    return 1;
 }
 
 #endif /* MJOLNIR_THEATER_CORE_H */
