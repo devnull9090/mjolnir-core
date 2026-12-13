@@ -30,6 +30,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import type { ApiEnv } from "./bindings";
 import { requireModerator } from "./account";
 import { requireScoped } from "./auth";
+import { MatchReplaySummarySchema, replaySummaryFromRow } from "./replays";
 import { ErrorSchema, avatarUrl, mediaUrl } from "./schemas";
 
 export type Db = ApiEnv["Bindings"]["DB"];
@@ -223,6 +224,8 @@ const MatchSummarySchema = z
     podium: z.array(PodiumSeatSchema),
     /** With a player or user filter: that player's line. */
     player: MatchPlayerSchema.omit({ user: true }).nullable(),
+    /** Whether a stored Theater replay (.film) is attached for this match. */
+    has_replay: z.boolean(),
   })
   .openapi("MatchSummary");
 
@@ -264,6 +267,8 @@ const MatchDetailSchema = MatchSummarySchema.omit({ player: true, podium: true }
     events: z.array(MatchEventSchema),
     /** The match's chat, in order; empty when the host's game sent none. */
     chat: z.array(MatchChatEntrySchema),
+    /** Optional Theater Saved Film replay attached to this match. */
+    replay: MatchReplaySummarySchema.nullable(),
   })
   .openapi("MatchDetail");
 
@@ -403,7 +408,12 @@ const SUMMARY_COLUMNS = `
             'u_id', pu.id, 'u_display_name', pu.display_name, 'u_username', pu.discord_username,
             'u_discord_id', pu.discord_id, 'u_avatar', pu.discord_avatar))
    FROM (SELECT * FROM match_players WHERE match_id = m.id ORDER BY place, player_index LIMIT 3) pp
-   LEFT JOIN users pu ON pu.id = pp.user_id AND pu.banned_at IS NULL) AS podium_json`;
+   LEFT JOIN users pu ON pu.id = pp.user_id AND pu.banned_at IS NULL) AS podium_json,
+  EXISTS (SELECT 1 FROM match_replays r
+          WHERE r.host_match_id = m.host_match_id
+            AND r.uploader_user_id = m.reporter_user_id
+            AND r.r2_key IS NOT NULL
+            AND r.stored_at IS NOT NULL) AS has_replay`;
 
 /** The host, the map's listing and page, and a free-for-all winner's seat and account. */
 const SUMMARY_JOINS = `
@@ -453,6 +463,7 @@ function summaryFromRow(r: Row): MatchSummary {
     host: (r.host as string) ?? "",
     podium: podiumFromJson(r.podium_json),
     player: r.player_index === undefined || r.player_index === null ? null : playerFromRow(r),
+    has_replay: Boolean(r.has_replay),
   };
 }
 
@@ -518,7 +529,7 @@ export async function listMatches(db: Db, q: MatchListQuery): Promise<{ matches:
 }
 
 export async function getMatch(db: Db, id: string): Promise<MatchDetail | null> {
-  const [head, players, events, chat] = await db.batch([
+  const [head, players, events, chat, replayRows] = await db.batch([
     db.prepare(
       `SELECT ${SUMMARY_COLUMNS}
        FROM matches m
@@ -547,6 +558,12 @@ export async function getMatch(db: Db, id: string): Promise<MatchDetail | null> 
        LEFT JOIN users u ON u.id = p.user_id AND u.banned_at IS NULL
        WHERE m.id = ?1
        ORDER BY l.seq`,
+    ).bind(id),
+    db.prepare(
+      `SELECT r.*
+       FROM matches m
+       JOIN match_replays r ON r.host_match_id = m.host_match_id AND r.uploader_user_id = m.reporter_user_id
+       WHERE m.id = ?1 AND r.r2_key IS NOT NULL AND r.stored_at IS NOT NULL`,
     ).bind(id),
   ]);
   const row = head.results[0] as Row | undefined;
@@ -588,6 +605,7 @@ export async function getMatch(db: Db, id: string): Promise<MatchDetail | null> 
         text: r.text as string,
       };
     }),
+    replay: replayRows.results[0] ? replaySummaryFromRow(replayRows.results[0] as Row) : null,
   };
 }
 

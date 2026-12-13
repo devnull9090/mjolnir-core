@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Clock, Swords, Users } from "lucide-react";
+import { Clock, Film, Swords, Users } from "lucide-react";
 
 import { GAME_TYPE_NAMES } from "@/kit/types";
 import type { MatchPodiumSeat, MatchSummary } from "@/lib/api/matches";
@@ -30,6 +30,12 @@ export function MatchCard({ match: m, priority = false }: { match: MatchSummary;
         <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-surface via-surface/30 to-transparent" />
         <div className="absolute left-3 top-3 flex flex-wrap gap-1.5">
           <Pill tone="solid">{mode}</Pill>
+          {m.has_replay && (
+            <Pill tone="gold">
+              <Film aria-hidden className="h-3 w-3" />
+              Replay
+            </Pill>
+          )}
         </div>
         <div className="absolute right-3 top-3">
           <Pill tone="solid">

@@ -34,6 +34,13 @@ function defaultSpeed(ms: number): number {
  * when each kill and death came, and the timeline follows. A timeline row
  * jumps the replay to it. Without a replay time, everything shows, as before.
  */
+export type HighlightMark = {
+  t_ms: number;
+  tick: number;
+  kind: string;
+  label: string;
+};
+
 export function MatchReplay({
   code,
   kills,
@@ -43,6 +50,7 @@ export function MatchReplay({
   mapHeading,
   matchId,
   otherCount,
+  highlights = [],
 }: {
   /** The map's preview model, or null to draw the plain plot. */
   code: string | null;
@@ -54,6 +62,8 @@ export function MatchReplay({
   matchId: string;
   /** Incidents the timeline leaves out. */
   otherCount: number;
+  /** Theater highlight bookmarks attached to this match's `.film`. */
+  highlights?: HighlightMark[];
 }) {
   const [time, setTime] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -168,13 +178,21 @@ export function MatchReplay({
               </button>
             </div>
             <div className="relative mt-2 h-7">
-              {/* When each kill (gold) and death (red) came. */}
+              {/* When each kill (gold), death (red), and Theater bookmark (cyan) came. */}
               <div className="pointer-events-none absolute inset-x-0 top-0 h-3" aria-hidden>
                 {ticks.map((k) => (
                   <span
                     key={`${k.kill ? "k" : "d"}${k.seq}`}
                     className={`absolute top-0 h-3 w-0.5 -translate-x-1/2 rounded-full ${k.kill ? "bg-gold" : "bg-red-500"} ${time !== null && k.t > time ? "opacity-30" : "opacity-90"}`}
                     style={{ left: `${(k.t / end) * 100}%` }}
+                  />
+                ))}
+                {highlights.map((h, idx) => (
+                  <span
+                    key={`bm-${h.tick}-${idx}`}
+                    title={`${h.label} (${duration(h.t_ms)})`}
+                    className={`absolute -top-0.5 h-3.5 w-1 -translate-x-1/2 rounded-full bg-cyan-400 ${time !== null && h.t_ms > time ? "opacity-40" : "opacity-100"}`}
+                    style={{ left: `${Math.min(100, Math.max(0, (h.t_ms / end) * 100))}%` }}
                   />
                 ))}
               </div>

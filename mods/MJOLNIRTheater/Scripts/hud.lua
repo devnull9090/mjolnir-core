@@ -1,0 +1,383 @@
+-- MJOLNIR Theater: in-game HUD presentation + UE4SS Widget Blueprint driver
+-- for /Game/MJOLNIR/UI/WBP_MJOLNIRTheater.WBP_MJOLNIRTheater_C.
+--
+-- Pure presentation functions (formatTime, cameraLabel, tierSummary, scrubRatio,
+-- bookmarkSlotPositions, parseStatusJson, buildFallbackLine) run cleanly under
+-- standalone LuaJIT (`tools/tests/test_theater_hud.lua`) with zero Unreal types.
+
+local Hud = {}
+
+Hud.CLASS = "/Game/MJOLNIR/UI/WBP_MJOLNIRTheater.WBP_MJOLNIRTheater_C"
+Hud.SCRUB_WIDTH = 1120
+Hud.MAX_MARKS = 24
+
+local CAMERA_NAMES = {
+    [3] = "FIRST PERSON",
+    [0] = "FOLLOWING",
+    [1] = "ORBITING",
+    [2] = "FLYING",
+    [5] = "STATIC",
+    [7] = "AUTHORED",
+}
+
+local ACCENT = { R = 0.46, G = 0.79, B = 0.94, A = 1 }
+local GOLD = { R = 1, G = 0.80, B = 0.35, A = 1 }
+local GREEN = { R = 0.45, G = 1, B = 0.62, A = 1 }
+local GREY = { R = 0.46, G = 0.61, B = 0.70, A = 1 }
+
+function Hud.formatTime(ms)
+    local totalSec = math.max(0, math.floor((tonumber(ms) or 0) / 1000))
+    local m = math.floor(totalSec / 60)
+    local s = totalSec % 60
+    return string.format("%d:%02d", m, s)
+end
+
+function Hud.cameraLabel(mode)
+    return CAMERA_NAMES[tonumber(mode)] or "FLYING"
+end
+
+function Hud.scrubRatio(tick, totalTicks)
+    local t = tonumber(tick) or 0
+    local total = tonumber(totalTicks) or 0
+    if total <= 0 or t <= 0 then return 0.0 end
+    if t >= total then return 1.0 end
+    return t / total
+end
+
+function Hud.formatBytes(bytes)
+    local b = tonumber(bytes) or 0
+    if b <= 0 then return "0 B" end
+    if b >= 1024 * 1024 then
+        return string.format("%.2f MiB", b / (1024 * 1024))
+    end
+    return string.format("%.0f KiB", b / 1024)
+end
+
+function Hud.tierSummary(status)
+    status = type(status) == "table" and status or {}
+    local dec = status.last_decision or "none"
+    local up = status.upload_state or "idle"
+    local raw = tonumber(status.raw_bytes) or 0
+    local comp = tonumber(status.compressed_bytes) or 0
+    local sizeText = comp > 0
+        and string.format("%s -> %s gz", Hud.formatBytes(raw > 0 and raw or comp), Hud.formatBytes(comp))
+        or (status.recording and "RECORDING LIVE" or "STANDBY")
+
+    if up == "uploaded" or up == "already_uploaded" then
+        return "AUTO-ATTACHED ON HUB", sizeText, "UPLOADED TO MATCH PAGE", GREEN
+    elseif up == "ready_for_optional_share" or dec == "optional_manual_share" or dec == "too_short_for_auto" then
+        return "OPTIONAL SHARE (4-24 MIB)", sizeText, "PRESS F7 OR POST-GAME BUTTON TO SHARE", GOLD
+    elseif up == "local_only:too_large" or dec == "too_large_for_hub" then
+        return "LOCAL ONLY (> 24 MIB)", sizeText, "KEPT IN BLAMDATA\\AUTOSAVE", GREY
+    elseif dec == "auto_upload" then
+        return "AUTO-UPLOAD TIER (<= 4 MIB)", sizeText, string.upper(up), ACCENT
+    end
+    return "SAVED FILM", sizeText, status.film_open and "THEATER ACTIVE" or "IDLE", GREY
+end
+
+function Hud.bookmarkSlotPositions(bookmarks, totalTicks, trackWidth)
+    local w = trackWidth or Hud.SCRUB_WIDTH
+    local slots = {}
+    if type(bookmarks) ~= "table" or (tonumber(totalTicks) or 0) <= 0 then
+        return slots
+    end
+    local count = math.min(#bookmarks, Hud.MAX_MARKS)
+    local start = math.max(1, #bookmarks - count + 1)
+    for i = start, #bookmarks do
+        local bm = bookmarks[i]
+        local ratio = Hud.scrubRatio(bm.tick, totalTicks)
+        local kind = bm.kind or "kill"
+        local color = (kind == "medal" or kind == "objective") and GOLD or ACCENT
+        slots[#slots + 1] = {
+            x = math.floor(ratio * w + 0.5),
+            label = bm.label or kind,
+            kind = kind,
+            tick = tonumber(bm.tick) or 0,
+            color = color,
+        }
+    end
+    return slots
+end
+
+local function extractJsonStr(src, key)
+    local _, startPos = src:find('"' .. key .. '"%s*:%s*"')
+    if not startPos then return nil end
+    local buf, esc, i = {}, false, startPos + 1
+    while i <= #src do
+        local ch = src:sub(i, i)
+        if esc then
+            if ch == "n" then buf[#buf + 1] = "\n"
+            elseif ch == "r" then buf[#buf + 1] = "\r"
+            elseif ch == "t" then buf[#buf + 1] = "\t"
+            else buf[#buf + 1] = ch end
+            esc = false
+        elseif ch == "\\" then
+            esc = true
+        elseif ch == '"' then
+            return table.concat(buf)
+        else
+            buf[#buf + 1] = ch
+        end
+        i = i + 1
+    end
+    return nil
+end
+
+function Hud.parseStatusJson(raw)
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local function str(k)
+        return extractJsonStr(raw, k)
+    end
+    local function num(k)
+        return tonumber(raw:match('"' .. k .. '"%s*:%s*(-?%d+%.?%d*)') or "")
+    end
+    local function bool(k)
+        local v = raw:match('"' .. k .. '"%s*:%s*(%a+)')
+        if v == "true" then return true end
+        if v == "false" then return false end
+        return nil
+    end
+    local bms = {}
+    local bmArray = raw:match('"recent_bookmarks"%s*:%s*%[(.-)%]') or ""
+    local bmPos = 1
+    while bmPos <= #bmArray do
+        local s0 = bmArray:find("{", bmPos, true)
+        if not s0 then break end
+        -- Find object end outside quotes so '}' inside labels cannot truncate.
+        local inStr, esc, s1 = false, false, nil
+        for idx = s0 + 1, #bmArray do
+            local ch = bmArray:sub(idx, idx)
+            if esc then
+                esc = false
+            elseif ch == "\\" and inStr then
+                esc = true
+            elseif ch == '"' then
+                inStr = not inStr
+            elseif ch == "}" and not inStr then
+                s1 = idx
+                break
+            end
+        end
+        if not s1 then break end
+        local obj = bmArray:sub(s0 + 1, s1 - 1)
+        bmPos = s1 + 1
+        local kVal = extractJsonStr(obj, "kind")
+        local lVal = extractJsonStr(obj, "label")
+        bms[#bms + 1] = {
+            t_ms = tonumber(obj:match('"t_ms"%s*:%s*(%d+)') or "0") or 0,
+            tick = tonumber(obj:match('"tick"%s*:%s*(%d+)') or "0") or 0,
+            kind = kVal or "kill",
+            label = lVal or "Highlight",
+            player_index = tonumber(obj:match('"player_index"%s*:%s*(-?%d+)') or "-1") or -1,
+        }
+    end
+    return {
+        sim_resolved = bool("sim_resolved") or false,
+        director_hooked = bool("director_hooked") or false,
+        record_hooked = bool("record_hooked") or false,
+        match_recording_active = bool("match_recording_active") or false,
+        finalized_matches = num("finalized_matches") or 0,
+        saved_film_mode = num("saved_film_mode") or -1,
+        live_camera_mode = num("live_camera_mode") or -1,
+        film_open = bool("film_open") or false,
+        recording = bool("recording") or false,
+        tick = num("tick") or 0,
+        speed = num("speed") or 1.0,
+        paused = bool("paused") or false,
+        seeking = bool("seeking") or false,
+        camera_mode = num("camera_mode") or 2,
+        film_name = str("film_name") or "",
+        raw_bytes = num("raw_bytes") or 0,
+        compressed_bytes = num("compressed_bytes") or 0,
+        bookmarks = num("bookmarks") or #bms,
+        last_decision = str("last_decision") or "none",
+        upload_state = str("upload_state") or "idle",
+        last_replay_id = str("last_replay_id") or "",
+        recent_bookmarks = bms,
+    }
+end
+
+function Hud.buildFallbackLine(status, totalTicks)
+    status = type(status) == "table" and status or {}
+    local tier, sizeText = Hud.tierSummary(status)
+    return string.format(
+        "[THEATER] %s | %s | %s | %.2fx | tick %d/%d | %s (%s)",
+        Hud.cameraLabel(status.camera_mode),
+        status.paused and "PAUSED" or "PLAY",
+        Hud.formatTime(math.floor(((tonumber(status.tick) or 0) * 1000) / 60)),
+        tonumber(status.speed) or 1.0,
+        tonumber(status.tick) or 0,
+        math.max(tonumber(totalTicks) or 0, tonumber(status.tick) or 0),
+        tier,
+        sizeText
+    )
+end
+
+local previewOverride = nil
+
+function Hud.setPreview(statusOrNil)
+    previewOverride = type(statusOrNil) == "table" and statusOrNil or nil
+end
+
+function Hud.getPreview()
+    return previewOverride
+end
+
+function Hud.shouldShow(status, visible)
+    if type(status) ~= "table" or visible == false then return false end
+    if status.preview == true then return true end
+    local isRecordingOnly = (status.match_recording_active == true)
+        or (tonumber(status.saved_film_mode) == 3)
+    return (status.film_open == true) and (not isRecordingOnly)
+end
+
+-- Runtime UE4SS widget binding -------------------------------------------------
+
+local W = nil
+local retainedCls = nil
+local ctx = nil
+local toastUntil = 0
+local missingClass = false
+local nextTry = 0
+
+local function valid(obj)
+    if not obj then return false end
+    local ok, res = pcall(function() return obj:IsValid() end)
+    return ok and res
+end
+
+local function setText(block, value)
+    if not valid(block) then return end
+    pcall(function() block:SetText(FText(tostring(value or ""))) end)
+end
+
+local function setColor(block, c)
+    if not valid(block) then return end
+    pcall(function() block:SetColorAndOpacity({ SpecifiedColor = c, ColorUseRule = 0 }) end)
+end
+
+local function setShown(widget, show)
+    if not valid(widget) then return end
+    pcall(function() widget:SetVisibility(show and 0 or 1) end) -- 0 Visible, 1 Collapsed
+end
+
+function Hud.init(deps)
+    ctx = deps
+end
+
+function Hud.toast(message, seconds)
+    toastUntil = os.clock() + (seconds or 2.5)
+    if valid(W and W.ToastText) then
+        setText(W.ToastText, string.upper(tostring(message)))
+        setShown(W.Toast, true)
+    elseif ctx and ctx.log then
+        ctx.log(tostring(message))
+    end
+end
+
+local function acquireWidget()
+    if valid(W) then return true end
+    if missingClass or os.clock() < nextTry then return false end
+    nextTry = os.clock() + 2
+    if not (StaticFindObject and ctx and ctx.pc) then return false end
+    local pc = ctx.pc()
+    if not valid(pc) then return false end
+    local cls = nil
+    local okC = pcall(function()
+        local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        if ksl then
+            cls = ksl:LoadClassAsset_Blocking(ksl:Conv_SoftClassPathToSoftClassRef(ksl:MakeSoftClassPath(Hud.CLASS)))
+        end
+    end)
+    if not (okC and valid(cls)) then
+        missingClass = true
+        if ctx.log then ctx.log("Theater HUD: " .. Hud.CLASS .. " not cooked yet; using log fallback") end
+        return false
+    end
+    if ctx.retainClass then
+        cls = ctx.retainClass(Hud.CLASS, cls)
+        if not valid(cls) then return false end
+    end
+    retainedCls = cls
+    local okW, created = pcall(function()
+        local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+        if not wbl then return nil end
+        local u = wbl:Create(pc, retainedCls, pc)
+        if valid(u) then u:AddToViewport(30) end
+        return u
+    end)
+    if not (okW and valid(created)) then return false end
+    W = created
+    return true
+end
+
+function Hud.render(status, totalTicks, visible)
+    local effective = previewOverride or status
+    if type(effective) ~= "table" then return false end
+    local active = Hud.shouldShow(effective, visible)
+    if not active then
+        if valid(W) then setShown(W, false) end
+        return valid(W) or not missingClass
+    end
+    if not acquireWidget() then
+        return false
+    end
+    status = effective
+    setShown(W, true)
+    setShown(W.Root, true)
+
+    local cam = Hud.cameraLabel(status.camera_mode)
+    setText(W.CameraMode, cam)
+    local filmLabel = (status.film_name and status.film_name ~= "") and status.film_name or "LIVE / SAVED FILM"
+    setText(W.FilmMeta, string.format("%s  |  %d HIGHLIGHT%s", filmLabel, status.bookmarks or 0, (status.bookmarks == 1) and "" or "S"))
+
+    local tierTitle, sizeText, subText, tierCol = Hud.tierSummary(status)
+    setText(W.ReplayTier, tierTitle)
+    setColor(W.ReplayTier, tierCol)
+    setText(W.ReplaySize, sizeText)
+    setText(W.ReplayState, subText)
+
+    setText(W.PlayState, status.paused and "PAUSED" or (status.seeking and "SEEKING" or "PLAYING"))
+    setColor(W.PlayState, status.paused and GOLD or ACCENT)
+    setText(W.SpeedValue, string.format("%.2fx", tonumber(status.speed) or 1.0))
+
+    local effTotal = math.max(tonumber(totalTicks) or 0, tonumber(status.tick) or 0, 1)
+    setText(W.TimeValue, string.format("%s / %s",
+        Hud.formatTime(math.floor(((status.tick or 0) * 1000) / 60)),
+        Hud.formatTime(math.floor((effTotal * 1000) / 60))))
+    setText(W.TickValue, string.format("TICK %d", tonumber(status.tick) or 0))
+
+    local ratio = Hud.scrubRatio(status.tick, effTotal)
+    pcall(function() W.ScrubFill:SetWidthOverride(math.floor(ratio * Hud.SCRUB_WIDTH)) end)
+
+    local slots = Hud.bookmarkSlotPositions(status.recent_bookmarks, effTotal, Hud.SCRUB_WIDTH)
+    for i = 0, Hud.MAX_MARKS - 1 do
+        local slotWidget = W["Mark" .. i]
+        local inkWidget = W["Mark" .. i .. "Ink"]
+        local slotData = slots[i + 1]
+        if slotData and valid(slotWidget) then
+            pcall(function() slotWidget.Slot:SetPosition({ X = slotData.x, Y = 0 }) end)
+            pcall(function() if valid(inkWidget) then inkWidget:SetBrushColor(slotData.color) end end)
+            setShown(slotWidget, true)
+        else
+            setShown(slotWidget, false)
+        end
+    end
+
+    local latest = slots[#slots]
+    if latest then
+        setText(W.BookmarkNow, string.upper(latest.label))
+        setShown(W.BookmarkNow, true)
+    else
+        setShown(W.BookmarkNow, false)
+    end
+
+    if toastUntil > 0 and os.clock() > toastUntil then
+        toastUntil = 0
+        setShown(W.Toast, false)
+    end
+
+    return true
+end
+
+return Hud

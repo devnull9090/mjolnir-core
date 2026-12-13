@@ -243,6 +243,85 @@ impl MegaloEntryPoint {
     }
 }
 
+/// CU4 Action `101` (`0x65`, `0x39ba30..0x39babd`, jump table `0x39bde4`) button
+/// slot specification mapping action operand byte `[action+3]` (`0..=13`) to
+/// per-player counter table offsets initialized by `0x331fb0`.
+///
+/// Notice index `10` is a NULL jump-table slot (`0x00000000`) in CU4 — calling
+/// Action `101` with index `10` jumps to the DLL image base (`0x180000000`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MegaloButtonSlotSpec {
+    pub action_index: u8,
+    pub table_rva: Option<u32>,
+    pub offset_from_base: Option<usize>,
+    pub active: bool,
+}
+
+/// All 14 Action `101` jump-table entries at `dll+0x39bde4` (`0..=13`).
+pub const MEGALO_BUTTON_SLOTS: [MegaloButtonSlotSpec; 14] = [
+    MegaloButtonSlotSpec { action_index: 0,  table_rva: Some(0x143_11e8), offset_from_base: Some(0x00), active: true },
+    MegaloButtonSlotSpec { action_index: 1,  table_rva: Some(0x143_11ec), offset_from_base: Some(0x04), active: true },
+    MegaloButtonSlotSpec { action_index: 2,  table_rva: Some(0x143_11f0), offset_from_base: Some(0x08), active: true },
+    MegaloButtonSlotSpec { action_index: 3,  table_rva: Some(0x143_11f4), offset_from_base: Some(0x0c), active: true },
+    MegaloButtonSlotSpec { action_index: 4,  table_rva: Some(0x143_11f8), offset_from_base: Some(0x10), active: true },
+    MegaloButtonSlotSpec { action_index: 5,  table_rva: Some(0x143_11fc), offset_from_base: Some(0x14), active: true },
+    MegaloButtonSlotSpec { action_index: 6,  table_rva: Some(0x143_1200), offset_from_base: Some(0x18), active: true },
+    MegaloButtonSlotSpec { action_index: 7,  table_rva: Some(0x143_1204), offset_from_base: Some(0x1c), active: true },
+    MegaloButtonSlotSpec { action_index: 8,  table_rva: Some(0x143_1208), offset_from_base: Some(0x20), active: true },
+    MegaloButtonSlotSpec { action_index: 9,  table_rva: Some(0x143_120c), offset_from_base: Some(0x24), active: true },
+    MegaloButtonSlotSpec { action_index: 10, table_rva: None,             offset_from_base: None,       active: false },
+    MegaloButtonSlotSpec { action_index: 11, table_rva: Some(0x143_1224), offset_from_base: Some(0x3c), active: true },
+    MegaloButtonSlotSpec { action_index: 12, table_rva: Some(0x143_1228), offset_from_base: Some(0x40), active: true },
+    MegaloButtonSlotSpec { action_index: 13, table_rva: Some(0x143_122c), offset_from_base: Some(0x44), active: true },
+];
+
+/// Valid Action `101` button index (`0..=9` or `11..=13`; skips null slot `10`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum MegaloButtonIndex {
+    Slot0 = 0,
+    Slot1 = 1,
+    Slot2 = 2,
+    Slot3 = 3,
+    Slot4 = 4,
+    Slot5 = 5,
+    Slot6 = 6,
+    Slot7 = 7,
+    Slot8 = 8,
+    Slot9 = 9,
+    Slot11 = 11,
+    Slot12 = 12,
+    Slot13 = 13,
+}
+
+impl MegaloButtonIndex {
+    pub const fn from_raw(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Slot0),
+            1 => Some(Self::Slot1),
+            2 => Some(Self::Slot2),
+            3 => Some(Self::Slot3),
+            4 => Some(Self::Slot4),
+            5 => Some(Self::Slot5),
+            6 => Some(Self::Slot6),
+            7 => Some(Self::Slot7),
+            8 => Some(Self::Slot8),
+            9 => Some(Self::Slot9),
+            11 => Some(Self::Slot11),
+            12 => Some(Self::Slot12),
+            13 => Some(Self::Slot13),
+            _ => None,
+        }
+    }
+
+    pub const fn table_rva(self) -> u32 {
+        match MEGALO_BUTTON_SLOTS[self as usize].table_rva {
+            Some(rva) => rva,
+            None => 0,
+        }
+    }
+}
+
 /// 28-byte incident payload constructed by `0x406560` and passed to UE5 via
 /// `Host[23]` (`+0xb8`, `BlamEffect`) → `vtable[4]` (`+0x20`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

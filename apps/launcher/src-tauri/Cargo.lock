@@ -2570,12 +2570,13 @@ dependencies = [
 
 [[package]]
 name = "mjolnir-launcher"
-version = "0.27.1"
+version = "0.28.0"
 dependencies = [
  "blam-megalo",
  "blam-pack",
  "dirs",
  "ed25519-dalek",
+ "flate2",
  "hex",
  "mjolnir-sign",
  "reqwest 0.12.28",

@@ -94,7 +94,7 @@ inversion), and `Host[25]` (`preferences.dat`) **[traced]**.
 | `dll+0x01ed0d0` / `0x01ed320` | `HS[1271] player_invert_look_y` (profile bit `0` → `Host[33]->slot_3 +0x18`) & `HS[1272] player_invert_look_x` (profile bit `18` → `Host[33]->slot_4 +0x20`), both gated on `game_options+0x1da == 0` (non-Theater). | traced |
 | `dll+0x01a87b1` | `preferences_storage_path`: builds `<user_dir>\preferences.dat` (`0x7e27f8`) and dispatches async storage I/O through `Host[25]` (`0x32aa50` / `0x047d70`). | traced |
 | `exe+0x7ba1740` | `Host[21]` locator: returns `[launcher + 0x50] + 0x1320`. | traced |
-| `exe+0x7ba17c0` | `Host[30]` locator (`PlayerProfile`): returns `[launcher + 0xa8]` (vtable `exe+0xb138df8` / `exe+0xc14e600`). | traced |
+| `exe+0x7ba17c0` | `Host[30]` locator (`PlayerProfile`): returns `[launcher + 0xa8]` (vtable `exe+0xc14e600`, `slot_0` `exe+0x7a112e0`). | traced |
 | `exe+0x7ba1810` | `Host[33]` locator (`Input/Control Settings`): returns `[launcher + 0xd8] + 0x28`. | traced |
 
 ### CHUD TLS structures (`0x4682b0`)
@@ -236,13 +236,14 @@ cargo test -p blam-sim
   inside `+0x21..+0x16b`. *Why it matters:* reading/writing full Spartan customization
   and button presets from live tools. *How to settle:* inspect `0x45cd50` and
   `0x45dd30` callers over `0x171fea0`.
-- **Full field map of `Host[30]->slot_0` output struct (`[rsp+0x1e0]` in
-  `0x45f026`)**: we traced sensitivity X/Y (`+0x2c`/`+0x30`) and byte `+0x35`,
-  not the rest of the struct initialized by `0x00f5b0`. *Why it matters:*
-  forwarding UE5 custom settings into Blam. *How to settle:* disassemble
-  `0x00f5b0` and `0x45f054..0x45f480`.
+
+*(Settled 2026-12-12 **[traced]**)*: **`Host[30]->slot_0` `0x94`-byte settings struct (`dll+0x00f5b0` / `exe+0x7b31c60` / `exe+0x7a112e0`)**: `exe+0x7b31c60` allocates a `4 × 0x94` B array (`0x268` B) initialized identically to `dll+0x00f5b0` (`+0x00` base scalar `2.2f`, `+0x04/+0x08` look sensitivity X/Y `1.0f`, `+0x18` `100.0f`, `+0x28` preset `0x0404`, `+0x2c/+0x30` raw sensitivity `12.0f`, `+0x34` `5`, `+0x6c/+0x70` FOV `78.0f`, `+0x90` valid `1`), copied per local player via `vmovups` in `exe+0x7a112e0` and modeled as `UePlayerSettingsBlock` in `crates/blam-sim/src/bridge/host.rs`.
 
 ## History
+
+- **2026-12-12**: Settled the `0x94`-byte `Host[30]->slot_0` player settings
+  struct (`dll+0x00f5b0`, `exe+0x7b31c60`, `exe+0x7a112e0`) and modeled
+  `UePlayerSettingsBlock` in `crates/blam-sim/src/bridge/host.rs` **[traced]**.
 
 - **2026-12-05 (update)**: Added traced `c_player_profile_interface` haptic
   preference offsets (`+0x1c` = `+0x08 + 0x14` swap triggers, `+0x1f` =

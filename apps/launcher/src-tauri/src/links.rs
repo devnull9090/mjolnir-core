@@ -5,6 +5,7 @@
 //!   mjolnir://mod/<slug>      that mod's page in Browse Hub
 //!   mjolnir://map/<CODE>      that map in Browse Hub's Maps tab
 //!   mjolnir://join/<lobby>    join a listed multiplayer game (`hub_join_lobby`)
+//!   mjolnir://replay/<id>     download and open a Hub Theater replay
 //!   mjolnir://update          update everything, then start the game again:
 //!                             what the game's out-of-date prompt opens
 //!                             (docs/update_check.md)
@@ -46,6 +47,7 @@ pub enum Link {
     Mod { slug: String },
     Map { code: String },
     Join { lobby: String },
+    Replay { id: String },
     Update,
     DiscordLaunch,
 }
@@ -102,6 +104,9 @@ pub fn parse(raw: &str) -> Option<Link> {
         }
         "join" if valid_lobby(value) => Some(Link::Join {
             lobby: value.to_string(),
+        }),
+        "replay" if valid_lobby(value) => Some(Link::Replay {
+            id: value.to_string(),
         }),
         _ => None,
     }
@@ -261,6 +266,18 @@ mod tests {
                 lobby: "id-1".into()
             }),
             serde_json::json!({ "kind": "join", "lobby": "id-1" })
+        );
+        assert_eq!(
+            parse("mjolnir://replay/rep-abc-123"),
+            Some(Link::Replay {
+                id: "rep-abc-123".into()
+            })
+        );
+        assert_eq!(
+            json(Link::Replay {
+                id: "rep-abc-123".into()
+            }),
+            serde_json::json!({ "kind": "replay", "id": "rep-abc-123" })
         );
         assert_eq!(json(Link::Update), serde_json::json!({ "kind": "update" }));
         assert_eq!(

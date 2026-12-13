@@ -2656,6 +2656,23 @@ def build_post_game(icons):
         for i in (2 * r, 2 * r + 1):
             ring = vote_tile(bp, i, line.get_name(), events)
             ring.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 0 if i % 2 else VOTE_GAP, 0))
+    replay_bar = rounded(widget(bp, unreal.Border, "ReplayBar", "VoteStack"), 8, (0.015, 0.038, 0.06, 0.85))
+    replay_bar.set_editor_property("padding", unreal.Margin(20, 12, 20, 12))
+    gap(replay_bar, top=16)
+    replay_bar.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    replay_row = widget(bp, unreal.HorizontalBox, "ReplayRow", replay_bar.get_name())
+    replay_words = widget(bp, unreal.VerticalBox, "ReplayWords", replay_row.get_name())
+    fill(replay_words, 1)
+    middle(replay_words)
+    text_style(widget(bp, unreal.TextBlock, "ReplayKicker", replay_words.get_name()), "THEATER REPLAY", 14, ACCENT, "Bold")
+    replay_sum = widget(bp, unreal.TextBlock, "ReplaySummary", replay_words.get_name())
+    text_style(replay_sum, "", 18, WHITE, "Bold")
+    wrapped(replay_sum)
+    share_btn = menu_button(bp, "ShareReplay", "SHARE REPLAY", replay_row.get_name(), size=20, events=events,
+                            align="center", padding=(24, 10, 24, 10))
+    share_btn.get_editor_property("slot").set_padding(unreal.Margin(16, 0, 0, 0))
+    events.append(("ShareReplay", "OnClicked", "share_replay"))
+
     # The host's actions, and beside them what they do (a fireteam client's
     # screen has no buttons: there VoteHint says who starts the game).
     gap(rule(bp, "ActionsRule", "VoteStack"), top=22, bottom=18)
@@ -3569,6 +3586,131 @@ def build_forge_label():
     eal.save_loaded_asset(label)
 
 
+THEATER_SCRUB_WIDTH = 1120
+THEATER_SCRUB_HEIGHT = 10
+THEATER_MARKS = 24
+THEATER_CONTROLS = (
+    ("[", "PREV BOOKMARK"),
+    ("]", "NEXT BOOKMARK"),
+    ("- / +", "SPEED"),
+    ("P", "PAUSE"),
+    ("F6", "CAMERA"),
+    ("F7", "SHARE"),
+    ("H", "HIDE HUD"),
+)
+
+
+def build_theater_hud():
+    """The in-game Theater overlay (`WBP_MJOLNIRTheater`, mods/MJOLNIRTheater/Scripts/hud.lua):
+    active camera/film badge, Hub tier & compression status card, bottom scrub timeline with
+    up to 24 highlight markers, bookmark callout, toast banner, and control bar."""
+    name = "WBP_MJOLNIRTheater"
+    bp = fresh_widget(name)
+    hud_root(bp)
+
+    # Top-left badge.
+    badge = widget(bp, unreal.VerticalBox, "TheaterBadge", "Root")
+    place(badge, (0.018, 0.035), (0.0, 0.0))
+    title = widget(bp, unreal.TextBlock, "TheaterTitle", badge.get_name())
+    text_style(title, "THEATER", 38, ACCENT, "Bold")
+    shadowed(title)
+    line = rule(bp, "TheaterRule", badge.get_name(), color=LINE, height=2)
+    line.set_width_override(280)
+    gap(line, top=6)
+    cam = widget(bp, unreal.TextBlock, "CameraMode", badge.get_name())
+    text_style(cam, "FLYING", 21, WHITE, "Bold")
+    gap(cam, top=8)
+    shadowed(cam)
+    meta = widget(bp, unreal.TextBlock, "FilmMeta", badge.get_name())
+    text_style(meta, "WAITING FOR SAVED FILM", 16, GREY)
+    shadowed(meta)
+
+    # Top-right replay / Hub attachment card.
+    rcard = rounded(widget(bp, unreal.Border, "ReplayStatusCard", "Root"), 10, FORGE_FILL)
+    rcard.set_editor_property("padding", unreal.Margin(18, 12, 18, 14))
+    place(rcard, (0.982, 0.035), (1.0, 0.0))
+    rstack = widget(bp, unreal.VerticalBox, "ReplayStatusStack", rcard.get_name())
+    rtier = widget(bp, unreal.TextBlock, "ReplayTier", rstack.get_name())
+    text_style(rtier, "SAVED FILM", 14, ACCENT, "Bold")
+    rsize = widget(bp, unreal.TextBlock, "ReplaySize", rstack.get_name())
+    text_style(rsize, "RECORDING", 19, WHITE, "Bold")
+    shadowed(rsize)
+    rstate = widget(bp, unreal.TextBlock, "ReplayState", rstack.get_name())
+    text_style(rstate, "AUTO-ATTACH <= 4 MIB  |  SHARE <= 24 MIB", 14, GREY)
+
+    # Bottom scrub timeline & highlight markers.
+    scrub = rounded(widget(bp, unreal.Border, "ScrubPanel", "Root"), 10, FORGE_FILL)
+    scrub.set_editor_property("padding", unreal.Margin(22, 12, 22, 14))
+    place(scrub, (0.5, 0.885), (0.5, 1.0))
+    sstack = widget(bp, unreal.VerticalBox, "ScrubStack", scrub.get_name())
+    stop = widget(bp, unreal.HorizontalBox, "ScrubTop", sstack.get_name())
+    pstate = widget(bp, unreal.TextBlock, "PlayState", stop.get_name())
+    text_style(pstate, "PLAYING", 16, ACCENT, "Bold")
+    sval = widget(bp, unreal.TextBlock, "SpeedValue", stop.get_name())
+    text_style(sval, "1.00x", 16, WHITE, "Bold")
+    sval.get_editor_property("slot").set_padding(unreal.Margin(14, 0, 0, 0))
+    fill(widget(bp, unreal.Spacer, "ScrubSpace", stop.get_name()), 1)
+    tval = widget(bp, unreal.TextBlock, "TimeValue", stop.get_name())
+    text_style(tval, "0:00", 16, WHITE, "Bold")
+    tickval = widget(bp, unreal.TextBlock, "TickValue", stop.get_name())
+    text_style(tickval, "TICK 0", 15, GREY, "Bold")
+    tickval.get_editor_property("slot").set_padding(unreal.Margin(16, 0, 0, 0))
+
+    track_box = sized(bp, "ScrubTrack", sstack.get_name(), width=THEATER_SCRUB_WIDTH, height=26)
+    gap(track_box, top=8)
+    scanvas = widget(bp, unreal.CanvasPanel, "ScrubCanvas", track_box.get_name())
+    bar_box = sized(bp, "ScrubBar", scanvas.get_name(), width=THEATER_SCRUB_WIDTH, height=THEATER_SCRUB_HEIGHT)
+    place(bar_box, (0.0, 0.5), (0.0, 0.5))
+    frame = widget(bp, unreal.Overlay, "ScrubFrame", bar_box.get_name())
+    back = rounded(widget(bp, unreal.Border, "ScrubBack", frame.get_name()), 4, (0.85, 0.95, 1.0, 0.14))
+    lane = widget(bp, unreal.HorizontalBox, "ScrubLane", frame.get_name())
+    for w in (back, lane):
+        slot = w.get_editor_property("slot")
+        slot.set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_FILL)
+        slot.set_vertical_alignment(unreal.VerticalAlignment.V_ALIGN_FILL)
+    sfill = widget(bp, unreal.SizeBox, "ScrubFill", lane.get_name())
+    sfill.set_width_override(0)
+    sfill.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
+    sfill.get_editor_property("slot").set_vertical_alignment(unreal.VerticalAlignment.V_ALIGN_FILL)
+    rounded(widget(bp, unreal.Border, "ScrubInk", sfill.get_name()), 4, ACCENT)
+    fill(widget(bp, unreal.Spacer, "ScrubRest", lane.get_name()), 1)
+
+    for i in range(THEATER_MARKS):
+        mbox = sized(bp, f"Mark{i}", scanvas.get_name(), width=6, height=22)
+        place(mbox, (0.0, 0.5), (0.5, 0.5), (0.0, 0.0))
+        mbox.set_visibility(unreal.SlateVisibility.COLLAPSED)
+        rounded(widget(bp, unreal.Border, f"Mark{i}Ink", mbox.get_name()), 2, GOLD)
+
+    bnow = widget(bp, unreal.TextBlock, "BookmarkNow", sstack.get_name())
+    text_style(bnow, "", 16, GOLD, "Bold")
+    gap(bnow, top=6)
+    bnow.set_visibility(unreal.SlateVisibility.COLLAPSED)
+
+    # Toast above scrub panel.
+    toast = rounded(widget(bp, unreal.Border, "Toast", "Root"), 8, FORGE_FILL)
+    toast.set_editor_property("padding", unreal.Margin(0, 0, 20, 0))
+    place(toast, (0.5, 0.77), (0.5, 1.0))
+    toast.set_visibility(unreal.SlateVisibility.COLLAPSED)
+    trow = widget(bp, unreal.HorizontalBox, "ToastRow", toast.get_name())
+    tacc = sized(bp, "ToastAccentSize", trow.get_name(), width=4, height=44)
+    rounded(widget(bp, unreal.Border, "ToastAccent", tacc.get_name()), 2, ACCENT)
+    tsaid = widget(bp, unreal.TextBlock, "ToastText", trow.get_name())
+    text_style(tsaid, "", 20, WHITE, "Bold")
+    tsaid.get_editor_property("slot").set_padding(unreal.Margin(16, 0, 0, 0))
+    middle(tsaid)
+
+    # Bottom control bar.
+    strip = rounded(widget(bp, unreal.Border, "ControlBar", "Root"), 10, FORGE_FILL)
+    strip.set_editor_property("padding", unreal.Margin(22, 12, 4, 12))
+    place(strip, (0.5, 0.955), (0.5, 1.0))
+    crow = widget(bp, unreal.HorizontalBox, "ControlRow", strip.get_name())
+    for i, (key, action) in enumerate(THEATER_CONTROLS):
+        control = keycap(bp, f"Control{i}", crow.get_name(), key, action, key_size=16, action_size=15)
+        control.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 22, 0))
+
+    finish(bp, name)
+
+
 def build_label():
     full = f"{ROOT}/PAL_MJOLNIR_UI"
     if eal.does_asset_exist(full):
@@ -3604,6 +3746,7 @@ build_map_download()
 build_game_settings()
 build_chat()
 build_sound_mixer()
+build_theater_hud()
 build_label()
 build_forge_hud(import_hud_icons("ForgeIcons", FORGE_ICON_ROOT, "T_MJForge_"))
 build_forge_label()

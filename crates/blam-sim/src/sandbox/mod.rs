@@ -40,7 +40,7 @@ pub use replication::{
     EntryDirtyMask, MapVariantReplicationTracker, ReplicatedObjectRef, SandboxGlobalsDirtyBit,
     SandboxGlobalsState,
 };
-pub use request::{ClientRouting, EditorRequest, EditorRequestRaw};
+pub use request::{ClientRouting, EditorRequest, EditorRequestRaw, ObjectTagCodec, RawObjectTagCodec};
 pub use traits::{
     AppearanceTraits, EditorTraits, MovementTraits, SensorTraits, VitalityTraits, WeaponTraits,
 };

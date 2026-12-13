@@ -14,9 +14,9 @@ connected in CU4.
 | Subsystem | Saved Film manager (`0x13d3858`, `0x385000..0x38c000`), Theater playback controller (`0x214320..0x215e70`), film recorder (`0x4d7570`), Category-4 shell commands (`Embedded[5]` `0xe5f0`), and UE5 `/Script/BlamSavedFilm` (`Host[43]` `exe+0xc14c340`) |
 | Tag data | No dedicated tag group; films store serialized `game_options` (`0x1ebb0` B including game/map variants), deterministic per-tick simulation input streams, `game_event` markers, and keyframe/chapter snapshots inside `%s.film`, `sf_snippet.film`, and `sf_history.blob` |
 | Simulation code | `HaloSimulation_tag_release.dll` and `HaloCampaignEvolved.exe`, CU4 (build pin below) |
-| Our code | `crates/blam-sim/src/theater/` (`rvas.rs`, `film.rs`), `crates/blam-sim/src/bridge/` (`commands.rs`, `host.rs`) |
-| Tools | `cargo test -p blam-sim` |
-| Status | Full CU4 static trace of both sides of the Theater ABI: `game_options+0x1da` playback modes (`0..=3`), playback speed clamping (`0.0..=3.0x`), keyframe tick seek (`0x214d50` → `0x38a2e0`), pause/step (`0x215050` → `0x215af0`), `.film` / `sf_snippet.film` / `sf_history.blob` I/O, live vs stubbed console commands (`2` live / `9` stubbed), and all 4 live UE5 `Host[43]` `/Script/BlamSavedFilm` vtable methods; clean-room Rust model implemented and unit-tested in `crates/blam-sim`. |
+| Our code | `crates/blam-sim/src/theater/` (`rvas.rs`, `film.rs`, `stream.rs`, `runner.rs`), `crates/blam-sim/src/bridge/` (`commands.rs`, `host.rs`), `crates/blam-cli/src/sim.rs` (`mjolnir sim replay synth/inspect/pack/play`) |
+| Tools | `cargo test -p blam-sim`, `cargo test -p blam-cli`, `mjolnir sim replay` |
+| Status | Full CU4 static trace of both sides of the Theater ABI (`game_options+0x1da`, speed clamping, keyframe seek, `Host[43]` `/Script/BlamSavedFilm`) **plus** the complete `.film` BLF header (`0x1f9b8` B, `game_options` at `0x08e8`), Jenkins `lookup3` (`0x2f0d10`) gamestate hash, 2-bit stream record framing, `c_simulation_update` / `player_action` bitstreams, `c_simulation_queue` (`0x500858`) codecs, live CU4 auto-record hook & `.temp` → `.film` finalization verification on Blood Gulch, and clean-room `SimulationWorld` execution (`mjolnir sim replay play/synth`). |
 
 Every claim carries one of four labels, defined in
 [how to research and verify](engine_research_method.md):
@@ -53,8 +53,7 @@ deterministic simulation state **[traced]**:
 - **Files on disk**:
   - `%s.film` (`0x214320`, `0x387cd0`): primary saved film container, opened
     with internal `'filo'` (`0x66696c6f`) file reference at `0x13d3a20`.
-  - `%s\\%s_%s.temp` (`0x4d7570`): active temporary recording file written
-    during a live match before finalization.
+  - `%s\\%s_%s.temp` (`0x4d7570`, finalized via `0x4d9150` -> `0x4dc920` -> `0x214960`): live match recording written inside **`%LOCALAPPDATA%\Meteorite\Saved\BlamData\autosave`** (`Host[25]->slot_20` at `exe+0x7ae1210 -> 0x7ae1530`), then renamed to `.film` when the match closes.
   - `sf_snippet.film` (`0x38b810`, 2,688 B): short clip/snippet export via
     `Host[25]` (`+0xc8`).
   - `sf_history.blob` (`0x213724`, 929 B): rolling film history index stored
@@ -88,7 +87,8 @@ deterministic simulation state **[traced]**:
 | `dll+0x387cd0` | `.film` container reader/writer (2,769 B). | traced |
 | `dll+0x38a2e0` | Keyframe / chapter snapshot lookup (1,159 B): scans valid keyframe ticks `<= current_tick` (`0x13b3c68`) to resolve seek targets. | traced |
 | `dll+0x38b810` | `sf_snippet.film` clip exporter (2,688 B) using `Host[25]` (`+0xc8`). | traced |
-| `dll+0x4d7570` | Live match film recorder / session capture (7,131 B): writes `%s\\%s_%s.temp` and notifies `Host[43]` slot `2` (`+0x10`). | traced |
+| `dll+0x4d7570` / `0x83a648` | `simulation_initialize_for_new_map` (`g_game_systems` slot `0x83a648`): tests `game_globals + 0x1db` (`game_options + 0x1cb`, `record_saved_film`) at `0x4d7a05`, resolves `BlamData\autosave` via `0x3731e0` (`Host[25]`), opens `%s\\%s_%s.temp`, and notifies `Host[43]` slot `2` (`+0x10`). | traced |
+| `dll+0x4d9150` / `0x83a650` | `simulation_dispose_from_old_map` (`g_game_systems` slot `0x83a650`): calls `0x4dc920` (`simulation_close_saved_film`) -> `0x214960` (`saved_film_close_file`) to flush and rename `.temp` -> `.film` on match end. | traced |
 | `exe+0x0c14c340` | UE5 **`Host[43]`** (`SavedFilmStorage`) 4-slot vtable inside `/Script/BlamSavedFilm`: `[0] 0x7b38400` destructor, `[1] 0x7a1dfe0` `OnSavedFilmOpenedForRead` (enqueues type `0` `{FString name, float duration}`), `[2] 0x7a1e160` `OnSavedFilmOpenedForWrite` (enqueues type `1` `{FString name}`), `[3] 0x7a1e2d0` `OnSavedFilmClosed` (enqueues type `2`). | traced |
 
 ### Saved film mode enum (`game_options + 0x1da`) and runtime globals
@@ -149,35 +149,76 @@ Key saved-film globals in CU4 **[traced]**:
    out (`0x215de0` returns `false`).
 4. **Always issue Category-4 commands through `Embedded[5]` (`0xe5f0`) or the
    simulation worker thread** **[traced]**.
+5. **Auto-recording gate (`game_globals + 0x1db` = `game_options + 0x1cb`)**:
+   `game_options_validate` (`dll+0x208d5e`) rejects `record_saved_film != 0` when
+   `saved_film_playback_mode != 0` (`game_globals + 0x1da`), so an auto-record
+   hook on `0x83a648` (`0x4d7570`) must only set `game_globals + 0x1db = 1`
+   when `film_mode == 0` and `game_mode` (`game_globals + 0x10`) is playable
+   (`1` Campaign, `2` Survival, `3` Multiplayer) **[traced]**.
+
+## Binary `.film` container & bitstream format (CU4 traced)
+
+CU4 `.film` files wrap an uncompressed `0x1f9b8`-byte BLF envelope followed by
+self-delimited stream records terminated by an `_eof` chunk padded to a 16-byte
+boundary **[traced]**:
+
+1. **BLF header chunks (`0x0000..0x1f9b8`, initialized by `0x205af0` / `0x205c20` / `0x385f30`)**:
+   - `_blf` (`0x0000..0x0030`): big-endian size `0x30`, BOM `0xfeff`, ASCII `"reach saved film"` at `0x000e`.
+   - `chdr` (`0x0030..0x02f0`): big-endian size `0x02c0`, content type `u8` at `0x0040`, `_eof` offset `u32 LE` at `0x0044`, game engine `u8` at `0x006a`, `map_id` `i32 LE` at `0x006c`, duration seconds `u32 LE` at `0x02c0`.
+   - `athr` (`0x02f0..0x0340`): big-endian size `0x50`.
+   - `flmh` (`0x0340..0x1f970`): big-endian size `0x1f630`, build string `0x0350..0x0370`, flags (`is_networked` `0x03d0`, `has_gamestate` `0x03d1`, `is_snippet` `0x03d2`), session ID `0x03d4..0x0454` (`"UNINIT_SESSIONID"` default), `length_in_ticks` `i32 LE` at `0x045c`, `32 × 0x24` B markers `0x0464..0x08e4`, and full **`game_options` (`0x1ebb0` B) at `0x08e8..0x1f498`** (`tick_rate` at `0x08ee`, `scenario_path` at `0x092c`, `saved_film_mode` at `0x0ac2`, `game_engine` at `0x1ec8`, validated by `0x208cb0`).
+   - `ssig` (`0x1f970..0x1f9a8`): big-endian size `0x38`.
+   - `flmd` (`0x1f9a8..0x1f9b8`): PC CU4 stores `stream_bytes + 0x0c` as **little-endian `u32`** at `0x1f9ac` (`0x3880c1` / `0x3888c6`).
+2. **Stream records (`0x1f9b8 .. _eof`)**: each record starts with a little-endian `u32` header `(type << 30) | (size & 0x3fffffff)` unless `&bytes[pos..pos+4] == b"_eof"` (`0x386aa0` / `0x385b60` / `0x386e90` / `0x385d2b` / `0x3874f2`) **[traced]**:
+   - `0` (`SimulationUpdate`, `1..=0x10000` B): MSB-first packed `c_simulation_update` bitstream (`0x510ca0` / `0x511170`).
+   - `1` (`GamestateHeader`, `size == 0x0c`): `{ payload_size: u32 LE, hash: u32 LE, tick: u32 LE }` + raw snapshot bytes hashed with **Bob Jenkins `lookup3::hashlittle(payload, 0xffff_ffff)`** (`0x2f0d10`).
+   - `2` (`GamestateFooter`, `size == 0x1c`): 28-byte footer carrying auxiliary buffer indices (`+0x14`, `+0x18`).
+   - `3` (`GamestateAuxBuffer`, `size == 4`): `buffer_index: u32 LE`.
+   - `_eof` trailer (`0x387d52..0x387fe0`): `0x11`-byte chunk with `_eof` offset `u32 LE`, padded with zeros to 16-byte alignment.
+3. **`c_simulation_update` & `player_action` bitstream (`0x511170`, `0x511a40`, `0x50fca0`, `0x5122c0`, `0x27b470`, `0x565d90`)**:
+   - Encodes optional machine descriptors/action masks/per-player prediction (`0x565d90`, `0x9c`-byte prediction state per active slot), `17`-bit `machine_update_flags`, optional camera override (`0x510bf0`), `4` extension slots, `update_number` (`32b`), `flags` (`5b`), active `player_mask` (`16b`) × [`PlayerAction`] (`51b` control flags, `31b` action flags, `13b` yaw `0x8f25d8`, `12b` pitch `0x8f2614`/`0x8f318c`, `5b` quantized X/Y/analog throttle `0x5122c0`, `5b` primary/secondary triggers, weapon/grenade/zoom selectors, `3 × 4b` action requests, aim-assist tail `0x27b470`), plus both `bookkeeping_queue` and `game_queue` carrying `1..=15` `c_simulation_queue` element kinds (`0x500858`: `1` `SimulationEvent`, `2` `EntityCreation`, `3` `EntityUpdate`, `9` `PlayerConfiguration` via `0x4ff5da` -> `0x514190`/`0x514e00`/`0x515190`/`0x514590` carrying UTF-16 gamertag/XUID/service tag/colors/team, `11` Forge `EditorRequest`, etc.) **[traced]**.
 
 ## Our implementation and how to run it
 
-The clean-room Rust model lives in `crates/blam-sim/src/theater/`:
+The clean-room Rust implementation lives in `crates/blam-sim/src/theater/`
+and `crates/blam-cli/src/sim.rs`:
 
-- `rvas.rs`: verified CU4 RVAs for both `HaloSimulation_tag_release.dll` and
-  `HaloCampaignEvolved.exe` (`Host[43]` `/Script/BlamSavedFilm`).
+- `rvas.rs`: verified CU4 RVAs for `HaloSimulation_tag_release.dll`,
+  `HaloCampaignEvolved.exe` (`Host[43]`), `.film` record I/O, and
+  `c_simulation_update` codecs.
 - `film.rs`: `SavedFilmMode` (`0..=3`), `SavedFilmControlState`,
-  `clamp_playback_speed(speed)` matching `0x2149f0` (`0.0..=3.0`),
-  `is_playback_controllable` matching `0x215de0`, `HOST43_SAVED_FILM_SLOTS`
-  (4 slots), and `SAVED_FILM_CONSOLE_COMMANDS` (2 live / 9 stubbed).
+  `TheaterBootConfig`, `clamp_playback_speed` (`0.0..=3.0`), `HOST43_SAVED_FILM_SLOTS`,
+  `SAVED_FILM_CONSOLE_COMMANDS`, `ReplayUploadPolicy`, `inspect_saved_film_header`
+  (reading BLF `0x08e8` `game_options` offsets), and `ReplayBookmarkSet`.
+- `stream.rs`: pure-Rust `jenkins_hashlittle` (`0x2f0d10`), `SavedFilmHeader`,
+  `PlayerAction`, `SimulationUpdate`, `SimulationQueueElement`, and
+  `SavedFilmDocument::parse` / `encode`.
+- `runner.rs` + `SimulationWorld::{apply_player_action, dispatch_film_queue_element}`:
+  replays decoded `.film` inputs, `c_simulation_queue` Forge edits (`0xb`), and
+  simulation events through `SimulationWorld::step_with_vms`, plus
+  `build_synthetic_demo_film` for offline testing without a captured `.film`.
+- `mjolnir sim replay`: `synth`, `inspect`, `pack`, and `play [--staging <dir>] [--verify-determinism] [--json]`.
+- Companion guide: [Theater and match replays](theater_replays.md) covering
+  `native/theater/mjolnir_theater.dll`, `mods/MJOLNIRTheater`, Hub
+  `/matches/replays`, and `mjolnir://replay/<id>`.
 
 Verify with:
 
 ```powershell
 cargo test -p blam-sim
+cargo test -p blam-cli
+cargo run -p blam-cli -- sim replay synth demo.film
+cargo run -p blam-cli -- sim replay play demo.film --verify-determinism
 ```
 
 ## Open questions
 
-- **Live recording trigger & playback boot path under UE5**: we proved both
-  `0x4d7570` (recording) and `0x214320` (playback open) plus UE5's
-  `/Script/BlamSavedFilm` (`Host[43]`) are compiled and wired, but we have not
-  yet launched a `.film` playback session end-to-end in the live game. *Why it
-  matters:* enables a complete MJOLNIR Theater / Replay mod with free-camera
-  support. *How to settle:* inspect callers of `0x4d7570` and `0x214320` to
-  confirm which `game_options` flag enables automatic match recording and how
-  to populate `game_options` for `LocalPlayback` (`mode = 1`) from a `.film`
-  file.
+- **Live recording trigger & playback boot path under UE5 [partially settled]**:
+  `dll+0x214320` opens `<name>.film` with a **`0x1f9b8`-byte header**, `1.0 / tick_rate`
+  duration scaling, and `Host[43]` notifications, while `dll+0x4d93e0` -> `dll+0x4d7570`
+  opens live Saved Film recording **[traced]**. `TheaterBootConfig` models both boot
+  paths, though an end-to-end live `.film` playback launch under UE5 remains untested
+  in the running client **[inferred]**.
 - **Observer / Free-Camera switching during Theater playback (settled)**:
   `0x214d50` (Category `4` subtype `2`) is keyframe tick-seeking, while
   Theater camera control is driven by **`c_saved_film_director`** (director
@@ -190,11 +231,22 @@ cargo test -p blam-sim
 
 ## History
 
+- **2026-12-12 (update 2)**: Built out end-to-end Theater replay tooling and
+  size-tiered Hub attachment (`<= 4 MiB` auto-upload, `4..24 MiB` optional share,
+  `> 24 MiB` local-only), bookmark pre-roll seeking (`ReplayBookmarkSet`),
+  `mjolnir sim replay inspect/pack`, native `mjolnir_theater.dll` (`bcrypt.lib` +
+  `winhttp.lib`), `mods/MJOLNIRTheater`, Hub `0031_match_replays.sql` /
+  `/matches/replays`, and `mjolnir://replay/<id>` launcher link
+  `[traced, inferred]`. See [Theater and match replays](theater_replays.md).
+- **2026-12-12**: Traced `.film` header/scaling boot path (`dll+0x214320`, `0x1f9b8`-byte
+  header, `1.0 / tick_rate` scaling) and recording trigger (`dll+0x4d93e0` ->
+  `dll+0x4d7570`) **[traced]**; added `TheaterBootConfig` and `SAVED_FILM_HEADER_BYTES`
+  to `crates/blam-sim/src/theater/film.rs`.
 - **2026-12-05**: Settled Theater camera/observer switching (`c_saved_film_director`
   mode `1` `0x882028`, `c_authored_camera` mode `7` `0x882538`, and `0x219b90`),
-  cross-linked to [Camera, observer, and director system](engine_camera_director.md).
+  cross-linked to [Camera, observer, and director system](engine_camera_director.md) **[traced]**.
 - **2026-12-05**: Full CU4 static trace of the Blam Saved Film / Theater stack
   (`0x213678..0x2161c0`, `0x385000..0x38c000`, `0x4d7570`) and UE5
   `/Script/BlamSavedFilm` (`Host[43]` `exe+0xc14c340`); corrected Category-4
   subtype `2` (`0x214d50`) from inferred camera mode to traced keyframe tick
-  seek (`0x38a2e0`); added `crates/blam-sim/src/theater/`.
+  seek (`0x38a2e0`); added `crates/blam-sim/src/theater/` **[traced]**.

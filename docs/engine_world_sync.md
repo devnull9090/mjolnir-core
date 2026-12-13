@@ -214,8 +214,9 @@ slots `+0xc0/+0xc8` (`0x1bf50`), camera/HUD state via `Host[31]` slots
 `+0x00/+0x48/+0x58/+0x60` (`0x1abd0`), `0x50`-byte per-local-player observer
 and profile-FOV snapshots sourced from `TLS+0x4e8` (stride `0x410` B) via
 `Host[21]` (see [CHUD, medals, incidents, and player profiles](engine_chud_profiles.md)),
-world/lighting batches via `Host[26]` (`0x19f90`/`0x1a2e0`), and the 3.1 KB
-match-state snapshot via `Host[45]` (`0x10420`) **[traced]**.
+world/lighting batches via `Host[26]` (`0x19f90`/`0x1a2e0`), and the
+`0x1f7d8`-byte PGCR/match-stats snapshot via `Host[45]->slot_0` (`dll+0x10420`
+→ `exe+0x7ba1a50`; `3,115` B is the machine-code size of `0x10420`) **[traced]**.
 
 ## What a writer or reader must get right
 
@@ -256,17 +257,19 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Complete field map of the `3,115`-byte `Host[45]` match-state snapshot
-  (`0x10420`)**: we traced the call site and size of `0x10420`, not every
-  individual scoreboard/roster field it serializes into UE5. *Why it matters:*
-  driving custom post-game and in-game HUD overlays directly from `Host[45]`.
-  *How to settle:* disassemble `0x10420` and cross-reference against
-  `TLS+0x38` (`game_engine_globals`). *(Note: the earlier `Host[21]` open
-  question was settled in [CHUD, medals, incidents, and player
-  profiles](engine_chud_profiles.md).)*
+None remaining for the CU4 `Host[21]` / `Host[29]` / `Host[45]` snapshot contracts.
+*(Note: `Host[45]` (`0x10420` → `exe+0x7ba1a50`) is now settled as a `0x1f7d8`-byte
+PGCR/telemetry report with 56-bit skull mask, 4 player XUIDs, 20 general stats,
+84 damage sources, and 38×8 AI carnage counts, modeled in
+`crates/blam-sim/src/bridge/match_state.rs` **[traced]**.)*
 
 ## History
 
+- **2026-12-12**: Settled the `Host[45]->slot_0` (`dll+0x10420` →
+  `exe+0x7ba1a50`) `0x1f7d8`-byte PGCR/match-stats layout (`3,115` B was the
+  code size of `0x10420`) and `Host[45]->slot_1` (`dll+0x55df50` →
+  `exe+0x7ba3480`), plus UE5's `FBlamSyncDuringPhysicsTickFunction`
+  (`exe+0x7b25450` → `exe+0x7a10340`) **[traced]**.
 - **2026-12-05**: Settled the `Host[21]` snapshot layout (`0x50` B per local
   player sourced from `TLS+0x4e8`, stride `0x410` B) and linked to
   `engine_chud_profiles.md`.

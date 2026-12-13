@@ -1,0 +1,162 @@
+<!doctype html>
+<!-- Reproduce with Chrome headless: --window-size=1600,840 --hide-scrollbars
+ --screenshot=<absolute-output.png> file:///<repo>/blog/featured/theater-match-replays-screens/size-tiers-flow.html
+ Encode PNG to WebP at quality=90. Architecture pipeline diagram. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Size-Tiered Match Replay Pipeline</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 1600px;
+    height: 840px;
+    overflow: hidden;
+    background: #0b141e;
+    font-family: Bahnschrift, "Segoe UI", system-ui, sans-serif;
+    color: #ebf4fa;
+  }
+  .wrap { padding: 44px 56px; }
+  .eyebrow { font-size: 13px; letter-spacing: 2.6px; color: #75c9f0; font-weight: 800; }
+  h1 { margin: 8px 0 6px; font-size: 38px; font-weight: 800; }
+  .lead { margin: 0 0 34px; font-size: 18px; color: #8ea9bc; }
+  .stages {
+    display: grid;
+    grid-template-columns: 310px 44px 310px 44px 1fr;
+    align-items: center;
+  }
+  .card {
+    background: #101e2c;
+    border: 1px solid rgba(117, 201, 240, 0.25);
+    border-radius: 14px;
+    padding: 22px 22px 24px;
+  }
+  .k { font-size: 12px; font-weight: 800; letter-spacing: 1.8px; color: #75c9f0; }
+  .t { font-size: 22px; font-weight: 800; margin: 6px 0 10px; color: #fff; }
+  .d { font-size: 15px; line-height: 1.5; color: #adc4d4; }
+  code { font-family: Consolas, monospace; font-size: 0.92em; color: #c7ecff; background: rgba(117, 201, 240, 0.1); padding: 1px 5px; border-radius: 4px; }
+  .code {
+    margin-top: 14px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: #09121a;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-family: Consolas, monospace;
+    font-size: 13px;
+    color: #9de2ff;
+  }
+  .arrow {
+    text-align: center;
+    font-size: 28px;
+    font-weight: 800;
+    color: #75c9f0;
+  }
+  .tiers {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .tier {
+    border-radius: 14px;
+    padding: 18px 22px;
+    border: 1px solid;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+  }
+  .tier.auto { background: rgba(74, 222, 128, 0.08); border-color: rgba(74, 222, 128, 0.35); }
+  .tier.opt  { background: rgba(230, 186, 83, 0.09); border-color: rgba(230, 186, 83, 0.38); }
+  .tier.loc  { background: rgba(148, 163, 184, 0.08); border-color: rgba(148, 163, 184, 0.28); }
+  .tier h3 { margin: 0 0 4px; font-size: 20px; font-weight: 800; }
+  .tier.auto h3 { color: #73ff9e; }
+  .tier.opt h3  { color: #ffd46a; }
+  .tier.loc h3  { color: #cbd5e1; }
+  .tier p { margin: 0; font-size: 14px; color: #c4d6e3; line-height: 1.4; }
+  .badge {
+    shrink: 0;
+    font-family: Consolas, monospace;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 7px 12px;
+    border-radius: 8px;
+    background: rgba(7, 14, 22, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    white-space: nowrap;
+  }
+  .bottom {
+    margin-top: 28px;
+    background: #101e2c;
+    border: 1px solid rgba(230, 186, 83, 0.3);
+    border-radius: 14px;
+    padding: 20px 26px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 24px;
+  }
+  .bottom h4 { margin: 0 0 4px; font-size: 18px; color: #ffd46a; }
+  .bottom p { margin: 0; font-size: 14px; color: #b5cad8; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="eyebrow">SIZE-TIERED ARCHIVE PIPELINE</div>
+    <h1>Deterministic Saved Films → Compressed Hub Attachment</h1>
+    <p class="lead">Small matches share automatically without blocking gameplay; huge multi-round films stay fast and local unless explicitly shared up to 24 MiB.</p>
+
+    <div class="stages">
+      <div class="card">
+        <div class="k">STAGE 1 · CAPTURE</div>
+        <div class="t">Saved Film + Bookmarks</div>
+        <div class="d">Simulation records tick deltas into a <code>.film</code> file (<code>0x1f9b8</code> header) while <code>MJOLNIRTheater</code> captures kills, multi-kills, sprees &amp; objectives (max 256).</div>
+        <div class="code">0x4d7570 auto-record → 0x4d9150 .film</div>
+      </div>
+
+      <div class="arrow">→</div>
+
+      <div class="card">
+        <div class="k">STAGE 2 · GZIP + HASH</div>
+        <div class="t">Native Compression</div>
+        <div class="d"><code>mjolnir_theater.dll</code> compresses raw <code>.film</code> using RFC 1952 Fixed-Huffman LZ77, hashes with <code>bcrypt.lib</code> SHA-256, then evaluates compressed bytes.</div>
+        <div class="code">2.13 MiB .film → 114 KiB .film.gz (19×)</div>
+      </div>
+
+      <div class="arrow">→</div>
+
+      <div class="tiers">
+        <div class="tier auto">
+          <div>
+            <h3>Tier 1 · Auto-Attach (&le; 4 MiB)</h3>
+            <p>Public match &ge; 30 s with auto-upload on: asynchronously announces <code>POST /matches/replays</code> and writes <code>replays/&lt;id&gt;.film.gz</code> to Hub R2.</p>
+          </div>
+          <div class="badge">auto_uploaded = true</div>
+        </div>
+        <div class="tier opt">
+          <div>
+            <h3>Tier 2 · Optional Share (4–24 MiB)</h3>
+            <p>Also used for private or &lt; 30 s matches. Saved locally; uploaded only when you click <b>SHARE REPLAY</b> in Post-Game or press <b>F7</b>.</p>
+          </div>
+          <div class="badge">auto_uploaded = false</div>
+        </div>
+        <div class="tier loc">
+          <div>
+            <h3>Tier 3 · Local Only (&gt; 24 MiB)</h3>
+            <p>Remains in <code>%LOCALAPPDATA%\Meteorite\Saved\BlamData\autosave</code> for local Theater viewing; Hub refuses <code>&gt; 24 MiB</code> with HTTP 413.</p>
+          </div>
+          <div class="badge">HTTP 413 ceiling</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="bottom">
+      <div>
+        <h4>Playback Handoff: mjolnir://replay/&lt;id&gt;</h4>
+        <p>Clicking <b>Open in Theater</b> on any Hub match page invokes the Launcher, verifies SHA-256 + bounded gunzip (&le; 256 MiB), writes <code>.film</code> + <code>.bookmarks.json</code> into <code>Meteorite\Saved\BlamData\autosave</code>, and launches the game.</p>
+      </div>
+      <div class="badge">90-day Hub retention · SHA-256 verified</div>
+    </div>
+  </div>
+</body>
+</html>

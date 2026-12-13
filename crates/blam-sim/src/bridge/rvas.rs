@@ -106,8 +106,14 @@ pub mod dll {
     /// World/BSP/lighting batch snapshot writers (`Host[26]`).
     pub const SNAPSHOT_WRITE_WORLD_BATCH: u32 = 0x019f90;
     pub const SNAPSHOT_WRITE_LIGHTING_BATCH: u32 = 0x01a2e0;
-    /// Match / in-game state snapshot writer (`Host[45]`, 3.1 KB).
+    /// Match / in-game PGCR stats snapshot writer (`Host[45]->slot_0`, `0x1f7d8` B stack struct; 3,115 B function).
     pub const SNAPSHOT_WRITE_MATCH_STATE: u32 = 0x010420;
+    /// Initializes the `0x94`-byte `Host[30]->slot_0` player settings buffer with CU4 defaults.
+    pub const HOST30_SETTINGS_INIT_DEFAULTS: u32 = 0x00f5b0;
+    /// Applies `Host[30]->slot_0` settings + `Host[33]` control bindings into `g_player_profiles[4]`.
+    pub const PLAYER_PROFILE_SYNC: u32 = 0x45edf0;
+    /// Unpacks `CampaignVariantStorage` (`LoadMap` `+0x5b`) into the `0xfc00`-byte variant buffer.
+    pub const UNPACK_CAMPAIGN_VARIANT_STORAGE: u32 = 0x00fba0;
     /// Thread profiler / Unreal Insights thread namer (`Host[46]`).
     pub const REGISTER_THREAD_PROFILER_NAME: u32 = 0x0110a0;
     /// 12-entry Blam worker thread name table (`MAIN`, `ASYNC_0..2`, ..., `job0..3`).
@@ -124,7 +130,9 @@ pub mod dll {
 
 /// RVAs in `HaloCampaignEvolved.exe` (image base `0x1_4000_0000`).
 pub mod exe {
-    /// `FBlamEngineLauncher::Initialize`: constructs `IBlamEngineHost`, loads DLL, creates shell and 23 sub-interfaces.
+    /// `FBlamEngineLauncher::Initialize` entry (`0x7b20a70`) and shell-init site (`0x7b20bf6`):
+    /// constructs `IBlamEngineHost`, loads DLL, creates shell and sub-interfaces.
+    pub const LAUNCHER_INITIALIZE_ENTRY: u32 = 0x7b20a70;
     pub const LAUNCHER_INITIALIZE: u32 = 0x7b20bf6;
     /// Constructs PlayFab / online session and peer address sub-interfaces (`+0x180`, `+0x190`).
     pub const LAUNCHER_INIT_ONLINE: u32 = 0x7b21cf0;
@@ -148,4 +156,36 @@ pub mod exe {
     pub const GET_BLAM_SUBSYS: u32 = 0x7b30430;
     /// Map GUID registry singleton getter used by `Host[40]` (`+0x140`).
     pub const GET_MAP_GUID_REGISTRY: u32 = 0x7b7dfc0;
+    /// `FBlamEngineLauncher` constructor (`0x318` B, zeroes all fields including `+0xb8`).
+    pub const LAUNCHER_CTOR: u32 = 0x7b373e0;
+    /// `FBlamSyncDuringPhysicsTickFunction::ExecuteTick`: reads `Host[29]` (`+0x50`) & `Host[23]` (`+0x60`).
+    pub const SYNC_DURING_PHYSICS_TICK: u32 = 0x7b25450;
+    /// `Host[29]` actor/object synchronization queue consumer (`2048`-bit `TBlamDatumBitArray`).
+    pub const SYNC_OBJECTS_DISPATCH: u32 = 0x7a10340;
+    /// `Host[23]` effect/incident flush dispatcher called from `SYNC_DURING_PHYSICS_TICK`.
+    pub const SYNC_EFFECTS_DISPATCH: u32 = 0x7a0bfe0;
+    /// `Host[30]` (`launcher + 0xa8`) constructor (`0x268` B, `4 x 0x94` B settings array) & `slot_0`.
+    pub const HOST30_CTOR: u32 = 0x7b31c60;
+    pub const HOST30_VTABLE: u32 = 0xc14e600;
+    pub const HOST30_SLOT0_GET_SETTINGS: u32 = 0x7a112e0;
+    /// `Host[41]` (`launcher + 0x180`) PlayFab transport inner 15-slot vtable & ctor.
+    pub const HOST41_TRANSPORT_CTOR: u32 = 0x7b32060;
+    pub const HOST41_CONTROL_VTABLE: u32 = 0xc151520;
+    pub const HOST41_INNER_VTABLE: u32 = 0xc11b4b0;
+    /// `Host[42]` (`launcher + 0x190`) peer resolver vtable.
+    pub const HOST42_PEER_RESOLVER_VTABLE: u32 = 0xc14fbf8;
+    /// `Host[45]` (`launcher + 0x160`) PGCR/telemetry vtable (`slot_0` = `0x7ba1a50`, `slot_1` = `0x7ba3480`).
+    pub const HOST45_VTABLE: u32 = 0xc14f6d8;
+    pub const HOST45_SLOT0_PUBLISH_MATCH_STATS: u32 = 0x7ba1a50;
+    pub const HOST45_SLOT1_NOTIFY_MATCH_END: u32 = 0x7ba3480;
+    /// Loose-file `ITagIoHandler` slots (`exe+0x0c162248`) for non-`-PakFile` / hot-reload overrides.
+    pub const LOOSE_TAG_IO_OPEN: u32 = 0x7b9e150;
+    pub const LOOSE_TAG_IO_CLOSE: u32 = 0x7b9e4c0;
+    pub const LOOSE_TAG_IO_READ: u32 = 0x7b9e550;
+    pub const LOOSE_TAG_IO_SEEK: u32 = 0x7b9e670;
+    pub const LOOSE_TAG_IO_GET_SIZE: u32 = 0x7b9e690;
+    pub const LOOSE_TAG_IO_READ_ALL: u32 = 0x7b9e6b0;
+    pub const LOOSE_TAG_IO_CONVERT_PATH: u32 = 0x7b9e720;
+    /// `UBlamCampaignFlowGameSubsystem` UE5 playlist / map transition orchestrator.
+    pub const CAMPAIGN_FLOW_GAME_SUBSYSTEM: u32 = 0x7b41a30;
 }

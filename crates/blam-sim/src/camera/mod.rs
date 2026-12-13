@@ -17,7 +17,7 @@ pub use director::{
     SCRIPTED_CAMERA_GLOBALS_SIZE,
 };
 pub use observer::{
-    ObserverCamera, ObserverGroup, ObserverPose, QuinticCoeffs, OBSERVER_GROUP_COUNT,
-    OBSERVER_POLY_DOF_COUNT, OBSERVER_POLY_VEC_BYTES, OBSERVER_POLY_WIDTHS,
+    ObserverCamera, ObserverCollisionResult, ObserverGroup, ObserverPose, QuinticCoeffs,
+    OBSERVER_GROUP_COUNT, OBSERVER_POLY_DOF_COUNT, OBSERVER_POLY_VEC_BYTES, OBSERVER_POLY_WIDTHS,
     OBSERVER_STORAGE_WIDTHS,
 };
