@@ -4,7 +4,7 @@ Watch any multiplayer match back in full 3D Theater, jump straight to kills and 
 
 ## What you need
 
-- **MJOLNIR Launcher** (`v0.27.1+`) with **MJOLNIR Core Modpack** enabled (`MJOLNIRTheater` + `MJOLNIRLobby`).
+- **MJOLNIR Launcher** (`v0.28.0+`) with **MJOLNIR Core Modpack** enabled (`MJOLNIRTheater` + `MJOLNIRLobby`).
 - **Hub account** paired in the Launcher (only required to upload replays — anyone can download public replays).
 
 ## How automatic recording & compression work

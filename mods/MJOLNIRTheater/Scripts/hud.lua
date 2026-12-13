@@ -68,7 +68,7 @@ function Hud.tierSummary(status)
     elseif up == "ready_for_optional_share" or dec == "optional_manual_share" or dec == "too_short_for_auto" then
         return "OPTIONAL SHARE (4-24 MIB)", sizeText, "PRESS F7 OR POST-GAME BUTTON TO SHARE", GOLD
     elseif up == "local_only:too_large" or dec == "too_large_for_hub" then
-        return "LOCAL ONLY (> 24 MIB)", sizeText, "KEPT IN LOCAL SAVEDFILMS", GREY
+        return "LOCAL ONLY (> 24 MIB)", sizeText, "KEPT IN BLAMDATA\\AUTOSAVE", GREY
     elseif dec == "auto_upload" then
         return "AUTO-UPLOAD TIER (<= 4 MIB)", sizeText, string.upper(up), ACCENT
     end
@@ -177,6 +177,8 @@ function Hud.parseStatusJson(raw)
         record_hooked = bool("record_hooked") or false,
         match_recording_active = bool("match_recording_active") or false,
         finalized_matches = num("finalized_matches") or 0,
+        saved_film_mode = num("saved_film_mode") or -1,
+        live_camera_mode = num("live_camera_mode") or -1,
         film_open = bool("film_open") or false,
         recording = bool("recording") or false,
         tick = num("tick") or 0,
@@ -209,6 +211,24 @@ function Hud.buildFallbackLine(status, totalTicks)
         tier,
         sizeText
     )
+end
+
+local previewOverride = nil
+
+function Hud.setPreview(statusOrNil)
+    previewOverride = type(statusOrNil) == "table" and statusOrNil or nil
+end
+
+function Hud.getPreview()
+    return previewOverride
+end
+
+function Hud.shouldShow(status, visible)
+    if type(status) ~= "table" or visible == false then return false end
+    if status.preview == true then return true end
+    local isRecordingOnly = (status.match_recording_active == true)
+        or (tonumber(status.saved_film_mode) == 3)
+    return (status.film_open == true) and (not isRecordingOnly)
 end
 
 -- Runtime UE4SS widget binding -------------------------------------------------
@@ -274,6 +294,10 @@ local function acquireWidget()
         if ctx.log then ctx.log("Theater HUD: " .. Hud.CLASS .. " not cooked yet; using log fallback") end
         return false
     end
+    if ctx.retainClass then
+        cls = ctx.retainClass(Hud.CLASS, cls)
+        if not valid(cls) then return false end
+    end
     retainedCls = cls
     local okW, created = pcall(function()
         local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
@@ -288,8 +312,9 @@ local function acquireWidget()
 end
 
 function Hud.render(status, totalTicks, visible)
-    if type(status) ~= "table" then return false end
-    local active = (status.film_open == true) and (visible ~= false)
+    local effective = previewOverride or status
+    if type(effective) ~= "table" then return false end
+    local active = Hud.shouldShow(effective, visible)
     if not active then
         if valid(W) then setShown(W, false) end
         return valid(W) or not missingClass
@@ -297,6 +322,7 @@ function Hud.render(status, totalTicks, visible)
     if not acquireWidget() then
         return false
     end
+    status = effective
     setShown(W, true)
     setShown(W.Root, true)
 
