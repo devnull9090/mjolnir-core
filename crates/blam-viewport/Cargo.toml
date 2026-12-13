@@ -1,0 +1,16 @@
+[package]
+name = "blam-viewport"
+description = "Pure-Rust wgpu 3D Sapien viewport renderer for Halo Campaign Evolved scenarios, models, navmeshes, and live simulation state"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+blam-sbsp = { path = "../blam-sbsp" }
+bytemuck = { version = "1", features = ["derive"] }
+png = "0.17"
+pollster = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12", "vulkan", "metal"] }

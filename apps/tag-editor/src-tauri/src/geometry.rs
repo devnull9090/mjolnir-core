@@ -15,7 +15,7 @@ use blam_tag::Layout;
 use serde::Serialize;
 
 /// Combined geometry for one object, ready for the viewer.
-#[derive(Serialize, Default)]
+#[derive(Clone, Serialize, Default)]
 pub struct ModelGeometry {
     /// Short path of the collision_model the meshes came from.
     pub collision: Option<String>,
@@ -28,7 +28,7 @@ pub struct ModelGeometry {
 
 /// One collision BSP, triangulated. Vertices are in the local space of the
 /// skeleton node the BSP is attached to.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct CollisionMesh {
     pub region: String,
     pub permutation: String,
@@ -43,7 +43,7 @@ pub struct CollisionMesh {
     pub flags: Vec<u16>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct SkeletonNode {
     pub name: String,
     /// Parent node index, or -1 at the root.
@@ -54,13 +54,13 @@ pub struct SkeletonNode {
     pub rotation: [f32; 4],
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct MarkerGroup {
     pub name: String,
     pub markers: Vec<Marker>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Marker {
     /// Skeleton node the marker hangs off, or -1.
     pub node: i32,
@@ -487,25 +487,28 @@ pub fn skeleton(file: &[u8]) -> Result<(Vec<SkeletonNode>, Vec<MarkerGroup>), St
 
 /// One triangulated collision mesh, before packing. `flags` carries the
 /// surface flags in its low half and the material index in its high half.
-struct WorldMesh {
-    positions: Vec<f32>,
-    indices: Vec<u32>,
-    flags: Vec<u32>,
+pub struct WorldMesh {
+    pub positions: Vec<f32>,
+    pub indices: Vec<u32>,
+    pub flags: Vec<u32>,
 }
 
-/// The level's collision world, packed for the viewer:
-///
-/// ```text
-/// u32 magic "SBSP"    u32 json length    json header    aligned payload
-/// ```
-///
-/// The header carries counts; the payload is the buffers in a fixed order —
-/// per definition `positions f32×3v / indices u32×3t / flags u32×t`, then the
-/// world mesh the same way, then instances at 56 bytes each (`def u32,
-/// scale f32, forward ×3, left ×3, up ×3, position ×3`). Everything the level
-/// stands on is instanced geometry: 754 definitions placed 11,381 times on
-/// a30, which is exactly the shape `InstancedMesh` wants.
-pub fn sbsp_world(file: &[u8]) -> Result<Vec<u8>, String> {
+pub struct SbspInstance {
+    pub def: u32,
+    pub scale: f32,
+    pub forward: [f32; 3],
+    pub left: [f32; 3],
+    pub up: [f32; 3],
+    pub position: [f32; 3],
+}
+
+pub struct SbspWorldData {
+    pub defs: Vec<WorldMesh>,
+    pub world: Option<WorldMesh>,
+    pub instances: Vec<SbspInstance>,
+}
+
+pub fn parse_sbsp_world(file: &[u8]) -> Result<SbspWorldData, String> {
     let (_tag, layout, block) = root(file)?;
     let root = Elem::of(&layout, &block, 0).ok_or("empty tag")?;
 
@@ -553,23 +556,15 @@ pub fn sbsp_world(file: &[u8]) -> Result<Vec<u8>, String> {
     .flatten()
     .find(|b| b.count > 0)
     .and_then(|b| Elem::of(&layout, b, 0))
-        .and_then(|bsp| triangulate_bsp(&layout, &bsp))
-        .map(|(positions, indices, flags)| WorldMesh {
-            positions,
-            indices,
-            flags,
-        });
+    .and_then(|bsp| triangulate_bsp(&layout, &bsp))
+    .map(|(positions, indices, flags)| WorldMesh {
+        positions,
+        indices,
+        flags,
+    });
 
     // Instances: transform + definition index.
-    struct Instance {
-        def: u32,
-        scale: f32,
-        forward: [f32; 3],
-        left: [f32; 3],
-        up: [f32; 3],
-        position: [f32; 3],
-    }
-    let mut instances: Vec<Instance> = Vec::new();
+    let mut instances: Vec<SbspInstance> = Vec::new();
     if let Some(list) = root.block("instanced geometry instances") {
         if list.count > 0 {
             let e0 = Elem::of(&layout, list, 0).ok_or("empty instance block")?;
@@ -596,7 +591,7 @@ pub fn sbsp_world(file: &[u8]) -> Result<Vec<u8>, String> {
                 if def < 0 || def as usize >= defs.len() {
                     continue;
                 }
-                instances.push(Instance {
+                instances.push(SbspInstance {
                     def: def as u32,
                     scale: read_f32(bytes, scale_off),
                     forward: vec3_at(bytes, fwd_off),
@@ -607,6 +602,31 @@ pub fn sbsp_world(file: &[u8]) -> Result<Vec<u8>, String> {
             }
         }
     }
+
+    Ok(SbspWorldData {
+        defs,
+        world,
+        instances,
+    })
+}
+
+/// The level's collision world, packed for the viewer:
+///
+/// ```text
+/// u32 magic "SBSP"    u32 json length    json header    aligned payload
+/// ```
+///
+/// The header carries counts; the payload is the buffers in a fixed order —
+/// per definition `positions f32×3v / indices u32×3t / flags u32×t`, then the
+/// world mesh the same way, then instances at 56 bytes each (`def u32,
+/// scale f32, forward ×3, left ×3, up ×3, position ×3`). Everything the level
+/// stands on is instanced geometry: 754 definitions placed 11,381 times on
+/// a30, which is exactly the shape `InstancedMesh` wants.
+pub fn sbsp_world(file: &[u8]) -> Result<Vec<u8>, String> {
+    let parsed = parse_sbsp_world(file)?;
+    let defs = &parsed.defs;
+    let world = &parsed.world;
+    let instances = &parsed.instances;
 
     // Pack.
     let header = serde_json::json!({
@@ -638,7 +658,7 @@ pub fn sbsp_world(file: &[u8]) -> Result<Vec<u8>, String> {
         out.push(0);
     }
 
-    let mut write_mesh = |out: &mut Vec<u8>, m: &WorldMesh| {
+    let write_mesh = |out: &mut Vec<u8>, m: &WorldMesh| {
         for v in &m.positions {
             out.extend_from_slice(&v.to_le_bytes());
         }
@@ -649,13 +669,13 @@ pub fn sbsp_world(file: &[u8]) -> Result<Vec<u8>, String> {
             out.extend_from_slice(&f.to_le_bytes());
         }
     };
-    for d in &defs {
+    for d in defs {
         write_mesh(&mut out, d);
     }
-    if let Some(w) = &world {
+    if let Some(w) = world {
         write_mesh(&mut out, w);
     }
-    for inst in &instances {
+    for inst in instances {
         out.extend_from_slice(&inst.def.to_le_bytes());
         out.extend_from_slice(&inst.scale.to_le_bytes());
         for v in inst.forward.iter().chain(&inst.left).chain(&inst.up).chain(&inst.position) {
