@@ -22,7 +22,7 @@ We play every Saturday at this time, so if you can't make this one, come to the 
 ### Before you join
 
 1. **Open the [launcher](/download) early and let it update, with the game closed.** It updates itself to 0.27.1 first, then brings your mods to 0.67.0 and the CE runtime to 1.32.1 (about 354 MB).
-2. **Get the new maps** from the hub or the launcher: [Mystic](/maps/ce-mystic) (about 83 MB), [Guardian](/maps/h3-guardian) (about 138 MB) and [Valhalla](/maps/h3-valhalla) (about 173 MB). Zanzibar, Death Island and nine Halo 2 maps were also updated, and seven Halo 1 maps went out again this afternoon (Blood Gulch, Timberland, Ice Fields, Danger Canyon, Rat Race, Gephyrophobia and Infinity); if you have them, let the launcher update them too. A map you lack can also download in the lobby, but it's quicker beforehand.
+2. **Get the new maps** from the hub or the launcher: [Mystic](/maps/ce-mystic) (about 83 MB), [Guardian](/maps/h3-guardian) (about 138 MB) and [Valhalla](/maps/h3-valhalla) (about 173 MB). Zanzibar, Death Island and nine Halo 2 maps were also updated, and eight Halo 1 maps went out again this afternoon (Blood Gulch, Sidewinder, Timberland, Ice Fields, Danger Canyon, Rat Race, Gephyrophobia and Infinity); if you have them, let the launcher update them too. A map you lack can also download in the lobby, but it's quicker beforehand.
 3. **Start the game from the launcher, not from Steam.** A game with third-party mods in its folder can't join or host public multiplayer. The launcher moves those mods aside while you play; Steam doesn't.
 
 ### What to test
