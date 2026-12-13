@@ -4,6 +4,7 @@
 //! Every constant, RVA, and algorithm matches `docs/engine_physics_vehicles.md` (CU4).
 
 pub mod constants;
+pub mod contacts;
 pub mod rvas;
 pub mod vehicles;
 
@@ -15,6 +16,10 @@ pub use constants::{
     MIN_HAVOK_BIPED_OBJECT_ACCELERATION, MIN_HAVOK_OBJECT_ACCELERATION,
     PHYSICS_CONSTANTS_SIZE, PHYSICS_CONSTANTS_TLS_OFFSET, WATER_PHYSICS_VELOCITY_MAX,
     WATER_PHYSICS_VELOCITY_MIN, WORLD_UNITS_TO_METERS,
+};
+pub use contacts::{
+    detect_sphere_sphere_contacts, detect_world_sphere_contacts, solve_contacts, ContactManifold,
+    ContactSolverConfig, RigidBodyMaterial, RigidBodyState,
 };
 pub use vehicles::{
     select_vehicle_type, step_vehicle_suspension, MotorTaskSpec, VehiclePhysicsSpec,

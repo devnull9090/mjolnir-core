@@ -1,0 +1,83 @@
+-- Standalone unit tests for MJOLNIR Theater HUD presentation & JSON parser.
+-- Runs under Lua / LuaJIT: lua tools/tests/test_theater_hud.lua
+
+local Hud = dofile("mods/MJOLNIRTheater/Scripts/hud.lua")
+
+local function eq(a, b, msg)
+    if a ~= b then
+        error(string.format("%s: expected %s, got %s", msg or "assert", tostring(b), tostring(a)), 2)
+    end
+end
+
+eq(Hud.formatTime(0), "0:00", "zero ms")
+eq(Hud.formatTime(42500), "0:42", "42.5s")
+eq(Hud.formatTime(185000), "3:05", "3m05s")
+
+eq(Hud.cameraLabel(3), "FIRST PERSON", "first person camera")
+eq(Hud.cameraLabel(2), "FLYING", "flying camera")
+eq(Hud.cameraLabel(7), "AUTHORED", "authored camera")
+eq(Hud.cameraLabel(999), "FLYING", "fallback camera")
+
+eq(Hud.scrubRatio(0, 1000), 0.0, "scrub zero")
+eq(Hud.scrubRatio(500, 1000), 0.5, "scrub half")
+eq(Hud.scrubRatio(1500, 1000), 1.0, "scrub clamped")
+
+local tier, sz, sub = Hud.tierSummary({
+    last_decision = "auto_upload",
+    upload_state = "uploaded",
+    raw_bytes = 8 * 1024 * 1024,
+    compressed_bytes = 2 * 1024 * 1024,
+})
+eq(tier, "AUTO-ATTACHED ON HUB", "auto uploaded tier")
+eq(sz, "8.00 MiB -> 2.00 MiB gz", "compression formatting")
+eq(sub, "UPLOADED TO MATCH PAGE", "sub text")
+
+local tier2 = Hud.tierSummary({
+    last_decision = "optional_manual_share",
+    upload_state = "ready_for_optional_share",
+    compressed_bytes = 6 * 1024 * 1024,
+})
+eq(tier2, "OPTIONAL SHARE (4-24 MIB)", "optional share tier")
+
+local tier3 = Hud.tierSummary({
+    last_decision = "too_large_for_hub",
+    upload_state = "local_only:too_large",
+    compressed_bytes = 28 * 1024 * 1024,
+})
+eq(tier3, "LOCAL ONLY (> 24 MIB)", "local only tier")
+
+local json = [[
+{"sim_resolved":true,"timestamp":"0x69cd2a21","film_open":true,"recording":false,"tick":2550,"speed":1.500,"paused":false,"seeking":false,"camera_mode":1,"film_name":"match_bgl.film","raw_bytes":4194304,"compressed_bytes":1048576,"bookmarks":2,"last_decision":"auto_upload","upload_state":"uploaded","last_replay_id":"rep-1","recent_bookmarks":[{"t_ms":20000,"tick":1200,"kind":"kill","label":"First Strike","player_index":0},{"t_ms":42500,"tick":2550,"kind":"medal","label":"Double Kill","player_index":0}]}
+]]
+
+local parsed = Hud.parseStatusJson(json)
+assert(parsed, "status json parsed")
+eq(parsed.film_open, true, "film_open")
+eq(parsed.tick, 2550, "tick")
+eq(parsed.camera_mode, 1, "camera_mode")
+eq(parsed.film_name, "match_bgl.film", "film_name")
+eq(parsed.compressed_bytes, 1048576, "compressed_bytes")
+eq(#parsed.recent_bookmarks, 2, "bookmark count")
+eq(parsed.recent_bookmarks[2].label, "Double Kill", "bookmark label")
+
+local marks = Hud.bookmarkSlotPositions(parsed.recent_bookmarks, 5100, 1000)
+eq(#marks, 2, "2 slots")
+eq(marks[2].x, 500, "halfway mark position")
+eq(marks[2].kind, "medal", "medal kind")
+
+local line = Hud.buildFallbackLine(parsed, 5100)
+assert(line:find("ORBITING", 1, true), "fallback line contains camera mode")
+
+-- Escaped quotes inside bookmark labels & nil-safety checks
+local escJson = [[
+{"sim_resolved":true,"film_open":true,"tick":600,"camera_mode":2,"bookmarks":1,"recent_bookmarks":[{"t_ms":10000,"tick":600,"kind":"kill","label":"Quick \"Shot\" {wow}","player_index":0}]}
+]]
+local escParsed = Hud.parseStatusJson(escJson)
+assert(escParsed and #escParsed.recent_bookmarks == 1, "escaped bookmark parsed")
+eq(escParsed.recent_bookmarks[1].label, 'Quick "Shot" {wow}', "unescaped label matches")
+
+local nilTier = Hud.tierSummary(nil)
+eq(nilTier, "SAVED FILM", "nil status safe")
+assert(Hud.buildFallbackLine(nil, 0):find("[THEATER]", 1, true), "nil fallback safe")
+
+print("test_theater_hud: all assertions passed")

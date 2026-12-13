@@ -139,6 +139,63 @@ pub enum TheaterCommand {
     SeekToTick = 2,
 }
 
+/// Size in bytes of the heap payload allocated by `Embedded[1]` (`dll+0x00e140`)
+/// for Category `0 / 0x0b` (`LoadMap`).
+pub const LOAD_MAP_PAYLOAD_BYTES: usize = 0x170;
+
+/// Size in bytes of the heap payload allocated by `Embedded[2]` (`dll+0x00e2a0`)
+/// for Category `1 / 1` (`LocalUserSignIn`) and `1 / 0` (`UpdateUserName`).
+pub const USER_SIGN_IN_PAYLOAD_BYTES: usize = 0x138;
+pub const USER_NAME_PAYLOAD_BYTES: usize = 0x130;
+pub const USER_SIGNOUT_PAYLOAD_BYTES: usize = 0x30;
+
+/// Size in bytes of the heap command string allocated by `Embedded[4]`
+/// (`dll+0x00e510`) for Category `3 / 1` and `3 / 2`.
+pub const CONSOLE_COMMAND_BUFFER_BYTES: usize = 0x100;
+
+/// Clean-room representation of Category `0 / 0x0b` (`LoadMap`, `0x170` B)
+/// traced across `dll+0x00e140` and `dll+0x00f650`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadMapPayload {
+    pub scenario_path: String,
+    pub aux_path: String,
+    pub map_flags: u8,
+    pub player_count: u32,
+    pub difficulty: u8,
+    pub game_mode_or_seed: u64,
+    pub zone_or_mission_index: u16,
+    pub has_campaign_variant: bool,
+    pub scoring_enabled: bool,
+}
+
+/// Clean-room representation of Category `3 / 3` (`SetViewport`, `8` B) traced in
+/// `dll+0x00e510` and `dll+0x00e670`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct ViewportResizePayload {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl ViewportResizePayload {
+    pub const fn aspect_ratio(&self) -> f32 {
+        if self.height == 0 {
+            16.0 / 9.0
+        } else {
+            self.width as f32 / self.height as f32
+        }
+    }
+}
+
+/// Clean-room representation of Category `4` (`Theater`, `dll+0x00e5f0` / `dll+0x00e670`)
+/// payload word.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TheaterPayload {
+    Speed(f32),
+    TogglePauseOrStep,
+    SeekTick(u32),
+}
+
 /// Models the exact stock CU4 gate in Category `0/7` (`dll+0x00eeef`, branch
 /// at `dll+0x00ef18`): when a game is in progress (`in_game == true`), the
 /// unpatched DLL only sets `g_simulation_should_exit` (`0x1357023`) when

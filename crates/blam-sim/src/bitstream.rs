@@ -204,6 +204,19 @@ impl<'a> BitReader<'a> {
         }
         Ok(out)
     }
+
+    /// Advances the cursor by `bits` bits without decoding values.
+    pub fn skip_bits(&mut self, bits: usize) -> Result<()> {
+        if bits > self.remaining() {
+            return Err(SimError::Truncated {
+                at: self.bit_pos,
+                need: u32::try_from(bits).unwrap_or(u32::MAX),
+                remaining: self.remaining(),
+            });
+        }
+        self.bit_pos += bits;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

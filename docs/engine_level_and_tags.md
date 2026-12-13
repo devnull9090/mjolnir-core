@@ -302,13 +302,19 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Hot-reloading modified tag bytes through IoStore at runtime**:
-  `tag_reload_force` (`0x1efe80`) is live and relocates tags cleanly, but UE5's
-  `ITagIoHandler` (`exe+0x0c163720`) reads from mounted immutable `.ucas`/`.utoc`
-  containers. *Why it matters:* instant live tag iteration without restarting
-  the game. *How to settle:* test hooking `ITagIoHandler[1]` (`exe+0x7b9f370`)
-  or swapping to the loose-file handler (`exe+0x0c162248`) for paths present in
-  a local override folder.
+- **Hot-reloading modified tag bytes through IoStore at runtime (EXE handler
+  traced; live swap pending)**:
+  `tag_reload_force` (`0x1efe80`) is live and relocates tags cleanly, and we
+  traced both the 13-slot IoStore `ITagIoHandler` (`exe+0x0c163720`, ctor
+  `exe+0x7ba54c0`) and the 14-slot loose-file `ITagIoHandler`
+  (`exe+0x0c162248`, ctor `exe+0x7ba5580`: `OpenTag` `0x7b9e150`, `CloseTag`
+  `0x7b9e4c0`, `ReadTag` `0x7b9e550`, `SeekTag` `0x7b9e670`, `GetTagSize`
+  `0x7b9e690`, `ReadAllTag` `0x7b9e6b0`, `ConvertBlamPathToUePath` `0x7b9e720`,
+  selected when `-PakFile` is absent at `exe+0x7b2160f`) **[traced]**.
+  *Why it matters:* instant live tag iteration without restarting the game.
+  *How to settle:* test hooking `ITagIoHandler[1]` (`exe+0x7b9f370`) to fall
+  through to `exe+0x7b9e150` for paths present in a local override folder,
+  then invoking `tag_reload_force`.
 - **Scenario zone-set streaming vs `scenario_load_all_tags`**: `hs_fn[1200]`
   (`scenario_load_all_tags` at `0x2c2ed92`) and `hs_fn[1206]`
   (`scenario_use_non_bsp_zones` at `0x2c2ed91`) are live globals. *Why it
@@ -317,6 +323,11 @@ cargo test -p blam-sim
   live on a multi-BSP campaign mission.
 
 ## History
+
+- **2026-12-12**: Traced the full 14-slot loose-file `ITagIoHandler` vtable
+  (`exe+0x0c162248`, `exe+0x7b9e150..0x7b9e720`) and `-PakFile` selection gate
+  (`exe+0x7b2160f`); added `LOOSE_TAG_IO_SLOTS` in
+  `crates/blam-sim/src/bridge/host.rs` **[traced]**.
 
 - **2026-12-05**: Full CU4 static trace of the tag runtime, pre-biased
   16-segment pointer compression (`0x437c0`/`0x439e0`), all 137 tag groups, all

@@ -1,0 +1,257 @@
+<!doctype html>
+<!-- Reproduce with Chrome headless: --window-size=1600,900 --hide-scrollbars
+ --screenshot=<absolute-output.png> file:///<repo>/blog/featured/theater-match-replays-screens/theater-hud.html
+ Encode PNG to WebP at quality=90. UI layout mockup reflecting build_mjolnir_ui.py WBP_MJOLNIRTheater. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WBP_MJOLNIRTheater HUD Layout Preview</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 1600px;
+    height: 900px;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse 68% 54% at 54% 44%, rgba(76, 134, 174, 0.24), transparent 72%),
+      radial-gradient(ellipse 55% 40% at 32% 70%, rgba(162, 128, 72, 0.16), transparent 70%),
+      linear-gradient(180deg, #162838 0%, #0e1923 55%, #091118 100%);
+    font-family: Bahnschrift, "Segoe UI", system-ui, sans-serif;
+    color: #e1f2ff;
+  }
+  .scene-grid {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(180deg, transparent 58%, rgba(255, 255, 255, 0.025) 58.2%, transparent 59%),
+      repeating-linear-gradient(90deg, rgba(117, 201, 240, 0.03) 0 1px, transparent 1px 120px);
+    pointer-events: none;
+  }
+  .label-chip {
+    position: absolute;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 12px;
+    letter-spacing: 2px;
+    color: #9dc0d4;
+    background: rgba(4, 12, 20, 0.72);
+    border: 1px solid rgba(117, 201, 240, 0.22);
+    border-radius: 999px;
+    padding: 5px 14px;
+  }
+  .badge {
+    position: absolute;
+    left: 36px;
+    top: 38px;
+  }
+  .badge-title {
+    font-size: 46px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #75c9f0;
+    text-shadow: 2px 2px 6px rgba(0, 0, 0, 0.85);
+  }
+  .badge-rule {
+    width: 280px;
+    height: 2px;
+    background: rgba(117, 201, 240, 0.45);
+    margin: 6px 0 10px;
+  }
+  .cam {
+    font-size: 24px;
+    font-weight: 700;
+    color: #e6f4ff;
+    text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.85);
+  }
+  .meta {
+    margin-top: 4px;
+    font-size: 17px;
+    color: #82a3b8;
+  }
+  .status-card {
+    position: absolute;
+    right: 36px;
+    top: 38px;
+    background: rgba(4, 12, 20, 0.82);
+    border: 1px solid rgba(117, 201, 240, 0.22);
+    border-radius: 10px;
+    padding: 14px 20px;
+    text-align: right;
+  }
+  .tier {
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+    color: #73ff9e;
+  }
+  .size {
+    margin-top: 4px;
+    font-size: 22px;
+    font-weight: 800;
+    color: #eef7ff;
+  }
+  .substate {
+    margin-top: 4px;
+    font-size: 14px;
+    color: #88a7bb;
+  }
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: 242px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    background: rgba(4, 12, 20, 0.86);
+    border-radius: 8px;
+    overflow: hidden;
+    padding-right: 22px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  }
+  .toast-acc { width: 4px; height: 48px; background: #75c9f0; }
+  .toast-txt { padding-left: 16px; font-size: 20px; font-weight: 800; letter-spacing: 0.6px; }
+  .scrub-panel {
+    position: absolute;
+    left: 50%;
+    bottom: 108px;
+    transform: translateX(-50%);
+    width: 1164px;
+    background: rgba(4, 12, 20, 0.84);
+    border: 1px solid rgba(117, 201, 240, 0.22);
+    border-radius: 10px;
+    padding: 14px 22px 16px;
+  }
+  .scrub-top {
+    display: flex;
+    align-items: center;
+    font-size: 17px;
+    font-weight: 800;
+    margin-bottom: 12px;
+  }
+  .play-st { color: #75c9f0; }
+  .speed { margin-left: 16px; color: #eef7ff; }
+  .spacer { flex: 1; }
+  .time { color: #eef7ff; }
+  .tick { margin-left: 18px; color: #82a3b8; }
+  .track-wrap {
+    position: relative;
+    width: 1120px;
+    height: 26px;
+  }
+  .track-bar {
+    position: absolute;
+    left: 0; right: 0; top: 8px;
+    height: 10px;
+    border-radius: 4px;
+    background: rgba(217, 242, 255, 0.14);
+    overflow: hidden;
+  }
+  .track-fill {
+    width: 56%;
+    height: 100%;
+    background: #75c9f0;
+  }
+  .mark {
+    position: absolute;
+    top: 2px;
+    width: 6px;
+    height: 22px;
+    border-radius: 2px;
+    background: #ffcd59;
+    transform: translateX(-50%);
+  }
+  .mark.c { background: #75c9f0; }
+  .bm-now {
+    margin-top: 8px;
+    font-size: 16px;
+    font-weight: 800;
+    color: #ffcd59;
+  }
+  .controls {
+    position: absolute;
+    left: 50%;
+    bottom: 34px;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 24px;
+    background: rgba(4, 12, 20, 0.84);
+    border: 1px solid rgba(117, 201, 240, 0.22);
+    border-radius: 10px;
+    padding: 12px 24px;
+  }
+  .ctrl {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 15px;
+    font-weight: 800;
+    color: #82a3b8;
+    white-space: nowrap;
+  }
+  .ctrl span {
+    background: rgba(217, 242, 255, 0.14);
+    color: #e6f4ff;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 16px;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+  <div class="scene-grid"></div>
+  <div class="label-chip">UI LAYOUT PREVIEW · WBP_MJOLNIRTHEATER (PAKCHUNK 984)</div>
+
+  <div class="badge">
+    <div class="badge-title">THEATER</div>
+    <div class="badge-rule"></div>
+    <div class="cam">FLYING</div>
+    <div class="meta">match_bgl_20261212.film  |  8 HIGHLIGHTS</div>
+  </div>
+
+  <div class="status-card">
+    <div class="tier">AUTO-ATTACHED ON HUB</div>
+    <div class="size">2.13 MiB -&gt; 114 KiB gz (19.1x)</div>
+    <div class="substate">UPLOADED TO MATCH PAGE</div>
+  </div>
+
+  <div class="toast">
+    <div class="toast-acc"></div>
+    <div class="toast-txt">REPLAY ATTACHED TO HUB MATCH PAGE</div>
+  </div>
+
+  <div class="scrub-panel">
+    <div class="scrub-top">
+      <span class="play-st">PLAYING</span>
+      <span class="speed">1.00x</span>
+      <span class="spacer"></span>
+      <span class="time">1:48 / 3:12</span>
+      <span class="tick">TICK 6480</span>
+    </div>
+    <div class="track-wrap">
+      <div class="track-bar"><div class="track-fill"></div></div>
+      <div class="mark c" style="left:8%"></div>
+      <div class="mark" style="left:19%"></div>
+      <div class="mark c" style="left:29%"></div>
+      <div class="mark" style="left:41%"></div>
+      <div class="mark" style="left:56%"></div>
+      <div class="mark c" style="left:67%"></div>
+      <div class="mark" style="left:79%"></div>
+      <div class="mark" style="left:90%"></div>
+    </div>
+    <div class="bm-now">TRIPLE KILL (BLUE BASE APPROACH)</div>
+  </div>
+
+  <div class="controls">
+    <div class="ctrl"><span>[</span> PREV BOOKMARK</div>
+    <div class="ctrl"><span>]</span> NEXT BOOKMARK</div>
+    <div class="ctrl"><span>- / +</span> SPEED</div>
+    <div class="ctrl"><span>P</span> PAUSE</div>
+    <div class="ctrl"><span>F6</span> CAMERA</div>
+    <div class="ctrl"><span>F7</span> SHARE</div>
+    <div class="ctrl"><span>H</span> HIDE HUD</div>
+  </div>
+</body>
+</html>

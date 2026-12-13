@@ -179,10 +179,11 @@ The clean-room Rust model lives in `crates/blam-sim/src/camera/`:
   `raw_input_block_offsets` (`0x134` B).
 - `observer.rs`: executable 6-group, 13-DOF CU4 quintic minimum-jerk camera
   interpolator (`ObserverCamera`, `ObserverPose`, `ObserverGroup`,
-  `QuinticCoeffs`) matching `0x234720..0x235840` (`[3, 3, 2, 1, 1, 6]` storage
-  widths, `[3, 3, 2, 1, 1, 3]` polynomial widths, `f64` boundary-value solver,
-  full `SO(3)` orientation interpolation, and exact re-parameterization
-  invariance) **[traced]**.
+  `QuinticCoeffs`, `ObserverCollisionResult`) matching `0x234720..0x235840`
+  (`[3, 3, 2, 1, 1, 6]` storage widths, `[3, 3, 2, 1, 1, 3]` polynomial widths,
+  `f64` boundary-value solver, full `SO(3)` orientation interpolation, exact
+  re-parameterization invariance, and `collide` / `step_and_collide` world BSP
+  arm pull-in + corner sphere pushout matching `0x233640`) **[traced, inferred]**.
 
 Verify with:
 
@@ -192,20 +193,21 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **`observer_collide` (`0x233640`) multi-ray frustum pull-in tuning**: we
-  settled the full `0x410`-byte `observer globals` layout (`+0x18` flags,
+- **`observer_collide` (`0x233640`) multi-ray frustum pull-in tuning [settled]**:
+  we settled the full `0x410`-byte `observer globals` layout (`+0x18` flags,
   `+0x1c` 16-float target state, `+0x5c` target velocity, `+0xf0` 6 per-group
   timers, `+0x1c8` current positions, and nine consecutive `0x34`-byte 13-DOF
-  blocks `+0x23c..+0x410` for `v`, `a`, `c5..c0`, and `d`) and implemented the
-  exact quintic minimum-jerk solver (`0x234720..0x235840`) **[traced]**, leaving
-  the near-plane corner-sphere collision sweep inside `0x233640`
-  (`tan(0.5 * fov)`) for future geometry integration. *Why it matters:*
-  preventing third-person camera clipping against BSP walls during vehicle and
-  Forge orbits. *How to settle:* wire `CollisionWorld` ray/sphere queries into
-  `ObserverCamera` using the frustum half-extents computed at `0x2336be..0x233749`.
+  blocks `+0x23c..+0x410` for `v`, `a`, `c5..c0`, and `d`), implemented the
+  exact quintic minimum-jerk solver (`0x234720..0x235840`) **[traced]**, and
+  wired `ObserverCamera::collide` / `step_and_collide` into `CollisionWorld`
+  (`segment_cast` arm pull-in + `resolve_sphere_contacts` corner bevel pushout)
+  **[inferred]**.
 
 ## History
 
+- **2026-12-12**: Implemented `ObserverCamera::collide` and `step_and_collide`
+  (`ObserverCollisionResult`) against `CollisionWorld` BVH in
+  `crates/blam-sim/src/camera/observer.rs` **[inferred]**.
 - **2026-12-05 (update)**: Settled the complete `0x410`-byte `s_observer`
   (`TLS+0x4e8`) quintic minimum-jerk camera layout and equations (`0x233370`,
   `0x234720..0x235840`, width tables `0x840488` / `0x840498`) **[traced]**;

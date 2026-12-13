@@ -37,6 +37,66 @@ pub mod dll {
     pub const SAVED_FILM_SNIPPET_EXPORT: u32 = 0x38b810;
     /// Live match film recorder / session capture (7,131 B): writes `%s\\%s_%s.temp`, notifies `Host[43]` slot 2.
     pub const SAVED_FILM_LIVE_RECORDER: u32 = 0x4d7570;
+    /// `.rdata` `g_game_systems` table slot pointing to `SAVED_FILM_LIVE_RECORDER` (`0x4d7570`).
+    pub const SIM_INIT_NEW_MAP_TABLE_SLOT: u32 = 0x83a648;
+    /// `simulation_dispose_from_old_map`: calls `0x4dc920` -> `0x214960` to finalize `.temp` -> `.film`.
+    pub const SIM_DISPOSE_OLD_MAP: u32 = 0x4d9150;
+    /// `.rdata` `g_game_systems` table slot pointing to `SIM_DISPOSE_OLD_MAP` (`0x4d9150`).
+    pub const SIM_DISPOSE_OLD_MAP_TABLE_SLOT: u32 = 0x83a650;
+    /// `simulation_close_saved_film`: invokes `saved_film_close_file` (`0x214960`) and clears active recording flag.
+    pub const SIM_CLOSE_SAVED_FILM: u32 = 0x4dc920;
+
+    // Traced CU4 `.film` BLF header, record framing, and `simulation_update` stream RVAs
+    /// Initializes `_blf`, `chdr`, `athr`, `flmh`, `ssig`, and `flmd` chunk headers inside the `0x1f9b8`-byte header.
+    pub const BLF_SAVED_FILM_HEADER_INIT: u32 = 0x205af0;
+    /// Initializes `_blf` (48 B) + `chdr` (704 B) BLF envelope chunks.
+    pub const BLF_CHDR_INIT: u32 = 0x205c20;
+    /// `game_options` structural validator (`mode`, `simulation`, `tick_rate`, `scenario_path`, `game_engine`).
+    pub const GAME_OPTIONS_VALIDATE: u32 = 0x208cb0;
+    /// Bob Jenkins `lookup3::hashlittle` used to hash `.film` gamestate keyframe payloads (seed `0xffff_ffff`).
+    pub const JENKINS_HASHLITTLE: u32 = 0x2f0d10;
+    /// Reads and decodes a `SimulationUpdate` stream record (`type == 0`, `1..=0x10000` B).
+    pub const SAVED_FILM_READ_UPDATE: u32 = 0x385b60;
+    /// Reads and verifies a `GamestateHeader` (`type == 1`) + payload + `GamestateFooter` (`type == 2`).
+    pub const SAVED_FILM_READ_GAMESTATE: u32 = 0x385d2b;
+    /// Encodes and writes a `SimulationUpdate` stream record (`type == 0`).
+    pub const SAVED_FILM_WRITE_UPDATE: u32 = 0x386aa0;
+    /// Writes a `GamestateHeader` (`type == 1`) + payload + `GamestateFooter` (`type == 2`).
+    pub const SAVED_FILM_WRITE_GAMESTATE: u32 = 0x386e90;
+    /// Reads a `GamestateAuxBuffer` (`type == 3`) stream record.
+    pub const SAVED_FILM_READ_AUX_BUFFER: u32 = 0x3874f2;
+    /// Validates `flmd` length, `game_options`, and film tick length inside the `0x1f9b8`-byte header.
+    pub const SAVED_FILM_VALIDATE_HEADER: u32 = 0x3888c0;
+    /// `c_simulation_update` bitstream encoder.
+    pub const SIMULATION_UPDATE_ENCODE: u32 = 0x510ca0;
+    /// `c_simulation_update` bitstream decoder (outer masks + extension slots).
+    pub const SIMULATION_UPDATE_DECODE: u32 = 0x511170;
+    /// `c_simulation_update` core section decoder (tick, `PlayerAction` array, bookkeeping & game queues).
+    pub const SIMULATION_UPDATE_CORE_DECODE: u32 = 0x511a40;
+    /// `player_action` bitstream encoder (`0xb0`-byte action frame).
+    pub const PLAYER_ACTION_ENCODE: u32 = 0x50f2f0;
+    /// `player_action` bitstream decoder (`yaw`, `pitch`, throttle, triggers, requests).
+    pub const PLAYER_ACTION_DECODE: u32 = 0x50fca0;
+    /// Decodes 5-bit quantized `(throttle_x, throttle_y)` + optional analog throttle.
+    pub const PLAYER_ACTION_THROTTLE_DECODE: u32 = 0x5122c0;
+    /// Decodes trailing aim-assist / target fields inside `player_action`.
+    pub const PLAYER_ACTION_AIM_ASSIST_DECODE: u32 = 0x27b470;
+    /// Decodes optional camera override inside `simulation_update`.
+    pub const SIMULATION_UPDATE_CAMERA_DECODE: u32 = 0x510bf0;
+    /// 15-entry `c_simulation_queue` element kind jump table (`1..=15`).
+    pub const SIMULATION_QUEUE_DISPATCH_TABLE: u32 = 0x500858;
+    /// `c_simulation_update` per-player prediction decoder (stride `0x9c`).
+    pub const PLAYER_PREDICTION_DECODE: u32 = 0x565d90;
+    /// `c_simulation_queue` kind `9`: `PlayerConfiguration` add/update/swap.
+    pub const SIMULATION_QUEUE_PLAYER_CONFIG: u32 = 0x4ff5da;
+    /// `player_configuration` client payload decoder (gamertag, XUID, appearance, desired team).
+    pub const PLAYER_CONFIG_CLIENT_DECODE: u32 = 0x514190;
+    /// `player_configuration` host payload decoder (display name, authoritative team).
+    pub const PLAYER_CONFIG_HOST_DECODE: u32 = 0x514590;
+    /// `player_appearance` bitstream decoder (colors, gender, armor, emblem, service tag).
+    pub const PLAYER_APPEARANCE_DECODE: u32 = 0x514e00;
+    /// `player_service_tag` decoder (4 × 8-bit indices into 14-range Unicode table `0x8c0de0`).
+    pub const PLAYER_SERVICE_TAG_DECODE: u32 = 0x515190;
 
     // Runtime globals
     /// `f32` maximum Theater playback speed constant (`3.0f`).

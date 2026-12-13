@@ -104,7 +104,7 @@ Below, `dll+...` denotes an RVA into `HaloSimulation_tag_release.dll` and
 | `dll+0x00ce40` | `get_host_context()`: unconditionally returns `[g_blam_engine_shell + 0x10]` when the shell exists (17 direct call sites, plus inline reads). | traced |
 | `dll+0x1af290` / `0x00ce50` | Per-frame UE5 snapshot publish pipeline: acquires write buffer via `Host[29]` (`+0xe8`), writes input/render/objects/units (`0x11950`, `0x11d20` 13.7 KB, `0x1bf50`), camera/HUD (`Host[31] +0xf8` → `0x1abd0`), per-player state (`Host[21] +0xa8`), flushes VFX (`Host[23] +0xb8`), publishes world/lighting (`Host[26] +0xd0` → `0x19f90`/`0x1a2e0`), post-tick (`Host[44] +0x160`), and match state (`Host[45] +0x168` → `0x10420`). | traced |
 | `dll+0x0110a0` | Thread profiler / Unreal Insights thread namer (`Host[46] +0x170`): registers 12 Blam worker names from table `dll+0x7b17a0` (`MAIN`, `ASYNC_0..2`, `NETWORK_RECEIVE`, `PROFILER`, `EVENT_LOGS`, `BLOCK_DETECT`, `job0..3`). | traced |
-| `exe+0x7b20bf6` | `FBlamEngineLauncher::Initialize`: constructs `IBlamEngineHost` (`exe+0x7b316b0`), loads `HaloSimulation_tag_release.dll`, invokes `CreateBlamEngineShell` and `Primary[1]`, instantiates all 23 sub-interfaces at `launcher + 0x30..+0x190`, and calls `exe+0x7b21cf0` and `exe+0x7b23810`. | traced |
+| `exe+0x7b20a70` / `0x7b20bf6` | `FBlamEngineLauncher::Initialize` (function entry `0x7b20a70`; shell-init body `0x7b20bf6`): constructs `IBlamEngineHost` (`exe+0x7b316b0`), loads `HaloSimulation_tag_release.dll`, invokes `CreateBlamEngineShell` and `Primary[1]`, instantiates sub-interfaces at `launcher + 0x30..+0x190`, and calls `exe+0x7b21cf0` and `exe+0x7b23810`. | traced |
 | `exe+0x7b23810` | Post-init launcher startup: populates 16-byte `BlamEngineStartupOptions` (`run_mode = 2`), calls `Primary[2]`, receives `RuntimeInstance*` at `launcher + 0x1d0`, calls `Primary[5]` to register all 3,170 HaloScript commands in UE5 `IConsoleManager`, and calls `Primary[7]`. | traced |
 | `exe+0x0c1657b0` | `IBlamEngineHost` vtable (47 slots, `0..=46`, offsets `+0x000..+0x170`). Note: `exe+0x0c1657a8` is an unrelated single-slot precursor; `0x0c1657b0` is the vptr installed by `exe+0x7b316b0`. | traced |
 | `exe+0x7b24160` / `0x7b1d8e0` | Clean shutdown request and wait: transitions launcher state `+0x1a8` `0 → 1`, sets stop flag `[launcher+0x140]+0xa`, enqueues shell command `0/7`, and spins until `Host[3]` (`exe+0x7ba0e20`) atomically writes `2` to `[launcher+0x1a8]`. | traced |
@@ -270,23 +270,23 @@ returning sub-interface pointers **[traced]**.
 | 26 | `+0x0d0` | `0x7ba1780` | `launcher + 0x98` | — | **World / BSP / Lighting Batch Snapshot** — published by `0x1af3d6` → `0x19f90` / `0x1a2e0`. | traced |
 | 27 | `+0x0d8` | `0x7ba1790` | `launcher + 0xf0` | `exe+0xc150650` (4 slots) | **SaveGame / Checkpoint Storage** — 13 sites across 6 functions (`0x19d400`, `0x19d730`, `0x19df80`, `0x1ef7a0`, `0x2fbb90`). | traced |
 | 28 | `+0x0e0` | `0x7ba17a0` | `launcher + 0x40` | — | **Checkpoint / World-Reset Sync Notifier** — 5 functions via `0xcdc0` (`0x19d400`, `0x19d730`, `0x19df80`, `0x1ad9f0`, `0x4fe580`). | traced |
-| 29 | `+0x0e8` | `0x7ba17b0` | `launcher + 0x50` | — | **Per-Frame Double-Buffered State Snapshot Root** — `0x1af290` acquires write buffer, fills via `0x00ce50` (including all 20 object/unit/item/device/projectile slots in `0x11d20` and `+0xc0/+0xc8` in `0x1bf50`), and commits swap; also reset on `0x20d5d0`. See [World state, datum tables, and UE5 actor sync](engine_world_sync.md). | traced |
-| 30 | `+0x0f0` | `0x7ba17c0` | `launcher + 0xa8` | `exe+0xb138df8` | **Player Profile & Sensitivity** — `0xe670` (cmd `3/0`), `0x45edf0`, `0x46ec20`. See [CHUD, medals, incidents, and player profiles](engine_chud_profiles.md). | traced |
+| 29 | `+0x0e8` | `0x7ba17b0` | `launcher + 0x50` | — | **Per-Frame Double-Buffered State Snapshot Root** — `0x1af290` acquires write buffer, fills via `0x00ce50` (including all 20 object/unit/item/device/projectile slots in `0x11d20` and `+0xc0/+0xc8` in `0x1bf50`), and commits swap; consumed on UE5 side by `FBlamSyncDuringPhysicsTickFunction::ExecuteTick` (`exe+0x7b25450` → `exe+0x7a10340` `2048`-bit `TBlamDatumBitArray`). See [World state, datum tables, and UE5 actor sync](engine_world_sync.md). | traced |
+| 30 | `+0x0f0` | `0x7ba17c0` | `launcher + 0xa8` | `exe+0xc14e600` (`0x268` B) | **Player Profile & Sensitivity** — `0xe670` (cmd `3/0`), `0x45edf0`, `0x46ec20`; `slot_0` (`exe+0x7a112e0`) copies `0x94` B settings for player `0..=3`. See [CHUD, medals, incidents, and player profiles](engine_chud_profiles.md). | traced |
 | 31 | `+0x0f8` | `0x7ba17f0` | `[launcher + 0x50] + 0x1330` | — | **Camera & HUD Snapshot Buffer** — written at `0x00cea8` → `0x1abd0`. See [Camera, observer, and director system](engine_camera_director.md). | traced |
 | 32 | `+0x100` | `0x7ba1800` | `launcher + 0xc8` | `exe+0xc14b958` (6 slots) | **Raw Input / Mouse / Gamepad** — `0x1a870`, `0x1a8f20`; slot `1` (`exe+0x7b29220` `ReadInput`, `0x134` B block) is hooked by `mjolnir_flycam.c`. | traced, live |
 | 33 | `+0x108` | `0x7ba1810` | `[launcher + 0xd8] + 0x28` | — | **Input & Control Settings / Bindings** — queried by `0x45edf0` (`slot 1 +0x08` for 21 gamepad + 30 KB/M bindings) and `0x1ed0d0`/`0x1ed320` (`player_invert_look_y`/`x` → `slot 3 +0x18` / `slot 4 +0x20`). See [CHUD, medals, incidents, and player profiles](engine_chud_profiles.md). | traced |
-| 34 | `+0x110` | `0x7ba17d0` | `launcher + 0xb8` | — | Reserved / unused sub-interface getter in CU4 (`[launcher + 0xb8]`). | traced |
-| 35 | `+0x118` | `0x7ba17e0` | `launcher + 0x100` | — | **Scenario / Location / Sound-Environment Notifier** — `0x1fd7a0`, `0x19b10`, `0x1e35ef`, `0x211830`, `0x211a50`. See [Audio (Wwise), visual effects, and rumble](engine_audio_effects.md). | traced |
+| 34 | `+0x110` | `0x7ba17d0` | `launcher + 0xb8` | — | **Unpopulated / Reserved** — zeroed in `FBlamEngineLauncher` ctor (`exe+0x7b373e0`), never written in `Initialize` (`exe+0x7b20a70`), and has zero callers in `HaloSimulation_tag_release.dll`. | traced |
+| 35 | `+0x118` | `0x7ba17e0` | `launcher + 0x100` | — | **Scenario / Location / Sound-Environment Notifier** — `0x1fd7a0` (`slot 0`), `0x1e35ef` (`slot 2`), `0x211830` (`slot 3`), `0x211a50` (`slot 4`), `0x19b10` (`slot 5`). See [Audio (Wwise), visual effects, and rumble](engine_audio_effects.md). | traced |
 | 36 | `+0x120` | `0x7ba1830` | `launcher + 0x110` | `exe+0xc10e7d8` (8 no-ops) | **Tag-Group & String-ID Namespace Registry** — called during `Primary[2]` (`0x7360` → `0x3b740`/`0x3bac0`) and `0x20d5d0`; no-op in shipping. | traced |
-| 37 | `+0x128` | `0x7ba1840` | `launcher + 0x120` | `exe+0xc163720` (13 slots, IoStore) or `exe+0xc162248` (14 slots, loose) | **`ITagIoHandler`** — 30+ call sites across 19 functions (`0x40ebd0..0x410bc0`); opens, seeks, sizes, and reads packaged Blam tags from UE5 IoStore (falls back to Win32 loose files when null). See [Level loading and tag runtime](engine_level_and_tags.md). | traced |
+| 37 | `+0x128` | `0x7ba1840` | `launcher + 0x120` | `exe+0xc163720` (13 slots, IoStore) or `exe+0xc162248` (14 slots, loose) | **`ITagIoHandler`** — 30+ call sites across 19 functions (`0x40ebd0..0x410bc0`); opens, seeks, sizes, and reads packaged Blam tags from UE5 IoStore (or loose files when `-PakFile` is absent at `exe+0x7b2160f`). See [Level loading and tag runtime](engine_level_and_tags.md). | traced |
 | 38 | `+0x130` | `0x7ba1850` | `launcher + 0x30` | `exe+0xc10fa18` (6 slots) | **Object Type Registry** — populated at startup by `0x3b820` with Blam object fourCCs. | traced |
 | 39 | `+0x138` | `0x7ba1860` | `launcher + 0x140` | `exe+0xc15bc58` (4 slots) | **Frame Timing / Tick Pacing** — `0x1abe20`, `0x1ac6b0`; `[+0x0a]` also holds the shutdown stop flag set by `exe+0x7b24160`. | traced |
 | 40 | `+0x140` | `0x7ba1870` | `exe+0x7b7dfc0() + 0x38` | — | **Map GUID / Scenario Path Registry** — `dll+0x101f0`, `0x32345e..0x323fc6` (resolves `DT_Scenarios` map GUIDs to scenario paths). | traced |
-| 41 | `+0x148` | `0x7ba1890` | `launcher + 0x180` | ctor `exe+0x7b32060` | **PlayFab / Online Session & Network Transport** — 11 sites across 9 functions (`0xf4b0`, `0x1c230`, `0x205cc0`, `0x4baf10`, `0x4d10c0..0x4d17d0`, `0x529520`). | traced |
-| 42 | `+0x150` | `0x7ba1930` | `launcher + 0x190` | ctor `exe+0x7adc890` | **Network Peer / Channel Address Resolver** — `0x4c2d80`. | traced |
+| 41 | `+0x148` | `0x7ba1890` | `launcher + 0x180` | `exe+0xc11b4b0` (15 slots, ctor `exe+0x7b32060`) | **PlayFab / Online Session & Network Transport** — 15 slots (`+0x00..+0x70`, `exe+0x7adbac0..0x7adc7a0`) including `IsPlayFabTransportActive` (`slot 12`) and `FHaloId(%016llX)` (`slot 5`); called by `0xf4b0`, `0x1c230`, `0x205cc0`, `0x4baf10`, `0x4d10c0..0x4d17d0`, `0x529520`. | traced |
+| 42 | `+0x150` | `0x7ba1930` | `launcher + 0x190` | `exe+0xc14fbf8` (ctor `exe+0x7adc890`) | **Network Peer / Channel Address Resolver** — `0x4c2d80`. | traced |
 | 43 | `+0x158` | `0x7ba1940` | `launcher + 0x130` | `exe+0xc14c340` (4 slots) | **Saved Film / Theater I/O (`/Script/BlamSavedFilm`)** — `0x214320`, `0x214960`, `0x4d7570` (`%s.film`); slots `1..=3` broadcast `OnSavedFilmOpenedForReadDelegate`, `OnSavedFilmOpenedForWriteDelegate`, and `OnSavedFilmClosedDelegate`. See [Saved Film and Theater engine](engine_theater.md). | traced |
 | 44 | `+0x160` | `0x7ba1950` | `launcher + 0x150` | `exe+0xc14da00` (11 slots) | **Post-Tick / Telemetry Sync** — called at `0x1af4a6` after snapshot commit. | traced |
-| 45 | `+0x168` | `0x7ba1960` | `launcher + 0x160` | `exe+0xc14f6d8` (64 slots) | **Match / In-Game State Snapshot** — `0x10420` (3.1 KB snapshot writer), `0x55c730`, `0x55df50`, `0x1af4b9`. | traced |
+| 45 | `+0x168` | `0x7ba1960` | `launcher + 0x160` | `exe+0xc14f6d8` (64 slots, `UObject`-derived) | **Match / PGCR Telemetry & Match-End** — `slot 0` (`exe+0x7ba1a50`) consumes `0x1f7d8` B PGCR report from `dll+0x10420` (`3,115` B code); `slot 1` (`exe+0x7ba3480`) logs match completion ID from `dll+0x55df50`; slots `3..=63` are `UObject` virtuals. | traced |
 | 46 | `+0x170` | `0x7ba1970` | `launcher + 0x170` | `exe+0xb138df8` | **Thread Profiler / Unreal Insights Namer** — called by `0x110a0` for 12 Blam threads (`0x7b17a0`). | traced |
 
 ### Per-frame synchronization loop (`dll+0x1af6e0` → `dll+0x1af290`)
@@ -356,10 +356,23 @@ The clean-room Rust model lives in `crates/blam-sim/src/bridge/`:
   slot catalogs, plus the 12-entry `ThreadProfilerSlot` table.
 - `commands.rs`: strongly typed `CommandCategory` (`0..=4`), all 17
   `LifecycleCommand` (`0x00..=0x10`) variants, `UserCommand`, `ConsoleCommand`,
-  and `TheaterCommand` enums.
+  `TheaterCommand`, and queue payload layouts (`LoadMapPayload` `0x170` B,
+  `ViewportResizePayload` `8` B, `TheaterPayload`).
 - `host.rs`: complete 47-slot `HostSlot` catalog (`0..=46`) with EXE RVAs,
-  `FBlamEngineLauncher` field offsets, sub-interface vtables, and `TagIoSlot`
-  (`0..=12`).
+  `FBlamEngineLauncher` field offsets, sub-interface vtables (`Host[30]`
+  `0xc14e600`, `Host[41]` `0xc11b4b0`, `Host[42]` `0xc14fbf8`), `TagIoSlot`
+  (`0..=12`, IoStore) + `LOOSE_TAG_IO_SLOTS` (`0..=13`, loose files),
+  `UePlayerSettingsBlock` (`0x94` B), and `HOST35_SLOTS` (`0..=5`).
+- `match_state.rs`: complete `Host[45]` (`exe+0xc14f6d8`) active slot table
+  (`slot_0` `exe+0x7ba1a50`, `slot_1` `exe+0x7ba3480`), `MatchStateSnapshot`
+  modeling the `0x1f7d8`-byte PGCR telemetry report (`MatchModeName`,
+  `MatchDifficultyName`, `MatchEndReasonName`, `MatchNetworkKind`, 56-bit
+  skull mask, 20 player stats, 84 damage sources, 38×8 AI carnage), and
+  round-trip wire codec.
+- `transport.rs`: all 15 traced slots of `Host[41]` PlayFab
+  `IBlamOnlineSessionTransport` (`exe+0xc11b4b0`), `format_halo_id`
+  (`"FHaloId(%016llX)"`), `swap_ipv4_u32`, and clean-room `OnlineTransportShim`
+  trait + `LanTransportShim`.
 
 Verify all layouts, slot tables, and cross-module RVA invariants with:
 
@@ -369,27 +382,32 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **UE5 reader-side field structs inside `Host[29]` (`launcher + 0x50`) and
-  `Host[45]` (`exe+0xc14f6d8`)**: all 20 Blam→UE5 `Host[29]` write slots inside
-  `0x11d20` (and `+0xc0/+0xc8` in `0x1bf50`, plus `Host[31]` slots in `0x1abd0`)
-  are now mapped in [World state, datum tables, and UE5 actor sync](engine_world_sync.md),
-  leaving the UE5-side `Host[29]` vtable implementation and the 64-slot
-  `Host[45]` match-state consumer structs to trace. *Why it matters:* exposing a
-  typed UE5↔Blam visual state bridge for custom Forge gadgets and HUD overlays.
-  *How to settle:* inspect the concrete `Host[29]` and `Host[45]` vtable targets
-  in `HaloCampaignEvolved.exe`.
-- **`Host[34]` (`launcher + 0xb8`)**: returns `[launcher + 0xb8]` but has zero
-  direct callers in `HaloSimulation_tag_release.dll` CU4. *Why it matters:*
-  confirms whether it is a reserved editor-only hook. *How to settle:* inspect
-  where `launcher + 0xb8` is written in `HaloCampaignEvolved.exe`.
-- **`Host[41]` (`launcher + 0x180`) per-slot PlayFab transport signatures**: we
-  traced all 9 Blam call sites and vtable offsets `+0x00..+0x50`, but not the
-  full PlayFab Party marshaling struct inside `exe+0x7b32060`. *Why it
-  matters:* enables clean custom dedicated-server or LAN transport shims.
-  *How to settle:* trace the vtable installed by `exe+0x7b32060`.
+None remaining for the CU4 `HaloSimulation_tag_release.dll` ↔ `HaloCampaignEvolved.exe` ABI surface; all previous open items (`Host[29]`/`BlamSynchronization` tick dispatch, `Host[34]`, `Host[41]` 15-slot PlayFab vtable, and `Host[45]` `0x1f7d8` B PGCR payload) are settled **[traced]** below and in [World state, datum tables, and UE5 actor sync](engine_world_sync.md).
 
 ## History
 
+- **2026-12-12**: Settled all open questions on both sides of the CU4 ABI **[traced]**:
+  - **`Host[45]` (`exe+0xc14f6d8`)**: traced `exe+0x7ba1a50` (`slot_0`,
+    consuming the `0x1f7d8`-byte match/PGCR stats struct built by `dll+0x10420`
+    — `3,115` B is the machine-code size of `0x10420`, not the struct size)
+    and `exe+0x7ba3480` (`slot_1`, receiving `u64` match ID from `dll+0x55df50`);
+    slots `3..=63` are inherited UE5 `UObject` virtuals **[traced]**.
+  - **`Host[41]` (`exe+0x7b32060`, `exe+0xc11b4b0`)**: traced all 15 virtual
+    slots (`+0x00..+0x70`, `exe+0x7adbac0..0x7adc7a0`) including
+    `IsPlayFabTransportActive` (`slot 12`) and `FHaloId(%016llX)` formatting
+    (`slot 5`), plus `Host[42]` (`exe+0xc14fbf8`) **[traced]**.
+  - **`Host[34]` (`launcher + 0xb8`)**: confirmed `FBlamEngineLauncher` ctor
+    (`exe+0x7b373e0`) zeroes `+0xb8` and `Initialize` (entry `exe+0x7b20a70`,
+    shell-init `exe+0x7b20bf6`) never writes it — permanently `NULL` in shipping CU4 **[traced]**.
+  - **`Host[29]` (`launcher + 0x50`) & `BlamSynchronization`**: traced
+    `FBlamSyncDuringPhysicsTickFunction::ExecuteTick` (`exe+0x7b25450`) reading
+    `launcher + 0x50` double-buffer flag (`+0x1309`) & TLS slot (`+0x1314`)
+    into `exe+0x7a0bfe0` (`Host[23]`) and `exe+0x7a10340` (`2048`-bit datum
+    array / `FBlamSynchronizationObjectCreationQueue`). Confirmed no dedicated
+    `MonitorEditor` / `EditorGizmo` / `CursorImpact` UE5 actor classes exist
+    **[traced]**.
+  - Added `crates/blam-sim/src/bridge/match_state.rs`, `transport.rs`, and
+    command payload models in `commands.rs`.
 - **2026-12-05**: Corrected `Host[33]` (`+0x108`) from controller rumble to
   **Input & Control Settings / Bindings** (verified via `0x45edf0` and
   `0x1ed0d0`/`0x1ed320`), settled `Host[21]` (`0x50`-byte observer/FOV

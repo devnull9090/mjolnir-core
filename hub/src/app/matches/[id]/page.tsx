@@ -24,6 +24,7 @@ import { LocalTime } from "../_components/LocalTime";
 import { matchMedals, medalCount, type SeatMedal } from "../_components/medals";
 import { MatchReplay } from "../_components/MatchReplay";
 import { Podium } from "../_components/Podium";
+import { TheaterReplayCard } from "../_components/TheaterReplayCard";
 import { positionMarks } from "../_components/positions";
 import mapPreviews from "../_components/map-previews.json";
 
@@ -432,6 +433,8 @@ export default async function MatchPage({
 
       <Medals match={match} medals={medals} />
 
+      {match.replay && <TheaterReplayCard replay={match.replay} />}
+
       <MatchReplay
         code={match.map_code in mapPreviews ? match.map_code : null}
         kills={kills}
@@ -441,6 +444,7 @@ export default async function MatchPage({
         mapHeading={`Kills and deaths${focus !== null ? ` · ${nameOf(focus)}` : ""}`}
         matchId={match.id}
         otherCount={other}
+        highlights={match.replay?.bookmarks ?? []}
       />
 
       <Chat match={match} />

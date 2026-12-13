@@ -93,6 +93,54 @@ pub struct FirefightRuntime {
     pub replication_dirty_mask: u64,
 }
 
+/// CU4 Survival (Firefight) boot configuration traced from `dll+0x21c4f0`
+/// (variant ctor mode `4` -> variant type `4`, `0x206` flags, size `0x9d0` B),
+/// `dll+0x29ea50` (survival TLS variable bind), and `dll+0x375470` (`havok proxies`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurvivalBootConfig {
+    pub game_options_mode: u8,
+    pub variant_type: u8,
+    pub variant_header_flags: u16,
+    pub variant_size_bytes: usize,
+    pub havok_proxies_header_bytes: usize,
+    pub enable_multiplayer_ai: bool,
+    pub firefight: FirefightConfig,
+}
+
+impl Default for SurvivalBootConfig {
+    fn default() -> Self {
+        Self {
+            game_options_mode: 2, // Multiplayer-derived Survival options in CU4
+            variant_type: 4,
+            variant_header_flags: 0x0206,
+            variant_size_bytes: 0x9d0,
+            havok_proxies_header_bytes: 0x574,
+            enable_multiplayer_ai: false,
+            firefight: FirefightConfig::default(),
+        }
+    }
+}
+
+impl SurvivalBootConfig {
+    /// Validates CU4 boot alignment (`variant_type == 4`, `variant_size == 0x9d0`)
+    /// and returns an initialized [`FirefightRuntime`].
+    pub fn boot(&self) -> crate::Result<FirefightRuntime> {
+        if self.variant_type != 4 {
+            return Err(crate::SimError::InvalidPacketField {
+                field: "survival.variant_type",
+                value: u64::from(self.variant_type),
+            });
+        }
+        if self.variant_size_bytes != crate::survival::SURVIVAL_VARIANT_SIZE {
+            return Err(crate::SimError::InvalidPacketField {
+                field: "survival.variant_size_bytes",
+                value: self.variant_size_bytes as u64,
+            });
+        }
+        Ok(FirefightRuntime::new(self.firefight))
+    }
+}
+
 impl FirefightRuntime {
     pub fn new(config: FirefightConfig) -> Self {
         let mut team_lives = [0i32; SURVIVAL_MAX_TEAMS];

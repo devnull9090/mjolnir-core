@@ -14,12 +14,14 @@ use blam_sim::bridge::live_sync::{
     apply_live_snapshot, compare_world_snapshot, export_sim_snapshot, LiveWorldSnapshot,
     ParityReport, SyncCommand, SyncTolerance,
 };
+use blam_sim::bridge::match_state::MatchStateSnapshot;
 use blam_sim::chud::orthonormalize_basis;
 use blam_sim::geometry::{
     CollisionTriangle, CollisionWorld, KillVolumeBitset, MachineMotionState,
     PhantomLiftShape, PhantomLiftZone, SoftCeilingBarrier, SoftCeilingBitset, SoftCeilingKind,
     TriggerVolume, TriggerVolumeShape,
 };
+use blam_sim::hooks::{find_hook, HookCategory, HookModule, MJOLNIR_HOOKS};
 use blam_sim::physics::VehiclePhysicsType;
 use blam_sim::sandbox::{LivePhysicsState, PhysicsMode};
 use blam_sim::sim_core::{
@@ -27,8 +29,17 @@ use blam_sim::sim_core::{
     SIM_TICK_RATE_HZ,
 };
 use blam_sim::survival::{GameOptionsMode, HAVOK_PROXIES_MAX_COUNT};
+use blam_sim::theater::{
+    build_synthetic_demo_film, evaluate_replay_upload_policy, inspect_saved_film_header,
+    replay_film_in_world, FilmReplayConfig, FilmReplayReport, FilmStreamRecord,
+    FilmTimelineEventKind, ReplayBookmark, ReplayBookmarkSet, ReplayUploadDecision,
+    ReplayUploadPolicy, SavedFilmDocument, SavedFilmHeaderSummary, SavedFilmPlayerInfo,
+};
 use blam_sim::world::ObjectClass;
 use clap::{Args, Subcommand};
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -106,6 +117,197 @@ pub enum SimCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Query verified CU4 MJOLNIR Core hook and runtime patch targets from `blam-sim::hooks`.
+    Hooks {
+        /// Optional category filter (e.g. `ue5-bridge`, `multiplayer`, `megalo`, `forge`).
+        #[arg(long)]
+        category: Option<String>,
+        /// Optional module filter (`dll` or `exe`).
+        #[arg(long)]
+        module: Option<String>,
+        /// Emit matching hooks as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Decode a binary `BM45` `Host[45]` match-state telemetry dump (`MatchStateSnapshot`).
+    DecodeMatchState {
+        /// Path to a binary `BM45` match-state file.
+        input: PathBuf,
+        /// Emit the decoded `MatchStateSnapshot` as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Load a scenario descriptor (or staged directory) + BSP collision files into
+    /// `SimulationWorld` and step `N` deterministic 60 Hz ticks.
+    RunScenario {
+        /// Path to a scenario JSON descriptor (`placement.json` / `.scenario`) or staged directory.
+        scenario: PathBuf,
+        /// Optional BSP collision file(s) (`.bin` `ce`/`pack16` or `.json` collision metadata).
+        #[arg(long)]
+        bsp: Vec<PathBuf>,
+        /// Number of 60 Hz simulation ticks to execute (default: 60).
+        #[arg(long, default_value_t = 60)]
+        ticks: u32,
+        /// Deterministic LCG seed for `SimulationWorld`.
+        #[arg(long, default_value_t = DEFAULT_SEED)]
+        seed: u32,
+        /// Emit the simulation report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect or gzip-package `.film` Theater replays with Hub size-tier checks.
+    Replay {
+        #[command(subcommand)]
+        action: ReplayCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ReplayCommand {
+    /// Inspect a `.film` or `.film.gz` replay header, compression ratio, and Hub upload tier.
+    Inspect {
+        /// Path to a `.film` or `.film.gz` saved film.
+        input: PathBuf,
+        /// Override automatic Hub upload limit in MiB (default: 4.0 MiB).
+        #[arg(long)]
+        auto_limit_mb: Option<f64>,
+        /// Match duration in ms used for minimum-duration policy check (default: 60000).
+        #[arg(long, default_value_t = 60_000)]
+        duration_ms: u32,
+        /// Mark as a private match (disables automatic upload; allows optional share).
+        #[arg(long)]
+        private: bool,
+        /// Emit the inspection report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compress a `.film` into `.film.gz`, verify SHA-256, and emit Hub upload announcement JSON.
+    Pack {
+        /// Path to the uncompressed `.film` file.
+        input: PathBuf,
+        /// Output `.film.gz` path (defaults to `<input>.gz`).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Host match ID (`16..=64` hex chars) linking this replay to `/matches/<id>`.
+        #[arg(long)]
+        match_id: Option<String>,
+        /// Three-character map code (e.g. `BGL`).
+        #[arg(long)]
+        map_code: Option<String>,
+        /// Game type slug (e.g. `slayer`, `ctf`).
+        #[arg(long)]
+        game_type: Option<String>,
+        /// Match duration in ms.
+        #[arg(long, default_value_t = 60_000)]
+        duration_ms: u32,
+        /// Optional JSON file containing bookmarks (`ReplayBookmarkSet` or `[ReplayBookmark]`).
+        #[arg(long)]
+        bookmarks: Option<PathBuf>,
+        /// Override automatic Hub upload limit in MiB (default: 4.0 MiB).
+        #[arg(long)]
+        auto_limit_mb: Option<f64>,
+        /// Treat as a private match (always optional manual share).
+        #[arg(long)]
+        private: bool,
+        /// Emit the Hub announcement & pack telemetry as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Replay a CU4 `.film` (or `.film.gz`) tick-by-tick inside `blam-sim::SimulationWorld`
+    /// and report every triggered incident, weapon fire, Forge edit, and state digest.
+    Play {
+        /// Path to a `.film` or `.film.gz` saved film.
+        input: PathBuf,
+        /// Optional staged map directory (`stage_ir.json` + `bsp/collision_*.bin` + `placement.json`).
+        #[arg(long)]
+        staging: Option<PathBuf>,
+        /// Maximum number of recorded ticks to replay (default: entire film).
+        #[arg(long)]
+        max_ticks: Option<u32>,
+        /// Playback speed multiplier (`0.0..=3.0`, default: `1.0`).
+        #[arg(long, default_value_t = 1.0)]
+        speed: f32,
+        /// Deterministic LCG seed for `SimulationWorld`.
+        #[arg(long, default_value_t = DEFAULT_SEED)]
+        seed: u32,
+        /// Run a second independent replay pass and fail if SHA-256 digests diverge.
+        #[arg(long)]
+        verify_determinism: bool,
+        /// Emit the full replay telemetry and chronological event timeline as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Generate a CU4-spec synthetic demo `.film` (or `.film.gz`) for offline testing.
+    Synth {
+        /// Output `.film` (or `.film.gz`) path.
+        out: PathBuf,
+        /// Number of simulation update ticks to encode (default: 180 = 3.0 s @ 60 Hz).
+        #[arg(long, default_value_t = 180)]
+        ticks: u32,
+        /// Scenario tag path stored inside the embedded `game_options`.
+        #[arg(long, default_value = "levels\\multi\\bloodgulch\\bloodgulch")]
+        scenario: String,
+        /// Emit synthetic generation summary as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Decoded CU4 BLF & record summary attached when `inspect` opens a full `.film` container.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReplayStreamSummary {
+    pub scenario_path: String,
+    pub length_in_ticks: i32,
+    pub marker_count: usize,
+    pub simulation_updates: usize,
+    pub keyframes: usize,
+    pub valid_keyframes: usize,
+    pub has_eof: bool,
+    pub players: Vec<SavedFilmPlayerInfo>,
+}
+
+/// Telemetry returned by `mjolnir sim replay inspect` / `pack`.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReplayPackReport {
+    pub input_path: String,
+    pub output_path: Option<String>,
+    pub raw_bytes: u64,
+    pub compressed_bytes: u64,
+    pub compression_ratio: f64,
+    pub sha256: String,
+    pub header: SavedFilmHeaderSummary,
+    pub stream: Option<ReplayStreamSummary>,
+    pub decision: ReplayUploadDecision,
+    pub hub_announce: Value,
+}
+
+/// JSON-serializable view of one `blam_sim::hooks::HookEntry`.
+#[derive(Debug, Clone, Serialize)]
+pub struct HookReportEntry {
+    pub id: String,
+    pub module: String,
+    pub category: String,
+    pub rva: String,
+    pub va: String,
+    pub symbol: String,
+    pub signature: String,
+    pub safety: String,
+    pub mjolnir_use_case: String,
+    pub hazards: String,
+}
+
+/// Telemetry returned by `mjolnir sim run-scenario`.
+#[derive(Debug, Clone, Serialize)]
+pub struct RunScenarioReport {
+    pub map_name: String,
+    pub ticks_executed: u32,
+    pub seed: u32,
+    pub bsp_files_loaded: usize,
+    pub collision_triangles: usize,
+    pub live_objects: usize,
+    pub live_players: usize,
+    pub rigid_body_contacts_enabled: bool,
+    pub state_digest_sha256: String,
 }
 
 /// Telemetry returned by `mjolnir sim sync-bridge`.
@@ -375,7 +577,875 @@ pub fn run(args: SimArgs) -> Result<()> {
             }
             Ok(())
         }
+        SimCommand::Hooks {
+            category,
+            module,
+            json,
+        } => {
+            let entries = collect_hooks(category.as_deref(), module.as_deref())?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&entries)?);
+            } else {
+                println!("mjolnir sim hooks: {} matching target(s)", entries.len());
+                for h in &entries {
+                    println!(
+                        "  {:<32} {:<30} {:<18} {} ({}) [{}]",
+                        h.id, h.module, h.category, h.rva, h.symbol, h.safety
+                    );
+                }
+            }
+            Ok(())
+        }
+        SimCommand::DecodeMatchState { input, json } => {
+            let snap = decode_match_state_file(&input)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&snap)?);
+            } else {
+                let skulls = snap.active_skull_indices();
+                println!("mjolnir sim decode-match-state: {}", input.display());
+                println!(
+                    "  map={} mode={} difficulty={} end_reason={} net={}",
+                    snap.map_or_variant_name,
+                    snap.mode.as_str(),
+                    snap.difficulty.as_str(),
+                    snap.end_reason.as_str(),
+                    snap.network_kind.as_str()
+                );
+                println!(
+                    "  elapsed={}s tick_or_id={} prev={} active_skulls={:?}",
+                    snap.elapsed_seconds,
+                    snap.current_tick_or_id,
+                    snap.previous_tick_or_id,
+                    skulls
+                );
+            }
+            Ok(())
+        }
+        SimCommand::RunScenario {
+            scenario,
+            bsp,
+            ticks,
+            seed,
+            json,
+        } => {
+            if ticks > MAX_SIM_TICKS {
+                bail!("--ticks {ticks} exceeds limit {MAX_SIM_TICKS}");
+            }
+            let report = run_scenario(&scenario, &bsp, ticks, seed)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!("mjolnir sim run-scenario: {}", report.map_name);
+                println!(
+                    "  ticks={} @ {} Hz (seed {:#010x}) bsp_files={} triangles={}",
+                    report.ticks_executed,
+                    SIM_TICK_RATE_HZ,
+                    report.seed,
+                    report.bsp_files_loaded,
+                    report.collision_triangles
+                );
+                println!(
+                    "  objects={} players={} rigid_body_contacts={} sha256={}",
+                    report.live_objects,
+                    report.live_players,
+                    report.rigid_body_contacts_enabled,
+                    report.state_digest_sha256
+                );
+            }
+            Ok(())
+        }
+        SimCommand::Replay { action } => match action {
+            ReplayCommand::Inspect {
+                input,
+                auto_limit_mb,
+                duration_ms,
+                private,
+                json,
+            } => {
+                let policy = policy_from_auto_limit(auto_limit_mb)?;
+                let report = inspect_replay_file(&input, duration_ms, !private, &policy)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    println!("mjolnir sim replay inspect: {}", report.input_path);
+                    println!(
+                        "  raw={} B  compressed={} B  ratio={:.2}x  magic={}  mode={:?}",
+                        report.raw_bytes,
+                        report.compressed_bytes,
+                        report.compression_ratio,
+                        report.header.magic_found,
+                        report.header.film_mode
+                    );
+                    if let Some(st) = &report.stream {
+                        println!(
+                            "  blf={}  ticks={}  updates={}  keyframes={}/{} valid  markers={}  eof={}",
+                            st.scenario_path,
+                            st.length_in_ticks,
+                            st.simulation_updates,
+                            st.valid_keyframes,
+                            st.keyframes,
+                            st.marker_count,
+                            st.has_eof
+                        );
+                        if !st.players.is_empty() {
+                            println!("  players ({}):", st.players.len());
+                            for p in &st.players {
+                                let tag = p
+                                    .service_tag
+                                    .as_deref()
+                                    .map(|s| format!(" [{s}]"))
+                                    .unwrap_or_default();
+                                println!(
+                                    "    slot {:2}  {}{}  team={}  xuid=0x{:016x}  tick={}  ({})",
+                                    p.slot, p.effective_name(), tag, p.team, p.xuid, p.first_seen_tick, p.source
+                                );
+                            }
+                        }
+                    }
+                    println!(
+                        "  sha256={}  decision={:?}",
+                        report.sha256, report.decision
+                    );
+                }
+                Ok(())
+            }
+            ReplayCommand::Pack {
+                input,
+                out,
+                match_id,
+                map_code,
+                game_type,
+                duration_ms,
+                bookmarks,
+                auto_limit_mb,
+                private,
+                json,
+            } => {
+                let policy = policy_from_auto_limit(auto_limit_mb)?;
+                let out_path = out.unwrap_or_else(|| PathBuf::from(format!("{}.gz", input.display())));
+                let report = pack_replay_file(
+                    &input,
+                    &out_path,
+                    ReplayPackOptions {
+                        host_match_id: match_id,
+                        map_code,
+                        game_type,
+                        duration_ms,
+                        bookmarks_path: bookmarks,
+                        is_public_match: !private,
+                        policy,
+                    },
+                )?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    println!(
+                        "mjolnir sim replay pack: {} -> {}",
+                        report.input_path,
+                        report.output_path.as_deref().unwrap_or("")
+                    );
+                    println!(
+                        "  raw={} B -> compressed={} B ({:.2}x)  decision={:?}",
+                        report.raw_bytes,
+                        report.compressed_bytes,
+                        report.compression_ratio,
+                        report.decision
+                    );
+                    println!("  sha256={}", report.sha256);
+                }
+                Ok(())
+            }
+            ReplayCommand::Play {
+                input,
+                staging,
+                max_ticks,
+                speed,
+                seed,
+                verify_determinism,
+                json,
+            } => {
+                let report = play_replay_file(
+                    &input,
+                    staging.as_deref(),
+                    FilmReplayConfig {
+                        max_ticks,
+                        playback_speed: speed,
+                        ..FilmReplayConfig::default()
+                    },
+                    seed,
+                    verify_determinism,
+                )?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    println!("mjolnir sim replay play: {}", input.display());
+                    println!(
+                        "  scenario={}  rate={} Hz  ticks={}  keyframes={}/{} valid  eof={}",
+                        report.scenario_path,
+                        report.tick_rate,
+                        report.updates_replayed,
+                        report.valid_keyframes,
+                        report.keyframes_seen,
+                        report.has_eof
+                    );
+                    println!(
+                        "  triggered: shots={}  incidents={}  sounds={}  effects={}  forge={}  queue_events={}  entities=+{}/~{}",
+                        report.shots_fired,
+                        report.incidents_triggered,
+                        report.sounds_triggered,
+                        report.effects_triggered,
+                        report.forge_requests_applied,
+                        report.queue_events_dispatched,
+                        report.entity_creations,
+                        report.entity_updates
+                    );
+                    println!(
+                        "  world: tick={}  objects={}  players={}  digest={}",
+                        report.final_sim_tick,
+                        report.live_objects_end,
+                        report.live_players_end,
+                        report.state_digest_sha256
+                    );
+                    if !report.players.is_empty() {
+                        println!("  players ({}):", report.players.len());
+                        for p in &report.players {
+                            let tag = p
+                                .service_tag
+                                .as_deref()
+                                .map(|s| format!(" [{s}]"))
+                                .unwrap_or_default();
+                            let bot_flag = if p.is_bot_or_left { " [bot/left]" } else { "" };
+                            println!(
+                                "    slot {:2}  {}{}{}  team={}  xuid=0x{:016x}  seen_t={}  actions={}  shots={}  jumps={}",
+                                p.slot,
+                                p.effective_name(),
+                                tag,
+                                bot_flag,
+                                p.team,
+                                p.xuid,
+                                p.first_seen_tick,
+                                p.action_ticks,
+                                p.shots_fired,
+                                p.jumps
+                            );
+                        }
+                    }
+                    let notable: Vec<_> = report
+                        .events
+                        .iter()
+                        .filter(|e| {
+                            !matches!(
+                                e.detail,
+                                FilmTimelineEventKind::PlayerFire { .. }
+                                    | FilmTimelineEventKind::SoundImpulse { .. }
+                            )
+                        })
+                        .take(25)
+                        .collect();
+                    if !notable.is_empty() {
+                        println!("  notable timeline events ({} shown):", notable.len());
+                        for ev in notable {
+                            println!("    t={:4}  {:?}", ev.tick, ev.detail);
+                        }
+                    }
+                }
+                Ok(())
+            }
+            ReplayCommand::Synth {
+                out,
+                ticks,
+                scenario,
+                json,
+            } => {
+                let rep = write_synthetic_demo_film(&out, ticks, &scenario)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                } else {
+                    println!(
+                        "mjolnir sim replay synth: {} (ticks={} raw={} B -> file={} B)",
+                        rep.output_path, rep.ticks, rep.raw_bytes, rep.written_bytes
+                    );
+                }
+                Ok(())
+            }
+        },
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct ReplayPackOptions {
+    pub host_match_id: Option<String>,
+    pub map_code: Option<String>,
+    pub game_type: Option<String>,
+    pub duration_ms: u32,
+    pub bookmarks_path: Option<PathBuf>,
+    pub is_public_match: bool,
+    pub policy: ReplayUploadPolicy,
+}
+
+fn policy_from_auto_limit(auto_limit_mb: Option<f64>) -> Result<ReplayUploadPolicy> {
+    let mut policy = ReplayUploadPolicy::default();
+    if let Some(mb) = auto_limit_mb {
+        if !mb.is_finite() || mb < 0.0 {
+            bail!("--auto-limit-mb must be finite and >= 0.0");
+        }
+        policy.auto_upload_max_bytes = (mb * 1024.0 * 1024.0).round() as u64;
+    }
+    Ok(policy)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    format!("{:x}", h.finalize())
+}
+
+fn gzip_compress(raw: &[u8]) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(raw)?;
+    Ok(enc.finish()?)
+}
+
+/// Maximum decompressed `.film` payload accepted by `mjolnir sim replay` (256 MiB).
+const MAX_REPLAY_DECOMPRESS_BYTES: u64 = 256 * 1024 * 1024;
+
+fn read_film_raw_and_compressed(path: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
+    use std::io::Read;
+    let file_bytes =
+        std::fs::read(path).with_context(|| format!("reading replay {}", path.display()))?;
+    if file_bytes.len() >= 2 && file_bytes[0] == 0x1f && file_bytes[1] == 0x8b {
+        let dec = GzDecoder::new(file_bytes.as_slice());
+        let mut raw = Vec::new();
+        dec.take(MAX_REPLAY_DECOMPRESS_BYTES + 1)
+            .read_to_end(&mut raw)
+            .with_context(|| format!("gunzipping {}", path.display()))?;
+        if (raw.len() as u64) > MAX_REPLAY_DECOMPRESS_BYTES {
+            bail!(
+                "decompressed replay {} exceeds {} MiB safety cap",
+                path.display(),
+                MAX_REPLAY_DECOMPRESS_BYTES / (1024 * 1024)
+            );
+        }
+        Ok((raw, file_bytes))
+    } else {
+        let compressed = gzip_compress(&file_bytes)?;
+        Ok((file_bytes, compressed))
+    }
+}
+
+fn summarize_film_stream(raw: &[u8]) -> Option<ReplayStreamSummary> {
+    let doc = SavedFilmDocument::parse(raw).ok()?;
+    let players = doc.extract_players();
+    let mut simulation_updates = 0usize;
+    let mut keyframes = 0usize;
+    let mut valid_keyframes = 0usize;
+    for rec in &doc.records {
+        match rec {
+            FilmStreamRecord::SimulationUpdate(_) => simulation_updates += 1,
+            FilmStreamRecord::GamestateHeader { hash_valid, .. } => {
+                keyframes += 1;
+                if *hash_valid {
+                    valid_keyframes += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(ReplayStreamSummary {
+        scenario_path: doc.header.scenario_path,
+        length_in_ticks: doc.header.length_in_ticks,
+        marker_count: doc.header.markers.len(),
+        simulation_updates,
+        keyframes,
+        valid_keyframes,
+        has_eof: doc.has_eof,
+        players,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReplaySynthReport {
+    pub output_path: String,
+    pub ticks: u32,
+    pub raw_bytes: usize,
+    pub written_bytes: usize,
+}
+
+/// Generates a CU4-spec synthetic `.film` (or `.film.gz` if `out` ends with `.gz`).
+pub fn write_synthetic_demo_film(
+    out: &Path,
+    ticks: u32,
+    scenario: &str,
+) -> Result<ReplaySynthReport> {
+    if ticks == 0 || ticks > MAX_SIM_TICKS {
+        bail!("--ticks {ticks} must be in 1..={MAX_SIM_TICKS}");
+    }
+    let doc = build_synthetic_demo_film(ticks, scenario)
+        .map_err(|e| anyhow::anyhow!("building synthetic film: {e}"))?;
+    let raw = doc
+        .encode()
+        .map_err(|e| anyhow::anyhow!("encoding synthetic film: {e}"))?;
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+    }
+    let write_gz = out
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("gz"));
+    let out_bytes = if write_gz {
+        gzip_compress(&raw)?
+    } else {
+        raw.clone()
+    };
+    std::fs::write(out, &out_bytes).with_context(|| format!("writing {}", out.display()))?;
+    Ok(ReplaySynthReport {
+        output_path: out.display().to_string(),
+        ticks,
+        raw_bytes: raw.len(),
+        written_bytes: out_bytes.len(),
+    })
+}
+
+/// Replays a `.film` or `.film.gz` inside [`SimulationWorld`], optionally grounded on `staging`.
+pub fn play_replay_file(
+    input: &Path,
+    staging: Option<&Path>,
+    cfg: FilmReplayConfig,
+    seed: u32,
+    verify_determinism: bool,
+) -> Result<FilmReplayReport> {
+    let (raw, _) = read_film_raw_and_compressed(input)?;
+    let doc = SavedFilmDocument::parse(&raw)
+        .map_err(|e| anyhow::anyhow!("parsing saved film {}: {e}", input.display()))?;
+
+    let build_world = || -> Result<SimulationWorld> {
+        if let Some(dir) = staging {
+            let (w, _) = load_and_simulate_with_world(
+                dir,
+                LoadConfig {
+                    ticks: 0,
+                    seed,
+                    spawn_players: 0,
+                },
+            )?;
+            Ok(w)
+        } else {
+            Ok(SimulationWorld::new(GameOptionsMode::Multiplayer, seed))
+        }
+    };
+
+    let mut world = build_world()?;
+    let report = replay_film_in_world(&doc, &mut world, &cfg);
+    if verify_determinism {
+        let mut world2 = build_world()?;
+        let report2 = replay_film_in_world(&doc, &mut world2, &cfg);
+        if report.state_digest_sha256 != report2.state_digest_sha256 {
+            bail!(
+                "nondeterministic film replay digest: pass1={} vs pass2={}",
+                report.state_digest_sha256,
+                report2.state_digest_sha256
+            );
+        }
+    }
+    Ok(report)
+}
+
+/// Inspects a `.film` or `.film.gz` replay and classifies its Hub upload tier.
+pub fn inspect_replay_file(
+    input: &Path,
+    duration_ms: u32,
+    is_public_match: bool,
+    policy: &ReplayUploadPolicy,
+) -> Result<ReplayPackReport> {
+    let (raw, compressed) = read_film_raw_and_compressed(input)?;
+    let header = inspect_saved_film_header(&raw);
+    let stream = summarize_film_stream(&raw);
+    let raw_bytes = raw.len() as u64;
+    let compressed_bytes = compressed.len() as u64;
+    let compression_ratio = if compressed_bytes > 0 {
+        raw_bytes as f64 / compressed_bytes as f64
+    } else {
+        0.0
+    };
+    let sha256 = sha256_hex(&compressed);
+    let decision =
+        evaluate_replay_upload_policy(compressed_bytes, duration_ms, is_public_match, policy);
+
+    Ok(ReplayPackReport {
+        input_path: input.display().to_string(),
+        output_path: None,
+        raw_bytes,
+        compressed_bytes,
+        compression_ratio,
+        sha256: sha256.clone(),
+        header,
+        stream,
+        decision,
+        hub_announce: serde_json::json!({
+            "encoding": "gzip",
+            "raw_bytes": raw_bytes,
+            "compressed_bytes": compressed_bytes,
+            "sha256": sha256,
+            "duration_ms": duration_ms,
+            "auto_uploaded": decision.should_auto_upload(),
+        }),
+    })
+}
+
+/// Gzip-compresses a `.film` to `out_path` and emits a Hub `/api/v1/matches/replays` payload.
+pub fn pack_replay_file(
+    input: &Path,
+    out_path: &Path,
+    opts: ReplayPackOptions,
+) -> Result<ReplayPackReport> {
+    let (raw, compressed) = read_film_raw_and_compressed(input)?;
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+    }
+    std::fs::write(out_path, &compressed)
+        .with_context(|| format!("writing {}", out_path.display()))?;
+
+    let header = inspect_saved_film_header(&raw);
+    let stream = summarize_film_stream(&raw);
+    let raw_bytes = raw.len() as u64;
+    let compressed_bytes = compressed.len() as u64;
+    let compression_ratio = if compressed_bytes > 0 {
+        raw_bytes as f64 / compressed_bytes as f64
+    } else {
+        0.0
+    };
+    let sha256 = sha256_hex(&compressed);
+    let decision = evaluate_replay_upload_policy(
+        compressed_bytes,
+        opts.duration_ms,
+        opts.is_public_match,
+        &opts.policy,
+    );
+
+    let bookmarks: Vec<ReplayBookmark> = if let Some(bpath) = &opts.bookmarks_path {
+        let text = std::fs::read_to_string(bpath)
+            .with_context(|| format!("reading bookmarks {}", bpath.display()))?;
+        let raw_bms: Vec<ReplayBookmark> = if let Ok(set) = serde_json::from_str::<ReplayBookmarkSet>(&text) {
+            set.bookmarks
+        } else {
+            serde_json::from_str::<Vec<ReplayBookmark>>(&text)
+                .with_context(|| format!("parsing bookmarks {}", bpath.display()))?
+        };
+        let mut bounded = ReplayBookmarkSet::default();
+        for bm in raw_bms {
+            bounded.push_capped(bm);
+        }
+        bounded.bookmarks
+    } else {
+        Vec::new()
+    };
+
+    let film_name = input
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("match.film")
+        .to_string();
+    let host_match_id = opts
+        .host_match_id
+        .unwrap_or_else(|| sha256[..32].to_string());
+    let tick_count = ((opts.duration_ms as u64) * u64::from(header.tick_rate)) / 1000;
+
+    let hub_announce = serde_json::json!({
+        "host_match_id": host_match_id,
+        "map_code": opts.map_code.unwrap_or_else(|| "BGL".into()),
+        "game_type": opts.game_type.unwrap_or_else(|| "slayer".into()),
+        "film_name": film_name,
+        "encoding": "gzip",
+        "raw_bytes": raw_bytes,
+        "compressed_bytes": compressed_bytes,
+        "sha256": sha256,
+        "duration_ms": opts.duration_ms,
+        "tick_count": tick_count,
+        "tick_rate": header.tick_rate,
+        "auto_uploaded": decision.should_auto_upload(),
+        "bookmarks": bookmarks,
+    });
+
+    Ok(ReplayPackReport {
+        input_path: input.display().to_string(),
+        output_path: Some(out_path.display().to_string()),
+        raw_bytes,
+        compressed_bytes,
+        compression_ratio,
+        sha256,
+        header,
+        stream,
+        decision,
+        hub_announce,
+    })
+}
+
+/// Filters `blam_sim::hooks::MJOLNIR_HOOKS` by optional category slug and module (`dll`/`exe`).
+pub fn collect_hooks(
+    category: Option<&str>,
+    module: Option<&str>,
+) -> Result<Vec<HookReportEntry>> {
+    let cat_filter = match category {
+        Some(c) => Some(
+            HookCategory::from_slug(c)
+                .ok_or_else(|| anyhow::anyhow!("unknown hook category {c:?}"))?,
+        ),
+        None => None,
+    };
+    let mod_filter = match module {
+        Some(m) => {
+            let norm = m.trim().to_ascii_lowercase();
+            match norm.as_str() {
+                "dll" | "sim" | "halosimulation_tag_release.dll" => {
+                    Some(HookModule::SimulationDll)
+                }
+                "exe" | "host" | "ue5" | "halocampaignedvolved.exe" => {
+                    Some(HookModule::Ue5HostExe)
+                }
+                _ => bail!("unknown hook module {m:?} (expected 'dll' or 'exe')"),
+            }
+        }
+        None => None,
+    };
+
+    let _ = find_hook; // ensure symbol remains linked
+    let entries = MJOLNIR_HOOKS
+        .iter()
+        .filter(|h| cat_filter.is_none_or(|c| h.category == c))
+        .filter(|h| mod_filter.is_none_or(|m| h.module == m))
+        .map(|h| {
+            let pin = match h.module {
+                HookModule::SimulationDll => blam_sim::build_pin::CU4,
+                HookModule::Ue5HostExe => blam_sim::build_pin::CU4_HOST_EXE,
+            };
+            HookReportEntry {
+                id: h.id.to_string(),
+                module: h.module.as_str().to_string(),
+                category: h.category.slug().to_string(),
+                rva: format!("{:#010x}", h.rva),
+                va: format!("{:#018x}", pin.va(h.rva)),
+                symbol: h.symbol.to_string(),
+                signature: h.signature.to_string(),
+                safety: h.safety.as_str().to_string(),
+                mjolnir_use_case: h.mjolnir_use_case.to_string(),
+                hazards: h.hazards.to_string(),
+            }
+        })
+        .collect();
+    Ok(entries)
+}
+
+/// Decodes a binary `BM45` match-state telemetry dump from disk.
+pub fn decode_match_state_file(path: &Path) -> Result<MatchStateSnapshot> {
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    MatchStateSnapshot::from_wire_bytes(&bytes)
+        .ok_or_else(|| anyhow::anyhow!("{}: invalid BM45 match-state payload", path.display()))
+}
+
+fn load_single_bsp_triangles(path: &Path, out: &mut Vec<CollisionTriangle>) -> Result<usize> {
+    if !path.is_file() {
+        bail!("{}: BSP collision file not found", path.display());
+    }
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    if ext.as_deref() == Some("json") {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let meta: Value =
+            serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        if let Some(tris) = meta.get("triangles").and_then(Value::as_array) {
+            let mut added = 0usize;
+            for tv in tris {
+                if let (Some(v0), Some(v1), Some(v2)) = (
+                    json_vec3(tv.get("v0")),
+                    json_vec3(tv.get("v1")),
+                    json_vec3(tv.get("v2")),
+                ) {
+                    let tri = CollisionTriangle {
+                        v0,
+                        v1,
+                        v2,
+                        material_index: tv
+                            .get("material_index")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0) as u16,
+                        double_sided: tv
+                            .get("double_sided")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true),
+                    };
+                    if tri.is_valid() && out.len() < MAX_COLLISION_TRIANGLES {
+                        out.push(tri);
+                        added += 1;
+                    }
+                }
+            }
+            return Ok(added);
+        }
+        let bin_path = meta
+            .get("bin")
+            .and_then(Value::as_str)
+            .map(|rel| path.parent().unwrap_or_else(|| Path::new(".")).join(rel))
+            .unwrap_or_else(|| path.with_extension("bin"));
+        return load_single_bsp_triangles(&bin_path, out);
+    }
+
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let col = if let Ok(parsed) = ce::parse_bin(&bytes) {
+        parsed
+    } else {
+        parse_pack16_bin(&bytes)
+            .with_context(|| format!("parsing collision BSP {}", path.display()))?
+    };
+    Ok(triangulate_ce_collision(&col, out, MAX_COLLISION_TRIANGLES))
+}
+
+/// Executes a standalone `.scenario`/JSON descriptor or staged directory against explicit
+/// `.structure_bsp` / collision BSP files inside `SimulationWorld`.
+pub fn run_scenario(
+    scenario: &Path,
+    bsp_paths: &[PathBuf],
+    ticks: u32,
+    seed: u32,
+) -> Result<RunScenarioReport> {
+    if ticks > MAX_SIM_TICKS {
+        bail!("ticks {ticks} exceeds maximum {MAX_SIM_TICKS}");
+    }
+    if scenario.is_dir() && bsp_paths.is_empty() {
+        let (world, rep) = load_and_simulate_with_world(
+            scenario,
+            LoadConfig {
+                ticks,
+                seed,
+                spawn_players: 4,
+            },
+        )?;
+        return Ok(RunScenarioReport {
+            map_name: rep.map_name,
+            ticks_executed: rep.ticks_executed,
+            seed: rep.seed,
+            bsp_files_loaded: rep.collision_bsp_files,
+            collision_triangles: rep.collision_triangles,
+            live_objects: world.objects.len(),
+            live_players: world.players.len(),
+            rigid_body_contacts_enabled: world.enable_rigid_body_contacts,
+            state_digest_sha256: rep.state_digest_sha256,
+        });
+    }
+
+    let text = std::fs::read_to_string(scenario)
+        .with_context(|| format!("reading {}", scenario.display()))?;
+    let doc: Value = serde_json::from_str(&text)
+        .with_context(|| format!("parsing {}", scenario.display()))?;
+    let map_name = doc
+        .get("map_name")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| {
+            scenario
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("scenario")
+        })
+        .to_string();
+    let game_mode = doc
+        .get("game_mode")
+        .and_then(Value::as_str)
+        .map(map_game_mode)
+        .unwrap_or(GameOptionsMode::Multiplayer);
+
+    let mut tris = Vec::new();
+    let mut bsp_files_loaded = 0usize;
+    let base_dir = scenario.parent().unwrap_or_else(|| Path::new("."));
+    if let Some(arr) = doc.get("bsps").and_then(Value::as_array) {
+        for entry in arr {
+            if let Some(rel) = entry.as_str() {
+                let p = base_dir.join(rel);
+                if p.is_file() {
+                    let _ = load_single_bsp_triangles(&p, &mut tris)?;
+                    bsp_files_loaded += 1;
+                }
+            }
+        }
+    }
+    for explicit in bsp_paths {
+        let _ = load_single_bsp_triangles(explicit, &mut tris)?;
+        bsp_files_loaded += 1;
+    }
+
+    let mut world = SimulationWorld::new(game_mode, seed);
+    world.collision = CollisionWorld::build(tris);
+
+    if let Some(starts) = doc.get("player_starts").and_then(Value::as_array) {
+        for (idx, s) in starts.iter().take(MAX_PLAYERS).enumerate() {
+            if let Some(pos) = json_vec3(s.get("pos").or(Some(s))) {
+                let biped = SimObject::new(ObjectClass::Biped, 0x1000 + idx as u32, pos);
+                if let Some(uh) = world.spawn_object(biped) {
+                    let team = s.get("team").and_then(Value::as_i64).unwrap_or(0) as i8;
+                    let _ = world.spawn_player(Some(idx as u8), team, uh);
+                }
+            }
+        }
+    }
+    if let Some(objs) = doc.get("objects").and_then(Value::as_array) {
+        for (idx, o) in objs.iter().enumerate() {
+            let Some(pos) = json_vec3(o.get("pos")) else {
+                continue;
+            };
+            let class_str = o
+                .get("class")
+                .and_then(Value::as_str)
+                .unwrap_or("crate");
+            let class = match class_str {
+                "biped" => ObjectClass::Biped,
+                "vehicle" => ObjectClass::Vehicle,
+                "weapon" => ObjectClass::Weapon,
+                "equipment" => ObjectClass::Equipment,
+                "scenery" => ObjectClass::Scenery,
+                _ => ObjectClass::Crate,
+            };
+            let mut obj = SimObject::new(class, 0x2000 + idx as u32, pos);
+            if let Some(vel) = json_vec3(o.get("vel")) {
+                obj.velocity = vel;
+            }
+            if let Some(mass) = o.get("mass").and_then(Value::as_f64) {
+                if mass.is_finite() && mass > 0.0 {
+                    obj.mass = mass as f32;
+                }
+            }
+            if let Some(radius) = o.get("radius").and_then(Value::as_f64) {
+                if radius.is_finite() && radius > 0.0 {
+                    obj.bounding_radius = radius as f32;
+                }
+            }
+            let _ = world.spawn_object(obj);
+        }
+    }
+
+    let mut host = RecordingHost::default();
+    for _ in 0..ticks {
+        world.step(&mut host);
+    }
+
+    Ok(RunScenarioReport {
+        map_name,
+        ticks_executed: world.tick,
+        seed,
+        bsp_files_loaded,
+        collision_triangles: world.collision.triangle_count(),
+        live_objects: world.objects.len(),
+        live_players: world.players.len(),
+        rigid_body_contacts_enabled: world.enable_rigid_body_contacts,
+        state_digest_sha256: compute_state_digest(&world, &host),
+    })
 }
 
 /// Non-stalling query against a `mjolnir-bridge` IPC directory (`req_1.json` / `res_1.json`).
@@ -2622,5 +3692,141 @@ mod tests {
         assert_eq!(zs.active_zone, Some(0));
         assert_eq!(zs.active_bsps, vec![0, 1]);
         assert_eq!(zs.transitions, 1);
+    }
+
+    #[test]
+    fn cli_hooks_decode_match_state_and_run_scenario_commands_work() {
+        // 1. mjolnir sim hooks
+        let all_hooks = collect_hooks(None, None).unwrap();
+        assert_eq!(all_hooks.len(), MJOLNIR_HOOKS.len());
+        let forge_hooks = collect_hooks(Some("forge"), Some("dll")).unwrap();
+        assert!(!forge_hooks.is_empty());
+        assert!(collect_hooks(Some("nonexistent"), None).is_err());
+
+        // 2. mjolnir sim decode-match-state
+        let dir = std::env::temp_dir().join(format!("mjolnir_cli_sim_w3_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let match_path = dir.join("pgcr_test.bin");
+        let snap = MatchStateSnapshot {
+            map_or_variant_name: "blood_gulch".into(),
+            display_name: "Team Slayer".into(),
+            elapsed_seconds: 120,
+            active_skull_mask: 0b101,
+            ..MatchStateSnapshot::default()
+        };
+        std::fs::write(&match_path, snap.to_wire_bytes()).unwrap();
+        let decoded = decode_match_state_file(&match_path).unwrap();
+        assert_eq!(decoded.map_or_variant_name, "blood_gulch");
+        assert_eq!(decoded.active_skull_indices(), vec![0, 2]);
+
+        // 3. mjolnir sim run-scenario with binary BSP floor
+        let bsp_path = dir.join("floor.bin");
+        std::fs::write(&bsp_path, build_floor_collision_bin()).unwrap();
+        let scen_path = dir.join("test.scenario");
+        std::fs::write(
+            &scen_path,
+            serde_json::to_vec_pretty(&json!({
+                "map_name": "synthetic_gulch",
+                "game_mode": "multiplayer",
+                "player_starts": [{"pos": [0.0, 0.0, 1.0], "team": 0}],
+                "objects": [
+                    {"class": "crate", "pos": [-0.55, 0.0, 1.0], "vel": [3.0, 0.0, 0.0], "mass": 1.0, "radius": 0.5},
+                    {"class": "crate", "pos": [0.55, 0.0, 1.0], "vel": [-3.0, 0.0, 0.0], "mass": 1.0, "radius": 0.5}
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let rep = run_scenario(&scen_path, &[bsp_path], 30, DEFAULT_SEED).unwrap();
+        assert_eq!(rep.map_name, "synthetic_gulch");
+        assert_eq!(rep.ticks_executed, 30);
+        assert_eq!(rep.bsp_files_loaded, 1);
+        assert_eq!(rep.collision_triangles, 2);
+        assert_eq!(rep.live_objects, 3);
+        assert_eq!(rep.live_players, 1);
+        assert!(rep.rigid_body_contacts_enabled);
+
+        // 4. mjolnir sim replay inspect & pack (auto-attach vs optional-share)
+        let film_path = dir.join("bloodgulch.film");
+        let mut fake_film = vec![0x41u8; blam_sim::theater::SAVED_FILM_HEADER_BYTES + 4096];
+        fake_film[0x20..0x30].copy_from_slice(blam_sim::theater::SAVED_FILM_MAGIC);
+        std::fs::write(&film_path, &fake_film).unwrap();
+
+        let gz_path = dir.join("bloodgulch.film.gz");
+        let packed = pack_replay_file(
+            &film_path,
+            &gz_path,
+            ReplayPackOptions {
+                host_match_id: Some("0123456789abcdef0123456789abcdef".into()),
+                map_code: Some("BGL".into()),
+                game_type: Some("slayer".into()),
+                duration_ms: 90_000,
+                bookmarks_path: None,
+                is_public_match: true,
+                policy: ReplayUploadPolicy::default(),
+            },
+        )
+        .unwrap();
+        assert!(packed.header.magic_found);
+        assert!(packed.compressed_bytes < packed.raw_bytes);
+        assert_eq!(packed.decision, ReplayUploadDecision::AutoUpload);
+        assert_eq!(packed.hub_announce["auto_uploaded"], true);
+
+        let inspected = inspect_replay_file(
+            &gz_path,
+            90_000,
+            true,
+            &ReplayUploadPolicy {
+                auto_upload_max_bytes: 16,
+                ..ReplayUploadPolicy::default()
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            inspected.decision,
+            ReplayUploadDecision::OptionalManualShare { .. }
+        ));
+        assert_eq!(inspected.sha256, packed.sha256);
+        assert!(inspected.stream.is_none());
+
+        // 5. mjolnir sim replay synth -> inspect -> play --verify-determinism (raw & .gz)
+        let synth_film = dir.join("demo_duel.film");
+        let synth_rep = write_synthetic_demo_film(
+            &synth_film,
+            180,
+            "levels\\multi\\bloodgulch\\bloodgulch",
+        )
+        .unwrap();
+        assert_eq!(synth_rep.ticks, 180);
+        let synth_inspected =
+            inspect_replay_file(&synth_film, 3_000, true, &ReplayUploadPolicy::default()).unwrap();
+        let stream_info = synth_inspected.stream.expect("decoded BLF stream summary");
+        assert_eq!(stream_info.simulation_updates, 180);
+        assert_eq!(stream_info.valid_keyframes, 1);
+        assert!(stream_info.has_eof);
+
+        let play_rep =
+            play_replay_file(&synth_film, None, FilmReplayConfig::default(), DEFAULT_SEED, true)
+                .unwrap();
+        assert_eq!(play_rep.updates_replayed, 180);
+        assert!(play_rep.incidents_triggered >= 1);
+        assert_eq!(play_rep.forge_requests_applied, 1);
+        assert_eq!(play_rep.queue_events_dispatched, 1);
+
+        let synth_gz = dir.join("demo_duel.film.gz");
+        let _ = write_synthetic_demo_film(
+            &synth_gz,
+            60,
+            "levels\\multi\\bloodgulch\\bloodgulch",
+        )
+        .unwrap();
+        let gz_play =
+            play_replay_file(&synth_gz, None, FilmReplayConfig::default(), DEFAULT_SEED, true)
+                .unwrap();
+        assert_eq!(gz_play.updates_replayed, 60);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

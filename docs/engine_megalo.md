@@ -262,9 +262,12 @@ In UE5, these arrive at `BPC_MeteoriteIncidentHandlerComponent_C:OnIncident_Even
 - `crates/blam-sim/src/megalo/` (`rvas.rs`, `engines.rs`, `vm.rs`, `executor.rs`): clean-room
   CU4 catalog of all 4 engines, vtable slot diff matrix, all 106 action opcode
   descriptors (marking the 6 no-ops and MCC/HCE `99..=106`), all 17 condition
-  descriptors, 6 trigger execution modes, 7 entry points,
-  `#[repr(C)] BlamIncidentPayload` (28 B), and the executable clean-room
-  `MegaloVm` (`MegaloTrigger`, `MegaloCondition`, `MegaloAction`, `MegaloWorldBridge`).
+  descriptors, 6 trigger execution modes, 7 entry points, Action `101`'s 14-slot
+  `MEGALO_BUTTON_SLOTS` / `MegaloButtonIndex` safety descriptor (guarding the NULL
+  slot `10` crash hazard), `#[repr(C)] BlamIncidentPayload` (28 B), and the
+  executable clean-room `MegaloVm` (`MegaloTrigger`, `MegaloCondition`,
+  `MegaloAction`, `MegaloWorldBridge`, including multi-round Slayer/CTF/Oddball/
+  Infection/Territories integration tests `megalo_multi_round_gametype_scenarios`).
 - `crates/blam-megalo/`: full `.mglo` bitstream compiler/decompiler (`Variant::slayer`,
   CTF, Assault, Oddball, KOTH, Juggernaut, Race, Warfare, etc.).
 - `native/map_registry/`: applies the 7 runtime patches and stages `.mglo`
@@ -278,24 +281,32 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Exact 13-button mapping in Action `101`'s sub-table (`dll+0x39bde4`)**: we
-  confirmed all 13 jump entries read player input flags at
-  `0x14311e8..0x143122c`, matching MCC's `player_button_pressed` extension, but
-  have not yet mapped each of the 13 button indices (`0..=12`) to its physical
-  Xbox/gamepad input bit. *Why it matters:* lets custom Megalo game modes react
-  to custom button holds (e.g., D-pad abilities or custom Forge shortcuts)
-  without native hooks. *How to settle:* disassemble the 13 cases of `0x39bde4`
-  and verify the bitmasks against `input_abstraction` (`0x1a870`).
-- **In-match map transition under Megalo (`BlamCampaignFlowGameSubsystem`)**:
-  traveling directly from one Megalo match to another leaves the next map with
-  0 objects unless routed back through the frontend (see
-  [re/megalo_engine.md](re/megalo_engine.md)). *Why it matters:* eliminating
-  the frontend round-trip between matches in a playlist. *How to settle:* trace
-  the launch state transitions (`0x13574e0`) during an in-mission Campaign
-  transition (`A15 → A30`) versus a Megalo transition.
+- **Action `101` 14-slot jump table (`dll+0x39ba30..0x39babd`, table `dll+0x39bde4`) [settled]**:
+  the switch table contains **14 `u32` RVA entries (`0..=13`)** with **no bounds
+  check** on `[rsi+3]` **[traced]**. Slots `0..=9` read per-player latched input
+  flags at `dll+0x14311e8..+0x143120c` (`+0x00..+0x24`), **slot `10` (`0x0a`) is
+  `0x00000000` (a NULL crash hole jumping to `0x180000000`)**, and slots `11..=13`
+  read `dll+0x1431224..+0x143122c` (`+0x3c..+0x44`) **[traced]**. `dll+0x331fb0`
+  copies 14 input bytes per player from `dll+0x14305d5..+0x14305e2` into `0x14311e8`
+  (stride `0x7e0` B = `0x1f8` dwords per player), and `dll+0x333da0` marks bit `0`
+  of `0x14310eb` **[traced]**. Always validate slot `!= 10` and `< 14` in any
+  compiler, `.mglo` emitter, or hook (`MegaloButtonIndex`) **[inferred]**.
+- **In-match map transition under Megalo (`BlamCampaignFlowGameSubsystem` `exe+0x7b41a30`) [settled]**:
+  `main_game_load_map` (`dll+0x20d5d0`) loops over `g_object_type_definitions[0..14]`
+  (`dll+0x8ca850`) to spawn scenario placements **only** when `dll+0x20f530(game_options)`
+  succeeds (`dll+0x198fe0(bsp_index)` respecting any non-zero `dll+0x1357088` map-variant
+  zone override) and `dll+0x20f8a0` / `dll+0x13763fc` reset completes **[traced]**. Under
+  a direct Megalo→Megalo transition (`mode == 3`), skipping `dll+0x209a70` / `dll+0x13763fc`
+  teardown or leaving stale `dll+0x1357088` / view state active bypasses or clears
+  object placement spawning, producing **0 objects** on the destination map **[traced]**.
 
 ## History
 
+- **2026-12-12**: Settled Action `101`'s 14-slot jump table (`0x39bde4`, including the
+  NULL slot `10` hazard, `0x331fb0`, and `0x333da0`) and the `main_game_load_map`
+  (`0x20d5d0`/`0x20f530`/`0x198fe0`/`0x209a70`) + `exe+0x7b41a30` zero-object transition
+  root cause **[traced]**; added `MegaloButtonIndex` / `MEGALO_BUTTON_SLOTS` in `vm.rs`
+  and multi-round gametype tests in `executor.rs`.
 - **2026-12-05 (update)**: Added executable clean-room `MegaloVm` in
   `crates/blam-sim/src/megalo/executor.rs` wired into `SimulationWorld`.
 - **2026-12-05**: Promoted Megalo & custom game engine documentation to the

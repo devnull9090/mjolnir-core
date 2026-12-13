@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ActionButton, ErrorNote, RefreshIcon, Spinner } from "@mjolnir/hub-kit";
 
 interface ToolStatus {
@@ -22,9 +23,21 @@ interface ToolProgress {
   percent: number;
 }
 
+interface LocalReplayEntry {
+  film_name: string;
+  path: string;
+  bytes: number;
+  has_bookmarks: boolean;
+}
+
 function humanSize(bytes: number): string {
   if (!bytes) return "";
   return `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
+function replaySize(bytes: number): string {
+  if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(2)} MiB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
 }
 
 export default function Tools() {
@@ -33,11 +46,17 @@ export default function Tools() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [progress, setProgress] = useState<Record<string, ToolProgress>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [replays, setReplays] = useState<LocalReplayEntry[]>([]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      setTools(await invoke<ToolStatus[]>("get_tools"));
+      const [toolList, localReplays] = await Promise.all([
+        invoke<ToolStatus[]>("get_tools"),
+        invoke<LocalReplayEntry[]>("list_local_replays").catch(() => [] as LocalReplayEntry[]),
+      ]);
+      setTools(toolList);
+      setReplays(localReplays);
       setLoadError(null);
     } catch (e) {
       console.error(e);
@@ -223,6 +242,51 @@ export default function Tools() {
           </div>
         );
       })}
+
+      <div className="pt-4 border-t border-border-subtle space-y-3">
+        <div>
+          <h3 className="text-lg font-bold">Saved Theater Replays</h3>
+          <p className="text-sm text-text-secondary mt-0.5">
+            Local `.film` files stored in Halo&apos;s SavedFilms directory (recorded matches and Hub installs).
+          </p>
+        </div>
+
+        {replays.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-border-subtle bg-surface-secondary/50 p-5 text-sm text-text-secondary">
+            No local `.film` replays found yet. Recorded multiplayer matches and replays opened via Hub links appear here automatically.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {replays.map((entry) => (
+              <div
+                key={entry.path}
+                className="flex items-center justify-between gap-4 rounded-xl border border-border-subtle bg-surface-secondary px-4 py-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="truncate font-semibold text-sm text-text-primary">{entry.film_name}</span>
+                    {entry.has_bookmarks && (
+                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-mjolnir-gold/15 text-mjolnir-gold font-medium">
+                        Bookmarks
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-text-secondary mt-0.5 tabular-nums">
+                    {replaySize(entry.bytes)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void revealItemInDir(entry.path)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium border border-border-subtle text-text-secondary hover:text-text-primary hover:border-mjolnir-gold/40 cursor-pointer shrink-0"
+                >
+                  Reveal
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
