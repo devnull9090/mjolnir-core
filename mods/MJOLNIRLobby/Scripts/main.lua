@@ -4118,7 +4118,8 @@ function Report.drawReplayBar()
     local sizeStr = comp >= 1048576
         and string.format("%.2f MiB", comp / 1048576)
         or string.format("%.0f KiB", comp / 1024)
-    local msg, canShare = "", false
+    local msg
+    local canShare = false
     local up = st.upload_state or "idle"
     if up == "uploaded" or up == "already_uploaded" then
         msg = string.format("Auto-attached to match page (%s gzipped)", sizeStr)
