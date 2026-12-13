@@ -9,7 +9,15 @@ Every great Halo match has a moment you wish you could rewind from another angle
 
 Halo Reach's simulation engine (`HaloSimulation_tag_release.dll`) already carries a built-in **Saved Film** system paired with Unreal Engine (`Host[43]` `/Script/BlamSavedFilm`). With **MJOLNIRTheater**, **MJOLNIRLobby**, the **Hub**, the **MJOLNIR Launcher**, and our clean-room **`blam-sim`** Rust engine, automatic match recording, highlight bookmarks, gzipped Hub replay sharing, one-click installs, and offline deterministic `.film` playback all connect in one loop.
 
-Read the player walkthrough in the [Theater & match replays guide](/docs/guides/theater-guide) or check the [match history](/matches) for games marked with the **Replay** pill.
+Read the player walkthrough in the [Theater & match replays guide](/docs/guides/theater-guide), browse community uploads on [Theater Replays](/replays), or check the [match history](/matches) for games marked with the **Replay** pill.
+
+## In-game Theater browser (`WBP_MJOLNIRTheaterBrowser`)
+
+Select **THEATER** from the Main Menu or Lobby to inspect every `.film` in `%LOCALAPPDATA%\Meteorite\Saved\BlamData\autosave` without leaving the game. Filter across **ALL FILMS**, **MULTIPLAYER**, **FORGE**, **ON HUB**, or **BOOKMARKS**, search by map, filename, or date, review map previews, player rosters, durations, and compression/Hub status, then launch playback (`Enter` / **PLAY FILM**) or share any film directly to [mjolnircore.com/replays](/replays) (`F7` / **SHARE TO HUB**).
+
+![In-game WBP_MJOLNIRTheaterBrowser showing 20 saved playtest films, Blood Gulch preview and telemetry stats, filter chips, PLAY FILM, and SHARE TO HUB controls.](/blog-images/theater-match-replays/theater-browser.webp)
+
+*Live capture of `WBP_MJOLNIRTheaterBrowser` scanning 20 local `.film` files with Blood Gulch selected (`1:27`, `5273` ticks, `ON HUB`) and one-click `PLAY FILM` / `SHARE TO HUB` actions.*
 
 ## How to use Theater mode
 
@@ -50,11 +58,11 @@ In practice, virtually every multiplayer match falls well below the **4 MiB** au
 
 ## Inside the in-game Theater HUD (`WBP_MJOLNIRTheater`)
 
-We built a dedicated stock-UMG overlay (`WBP_MJOLNIRTheater` in `pakchunk984-MJOLNIRUI`) driven by `mods/MJOLNIRTheater/Scripts/hud.lua` so you can track camera state, compression/upload status, playback speed, and highlight ticks at a glance:
+We built a dedicated stock-UMG overlay (`WBP_MJOLNIRTheater` in `pakchunk984-MJOLNIRUI`) driven by `mods/MJOLNIRTheater/Scripts/hud.lua` so you can track camera state, playback status, scrub position, speed, and highlight ticks at a glance:
 
-![UI layout preview of WBP_MJOLNIRTheater showing the top-left Theater camera badge, top-right Hub attachment status card, bottom scrub bar with color-coded kill/medal markers, and keycap strip.](/blog-images/theater-match-replays/theater-hud.webp)
+![Live in-game Blood Gulch Theater capture showing WBP_MJOLNIRTheater in Following camera mode with top-left camera badge, top-right Playback Active card, bottom scrub bar at tick 1419 of 5273, CAMERA: FOLLOWING toast, and keycap strip.](/blog-images/theater-match-replays/theater-hud.webp)
 
-*UI layout preview of `WBP_MJOLNIRTheater` (`unreal/MJOLNIRMaterials/Scripts/build_mjolnir_ui.py`), reflecting widget anchoring, 24 highlight slots along the bottom scrub bar, and key hints.*
+*Live in-game capture of `WBP_MJOLNIRTheater` during Blood Gulch playback (`Following` camera mode, `1.00x`, `TICK 1419 / 5273`), with toggleable HUD visibility (`H`) and automatic hiding on the Pause Menu (`LEAVE THEATER`).*
 
 As a match plays out, `MJOLNIRTheater` listens to `BPC_MeteoriteIncidentHandlerComponent` gameplay incidents (`Kill`, multi-kills, sprees, flag scores, round/game over) and records up to **256 highlight bookmarks**. When jumping backward (`[`) or forward (`]`), MJOLNIR automatically applies a **3-second pre-roll** (`3 * tick_rate`) so you land right before the action starts rather than after the kill feed flashes.
 
@@ -63,9 +71,13 @@ As a match plays out, `MJOLNIRTheater` listens to `BPC_MeteoriteIncidentHandlerC
 | **`[`** / **`]`** | Prev / Next Bookmark | Jumps between recorded kill, multi-kill, and objective highlights with 3s pre-roll (`Embedded[5]` Category-4 keyframe seek). |
 | **`-`** / **`+`** | Playback Speed | Steps playback across `0.25x`, `0.5x`, `1.0x`, `1.5x`, `2.0x`, and `3.0x` (clamped `[0.0, 3.0]` per CU4 engine rules). |
 | **`P`** | Pause / Step | Toggles deterministic Saved Film playback pause. |
-| **`F6`** | Cycle Camera | Steps between `FirstPerson`, `Following`, `Orbiting`, `Flying`, `Static`, and `Authored` via `mjolnir_theater.dll`'s simulation-thread `c_saved_film_director` hook (`0x882028` → `0x219b90`). |
+| **`F6`** | Cycle Camera | Steps between `FirstPerson`, `Following`, `Orbiting`, and `Flying` via `mjolnir_theater.dll`'s simulation-thread `c_saved_film_director` hook (`0x882028` → `0x219b90`). |
 | **`F7`** | Share Replay | Triggers optional Hub attachment manually for `4–24 MiB` or private films. |
 | **`H`** | Toggle HUD | Hides or restores the `WBP_MJOLNIRTheater` overlay cleanly for screenshots and machinima. |
+
+![Live in-game Sidewinder Theater capture with HUD hidden showing first-person Magnum view at tick 2155 of a historical playtest Saved Film.](/blog-images/theater-match-replays/theater-sidewinder.webp)
+
+*Multi-map Saved Film playback on Sidewinder (`asq_megalo--1_sdw_48a79fc8_dist-server_6B1DE7D6.film`, `5051` ticks) with the Theater overlay hidden cleanly via **`H`**.*
 
 ## Post-Game sharing, Hub match pages & Launcher handoff
 
@@ -114,6 +126,6 @@ mjolnir sim replay play: match_bgl_4p.film
     slot  3  Surly [L488]      team=-1  xuid=0x11b8...56b4  seen_t=0  actions=9577  shots=0  jumps=0
 ```
 
-We have verified **7 of 7** previously captured November and December multi-player CU4 `.film` files (spanning `dist-client` and `dist-server` sessions up to **86,859 ticks / 24.1 minutes**) plus a fresh live-recorded Blood Gulch capture (`5,273` ticks, `10` weapon shots triggered) parsing to `eof=true` and passing `--verify-determinism`. In the live Steam CU4 game client on Blood Gulch, we verified `mjolnir_theater.dll`'s reversible `g_game_systems` auto-record and map-dispose hooks (`0x4d7570` / `0x4d9150`), `.temp` → `.film` finalization, background C11 gzip compression (`369 KiB` → `21 KiB`), `WBP_MJOLNIRTheater` HUD class-lifetime pinning and live overlay rendering (`[MJOLNIRTheater]`), and `WBP_MJOLNIRPostGame` `ReplayBar` display cleanly with zero Lua errors. Note that live end-to-end UE5 playback boot (`0x214320`) and multi-client background WinHTTP upload during a public playtest remain to be exercised in a live multi-player session.
+We have verified **7 of 7** previously captured November and December multi-player CU4 `.film` files (spanning `dist-client` and `dist-server` sessions up to **86,859 ticks / 24.1 minutes**) plus fresh live-recorded captures passing `--verify-determinism` to `eof=true` in `blam-sim`. In the live Steam CU4 game client, we verified end-to-end Theater flow: browsing 20 Saturday playtest films in `WBP_MJOLNIRTheaterBrowser`, uploading a `.film.gz` replay to [mjolnircore.com/replays](/replays), live 3D Saved Film playback across both Blood Gulch (`5,273` ticks) and Sidewinder (`5,051` ticks) with Megalo variant staging and `pool[1]` allocation redirect, interactive playback controls (`P` pause/resume, `-`/`=` speed scaling, `F6` `FirstPerson`/`Following`/`Orbiting`/`Flying` camera cycling, `H` HUD toggle), Pause Menu integration (`LEAVE THEATER` with hidden Theater HUD), and clean return to the Main Menu. Note that multi-client simultaneous background WinHTTP upload during a public playtest remains to be exercised live.
 
 For full controls and setup details see the [Theater & match replays guide](/docs/guides/theater-guide); for the clean-room Rust simulation model and CU4 engineering notes see [Theater and match replays](/docs/notes/theater-replays) and the [Theater engine reference](/docs/notes/engine-theater).

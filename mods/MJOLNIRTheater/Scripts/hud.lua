@@ -61,7 +61,8 @@ function Hud.tierSummary(status)
     local comp = tonumber(status.compressed_bytes) or 0
     local sizeText = comp > 0
         and string.format("%s -> %s gz", Hud.formatBytes(raw > 0 and raw or comp), Hud.formatBytes(comp))
-        or (status.recording and "RECORDING LIVE" or "STANDBY")
+        or ((status.playback_active or status.play_state == "playing") and "PLAYBACK ACTIVE"
+            or (status.recording and "RECORDING LIVE" or "STANDBY"))
 
     if up == "uploaded" or up == "already_uploaded" then
         return "AUTO-ATTACHED ON HUB", sizeText, "UPLOADED TO MATCH PAGE", GREEN
@@ -180,12 +181,17 @@ function Hud.parseStatusJson(raw)
         saved_film_mode = num("saved_film_mode") or -1,
         live_camera_mode = num("live_camera_mode") or -1,
         film_open = bool("film_open") or false,
+        playback_active = bool("playback_active") or false,
         recording = bool("recording") or false,
         tick = num("tick") or 0,
+        total_ticks = num("total_ticks") or 0,
         speed = num("speed") or 1.0,
         paused = bool("paused") or false,
+        revert_ended = bool("revert_ended") or false,
         seeking = bool("seeking") or false,
         camera_mode = num("camera_mode") or 2,
+        play_state = str("play_state") or "",
+        play_error = str("play_error") or "",
         film_name = str("film_name") or "",
         raw_bytes = num("raw_bytes") or 0,
         compressed_bytes = num("compressed_bytes") or 0,
@@ -193,6 +199,7 @@ function Hud.parseStatusJson(raw)
         last_decision = str("last_decision") or "none",
         upload_state = str("upload_state") or "idle",
         last_replay_id = str("last_replay_id") or "",
+        last_replay_url = str("last_replay_url") or "",
         recent_bookmarks = bms,
     }
 end
@@ -200,9 +207,11 @@ end
 function Hud.buildFallbackLine(status, totalTicks)
     status = type(status) == "table" and status or {}
     local tier, sizeText = Hud.tierSummary(status)
+    local liveCam = tonumber(status.live_camera_mode)
+    local camMode = (liveCam and liveCam >= 0) and liveCam or status.camera_mode
     return string.format(
         "[THEATER] %s | %s | %s | %.2fx | tick %d/%d | %s (%s)",
-        Hud.cameraLabel(status.camera_mode),
+        Hud.cameraLabel(camMode),
         status.paused and "PAUSED" or "PLAY",
         Hud.formatTime(math.floor(((tonumber(status.tick) or 0) * 1000) / 60)),
         tonumber(status.speed) or 1.0,
@@ -226,9 +235,12 @@ end
 function Hud.shouldShow(status, visible)
     if type(status) ~= "table" or visible == false then return false end
     if status.preview == true then return true end
-    local isRecordingOnly = (status.match_recording_active == true)
-        or (tonumber(status.saved_film_mode) == 3)
-    return (status.film_open == true) and (not isRecordingOnly)
+    if (status.match_recording_active == true) or (tonumber(status.saved_film_mode) == 3) then
+        return false
+    end
+    local m = tonumber(status.saved_film_mode)
+    return (status.playback_active == true) or (m == 1) or (m == 2)
+        or ((status.film_open == true) and (m ~= 0))
 end
 
 -- Runtime UE4SS widget binding -------------------------------------------------
@@ -308,6 +320,43 @@ local function acquireWidget()
     end)
     if not (okW and valid(created)) then return false end
     W = created
+    pcall(function()
+        local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        if not ksl then return end
+        local ox = ksl:LoadAsset_Blocking(ksl:Conv_SoftObjPathToSoftObjRef(ksl:MakeSoftObjectPath("/Game/Fonts/Font_Oxanium.Font_Oxanium")))
+        local np = ksl:LoadAsset_Blocking(ksl:Conv_SoftObjPathToSoftObjRef(ksl:MakeSoftObjectPath("/Game/Fonts/Font_NormativePro.Font_NormativePro")))
+        local roles = {
+            { "CameraMode", ox, "Bold", 90 },
+            { "FilmMeta", np, "Medium", 15 },
+            { "FilmSubtitle", np, "Regular", 15 },
+            { "ReplayTier", ox, "Bold", 90 },
+            { "ReplaySize", np, "Regular", 10 },
+            { "ReplayState", ox, "SemiBold", 60 },
+            { "PlayState", ox, "Bold", 85 },
+            { "SpeedValue", ox, "Bold", 40 },
+            { "TimeValue", ox, "Bold", 35 },
+            { "TickValue", ox, "SemiBold", 50 },
+            { "BookmarkNow", ox, "Bold", 70 },
+            { "ToastText", ox, "Bold", 80 },
+            { "ControlsHint", ox, "Medium", 75 },
+        }
+        for _, r in ipairs(roles) do
+            local blk = W[r[1]]
+            if r[2] and valid(blk) then
+                pcall(function()
+                    local sz = blk.Font and blk.Font.Size
+                    if type(sz) == "number" then
+                        blk:SetFont({
+                            FontObject = r[2],
+                            TypefaceFontName = FName(r[3]),
+                            Size = sz,
+                            LetterSpacing = r[4],
+                        })
+                    end
+                end)
+            end
+        end
+    end)
     return true
 end
 
@@ -326,10 +375,15 @@ function Hud.render(status, totalTicks, visible)
     setShown(W, true)
     setShown(W.Root, true)
 
-    local cam = Hud.cameraLabel(status.camera_mode)
+    local liveCam = tonumber(status.live_camera_mode)
+    local camMode = (liveCam and liveCam >= 0) and liveCam or status.camera_mode
+    local cam = Hud.cameraLabel(camMode)
     setText(W.CameraMode, cam)
     local filmLabel = (status.film_name and status.film_name ~= "") and status.film_name or "LIVE / SAVED FILM"
     setText(W.FilmMeta, string.format("%s  |  %d HIGHLIGHT%s", filmLabel, status.bookmarks or 0, (status.bookmarks == 1) and "" or "S"))
+    local subState = (status.play_state and status.play_state ~= "") and string.upper(status.play_state)
+        or (status.paused and "PAUSED" or "PLAYING")
+    setText(W.FilmSubtitle, string.format("%s  •  %.2fx  •  %s CAMERA", subState, tonumber(status.speed) or 1.0, cam))
 
     local tierTitle, sizeText, subText, tierCol = Hud.tierSummary(status)
     setText(W.ReplayTier, tierTitle)
@@ -341,14 +395,18 @@ function Hud.render(status, totalTicks, visible)
     setColor(W.PlayState, status.paused and GOLD or ACCENT)
     setText(W.SpeedValue, string.format("%.2fx", tonumber(status.speed) or 1.0))
 
-    local effTotal = math.max(tonumber(totalTicks) or 0, tonumber(status.tick) or 0, 1)
+    local stTotal = tonumber(status.total_ticks) or 0
+    local effTotal = math.max(stTotal > 0 and stTotal or (tonumber(totalTicks) or 0), tonumber(status.tick) or 0, 1)
     setText(W.TimeValue, string.format("%s / %s",
         Hud.formatTime(math.floor(((status.tick or 0) * 1000) / 60)),
         Hud.formatTime(math.floor((effTotal * 1000) / 60))))
-    setText(W.TickValue, string.format("TICK %d", tonumber(status.tick) or 0))
+    setText(W.TickValue, string.format("TICK %d / %d", tonumber(status.tick) or 0, effTotal))
 
     local ratio = Hud.scrubRatio(status.tick, effTotal)
     pcall(function() W.ScrubFill:SetWidthOverride(math.floor(ratio * Hud.SCRUB_WIDTH)) end)
+    if valid(W.ScrubHead) then
+        pcall(function() W.ScrubHead.Slot:SetPosition({ X = math.floor(ratio * Hud.SCRUB_WIDTH), Y = 0 }) end)
+    end
 
     local slots = Hud.bookmarkSlotPositions(status.recent_bookmarks, effTotal, Hud.SCRUB_WIDTH)
     for i = 0, Hud.MAX_MARKS - 1 do

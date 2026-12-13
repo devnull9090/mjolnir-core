@@ -31,7 +31,7 @@ While watching a Saved Film, the `WBP_MJOLNIRTheater` HUD displays your active c
 | **`]`** | Next bookmark | Jumps forward to the next recorded kill, multi-kill, or objective highlight `[traced]`. |
 | **`-` / `+`** | Playback speed | Steps between `0.25x`, `0.5x`, `1.0x`, `1.5x`, `2.0x`, and `3.0x` (CU4 engine clamp `[0.0, 3.0]`) `[traced]`. |
 | **`P`** | Pause / Resume | Toggles deterministic simulation playback pause (`Category 4` subtype `1`) `[traced]`. |
-| **`F6`** | Cycle camera | Steps through `FirstPerson` (`3`), `Following` (`0`), `Orbiting` (`1`), `Flying` (`2`), `Static` (`5`), and `Authored` (`7`) via `c_saved_film_director` (`0x219b90`) `[traced, inferred]`. |
+| **`F6`** | Cycle camera | Steps through `FirstPerson` (`3`), `Following` (`0`), `Orbiting` (`1`), and `Flying` (`2`) via `c_saved_film_director` (`0x219b90`) `[traced]`. |
 | **`F7`** | Share replay | Manually announces and uploads the current/last replay (even in the `4–24 MiB` tier). |
 | **`H`** | Hide / Show HUD | Toggles the `WBP_MJOLNIRTheater` overlay cleanly for screenshots and machinima. |
 
@@ -41,10 +41,10 @@ You can customize `auto_record_matches`, `auto_upload_replays`, `auto_upload_max
 
 If a replay lands between **4 MiB and 24 MiB** (or came from a private lobby), the Post-Game screen (`WBP_MJOLNIRPostGame`) shows its compressed size in the **Theater Replay** bar along with a **SHARE REPLAY** button. Clicking **SHARE REPLAY** (or pressing **`F7`**) triggers the background upload without freezing the menu.
 
-## Opening someone else's replay from the Hub
+## Opening saved films in-game or from the Hub
 
-1. Open any match on the Hub that shows the **Replay** pill.
-2. Under **Theater Replay**, preview the **Highlight bookmarks** list (showing timestamps, event kind, and seek tick numbers) or click **Open in Theater** (`mjolnir://replay/<id>`).
+1. Open **THEATER** directly from the Main Menu or Lobby (`WBP_MJOLNIRTheaterBrowser`) to browse local films, filter by category or bookmark state, play films immediately, or share any `.film` directly to the [Theater Replays](/replays) catalog (`F7`).
+2. Or open any replay on [Theater Replays](/replays) or a match page carrying the **Replay** pill, preview its **Highlight bookmarks**, and click **Open in Theater** (`mjolnir://replay/<id>`).
 3. The MJOLNIR Launcher opens the **Theater Replay** modal, verifies the SHA-256 digest and gzip stream cleanly (with a `256 MiB` decompression safety cap), writes the `.film` + `.bookmarks.json` into `%LOCALAPPDATA%\Meteorite\Saved\BlamData\autosave` (also scanning legacy `%LOCALAPPDATA%\HaloCampaignEvolved\Saved\SavedFilms` for existing installs), and lets you click **Install & Launch Game**. Installed and locally recorded films also appear under **Launcher → Tools → Saved Theater Replays**.
 
 ## Inspecting, packing, and replaying `.film` files offline

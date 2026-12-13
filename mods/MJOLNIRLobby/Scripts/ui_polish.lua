@@ -82,18 +82,19 @@ function M.cueForEvent(event)
     if type(event) ~= "string" or event == "" then return nil end
     if event:find("^btn_unhover:") or event == "unhover" or event:find("^unhover:")
         or event:find("^modeunhover:") or event:find("^vunhover:")
-        or event:find("^roster_unhover:") or event == "search" then
+        or event:find("^roster_unhover:") or event:find("^film_unhover:") or event == "search" then
         return nil
     end
     if event:find("^btn_hover:") or event:find("^hover:") or event:find("^modehover:")
-        or event:find("^vhover:") or event:find("^roster_hover:") then
+        or event:find("^vhover:") or event:find("^roster_hover:") or event:find("^film_hover:") then
         return "Hover"
     end
     if event:find("^roster_click:") or event == "pcard_report" then
         return "Open"
     end
     if event == "start" or event == "select" or event == "join" or event == "quickjoin"
-        or event == "download" or event == "pcard_profile" or event == "report_send" then
+        or event == "download" or event == "pcard_profile" or event == "report_send"
+        or event == "play" or event == "share" or event == "open_hub" then
         return "Primary"
     end
     if event == "back" or event == "lobby" or event == "cancel" or event == "report_cancel"
@@ -111,7 +112,7 @@ function M.cueForEvent(event)
     end
     if event:find("^tab:") or event:find("^filter:") or event:find("^sort:")
         or event:find("^page:") or event:find("^variant:") or event:find("^mode:")
-        or event == "maxplayers" or event == "listing" then
+        or event == "maxplayers" or event == "listing" or event == "refresh" then
         return "Tab"
     end
     return "Select"
@@ -159,6 +160,7 @@ local SCREEN_FONTS = {
         { "GameSettingsLabel", "Oxanium", "SemiBold", 80 },
         { "ListingLabel", "Oxanium", "SemiBold", 80 },
         { "FindGamesLabel", "Oxanium", "SemiBold", 80 },
+        { "TheaterLabel", "Oxanium", "SemiBold", 80 },
         { "BackLabel", "Oxanium", "SemiBold", 80 },
         { "MaxPlayersCaption", "Oxanium", "Bold", 100 },
         { "MaxPlayersValue", "Oxanium", "Bold", 40 },
@@ -410,6 +412,48 @@ local SCREEN_FONTS = {
         { "DownloadLabel", "Oxanium", "Bold", 90 },
         { "CancelLabel", "Oxanium", "SemiBold", 80 },
     },
+    theater = {
+        { "FilterAllLabel", "Oxanium", "Bold", 80 },
+        { "FilterMpLabel", "Oxanium", "Bold", 80 },
+        { "FilterForgeLabel", "Oxanium", "Bold", 80 },
+        { "FilterSharedLabel", "Oxanium", "Bold", 80 },
+        { "FilterBookmarkedLabel", "Oxanium", "Bold", 80 },
+        { "SearchClearLabel", "Oxanium", "Bold", 80 },
+        { "RefreshLabel", "Oxanium", "Bold", 80 },
+        { "CountLabel", "Oxanium", "Bold", 110 },
+        { "HeadMap", "Oxanium", "Bold", 100 },
+        { "HeadDuration", "Oxanium", "Bold", 100 },
+        { "HeadSize", "Oxanium", "Bold", 100 },
+        { "HeadHub", "Oxanium", "Bold", 100 },
+        { "EmptyTitle", "Oxanium", "Bold", 60 },
+        { "EmptyBody", "NormativePro", "Regular", 0 },
+        { "FilmRow", "Oxanium", "Bold", 80, "Code", 48 },
+        { "FilmRow", "Oxanium", "Bold", 40, "Title", 48 },
+        { "FilmRow", "NormativePro", "Regular", 0, "Sub", 48 },
+        { "FilmRow", "Oxanium", "Bold", 35, "Duration", 48 },
+        { "FilmRow", "NormativePro", "Regular", 10, "Size", 48 },
+        { "FilmRow", "Oxanium", "Bold", 90, "Badge", 48 },
+        { "DetailMode", "Oxanium", "Bold", 110 },
+        { "DetailTitle", "Oxanium", "Bold", 45 },
+        { "DetailRecorded", "NormativePro", "Regular", 10 },
+        { "StatDurationLabel", "Oxanium", "Bold", 100 },
+        { "StatDurationValue", "Oxanium", "Bold", 35 },
+        { "StatSizeLabel", "Oxanium", "Bold", 100 },
+        { "StatSizeValue", "Oxanium", "Bold", 35 },
+        { "StatTierLabel", "Oxanium", "Bold", 100 },
+        { "StatTierValue", "Oxanium", "Bold", 35 },
+        { "StatBookmarksLabel", "Oxanium", "Bold", 100 },
+        { "StatBookmarksValue", "Oxanium", "Bold", 35 },
+        { "StatPlayersLabel", "Oxanium", "Bold", 100 },
+        { "StatPlayersValue", "NormativePro", "Medium", 0 },
+        { "StatFileLabel", "Oxanium", "Bold", 100 },
+        { "StatFileValue", "NormativePro", "Regular", 0 },
+        { "ShareNoticeText", "Oxanium", "Bold", 60 },
+        { "PlayFilmLabel", "Oxanium", "Bold", 90 },
+        { "ShareFilmLabel", "Oxanium", "Bold", 85 },
+        { "OpenHubLabel", "Oxanium", "Bold", 85 },
+        { "BackLabel", "Oxanium", "SemiBold", 80 },
+    },
 }
 
 --- Text blocks that clip to their own bounds, by screen ({ prefix, suffix,
@@ -442,6 +486,7 @@ function M.screenKind(classPath)
     if classPath:find("WBP_MJOLNIRGameSettings", 1, true) then return "settings" end
     if classPath:find("WBP_MJOLNIRPostGame", 1, true) then return "postgame" end
     if classPath:find("WBP_MJOLNIRMapDownload", 1, true) then return "download" end
+    if classPath:find("WBP_MJOLNIRTheaterBrowser", 1, true) then return "theater" end
     return nil
 end
 
