@@ -39,6 +39,55 @@
   ],
   "releases": [
     {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.28.1",
+      "tag": "launcher-v0.28.1",
+      "title": "Theater replay metadata and Hub catalog links",
+      "date": "2026-12-13",
+      "summary": "Saved Theater Replays now shows parsed map, mode, player roster, and tick metadata from local .film headers alongside direct links to Hub replays.",
+      "body": "### Improved\n\n- **Saved Theater Replays metadata (`replays.rs`, `Tools.tsx`).** Parses CU4 Saved Film BLF headers (`chdr` / `flmh` / player entries) for every film in `BlamData\\autosave` to display the map title, game mode, tick duration, and recorded player roster, paired with direct Hub catalog links.",
+      "sections": [
+        {
+          "heading": "Improved",
+          "items": [
+            "Saved Theater Replays metadata (replays.rs, Tools.tsx). Parses CU4 Saved Film BLF headers (chdr / flmh / player entries) for every film in BlamData\\autosave to display the map title, game mode, tick duration, and recorded player roster, paired with direct Hub catalog links."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.28.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.28.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.28.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.68.1",
+      "tag": "mods-v0.68.1",
+      "title": "Live Theater playback, Saved Films browser, and Hub sharing",
+      "date": "2026-12-13",
+      "summary": "Watch historical and newly recorded .film captures live in 3D from the Main Menu or Lobby Theater browser, cycle cameras, and share directly to the Hub.",
+      "body": "### Added\n\n- **In-game Theater Browser (`MJOLNIRLobby` 0.42.1).** Adds **THEATER** to the Main Menu and Lobby, opening `WBP_MJOLNIRTheaterBrowser` (CE runtime `1.32.2`) to filter (`ALL FILMS`, `MULTIPLAYER`, `FORGE`, `ON HUB`, `BOOKMARKS`), search, preview `16:9` map covers, inspect rosters, share `.film` captures to `mjolnircore.com/replays`, and launch playback directly.\n- **Standalone Hub sharing (`MJOLNIRTheater` 0.2.0).** Enables uploading any local `.film` directly from the Theater Browser (`F7`) to the Hub replays catalog.\n\n### Fixed\n\n- **Saved Film 3D playback & controls (`MJOLNIRTheater` 0.2.0, `MJOLNIRLevelLoader` 0.24.1).** Redirects CU4 Saved Film pool allocations to `pool[1]` (`0xaa0908`) to prevent `pool[0]` OOM crashes, handles determinism out-of-sync checks during film playback (`world_type == 2`), preserves Megalo variant `.mglo` staging via `.film` header `engine_index` checks (`0x1ec8`), steps `F6` across the four interactive camera modes (`FirstPerson`, `Following`, `Orbiting`, `Flying`), hides the Theater HUD while paused, and relabels Pause Menu exit to `LEAVE THEATER`.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "In-game Theater Browser (MJOLNIRLobby 0.42.1). Adds THEATER to the Main Menu and Lobby, opening WBPMJOLNIRTheaterBrowser (CE runtime 1.32.2) to filter (ALL FILMS, MULTIPLAYER, FORGE, ON HUB, BOOKMARKS), search, preview 16:9 map covers, inspect rosters, share .film captures to mjolnircore.com/replays, and launch playback directly.",
+            "Standalone Hub sharing (MJOLNIRTheater 0.2.0). Enables uploading any local .film directly from the Theater Browser (F7) to the Hub replays catalog."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Saved Film 3D playback & controls (MJOLNIRTheater 0.2.0, MJOLNIRLevelLoader 0.24.1). Redirects CU4 Saved Film pool allocations to pool[1] (0xaa0908) to prevent pool[0] OOM crashes, handles determinism out-of-sync checks during film playback (worldtype == 2), preserves Megalo variant .mglo staging via .film header engineindex checks (0x1ec8), steps F6 across the four interactive camera modes (FirstPerson, Following, Orbiting, Flying), hides the Theater HUD while paused, and relabels Pause Menu exit to LEAVE THEATER."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.68.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.68.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.68.1"
+    },
+    {
       "product": "cli",
       "productName": "MJOLNIR CLI",
       "version": "0.15.0",
