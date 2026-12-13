@@ -99,6 +99,27 @@ fn resolve_itmc(map: &CacheFile, datum: u32) -> Option<(String, i16, Vec<(String
     Some((entry.name.clone(), spawn_time, items))
 }
 
+/// The datum of the item named `asset` in an item collection.
+fn itmc_item_datum(map: &CacheFile, itmc_datum: u32, asset: &str, tag_class: &str) -> Option<u32> {
+    let (_, root) = map.tag(itmc_datum)?;
+    root.block(0x00, 0x54).iter().find_map(|perm| {
+        let d = perm.tagref(0x24)?.datum;
+        let e = map.entry(d)?;
+        (e.name == asset && e.group.name() == tag_class).then_some(d)
+    })
+}
+
+/// An item collection's item to place: the highest weight, and on a tie the
+/// first listed (Blood Gulch's `shield-invisibility` lists active
+/// camouflage, then over shield, at equal weight; the shipped maps place
+/// the camouflage).
+fn heaviest_first(items: Vec<(String, String, f32)>) -> Option<(String, String, f32)> {
+    items.into_iter().fold(None, |best, item| match best {
+        Some(b) if b.2 >= item.2 => Some(b),
+        _ => Some(item),
+    })
+}
+
 /// Build `fog.json` matching `tools/level/ce_fog.py` (clusters at `+308` elem `104`,
 /// fog planes at `+376` elem `32`, fog regions at `+388` elem `40`, fog palette at
 /// `+400` elem `136`, weather palette at `+436` elem `240`, weather polyhedra at
@@ -1036,6 +1057,9 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
 
     // 3. Scenario placements: sky, fog, scenery, vehicles, player starts, netgame flags/equipment, starting equipment.
     let mut entries: Vec<Value> = Vec::new();
+    // The skies go last, after every placed object, as halo2ue lists them:
+    // the scenery swap picks a tree's or rock's variant by its entry's index.
+    let mut sky_entries: Vec<Value> = Vec::new();
     let mut staged_models: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut staged_collisions: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut staged_attachments: BTreeMap<u32, (Vec<Value>, Vec<Value>, Vec<H1VfxAttach>)> = BTreeMap::new();
@@ -1153,7 +1177,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             } else {
                 None
             };
-            entries.push(json!({
+            sky_entries.push(json!({
                 "kind": "sky",
                 "sky_index": sky_idx,
                 "asset": sky_name,
@@ -1218,6 +1242,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         obj_datum: u32,
         mod_datum: Option<u32>,
         antr_datum: Option<u32>,
+        machine_flags: u32,
         origin_offset: [f32; 3],
         change_colors: Vec<Value>,
         pos: [f32; 3],
@@ -1312,6 +1337,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                     obj_datum: obj_d,
                     mod_datum: mod_d,
                     antr_datum: antr_d,
+                    machine_flags: if tc == "mach" { inst.u32(0x30) } else { 0 },
                     origin_offset,
                     change_colors,
                     pos: inst.vec3(0x08),
@@ -1414,6 +1440,11 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             if let Some(s) = pg_name { h1d["power_group_name"] = json!(s); }
             if let Some(s) = posg_name { h1d["position_group_name"] = json!(s); }
             entry["h1_device"] = h1d;
+            if obj.tag_class == "mach" {
+                if let Some(dev) = h1_machine_device(&cache.map, obj.obj_datum, obj.antr_datum, (pg, posg, dflags, obj.machine_flags)) {
+                    entry["device"] = dev;
+                }
+            }
         }
         if let Some(ag) = antr_info {
             entry["animation_graph"] = ag;
@@ -1525,11 +1556,17 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                 let resolved = e
                     .tagref(0x50)
                     .and_then(|r| resolve_itmc(&cache.map, r.datum));
+                // Every permutation with its weight: the engine draws one at
+                // random by weight each time the pickup spawns. `asset` is the
+                // single item a fixed placement shows.
+                let permutations: Vec<Value> = resolved
+                    .iter()
+                    .flat_map(|(_, _, items)| items.iter())
+                    .map(|(a, tc, w)| json!({ "asset": a, "tag_class": tc, "weight": w }))
+                    .collect();
                 let (item_collection, col_spawn_time, asset, tag_class) = match resolved {
                     Some((col_name, cst, items)) => {
-                        let best = items
-                            .into_iter()
-                            .max_by(|a, b| a.2.total_cmp(&b.2));
+                        let best = heaviest_first(items);
                         match best {
                             Some((a, tc, _)) => (col_name, cst, a, tc),
                             None => (col_name.clone(), cst, col_name, "itmc".to_string()),
@@ -1537,11 +1574,16 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                     }
                     None => (String::new(), 0, String::new(), "itmc".to_string()),
                 };
+                let item_datum = e
+                    .tagref(0x50)
+                    .and_then(|r| itmc_item_datum(&cache.map, r.datum, &asset, &tag_class));
                 json!({
                     "kind": "netgame_equipment",
+                    "item_datum": item_datum,
                     "asset": asset,
                     "tag_class": tag_class,
                     "item_collection": item_collection,
+                    "permutations": permutations,
                     "levitate": (flags & 1) != 0,
                     "pos": e.vec3(0x40),
                     "rot": [e.f32(0x4C), 0.0, 0.0],
@@ -1629,10 +1671,45 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         *summary.placements.entry("vehicle".into()).or_insert(0) += vehicles.len();
         entries.extend(vehicles);
     }
+    // Each pickup's own model and origin offset, as halo2ue staged them: the
+    // level generator measures an item's reach from the model to lift it
+    // clear of sloping ground.
+    let mut netgame_equipment = netgame_equipment;
+    for e in netgame_equipment.iter_mut() {
+        let item_datum = e["item_datum"].as_u64().map(|d| d as u32);
+        if let Some(o) = e.as_object_mut() {
+            o.remove("item_datum");
+        }
+        let Some(item_d) = item_datum else { continue };
+        let Some((name, mod_d, origin_offset)) = cache.map.tag(item_d).map(|(entry, obj)| {
+            let raw = obj.vec3(0x14);
+            let off = if raw.iter().all(|v| v.is_finite()) { raw } else { [0.0, 0.0, 0.0] };
+            (entry.name.clone(), obj.tagref(0x28).map(|r| r.datum), off)
+        }) else {
+            continue;
+        };
+        e["origin_offset"] = json!(origin_offset);
+        let Some(md) = mod_d else { continue };
+        let model_rel = if let Some(existing) = staged_models.get(&md) {
+            existing.clone()
+        } else {
+            let stem = format!("{}__{}", sanitize(&name), e["tag_class"].as_str().unwrap_or("item"));
+            let staged = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
+            if let Some(ref rel) = staged {
+                model_manifest.push(json!({ "tag_path": name, "gltf": rel, "skeletal": false }));
+            }
+            staged_models.insert(md, staged.clone());
+            staged
+        };
+        if let Some(rel) = model_rel {
+            e["model"] = json!(rel);
+        }
+    }
     if !netgame_equipment.is_empty() {
         *summary.placements.entry("netgame_equipment".into()).or_insert(0) += netgame_equipment.len();
         entries.extend(netgame_equipment);
     }
+    entries.extend(sky_entries);
 
     // Scenario decals (`scnr + 0x3A8` stride `0x10`, palette `+0x3B4` stride `0x10` -> `deca`:
     // sort layer u16 at `+0x04`, radius bounds f32x2 at `+0x18`,
@@ -1944,6 +2021,51 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     Ok(summary)
 }
 
+/// A machine's own motion, as the scene and machine tools read it: the
+/// device and machine fields of its tag, its placement's groups and flags,
+/// and every node's pose on each frame of its "device position" animation
+/// (the frames as the tag stores them, a replacement animation's poses
+/// being whole local transforms). None when the tag cannot be read.
+fn h1_machine_device(map: &CacheFile, obj_datum: u32, antr_datum: Option<u32>, placement: (i16, i16, u32, u32)) -> Option<Value> {
+    let (_, tag) = map.tag(obj_datum)?;
+    let machine_type = match tag.i16(0x290) {
+        0 => "door",
+        1 => "platform",
+        2 => "gear",
+        _ => "",
+    };
+    let mut dev = json!({
+        "device_flags": tag.u32(0x17C),
+        "power_transition": clean_f(tag.f32(0x180)),
+        "power_acceleration": clean_f(tag.f32(0x184)),
+        "position_transition": clean_f(tag.f32(0x188)),
+        "position_acceleration": clean_f(tag.f32(0x18C)),
+        "depowered_position_transition": clean_f(tag.f32(0x190)),
+        "depowered_position_acceleration": clean_f(tag.f32(0x194)),
+        "machine_type": machine_type,
+        "machine_flags": tag.u16(0x292),
+        "door_open_time": clean_f(tag.f32(0x294)),
+        "placement": {
+            "power_group": placement.0,
+            "position_group": placement.1,
+            "device_flags": placement.2,
+            "machine_flags": placement.3,
+        },
+    });
+    if let Some(graph) = antr_datum.and_then(|d| crate::anim::h1_antr::decode_graph(map, d, 64).ok()) {
+        if let Some(clip) = graph.clips.iter().find(|c| c.name == "device position" && c.decoded_poses && !c.frames.is_empty()) {
+            dev["animation"] = json!({
+                "name": clip.name,
+                "type": clip.anim_type,
+                "frames": clip.frames.iter().map(|f| f.iter().map(|n| json!({
+                    "t": n.t, "q": n.r, "s": n.s,
+                })).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            });
+        }
+    }
+    Some(dev)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2131,5 +2253,27 @@ mod tests {
         assert_eq!(s.i16(0x28), -1);
         assert_eq!(s.i16(0x2A), 2);
         assert_eq!(s.u32(0x2C), 0x100);
+    }
+}
+
+#[cfg(test)]
+mod heaviest_first_tests {
+    use super::heaviest_first;
+
+    fn item(name: &str, w: f32) -> (String, String, f32) {
+        (name.to_string(), "eqip".to_string(), w)
+    }
+
+    #[test]
+    fn a_tie_keeps_the_first_listed() {
+        let got = heaviest_first(vec![item("camo", 1.0), item("shield", 1.0)]).unwrap();
+        assert_eq!(got.0, "camo");
+    }
+
+    #[test]
+    fn a_heavier_item_wins_wherever_it_is() {
+        let got = heaviest_first(vec![item("camo", 1.0), item("shield", 2.0)]).unwrap();
+        assert_eq!(got.0, "shield");
+        assert!(heaviest_first(Vec::new()).is_none());
     }
 }

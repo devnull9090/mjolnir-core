@@ -406,6 +406,159 @@ pub fn compile_into(
     Ok((out, report))
 }
 
+/// One function from the baked-in HSC corpus for IDE autocomplete & tooltips.
+#[derive(Debug, Clone, Serialize)]
+pub struct VocabFunction {
+    pub opcode: u16,
+    pub name: String,
+    pub return_type: String,
+    pub parameters: Vec<String>,
+    pub variadic: bool,
+    pub min_args: usize,
+    pub max_args: usize,
+    pub well_attested: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScriptVocabulary {
+    pub build: String,
+    pub value_types: Vec<String>,
+    pub script_types: Vec<String>,
+    pub functions: Vec<VocabFunction>,
+}
+
+fn best_type(counts: &std::collections::BTreeMap<String, u32>) -> String {
+    counts
+        .iter()
+        .max_by_key(|(_, n)| *n)
+        .map(|(k, _)| k.clone())
+        .unwrap_or_else(|| "any".to_string())
+}
+
+/// Export the baked-in scripting vocabulary for IDE autocomplete and signature bars.
+pub fn vocabulary() -> Result<ScriptVocabulary, String> {
+    let c = corpus().ok_or("scripting corpus is not available")?;
+    let mut functions: Vec<VocabFunction> = c
+        .functions
+        .iter()
+        .map(|(&opcode, f)| VocabFunction {
+            opcode,
+            name: f.name.clone(),
+            return_type: best_type(&f.returns),
+            parameters: f.parameters.iter().map(|p| best_type(&p.types)).collect(),
+            variadic: f.is_variadic(),
+            min_args: f.min_args,
+            max_args: f.max_args,
+            well_attested: f.well_attested(),
+        })
+        .collect();
+    functions.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(ScriptVocabulary {
+        build: c.build.clone(),
+        value_types: c.value_types.clone(),
+        script_types: c.script_types.clone(),
+        functions,
+    })
+}
+
+/// One live compiled HSC syntax datum node for the tree/table inspector.
+#[derive(Debug, Clone, Serialize)]
+pub struct DatumNode {
+    pub index: usize,
+    pub opcode: u16,
+    pub op_name: String,
+    pub value_type: String,
+    pub expr_type: String,
+    pub flags: u16,
+    pub next: Option<usize>,
+    pub child: Option<usize>,
+    pub line: u16,
+    pub preview: String,
+}
+
+/// Inspect live compiled HSC expression datums from a scenario tag.
+pub fn inspect_datums(
+    layout: &blam_tag::Layout<'_>,
+    block: &blam_tag::data::Block<'_>,
+    file: &[u8],
+    limit: usize,
+) -> Result<Vec<DatumNode>, String> {
+    let hs = blam_hsc::read::read(layout, block, file).map_err(|e| e.to_string())?;
+    let corp = corpus();
+    let cap = limit.clamp(1, 10_000);
+    let mut out = Vec::new();
+    for (idx, expr) in hs.live().take(cap) {
+        let kind = expr.kind();
+        let expr_type = match kind {
+            blam_hsc::ExpressionType::Group => "call",
+            blam_hsc::ExpressionType::ScriptReference => "script_call",
+            blam_hsc::ExpressionType::GlobalsReference => "global",
+            blam_hsc::ExpressionType::ParameterReference => "param",
+            blam_hsc::ExpressionType::Expression => "literal",
+            blam_hsc::ExpressionType::Other(_) => "other",
+        }
+        .to_string();
+        let op_name = match kind {
+            blam_hsc::ExpressionType::ScriptReference => hs
+                .scripts
+                .get(expr.opcode as usize)
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| format!("script#{}", expr.opcode)),
+            blam_hsc::ExpressionType::GlobalsReference => hs
+                .globals
+                .get(expr.opcode as usize)
+                .map(|g| g.name.clone())
+                .unwrap_or_else(|| format!("global#{}", expr.opcode)),
+            blam_hsc::ExpressionType::Group => corp
+                .and_then(|c| c.functions.get(&expr.opcode).map(|f| f.name.clone()))
+                .unwrap_or_else(|| format!("op#{}", expr.opcode)),
+            _ => {
+                let s = hs.string_at(expr.string_offset);
+                if !s.is_empty() {
+                    s.to_string()
+                } else {
+                    String::new()
+                }
+            }
+        };
+        let child = if kind.has_children() && expr.data != u32::MAX {
+            Some((expr.data & 0xFFFF) as usize)
+        } else {
+            None
+        };
+        let next = if !expr.next.is_null() {
+            Some(expr.next.index())
+        } else {
+            None
+        };
+        let s_text = hs.string_at(expr.string_offset);
+        let preview = if !s_text.is_empty() {
+            s_text.to_string()
+        } else if child.is_some() {
+            format!("-> child {:?}", child)
+        } else {
+            format!("{:#x}", expr.data)
+        };
+        out.push(DatumNode {
+            index: idx,
+            opcode: expr.opcode,
+            op_name,
+            value_type: hs
+                .value_types
+                .name_of(expr.value_type)
+                .unwrap_or("unknown")
+                .to_string(),
+            expr_type,
+            flags: expr.flags.bits(),
+            next,
+            child,
+            line: expr.line,
+            preview,
+        });
+    }
+    Ok(out)
+}
+
 /// Decompile one script by name, for comparing against the shipped source.
 pub fn decompile_one(
     layout: &blam_tag::Layout<'_>,
@@ -509,5 +662,13 @@ mod tests {
             flag_names(0b101),
             vec!["generated at runtime", "ai performances"]
         );
+    }
+
+    #[test]
+    fn vocabulary_lists_attested_functions_and_types() {
+        let v = vocabulary().expect("vocabulary loads");
+        assert!(v.functions.len() > 400);
+        assert!(v.functions.iter().any(|f| f.name == "begin"));
+        assert!(!v.value_types.is_empty());
     }
 }

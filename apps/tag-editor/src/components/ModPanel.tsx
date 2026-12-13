@@ -3,7 +3,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEditor } from "../stores/editor-store";
 import { isTauri } from "../lib/mock";
-import type { HubStatus, NewTagView, ProjectMeta, TagChange, TextureChange } from "../lib/api";
+import { api, type HubStatus, type NewTagView, type ProjectMeta, type SavedUeEdit, type TagChange, type TextureChange } from "../lib/api";
 
 /** Folder picker; outside Tauri (browser dev against the mock) any string
  *  keeps the flow walkable. */
@@ -582,6 +582,40 @@ function PublishSection() {
   );
 }
 
+function UeEditRow({ edit }: { edit: SavedUeEdit }) {
+  const openTab = useEditor((s) => s.openTab);
+  const refreshProject = useEditor((s) => s.refreshProject);
+  const label = edit.package.split("/").pop() ?? edit.package;
+  return (
+    <div className="border-b border-border-subtle/60 px-3 py-2 font-mono text-[11px]">
+      <div className="flex items-baseline gap-2">
+        <span className="shrink-0 text-[10px] uppercase tracking-wider text-accent-purple">ue</span>
+        <button
+          type="button"
+          title={edit.package}
+          onClick={() => void openTab("ue_asset", -1, label, { path: edit.package })}
+          className="min-w-0 truncate text-xs text-accent-purple hover:underline"
+        >
+          {label}
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            void api.ueRevertProperty(edit.package, edit.export, edit.path).then(refreshProject)
+          }
+          title="Revert this UE property edit"
+          className="ml-auto shrink-0 text-[10px] text-text-dim hover:text-accent-red"
+        >
+          revert
+        </button>
+      </div>
+      <p className="mt-1 truncate text-text-secondary" title={`${edit.path} = ${edit.value}`}>
+        [{edit.export}] {edit.path} → <span className="text-mjolnir-gold">{edit.value}</span>
+      </p>
+    </div>
+  );
+}
+
 function ProjectPanel() {
   const project = useEditor((s) => s.project)!;
   const projectError = useEditor((s) => s.projectError);
@@ -597,12 +631,17 @@ function ProjectPanel() {
 
   // A mod that only repaints a texture still has something to bake, so the
   // test and export buttons key off both lists.
+  const ueEdits = project.ue_edits ?? [];
   const hasChanges =
-    project.changes.length > 0 || project.textures.length > 0 || project.new_tags.length > 0;
+    project.changes.length > 0 ||
+    project.textures.length > 0 ||
+    project.new_tags.length > 0 ||
+    ueEdits.length > 0;
   const tested = project.test_files.length > 0;
   const editCount = project.changes.reduce((n, c) => n + c.edits.length, 0);
   const swapCount = project.textures.length;
   const newCount = project.new_tags.length;
+  const ueCount = ueEdits.length;
 
   return (
     <>
@@ -638,6 +677,7 @@ function ProjectPanel() {
           {swapCount > 0 &&
             ` · ${swapCount} texture${swapCount === 1 ? "" : "s"}`}
           {newCount > 0 && ` · ${newCount} new tag${newCount === 1 ? "" : "s"}`}
+          {ueCount > 0 && ` · ${ueCount} UE edit${ueCount === 1 ? "" : "s"}`}
         </h2>
         {hasChanges ? (
           <>
@@ -649,6 +689,9 @@ function ProjectPanel() {
             ))}
             {project.textures.map((t) => (
               <TextureRow key={t.path} change={t} />
+            ))}
+            {ueEdits.map((ue) => (
+              <UeEditRow key={`ue:${ue.package}:${ue.export}:${ue.path}`} edit={ue} />
             ))}
           </>
         ) : (

@@ -185,6 +185,12 @@ pub fn stage_bsp_indexed(
     let mut primitives = Vec::new();
     let mut prim_surfaces: Vec<(usize, Vec<i32>)> = Vec::new();
     let expected_batches = batches.len();
+    // One primitive per material (a shader on a lightmap page), in the order
+    // the materials first appear: the sbsp may hold several batches of one,
+    // and the merged scene and the cluster table (`clusters_<n>.json`
+    // `primitives`) are both read by material primitive and triangle index.
+    let mut merged: Vec<(usize, Prim, Vec<i32>)> = Vec::new();
+    let mut merged_at: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
 
     for b in batches {
         let sh_idx = shaders.ensure(cache, b.shader_datum, dir, notes);
@@ -307,9 +313,22 @@ pub fn stage_bsp_indexed(
         }
         if !prim.indices.is_empty() {
             let mat_id = gltf.material(&mat_name, base_map.as_deref(), alpha_mode, double_sided, extras);
-            primitives.push(gltf.primitive(&prim, mat_id));
-            prim_surfaces.push((mat_id, tri_surfaces));
+            match merged_at.get(&mat_id) {
+                Some(&at) => {
+                    let (_, into, surfaces) = &mut merged[at];
+                    append_prim(into, prim);
+                    surfaces.extend(tri_surfaces);
+                }
+                None => {
+                    merged_at.insert(mat_id, merged.len());
+                    merged.push((mat_id, prim, tri_surfaces));
+                }
+            }
         }
+    }
+    for (mat_id, prim, tri_surfaces) in merged {
+        primitives.push(gltf.primitive(&prim, mat_id));
+        prim_surfaces.push((mat_id, tri_surfaces));
     }
 
     if expected_batches > 0 && primitives.is_empty() {
@@ -510,4 +529,42 @@ pub fn stage_mod2(
     }
     gltf.write(&dir.join("models"), out_stem, primitives)?;
     Ok(Some(format!("models/{out_stem}.gltf")))
+}
+
+/// `more`'s vertices and triangles added after `into`'s (the vertex streams
+/// a BSP batch fills; its triangles keep their order).
+fn append_prim(into: &mut Prim, more: Prim) {
+    let base = into.positions.len() as u32;
+    into.positions.extend(more.positions);
+    into.normals.extend(more.normals);
+    into.tangents.extend(more.tangents);
+    into.uv0.extend(more.uv0);
+    into.uv1.extend(more.uv1);
+    into.incident.extend(more.incident);
+    into.indices.extend(more.indices.into_iter().map(|i| i + base));
+}
+
+#[cfg(test)]
+mod append_prim_tests {
+    use super::*;
+
+    #[test]
+    fn a_second_batch_follows_the_first_with_its_indices_moved() {
+        let tri = |x: f32| Prim {
+            positions: vec![[x, 0.0, 0.0], [x, 1.0, 0.0], [x, 0.0, 1.0]],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            tangents: vec![[1.0, 0.0, 0.0, 1.0]; 3],
+            uv0: vec![[0.0, 0.0]; 3],
+            uv1: vec![[0.0, 0.0]; 3],
+            incident: vec![[0.0, 0.0, 0.0]; 3],
+            indices: vec![0, 2, 1],
+            ..Default::default()
+        };
+        let mut a = tri(1.0);
+        append_prim(&mut a, tri(2.0));
+        assert_eq!(a.positions.len(), 6);
+        assert_eq!(a.indices, vec![0, 2, 1, 3, 5, 4]);
+        assert_eq!(a.positions[3][0], 2.0);
+        assert_eq!(a.uv1.len(), 6);
+    }
 }

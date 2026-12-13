@@ -367,6 +367,11 @@ def main():
                                      tag_info["bounding_radius"], "door", door),
                           "node": node, "offset": rest_offset(chain, bsp["node"])})
         manifest[asset] = {"parts": built}
+    # No machine came of the map's devices (Danger Canyon's holo panels,
+    # Infinity's beam emitters): no button either, and no container.
+    if not manifest:
+        print("0 machine tag(s): no machine container")
+        return
     # The map's buttons: B40's panel, which draws itself, with the plain prompt.
     button = f"objects\\mjolnir\\{code.lower()}\\button"
     run("new-tag", "--group", "device_control", "--from", CONTROL_DONOR, "--to", button,

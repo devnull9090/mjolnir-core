@@ -126,9 +126,20 @@ export type ElementClip = {
 };
 
 /** One field that differs between two tags. */
-export type FieldDiffView = { path: string; a: string | null; b: string | null };
+export type FieldDiffView = {
+  path: string;
+  patch_path: string;
+  a: string | null;
+  b: string | null;
+  a_edit: string | null;
+  b_edit: string | null;
+  numeric: boolean;
+};
 
 export type DiffView = {
+  group: string | null;
+  a_index: number | null;
+  b_index: number | null;
   a: string;
   b: string;
   fields: FieldDiffView[];
@@ -136,6 +147,48 @@ export type DiffView = {
   same: number;
   /** Set when a side did not decode. */
   error: string | null;
+};
+
+export type BatchFieldHit = {
+  tag_index: number;
+  tag_path: string;
+  group: string;
+  field_path: string;
+  value: string;
+  edit_value: string | null;
+  field_kind: string;
+  numeric: boolean;
+};
+
+export type BatchFieldEdit = {
+  tag_index: number;
+  field_path: string;
+  new_value: string;
+};
+
+export type BatchEditFailure = {
+  tag_index: number;
+  field_path: string;
+  error: string;
+};
+
+export type BatchEditReport = {
+  applied: number;
+  failed: BatchEditFailure[];
+};
+
+export type DepSummary = {
+  index: number;
+  group: string;
+  four_cc: string;
+  short_path: string;
+};
+
+export type CloneWithDepsReport = {
+  root: NewTagView;
+  created: NewTagView[];
+  repointed_refs: number;
+  warnings: string[];
 };
 
 /** One tag in a reference tree. */
@@ -212,6 +265,37 @@ export type CompileReport = {
   original_bytes: number;
   /** Scripts the tag has that this source does not declare; rebuilding drops them. */
   dropped: string[];
+};
+
+export type VocabFunction = {
+  opcode: number;
+  name: string;
+  return_type: string;
+  parameters: string[];
+  variadic: boolean;
+  min_args: number;
+  max_args: number;
+  well_attested: boolean;
+};
+
+export type ScriptVocabulary = {
+  build: string;
+  value_types: string[];
+  script_types: string[];
+  functions: VocabFunction[];
+};
+
+export type DatumNode = {
+  index: number;
+  opcode: number;
+  op_name: string;
+  value_type: string;
+  expr_type: string;
+  flags: number;
+  next: number | null;
+  child: number | null;
+  line: number;
+  preview: string;
 };
 
 export type TextureSummary = {
@@ -610,15 +694,387 @@ export type NewTagView = {
   edits: number;
 };
 
+export type SavedUeEdit = {
+  package: string;
+  export: number;
+  path: string;
+  value: string;
+};
+
 export type ProjectView = {
   root: string;
   meta: ProjectMeta;
   changes: TagChange[];
   textures: TextureChange[];
   new_tags: NewTagView[];
+  ue_edits?: SavedUeEdit[];
   /** Files a test install left in the Paks folder. */
   test_files: string[];
 };
+
+export type ViewportRenderMode = "visuals" | "collision" | "hybrid" | "wireframe";
+export type ViewportCameraMode = "orbit" | "fly" | "walk";
+export type GizmoMode = "translate" | "rotate" | "scale";
+export type GizmoAxis = "x" | "y" | "z";
+
+export type LayerVisibility = {
+  unreal_visuals: boolean;
+  collision_bsp: boolean;
+  invisible_surfaces: boolean;
+  placements: boolean;
+  spawn_points: boolean;
+  player_starts: boolean;
+  trigger_volumes: boolean;
+  navmesh: boolean;
+  live_entities: boolean;
+  skeleton: boolean;
+  markers: boolean;
+  hidden_categories: string[];
+};
+
+export type PickTarget =
+  | { kind: "none" }
+  | { kind: "world" }
+  | { kind: "gizmo_axis"; axis: GizmoAxis }
+  | { kind: "placement"; category: number; element: number }
+  | { kind: "spawn"; squad: number; point: number }
+  | { kind: "live_entity"; index: number }
+  | { kind: "trigger_volume"; index: number };
+
+export type RayHit = {
+  position: [number, number, number];
+  normal: [number, number, number];
+  distance: number;
+  surface: number;
+  material: number;
+  flags: number;
+  source: "world_shell" | "instanced_bsp" | "placement_proxy";
+};
+
+export type ScenarioOpenReport = {
+  bsps: number;
+  placements: number;
+  spawns: number;
+  triggers: number;
+  player_starts: number;
+  mission: string;
+};
+
+export type WorldCellInfo = {
+  id: string;
+  package: string;
+  loaded: boolean;
+};
+
+export type CellsLoadReport = {
+  loaded_cells: number;
+  placements_added: number;
+  missing_meshes: number;
+};
+
+export type StreamCellsReport = {
+  loaded_cells: number;
+  placements_added: number;
+  total_loaded_cells: number;
+  total_mission_cells: number;
+};
+
+export type AtmospherePatch = {
+  sun_dir?: [number, number, number];
+  sun_color?: [number, number, number];
+  sun_intensity?: number;
+  sky_zenith?: [number, number, number];
+  sky_horizon?: [number, number, number];
+  ground_color?: [number, number, number];
+  fog_color?: [number, number, number];
+  fog_density?: number;
+  exposure?: number;
+  bloom_intensity?: number;
+  shadows_enabled?: boolean;
+  bloom_enabled?: boolean;
+  sky_enabled?: boolean;
+  fog_enabled?: boolean;
+};
+
+export type NavmeshStats = {
+  sectors: number;
+  floors: number;
+  steps: number;
+  links: number;
+  doors: number;
+  seams: number;
+  components: number;
+  source: string;
+};
+
+export type CameraView = {
+  mode: ViewportCameraMode;
+  position: [number, number, number];
+  forward: [number, number, number];
+  speed: number;
+};
+
+export type GizmoTransformResult = {
+  target: PickTarget;
+  position: [number, number, number];
+  rotation: [number, number, number];
+  extents: [number, number, number] | null;
+  forward: [number, number, number] | null;
+  up: [number, number, number] | null;
+};
+
+export type LivePlayerView = {
+  index: number;
+  handle: number;
+  unit_handle: number | null;
+  team: number;
+  position: [number, number, number] | null;
+  forward: [number, number, number] | null;
+  up: [number, number, number] | null;
+  health: number | null;
+};
+
+export type LiveObjectView = {
+  index: number;
+  handle: number;
+  kind: string;
+  tag_path: string;
+  position: [number, number, number];
+  forward: [number, number, number];
+  up: [number, number, number];
+  velocity: [number, number, number];
+  scale: number;
+  health: number | null;
+  parent: number | null;
+  is_player: boolean;
+};
+
+export type DataArraySummary = {
+  name: string;
+  used: number;
+  maximum: number;
+  element_size: number;
+  valid: boolean;
+};
+
+export type LiveWorldSnapshot = {
+  running: boolean;
+  pid: number | null;
+  in_mission: boolean;
+  error: string | null;
+  players: LivePlayerView[];
+  objects: LiveObjectView[];
+  arrays: DataArraySummary[];
+};
+
+export type LiveViewportSync = {
+  running: boolean;
+  in_mission: boolean;
+  entity_count: number;
+  player_position: [number, number, number] | null;
+  error: string | null;
+};
+
+export type AnimationClipInfo = {
+  index: number;
+  name: string;
+  frames: number;
+  nodes: number;
+  fps: number;
+  kind: number;
+};
+
+export type ModelAnimationsView = {
+  jmad_index: number;
+  jmad_path: string;
+  node_count: number;
+  clips: AnimationClipInfo[];
+};
+
+export type UeExportSummary = {
+  index: number;
+  name: string;
+  class: string;
+};
+
+export type UePropertyRow = {
+  path: string;
+  kind: string;
+  value: string;
+  editable: boolean;
+  edited: boolean;
+};
+
+export type UeAssetView = {
+  package: string;
+  exports: UeExportSummary[];
+  selected_export: number;
+  class_name: string;
+  properties: UePropertyRow[];
+};
+
+export type MegaloTemplateInfo = {
+  id: string;
+  name: string;
+  description: string;
+};
+
+export type MegaloDocument = {
+  path: string | null;
+  name: string;
+  description: string;
+  engine_category: number;
+  score_to_win: number;
+  round_time_minutes: number;
+  rounds: number;
+  teams_enabled: boolean;
+  respawn_seconds: number;
+  triggers_count: number;
+  triggers: string[];
+  strings: string[];
+  raw_summary: string;
+  valid_roundtrip: boolean;
+  dump: string | null;
+};
+
+export type LevelJsonSummary = {
+  path: string;
+  name: string;
+  canvas: string;
+  placements: number;
+  spawns: number;
+  raw_json: string;
+};
+
+export type CacheMapSummary = {
+  path: string;
+  game: string;
+  title: string;
+  build: string;
+  scenario_name: string;
+  stager: string | null;
+  tag_count: number;
+  sample_tags: string[];
+};
+
+export type RadiosityResultView = {
+  backend: string;
+  elements: number;
+  vertices: number;
+  steps: number;
+  residual: number;
+  pages: number;
+  page_previews: string[];
+};
+
+export type RadiosityPreviewReport = {
+  channel: string;
+  triangles: number;
+  pages: number;
+};
+
+export type CacheGroupCount = { group: string; count: number };
+export type CacheTagRow = {
+  index: number;
+  group: string;
+  name: string;
+  datum: number;
+  size: number;
+  shared: boolean;
+};
+export type CacheOpenView = {
+  path: string;
+  game: string;
+  title: string;
+  build: string;
+  scenario_name: string;
+  map_name: string;
+  stager: string | null;
+  can_preview_3d: boolean;
+  can_stage: boolean;
+  has_textures_dat: boolean;
+  tag_count: number;
+  groups: CacheGroupCount[];
+  tags: CacheTagRow[];
+};
+export type H2BitmapSubmapInfo = {
+  index: number;
+  width: number;
+  height: number;
+  depth: number;
+  kind: number;
+  format: string;
+  mipmaps: number;
+};
+export type H2TagDetail = {
+  index: number;
+  group: string;
+  name: string;
+  datum: number;
+  size: number;
+  resident_file: string;
+  can_preview_3d: boolean;
+  bitmaps: H2BitmapSubmapInfo[];
+  bitmap_png: string | null;
+  sound_codec: string | null;
+  sound_rate: number | null;
+  sound_channels: number | null;
+  sound_audio_uri: string | null;
+  hex_preview: string;
+  note: string | null;
+};
+export type H2PreviewReport = {
+  name: string;
+  submeshes: number;
+  triangles: number;
+  textures: number;
+  spawns: number;
+};
+export type H2StageReport = {
+  output_dir: string;
+  bsp_surfaces: number;
+  instance_surfaces: number;
+  instances: number;
+  placements: number;
+  notes: string[];
+};
+
+export type ViewportCameraCmd =
+  | { op: "orbit"; dx: number; dy: number }
+  | { op: "pan"; dx: number; dy: number }
+  | { op: "zoom"; delta: number }
+  | { op: "fly"; forward: number; right: number; up: number; boost: boolean; dt: number }
+  | { op: "set_mode"; mode: ViewportCameraMode }
+  | { op: "focus"; x: number; y: number; z: number }
+  | { op: "focus_screen"; px: number; py: number; width: number; height: number }
+  | { op: "look_from"; eye: [number, number, number]; dir: [number, number, number] }
+  | { op: "frame_scene" };
+
+export type ViewportGizmoCmd =
+  | { op: "set_mode"; mode: GizmoMode }
+  | { op: "hover"; axis: GizmoAxis | null }
+  | { op: "begin"; axis: GizmoAxis; px: number; py: number; width: number; height: number }
+  | { op: "update"; px: number; py: number; width: number; height: number }
+  | { op: "end" }
+  | {
+      op: "set_selected_transform";
+      position: [number, number, number];
+      rotation: [number, number, number] | null;
+      scale: number | null;
+      extents?: [number, number, number] | null;
+    };
+
+export function decodeViewportFrame(buf: ArrayBuffer): {
+  width: number;
+  height: number;
+  rgba: Uint8ClampedArray;
+} {
+  const view = new DataView(buf);
+  const width = view.getUint32(0, true);
+  const height = view.getUint32(4, true);
+  const rgba = new Uint8ClampedArray(buf, 8, width * height * 4);
+  return { width, height, rgba };
+}
 
 export type ExportView = {
   archive: string;
@@ -805,6 +1261,36 @@ const tauriApi = {
     invoke<PasteReport>("paste_block_tsv", { index, path, tsv, replace }),
   diffTags: (a: number, b: number) => invoke<DiffView>("diff_tags", { a, b }),
   diffEdits: (index: number) => invoke<DiffView>("diff_edits", { index }),
+  batchSearchFields: (
+    group: string,
+    fieldPattern: string,
+    valueFilter?: string | null,
+    limit?: number,
+  ) =>
+    invoke<BatchFieldHit[]>("batch_search_fields", {
+      group,
+      field_pattern: fieldPattern,
+      value_filter: valueFilter ?? null,
+      limit: limit ?? 500,
+    }),
+  batchApplyFieldEdits: (edits: BatchFieldEdit[]) =>
+    invoke<BatchEditReport>("batch_apply_field_edits", { edits }),
+  tagDirectDependencies: (index: number) =>
+    invoke<DepSummary[]>("tag_direct_dependencies", { index }),
+  cloneTagWithDeps: (
+    rootIndex: number,
+    newRootPath: string,
+    assetReference: string | null,
+    depIndices: number[],
+    suffix: string,
+  ) =>
+    invoke<CloneWithDepsReport>("clone_tag_with_deps", {
+      root_index: rootIndex,
+      new_root_path: newRootPath,
+      asset_reference: assetReference,
+      dep_indices: depIndices,
+      suffix,
+    }),
   referenceTree: (index: number, depth: number) =>
     invoke<RefNode>("reference_tree", { index, depth }),
   unreferencedTags: (group: string) =>
@@ -829,6 +1315,9 @@ const tauriApi = {
   readTextureThumb: (index: number, maxDim = 256) =>
     invoke<TextureView>("read_texture_thumb", { index, maxDim }),
   readScripts: (index: number) => invoke<ScriptView>("read_scripts", { index }),
+  scriptVocabulary: () => invoke<ScriptVocabulary>("script_vocabulary"),
+  scriptDatums: (index: number, limit = 2000) =>
+    invoke<DatumNode[]>("script_datums", { index, limit }),
   decompileScript: (index: number, name: string) =>
     invoke<string>("decompile_script", { index, name }),
   exportScript: (index: number, name: string, dest: string) =>
@@ -885,6 +1374,170 @@ const tauriApi = {
   hubLinkPoll: () => invoke<LinkPoll>("hub_link_poll"),
   hubUnlink: () => invoke<void>("hub_unlink"),
   signingStatus: () => invoke<SigningStatus>("signing_status"),
+
+  // Sapien `blam-viewport` 3D renderer commands
+  viewportOpenScenario: (id: string, index: number) =>
+    invoke<ScenarioOpenReport>("viewport_open_scenario", { id, index }),
+  viewportListCells: (id: string, index: number) =>
+    invoke<WorldCellInfo[]>("viewport_list_cells", { id, index }),
+  viewportLoadCells: (id: string, packages: string[]) =>
+    invoke<CellsLoadReport>("viewport_load_cells", { id, packages }),
+  viewportStreamAroundCamera: (id: string, radiusWu?: number, maxCells?: number) =>
+    invoke<StreamCellsReport>("viewport_stream_around_camera", {
+      id,
+      radius_wu: radiusWu,
+      max_cells: maxCells,
+    }),
+  viewportUnloadCell: (id: string, cellId: string) =>
+    invoke<void>("viewport_unload_cell", { id, cellId }),
+  viewportLoadNavmesh: (id: string, scenarioIndex: number) =>
+    invoke<NavmeshStats>("viewport_load_navmesh", { id, scenarioIndex }),
+  viewportOpenModel: (id: string, index: number, nanite?: boolean) =>
+    invoke<void>("viewport_open_model", { id, index, nanite }),
+  viewportOpenMesh: (id: string, meshIndex: number, nanite?: boolean) =>
+    invoke<void>("viewport_open_mesh", { id, meshIndex, nanite }),
+  viewportRender: (id: string, width: number, height: number) =>
+    invoke<ArrayBuffer>("viewport_render", { id, width, height }),
+  viewportCameraInput: (id: string, cmd: ViewportCameraCmd) =>
+    invoke<CameraView>("viewport_camera_input", { id, cmd }),
+  viewportPick: (id: string, px: number, py: number, width: number, height: number) =>
+    invoke<PickTarget>("viewport_pick", { id, px, py, width, height }),
+  viewportGizmo: (id: string, cmd: ViewportGizmoCmd) =>
+    invoke<GizmoTransformResult | null>("viewport_gizmo", { id, cmd }),
+  viewportSetOptions: (
+    id: string,
+    patch: {
+      render_mode?: ViewportRenderMode;
+      textured?: boolean;
+      layers?: LayerVisibility;
+      atmosphere?: AtmospherePatch;
+    },
+  ) => invoke<void>("viewport_set_options", { id, patch }),
+  viewportRaycastScreen: (
+    id: string,
+    px: number,
+    py: number,
+    width: number,
+    height: number,
+    includeInvisible = false,
+  ) =>
+    invoke<RayHit | null>("viewport_raycast_screen", {
+      id,
+      px,
+      py,
+      width,
+      height,
+      includeInvisible,
+    }),
+  viewportRaycastSegment: (
+    id: string,
+    origin: [number, number, number],
+    target: [number, number, number],
+    includeInvisible = false,
+  ) =>
+    invoke<RayHit | null>("viewport_raycast_segment", {
+      id,
+      origin,
+      target,
+      includeInvisible,
+    }),
+  viewportSnapSelectedToFloor: (id: string) =>
+    invoke<GizmoTransformResult | null>("viewport_snap_selected_to_floor", { id }),
+  viewportScreenshot: (id: string, dest: string, width: number, height: number) =>
+    invoke<void>("viewport_screenshot", { id, dest, width, height }),
+  viewportClose: (id: string) => invoke<void>("viewport_close", { id }),
+
+  // Live Simulation "God View"
+  liveWorldSnapshot: (includeArrays = false) =>
+    invoke<LiveWorldSnapshot>("live_world_snapshot", { includeArrays }),
+  livePushToViewport: (viewportId: string) =>
+    invoke<LiveViewportSync>("live_push_to_viewport", { viewportId }),
+  liveSyncCamera: (viewportId: string, playerIndex = 0) =>
+    invoke<[number, number, number]>("live_sync_camera", { viewportId, playerIndex }),
+  livePlayerPose: (playerIndex = 0) =>
+    invoke<LivePlayerView>("live_player_pose", { playerIndex }),
+  liveTeleportPlayer: (playerIndex: number | null, position: [number, number, number]) =>
+    invoke<string>("live_teleport_player", { player_index: playerIndex, position }),
+  liveMoveObject: (objectHandle: number, position: [number, number, number]) =>
+    invoke<string>("live_move_object", { object_handle: objectHandle, position }),
+
+  // `blam-jmad` Model Animations
+  modelAnimations: (index: number) =>
+    invoke<ModelAnimationsView | null>("model_animations", { index }),
+  viewportLoadAnimation: (viewportId: string, jmadIndex: number, clipIndex: number) =>
+    invoke<AnimationClipInfo>("viewport_load_animation", {
+      viewportId,
+      jmadIndex,
+      clipIndex,
+    }),
+  viewportSetAnimationFrame: (viewportId: string, frame: number) =>
+    invoke<number>("viewport_set_animation_frame", { viewportId, frame }),
+
+  // Cooked Unreal Assets (`ue-asset::edit`)
+  ueListPackages: (query: string) => invoke<string[]>("ue_list_packages", { query }),
+  ueReadAsset: (packageName: string, exportIdx?: number) =>
+    invoke<UeAssetView>("ue_read_asset", { package: packageName, export: exportIdx ?? null }),
+  ueSetProperty: (packageName: string, exportIdx: number, path: string, value: string) =>
+    invoke<UeAssetView>("ue_set_property", {
+      package: packageName,
+      export: exportIdx,
+      path,
+      value,
+    }),
+  ueRevertProperty: (packageName: string, exportIdx: number, path: string) =>
+    invoke<UeAssetView>("ue_revert_property", { package: packageName, export: exportIdx, path }),
+  ueRevertAsset: (packageName: string) =>
+    invoke<void>("ue_revert_asset", { package: packageName }),
+
+  // Megalo Gametypes (`blam-megalo`)
+  megaloListTemplates: () => invoke<MegaloTemplateInfo[]>("megalo_list_templates"),
+  megaloOpen: (path: string) => invoke<MegaloDocument>("megalo_open", { path }),
+  megaloCreateTemplate: (templateId: string) =>
+    invoke<MegaloDocument>("megalo_create_template", { templateId }),
+  megaloSave: (args: {
+    dest: string;
+    templateId: string;
+    sourcePath?: string | null;
+    name: string;
+    description: string;
+    scoreToWin: number;
+    roundTimeMinutes: number;
+    rounds: number;
+    teamsEnabled: boolean;
+  }) => invoke<MegaloDocument>("megalo_save", args),
+
+  // Level Studio, Classic `.map` Inspector (`blam-cache`) & Lightmap Radiosity (`blam-radiosity`)
+  levelJsonOpen: (path: string) => invoke<LevelJsonSummary>("level_json_open", { path }),
+  levelJsonSave: (path: string, rawJson: string) =>
+    invoke<LevelJsonSummary>("level_json_save", { path, rawJson }),
+  viewportOpenLevelJson: (viewportId: string, path: string) =>
+    invoke<LevelJsonSummary>("viewport_open_level_json", { viewportId, path }),
+  cacheInspectMap: (path: string) => invoke<CacheMapSummary>("cache_inspect_map", { path }),
+  radiosityCheckGpu: () => invoke<string>("radiosity_check_gpu"),
+  radiositySolve: (stagingDir: string, scene: string, scale: number, useGpu: boolean) =>
+    invoke<RadiosityResultView>("radiosity_solve", { stagingDir, scene, scale, useGpu }),
+  viewportOpenRadiosityPreview: (id: string, channel: string) =>
+    invoke<RadiosityPreviewReport>("viewport_open_radiosity_preview", { id, channel }),
+  radiosityPreviewStaging: (id: string, stagingDir: string) =>
+    invoke<RadiosityPreviewReport>("radiosity_preview_staging", { id, stagingDir }),
+  cacheOpenMap: (path: string) => invoke<CacheOpenView>("cache_open_map", { path }),
+  cacheInspectH2Tag: (mapPath: string, tagIndex: number, subIndex?: number | null) =>
+    invoke<H2TagDetail>("cache_inspect_h2_tag", {
+      map_path: mapPath,
+      tag_index: tagIndex,
+      sub_index: subIndex ?? null,
+    }),
+  cachePreviewH23d: (viewportId: string, mapPath: string, tagIndex?: number | null) =>
+    invoke<H2PreviewReport>("cache_preview_h2_3d", {
+      viewport_id: viewportId,
+      map_path: mapPath,
+      tag_index: tagIndex ?? null,
+    }),
+  cacheStageH2Map: (mapPath: string, outputDir: string) =>
+    invoke<H2StageReport>("cache_stage_h2_map", {
+      map_path: mapPath,
+      output_dir: outputDir,
+    }),
 };
 
 export type Api = typeof tauriApi;
