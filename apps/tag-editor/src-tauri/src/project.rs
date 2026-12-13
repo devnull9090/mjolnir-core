@@ -86,6 +86,15 @@ pub struct SavedNewTag {
     pub asset_reference: Option<String>,
 }
 
+/// One cooked Unreal package property edit.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SavedUeEdit {
+    pub package: String,
+    pub export: usize,
+    pub path: String,
+    pub value: String,
+}
+
 #[derive(Serialize, Deserialize)]
 struct EditsFile {
     schema_version: u32,
@@ -100,6 +109,9 @@ struct EditsFile {
     /// Likewise absent in projects written before new tags existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     new_tags: Vec<SavedNewTag>,
+    /// Cooked Unreal package property edits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ue_edits: Vec<SavedUeEdit>,
 }
 
 /// Where a tag's `.hsc` files live inside a project.
@@ -266,8 +278,8 @@ impl Project {
     }
 
     pub fn save_edits(&self, edits: &[SavedEdit]) -> Result<(), String> {
-        let (scripts, textures, new_tags) = self.load_sidecars();
-        self.save_all(edits, &scripts, &textures, &new_tags)
+        let (scripts, textures, new_tags, ue_edits) = self.load_sidecars();
+        self.save_all_with_ue(edits, &scripts, &textures, &new_tags, &ue_edits)
     }
 
     pub fn save_edits_and_scripts(
@@ -275,8 +287,8 @@ impl Project {
         edits: &[SavedEdit],
         scripts: &[SavedScript],
     ) -> Result<(), String> {
-        let (_, textures, new_tags) = self.load_sidecars();
-        self.save_all(edits, scripts, &textures, &new_tags)
+        let (_, textures, new_tags, ue_edits) = self.load_sidecars();
+        self.save_all_with_ue(edits, scripts, &textures, &new_tags, &ue_edits)
     }
 
     pub fn save_edits_and_textures(
@@ -284,8 +296,8 @@ impl Project {
         edits: &[SavedEdit],
         textures: &[SavedTexture],
     ) -> Result<(), String> {
-        let (scripts, _, new_tags) = self.load_sidecars();
-        self.save_all(edits, &scripts, textures, &new_tags)
+        let (scripts, _, new_tags, ue_edits) = self.load_sidecars();
+        self.save_all_with_ue(edits, &scripts, textures, &new_tags, &ue_edits)
     }
 
     pub fn save_edits_and_new_tags(
@@ -293,8 +305,17 @@ impl Project {
         edits: &[SavedEdit],
         new_tags: &[SavedNewTag],
     ) -> Result<(), String> {
-        let (scripts, textures, _) = self.load_sidecars();
-        self.save_all(edits, &scripts, &textures, new_tags)
+        let (scripts, textures, _, ue_edits) = self.load_sidecars();
+        self.save_all_with_ue(edits, &scripts, &textures, new_tags, &ue_edits)
+    }
+
+    pub fn save_edits_and_ue(
+        &self,
+        edits: &[SavedEdit],
+        ue_edits: &[SavedUeEdit],
+    ) -> Result<(), String> {
+        let (scripts, textures, new_tags, _) = self.load_sidecars();
+        self.save_all_with_ue(edits, &scripts, &textures, &new_tags, ue_edits)
     }
 
     /// Write `edits.json` whole. Every other save funnels through here, so a
@@ -306,6 +327,18 @@ impl Project {
         textures: &[SavedTexture],
         new_tags: &[SavedNewTag],
     ) -> Result<(), String> {
+        let (_, _, _, ue_edits) = self.load_sidecars();
+        self.save_all_with_ue(edits, scripts, textures, new_tags, &ue_edits)
+    }
+
+    pub fn save_all_with_ue(
+        &self,
+        edits: &[SavedEdit],
+        scripts: &[SavedScript],
+        textures: &[SavedTexture],
+        new_tags: &[SavedNewTag],
+        ue_edits: &[SavedUeEdit],
+    ) -> Result<(), String> {
         write_json(
             &self.root.join(EDITS_FILE),
             &EditsFile {
@@ -314,6 +347,7 @@ impl Project {
                 scripts: scripts.to_vec(),
                 textures: textures.to_vec(),
                 new_tags: new_tags.to_vec(),
+                ue_edits: ue_edits.to_vec(),
             },
         )
     }
@@ -327,17 +361,22 @@ impl Project {
                 scripts: Vec::new(),
                 textures: Vec::new(),
                 new_tags: Vec::new(),
+                ue_edits: Vec::new(),
             });
         }
         let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         serde_json::from_str(&text).map_err(|e| e.to_string())
     }
 
-    fn load_sidecars(&self) -> (Vec<SavedScript>, Vec<SavedTexture>, Vec<SavedNewTag>) {
+    fn load_sidecars(&self) -> (Vec<SavedScript>, Vec<SavedTexture>, Vec<SavedNewTag>, Vec<SavedUeEdit>) {
         match self.read_edits_file() {
-            Ok(f) => (f.scripts, f.textures, f.new_tags),
-            Err(_) => (Vec::new(), Vec::new(), Vec::new()),
+            Ok(f) => (f.scripts, f.textures, f.new_tags, f.ue_edits),
+            Err(_) => (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
         }
+    }
+
+    pub fn load_ue_edits(&self) -> Result<Vec<SavedUeEdit>, String> {
+        Ok(self.read_edits_file()?.ue_edits)
     }
 
     /// Which tags the mod adds, from `edits.json`.

@@ -805,6 +805,30 @@ impl Catalog {
         out
     }
 
+    /// Locate a cooked package's `(container_index, ChunkEntry)` by mounted `/Game/...` or `/<Plugin>/...` name.
+    pub fn package_entry(&self, package: &str) -> Option<(usize, ChunkEntry)> {
+        let key = package.strip_prefix('/')?.to_ascii_lowercase();
+        self.package_index().get(&key).copied()
+    }
+
+    /// Search cooked non-tag packages (e.g. material instances, data assets, blueprints) by substring.
+    pub fn search_packages(&self, query: &str, limit: usize) -> Vec<String> {
+        let q = query.trim().to_ascii_lowercase();
+        let mut out = Vec::new();
+        for key in self.package_index().keys() {
+            if key.starts_with("game/tags/") {
+                continue;
+            }
+            if q.is_empty() || key.contains(&q) {
+                out.push(format!("/{key}"));
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     /// Read any cooked package by its mounted name — `/Game/...` for the main
     /// content, `/<Plugin>/...` for plugin mounts (the material library lives
     /// under `/HaloMaterialLibrary/`) — how a mesh's material-instance
