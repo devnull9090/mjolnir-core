@@ -1,0 +1,47 @@
+{
+  "version": "0.1.0",
+  "summary": "Theater & Match Replays: record matches via Blam's built-in Saved Film stack, bookmark kills and medals, scrub/seek replays, and attach replays to the MJOLNIR Hub (auto-attaching small films, optional share for larger ones).",
+  "category": "multiplayer",
+  "settings": [
+    {
+      "key": "auto_record_matches",
+      "type": "boolean",
+      "label": "Record matches automatically",
+      "description": "Save match film streams during multiplayer games for Theater playback and replay bookmarks.",
+      "section": "Recording",
+      "default": true
+    },
+    {
+      "key": "auto_upload_replays",
+      "type": "boolean",
+      "label": "Auto-attach small replays to the Hub",
+      "description": "Automatically attach compressed public match replays at match end when under the auto-upload size limit.",
+      "section": "Hub Replays",
+      "default": true
+    },
+    {
+      "key": "auto_upload_max_mb",
+      "type": "number",
+      "label": "Auto-attach size limit (MiB)",
+      "description": "Compressed replays above this size (up to 24 MiB) stay local until you share them manually.",
+      "section": "Hub Replays",
+      "default": 4
+    },
+    {
+      "key": "bookmark_kills",
+      "type": "boolean",
+      "label": "Bookmark kills and multikills",
+      "description": "Capture incident timestamps for instant prev/next replay seeking in Theater.",
+      "section": "Playback",
+      "default": true
+    },
+    {
+      "key": "bookmark_preroll_secs",
+      "type": "number",
+      "label": "Bookmark pre-roll (seconds)",
+      "description": "Seconds to jump before each bookmarked kill or medal when stepping through highlights.",
+      "section": "Playback",
+      "default": 3
+    }
+  ]
+}

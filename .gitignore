@@ -90,6 +90,11 @@ native/flycam/obj/
 mods/MJOLNIRBridge/native/*.dll
 native/test_input/obj/
 native/bridge/obj/
+# Built by native/theater/build.ps1; never committed
+mods/MJOLNIRTheater/native/*.dll
+mods/MJOLNIRTheater/native/*.txt
+mods/MJOLNIRTheater/native/*.json
+native/theater/obj/
 native/include/obj/
 
 # Match history files the HUD and Lobby write at runtime (docs/match_stats.md).

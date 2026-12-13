@@ -97,6 +97,7 @@ pub mod chud;
 pub mod combat;
 pub mod geometry;
 pub mod haloscript;
+pub mod hooks;
 pub mod megalo;
 pub mod multiplayer;
 pub mod physics;

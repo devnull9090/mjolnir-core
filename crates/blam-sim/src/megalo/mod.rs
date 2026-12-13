@@ -20,7 +20,8 @@ pub use executor::{
     MegaloWorldBridge,
 };
 pub use vm::{
-    BlamIncidentPayload, MegaloActionSpec, MegaloConditionSpec, MegaloEntryPoint,
-    TriggerExecutionMode, MEGALO_ACTIONS, MEGALO_ACTION_COUNT, MEGALO_CONDITIONS,
-    MEGALO_CONDITION_COUNT, MEGALO_EMPTY_ACTION_IDS,
+    BlamIncidentPayload, MegaloActionSpec, MegaloButtonIndex, MegaloButtonSlotSpec,
+    MegaloConditionSpec, MegaloEntryPoint, TriggerExecutionMode, MEGALO_ACTIONS,
+    MEGALO_ACTION_COUNT, MEGALO_BUTTON_SLOTS, MEGALO_CONDITIONS, MEGALO_CONDITION_COUNT,
+    MEGALO_EMPTY_ACTION_IDS,
 };

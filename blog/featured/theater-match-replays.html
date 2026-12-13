@@ -1,0 +1,253 @@
+<!doctype html>
+<!-- Reproduce with Chrome headless: --window-size=1200,630 --hide-scrollbars
+ --screenshot=<absolute-output.png> file:///<repo>/blog/featured/theater-match-replays.html
+ Encode PNG to WebP at quality=90. Uses only local system fonts and inline geometry. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Theater &amp; Match Replays — featured image</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    background: radial-gradient(circle at 75% 32%, #1a334a 0%, #0d1926 52%, #070e17 100%);
+    font-family: Bahnschrift, "Segoe UI", system-ui, sans-serif;
+    color: #eef6fb;
+  }
+  .grid {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(117, 201, 240, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(117, 201, 240, 0.05) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: linear-gradient(90deg, transparent 18%, black 75%);
+  }
+  .text {
+    position: absolute;
+    left: 56px;
+    top: 48px;
+    width: 560px;
+    z-index: 3;
+  }
+  .brand {
+    font-size: 16px;
+    letter-spacing: 4px;
+    color: #75c9f0;
+    font-weight: 700;
+  }
+  .tag {
+    margin-top: 64px;
+    font-size: 13px;
+    letter-spacing: 2.4px;
+    color: #e6ba53;
+    font-weight: 700;
+  }
+  h1 {
+    font-size: 68px;
+    line-height: 0.98;
+    letter-spacing: -2px;
+    margin: 18px 0 22px;
+    font-weight: 800;
+  }
+  h1 span { color: #8ee4f8; }
+  .sub {
+    font-size: 22px;
+    line-height: 1.42;
+    color: #bfd3e0;
+    max-width: 470px;
+  }
+  .footer {
+    position: absolute;
+    left: 56px;
+    bottom: 34px;
+    font-size: 12px;
+    letter-spacing: 2px;
+    color: #8fb1c4;
+    z-index: 3;
+  }
+  .mockup {
+    position: absolute;
+    right: 26px;
+    top: 76px;
+    width: 560px;
+    height: 472px;
+    border-radius: 18px;
+    border: 1px solid rgba(117, 201, 240, 0.28);
+    background: linear-gradient(160deg, rgba(12, 27, 42, 0.96), rgba(7, 16, 26, 0.98));
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
+    padding: 26px 28px;
+    transform: perspective(1100px) rotateY(-8deg) rotateX(2deg);
+    z-index: 2;
+  }
+  .m-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .m-badge-title { font-size: 28px; font-weight: 800; color: #75c9f0; letter-spacing: 2px; }
+  .m-rule { width: 140px; height: 2px; background: rgba(117, 201, 240, 0.4); margin: 6px 0 8px; }
+  .m-cam { font-size: 16px; font-weight: 700; color: #f2f8fc; }
+  .m-meta { font-size: 12px; color: #8fb1c4; margin-top: 3px; }
+  .m-card {
+    border: 1px solid rgba(117, 201, 240, 0.25);
+    background: rgba(6, 16, 26, 0.85);
+    border-radius: 10px;
+    padding: 10px 14px;
+    text-align: right;
+  }
+  .m-card-k { font-size: 10px; font-weight: 700; letter-spacing: 1.5px; color: #56e39f; }
+  .m-card-v { font-size: 16px; font-weight: 800; color: #ffffff; margin-top: 2px; }
+  .m-center {
+    margin: 56px auto 48px;
+    text-align: center;
+  }
+  .m-toast {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    background: rgba(8, 22, 35, 0.92);
+    border: 1px solid rgba(230, 186, 83, 0.45);
+    border-left: 4px solid #e6ba53;
+    border-radius: 8px;
+    padding: 12px 20px;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: #fff6dc;
+  }
+  .m-scrub {
+    background: rgba(8, 20, 32, 0.92);
+    border: 1px solid rgba(117, 201, 240, 0.22);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .m-scrub-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 700;
+    color: #bfd5e3;
+    margin-bottom: 10px;
+  }
+  .m-scrub-top span:first-child { color: #75c9f0; }
+  .m-track {
+    position: relative;
+    height: 10px;
+    border-radius: 5px;
+    background: rgba(217, 240, 255, 0.14);
+  }
+  .m-fill {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 62%;
+    border-radius: 5px;
+    background: linear-gradient(90deg, #49aee0, #8ee4f8);
+  }
+  .mk {
+    position: absolute;
+    top: -6px;
+    width: 5px;
+    height: 22px;
+    border-radius: 2px;
+    background: #e6ba53;
+  }
+  .mk.c { background: #75c9f0; }
+  .m-keys {
+    display: flex;
+    gap: 12px;
+    margin-top: 16px;
+    flex-wrap: wrap;
+  }
+  .kcap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: #93b0c2;
+    font-weight: 700;
+  }
+  .kcap b {
+    background: rgba(217, 240, 255, 0.14);
+    border-radius: 5px;
+    padding: 3px 8px;
+    color: #f4f9fc;
+  }
+  .tiers {
+    display: flex;
+    gap: 10px;
+    margin-top: 18px;
+  }
+  .pill {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(117, 201, 240, 0.3);
+    background: rgba(117, 201, 240, 0.1);
+    color: #9be2ff;
+  }
+  .pill.g { border-color: rgba(86, 227, 159, 0.35); background: rgba(86, 227, 159, 0.12); color: #83f2bc; }
+  .pill.y { border-color: rgba(230, 186, 83, 0.4); background: rgba(230, 186, 83, 0.14); color: #f6d57f; }
+</style>
+</head>
+<body>
+  <div class="grid"></div>
+  <div class="text">
+    <div class="brand">MJOLNIR / THEATER</div>
+    <div class="tag">AUTO-RECORD · HUB REPLAYS · LAUNCHER · RUST SIM</div>
+    <h1>WATCH<br>EVERY MATCH<br><span>BACK.</span></h1>
+    <div class="sub">Highlight bookmarks in game, native gzip compression, automatic match attachment, and one-click Theater launch.</div>
+  </div>
+  <div class="mockup">
+    <div class="m-top">
+      <div>
+        <div class="m-badge-title">THEATER</div>
+        <div class="m-rule"></div>
+        <div class="m-cam">ORBITING CAMERA</div>
+        <div class="m-meta">match_bgl.film · 19× gzip · 9 highlights</div>
+      </div>
+      <div class="m-card">
+        <div class="m-card-k">AUTO-ATTACHED ON HUB</div>
+        <div class="m-card-v">2.13 MiB → 114 KiB gz</div>
+      </div>
+    </div>
+    <div class="m-center">
+      <div class="m-toast">BOOKMARK · DOUBLE KILL (3s PRE-ROLL · TICK 5,180)</div>
+    </div>
+    <div class="m-scrub">
+      <div class="m-scrub-top">
+        <span>PLAYING · 1.00×</span>
+        <span>1:26 / 2:18 · TICK 5180</span>
+      </div>
+      <div class="m-track">
+        <div class="m-fill"></div>
+        <div class="mk c" style="left:11%"></div>
+        <div class="mk" style="left:24%"></div>
+        <div class="mk c" style="left:39%"></div>
+        <div class="mk" style="left:51%"></div>
+        <div class="mk" style="left:62%"></div>
+        <div class="mk c" style="left:79%"></div>
+      </div>
+    </div>
+    <div class="m-keys">
+      <span class="kcap"><b>[ / ]</b> BOOKMARK</span>
+      <span class="kcap"><b>+ / -</b> SPEED</span>
+      <span class="kcap"><b>P</b> PAUSE</span>
+      <span class="kcap"><b>F6</b> CAMERA</span>
+      <span class="kcap"><b>F7</b> SHARE</span>
+      <span class="kcap"><b>H</b> HIDE HUD</span>
+    </div>
+    <div class="tiers">
+      <span class="pill g">&le; 4 MiB AUTO-ATTACH</span>
+      <span class="pill y">4–24 MiB OPTIONAL SHARE</span>
+      <span class="pill">&gt; 24 MiB LOCAL FILM</span>
+    </div>
+  </div>
+  <div class="footer">WBP_MJOLNIRTHEATER · RFC 1952 GZIP · MJOLNIR://REPLAY/&lt;ID&gt;</div>
+</body>
+</html>

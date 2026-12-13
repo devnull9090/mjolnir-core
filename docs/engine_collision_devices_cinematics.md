@@ -214,13 +214,21 @@ cargo test -p blam-sim
 ## Open questions
 
 - **Exact `Host[35]->slot_4` (`+0x20`) UE5 receiver inside `HaloCampaignEvolved.exe`**:
-  `cinematic_stop` (`0x211a50`) passes `[TLS+0x80]+0x04` (cinematic scene/tag
-  handle) to `Host[35]->slot_4`, which was previously seen on the sound-environment
-  interface. *Why it matters:* ensuring custom UE5 cinematic hooks tear down
-  audio mixes cleanly. *How to settle:* inspect slot `4` on `exe`'s `Host[35]`
-  vtable.
+  On the DLL side we traced all 5 called slots of `Host[35]` (`[launcher + 0x100]`
+  → `exe+0x7ba17e0`: `slot 0` `0x1fd7a0` BSP/zone load, `slot 2` `0x1e35ef`
+  sound environment, `slot 3` `0x211830` cinematic start, `slot 4` `0x211a50`
+  cinematic stop, `slot 5` `0x019b10` acoustic/location probe, modeled in
+  `HOST35_SLOTS`), while `[launcher + 0x100]` itself is populated outside
+  `FBlamEngineLauncher::Initialize` (entry `exe+0x7b20a70` / shell-init
+  `exe+0x7b20bf6`) by the runtime world/audio subsystem **[traced]**. *Why it matters:* ensuring custom UE5 cinematic hooks tear down
+  audio mixes cleanly. *How to settle:* breakpoint or trace the runtime writer
+  of `[launcher + 0x100]` in a live UE5 session.
 
 ## History
+
+- **2026-12-12**: Mapped all 5 DLL-called `Host[35]` slots (`0, 2, 3, 4, 5`)
+  into `crates/blam-sim/src/bridge/host.rs` (`HOST35_SLOTS`) and confirmed
+  `[launcher + 0x100]` is bound post-`Initialize` in `HaloCampaignEvolved.exe` **[traced]**.
 
 - **2026-12-05 (update 2)**: Settled exact `0x2e477a..0x2e48e6` Reach sector
   containment (pre-triangulated `0x70`-byte 5-plane convex triangular prisms at

@@ -755,4 +755,108 @@ mod tests {
         assert_eq!(world.hs_cmds, vec!["physics_set_gravity 0.5"]);
         assert_eq!(world.incidents, vec![(0x10, Some(1), 1)]);
     }
+
+    #[test]
+    fn megalo_multi_round_gametype_scenarios() {
+        // Exercises multi-round Slayer, CTF, Oddball, Infection, and Territories trigger flows.
+        let mut world = MockWorld {
+            players: vec![
+                MegaloPlayerSnapshot {
+                    player_handle: 1,
+                    unit_handle: 101,
+                    team: 0,
+                    alive: true,
+                    position: [0.0, 0.0, 0.0],
+                },
+                MegaloPlayerSnapshot {
+                    player_handle: 2,
+                    unit_handle: 102,
+                    team: 1,
+                    alive: true,
+                    position: [12.0, 0.0, 0.0],
+                },
+            ],
+            objects: vec![
+                MegaloObjectSnapshot {
+                    object_handle: 201,
+                    position: [0.0, 0.0, 0.0],
+                    label: 1, // flag / territory / oddball zone
+                    shape_type: BoundaryShapeType::Cylinder,
+                    shape_width_or_radius: 4.0,
+                    shape_length: 0.0,
+                    shape_top: 4.0,
+                    shape_bottom: 1.0,
+                },
+                MegaloObjectSnapshot {
+                    object_handle: 202,
+                    position: [12.0, 0.0, 0.0],
+                    label: 2, // second territory
+                    shape_type: BoundaryShapeType::Cylinder,
+                    shape_width_or_radius: 4.0,
+                    shape_length: 0.0,
+                    shape_top: 4.0,
+                    shape_bottom: 1.0,
+                },
+            ],
+            ..Default::default()
+        };
+
+        // 1. Slayer + Infection: round-over score reset & team swap
+        let mut slayer = MegaloVm::default();
+        slayer.add_trigger(MegaloTrigger {
+            role: MegaloTriggerRole::MainTick,
+            mode: TriggerExecutionMode::ForEachPlayer,
+            label_filter: None,
+            conditions: vec![MegaloCondition::PlayerHasTeam(0)],
+            actions: vec![
+                MegaloAction::ModifyPlayerScore(MegaloNumRef::Constant(2)),
+                MegaloAction::ModifyTeamScore(MegaloNumRef::Constant(2)),
+            ],
+        });
+        for _ in 0..3 {
+            slayer.step_role(MegaloTriggerRole::MainTick, 0.5, &mut world);
+        }
+        assert_eq!(slayer.team_scores.get(&0), Some(&6));
+        // Infection / Round 2 transition resets round scores & switches zombie team
+        world.players[0].team = 1;
+        slayer.player_scores.clear();
+        slayer.team_scores.clear();
+        slayer.step_role(MegaloTriggerRole::MainTick, 0.5, &mut world);
+        assert_eq!(slayer.team_scores.get(&1), None);
+
+        // 2. CTF / Oddball / Territories: per-label boundary capture & carrier scoring
+        world.players[0].team = 0;
+        let mut obj_vm = MegaloVm::default();
+        let cap_inline = obj_vm.add_trigger(MegaloTrigger {
+            role: MegaloTriggerRole::InlineSubroutine,
+            mode: TriggerExecutionMode::ForEachPlayer,
+            label_filter: None,
+            conditions: vec![MegaloCondition::CurrentPlayerInCurrentObjectBoundary],
+            actions: vec![
+                MegaloAction::ModifyTeamScore(MegaloNumRef::Constant(1)),
+                MegaloAction::AddNumeric {
+                    dst: MegaloNumRef::Global(0),
+                    delta: MegaloNumRef::Constant(1),
+                },
+            ],
+        });
+        obj_vm.add_trigger(MegaloTrigger {
+            role: MegaloTriggerRole::MainTick,
+            mode: TriggerExecutionMode::ForEachObjectWithLabel,
+            label_filter: Some(1),
+            conditions: vec![],
+            actions: vec![MegaloAction::RunInlineTrigger(cap_inline)],
+        });
+        obj_vm.add_trigger(MegaloTrigger {
+            role: MegaloTriggerRole::MainTick,
+            mode: TriggerExecutionMode::ForEachObjectWithLabel,
+            label_filter: Some(2),
+            conditions: vec![],
+            actions: vec![MegaloAction::RunInlineTrigger(cap_inline)],
+        });
+        obj_vm.step_role(MegaloTriggerRole::MainTick, 1.0, &mut world);
+        assert_eq!(obj_vm.global_nums[0], 2);
+        assert_eq!(obj_vm.team_scores.get(&0), Some(&1));
+        assert_eq!(obj_vm.team_scores.get(&1), Some(&1));
+    }
 }

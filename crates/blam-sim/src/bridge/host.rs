@@ -8,6 +8,9 @@ pub const HOST_SLOT_COUNT: usize = 47;
 /// Total virtual slots in IoStore `ITagIoHandler` (`exe+0x0c163720`, `0..=12`).
 pub const TAG_IO_SLOT_COUNT: usize = 13;
 
+/// Total virtual slots in loose-file `ITagIoHandler` (`exe+0x0c162248`, `0..=13`).
+pub const LOOSE_TAG_IO_SLOT_COUNT: usize = 14;
+
 /// Classification of an `IBlamEngineHost` vtable slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostSlotKind {
@@ -67,7 +70,7 @@ pub const HOST_SLOTS: [HostSlotSpec; HOST_SLOT_COUNT] = [
     HostSlotSpec { slot: 27, vtable_offset: 0x0d8, exe_rva: 0x7ba1790, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0xf0), sub_vtable_exe_rva: Some(0xc150650), name: "GetSaveGameStorage" },
     HostSlotSpec { slot: 28, vtable_offset: 0x0e0, exe_rva: 0x7ba17a0, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x40), sub_vtable_exe_rva: None, name: "GetCheckpointSyncNotifier" },
     HostSlotSpec { slot: 29, vtable_offset: 0x0e8, exe_rva: 0x7ba17b0, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x50), sub_vtable_exe_rva: None, name: "GetFrameSnapshotRoot" },
-    HostSlotSpec { slot: 30, vtable_offset: 0x0f0, exe_rva: 0x7ba17c0, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0xa8), sub_vtable_exe_rva: Some(0xb138df8), name: "GetPlayerProfileInterface" },
+    HostSlotSpec { slot: 30, vtable_offset: 0x0f0, exe_rva: 0x7ba17c0, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0xa8), sub_vtable_exe_rva: Some(0xc14e600), name: "GetPlayerProfileInterface" },
     HostSlotSpec { slot: 31, vtable_offset: 0x0f8, exe_rva: 0x7ba17f0, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x50), sub_vtable_exe_rva: None, name: "GetCameraHudSnapshotBuffer" },
     HostSlotSpec { slot: 32, vtable_offset: 0x100, exe_rva: 0x7ba1800, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0xc8), sub_vtable_exe_rva: Some(0xc14b958), name: "GetRawInputInterface" },
     HostSlotSpec { slot: 33, vtable_offset: 0x108, exe_rva: 0x7ba1810, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0xd8), sub_vtable_exe_rva: None, name: "GetInputControlSettingsInterface" },
@@ -78,8 +81,8 @@ pub const HOST_SLOTS: [HostSlotSpec; HOST_SLOT_COUNT] = [
     HostSlotSpec { slot: 38, vtable_offset: 0x130, exe_rva: 0x7ba1850, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x30), sub_vtable_exe_rva: Some(0xc10fa18), name: "GetObjectTypeRegistry" },
     HostSlotSpec { slot: 39, vtable_offset: 0x138, exe_rva: 0x7ba1860, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x140), sub_vtable_exe_rva: Some(0xc15bc58), name: "GetFrameTimingInterface" },
     HostSlotSpec { slot: 40, vtable_offset: 0x140, exe_rva: 0x7ba1870, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: None, sub_vtable_exe_rva: None, name: "GetMapGuidRegistry" },
-    HostSlotSpec { slot: 41, vtable_offset: 0x148, exe_rva: 0x7ba1890, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x180), sub_vtable_exe_rva: None, name: "GetOnlineSessionTransport" },
-    HostSlotSpec { slot: 42, vtable_offset: 0x150, exe_rva: 0x7ba1930, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x190), sub_vtable_exe_rva: None, name: "GetNetworkPeerResolver" },
+    HostSlotSpec { slot: 41, vtable_offset: 0x148, exe_rva: 0x7ba1890, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x180), sub_vtable_exe_rva: Some(0xc11b4b0), name: "GetOnlineSessionTransport" },
+    HostSlotSpec { slot: 42, vtable_offset: 0x150, exe_rva: 0x7ba1930, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x190), sub_vtable_exe_rva: Some(0xc14fbf8), name: "GetNetworkPeerResolver" },
     HostSlotSpec { slot: 43, vtable_offset: 0x158, exe_rva: 0x7ba1940, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x130), sub_vtable_exe_rva: Some(0xc14c340), name: "GetSavedFilmStorage" },
     HostSlotSpec { slot: 44, vtable_offset: 0x160, exe_rva: 0x7ba1950, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x150), sub_vtable_exe_rva: Some(0xc14da00), name: "GetPostTickTelemetry" },
     HostSlotSpec { slot: 45, vtable_offset: 0x168, exe_rva: 0x7ba1960, kind: HostSlotKind::SubInterfaceLocator, launcher_offset: Some(0x160), sub_vtable_exe_rva: Some(0xc14f6d8), name: "GetMatchStateSnapshot" },
@@ -111,6 +114,94 @@ pub const TAG_IO_SLOTS: [TagIoSlotSpec; TAG_IO_SLOT_COUNT] = [
     TagIoSlotSpec { slot: 10, vtable_offset: 0x50, exe_rva: 0x35380b0, name: "ReservedFalseSlot10" },
     TagIoSlotSpec { slot: 11, vtable_offset: 0x58, exe_rva: 0x7b9e720, name: "ConvertBlamPathToUePath" },
     TagIoSlotSpec { slot: 12, vtable_offset: 0x60, exe_rva: 0x35380b0, name: "ReservedFalseSlot12" },
+];
+
+/// All 14 slots of the loose-file `ITagIoHandler` vtable (`exe+0x0c162248`,
+/// ctor `exe+0x7ba5580`), active when `-PakFile` is absent and ideal for
+/// runtime tag hot-reload overrides alongside `tag_reload_force` (`dll+0x1efe80`).
+pub const LOOSE_TAG_IO_SLOTS: [TagIoSlotSpec; LOOSE_TAG_IO_SLOT_COUNT] = [
+    TagIoSlotSpec { slot: 0, vtable_offset: 0x00, exe_rva: 0x35380b0, name: "OpenWriteDisabled" },
+    TagIoSlotSpec { slot: 1, vtable_offset: 0x08, exe_rva: 0x7b9e150, name: "OpenTag" },
+    TagIoSlotSpec { slot: 2, vtable_offset: 0x10, exe_rva: 0x7b9e4c0, name: "CloseTag" },
+    TagIoSlotSpec { slot: 3, vtable_offset: 0x18, exe_rva: 0x7b9e550, name: "ReadTag" },
+    TagIoSlotSpec { slot: 4, vtable_offset: 0x20, exe_rva: 0x35380b0, name: "WriteTagDisabled" },
+    TagIoSlotSpec { slot: 5, vtable_offset: 0x28, exe_rva: 0x7b9e670, name: "SeekTag" },
+    TagIoSlotSpec { slot: 6, vtable_offset: 0x30, exe_rva: 0x7b9e690, name: "GetTagSize" },
+    TagIoSlotSpec { slot: 7, vtable_offset: 0x38, exe_rva: 0x3534530, name: "SupportsSeekTrue" },
+    TagIoSlotSpec { slot: 8, vtable_offset: 0x40, exe_rva: 0x3534530, name: "IsReadOnlyTrue" },
+    TagIoSlotSpec { slot: 9, vtable_offset: 0x48, exe_rva: 0x7b9e6b0, name: "ReadAllTag" },
+    TagIoSlotSpec { slot: 10, vtable_offset: 0x50, exe_rva: 0x35380b0, name: "ReservedFalseSlot10" },
+    TagIoSlotSpec { slot: 11, vtable_offset: 0x58, exe_rva: 0x7b9e720, name: "ConvertBlamPathToUePath" },
+    TagIoSlotSpec { slot: 12, vtable_offset: 0x60, exe_rva: 0x35380b0, name: "ReservedFalseSlot12" },
+    TagIoSlotSpec { slot: 13, vtable_offset: 0x68, exe_rva: 0x7b90cf0, name: "DestroyLooseTagIoHandler" },
+];
+
+/// Traced `Host[30]->slot_0` (`exe+0x7a112e0` / `dll+0x00f5b0`) `0x94`-byte
+/// per-local-player settings block (`4` slots in `exe+0x7b31c60`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UePlayerSettingsBlock {
+    /// `+0x00`: base sensitivity scalar (CU4 default `2.2f` = `0x400ccccd`).
+    pub base_scale: f32,
+    /// `+0x04`: horizontal look sensitivity multiplier (CU4 default `1.0f`, scaled by `0.01f` in `0x45edf0`).
+    pub look_sensitivity_x: f32,
+    /// `+0x08`: vertical look sensitivity multiplier (CU4 default `1.0f`).
+    pub look_sensitivity_y: f32,
+    /// `+0x18`: float at `+0x18` (CU4 default `100.0f` = `0x42c80000`).
+    pub aim_assist_or_deadzone_scale: f32,
+    /// `+0x28`: control scheme / preset pair (`0x0404` default).
+    pub preset_pair: u16,
+    /// `+0x2c`: raw horizontal look sensitivity (`12.0f` default).
+    pub raw_sensitivity_x: f32,
+    /// `+0x30`: raw vertical look sensitivity (`12.0f` default).
+    pub raw_sensitivity_y: f32,
+    /// `+0x34`: integer option at `+0x34` (CU4 default `5`).
+    pub input_mode_index: u32,
+    /// `+0x6c`: default FOV degrees slot 0 (`78.0f` = `0x429c0000`).
+    pub fov_degrees_primary: f32,
+    /// `+0x70`: default FOV degrees slot 1 (`78.0f` = `0x429c0000`).
+    pub fov_degrees_secondary: f32,
+    /// `+0x90`: valid/initialized flag (`1` default).
+    pub valid: u8,
+}
+
+impl Default for UePlayerSettingsBlock {
+    fn default() -> Self {
+        Self {
+            base_scale: 2.2,
+            look_sensitivity_x: 1.0,
+            look_sensitivity_y: 1.0,
+            aim_assist_or_deadzone_scale: 100.0,
+            preset_pair: 0x0404,
+            raw_sensitivity_x: 12.0,
+            raw_sensitivity_y: 12.0,
+            input_mode_index: 5,
+            fov_degrees_primary: 78.0,
+            fov_degrees_secondary: 78.0,
+            valid: 1,
+        }
+    }
+}
+
+/// Byte size of one `Host[30]` per-player settings record (`exe+0x7a112e0` / `dll+0x00f5b0`).
+pub const UE_PLAYER_SETTINGS_SIZE: usize = 0x94;
+
+/// All 6 slots observed across `Host[35]` (`[launcher + 0x100]`, Scenario /
+/// Sound-Environment / Cinematic notifier).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Host35SlotSpec {
+    pub slot: usize,
+    pub vtable_offset: usize,
+    pub dll_caller_rva: u32,
+    pub role: &'static str,
+}
+
+pub const HOST35_SLOTS: [Host35SlotSpec; 6] = [
+    Host35SlotSpec { slot: 0, vtable_offset: 0x00, dll_caller_rva: 0x1fd7a0, role: "NotifyScenarioZoneOrBspLoaded(zone_or_bsp_handle)" },
+    Host35SlotSpec { slot: 1, vtable_offset: 0x08, dll_caller_rva: 0x000000, role: "Reserved / uncalled slot 1 in CU4 DLL" },
+    Host35SlotSpec { slot: 2, vtable_offset: 0x10, dll_caller_rva: 0x1e35ef, role: "NotifySoundEnvironmentChanged(env_id)" },
+    Host35SlotSpec { slot: 3, vtable_offset: 0x18, dll_caller_rva: 0x211830, role: "NotifyCinematicStart(cinematic_tag_handle)" },
+    Host35SlotSpec { slot: 4, vtable_offset: 0x20, dll_caller_rva: 0x211a50, role: "NotifyCinematicStop(cinematic_tag_handle)" },
+    Host35SlotSpec { slot: 5, vtable_offset: 0x28, dll_caller_rva: 0x019b10, role: "NotifyLocationOrAcousticProbe(probe_struct_0x18)" },
 ];
 
 #[cfg(test)]
@@ -149,5 +240,23 @@ mod tests {
         assert_eq!(TAG_IO_SLOTS[1].name, "OpenTag");
         assert_eq!(TAG_IO_SLOTS[11].vtable_offset, 0x58);
         assert_eq!(TAG_IO_SLOTS[11].name, "ConvertBlamPathToUePath");
+    }
+
+    #[test]
+    fn loose_tag_io_host35_and_settings_match_cu4() {
+        assert_eq!(LOOSE_TAG_IO_SLOTS.len(), LOOSE_TAG_IO_SLOT_COUNT);
+        for (i, spec) in LOOSE_TAG_IO_SLOTS.iter().enumerate() {
+            assert_eq!(spec.slot, i);
+            assert_eq!(spec.vtable_offset, i * 8);
+        }
+        assert_eq!(HOST35_SLOTS.len(), 6);
+        for (i, spec) in HOST35_SLOTS.iter().enumerate() {
+            assert_eq!(spec.slot, i);
+            assert_eq!(spec.vtable_offset, i * 8);
+        }
+        assert_eq!(UE_PLAYER_SETTINGS_SIZE, 0x94);
+        let d = UePlayerSettingsBlock::default();
+        assert_eq!(d.preset_pair, 0x0404);
+        assert_eq!(d.valid, 1);
     }
 }

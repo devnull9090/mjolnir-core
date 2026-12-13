@@ -185,8 +185,8 @@ The clean-room Rust model lives in `crates/blam-sim/src/survival/`:
   `Multiplayer = 3`), `allows_ai_place_in_stock_cu4`, `UnitTeamPair`
   (`#[repr(C)]`), and `evaluate_ai_perception_hostility` matching `0x7ade0`.
 - `runtime.rs`: executable `FirefightRuntime`, `FirefightConfig`,
-  `FirefightPhase`, and `SurvivalSkull` wave/round/set/bonus-round state
-  machine with `team_lives[8]`, `allows_survival_respawn`, dirty bits `38`/`39`,
+  `SurvivalBootConfig`, `FirefightPhase`, and `SurvivalSkull` wave/round/set/bonus-round
+  state machine with `team_lives[8]`, `allows_survival_respawn`, dirty bits `38`/`39`,
   and MSB-first `BitWriter`/`BitReader` replication encode/apply.
 
 Verify with:
@@ -197,22 +197,30 @@ cargo test -p blam-sim
 
 ## Open questions
 
-- **Minimal byte-patch set to boot a live Survival (Firefight) match under UE5**:
-  `0x21c4f0(&variant, 4)` constructs a default `0x9d0`-byte Survival variant
-  and `0x29ea50` binds it to `0x2c2f710`, but a live UE5 launch with engine `4`
-  (analogous to `mjolnir live engine --launch-engine 2` for Megalo) has not yet
-  been tested in-game. *Why it matters:* unlocks native Firefight wave modes
-  with zero Megalo workarounds. *How to settle:* test patching `dll+0xf6dd`
-  `03 → 04` and setting `game_options.mode = 2` on a scenario carrying a
-  `survival_mode_globals` reference and wave squads.
+- **Boot path & TLS allocation to launch Survival (Firefight) under UE5 [partially settled]**:
+  `dll+0x21c4f0(&variant, type)` constructs game variants across all 4 engines
+  (`1 -> 0x304/0xf890` Sandbox, `2 -> 0x303/0xf860` Megalo, `3 -> 0x101/0x838`
+  Campaign, `4 -> 0x206/0x9d0` B Survival), `dll+0x29ea50` binds Survival TLS to
+  `0x2c2f710`, and `dll+0x375470` (`0x37555b`) allocates the `havok proxies` `d@t@`
+  array (`0x574`-byte header + elements at `TLS+0x268`) **[traced]**. Modeling
+  `SurvivalBootConfig` captures these exact CU4 boot invariants, though a live
+  end-to-end UE5 launch patching `dll+0xf6dd` (`03 → 04`) with `game_options.mode = 2`
+  on a scenario carrying `survival_mode_globals` and wave squads has not yet been
+  run in-game **[inferred]**.
 - **Exact behavior when `havok proxies` (16 max) saturates**: we know the cap
-  is 16 (`0x37555b`), not whether the 17th biped falls back cleanly or fails
-  physics initialization. *Why it matters:* sets the safe AI cap for Firefight
-  waves and bot lobbies. *How to settle:* trace `havok_proxy_new` callers and
-  spawn 17+ bipeds in a live test.
+  is 16 (`0x37555b`) and header size is `0x574` B at `TLS+0x268` **[traced]**,
+  not whether the 17th biped falls back cleanly or fails physics initialization.
+  *Why it matters:* sets the safe AI cap for Firefight waves and bot lobbies.
+  *How to settle:* trace `havok_proxy_new` callers and spawn 17+ bipeds in a live
+  test **[inferred]**.
 
 ## History
 
+- **2026-12-12**: Traced Survival boot allocation paths (`0x21c4f0` variant
+  table `1->0x304/0xf890`, `2->0x303/0xf860`, `3->0x101/0x838`, `4->0x206/0x9d0` B;
+  `0x29ea50` Survival TLS binding; `0x375470`/`0x37555b` `0x574`-byte `havok proxies`
+  header at `TLS+0x268`) **[traced]** and added `SurvivalBootConfig` in
+  `crates/blam-sim/src/survival/runtime.rs`.
 - **2026-12-05 (update)**: Added executable Firefight wave/round/set/skull
   state machine and dirty-bit `38`/`39` bitstream sync in
   `crates/blam-sim/src/survival/runtime.rs`.
@@ -220,4 +228,4 @@ cargo test -p blam-sim
   CU4 engine reference article; traced all 18 Survival vtable overrides, the
   `0x19c`-byte Survival globals block, dirty bits `38`/`39` network
   replication, 56/57 live `survival_mode_*` script functions, and exact
-  `ai_place` / `ai_allegiance` mode gates; added `crates/blam-sim/src/survival/`.
+  `ai_place` / `ai_allegiance` mode gates; added `crates/blam-sim/src/survival/` **[traced]**.
