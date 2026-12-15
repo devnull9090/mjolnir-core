@@ -5,7 +5,7 @@
 **Tags:** game-update, cu5, tag-data
 **Image:** /blog-images/cu5-firefight-under-the-hood/featured.jpg
 
-> **Live / In-Progress Breakdown:** Our 291-file snapshot diff, 12,728-tag comparison, and full cross-check against the December 15 patch notes are live below. Check back for updates as we finish porting MJOLNIR Core's native mods and continue investigating both the shipped dedicated server and EasyAntiCheat.
+> **Live Update (Dec 15, 2026):** Alongside our 291-file snapshot diff, 12,728-tag comparison, and December 15 patch-notes breakdown, we have now ported MJOLNIR Core's native mods/tooling, mapped CU5's `.mglo` bitstream changes, and live-tested CU5 with `-noeac`. Solo modded play is working cleanly; multi-PC PlayFab sessions currently enforce Easy Anti-Cheat. Check back as we continue investigating `server.zip`.
 
 Halo: Campaign Evolved's **CU5 Firefight Update** (`2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5`, Steam BuildID **27077504**) launched on **December 15, 2026**. Official update sizes come in at **27.3 GB on Steam** (`27.30 GiB` / `29.31 GB` decimal, bringing the Steam install to **84.91 GB** on disk), **27.24 GB** on Xbox Series X|S, **10.25 GB** on PlayStation 5, and **30.9 GB** on Microsoft Store / Xbox app PC.
 
@@ -65,14 +65,15 @@ Under the hood, Unreal picked up native C++ classes wiring Blam Megalo variants 
 
 Combined with `server.zip`, that gives us two clear native paths to study as we chart out the future of MJOLNIR Core multiplayer.
 
-### 3. EasyAntiCheat (EOS) arrived quietly on PC
+### 3. EasyAntiCheat (EOS) arrived quietly on PC — and enforces protected multiplayer
 
 Unmentioned in the December 15 patch notes, CU5 adds **Easy Anti-Cheat (EOS)** to the shipped Windows client:
 - **`start_protected_game.exe`** (`3,946,736 B`) in the root folder, plus `EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe`, `Settings.json`, `Certificates/*`, and `Build/Config/anticheat_integritytool.cfg` (`max_active_game_instances = 1`).
-- **`MeteoriteAntiCheat.uplugin`** and **`/Script/MeteoriteAntiCheat`** (`Default__MeteoriteAntiCheatSubsystem`, `Default__MeteoriteAntiCheatChannel`).
-- Runtime launch strings inside `HaloCampaignEvolved.exe` checking whether the game was launched through the protected bootstrapper (`"Easy Anti-Cheat is unavailable. The game was probably not launched through the protected bootstrapper."`).
+- **`MeteoriteAntiCheat.uplugin`** and **`/Script/MeteoriteAntiCheat`** (`UMeteoriteAntiCheatSubsystem`, `UMeteoriteAntiCheatChannel`, `ESessionLeaveReason::AntiCheatBoot`).
+- **Strict file-integrity rules:** `anticheat_integritytool.cfg` only exempts non-code/asset extensions (`.txt`, `.log`, `.ini`, `.jpg`, `.png`, etc.). `.dll`, `.pak`, `.utoc`, `.ucas`, and `.sig` are **not** excluded — so launching through `start_protected_game.exe` (Steam / Xbox app) with `dwmapi.dll`, `ue4ss/`, or `*_P` mod packs still inside the install directory risks an EAC violation.
+- **What actually happens under `-noeac`:** Direct-launching `HaloCampaignEvolved.exe -noeac` (with `SteamAppId=2806050` / `SteamGameId=2806050` so `steam_api64.dll` signs in instead of hitting `LOGIN FAILED — Error code: Alpha`) lets solo modded Campaign, custom maps, Slayer, and Forge run cleanly with zero crashes. However, when a second `-noeac` PC connects to a PlayFab multiplayer session, `UMeteoriteAntiCheatChannel` automatically sends the client back to the main menu within ~2 seconds (`ProtectedMultiplayerDisabled`: *"Protected multiplayer is unavailable while Easy Anti-Cheat is disabled."* / `ESessionLeaveReason::AntiCheatBoot`). Launching the EXE without `-noeac` outside `start_protected_game.exe` triggers `ProtectedLauncherRequiredInGame` (*"Easy Anti-Cheat is unavailable. Close the game and relaunch it through the game launcher."*).
 
-Obviously, online Firefight matchmaking needs anti-cheat protection. Just to be completely clear on our stance: **MJOLNIR Core will never bypass or tamper with EasyAntiCheat.** We are actively investigating how CU5 behaves for safe local/offline modding and will share clear compatibility notes once we've tested everything properly.
+Online Firefight matchmaking clearly needs anti-cheat protection. Just to be completely clear on our stance: **MJOLNIR Core will never bypass or tamper with EasyAntiCheat.** With our launcher's EAC safety guard keeping modded files cleanly set aside for Steam/Game Pass online play, modded CU5 sessions currently run solo/locally via `-noeac`, while modded online multiplayer awaits official custom-game / mod support from Halo Studios or clarity around `MeteoriteServer`.
 
 ### 4. Hidden Firefight mechanics, customization setups & cut dev assets
 
@@ -81,18 +82,24 @@ Obviously, online Firefight matchmaking needs anti-cheat protection. Just to be 
 - **Cut Forerunner Constructor Sentinel dev assets removed:** Among the `127` removed IoStore assets, CU5 scrubbed leftover `Developers/pawolmarans/Dev/` Forerunner Constructor Sentinel work-in-progress files (`SM_For_SentinelConstructor_01_Closed_Dev`, `M_Creature_ContructorSentinel_Dev`, `NS_ConstructionSentinel_Destroyed`) and experimental `NDC_*` Niagara DataChannel test assets.
 - **Theater `.filmhce` snippet APIs:** `/Script/BlamSavedFilm` adds `BlamSavedFilmBlueprintLibrary` snippet recording and timeline marker APIs (`StartRecordingSnippet`, `StopRecordingSnippet`, `SaveSnippet`, `InsertFilmMarker`, `SeekToMarker`), plus `.filmhce`, `sf_camera.blob`, and `UHudDataAssetSavedFilmState`.
 
+### 5. Live CU5 findings: `.mglo` bitstream shifts, shader pre-loading & UI notes
+
+- **CU5 changed the Megalo `.mglo` bitstream format:** Disassembly of `HaloSimulation_tag_release.dll` (and live memory verification on CU5) pinned down two exact bitstream layout changes between CU4 and CU5: `content_header` (`0x3a08f0`) shrank content kind from `4` to `3` bits and dropped `map_id`, both author ASCII strings, and the description; and `PlayerTraits` (`0x221f50`) inserted two new `2`-bit offense fields right after `weapon_pickup`. Inside `HaloCampaignEvolved.exe`, `load_map` also gained a CU5 `case 2` campaign-struct Megalo override gate at `+0xfe20` (now patched as an 8th site alongside `map_registry.dll`), and `mjolnir_map_registry.dll` now transcodes validated CU4 `.mglo` files into CU5 format in memory on the fly so community maps and variants keep one shared format across CU4 and CU5.
+- **Main menu shader pre-load lock & persistent cache:** CU5 ships a `4.93 MB` pre-cached pipeline library (`Meteorite_PCD3D_SM6.stable.upipelinecache`, `IncludeAllPrecachedPSOs = 1`, `[AdvancedShaderDelivery]`) and grays out menu options until `MeteoriteInstallPSOProgressSubsystem.PSOProgress` finishes reaching `0`. Note that user-side `.upipelinecache` writes flush on clean exits (killed or crashed runs re-run shader pre-loading on startup). MJOLNIR Lobby's injected `MULTIPLAYER` and `MJOLNIR THEATER` buttons now respect the same shader-lock state cleanly.
+- **Known shipped CU5 `WBP_Roster` Mission Select glitch:** If you open `PLAY CO-OP -> Start Campaign` and see a white box / empty mission list, that is a shipped CU5 `WBP_Roster` UI bug (present even with zero mods loaded). Using `CAMPAIGN -> NEW GAME -> MISSION SELECT` renders all `65` campaign missions normally.
+
 ## MJOLNIR Core compatibility status
 
-If you run MJOLNIR Core mods or tooling, here is where the CU5 port stands right now:
+If you run MJOLNIR Core mods or tooling, here is where CU5 support stands after live testing:
 
-- **Ready for CU5:**
-  - All core definition tables (`defs/hce/tag-definitions.json`, `scripting.json`, `console.json`, and `shipped_banks.json` covering `169` shipped Wwise banks) are updated.
-  - `mjolnir` tag tooling parses **`12,430 / 12,430` (`100.0%`)** CU5 tags and round-trips **`99 / 99`** (`27,866,214 B`) byte-for-byte.
-  - **`blam-live`** (live memory inspector) is updated for CU5's smaller `string_id` table and shifted object-model tagref offset (`+0x54 → +0x40`), with `55` unit tests passing (`2` ignored live-game tests) and `99` CLI tests passing.
-  - All **`4 / 4`** core UE4SS signatures (`FName_Constructor`, `GUObjectArray`, `GUObjectHashTables`, `ProcessLocalScriptFunction`) resolve uniquely, and **`34 / 34`** runtime-critical HaloScript functions remain live (though `1,316` functions shifted opcode indices).
-- **In progress (check back for updates):**
-  - Native DLL offset & hook porting: our initial automated scan resolved **`43 / 66`** AOB signatures cleanly with `0` stolen-byte errors (`23` `NO_MATCH`), while **`13 / 25`** EXE RVAs and **`93 / 144`** SIM RVAs matched directly. Active porting of the remaining shifted offsets, Unreal Lua hooks, and `mjolnir live engine` is underway.
-  - **EasyAntiCheat EOS** local-modding behavior and **`MeteoriteServer` / native Megalo** research for MJOLNIR Core multiplayer.
+- **Ported & Verified on CU5 (Solo via `-noeac`):**
+  - Core definition tables (`defs/hce/tag-definitions.json`, `scripting.json`, `console.json`, and `shipped_banks.json` covering `169` shipped Wwise banks) are updated; `mjolnir` parses **`12,430 / 12,430` (`100.0%`)** CU5 tags and round-trips **`99 / 99`** (`27,866,214 B`) byte-for-byte.
+  - **`blam-live`** (`string_id` + shifted object-model offset `+0x54 → +0x40`), **`blam-cli`** (`live engine` with `+0xfe20` gate + `uediff` `.locres`), and **`blam-megalo`** (CU4→CU5 `.mglo` transcoder) are updated and unit-tested (`101` tests across `blam-megalo` / C ABI, `102` tests in `blam-cli`).
+  - Native DLLs (`mjolnir_map_registry.dll` with `8` CU5 engine sites + CU5 team armor hook, `mjolnir_lobby.dll`, `mjolnir_forge.dll`, `mjolnir_flycam.dll`, `mjolnir_blam_console.dll`, `mjolnir_theater.dll`) and Lua mods (`BlamGameFlowSubsystem`, menu/HUD/LevelLoader updates) are ported and **verified live on CU5** in solo Blood Gulch Slayer (`engine index 2: Megalo`, live HUD/radar/scripts) and Blood Gulch Forge (`engine index 1: sandbox`) with `0` crashes under `-noeac`.
+  - **Launcher EAC Protection:** Automatically sets aside conflicting mod files outside the install root before protected Steam/Game Pass launches and configures `-noeac` + `SteamAppId=2806050` for direct local `.exe` modded launches.
+- **Currently Blocked / Still Investigating:**
+  - **Modded multi-PC PlayFab sessions:** Blocked by CU5's `UMeteoriteAntiCheatChannel` (`ProtectedMultiplayerDisabled` disconnects `-noeac` clients within ~2 seconds). We will not bypass EAC.
+  - **`MeteoriteServer` (`server.zip`) & native `BlamGameEngineMegaloVariant`:** Ongoing research to understand how dedicated servers and CU5's built-in Megalo session stack behave for community hosting.
 
 ---
 
