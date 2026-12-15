@@ -361,14 +361,28 @@ export const commands = {
    */
   async signin() {
     const log = async () => (await call("GET", "/file", { root: "ue4ss", path: "UE4SS.log" })).toString("utf8");
-    const ready = async () => (await log()).includes("MULTIPLAYER is on the main menu");
+    const ready = async () => /MULTIPLAYER (is on|added to) the main menu/.test(await log());
     const by = async () => ((await log()).includes(MOD_PRESSED) ? "MJOLNIRLobby pressed start" : "no press logged");
+    const waitShaders = async () => {
+      for (let w = 0; w < 300; w += 5) {
+        const res = await bridge("lua", "local s = FindFirstOf('MeteoriteInstallPSOProgressSubsystem'); return (s and s:IsValid() and tonumber(s.PSOProgress)) or 0", 5000).catch(() => "0");
+        const val = Number(res.match(/=\s*(-?\d+)/)?.[1] ?? "0");
+        if (!Number.isFinite(val) || val <= 0) return;
+        await sleep(5000);
+      }
+    };
     for (let waited = 0; waited < SIGN_IN_FALLBACK_MS; waited += 3000) {
-      if (await ready()) return `at the main menu (${await by()})`;
+      if (await ready()) {
+        await waitShaders();
+        return `at the main menu (${await by()}, shaders ready)`;
+      }
       await sleep(3000);
     }
     for (let i = 0; i < 40; i++) {
-      if (await ready()) return "at the main menu (start pressed by this tool: the lobby mod did not)";
+      if (await ready()) {
+        await waitShaders();
+        return "at the main menu (start pressed by this tool: the lobby mod did not; shaders ready)";
+      }
       await bridge("lua", SIGN_IN_LUA).catch(() => null);
       await sleep(3000);
     }

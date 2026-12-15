@@ -383,6 +383,7 @@ dependencies = [
 name = "blam-tag"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "blam-defs",
  "serde",
  "thiserror 2.0.19",

@@ -74,13 +74,20 @@ typedef struct {
     uint32_t unmount_pak_delegate, unmount_pak_handler;
     uint32_t gmalloc;
     uint32_t levels_glue_get, levels_glue_add_row;
+    uint32_t campaign_scenario_list;
+    uint32_t row_size;
+    uint32_t row_telemetry_title;
+    uint32_t row_description;
+    uint32_t row_preview_image;
 } exe_profile_t;
 
 static const exe_profile_t exe_profiles[] = {
     {0x8a03f777u, "Steam CU4", 0x36D29F0u, 0x36D3540u, 0x3709650u, 0x36FCC60u, 0xD349040u, 0x4694C00u, 0xD349248u,
-     0x4694CC0u, 0xD4B7428u, 0x7B7DFC0u, 0x7BAC140u},
+     0x4694CC0u, 0xD4B7428u, 0x7B7DFC0u, 0x7BAC140u, 0x40u, 176u, 0u, 96u, 112u},
     {0x3d94a571u, "Game Pass CU4", 0x32EBF10u, 0x32ECA60u, 0x33214B0u, 0x3316080u, 0xC31C940u, 0x4239420u, 0xC31CB48u,
-     0x42394E0u, 0xC47DF60u, 0x7749E60u, 0x7777F20u},
+     0x42394E0u, 0xC47DF60u, 0x7749E60u, 0x7777F20u, 0x40u, 176u, 0u, 96u, 112u},
+    {0x8b756d3eu, "Steam CU5", 0x38491d0u, 0x3849d20u, 0x387fcb0u, 0x3873620u, 0xd9be380u, 0x480b740u, 0xd9be588u,
+     0x480b800u, 0xdb2d9e8u, 0x7defba0u, 0x7e0d870u, 0x30u, 192u, 96u, 112u, 128u},
 };
 
 // IModuleInterface: 8 virtuals; FAssetRegistryModule::Get() is the ninth.
@@ -845,10 +852,11 @@ __declspec(dllexport) int mjolnir_unmount_paks(void *L) {
 #define GMALLOC_MALLOC 0x28
 #define GMALLOC_FREE 0x48
 
-// BlamScenarioDataTableRow (176 bytes): +8 UnrealLevel (FSoftObjectPtr: weak
-// ptr, package FName, asset FName, sub-path FString), +48 ScenarioName,
-// +64 MapGuid, +80 / +96 title / description (FText).
-#define ROW_SIZE 176
+// BlamScenarioDataTableRow: 176 bytes on CU4, 192 bytes on CU5 (which adds
+// TelemetryMissionTitle at +0x60 and shifts MissionDescription /
+// MissionPreviewImage). Shared header offsets: +8 UnrealLevel (FSoftObjectPtr:
+// weak ptr, package FName, asset FName, sub-path FString), +48 ScenarioName,
+// +64 MapGuid, +80 title (FText). Remaining offsets come from `g_exe`.
 #define ROW_WORLD_WEAK 8
 #define ROW_WORLD_PACKAGE 16
 #define ROW_WORLD_ASSET 24
@@ -856,7 +864,6 @@ __declspec(dllexport) int mjolnir_unmount_paks(void *L) {
 #define ROW_SCENARIO_NAME 48
 #define ROW_MAP_GUID 64
 #define ROW_TITLE 80
-#define ROW_DESCRIPTION 96
 
 // UDataTable::RowMap, a TMap<FName, uint8*>: the sparse array's elements
 // {ptr, num, max} at +0x30, its allocation bits (4 inline dwords) at +0x40,
@@ -873,8 +880,8 @@ __declspec(dllexport) int mjolnir_unmount_paks(void *L) {
 #define DT_HASH_SIZE 0x78
 #define DT_ELEMENT 24
 
-// UBlamCampaignDataAsset::ScenarioList, TArray<FDataTableRowHandle {table, FName}>.
-#define CAMPAIGN_SCENARIO_LIST 0x40
+// UBlamCampaignDataAsset::ScenarioList, TArray<FDataTableRowHandle {table, FName}>
+// (offset +0x40 on CU4, +0x30 on CU5; read via g_exe->campaign_scenario_list).
 
 typedef struct {
     uint32_t index;
@@ -1053,9 +1060,10 @@ static int add_row(uint8_t *dt, fname_t name, uint8_t *row, char *why, size_t ca
 }
 
 static int add_handle(uint8_t *campaign, uint8_t *dt, fname_t name, char *why, size_t cap) {
-    uint8_t **data = (uint8_t **)(campaign + CAMPAIGN_SCENARIO_LIST);
-    int32_t *num = (int32_t *)(campaign + CAMPAIGN_SCENARIO_LIST + 8);
-    int32_t *max = (int32_t *)(campaign + CAMPAIGN_SCENARIO_LIST + 12);
+    uint32_t list_off = g_exe->campaign_scenario_list;
+    uint8_t **data = (uint8_t **)(campaign + list_off);
+    int32_t *num = (int32_t *)(campaign + list_off + 8);
+    int32_t *max = (int32_t *)(campaign + list_off + 12);
     for (int32_t i = 0; i < *num; i++) {
         uint8_t *h = *data + (size_t)i * 16;
         if (*(uint32_t *)(h + 8) == name.index && *(uint32_t *)(h + 12) == name.number) return 1;
@@ -1141,12 +1149,12 @@ __declspec(dllexport) int mjolnir_scenario_add(void *L) {
         write_reply("scenario_reply.txt", why);
         return 0;
     }
-    uint8_t *row = (uint8_t *)engine_malloc(ROW_SIZE);
+    uint8_t *row = (uint8_t *)engine_malloc(g_exe->row_size);
     if (!row) {
         write_reply("scenario_reply.txt", "error out of memory");
         return 0;
     }
-    memcpy(row, tmpl, ROW_SIZE);
+    memcpy(row, tmpl, g_exe->row_size);
     // The world: a fresh soft pointer (no resolved weak pointer, no sub-path).
     memset(row + ROW_WORLD_WEAK, 0, 8);
     swprintf(package, 128, L"/Game/Levels/Halo1/Solo/%ls/%ls", wcode, wcode);
@@ -1161,11 +1169,12 @@ __declspec(dllexport) int mjolnir_scenario_add(void *L) {
     *(int32_t *)(row + ROW_SCENARIO_NAME + 8) = num;
     *(int32_t *)(row + ROW_SCENARIO_NAME + 12) = num;
     map_guid(code, row + ROW_MAP_GUID);
+    if (g_exe->row_telemetry_title) memset(row + g_exe->row_telemetry_title, 0, 16);
     text_addref(row + ROW_TITLE);
-    text_addref(row + ROW_DESCRIPTION);
+    text_addref(row + g_exe->row_description);
     // The preview image's soft path may carry a sub-path string; the clone
     // must not share its buffer.
-    memset(row + 112 + 24, 0, 16);
+    memset(row + g_exe->row_preview_image + 24, 0, 16);
     if (!add_row(dt, name, row, why, sizeof why) || !add_handle((uint8_t *)campaign, dt, name, why, sizeof why) ||
         !glue_add(name, row, tmpl, why, sizeof why)) {
         Log("scenario %s: %s", code, why);
@@ -1193,8 +1202,9 @@ __declspec(dllexport) int mjolnir_scenario_add(void *L) {
 // never answers for anything).
 
 static int32_t handle_index(uint8_t *campaign, fname_t name) {
-    uint8_t *data = *(uint8_t **)(campaign + CAMPAIGN_SCENARIO_LIST);
-    int32_t num = *(int32_t *)(campaign + CAMPAIGN_SCENARIO_LIST + 8);
+    uint32_t list_off = g_exe->campaign_scenario_list;
+    uint8_t *data = *(uint8_t **)(campaign + list_off);
+    int32_t num = *(int32_t *)(campaign + list_off + 8);
     for (int32_t i = 0; i < num; i++) {
         uint8_t *h = data + (size_t)i * 16;
         if (*(uint32_t *)(h + 8) == name.index && *(uint32_t *)(h + 12) == name.number) return i;
@@ -1204,9 +1214,10 @@ static int32_t handle_index(uint8_t *campaign, fname_t name) {
 
 // Make room for `want` handles, copying the old ones.
 static int grow_handles(uint8_t *campaign, int32_t want) {
-    uint8_t **data = (uint8_t **)(campaign + CAMPAIGN_SCENARIO_LIST);
-    int32_t num = *(int32_t *)(campaign + CAMPAIGN_SCENARIO_LIST + 8);
-    int32_t *max = (int32_t *)(campaign + CAMPAIGN_SCENARIO_LIST + 12);
+    uint32_t list_off = g_exe->campaign_scenario_list;
+    uint8_t **data = (uint8_t **)(campaign + list_off);
+    int32_t num = *(int32_t *)(campaign + list_off + 8);
+    int32_t *max = (int32_t *)(campaign + list_off + 12);
     if (want <= *max) return 1;
     uint8_t *fresh = (uint8_t *)engine_malloc((size_t)want * 16);
     if (!fresh) return 0;
@@ -1262,7 +1273,8 @@ __declspec(dllexport) int mjolnir_scenario_place(void *L) {
         write_reply("place_reply.txt", "error index out of range");
         return 0;
     }
-    int32_t *num = (int32_t *)(campaign + CAMPAIGN_SCENARIO_LIST + 8);
+    uint32_t list_off = g_exe->campaign_scenario_list;
+    int32_t *num = (int32_t *)(campaign + list_off + 8);
     if (want >= *num) {
         int32_t filler = handle_index(campaign, fname_of(L"B40"));
         if (filler < 0) {
@@ -1273,13 +1285,13 @@ __declspec(dllexport) int mjolnir_scenario_place(void *L) {
             write_reply("place_reply.txt", "error out of memory");
             return 0;
         }
-        uint8_t *data = *(uint8_t **)(campaign + CAMPAIGN_SCENARIO_LIST);
+        uint8_t *data = *(uint8_t **)(campaign + list_off);
         while (*num <= want) {
             memcpy(data + (size_t)*num * 16, data + (size_t)filler * 16, 16);
             (*num)++;
         }
     }
-    uint8_t *data = *(uint8_t **)(campaign + CAMPAIGN_SCENARIO_LIST);
+    uint8_t *data = *(uint8_t **)(campaign + list_off);
     uint8_t tmp[16];
     memcpy(tmp, data + (size_t)want * 16, 16);
     memcpy(data + (size_t)want * 16, data + (size_t)at * 16, 16);
@@ -1302,7 +1314,7 @@ typedef struct {
 
 // HaloSimulation_tag_release.dll, CU4. Mirrors `mjolnir live engine
 // --launch-engine 2 --map-variant-gate skip --map-variant-reset skip`.
-static const code_patch_t MEGALO[] = {
+static const code_patch_t MEGALO_CU4[] = {
     // Load-map handler 0xf650: `mov r8d, 3` feeds 0x21c4f0(&variant, 3); the
     // campaign fields are copied in only for engine 3, and the launch mode
     // is derived from the engine, so this constant is the whole switch.
@@ -1355,18 +1367,102 @@ static const code_patch_t MEGALO[] = {
      "exit event: honoured in a multiplayer game"},
 };
 
-// Sites from this index on stay patched when the switch goes off.
-#define MEGALO_KEEP 7
+// HaloSimulation_tag_release.dll, CU5. Variant file reader (0x223f50) now
+// queries file size before closing, and shell event 7 (0xf229) sets the exit
+// flag unconditionally, so neither needs patching in CU5.
+static const code_patch_t MEGALO_CU5[] = {
+    // Load-map handler 0xfc30: `mov edx, 3` feeds 0x220830(&variant, 3).
+    {0xfdff, 5, {0xba, 0x03, 0x00, 0x00, 0x00}, {0xba, 0x02, 0x00, 0x00, 0x00},
+     "map load asks for the Megalo engine"},
+    // Load-map handler 0xfc30: CU5 added a `case 2` Megalo block at 0xfee0 that
+    // loads BlamData\maps\megalo\slayer.mglo and applies campaign-struct fields
+    // (rbx+0xb0..0x23c) as overrides, breaking session game-variant setup. NOP
+    // `je 0x18000fee0` so engine 2 falls through to 0x100fb like engine 1 (and
+    // like CU4), letting round reset decode our staged HotReload\mjolnir.mglo.
+    {0xfe20, 6, {0x0f, 0x84, 0xba, 0x00, 0x00, 0x00}, {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00},
+     "map load: skip campaign-struct Megalo overrides"},
+    // Session readiness 0x55b9d0: `mov eax, 0x80060be0`; bit 18 is the map variant.
+    {0x55c686, 5, {0xb8, 0xe0, 0x0b, 0x06, 0x80}, {0xb8, 0xe0, 0x0b, 0x02, 0x80},
+     "session readiness: map variant not required"},
+    // Options from session 0x560440: a missing map variant no longer fails.
+    {0x56090f, 2, {0x74, 0x34}, {0x74, 0x37}, "options builder: no map variant is not a failure"},
+    // In-game parameter check 0x469980: `mov edx, 0x80060be0`.
+    {0x4699cf, 5, {0xba, 0xe0, 0x0b, 0x06, 0x80}, {0xba, 0xe0, 0x0b, 0x02, 0x80},
+     "in-game parameter check: map variant not required"},
+    // Pre-launch readiness check 0x20e240: `mov eax, 0x80060be0` before LAUNCH_STATE = 7.
+    {0x20e39d, 5, {0xb8, 0xe0, 0x0b, 0x06, 0x80}, {0xb8, 0xe0, 0x0b, 0x02, 0x80},
+     "pre-launch readiness: map variant not required"},
+    // Game-engine zone-set handler 0x29c7c0: keep the map variant across start-up.
+    {0x29c7d2, 2, {0x74, 0x36}, {0xeb, 0x36}, "zone-set switch: map variant kept"},
+    // Game start: a distributed client runs the round reset 0x29ca50 (variant decode).
+    {0x21216e, 2, {0x74, 0x33}, {0x74, 0x2e}, "game start: a client runs the round reset (variant decode)"},
+};
 
-// MEGALO[0] is `mov r8d, <engine>`; its immediate is byte 2 of the site.
-#define ENGINE_IMMEDIATE 2
+typedef struct {
+    uint32_t timestamp;
+    const char *name;
+    const code_patch_t *megalo;
+    size_t megalo_count;
+    size_t megalo_keep;
+    uint32_t engine_imm_off;
+    uint32_t rva_mglo_name;
+    uint32_t rva_mglo_paths;
+    uint32_t rva_armor_call;
+    uint32_t rva_armor_pick;
+    uint32_t rva_armor_qword;
+    uint64_t armor_qword_shipped;
+    uint32_t armor_rel32_shift;
+    int armor_returns_ptr;
+    int mglo_cu5;
+} sim_profile_t;
+
+#define CU4_SIM_PROFILE(ts, label)                                                                                 \
+    {                                                                                                              \
+        (ts), (label), MEGALO_CU4, sizeof MEGALO_CU4 / sizeof MEGALO_CU4[0], 7, 2, 0x152a7c0u, 0xc79d40u,         \
+            0x182f09u, 0x2f2730u, 0x182f08u, 0xd88b0016f822e8f8ull, 16, 0, 0                                       \
+    }
+
+static const sim_profile_t sim_profiles[] = {
+    CU4_SIM_PROFILE(0x6a7a740au, "Steam CU4"),
+    CU4_SIM_PROFILE(0x6a7a741du, "Game Pass CU4"),
+    {
+        0x6b0f0a65u,
+        "Steam CU5",
+        MEGALO_CU5,
+        sizeof MEGALO_CU5 / sizeof MEGALO_CU5[0],
+        sizeof MEGALO_CU5 / sizeof MEGALO_CU5[0],
+        1,
+        0x136e4c0u,
+        0xba1e40u,
+        0x18b3fbu,
+        0x31d380u,
+        0x18b3f8u,
+        0x00191f80e8f18b41ull,
+        32,
+        1,
+        1,
+    },
+};
+
+static const sim_profile_t *sim_profile(const uint8_t *sim, uint32_t *out_stamp) {
+    if (!sim) return NULL;
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)sim;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return NULL;
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(sim + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return NULL;
+    uint32_t stamp = (uint32_t)nt->FileHeader.TimeDateStamp;
+    if (out_stamp) *out_stamp = stamp;
+    for (size_t i = 0; i < sizeof sim_profiles / sizeof sim_profiles[0]; i++)
+        if (sim_profiles[i].timestamp == stamp) return &sim_profiles[i];
+    return NULL;
+}
 
 // Site 0 as it reads now, for any engine the switch can have set.
-static int engine_site_ok(const code_patch_t *p, const uint8_t *at) {
+static int engine_site_ok(const code_patch_t *p, uint32_t imm_off, const uint8_t *at) {
     for (uint8_t engine = 1; engine <= 3; engine++) {
         uint8_t bytes[16];
         memcpy(bytes, p->shipped, p->len);
-        bytes[ENGINE_IMMEDIATE] = engine;
+        bytes[imm_off] = engine;
         if (memcmp(at, bytes, p->len) == 0) return 1;
     }
     return 0;
@@ -1382,25 +1478,31 @@ static int set_engine(int engine) {
         Log("megalo: the simulation DLL is not loaded");
         return 0;
     }
-    const size_t n = sizeof(MEGALO) / sizeof(MEGALO[0]);
+    uint32_t stamp = 0;
+    const sim_profile_t *sp = sim_profile(sim, &stamp);
+    if (!sp) {
+        Log("megalo: unsupported simulation timestamp %08x; refused", stamp);
+        return 0;
+    }
+    const size_t n = sp->megalo_count;
     for (size_t i = 0; i < n; i++) {
-        const code_patch_t *p = &MEGALO[i];
+        const code_patch_t *p = &sp->megalo[i];
         uint8_t *at = sim + p->rva;
-        int ok = i == 0 ? engine_site_ok(p, at)
+        int ok = i == 0 ? engine_site_ok(p, sp->engine_imm_off, at)
                         : memcmp(at, p->shipped, p->len) == 0 || memcmp(at, p->patched, p->len) == 0;
         if (!ok) {
-            Log("megalo: refused, +%x holds neither the CU4 bytes nor the patch (%s)", p->rva, p->what);
+            Log("megalo: refused, +%x holds neither the %s bytes nor the patch (%s)", p->rva, sp->name, p->what);
             return 0;
         }
     }
     for (size_t i = 0; i < n; i++) {
-        const code_patch_t *p = &MEGALO[i];
+        const code_patch_t *p = &sp->megalo[i];
         uint8_t *at = sim + p->rva;
         uint8_t engine_site[16];
-        const uint8_t *want = (engine || i >= MEGALO_KEEP) ? p->patched : p->shipped;
+        const uint8_t *want = (engine || i >= sp->megalo_keep) ? p->patched : p->shipped;
         if (i == 0 && engine) {
             memcpy(engine_site, p->shipped, p->len);
-            engine_site[ENGINE_IMMEDIATE] = (uint8_t)engine;
+            engine_site[sp->engine_imm_off] = (uint8_t)engine;
             want = engine_site;
         }
         if (memcmp(at, want, p->len) == 0) continue;
@@ -1413,11 +1515,11 @@ static int set_engine(int engine) {
         VirtualProtect(at, p->len, old, &old);
         FlushInstructionCache(GetCurrentProcess(), at, p->len);
     }
-    Log("megalo: %s (%zu sites)",
+    Log("megalo: %s (%s, %zu sites)",
         engine == 2   ? "ON: the next map load starts the Megalo engine"
         : engine == 1 ? "FORGE: the next map load starts the sandbox engine"
                       : "off: shipped bytes",
-        n);
+        sp->name, n);
     return 1;
 }
 
@@ -1426,11 +1528,12 @@ static int set_engine(int engine) {
 // `<name>.mglo` from `<root>\<sub>\` and decodes it into the live variant, when
 // this buffer holds a name. The root and sub-directory live in a path struct
 // the Unreal host fills on first use (`%LOCALAPPDATA%\Meteorite\Saved\BlamData\`
-// and `HotReload` on CU4); before that they read empty, so those are the
-// fallbacks.
-#define RVA_MGLO_NAME 0x152a7c0u
-#define RVA_MGLO_PATHS 0xc79d40u
+// and `HotReload`); before that they read empty, so those are the fallbacks.
 #define MGLO_NAME "mjolnir"
+
+static int sim_timestamp_ok(const uint8_t *sim, uint32_t *out_stamp) {
+    return sim_profile(sim, out_stamp) != NULL;
+}
 
 // A printable ASCII string of at most `cap` bytes at `at`, or "" if it is not one.
 static void ascii_at(const uint8_t *at, size_t cap, char *out, size_t out_cap) {
@@ -1440,10 +1543,10 @@ static void ascii_at(const uint8_t *at, size_t cap, char *out, size_t out_cap) {
 }
 
 // `<root>\<sub>\`, created if missing; 0 if there is no root to be had.
-static int mglo_dir(uint8_t *sim, char *dir, size_t cap) {
+static int mglo_dir(uint8_t *sim, const sim_profile_t *sp, char *dir, size_t cap) {
     char root[0x101], sub[0x101];
-    ascii_at(sim + RVA_MGLO_PATHS + 8, 0x100, root, sizeof root);
-    ascii_at(sim + RVA_MGLO_PATHS + 0x10c, 0x100, sub, sizeof sub);
+    ascii_at(sim + sp->rva_mglo_paths + 8, 0x100, root, sizeof root);
+    ascii_at(sim + sp->rva_mglo_paths + 0x10c, 0x100, sub, sizeof sub);
     if (!root[0]) {
         char local[MAX_PATH];
         DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", local, MAX_PATH);
@@ -1501,6 +1604,7 @@ __declspec(dllexport) int mjolnir_forge_on(void *L) {
 // crates/mjolnir-mglo-cabi over blam-megalo (the single grammar source), linked
 // as a static library. 0 = safe, non-zero = refuse (docs/re/variant_network_safety.md).
 extern int mjolnir_mglo_validate(const unsigned char *data, size_t len);
+extern int mjolnir_mglo_to_cu5(const unsigned char *data, size_t len, unsigned char *out, size_t out_cap, size_t *out_len);
 
 // Install `length` bytes of variant as `mjolnir.mglo` in the loader's
 // directory and ask the simulation to read it at the next round reset; 1 on
@@ -1511,12 +1615,27 @@ static int install_variant_bytes(const unsigned char *data, size_t length) {
     ensure_init();
     uint8_t *sim = (uint8_t *)GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (!sim) return 0;
-    if (mjolnir_mglo_validate(data, length) != 0) {
+    uint32_t stamp = 0;
+    const sim_profile_t *sp = sim_profile(sim, &stamp);
+    if (!sp) {
+        Log("megalo: unsupported simulation timestamp %08x; refusing to touch RVA_MGLO_NAME/PATHS", stamp);
+        return 0;
+    }
+    static unsigned char cu5_buf[0x5000];
+    if (sp->mglo_cu5) {
+        size_t cu5_len = 0;
+        if (mjolnir_mglo_to_cu5(data, length, cu5_buf, sizeof cu5_buf, &cu5_len) != 0) {
+            Log("megalo: the variant failed validation/CU5 transcode; refusing to stage it (the default variant runs)");
+            return 0;
+        }
+        data = cu5_buf;
+        length = cu5_len;
+    } else if (mjolnir_mglo_validate(data, length) != 0) {
         Log("megalo: the variant failed validation; refusing to stage it (the default variant runs)");
         return 0;
     }
     char dir[MAX_PATH], target[MAX_PATH];
-    if (!mglo_dir(sim, dir, sizeof dir)) {
+    if (!mglo_dir(sim, sp, dir, sizeof dir)) {
         Log("megalo: no variant directory (LOCALAPPDATA unset); the default variant runs");
         return 0;
     }
@@ -1532,12 +1651,13 @@ static int install_variant_bytes(const unsigned char *data, size_t length) {
         return 0;
     }
     static const char name[] = MGLO_NAME;
-    char *buffer = (char *)(sim + RVA_MGLO_NAME);
+    char *buffer = (char *)(sim + sp->rva_mglo_name);
     DWORD old;
     if (!VirtualProtect(buffer, sizeof(name), PAGE_READWRITE, &old)) return 0;
     memcpy(buffer, name, sizeof(name));
     VirtualProtect(buffer, sizeof(name), old, &old);
-    Log("megalo: %s installed; the next round reset loads it", target);
+    Log("megalo: %s installed (%zu B%s); the next round reset loads it", target, length,
+        sp->mglo_cu5 ? ", CU5 transcoded" : "");
     return 1;
 }
 
@@ -1603,26 +1723,26 @@ __declspec(dllexport) int mjolnir_megalo_off(void *L) {
 // "off" only clears the flag, so a travel back to the menu (where restoring
 // code under a running Megalo game froze clients, 2026-10-02) changes no
 // code. Each machine refuses a build whose bytes differ.
-#define RVA_ARMOR_CALL 0x182f09u
-#define RVA_ARMOR_PICK 0x2f2730u
-// The aligned qword holding the call: `f8 | e8 22 f8 16 00 | 8b d8` (the last
-// byte of `mov r15, r8`, `call 0x2f2730`, `mov ebx, eax`).
-#define RVA_ARMOR_QWORD 0x182f08u
-#define ARMOR_QWORD_SHIPPED 0xd88b0016f822e8f8ull
+// CU4: RVA 0x2f2730 takes (appearance, definition) and returns uint32 string_id,
+// with pair count at appearance+0x19.
+// CU5: RVA 0x31d380 takes (appearance, definition, out_found*) and returns a
+// const uint8_t* entry (+0 string_id, +4 bit 0 invalid), pair count at +0x2d.
+typedef uint32_t(__fastcall *armor_pick_cu4_fn)(const uint8_t *appearance, uint32_t definition);
+typedef const uint8_t *(__fastcall *armor_pick_cu5_fn)(const uint8_t *appearance, uint32_t definition,
+                                                        uint8_t *out_found);
 
-typedef uint32_t(__fastcall *armor_pick_fn)(const uint8_t *appearance, uint32_t definition);
-
-static armor_pick_fn g_armor_pick;
+static void *g_armor_pick;
 static volatile LONG g_armor_force;
 // 0 not tried, 1 installed, 2 refused (this process gives up on the hook).
 static volatile LONG g_armor_state;
 static volatile LONG g_armor_logged;
 
-static uint32_t __fastcall team_armor_pick(const uint8_t *appearance, uint32_t definition) {
+static uint32_t __fastcall team_armor_pick_cu4(const uint8_t *appearance, uint32_t definition) {
+    armor_pick_cu4_fn orig = (armor_pick_cu4_fn)g_armor_pick;
     if (g_armor_force) {
         uint8_t made_up[0x20] = {0};
         made_up[0x19] = 1;
-        uint32_t forced = g_armor_pick(made_up, definition);
+        uint32_t forced = orig(made_up, definition);
         if (forced + 1u > 1u) {
             if (InterlockedCompareExchange(&g_armor_logged, 1, 0) == 0)
                 Log("team armour: the simulation picked a Spartan's armour; forced variant string id 0x%x "
@@ -1631,11 +1751,34 @@ static uint32_t __fastcall team_armor_pick(const uint8_t *appearance, uint32_t d
             return forced;
         }
     }
-    return g_armor_pick(appearance, definition);
+    return orig(appearance, definition);
+}
+
+static const uint8_t *__fastcall team_armor_pick_cu5(const uint8_t *appearance, uint32_t definition,
+                                                     uint8_t *out_found) {
+    armor_pick_cu5_fn orig = (armor_pick_cu5_fn)g_armor_pick;
+    if (g_armor_force) {
+        uint8_t made_up[0x30] = {0};
+        made_up[0x2d] = 1;
+        uint8_t dummy_found = 0;
+        const uint8_t *forced = orig(made_up, definition, &dummy_found);
+        if (forced && !(forced[4] & 1)) {
+            uint32_t sid = *(const uint32_t *)forced;
+            if (sid + 1u > 1u) {
+                if (out_found) *out_found = dummy_found;
+                if (InterlockedCompareExchange(&g_armor_logged, 1, 0) == 0)
+                    Log("team armour: the simulation picked a Spartan's armour; forced variant string id 0x%x "
+                        "(og_001) for definition 0x%x",
+                        sid, definition);
+                return forced;
+            }
+        }
+    }
+    return orig(appearance, definition, out_found);
 }
 
 // A 12-byte `mov rax, imm64; jmp rax` within 1.75 GB below `near`. RAX is not
-// an input of 0x2f2730, and a jump keeps the caller's stack as the call left
+// an input of armor_pick, and a jump keeps the caller's stack as the call left
 // it. Never freed: the hook stays for the life of the process.
 static uint8_t *armor_stub(uint8_t *near_at, void *target) {
     SYSTEM_INFO si;
@@ -1669,32 +1812,41 @@ static int team_armor_install(void) {
         Log("team armour: the simulation DLL is not loaded");
         return 0;
     }
-    volatile LONG64 *word = (volatile LONG64 *)(sim + RVA_ARMOR_QWORD);
-    const LONG64 shipped = (LONG64)ARMOR_QWORD_SHIPPED;
-    LONG64 now = *word;
-    if (((uintptr_t)word & 7) != 0 || now != shipped) {
-        Log("team armour: refused, sim +%x holds %016llx, not CU4's call of 0x%x; players keep their own armour "
-            "and the Lua swaps it",
-            RVA_ARMOR_QWORD, (unsigned long long)now, RVA_ARMOR_PICK);
+    uint32_t stamp = 0;
+    const sim_profile_t *sp = sim_profile(sim, &stamp);
+    if (!sp) {
+        Log("team armour: refused, unsupported simulation timestamp %08x", stamp);
         g_armor_state = 2;
         return 0;
     }
-    uint8_t *site = sim + RVA_ARMOR_CALL;
-    uint8_t *stub = armor_stub(site, (void *)team_armor_pick);
+    volatile LONG64 *word = (volatile LONG64 *)(sim + sp->rva_armor_qword);
+    const LONG64 shipped = (LONG64)sp->armor_qword_shipped;
+    LONG64 now = *word;
+    if (((uintptr_t)word & 7) != 0 || now != shipped) {
+        Log("team armour: refused, sim +%x holds %016llx, not %s's call of 0x%x; players keep their own armour "
+            "and the Lua swaps it",
+            sp->rva_armor_qword, (unsigned long long)now, sp->name, sp->rva_armor_pick);
+        g_armor_state = 2;
+        return 0;
+    }
+    uint8_t *site = sim + sp->rva_armor_call;
+    void *target = sp->armor_returns_ptr ? (void *)team_armor_pick_cu5 : (void *)team_armor_pick_cu4;
+    uint8_t *stub = armor_stub(site, target);
     int64_t delta = stub ? (int64_t)(stub - (site + 5)) : 0;
     if (!stub || delta > INT32_MAX || delta < INT32_MIN) {
         Log("team armour: refused, no memory for the stub within reach of the simulation");
         g_armor_state = 2;
         return 0;
     }
-    g_armor_pick = (armor_pick_fn)(sim + RVA_ARMOR_PICK);
-    // Byte 0 and bytes 6-7 stay; bytes 2-5 become the stub's rel32. One
-    // locked 8-byte write, so the simulation thread never runs half a call.
-    const LONG64 patched = (LONG64)(((uint64_t)shipped & 0xffff00000000ffffull) |
-                                    ((uint64_t)(uint32_t)(int32_t)delta << 16));
+    g_armor_pick = (void *)(sim + sp->rva_armor_pick);
+    // Keep surrounding opcode/instruction bytes; replace only the 4-byte rel32
+    // inside the aligned 8-byte window via one locked 8-byte write.
+    const uint64_t rel32_mask = 0xffffffffull << sp->armor_rel32_shift;
+    const LONG64 patched = (LONG64)(((uint64_t)shipped & ~rel32_mask) |
+                                    (((uint64_t)(uint32_t)(int32_t)delta) << sp->armor_rel32_shift));
     DWORD old;
     if (!VirtualProtect((void *)word, 8, PAGE_EXECUTE_READWRITE, &old)) {
-        Log("team armour: refused, VirtualProtect failed at sim +%x", RVA_ARMOR_QWORD);
+        Log("team armour: refused, VirtualProtect failed at sim +%x", sp->rva_armor_qword);
         g_armor_state = 2;
         return 0;
     }
@@ -1702,13 +1854,14 @@ static int team_armor_install(void) {
     VirtualProtect((void *)word, 8, old, &old);
     FlushInstructionCache(GetCurrentProcess(), (void *)word, 8);
     if (was != shipped) {
-        Log("team armour: refused, sim +%x changed under the install (%016llx)", RVA_ARMOR_QWORD,
+        Log("team armour: refused, sim +%x changed under the install (%016llx)", sp->rva_armor_qword,
             (unsigned long long)was);
         g_armor_state = 2;
         return 0;
     }
     g_armor_state = 1;
-    Log("team armour: hook installed, sim +%x -> stub %p -> team_armor_pick", RVA_ARMOR_CALL, (void *)stub);
+    Log("team armour: hook installed (%s), sim +%x -> stub %p -> team_armor_pick", sp->name, sp->rva_armor_call,
+        (void *)stub);
     return 1;
 }
 

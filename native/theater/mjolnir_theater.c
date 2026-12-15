@@ -58,6 +58,211 @@ static volatile LONG g_upload_busy = 0;
 static INIT_ONCE g_lock_once = INIT_ONCE_STATIC_INIT;
 static CRITICAL_SECTION g_lock;
 static CRITICAL_SECTION g_file_lock;
+typedef struct {
+    const char *label;
+    uint32_t timestamp;
+    uint32_t queue_push_cat4;
+    uint32_t director_set_cam_mode;
+    uint32_t saved_film_dir_vtable;
+    uint32_t saved_film_dir_update;
+    uint32_t sim_init_new_map_slot;
+    uint32_t saved_film_live_rec;
+    uint32_t sim_dispose_old_map_slot;
+    uint32_t sim_dispose_old_map;
+    uint32_t game_engine_g_tick;
+    uint32_t film_open_state;
+    uint32_t film_length_ticks;
+    uint32_t playback_speed;
+    uint32_t playback_paused;
+    uint32_t playback_seeking;
+    uint32_t playback_end_tick;
+    uint32_t disable_version_check;
+    uint32_t mglo_name;
+    uint32_t g_blam_engine_shell;
+    uint32_t launch_map_fn;
+    uint32_t quit_mode_check_jne;
+    uint32_t game_launch_saved_film;
+    uint32_t world_set_out_of_sync;
+    uint32_t saved_film_close;
+    uint32_t saved_film_set_speed;
+    uint32_t saved_film_skip_keyframe;
+    uint32_t saved_film_seek_tick;
+    uint32_t saved_film_desc_valid;
+    uint32_t g_simulation_world;
+    uint32_t physical_alloc;
+    uint32_t physical_free;
+    uint32_t film_buf_alloc_call;
+    uint32_t film_buf_free_call;
+    uint32_t film_alloc_vt_alloc;
+    uint32_t film_alloc_vt_free;
+    uint32_t film_alloc_orig_alloc;
+    uint32_t film_alloc_orig_free;
+    uint8_t  expect_alloc_call[5];
+    uint8_t  expect_free_call[5];
+    uint32_t game_options_film_mode_off;
+    uint32_t game_options_record_film_off;
+    uint32_t dir_user_off;
+    uint32_t dir_cam_mode_off;
+    uint32_t film_engine_index_off;
+    uint8_t  launch_map_cu5_prologue;
+} theater_sim_profile_t;
+
+static const theater_sim_profile_t THEATER_PROFILES[] = {
+    {
+        "CU4 Steam",
+        BLAM_CU4_DLL_TIMESTAMP_STEAM,
+        BLAM_CU4_DLL_QUEUE_PUSH_CAT4,
+        BLAM_CU4_DLL_DIRECTOR_SET_CAM_MODE,
+        BLAM_CU4_DLL_SAVED_FILM_DIR_VTABLE,
+        BLAM_CU4_DLL_SAVED_FILM_DIR_UPDATE,
+        BLAM_CU4_DLL_SIM_INIT_NEW_MAP_SLOT,
+        BLAM_CU4_DLL_SAVED_FILM_LIVE_REC,
+        BLAM_CU4_DLL_SIM_DISPOSE_OLD_MAP_SLOT,
+        BLAM_CU4_DLL_SIM_DISPOSE_OLD_MAP,
+        MJOLNIR_THEATER_DLL_GAME_ENGINE_G_TICK,
+        MJOLNIR_THEATER_DLL_FILM_OPEN_STATE,
+        MJOLNIR_THEATER_DLL_FILM_LENGTH_TICKS,
+        MJOLNIR_THEATER_DLL_PLAYBACK_SPEED,
+        MJOLNIR_THEATER_DLL_PLAYBACK_PAUSED,
+        MJOLNIR_THEATER_DLL_PLAYBACK_SEEKING,
+        MJOLNIR_THEATER_DLL_PLAYBACK_END_TICK,
+        MJOLNIR_THEATER_DLL_DISABLE_VERSION_CHECK,
+        MJOLNIR_THEATER_DLL_MGLO_NAME,
+        MJOLNIR_THEATER_DLL_G_BLAM_ENGINE_SHELL,
+        MJOLNIR_THEATER_DLL_LAUNCH_MAP_FN,
+        MJOLNIR_THEATER_DLL_QUIT_MODE_CHECK_JNE,
+        MJOLNIR_THEATER_DLL_GAME_LAUNCH_SAVED_FILM,
+        MJOLNIR_THEATER_DLL_WORLD_SET_OUT_OF_SYNC,
+        MJOLNIR_THEATER_DLL_SAVED_FILM_CLOSE,
+        MJOLNIR_THEATER_DLL_SAVED_FILM_SET_SPEED,
+        MJOLNIR_THEATER_DLL_SAVED_FILM_SKIP_KEYFRAME,
+        MJOLNIR_THEATER_DLL_SAVED_FILM_SEEK_TICK,
+        MJOLNIR_THEATER_DLL_SAVED_FILM_DESC_VALID,
+        MJOLNIR_THEATER_DLL_G_SIMULATION_WORLD,
+        MJOLNIR_THEATER_DLL_PHYSICAL_ALLOC,
+        MJOLNIR_THEATER_DLL_PHYSICAL_FREE,
+        MJOLNIR_THEATER_DLL_FILM_BUF_ALLOC_CALL,
+        MJOLNIR_THEATER_DLL_FILM_BUF_FREE_CALL,
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_VT_ALLOC,
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_VT_FREE,
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_ORIG_ALLOC,
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_ORIG_FREE,
+        { 0xE8, 0x21, 0xF9, 0xE2, 0xFF },
+        { 0xE8, 0xDE, 0xF2, 0xE2, 0xFF },
+        BLAM_CU4_GAME_OPTIONS_FILM_MODE_OFF,
+        BLAM_CU4_GAME_OPTIONS_RECORD_FILM_OFF,
+        0x180u,
+        0x190u,
+        0x1ec8u,
+        0u,
+    },
+    {
+        "CU4 Game Pass",
+        BLAM_CU4_DLL_TIMESTAMP_GAMEPASS,
+        BLAM_CU4_DLL_QUEUE_PUSH_CAT4,
+        BLAM_CU4_DLL_DIRECTOR_SET_CAM_MODE,
+        BLAM_CU4_DLL_SAVED_FILM_DIR_VTABLE,
+        BLAM_CU4_DLL_SAVED_FILM_DIR_UPDATE,
+        BLAM_CU4_DLL_SIM_INIT_NEW_MAP_SLOT,
+        BLAM_CU4_DLL_SAVED_FILM_LIVE_REC,
+        BLAM_CU4_DLL_SIM_DISPOSE_OLD_MAP_SLOT,
+        BLAM_CU4_DLL_SIM_DISPOSE_OLD_MAP,
+        MJOLNIR_THEATER_DLL_GAME_ENGINE_G_TICK,
+        MJOLNIR_THEATER_DLL_FILM_OPEN_STATE,
+        MJOLNIR_THEATER_DLL_FILM_LENGTH_TICKS,
+        MJOLNIR_THEATER_DLL_PLAYBACK_SPEED,
+        MJOLNIR_THEATER_DLL_PLAYBACK_PAUSED,
+        MJOLNIR_THEATER_DLL_PLAYBACK_SEEKING,
+        MJOLNIR_THEATER_DLL_PLAYBACK_END_TICK,
+        MJOLNIR_THEATER_DLL_DISABLE_VERSION_CHECK,
+        MJOLNIR_THEATER_DLL_MGLO_NAME,
+        MJOLNIR_THEATER_DLL_G_BLAM_ENGINE_SHELL,
+        MJOLNIR_THEATER_DLL_LAUNCH_MAP_FN,
+        MJOLNIR_THEATER_DLL_QUIT_MODE_CHECK_JNE,
+        MJOLNIR_THEATER_DLL_GAME_LAUNCH_SAVED_FILM,
+        MJOLNIR_THEATER_DLL_WORLD_SET_OUT_OF_SYNC,
+        MJOLNIR_THEATER_DLL_SAVED_FILM_CLOSE,
+        MJOLNIR_THEATER_DLL_SAVED_FILM_SET_SPEED,
+        MJOLNIR_THEATER_DLL_SAVED_FILM_SKIP_KEYFRAME,
+        MJOLNIR_THEATER_DLL_SAVED_FILM_SEEK_TICK,
+        MJOLNIR_THEATER_DLL_SAVED_FILM_DESC_VALID,
+        MJOLNIR_THEATER_DLL_G_SIMULATION_WORLD,
+        MJOLNIR_THEATER_DLL_PHYSICAL_ALLOC,
+        MJOLNIR_THEATER_DLL_PHYSICAL_FREE,
+        MJOLNIR_THEATER_DLL_FILM_BUF_ALLOC_CALL,
+        MJOLNIR_THEATER_DLL_FILM_BUF_FREE_CALL,
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_VT_ALLOC,
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_VT_FREE,
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_ORIG_ALLOC,
+        MJOLNIR_THEATER_DLL_FILM_ALLOC_ORIG_FREE,
+        { 0xE8, 0x21, 0xF9, 0xE2, 0xFF },
+        { 0xE8, 0xDE, 0xF2, 0xE2, 0xFF },
+        BLAM_CU4_GAME_OPTIONS_FILM_MODE_OFF,
+        BLAM_CU4_GAME_OPTIONS_RECORD_FILM_OFF,
+        0x180u,
+        0x190u,
+        0x1ec8u,
+        0u,
+    },
+    {
+        "CU5 Steam",
+        0x6b0f0a65u,
+        0x0000e540u,
+        0x00273350u,
+        0x00895a50u,
+        0x0039f270u,
+        0x00839b38u,
+        0x004cdbf0u,
+        0x00839b40u,
+        0x004d04d0u,
+        0x0134e578u,
+        0x0134e788u,
+        0x0134eabcu,
+        0x0136e424u,
+        0x0136e428u,
+        0x0136e42au,
+        0x0136e440u,
+        0x0136e478u,
+        0x0136e4c0u,
+        0x02bd15b8u,
+        0x0000fc10u,
+        0u, /* CU5 quit mode sets exit flag unconditionally */
+        0x0020d2d0u,
+        0x004f6280u,
+        0x0021d950u,
+        0x0021dcb0u,
+        0x0021e000u,
+        0x0021e080u,
+        0x013118ecu,
+        0x02b9ef58u,
+        0x0004bf70u,
+        0x0004c020u,
+        0x0021c8a0u,
+        0x0021cf3du,
+        0x0083b458u,
+        0x0083b460u,
+        0x002d97e0u,
+        0x0021c840u,
+        { 0xE8, 0xCB, 0xF6, 0xE2, 0xFF },
+        { 0xE8, 0xDE, 0xF0, 0xE2, 0xFF },
+        0x1d6u,
+        0x1d7u,
+        0x18cu,
+        0x1a0u,
+        0x1708u,
+        1u,
+    },
+};
+
+static const theater_sim_profile_t *g_sim = NULL;
+
+static const theater_sim_profile_t *find_theater_profile(uint32_t ts) {
+    for (size_t i = 0; i < sizeof(THEATER_PROFILES) / sizeof(THEATER_PROFILES[0]); i++) {
+        if (THEATER_PROFILES[i].timestamp == ts) return &THEATER_PROFILES[i];
+    }
+    return NULL;
+}
+
 static uintptr_t g_sim_base = 0;
 static uint32_t g_sim_ts = 0;
 static unsigned g_tls_index = ~0u;
@@ -222,14 +427,14 @@ static void parse_bookmarks_sidecar(const char *film_path, MjolnirTheaterBookmar
 
 static void __fastcall theater_director_update_hook(void *dir, float dt) {
     const uint8_t *tls = tls_block();
-    int32_t user = dir ? *(const int32_t *)((const uint8_t *)dir + 0x180u) : 0;
+    int32_t user = (dir && g_sim) ? *(const int32_t *)((const uint8_t *)dir + g_sim->dir_user_off) : 0;
     int user_ok = (user >= 0 && user < 4);
     const uint8_t *pmap = tls ? *(const uint8_t *const *)(tls + 0x118u) : NULL;
     const uint8_t *players = tls ? *(const uint8_t *const *)(tls + 0x30u) : NULL;
-    if (tls) {
+    if (tls && g_sim) {
         const uint8_t *opts = *(const uint8_t *const *)(tls + BLAM_CU4_TLS_GAME_OPTIONS_OFFSET);
         if (opts) {
-            uint8_t fm = *(const uint8_t *)(opts + BLAM_CU4_GAME_OPTIONS_FILM_MODE_OFF);
+            uint8_t fm = *(const uint8_t *)(opts + g_sim->game_options_film_mode_off);
             InterlockedExchange(&g_live_film_mode, (LONG)fm);
         }
     }
@@ -245,35 +450,35 @@ static void __fastcall theater_director_update_hook(void *dir, float dt) {
     }
 
     LONG want = InterlockedExchange(&g_pending_camera_mode, -1);
-    if (want >= 0 && mjolnir_theater_is_valid_camera_mode((int32_t)want) && dir && g_sim_base) {
-        *(int32_t *)((uint8_t *)dir + 0x190u) = (int32_t)want;
-        director_set_cam_fn set_cam = (director_set_cam_fn)blam_cu4_ptr(g_sim_base, BLAM_CU4_DLL_DIRECTOR_SET_CAM_MODE);
+    if (want >= 0 && mjolnir_theater_is_valid_camera_mode((int32_t)want) && dir && g_sim_base && g_sim) {
+        *(int32_t *)((uint8_t *)dir + g_sim->dir_cam_mode_off) = (int32_t)want;
+        director_set_cam_fn set_cam = (director_set_cam_fn)blam_cu4_ptr(g_sim_base, g_sim->director_set_cam_mode);
         set_cam(dir, (int32_t)want, 0.25f, 1u);
     }
 
     LONG want_seek = InterlockedCompareExchange(&g_pending_seek_tick, -1, -1);
-    if (want_seek >= 0 && g_sim_base) {
-        int32_t cur_tick = *(const int32_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_GAME_ENGINE_G_TICK);
-        uint8_t is_seeking = *(const uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PLAYBACK_SEEKING);
+    if (want_seek >= 0 && g_sim_base && g_sim) {
+        int32_t cur_tick = *(const int32_t *)blam_cu4_ptr(g_sim_base, g_sim->game_engine_g_tick);
+        uint8_t is_seeking = *(const uint8_t *)blam_cu4_ptr(g_sim_base, g_sim->playback_seeking);
         if (!is_seeking) {
             if ((int32_t)want_seek <= cur_tick) {
                 InterlockedExchange(&g_pending_seek_tick, -1);
                 if (InterlockedExchange(&g_pending_seek_ff, 0) != 0) {
-                    saved_film_set_speed_fn set_sp = (saved_film_set_speed_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_SET_SPEED);
+                    saved_film_set_speed_fn set_sp = (saved_film_set_speed_fn)blam_cu4_ptr(g_sim_base, g_sim->saved_film_set_speed);
                     ensure_lock();
                     EnterCriticalSection(&g_lock);
                     float sp = g_resume_speed >= 0.25f ? g_resume_speed : 1.0f;
                     LeaveCriticalSection(&g_lock);
                     set_sp(mjolnir_theater_clamp_speed(sp));
                 }
-                saved_film_seek_tick_fn seek_fn = (saved_film_seek_tick_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_SEEK_TICK);
+                saved_film_seek_tick_fn seek_fn = (saved_film_seek_tick_fn)blam_cu4_ptr(g_sim_base, g_sim->saved_film_seek_tick);
                 if (!seek_fn((int32_t)want_seek)) {
-                    saved_film_skip_kf_fn skip_fn = (saved_film_skip_kf_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_SKIP_KEYFRAME);
+                    saved_film_skip_kf_fn skip_fn = (saved_film_skip_kf_fn)blam_cu4_ptr(g_sim_base, g_sim->saved_film_skip_keyframe);
                     skip_fn(2);
                 }
             } else {
                 InterlockedExchange(&g_pending_seek_ff, 1);
-                saved_film_set_speed_fn set_sp = (saved_film_set_speed_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_SET_SPEED);
+                saved_film_set_speed_fn set_sp = (saved_film_set_speed_fn)blam_cu4_ptr(g_sim_base, g_sim->saved_film_set_speed);
                 set_sp(3.0f);
             }
         }
@@ -303,7 +508,7 @@ static void __fastcall theater_set_out_of_sync_hook(uint8_t *world, uint8_t is_d
 }
 
 static void __fastcall theater_launch_map_hook(void *payload, const char *scenario) {
-    if (InterlockedExchange(&g_play_armed, 0) == 1 && g_sim_base) {
+    if (InterlockedExchange(&g_play_armed, 0) == 1 && g_sim_base && g_sim) {
         char film_path[MAX_PATH] = {0};
         uint32_t preroll = 180u;
         ensure_lock();
@@ -314,12 +519,12 @@ static void __fastcall theater_launch_map_hook(void *payload, const char *scenar
 
         if (film_path[0]) {
             /* Allow loading historical playtest .film files across minor build diffs. */
-            *(uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_DISABLE_VERSION_CHECK) = 1u;
+            *(uint8_t *)blam_cu4_ptr(g_sim_base, g_sim->disable_version_check) = 1u;
 
-            saved_film_close_fn close_fn = (saved_film_close_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_CLOSE);
+            saved_film_close_fn close_fn = (saved_film_close_fn)blam_cu4_ptr(g_sim_base, g_sim->saved_film_close);
             close_fn();
 
-            *(uint32_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_DESC_VALID) = 0u;
+            *(uint32_t *)blam_cu4_ptr(g_sim_base, g_sim->saved_film_desc_valid) = 0u;
 
             uint8_t desc[0x204];
             memset(desc, 0, sizeof(desc));
@@ -327,11 +532,11 @@ static void __fastcall theater_launch_map_hook(void *payload, const char *scenar
             snprintf((char *)(desc + 4), 256u, "%s", film_path);
 
             game_launch_saved_film_fn launch_fn =
-                (game_launch_saved_film_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_GAME_LAUNCH_SAVED_FILM);
+                (game_launch_saved_film_fn)blam_cu4_ptr(g_sim_base, g_sim->game_launch_saved_film);
             launch_fn(desc);
 
-            uint32_t desc_valid = *(const uint32_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_SAVED_FILM_DESC_VALID);
-            char *mglo_buf = (char *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_MGLO_NAME);
+            uint32_t desc_valid = *(const uint32_t *)blam_cu4_ptr(g_sim_base, g_sim->saved_film_desc_valid);
+            char *mglo_buf = (char *)blam_cu4_ptr(g_sim_base, g_sim->mglo_name);
             uint32_t engine_index = 0u;
             if (desc_valid == 1u) {
                 HANDLE hf = CreateFileA(film_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -339,7 +544,8 @@ static void __fastcall theater_launch_map_hook(void *payload, const char *scenar
                 if (hf != INVALID_HANDLE_VALUE) {
                     uint8_t eb[4] = {0};
                     DWORD br = 0;
-                    if (SetFilePointer(hf, 0x1ec8L, NULL, FILE_BEGIN) == 0x1ec8u &&
+                    LONG eng_off = (LONG)g_sim->film_engine_index_off;
+                    if (SetFilePointer(hf, eng_off, NULL, FILE_BEGIN) == (DWORD)eng_off &&
                         ReadFile(hf, eb, 4u, &br, NULL) && br == 4u) {
                         engine_index = mjolnir_theater_read_le32(eb);
                     }
@@ -389,16 +595,16 @@ static void __fastcall theater_launch_map_hook(void *payload, const char *scenar
 static void __fastcall theater_sim_init_new_map_hook(void) {
     uint8_t *tls = tls_block_mut();
     uint8_t gm = 0, fm = 0, rec = 0;
-    if (tls) {
+    if (tls && g_sim) {
         uint8_t *opts = *(uint8_t **)(tls + BLAM_CU4_TLS_GAME_OPTIONS_OFFSET);
         if (opts && (opts[0] != 0u || opts[1] != 0u)) {
             gm = opts[BLAM_CU4_GAME_OPTIONS_GAME_MODE_OFF];
-            fm = opts[BLAM_CU4_GAME_OPTIONS_FILM_MODE_OFF];
+            fm = opts[g_sim->game_options_film_mode_off];
             int want_auto = (int)InterlockedCompareExchange(&g_auto_record, 0, 0);
             if (mjolnir_theater_should_auto_record(want_auto, gm, fm)) {
-                opts[BLAM_CU4_GAME_OPTIONS_RECORD_FILM_OFF] = 1u;
+                opts[g_sim->game_options_record_film_off] = 1u;
             }
-            rec = opts[BLAM_CU4_GAME_OPTIONS_RECORD_FILM_OFF];
+            rec = opts[g_sim->game_options_record_film_off];
             InterlockedExchange(&g_live_film_mode, (LONG)fm);
             InterlockedExchange(&g_match_recording_active, rec != 0u ? 1 : 0);
         }
@@ -466,9 +672,10 @@ static void remove_rdata_slot_hook(
 }
 
 static void install_director_hook(void) {
+    if (!g_sim) return;
     install_rdata_slot_hook(
-        BLAM_CU4_DLL_SAVED_FILM_DIR_VTABLE + 8u,
-        BLAM_CU4_DLL_SAVED_FILM_DIR_UPDATE,
+        g_sim->saved_film_dir_vtable + 8u,
+        g_sim->saved_film_dir_update,
         (void *)(uintptr_t)theater_director_update_hook,
         &g_dir_slot,
         &g_orig_dir_update,
@@ -477,17 +684,18 @@ static void install_director_hook(void) {
 }
 
 static void install_recorder_hooks(void) {
+    if (!g_sim) return;
     install_rdata_slot_hook(
-        BLAM_CU4_DLL_SIM_INIT_NEW_MAP_SLOT,
-        BLAM_CU4_DLL_SAVED_FILM_LIVE_REC,
+        g_sim->sim_init_new_map_slot,
+        g_sim->saved_film_live_rec,
         (void *)(uintptr_t)theater_sim_init_new_map_hook,
         &g_sim_init_slot,
         &g_orig_sim_init,
         &g_sim_init_hooked
     );
     install_rdata_slot_hook(
-        BLAM_CU4_DLL_SIM_DISPOSE_OLD_MAP_SLOT,
-        BLAM_CU4_DLL_SIM_DISPOSE_OLD_MAP,
+        g_sim->sim_dispose_old_map_slot,
+        g_sim->sim_dispose_old_map,
         (void *)(uintptr_t)theater_sim_dispose_old_map_hook,
         &g_sim_dispose_slot,
         &g_orig_sim_dispose,
@@ -496,14 +704,14 @@ static void install_recorder_hooks(void) {
 }
 
 static void install_set_out_of_sync_hook(void) {
-    if (InterlockedCompareExchange(&g_out_of_sync_hooked, 0, 0) || !g_sim_base) return;
+    if (InterlockedCompareExchange(&g_out_of_sync_hooked, 0, 0) || !g_sim_base || !g_sim) return;
     static const uint8_t kExpected[14] = {
         0x48, 0x89, 0x5C, 0x24, 0x10,
         0x57,
         0x48, 0x83, 0xEC, 0x20,
         0x80, 0x79, 0x4C, 0x00
     };
-    uint8_t *fn = (uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_WORLD_SET_OUT_OF_SYNC);
+    uint8_t *fn = (uint8_t *)blam_cu4_ptr(g_sim_base, g_sim->world_set_out_of_sync);
     if (memcmp(fn, kExpected, sizeof(kExpected)) != 0) return;
 
     uint8_t *tramp = (uint8_t *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -534,38 +742,69 @@ static void install_set_out_of_sync_hook(void) {
 }
 
 static void install_launch_map_hook(void) {
-    if (InterlockedCompareExchange(&g_launch_map_hooked, 0, 0) || !g_sim_base) return;
-    static const uint8_t kExpected[15] = {
-        0x48, 0x89, 0x54, 0x24, 0x10,
-        0x48, 0x89, 0x4C, 0x24, 0x08,
-        0xB8, 0xA8, 0xFC, 0x00, 0x00
-    };
-    uint8_t *fn = (uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_LAUNCH_MAP_FN);
-    if (memcmp(fn, kExpected, sizeof(kExpected)) != 0) return;
-
+    if (InterlockedCompareExchange(&g_launch_map_hooked, 0, 0) || !g_sim_base || !g_sim) return;
+    uint8_t *fn = (uint8_t *)blam_cu4_ptr(g_sim_base, g_sim->launch_map_fn);
     uint8_t *tramp = (uint8_t *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!tramp) return;
-    memcpy(tramp, kExpected, sizeof(kExpected));
-    uint8_t *j = tramp + sizeof(kExpected);
-    j[0] = 0xFF;
-    j[1] = 0x25;
-    memset(j + 2, 0, 4);
-    *(uint8_t **)(j + 6) = fn + sizeof(kExpected);
+    size_t stolen = 0;
+    if (g_sim->launch_map_cu5_prologue) {
+        /* CU5 at 0xfc10:
+         *   mov [rsp+0x10], rdx      (5) 48 89 54 24 10
+         *   mov [rsp+0x08], rcx      (5) 48 89 4C 24 08
+         *   push rbp                 (1) 55
+         *   lea rbp, [rsp-0xfbb0]    (8) 48 8D AC 24 50 04 FF FF
+         * Total 19 bytes, no RIP-relative operands.
+         */
+        static const uint8_t kExpectedCu5[19] = {
+            0x48, 0x89, 0x54, 0x24, 0x10,
+            0x48, 0x89, 0x4C, 0x24, 0x08,
+            0x55,
+            0x48, 0x8D, 0xAC, 0x24, 0x50, 0x04, 0xFF, 0xFF
+        };
+        if (memcmp(fn, kExpectedCu5, sizeof(kExpectedCu5)) != 0) {
+            VirtualFree(tramp, 0, MEM_RELEASE);
+            return;
+        }
+        stolen = sizeof(kExpectedCu5);
+        memcpy(tramp, kExpectedCu5, stolen);
+        uint8_t *j = tramp + stolen;
+        j[0] = 0xFF;
+        j[1] = 0x25;
+        memset(j + 2, 0, 4);
+        *(uint8_t **)(j + 6) = fn + stolen;
+    } else {
+        static const uint8_t kExpected[15] = {
+            0x48, 0x89, 0x54, 0x24, 0x10,
+            0x48, 0x89, 0x4C, 0x24, 0x08,
+            0xB8, 0xA8, 0xFC, 0x00, 0x00
+        };
+        if (memcmp(fn, kExpected, sizeof(kExpected)) != 0) {
+            VirtualFree(tramp, 0, MEM_RELEASE);
+            return;
+        }
+        stolen = sizeof(kExpected);
+        memcpy(tramp, kExpected, stolen);
+        uint8_t *j = tramp + stolen;
+        j[0] = 0xFF;
+        j[1] = 0x25;
+        memset(j + 2, 0, 4);
+        *(uint8_t **)(j + 6) = fn + stolen;
+    }
 
     DWORD old = 0;
-    if (!VirtualProtect(fn, sizeof(kExpected), PAGE_EXECUTE_READWRITE, &old)) {
+    if (!VirtualProtect(fn, stolen, PAGE_EXECUTE_READWRITE, &old)) {
         VirtualFree(tramp, 0, MEM_RELEASE);
         return;
     }
-    uint8_t patch[15];
+    uint8_t patch[24];
     memset(patch, 0x90, sizeof(patch));
     patch[0] = 0xFF;
     patch[1] = 0x25;
     memset(patch + 2, 0, 4);
     *(void **)(patch + 6) = (void *)(uintptr_t)theater_launch_map_hook;
-    memcpy(fn, patch, sizeof(patch));
-    VirtualProtect(fn, sizeof(kExpected), old, &old);
-    FlushInstructionCache(GetCurrentProcess(), fn, sizeof(kExpected));
+    memcpy(fn, patch, stolen);
+    VirtualProtect(fn, stolen, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), fn, stolen);
 
     g_orig_launch_map = (launch_map_fn)(uintptr_t)tramp;
     InterlockedExchange(&g_launch_map_hooked, 1);
@@ -582,8 +821,8 @@ static void install_rdata_slot_hook(
 
 static void *__fastcall theater_pool1_alloc(void *self, size_t size) {
     (void)self;
-    if (!g_sim_base) return NULL;
-    physical_alloc_fn palloc = (physical_alloc_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PHYSICAL_ALLOC);
+    if (!g_sim_base || !g_sim) return NULL;
+    physical_alloc_fn palloc = (physical_alloc_fn)blam_cu4_ptr(g_sim_base, g_sim->physical_alloc);
     uint8_t *raw = (uint8_t *)palloc(1u, size + 0x10000u);
     if (!raw) return NULL;
     uintptr_t aligned = ((uintptr_t)raw + 0x10000u) & ~(uintptr_t)0xFFFFu;
@@ -595,10 +834,10 @@ static void *__fastcall theater_pool1_alloc(void *self, size_t size) {
 
 static void __fastcall theater_pool1_free(void *self, void *ptr) {
     (void)self;
-    if (!ptr || !g_sim_base) return;
+    if (!ptr || !g_sim_base || !g_sim) return;
     uint8_t *p = (uint8_t *)ptr;
     uint64_t delta = *(const uint64_t *)(p - 8u);
-    physical_free_fn pfree = (physical_free_fn)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PHYSICAL_FREE);
+    physical_free_fn pfree = (physical_free_fn)blam_cu4_ptr(g_sim_base, g_sim->physical_free);
     pfree(1u, p - delta);
 }
 
@@ -620,19 +859,19 @@ static uint8_t *alloc_near_sim(void) {
 }
 
 static void install_pool1_redirect(void) {
-    if (InterlockedCompareExchange(&g_pool_patch_ok, 0, 0) || !g_sim_base) return;
+    if (InterlockedCompareExchange(&g_pool_patch_ok, 0, 0) || !g_sim_base || !g_sim) return;
 
     install_rdata_slot_hook(
-        MJOLNIR_THEATER_DLL_FILM_ALLOC_VT_ALLOC,
-        MJOLNIR_THEATER_DLL_FILM_ALLOC_ORIG_ALLOC,
+        g_sim->film_alloc_vt_alloc,
+        g_sim->film_alloc_orig_alloc,
         (void *)(uintptr_t)theater_pool1_alloc,
         &g_film_alloc_slot,
         &g_orig_film_alloc,
         &g_film_alloc_hooked
     );
     install_rdata_slot_hook(
-        MJOLNIR_THEATER_DLL_FILM_ALLOC_VT_FREE,
-        MJOLNIR_THEATER_DLL_FILM_ALLOC_ORIG_FREE,
+        g_sim->film_alloc_vt_free,
+        g_sim->film_alloc_orig_free,
         (void *)(uintptr_t)theater_pool1_free,
         &g_film_free_slot,
         &g_orig_film_free,
@@ -644,11 +883,10 @@ static void install_pool1_redirect(void) {
         return;
     }
 
-    static const uint8_t kExpectAllocCall[5] = { 0xE8, 0x21, 0xF9, 0xE2, 0xFF };
-    static const uint8_t kExpectFreeCall[5]  = { 0xE8, 0xDE, 0xF2, 0xE2, 0xFF };
-    uint8_t *site_alloc = (uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_FILM_BUF_ALLOC_CALL);
-    uint8_t *site_free  = (uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_FILM_BUF_FREE_CALL);
-    if (memcmp(site_alloc, kExpectAllocCall, 5) != 0 || memcmp(site_free, kExpectFreeCall, 5) != 0) {
+    uint8_t *site_alloc = (uint8_t *)blam_cu4_ptr(g_sim_base, g_sim->film_buf_alloc_call);
+    uint8_t *site_free  = (uint8_t *)blam_cu4_ptr(g_sim_base, g_sim->film_buf_free_call);
+    if (memcmp(site_alloc, g_sim->expect_alloc_call, 5) != 0 ||
+        memcmp(site_free, g_sim->expect_free_call, 5) != 0) {
         return;
     }
 
@@ -671,14 +909,14 @@ static void install_pool1_redirect(void) {
     stub_alloc[5] = 0xFF;
     stub_alloc[6] = 0x25;
     memset(stub_alloc + 7, 0, 4);
-    *(uint64_t *)(stub_alloc + 11) = (uint64_t)(uintptr_t)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PHYSICAL_ALLOC);
+    *(uint64_t *)(stub_alloc + 11) = (uint64_t)(uintptr_t)blam_cu4_ptr(g_sim_base, g_sim->physical_alloc);
 
     stub_free[0] = 0xB9;
     *(uint32_t *)(stub_free + 1) = 1u;
     stub_free[5] = 0xFF;
     stub_free[6] = 0x25;
     memset(stub_free + 7, 0, 4);
-    *(uint64_t *)(stub_free + 11) = (uint64_t)(uintptr_t)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PHYSICAL_FREE);
+    *(uint64_t *)(stub_free + 11) = (uint64_t)(uintptr_t)blam_cu4_ptr(g_sim_base, g_sim->physical_free);
 
     FlushInstructionCache(GetCurrentProcess(), relay, 64u);
 
@@ -701,10 +939,10 @@ static void install_pool1_redirect(void) {
 }
 
 static void install_quit_safety_patch(void) {
-    if (!g_sim_base) return;
+    if (!g_sim_base || !g_sim || !g_sim->quit_mode_check_jne) return;
     static const uint8_t kShipped[6] = { 0x0F, 0x85, 0x0D, 0x05, 0x00, 0x00 };
     static const uint8_t kPatched[6] = { 0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00 };
-    uint8_t *site = (uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_QUIT_MODE_CHECK_JNE);
+    uint8_t *site = (uint8_t *)blam_cu4_ptr(g_sim_base, g_sim->quit_mode_check_jne);
     if (memcmp(site, kShipped, sizeof(kShipped)) != 0) return;
     DWORD old = 0;
     if (VirtualProtect(site, sizeof(kShipped), PAGE_EXECUTE_READWRITE, &old)) {
@@ -743,7 +981,8 @@ static int resolve_sim(void) {
     HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (!sim) return 0;
     uint32_t ts = read_pe_timestamp(sim);
-    if (ts != BLAM_CU4_DLL_TIMESTAMP_STEAM && ts != BLAM_CU4_DLL_TIMESTAMP_GAMEPASS) {
+    const theater_sim_profile_t *prof = find_theater_profile(ts);
+    if (!prof) {
         return 0;
     }
     const unsigned char *base = (const unsigned char *)sim;
@@ -756,6 +995,7 @@ static int resolve_sim(void) {
             g_tls_index = *(const unsigned *)(uintptr_t)tls_dir->AddressOfIndex;
         }
     }
+    g_sim = prof;
     g_sim_base = (uintptr_t)sim;
     g_sim_ts = ts;
     install_director_hook();
@@ -798,12 +1038,12 @@ static void load_settings(void) {
 }
 
 static int send_cat4_command(uint32_t subtype, const void *payload) {
-    if (!resolve_sim()) return 0;
-    void *const *shell_slot = (void *const *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_G_BLAM_ENGINE_SHELL);
+    if (!resolve_sim() || !g_sim) return 0;
+    void *const *shell_slot = (void *const *)blam_cu4_ptr(g_sim_base, g_sim->g_blam_engine_shell);
     void *shell = *shell_slot;
     if (!shell) return 0;
     void *embedded = (void *)((uintptr_t)shell + MJOLNIR_THEATER_SHELL_EMBEDDED_QUEUE_OFFSET);
-    queue_cat4_fn fn = (queue_cat4_fn)blam_cu4_ptr(g_sim_base, BLAM_CU4_DLL_QUEUE_PUSH_CAT4);
+    queue_cat4_fn fn = (queue_cat4_fn)blam_cu4_ptr(g_sim_base, g_sim->queue_push_cat4);
     fn(embedded, subtype, payload);
     return 1;
 }
@@ -811,17 +1051,17 @@ static int send_cat4_command(uint32_t subtype, const void *payload) {
 static void read_status_snapshot(MjolnirTheaterControlState *out_st, float *out_speed) {
     memset(out_st, 0, sizeof(*out_st));
     *out_speed = 1.0f;
-    if (!resolve_sim()) {
+    if (!resolve_sim() || !g_sim) {
         out_st->film_open_state = -1;
         out_st->playback_gate_tick = -1;
         return;
     }
-    out_st->current_tick = *(const int32_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_GAME_ENGINE_G_TICK);
-    out_st->film_open_state = *(const int32_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_FILM_OPEN_STATE);
-    *out_speed = *(const float *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PLAYBACK_SPEED);
-    out_st->paused_or_blocked = *(const uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PLAYBACK_PAUSED);
-    out_st->seeking = *(const uint8_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PLAYBACK_SEEKING);
-    out_st->playback_gate_tick = *(const int32_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_PLAYBACK_END_TICK);
+    out_st->current_tick = *(const int32_t *)blam_cu4_ptr(g_sim_base, g_sim->game_engine_g_tick);
+    out_st->film_open_state = *(const int32_t *)blam_cu4_ptr(g_sim_base, g_sim->film_open_state);
+    *out_speed = *(const float *)blam_cu4_ptr(g_sim_base, g_sim->playback_speed);
+    out_st->paused_or_blocked = *(const uint8_t *)blam_cu4_ptr(g_sim_base, g_sim->playback_paused);
+    out_st->seeking = *(const uint8_t *)blam_cu4_ptr(g_sim_base, g_sim->playback_seeking);
+    out_st->playback_gate_tick = *(const int32_t *)blam_cu4_ptr(g_sim_base, g_sim->playback_end_tick);
     out_st->game_options_valid = 1;
     out_st->mode = (out_st->film_open_state == 0) ? (uint8_t)MJOLNIR_FILM_LOCAL_PLAYBACK : (uint8_t)MJOLNIR_FILM_NONE;
     out_st->film_subsystem_active = (out_st->film_open_state == 0) ? 1u : 0u;
@@ -1104,8 +1344,8 @@ static void publish_status(void) {
     }
 
     int32_t total_ticks = 0;
-    if (st.film_open_state == 0 && g_sim_base) {
-        int32_t hdr_ticks = *(const int32_t *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_FILM_LENGTH_TICKS);
+    if (st.film_open_state == 0 && g_sim_base && g_sim) {
+        int32_t hdr_ticks = *(const int32_t *)blam_cu4_ptr(g_sim_base, g_sim->film_length_ticks);
         if (hdr_ticks > 0) total_ticks = hdr_ticks;
     }
 
@@ -1150,8 +1390,8 @@ static void publish_status(void) {
     LONG live_fm = g_live_film_mode;
     LONG live_cam = g_live_camera_mode;
     int32_t world_type = -1;
-    if (g_sim_base) {
-        const uint8_t *world = *(const uint8_t *const *)blam_cu4_ptr(g_sim_base, MJOLNIR_THEATER_DLL_G_SIMULATION_WORLD);
+    if (g_sim_base && g_sim) {
+        const uint8_t *world = *(const uint8_t *const *)blam_cu4_ptr(g_sim_base, g_sim->g_simulation_world);
         if (world) {
             world_type = *(const int32_t *)(world + 0x10u);
         }

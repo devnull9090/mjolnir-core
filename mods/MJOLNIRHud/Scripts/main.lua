@@ -1599,24 +1599,39 @@ local function heardLeaveWord(pc, text)
 end
 
 --- What a client's game says as it leaves a match on purpose: the pause
---- menu's SAVE AND EXIT ends in EndCampaign, and MJOLNIRLobby leaves with
---- LeaveGame (a kick, a modded host). The notice goes before the leave.
+--- menu's SAVE AND EXIT ends in EndGame (CU5) / EndCampaign (CU4), and
+--- MJOLNIRLobby leaves with LeaveGame (a kick, a modded host). The notice goes
+--- before the leave.
 local leaveHooked = false
 local function hookLeaving()
     if leaveHooked then return end
     leaveHooked = true
-    for _, fn in ipairs({ "EndCampaign", "LeaveGame" }) do
-        local ok = pcall(RegisterHook, "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:" .. fn, function()
-            if not Match or Match.host or Match.over then return end
-            local pc = playerController()
-            local kick = Match.kickedFor and now() - (Match.kickedAt or 0) <= Leave.NOTICE_SECONDS and Match.kickedFor
-            local notice = Leave.noticeText(kick)
-            if pc and pcall(function() pc:ServerExecRPC(notice) end) then
-                Log("leave: told the host this player is leaving (" .. fn .. ", " .. notice .. ")")
+    local function hookGroup(paths, label)
+        local any = false
+        for _, path in ipairs(paths) do
+            local fn = path:match(":([^:]+)$") or label
+            if pcall(RegisterHook, path, function()
+                if not Match or Match.host or Match.over then return end
+                local pc = playerController()
+                local kick = Match.kickedFor and now() - (Match.kickedAt or 0) <= Leave.NOTICE_SECONDS and Match.kickedFor
+                local notice = Leave.noticeText(kick)
+                if pc and pcall(function() pc:ServerExecRPC(notice) end) then
+                    Log("leave: told the host this player is leaving (" .. fn .. ", " .. notice .. ")")
+                end
+            end) then
+                any = true
             end
-        end)
-        if not ok then Log("leave: " .. fn .. " not hooked, so that leave reads as a lost connection on the host") end
+        end
+        if not any then Log("leave: " .. label .. " not hooked, so that leave reads as a lost connection on the host") end
     end
+    hookGroup({
+        "/Script/BlamEngine.BlamGameFlowSubsystem:EndGame",
+        "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:EndCampaign",
+    }, "EndGame")
+    hookGroup({
+        "/Script/BlamEngine.BlamGameFlowSubsystem:LeaveGame",
+        "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:LeaveGame",
+    }, "LeaveGame")
 end
 
 local function hookMatchLog()

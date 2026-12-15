@@ -3,22 +3,18 @@
 //! The game updates in place, so "what did this patch change" is only
 //! answerable while both builds exist somewhere — the previous one as a
 //! snapshot (`tools/game_snapshot.py materialize`), the current one as the
-//! install. Given the two `Paks` directories this walks every shipped tag,
-//! sorts each into added, removed, changed or identical by payload bytes, and
-//! for the changed ones decodes both payloads and reports the differences
-//! field by field.
-//!
-//! The field diff is best-effort narrative, not ground truth: block elements
-//! past the materialisation cap are compared only by count, and a tag whose
-//! payload no longer decodes is still reported as changed by its bytes. The
-//! byte comparison is the truth; the field list is what makes it readable.
+//! install. Given the two `Paks` directories this walks every shipped tag
+//! (skipping mod override containers unless `--include-overrides`), sorts each
+//! into added, removed, changed or identical by payload bytes, and for the
+//! changed ones decodes both payloads and reports the differences field by field.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use blam_tag::diff::{diff_maps, flatten, FieldDiff};
+use blam_tag::diff::{diff_maps, flatten_with_meta, FieldDiff};
 use clap::Args;
+use serde::Serialize;
 
 use crate::index;
 
@@ -51,6 +47,25 @@ pub struct TagDiffArgs {
     /// only, which keeps a scenario_structure_bsp from costing gigabytes.
     #[arg(long, default_value_t = 256)]
     elements: usize,
+    /// Total node budget per tag when building value trees.
+    #[arg(long, default_value_t = 500_000)]
+    max_nodes: usize,
+    /// Restrict comparison to a single group directory name, e.g. `weapon`.
+    #[arg(long)]
+    group: Option<String>,
+    /// Include mod override containers (`*_P`, `*mjolnir*`) alongside shipped containers.
+    #[arg(long)]
+    include_overrides: bool,
+}
+
+#[derive(Default, Serialize)]
+struct GroupCounts {
+    added: usize,
+    removed: usize,
+    changed: usize,
+    substantive: usize,
+    cook_noise: usize,
+    decode_errors: usize,
 }
 
 struct ChangedTag {
@@ -59,27 +74,36 @@ struct ChangedTag {
     size_a: u64,
     size_b: u64,
     first_diff: Option<usize>,
-    /// None when either payload failed to decode.
+    truncated: bool,
+    decode_error: Option<String>,
+    classification: &'static str,
     fields: Option<Vec<FieldDiff>>,
 }
 
 pub fn run(a: TagDiffArgs) -> Result<()> {
     let oodle: Vec<PathBuf> = a.oodle.clone().into_iter().collect();
-    let idx_a = index::build(&a.paks_a).context("older build")?;
-    let idx_b = index::build(&a.paks_b).context("newer build")?;
+    let idx_a = if a.include_overrides {
+        index::build(&a.paks_a).context("older build")?
+    } else {
+        index::build_shipped(&a.paks_a).context("older build")?
+    };
+    let idx_b = if a.include_overrides {
+        index::build(&a.paks_b).context("newer build")?
+    } else {
+        index::build_shipped(&a.paks_b).context("newer build")?
+    };
 
-    // Keyed case-insensitively: the CU4 re-cook changed the *casing* of whole
-    // cinematic directories (`Cinematics/A10/` became `Cinematics/a10/`), and
-    // an exact match reports every tag in a re-cased folder as removed plus
-    // added. Windows resolves these to the same asset; so does this diff.
+    let group_filter = a.group.as_deref();
     let by_path_a: BTreeMap<String, &index::TagEntry> = idx_a
         .tags
         .iter()
+        .filter(|t| group_filter.is_none_or(|g| t.group.eq_ignore_ascii_case(g)))
         .map(|t| (t.path.to_ascii_lowercase(), t))
         .collect();
     let by_path_b: BTreeMap<String, &index::TagEntry> = idx_b
         .tags
         .iter()
+        .filter(|t| group_filter.is_none_or(|g| t.group.eq_ignore_ascii_case(g)))
         .map(|t| (t.path.to_ascii_lowercase(), t))
         .collect();
 
@@ -93,6 +117,14 @@ pub fn run(a: TagDiffArgs) -> Result<()> {
         .filter(|(p, _)| !by_path_b.contains_key(*p))
         .map(|(_, e)| *e)
         .collect();
+
+    let mut by_group: BTreeMap<String, GroupCounts> = BTreeMap::new();
+    for e in &added {
+        by_group.entry(e.group.clone()).or_default().added += 1;
+    }
+    for e in &removed {
+        by_group.entry(e.group.clone()).or_default().removed += 1;
+    }
 
     let mut identical = 0usize;
     let mut unreadable = 0usize;
@@ -122,18 +154,41 @@ pub fn run(a: TagDiffArgs) -> Result<()> {
             .zip(buf_b.iter())
             .position(|(x, y)| x != y)
             .or(Some(buf_a.len().min(buf_b.len())));
-        let flat_a = flatten(&buf_a, ea.chunk.length as usize, a.elements);
-        let flat_b = flatten(&buf_b, eb.chunk.length as usize, a.elements);
-        let fields = match (flat_a, flat_b) {
-            (Some(fa), Some(fb)) => Some(diff_maps(&fa, &fb)),
-            _ => None,
+        let flat_a = flatten_with_meta(&buf_a, ea.chunk.length as usize, a.elements, a.max_nodes);
+        let flat_b = flatten_with_meta(&buf_b, eb.chunk.length as usize, a.elements, a.max_nodes);
+
+        let (fields, truncated, decode_error) = match (flat_a, flat_b) {
+            (Ok(fa), Ok(fb)) => (Some(diff_maps(&fa.map, &fb.map)), fa.truncated || fb.truncated, None),
+            (Err(ea_err), Err(eb_err)) => (None, false, Some(format!("a: {ea_err}; b: {eb_err}"))),
+            (Err(ea_err), Ok(_)) => (None, false, Some(format!("a: {ea_err}"))),
+            (Ok(_), Err(eb_err)) => (None, false, Some(format!("b: {eb_err}"))),
         };
+        let classification = if fields.as_ref().is_some_and(|f| f.is_empty()) && !truncated {
+            "cook_noise"
+        } else {
+            "substantive"
+        };
+
+        let gc = by_group.entry(ea.group.clone()).or_default();
+        gc.changed += 1;
+        if decode_error.is_some() {
+            gc.decode_errors += 1;
+        }
+        if classification == "cook_noise" {
+            gc.cook_noise += 1;
+        } else {
+            gc.substantive += 1;
+        }
+
         changed.push(ChangedTag {
             group: ea.group.clone(),
             path: ea.path.clone(),
             size_a: buf_a.len() as u64,
             size_b: buf_b.len() as u64,
             first_diff,
+            truncated,
+            decode_error,
+            classification,
             fields,
         });
     }
@@ -146,8 +201,8 @@ pub fn run(a: TagDiffArgs) -> Result<()> {
     }
     for c in &changed {
         println!(
-            "CHANGED  {:<24} {}  ({} -> {} bytes)",
-            c.group, c.path, c.size_a, c.size_b
+            "CHANGED  {:<24} {}  ({} -> {} bytes, {})",
+            c.group, c.path, c.size_a, c.size_b, c.classification
         );
         match &c.fields {
             Some(fields) => {
@@ -163,20 +218,28 @@ pub fn run(a: TagDiffArgs) -> Result<()> {
                     println!("    ... {} more field differences", fields.len() - a.show);
                 }
                 if fields.is_empty() {
-                    // Bytes moved but no materialised field did: the change is
-                    // past the element cap or in a section the view skips.
-                    println!("    (no difference within the first {} elements per block)", a.elements);
+                    println!(
+                        "    (no field difference; truncated={}, elements={})",
+                        c.truncated, a.elements
+                    );
                 }
             }
-            None => println!("    (payload differs but does not decode; byte-level only)"),
+            None => println!(
+                "    (decode error: {})",
+                c.decode_error.as_deref().unwrap_or("unknown")
+            ),
         }
     }
+    let substantive_count = changed.iter().filter(|c| c.classification == "substantive").count();
+    let cook_noise_count = changed.len() - substantive_count;
     println!(
-        "# {} tags: {} added, {} removed, {} changed, {} identical, {} unreadable",
+        "# {} tags: {} added, {} removed, {} changed ({} substantive, {} cook_noise), {} identical, {} unreadable",
         common.len() + added.len() + removed.len(),
         added.len(),
         removed.len(),
         changed.len(),
+        substantive_count,
+        cook_noise_count,
         identical,
         unreadable
     );
@@ -189,6 +252,9 @@ pub fn run(a: TagDiffArgs) -> Result<()> {
             "tags": common.len() + added.len() + removed.len(),
             "identical": identical,
             "unreadable": unreadable,
+            "substantive_changed": substantive_count,
+            "cook_noise_changed": cook_noise_count,
+            "by_group": by_group,
             "added": added.iter().map(|e| serde_json::json!({
                 "group": e.group, "path": e.path, "bytes": e.chunk.length,
             })).collect::<Vec<_>>(),
@@ -201,6 +267,9 @@ pub fn run(a: TagDiffArgs) -> Result<()> {
                 "bytes_before": c.size_a,
                 "bytes_after": c.size_b,
                 "first_diff_offset": c.first_diff,
+                "classification": c.classification,
+                "truncated": c.truncated,
+                "decode_error": c.decode_error,
                 "decoded": c.fields.is_some(),
                 "fields": c.fields.as_ref().map(|fields| fields.iter().map(|d| serde_json::json!({
                     "path": d.path, "before": d.before, "after": d.after,

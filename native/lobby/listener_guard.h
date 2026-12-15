@@ -18,18 +18,24 @@
 static const unsigned char LG_ADD[] = {0x48, 0x89, 0x54, 0x24, 0x10, 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41,
                                        0x55, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x70, 0x48, 0x8B, 0xD9, 0x4C, 0x8D};
 #define LG_ADD_STOLEN 15
-/* push rbx / sub rsp,20h / mov eax,[rcx+188h] / mov rbx,rdx: 15 bytes. */
+/* push rbx / sub rsp,20h / mov eax,[rcx+188h] / mov rbx,rdx: 15 bytes (CU5: +190h, +1BCh). */
 static const unsigned char LG_REMOVE[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x81, 0x88, 0x01, 0x00, 0x00,
                                           0x48, 0x8B, 0xDA, 0x4C, 0x8B, 0xC9, 0x3B, 0x81, 0xB4, 0x01, 0x00, 0x00};
+static const unsigned char LG_REMOVE_CU5[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x81, 0x90, 0x01, 0x00, 0x00,
+                                              0x48, 0x8B, 0xDA, 0x4C, 0x8B, 0xC9, 0x3B, 0x81, 0xBC, 0x01, 0x00, 0x00};
 #define LG_REMOVE_STOLEN 15
 /* push rbx,rbp,rsi,rdi,r12..r15 / sub rsp,88h: 20 bytes. */
 static const unsigned char LG_WALK[] = {0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
                                         0x57, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00, 0x41, 0x0F, 0xB6, 0xD8};
 #define LG_WALK_STOLEN 20
-/* push rbx,rbp,rsi,rdi,r12..r15 / sub rsp,78h: 17 bytes. */
+/* push rbx,rbp,rsi,rdi,r12..r15 / sub rsp,78h: 17 bytes (CU5: lea rdx, [rcx+198h]). */
 static const unsigned char LG_WALK5[] = {0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
                                          0x57, 0x48, 0x83, 0xEC, 0x78, 0x48, 0x8D, 0x91, 0x90, 0x01, 0x00, 0x00};
+static const unsigned char LG_WALK5_CU5[] = {0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
+                                             0x57, 0x48, 0x83, 0xEC, 0x78, 0x48, 0x8D, 0x91, 0x98, 0x01, 0x00, 0x00};
 #define LG_WALK5_STOLEN 17
+
+static volatile int lg_is_cu5;
 
 typedef void(__fastcall *lg_add_t)(unsigned long long tracker, unsigned long long element);
 typedef unsigned char(__fastcall *lg_remove_t)(unsigned long long tracker, unsigned long long element);
@@ -111,11 +117,13 @@ static int lg_take_out(uint64_t tracker, uint64_t element) {
     return removed;
 }
 
-/* The set's own count of listeners: its allocated slots (+0x188) less its
-   free ones (+0x1b4), the two fields the game's remove compares. */
+/* The set's own count of listeners: its allocated slots (+0x188; CU5 +0x190) less its
+   free ones (+0x1b4; CU5 +0x1bc), the two fields the game's remove compares. */
 static int lg_live_count(uint64_t tracker) {
+    unsigned alloc_off = lg_is_cu5 ? 0x190u : 0x188u;
+    unsigned free_off = lg_is_cu5 ? 0x1bcu : 0x1b4u;
     __try {
-        return *(volatile int *)(tracker + 0x188) - *(volatile int *)(tracker + 0x1b4);
+        return *(volatile int *)(tracker + alloc_off) - *(volatile int *)(tracker + free_off);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
@@ -250,6 +258,7 @@ static const char *hook_listener_guard(void) {
     /* Remove, then add, then the passes: a pass never meets an add the guard
        missed, except for listeners added before this, which it does not know
        and leaves to the game (the gap line says so). */
+    lg_is_cu5 = memcmp(remove, LG_REMOVE_CU5, sizeof LG_REMOVE_CU5) == 0;
     lg_remove_tramp = (lg_remove_t)inline_hook(remove, LG_REMOVE_STOLEN, (void *)lg_hook_remove);
     if (!lg_remove_tramp) return "remove could not be hooked";
     lg_add_tramp = (lg_add_t)inline_hook(add, LG_ADD_STOLEN, (void *)lg_hook_add);

@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 from datetime import date
@@ -84,6 +85,46 @@ def ingest(store: Path, source: Path, digest: str) -> bool:
     return True
 
 
+def sanitize_version(raw: str) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", raw.strip())
+    cleaned = cleaned.strip(". ")
+    if not cleaned:
+        sys.exit("error: --version produced an empty version string")
+    return cleaned
+
+
+def emit_diff(a: dict, b: dict, json_out: Path | None) -> None:
+    fa = {e["path"]: e for e in a["files"]}
+    fb = {e["path"]: e for e in b["files"]}
+
+    added = sorted(set(fb) - set(fa))
+    removed = sorted(set(fa) - set(fb))
+    changed = sorted(p for p in set(fa) & set(fb) if fa[p]["sha256"] != fb[p]["sha256"])
+
+    print(f"# {a['version']} -> {b['version']}")
+    for p in added:
+        print(f"ADDED    {p}  ({fb[p]['size']:,} bytes)")
+    for p in removed:
+        print(f"REMOVED  {p}")
+    for p in changed:
+        delta = fb[p]["size"] - fa[p]["size"]
+        print(f"CHANGED  {p}  ({fa[p]['size']:,} -> {fb[p]['size']:,}, {delta:+,})")
+    print(f"# {len(added)} added, {len(removed)} removed, {len(changed)} changed")
+    if json_out:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        report = {
+            "from": a["version"],
+            "to": b["version"],
+            "added": [fb[p] for p in added],
+            "removed": [fa[p] for p in removed],
+            "changed": [
+                {"path": p, "before": fa[p], "after": fb[p]} for p in changed
+            ],
+        }
+        json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(f"# wrote {json_out}", file=sys.stderr)
+
+
 def cmd_snapshot(args) -> int:
     store = store_root(args)
     root: Path = args.root
@@ -91,12 +132,19 @@ def cmd_snapshot(args) -> int:
         sys.exit(f"error: {root} does not look like an install root")
 
     version, engine = find_version(root)
+    if args.version:
+        version = sanitize_version(args.version)
     if not version:
-        sys.exit("error: could not recover the build version from the host executable")
+        sys.exit(
+            "error: could not recover the build version from the host executable "
+            "(pass --version <label> to override)"
+        )
     out = manifest_dir(store) / f"{version}.json"
     if out.is_file() and not args.force:
         sys.exit(f"error: snapshot {version} already exists ({out}); --force to retake")
     manifest_dir(store).mkdir(parents=True, exist_ok=True)
+
+    prev_manifest = load_manifest(store, args.diff_against) if args.diff_against else None
 
     entries, total, new_bytes, new_files = [], 0, 0, 0
     for path in iter_files(root, binaries_only=False):
@@ -135,6 +183,9 @@ def cmd_snapshot(args) -> int:
         lock["generator"] = "tools/build_lock.py"
         args.lock_out.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
         print(f"# wrote lock {args.lock_out}")
+
+    if prev_manifest is not None:
+        emit_diff(prev_manifest, manifest, args.diff_json)
     return 0
 
 
@@ -156,34 +207,7 @@ def cmd_diff(args) -> int:
     store = store_root(args)
     a = load_manifest(store, args.a)
     b = load_manifest(store, args.b)
-    fa = {e["path"]: e for e in a["files"]}
-    fb = {e["path"]: e for e in b["files"]}
-
-    added = sorted(set(fb) - set(fa))
-    removed = sorted(set(fa) - set(fb))
-    changed = sorted(p for p in set(fa) & set(fb) if fa[p]["sha256"] != fb[p]["sha256"])
-
-    print(f"# {a['version']} -> {b['version']}")
-    for p in added:
-        print(f"ADDED    {p}  ({fb[p]['size']:,} bytes)")
-    for p in removed:
-        print(f"REMOVED  {p}")
-    for p in changed:
-        delta = fb[p]["size"] - fa[p]["size"]
-        print(f"CHANGED  {p}  ({fa[p]['size']:,} -> {fb[p]['size']:,}, {delta:+,})")
-    print(f"# {len(added)} added, {len(removed)} removed, {len(changed)} changed")
-    if args.json:
-        report = {
-            "from": a["version"],
-            "to": b["version"],
-            "added": [fb[p] for p in added],
-            "removed": [fa[p] for p in removed],
-            "changed": [
-                {"path": p, "before": fa[p], "after": fb[p]} for p in changed
-            ],
-        }
-        args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        print(f"# wrote {args.json}", file=sys.stderr)
+    emit_diff(a, b, args.json)
     return 0
 
 
@@ -193,11 +217,13 @@ def cmd_materialize(args) -> int:
     dest: Path = args.dest
     only = args.only.replace("\\", "/").rstrip("/") if args.only else None
 
+    wanted_rels: set[str] = set()
     linked = copied = 0
     for entry in m["files"]:
         rel = entry["path"]
         if only and not rel.startswith(only + "/") and rel != only:
             continue
+        wanted_rels.add(rel)
         src = object_path(store, entry["sha256"])
         if not src.is_file():
             sys.exit(f"error: store is missing object for {rel} ({entry['sha256']})")
@@ -213,7 +239,27 @@ def cmd_materialize(args) -> int:
             copied += 1
     if linked + copied == 0:
         sys.exit(f"error: no files matched --only {args.only!r}")
-    print(f"# materialized {m['version']} -> {dest}: {linked} hardlinked, {copied} copied")
+
+    pruned = 0
+    if args.clean and dest.is_dir():
+        scope_root = dest / only if only else dest
+        if scope_root.is_dir():
+            for path in sorted(scope_root.rglob("*"), reverse=True):
+                if path.is_file():
+                    rel = path.relative_to(dest).as_posix()
+                    if rel not in wanted_rels:
+                        path.unlink()
+                        pruned += 1
+                elif path.is_dir():
+                    try:
+                        path.rmdir()
+                    except OSError:
+                        pass
+
+    msg = f"# materialized {m['version']} -> {dest}: {linked} hardlinked, {copied} copied"
+    if args.clean:
+        msg += f", {pruned} pruned"
+    print(msg)
     return 0
 
 
@@ -247,7 +293,10 @@ def main() -> int:
     s.add_argument("root", type=Path, help="install root (the folder containing Meteorite/)")
     s.add_argument("--force", action="store_true", help="retake an existing version")
     s.add_argument("--generated", help="date stamp; defaults to today")
+    s.add_argument("--version", help="explicit build version override if stamp changed format")
     s.add_argument("--lock-out", type=Path, help="also write a build_lock.py-format lock here")
+    s.add_argument("--diff-against", help="also diff against this older snapshot in the same pass")
+    s.add_argument("--diff-json", type=Path, help="write the --diff-against report as JSON here")
     s.set_defaults(fn=cmd_snapshot)
 
     s = sub.add_parser("list", help="list captured versions")
@@ -263,6 +312,7 @@ def main() -> int:
     s.add_argument("version", help="version (substring is enough if unambiguous)")
     s.add_argument("dest", type=Path, help="directory to build the tree under")
     s.add_argument("--only", help="restrict to one subtree, e.g. Meteorite/Content/Paks")
+    s.add_argument("--clean", action="store_true", help="remove stale files in dest not in the manifest")
     s.set_defaults(fn=cmd_materialize)
 
     s = sub.add_parser("verify", help="check a snapshot's objects are all present")

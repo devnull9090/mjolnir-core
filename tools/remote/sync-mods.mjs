@@ -13,15 +13,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { commands as pc2 } from "./remote.mjs";
+import { commands as pc2, useTarget } from "./remote.mjs";
 import { paths } from "../mcp/game/game.mjs";
 
 const args = process.argv.slice(2);
+const pcFlag = args.indexOf("--pc");
+if (pcFlag >= 0) useTarget(args.splice(pcFlag, 2)[1]);
+const maxFlag = args.indexOf("--max-mb");
+const maxMb = Number(maxFlag >= 0 ? args.splice(maxFlag, 2)[1] : 25);
 const names = args.filter((a) => !a.startsWith("--") && !/^\d+$/.test(a));
-const maxMb = Number(args[args.indexOf("--max-mb") + 1] || 25);
 const dry = args.includes("--dry");
 if (!names.length) {
-  console.error("usage: sync-mods.mjs <mod folder> [...] [--max-mb 25] [--dry]");
+  console.error("usage: sync-mods.mjs [--pc <name>] <mod folder> [...] [--max-mb 25] [--dry]");
   process.exit(2);
 }
 const SKIP = /(\.log|\.old-\d+|auto_state\.txt|request\.txt|response\.txt|status\.txt|agent-token\.txt|life_cycle\.txt|hitches\.old\.log)$/i;

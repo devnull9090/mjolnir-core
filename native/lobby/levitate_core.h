@@ -26,7 +26,8 @@
 #include <string.h>
 
 #define LEVITATE_ENTRIES 651                 /* map variant entries */
-#define LEVITATE_ENTRY(mv, i) ((mv) + 0x14fc + (size_t)(i) * 0x4c)
+#define LEVITATE_ENTRY_AT(mv, table_off, i) ((mv) + (table_off) + (size_t)(i) * 0x4c)
+#define LEVITATE_ENTRY(mv, i) LEVITATE_ENTRY_AT((mv), 0x14fcu, (i))
 #define LEVITATE_AT_REST 0x20u               /* placement flags: create at rest */
 #define LEVITATE_MAX_POINTS (128 + 256)      /* the scenario's weapon and equipment limits */
 /* How close an entry's position must be to its placement's, in world units.

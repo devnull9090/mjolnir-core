@@ -318,9 +318,109 @@ function UI.startupReady()
     return UI.startupComplete == true
 end
 
+--- True while CU5's GPU shader / PSO precompilation is still running on the
+--- main menu, plus the remaining count when readable.
+function UI.shadersCompiling()
+    local okSub, remaining = pcall(function()
+        local sub = FindFirstOf("MeteoriteInstallPSOProgressSubsystem")
+        if not UI.valid(sub) then return nil end
+        return tonumber(sub.PSOProgress)
+    end)
+    if okSub and remaining and remaining > 0 then
+        return true, remaining
+    end
+    local menu = UI.liveWidget("WBP_MainMenu_C", function(w) return w:IsVisible() end)
+    if UI.valid(menu) then
+        local okBusy, busy = pcall(function()
+            local out = {}
+            menu:ArePSOsOrInstallBusy(out)
+            return out.NewParam == true
+        end)
+        if okBusy and busy then
+            return true, nil
+        end
+    end
+    return false, 0
+end
+
+UI.GM_HELPERS = "/Game/UI/Frontend/GameModeMenus/BPFL_GameModeMenuHelpers.Default__BPFL_GameModeMenuHelpers_C"
+UI.GM_HELPERS_CLASS = "/Game/UI/Frontend/GameModeMenus/BPFL_GameModeMenuHelpers.BPFL_GameModeMenuHelpers_C"
+UI.CAMPAIGN_DA = "/Game/Blueprints/Campaign/DA_FirstPlayableCampaign.DA_FirstPlayableCampaign"
+
+--- Prepare CU5 GameModeSetup (BP_CampaignSetup) or CU4 CampaignSetup without
+--- pushing interactive UI screens. Stored on `UI` because main.lua is near
+--- Lua's 200-local limit.
+function UI.prepareCampaignLaunch(pc, helpers, table_, mapCode, slot)
+    local gm = StaticFindObject(UI.GM_HELPERS)
+    if not UI.valid(gm) and UI.ensureClass then
+        UI.ensureClass(UI.GM_HELPERS_CLASS)
+        gm = StaticFindObject(UI.GM_HELPERS)
+    end
+    local row = FName(mapCode)
+    if UI.valid(gm) and gm.SetCampaignMode ~= nil then
+        local gmOut = {}
+        local okMode = pcall(function() gm:SetCampaignMode(pc, CAMPAIGN_MODE, pc, gmOut) end)
+        local gmSetup = okMode and gmOut.CampaignSetup or nil
+        if UI.valid(gmSetup) then
+            local daOut = {}
+            pcall(function() gmSetup:GetCampaignDataAssetForMode(daOut) end)
+            local da = daOut.CampaignDataAsset
+            if not UI.valid(da) then da = StaticFindObject(UI.CAMPAIGN_DA) end
+            if not UI.valid(da) then return false, "no campaign data asset" end
+            local okFields, errFields = pcall(function()
+                gmSetup.CampaignDataAsset = da
+                gmSetup.Difficulty = DIFFICULTY_NORMAL
+                gmSetup.InsertionPoint = slot or 0
+                gmSetup.IsLASO = false
+                gmSetup.ScoringEnabled = false
+                gmSetup.ScenarioRow.ScenarioName = mapCode
+            end)
+            if not okFields then
+                return false, "could not prepare campaign setup: " .. tostring(errFields)
+            end
+            pcall(function()
+                helpers:SetClientLobbyMission(table_, row, pc)
+                helpers:SetClientLobbyDifficulty(DIFFICULTY_NORMAL, pc)
+            end)
+            local clOut = {}
+            local okCL = pcall(function() gmSetup:CanLoadLevel(clOut) end)
+            if okCL and clOut.CanLoad == false then
+                return false, "engine refused to load " .. tostring(mapCode)
+            end
+            return true, { cu5 = true, gm = gm, setup = gmSetup, pc = pc }
+        end
+    end
+
+    helpers:SetCampaignMode(pc, CAMPAIGN_MODE, pc)
+    local out = {}
+    helpers:GetCampaignSetup(pc, pc, out)
+    local setup = out.CampaignSetup
+    if not UI.valid(setup) then return false, "no campaign setup" end
+    helpers:SelectedMission(pc, setup, table_, row, pc, {})
+    helpers:SelectedDifficulty(pc, setup, DIFFICULTY_NORMAL, pc)
+    helpers:SelectedInsertionPoint(pc, setup, slot or 0, pc)
+    helpers:SetClientLobbyMission(table_, row, pc)
+    helpers:SetClientLobbyDifficulty(DIFFICULTY_NORMAL, pc)
+    return true, { cu5 = false, helpers = helpers, setup = setup, pc = pc }
+end
+
+function UI.beginCampaignCountdown(launch)
+    if launch.cu5 then
+        launch.gm:StartCountdown(launch.pc, launch.pc)
+    else
+        launch.helpers:StartCountdown(launch.setup, launch.pc)
+    end
+end
+
 local function startGame(map, mode)
     if not UI.startupReady() then
         return false, "finish the title-screen sign-in and wait for the main menu before hosting"
+    end
+    local compiling, rem = UI.shadersCompiling()
+    if compiling then
+        return false, "shaders are still compiling on the main menu"
+            .. (rem and (" (" .. tostring(rem) .. " remaining)") or "")
+            .. " — wait for Loading Shaders to finish before starting a match"
     end
     local pc = UI.playerController()
     local helpers = StaticFindObject(HELPERS)
@@ -356,17 +456,8 @@ local function startGame(map, mode)
     -- records go in now (maplive.lua); a cooked map's are already there.
     local registered, why = MapLive.register(map.code)
     if not registered then return false, map.code .. " is not registered: " .. tostring(why) end
-    local row = FName(map.code)
-    helpers:SetCampaignMode(pc, CAMPAIGN_MODE, pc)
-    local out = {}
-    helpers:GetCampaignSetup(pc, pc, out)
-    local setup = out.CampaignSetup
-    if not UI.valid(setup) then return false, "no campaign setup" end
-    helpers:SelectedMission(pc, setup, table_, row, pc, {})
-    helpers:SelectedDifficulty(pc, setup, DIFFICULTY_NORMAL, pc)
-    helpers:SelectedInsertionPoint(pc, setup, mode.slot or 0, pc)
-    helpers:SetClientLobbyMission(table_, row, pc)
-    helpers:SetClientLobbyDifficulty(DIFFICULTY_NORMAL, pc)
+    local launchOk, launch = UI.prepareCampaignLaunch(pc, helpers, table_, map.code, mode.slot or 0)
+    if not launchOk then return false, launch end
 
     -- The mode, for MJOLNIRLevelLoader to stage when the map starts.
     local f = io.open(LOADER_DIR .. "\\pending_variant.txt", "w")
@@ -395,7 +486,7 @@ local function startGame(map, mode)
     -- Online through the start, even alone: the game can go public later.
     -- FORGE is never public, and stays as shipped.
     Games.hosting(not mode.forge)
-    helpers:StartCountdown(setup, pc)
+    UI.beginCampaignCountdown(launch)
     log(string.format("starting %s (%s): countdown", map.code, mode.id))
     Games.changed()
     return true
@@ -931,8 +1022,9 @@ function Live.missingReason(code, modeId, have)
 end
 
 --- Leave the fireteam from the lobby: the game's own leave, on the local
---- player's view model (the one that can). BlamCampaignFlowGameSubsystem's
---- LeaveGame only leaves a match. true when a leave was asked for.
+--- player's view model (the one that can). BlamGameFlowSubsystem /
+--- BlamCampaignFlowGameSubsystem LeaveGame only leaves a match. true when a
+--- leave was asked for.
 function Live.leaveFireteam()
     Games.leavePresence()
     -- This fireteam's teams go with it, and no team is asked of the next host.
@@ -2979,19 +3071,10 @@ Pick.theater.launchMap = function(code)
     end
     local registered, why = MapLive.register(up)
     if not registered then return false, up .. " is not registered: " .. tostring(why) end
-    local row = FName(up)
-    helpers:SetCampaignMode(pc, CAMPAIGN_MODE, pc)
-    local out = {}
-    helpers:GetCampaignSetup(pc, pc, out)
-    local setup = out.CampaignSetup
-    if not UI.valid(setup) then return false, "no campaign setup" end
-    helpers:SelectedMission(pc, setup, table_, row, pc, {})
-    helpers:SelectedDifficulty(pc, setup, DIFFICULTY_NORMAL, pc)
-    helpers:SelectedInsertionPoint(pc, setup, 0, pc)
-    helpers:SetClientLobbyMission(table_, row, pc)
-    helpers:SetClientLobbyDifficulty(DIFFICULTY_NORMAL, pc)
+    local launchOk, launch = UI.prepareCampaignLaunch(pc, helpers, table_, up, 0)
+    if not launchOk then return false, launch end
     Games.hosting(false)
-    helpers:StartCountdown(setup, pc)
+    UI.beginCampaignCountdown(launch)
     log(string.format("theater launching %s (solo countdown)", up))
     Games.changed()
     return true
@@ -3195,6 +3278,10 @@ end
 --- MULTIPLAYER from script (the console command, the injected fallback
 --- button): our lobby, or the campaign-menu screens without the UI container.
 local function openLobby()
+    if UI.shadersCompiling() then
+        log("MULTIPLAYER is locked while shaders are compiling")
+        return
+    end
     if not ourScreens() then
         log("MJOLNIR UI not installed (pakchunk984-MJOLNIRUI): the campaign-menu screens instead")
         rootScreen()
@@ -3320,19 +3407,26 @@ local function injectMainMenu()
     ExecuteInGameThreadWithDelay(60, function()
         UI.label(button, "MULTIPLAYER")
         pcall(function() button.widget:SetVisibility(0) end)
+        UI.syncMainMenuShaderLock(menu)
     end)
+    UI.syncMainMenuShaderLock(menu)
     log("MULTIPLAYER added to the main menu (injected: pakchunk985-MJOLNIRMENU is not installed)")
 end
 
 --- Insert THEATER on WBP_MainMenu right below MULTIPLAYER (both with and without
---- pakchunk985-MJOLNIRMENU), using MainButtonContainer.
+--- pakchunk985-MJOLNIRMENU), using MainButtonContainer. On CU5+, WBP_MainMenu
+--- ships its own TheaterButton; label ours "MJOLNIR THEATER" so the two are
+--- distinct while keeping the classic "THEATER" label on CU4.
 Pick.theater.injectMainMenu = function(menu)
     menu = menu or liveMainMenu()
     if not UI.valid(menu) then return end
     if not Pick.theater.availableFn() then return end
+    local okShipped, hasShippedTheater = pcall(function() return UI.valid(menu.TheaterButton) end)
+    local labelText = (okShipped and hasShippedTheater) and "MJOLNIR THEATER" or "THEATER"
     local te = Pick.theater.entry
     if te.menu == UI.addressOf(menu) and te.button and UI.valid(te.button.widget) then
-        UI.label(te.button, "THEATER")
+        UI.label(te.button, labelText)
+        UI.syncMainMenuShaderLock(menu)
         return
     end
     local container = menu.MainButtonContainer
@@ -3353,7 +3447,11 @@ Pick.theater.injectMainMenu = function(menu)
             mpIndex = i
         end
     end
-    local button, err = UI.button(menu, "THEATER", function()
+    local button, err = UI.button(menu, labelText, function()
+        if UI.shadersCompiling() then
+            log(labelText .. " is locked while shaders are compiling")
+            return
+        end
         if Pick.theater.open then Pick.theater.open() end
     end)
     if not button then
@@ -3373,10 +3471,54 @@ Pick.theater.injectMainMenu = function(menu)
     end
     te.menu, te.button = UI.addressOf(menu), button
     ExecuteInGameThreadWithDelay(60, function()
-        UI.label(button, "THEATER")
+        UI.label(button, labelText)
         pcall(function() button.widget:SetVisibility(0) end)
+        UI.syncMainMenuShaderLock(menu)
     end)
-    log("THEATER added to the main menu")
+    UI.syncMainMenuShaderLock(menu)
+    log(labelText .. " added to the main menu")
+end
+
+UI.STYLE_DEFAULT_BTN = "/Game/UI/Shared/Styles/Buttons/BP_MetUI_Default_ButtonStyle.BP_MetUI_Default_ButtonStyle_C"
+UI.STYLE_DISABLED_BTN =
+    "/Game/UI/Shared/Styles/Buttons/BP_MetUI_Disabled_ButtonStyle.BP_MetUI_Disabled_ButtonStyle_C"
+
+function UI.applyShaderLockStyle(widget, wantStyle)
+    if not (UI.valid(widget) and UI.valid(wantStyle)) then return end
+    local wantAddr = UI.addressOf(wantStyle)
+    if wantAddr then
+        local okSame, same = pcall(function() return UI.addressOf(widget.Style) == wantAddr end)
+        if okSame and same then return end
+    end
+    pcall(function() widget:SetStyle(wantStyle) end)
+end
+
+--- Keep MJOLNIR's main-menu buttons visually greyed out while CU5's shipped
+--- UpdateButtonsEnabled disables Campaign/Co-op/Firefight/Theater during shader
+--- precompilation (`BP_MetUI_Disabled_ButtonStyle_C`), then restore default.
+function UI.syncMainMenuShaderLock(menu)
+    menu = menu or liveMainMenu()
+    if not UI.valid(menu) then return end
+    local compiling = UI.shadersCompiling()
+    local wantStyle = StaticFindObject(compiling and UI.STYLE_DISABLED_BTN or UI.STYLE_DEFAULT_BTN)
+    if not UI.valid(wantStyle) then
+        local okFallback, fallback = pcall(function()
+            local sb = menu.SurvivalButton
+            if UI.valid(sb) and UI.valid(sb.Style) then return sb.Style end
+            local cb = menu.CampaignMenuButton
+            return UI.valid(cb) and cb.Style or nil
+        end)
+        if okFallback then wantStyle = fallback end
+    end
+    if not UI.valid(wantStyle) then return end
+    if entry.button and UI.valid(entry.button.widget) then
+        UI.applyShaderLockStyle(entry.button.widget, wantStyle)
+    end
+    pcall(function() UI.applyShaderLockStyle(menu.MultiplayerButton, wantStyle) end)
+    if Pick.theater and Pick.theater.entry and Pick.theater.entry.button
+        and UI.valid(Pick.theater.entry.button.widget) then
+        UI.applyShaderLockStyle(Pick.theater.entry.button.widget, wantStyle)
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -4450,7 +4592,7 @@ local function decide()
 end
 
 --- Whether the standings written at `endedAt` are from a match the host left
---- by hand (Live.quitAt, set by the EndCampaign and LeaveGame hooks in
+--- by hand (Live.quitAt, set by the EndGame/EndCampaign and LeaveGame hooks in
 --- initialize; cleared when the host starts a game). A host who leaves while
 --- the final standings are up comes back to the frontend with them, unseen
 --- (PC 1, 2026-11-07). The two-PC run saw a vote after a host's LeaveGame
@@ -4922,12 +5064,26 @@ local function watchMainMenu()
                 if not checked then log("update check: " .. tostring(err)) end
             end
             if not UI.valid(menu) then return end
+            if not UI.shaderLockHooked then
+                local hooked = false
+                for _, fn in ipairs({ ":UpdateButtonsEnabled", ":OnPSOInstallComplete" }) do
+                    if pcall(function()
+                        RegisterHook(MAIN_MENU .. fn, function()
+                            ExecuteInGameThreadWithDelay(10, function() UI.syncMainMenuShaderLock(liveMainMenu()) end)
+                        end)
+                    end) then
+                        hooked = true
+                    end
+                end
+                UI.shaderLockHooked = hooked
+            end
             if not Pick.theater.menuHook then
                 Pick.theater.menuHook = pcall(function()
                     RegisterHook(MAIN_MENU .. ":BP_OnActivated", function()
                         ExecuteInGameThreadWithDelay(60, function()
                             if not nativeEntry(liveMainMenu()) then injectMainMenu() end
                             Pick.theater.injectMainMenu()
+                            UI.syncMainMenuShaderLock(liveMainMenu())
                         end)
                     end)
                 end)
@@ -4938,6 +5094,7 @@ local function watchMainMenu()
                     log("MULTIPLAYER is on the main menu (its own button)")
                 end
                 Pick.theater.injectMainMenu(menu)
+                UI.syncMainMenuShaderLock(menu)
                 return
             end
             if not menuHook then
@@ -4951,6 +5108,7 @@ local function watchMainMenu()
                 injectMainMenu()
             end
             Pick.theater.injectMainMenu(menu)
+            UI.syncMainMenuShaderLock(menu)
         end)
         if not ok then log("main menu watch: " .. tostring(err)) end
         UI.reportSlow("main menu watch", started)
@@ -5163,9 +5321,16 @@ local function returnToLobby()
     lobbyOnReturn = true
     -- A host alone whose match went offline has no online lobby, and the
     -- travel below keeps it that way: only the game's own exit, SAVE AND
-    -- EXIT's EndCampaign, makes it create another (PC 1, 2026-11-08).
+    -- EXIT's EndGame (CU5) / EndCampaign (CU4), makes it create another (PC 1, 2026-11-08).
     if #remotePlayers() == 0 and not Games.online() then
-        local left = pcall(function() FindFirstOf("BlamCampaignFlowGameSubsystem"):EndCampaign() end)
+        local left = pcall(function()
+            local sub = FindFirstOf("BlamGameFlowSubsystem")
+            if sub and sub:IsValid() then
+                sub:EndGame()
+                return
+            end
+            FindFirstOf("BlamCampaignFlowGameSubsystem"):EndCampaign()
+        end)
         if left then
             log("host: no online lobby: back through the game's own exit, which makes one")
             return
@@ -5640,7 +5805,7 @@ local function initialize()
     end)
     watchHost()
     -- A kick from the host: leave its match the way the pause menu's quit
-    -- does (BlamCampaignFlowGameSubsystem LeaveGame), off the RPC.
+    -- does (BlamGameFlowSubsystem / BlamCampaignFlowGameSubsystem LeaveGame), off the RPC.
     -- A kick that arrives while this game is still joining (its world held
     -- for the Blam game, which is not built yet) waits for the join to end:
     -- leaving mid-join crashed the joiner in the Blam engine's tick (a ban
@@ -5660,7 +5825,14 @@ local function initialize()
                 return
             end
             ExecuteInGameThreadWithDelay(tries > 1 and 10000 or 200, function()
-                pcall(function() FindFirstOf("BlamCampaignFlowGameSubsystem"):LeaveGame() end)
+                pcall(function()
+                    local sub = FindFirstOf("BlamGameFlowSubsystem")
+                    if sub and sub:IsValid() then
+                        sub:LeaveGame()
+                        return
+                    end
+                    FindFirstOf("BlamCampaignFlowGameSubsystem"):LeaveGame()
+                end)
             end)
         end
         ExecuteInGameThreadWithDelay(200, leave)
@@ -5687,18 +5859,32 @@ local function initialize()
 
     -- The host leaving its match by hand: the standings that leaves behind
     -- open the lobby, not a vote (Live.quitEnded). The pause menu's SAVE AND
-    -- EXIT, once its dialog says YES, calls EndCampaign (traced in game,
-    -- 2026-11-07); LeaveGame is the same leave from script, which the
-    -- two-PC run used. A client's leave (its own exit, a kick) is no host's.
-    for _, fn in ipairs({ "EndCampaign", "LeaveGame" }) do
-        local hooked = pcall(RegisterHook, "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:" .. fn, function()
-            if Net.isHost() and not inFrontend() then
-                Live.quitAt = os.time()
-                log("host: left the match (" .. fn .. "): no vote after it")
+    -- EXIT, once its dialog says YES, calls EndGame (CU5) / EndCampaign (CU4,
+    -- traced in game, 2026-11-07); LeaveGame is the same leave from script,
+    -- which the two-PC run used. A client's leave (its own exit, a kick) is no host's.
+    local function hookFlowExit(paths, label)
+        local any = false
+        for _, path in ipairs(paths) do
+            local fn = path:match(":([^:]+)$") or label
+            if pcall(RegisterHook, path, function()
+                if Net.isHost() and not inFrontend() then
+                    Live.quitAt = os.time()
+                    log("host: left the match (" .. fn .. "): no vote after it")
+                end
+            end) then
+                any = true
             end
-        end)
-        if not hooked then log("host: " .. fn .. " not hooked, so leaving a match that way still opens the vote") end
+        end
+        if not any then log("host: " .. label .. " not hooked, so leaving a match that way still opens the vote") end
     end
+    hookFlowExit({
+        "/Script/BlamEngine.BlamGameFlowSubsystem:EndGame",
+        "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:EndCampaign",
+    }, "EndGame")
+    hookFlowExit({
+        "/Script/BlamEngine.BlamGameFlowSubsystem:LeaveGame",
+        "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:LeaveGame",
+    }, "LeaveGame")
     RegisterConsoleCommandHandler("mjolnir_auto", function(full)
         local args = {}
         for word in tostring(full or ""):gmatch("%S+") do args[#args + 1] = word end

@@ -53,9 +53,10 @@ static inline int bots_read(const unsigned char *players, const unsigned char *o
 
     uint32_t player_units[ROSTER_SEATS];
     int pcount = 0;
-    if (players && roster_u32(players + 0x28) == ROSTER_TABLE_MAGIC && roster_u32(players + 0x20) == 0x4b0) {
+    uint32_t pstride = players ? roster_u32(players + 0x20) : 0;
+    if (players && roster_u32(players + 0x28) == ROSTER_TABLE_MAGIC && (pstride == 0x4b0u || pstride == 0x500u)) {
         for (int i = 0; i < ROSTER_SEATS; i++) {
-            const unsigned char *player = roster_slot(players, (unsigned)i, 0x4b0, ROSTER_SEATS);
+            const unsigned char *player = roster_slot(players, (unsigned)i, pstride, ROSTER_SEATS);
             if (!player || !roster_u16(player)) continue;
             uint32_t uh = roster_u32(player + 0x28);
             if (uh != UINT32_MAX && pcount < ROSTER_SEATS) player_units[pcount++] = uh;

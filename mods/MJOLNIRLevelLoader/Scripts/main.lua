@@ -7764,12 +7764,13 @@ local function loadMegaloSwitch()
             Log("team armour: " .. tostring(err))
         end
     end
-    --- Switch for the map about to load: the host's campaign flow names it
-    --- (SetAndBeginCampaign), a client in the host's fireteam learns it from
-    --- the travel the host sends (ClientTravel, `...?ScenarioName=BGL...`).
-    --- A client never sees SetAndBeginCampaign: without this its simulation
-    --- stayed in the campaign engine and its screen black (two PCs,
-    --- 2026-10-01).
+    --- Switch for the map about to load: the host's game flow names it
+    --- (CU5 SetAndStartGame / CU4 SetAndBeginCampaign), a client in the host's
+    --- fireteam learns it from the travel the host sends
+    --- (ClientTravel, `...?ScenarioName=BGL...`).
+    --- A client never sees SetAndStartGame/SetAndBeginCampaign: without this
+    --- its simulation stayed in the campaign engine and its screen black
+    --- (two PCs, 2026-10-01).
     local switched = { code = nil, at = -1000 }
     local function switchFor(code, pending, how, theaterInfo)
         local readAt = os.clock()
@@ -8002,39 +8003,48 @@ local function loadMegaloSwitch()
         end
     end
 
-    local hooked = pcall(function()
-        RegisterHook("/Script/BlamEngine.BlamCampaignFlowGameSubsystem:SetAndBeginCampaign",
-            function(_, _, scenario)
-                local code
-                pcall(function() code = string.upper(scenario:get():ToString()) end)
-                local pendingTheater = readFile(MOD_DIR .. "\\pending_theater.txt")
-                if pendingTheater then
-                    os.remove(MOD_DIR .. "\\pending_theater.txt")
-                    local tCode, tEngine, tPath, tGameType = pendingTheater:match("^([^\t]+)\t([^\t]+)\t([^\t\r\n]+)\t?([^\r\n]*)")
-                    if tCode then
-                        switchFor(code, nil, "theater", {
-                            code = tCode,
-                            engine = tonumber(tEngine) or 2,
-                            path = tPath,
-                            gameType = (tGameType and tGameType ~= "") and tGameType or nil,
-                        })
-                        return
-                    end
-                end
-                -- A game type chosen in the multiplayer menu (MJOLNIRLobby)
-                -- arrives as pending_variant.txt; it is used once.
-                local pending = readFile(MOD_DIR .. "\\pending_variant.txt")
-                if pending then os.remove(MOD_DIR .. "\\pending_variant.txt") end
-                pending = pending and pending:match("^%s*([%w_]+)%s*$")
-                switchFor(code, pending, "host")
-            end)
+    local function onLaunchScenario(scenario)
+        local code
+        pcall(function() code = string.upper(scenario:get():ToString()) end)
+        local pendingTheater = readFile(MOD_DIR .. "\\pending_theater.txt")
+        if pendingTheater then
+            os.remove(MOD_DIR .. "\\pending_theater.txt")
+            local tCode, tEngine, tPath, tGameType = pendingTheater:match("^([^\t]+)\t([^\t]+)\t([^\t\r\n]+)\t?([^\r\n]*)")
+            if tCode then
+                switchFor(code, nil, "theater", {
+                    code = tCode,
+                    engine = tonumber(tEngine) or 2,
+                    path = tPath,
+                    gameType = (tGameType and tGameType ~= "") and tGameType or nil,
+                })
+                return
+            end
+        end
+        -- A game type chosen in the multiplayer menu (MJOLNIRLobby)
+        -- arrives as pending_variant.txt; it is used once.
+        local pending = readFile(MOD_DIR .. "\\pending_variant.txt")
+        if pending then os.remove(MOD_DIR .. "\\pending_variant.txt") end
+        pending = pending and pending:match("^%s*([%w_]+)%s*$")
+        switchFor(code, pending, "host")
+    end
+
+    -- CU5: SetAndStartGame(GameModeType, GameModeData, StartingScenarioName, Options)
+    -- CU4: SetAndBeginCampaign(Campaign, Name, Options)
+    local hookedCu5 = pcall(function()
+        RegisterHook("/Script/BlamEngine.BlamGameFlowSubsystem:SetAndStartGame",
+            function(_, _, _, scenario) onLaunchScenario(scenario) end)
     end)
+    local hookedCu4 = pcall(function()
+        RegisterHook("/Script/BlamEngine.BlamCampaignFlowGameSubsystem:SetAndBeginCampaign",
+            function(_, _, scenario) onLaunchScenario(scenario) end)
+    end)
+    local hooked = hookedCu5 or hookedCu4
     --- Switch for a travel URL (`...?ScenarioName=BGL?InsertionPointIndex=0`).
     local function switchForUrl(target, how)
         local code = target:match("[?&]ScenarioName=([%w_]+)")
         code = code and string.upper(code)
-        -- The host's own SetAndBeginCampaign has already switched for
-        -- this map; anything else (a client, or a travel back to the
+        -- The host's own SetAndStartGame/SetAndBeginCampaign has already switched
+        -- for this map; anything else (a client, or a travel back to the
         -- frontend, which names no scenario) decides here.
         if code and switched.code == code and os.clock() - switched.at < 60 then return end
         -- The engine travels as the insertion point index: the lobby starts
@@ -8088,7 +8098,7 @@ local function loadMegaloSwitch()
         if target then switchForUrl(target, "join in progress") end
     end)
     Log(hooked and "multiplayer switch: armed (levels with \"multiplayer\": true)"
-        or "multiplayer switch: could not hook SetAndBeginCampaign")
+        or "multiplayer switch: could not hook SetAndStartGame/SetAndBeginCampaign")
     if not clientHooked then Log("multiplayer switch: could not hook ClientTravelInternal (fireteam clients)") end
 end
 

@@ -66,9 +66,9 @@ const SECTION_VITALITY: usize = 0x10;
 
 // --- definition tags ----------------------------------------------------------
 
-/// In an object definition's root: the last word of its model reference, the
-/// model tag's handle.
-const OBJECT_TAG_MODEL: u64 = 0x60;
+/// In an object definition's root: the `model` tag reference sits at
+/// `+0x40` (handle `+0x4c`) on CU5 and `+0x54` (handle `+0x60`) on CU4.
+const OBJECT_TAG_MODEL_REFS: [(u64, u64); 2] = [(0x40, 0x4c), (0x54, 0x60)];
 /// In a model definition's root: which damage section is the shield.
 const MODEL_SHIELD_SECTION: u64 = 0xf0;
 
@@ -398,7 +398,14 @@ pub fn shield_section(
     let Some(object_root) = root(object_tag)? else {
         return Ok(None);
     };
-    let model = m.u32(object_root + OBJECT_TAG_MODEL)?;
+    let hlmt_le = u32::from_be_bytes(*b"hlmt").to_le_bytes();
+    let mut model = NONE;
+    for (ref_off, handle_off) in OBJECT_TAG_MODEL_REFS {
+        if m.read(object_root + ref_off, 4)? == hlmt_le {
+            model = m.u32(object_root + handle_off)?;
+            break;
+        }
+    }
     if model == NONE {
         return Ok(None);
     }
@@ -593,5 +600,67 @@ mod tests {
         assert!(validate_position([1.0, 2.0, 3.0]).is_ok());
         assert!(validate_position([f32::NAN, 0.0, 0.0]).is_err());
         assert!(validate_position([0.0, f32::INFINITY, 0.0]).is_err());
+    }
+
+    #[test]
+    fn shield_section_handles_both_cu4_and_cu5_model_ref_offsets() {
+        use crate::tagtable::CU5;
+
+        const DLL: u64 = 0x7FF0_0000_0000;
+        const TABLE: u64 = 0x2000_0000;
+        const ENTRIES_AT: u64 = 0x2000_1000;
+        const BITSET_AT: u64 = 0x2000_0F00;
+        const SEG1: u64 = 0x2380_0000_0000;
+
+        let make_tag_entry = |gen_salt: u16, group: &[u8; 4], data_enc: u32| {
+            let mut e = vec![0u8; 0x30];
+            e[0..2].copy_from_slice(&gen_salt.to_le_bytes());
+            e[4..8].copy_from_slice(&u32::from_be_bytes(*group).to_le_bytes());
+            e[0x18..0x1c].copy_from_slice(&1u32.to_le_bytes());
+            e[0x1c..0x20].copy_from_slice(&data_enc.to_le_bytes());
+            e
+        };
+
+        for (ref_off, handle_off, expected_shield) in [(0x40usize, 0x4cusize, 2i16), (0x54usize, 0x60usize, 1i16)] {
+            let mut m = Mock::default();
+            m.put_u64(DLL + CU5.tag_table_pointer, TABLE);
+            let mut segs = vec![0u8; 16 * 8];
+            segs[8..16].copy_from_slice(&SEG1.to_le_bytes());
+            m.put(DLL + CU5.segment_table, &segs);
+
+            let mut hdr = vec![0u8; 0x60];
+            hdr[..12].copy_from_slice(b"tag instance");
+            hdr[0x20..0x24].copy_from_slice(&0x30u32.to_le_bytes());
+            hdr[0x28..0x2c].copy_from_slice(&crate::gamestate::DATA_ARRAY_MAGIC.to_le_bytes());
+            hdr[0x2c..0x30].copy_from_slice(&16u32.to_le_bytes());
+            hdr[0x44..0x48].copy_from_slice(&2u32.to_le_bytes());
+            hdr[0x48..0x4c].copy_from_slice(&2u32.to_le_bytes());
+            hdr[0x50..0x58].copy_from_slice(&ENTRIES_AT.to_le_bytes());
+            hdr[0x58..0x60].copy_from_slice(&BITSET_AT.to_le_bytes());
+            m.put(TABLE, &hdr);
+            m.put(BITSET_AT, &[0b11]);
+
+            let mut entries = Vec::new();
+            entries.extend(make_tag_entry(0xE100, b"bipd", 0x1000_0100));
+            entries.extend(make_tag_entry(0xE101, b"hlmt", 0x1000_0200));
+            m.put(ENTRIES_AT, &entries);
+
+            let mut obj_root = vec![0u8; 0x80];
+            obj_root[ref_off..ref_off + 4].copy_from_slice(&u32::from_be_bytes(*b"hlmt").to_le_bytes());
+            obj_root[handle_off..handle_off + 4].copy_from_slice(&0xE101_0001u32.to_le_bytes());
+            m.put(SEG1 + 0x1000_0100 * 4, &obj_root);
+
+            let mut model_root = vec![0u8; 0x100];
+            model_root[MODEL_SHIELD_SECTION as usize..MODEL_SHIELD_SECTION as usize + 2]
+                .copy_from_slice(&expected_shield.to_le_bytes());
+            m.put(SEG1 + 0x1000_0200 * 4, &model_root);
+
+            let tt = TagTable::open(&m, DLL, &CU5).unwrap();
+            let segments = Segments::read(&m, DLL, &CU5).unwrap();
+            assert_eq!(
+                shield_section(&m, &tt, &segments, 0xE100_0000).unwrap(),
+                Some(expected_shield)
+            );
+        }
     }
 }

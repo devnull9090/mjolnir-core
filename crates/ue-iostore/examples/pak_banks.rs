@@ -9,7 +9,7 @@ fn main() {
     let paks = args.next().expect("usage: pak_banks <paks> <out.json>");
     let out = args.next().expect("out file");
     let mut ids = BTreeSet::new();
-    for pak in ue_iostore::pak::load_all(&paks).expect("load paks") {
+    for pak in ue_iostore::pak::load_shipped(&paks).expect("load paks") {
         for rel in pak.files.keys() {
             let name = rel.rsplit('/').next().unwrap_or(rel);
             if let Some(id) = name.strip_suffix(".bnk") {

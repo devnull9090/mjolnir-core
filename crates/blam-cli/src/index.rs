@@ -63,12 +63,24 @@ fn group_from_path(path: &str) -> Option<String> {
     }
 }
 
-/// Enumerate every `Tags/**.ubulk` payload in a `Paks` directory.
+/// Enumerate every `Tags/**.ubulk` payload across all containers in a `Paks` directory.
 pub fn build(paks: impl AsRef<Path>) -> Result<Index> {
     let paks = paks.as_ref();
     let containers = ue_iostore::load_all(paks)
         .with_context(|| format!("loading containers from {}", paks.display()))?;
+    Ok(build_from_containers(containers))
+}
 
+/// Enumerate every `Tags/**.ubulk` payload across shipped containers only
+/// (skipping `*_P` and `*mjolnir*` override containers).
+pub fn build_shipped(paks: impl AsRef<Path>) -> Result<Index> {
+    let paks = paks.as_ref();
+    let containers = ue_iostore::load_shipped(paks)
+        .with_context(|| format!("loading shipped containers from {}", paks.display()))?;
+    Ok(build_from_containers(containers))
+}
+
+fn build_from_containers(containers: Vec<Container>) -> Index {
     let mut tags = Vec::new();
     for (ci, c) in containers.iter().enumerate() {
         for (rel, chunk_index) in &c.files {
@@ -87,7 +99,7 @@ pub fn build(paks: impl AsRef<Path>) -> Result<Index> {
         }
     }
     tags.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(Index { containers, tags })
+    Index { containers, tags }
 }
 
 #[cfg(test)]
