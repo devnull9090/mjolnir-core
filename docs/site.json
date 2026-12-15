@@ -170,6 +170,7 @@
   ],
   "repoOnly": {
     "credits.md": "maintainer process",
+    "cu5_eac_and_readiness.md": "CU5 Easy Anti-Cheat readiness and release checklist",
     "forge_pack_validation.md": "evidence log",
     "full_parity_roadmap.md": "engineering gap inventory and parallel subagent execution plan",
     "h2_lifts_release.md": "release log",
