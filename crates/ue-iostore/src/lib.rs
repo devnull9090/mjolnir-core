@@ -557,13 +557,59 @@ pub fn read_chunk(
     Ok(out[start..end].to_vec())
 }
 
+/// Returns `true` if `path` looks like a user/mod override container rather than
+/// a shipped game container (`*_P.*` or `*mjolnir*`, case-insensitive).
+pub fn is_mod_override_path(path: &Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let lower = stem.to_ascii_lowercase();
+    lower.ends_with("_p") || lower.contains("mjolnir")
+}
+
 /// Load every `.utoc` in a directory, skipping containers that fail to parse.
 pub fn load_all(paks_dir: impl AsRef<Path>) -> Result<Vec<Container>, Error> {
+    load_filtered(paks_dir, false)
+}
+
+/// Load only shipped `.utoc` containers, skipping mod overrides (`*_P`, `*mjolnir*`).
+pub fn load_shipped(paks_dir: impl AsRef<Path>) -> Result<Vec<Container>, Error> {
+    load_filtered(paks_dir, true)
+}
+
+fn load_filtered(paks_dir: impl AsRef<Path>, skip_mods: bool) -> Result<Vec<Container>, Error> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(paks_dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("utoc"))
         .collect();
     paths.sort();
-    Ok(paths.iter().filter_map(|p| load_container(p).ok()).collect())
+    let mut out = Vec::new();
+    for p in &paths {
+        if skip_mods && is_mod_override_path(p) {
+            if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                eprintln!("note: skipping mod container {name}");
+            }
+            continue;
+        }
+        if let Ok(c) = load_container(p) {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod lib_tests {
+    use super::*;
+
+    #[test]
+    fn mod_override_filter_matches_overrides_and_keeps_shipped() {
+        assert!(!is_mod_override_path(Path::new("pakchunk0-Windows.utoc")));
+        assert!(!is_mod_override_path(Path::new("global.utoc")));
+        assert!(!is_mod_override_path(Path::new("pakchunk100optional-WinGDK.utoc")));
+        assert!(is_mod_override_path(Path::new("pakchunk999-test_P.utoc")));
+        assert!(is_mod_override_path(Path::new("pakchunk985-MJOLNIRMENU_P.utoc")));
+        assert!(is_mod_override_path(Path::new("pakchunk990-MJOLNIRFLUX.utoc")));
+    }
 }

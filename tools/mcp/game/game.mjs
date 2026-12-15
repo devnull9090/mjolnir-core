@@ -659,6 +659,7 @@ define({
       },
       wait_seconds: { type: "number", description: "How long to wait for the bridge, default 240." },
       via: { type: "string", enum: ["steam", "exe"], description: "Launch route, default steam." },
+      noeac: { type: "boolean", description: "Pass -noeac on direct exe launch (disables EAC and protected matchmaking for offline mod testing)." },
       save_suffix: { type: "string", pattern: "^[A-Za-z0-9_-]{1,48}$",
         description: "Use a separate Unreal Saved directory for a rehearsal. Window settings then apply only to this launch." },
     },
@@ -690,6 +691,9 @@ define({
     }
 
     const via = args.via ?? "steam";
+    if (via === "exe" && args.noeac === true) {
+      launchArgs.push("-noeac");
+    }
     if (via === "steam" && isolated) {
       const steam = steamLibraries().map((root) => path.join(root, "steam.exe")).find((file) => fs.existsSync(file));
       if (!steam) return { ...text("Steam executable unavailable for isolated launch."), isError: true };
@@ -700,7 +704,12 @@ define({
         stdio: "ignore",
       }).unref();
     } else {
-      spawn(p.exe, launchArgs, { cwd: p.win64, detached: true, stdio: "ignore" }).unref();
+      spawn(p.exe, launchArgs, {
+        cwd: p.win64,
+        detached: true,
+        stdio: "ignore",
+        env: { ...process.env, SteamAppId: STEAM_APP_ID, SteamGameId: STEAM_APP_ID },
+      }).unref();
     }
 
     const waitSeconds = args.wait_seconds ?? 240;
@@ -804,7 +813,7 @@ define({
   async run(args) {
     const logFile = paths().ue4ssLog;
     const readLog = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "");
-    const ready = () => readLog().includes("MULTIPLAYER is on the main menu");
+    const ready = () => /MULTIPLAYER (is on|added to) the main menu/.test(readLog());
     const fallbackMs = (args.wait_seconds ?? 45) * 1000;
 
     for (let waited = 0; waited < fallbackMs && !ready(); waited += 1000) {
@@ -821,8 +830,25 @@ define({
     if (!ready()) {
       return { ...text("did not reach the MULTIPLAYER main menu; check game_log and auto_state.txt"), isError: true };
     }
+    const shaderLimitMs = (args.shader_wait_seconds ?? 240) * 1000;
+    let shaderNote = "";
+    const shaderDeadline = Date.now() + shaderLimitMs;
+    while (Date.now() < shaderDeadline) {
+      const remRes = await bridgeCall(
+        "lua",
+        "local s = FindFirstOf('MeteoriteInstallPSOProgressSubsystem'); return (s and s:IsValid() and tonumber(s.PSOProgress)) or 0",
+        5_000,
+      ).catch(() => null);
+      const val = Number((remRes?.body ?? "").match(/=\s*(-?\d+)/)?.[1] ?? "0");
+      if (!Number.isFinite(val) || val <= 0) {
+        shaderNote = "shaders ready (PSOProgress=0)";
+        break;
+      }
+      shaderNote = `shaders still compiling (${val} remaining)`;
+      await sleep(2000);
+    }
     const auto = readAutoState();
-    return text(`at the main menu (${how})${auto ? `\nauto_state: ${JSON.stringify(auto)}` : ""}`);
+    return text(`at the main menu (${how}; ${shaderNote || "shaders ready"})${auto ? `\nauto_state: ${JSON.stringify(auto)}` : ""}`);
   },
 });
 

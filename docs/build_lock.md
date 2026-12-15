@@ -1,7 +1,7 @@
 # Build Lock
 
-**Current build:** `2026.08.11.1121610.2-Rel-i343-Meteorite-2607-CU4` (Steam), Unreal Engine 5.5.4
-**Locked:** 2026-08-18
+**Current build:** `2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5` (Steam), Unreal Engine 5.5.4
+**Locked:** 2026-12-15
 **Lock file:** [`config/hce-build.lock.json`](../config/hce-build.lock.json)
 
 Every finding in `docs/` is only true of the build it was measured on, and the game updates without
@@ -15,11 +15,14 @@ notes describe".
 
 | Artifact | Bytes | SHA-256 |
 |:--|--:|:--|
-| `HaloCampaignEvolved.exe` | 230,866,704 | `EB1DACA659207F2B5C8A6FD922917195AE9C8AE19E771E396E08906282A4B152` |
-| `HaloSimulation_tag_release.dll` | 14,668,560 | `C8C144404ADF61A9DE821C996682A7E66ABADD7E530397D3BBDE31C123203BF7` |
+| `HaloCampaignEvolved.exe` | 237,887,248 | `0D24A234D54A54FDE4292D19214973A37B988065B14E09D7FFB709DA09AD08AC` |
+| `HaloSimulation_tag_release.dll` | 14,463,760 | `31DC9017291B892E67211037C630C7F5BB1538503C985EF9381550C5D9658B2C` |
 | `PartyWin.dll` | 4,002,840 | `037CAFB5B3682A4EAB8D55A72ED79BBE8D2A73EAC524AD65377217AC67B9F222` |
 | `PlayFabMultiplayerWin.dll` | 1,845,280 | `8991E3B9ED098FCF4430C790CC3ABEDC9080F7E567E907F258326B52DAF1A756` |
-| `libHttpClient.Win32.dll` | 258,320 | `E9BD94CFC493EF97E5473D47BFA2DE67C2310CF401F9C7C4C6CD0206742E9E1C` |
+| `libHttpClient.Win32.dll` | 258,320 | `056A103E624C39B58658ACDF8DEF0BC974FCFEB7D17094790D6D524373318F8E` |
+| `start_protected_game.exe` | 3,946,736 | `E86F518B447A90790F8458BD7BE36BC42AE3CDAF723E6B9EFCDCEA3B544FD95C` |
+| `EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe` | 964,336 | `652761ED1FA44955FFDE4C3DAEB0654937F7CDEF7A3A05DDF509C2E707F46E0D` |
+| `EasyAntiCheat/Settings.json` | 416 | `35C630ED81EDA9336BC0E1E21A27FD5FDA2380AAB003DFFA5AF2A59CD3628F6C` |
 
 The tag-DLL hash is what selects a live-mode profile: the RVAs of the simulation's tag table and
 string-id registry in `crates/blam-live/src/tagtable.rs` belong to this exact binary
@@ -30,8 +33,8 @@ signature (`native/blam_console/mjolnir_blam_console.c`), so its hash matches no
 profile and the anchors apply. The Xbox app also ships its own exe; this lock covers the Steam
 install only.
 
-The lock file carries all 252 shipped files — every binary, all 31 IoStore container sets
-(`.utoc`/`.ucas`/`.pak`) and the bundled video, 74 GiB in total.
+The lock file carries all 291 shipped files — every binary, Easy Anti-Cheat EOS files, all IoStore container sets
+(`.utoc`/`.ucas`/`.pak`), and the bundled video, ~79.1 GiB (`84,936,859,597` bytes) in total.
 
 **Not locked, on purpose:**
 
@@ -47,7 +50,15 @@ The lock file carries all 252 shipped files — every binary, all 31 IoStore con
 
 ---
 
-## What CU4 changed
+## What CU5 changed
+
+CU5 ("Firefight Update", exe/sim build `2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5`, sim PE timestamp `0x6b0f0a65`) shipped on **2026-12-15**:
+
+- Added Easy Anti-Cheat (EOS) (`start_protected_game.exe`, `EasyAntiCheat/*`) and a dedicated server archive (`server.zip`) — see [`cu5_eac_and_readiness.md`](cu5_eac_and_readiness.md).
+- Regenerated `defs/hce/*` (`tag-definitions.json`, `scripting.json`, `console.json`, `shipped_banks.json` with +3 Wwise banks) and updated `crates/blam-live` (`CU5` profile) and `crates/blam-cli` (`live engine` CU4+CU5 support, `uediff` `.locres` fix).
+- `mjolnir uediff` (CU4 → CU5) measured non-`/Tags/` IoStore assets `92,899 -> 100,939` (+8,167 / -127 / 12,242 size-changed), legacy `.pak` assets `200,032 -> 200,623` (+595 / -4 / 81 changed), `ScriptObjects` `54,830 -> 56,366` (+1,599 / -63), and English `.locres` tables (`Game.locres`: +2,100/-26/~40; `Subtitles.locres`: +61).
+
+## What CU4 changed (historical)
 
 CU4 shipped on Steam on **2026-08-17** (its exe is stamped 2026-08-11, the build date).
 Verifying the CU3 lock against it reported 49 changed files and none added or removed: the

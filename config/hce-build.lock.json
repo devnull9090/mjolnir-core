@@ -1,13 +1,13 @@
 {
   "generator": "tools/build_lock.py",
-  "version": "2026.08.11.1121610.2-Rel-i343-Meteorite-2607-CU4",
+  "version": "2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5",
   "engine": "5.5.4",
-  "host_sha256": "EB1DACA659207F2B5C8A6FD922917195AE9C8AE19E771E396E08906282A4B152",
-  "simulation_sha256": "C8C144404ADF61A9DE821C996682A7E66ABADD7E530397D3BBDE31C123203BF7",
-  "file_count": 252,
-  "total_bytes": 79550108673,
+  "host_sha256": "0D24A234D54A54FDE4292D19214973A37B988065B14E09D7FFB709DA09AD08AC",
+  "simulation_sha256": "31DC9017291B892E67211037C630C7F5BB1538503C985EF9381550C5D9658B2C",
+  "file_count": 291,
+  "total_bytes": 84936859597,
   "scope": "full",
-  "generated": "2026-08-18",
+  "generated": "2026-12-15",
   "files": [
     {
       "path": "DigitalExtras/Engine/Binaries/ThirdParty/DbgHelp/dbghelp.dll",
@@ -145,6 +145,141 @@
       "sha256": "7E0CAB8D708EECB3A05400C3EA82A053D73189546D12BF05373DCEDE9A49F266"
     },
     {
+      "path": "EasyAntiCheat/Certificates/base.bin",
+      "size": 795027,
+      "sha256": "A43EE2437B4F7827D10EF1AF547246A1FB3545A3DD1A70395BC645F40C6F62E5"
+    },
+    {
+      "path": "EasyAntiCheat/Certificates/base.cer",
+      "size": 1165,
+      "sha256": "A1C2CA82EEC3760ABD38E16367A9E292900AB6A1D0AEB16C5F410B2D662B44EB"
+    },
+    {
+      "path": "EasyAntiCheat/Certificates/runtime.conf",
+      "size": 1108,
+      "sha256": "61D135A237F44D496F2EB982CE0A30B9AEBBA975312FBF7A54311E38377FAD40"
+    },
+    {
+      "path": "EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe",
+      "size": 964336,
+      "sha256": "652761ED1FA44955FFDE4C3DAEB0654937F7CDEF7A3A05DDF509C2E707F46E0D"
+    },
+    {
+      "path": "EasyAntiCheat/Licenses/Apache-2.0.txt",
+      "size": 11560,
+      "sha256": "3DDF9BE5C28FE27DAD143A5DC76EEA25222AD1DD68934A047064E56ED2FA40C5"
+    },
+    {
+      "path": "EasyAntiCheat/Licenses/Licenses.txt",
+      "size": 9808,
+      "sha256": "54190A62E5220C82536A95D23087B0470697290016DF9D98FE096E9BCB7EB8B4"
+    },
+    {
+      "path": "EasyAntiCheat/Licenses/MIT.txt",
+      "size": 1093,
+      "sha256": "54A8B5E9BB2E8575F09FADBD59ECCD9DB3A27331FF4B661B7B18578222FE82C9"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/ar_sa.cfg",
+      "size": 12768,
+      "sha256": "C13E9729DB0B5DC06C38427C4DB7169FC8ECEF58185D5B43F9FCEE5C8D321649"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/cs_cz.cfg",
+      "size": 10922,
+      "sha256": "35241EB675194A367ED75139AD028B8BCE2722768C18837F06ABDA69817EDBD3"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/de_de.cfg",
+      "size": 11108,
+      "sha256": "3FD0AB5353ED7D97FCA4009DE6FED67E760DD3A5773F0F8D6BD8DB2375F98E9D"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/en_us.cfg",
+      "size": 9825,
+      "sha256": "6A3474B63EFA51E955336818966DCD4FF3D0833B3167037362B25DB974D0EBDB"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/es_ar.cfg",
+      "size": 11177,
+      "sha256": "E237641527DF730981E34B26EA20F0FE9E20F29AAF81994CDDCA9F5C7E14C5E3"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/es_es.cfg",
+      "size": 11349,
+      "sha256": "621D45979FC82C7F8D602261C40E0774C3ABECB3E88254EB39BB05C8FFA1B6FD"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/fr_fr.cfg",
+      "size": 11352,
+      "sha256": "0A6C97B788C55B08C142AFF60E02838B241E3E23D1C04E2DB192939EF097600E"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/it_it.cfg",
+      "size": 10639,
+      "sha256": "B664538973D7E9DAA3EA855A7E5EF8A51B1A6A8EC042471F376F8CFAB8A91446"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/ja_ja.cfg",
+      "size": 13098,
+      "sha256": "ECB76A40871E85DB41B206D28063419953154AD6DD34F4A8E994B3880F55BD69"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/ko_kr.cfg",
+      "size": 11281,
+      "sha256": "936AF11480C640AC989A92AB8CC5973DCAA5909F5E8E46209740604B63D62E68"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/nl_nl.cfg",
+      "size": 10633,
+      "sha256": "B638F845C94CEF49DFCEB9159F0D0A2EE508A439909DCFACF816DD8A516E155E"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/pl_pl.cfg",
+      "size": 11210,
+      "sha256": "997E5A13CDD54580C2E1E87F147344106DF3A9B6DEAC20034CEA63725A4976CA"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/pt_br.cfg",
+      "size": 11093,
+      "sha256": "6E251E13B13722A3A45FCB147129F7890056B0064B9421BE66E52C93477C3E3C"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/ru_ru.cfg",
+      "size": 14908,
+      "sha256": "38E1CF00E2BEFA9CC3348026F219ED438AADB1EC0712FCC4B7722882CBDEDB2E"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/th_th.cfg",
+      "size": 18583,
+      "sha256": "274EC65A0CDAA295048DAE98A003CF038394C78D79AF11C429868EB85FE24F94"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/tr_tr.cfg",
+      "size": 10543,
+      "sha256": "CF88C627CC40E1207F0200EC136BC37DFC1E2EDCEFC6588ADF0D7939569BF947"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/zh_cn.cfg",
+      "size": 9606,
+      "sha256": "17100C82AF124600C461A60428DD741CEADE6EB098EAEF78D29A18B20159FD59"
+    },
+    {
+      "path": "EasyAntiCheat/Localization/zh_tw.cfg",
+      "size": 9585,
+      "sha256": "328B8913721E3F6ABF1F7AC210FC9A48565CEBACD2069CA0FCBA4B8E4BBF1EB7"
+    },
+    {
+      "path": "EasyAntiCheat/Settings.json",
+      "size": 416,
+      "sha256": "35C630ED81EDA9336BC0E1E21A27FD5FDA2380AAB003DFFA5AF2A59CD3628F6C"
+    },
+    {
+      "path": "EasyAntiCheat/SplashScreen.png",
+      "size": 881072,
+      "sha256": "31850250AB3E094A0C5381EE1EFAB155778088ACD3E3352A44130D32C271B736"
+    },
+    {
       "path": "Engine/Binaries/ThirdParty/DbgHelp/dbghelp.dll",
       "size": 2221984,
       "sha256": "4B803D0BFA5D360CFCB3237D260226743D2255EACF6A98615334FB55DEB7CF88"
@@ -191,8 +326,8 @@
     },
     {
       "path": "Engine/Binaries/Win64/CrashReportClient.exe",
-      "size": 26539008,
-      "sha256": "7217C9025E41CBF5214E73BA1CF1773C6EAD5FEA4D78D7A5B3AB5FCF6E941B91"
+      "size": 26540032,
+      "sha256": "53C119B7F056F9E40DCEA389AA89A080A1F19484B108ADFF469F0FC3FD4E7946"
     },
     {
       "path": "Engine/Binaries/Win64/EOSSDK-Win64-Shipping.dll",
@@ -246,73 +381,78 @@
     },
     {
       "path": "Engine/Plugins/Halo.External/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll",
-      "size": 48972848,
-      "sha256": "139F682991C40B36695F0E9D8993901D276E0E7B1EEFD5E5C88D74AE714020D4"
+      "size": 58830448,
+      "sha256": "099B3E1E3AD3F226DE621FE570B26CC554CC775E2606BE23EB222D6245674070"
     },
     {
       "path": "Engine/Plugins/Halo.External/DLSS/Binaries/ThirdParty/Win64/nvngx_dlssd.dll",
-      "size": 72980024,
-      "sha256": "599940728E5E93AE930ADC36D90DAD1F00CF92A5612488140A024DCAAD00382E"
+      "size": 28593776,
+      "sha256": "ACA3D81F55AD3B709EC1F500578BBB114CF9D5A3CEBC8C1A119162C4C4D4A361"
     },
     {
-      "path": "Engine/Plugins/Halo.External/FSR4/Source/fidelityfx-sdk/Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_dx12.dll",
-      "size": 38245640,
-      "sha256": "3F5E674A59B400756E98EF31FD583A4EB08AD567EC8DEE362886BC96E55ED347"
+      "path": "Engine/Plugins/Halo.External/FSR/Source/fidelityfx-sdk/Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_dx12.dll",
+      "size": 40085776,
+      "sha256": "02297BEEDD285E822D3A64F314CF00FAF378DCEC0EDC47FF0C4DD71B3A8C2F18"
     },
     {
-      "path": "Engine/Plugins/Halo.External/FSR4/Source/fidelityfx-sdk/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll",
-      "size": 22348552,
-      "sha256": "3EAB9A448DB1CA09D5ABA17D11DF5B789649C11D60F1281F4BE97BD007AC7D6D"
+      "path": "Engine/Plugins/Halo.External/FSR/Source/fidelityfx-sdk/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.dll",
+      "size": 26376,
+      "sha256": "E2D85AA05A9BD9ED8B38935FDF5199372CCA6F74C12015143BB6F945EE1608AA"
+    },
+    {
+      "path": "Engine/Plugins/Halo.External/FSR/Source/fidelityfx-sdk/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll",
+      "size": 28761864,
+      "sha256": "D0DCCCC74A43C44BA435B7A369B456E0970D8A4464E4BD683119B374F2C9FB46"
     },
     {
       "path": "Engine/Plugins/Halo.External/StreamlineCore/Binaries/ThirdParty/Win64/nvngx_deepdvc.dll",
-      "size": 3277352,
-      "sha256": "473F83072B8873D23809A346C768E6AF07EE103DD853DB404EE69CC22D62A330"
+      "size": 3078256,
+      "sha256": "814BD287102FA0DBABA612FF94BE9023EA940210B5FBD2BAC2FABF7CB248B38A"
     },
     {
       "path": "Engine/Plugins/Halo.External/StreamlineCore/Binaries/ThirdParty/Win64/nvngx_dlssg.dll",
-      "size": 7597104,
-      "sha256": "3D17996B4C4F669F0FE27C9672E9FA71A39E997E09AC020C077EDEC682570CE8"
+      "size": 7499376,
+      "sha256": "17E00FC66D32F348FA16D387D635AC1B994AA7317B3E6D968867D1EE77AF3564"
     },
     {
       "path": "Engine/Plugins/Halo.External/StreamlineCore/Binaries/ThirdParty/Win64/sl.common.dll",
-      "size": 672216,
-      "sha256": "1942AA47A8504EB09B3A0B074D47BD66F5D6BDE8F67E00C4177342FF939AF2B0"
+      "size": 801408,
+      "sha256": "9D39BF058D0DC64677FD4FAB28C02B0564E16764BFDBE775D8DC5B759489CBB2"
     },
     {
       "path": "Engine/Plugins/Halo.External/StreamlineCore/Binaries/ThirdParty/Win64/sl.deepdvc.dll",
-      "size": 184280,
-      "sha256": "2BCB5E0B68EC97DF99168E0E9E23667C145A4F17AE03B39B563FEBBF7F33A026"
+      "size": 373376,
+      "sha256": "0138BEFCFCD63014EA8F5AB7B005A9BEBB9D883E900F8F0CC5A4A378B0AF71FC"
     },
     {
       "path": "Engine/Plugins/Halo.External/StreamlineCore/Binaries/ThirdParty/Win64/sl.dlss_g.dll",
-      "size": 447960,
-      "sha256": "A5CFCF553A3C6D4559A78DF2617C52D8B25D02A2458BC5E1178ACEB19F676AE2"
+      "size": 578176,
+      "sha256": "DAE3F24A690F3DEE3FBD89BDDE47FBEB6BF480CEE376ECFD0242A50E0BB6E6C6"
     },
     {
       "path": "Engine/Plugins/Halo.External/StreamlineCore/Binaries/ThirdParty/Win64/sl.interposer.dll",
-      "size": 543200,
-      "sha256": "34411F9AE0BA3C55897AA8BD229568671409D1094F210D75595FF57DC6AB6908"
+      "size": 647808,
+      "sha256": "98AC2097902686441D6CBD1182FCF5CB15E9E7FA0744BFDF176EC728A4A49F1A"
     },
     {
       "path": "Engine/Plugins/Halo.External/StreamlineCore/Binaries/ThirdParty/Win64/sl.pcl.dll",
-      "size": 175064,
-      "sha256": "A944784BAB320D3A59C48AEAA291FA3D7254A2E9DA765A847DF0CA1E92B2BEFE"
+      "size": 359552,
+      "sha256": "4A7BB40F1328CFF599DE932D5FC73CFD58BD32F3E29F7C19FA464AB3E2AAA440"
     },
     {
       "path": "Engine/Plugins/Halo.External/StreamlineCore/Binaries/ThirdParty/Win64/sl.reflex.dll",
-      "size": 198104,
-      "sha256": "E0FDE699F74634892A4BDC3209310463A334510FBF0CEBC7B65A2B5A9A41BE8F"
+      "size": 381056,
+      "sha256": "CFBAED0B1C27D0BA415F67E2AECA32607ADF2B83BE084EE8AD49F7E34C89010C"
     },
     {
       "path": "Engine/Plugins/Halo.External/XeSS/Binaries/ThirdParty/Win64/libxell.dll",
-      "size": 411504,
-      "sha256": "61AEEAB7FDCFB6D1742F86C14C68C663D759607D01A6132645C857291EAEBB86"
+      "size": 415368,
+      "sha256": "D2030DCD694FDA8F2EC7E044B13E6DB8F0B56D4BA9113A5EFAD334E3F3DED8C7"
     },
     {
       "path": "Engine/Plugins/Halo.External/XeSS/Binaries/ThirdParty/Win64/libxess.dll",
-      "size": 77771112,
-      "sha256": "23B3EBC802185F537423965C2EE9C8AD8ADB5D137B004CE027A4088E629B5FD3"
+      "size": 77795704,
+      "sha256": "251659DD84A3E84DE67C886A4186E01F3ECA49B00641906FE38BB6B807E5D5B7"
     },
     {
       "path": "Engine/Plugins/Halo.External/XeSS/Binaries/ThirdParty/Win64/libxess_dx11.dll",
@@ -321,8 +461,8 @@
     },
     {
       "path": "Engine/Plugins/Halo.External/XeSS/Binaries/ThirdParty/Win64/libxess_fg.dll",
-      "size": 22955384,
-      "sha256": "9D074C7CB931D450875373372DA832304B82A2DCAC51CB17DF44B49F00E2961C"
+      "size": 22957432,
+      "sha256": "EC5E0C65E075570C6EDE72618BB666D0BE0C2E10B2EA9762C0FE8CB8E375AB27"
     },
     {
       "path": "Engine/Plugins/NNE/NNERuntimeORT/Binaries/ThirdParty/Onnxruntime/Win64/onnxruntime.dll",
@@ -500,59 +640,79 @@
       "sha256": "139E89B37568EA45446F1688743B3D533BE35F0CA1CA60FB539EC8FB7E5D3294"
     },
     {
+      "path": "installscript.vdf",
+      "size": 711,
+      "sha256": "7F3ADF0731A4F568CA45CD6EAA9B5C33CFDBAF0A30B9790C15F7FBBC786D0C29"
+    },
+    {
+      "path": "Meteorite/Binaries/BlamData/maps/megalo/ctf.mglo",
+      "size": 14173,
+      "sha256": "E49C81F9985E83352C921BFC4030DEDA545A57622A8E3D547CC4023178952AA5"
+    },
+    {
+      "path": "Meteorite/Binaries/BlamData/maps/megalo/oddball.mglo",
+      "size": 10046,
+      "sha256": "39DCE8288D11EC94062749320C2816F43E9A0E6271E0F68D6F482B3AEB95C88B"
+    },
+    {
+      "path": "Meteorite/Binaries/BlamData/maps/megalo/slayer.mglo",
+      "size": 8666,
+      "sha256": "7A57627E660D65FAB2521DD70714132A513FC94FFFFD1F5014DEE4C6F95EED03"
+    },
+    {
       "path": "Meteorite/Binaries/Win64/boost_atomic-mt-x64.dll",
       "size": 33040,
-      "sha256": "9E37D108BE8E196C5EB240BD1E342E6828A690678DAC150D21AFFED1051FD580"
+      "sha256": "231C0A6099AE3FDD746C5C5A53F4C7F8B806BDF1D21A68E6204E1AD0CAB6F8FA"
     },
     {
       "path": "Meteorite/Binaries/Win64/boost_chrono-mt-x64.dll",
       "size": 50960,
-      "sha256": "4193BD6517038F1BC56F9330FA7816685D181A27905D16E09AF666CE806020AF"
+      "sha256": "F8AA3496EDDECE0EB975999270C3D9532FA0A2A3AD44E56DE41314B0B4507FD4"
     },
     {
       "path": "Meteorite/Binaries/Win64/boost_filesystem-mt-x64.dll",
       "size": 155920,
-      "sha256": "EF3546476B97DEA5FB1C7E29780DFB0DDC735558C950CA7D5D04B8B69C425472"
+      "sha256": "6FAE86B970B841999E0BA8D392A92AF28633AC406E7BC17945E5B3ABC9DAEAAB"
     },
     {
       "path": "Meteorite/Binaries/Win64/boost_iostreams-mt-x64.dll",
       "size": 64272,
-      "sha256": "47E29B8ADDF38D7D75F971F059CC365EF2A7868544CC016022EE52517352FE1F"
+      "sha256": "C72E39847D797EC2FFBB786C1B95BC27C83E3B3FA74A38B51B2E2C560F6420F7"
     },
     {
       "path": "Meteorite/Binaries/Win64/boost_program_options-mt-x64.dll",
       "size": 366864,
-      "sha256": "3F50B06A53FB6309F6C43FC3D0CC0E5F5BAEFB8F2447FDBB5B802DF8950DECB6"
+      "sha256": "D378B44592216AEE4B5FAF04F6ECAAD681F47E04A30ECE0180A0C0CBCA21F717"
     },
     {
       "path": "Meteorite/Binaries/Win64/boost_python311-mt-x64.dll",
       "size": 208144,
-      "sha256": "B276B5EF25F82DCE0501FB7A1374C1863D0742AFCE87B241C36D51A8BBE2F484"
+      "sha256": "88B4EFD936463F9AD97792137D1C098F4CA6B8CBE2CC515893D700AA5FCBFFEB"
     },
     {
       "path": "Meteorite/Binaries/Win64/boost_regex-mt-x64.dll",
       "size": 250128,
-      "sha256": "6ADC96CB622891A6F3E01D9B9EEBFCAE01BFAE2502DDAB460F23FA8194C1E726"
+      "sha256": "06E4AC777E9849028A54A820B7B0C5B0F6DB900F17BA44AD42A89457BA875B96"
     },
     {
       "path": "Meteorite/Binaries/Win64/boost_system-mt-x64.dll",
       "size": 25360,
-      "sha256": "09991D9569F8C1E20EB76DC56217E23BCFB8C7446747A9EC351216A619ABD7A4"
+      "sha256": "20E17BE001F1D594EF79053CF86A25336D3967952DB836C79DA3004780031764"
     },
     {
       "path": "Meteorite/Binaries/Win64/boost_thread-mt-x64.dll",
       "size": 89872,
-      "sha256": "A4AA16C7F436E4F87DAF15F08B901A782ED8600658A15B300A600B9BA60A94CF"
+      "sha256": "ED8AE3C1D8CEF2C3F20E30F65D0082D5275FAB173B18CA6FF511189FDF6BEA04"
     },
     {
       "path": "Meteorite/Binaries/Win64/D3D12/x64/D3D12Core.dll",
-      "size": 5015624,
-      "sha256": "021B47FF5A0C33F03D84C51B1CE730C717798D3190658A27DA92C637A1FE93B5"
+      "size": 5027640,
+      "sha256": "EDDF4CFF4EDA8162624B88694AD2ADF4B09BC5AEE6339191F39ADF8AE48B41E7"
     },
     {
       "path": "Meteorite/Binaries/Win64/D3D12/x64/d3d12SDKLayers.dll",
-      "size": 4959776,
-      "sha256": "213EE0105B64314A8BC45C28E935F72D8371DC9DC2B6B5731C8837F92B460E00"
+      "size": 4965688,
+      "sha256": "A78BCA22EBE6C8CCDD6EFFF630D798B27447F8922BB889DE2F50E0DD1AB10F85"
     },
     {
       "path": "Meteorite/Binaries/Win64/DML/DirectML.dll",
@@ -561,23 +721,28 @@
     },
     {
       "path": "Meteorite/Binaries/Win64/HaloCampaignEvolved.exe",
-      "size": 230866704,
-      "sha256": "EB1DACA659207F2B5C8A6FD922917195AE9C8AE19E771E396E08906282A4B152"
+      "size": 237887248,
+      "sha256": "0D24A234D54A54FDE4292D19214973A37B988065B14E09D7FFB709DA09AD08AC"
     },
     {
       "path": "Meteorite/Binaries/Win64/HaloSimulation_tag_release.dll",
-      "size": 14668560,
-      "sha256": "C8C144404ADF61A9DE821C996682A7E66ABADD7E530397D3BBDE31C123203BF7"
+      "size": 14463760,
+      "sha256": "31DC9017291B892E67211037C630C7F5BB1538503C985EF9381550C5D9658B2C"
     },
     {
       "path": "Meteorite/Binaries/Win64/libHttpClient.Win32.dll",
       "size": 258320,
-      "sha256": "E9BD94CFC493EF97E5473D47BFA2DE67C2310CF401F9C7C4C6CD0206742E9E1C"
+      "sha256": "056A103E624C39B58658ACDF8DEF0BC974FCFEB7D17094790D6D524373318F8E"
+    },
+    {
+      "path": "Meteorite/Binaries/Win64/MeteoriteNetworkCompatibility.json",
+      "size": 55,
+      "sha256": "D2B9FAABCC1B5D33789D9F76255DC48BA590DB4F91BEE7043D19314C89BFE34E"
     },
     {
       "path": "Meteorite/Binaries/Win64/OpenColorIO_2_3.dll",
       "size": 4290320,
-      "sha256": "C4841391A88E227D55187E9F5858E334E5248B921B3B67A351D7824DF3531B21"
+      "sha256": "F827FBD0E08B137E4C2E3F0AEFAA4423CFF5AE6292A6B3C2355EDD3C6C2AB13F"
     },
     {
       "path": "Meteorite/Binaries/Win64/PartyWin.dll",
@@ -592,12 +757,12 @@
     {
       "path": "Meteorite/Binaries/Win64/tbb.dll",
       "size": 229136,
-      "sha256": "E85821C0924D7C4EDDE08B176A0553E95D250960A6A9BE27E50960E7C49DFB34"
+      "sha256": "BB8BE5DD3BDF051C93D969C724F98BD32468BDD93E2D2858A530952C4C2C72A2"
     },
     {
       "path": "Meteorite/Binaries/Win64/tbbmalloc.dll",
       "size": 70928,
-      "sha256": "8EB773FF0F80FBA86215035C252735B3D9AEE907150C8E071C0EEBE656DD84C4"
+      "sha256": "FD9EA3154A4D3A9FE272713CBBDB2F148F8C1B564903CC023961C8249634385D"
     },
     {
       "path": "Meteorite/Content/Config/Achievements/Achievements.json",
@@ -840,39 +1005,44 @@
       "sha256": "A2D9A6927BBB9E462A31E00D058E7C0E196A1CBE2813F978C2D02F009D182EA7"
     },
     {
+      "path": "Meteorite/Content/Movies/LogoParade.mp4.skip",
+      "size": 25944980,
+      "sha256": "A2D9A6927BBB9E462A31E00D058E7C0E196A1CBE2813F978C2D02F009D182EA7"
+    },
+    {
       "path": "Meteorite/Content/Movies/MainMenu_Background/FMS_MainMenuBackground.mp4",
       "size": 101622423,
       "sha256": "C0E45C31BD8AC28F8B1071029796DB9756557A53E92975CFFBE1F6615E13FFCF"
     },
     {
       "path": "Meteorite/Content/Paks/global.ucas",
-      "size": 3606768,
-      "sha256": "5F9C4D8C7DBBFCB93446734E7B003E8D507E0E15B0FE85234C28F57305A72AF0"
+      "size": 3715456,
+      "sha256": "38E2368879E3663A946BFCF06BF4D4071C9F9DF42CEA3812F80F89F687794422"
     },
     {
       "path": "Meteorite/Content/Paks/global.utoc",
-      "size": 866,
-      "sha256": "E1B0864A3A0D22E30839AADD5D11D8C44768411B2261D880BE6AE16DC1B4D9D4"
+      "size": 878,
+      "sha256": "39826A0383B9EC4683D37E4D623676F377C90F873E21BD77C6AC7AF4962196AC"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk0-Windows.pak",
-      "size": 2598808757,
-      "sha256": "DE1D016DA38B92688012AF00C6A907540E1CA4E824EB5C7225337BC9F5F9AE43"
+      "size": 2616640211,
+      "sha256": "71425A1AF39057DEEE24FC29F7F9F1435CDF1D4BA2D444DCAE81C2B11BB7BF70"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk0-Windows.ucas",
-      "size": 40238731952,
-      "sha256": "A366631328FEFB97F9F3E71E1AA0D94396D85AE026F094B8E46BA5D6E49A78BC"
+      "size": 41927391680,
+      "sha256": "E6BFEEFB81ABB9CB4D1615A89BD10F7C97760BF0E1FA940B8912F0B415CD8BBA"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk0-Windows.utoc",
-      "size": 26599723,
-      "sha256": "5FF20FFB7F0AEEE1238DED38D8221A2BEAF338FC7B5FFD5123D338B7A58BEA98"
+      "size": 28300761,
+      "sha256": "913A2AD84DEC7F890A59219B9F334A411D54D1F9775EB0EC6016FB211E75E9FC"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk1-Windows.pak",
-      "size": 354821554,
-      "sha256": "308190D318FF91CE0263ABC697380E85FD5745887F4FD0247DA9B8464A570DB2"
+      "size": 356625758,
+      "sha256": "71BFCD1724E872EF54B494F965A933F554C1D413B23AFD5EA61FF01112C02BA6"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk1-Windows.ucas",
@@ -886,8 +1056,8 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk10-Windows.pak",
-      "size": 341394018,
-      "sha256": "41F8BC73867412C87E5D0AFE9ADA2A0F17191506FC27F30EB420BF241B7D89DF"
+      "size": 343493352,
+      "sha256": "4AFD37BC78E709CA6BD81540049F8A6215C23AEDF18CEF268D3C1DB68159EB2C"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk10-Windows.ucas",
@@ -906,18 +1076,18 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk115-Windows.ucas",
-      "size": 352217760,
-      "sha256": "E19D47D2502D186A2506A36BDF5A4E4D3D456EC281117B1972249CC4ED384AE6"
+      "size": 352429792,
+      "sha256": "5E29966B45C739D3A05BF4FCD36327D6AEF14827487AA9E52E4BCA472DA58E46"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk115-Windows.utoc",
-      "size": 327717,
-      "sha256": "9D9150D81C55AED5D95B7113E3E1246035404C0136667A10DE178FA063F34B7C"
+      "size": 327801,
+      "sha256": "7A759A20EC855E93392BA0883884DE59F00F5F5C06CE5245351A6D2357916B94"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk12-Windows.pak",
-      "size": 337858322,
-      "sha256": "1225762CB5814D9918B8C71DFC51A84243AA006BB68628DE998050851CCEFEA6"
+      "size": 339441139,
+      "sha256": "355E1638C3976803F319F0DDFB7F776C3DBACFD94867C9849A4322442B8B61C8"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk12-Windows.ucas",
@@ -931,8 +1101,8 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk13-Windows.pak",
-      "size": 334031341,
-      "sha256": "0E7C43DEA82494FC0D76B8CFFA481A36C999DFEEDE51DC68CE9526005F9E9D21"
+      "size": 334776141,
+      "sha256": "AA6F0FE0FB6A817F586CB450F0A17D535F612278F30C053982B3D5900A610A89"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk13-Windows.ucas",
@@ -951,13 +1121,13 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk130-Windows.ucas",
-      "size": 1160381760,
-      "sha256": "6C60D90877C866F0E563E3A102F5A4FB2E19D9BD6038D29AC39F645B91DD5BF3"
+      "size": 1147799936,
+      "sha256": "48D66688D1A3B429F527774491B77C28FA76519E9FD59DAD52BC00FD70532B9A"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk130-Windows.utoc",
-      "size": 636447,
-      "sha256": "B8213AB8A2BB1634289FD7C9CBA3D6227C8CADD1D9396AA0A7151E669069AECB"
+      "size": 614673,
+      "sha256": "D48B6E6822E577ABA726A99B51289E87FA76F9586D8F38F0506857A3C5BD68B9"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk150-Windows.pak",
@@ -966,18 +1136,18 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk150-Windows.ucas",
-      "size": 1633902912,
-      "sha256": "97BCC2ED6EFF50E4CE55C6E89DC686261D986CBCFAAA116BBF76D0362F3AD995"
+      "size": 1637048816,
+      "sha256": "789E47D83E46E1EA8BFAB80FBC6E64673E7F122A92788A5752BE957F22F49FB3"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk150-Windows.utoc",
-      "size": 878547,
-      "sha256": "FDC1C1504BD529B75A97391D4570B85CB6E478F41321B0505EC4BF8DC535D3C9"
+      "size": 879401,
+      "sha256": "511F00290024083223C60491434674BC1E0E4154275079E58A5AC8C095CE5010"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk2-Windows.pak",
-      "size": 340045476,
-      "sha256": "E145C72F90BCFA455C48E34018E5B648F22115B87CA7941EA1D84FC16C3E9D4A"
+      "size": 341636399,
+      "sha256": "13016A56B87B5CFD33BA68F33A650D040BF7039D1B0711238F5EA8D47BDDFD87"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk2-Windows.ucas",
@@ -996,13 +1166,13 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk230-Windows.ucas",
-      "size": 911994016,
-      "sha256": "F083A1D10DEB3642F3252DB17D0105E9DEF4BAA5B605E4F8DA49999283B3E0B4"
+      "size": 921431248,
+      "sha256": "C4081AD447152A5080EFCD9E9745A66CAE64E4D9BFDA986F28B6EE6B11FE3BCF"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk230-Windows.utoc",
-      "size": 569707,
-      "sha256": "593C8364605E41D380220B0AF15660A5DB0BB440506B024AB6251865730333FB"
+      "size": 575923,
+      "sha256": "E24F4923AA2F8F38684D67A01DC8F7B7CC6CC408A324924A9D8DC3CBA22A9D18"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk240-Windows.pak",
@@ -1011,18 +1181,18 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk240-Windows.ucas",
-      "size": 2858735200,
-      "sha256": "4103A6701993431926B4B0EE1E04D80D39A70B4C9CDD3F001E1F57710396E800"
+      "size": 2852443760,
+      "sha256": "3ADF881A5172BEAF43BEB18D6B970A87733C1615ED5B4AA9295105C71324EF2B"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk240-Windows.utoc",
-      "size": 1927792,
-      "sha256": "5BA0A4F68FBB711BB461F66818A3895FC2684447DE29FD232090D90CED9A0D73"
+      "size": 1921324,
+      "sha256": "4AE84302CB4D94A5E2A116F59025674852E2D56EE7940AA9A0F78C4A73323736"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk3-Windows.pak",
-      "size": 363478157,
-      "sha256": "B473FACC243D982BE2C7C0BC5DCC2749F7E267F05B76AB8628DFC07671ED9F1D"
+      "size": 364528936,
+      "sha256": "F10CD882A74C73B0DC42C5915306CD1ACDDEA6D2FC8816CBA1E10FD3AE9CAB96"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk3-Windows.ucas",
@@ -1041,13 +1211,13 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk310-Windows.ucas",
-      "size": 1325698608,
-      "sha256": "8A903E474F6C92CCEB103C2EB03EE1812701A81351A5408277BB437DBB7493FD"
+      "size": 1329893040,
+      "sha256": "9A487B1375D2BCC1F31A9033DECF5A96D580D8C3596AB93976FCEB3A398EC1A5"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk310-Windows.utoc",
-      "size": 833222,
-      "sha256": "2F667DDAEC3121F708BDC40B757F680312EE091C8BA4BC360AFDFE42148C5CA7"
+      "size": 832448,
+      "sha256": "5582DB7B4F07699A079016CB3F29179D589A6E7BF411B8F5D1A41CFEDB661EF6"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk320-Windows.pak",
@@ -1056,13 +1226,13 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk320-Windows.ucas",
-      "size": 598592560,
-      "sha256": "D9F6123C35385063D76259C1EC9A338B97E9D3E1080A9D6C1D16978C8F7784A7"
+      "size": 598592768,
+      "sha256": "1AB4BE76264489F7D0C046E5018B053B78039A245160333555696977940A9240"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk320-Windows.utoc",
-      "size": 414852,
-      "sha256": "557C5DCE74B83E98557FD727BFFC000D5D1427E7C28F63BF937A322A810ACAD0"
+      "size": 414972,
+      "sha256": "F077513B9DD558D221200B173FEDEB410D8FB84C959EE5647167125E895C40C3"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk340-Windows.pak",
@@ -1086,18 +1256,18 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk345-Windows.ucas",
-      "size": 1606012272,
-      "sha256": "2949FCD5DA19962A7B37B87C31FFA0FCD8652D1B7CE6C869974B8128A4E5FC0D"
+      "size": 1595525984,
+      "sha256": "E88F94E1C38D9473F6FAD29D8750D01F0935A328E6FB70577DBF88A01226A855"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk345-Windows.utoc",
-      "size": 944913,
-      "sha256": "FB4EE4DC60EC976FF9E49616001C00A9239C37DB37168FA96DCB297D0582CED0"
+      "size": 933079,
+      "sha256": "CE44E417167451EF9AA8DA9811778238514554AD0AD1B3B32950670B25D7DBDE"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk4-Windows.pak",
-      "size": 354946149,
-      "sha256": "620BE5EB35AAF7D634101204B22111FCDFE2D5C3F590A4490A9A82ACF7038F3D"
+      "size": 358094084,
+      "sha256": "A72C98AC453B94B51D1EE286EBBDDAFDF86228369E9C54717771A5C499451FF1"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk4-Windows.ucas",
@@ -1116,13 +1286,13 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk420-Windows.ucas",
-      "size": 1485389904,
-      "sha256": "8BBE435FB3781860A03C7838437272A79C17730FDF8CAC274BD3429C761B66E5"
+      "size": 1484338448,
+      "sha256": "71AC9F6EC370139FFDDED78047469AE21165D24C88A3978AE07423A7800CA257"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk420-Windows.utoc",
-      "size": 725307,
-      "sha256": "846C0889C03F12B0B699076E8EF2CEECDF281AEAE2162AEE2B04135E1793B895"
+      "size": 725283,
+      "sha256": "89019E8696E435819E368D5FB375EFB2617EADC765F88597787E2987A3FCF8EE"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk440-Windows.pak",
@@ -1131,18 +1301,18 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk440-Windows.ucas",
-      "size": 1625909936,
-      "sha256": "3E839F41C65C329E79312E08CC563A7B787A69B9934DD870862E02224591727C"
+      "size": 1625902640,
+      "sha256": "36385865E15A8A2FBEDE2098ABD6E781C364E582A058903C2EBAD97746AA85E9"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk440-Windows.utoc",
-      "size": 878630,
-      "sha256": "B043889A2C01A14F9AF23288857195A08050F1D91C1AE9122AE0346E998D0EA3"
+      "size": 878714,
+      "sha256": "83889B58BB90ACEF1C85202B33D98F1C1D776C9A760A9A56A3269168F338B706"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk5-Windows.pak",
-      "size": 334591758,
-      "sha256": "129345505902013B2603FABF31CDBD591D83D92D22F6F5B4DBF272AD6B423C24"
+      "size": 334891237,
+      "sha256": "66B2D653A2B7D6D7C4BB3B8C7F08EA813AF1C9F9E61E7544511979FC7245A93C"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk5-Windows.ucas",
@@ -1161,13 +1331,13 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk510-Windows.ucas",
-      "size": 262927216,
-      "sha256": "C27B762F26AFCA65E2CA423EB5CF3F8CEA12581BBEA17FE246ED263C65AE0FD0"
+      "size": 262927040,
+      "sha256": "80C63A495DC47DE17848EF7E2591C144B5CB84CE1B731F0B544BD1AA7F5263FD"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk510-Windows.utoc",
       "size": 210370,
-      "sha256": "2EC75442134CF7DC9489CB7E8D87B01E94B50E3437F3F8077EC9C2575413C834"
+      "sha256": "552ED7B90DC59196DDABC6DC3E3411F90B23BE12B209FE7DC0D97A4823682062"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk520-Windows.pak",
@@ -1176,13 +1346,13 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk520-Windows.ucas",
-      "size": 2667684240,
-      "sha256": "DCE8FF87EC7527CCCD110152EEE4DD90B1C4FD1414B8543E28D3AEAA425EFDEB"
+      "size": 2664538704,
+      "sha256": "3F0DC46511F993B2E122BA3BA6E3C8B0A0E6884DA2EA9CF8F5A9C7CB6E5725FD"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk520-Windows.utoc",
-      "size": 1476825,
-      "sha256": "AAA3114FB37896F515A1629CC2697A304B723403F84ABB0FA7EA922A15BFE098"
+      "size": 1475870,
+      "sha256": "977860EB6EB34F01917CEA5A5B689DE2D486C66747B814C72D867EFD9C0FEE98"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk530-Windows.pak",
@@ -1191,18 +1361,18 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk530-Windows.ucas",
-      "size": 398298704,
-      "sha256": "59E83754B55F3B72C343D2F944ABFAB29338BAAC6FBD9B203A8875C4A9FD8E24"
+      "size": 398295728,
+      "sha256": "8E4C7F6DFB9F47571390A45F8D18CDD58C3BFE166DC213AAAFE62CF2E9645A5C"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk530-Windows.utoc",
-      "size": 249378,
-      "sha256": "BC66CA8F6A0C87E8F09B24C183389A06ABDD225087A3EF242C2457D3ECF7126B"
+      "size": 249426,
+      "sha256": "3EF7F0DB5746A258EAFEBE04555C1F6CA192A202810B3672463D7986A0B1D258"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk6-Windows.pak",
-      "size": 371538078,
-      "sha256": "F6D955B1117336E4F903A74DB05C9CA6971FACA2C223A10C7CCBE68EC3B3525B"
+      "size": 373527014,
+      "sha256": "4A1DB6F2F9D0DEB4B17FA39E36DB8FC19AD2A38FE97465DF258A115190682778"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk6-Windows.ucas",
@@ -1215,9 +1385,24 @@
       "sha256": "93CDEDF273BCFA46FA69ACD19D43B0D12DFE1DDE863A95A971F189F4D51B9C6F"
     },
     {
+      "path": "Meteorite/Content/Paks/pakchunk600-Windows.pak",
+      "size": 339,
+      "sha256": "F1885A919272F7BF1BD501B6776577BD1A0757128E0470B8A62347C0D0F03DD7"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk600-Windows.ucas",
+      "size": 833130064,
+      "sha256": "487886D622E1627A13B515047BDB2A76C834910BE72A7700142AABF1B54B4A86"
+    },
+    {
+      "path": "Meteorite/Content/Paks/pakchunk600-Windows.utoc",
+      "size": 469492,
+      "sha256": "D5D6C428F17812D1C79C24323D173A0985A3A991567E1C76F1DE64FE96C64A81"
+    },
+    {
       "path": "Meteorite/Content/Paks/pakchunk7-Windows.pak",
-      "size": 308066039,
-      "sha256": "D8DB15D400C2C461BAE906FA1CF2B943973AC538AA1FB90F64B439103A0B2114"
+      "size": 310553420,
+      "sha256": "237AEDADE4D657A01B8FFF822AC8D3F24EF86229DEA21D99AB4A63635E7694DA"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk7-Windows.ucas",
@@ -1231,8 +1416,8 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk8-Windows.pak",
-      "size": 333305521,
-      "sha256": "AAA32BC9C183FC2F5D7026EB1BFF6CD640240C5306636AFFE18806823D8FEC21"
+      "size": 335114483,
+      "sha256": "C1A0812A25330553B55D9F49AF23B2A53EADB451BD56500C2341A8567B977B13"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk8-Windows.ucas",
@@ -1246,8 +1431,8 @@
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk9-Windows.pak",
-      "size": 342441492,
-      "sha256": "4AA365A966855BB12830D6A79FD91B0BEB8D28A280D64E9D705F9FA5138065C2"
+      "size": 343492246,
+      "sha256": "72991EE3391CDCF081D2242162705E7B0D548524E726BF2BE0B507BED61AB89E"
     },
     {
       "path": "Meteorite/Content/Paks/pakchunk9-Windows.ucas",
@@ -1268,6 +1453,16 @@
       "path": "Meteorite/Content/UI/Frontend/LoadingScreen/Textures/T_B30_LoadingScreenBackground.png",
       "size": 8969576,
       "sha256": "DD1136004772B3422549FC4A2AB75017CE2C9C8815EE5D71A17FBDFDB0D3CB73"
+    },
+    {
+      "path": "server.zip",
+      "size": 2827764676,
+      "sha256": "A743C5574432775F91BB74605EBA4C42CFEE5140D1E5CB89D6A95C51239C3759"
+    },
+    {
+      "path": "start_protected_game.exe",
+      "size": 3946736,
+      "sha256": "E86F518B447A90790F8458BD7BE36BC42AE3CDAF723E6B9EFCDCEA3B544FD95C"
     }
   ]
 }

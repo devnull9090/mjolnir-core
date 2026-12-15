@@ -36,6 +36,7 @@ mod sim;
 mod tagdiff;
 mod texture;
 mod ue;
+mod uediff;
 mod zenrt;
 
 /// Find a data file that ships alongside the binary.
@@ -211,6 +212,8 @@ enum Command {
     Packageid(container::PackageIdArgs),
     /// Diff the shipped tags of two builds, field by field.
     Tagdiff(tagdiff::TagDiffArgs),
+    /// Diff non-tag Unreal assets, legacy paks, ScriptObjects, and `.locres` strings.
+    Uediff(uediff::UeDiffArgs),
 }
 
 #[derive(Args)]
@@ -615,6 +618,7 @@ fn main() -> Result<()> {
         Command::Dev(a) => dev::run(a),
         Command::Packageid(a) => container::run_packageid(a),
         Command::Tagdiff(a) => tagdiff::run(a),
+        Command::Uediff(a) => uediff::run(a),
     }
 }
 
@@ -869,7 +873,7 @@ fn data(a: DataArgs) -> Result<()> {
 /// identical. This is the precondition for any editing feature: a writer that
 /// cannot reproduce an untouched tag cannot be trusted with a modified one.
 fn roundtrip(a: ValidateArgs) -> Result<()> {
-    let idx = index::build(&a.src.paks)?;
+    let idx = index::build_shipped(&a.src.paks)?;
     let oodle = a.src.oodle_roots();
     let by_group = idx.by_group();
 
@@ -2846,7 +2850,7 @@ fn compile(a: CompileArgs) -> Result<()> {
 /// carries that name on the child node that names its callee, so reading all
 /// thirteen scenarios recovers the table without touching the engine binary.
 fn scripting(a: ScriptingArgs) -> Result<()> {
-    let idx = index::build(&a.src.paks)?;
+    let idx = index::build_shipped(&a.src.paks)?;
     let by_group = idx.by_group();
     let entries = by_group
         .get("scenario")
@@ -3033,7 +3037,7 @@ fn print_node(node: &blam_tag::view::Node, depth: u32, a: &PrintOpts) {
 }
 
 fn export_defs(a: DefsArgs) -> Result<()> {
-    let idx = index::build(&a.src.paks)?;
+    let idx = index::build_shipped(&a.src.paks)?;
     let by_group = idx.by_group();
     let oodle = a.src.oodle_roots();
 
@@ -3465,7 +3469,7 @@ struct Checks {
 }
 
 fn validate(a: ValidateArgs) -> Result<()> {
-    let idx = index::build(&a.src.paks)?;
+    let idx = index::build_shipped(&a.src.paks)?;
     let oodle = a.src.oodle_roots();
     let by_group = idx.by_group();
 

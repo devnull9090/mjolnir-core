@@ -1,32 +1,29 @@
 //! The running game's `string_id` registry.
 //!
 //! A `string id` field holds a 32-bit id, and the engine resolves it against a
-//! registry it builds at load: 2,678 built-in names the module ships, then
-//! every name the loaded tags register, numbered sequentially from 1068. A
-//! name the registry does not hold is what makes the native parser reject a
-//! whole tag (`docs/iostore_packaging.md`, *a string-id hazard*) — so before a
-//! string-id edit is poked or packed, this is where to ask whether the game
-//! knows the word.
+//! registry it builds at load: built-in names the module ships (2,678 on CU4,
+//! 2,663 on CU5), then every name the loaded tags register, numbered
+//! sequentially from 1068. A name the registry does not hold is what makes the
+//! native parser reject a whole tag (`docs/iostore_packaging.md`, *a string-id
+//! hazard*) — so before a string-id edit is poked or packed, this is where to
+//! ask whether the game knows the word.
 //!
 //! The registry is a chained hash table whose nodes point into one storage
-//! blob of NUL-terminated names. Its dimensions are fixed in the module and
-//! checked here before a byte of it is trusted. Measured 2026-09-05 on CU4 in
-//! A30: 64,293 names, every built-in id present, `fork_d = 0x1677`,
-//! `warthog_d = 0x17D2`.
+//! blob of NUL-terminated names. Its dimensions are fixed per build in the
+//! module and checked here against [`Profile`] before a byte of it is trusted.
+//! Measured 2026-09-05 on CU4 in A30: 64,293 names, every built-in id present,
+//! `fork_d = 0x1677`, `warthog_d = 0x17D2`.
 
 use std::collections::HashMap;
 
 use crate::tagtable::{Memory, Profile};
 use crate::{Error, Result};
 
-const BUCKETS: u32 = 1_046_528;
-const MAX_ENTRIES: u32 = 523_264;
 const VALUE_SIZE: u64 = 4;
 const HEADER: u64 = 0x38;
 const NODE: usize = 0x1c;
 const NODE_NEXT: usize = 0x10;
 const NODE_OFFSET: usize = 0x18;
-const BUILTIN_COUNT: usize = 2_678;
 const BUILTIN_STRIDE: usize = 16;
 /// Longest name the engine stores.
 pub const MAX_NAME: usize = 127;
@@ -97,26 +94,28 @@ impl StringIds {
         if map == 0 || storage == 0 {
             return Err(Error::NoMission);
         }
+        let expected_buckets = profile.string_id_buckets;
+        let expected_max = profile.string_id_max_entries;
         let h = m.read(map, HEADER as usize)?;
         let buckets = u32::from_le_bytes(h[0..4].try_into().unwrap());
         let max = u32::from_le_bytes(h[4..8].try_into().unwrap());
         let value = u64::from_le_bytes(h[8..16].try_into().unwrap());
-        if buckets != BUCKETS || max != MAX_ENTRIES || value != VALUE_SIZE {
+        if buckets != expected_buckets || max != expected_max || value != VALUE_SIZE {
             return Err(Error::Layout {
                 what: "string-id registry",
                 detail: format!("buckets {buckets}, max {max}, value size {value}"),
             });
         }
-        if count > u64::from(MAX_ENTRIES) || used > 64 << 20 {
+        if count > u64::from(expected_max) || used > 64 << 20 {
             return Err(Error::Layout {
                 what: "string-id registry",
                 detail: format!("{count} names in {used} bytes"),
             });
         }
         let blob = m.read(storage, used as usize)?;
-        let bucket_ptrs = m.read(map + HEADER, BUCKETS as usize * 8)?;
+        let bucket_ptrs = m.read(map + HEADER, expected_buckets as usize * 8)?;
         let mut entries = Vec::with_capacity(count as usize);
-        for b in 0..BUCKETS as usize {
+        for b in 0..expected_buckets as usize {
             let mut node = u64::from_le_bytes(bucket_ptrs[b * 8..b * 8 + 8].try_into().unwrap());
             let mut hops = 0usize;
             while node != 0 {
@@ -142,7 +141,7 @@ impl StringIds {
                 entries.push((key, name));
                 node = next;
                 hops += 1;
-                if hops > MAX_ENTRIES as usize {
+                if hops > expected_max as usize {
                     return Err(Error::Layout {
                         what: "string-id registry",
                         detail: format!("bucket {b} chains without end"),
@@ -161,18 +160,19 @@ impl StringIds {
     }
 
     /// The built-in ids the module ships, for a cross-check against the
-    /// registry: `(id, name)` for each of the 2,678 slots.
+    /// registry: `(id, name)` for each slot in `profile.string_id_builtin_count`.
     pub fn builtins(
         m: &impl Memory,
         dll_base: u64,
         profile: &Profile,
     ) -> Result<Vec<(u32, String)>> {
+        let count = profile.string_id_builtin_count;
         let t = m.read(
             dll_base + profile.string_id_builtin,
-            BUILTIN_COUNT * BUILTIN_STRIDE,
+            count * BUILTIN_STRIDE,
         )?;
-        let mut out = Vec::with_capacity(BUILTIN_COUNT);
-        for i in 0..BUILTIN_COUNT {
+        let mut out = Vec::with_capacity(count);
+        for i in 0..count {
             let e = &t[i * BUILTIN_STRIDE..(i + 1) * BUILTIN_STRIDE];
             let id = u32::from_le_bytes(e[0..4].try_into().unwrap());
             let ptr = u64::from_le_bytes(e[8..16].try_into().unwrap());
@@ -234,14 +234,14 @@ impl StringIds {
 mod tests {
     use super::*;
     use crate::tagtable::testing::Mock;
-    use crate::tagtable::CU4;
+    use crate::tagtable::{Profile, CU4, CU5};
 
     const DLL: u64 = 0x7FF0_0000_0000;
     const MAP: u64 = 0x4000_0000;
     const STORAGE: u64 = 0x5000_0000;
     const NODES: u64 = 0x6000_0000;
 
-    fn registry(names: &[(u32, &str)]) -> Mock {
+    fn registry(profile: &Profile, names: &[(u32, &str)]) -> Mock {
         let mut m = Mock::default();
         let mut blob = Vec::new();
         let mut offsets = Vec::new();
@@ -250,17 +250,17 @@ mod tests {
             blob.extend_from_slice(n.as_bytes());
             blob.push(0);
         }
-        m.put_u64(DLL + CU4.string_id_map, MAP);
-        m.put_u64(DLL + CU4.string_id_storage, STORAGE);
-        m.put_u64(DLL + CU4.string_id_used, blob.len() as u64);
-        m.put_u64(DLL + CU4.string_id_count, names.len() as u64);
+        m.put_u64(DLL + profile.string_id_map, MAP);
+        m.put_u64(DLL + profile.string_id_storage, STORAGE);
+        m.put_u64(DLL + profile.string_id_used, blob.len() as u64);
+        m.put_u64(DLL + profile.string_id_count, names.len() as u64);
         m.put(STORAGE, &blob);
         let mut header = vec![0u8; HEADER as usize];
-        header[0..4].copy_from_slice(&BUCKETS.to_le_bytes());
-        header[4..8].copy_from_slice(&MAX_ENTRIES.to_le_bytes());
+        header[0..4].copy_from_slice(&profile.string_id_buckets.to_le_bytes());
+        header[4..8].copy_from_slice(&profile.string_id_max_entries.to_le_bytes());
         header[8..16].copy_from_slice(&VALUE_SIZE.to_le_bytes());
         // Two names share bucket 0 (a chain), the rest sit alone.
-        let mut buckets = vec![0u8; BUCKETS as usize * 8];
+        let mut buckets = vec![0u8; profile.string_id_buckets as usize * 8];
         let mut table = header;
         let mut nodes = vec![0u8; names.len() * NODE];
         for (i, (id, _)) in names.iter().enumerate() {
@@ -295,29 +295,34 @@ mod tests {
 
     #[test]
     fn the_registry_is_walked_and_indexed() {
-        let m = registry(&[
-            (1, "default"),
-            (0x1677, "fork_d"),
-            (0x17D2, "warthog_d"),
-            (2, "reload_1"),
-        ]);
-        let ids = StringIds::read(&m, DLL, &CU4).unwrap();
-        assert_eq!(ids.len(), 4);
-        assert_eq!(ids.id("fork_d"), Some(0x1677));
-        assert_eq!(ids.id("Warthog D"), Some(0x17D2));
-        assert_eq!(ids.id(""), Some(NONE));
-        assert_eq!(ids.id("not_registered"), None);
-        assert_eq!(ids.name(2), Some("reload_1"));
-        assert_eq!(ids.name(NONE), Some(""));
-        assert_eq!(ids.iter().next(), Some((1, "default")));
+        for profile in [&CU5, &CU4] {
+            let m = registry(
+                profile,
+                &[
+                    (1, "default"),
+                    (0x1677, "fork_d"),
+                    (0x17D2, "warthog_d"),
+                    (2, "reload_1"),
+                ],
+            );
+            let ids = StringIds::read(&m, DLL, profile).unwrap();
+            assert_eq!(ids.len(), 4);
+            assert_eq!(ids.id("fork_d"), Some(0x1677));
+            assert_eq!(ids.id("Warthog D"), Some(0x17D2));
+            assert_eq!(ids.id(""), Some(NONE));
+            assert_eq!(ids.id("not_registered"), None);
+            assert_eq!(ids.name(2), Some("reload_1"));
+            assert_eq!(ids.name(NONE), Some(""));
+            assert_eq!(ids.iter().next(), Some((1, "default")));
+        }
     }
 
     #[test]
     fn a_count_mismatch_is_refused() {
-        let mut m = registry(&[(1, "default"), (2, "reload_1")]);
-        m.put_u64(DLL + CU4.string_id_count, 3);
+        let mut m = registry(&CU5, &[(1, "default"), (2, "reload_1")]);
+        m.put_u64(DLL + CU5.string_id_count, 3);
         assert!(matches!(
-            StringIds::read(&m, DLL, &CU4),
+            StringIds::read(&m, DLL, &CU5),
             Err(Error::Layout {
                 what: "string-id registry",
                 ..
@@ -327,14 +332,16 @@ mod tests {
 
     #[test]
     fn foreign_dimensions_are_refused() {
-        let mut m = registry(&[(1, "default")]);
+        let mut m = registry(&CU5, &[(1, "default")]);
         let mut h = m.read(MAP, HEADER as usize).unwrap();
         h[0..4].copy_from_slice(&1u32.to_le_bytes());
-        let mut table = m.read(MAP, HEADER as usize + BUCKETS as usize * 8).unwrap();
+        let mut table = m
+            .read(MAP, HEADER as usize + CU5.string_id_buckets as usize * 8)
+            .unwrap();
         table[..HEADER as usize].copy_from_slice(&h);
         m.put(MAP, &table);
         assert!(matches!(
-            StringIds::read(&m, DLL, &CU4),
+            StringIds::read(&m, DLL, &CU5),
             Err(Error::Layout {
                 what: "string-id registry",
                 ..

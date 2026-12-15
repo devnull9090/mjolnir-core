@@ -96,7 +96,31 @@ pub struct Profile {
     pub string_id_map: u64,
     /// The engine's built-in ids, sixteen bytes each.
     pub string_id_builtin: u64,
+    /// Number of hash buckets in the live `string_id` map.
+    pub string_id_buckets: u32,
+    /// Maximum number of entries in the live `string_id` map.
+    pub string_id_max_entries: u32,
+    /// Number of built-in string-id slots in `string_id_builtin`.
+    pub string_id_builtin_count: usize,
 }
+
+/// Steam `2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5`, tag module
+/// `31DC9017…8B2C` (`14,463,760` bytes, PE timestamp `0x6b0f0a65`).
+pub const CU5: Profile = Profile {
+    label: "Steam CU5 2026.12.01.1171633.4",
+    dll_sha256: "31DC9017291B892E67211037C630C7F5BB1538503C985EF9381550C5D9658B2C",
+    tag_table_pointer: 0x017C_1250,
+    segment_table: 0x02BB_F400,
+    string_id_storage: 0x012F_3130,
+    string_id_used: 0x012F_3138,
+    string_id_strings: 0x012F_3140,
+    string_id_count: 0x012F_3148,
+    string_id_map: 0x012F_3160,
+    string_id_builtin: 0x0082_E500,
+    string_id_buckets: 0x0009_6000,
+    string_id_max_entries: 0x0004_B000,
+    string_id_builtin_count: 2_663,
+};
 
 /// Steam `2026.08.11.1121610.2-Rel-i343-Meteorite-2607-CU4`, tag module
 /// `C8C14440…3BF7` (`docs/build_lock.md`).
@@ -111,10 +135,13 @@ pub const CU4: Profile = Profile {
     string_id_count: 0x0135_74A8,
     string_id_map: 0x0135_74C0,
     string_id_builtin: 0x0082_F0A0,
+    string_id_buckets: 0x000F_F800,
+    string_id_max_entries: 0x0007_FC00,
+    string_id_builtin_count: 2_678,
 };
 
 /// Every build this crate knows, newest first.
-pub const PROFILES: &[Profile] = &[CU4];
+pub const PROFILES: &[Profile] = &[CU5, CU4];
 
 /// One anchor into the tag module's code: an instruction shape that refers
 /// to a global through a RIP-relative displacement, with the displacement
@@ -150,12 +177,13 @@ pub const ANCHORS: [Anchor; 4] = [
         disp_at: 3,
     },
     // The registry's constructor storing the name storage pointer, then
-    // sizing the hash table: 0xFF800 buckets and 0x7FC00 entries at most —
-    // the header numbers the live read sees. The other five registry
-    // globals sit at fixed offsets from this one.
+    // sizing the hash table: `mov edx, <buckets>; mov r8d, <max_entries>;
+    // lea rcx, [rip+d]; call hash_init` (CU4: 0xFF800/0x7FC00; CU5:
+    // 0x96000/0x4B000). The other five registry globals sit at fixed offsets
+    // from this one.
     Anchor {
         name: "string-id storage",
-        pattern: "48 89 05 ? ? ? ? BA 00 F8 0F 00 41 B8 00 FC 07 00",
+        pattern: "48 89 05 ? ? ? ? BA ? ? ? ? 41 B8 ? ? ? ? 48 8D 0D ? ? ? ? E8",
         disp_at: 3,
     },
     // A builtin-id lookup: `lea rax, [rip+d]; mov eax, [rax+rdi*8]`.
@@ -173,14 +201,20 @@ const REGISTRY_STRINGS: u64 = 0x10;
 const REGISTRY_COUNT: u64 = 0x18;
 const REGISTRY_MAP: u64 = 0x30;
 
-/// Resolve one anchor in the module image: the RVA it refers to.
-pub fn resolve_anchor(image: &[u8], anchor: &Anchor) -> Result<u64> {
+/// Resolve one anchor in the module image: `(target_rva, match_offset_in_code, code)`.
+fn resolve_anchor_in_text<'a>(image: &'a [u8], anchor: &Anchor) -> Result<(u64, usize, &'a [u8])> {
     let (text_rva, text_off, code) = crate::objects::text_section(image)?;
     let m = crate::objects::find_unique(code, anchor.pattern)?;
     let disp_off = text_off + m + anchor.disp_at;
     let disp = i32::from_le_bytes(image[disp_off..disp_off + 4].try_into().unwrap());
     let next_rva = text_rva + m as u64 + anchor.disp_at as u64 + 4;
-    Ok((next_rva as i64 + disp as i64) as u64)
+    Ok(((next_rva as i64 + disp as i64) as u64, m, code))
+}
+
+/// Resolve one anchor in the module image: the RVA it refers to.
+pub fn resolve_anchor(image: &[u8], anchor: &Anchor) -> Result<u64> {
+    let (rva, _, _) = resolve_anchor_in_text(image, anchor)?;
+    Ok(rva)
 }
 
 /// Derive a profile from the module image on disk when no measured profile
@@ -189,13 +223,35 @@ pub fn resolve_anchor(image: &[u8], anchor: &Anchor) -> Result<u64> {
 /// measured profile does — one per process lifetime.
 pub fn derive_profile(image: &[u8], dll_sha256: &str) -> Result<&'static Profile> {
     let mut rvas = [0u64; 4];
+    let mut matches = [0usize; 4];
+    let mut text_code: &[u8] = &[];
     for (i, anchor) in ANCHORS.iter().enumerate() {
-        rvas[i] = resolve_anchor(image, anchor).map_err(|e| Error::Layout {
+        let (rva, m, code) = resolve_anchor_in_text(image, anchor).map_err(|e| Error::Layout {
             what: "tag module signatures",
             detail: format!("{}: {e}", anchor.name),
         })?;
+        rvas[i] = rva;
+        matches[i] = m;
+        text_code = code;
     }
     let storage = rvas[2];
+    let str_m = matches[2];
+    let string_id_buckets =
+        u32::from_le_bytes(text_code[str_m + 8..str_m + 12].try_into().unwrap());
+    let string_id_max_entries =
+        u32::from_le_bytes(text_code[str_m + 14..str_m + 18].try_into().unwrap());
+    // Preceding `cmp r14d, <last_builtin_idx>; ja +0x13; add rdi, rdi` sits
+    // 12 bytes before `ANCHORS[3]` (`lea rax, [rip+d]`).
+    let builtin_m = matches[3];
+    let string_id_builtin_count = match builtin_m
+        .checked_sub(12)
+        .and_then(|start| text_code.get(start..builtin_m))
+    {
+        Some(pre) if pre[..3] == [0x41, 0x81, 0xFE] && pre[7..12] == [0x77, 0x13, 0x48, 0x03, 0xFF] => {
+            u32::from_le_bytes(pre[3..7].try_into().unwrap()) as usize + 1
+        }
+        _ => CU5.string_id_builtin_count,
+    };
     let profile = Profile {
         label: Box::leak(format!("signature-derived {}", &dll_sha256[..8]).into_boxed_str()),
         dll_sha256: Box::leak(dll_sha256.to_string().into_boxed_str()),
@@ -207,6 +263,9 @@ pub fn derive_profile(image: &[u8], dll_sha256: &str) -> Result<&'static Profile
         string_id_count: storage + REGISTRY_COUNT,
         string_id_map: storage + REGISTRY_MAP,
         string_id_builtin: rvas[3],
+        string_id_buckets,
+        string_id_max_entries,
+        string_id_builtin_count,
     };
     if profile.rvas().iter().any(|rva| *rva >= image.len() as u64 + 0x10000) {
         return Err(Error::Layout {
@@ -814,8 +873,8 @@ mod tests {
     }
 
     /// Against the installed game: the four anchors match once each in the
-    /// CU4 module and reproduce every measured RVA — the derived profile is
-    /// the measured one.
+    /// CU4 or CU5 module and reproduce every measured RVA — the derived profile
+    /// matches the measured one.
     #[test]
     fn anchors_reproduce_the_measured_profile() {
         let Some(path) = installed_tag_dll() else {
@@ -824,11 +883,43 @@ mod tests {
         let image = std::fs::read(&path).unwrap();
         let sha = sha256_file(&path).unwrap();
         let derived = derive_profile(&image, &sha).unwrap();
-        if sha.eq_ignore_ascii_case(CU4.dll_sha256) {
-            assert_eq!(derived.rvas(), CU4.rvas());
+        if let Some(known) = profile_for(&sha) {
+            assert_eq!(derived.rvas(), known.rvas());
+            assert_eq!(derived.string_id_buckets, known.string_id_buckets);
+            assert_eq!(derived.string_id_max_entries, known.string_id_max_entries);
+            assert_eq!(derived.string_id_builtin_count, known.string_id_builtin_count);
         } else {
-            eprintln!("module {sha} is not CU4; derived {derived:#x?}");
+            eprintln!("module {sha} is not a measured profile; derived {derived:#x?}");
             assert!(derived.rvas().iter().all(|r| *r > 0));
+        }
+    }
+
+    #[test]
+    fn string_id_storage_anchor_decodes_both_cu4_and_cu5_shapes() {
+        for (buckets, max_entries) in [
+            (CU4.string_id_buckets, CU4.string_id_max_entries),
+            (CU5.string_id_buckets, CU5.string_id_max_entries),
+        ] {
+            let mut image = vec![0u8; 0x400 + 64];
+            image[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+            image[0x80..0x84].copy_from_slice(b"PE\0\0");
+            image[0x86..0x88].copy_from_slice(&1u16.to_le_bytes());
+            let table = 0x80 + 4 + 20;
+            image[table..table + 8].copy_from_slice(b".text\0\0\0");
+            image[table + 12..table + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+            image[table + 16..table + 20].copy_from_slice(&64u32.to_le_bytes());
+            image[table + 20..table + 24].copy_from_slice(&0x400u32.to_le_bytes());
+            let code = 0x400 + 4;
+            image[code..code + 3].copy_from_slice(&[0x48, 0x89, 0x05]);
+            let disp = (0x3000i64 - (0x1000 + 4 + 7)) as i32;
+            image[code + 3..code + 7].copy_from_slice(&disp.to_le_bytes());
+            image[code + 7] = 0xBA;
+            image[code + 8..code + 12].copy_from_slice(&buckets.to_le_bytes());
+            image[code + 12..code + 14].copy_from_slice(&[0x41, 0xB8]);
+            image[code + 14..code + 18].copy_from_slice(&max_entries.to_le_bytes());
+            image[code + 18..code + 21].copy_from_slice(&[0x48, 0x8D, 0x0D]);
+            image[code + 25] = 0xE8;
+            assert_eq!(resolve_anchor(&image, &ANCHORS[2]).unwrap(), 0x3000);
         }
     }
 
@@ -1087,7 +1178,14 @@ mod tests {
         }
         let mut seen = std::collections::HashSet::new();
         assert!(PROFILES.iter().all(|p| seen.insert(p.dll_sha256)));
-        assert!(profile_for(&CU4.dll_sha256.to_ascii_lowercase()).is_some());
+        assert_eq!(
+            profile_for(&CU5.dll_sha256.to_ascii_lowercase()).map(|p| p.label),
+            Some(CU5.label)
+        );
+        assert_eq!(
+            profile_for(&CU4.dll_sha256.to_ascii_lowercase()).map(|p| p.label),
+            Some(CU4.label)
+        );
         assert!(profile_for("00").is_none());
     }
 }

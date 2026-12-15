@@ -1,6 +1,6 @@
 # Game Update Pipeline
 
-**Since:** CU4 (`2026.08.11.1121610.2-Rel-i343-Meteorite-2607-CU4`), 2026-08-18
+**Current build:** CU5 (`2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5`), 2026-12-15 (pipeline introduced in CU4, 2026-08-18)
 
 Steam updates the game in place. The moment a patch lands, the previous build is gone, and with
 it any chance of asking "what did this update actually change" — CU4 nearly taught us that the
@@ -74,6 +74,18 @@ An update can add Wwise banks. Regenerate the list the hub and launcher refuse, 
 cargo run -p ue-iostore --example pak_banks -- \
     "C:\...\Halo Campaign Evolved\Meteorite\Content\Paks" defs/hce/shipped_banks.json
 ```
+
+For everything outside `/Tags/` (non-tag IoStore assets, legacy `.pak` assets, `global.utoc`
+`ScriptObjects`, and UE4/UE5 `.locres` localization string tables), run `mjolnir uediff`:
+
+```bash
+mjolnir uediff --paks-a D:/hce-prev/Meteorite/Content/Paks \
+               --paks-b "C:\...\Halo Campaign Evolved\Meteorite\Content\Paks" \
+               --json uediff.json
+```
+
+(`.locres` parsing supports Compact v1, Optimized v2, and UE5 `Optimized_CityHash64_UTF16` v3
+tables via the little-endian `FGuid` `LOCRES_MAGIC` fixed in CU5.)
 
 ## 3. Publish — `blog/` and the update report
 

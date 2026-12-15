@@ -75,45 +75,120 @@
 #include "forge_actions.h"
 #include "forge_gamepad.h"
 
-// ---- Build fingerprint and RVAs: HaloSimulation_tag_release.dll, CU4 ------
-// Steam's copy and the Xbox app's differ only in the header (docs/game_pass.md).
-#define TIMESTAMP_STEAM      0x6a7a740au
-#define TIMESTAMP_GAME_PASS  0x6a7a741du
-#define RVA_SANDBOX_VTABLE   0x85d740   // the sandbox engine's vtable (114 slots)
-#define RVA_SANDBOX_VAR_VTBL 0x83c470   // sandbox game-variant vtable (0xf890 bytes)
-#define RVA_ACTIVE_SANDBOX   0x2c33ab0  // pointer to active sandbox variant written by new-map (0x300ce0)
-#define SLOT_INDEX           0x6970     // its slot 0: returns the engine index, 1
-#define SLOT_TICK            113        // runs once a tick, sandbox only
-#define RVA_SLOT_TICK        0x3036f0   // what CU4 has in slot 113
-#define RVA_SEND_REQUEST     0x4074c0   // void (const request *): queue an editor request
-#define RVA_IS_EDITING       0x2fe810   // bool (player index): the player is the monitor
-#define RVA_PLACE_CHECK      0x306550   // bool (u8, object, 0, 0, 0): a palette entry can copy it
-#define RVA_TAG_TABLE        0x182d1e8  // pointer to the tag instance table
-#define RVA_CAN_CREATE       0x3049e0   // bool (tag index, out*): multiplayer data, quota and budget allow one more
-#define RVA_SCENARIO         0x10c3558  // pointer to the loaded scenario's tag data
-#define RVA_BLOCK_BASES      0x2c2ccc0  // tag data bases: a block handle h is at bases[h >> 28] + h*4
+// ---- Build profiles: HaloSimulation_tag_release.dll -------------------------
+// Steam CU4 and Game Pass CU4 differ only in the header timestamp (docs/game_pass.md).
+// CU5 (Firefight update) shifted both RVAs and several struct offsets.
+typedef struct {
+    const char *label;
+    uint32_t timestamp;
+    uint32_t rva_sandbox_vtable;
+    uint32_t rva_sandbox_var_vtbl;
+    uint32_t rva_active_sandbox;
+    uint32_t slot_index;
+    uint32_t slot_tick;
+    uint32_t rva_slot_tick;
+    uint32_t rva_send_request;
+    uint32_t rva_is_editing;
+    uint32_t rva_place_check;
+    uint32_t rva_tag_table;
+    uint32_t rva_can_create;
+    uint32_t rva_scenario;
+    uint32_t rva_block_bases;
+    uint32_t rva_mv_live;
+    uint32_t rva_mv_encode;
+    uint32_t rva_mv_decode;
+    uint32_t rva_mv_copy;
+    uint32_t rva_mv_from_scenario;
+    uint32_t rva_mv_delete_all;
+    uint32_t rva_mv_create_all;
+    uint32_t rva_mv_budget;
+    uint32_t rva_apply_properties;
+    uint32_t rva_mv_entry_dirty;
+    uint32_t rva_new_map_build;
+    uint32_t rva_mv_add_entry;
+    uint32_t rva_mv_create;
+    uint32_t rva_mv_flat_index;
+    uint32_t rva_mv_quota_add;
+    uint32_t rva_drag_array;
+    uint32_t rva_object_origin;
+    uint32_t rva_unit_view_origin;
+    uint32_t rva_object_axes;
+    uint32_t rva_object_pre_move;
+    uint32_t rva_object_set_pose;
+    uint32_t rva_object_modified;
+    size_t mv_size;
+    size_t mv_encoding_version;
+    size_t mv_map_id;
+    size_t mv_guid;
+    size_t mv_bounds;
+    size_t mv_budget;
+    size_t mv_label_strings;
+    size_t mv_labels;
+    size_t mv_label_count;
+    size_t mv_entry_table;
+    size_t mv_quotas;
+    size_t player_stride;
+    size_t options_game_variant;
+    size_t sandbox_tail_offset;
+    size_t scenario_palettes;
+    size_t object_mp_block;
+} sim_profile_t;
 
-// Map variants (docs/re/map_variant_format.md, "Layouts" in docs/re/forge_engine.md).
-#define RVA_MV_LIVE          0x32b600   // map variant *(void): the live one, NULL outside multiplayer
-#define RVA_MV_ENCODE        0x32cfb0   // void (mv*, bitstream*)
-#define RVA_MV_DECODE        0x32d810   // bool (mv*, bitstream*)
-#define RVA_MV_COPY          0x32bdb0   // void (dst*, src*, bool): make src current, as new-map does with a session's
-#define RVA_MV_FROM_SCENARIO 0x32cc00   // void (mv*): build from the scenario's placements
-#define RVA_MV_DELETE_ALL    0x32f710   // void (void): delete every object the variant made
-#define RVA_MV_CREATE_ALL    0x32f6a0   // void (mv*): create every entry's object (round reset, host migration)
-#define RVA_MV_BUDGET        0x32e300   // void (mv*): recount the budget spent
-#define RVA_APPLY_PROPERTIES 0x3071e0   // void (player, object, const properties *): request 5's applier
-#define RVA_MV_ENTRY_DIRTY   0x4d1b70   // void (entry, mask): mark entry dirty (1 props, 2 transform, 4 quota, 7 create/delete)
-#define RVA_NEW_MAP_BUILD    0x2ace53   // new-map's `call RVA_MV_FROM_SCENARIO`
-#define MV_SIZE              0xd9c0
+static const sim_profile_t SIM_PROFILES[] = {
+    {
+        "CU4 Steam",
+        0x6a7a740au,
+        0x85d740u,  0x83c470u,  0x2c33ab0u, 0x6970u, 113u, 0x3036f0u,
+        0x4074c0u,  0x2fe810u,  0x306550u,  0x182d1e8u, 0x3049e0u, 0x10c3558u, 0x2c2ccc0u,
+        0x32b600u,  0x32cfb0u,  0x32d810u,  0x32bdb0u,  0x32cc00u, 0x32f710u,  0x32f6a0u,
+        0x32e300u,  0x3071e0u,  0x4d1b70u,  0x2ace53u,  0x32eff0u, 0x32f450u,  0x32ce10u,
+        0x32e3b0u,  0x10ccc90u, 0x5a6780u,  0x603860u,  0x5a6ae0u, 0x5ec880u,  0x59f600u,
+        0x59f470u,
+        0xd9c0u, 0x2b0u, 0x2b4u, 0x2b8u, 0x2c8u, 0x2e0u,
+        0x2f4u,  0x12f8u, 0x14f8u, 0x14fcu, 0xd640u,
+        0x4b0u,  0x15f0u, 0xf860u, 0x214u, 0x124u,
+    },
+    {
+        "CU4 Game Pass",
+        0x6a7a741du,
+        0x85d740u,  0x83c470u,  0x2c33ab0u, 0x6970u, 113u, 0x3036f0u,
+        0x4074c0u,  0x2fe810u,  0x306550u,  0x182d1e8u, 0x3049e0u, 0x10c3558u, 0x2c2ccc0u,
+        0x32b600u,  0x32cfb0u,  0x32d810u,  0x32bdb0u,  0x32cc00u, 0x32f710u,  0x32f6a0u,
+        0x32e300u,  0x3071e0u,  0x4d1b70u,  0x2ace53u,  0x32eff0u, 0x32f450u,  0x32ce10u,
+        0x32e3b0u,  0x10ccc90u, 0x5a6780u,  0x603860u,  0x5a6ae0u, 0x5ec880u,  0x59f600u,
+        0x59f470u,
+        0xd9c0u, 0x2b0u, 0x2b4u, 0x2b8u, 0x2c8u, 0x2e0u,
+        0x2f4u,  0x12f8u, 0x14f8u, 0x14fcu, 0xd640u,
+        0x4b0u,  0x15f0u, 0xf860u, 0x214u, 0x124u,
+    },
+    {
+        "CU5 Steam",
+        0x6b0f0a65u,
+        0x869a28u,  0x83b788u,  0x2bc64b0u, 0x6ab0u, 117u, 0x329b10u,
+        0x41bee0u,  0x324d10u,  0x32c990u,  0x17c1250u, 0x32ae20u, 0x1093ed0u, 0x2bbf400u,
+        0x34ca30u,  0x34e3c0u,  0x34ec20u,  0x34d1e0u,  0x34e010u, 0x350b30u,  0x350ac0u,
+        0x34f710u,  0x32d620u,  0x4d6dd0u,  0x29c353u,  0x350400u, 0x350870u,  0x34e220u,
+        0x34f7c0u,  0x109d528u, 0x5ac6f0u,  0x605f50u,  0x5aca50u, 0x5ef0c0u,  0x5a58d0u,
+        0x5a5740u,
+        0xd890u, 0x180u, 0x184u, 0x188u, 0x198u, 0x1b0u,
+        0x1c4u,  0x11c8u, 0x13c8u, 0x13ccu, 0xd510u,
+        0x500u,  0xf60u, 0xf968u, 0x228u, 0x104u,
+    },
+};
+
+static const sim_profile_t *g_sim;
+
+static const sim_profile_t *find_sim_profile(uint32_t stamp) {
+    for (size_t i = 0; i < sizeof SIM_PROFILES / sizeof SIM_PROFILES[0]; i++) {
+        if (SIM_PROFILES[i].timestamp == stamp) return &SIM_PROFILES[i];
+    }
+    return NULL;
+}
+
+#define MV_SIZE_MAX          0xd9c0u
 #define MV_ENTRIES           651
-#define MV_MAP_ID            0x2b4
-#define MV_ENCODING_VERSION  0x2b0      // i16: 32 in CE, 31 in MCC's files
-#define MV_GUID              0x2b8      // 16 bytes, written from version 32 on
-#define MV_BOUNDS            0x2c8      // x min, x max, y min, y max, z min, z max
-#define MV_ENTRY_TABLE       0x14fc     // 651 entries of 0x4c
 #define MV_ENTRY_STRIDE      0x4c
-#define MV_BITS_BYTES        0x7000     // the buffer the engine's own normaliser (0x5323a0) uses
+#define MV_BITS_BYTES        0x7000     // the buffer the engine's own normaliser uses
 
 // The thread-local block (TLS[_tls_index]) and the structures it points at.
 #define TLS_OBJECTS          0x20       // object data array
@@ -122,7 +197,6 @@
 #define TLS_PLAYER_USERS     0x118      // player -> local user map
 #define ARRAY_DATA           0x50       // a data array's element pointer
 #define ARRAY_COUNT          0x44       // a data array's slots in use (the high-water mark)
-#define PLAYER_STRIDE        0x4b0
 #define PLAYER_UNIT          0x28       // the player's unit, -1 none
 #define PLAYER_USER          0x34       // +p*4 in the user map: local user index
 #define OBJECT_ENTRY         0x18       // object array entry: +0x10 the object
@@ -139,14 +213,11 @@
 #define EDITOR_HOLD_POS      0x64       // the held object's target position (3 floats)
 #define EDITOR_HOLD_BASIS    0x70       // the same, as the snap's reference
 #define EDITOR_SNAP          0xc8       // rotation snap index: 0 free, 90, 45, 30, 15, 5 degrees
-#define OPTIONS_GAME_VARIANT 0x15f0     // c_game_variant inside [TLS+0x60]: +0 type, +4 payload
-#define SANDBOX_TAIL_OFFSET  0xf860     // 0x30-byte sandbox tail inside sandbox variant payload
 #define TAG_ENTRY_STRIDE     0x30       // tag table entry: +0x10 path
 #define MAX_PLAYERS          16
 
 // The scenario's `map variant palettes` (docs/re/forge_engine.md, "Palettes").
 #define SCENARIO_MAP_ID      0x10
-#define SCENARIO_PALETTES    0x214      // count; +0x218 the block handle
 #define PALETTE_DWORDS       5          // name, flags, entries (count, handle), thorage
 #define PALETTE_NAME_SID     0x0        // u32 string id used by Request 9
 #define PALETTE_FLAGS        0x4        // u16 flags: bit 0 = hidden
@@ -155,8 +226,6 @@
 #define ENTRY_VARIANTS       0x4
 #define ENTRY_MAX_ALLOWED    0x10       // 0: no quota
 #define ENTRY_PRICE          0x14
-#define MV_QUOTAS            0xd640     // per flat palette entry: minimum, maximum, placed (u8 each)
-#define MV_BUDGET            0x2e0      // the budget (the scenario's sandbox budget), then spent at +0x2e4
 #define VARIANT_DWORDS       6          // object reference (tag index at +0x10), variant name
 #define VARIANT_TAG          0x10
 #define MAX_PALETTES         16         // a request carries the palette in 4 bits
@@ -332,10 +401,10 @@ static void xinput_read(forge_pad_raw_t *out) {
     }
 }
 
-/* CU4 ReadInput pattern from native/flycam/mjolnir_flycam.c (RVA 0x7b29220).
+/* ReadInput patterns (CU4 RVA 0x7b29220, CU5 RVA 0x7da8010) from native/flycam/mjolnir_flycam.c.
    Swapped ONLY while a Forge UI overlay is open or LT 3-axis rotate is held,
    with a 2.5 s deadman so the player can never be stranded locked. */
-static const short RI_PATTERN[] = {
+static const short RI_PATTERN_CU4[] = {
     0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x20, 0x55, 0x56, 0x57, 0x48, 0x81, 0xEC, 0xF0, 0x03, 0x00,
     0x00, 0xC5, 0xF8, 0x29, 0x70, 0xD8, 0x48, 0x8D, 0x69, 0x08, 0x8B, 0xDA, 0x48, 0x8B, 0xF9, 0x49,
     0x8B, 0xF0, 0xC5, 0xF8, 0x29, 0x78, 0xC8, 0x48, 0x8B, 0xCD, 0xC5, 0x78, 0x29, 0x40, 0xB8, 0xFF,
@@ -347,6 +416,32 @@ static const short RI_PATTERN[] = {
     0xE8, -1,   -1,   -1,   -1,   0xC5, 0xF9, 0xEF, 0xC0, 0xC5, 0xF8, 0x11, 0x83, 0x44, 0x01, 0x00,
     0x00, 0xC5, 0xF8, 0x11, 0x83, 0x50, 0x01, 0x00, 0x00, 0xC7, 0x83, 0x58, 0x01, 0x00, 0x00, 0x00,
     0x00, 0xF0, 0x42,
+};
+
+static const short RI_PATTERN_CU5[] = {
+    0x48, 0x8B, 0xC4, 0x41, 0x56, 0x48, 0x81, 0xEC, 0x10, 0x04, 0x00, 0x00, 0x48, 0x89, 0x58, 0x20,
+    0x4C, 0x8D, 0x71, 0x08, 0x48, 0x89, 0x70, 0xE8, 0x49, 0x8B, 0xF0, 0x48, 0x89, 0x78, 0xE0, 0x48,
+    0x8B, 0xF9, 0xC5, 0xF8, 0x29, 0x70, 0xC8, 0xC5, 0xF8, 0x29, 0x78, 0xB8, 0x49, 0x8B, 0xCE, 0x8B,
+    0xDA, 0xC5, 0x78, 0x29, 0x40, 0xA8, 0xFF, 0x15, -1,   -1,   -1,   -1,   0x33, 0xD2, 0x48, 0x8D,
+    0x8C, 0x24, 0x40, 0x01, 0x00, 0x00, 0x41, 0xB8, 0x34, 0x01, 0x00, 0x00, 0xE8, -1,   -1,   -1,
+    -1,   0x48, 0x8D, 0x43, 0x04, 0x48, 0x03, 0xC0, 0x48, 0x8B, 0x1C, 0xC7, 0x48, 0x85, 0xDB, 0x0F,
+    0x84, -1,   -1,   -1,   -1,   0x48, 0x8D, 0x7B, 0x20, 0x48, 0x89, 0xAC, 0x24, 0x08, 0x04, 0x00,
+    0x00, 0x48, 0x8B, 0xCF, 0x4C, 0x89, 0xBC, 0x24, 0xF0, 0x03, 0x00, 0x00, 0xFF, 0x15, -1,   -1,
+    -1,   -1,   0x45, 0x33, 0xFF, 0x44, 0x38, 0xBB, 0x7D, 0x01, 0x00, 0x00, 0x75, -1,   0x44, 0x38,
+    0xBB, 0x7C, 0x01, 0x00, 0x00, 0x75, -1,   0x48, 0x8D, 0x4B, 0x4C, 0x33, 0xD2, 0x41, 0xB8, 0x00,
+    0x01, 0x00, 0x00, 0xE8, -1,   -1,   -1,   -1,   0xC5, 0xF9, 0xEF, 0xC0, 0xC5, 0xF8, 0x11, 0x83,
+    0x4C, 0x01, 0x00, 0x00, 0xC5, 0xF8, 0x11, 0x83, 0x58, 0x01, 0x00, 0x00, 0xC7, 0x83, 0x60, 0x01,
+    0x00, 0x00, 0x00, 0x00, 0xF0, 0x42,
+};
+
+typedef struct {
+    const short *bytes;
+    size_t len;
+} ri_pattern_t;
+
+static const ri_pattern_t RI_PATTERNS[] = {
+    {RI_PATTERN_CU5, sizeof RI_PATTERN_CU5 / sizeof RI_PATTERN_CU5[0]},
+    {RI_PATTERN_CU4, sizeof RI_PATTERN_CU4 / sizeof RI_PATTERN_CU4[0]},
 };
 
 #define RI_BLOCK_SIZE         0x134
@@ -413,17 +508,20 @@ static int ri_resolve(uint64_t now_ms) {
         return 0;
     if (!g_ri_method_scanned) {
         g_ri_method_scanned = 1;
-        const size_t pat_len = sizeof RI_PATTERN / sizeof RI_PATTERN[0];
-        if (text_sz < pat_len) return 0;
         const uint8_t *found = NULL;
-        for (size_t i = 0; i + pat_len <= text_sz; i++) {
-            int ok = 1;
-            for (size_t j = 0; j < pat_len; j++) {
-                if (RI_PATTERN[j] >= 0 && text[i + j] != (uint8_t)RI_PATTERN[j]) { ok = 0; break; }
-            }
-            if (ok) {
-                if (found) return 0; /* ambiguous */
-                found = text + i;
+        for (size_t p = 0; p < sizeof RI_PATTERNS / sizeof RI_PATTERNS[0]; p++) {
+            const short *pat = RI_PATTERNS[p].bytes;
+            size_t pat_len = RI_PATTERNS[p].len;
+            if (text_sz < pat_len) continue;
+            for (size_t i = 0; i + pat_len <= text_sz; i++) {
+                int ok = 1;
+                for (size_t j = 0; j < pat_len; j++) {
+                    if (pat[j] >= 0 && text[i + j] != (uint8_t)pat[j]) { ok = 0; break; }
+                }
+                if (ok) {
+                    if (found) return 0; /* ambiguous */
+                    found = text + i;
+                }
             }
         }
         if (found) g_ri_method = (ri_fn)(uintptr_t)found;
@@ -637,7 +735,7 @@ static void tag_name(uint32_t tag, char *out, size_t size, char group[5]) {
     out[0] = '\0';
     group[0] = '\0';
     if (tag == 0xffffffffu) return;
-    uint8_t *table = *(uint8_t **)(g_base + RVA_TAG_TABLE);
+    uint8_t *table = *(uint8_t **)(g_base + g_sim->rva_tag_table);
     uint8_t *entries = table ? *(uint8_t **)(table + ARRAY_DATA) : NULL;
     uint8_t *entry = entries ? entries + (size_t)(tag & 0xffff) * TAG_ENTRY_STRIDE : NULL;
     const char *path = entry ? *(const char **)(entry + 0x10) : NULL;
@@ -677,14 +775,14 @@ static void pack_tag_path(uint32_t tag, char *out, size_t size);
 
 // Element `index` of a tag block whose handle is `handle`, `dwords` wide.
 static uint8_t *block_element(uint32_t handle, int index, int dwords) {
-    uint8_t **bases = (uint8_t **)(g_base + RVA_BLOCK_BASES);
+    uint8_t **bases = (uint8_t **)(g_base + g_sim->rva_block_bases);
     uint8_t *base = bases[handle >> 28];
     if (!base) return NULL;
     return base + ((uint64_t)handle + (uint64_t)index * (uint64_t)dwords) * 4;
 }
 
 static uint8_t *palette_entry(uint8_t *scenario, int palette, int entry) {
-    uint8_t *p = block_element(*(uint32_t *)(scenario + SCENARIO_PALETTES + 4), palette, PALETTE_DWORDS);
+    uint8_t *p = block_element(*(uint32_t *)(scenario + g_sim->scenario_palettes + 4), palette, PALETTE_DWORDS);
     return p ? block_element(*(uint32_t *)(p + PALETTE_ENTRIES + 4), entry, ENTRY_DWORDS) : NULL;
 }
 
@@ -706,8 +804,8 @@ static uint32_t entry_tag(uint8_t *entry) {
 // ever be duplicated. Lift those quotas (0 is none), in memory, for this load
 // of the scenario. A palette made any other way keeps its quotas.
 static void lift_bake_quotas(uint8_t *scenario) {
-    if (*(int32_t *)(scenario + SCENARIO_PALETTES) != 1) return;
-    uint8_t *p = block_element(*(uint32_t *)(scenario + SCENARIO_PALETTES + 4), 0, PALETTE_DWORDS);
+    if (*(int32_t *)(scenario + g_sim->scenario_palettes) != 1) return;
+    uint8_t *p = block_element(*(uint32_t *)(scenario + g_sim->scenario_palettes + 4), 0, PALETTE_DWORDS);
     int entries = p ? *(int32_t *)(p + PALETTE_ENTRIES) : 0;
     if (entries <= 0 || entries > MAX_ENTRIES) return;
     for (int e = 0; e < entries; e++) {
@@ -726,19 +824,18 @@ static void lift_bake_quotas(uint8_t *scenario) {
 // memory, on every palette object that is not a weapon, vehicle or
 // equipment, the first time it is seen. 1 when it was set now.
 #define TAG_ROOT             0x1c       // tag table entry: the root's block handle
-#define OBJECT_MP_BLOCK      0x124      // object definition: multiplayer object (count, handle)
 #define MP_FLAGS             0x1a       // its flags word
 #define MP_PHASED_IN_FORGE   0x2
 static int g_phased;                 // objects given the flag
 
 static int phase_in_forge(uint32_t tag, const char group[5]) {
     if (!strcmp(group, "weap") || !strcmp(group, "vehi") || !strcmp(group, "eqip")) return 0;
-    uint8_t *table = *(uint8_t **)(g_base + RVA_TAG_TABLE);
+    uint8_t *table = *(uint8_t **)(g_base + g_sim->rva_tag_table);
     uint8_t *entries = table ? *(uint8_t **)(table + ARRAY_DATA) : NULL;
     if (!entries) return 0;
     uint8_t *root = block_element(*(uint32_t *)(entries + (size_t)(tag & 0xffff) * TAG_ENTRY_STRIDE + TAG_ROOT), 0, 0);
-    if (!root || *(int32_t *)(root + OBJECT_MP_BLOCK) < 1) return 0;
-    uint8_t *mp = block_element(*(uint32_t *)(root + OBJECT_MP_BLOCK + 4), 0, 0);
+    if (!root || *(int32_t *)(root + g_sim->object_mp_block) < 1) return 0;
+    uint8_t *mp = block_element(*(uint32_t *)(root + g_sim->object_mp_block + 4), 0, 0);
     if (!mp || (*(uint16_t *)(mp + MP_FLAGS) & MP_PHASED_IN_FORGE)) return 0;
     *(uint16_t *)(mp + MP_FLAGS) |= MP_PHASED_IN_FORGE;
     return 1;
@@ -759,7 +856,7 @@ static int g_slots;                  // entries pointed elsewhere
 
 // A loaded object tag by its full path, -1 if none.
 static uint32_t object_tag_by_path(const char *path) {
-    uint8_t *table = *(uint8_t **)(g_base + RVA_TAG_TABLE);
+    uint8_t *table = *(uint8_t **)(g_base + g_sim->rva_tag_table);
     uint8_t *entries = table ? *(uint8_t **)(table + ARRAY_DATA) : NULL;
     int count = table ? *(int32_t *)(table + TAG_TABLE_COUNT) : 0;
     for (int i = 0; entries && i < count; i++) {
@@ -788,9 +885,9 @@ static void apply_slots(uint8_t *scenario) {
             continue;
         char *end = path + strlen(path);
         while (end > path && (end[-1] == ' ' || end[-1] == '\t')) *--end = '\0';
-        int palettes = *(int32_t *)(scenario + SCENARIO_PALETTES);
+        int palettes = *(int32_t *)(scenario + g_sim->scenario_palettes);
         if (p < 0 || p >= palettes || p >= MAX_PALETTES) continue;
-        uint8_t *pal = block_element(*(uint32_t *)(scenario + SCENARIO_PALETTES + 4), p, PALETTE_DWORDS);
+        uint8_t *pal = block_element(*(uint32_t *)(scenario + g_sim->scenario_palettes + 4), p, PALETTE_DWORDS);
         if (!pal || e < 0 || e >= *(int32_t *)(pal + PALETTE_ENTRIES)) continue;
         uint8_t *entry = palette_entry(scenario, p, e);
         if (!entry || *(int32_t *)(entry + ENTRY_VARIANTS) < 1) continue;
@@ -808,15 +905,15 @@ static void apply_slots(uint8_t *scenario) {
 // thread only.
 static void read_palettes(void) {
     static palette_row_t rows[MAX_ROWS];
-    uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
+    uint8_t *scenario = *(uint8_t **)(g_base + g_sim->rva_scenario);
     int count = 0;
     if (scenario) {
         lift_bake_quotas(scenario);
         apply_slots(scenario);
-        int palettes = *(int32_t *)(scenario + SCENARIO_PALETTES);
+        int palettes = *(int32_t *)(scenario + g_sim->scenario_palettes);
         if (palettes > MAX_PALETTES) palettes = MAX_PALETTES;
         for (int p = 0; p < palettes; p++) {
-            uint8_t *palette = block_element(*(uint32_t *)(scenario + SCENARIO_PALETTES + 4), p, PALETTE_DWORDS);
+            uint8_t *palette = block_element(*(uint32_t *)(scenario + g_sim->scenario_palettes + 4), p, PALETTE_DWORDS);
             if (!palette || (*(uint16_t *)(palette + PALETTE_FLAGS) & 1u)) continue; // hidden palette
             uint32_t pal_sid = *(uint32_t *)(palette + PALETTE_NAME_SID);
             int entries = *(int32_t *)(palette + PALETTE_ENTRIES);
@@ -829,9 +926,9 @@ static void read_palettes(void) {
                 if (vcount > 32) vcount = 32;
                 uint8_t *mv = (uint8_t *)g_mv_live();
                 int flat = g_mv_flat(NULL, (uint32_t)p, (uint32_t)e);
-                int32_t qmin = mv && flat >= 0 && flat < 256 ? mv[MV_QUOTAS + flat * 3 + 0] : 0;
-                int32_t qmax = mv && flat >= 0 && flat < 256 ? mv[MV_QUOTAS + flat * 3 + 1] : 0;
-                int32_t placed = mv && flat >= 0 && flat < 256 ? mv[MV_QUOTAS + flat * 3 + 2] : 0;
+                int32_t qmin = mv && flat >= 0 && flat < 256 ? mv[g_sim->mv_quotas + flat * 3 + 0] : 0;
+                int32_t qmax = mv && flat >= 0 && flat < 256 ? mv[g_sim->mv_quotas + flat * 3 + 1] : 0;
+                int32_t placed = mv && flat >= 0 && flat < 256 ? mv[g_sim->mv_quotas + flat * 3 + 2] : 0;
                 for (int v = 0; v < vcount && count < MAX_ROWS; v++) {
                     uint32_t tag = entry_variant_tag(pe, v);
                     if (tag == 0xffffffffu) continue;
@@ -913,7 +1010,7 @@ static int local_player(uint8_t *tls) {
     uint8_t *users = *(uint8_t **)(tls + TLS_PLAYER_USERS);
     if (!data || !users) return -1;
     for (int p = 0; p < MAX_PLAYERS; p++) {
-        uint8_t *entry = data + (size_t)p * PLAYER_STRIDE;
+        uint8_t *entry = data + (size_t)p * g_sim->player_stride;
         if (*(int16_t *)entry == 0) continue;                       // free slot
         if (*(int32_t *)(users + PLAYER_USER + p * 4) != 0) continue; // not local user 0
         if (*(int32_t *)(entry + PLAYER_UNIT) == -1) continue;
@@ -943,20 +1040,20 @@ static void send_properties(int player, uint32_t target, const uint8_t block[FOR
 // Active sandbox game-variant payload pointer (`c_game_engine_sandbox_variant`,
 // 0xf890 bytes, vtable RVA_SANDBOX_VAR_VTBL at +0), or NULL if not in sandbox.
 static uint8_t *active_sandbox_variant(void) {
-    if (!g_base) return NULL;
-    uint8_t *sv = *(uint8_t **)(g_base + RVA_ACTIVE_SANDBOX);
-    if (!sv || *(void **)sv != (void *)(g_base + RVA_SANDBOX_VAR_VTBL)) return NULL;
+    if (!g_base || !g_sim) return NULL;
+    uint8_t *sv = *(uint8_t **)(g_base + g_sim->rva_active_sandbox);
+    if (!sv || *(void **)sv != (void *)(g_base + g_sim->rva_sandbox_var_vtbl)) return NULL;
     return sv;
 }
 
 static uint8_t *options_sandbox_variant(uint8_t *tls) {
-    if (!tls || !g_base) return NULL;
+    if (!tls || !g_base || !g_sim) return NULL;
     uint8_t *options = *(uint8_t **)(tls + TLS_GAME_OPTIONS);
     if (!options) return NULL;
-    uint8_t *gv = options + OPTIONS_GAME_VARIANT;
+    uint8_t *gv = options + g_sim->options_game_variant;
     if (*(uint32_t *)gv != 1u) return NULL;
     uint8_t *payload = gv + 4;
-    if (*(void **)payload != (void *)(g_base + RVA_SANDBOX_VAR_VTBL)) return NULL;
+    if (*(void **)payload != (void *)(g_base + g_sim->rva_sandbox_var_vtbl)) return NULL;
     return payload;
 }
 
@@ -978,7 +1075,7 @@ static uint8_t *options_sandbox_variant(uint8_t *tls) {
 #define BITS_WRITE     1
 #define BITS_READ      3
 
-static __declspec(align(16)) uint8_t g_mv_scratch[MV_SIZE];
+static __declspec(align(16)) uint8_t g_mv_scratch[MV_SIZE_MAX];
 static uint8_t g_bits[MV_BITS_BYTES];
 static uint8_t g_file[MV_BITS_BYTES + 0x100];
 static int g_layout_pack_marker;
@@ -1122,10 +1219,10 @@ static int pack_for_tag(const char *tag, forge_pack_binding *out) {
 }
 
 static uint32_t tag_for_flat(int flat) {
-    uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
-    int n = scenario ? *(int32_t *)(scenario + SCENARIO_PALETTES) : 0;
+    uint8_t *scenario = *(uint8_t **)(g_base + g_sim->rva_scenario);
+    int n = scenario ? *(int32_t *)(scenario + g_sim->scenario_palettes) : 0;
     for (int p = 0; p < n && p < MAX_PALETTES && flat >= 0; p++) {
-        uint8_t *pal = block_element(*(uint32_t *)(scenario + SCENARIO_PALETTES + 4), p, PALETTE_DWORDS);
+        uint8_t *pal = block_element(*(uint32_t *)(scenario + g_sim->scenario_palettes + 4), p, PALETTE_DWORDS);
         int entries = pal ? *(int32_t *)(pal + PALETTE_ENTRIES) : 0;
         if (entries < 0 || entries > MAX_ENTRIES) break;
         if (flat < entries) return entry_tag(palette_entry(scenario, p, flat));
@@ -1137,7 +1234,7 @@ static uint32_t tag_for_flat(int flat) {
 static void pack_tag_path(uint32_t tag, char *out, size_t size) {
     out[0] = '\0';
     if (tag == 0xffffffffu) return;
-    uint8_t *table = *(uint8_t **)(g_base + RVA_TAG_TABLE);
+    uint8_t *table = *(uint8_t **)(g_base + g_sim->rva_tag_table);
     uint8_t *entries = table ? *(uint8_t **)(table + ARRAY_DATA) : NULL;
     int count = table ? *(int32_t *)(table + TAG_TABLE_COUNT) : 0;
     if (!entries || (int)(tag & 0xffff) >= count) return;
@@ -1150,7 +1247,7 @@ static void pack_tag_path(uint32_t tag, char *out, size_t size) {
 static int layout_packs(const char *path, const uint8_t *mv, int saving, char *why, size_t size) {
     uint8_t used[255] = {0}, covered[255] = {0};
     for (int i = 0; i < MV_ENTRIES; i++) {
-        const uint8_t *e = mv + MV_ENTRY_TABLE + i * MV_ENTRY_STRIDE;
+        const uint8_t *e = mv + g_sim->mv_entry_table + i * MV_ENTRY_STRIDE;
         if (!(e[0] & 1)) continue;
         int flat = *(const int16_t *)(e + 2);
         if (flat >= 0 && flat < 255) used[flat] = 1;
@@ -1271,13 +1368,13 @@ static int mv_decode(void *mv, const uint8_t *in, int len) {
     *(int32_t *)(r + BITS_COUNT) = 8 * k;
     *(uint64_t *)(r + BITS_ACC) = acc;
     *(const uint8_t **)(r + BITS_CURSOR) = in + k;
-    memset(mv, 0, MV_SIZE);
+    memset(mv, 0, g_sim->mv_size);
     return g_mv_decode(mv, r) != 0;
 }
 
 static int mv_objects(const uint8_t *mv) {
     int n = 0;
-    for (int i = 0; i < MV_ENTRIES; i++) n += mv[MV_ENTRY_TABLE + i * MV_ENTRY_STRIDE] & 1;
+    for (int i = 0; i < MV_ENTRIES; i++) n += mv[g_sim->mv_entry_table + i * MV_ENTRY_STRIDE] & 1;
     return n;
 }
 
@@ -1357,7 +1454,7 @@ static int read_mvar(const char *path, uint8_t *out, int cap) {
 // The scenario's map id (scnr +0x10), which the scenario build (0x32cc00)
 // writes into a variant; -1 without a scenario. Converted maps carry -1 or 0.
 static int32_t scenario_map_id(void) {
-    uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
+    uint8_t *scenario = *(uint8_t **)(g_base + g_sim->rva_scenario);
     return scenario ? *(int32_t *)(scenario + SCENARIO_MAP_ID) : -1;
 }
 
@@ -1379,22 +1476,22 @@ static int layout_read(const char *code, char *why, size_t size) {
         else snprintf(why, size, "%s.mvar does not decode", code);
         return -1;
     }
-    int32_t want = scenario_map_id(), got = *(int32_t *)(g_mv_scratch + MV_MAP_ID);
+    int32_t want = scenario_map_id(), got = *(int32_t *)(g_mv_scratch + g_sim->mv_map_id);
     if (want > 0 && got > 0 && want != got) {
         snprintf(why, size, "%s.mvar is for map id %d, this map is %d", code, got, want);
         return -1;
     }
-    *(int32_t *)(g_mv_scratch + MV_MAP_ID) = want;
+    *(int32_t *)(g_mv_scratch + g_sim->mv_map_id) = want;
     if (!layout_packs(path, g_mv_scratch, 0, why, size)) return -1;
     return 1;
 }
 
-// Make the scratch variant current in `mv` (0x32bdb0, as new-map does with a
+// Make the scratch variant current in `mv` (as new-map does with a
 // session's). The copy derives the map id from the map GUID, which is zero on
 // converted maps, giving -1: put back the scenario's, as its own build has.
 static void mv_adopt(void *mv) {
     g_mv_copy(mv, g_mv_scratch, 0);
-    *(int32_t *)((uint8_t *)mv + MV_MAP_ID) = scenario_map_id();
+    *(int32_t *)((uint8_t *)mv + g_sim->mv_map_id) = scenario_map_id();
 }
 
 /* A baked scenario has no per-placement Fixed mode. Apply installed door
@@ -1415,7 +1512,7 @@ static void mv_build_authored(void *mv) {
     if (count < 0) { layout_note("authored door defaults refused: invalid or stale inventory"); return; }
     int changed = 0;
     for (int i = 0; i < MV_ENTRIES; i++) {
-        uint8_t *entry = (uint8_t *)mv + MV_ENTRY_TABLE + (size_t)i * MV_ENTRY_STRIDE;
+        uint8_t *entry = (uint8_t *)mv + g_sim->mv_entry_table + (size_t)i * MV_ENTRY_STRIDE;
         if (!(entry[0] & 1) || (entry[0x46] & 0xc0)) continue;
         char tag[224];
         pack_tag_path(tag_for_flat(*(int16_t *)(entry + 2)), tag, sizeof tag);
@@ -1457,7 +1554,9 @@ static int vehicles_read(forge_vehicle_set *set) {
 static void vehicles_show(void *mv) {
     forge_vehicle_set set;
     if (is_client(tls_block()) || !vehicles_read(&set)) return;
-    InterlockedExchange(&g_vehicles_shown, forge_vehicles_mark((uint8_t *)mv, &set, 0));
+    InterlockedExchange(&g_vehicles_shown,
+                        forge_vehicles_mark_at((uint8_t *)mv, g_sim->mv_label_strings, g_sim->mv_labels,
+                                               g_sim->mv_label_count, g_sim->mv_entry_table, &set, 0));
 }
 
 // Replace the objects of the live variant `mv` with the scratch variant's
@@ -1490,10 +1589,12 @@ static void layout_save(void) {
     // (0x32db50). At version 31 the GUID is not written, and the decoder
     // derives it from the map id, which on a converted map gives zero again:
     // the same variant. So save a copy at 31.
-    memcpy(g_mv_scratch, mv, MV_SIZE);
+    memcpy(g_mv_scratch, mv, g_sim->mv_size);
     // A saved layout runs in every game, where the host's vehicle sets decide.
     forge_vehicle_set shown;
-    if (vehicles_read(&shown)) forge_vehicles_mark(g_mv_scratch, &shown, 1);
+    if (vehicles_read(&shown))
+        forge_vehicles_mark_at(g_mv_scratch, g_sim->mv_label_strings, g_sim->mv_labels,
+                               g_sim->mv_label_count, g_sim->mv_entry_table, &shown, 1);
     // Automatic panels publish a transient open MV pose for native physics
     // and replication. Save the host's authored closed origins in this copy.
     typedef int (*doors_copy_fn)(void *, void *);
@@ -1504,9 +1605,10 @@ static void layout_save(void) {
         return;
     }
     static const uint8_t no_guid[16] = {0};
-    if (*(int16_t *)(g_mv_scratch + MV_ENCODING_VERSION) >= 32 && memcmp(g_mv_scratch + MV_GUID, no_guid, 16) == 0)
-        *(int16_t *)(g_mv_scratch + MV_ENCODING_VERSION) = 31;
-    *(int32_t *)(g_mv_scratch + MV_MAP_ID) = scenario_map_id();
+    if (*(int16_t *)(g_mv_scratch + g_sim->mv_encoding_version) >= 32
+        && memcmp(g_mv_scratch + g_sim->mv_guid, no_guid, 16) == 0)
+        *(int16_t *)(g_mv_scratch + g_sim->mv_encoding_version) = 31;
+    *(int32_t *)(g_mv_scratch + g_sim->mv_map_id) = scenario_map_id();
     int len = mv_encode(g_mv_scratch, g_bits, sizeof g_bits);
     if (!len) {
         note("save failed: the layout did not encode");
@@ -1629,7 +1731,7 @@ static void layout_new_map_build(void *mv) {
     // Palette slots first: a saved layout names palette entries, and a slot's
     // object is what its entry places (no Forge tick has run yet, and none
     // runs at all under Megalo).
-    uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
+    uint8_t *scenario = *(uint8_t **)(g_base + g_sim->rva_scenario);
     if (scenario) apply_slots(scenario);
     mv_build_authored(mv);
     char code[64], why[160];
@@ -1699,9 +1801,6 @@ static int hook_call(uint8_t *site, uint8_t *expect, void *fn, uint8_t *stub) {
 // (codec 0x330230). Request 5 sends the object and a whole new block; the
 // applier (0x3071e0) writes it into the entry and applies it to the object
 // (0x32fcd0). The object knows its entry: object data +0x1c.
-#define MV_LABEL_STRINGS     0x2f4      // 0x1000 bytes of NUL-terminated label names
-#define MV_LABELS            0x12f8     // i16 per label: its name's offset in the strings, -1 none
-#define MV_LABEL_COUNT       0x14f8
 #define MV_ENTRY_PROPS       0x30
 #define PROPS_SIZE           0x1c
 #define PROPS_ORDER          0x11       // s8: spawn sequence
@@ -1721,7 +1820,7 @@ static uint8_t *object_props(uint8_t *tls, uint8_t *mv, uint32_t handle) {
     if (!object || !mv) return NULL;
     int entry = *(int16_t *)(object + OBJECT_MV_ENTRY);
     if (entry < 0 || entry >= MV_ENTRIES) return NULL;
-    uint8_t *e = mv + MV_ENTRY_TABLE + (size_t)entry * MV_ENTRY_STRIDE;
+    uint8_t *e = mv + g_sim->mv_entry_table + (size_t)entry * MV_ENTRY_STRIDE;
     return (e[0] & 1) ? e + MV_ENTRY_PROPS : NULL;
 }
 
@@ -1730,12 +1829,12 @@ static int player_handle(uint8_t *tls, int player) {
     uint8_t *players = *(uint8_t **)(tls + TLS_PLAYERS);
     uint8_t *data = players ? *(uint8_t **)(players + ARRAY_DATA) : NULL;
     if (!data) return -1;
-    uint16_t salt = *(uint16_t *)(data + (size_t)player * PLAYER_STRIDE);
+    uint16_t salt = *(uint16_t *)(data + (size_t)player * g_sim->player_stride);
     return (int)((uint32_t)salt << 16 | (uint32_t)player);
 }
 
 static int label_count(const uint8_t *mv) {
-    int n = *(const int32_t *)(mv + MV_LABEL_COUNT);
+    int n = *(const int32_t *)(mv + g_sim->mv_label_count);
     return n < 0 ? 0 : n > 256 ? 256 : n;
 }
 
@@ -1743,9 +1842,9 @@ static int label_count(const uint8_t *mv) {
 static void label_name(const uint8_t *mv, int label, char *out, size_t size) {
     out[0] = '\0';
     if (label < 0 || label >= label_count(mv)) return;
-    int at = *(const int16_t *)(mv + MV_LABELS + label * 2);
+    int at = *(const int16_t *)(mv + g_sim->mv_labels + label * 2);
     if (at < 0 || at >= 0x1000) return;
-    const char *name = (const char *)(mv + MV_LABEL_STRINGS + at);
+    const char *name = (const char *)(mv + g_sim->mv_label_strings + at);
     strncpy_s(out, size, name, strnlen(name, 0x1000 - (size_t)at));
 }
 
@@ -1819,12 +1918,7 @@ static void edit_property(uint8_t *tls, int player, uint32_t target, LONG which,
 // quota (0x32e3b0), resend the entry (0x4d1b70). "Picking one up" remembers
 // its palette entry, variant, facing and properties and deletes it; dropping
 // makes it again at the cursor. Rotate turns what is carried or placed next.
-#define RVA_MV_ADD_ENTRY     0x32eff0   // int (mv*, palette, entry, variant, point*, forward*, up*): entry, -1
-#define RVA_MV_CREATE        0x32f450   // u32 (mv*, entry, bool): the entry's object, -1
-#define RVA_MV_FLAT_INDEX    0x32ce10   // int (unused, palette, entry): the entry's index over all palettes
-#define RVA_MV_QUOTA_ADD     0x32e3b0   // void (mv*, flat index)
 #define OBJECT_PHYSICS       0xcc       // u16 in the object: what the grab drags by (below), 0xffff none
-#define RVA_DRAG_ARRAY       0x10ccc90  // pointer to the data array object +0xcc indexes
 #define DRAG_ELEMENT         0xc0
 #define MV_ENTRY_PALETTE     0x2        // i16: flat palette index
 #define MV_ENTRY_POSITION    0x8        // 3 floats
@@ -1848,15 +1942,15 @@ static struct {
 } g_carry;
 static float g_yaw, g_pitch, g_roll; // radians, for what is carried or placed next
 
-// Whether the editor's grab can drag `handle`: the chain 0x306890 follows
-// from object +0xcc, through the global array at 0x10ccc90 (0xc0-byte
+// Whether the editor's grab can drag `handle`: the chain
+// from object +0xcc, through the global drag array (0xc0-byte
 // elements; +0x30, then +0x40), ends at the block it reads from +0x170.
 // CE's marker scenery ends at NULL there.
 static int has_physics(uint8_t *tls, uint32_t handle) {
     uint8_t *object = object_data(tls, handle);
     if (!object) return 0;
     uint16_t index = *(uint16_t *)(object + OBJECT_PHYSICS);
-    uint8_t *array = *(uint8_t **)(g_base + RVA_DRAG_ARRAY);
+    uint8_t *array = *(uint8_t **)(g_base + g_sim->rva_drag_array);
     if (index == 0xffff || !array || index >= *(int32_t *)(array + ARRAY_COUNT)) return 0;
     uint8_t *element = *(uint8_t **)(array + ARRAY_DATA) + (size_t)index * DRAG_ELEMENT;
     uint8_t *inner = *(uint8_t **)(element + 0x30);
@@ -1865,10 +1959,10 @@ static int has_physics(uint8_t *tls, uint32_t handle) {
 
 // A flat palette index back to its palette and entry.
 static int palette_of_flat(int flat, uint32_t *palette, uint32_t *entry) {
-    uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
-    int palettes = scenario ? *(int32_t *)(scenario + SCENARIO_PALETTES) : 0;
+    uint8_t *scenario = *(uint8_t **)(g_base + g_sim->rva_scenario);
+    int palettes = scenario ? *(int32_t *)(scenario + g_sim->scenario_palettes) : 0;
     for (int p = 0; p < palettes && p < MAX_PALETTES && flat >= 0; p++) {
-        uint8_t *pal = block_element(*(uint32_t *)(scenario + SCENARIO_PALETTES + 4), p, PALETTE_DWORDS);
+        uint8_t *pal = block_element(*(uint32_t *)(scenario + g_sim->scenario_palettes + 4), p, PALETTE_DWORDS);
         int n = pal ? *(int32_t *)(pal + PALETTE_ENTRIES) : 0;
         if (flat < n) {
             *palette = (uint32_t)p;
@@ -1885,7 +1979,7 @@ static int placement_point(const float point[3], float out[3]) {
     if (!g_grid) return 1;
     uint8_t *mv = (uint8_t *)g_mv_live();
     if (!mv) return 0;
-    const float *bounds = (const float *)(mv + MV_BOUNDS);
+    const float *bounds = (const float *)(mv + g_sim->mv_bounds);
     for (int k = 0; k < 3; k++) {
         if (fabsf(out[k]) > 32767.0f || out[k] < bounds[k * 2] || out[k] > bounds[k * 2 + 1]) return 0;
     }
@@ -1898,7 +1992,7 @@ static uint32_t place_entry_3axis(int player_handle, uint32_t palette, uint32_t 
                                   const float point[3], float yaw, float pitch, float roll,
                                   const uint8_t *props, const char **why) {
     uint8_t *mv = (uint8_t *)g_mv_live();
-    uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
+    uint8_t *scenario = *(uint8_t **)(g_base + g_sim->rva_scenario);
     uint32_t tag = scenario ? entry_variant_tag(palette_entry(scenario, (int)palette, (int)entry), (int)variant) : 0xffffffffu;
     float spot[3];
     *why = NULL;
@@ -1923,7 +2017,7 @@ static uint32_t place_entry_3axis(int player_handle, uint32_t palette, uint32_t 
     }
     /* The engine seeds the entry from its palette tag before creating the
        object. New teleporter markers need a non-empty trigger cylinder. */
-    uint8_t *new_props = mv + MV_ENTRY_TABLE + (size_t)index * MV_ENTRY_STRIDE + MV_ENTRY_PROPS;
+    uint8_t *new_props = mv + g_sim->mv_entry_table + (size_t)index * MV_ENTRY_STRIDE + MV_ENTRY_PROPS;
     if (!props) forge_teleporter_defaults(new_props);
     uint32_t object = g_mv_create(mv, (uint32_t)index, 1);
     if (object == 0xffffffffu) {
@@ -1943,22 +2037,16 @@ static uint8_t *object_entry(uint8_t *tls, uint8_t *mv, uint32_t handle) {
 }
 
 // Markers (spawn points, flag stands) have no collision, so the editor's
-// cursor ray (0x301510) never lands on one. When it lands on no object, aim
+// cursor ray never lands on one. When it lands on no object, aim
 // at the map-variant object nearest the line from the player's unit through
 // the visible cursor segment instead, within 0.35 metres of its centre.
-#define RVA_OBJECT_ORIGIN    0x5a6780   // void (object, float[3])
-#define RVA_UNIT_VIEW_ORIGIN 0x603860   // void (unit, float[3]): native cursor's ray origin
 typedef void (*object_origin_fn)(uint32_t object, float *out);
 static object_origin_fn g_object_origin;
 static object_origin_fn g_unit_view_origin;
 
-// The same native move sequence used by map-variant updates (0x32e870).
+// The same native move sequence used by map-variant updates.
 // No Havok/body memory is written by the DLL. Normal-mode objects can still
 // fall after a snap: only their saved Fixed/Phased mode can keep them aloft.
-#define RVA_OBJECT_AXES      0x5a6ae0
-#define RVA_OBJECT_PRE_MOVE  0x5ec880
-#define RVA_OBJECT_SET_POSE  0x59f600
-#define RVA_OBJECT_MODIFIED  0x59f470
 typedef void (*object_axes_fn)(uint32_t, float *, float *);
 typedef void (*object_pre_move_fn)(uint32_t, float *, float *, float *);
 typedef uint8_t (*object_set_pose_fn)(uint32_t, const float *, const float *, const float *, void *, uint8_t, uint8_t, uint8_t, uint8_t);
@@ -2004,7 +2092,7 @@ static void finish_grid_drop(uint8_t *tls, int player) {
     g_grid = current_grid;
     if (!valid) { note("grid refused: outside the map bounds"); return; }
     g_object_axes(handle, forward, up);
-    const float *bounds = (const float *)(mv + MV_BOUNDS);
+    const float *bounds = (const float *)(mv + g_sim->mv_bounds);
     if (!forge_pose_in_bounds(snapped, forward, up, bounds)) return;
     g_object_pre_move(handle, snapped, forward, up);
     if (!forge_pose_in_bounds(snapped, forward, up, bounds)) {
@@ -2034,7 +2122,7 @@ static uint32_t soft_target(uint8_t *tls, int player, const float point[3]) {
     uint8_t *players = *(uint8_t **)(tls + TLS_PLAYERS);
     uint8_t *data = players ? *(uint8_t **)(players + ARRAY_DATA) : NULL;
     if (!data) return 0xffffffffu;
-    uint32_t unit = *(uint32_t *)(data + (size_t)player * PLAYER_STRIDE + PLAYER_UNIT);
+    uint32_t unit = *(uint32_t *)(data + (size_t)player * g_sim->player_stride + PLAYER_UNIT);
     if (!object_data(tls, unit)) return 0xffffffffu;
     float o[3];
     g_unit_view_origin(unit, o);
@@ -2072,7 +2160,7 @@ static int apply_target_transform(uint8_t *tls, int player, uint32_t held, uint3
                                   const float pos[3], const float forward[3], const float left[3], const float up[3]) {
     uint8_t *mv = (uint8_t *)g_mv_live();
     if (!mv) return 0;
-    const float *bounds = (const float *)(mv + MV_BOUNDS);
+    const float *bounds = (const float *)(mv + g_sim->mv_bounds);
     if (g_carry.active) {
         forge_euler_from_basis(forward, up, &g_yaw, &g_pitch, &g_roll);
         return 1;
@@ -2395,7 +2483,7 @@ static void act(uint8_t *tls, int player, LONG commands) {
         select_move(0, commands & CMD_NEXT_CATEGORY ? 1 : -1);
     }
     if (commands & CMD_PLACE) {
-        uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
+        uint8_t *scenario = *(uint8_t **)(g_base + g_sim->rva_scenario);
         if (g_selected < 0 || g_selected >= g_row_count || !scenario) {
             note("this map has no Forge palette");
         } else {
@@ -2501,8 +2589,8 @@ static void act_one_action(uint8_t *tls, int player, const forge_action_t *a) {
         uint8_t *opt_sv = options_sandbox_variant(tls);
         if (!sv && !opt_sv) { note("sandbox variant not active"); return; }
         int ok = 0;
-        if (sv) ok |= forge_sandbox_tail_apply(sv + SANDBOX_TAIL_OFFSET, a->i0, a->i1);
-        if (opt_sv && opt_sv != sv) ok |= forge_sandbox_tail_apply(opt_sv + SANDBOX_TAIL_OFFSET, a->i0, a->i1);
+        if (sv) ok |= forge_sandbox_tail_apply(sv + g_sim->sandbox_tail_offset, a->i0, a->i1);
+        if (opt_sv && opt_sv != sv) ok |= forge_sandbox_tail_apply(opt_sv + g_sim->sandbox_tail_offset, a->i0, a->i1);
         if (ok) note("forge option updated");
         else note("invalid forge option value");
         return;
@@ -2647,7 +2735,7 @@ static void act_one_action(uint8_t *tls, int player, const forge_action_t *a) {
         if (tag == 0xffffffffu) { note("quota tag not found"); return; }
         uint32_t pal = 0, ent = 0;
         int max_allowed = 0, price = 0;
-        uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
+        uint8_t *scenario = *(uint8_t **)(g_base + g_sim->rva_scenario);
         if (scenario && palette_of_flat(flat, &pal, &ent)) {
             uint8_t *pe = palette_entry(scenario, (int)pal, (int)ent);
             if (pe) {
@@ -2655,10 +2743,10 @@ static void act_one_action(uint8_t *tls, int player, const forge_action_t *a) {
                 price = *(int32_t *)(pe + ENTRY_PRICE);
             }
         }
-        int old_max = mv[MV_QUOTAS + flat * 3 + 1];
-        int placed = mv[MV_QUOTAS + flat * 3 + 2];
-        int budget_total = *(int32_t *)(mv + MV_BUDGET);
-        int budget_spent = *(int32_t *)(mv + MV_BUDGET + 4);
+        int old_max = mv[g_sim->mv_quotas + flat * 3 + 1];
+        int placed = mv[g_sim->mv_quotas + flat * 3 + 2];
+        int budget_total = *(int32_t *)(mv + g_sim->mv_budget);
+        int budget_spent = *(int32_t *)(mv + g_sim->mv_budget + 4);
         uint8_t cmin = 0, cmax = 0;
         if (!forge_quota_edit_validate(placed, old_max, max_allowed, price, budget_spent, budget_total,
                                        a->i0, a->i1, &cmin, &cmax)) {
@@ -2800,7 +2888,7 @@ static void act_one_action(uint8_t *tls, int player, const forge_action_t *a) {
             int saw_unlabelled = 0;
             uint64_t seen[4] = {0, 0, 0, 0};
             for (int i = 0; i < MV_ENTRIES; i++) {
-                const uint8_t *e = mv + MV_ENTRY_TABLE + (size_t)i * MV_ENTRY_STRIDE;
+                const uint8_t *e = mv + g_sim->mv_entry_table + (size_t)i * MV_ENTRY_STRIDE;
                 if (!(e[0] & 1)) continue;
                 if (*(const int16_t *)(e + MV_ENTRY_PALETTE) != flat) continue;
                 if ((int32_t)(int8_t)e[MV_ENTRY_VARIANT] != variant) continue;
@@ -2832,10 +2920,10 @@ static void act_one_action(uint8_t *tls, int player, const forge_action_t *a) {
     case FA_DELETE_ALL_PALETTE: {
         uint32_t sid = 0;
         if (a->i0 >= 0) {
-            uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
-            int palettes = scenario ? *(int32_t *)(scenario + SCENARIO_PALETTES) : 0;
+            uint8_t *scenario = *(uint8_t **)(g_base + g_sim->rva_scenario);
+            int palettes = scenario ? *(int32_t *)(scenario + g_sim->scenario_palettes) : 0;
             if (a->i0 < palettes && a->i0 < MAX_PALETTES) {
-                uint8_t *pal = block_element(*(uint32_t *)(scenario + SCENARIO_PALETTES + 4), a->i0, PALETTE_DWORDS);
+                uint8_t *pal = block_element(*(uint32_t *)(scenario + g_sim->scenario_palettes + 4), a->i0, PALETTE_DWORDS);
                 if (pal && !(*(uint16_t *)(pal + PALETTE_FLAGS) & 1u)) sid = *(uint32_t *)(pal + PALETTE_NAME_SID);
             }
         } else if (g_selected >= 0 && g_selected < g_row_count) {
@@ -3022,8 +3110,8 @@ static void snapshot(uint8_t *tls, int player) {
         if (cursor_object) pack_tag_path(*(uint32_t *)cursor_object, s.cursor_path, sizeof s.cursor_path);
         uint8_t *mv = (uint8_t *)g_mv_live();
         if (mv) {
-            s.budget = *(int32_t *)(mv + MV_BUDGET);
-            s.spent = *(int32_t *)(mv + MV_BUDGET + 4);
+            s.budget = *(int32_t *)(mv + g_sim->mv_budget);
+            s.spent = *(int32_t *)(mv + g_sim->mv_budget + 4);
             refresh_labels(mv);
             s.label_count = g_label_count;
             s.labels_version = g_labels_version;
@@ -3035,7 +3123,7 @@ static void snapshot(uint8_t *tls, int player) {
             s.held = HELD_CARRIED;
             strncpy_s(s.held_tag, sizeof s.held_tag, g_carry.tag, _TRUNCATE);
             memcpy(s.held_group, g_carry.group, sizeof s.held_group);
-            uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
+            uint8_t *scenario = *(uint8_t **)(g_base + g_sim->rva_scenario);
             uint32_t tag = scenario ? entry_variant_tag(palette_entry(scenario, (int)g_carry.palette, (int)g_carry.entry), (int)g_carry.variant) : 0xffffffffu;
             pack_tag_path(tag, s.held_path, sizeof s.held_path);
             props = g_carry.props;
@@ -3066,11 +3154,11 @@ static void snapshot(uint8_t *tls, int player) {
             s.target_flat = flat;
             s.target_variant = (int)(int8_t)entry[MV_ENTRY_VARIANT];
             if (flat >= 0 && flat < 256) {
-                s.target_quota_min = mv[MV_QUOTAS + flat * 3 + 0];
-                s.target_quota_max = mv[MV_QUOTAS + flat * 3 + 1];
-                s.target_quota_placed = mv[MV_QUOTAS + flat * 3 + 2];
+                s.target_quota_min = mv[g_sim->mv_quotas + flat * 3 + 0];
+                s.target_quota_max = mv[g_sim->mv_quotas + flat * 3 + 1];
+                s.target_quota_placed = mv[g_sim->mv_quotas + flat * 3 + 2];
                 uint32_t pal = 0, ent = 0;
-                uint8_t *scenario = *(uint8_t **)(g_base + RVA_SCENARIO);
+                uint8_t *scenario = *(uint8_t **)(g_base + g_sim->rva_scenario);
                 if (scenario && palette_of_flat(flat, &pal, &ent)) {
                     uint8_t *pe = palette_entry(scenario, (int)pal, (int)ent);
                     if (pe) {
@@ -3109,7 +3197,7 @@ static void snapshot(uint8_t *tls, int player) {
         uint8_t *sv = active_sandbox_variant();
         if (!sv) sv = options_sandbox_variant(tls);
         if (sv) {
-            const uint8_t *tail = sv + SANDBOX_TAIL_OFFSET;
+            const uint8_t *tail = sv + g_sim->sandbox_tail_offset;
             s.var_valid = 1;
             s.var_open_voice = (tail[FORGE_SANDBOX_TAIL_FLAGS] & 1u) != 0;
             s.var_requires_all = (tail[FORGE_SANDBOX_TAIL_FLAGS] & 2u) != 0;
@@ -3186,20 +3274,20 @@ static int install_locked(void) {
     uint8_t *base = (uint8_t *)sim;
     IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
     uint32_t stamp = nt->FileHeader.TimeDateStamp;
-    if (stamp != TIMESTAMP_STEAM && stamp != TIMESTAMP_GAME_PASS) {
-        set_status("error: simulation DLL timestamp 0x%08x, expected 0x%08x or 0x%08x: the game updated and the "
-                   "offsets need re-deriving (docs/re/forge_engine.md)",
-                   stamp, TIMESTAMP_STEAM, TIMESTAMP_GAME_PASS);
+    const sim_profile_t *sim_prof = find_sim_profile(stamp);
+    if (!sim_prof) {
+        set_status("error: simulation DLL timestamp 0x%08x unsupported: the offsets need re-deriving (docs/re/forge_engine.md)",
+                   stamp);
         return 0;
     }
-    void **vtable = (void **)(base + RVA_SANDBOX_VTABLE);
-    if (vtable[0] != (void *)(base + SLOT_INDEX)) {
-        set_status("error: the sandbox engine's vtable is not at +0x%x", RVA_SANDBOX_VTABLE);
+    void **vtable = (void **)(base + sim_prof->rva_sandbox_vtable);
+    if (vtable[0] != (void *)(base + sim_prof->slot_index)) {
+        set_status("error: the sandbox engine's vtable is not at +0x%x", sim_prof->rva_sandbox_vtable);
         return 0;
     }
-    void **slot = &vtable[SLOT_TICK];
-    if (*slot != (void *)(base + RVA_SLOT_TICK) && *slot != (void *)hooked_tick) {
-        set_status("error: sandbox slot %d is %p, expected +0x%x", SLOT_TICK, *slot, RVA_SLOT_TICK);
+    void **slot = &vtable[sim_prof->slot_tick];
+    if (*slot != (void *)(base + sim_prof->rva_slot_tick) && *slot != (void *)hooked_tick) {
+        set_status("error: sandbox slot %u is %p, expected +0x%x", sim_prof->slot_tick, *slot, sim_prof->rva_slot_tick);
         return 0;
     }
     IMAGE_DATA_DIRECTORY dir_tls = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
@@ -3207,38 +3295,39 @@ static int install_locked(void) {
         set_status("error: the simulation DLL has no TLS directory");
         return 0;
     }
+    g_sim = sim_prof;
     g_tls_index = *(unsigned *)(uintptr_t)((IMAGE_TLS_DIRECTORY64 *)(base + dir_tls.VirtualAddress))->AddressOfIndex;
     g_base = base;
-    g_send = (send_fn)(base + RVA_SEND_REQUEST);
-    g_is_editing = (is_editing_fn)(base + RVA_IS_EDITING);
-    g_place_check = (place_check_fn)(base + RVA_PLACE_CHECK);
-    g_can_create = (can_create_fn)(base + RVA_CAN_CREATE);
-    g_original_tick = (tick_fn)(base + RVA_SLOT_TICK);
-    g_mv_live = (mv_live_fn)(base + RVA_MV_LIVE);
-    g_mv_encode = (mv_encode_fn)(base + RVA_MV_ENCODE);
-    g_mv_decode = (mv_decode_fn)(base + RVA_MV_DECODE);
-    g_mv_copy = (mv_copy_fn)(base + RVA_MV_COPY);
-    g_mv_from_scenario = (mv_build_fn)(base + RVA_MV_FROM_SCENARIO);
-    g_mv_create_all = (mv_build_fn)(base + RVA_MV_CREATE_ALL);
-    g_mv_budget = (mv_build_fn)(base + RVA_MV_BUDGET);
-    g_mv_delete_all = (mv_void_fn)(base + RVA_MV_DELETE_ALL);
-    g_mv_entry_dirty = (mv_entry_fn)(base + RVA_MV_ENTRY_DIRTY);
-    g_apply_properties = (apply_properties_fn)(base + RVA_APPLY_PROPERTIES);
-    g_mv_add_entry = (mv_add_entry_fn)(base + RVA_MV_ADD_ENTRY);
-    g_object_origin = (object_origin_fn)(base + RVA_OBJECT_ORIGIN);
-    g_unit_view_origin = (object_origin_fn)(base + RVA_UNIT_VIEW_ORIGIN);
-    g_object_axes = (object_axes_fn)(base + RVA_OBJECT_AXES);
-    g_object_pre_move = (object_pre_move_fn)(base + RVA_OBJECT_PRE_MOVE);
-    g_object_set_pose = (object_set_pose_fn)(base + RVA_OBJECT_SET_POSE);
-    g_object_modified = (object_modified_fn)(base + RVA_OBJECT_MODIFIED);
-    g_mv_create = (mv_create_fn)(base + RVA_MV_CREATE);
-    g_mv_flat = (mv_flat_fn)(base + RVA_MV_FLAT_INDEX);
-    g_mv_quota_add = (mv_quota_fn)(base + RVA_MV_QUOTA_ADD);
+    g_send = (send_fn)(base + sim_prof->rva_send_request);
+    g_is_editing = (is_editing_fn)(base + sim_prof->rva_is_editing);
+    g_place_check = (place_check_fn)(base + sim_prof->rva_place_check);
+    g_can_create = (can_create_fn)(base + sim_prof->rva_can_create);
+    g_original_tick = (tick_fn)(base + sim_prof->rva_slot_tick);
+    g_mv_live = (mv_live_fn)(base + sim_prof->rva_mv_live);
+    g_mv_encode = (mv_encode_fn)(base + sim_prof->rva_mv_encode);
+    g_mv_decode = (mv_decode_fn)(base + sim_prof->rva_mv_decode);
+    g_mv_copy = (mv_copy_fn)(base + sim_prof->rva_mv_copy);
+    g_mv_from_scenario = (mv_build_fn)(base + sim_prof->rva_mv_from_scenario);
+    g_mv_create_all = (mv_build_fn)(base + sim_prof->rva_mv_create_all);
+    g_mv_budget = (mv_build_fn)(base + sim_prof->rva_mv_budget);
+    g_mv_delete_all = (mv_void_fn)(base + sim_prof->rva_mv_delete_all);
+    g_mv_entry_dirty = (mv_entry_fn)(base + sim_prof->rva_mv_entry_dirty);
+    g_apply_properties = (apply_properties_fn)(base + sim_prof->rva_apply_properties);
+    g_mv_add_entry = (mv_add_entry_fn)(base + sim_prof->rva_mv_add_entry);
+    g_object_origin = (object_origin_fn)(base + sim_prof->rva_object_origin);
+    g_unit_view_origin = (object_origin_fn)(base + sim_prof->rva_unit_view_origin);
+    g_object_axes = (object_axes_fn)(base + sim_prof->rva_object_axes);
+    g_object_pre_move = (object_pre_move_fn)(base + sim_prof->rva_object_pre_move);
+    g_object_set_pose = (object_set_pose_fn)(base + sim_prof->rva_object_set_pose);
+    g_object_modified = (object_modified_fn)(base + sim_prof->rva_object_modified);
+    g_mv_create = (mv_create_fn)(base + sim_prof->rva_mv_create);
+    g_mv_flat = (mv_flat_fn)(base + sim_prof->rva_mv_flat_index);
+    g_mv_quota_add = (mv_quota_fn)(base + sim_prof->rva_mv_quota_add);
     // Saved layouts at game start: new-map's build goes through layout_new_map.
     // Optional: Forge itself works without it.
     static uint8_t *stub;
     if (!stub) stub = alloc_near(base);
-    g_start_hook = stub && hook_call(base + RVA_NEW_MAP_BUILD, base + RVA_MV_FROM_SCENARIO, (void *)layout_new_map, stub);
+    g_start_hook = stub && hook_call(base + sim_prof->rva_new_map_build, base + sim_prof->rva_mv_from_scenario, (void *)layout_new_map, stub);
     if (*slot != (void *)hooked_tick) {
         DWORD old;
         if (!VirtualProtect(slot, sizeof(void *), PAGE_READWRITE, &old)) {
@@ -3249,7 +3338,7 @@ static int install_locked(void) {
         VirtualProtect(slot, sizeof(void *), old, &old);
     }
     g_installed = 1;
-    set_status("ok base=%p layouts=%s", (void *)base, g_start_hook ? "on" : "off (new-map call not as expected)");
+    set_status("ok profile=%s base=%p layouts=%s", sim_prof->label, (void *)base, g_start_hook ? "on" : "off (new-map call not as expected)");
     return 1;
 }
 

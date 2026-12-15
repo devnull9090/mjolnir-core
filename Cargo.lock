@@ -321,6 +321,7 @@ dependencies = [
 name = "blam-tag"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "blam-defs",
  "serde",
  "thiserror 2.0.19",
@@ -1059,6 +1060,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "mjolnir-sim-cabi"
+version = "0.1.0"
+dependencies = [
+ "blam-sim",
 ]
 
 [[package]]
