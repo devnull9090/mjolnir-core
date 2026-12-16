@@ -158,7 +158,7 @@ fn now() -> u64 {
 
 // ─── Classification ─────────────────────────────────────────────────────
 
-fn split_ext(name: &str) -> Option<(&str, String)> {
+pub(crate) fn split_ext(name: &str) -> Option<(&str, String)> {
     let (stem, ext) = name.rsplit_once('.')?;
     let ext = ext.to_ascii_lowercase();
     CONTAINER_EXTS.contains(&ext.as_str()).then_some((stem, ext))
@@ -192,7 +192,7 @@ fn is_game_container(stem: &str, ext: &str) -> bool {
 /// number. The number is no longer ours to reserve (the launcher hands out
 /// local numbers from 10000 up, docs/chunk_numbering.md), so the marker is
 /// what says whose a container is.
-fn is_mjolnir_container(stem: &str) -> bool {
+pub(crate) fn is_mjolnir_container(stem: &str) -> bool {
     let Some((_, rest)) = after_chunk_number(stem) else {
         return false;
     };
@@ -229,7 +229,7 @@ pub fn ue4ss_mod_unsupported(name: &str, enabled: bool, known: &BTreeSet<String>
 }
 
 /// Every file below `dir`, as paths relative to it, `/`-separated.
-fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, u64)>) {
+pub(crate) fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, u64)>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -245,7 +245,7 @@ fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, u64)>) {
 }
 
 /// The unsupported containers under `paks`, grouped by directory and name.
-fn scan_paks(paks: &Path, paks_rel: &str) -> Vec<UnsupportedMod> {
+pub(crate) fn scan_paks(paks: &Path, paks_rel: &str) -> Vec<UnsupportedMod> {
     let mut files = Vec::new();
     walk(paks, "", &mut files);
     let mut groups: BTreeMap<String, UnsupportedMod> = BTreeMap::new();
@@ -322,7 +322,7 @@ fn scan_ue4ss(mods: &Path, mods_rel: &str, known: &BTreeSet<String>) -> Vec<Unsu
     out
 }
 
-fn rel_to(root: &Path, path: &Path) -> String {
+pub(crate) fn rel_to(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()

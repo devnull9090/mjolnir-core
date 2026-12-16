@@ -78,6 +78,29 @@ export interface SetAsideResult {
   failed: string[];
 }
 
+export interface EacStatus {
+  eac_present: boolean;
+  active_ue4ss_files: string[];
+  active_mod_paks: string[];
+  active_bytes: number;
+  set_aside_count: number;
+  set_aside_active: boolean;
+  set_aside_dir: string | null;
+  safe_for_online: boolean;
+}
+
+export interface EacSetAsideResult {
+  moved: number;
+  failed: string[];
+  backup_dir: string | null;
+}
+
+export interface EacRestoreResult {
+  restored: number;
+  kept: string[];
+  failed: string[];
+}
+
 /** One step of an apply run: an update, a repair, or moving mods aside. */
 export interface Step {
   key: string;
