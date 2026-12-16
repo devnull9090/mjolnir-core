@@ -72,7 +72,7 @@ static void warfare_tactical_collect(unsigned char *tls,const warfare_snapshot *
     unsigned char *players=*(unsigned char **)(tls+0x30),*users=*(unsigned char **)(tls+0x118);
     for (int i=0;i<WMAP_PLAYERS;i++) {
         wmap_player *p=&input.players[i];p->unit=WMAP_NONE;p->team=p->local_user=-1;
-        unsigned char *player=fd_slot(players,(unsigned)i,0x4b0,WMAP_PLAYERS);
+        unsigned char *player=fd_player_slot(players,(unsigned)i,WMAP_PLAYERS);
         if (!player || !*(uint16_t *)player) continue;
         p->present=1;p->id=(uint32_t)*(uint16_t *)player<<16 | (unsigned)i;
         p->unit=*(uint32_t *)(player+0x28);p->team=(signed char)player[0xad];

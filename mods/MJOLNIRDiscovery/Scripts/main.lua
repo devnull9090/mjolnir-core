@@ -312,6 +312,7 @@ local function dumpMultiplayerState()
     for _, typeName in ipairs({
         "BlamGameEngineBaseVariant",
         "BlamGameEngineCampaignVariant",
+        "BlamGameFlowSubsystem",
         "BlamCampaignFlowGameSubsystem",
         "BlamOnlineSessionSubsystem",
         "BlamEngineAudioGameSubsystem",
@@ -370,6 +371,9 @@ local function registerNetworkTraceHooks()
         "/Script/BlamNetworkSession.BlamNetworkPlayerStateComponent:OnRep_EndpointId",
         "/Script/BlamNetworkSession.BlamNetworkPlayerStateComponent:ServerSetBlamEndpointIds",
         "/Script/BlamNetworkSession.BlamNetworkPlayerStateComponent:ServerSetPrimaryPlayerId",
+        "/Script/BlamEngine.BlamGameFlowSubsystem:StartGame",
+        "/Script/BlamEngine.BlamGameFlowSubsystem:SetActiveBlamGameMode",
+        "/Script/BlamEngine.BlamGameFlowSubsystem:SetAndStartGame",
         "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:BeginCampaign",
         "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:SetActiveCampaign",
         "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:SetAndBeginCampaign",

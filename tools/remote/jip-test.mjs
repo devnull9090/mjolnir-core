@@ -26,10 +26,12 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { execFileSync } from "node:child_process";
-import { commands as pc2, autoState as pc2AutoFile, SIGN_IN_FALLBACK_MS } from "./remote.mjs";
+import { commands as pc2, autoState as pc2AutoFile, SIGN_IN_FALLBACK_MS, useTarget } from "./remote.mjs";
 import { callTool, bridgeCall, bridgeStatus, paths } from "../mcp/game/game.mjs";
 
 const args = process.argv.slice(2);
+const pcFlag = args.indexOf("--pc");
+if (pcFlag >= 0) useTarget(args.splice(pcFlag, 2)[1]);
 const flag = (name, fallback) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? args[i + 1] : fallback;
@@ -93,7 +95,8 @@ const pc1 = {
   async restart() {
     await callTool("game_quit", { force: true });
     await sleep(6000);
-    const r = await callTool("game_launch", {});
+    const hasEac = fs.existsSync(path.join(paths().install, "start_protected_game.exe"));
+    const r = await callTool("game_launch", hasEac ? { via: "exe", noeac: true } : {});
     if (r.isError) throw new Error(r.content?.[0]?.text);
   },
   log() {
@@ -125,9 +128,21 @@ const pc2Side = {
 
 // --- Steps -------------------------------------------------------------------
 
+async function waitShaders(side) {
+  for (let w = 0; w < 300; w += 5) {
+    const code = "local s = FindFirstOf('MeteoriteInstallPSOProgressSubsystem'); return (s and s:IsValid() and tonumber(s.PSOProgress)) or 0";
+    const res = side === pc1
+      ? (await bridgeCall("lua", code, 5000).catch(() => null))?.body ?? "0"
+      : await pc2.lua(code, 5000).catch(() => "0");
+    const val = Number(res.match(/=\s*(-?\d+)/)?.[1] ?? "0");
+    if (!Number.isFinite(val) || val <= 0) return;
+    await sleep(5000);
+  }
+}
+
 async function signIn(side) {
   const started = Date.now();
-  return waitFor(`${side.name} to sign in`, async () => {
+  const state = await waitFor(`${side.name} to sign in`, async () => {
     const state = await side.auto("state");
     if (state.signed_in === "1") return state;
     // MJOLNIRLobby presses start at the title screen itself: keys only if
@@ -138,6 +153,8 @@ async function signIn(side) {
     await sleep(4000);
     return null;
   }, 120000, 2000);
+  await waitShaders(side);
+  return state;
 }
 
 async function main() {
@@ -237,7 +254,7 @@ async function leave() {
   await bridgeCall("lua", `local fn = package.loadlib([[${dll}]], "mjolnir_sim_watch_write") print(fn and pcall(fn))`);
   say("PC 2: leaving the game (LeaveGame)");
   try {
-    await pc2.lua('local s = FindFirstOf("BlamCampaignFlowGameSubsystem") s:LeaveGame()');
+    await pc2.lua('local s = FindFirstOf("BlamGameFlowSubsystem") if not (s and s:IsValid()) then s = FindFirstOf("BlamCampaignFlowGameSubsystem") end s:LeaveGame()');
   } catch {
     // The bridge does not answer while the game leaves.
   }

@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+blake3.workspace = true
 blam-defs = { path = "../blam-defs" }
 thiserror.workspace = true
 serde.workspace = true

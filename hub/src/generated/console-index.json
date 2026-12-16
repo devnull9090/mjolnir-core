@@ -1,13 +1,13 @@
 {
-  "build": "2026.08.11.1121610.2-Rel-i343-Meteorite-2607-CU4",
+  "build": "2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5",
   "totals": {
-    "entries": 1695,
-    "names": 1551,
-    "live": 1127,
-    "stubs": 424,
-    "entryStubs": 425,
-    "globals": 260,
-    "deadGlobals": 217,
+    "entries": 1701,
+    "names": 1555,
+    "live": 1130,
+    "stubs": 425,
+    "entryStubs": 426,
+    "globals": 231,
+    "deadGlobals": 202,
     "families": 62,
     "described": 84
   },
@@ -15,8 +15,8 @@
     {
       "slug": "ai",
       "title": "AI",
-      "count": 172,
-      "live": 158,
+      "count": 174,
+      "live": 160,
       "stubs": 14,
       "described": 8,
       "sample": [
@@ -57,9 +57,9 @@
     {
       "slug": "player",
       "title": "Players",
-      "count": 85,
+      "count": 86,
       "live": 76,
-      "stubs": 9,
+      "stubs": 10,
       "described": 0,
       "sample": [
         "player_action_test_accept",
@@ -97,6 +97,20 @@
       ]
     },
     {
+      "slug": "survival",
+      "title": "Firefight",
+      "count": 76,
+      "live": 74,
+      "stubs": 2,
+      "described": 0,
+      "sample": [
+        "survival_increment_elite_score",
+        "survival_increment_human_score",
+        "survival_mode_ammo_crates_enable",
+        "survival_mode_apply_skulls"
+      ]
+    },
+    {
       "slug": "game",
       "title": "Game state",
       "count": 66,
@@ -125,31 +139,17 @@
       ]
     },
     {
-      "slug": "survival",
-      "title": "Firefight",
-      "count": 54,
-      "live": 54,
-      "stubs": 0,
-      "described": 0,
-      "sample": [
-        "survival_increment_elite_score",
-        "survival_increment_human_score",
-        "survival_mode_ammo_crates_enable",
-        "survival_mode_award_hero_medal"
-      ]
-    },
-    {
       "slug": "chud",
       "title": "HUD",
-      "count": 52,
-      "live": 50,
+      "count": 44,
+      "live": 42,
       "stubs": 2,
       "described": 6,
       "sample": [
         "chud_bonus_round_set_timer",
         "chud_bonus_round_show_timer",
         "chud_bonus_round_start_timer",
-        "chud_breadcrumbs_track_flag"
+        "chud_cinematic_fade"
       ]
     },
     {
@@ -224,20 +224,6 @@
         "camera_control",
         "camera_pan",
         "camera_set"
-      ]
-    },
-    {
-      "slug": "render",
-      "title": "Rendering",
-      "count": 23,
-      "live": 17,
-      "stubs": 6,
-      "described": 0,
-      "sample": [
-        "render_autoexposure_enable",
-        "render_autoexposure_instant",
-        "render_cinematic_motion_blur",
-        "render_depth_of_field"
       ]
     },
     {
@@ -374,6 +360,20 @@
       "stubs": 11,
       "described": 0,
       "sample": []
+    },
+    {
+      "slug": "render",
+      "title": "Rendering",
+      "count": 11,
+      "live": 6,
+      "stubs": 5,
+      "described": 0,
+      "sample": [
+        "render_cinematic_motion_blur",
+        "render_disable_vsync",
+        "render_lights",
+        "render_postprocess_color_tweaking_reset"
+      ]
     },
     {
       "slug": "performance",
@@ -764,9 +764,9 @@
     {
       "slug": "other",
       "title": "Everything else",
-      "count": 134,
+      "count": 133,
       "live": 70,
-      "stubs": 64,
+      "stubs": 63,
       "described": 1,
       "sample": [
         "actor_from_performance",

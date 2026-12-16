@@ -90,17 +90,27 @@ async function lua(n, code, timeoutMs = 30_000) {
 async function menu(n) {
   const log = at(n).ue4ssLog;
   const text = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "");
-  const ready = () => text().includes("MULTIPLAYER is on the main menu");
+  const ready = () => /MULTIPLAYER (is on|added to) the main menu/.test(text());
+  const waitShaders = async () => {
+    for (let w = 0; w < 300; w += 5) {
+      const res = await lua(n, "local s = FindFirstOf('MeteoriteInstallPSOProgressSubsystem'); return (s and s:IsValid() and tonumber(s.PSOProgress)) or 0", 5_000).catch(() => "0");
+      const val = Number(res.match(/=\s*(-?\d+)/)?.[1] ?? "0");
+      if (!Number.isFinite(val) || val <= 0) return;
+      await sleep(5000);
+    }
+  };
   for (let waited = 0; waited < SIGN_IN_FALLBACK_MS && !ready(); waited += 1000) await sleep(1000);
   if (ready()) {
-    return `instance ${n}: at the main menu (${text().includes(MOD_PRESSED) ? "MJOLNIRLobby pressed start" : "no press logged"})`;
+    await waitShaders();
+    return `instance ${n}: at the main menu (${text().includes(MOD_PRESSED) ? "MJOLNIRLobby pressed start" : "no press logged"}, shaders ready)`;
   }
   for (let i = 0; i < 12 && !ready(); i++) {
     await lua(n, SIGN_IN_LUA, 10_000).catch(() => null);
     for (let j = 0; j < 8 && !ready(); j++) await sleep(1000);
   }
   if (!ready()) throw new Error(`instance ${n}: no main menu`);
-  return `instance ${n}: at the main menu (start pressed by this tool: the lobby mod did not)`;
+  await waitShaders();
+  return `instance ${n}: at the main menu (start pressed by this tool: the lobby mod did not; shaders ready)`;
 }
 
 async function connection(n) {
@@ -286,7 +296,8 @@ function launch(n, extra = []) {
   // gets its own machine identity, docs/multi_instance.md). --separate leaves
   // that out: every copy then follows the host's match in its own simulation.
   const separate = extra.includes("--separate");
-  const args = [`-saveddirsuffix=_mj${n}`, ...extra.filter((a) => a !== "--separate" && a !== "--sim-join")];
+  const hasEac = fs.existsSync(path.join(root, "start_protected_game.exe"));
+  const args = [`-saveddirsuffix=_mj${n}`, ...(hasEac && !extra.includes("-noeac") ? ["-noeac"] : []), ...extra.filter((a) => a !== "--separate" && a !== "--sim-join")];
   const env = { ...process.env, SteamAppId: STEAM_APP_ID, SteamGameId: STEAM_APP_ID, MJOLNIR_INSTANCE: String(n) };
   if (separate) delete env.MJOLNIR_SIM_JOIN;
   else env.MJOLNIR_SIM_JOIN = "1";

@@ -267,11 +267,10 @@ mod tests {
             }
         }
         // Counted per group, so a struct shared by several groups counts once
-        // for each; 263 fields carry the prefix, and the 24 containers among
-        // them (`runtime nodes`, the multiplayer globals' `runtime` block, …)
-        // are not runtime values.
-        assert_eq!(occurrences, 239);
-        assert_eq!(unique.len(), 147);
+        // for each (CU5 stripped legacy `chud_*` groups: 238 occurrences,
+        // 146 unique struct/field pairs).
+        assert_eq!(occurrences, 238);
+        assert_eq!(unique.len(), 146);
         assert!(unique.contains(&(
             "scenario_zone_set_block".into(),
             "sruntime tructure design zone flags".into()

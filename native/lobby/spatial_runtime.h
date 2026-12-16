@@ -75,7 +75,7 @@ static void spatial_apply_actions(const spatial_actions *actions) {
             if (!tls || !users) return;
             for (int i = 0; i < ROSTER_SEATS; i++) {
                 if (!(actions->push_mask & (1u << (unsigned)i))) continue;
-                unsigned char *player = fd_slot(*(unsigned char **)(tls + 0x30), (unsigned)i, 0x4b0, LIFT_PLAYERS);
+                unsigned char *player = fd_player_slot(*(unsigned char **)(tls + 0x30), (unsigned)i, LIFT_PLAYERS);
                 unsigned short salt = player ? *(uint16_t *)player : 0;
                 int user = salt ? *(int32_t *)(users + 0x34 + (size_t)i * 4) : -1;
                 if (user < 0 || user >= 4 || lift_editing(tls, i)) continue;

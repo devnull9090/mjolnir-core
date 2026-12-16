@@ -1,24 +1,14 @@
 /* Levitating pickups hold their place (#535): levitate_core.h says why. The
  * host and every client run the pass once each time the engine builds the
- * map variant from the scenario (sim 0x32cc00): at new map, and when Forge
+ * map variant from the scenario (CU4 sim 0x32cc00 / CU5 sim 0x34e010): at new map, and when Forge
  * reverts to the map's own layout. levitate_tick then runs on the main tick.
  * Included after Lobby's simulation helpers and forge_doors_runtime.h. */
 #include "levitate_core.h"
 
-/* The scenario's tag data and the tag system's tables (CU4, Steam and Game
-   Pass, as forge_doors_runtime.h reads them). */
-#define LV_SCENARIO 0x10c3558
-#define LV_BLOCK_BASES 0x2c2ccc0
-#define LV_TAG_TABLE 0x182d1e8
-/* Scenario blocks (count, packed pointer): placements are 212 bytes for a
-   weapon and 180 for equipment; the map variant palettes are 20. */
-#define LV_WEAPONS 0x160
-#define LV_EQUIPMENT 0x148
-#define LV_PALETTES 0x214
-
 typedef uint64_t(__fastcall *mv_build_t)(unsigned char *mv, uint64_t a2, uint64_t a3, uint64_t a4);
 static mv_build_t mv_build_trampoline;
 static unsigned char *lv_base;
+static const sim_runtime_profile *lv_profile;
 /* Where each entry the last pass made Fixed stood, and each entry's place
    in that list (-1 none). Simulation thread only: the pass and the main
    tick both run there. */
@@ -38,19 +28,20 @@ typedef char mv_build_mask_fits[sizeof MV_BUILD_MASK == sizeof MV_BUILD ? 1 : -1
 #define MV_BUILD_STOLEN 14
 
 static unsigned char *lv_block(uint32_t handle, unsigned index, unsigned dwords) {
-    if (handle == UINT32_MAX) return NULL;
-    unsigned char *base = ((unsigned char **)(lv_base + LV_BLOCK_BASES))[handle >> 28];
+    if (handle == UINT32_MAX || !lv_profile) return NULL;
+    unsigned char *base = ((unsigned char **)(lv_base + lv_profile->rva_block_bases))[handle >> 28];
     return base ? base + ((uint64_t)handle + (uint64_t)index * dwords) * 4 : NULL;
 }
 
 /* The object tag a variant entry makes: its palette entry's variant, as the
    engine resolves it (a palette entry can be repointed at run time). */
 static uint32_t lv_entry_tag(const unsigned char *scenario, const unsigned char *entry) {
-    int flat = *(const int16_t *)(entry + 2), count = *(const int *)(scenario + LV_PALETTES);
+    if (!lv_profile) return UINT32_MAX;
+    int flat = *(const int16_t *)(entry + 2), count = *(const int *)(scenario + lv_profile->scenario_palettes);
     unsigned variant = entry[0x2e];
     if (flat < 0 || count < 0 || count > 16) return UINT32_MAX;
     for (int p = 0; p < count; p++) {
-        unsigned char *palette = lv_block(*(const uint32_t *)(scenario + LV_PALETTES + 4), (unsigned)p, 5);
+        unsigned char *palette = lv_block(*(const uint32_t *)(scenario + lv_profile->scenario_palettes + 4), (unsigned)p, 5);
         int entries = palette ? *(int *)(palette + 8) : -1;
         if (entries < 0 || entries > 256) return UINT32_MAX;
         if (flat < entries) {
@@ -68,8 +59,8 @@ static uint32_t lv_entry_tag(const unsigned char *scenario, const unsigned char 
 /* Whether a tag is a weapon or equipment. The table stores the group's four
    letters reversed. */
 static int lv_pickup_tag(uint32_t tag) {
-    if (tag == UINT32_MAX || !(tag >> 16)) return 0;
-    unsigned char *table = *(unsigned char **)(lv_base + LV_TAG_TABLE);
+    if (tag == UINT32_MAX || !(tag >> 16) || !lv_profile) return 0;
+    unsigned char *table = *(unsigned char **)(lv_base + lv_profile->rva_tag_table);
     if (!table || *(uint32_t *)(table + 0x28) != 0x64407440 || !table[0x31] || *(uint32_t *)(table + 0x20) != 0x30)
         return 0;
     unsigned index = tag & 0xffff, count = *(uint32_t *)(table + 0x44);
@@ -81,11 +72,14 @@ static int lv_pickup_tag(uint32_t tag) {
 }
 
 static void levitate_pass(unsigned char *mv) {
-    unsigned char *scenario = *(unsigned char **)(lv_base + LV_SCENARIO);
+    unsigned char *scenario = lv_profile ? *(unsigned char **)(lv_base + lv_profile->rva_scenario) : NULL;
     lv_tracked = 0;
     memset(lv_track_of, 0xff, sizeof lv_track_of);
-    if (!mv || !scenario) return;
-    static const struct { unsigned at, stride, limit; } lanes[] = {{LV_WEAPONS, 212, 128}, {LV_EQUIPMENT, 180, 256}};
+    if (!mv || !scenario || !lv_profile) return;
+    const struct { size_t at; unsigned stride, limit; } lanes[] = {
+        {lv_profile->scenario_weapons, 212, 128},
+        {lv_profile->scenario_equipment, 180, 256},
+    };
     float points[LEVITATE_MAX_POINTS][3];
     int count = 0, placed = 0;
     for (int l = 0; l < 2; l++) {
@@ -98,7 +92,7 @@ static void levitate_pass(unsigned char *mv) {
     }
     int fixed = 0;
     for (int i = 0; count && i < LEVITATE_ENTRIES; i++) {
-        unsigned char *entry = LEVITATE_ENTRY(mv, i);
+        unsigned char *entry = LEVITATE_ENTRY_AT(mv, lv_profile->mv_entry_table, i);
         if (!(entry[0] & 1) || (entry[0x46] & 0xc0) || !lv_pickup_tag(lv_entry_tag(scenario, entry))) continue;
         if (!levitate_entry_fixed(entry, (const float(*)[3])points, count)) continue;
         fixed++;
@@ -133,7 +127,7 @@ static uint64_t __fastcall hook_mv_build(unsigned char *mv, uint64_t a2, uint64_
    itself no longer names its object once the object is taken (+4 is -1). A
    few thousand slots at most, almost all rejected on their first read. */
 static void levitate_tick(void) {
-    if (!lv_tracked || !lv_base) return;
+    if (!lv_tracked || !lv_base || !lv_profile) return;
     __try {
         unsigned char *tls = sim_tls_block(), *g = tls ? *(unsigned char **)(tls + 0x60) : NULL;
         if (!g || g[0] || !g[1] || g[0x10] != 3) return;
@@ -152,8 +146,8 @@ static void levitate_tick(void) {
             int entry = *(int16_t *)(object + 0x1c);
             int k = entry >= 0 && entry < LEVITATE_ENTRIES ? lv_track_of[entry] : -1;
             if (k < 0) continue;
-            if (!mv && !(mv = ((unsigned char *(*)(void))(lv_base + 0x32b600))())) return;
-            if (!levitate_still_fixed(LEVITATE_ENTRY(mv, entry), lv_track[k].at)) continue;
+            if (!mv && !(mv = ((unsigned char *(*)(void))(lv_base + lv_profile->rva_live_mv))())) return;
+            if (!levitate_still_fixed(LEVITATE_ENTRY_AT(mv, lv_profile->mv_entry_table, entry), lv_track[k].at)) continue;
             if (levitate_release_carried(object))
                 fireteam_log("levitate: entry %d's pickup %04x%04x is carried, so it falls when dropped", entry,
                              *(uint16_t *)slot, i);
@@ -171,11 +165,13 @@ static const char *hook_levitate(void) {
     if (!sim) return "simulation DLL not loaded";
     IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(sim + ((IMAGE_DOS_HEADER *)sim)->e_lfanew);
     DWORD stamp = nt->FileHeader.TimeDateStamp;
-    if (stamp != 0x6a7a740a && stamp != 0x6a7a741d) {
+    const sim_runtime_profile *profile = sim_runtime_profile_for_stamp(stamp);
+    if (!profile) {
         snprintf(why, sizeof why, "unsupported simulation build %08lx, left alone", stamp);
         return why;
     }
     lv_base = sim;
+    lv_profile = profile;
     int hits;
     unsigned char *fn = scan_get(SCAN_MV_BUILD, &hits);
     if (!fn) {

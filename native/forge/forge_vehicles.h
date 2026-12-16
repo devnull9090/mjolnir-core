@@ -96,20 +96,22 @@ static inline int forge_vehicle_wanted(const forge_vehicle_set *set, const char 
 }
 
 // Set the hidden bit (`hide`) or clear it on every entry the set names. Returns
-// how many changed.
-static inline int forge_vehicles_mark(uint8_t *mv, const forge_vehicle_set *set, int hide) {
-    int labels = *(const int32_t *)(mv + VEHICLE_MV_LABEL_COUNT), changed = 0;
+// how many changed. `mv_*` parameterize the CU-specific map_variant offsets.
+static inline int forge_vehicles_mark_at(uint8_t *mv, size_t mv_label_strings, size_t mv_labels,
+                                         size_t mv_label_count, size_t mv_entry_table,
+                                         const forge_vehicle_set *set, int hide) {
+    int labels = *(const int32_t *)(mv + mv_label_count), changed = 0;
     for (int i = 0; i < VEHICLE_MV_ENTRY_COUNT; i++) {
-        uint8_t *entry = mv + VEHICLE_MV_ENTRY_TABLE + (size_t)i * VEHICLE_MV_ENTRY_STRIDE;
+        uint8_t *entry = mv + mv_entry_table + (size_t)i * VEHICLE_MV_ENTRY_STRIDE;
         if (!(entry[0] & 1)) continue;
         uint8_t *props = entry + VEHICLE_MV_ENTRY_PROPS;
         int16_t label;
         memcpy(&label, props + VEHICLE_PROPS_LABEL, sizeof label);
         if (label < 0 || label >= labels) continue;
         int16_t at;
-        memcpy(&at, mv + VEHICLE_MV_LABELS + (size_t)label * 2, sizeof at);
+        memcpy(&at, mv + mv_labels + (size_t)label * 2, sizeof at);
         if (at < 0 || at >= VEHICLE_MV_LABEL_BYTES) continue;
-        const char *name = (const char *)(mv + VEHICLE_MV_LABEL_STRINGS + at);
+        const char *name = (const char *)(mv + mv_label_strings + at);
         if (!forge_vehicle_wanted(set, name, (size_t)(VEHICLE_MV_LABEL_BYTES - at), props[VEHICLE_PROPS_TEAM])) continue;
         uint8_t was = props[VEHICLE_PROPS_FLAGS];
         uint8_t now = hide ? (uint8_t)(was | VEHICLE_PROPS_HIDDEN) : (uint8_t)(was & ~VEHICLE_PROPS_HIDDEN);
@@ -117,6 +119,11 @@ static inline int forge_vehicles_mark(uint8_t *mv, const forge_vehicle_set *set,
         changed += now != was;
     }
     return changed;
+}
+
+static inline int forge_vehicles_mark(uint8_t *mv, const forge_vehicle_set *set, int hide) {
+    return forge_vehicles_mark_at(mv, VEHICLE_MV_LABEL_STRINGS, VEHICLE_MV_LABELS,
+                                  VEHICLE_MV_LABEL_COUNT, VEHICLE_MV_ENTRY_TABLE, set, hide);
 }
 
 #endif
