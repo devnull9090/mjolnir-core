@@ -41,6 +41,28 @@
     {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
+      "version": "0.29.1",
+      "tag": "launcher-v0.29.1",
+      "title": "Fix CU5 main menu white box and Hub installs",
+      "date": "2026-12-16",
+      "summary": "Prevents CU4's stale main-menu override container from clobbering CU5's Firefight main menu and shader progress bar, and lets Hub installs and map sync complete cleanly on CU5.",
+      "body": "### Fixed\n\n- **CU5 main menu & shader-progress bar restored.** Automatically skips mounting `pakchunk985-MJOLNIRMENU` from CU4-era `mjolnir-ce-runtime` packs (and cleans up any copy already mounted in `Paks/`) whenever a CU5+ install (`pakchunk600-Windows.ucas`) is detected. CU5's redesigned main menu (`CAMPAIGN`, `PLAY CO-OP`, `FIREFIGHT`, `THEATER`, `PROFILE`, and the `Loading Shaders` progress bar) now renders cleanly with no white box while `MJOLNIRLobby` injects `MULTIPLAYER` and `MJOLNIR THEATER` with shader-lock parity.\n- **Clean Hub installs and map sync on CU5.** Updates `maps::sync` on CU5+ to keep `MJOLNIRMaps/maps.json` current for `mjolnir_map_registry.dll`'s in-memory registration and remove any stale launcher-owned `pakchunk996-MJOLNIRREG_P` instead of failing Hub mod installs against CU5's updated `DT_Scenarios` schema.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "CU5 main menu & shader-progress bar restored. Automatically skips mounting pakchunk985-MJOLNIRMENU from CU4-era mjolnir-ce-runtime packs (and cleans up any copy already mounted in Paks/) whenever a CU5+ install (pakchunk600-Windows.ucas) is detected. CU5's redesigned main menu (CAMPAIGN, PLAY CO-OP, FIREFIGHT, THEATER, PROFILE, and the Loading Shaders progress bar) now renders cleanly with no white box while MJOLNIRLobby injects MULTIPLAYER and MJOLNIR THEATER with shader-lock parity.",
+            "Clean Hub installs and map sync on CU5. Updates maps::sync on CU5+ to keep MJOLNIRMaps/maps.json current for mjolnirmapregistry.dll's in-memory registration and remove any stale launcher-owned pakchunk996-MJOLNIRREGP instead of failing Hub mod installs against CU5's updated DTScenarios schema."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.29.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.1"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
       "version": "0.29.0",
       "tag": "launcher-v0.29.0",
       "title": "CU5 Easy Anti-Cheat protection and safe solo modded launches",
