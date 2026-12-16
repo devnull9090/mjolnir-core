@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { Navbar } from "../components/Navbar";
+import { Cu5MultiplayerNotice } from "../components/Cu5MultiplayerNotice";
 import { Footer } from "../components/Footer";
 import { CommunityCallout, MultiplayerFaq, PlaySteps } from "../components/MultiplayerMarketing";
 import { CountUp, Reveal, SpotlightCard } from "../components/Motion";
@@ -182,14 +183,14 @@ export default async function MultiplayerPage() {
                 </Link>
               ) : (
                 <Link
-                  href={MULTIPLAYER_RELEASE_PATH}
-                  className="inline-flex items-center gap-2.5 rounded-full border border-gold/30 bg-background/65 px-3.5 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.18em] text-gold backdrop-blur-md transition-colors hover:border-gold/60"
+                  href="/blog/cu5-firefight-under-the-hood"
+                  className="inline-flex items-center gap-2.5 rounded-full border border-accent-red/40 bg-background/75 px-3.5 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-[#ff9b96] backdrop-blur-md transition-colors hover:border-accent-red/70 hover:text-white"
                 >
                   <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
-                    <span className="mj-live-ring absolute inline-flex size-full rounded-full bg-gold/70" />
-                    <span className="relative inline-flex size-1.5 rounded-full bg-gold" />
+                    <span className="mj-live-ring absolute inline-flex size-full rounded-full bg-accent-red/75" />
+                    <span className="relative inline-flex size-1.5 rounded-full bg-accent-red" />
                   </span>
-                  MJOLNIR Core · Multiplayer alpha
+                  CU5 EAC Notice · Online MP paused (solo &amp; Forge active)
                 </Link>
               )}
             </div>
@@ -285,6 +286,11 @@ export default async function MultiplayerPage() {
             </Link>
           </div>
         </div>
+
+        {/* ── CU5 EAC Status Notice ─────────────────────────────────── */}
+        <section className="mx-auto max-w-6xl px-6 pt-10 md:pt-12">
+          <Cu5MultiplayerNotice />
+        </section>
 
         {/* ── 01 / The Answer & In-Game Multiplayer Showcase ────────── */}
         <section className="mx-auto max-w-6xl px-6 py-20 md:py-28">

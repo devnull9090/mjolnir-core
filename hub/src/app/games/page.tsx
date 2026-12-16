@@ -1,6 +1,7 @@
 import { History, Radio, Users } from "lucide-react";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 
+import { Cu5MultiplayerNotice } from "../components/Cu5MultiplayerNotice";
 import { LobbyCard } from "../components/LobbyCard";
 import { ButtonLink, EmptyState, FilterBar, FilterChips, PageHeader, PageShell, SelectNav, ToggleChip } from "../components/ui";
 import { listLobbies } from "@/lib/api/lobby";
@@ -77,6 +78,8 @@ export default async function GamesPage({
           </>
         }
       />
+
+      <Cu5MultiplayerNotice className="mb-6" />
 
       <FilterBar>
         <FilterChips
