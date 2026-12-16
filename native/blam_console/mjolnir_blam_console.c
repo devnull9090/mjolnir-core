@@ -43,39 +43,96 @@
 #include <math.h>
 #include <intrin.h>
 
-// ---- Build fingerprint and RVAs: HaloSimulation_tag_release.dll, CU4 ------
-// IMAGE_FILE_HEADER.TimeDateStamp: Steam's copy and the Xbox app's. The two
-// differ only in the header and Steam's signature, not in code or data
-// (docs/game_pass.md), so the RVAs below serve both.
-#define TIMESTAMP_STEAM      0x6a7a740au
-#define TIMESTAMP_GAME_PASS  0x6a7a741du
-#define RVA_EVALUATE         0x1f8b30      // hs_compile_and_evaluate (inner)
-#define RVA_SHELL_PTR        0x2c40028     // the shell object, once created
-#define RVA_QUEUE_VTABLE     0x7b0610      // vtable of the queue object at shell+0x140
-#define RVA_QUEUE_DRAIN      0xe670        // its slot 0, the per-tick drain
-#define RVA_OUT_BUF          0x2c2ef18     // char*: console output capture buffer
-#define RVA_OUT_SIZE         0x2c2ef14     // int: its size
-#define RVA_ERR_MSG          0x18327f0     // const char*: last compile error
-#define RVA_ERR_OFFSET       0x18327f8     // int: its character offset
-#define RVA_FORMATTERS       0x81f760      // void (*[])(short type, int value, char*, int)
-#define RVA_TYPE_NAMES       0x9aa1c0      // const char*[] value-type names
-#define RVA_IN_GAME          0x209a20      // bool game_in_progress(void)
-#define RVA_ANCHOR_STRING    0x7f14c0      // "sleep_until"
+// ---- Build fingerprints and RVAs: HaloSimulation_tag_release.dll --------------
+// CU4 Steam's copy and the Xbox app's differ only in the header and Steam's
+// signature, not in code or data (docs/game_pass.md), so one RVA set serves
+// both. CU5 (Firefight update) shifted RVAs, restored-cheat indices, and
+// PLAYER_STRIDE (0x4b0 -> 0x500).
+typedef struct {
+    uint32_t timestamp;
+    const char *name;
+    uint32_t rva_evaluate;
+    uint32_t rva_shell_ptr;
+    uint32_t rva_queue_vtable;
+    uint32_t rva_queue_drain;
+    uint32_t rva_out_buf;
+    uint32_t rva_out_size;
+    uint32_t rva_err_msg;
+    uint32_t rva_err_offset;
+    uint32_t rva_formatters;
+    uint32_t rva_type_names;
+    uint32_t rva_in_game;
+    uint32_t rva_anchor_string;
+    uint32_t rva_function_table;
+    uint32_t rva_stub_evaluate;
+    uint32_t rva_hs_return;
+    uint32_t rva_hs_arguments;
+    uint32_t rva_tls_index;
+    uint32_t rva_placement_new;
+    uint32_t rva_object_new;
+    uint32_t rva_object_origin;
+    uint32_t rva_tag_table;
+    uint32_t player_stride;
+    int fn_cheat_all_weapons;
+    int fn_cheat_all_vehicles;
+    int fn_drop_safe;
+} sim_profile_t;
 
-// Restored cheats (docs/re/restored_cheats.md). The release build points these
-// functions' evaluators at one stub; we point them back at our own.
-#define RVA_FUNCTION_TABLE   0x81ba20      // const hs_function_definition*[1695]
-#define RVA_STUB_EVALUATE    0x1b2430      // the shared stub: hs_return(thread, 0)
-#define RVA_HS_RETURN        0x1fe100      // void (int32 thread, int32 value)
-#define RVA_HS_ARGUMENTS     0x1feca0      // int32* (thread, count, u16* types, bool init); NULL = not yet
-#define RVA_TLS_INDEX        0xd72730      // u32: the game-state TLS slot
-#define RVA_PLACEMENT_NEW    0x5ee570      // void (placement*, tag, owner object, u64 0)
-#define RVA_OBJECT_NEW       0x5a0fc0      // u32 object (placement*), -1 on failure
-#define RVA_OBJECT_ORIGIN    0x5a6780      // void (u32 object, float out[3])
-#define RVA_TAG_TABLE        0x182d1e8     // pointer to the `tag instance` data array
-#define FN_CHEAT_ALL_WEAPONS  333
-#define FN_CHEAT_ALL_VEHICLES 334
-#define FN_DROP_SAFE          339
+#define CU4_SIM_RVAS \
+    0x1f8b30u,  /* rva_evaluate */ \
+    0x2c40028u, /* rva_shell_ptr */ \
+    0x7b0610u,  /* rva_queue_vtable */ \
+    0xe670u,    /* rva_queue_drain */ \
+    0x2c2ef18u, /* rva_out_buf */ \
+    0x2c2ef14u, /* rva_out_size */ \
+    0x18327f0u, /* rva_err_msg */ \
+    0x18327f8u, /* rva_err_offset */ \
+    0x81f760u,  /* rva_formatters */ \
+    0x9aa1c0u,  /* rva_type_names */ \
+    0x209a20u,  /* rva_in_game */ \
+    0x7f14c0u,  /* rva_anchor_string */ \
+    0x81ba20u,  /* rva_function_table */ \
+    0x1b2430u,  /* rva_stub_evaluate */ \
+    0x1fe100u,  /* rva_hs_return */ \
+    0x1feca0u,  /* rva_hs_arguments */ \
+    0xd72730u,  /* rva_tls_index */ \
+    0x5ee570u,  /* rva_placement_new */ \
+    0x5a0fc0u,  /* rva_object_new */ \
+    0x5a6780u,  /* rva_object_origin */ \
+    0x182d1e8u, /* rva_tag_table */ \
+    0x4b0u,     /* player_stride */ \
+    333, 334, 339
+
+static const sim_profile_t sim_profiles[] = {
+    {0x6a7a740au, "Steam CU4", CU4_SIM_RVAS},
+    {0x6a7a741du, "Game Pass CU4", CU4_SIM_RVAS},
+    {
+        0x6b0f0a65u, "Steam CU5",
+        0x200e10u,  /* rva_evaluate */
+        0x2bd15b8u, /* rva_shell_ptr */
+        0x7a9618u,  /* rva_queue_vtable */
+        0xe640u,    /* rva_queue_drain */
+        0x2bc1638u, /* rva_out_buf */
+        0x2bc1640u, /* rva_out_size */
+        0x17c6870u, /* rva_err_msg */
+        0x17c6878u, /* rva_err_offset */
+        0x81ee20u,  /* rva_formatters */
+        0x9b66c0u,  /* rva_type_names */
+        0x212030u,  /* rva_in_game */
+        0x7f1068u,  /* rva_anchor_string */
+        0x81b0a0u,  /* rva_function_table */
+        0x1ba580u,  /* rva_stub_evaluate */
+        0x2064d0u,  /* rva_hs_return */
+        0x207070u,  /* rva_hs_arguments */
+        0xd42eb0u,  /* rva_tls_index */
+        0x5f0db0u,  /* rva_placement_new */
+        0x5a7230u,  /* rva_object_new */
+        0x5ac6f0u,  /* rva_object_origin */
+        0x17c1250u, /* rva_tag_table */
+        0x500u,     /* player_stride */
+        332, 333, 338
+    },
+};
 
 typedef unsigned char (*evaluate_fn)(uint64_t unused, const char *source, const char *text,
                                      char interactive, uint32_t unused5, int32_t *value_out,
@@ -86,6 +143,7 @@ typedef void (*drain_fn)(void *self);
 
 // ---- State --------------------------------------------------------------------
 static uint8_t *g_base;
+static const sim_profile_t *g_sim;
 static evaluate_fn g_evaluate;
 static in_game_fn g_in_game;
 static drain_fn g_original_drain;
@@ -246,7 +304,6 @@ typedef void (*hs_evaluate_fn)(int16_t function, int32_t thread, uint8_t init);
 #define TLS_PLAYERS        0x30
 #define ARRAY_DATA         0x50
 #define OBJECT_ENTRY       0x18            // object array entry: +0x10 the object's data
-#define PLAYER_STRIDE      0x4b0
 #define PLAYER_UNIT        0x28
 #define UNIT_FORWARD       0x204           // the unit's facing, 3 floats
 #define TAG_HIGH_WATER     0x44
@@ -256,7 +313,7 @@ typedef void (*hs_evaluate_fn)(int16_t function, int32_t thread, uint8_t init);
 #define DROP_MAX           20              // Halo 1 drops at most 16 weapons
 
 static uint8_t *game_state(void) {
-    uint32_t slot = *(uint32_t *)(g_base + RVA_TLS_INDEX);
+    uint32_t slot = *(uint32_t *)(g_base + g_sim->rva_tls_index);
     uint8_t **tls = (uint8_t **)__readgsqword(0x58);
     return tls[slot];
 }
@@ -273,7 +330,7 @@ static uint32_t player_unit(void) {
     uint8_t *data = players ? *(uint8_t **)(players + ARRAY_DATA) : NULL;
     if (!data) return 0xffffffffu;
     for (int p = 0; p < 16; p++) {
-        uint8_t *player = data + (size_t)p * PLAYER_STRIDE;
+        uint8_t *player = data + (size_t)p * g_sim->player_stride;
         uint32_t unit = *(uint32_t *)(player + PLAYER_UNIT);
         if (*(uint16_t *)player && unit != 0xffffffffu && object_data(unit)) return unit;
     }
@@ -281,7 +338,7 @@ static uint32_t player_unit(void) {
 }
 
 static uint8_t *tag_entry(uint32_t index) {
-    uint8_t *table = *(uint8_t **)(g_base + RVA_TAG_TABLE);
+    uint8_t *table = *(uint8_t **)(g_base + g_sim->rva_tag_table);
     if (!table || index >= *(uint32_t *)(table + TAG_HIGH_WATER)) return NULL;
     uint8_t *bits = *(uint8_t **)(table + TAG_BITSET);
     if (!(bits[index / 8] & (1 << (index % 8)))) return NULL;
@@ -310,7 +367,7 @@ static uint32_t object_tag_for(uint32_t handle) {
     if (!entry) return 0xffffffffu;
     if (is_object_group(*(uint32_t *)(entry + 4))) return handle;
     const char *path = *(const char **)(entry + 0x10);
-    uint8_t *table = *(uint8_t **)(g_base + RVA_TAG_TABLE);
+    uint8_t *table = *(uint8_t **)(g_base + g_sim->rva_tag_table);
     uint32_t high = *(uint32_t *)(table + TAG_HIGH_WATER);
     for (uint32_t i = 0; path && i < high; i++) {
         uint8_t *e = tag_entry(i);
@@ -326,7 +383,7 @@ static uint32_t drop_near_player(uint32_t tag, float distance, float angle) {
     uint32_t unit = player_unit();
     if (unit == 0xffffffffu) return 0xffffffffu;
     float origin[3];
-    ((object_origin_fn)(g_base + RVA_OBJECT_ORIGIN))(unit, origin);
+    ((object_origin_fn)(g_base + g_sim->rva_object_origin))(unit, origin);
     const float *forward = (const float *)(object_data(unit) + UNIT_FORWARD);
     float fx = forward[0], fy = forward[1];
     float len = sqrtf(fx * fx + fy * fy);
@@ -335,12 +392,12 @@ static uint32_t drop_near_player(uint32_t tag, float distance, float angle) {
     float dx = fx * c - fy * s, dy = fx * s + fy * c;
 
     __declspec(align(16)) uint8_t placement[PLACEMENT_SIZE];
-    ((placement_new_fn)(g_base + RVA_PLACEMENT_NEW))(placement, tag, 0xffffffffu, 0);
+    ((placement_new_fn)(g_base + g_sim->rva_placement_new))(placement, tag, 0xffffffffu, 0);
     float *position = (float *)(placement + PLACEMENT_POSITION);
     position[0] = origin[0] + dx * distance;
     position[1] = origin[1] + dy * distance;
     position[2] = origin[2] + 0.5f;
-    return ((object_new_fn)(g_base + RVA_OBJECT_NEW))(placement);
+    return ((object_new_fn)(g_base + g_sim->rva_object_new))(placement);
 }
 
 // What a player can carry or drive. Halo 1 took every loaded weapon; here the
@@ -361,7 +418,7 @@ static int droppable(uint32_t group, const char *path) {
 static void drop_all(uint32_t group, float distance, const char *what) {
     uint32_t tags[DROP_MAX];
     int n = 0, found = 0, created = 0;
-    uint8_t *table = *(uint8_t **)(g_base + RVA_TAG_TABLE);
+    uint8_t *table = *(uint8_t **)(g_base + g_sim->rva_tag_table);
     uint32_t high = table ? *(uint32_t *)(table + TAG_HIGH_WATER) : 0;
     for (uint32_t i = 0; i < high; i++) {
         uint8_t *e = tag_entry(i);
@@ -389,33 +446,33 @@ static void drop_all(uint32_t group, float distance, const char *what) {
 static void evaluate_cheat_all_weapons(int16_t function, int32_t thread, uint8_t init) {
     (void)function; (void)init;
     drop_all('weap', 2.0f, "weapons");
-    ((hs_return_fn)(g_base + RVA_HS_RETURN))(thread, 0);
+    ((hs_return_fn)(g_base + g_sim->rva_hs_return))(thread, 0);
 }
 
 static void evaluate_cheat_all_vehicles(int16_t function, int32_t thread, uint8_t init) {
     (void)function; (void)init;
     drop_all('vehi', 8.0f, "vehicles");
-    ((hs_return_fn)(g_base + RVA_HS_RETURN))(thread, 0);
+    ((hs_return_fn)(g_base + g_sim->rva_hs_return))(thread, 0);
 }
 
 static void evaluate_drop_safe(int16_t function, int32_t thread, uint8_t init) {
-    uint8_t *def = ((uint8_t **)(g_base + RVA_FUNCTION_TABLE))[function];
-    int32_t *args = ((hs_arguments_fn)(g_base + RVA_HS_ARGUMENTS))(
+    uint8_t *def = ((uint8_t **)(g_base + g_sim->rva_function_table))[function];
+    int32_t *args = ((hs_arguments_fn)(g_base + g_sim->rva_hs_arguments))(
         thread, *(uint16_t *)(def + 0x38), (const uint16_t *)(def + 0x3a), init);
     if (!args) return;  // arguments still evaluating; called again
     uint32_t tag = object_tag_for((uint32_t)args[0]);
     if (tag != 0xffffffffu) drop_near_player(tag, 2.0f, 0.0f);
-    ((hs_return_fn)(g_base + RVA_HS_RETURN))(thread, 0);
+    ((hs_return_fn)(g_base + g_sim->rva_hs_return))(thread, 0);
 }
 
 // Point one stubbed function back at a working evaluator. Refuses unless the
 // slot holds the expected name and still points at the stub (or at us).
 static int restore_function(int index, const char *name, hs_evaluate_fn evaluate) {
-    uint8_t *def = ((uint8_t **)(g_base + RVA_FUNCTION_TABLE))[index];
+    uint8_t *def = ((uint8_t **)(g_base + g_sim->rva_function_table))[index];
     void **slot = (void **)(def + 0x20);
     if (strcmp(*(const char **)(def + 8), name) != 0) return 0;
     if (*slot == (void *)evaluate) return 1;
-    if (*slot != (void *)(g_base + RVA_STUB_EVALUATE)) return 0;
+    if (*slot != (void *)(g_base + g_sim->rva_stub_evaluate)) return 0;
     DWORD old;
     if (!VirtualProtect(slot, sizeof(void *), PAGE_READWRITE, &old)) return 0;
     InterlockedExchangePointer(slot, (void *)evaluate);
@@ -424,33 +481,41 @@ static int restore_function(int index, const char *name, hs_evaluate_fn evaluate
 }
 
 static int restore_cheats(void) {
-    return restore_function(FN_CHEAT_ALL_WEAPONS, "cheat_all_weapons", evaluate_cheat_all_weapons)
-         + restore_function(FN_CHEAT_ALL_VEHICLES, "cheat_all_vehicles", evaluate_cheat_all_vehicles)
-         + restore_function(FN_DROP_SAFE, "drop_safe", evaluate_drop_safe);
+    return restore_function(g_sim->fn_cheat_all_weapons, "cheat_all_weapons", evaluate_cheat_all_weapons)
+         + restore_function(g_sim->fn_cheat_all_vehicles, "cheat_all_vehicles", evaluate_cheat_all_vehicles)
+         + restore_function(g_sim->fn_drop_safe, "drop_safe", evaluate_drop_safe);
 }
 
 // ---- Installation ---------------------------------------------------------------
 
-static int fingerprint_ok(HMODULE sim, char *why, size_t why_size) {
+static const sim_profile_t *fingerprint_ok(HMODULE sim, char *why, size_t why_size) {
     uint8_t *base = (uint8_t *)sim;
     IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
     uint32_t stamp = nt->FileHeader.TimeDateStamp;
-    if (stamp != TIMESTAMP_STEAM && stamp != TIMESTAMP_GAME_PASS) {
-        snprintf(why, why_size, "simulation DLL timestamp 0x%08x, expected 0x%08x or 0x%08x: the game updated and the offsets need re-deriving",
-                 stamp, TIMESTAMP_STEAM, TIMESTAMP_GAME_PASS);
-        return 0;
+    const sim_profile_t *p = NULL;
+    for (size_t i = 0; i < sizeof sim_profiles / sizeof sim_profiles[0]; i++) {
+        if (sim_profiles[i].timestamp == stamp) {
+            p = &sim_profiles[i];
+            break;
+        }
     }
-    if (strcmp((const char *)(base + RVA_ANCHOR_STRING), "sleep_until") != 0) {
-        snprintf(why, why_size, "anchor string not where expected");
-        return 0;
+    if (!p) {
+        snprintf(why, why_size, "simulation DLL timestamp 0x%08x is not a supported build (CU4 or CU5): the game updated and the offsets need re-deriving",
+                 stamp);
+        return NULL;
     }
-    void *slot0 = *(void **)(base + RVA_QUEUE_VTABLE);
-    if (slot0 != (void *)(base + RVA_QUEUE_DRAIN) && slot0 != (void *)hooked_drain) {
-        snprintf(why, why_size, "queue vtable slot 0 is %p, expected %p", slot0, (void *)(base + RVA_QUEUE_DRAIN));
-        return 0;
+    if (strcmp((const char *)(base + p->rva_anchor_string), "sleep_until") != 0) {
+        snprintf(why, why_size, "anchor string not where expected (%s)", p->name);
+        return NULL;
     }
-    return 1;
+    void *slot0 = *(void **)(base + p->rva_queue_vtable);
+    if (slot0 != (void *)(base + p->rva_queue_drain) && slot0 != (void *)hooked_drain) {
+        snprintf(why, why_size, "queue vtable slot 0 is %p, expected %p (%s)", slot0,
+                 (void *)(base + p->rva_queue_drain), p->name);
+        return NULL;
+    }
+    return p;
 }
 
 static int install(void) {
@@ -461,23 +526,25 @@ static int install(void) {
         return 0;
     }
     char why[512];
-    if (!fingerprint_ok(sim, why, sizeof why)) {
+    const sim_profile_t *p = fingerprint_ok(sim, why, sizeof why);
+    if (!p) {
         set_status("error: %s", why);
         return 0;
     }
     g_base = (uint8_t *)sim;
-    g_evaluate = (evaluate_fn)(g_base + RVA_EVALUATE);
-    g_in_game = (in_game_fn)(g_base + RVA_IN_GAME);
-    g_vtable_slot = (void **)(g_base + RVA_QUEUE_VTABLE);
-    g_out_buf = (char **)(g_base + RVA_OUT_BUF);
-    g_out_size = (int32_t *)(g_base + RVA_OUT_SIZE);
-    g_err_msg = (const char **)(g_base + RVA_ERR_MSG);
-    g_err_offset = (int32_t *)(g_base + RVA_ERR_OFFSET);
-    g_formatters = (format_fn *)(g_base + RVA_FORMATTERS);
-    g_type_names = (const char **)(g_base + RVA_TYPE_NAMES);
+    g_sim = p;
+    g_evaluate = (evaluate_fn)(g_base + p->rva_evaluate);
+    g_in_game = (in_game_fn)(g_base + p->rva_in_game);
+    g_vtable_slot = (void **)(g_base + p->rva_queue_vtable);
+    g_out_buf = (char **)(g_base + p->rva_out_buf);
+    g_out_size = (int32_t *)(g_base + p->rva_out_size);
+    g_err_msg = (const char **)(g_base + p->rva_err_msg);
+    g_err_offset = (int32_t *)(g_base + p->rva_err_offset);
+    g_formatters = (format_fn *)(g_base + p->rva_formatters);
+    g_type_names = (const char **)(g_base + p->rva_type_names);
 
     if (*g_vtable_slot != (void *)hooked_drain) {
-        g_original_drain = (drain_fn)(g_base + RVA_QUEUE_DRAIN);
+        g_original_drain = (drain_fn)(g_base + p->rva_queue_drain);
         DWORD old;
         if (!VirtualProtect(g_vtable_slot, sizeof(void *), PAGE_READWRITE, &old)) {
             set_status("error: VirtualProtect failed (%lu)", GetLastError());
@@ -488,8 +555,8 @@ static int install(void) {
     }
     g_installed = 1;
     int restored = restore_cheats();
-    void *shell = *(void **)(g_base + RVA_SHELL_PTR);
-    set_status("ok base=%p shell=%p cheats=%d/3", (void *)g_base, shell, restored);
+    void *shell = *(void **)(g_base + p->rva_shell_ptr);
+    set_status("ok (%s) base=%p shell=%p cheats=%d/3", p->name, (void *)g_base, shell, restored);
     return 1;
 }
 

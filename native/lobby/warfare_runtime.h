@@ -48,6 +48,7 @@ static SRWLOCK warfare_controls_lock = SRWLOCK_INIT;
 static warfare_controls warfare_local_controls[2];
 static struct {
     unsigned char *base;
+    const sim_runtime_profile *profile;
     int supported, last_tick, last_phase, map_ok, disabled, was_client, transport_created, hs_failures, duration_valid;
     /* Warmup player starts this map has (warfare_warmup_spot_count); 0 on a
      * map baked before them, which warms everyone up on pwr_warmup. */
@@ -93,14 +94,15 @@ static int warfare_build(void) {
     IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
     DWORD stamp = nt->FileHeader.TimeDateStamp;
     warfare.base = base;
-    warfare.supported = stamp == 0x6a7a740a || stamp == 0x6a7a741d;
+    warfare.profile = sim_runtime_profile_for_stamp(stamp);
+    warfare.supported = warfare.profile != NULL;
     if (!warfare.supported) fireteam_log("warfare: unsupported simulation timestamp %08lx; disabled", stamp);
     return warfare.supported;
 }
 
 static const char *warfare_tag_name(uint32_t tag) {
-    if (tag == WARFARE_NONE || !(tag >> 16)) return NULL;
-    unsigned char *table = *(unsigned char **)(warfare.base + 0x182d1e8);
+    if (tag == WARFARE_NONE || !(tag >> 16) || !warfare.profile) return NULL;
+    unsigned char *table = *(unsigned char **)(warfare.base + warfare.profile->rva_tag_table);
     unsigned char *entry = fd_slot(table, tag & 0xffff, 0x30, 65536);
     if (!entry || *(uint16_t *)entry != (uint16_t)(tag >> 16)) return NULL;
     return *(const char **)(entry + 0x10);
@@ -112,12 +114,13 @@ static int warfare_transport(const unsigned char *object) {
 }
 
 static int warfare_map_layout(const unsigned char *scenario) {
-    /* CU4 scenario.cutscene_flags: block+0x404, packed pointer+0x408;
-     * 32-byte records, position+8. Both tag definitions and the stock HS
-     * object_teleport evaluator agree. No calls through guessed native ABIs. */
-    unsigned count = *(const unsigned *)(scenario + 0x404);
-    uint32_t handle = *(const uint32_t *)(scenario + 0x408);
-    unsigned char **bases = (unsigned char **)(warfare.base + 0x2c2ccc0);
+    /* scenario.cutscene_flags: CU4 block+0x404, handle+0x408; CU5 block+0x400,
+     * handle+0x404; 32-byte records, position+8. Both tag definitions and the
+     * stock HS object_teleport evaluator agree. */
+    size_t cf_off = warfare.profile->scenario_cutscene_flags;
+    unsigned count = *(const unsigned *)(scenario + cf_off);
+    uint32_t handle = *(const uint32_t *)(scenario + cf_off + 4);
+    unsigned char **bases = (unsigned char **)(warfare.base + warfare.profile->rva_block_bases);
     if (!count || count > 512 || handle == WARFARE_NONE || !bases[handle >> 28]) return 0;
     const unsigned char *flags = bases[handle >> 28] + (uint64_t)handle * 4;
     unsigned found = 0, spots = 0;
@@ -134,13 +137,13 @@ static int warfare_map_layout(const unsigned char *scenario) {
 /* Match the active scenario's tag-data pointer, not merely an installed PWR
  * package. Package-derived and legacy tag-name forms are both explicit. */
 static int warfare_map(void) {
-    unsigned char *scenario = *(unsigned char **)(warfare.base + 0x10c3558);
-    unsigned char *table = *(unsigned char **)(warfare.base + 0x182d1e8);
+    unsigned char *scenario = *(unsigned char **)(warfare.base + warfare.profile->rva_scenario);
+    unsigned char *table = *(unsigned char **)(warfare.base + warfare.profile->rva_tag_table);
     warfare.warmup_spots = 0;
     if (!scenario || !table) return 0;
     unsigned count = *(unsigned *)(table + 0x44);
     if (count > 65536) return 0;
-    unsigned char **bases = (unsigned char **)(warfare.base + 0x2c2ccc0);
+    unsigned char **bases = (unsigned char **)(warfare.base + warfare.profile->rva_block_bases);
     for (unsigned i = 0; i < count; i++) {
         unsigned char *entry = fd_slot(table, i, 0x30, 65536);
         if (!entry || memcmp(entry + 4, "rncs", 4)) continue;
@@ -191,11 +194,10 @@ static int warfare_hs_value(const char *line, int *out) {
  * marker's object number 6 (blam-megalo warfare.rs COVENANT), which the
  * capture and payout rules read. Written every pass, zeros included, so no
  * count outlives its AI; `active` 0 writes zeros (a stand-down). */
-#define WARFARE_MEGALO_OBJECTS 0x3a0
 #define WARFARE_MEGALO_OBJECT_SIZE 0x94
 #define WARFARE_COVENANT_NUMBER 6
 static unsigned char *warfare_megalo_object(unsigned char *tls, uint32_t handle) {
-    unsigned char *table = *(unsigned char **)(tls + WARFARE_MEGALO_OBJECTS);
+    unsigned char *table = *(unsigned char **)(tls + warfare.profile->megalo_objects_tls);
     unsigned count = table ? *(unsigned *)(table + 0x44) : 0;
     if (count > 512) return NULL;
     for (unsigned i = 0; i < count; i++) {
@@ -234,7 +236,7 @@ static void warfare_contest(unsigned char *tls, unsigned char *engine, const war
         if (count > 4096) count = 0;
         for (unsigned i = 0; i < count; i++) {
             unsigned char *entry = fd_slot(table, i, 0x18, 4096);
-            if (!entry || *(uint16_t *)(entry + 4) != 0 || *(uint16_t *)(entry + 6) < 0xa1c) continue;
+            if (!entry || *(uint16_t *)(entry + 4) != 0 || *(uint16_t *)(entry + 6) < warfare.profile->biped_min_size) continue;
             uint32_t handle = (uint32_t)*(uint16_t *)entry << 16 | i;
             unsigned char *object = fd_object(tls, handle);
             if (!object || *(uint32_t *)(object + 0x14) != WARFARE_NONE
@@ -646,7 +648,7 @@ static unsigned char *warfare_biped(unsigned char *tls, uint32_t handle) {
     unsigned char *slot = object ? fd_slot(*(unsigned char **)(tls + 0x20), handle & 0xffff, 0x18, 4096) : NULL;
     /* Contact fields below are biped-specific; never read them from a small
      * object datum or an arbitrary vehicle returned through a player slot. */
-    return slot && *(uint16_t *)(slot + 4) == 0 && *(uint16_t *)(slot + 6) >= 0xa1c ? object : NULL;
+    return slot && *(uint16_t *)(slot + 4) == 0 && *(uint16_t *)(slot + 6) >= warfare.profile->biped_min_size ? object : NULL;
 }
 
 static int warfare_outside_carrier(unsigned char *tls, uint32_t handle, const unsigned char *unit) {
@@ -681,7 +683,7 @@ static int warfare_clear_cabin(unsigned char *tls, int i, const warfare_sample *
      * Native setter synchronizes physics and spatial/network dirty state.
      * It is not a terrain penetration query: accept only the bounded route
      * ejection point outside the complete carrier/rider bounding spheres. */
-    ((fd_pre_fn)(warfare.base + 0x5ec880))(s->unit, position, forward, up);
+    ((fd_pre_fn)(warfare.base + warfare.profile->rva_pre_pose))(s->unit, position, forward, up);
     if (!warfare_velocity_frame(forward, up, zero, check)) return 0;
     float actual_center[3], actual_origin[3];
     for (int k = 0; k < 3; k++) {
@@ -691,10 +693,10 @@ static int warfare_clear_cabin(unsigned char *tls, int i, const warfare_sample *
     }
     if (!warfare_inside(actual_origin, warfare_play_min, warfare_play_max)
         || !warfare_carrier_clear(center, radius, actual_center, rider_radius)) return 0;
-    if (!((fd_pose_fn)(warfare.base + 0x59f600))(s->unit, position, forward, up, NULL, 1, 1, 0, 0)) return 0;
-    ((fd_wake_fn)(warfare.base + 0x5a5eb0))(s->unit, 0);
-    ((fd_modified_fn)(warfare.base + 0x59f470))(s->unit);
-    ((fd_modified_fn)(warfare.base + 0x5aa740))(s->unit);
+    if (!((fd_pose_fn)(warfare.base + warfare.profile->rva_pose))(s->unit, position, forward, up, NULL, 1, 1, 0, 0)) return 0;
+    ((fd_wake_fn)(warfare.base + warfare.profile->rva_wake))(s->unit, 0);
+    ((fd_modified_fn)(warfare.base + warfare.profile->rva_modified1))(s->unit);
+    ((fd_modified_fn)(warfare.base + warfare.profile->rva_modified2))(s->unit);
     warfare.previous_valid[i] = 0; /* a teleport is not a velocity sample */
     return warfare_outside_carrier(tls, warfare.player[i].carrier, unit);
 }
@@ -706,7 +708,7 @@ static int warfare_samples(unsigned char *tls, float dt, int host, warfare_sampl
     int count = 0;
     for (int i = 0; i < WARFARE_PLAYERS; i++) {
         warfare_sample *s = &out[i]; s->local_user = -1; s->unit = s->parent = WARFARE_NONE;
-        unsigned char *player = fd_slot(players, (unsigned)i, 0x4b0, WARFARE_PLAYERS);
+        unsigned char *player = fd_player_slot(players, (unsigned)i, WARFARE_PLAYERS);
         if (!player) { warfare.previous_valid[i] = 0; continue; }
         s->present = 1; s->participant_salt = *(uint16_t *)player;
         s->unit = *(uint32_t *)(player + 0x28); s->team = (signed char)player[0xad];
@@ -724,8 +726,11 @@ static int warfare_samples(unsigned char *tls, float dt, int host, warfare_sampl
          * support and clears that surface.0x66a523 normalizes the contact
          * normal and0x66a5b5 sets bit3 only for a valid physics contact.
          * The gate is independent of the AI pathfinding sector at+9e8. */
-        s->support_world = warfare_world_support(*(unsigned *)(unit + 0x9d8), *(int *)(unit + 0x9e4),
-            *(int16_t *)(unit + 0x9de), *(int *)(unit + 0x9ec), *(uint32_t *)(unit + 0x9f0), (float *)(unit + 0xa04));
+        const sim_runtime_profile *p = warfare.profile;
+        s->support_world = warfare_world_support(*(unsigned *)(unit + p->biped_contact_flags),
+            *(int *)(unit + p->biped_contact_support), *(int16_t *)(unit + p->biped_contact_material),
+            *(int *)(unit + p->biped_contact_surface), *(uint32_t *)(unit + p->biped_contact_handle),
+            (float *)(unit + p->biped_contact_normal));
         /* Attached units store relative coordinates. A carrier's origin is
          * sufficient for display/exit tracking; only detached units receive
          * velocity commands. No guessed raw-velocity unit conversion. */

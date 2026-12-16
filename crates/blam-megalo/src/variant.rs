@@ -1594,9 +1594,14 @@ fn skip(r: &mut BitReader, fields: &[u32]) -> Result<(), Error> {
     Ok(())
 }
 
-fn read_traits(r: &mut BitReader) -> Result<Traits, Error> {
+fn read_traits(r: &mut BitReader, cu5: bool) -> Result<Traits, Error> {
     let mut t = Traits::default();
     for (i, &(_, bits)) in TRAITS.iter().enumerate() {
+        if cu5 && i == 18 {
+            // CU5 inserted two u2 fields in offense right after weapon_pickup.
+            r.read(2)?;
+            r.read(2)?;
+        }
         if i == JUMP_HEIGHT_AFTER && r.bool()? {
             t.jump_height = Some(get(r, 9)? as u16);
         }
@@ -1695,10 +1700,47 @@ fn read_content_header(r: &mut BitReader) -> Result<(), Error> {
     Ok(())
 }
 
+fn read_content_header_cu5(r: &mut BitReader) -> Result<(), Error> {
+    let kind = get(r, 3)?.wrapping_sub(1);
+    r.read(32)?;
+    for _ in 0..4 {
+        r.read(64)?;
+    }
+    r.read(3)?;
+    let mode = get(r, 3)?;
+    r.read(3)?;
+    r.read(8)?;
+    for _ in 0..2 {
+        r.read(64)?;
+        r.read(64)?;
+        r.read(1)?;
+    }
+    for _ in 0..128 {
+        if r.read(16)? == 0 {
+            break;
+        }
+    }
+    if kind == 1 || kind == 2 {
+        r.read(32)?;
+    } else if kind == 4 && r.bool()? {
+        skip(r, &[64, 64])?;
+    }
+    match mode {
+        1 => skip(r, &[2, 2, 8, 32])?,
+        2 => skip(r, &[2, 32])?,
+        _ => {}
+    }
+    Ok(())
+}
+
 /// The base section; returns whether teams are on, the initial spawn delay
 /// and the rounds.
-fn read_base(r: &mut BitReader) -> Result<(BaseOptions, bool, u8, u8), Error> {
-    read_content_header(r)?;
+fn read_base(r: &mut BitReader, cu5: bool) -> Result<(BaseOptions, bool, u8, u8), Error> {
+    if cu5 {
+        read_content_header_cu5(r)?;
+    } else {
+        read_content_header(r)?;
+    }
     r.bool()?;
     let teams = r.bool()?;
     skip(r, &[1, 1, 1])?;
@@ -1716,15 +1758,15 @@ fn read_base(r: &mut BitReader) -> Result<(BaseOptions, bool, u8, u8), Error> {
     let respawn_growth = get(r, 4)? as u8;
     let initial_spawn_delay = get(r, 4)? as u8;
     let respawn_traits_seconds = get(r, 6)? as u8;
-    let respawn_traits = read_traits(r)?;
+    let respawn_traits = read_traits(r, cu5)?;
     r.bool()?;
     let team_changing = get(r, 2)? as u8;
     let social_flags = get(r, 5)? as u8;
     let map_flags = get(r, 6)? as u8;
-    let player_traits = read_traits(r)?;
+    let player_traits = read_traits(r, cu5)?;
     skip(r, &[8, 8])?;
     for _ in 0..3 {
-        read_traits(r)?;
+        read_traits(r, cu5)?;
     }
     skip(r, &[7, 7, 7])?;
     let team_scoring = get(r, 3)? as u8;
@@ -2194,13 +2236,22 @@ impl Variant {
     }
 
     pub fn read(bytes: &[u8]) -> Result<Variant, Error> {
+        Self::read_inner(bytes, false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn read_cu5(bytes: &[u8]) -> Result<Variant, Error> {
+        Self::read_inner(bytes, true)
+    }
+
+    fn read_inner(bytes: &[u8], cu5: bool) -> Result<Variant, Error> {
         let mut r = BitReader::new(bytes);
         let version = get(&mut r, 32)?;
         if version != 0x6a && version != 0x6b {
             return Err(Error::Unsupported(format!("encoding version {version:#x}")));
         }
         r.read(32)?;
-        let (base, teams, initial_spawn_delay, rounds) = read_base(&mut r)?;
+        let (base, teams, initial_spawn_delay, rounds) = read_base(&mut r, cu5)?;
         let sets = get(&mut r, 5)? as usize;
         if sets > MAX_SCRIPT_TRAITS {
             return Err(Error::Unsupported(format!(
@@ -2211,7 +2262,7 @@ impl Variant {
         for _ in 0..sets {
             let name = get(&mut r, 7)? as u8;
             let description = get(&mut r, 7)? as u8;
-            let traits = read_traits(&mut r)?;
+            let traits = read_traits(&mut r, cu5)?;
             script_traits.push(ScriptTraits {
                 name,
                 description,
@@ -2349,7 +2400,8 @@ impl Variant {
                 r.read(8)?;
             }
         }
-        if r.remaining() >= 8 {
+        let max_pad = if cu5 { 15 } else { 8 };
+        if r.remaining() >= max_pad {
             return Err(Error::Unsupported(format!(
                 "{} bit(s) left after the variant",
                 r.remaining()
@@ -2388,6 +2440,218 @@ impl Variant {
             object_types,
         })
     }
+}
+
+fn copy_bits(r: &mut BitReader, w: &mut BitWriter, bits: u32) -> Result<u64, Error> {
+    let v = r.read(bits)?;
+    w.write(v, bits)?;
+    Ok(v)
+}
+
+fn copy_bool(r: &mut BitReader, w: &mut BitWriter) -> Result<bool, Error> {
+    let v = r.bool()?;
+    w.bool(v);
+    Ok(v)
+}
+
+fn copy_string_table(
+    r: &mut BitReader,
+    w: &mut BitWriter,
+    cw: u32,
+    ow: u32,
+    sw: u32,
+) -> Result<(), Error> {
+    let count = copy_bits(r, w, cw)?;
+    for _ in 0..count {
+        for _ in 0..12 {
+            if copy_bool(r, w)? {
+                copy_bits(r, w, ow)?;
+            }
+        }
+    }
+    if count == 0 {
+        return Ok(());
+    }
+    let size = copy_bits(r, w, sw)?;
+    if size > MAX_STRING_DATA {
+        return Err(Error::Unsupported(format!(
+            "string table {size:#x} bytes; the simulation's buffer holds {MAX_STRING_DATA:#x}"
+        )));
+    }
+    if copy_bool(r, w)? {
+        return Err(Error::Unsupported("a compressed string table".into()));
+    }
+    for _ in 0..size {
+        copy_bits(r, w, 8)?;
+    }
+    Ok(())
+}
+
+fn transcode_traits(r: &mut BitReader, w: &mut BitWriter) -> Result<(), Error> {
+    for (i, &(_, bits)) in TRAITS.iter().enumerate() {
+        if i == 18 {
+            // Insert CU5's two new u2 offense traits ("unchanged" = 0) right
+            // after weapon_pickup.
+            put(w, 0, 2)?;
+            put(w, 0, 2)?;
+        }
+        if i == JUMP_HEIGHT_AFTER && copy_bool(r, w)? {
+            copy_bits(r, w, 9)?;
+        }
+        copy_bits(r, w, bits)?;
+    }
+    Ok(())
+}
+
+fn transcode_content_header(r: &mut BitReader, w: &mut BitWriter) -> Result<(), Error> {
+    let ty = get(r, 4)?.wrapping_sub(1);
+    r.read(32)?;
+    for _ in 0..4 {
+        r.read(64)?;
+    }
+    r.read(3)?; // activity
+    let mode = get(r, 3)?;
+    r.read(3)?; // engine
+    r.read(32)?; // map_id
+    let category = get(r, 8)?;
+    for _ in 0..2 {
+        r.read(64)?;
+        r.read(64)?;
+        for _ in 0..16 {
+            if r.read(8)? == 0 {
+                break;
+            }
+        }
+        r.read(1)?;
+    }
+    let mut title = Vec::new();
+    for _ in 0..128 {
+        let c = r.read(16)? as u16;
+        if c == 0 {
+            break;
+        }
+        title.push(c);
+    }
+    for _ in 0..128 {
+        if r.read(16)? == 0 {
+            break;
+        }
+    }
+    match ty {
+        3 | 4 => {
+            r.read(32)?;
+        }
+        6 => {
+            r.read(8)?;
+        }
+        _ => {}
+    }
+    match mode {
+        1 => skip(r, &[8, 2, 2, 8, 32])?,
+        2 => skip(r, &[2, 32])?,
+        _ => {}
+    }
+
+    // CU5 content header (HaloSimulation 0x3a08f0): 3-bit kind=3, mode=3
+    // (no kind/mode tail bits), Megalo engine=2, no map_id or author strings,
+    // and only the UTF-16 title.
+    put(w, 3 + 1, 3)?;
+    put(w, 0, 32)?;
+    for _ in 0..4 {
+        put(w, 0, 64)?;
+    }
+    put(w, 3 + 1, 3)?;
+    put(w, 3, 3)?;
+    put(w, 2, 3)?;
+    put(w, category, 8)?;
+    for _ in 0..2 {
+        put(w, 0, 64)?;
+        put(w, 0, 64)?;
+        w.bool(false);
+    }
+    if title.is_empty() {
+        for c in "MJOLNIR".encode_utf16() {
+            put(w, c as u64, 16)?;
+        }
+    } else {
+        for &c in title.iter().take(127) {
+            put(w, c as u64, 16)?;
+        }
+    }
+    put(w, 0, 16)?;
+    Ok(())
+}
+
+/// Transcode a validated CU4 `.mglo` bitstream into CU5's layout
+/// (`HaloSimulation 0x3a08f0` content header + `0x221f50` PlayerTraits).
+/// Keeping on-disk/community variants in CU4 allows CU4 and CU5 runtimes to
+/// share one source of truth.
+pub fn transcode_cu4_to_cu5(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    Variant::validate(bytes)?;
+    let mut r = BitReader::new(bytes);
+    let mut w = BitWriter::new();
+
+    // Version + header word.
+    copy_bits(&mut r, &mut w, 32)?;
+    copy_bits(&mut r, &mut w, 32)?;
+
+    // Content header and base variant (`0x2314f0` skips the 0x6b+ block for 0x6a).
+    transcode_content_header(&mut r, &mut w)?;
+    copy_bits(&mut r, &mut w, 34)?; // 1+1+1+1+1+8+5+4+7+5
+    copy_bits(&mut r, &mut w, 55)?; // respawn: 1+1+1+1+6+7+8+8+8+4+4+6
+    transcode_traits(&mut r, &mut w)?;
+    copy_bits(&mut r, &mut w, 14)?; // 1+2+5+6
+    transcode_traits(&mut r, &mut w)?;
+    copy_bits(&mut r, &mut w, 16)?; // 8+8
+    for _ in 0..3 {
+        transcode_traits(&mut r, &mut w)?;
+    }
+    copy_bits(&mut r, &mut w, 29)?; // 7+7+7+3+3+2
+    for _ in 0..8 {
+        copy_bits(&mut r, &mut w, 4)?;
+        copy_string_table(&mut r, &mut w, 1, 5, 6)?;
+        for &bits in &[4, 1, 32, 32, 32, 5] {
+            copy_bits(&mut r, &mut w, bits)?;
+        }
+    }
+    copy_bits(&mut r, &mut w, 2)?;
+    for _ in 0..30 {
+        copy_bool(&mut r, &mut w)?;
+        if !copy_bool(&mut r, &mut w)? {
+            copy_bits(&mut r, &mut w, 7)?;
+        }
+        copy_bits(&mut r, &mut w, 28)?; // 8+8+8+4
+    }
+
+    let sets = copy_bits(&mut r, &mut w, 5)? as usize;
+    if sets > MAX_SCRIPT_TRAITS {
+        return Err(Error::Unsupported(format!(
+            "{sets} script traits; the simulation holds at most {MAX_SCRIPT_TRAITS}"
+        )));
+    }
+    for _ in 0..sets {
+        copy_bits(&mut r, &mut w, 7)?;
+        copy_bits(&mut r, &mut w, 7)?;
+        transcode_traits(&mut r, &mut w)?;
+    }
+
+    // Script body + tail are identical between CU4 and CU5.
+    while r.remaining() >= 64 {
+        copy_bits(&mut r, &mut w, 64)?;
+    }
+    let tail = r.remaining() as u32;
+    if tail > 0 {
+        copy_bits(&mut r, &mut w, tail)?;
+    }
+
+    let out = w.finish();
+    if out.len() > MAX_BYTES {
+        return Err(Error::Unsupported(format!(
+            "{} transcoded bytes; the simulation reads at most {MAX_BYTES:#x}",
+            out.len()
+        )));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -2895,5 +3159,51 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn transcode_cu4_to_cu5_preserves_variants_and_fixtures() {
+        let mut custom_slayer = Variant::slayer(25);
+        custom_slayer.base.player_traits.jump_height = Some(150);
+        custom_slayer.base.player_traits.set("damage", 8).unwrap();
+        custom_slayer.base.respawn_traits.set("shields", 2).unwrap();
+
+        let variants = [
+            Variant::slayer(25),
+            custom_slayer,
+            Variant::team_slayer(50),
+            Variant::ctf(crate::ctf::Ctf {
+                flag_type: 18,
+                blue_flag_type: Some(20),
+                score_to_win: 3,
+                reset_ticks: 900,
+                assault: None,
+                debug: false,
+            }),
+            Variant::team_koth(100, 60, 0),
+            Variant::race(3),
+            Variant::warfare(crate::warfare::Warfare::default()).unwrap(),
+        ];
+        for v in variants {
+            let cu4 = v.write().unwrap();
+            let cu5 = transcode_cu4_to_cu5(&cu4).unwrap();
+            assert!(cu5.len() <= MAX_BYTES);
+            let round = Variant::read_cu5(&cu5).unwrap();
+            assert_eq!(round, v);
+        }
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/tests/fixtures");
+        for name in ["slayer_7.mglo", "ctf_2.mglo", "tick_450.mglo"] {
+            let cu4 = std::fs::read(dir.join(name)).unwrap();
+            let parsed_cu4 = Variant::read(&cu4).unwrap();
+            let cu5 = transcode_cu4_to_cu5(&cu4).unwrap();
+            assert!(cu5.len() <= MAX_BYTES, "{name} exceeded MAX_BYTES");
+            let parsed_cu5 = Variant::read_cu5(&cu5).unwrap();
+            assert_eq!(parsed_cu5, parsed_cu4, "{name} differed after transcode");
+        }
+
+        assert!(transcode_cu4_to_cu5(&[0u8; MAX_BYTES + 1]).is_err());
+        assert!(transcode_cu4_to_cu5(&[0u8; 4]).is_err());
     }
 }

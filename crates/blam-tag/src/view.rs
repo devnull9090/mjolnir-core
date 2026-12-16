@@ -118,6 +118,8 @@ struct Walk<'v> {
     /// block builds the `max_elements`-wide page holding it rather than the
     /// first page. Paths are only tracked when this is non-empty.
     windows: Option<&'v HashMap<String, usize>>,
+    /// Set whenever a block/array cap, depth limit, or node budget is hit.
+    truncated: bool,
 }
 
 impl Walk<'_> {
@@ -204,6 +206,27 @@ pub fn root_capped(layout: &Layout<'_>, block: &Block<'_>, max_elements: usize) 
     root_windowed(layout, block, max_elements, false, &HashMap::new())
 }
 
+/// [`root_capped`], with an explicit node budget, also reporting whether any
+/// block/array cap or node budget truncated the materialised tree.
+pub fn root_capped_budget(
+    layout: &Layout<'_>,
+    block: &Block<'_>,
+    max_elements: usize,
+    max_nodes: usize,
+) -> (Vec<Node>, bool) {
+    let mut walk = Walk {
+        visit: &mut |_, _| {},
+        build: true,
+        max_elements,
+        budget: max_nodes,
+        structural: false,
+        windows: None,
+        truncated: false,
+    };
+    let nodes = run(layout, block, &mut walk);
+    (nodes, walk.truncated)
+}
+
 /// [`root_capped`], with the structural fields — padding, `custom` markers,
 /// the `terminator X` — built as read-only leaves holding their raw bytes.
 /// The layout's every byte becomes visible, which is what an expert wants
@@ -238,6 +261,7 @@ pub fn root_windowed(
         budget: DEFAULT_MAX_NODES,
         structural,
         windows: Some(&windows),
+        truncated: false,
     };
     run(layout, block, &mut walk)
 }
@@ -258,6 +282,7 @@ pub fn visit_fields(
         budget: usize::MAX,
         structural: false,
         windows: None,
+        truncated: false,
     };
     run(layout, block, &mut walk);
 }
@@ -283,6 +308,9 @@ fn fields(
     walk: &mut Walk<'_>,
 ) -> Vec<Node> {
     if depth > 64 {
+        if walk.build {
+            walk.truncated = true;
+        }
         return Vec::new();
     }
     let Some(range) = layout.struct_ranges().get(run).cloned() else {
@@ -446,6 +474,20 @@ fn section_text(value: Option<&Value<'_>>) -> Option<Scalar> {
         }
         Value::TagRef(b) => Some(value::reference(b)),
         Value::Data(b) => Some(Scalar::Raw(b.to_vec())),
+        Value::Resource { kind, version, body } => {
+            let kind_str = if *kind == 0 {
+                "none".to_string()
+            } else if kind.is_ascii_graphic() {
+                (*kind as char).to_string()
+            } else {
+                format!("0x{kind:02x}")
+            };
+            let hash = &blake3::hash(body).to_hex()[..16];
+            Some(Scalar::Text(format!(
+                "resource(kind={kind_str}, v={version}, len={}, blake3={hash})",
+                body.len()
+            )))
+        }
         _ => None,
     }
 }
@@ -489,8 +531,12 @@ fn block_node(
         (0, count)
     };
     node.first = first as u32;
+    if walk.build && (end < count || first > 0) {
+        walk.truncated = true;
+    }
     for i in first..end {
         if walk.build && walk.budget == 0 {
+            walk.truncated = true;
             break;
         }
         let bytes = inner.element(i).unwrap_or(&[]);
@@ -549,6 +595,7 @@ fn array_node(
     node.count = Some(entry.count);
     for i in 0..entry.count {
         if walk.build && walk.budget == 0 {
+            walk.truncated = true;
             break;
         }
         // An array repeats its element struct inline, so element `i` starts

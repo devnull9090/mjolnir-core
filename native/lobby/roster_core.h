@@ -125,9 +125,10 @@ static inline int roster_read(const unsigned char *players, const unsigned char 
                               int tick, roster_snapshot *out) {
     out->count = 0;
     out->tick = tick;
-    if (!players || roster_u32(players + 0x28) != ROSTER_TABLE_MAGIC || roster_u32(players + 0x20) != 0x4b0) return 0;
+    uint32_t pstride = players ? roster_u32(players + 0x20) : 0;
+    if (!players || roster_u32(players + 0x28) != ROSTER_TABLE_MAGIC || (pstride != 0x4b0u && pstride != 0x500u)) return 0;
     for (int i = 0; i < ROSTER_SEATS; i++) {
-        const unsigned char *player = roster_slot(players, (unsigned)i, 0x4b0, ROSTER_SEATS);
+        const unsigned char *player = roster_slot(players, (unsigned)i, pstride, ROSTER_SEATS);
         if (!player || !roster_u16(player)) continue;
         roster_seat *s = &out->seats[out->count++];
         memset(s, 0, sizeof *s);

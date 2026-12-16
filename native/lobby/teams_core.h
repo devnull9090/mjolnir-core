@@ -33,6 +33,7 @@
 /* The desired team in a player configuration, and its bit in the field mask
    a player-properties message sends (the decoder's presence bits: 0x10). */
 #define TEAMS_CONFIG_DESIRED 0x66
+#define TEAMS_CONFIG_DESIRED_CU5 0x7e
 #define TEAMS_FIELD_DESIRED 0x10
 
 /* A desired team as our game types know it: 0 red, 1 blue, -1 for any other
@@ -72,11 +73,15 @@ static int teams_assign(const unsigned char *present, const signed char *desired
    has one (player-properties sends only the fields its mask names;
    player-add sends them all). Any other `wanted` leaves both alone: the
    game's own 0xff stands. Returns 1 when it wrote. */
-static int teams_mark(unsigned char *config, unsigned char *mask, long wanted) {
+static int teams_mark_at(unsigned char *config, unsigned char *mask, long wanted, size_t desired_off) {
     if (wanted != 0 && wanted != 1) return 0;
-    config[TEAMS_CONFIG_DESIRED] = (unsigned char)wanted;
+    config[desired_off] = (unsigned char)wanted;
     if (mask) *mask |= TEAMS_FIELD_DESIRED;
     return 1;
+}
+
+static int teams_mark(unsigned char *config, unsigned char *mask, long wanted) {
+    return teams_mark_at(config, mask, wanted, TEAMS_CONFIG_DESIRED);
 }
 
 /* The session's message table, from the code that fills it (sim 0x4c2d80,
