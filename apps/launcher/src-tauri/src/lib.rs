@@ -10,6 +10,7 @@ mod chunk_numbers;
 mod crash;
 mod devlogs;
 mod discord_launch;
+mod eac;
 mod forge_packs;
 mod forge_shaders;
 mod hub;
@@ -246,6 +247,10 @@ const XBOX_CONTENT_DIR: &str = "Content";
 
 /// The game executable, the same name in both builds.
 const GAME_EXE: &str = "HaloCampaignEvolved.exe";
+
+/// Steam App ID for Halo: Campaign Evolved (`steam_api64.dll` requires it on
+/// direct `.exe` launches so platform sign-in does not fail with Error code: Alpha).
+const STEAM_APP_ID: &str = "2806050";
 
 /// The binaries folder inside an install root: whichever store layout is
 /// present, or the Steam one when neither exists yet so that an error names a
@@ -1074,37 +1079,178 @@ fn set_install_path(path: Option<String>) -> Result<InstallStatus, String> {
     Ok(get_install_status())
 }
 
+/// The stamp file kept inside `ue4ss/cache` to detect when the game
+/// executable changed on disk (UE4SS's `InvalidateCacheIfDLLDiffers` watches
+/// `UE4SS.dll`, not `HaloCampaignEvolved.exe`).
+const UE4SS_CACHE_EXE_STAMP: &str = ".mjolnir-exe-stamp";
+
+/// Best-effort PE `TimeDateStamp` from the first 4 KiB of an executable on disk.
+fn read_pe_timestamp_prefix(path: &Path) -> Option<u32> {
+    use std::io::Read;
+    let mut file = fs::File::open(path).ok()?;
+    let mut buf = [0u8; 4096];
+    let n = file.read(&mut buf).ok()?;
+    let head = &buf[..n];
+    if head.get(0..2) != Some(b"MZ") {
+        return None;
+    }
+    let e_lfanew = u32::from_le_bytes(head.get(0x3c..0x40)?.try_into().ok()?) as usize;
+    if head.get(e_lfanew..e_lfanew + 4) != Some(b"PE\0\0") {
+        return None;
+    }
+    let ts_off = e_lfanew + 8;
+    Some(u32::from_le_bytes(head.get(ts_off..ts_off + 4)?.try_into().ok()?))
+}
+
+fn find_game_exe_in_bin(bin_dir: &Path) -> Option<PathBuf> {
+    [
+        GAME_EXE,
+        "Meteorite-Win64-Shipping.exe",
+        "Meteorite-WinGDK-Shipping.exe",
+    ]
+    .iter()
+    .map(|name| bin_dir.join(name))
+    .find(|p| p.exists())
+}
+
+fn exe_cache_fingerprint(exe: &Path) -> Result<String, String> {
+    let meta = fs::metadata(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let name = exe
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(GAME_EXE);
+    let stamp = read_pe_timestamp_prefix(exe)
+        .map(|ts| format!("{ts:08x}"))
+        .unwrap_or_else(|| "none".to_string());
+    Ok(format!("{name}:{}:{mtime}:{stamp}", meta.len()))
+}
+
+/// Clear `ue4ss/cache` whenever the game executable changes so UE4SS never
+/// reuses stale AOB scan results across game updates.
+pub(crate) fn invalidate_ue4ss_cache_if_exe_changed(install_root: &Path) -> Result<bool, String> {
+    let bin_dir = binaries_dir(install_root);
+    let cache_dir = bin_dir.join("ue4ss").join("cache");
+    if !cache_dir.is_dir() {
+        return Ok(false);
+    }
+    let Some(exe) = find_game_exe_in_bin(&bin_dir) else {
+        return Ok(false);
+    };
+    let fingerprint = exe_cache_fingerprint(&exe)?;
+    let stamp_path = cache_dir.join(UE4SS_CACHE_EXE_STAMP);
+    if fs::read_to_string(&stamp_path).ok().as_deref() == Some(fingerprint.as_str()) {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(&cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))? {
+        let entry = entry.map_err(|e| format!("{}: {e}", cache_dir.display()))?;
+        let path = entry.path();
+        if path.is_dir() {
+            fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        } else {
+            fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    fs::write(&stamp_path, &fingerprint).map_err(|e| format!("{}: {e}", stamp_path.display()))?;
+    Ok(true)
+}
+
+fn is_protected_launcher_exe(exe: &Path) -> bool {
+    exe.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("start_protected_game.exe"))
+}
+
+fn direct_exe_needs_steam_env(exe: &Path, platform: &str) -> bool {
+    if platform == "steam" {
+        return true;
+    }
+    if platform == "gamepass" {
+        return false;
+    }
+    let lower = exe.to_string_lossy().to_ascii_lowercase();
+    !lower.contains("wingdk")
+}
+
+fn configure_direct_exe_command(
+    cmd: &mut std::process::Command,
+    exe: &Path,
+    eac_present: bool,
+    platform: &str,
+) {
+    if eac_present && !is_protected_launcher_exe(exe) {
+        cmd.arg("-noeac");
+    }
+    if direct_exe_needs_steam_env(exe, platform) {
+        cmd.env("SteamAppId", STEAM_APP_ID)
+            .env("SteamGameId", STEAM_APP_ID);
+    }
+}
+
 #[tauri::command]
 fn launch_game() -> Result<(), String> {
     let settings = get_settings();
+    let install_info = find_game_install();
+    let install_root = install_info.as_ref().map(|(p, _)| p.clone());
+    let platform = install_info
+        .as_ref()
+        .map(|(_, plat)| plat.as_str())
+        .unwrap_or("unknown");
+    let eac_status = install_root.as_deref().map(eac::detect_eac_status);
+    let eac_present = eac_status.as_ref().is_some_and(|s| s.eac_present);
+
+    if settings.launch_method != "exe" {
+        if let Some(ref root) = install_root {
+            eac::check_launch_safety(root, &settings.launch_method)?;
+        }
+    }
+
+    let skip_mod_setup_for_eac = settings.launch_method != "exe"
+        && eac_status
+            .as_ref()
+            .is_some_and(|s| s.eac_present && (s.set_aside_active || s.safe_for_online));
 
     // The game about to start overwrites UE4SS.log, which is the only log a
     // crash report has. Kept first for a crash the watcher has not reached.
     crash::capture_logs();
 
-    // Put back any hub container deleted from Paks by hand, and rebuild the
-    // map registration (a game update replaces the tables it was built
-    // from). A failure costs those mods, not the launch, so it is reported
-    // and the game starts anyway.
-    if let Err(e) = hub::prepare_launch() {
-        eprintln!("hub mods: {e}");
-    }
+    if !skip_mod_setup_for_eac {
+        // Put back any hub container deleted from Paks by hand, and rebuild the
+        // map registration (a game update replaces the tables it was built
+        // from). A failure costs those mods, not the launch, so it is reported
+        // and the game starts anyway.
+        if let Err(e) = hub::prepare_launch() {
+            eprintln!("hub mods: {e}");
+        }
 
-    // Applied on every launch as well as on toggle: a reinstall, or a hand
-    // edit, can leave the file saying otherwise. A failure costs the console
-    // choice or the scan-time floor, not the launch, so the game starts anyway.
-    if let Err(e) = apply_ue4ss_settings(&settings) {
-        eprintln!("ue4ss settings: {e}");
-    }
-    // The same for the intro: a failure costs the skip, not the launch.
-    if let Err(e) = apply_intro(&settings) {
-        eprintln!("skip intro: {e}");
-    }
+        // Applied on every launch as well as on toggle: a reinstall, or a hand
+        // edit, can leave the file saying otherwise. A failure costs the console
+        // choice or the scan-time floor, not the launch, so the game starts anyway.
+        if let Err(e) = apply_ue4ss_settings(&settings) {
+            eprintln!("ue4ss settings: {e}");
+        }
+        if let Some(ref install_path) = install_root {
+            match invalidate_ue4ss_cache_if_exe_changed(install_path) {
+                Ok(true) => eprintln!("ue4ss cache: cleared stale AOB cache after game executable change"),
+                Ok(false) => {}
+                Err(e) => eprintln!("ue4ss cache: {e}"),
+            }
+        }
+        // The same for the intro: a failure costs the skip, not the launch.
+        if let Err(e) = apply_intro(&settings) {
+            eprintln!("skip intro: {e}");
+        }
 
-    // Mods moved aside for this session (unsupported.rs) go back when the
-    // game exits.
-    if !unsupported::status().is_empty() {
-        unsupported::restore_after_game();
+        // Mods moved aside for this session (unsupported.rs) go back when the
+        // game exits.
+        if !unsupported::status().is_empty() {
+            unsupported::restore_after_game();
+        }
     }
 
     match settings.launch_method.as_str() {
@@ -1112,10 +1258,16 @@ fn launch_game() -> Result<(), String> {
             if let Some(exe_path) = &settings.custom_exe_path {
                 let exe = PathBuf::from(exe_path);
                 if exe.exists() {
+                    if is_protected_launcher_exe(&exe) {
+                        if let Some(ref root) = install_root {
+                            eac::check_launch_safety(root, "steam")?;
+                        }
+                    }
                     let working_dir = exe.parent().unwrap_or(&exe);
-                    std::process::Command::new(&exe)
-                        .current_dir(working_dir)
-                        .spawn()
+                    let mut cmd = std::process::Command::new(&exe);
+                    cmd.current_dir(working_dir);
+                    configure_direct_exe_command(&mut cmd, &exe, eac_present, platform);
+                    cmd.spawn()
                         .map_err(|e| format!("Failed to launch {}: {}", exe.display(), e))?;
                     return Ok(());
                 } else {
@@ -1124,7 +1276,7 @@ fn launch_game() -> Result<(), String> {
             }
 
 
-            if let Some((install_path, _)) = find_game_install() {
+            if let Some((install_path, plat)) = find_game_install() {
                 let bin_dir = binaries_dir(&install_path);
                 let candidates = vec![
                     bin_dir.join(GAME_EXE),
@@ -1138,9 +1290,10 @@ fn launch_game() -> Result<(), String> {
                 for exe in &candidates {
                     if exe.exists() {
                         let working_dir = exe.parent().unwrap_or(&install_path);
-                        std::process::Command::new(exe)
-                            .current_dir(working_dir)
-                            .spawn()
+                        let mut cmd = std::process::Command::new(exe);
+                        cmd.current_dir(working_dir);
+                        configure_direct_exe_command(&mut cmd, exe, eac_present, &plat);
+                        cmd.spawn()
                             .map_err(|e| format!("Failed to launch {}: {}", exe.display(), e))?;
                         return Ok(());
                     }
@@ -1165,7 +1318,7 @@ fn launch_game() -> Result<(), String> {
         _ => {
             // Default: launch via Steam
             std::process::Command::new("cmd")
-                .args(["/C", "start", "", "steam://rungameid/2806050"])
+                .args(["/C", "start", "", &format!("steam://rungameid/{STEAM_APP_ID}")])
                 .spawn()
                 .map_err(|e| format!("Failed to launch via Steam: {}", e))?;
             Ok(())
@@ -1383,6 +1536,41 @@ async fn unsupported_restore() -> Result<unsupported::RestoreResult, String> {
 #[tauri::command]
 fn set_aside_status() -> Vec<unsupported::Moved> {
     unsupported::status()
+}
+
+#[tauri::command]
+async fn get_eac_status() -> Result<eac::EacStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        Ok(match find_game_install() {
+            Some((root, _)) => eac::detect_eac_status(&root),
+            None => eac::EacStatus {
+                safe_for_online: true,
+                ..Default::default()
+            },
+        })
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn eac_set_aside_all_mods() -> Result<eac::EacSetAsideResult, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let (root, _) = find_game_install().ok_or("The game was not found.")?;
+        eac::set_aside_all_for_online(&root)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn eac_restore_mods() -> Result<eac::EacRestoreResult, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let (root, _) = find_game_install().ok_or("The game was not found.")?;
+        eac::restore_all_from_online(&root)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -2282,6 +2470,9 @@ pub fn run() {
             unsupported_set_aside,
             unsupported_restore,
             set_aside_status,
+            get_eac_status,
+            eac_set_aside_all_mods,
+            eac_restore_mods,
             game_is_running,
             verify_install,
             install_modpack,
@@ -2835,5 +3026,87 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ue4ss_cache_is_cleared_only_when_exe_changes() {
+        let root = fake_install("cache-invalidation");
+        let exe = root.join("Meteorite/Binaries/Win64").join(GAME_EXE);
+        let cache = root.join("Meteorite/Binaries/Win64/ue4ss/cache");
+        fs::create_dir_all(&cache).unwrap();
+        let stale_bin = cache.join("HaloCampaignEvolved.exe.cache");
+        fs::write(&exe, b"exe-v1").unwrap();
+        fs::write(&stale_bin, b"stale-aob").unwrap();
+
+        assert!(
+            invalidate_ue4ss_cache_if_exe_changed(&root).unwrap(),
+            "missing stamp should clear stale cache"
+        );
+        assert!(!stale_bin.exists(), "stale cache file must be removed");
+        assert!(cache.join(UE4SS_CACHE_EXE_STAMP).is_file());
+
+        // Subsequent launch with unchanged exe leaves newly generated cache intact.
+        let fresh_bin = cache.join("HaloCampaignEvolved.exe.cache");
+        fs::write(&fresh_bin, b"fresh-aob").unwrap();
+        assert!(
+            !invalidate_ue4ss_cache_if_exe_changed(&root).unwrap(),
+            "unchanged exe should keep valid cache"
+        );
+        assert!(fresh_bin.exists(), "valid cache must be preserved");
+
+        // Simulating a game update (different exe bytes/size) clears cache again.
+        fs::write(&exe, b"exe-v2-updated").unwrap();
+        assert!(
+            invalidate_ue4ss_cache_if_exe_changed(&root).unwrap(),
+            "updated exe should invalidate cache"
+        );
+        assert!(!fresh_bin.exists(), "old cache file must be cleared after update");
+
+        let _ = fs::remove_dir_all(root.parent().expect("library"));
+    }
+
+    #[test]
+    fn direct_exe_command_sets_noeac_and_steam_env_appropriately() {
+        let steam_exe = Path::new(r"C:\Games\Halo\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe");
+        let protected_exe = Path::new(r"C:\Games\Halo\start_protected_game.exe");
+        let gdk_exe = Path::new(r"D:\XboxGames\Halo\Content\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe");
+
+        assert!(is_protected_launcher_exe(protected_exe));
+        assert!(!is_protected_launcher_exe(steam_exe));
+        assert!(direct_exe_needs_steam_env(steam_exe, "steam"));
+        assert!(direct_exe_needs_steam_env(steam_exe, "unknown"));
+        assert!(!direct_exe_needs_steam_env(gdk_exe, "gamepass"));
+        assert!(!direct_exe_needs_steam_env(gdk_exe, "unknown"));
+
+        // CU5 Steam direct launch: gets -noeac and SteamAppId/SteamGameId.
+        let mut cmd = std::process::Command::new(steam_exe);
+        configure_direct_exe_command(&mut cmd, steam_exe, true, "steam");
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args, vec![std::ffi::OsStr::new("-noeac")]);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("SteamAppId"),
+            Some(std::ffi::OsStr::new(STEAM_APP_ID)),
+        )));
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("SteamGameId"),
+            Some(std::ffi::OsStr::new(STEAM_APP_ID)),
+        )));
+
+        // Pre-EAC Steam direct launch: no -noeac, still sets SteamAppId/SteamGameId.
+        let mut pre_eac = std::process::Command::new(steam_exe);
+        configure_direct_exe_command(&mut pre_eac, steam_exe, false, "steam");
+        assert!(pre_eac.get_args().next().is_none());
+        assert_eq!(pre_eac.get_envs().count(), 2);
+
+        // Protected bootstrapper or WinGDK direct launch: never passes -noeac / Steam env for WinGDK.
+        let mut eac_boot = std::process::Command::new(protected_exe);
+        configure_direct_exe_command(&mut eac_boot, protected_exe, true, "steam");
+        assert!(eac_boot.get_args().next().is_none());
+
+        let mut gdk = std::process::Command::new(gdk_exe);
+        configure_direct_exe_command(&mut gdk, gdk_exe, true, "gamepass");
+        assert_eq!(gdk.get_args().collect::<Vec<_>>(), vec![std::ffi::OsStr::new("-noeac")]);
+        assert_eq!(gdk.get_envs().count(), 0);
     }
 }

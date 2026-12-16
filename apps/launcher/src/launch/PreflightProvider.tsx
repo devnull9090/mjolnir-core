@@ -33,6 +33,8 @@ import {
   foldStep,
   formatSize,
   type CheckStep,
+  type EacSetAsideResult,
+  type EacStatus,
   repairsNotCovered,
   setAsideStep,
   type PreflightRequest,
@@ -45,6 +47,7 @@ type StepStatus = "pending" | "running" | "done" | "failed";
 
 type Phase =
   | { kind: "waiting-game" }
+  | { kind: "eac-blocked"; status: EacStatus; busy: boolean; error: string | null }
   | { kind: "checking" }
   | { kind: "review"; check: UpdateCheck; problems: Problem[] }
   | { kind: "applying"; steps: Step[]; status: Record<string, StepStatus>; errors: Record<string, string> }
@@ -178,6 +181,21 @@ export function PreflightProvider({
         return launch();
       }
       if (!live()) return;
+      const [eacStatus, settings] = await Promise.all([
+        invoke<EacStatus>("get_eac_status").catch((): EacStatus | null => null),
+        invoke<{ launch_method: string }>("get_settings").catch(() => ({ launch_method: "steam" })),
+      ]);
+      if (!live()) return;
+      if (eacStatus?.eac_present && settings.launch_method !== "exe") {
+        if (!eacStatus.safe_for_online) {
+          setPhase({ kind: "eac-blocked", status: eacStatus, busy: false, error: null });
+          return;
+        }
+        // Mods are already outside the install folder: skip unsupported_restore,
+        // preflight_check, and preflight_verify so online launches never put mod
+        // files back into the EAC-protected game directory.
+        return launch();
+      }
       setChecks([]);
       setPhase({ kind: "checking" });
       // Mods a previous session moved aside come back first, so the check
@@ -229,9 +247,38 @@ export function PreflightProvider({
     if (p) void start(p.request);
   };
 
+  const handleEacSetAside = async () => {
+    if (phase?.kind !== "eac-blocked" || phase.busy) return;
+    setPhase({ ...phase, busy: true, error: null });
+    try {
+      const res = await invoke<EacSetAsideResult>("eac_set_aside_all_mods");
+      appliedRef.current();
+      const next = await invoke<EacStatus>("get_eac_status");
+      if (res.failed.length > 0 || !next.safe_for_online) {
+        const msg =
+          res.failed.length > 0
+            ? `Could not move all mod files: ${res.failed.join("; ")}`
+            : "Some mod files remain in the game folder. Close any open tools or game windows and try again.";
+        setPhase({ kind: "eac-blocked", status: next, busy: false, error: msg });
+        return;
+      }
+      await launch();
+    } catch (e) {
+      setPhase((prev) =>
+        prev?.kind === "eac-blocked" ? { ...prev, busy: false, error: String(e) } : prev,
+      );
+    }
+  };
+
   // Escape closes the dialog when nothing is being written.
   useEffect(() => {
-    if (!phase || phase.kind === "applying" || phase.kind === "launching") return;
+    if (
+      !phase ||
+      phase.kind === "applying" ||
+      phase.kind === "launching" ||
+      (phase.kind === "eac-blocked" && phase.busy)
+    )
+      return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") cancel();
     };
@@ -274,6 +321,7 @@ export function PreflightProvider({
                 void apply(steps);
               }}
               onRetry={retry}
+              onEacSetAside={() => void handleEacSetAside()}
             />
           </div>
         </div>
@@ -291,6 +339,7 @@ function Body({
   onCancel,
   onLaunch,
   onRetry,
+  onEacSetAside,
 }: {
   phase: Phase;
   checks: CheckStep[];
@@ -300,8 +349,53 @@ function Body({
   onCancel: () => void;
   onLaunch: (update: boolean) => void;
   onRetry: () => void;
+  onEacSetAside: () => void;
 }) {
   switch (phase.kind) {
+    case "eac-blocked": {
+      const activeItems = [...phase.status.active_mod_paks, ...phase.status.active_ue4ss_files];
+      return (
+        <>
+          <div>
+            <h2 className="text-lg font-bold text-amber-400">Easy Anti-Cheat Safety</h2>
+            <p className="text-sm text-text-secondary mt-1">
+              CU5 added Easy Anti-Cheat for Steam and Game Pass launches. Launching with mods in
+              the game folder risks an integrity violation.
+            </p>
+          </div>
+          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-3 space-y-2">
+            <p className="text-xs font-semibold text-amber-300">
+              {phase.status.active_mod_paks.length} mod pak file
+              {phase.status.active_mod_paks.length === 1 ? "" : "s"} and{" "}
+              {phase.status.active_ue4ss_files.length} UE4SS/DLL item
+              {phase.status.active_ue4ss_files.length === 1 ? "" : "s"} detected (
+              {formatSize(phase.status.active_bytes)})
+            </p>
+            <ul className="text-xs font-mono text-text-secondary space-y-0.5 max-h-36 overflow-y-auto">
+              {activeItems.map((item) => (
+                <li key={item} className="truncate" title={item}>
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <p className="text-xs text-text-secondary">
+            Move them safely outside the game folder before launching online (nothing is deleted;
+            you can restore them from Home anytime). For offline modded play, switch Launch Method
+            to Direct EXE in Settings.
+          </p>
+          {phase.error && <ErrorNote>{phase.error}</ErrorNote>}
+          <div className="flex flex-wrap gap-2 pt-1">
+            <ActionButton tone="gold" disabled={phase.busy} onClick={onEacSetAside}>
+              {phase.busy ? "Setting Aside…" : "Set Aside Mods for Safe Online Play"}
+            </ActionButton>
+            <ActionButton tone="neutral" disabled={phase.busy} onClick={onCancel}>
+              Cancel
+            </ActionButton>
+          </div>
+        </>
+      );
+    }
     case "waiting-game":
       return (
         <>

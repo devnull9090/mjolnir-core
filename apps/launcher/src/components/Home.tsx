@@ -5,14 +5,16 @@
  * recent match reports, and the newest community mods from mjolnircore.com
  * without leaving the launcher.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ActionButton,
   Avatar,
   Badge,
   DownloadIcon,
+  ErrorNote,
   RefreshIcon,
+  ShieldIcon,
   Stars,
   formatCount,
   timeAgo,
@@ -26,7 +28,13 @@ import {
 import { HUB_SITE } from "../hub/client";
 import type { Library } from "../hub/library";
 import type { HubPulse } from "../hub/useHubPulse";
-import { usePreflight } from "../launch/preflight";
+import {
+  formatSize,
+  usePreflight,
+  type EacRestoreResult,
+  type EacSetAsideResult,
+  type EacStatus,
+} from "../launch/preflight";
 import type { InstallStatus } from "./GameLocation";
 import { isHaloCeMap } from "./hub/MapTile";
 
@@ -68,12 +76,77 @@ export default function Home({
   const { user, openUrl } = useHub();
   const preflight = usePreflight();
   const [installStatus, setInstallStatus] = useState<InstallStatus | null>(null);
+  const [eacStatus, setEacStatus] = useState<EacStatus | null>(null);
+  const [eacBusy, setEacBusy] = useState<"set-aside" | "restore" | null>(null);
+  const [eacNotice, setEacNotice] = useState<string | null>(null);
+  const [eacError, setEacError] = useState<string | null>(null);
+
+  const refreshEacStatus = useCallback(() => {
+    return invoke<EacStatus>("get_eac_status")
+      .then(setEacStatus)
+      .catch(() => setEacStatus(null));
+  }, []);
 
   useEffect(() => {
     invoke<InstallStatus>("get_install_status")
       .then(setInstallStatus)
       .catch(() => setInstallStatus(null));
-  }, [library.state]);
+    void refreshEacStatus();
+  }, [library.state, refreshEacStatus]);
+
+  const handleEacSetAside = async () => {
+    if (eacBusy) return;
+    setEacBusy("set-aside");
+    setEacError(null);
+    setEacNotice(null);
+    try {
+      const res = await invoke<EacSetAsideResult>("eac_set_aside_all_mods");
+      await Promise.all([refreshEacStatus(), library.refresh()]);
+      if (res.failed.length > 0) {
+        setEacError(
+          `Moved ${res.moved} item(s), but ${res.failed.length} could not be moved: ${res.failed[0]}`,
+        );
+      } else {
+        setEacNotice(
+          `Moved ${res.moved} mod item${res.moved === 1 ? "" : "s"} outside the game folder${
+            res.backup_dir ? ` (${res.backup_dir})` : ""
+          }.`,
+        );
+      }
+    } catch (e) {
+      setEacError(String(e));
+    } finally {
+      setEacBusy(null);
+    }
+  };
+
+  const handleEacRestore = async () => {
+    if (eacBusy) return;
+    setEacBusy("restore");
+    setEacError(null);
+    setEacNotice(null);
+    try {
+      const res = await invoke<EacRestoreResult>("eac_restore_mods");
+      await Promise.all([refreshEacStatus(), library.refresh()]);
+      if (res.failed.length > 0) {
+        setEacError(
+          `Restored ${res.restored} item(s), but ${res.failed.length} failed: ${res.failed[0]}`,
+        );
+      } else if (res.kept.length > 0) {
+        setEacNotice(
+          `Restored ${res.restored} item(s); kept ${res.kept.length} backup(s) because matching files already exist in the game folder.`,
+        );
+      } else {
+        setEacNotice(
+          `Restored ${res.restored} mod item${res.restored === 1 ? "" : "s"} back into the game folder.`,
+        );
+      }
+    } catch (e) {
+      setEacError(String(e));
+    } finally {
+      setEacBusy(null);
+    }
+  };
 
   const installedSlugs = new Set((library.state?.installed ?? []).map((m) => m.slug));
   const ceMaps = pulse.maps.filter((m) => m.official && isHaloCeMap(m));
@@ -244,6 +317,112 @@ export default function Home({
           </div>
         </div>
       </section>
+
+      {/* ── Easy Anti-Cheat Safety ──────────────────────────────────── */}
+      {eacStatus?.eac_present && (
+        <section
+          className={`rounded-xl border px-5 py-4 space-y-3 ${
+            !eacStatus.safe_for_online
+              ? "border-amber-500/45 bg-amber-500/10"
+              : "border-accent-green/35 bg-accent-green/10"
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <ShieldIcon
+                  className={`w-4 h-4 shrink-0 ${
+                    !eacStatus.safe_for_online ? "text-amber-400" : "text-accent-green"
+                  }`}
+                />
+                <h3 className="text-sm font-bold text-text-primary">
+                  {!eacStatus.safe_for_online
+                    ? "Easy Anti-Cheat Safety"
+                    : eacStatus.set_aside_active
+                      ? "Safe for Online Play — Mods Set Aside"
+                      : "Easy Anti-Cheat Active — Safe for Online Play"}
+                </h3>
+                {!eacStatus.safe_for_online ? (
+                  <Badge tone="amber">Mods in game folder</Badge>
+                ) : (
+                  <Badge tone="green">Clean install</Badge>
+                )}
+              </div>
+
+              {!eacStatus.safe_for_online ? (
+                <p className="text-xs text-text-secondary leading-relaxed">
+                  CU5 added Easy Anti-Cheat (<span className="font-mono">start_protected_game.exe</span>).{" "}
+                  <span className="font-semibold text-amber-300">
+                    {eacStatus.active_mod_paks.length} mod pak file
+                    {eacStatus.active_mod_paks.length === 1 ? "" : "s"}
+                  </span>{" "}
+                  and{" "}
+                  <span className="font-semibold text-amber-300">
+                    {eacStatus.active_ue4ss_files.length} UE4SS/DLL item
+                    {eacStatus.active_ue4ss_files.length === 1 ? "" : "s"}
+                  </span>{" "}
+                  ({formatSize(eacStatus.active_bytes)}) are still inside the install folder. Move them
+                  safely outside the game folder before launching Steam or Game Pass online.
+                </p>
+              ) : eacStatus.set_aside_active ? (
+                <p className="text-xs text-text-secondary leading-relaxed">
+                  {eacStatus.set_aside_count} mod item{eacStatus.set_aside_count === 1 ? "" : "s"}{" "}
+                  safely moved outside the game folder
+                  {eacStatus.set_aside_dir ? (
+                    <>
+                      {" "}
+                      (<span className="font-mono text-[11px]">{eacStatus.set_aside_dir}</span>)
+                    </>
+                  ) : null}
+                  . Restore them anytime when returning to offline modded play.
+                </p>
+              ) : (
+                <p className="text-xs text-text-secondary leading-relaxed">
+                  No mod paks or UE4SS DLLs detected in the install folder. Ready for Steam or Game Pass
+                  online play.
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {!eacStatus.safe_for_online ? (
+                <ActionButton
+                  size="sm"
+                  tone="gold"
+                  disabled={eacBusy !== null}
+                  onClick={() => void handleEacSetAside()}
+                >
+                  {eacBusy === "set-aside"
+                    ? "Setting Aside…"
+                    : "Set Aside Mods for Safe Online Play"}
+                </ActionButton>
+              ) : eacStatus.set_aside_active ? (
+                <ActionButton
+                  size="sm"
+                  tone="neutral"
+                  disabled={eacBusy !== null}
+                  onClick={() => void handleEacRestore()}
+                >
+                  {eacBusy === "restore" ? "Restoring…" : "Restore Mods"}
+                </ActionButton>
+              ) : null}
+            </div>
+          </div>
+
+          {!eacStatus.safe_for_online && (
+            <ul className="rounded-lg border border-border-subtle/70 bg-surface-primary/60 px-3 py-2 text-[11px] font-mono text-text-secondary space-y-0.5 max-h-28 overflow-y-auto">
+              {[...eacStatus.active_mod_paks, ...eacStatus.active_ue4ss_files].map((item) => (
+                <li key={item} className="truncate" title={item}>
+                  {item}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {eacNotice && <p className="text-xs text-accent-green">{eacNotice}</p>}
+          {eacError && <ErrorNote>{eacError}</ErrorNote>}
+        </section>
+      )}
 
       {/* ── Live Public Games Strip ──────────────────────────────────── */}
       <section className="space-y-3">
