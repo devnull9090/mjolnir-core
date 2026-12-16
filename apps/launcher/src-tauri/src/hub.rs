@@ -440,9 +440,32 @@ fn mounts(state: &HubState) -> Result<Vec<Mount>, String> {
     mount_plan(state)
 }
 
+/// True when `paks` belongs to Halo: Campaign Evolved CU5 or newer, which
+/// shipped the Firefight chunk (`pakchunk600`) and redesigned `WBP_MainMenu`
+/// (adding Firefight, Theater, Profile, and the shader-preloading progress
+/// bar while removing `RemixButton`).
+pub(crate) fn is_cu5_or_newer(paks: &Path) -> bool {
+    paks.join("pakchunk600-Windows.ucas").is_file()
+}
+
+/// CU4's `pakchunk985-MJOLNIRMENU` (from `mjolnir-ce-runtime <= 1.32.x`)
+/// replaces the entire `WBP_MainMenu` uasset. Mounting it on CU5 overwrites
+/// the redesigned main menu with a broken white box and hides Firefight,
+/// Theater, and the shader-compilation progress bar, whereas `MJOLNIRLobby`
+/// (`>= 0.43.0`) injects `MULTIPLAYER` and `MJOLNIR THEATER` into CU5's
+/// shipped menu via Lua with full shader-lock parity.
+fn skip_stale_cu4_menu_container(slug: &str, container: &str, cu5: bool) -> bool {
+    cu5 && slug == RUNTIME_SLUG && container.starts_with("pakchunk985-MJOLNIRMENU")
+}
+
 // Dependency installs may be midway through a graph update. Their shader
 // preflight needs the current plan without prematurely validating the graph.
 fn mount_plan(state: &HubState) -> Result<Vec<Mount>, String> {
+    let cu5 = paks_dir().is_ok_and(|p| is_cu5_or_newer(&p));
+    mount_plan_with_cu5(state, cu5)
+}
+
+fn mount_plan_with_cu5(state: &HubState, cu5: bool) -> Result<Vec<Mount>, String> {
     let profile = state
         .profiles
         .iter()
@@ -463,6 +486,10 @@ fn mount_plan(state: &HubState) -> Result<Vec<Mount>, String> {
         let release_cache = cache_dir().join(&inst.release_id);
         for (j, container) in inst.containers.iter().enumerate() {
             let local = crate::chunk_numbers::local_number(position);
+            if skip_stale_cu4_menu_container(&inst.slug, container, cu5) {
+                position += 1;
+                continue;
+            }
             let library = library_of(container, &release_cache.join(format!("{container}.utoc")), local);
             let number = library
                 .map(|l| l.number)
@@ -4113,6 +4140,73 @@ mod tests {
         // A name from a launcher before suffixes still gets one above it.
         assert_eq!(patch_name("pakchunk902-MJOLNIRHUB-map-0_P", 1), "pakchunk902-MJOLNIRHUB-map-0_1_P");
         assert!(engine_version("pakchunk902-MJOLNIRHUB-map-0_1_P") > engine_version("pakchunk902-MJOLNIRHUB-map-0_P"));
+    }
+
+    #[test]
+    fn cu5_skips_stale_cu4_main_menu_container_without_shifting_neighbors() {
+        let state: HubState = serde_json::from_value(serde_json::json!({
+            "active": "Default",
+            "profiles": [{"name": "Default", "entries": [
+                {"slug": RUNTIME_SLUG, "enabled": true},
+                {"slug": "ce-blood-gulch", "enabled": true},
+            ]}],
+            "installed": [
+                {
+                    "slug": RUNTIME_SLUG,
+                    "name": "MJOLNIR CE runtime",
+                    "version": "1.32.2",
+                    "release_id": "rel-runtime",
+                    "sha256": "",
+                    "containers": [
+                        "pakchunk984-MJOLNIRUI-Windows",
+                        "pakchunk985-MJOLNIRMENU_P",
+                        "pakchunk988-MJOLNIRMAT-Windows",
+                    ],
+                },
+                {
+                    "slug": "ce-blood-gulch",
+                    "name": "Blood Gulch",
+                    "version": "2.0.0",
+                    "release_id": "rel-bgl",
+                    "sha256": "",
+                    "containers": ["pakchunk900-BGL_P"],
+                },
+            ],
+        }))
+        .unwrap();
+
+        let cu4 = mount_plan_with_cu5(&state, false).unwrap();
+        let cu4_names: Vec<&str> = cu4.iter().map(|m| m.base.as_str()).collect();
+        assert_eq!(
+            cu4_names,
+            [
+                "pakchunk984-MJOLNIRHUB-mjolnir-ce-runtime-0_1000_P",
+                "pakchunk985-MJOLNIRHUB-mjolnir-ce-runtime-1_1004_P",
+                "pakchunk988-MJOLNIRHUB-mjolnir-ce-runtime-2_1008_P",
+                "pakchunk10003-MJOLNIRHUB-ce-blood-gulch-0_1012_P",
+            ]
+        );
+
+        let cu5 = mount_plan_with_cu5(&state, true).unwrap();
+        let cu5_names: Vec<&str> = cu5.iter().map(|m| m.base.as_str()).collect();
+        assert_eq!(
+            cu5_names,
+            [
+                "pakchunk984-MJOLNIRHUB-mjolnir-ce-runtime-0_1000_P",
+                "pakchunk988-MJOLNIRHUB-mjolnir-ce-runtime-2_1008_P",
+                "pakchunk10003-MJOLNIRHUB-ce-blood-gulch-0_1012_P",
+            ]
+        );
+
+        // An already-mounted CU4 menu container sitting in Paks is flagged as a
+        // stray on CU5 so prepare_launch() -> materialize() deletes it.
+        let scratch = std::env::temp_dir().join(format!("mjolnir-cu5-menu-stray-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&scratch);
+        fs::create_dir_all(&scratch).unwrap();
+        let stale = "pakchunk985-MJOLNIRHUB-mjolnir-ce-runtime-1_1004_P.utoc";
+        fs::write(scratch.join(stale), b"cu4-menu").unwrap();
+        assert_eq!(paks_strays(&cu5, &scratch).unwrap(), [stale]);
+        let _ = fs::remove_dir_all(&scratch);
     }
 
     /// A container holding one package and a shader library named for
