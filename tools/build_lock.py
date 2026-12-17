@@ -57,6 +57,8 @@ MJOLNIR_CONTAINER_RE = re.compile(r"^pakchunk\d+-mjolnir.*\.(?:pak|ucas|utoc|sig
 VERSION_RE = re.compile(r"(?:(\d+\.\d+\.\d+)-)?(\d[\d.]{6,24}-Rel-[A-Za-z0-9]+-Meteorite-[A-Za-z0-9_.-]+)")
 HOST_RELATIVE = "Meteorite/Binaries/Win64/HaloCampaignEvolved.exe"
 SIMULATION_RELATIVE = "Meteorite/Binaries/Win64/HaloSimulation_tag_release.dll"
+INTRO_MOVIE = "Meteorite/Content/Movies/LogoParade.mp4"
+INTRO_ALIASES = (INTRO_MOVIE + ".mjolnir-skip", INTRO_MOVIE + ".skip")
 
 
 def is_mod_container(name: str) -> bool:
@@ -67,9 +69,20 @@ def is_mod_container(name: str) -> bool:
 SKIP_DIRS_LOWER = {d.lower() for d in SKIP_DIRS}
 
 
+def shipped_path(root: Path, path: Path) -> str:
+    """Record the original movie name even when the launcher skipped the intro."""
+    relative = path.relative_to(root).as_posix()
+    return INTRO_MOVIE if relative in INTRO_ALIASES else relative
+
+
 def iter_files(root: Path, binaries_only: bool):
+    # Steam may restore the current movie while a prior copy is still set aside.
+    # Prefer the live file, then the launcher copy, then the legacy .skip file.
+    movie = next((root / name for name in (INTRO_MOVIE, *INTRO_ALIASES) if (root / name).is_file()), None)
     for path in sorted(root.rglob("*")):
         if not path.is_file():
+            continue
+        if path.relative_to(root).as_posix() in INTRO_ALIASES and path != movie:
             continue
         parts_low = [part.lower() for part in path.relative_to(root).parts]
         if any(part in SKIP_DIRS_LOWER or part.startswith("mjolnir-backup") for part in parts_low):
@@ -135,7 +148,7 @@ def build_lock(
     entries = []
     total = 0
     for path in iter_files(root, binaries_only):
-        rel = path.relative_to(root).as_posix()
+        rel = shipped_path(root, path)
         size = path.stat().st_size
         total += size
         entries.append({"path": rel, "size": size, "sha256": sha256(path)})
@@ -172,15 +185,12 @@ def verify(root: Path, lock_path: Path) -> int:
 
     binaries_only = lock.get("scope") == "binaries"
     expected_paths = {entry["path"] for entry in lock["files"]}
-    added = []
-    for path in iter_files(root, binaries_only=binaries_only):
-        rel = path.relative_to(root).as_posix()
-        if rel not in expected_paths:
-            added.append(rel)
+    actual_paths = {shipped_path(root, p): p for p in iter_files(root, binaries_only=binaries_only)}
+    added = sorted(actual_paths.keys() - expected_paths)
 
     missing, changed, ok = [], [], 0
     for entry in lock["files"]:
-        path = root / entry["path"]
+        path = actual_paths.get(entry["path"], root / entry["path"])
         if not path.is_file():
             missing.append(entry["path"])
             continue

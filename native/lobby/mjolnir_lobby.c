@@ -124,7 +124,7 @@ static int is_cu5_exe(void) {
     if (s >= 0) return (int)s;
     unsigned ts = pe_timestamp_of((const unsigned char *)GetModuleHandleA(NULL));
     if (!ts) return 0;
-    s = ts == 0x8b756d3eu ? 1 : 0;
+    s = (ts == 0x8b756d3eu || ts == 0x0d7796c2u) ? 1 : 0;
     InterlockedExchange(&state, s);
     return (int)s;
 }
@@ -137,7 +137,7 @@ static int is_cu5_sim(void) {
     if (!sim) return 0;
     unsigned ts = pe_timestamp_of(sim);
     if (!ts) return 0;
-    s = ts == 0x6b0f0a65u ? 1 : 0;
+    s = (ts == 0x6b0f0a65u || ts == 0x6b21bb78u) ? 1 : 0;
     InterlockedExchange(&state, s);
     return (int)s;
 }
@@ -7715,11 +7715,12 @@ static void audio_bind_run(unsigned long long world, unsigned long long subsyste
         return;
     }
     int cu5 = is_cu5_exe();
-    size_t rva_bind = cu5 ? 0x77ae210u : 0x754c410u;
-    size_t rva_world = cu5 ? 0x777d980u : 0x751be20u;
-    size_t rva_reg = cu5 ? 0xdbefe80u : 0xd577308u;
-    size_t rva_tracker = cu5 ? 0x7d9f410u : 0x7b20690u;
-    size_t rva_iface = cu5 ? 0x77a6ab0u : 0x7544b80u;
+    const int hotfix = pe_timestamp_of(exe) == 0x0d7796c2u; /* Steam 27436018 */
+    size_t rva_bind = hotfix ? 0x77ae540u : (cu5 ? 0x77ae210u : 0x754c410u);
+    size_t rva_world = hotfix ? 0x777dcb0u : (cu5 ? 0x777d980u : 0x751be20u);
+    size_t rva_reg = hotfix ? 0xdbf0e40u : (cu5 ? 0xdbefe80u : 0xd577308u);
+    size_t rva_tracker = hotfix ? 0x7d9fc80u : (cu5 ? 0x7d9f410u : 0x7b20690u);
+    size_t rva_iface = hotfix ? 0x77a6de0u : (cu5 ? 0x77a6ab0u : 0x7544b80u);
     size_t listener_world_off = cu5 ? 0x80u : 0x78u;
     /* The bind's own bytes may already be this DLL's trace hook (a jmp). */
     if ((memcmp(exe + rva_bind, AUDIO_BIND, sizeof AUDIO_BIND) != 0 && !audio_bind_tramp) ||

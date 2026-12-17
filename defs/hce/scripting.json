@@ -1,6 +1,6 @@
 {
   "generator": "mjolnir 0.15.0",
-  "build": "2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5",
+  "build": "2026.12.15.1174353.4-Rel-i343-Meteorite-2611-CU5",
   "derivation": "Recovered from 24 shipped scenario tags by reading the name node of every compiled call. Signatures are inferred from observed call sites, not read from the engine: a function the campaign never calls is absent, and an argument type seen once may be one caller's habit rather than the signature.",
   "value_types": [
     "unparsed",

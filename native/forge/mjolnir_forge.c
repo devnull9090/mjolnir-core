@@ -84,7 +84,7 @@ typedef struct {
     uint32_t rva_sandbox_vtable;
     uint32_t rva_sandbox_var_vtbl;
     uint32_t rva_active_sandbox;
-    uint32_t slot_index;
+    uint32_t rva_slot_index;
     uint32_t slot_tick;
     uint32_t rva_slot_tick;
     uint32_t rva_send_request;
@@ -170,6 +170,19 @@ static const sim_profile_t SIM_PROFILES[] = {
         0x34f710u,  0x32d620u,  0x4d6dd0u,  0x29c353u,  0x350400u, 0x350870u,  0x34e220u,
         0x34f7c0u,  0x109d528u, 0x5ac6f0u,  0x605f50u,  0x5aca50u, 0x5ef0c0u,  0x5a58d0u,
         0x5a5740u,
+        0xd890u, 0x180u, 0x184u, 0x188u, 0x198u, 0x1b0u,
+        0x1c4u,  0x11c8u, 0x13c8u, 0x13ccu, 0xd510u,
+        0x500u,  0xf60u, 0xf968u, 0x228u, 0x104u,
+    },
+    {
+        "CU5 Steam 27436018",
+        0x6b21bb78u,
+        0x869a10u,  0x83b478u,  0x2bc6590u, 0x6910u, 117u, 0x329aa0u,
+        0x41bd10u,  0x324ca0u,  0x32c920u,  0x17c1250u, 0x32adb0u, 0x1093fd0u, 0x2bbf400u,
+        0x34c740u,  0x34e0d0u,  0x34e930u,  0x34cef0u,  0x34dd20u, 0x350840u,  0x3507d0u,
+        0x34f420u,  0x32d5b0u,  0x4d6aa0u,  0x29c1b3u,  0x350110u, 0x350580u,  0x34df30u,
+        0x34f4d0u,  0x109d630u, 0x5acbd0u,  0x606380u,  0x5acf30u, 0x5ef550u,  0x5a5d80u,
+        0x5a5bf0u,
         0xd890u, 0x180u, 0x184u, 0x188u, 0x198u, 0x1b0u,
         0x1c4u,  0x11c8u, 0x13c8u, 0x13ccu, 0xd510u,
         0x500u,  0xf60u, 0xf968u, 0x228u, 0x104u,
@@ -3281,7 +3294,7 @@ static int install_locked(void) {
         return 0;
     }
     void **vtable = (void **)(base + sim_prof->rva_sandbox_vtable);
-    if (vtable[0] != (void *)(base + sim_prof->slot_index)) {
+    if (vtable[0] != (void *)(base + sim_prof->rva_slot_index)) {
         set_status("error: the sandbox engine's vtable is not at +0x%x", sim_prof->rva_sandbox_vtable);
         return 0;
     }

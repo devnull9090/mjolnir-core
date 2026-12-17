@@ -1,7 +1,7 @@
 # Build Lock
 
-**Current build:** `2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5` (Steam), Unreal Engine 5.5.4
-**Locked:** 2026-12-15
+**Current build:** `2026.12.15.1174353.4-Rel-i343-Meteorite-2611-CU5` (Steam `27436018`), Unreal Engine 5.5.4
+**Locked:** 2026-12-17
 **Lock file:** [`config/hce-build.lock.json`](../config/hce-build.lock.json)
 
 Every finding in `docs/` is only true of the build it was measured on, and the game updates without
@@ -15,26 +15,23 @@ notes describe".
 
 | Artifact | Bytes | SHA-256 |
 |:--|--:|:--|
-| `HaloCampaignEvolved.exe` | 237,887,248 | `0D24A234D54A54FDE4292D19214973A37B988065B14E09D7FFB709DA09AD08AC` |
-| `HaloSimulation_tag_release.dll` | 14,463,760 | `31DC9017291B892E67211037C630C7F5BB1538503C985EF9381550C5D9658B2C` |
+| `HaloCampaignEvolved.exe` | 237,894,416 | `0A3419CF4E2BB0D68FD985E61C6254F806F36CACDEBEA3669C4EA7B629CB10F5` |
+| `HaloSimulation_tag_release.dll` | 14,463,760 | `5A4F430A1514BD7A31EEC8CBEDC7C7C04CB0C87D30660A4342CFA603B5301DD2` |
 | `PartyWin.dll` | 4,002,840 | `037CAFB5B3682A4EAB8D55A72ED79BBE8D2A73EAC524AD65377217AC67B9F222` |
 | `PlayFabMultiplayerWin.dll` | 1,845,280 | `8991E3B9ED098FCF4430C790CC3ABEDC9080F7E567E907F258326B52DAF1A756` |
-| `libHttpClient.Win32.dll` | 258,320 | `056A103E624C39B58658ACDF8DEF0BC974FCFEB7D17094790D6D524373318F8E` |
+| `libHttpClient.Win32.dll` | 258,320 | `DC179A9574A9730AE4CB872633A5A14FB72BF03342C5B930C303DE1B7361DF42` |
 | `start_protected_game.exe` | 3,946,736 | `E86F518B447A90790F8458BD7BE36BC42AE3CDAF723E6B9EFCDCEA3B544FD95C` |
 | `EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe` | 964,336 | `652761ED1FA44955FFDE4C3DAEB0654937F7CDEF7A3A05DDF509C2E707F46E0D` |
 | `EasyAntiCheat/Settings.json` | 416 | `35C630ED81EDA9336BC0E1E21A27FD5FDA2380AAB003DFFA5AF2A59CD3628F6C` |
 
-The tag-DLL hash is what selects a live-mode profile: the RVAs of the simulation's tag table and
-string-id registry in `crates/blam-live/src/tagtable.rs` belong to this exact binary
-(`tag_table_and_string_ids.md`). A tag DLL whose hash matches no profile is not refused: four code
-anchors recover the same globals from the module on disk (`signatures/README.md`, "The tag
-module's anchors"). The Xbox app's copy of the DLL differs from Steam's only in its header and
-signature (`native/blam_console/mjolnir_blam_console.c`), so its hash matches no measured
-profile and the anchors apply. The Xbox app also ships its own exe; this lock covers the Steam
-install only.
+The tag-DLL hash selects a live-mode profile. Each profile in `crates/blam-live/src/tagtable.rs`
+records the tag table and string-ID registry for one binary (see `tag_table_and_string_ids.md`).
+For an unknown hash the tag reader can recover those globals with four code anchors
+(`signatures/README.md`, "The tag module's anchors"). Earlier Xbox app and Steam builds
+differed in their headers and signatures. This lock covers the Steam install only.
 
-The lock file carries all 291 shipped files — every binary, Easy Anti-Cheat EOS files, all IoStore container sets
-(`.utoc`/`.ucas`/`.pak`), and the bundled video, ~79.1 GiB (`84,936,859,597` bytes) in total.
+The lock file covers 290 distinct files, including the server archive, game binaries, Easy Anti-Cheat EOS files, all IoStore container sets
+(`.utoc`/`.ucas`/`.pak`), and the bundled video. The total is `84,886,319,947` bytes (79.06 GiB).
 
 **Not locked, on purpose:**
 
@@ -49,6 +46,24 @@ The lock file carries all 291 shipped files — every binary, Easy Anti-Cheat EO
 - `*.dmp`, `*.log` — local residue.
 
 ---
+
+## December 17 Steam update
+
+The verified comparison is Steam `27077504` to `27436018` on CU5. The executable and simulation DLL have PE timestamps `0x0d7796c2` and `0x6b21bb78` respectively. The previous CU5 profile is still available.
+
+- Both the object store and the installed game verified all 290 entries. There were 49 changed files. The old lock also contained a byte-identical local `LogoParade.mp4.skip` alongside the intro movie. We count the shipped movie once whether it is active, set aside by the launcher or renamed by the legacy skip option.
+- The 12,428 tag payloads all passed structural validation. All 99 sampled tag groups round-tripped byte for byte. The schema diff found no changed group versions or struct edits. The scripting corpus matched after updating its build label. The console table contains 1,555 named functions and 229 globals. All 34 functions checked by the runtime test remain live.
+- All eight native components built. Both test PCs reached solo Blood Gulch Slayer from the standard Multiplayer menu. A read-only live check located the Spartan biped through the new profile and read the shipped jump velocity of 2.3. We did not test every game mode or an updated Xbox app build.
+- Four tag signatures resolved uniquely. The native pattern scan found 66 of 67 active patterns and no instruction-boundary errors. The optional view teardown trace also lacked a unique match on the preceding CU5 build. All five UI callback names resolved. All 7,369 chunks in 57 runtime packages read back at their declared sizes. The same 14 asset lookup warnings occurred on both builds.
+- The optional `mjolnir live engine` diagnostics require an exact verified hash. The December 17 DLL has moved code and cannot use the original CU5 diagnostic offsets. Live tag reads remain available.
+- In two private FIND GAMES trials, the guest received a PlayFab lobby handle and a direct Party link, then left the session while world startup was pending. Neither attempt established shared gameplay. See the [December 17 report](https://mjolnircore.com/blog/cu5-december-17-steam-update) for the observations and the request for a supported community mode.
+- A third private join during shutdown testing ended the same way. The original host had aborted on close after two test sessions. With the Theater lifetime fix the host closed cleanly after the third join. Four subsequent solo runs returned to the lobby and exited normally.
+
+### Shader loading on the test host
+
+On the hotfix, the DirectX cache for the game fell from 55,503 entries to two early in a normal launch. A second trace with reduced warmup went from 27,323 entries to two. Both traces show the application version changing from `281474977885009` (low 32 bits `1174353`) to zero and back. The compiler ID stayed constant. This explains why a large cache on disk can coincide with a long shader screen. The traces do not identify who resets the version or prove how CU4 differed.
+
+For development timing we launched solo Blood Gulch from the usual menu. With `r.ShaderPipelineCache.OnlyOpenUserCache=1` the repeat run reached a ready menu at 47 seconds and a first-person view by 126 seconds. With `r.PSOPrecaching=0` as well, two runs reached a ready menu in 40–42 seconds and showed gameplay by 65 seconds from launch. These are observed times including menu navigation. A pawn can exist while the shader screen still covers the world. Reducing precaching can cause first-use hitches. We restored the original settings after testing.
 
 ## What CU5 changed
 

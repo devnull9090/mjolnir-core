@@ -88,6 +88,8 @@ static const exe_profile_t exe_profiles[] = {
      0x42394E0u, 0xC47DF60u, 0x7749E60u, 0x7777F20u, 0x40u, 176u, 0u, 96u, 112u},
     {0x8b756d3eu, "Steam CU5", 0x38491d0u, 0x3849d20u, 0x387fcb0u, 0x3873620u, 0xd9be380u, 0x480b740u, 0xd9be588u,
      0x480b800u, 0xdb2d9e8u, 0x7defba0u, 0x7e0d870u, 0x30u, 192u, 96u, 112u, 128u},
+    {0x0d7796c2u, "Steam CU5 27436018", 0x3848f80u, 0x3849ad0u, 0x387fa60u, 0x38733d0u, 0xd9bf380u, 0x480b900u, 0xd9bf588u,
+     0x480b9c0u, 0xdb2e9a8u, 0x7df0410u, 0x7e0e0e0u, 0x30u, 192u, 96u, 112u, 128u},
 };
 
 // IModuleInterface: 8 virtuals; FAssetRegistryModule::Get() is the ninth.
@@ -1398,6 +1400,24 @@ static const code_patch_t MEGALO_CU5[] = {
     {0x21216e, 2, {0x74, 0x33}, {0x74, 0x2e}, "game start: a client runs the round reset (variant decode)"},
 };
 
+// Steam 27436018. The eight variant operations retain their original bytes
+// and destinations within the same functions. Only their locations moved.
+static const code_patch_t MEGALO_CU5_27436018[] = {
+    {0xfc5f, 5, {0xba, 0x03, 0x00, 0x00, 0x00}, {0xba, 0x02, 0x00, 0x00, 0x00},
+     "map load asks for the Megalo engine"},
+    {0xfc80, 6, {0x0f, 0x84, 0xba, 0x00, 0x00, 0x00}, {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00},
+     "map load: skip campaign-struct Megalo overrides"},
+    {0x55c956, 5, {0xb8, 0xe0, 0x0b, 0x06, 0x80}, {0xb8, 0xe0, 0x0b, 0x02, 0x80},
+     "session readiness: map variant not required"},
+    {0x560bdf, 2, {0x74, 0x34}, {0x74, 0x37}, "options builder: no map variant is not a failure"},
+    {0x4696ff, 5, {0xba, 0xe0, 0x0b, 0x06, 0x80}, {0xba, 0xe0, 0x0b, 0x02, 0x80},
+     "in-game parameter check: map variant not required"},
+    {0x20e07d, 5, {0xb8, 0xe0, 0x0b, 0x06, 0x80}, {0xb8, 0xe0, 0x0b, 0x02, 0x80},
+     "pre-launch readiness: map variant not required"},
+    {0x29c632, 2, {0x74, 0x36}, {0xeb, 0x36}, "zone-set switch: map variant kept"},
+    {0x211e4e, 2, {0x74, 0x33}, {0x74, 0x2e}, "game start: a client runs the round reset (variant decode)"},
+};
+
 typedef struct {
     uint32_t timestamp;
     const char *name;
@@ -1438,6 +1458,23 @@ static const sim_profile_t sim_profiles[] = {
         0x31d380u,
         0x18b3f8u,
         0x00191f80e8f18b41ull,
+        32,
+        1,
+        1,
+    },
+    {
+        0x6b21bb78u,
+        "Steam CU5 27436018",
+        MEGALO_CU5_27436018,
+        sizeof MEGALO_CU5_27436018 / sizeof MEGALO_CU5_27436018[0],
+        sizeof MEGALO_CU5_27436018 / sizeof MEGALO_CU5_27436018[0],
+        1,
+        0x136e5c0u,
+        0xba1f60u,
+        0x18b09bu,
+        0x31d310u,
+        0x18b098u,
+        0x00192270e8f18b41ull,
         32,
         1,
         1,
