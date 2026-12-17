@@ -39,6 +39,36 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.69.1",
+      "tag": "mods-v0.69.1",
+      "title": "Solo custom maps work again on the December 17 Steam update",
+      "date": "2026-12-17",
+      "summary": "Update your installed MJOLNIR mods to play solo custom maps on Steam build 27436018 and prevent a Theater crash when closing the game.",
+      "body": "### Fixed\n\n- **Custom maps and Slayer.** Open Multiplayer, choose a map and select Start Game to play solo. We tested Blood Gulch Slayer on two separate PCs.\n- **Mod compatibility.** Blam Console, Forge, Level Loader, Lobby and Theater now recognize the updated game files. The console command list matches this build.\n- **Closing the game.** Fixed a crash that could occur when quitting a custom match with Theater loaded.\n\n### Known issues\n\n- **Multiplayer between PCs remains blocked.** A guest can reach the lobby and still disconnect before gameplay. We’ve asked Halo Studios for a supported way to run modded community lobbies with `-noeac`. Firefight and other protected modes keep their normal requirements.\n- Some PCs still spend several minutes loading shaders on each launch.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Custom maps and Slayer. Open Multiplayer, choose a map and select Start Game to play solo. We tested Blood Gulch Slayer on two separate PCs.",
+            "Mod compatibility. Blam Console, Forge, Level Loader, Lobby and Theater now recognize the updated game files. The console command list matches this build.",
+            "Closing the game. Fixed a crash that could occur when quitting a custom match with Theater loaded."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Multiplayer between PCs remains blocked. A guest can reach the lobby and still disconnect before gameplay. We’ve asked Halo Studios for a supported way to run modded community lobbies with -noeac. Firefight and other protected modes keep their normal requirements.",
+            "Some PCs still spend several minutes loading shaders on each launch."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.69.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.69.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.69.1"
+    },
+    {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
       "version": "0.29.1",
