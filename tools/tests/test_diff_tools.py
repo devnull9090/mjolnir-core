@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,6 +15,31 @@ sys.path.insert(0, str(TOOLS_DIR / "pe"))
 import console_diff  # noqa: E402
 import defs_diff  # noqa: E402
 import pe_diff  # noqa: E402
+import update_gather  # noqa: E402
+
+
+class UpdateGatherTests(unittest.TestCase):
+    def test_field_limits_are_visible_without_changing_tag_counts(self):
+        self.assertIsNone(update_gather.field_coverage_warning([]))
+        self.assertIsNone(update_gather.field_coverage_warning([{}, {"truncated": False}]))
+        warning = update_gather.field_coverage_warning([{}, {"truncated": True}, {"truncated": False}])
+        self.assertIn("1 of 3 changed tags", warning)
+
+    def test_port_source_must_match_manifest_pin(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = Path(d)
+            previous = store / "previous"
+            previous.write_bytes(b"CU5")
+            pin = hashlib.sha256(b"CU4").hexdigest().upper()
+            self.assertIsNone(update_gather.manifest_source(store, previous, pin))
+            stored = store / "objects" / pin[:2] / pin
+            stored.parent.mkdir(parents=True)
+            stored.write_bytes(b"corrupt")
+            self.assertIsNone(update_gather.manifest_source(store, previous, pin))
+            stored.write_bytes(b"CU4")
+            self.assertEqual(update_gather.manifest_source(store, previous, pin), stored)
+            previous.write_bytes(b"CU4")
+            self.assertEqual(update_gather.manifest_source(store, previous, pin), previous)
 
 
 class ConsoleDiffTests(unittest.TestCase):

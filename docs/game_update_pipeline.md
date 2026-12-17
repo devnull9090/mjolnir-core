@@ -1,6 +1,8 @@
 # Game Update Pipeline
 
-**Current build:** CU5 (`2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5`), 2026-12-15 (pipeline introduced in CU4, 2026-08-18)
+**Current build** is CU5 Steam `27436018` (`2026.12.15.1174353.4-Rel-i343-Meteorite-2611-CU5`). Steam delivered the December 15 binary on December 17, 2026.
+
+The previous Steam build is `27077504` (`2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5`). Keep both snapshots. For the [December 17 comparison](build_lock.md#december-17-steam-update), the game archives, simulation DLL and executable all came from these matched snapshots. Compare mod profiles only with a reference binary whose hash matches the profile manifest. A pattern scan alone does not verify every address.
 
 Steam updates the game in place. The moment a patch lands, the previous build is gone, and with
 it any chance of asking "what did this update actually change" — CU4 nearly taught us that the

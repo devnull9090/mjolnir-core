@@ -2,7 +2,7 @@
 
 **Build:** `2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5` (Steam), Unreal Engine 5.5.4
 **Date:** 2026-12-15
-**Lock file:** [`config/hce-build.lock.json`](../config/hce-build.lock.json)
+**Scope:** This matrix records the original December 15 CU5 release. For Steam build `27436018`, see the [December 17 test results](build_lock.md#december-17-steam-update) and [current lock](../config/hce-build.lock.json).
 
 CU5 ("Firefight Update") introduced Easy Anti-Cheat (EOS), bundled a dedicated server archive (`server.zip`), expanded the simulation DLL's engine/session layer to support Firefight (`4`), and refactored `HaloSimulation_tag_release.dll` and `HaloCampaignEvolved.exe` offsets. This note documents the EAC PC setup, non-secret `MeteoriteServer-Win64-Shipping.exe` observations, and the component-by-component CU5 readiness matrix.
 

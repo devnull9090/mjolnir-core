@@ -35,6 +35,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -42,7 +43,7 @@ from pathlib import Path
 # build_lock.py and must not drift from it, or a snapshot and a lock taken from
 # the same install would disagree about what "the install" is.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_lock import HOST_RELATIVE, SIMULATION_RELATIVE, find_version, iter_files, sha256
+from build_lock import HOST_RELATIVE, SIMULATION_RELATIVE, find_version, iter_files, sha256, shipped_path
 
 
 def store_root(args) -> Path:
@@ -79,9 +80,18 @@ def ingest(store: Path, source: Path, digest: str) -> bool:
     if dest.is_file():
         return False
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(".tmp")
-    shutil.copyfile(source, tmp)
-    os.replace(tmp, dest)  # atomic: a crash never leaves a half-written object
+    size = source.stat().st_size
+    if size > shutil.disk_usage(dest.parent).free:
+        raise OSError(f"Not enough free space to archive {source.name} ({size:,} bytes)")
+    # A failed copy of a .ucas can leave tens of GiB behind. Never reuse or
+    # unlink another process's temporary file, even for an identical digest.
+    with tempfile.NamedTemporaryFile(dir=dest.parent, prefix=digest + ".", suffix=".tmp", delete=False) as f:
+        tmp = Path(f.name)
+    try:
+        shutil.copyfile(source, tmp)
+        os.replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
     return True
 
 
@@ -148,7 +158,7 @@ def cmd_snapshot(args) -> int:
 
     entries, total, new_bytes, new_files = [], 0, 0, 0
     for path in iter_files(root, binaries_only=False):
-        rel = path.relative_to(root).as_posix()
+        rel = shipped_path(root, path)
         size = path.stat().st_size
         digest = sha256(path)
         if ingest(store, path, digest):
