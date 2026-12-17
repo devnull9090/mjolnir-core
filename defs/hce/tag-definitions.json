@@ -1,6 +1,6 @@
 {
   "generator": "mjolnir 0.15.0",
-  "build": "2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5",
+  "build": "2026.12.15.1174353.4-Rel-i343-Meteorite-2611-CU5",
   "groups": {
     "achievements": {
       "group": "achi",
@@ -51578,7 +51578,7 @@
       "group": "jmad",
       "name": "model_animation_graph",
       "version": 1,
-      "tag_count": 180,
+      "tag_count": 178,
       "structs": [
         {
           "name": "model_animation_graph_block_struct",

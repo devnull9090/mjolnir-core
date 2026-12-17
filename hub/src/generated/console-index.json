@@ -1,13 +1,13 @@
 {
-  "build": "2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5",
+  "build": "2026.12.15.1174353.4-Rel-i343-Meteorite-2611-CU5",
   "totals": {
     "entries": 1701,
     "names": 1555,
     "live": 1130,
     "stubs": 425,
     "entryStubs": 426,
-    "globals": 231,
-    "deadGlobals": 202,
+    "globals": 229,
+    "deadGlobals": 199,
     "families": 62,
     "described": 84
   },

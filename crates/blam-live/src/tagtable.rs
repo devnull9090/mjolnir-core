@@ -104,6 +104,24 @@ pub struct Profile {
     pub string_id_builtin_count: usize,
 }
 
+/// Steam `2026.12.15.1174353.4-Rel-i343-Meteorite-2611-CU5`, tag module
+/// `5A4F430A…1DD2` (`14,463,760` bytes, PE timestamp `0x6b21bb78`).
+pub const CU5_HOTFIX: Profile = Profile {
+    label: "Steam CU5 2026.12.15.1174353.4",
+    dll_sha256: "5A4F430A1514BD7A31EEC8CBEDC7C7C04CB0C87D30660A4342CFA603B5301DD2",
+    tag_table_pointer: 0x017C_1250,
+    segment_table: 0x02BB_F400,
+    string_id_storage: 0x012F_3230,
+    string_id_used: 0x012F_3238,
+    string_id_strings: 0x012F_3240,
+    string_id_count: 0x012F_3248,
+    string_id_map: 0x012F_3260,
+    string_id_builtin: 0x0082_E520,
+    string_id_buckets: 0x0009_6000,
+    string_id_max_entries: 0x0004_B000,
+    string_id_builtin_count: 2_663,
+};
+
 /// Steam `2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5`, tag module
 /// `31DC9017…8B2C` (`14,463,760` bytes, PE timestamp `0x6b0f0a65`).
 pub const CU5: Profile = Profile {
@@ -141,7 +159,7 @@ pub const CU4: Profile = Profile {
 };
 
 /// Every build this crate knows, newest first.
-pub const PROFILES: &[Profile] = &[CU5, CU4];
+pub const PROFILES: &[Profile] = &[CU5_HOTFIX, CU5, CU4];
 
 /// One anchor into the tag module's code: an instruction shape that refers
 /// to a global through a RIP-relative displacement, with the displacement
@@ -252,8 +270,23 @@ pub fn derive_profile(image: &[u8], dll_sha256: &str) -> Result<&'static Profile
         }
         _ => CU5.string_id_builtin_count,
     };
+    // The tag globals live in virtual data, including zero-filled space that
+    // takes no room in the on-disk DLL. Validate the entire accessed range.
+    for (rva, bytes) in [
+        (rvas[0], 8),
+        (rvas[1], 16 * 8),
+        (storage, REGISTRY_MAP + 8),
+        (rvas[3], string_id_builtin_count as u64 * 16),
+    ] {
+        if !crate::objects::mapped_range(image, rva, bytes)? {
+            return Err(Error::Layout {
+                what: "tag module signatures",
+                detail: "a derived range lies outside the mapped sections".into(),
+            });
+        }
+    }
     let profile = Profile {
-        label: Box::leak(format!("signature-derived {}", &dll_sha256[..8]).into_boxed_str()),
+        label: Box::leak(format!("signature-derived {:.8}", dll_sha256).into_boxed_str()),
         dll_sha256: Box::leak(dll_sha256.to_string().into_boxed_str()),
         tag_table_pointer: rvas[0],
         segment_table: rvas[1],
@@ -267,12 +300,6 @@ pub fn derive_profile(image: &[u8], dll_sha256: &str) -> Result<&'static Profile
         string_id_max_entries,
         string_id_builtin_count,
     };
-    if profile.rvas().iter().any(|rva| *rva >= image.len() as u64 + 0x10000) {
-        return Err(Error::Layout {
-            what: "tag module signatures",
-            detail: "a derived RVA lies past the image".into(),
-        });
-    }
     Ok(Box::leak(Box::new(profile)))
 }
 
@@ -865,7 +892,6 @@ mod tests {
         let path = std::path::Path::new(&paks)
             .parent()?
             .parent()?
-            .parent()?
             .join("Binaries")
             .join("Win64")
             .join(TAG_DLL);
@@ -892,6 +918,26 @@ mod tests {
             eprintln!("module {sha} is not a measured profile; derived {derived:#x?}");
             assert!(derived.rvas().iter().all(|r| *r > 0));
         }
+    }
+
+    #[test]
+    fn mapped_ranges_use_virtual_section_size_and_stay_inside_the_image() {
+        let mut pe = vec![0u8; 0x200];
+        pe[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        pe[0x86..0x88].copy_from_slice(&1u16.to_le_bytes());
+        pe[0x94..0x96].copy_from_slice(&0x70u16.to_le_bytes());
+        let optional = 0x80 + 24;
+        pe[optional + 56..optional + 60].copy_from_slice(&0x40000u32.to_le_bytes());
+        let section = optional + 0x70;
+        pe[section + 8..section + 12].copy_from_slice(&0x30000u32.to_le_bytes());
+        pe[section + 12..section + 16].copy_from_slice(&0x20000u32.to_le_bytes());
+        use crate::objects::mapped_range;
+        assert!(mapped_range(&pe, 0x3fff8, 8).unwrap());
+        assert!(!mapped_range(&pe, 0x3fff9, 8).unwrap());
+        assert!(!mapped_range(&pe, 0x10000, 8).unwrap());
+        assert!(!mapped_range(&pe, u64::MAX, 8).unwrap());
+        assert!(mapped_range(&pe[..section + 2], 0x20000, 8).is_err());
     }
 
     #[test]
@@ -1178,6 +1224,10 @@ mod tests {
         }
         let mut seen = std::collections::HashSet::new();
         assert!(PROFILES.iter().all(|p| seen.insert(p.dll_sha256)));
+        assert_eq!(
+            profile_for(&CU5_HOTFIX.dll_sha256.to_ascii_lowercase()).map(|p| p.label),
+            Some(CU5_HOTFIX.label)
+        );
         assert_eq!(
             profile_for(&CU5.dll_sha256.to_ascii_lowercase()).map(|p| p.label),
             Some(CU5.label)

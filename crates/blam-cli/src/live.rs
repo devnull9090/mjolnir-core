@@ -1412,17 +1412,20 @@ const ENGINE_CU5: EngineOffsets = EngineOffsets {
 };
 
 fn engine_offsets(profile: &tagtable::Profile) -> Result<&'static EngineOffsets> {
-    if profile.dll_sha256.eq_ignore_ascii_case(tagtable::CU5.dll_sha256)
-        || profile.label.contains("CU5")
+    // Hotfixes can retain the CU label even when engine code moves.
+    if profile
+        .dll_sha256
+        .eq_ignore_ascii_case(tagtable::CU5.dll_sha256)
     {
         Ok(&ENGINE_CU5)
-    } else if profile.dll_sha256.eq_ignore_ascii_case(tagtable::CU4.dll_sha256)
-        || profile.label.contains("CU4")
+    } else if profile
+        .dll_sha256
+        .eq_ignore_ascii_case(tagtable::CU4.dll_sha256)
     {
         Ok(&ENGINE_CU4)
     } else {
         anyhow::bail!(
-            "engine offsets are only verified for CU4 and CU5; this tag module is {}",
+            "no verified engine diagnostic offsets for {}",
             profile.label
         );
     }
@@ -1828,9 +1831,10 @@ mod tests {
         assert_eq!(cu5.map_variant_reset[0].shipped, &[0x74, 0x36]);
         assert_eq!(cu5.map_variant_reset[0].skipped, &[0xeb, 0x36]);
 
-        let mut unknown = tagtable::CU5;
-        unknown.label = "unknown build";
-        unknown.dll_sha256 = "0000";
-        assert!(engine_offsets(&unknown).is_err());
+        assert!(engine_offsets(&tagtable::CU5_HOTFIX).is_err());
+        for mut unknown in [tagtable::CU4, tagtable::CU5] {
+            unknown.dll_sha256 = "0000";
+            assert!(engine_offsets(&unknown).is_err());
+        }
     }
 }
