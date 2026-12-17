@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS_DIR))
@@ -13,6 +14,67 @@ import game_snapshot  # noqa: E402
 
 
 class SnapshotAndLockTests(unittest.TestCase):
+    def test_failed_ingest_cleans_up_only_its_own_partial_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            source = store / "example.ucas"
+            source.write_bytes(b"complete")
+            digest = build_lock.sha256(source)
+            dest = game_snapshot.object_path(store, digest)
+            dest.parent.mkdir(parents=True)
+            other = dest.with_suffix(".tmp")
+            other.write_bytes(b"other ingest")
+
+            def fail_copy(src, target):
+                self.assertEqual(src, source)
+                Path(target).write_bytes(b"partial")
+                raise OSError("interrupted")
+
+            with mock.patch.object(game_snapshot.shutil, "copyfile", side_effect=fail_copy):
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    game_snapshot.ingest(store, source, digest)
+            self.assertEqual(list(dest.parent.iterdir()), [other])
+            self.assertEqual(other.read_bytes(), b"other ingest")
+            self.assertTrue(game_snapshot.ingest(store, source, digest))
+            self.assertEqual(dest.read_bytes(), source.read_bytes())
+            self.assertFalse(game_snapshot.ingest(store, source, digest))
+
+    def test_ingest_checks_free_space_before_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            source = store / "large.ucas"
+            source.write_bytes(b"more than two bytes")
+            digest = build_lock.sha256(source)
+            with mock.patch.object(game_snapshot.shutil, "disk_usage", return_value=mock.Mock(free=2)):
+                with self.assertRaisesRegex(OSError, "Not enough free space"):
+                    game_snapshot.ingest(store, source, digest)
+            self.assertEqual(list(game_snapshot.object_path(store, digest).parent.iterdir()), [])
+
+    def test_launcher_intro_rename_is_not_a_patch_or_a_second_movie(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "game"
+            movie = root / build_lock.INTRO_MOVIE
+            movie.parent.mkdir(parents=True)
+            alias, legacy = [root / name for name in build_lock.INTRO_ALIASES]
+            alias.write_bytes(b"shipped")
+            legacy.write_bytes(b"older")
+            store = Path(tmp) / "store"
+            lock = Path(tmp) / "lock.json"
+            subprocess.run(
+                [sys.executable, str(TOOLS_DIR / "game_snapshot.py"), "--store", str(store),
+                 "snapshot", str(root), "--version", "test", "--lock-out", str(lock)],
+                check=True,
+            )
+            self.assertEqual(json.loads(lock.read_text())["files"], [
+                {"path": build_lock.INTRO_MOVIE, "sha256": build_lock.sha256(alias), "size": 7},
+            ])
+            self.assertEqual(build_lock.verify(root, lock), 0)
+            movie.write_bytes(b"shipped")
+            alias.write_bytes(b"outdated")
+            self.assertEqual(build_lock.verify(root, lock), 0)
+            movie.write_bytes(b"updated")
+            self.assertEqual(build_lock.verify(root, lock), 1)
+
     def test_version_re_matches_cu_and_firefight_formats(self):
         samples = [
             ("5.5.4-2026.08.11.1121610.2-Rel-i343-Meteorite-2607-CU4", "2026.08.11.1121610.2-Rel-i343-Meteorite-2607-CU4", "5.5.4"),

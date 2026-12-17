@@ -239,12 +239,59 @@ static const theater_sim_profile_t THEATER_PROFILES[] = {
         0x0004c020u,
         0x0021c8a0u,
         0x0021cf3du,
-        0x0083b458u,
-        0x0083b460u,
-        0x002d97e0u,
-        0x0021c840u,
+        /* CU5 shares this allocator with simulation data created before the
+           mod loads. Leave its vtable alone. Only redirect the film buffer's
+           matching allocation and free calls above. */
+        0u, 0u, 0u, 0u,
         { 0xE8, 0xCB, 0xF6, 0xE2, 0xFF },
         { 0xE8, 0xDE, 0xF0, 0xE2, 0xFF },
+        0x1d6u,
+        0x1d7u,
+        0x18cu,
+        0x1a0u,
+        0x1708u,
+        1u,
+    },
+    {
+        "CU5 Steam 27436018",
+        0x6b21bb78u,
+        0x0000e3a0u,
+        0x00272ff0u,
+        0x00895a10u,
+        0x0039f060u,
+        0x00839b38u,
+        0x004cd8c0u,
+        0x00839b40u,
+        0x004d01a0u,
+        0x0134e678u,
+        0x0134e888u,
+        0x0134ebbcu,
+        0x0136e524u,
+        0x0136e528u,
+        0x0136e52au,
+        0x0136e540u,
+        0x0136e578u,
+        0x0136e5c0u,
+        0x02bd1698u,
+        0x0000fa70u,
+        0u, /* CU5 quit mode sets exit flag unconditionally */
+        0x0020cfb0u,
+        0x004f6100u,
+        0x0021d630u,
+        0x0021d990u,
+        0x0021dce0u,
+        0x0021dd60u,
+        0x013119ecu,
+        0x02b9ef58u,
+        0x0004be30u,
+        0x0004bee0u,
+        0x0021c580u,
+        0x0021cc1du,
+        /* The hotfix also shares the simulation allocator. Keep its table
+           intact so teardown can free objects created before recording. */
+        0u, 0u, 0u, 0u,
+        { 0xE8, 0xAB, 0xF8, 0xE2, 0xFF },
+        { 0xE8, 0xBE, 0xF2, 0xE2, 0xFF },
         0x1d6u,
         0x1d7u,
         0x18cu,
@@ -858,9 +905,10 @@ static uint8_t *alloc_near_sim(void) {
     return NULL;
 }
 
-static void install_pool1_redirect(void) {
-    if (InterlockedCompareExchange(&g_pool_patch_ok, 0, 0) || !g_sim_base || !g_sim) return;
-
+static int install_film_allocator(void) {
+    /* CU5 shutdown releases existing pool-0 blocks through this table.
+       Replacing the free slot sends them to pool 1 and aborts teardown. */
+    if (!g_sim->film_alloc_vt_alloc) return 1;
     install_rdata_slot_hook(
         g_sim->film_alloc_vt_alloc,
         g_sim->film_alloc_orig_alloc,
@@ -878,10 +926,12 @@ static void install_pool1_redirect(void) {
         &g_film_free_hooked
     );
 
-    if (!InterlockedCompareExchange(&g_film_alloc_hooked, 0, 0) ||
-        !InterlockedCompareExchange(&g_film_free_hooked, 0, 0)) {
-        return;
-    }
+    return InterlockedCompareExchange(&g_film_alloc_hooked, 0, 0) &&
+           InterlockedCompareExchange(&g_film_free_hooked, 0, 0);
+}
+
+static void install_pool1_redirect(void) {
+    if (InterlockedCompareExchange(&g_pool_patch_ok, 0, 0) || !g_sim_base || !g_sim) return;
 
     uint8_t *site_alloc = (uint8_t *)blam_cu4_ptr(g_sim_base, g_sim->film_buf_alloc_call);
     uint8_t *site_free  = (uint8_t *)blam_cu4_ptr(g_sim_base, g_sim->film_buf_free_call);
@@ -889,6 +939,7 @@ static void install_pool1_redirect(void) {
         memcmp(site_free, g_sim->expect_free_call, 5) != 0) {
         return;
     }
+    if (!install_film_allocator()) return;
 
     uint8_t *relay = alloc_near_sim();
     if (!relay) return;
@@ -977,9 +1028,9 @@ static void remove_recorder_hooks(void) {
 }
 
 static int resolve_sim(void) {
-    if (g_sim_base) return 1;
     HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (!sim) return 0;
+    if (g_sim_base) return g_sim_base == (uintptr_t)sim;
     uint32_t ts = read_pe_timestamp(sim);
     const theater_sim_profile_t *prof = find_theater_profile(ts);
     if (!prof) {
@@ -1321,7 +1372,7 @@ static void list_films_to_json(void) {
     free(items);
 }
 
-static void publish_status(void) {
+static void publish_live_status(void) {
     MjolnirTheaterControlState st;
     float speed = 1.0f;
     read_status_snapshot(&st, &speed);
@@ -1464,6 +1515,16 @@ static void publish_status(void) {
         }
     }
     free(buf);
+}
+
+/* UE4SS's 500 ms async poll can outlive the game simulation. A cached
+   base address is not a module reference. Take a short-lived reference
+   across the snapshot, including the film header and world fields. */
+static void publish_status(void) {
+    HMODULE sim = NULL;
+    if (!GetModuleHandleExA(0, "HaloSimulation_tag_release.dll", &sim)) return;
+    if (!g_sim_base || g_sim_base == (uintptr_t)sim) publish_live_status();
+    FreeLibrary(sim);
 }
 
 /* Launcher key lookup matching native/lobby/mjolnir_lobby.c so Lua stays credential-free. */

@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -76,6 +77,30 @@ def check_pak_names(paks_dir: Path) -> list[str]:
     return warnings
 
 
+def manifest_source(store: Path, previous: Path, digest: str) -> Path | None:
+    """Resolve the measured source binary for the manifest, even after a hotfix."""
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+        return None
+    digest = digest.upper()
+    for source in (previous, store / "objects" / digest[:2] / digest):
+        if source.is_file():
+            hasher = hashlib.sha256()
+            with source.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    hasher.update(block)
+            if hasher.hexdigest().upper() == digest:
+                return source
+    return None
+
+
+def field_coverage_warning(changed: list[dict]) -> str | None:
+    limited = sum(bool(row.get("truncated")) for row in changed)
+    if limited:
+        return (f"- Field comparisons reached their limit for {limited} of {len(changed)} changed tags. "
+                "Verify individual fields before inferring gameplay changes.")
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--install", type=Path, default=DEFAULT_INSTALL)
@@ -85,6 +110,7 @@ def main() -> int:
     ap.add_argument("--stage", type=Path, default=DEFAULT_STAGE)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--mjolnir", type=Path, default=REPO_ROOT / "target/release/mjolnir.exe")
+    ap.add_argument("--manifest", type=Path, default=REPO_ROOT / "config/cu4_rva_manifest.json")
     ap.add_argument("--skip-snapshot", action="store_true")
     ap.add_argument("--skip-tagdiff", action="store_true")
     ap.add_argument("--skip-validate", action="store_true")
@@ -144,25 +170,16 @@ def main() -> int:
         )
 
     if old_version:
-        run_step(
-            steps,
-            "materialize_prev",
-            [
-                py,
-                "tools/game_snapshot.py",
-                "--store",
-                str(args.store),
-                "materialize",
-                old_version,
-                str(args.stage),
-                "--only",
-                "Meteorite/Content/Paks",
-                "--only",
-                "Meteorite/Binaries/Win64",
-                "--clean",
-            ],
-            logs / "03_materialize_prev.log",
-        )
+        # materialize accepts one --only. A repeated option silently discarded
+        # Paks, skipping both asset reports or comparing an earlier checkout.
+        for label, folder in (("paks", "Meteorite/Content/Paks"), ("binaries", "Meteorite/Binaries/Win64")):
+            run_step(
+                steps,
+                f"materialize_prev_{label}",
+                [py, "tools/game_snapshot.py", "--store", str(args.store), "materialize",
+                 old_version, str(args.stage), "--only", folder, "--clean"],
+                logs / f"03_materialize_prev_{label}.log",
+            )
 
     paks_old = args.stage / "Meteorite/Content/Paks"
     exe_old = args.stage / "Meteorite/Binaries/Win64/HaloCampaignEvolved.exe"
@@ -312,18 +329,23 @@ def main() -> int:
             logs / "11_pe_diff_exe.log",
         )
     if exe_old.is_file() and sim_old.is_file() and exe_new.is_file() and sim_new.is_file():
+        pins = json.loads(args.manifest.read_text(encoding="utf-8"))["pins"]
+        src_exe = manifest_source(args.store, exe_old, pins["exe"]["sha256"])
+        src_sim = manifest_source(args.store, sim_old, pins["sim"]["sha256"])
+        if src_exe and src_sim:
+            base_args = ["--manifest", str(args.manifest), "--old-exe", str(src_exe), "--old-sim", str(src_sim)]
+        else:
+            print("[WARN] Missing the manifest's exact source build. Running pattern checks only.")
+            base_args = ["--patterns-only"]
         run_step(
             steps,
             "port_all",
             [
                 py,
                 "tools/pe/port_all.py",
-                "--old-exe",
-                str(exe_old),
+                *base_args,
                 "--new-exe",
                 str(exe_new),
-                "--old-sim",
-                str(sim_old),
                 "--new-sim",
                 str(sim_new),
                 "--json",
@@ -365,6 +387,8 @@ def main() -> int:
 
     if pall := load_json_opt(out / "port_all.json"):
         ps = pall["pattern_summary"]
+        if not pall.get("old_exe") or not pall.get("old_sim"):
+            digest_lines.append("- **WARNING:** Pattern checks only. The manifest's source binaries were unavailable.")
         digest_lines.append(
             f"- Patterns: {ps['ok']}/{ps['active_total']} unique (+{ps['expected_patched_only']} patched-only), {ps['boundary_failures']} stolen-byte issues."
         )
@@ -378,6 +402,9 @@ def main() -> int:
         digest_lines.append(
             f"- Tags: +{len(tdiff['added'])} added, -{len(tdiff['removed'])} removed, {len(tdiff['changed'])} changed ({tdiff.get('substantive_changed', 0)} substantive, {tdiff.get('cook_noise_changed', 0)} cook noise)."
         )
+
+        if warning := field_coverage_warning(tdiff["changed"]):
+            digest_lines.append(warning)
 
     if udiff := load_json_opt(out / "uediff.json"):
         io = udiff["iostore"]
