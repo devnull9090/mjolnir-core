@@ -84,7 +84,7 @@ typedef struct {
     uint32_t rva_sandbox_vtable;
     uint32_t rva_sandbox_var_vtbl;
     uint32_t rva_active_sandbox;
-    uint32_t slot_index;
+    uint32_t rva_slot_index;
     uint32_t slot_tick;
     uint32_t rva_slot_tick;
     uint32_t rva_send_request;
@@ -177,7 +177,7 @@ static const sim_profile_t SIM_PROFILES[] = {
     {
         "CU5 Steam 27436018",
         0x6b21bb78u,
-        0x869a10u,  0x83b478u,  0x2bc6590u, 0x6ab0u, 117u, 0x329aa0u,
+        0x869a10u,  0x83b478u,  0x2bc6590u, 0x6910u, 117u, 0x329aa0u,
         0x41bd10u,  0x324ca0u,  0x32c920u,  0x17c1250u, 0x32adb0u, 0x1093fd0u, 0x2bbf400u,
         0x34c740u,  0x34e0d0u,  0x34e930u,  0x34cef0u,  0x34dd20u, 0x350840u,  0x3507d0u,
         0x34f420u,  0x32d5b0u,  0x4d6aa0u,  0x29c1b3u,  0x350110u, 0x350580u,  0x34df30u,
@@ -3294,7 +3294,7 @@ static int install_locked(void) {
         return 0;
     }
     void **vtable = (void **)(base + sim_prof->rva_sandbox_vtable);
-    if (vtable[0] != (void *)(base + sim_prof->slot_index)) {
+    if (vtable[0] != (void *)(base + sim_prof->rva_slot_index)) {
         set_status("error: the sandbox engine's vtable is not at +0x%x", sim_prof->rva_sandbox_vtable);
         return 0;
     }
