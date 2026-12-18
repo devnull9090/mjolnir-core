@@ -1,13 +1,13 @@
 """blam-players.py: the running game's Blam players, read from outside the game.
 
 The simulation keeps its players array per thread (TLS slot of
-HaloSimulation_tag_release.dll, +0x30; 0x4b0 bytes a player; the game globals
-at +0x60). This walks every thread of HaloCampaignEvolved, finds the one with
-a running game, and prints each player: salt, flags (+4: bit 0 active, bit 3
-waiting for its first spawn, 0x8000 joined in progress), machine (+0x1a) and
-unit (+0x28, -1 = no biped) and
-team (the options entry's +0xa8). tools/remote/jip-test.mjs reads it to tell a
-joiner that spawned from one that did not. Read-only.
+HaloSimulation_tag_release.dll, +0x30; 0x4b0 bytes a player, 0x500 on CU5; the
+game globals at +0x60). This walks every thread of HaloCampaignEvolved, finds
+the one with a running game, and prints each player: salt, flags (+4: bit 0
+active, bit 3 waiting for its first spawn, 0x8000 joined in progress), machine
+(+0x1a) and unit (+0x28, -1 = no biped) and team (the options entry's team).
+tools/remote/jip-test.mjs reads it to tell a joiner that spawned from one that
+did not. Read-only.
 
 Each player also gets its local user (TLS+0x118, +0x34 + 4p: 0-3 for a player
 this machine controls, -1 for another machine's) and, when its unit is a live
@@ -106,8 +106,16 @@ def main():
             "velocity": [round(v, 4) for v in struct.unpack_from("<3f", body, 0x68)],
         }
 
-    tls_dir = pefile.PE(sim_path, fast_load=True).OPTIONAL_HEADER.DATA_DIRECTORY[9]
+    sim_pe = pefile.PE(sim_path, fast_load=True)
+    tls_dir = sim_pe.OPTIONAL_HEADER.DATA_DIRECTORY[9]
     tls_index = struct.unpack("<I", read(q(sim + tls_dir.VirtualAddress + 0x10), 4))[0]
+    # CU5 widened the player record (0x4b0 -> 0x500) and moved what follows it
+    # in the record and in the options table (native/lobby's is_cu5_sim).
+    cu5 = sim_pe.FILE_HEADER.TimeDateStamp in (0x6b0f0a65, 0x6b21bb78)
+    stride = 0x500 if cu5 else 0x4b0
+    team_index_off = 0x4f4 if cu5 else 0x4a4
+    options_off, options_stride, options_team = (0x2d0, 0xc8, 0xc0) if cu5 else (0x2e0, 0xb0, 0xa8)
+    machines_off = 0x25c if cu5 else 0x26c
 
     result = {"players": []}
     snapshot = k.CreateToolhelp32Snapshot(4, 0)
@@ -130,16 +138,15 @@ def main():
                     data = q(players + 0x50)
                     capacity = struct.unpack("<i", read(players + 0x2c, 4))[0]
                     for i in range(min(capacity, 16)):
-                        e = read(data + i * 0x4b0, 0x30)
-                        tail = read(data + i * 0x4b0 + 0xa8, 8) or bytes(8)
-                        team_index = read(data + i * 0x4b0 + 0x4a4, 4)
+                        e = read(data + i * stride, 0x30)
+                        tail = read(data + i * stride + 0xa8, 8) or bytes(8)
+                        team_index = read(data + i * stride + team_index_off, 4)
                         salt = struct.unpack_from("<H", e, 0)[0]
                         if salt:
                             unit = struct.unpack_from("<i", e, 0x28)[0]
                             user = read(users + 0x34 + i * 4, 4) if users else None
-                            # The game's options entry for this slot (0xb0 apart from
-                            # game globals +0x2e0) holds the team at +0xa8.
-                            team = read(g + 0x2e0 + i * 0xb0 + 0xa8, 1)
+                            # The game's options entry for this slot holds the team.
+                            team = read(g + options_off + i * options_stride + options_team, 1)
                             result["players"].append({
                                 "index": i, "salt": salt, "flags": struct.unpack_from("<I", e, 4)[0],
                                 "machine": struct.unpack_from("<h", e, 0x1a)[0],
@@ -152,7 +159,7 @@ def main():
                                 "requested": struct.unpack_from("<b", tail, 5)[0],
                                 "on": struct.unpack("<i", team_index)[0] if team_index else None,
                             })
-                    result["machines"] = struct.unpack("<I", read(g + 0x26c, 4))[0]
+                    result["machines"] = struct.unpack("<I", read(g + machines_off, 4))[0]
             if thread:
                 k.CloseHandle(thread)
         more = k.Thread32Next(snapshot, ctypes.byref(entry))

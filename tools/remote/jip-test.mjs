@@ -204,21 +204,35 @@ async function main() {
   if (joined.result.startsWith("error")) throw new Error(joined.result);
 
   const injected = await waitFor("PC 1 to put the joiner in its game", () => {
-    const line = pc1.log().slice(pc1LogStart).split("\n").find((l) => /inject: player \d+ .* created/.test(l));
+    // CU4 injects the player from the lobby; CU5's simulation adds the peer itself.
+    const line = pc1.log().slice(pc1LogStart).split("\n").find((l) =>
+      /inject: player \d+ .* created|inject: machines .*players .*\b1@1\b/.test(l)
+    );
     return line ?? null;
   }, 90000, 1000);
   say(`PC 1: ${injected.trim()}`);
-  const faded = await waitFor("PC 2 to fade in", async () => {
+  const faded = await waitFor("PC 2 to reach the match", async () => {
     const log = (await pc2Side.log()).slice(pc2LogStart);
-    return log.split("\n").find((l) => l.includes("the host has put this machine in its game")) ?? null;
+    const line = log.split("\n").find((l) => l.includes("the host has put this machine in its game"));
+    if (line) return line;
+    const beat = JSON.parse(await pc2.status()).bridge;
+    return beat?.world?.includes(`/${MAP}/`) && /MeteoritePawn/.test(beat.pawn ?? "") ? `in ${beat.world}` : null;
   }, 120000, 2000);
   say(`PC 2: ${faded.trim()}`);
 
+  // CU5's native join does not set the "joined in progress" flag the CU4
+  // injection did: the joiner is the player on another machine with a unit.
+  const readPlayers = () => JSON.parse(execFileSync("python", [path.join(HERE, "blam-players.py"), "--json"], { encoding: "utf8" }));
   const spawned = await waitFor("PC 1 to give the joiner a biped", () => {
-    const out = JSON.parse(execFileSync("python", [path.join(HERE, "blam-players.py"), "--json"], { encoding: "utf8" }));
-    const joinerPlayer = (out.players ?? []).find((p) => p.machine > 0 && p.flags & 0x8000);
-    return joinerPlayer && joinerPlayer.unit !== -1 ? joinerPlayer : null;
-  }, 60000, 2000);
+    const out = readPlayers();
+    return (out.players ?? []).find((p) => p.machine > 0 && p.unit !== -1) ?? null;
+  }, 60000, 2000).catch((e) => {
+    let seen = "unreadable";
+    try {
+      seen = JSON.stringify(readPlayers().players ?? []);
+    } catch {}
+    throw new Error(`${e.message}; the players: ${seen}`);
+  });
   say(`PC 1: joiner player ${spawned.index} has a biped (flags ${spawned.flags.toString(16)})`);
   // What the joiner sees, a few seconds on (a fade flashed it once).
   for (const wait of [2000, 4000]) {
@@ -229,6 +243,14 @@ async function main() {
   const beat = JSON.parse(await pc2.status()).bridge ?? {};
   say(`PC 2: ${beat.world}, ${beat.pawn}`);
   say("PASS: the joiner is in the match");
+  // The anti-cheat check fires ~2-4 s after joining: both must stay past its 10 s window.
+  await sleep(12000);
+  const stay = JSON.parse(await pc2.status()).bridge ?? {};
+  const hostStay = bridgeStatus();
+  if (!stay.world?.includes(`/${MAP}/`) || !hostStay?.world?.includes(`/${MAP}/`)) {
+    throw new Error(`the join did not hold: PC 1 ${hostStay?.world}, PC 2 ${stay.world}`);
+  }
+  say("PASS: both stay in the match past the anti-cheat window");
   if (LEAVE) await leave();
   if (args.includes("--host")) await hostActions(host.name, joiner.name);
 }
@@ -252,12 +274,25 @@ async function leave() {
   fs.writeFileSync(pc1File("watch_write.txt"), `${flag("watch", "1ebcc")} 1\n`);
   const dll = pc1File("mjolnir_lobby.dll").split(path.sep).join("/");
   await bridgeCall("lua", `local fn = package.loadlib([[${dll}]], "mjolnir_sim_watch_write") print(fn and pcall(fn))`);
+  const pc2LogStart = (await pc2Side.log()).length;
   say("PC 2: leaving the game (LeaveGame)");
   try {
     await pc2.lua('local s = FindFirstOf("BlamGameFlowSubsystem") if not (s and s:IsValid()) then s = FindFirstOf("BlamCampaignFlowGameSubsystem") end s:LeaveGame()');
   } catch {
     // The bridge does not answer while the game leaves.
   }
+  const inFrontend = await waitFor("PC 2 to reach the frontend", async () => {
+    try {
+      const beat = JSON.parse(await pc2.status()).bridge;
+      return beat?.world?.includes("Frontend") || null;
+    } catch {
+      return null;
+    }
+  }, 60000, 2000).catch(() => null);
+  if (!inFrontend) throw new Error("PC 2 did not leave the match");
+  const leftAt = (await pc2Side.log()).slice(pc2LogStart).split("\n").findLast((l) => l.includes("session: LeaveSession asked"));
+  if (!leftAt) throw new Error("PC 2's LeaveGame did not call LeaveSession");
+  say(`PC 2: ${leftAt.trim()}`);
   const newLines = () => fs.readFileSync(ue4ssLog, "utf8").slice(ue4ssStart).split("\n");
   await waitFor("PC 1 to see the joiner leave", () => newLines().some((l) => l.includes("incident player_quit")) || null, 60000, 250)
     .catch(() => say("PC 1 never logged player_quit"));
