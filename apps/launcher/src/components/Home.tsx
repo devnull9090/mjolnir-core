@@ -340,7 +340,7 @@ export default function Home({
                     ? "Easy Anti-Cheat Safety"
                     : eacStatus.set_aside_active
                       ? "Safe for Online Play — Mods Set Aside"
-                      : "Easy Anti-Cheat Active — Safe for Online Play"}
+                      : "Ready for protected play through the store"}
                 </h3>
                 {!eacStatus.safe_for_online ? (
                   <Badge tone="amber">Mods in game folder</Badge>
@@ -361,8 +361,8 @@ export default function Home({
                     {eacStatus.active_ue4ss_files.length} UE4SS/DLL item
                     {eacStatus.active_ue4ss_files.length === 1 ? "" : "s"}
                   </span>{" "}
-                  ({formatSize(eacStatus.active_bytes)}) are still inside the install folder. Move them
-                  safely outside the game folder before launching Steam or Game Pass online.
+                  ({formatSize(eacStatus.active_bytes)}) are in the game folder. Set them aside before
+                  starting a protected game through Steam or Game Pass.
                 </p>
               ) : eacStatus.set_aside_active ? (
                 <p className="text-xs text-text-secondary leading-relaxed">
@@ -374,12 +374,17 @@ export default function Home({
                       (<span className="font-mono text-[11px]">{eacStatus.set_aside_dir}</span>)
                     </>
                   ) : null}
-                  . Restore them anytime when returning to offline modded play.
+                  . Restore them to play with MJOLNIR again.
                 </p>
               ) : (
                 <p className="text-xs text-text-secondary leading-relaxed">
                   No mod paks or UE4SS DLLs detected in the install folder. Ready for Steam or Game Pass
                   online play.
+                </p>
+              )}
+              {eacStatus.direct_launch && (
+                <p className="text-xs text-text-primary leading-relaxed">
+                  Launch starts the game EXE with <code>-noeac</code>. Protected multiplayer is unavailable in this mode.
                 </p>
               )}
             </div>

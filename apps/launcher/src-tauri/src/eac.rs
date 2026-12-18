@@ -34,6 +34,14 @@ pub struct EacStatus {
     pub safe_for_online: bool,
 }
 
+impl EacStatus {
+    /// A partial restore can leave a backup in the ledger even after the
+    /// player has returned to modded play.
+    pub fn mods_set_aside(&self) -> bool {
+        self.set_aside_active && self.safe_for_online
+    }
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EacSetAsideResult {
     pub moved: usize,
@@ -203,7 +211,10 @@ fn scan_mod_paks(install_root: &Path) -> (Vec<String>, u64) {
 }
 
 fn detect_eac_status_unlocked(install_root: &Path) -> EacStatus {
-    let eac_present = install_root.join("start_protected_game.exe").exists()
+    // Fall back to CU5's shipped Firefight chunk during a partial install
+    // or repair. Missing bootstrapper files must not disable the guard.
+    let eac_present = crate::hub::is_cu5_or_newer(&install_root.join(PAKS_REL))
+        || install_root.join("start_protected_game.exe").exists()
         || install_root
             .join("EasyAntiCheat")
             .join("Settings.json")
@@ -442,10 +453,9 @@ pub fn restore_all_from_online(install_root: &Path) -> Result<EacRestoreResult, 
 }
 
 /// Enforce EAC launch safety before starting the game through Steam or Game Pass.
-pub fn check_launch_safety(install_root: &Path, launch_method: &str) -> Result<EacStatus, String> {
-    let status = detect_eac_status(install_root);
+pub fn check_launch_safety(status: &EacStatus, launch_method: &str) -> Result<(), String> {
     if launch_method == "exe" {
-        return Ok(status);
+        return Ok(());
     }
     if status.eac_present && !status.safe_for_online {
         let store = if launch_method == "gamepass" {
@@ -461,7 +471,7 @@ pub fn check_launch_safety(install_root: &Path, launch_method: &str) -> Result<E
             status.active_ue4ss_files.len(),
         ));
     }
-    Ok(status)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -593,11 +603,12 @@ mod tests {
         fs::write(paks.join("pakchunk900-MJOLNIRHUB-map-0_1000_P.ucas"), b"mapdata").unwrap();
         fs::write(paks.join("~mods/Custom.pak"), b"custom").unwrap();
 
-        let pre = check_launch_safety(&root, "steam");
+        let current = detect_eac_status(&root);
+        let pre = check_launch_safety(&current, "steam");
         assert!(pre.is_err());
-        let pre_gp = check_launch_safety(&root, "gamepass");
+        let pre_gp = check_launch_safety(&current, "gamepass");
         assert!(pre_gp.is_err());
-        assert!(check_launch_safety(&root, "exe").is_ok());
+        assert!(check_launch_safety(&current, "exe").is_ok());
 
         let moved = set_aside_all_for_online(&root).unwrap();
         assert_eq!(moved.moved, 4);
@@ -622,14 +633,17 @@ mod tests {
         assert_eq!(after_aside.set_aside_count, 4);
         assert!(after_aside.active_ue4ss_files.is_empty());
         assert!(after_aside.active_mod_paks.is_empty());
-        assert!(check_launch_safety(&root, "steam").is_ok());
-        assert!(check_launch_safety(&root, "gamepass").is_ok());
+        assert!(check_launch_safety(&after_aside, "steam").is_ok());
+        assert!(check_launch_safety(&after_aside, "gamepass").is_ok());
+        let launch = || crate::LaunchContext::new(Default::default(), Some((root.clone(), "steam".into())));
+        assert!(!launch().direct() && !launch().prepare_mods());
 
         // Simulate user manually putting dwmapi.dll back before restore: must not clobber!
         fs::write(bin.join("dwmapi.dll"), b"hand-placed").unwrap();
         let restored = restore_all_from_online(&root).unwrap();
         assert_eq!(restored.restored, 3);
         assert_eq!(restored.kept.len(), 1);
+        assert!(launch().direct() && launch().prepare_mods());
         assert!(restored.failed.is_empty());
         assert_eq!(fs::read(bin.join("dwmapi.dll")).unwrap(), b"hand-placed");
         assert_eq!(fs::read(&restored.kept[0]).unwrap(), b"proxy");

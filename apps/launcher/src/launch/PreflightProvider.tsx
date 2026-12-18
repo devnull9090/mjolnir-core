@@ -181,13 +181,18 @@ export function PreflightProvider({
         return launch();
       }
       if (!live()) return;
-      const [eacStatus, settings] = await Promise.all([
-        invoke<EacStatus>("get_eac_status").catch((): EacStatus | null => null),
-        invoke<{ launch_method: string }>("get_settings").catch(() => ({ launch_method: "steam" })),
-      ]);
+      // Rust resolves the installed build, saved preference and set-aside
+      // state together. Don't restore mods if that check failed.
+      let eacStatus: EacStatus;
+      try {
+        eacStatus = await invoke<EacStatus>("get_eac_status");
+      } catch (e) {
+        if (live()) setPhase({ kind: "error", message: String(e) });
+        return;
+      }
       if (!live()) return;
-      if (eacStatus?.eac_present && settings.launch_method !== "exe") {
-        if (!eacStatus.safe_for_online) {
+      if (!eacStatus.prepare_mods) {
+        if (!eacStatus.direct_launch && !eacStatus.safe_for_online) {
           setPhase({ kind: "eac-blocked", status: eacStatus, busy: false, error: null });
           return;
         }
@@ -380,9 +385,8 @@ function Body({
             </ul>
           </div>
           <p className="text-xs text-text-secondary">
-            Move them safely outside the game folder before launching online (nothing is deleted;
-            you can restore them from Home anytime). For offline modded play, switch Launch Method
-            to Direct EXE in Settings.
+            Move these files outside the game folder for protected play. You can restore them from
+            Home. For modded play on Steam, choose Launch EXE directly in Settings.
           </p>
           {phase.error && <ErrorNote>{phase.error}</ErrorNote>}
           <div className="flex flex-wrap gap-2 pt-1">
@@ -457,7 +461,7 @@ function Body({
     case "launching":
       return (
         <p className="flex items-center gap-2 text-sm text-text-secondary">
-          <Spinner className="w-4 h-4" /> Starting the game…
+          <Spinner className="w-4 h-4" /> Starting the game… If Steam opens, finish signing in.
         </p>
       );
     case "error":
