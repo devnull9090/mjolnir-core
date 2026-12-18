@@ -45,6 +45,15 @@ offers to move aside until the game exits. The game's own out-of-date prompt
 asks the same check through `--check-updates` and opens `mjolnir://update` to
 update and restart ([docs/update_check.md](../../docs/update_check.md)).
 
+When MJOLNIR finds the **CU5** Steam build, it defaults to starting
+`HaloCampaignEvolved.exe` directly with `-noeac`, even if you previously
+selected Steam. It starts Steam if needed and waits for sign-in. If that
+times out, finish signing in to Steam and try again.
+
+For protected play, set aside mods on **Home** and choose Steam or Game Pass
+in **Settings**. Both routes check for mod files before launch. To return to
+modded play on Steam, use **Restore Mods** on Home and select direct EXE launch.
+
 ## How the hub side is put together
 
 | Layer | Where | What it does |

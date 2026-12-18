@@ -21,6 +21,7 @@ mod minidump;
 mod mod_settings;
 mod preflight;
 mod replays;
+mod steam;
 mod tools;
 mod transfer;
 mod unsupported;
@@ -64,7 +65,9 @@ pub struct GameInfo {
 /// Launcher settings that persist between sessions
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct LauncherSettings {
-    pub launch_method: String, // "steam" | "gamepass" | "exe"
+    // "steam" is the old default. "steam_protected" explicitly opts back
+    // into the store launcher on CU5, even when we know the EXE.
+    pub launch_method: String, // "steam" | "steam_protected" | "gamepass" | "exe"
     pub custom_exe_path: Option<String>,
     /// Where the game is, when the player says so rather than the probes.
     ///
@@ -321,8 +324,8 @@ fn resolve_install_root(input: &str) -> Option<PathBuf> {
     None
 }
 
-/// Guess the storefront from where the install sits. Only cosmetic — the
-/// launch route is a separate setting the player owns.
+/// Guess the storefront from where the install sits. A manual copy can
+/// still be identified by its Win64 or WinGDK binaries at launch.
 fn platform_for(path: &Path) -> String {
     let text = path.to_string_lossy().to_ascii_lowercase();
     if text.contains("steamapps") {
@@ -339,7 +342,7 @@ fn platform_for(path: &Path) -> String {
 
 /// The manual location and where it was configured, if there is one.
 fn manual_install() -> Option<(String, &'static str)> {
-    let saved = get_settings()
+    let saved = load_settings()
         .install_path
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty());
@@ -737,7 +740,7 @@ fn apply_intro(settings: &LauncherSettings) -> Result<(), String> {
 /// the game is started from Steam.
 #[tauri::command]
 fn set_skip_intro(skip: bool) -> Result<(), String> {
-    let mut settings = get_settings();
+    let mut settings = load_settings();
     settings.skip_intro = skip;
     save_settings(settings.clone())?;
     apply_intro(&settings)
@@ -954,8 +957,9 @@ pub(crate) fn set_mod_enabled(mods_dir: &Path, name: &str, enabled: bool) -> Res
     Ok(!found)
 }
 
-#[tauri::command]
-fn get_settings() -> LauncherSettings {
+/// Read only the saved preferences. Install discovery needs this path
+/// before it can resolve the launch method for the current build.
+fn load_settings() -> LauncherSettings {
     let path = settings_path();
     if let Ok(content) = fs::read_to_string(&path) {
         if let Ok(settings) = serde_json::from_str::<LauncherSettings>(&content) {
@@ -963,6 +967,13 @@ fn get_settings() -> LauncherSettings {
         }
     }
     LauncherSettings::default()
+}
+
+#[tauri::command]
+async fn get_settings() -> Result<LauncherSettings, String> {
+    tauri::async_runtime::spawn_blocking(|| LaunchContext::detect().settings)
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
 }
 
 #[tauri::command]
@@ -982,7 +993,7 @@ fn save_settings(settings: LauncherSettings) -> Result<(), String> {
 /// is not saved behind the player's back.
 #[tauri::command]
 fn set_ue4ss_console(show: bool) -> Result<(), String> {
-    let mut settings = get_settings();
+    let mut settings = load_settings();
     settings.show_ue4ss_console = show;
     save_settings(settings.clone())?;
     apply_ue4ss_settings(&settings)
@@ -1073,7 +1084,7 @@ fn set_install_path(path: Option<String>) -> Result<InstallStatus, String> {
         None => None,
     };
 
-    let mut settings = get_settings();
+    let mut settings = load_settings();
     settings.install_path = resolved;
     save_settings(settings)?;
     Ok(get_install_status())
@@ -1110,7 +1121,7 @@ fn find_game_exe_in_bin(bin_dir: &Path) -> Option<PathBuf> {
     ]
     .iter()
     .map(|name| bin_dir.join(name))
-    .find(|p| p.exists())
+    .find(|p| p.is_file())
 }
 
 fn exe_cache_fingerprint(exe: &Path) -> Result<String, String> {
@@ -1166,60 +1177,159 @@ fn is_protected_launcher_exe(exe: &Path) -> bool {
         .is_some_and(|n| n.eq_ignore_ascii_case("start_protected_game.exe"))
 }
 
-fn direct_exe_needs_steam_env(exe: &Path, platform: &str) -> bool {
-    if platform == "steam" {
-        return true;
-    }
-    if platform == "gamepass" {
-        return false;
-    }
-    let lower = exe.to_string_lossy().to_ascii_lowercase();
-    !lower.contains("wingdk")
+/// Resolve the old Steam default against the current install, including
+/// locations chosen after first run. Never save an auto-detected EXE path:
+/// the next launch may point at a different copy of the game.
+struct LaunchContext {
+    settings: LauncherSettings,
+    install: Option<(PathBuf, String)>,
+    status: eac::EacStatus,
 }
 
-fn configure_direct_exe_command(
-    cmd: &mut std::process::Command,
-    exe: &Path,
-    eac_present: bool,
-    platform: &str,
-) {
-    if eac_present && !is_protected_launcher_exe(exe) {
-        cmd.arg("-noeac");
+impl LaunchContext {
+    fn detect() -> Self {
+        Self::new(load_settings(), find_game_install())
     }
-    if direct_exe_needs_steam_env(exe, platform) {
-        cmd.env("SteamAppId", STEAM_APP_ID)
-            .env("SteamGameId", STEAM_APP_ID);
+
+    fn new(mut settings: LauncherSettings, install: Option<(PathBuf, String)>) -> Self {
+        let status = match &install {
+            Some((root, platform)) => {
+                let status = eac::detect_eac_status(root);
+                let steam_build = platform != "gamepass"
+                    && (root.join(BINARIES_DIRS[0]).is_dir()
+                        || (platform == "steam" && !root.join(BINARIES_DIRS[1]).is_dir()));
+                if status.eac_present && steam_build {
+                    if status.mods_set_aside() {
+                        // Home's Set Aside is an explicit request for protected play.
+                        if settings.launch_method == "exe" && settings.custom_exe_path.is_none() {
+                            settings.launch_method = "steam".into();
+                        }
+                    } else if settings.launch_method == "steam" {
+                        settings.launch_method = "exe".into();
+                        // An inactive custom path belongs to a previous EXE selection.
+                        settings.custom_exe_path = None;
+                    }
+                }
+                status
+            }
+            None => eac::EacStatus {
+                safe_for_online: true,
+                ..Default::default()
+            },
+        };
+        Self { settings, install, status }
     }
+
+    fn direct(&self) -> bool {
+        self.settings.launch_method == "exe"
+    }
+
+    fn prepare_mods(&self) -> bool {
+        !self.status.eac_present || (self.direct() && !self.status.mods_set_aside())
+    }
+
+    fn command(
+        &self,
+        ensure_steam: impl FnOnce() -> Result<(), String>,
+    ) -> Result<std::process::Command, String> {
+        use std::process::Command;
+        let root = self.install.as_ref().map(|(root, _)| root.as_path());
+        if self.direct() {
+            let exe = direct_exe(self.settings.custom_exe_path.as_deref(), root)?;
+            let platform = self.install.as_ref().map_or("unknown", |(_, p)| p.as_str());
+            let mut cmd = Command::new(&exe);
+            cmd.current_dir(exe.parent().unwrap_or(&exe)).arg("-noeac");
+            if direct_exe_needs_steam_env(&exe, platform) {
+                ensure_steam()?;
+                cmd.env("SteamAppId", STEAM_APP_ID)
+                    .env("SteamGameId", STEAM_APP_ID);
+            }
+            return Ok(cmd);
+        }
+
+        let method = self.settings.launch_method.as_str();
+        if root.is_none() && method == "steam_protected" {
+            return Err("Set the game location in Settings so MJOLNIR can check for mods before protected play.".into());
+        }
+        eac::check_launch_safety(&self.status, method)?;
+        if method == "gamepass" {
+            // Windows starts the packaged Xbox app by its app user model id.
+            let app_id = root.and_then(xbox_app_id).unwrap_or_else(|| XBOX_APP_ID.to_string());
+            let mut cmd = Command::new("explorer.exe");
+            cmd.arg(format!("shell:AppsFolder\\{app_id}"));
+            return Ok(cmd);
+        }
+
+        // CU4 and undetected installs still start through Steam. Its run URL
+        // forwards arguments. Reserve rungameid for a clean protected launch.
+        let uri = if self.prepare_mods() {
+            format!("steam://run/{STEAM_APP_ID}//-noeac/")
+        } else {
+            format!("steam://rungameid/{STEAM_APP_ID}")
+        };
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "start", "", &uri]);
+        Ok(cmd)
+    }
+}
+
+fn direct_exe(custom: Option<&str>, root: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some(path) = custom {
+        let exe = PathBuf::from(path.trim().trim_matches('"'));
+        if is_protected_launcher_exe(&exe) {
+            return Err("Choose HaloCampaignEvolved.exe for mods. For protected play, select Steam or Game Pass in Settings.".into());
+        }
+        if !exe.is_file() {
+            return Err(format!("Executable not found: {}", exe.display()));
+        }
+        return Ok(exe);
+    }
+    if let Some(root) = root {
+        let bin = binaries_dir(root);
+        if let Some(exe) = find_game_exe_in_bin(&bin).or_else(|| {
+            [bin.join("Meteorite.exe"), root.join("Meteorite.exe"), root.join("HaloCE.exe")]
+                .into_iter()
+                .find(|exe| exe.is_file())
+        }) {
+            return Ok(exe);
+        }
+    }
+    Err("No game executable found. Please set the EXE path in Settings.".into())
+}
+
+fn direct_exe_needs_steam_env(exe: &Path, platform: &str) -> bool {
+    let lower = exe.to_string_lossy().to_ascii_lowercase();
+    // A custom EXE can belong to a different install. Never ask a WinGDK
+    // or standalone build to start Steam just because it was picked by hand.
+    !lower.contains("wingdk")
+        && (platform == "steam"
+            || lower.contains("win64")
+            || lower.contains("steamapps")
+            || exe.with_file_name("steam_api64.dll").is_file())
 }
 
 #[tauri::command]
-fn launch_game() -> Result<(), String> {
-    let settings = get_settings();
-    let install_info = find_game_install();
-    let install_root = install_info.as_ref().map(|(p, _)| p.clone());
-    let platform = install_info
-        .as_ref()
-        .map(|(_, plat)| plat.as_str())
-        .unwrap_or("unknown");
-    let eac_status = install_root.as_deref().map(eac::detect_eac_status);
-    let eac_present = eac_status.as_ref().is_some_and(|s| s.eac_present);
+async fn launch_game() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(start_game)
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
 
-    if settings.launch_method != "exe" {
-        if let Some(ref root) = install_root {
-            eac::check_launch_safety(root, &settings.launch_method)?;
-        }
+fn start_game() -> Result<(), String> {
+    let launch = LaunchContext::detect();
+    let mut command = launch.command(steam::ensure_ready)?;
+    // A direct spawn would start a second copy if the game was already
+    // open or started while Steam was signing in.
+    if launch.direct() && game_running() {
+        return Ok(());
     }
-
-    let skip_mod_setup_for_eac = settings.launch_method != "exe"
-        && eac_status
-            .as_ref()
-            .is_some_and(|s| s.eac_present && (s.set_aside_active || s.safe_for_online));
+    let settings = &launch.settings;
 
     // The game about to start overwrites UE4SS.log, which is the only log a
     // crash report has. Kept first for a crash the watcher has not reached.
     crash::capture_logs();
 
-    if !skip_mod_setup_for_eac {
+    if launch.prepare_mods() {
         // Put back any hub container deleted from Paks by hand, and rebuild the
         // map registration (a game update replaces the tables it was built
         // from). A failure costs those mods, not the launch, so it is reported
@@ -1231,10 +1341,10 @@ fn launch_game() -> Result<(), String> {
         // Applied on every launch as well as on toggle: a reinstall, or a hand
         // edit, can leave the file saying otherwise. A failure costs the console
         // choice or the scan-time floor, not the launch, so the game starts anyway.
-        if let Err(e) = apply_ue4ss_settings(&settings) {
+        if let Err(e) = apply_ue4ss_settings(settings) {
             eprintln!("ue4ss settings: {e}");
         }
-        if let Some(ref install_path) = install_root {
+        if let Some((install_path, _)) = &launch.install {
             match invalidate_ue4ss_cache_if_exe_changed(install_path) {
                 Ok(true) => eprintln!("ue4ss cache: cleared stale AOB cache after game executable change"),
                 Ok(false) => {}
@@ -1242,7 +1352,7 @@ fn launch_game() -> Result<(), String> {
             }
         }
         // The same for the intro: a failure costs the skip, not the launch.
-        if let Err(e) = apply_intro(&settings) {
+        if let Err(e) = apply_intro(settings) {
             eprintln!("skip intro: {e}");
         }
 
@@ -1253,84 +1363,17 @@ fn launch_game() -> Result<(), String> {
         }
     }
 
-    match settings.launch_method.as_str() {
-        "exe" => {
-            if let Some(exe_path) = &settings.custom_exe_path {
-                let exe = PathBuf::from(exe_path);
-                if exe.exists() {
-                    if is_protected_launcher_exe(&exe) {
-                        if let Some(ref root) = install_root {
-                            eac::check_launch_safety(root, "steam")?;
-                        }
-                    }
-                    let working_dir = exe.parent().unwrap_or(&exe);
-                    let mut cmd = std::process::Command::new(&exe);
-                    cmd.current_dir(working_dir);
-                    configure_direct_exe_command(&mut cmd, &exe, eac_present, platform);
-                    cmd.spawn()
-                        .map_err(|e| format!("Failed to launch {}: {}", exe.display(), e))?;
-                    return Ok(());
-                } else {
-                    return Err(format!("Executable not found: {}", exe_path));
-                }
-            }
-
-
-            if let Some((install_path, plat)) = find_game_install() {
-                let bin_dir = binaries_dir(&install_path);
-                let candidates = vec![
-                    bin_dir.join(GAME_EXE),
-                    bin_dir.join("Meteorite-Win64-Shipping.exe"),
-                    bin_dir.join("Meteorite-WinGDK-Shipping.exe"),
-                    bin_dir.join("Meteorite.exe"),
-                    install_path.join("Meteorite.exe"),
-                    install_path.join("HaloCE.exe"),
-                ];
-
-                for exe in &candidates {
-                    if exe.exists() {
-                        let working_dir = exe.parent().unwrap_or(&install_path);
-                        let mut cmd = std::process::Command::new(exe);
-                        cmd.current_dir(working_dir);
-                        configure_direct_exe_command(&mut cmd, exe, eac_present, &plat);
-                        cmd.spawn()
-                            .map_err(|e| format!("Failed to launch {}: {}", exe.display(), e))?;
-                        return Ok(());
-                    }
-                }
-            }
-
-            Err("No game executable found. Please set the EXE path in Settings.".to_string())
-        }
-        "gamepass" => {
-            // The Xbox app's copy is a packaged app: Windows starts it by its
-            // app user model id. (The `ms-xbl-9n683tdt5m7r://` link this used
-            // to open is registered by nothing, so Windows offered the Store.)
-            let app_id = find_game_install()
-                .and_then(|(root, _)| xbox_app_id(&root))
-                .unwrap_or_else(|| XBOX_APP_ID.to_string());
-            std::process::Command::new("explorer.exe")
-                .arg(format!("shell:AppsFolder\\{app_id}"))
-                .spawn()
-                .map_err(|e| format!("Failed to launch the Xbox app version ({app_id}): {e}"))?;
-            Ok(())
-        }
-        _ => {
-            // Default: launch via Steam
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", &format!("steam://rungameid/{STEAM_APP_ID}")])
-                .spawn()
-                .map_err(|e| format!("Failed to launch via Steam: {}", e))?;
-            Ok(())
-        }
-    }
+    command.spawn().map_err(|e| {
+        format!("Failed to launch {}: {e}", command.get_program().to_string_lossy())
+    })?;
+    Ok(())
 }
 
 // ─── Joining a listed game (mjolnir://join links) ───────────────────────
 
 /// The image names a running game shows under: the store launcher's exe and
 /// the shipping builds `launch_game` falls back to, plus the player's own
-/// EXE when one is set. Not `HaloCE.exe`, which `launch_game` also tries: a
+/// EXE when selected. Not `HaloCE.exe`, which `launch_game` also tries: a
 /// classic Halo CE running is not this game.
 fn game_image_names(settings: &LauncherSettings) -> Vec<String> {
     let mut names: Vec<String> = [
@@ -1345,7 +1388,8 @@ fn game_image_names(settings: &LauncherSettings) -> Vec<String> {
     if let Some(name) = settings
         .custom_exe_path
         .as_deref()
-        .and_then(|p| Path::new(p).file_name())
+        .filter(|_| settings.launch_method == "exe")
+        .and_then(|p| Path::new(p.trim().trim_matches('"')).file_name())
     {
         names.push(name.to_string_lossy().into_owned());
     }
@@ -1363,8 +1407,7 @@ fn tasklist_lists(output: &str, names: &[String]) -> bool {
 }
 
 /// Whether the game is running, from one `tasklist` (hidden: no console
-/// flashes up over the launcher). False when it cannot tell, which starts
-/// the game: a second start of a running Steam game only focuses it.
+/// flashes up over the launcher). False when it cannot tell.
 pub(crate) fn game_running() -> bool {
     #[cfg(windows)]
     {
@@ -1379,7 +1422,7 @@ pub(crate) fn game_running() -> bool {
         };
         tasklist_lists(
             &String::from_utf8_lossy(&out.stdout),
-            &game_image_names(&get_settings()),
+            &game_image_names(&load_settings()),
         )
     }
     #[cfg(not(windows))]
@@ -1414,7 +1457,7 @@ async fn hub_join_lobby(lobby: String) -> Result<JoinStart, String> {
         if game_running() {
             return Ok(JoinStart { launched: false });
         }
-        launch_game()?;
+        start_game()?;
         Ok(JoinStart { launched: true })
     })
     .await
@@ -1433,7 +1476,7 @@ async fn discord_launch_game() -> Result<JoinStart, String> {
         let mut guard = START.lock().unwrap_or_else(|e| e.into_inner());
         let launched = guard.start(std::time::Instant::now, game_running, || {
             hub::multiplayer_ready().map_err(|e| format!("Multiplayer is not ready: {e}"))?;
-            launch_game()
+            start_game()
         })?;
         Ok(JoinStart { launched })
     })
@@ -1538,15 +1581,22 @@ fn set_aside_status() -> Vec<unsupported::Moved> {
     unsupported::status()
 }
 
+#[derive(Serialize)]
+struct LaunchStatus {
+    #[serde(flatten)]
+    eac: eac::EacStatus,
+    direct_launch: bool,
+    prepare_mods: bool,
+}
+
 #[tauri::command]
-async fn get_eac_status() -> Result<eac::EacStatus, String> {
+async fn get_eac_status() -> Result<LaunchStatus, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        Ok(match find_game_install() {
-            Some((root, _)) => eac::detect_eac_status(&root),
-            None => eac::EacStatus {
-                safe_for_online: true,
-                ..Default::default()
-            },
+        let launch = LaunchContext::detect();
+        Ok(LaunchStatus {
+            direct_launch: launch.direct(),
+            prepare_mods: launch.prepare_mods(),
+            eac: launch.status,
         })
     })
     .await
@@ -2403,7 +2453,7 @@ pub fn run() {
             // Also on every launch (launch_game), but many players start the
             // game from Steam: opening the launcher is enough to fix their
             // file.
-            if let Err(e) = apply_ue4ss_settings(&get_settings()) {
+            if let Err(e) = apply_ue4ss_settings(&load_settings()) {
                 eprintln!("ue4ss settings: {e}");
             }
 
@@ -2591,6 +2641,7 @@ mod tests {
     #[test]
     fn a_running_game_is_found_in_tasklist_output() {
         let settings = LauncherSettings {
+            launch_method: "exe".into(),
             custom_exe_path: Some(r"D:\Games\HCE\MyBuild.exe".into()),
             ..LauncherSettings::default()
         };
@@ -2598,6 +2649,11 @@ mod tests {
         let listing = "\"System Idle Process\",\"0\",\"Services\",\"0\",\"8 K\"\r\n\
                        \"steam.exe\",\"4120\",\"Console\",\"1\",\"212,404 K\"\r\n";
         assert!(!tasklist_lists(listing, &names));
+        let old = LauncherSettings {
+            custom_exe_path: Some("steam.exe".into()),
+            ..Default::default()
+        };
+        assert!(!tasklist_lists(listing, &game_image_names(&old)));
         let running = format!("{listing}\"HaloCampaignEvolved.exe\",\"9000\",\"Console\",\"1\",\"8,123,456 K\"\r\n");
         assert!(tasklist_lists(&running, &names));
         assert!(tasklist_lists("\"meteorite-win64-shipping.EXE\",\"1\"", &names));
@@ -3065,48 +3121,119 @@ mod tests {
         let _ = fs::remove_dir_all(root.parent().expect("library"));
     }
 
-    #[test]
-    fn direct_exe_command_sets_noeac_and_steam_env_appropriately() {
-        let steam_exe = Path::new(r"C:\Games\Halo\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe");
-        let protected_exe = Path::new(r"C:\Games\Halo\start_protected_game.exe");
-        let gdk_exe = Path::new(r"D:\XboxGames\Halo\Content\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe");
-
-        assert!(is_protected_launcher_exe(protected_exe));
-        assert!(!is_protected_launcher_exe(steam_exe));
-        assert!(direct_exe_needs_steam_env(steam_exe, "steam"));
-        assert!(direct_exe_needs_steam_env(steam_exe, "unknown"));
-        assert!(!direct_exe_needs_steam_env(gdk_exe, "gamepass"));
-        assert!(!direct_exe_needs_steam_env(gdk_exe, "unknown"));
-
-        // CU5 Steam direct launch: gets -noeac and SteamAppId/SteamGameId.
-        let mut cmd = std::process::Command::new(steam_exe);
-        configure_direct_exe_command(&mut cmd, steam_exe, true, "steam");
-        let args: Vec<_> = cmd.get_args().collect();
-        assert_eq!(args, vec![std::ffi::OsStr::new("-noeac")]);
+    fn assert_steam_exe(cmd: &std::process::Command, exe: &Path) {
+        use std::ffi::OsStr;
+        assert_eq!(cmd.get_program(), exe);
+        assert_eq!(cmd.get_current_dir(), exe.parent());
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), [OsStr::new("-noeac")]);
         let envs: Vec<_> = cmd.get_envs().collect();
-        assert!(envs.contains(&(
-            std::ffi::OsStr::new("SteamAppId"),
-            Some(std::ffi::OsStr::new(STEAM_APP_ID)),
-        )));
-        assert!(envs.contains(&(
-            std::ffi::OsStr::new("SteamGameId"),
-            Some(std::ffi::OsStr::new(STEAM_APP_ID)),
-        )));
+        for key in ["SteamAppId", "SteamGameId"] {
+            assert!(envs.contains(&(OsStr::new(key), Some(OsStr::new(STEAM_APP_ID)))));
+        }
+    }
 
-        // Pre-EAC Steam direct launch: no -noeac, still sets SteamAppId/SteamGameId.
-        let mut pre_eac = std::process::Command::new(steam_exe);
-        configure_direct_exe_command(&mut pre_eac, steam_exe, false, "steam");
-        assert!(pre_eac.get_args().next().is_none());
-        assert_eq!(pre_eac.get_envs().count(), 2);
+    #[test]
+    fn cu5_defaults_to_the_detected_game_for_new_and_existing_steam_players() {
+        let root = fake_install("cu5-default");
+        let bin = binaries_dir(&root);
+        let exe = bin.join(GAME_EXE);
+        fs::write(&exe, b"game").unwrap();
+        fs::write(bin.join("dwmapi.dll"), b"mods").unwrap();
+        fs::write(root.join("start_protected_game.exe"), b"protected").unwrap();
+        let old: LauncherSettings = serde_json::from_str(
+            r#"{"launch_method":"steam","custom_exe_path":"stale.exe","skip_intro":false}"#,
+        ).unwrap();
+        let install = Some((root.clone(), "steam".into()));
+        for settings in [LauncherSettings::default(), old] {
+            let skip = settings.skip_intro;
+            let launch = LaunchContext::new(settings, install.clone());
+            assert!(launch.direct() && launch.prepare_mods());
+            assert_eq!(launch.settings.skip_intro, skip);
+            assert!(launch.settings.custom_exe_path.is_none());
+            assert!(!launch.status.safe_for_online);
+            assert_eq!(launch.command(|| Err("sign in".into())).unwrap_err(), "sign in");
+            assert_steam_exe(&launch.command(|| Ok(())).unwrap(), &exe);
+        }
+        // A missing binary never turns into a protected store launch.
+        fs::remove_file(&exe).unwrap();
+        fs::remove_file(bin.join("Meteorite-Win64-Shipping.exe")).unwrap();
+        let missing = LaunchContext::new(Default::default(), install);
+        assert!(missing.command(|| panic!()).is_err());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
 
-        // Protected bootstrapper or WinGDK direct launch: never passes -noeac / Steam env for WinGDK.
-        let mut eac_boot = std::process::Command::new(protected_exe);
-        configure_direct_exe_command(&mut eac_boot, protected_exe, true, "steam");
-        assert!(eac_boot.get_args().next().is_none());
+    #[test]
+    fn unknown_install_keeps_the_flag_and_never_assumes_protected_play_is_safe() {
+        let default = LaunchContext::new(Default::default(), None);
+        let cmd = default.command(|| panic!()).unwrap();
+        assert_eq!(cmd.get_args().last().unwrap(), "steam://run/2806050//-noeac/");
+        let settings = LauncherSettings { launch_method: "steam_protected".into(), ..Default::default() };
+        assert!(LaunchContext::new(settings, None).command(|| panic!()).is_err());
+        assert!(!direct_exe_needs_steam_env(Path::new("standalone/MyBuild.exe"), "unknown"));
+    }
 
-        let mut gdk = std::process::Command::new(gdk_exe);
-        configure_direct_exe_command(&mut gdk, gdk_exe, true, "gamepass");
-        assert_eq!(gdk.get_args().collect::<Vec<_>>(), vec![std::ffi::OsStr::new("-noeac")]);
-        assert_eq!(gdk.get_envs().count(), 0);
+    #[test]
+    fn manual_win64_and_custom_launches_are_not_dependent_on_eac_files() {
+        let root = fake_install("cu5-manual");
+        let bin = binaries_dir(&root);
+        let custom = bin.join("Custom Game.exe");
+        fs::write(&custom, b"custom").unwrap();
+        let settings = LauncherSettings {
+            launch_method: "exe".into(),
+            custom_exe_path: Some(custom.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let launch = LaunchContext::new(settings.clone(), None);
+        assert_steam_exe(&launch.command(|| Ok(())).unwrap(), &custom);
+
+        let install = Some((root.clone(), "manual".into()));
+        let cu4 = LaunchContext::new(Default::default(), install.clone());
+        assert!(!cu4.direct());
+        let cmd = cu4.command(|| panic!()).unwrap();
+        assert_eq!(cmd.get_args().last().unwrap(), "steam://run/2806050//-noeac/");
+
+        fs::write(root.join("Meteorite/Content/Paks/pakchunk600-Windows.ucas"), b"").unwrap();
+        let cu5 = LaunchContext::new(Default::default(), install.clone());
+        assert!(cu5.direct() && cu5.prepare_mods());
+        assert_steam_exe(&cu5.command(|| Ok(())).unwrap(), &bin.join("Meteorite-Win64-Shipping.exe"));
+        let explicit = LaunchContext::new(settings, install);
+        assert_steam_exe(&explicit.command(|| Ok(())).unwrap(), &custom);
+        assert!(direct_exe(Some("START_PROTECTED_GAME.EXE"), None).unwrap_err().contains("protected play"));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn protected_launches_keep_the_safety_check_and_skip_mod_setup() {
+        let root = fake_install("cu5-store");
+        fs::write(root.join("start_protected_game.exe"), b"protected").unwrap();
+        let install = Some((root.clone(), "steam".into()));
+        let settings = LauncherSettings { launch_method: "steam_protected".into(), ..Default::default() };
+        let clean = LaunchContext::new(settings.clone(), install.clone());
+        assert!(!clean.direct() && !clean.prepare_mods());
+        let cmd = clean.command(|| panic!()).unwrap();
+        assert_eq!(cmd.get_args().last().unwrap(), "steam://rungameid/2806050");
+        fs::write(binaries_dir(&root).join("dwmapi.dll"), b"mod").unwrap();
+        let blocked = LaunchContext::new(settings, install);
+        assert!(blocked.command(|| panic!()).unwrap_err().contains("Set Aside"));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn wingdk_never_auto_switches_or_requires_steam() {
+        let root = fake_xbox_install("cu5-gdk");
+        fs::write(root.join("start_protected_game.exe"), b"protected").unwrap();
+        let install = Some((root.clone(), "gamepass".into()));
+        let settings = LauncherSettings { launch_method: "gamepass".into(), ..Default::default() };
+        let store = LaunchContext::new(settings, install.clone());
+        assert!(!store.direct() && !store.prepare_mods());
+        assert_eq!(store.command(|| panic!()).unwrap().get_program(), "explorer.exe");
+        let manual = LaunchContext::new(Default::default(), Some((root.clone(), "manual".into())));
+        assert!(!manual.direct());
+        let settings = LauncherSettings { launch_method: "exe".into(), ..Default::default() };
+        let direct = LaunchContext::new(settings, install);
+        let cmd = direct.command(|| panic!()).unwrap();
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), [std::ffi::OsStr::new("-noeac")]);
+        assert_eq!(cmd.get_envs().count(), 0);
+        fs::remove_dir_all(root.parent().unwrap().parent().unwrap()).unwrap();
     }
 }
