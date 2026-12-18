@@ -220,11 +220,19 @@ async function main() {
   }, 120000, 2000);
   say(`PC 2: ${faded.trim()}`);
 
+  // CU5's native join does not set the "joined in progress" flag the CU4
+  // injection did: the joiner is the player on another machine with a unit.
+  const readPlayers = () => JSON.parse(execFileSync("python", [path.join(HERE, "blam-players.py"), "--json"], { encoding: "utf8" }));
   const spawned = await waitFor("PC 1 to give the joiner a biped", () => {
-    const out = JSON.parse(execFileSync("python", [path.join(HERE, "blam-players.py"), "--json"], { encoding: "utf8" }));
-    const joinerPlayer = (out.players ?? []).find((p) => p.machine > 0 && p.flags & 0x8000);
-    return joinerPlayer && joinerPlayer.unit !== -1 ? joinerPlayer : null;
-  }, 60000, 2000);
+    const out = readPlayers();
+    return (out.players ?? []).find((p) => p.machine > 0 && p.unit !== -1) ?? null;
+  }, 60000, 2000).catch((e) => {
+    let seen = "unreadable";
+    try {
+      seen = JSON.stringify(readPlayers().players ?? []);
+    } catch {}
+    throw new Error(`${e.message}; the players: ${seen}`);
+  });
   say(`PC 1: joiner player ${spawned.index} has a biped (flags ${spawned.flags.toString(16)})`);
   // What the joiner sees, a few seconds on (a fade flashed it once).
   for (const wait of [2000, 4000]) {

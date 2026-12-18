@@ -524,6 +524,16 @@ static void track_lobby(void *lobby, const char *how) {
 }
 
 static void mjolnir_set_join_time(void);
+static void hold_anti_cheat_kick(int on);
+
+/* The connection string mjolnir_join last queued: the anti-cheat kick is held
+   off only for the lobby it leads to. An official session's join is a
+   different string, so its shipped kick stays. */
+static char mjolnir_join_connect[4096];
+
+static int joining_our_lobby(const char *connection) {
+    return connection && mjolnir_join_connect[0] && strcmp(connection, mjolnir_join_connect) == 0;
+}
 
 /* PFMultiplayerJoinLobby(handle, newMember, connectionString, joinConfiguration,
    asyncContext, lobby). */
@@ -535,7 +545,10 @@ static long __stdcall hook_join_lobby(void *handle, void *member, const char *co
     fireteam_log("lobby: PFMultiplayerJoinLobby returned 0x%08lx", (unsigned long)hr);
     if (hr >= 0 && lobby) {
         track_lobby(*(void **)lobby, "joined");
-        mjolnir_set_join_time();
+        int ours = joining_our_lobby(connection);
+        if (ours) mjolnir_set_join_time();
+        hold_anti_cheat_kick(ours);
+        if (ours) fireteam_log("session: joined a MJOLNIR lobby: the anti-cheat kick is held off");
     }
     return hr;
 }
@@ -2193,7 +2206,8 @@ static void *__fastcall hook_leave_session_public(void *self, void *out, unsigne
     fireteam_log("session: LeaveSession asked (name %u/%u destroy %u) from%s", params ? *(unsigned *)(params + 4) : 0u,
                  params ? *(unsigned *)(params + 8) : 0u, params ? params[0xc] : 0u, line);
 
-    /* Anti-cheat kicks happen ~2 seconds after join with -noeac. Block them. */
+    /* Anti-cheat kicks happen ~2 seconds after join with -noeac. Block them,
+       for a join into a MJOLNIR lobby only (the join time is set there). */
     ULONGLONG saved = join_time_ms;
     if (saved) {
         ULONGLONG now = GetTickCount64();
@@ -2209,6 +2223,9 @@ static void *__fastcall hook_leave_session_public(void *self, void *out, unsigne
         join_time_ms = 0;
     }
 
+    /* A real leave: the CU5 kick hold, if this machine joined a MJOLNIR lobby,
+       ends with the session it was for. */
+    hold_anti_cheat_kick(0);
     drop_held_world("LeaveSession");
     return real_leave_session_public(self, out, params);
 }
@@ -2221,7 +2238,10 @@ static void *__fastcall hook_leave_session_public(void *self, void *out, unsigne
    frontend travel, kicking a joiner ~4 s after PFMultiplayerJoinLobby. The
    pattern stops just before the call so the scan still verifies after the
    call is patched; skipping the call leaves the error text's cleanup and the
-   tick's "handled" byte in place, so it never retries. */
+   tick's "handled" byte in place, so it never retries.
+   The call is only held off while this machine is in a join mjolnir_join
+   made, into a MJOLNIR lobby: an official session (Firefight matchmaking)
+   keeps the shipped call, and so keeps its own anti-cheat check. */
 static const unsigned char EAC_DISABLED_PRELUDE[] = {
     0x48, 0x8B, 0x7E, 0x28, 0x48, 0x85, 0xFF, 0x74, 0x30, 0x48, 0x8B, 0x7F, 0x30, 0x48, 0x85, 0xFF, 0x74, 0x27,
     0x80, 0x3D, 0x65, 0x16, 0xAF, 0x05, 0x00, 0x74, 0x0B, 0x48, 0x8B, 0xCF, 0xC5, 0xF8, 0x77, 0xE8, 0xCE, 0xB6,
@@ -2229,6 +2249,22 @@ static const unsigned char EAC_DISABLED_PRELUDE[] = {
 static const unsigned char EAC_DISABLED_CALL[] = {0xFF, 0x90, 0xB8, 0x0B, 0x00, 0x00};
 static const unsigned char EAC_DISABLED_SKIP[] = {0x33, 0xC0, 0x90, 0x90, 0x90, 0x90};
 typedef char eac_disabled_skip_fits[sizeof EAC_DISABLED_SKIP == sizeof EAC_DISABLED_CALL ? 1 : -1];
+
+static unsigned char *eac_disabled_call;
+
+/* The call's six bytes: skipped (on) while a MJOLNIR join is held, the
+   shipped call (off) otherwise. */
+static void hold_anti_cheat_kick(int on) {
+    unsigned char *at = eac_disabled_call;
+    if (!at) return;
+    const unsigned char *want = on ? EAC_DISABLED_SKIP : EAC_DISABLED_CALL;
+    if (memcmp(at, want, sizeof EAC_DISABLED_CALL) == 0) return;
+    DWORD old;
+    if (!VirtualProtect(at, sizeof EAC_DISABLED_CALL, PAGE_EXECUTE_READWRITE, &old)) return;
+    memcpy(at, want, sizeof EAC_DISABLED_CALL);
+    VirtualProtect(at, sizeof EAC_DISABLED_CALL, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, sizeof EAC_DISABLED_CALL);
+}
 
 static const char *suppress_eac_disabled_call(void) {
     static char why[96];
@@ -2239,15 +2275,9 @@ static const char *suppress_eac_disabled_call(void) {
         return why;
     }
     unsigned char *call = at + sizeof EAC_DISABLED_PRELUDE;
-    if (memcmp(call, EAC_DISABLED_SKIP, sizeof EAC_DISABLED_SKIP) == 0) return "already suppressed";
-    if (memcmp(call, EAC_DISABLED_CALL, sizeof EAC_DISABLED_CALL) != 0)
-        return "EAC-disabled call bytes differ, left alone";
-    DWORD old;
-    if (!VirtualProtect(call, sizeof EAC_DISABLED_CALL, PAGE_EXECUTE_READWRITE, &old)) return "VirtualProtect failed";
-    memcpy(call, EAC_DISABLED_SKIP, sizeof EAC_DISABLED_SKIP);
-    VirtualProtect(call, sizeof EAC_DISABLED_CALL, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), call, sizeof EAC_DISABLED_CALL);
-    return "suppressed";
+    if (memcmp(call, EAC_DISABLED_CALL, sizeof EAC_DISABLED_CALL) != 0) return "EAC-disabled call bytes differ, left alone";
+    eac_disabled_call = call;
+    return "held off only in a MJOLNIR lobby";
 }
 
 /* The public Online Services CreateSession (exe 0x69f0340 on CU4), two slots
@@ -6788,6 +6818,8 @@ __declspec(dllexport) int mjolnir_join(void *L) {
         free(req);
         return 0;
     }
+    /* The join hook holds off CU5's anti-cheat kick only for this lobby. */
+    snprintf(mjolnir_join_connect, sizeof mjolnir_join_connect, "%s", req->connect);
     fireteam_log("join: queued, %u characters", (unsigned)strlen(req->connect));
     /* A test copy joining another takes its own machine identity, so its
        simulation joins the host's (sim_join_enabled). */
