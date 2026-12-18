@@ -64,6 +64,7 @@ enum {
     SCAN_GDK_INVITE,
     SCAN_GDK_TICK,
     SCAN_LEAVE_SESSION,
+    SCAN_EAC_DISABLED,
     SCAN_SOLO_SESSION,
     SCAN_PRE_LOGIN,
     SCAN_PAWN_BEGIN_PLAY,
@@ -522,6 +523,8 @@ static void track_lobby(void *lobby, const char *how) {
     fireteam_log("lobby: %s %p", how, lobby);
 }
 
+static void mjolnir_set_join_time(void);
+
 /* PFMultiplayerJoinLobby(handle, newMember, connectionString, joinConfiguration,
    asyncContext, lobby). */
 static long __stdcall hook_join_lobby(void *handle, void *member, const char *connection, void *config, void *context,
@@ -530,7 +533,10 @@ static long __stdcall hook_join_lobby(void *handle, void *member, const char *co
                  connection ? (unsigned)strlen(connection) : 0u);
     long hr = real_join_lobby(handle, member, connection, config, context, lobby);
     fireteam_log("lobby: PFMultiplayerJoinLobby returned 0x%08lx", (unsigned long)hr);
-    if (hr >= 0 && lobby) track_lobby(*(void **)lobby, "joined");
+    if (hr >= 0 && lobby) {
+        track_lobby(*(void **)lobby, "joined");
+        mjolnir_set_join_time();
+    }
     return hr;
 }
 
@@ -543,6 +549,9 @@ static volatile LONG keep_lobby;
    leave on the way back to the menu (exe 0x7abf235, the online session
    subsystem) retries without pause when refused: 9,172 times in 7 s. */
 static __declspec(thread) int in_leave_session;
+
+/* Record when the client joined a lobby so early LeaveSession calls can be identified. */
+static volatile ULONGLONG join_time_ms;
 #define KEEP_LOBBY_REFUSED ((long)0x80004005) /* E_FAIL */
 
 static long __stdcall hook_lobby_leave(void *lobby, void *user, void *context) {
@@ -2155,13 +2164,90 @@ static leave_session_public_t real_leave_session_public;
 static const unsigned char LEAVE_SESSION_PUBLIC_PROLOGUE[] = {0x40, 0x55, 0x53, 0x57, 0x41, 0x55, 0x41, 0x56,
                                                               0x48, 0x8D, 0x6C, 0x24, 0xC9};
 
+
+
+/* The public LeaveSession hands the caller a shared pointer pair in `out`:
+   the object (its vtable slot +0x28 is called with the caller's continuation)
+   and its reference controller. When the anti-cheat kick is refused, give the
+   caller an object whose slot does nothing; the caller frees its continuation
+   itself and the session stays joined. */
+typedef void *(__fastcall *leave_task_call_t)(void *task, void *continuation);
+static void *__fastcall ignore_leave_task(void *task, void *continuation) {
+    (void)task;
+    (void)continuation;
+    return NULL;
+}
+static leave_task_call_t fake_leave_task_vtable[6] = {ignore_leave_task, ignore_leave_task, ignore_leave_task,
+                                                      ignore_leave_task, ignore_leave_task, ignore_leave_task};
+static struct {
+    leave_task_call_t *vtable;
+} fake_leave_task = {fake_leave_task_vtable};
+
+static void mjolnir_set_join_time(void) {
+    join_time_ms = GetTickCount64();
+}
+
 static void *__fastcall hook_leave_session_public(void *self, void *out, unsigned char *params) {
     char line[CALLER_STACK];
     caller_stack(line);
-    drop_held_world("LeaveSession");
     fireteam_log("session: LeaveSession asked (name %u/%u destroy %u) from%s", params ? *(unsigned *)(params + 4) : 0u,
                  params ? *(unsigned *)(params + 8) : 0u, params ? params[0xc] : 0u, line);
+
+    /* Anti-cheat kicks happen ~2 seconds after join with -noeac. Block them. */
+    ULONGLONG saved = join_time_ms;
+    if (saved) {
+        ULONGLONG now = GetTickCount64();
+        ULONGLONG elapsed = now - saved;
+        if (elapsed < 10000) {
+            fireteam_log("session: blocking early LeaveSession (anti-cheat kick, %llu ms after join)", elapsed);
+            if (out) {
+                *(void **)out = &fake_leave_task;
+                *((void **)out + 1) = NULL;
+            }
+            return out;
+        }
+        join_time_ms = 0;
+    }
+
+    drop_held_world("LeaveSession");
     return real_leave_session_public(self, out, params);
+}
+
+/* CU5's anti-cheat readiness tick (exe 0x8050230, vtable slot +0x308) shows
+   the "Protected multiplayer is unavailable while Easy Anti-Cheat is
+   disabled." error when -noeac leaves its channel disabled. It builds the
+   error text and calls [rax+0xbb8] (exe 0x805057f); that call resolves through
+   the online services error flow to public LeaveSession (0x70ea46a) and the
+   frontend travel, kicking a joiner ~4 s after PFMultiplayerJoinLobby. The
+   pattern stops just before the call so the scan still verifies after the
+   call is patched; skipping the call leaves the error text's cleanup and the
+   tick's "handled" byte in place, so it never retries. */
+static const unsigned char EAC_DISABLED_PRELUDE[] = {
+    0x48, 0x8B, 0x7E, 0x28, 0x48, 0x85, 0xFF, 0x74, 0x30, 0x48, 0x8B, 0x7F, 0x30, 0x48, 0x85, 0xFF, 0x74, 0x27,
+    0x80, 0x3D, 0x65, 0x16, 0xAF, 0x05, 0x00, 0x74, 0x0B, 0x48, 0x8B, 0xCF, 0xC5, 0xF8, 0x77, 0xE8, 0xCE, 0xB6,
+    0x9A, 0xFB, 0x48, 0x8B, 0x07, 0x48, 0x8D, 0x55, 0xD0, 0x48, 0x8B, 0xCF, 0xC5, 0xF8, 0x77};
+static const unsigned char EAC_DISABLED_CALL[] = {0xFF, 0x90, 0xB8, 0x0B, 0x00, 0x00};
+static const unsigned char EAC_DISABLED_SKIP[] = {0x33, 0xC0, 0x90, 0x90, 0x90, 0x90};
+typedef char eac_disabled_skip_fits[sizeof EAC_DISABLED_SKIP == sizeof EAC_DISABLED_CALL ? 1 : -1];
+
+static const char *suppress_eac_disabled_call(void) {
+    static char why[96];
+    int hits;
+    unsigned char *at = scan_get(SCAN_EAC_DISABLED, &hits);
+    if (!at) {
+        snprintf(why, sizeof why, "EAC-disabled error pattern matched %d times, left alone", hits);
+        return why;
+    }
+    unsigned char *call = at + sizeof EAC_DISABLED_PRELUDE;
+    if (memcmp(call, EAC_DISABLED_SKIP, sizeof EAC_DISABLED_SKIP) == 0) return "already suppressed";
+    if (memcmp(call, EAC_DISABLED_CALL, sizeof EAC_DISABLED_CALL) != 0)
+        return "EAC-disabled call bytes differ, left alone";
+    DWORD old;
+    if (!VirtualProtect(call, sizeof EAC_DISABLED_CALL, PAGE_EXECUTE_READWRITE, &old)) return "VirtualProtect failed";
+    memcpy(call, EAC_DISABLED_SKIP, sizeof EAC_DISABLED_SKIP);
+    VirtualProtect(call, sizeof EAC_DISABLED_CALL, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), call, sizeof EAC_DISABLED_CALL);
+    return "suppressed";
 }
 
 /* The public Online Services CreateSession (exe 0x69f0340 on CU4), two slots
@@ -7254,6 +7340,7 @@ __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     else
         fireteam_log("OnlineTick (joins by connection string): %s", hook_online_tick_slot());
     fireteam_log("LeaveSession (solo starts keep a public lobby): %s", hook_leave_session_slot());
+    if (is_cu5_exe()) fireteam_log("EAC-disabled error call: %s", suppress_eac_disabled_call());
     fireteam_log("PreLogin (joins into a public match under way): %s", hook_pre_login_slots());
     fireteam_log("pawn BeginPlay (a joiner before its Blam game): %s", hook_pawn_begin_play_slot());
     fireteam_log("world NotifyBeginPlay (held for a joiner's Blam game): %s", hook_notify_begin_play_slots());
@@ -8237,6 +8324,7 @@ static struct scan scans[SCAN_COUNT] = {
     SCAN_STORE(SCAN_GDK_INVITE, STORE_XBOX, "GDK invite handler", GDK_INVITE, GDK_INVITE_MASK),
     SCAN_STORE(SCAN_GDK_TICK, STORE_XBOX, "GDK subsystem tick", GDK_TICK, GDK_TICK_MASK),
     SCAN_EXE(SCAN_LEAVE_SESSION, "LeaveSession", LEAVE_SESSION, NULL),
+    SCAN_EXE(SCAN_EAC_DISABLED, "EAC-disabled error call", EAC_DISABLED_PRELUDE, NULL),
     SCAN_EXE2(SCAN_SOLO_SESSION, "SetSessionRunning branch", SOLO_SESSION_BRANCH, SOLO_SESSION_MASK,
               SOLO_SESSION_BRANCH_CU5, SOLO_SESSION_MASK_CU5),
     SCAN_EXE2(SCAN_PRE_LOGIN, "PreLogin", PRE_LOGIN, NULL, PRE_LOGIN_CU5, NULL),
