@@ -41,6 +41,35 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.70.0",
+      "tag": "mods-v0.70.0",
+      "title": "Multiplayer joins work again after the CU5 update",
+      "date": "2026-12-18",
+      "summary": "Update your mods to join a friend's MJOLNIR lobby from another PC again on Halo: Campaign Evolved CU5.",
+      "body": "### Fixed\n\n- **Joining a game on another PC.** A guest that joined a MJOLNIR lobby was sent back to the menu a few seconds later on CU5. The join now holds: both players can move, see and fight each other. We tested Blood Gulch Slayer on two PCs.\n- **Leaving from the menu.** A guest that leaves a match returns to the frontend, and the host keeps playing.\n\n### Known issues\n\n- **Protected modes are unchanged.** Firefight and other protected modes keep their normal requirements; this update is for MJOLNIR lobbies.\n- Some PCs still spend several minutes loading shaders on each launch.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Joining a game on another PC. A guest that joined a MJOLNIR lobby was sent back to the menu a few seconds later on CU5. The join now holds: both players can move, see and fight each other. We tested Blood Gulch Slayer on two PCs.",
+            "Leaving from the menu. A guest that leaves a match returns to the frontend, and the host keeps playing."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Protected modes are unchanged. Firefight and other protected modes keep their normal requirements; this update is for MJOLNIR lobbies.",
+            "Some PCs still spend several minutes loading shaders on each launch."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.70.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.70.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.70.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.69.1",
       "tag": "mods-v0.69.1",
       "title": "Solo custom maps work again on the December 17 Steam update",
