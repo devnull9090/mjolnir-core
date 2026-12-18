@@ -1,11 +1,11 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import GameLocation from "./GameLocation";
 import CrashReports from "./CrashReports";
 
 interface LauncherSettings {
-  launch_method: string;
+  launch_method: "steam" | "steam_protected" | "gamepass" | "exe";
   custom_exe_path: string | null;
   install_path: string | null;
   show_ue4ss_console: boolean;
@@ -46,6 +46,8 @@ export default function Settings() {
     skip_intro: true,
   });
   const [buildInfo, setBuildInfo] = useState<BuildInfo | null>(null);
+  const launchEdited = useRef(false);
+  const viaSteam = settings.launch_method === "steam" || settings.launch_method === "steam_protected";
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +72,7 @@ export default function Settings() {
         invoke<BuildInfo>("get_build_info"),
       ]);
       setSettings(s);
+      launchEdited.current = false;
       setBuildInfo(b);
     } catch (err) {
       console.error("Failed to load settings:", err);
@@ -86,6 +89,7 @@ export default function Settings() {
     setError(null);
     try {
       await invoke("save_settings", { settings });
+      launchEdited.current = false;
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
@@ -102,6 +106,7 @@ export default function Settings() {
         filters: [{ name: "Executable", extensions: ["exe"] }],
       });
       if (selected) {
+        launchEdited.current = true;
         setSettings((prev) => ({
           ...prev,
           custom_exe_path: selected as string,
@@ -182,12 +187,15 @@ export default function Settings() {
       <div className="mb-8">
         <GameLocation
           onChanged={(status) => {
-            // Only the one field, so an unsaved launch-method edit sitting in
-            // this form is not thrown away by a reload.
             setSettings((prev) => ({
               ...prev,
               install_path: status.source === "manual" ? status.install_path : null,
             }));
+            // A newly located CU5 install can change the default. Preserve
+            // any launch method or EXE path the player is still editing.
+            void invoke<LauncherSettings>("get_settings").then((next) => {
+              if (!launchEdited.current) setSettings(next);
+            }).catch((err) => setError(String(err)));
             void invoke<BuildInfo>("get_build_info").then(setBuildInfo).catch(() => {});
           }}
         />
@@ -205,11 +213,11 @@ export default function Settings() {
           Launch Configuration
         </h3>
 
-        <div className="space-y-3">
+        <div className="space-y-3" onChangeCapture={() => { launchEdited.current = true; }}>
           {/* Steam option */}
           <label
             className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition-all duration-200
-              ${settings.launch_method === "steam"
+              ${viaSteam
                 ? "bg-surface-card border-mjolnir-gold/40 shadow-sm shadow-mjolnir-gold/5"
                 : "bg-surface-primary border-border-subtle hover:border-border-subtle/80"
               }`}
@@ -217,15 +225,15 @@ export default function Settings() {
             <input
               type="radio"
               name="launch_method"
-              value="steam"
-              checked={settings.launch_method === "steam"}
-              onChange={() => setSettings((prev) => ({ ...prev, launch_method: "steam" }))}
+              value="steam_protected"
+              checked={viaSteam}
+              onChange={() => setSettings((prev) => ({ ...prev, launch_method: "steam_protected" }))}
               className="mt-0.5 accent-mjolnir-gold"
             />
             <div>
               <span className="text-sm font-medium text-text-primary">Launch via Steam</span>
               <p className="text-xs text-text-secondary mt-0.5">
-                Opens <code className="text-[11px] bg-surface-hover px-1 py-0.5 rounded">steam://rungameid/2806050</code> — recommended for Steam users
+                Use Steam for protected play on CU5. Set aside mods on Home before launching.
               </p>
             </div>
           </label>
@@ -273,7 +281,8 @@ export default function Settings() {
             <div className="flex-1">
               <span className="text-sm font-medium text-text-primary">Launch EXE directly</span>
               <p className="text-xs text-text-secondary mt-0.5">
-                Run a specific game executable — useful for non-Steam installs or custom builds
+                Default for Steam on CU5. MJOLNIR starts Steam for sign-in and runs the game with{" "}
+                <code>-noeac</code> for modded play. Leave the path blank to use the detected game.
               </p>
             </div>
           </label>
@@ -290,7 +299,7 @@ export default function Settings() {
                     custom_exe_path: e.target.value || null,
                   }))
                 }
-                placeholder="C:\...\HaloCampaignEvolved.exe"
+                placeholder="Auto-detect HaloCampaignEvolved.exe"
                 className="flex-1 px-3 py-2 rounded-lg text-sm bg-surface-primary border border-border-subtle
                   text-text-primary placeholder-text-secondary/50
                   focus:outline-none focus:border-mjolnir-gold/50 focus:ring-1 focus:ring-mjolnir-gold/20
