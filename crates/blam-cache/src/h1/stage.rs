@@ -455,7 +455,7 @@ fn build_clusters_json(
 /// `mod2` (`+0xAC` markers, stride `0x40`, instances at `+0x34` stride `0x20`:
 /// `node` i8 at `+0x02`, `pos` f32x3 at `+0x04`, `rot` quat at `+0x10`),
 /// composed with its node's rest pose (`+0xB8`, stride `0x9C`).
-fn h1_marker_local_transforms(map: &CacheFile, mod_datum: u32, marker: &str) -> Vec<([f32; 3], [f32; 3])> {
+pub(crate) fn h1_marker_local_transforms(map: &CacheFile, mod_datum: u32, marker: &str) -> Vec<([f32; 3], [f32; 3])> {
     let mut out = Vec::new();
     if marker.is_empty() {
         return out;
@@ -1060,7 +1060,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     // The skies go last, after every placed object, as halo2ue lists them:
     // the scenery swap picks a tree's or rock's variant by its entry's index.
     let mut sky_entries: Vec<Value> = Vec::new();
-    let mut staged_models: BTreeMap<u32, Option<String>> = BTreeMap::new();
+    let mut staged_models: BTreeMap<(u32, bool), Option<String>> = BTreeMap::new();
     let mut staged_collisions: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut staged_attachments: BTreeMap<u32, (Vec<Value>, Vec<Value>, Vec<H1VfxAttach>)> = BTreeMap::new();
     let mut staged_antrs: BTreeMap<u32, Option<Value>> = BTreeMap::new();
@@ -1167,7 +1167,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
                     cached.clone()
                 } else {
                     let stem = format!("{}__sky", sanitize(&sky_name));
-                    let res = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
+                    let res = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes, false)?;
                     if let Some(ref rel) = res {
                         model_manifest.push(json!({ "tag_path": sky_name, "gltf": rel, "skeletal": false }));
                     }
@@ -1350,15 +1350,19 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     for obj in placed_objs {
         let model_rel = if obj.kind != "sound_scenery" {
             if let Some(md) = obj.mod_datum {
-                if let Some(existing) = staged_models.get(&md) {
+                // A machine's model keeps its nodes, markers and vertex
+                // weights: the scene tools move each node's part by the
+                // device animation and place sounds at its markers.
+                let skinned = obj.tag_class == "mach";
+                if let Some(existing) = staged_models.get(&(md, skinned)) {
                     existing.clone()
                 } else {
-                    let stem = format!("{}__scen", sanitize(&obj.asset));
-                    let staged = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
+                    let stem = format!("{}__{}", sanitize(&obj.asset), if skinned { "mach" } else { "scen" });
+                    let staged = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes, skinned)?;
                     if let Some(ref rel) = staged {
                         model_manifest.push(json!({ "tag_path": obj.asset, "gltf": rel, "skeletal": false }));
                     }
-                    staged_models.insert(md, staged.clone());
+                    staged_models.insert((md, skinned), staged.clone());
                     staged
                 }
             } else {
@@ -1690,15 +1694,15 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         };
         e["origin_offset"] = json!(origin_offset);
         let Some(md) = mod_d else { continue };
-        let model_rel = if let Some(existing) = staged_models.get(&md) {
+        let model_rel = if let Some(existing) = staged_models.get(&(md, false)) {
             existing.clone()
         } else {
             let stem = format!("{}__{}", sanitize(&name), e["tag_class"].as_str().unwrap_or("item"));
-            let staged = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
+            let staged = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes, false)?;
             if let Some(ref rel) = staged {
                 model_manifest.push(json!({ "tag_path": name, "gltf": rel, "skeletal": false }));
             }
-            staged_models.insert(md, staged.clone());
+            staged_models.insert((md, false), staged.clone());
             staged
         };
         if let Some(rel) = model_rel {

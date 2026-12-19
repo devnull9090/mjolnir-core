@@ -9,8 +9,53 @@ use serde_json::json;
 use crate::h1::cache::Struct;
 use crate::h1::shader::ShaderTable;
 use crate::h1::Cache;
-use crate::h2::render::{to_gltf, Gltf, Prim, WU_TO_M};
+use crate::h2::render::{normalize_skin, to_gltf, Gltf, GltfJoint, Prim, WU_TO_M};
 use crate::Error;
+
+fn read_i16_le(b: &[u8], off: usize) -> Option<i16> {
+    let end = off.checked_add(2)?;
+    Some(i16::from_le_bytes(b.get(off..end)?.try_into().ok()?))
+}
+
+/// A `mod2`'s skeleton for a skinned glTF: its nodes (`+0xB8`, stride
+/// `0x9C`: parent `+0x24`, translation `+0x28`, rotation `+0x34`), then each
+/// marker instance (`+0xAC`, stride `0x40`, instances `+0x34` stride `0x20`:
+/// node `+0x02`, translation `+0x04`, rotation `+0x10`) as a child of its
+/// node named `marker_<name>`, or `marker_<name>_<k>` when the marker has
+/// more than one instance. Rotations are stored conjugated
+/// (`h1_quat_matrix`), so they are conjugated back here. Returns the joints
+/// and how many of them are nodes (the rest are markers, which no vertex
+/// hangs on).
+fn mod2_skeleton(root: &Struct<'_>) -> (Vec<GltfJoint>, usize) {
+    let name_at = |s: &Struct<'_>| {
+        s.slice(0, 32)
+            .map(|b| {
+                let nul = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+                String::from_utf8_lossy(&b[..nul]).into_owned()
+            })
+            .unwrap_or_default()
+    };
+    let conj = |s: &Struct<'_>, off: usize| [-s.f32(off), -s.f32(off + 4), -s.f32(off + 8), s.f32(off + 12)];
+    let mut joints: Vec<GltfJoint> = root
+        .block(0xB8, 0x9C)
+        .iter()
+        .map(|n| GltfJoint { name: name_at(&n), parent: n.i16(0x24), t: n.vec3(0x28), r: conj(&n, 0x34) })
+        .collect();
+    let nodes = joints.len();
+    for m in root.block(0xAC, 0x40).iter() {
+        let name = name_at(&m);
+        let instances = m.block(0x34, 0x20);
+        for (k, inst) in instances.iter().enumerate() {
+            let node = inst.u8(0x02) as usize;
+            if node >= nodes {
+                continue;
+            }
+            let label = if instances.count > 1 { format!("marker_{name}_{k}") } else { format!("marker_{name}") };
+            joints.push(GltfJoint { name: label, parent: node as i16, t: inst.vec3(0x04), r: conj(&inst, 0x10) });
+        }
+    }
+    (joints, nodes)
+}
 
 fn read_f32_le(b: &[u8], off: usize) -> Option<f32> {
     let end = off.checked_add(4)?;
@@ -343,6 +388,10 @@ pub fn stage_bsp_indexed(
 }
 
 /// Stage a Halo 1 `mod2` (gbxmodel) tag into `models/<stem>.gltf`.
+/// `skinned` writes its nodes and markers as glTF nodes and each vertex's
+/// node weights as `JOINTS_0`/`WEIGHTS_0` (a machine's: the scene tools move
+/// the part each node carries by the device animation and place a sound at
+/// its marker); otherwise the model is one static mesh.
 pub fn stage_mod2(
     cache: &mut Cache,
     mod2_datum: u32,
@@ -350,6 +399,7 @@ pub fn stage_mod2(
     dir: &Path,
     shaders: &mut ShaderTable,
     notes: &mut Vec<String>,
+    skinned: bool,
 ) -> Result<Option<String>, Error> {
     let v_base = cache.map.model_vertices_offset;
     let i_base = cache.map.model_indices_offset;
@@ -374,6 +424,7 @@ pub fn stage_mod2(
         .map(|s| s.tagref(0x00).map(|r| r.datum).unwrap_or(0))
         .collect();
 
+    let (skeleton, node_count) = if skinned { mod2_skeleton(&root) } else { (Vec::new(), 0) };
     let geoms = root.block(0xD0, 0x30);
     let mut geom_indices = Vec::new();
     for reg in root.block(0xC4, 0x4C).iter() {
@@ -408,6 +459,9 @@ pub fn stage_mod2(
         idx_off: usize,
         vert_cnt: usize,
         vert_off: usize,
+        /// The part's local node table (`+0x6B` count, `+0x6C` indices),
+        /// when its flags (`+0x00` bit 1) say its vertices index it.
+        local_nodes: Vec<u8>,
     }
     let mut parts = Vec::new();
     for gi in geom_indices {
@@ -424,6 +478,12 @@ pub fn stage_mod2(
             let idx_off = p.u32(0x4C) as usize;
             let vert_cnt = p.u32(0x58) as usize;
             let vert_off = p.u32(0x64) as usize;
+            let local_nodes = if p.u32(0x00) & 2 != 0 {
+                let n = (p.u8(0x6B) as usize).min(22);
+                (0..n).map(|k| p.u8(0x6C + k)).collect()
+            } else {
+                Vec::new()
+            };
             if tri_cnt >= 1 && vert_cnt > 0 {
                 parts.push(ModPart {
                     shader_datum,
@@ -432,6 +492,7 @@ pub fn stage_mod2(
                     idx_off,
                     vert_cnt,
                     vert_off,
+                    local_nodes,
                 });
             }
         }
@@ -496,6 +557,29 @@ pub fn stage_mod2(
             prim.uv0.push([u * u_scale, v * v_scale]);
             prim.uv1.push([0.0, 0.0]);
             prim.incident.push([0.0, 0.0, 0.0]);
+            if node_count > 0 {
+                // Two nodes and their weights after the texture coordinate
+                // (`+0x38`, `+0x3A`, `+0x3C`, `+0x40`); -1 is no node.
+                let node = |off: usize| {
+                    let n = read_i16_le(data, vo + off).unwrap_or(-1);
+                    let n = usize::try_from(n).ok()?;
+                    let n = if part.local_nodes.is_empty() { Some(n) } else { part.local_nodes.get(n).map(|&g| g as usize) };
+                    n.filter(|&g| g < node_count).map(|g| g as u8)
+                };
+                let weight = |off: usize| read_f32_le(data, vo + off).filter(|w| w.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0);
+                let (n0, n1) = (node(0x38), node(0x3A));
+                let (w0, w1) = (if n0.is_some() { weight(0x3C) } else { 0.0 }, if n1.is_some() { weight(0x40) } else { 0.0 });
+                let q = |w: f32| (w * 255.0).round() as u8;
+                let (j, w) = match (n0, n1) {
+                    (Some(a), Some(b)) => ([a, b, 0, 0], [q(w0), q(w1), 0, 0]),
+                    (Some(a), None) => ([a, 0, 0, 0], [255, 0, 0, 0]),
+                    (None, Some(b)) => ([b, 0, 0, 0], [255, 0, 0, 0]),
+                    (None, None) => ([0, 0, 0, 0], [255, 0, 0, 0]),
+                };
+                let (j, w) = normalize_skin(j, w, node_count);
+                prim.joints.push(j);
+                prim.weights.push(w);
+            }
         }
 
         let v_len = prim.positions.len();
@@ -527,7 +611,11 @@ pub fn stage_mod2(
     if primitives.is_empty() {
         return Ok(None);
     }
-    gltf.write(&dir.join("models"), out_stem, primitives)?;
+    if node_count > 0 {
+        gltf.write_skinned(&dir.join("models"), out_stem, primitives, &skeleton, 1.0, &[])?;
+    } else {
+        gltf.write(&dir.join("models"), out_stem, primitives)?;
+    }
     Ok(Some(format!("models/{out_stem}.gltf")))
 }
 

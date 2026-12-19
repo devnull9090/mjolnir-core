@@ -366,6 +366,23 @@ def marker_motion(staging, entry, marker):
             "s1": round(m["s1"], 5), "period": m["period"], "position": m["position"]}
 
 
+def emitter_motion(staging, entries, emitter):
+    """marker_motion for an emitter the native stager wrote (`attached_to`,
+    `marker`, `pos` in CE world units): the machine placement of that asset
+    nearest the emitter, since several can share one (Infinity's two beam
+    emitters). None for an emitter on no machine, or on a marker that does
+    not move."""
+    asset, marker = emitter.get("attached_to"), emitter.get("marker")
+    if not asset or not marker:
+        return None
+    pos = emitter.get("pos") or [0, 0, 0]
+    near = [e for e in entries if e.get("kind") == "machine" and e.get("asset") == asset and e.get("pos")]
+    if not near:
+        return None
+    e = min(near, key=lambda e: sum((e["pos"][k] - pos[k]) ** 2 for k in range(3)))
+    return marker_motion(staging, e, marker)
+
+
 def object_rotation(yaw, pitch, roll):
     """CE object rotation, row-major (as gen_ce_level.py has it): yaw about
     z, then pitch and roll about the world's y and x axes."""
