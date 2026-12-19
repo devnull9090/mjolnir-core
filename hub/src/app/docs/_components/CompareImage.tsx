@@ -19,14 +19,16 @@ export function CompareImage({
   alt,
   beforeLabel = "Classic",
   afterLabel = "Remastered",
+  startAfter = false,
 }: {
   before: string;
   after: string;
   alt: string;
   beforeLabel?: string;
   afterLabel?: string;
+  startAfter?: boolean;
 }) {
-  const [pos, setPos] = useState(50);
+  const [pos, setPos] = useState(startAfter ? 0 : 50);
   const tag =
     "pointer-events-none absolute top-2 rounded bg-black/60 px-2 py-1 font-mono text-[10px] uppercase tracking-widest text-white";
   return (
@@ -40,13 +42,13 @@ export function CompareImage({
           className="pointer-events-none absolute inset-0 block h-full w-full object-cover"
           style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }} />
         <span className="pointer-events-none absolute inset-y-0 block w-0.5 -translate-x-1/2 bg-white shadow-[0_0_6px_rgba(0,0,0,.6)]"
-          style={{ left: `${pos}%` }}>
-          <span className="absolute left-1/2 top-1/2 block -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-white px-2 py-1 font-mono text-xs font-bold text-black">
-            ‹ ›
-          </span>
+          style={{ left: `${pos}%` }} />
+        <span className="pointer-events-none absolute top-1/2 block -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-white px-2 py-1 font-mono text-xs font-bold text-black"
+          style={{ left: `clamp(1.5rem, ${pos}%, 100% - 1.5rem)` }}>
+          ‹ ›
         </span>
-        <span className={`${tag} left-2`}>{beforeLabel}</span>
-        <span className={`${tag} right-2`}>{afterLabel}</span>
+        {pos > 0 && <span className={`${tag} left-2`}>{beforeLabel}</span>}
+        {pos < 100 && <span className={`${tag} right-2`}>{afterLabel}</span>}
         <input
           type="range"
           min={0}
@@ -54,7 +56,8 @@ export function CompareImage({
           step={0.1}
           value={pos}
           onChange={(e) => setPos(Number(e.target.value))}
-          aria-label={`${alt}: drag to compare ${beforeLabel.toLowerCase()} and ${afterLabel.toLowerCase()}`}
+          aria-valuetext={`${beforeLabel} ${Math.round(pos)}%, ${afterLabel} ${100 - Math.round(pos)}%`}
+          aria-label={`Compare ${beforeLabel.toLowerCase()} and ${afterLabel.toLowerCase()} — ${alt}`}
           className="absolute inset-0 h-full w-full cursor-ew-resize opacity-0"
         />
       </span>
