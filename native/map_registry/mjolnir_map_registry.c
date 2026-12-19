@@ -90,6 +90,8 @@ static const exe_profile_t exe_profiles[] = {
      0x480b800u, 0xdb2d9e8u, 0x7defba0u, 0x7e0d870u, 0x30u, 192u, 96u, 112u, 128u},
     {0x0d7796c2u, "Steam CU5 27436018", 0x3848f80u, 0x3849ad0u, 0x387fa60u, 0x38733d0u, 0xd9bf380u, 0x480b900u, 0xd9bf588u,
      0x480b9c0u, 0xdb2e9a8u, 0x7df0410u, 0x7e0e0e0u, 0x30u, 192u, 96u, 112u, 128u},
+    {0xf254a089u, "Game Pass CU5 1174353", 0x34039d0u, 0x3404520u, 0x3438e40u, 0x342dd70u, 0xc936e00u, 0x43509b0u,
+     0xc937008u, 0x4350a70u, 0xca995a0u, 0x79511b0u, 0x796ee80u, 0x30u, 192u, 96u, 112u, 128u},
 };
 
 // IModuleInterface: 8 virtuals; FAssetRegistryModule::Get() is the ninth.
@@ -1465,6 +1467,23 @@ static const sim_profile_t sim_profiles[] = {
     {
         0x6b21bb78u,
         "Steam CU5 27436018",
+        MEGALO_CU5_27436018,
+        sizeof MEGALO_CU5_27436018 / sizeof MEGALO_CU5_27436018[0],
+        sizeof MEGALO_CU5_27436018 / sizeof MEGALO_CU5_27436018[0],
+        1,
+        0x136e5c0u,
+        0xba1f60u,
+        0x18b09bu,
+        0x31d310u,
+        0x18b098u,
+        0x00192270e8f18b41ull,
+        32,
+        1,
+        1,
+    },
+    {
+        0x6b21bd9au,
+        "Game Pass CU5 1174353",
         MEGALO_CU5_27436018,
         sizeof MEGALO_CU5_27436018 / sizeof MEGALO_CU5_27436018[0],
         sizeof MEGALO_CU5_27436018 / sizeof MEGALO_CU5_27436018[0],
