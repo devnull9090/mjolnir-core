@@ -41,6 +41,34 @@
     {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
+      "version": "0.29.4",
+      "tag": "launcher-v0.29.4",
+      "title": "Launch MJOLNIR on Game Pass CU5",
+      "date": "2026-12-19",
+      "summary": "If you play on PC Game Pass, Launch Game now starts the game with your mods and without Easy Anti-Cheat, so you can join MJOLNIR lobbies.",
+      "body": "### Changed\n\n- **MJOLNIR lobbies on Game Pass.** Keep your mods installed and choose **Launch Game**. The launcher starts the game with `-noeac` and you sign in to Xbox as usual. If you use Game Pass, install code mods 0.72.0 too.\n- **Firefight and other protected modes on Game Pass.** Choose **Set Aside Mods for Protected Play** on Home, then choose **Launch Game**. The launcher starts the game through the Xbox app with Easy Anti-Cheat.\n\n### Fixed\n\n- **First start on a new PC.** The game can show its splash screen and then close without starting. The launcher now detects this and starts the game once more.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "MJOLNIR lobbies on Game Pass. Keep your mods installed and choose Launch Game. The launcher starts the game with -noeac and you sign in to Xbox as usual. If you use Game Pass, install code mods 0.72.0 too.",
+            "Firefight and other protected modes on Game Pass. Choose Set Aside Mods for Protected Play on Home, then choose Launch Game. The launcher starts the game through the Xbox app with Easy Anti-Cheat."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "First start on a new PC. The game can show its splash screen and then close without starting. The launcher now detects this and starts the game once more."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.29.4",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.4.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.4"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
       "version": "0.29.3",
       "tag": "launcher-v0.29.3",
       "title": "Choose the right launch mode for your match",
