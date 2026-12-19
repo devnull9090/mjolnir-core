@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- Render from the repository root in PowerShell.
+$art='hub/public/blog-images/cu5-multiplayer-is-back'
+$shot=([Uri](Resolve-Path "$art/oddball.webp").Path).AbsoluteUri
+python tools/blog/render_featured.py --html blog/featured/cu5-multiplayer-is-back.html --out "$art/featured.jpg" --var "SHOT=$shot"
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MJOLNIR multiplayer is back on CU5</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    position: relative;
+    background: #06111e;
+    font-family: Bahnschrift, "Segoe UI", system-ui, sans-serif;
+    color: #f5faff;
+  }
+  img { position: absolute; width: 1880px; height: auto; left: -469px; top: -404px; }
+  .shade {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 570px 200px at 39% 102%, #051323 44%, transparent 90%),
+      linear-gradient(90deg, #040e1b 0%, #061422ee 20%, #071628cf 41%, #07152233 63%, transparent 77%),
+      linear-gradient(0deg, #051529aa, transparent 33%, transparent 83%, #06112042);
+  }
+  main { position: absolute; left: 62px; top: 64px; }
+  .brand, .kicker { font-weight: 700; text-transform: uppercase; }
+  .brand { display: flex; align-items: center; gap: 17px; font-size: 20px; letter-spacing: 4px; }
+  .brand::before {
+    content: "";
+    width: 45px;
+    height: 14px;
+    transform: skewX(-32deg);
+    background: linear-gradient(90deg, #65cbf9 25%, transparent 25% 36%, #65cbf9 36% 62%,
+      transparent 62% 73%, #65cbf9 73%);
+  }
+  .kicker { margin: 113px 0 20px; font-size: 19px; letter-spacing: 3.2px; color: #ffce76; }
+  h1 { margin: 0; font-size: 91px; font-weight: 800; line-height: .98; letter-spacing: -3px; }
+  h1 span { display: block; font-size: 119px; color: #8de6ff; letter-spacing: -4px; }
+</style>
+</head>
+<body>
+  <img src="{{SHOT}}" alt="">
+  <div class="shade"></div>
+  <main>
+    <div class="brand">MJOLNIR Core</div>
+    <div class="kicker">Campaign Evolved &nbsp;/&nbsp; CU5</div>
+    <h1>MULTIPLAYER<span>IS BACK</span></h1>
+  </main>
+</body>
+</html>
