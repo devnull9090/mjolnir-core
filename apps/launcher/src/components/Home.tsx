@@ -337,9 +337,9 @@ export default function Home({
                 />
                 <h3 className="text-sm font-bold text-text-primary">
                   {!eacStatus.safe_for_online
-                    ? "Easy Anti-Cheat Safety"
+                    ? "MJOLNIR lobbies and protected play"
                     : eacStatus.set_aside_active
-                      ? "Safe for Online Play — Mods Set Aside"
+                      ? "Mods set aside for protected play"
                       : "Ready for protected play through the store"}
                 </h3>
                 {!eacStatus.safe_for_online ? (
@@ -351,7 +351,8 @@ export default function Home({
 
               {!eacStatus.safe_for_online ? (
                 <p className="text-xs text-text-secondary leading-relaxed">
-                  CU5 added Easy Anti-Cheat (<span className="font-mono">start_protected_game.exe</span>).{" "}
+                  For MJOLNIR lobbies on Steam, keep mods installed and use{" "}
+                  <strong>Launch EXE directly</strong> in Settings.{" "}
                   <span className="font-semibold text-amber-300">
                     {eacStatus.active_mod_paks.length} mod pak file
                     {eacStatus.active_mod_paks.length === 1 ? "" : "s"}
@@ -362,7 +363,7 @@ export default function Home({
                     {eacStatus.active_ue4ss_files.length === 1 ? "" : "s"}
                   </span>{" "}
                   ({formatSize(eacStatus.active_bytes)}) are in the game folder. Set them aside before
-                  starting a protected game through Steam or Game Pass.
+                  starting Firefight or other Easy Anti-Cheat protected modes through Steam or Game Pass.
                 </p>
               ) : eacStatus.set_aside_active ? (
                 <p className="text-xs text-text-secondary leading-relaxed">
@@ -374,17 +375,18 @@ export default function Home({
                       (<span className="font-mono text-[11px]">{eacStatus.set_aside_dir}</span>)
                     </>
                   ) : null}
-                  . Restore them to play with MJOLNIR again.
+                  . Choose <strong>Restore Mods</strong> to rejoin MJOLNIR lobbies.
                 </p>
               ) : (
                 <p className="text-xs text-text-secondary leading-relaxed">
-                  No mod paks or UE4SS DLLs detected in the install folder. Ready for Steam or Game Pass
-                  online play.
+                  No mod paks or UE4SS DLLs detected in the install folder. Start through Steam or
+                  Game Pass for protected play.
                 </p>
               )}
               {eacStatus.direct_launch && (
                 <p className="text-xs text-text-primary leading-relaxed">
-                  Launch starts the game EXE with <code>-noeac</code>. Protected multiplayer is unavailable in this mode.
+                  Launch Game currently uses <code>-noeac</code>. For protected play, select the
+                  store in Settings.
                 </p>
               )}
             </div>
@@ -399,7 +401,7 @@ export default function Home({
                 >
                   {eacBusy === "set-aside"
                     ? "Setting Aside…"
-                    : "Set Aside Mods for Safe Online Play"}
+                    : "Set Aside Mods for Protected Play"}
                 </ActionButton>
               ) : eacStatus.set_aside_active ? (
                 <ActionButton

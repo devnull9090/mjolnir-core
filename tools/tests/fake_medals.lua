@@ -57,9 +57,13 @@ function Fake.new(path)
         return true
     end
 
-    exports.mjolnir_medals_take = function()
-        local ready, first = {}, {}
+    exports.mjolnir_medals_take = function(now, hold)
+        local ready, first, waiting = {}, {}, {}
         for _, e in ipairs(pending) do
+            if now and hold and now - e.at < hold then
+                waiting[#waiting + 1] = e
+                goto continue
+            end
             first[e.cause] = math.min(first[e.cause] or math.huge, e.seq)
             local hidden = false
             for _, by in ipairs(pending) do
@@ -68,8 +72,9 @@ function Fake.new(path)
                 end
             end
             if not hidden then ready[#ready + 1] = e end
+            ::continue::
         end
-        pending = {}
+        pending = waiting
         table.sort(ready, function(a, b)
             if first[a.cause] ~= first[b.cause] then return first[a.cause] < first[b.cause] end
             if a.def.class ~= b.def.class then return a.def.class < b.def.class end

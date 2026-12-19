@@ -50,9 +50,11 @@ When MJOLNIR finds the **CU5** Steam build, it defaults to starting
 selected Steam. It starts Steam if needed and waits for sign-in. If that
 times out, finish signing in to Steam and try again.
 
-For protected play, set aside mods on **Home** and choose Steam or Game Pass
-in **Settings**. Both routes check for mod files before launch. To return to
-modded play on Steam, use **Restore Mods** on Home and select direct EXE launch.
+For MJOLNIR lobbies on Steam, keep mods installed and choose **Launch EXE
+directly** in **Settings**. For Firefight and other protected modes, choose
+**Set Aside Mods for Protected Play** on **Home**, then select Steam or Game
+Pass in **Settings**. Both store routes check for mod files before launch.
+To return to MJOLNIR, choose **Restore Mods** and select direct EXE launch.
 
 ## How the hub side is put together
 

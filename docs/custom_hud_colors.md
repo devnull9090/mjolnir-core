@@ -146,7 +146,7 @@ mods/MJOLNIRHudColor/
 
 Five patterns worth copying into any UE4SS Lua mod you write:
 
-1. **Event-driven, never a per-frame loop.** `main.lua` has no tick loop. It applies once at startup, on `/Script/Engine.PlayerController:ClientRestart` (new `UWorld`), via `NotifyOnNewObject` when `WBP_MainMenu_C`, `WBP_PauseMenu_C`, or `WBP_HUD_Main_C` spawns, and on `WBP_GrenadeCradle_C:OnGrenadeSwapAnimMiddlePoint` when grenades swap.
+1. **Event-driven, never a per-frame loop.** `main.lua` checks settings at startup, on world travel, when menus or the HUD open, and on grenade swaps. Shipped cyan (`default`) skips all object searches and writes unless it needs to restore a previous theme. With a custom palette, a grenade swap refreshes images and materials without walking every Unreal object for text styles. A changed setting or a pending world or menu update still gets a full pass.
 2. **Use `NotifyOnNewObject` for Blueprint classes.** `RegisterHook` on a `/Game/...` Blueprint function fails at startup if that package has not loaded yet. `NotifyOnNewObject` succeeds upfront and lets you bind `BP_OnActivated` or sibling widget hooks lazily once the package is in memory.
 3. **Snapshot originals before mutating.** Recording each touched parameter's shipped linear RGBA on first sight lets you switch themes repeatedly (even after the original cyan is gone) and restore `default` cleanly.
 4. **Declare settings in `mod.json`, store values outside the mod directory.** Using the [Mod Settings API](mod_settings_api.md) (`ModSettings.lua` for Lua or `native/include/mjolnir_mod_settings.h` for native C DLLs) gives players a native UI in the launcher while keeping signed mod folders clean and update-safe.

@@ -87,6 +87,74 @@ end
 local out = {}
 eq(Waypoint.project(view(), { x = 3000, y = 0, z = 0 }, W, H, MX, MY, out), out, "fills the table it is given")
 
+-- The distance under a carried badge must not cover the player's head.
+-- Keep the world anchor when it already has room, even through a scope.
+do
+    local function carried(camera, x, y, z)
+        return Waypoint.project(camera, { x = x, y = y, z = z, helmetGap = 145 }, W, H, MX, MY)
+    end
+    for _, distance in ipairs({ 950, 1900, 2800, 7000, 25000 }) do
+        local raised = carried(view(), distance, 0, 175)
+        local head = project(view(), distance, 0, 30)
+        assert(raised.seen and head.y - raised.y >= 54.99, "clear of the helmet at " .. distance)
+        near(raised.x, head.x, "still over the carrier")
+    end
+    local slope = view(0, 12)
+    local head = project(slope, 8000, 500, 1700)
+    near(carried(slope, 8000, 500, 1845).y, head.y - 55, "uphill carrier")
+    local zoom = view(0, 0, 35)
+    near(carried(zoom, 2400, 0, 175).y, project(zoom, 2400, 0, 175).y, "no extra lift when zoomed")
+    near(carried(view(), 10000, 0, 3350).y, MY, "the top safe margin still holds")
+    local side = carried(view(), 3000, 8500, 175)
+    local plain = project(view(), 3000, 8500, 175)
+    near(side.angle, plain.angle, "same off-screen direction")
+    near(side.y, plain.y, "same edge position")
+end
+
+-- The lower inset applies before the on-screen test as well as behind
+-- the camera. The upper and side margins stay where they were.
+for _, h in ipairs({ 720, 1080, 1440, 2160 }) do
+    local w, inset = h * 16 / 9, h * 0.18
+    local function mark(x, y, z)
+        return Waypoint.project(view(), { x = x, y = y, z = z }, w, h, w * 0.05, h * 0.14, out, inset)
+    end
+    near(mark(-1, 0, 0).y, h - inset, "behind, clear of the score")
+    near(mark(3000, 0, -1050).y, h - inset, "low, clear of the score")
+    eq(out.seen, false, "below the visible area")
+    eq(mark(3000, 0, -900).seen, true, "visible above the inset")
+    near(mark(3000, 0, 9000).y, h * 0.14, "same top margin")
+    near(mark(3000, 9000, 0).x, w * 0.95, "same side margin")
+end
+
+-- Two off-screen flags at the same edge keep both distances legible.
+do
+    local function at(x, y)
+        local projected = { x = x, y = y, at = 10, width = 1920, height = 1080 }
+        return { projected = projected, offset = function(dx, dy)
+            projected.left, projected.top = x + dx, y + dy
+        end }
+    end
+    local a, b = at(995, 885.6), at(1050, 885.6)
+    Waypoint.spaceFlags(a, b, 10)
+    near(b.projected.left - a.projected.left, 194.4, "two distances behind the player")
+    near(a.projected.top, 885.6, "still above the score")
+    a.projected.seen = true
+    Waypoint.spaceFlags(a, b, 10)
+    near(a.projected.left, 995, "back on its flag in view")
+    near(b.projected.left, 1050, "remaining flag follows its own bearing")
+    a, b = at(1790, 151.2), at(1760, 151.2)
+    Waypoint.spaceFlags(a, b, 10)
+    near(a.projected.left, 1824, "stays inside the right margin")
+    assert(a.projected.left > b.projected.left, "keep marker order")
+    a, b = at(96, 420), at(96, 420)
+    Waypoint.spaceFlags(a, b, 10)
+    near(a.projected.left, 96, "coincident flags stay on their side")
+    near(b.projected.top - a.projected.top, 151.2, "vertically separated")
+    a.projected.at = nil
+    Waypoint.spaceFlags(a, b, 10)
+    near(b.projected.top, 420, "gone flag makes room")
+end
+
 -- What goes under the badge.
 eq(Waypoint.label(145, ""), "145 M", "distance")
 eq(Waypoint.label(145, " ABOVE"), "145 M ABOVE", "and up")
@@ -98,6 +166,14 @@ eq(Waypoint.wordsOver(-150), true, "down and left")
 eq(Waypoint.wordsOver(90), false, "right is clear")
 eq(Waypoint.wordsOver(0), false, "up is clear")
 eq(Waypoint.wordsOver(nil), false, "no arrow, no need")
+do
+    local corner = { x = 1824, y = 780, width = 1920, height = 1080 }
+    eq(Waypoint.wordsOver(105.7, corner), true, "above the secondary weapon shortcut on Blood Gulch")
+    corner.x = 96
+    eq(Waypoint.wordsOver(nil, corner), true, "also protect the grenade readout for a visible flag")
+    corner.y = 400
+    eq(Waypoint.wordsOver(-90, corner), false, "back below the badge once clear of the corner")
+end
 
 -- Over the crosshair it fades, and a flashing one never vanishes.
 eq(Waypoint.opacity(640, 360, W, H, false, 0), 0.35, "faded over the crosshair")
@@ -118,5 +194,88 @@ eq(marker.point(pc, { x = 0, y = 0, z = 0 }, { 1, 1, 1 }, "Koth", "1 M", false, 
 eq(#logged, 1, "said once")
 marker.frame(pc, 0)
 marker.hide()
+
+-- Drive the actual widget from visible flag to off-screen and back.
+-- The texture and the older text fallback take different colour types.
+local function exercisePointer(hasArt)
+    local parts = {}
+    local function noop() end
+    local function valid() return true end
+    FName, FText = tostring, tostring
+    local lib = {
+        IsValid = valid,
+        Create = function()
+            return { WidgetTree = {}, IsValid = valid, AddToViewport = noop, SetDesiredSizeInViewport = noop,
+                SetAlignmentInViewport = noop, SetPositionInViewport = noop, SetVisibility = noop, SetRenderOpacity = noop }
+        end,
+        MakeSoftObjectPath = function(_, path) return path end,
+        Conv_SoftObjPathToSoftObjRef = function(_, path) return path end,
+        LoadAsset_Blocking = function(_, path)
+            if not hasArt and path:find("WaypointArrow", 1, true) then return nil end
+            return { IsValid = valid, path = path }
+        end,
+    }
+    StaticFindObject = function(path)
+        if path:find("Library", 1, true) then return lib end
+        return { IsValid = valid, path = path }
+    end
+    StaticConstructObject = function(cls, _, name)
+        local w = { class = cls.path, Font = {}, IsValid = valid, AddChildToCanvas = function(_, item) return item end }
+        parts[name] = w
+        return setmetatable(w, { __index = function(_, method)
+            assert(method:match("^Set"), method)
+            return function(self, value) self[method:sub(4)] = value end
+        end })
+    end
+    local controller = {
+        GetViewportSize = function(_, t) t.SizeX, t.SizeY = 1920, 1080 end,
+        PlayerCameraManager = { IsValid = valid, GetFOVAngle = function() return 85 end,
+            GetCameraLocation = function() return { X = 0, Y = 0, Z = 0 } end,
+            GetCameraRotation = function() return { Pitch = 0, Yaw = 0 } end },
+    }
+    -- Each game process caches the two Blueprint libraries it looks up.
+    local flag = dofile("mods/MJOLNIRHud/Scripts/waypoint.lua").new(error)
+    eq(flag.point(controller, { x = 3000, y = 0, z = 0 }, { 1, 0.3, 0.2 }, "Ctf", "10 M", false, 0), true)
+    local arrow = parts.MJOLNIRWaypointArrow
+    flag.frame(controller, 0)
+    eq(arrow.Visibility, 1, "no arrow on a visible flag")
+    eq(parts.MJOLNIRWaypointIcon.BrushFromTexture.path, "/Game/MJOLNIR/UI/ModeIcons/T_MJMode_Ctf.T_MJMode_Ctf")
+    eq(parts.MJOLNIRWaypointWords.Font.Size, 36)
+    eq(parts.MJOLNIRWaypointWords.Font.TypefaceFontName, "Medium")
+    eq(rawget(parts.MJOLNIRWaypointWords, "RenderScale"), nil)
+    eq(rawget(arrow, "RenderScale"), nil, "no text magnification")
+    if hasArt then
+        eq(arrow.class, "/Script/UMG.Image")
+        eq(arrow.BrushFromTexture.path, "/Game/MJOLNIR/UI/Chrome/T_MJChrome_WaypointArrow.T_MJChrome_WaypointArrow")
+        eq(arrow.ColorAndOpacity.G, 0.3)
+        eq(arrow.Size.X, arrow.Size.Y, "square rotation box")
+    else
+        eq(arrow.class, "/Script/UMG.TextBlock")
+        eq(arrow.Font.Size, 86)
+        eq(arrow.ColorAndOpacity.SpecifiedColor.G, 0.3)
+    end
+    flag.aim(3000, 10000, 0)
+    flag.frame(controller, 1)
+    eq(arrow.Visibility, 4)
+    near(arrow.RenderTransformAngle, 90, "points right")
+    flag.aim(-3000, -3000, 0)
+    flag.frame(controller, 2)
+    near(arrow.RenderTransformAngle, -135, "points down and left")
+    assert(parts.MJOLNIRWaypointWords.RenderTranslation.Y < 0)
+    flag.aim(3000, 0, 0)
+    flag.frame(controller, 3)
+    eq(arrow.Visibility, 1, "back in view")
+    local function setGap(gap)
+        flag.point(controller, { x = 7000, y = 0, z = 145, helmetGap = gap }, { 1, 0.3, 0.2 },
+            "Ctf", "67 M", false, 4)
+        flag.aim(8000, 0, 145)
+        flag.frame(controller, 4)
+        return flag.projected.y
+    end
+    near(setGap(145), 540 - 82.5, "following the carrier retains clearance")
+    assert(setGap(nil) > 510, "drop clears the carry offset on the reused widget")
+end
+exercisePointer(true)
+exercisePointer(false)
 
 print("Waypoint: projection, edges, behind the camera, labels, fading and failure passed")

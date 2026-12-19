@@ -282,7 +282,8 @@ export default function Settings() {
               <span className="text-sm font-medium text-text-primary">Launch EXE directly</span>
               <p className="text-xs text-text-secondary mt-0.5">
                 Default for Steam on CU5. MJOLNIR starts Steam for sign-in and runs the game with{" "}
-                <code>-noeac</code> for modded play. Leave the path blank to use the detected game.
+                <code>-noeac</code> for MJOLNIR lobbies and solo mods. Leave the path blank to use the
+                detected game.
               </p>
             </div>
           </label>

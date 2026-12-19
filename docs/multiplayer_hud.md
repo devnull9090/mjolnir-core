@@ -4,13 +4,26 @@
 MJOLNIRLevelLoader runs under the simulation's Megalo engine. It uses
 MJOLNIR's own cooked widgets ([custom_ui.md](custom_ui.md)):
 
-- **`WBP_MJOLNIRKillFeed`**: the kill feed at the bottom left, the medal
-  callout and the respawn countdown in the middle, and the score bars at the
-  top (see [The kill feed](#the-kill-feed) below). The score bars sit above
-  the native shield bar: Red/Blue for team modes, or YOU/LEADER for
-  free-for-all, each filling toward the score to win, with the round clock
-  between them. The local team is marked `/ YOU`. Opening the full
-  scoreboard hides the bars until Tab/View is released.
+- **`WBP_MJOLNIRKillFeed`** keeps [the kill feed](#the-kill-feed) at bottom
+  left and the medal callout and respawn countdown in the middle. The
+  running score sits at bottom center above the build line. The digits
+  share the ammo counter's type and color. The optional clock lines up
+  with the scores and the goal sits between the two progress bars.
+  Each mark represents a whole number of points. Teams show Red and
+  Blue with `/ YOU` on the local side. Free-for-all shows YOU and LEADER,
+  with the sole leader's cached Discord portrait when available. A bot in
+  first place gets its roster name in the label. The strip waits for the
+  loading screen to clear and hides while Tab/View is held. See the
+  [CU5 review](cu5_multiplayer_ui.md) for the layout and portrait rules.
+- **Objective markers** use a rotating image beside the badge when a
+  flag, hill or other objective leaves view. The lower margin leaves
+  space for the full arrow and distance above the score. Two flags on
+  the same screen edge move apart to keep their labels legible. Older
+  UI packages render the fallback triangle at its final font size.
+  Carried flags and the Oddball follow the carrier's live simulation
+  position, even when the guest's copy of the model stays at the stand.
+  The distance label stays above the player's helmet as they move away.
+  On a drop or return the marker follows the loose objective again.
 - **`WBP_MJOLNIRScoreboard`**: shown while **Tab** (or the gamepad's View
   button) is held. It has the game type and map, the score to win (or the
   team scores in CTF and Team Slayer), and up to 16 players with score, kills
@@ -171,7 +184,12 @@ a name, and what happened.
   `Scripts/medals.lua` hands it each incident and takes the settled awards
   once a drain, after the kill lines that earned them. Multi-kills, sprees,
   weapon sprees, objective medals and `first_blood` are feed lines for
-  everyone. Headshots, melee kills, revenge and the other "how" medals come
+  everyone. For a rapid multikill the feed and callout show the highest
+  tier per player. A higher tier in the first 350 ms upgrades that row
+  and its callout in place, including when two network messages carry
+  the awards for one shot. A separate spree stays visible, and every
+  tier still reaches the report on both PCs. Headshots, melee kills,
+  revenge and the other "how" medals come
   up only in the middle of the earner's own screen, so the feed is not one
   line per kill again. The local player's own come up with their glyph, the
   best three of one burst. On a fireteam client they come from the host: the
@@ -276,14 +294,19 @@ MJOLNIR|feed|kill,2,0,0,1,SniperRifle;death,2,0,0,0,SniperRifle
              name,cause,effect,value,modifier,damage type
 ```
 
-carrying `Kill`, `suicide`, `death`, `first_blood`, `flag_scored`, the
-joins, quits and kicks, and then each medal the drain settled (the DLL has
-already hidden the ones another stands for). A message carries 16 at most;
+carrying kills, deaths, scores, spawns, roster changes and settled medals.
+CU5 announces its own multikills and sprees. The HUD still sends earned
+medals to other players. The host resolves the bot seats for a whole batch
+before processing a death, so a medal following its kill can still identify
+the bot. A kill against an unseated AI stays ineligible for those medals.
+An AI respawn clears the guest's DEAD marker through the same spawn event.
+The host also sends the end of the round, including when a bot reaches the
+score limit and the simulation never signals an end. A message carries 16 at most;
 a longer drain sends more than one. A client feeds them
-through the same handlers. It takes each incident once: one that also came
-from its own handler, or from the level loader's sound relay (which carries
-the medals), within 2.5 s and with the same name, cause and effect, is
-dropped. Two from the same source are never merged, so a quick respawn
+through the same handlers. It drops a copy from another source with the
+same name, cause and effect within 2.5 s. Sources include the local
+handler, the feed and the level loader's separate sound relay. Two
+from the same source are never merged, so a quick respawn
 killed twice by the same player counts twice. The host never takes a
 relay. It only sends them: a `ClientMessage` it calls on a client's
 controller runs on that client, so the host's own hook never sees it
@@ -373,7 +396,8 @@ Scores live only in the simulation, so the HUD keeps its own tallies from
 the incidents, by the rules of the variants MJOLNIR writes
 (`crates/blam-megalo`):
 
-- **Slayer:** a point per `Kill` of another player; suicides cost nothing.
+- **Slayer** awards a point for killing another player. Human players lose
+  a point for a suicide. Bots have no suicide penalty.
 - **CTF:** a point to the team per `flag_scored`. The captured flag's team
   arrives as the incident's value, so the point goes to the other team.
 - **Team Slayer presentation:** shows kills in the score column and totals
@@ -416,11 +440,33 @@ The HUD still tallies incidents observed during this session; it cannot
 recover earlier scores for a late join. This presentation does not add a
 replicated authoritative score reader.
 
+## Carrying an objective in first person
+
+Oddball and Team Oddball use the equipped Spartan gloves and the game's
+skull animations. The right hand carries the skull below the reticle.
+The left hand stays free. Switching weapons or dying releases the grip.
+The fix is local to the carrier. The simulation still handles the pickup,
+possession and scoring.
+
+See [Oddball on CU5](cu5_multiplayer_ui.md#oddball-on-cu5) for the socket,
+animation lifetime, incident conversion and two-client test procedure.
+
+In CTF and Assault the same first-person actor carries the flag. Both
+gloves close around the full-size pole. The banner rises to the left,
+clear of the radar, and settles after a strafe. The weapon icon beside
+ammo shows a flag. Dropping the flag or scoring releases both hands and
+returns the icon to the equipped weapon. The carrier's view is independent of the
+world mesh that other players see. See [the flag pose](cu5_multiplayer_ui.md#first-person-flag).
+
 ## Building and checking
 
 Install the rebuilt UI chunk and the updated Lobby/Hud Lua scripts together;
 the scoreboard now has 19 visual rows (16 players and three possible team
 headings). `Scripts/scoreboard.lua` must accompany the HUD's `main.lua`.
+Include `markers.lua`, `flagmark.lua`, `oddball_grip.lua` and `flag_pose.lua`
+together with the loader's `teams.lua`.
+Rebuild and install `mjolnir_map_registry.dll` from
+`native/map_registry/build.ps1` on each CU5 client for the incident fix.
 See [custom_ui.md](custom_ui.md) for the build and cook commands.
 
 The HUD's glyphs are PNGs in `unreal/MJOLNIRMaterials/Art/HudIcons`; change
@@ -444,6 +490,8 @@ with Lua 5.4 or Python with lupa:
 
 ```powershell
 python -c "from lupa import LuaRuntime; LuaRuntime().execute(open('tools/tests/test_multiplayer_ui.lua').read())"
+lua tools/tests/test_flag_marker.lua
+lua tools/tests/test_oddball_grip.lua
 ```
 
 ## Not done yet
@@ -452,8 +500,8 @@ python -c "from lupa import LuaRuntime; LuaRuntime().execute(open('tools/tests/t
   half.
 - The scoreboard's own fonts (only the feed, callouts, score bars and chat
   use the game's).
-- Medal art: medals use the feed's existing glyphs (Medal, Spree,
-  Headshot, Melee, Splatter, Stuck ...). The game ships no medal icons.
+- Medals still use the feed's glyphs. CU5 includes native medal textures.
+  Their mapping to the custom feed needs verification.
 - Objective medals for killing a carrier (`flagcarrier_kill` and the like)
   need MJOLNIR's variants to raise them (re/medals.md, "Gaps").
 

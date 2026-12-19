@@ -2,6 +2,60 @@
 local Announcer = dofile("mods/MJOLNIRLevelLoader/Scripts/announcer.lua")
 local function eq(a, b, what) assert(a == b, (what or "value") .. ": " .. tostring(a) .. " ~= " .. tostring(b)) end
 
+-- The catalog is shared between builds. Only the six verified voices
+-- belong to CU5. Effects and game-type calls still need MJOLNIR.
+do
+    local Json = dofile("mods/MJOLNIRLevelLoader/Scripts/json.lua")
+    local file = assert(io.open("mods/MJOLNIRLevelLoader/events.json", "rb"))
+    local catalog = Json.decode(file:read("*a"))
+    file:close()
+    local voices = { multikill_x2 = true, multikill_x3 = true, multikill_x4 = true,
+        ["5_in_a_row"] = true, ["10_in_a_row"] = true, game_over = true }
+    for key in pairs(voices) do assert(Announcer.isVoice(catalog[key][1]), key) end
+    for _, key in ipairs({ "respawn_tick", "respawn_final_tick", "teleporter_used" }) do
+        assert(catalog[key][1] and not Announcer.isVoice(catalog[key][1]), key)
+    end
+    local function check(version, native)
+        local sounds = {}
+        for key, waves in pairs(catalog) do sounds[key] = waves end
+        Announcer.removeStockVoices(sounds, version)
+        for key, waves in pairs(catalog) do
+            if native and voices[key] then eq(sounds[key], nil, key)
+            else eq(sounds[key], waves, key) end
+        end
+    end
+    check("5.5.4-1174353+++Meteorite+Rel-i343-Meteorite-2611-CU5", true)
+    check("next-CU10", true)
+    check("old-CU4", false)
+    check("unknown", false)
+    check(nil, false)
+end
+
+-- CU5's guest can get a teleporter twice in one frame, with either source
+-- first. Legitimate same-source repeats and later relay-only sounds survive.
+do
+    local recent = {}
+    local function duplicate(at, relay, cause, value, effect, name)
+        return Announcer.duplicate(recent, { name or "teleporter_used", cause or 1, value or 0, effect or -1,
+            relayed = relay }, at)
+    end
+    assert(not duplicate(0, true))
+    assert(duplicate(0.002))
+    assert(not duplicate(0.003))
+    assert(not duplicate(0.004))
+    assert(duplicate(0.070, true))
+    assert(duplicate(0.080, true))
+    assert(not duplicate(0.081, true))
+    assert(not duplicate(0.09, nil, 2))
+    assert(not duplicate(0.10, nil, 1, 1))
+    assert(not duplicate(0.11, nil, 1, 0, 2))
+    assert(not duplicate(0.12, nil, 1, 0, -1, "respawn_tick"))
+    assert(not duplicate(0.7))
+    eq(#recent, 1, "expire old incidents")
+    for i = 1, 100 do assert(not duplicate(0.8, nil, i)) end
+    eq(#recent, 32, "bounded pairing history")
+end
+
 -- A fake game thread: a clock and the delayed calls, run in time order.
 local clock, timers, played, floor = 0, {}, {}, 0
 local LENGTH = { ["sound_dialog_double"] = 1.0, ["sound_dialog_triple"] = 1.0, ["sound_dialog_overkill"] = 1.2,
