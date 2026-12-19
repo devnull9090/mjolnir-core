@@ -121,8 +121,9 @@ echo "== 4/5 the flag mesh"
 # prints (gen_ce_level.py FLAG_MESH).
 material=/Game/MJOLNIR/CE/M_CE_EnvironmentMaskedTwoSided
 mkdir -p "$out/mesh"
+python "$here/ce_flag_pole.py" "$staging/models/weapons_flag_flag__weap.gltf" "$out/mesh/flag.gltf"
 (cd "$repo" && MSYS2_ARG_CONV_EXCL="/Game;s_" "$examples/mesh_rewrite" "$HCE_PAKS" basicshapes/cylinder \
-  "$staging/models/weapons_flag_flag__weap.gltf" "$out/mesh/SM_CE_Flag.uasset" --offset 0,0,0 \
+  "$out/mesh/flag.gltf" "$out/mesh/SM_CE_Flag.uasset" --offset 0,0,0 \
   --rename /Game/MJOLNIR/CTF/SM_CE_Flag \
   --material "s_blade=$material=flag_blade|*" --material "s_metal=$material=flag_brightmetal" \
   --material "s_handle=$material=flag_handle") | grep -E "SPAWN|MATCHES"

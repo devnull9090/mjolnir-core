@@ -461,6 +461,44 @@ do
     Ball.watchHud()
     notify(hud)
     local flags = Ball.new(Hill, nil, ctfGrip)
+    -- The pickup prompt appears before the grip. CU5 fills the same widgets
+    -- for each new item, including a previously dropped flag.
+    local prompt, label, image, mid = actor(), actor(), actor(), actor()
+    hud.InteractPrompt = prompt
+    prompt.InteractPromptTextBlock, prompt.UpperPromptIcon_Image = label, image
+    prompt.PromptIconMaterialInstance = mid
+    prompt.GetOwningPlayer = hud.WeaponCradle.GetOwningPlayer
+    prompt.IsVisible, image.IsVisible = function() return true end, function() return true end
+    mid.input, mid.K2_GetTextureParameterValue = skull, material.K2_GetTextureParameterValue
+    local oldText, changes = _G.FText, 0
+    _G.FText = function(s) return s end
+    label.text = "PICK UP SKULL"
+    function label:GetText() return { ToString=function() return self.text end } end
+    function label:SetText(text) self.text = text end
+    function prompt:UpdatePromptIconImage(texture)
+        mid.input, changes = texture, changes + 1
+    end
+    flags.frame(pc, clock)
+    eq(changes, 0, "ignore another player's interaction")
+    owner = localPlayer
+    bm.frame(pc, clock)
+    eq(label.text, "PICK UP SKULL", "Oddball keeps the skull prompt")
+    eq(mid.input, skull, "Oddball keeps the skull icon")
+    flags.frame(pc, clock)
+    eq(label.text, "PICK UP FLAG", "local prompt before pickup")
+    eq(mid.input, glyph, "the local prompt uses the flag")
+    flags.frame(pc, clock)
+    eq(changes, 1, "a prompt already showing the flag needs no update")
+    mid.input, label.text = rifle, "PICK UP RIFLE"
+    flags.frame(pc, clock)
+    eq(label.text, "PICK UP RIFLE", "next interaction keeps its text")
+    eq(mid.input, rifle, "next interaction keeps its icon")
+    mid.input, label.text = skull, "PICK UP SKULL"
+    local assault = Ball.new(Hill, {seconds=60})
+    assault.frame(pc, clock)
+    eq(mid.input, glyph, "Assault uses the flag even without a grip")
+    eq(label.text, "PICK UP FLAG", "a repeated pickup gets its own label")
+    _G.FText, owner = oldText, actor()
     ctfGrip.carrying = true
     tick(flags)
     eq(writes, 0, "ignore another controller's cradle")
