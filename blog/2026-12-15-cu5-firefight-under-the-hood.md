@@ -5,7 +5,7 @@
 **Tags:** game-update, cu5, tag-data
 **Image:** /blog-images/cu5-firefight-under-the-hood/featured.jpg
 
-> **Live Update (Dec 15, 2026):** **Launcher `v0.29.0` and Mods `v0.69.0` are live** for CU5 solo custom maps, Slayer, Forge, and Theater via `-noeac` (with automatic EAC set-aside protection). **Online modded multiplayer is currently blocked** by CU5's Easy Anti-Cheat (`ProtectedMultiplayerDisabled`), and our testing of `server.zip` confirmed that `MeteoriteServer-Win64-Shipping.exe` cannot be self-hosted locally without unshipped Azure MPS credentials and mandatory EOS Anti-Cheat Server. We will never bypass EAC and are awaiting a response from Halo Studios on an MCC-style Anti-Cheat Disabled custom-game option.
+> **December 19 update** — [MJOLNIR multiplayer is back on CU5](/blog/cu5-multiplayer-is-back). Update the launcher and mods on both PCs before you join. The results below describe the earlier build.
 
 Halo: Campaign Evolved's **CU5 Firefight Update** (`2026.12.01.1171633.4-Rel-i343-Meteorite-2611-CU5`, Steam BuildID **27077504**) launched on **December 15, 2026**. Official update sizes come in at **27.3 GB on Steam** (`27.30 GiB` / `29.31 GB` decimal, bringing the Steam install to **84.91 GB** on disk), **27.24 GB** on Xbox Series X|S, **10.25 GB** on PlayStation 5, and **30.9 GB** on Microsoft Store / Xbox app PC.
 
@@ -77,9 +77,9 @@ Unmentioned in the December 15 patch notes, CU5 adds **Easy Anti-Cheat (EOS)** t
 - **`start_protected_game.exe`** (`3,946,736 B`) in the root folder, plus `EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe`, `Settings.json`, `Certificates/*`, and `Build/Config/anticheat_integritytool.cfg` (`max_active_game_instances = 1`).
 - **`MeteoriteAntiCheat.uplugin`** and **`/Script/MeteoriteAntiCheat`** (`UMeteoriteAntiCheatSubsystem`, `UMeteoriteAntiCheatChannel`, `ESessionLeaveReason::AntiCheatBoot`).
 - **Strict file-integrity rules:** `anticheat_integritytool.cfg` only exempts non-code/asset extensions (`.txt`, `.log`, `.ini`, `.jpg`, `.png`, etc.). `.dll`, `.pak`, `.utoc`, `.ucas`, and `.sig` are **not** excluded — so launching through `start_protected_game.exe` (Steam / Xbox app) with `dwmapi.dll`, `ue4ss/`, or `*_P` mod packs still inside the install directory risks an EAC violation.
-- **What actually happens under `-noeac`:** Direct-launching `HaloCampaignEvolved.exe -noeac` (with `SteamAppId=2806050` / `SteamGameId=2806050` so `steam_api64.dll` signs in instead of hitting `LOGIN FAILED — Error code: Alpha`) lets solo modded Campaign, custom maps, Slayer, Forge, and Theater run cleanly with zero crashes. However, whenever a `-noeac` client joins **any** multiplayer session as `NM_Client` over `GameNetDriver` (`0x804f210..0x804f590` — PlayFab P2P, dedicated server, or direct IP), `UMeteoriteAntiCheatChannel` automatically returns the client to the main menu within ~2 seconds (`ProtectedMultiplayerDisabled`: *"Protected multiplayer is unavailable because Easy Anti-Cheat was disabled with -noeac."* / `ESessionLeaveReason::AntiCheatBoot`). Launching the EXE without `-noeac` outside `start_protected_game.exe` triggers `ProtectedLauncherRequiredInGame` (*"Easy Anti-Cheat is unavailable. Close the game and relaunch it through the game launcher."*).
+- **What we saw on December 15 with `-noeac`.** Direct-launching `HaloCampaignEvolved.exe -noeac` (with `SteamAppId=2806050` / `SteamGameId=2806050` so `steam_api64.dll` signs in instead of hitting `LOGIN FAILED — Error code: Alpha`) let us play Campaign, custom maps, Slayer, Forge and Theater solo. In our December 15 multiplayer tests, when a client joined as `NM_Client` over `GameNetDriver` (`0x804f210..0x804f590`), `UMeteoriteAntiCheatChannel` returned the client to the main menu within about two seconds (`ProtectedMultiplayerDisabled`: *"Protected multiplayer is unavailable because Easy Anti-Cheat was disabled with -noeac."* / `ESessionLeaveReason::AntiCheatBoot`). Launching the EXE without `-noeac` outside `start_protected_game.exe` triggered `ProtectedLauncherRequiredInGame` (*"Easy Anti-Cheat is unavailable. Close the game and relaunch it through the game launcher."*).
 
-Online Firefight matchmaking clearly needs anti-cheat protection. Just to be completely clear on our stance: **MJOLNIR Core will never bypass or tamper with EasyAntiCheat.** With our launcher's EAC safety guard keeping modded files cleanly set aside for Steam/Game Pass online play, modded CU5 sessions currently run solo/locally via `-noeac`, while **online modded multiplayer is on hold until we hear back from Halo Studios** on whether an MCC-style "Anti-Cheat Disabled" private/custom-game option can be supported for the modding community.
+[MJOLNIR lobbies work again on CU5](/blog/cu5-multiplayer-is-back) with the December 18 join fix. Both players should choose **Update all** in the MJOLNIR launcher. Firefight and other protected modes still require a clean launch. Use **Set Aside Mods for Protected Play** before starting through the store.
 
 ### 4. Hidden Firefight mechanics, customization setups & cut dev assets
 
@@ -96,17 +96,17 @@ Online Firefight matchmaking clearly needs anti-cheat protection. Just to be com
 
 ## MJOLNIR Core compatibility status
 
-If you run MJOLNIR Core mods or tooling, here is where CU5 support stands after live testing:
+We tested these features on December 15 with Launcher 0.29.0 and code mods 0.69.0.
 
 - **Ported & Released on CU5 (Solo via `-noeac` — Launcher `v0.29.0` & Mods `v0.69.0`):**
   - Core definition tables (`defs/hce/tag-definitions.json`, `scripting.json`, `console.json`, and `shipped_banks.json` covering `169` shipped Wwise banks) are updated; `mjolnir` parses **`12,430 / 12,430` (`100.0%`)** CU5 tags and round-trips **`99 / 99`** (`27,866,214 B`) byte-for-byte.
   - **`blam-live`** (`string_id` + shifted object-model offset `+0x54 → +0x40`), **`blam-cli`** (`live engine` with `+0xfe20` gate + `uediff` `.locres`), and **`blam-megalo`** (CU4→CU5 `.mglo` transcoder) are updated and unit-tested (`101` tests across `blam-megalo` / C ABI, `102` tests in `blam-cli`).
   - Native DLLs (`mjolnir_map_registry.dll` with `8` CU5 engine sites + CU5 team armor hook, `mjolnir_lobby.dll`, `mjolnir_forge.dll`, `mjolnir_flycam.dll`, `mjolnir_blam_console.dll`, `mjolnir_theater.dll`) and Lua mods (`BlamGameFlowSubsystem`, menu/HUD/LevelLoader updates) are ported and **verified live on CU5** in solo Blood Gulch Slayer (`engine index 2: Megalo`, live HUD/radar/scripts) and Blood Gulch Forge (`engine index 1: sandbox`) with `0` crashes under `-noeac`.
   - **Launcher EAC Protection (`v0.29.0`):** Automatically sets aside conflicting mod files outside the install root before protected Steam/Game Pass launches and configures `-noeac` + `SteamAppId=2806050` for direct local `.exe` modded launches.
-- **Currently Blocked (Awaiting Response from Halo Studios):**
-  - **Modded online multiplayer:** Blocked across all `GameNetDriver` client joins by CU5's `UMeteoriteAntiCheatChannel` (`ProtectedMultiplayerDisabled` kicks `-noeac` clients back to the main menu within ~2 seconds).
+- **What failed in our December 15 tests**
+  - **Modded online multiplayer.** Guests returned to the menu within about two seconds in our CU5 tests. [Code mods 0.70.0](/changelog/mods/0.70.0) later fixed the disconnect in MJOLNIR lobbies.
   - **Local dedicated server hosting (`server.zip`):** Confirmed non-hostable locally — `MeteoriteServer-Win64-Shipping.exe` requires unshipped Azure MPS secret `PF_MPS_SECRET_EosServerClientSecretBase64UrlEncoded`, unconditionally initializes EOS Anti-Cheat Server without checking `-noeac`, and gates local allocation to Development builds.
-  - **Our stance:** We will not bypass Easy Anti-Cheat. We are reaching out to Halo Studios to ask for an official MCC-style "Anti-Cheat Disabled" private/custom-game mode so modded multiplayer can safely coexist alongside EAC-protected Firefight matchmaking.
+  - **We will not bypass Easy Anti-Cheat.** We asked Halo Studios for a supported way to host private custom games alongside protected Firefight matchmaking.
 
 ---
 

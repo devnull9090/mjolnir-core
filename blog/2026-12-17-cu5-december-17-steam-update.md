@@ -5,9 +5,11 @@
 **Tags:** game-update, cu5, tag-data, multiplayer
 **Image:** /blog-images/cu5-december-17-steam-update/featured.jpg
 
-**MJOLNIR multiplayer is still blocked in our two-PC test.** Both PCs loaded solo Slayer on Blood Gulch with Steam build `27436018` (CU5 `2026.12.15.1174353.4`). We tried twice to join the same private match. Both times, the guest connected to the host and then returned to the main menu. We used a local compatibility build that’s still in review.
+> **December 19 update** — [MJOLNIR multiplayer is back on CU5](/blog/cu5-multiplayer-is-back). Update the launcher and mods on both PCs before you join. The results below describe the earlier build.
 
-## Where the join stops
+**Our December 17 join test failed on two PCs.** Both PCs loaded solo Slayer on Blood Gulch with Steam build `27436018` (CU5 `2026.12.15.1174353.4`). We tried twice to join the same private match. Both times, the guest connected to the host and then returned to the main menu. We used a local compatibility build that was under review at the time.
+
+## Where the join stopped
 
 The host started a private 16-slot Slayer match on Blood Gulch with join in progress enabled. Both PCs ran `-noeac`. To keep the test private, we supplied **FIND GAMES** with a local list containing only the host’s live, unlisted Hub entry. **JOIN MATCH** fetched the connection information from the live Hub and handed it to the game. We restarted the guest between attempts.
 
@@ -22,7 +24,7 @@ The guest saw **Connection Lost** and **Disconnected from host**. On the guest, 
 
 In a successful CU4 run, the guest waited for Blam to start, released `BeginPlay` and established a client simulation view. That last step is what lets the second player take part in the same game. A lobby roster and a direct connection alone can’t tell us that the world is replicating.
 
-Our [December 15 CU5 investigation](/blog/cu5-firefight-under-the-hood) identified the client’s `UMeteoriteAntiCheatChannel` and the `ProtectedMultiplayerDisabled` condition when a `-noeac` client connected through `GameNetDriver`. Today’s traces confirm the disconnect after lobby admission. They didn’t expose that reason code or identify the caller of `LeaveSession` on this build.
+Our [December 15 CU5 investigation](/blog/cu5-firefight-under-the-hood) identified the client’s `UMeteoriteAntiCheatChannel` and the `ProtectedMultiplayerDisabled` condition when a `-noeac` client connected through `GameNetDriver`. The December 17 traces confirmed the disconnect after lobby admission. They didn’t expose that reason code or identify the caller of `LeaveSession` on this build.
 
 ## What we’re asking Halo Studios for
 
