@@ -291,6 +291,7 @@ local function reset()
     restored()
     assert(not flag.pending and pole.parent==root and pole.socket=="None" and pole.RelativeScale3D.Z==.7)
     assert(pole.visible and strip.visible and pole.FirstPersonPrimitiveType==0 and strip.FirstPersonPrimitiveType==0)
+    assert(not pole.LightingChannels.bChannel2, "restore the pole's lighting on drop")
     assert(unrelated.visible and unrelated.FirstPersonPrimitiveType==0)
 end
 fp.owner = other
@@ -322,6 +323,7 @@ ready = true
 flag.tick(82.01,pc,actors)
 assert(not flag.pending and pole.parent==copy and pole.socket=="Grip_R" and copy.visible and not source.visible)
 assert(pole.visible and strip.visible and pole.FirstPersonPrimitiveType==1 and strip.FirstPersonPrimitiveType==1)
+assert(pole.LightingChannels.bChannel2 and not strip.LightingChannels.bChannel2, "light only the pole with the gloves")
 assert(unrelated.FirstPersonPrimitiveType==0 and unrelated.visible)
 local bound = scans
 x = x+10

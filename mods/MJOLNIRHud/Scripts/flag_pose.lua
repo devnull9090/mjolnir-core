@@ -21,7 +21,17 @@ end
 -- radar clear. Put the cloth seam a centimetre past the high hand.
 local RIGHT, LEFT = vec(53,24,-15), vec(69,-21,-5.5)
 local AXIS = unit(sub(LEFT, RIGHT))
-local ORIGIN = add(LEFT, AXIS, 1)
+local CLOTH = vec(0.75,0,1)
+-- mesh_rewrite centres the bounds, including the asymmetric finial.
+-- The tube runs through local X = -2.3 cm (gen_ce_level.py FLAG_MESH).
+-- Offset the mesh pivot along the X axis of MakeRotFromZY so the tube
+-- itself passes through the curled fingers of both hands.
+local X = unit(cross(CLOTH, AXIS))
+local Y = cross(AXIS, X)
+-- The sword curl is narrowest at the little fingers. Seat the thicker
+-- handle in the palm, clear of the first joint of each finger.
+local SHAFT = add(add(add(LEFT, AXIS, 1), X, 0.3), Y, -1.45)
+local ORIGIN = add(SHAFT, X, 2.3)
 local SCALE = 3.0743 -- CE flag mesh's world scale (gen_ce_level.py)
 local function gripFrame(left)
     local z = left and sub(RIGHT, LEFT) or sub(LEFT, RIGHT)
@@ -115,7 +125,7 @@ function FlagPose.new()
         local grip = FName("Grip_R")
         assert(pose:DoesSocketExist(grip), "missing flag grip socket")
         local bone = pose:GetBoneTransformByName(grip,COMPONENT)
-        local rotation = mathLib:MakeRotFromZY(AXIS,vec(0.75,0,1))
+        local rotation = mathLib:MakeRotFromZY(AXIS,CLOTH)
         local offset = mathLib:InverseTransformLocation(bone,ORIGIN)
         local relative = mathLib:InverseTransformRotation(bone,rotation)
         assert(pole:K2_AttachToComponent(pose,grip,2,2,2,false) ~= false)

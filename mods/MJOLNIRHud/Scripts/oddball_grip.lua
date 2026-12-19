@@ -214,6 +214,7 @@ local function addFill(rig, visible)
     light:K2_SetRelativeLocationAndRotation({ X=-6, Y=-5, Z=22 }, { Pitch=0, Yaw=0, Roll=0 }, false, {}, false)
 
     receiveFill(rig, visible)
+    if rig.render then receiveFill(rig, rig.body, true) end -- pole only, cloth is self-lit
     for _, part in ipairs(rig.plates) do receiveFill(rig, part.comp, part.original) end
     light:SetVisibility(true, false)
 end

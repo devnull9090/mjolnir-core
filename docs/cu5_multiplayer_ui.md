@@ -323,6 +323,41 @@ the skull up again twice, once after forcing garbage collection. Across
 arms or released. No tick exposed an unbound skull at the eye. Both
 reports recorded the same 120–0 result.
 
+## CU5 Megalo variants and flag pickup
+
+Build 1174353 includes three files in `Meteorite/Binaries/BlamData/maps/megalo`.
+Running `mjolnir megalo dump <file>` on each produced a bit-exact round trip.
+The following are settings in the files. Availability in the game depends on
+the object list, scenario labels and HUD support.
+
+| File | Triggers | Actions | Score to win | Options of interest |
+| --- | ---: | ---: | ---: | --- |
+| `ctf.mglo` | 103 | 317 | 3 | Multi, One-Sided, Neutral and 3-Flag. The defaults allow 15 seconds for a return and 30 seconds before a loose flag resets. |
+| `slayer.mglo` | 49 | 120 | 25 | Per-event scoring, leader traits and a hidden mode selector including SWAT. |
+| `oddball.mglo` | 83 | 268 | 150 | One to three balls, automatic pickup, a reset timer and Hot Potato. |
+
+In CTF, action 95 creates type 3. The dump's Reach annotation calls it
+a flag. In CU5's stock `multiplayer_object_type_list` the 18 entries start
+at zero and type 3 is the Magnum. The script also creates type 141, which
+is absent. MJOLNIR creates its own [flag types 18 and 20](ce_map_conversion.md#capture-the-flag).
+Keep the installed MJOLNIR variants when testing these visuals.
+
+Actions 109–112 set pickup permissions, priority and the **world waypoint**.
+The nearby **interaction prompt** comes from a separate path. In
+`WBP_InteractPrompt.SetupInteractPrompt`, CU5 looks up the target actor's
+`BlamWeapon`, formats the action with its `WeaponDataAsset.ItemName` and
+sizes the icon from `PickupIcon`. In CTF and Assault, `flagmark.lua` checks
+the local player's visible prompt for `T_UI_SkullBase`. It changes the item
+in the label to `FLAG` and calls `UpdatePromptIconImage` with `T_MJHud_Flag`
+to keep the square icon's aspect ratio. If the text has no English “skull”
+to replace, the prompt falls back to `PICK UP FLAG`. The game still handles
+the input binding, hold progress and next interaction. Oddball runs its own
+marker and keeps the skull.
+
+Leave the actor's `WeaponDataAsset` and `DA_HudSkull` intact. A test with a
+transient copy and a direct Lua write to `ItemName` displayed the right
+prompt in isolation but crashed at `flag_grabbed` on Blood Gulch.
+
 ## First-person flag
 
 CTF and Assault use the same first-person skull actor as Oddball. The
@@ -353,17 +388,30 @@ records were 112 bytes apart. Using a 96-byte stride matched only 12
 names. Do not derive target hand positions from a graph decoded without
 the arm model's rest transforms.
 
-These measurements informed the pose. The mod uses the existing CE pole
+These measurements informed the pose. The mod uses the rebuilt pole
 at world scale 3.0743, CU5's detailed first-person arms and two native Energy
 Sword clips. Neither the reference maps nor their animation data are
 needed to play. The frontend retains both clips like Oddball's.
+
+[`ce_flag_pole.py`](../tools/level/ce_flag_pole.py) replaces the five-sided
+shaft before packaging. Its ribbed grips sit 69.9 and 118.6 cm up the
+source model's local axis. The original finial, three material slots and
+bounds keep it compatible with existing maps. The loader uses the runtime
+prop shader for the steel and grip surfaces when available. In first person
+the shaft shares the glove light until drop. The six cloth strips keep
+their own material and animation.
 
 On pickup `flag_pose.lua` samples the closed hand after the idle clip
 has evaluated. It mirrors the curl for the other hand and uses Unreal's
 two-bone IK for both elbows. The target grip centres are 48.7 cm apart.
 The solved arms follow the hidden animation's `PrimaryWeapon` socket.
 The pole follows `Grip_R`, using its freshly solved transform to avoid
-the previous frame's socket cache. No bones need solving on later frames.
+the previous frame's socket cache. The finial shifts the bounding box's
+centre 2.3 cm from the shaft. The pose offsets the mesh pivot by that
+distance along its rotated X axis. In that same frame the handle sits
+0.3 cm along X and 1.45 cm back along Y from the original sword curl
+to clear the knuckles on both hands.
+No bones need solving on later frames.
 The loader limits first-person cloth deflection to 0.18 radians and
 lets it settle at rest. World flags still trail the carrier freely.
 The world pole and each of its six cloth strips have `OwnerNoSee` set.
@@ -472,6 +520,8 @@ python -B tools/mp/audit_hud.py --paks $paks --cli $cli
 lua tools/tests/test_multiplayer_ui.lua
 lua tools/tests/test_waypoint.lua
 lua tools/tests/test_flag_marker.lua
+lua tools/tests/test_teams.lua
+python -m unittest tools.level.test_ce_flag_pole
 lua tools/tests/test_markers_players.lua
 lua tools/tests/test_oddball_grip.lua
 cargo test -p blam-megalo -p mjolnir-mglo-cabi --locked
