@@ -1184,6 +1184,10 @@ struct LaunchContext {
     settings: LauncherSettings,
     install: Option<(PathBuf, String)>,
     status: eac::EacStatus,
+    /// The Xbox app's CU5 build with mods installed: started inside its
+    /// package with `-noeac` (docs/game_pass.md), because the Xbox app's own
+    /// start runs `start_protected_game.exe` and so Easy Anti-Cheat.
+    in_package: Option<PathBuf>,
 }
 
 impl LaunchContext {
@@ -1210,6 +1214,23 @@ impl LaunchContext {
                         settings.custom_exe_path = None;
                     }
                 }
+                let xbox_build = platform == "gamepass" && root.join(BINARIES_DIRS[1]).is_dir();
+                if status.eac_present && xbox_build {
+                    if status.safe_for_online {
+                        // No mods in the folder (or Set Aside): protected play
+                        // through the Xbox app's own start.
+                        let auto_exe = settings.launch_method == "exe" && settings.custom_exe_path.is_none();
+                        if settings.launch_method == "steam" || auto_exe {
+                            settings.launch_method = "gamepass".into();
+                        }
+                    } else if settings.launch_method != "exe" || settings.custom_exe_path.is_none() {
+                        // Mods are in place: never through the Xbox app (it starts
+                        // Easy Anti-Cheat), and never the WinGDK exe by itself
+                        // (a packaged exe only runs inside its package).
+                        settings.launch_method = "exe".into();
+                        settings.custom_exe_path = None;
+                    }
+                }
                 status
             }
             None => eac::EacStatus {
@@ -1217,7 +1238,18 @@ impl LaunchContext {
                 ..Default::default()
             },
         };
-        Self { settings, install, status }
+        let in_package = match &install {
+            Some((root, platform))
+                if platform == "gamepass"
+                    && status.eac_present
+                    && settings.launch_method == "exe"
+                    && settings.custom_exe_path.is_none() =>
+            {
+                Some(root.clone())
+            }
+            _ => None,
+        };
+        Self { settings, install, status, in_package }
     }
 
     fn direct(&self) -> bool {
@@ -1234,6 +1266,9 @@ impl LaunchContext {
     ) -> Result<std::process::Command, String> {
         use std::process::Command;
         let root = self.install.as_ref().map(|(root, _)| root.as_path());
+        if let Some(root) = &self.in_package {
+            return package_command(root);
+        }
         if self.direct() {
             let exe = direct_exe(self.settings.custom_exe_path.as_deref(), root)?;
             let platform = self.install.as_ref().map_or("unknown", |(_, p)| p.as_str());
@@ -1271,6 +1306,49 @@ impl LaunchContext {
         cmd.args(["/C", "start", "", &uri]);
         Ok(cmd)
     }
+}
+
+/// PowerShell's `Invoke-CommandInDesktopPackage`, starting the Xbox app's exe
+/// with `-noeac` inside its package: there it signs in to Xbox as usual, and
+/// no Easy Anti-Cheat bootstrapper runs. (Started outside its package, the
+/// exe does not run; started by its app id, it runs under the bootstrapper.)
+fn package_command(root: &Path) -> Result<std::process::Command, String> {
+    let app_id = xbox_app_id(root).unwrap_or_else(|| XBOX_APP_ID.to_string());
+    let (family, app) = app_id.split_once('!').ok_or("The Xbox app's id could not be read.")?;
+    let exe = find_game_exe_in_bin(&binaries_dir(root)).ok_or("The Xbox app's game exe was not found.")?;
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let script = format!(
+        "Invoke-CommandInDesktopPackage -PackageFamilyName {} -AppId {} -Command {} -Args '-noeac'",
+        quote(family),
+        quote(app),
+        quote(&exe.to_string_lossy()),
+    );
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    Ok(cmd)
+}
+
+/// The first in-package start on a PC can stop after the Xbox app's own
+/// identity repair (its splash shows, then closes, and no game starts). One
+/// more start then runs the game. Waits off the launcher's threads.
+fn retry_package_start(root: PathBuf) {
+    std::thread::spawn(move || {
+        for _ in 0..45 {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if game_running() {
+                return;
+            }
+        }
+        eprintln!("xbox app: the game did not start; starting it again");
+        if let Ok(mut cmd) = package_command(&root) {
+            let _ = cmd.spawn();
+        }
+    });
 }
 
 fn direct_exe(custom: Option<&str>, root: Option<&Path>) -> Result<PathBuf, String> {
@@ -1366,6 +1444,9 @@ fn start_game() -> Result<(), String> {
     command.spawn().map_err(|e| {
         format!("Failed to launch {}: {e}", command.get_program().to_string_lossy())
     })?;
+    if let Some(root) = launch.in_package.clone() {
+        retry_package_start(root);
+    }
     Ok(())
 }
 
@@ -3224,16 +3305,27 @@ mod tests {
         fs::write(root.join("start_protected_game.exe"), b"protected").unwrap();
         let install = Some((root.clone(), "gamepass".into()));
         let settings = LauncherSettings { launch_method: "gamepass".into(), ..Default::default() };
-        let store = LaunchContext::new(settings, install.clone());
+        let store = LaunchContext::new(settings.clone(), install.clone());
         assert!(!store.direct() && !store.prepare_mods());
         assert_eq!(store.command(|| panic!()).unwrap().get_program(), "explorer.exe");
         let manual = LaunchContext::new(Default::default(), Some((root.clone(), "manual".into())));
         assert!(!manual.direct());
-        let settings = LauncherSettings { launch_method: "exe".into(), ..Default::default() };
-        let direct = LaunchContext::new(settings, install);
-        let cmd = direct.command(|| panic!()).unwrap();
-        assert_eq!(cmd.get_args().collect::<Vec<_>>(), [std::ffi::OsStr::new("-noeac")]);
-        assert_eq!(cmd.get_envs().count(), 0);
+
+        // With mods in the folder, every choice but a hand-picked EXE starts
+        // the exe inside its package with -noeac, never through Steam.
+        fs::write(binaries_dir(&root).join("dwmapi.dll"), b"mod").unwrap();
+        for method in ["gamepass", "steam", "exe"] {
+            let settings = LauncherSettings { launch_method: method.into(), ..Default::default() };
+            let modded = LaunchContext::new(settings, install.clone());
+            assert!(modded.direct() && modded.prepare_mods(), "{method}");
+            let cmd = modded.command(|| panic!()).unwrap();
+            assert_eq!(cmd.get_program(), "powershell.exe");
+            let script = cmd.get_args().last().unwrap().to_string_lossy().into_owned();
+            assert!(script.starts_with("Invoke-CommandInDesktopPackage -PackageFamilyName "), "{script}");
+            assert!(script.contains("WinGDK") && script.ends_with("-Args '-noeac'"), "{script}");
+            assert_eq!(cmd.get_envs().count(), 0);
+        }
+        fs::remove_file(binaries_dir(&root).join("dwmapi.dll")).unwrap();
         fs::remove_dir_all(root.parent().unwrap().parent().unwrap()).unwrap();
     }
 }
