@@ -38,6 +38,9 @@ local CARRIED = {
     checkpoint_reached = true, final_lap = true, new_juggernaut = true,
     -- Who is alive on the scoreboard (#249): a client hears only its own spawns.
     player_spawn = true,
+    -- Close the guest's standings after the last points, even when the
+    -- host ended a bot match without a native round_over incident.
+    round_over = true, game_over = true,
 }
 
 --- Whether incident `name` is a medal: main.lua points this at the medal

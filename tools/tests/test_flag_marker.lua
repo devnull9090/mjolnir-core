@@ -36,6 +36,7 @@ Hill.Waypoint = { label = function(metres, level) return metres .. " M" .. (leve
 Hill.field = function(name)
     local team = name:find("red", 1, true) and "Red" or "Blue"
     return {
+        marker = team,
         mark = function(_, spot, holder, icon, words)
             marks[team] = { spot = spot, holder = holder, icon = icon, words = words }
             return true
@@ -96,6 +97,25 @@ notify(other)
 tick(mark)
 assert(marks.Blue, "an actor reported twice is one flag")
 
+-- A guest can keep a second, hidden copy of the same flag at its stand
+-- after a capture allocated a different slot. Host actors can all be hidden.
+local ghost = actor(18000,0,0,"Blue")
+ghost.bHidden = true
+notify(ghost)
+tick(mark)
+eq(marks.Blue.spot.x,7000,"a hidden stand does not replace a visible flag")
+other.bHidden, ghost.valid = true, false
+tick(mark)
+eq(marks.Blue.spot.x,7000,"keep the only host copy even when hidden")
+other.bHidden = false
+other.GetAttachParentActor = function() return pawn end
+tick(mark)
+eq(marks.Blue.spot.z,220,"a carried flag's label clears the helmet")
+eq(marks.tracked.Blue[2],220,"follow at the same height")
+other.GetAttachParentActor = nil
+tick(mark)
+eq(marks.Blue.spot.z,120,"drop restores the stand height")
+
 -- A flag on top of the player: carried, or being stood on.
 other.place = { X = 100, Y = 0, Z = 0 }
 tick(mark)
@@ -140,7 +160,16 @@ pc.Pawn = pawn
 tick(mark)
 assert(marks.Red, "back with the next spawn")
 
+Hill.Waypoint.spaceFlags = function(red, blue, at)
+    eq(red, "Red")
+    eq(blue, "Blue")
+    eq(at, clock)
+    eq(marks.framed, 2, "project both flags before checking the space")
+    marks.spaced = true
+end
 mark.frame(pc, clock)
+Hill.Waypoint.spaceFlags = nil
+eq(marks.spaced, true)
 eq(marks.framed, 2, "every frame reaches both markers")
 
 eq(marks.line, nil, "plain CTF has no line")
@@ -222,6 +251,89 @@ eq(marks.line, "ATTACK", "so the role is read from the live flag")
 -- Between updates the marker follows the flag's actor (#348).
 eq(marks.tracked.Red[1], live, "the marker follows the live flag")
 
+-- CU5 guest after the second Assault capture on Blood Gulch. Both actors
+-- were hidden at Blue base. The old Red flag had a different slot and
+-- was actually the more recently created Unreal actor.
+live.bHidden, leftover.bHidden = true, true
+handled(live, 0xe2d2005f)
+handled(leftover, 0xe2d30054)
+at(mark, 8, "Blue")
+eq(marks.Red, nil, "a different slot cannot keep the last Assault flag alive")
+eq(marks.tracked.Blue[1], leftover, "the replacement can reuse an older actor")
+eq(marks.line, "DEFEND  /  SIDES SWAP IN 5:00", "both clients see the side swap")
+handled(live, 0xe2d4005f)
+at(mark, 19, "Blue")
+eq(marks.Blue, nil, "the next side swap can alternate back")
+eq(marks.line, "ATTACK  /  SIDES SWAP IN 5:00", "the timer restarts on the next swap")
+eq(FlagMark.newer(0x00010054, 0xffff005f, true), true, "Assault salts wrap across slots")
+local twoFlags = FlagMark.new(Hill)
+tick(twoFlags)
+assert(marks.Red and marks.Blue, "the same two slots in normal CTF are independent")
+local oldRed = handled(actor(-20000, 0, 0, "Default"), 0xe2d1005d)
+oldRed.bHidden = true
+notify(oldRed)
+tick(twoFlags)
+eq(marks.tracked.Red[1], live, "CTF ignores a second hidden stand for the same team")
+eq(marks.tracked.Blue[1], leftover, "the other team's older flag remains live")
+oldRed.valid = false
+
+-- CU5 Blood Gulch, guest watching a remote pickup. Both the biped and
+-- the flag Unreal draws stayed at the stand when the carrier moved away.
+local seat = { unit = 0xe2c80059, alive = true, here = false, user = -1, at = { X = 12000, Y = 0, Z = 70 } }
+local snapshot = { seats = { [4] = seat } }
+local reads = 0
+local roster = {
+    read = function() reads = reads + 1; return snapshot end,
+    at = function(index) eq(index, 4, "the actual carrier seat"); return seat.at end,
+}
+local function matchMarkers(family, module)
+    local deps = { Hill = Hill, Waypoint = Hill.Waypoint, Roster = roster,
+        FlagMark = { new = module.new, ball = module.ball } }
+    local markers = dofile("mods/MJOLNIRHud/Scripts/markers.lua").new(deps)
+    local match = { mode = { family = family }, players = {} }
+    return function()
+        clock = clock + 1
+        markers.tick(match, clock, pc, false, 0)
+    end
+end
+local checkCtf = matchMarkers("ctf", FlagMark)
+checkCtf()
+eq(reads, 0, "loose flags never need the roster")
+local parent = handled(actor(5000, 0, 0), seat.unit - 4294967296)
+function live:GetAttachParentActor() return parent end
+checkCtf()
+eq(marks.Red.words, "117 M", "range from the simulation, even with a signed parent handle")
+eq(marks.Red.spot.z, 70 + 145 + 220, "badge above the carried flag")
+eq(marks.Red.spot.helmetGap, 145, "carrier clearance for the projected label")
+eq(marks.tracked.Blue[1], leftover, "the other flag still tracks its stand")
+local follow = marks.tracked.Red[1]
+seat.at.X = 12500
+eq(follow().X, 12500, "the marker moves between updates")
+eq(reads, 1, "frame tracking needs no new full roster")
+seat.here, seat.user = true, 0
+checkCtf()
+eq(marks.Red, nil, "no marker on our own carry even during position disagreement")
+seat.user = 1
+checkCtf()
+eq(marks.tracked.Red[1], follow, "another local player is still shown")
+seat.here, seat.user, seat.alive = false, -1, false
+checkCtf()
+eq(marks.tracked.Red[1], live, "a dead seat is no longer followed")
+seat.alive = true
+handled(parent, seat.unit - 65536)
+checkCtf()
+eq(marks.tracked.Red[1], live, "a reused slot with a different salt cannot redirect a flag")
+handled(parent, seat.unit)
+snapshot = nil
+checkCtf()
+eq(marks.tracked.Red[1], live, "the actor remains a fallback without a roster")
+snapshot = { seats = { [4] = seat } }
+live.GetAttachParentActor = nil
+checkCtf()
+eq(marks.tracked.Red[1], live, "a dropped flag is tracked directly")
+eq(marks.tracked.Red[2], 120, "normal height on drop")
+eq(marks.Red.spot.helmetGap, nil, "no carrier clearance on a stand")
+
 -- Oddball's ball (#352), on a module of its own: the actor list is the
 -- module's. The carrier's first-person copy, at their camera, is never it.
 local Ball = dofile("mods/MJOLNIRHud/Scripts/flagmark.lua")
@@ -230,8 +342,21 @@ local fp = actor(9000, 0, 0, "Default")
 function fp:GetFullName() return "BP_FP_SkullActor_C /Game/Levels/X.X:PersistentLevel.BP_FP_SkullActor_C_" .. self.address end
 world = { fp, ball }
 marks = {}
-local bm = Ball.ball(Hill)
+local stops, held, updates = 0, nil, 0
+local bm = Ball.ball(Hill, {
+    tick = function(_, controller, actors)
+        eq(controller, pc, "local grip controller")
+        updates = updates + 1
+        for _, entry in ipairs(actors) do if entry.fp then held = entry.actor end end
+    end,
+    stop = function() stops = stops + 1 end,
+})
 tick(bm)
+bm.frame(pc, clock)
+eq(held, fp, "only the first-person copy is offered as the grip")
+local beforeFrame = updates
+bm.frame(pc, clock)
+eq(updates, beforeFrame, "ordinary frames never poll the grip")
 assert(marks.Blue, "the ball is marked")
 eq(marks.Blue.icon, "Oddball", "with the Oddball icon")
 eq(marks.Blue.holder, "empty", "loose: gold")
@@ -245,13 +370,117 @@ ball.place = { X = 50, Y = 0, Z = 0 }
 tick(bm)
 eq(marks.Blue, nil, "none on the carrier's own screen")
 eq(marks.tracked.Blue, nil, "and nothing followed")
+local checkBall = matchMarkers("oddball", Ball)
+handled(carrier, seat.unit)
+-- The guest retained the former loose ball in another slot. At pickup
+-- both actors were hidden and the older notification held the live ball.
+local former = handled(actor(10600, 0, 900, "Default"), 0xe2ce005d)
+handled(ball, 0xe2cf0054)
+former.bHidden, ball.bHidden = true, true
+notify(former)
+checkBall()
+eq(marks.Blue.words, "122 M", "a carried ball left behind locally tracks its carrier")
+eq(marks.Blue.spot.z, seat.at.Z + 145 + 220, "ball clears the helmet like the flag")
+eq(marks.Blue.spot.helmetGap, 145, "the carried ball has the same projection clearance")
+eq(marks.tracked.Blue[1]().X, seat.at.X, "ball follows the same seat every frame")
+handled(former, 0xe2d1005e)
+checkBall()
+eq(marks.tracked.Blue[1], former, "the new drop replaces the previous carry")
+eq(marks.Blue.holder, "empty", "a dropped ball returns to gold")
+handled(ball, 0xe2d7005f)
+seat.here, seat.user = true, 0
+checkBall()
+eq(marks.Blue, nil, "no stale marker when the local player recovers the drop")
+seat.here, seat.user = false, -1
+former.valid = false
+ball.GetAttachParentActor = nil
+checkBall()
+eq(marks.Blue, nil, "the dropped ball is nearby again")
+tick(bm, true)
+eq(stops, 0, "hiding the local marker or HUD does not remove the hands")
 ball.valid = false
 tick(bm)
 eq(marks.Blue, nil, "a gone ball leaves only its first-person copy, which is no ball")
+bm.hide()
+eq(stops, 1, "end of match releases the grip")
+
+-- CTF waits just long enough for the pole and the driver's first pose.
+local ctfGrip = { pending=false, stop=function() stops=stops+1 end }
+function ctfGrip.tick(_,controller,actors,spawned)
+    eq(controller,pc,"CTF grip controller")
+    updates=updates+1
+    ctfGrip.pending=spawned
+end
+local ctf = Ball.new(Hill,nil,ctfGrip)
+notify(fp)
+beforeFrame=updates
+ctf.frame(pc,clock)
+ctf.frame(pc,clock+.01)
+ctf.frame(pc,clock+.02)
+eq(updates,beforeFrame+2,"CTF visits the pending frame and then stops")
+tick(ctf,true)
+eq(stops,1,"hiding CTF markers does not remove the hands")
+ctf.hide()
+eq(stops,2,"CTF teardown releases the hands")
 
 -- One mesh class and one object class for every update above, for each of the
 -- two loads of the module (flags, then the ball): a lookup a flag every 0.2 s
 -- cost about 20 ms a second in a match.
 eq(finds, 4, "classes are looked up once a module")
+
+-- CU5 uses the skull's weapon icon for the flag. Only touch our own
+-- primary material and never put the skull back over the next weapon.
+do
+    local function texture(name)
+        local t = actor(0, 0, 0)
+        function t:GetFName() return { ToString = function() return name end } end
+        return t
+    end
+    local skull, glyph, rifle = texture("T_UI_SkullBase"), texture("T_MJHud_Flag"), texture("rifle")
+    local material, hud, localPlayer = actor(), actor(), actor()
+    local owner, writes = actor(), 0
+    pc.GetAddress = function() return localPlayer.address end
+    hud.WeaponCradle = actor()
+    hud.WeaponCradle.GetOwningPlayer = function() return owner end
+    hud.WeaponCradle.PrimaryWeaponDynamicMaterial = material
+    material.input = skull
+    function material:K2_GetTextureParameterValue(key)
+        assert(key == "InputTexture")
+        return self.input
+    end
+    function material:SetTextureParameterValue(key, value)
+        assert(key == "InputTexture")
+        self.input, writes = value, writes + 1
+    end
+    _G.FName = function(key) return key end
+    local get = _G.StaticFindObject
+    _G.StaticFindObject = function(path)
+        if path:match("%.T_MJHud_Flag$") then return glyph end
+        return get(path)
+    end
+    Ball.watchHud()
+    notify(hud)
+    local flags = Ball.new(Hill, nil, ctfGrip)
+    ctfGrip.carrying = true
+    tick(flags)
+    eq(writes, 0, "ignore another controller's cradle")
+    owner = localPlayer
+    tick(flags)
+    eq(material.input, glyph, "local flag replaces the placeholder")
+    tick(flags)
+    eq(writes, 1, "unchanged material needs no writes")
+    material.input = rifle
+    ctfGrip.carrying = false
+    tick(flags)
+    eq(material.input, rifle, "drop preserves the weapon CU5 already restored")
+    material.input, ctfGrip.carrying = skull, true
+    tick(flags)
+    eq(material.input, glyph, "next pickup replaces the placeholder again")
+    flags.hide()
+    eq(material.input, skull, "teardown restores a live override")
+    tick(bm)
+    eq(material.input, skull, "no glyph change in Oddball")
+    _G.StaticFindObject = get
+end
 
 print("Flag marker: teams from the variant, Assault's reused actor, both CTF flags, carried and unused flags, freed actors, Assault's role and clock, Oddball's ball")

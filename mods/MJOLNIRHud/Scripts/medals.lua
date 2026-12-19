@@ -88,10 +88,11 @@ function Medals.new(dll, loadlib, log)
         return ok and taken == true
     end
 
-    --- The awards settled by `t` (Medals.decode's form).
-    function self.take(t)
+    --- At the end there will be no next poll. Settle the whole final
+    --- batch now, still applying the DLL's ordering and suppression.
+    function self.take(t, final)
         if not load() then return {} end
-        local ok, packed = pcall(fns.mjolnir_medals_take, t, Medals.HOLD)
+        local ok, packed = pcall(fns.mjolnir_medals_take, t, final and 0 or Medals.HOLD)
         if not ok then return {} end
         return Medals.decode(packed)
     end

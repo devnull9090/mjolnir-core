@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CU5_MULTIPLAYER_POST } from "./Cu5MultiplayerNotice";
 import { Logo } from "./Logo";
 import { Download } from "lucide-react";
 import { MobileNav } from "./MobileNav";
@@ -13,25 +14,20 @@ export function AlphaBanner() {
   return (
     <div
       role="status"
-      className="bg-gradient-to-r from-accent-red/22 via-accent-red/12 to-accent-red/22 border-b border-accent-red/35"
+      className="bg-gradient-to-r from-accent-green/15 via-accent-green/5 to-accent-green/15 border-b border-accent-green/25"
     >
       <Link
-        href="/blog/cu5-firefight-under-the-hood"
+        href={CU5_MULTIPLAYER_POST}
         className="group max-w-6xl mx-auto px-3 sm:px-6 py-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-xs sm:text-sm text-center"
       >
-        <span className="relative flex size-2 shrink-0 items-center justify-center" aria-hidden="true">
-          <span className="mj-live-ring absolute inline-flex size-full rounded-full bg-accent-red/80" />
-          <span className="relative inline-flex size-1.5 rounded-full bg-accent-red" />
-        </span>
-        <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#ff9b96] font-semibold">
-          Multiplayer Blocked
+        <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-accent-green font-semibold">
+          Multiplayer is back
         </span>
         <span className="text-text-muted hidden sm:inline">—</span>
-        <span className="text-slate-200">
-          CU5 Easy Anti-Cheat blocks modded online play while we await a response from Halo Studios
-          <span className="hidden md:inline"> (solo &amp; Forge work via -noeac)</span>.
+        <span className="hidden text-slate-200 sm:inline">
+          Update the launcher and mods to join friends on CU5.
         </span>
-        <span className="text-[#ff9b96] group-hover:text-white group-hover:underline font-semibold whitespace-nowrap">
+        <span className="text-accent-green group-hover:text-white group-hover:underline font-semibold whitespace-nowrap">
           Read update →
         </span>
       </Link>

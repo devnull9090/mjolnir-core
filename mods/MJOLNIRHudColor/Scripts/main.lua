@@ -63,7 +63,8 @@ local origImageTint = {}  -- [imgFullName] = { role = string, orig = {R,G,B,A} }
 local origBrushTint = {}  -- [imgFullName] = { role = string, orig = {R,G,B,A} }
 
 local hooksRegistered = false
-local applyScheduled = false
+local pendingReason = nil
+local hasOverrides = false
 local lateHooks = {}
 local lastHudTag = nil
 
@@ -465,24 +466,41 @@ local function applyImagesAndHudMaterials(theme)
     return midParamsUpdated, tintsUpdated
 end
 
-local function applyTheme(theme, reason)
+local function applyTheme(theme, reason, settingsChanged)
     activeTheme = theme
-    local mpcCount = applyMpcs(theme)
-    local styleCount = applyTextStyles(theme)
+    -- The shipped palette is already on every new widget. Only visit the
+    -- object array when we actually have a previous theme to restore.
+    if theme.isDefault and not hasOverrides then
+        return
+    end
+
+    -- Swapping grenades replaces the icon materials, not the world's MPCs
+    -- or text styles. A newly saved preset still needs the full pass.
+    local iconsOnly = reason == "grenade_swap" and not settingsChanged
+        and hasOverrides and not theme.isDefault
+    local mpcCount, styleCount = 0, 0
+    if not iconsOnly then
+        mpcCount = applyMpcs(theme)
+        styleCount = applyTextStyles(theme)
+    end
     local midCount, imgCount = applyImagesAndHudMaterials(theme)
+    hasOverrides = not theme.isDefault
     log(string.format("Applied '%s' (%s): mpc=%d styles=%d hudParams=%d imgTints=%d",
         theme.name, reason or "manual", mpcCount, styleCount, midCount, imgCount))
 end
 
 local function scheduleApply(delayMs, reason)
-    if applyScheduled then
+    if pendingReason then
+        -- Never let a queued icon refresh swallow a full menu/world refresh.
+        if pendingReason == "grenade_swap" then pendingReason = reason end
         return
     end
-    applyScheduled = true
+    pendingReason = reason
     ExecuteInGameThreadWithDelay(delayMs, function()
-        applyScheduled = false
-        syncSettingsFromDisk(false)
-        applyTheme(activeTheme, reason)
+        local pending = pendingReason
+        pendingReason = nil
+        local changed = syncSettingsFromDisk(false)
+        applyTheme(activeTheme, pending, changed)
     end)
 end
 

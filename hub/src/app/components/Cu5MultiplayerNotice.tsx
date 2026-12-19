@@ -1,66 +1,44 @@
 import Link from "next/link";
-import { AlertTriangle, ArrowRight } from "lucide-react";
-import { DiscordIcon } from "./icons";
-import { DISCORD_URL } from "@/lib/marketing";
+import { ArrowRight, CheckCircle } from "lucide-react";
 
-const CU5_BLOG_PATH = "/blog/cu5-firefight-under-the-hood";
+export const CU5_MULTIPLAYER_POST = "/blog/cu5-multiplayer-is-back";
 
-/**
- * Contextual notice placed on multiplayer-facing pages (/multiplayer, /games,
- * /download) explaining why online modded multiplayer is paused on CU5 and
- * what still works today.
- */
+// An empty public game list is an invitation to host, not a service outage.
+export function MultiplayerSetupLink() {
+  return (
+    <Link
+      href="/multiplayer#setup"
+      className="inline-flex items-center gap-2.5 rounded-full border border-gold/40 bg-background/75 px-3.5 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-gold backdrop-blur-md transition-colors hover:border-gold/70 hover:text-white"
+    >
+      How to start a lobby
+      <ArrowRight className="size-3.5" aria-hidden="true" />
+    </Link>
+  );
+}
+
 export function Cu5MultiplayerNotice({ className = "" }: { className?: string }) {
   return (
     <aside
       aria-label="CU5 multiplayer status"
-      className={`rounded-2xl border border-accent-red/35 bg-gradient-to-br from-accent-red/12 via-surface-card/90 to-surface p-5 sm:p-6 ${className}`}
+      className={`flex items-start gap-3 rounded-2xl border border-accent-green/25 bg-accent-green/5 p-5 sm:p-6 ${className}`}
     >
-      <div className="flex items-start gap-3.5">
-        <span
-          aria-hidden="true"
-          className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl border border-accent-red/35 bg-accent-red/15 text-[#ff8b85]"
+      <CheckCircle className="mt-0.5 size-5 shrink-0 text-accent-green" aria-hidden="true" />
+      <div>
+        <h2 className="text-base font-bold text-foreground sm:text-lg">
+          MJOLNIR lobbies work again on CU5
+        </h2>
+        <p className="mt-1 text-sm leading-6 text-slate-300">
+          On Steam, have everyone update the launcher, open Updates and choose <strong>Update all</strong>.
+          Install the same map, then select <strong>Launch Game</strong> and join from Multiplayer.
+          For protected Firefight, set mods aside and start through the store.
+        </p>
+        <Link
+          href={CU5_MULTIPLAYER_POST}
+          className="mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-accent-green hover:underline"
         >
-          <AlertTriangle className="size-5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded border border-accent-red/35 bg-accent-red/15 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#ff9b96]">
-              CU5 Status · Online Multiplayer Blocked
-            </span>
-          </div>
-          <h2 className="mt-2.5 text-base font-bold text-foreground sm:text-lg">
-            Modded online multiplayer is currently blocked by CU5&apos;s Easy Anti-Cheat.
-          </h2>
-          <p className="mt-2 text-sm leading-6 text-slate-300">
-            Halo: Campaign Evolved&apos;s December 15 Firefight Update (CU5) added Easy Anti-Cheat and
-            now kicks <code className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-xs text-foreground">-noeac</code>{" "}
-            clients out of online sessions (including PlayFab and dedicated servers).{" "}
-            <strong className="font-semibold text-foreground">
-              MJOLNIR Core will never bypass or tamper with Easy Anti-Cheat.
-            </strong>{" "}
-            Solo custom maps, Slayer, Forge, and Theater still work on CU5 via{" "}
-            <strong className="font-semibold text-foreground">Launcher v0.29.0</strong> (with
-            automatic EAC set-aside protection for vanilla Firefight), while online multiplayer is
-            on hold until we receive a response from Halo Studios on an MCC-style &ldquo;Anti-Cheat
-            Disabled&rdquo; custom-game option.
-          </p>
-          <div className="mt-4 flex flex-wrap items-center gap-4 text-sm font-semibold">
-            <Link
-              href={CU5_BLOG_PATH}
-              className="inline-flex items-center gap-1.5 text-[#ff9b96] transition-colors hover:text-white hover:underline"
-            >
-              Read our CU5 &amp; dedicated server findings <ArrowRight aria-hidden="true" className="size-4" />
-            </Link>
-            <Link
-              href={DISCORD_URL}
-              target="_blank"
-              className="inline-flex items-center gap-1.5 text-text-muted transition-colors hover:text-gold"
-            >
-              <DiscordIcon className="size-4" /> Follow updates on Discord
-            </Link>
-          </div>
-        </div>
+          Read the multiplayer update
+          <ArrowRight className="size-3.5" aria-hidden="true" />
+        </Link>
       </div>
     </aside>
   );

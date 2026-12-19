@@ -386,12 +386,12 @@ function Body({
           </div>
           <p className="text-xs text-text-secondary">
             Move these files outside the game folder for protected play. You can restore them from
-            Home. For modded play on Steam, choose Launch EXE directly in Settings.
+            Home. For MJOLNIR lobbies on Steam, cancel and choose Launch EXE directly in Settings.
           </p>
           {phase.error && <ErrorNote>{phase.error}</ErrorNote>}
           <div className="flex flex-wrap gap-2 pt-1">
             <ActionButton tone="gold" disabled={phase.busy} onClick={onEacSetAside}>
-              {phase.busy ? "Setting Aside…" : "Set Aside Mods for Safe Online Play"}
+              {phase.busy ? "Setting Aside…" : "Set Aside Mods for Protected Play"}
             </ActionButton>
             <ActionButton tone="neutral" disabled={phase.busy} onClick={onCancel}>
               Cancel

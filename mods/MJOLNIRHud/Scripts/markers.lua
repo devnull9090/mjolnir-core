@@ -11,6 +11,11 @@ local Markers = {}
 function Markers.new(deps)
     local self = {}
     deps.Hill.Waypoint, deps.Hill.log = deps.Waypoint, deps.log
+    if deps.FlagMark and deps.FlagMark.watchHud then deps.FlagMark.watchHud() end
+    function self.preload()
+        if deps.OddballGrip then deps.OddballGrip.preload(deps.log) end
+    end
+
     local roster = deps.Roster
     -- One follower a seat, made once: a marker that follows a player every
     -- frame calls it for their place (Hill's track).
@@ -22,6 +27,18 @@ function Markers.new(deps)
             followers[index] = f
         end
         return f
+    end
+
+    -- A remote carrier's Unreal biped can stay at the pickup while their
+    -- simulation unit moves. Match the whole handle, including its salt.
+    local function carrierByUnit(unit)
+        local r = roster and roster.read()
+        if not r then return end
+        for index, seat in pairs(r.seats) do
+            if seat.alive and seat.unit == unit then
+                return seat.at, follower(index), seat.here and seat.user == 0
+            end
+        end
     end
 
     local unitClass
@@ -159,9 +176,12 @@ function Markers.new(deps)
             match.juggernaut = deps.Juggernaut.new(deps.Hill, match.mode.holder)
         elseif family == "ctf" and not match.flags then
             local seconds = match.mode.sideSeconds
-            match.flags = deps.FlagMark.new(deps.Hill, seconds and { seconds = seconds, host = match.host } or nil)
+            local side = seconds and { seconds = seconds, host = match.host } or nil
+            local grip = deps.OddballGrip and deps.FlagPose and deps.OddballGrip.new(deps.log, deps.FlagPose)
+            match.flags = deps.FlagMark.new(deps.Hill, side, grip, carrierByUnit)
         elseif family == "oddball" and not match.ball then
-            match.ball = deps.FlagMark.ball(deps.Hill)
+            local grip = deps.OddballGrip and deps.OddballGrip.new(deps.log)
+            match.ball = deps.FlagMark.ball(deps.Hill, grip, carrierByUnit)
         elseif family == "warfare" and not match.warfare then
             match.warfare = deps.Warfare.new({ Hill = deps.Hill, readLevel = deps.readLevel,
                 readSnapshot = deps.readWarfare, bipedAt = bipedAt, Canopy = deps.Canopy,

@@ -250,8 +250,9 @@ def write_wav(path, pcm, info):
 
 # The game engine's events (incidents) that CE had a sound for: the name the
 # engine raises (BlamIncident.Name, seen through MJOLNIRLevelLoader's incident
-# hook) and the CE sound tag. The engine's own sounds for these were cut from
-# the build: 336 of the 339 sound tags its event list names do not ship.
+# hook) and the CE sound tag. Keep CU4's full catalog. On CU5 the loader
+# skips six voices before preload and relay (announcer.lua). See
+# docs/cu5_multiplayer_ui.md for the host/client listening tests.
 EVENT_SOUNDS = {
     "teleporter_used": r"sound\sfx\ui\teleporter_activate",
     # A health pack picked up: blam_megalo::powerups raises Race's
