@@ -158,7 +158,7 @@
       "title": "Solo custom maps work again on the December 17 Steam update",
       "date": "2026-12-17",
       "summary": "Update your installed MJOLNIR mods to play solo custom maps on Steam build 27436018 and prevent a Theater crash when closing the game.",
-      "body": "### Fixed\n\n- **Custom maps and Slayer.** Open Multiplayer, choose a map and select Start Game to play solo. We tested Blood Gulch Slayer on two separate PCs.\n- **Forge.** Fixed a build check that kept the editor disabled. We verified that you can switch from Spartan to Monitor, open the object palette and switch back on Blood Gulch.\n- **Mod compatibility.** Blam Console, Forge, Level Loader, Lobby and Theater now recognize the updated game files. The console command list matches this build.\n- **Closing the game.** Fixed a crash that could occur when quitting a custom match with Theater loaded.\n\n### Known issues\n\n- **Multiplayer between PCs remains blocked.** A guest can reach the lobby and still disconnect before gameplay. We’ve asked Halo Studios for a supported way to run modded community lobbies with `-noeac`. Firefight and other protected modes keep their normal requirements.\n- Some PCs still spend several minutes loading shaders on each launch.",
+      "body": "### Fixed\n\n- **Custom maps and Slayer.** Open Multiplayer, choose a map and select Start Game to play solo. We tested Blood Gulch Slayer on two separate PCs.\n- **Forge.** Fixed a build check that kept the editor disabled. We verified that you can switch from Spartan to Monitor, open the object palette and switch back on Blood Gulch.\n- **Mod compatibility.** Blam Console, Forge, Level Loader, Lobby and Theater now recognize the updated game files. The console command list matches this build.\n- **Closing the game.** Fixed a crash that could occur when quitting a custom match with Theater loaded.\n\n### Known issues\n\n- **Joining a friend on CU5.** In 0.69.1, a guest could reach the lobby and still disconnect before gameplay. Code mods 0.70.0 fixed this. Choose **Update all** on both PCs. Firefight and other protected modes keep their normal requirements.\n- Some PCs still spend several minutes loading shaders on each launch.",
       "sections": [
         {
           "heading": "Fixed",
@@ -172,7 +172,7 @@
         {
           "heading": "Known issues",
           "items": [
-            "Multiplayer between PCs remains blocked. A guest can reach the lobby and still disconnect before gameplay. We’ve asked Halo Studios for a supported way to run modded community lobbies with -noeac. Firefight and other protected modes keep their normal requirements.",
+            "Joining a friend on CU5. In 0.69.1, a guest could reach the lobby and still disconnect before gameplay. Code mods 0.70.0 fixed this. Choose Update all on both PCs. Firefight and other protected modes keep their normal requirements.",
             "Some PCs still spend several minutes loading shaders on each launch."
           ]
         }
@@ -211,7 +211,7 @@
       "title": "CU5 Easy Anti-Cheat protection and safe solo modded launches",
       "date": "2026-12-15",
       "summary": "Protects your account from Easy Anti-Cheat on CU5 by setting mods aside before online play and launching solo modded sessions with -noeac.",
-      "body": "### Added\n\n- **Easy Anti-Cheat safety guard.** Detects Easy Anti-Cheat in the CU5 Firefight Update and blocks launching through Steam or the Xbox app while UE4SS, native DLLs, or mod containers remain inside the game folder, preventing accidental anti-cheat violations.\n- **One-click set-aside and restore for online play.** Safely moves conflicting mod files out of the game install directory so you can play official Firefight matchmaking and online co-op cleanly, then restores them in one click when you return to modding.\n- **Direct solo modded launches with `-noeac`.** Launching the game directly from the launcher now passes `-noeac` and configures Steam app environment variables automatically so your account signs in cleanly instead of hitting `LOGIN FAILED — Error code: Alpha`.\n\n### Fixed\n\n- **CU4→CU5 startup crash prevention.** Automatically clears stale custom-map registration packs built against older game updates when rebuilding fails, avoiding startup DataTable crashes while custom maps register cleanly in memory.\n\n### Known issues\n\n- **Online modded multiplayer is paused on CU5.** While direct `-noeac` launches run solo Campaign, custom maps, Slayer, and Forge cleanly, CU5's Easy Anti-Cheat blocks remote multiplayer clients whenever EAC is disabled. MJOLNIR Core will never bypass Easy Anti-Cheat.",
+      "body": "### Added\n\n- **Easy Anti-Cheat safety guard.** Detects Easy Anti-Cheat in the CU5 Firefight Update and blocks launching through Steam or the Xbox app while UE4SS, native DLLs, or mod containers remain inside the game folder, preventing accidental anti-cheat violations.\n- **One-click set-aside and restore for online play.** Safely moves conflicting mod files out of the game install directory so you can play official Firefight matchmaking and online co-op cleanly, then restores them in one click when you return to modding.\n- **Direct solo modded launches with `-noeac`.** Launching the game directly from the launcher now passes `-noeac` and configures Steam app environment variables automatically so your account signs in cleanly instead of hitting `LOGIN FAILED — Error code: Alpha`.\n\n### Fixed\n\n- **CU4→CU5 startup crash prevention.** Automatically clears stale custom-map registration packs built against older game updates when rebuilding fails, avoiding startup DataTable crashes while custom maps register cleanly in memory.\n\n### Known issues\n\n- **Joining a friend on CU5.** At the time of this release, guests could load solo maps but disconnected when they joined a MJOLNIR lobby. Code mods 0.70.0 fixed the disconnect. Choose **Update all** on both PCs. Firefight still requires a protected launch with mods set aside.",
       "sections": [
         {
           "heading": "Added",
@@ -230,7 +230,7 @@
         {
           "heading": "Known issues",
           "items": [
-            "Online modded multiplayer is paused on CU5. While direct -noeac launches run solo Campaign, custom maps, Slayer, and Forge cleanly, CU5's Easy Anti-Cheat blocks remote multiplayer clients whenever EAC is disabled. MJOLNIR Core will never bypass Easy Anti-Cheat."
+            "Joining a friend on CU5. At the time of this release, guests could load solo maps but disconnected when they joined a MJOLNIR lobby. Code mods 0.70.0 fixed the disconnect. Choose Update all on both PCs. Firefight still requires a protected launch with mods set aside."
           ]
         }
       ],
@@ -246,7 +246,7 @@
       "title": "CU5 Firefight Update support for solo custom maps, Slayer, and Forge",
       "date": "2026-12-15",
       "summary": "Updates MJOLNIR Core mods for Halo: Campaign Evolved CU5 so solo custom maps, Slayer, and Forge run safely under -noeac.",
-      "body": "### Added\n\n- **CU5 engine and native mod support.** Updates the Blam console, FlyCam, Forge, Level Loader, Lobby, and Theater native modules and Lua scripts for Halo: Campaign Evolved's December 15 Firefight Update (`CU5`), keeping full backward compatibility with CU4 installs.\n- **Automatic CU4→CU5 game-mode transcoding.** Converts existing community `.mglo` game variants on the fly to match CU5's updated variant bitstream format, so existing custom maps and modes work without re-exporting.\n\n### Fixed\n\n- **CU5 menu shader-lock parity and match start.** Matches CU5's new main-menu shader pre-loading lock on the injected `MULTIPLAYER` and `MJOLNIR THEATER` buttons, updates match-start hooks for CU5's renamed game-flow subsystem, and skips CU5's campaign-struct Megalo override so solo Slayer and Forge load cleanly without ending early.\n\n### Known issues\n\n- **Multi-PC modded multiplayer is currently blocked by Easy Anti-Cheat.** Solo custom maps, Slayer, and Forge work cleanly under `-noeac`, but CU5 automatically disconnects remote clients from multiplayer sessions whenever Easy Anti-Cheat is disabled. MJOLNIR Core will never bypass or tamper with Easy Anti-Cheat.",
+      "body": "### Added\n\n- **CU5 engine and native mod support.** Updates the Blam console, FlyCam, Forge, Level Loader, Lobby, and Theater native modules and Lua scripts for Halo: Campaign Evolved's December 15 Firefight Update (`CU5`), keeping full backward compatibility with CU4 installs.\n- **Automatic CU4→CU5 game-mode transcoding.** Converts existing community `.mglo` game variants on the fly to match CU5's updated variant bitstream format, so existing custom maps and modes work without re-exporting.\n\n### Fixed\n\n- **CU5 menu shader-lock parity and match start.** Matches CU5's new main-menu shader pre-loading lock on the injected `MULTIPLAYER` and `MJOLNIR THEATER` buttons, updates match-start hooks for CU5's renamed game-flow subsystem, and skips CU5's campaign-struct Megalo override so solo Slayer and Forge load cleanly without ending early.\n\n### Known issues\n\n- **Joining a friend on CU5.** With code mods 0.69.0, solo maps worked but guests returned to the menu after joining a MJOLNIR lobby. We fixed this in 0.70.0. Choose **Update all** on both PCs to get the fix.",
       "sections": [
         {
           "heading": "Added",
@@ -264,7 +264,7 @@
         {
           "heading": "Known issues",
           "items": [
-            "Multi-PC modded multiplayer is currently blocked by Easy Anti-Cheat. Solo custom maps, Slayer, and Forge work cleanly under -noeac, but CU5 automatically disconnects remote clients from multiplayer sessions whenever Easy Anti-Cheat is disabled. MJOLNIR Core will never bypass or tamper with Easy Anti-Cheat."
+            "Joining a friend on CU5. With code mods 0.69.0, solo maps worked but guests returned to the menu after joining a MJOLNIR lobby. We fixed this in 0.70.0. Choose Update all on both PCs to get the fix."
           ]
         }
       ],

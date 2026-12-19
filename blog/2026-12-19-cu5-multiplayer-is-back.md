@@ -1,7 +1,7 @@
 # MJOLNIR multiplayer is back on CU5
 
 **Author:** MJOLNIR Core
-**Summary:** Friends can join a MJOLNIR lobby again. We took a two-PC match all the way to 50–38 and have a first look at the lower score display, Oddball grip and two-handed flag carry.
+**Summary:** Friends can join a MJOLNIR lobby again. Update for a lower score display, a two-handed flag carry and an Oddball grip that keeps the skull out of your sightline.
 **Tags:** multiplayer, cu5, performance
 **Image:** /blog-images/cu5-multiplayer-is-back/featured.jpg
 
@@ -9,13 +9,20 @@
 
 ## How to get back in
 
-On Steam, have everyone update the [MJOLNIR launcher](/download) and install the latest code mods before you start. [Launcher 0.29.2](/changelog/launcher/0.29.2) starts Steam if needed and waits for sign-in when you click **Launch Game**. [Code mods 0.70.0](/changelog/mods/0.70.0) fixed the disconnect. A guest can also leave from the menu while the host keeps playing.
+For a MJOLNIR lobby on Steam, follow these steps on both PCs.
 
-This fix covers MJOLNIR lobbies. Firefight and other protected modes still use their normal launch requirements.
+1. Open the [MJOLNIR launcher](/download). If you set your mods aside for Firefight, choose **Restore Mods** on Home first.
+2. Choose **Updates → Update all**. Let the launcher restart and finish the downloads, then check that both PCs have the same map installed.
+3. Select **Launch EXE directly** in Settings. Choose **Launch Game** and open **Multiplayer**.
+4. For a private match, have the host share the lobby code. The guest can enter it under **Find Games → Join with Code**.
 
-## A first look at the next build
+For Firefight or another protected mode, choose **Set Aside Mods for Protected Play** on Home and select Steam or Game Pass in Settings.
 
-The changes below are **in playtesting**. These screenshots come from our private matches on CU5.
+[Code mods 0.70.0](/changelog/mods/0.70.0) fixed the disconnect. [Launcher 0.29.2](/changelog/launcher/0.29.2) added the Steam sign-in check. Both fixes are included in the latest versions.
+
+## What’s in the update
+
+We tested the Steam version on two PCs. **Update all** installed [Launcher 0.29.3](/changelog/launcher/0.29.3), [code mods 0.71.0](/changelog/mods/0.71.0) and [CE runtime 1.34.0](/mods/mjolnir-ce-runtime). The guest joined through a private launcher link. We spawned at opposite bases in the same game of Capture the Flag on Blood Gulch. The screenshots below come from our earlier CU5 playtests.
 
 ### The score moves down
 
