@@ -390,6 +390,7 @@ jobs:
           python -m unittest discover -s tools/level -p test_netgame_items.py
           python -m unittest discover -s tools/level -p test_upgrade_netgame.py
           python -m unittest discover -s tools/level -p test_ce_weapon.py
+          python -m unittest discover -s tools/level -p test_ce_flag_pole.py
           python -m unittest discover -s tools/level -p test_custom_tags.py
           python -m unittest discover -s tools/level -p test_wave2_shaders_vfx.py
       - name: Baked river water pack tests

@@ -797,8 +797,10 @@ opening spawn raises no `player_spawn` (only respawns do), or at the first
 ### Capture the Flag
 
 A map whose CE scenario has a CTF flag for each team offers CTF in the
-multiplayer menu (`"modes": ["slayer", "ctf"]`). No CTF ships in this build:
-there is no variant, no flag object and no flag mesh, so each piece is ours.
+multiplayer menu (`"modes": ["slayer", "ctf"]`). CU5 includes a
+[CTF rules file](cu5_multiplayer_ui.md#cu5-megalo-variants-and-flag-pickup)
+whose object indices do not match its stock object list. MJOLNIR supplies
+the variant, flag objects and mesh used on these maps.
 
 - **The rules** are a Megalo variant, `variants/ctf.mglo`
   (`mjolnir megalo write --mode ctf`, `crates/blam-megalo/src/ctf.rs`). The
@@ -837,9 +839,12 @@ there is no variant, no flag object and no flag mesh, so each piece is ours.
   flag's team colour but never hands it to Unreal, while an object's model
   variant does reach the actor (`GetVariantName()` on its mesh
   synchronization component) on every machine, because a tag's default
-  comes with the tag ([game_modes.md](game_modes.md), 2.2). The mesh is
-  exported by halo2ue and rewritten into `/Game/MJOLNIR/CTF/SM_CE_Flag`;
-  its textures come from `tools/level/ce_flag_textures.py`. The stand needs
+  comes with the tag ([game_modes.md](game_modes.md), 2.2). The HUD
+  displays the flag name and icon on the local pickup prompt.
+  After halo2ue exports the model, `tools/level/ce_flag_pole.py` replaces
+  the handle and keeps the finial. The shared runtime packages the result
+  as `/Game/MJOLNIR/CTF/SM_CE_Flag` with the same three material slots.
+  Its textures come from `tools/level/ce_flag_textures.py`. The stand needs
   no mesh: CE's own flag base scenery sits at each flag and comes in with
   the map. On the carrier's screen the HUD attaches the pole and cloth
   to a [two-handed pose](cu5_multiplayer_ui.md#first-person-flag).

@@ -166,6 +166,27 @@ end
 Teams.init({ Current = { level = {} }, variant = function() return "ctf" end })
 eq(Teams.clothTick(), 1000, "cloth: a level without a ctf block has no flags")
 
+-- Use the lit surfaces only for the known pole and atlas.
+do
+    local flag = { mesh="/Game/MJOLNIR/CTF/SM_CE_Flag.SM_CE_Flag" }
+    local atlas = { textures={ Base="/Game/MJOLNIR/CE/CTF/T_flag.T_flag" } }
+    local list = { "blue", atlas, atlas }
+    flag.materials = { blue=list }
+    local available = false
+    Teams.init({resolveMesh=function(path)
+        assert(path:match("%.M_CE_PropLit$"))
+        return available
+    end})
+    eq(Teams.flagMaterials(flag, "blue"), list, "old runtime keeps existing materials")
+    available = true
+    local lit = Teams.flagMaterials(flag, "blue")
+    eq(lit[1], list[1], "keep the team's enamel")
+    assert(lit[2].scalars.Metallic > lit[3].scalars.Metallic and lit[2].scalars.Roughness < lit[3].scalars.Roughness)
+    eq(atlas.parent, nil, "level materials stay unchanged")
+    flag.mesh = "/Game/CustomFlag"
+    eq(Teams.flagMaterials(flag, "blue"), list, "custom meshes keep their materials")
+end
+
 -- The GPU-waved cloth's phase is Time * rate + offset (M_CE_FlagCloth). A
 -- carrier speeding up changes the rate: the new offset keeps the phase where
 -- it was at that moment, so the ripple does not jump.
