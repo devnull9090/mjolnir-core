@@ -17,45 +17,96 @@ local function clipPath(spec, label)
     return package .. "." .. package:match("([^/]+)$")
 end
 
--- A Lua handle is weak. On a late pickup the GC can already have freed
--- idle, and flushing a synchronous load from the frame hook can deadlock
--- the async loader. Retain each clip in a UPROPERTY, as class_lifetime.lua
--- does for UI classes. These pins have no mesh, owner, world or tick.
-local function retain(spec, label, outer, class)
-    local path = clipPath(spec, label)
-    local clip = StaticFindObject(path)
-    if not valid(clip) then
-        local lib = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
-        clip = lib:LoadAsset_Blocking(lib:Conv_SoftObjPathToSoftObjRef(lib:MakeSoftObjectPath(path)))
-    end
-    assert(valid(clip), "missing " .. spec.anim .. " " .. label)
-    local key = "MJOLNIR_" .. spec.name .. "_Pin_" .. label
-    local pin = StaticFindObject("/Engine/Transient." .. key)
-    local root = assert(EInternalObjectFlags.RootSet)
-    if not valid(pin) then
-        pin = StaticConstructObject(class, outer, FName(key), EObjectFlags.RF_Transient, root)
-    end
-    assert(valid(pin) and pin:IsA(class) and pin:HasAnyInternalFlags(root), "no animation pin")
-    pin.AnimationData.AnimToPlay = clip
-    assert(same(pin.AnimationData.AnimToPlay, clip), "animation pin did not retain " .. label)
+-- The soft reference resolves an exact path without scanning the UObject
+-- array (over 300 ms for the whole set on a warm Blood Gulch client).
+local library
+local function resolve(path, load)
+    if not valid(library) then library = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary") end
+    local ref = library:Conv_SoftObjPathToSoftObjRef(library:MakeSoftObjectPath(path))
+    local obj = library:Conv_SoftObjectReferenceToObject(ref)
+    if load and not valid(obj) then obj = library:LoadAsset_Blocking(ref) end
+    return obj
 end
 
--- Called only by the settled frontend's preload pass, never during a match.
+-- UE4SS handles alone do not survive GC. Keep these assets on rooted,
+-- unregistered components in /Engine/Transient, never on a world or pawn.
+local function pin(class, key)
+    local obj = resolve("/Engine/Transient." .. key)
+    local root = assert(EInternalObjectFlags.RootSet)
+    if not valid(obj) then
+        local outer = FindFirstOf("GameEngine"):GetOuter()
+        assert(outer:GetFullName() == "Package /Engine/Transient", "invalid grip pin outer")
+        obj = StaticConstructObject(class, outer, FName(key), EObjectFlags.RF_Transient, root)
+    end
+    assert(valid(obj) and obj:IsA(class) and obj:HasAnyInternalFlags(root), "no grip pin " .. key)
+    return obj
+end
+
+local function loadAsset(path)
+    local asset = resolve(path, true)
+    assert(valid(asset), "missing " .. path)
+    return asset
+end
+
 local function preload(spec, log)
     local ok, err = pcall(function()
-        local outer = FindFirstOf("GameEngine"):GetOuter()
-        assert(outer:GetFullName() == "Package /Engine/Transient", "invalid animation pin outer")
         local class = StaticFindObject("/Script/Engine.SkeletalMeshComponent")
         assert(valid(class), "missing skeletal mesh class")
-        retain(spec, "idle", outer, class)
-        retain(spec, "moving", outer, class)
+        for _, label in ipairs({ "idle", "moving" }) do
+            local clip = loadAsset(clipPath(spec, label))
+            local holder = pin(class, "MJOLNIR_" .. spec.name .. "_Pin_" .. label)
+            holder.AnimationData.AnimToPlay = clip
+            assert(same(holder.AnimationData.AnimToPlay, clip), "animation pin did not retain " .. label)
+            spec[label] = clip
+        end
     end)
     if log then log(spec.name .. " grip: " .. (ok and "retained idle and movement" or tostring(err))) end
     return ok
 end
 
+-- The team uniform uses Mk V Classic even in first person. Its single LOD
+-- is especially conspicuous up close. The detailed FP set shares the same
+-- skeleton but needs its own coating and six separate socketed plates.
+local CLASSIC = "SK_SpartansFP_MkV_Classic"
+local detail
+local function preloadArmor()
+    local function asset(folder, key)
+        return loadAsset("/Game/Characters/" .. folder .. key .. "." .. key)
+    end
+    local folder = "SpartansFP/Default/Mesh/"
+    local class = StaticFindObject("/Script/Engine.SkeletalMeshComponent")
+    local static = StaticFindObject("/Script/Engine.StaticMeshComponent")
+    assert(valid(class) and valid(static), "missing armour component class")
+    local set = { mesh=asset(folder, "SK_SpartansFP_Default"), plates={} }
+    local arms = pin(class, "MJOLNIR_Grip_Arms")
+    arms:SetSkinnedAssetAndUpdate(set.mesh, true)
+    assert(same(arms:GetSkinnedAsset(), set.mesh), "failed to retain gloves")
+    for i, team in ipairs({ "Red", "Blue" }) do
+        local mat = asset("Spartans/Default/Materials/OG_Color/", "MI_Chief_Armor_" .. team)
+        arms:SetMaterial(i-1, mat)
+        assert(same(arms:GetMaterial(i-1), mat), "failed to retain " .. team .. " coating")
+        set[team] = mat
+    end
+    for _, side in ipairs({ "L", "R" }) do
+        for _, part in ipairs({ "Wrist", "ElbowPart2", "ShoulderArmor" }) do
+            local key = part .. "_" .. side
+            local mesh = asset(folder, "SM_SpartansFP_" .. key .. "_Default")
+            local holder = pin(static, "MJOLNIR_Grip_" .. key)
+            holder:SetStaticMesh(mesh)
+            assert(same(holder.StaticMesh, mesh), "failed to retain " .. key)
+            set.plates[#set.plates+1] = { socket=FName(key), mesh=mesh }
+        end
+    end
+    detail = set
+end
+
+-- A blocking load from a pickup or movement callback can deadlock the
+-- async loader. Run only in the settled frontend. Both grips work without
+-- the optional detailed set if a game update changes an asset.
 function Grip.preload(log)
     local ball, flag = preload(SKULL, log), preload(FLAG, log)
+    local ok, err = pcall(preloadArmor)
+    if log then log("Grip armour: " .. (ok and "retained gloves, coatings and plates" or tostring(err))) end
     return ball and flag
 end
 
@@ -76,13 +127,17 @@ local function held(actors, pawn)
     end
 end
 
+local function unwrap(item)
+    return type(item) == "userdata" and item.get and item:get() or item
+end
+
 -- The pole is created after the actor. Only take LevelLoader's local pole
 -- and its own cloth strips. Leave the hidden skull and world flags alone.
 local function flagParts(actor, static)
     if not valid(static) then return end
     local pole, parts = nil, {}
     for _, item in ipairs(actor:K2_GetComponentsByClass(static) or {}) do
-        local c = type(item) == "userdata" and item.get and item:get() or item
+        local c = unwrap(item)
         if valid(c) and valid(c.StaticMesh) then
             parts[#parts+1] = c
             if name(c.StaticMesh) == "SM_CE_Flag" and same(c:GetAttachParent(), actor.RootComponent) then
@@ -100,8 +155,72 @@ local function flagParts(actor, static)
     return pole, render
 end
 
+-- CE's lit terrain can be bright while the first-person meshes in the
+-- same room are silhouettes. Channel 0 lights actors, 1 lights terrain.
+-- A short, shadowless fill on 2 reaches just the grip. Inverse exposure
+-- keeps the same fill across maps without updating it each frame.
+local function removeFill(rig)
+    if not rig.light then return end
+    local light = rig.light
+    rig.light = nil
+    pcall(function() if valid(light) then light:K2_DestroyComponent(light) end end)
+    for _, c in ipairs(rig.borrowed) do
+        pcall(function()
+            if valid(c) then
+                local channels = c.LightingChannels
+                c:SetLightingChannels(channels.bChannel0, channels.bChannel1, false)
+            end
+        end)
+    end
+end
+
+local function receiveFill(rig, c, borrowed)
+    local channels = c.LightingChannels
+    if channels.bChannel2 then return end
+    if borrowed then rig.borrowed[#rig.borrowed+1] = c end
+    c:SetLightingChannels(channels.bChannel0, channels.bChannel1, true)
+end
+
+-- SK_Skull animates a socket. Its visible SM_Skull arrived two frames
+-- later on both CU5 machines. Inspect just the local actor during equip.
+local function lightSkull(rig)
+    for _, item in ipairs(rig.actor:K2_GetComponentsByClass(rig.static) or {}) do
+        local c = unwrap(item)
+        if valid(c) and valid(c.StaticMesh) and name(c.StaticMesh) == "SM_Skull"
+            and same(c:GetAttachParent(), rig.body) then
+            receiveFill(rig, c, true)
+            return true
+        end
+    end
+end
+
+local function addFill(rig, visible)
+    local light = rig.pawn:AddComponentByClass(rig.lightClass, true, IDENTITY, false)
+    assert(valid(light), "no first-person fill")
+    rig.light, rig.borrowed = light, {}
+    light:SetVisibility(false, false)
+    light:SetLightingChannels(false, false, true)
+    light:SetCastShadows(false)
+    light:SetIndirectLightingIntensity(0)
+    light:SetAffectTranslucentLighting(false)
+    light:SetVolumetricScatteringIntensity(0)
+    light:SetInverseExposureBlend(1)
+    light:SetIntensity(76)
+    light:SetAttenuationRadius(130)
+    light:SetSourceRadius(10)
+    light:SetLightColor({ R=.78, G=.88, B=1, A=1 }, true)
+    light:SetSpecularScale(.26)
+    assert(light:K2_AttachToComponent(rig.source, FName("None"), 2, 2, 2, false) ~= false)
+    light:K2_SetRelativeLocationAndRotation({ X=-6, Y=-5, Z=22 }, { Pitch=0, Yaw=0, Roll=0 }, false, {}, false)
+
+    receiveFill(rig, visible)
+    for _, part in ipairs(rig.plates) do receiveFill(rig, part.comp, part.original) end
+    light:SetVisibility(true, false)
+end
+
 local function restore(rig)
     if not rig then return end
+    removeFill(rig)
     -- Pooled weapons may already have been reparented by the game.
     pcall(function()
         local body = rig.body
@@ -121,6 +240,17 @@ local function restore(rig)
             end)
         end
     end
+    for _, plate in ipairs(rig.plates) do
+        pcall(function()
+            local c = plate.comp
+            if not valid(c) then return end
+            if not plate.original then
+                c:K2_DestroyComponent(c)
+            elseif valid(rig.source) and same(c:GetAttachParent(), rig.pose or rig.arms) then
+                c:K2_AttachToComponent(rig.source, plate.original, 0, 0, 0, false)
+            end
+        end)
+    end
     pcall(function()
         if rig.hidden and valid(rig.source) and same(rig.source:GetOwner(), rig.pawn) then
             rig.source:SetVisibility(true, false)
@@ -130,21 +260,60 @@ local function restore(rig)
     pcall(function() if valid(rig.arms) then rig.arms:K2_DestroyComponent(rig.arms) end end)
 end
 
+local function component(rig, class, key)
+    local c = rig.pawn:AddComponentByClass(class, true, IDENTITY, false)
+    assert(valid(c), "could not create grip component")
+    if key then rig[key] = c else rig.plates[#rig.plates+1] = { comp=c } end
+    c:SetVisibility(false, false)
+    c:SetCollisionEnabled(0)
+    c:SetCastShadow(false)
+    c:SetOnlyOwnerSee(true)
+    c:SetFirstPersonPrimitiveType(rig.source.FirstPersonPrimitiveType)
+    return c
+end
+
 local function makeArms(rig, key, class)
     local src = rig.source
-    local arms = rig.pawn:AddComponentByClass(class, true, IDENTITY, false)
-    assert(valid(arms), "could not create first-person arms")
-    rig[key] = arms
-    arms:SetVisibility(false, false)
+    local arms = component(rig, class, key)
+    local mesh = rig.coating and detail.mesh or rig.mesh
+    arms:SetSkinnedAssetAndUpdate(mesh, true)
     arms:SetCollisionEnabled(0)
-    arms:SetCastShadow(false)
-    arms:SetOnlyOwnerSee(true)
-    arms:SetFirstPersonPrimitiveType(src.FirstPersonPrimitiveType)
-    arms:SetSkinnedAssetAndUpdate(rig.mesh, true)
-    arms:SetCollisionEnabled(0)
-    for i = 0, src:GetNumMaterials()-1 do arms:SetMaterial(i, src:GetMaterial(i)) end
+    if rig.coating then
+        assert(same(arms:GetSkinnedAsset(), mesh), "failed to fit gloves")
+        arms:SetMaterial(0, rig.coating)
+    else
+        for i = 0, src:GetNumMaterials()-1 do arms:SetMaterial(i, src:GetMaterial(i)) end
+    end
     assert(arms:K2_AttachToComponent(src, FName("None"), 2, 2, 2, false) ~= false)
     return arms
+end
+
+-- Native armour pieces are separate children of the equipped arms. Keep
+-- their authored socket offsets and material instances. In team uniform
+-- there are no plates to move, so create owner-only ones with the gloves.
+local function fitPlates(rig, visible)
+    if rig.coating then
+        for _, part in ipairs(detail.plates) do
+            assert(valid(part.mesh) and visible:DoesSocketExist(part.socket), "missing grip plate or socket")
+            local c = component(rig, rig.static)
+            assert(c:SetStaticMesh(part.mesh) ~= false, "failed to fit armour")
+            c:SetCollisionEnabled(0)
+            c:SetMaterial(0, rig.coating)
+            assert(c:K2_AttachToComponent(visible, part.socket, 2, 2, 2, false) ~= false)
+            c:SetVisibility(true, false)
+        end
+    elseif valid(rig.static) and name(rig.mesh) ~= CLASSIC then
+        for _, item in ipairs(rig.pawn:K2_GetComponentsByClass(rig.static) or {}) do
+            local c = unwrap(item)
+            if valid(c) and name(c:GetClass()) == "BPC_FP_StaticMesh_C" and same(c:GetAttachParent(), rig.source)
+                and c:IsVisible() and not c.bHiddenInGame and valid(c.StaticMesh) then
+                local socket = c:GetAttachSocketName()
+                if visible:DoesSocketExist(socket) and c:K2_AttachToComponent(visible, socket, 0, 0, 0, false) ~= false then
+                    rig.plates[#rig.plates+1] = { comp=c, original=socket }
+                end
+            end
+        end
+    end
 end
 
 local function prepare(rig, idle, now)
@@ -192,6 +361,9 @@ local function bind(rig, flag)
             { Pitch=rot.Pitch, Yaw=rot.Yaw, Roll=rot.Roll }, false, {}, false)
     end
     local visible = rig.pose or rig.arms
+    fitPlates(rig, visible)
+    -- A missing lighting feature should never interrupt a pickup.
+    if valid(rig.lightClass) and not pcall(addFill, rig, visible) then removeFill(rig) end
     visible:SetVisibility(true, false)
     if src:IsVisible() then
         rig.hidden = true
@@ -203,11 +375,14 @@ function Grip.new(log, flagPose)
     local spec = flagPose and FLAG or SKULL
     local flag = flagPose and flagPose.new()
     local self, active, placeholder = {}
-    local retryAt, warned = 0, false
+    local retryAt, warned, fallback = 0, false, false
     local class = StaticFindObject("/Script/Engine.SkeletalMeshComponent")
-    local static = spec == FLAG and StaticFindObject("/Script/Engine.StaticMeshComponent")
-    local idle = StaticFindObject(clipPath(spec, "idle"))
-    local moving = StaticFindObject(clipPath(spec, "moving"))
+    local static = StaticFindObject("/Script/Engine.StaticMeshComponent")
+    local lightClass = StaticFindObject("/Script/Engine.PointLightComponent")
+    -- A direct join can skip the frontend. Only use clips already resident
+    -- in that case, without depending on a working menu asset loader.
+    local idle = valid(spec.idle) and spec.idle or StaticFindObject(clipPath(spec, "idle"))
+    local moving = valid(spec.moving) and spec.moving or StaticFindObject(clipPath(spec, "moving"))
 
     -- LevelLoader waits for team colours before dressing this actor. Hide
     -- only the local placeholder for that short interval. If dressing fails,
@@ -232,7 +407,7 @@ function Grip.new(log, flagPose)
         local parent = active and (active.deadline and active.root or active.pose or active.arms)
         if active and not (same(active.actor, actor) and same(active.source, src)
             and valid(active.arms) and valid(active.body) and same(active.body:GetAttachParent(), parent)
-            and same(src:GetSkinnedAsset(), active.mesh)) then
+            and same(src:GetSkinnedAsset(), active.mesh) and active.team == self.team) then
             self.stop()
         end
         self.carrying = actor ~= nil
@@ -273,9 +448,17 @@ function Grip.new(log, flagPose)
             end
             assert(same(mesh.Skeleton, idle.Skeleton), "no compatible Spartan grip animation")
             active = { actor=actor, source=src, body=body, root=actor.RootComponent, pawn=pawn,
-                mesh=mesh, class=class, walking=false, render=render }
+                mesh=mesh, class=class, walking=false, render=render, static=static, plates={}, team=self.team,
+                lightClass=lightClass }
+            if not fallback and detail and name(mesh) == CLASSIC and valid(detail[self.team])
+                and valid(detail.mesh) and same(detail.mesh.Skeleton, mesh.Skeleton) then
+                active.coating = detail[self.team]
+            end
             prepare(active, idle, now)
-            if not flag then bind(active) end
+            if not flag then
+                bind(active)
+                if active.light then active.skullUntil = now + 0.35 end
+            end
         end
         if active.deadline then
             if not flag.ready(active.arms) then
@@ -283,6 +466,10 @@ function Grip.new(log, flagPose)
                 return
             end
             bind(active, flag)
+        end
+        if active.skullUntil then
+            local ok, found = pcall(lightSkull, active)
+            if not ok or found or now >= active.skullUntil then active.skullUntil = nil end
         end
         -- Blam moves the pawn directly. GetVelocity() stays zero even at
         -- full speed. Sample the pawn, not the camera or the bobbing hands.
@@ -304,11 +491,19 @@ function Grip.new(log, flagPose)
     end
 
     function self.tick(now, pc, actors, spawned)
-        -- The loader adds the pole shortly after the FP actor appears.
-        -- Retry during that small window only, then use normal HUD updates.
-        if spawned and flag then self.settle = now + 0.2 end
+        -- The first notification can precede the pawn attachment for
+        -- either objective. Retry briefly instead of waiting a HUD tick.
+        if spawned then self.settle = now + 0.2 end
         local ok, err = pcall(update, now, pc, actors)
-        self.pending = active and active.deadline ~= nil
+        if not ok and active and active.coating then
+            -- Roll back every partial component before trying the original
+            -- equipped arms. A missing plate must not cost the player a grip.
+            self.stop()
+            fallback = true
+            if log then log(spec.name .. " grip: using equipped arms after " .. tostring(err)) end
+            ok, err = pcall(update, now, pc, actors)
+        end
+        self.pending = active and (active.deadline ~= nil or active.skullUntil ~= nil)
             or (not active and self.settle and now < self.settle)
         if not ok then
             self.stop()

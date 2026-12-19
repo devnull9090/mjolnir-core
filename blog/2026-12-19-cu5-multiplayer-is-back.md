@@ -22,7 +22,11 @@ For Firefight or another protected mode, choose **Set Aside Mods for Protected P
 
 ## What’s in the update
 
-We tested the Steam version on two PCs. **Update all** installed [Launcher 0.29.3](/changelog/launcher/0.29.3), [code mods 0.71.0](/changelog/mods/0.71.0) and [CE runtime 1.34.0](/mods/mjolnir-ce-runtime). The guest joined through a private launcher link. We spawned at opposite bases in the same game of Capture the Flag on Blood Gulch. The screenshots below come from our earlier CU5 playtests.
+We tested the Steam version on two PCs. Our first **Update all** installed [Launcher 0.29.3](/changelog/launcher/0.29.3), [code mods 0.71.0](/changelog/mods/0.71.0) and [CE runtime 1.34.0](/mods/mjolnir-ce-runtime). The guest joined through a private launcher link. We spawned at opposite bases in the same game of Capture the Flag on Blood Gulch.
+
+We went back to Blood Gulch for [code mods 0.71.1](/changelog/mods/0.71.1) to fix the blocky gloves. If you installed the first update, choose **Update all** again to get the new hands.
+
+Drag the handles below to compare the gloves from the same angles, or open the [Oddball](/blog-images/cu5-multiplayer-is-back/oddball.webp) and [flag](/blog-images/cu5-multiplayer-is-back/flag.webp) screenshots at full size.
 
 ### The score moves down
 
@@ -36,7 +40,9 @@ Red stays on the left, Blue on the right, and **YOU** marks your side. In free-f
 
 Picking up the skull used to put it right against the camera. Your Spartan now holds it in one hand, below the crosshair. Run or strafe and the arm moves with you. We also fixed the CU5 scoring event that counts each second of possession.
 
-![A red Spartan holding the Oddball skull in the right hand on Blood Gulch](/blog-images/cu5-multiplayer-is-back/oddball.webp)
+![In Team Oddball, look at the fingers around the skull and the armor on the left wrist.](/blog-images/cu5-multiplayer-is-back/oddball.webp?before=/blog-images/cu5-multiplayer-is-back/oddball-before.webp&labels=Before,Now&start=after)
+
+Team games were using the simpler Classic gloves close to the camera. We switched to the game’s detailed first-person arms and matched the armor to your team. In free-for-all, your own wrist plates now follow your hands. A little light on the gloves and skull keeps them visible inside the bases.
 
 On Backwash, Blue held the ball for 68 seconds before dying. Red picked it up and scored 48. Blue recovered the skull and took the game 120–48. Both PCs recorded the same handoff and final score.
 
@@ -44,9 +50,9 @@ On Backwash, Blue held the ball for 68 seconds before dying. Red picked it up an
 
 Our first attempt looked like a miniature flag. We checked how far apart the hands sat on the flags in Halo 3, Reach and Halo 4. Then we brought our CE pole back to its full size and set the grips about half a meter apart. The left hand sits higher, so the cloth streams off to the left and you can still see where you’re running.
 
-![Both red gloves wrapped around the blue flagpole, with the banner at the upper left on Blood Gulch](/blog-images/cu5-multiplayer-is-back/flag.webp)
+![A Red player carrying the Blue flag on Blood Gulch. Compare the knuckle plates on both hands.](/blog-images/cu5-multiplayer-is-back/flag.webp?before=/blog-images/cu5-multiplayer-is-back/flag-before.webp&labels=Before,Now&start=after)
 
-That’s the last pickup of our Blood Gulch test. We moved the players between the bases to check both colors, a dropped flag and a return. Both PCs recorded the same 3–1 finish.
+In our first Blood Gulch test we checked both colors, a dropped flag and a return. Both PCs recorded the same 3–1 finish. We also tried the new gloves in Assault. Each side scored once, and both players got their regular weapons back after capturing the flag.
 
 The off-screen arrows are sharper, too. When both flags are behind you, the markers move apart so you can read both distances.
 

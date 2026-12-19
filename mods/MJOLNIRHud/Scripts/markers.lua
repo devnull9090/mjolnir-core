@@ -177,11 +177,11 @@ function Markers.new(deps)
         elseif family == "ctf" and not match.flags then
             local seconds = match.mode.sideSeconds
             local side = seconds and { seconds = seconds, host = match.host } or nil
-            local grip = deps.OddballGrip and deps.FlagPose and deps.OddballGrip.new(deps.log, deps.FlagPose)
-            match.flags = deps.FlagMark.new(deps.Hill, side, grip, carrierByUnit)
+            match.grip = deps.OddballGrip and deps.FlagPose and deps.OddballGrip.new(deps.log, deps.FlagPose)
+            match.flags = deps.FlagMark.new(deps.Hill, side, match.grip, carrierByUnit)
         elseif family == "oddball" and not match.ball then
-            local grip = deps.OddballGrip and deps.OddballGrip.new(deps.log)
-            match.ball = deps.FlagMark.ball(deps.Hill, grip, carrierByUnit)
+            match.grip = deps.OddballGrip and deps.OddballGrip.new(deps.log)
+            match.ball = deps.FlagMark.ball(deps.Hill, match.grip, carrierByUnit)
         elseif family == "warfare" and not match.warfare then
             match.warfare = deps.Warfare.new({ Hill = deps.Hill, readLevel = deps.readLevel,
                 readSnapshot = deps.readWarfare, bipedAt = bipedAt, Canopy = deps.Canopy,
@@ -200,11 +200,13 @@ function Markers.new(deps)
         if match.hill then match.hill.tick(now, pc, hidden, playersOn(match, pc, me)) end
         if match.race then match.race.tick(now, pc, hidden, lapsDone(match, me), match.mode.toWin or 0) end
         if match.juggernaut then match.juggernaut.tick(now, pc, hidden, me, playersOn(match, pc, me)) end
-        if match.flags then
+        if match.flags or match.ball then
             local mine = match.players[me]
-            match.flags.tick(now, pc, hidden, mine and mine.team)
+            -- The gloves belong to the carrier, regardless of the flag's colour.
+            if match.grip and match.mode.teams and mine then match.grip.team = mine.team end
+            if match.flags then match.flags.tick(now, pc, hidden, mine and mine.team) end
+            if match.ball then match.ball.tick(now, pc, hidden) end
         end
-        if match.ball then match.ball.tick(now, pc, hidden) end
         if match.warfare then return match.warfare.tick(match, now, pc, hidden, me, currentCode) end
     end
 
