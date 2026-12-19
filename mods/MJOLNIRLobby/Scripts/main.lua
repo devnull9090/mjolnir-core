@@ -3782,6 +3782,7 @@ local function readResults()
         local f = {}
         for value in (line .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = value end
         if f[1] == "match" then
+            r.header = line
             r.code, r.variant, r.title, r.modeTitle, r.winner = f[2], f[3], f[4], f[5], f[6]
             r.endedAt = tonumber(f[7])
             r.matchId = f[8] and f[8]:match("^%x+$") or nil
@@ -4425,7 +4426,10 @@ function Report.drawReplayBar()
     local msg
     local canShare = false
     local up = st.upload_state or "idle"
-    if up == "uploaded" or up == "already_uploaded" then
+    if up == "error:open_failed" or up == "skipped:no_film_found" then
+        -- A stale path can leave the previous film's size and share tier.
+        msg = "Replay file unavailable for this match"
+    elseif up == "uploaded" or up == "already_uploaded" then
         msg = string.format("Auto-attached to match page (%s gzipped)", sizeStr)
     elseif up == "ready_for_optional_share" or st.last_decision == "optional_manual_share" or st.last_decision == "too_short_for_auto" then
         msg = string.format("Saved locally (%s gzipped) - optional Hub upload", sizeStr)
@@ -4526,12 +4530,32 @@ local function openPostGame()
     end
     Post.screen = pushScreen(POSTGAME_CLASS)
     if not Post.screen then
-        log("post-game: could not push " .. POSTGAME_CLASS)
-        return nil
+        return nil, "stack"
     end
     pcall(function() Post.screen.Vote0:SetFocus() end)
     drawPostGame()
     return Post.screen
+end
+
+-- A vote can arrive while the guest's menu stack is still being built.
+-- Retry that first push on the 250 ms poll for up to 1.5 s. Keep the
+-- two-second interval for a covered screen or an unavailable widget.
+function Report.showGuestVote()
+    local v, now = Post.vote, os.clock()
+    if alive(Post.screen) or now < (v.nextPush or 0) or Live.showing() then return end
+    v.nextPush = now + 2
+    Post.screen = nil
+    local screen, reason = openPostGame()
+    if screen then
+        v.opened = true
+        log("post-game: the vote is on screen")
+    elseif reason == "stack" and not v.opened then
+        if not v.retryUntil then
+            v.retryUntil = now + 1.5
+            log("post-game: waiting for the guest menu stack")
+        end
+        if now < v.retryUntil then v.nextPush = now + 0.25 end
+    end
 end
 
 local function closePostGame()
@@ -4624,7 +4648,9 @@ local function hostPostGame()
         return
     end
     local r = readResults()
-    if not r or r.endedAt == seenResults or os.time() - (r.endedAt or 0) > RESULTS_FRESH then return end
+    if not r or not r.endedAt or r.endedAt == seenResults then return end
+    local age = os.time() - r.endedAt
+    if age < 0 or age > RESULTS_FRESH then return end
     if not UI.valid(liveMainMenu()) then return end
     seenResults = r.endedAt
     if Live.quitEnded(r.endedAt) then
@@ -4643,7 +4669,9 @@ local function hostPostGame()
         Post.vote = { id = tostring(r.endedAt) .. "-" .. tostring(math.random(1000, 9999)), options = options,
             ballots = {}, host = true, left = VOTE_SECONDS, endsAt = os.clock() + VOTE_SECONDS }
     end
-    if not openPostGame() then
+    local screen, reason = openPostGame()
+    if not screen then
+        if reason == "stack" then log("post-game: could not push " .. POSTGAME_CLASS) end
         Post = nil
         openLobby()
         return
@@ -4652,9 +4680,164 @@ local function hostPostGame()
     log(string.format("post-game: %s, %d option(s) to vote on", tostring(r.winner), #options))
 end
 
+-- CU5 opens the native report from OpenWidgetByName (host AND client)
+-- before our menu poll runs. Only claim the first frontend after our HUD
+-- wrote these exact standings. The marker cannot survive a game restart.
+-- The native "show previous report" action takes a different path.
+do
+    local FRONT = "/Game/Levels/UI/Frontend/BP_FrontendHUD.BP_FrontendHUD_C"
+    local SUMMARY = "/Game/UI/Frontend/PGCR/Widgets/Summary/WBP_PGCR_Summary_Screen.WBP_PGCR_Summary_Screen_C"
+    local KEY = "MJOLNIR.postgame"
+    local CLIENT_MENU = "/Game/UI/Frontend/ClientLobby/WBP_ClientLobby.WBP_ClientLobby_C"
+    local pending, late, incoming, bound = nil, nil, nil, {}
+
+    local function bind(path, fn)
+        if UI.valid(bound[path]) then return end
+        local func = StaticFindObject(path)
+        if not UI.valid(func) then return end
+        if pcall(RegisterHook, path, function(self)
+            local ok, err = pcall(function() fn(self:get()) end)
+            if not ok then log("post-game: " .. path .. ": " .. tostring(err)) end
+        end) then bound[path] = func end
+    end
+
+    local function savedHeader()
+        local mod = rawget(_G, "ModRef")
+        if not mod then return end
+        local ok, value = pcall(function() return mod:GetSharedVariable(KEY) end)
+        if ok and type(value) == "string" and value ~= "" then return value, mod end
+    end
+
+    local function claim(hud)
+        local world = hud:GetWorld()
+        if world:GetFName():ToString() ~= "Frontend" then return end
+        local address = world:GetAddress()
+        if pending and pending.world == address and os.clock() < pending.untilAt then return pending end
+        pending = nil
+        local marker, mod = savedHeader()
+        if not marker then return end
+        mod:SetSharedVariable(KEY, "")
+        local r = readResults()
+        -- The guest's lobby poll can run before this HUD is initialized.
+        -- seenResults prevents that guest starting a vote of its own. The
+        -- one-use HUD marker independently owns the automatic CU5 return.
+        if not r or marker ~= r.header or not r.endedAt then return end
+        local age = os.time() - r.endedAt
+        if not postHooked or age < 0 or age > RESULTS_FRESH then return end
+        pending = { world = address, untilAt = os.clock() + 5 }
+        incoming = pending
+        return pending
+    end
+
+    -- CommonUI activates its own menu briefly before the vote arrives.
+    -- Keep the background visible. Leave activation and focus alone, and
+    -- schedule restoration first in case the vote never makes it here.
+    local function onBaseMenu(screen)
+        if not incoming or os.clock() >= incoming.untilAt then return end
+        if screen:GetOwningPlayer():GetWorld():GetAddress() ~= incoming.world then return end
+        incoming = nil
+        local opacity = screen:GetRenderOpacity()
+        if opacity <= 0 then return end
+        ExecuteInGameThreadWithDelay(1750, function()
+            pcall(function()
+                if UI.valid(screen) and screen:GetRenderOpacity() == 0 then screen:SetRenderOpacity(opacity) end
+            end)
+        end)
+        screen:SetRenderOpacity(0)
+    end
+
+    -- Both zero-argument Blueprint functions finish before the menu checks
+    -- NewGameResultsAvailable. Acknowledge it in the same call stack, as the
+    -- stock widget does. Leave the results and bPgcrAvailable alone.
+    local function beforeMenu(hud)
+        if not claim(hud) then return end
+        local lib = StaticFindObject("/Script/Engine.Default__SubsystemBlueprintLibrary")
+        local cls = StaticFindObject("/Script/Meteorite.GameResultsDataSubsystem")
+        if not (UI.valid(lib) and UI.valid(cls)) then return end
+        local sub = lib:GetGameInstanceSubsystem(hud, cls)
+        if UI.valid(sub) and sub.NewGameResultsAvailable == true then
+            sub:ClearNewGameResults()
+            pending = nil
+            log("post-game: acknowledged CU5 results before the menu opened")
+        end
+    end
+
+    -- Results can arrive later through OnGameResultsReceived. Only the
+    -- automatic push calls CreateGameResultsWidget. Allow for its async load,
+    -- and never dismiss a different screen or one in a subsequent world.
+    local function sameWorld(w)
+        return alive(w) and w:GetOwningPlayer():GetWorld():GetAddress() == late.world
+    end
+
+    function Report.dismissAutomatic(screen)
+        if not late then return end
+        local current = UI.worldAddress()
+        if os.clock() >= late.untilAt or (current and current ~= late.world) then
+            late = nil
+            return
+        end
+        -- A streamed frontend can briefly have no local controller.
+        if not current then return true end
+        -- CommonUI may restore the underlying vote on a later tick. Never
+        -- pop a second screen while waiting for the first transition to end.
+        if late.dismissed then
+            if not Post or alive(Post.screen) then late = nil end
+            return late ~= nil
+        end
+        screen = screen or UI.liveWidget("WBP_PGCR_Summary_Screen_C", sameWorld)
+        if screen and sameWorld(screen) then
+            late.dismissed, late.untilAt = true, os.clock() + 0.75
+            screen:DeactivateWidget()
+            log("post-game: dismissed a late automatic CU5 report")
+            return true
+        end
+        return late ~= nil
+    end
+
+    local function automaticPush(hud)
+        local request = claim(hud)
+        if not request then return end
+        pending = nil
+        late = { world = request.world, untilAt = os.clock() + 2 }
+        bind(SUMMARY .. ":BP_OnActivated", Report.dismissAutomatic)
+        Report.dismissAutomatic()
+    end
+
+    function Report.watchFrontend()
+        bind(FRONT .. ":InitializeDefaultLayout", beforeMenu)
+        bind(FRONT .. ":CreateBackgroundWidget", beforeMenu)
+        bind(FRONT .. ":CreateGameResultsWidget", automaticPush)
+        bind(MAIN_MENU .. ":BP_OnActivated", onBaseMenu)
+        bind(CLIENT_MENU .. ":BP_OnActivated", onBaseMenu)
+    end
+
+    function Report.prepareReturn()
+        -- A restart can leave a recent file from the previous process.
+        local old = readResults()
+        if old and old.header ~= savedHeader() then seenResults = old.endedAt end
+        -- Load the widget on startup, outside the return hooks.
+        if loadClass(POSTGAME_CLASS) then hookPostGame() end
+        pcall(Report.watchFrontend)
+        pcall(NotifyOnNewObject, "/Script/Meteorite.MeteoriteFrontendHUD", function()
+            pcall(Report.watchFrontend)
+        end)
+        pcall(NotifyOnNewObject, SUMMARY, function()
+            if late then pcall(bind, SUMMARY .. ":BP_OnActivated", Report.dismissAutomatic) end
+        end)
+        for _, menu in ipairs({ MAIN_MENU, CLIENT_MENU }) do
+            pcall(NotifyOnNewObject, menu, function()
+                pcall(bind, menu .. ":BP_OnActivated", onBaseMenu)
+            end)
+        end
+    end
+end
+
 --- Every 250 ms: the host's vote clock and broadcasts, and the end of the
 --- post-game when its screen goes away or the world changes.
 local function postTick()
+    -- Fallback for streamed widgets whose class was still loading at the
+    -- push. A temporary native overlay must not count as Back on our vote.
+    local waiting = Report.dismissAutomatic()
     if not Post then return end
     if not inFrontend() then
         Post = nil
@@ -4662,7 +4845,7 @@ local function postTick()
     end
     local v = Post.vote
     if v and v.host then
-        if Post.cancel or (not alive(Post.screen) and not v.chosen) then
+        if Post.cancel or (not waiting and not alive(Post.screen) and not v.chosen) then
             -- LOBBY, or Back: no vote; the lobby to pick by hand. So does a
             -- chosen game that could not start, with why on the lobby's
             -- status line (decide).
@@ -4685,12 +4868,8 @@ local function postTick()
             nextVoteBroadcast = os.clock() + 1
             broadcastVote()
         end
-    elseif v and not v.chosen and not alive(Post.screen) and os.clock() - (Post.pushedAt or -10) >= 2 then
-        -- A client: the game pushes its own CLIENT LOBBY over ours on the
-        -- way in, so the vote goes back on top until it ends.
-        Post.pushedAt = os.clock()
-        Post.screen = nil
-        if openPostGame() then log("post-game: the vote is on screen") end
+    elseif v and not v.chosen then
+        Report.showGuestVote()
     end
     drawPostGame()
 end
@@ -4738,10 +4917,7 @@ Net.on("vote", function(f)
         MapLive.follow(next_.code, f[6])
     end
     if Live.showing() then return end
-    if not alive(Post.screen) and os.clock() - (Post.pushedAt or -10) >= 2 then
-        Post.pushedAt = os.clock()
-        if openPostGame() then log("post-game: the vote is on screen") end
-    end
+    Report.showGuestVote()
     drawPostGame()
 end)
 
@@ -5040,6 +5216,7 @@ local function watchMainMenu()
             -- Retried until they are in: without them the lobby shows but
             -- does nothing. Both return at once when already done.
             pcall(watchNewLobbies)
+            pcall(Report.watchFrontend)
             if Lobby then pcall(hookScreenEvents) end
             refreshLobby()
             pcall(tickFind)
@@ -5081,6 +5258,7 @@ local function watchMainMenu()
                 Pick.theater.menuHook = pcall(function()
                     RegisterHook(MAIN_MENU .. ":BP_OnActivated", function()
                         ExecuteInGameThreadWithDelay(60, function()
+                            pcall(hostPostGame)
                             if not nativeEntry(liveMainMenu()) then injectMainMenu() end
                             Pick.theater.injectMainMenu()
                             UI.syncMainMenuShaderLock(liveMainMenu())
@@ -5798,6 +5976,7 @@ local function initialize()
     -- First: the main menu pushes the lobby without us, and if anything
     -- below fails, a lobby nobody watches for shows with dead buttons.
     watchNewLobbies()
+    pcall(Report.prepareReturn)
     AUTO.ban = function(args) return AUTO.kick(args, true) end
     RegisterConsoleCommandHandler("mjolnir_host", function()
         ExecuteInGameThread(openHostMenu)

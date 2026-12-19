@@ -3,8 +3,8 @@
 -- No Megalo waypoint reaches Unreal (docs/game_modes.md, B4), so this draws its
 -- own: a badge over the spot with its distance under it, which slides to the
 -- edge of the screen and points the way to turn when the spot is out of view.
--- Everything is made from Lua and the game type icons, so it needs nothing
--- cooked beyond them. Scripts/hill.lua holds one per marked thing.
+-- Lua places a game type icon and a rotating UI texture on a canvas.
+-- Scripts/hill.lua holds one per marked thing.
 --
 -- `point` says what to mark a few times a second. `frame` moves the badge on
 -- every frame, from the camera, so it stays on the spot while the player turns:
@@ -15,12 +15,16 @@ local Waypoint = {}
 local COLLAPSED = 1 -- ESlateVisibility
 local VISIBLE_NO_HIT_TEST = 4
 local ICON_ROOT = "/Game/MJOLNIR/UI/ModeIcons/T_MJMode_"
+local POINTER_PATH = "/Game/MJOLNIR/UI/Chrome/T_MJChrome_WaypointArrow"
 -- What an older UI container, without these two textures, draws instead.
 local ICON_STAND_INS = { Juggernaut = "Slayer", Race = "Ctf" }
 local WIDTH, HEIGHT = 420, 300 -- the widget, Slate units: about 0.36 of a pixel at 720p
 local BADGE_Y = 110 -- the badge's centre, down from the widget's top
-local BADGE, ICON, ARROW_OFFSET = 88, 64, 100
-local MARGIN_X, MARGIN_Y = 0.05, 0.14 -- of the screen: clear of the score and the weapon
+local BADGE, ICON, POINTER, ARROW_OFFSET = 88, 64, 52, 100
+local MARGIN_X, MARGIN_Y = 0.05, 0.14
+-- The arrow or distance extends another 6% below the badge. Leave the
+-- bottom 10% for the visor, weapon and score, plus a little space.
+local MARGIN_BOTTOM = 0.18
 local SIZE_EVERY = 1 -- seconds between looks at the viewport's size
 local CENTRE_FADE = 0.1 -- of the screen's height: a marker this near the crosshair fades
 local FADED = 0.35
@@ -32,6 +36,7 @@ local WHITE = { R = 1, G = 1, B = 1, A = 1 }
 
 local ARROW = "\u{25B2}"
 local WORDS_Y = 100 -- under the badge, or over it when the arrow points down
+local CARRIER_MARGIN = (WORDS_Y + 65) / 2160 -- text height and space over the helmet
 
 --- The words under the badge: `metres`, and `level` as Hill.bearing gives it.
 --- In words, not an arrow: the arrow on the badge says which way to turn.
@@ -39,9 +44,12 @@ function Waypoint.label(metres, level)
     return string.format("%d M%s", metres, level or "")
 end
 
---- Whether an arrow at `angle` would land on the words under the badge.
-function Waypoint.wordsOver(angle)
-    return angle ~= nil and math.abs(angle) > 120
+--- Put the words above a downward arrow and keep them off the grenade
+--- and secondary-weapon readouts in the two lower corners.
+function Waypoint.wordsOver(angle, spot)
+    if angle ~= nil and math.abs(angle) > 120 then return true end
+    return spot ~= nil and spot.y >= spot.height * 0.70
+        and math.abs(spot.x - spot.width / 2) >= spot.width * 0.32
 end
 
 --- Where `target` { x, y, z } falls on a `width` by `height` screen, from a
@@ -51,7 +59,7 @@ end
 --- centre towards it, with `angle` the way to turn: 0 up, 90 right. Behind the
 --- camera, turning left or right is the answer, whatever the height, so that
 --- line runs along the bottom.
-function Waypoint.project(view, target, width, height, marginX, marginY, out)
+function Waypoint.project(view, target, width, height, marginX, marginY, out, marginBottom)
     out = out or {}
     local yaw, pitch = math.rad(view.yaw), math.rad(view.pitch)
     local cy, sy, cp, sp = math.cos(yaw), math.sin(yaw), math.cos(pitch), math.sin(pitch)
@@ -61,16 +69,25 @@ function Waypoint.project(view, target, width, height, marginX, marginY, out)
     local up = dz * cp - (dx * cy + dy * sy) * sp
     local halfW, halfH = width / 2, height / 2
     local limitX, limitY = halfW - marginX, halfH - marginY
-    local ex, ey
+    local ex, ey, scale
     if ahead > 1 then
-        local scale = halfW / math.tan(math.rad(view.fov) / 2)
+        scale = halfW / math.tan(math.rad(view.fov) / 2)
         ex, ey = right / ahead * scale, -up / ahead * scale
-        if math.abs(ex) <= limitX and math.abs(ey) <= limitY then
-            out.x, out.y, out.seen, out.angle = halfW + ex, halfH + ey, true, nil
-            return out
-        end
     else
         ex, ey = right, math.max(-ahead, 1)
+    end
+    if ey > 0 and marginBottom then limitY = halfH - marginBottom end
+    if ahead > 1 and math.abs(ex) <= limitX and math.abs(ey) <= limitY then
+        -- A fixed world height loses its screen clearance with distance.
+        -- Project the helmet too. Only lift a visible carrier's badge,
+        -- leaving the bearing of off-screen arrows and the range intact.
+        local gap = target.helmetGap
+        if gap and ahead - gap * sp > 1 then
+            local helmetY = -(up - gap * cp) * scale / (ahead - gap * sp)
+            ey = math.max(marginY - halfH, math.min(ey, helmetY - height * CARRIER_MARGIN))
+        end
+        out.x, out.y, out.seen, out.angle = halfW + ex, halfH + ey, true, nil
+        return out
     end
     local k = math.min(limitX / math.max(math.abs(ex), 1e-6), limitY / math.max(math.abs(ey), 1e-6))
     out.x, out.y, out.seen = halfW + ex * k, halfH + ey * k, false
@@ -86,6 +103,33 @@ function Waypoint.opacity(x, y, width, height, pulse, now)
     local alpha = dx * dx + dy * dy < near * near and FADED or 1
     if pulse then alpha = alpha * (0.7 + 0.3 * math.sin(now * 2 * math.pi * PULSE_HZ)) end
     return alpha
+end
+
+-- Two flags behind the player can project onto the same edge only a
+-- few pixels apart. Slide the badges along that edge, preserving their
+-- order and arrow bearings. Keep the pair inside the original margins.
+local function spread(a, b, lo, hi, gap)
+    if math.abs(a - b) >= gap then return 0, 0 end
+    local first = math.max(lo, math.min(hi - gap, (a + b - gap) / 2))
+    if a <= b then return first - a, first + gap - b end
+    return first + gap - a, first - b
+end
+
+function Waypoint.spaceFlags(red, blue, now)
+    local a, b = red and red.projected, blue and blue.projected
+    local ax, ay, bx, by = 0, 0, 0, 0
+    if a and b and a.at == now and b.at == now and not a.seen and not b.seen then
+        local w, h = a.width, a.height
+        -- Allow a three-digit distance with ABOVE or BELOW beside it.
+        local horizontal = a.y <= h * MARGIN_Y + 0.01 or a.y >= h * (1 - MARGIN_BOTTOM) - 0.01
+        if horizontal and math.abs(a.y - b.y) < 0.01 then
+            ax, bx = spread(a.x, b.x, w * MARGIN_X, w * (1 - MARGIN_X), h * 0.18)
+        elseif math.abs(a.x - b.x) < 0.01 then
+            ay, by = spread(a.y, b.y, h * MARGIN_Y, h * (1 - MARGIN_BOTTOM), h * 0.14)
+        end
+    end
+    if a and a.at == now then red.offset(ax, ay) end
+    if b and b.at == now then blue.offset(bx, by) end
 end
 
 -- Engine objects by path, found once and kept (StaticFindObject costs about
@@ -107,10 +151,10 @@ local function emptied(t)
     return t
 end
 
-local function loadTexture(name)
+local function loadTexture(asset)
     local library = object("/Script/Engine.Default__KismetSystemLibrary")
     local ok, tex = pcall(function()
-        local path = ICON_ROOT .. name .. ".T_MJMode_" .. name
+        local path = asset .. "." .. asset:match("[^/]+$")
         return library:LoadAsset_Blocking(library:Conv_SoftObjPathToSoftObjRef(library:MakeSoftObjectPath(path)))
     end)
     if ok and tex and tex:IsValid() then return tex end
@@ -129,22 +173,25 @@ local function child(canvas, tree, class, name, x, y, width, height)
     return w
 end
 
-local function text(canvas, tree, name, x, y, scale)
+local function text(canvas, tree, name, x, y, size)
     local t = child(canvas, tree, "TextBlock", name, x, y)
     t:SetColorAndOpacity({ SpecifiedColor = WHITE, ColorUseRule = 0 })
     t:SetShadowOffset({ X = 1.5, Y = 1.5 })
     t:SetShadowColorAndOpacity({ R = 0, G = 0, B = 0, A = 0.9 })
-    t:SetRenderScale({ X = scale, Y = scale })
+    -- Size the actual glyphs before AddToViewport, as in warfare_countdown.
+    -- Never enlarge a rasterized distance label or fallback pointer.
+    t.Font.Size = size
     return t
 end
 
 --- `log(text)` reports a marker that cannot be made or has stopped working.
 function Waypoint.new(log)
     local self = {}
-    local widget, badge, icon, words, arrow
+    local widget, badge, icon, words, arrow, arrowImage
     local target, label, colour, iconName, pulse
     local width, height, sizeAt = 0, 0, 0
     local view, place = {}, {}
+    local offsetX, offsetY = 0, 0
     local shownX, shownY, shownAngle, shownAlpha, shown, shownOver
     local errors, failed = 0, false
 
@@ -163,13 +210,30 @@ function Waypoint.new(log)
         badge:SetColorAndOpacity(BACKING)
         badge:SetRenderTransformAngle(45)
         icon = child(canvas, tree, "Image", "MJOLNIRWaypointIcon", x, BADGE_Y, ICON, ICON)
-        arrow = text(canvas, tree, "MJOLNIRWaypointArrow", x, BADGE_Y, 3.6)
-        arrow:SetText(FText(ARROW))
-        words = text(canvas, tree, "MJOLNIRWaypointWords", x, BADGE_Y + WORDS_Y, 1.5)
+        -- A rotated, enlarged text glyph magnifies the font atlas pixels.
+        -- Draw the pointer at its final size and rotate about its centre.
+        local pointer = loadTexture(POINTER_PATH)
+        arrowImage = pointer ~= nil
+        if arrowImage then
+            arrow = child(canvas, tree, "Image", "MJOLNIRWaypointArrow", x, BADGE_Y, POINTER, POINTER)
+            arrow:SetBrushFromTexture(pointer, false)
+        else
+            -- Older UI packages don't contain the pointer texture.
+            arrow = text(canvas, tree, "MJOLNIRWaypointArrow", x, BADGE_Y, 86)
+            arrow:SetText(FText(ARROW))
+        end
+        arrow:SetVisibility(COLLAPSED)
+        words = text(canvas, tree, "MJOLNIRWaypointWords", x, BADGE_Y + WORDS_Y, 36)
+        local font = object("/Game/Fonts/Font_Oxanium.Font_Oxanium")
+        if font and font:IsValid() then
+            local face = words.Font
+            face.FontObject, face.TypefaceFontName, face.LetterSpacing = font, FName("Medium"), 67
+        end
         w:AddToViewport(40)
         w:SetDesiredSizeInViewport({ X = WIDTH, Y = HEIGHT })
         w:SetAlignmentInViewport({ X = 0.5, Y = BADGE_Y / HEIGHT })
         widget = w
+        offsetX, offsetY = 0, 0
         label, colour, iconName, shown, shownX, shownY, shownAngle, shownAlpha, shownOver =
             nil, nil, nil, nil, nil, nil, nil, nil, nil
     end
@@ -191,6 +255,7 @@ function Waypoint.new(log)
     --- Hide, never remove: RemoveFromParent hung the game once.
     function self.hide()
         target = nil
+        place.at = nil
         pcall(showWidget, false)
     end
 
@@ -205,7 +270,8 @@ function Waypoint.new(log)
             measure(pc, now)
             if name ~= iconName then
                 iconName = name
-                local tex = loadTexture(name) or (ICON_STAND_INS[name] and loadTexture(ICON_STAND_INS[name]))
+                local tex = loadTexture(ICON_ROOT .. name)
+                    or (ICON_STAND_INS[name] and loadTexture(ICON_ROOT .. ICON_STAND_INS[name]))
                 icon:SetVisibility(tex and VISIBLE_NO_HIT_TEST or COLLAPSED)
                 if tex then icon:SetBrushFromTexture(tex, false) end
             end
@@ -213,7 +279,7 @@ function Waypoint.new(log)
                 colour = paint
                 local tint = { R = paint[1], G = paint[2], B = paint[3], A = 1 }
                 icon:SetColorAndOpacity(tint)
-                arrow:SetColorAndOpacity({ SpecifiedColor = tint, ColorUseRule = 0 })
+                arrow:SetColorAndOpacity(arrowImage and tint or { SpecifiedColor = tint, ColorUseRule = 0 })
             end
             if line ~= label then
                 label = line
@@ -227,6 +293,7 @@ function Waypoint.new(log)
         end
         target = target or {}
         target.x, target.y, target.z = spot.x, spot.y, spot.z
+        target.helmetGap = spot.helmetGap
         pulse = flashing
         return true
     end
@@ -237,8 +304,19 @@ function Waypoint.new(log)
         if target then target.x, target.y, target.z = x, y, z end
     end
 
+    -- The projected position is in pixels. Render translation uses the
+    -- game's 2160-high Slate space. Only touch the widget if it moved.
+    function self.offset(x, y)
+        if math.abs(x - offsetX) <= MOVE_PIXELS and math.abs(y - offsetY) <= MOVE_PIXELS then return end
+        widget:SetRenderTranslation({ X = x * 2160 / height, Y = y * 2160 / height })
+        offsetX, offsetY = x, y
+    end
+
     local function move(now)
-        local spot = Waypoint.project(view, target, width, height, width * MARGIN_X, height * MARGIN_Y, place)
+        local spot = Waypoint.project(view, target, width, height, width * MARGIN_X, height * MARGIN_Y,
+            place, height * MARGIN_BOTTOM)
+        spot.at, spot.width, spot.height = now, width, height
+        self.projected = spot
         if not shownX or math.abs(spot.x - shownX) > MOVE_PIXELS or math.abs(spot.y - shownY) > MOVE_PIXELS then
             shownX, shownY = spot.x, spot.y
             widget:SetPositionInViewport({ X = spot.x, Y = spot.y }, true)
@@ -254,11 +332,12 @@ function Waypoint.new(log)
                 arrow:SetRenderTransformAngle(angle)
             end
             shownAngle = angle
-            local over = Waypoint.wordsOver(angle)
-            if over ~= shownOver then
-                shownOver = over
-                words:SetRenderTranslation({ X = 0, Y = over and -2 * WORDS_Y or 0 })
-            end
+        end
+        -- Crossing a corner can move the label without changing bearing.
+        local over = Waypoint.wordsOver(angle, spot)
+        if over ~= shownOver then
+            shownOver = over
+            words:SetRenderTranslation({ X = 0, Y = over and -2 * WORDS_Y or 0 })
         end
         local alpha = Waypoint.opacity(spot.x, spot.y, width, height, pulse, now)
         if not shownAlpha or math.abs(alpha - shownAlpha) > 0.02 then
@@ -269,7 +348,7 @@ function Waypoint.new(log)
 
     --- Every frame, from the local player's controller.
     function self.frame(pc, now)
-        if not target or failed or width == 0 then return end
+        if not target or failed or width == 0 or height == 0 then return end
         local ok, err = pcall(function()
             if not alive() then return end
             local camera = pc.PlayerCameraManager

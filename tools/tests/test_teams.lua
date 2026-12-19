@@ -131,6 +131,38 @@ variantNow = "ctf"
 eq(Teams.clothTick(), 100, "cloth: CTF with no flag dressed yet only looks")
 variantNow = "assault"
 eq(Teams.clothTick(), 100, "cloth: Assault's bomb is a flag too")
+do
+    local eye = { X=2, Y=-1, Z=189 }
+    local me = { X=0, Y=0, Z=0 }
+    local function valid() return true end
+    local camera = { IsValid=valid, GetCameraLocation=function() return eye end }
+    local pc = { IsValid=valid, PlayerCameraManager=camera }
+    local player = { GetController=function() return pc end }
+    local pole = { IsValid=valid, writes=0 }
+    function pole:K2_GetComponentLocation() return { X=0, Y=0, Z=90 } end
+    function pole:SetHiddenInGame(hidden, children)
+        assert(children, "include the cloth")
+        self.hidden, self.writes = hidden, self.writes+1
+    end
+    local home = { comp=pole, home={ pos={0,0,0} } }
+    eq(Teams.standView(home,player,me), true, "watch a close stand while moving")
+    eq(pole.hidden,true,"a flag returning at the eye cannot cover the screen")
+    eye.X = 38
+    Teams.standView(home,player,me)
+    eq(pole.writes,1,"no flicker at the edge")
+    eye.X = 53
+    Teams.standView(home,player,me)
+    eq(pole.hidden,false,"a short step restores the pole")
+    eye.X,eye.Z = 0,310
+    Teams.standView(home,player,me)
+    eq(pole.hidden,false,"a camera on another floor is clear")
+    eye.Z = 189
+    Teams.standView(home,player,me)
+    home.home = nil
+    Teams.standView(home)
+    eq(pole.hidden,false,"unpinning always releases the visibility change")
+    eq(pole.writes,4,"only transitions touch the components")
+end
 Teams.init({ Current = { level = {} }, variant = function() return "ctf" end })
 eq(Teams.clothTick(), 1000, "cloth: a level without a ctf block has no flags")
 
@@ -148,6 +180,14 @@ for _, case in ipairs({ { 0.4, 3.2, 9.0, 0 }, { 5.9, 3.2, 4.65, 1234.567 }, { 1.
     assert(rebased >= 0 and rebased < 2 * math.pi, "cloth: the offset stays within one turn")
 end
 eq(Teams.clothRebase(1.5, 3.2, 3.2, 999), 1.5, "cloth: the same rate keeps the offset")
+do
+    local left = Teams.clothSwing(0,true,-900,0,0,0.25)
+    local right = Teams.clothSwing(0,true,900,0,0,0.25)
+    eq(left,-0.18,"cloth: first-person swing is bounded")
+    eq(right,0.18,"cloth: first-person swing can reverse")
+    eq(Teams.clothSwing(right,true,0,0,0,0.25),0,"cloth: stops trailing after a strafe")
+    eq(Teams.clothSwing(0,false,900,0,0,0.25),math.pi/2,"cloth: world flag still trails the carrier")
+end
 
 -- Team armour hooks: armed one a tick, each against its Blueprint class
 -- taken from a live actor (the biped watch's Spartans, the local pawn), never

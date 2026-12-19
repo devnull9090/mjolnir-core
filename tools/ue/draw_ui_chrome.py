@@ -375,7 +375,94 @@ def draw_eye(shut: bool = False) -> Image.Image:
     return img.resize((64, 64), Image.Resampling.LANCZOS)
 
 
+def draw_waypoint_arrow():
+    """Upward pointer for a 36-unit rotating UMG Image. The slight notch
+    at the base distinguishes the point even at oblique angles. Tint the
+    white face at runtime, keeping the rim dark against bright terrain."""
+    s = 8
+    img = Image.new("RGBA", (64 * s, 64 * s))
+    d = ImageDraw.Draw(img)
+    for path, colour in (
+        ([(32, 3), (61, 58), (32, 50), (3, 58)], (4, 10, 18, 220)),
+        ([(32, 9), (56, 54), (32, 47), (8, 54)], (255, 255, 255, 255)),
+    ):
+        d.polygon([(x * s, y * s) for x, y in path], fill=colour)
+    return img.resize((64, 64), Image.Resampling.LANCZOS)
+
+
+def draw_score_meter(energy=False):
+    """One right-facing visor rail in a 224 by 22 layout box. Slate mirrors
+    it for Red. Both layers stay full size as the score clips the fill."""
+    s = 6
+    w, h = 224, 22
+    size = w * s, h * s
+    frame = [(1, 4), (4, 2), (209, 2), (212, 5), (216, 5), (222, 11),
+             (213, 20), (9, 20), (1, 12)]
+    inner = [(3, 5), (4.5, 3.5), (208.5, 3.5), (211.5, 6.5), (215.5, 6.5),
+             (220, 11), (212.5, 18.5), (9.5, 18.5), (3, 12)]
+
+    def points(path):
+        return [(round(x * s), round(y * s)) for x, y in path]
+
+    # A bright edge, a broad band of light and a darker lower surface.
+    # The white layer takes team colour in UMG. Keep the track visible
+    # through it even on dark maps, without a panel around the labels.
+    mask = Image.new("L", size)
+    ImageDraw.Draw(mask).polygon(points(inner if energy else frame), fill=255)
+    finish = Image.new("RGBA", size)
+    pen = ImageDraw.Draw(finish)
+    for y in range(size[1]):
+        t = y / s
+        if energy:
+            light = math.exp(-((t - 5.2) / 3.4) ** 2)
+            v = round(216 + light * 39)
+            rgba = (v, v, v, round(218 + light * 28))
+        else:
+            rgba = (7, 30, 50, round(114 + t * 2.6))
+        pen.line((0, y, size[0], y), fill=rgba)
+    img = Image.new("RGBA", size)
+    img.paste(finish, mask=mask)
+    if not energy:
+        edges = Image.new("RGBA", size)
+        d = ImageDraw.Draw(edges)
+        d.line(points(frame + frame[:1]), (122, 211, 238, 162), width=round(1.2 * s), joint="curve")
+        # Facets catch a little more light at the tips. The rim stays cool
+        # and the team fill carries all the colour inside it.
+        d.line(points([(10, 2), (4, 2), (1, 4), (1, 12), (9, 20), (20, 20)]),
+               (182, 244, 255, 222), width=round(1.35 * s))
+        d.line(points([(198, 2), (209, 2), (212, 5), (216, 5), (222, 11), (213, 20), (207, 20)]),
+               (182, 244, 255, 218), width=round(1.35 * s))
+        img = Image.alpha_composite(img, edges.filter(ImageFilter.GaussianBlur(1.7 * s)))
+        img = Image.alpha_composite(img, edges)
+    return img.resize((w * 2, h * 2), Image.Resampling.LANCZOS)
+
+
+def draw_score_tip():
+    """White-hot leading edge with a short falloff behind the moving fill."""
+    img = Image.new("RGBA", (40, 28))
+    pen = ImageDraw.Draw(img)
+    for x in range(img.width):
+        a = round(225 * (x / (img.width - 1)) ** 5)
+        pen.line((x, 0, x, img.height), (240, 252, 255, a))
+    return img
+
+
+def draw_score_tick():
+    """One division of a score rail, legible on an empty or a filled track."""
+    img = Image.new("RGBA", (8, 32))
+    d = ImageDraw.Draw(img)
+    d.rectangle((2, 0, 5, 31), (3, 22, 39, 134))
+    d.rectangle((2, 0, 5, 8), (211, 248, 255, 188))
+    d.rectangle((2, 28, 5, 31), (193, 243, 255, 146))
+    return img
+
+
 ASSETS = {
+    "WaypointArrow": draw_waypoint_arrow,
+    "ScoreRail": draw_score_meter,
+    "ScoreEnergy": lambda: draw_score_meter(energy=True),
+    "ScoreTip": draw_score_tip,
+    "ScoreTick": draw_score_tick,
     "EyeOpen": draw_eye,
     "EyeShut": lambda: draw_eye(shut=True),
     "PanelGlass": draw_panel_glass,

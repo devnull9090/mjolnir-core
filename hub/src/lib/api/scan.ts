@@ -30,17 +30,9 @@ import { forgePackageId, requiredForgePackages } from "./forge-content";
 import { Sha256 } from "./sha256";
 import { LOCAL_CHUNK_NUMBERS } from "./clients";
 
-/** Hard cap on an archive uploaded in one request (PUT .../archive): under
- *  the 100 MB request body Cloudflare takes. Its members are hashed as they
- *  stream (scanArchive), never held whole. */
-export const MAX_ARCHIVE_BYTES = 90 * 1024 * 1024;
-/** Hard cap on an archive uploaded in parts (.../archive/multipart): a
- *  remastered map with its foliage baked in runs to 117 MB (Timberland
- *  2.1.0, 2026-10-20). /complete scans it from R2 as a stream
- *  (scanArchiveStream), so this is not bounded by the Worker's memory.
- *  A whole new world with its own bases, terrain and landscape (Pelican
- *  Warfare, 2026-11-21) is 681 MB packed, 1.44 GB unpacked. */
-export const MAX_MULTIPART_ARCHIVE_BYTES = 1024 * 1024 * 1024;
+// The direct upload stays under Cloudflare's 100 MB request limit.
+// Larger archives come from R2 as a stream at /complete.
+export { MAX_ARCHIVE_BYTES, MAX_MULTIPART_ARCHIVE_BYTES } from "../archive-limits";
 /** Zip-bomb guard: decompressed total may not exceed this. */
 const MAX_UNPACKED_BYTES = 2 * 1024 * 1024 * 1024;
 

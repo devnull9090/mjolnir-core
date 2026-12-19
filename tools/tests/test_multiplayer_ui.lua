@@ -41,12 +41,40 @@ eq(#rows, 3); eq(rows[1].player.index, 0); eq(rows[2].player.index, 1)
 full[14].left = true
 eq(#model.rows(full, model.modes.slayer), 15)
 
+-- A lead is by the mode's score alone. Deaths break ties on the full
+-- board, but must never choose a portrait for a shared lead.
+do
+    local match = { mode = model.modes.slayer, players = {}, teams = {} }
+    local function check(score, leader)
+        local summary = model.summary(match, 0)
+        eq(summary.right, score, "highest active score")
+        eq(summary.leaderIndex, leader, "sole leader")
+    end
+    check(0, nil)
+    match.players[0] = player(0, nil, 0)
+    check(0, nil)
+    match.players[0].kills = -1
+    match.players[1] = player(1, nil, -2)
+    check(-1, 0)
+    match.players[1].kills, match.players[1].deaths = -1, 3
+    check(-1, nil)
+    match.players[2] = player(2, nil, 5)
+    check(5, 2)
+    match.players[2].left = true
+    check(-1, nil)
+    -- A free-for-all biped may expose Red on only one machine.
+    match.players[0].team = "Red"
+    local output = model.results(match, 0, 1000)
+    assert(not output:find("\tRed\t", 1, true), "FFA standings omit the biped's incidental side")
+end
+
 -- Drive the real HUD through its scheduled poll and incident hook using a
 -- minimal reflected game. These tests assert visible results, not local helpers.
 local FakeMedals = dofile("tools/tests/fake_medals.lua")
-local function runHUD(variant, client, variantFile, listing, identities, legacy)
+local function runHUD(variant, client, variantFile, listing, identities, ui)
+    ui = ui or {}
     local time, scheduled, held = 5, nil, true
-    local written, commands = {}, {}
+    local written, commands, shared = {}, {}, {}
     -- Hooks by function path; the match log's files in memory, by path; what
     -- this machine asked its host over ServerExecRPC.
     local hooks, files, asked = {}, {}, {}
@@ -80,6 +108,9 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
             SetRenderOpacity = function(self, v) self.opacity = v end,
             SetRenderTranslation = function(self, v) self.translation = v end,
             SetRenderScale = function(self, v) self.scale = v end,
+            SetAnchors = function(self, v) self.anchors = v end,
+            SetAlignment = function(self, v) self.alignment = v end,
+            SetPosition = function(self, v) self.position = v end,
             SetWidthOverride = function(self, v) self.width = v end,
             SetHeightOverride = function(self, v) self.height = v end,
             SetBrushFromTexture = function(self, tex) self.brush = tex end,
@@ -125,7 +156,7 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
         ServerExecRPC = function(_, msg) asked[#asked + 1] = msg end,
         PlayerState = { BlamPlayerStateComponent = { BlamAbsolutePlayerIndex = 1 },
             GetPlayerName = function() return { ToString = function() return "Bravo" end } end } }
-    local env
+    local env, bots
     -- The chat's key binds (Scripts/chat.lua), by key name.
     local binds = {}
     -- The input modes the chat set (UI-only while typing).
@@ -133,6 +164,8 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
     local pumps = { 0 }
     local medalExports = FakeMedals.new()
     env = setmetatable({ FText = function(v) return v end, FName = function(v) return v end,
+        ModRef = { GetSharedVariable = function(_, key) return shared[key] end,
+            SetSharedVariable = function(_, key, value) shared[key] = value end },
         EObjectFlags = { RF_Transient = 64 }, EInternalObjectFlags = { RootSet = 1073741824 },
         StaticConstructObject = function(cls, outer, name, flags, internal)
             assert(outer == transient and flags == 64 and internal == 1073741824)
@@ -151,7 +184,12 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
         end },
         RegisterKeyBind = function(key, _, fn) binds[key] = fn end,
         -- The HUD's own modules run in this environment too, as in the game.
-        dofile = function(path) return assert(loadfile((path:gsub("\\", "/")), "t", env))() end,
+        dofile = function(path)
+            local module = assert(loadfile((path:gsub("\\", "/")), "t", env))()
+            if path:match("bots%.lua$") then bots = module end
+            if path:match("variant%.lua$") and ui.minutes then module.timeLimit = function() return ui.minutes end end
+            return module
+        end,
         print = function() end, os = { clock = function() return time end, time = function() return 1000 end,
             remove = function(path) files[path] = nil end },
         io = { open = function(path, mode)
@@ -176,14 +214,18 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
                 return nil
             end
             if path:match("last_match.txt$") and mode == "w" then
-                return { write = function(_, ...) for _, v in ipairs({ ... }) do written[#written + 1] = v end end,
-                    close = function() end }
+                return { write = function(self, ...)
+                    for _, v in ipairs({ ... }) do written[#written + 1] = v end
+                    return self
+                end, close = function() return not ui.writeFailed end }
             end
             if path:match("variants[\\/][%w_]+%.mglo$") then
                 return variantFile and io.open(variantFile, "rb") or nil
             end
             -- A hub avatar MJOLNIRLobby has cached (docs/player_identity.md).
-            if path:match("av_[%w%-]+%.png$") and mode:match("^r") then
+            local avatar = path:match("av_([%w%-]+)%.png$")
+            if avatar and mode:match("^r") then
+                if ui.pending and ui.pending[avatar] then return nil end
                 return { read = function() return "png" end, close = function() end }
             end
             if path:match("running.txt$") then return { read = function() return "DCN\t" .. variant .. "\tDanger Canyon" end, close = function() end } end
@@ -197,10 +239,24 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
                 GameViewport = { GameInstance = { LocalPlayers = { { PlayerController = pc } } } } }
         end,
         RegisterHook = function(path, fn) hooks[path] = fn end,
+        RegisterConsoleCommandHandler = function(name, fn) hooks[name] = fn end,
         NotifyOnNewObject = function() end,
         ExecuteInGameThread = function(fn) fn() end,
         ExecuteInGameThreadWithDelay = function(_, fn) scheduled = fn end,
         StaticFindObject = function(path)
+            if path:find("Default__BP_Cradle_MainNumber_TextStyle_C", 1, true) then
+                if not ui.ink then return nil end
+                return { IsValid = function() return true end, Color = ui.ink }
+            end
+            if ui.loading and path:find("SubsystemBlueprintLibrary") then
+                return { GetGameInstanceSubsystem = function() return {
+                    GetNonBlockingLoadScreenRefCount = function() return ui.loading.count end,
+                    NonBlockingLoadScreenUWidget = { Get = function() return {
+                        IsValid = function() return true end, IsInViewport = function() return true end,
+                        IsVisible = function() return ui.loading.visible end,
+                    } end },
+                } end }
+            end
             if path:find("^/Engine/Transient%.MJOLNIR_UI_ClassPin_") then return classPins[path] end
             if path:find("GameplayStatics") then return { GetPlayerController = function() return pc end } end
             -- The feed's pictures: our glyphs, the game's silhouettes and
@@ -230,14 +286,20 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
                 Create = function(_, _, cls)
                 local w = block()
                 rawset(w, "classPath", type(cls) == "table" and rawget(cls, "path") or nil)
-                -- A UI container from before the feed's rows has none.
-                if legacy and #widgets == 0 then rawset(w, "FeedEdge0", { IsValid = function() return false end }) end
+                -- Older UI containers predate the portrait, or even the feed rows.
+                if #widgets == 0 and (ui.textFeed or ui.oldBars) then
+                    local absent = { IsValid = function() return false end }
+                    rawset(w, "ScoreLeaderAvatarBox", absent)
+                    if ui.textFeed then rawset(w, "FeedEdge0", absent) end
+                end
+                if ui.flatBars then rawset(w, "ScoreLeftTip", { IsValid = function() return false end }) end
                 widgets[#widgets + 1] = w
                 return w
             end }
         end }, { __index = _G })
+    env._G = env -- each mod has its own ModRef
     assert(loadfile("mods/MJOLNIRHud/Scripts/main.lua", "t", env))()
-    local function poll() time = time + 1.1; scheduled() end
+    local function poll(seconds) time = time + (seconds or 1.1); scheduled() end
     --- Raises an incident without polling; `damage` = { modifier, damage tag }.
     local function raise(name, cause, effect, value, damage)
         local incidentHook
@@ -249,9 +311,9 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
             CausePlayerAbsoluteIndex = cause, EffectPlayerAbsoluteIndex = effect, CustomValue = value,
             DamageReportingInfo = { Modifier = damage.modifier,
                 Type = { TagName = { ToString = function() return damage.damage or "Blam.DamageReporting.Type.Invalid" end } } },
-            -- No player, no object: as the game sends index -1.
+            -- A seated bot has a biped but no player index.
             CauseObjectActor = cause and cause >= 0 and biped(cause) or nil,
-            EffectObjectActor = effect and effect >= 0 and biped(effect) or nil } end })
+            EffectObjectActor = damage.victim or (effect and effect >= 0 and biped(effect) or nil) } end })
     end
     local function incident(name, cause, effect, value, damage)
         raise(name, cause, effect, value, damage)
@@ -280,9 +342,9 @@ local function runHUD(variant, client, variantFile, listing, identities, legacy)
         -- Time passes without a poll (the per-frame animation's view).
         wait = function(seconds) time = time + seconds end,
         hold = function(v) held = v; poll() end,
-        written = function() return table.concat(written) end, commands = commands,
+        written = function() return table.concat(written) end, commands = commands, shared = shared,
         hooks = hooks, asked = asked, remote = remote, binds = binds, widgets = widgets, modes = modes, pumps = pumps,
-        loads = loads, setWorld = function(name) worldName = name end,
+        loads = loads, bots = bots, raise = raise, setWorld = function(name) worldName = name end,
         --- The match log's file whose name matches `pattern`, and its name.
         file = function(pattern)
             for path, data in pairs(files) do
@@ -395,6 +457,16 @@ eq(ctf.board.Name3.text, "Bravo"); eq(ctf.board.Marker3.text, "YOU")
 eq(ctf.board.Score3.text, "1")
 eq(ctf.feed.ScoreLeftValue.text, "0"); eq(ctf.feed.ScoreRightValue.text, "1")
 eq(ctf.feed.ScoreRightLabel.text, "BLUE / YOU"); eq(ctf.feed.ScoreTarget.text, "3")
+for _, side in ipairs({ "Left", "Right" }) do
+    local prefix = "Score" .. side
+    for i = 1, 2 do
+        local tick = ctf.feed[prefix .. "Tick" .. i]
+        eq(tick.visibility, 3)
+        assert(math.abs(tick.translation.X - (i / 3 - 0.5) * 218) < 1e-6, "each division is one flag")
+    end
+    eq(ctf.feed[prefix .. "Tick3"].visibility, 1)
+    eq(ctf.feed[prefix .. "Tick4"].visibility, 1)
+end
 ctf.incident("flag_scored", -1, -1, 99) -- invalid values cannot invent Red scores
 eq(ctf.board.Score0.text, "0"); eq(ctf.board.Score2.text, "1")
 ctf.hold(false); eq(ctf.board.visibility, 1); eq(ctf.feed.MatchScore.visibility, 3)
@@ -471,6 +543,7 @@ eq(ffa.board.Title.text, "BRAVO WINS")
 eq(ffa.board.Subtitle.text, "SLAYER   /   DANGER CANYON")
 eq(ffa.board.BoardHint.text, "RETURNING TO THE LOBBY")
 local results = ffa.written()
+eq(ffa.shared["MJOLNIR.postgame"], results:match("^[^\n]+"), "host marks only the completed report")
 assert(results:find("^match\tDCN\tslayer\tDanger Canyon\tSLAYER\tBRAVO WINS\t1000\t%x+\n"), results)
 assert(results:find("\nplayer\tBravo\t2\t2\t1\t%-\t1\t%-\t%-\t0\n"), results)
 ffa.incident("Kill", 2, 1, 0) -- the round the game resets behind the standings does not score
@@ -582,7 +655,8 @@ eq(shown, 6)
 -- The score bar fills toward the score to win (25): Bravo, the local
 -- player, has 2 kills.
 eq(f.ScoreLeftValue.text, "2")
-assert(math.abs(f.ScoreLeftFill.width - 320 * 2 / 25) < 1e-6, "the bar: " .. tostring(f.ScoreLeftFill.width))
+assert(math.abs(f.ScoreLeftFill.width - 218 * 2 / 25) < 1e-6, "the bar: " .. tostring(f.ScoreLeftFill.width))
+assert(f.ScoreLeftTip.opacity > 0 and f.ScoreLeftTip.opacity < 1)
 -- Deaths with no killer say what killed them.
 kills.incident("death", -1, 2, 0, { damage = DT .. "FallingDamage" })
 kills.poll()
@@ -599,6 +673,133 @@ eq(faces.feed["FeedLeadAvatar" .. r .. "Box"].visibility, 3)
 assert(faces.feed["FeedLeadAvatar" .. r].brush.file:find("av_0000%-c%.png$"), "Charlie's avatar")
 eq(faces.feed["FeedTailAvatar" .. r .. "Box"].visibility, 1) -- Alpha has none
 print("Multiplayer UI: hub avatars in the feed")
+
+-- The compact score strip uses the same local cache, including on a lead
+-- change that happens between two rounds of avatar downloads.
+do
+    faces.hold(false)
+    local face = faces.feed.ScoreLeaderAvatarBox
+    eq(face.visibility, 3)
+    assert(faces.feed.ScoreLeaderAvatar.brush.file:find("av_0000%-c%.png$"), "the leader is Charlie")
+    faces.incident("player_quit", 2, -1, 0)
+    eq(face.visibility, 1, "departed leader")
+    faces.incident("player_rejoined", 2, -1, 0)
+    eq(face.visibility, 3, "leader returns")
+    faces.hooks.mjolnir_feed_demo()
+    faces.poll()
+    eq(face.visibility, 1, "a real portrait never labels demo scores")
+    faces.wait(15)
+    faces.poll()
+    eq(face.visibility, 3, "leader returns after the demo")
+    faces.incident("Kill", 1, 0, 0)
+    eq(face.visibility, 1, "shared lead")
+
+    local accounts = "Bravo\t0000-b\tBravo Hub\t0\nCharlie\t0000-c\tCharlie Hub\t0\n"
+    local pending = { ["0000-b"] = true }
+    local ball = runHUD("oddball", false, nil, nil, accounts, { pending = pending })
+    ball.hold(false)
+    local strip = ball.feed
+    eq(strip.ScoreLeaderAvatarBox.visibility, 1, "no leader at the start")
+    eq(strip.ScoreLeftAccent.color.B, 1, "ice blue local bar")
+    eq(strip.ScoreRightAccent.color.R, 1, "gold leader bar")
+    ball.incident("Kill", 1, 0, 0)
+    ball.incident("ball_taken", 2, -1, 7)
+    eq(strip.ScoreRightValue.text, "7", "the objective determines the leader")
+    eq(strip.ScoreLeaderAvatarBox.visibility, 3)
+    assert(strip.ScoreLeaderAvatar.brush.file:find("av_0000%-c%.png$"))
+    ball.incident("ball_taken", 1, -1, 8)
+    eq(strip.ScoreLeaderAvatarBox.visibility, 1, "no stale picture while the new one is missing")
+    pending["0000-b"] = nil
+    ball.poll()
+    eq(strip.ScoreLeaderAvatarBox.visibility, 3, "late avatar without a scoring event")
+    local texture = strip.ScoreLeaderAvatar.brush
+    assert(texture.file:find("av_0000%-b%.png$"), "local player now leads")
+    ball.poll()
+    eq(strip.ScoreLeaderAvatar.brush, texture, "an unchanged portrait stays bound")
+    ball.incident("ball_taken", 0, -1, 9)
+    eq(strip.ScoreLeaderAvatarBox.visibility, 1, "no account for the new leader")
+
+    local team = runHUD("team_slayer", false, nil, nil, accounts)
+    team.teams[1], team.teams[2] = "Blue", "Red"
+    team.incident("player_spawn", 1, -1, 0)
+    team.incident("player_spawn", 2, -1, 0)
+    team.incident("Kill", 2, 1, 0)
+    eq(team.feed.ScoreLeaderAvatarBox.visibility, 1, "teams have no leader picture")
+    eq(team.feed.ScoreLeftAccent.color.G, 0.095, "red energy")
+    eq(team.feed.ScoreRightAccent.color.G, 0.39, "blue energy")
+    eq(team.feed.ScoreLeftLabel.tint.SpecifiedColor.G, 0.32, "lighter red label")
+    eq(team.feed.ScoreRightLabel.tint.SpecifiedColor.G, 0.65, "lighter blue label")
+    for i = 1, 4 do
+        local tick = team.feed["ScoreRightTick" .. i]
+        eq(tick.visibility, 3)
+        assert(math.abs(tick.translation.X - (i / 5 - 0.5) * 218) < 1e-6, "five equal intervals")
+    end
+    eq(team.feed.ScoreRightLabel.text, "BLUE / YOU")
+    eq(team.feed.MatchScore.Slot.position.Y, -44, "digits clear the lower visor seam")
+
+    local timed = runHUD("ctf", false, nil, nil, nil, { minutes = 10 })
+    timed.incident("player_spawn", 1, -1, 0)
+    eq(timed.feed.MatchScore.Slot.position.Y, -44, "clock keeps the strip at the same inset")
+    eq(timed.feed.MatchClock.visibility, 3)
+    eq(timed.feed.MatchClock.translation.Y, 13, "clock clears the visor seam")
+    eq(timed.feed.ScoreTargetLine.translation.Y, 18, "target sits in the gap between rails")
+    eq(timed.feed.ScoreLeftTip.opacity, 0, "empty track has no moving edge")
+    timed.hooks.mjolnir_feed_demo()
+    timed.poll(2)
+    eq(timed.feed.ScoreTarget.text, "25", "demo scores use their own target")
+    eq(timed.feed.ScoreRightTick4.visibility, 3)
+    timed.poll(15)
+    eq(timed.feed.ScoreTarget.text, "3", "real goal returns after demo")
+    eq(timed.feed.ScoreRightTick4.visibility, 1, "three flag divisions return")
+    timed.incident("round_over", -1, -1, 0)
+    eq(timed.feed.MatchClock.visibility, 1)
+    eq(timed.feed.ScoreTargetLine.translation.Y, 0, "reset after a timed match")
+
+    local forge = runHUD("forge")
+    forge.hold(false)
+    eq(forge.feed.MatchScore.visibility, 1, "Forge has no score strip")
+
+    local loading = { count = 1, visible = false }
+    local arriving = runHUD("slayer", true, nil, nil, nil, { loading = loading })
+    arriving.hold(false)
+    eq(arriving.feed.MatchScore.visibility, 1, "no strip during travel")
+    loading.count, loading.visible = 0, true
+    arriving.incident("player_spawn", 1, -1, 0)
+    eq(arriving.feed.MatchScore.visibility, 1, "minimum loading time after spawn")
+    loading.visible = false
+    arriving.poll()
+    eq(arriving.feed.MatchScore.visibility, 3, "visible as the loading screen clears")
+
+    local ink = { R = 1, G = 0.45, B = 0.2, A = 1 }
+    local tinted = runHUD("team_slayer", false, nil, nil, nil, { ink = ink })
+    eq(tinted.feed.ScoreLeftValue.tint.SpecifiedColor.G, 0.45, "use the ammo counter's tint")
+    eq(tinted.feed.ScoreTargetLabel.tint.SpecifiedColor.A, 0.84)
+    eq(ink.A, 1, "leave the game's shared style alone")
+    ink.G = 0.77
+    tinted.poll()
+    eq(tinted.feed.ScoreRightValue.tint.SpecifiedColor.G, 0.77, "follow a new visor preset")
+    eq(tinted.feed.ScoreLeftAccent.color.G, 0.095, "a new preset keeps Red and Blue distinct")
+    local flat = runHUD("slayer", false, nil, nil, accounts, { flatBars = true })
+    eq(flat.feed.MatchScore.Slot.position.Y, -64, "earlier compact layout keeps its inset")
+    flat.incident("Kill", 2, 0, 0)
+    flat.poll()
+    assert(math.abs(flat.feed.ScoreRightFill.width - 221 / 25) < 1e-6, "compact fallback uses the original inset")
+    eq(flat.feed.ScoreLeaderAvatarBox.visibility, 3, "earlier compact package still gets the leader portrait")
+    local wide = runHUD("slayer", false, nil, nil, accounts, { oldBars = true })
+    local slot = wide.feed.MatchScore.Slot
+    eq(slot.anchors.Minimum.Y, 1)
+    eq(slot.anchors.Maximum.Y, 1)
+    eq(slot.alignment.X, 0.5)
+    eq(slot.alignment.Y, 1)
+    local position = slot.position
+    eq(position.Y, -64, "older bars above the build line")
+    wide.incident("Kill", 2, 0, 0)
+    wide.poll()
+    eq(slot.position, position, "the older strip is moved only once")
+    assert(math.abs(wide.feed.ScoreRightFill.width - 320 / 25) < 1e-6, "older bars retain full width")
+    eq(rawget(wide.feed, "ScoreLeaderAvatar"), nil, "no portrait in the old UI")
+end
+print("Multiplayer UI: score strips, team colors and free-for-all leader portraits")
 
 -- Fireteam clients (Scripts/relay.lua): the host sends the feed's incidents
 -- to every remote player, one message per drain.
@@ -659,6 +860,63 @@ local function hear(h, text)
         { get = function() return { ToString = function() return text end } end },
         { get = function() return { ToString = function() return "MJOLNIR" end } end })
     h.poll()
+end
+do
+    local guest = runHUD("slayer", true)
+    hear(guest, "MJOLNIR|bots|100=Ezra (bot);101=Jude (bot)")
+    hear(guest, "MJOLNIR|feed|kill,100,101,0,0,")
+    eq(guest.feed.ScoreRightLabel.text, "EZRA (BOT)")
+    eq(guest.feed.ScoreLeaderAvatarBox.visibility, 1)
+    local function marker()
+        for i = 0, 4 do
+            if guest.board["Name" .. i].text == "Jude (bot)" then return guest.board["Marker" .. i].text end
+        end
+    end
+    eq(marker(), "DEAD", "bot killed")
+    hear(guest, "MJOLNIR|feed|player_spawn,101,-1,0,0,")
+    eq(marker(), "", "bot respawned")
+    hear(guest, "MJOLNIR|feed|kill,101,100,0,0,;round_over,-1,-1,0,0,")
+    eq(guest.feed.ScoreRightLabel.text, "LEADER", "no individual label at a tie")
+    assert(guest.written():find("Jude %(bot%)\t1\t1\t1"), "winning bot point reaches the results")
+end
+do
+    -- The simulation doesn't count AI kills for the limit. Run the real
+    -- host threshold and forward its last packet without a native end.
+    local seven = "tools/tests/fixtures/slayer_7.mglo"
+    local host, guest = runHUD("slayer", false, seven), runHUD("slayer", true, seven)
+    eq(host.feed.ScoreLeftTick1.visibility, 1, "no fractional score markers on an odd limit")
+    eq(guest.feed.ScoreRightTick4.visibility, 1)
+    for _ = 1, 4 do host.poll() end
+    host.hooks.mjolnir_bots(nil, { "1" }, {})
+    hear(guest, "MJOLNIR|bots|100=Ezra (bot)")
+    for i = 1, 7 do
+        if i == 7 then
+            host.raise("Kill", 1, 100, 0)
+            host.raise("multikill_x2", 1, 100, 0)
+            host.poll(0.002) -- inside the DLL's ordinary 50 ms settlement window
+        else
+            host.incident("Kill", 1, 100, 0)
+        end
+        local message = host.remote.sent[#host.remote.sent]
+        assert(message:find("|feed|kill,1,100", 1, true), message)
+        if i < 7 then
+            eq(host.written(), "")
+        else
+            assert(message:find(";multikill_x2,1,100,0,0,;round_over,-1,-1,0,0,", 1, true),
+                "the final medal must precede the synthetic end")
+        end
+        hear(guest, message:gsub("^MJOLNIR ", ""))
+    end
+    for _, machine in ipairs({ host, guest }) do
+        assert(machine.written():find("BRAVO WINS", 1, true))
+        assert(machine.written():find("player\tBravo\t7\t7\t0", 1, true))
+        assert(machine.written():find("medals\tmultikill_x2=1", 1, true), machine.written())
+    end
+    eq(#guest.commands, 0, "only the host travels after a bot win")
+    host.poll(6.9)
+    eq(#host.commands, 0)
+    host.poll(0.2)
+    eq(#host.commands, 1, "ordinary double keeps the seven second hold")
 end
 local joiner = runHUD("slayer", true)
 hear(joiner, "MJOLNIR|feed|kill,2,0,0,1,SniperRifle;death,2,0,0,0,SniperRifle")
@@ -738,6 +996,25 @@ fell.poll()
 assert(feedRow(fell, "Alpha", "fell to their death"), "a client's fall")
 print("Multiplayer UI: one capture or death from several sources counts once")
 
+-- CU5 reports the kill before its medal. Both refer to the same biped with
+-- player index -1. Processing the kill immediately retires that bot's seat.
+do
+    local match = runHUD("slayer")
+    local body, alive = {}, true
+    match.bots.active = function() return true end
+    match.bots.seatOf = function(actor) if alive and actor == body then return match.bots.BASE end end
+    match.bots.died = function() alive = false end
+    match.burst({ { "Kill", 1, -1, 0, { victim = body } },
+        { "multikill_x2", 1, -1, 0, { victim = body } },
+        { "5_in_a_row", 1, -1, 0, { victim = body } },
+        { "multikill_x3", 1, -1, 0, { victim = {} } } })
+    assert(not alive, "bot was killed")
+    match.incident("round_over", -1, -1, 0)
+    local result = match.written()
+    assert(result:find("multikill_x2=1") and result:find("5_in_a_row=1"), result)
+    assert(not result:find("multikill_x3"), "no medal for unrelated AI")
+end
+
 -- Medals the DLL settles (Scripts/medals.lua): the local player's sniper headshot
 -- comes up as SNIPER HEADSHOT, the plain headshot that came with it hidden;
 -- it is the earner's callout, not a feed line; and it crosses to the
@@ -757,6 +1034,74 @@ assert(not medalWire:find("[|;]headshot_kill,"), "the hidden headshot stays home
 local medalJoiner = runHUD("slayer", true)
 hear(medalJoiner, "MJOLNIR|feed|kill,2,0,0,0,;multikill_x2,2,0,0,0,")
 assert(feedRow(medalJoiner, "Charlie", "Double Kill"), "the relayed Double Kill")
+
+-- One rocket earns several tiers. The DLL returns the best one first.
+-- Keep the other player's line and the spree, and credit every earned tier.
+do
+    local volley = runHUD("slayer")
+    for _ = 1, 3 do volley.poll() end
+    volley.burst({ { "multikill_x2", 1, 0, 0 }, { "multikill_x3", 1, 2, 0 },
+        { "10_in_a_row", 1, 0, 0 }, { "multikill_x4", 1, 0, 0 }, { "multikill_x2", 2, 1, 0 } })
+    assert(feedRow(volley, "Bravo", "Overkill") and feedRow(volley, "Bravo", "Killing Frenzy"))
+    assert(not feedRow(volley, "Bravo", "Double Kill") and not feedRow(volley, "Bravo", "Triple Kill"),
+        "one multikill line per player in a burst")
+    assert(feedRow(volley, "Charlie", "Double Kill"))
+    eq(volley.feed.CalloutTitle.text, "OVERKILL")
+    local sent = volley.remote.sent[#volley.remote.sent]
+    for rank = 2, 4 do assert(sent:find("multikill_x" .. rank .. ",1,", 1, true), sent) end
+    for _ = 1, 2 do volley.poll() end
+    eq(volley.feed.CalloutTitle.text, "KILLING FRENZY", "no backwards countdown after Overkill")
+    volley.burst({ { "multikill_x2", 1, 2, 0 } })
+    assert(feedRow(volley, "Bravo", "Double Kill"), "a new burst still appears")
+    volley.incident("round_over", -1, -1, 0)
+    local row = volley.written():match("\nplayer\tBravo\t[^\n]*\nmedals([^\n]+)")
+    assert(row and row:find("multikill_x2=2") and row:find("multikill_x3=1") and row:find("multikill_x4=1")
+        and row:find("10_in_a_row=1"), row)
+end
+
+-- CU5 Team Slayer, two PCs. The DLL settled a rocket's last medal
+-- one 100 ms poll after the others. Reuse the visible line and banner.
+do
+    local split = runHUD("team_slayer")
+    split.burst({ { "multikill_x2", 1, 0, 0 }, { "multikill_x3", 1, 2, 0 }, { "5_in_a_row", 1, 0, 0 } })
+    eq(split.feed.CalloutTitle.text, "TRIPLE KILL")
+    local row = assert(feedRow(split, "Bravo", "Triple Kill"))
+    split.raise("multikill_x4", 1, 0, 0)
+    split.poll(0.10)
+    eq(feedRow(split, "Bravo", "Overkill"), row, "upgrade the existing medal line")
+    assert(not feedRow(split, "Bravo", "Triple Kill"))
+    eq(split.feed.CalloutTitle.text, "OVERKILL")
+    split.poll(1.6)
+    eq(split.feed.CalloutTitle.text, "KILLING SPREE")
+    split.incident("round_over", -1, -1, 0)
+    for rank = 2, 4 do assert(split.written():find("multikill_x" .. rank .. "=1")) end
+end
+
+-- The last rocket landed just before the poll. No 50 ms wait remains
+-- when a terminal message freezes the two scoreboards in that same poll.
+for _, ending in ipairs({ "round_over", "game_over" }) do
+    local host = runHUD("slayer")
+    for _ = 1, 4 do host.poll() end
+    host.raise("Kill", 1, 0, 0)
+    for rank = 2, 4 do host.raise("multikill_x" .. rank, 1, 0, 0) end
+    host.raise("10_in_a_row", 1, 0, 0)
+    host.raise(ending, -1, -1, 0)
+    host.poll(0.002)
+    local sent = host.remote.sent[#host.remote.sent]
+    assert(sent:find("multikill_x4,1,0,0,0,", 1, true) and sent:find(";" .. ending .. ",%-1,%-1,0,0,$"), sent)
+    local guest = runHUD("slayer", true)
+    hear(guest, sent:gsub("^MJOLNIR ", ""))
+    for _, game in ipairs({ host, guest }) do
+        local row = game.written():match("\nplayer\tBravo\t[^\n]*\nmedals([^\n]+)")
+        assert(row and row:find("10_in_a_row=1"), game.written())
+        for rank = 2, 4 do assert(row:find("multikill_x" .. rank .. "=1"), row) end
+    end
+    host.poll(7.1)
+    eq(#host.commands, 0, "allow CU5's queued spree after Overkill")
+    host.poll(3)
+    eq(#host.commands, 1, "still travel with the fireteam")
+end
+
 -- The results carry each player's medals to the post-game screen: a line
 -- after the player's, most earned first, and none for a player without any.
 medalHost.burst({ { "headshot_kill", 1, 2, 0 }, { "multikill_x2", 1, 2, 0 },
@@ -826,7 +1171,7 @@ print("Multiplayer UI: a fireteam client takes each seat's team from the host")
 
 -- An older UI container (no feed rows): the lines go to its six text lines,
 -- newest at the bottom, and the respawn countdown is one line again.
-local old = runHUD("slayer", false, nil, nil, nil, true)
+local old = runHUD("slayer", false, nil, nil, nil, { textFeed = true })
 old.incident("Kill", 2, 0, 0, { modifier = 1, damage = DT .. "SniperRifle" })
 eq(old.feed.Line5.text, "Charlie  [Sniper Rifle]  Alpha")
 old.incident("player_quit", 0, -1, 0)
@@ -903,6 +1248,48 @@ member.incident("player_spawn", 0, -1, 0); member.incident("player_spawn", 1, -1
 member.incident("flag_scored", 1, -1, 0)
 member.incident("game_over", -1, -1, 0)
 eq(member.board.Title.text, "BLUE TEAM WINS")
+eq(member.shared["MJOLNIR.postgame"], member.written():match("^[^\n]+"), "client marks its local report")
+do
+    local host = runHUD("slayer")
+    for _ = 1, 4 do host.poll() end
+    host.burst({ { "Kill", 2, 0, 0 }, { "game_over", -1, -1, 0 } })
+    local last = host.remote.sent[#host.remote.sent]
+    assert(last:find("kill,2,0,0,0,;game_over,-1,-1,0,0,", 1, true), last)
+    eq(#host.commands, 0, "give the guest a poll before travelling")
+    host.poll()
+    eq(#host.commands, 0, "do not cut off CU5's 1.25 second Game Over line")
+    host.poll()
+    eq(#host.commands, 1, "still travel before the game's own return")
+    local guest = runHUD("slayer", true)
+    hear(guest, last:gsub("^MJOLNIR ", ""))
+    assert(guest.written():find("CHARLIE WINS", 1, true))
+    local first = guest.written()
+    guest.incident("game_over", -1, -1, 0)
+    eq(guest.written(), first, "native duplicate cannot rewrite the result")
+
+    local menu = "World /Game/Levels/UI/Frontend/Frontend.Frontend"
+    for _, ending in ipairs({ false, true }) do
+        local late = runHUD("slayer", true)
+        late.raise("Kill", 2, 0, 0)
+        if ending then late.raise("game_over", -1, -1, 0) end
+        late.setWorld(menu)
+        late.poll()
+        if ending then
+            assert(late.written():find("CHARLIE WINS", 1, true), "saved the last kill on travel")
+            eq(late.shared["MJOLNIR.postgame"], late.written():match("^[^\n]+"))
+        else
+            eq(late.written(), "", "ordinary departure is not a result")
+            eq(late.shared["MJOLNIR.postgame"], "")
+        end
+        eq(#late.commands, 0)
+    end
+    local failed = runHUD("slayer", false, nil, nil, nil, { writeFailed = true })
+    failed.incident("round_over", -1, -1, 0)
+    eq(failed.shared["MJOLNIR.postgame"], "", "a failed save cannot claim the stock report")
+    local forge = runHUD("forge")
+    forge.incident("round_over", -1, -1, 0)
+    eq(forge.shared["MJOLNIR.postgame"], "", "Forge has no competitive report")
+end
 assert(member.written():find("\nteam\tBlue\t1\n"))
 for _ = 1, 10 do member.poll() end
 eq(#member.commands, 0)
