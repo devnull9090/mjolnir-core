@@ -442,11 +442,17 @@ replicated authoritative score reader.
 
 ## Carrying an objective in first person
 
-Oddball and Team Oddball use the equipped Spartan gloves and the game's
-skull animations. The right hand carries the skull below the reticle.
-The left hand stays free. Switching weapons or dying releases the grip.
-The fix is local to the carrier. The simulation still handles the pickup,
-possession and scoring.
+In Oddball and Team Oddball, the game's skull animations put the skull
+in the right hand below the reticle and leave the left hand free.
+Switching weapons or dying releases the grip. The simulation still
+handles the pickup, possession and scoring.
+
+Team Oddball, CTF and Assault use detailed red or blue gloves in the
+carrier's first-person view. The colour follows the player even when
+carrying the opposing flag. Free-for-all Oddball keeps the equipped
+gloves and moves their armour plates with the hands. Soft lighting
+keeps the gloves and skull visible in shade. Other players still see
+the same armour, weapons and objectives as before.
 
 See [Oddball on CU5](cu5_multiplayer_ui.md#oddball-on-cu5) for the socket,
 animation lifetime, incident conversion and two-client test procedure.

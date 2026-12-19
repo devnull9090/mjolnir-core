@@ -230,8 +230,8 @@ unavailable replay and does not offer to share a stale file.
 
 On build 1174353 the first-person skull could sit at the camera. The
 world pickup and the carrier seen by the other player were in the right
-place. For a local skull within 10 cm of the eye, `oddball_grip.lua` uses
-the equipped Spartan arms and materials on a temporary first-person mesh.
+place. For a local skull within 10 cm of the eye, `oddball_grip.lua` puts
+the hands on a temporary first-person mesh.
 The shipped `A_SpartansFP_Skull_first_person_idle` and `_moving` clips
 animate the fingers and the `PrimaryWeapon` socket. Only the skull's render
 component follows that socket. Dropping it releases the temporary arms and
@@ -250,6 +250,50 @@ host then hung in an async loading flush from the frame hook. Load both
 clips in the settled frontend. Keep each in an unregistered, world-free
 component's `AnimationData.AnimToPlay` for the session. Never force an
 asset load from a pickup, movement change or frame callback.
+
+### Glove detail on the skull and flag
+
+The team uniform supplies `SK_SpartansFP_MkV_Classic`. On CU5 it has
+only one level of detail, even at the camera. The first-person carry
+rig can use `SK_SpartansFP_Default` on the same skeleton. Both the
+animation driver and the flag pose use that mesh. The visible pair of
+arms gets the carrier's red or blue coating and one plate on each
+`Wrist`, `ElbowPart2` and `ShoulderArmor` socket per side. The world
+model and the pawn's normal animation graph stay intact.
+
+In free-for-all, the equipped gloves keep their materials. Only visible
+`BPC_FP_StaticMesh_C` plates attached directly to those arms move to
+the grip. On release, a plate returns to its original socket if it
+still belongs to the grip. The HUD destroys only the pieces it created.
+
+Resolve the mesh, coatings and plates in the settled menu and hold them
+on transient components alongside the animation pins. If the detailed
+set is missing or incompatible, the grip uses the equipped arms. A direct
+join that skips the menu can use animations already in memory.
+
+Inside Blood Gulch's bases, the hands and skull could become silhouettes
+against the lit walls. A small shadowless light follows the local carrier.
+The level uses lighting channels 0 and 1 for actors and terrain. The grip
+uses channel 2 for its fill, with zero indirect and volumetric lighting.
+
+CU5 can report a new first-person actor before it belongs to the pawn.
+For either objective, retry the attachment each frame for up to 200 ms
+before falling back to the normal HUD update. The skull's visible
+surface is `SM_Skull` on the `Skull` socket of `SK_Skull`. On both
+machines it arrived two frames after the skeleton. Start the pose
+immediately. Check the local actor for that surface until it appears
+or 350 ms have elapsed. On release, remove the light and restore the
+surface and the equipped plates to their previous lighting channels.
+
+In a private two-player game, check the knuckle and wrist plates on
+both teams while standing and strafing. Take the opposing flag, then
+compare the glove colour with the carrier's team. In Oddball, walk
+inside a base and look at a sunlit wall. The skull and fingers should
+remain readable in shadow. Switch to a gun and pick the skull back up.
+The carrier should have one fill light while holding the objective and
+none after release. Check that the other player's view stays unchanged.
+
+### Oddball scoring
 
 The score had a separate issue. A CU4 Oddball script sent held seconds as
 `ball_taken` at slot 76. CU5 calls slot 76 `kill_within_hill` and moved
@@ -310,7 +354,7 @@ names. Do not derive target hand positions from a graph decoded without
 the arm model's rest transforms.
 
 These measurements informed the pose. The mod uses the existing CE pole
-at world scale 3.0743, CU5's own equipped Spartan mesh and two native Energy
+at world scale 3.0743, CU5's detailed first-person arms and two native Energy
 Sword clips. Neither the reference maps nor their animation data are
 needed to play. The frontend retains both clips like Oddball's.
 
@@ -428,6 +472,7 @@ python -B tools/mp/audit_hud.py --paks $paks --cli $cli
 lua tools/tests/test_multiplayer_ui.lua
 lua tools/tests/test_waypoint.lua
 lua tools/tests/test_flag_marker.lua
+lua tools/tests/test_markers_players.lua
 lua tools/tests/test_oddball_grip.lua
 cargo test -p blam-megalo -p mjolnir-mglo-cabi --locked
 lua tools/tests/test_announcer.lua
