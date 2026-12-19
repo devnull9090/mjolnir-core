@@ -91,6 +91,34 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.72.1",
+      "tag": "mods-v0.72.1",
+      "title": "A new flagpole and a clearer pickup prompt",
+      "date": "2026-12-19",
+      "summary": "Choose Update all in the launcher to get the rebuilt flagpole, a better two-handed grip and the correct flag pickup prompt.",
+      "body": "### Changed\n\n- In Capture the Flag and Assault, the pole sits deeper in both palms. The new metal shaft has ribbed grips and bands that match the flag’s color. The cloth still ripples in the wind.\n- The new pole comes with CE runtime 1.35.0. **Update all** installs it alongside the code mods.\n\n### Fixed\n\n- Dropped flags now show a flag icon and “Pick up flag.” The skull icon and “Pick up skull” prompt still appear in Oddball.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "In Capture the Flag and Assault, the pole sits deeper in both palms. The new metal shaft has ribbed grips and bands that match the flag’s color. The cloth still ripples in the wind.",
+            "The new pole comes with CE runtime 1.35.0. Update all installs it alongside the code mods."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Dropped flags now show a flag icon and “Pick up flag.” The skull icon and “Pick up skull” prompt still appear in Oddball."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.72.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.72.0",
       "tag": "mods-v0.72.0",
       "title": "MJOLNIR mods on the Xbox app CU5 build",
