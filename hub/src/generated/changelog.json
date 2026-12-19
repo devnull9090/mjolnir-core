@@ -63,6 +63,35 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.71.1",
+      "tag": "mods-v0.71.1",
+      "title": "More detailed gloves for the flag and Oddball skull",
+      "date": "2026-12-19",
+      "summary": "Your Spartan now wears detailed gloves when carrying the flag or skull, and the fingers and skull stay visible in shadow.",
+      "body": "### Changed\n\n- **Team colors.** In Capture the Flag, Assault and Team Oddball, the gloves and wrist armor match your team, even when you carry the opposing flag.\n- **Free-for-all Oddball.** Your equipped armor plates now move with your arms while you hold the skull.\n\n### Fixed\n\n- The skull could briefly appear at the camera on pickup. Your Spartan now grips it as soon as it attaches.\n- The hands and skull could turn into silhouettes against bright walls inside a base. Soft lighting keeps them visible in first person.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Team colors. In Capture the Flag, Assault and Team Oddball, the gloves and wrist armor match your team, even when you carry the opposing flag.",
+            "Free-for-all Oddball. Your equipped armor plates now move with your arms while you hold the skull."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "The skull could briefly appear at the camera on pickup. Your Spartan now grips it as soon as it attaches.",
+            "The hands and skull could turn into silhouettes against bright walls inside a base. Soft lighting keeps them visible in first person."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.71.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.71.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.71.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.71.0",
       "tag": "mods-v0.71.0",
       "title": "A lower score display and better flag and Oddball grips",
