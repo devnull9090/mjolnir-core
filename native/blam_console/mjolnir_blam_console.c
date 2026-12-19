@@ -158,6 +158,32 @@ static const sim_profile_t sim_profiles[] = {
         0x500u,     /* player_stride */
         332, 333, 338
     },
+    {
+        0x6b21bd9au, "Game Pass CU5 1174353",
+        0x200ae0u,  /* rva_evaluate */
+        0x2bd1698u, /* rva_shell_ptr */
+        0x7a95f8u,  /* rva_queue_vtable */
+        0xe4a0u,    /* rva_queue_drain */
+        0x2bc1638u, /* rva_out_buf */
+        0x2bc1634u, /* rva_out_size */
+        0x17c6870u, /* rva_err_msg */
+        0x17c6878u, /* rva_err_offset */
+        0x81ee40u,  /* rva_formatters */
+        0x9b6660u,  /* rva_type_names */
+        0x211d10u,  /* rva_in_game */
+        0x7f0f60u,  /* rva_anchor_string */
+        0x81b0c0u,  /* rva_function_table */
+        0x1ba250u,  /* rva_stub_evaluate */
+        0x2061a0u,  /* rva_hs_return */
+        0x206d40u,  /* rva_hs_arguments */
+        0xd42fb0u,  /* rva_tls_index */
+        0x5f1240u,  /* rva_placement_new */
+        0x5a76e0u,  /* rva_object_new */
+        0x5acbd0u,  /* rva_object_origin */
+        0x17c1250u, /* rva_tag_table */
+        0x500u,     /* player_stride */
+        332, 333, 338
+    },
 };
 
 typedef unsigned char (*evaluate_fn)(uint64_t unused, const char *source, const char *text,

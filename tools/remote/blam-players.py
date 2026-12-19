@@ -111,7 +111,7 @@ def main():
     tls_index = struct.unpack("<I", read(q(sim + tls_dir.VirtualAddress + 0x10), 4))[0]
     # CU5 widened the player record (0x4b0 -> 0x500) and moved what follows it
     # in the record and in the options table (native/lobby's is_cu5_sim).
-    cu5 = sim_pe.FILE_HEADER.TimeDateStamp in (0x6b0f0a65, 0x6b21bb78)
+    cu5 = sim_pe.FILE_HEADER.TimeDateStamp in (0x6b0f0a65, 0x6b21bb78, 0x6b21bd9a)
     stride = 0x500 if cu5 else 0x4b0
     team_index_off = 0x4f4 if cu5 else 0x4a4
     options_off, options_stride, options_team = (0x2d0, 0xc8, 0xc0) if cu5 else (0x2e0, 0xb0, 0xa8)

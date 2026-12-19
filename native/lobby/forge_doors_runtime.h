@@ -73,6 +73,14 @@ static const sim_runtime_profile SIM_RUNTIME_PROFILES[] = {
         0x198u,    0x13ccu,   0x228u,     0x174u,     0x15cu,     0x400u,    0x4cu,      0x380u,
         0xa00u,    0xa06u,    0xa0cu,     0xa14u,     0xa18u,     0xa2cu,    0xa44u,
     },
+    {
+        /* CU5 Game Pass 1174353 */
+        0x6b21bd9au,
+        0x324ca0u, 0x5acbd0u, 0x2bbf400u, 0x17c1250u, 0x1093fd0u,
+        0x5ef550u, 0x5a5d80u, 0x5ac2f0u,  0x5a5bf0u,  0x5b09c0u,  0x4d6aa0u, 0x34c740u,
+        0x198u,    0x13ccu,   0x228u,     0x174u,     0x15cu,     0x400u,    0x4cu,      0x380u,
+        0xa00u,    0xa06u,    0xa0cu,     0xa14u,     0xa18u,     0xa2cu,    0xa44u,
+    },
 };
 static const sim_runtime_profile *sim_runtime_profile_for_stamp(DWORD stamp) {
     for (size_t i = 0; i < sizeof SIM_RUNTIME_PROFILES / sizeof SIM_RUNTIME_PROFILES[0]; i++)
