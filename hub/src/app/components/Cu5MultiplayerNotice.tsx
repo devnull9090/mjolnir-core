@@ -28,9 +28,10 @@ export function Cu5MultiplayerNotice({ className = "" }: { className?: string })
           MJOLNIR lobbies work again on CU5
         </h2>
         <p className="mt-1 text-sm leading-6 text-slate-300">
-          On Steam, have everyone update the launcher, open Updates and choose <strong>Update all</strong>.
-          Install the same map, then select <strong>Launch Game</strong> and join from Multiplayer.
-          For protected Firefight, set mods aside and start through the store.
+          On Steam, open the MJOLNIR launcher. If you set mods aside, choose <strong>Restore Mods</strong>{" "}
+          on Home first. Choose <strong>Updates → Update all</strong> and install the same map as your
+          friends. Select <strong>Launch EXE directly</strong> in Settings, then launch and join from
+          Multiplayer. For protected Firefight, set mods aside and start through the store.
         </p>
         <Link
           href={CU5_MULTIPLAYER_POST}
