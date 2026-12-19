@@ -37,8 +37,10 @@ export function CompareImage({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={after} alt={`${alt} (${afterLabel.toLowerCase()})`} loading="lazy"
           className="pointer-events-none absolute inset-0 block h-full w-full object-cover" />
+        {/* A fully clipped lazy image waits for the first drag to load in Chromium. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={before} alt={`${alt} (${beforeLabel.toLowerCase()})`} loading="lazy"
+        <img src={before} alt={`${alt} (${beforeLabel.toLowerCase()})`}
+          loading={startAfter ? "eager" : "lazy"} fetchPriority={startAfter ? "low" : "auto"}
           className="pointer-events-none absolute inset-0 block h-full w-full object-cover"
           style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }} />
         <span className="pointer-events-none absolute inset-y-0 block w-0.5 -translate-x-1/2 bg-white shadow-[0_0_6px_rgba(0,0,0,.6)]"
