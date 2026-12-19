@@ -1954,7 +1954,7 @@ fn read_condition(r: &mut BitReader) -> Result<Condition, Error> {
     })
 }
 
-fn read_action(r: &mut BitReader) -> Result<Action, Error> {
+fn read_action(r: &mut BitReader, incident_at: &mut dyn FnMut(usize)) -> Result<Action, Error> {
     Ok(match get(r, 7)? {
         1 => {
             let target = match get(r, 2)? {
@@ -2104,6 +2104,7 @@ fn read_action(r: &mut BitReader) -> Result<Action, Error> {
             }
         }
         ty @ (75 | 76) => {
+            incident_at(r.position());
             let incident = get_minus_one(r, 10)?;
             let cause = read_subject(r)?;
             let effect = read_subject(r)?;
@@ -2212,13 +2213,20 @@ impl Variant {
     /// simulation's file loader decodes distributed content
     /// (docs/re/variant_network_safety.md).
     pub fn validate(bytes: &[u8]) -> Result<(), Error> {
+        Self::validate_with_incidents(bytes, &mut |_| {})
+    }
+
+    fn validate_with_incidents(
+        bytes: &[u8],
+        incident_at: &mut dyn FnMut(usize),
+    ) -> Result<(), Error> {
         if bytes.len() > MAX_BYTES {
             return Err(Error::Unsupported(format!(
                 "{} bytes; the simulation reads at most {MAX_BYTES:#x}",
                 bytes.len()
             )));
         }
-        let v = Variant::read(bytes)?;
+        let v = Self::read_inner(bytes, false, incident_at)?;
         v.check_script_traits()?;
         for (n, max, what) in [
             (v.conditions.len(), MAX_CONDITIONS, "conditions"),
@@ -2236,15 +2244,19 @@ impl Variant {
     }
 
     pub fn read(bytes: &[u8]) -> Result<Variant, Error> {
-        Self::read_inner(bytes, false)
+        Self::read_inner(bytes, false, &mut |_| {})
     }
 
     #[cfg(test)]
     pub(crate) fn read_cu5(bytes: &[u8]) -> Result<Variant, Error> {
-        Self::read_inner(bytes, true)
+        Self::read_inner(bytes, true, &mut |_| {})
     }
 
-    fn read_inner(bytes: &[u8], cu5: bool) -> Result<Variant, Error> {
+    fn read_inner(
+        bytes: &[u8],
+        cu5: bool,
+        incident_at: &mut dyn FnMut(usize),
+    ) -> Result<Variant, Error> {
         let mut r = BitReader::new(bytes);
         let version = get(&mut r, 32)?;
         if version != 0x6a && version != 0x6b {
@@ -2300,7 +2312,7 @@ impl Variant {
             .collect::<Result<_, _>>()?;
         let n = get(&mut r, 11)?;
         let actions = (0..n)
-            .map(|_| read_action(&mut r))
+            .map(|_| read_action(&mut r, incident_at))
             .collect::<Result<_, _>>()?;
         let n = get(&mut r, 9)?;
         let triggers = (0..n)
@@ -2582,12 +2594,24 @@ fn transcode_content_header(r: &mut BitReader, w: &mut BitWriter) -> Result<(), 
     Ok(())
 }
 
+// CU5 inserted creature_kill at 14 and resurrectable_body_destroyed at 32
+// in globals/incident/game_incident. Only translate slots whose names still
+// match. The laser events (19, 210..=212) were replaced, not moved.
+fn cu5_game_incident(cu4: i64) -> i64 {
+    match cu4 {
+        14..=18 | 20..=30 => cu4 + 1,
+        31..=209 | 213..=417 => cu4 + 2,
+        _ => cu4,
+    }
+}
+
 /// Transcode a validated CU4 `.mglo` bitstream into CU5's layout
 /// (`HaloSimulation 0x3a08f0` content header + `0x221f50` PlayerTraits).
 /// Keeping on-disk/community variants in CU4 allows CU4 and CU5 runtimes to
 /// share one source of truth.
 pub fn transcode_cu4_to_cu5(bytes: &[u8]) -> Result<Vec<u8>, Error> {
-    Variant::validate(bytes)?;
+    let mut incidents = Vec::new();
+    Variant::validate_with_incidents(bytes, &mut |bit| incidents.push(bit))?;
     let mut r = BitReader::new(bytes);
     let mut w = BitWriter::new();
 
@@ -2635,7 +2659,18 @@ pub fn transcode_cu4_to_cu5(bytes: &[u8]) -> Result<Vec<u8>, Error> {
         transcode_traits(&mut r, &mut w)?;
     }
 
-    // Script body + tail are identical between CU4 and CU5.
+    // Use the validator's input bit positions so a header size change cannot
+    // move a patch into a different operand. Keep every other script bit,
+    // including fields that the high-level writer does not reconstruct.
+    for offset in incidents {
+        while r.position() < offset {
+            let width = (offset - r.position()).min(64) as u32;
+            copy_bits(&mut r, &mut w, width)?;
+        }
+        let id = get_minus_one(&mut r, 10)?;
+        put_minus_one(&mut w, cu5_game_incident(id), 10)?;
+    }
+    // Remainder of the script and tail.
     while r.remaining() >= 64 {
         copy_bits(&mut r, &mut w, 64)?;
     }
@@ -3162,7 +3197,69 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn cu5_translates_both_incident_actions_without_touching_their_values() {
+        // Expected slots come from the two shipped game_incident tables.
+        let slots = [
+            (0, 0),
+            (13, 13),
+            (14, 15),
+            (18, 19),
+            (19, 19),
+            (20, 21),
+            (30, 31),
+            (31, 33),
+            (69, 71),
+            (73, 75),
+            (76, 78),
+            (102, 104),
+            (104, 106),
+            (105, 107),
+            (110, 112),
+            (116, 118),
+            (151, 153),
+            (209, 211),
+            (210, 210),
+            (212, 212),
+            (213, 215),
+            (417, 419),
+            (418, 418),
+        ];
+        let mut cu4 = Variant::slayer(76);
+        let mut want = cu4.clone();
+        for (old, new) in slots {
+            for value in [None, Some(Number::Constant(76))] {
+                let action = |incident| Action::SendIncident {
+                    incident,
+                    cause: Subject::Player(Player(player::CURRENT)),
+                    effect: Subject::None,
+                    value: value.clone(),
+                };
+                cu4.actions.push(action(old));
+                want.actions.push(action(new));
+            }
+        }
+        let source = cu4.write().unwrap();
+        let converted = transcode_cu4_to_cu5(&source).unwrap();
+        assert_eq!(Variant::read(&source).unwrap(), cu4);
+        assert_eq!(Variant::read_cu5(&converted).unwrap(), want);
+    }
+
+    #[test]
     fn transcode_cu4_to_cu5_preserves_variants_and_fixtures() {
+        fn expected(mut v: Variant) -> Variant {
+            // Every objective incident in these built-ins moved two slots.
+            for action in &mut v.actions {
+                if let Action::SendIncident { incident, .. } = action {
+                    assert!(
+                        (69..=151).contains(incident),
+                        "unexpected fixture incident {incident}"
+                    );
+                    *incident += 2;
+                }
+            }
+            v
+        }
+
         let mut custom_slayer = Variant::slayer(25);
         custom_slayer.base.player_traits.jump_height = Some(150);
         custom_slayer.base.player_traits.set("damage", 8).unwrap();
@@ -3180,8 +3277,26 @@ pub(crate) mod tests {
                 assault: None,
                 debug: false,
             }),
+            Variant::ctf(crate::ctf::Ctf {
+                flag_type: 18,
+                blue_flag_type: Some(20),
+                score_to_win: 3,
+                reset_ticks: 1800,
+                assault: Some(18000),
+                debug: false,
+            }),
+            Variant::koth(120, 60),
+            Variant::crazy_king(120, 60, 3600),
             Variant::team_koth(100, 60, 0),
+            Variant::oddball(120, 18, 60, 1800),
+            Variant::team_oddball(120, 18, 60, 1800),
+            Variant::juggernaut(15),
+            Variant::stalker(10),
+            Variant::reverse_tag(120, 60),
             Variant::race(3),
+            Variant::team_race(3),
+            Variant::rally(15),
+            Variant::team_rally(15),
             Variant::warfare(crate::warfare::Warfare::default()).unwrap(),
         ];
         for v in variants {
@@ -3189,18 +3304,22 @@ pub(crate) mod tests {
             let cu5 = transcode_cu4_to_cu5(&cu4).unwrap();
             assert!(cu5.len() <= MAX_BYTES);
             let round = Variant::read_cu5(&cu5).unwrap();
-            assert_eq!(round, v);
+            assert_eq!(round, expected(v));
         }
 
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tools/tests/fixtures");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/tests/fixtures");
         for name in ["slayer_7.mglo", "ctf_2.mglo", "tick_450.mglo"] {
             let cu4 = std::fs::read(dir.join(name)).unwrap();
             let parsed_cu4 = Variant::read(&cu4).unwrap();
             let cu5 = transcode_cu4_to_cu5(&cu4).unwrap();
             assert!(cu5.len() <= MAX_BYTES, "{name} exceeded MAX_BYTES");
             let parsed_cu5 = Variant::read_cu5(&cu5).unwrap();
-            assert_eq!(parsed_cu5, parsed_cu4, "{name} differed after transcode");
+            assert_eq!(
+                parsed_cu5,
+                expected(parsed_cu4),
+                "{name} differed after transcode"
+            );
         }
 
         assert!(transcode_cu4_to_cu5(&[0u8; MAX_BYTES + 1]).is_err());

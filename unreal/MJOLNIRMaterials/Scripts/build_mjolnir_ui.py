@@ -206,9 +206,10 @@ def import_hud_icons(art="HudIcons", root=ICON_ROOT, prefix="T_MJHud_", mips=Fal
             fail(f"icon {n} did not import")
         tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_EDITOR_ICON)
         tex.set_editor_property("lod_group", unreal.TextureGroup.TEXTUREGROUP_UI)
-        # A picture drawn well below its size (the emblem at 720p) needs its
-        # mips; the glyphs are drawn at about theirs.
-        tex.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_SIMPLE_AVERAGE if mips
+        # The emblem and the rotating waypoint shrink well below their
+        # source size at 720p. Prefilter their edges for small viewports.
+        use_mips = mips or (art == "UIChrome" and n == "WaypointArrow")
+        tex.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_SIMPLE_AVERAGE if use_mips
                                 else unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
         tex.set_editor_property("never_stream", True)
         tex.set_editor_property("srgb", True)
@@ -273,7 +274,9 @@ def hidden_text(block):
 # score as two bars filling toward the score to win, with the clock between.
 FEED_ROWS = 7
 FEED_ROW_HEIGHT = 40
-SCORE_TRACK = (320, 32)
+SCORE_TRACK = (224, 22)  # tools/ue/draw_ui_chrome.py, including the glow
+SCORE_INSET = 3  # MJOLNIRHud animates 218 units between the two ends.
+SCORE_INK = (0.3636, 0.8412, 0.9288, 1.0)  # CU5 ammo and grenade counters
 FEED_FILL = (0.012, 0.03, 0.045, 0.70)
 FEED_AVATAR = 28
 
@@ -332,54 +335,95 @@ def feed_row(bp, i):
     middle(note)
 
 
-def score_side(bp, side, color, label):
-    """One team's (or player's) bar: `Score<side>Label` beside the track,
-    `Score<side>Fill` the SizeBox whose width Lua sets to the share of the
-    score to win, `Score<side>Accent` its ink, `Score<side>Value` the score at
-    the bar's inner end. The left bar fills from the middle outward to the
-    left, the right one to the right."""
+def score_shadow(block):
+    """Keep each glyph readable over terrain without a panel across the visor."""
+    block.set_shadow_offset(unreal.Vector2D(0.75, 0.75))
+    block.set_shadow_color_and_opacity(unreal.LinearColor(0, 0, 0, 0.85))
+    font = block.get_editor_property("font")
+    outline = font.get_editor_property("outline_settings")
+    outline.set_editor_property("outline_size", 1)
+    outline.set_editor_property("outline_color", unreal.LinearColor(0.003, 0.012, 0.026, 0.80))
+    font.set_editor_property("outline_settings", outline)
+    block.set_editor_property("font", font)
+
+
+def score_meter(bp, parent, side, color):
+    """Clip a fixed-size, mirrored fill so the bevel and highlight never stretch."""
     left = side == "Left"
-
-    def tag():
-        box = sized(bp, f"Score{side}LabelSize", "ScoreRow", width=170)
-        middle(box)
-        box.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 14, 0) if left else unreal.Margin(14, 0, 0, 0))
-        caption = widget(bp, unreal.TextBlock, f"Score{side}Label", box.get_name())
-        text_style(caption, label, 17, color, "Bold")
-        caption.set_editor_property("justification", unreal.TextJustify.RIGHT if left else unreal.TextJustify.LEFT)
-        caption.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
-        shadowed(caption)
-
-    # The label outside the bar: before it on the left, after it on the right.
+    prefix = f"Score{side}"
+    width, height = SCORE_TRACK
+    track = sized(bp, prefix + "Track", parent, width=width, height=height)
+    frame = widget(bp, unreal.Overlay, prefix + "Frame", track.get_name())
+    back = widget(bp, unreal.Image, prefix + "Back", frame.get_name())
+    back.set_brush_from_texture(CHROME["ScoreRail"], False)
+    lane = widget(bp, unreal.HorizontalBox, prefix + "Lane", frame.get_name())
+    for child in (back, lane):
+        overlay_slot(child, unreal.HorizontalAlignment.H_ALIGN_FILL, unreal.VerticalAlignment.V_ALIGN_FILL)
+    lane.get_editor_property("slot").set_padding(unreal.Margin(SCORE_INSET, 0, SCORE_INSET, 0))
     if left:
-        tag()
-    track = sized(bp, f"Score{side}Track", "ScoreRow", width=SCORE_TRACK[0], height=SCORE_TRACK[1])
-    middle(track)
-    frame = widget(bp, unreal.Overlay, f"Score{side}Frame", track.get_name())
-    back = rounded(widget(bp, unreal.Border, f"Score{side}Back", frame.get_name()), 5, (0.01, 0.025, 0.04, 0.62))
-    lane = widget(bp, unreal.HorizontalBox, f"Score{side}Lane", frame.get_name())
-    for w in (back, lane):
-        slot = w.get_editor_property("slot")
-        slot.set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_FILL)
-        slot.set_vertical_alignment(unreal.VerticalAlignment.V_ALIGN_FILL)
-    if left:
-        fill(widget(bp, unreal.Spacer, f"Score{side}Space", lane.get_name()), 1)
-    bar = widget(bp, unreal.SizeBox, f"Score{side}Fill", lane.get_name())
+        fill(widget(bp, unreal.Spacer, prefix + "Space", lane.get_name()), 1)
+    bar = widget(bp, unreal.SizeBox, prefix + "Fill", lane.get_name())
     bar.set_width_override(0)
     bar.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
     bar.get_editor_property("slot").set_vertical_alignment(unreal.VerticalAlignment.V_ALIGN_FILL)
-    rounded(widget(bp, unreal.Border, f"Score{side}Accent", bar.get_name()), 5, color)
     if not left:
-        fill(widget(bp, unreal.Spacer, f"Score{side}Space", lane.get_name()), 1)
-    value = widget(bp, unreal.TextBlock, f"Score{side}Value", frame.get_name())
-    text_style(value, "0", 26, WHITE, "Bold")
-    shadowed(value)
-    slot = value.get_editor_property("slot")
-    slot.set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_RIGHT if left else unreal.HorizontalAlignment.H_ALIGN_LEFT)
-    slot.set_vertical_alignment(unreal.VerticalAlignment.V_ALIGN_CENTER)
-    slot.set_padding(unreal.Margin(0, 0, 12, 0) if left else unreal.Margin(12, 0, 0, 0))
+        fill(widget(bp, unreal.Spacer, prefix + "Space", lane.get_name()), 1)
+
+    mask = widget(bp, unreal.CanvasPanel, prefix + "Mask", bar.get_name())
+    accent = widget(bp, unreal.Border, prefix + "Accent", mask.get_name())
+    accent.set_editor_property("background", image_brush(CHROME["ScoreEnergy"]))
+    accent.set_editor_property("brush_color", unreal.LinearColor(*color))
+    tip = widget(bp, unreal.Image, prefix + "Tip", mask.get_name())
+    tip.set_brush_from_texture(CHROME["ScoreTip"], False)
+    tip.set_render_opacity(0)
+    inside = 1 if left else 0
+    for child, edge, x, size in ((accent, inside, SCORE_INSET if left else -SCORE_INSET, SCORE_TRACK),
+                                 (tip, 1 - inside, 0, (20, 14))):
+        place(child, (edge, 0.5), (edge, 0.5), (x, 0))
+        slot = child.get_editor_property("slot")
+        slot.set_auto_size(False)
+        slot.set_size(unreal.Vector2D(*size))
+    if left:
+        for child in (back, accent, tip):
+            child.set_render_scale(unreal.Vector2D(-1, 1))
+
+    # Lua places the divisions once for the current score limit.
+    for i in range(1, 5):
+        tick = sized(bp, prefix + f"Tick{i}", frame.get_name(), width=4, height=16)
+        overlay_slot(tick, unreal.HorizontalAlignment.H_ALIGN_CENTER, unreal.VerticalAlignment.V_ALIGN_CENTER)
+        image = widget(bp, unreal.Image, prefix + f"Mark{i}", tick.get_name())
+        image.set_brush_from_texture(CHROME["ScoreTick"], False)
+        tick.set_visibility(unreal.SlateVisibility.COLLAPSED)
+
+
+def score_side(bp, side, color, label):
+    """A fixed width per side keeps both scores still as the portrait loads.
+    The two progress lines grow outwards from the target."""
+    left = side == "Left"
+    column = sized(bp, f"Score{side}Size", "ScoreRow", width=SCORE_TRACK[0])
+    middle(column)
+    stack = widget(bp, unreal.VerticalBox, f"Score{side}Stack", column.get_name())
+    line = widget(bp, unreal.HorizontalBox, f"Score{side}Line", stack.get_name())
+    for part in (("Label", "Value") if left else ("Value", "Label")):
+        block = widget(bp, unreal.TextBlock, f"Score{side}{part}", line.get_name())
+        middle(block)
+        if part == "Label":
+            fill(block, 1)
+            text_style(block, label, 17, color, "Bold")
+            block.get_editor_property("slot").set_padding(unreal.Margin(6 if left else 0, 0, 0 if left else 6, 0))
+            block.set_editor_property("justification", unreal.TextJustify.LEFT if left else unreal.TextJustify.RIGHT)
+            block.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
+        else:
+            text_style(block, "0", 31, SCORE_INK, "Regular")
+            pad = unreal.Margin(10, 0, 0, 0) if left else unreal.Margin(0, 0, 10, 0)
+            block.get_editor_property("slot").set_padding(pad)
+        score_shadow(block)
     if not left:
-        tag()
+        portrait = icon_box(bp, "ScoreLeaderAvatar", line.get_name(), 36, 36)
+        portrait.get_editor_property("slot").set_padding(unreal.Margin(10, 0, 0, 0))
+        round_image(portrait.get_content(), 36)
+
+    score_meter(bp, stack.get_name(), side, color)
 
 
 def build_kill_feed(icons):
@@ -426,30 +470,34 @@ def build_kill_feed(icons):
     count.set_editor_property("justification", unreal.TextJustify.CENTER)
     shadowed(count)
 
-    # The match score, pinned to the top edge above the native shield bar:
-    # Red / Blue for teams, YOU / LEADER in free for all.
-    strip = widget(bp, unreal.VerticalBox, "MatchScore", "Root")
-    place(strip, (0.5, 0.0), (0.5, 0.0), (0.0, 22.0))
+    # Keep the default inset compatible with old HUD scripts.
+    # ScoreStrip.setup detects ScoreLeftTip and lowers the taller meter.
+    strip = rounded(widget(bp, unreal.Border, "MatchScore", "Root"),
+                    0, (0, 0, 0, 0), (20, 6, 20, 10))
+    place(strip, (0.5, 1.0), (0.5, 1.0), (0.0, -64.0))
     widget(bp, unreal.HorizontalBox, "ScoreRow", strip.get_name())
     score_side(bp, "Left", RED, "RED")
-    mid = sized(bp, "ScoreMidSize", "ScoreRow", width=140)
+    mid = sized(bp, "ScoreMidSize", "ScoreRow", width=128)
     middle(mid)
+    mid.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 0, 10))
     widget(bp, unreal.VerticalBox, "ScoreMid", mid.get_name())
     # The round clock (a time limit from the host's game settings); MJOLNIRHud
     # fills it and hides it when there is no limit.
     clock = widget(bp, unreal.TextBlock, "MatchClock", "ScoreMid")
-    text_style(clock, "", 30, WHITE, "Bold")
+    text_style(clock, "", 20, SCORE_INK, "Regular")
     clock.set_editor_property("justification", unreal.TextJustify.CENTER)
     clock.set_visibility(unreal.SlateVisibility.COLLAPSED)
-    shadowed(clock)
+    score_shadow(clock)
     target = widget(bp, unreal.HorizontalBox, "ScoreTargetLine", "ScoreMid")
     target.get_editor_property("slot").set_horizontal_alignment(unreal.HorizontalAlignment.H_ALIGN_CENTER)
     caption = widget(bp, unreal.TextBlock, "ScoreTargetLabel", target.get_name())
-    text_style(caption, "TO WIN  ", 14, GREY, "Bold")
+    text_style(caption, "TO", 15, (0.24, 0.68, 0.80, 0.94), "Regular")
+    caption.get_editor_property("slot").set_padding(unreal.Margin(0, 0, 8, 0))
     value = widget(bp, unreal.TextBlock, "ScoreTarget", target.get_name())
-    text_style(value, "0", 14, WHITE, "Bold")
+    text_style(value, "0", 17, SCORE_INK, "Regular")
     for block in (caption, value):
-        shadowed(block)
+        middle(block)
+        score_shadow(block)
     score_side(bp, "Right", BLUE, "BLUE")
     watermark(bp)
     finish(bp, name)

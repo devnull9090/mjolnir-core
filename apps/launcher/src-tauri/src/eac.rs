@@ -465,7 +465,7 @@ pub fn check_launch_safety(status: &EacStatus, launch_method: &str) -> Result<()
         };
         return Err(format!(
             "Easy Anti-Cheat is active in this install, and {} mod pak file(s) and {} UE4SS/DLL item(s) \
-             are still inside the game folder. Click \"Set Aside Mods for Safe Online Play\" first \
+             are still inside the game folder. Click \"Set Aside Mods for Protected Play\" first \
              before launching via {store} so you don't risk an EAC integrity violation.",
             status.active_mod_paks.len(),
             status.active_ue4ss_files.len(),

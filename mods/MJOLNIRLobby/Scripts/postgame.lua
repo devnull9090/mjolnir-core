@@ -271,8 +271,9 @@ function M.new(deps)
                 deps.setText(s["PodPlace" .. k], places[k + 1] .. (p.you and "   /   YOU" or ""))
                 deps.setText(s["PodName" .. k], p.hubName or p.name)
                 deps.setText(s["PodScore" .. k], tostring(p.score or ""))
-                deps.setText(s["PodLine" .. k], string.format("%s KILLS   /   %s DEATHS   /   %s K/D",
-                    tostring(p.kills or 0), tostring(p.deaths or 0), M.ratio(p)))
+                local kills, deaths = tonumber(p.kills) or 0, tonumber(p.deaths) or 0
+                deps.setText(s["PodLine" .. k], string.format("%s %s / %s %s / %s K/D",
+                    kills, kills == 1 and "KILL" or "KILLS", deaths, deaths == 1 and "DEATH" or "DEATHS", M.ratio(p)))
                 deps.avatar(s["PodAvatar" .. k], p.userId)
                 local medals = M.medals(p, deps.info)
                 for j = 0, M.POD_MEDALS - 1 do medal(s, "PodMedal" .. k .. "_" .. j, medals[j + 1]) end

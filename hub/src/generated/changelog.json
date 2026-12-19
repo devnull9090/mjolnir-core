@@ -41,6 +41,60 @@
     {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
+      "version": "0.29.3",
+      "tag": "launcher-v0.29.3",
+      "title": "Choose the right launch mode for your match",
+      "date": "2026-12-19",
+      "summary": "The launcher now explains when to keep mods installed for MJOLNIR lobbies and when to set them aside for Firefight.",
+      "body": "### Changed\n\n- **MJOLNIR lobbies on Steam.** Keep mods installed and select **Launch EXE directly** in Settings. If you previously set your mods aside, choose **Restore Mods** on Home first.\n- **Firefight and other protected modes.** Choose **Set Aside Mods for Protected Play** on Home and select Steam or Game Pass in Settings. The same file checks still run before a protected launch.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "MJOLNIR lobbies on Steam. Keep mods installed and select Launch EXE directly in Settings. If you previously set your mods aside, choose Restore Mods on Home first.",
+            "Firefight and other protected modes. Choose Set Aside Mods for Protected Play on Home and select Steam or Game Pass in Settings. The same file checks still run before a protected launch."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.29.3",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.3.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.3"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.71.0",
+      "tag": "mods-v0.71.0",
+      "title": "A lower score display and better flag and Oddball grips",
+      "date": "2026-12-19",
+      "summary": "Scores sit below the visor line, both hands grip the flagpole, and the skull stays clear of your crosshair in Oddball.",
+      "body": "### Changed\n\n- **Read the score at a glance.** The score bars sit between the grenade and ammo counters. In free-for-all, a clear leader gets a Discord portrait when one is available. The kill feed stays on the left.\n- **Carry the objective.** Your Spartan holds the full-size flagpole with both hands and carries the Oddball skull low in one hand. Sharper arrows point to objectives off screen. Nearby flag markers spread apart so you can read both distances.\n- **Get the new artwork.** Open Updates in the launcher and choose **Update all** to install the matching MJOLNIR CE runtime with these mods.\n\n### Fixed\n\n- **Oddball scoring on CU5.** Holding the ball advances your score again. Objective markers follow the carrier more closely.\n- **One call per medal.** CU5 handles Double Kill, Triple Kill, Overkill, Killing Spree, Killing Frenzy and Game Over. The postgame report still counts the medals you earned.\n- **One match report.** MJOLNIR lobbies go straight to the custom report and map vote. You can still open the game's own report manually.\n- **Fewer hitches.** The default HUD skips unnecessary color updates after grenade changes and pauses.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Read the score at a glance. The score bars sit between the grenade and ammo counters. In free-for-all, a clear leader gets a Discord portrait when one is available. The kill feed stays on the left.",
+            "Carry the objective. Your Spartan holds the full-size flagpole with both hands and carries the Oddball skull low in one hand. Sharper arrows point to objectives off screen. Nearby flag markers spread apart so you can read both distances.",
+            "Get the new artwork. Open Updates in the launcher and choose Update all to install the matching MJOLNIR CE runtime with these mods."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Oddball scoring on CU5. Holding the ball advances your score again. Objective markers follow the carrier more closely.",
+            "One call per medal. CU5 handles Double Kill, Triple Kill, Overkill, Killing Spree, Killing Frenzy and Game Over. The postgame report still counts the medals you earned.",
+            "One match report. MJOLNIR lobbies go straight to the custom report and map vote. You can still open the game's own report manually.",
+            "Fewer hitches. The default HUD skips unnecessary color updates after grenade changes and pauses."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.71.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.71.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.71.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
       "version": "0.29.2",
       "tag": "launcher-v0.29.2",
       "title": "Launch CU5 mods directly with Steam sign-in",

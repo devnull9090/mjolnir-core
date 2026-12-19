@@ -14,6 +14,7 @@ import {
   Trophy,
 } from "lucide-react";
 
+import { MultiplayerSetupLink } from "./components/Cu5MultiplayerNotice";
 import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
 import { DiscordIcon } from "./components/icons";
@@ -193,16 +194,7 @@ export default async function HomePage() {
                   {data.livePlayers} Spartan{data.livePlayers === 1 ? "" : "s"} online
                 </Link>
               ) : (
-                <Link
-                  href="/blog/cu5-firefight-under-the-hood"
-                  className="inline-flex items-center gap-2.5 rounded-full border border-accent-red/40 bg-background/75 px-3.5 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-[#ff9b96] backdrop-blur-md transition-colors hover:border-accent-red/70 hover:text-white"
-                >
-                  <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
-                    <span className="mj-live-ring absolute inline-flex size-full rounded-full bg-accent-red/75" />
-                    <span className="relative inline-flex size-1.5 rounded-full bg-accent-red" />
-                  </span>
-                  CU5 EAC Notice · Online MP paused (solo &amp; Forge active)
-                </Link>
+                <MultiplayerSetupLink />
               )}
             </div>
 

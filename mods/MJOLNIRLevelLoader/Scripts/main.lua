@@ -2582,8 +2582,8 @@ end
 
 --- Event sounds. The game engine raises Reach's events (incidents) on a
 --- converted multiplayer map, teleports, respawn ticks, multikills, mode
---- starts, but the sounds its event list names were cut from the build (336
---- of 339 sound tags missing). events.json maps an event to CE's sound for it
+--- starts. CU5 plays its own multikills, sprees and Game Over.
+--- events.json maps an event to CE's sound for it
 --- (tools/level/ce_sounds.py --events), cooked under /Game/MJOLNIR/Sounds/Events;
 --- the incident handler on the game state is hooked to play it.
 local EventSounds = nil
@@ -2592,6 +2592,7 @@ local EventSounds = nil
 --- only queues and drainEvents plays from the loader's own game-thread call.
 local EventWaves = {}
 local EventQueue = {}
+local RecentEvents = {}
 --- The game type the multiplayer menu started (pending_variant.txt), or the
 --- level's own; picks the announcement at the first spawn.
 local RunningVariant = nil
@@ -2650,6 +2651,7 @@ end
 local function preloadEventSounds()
     EventWaves = {}
     EventQueue = {}
+    RecentEvents = {}
     if not (EventSounds and Current.level and Current.level.multiplayer == true) then return end
     local n, failed = 0, 0
     for name, paths in pairs(EventSounds) do
@@ -2762,10 +2764,9 @@ end
 --- teleporter_used, the joiner only its own player_spawn). The host relays
 --- them over the controller RPC MJOLNIRLobby's messages use (ClientMessage
 --- with type "MJOLNIR"; docs/multiplayer_postgame.md), and each client
---- filters them as its own (personalEvent / isLocal). Incidents a client
---- does get itself are not taken from the relay.
+--- filters them as its own (personalEvent / isLocal). On CU5 both copies
+--- can arrive on a client, sometimes with the relay first.
 local RELAY_TYPE = "MJOLNIR"
-local NativeIncidents = {}
 local relayHooked = false
 
 local function isHostWorld()
@@ -2780,7 +2781,7 @@ end
 --- each one queued behind the last (playtest, 2026-10-03).
 local function relayed(e)
     local name = e[1]
-    if name == "player_spawn" or e.relayed then return false end
+    if name == "player_spawn" then return false end
     return name:find("^flag_") ~= nil or EventWaves[name] ~= nil
         or (e[3] ~= nil and EventWaves[name .. ":" .. tostring(e[3])] ~= nil)
 end
@@ -2821,10 +2822,9 @@ local function controllers()
 end
 
 local function relayEvents(queued)
-    if not isHostWorld() then return end
     local messages = {}
     for _, e in ipairs(queued) do
-        if relayed(e) then
+        if not e.relayed and relayed(e) then
             messages[#messages + 1] = string.format("MJOLNIR|event|%s|%s|%s|%s", tostring(e[1]),
                 tostring(e[2] or -1), tostring(e[3] or 0), tostring(e[4] or -1))
         end
@@ -2863,8 +2863,10 @@ local function hookRelay()
             local okS, text = pcall(function() return s:get():ToString() end)
             if not okS then return end
             local event, cause, value, effect = text:match("^MJOLNIR|event|([^|]*)|([^|]*)|([^|]*)|([^|]*)$")
-            if not event or NativeIncidents[event] or #EventQueue >= 32 or isHostWorld() then return end
-            EventQueue[#EventQueue + 1] = { event, tonumber(cause), tonumber(value), tonumber(effect), relayed = true }
+            if not event or #EventQueue >= 32 or isHostWorld() then return end
+            local e = { event, tonumber(cause), tonumber(value), tonumber(effect), relayed = true }
+            if not relayed(e) then return end
+            EventQueue[#EventQueue + 1] = e
             scheduleDrain()
         end)
     end)
@@ -2876,10 +2878,13 @@ drainEvents = function()
     refreshLocalPlayer()
     local queued = EventQueue
     EventQueue = {}
-    pcall(relayEvents, queued)
+    local host, now = isHostWorld(), os.clock()
+    if host then pcall(relayEvents, queued) end
     for _, e in ipairs(queued) do
-        local ok, err = pcall(playEvent, e[1], e[2], e[3], e[4])
-        if not ok then Log("event " .. tostring(e[1]) .. ": " .. tostring(err)) end
+        if host or not relayed(e) or not Teams.Announcer.duplicate(RecentEvents, e, now) then
+            local ok, err = pcall(playEvent, e[1], e[2], e[3], e[4])
+            if not ok then Log("event " .. tostring(e[1]) .. ": " .. tostring(err)) end
+        end
     end
 end
 
@@ -2891,6 +2896,12 @@ local function loadEventSounds()
         Log("events.json: " .. tostring(t))
         return
     end
+    -- Drop the CE copies before preloading waves or deciding which
+    -- incidents to relay. The HUD consumes its own copy for stats and medals.
+    local okBuild, build = pcall(function()
+        return findObject("/Script/Engine.Default__KismetSystemLibrary"):GetEngineVersion():ToString()
+    end)
+    Teams.Announcer.removeStockVoices(t, okBuild and build)
     EventSounds = t
     local n = 0
     for _ in pairs(t) do n = n + 1 end
@@ -2920,7 +2931,6 @@ local function hookIncidents()
             -- too: they place the flags and reset them (teams.lua).
             if not (okI and name) or not (next(EventWaves) or name:find("^flag_") or name == "round_over") then return end
             if #EventQueue < 32 then
-                NativeIncidents[name] = true
                 EventQueue[#EventQueue + 1] = { name, cause, value, effect }
                 scheduleDrain()
             end
@@ -6643,12 +6653,9 @@ local function tick()
         resetState()
         EventWaves = {}
         SilentIncidents = {}
-        -- Nothing queued on the old map plays in the new world, and which
-        -- incidents arrive natively is learnt again: a player who hosted
-        -- earlier had every name marked native and, as a client, dropped
-        -- every relayed sound.
+        -- Never pair or play incidents across a world change.
         EventQueue = {}
-        NativeIncidents = {}
+        RecentEvents = {}
         Resolved, Unresolved = {}, {}
         BreakQueue = {}
         Current.worldName = worldName
