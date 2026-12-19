@@ -351,8 +351,9 @@ export default function Home({
 
               {!eacStatus.safe_for_online ? (
                 <p className="text-xs text-text-secondary leading-relaxed">
-                  For MJOLNIR lobbies on Steam, keep mods installed and use{" "}
-                  <strong>Launch EXE directly</strong> in Settings.{" "}
+                  For MJOLNIR lobbies, keep mods installed. On Steam, use{" "}
+                  <strong>Launch EXE directly</strong> in Settings. On Game Pass,{" "}
+                  <strong>Launch Game</strong> starts the game without Easy Anti-Cheat.{" "}
                   <span className="font-semibold text-amber-300">
                     {eacStatus.active_mod_paks.length} mod pak file
                     {eacStatus.active_mod_paks.length === 1 ? "" : "s"}
