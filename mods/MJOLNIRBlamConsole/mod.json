@@ -1,5 +1,5 @@
 {
-  "version": "0.4.1",
+  "version": "0.4.2",
   "summary": "Use the classic Blam console from the Unreal console to run HS scripts, look up engine functions and see results on screen. Includes cheat_all_weapons, cheat_all_vehicles and drop_safe.",
   "category": "tools"
 }

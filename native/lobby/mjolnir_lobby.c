@@ -125,7 +125,8 @@ static int is_cu5_exe(void) {
     if (s >= 0) return (int)s;
     unsigned ts = pe_timestamp_of((const unsigned char *)GetModuleHandleA(NULL));
     if (!ts) return 0;
-    s = (ts == 0x8b756d3eu || ts == 0x0d7796c2u) ? 1 : 0;
+    /* Steam CU5, Steam 27436018, Game Pass CU5 1174353 */
+    s = (ts == 0x8b756d3eu || ts == 0x0d7796c2u || ts == 0xf254a089u) ? 1 : 0;
     InterlockedExchange(&state, s);
     return (int)s;
 }
@@ -138,7 +139,8 @@ static int is_cu5_sim(void) {
     if (!sim) return 0;
     unsigned ts = pe_timestamp_of(sim);
     if (!ts) return 0;
-    s = (ts == 0x6b0f0a65u || ts == 0x6b21bb78u) ? 1 : 0;
+    /* Steam CU5, Steam 27436018, Game Pass CU5 1174353 (the same code as 27436018) */
+    s = (ts == 0x6b0f0a65u || ts == 0x6b21bb78u || ts == 0x6b21bd9au) ? 1 : 0;
     InterlockedExchange(&state, s);
     return (int)s;
 }
@@ -2241,11 +2243,20 @@ static void *__fastcall hook_leave_session_public(void *self, void *out, unsigne
    tick's "handled" byte in place, so it never retries.
    The call is only held off while this machine is in a join mjolnir_join
    made, into a MJOLNIR lobby: an official session (Firefight matchmaking)
-   keeps the shipped call, and so keeps its own anti-cheat check. */
+   keeps the shipped call, and so keeps its own anti-cheat check.
+   The pattern starts at the store before it ([rbx+0x8e]; a twin error path
+   stores [rbx+0xa0]) and masks the global's displacement and the call's
+   target, so the one pattern finds the call in both Steam CU5 builds and the
+   Game Pass one (1174353). */
 static const unsigned char EAC_DISABLED_PRELUDE[] = {
+    0xC5, 0xFC, 0x11, 0x8B, 0x8E, 0x00, 0x00, 0x00,
     0x48, 0x8B, 0x7E, 0x28, 0x48, 0x85, 0xFF, 0x74, 0x30, 0x48, 0x8B, 0x7F, 0x30, 0x48, 0x85, 0xFF, 0x74, 0x27,
     0x80, 0x3D, 0x65, 0x16, 0xAF, 0x05, 0x00, 0x74, 0x0B, 0x48, 0x8B, 0xCF, 0xC5, 0xF8, 0x77, 0xE8, 0xCE, 0xB6,
     0x9A, 0xFB, 0x48, 0x8B, 0x07, 0x48, 0x8D, 0x55, 0xD0, 0x48, 0x8B, 0xCF, 0xC5, 0xF8, 0x77};
+static const unsigned char EAC_DISABLED_MASK[] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+typedef char eac_disabled_mask_fits[sizeof EAC_DISABLED_MASK == sizeof EAC_DISABLED_PRELUDE ? 1 : -1];
 static const unsigned char EAC_DISABLED_CALL[] = {0xFF, 0x90, 0xB8, 0x0B, 0x00, 0x00};
 static const unsigned char EAC_DISABLED_SKIP[] = {0x33, 0xC0, 0x90, 0x90, 0x90, 0x90};
 typedef char eac_disabled_skip_fits[sizeof EAC_DISABLED_SKIP == sizeof EAC_DISABLED_CALL ? 1 : -1];
@@ -7834,12 +7845,19 @@ static void audio_bind_run(unsigned long long world, unsigned long long subsyste
         return;
     }
     int cu5 = is_cu5_exe();
-    const int hotfix = pe_timestamp_of(exe) == 0x0d7796c2u; /* Steam 27436018 */
-    size_t rva_bind = hotfix ? 0x77ae540u : (cu5 ? 0x77ae210u : 0x754c410u);
-    size_t rva_world = hotfix ? 0x777dcb0u : (cu5 ? 0x777d980u : 0x751be20u);
-    size_t rva_reg = hotfix ? 0xdbf0e40u : (cu5 ? 0xdbefe80u : 0xd577308u);
-    size_t rva_tracker = hotfix ? 0x7d9fc80u : (cu5 ? 0x7d9f410u : 0x7b20690u);
-    size_t rva_iface = hotfix ? 0x77a6de0u : (cu5 ? 0x77a6ab0u : 0x7544b80u);
+    const unsigned exe_ts = pe_timestamp_of(exe);
+    size_t rva_bind = cu5 ? 0x77ae210u : 0x754c410u;
+    size_t rva_world = cu5 ? 0x777d980u : 0x751be20u;
+    size_t rva_reg = cu5 ? 0xdbefe80u : 0xd577308u;
+    size_t rva_tracker = cu5 ? 0x7d9f410u : 0x7b20690u;
+    size_t rva_iface = cu5 ? 0x77a6ab0u : 0x7544b80u;
+    if (exe_ts == 0x0d7796c2u) { /* Steam 27436018 */
+        rva_bind = 0x77ae540u, rva_world = 0x777dcb0u, rva_reg = 0xdbf0e40u;
+        rva_tracker = 0x7d9fc80u, rva_iface = 0x77a6de0u;
+    } else if (exe_ts == 0xf254a089u) { /* Game Pass CU5 1174353, ported from 27436018 */
+        rva_bind = 0x73009a0u, rva_world = 0x72d0120u, rva_reg = 0xcb5b7b8u;
+        rva_tracker = 0x7900900u, rva_iface = 0x72f9240u;
+    }
     size_t listener_world_off = cu5 ? 0x80u : 0x78u;
     /* The bind's own bytes may already be this DLL's trace hook (a jmp). */
     if ((memcmp(exe + rva_bind, AUDIO_BIND, sizeof AUDIO_BIND) != 0 && !audio_bind_tramp) ||
@@ -8356,7 +8374,7 @@ static struct scan scans[SCAN_COUNT] = {
     SCAN_STORE(SCAN_GDK_INVITE, STORE_XBOX, "GDK invite handler", GDK_INVITE, GDK_INVITE_MASK),
     SCAN_STORE(SCAN_GDK_TICK, STORE_XBOX, "GDK subsystem tick", GDK_TICK, GDK_TICK_MASK),
     SCAN_EXE(SCAN_LEAVE_SESSION, "LeaveSession", LEAVE_SESSION, NULL),
-    SCAN_EXE(SCAN_EAC_DISABLED, "EAC-disabled error call", EAC_DISABLED_PRELUDE, NULL),
+    SCAN_EXE(SCAN_EAC_DISABLED, "EAC-disabled error call", EAC_DISABLED_PRELUDE, EAC_DISABLED_MASK),
     SCAN_EXE2(SCAN_SOLO_SESSION, "SetSessionRunning branch", SOLO_SESSION_BRANCH, SOLO_SESSION_MASK,
               SOLO_SESSION_BRANCH_CU5, SOLO_SESSION_MASK_CU5),
     SCAN_EXE2(SCAN_PRE_LOGIN, "PreLogin", PRE_LOGIN, NULL, PRE_LOGIN_CU5, NULL),

@@ -63,6 +63,34 @@
     {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
+      "version": "0.72.0",
+      "tag": "mods-v0.72.0",
+      "title": "MJOLNIR mods on the Xbox app CU5 build",
+      "date": "2026-12-19",
+      "summary": "Play MJOLNIR custom games on the Xbox app (PC Game Pass) CU5 build and join Steam players in either direction.",
+      "body": "### Fixed\n\n- **Xbox app CU5 support.** Blam Console, Forge, Level Loader, Lobby and Theater now recognize the Xbox app's CU5 build (1.117.4353). Level Loader no longer reports \"executable timestamp is unsupported\" there.\n- **Join Steam games from the Xbox app.** Joining a Steam player's game from the Xbox app no longer returns you to the main menu. We tested both directions between two PCs: an Xbox app host with a Steam guest, and a Steam host with an Xbox app guest. Both loaded into Blood Gulch Slayer.\n\n### Known issues\n\n- **Starting the Xbox app version with mods.** The launcher cannot start the Xbox app version with mods yet. The Xbox app starts the game with Easy Anti-Cheat, which does not allow mods, so don't start it from the Xbox app while mods are installed. Instead, run this in PowerShell, changing the path if you installed the game elsewhere:\n\n  ```powershell\n  Invoke-CommandInDesktopPackage -PackageFamilyName Microsoft.198377053870B_8wekyb3d8bbwe -AppId AppHaloCampaignEvolvedShipping -Command \"C:\\XboxGames\\Halo- Campaign Evolved\\Content\\Meteorite\\Binaries\\WinGDK\\HaloCampaignEvolved.exe\" -Args \"-noeac\"\n  ```\n\n  The first time you run it, the game may show its splash screen and then close. Run the command again.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Xbox app CU5 support. Blam Console, Forge, Level Loader, Lobby and Theater now recognize the Xbox app's CU5 build (1.117.4353). Level Loader no longer reports \"executable timestamp is unsupported\" there.",
+            "Join Steam games from the Xbox app. Joining a Steam player's game from the Xbox app no longer returns you to the main menu. We tested both directions between two PCs: an Xbox app host with a Steam guest, and a Steam host with an Xbox app guest. Both loaded into Blood Gulch Slayer."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Starting the Xbox app version with mods. The launcher cannot start the Xbox app version with mods yet. The Xbox app starts the game with Easy Anti-Cheat, which does not allow mods, so don't start it from the Xbox app while mods are installed. Instead, run this in PowerShell, changing the path if you installed the game elsewhere:"
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.72.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
       "version": "0.71.1",
       "tag": "mods-v0.71.1",
       "title": "More detailed gloves for the flag and Oddball skull",
