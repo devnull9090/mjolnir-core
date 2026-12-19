@@ -735,6 +735,29 @@ local function quenchSkull(actor)
     end
 end
 
+-- Maps already in circulation name the same atlas for bright metal and
+-- the handle. Light those two surfaces where the flag is now, including
+-- the carrier's fill light. Leave the team enamel and custom flags alone.
+local POLE_LIT = "/Game/MJOLNIR/CETrial/M_CE_PropLit.M_CE_PropLit"
+local POLE_ATLAS = "/Game/MJOLNIR/CE/CTF/T_flag.T_flag"
+function Teams.flagMaterials(flag, team)
+    local list = type(flag.materials) == "table" and flag.materials[team]
+    if flag.mesh ~= "/Game/MJOLNIR/CTF/SM_CE_Flag.SM_CE_Flag" or type(list) ~= "table"
+        or #list ~= 3 then return list end
+    for i = 2, 3 do
+        local spec = list[i]
+        if type(spec) ~= "table" or not spec.textures or spec.textures.Base ~= POLE_ATLAS then return list end
+    end
+    if not env.resolveMesh(POLE_LIT) then return list end
+    return {
+        list[1],
+        { parent = POLE_LIT, textures = list[2].textures,
+            scalars = { AlbedoGain = 1.22, Metallic = 0.78, Roughness = 0.31 } },
+        { parent = POLE_LIT, textures = list[3].textures,
+            scalars = { AlbedoGain = 0.52, Metallic = 0.35, Roughness = 0.51 } },
+    }
+end
+
 --- Put CE's flag mesh on a skull actor, at `pos` (cm), `rot` (pitch, yaw,
 --- roll) and `scale` relative to it, in `team`'s colours. The skull's own
 --- meshes go (quenchSkull hides them, now and whenever the game shows them
@@ -760,7 +783,7 @@ local function attachFlagMesh(world, entry, ctf, team, pos, rot, scale)
     local keep = { comp }
     for _, s in ipairs(attachCloth(world, entry, comp, team) or {}) do keep[#keep + 1] = s end
     hideSkull(actor, keep)
-    local materials = type(flag.materials) == "table" and flag.materials[team]
+    local materials = Teams.flagMaterials(flag, team)
     local applied, failed = env.applyMaterials(comp, materials, world, "flag_" .. team)
     Log(string.format("CTF: %s flag dressed%s (%d material(s), %d failed)", team,
         entry.fp and " in first person" or "", applied, failed))
@@ -905,8 +928,7 @@ local function dress(entry, tries)
         pcall(quenchSkull, actor)
         Log(describe(entry, team, read))
     elseif entry.team ~= team then
-        env.applyMaterials(comp, type(ctf.flag.materials) == "table" and ctf.flag.materials[team], world,
-            "flag_" .. team)
+        env.applyMaterials(comp, Teams.flagMaterials(ctf.flag, team), world, "flag_" .. team)
         attachCloth(world, entry, comp, team)
         Log(describe(entry, team, read) .. " (was " .. tostring(entry.team) .. ": recoloured)")
         release(entry)

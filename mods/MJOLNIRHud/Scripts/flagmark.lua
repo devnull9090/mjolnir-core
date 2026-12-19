@@ -79,11 +79,28 @@ end
 
 local function valid(obj) return obj and obj:IsValid() end
 
-local function weaponIcon()
-    -- Already resident in the kill feed's palette. Never block on a load.
-    local glyph = StaticFindObject("/Game/MJOLNIR/UI/Icons/T_MJHud_Flag.T_MJHud_Flag")
-    if not valid(glyph) then return end
-    local key = FName("InputTexture")
+-- CU5 builds the action, key and hold meter before the weapon reaches
+-- the cradle. Update just the visible flag prompt. The next interaction
+-- repopulates both widgets. Keep the weapon's shared data asset intact.
+local function pickupPrompt(pc, glyph, key)
+    if not valid(hud) then return end
+    local prompt = hud.InteractPrompt
+    if not valid(prompt) or not prompt:IsVisible() then return end
+    local image = prompt.UpperPromptIcon_Image
+    if not valid(image) or not image:IsVisible() then return end
+    local owner = prompt:GetOwningPlayer()
+    if not valid(owner) or owner:GetAddress() ~= pc:GetAddress() then return end
+    local material = prompt.PromptIconMaterialInstance
+    local current = valid(material) and material:K2_GetTextureParameterValue(key)
+    if not valid(current) or current:GetFName():ToString() ~= "T_UI_SkullBase" then return end
+    local label = prompt.InteractPromptTextBlock
+    if not valid(label) or not valid(glyph) then return end
+    local text, count = label:GetText():ToString():gsub("[Ss][Kk][Uu][Ll][Ll]", "FLAG")
+    label:SetText(FText(count > 0 and text or "PICK UP FLAG"))
+    prompt:UpdatePromptIconImage(glyph) -- uses the flag's square dimensions
+end
+
+local function weaponIcon(glyph, key)
     local changed, skull
     return function(pc)
         if not pc then
@@ -286,7 +303,10 @@ end
 --- { seconds = a side's length, host = whether this machine is the host }.
 function FlagMark.new(Hill, side, grip, carrierByUnit)
     local self = { next = 0 }
-    local icon = grip and watchingHud and weaponIcon()
+    -- Already resident in the kill feed's palette. Never block on a load.
+    local glyph = watchingHud and StaticFindObject("/Game/MJOLNIR/UI/Icons/T_MJHud_Flag.T_MJHud_Flag")
+    local key = valid(glyph) and FName("InputTexture")
+    local icon = grip and key and weaponIcon(glyph, key)
     local fields = { Red = Hill.field("mjolnir_flag_red"), Blue = Hill.field("mjolnir_flag_blue") }
     local line = fields.Red -- one line, on either field
     watchGrip(grip)
@@ -307,6 +327,7 @@ function FlagMark.new(Hill, side, grip, carrierByUnit)
 
     function self.frame(pc, now)
         onPickup(grip, now, pc)
+        if key then pcall(pickupPrompt, pc, glyph, key) end
         for _, field in pairs(fields) do field.frame(pc, now) end
         if Hill.Waypoint and Hill.Waypoint.spaceFlags then
             Hill.Waypoint.spaceFlags(fields.Red.marker, fields.Blue.marker, now)
