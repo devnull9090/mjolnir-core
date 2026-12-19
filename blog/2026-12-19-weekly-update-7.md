@@ -1,13 +1,13 @@
 # Weekly update 7: multiplayer is back on CU5, Theater, and Saturday's playtest
 
 **Author:** MJOLNIR Core
-**Summary:** The CU5 Firefight Update broke joining a MJOLNIR lobby, and it works again. Matches now record themselves for Theater, the score moved below the visor, and Saturday's playtest is the first full lobby on CU5.
+**Summary:** The CU5 Firefight Update broke joining a MJOLNIR lobby, and it works again. The score moved below the visor, the flag takes both hands, Theater gets its first test on CU5, and Saturday's playtest is the first full lobby since the update.
 **Tags:** weekly-update, multiplayer, cu5, theater
 **Image:** /blog-images/weekly-update-7/featured.jpg
 
 Halo: Campaign Evolved's CU5 Firefight Update arrived on December 15 and took most of our week. It added Easy Anti-Cheat and changed enough of the game that solo custom maps, then joining a friend, stopped working. Solo maps came back within days and joining came back on Friday, and the way you start the game for a MJOLNIR lobby has changed, so read **Before you join** even if you've played with us before.
 
-Before CU5 landed, Theater went out: every match now records itself, and you can watch it back in game and share it on the hub.
+Before CU5 landed, Theater went out: a match records itself, and you can watch it back in game and share it on the hub. It has been updated for CU5, but we haven't yet watched a CU5 match back, so it's on Saturday's list.
 
 Everything we've checked on CU5 was two of our own PCs and a lobby of bots. Saturday's playtest is the first time more than two people join.
 
@@ -32,7 +32,7 @@ Afterwards, if you want to play Firefight, choose **Set Aside Mods for Protected
 
 ### What to test
 
-We'll start on Blood Gulch, where our own two-PC tests ran, then Wizard, then maps nobody has loaded on CU5 yet.
+We'll start on Blood Gulch, where our own two-PC tests ran, then Wizard, then maps we have no CU5 test notes for.
 
 1. **Joining, with more than two of us.** Join from the lobby list or with the host's code under **Find Games → Join with Code**. You should load into the match and stay there. Before Friday's fix, a guest was back at the main menu after about four seconds. If that happens to you, tell us the map, the mode and how far you got.
 2. **The score, below the visor.** The score bars should sit at the bottom of the screen between your grenades and your ammo, with Red on the left, Blue on the right and **YOU** on your side. They should hide while you hold Tab and come back in the same place.
@@ -42,8 +42,8 @@ We'll start on Blood Gulch, where our own two-PC tests ran, then Wizard, then ma
 6. **One report at the end.** When a match ends you should go straight to the MJOLNIR report and map vote. The game's own carnage report shouldn't flash up first, and everyone's report should show the same scores.
 7. **Leaving a match.** A guest who leaves from the pause menu should land at the main menu, and everyone else should keep playing.
 8. **Long pauses.** Tell us if the game freezes for a quarter of a second or more, and what you were doing: swapping grenades and pausing were the causes we removed.
-9. **Your match in Theater.** After a match, open **MJOLNIR THEATER** from the main menu. The match you just played should be in the list and play back. Theater was built the week before CU5 and has had little play since, so tell us if your film is missing or won't play.
-10. **Maps we haven't loaded on CU5.** Mystic, Guardian, Valhalla and the Halo 2 maps were last played before the update. Tell us whether each one loads for you and looks as it did.
+9. **Your match in Theater.** After a match, open **MJOLNIR THEATER** from the main menu. The match you just played should be in the list and play back. Theater was built the week before CU5, and we haven't confirmed a film records and plays back on the new version, so tell us if yours is missing or won't play.
+10. **Maps we have no CU5 notes for.** Our CU5 tests ran on Blood Gulch, Wizard, Battle Creek, Derelict and Backwash. For Mystic, Guardian, Valhalla and the rest, tell us whether each one loads for you and looks as it did.
 
 If you drop, crash or see something odd, open the launcher's account menu (your name, top right) and press **Send developer logs**, with a line about what happened. If you're hosting, your log matters most. Then tell us in our [Discord](https://discord.gg/9gxYZsByW9) which item it was.
 
@@ -79,16 +79,16 @@ Saturday morning's release also changed what you see in a match ([mods 0.71.0](/
 
 *The two-handed flag carry on Blood Gulch, from our CU5 tests.*
 
-## Theater: every match records itself
+## Theater
 
-Theater went out last weekend, just before CU5.
+Theater went out last weekend, just before CU5. This is what it does; whether all of it holds on CU5 is one of Saturday's questions.
 
 - **Matches record automatically.** Each match is saved as a film, with bookmarks at kills, multi-kills, sprees and objective plays ([mods 0.68.0](/changelog/mods/0.68.0)).
 - **Watch it back in game.** **MJOLNIR THEATER** in the main menu, and **THEATER** in the lobby, open a browser of your films, with search, filters, map previews and each film's players. F6 steps through four cameras: first person, following, orbiting and flying. `-` and `+` change the speed, P pauses, and `[` and `]` jump between bookmarks ([mods 0.68.1](/changelog/mods/0.68.1)).
 - **Share it.** A small replay from a public match attaches itself to its match page on the hub. A larger one is yours to share from the post-game screen or with F7 in the browser. Shared films are listed on [Theater Replays](/replays).
 - **Open someone else's.** **Open in Theater** on a hub match page hands the film to the launcher, which checks the download and saves it beside your own. **Tools → Saved Theater Replays** lists every film on your PC with its map, mode and players ([launcher 0.28.0](/changelog/launcher/0.28.0), [0.28.1](/changelog/launcher/0.28.1)).
 
-Theater was updated for CU5 with the rest of the mods, and a crash on closing the game with it loaded is fixed ([0.69.1](/changelog/mods/0.69.1)). It hasn't had a full lobby on CU5 yet, which is why it's on Saturday's list.
+Theater was updated for CU5 with the rest of the mods, and a crash on closing the game with it loaded is fixed ([0.69.1](/changelog/mods/0.69.1)). We haven't yet recorded a match on CU5 and watched it back, which is why it's on Saturday's list.
 
 ![The Theater browser listing saved films with map previews](/blog-images/theater-match-replays/theater-browser.webp)
 

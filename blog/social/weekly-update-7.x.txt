@@ -1,4 +1,4 @@
-MJOLNIR weekly update 7: joining a friend's lobby works again on CU5. Every match now records itself for Theater, the score sits below the visor, and the flag takes both hands.
+MJOLNIR weekly update 7: joining a friend's lobby works again on CU5. The score sits below the visor, the flag takes both hands, and Theater gets its first CU5 test.
 
 Playtest Saturday 6 PM MST, live: https://www.twitch.tv/devnull9090
 
