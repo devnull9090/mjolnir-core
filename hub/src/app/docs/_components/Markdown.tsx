@@ -150,7 +150,8 @@ const components: Components = {
     if (typeof src !== "string") return null;
     // `after.jpg?before=before.jpg`: a before-and-after pair (CompareImage).
     // `&labels=First%20boot,Now` names the two sides.
-    const pair = src.match(/^([^?]+)\?before=([^&]+)(?:&labels=([^,&]+),([^,&]+))?$/);
+    // `&start=after` opens on the entire new screenshot.
+    const pair = src.match(/^([^?]+)\?before=([^&]+)(?:&labels=([^,&]+),([^,&]+))?(?:&start=(after))?$/);
     if (pair) {
       return (
         <CompareImage
@@ -159,6 +160,7 @@ const components: Components = {
           alt={alt ?? ""}
           beforeLabel={pair[3] ? decodeURIComponent(pair[3]) : undefined}
           afterLabel={pair[4] ? decodeURIComponent(pair[4]) : undefined}
+          startAfter={pair[5] === "after"}
         />
       );
     }

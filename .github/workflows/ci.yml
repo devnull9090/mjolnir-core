@@ -66,6 +66,7 @@ jobs:
           lua5.4 tools/tests/test_title_skip.lua
           lua5.4 tools/tests/test_hill_marker.lua
           lua5.4 tools/tests/test_flag_marker.lua
+          lua5.4 tools/tests/test_oddball_grip.lua
           lua5.4 tools/tests/test_markers_players.lua
           lua5.4 tools/tests/test_roster.lua
           lua5.4 tools/tests/test_leave_reason.lua
