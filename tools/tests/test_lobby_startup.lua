@@ -82,6 +82,7 @@ local env = setmetatable({
     FName = function(s) return s end,
     ExecuteInGameThreadWithDelay = function(_, callback) queued[#queued+1] = callback end,
 }, { __index = _G })
+modules.campaign_launch = assert(loadfile("mods/MJOLNIRLobby/Scripts/campaign_launch.lua", "t", env))()
 assert(loadfile("mods/MJOLNIRLobby/Scripts/main.lua", "t", env))()
 eq(#queued, 1, "one deferred initializer")
 -- The title screen skip is armed at load, beside its settings file.

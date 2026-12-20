@@ -20,6 +20,7 @@
  * same run in update mode (`mjolnir://update`), which first waits for the
  * game to close, since an update cannot replace files the game holds open.
  */
+import AffectedFiles from "../components/AffectedFiles";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -157,8 +158,12 @@ export function PreflightProvider({
         // the game gets it.
         setChecks([]);
         setPhase({ kind: "rechecking" });
-        const left = await invoke<Problem[]>("preflight_verify").catch((): Problem[] => []);
-        if (left.length > 0) return setPhase({ kind: "recheck-failed", problems: left });
+        try {
+          const left = await invoke<Problem[]>("preflight_verify");
+          if (left.length > 0) return setPhase({ kind: "recheck-failed", problems: left });
+        } catch (e) {
+          return setPhase({ kind: "error", message: `Could not verify the repair. ${e}` });
+        }
       }
       return launch();
     },
@@ -210,9 +215,12 @@ export function PreflightProvider({
         invoke<UpdateCheck>("preflight_check").catch(
           (e): UpdateCheck => ({ checked_at: 0, items: [], unreachable: [String(e)], unsupported: [] }),
         ),
-        invoke<Problem[]>("preflight_verify").catch((): Problem[] => []),
+        invoke<Problem[]>("preflight_verify").catch((e) => {
+          if (live()) setPhase({ kind: "error", message: `Could not check the game files. ${e}` });
+          return null;
+        }),
       ]);
-      if (!live()) return;
+      if (!live() || problems === null) return;
       const repairs = repairsNotCovered(problems, check.items);
       const found = check.items.length + repairs.length + check.unsupported.length;
       if (found === 0) return launch();
@@ -315,7 +323,7 @@ export function PreflightProvider({
               onLaunch={(update) => {
                 if (phase.kind !== "review") return;
                 const { check, problems } = phase;
-                const fixes = update ? fixSteps(check.items, problems, installLauncherNow, true) : [];
+                const fixes = update ? fixSteps(check.items, problems, installLauncherNow, true, pending.current?.request.replay) : [];
                 // A launcher update ends the run; the restarted launcher
                 // asks about the unsupported mods itself.
                 const restarts = fixes.some((s) => s.restarts);
@@ -358,7 +366,6 @@ function Body({
 }) {
   switch (phase.kind) {
     case "eac-blocked": {
-      const activeItems = [...phase.status.active_mod_paks, ...phase.status.active_ue4ss_files];
       return (
         <>
           <div>
@@ -368,25 +375,9 @@ function Body({
               the game folder risks an integrity violation.
             </p>
           </div>
-          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-3 space-y-2">
-            <p className="text-xs font-semibold text-amber-300">
-              {phase.status.active_mod_paks.length} mod pak file
-              {phase.status.active_mod_paks.length === 1 ? "" : "s"} and{" "}
-              {phase.status.active_ue4ss_files.length} UE4SS/DLL item
-              {phase.status.active_ue4ss_files.length === 1 ? "" : "s"} detected (
-              {formatSize(phase.status.active_bytes)})
-            </p>
-            <ul className="text-xs font-mono text-text-secondary space-y-0.5 max-h-36 overflow-y-auto">
-              {activeItems.map((item) => (
-                <li key={item} className="truncate" title={item}>
-                  {item}
-                </li>
-              ))}
-            </ul>
-          </div>
+          <AffectedFiles status={phase.status} />
           <p className="text-xs text-text-secondary">
-            Move these files outside the game folder for protected play. You can restore them from
-            Home. For MJOLNIR lobbies on Steam, cancel and choose Launch EXE directly in Settings.
+            For MJOLNIR lobbies on Steam, cancel and choose Launch EXE directly in Launcher settings.
           </p>
           {phase.error && <ErrorNote>{phase.error}</ErrorNote>}
           <div className="flex flex-wrap gap-2 pt-1">
@@ -531,6 +522,8 @@ function Body({
     }
     case "review": {
       const { check, problems } = phase;
+      const multiplayer = problems.find((p) => p.kind === "multiplayer");
+      const damaged = problems.filter((p) => p.kind !== "multiplayer");
       const fixes = check.items.length + problems.length;
       const launcherFirst = check.items.some((o) => o.kind === "launcher");
       return (
@@ -560,11 +553,19 @@ function Body({
             </section>
           )}
 
-          {problems.length > 0 && (
+          {multiplayer && (
+            <section className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
+              <h3 className="text-sm font-semibold text-amber-400">Multiplayer needs a repair</h3>
+              <p className="mt-1 text-sm text-text-secondary">{multiplayer.detail}</p>
+              <p className="mt-2 text-xs text-text-secondary">Halo will start once these requirements are ready.</p>
+            </section>
+          )}
+
+          {damaged.length > 0 && (
             <section>
               <h3 className="text-sm font-semibold mb-1">Damaged installs</h3>
               <ul className="text-sm text-text-secondary space-y-0.5">
-                {problems.map((p) => (
+                {damaged.map((p) => (
                   <li key={`${p.kind}:${p.id}`}>
                     {p.name}: <span className="text-xs">{p.detail}</span>
                   </li>
@@ -623,7 +624,7 @@ function Body({
               // No "launch without updating": an out-of-date player splits
               // the fireteam. Being offline still launches (nothing found).
               <ActionButton onClick={() => onLaunch(true)}>
-                {launcherFirst ? "Update the launcher" : "Update and launch"}
+                {launcherFirst ? "Update the launcher" : multiplayer ? "Repair and launch" : "Update and launch"}
               </ActionButton>
             ) : (
               <ActionButton onClick={() => onLaunch(false)}>Launch</ActionButton>

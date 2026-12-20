@@ -1,17 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { WhatsNew } from "@mjolnir/hub-kit";
-import Sidebar from "./components/Sidebar";
+import Sidebar, { type View } from "./components/Sidebar";
 import Home from "./components/Home";
 import Library from "./components/Library";
 import Header from "./components/Header";
-import UpdaterBanner, { useUpdater } from "./components/UpdaterBanner";
-import SignInBanner from "./components/SignInBanner";
-import CrashBanner from "./components/CrashBanner";
+import { useUpdater } from "./components/UpdaterBanner";
+import QuickSearch from "./components/QuickSearch";
+import GameSettings from "./components/GameSettings";
 import ReplayModal from "./components/ReplayModal";
-import Settings from "./components/Settings";
 import Tools from "./components/Tools";
 import Multiplayer from "./components/Multiplayer";
 import Browse, { type BrowseTab } from "./components/Browse";
@@ -25,15 +24,11 @@ import { useHubPulse } from "./hub/useHubPulse";
 import { useUpdates } from "./updates/useUpdates";
 import { useWhatsNew } from "./updates/useWhatsNew";
 import { PreflightProvider } from "./launch/PreflightProvider";
-import { usePreflight } from "./launch/preflight";
+import { usePreflight, type ReplaySelection } from "./launch/preflight";
+import { ReplayPlayer } from "./launch/ReplayPlayer";
 
-/**
- * Home is the live hub command deck (live games, recent matches, newest mods,
- * quick play). My Mods is what is installed, Browse Hub is what exists, and
- * Updates is what is out of date. Multiplayer, Tools and Settings sit beside
- * them.
- */
-export type View = "home" | "mods" | "multiplayer" | "tools" | "browse" | "updates" | "settings";
+const Settings = lazy(() => import("./components/Settings"));
+const Theater = lazy(() => import("./components/Theater"));
 
 /**
  * A `mjolnir://` link, as the Rust side parsed it (src-tauri/src/links.rs):
@@ -106,6 +101,8 @@ function AppBody({
   setOpenProfile: (id: string | null) => void;
 }) {
   const [activeView, setActiveView] = useState<View>("home");
+  const [searching, setSearching] = useState(false);
+  const [filmsRevision, setFilmsRevision] = useState(0);
   const [openMod, setOpenMod] = useState<string | null>(null);
   const [browseTab, setBrowseTab] = useState<BrowseTab>("content");
   const [joinLobby, setJoinLobby] = useState<string | null>(null);
@@ -138,12 +135,16 @@ function AppBody({
   // again, which installs what is still out of date and starts the game; the
   // Updates screen applies what was selected there and is still offered.
   // Either way it is checked afresh, by this launcher's code.
+  const [resumeReplay, setResumeReplay] = useState<ReplaySelection | null>(null);
   const [resumeKeys, setResumeKeys] = useState<string[] | null>(null);
   useEffect(() => {
-    invoke<{ launch: boolean; keys: string[] } | null>("resume_after_update_take").then(
+    invoke<{ launch: boolean; keys: string[]; replay?: ReplaySelection } | null>("resume_after_update_take").then(
       (resume) => {
         if (!resume) return;
-        if (resume.launch) {
+        if (resume.launch && resume.replay) {
+          setActiveView("theater");
+          setResumeReplay(resume.replay);
+        } else if (resume.launch) {
           followLink.current({ kind: "update" });
         } else {
           setActiveView("updates");
@@ -187,6 +188,7 @@ function AppBody({
   // the same link is never acted on twice.
   const followLink = useRef<(link: HubLink) => void>(() => {});
   followLink.current = (link: HubLink) => {
+    setSearching(false);
     setOpenProfile(null);
     switch (link.kind) {
       case "mod":
@@ -210,7 +212,7 @@ function AppBody({
         break;
       case "replay":
         setOpenMod(null);
-        setActiveView("multiplayer");
+        setActiveView("theater");
         setReplayId(link.id);
         break;
       case "update":
@@ -247,108 +249,139 @@ function AppBody({
     setJoinLobby(lobbyId);
   };
 
+  useLayoutEffect(() => {
+    const shortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (!document.querySelector("dialog[open], [aria-modal='true']")) {
+          document.querySelector<HTMLElement>("#notices:popover-open")?.hidePopover();
+          setSearching(true);
+        }
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+
   const viewKey = openProfile
     ? `profile:${openProfile}`
     : openMod
       ? `mod:${openMod}`
       : activeView;
 
+  const main = useRef<HTMLElement>(null);
+  useEffect(() => { main.current?.scrollTo(0, 0); }, [viewKey]);
+
   return (
     <PreflightProvider onApplied={() => announceInstalled()} installLauncher={updater.handleInstall}>
-    <UpdateLinkRunner request={updateRequest} />
-    <DiscordLinkRunner request={discordRequest} />
-    <div className="flex h-screen w-screen bg-surface-primary">
-      <Sidebar
-        activeView={activeView}
-        onNavigate={goTo}
-        updater={updater}
-        updateCount={updates.items.length}
-        liveLobbies={pulse.lobbies.length}
-      />
-      <div className="flex flex-col flex-1 overflow-hidden">
-        <UpdaterBanner updater={updater} onOpenUpdates={() => goTo("updates")} />
-        <SignInBanner />
-        <CrashBanner />
-        <Header
-          liveLobbies={pulse.lobbies.length}
-          livePlayers={pulse.livePlayers}
-          onOpenMultiplayer={() => goTo("multiplayer")}
-        />
-        <main className="flex-1 overflow-y-auto p-6 bg-[radial-gradient(ellipse_70%_40%_at_50%_-10%,rgba(212,168,67,0.06),transparent_65%)]">
-          <div key={viewKey} className="launcher-view">
-            {openProfile ? (
-              <UserProfile
-                userId={openProfile}
-                onBack={() => setOpenProfile(null)}
-                onOpenMod={showMod}
-              />
-            ) : openMod ? (
-              <ModDetail slug={openMod} library={library} onBack={() => setOpenMod(null)} />
-            ) : (
-              <>
-                {activeView === "home" && (
-                  <Home
-                    library={library}
-                    pulse={pulse}
-                    updateCount={updates.items.length}
-                    onOpenMod={showMod}
-                    onJoinLobby={joinLobbyNow}
-                    onGoToMods={() => goTo("mods")}
-                    onGoToMultiplayer={() => goTo("multiplayer")}
-                    onGoToBrowse={() => goTo("browse")}
-                    onGoToUpdates={() => goTo("updates")}
-                  />
-                )}
-                {activeView === "mods" && (
-                  <Library
-                    library={library}
-                    updateCount={updates.items.length}
-                    onOpenMod={showMod}
-                    onGoToUpdates={() => goTo("updates")}
-                    onGoToBrowse={() => goTo("browse")}
-                  />
-                )}
-                {activeView === "multiplayer" && (
-                  <Multiplayer
-                    library={library}
-                    pulse={pulse}
-                    onInstalled={() => void updates.refresh()}
-                    onBrowseMaps={() => {
-                      setBrowseTab("maps");
-                      goTo("browse");
-                    }}
-                    onOpenMod={showMod}
-                    onJoinLobby={joinLobbyNow}
-                    joinLobby={joinLobby}
-                    onJoinDismiss={() => setJoinLobby(null)}
-                  />
-                )}
-                {activeView === "tools" && <Tools />}
-                {activeView === "browse" && (
-                  <Browse
-                    library={library}
-                    onOpenMod={showMod}
-                    tab={browseTab}
-                    onTab={setBrowseTab}
-                  />
-                )}
-                {activeView === "updates" && <Updates updates={updates} />}
-                {activeView === "settings" && <Settings />}
-              </>
-            )}
+      <ReplayPlayer resume={resumeReplay}>
+        <UpdateLinkRunner request={updateRequest} />
+        <DiscordLinkRunner request={discordRequest} />
+        <div className="launcher-shell">
+          <Sidebar
+            activeView={activeView}
+            onNavigate={goTo}
+            showLaunch={viewKey !== "home"}
+            updateCount={updates.items.length}
+            liveLobbies={pulse.lobbies.length}
+          />
+          <div className="flex flex-col flex-1 overflow-hidden">
+            <Header
+              pulse={pulse}
+              updater={updater}
+              onOpenUpdates={() => goTo("updates")}
+              onSearch={() => setSearching(true)}
+            />
+            <main ref={main} className="launcher-main">
+              <GameSettings visible={viewKey === "game"} />
+              <div key={viewKey} className="launcher-view">
+                <Suspense fallback={<div className="launcher-skeleton h-40 rounded-xl" role="status" aria-label="Loading" />}>
+                  {openProfile ? (
+                    <UserProfile
+                      userId={openProfile}
+                      onBack={() => setOpenProfile(null)}
+                      onOpenMod={showMod}
+                    />
+                  ) : openMod ? (
+                    <ModDetail slug={openMod} library={library} onBack={() => setOpenMod(null)} />
+                  ) : (
+                    <>
+                      {activeView === "home" && (
+                        <Home
+                          library={library}
+                          pulse={pulse}
+                          onOpenMod={showMod}
+                          onJoinLobby={joinLobbyNow}
+                          onNavigate={goTo}
+                        />
+                      )}
+                      {activeView === "mods" && (
+                        <Library
+                          library={library}
+                          updateCount={updates.items.length}
+                          onOpenMod={showMod}
+                          onGoToUpdates={() => goTo("updates")}
+                          onGoToBrowse={() => goTo("browse")}
+                          onGoToSettings={() => goTo("settings")}
+                        />
+                      )}
+                      {activeView === "multiplayer" && (
+                        <Multiplayer
+                          library={library}
+                          pulse={pulse}
+                          onInstalled={() => void updates.refresh()}
+                          onBrowseMaps={() => {
+                            setBrowseTab("maps");
+                            goTo("browse");
+                          }}
+                          onOpenMod={showMod}
+                          onJoinLobby={joinLobbyNow}
+                          joinLobby={joinLobby}
+                          onJoinDismiss={() => setJoinLobby(null)}
+                        />
+                      )}
+                      {activeView === "theater" && (
+                        <Theater maps={pulse.maps} installed={library.state?.installed ?? []} onOpenReplay={setReplayId} revision={filmsRevision} />
+                      )}
+                      {activeView === "tools" && <Tools />}
+                      {activeView === "browse" && (
+                        <Browse
+                          library={library}
+                          onOpenMod={showMod}
+                          tab={browseTab}
+                          onTab={setBrowseTab}
+                        />
+                      )}
+                      {activeView === "updates" && <Updates updates={updates} />}
+                      {activeView === "settings" && <Settings />}
+                    </>
+                  )}
+                </Suspense>
+              </div>
+            </main>
           </div>
-        </main>
-      </div>
 
-      {/* Above everything, because it is the account of a change that has
-          already happened to the app the player is looking at. */}
-      <WhatsNew
-        releases={whatsNew.releases}
-        onClose={whatsNew.dismiss}
-        onOpenLink={(url) => void openUrl(url)}
-      />
-      <ReplayModal replayId={replayId} onClose={() => setReplayId(null)} />
-    </div>
+          {/* Above everything, because it is the account of a change that has
+              already happened to the app the player is looking at. */}
+          <WhatsNew
+            releases={whatsNew.releases}
+            onClose={whatsNew.dismiss}
+            onOpenLink={(url) => void openUrl(url)}
+          />
+          {searching && (
+            <QuickSearch library={library.state} maps={pulse.maps} mods={pulse.latestMods}
+              onNavigate={goTo} onOpenMod={showMod} onClose={() => setSearching(false)} />
+          )}
+          {replayId && (
+            <ReplayModal
+              key={replayId}
+              replayId={replayId}
+              onInstalled={() => setFilmsRevision((n) => n + 1)}
+              onClose={() => setReplayId(null)}
+            />
+          )}
+        </div>
+      </ReplayPlayer>
     </PreflightProvider>
   );
 }

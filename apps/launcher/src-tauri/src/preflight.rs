@@ -59,7 +59,7 @@ pub struct UpdateCheck {
 /// One thing on disk that is not what was installed.
 #[derive(Debug, Clone, Serialize)]
 pub struct Problem {
-    /// `"core"`, `"content"` or `"code"`, as for [`Outdated`].
+    /// `"core"`, `"content"`, `"code"`, or the `"multiplayer"` prerequisites.
     pub kind: String,
     pub id: String,
     pub name: String,
@@ -415,6 +415,21 @@ pub fn verify(report: Report) -> Vec<Problem> {
         (0, _) => step(report, "files", "files:code", CODE_FILES, "ok", Some("nothing on record".into())),
         (n, 0) => step(report, "files", "files:code", CODE_FILES, "ok", Some(format!("{n} intact"))),
         (_, c) => step(report, "files", "files:code", CODE_FILES, "warn", Some(format!("{c} changed"))),
+    }
+    if let Some(dir) = crate::LaunchContext::detect().multiplayer_mods() {
+        let name = "Multiplayer requirements";
+        let detail = crate::hub::multiplayer::check(&dir).err();
+        let status = if detail.is_some() { "warn" } else { "ok" };
+        step(report, "files", "files:multiplayer", name, status, detail.clone());
+        if let Some(detail) = detail {
+            out.push(Problem {
+                kind: "multiplayer".into(),
+                id: "multiplayer".into(),
+                name: name.into(),
+                detail,
+                release_id: None,
+            });
+        }
     }
     out
 }
