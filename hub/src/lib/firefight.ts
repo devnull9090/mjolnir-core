@@ -33,6 +33,17 @@ export function csvPath(key: Dataset) {
   return `/firefight/cu5/${key}.csv`;
 }
 
+// The console takes a simulation incident. Each match route can repeat
+// it, and the medal row key and the engine event are separate names.
+export function medalPreviews(incidents: Row[]) {
+  const commands = new Map<string, string>();
+  for (const row of incidents) {
+    if (!row.medal || !/^[a-z0-9_]{1,64}$/.test(row.incident ?? "")) continue;
+    commands.set(row.medal, `mjolnir_medal_demo ${row.incident}`);
+  }
+  return commands;
+}
+
 // Task indices restart inside every scenario objective. Names are labels and
 // may repeat even within the same objective. Keep all three fields in links.
 export function taskHash(row: Row) {

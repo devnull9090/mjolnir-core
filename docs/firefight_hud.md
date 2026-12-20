@@ -26,6 +26,23 @@ For a local player's death, follow `BP_MeteoriteHUD.UnitAttackerDeathEventDelega
 
 The main panel reads player score and multiplier from `HudDataAssetMetagameState`. The floating widget `WBP_Firefight_FloatingScore` listens for `ChangedMetagamePlayerTransientScoreDelegate` and displays nonzero updates, including negatives. A popup can combine awards. Read authoritative totals for the scoreboard and count victim lives independently.
 
+### Medals on MJOLNIR overlays
+
+MJOLNIRHud 0.33.0 draws CU5 art in the existing 26 × 26 feed slot and 64 × 64 centre callout. A settled player award already has the earner and the incident name. The HUD keeps that name with the title through the animation queue. It does not subscribe to a second copy of the same award through `OnMedal`. The [personal feed](firefight_feed.md#see-medals-with-the-text) can also show named awards associated with observed AI kills. Both paths use the same renderer.
+
+1. Find the incident in [the Firefight table](/docs/firefight#incidents?q=multikill_x2). Match flags can select different responses. Follow the **medal** column to the [HUD key](/docs/firefight#hud-lookup?field=row_key&value=medal_multikill_2).
+2. The [icon catalogue](../mods/MJOLNIRHud/Scripts/hudicons.lua) maps each supported incident to its installed texture name. The game’s `WBP_Medals_Entry.SetData` sets the image brush from a soft texture. The [feed renderer](../mods/MJOLNIRHud/Scripts/feed.lua) uses a plain texture brush with white tint and unit scale. The title keeps its category colour. A reused image must shed any tint left by a previous glyph.
+3. Only a new or changed entry needs the texture. The loader caches hits and misses and checks that an existing object is still valid. On a missing texture the renderer tries the tinted MJOLNIR symbol. If both fail it closes the image slot and keeps the text.
+
+| Coverage in the inspected build | Result |
+|---|---|
+| Existing multiplayer catalogue | 97 of 100 incidents have usable art. The four older laser entries retain their mapping when raised. |
+| Fallbacks | `vip_kill` has no matching row. `inf_last_man` and `infection_survive` share `T_Medals_Undefined`. |
+| Additional CU5 incident names | `hero`, `rocket_5x`, `fuelrod_5x`, `beamrifle_5x` and Survival sprees at 10, 20, 30, 40, 50, 100, 500 and 1000. Their English labels come from MJOLNIR. |
+| Combined lookup | 109 incident names resolve to 100 distinct textures. All 77 distinct medals in the Firefight responses are covered. The mod distributes no game textures. |
+
+To preview a medal, expand either its incident response or its HUD row and choose **Copy command**. Run the command in the game console during a MJOLNIR match. For example, `mjolnir_medal_demo multikill_x2` uses the incident name. Passing the engine event `ff_multikill_x2` or the table key `medal_multikill_2` will fail. A successful preview confirms the presentation path. A particular mode still has to raise the incident during play.
+
 ### Track banners and wave state
 
 `HandleHudBannerMessage` looks up `DT_IncidentBannerMessages` by incident name. A separate path through `HandleFirefightEvents` forwards the name and Survival state to `WBP_HUD_Main.PostFirefightEvent`. Deduplicate what each audience sees. Preserve the underlying incident even when no banner appears.

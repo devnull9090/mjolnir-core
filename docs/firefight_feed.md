@@ -2,7 +2,7 @@
 
 See which AI you killed and which AI killed you in a MJOLNIR multiplayer match. A grenade can produce one compact **You → Grunt x3** row while the local summary still counts three victims. Players and named bots keep their usual rows and scoring.
 
-This is an opt-in feature in the **MJOLNIRHud 0.32.0** source. It uses the incident listener in LevelLoader matches. It does not enable the MJOLNIR HUD in stock Firefight, Campaign or Theater. The simulated HUD tests cover the logic. Live CU5 coverage still needs verification.
+**MJOLNIRHud 0.33.0** adds CU5 medal images and personal award callouts to this opt-in feed. It uses the incident listener in LevelLoader matches. Stock Firefight, Campaign and Theater keep their own HUDs. The simulated HUD tests cover the logic. Live CU5 coverage still needs verification.
 
 ## Turn it on for one match
 
@@ -19,6 +19,24 @@ This is an opt-in feature in the **MJOLNIRHud 0.32.0** source. It uses the incid
 | `/pve check` | Review local events, missing bodies, duplicates, bot exclusions, identity quality and enemy hints. |
 | `/pve save` | Replace `MJOLNIRHud/pve_check.json` with local diagnostic counts for [Match review](/docs/firefight#review). |
 | `/pve off` | Stop observing and clear the local totals. Rows already on screen expire normally. |
+
+## See medals with the text
+
+In a MJOLNIR match, open the **game console** and run `mjolnir_medal_demo` for an Overkill preview. Try `mjolnir_medal_demo sniper_headshot_kill` for a centre-only title or `mjolnir_medal_demo hero` for a Survival medal. These previews work with observation off. They display locally without simulating an incident, changing the score or triggering the announcer. The [Firefight incident browser](/docs/firefight#incidents?q=multikill_x2) has a **Copy command** button inside each medal response.
+
+For real encounter awards, use **match chat** to enter `/pve grouped` or `/pve all`. The HUD listens for named incidents. Three Grunt kills alone never create a Triple Kill. If the simulation also sends `multikill_x2` and `multikill_x3` for a quick burst, you can see **You → Grunt x3**, one **You → Triple Kill** line and the matching large medal above **TRIPLE KILL**. A separate spree can follow it.
+
+| What arrived | Personal display |
+|---|---|
+| `headshot_kill`, a confirmed kill, then `sniper_headshot_kill` | One Sniper Headshot title. The small headshot marker on the weapon line stays. |
+| `melee_kill` and `assassination_kill` for one kill | Beat Down replaces Pummel. |
+| `beamrifle_5x` and `sniper_5x` for one kill | Beam Rifle Spree replaces Sniper Spree. Rocket and Fuel Rod have their own five-kill names. |
+| `survival_10_in_a_row` with `10_in_a_row` | The Survival award takes priority. Its icon is Killing Spree. The ordinary ten-kill icon would be Killing Frenzy. |
+| `hero` | This Survival event identifies the local earner directly and needs no victim. |
+
+For a kill award the HUD requires a **confirmed personal kill in the same batch**. It looks up to ten incident positions and 10 ms in either direction, stopping at intervening kills, deaths, betrayals, suicides, spawns and round or game ends. The unseated effect, earner, valid damage tag and modifier must agree. When the medal carries a victim too, the two reports must identify the same life by object ID or, if needed, actor address. A nearby matching kill that failed the body checks makes the association ambiguous. The HUD skips it. Split batches or missing fields can therefore leave a kill without a medal.
+
+Only local events declined by the regular medal path are candidates. Relayed awards and named bots keep their existing handling. Personal awards never add player medal credit, relay messages, announcer delays or report fields. A personal multikill cannot upgrade a player multikill beside it. See [how the art is selected](firefight_hud.md#medals-on-mjolnir-overlays).
 
 ## Investigate a missing kill
 
@@ -40,7 +58,7 @@ See [how to review a match](firefight_match_review.md) for the full hint rules, 
 
 In the launcher, open **My Mods → MJOLNIRHud → Settings → Personal AI encounters**. Select **Grouped** or **One row per kill**, then save. The HUD reads the setting when a match starts. The default is **Off**. A chat change lasts only for the current match.
 
-The [settings reader](mod_settings_api.md) uses the key `pve_feed` with `off`, `grouped` or `all`. Missing, malformed or unknown settings leave observation off. A new match gets fresh counters. No AI summary is written to the match report, sent in chat or used for medals, Slayer points or official challenges. A player's ordinary death still counts as a death.
+The [settings reader](mod_settings_api.md) uses the key `pve_feed` with `off`, `grouped` or `all`. Missing, malformed or unknown settings leave observation off. A new match gets fresh counters. The AI summary stays local. It contributes no player medal credit, Slayer points or official challenges. A player's ordinary death still counts as a death.
 
 ## What the feed can identify
 

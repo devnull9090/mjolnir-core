@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  csvPath, defaultPlan, difficulties, mapNames, planHash, projectPool, readPlan, readTable, relatedRows, searchRows, taskHash, taskTree, waveProgress,
+  csvPath, defaultPlan, difficulties, mapNames, medalPreviews, planHash, projectPool, readPlan, readTable, relatedRows, searchRows, taskHash, taskTree, waveProgress,
   type Dataset, type Plan, type Progress, type Row,
 } from "../src/lib/firefight";
 import { exampleReview, patterns, publicMatchId, reviewMatch, reviewSummary } from "../src/lib/firefight-events";
@@ -124,7 +124,13 @@ assert.equal(incidents.filter((r) => !r.response).length, 64);
 assert.equal(incidents.filter((r) => r.mode_flags.includes("firefight")).length, 332);
 const awards = incidents.filter((r) => r.medal);
 assert.equal(new Set(awards.map((r) => r.medal)).size, 77);
+const previews = medalPreviews(incidents);
+assert.equal(previews.size, 77);
+assert.equal(previews.get("medal_multikill_2"), "mjolnir_medal_demo multikill_x2");
+assert.equal(previews.get("survival_hero"), "mjolnir_medal_demo hero");
+assert.equal(medalPreviews([{ incident: "hero\nquit", medal: "survival_hero" }]).size, 0);
 for (const r of awards) {
+  assert.equal(previews.get(r.medal), "mjolnir_medal_demo " + r.incident);
   assert.ok(r.medal_texture && r.medal_texture !== "T_Medals_Undefined");
   assert.equal(medals.get(r.medal), r.medal_texture, r.medal);
 }
