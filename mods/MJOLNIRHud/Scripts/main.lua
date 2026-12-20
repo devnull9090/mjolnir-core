@@ -1517,10 +1517,12 @@ local function animate(t)
             setVisible(Feed.CalloutSub, (c.sub or "") ~= "")
             pcall(function()
                 Feed.CalloutTitle:SetColorAndOpacity({ SpecifiedColor = c.color or WHITE, ColorUseRule = 0 })
-                local shown = Rows.badge(Feed.CalloutIcon, Icons, c)
+                local shown = Rows.badge(Feed.CalloutIcon, Icons, c, t)
                 Feed.CalloutIconBox:SetVisibility(shown and VISIBLE or COLLAPSED)
             end)
             setVisible(Feed.Callout, true)
+        elseif c.badgeWait then
+            Rows.finishBadge(Feed.CalloutIconBox, Feed.CalloutIcon, Icons, c, t)
         end
         pcall(function()
             Feed.Callout:SetRenderScale({ X = scale, Y = scale })

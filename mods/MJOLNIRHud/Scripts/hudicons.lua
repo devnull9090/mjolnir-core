@@ -146,13 +146,14 @@ end
 --- finding them every time held the game thread 50-80 ms per kill (two
 --- PCs, 2026-10-17). An object no brush holds may still be collected; it is
 --- then found, or loaded, again.
-function Icons.load(path)
+function Icons.load(path, residentOnly)
     local full = objectPath(path)
     local hit = found[full]
     if hit and valid(hit) then return hit end
     if missing[full] then return nil end
     local ok, obj = pcall(StaticFindObject, full)
     if not (ok and valid(obj)) then
+        if residentOnly then return nil end
         ok, obj = pcall(function()
             local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
             return ksl:LoadAsset_Blocking(ksl:Conv_SoftObjPathToSoftObjRef(ksl:MakeSoftObjectPath(full)))
@@ -164,6 +165,35 @@ function Icons.load(path)
     end
     missing[full] = true
     return nil
+end
+
+-- A first medal can arrive in ReceiveTick. Never block that hook on a
+-- cold package. Use the same UImage streaming request as WBP_Medals_Entry.
+local systemLibrary
+function Icons.stream(image, path)
+    local ok = pcall(function()
+        if not valid(systemLibrary) then
+            systemLibrary = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        end
+        local k = systemLibrary
+        image:SetBrushFromSoftTexture(k:Conv_SoftObjPathToSoftObjRef(k:MakeSoftObjectPath(objectPath(path))), false)
+    end)
+    return ok
+end
+
+-- Check the brush, not just the request. A recycled UImage can still
+-- hold the previous medal until Unreal completes the load.
+function Icons.bound(image, path)
+    local ok, resource = pcall(function() return image.Brush.ResourceObject end)
+    if ok and valid(resource) then
+        local read, name = pcall(function() return resource:GetFullName() end)
+        local full = objectPath(path)
+        if read and name and name:sub(-#full) == full then
+            found[full] = resource
+            return true
+        end
+    end
+    return false
 end
 
 -- Incident -> texture asset. The comment is the DT_Medals row key from
