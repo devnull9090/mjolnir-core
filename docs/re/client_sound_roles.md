@@ -183,3 +183,43 @@ Two guards since then:
 
 The reply file also says whether `block + 8` is registered, before and after
 a bind, which is how the window above was measured.
+
+## A freed block bound to the next world (2026-12-19)
+
+The block belongs to its match and is freed with it, but `audio_play_block`
+kept pointing at it until the next world's first object sound. A freed block
+reads like one never bound: `+0x30` is 0 and so is the listener's world. A
+joiner who was in the fireteam from the start played one match, travelled to
+a map that asked for no object sound in its first ten seconds, and the
+retry bound the previous match's freed block to the new world. The tracker
+listen call put that block's listener (the object at block `- 0x10`) into
+the new world's tracker, and the tracker's next update pass called it:
+`EXCEPTION_ACCESS_VIOLATION reading address 0xffffffffffffffff` at exe
+`+0x7e1187a` on Steam CU5, twelve seconds into the map (**inferred**: the
+retry's ten-second wait puts the bind a second or two before it; the
+player's fireteam.log was not sent). This is the joiner
+crash of [world_listener_guard.md](world_listener_guard.md) (#262), and
+most likely its cause on CU4 too: those reports begin two days after the
+bind shipped.
+
+The full dump of that crash showed it (**data**): the listener guard's record
+for the dead listener carried no vtable at the add, its only exe caller was
+the listen call with nothing of the exe above it, and the lobby DLL's own
+variables held the block as the last one seen bound by the game and as the
+one it forced for the new world.
+
+Three more guards since MJOLNIRLobby 0.46.1:
+
+- Every travel (`PreClientTravel`) forgets the captured block and the last
+  one seen bound.
+- `mjolnir_audio_bind` forgets them again at its first look at each world
+  and answers an error. Lua's first look comes 10 seconds into a world, when
+  the world before is gone, so a block captured after it is that world's.
+  Lua asks again each second, and the bind lands on the world's next object
+  sound. (A first version bound only a block used in the last 5 seconds; two
+  idle players make too few sounds for the once-a-second retry to meet one,
+  and a joiner stayed unbound in the two-PC test.)
+- A block the game itself bound is refused whatever world it was bound for,
+  not only for the same world. On CU5 the hook also read the listener's
+  world from the CU4 offset (`+0x78`, CU5 has it at `+0x80`), so the
+  same-world refusal never fired there.
