@@ -43,6 +43,8 @@ Commands.ROWS = 6 -- build_mjolnir_ui.py CHAT_SUGGEST_ROWS
 local LIST = {
     { name = "help", who = "all", help = "List the commands", here = true },
     { name = "players", who = "all", help = "List the players in the match", here = true },
+    { name = "pve", args = "[grouped|all|check|save|off]", who = "all", here = true,
+        help = "Show, check or save local AI totals, or change the feed" },
     { name = "bench", who = "all", help = "Time this map with and without its foliage, and send it to the hub", here = true },
     { name = "sounds", who = "all", help = "Turn each of this map's sounds up or down, for you alone", here = true,
         aliases = { "mixer" } },
@@ -188,6 +190,7 @@ function Commands.run(cx, who, text)
         -- Typed on a client, these never reach the host; on the host itself
         -- they run here like any other.
         if c.name == "help" then return Commands.helpLines(cx.isHost) end
+        if c.name == "pve" then return cx.pve and cx.pve(rest:lower()) or {} end
         if c.name == "bench" then return cx.bench() end
         if c.name == "sounds" then return cx.sounds() end
         local out = {}

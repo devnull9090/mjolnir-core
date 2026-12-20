@@ -41,6 +41,8 @@ local MatchLog = dofile(MOD_DIR .. "\\Scripts\\matchlog.lua")
 local HubNames = dofile(MOD_DIR .. "\\Scripts\\hubnames.lua")
 local PlayerText = dofile(MOD_DIR .. "\\Scripts\\player_text.lua")
 local Rows = dofile(MOD_DIR .. "\\Scripts\\feed.lua")
+local Pve = dofile(MOD_DIR .. "\\Scripts\\pve.lua")
+local Settings = dofile(MOD_DIR .. "\\Scripts\\ModSettings.lua")
 local Anim = dofile(MOD_DIR .. "\\Scripts\\anim.lua")
 local Icons = dofile(MOD_DIR .. "\\Scripts\\hudicons.lua")
 local Relay = dofile(MOD_DIR .. "\\Scripts\\relay.lua")
@@ -126,15 +128,6 @@ local ScoreStrip = {
         Right = { R = 1, G = 0.80, B = 0.35, A = 1 },
     },
 }
---- A death is printed on its own ("X died.") only when no kill or suicide
---- line names its victim within this long: the incidents of one death arrive
---- together, in no promised order.
-local DEATH_GRACE = 0.4
---- On a fireteam client the death can come from its own handler while the
---- kill line comes from the host's relay a round trip later: from a host
---- ~200 ms away that passed 0.4 s, and one death drew "X died" and then the
---- kill line (#486).
-local DEATH_GRACE_CLIENT = 1.5
 
 --- The local player's absolute index: 0 on the host, the joiner's own slot on
 --- a fireteam client. Refreshed each tick from the local controller's
@@ -173,6 +166,7 @@ local FEED = {
     spree = { R = 1.0, G = 0.56, B = 0.24, A = 1 },
     blood = { R = 0.95, G = 0.26, B = 0.24, A = 1 },
 }
+Pve.init(Icons, FEED, YOU, MOD_DIR)
 
 --------------------------------------------------------------------------------
 -- Helpers
@@ -503,13 +497,11 @@ end
 
 --- The player controlling a biped actor, or nil (MJOLNIRLevelLoader's
 --- kill_floor.lua asks the same way).
-local unitComponent
 local function controllerOf(actor)
     local index
     pcall(function()
         if not actor:IsValid() then return end
-        unitComponent = unitComponent or StaticFindObject("/Script/BlamSynchronization.BlamUnitComponent")
-        local unit = actor:GetComponentByClass(unitComponent)
+        local unit = Bipeds.unitOf(actor)
         if not (unit and unit:IsValid() and unit:IsControlledByAnyPlayer()) then return end
         local datum = unit:GetControllingPlayerDatumIndex()
         if type(datum) == "number" and datum ~= -1 then index = math.floor(datum % 65536) end
@@ -808,13 +800,14 @@ end
 --- One rocket can straddle the DLL's 50 ms settlement cutoff and reach
 --- the guest in two messages. Reuse the row and callout for a short
 --- burst, upgrading their text without restarting either animation.
-function MedalBook.mergeMultikill(award, rank, t)
+function MedalBook.mergeMultikill(award, rank, t, personal)
     for _, row in ipairs(Match.feed.entries) do
-        if row.multiPlayer == award.cause and t - row.at <= 0.35 and t < row.leaveAt then
+        if row.multiPlayer == award.cause and row.personal == personal and t - row.at <= 0.35 and t < row.leaveAt then
             if rank > row.multiRank then
-                row.multiRank, row.tail, row.fresh = rank, award.title, true
+                row.multiRank, row.tail, row.medal, row.fresh = rank, award.title, award.name, true
                 if row.callout then
-                    row.callout.title, row.callout.fresh = string.upper(award.title), true
+                    row.callout.title, row.callout.medal = string.upper(award.title), award.name
+                    row.callout.fresh = true
                 end
             end
             return true
@@ -823,34 +816,24 @@ function MedalBook.mergeMultikill(award, rank, t)
     return false
 end
 
---- The DLL settles medals once a drain, after the kill lines, best first.
---- Everyone sees feed medals. The earner also gets up to three callouts.
-function MedalBook.announce(awards)
+--- Draw only. The session token keeps a personal award and a nearby
+--- player multikill from upgrading one another. Credit stays in settle.
+function MedalBook.announce(awards, personal)
     local callouts, t = {}, now()
     for _, a in ipairs(awards) do
         local colour = FEED[a.colour] or FEED.medal
         if type(a.cause) == "number" and a.cause >= 0 then
-            -- The tally the results carry to the post-game screen.
-            local p = stats(a.cause)
-            p.medals = p.medals or {}
-            p.medals[a.name] = (p.medals[a.name] or 0) + 1
-            -- Only presentation collapses. Keep all tiers in the report
-            -- and in the relay, even when Overkill settles first.
             local rank = tonumber(a.name:match("^multikill_x(%d+)$"))
-            -- CU5 speaks the earned tiers in order. On the guest a
-            -- Killing Frenzy queued behind Overkill started 6.6 s after
-            -- the shot. Give that burst time to finish before travel.
-            if rank and rank >= 4 and Match.host and not Bots.isBot(a.cause) then
-                Match.announcerUntil = t + 10
-            end
-            if not rank or not MedalBook.mergeMultikill(a, rank, t) then
+            if not rank or not MedalBook.mergeMultikill(a, rank, t, personal) then
                 local callout
                 if a.show ~= Medals.HIDDEN and a.cause == LOCAL_PLAYER and #callouts < 3 then
-                    callout = { title = string.upper(a.title), glyph = a.glyph, color = colour }
+                    callout = { title = string.upper(a.title), medal = a.name, glyph = a.glyph, color = colour }
                     callouts[#callouts + 1] = callout
                 end
                 if a.show == Medals.FEED then
                     local row = lineFor(a.cause, a.glyph, colour, a.title, colour)
+                    row.medal, row.personal = a.name, personal
+                    if personal then row.lead, row.leadColor, row.leadAvatar = "You", YOU, nil end
                     if rank then row.multiPlayer, row.multiRank, row.callout = a.cause, rank, callout end
                     Rows.push(Match.feed, row, t)
                 end
@@ -866,7 +849,7 @@ HANDLERS.death = function(inc)
     stats(victim).deaths = stats(victim).deaths + 1
     -- Dead on the scoreboard until the next spawn (#249).
     stats(victim).dead = true
-    Match.deaths[#Match.deaths + 1] = { victim = victim, at = inc.at, damage = inc.damage }
+    Match.deaths[#Match.deaths + 1] = { victim = victim, cause = inc.cause, at = inc.at, damage = inc.damage }
     if victim == LOCAL_PLAYER then
         Match.dead = true
         Match.respawnTicks = 0
@@ -1148,7 +1131,10 @@ local function hookIncidents()
     nextIncidentTry = now() + 1
     incidentHooked = pcall(function()
         RegisterHook(INCIDENT_EVENT, function(_, incident)
-            if #Queue >= 64 then return end
+            if #Queue >= 64 then
+                if Match and Match.pve then Match.pve.dropped = Match.pve.dropped + 1 end
+                return
+            end
             pcall(function()
                 local i = incident:get()
                 local entry = {
@@ -1163,6 +1149,9 @@ local function hookIncidents()
                 pcall(function() entry.biped = i.CauseObjectActor end)
                 pcall(function() entry.victimBiped = i.EffectObjectActor end)
                 pcall(function() entry.damage = i.DamageReportingInfo.Type.TagName:ToString() end)
+                if Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown) then
+                    pcall(Pve.capture, Match.pve, entry, LOCAL_PLAYER, Bipeds)
+                end
                 if MatchLog.recording() then
                     pcall(function() entry.causePos = actorPosition(i.CauseObjectActor) end)
                     pcall(function() entry.effectPos = actorPosition(i.EffectObjectActor) end)
@@ -1216,11 +1205,24 @@ end
 --- marker freezes both local and guest tallies in finishMatch.
 function MedalBook.settle(outgoing, final)
     if Match.over then return end
-    local awards = MedalBook.take(now(), final)
-    if Match.host then
-        for _, a in ipairs(awards) do
-            if not Relay.raw(a.name) then
-                outgoing[#outgoing + 1] = { name = a.name, cause = a.cause, effect = a.effect, value = 0 }
+    local t = now()
+    local awards = MedalBook.take(t, final)
+    for _, a in ipairs(awards) do
+        -- Only presentation collapses. Keep all tiers in the report
+        -- and in the relay, even when Overkill settles first.
+        if Match.host and not Relay.raw(a.name) then
+            outgoing[#outgoing + 1] = { name = a.name, cause = a.cause, effect = a.effect, value = 0 }
+        end
+        if type(a.cause) == "number" and a.cause >= 0 then
+            local p = stats(a.cause)
+            p.medals = p.medals or {}
+            p.medals[a.name] = (p.medals[a.name] or 0) + 1
+            -- CU5 speaks the earned tiers in order. On the guest a
+            -- Killing Frenzy queued behind Overkill started 6.6 s after
+            -- the shot. Give that burst time to finish before travel.
+            local rank = tonumber(a.name:match("^multikill_x(%d+)$"))
+            if rank and rank >= 4 and Match.host and not Bots.isBot(a.cause) then
+                Match.announcerUntil = t + 10
             end
         end
     end
@@ -1232,6 +1234,9 @@ local function drain()
     Queue = {}
     local outgoing = {}
     local held = {}
+    local personal = #queued > 0 and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown)
+        and { token = Match.pve.token, kills = {}, candidates = {} }
+    local grace = Match and Match.host and Rows.DEATH_GRACE or Rows.DEATH_GRACE_CLIENT
     -- CU5 can raise Kill before multikill_xN and a spree for the same
     -- victim. Resolve the batch while its bipeds still have seats, before
     -- botIncident retires the first one. Unseated AI stay at -1 (#491).
@@ -1244,7 +1249,10 @@ local function drain()
             if inc.name == "kill_betrayal" and Bots.isBot(inc.effect) then inc.name = "kill" end
         end
     end
-    for _, inc in ipairs(queued) do
+    for i, inc in ipairs(queued) do
+        -- Keep local observation data out of the relay, match log and medals.
+        local observed = inc.pve
+        inc.pve = nil
         -- A client's first bot line waits (3 s at most) for the bots' names.
         local unnamed = Match and not Match.host and not Match.leaving and not Match.botsHeard and inc.relayed
             and (Bots.isBot(inc.cause) or Bots.isBot(inc.effect)) and now() - (inc.at or 0) < 3
@@ -1295,7 +1303,14 @@ local function drain()
             arrive(stats(inc.cause))
             setTeam(stats(inc.cause), bipedTeam(inc.biped))
         end
-        if not skip and not Match.over then MedalBook.add(inc) end
+        if not skip and not Match.over then
+            local taken = MedalBook.add(inc)
+            if personal and not taken and observed and observed.medal and observed.token == personal.token
+                and not inc.relayed and inc.cause == LOCAL_PLAYER and inc.effect == -1 then
+                observed.info = MedalBook.personalInfo(inc.name)
+                if observed.info then personal.candidates[i] = observed end
+            end
+        end
         -- After the end the tallies are final: the round the game resets in
         -- place behind the standings must not score.
         if not skip and not Match.over and not inc.relayed then logSafely("incident", MatchLog.incident, inc) end
@@ -1314,12 +1329,22 @@ local function drain()
             local ok, err = pcall(botIncident, inc)
             if not ok then Log("bots: " .. tostring(err)) end
         end
+        if observed and not observed.medal and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown) then
+            local ok, row, counted = pcall(Pve.observe, Match, observed, inc, LOCAL_PLAYER, grace, queued, i)
+            if ok and counted and personal then personal.kills[i] = observed end
+            if ok and row then feedPush(row) elseif not ok then Log("AI feed: " .. tostring(row)) end
+        end
         ::continue::
     end
     for _, inc in ipairs(held) do Queue[#Queue + 1] = inc end
     if not Match then return end
     local won = botScoreReached()
     MedalBook.settle(outgoing, won)
+    if personal and next(personal.candidates) and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown)
+        and personal.token == Match.pve.token then
+        local ok, awards = pcall(Pve.awards, queued, personal)
+        if ok then MedalBook.announce(awards, personal.token) else Log("AI medals: " .. tostring(awards)) end
+    end
     if won then
         finishMatch("round over")
         outgoing[#outgoing + 1] = { name = "round_over", cause = -1, effect = -1 }
@@ -1338,7 +1363,6 @@ local function drain()
     -- Deaths no kill or suicide line explained: a fall, the guardians.
     local t = now()
     local keep = {}
-    local grace = Match.host and DEATH_GRACE or DEATH_GRACE_CLIENT
     for _, d in ipairs(Match.deaths) do
         local p = stats(d.victim)
         local explained = p.lastLine and p.lastLine >= d.at - grace
@@ -1353,7 +1377,12 @@ local function drain()
                 elseif kind == "Teleporter" then
                     glyph, words = "Telefrag", "was telefragged"
                 end
-                eventLine(d.victim, glyph, FEED.words, words)
+                if d.pve and d.victim == LOCAL_PLAYER and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown)
+                    and d.pve.token == Match.pve.token then
+                    feedPush(Pve.death(Match.pve, d.pve))
+                else
+                    eventLine(d.victim, glyph, FEED.words, words)
+                end
             else
                 keep[#keep + 1] = d
             end
@@ -1488,14 +1517,12 @@ local function animate(t)
             setVisible(Feed.CalloutSub, (c.sub or "") ~= "")
             pcall(function()
                 Feed.CalloutTitle:SetColorAndOpacity({ SpecifiedColor = c.color or WHITE, ColorUseRule = 0 })
-                local tex = Icons.glyph(c.glyph)
-                if tex then
-                    Feed.CalloutIcon:SetBrushFromTexture(tex, false)
-                    Feed.CalloutIcon:SetColorAndOpacity(c.color or WHITE)
-                end
-                Feed.CalloutIconBox:SetVisibility(tex and VISIBLE or COLLAPSED)
+                local shown = Rows.badge(Feed.CalloutIcon, Icons, c, t)
+                Feed.CalloutIconBox:SetVisibility(shown and VISIBLE or COLLAPSED)
             end)
             setVisible(Feed.Callout, true)
+        elseif c.badgeWait then
+            Rows.finishBadge(Feed.CalloutIconBox, Feed.CalloutIcon, Icons, c, t)
         end
         pcall(function()
             Feed.Callout:SetRenderScale({ X = scale, Y = scale })
@@ -2134,6 +2161,7 @@ local function startMatch(running, world)
         mode = modeFor(running.variant),
         players = {},
         feed = Rows.new(),
+        pve = Pve.new(Settings.load("MJOLNIRHud", { pve_feed = "off" }).pve_feed),
         anim = Anim.new(),
         recent = {},
         deaths = {},
@@ -2431,10 +2459,11 @@ local function demoTick()
             elseif s[2] == "medal" or s[2] == "event" then
                 local c = FEED[s[5]]
                 if s[2] == "medal" then
-                    feedPush({ glyph = s[5], glyphColor = FEED[s[6]], lead = lead, leadColor = leadColor,
+                    feedPush({ medal = s[7], glyph = s[5], glyphColor = FEED[s[6]], lead = lead, leadColor = leadColor,
                         leadAvatar = leadAvatar, tail = s[4], tailColor = FEED[s[6]], accent = FEED[s[6]], you = you })
                     if you then
-                        Anim.callout(Match.anim, { title = string.upper(s[4]), glyph = s[5], color = FEED[s[6]] }, t)
+                        Anim.callout(Match.anim, { title = string.upper(s[4]), medal = s[7],
+                            glyph = s[5], color = FEED[s[6]] }, t)
                     end
                 else
                     feedPush({ glyph = s[4], glyphColor = c, lead = lead, leadColor = leadColor, tail = s[6],
@@ -2537,6 +2566,29 @@ pcall(RegisterConsoleCommandHandler, "mjolnir_bots", function(_, args, ar)
     local n = tonumber(args and args[1]) or 0
     ExecuteInGameThread(function() Log("bots: " .. setBots(n)) end)
     pcall(function() ar:Log("MJOLNIR HUD: " .. n .. " bot(s)") end)
+    return true
+end)
+
+-- Preview an incident through the real overlay without submitting a
+-- synthetic incident or changing the match, report, relay or announcer.
+pcall(RegisterConsoleCommandHandler, "mjolnir_medal_demo", function(_, args, ar)
+    local name = string.lower(args and args[1] or "multikill_x4")
+    if not Match or Match.over then
+        pcall(function() ar:Log("MJOLNIR HUD: start a MJOLNIR match to preview medals") end)
+        return true
+    end
+    local info = #name <= 64 and name:match("^[%w_]+$") and (MedalBook.info(name) or MedalBook.personalInfo(name))
+    if not info or info.show == Medals.HIDDEN then
+        pcall(function() ar:Log("MJOLNIR HUD: use a medal incident such as multikill_x4 or hero") end)
+        return true
+    end
+    local match = Match
+    ExecuteInGameThread(function()
+        if Match ~= match or Match.over then return end
+        MedalBook.announce({ { name = name, cause = LOCAL_PLAYER, title = info.title,
+            glyph = info.glyph, colour = info.colour, show = info.show } }, {})
+    end)
+    pcall(function() ar:Log("MJOLNIR HUD: previewing " .. info.title) end)
     return true
 end)
 
@@ -2983,6 +3035,7 @@ Chat.init({
     hidden = function() return HudHidden end,
     bench = Bench.chat,
     setBots = setBots,
+    pve = function(arg) return Pve.command(Match, arg, LOCAL_PLAYER, presencePlayerKnown) end,
     botCount = function() return Bots.count() end,
 })
 logSafely("init", MatchLog.init, {

@@ -328,6 +328,9 @@ pack from 1.16.0, which every map with bots requires.
 
 ## Places to hold
 
+The [encounter validation guide](firefight_encounters.md) includes a two-site
+example and checks that the baked holds match the planned objectives.
+
 A game type with zones (King's hills, Pelican Warfare's capture sites) wants
 bots that go to a zone and stay in it. `blam.bots.objectives` names Megalo
 labels, and every placed object with one of them and a cylinder or sphere

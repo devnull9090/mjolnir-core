@@ -39,6 +39,36 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.74.0",
+      "tag": "mods-v0.74.0",
+      "title": "Medal icons join the kill feed and on-screen titles",
+      "date": "2026-12-20",
+      "summary": "Choose Update all in the launcher to see CU5 medal icons with your multiplayer awards and turn on a personal feed for AI encounters.",
+      "body": "### Added\n\n- **Medal icons in MJOLNIR matches.** Look above the title for the medal you earned. Shared awards such as First Blood also show a small badge in everyone’s feed. Only the player who earned the medal sees the large title.\n- **Personal AI encounters.** Type `/pve grouped` in match chat to combine similar kills into a row like **You → Grunt x3**. Use `/pve all` for one row per kill or `/pve` for your totals. The feed can also show which enemy killed you. Your personal rows and awards stay on your screen and leave the scoreboard alone.\n- **A saved preference.** To use the same setting next match, open **My Mods → MJOLNIRHud → Settings → Personal AI encounters** in the launcher. It starts off. Use `/pve off` to clear your totals and turn it off for the rest of the match.\n\n### Changed\n\n- HUD 0.33.1 loads medal images in the background. A late image can’t replace the next award. Sniper Headshot gets one title even when the game also reports a plain headshot.\n- These changes apply to MJOLNIR matches. Stock Firefight, Campaign and Theater keep their own displays.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Medal icons in MJOLNIR matches. Look above the title for the medal you earned. Shared awards such as First Blood also show a small badge in everyone’s feed. Only the player who earned the medal sees the large title.",
+            "Personal AI encounters. Type /pve grouped in match chat to combine similar kills into a row like You → Grunt x3. Use /pve all for one row per kill or /pve for your totals. The feed can also show which enemy killed you. Your personal rows and awards stay on your screen and leave the scoreboard alone.",
+            "A saved preference. To use the same setting next match, open My Mods → MJOLNIRHud → Settings → Personal AI encounters in the launcher. It starts off. Use /pve off to clear your totals and turn it off for the rest of the match."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "HUD 0.33.1 loads medal images in the background. A late image can’t replace the next award. Sniper Headshot gets one title even when the game also reports a plain headshot.",
+            "These changes apply to MJOLNIR matches. Stock Firefight, Campaign and Theater keep their own displays."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.74.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.74.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.74.0"
+    },
+    {
       "product": "launcher",
       "productName": "MJOLNIR Launcher",
       "version": "0.30.0",

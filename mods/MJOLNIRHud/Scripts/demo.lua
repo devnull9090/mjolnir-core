@@ -12,7 +12,7 @@ local T = "Blam.DamageReporting.Type."
 Demo.STEPS = {
     { 0.0, "kill", "Noble Six", "Kat", T .. "AssaultRifle", 0 },
     { 0.7, "kill", "YOU", "Jorge", T .. "SniperRifle", 1 },
-    { 1.0, "medal", "YOU", "Double Kill", "Medal", "medal" },
+    { 1.0, "medal", "YOU", "Double Kill", "Medal", "medal", "multikill_x2" },
     { 1.0, "bars", 0.72, 18, 0.40, 10 },
     { 1.6, "event", "Emile", "Joined", "joined", "joined the game" },
     { 2.3, "kill", "Carter", "Jun", T .. "Melee", 0 },
@@ -20,11 +20,11 @@ Demo.STEPS = {
     { 3.7, "kill", "Kat", "YOU", T .. "PlasmaGrenade", 4 },
     { 4.4, "event", "Jorge", "Fall", "words", "fell to their death" },
     { 5.1, "kill", "YOU", "Carter", T .. "Shotgun", 0 },
-    { 5.4, "medal", "YOU", "Triple Kill", "Medal", "medal" },
+    { 5.4, "medal", "YOU", "Triple Kill", "Medal", "medal", "multikill_x3" },
     { 5.4, "bars", 0.80, 20, 0.40, 10 },
     { 6.1, "event", "Emile", "Kicked", "kicked", "was kicked" },
     { 6.8, "kill", "Kat", "Emile", T .. "RocketLauncher", 0 },
-    { 7.5, "medal", "Kat", "Killing Spree", "Spree", "spree" },
+    { 7.5, "medal", "Kat", "Killing Spree", "Spree", "spree", "5_in_a_row" },
     -- The respawn countdown, as after a death (display only).
     { 8.2, "respawn", "dead" },
     { 9.2, "respawn", "tick" },
