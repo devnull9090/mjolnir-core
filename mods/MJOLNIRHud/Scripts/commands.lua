@@ -43,8 +43,8 @@ Commands.ROWS = 6 -- build_mjolnir_ui.py CHAT_SUGGEST_ROWS
 local LIST = {
     { name = "help", who = "all", help = "List the commands", here = true },
     { name = "players", who = "all", help = "List the players in the match", here = true },
-    { name = "pve", args = "[grouped|all|off]", who = "all", here = true,
-        help = "Show your AI summary or change the feed for this match" },
+    { name = "pve", args = "[grouped|all|check|save|off]", who = "all", here = true,
+        help = "Show, check or save local AI totals, or change the feed" },
     { name = "bench", who = "all", help = "Time this map with and without its foliage, and send it to the hub", here = true },
     { name = "sounds", who = "all", help = "Turn each of this map's sounds up or down, for you alone", here = true,
         aliases = { "mixer" } },

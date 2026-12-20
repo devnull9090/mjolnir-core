@@ -166,7 +166,7 @@ local FEED = {
     spree = { R = 1.0, G = 0.56, B = 0.24, A = 1 },
     blood = { R = 0.95, G = 0.26, B = 0.24, A = 1 },
 }
-Pve.init(Icons, FEED, YOU)
+Pve.init(Icons, FEED, YOU, MOD_DIR)
 
 --------------------------------------------------------------------------------
 -- Helpers
@@ -1159,7 +1159,7 @@ local function hookIncidents()
                 pcall(function() entry.victimBiped = i.EffectObjectActor end)
                 pcall(function() entry.damage = i.DamageReportingInfo.Type.TagName:ToString() end)
                 if Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown) then
-                    pcall(Pve.capture, Match.pve, entry, LOCAL_PLAYER, Bipeds.unitOf)
+                    pcall(Pve.capture, Match.pve, entry, LOCAL_PLAYER, Bipeds)
                 end
                 if MatchLog.recording() then
                     pcall(function() entry.causePos = actorPosition(i.CauseObjectActor) end)
@@ -1243,7 +1243,7 @@ local function drain()
             if inc.name == "kill_betrayal" and Bots.isBot(inc.effect) then inc.name = "kill" end
         end
     end
-    for _, inc in ipairs(queued) do
+    for i, inc in ipairs(queued) do
         -- Keep local observation data out of the relay, match log and medals.
         local observed = inc.pve
         inc.pve = nil
@@ -1317,7 +1317,7 @@ local function drain()
             if not ok then Log("bots: " .. tostring(err)) end
         end
         if observed and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown) then
-            local ok, row = pcall(Pve.observe, Match, observed, inc, LOCAL_PLAYER, grace)
+            local ok, row = pcall(Pve.observe, Match, observed, inc, LOCAL_PLAYER, grace, queued, i)
             if ok and row then feedPush(row) elseif not ok then Log("AI feed: " .. tostring(row)) end
         end
         ::continue::
