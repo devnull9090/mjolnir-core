@@ -2155,6 +2155,17 @@ do
         return { victim = victim, damage = DT .. "SniperRifle", modifier = modifier or 1 }
     end
 
+    -- Each replay records a separate match. Verify its real ID before
+    -- comparing the rest of the results and the entire relay byte for byte.
+    local function finishReplay(h)
+        local id = h.file("^match_current%.txt$")
+        assert(id and #id == 32 and id:match("^%x+$"), "expected a recorded match")
+        h.incident("round_over", -1, -1)
+        local result, count = h.written():gsub("^(match\t[^\n]*\t)" .. id .. "\n", "%1<match id>\n", 1)
+        eq(count, 1, "results include the current match ID")
+        return result, table.concat(h.remote.sent, "\n")
+    end
+
     -- A personal medal never changes the host's settled medals or fan-out.
     -- In recordings a headshot precedes Kill and the sniper award follows.
     local function medals(mode)
@@ -2196,10 +2207,10 @@ do
         end
         m.poll(3)
         assert(m.feed.Callout.visibility ~= 3, "no duplicate or plain headshot")
-        m.incident("round_over", -1, -1)
-        assert(not m.written():find("multikill_x", 1, true))
-        assert(not m.written():find("sniper_headshot_kill", 1, true))
-        return m.written(), table.concat(m.remote.sent, "\n")
+        local result, relay = finishReplay(m)
+        assert(not result:find("multikill_x", 1, true))
+        assert(not result:find("sniper_headshot_kill", 1, true))
+        return result, relay
     end
     do
         local baseline, messages = medals("off")
@@ -2475,10 +2486,9 @@ do
         if mode == "grouped" then
             assert(chatWidget(game).ChatText6.text:find("1 bot events excluded", 1, true))
         end
-        game.incident("round_over", -1, -1)
-        local result = game.written()
+        local result, relay = finishReplay(game)
         assert(result:find("\nplayer\tBravo\t2\t2\t1\t", 1, true), result)
-        return result, table.concat(game.remote.sent, "\n")
+        return result, relay
     end
     local off, offMessages = replay("off")
     local on, onMessages = replay("grouped")
