@@ -1,6 +1,6 @@
--- Personal observations in MJOLNIR matches. No seats, points, medals or
--- messages to the host. Only local Kill and death incidents can score
--- observations. Adjacent enemy events contribute diagnostics only.
+-- Personal observations in MJOLNIR matches. No seats, points, medal
+-- credit or messages to the host. Only local Kill and death incidents
+-- count. Named awards can be displayed. Enemy hints are diagnostics only.
 -- See docs/firefight_feed.md for the evidence and the limitations.
 local Pve = {}
 
@@ -61,6 +61,17 @@ function Pve.capture(state, inc, seat, bipeds)
         actor = inc.victimBiped
     elseif inc.name == "death" and inc.cause == -1 and inc.effect == seat then
         actor = inc.biped
+    elseif inc.cause == seat and inc.effect == -1 and icons.medalPath(inc.name) then
+        -- A medal may carry the victim as well. Capture its identity while
+        -- valid so it can veto a nearby kill of a different life. A medal
+        -- without a body still needs a separately confirmed Kill (except Hero).
+        local event = { token = state.token, medal = true }
+        actor = inc.victimBiped
+        if actor and actor:IsValid() then
+            event.address, event.datum = actor:GetAddress(), bipeds.objectIndex(actor)
+        end
+        inc.pve = event
+        return
     else
         return
     end
@@ -83,11 +94,14 @@ function Pve.capture(state, inc, seat, bipeds)
     hit.miss = nil
 end
 
+local function sameLife(a, b)
+    if a.datum and b.datum then return a.datum == b.datum end
+    return a.address == b.address
+end
+
 local function repeated(state, hit, at)
     for _, prior in ipairs(state.recent) do
-        local both = prior.datum and hit.datum
-        if at >= prior.at and at - prior.at <= REPEAT_SECONDS
-            and ((both and prior.datum == hit.datum) or (not both and prior.address == hit.address)) then
+        if at >= prior.at and at - prior.at <= REPEAT_SECONDS and sameLife(prior, hit) then
             -- The component can lose its datum between two reports. Keep the
             -- best identity in case a different life arrives at this address.
             prior.datum = prior.datum or hit.datum
@@ -109,6 +123,70 @@ local chains = {
 }
 local boundary = { kill = true, death = true, suicide = true, kill_betrayal = true,
     player_spawn = true, game_over = true, round_over = true }
+
+-- Headshot and melee can precede Kill. Multikills and sprees follow it.
+-- Use the nearest matching life in this drain only. Stop at each intervening
+-- life, even one that lacked a body or turned out to be a seated bot.
+local function earningKill(batch, index, kills, event)
+    local award = batch[index]
+    if not icons.damageType(award.damage) then return end
+    local best
+    for step = -1, 1, 2 do
+        for distance = 1, 10 do
+            local j = index + step * distance
+            local hit = batch[j]
+            if not hit or math.abs(hit.at - award.at) > 0.010001 then break end
+            if boundary[hit.name] then
+                if hit.name == "kill" and hit.cause == award.cause and hit.effect == -1
+                    and hit.damage == award.damage and (hit.modifier or 0) == (award.modifier or 0) then
+                    -- A shared weapon and timestamp cannot distinguish
+                    -- an accepted life from a rejected one. Leave it out.
+                    if not kills[j] then return end
+                    if (not event.address or sameLife(kills[j], event))
+                        and (not best or distance < math.abs(index - best)) then best = j end
+                end
+                break
+            end
+        end
+    end
+    return best
+end
+
+-- Only real named medal incidents make it here. Never infer a medal
+-- from a HUD row, a damage modifier, a kill count or a diagnostic chain.
+local hiddenBy = { headshot_kill = "sniper_headshot_kill", melee_kill = "assassination_kill",
+    sniper_5x = "beamrifle_5x" }
+function Pve.awards(batch, personal)
+    local earned, out = {}, {}
+    for i, inc in ipairs(batch) do
+        local event = personal.candidates[i]
+        if event then
+            local k = inc.name == "hero" and 0 or earningKill(batch, i, personal.kills, event)
+            if k then
+                local group = earned[k] or { awards = {} }
+                earned[k] = group
+                if not group.awards[inc.name] then
+                    local info = event.info
+                    group.awards[inc.name] = { name = inc.name, cause = inc.cause, title = info.title, glyph = info.glyph,
+                        colour = info.colour, show = info.show, class = info.class, rank = info.rank, index = i }
+                    if inc.name:match("^survival_%d+_in_a_row$") then group.survival = true end
+                end
+            end
+        end
+    end
+    for _, group in pairs(earned) do
+        for name, a in pairs(group.awards) do
+            if not group.awards[hiddenBy[name]]
+                and not (group.survival and name:match("^%d+_in_a_row$")) then out[#out + 1] = a end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.class ~= b.class then return a.class < b.class end
+        if a.rank ~= b.rank then return a.rank > b.rank end
+        return a.index < b.index
+    end)
+    return out
+end
 
 -- Diagnostic window only. No timers, cross-batch guesses or second queue.
 -- The hub's incident review applies the same limits to a saved report.
@@ -198,14 +276,14 @@ function Pve.observe(match, hit, inc, seat, grace, batch, index)
         group.count = group.count + 1
         newest.tail = name .. " x" .. group.count
         newest.fresh = true
-        return
+        return nil, true
     end
     local entry = row(hit, false)
     if state.mode == "grouped" then
         entry.pveGroup = { unit = hit.unit, damage = hit.damage, modifier = hit.modifier,
             count = 1, at = inc.at, token = state.token }
     end
-    return entry
+    return entry, true
 end
 
 local function diagnostics(s, host)

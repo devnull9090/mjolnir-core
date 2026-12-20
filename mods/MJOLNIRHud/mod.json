@@ -1,6 +1,6 @@
 {
-  "version": "0.32.0",
-  "summary": "The multiplayer HUD for classic CE maps: an animated kill feed with the game's weapon icons, medals, score bars, the respawn countdown, and a scoreboard on Tab.",
+  "version": "0.33.0",
+  "summary": "The multiplayer HUD for classic CE maps with an animated feed, CU5 medal images, score bars, the respawn countdown and a scoreboard on Tab.",
   "category": "multiplayer",
   "settings": [
     {
@@ -8,7 +8,7 @@
       "type": "select",
       "section": "Kill feed",
       "label": "Personal AI encounters",
-      "description": "Show your AI kills and deaths in MJOLNIR matches. Grouped combines similar kills in a burst. Type /pve for your summary or /pve check to investigate missing rows. Applies next match.",
+      "description": "Show your AI kills, deaths and personal medal callouts in MJOLNIR matches. Grouped combines similar kills in a burst. Type /pve for your summary or /pve check to investigate missing rows. Applies next match.",
       "default": "off",
       "options": [
         { "value": "off", "label": "Off" },
