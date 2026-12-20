@@ -1,0 +1,212 @@
+@layer components {
+  .home-layout {
+    max-width: 1390px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(20px, 3.2vh, 32px);
+    margin-inline: auto;
+    container-type: inline-size;
+  }
+  .game-panel {
+    background: var(--mj-surface);
+    border-radius: 13px;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px var(--mj-border);
+  }
+  .game-art {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    position: relative;
+    gap: clamp(24px, 3.6cqw, 38px);
+    height: clamp(219px, 31cqw, 390px);
+    padding: 0 clamp(28px, 4.4cqw, 64px);
+    background:
+      linear-gradient(90deg, #060d18cf, #07111e63 32%, transparent 58%),
+      linear-gradient(to top, #08101d70, transparent 44%),
+      url("/ringworld.webp") right 45% / cover;
+  }
+  .game-title {
+    text-transform: uppercase;
+    text-align: left;
+    line-height: 1;
+    color: white;
+    text-shadow: 0 2px 22px #010b1799;
+    font-weight: 400;
+    width: fit-content;
+  }
+  .game-title span {
+    display: block;
+    font-family: Michroma, var(--font-sans);
+    font-size: clamp(44px, 6.75cqw, 83px);
+    letter-spacing: .225em;
+    margin-left: -.05em;
+    margin-right: -.225em;
+  }
+  .game-title small {
+    display: block;
+    font-weight: 550;
+    font-size: clamp(12px, 1.75cqw, 22px);
+    line-height: 1.2;
+    margin-top: .84em;
+    letter-spacing: .28em;
+    margin-right: -.28em;
+  }
+  .hero-actions { display: flex; gap: 10px; }
+  .hero-secondary, .art-settings {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    color: white;
+    font-size: 14px;
+    font-weight: 600;
+    background: #0c1523a6;
+    padding: 0 17px;
+    border: 1px solid #cedcf15c;
+    border-radius: 7px;
+    backdrop-filter: blur(10px);
+  }
+  .art-settings {
+    position: absolute;
+    bottom: 16px;
+    right: 16px;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+  }
+  .hero-secondary:hover, .art-settings:hover { background: #182537db; border-color: #d5e0eda8; }
+  .game-status, .game-stats, .mode-info, .game-status > button, .mode-button, .game-stats button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .game-status {
+    justify-content: space-between;
+    background: linear-gradient(110deg, #19212d, #131a25);
+    min-height: 54px;
+    padding: 10px clamp(16px, 2.8cqw, 36px);
+    color: #c3cddb;
+    font-weight: 480;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  :is(.game-status > button, .mode-button, .game-stats button) { min-height: 30px; }
+  :is(.game-status > button, .mode-button, .game-stats button):hover { color: var(--mj-gold); }
+  .game-stats { gap: clamp(15px, 2.8cqw, 36px); }
+  .game-stats svg { color: var(--mj-text-muted); }
+  .mode-info { gap: 12px; }
+  .mode-button { font-weight: 650; color: var(--mj-text); font-size: 13px; }
+  .empty .mode-button { border: 1px solid var(--mj-border); border-radius: 7px; padding: 8px 14px; }
+  .mode-hint { color: var(--mj-text-muted); font-weight: 400; }
+  .section-heading {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+    min-height: 28px;
+  }
+  .section-heading h2 { font-size: 18px; font-weight: 680; letter-spacing: -.025em; }
+  .text-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--mj-gold);
+    font-weight: 550;
+    font-size: 12.5px;
+  }
+  .text-link:hover { color: #ffdb88; }
+  .spotlight-pages { display: flex; gap: 5px; }
+  .spotlight-pages button {
+    width: 28px;
+    height: 28px;
+    background: var(--mj-surface);
+    border: 1px solid var(--mj-border);
+  }
+  .release-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(12px, 1.75cqw, 22px);
+  }
+  .release-card {
+    text-align: left;
+    overflow: hidden;
+    background: var(--mj-surface);
+    border: 1px solid var(--mj-border);
+    border-radius: 10px;
+    transition: background .2s, border-color .2s;
+  }
+  .release-photo {
+    position: relative;
+    height: clamp(100px, 14.5cqw, 185px);
+    display: grid;
+    place-items: center;
+    background: radial-gradient(ellipse at top, #293951, var(--mj-surface-raised));
+    overflow: hidden;
+    color: var(--mj-text-muted);
+  }
+  .release-photo img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform .3s;
+  }
+  .release-card:hover { border-color: #f6bc517a; background: var(--mj-surface-raised); }
+  .release-card:hover img { transform: scale(1.045); }
+  .release-type, .installed-check {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    background: #070c14d9;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 3px 7px;
+    border-radius: 4px;
+    text-transform: capitalize;
+  }
+  .installed-check {
+    left: auto;
+    right: 10px;
+    padding: 4px;
+    color: var(--mj-green);
+    border-radius: 50%;
+  }
+  .release-name {
+    display: block;
+    margin: 11px 14px 3px;
+    font-size: 14px;
+    letter-spacing: -.01em;
+    font-weight: 650;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .release-byline {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--mj-text-muted);
+    margin: 0 14px 13px;
+  }
+  @container (width < 710px) {
+    .mode-info { flex-direction: column; align-items: flex-start; gap: 0; }
+    .mode-info .mode-button { min-height: 20px; }
+    .mode-hint { padding-left: 26px; font-size: 11px; }
+    .game-status { font-size: 11.5px; }
+    .game-art { background-position: 75% center; }
+    .hero-actions .launch-button { font-size: 14px; min-height: 41px; padding: 8px 16px; }
+    .hero-secondary { padding-inline: 12px; font-size: 13px; }
+  }
+  @container (width >= 990px) {
+    .game-status { font-size: 13px; min-height: 60px; }
+    .mode-button, .release-name { font-size: 15px; }
+    .hero-actions .launch-button { min-height: 49px; padding-inline: 30px; font-size: 16px; }
+    .hero-secondary { padding-inline: 22px; font-size: 15px; }
+  }
+}

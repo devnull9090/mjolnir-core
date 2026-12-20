@@ -1,25 +1,30 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource/michroma/latin.css";
 @import "../../../hub/src/kit/ui/theme.css";
 
 /* The shared community UI lives outside this project's root, so Tailwind has
    to be pointed at it or its utilities never get generated. */
+@import "./components/shell.css";
+@import "./components/home.css";
+@import "./components/collection.css";
 @source "../../../hub/src/kit";
 
 @theme {
-  --color-mjolnir-gold: #d4a843;
-  --color-mjolnir-gold-dim: #a67c2e;
-  --color-surface-primary: #070a12;
-  --color-surface-secondary: #0e1420;
-  --color-surface-card: #151e2e;
-  --color-surface-hover: #1e2a3f;
-  --color-border-subtle: #243146;
-  --color-text-primary: #e5e7eb;
-  --color-text-secondary: #9ca3af;
-  --color-accent-green: #3fb950;
-  --color-accent-red: #f85149;
+  --color-mjolnir-gold: #f6bc51;
+  --color-mjolnir-gold-dim: #d69a36;
+  --color-surface-primary: #0c1017;
+  --color-surface-secondary: #121822;
+  --color-surface-card: #19212e;
+  --color-surface-hover: #242e3e;
+  --color-border-subtle: #283140;
+  --color-text-primary: #f3f5f8;
+  --color-text-secondary: #a4afbf;
+  --color-accent-green: #52d49b;
+  --color-accent-red: #ff7979;
   --color-accent-blue: #58a6ff;
 
-  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
 /* Point the shared components' token contract at the launcher's palette, so
@@ -43,6 +48,7 @@
 }
 
 html, body {
+  color-scheme: dark;
   margin: 0;
   padding: 0;
   background: var(--color-surface-primary);
@@ -56,6 +62,11 @@ html, body {
 
 /* Keyboard focus ring matching the hub website. */
 @layer base {
+  button:not(:disabled) { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  .lucide { stroke-width: 1.8; flex-shrink: 0; }
+  input, textarea { user-select: text; }
+
   :where(a, button, input, select, textarea, [tabindex]):focus-visible {
     outline: 2px solid var(--color-mjolnir-gold);
     outline-offset: 2px;
@@ -99,28 +110,7 @@ html, body {
 }
 
 .launcher-view {
-  animation: launcher-view-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes launcher-hero-drift {
-  0% { transform: scale(1.04) translate3d(0%, 0%, 0); }
-  50% { transform: scale(1.1) translate3d(-1.2%, -0.6%, 0); }
-  100% { transform: scale(1.04) translate3d(0%, 0%, 0); }
-}
-
-.launcher-hero-drift {
-  animation: launcher-hero-drift 30s ease-in-out infinite;
-  will-change: transform;
-}
-
-@keyframes launcher-live-ring {
-  0% { transform: scale(0.95); opacity: 0.75; }
-  70% { transform: scale(2.4); opacity: 0; }
-  100% { transform: scale(2.4); opacity: 0; }
-}
-
-.launcher-live-ring {
-  animation: launcher-live-ring 2.2s cubic-bezier(0.2, 0.6, 0.4, 1) infinite;
+  animation: launcher-view-in 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .launcher-card {
@@ -130,55 +120,6 @@ html, body {
 .launcher-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 14px 32px -18px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(212, 168, 67, 0.16);
-}
-
-.launcher-sheen {
-  position: relative;
-  overflow: hidden;
-}
-
-.launcher-sheen::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(110deg, transparent 25%, rgba(255, 255, 255, 0.32) 48%, transparent 72%);
-  transform: translateX(-140%) skewX(-18deg);
-  transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
-  pointer-events: none;
-}
-
-.launcher-sheen:hover::after {
-  transform: translateX(180%) skewX(-18deg);
-}
-
-.launcher-hud-corners {
-  position: relative;
-}
-
-.launcher-hud-corners::before,
-.launcher-hud-corners::after {
-  content: "";
-  position: absolute;
-  width: 14px;
-  height: 14px;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.launcher-hud-corners::before {
-  top: 0;
-  left: 0;
-  border-top: 2px solid rgba(212, 168, 67, 0.7);
-  border-left: 2px solid rgba(212, 168, 67, 0.7);
-  border-top-left-radius: 14px;
-}
-
-.launcher-hud-corners::after {
-  bottom: 0;
-  right: 0;
-  border-bottom: 2px solid rgba(212, 168, 67, 0.7);
-  border-right: 2px solid rgba(212, 168, 67, 0.7);
-  border-bottom-right-radius: 14px;
 }
 
 @keyframes launcher-shimmer {
@@ -198,11 +139,12 @@ html, body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
   .launcher-view,
-  .launcher-hero-drift,
-  .launcher-live-ring,
   .launcher-card,
-  .launcher-sheen::after,
   .launcher-skeleton {
     animation: none !important;
     transition: none !important;
