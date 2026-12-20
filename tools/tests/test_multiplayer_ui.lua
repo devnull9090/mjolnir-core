@@ -281,6 +281,8 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             -- The feed's pictures: our glyphs, the game's silhouettes and
             -- icon material, its fonts.
             if ui.noUnitIcons and path:find("/UnitTypes/", 1, true) then return nil end
+            if ui.noMedals and path:find("/Hud/Medals/", 1, true) then return nil end
+            if ui.noGlyphs and path:find("/MJOLNIR/UI/Icons/", 1, true) then return nil end
             if path:find("^/Game/MJOLNIR/UI/Icons/") or path:find("^/Game/UI/Hud/") or path:find("^/Game/Fonts/") then
                 return { IsValid = function() return true end, path = path,
                     Blueprint_GetSizeX = function() return 312 end, Blueprint_GetSizeY = function() return 112 end }
@@ -662,6 +664,12 @@ local function feedRow(h, lead, tail)
     return nil
 end
 local function feedHas(h, lead, tail) return feedRow(h, lead, tail) ~= nil end
+local function medalImage(image, asset)
+    local name = "T_Medals_" .. asset
+    eq(image.brush.path, "/Game/UI/Hud/Medals/Textures/" .. name .. "." .. name)
+    eq(image.tint.R, 1); eq(image.tint.G, 1); eq(image.tint.B, 1); eq(image.tint.A, 1)
+    eq(image.scale.X, 1)
+end
 do
     -- The two mods can be installed independently. The same name must
     -- have the same spelling in both, including a mix of alphabets.
@@ -759,6 +767,9 @@ kills.burst({ { "multikill_x2", 1, 0, 0 }, { "Kill", 1, 0, 0, { damage = DT .. "
 local medalRow, killRow = feedRow(kills, "Bravo", "Double Kill"), feedRow(kills, "Bravo", "Alpha")
 assert(medalRow and killRow, "the medal and the kill")
 eq(f.Callout.visibility, 3); eq(f.CalloutTitle.text, "DOUBLE KILL")
+medalImage(f.CalloutIcon, "Kills_DoubleKill")
+medalImage(f["FeedGlyph" .. medalRow], "Kills_DoubleKill")
+eq(f.CalloutIconBox.visibility, 3); eq(f["FeedGlyph" .. medalRow .. "Box"].visibility, 3)
 kills.poll()
 eq(f["FeedEdge" .. medalRow].translation.Y, 0); eq(f["FeedEdge" .. killRow].translation.Y, -48)
 for _ = 1, 2 do kills.poll() end
@@ -1152,6 +1163,7 @@ for _ = 1, 3 do medalHost.poll() end
 medalHost.burst({ { "headshot_kill", 1, 2, 0 }, { "sniper_headshot_kill", 1, 2, 0 }, { "revenge_kill", 1, 2, 0 },
     { "Kill", 1, 2, 0, { modifier = 1, damage = DT .. "SniperRifle" } } })
 eq(medalHost.feed.Callout.visibility, 3); eq(medalHost.feed.CalloutTitle.text, "SNIPER HEADSHOT")
+medalImage(medalHost.feed.CalloutIcon, "Style_SniperKill")
 eq(feedRow(medalHost, "Bravo", "Sniper Headshot"), nil)
 assert(feedRow(medalHost, "Bravo", "Charlie"), "the kill line")
 local medalWire = medalHost.remote.sent[#medalHost.remote.sent]
@@ -1162,6 +1174,27 @@ assert(not medalWire:find("[|;]headshot_kill,"), "the hidden headshot stays home
 local medalJoiner = runHUD("slayer", true)
 hear(medalJoiner, "MJOLNIR|feed|kill,2,0,0,0,;multikill_x2,2,0,0,0,")
 assert(feedRow(medalJoiner, "Charlie", "Double Kill"), "the relayed Double Kill")
+medalImage(medalJoiner.feed["FeedGlyph" .. feedRow(medalJoiner, "Charlie", "Double Kill")], "Kills_DoubleKill")
+assert(medalJoiner.feed.Callout.visibility ~= 3, "another player's medal stays in the feed")
+
+-- Missing stock art keeps the old tinted symbol. A missing symbol as
+-- well closes both image slots without losing text or the award.
+for _, noGlyphs in ipairs({ false, true }) do
+    local h = runHUD("slayer", nil, nil, nil, nil, { noMedals = true, noGlyphs = noGlyphs })
+    h.incident("multikill_x2", 1, 0, 0)
+    local slot = "FeedGlyph" .. assert(feedRow(h, "Bravo", "Double Kill"))
+    eq(h.feed.CalloutTitle.text, "DOUBLE KILL")
+    eq(h.feed.CalloutIconBox.visibility, noGlyphs and 1 or 3)
+    eq(h.feed[slot .. "Box"].visibility, noGlyphs and 1 or 3)
+    if not noGlyphs then
+        for _, image in ipairs({ h.feed[slot], h.feed.CalloutIcon }) do
+            assert(image.brush.path:find("T_MJHud_Medal", 1, true))
+            eq(image.tint.G, h.feed.CalloutTitle.tint.SpecifiedColor.G)
+        end
+    end
+    h.incident("round_over", -1, -1, 0)
+    assert(h.written():find("multikill_x2=1", 1, true))
+end
 
 -- One rocket earns several tiers. The DLL returns the best one first.
 -- Keep the other player's line and the spree, and credit every earned tier.
@@ -1194,15 +1227,22 @@ do
     split.burst({ { "multikill_x2", 1, 0, 0 }, { "multikill_x3", 1, 2, 0 }, { "5_in_a_row", 1, 0, 0 } })
     eq(split.feed.CalloutTitle.text, "TRIPLE KILL")
     local row = assert(feedRow(split, "Bravo", "Triple Kill"))
+    medalImage(split.feed.CalloutIcon, "Kills_TripleKill")
+    medalImage(split.feed["FeedGlyph" .. row], "Kills_TripleKill")
     split.raise("multikill_x4", 1, 0, 0)
     split.poll(0.10)
     eq(feedRow(split, "Bravo", "Overkill"), row, "upgrade the existing medal line")
     assert(not feedRow(split, "Bravo", "Triple Kill"))
     eq(split.feed.CalloutTitle.text, "OVERKILL")
+    split.raise("multikill_x2", 1, 2, 0)
+    split.poll(0.1)
+    medalImage(split.feed.CalloutIcon, "Kills_Overkill")
+    medalImage(split.feed["FeedGlyph" .. row], "Kills_Overkill")
     split.poll(1.6)
     eq(split.feed.CalloutTitle.text, "KILLING SPREE")
+    medalImage(split.feed.CalloutIcon, "Spree_KillingSpree")
     split.incident("round_over", -1, -1, 0)
-    for rank = 2, 4 do assert(split.written():find("multikill_x" .. rank .. "=1")) end
+    for rank = 2, 4 do assert(split.written():find("multikill_x" .. rank .. (rank == 2 and "=2" or "=1"))) end
 end
 
 -- The last rocket landed just before the poll. No 50 ms wait remains
@@ -1367,6 +1407,103 @@ eq(Icons.forKill(DT .. "WarthogDriver", 3).glyph, "Splatter"); eq(Icons.forKill(
 eq(Icons.forKill(DT .. "MagnumPistol", 2).glyph, "Assassination")
 eq(Icons.forKill(DT .. "Invalid", nil).glyph, "Skull")
 print("Multiplayer UI: the feed's model and icon choices")
+
+-- Check the installed texture paths against both independent inventories.
+-- The columns up to the texture contain only identifiers and flag names.
+do
+    local textures, keys, ff = {}, {}, {}
+    local catalogue = FakeMedals.catalogue()
+    for line in io.lines("hub/public/firefight/cu5/hud-lookup.csv") do
+        local key, asset = line:match("^medal,([%w_]+),[^,]*,([%w_]+)")
+        if key then textures[key] = asset end
+    end
+    for line in io.lines("docs/re/medals.md") do
+        local name, key = line:match("| `([%w_]+)` | `([%w_]+)`")
+        if catalogue[name] then keys[name] = key end
+    end
+    for line in io.lines("hub/public/firefight/cu5/incidents.csv") do
+        local name, key, asset = line:match("^[^,]+,%d+,([%w_]+),%d+,[^,]*,[^,]*,[^,]*,([%w_]+),([%w_]+),")
+        if name then
+            eq(keys[name] or key, key, name)
+            eq(textures[key], asset, name)
+            keys[name], ff[name] = key, true
+        end
+    end
+    for name in pairs(catalogue) do assert(keys[name], "missing medal key: " .. name) end
+    local m = runHUD("slayer")
+    local icons, fallbacks, firefight, paths = 0, 0, 0, {}
+    for name, key in pairs(keys) do
+        local path, asset = Icons.medalPath(name), textures[key]
+        m.hooks.mjolnir_medal_demo(nil, { name })
+        m.poll(0.1)
+        eq(m.feed.Callout.visibility, 3, name)
+        if catalogue[name] then eq(m.feed.CalloutTitle.text, string.upper(catalogue[name].title)) end
+        if not asset or asset == "T_Medals_Undefined" then
+            assert(name == "vip_kill" or name == "inf_last_man" or name == "infection_survive")
+            eq(path, nil, name)
+            assert(m.feed.CalloutIcon.brush.path:find("T_MJHud_" .. catalogue[name].glyph, 1, true))
+            fallbacks = fallbacks + 1
+        else
+            eq(path, "/Game/UI/Hud/Medals/Textures/" .. asset, name)
+            medalImage(m.feed.CalloutIcon, asset:sub(10))
+            if ff[name] then firefight = firefight + 1 end
+            if not paths[path] then paths[path] = true end
+            icons = icons + 1
+        end
+        m.poll(2.6)
+    end
+    local unique = 0
+    for _ in pairs(paths) do unique = unique + 1 end
+    eq(icons, 109); eq(unique, 100); eq(fallbacks, 3); eq(firefight, 77)
+    eq(Icons.medalPath("/Game/Unrelated"), nil)
+    m.hooks.mjolnir_medal_demo(nil, { "/Game/Unrelated" })
+    m.poll(0.1)
+    assert(m.feed.Callout.visibility ~= 3)
+    m.hooks.mjolnir_medal_demo()
+    m.poll(0.1)
+    medalImage(m.feed.CalloutIcon, "Kills_Overkill")
+    assert(feedHas(m, "You", "Overkill"))
+    m.incident("round_over", -1, -1)
+    assert(not m.written():find("multikill_x", 1, true), "preview does not count")
+    for _, msg in ipairs(m.remote.sent) do assert(not msg:find("multikill_x", 1, true)) end
+    print("Multiplayer UI: 112 medal previews including all 77 Firefight mappings and three fallbacks")
+end
+
+-- A reclaimed object must be loaded again. When the stock brush fails,
+-- reuse the original tint and symbol, then clear the tint on the next medal.
+do
+    local m = runHUD("slayer")
+    m.hooks.mjolnir_feed_demo()
+    m.poll(1.1)
+    local image = m.feed.CalloutIcon
+    medalImage(image, "Kills_DoubleKill")
+    local first = image.brush
+    local small = m.feed["FeedGlyph" .. assert(feedRow(m, "Bravo", "Double Kill"))]
+    eq(first, small.brush, "one cached texture for both sizes")
+    first.IsValid = function() return false end
+    m.poll(15)
+    m.poll(3)
+    m.hooks.mjolnir_medal_demo(nil, { "multikill_x2" })
+    m.poll(0.1)
+    medalImage(image, "Kills_DoubleKill")
+    assert(first ~= image.brush)
+    local setter = image.SetBrushFromTexture
+    image.SetBrushFromTexture = function(self, tex)
+        if tex.path:find("T_Medals_", 1, true) then error("brush unavailable") end
+        setter(self, tex)
+    end
+    m.poll(3)
+    m.hooks.mjolnir_medal_demo(nil, { "5_in_a_row" })
+    m.poll(0.1)
+    eq(m.feed.CalloutTitle.text, "KILLING SPREE")
+    assert(image.brush.path:find("T_MJHud_Spree", 1, true))
+    eq(image.tint.G, m.feed.CalloutTitle.tint.SpecifiedColor.G)
+    m.poll(3)
+    image.SetBrushFromTexture = setter
+    m.hooks.mjolnir_medal_demo(nil, { "hero" })
+    m.poll(0.1)
+    medalImage(image, "Style_Hero")
+end
 
 -- A fireteam client shows the same standings and writes its own results,
 -- but only the host travels.
@@ -1969,6 +2106,141 @@ do
     local function shot(victim, modifier)
         return { victim = victim, damage = DT .. "SniperRifle", modifier = modifier or 1 }
     end
+
+    -- A personal medal never changes the host's settled medals or fan-out.
+    -- In recordings a headshot precedes Kill and the sniper award follows.
+    local function medals(mode)
+        local m = runHUD("slayer", false, nil, nil, nil, { pve = mode })
+        for _ = 1, 4 do m.poll() end
+        m.burst({
+            { "headshot_kill", 1, -1, 0, shot() },
+            { "headshot_comm", 1, -1, 0, shot() },
+            { "Kill", 1, -1, 0, shot(ai("Elite", 400)) },
+            { "multikill_x2", 1, -1, 0, shot() },
+            { "sniper_headshot_kill", 1, -1, 0, shot() },
+            { "sniper_headshot_kill", 1, -1, 0, shot() },
+            { "Kill", 1, -1, 0, shot(ai("Elite", 401)) },
+            { "multikill_x3", 1, -1, 0, shot() },
+            { "survival_10_in_a_row", 1, -1, 0, shot() },
+            { "10_in_a_row", 1, -1, 0, shot() },
+        })
+        assert(not feedHas(m, "You", "Double Kill"))
+        assert(not feedHas(m, "You", "Killing Frenzy"))
+        if mode == "off" then
+            assert(not feedHas(m, "You") and m.feed.Callout.visibility ~= 3)
+        else
+            assert(feedHas(m, "You", mode == "grouped" and "Elite x2" or "Elite"))
+            local row = assert(feedRow(m, "You", "Triple Kill"))
+            eq(m.feed.CalloutTitle.text, "TRIPLE KILL")
+            medalImage(m.feed.CalloutIcon, "Kills_TripleKill")
+            medalImage(m.feed["FeedGlyph" .. row], "Kills_TripleKill")
+            assert(feedHas(m, "You", "Killing Spree"))
+        end
+        m.poll(1.6)
+        if mode ~= "off" then
+            eq(m.feed.CalloutTitle.text, "KILLING SPREE")
+            medalImage(m.feed.CalloutIcon, "Spree_KillingSpree")
+        end
+        m.poll(1.6)
+        if mode ~= "off" then
+            eq(m.feed.CalloutTitle.text, "SNIPER HEADSHOT")
+            medalImage(m.feed.CalloutIcon, "Style_SniperKill")
+        end
+        m.poll(3)
+        assert(m.feed.Callout.visibility ~= 3, "no duplicate or plain headshot")
+        m.incident("round_over", -1, -1)
+        assert(not m.written():find("multikill_x", 1, true))
+        assert(not m.written():find("sniper_headshot_kill", 1, true))
+        return m.written(), table.concat(m.remote.sent, "\n")
+    end
+    do
+        local baseline, messages = medals("off")
+        for _, mode in ipairs({ "all", "grouped" }) do
+            local result, relay = medals(mode)
+            eq(result, baseline, "personal medals leave the results alone")
+            eq(relay, messages, "personal medals stay on this machine")
+        end
+    end
+
+    do
+        local m = runHUD("slayer", false, nil, nil, nil, { pve = "all" })
+        for _ = 1, 4 do m.poll() end
+        m.burst({ { "Kill", 1, -1, 0, shot(ai("Grunt", 405)) },
+            { "multikill_x2", 1, -1, 0, shot() }, { "multikill_x4", 1, 2, 0, shot() } })
+        assert(feedHas(m, "You", "Double Kill") and feedHas(m, "Bravo", "Overkill"))
+        m.raise("Kill", 1, -1, 0, shot(ai("Grunt", 406)))
+        m.raise("multikill_x3", 1, -1, 0, shot())
+        m.poll(0.1)
+        assert(not feedHas(m, "You", "Double Kill"))
+        assert(feedHas(m, "You", "Triple Kill") and feedHas(m, "Bravo", "Overkill"))
+        m.poll(1.5)
+        eq(m.feed.CalloutTitle.text, "TRIPLE KILL")
+        medalImage(m.feed.CalloutIcon, "Kills_TripleKill")
+        m.incident("round_over", -1, -1)
+        assert(m.written():find("medals\tmultikill_x4=1\n", 1, true))
+    end
+
+    do
+        local m = runHUD("slayer", false, nil, nil, nil, { pve = "grouped" })
+        for _ = 1, 4 do m.poll() end
+        local function confirmNone()
+            m.poll(0.1)
+            assert(m.feed.Callout.visibility ~= 3, "unconfirmed award")
+        end
+        m.raise("headshot_kill", 1, -1, 0, shot())
+        m.raise("Kill", 1, -1, 0, shot())
+        m.raise("multikill_x2", 1, -1, 0, shot())
+        confirmNone()
+        local body = ai("Hunter", 410)
+        m.raise("Kill", 1, -1, 0, shot(body))
+        m.raise("multikill_x2", 0, -1, 0, shot()) -- wrong earner
+        m.raise("sniper_headshot_kill", 1, -1, 0, shot(nil, 0)) -- wrong modifier
+        m.raise("multikill_x2", 1, -1, 0, { damage = DT .. "Shotgun", modifier = 1 })
+        m.wait(0.011)
+        m.raise("sniper_headshot_kill", 1, -1, 0, shot()) -- missed the window
+        confirmNone()
+        m.raise("Kill", 1, -1, 0, shot(body)) -- same life
+        m.raise("sniper_headshot_kill", 1, -1, 0, shot())
+        confirmNone()
+        m.raise("Kill", 1, -1, 0, shot(ai("Elite", 411)))
+        m.raise("Kill", 1, -1, 0, shot(ai("Grunt", 412, 800, true)))
+        m.raise("multikill_x3", 1, -1, 0, shot())
+        confirmNone()
+        m.raise("Kill", 1, -1, 0, shot(ai("Elite", 413)))
+        m.raise("player_spawn", 1, -1, 0)
+        m.raise("multikill_x4", 1, -1, 0, shot())
+        confirmNone()
+        m.raise("Kill", 1, -1, 0, shot(ai("Elite", 414)))
+        for _ = 1, 10 do m.raise("hint", 1, -1, 0) end
+        m.raise("multikill_x5", 1, -1, 0, shot())
+        confirmNone()
+        -- One address recycled for two distinct object generations.
+        m.raise("Kill", 1, -1, 0, shot(ai("Elite", 416, 900)))
+        m.raise("headshot_kill", 1, -1, 0, shot(ai("Elite", 416, 901)))
+        confirmNone()
+        -- Two references to the same simulation life.
+        m.burst({ { "melee_kill", 1, -1, 0, shot(ai("Elite", 417, 902), 2) },
+            { "assassination_kill", 1, -1, 0, shot(ai("Elite", 418, 902), 2) },
+            { "Kill", 1, -1, 0, shot(ai("Elite", 419, 902), 2) } })
+        eq(m.feed.CalloutTitle.text, "BEAT DOWN")
+        m.poll(1.6)
+        eq(m.feed.CalloutTitle.text, "BEAT DOWN")
+        m.poll(1.1)
+        assert(m.feed.Callout.visibility ~= 3)
+        m.burst({ { "Kill", 1, -1, 0, shot(ai("Elite", 415)) }, { "sniper_5x", 1, -1, 0, shot() },
+            { "beamrifle_5x", 1, -1, 0, shot() } })
+        assert(not feedHas(m, "You", "Sniper Spree"))
+        eq(m.feed.CalloutTitle.text, "BEAM RIFLE SPREE")
+        medalImage(m.feed.CalloutIcon, "Style_BeamRifle")
+        m.poll(3)
+        m.incident("hero", 0, -1, 0)
+        assert(m.feed.Callout.visibility ~= 3)
+        m.incident("hero", 1, -1, 0)
+        eq(m.feed.CalloutTitle.text, "HERO")
+        medalImage(m.feed.CalloutIcon, "Style_Hero")
+    end
+    print("Multiplayer UI: local AI medals, boundaries, suppression and independent multikills")
+
     local h = runHUD("slayer")
     for _ = 1, 4 do h.poll() end
     local grunt = ai("Grunt", 10, 30)

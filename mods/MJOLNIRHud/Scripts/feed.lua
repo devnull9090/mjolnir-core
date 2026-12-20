@@ -187,14 +187,25 @@ local function text(w, value, c)
     end
 end
 
---- Our glyph on an Image (a plain texture brush), tinted.
-local function glyphOn(image, Icons, name, tint)
-    local tex = Icons.glyph(name)
-    if not tex then return false end
-    call(image, "SetBrushFromTexture", tex, false)
+local function textureOn(image, tex, tint)
+    if not tex or not call(image, "SetBrushFromTexture", tex, false) then return false end
     call(image, "SetColorAndOpacity", tint or WHITE)
     call(image, "SetRenderScale", { X = 1, Y = 1 })
     return true
+end
+
+local function glyphOn(image, Icons, name, tint)
+    return name and textureOn(image, Icons.glyph(name), tint)
+end
+
+-- Shared by the small feed badge and the centre callout. Both reuse
+-- images, so clear the previous glyph's tint on a full-colour medal.
+local UNTINTED = { R = 1, G = 1, B = 1, A = 1 }
+function Feed.badge(image, Icons, entry)
+    if not image then return false end
+    local path = entry.medal and Icons.medalPath(entry.medal)
+    if path and textureOn(image, Icons.load(path), UNTINTED) then return true end
+    return glyphOn(image, Icons, entry.glyph, entry.glyphColor or entry.color)
 end
 
 --- The game's weapon silhouette on an Image, through the game's icon
@@ -232,7 +243,7 @@ function Feed.paint(w, i, e, Icons)
     call(w["FeedAccent" .. i], "SetBrushColor", e.accent or ACCENT)
 
     local glyphBox, glyph = box(w, "FeedGlyph", i)
-    local hasGlyph = e.glyph and glyphOn(glyph, Icons, e.glyph, e.glyphColor)
+    local hasGlyph = Feed.badge(glyph, Icons, e)
     call(glyphBox, "SetVisibility", hasGlyph and SHOWN or COLLAPSED)
 
     avatarOn(w, "FeedLeadAvatar", i, e.lead and e.leadAvatar)
