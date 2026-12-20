@@ -104,6 +104,17 @@ Settings.OPTIONS = {
         help = "With shields off, every player has only their health.",
     },
     {
+        -- Sprint is an equipment tag the globals tag gives every player
+        -- (a player representation's intrinsic equipment), not a variant
+        -- field: `sprint=0` rides the settings line and MJOLNIRLobby's DLL
+        -- takes that reference out for the match on every machine. (The
+        -- variant's "ability usage" trait stops sprint too, and with it a
+        -- carried overshield or active camouflage.)
+        id = "sprint", page = 2, label = "SPRINT",
+        choices = choices({ 1, 0 }, onOff), default = 1,
+        help = "With sprint off, nobody can sprint: every player has Halo 1's one running speed.",
+    },
+    {
         id = "invisible", page = 2, label = "INVISIBLE PLAYERS",
         choices = choices({ 0, 1 }, yesNo), default = 0,
         help = "Every player is permanently camouflaged.",
@@ -308,6 +319,9 @@ function Settings.variantLine()
     f.suicide_seconds = Settings.value(Settings.option("suicide_penalty"))
     -- Reach's shield multiplier: 1 is none, 0 leaves the biped's own.
     f["trait.shields"] = Settings.value(Settings.option("shields")) == 1 and 0 or 1
+    -- Written only when off, as `kit` is: a loader from before the key
+    -- refuses a line that carries it, and no key means sprint as shipped.
+    if Settings.value(Settings.option("sprint")) == 0 then f.sprint = 0 end
     -- Reach's active camo: 4 kept a player camouflaged in testing.
     f["trait.camo"] = Settings.value(Settings.option("invisible")) == 1 and 4 or 0
     local map = MAP_DEFAULT
@@ -383,6 +397,7 @@ function Settings.describe(line, mode)
     values.primary_weapon = f["trait.primary_weapon"]
     values.secondary_weapon = f["trait.secondary_weapon"]
     if f["trait.shields"] then values.shields = f["trait.shields"] == 1 and 0 or 1 end
+    values.sprint = f.sprint == 0 and 0 or 1
     if f["trait.camo"] then values.invisible = f["trait.camo"] ~= 0 and 1 or 0 end
     if f.map_flags then
         values.grenades = math.floor(f.map_flags / MAP_GRENADES) % 2
