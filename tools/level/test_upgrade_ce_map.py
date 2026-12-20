@@ -272,7 +272,9 @@ class LocalInstallTest(unittest.TestCase):
         self.cli = self.root / "mjolnir.exe"
         self.work = self.root / "work"
         self.map = {"conversion": str(self.root / "conversion"), "level": "tst.level.json",
-                    "sbsp": "tst.sbsp", "chunk": 969, "landscape": "LTT", "bake_foliage": True}
+                    "sbsp": "tst.sbsp", "chunk": 969, "landscape": "LTT", "bake_foliage": True,
+                    "no_netgame": "local install fixture"}
+        self.write(Path(self.map["conversion"]) / self.map["level"], {})
         self.paths = upgrade.paths("TST", self.map, str(self.work))
         self.patch = patch.multiple(upgrade, PAKS=str(self.paks), UE4SS=str(self.ue4ss),
                                     STAGED=str(self.staged), REPO=str(self.root),
@@ -614,6 +616,10 @@ class ShadowShellTest(unittest.TestCase):
                 config = {"conversion": str(root / "conversion"), "level": "source.json"}
                 if explicit_base:
                     config["base_level"] = str(root / "base_override.json")
+                base = Path(config.get("base_level", root / "conversion/source.json"))
+                base.parent.mkdir(parents=True, exist_ok=True)
+                base.write_text("{}", encoding="utf-8")
+                config["no_netgame"] = "shadow shell fixture"
                 paths = upgrade.paths("TST", config, str(root / "work"))
                 for key in ("conv", "work", "land"):
                     Path(paths[key]).mkdir(parents=True, exist_ok=True)
@@ -847,7 +853,7 @@ class AssembleTest(unittest.TestCase):
                           "mesh": "/Game/MJOLNIR/Maps/TST/SM_TST_Water.SM_TST_Water",
                           "materials": [near, distant, upgrade.HIDDEN]}]}
                 (root / "source.json").write_text(json.dumps(source), encoding="utf-8")
-                paths = {"land": folder, "work": folder, "scene": folder,
+                paths = {"land": folder, "work": folder, "scene": folder, "conv": folder,
                          "level": str(root / "source.json"), "out_level": str(root / "level.json")}
                 config = {"indoor": True, "grime": grime_enabled}
                 expected_grime = [{"material": "grime", "pos": [1, 2, 3]}]

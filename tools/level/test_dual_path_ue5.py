@@ -648,7 +648,8 @@ class TestDualPathUe5Pipeline(unittest.TestCase):
 
         # Verify default classic invocation does not emit trigger_volumes unless opted in.
         gen_src = (REPO / "tools/level/gen_ce_level.py").read_text(encoding="utf-8")
-        self.assertIn("if a.h3_script or a.include_trigger_volumes:", gen_src)
+        self.assertIn('script_spec = getattr(a, "scenario_script", None) or a.h3_script', gen_src)
+        self.assertIn("if script_spec or a.include_trigger_volumes:", gen_src)
 
     def test_batch6_reach_and_gen4_pipeline_wiring(self):
         import gen_ce_level

@@ -39,6 +39,41 @@
   ],
   "releases": [
     {
+      "product": "cli",
+      "productName": "MJOLNIR CLI",
+      "version": "0.16.0",
+      "tag": "cli-v0.16.0",
+      "title": "Halo 1 machines move again in rebuilt maps",
+      "date": "2026-12-20",
+      "summary": "Halo 1 map conversions keep machine movement and sound positions. New tools compare Unreal assets and check AI encounters before a bake.",
+      "body": "### Added\n\n- `mjolnir uediff` compares two builds' Unreal assets, audio banks, script\n  objects and localized text. Use it alongside `mjolnir tagdiff` to see\n  what changed in a game update.\n- `mjolnir level validate --encounters` checks AI starts, objectives and\n  squad limits before a bake. Use `--baked-bots` to compare the plan with\n  the squads the bake produced.\n\n### Changed\n\n- `mjolnir tagdiff` compares the shipped game data by default. Pass\n  `--include-overrides` to include installed mods in the comparison.\n\n### Fixed\n\n- `mjolnir cache stage` keeps the nodes, markers and vertex weights of\n  Halo 1 machines. Earlier versions left moving parts frozen in place.\n- Attached sound loops start at their markers. With the updated\n  [level tools](https://github.com/devnull9090/mjolnir-core/tree/cli-v0.16.0/tools/level),\n  the sound follows the moving part, including both beams on Infinity.\n  Run staging again before rebuilding an older conversion.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "mjolnir uediff compares two builds' Unreal assets, audio banks, script objects and localized text. Use it alongside mjolnir tagdiff to see what changed in a game update.",
+            "mjolnir level validate --encounters checks AI starts, objectives and squad limits before a bake. Use --baked-bots to compare the plan with the squads the bake produced."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "mjolnir tagdiff compares the shipped game data by default. Pass --include-overrides to include installed mods in the comparison."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "mjolnir cache stage keeps the nodes, markers and vertex weights of Halo 1 machines. Earlier versions left moving parts frozen in place.",
+            "Attached sound loops start at their markers. With the updated level tools, the sound follows the moving part, including both beams on Infinity. Run staging again before rebuilding an older conversion."
+          ]
+        }
+      ],
+      "path": "/changelog/cli/0.16.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/cli/0.16.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/cli-v0.16.0"
+    },
+    {
       "product": "mods",
       "productName": "MJOLNIR Code Mods",
       "version": "0.74.0",

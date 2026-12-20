@@ -11,7 +11,7 @@ use crate::h1::collision::{
     collision_meta_json, extract_object_collision_triangles, h1_mod2_node_poses, h1_quat_matrix,
     read_bsp_collision,
 };
-use crate::h1::geometry::{stage_bsp_indexed, stage_mod2};
+use crate::h1::geometry::{stage_bsp_indexed, stage_mod2, stage_model, StagedModel};
 use crate::h1::shader::ShaderTable;
 use crate::h1::script::cstr_lossy;
 use crate::h1::Cache;
@@ -502,6 +502,15 @@ fn h1_marker_local_transforms(map: &CacheFile, mod_datum: u32, marker: &str) -> 
     out
 }
 
+/// Sound, light and effect attachments without a usable marker are placed
+/// once at the object's origin, pointing along its forward axis.
+pub(super) fn attachment_transforms(map: &CacheFile, model: Option<u32>, marker: &str) -> Vec<([f32; 3], [f32; 3])> {
+    model
+        .map(|md| h1_marker_local_transforms(map, md, marker))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| vec![([0.0; 3], [1.0, 0.0, 0.0])])
+}
+
 /// Extract an object's `change_colors` (`obje + 0x164`, stride 44: lower `+8`,
 /// upper `+20`, permutations `+32` stride 28: weight + lower + upper).
 fn h1_object_change_colors(map: &CacheFile, obj_datum: u32) -> Vec<Value> {
@@ -666,10 +675,7 @@ fn h1_object_attachments(
                     String::from_utf8_lossy(&b[..nul]).into_owned()
                 })
                 .unwrap_or_default();
-            let transforms = mod_datum
-                .map(|md| h1_marker_local_transforms(map, md, &marker))
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| vec![([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])]);
+            let transforms = attachment_transforms(map, mod_datum, &marker);
             if r.group == ligh_g {
                 let Some((le, lroot)) = map.tag(r.datum) else { continue };
                 let flags = lroot.u32(0x00);
@@ -1060,7 +1066,7 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
     // The skies go last, after every placed object, as halo2ue lists them:
     // the scenery swap picks a tree's or rock's variant by its entry's index.
     let mut sky_entries: Vec<Value> = Vec::new();
-    let mut staged_models: BTreeMap<u32, Option<String>> = BTreeMap::new();
+    let mut staged_models: BTreeMap<(u32, bool), Option<StagedModel>> = BTreeMap::new();
     let mut staged_collisions: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut staged_attachments: BTreeMap<u32, (Vec<Value>, Vec<Value>, Vec<H1VfxAttach>)> = BTreeMap::new();
     let mut staged_antrs: BTreeMap<u32, Option<Value>> = BTreeMap::new();
@@ -1348,17 +1354,21 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         (obj_names, dev_groups, out)
     };
     for obj in placed_objs {
-        let model_rel = if obj.kind != "sound_scenery" {
+        let model = if obj.kind != "sound_scenery" {
             if let Some(md) = obj.mod_datum {
-                if let Some(existing) = staged_models.get(&md) {
+                // A machine's model keeps its nodes, markers and vertex
+                // weights: the scene tools move each node's part by the
+                // device animation and place sounds at its markers.
+                let skinned = obj.tag_class == "mach";
+                if let Some(existing) = staged_models.get(&(md, skinned)) {
                     existing.clone()
                 } else {
-                    let stem = format!("{}__scen", sanitize(&obj.asset));
-                    let staged = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
-                    if let Some(ref rel) = staged {
-                        model_manifest.push(json!({ "tag_path": obj.asset, "gltf": rel, "skeletal": false }));
+                    let stem = format!("{}__{}", sanitize(&obj.asset), if skinned { "mach" } else { "scen" });
+                    let staged = stage_model(cache, md, &stem, dir, &mut shaders, &mut notes, skinned)?;
+                    if let Some(ref m) = staged {
+                        model_manifest.push(json!({ "tag_path": obj.asset, "gltf": m.path, "skeletal": m.skeletal }));
                     }
-                    staged_models.insert(md, staged.clone());
+                    staged_models.insert((md, skinned), staged.clone());
                     staged
                 }
             } else {
@@ -1420,8 +1430,8 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
             "kind": obj.kind,
             "asset": obj.asset,
             "tag_class": obj.tag_class,
-            "model": model_rel,
-            "skeletal": false,
+            "model": model.as_ref().map(|m| &m.path),
+            "skeletal": model.as_ref().is_some_and(|m| m.skeletal),
             "origin_offset": obj.origin_offset,
             "pos": obj.pos,
             "rot": obj.rot,
@@ -1690,19 +1700,19 @@ pub fn stage(cache: &mut Cache, dir: &Path) -> Result<Summary, Error> {
         };
         e["origin_offset"] = json!(origin_offset);
         let Some(md) = mod_d else { continue };
-        let model_rel = if let Some(existing) = staged_models.get(&md) {
+        let model = if let Some(existing) = staged_models.get(&(md, false)) {
             existing.clone()
         } else {
             let stem = format!("{}__{}", sanitize(&name), e["tag_class"].as_str().unwrap_or("item"));
-            let staged = stage_mod2(cache, md, &stem, dir, &mut shaders, &mut notes)?;
-            if let Some(ref rel) = staged {
-                model_manifest.push(json!({ "tag_path": name, "gltf": rel, "skeletal": false }));
+            let staged = stage_model(cache, md, &stem, dir, &mut shaders, &mut notes, false)?;
+            if let Some(ref m) = staged {
+                model_manifest.push(json!({ "tag_path": name, "gltf": m.path, "skeletal": m.skeletal }));
             }
-            staged_models.insert(md, staged.clone());
+            staged_models.insert((md, false), staged.clone());
             staged
         };
-        if let Some(rel) = model_rel {
-            e["model"] = json!(rel);
+        if let Some(m) = model {
+            e["model"] = json!(m.path);
         }
     }
     if !netgame_equipment.is_empty() {

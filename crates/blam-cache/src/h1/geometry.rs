@@ -9,8 +9,60 @@ use serde_json::json;
 use crate::h1::cache::Struct;
 use crate::h1::shader::ShaderTable;
 use crate::h1::Cache;
-use crate::h2::render::{to_gltf, Gltf, Prim, WU_TO_M};
+use crate::h2::render::{normalize_skin, to_gltf, Gltf, GltfJoint, Prim, WU_TO_M};
 use crate::Error;
+
+/// A `mod2`'s skeleton for a skinned glTF: its nodes (`+0xB8`, stride
+/// `0x9C`: parent `+0x24`, translation `+0x28`, rotation `+0x34`), then each
+/// marker instance (`+0xAC`, stride `0x40`, instances `+0x34` stride `0x20`:
+/// node `+0x02`, translation `+0x04`, rotation `+0x10`) as a child of its
+/// node named `marker_<name>`, or `marker_<name>_<k>` when the marker has
+/// more than one instance. Rotations are stored conjugated
+/// (`h1_quat_matrix`), so they are conjugated back here. Returns the joints
+/// and how many of them are nodes (the rest are markers, which no vertex
+/// hangs on).
+fn mod2_skeleton(root: &Struct<'_>) -> (Vec<GltfJoint>, usize) {
+    let conj = |s: &Struct<'_>, off: usize| [-s.f32(off), -s.f32(off + 4), -s.f32(off + 8), s.f32(off + 12)];
+    let mut joints: Vec<GltfJoint> = root
+        .block(0xB8, 0x9C)
+        .iter()
+        .map(|n| GltfJoint { name: n.cstr(0, 32), parent: n.i16(0x24), t: n.vec3(0x28), r: conj(&n, 0x34) })
+        .collect();
+    let nodes = joints.len();
+    for m in root.block(0xAC, 0x40).iter() {
+        let name = m.cstr(0, 32);
+        let instances = m.block(0x34, 0x20);
+        for (k, inst) in instances.iter().enumerate() {
+            let node = inst.u8(0x02) as usize;
+            if node >= nodes {
+                continue;
+            }
+            let label = if instances.count > 1 { format!("marker_{name}_{k}") } else { format!("marker_{name}") };
+            joints.push(GltfJoint { name: label, parent: node as i16, t: inst.vec3(0x04), r: conj(&inst, 0x10) });
+        }
+    }
+    (joints, nodes)
+}
+
+/// A 68-byte vertex ends in two node indices and two weights. Resolve the
+/// part's local indices before checking the model's node count. The glTF
+/// writer uses byte indices, so an absent (-1) or unrepresentable node
+/// must never wrap to a different joint.
+fn mod2_skin(vertex: &[u8], local: &[u8], count: usize) -> ([u8; 4], [u8; 4]) {
+    let node = |off| {
+        let raw = u8::try_from(read_u16_le(vertex, off)?).ok()?;
+        let joint = if local.is_empty() { raw } else { *local.get(raw as usize)? };
+        ((joint as usize) < count).then_some(joint)
+    };
+    let weight = |off| {
+        let w = read_f32_le(vertex, off).filter(|w| w.is_finite()).unwrap_or(0.0);
+        (w.clamp(0.0, 1.0) * 255.0).round() as u8
+    };
+    match (node(0x38), node(0x3A)) {
+        (Some(a), Some(b)) if a != b => normalize_skin([a, b, 0, 0], [weight(0x3C), weight(0x40), 0, 0], count),
+        (a, b) => ([a.or(b).unwrap_or(0), 0, 0, 0], [255, 0, 0, 0]),
+    }
+}
 
 fn read_f32_le(b: &[u8], off: usize) -> Option<f32> {
     let end = off.checked_add(4)?;
@@ -342,7 +394,7 @@ pub fn stage_bsp_indexed(
     Ok(StagedBsp { lightmap_pages: lm_pages, prim_surfaces })
 }
 
-/// Stage a Halo 1 `mod2` (gbxmodel) tag into `models/<stem>.gltf`.
+/// Stage a static Halo 1 `mod2` (gbxmodel) tag into `models/<stem>.gltf`.
 pub fn stage_mod2(
     cache: &mut Cache,
     mod2_datum: u32,
@@ -351,6 +403,28 @@ pub fn stage_mod2(
     shaders: &mut ShaderTable,
     notes: &mut Vec<String>,
 ) -> Result<Option<String>, Error> {
+    Ok(stage_model(cache, mod2_datum, out_stem, dir, shaders, notes, false)?.map(|m| m.path))
+}
+
+#[derive(Clone)]
+pub(super) struct StagedModel {
+    pub path: String,
+    pub skeletal: bool,
+}
+
+/// `skinned` writes its nodes and markers as glTF nodes and each vertex's
+/// node weights as `JOINTS_0`/`WEIGHTS_0` (a machine's: the scene tools move
+/// the part each node carries by the device animation and place a sound at
+/// its marker); otherwise the model is one static mesh.
+pub(super) fn stage_model(
+    cache: &mut Cache,
+    mod2_datum: u32,
+    out_stem: &str,
+    dir: &Path,
+    shaders: &mut ShaderTable,
+    notes: &mut Vec<String>,
+    skinned: bool,
+) -> Result<Option<StagedModel>, Error> {
     let v_base = cache.map.model_vertices_offset;
     let i_base = cache.map.model_indices_offset;
     if v_base < 0x800 || i_base < 0x800 {
@@ -374,6 +448,7 @@ pub fn stage_mod2(
         .map(|s| s.tagref(0x00).map(|r| r.datum).unwrap_or(0))
         .collect();
 
+    let (skeleton, node_count) = if skinned { mod2_skeleton(&root) } else { (Vec::new(), 0) };
     let geoms = root.block(0xD0, 0x30);
     let mut geom_indices = Vec::new();
     for reg in root.block(0xC4, 0x4C).iter() {
@@ -408,6 +483,9 @@ pub fn stage_mod2(
         idx_off: usize,
         vert_cnt: usize,
         vert_off: usize,
+        /// The part's local node table (`+0x6B` count, `+0x6C` indices),
+        /// when its flags (`+0x00` bit 1) say its vertices index it.
+        local_nodes: Vec<u8>,
     }
     let mut parts = Vec::new();
     for gi in geom_indices {
@@ -424,6 +502,12 @@ pub fn stage_mod2(
             let idx_off = p.u32(0x4C) as usize;
             let vert_cnt = p.u32(0x58) as usize;
             let vert_off = p.u32(0x64) as usize;
+            let local_nodes = if node_count > 0 && p.u32(0x00) & 2 != 0 {
+                let n = (p.u8(0x6B) as usize).min(22);
+                (0..n).map(|k| p.u8(0x6C + k)).collect()
+            } else {
+                Vec::new()
+            };
             if tri_cnt >= 1 && vert_cnt > 0 {
                 parts.push(ModPart {
                     shader_datum,
@@ -432,6 +516,7 @@ pub fn stage_mod2(
                     idx_off,
                     vert_cnt,
                     vert_off,
+                    local_nodes,
                 });
             }
         }
@@ -496,6 +581,11 @@ pub fn stage_mod2(
             prim.uv0.push([u * u_scale, v * v_scale]);
             prim.uv1.push([0.0, 0.0]);
             prim.incident.push([0.0, 0.0, 0.0]);
+            if node_count > 0 {
+                let (j, w) = mod2_skin(&data[vo..vo + 68], &part.local_nodes, node_count);
+                prim.joints.push(j);
+                prim.weights.push(w);
+            }
         }
 
         let v_len = prim.positions.len();
@@ -527,8 +617,12 @@ pub fn stage_mod2(
     if primitives.is_empty() {
         return Ok(None);
     }
-    gltf.write(&dir.join("models"), out_stem, primitives)?;
-    Ok(Some(format!("models/{out_stem}.gltf")))
+    if node_count > 0 {
+        gltf.write_skinned(&dir.join("models"), out_stem, primitives, &skeleton, 1.0, &[])?;
+    } else {
+        gltf.write(&dir.join("models"), out_stem, primitives)?;
+    }
+    Ok(Some(StagedModel { path: format!("models/{out_stem}.gltf"), skeletal: node_count > 0 }))
 }
 
 /// `more`'s vertices and triangles added after `into`'s (the vertex streams
@@ -545,8 +639,89 @@ fn append_prim(into: &mut Prim, more: Prim) {
 }
 
 #[cfg(test)]
-mod append_prim_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn machine_skin_resolves_local_indices_and_rejects_invalid_influences() {
+        let mut vertex = [0; 68];
+        vertex[0x3A..0x3C].copy_from_slice(&1i16.to_le_bytes());
+        vertex[0x3C..0x40].copy_from_slice(&0.25f32.to_le_bytes());
+        vertex[0x40..].copy_from_slice(&0.75f32.to_le_bytes());
+        assert_eq!(mod2_skin(&vertex, &[3, 2], 4), ([3, 2, 0, 0], [64, 191, 0, 0]));
+        assert_eq!(mod2_skin(&vertex, &[], 4), ([0, 1, 0, 0], [64, 191, 0, 0]));
+        assert_eq!(mod2_skin(&vertex, &[3], 4), ([3, 0, 0, 0], [255, 0, 0, 0]));
+        vertex[0x38..0x3A].copy_from_slice(&(-1i16).to_le_bytes());
+        assert_eq!(mod2_skin(&vertex, &[3, 2], 4), ([2, 0, 0, 0], [255, 0, 0, 0]));
+        assert_eq!(mod2_skin(&vertex, &[3, 4], 4), ([0; 4], [255, 0, 0, 0]));
+    }
+
+    #[test]
+    fn machine_markers_and_attached_loops_share_the_node_rest_pose() {
+        // Synthetic CE scenario. Its virtual addresses equal file offsets.
+        let mut b = vec![0u8; 0x2000];
+        let word = |b: &mut [u8], i: usize, v: u32| b[i..i + 4].copy_from_slice(&v.to_le_bytes());
+        let block = |b: &mut [u8], i, count, addr| {
+            word(b, i, count);
+            word(b, i + 4, addr);
+        };
+        b[..4].copy_from_slice(b"daeh");
+        word(&mut b, 4, 609);
+        word(&mut b, 8, 0x2000);
+        block(&mut b, 0x10, 0x800, 0x1800);
+        b[0x7FC..0x800].copy_from_slice(b"toof");
+        word(&mut b, 0x800, 0x828);
+        word(&mut b, 0x804, 1);
+        word(&mut b, 0x80C, 4);
+        b[0x824..0x828].copy_from_slice(b"sgat");
+        for (i, (group, addr)) in [(b"rncs", 0xA00), (b"hcam", 0x1000), (b"2dom", 0x1300), (b"dnsl", 0x1800)]
+            .into_iter().enumerate()
+        {
+            let tag = 0x828 + i * 32;
+            b[tag..tag + 4].copy_from_slice(group);
+            word(&mut b, tag + 12, i as u32 + 1);
+            word(&mut b, tag + 20, addr);
+        }
+        block(&mut b, 0xA00 + 0x294, 1, 0x1900); // machine at z=10
+        word(&mut b, 0x1910, 10f32.to_bits());
+        block(&mut b, 0xA00 + 0x2A0, 1, 0x1940);
+        word(&mut b, 0x194C, 2);
+        word(&mut b, 0x1000 + 0x28 + 12, 3);
+        block(&mut b, 0x1000 + 0x140, 1, 0x1200);
+        b[0x1200..0x1204].copy_from_slice(b"dnsl");
+        word(&mut b, 0x120C, 4);
+        b[0x1210..0x1213].copy_from_slice(b"tip");
+        block(&mut b, 0x1300 + 0xB8, 1, 0x1400); // node at z=4
+        b[0x1400..0x1403].copy_from_slice(b"arm");
+        word(&mut b, 0x1424, 0xFFFF);
+        word(&mut b, 0x1430, 4f32.to_bits());
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        word(&mut b, 0x143C, (-s).to_bits());
+        word(&mut b, 0x1440, s.to_bits());
+        block(&mut b, 0x1300 + 0xAC, 1, 0x1500);
+        b[0x1500..0x1503].copy_from_slice(b"tip");
+        block(&mut b, 0x1534, 2, 0x1540);
+        for (i, z) in [(0x1540, 2f32), (0x1560, 5f32)] {
+            word(&mut b, i + 12, z.to_bits());
+            word(&mut b, i + 28, 1f32.to_bits());
+        }
+        let mut map = crate::h1::CacheFile::from_bytes("machine.map".into(), b).unwrap();
+        let (joints, nodes) = mod2_skeleton(&map.tag(3).unwrap().1);
+        assert_eq!((nodes, joints.len()), (1, 3));
+        assert_eq!(joints[0].name, "arm");
+        assert_eq!(joints[0].r, [0.0, 0.0, s, s]);
+        assert_eq!(joints[1].name, "marker_tip_0");
+        assert_eq!(joints[2].name, "marker_tip_1");
+        assert_eq!((joints[1].parent, joints[2].parent), (0, 0));
+        let emitters = crate::h1::sound::extract_manifest(&map).emitters;
+        assert_eq!(emitters.len(), 2);
+        assert_eq!(emitters[0].pos, [0.0, 0.0, 16.0]);
+        assert_eq!(emitters[1].pos, [0.0, 0.0, 19.0]);
+        map.data[0x1210] = 0; // no marker: one loop at the placement
+        let bare = crate::h1::sound::extract_manifest(&map).emitters;
+        assert_eq!(bare.len(), 1);
+        assert_eq!(bare[0].pos, [0.0, 0.0, 10.0]);
+    }
 
     #[test]
     fn a_second_batch_follows_the_first_with_its_indices_moved() {
