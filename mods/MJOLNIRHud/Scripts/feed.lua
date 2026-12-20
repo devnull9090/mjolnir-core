@@ -201,11 +201,41 @@ end
 -- Shared by the small feed badge and the centre callout. Both reuse
 -- images, so clear the previous glyph's tint on a full-colour medal.
 local UNTINTED = { R = 1, G = 1, B = 1, A = 1 }
-function Feed.badge(image, Icons, entry)
+function Feed.badge(image, Icons, entry, t)
+    entry.badgeWait = nil
     if not image then return false end
     local path = entry.medal and Icons.medalPath(entry.medal)
-    if path and textureOn(image, Icons.load(path), UNTINTED) then return true end
+    if path then
+        local tex = Icons.load(path, true)
+        if tex and textureOn(image, tex, UNTINTED) then return true end
+        if not tex and Icons.stream(image, path) then
+            call(image, "SetColorAndOpacity", UNTINTED)
+            call(image, "SetRenderScale", { X = 1, Y = 1 })
+            if Icons.bound(image, path) then return true end
+            entry.badgeWait = { path = path, next = t + 0.025, deadline = t + 0.6 }
+            return false
+        end
+    end
     return glyphOn(image, Icons, entry.glyph, entry.glyphColor or entry.color)
+end
+
+-- Only the current owner of a slot can reveal a streamed brush. Changing
+-- tiers replaces the pending path. Retiring the entry stops the checks.
+function Feed.finishBadge(slot, image, Icons, entry, t)
+    local pending = entry.badgeWait
+    if t < pending.next then return end
+    local ready = Icons.bound(image, pending.path)
+    if not ready and t < pending.deadline then
+        pending.next = t + 0.05
+        return
+    end
+    entry.badgeWait = nil
+    if not ready then
+        local tex = Icons.load(pending.path, true)
+        ready = textureOn(image, tex, UNTINTED)
+            or glyphOn(image, Icons, entry.glyph, entry.glyphColor or entry.color)
+    end
+    call(slot, "SetVisibility", ready and SHOWN or COLLAPSED)
 end
 
 --- The game's weapon silhouette on an Image, through the game's icon
@@ -238,12 +268,12 @@ local function avatarOn(w, name, i, tex)
 end
 
 --- Writes an entry's content into row `i` of the feed widget `w`.
-function Feed.paint(w, i, e, Icons)
+function Feed.paint(w, i, e, Icons, t)
     call(w["FeedEdge" .. i], "SetBrushColor", e.you and RIM or CLEAR)
     call(w["FeedAccent" .. i], "SetBrushColor", e.accent or ACCENT)
 
     local glyphBox, glyph = box(w, "FeedGlyph", i)
-    local hasGlyph = Feed.badge(glyph, Icons, e)
+    local hasGlyph = Feed.badge(glyph, Icons, e, t)
     call(glyphBox, "SetVisibility", hasGlyph and SHOWN or COLLAPSED)
 
     avatarOn(w, "FeedLeadAvatar", i, e.lead and e.leadAvatar)
@@ -289,9 +319,12 @@ function Feed.draw(state, w, t, Icons)
         local edge = w["FeedEdge" .. e.row]
         if e.fresh then
             e.fresh = false
-            Feed.paint(w, e.row, e, Icons)
+            Feed.paint(w, e.row, e, Icons, t)
             call(edge, "SetVisibility", SHOWN)
             e.drawn = nil
+        elseif e.badgeWait then
+            local slot, image = box(w, "FeedGlyph", e.row)
+            Feed.finishBadge(slot, image, Icons, e, t)
         end
         local x, y, alpha, flash = Feed.pose(e, t)
         local d = e.drawn

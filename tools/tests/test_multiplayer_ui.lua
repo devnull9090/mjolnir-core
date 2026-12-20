@@ -117,6 +117,10 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             SetWidthOverride = function(self, v) self.width = v end,
             SetHeightOverride = function(self, v) self.height = v end,
             SetBrushFromTexture = function(self, tex) self.brush = tex end,
+            SetBrushFromSoftTexture = function(self, path, match)
+                assert(ui.stream and not match)
+                ui.stream[#ui.stream + 1] = { image = self, path = path }
+            end,
             -- The weapon's brush: the game's icon material, made dynamic.
             SetBrushFromMaterial = function(self, m)
                 self.brush = m
@@ -296,6 +300,11 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             end
             if path:find("KismetSystemLibrary") then
                 return { MakeSoftClassPath = function(_, p) return p end,
+                    MakeSoftObjectPath = function(_, p) return p end,
+                    Conv_SoftObjPathToSoftObjRef = function(_, p) return p end,
+                    LoadAsset_Blocking = function(_, p)
+                        if p:find("/Hud/Medals/", 1, true) then ui.blockedMedal = true end
+                    end,
                     Conv_SoftClassPathToSoftClassRef = function(_, p) return p end,
                     LoadClassAsset_Blocking = function(_, p)
                         loads[#loads + 1] = p
@@ -1503,6 +1512,45 @@ do
     m.hooks.mjolnir_medal_demo(nil, { "hero" })
     m.poll(0.1)
     medalImage(image, "Style_Hero")
+end
+
+-- Cold medal requests can finish out of order as the same title and
+-- feed row move from Double to Triple. Never flash a stale badge.
+do
+    local ui = { noMedals = true, stream = {} }
+    local m = runHUD("slayer", nil, nil, nil, nil, ui)
+    m.raise("multikill_x2", 1, 0, 0)
+    m.poll(0.1)
+    local row = "FeedGlyph" .. assert(feedRow(m, "Bravo", "Double Kill"))
+    local f = m.feed
+    eq(#ui.stream, 2)
+    eq(f.CalloutIconBox.visibility, 1); eq(f[row .. "Box"].visibility, 1)
+    m.raise("multikill_x3", 1, 0, 0)
+    m.poll(0.1)
+    eq(f.CalloutTitle.text, "TRIPLE KILL")
+    eq(#ui.stream, 4)
+    local function finish(i, name)
+        local request = ui.stream[i]
+        assert(request.path:find("T_Medals_Kills_" .. name, 1, true))
+        local texture = { path = request.path, IsValid = function() return true end,
+            GetFullName = function() return "Texture2D " .. request.path end }
+        request.image.Brush.ResourceObject, request.image.brush = texture, texture
+    end
+    finish(1, "DoubleKill"); finish(2, "DoubleKill")
+    m.poll(0.1)
+    eq(f.CalloutIconBox.visibility, 1); eq(f[row .. "Box"].visibility, 1)
+    finish(3, "TripleKill"); finish(4, "TripleKill")
+    m.poll(0.1)
+    eq(f.CalloutIconBox.visibility, 3); eq(f[row .. "Box"].visibility, 3)
+    medalImage(f.CalloutIcon, "Kills_TripleKill"); medalImage(f[row], "Kills_TripleKill")
+    m.poll(4)
+    m.hooks.mjolnir_medal_demo(nil, { "hero" })
+    m.poll(0.1)
+    eq(f.CalloutIconBox.visibility, 1)
+    m.poll(0.7)
+    eq(f.CalloutTitle.text, "HERO"); eq(f.CalloutIconBox.visibility, 3)
+    assert(f.CalloutIcon.brush.path:find("T_MJHud_", 1, true))
+    assert(not ui.blockedMedal, "a cold medal must not block the game thread")
 end
 
 -- A fireteam client shows the same standings and writes its own results,
