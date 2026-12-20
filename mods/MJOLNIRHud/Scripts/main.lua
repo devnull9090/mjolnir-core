@@ -341,7 +341,7 @@ local function refreshLocalPlayer()
     local ok, index = pcall(function()
         return playerController().PlayerState.BlamPlayerStateComponent.BlamAbsolutePlayerIndex
     end)
-    presencePlayerKnown = ok and type(index) == "number" and index >= 0
+    presencePlayerKnown = ok and type(index) == "number" and index >= 0 and index < Roster.SEATS and index % 1 == 0
     if presencePlayerKnown then LOCAL_PLAYER = index end
 end
 
@@ -599,6 +599,18 @@ local function stats(index)
     return p
 end
 
+--- A join or a spawn can arrive first. The previous player still owns the
+--- tallies until we learn who took this seat, but must not label its new row.
+local function arrive(p, moved)
+    if p.left or moved then
+        p.leftName = p.leftName or p.name
+        p.arriving, p.stateAddress = true, nil
+        p.name, p.display, p.userId, p.reports = nil, nil, nil, nil
+        boardDirty = true
+    end
+    p.left = false
+end
+
 --- Player names, by absolute index, from the game state's player states
 --- (each BlamPlayerState's BlamPlayerStateComponent carries the index).
 local function refreshNames()
@@ -606,13 +618,34 @@ local function refreshNames()
     local pc = playerController()
     if not pc then return end
     pcall(function()
+        -- A joining PlayerState can briefly claim a seat already in use
+        -- (often index 0). Only unique assignments can settle a name. Keep
+        -- the last confirmed owner on a conflict until the next refresh.
         local players = pc:GetWorld().GameState.PlayerArray
+        local states, addresses, positions = {}, {}, {}
         players:ForEach(function(_, element)
             local ps = element:get()
-            local okI, index = pcall(function() return ps.BlamPlayerStateComponent.BlamAbsolutePlayerIndex end)
-            if okI and type(index) == "number" and index >= 0 then
+            local okI, index, address = pcall(function()
+                return ps.BlamPlayerStateComponent.BlamAbsolutePlayerIndex, ps:GetAddress()
+            end)
+            if okI and type(index) == "number" and index >= 0 and index < Roster.SEATS and index % 1 == 0 then
+                if address and address ~= 0 then positions[address] = index end
+                states[index] = states[index] == nil and ps or false
+                addresses[index] = address
+            end
+        end)
+        for index = 0, Roster.SEATS - 1 do
+            local ps, p = states[index], Match.players[index]
+            -- A state may have reported its previous index for a poll.
+            -- A move invalidates that binding even if its seat is now empty.
+            -- Compare the state itself, since names can be shared.
+            local movedTo = p and positions[p.stateAddress]
+            if movedTo and movedTo ~= index and not p.left then arrive(p, true) end
+            -- A new PlayerState may be present before the rejoin incident.
+            -- Until then keep the leaver's identity for the match record.
+            if ps and not (p and p.left) then
                 local okN, name = pcall(function() return ps:GetPlayerName():ToString() end)
-                local p = stats(index)
+                p = p or stats(index)
                 if okN and name and name ~= "" then
                     -- A seat someone left, now taken: by them again, their
                     -- tallies stand; by another player, the seat starts from
@@ -620,12 +653,13 @@ local function refreshNames()
                     if p.arriving and p.leftName and name ~= p.leftName then
                         Log(string.format("seat %d: %s took %s's seat; its tallies start again", index, name, p.leftName))
                         p.kills, p.rawKills, p.deaths, p.suicides, p.captures = 0, 0, 0, 0, 0
-                        p.objectiveScore = nil
+                        p.objectiveScore, p.medals = nil, nil
                         p.display, p.userId, p.reports, p.team = nil, nil, nil, nil
                         boardDirty = true
                     end
                     if p.arriving then p.arriving, p.leftName = nil, nil end
-                    p.name = name
+                    if p.name ~= name then boardDirty = true end
+                    p.name, p.stateAddress = name, addresses[index]
                 end
                 -- The hub account MJOLNIRLobby resolved for that name, shown
                 -- in its place (docs/player_identity.md). p.name stays the
@@ -643,7 +677,7 @@ local function refreshNames()
                 local own = p.biped and controllerOf(p.biped) == index and p.biped or nil
                 setTeam(p, bipedTeam(own) or (okP and bipedTeam(pawn)) or nil)
             end
-        end)
+        end
     end)
 end
 
@@ -899,7 +933,7 @@ HANDLERS.player_spawn = function(inc)
     -- The spawn names the player's new biped, which knows its team.
     if type(inc.cause) == "number" and inc.cause >= 0 and inc.biped then
         stats(inc.cause).biped = inc.biped
-        stats(inc.cause).left = false
+        arrive(stats(inc.cause))
         setTeam(stats(inc.cause), bipedTeam(inc.biped))
     end
     refreshNames()
@@ -934,11 +968,7 @@ local JOIN_WAIT = 8
 
 HANDLERS.player_joined = function(inc)
     if type(inc.cause) ~= "number" or inc.cause < 0 then return end
-    local seat = stats(inc.cause)
-    -- Whose seat this is now is settled by name once its player state has
-    -- one (refreshNames).
-    if seat.left then seat.arriving = true end
-    seat.left = false
+    arrive(stats(inc.cause))
     refreshNames()
     Match.joins = Match.joins or {}
     Match.joins[#Match.joins + 1] = { index = inc.cause, at = now() }
@@ -1087,7 +1117,6 @@ HANDLERS.player_quit = function(inc)
         announceLeaves()
     end
     stats(inc.cause).left = true
-    stats(inc.cause).leftName = stats(inc.cause).name
     stats(inc.cause).biped = nil
     boardDirty = true
 end
@@ -1096,7 +1125,6 @@ HANDLERS.player_booted_player = function(inc)
     if type(inc.effect) ~= "number" or inc.effect < 0 then return end
     eventLine(inc.effect, "Kicked", FEED.kicked, "was kicked")
     stats(inc.effect).left = true
-    stats(inc.effect).leftName = stats(inc.effect).name
     stats(inc.effect).biped = nil
     boardDirty = true
 end
@@ -1262,7 +1290,7 @@ local function drain()
         if not Match.over and not inc.relayed and inc.name == "player_spawn"
             and type(inc.cause) == "number" and inc.cause >= 0 and inc.biped then
             stats(inc.cause).biped = inc.biped
-            stats(inc.cause).left = false
+            arrive(stats(inc.cause))
             setTeam(stats(inc.cause), bipedTeam(inc.biped))
         end
         if not skip and not Match.over then MedalBook.add(inc) end
