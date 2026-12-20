@@ -39,6 +39,7 @@ local Variant = dofile(MOD_DIR .. "\\Scripts\\variant.lua")
 local BuildLine = dofile(MOD_DIR .. "\\Scripts\\buildline.lua")
 local MatchLog = dofile(MOD_DIR .. "\\Scripts\\matchlog.lua")
 local HubNames = dofile(MOD_DIR .. "\\Scripts\\hubnames.lua")
+local PlayerText = dofile(MOD_DIR .. "\\Scripts\\player_text.lua")
 local Rows = dofile(MOD_DIR .. "\\Scripts\\feed.lua")
 local Anim = dofile(MOD_DIR .. "\\Scripts\\anim.lua")
 local Icons = dofile(MOD_DIR .. "\\Scripts\\hudicons.lua")
@@ -703,6 +704,7 @@ end
 
 --- A name as the feed shows it: at most 22 characters.
 local function short(name)
+    name = PlayerText.display(name)
     if type(name) ~= "string" or #name <= 22 then return name end
     local chars = {}
     for ch in name:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
@@ -1721,7 +1723,7 @@ local function drawBoard()
     if Match.over then
         -- The final standings: who won, over the game type and map.
         setText(Board.BoardLabel, "MULTIPLAYER  /  FINAL STANDINGS")
-        setText(Board.Title, Match.over.winner)
+        setText(Board.Title, string.upper(PlayerText.display(Match.over.winner)))
         setText(Board.Subtitle, mode.title .. "   /   " .. string.upper(Match.title or Match.code))
         setText(Board.BoardHint, "RETURNING TO THE LOBBY")
     else
@@ -1750,7 +1752,7 @@ local function drawBoard()
             local name = p and (p.display or p.name or ("Player " .. tostring(p.index + 1))) or
                 ((team == "Unassigned" and "AWAITING ASSIGNMENT" or string.upper(team) .. " TEAM") ..
                     "  /  " .. tostring(entry.count) .. (entry.count == 1 and " PLAYER" or " PLAYERS"))
-            setText(Board["Name" .. i], name)
+            setText(Board["Name" .. i], PlayerText.display(name))
             -- The hub avatar; a board from an older UI container has none.
             local okA, image = pcall(function() return Board["Avatar" .. i] end)
             if okA and image and image:IsValid() then
@@ -2026,21 +2028,16 @@ local Tags = {}
 
 local function trackTag(tag)
     local ok, address = pcall(function() return tag:GetAddress() end)
-    if ok and address then Tags[address] = tag end
-end
-
-local function teamOfName(name)
-    for _, p in pairs(Match.players) do
-        if p.name == name or (p.display and p.display == name) then return p.team end
+    if ok and address then
+        local entry = { widget = tag }
+        Tags[address] = entry
+        return entry
     end
-    return nil
 end
 
---- A shown tag names the hub account in place of the in-game name.
-local function hubTag(tag, name)
-    local hub = HubNames.of(name)
-    if hub and hub.name ~= name then
-        pcall(function() tag.PlayerNameValue:SetText(FText(hub.name)) end)
+local function tagPlayer(name)
+    for _, p in pairs(Match.players) do
+        if p.name == name then return p end
     end
 end
 
@@ -2055,14 +2052,24 @@ local function hudShown(pc)
     return not ok or shown ~= false
 end
 
-local function applyTag(tag)
+local function applyTag(entry)
     if not Match then return end
+    local tag = entry.widget
     local show = false
     if Match.mode.teams and not HudHidden then
-        local okN, name = pcall(function() return tag.PlayerNameValue:GetText():ToString() end)
+        local okN, current = pcall(function() return tag.PlayerNameValue:GetText():ToString() end)
+        -- Remember whose tag we rewrote. Two different players can have
+        -- the same plain lettering, even on opposite teams.
+        if okN and current ~= entry.label then entry.name, entry.label = current, nil end
+        local player = okN and entry.name and tagPlayer(entry.name)
         local mine = Match.players[LOCAL_PLAYER] and Match.players[LOCAL_PLAYER].team
-        show = okN and mine ~= nil and teamOfName(name) == mine
-        if show then hubTag(tag, name) end
+        show = player and mine ~= nil and player.team == mine
+        if show then
+            local label = PlayerText.display(player.display or player.name)
+            if current ~= label and pcall(function() tag.PlayerNameValue:SetText(FText(label)) end) then
+                entry.label = label
+            end
+        end
     end
     pcall(function() tag:SetVisibility(show and NAVPOINT_SHOWN or COLLAPSED) end)
 end
@@ -2079,9 +2086,9 @@ local function armTagWatch()
     nextTagWatchTry = now() + 1
     tagWatch = pcall(function()
         NotifyOnNewObject(NAVPOINT_CLASS, function(tag)
-            trackTag(tag)
+            local entry = trackTag(tag)
             ExecuteInGameThreadWithDelay(50, function()
-                if tag:IsValid() then applyTag(tag) end
+                if entry and tag:IsValid() then applyTag(entry) end
             end)
         end)
     end)
@@ -2090,11 +2097,11 @@ local function armTagWatch()
     end
 end
 
-local function sweepTags()
-    if now() < nextTagSweep then return end
+local function sweepTags(force)
+    if not force and now() < nextTagSweep then return end
     nextTagSweep = now() + 1
-    for address, tag in pairs(Tags) do
-        if tag:IsValid() then applyTag(tag) else Tags[address] = nil end
+    for address, entry in pairs(Tags) do
+        if entry.widget:IsValid() then applyTag(entry) else Tags[address] = nil end
     end
 end
 
@@ -2221,6 +2228,15 @@ local BOARD_FONT_ROLES = {
 }
 
 local function applyBoardFonts(w)
+    -- Existing UI packs need local clipping for Slate to ellipsize
+    -- against the name column instead of the entire board.
+    pcall(function()
+        w.Title:SetClipping(1)
+        w.Title:SetTextOverflowPolicy(3) -- MiddleEllipsis keeps " WINS".
+    end)
+    for i = 0, SCORE_ROWS - 1 do
+        pcall(function() w["Name" .. i]:SetClipping(1) end)
+    end
     local fonts = {}
     for _, role in ipairs(BOARD_FONT_ROLES) do
         local name, family, face, spacing, count = role[1], role[2], role[3], role[4], role[5]
@@ -2687,9 +2703,7 @@ local function tick()
         HudHidden = hidden
         if Feed and Feed:IsValid() then setVisible(Feed, not hidden) end
         if Board and Board:IsValid() then setVisible(Board, boardShown and not hidden) end
-        for address, tag in pairs(Tags) do
-            if tag:IsValid() then applyTag(tag) else Tags[address] = nil end
-        end
+        sweepTags(true)
     end
     Steps.mark("board state")
     if boardDirty then
@@ -2910,6 +2924,7 @@ end
 -- Match chat (Scripts/chat.lua): what it needs of the match, read as used.
 Chat.init({
     dir = MOD_DIR,
+    playerText = PlayerText,
     log = Log,
     now = now,
     pc = playerController,
@@ -2972,6 +2987,7 @@ Chat.init({
 })
 logSafely("init", MatchLog.init, {
     modDir = MOD_DIR,
+    nameForHub = PlayerText.forHub,
     log = Log,
     version = (readFile(MOD_DIR .. "\\mod.json") or ""):match('"version"%s*:%s*"([^"]+)"'),
 })
@@ -2981,6 +2997,7 @@ do
     local pump = package.loadlib(nativeDir .. "\\mjolnir_lobby.dll", "mjolnir_warfare_map_pump")
     Tactical = TacticalMap.new({
         now=now, log=Log, createWidget=createWidget,
+        displayName=PlayerText.display,
         match=function() return Match end,
         hidden=function() return HudHidden end,
         blocked=Chat.inputActive,

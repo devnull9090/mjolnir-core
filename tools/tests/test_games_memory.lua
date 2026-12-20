@@ -87,6 +87,27 @@ eq(status, 200, "status from the mailbox")
 eq(data and data.ok, true, "body from the mailbox")
 eq(filesTouched("hub_"), 0, "no hub request or reply file")
 
+-- Escaped UTF-16 pairs in a hub display name must yield the same UTF-8
+-- as a literal name, including adjacent pairs and the following BMP text.
+local Identity = assert(loadfile("mods/MJOLNIRLobby/Scripts/identity.lua", "t", env))()
+local text = dofile("mods/MJOLNIRLobby/Scripts/player_text.lua")
+local platform = string.rep("猫", 22)
+Identity.init({
+    Games = Games, Net = { on = function() end }, log = function() end, modDir = "mods\\MJOLNIRLobby",
+    nameForHub = text.forHub, localName = function() return platform end, presentNames = function() return { platform } end,
+})
+Identity.tick(true)
+local ticketId, request = sent[2]:match("^(%S+) POST /identity/tickets\n(.*)$")
+eq(Json.decode(request).platform_name, platform, "complete platform name over 64 bytes")
+mailbox["hub_reply_" .. ticketId .. ".txt"] = '201\n' .. [[{"player":{"id":"0000-c","name":"\uD835\uDC68\ud835\udc82\u30C4"}}]]
+advance(0.3)
+eq(Identity.me().name, "𝑨𝒂ツ", "escaped hub name")
+eq(Json.decode([["𝑨𝒂ツ"]]), Identity.me().name, "literal hub name")
+eq(text.display(Identity.me().name), "Aaツ", "the UI can draw the escaped name")
+for _, invalid in ipairs({ [["\uD800"]], [["\uDC00"]], [["\uDBFF\u0041"]], [["\uD835\uD835"]] }) do
+    eq(pcall(Json.decode, invalid), false, "unpaired surrogate in " .. invalid)
+end
+
 -- The lobby connection, returned.
 eq(Games.connectionText(), "ok conn-1\nlock 0\nmax 8\n", "connection text returned")
 eq(filesTouched("lobby_connection"), 0, "no lobby_connection.txt")

@@ -538,6 +538,8 @@ def columns(bp, parent, suffix, size, header, avatar=0, extra=()):
                    (0.55, 0.85, 1.0, 1.0) if header else (1.0, 1.0, 1.0, 1.0))
         cell.set_editor_property("justification", justify)
         cell.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
+        if key == "Name":
+            cell.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
         cell.get_editor_property("slot").set_size(unreal.SlateChildSize(fill, unreal.SlateSizeRule.FILL))
 
 
@@ -553,7 +555,10 @@ def build_scoreboard():
     kicker = widget(bp, unreal.TextBlock, "BoardLabel", "Stack")
     text_style(kicker, "MULTIPLAYER  /  MATCH STANDINGS", 18, ACCENT)
     gap(kicker, top=4, bottom=12)
-    text_style(widget(bp, unreal.TextBlock, "Title", "Stack"), "SLAYER", 44, WHITE)
+    title = widget(bp, unreal.TextBlock, "Title", "Stack")
+    text_style(title, "SLAYER", 44, WHITE)
+    title.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.MIDDLE_ELLIPSIS)
+    title.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
     subtitle = widget(bp, unreal.TextBlock, "Subtitle", "Stack")
     text_style(subtitle, "", 21, GREY)
     gap(subtitle, top=6, bottom=24)
@@ -2413,6 +2418,7 @@ def post_overview(bp):
         name = widget(bp, unreal.TextBlock, f"PodName{k}", words.get_name())
         text_style(name, "", 25, WHITE)
         name.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
+        name.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
         score = widget(bp, unreal.TextBlock, f"PodScore{k}", f"PodStack{k}")
         text_style(score, "", 60 if k == 0 else 50, WHITE, face="Bold")
         gap(score, top=2)
@@ -2452,6 +2458,7 @@ def post_overview(bp):
         who = widget(bp, unreal.TextBlock, f"Best{k}Name", tile.get_name())
         text_style(who, "", 17, GREY)
         who.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
+        who.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
 
 
 def post_timeline(bp):
@@ -2467,6 +2474,8 @@ def post_timeline(bp):
     middle(kicker)
     for s in range(CHART_SERIES):
         key = sized(bp, f"LegendSize{s}", "ChartHead")
+        # Four names plus their gaps must still leave room for the title.
+        key.set_max_desired_width(190)
         key.set_visibility(unreal.SlateVisibility.COLLAPSED)
         key.get_editor_property("slot").set_padding(unreal.Margin(18, 0, 0, 0))
         middle(key)
@@ -2474,6 +2483,9 @@ def post_timeline(bp):
         middle(swatch(bp, f"LegendInk{s}", row.get_name(), 14, 14, SERIES_INK[s]))
         label = widget(bp, unreal.TextBlock, f"Legend{s}", row.get_name())
         text_style(label, "", 17, WHITE)
+        fill(label, 1)
+        label.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.ELLIPSIS)
+        label.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
         label.get_editor_property("slot").set_padding(unreal.Margin(8, 0, 0, 0))
         middle(label)
     plot = sized(bp, "ChartSize", "PageTimeline", width=CHART[0], height=CHART[1])
@@ -2567,7 +2579,9 @@ def build_post_game(icons):
     gap(kicker, bottom=12)
     winner = widget(bp, unreal.TextBlock, "Winner", "ResultsStack")
     text_style(winner, "", 46, WHITE)
-    wrapped(winner)
+    # Keep both the start of the name and "WINS" on the headline.
+    winner.set_editor_property("text_overflow_policy", unreal.TextOverflowPolicy.MIDDLE_ELLIPSIS)
+    winner.set_clipping(unreal.WidgetClipping.CLIP_TO_BOUNDS)
     summary = widget(bp, unreal.TextBlock, "Summary", "ResultsStack")
     text_style(summary, "", 24, GREY)
     wrapped(summary)

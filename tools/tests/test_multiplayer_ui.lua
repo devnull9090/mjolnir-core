@@ -102,6 +102,8 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
     local function block()
         return setmetatable({ IsValid = function() return true end,
             SetText = function(self, v) self.text = v end,
+            SetClipping = function(self, v) self.clipping = v end,
+            SetTextOverflowPolicy = function(self, v) self.overflow = v end,
             SetVisibility = function(self, v) self.visibility = v end,
             SetBrushColor = function(self, v) self.color = v end,
             SetColorAndOpacity = function(self, v) self.tint = v end,
@@ -232,7 +234,10 @@ local function runHUD(variant, client, variantFile, listing, identities, ui)
             if path:match("running.txt$") then return { read = function() return "DCN\t" .. variant .. "\tDanger Canyon" end, close = function() end } end
             return io.open(path, mode)
         end },
-        FindAllOf = function(class) return class == "PlayerController" and { remote } or {} end,
+        FindAllOf = function(class)
+            if class == "WBP_NavpointWidgetPlayer_C" then return ui.tags or {} end
+            return class == "PlayerController" and { remote } or {}
+        end,
         FindFirstOf = function(class)
             if class ~= "GameEngine" then return nil end
             return { IsValid = function() return true end,
@@ -643,6 +648,51 @@ local function feedRow(h, lead, tail)
     return nil
 end
 local function feedHas(h, lead, tail) return feedRow(h, lead, tail) ~= nil end
+do
+    -- The two mods can be installed independently. The same name must
+    -- have the same spelling in both, including a mix of alphabets.
+    local function source(mod)
+        local file = assert(io.open("mods/" .. mod .. "/Scripts/player_text.lua", "r"))
+        local text = file:read("*a")
+        file:close()
+        return text
+    end
+    eq(source("MJOLNIRHud"), source("MJOLNIRLobby"), "player text helpers match")
+    local text = dofile("mods/MJOLNIRHud/Scripts/player_text.lua")
+    local mixed = "Élodie Жан 世界 한글 ツ é 🛡️"
+    eq(text.display(mixed), mixed)
+    eq(text.display("ℂ𝕣𝕖𝕨 𝑨𝓫𝔠 𝛂𝛀 𝟙𝟐𝟯"), "Crew Abc αΩ 123")
+    eq(text.forHub(string.rep("界", 65)), string.rep("界", 64))
+    eq(text.forHub(string.rep("𝘼", 33)), string.rep("𝘼", 32))
+    eq(text.forHub(string.rep("a", 63) .. "𝘼"), string.rep("a", 63))
+
+    local styled = "𝙁𝙞𝙧𝙚𝙏𝙚𝙖𝙢 ツ"
+    local h = runHUD("slayer", false, nil, nil, "Charlie\t0000-c\t" .. styled .. "\t0\n",
+        { names = { "雪", "Bravo", "Charlie" } })
+    h.incident("Kill", 2, 0, 0)
+    eq(h.board.Name0.text, "FireTeam ツ")
+    eq(h.board.Name0.clipping, 1)
+    assert(feedHas(h, "FireTeam ツ", "雪"))
+    h.incident("round_over", -1, -1, 0)
+    eq(h.board.Title.text, "FIRETEAM ツ WINS")
+    eq(h.board.Title.overflow, 3)
+    assert(h.written():find("0000-c\t" .. styled .. "\t", 1, true), "standings retain the raw hub name")
+
+    -- A teammate's rewritten tag must still resolve to the original seat
+    -- when an opponent's platform name looks just like the plain label.
+    local tag = { IsValid = function() return true end, GetAddress = function() return 42 end,
+        SetVisibility = function(self, v) self.visibility = v end,
+        PlayerNameValue = { text = "Charlie", GetText = function(self) return self end,
+            ToString = function(self) return self.text end, SetText = function(self, v) self.text = v end } }
+    local team = runHUD("team_slayer", false, nil, nil, "Charlie\t0000-c\t" .. styled .. "\t0\n",
+        { names = { "FireTeam ツ", "Bravo", "Charlie" }, tags = { tag } })
+    team.teams[0], team.teams[1], team.teams[2] = "Red", "Blue", "Blue"
+    for i = 0, 2 do team.incident("player_spawn", i, -1, 0) end
+    team.poll()
+    eq(tag.PlayerNameValue.text, "FireTeam ツ")
+    team.poll()
+    eq(tag.visibility, 4, "still a teammate on the next tag sweep")
+end
 local joins = runHUD("slayer", false, nil, nil, "Charlie\t0000-c\tCharlie Hub\t0\n")
 joins.incident("player_joined", 2, -1, 0); joins.poll()
 assert(feedHas(joins, "Charlie Hub", "joined the game"), "a known account joins at once")
@@ -1617,6 +1667,18 @@ end
 local function chatWidget(h)
     for _, w in ipairs(h.widgets) do if rawget(w, "ChatLine0") or rawget(w, "ChatInput") then return w end end
     return h.widgets[3]
+end
+do
+    local raw = "𝘼" .. string.rep("猫", 21) .. " ツ"
+    local h = runHUD("slayer", false, nil, "lobby-1", "Charlie\t0000-c\t" .. raw .. "\t0\n")
+    for _ = 1, 4 do h.poll() end
+    say(h, h.remote, "MJOLNIR|say|a|hello")
+    h.poll()
+    eq(chatWidget(h).ChatName9.text, "A" .. string.rep("猫", 21) .. " ツ:")
+    assert(h.remote.sent[#h.remote.sent]:find("|" .. raw .. "|hello", 1, true), "relay preserves styled name")
+    for _ = 1, 6 do h.poll() end
+    local record = h.file("^chat_%x+%.json$")
+    assert(record and record:find('"display":"' .. raw .. '"', 1, true), "chat record keeps the full name")
 end
 -- The host (Bravo) relays a client's all chat to everyone and shows it, and
 -- keeps it under the match's id.

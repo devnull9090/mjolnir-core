@@ -113,6 +113,7 @@ Games.status = function() return "" end
 local modules = {
     ui = UI, net = Net, maplive = MapLive, modes = Modes, games = Games,
     json = dofile("mods/MJOLNIRLobby/Scripts/json.lua"),
+    player_text = dofile("mods/MJOLNIRLobby/Scripts/player_text.lua"),
     settings = setmetatable({ variantLine = function() return "" end }, getmetatable(permissive())),
     class_lifetime = { new = function() return function(_, cls) return cls end end },
     gametype = { new = function() return permissive() end },
