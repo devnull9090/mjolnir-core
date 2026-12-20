@@ -55,7 +55,7 @@ The [task reference](/docs/firefight#ai-tasks) keeps parent indices local to the
 
 On Cesspool, the main follow task has priority 99, capacity 0–4 and 32 area references. The hero follow task has capacity 0–1. A separate carrier task filters for carrier forms. When pursuit tasks exhaust, map callbacks wait and reset them. With ten or more non-swarm actors in the main group the shared wait samples 20–30 seconds on Normal, 10–20 on Heroic and 5–10 on Legendary. Below ten it waits 30 script ticks. The hero callback waits twice. This is a concrete way to change pressure without increasing movement speed or forcing every actor to chase every frame.
 
-Search for `main_follow` on `sur_cesspool`. The Sentinel-specific task has priority 100, and the regular task has 99. Both call `survival_refresh_follow` on exhaustion. Compare `hero_follow` with its one-slot capacity and `survival_hero_refresh_follow`. Some tasks have zero areas because their job is to gate other tasks. A common design for a custom map is one broad pursuit task, a limited high-priority flanking task and an overflow task with a route back to combat.
+Open the [Cesspool `main_follow` tasks](/docs/firefight#ai-tasks?q=sur_cesspool%20main_follow). The Sentinel-specific task has priority 100, and the regular task has 99. Both call `survival_refresh_follow` on exhaustion. Compare [the `hero_follow` group](/docs/firefight#ai-tasks?q=sur_cesspool%20hero_follow) with its one-slot capacity and `survival_hero_refresh_follow`. Some tasks have zero areas because their job is to gate other tasks. A common design for a custom map is one broad pursuit task, a limited high-priority flanking task and an overflow task with a route back to combat.
 
 ### 3. Decide when reinforcements arrive
 
