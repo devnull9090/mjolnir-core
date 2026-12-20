@@ -28,11 +28,12 @@ The main panel reads player score and multiplier from `HudDataAssetMetagameState
 
 ### Medals on MJOLNIR overlays
 
-MJOLNIRHud 0.33.0 draws CU5 art in the existing 26 × 26 feed slot and 64 × 64 centre callout. A settled player award already has the earner and the incident name. The HUD keeps that name with the title through the animation queue. It does not subscribe to a second copy of the same award through `OnMedal`. The [personal feed](firefight_feed.md#see-medals-with-the-text) can also show named awards associated with observed AI kills. Both paths use the same renderer.
+MJOLNIRHud draws CU5 art in the existing 26 × 26 feed slot and 64 × 64 centre callout. A settled player award already has the earner and the incident name. The HUD keeps that name with the title through the animation queue. It does not subscribe to a second copy of the same award through `OnMedal`. The [personal feed](firefight_feed.md#see-medals-with-the-text) can also show named awards associated with observed AI kills. Both paths use the same renderer.
 
 1. Find the incident in [the Firefight table](/docs/firefight#incidents?q=multikill_x2). Match flags can select different responses. Follow the **medal** column to the [HUD key](/docs/firefight#hud-lookup?field=row_key&value=medal_multikill_2).
 2. The [icon catalogue](../mods/MJOLNIRHud/Scripts/hudicons.lua) maps each supported incident to its installed texture name. The game’s `WBP_Medals_Entry.SetData` sets the image brush from a soft texture. The [feed renderer](../mods/MJOLNIRHud/Scripts/feed.lua) uses a plain texture brush with white tint and unit scale. The title keeps its category colour. A reused image must shed any tint left by a previous glyph.
-3. Only a new or changed entry needs the texture. The loader caches hits and misses and checks that an existing object is still valid. On a missing texture the renderer tries the tinted MJOLNIR symbol. If both fail it closes the image slot and keeps the text.
+3. Use **0.33.1 or later** for asynchronous loading. The first live preview on 0.33.0 stalled. The updated HUD reuses valid textures and asks Unreal to stream an unloaded medal with `SetBrushFromSoftTexture`. The label can appear immediately. The image slot stays closed until the brush matches the requested texture, so a late Double Kill cannot appear over a Triple Kill title.
+4. After 600 ms the HUD checks once more for a loaded texture and then tries the tinted MJOLNIR symbol. If neither is available, the label remains on its own. A replaced or expired award stops waiting.
 
 | Coverage in the inspected build | Result |
 |---|---|
@@ -42,6 +43,38 @@ MJOLNIRHud 0.33.0 draws CU5 art in the existing 26 × 26 feed slot and 64 × 64 
 | Combined lookup | 109 incident names resolve to 100 distinct textures. All 77 distinct medals in the Firefight responses are covered. The mod distributes no game textures. |
 
 To preview a medal, expand either its incident response or its HUD row and choose **Copy command**. Run the command in the game console during a MJOLNIR match. For example, `mjolnir_medal_demo multikill_x2` uses the incident name. Passing the engine event `ff_multikill_x2` or the table key `medal_multikill_2` will fail. A successful preview confirms the presentation path. A particular mode still has to raise the incident during play.
+
+### Check for duplicate medals
+
+Two private Chill Out Slayer matches on CU5 build 1174353 tested MJOLNIRHud 0.33.1 at 3840 × 2160. A solo host played against registered bots in the first match and unseated Grunts in the second. Neither match produced a stock medal entry during play.
+
+| Test | MJOLNIR | Stock HUD |
+|---|---|---|
+| Earned Sniper Headshot | One medal over **SNIPER HEADSHOT** and an ordinary kill line. The accompanying headshot and precision events produced no extra title. | Zero medal entries. |
+| Earned Double Kill | One medal over **DOUBLE KILL** and one small matching badge beside the award in the feed, below the two kills. | Zero medal entries. The announcer subtitle was visible. |
+| [Grouped encounter feed](firefight_feed.md#live-grunt-encounter) | The feed grouped two Grunts, displayed a Double Kill and a Killing Spree, then showed the later Triple Kill with its own image. | Zero medal entries. The player score stayed at zero. |
+| Double Kill preview alongside the same stock `PostMedalMessage` | The title and feed showed the same two placements. | The banner received a message while collapsed. No stock medal spawned. |
+| Stock display control, with MJOLNIR previews stopped | No custom title or row. | Enabling the stock medal flag for a single UI message created one entry. Showing its parent exposed the stock badge at the left of the screen. Both settings were restored. |
+
+The stock panel can report itself visible while its parent `FirefightAlwaysVisibleSizeBox` is collapsed. Check `bMedalsVisible`, the parent, `Firefight_Banner` and the number of entries in `Medals_Panel.LayoutEntryBox`. A call to `PostMedalMessage` alone cannot establish that the player saw a medal. A subtitle such as **ANNOUNCER: Double Kill** can accompany the award independently. Leave accessibility settings intact.
+
+All **112 preview commands** passed a live check of the title, the image bound to the widget and the expected placement. Of these, 83 showed a feed badge and a title, 29 showed a title only, and three used the MJOLNIR fallback symbol. The run covered all 77 Firefight mappings. It checked the presentation of each award, without implying that Slayer can award every one.
+
+Let the previous row clear when comparing two commands with the same title. For example, `survival_30_in_a_row` and `15_in_a_row` both display **Running Riot**. Triggering them 2.6 seconds apart left two separate preview rows on screen. Each produced one row when replayed from an empty feed.
+
+### Stock Firefight comparison
+
+With the same MJOLNIRHud installation, a solo **Serverless** Firefight Classic game on Plague Ship used the stock panel. The Firefight banner and the parent of the medal panel were visible. No MJOLNIR kill feed was in the viewport. Three earned medal events produced three calls to `PostMedalMessage`, three calls to `SpawnNewMedal` and three entries.
+
+| Incident | Stock `OnMedal` name | Visible result |
+|---|---|---|
+| `first_blood` | `first_blood` | One **First Strike** medal. MJOLNIR labels the same art **First Blood** in its own matches. |
+| `multikill_x2` | `medal_multikill_2` | One **Double Kill** medal with two stars. |
+| `multikill_x3` | `medal_multikill_3` | One **Triple Kill** medal with three stars beside the Double Kill. |
+
+The two multikill callbacks arrived about 3 ms apart. CU5 showed both tiers on the left. The two `multikill_comm` incidents added no entries. A monitor that counts every incident, banner and medal as a separate award will overcount. Compare the event name, earner and display path. In the First Strike trace the medal callback also preceded the corresponding `kill` callback by about 8 ms. These are local callback timings from one run.
+
+The tests cover a solo MJOLNIR host and a solo stock Firefight host. Repeat them on a guest and in any custom mode that also enables stock scoring before assuming the same visibility rules apply there.
 
 ### Track banners and wave state
 

@@ -112,7 +112,7 @@ function MedalPreview({ command }: { command: string }) {
       <code className="mt-2 block select-all break-all text-sm text-gold">{command}</code>
       {result === "manual" && <p className="mt-2 text-xs" role="status">Select the command and copy it manually.</p>}
       <p className="mt-2 text-xs leading-5 text-text-muted">
-        Use the game console with MJOLNIRHud 0.33.0 or later. The preview is local and leaves scores unchanged.
+        Run this in the game console during a MJOLNIR match. Use HUD 0.33.1 or later for asynchronous image loading. Previews stay local and leave scores unchanged.
       </p>
     </div>
   );

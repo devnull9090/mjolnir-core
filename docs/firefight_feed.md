@@ -2,7 +2,7 @@
 
 See which AI you killed and which AI killed you in a MJOLNIR multiplayer match. A grenade can produce one compact **You → Grunt x3** row while the local summary still counts three victims. Players and named bots keep their usual rows and scoring.
 
-**MJOLNIRHud 0.33.0** adds CU5 medal images and personal award callouts to this opt-in feed. It uses the incident listener in LevelLoader matches. Stock Firefight, Campaign and Theater keep their own HUDs. The simulated HUD tests cover the logic. Live CU5 coverage still needs verification.
+**MJOLNIRHud 0.33.1** streams CU5 medal images alongside personal award callouts in this opt-in feed. It uses the incident listener in LevelLoader matches. Stock Firefight, Campaign and Theater keep their own HUDs. The [live HUD check](firefight_hud.md#check-for-duplicate-medals) covers previews, registered bots and a [Grunt encounter](#live-grunt-encounter).
 
 ## Turn it on for one match
 
@@ -80,6 +80,14 @@ This is a count of **observed encounters**. It cannot tell a friendly Marine fro
 - The observer saves scalar identity data while the actor is valid. It checks the last 64 identities for repeats within 0.5 seconds. When both reports carry the simulation component’s full `BlamObjectIndex`, matching IDs count once even through different actor addresses. A new generation at the same slot counts separately. When either report lacks an ID, the address is the fallback. Rapid address reuse without an ID can undercount.
 - The HUD has 64 incident slots per drain and six visible rows. A burst can push a row out of view. Check `/pve` before inferring a dropped event.
 - An absent icon leaves the text label. The weapon glyphs and headshot marker follow the [existing HUD](multiplayer_hud.md#the-kill-feed). The last-death line describes the final attacker only. [The stock recap](firefight_hud.md#reading-a-death-recap) has a separate contributor list.
+
+## Live Grunt encounter
+
+On CU5 build 1174353 a private Chill Out Slayer host used **Grouped** with 12 Grunts placed as encounter AI. Each kill produced an unseated victim and a `BP_GruntBipedActor_C` body. The scoreboard stayed at 0–0. The stock panel created no medal entries.
+
+The host saw **Headshot**, **Double Kill**, **Killing Spree**, **Triple Kill**, **From the Grave** and **Stuck** with the matching CU5 images. In one burst a grenade produced a **Grunt x2** line, a Double Kill and a Killing Spree. A third kill about 2.5 seconds later produced a Triple Kill. The first award was still in the feed. Only multikill upgrades within 350 ms can replace the earlier line in place.
+
+This test used named medal incidents from the simulation. A grouped kill count alone cannot establish an award. Other body families and guest behaviour still need separate live checks.
 
 ## Verify a change
 

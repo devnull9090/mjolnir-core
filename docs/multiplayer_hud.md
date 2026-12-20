@@ -525,8 +525,9 @@ lua tools/tests/test_oddball_grip.lua
   half.
 - The scoreboard's own fonts (only the feed, callouts, score bars and chat
   use the game's).
-- CU5 medal art has simulated coverage. Verify colour, size and any
-  overlap with the stock scoring HUD on a live host and guest.
+- On the [CU5 Chill Out host](firefight_hud.md#check-for-duplicate-medals),
+  earned Sniper Headshot and Double Kill showed the correct art without
+  an extra stock medal. Repeat on a guest and with stock scoring enabled.
 - Objective medals for killing a carrier (`flagcarrier_kill` and the like)
   need MJOLNIR's variants to raise them (re/medals.md, "Gaps").
 
