@@ -150,9 +150,9 @@ function Chat.encodeRecord(id, code, startedAt, lines)
         out[#out + 1] = "{" .. table.concat({
             '"t_ms":' .. string.format("%d", math.max(0, math.floor(l.t_ms or 0))),
             '"index":' .. string.format("%d", l.index or -1),
-            '"name":' .. jstr((l.name or "?"):sub(1, 64)),
+            '"name":' .. jstr(l.name or "?"),
             '"user_id":' .. jopt(l.userId),
-            '"display":' .. jopt(l.display and l.display:sub(1, 64)),
+            '"display":' .. jopt(l.display),
             '"team":' .. jopt(l.teamName),
             '"channel":' .. jstr(l.channel == "team" and "team" or "all"),
             '"text":' .. jstr(l.text),
@@ -287,9 +287,9 @@ local function draw(t)
             local l = s.l
             if dirty or state.line ~= l then
                 state.line = l
-                setText(W["ChatName" .. i], l.system and "" or (l.name .. ":"))
+                setText(W["ChatName" .. i], l.system and "" or (ctx.playerText.display(l.name) .. ":"))
                 pcall(function() W["ChatName" .. i]:SetColorAndOpacity({ SpecifiedColor = l.color, ColorUseRule = 0 }) end)
-                setText(W["ChatText" .. i], l.text)
+                setText(W["ChatText" .. i], l.system and ctx.playerText.display(l.text) or l.text)
                 pcall(function() W["ChatText" .. i]:SetColorAndOpacity({ SpecifiedColor = l.system and GREY or WHITE, ColorUseRule = 0 }) end)
                 setVisibility(W["ChatTag" .. i], l.channel == "team" and SHOWN or COLLAPSED)
                 setVisibility(W["ChatName" .. i], l.system and COLLAPSED or SHOWN)
@@ -469,8 +469,10 @@ local function hostTake(sender, channel, text, senderPc)
     if channel == "team" and not ctx.teams() then channel = "all" end
     local l = { channel = channel, team = seat.team, index = seat.index, name = seat.display or sender, text = text }
     if #record.lines < Chat.MAX_RECORD then
-        record.lines[#record.lines + 1] = { t_ms = (t - record.startedAt) * 1000, index = seat.index or -1, name = sender,
-            userId = seat.userId, display = seat.display, teamName = seat.teamName, channel = channel, text = text }
+        record.lines[#record.lines + 1] = { t_ms = (t - record.startedAt) * 1000, index = seat.index or -1,
+            name = ctx.playerText.forHub(sender), userId = seat.userId,
+            display = seat.display and ctx.playerText.forHub(seat.display),
+            teamName = seat.teamName, channel = channel, text = text }
         record.dirty = true
     end
     local msg = Chat.encodeLine(l)
@@ -604,7 +606,7 @@ drawSuggestions = function(text)
     for i = 0, Commands.ROWS - 1 do
         local item = list[i + 1]
         if item then
-            setText(W["ChatSugName" .. i], item.label)
+            setText(W["ChatSugName" .. i], ctx.playerText.display(item.label))
             setText(W["ChatSugHelp" .. i], item.help or "")
             local on = suggest.tab and suggest.tab.i == i + 1
             pcall(function() W["ChatSugRow" .. i]:SetBrushColor(on and { R = 0.12, G = 0.32, B = 0.43, A = 0.9 }
@@ -809,7 +811,7 @@ local function once(key, fn)
     end
 end
 
---- deps: { dir, log, now, pc, createWidget, font, match, isHost, teams,
+--- deps: { dir, playerText, log, now, pc, createWidget, font, match, isHost, teams,
 --- teamColor, localTeam, localName, seatOf, colorOf, controllers, matchId,
 --- queue, hidden, players, localIndex, console }.
 function Chat.init(deps)

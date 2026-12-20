@@ -147,6 +147,7 @@ end
 FText = function(v) return v end -- luacheck: ignore
 r.players[3].medals = { { name = "multikill_x2", count = 3 }, { name = "headshot_kill", count = 9 } }
 local view = View.new({
+    displayName = dofile("mods/MJOLNIRLobby/Scripts/player_text.lua").display,
     setText = function(w, t) w:SetText(t) end,
     setShown = function(w, on) w:SetVisibility(on and 0 or 1) end,
     valid = function(w) return w ~= nil end,
@@ -191,4 +192,22 @@ view.draw(screen, { players = { { name = "Bot", score = 14, kills = 14, deaths =
 eq(screen.PodLine0.text, "14 KILLS / 3 DEATHS / 4.67 K/D")
 view.draw(screen, { players = { { name = "Bot", score = 29, kills = "29", deaths = "11" } } })
 eq(screen.PodLine0.text, "29 KILLS / 11 DEATHS / 2.64 K/D")
+
+-- Slate shortens only what it draws (test_ui_polish.lua). Keep the full
+-- display name available to each text block and the original match record.
+local longName = string.rep("Étoileツ", 5)
+r.players[3].hubName = longName
+view.draw(screen, r)
+eq(screen.PodName0.text, longName)
+eq(screen.Best0Name.text, longName)
+eq(screen.Legend0.text, longName)
+eq(r.players[3].hubName, longName)
+eq(r.players[3].name, "Six")
+local styled = "𝙎𝙞𝙭 ツ"
+r.players[3].hubName = styled
+view.draw(screen, r)
+eq(screen.PodName0.text, "Six ツ")
+eq(screen.Best0Name.text, "Six ツ")
+eq(screen.Legend0.text, "Six ツ")
+eq(r.players[3].hubName, styled, "the saved identity keeps its original spelling")
 print("Post-game pages: " .. checks .. " checks passed")

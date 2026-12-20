@@ -32,6 +32,7 @@ local ME_RETRY = 60         -- after the hub did not say who we are
 local ME_REFRESH = 300      -- re-ask who we are, for a name refreshed on the hub
 
 local Games, Net, log, dir, coversDir, localName, presentNames, isPublic, onBanned, worldContext
+local nameForHub
 local me = nil              -- { id, name, reports } for this machine's account
 local meBan = nil           -- the ban this account is under, as the hub said
 local nextMe = 0
@@ -163,7 +164,7 @@ local function askMe()
     local name = localName()
     if not name then return end
     asking = true
-    Games.call("POST", "/identity/tickets", { platform_name = name:sub(1, 64) }, function(status, data)
+    Games.call("POST", "/identity/tickets", { platform_name = nameForHub(name) }, function(status, data)
         asking = false
         if status == 201 and type(data) == "table" and type(data.player) == "table" then
             nextMe = now() + ME_REFRESH
@@ -251,7 +252,7 @@ local function clientTick()
     end
     if roster[mine] or not hostId or hostId == "" or now() < nextTicket then return end
     nextTicket = now() + TICKET_RETRY
-    Games.call("POST", "/identity/tickets", { platform_name = mine:sub(1, 64), audience = hostId },
+    Games.call("POST", "/identity/tickets", { platform_name = nameForHub(mine), audience = hostId },
         function(status, data)
             if status == 201 and type(data) == "table" and type(data.ticket) == "string" then
                 Net.toHost("iam", data.ticket)
@@ -320,10 +321,11 @@ function Identity.avatar(id)
     return tex
 end
 
---- deps: { Games, Net, log, modDir, coversDir, localName(), presentNames(),
+--- deps: { Games, Net, log, modDir, coversDir, nameForHub, localName(), presentNames(),
 --- isPublic(), onBanned(name, why), worldContext() }.
 function Identity.init(deps)
     Games, Net, log = deps.Games, deps.Net, deps.log
+    nameForHub = deps.nameForHub
     dir, coversDir = deps.modDir, deps.coversDir
     localName, presentNames = deps.localName, deps.presentNames
     isPublic, onBanned, worldContext = deps.isPublic, deps.onBanned, deps.worldContext

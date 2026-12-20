@@ -158,7 +158,7 @@ function M.new(deps)
 
     local function setText(w, value)
         if not valid(w) then return end
-        pcall(function() w:SetText(FText(value or "")) end)
+        pcall(function() w:SetText(FText(deps.playerText.display(value or ""))) end)
     end
 
     local function setShown(w, show)
@@ -425,7 +425,7 @@ function M.new(deps)
         local body = {
             subject_id = p.userId,
             reason = REASONS[report.reason],
-            subject_name = tostring(p.name or ""):sub(1, 64),
+            subject_name = deps.playerText.forHub(tostring(p.name or "")),
         }
         if detail ~= "" then body.detail = detail end
         local ref = report
