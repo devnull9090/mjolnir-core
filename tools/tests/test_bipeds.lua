@@ -118,4 +118,29 @@ Bipeds.prune()
 eq(#Bipeds.byClass("BP_UNSC_Gen_Crate_F_C"), 0, "prune drops invalid allObjects")
 Bipeds.trackAllObjects(false)
 
+-- A simulation handle includes the generation. Accept signed 32-bit
+-- delivery but never mistake a player datum or the invalid sentinel for it.
+local sync = { IsValid = function() return true end }
+local resolvedClass = {}
+_G.StaticFindObject = function(path)
+    eq(path, "/Script/BlamSynchronization.BlamObjectSynchronizationComponent", "read the object component")
+    return resolvedClass
+end
+local body = { GetComponentByClass = function(_, cls)
+    eq(cls, resolvedClass, "use the cached class")
+    return sync
+end }
+for _, n in ipairs({ 0, 23, -2147483648, 2147483648, -2, 4294967294 }) do
+    sync.BlamObjectIndex = n
+    eq(Bipeds.objectIndex(body), n % 4294967296, "normalize object handle")
+end
+for _, n in ipairs({ -1, 4294967295, 4294967296, -2147483649, 2.3, true, "17", 0/0 }) do
+    sync.BlamObjectIndex = n
+    eq(Bipeds.objectIndex(body), nil, "invalid object index")
+end
+sync.BlamObjectIndex = 9
+sync.IsValid = function() return false end
+eq(Bipeds.objectIndex(body), nil, "component has expired")
+eq(Bipeds.objectIndex({}), nil, "component read failed")
+
 print("Bipeds: one watch from load, classes and derived Blueprints, class defaults, pruning, scans")

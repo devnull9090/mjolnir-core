@@ -1,5 +1,8 @@
 # Medals
 
+This inventory describes CU4. See the [CU5 review](../cu5_multiplayer_ui.md)
+for the newer medal textures, scoring HUD and announcer events.
+
 Halo Reach and Halo 3 show medals for multi-kills, sprees, headshots,
 revenge kills and the like. CU4's simulation keeps Reach's whole medal
 system: the rules that decide when one is earned, and a 116-entry medal
@@ -63,7 +66,7 @@ Facts that matter for a medal display:
 - **Fireteam clients** get few incidents of their own; the host relays
   what the HUD shows. Every medal added to the display must be added to the
   relay's set too.
-- **No medal art ships.** The only medal texture in the paks is ours
+- **CU4 shipped no medal art.** The only medal texture in those paks was ours
   (`T_MJHud_Medal`); the `medals` tag's sprite indices point at Reach
   bitmaps CE never had. The names' localised strings (`*_description`) are
   in the string-id table, but the HUD would need its own titles anyway.

@@ -121,8 +121,9 @@ echo "== 4/5 the flag mesh"
 # prints (gen_ce_level.py FLAG_MESH).
 material=/Game/MJOLNIR/CE/M_CE_EnvironmentMaskedTwoSided
 mkdir -p "$out/mesh"
+python "$here/ce_flag_pole.py" "$staging/models/weapons_flag_flag__weap.gltf" "$out/mesh/flag.gltf"
 (cd "$repo" && MSYS2_ARG_CONV_EXCL="/Game;s_" "$examples/mesh_rewrite" "$HCE_PAKS" basicshapes/cylinder \
-  "$staging/models/weapons_flag_flag__weap.gltf" "$out/mesh/SM_CE_Flag.uasset" --offset 0,0,0 \
+  "$out/mesh/flag.gltf" "$out/mesh/SM_CE_Flag.uasset" --offset 0,0,0 \
   --rename /Game/MJOLNIR/CTF/SM_CE_Flag \
   --material "s_blade=$material=flag_blade|*" --material "s_metal=$material=flag_brightmetal" \
   --material "s_handle=$material=flag_handle") | grep -E "SPAWN|MATCHES"
@@ -161,7 +162,15 @@ MJOLNIR="$mjolnir" python "$here/build_weapon_respawn.py" "$out" > "$out/weapon_
 "$mjolnir" pack --group model --tag monitor/monitor_editor-model \
   --set 'skeleton model=skel:objects\characters\monitor\monitor' \
   --out-dir "$(cygpath -m "$out")" --name pakchunk990-MJOLNIRFORGEMON_P > "$out/forge_monitor.log"
-"$mjolnir" ue menu-button --out-dir "$(cygpath -m "$out")" | tail -1
+# CU5 redesigned WBP_MainMenu (adding Firefight, Theater, Profile, and the
+# shader-preloading progress bar while removing RemixButton), so CU4's
+# pakchunk985-MJOLNIRMENU_P breaks the CU5 main menu. On CU5+, MJOLNIRLobby
+# injects MULTIPLAYER and MJOLNIR THEATER dynamically with shader-lock parity.
+if [ ! -f "$HCE_PAKS/pakchunk600-Windows.ucas" ]; then
+  "$mjolnir" ue menu-button --out-dir "$(cygpath -m "$out")" | tail -1
+else
+  echo "skipping pakchunk985-MJOLNIRMENU_P on CU5+ (MJOLNIRLobby injects menu buttons dynamically)"
+fi
 # Fluid Flux's infinite sea (NS_InfiniteSurfaceMesh) has fixed bounds only
 # 50 m tall round Z 0 (the system's; its far emitter's are 100 m), made for a
 # sea at Z 0 like B30's. Yoyorast's is at -256 m: with the top of the view

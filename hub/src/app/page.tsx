@@ -14,6 +14,7 @@ import {
   Trophy,
 } from "lucide-react";
 
+import { MultiplayerSetupLink } from "./components/Cu5MultiplayerNotice";
 import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
 import { DiscordIcon } from "./components/icons";
@@ -193,21 +194,7 @@ export default async function HomePage() {
                   {data.livePlayers} Spartan{data.livePlayers === 1 ? "" : "s"} online
                 </Link>
               ) : (
-                <Link
-                  href={data.totals.matches > 0 ? "/matches" : MULTIPLAYER_PATH}
-                  className="inline-flex items-center gap-2.5 rounded-full border border-gold/30 bg-background/65 px-3.5 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.18em] text-gold backdrop-blur-md transition-colors hover:border-gold/60"
-                >
-                  <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
-                    <span className="mj-live-ring absolute inline-flex size-full rounded-full bg-gold/70" />
-                    <span className="relative inline-flex size-1.5 rounded-full bg-gold" />
-                  </span>
-                  Multiplayer alpha is live
-                  {data.totals.matches > 0 && (
-                    <span className="text-slate-300">
-                      · {data.totals.matches.toLocaleString("en-US")} matches logged
-                    </span>
-                  )}
-                </Link>
+                <MultiplayerSetupLink />
               )}
             </div>
 

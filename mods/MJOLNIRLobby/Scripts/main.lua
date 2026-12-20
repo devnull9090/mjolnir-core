@@ -36,6 +36,7 @@ end
 local MOD_DIR = modDirectory()
 local Json = dofile(MOD_DIR .. "\\Scripts\\json.lua")
 local UI = dofile(MOD_DIR .. "\\Scripts\\ui.lua")
+UI.playerText = dofile(MOD_DIR .. "\\Scripts\\player_text.lua")
 --- A module that only dresses the screens (ui_polish.lua, player_card.lua),
 --- held so that nothing in it can take a screen down: a call that fails, or
 --- names something the module lacks, does nothing and answers false.
@@ -93,8 +94,6 @@ pcall(collectgarbage, "generational")
 
 local HELPERS = "/Game/UI/Frontend/CampaignMenu/Data/BPFL_CampaignMenuHelpers.Default__BPFL_CampaignMenuHelpers_C"
 local SCENARIOS = "/Game/Blueprints/Campaign/DT_Scenarios.DT_Scenarios"
-local CAMPAIGN_MODE = 0      -- E_CampaignMode: the campaign's scenario list and save slot
-local DIFFICULTY_NORMAL = 1
 
 -- The game types: a list of variants with the tile helpers on it (modes.lua).
 local MODES = dofile(MOD_DIR .. "\\Scripts\\modes.lua")
@@ -299,28 +298,17 @@ local function writeTeamGame(teams)
     Games.put("team_game.txt", teams and "1" or "0", nil, true)
 end
 
--- The controller and campaign helpers already exist at PRESS ENTER TO START.
--- Starting then travels to the UE world but never starts its Blam mission.
--- Observe the stock main menu once, after its login/profile initialization.
--- Keep that observation behind our screens and during post-game voting, but
--- clear it if the stock title screen is activated again (for example logout).
--- Store this on UI: the main chunk is already near Lua's local-variable limit.
-function UI.startupReady()
-    local title = UI.liveWidget("WBP_TitleMenu_C", function(w)
-        return w:IsVisible() and w:IsActivated()
-    end)
-    if UI.valid(title) then
-        UI.startupComplete = false
-        return false
-    end
-    local menu = UI.liveWidget("WBP_MainMenu_C", function(w) return w:IsVisible() end)
-    if UI.valid(menu) then UI.startupComplete = true end
-    return UI.startupComplete == true
-end
+dofile(MOD_DIR .. "\\Scripts\\campaign_launch.lua")(UI)
 
 local function startGame(map, mode)
     if not UI.startupReady() then
         return false, "finish the title-screen sign-in and wait for the main menu before hosting"
+    end
+    local compiling, rem = UI.shadersCompiling()
+    if compiling then
+        return false, "shaders are still compiling on the main menu"
+            .. (rem and (" (" .. tostring(rem) .. " remaining)") or "")
+            .. " — wait for Loading Shaders to finish before starting a match"
     end
     local pc = UI.playerController()
     local helpers = StaticFindObject(HELPERS)
@@ -356,17 +344,8 @@ local function startGame(map, mode)
     -- records go in now (maplive.lua); a cooked map's are already there.
     local registered, why = MapLive.register(map.code)
     if not registered then return false, map.code .. " is not registered: " .. tostring(why) end
-    local row = FName(map.code)
-    helpers:SetCampaignMode(pc, CAMPAIGN_MODE, pc)
-    local out = {}
-    helpers:GetCampaignSetup(pc, pc, out)
-    local setup = out.CampaignSetup
-    if not UI.valid(setup) then return false, "no campaign setup" end
-    helpers:SelectedMission(pc, setup, table_, row, pc, {})
-    helpers:SelectedDifficulty(pc, setup, DIFFICULTY_NORMAL, pc)
-    helpers:SelectedInsertionPoint(pc, setup, mode.slot or 0, pc)
-    helpers:SetClientLobbyMission(table_, row, pc)
-    helpers:SetClientLobbyDifficulty(DIFFICULTY_NORMAL, pc)
+    local launchOk, launch = UI.prepareCampaignLaunch(pc, helpers, table_, map.code, mode.slot or 0)
+    if not launchOk then return false, launch end
 
     -- The mode, for MJOLNIRLevelLoader to stage when the map starts.
     local f = io.open(LOADER_DIR .. "\\pending_variant.txt", "w")
@@ -395,7 +374,7 @@ local function startGame(map, mode)
     -- Online through the start, even alone: the game can go public later.
     -- FORGE is never public, and stays as shipped.
     Games.hosting(not mode.forge)
-    helpers:StartCountdown(setup, pc)
+    UI.beginCampaignCountdown(launch)
     log(string.format("starting %s (%s): countdown", map.code, mode.id))
     Games.changed()
     return true
@@ -931,8 +910,9 @@ function Live.missingReason(code, modeId, have)
 end
 
 --- Leave the fireteam from the lobby: the game's own leave, on the local
---- player's view model (the one that can). BlamCampaignFlowGameSubsystem's
---- LeaveGame only leaves a match. true when a leave was asked for.
+--- player's view model (the one that can). BlamGameFlowSubsystem /
+--- BlamCampaignFlowGameSubsystem LeaveGame only leaves a match. true when a
+--- leave was asked for.
 function Live.leaveFireteam()
     Games.leavePresence()
     -- This fireteam's teams go with it, and no team is asked of the next host.
@@ -1647,7 +1627,7 @@ local function drawLobby()
                     isHost = member.isHost,
                 }
             end
-            setText(Lobby[group .. "Player" .. i], member and member.name or "")
+            setText(Lobby[group .. "Player" .. i], member and UI.playerText.display(member.name) or "")
             setShown(Lobby[group .. "Player" .. i], member ~= nil)
             -- A UI container with hub avatars has a row around the name: it
             -- shows and hides, and holds the avatar.
@@ -2979,19 +2959,10 @@ Pick.theater.launchMap = function(code)
     end
     local registered, why = MapLive.register(up)
     if not registered then return false, up .. " is not registered: " .. tostring(why) end
-    local row = FName(up)
-    helpers:SetCampaignMode(pc, CAMPAIGN_MODE, pc)
-    local out = {}
-    helpers:GetCampaignSetup(pc, pc, out)
-    local setup = out.CampaignSetup
-    if not UI.valid(setup) then return false, "no campaign setup" end
-    helpers:SelectedMission(pc, setup, table_, row, pc, {})
-    helpers:SelectedDifficulty(pc, setup, DIFFICULTY_NORMAL, pc)
-    helpers:SelectedInsertionPoint(pc, setup, 0, pc)
-    helpers:SetClientLobbyMission(table_, row, pc)
-    helpers:SetClientLobbyDifficulty(DIFFICULTY_NORMAL, pc)
+    local launchOk, launch = UI.prepareCampaignLaunch(pc, helpers, table_, up, 0)
+    if not launchOk then return false, launch end
     Games.hosting(false)
-    helpers:StartCountdown(setup, pc)
+    UI.beginCampaignCountdown(launch)
     log(string.format("theater launching %s (solo countdown)", up))
     Games.changed()
     return true
@@ -3195,6 +3166,10 @@ end
 --- MULTIPLAYER from script (the console command, the injected fallback
 --- button): our lobby, or the campaign-menu screens without the UI container.
 local function openLobby()
+    if UI.shadersCompiling() then
+        log("MULTIPLAYER is locked while shaders are compiling")
+        return
+    end
     if not ourScreens() then
         log("MJOLNIR UI not installed (pakchunk984-MJOLNIRUI): the campaign-menu screens instead")
         rootScreen()
@@ -3320,19 +3295,26 @@ local function injectMainMenu()
     ExecuteInGameThreadWithDelay(60, function()
         UI.label(button, "MULTIPLAYER")
         pcall(function() button.widget:SetVisibility(0) end)
+        UI.syncMainMenuShaderLock(menu)
     end)
+    UI.syncMainMenuShaderLock(menu)
     log("MULTIPLAYER added to the main menu (injected: pakchunk985-MJOLNIRMENU is not installed)")
 end
 
 --- Insert THEATER on WBP_MainMenu right below MULTIPLAYER (both with and without
---- pakchunk985-MJOLNIRMENU), using MainButtonContainer.
+--- pakchunk985-MJOLNIRMENU), using MainButtonContainer. On CU5+, WBP_MainMenu
+--- ships its own TheaterButton; label ours "MJOLNIR THEATER" so the two are
+--- distinct while keeping the classic "THEATER" label on CU4.
 Pick.theater.injectMainMenu = function(menu)
     menu = menu or liveMainMenu()
     if not UI.valid(menu) then return end
     if not Pick.theater.availableFn() then return end
+    local okShipped, hasShippedTheater = pcall(function() return UI.valid(menu.TheaterButton) end)
+    local labelText = (okShipped and hasShippedTheater) and "MJOLNIR THEATER" or "THEATER"
     local te = Pick.theater.entry
     if te.menu == UI.addressOf(menu) and te.button and UI.valid(te.button.widget) then
-        UI.label(te.button, "THEATER")
+        UI.label(te.button, labelText)
+        UI.syncMainMenuShaderLock(menu)
         return
     end
     local container = menu.MainButtonContainer
@@ -3353,7 +3335,11 @@ Pick.theater.injectMainMenu = function(menu)
             mpIndex = i
         end
     end
-    local button, err = UI.button(menu, "THEATER", function()
+    local button, err = UI.button(menu, labelText, function()
+        if UI.shadersCompiling() then
+            log(labelText .. " is locked while shaders are compiling")
+            return
+        end
         if Pick.theater.open then Pick.theater.open() end
     end)
     if not button then
@@ -3373,10 +3359,54 @@ Pick.theater.injectMainMenu = function(menu)
     end
     te.menu, te.button = UI.addressOf(menu), button
     ExecuteInGameThreadWithDelay(60, function()
-        UI.label(button, "THEATER")
+        UI.label(button, labelText)
         pcall(function() button.widget:SetVisibility(0) end)
+        UI.syncMainMenuShaderLock(menu)
     end)
-    log("THEATER added to the main menu")
+    UI.syncMainMenuShaderLock(menu)
+    log(labelText .. " added to the main menu")
+end
+
+UI.STYLE_DEFAULT_BTN = "/Game/UI/Shared/Styles/Buttons/BP_MetUI_Default_ButtonStyle.BP_MetUI_Default_ButtonStyle_C"
+UI.STYLE_DISABLED_BTN =
+    "/Game/UI/Shared/Styles/Buttons/BP_MetUI_Disabled_ButtonStyle.BP_MetUI_Disabled_ButtonStyle_C"
+
+function UI.applyShaderLockStyle(widget, wantStyle)
+    if not (UI.valid(widget) and UI.valid(wantStyle)) then return end
+    local wantAddr = UI.addressOf(wantStyle)
+    if wantAddr then
+        local okSame, same = pcall(function() return UI.addressOf(widget.Style) == wantAddr end)
+        if okSame and same then return end
+    end
+    pcall(function() widget:SetStyle(wantStyle) end)
+end
+
+--- Keep MJOLNIR's main-menu buttons visually greyed out while CU5's shipped
+--- UpdateButtonsEnabled disables Campaign/Co-op/Firefight/Theater during shader
+--- precompilation (`BP_MetUI_Disabled_ButtonStyle_C`), then restore default.
+function UI.syncMainMenuShaderLock(menu)
+    menu = menu or liveMainMenu()
+    if not UI.valid(menu) then return end
+    local compiling = UI.shadersCompiling()
+    local wantStyle = StaticFindObject(compiling and UI.STYLE_DISABLED_BTN or UI.STYLE_DEFAULT_BTN)
+    if not UI.valid(wantStyle) then
+        local okFallback, fallback = pcall(function()
+            local sb = menu.SurvivalButton
+            if UI.valid(sb) and UI.valid(sb.Style) then return sb.Style end
+            local cb = menu.CampaignMenuButton
+            return UI.valid(cb) and cb.Style or nil
+        end)
+        if okFallback then wantStyle = fallback end
+    end
+    if not UI.valid(wantStyle) then return end
+    if entry.button and UI.valid(entry.button.widget) then
+        UI.applyShaderLockStyle(entry.button.widget, wantStyle)
+    end
+    pcall(function() UI.applyShaderLockStyle(menu.MultiplayerButton, wantStyle) end)
+    if Pick.theater and Pick.theater.entry and Pick.theater.entry.button
+        and UI.valid(Pick.theater.entry.button.widget) then
+        UI.applyShaderLockStyle(Pick.theater.entry.button.widget, wantStyle)
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -3640,6 +3670,7 @@ local function readResults()
         local f = {}
         for value in (line .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = value end
         if f[1] == "match" then
+            r.header = line
             r.code, r.variant, r.title, r.modeTitle, r.winner = f[2], f[3], f[4], f[5], f[6]
             r.endedAt = tonumber(f[7])
             r.matchId = f[8] and f[8]:match("^%x+$") or nil
@@ -3697,6 +3728,7 @@ end
 --- medals and the match over time.
 Report.view = dofile(MOD_DIR .. "\\Scripts\\postgame.lua").new({
     setText = setText, setShown = setShown, valid = UI.valid,
+    displayName = UI.playerText.display,
     info = function(name) return Report.medalInfo(name) end,
     avatar = function(image, userId) return Report.showAvatar(image, userId) end,
     tint = function(block, colour)
@@ -3726,7 +3758,7 @@ function Report.medalSummary(r, limit)
         lines[#lines + 1] = "YOUR MEDALS   " .. table.concat(parts, "   /   ")
     end
     if top and not (you == top and #r.players == 1) then
-        lines[#lines + 1] = "MOST MEDALS   " .. string.upper(top.hubName or top.name) .. "  (" ..
+        lines[#lines + 1] = "MOST MEDALS   " .. string.upper(UI.playerText.display(top.hubName or top.name)) .. "  (" ..
             tostring(top.medalCount) .. ")"
     end
     return table.concat(lines, "\n")
@@ -3888,7 +3920,7 @@ local function drawResults()
         for i = 0, RESULT_ROWS - 1 do setShown(s["Row" .. i], false) end
         return
     end
-    setText(s.Winner, r.winner or "")
+    setText(s.Winner, string.upper(UI.playerText.display(r.winner or "")))
     local summary = (r.modeTitle or "") .. "   /   " .. string.upper(r.title or r.code or "")
     if #r.teams > 0 then
         local totals = {}
@@ -3932,7 +3964,7 @@ local function drawResults()
             local tint = item.team and item.team ~= "Unassigned" and TEAM_TINT[item.team] or nil
             local heading = (item.team == "Unassigned" and "AWAITING ASSIGNMENT" or
                 string.upper(item.team or "") .. " TEAM") .. "  /  " .. tostring(item.count)
-            setText(s["Name" .. i], p and (p.hubName or p.name) or heading)
+            setText(s["Name" .. i], p and UI.playerText.display(p.hubName or p.name) or heading)
             -- The hub account's avatar, and a click to report anyone else
             -- with an account (docs/player_identity.md). A screen from an
             -- older UI container has neither.
@@ -4161,9 +4193,9 @@ function Report.draw()
     setShown(panel, rep_ ~= nil)
     if not rep_ then return end
     local p = rep_.player
-    setText(s.ReportName, p.hubName or p.name)
+    setText(s.ReportName, UI.playerText.display(p.hubName or p.name))
     local n = tonumber(p.reports or "") or 0
-    local seen = p.hubName and p.hubName ~= p.name and ("IN GAME AS " .. string.upper(p.name) .. "   /   ") or ""
+    local seen = p.hubName and p.hubName ~= p.name and ("IN GAME AS " .. string.upper(UI.playerText.display(p.name)) .. "   /   ") or ""
     setText(s.ReportCount, seen .. (n == 1 and "1 REPORT" or (tostring(n) .. " REPORTS")) .. " ON THE HUB")
     Report.showAvatar(s.ReportAvatar, p.userId)
     for k = 1, #Report.REASONS do
@@ -4215,7 +4247,7 @@ function Report.send()
     detail = tostring(detail or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if #detail > Report.DETAIL_MAX then detail = detail:sub(1, Report.DETAIL_MAX) end
     local p = rep_.player
-    local body = { subject_id = p.userId, reason = Report.REASONS[rep_.reason], subject_name = p.name:sub(1, 64) }
+    local body = { subject_id = p.userId, reason = Report.REASONS[rep_.reason], subject_name = UI.playerText.forHub(p.name) }
     if detail ~= "" then body.detail = detail end
     local matchId = Post.results and Post.results.matchId
     if matchId then body.host_match_id = matchId end
@@ -4283,7 +4315,10 @@ function Report.drawReplayBar()
     local msg
     local canShare = false
     local up = st.upload_state or "idle"
-    if up == "uploaded" or up == "already_uploaded" then
+    if up == "error:open_failed" or up == "skipped:no_film_found" then
+        -- A stale path can leave the previous film's size and share tier.
+        msg = "Replay file unavailable for this match"
+    elseif up == "uploaded" or up == "already_uploaded" then
         msg = string.format("Auto-attached to match page (%s gzipped)", sizeStr)
     elseif up == "ready_for_optional_share" or st.last_decision == "optional_manual_share" or st.last_decision == "too_short_for_auto" then
         msg = string.format("Saved locally (%s gzipped) - optional Hub upload", sizeStr)
@@ -4384,12 +4419,32 @@ local function openPostGame()
     end
     Post.screen = pushScreen(POSTGAME_CLASS)
     if not Post.screen then
-        log("post-game: could not push " .. POSTGAME_CLASS)
-        return nil
+        return nil, "stack"
     end
     pcall(function() Post.screen.Vote0:SetFocus() end)
     drawPostGame()
     return Post.screen
+end
+
+-- A vote can arrive while the guest's menu stack is still being built.
+-- Retry that first push on the 250 ms poll for up to 1.5 s. Keep the
+-- two-second interval for a covered screen or an unavailable widget.
+function Report.showGuestVote()
+    local v, now = Post.vote, os.clock()
+    if alive(Post.screen) or now < (v.nextPush or 0) or Live.showing() then return end
+    v.nextPush = now + 2
+    Post.screen = nil
+    local screen, reason = openPostGame()
+    if screen then
+        v.opened = true
+        log("post-game: the vote is on screen")
+    elseif reason == "stack" and not v.opened then
+        if not v.retryUntil then
+            v.retryUntil = now + 1.5
+            log("post-game: waiting for the guest menu stack")
+        end
+        if now < v.retryUntil then v.nextPush = now + 0.25 end
+    end
 end
 
 local function closePostGame()
@@ -4450,7 +4505,7 @@ local function decide()
 end
 
 --- Whether the standings written at `endedAt` are from a match the host left
---- by hand (Live.quitAt, set by the EndCampaign and LeaveGame hooks in
+--- by hand (Live.quitAt, set by the EndGame/EndCampaign and LeaveGame hooks in
 --- initialize; cleared when the host starts a game). A host who leaves while
 --- the final standings are up comes back to the frontend with them, unseen
 --- (PC 1, 2026-11-07). The two-PC run saw a vote after a host's LeaveGame
@@ -4482,7 +4537,9 @@ local function hostPostGame()
         return
     end
     local r = readResults()
-    if not r or r.endedAt == seenResults or os.time() - (r.endedAt or 0) > RESULTS_FRESH then return end
+    if not r or not r.endedAt or r.endedAt == seenResults then return end
+    local age = os.time() - r.endedAt
+    if age < 0 or age > RESULTS_FRESH then return end
     if not UI.valid(liveMainMenu()) then return end
     seenResults = r.endedAt
     if Live.quitEnded(r.endedAt) then
@@ -4501,7 +4558,9 @@ local function hostPostGame()
         Post.vote = { id = tostring(r.endedAt) .. "-" .. tostring(math.random(1000, 9999)), options = options,
             ballots = {}, host = true, left = VOTE_SECONDS, endsAt = os.clock() + VOTE_SECONDS }
     end
-    if not openPostGame() then
+    local screen, reason = openPostGame()
+    if not screen then
+        if reason == "stack" then log("post-game: could not push " .. POSTGAME_CLASS) end
         Post = nil
         openLobby()
         return
@@ -4510,9 +4569,164 @@ local function hostPostGame()
     log(string.format("post-game: %s, %d option(s) to vote on", tostring(r.winner), #options))
 end
 
+-- CU5 opens the native report from OpenWidgetByName (host AND client)
+-- before our menu poll runs. Only claim the first frontend after our HUD
+-- wrote these exact standings. The marker cannot survive a game restart.
+-- The native "show previous report" action takes a different path.
+do
+    local FRONT = "/Game/Levels/UI/Frontend/BP_FrontendHUD.BP_FrontendHUD_C"
+    local SUMMARY = "/Game/UI/Frontend/PGCR/Widgets/Summary/WBP_PGCR_Summary_Screen.WBP_PGCR_Summary_Screen_C"
+    local KEY = "MJOLNIR.postgame"
+    local CLIENT_MENU = "/Game/UI/Frontend/ClientLobby/WBP_ClientLobby.WBP_ClientLobby_C"
+    local pending, late, incoming, bound = nil, nil, nil, {}
+
+    local function bind(path, fn)
+        if UI.valid(bound[path]) then return end
+        local func = StaticFindObject(path)
+        if not UI.valid(func) then return end
+        if pcall(RegisterHook, path, function(self)
+            local ok, err = pcall(function() fn(self:get()) end)
+            if not ok then log("post-game: " .. path .. ": " .. tostring(err)) end
+        end) then bound[path] = func end
+    end
+
+    local function savedHeader()
+        local mod = rawget(_G, "ModRef")
+        if not mod then return end
+        local ok, value = pcall(function() return mod:GetSharedVariable(KEY) end)
+        if ok and type(value) == "string" and value ~= "" then return value, mod end
+    end
+
+    local function claim(hud)
+        local world = hud:GetWorld()
+        if world:GetFName():ToString() ~= "Frontend" then return end
+        local address = world:GetAddress()
+        if pending and pending.world == address and os.clock() < pending.untilAt then return pending end
+        pending = nil
+        local marker, mod = savedHeader()
+        if not marker then return end
+        mod:SetSharedVariable(KEY, "")
+        local r = readResults()
+        -- The guest's lobby poll can run before this HUD is initialized.
+        -- seenResults prevents that guest starting a vote of its own. The
+        -- one-use HUD marker independently owns the automatic CU5 return.
+        if not r or marker ~= r.header or not r.endedAt then return end
+        local age = os.time() - r.endedAt
+        if not postHooked or age < 0 or age > RESULTS_FRESH then return end
+        pending = { world = address, untilAt = os.clock() + 5 }
+        incoming = pending
+        return pending
+    end
+
+    -- CommonUI activates its own menu briefly before the vote arrives.
+    -- Keep the background visible. Leave activation and focus alone, and
+    -- schedule restoration first in case the vote never makes it here.
+    local function onBaseMenu(screen)
+        if not incoming or os.clock() >= incoming.untilAt then return end
+        if screen:GetOwningPlayer():GetWorld():GetAddress() ~= incoming.world then return end
+        incoming = nil
+        local opacity = screen:GetRenderOpacity()
+        if opacity <= 0 then return end
+        ExecuteInGameThreadWithDelay(1750, function()
+            pcall(function()
+                if UI.valid(screen) and screen:GetRenderOpacity() == 0 then screen:SetRenderOpacity(opacity) end
+            end)
+        end)
+        screen:SetRenderOpacity(0)
+    end
+
+    -- Both zero-argument Blueprint functions finish before the menu checks
+    -- NewGameResultsAvailable. Acknowledge it in the same call stack, as the
+    -- stock widget does. Leave the results and bPgcrAvailable alone.
+    local function beforeMenu(hud)
+        if not claim(hud) then return end
+        local lib = StaticFindObject("/Script/Engine.Default__SubsystemBlueprintLibrary")
+        local cls = StaticFindObject("/Script/Meteorite.GameResultsDataSubsystem")
+        if not (UI.valid(lib) and UI.valid(cls)) then return end
+        local sub = lib:GetGameInstanceSubsystem(hud, cls)
+        if UI.valid(sub) and sub.NewGameResultsAvailable == true then
+            sub:ClearNewGameResults()
+            pending = nil
+            log("post-game: acknowledged CU5 results before the menu opened")
+        end
+    end
+
+    -- Results can arrive later through OnGameResultsReceived. Only the
+    -- automatic push calls CreateGameResultsWidget. Allow for its async load,
+    -- and never dismiss a different screen or one in a subsequent world.
+    local function sameWorld(w)
+        return alive(w) and w:GetOwningPlayer():GetWorld():GetAddress() == late.world
+    end
+
+    function Report.dismissAutomatic(screen)
+        if not late then return end
+        local current = UI.worldAddress()
+        if os.clock() >= late.untilAt or (current and current ~= late.world) then
+            late = nil
+            return
+        end
+        -- A streamed frontend can briefly have no local controller.
+        if not current then return true end
+        -- CommonUI may restore the underlying vote on a later tick. Never
+        -- pop a second screen while waiting for the first transition to end.
+        if late.dismissed then
+            if not Post or alive(Post.screen) then late = nil end
+            return late ~= nil
+        end
+        screen = screen or UI.liveWidget("WBP_PGCR_Summary_Screen_C", sameWorld)
+        if screen and sameWorld(screen) then
+            late.dismissed, late.untilAt = true, os.clock() + 0.75
+            screen:DeactivateWidget()
+            log("post-game: dismissed a late automatic CU5 report")
+            return true
+        end
+        return late ~= nil
+    end
+
+    local function automaticPush(hud)
+        local request = claim(hud)
+        if not request then return end
+        pending = nil
+        late = { world = request.world, untilAt = os.clock() + 2 }
+        bind(SUMMARY .. ":BP_OnActivated", Report.dismissAutomatic)
+        Report.dismissAutomatic()
+    end
+
+    function Report.watchFrontend()
+        bind(FRONT .. ":InitializeDefaultLayout", beforeMenu)
+        bind(FRONT .. ":CreateBackgroundWidget", beforeMenu)
+        bind(FRONT .. ":CreateGameResultsWidget", automaticPush)
+        bind(MAIN_MENU .. ":BP_OnActivated", onBaseMenu)
+        bind(CLIENT_MENU .. ":BP_OnActivated", onBaseMenu)
+    end
+
+    function Report.prepareReturn()
+        -- A restart can leave a recent file from the previous process.
+        local old = readResults()
+        if old and old.header ~= savedHeader() then seenResults = old.endedAt end
+        -- Load the widget on startup, outside the return hooks.
+        if loadClass(POSTGAME_CLASS) then hookPostGame() end
+        pcall(Report.watchFrontend)
+        pcall(NotifyOnNewObject, "/Script/Meteorite.MeteoriteFrontendHUD", function()
+            pcall(Report.watchFrontend)
+        end)
+        pcall(NotifyOnNewObject, SUMMARY, function()
+            if late then pcall(bind, SUMMARY .. ":BP_OnActivated", Report.dismissAutomatic) end
+        end)
+        for _, menu in ipairs({ MAIN_MENU, CLIENT_MENU }) do
+            pcall(NotifyOnNewObject, menu, function()
+                pcall(bind, menu .. ":BP_OnActivated", onBaseMenu)
+            end)
+        end
+    end
+end
+
 --- Every 250 ms: the host's vote clock and broadcasts, and the end of the
 --- post-game when its screen goes away or the world changes.
 local function postTick()
+    -- Fallback for streamed widgets whose class was still loading at the
+    -- push. A temporary native overlay must not count as Back on our vote.
+    local waiting = Report.dismissAutomatic()
     if not Post then return end
     if not inFrontend() then
         Post = nil
@@ -4520,7 +4734,7 @@ local function postTick()
     end
     local v = Post.vote
     if v and v.host then
-        if Post.cancel or (not alive(Post.screen) and not v.chosen) then
+        if Post.cancel or (not waiting and not alive(Post.screen) and not v.chosen) then
             -- LOBBY, or Back: no vote; the lobby to pick by hand. So does a
             -- chosen game that could not start, with why on the lobby's
             -- status line (decide).
@@ -4543,12 +4757,8 @@ local function postTick()
             nextVoteBroadcast = os.clock() + 1
             broadcastVote()
         end
-    elseif v and not v.chosen and not alive(Post.screen) and os.clock() - (Post.pushedAt or -10) >= 2 then
-        -- A client: the game pushes its own CLIENT LOBBY over ours on the
-        -- way in, so the vote goes back on top until it ends.
-        Post.pushedAt = os.clock()
-        Post.screen = nil
-        if openPostGame() then log("post-game: the vote is on screen") end
+    elseif v and not v.chosen then
+        Report.showGuestVote()
     end
     drawPostGame()
 end
@@ -4596,10 +4806,7 @@ Net.on("vote", function(f)
         MapLive.follow(next_.code, f[6])
     end
     if Live.showing() then return end
-    if not alive(Post.screen) and os.clock() - (Post.pushedAt or -10) >= 2 then
-        Post.pushedAt = os.clock()
-        if openPostGame() then log("post-game: the vote is on screen") end
-    end
+    Report.showGuestVote()
     drawPostGame()
 end)
 
@@ -4898,6 +5105,7 @@ local function watchMainMenu()
             -- Retried until they are in: without them the lobby shows but
             -- does nothing. Both return at once when already done.
             pcall(watchNewLobbies)
+            pcall(Report.watchFrontend)
             if Lobby then pcall(hookScreenEvents) end
             refreshLobby()
             pcall(tickFind)
@@ -4922,12 +5130,27 @@ local function watchMainMenu()
                 if not checked then log("update check: " .. tostring(err)) end
             end
             if not UI.valid(menu) then return end
+            if not UI.shaderLockHooked then
+                local hooked = false
+                for _, fn in ipairs({ ":UpdateButtonsEnabled", ":OnPSOInstallComplete" }) do
+                    if pcall(function()
+                        RegisterHook(MAIN_MENU .. fn, function()
+                            ExecuteInGameThreadWithDelay(10, function() UI.syncMainMenuShaderLock(liveMainMenu()) end)
+                        end)
+                    end) then
+                        hooked = true
+                    end
+                end
+                UI.shaderLockHooked = hooked
+            end
             if not Pick.theater.menuHook then
                 Pick.theater.menuHook = pcall(function()
                     RegisterHook(MAIN_MENU .. ":BP_OnActivated", function()
                         ExecuteInGameThreadWithDelay(60, function()
+                            pcall(hostPostGame)
                             if not nativeEntry(liveMainMenu()) then injectMainMenu() end
                             Pick.theater.injectMainMenu()
+                            UI.syncMainMenuShaderLock(liveMainMenu())
                         end)
                     end)
                 end)
@@ -4938,6 +5161,7 @@ local function watchMainMenu()
                     log("MULTIPLAYER is on the main menu (its own button)")
                 end
                 Pick.theater.injectMainMenu(menu)
+                UI.syncMainMenuShaderLock(menu)
                 return
             end
             if not menuHook then
@@ -4951,6 +5175,7 @@ local function watchMainMenu()
                 injectMainMenu()
             end
             Pick.theater.injectMainMenu(menu)
+            UI.syncMainMenuShaderLock(menu)
         end)
         if not ok then log("main menu watch: " .. tostring(err)) end
         UI.reportSlow("main menu watch", started)
@@ -5064,6 +5289,7 @@ end)(pcall(dofile, MOD_DIR .. "\\Scripts\\team_picker.lua")) or false
 Pick.playerCard = UI.guarded((function(ok, m)
     if not ok then log("player_card.lua did not load: " .. tostring(m)) end
     return ok and type(m) == "table" and m.new and m.new({
+        playerText = UI.playerText,
         valid = UI.valid,
         alive = alive,
         log = log,
@@ -5163,9 +5389,16 @@ local function returnToLobby()
     lobbyOnReturn = true
     -- A host alone whose match went offline has no online lobby, and the
     -- travel below keeps it that way: only the game's own exit, SAVE AND
-    -- EXIT's EndCampaign, makes it create another (PC 1, 2026-11-08).
+    -- EXIT's EndGame (CU5) / EndCampaign (CU4), makes it create another (PC 1, 2026-11-08).
     if #remotePlayers() == 0 and not Games.online() then
-        local left = pcall(function() FindFirstOf("BlamCampaignFlowGameSubsystem"):EndCampaign() end)
+        local left = pcall(function()
+            local sub = FindFirstOf("BlamGameFlowSubsystem")
+            if sub and sub:IsValid() then
+                sub:EndGame()
+                return
+            end
+            FindFirstOf("BlamCampaignFlowGameSubsystem"):EndCampaign()
+        end)
         if left then
             log("host: no online lobby: back through the game's own exit, which makes one")
             return
@@ -5633,6 +5866,7 @@ local function initialize()
     -- First: the main menu pushes the lobby without us, and if anything
     -- below fails, a lobby nobody watches for shows with dead buttons.
     watchNewLobbies()
+    pcall(Report.prepareReturn)
     AUTO.ban = function(args) return AUTO.kick(args, true) end
     RegisterConsoleCommandHandler("mjolnir_host", function()
         ExecuteInGameThread(openHostMenu)
@@ -5640,7 +5874,7 @@ local function initialize()
     end)
     watchHost()
     -- A kick from the host: leave its match the way the pause menu's quit
-    -- does (BlamCampaignFlowGameSubsystem LeaveGame), off the RPC.
+    -- does (BlamGameFlowSubsystem / BlamCampaignFlowGameSubsystem LeaveGame), off the RPC.
     -- A kick that arrives while this game is still joining (its world held
     -- for the Blam game, which is not built yet) waits for the join to end:
     -- leaving mid-join crashed the joiner in the Blam engine's tick (a ban
@@ -5660,7 +5894,14 @@ local function initialize()
                 return
             end
             ExecuteInGameThreadWithDelay(tries > 1 and 10000 or 200, function()
-                pcall(function() FindFirstOf("BlamCampaignFlowGameSubsystem"):LeaveGame() end)
+                pcall(function()
+                    local sub = FindFirstOf("BlamGameFlowSubsystem")
+                    if sub and sub:IsValid() then
+                        sub:LeaveGame()
+                        return
+                    end
+                    FindFirstOf("BlamCampaignFlowGameSubsystem"):LeaveGame()
+                end)
             end)
         end
         ExecuteInGameThreadWithDelay(200, leave)
@@ -5687,18 +5928,32 @@ local function initialize()
 
     -- The host leaving its match by hand: the standings that leaves behind
     -- open the lobby, not a vote (Live.quitEnded). The pause menu's SAVE AND
-    -- EXIT, once its dialog says YES, calls EndCampaign (traced in game,
-    -- 2026-11-07); LeaveGame is the same leave from script, which the
-    -- two-PC run used. A client's leave (its own exit, a kick) is no host's.
-    for _, fn in ipairs({ "EndCampaign", "LeaveGame" }) do
-        local hooked = pcall(RegisterHook, "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:" .. fn, function()
-            if Net.isHost() and not inFrontend() then
-                Live.quitAt = os.time()
-                log("host: left the match (" .. fn .. "): no vote after it")
+    -- EXIT, once its dialog says YES, calls EndGame (CU5) / EndCampaign (CU4,
+    -- traced in game, 2026-11-07); LeaveGame is the same leave from script,
+    -- which the two-PC run used. A client's leave (its own exit, a kick) is no host's.
+    local function hookFlowExit(paths, label)
+        local any = false
+        for _, path in ipairs(paths) do
+            local fn = path:match(":([^:]+)$") or label
+            if pcall(RegisterHook, path, function()
+                if Net.isHost() and not inFrontend() then
+                    Live.quitAt = os.time()
+                    log("host: left the match (" .. fn .. "): no vote after it")
+                end
+            end) then
+                any = true
             end
-        end)
-        if not hooked then log("host: " .. fn .. " not hooked, so leaving a match that way still opens the vote") end
+        end
+        if not any then log("host: " .. label .. " not hooked, so leaving a match that way still opens the vote") end
     end
+    hookFlowExit({
+        "/Script/BlamEngine.BlamGameFlowSubsystem:EndGame",
+        "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:EndCampaign",
+    }, "EndGame")
+    hookFlowExit({
+        "/Script/BlamEngine.BlamGameFlowSubsystem:LeaveGame",
+        "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:LeaveGame",
+    }, "LeaveGame")
     RegisterConsoleCommandHandler("mjolnir_auto", function(full)
         local args = {}
         for word in tostring(full or ""):gmatch("%S+") do args[#args + 1] = word end
@@ -5770,6 +6025,7 @@ local function initialize()
     -- matchmaking back to their menu.
     Identity.init({
         Games = Games,
+        nameForHub = UI.playerText.forHub,
         Net = Net,
         log = log,
         modDir = MOD_DIR,
@@ -5799,7 +6055,7 @@ local function initialize()
     })
     SquadPanel.names(function(name)
         local hub = Identity.lookup(name)
-        return hub and hub.name or nil
+        return hub and UI.playerText.display(hub.name) or nil
     end)
     local function identityLoop()
         local started = os.clock()

@@ -105,11 +105,21 @@ function Board.summary(match, localPlayer)
             rightLabel = mine and mine.team == "Blue" and "BLUE / YOU" or "BLUE",
             leftTeam = "Red", rightTeam = "Blue" }
     end
-    local best = 0
+    -- The board sorts ties for display, but a shared lead belongs to no
+    -- single portrait. A suicide can leave even the highest score negative.
+    local best, leader
     for _, player in pairs(match.players) do
-        if not player.left then best = math.max(best, Board.score(player, match.mode)) end
+        if not player.left then
+            local score = Board.score(player, match.mode)
+            if best == nil or score > best then
+                best, leader = score, player.index
+            elseif score == best then
+                leader = nil
+            end
+        end
     end
-    return { left = mine and Board.score(mine, match.mode) or 0, right = best,
+    return { left = mine and Board.score(mine, match.mode) or 0, right = best or 0,
+        leaderIndex = best ~= 0 and leader or nil,
         leftLabel = "YOU", rightLabel = "LEADER" }
 end
 
@@ -262,7 +272,7 @@ function Board.results(match, localPlayer, endedAt, matchId)
         if p then
             lines[#lines + 1] = table.concat({ "player", field(p.name or ("Player " .. tostring(p.index + 1))),
                 field(Board.score(p, match.mode)), field(p.kills), field(p.deaths),
-                field(Board.team(p.team) or "-"), p.index == localPlayer and "1" or "0",
+                field(match.mode.teams and Board.team(p.team) or "-"), p.index == localPlayer and "1" or "0",
                 field(p.userId or "-"), field(p.display or "-"), field(p.reports or 0) }, "\t")
             local medals = Board.medals(p)
             if #medals > 0 then

@@ -1,0 +1,13 @@
+[package]
+name = "mjolnir-sim-cabi"
+description = "C ABI rescue shims over blam-sim for native DLLs when HaloSimulation_tag_release.dll strips or alters functions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+blam-sim = { path = "../blam-sim" }

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { Navbar } from "../components/Navbar";
+import { Cu5MultiplayerNotice, MultiplayerSetupLink } from "../components/Cu5MultiplayerNotice";
 import { Footer } from "../components/Footer";
 import { CommunityCallout, MultiplayerFaq, PlaySteps } from "../components/MultiplayerMarketing";
 import { CountUp, Reveal, SpotlightCard } from "../components/Motion";
@@ -181,16 +182,7 @@ export default async function MultiplayerPage() {
                   {data.livePlayers} player{data.livePlayers === 1 ? "" : "s"} online
                 </Link>
               ) : (
-                <Link
-                  href={MULTIPLAYER_RELEASE_PATH}
-                  className="inline-flex items-center gap-2.5 rounded-full border border-gold/30 bg-background/65 px-3.5 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.18em] text-gold backdrop-blur-md transition-colors hover:border-gold/60"
-                >
-                  <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
-                    <span className="mj-live-ring absolute inline-flex size-full rounded-full bg-gold/70" />
-                    <span className="relative inline-flex size-1.5 rounded-full bg-gold" />
-                  </span>
-                  MJOLNIR Core · Multiplayer alpha
-                </Link>
+                <MultiplayerSetupLink />
               )}
             </div>
 
@@ -285,6 +277,11 @@ export default async function MultiplayerPage() {
             </Link>
           </div>
         </div>
+
+        {/* ── CU5 Multiplayer Setup ─────────────────────────────────── */}
+        <section className="mx-auto max-w-6xl px-6 pt-10 md:pt-12">
+          <Cu5MultiplayerNotice />
+        </section>
 
         {/* ── 01 / The Answer & In-Game Multiplayer Showcase ────────── */}
         <section className="mx-auto max-w-6xl px-6 py-20 md:py-28">

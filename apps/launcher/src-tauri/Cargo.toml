@@ -1,6 +1,6 @@
 [package]
 name = "mjolnir-launcher"
-version = "0.28.0"
+version = "0.30.0"
 description = "MJOLNIR Launcher — Mod manager for Halo Campaign Evolved"
 authors = ["devnull9090"]
 edition = "2021"
@@ -50,6 +50,8 @@ ue-asset = { path = "../../../crates/ue-asset" }
 hex = "0.4"
 zip = "2"
 flate2 = "1"
+# Same-directory staging for game settings and completed Theater transfers.
+tempfile = "3"
 # Verifies the code-mods release manifest against the pinned public key
 # (keys/mod-signing.pub); see src/hub.rs.
 ed25519-dalek = "2"

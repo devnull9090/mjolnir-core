@@ -211,7 +211,7 @@ function M.bars(r)
     return { values = values, max = max, minutes = minutes, bars = bars, width = math.min(width, 120), peak = peak }
 end
 
---- The view over a screen. deps: setText, setShown, valid, info (the DLL's
+--- The view over a screen. deps: setText, setShown, displayName, valid, info (the DLL's
 --- medal info), avatar(image, userId) -> shown, tint(block, colour).
 function M.new(deps)
     local self = { tab = 0 }
@@ -269,10 +269,11 @@ function M.new(deps)
             pcall(function() s["Pod" .. k]:SetVisibility(p and 3 or 2) end)
             if p then
                 deps.setText(s["PodPlace" .. k], places[k + 1] .. (p.you and "   /   YOU" or ""))
-                deps.setText(s["PodName" .. k], p.hubName or p.name)
+                deps.setText(s["PodName" .. k], deps.displayName(p.hubName or p.name))
                 deps.setText(s["PodScore" .. k], tostring(p.score or ""))
-                deps.setText(s["PodLine" .. k], string.format("%s KILLS   /   %s DEATHS   /   %s K/D",
-                    tostring(p.kills or 0), tostring(p.deaths or 0), M.ratio(p)))
+                local kills, deaths = tonumber(p.kills) or 0, tonumber(p.deaths) or 0
+                deps.setText(s["PodLine" .. k], string.format("%s %s / %s %s / %s K/D",
+                    kills, kills == 1 and "KILL" or "KILLS", deaths, deaths == 1 and "DEATH" or "DEATHS", M.ratio(p)))
                 deps.avatar(s["PodAvatar" .. k], p.userId)
                 local medals = M.medals(p, deps.info)
                 for j = 0, M.POD_MEDALS - 1 do medal(s, "PodMedal" .. k .. "_" .. j, medals[j + 1]) end
@@ -303,7 +304,7 @@ function M.new(deps)
             if b then
                 deps.setText(s["Best" .. k .. "Label"], b.label)
                 deps.setText(s["Best" .. k .. "Value"], b.value)
-                deps.setText(s["Best" .. k .. "Name"], b.name)
+                deps.setText(s["Best" .. k .. "Name"], deps.displayName(b.name))
             end
         end
     end
@@ -313,7 +314,7 @@ function M.new(deps)
         for i = 0, M.SERIES - 1 do
             local line = chart and chart.series[i + 1]
             deps.setShown(s["LegendSize" .. i], line ~= nil)
-            if line then deps.setText(s["Legend" .. i], line.name) end
+            if line then deps.setText(s["Legend" .. i], deps.displayName(line.name)) end
             for k = 0, M.POINTS - 2 do
                 local seg, at = s["Seg" .. i .. "_" .. k], line and line.segments[k + 1]
                 deps.setShown(seg, at ~= nil)

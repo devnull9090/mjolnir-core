@@ -173,10 +173,10 @@ function Start-Debuggable {
     # Read by WebView2 when the launcher makes its webview; the port answers
     # on 127.0.0.1 only.
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port"
-    try { Start-Process $Exe | Out-Null } finally { Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS }
+    try { $launcher = Start-Process $Exe -PassThru } finally { Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS }
     for ($i = 0; $i -lt 60; $i++) {
         if (Get-PageSocket) {
-            try { if ((Invoke-Page "document.readyState") -eq "complete") { return } } catch { }
+            try { if ((Invoke-Page "document.readyState") -eq "complete") { return $launcher } } catch { }
         }
         Start-Sleep -Seconds 1
     }
@@ -188,7 +188,7 @@ function Start-Debuggable {
 # (the launcher went away mid-run: it is updating itself) or "nothing".
 function Invoke-UpdateAll {
     Set-State "running" "starting the launcher"
-    Start-Debuggable
+    $launcher = Start-Debuggable
     $opened = Invoke-Page $OpenUpdates
     if ($opened -ne "opened") { throw $opened }
     Set-State "running" "checking for updates"
@@ -204,12 +204,14 @@ function Invoke-UpdateAll {
     $last = ""
     while ((Get-Date) -lt $Deadline) {
         Start-Sleep -Seconds 3
-        # A page gone, or emptied as its process goes, is the launcher
-        # restarting into its new self, not the end of the run.
+        # A fast restart can replace the entire window between polls. Let
+        # the new process resume its queue before starting another pass.
         try { $screen = Read-Screen } catch { return "restarted" }
-        if (-not $screen.heading) { return "restarted" }
+        if ($launcher.HasExited -or -not $screen.heading) { return "restarted" }
         $now = "$($screen.heading) / $($screen.button)"
         if ($now -ne $last) { Log "screen: $now"; $last = $now }
+        # Refresh can hide the button or briefly show the previous count.
+        if ($screen.heading -match "^Checking") { continue }
         if ($screen.button -notmatch "^Updating") { return "done" }
     }
     throw "timed out while the launcher was updating"
@@ -227,7 +229,7 @@ try {
     if (Get-Process HaloCampaignEvolved -ErrorAction SilentlyContinue) { throw "the game is running; quit it first" }
     if ($Uninstall) {
         Set-State "running" "uninstalling $Uninstall"
-        Start-Debuggable
+        $null = Start-Debuggable
         $left = Invoke-Page "window.__TAURI_INTERNALS__.invoke('hub_uninstall', { slug: '$Uninstall' }).then((s) => s.installed.length)"
         Stop-Launcher
         Set-State "done" "uninstalled $Uninstall; $left hub mods installed"
@@ -235,7 +237,7 @@ try {
     }
     if ($Install) {
         Set-State "running" "installing $Install"
-        Start-Debuggable
+        $null = Start-Debuggable
         # Started, then polled: a large download outlasts one page call.
         Invoke-Page "window.__mjInstall = 'running'; window.__TAURI_INTERNALS__.invoke('hub_install', { slug: '$Install' }).then((s) => { window.__mjInstall = 'ok ' + s.installed.length; }, (e) => { window.__mjInstall = 'error ' + e; }); 'started'" | Out-Null
         $deadline = (Get-Date).AddMinutes($Minutes)

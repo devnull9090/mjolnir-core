@@ -59,6 +59,7 @@ jobs:
           lua5.4 tools/tests/test_mod_settings.lua
           lua5.4 tools/tests/test_theater_hud.lua
           lua5.4 tools/tests/test_theater_browser.lua
+          lua5.4 tools/tests/test_launcher_replay.lua
           lua5.4 tools/tests/test_player_card.lua
           lua5.4 tools/tests/test_team_picker.lua
           lua5.4 tools/tests/test_flycam_shots.lua
@@ -66,6 +67,7 @@ jobs:
           lua5.4 tools/tests/test_title_skip.lua
           lua5.4 tools/tests/test_hill_marker.lua
           lua5.4 tools/tests/test_flag_marker.lua
+          lua5.4 tools/tests/test_oddball_grip.lua
           lua5.4 tools/tests/test_markers_players.lua
           lua5.4 tools/tests/test_roster.lua
           lua5.4 tools/tests/test_leave_reason.lua
@@ -389,6 +391,7 @@ jobs:
           python -m unittest discover -s tools/level -p test_netgame_items.py
           python -m unittest discover -s tools/level -p test_upgrade_netgame.py
           python -m unittest discover -s tools/level -p test_ce_weapon.py
+          python -m unittest discover -s tools/level -p test_ce_flag_pole.py
           python -m unittest discover -s tools/level -p test_custom_tags.py
           python -m unittest discover -s tools/level -p test_wave2_shaders_vfx.py
       - name: Baked river water pack tests

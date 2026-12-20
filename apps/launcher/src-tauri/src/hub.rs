@@ -37,6 +37,8 @@ use sha2::{Digest, Sha256};
 
 use crate::forge_packs::{self, Dependency, ForgePack};
 
+pub(crate) mod multiplayer;
+
 /// Where a release's cache keeps banks, by container: `banks/<container>/<id>.bnk`.
 const BANKS_DIR: &str = "banks";
 
@@ -265,7 +267,7 @@ pub(crate) const LAUNCHER_FEATURES: &[&str] = &["local-chunk-numbers"];
 /// The headers that tell the hub this is a launcher and what it supports.
 /// Launchers before these sent no headers at all, not even a User-Agent,
 /// which is how the hub tells them apart from browsers.
-fn launcher_headers() -> reqwest::header::HeaderMap {
+pub(crate) fn launcher_headers() -> reqwest::header::HeaderMap {
     let mut headers = reqwest::header::HeaderMap::new();
     if let Ok(v) = reqwest::header::HeaderValue::from_str(env!("CARGO_PKG_VERSION")) {
         headers.insert("X-MJOLNIR-Launcher", v);
@@ -440,9 +442,32 @@ fn mounts(state: &HubState) -> Result<Vec<Mount>, String> {
     mount_plan(state)
 }
 
+/// True when `paks` belongs to Halo: Campaign Evolved CU5 or newer, which
+/// shipped the Firefight chunk (`pakchunk600`) and redesigned `WBP_MainMenu`
+/// (adding Firefight, Theater, Profile, and the shader-preloading progress
+/// bar while removing `RemixButton`).
+pub(crate) fn is_cu5_or_newer(paks: &Path) -> bool {
+    paks.join("pakchunk600-Windows.ucas").is_file()
+}
+
+/// CU4's `pakchunk985-MJOLNIRMENU` (from `mjolnir-ce-runtime <= 1.32.x`)
+/// replaces the entire `WBP_MainMenu` uasset. Mounting it on CU5 overwrites
+/// the redesigned main menu with a broken white box and hides Firefight,
+/// Theater, and the shader-compilation progress bar, whereas `MJOLNIRLobby`
+/// (`>= 0.43.0`) injects `MULTIPLAYER` and `MJOLNIR THEATER` into CU5's
+/// shipped menu via Lua with full shader-lock parity.
+fn skip_stale_cu4_menu_container(slug: &str, container: &str, cu5: bool) -> bool {
+    cu5 && slug == RUNTIME_SLUG && container.starts_with("pakchunk985-MJOLNIRMENU")
+}
+
 // Dependency installs may be midway through a graph update. Their shader
 // preflight needs the current plan without prematurely validating the graph.
 fn mount_plan(state: &HubState) -> Result<Vec<Mount>, String> {
+    let cu5 = paks_dir().is_ok_and(|p| is_cu5_or_newer(&p));
+    mount_plan_with_cu5(state, cu5)
+}
+
+fn mount_plan_with_cu5(state: &HubState, cu5: bool) -> Result<Vec<Mount>, String> {
     let profile = state
         .profiles
         .iter()
@@ -463,6 +488,10 @@ fn mount_plan(state: &HubState) -> Result<Vec<Mount>, String> {
         let release_cache = cache_dir().join(&inst.release_id);
         for (j, container) in inst.containers.iter().enumerate() {
             let local = crate::chunk_numbers::local_number(position);
+            if skip_stale_cu4_menu_container(&inst.slug, container, cu5) {
+                position += 1;
+                continue;
+            }
             let library = library_of(container, &release_cache.join(format!("{container}.utoc")), local);
             let number = library
                 .map(|l| l.number)
@@ -2545,6 +2574,11 @@ pub(crate) fn auth_key() -> Option<String> {
     load_auth().map(|a| a.key)
 }
 
+/// Only share a recording under the account shown in the review dialog.
+pub(crate) fn replay_key(account: &str) -> Option<String> {
+    load_auth().filter(|a| a.user.id == account).map(|a| a.key)
+}
+
 /// Begin pairing: returns the code to show and the page to open.
 pub fn auth_start() -> Result<serde_json::Value, String> {
     let resp = http()?
@@ -3623,38 +3657,7 @@ const RUNTIME_SLUG: &str = "mjolnir-ce-runtime";
 pub fn multiplayer_ready() -> Result<PathBuf, String> {
     let (install, _) = crate::find_game_install().ok_or("The game was not found.")?;
     let mods_dir = crate::mods_dir(&install);
-    let listed = crate::list_script_mods(&mods_dir);
-    let missing: Vec<&str> = MAP_CODE_MODS
-        .iter()
-        .copied()
-        .filter(|id| {
-            !mods_dir.join(id).is_dir() || !listed.iter().any(|m| m.name == *id && m.enabled)
-        })
-        .collect();
-    if !missing.is_empty() {
-        return Err(format!(
-            "The multiplayer mods are not installed or are switched off: {}.",
-            missing.join(", ")
-        ));
-    }
-
-    let state = load_state();
-    let runtime = state
-        .installed
-        .iter()
-        .find(|m| m.slug == RUNTIME_SLUG && cache_complete(m));
-    let enabled = state
-        .profiles
-        .iter()
-        .find(|p| p.name == state.active)
-        .is_some_and(|p| {
-            p.entries
-                .iter()
-                .any(|e| e.slug == RUNTIME_SLUG && e.enabled)
-        });
-    if runtime.is_none() || !enabled {
-        return Err("The CE runtime pack the maps share is not installed or is switched off.".into());
-    }
+    multiplayer::check(&mods_dir)?;
     Ok(mods_dir.join("MJOLNIRLobby"))
 }
 
@@ -4113,6 +4116,73 @@ mod tests {
         // A name from a launcher before suffixes still gets one above it.
         assert_eq!(patch_name("pakchunk902-MJOLNIRHUB-map-0_P", 1), "pakchunk902-MJOLNIRHUB-map-0_1_P");
         assert!(engine_version("pakchunk902-MJOLNIRHUB-map-0_1_P") > engine_version("pakchunk902-MJOLNIRHUB-map-0_P"));
+    }
+
+    #[test]
+    fn cu5_skips_stale_cu4_main_menu_container_without_shifting_neighbors() {
+        let state: HubState = serde_json::from_value(serde_json::json!({
+            "active": "Default",
+            "profiles": [{"name": "Default", "entries": [
+                {"slug": RUNTIME_SLUG, "enabled": true},
+                {"slug": "ce-blood-gulch", "enabled": true},
+            ]}],
+            "installed": [
+                {
+                    "slug": RUNTIME_SLUG,
+                    "name": "MJOLNIR CE runtime",
+                    "version": "1.32.2",
+                    "release_id": "rel-runtime",
+                    "sha256": "",
+                    "containers": [
+                        "pakchunk984-MJOLNIRUI-Windows",
+                        "pakchunk985-MJOLNIRMENU_P",
+                        "pakchunk988-MJOLNIRMAT-Windows",
+                    ],
+                },
+                {
+                    "slug": "ce-blood-gulch",
+                    "name": "Blood Gulch",
+                    "version": "2.0.0",
+                    "release_id": "rel-bgl",
+                    "sha256": "",
+                    "containers": ["pakchunk900-BGL_P"],
+                },
+            ],
+        }))
+        .unwrap();
+
+        let cu4 = mount_plan_with_cu5(&state, false).unwrap();
+        let cu4_names: Vec<&str> = cu4.iter().map(|m| m.base.as_str()).collect();
+        assert_eq!(
+            cu4_names,
+            [
+                "pakchunk984-MJOLNIRHUB-mjolnir-ce-runtime-0_1000_P",
+                "pakchunk985-MJOLNIRHUB-mjolnir-ce-runtime-1_1004_P",
+                "pakchunk988-MJOLNIRHUB-mjolnir-ce-runtime-2_1008_P",
+                "pakchunk10003-MJOLNIRHUB-ce-blood-gulch-0_1012_P",
+            ]
+        );
+
+        let cu5 = mount_plan_with_cu5(&state, true).unwrap();
+        let cu5_names: Vec<&str> = cu5.iter().map(|m| m.base.as_str()).collect();
+        assert_eq!(
+            cu5_names,
+            [
+                "pakchunk984-MJOLNIRHUB-mjolnir-ce-runtime-0_1000_P",
+                "pakchunk988-MJOLNIRHUB-mjolnir-ce-runtime-2_1008_P",
+                "pakchunk10003-MJOLNIRHUB-ce-blood-gulch-0_1012_P",
+            ]
+        );
+
+        // An already-mounted CU4 menu container sitting in Paks is flagged as a
+        // stray on CU5 so prepare_launch() -> materialize() deletes it.
+        let scratch = std::env::temp_dir().join(format!("mjolnir-cu5-menu-stray-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&scratch);
+        fs::create_dir_all(&scratch).unwrap();
+        let stale = "pakchunk985-MJOLNIRHUB-mjolnir-ce-runtime-1_1004_P.utoc";
+        fs::write(scratch.join(stale), b"cu4-menu").unwrap();
+        assert_eq!(paks_strays(&cu5, &scratch).unwrap(), [stale]);
+        let _ = fs::remove_dir_all(&scratch);
     }
 
     /// A container holding one package and a shader library named for

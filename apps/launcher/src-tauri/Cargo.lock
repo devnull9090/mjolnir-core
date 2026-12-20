@@ -383,6 +383,7 @@ dependencies = [
 name = "blam-tag"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "blam-defs",
  "serde",
  "thiserror 2.0.19",
@@ -2570,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "mjolnir-launcher"
-version = "0.28.0"
+version = "0.30.0"
 dependencies = [
  "blam-megalo",
  "blam-pack",
@@ -2591,6 +2592,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tempfile",
  "ue-asset",
  "ue-iostore",
  "zip 2.4.2",

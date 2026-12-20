@@ -9,7 +9,84 @@
 
 #define FD_METRES 3.048f
 #define FD_ENTRY_COUNT 651
-#define FD_ENTRY(mv, i) ((mv) + 0x14fc + (size_t)(i) * 0x4c)
+#define FD_ENTRY(mv, i) ((mv) + fd.profile->mv_entry_table + (size_t)(i) * 0x4c)
+typedef struct {
+    DWORD timestamp;
+    uint32_t rva_sandbox_edit;
+    uint32_t rva_object_origin;
+    uint32_t rva_block_bases;
+    uint32_t rva_tag_table;
+    uint32_t rva_scenario;
+    uint32_t rva_pre_pose;
+    uint32_t rva_pose;
+    uint32_t rva_wake;
+    uint32_t rva_modified1;
+    uint32_t rva_modified2;
+    uint32_t rva_dirty;
+    uint32_t rva_live_mv;
+    size_t mv_bounds;
+    size_t mv_entry_table;
+    size_t scenario_palettes;
+    size_t scenario_weapons;
+    size_t scenario_equipment;
+    size_t scenario_cutscene_flags;
+    size_t crate_model_handle;
+    size_t megalo_objects_tls;
+    size_t biped_contact_flags;
+    size_t biped_contact_material;
+    size_t biped_contact_support;
+    size_t biped_contact_surface;
+    size_t biped_contact_handle;
+    size_t biped_contact_normal;
+    size_t biped_min_size;
+} sim_runtime_profile;
+static const sim_runtime_profile SIM_RUNTIME_PROFILES[] = {
+    {
+        /* CU4 Steam */
+        0x6a7a740au,
+        0x2fe810u, 0x5a6780u, 0x2c2ccc0u, 0x182d1e8u, 0x10c3558u,
+        0x5ec880u, 0x59f600u, 0x5a5eb0u,  0x59f470u,  0x5aa740u,  0x4d1b70u, 0x32b600u,
+        0x2c8u,    0x14fcu,   0x214u,     0x160u,     0x148u,     0x404u,    0x60u,      0x3a0u,
+        0x9d8u,    0x9deu,    0x9e4u,     0x9ecu,     0x9f0u,     0xa04u,    0xa1cu,
+    },
+    {
+        /* CU4 Game Pass */
+        0x6a7a741du,
+        0x2fe810u, 0x5a6780u, 0x2c2ccc0u, 0x182d1e8u, 0x10c3558u,
+        0x5ec880u, 0x59f600u, 0x5a5eb0u,  0x59f470u,  0x5aa740u,  0x4d1b70u, 0x32b600u,
+        0x2c8u,    0x14fcu,   0x214u,     0x160u,     0x148u,     0x404u,    0x60u,      0x3a0u,
+        0x9d8u,    0x9deu,    0x9e4u,     0x9ecu,     0x9f0u,     0xa04u,    0xa1cu,
+    },
+    {
+        /* CU5 Steam */
+        0x6b0f0a65u,
+        0x324d10u, 0x5ac6f0u, 0x2bbf400u, 0x17c1250u, 0x1093ed0u,
+        0x5ef0c0u, 0x5a58d0u, 0x5abe10u,  0x5a5740u,  0x5b04e0u,  0x4d6dd0u, 0x34ca30u,
+        0x198u,    0x13ccu,   0x228u,     0x174u,     0x15cu,     0x400u,    0x4cu,      0x380u,
+        0xa00u,    0xa06u,    0xa0cu,     0xa14u,     0xa18u,     0xa2cu,    0xa44u,
+    },
+    {
+        /* CU5 Steam 27436018 */
+        0x6b21bb78u,
+        0x324ca0u, 0x5acbd0u, 0x2bbf400u, 0x17c1250u, 0x1093fd0u,
+        0x5ef550u, 0x5a5d80u, 0x5ac2f0u,  0x5a5bf0u,  0x5b09c0u,  0x4d6aa0u, 0x34c740u,
+        0x198u,    0x13ccu,   0x228u,     0x174u,     0x15cu,     0x400u,    0x4cu,      0x380u,
+        0xa00u,    0xa06u,    0xa0cu,     0xa14u,     0xa18u,     0xa2cu,    0xa44u,
+    },
+    {
+        /* CU5 Game Pass 1174353 */
+        0x6b21bd9au,
+        0x324ca0u, 0x5acbd0u, 0x2bbf400u, 0x17c1250u, 0x1093fd0u,
+        0x5ef550u, 0x5a5d80u, 0x5ac2f0u,  0x5a5bf0u,  0x5b09c0u,  0x4d6aa0u, 0x34c740u,
+        0x198u,    0x13ccu,   0x228u,     0x174u,     0x15cu,     0x400u,    0x4cu,      0x380u,
+        0xa00u,    0xa06u,    0xa0cu,     0xa14u,     0xa18u,     0xa2cu,    0xa44u,
+    },
+};
+static const sim_runtime_profile *sim_runtime_profile_for_stamp(DWORD stamp) {
+    for (size_t i = 0; i < sizeof SIM_RUNTIME_PROFILES / sizeof SIM_RUNTIME_PROFILES[0]; i++)
+        if (SIM_RUNTIME_PROFILES[i].timestamp == stamp) return &SIM_RUNTIME_PROFILES[i];
+    return NULL;
+}
 typedef void *(*fd_live_fn)(void);
 typedef unsigned char (*fd_edit_fn)(unsigned);
 typedef void (*fd_origin_fn)(uint32_t, float *);
@@ -28,6 +105,7 @@ typedef struct {
 typedef struct { float center[3], radius; uint32_t handle; } fd_obstacle;
 static struct {
     unsigned char *base, *mv;
+    const sim_runtime_profile *profile;
     uint64_t instance;
     int checked, supported, disabled, definitions, last_tick, was_client, forge_checked;
     forge_door_config config[FORGE_DOOR_MAX_DEFINITIONS];
@@ -47,6 +125,13 @@ static unsigned char *fd_slot(unsigned char *table, unsigned index, unsigned str
     return data + (size_t)index * stride;
 }
 
+static unsigned char *fd_player_slot(unsigned char *table, unsigned index, unsigned limit) {
+    if (!table || *(uint32_t *)(table + 0x28) != 0x64407440 || !table[0x31]) return NULL;
+    unsigned stride = *(uint32_t *)(table + 0x20);
+    if (stride != 0x4b0u && stride != 0x500u) return NULL;
+    return fd_slot(table, index, stride, limit);
+}
+
 static unsigned char *fd_object(unsigned char *tls, uint32_t handle) {
     if (handle == UINT32_MAX || !(handle >> 16)) return NULL;
     unsigned char *table = *(unsigned char **)(tls + 0x20);
@@ -61,15 +146,15 @@ static unsigned char *fd_object(unsigned char *tls, uint32_t handle) {
 }
 
 static unsigned char *fd_block(uint32_t handle, unsigned index, unsigned dwords) {
-    if (handle == UINT32_MAX) return NULL;
-    unsigned char **bases = (unsigned char **)(fd.base + 0x2c2ccc0);
+    if (handle == UINT32_MAX || !fd.profile) return NULL;
+    unsigned char **bases = (unsigned char **)(fd.base + fd.profile->rva_block_bases);
     unsigned char *base = bases[handle >> 28];
     return base ? base + ((uint64_t)handle + (uint64_t)index * dwords) * 4 : NULL;
 }
 
 static unsigned char *fd_tag_root(uint32_t tag, const char group[4]) {
-    if (tag == UINT32_MAX || !(tag >> 16)) return NULL;
-    unsigned char *table = *(unsigned char **)(fd.base + 0x182d1e8);
+    if (tag == UINT32_MAX || !(tag >> 16) || !fd.profile) return NULL;
+    unsigned char *table = *(unsigned char **)(fd.base + fd.profile->rva_tag_table);
     unsigned char *slot = fd_slot(table, tag & 0xffff, 0x30, 65536);
     if (!slot || *(uint16_t *)slot != (uint16_t)(tag >> 16) || memcmp(slot + 4, group, 4)) return NULL;
     return fd_block(*(uint32_t *)(slot + 0x1c), 0, 1);
@@ -78,7 +163,7 @@ static unsigned char *fd_tag_root(uint32_t tag, const char group[4]) {
 static int fd_tag_fixed(uint32_t tag, void *context) {
     (void)context;
     unsigned char *crate = fd_tag_root(tag, "colb");
-    unsigned char *model = crate ? fd_tag_root(*(uint32_t *)(crate + 0x60), "tmlh") : NULL;
+    unsigned char *model = crate ? fd_tag_root(*(uint32_t *)(crate + fd.profile->crate_model_handle), "tmlh") : NULL;
     unsigned char *physics = model ? fd_tag_root(*(uint32_t *)(model + 0x2c), "omhp") : NULL;
     int count = physics ? *(int *)(physics + 0x5c) : 0;
     if (count < 1 || count > 64) return 0;
@@ -99,11 +184,12 @@ static int fd_stationary_crate(const unsigned char *object) {
 static uint32_t fd_palette_tag(const unsigned char *entry) {
     int flat = *(const int16_t *)(entry + 2);
     unsigned variant = entry[0x2e];
-    unsigned char *scenario = *(unsigned char **)(fd.base + 0x10c3558);
-    int count = scenario ? *(int *)(scenario + 0x214) : 0;
+    unsigned char *scenario = *(unsigned char **)(fd.base + fd.profile->rva_scenario);
+    size_t pal_off = fd.profile->scenario_palettes;
+    int count = scenario ? *(int *)(scenario + pal_off) : 0;
     if (flat < 0 || count < 0 || count > 16) return UINT32_MAX;
     for (int p = 0; p < count; p++) {
-        unsigned char *palette = fd_block(*(uint32_t *)(scenario + 0x218), (unsigned)p, 5);
+        unsigned char *palette = fd_block(*(uint32_t *)(scenario + pal_off + 4), (unsigned)p, 5);
         if (!palette) return UINT32_MAX;
         int entries = *(int *)(palette + 8);
         if (entries < 0 || entries > 256) return UINT32_MAX;
@@ -147,7 +233,7 @@ static int fd_same_pose(const fd_panel *p, const unsigned char *entry) {
 static int fd_bounds(const float position[3], const float forward[3], const float up[3]) {
     float left[3];
     if (!forge_door_basis(forward, up, left)) return 0;
-    return forge_door_in_bounds(position, (const float *)(fd.mv + 0x2c8));
+    return forge_door_in_bounds(position, (const float *)(fd.mv + fd.profile->mv_bounds));
 }
 
 static int fd_move(fd_panel *p, float offset) {
@@ -156,28 +242,28 @@ static int fd_move(fd_panel *p, float offset) {
     memcpy(forward, p->forward, sizeof forward); memcpy(up, p->up, sizeof up);
     if (!fd_bounds(position, forward, up)) return 0;
     if (!memcmp(position, p->last, sizeof position)) return 1;
-    ((fd_pre_fn)(fd.base + 0x5ec880))(p->handle, position, forward, up);
+    ((fd_pre_fn)(fd.base + fd.profile->rva_pre_pose))(p->handle, position, forward, up);
     if (!fd_bounds(position, forward, up)) return 0;
     for (int k = 0; k < 3; k++) {
         float desired = p->closed[k] + p->up[k] * offset / FD_METRES;
         if (fabsf(position[k] - desired) > 0.0001f || fabsf(forward[k] - p->forward[k]) > 0.00001f
             || fabsf(up[k] - p->up[k]) > 0.00001f) return 0;
     }
-    if (!((fd_pose_fn)(fd.base + 0x59f600))(p->handle, position, forward, up, NULL, 1, 1, 0, 0)) return 0;
+    if (!((fd_pose_fn)(fd.base + fd.profile->rva_pose))(p->handle, position, forward, up, NULL, 1, 1, 0, 0)) return 0;
     /* Fixed crates otherwise remain asleep: the pose/physics setter alone
        does not schedule the active-object pass which publishes the render
        interpolation transform. Use the same wake/modified/active sequence as
        native Forge's held-object update (303060), without changing its mode. */
-    ((fd_wake_fn)(fd.base + 0x5a5eb0))(p->handle, 0);
-    ((fd_modified_fn)(fd.base + 0x59f470))(p->handle);
-    ((fd_modified_fn)(fd.base + 0x5aa740))(p->handle);
+    ((fd_wake_fn)(fd.base + fd.profile->rva_wake))(p->handle, 0);
+    ((fd_modified_fn)(fd.base + fd.profile->rva_modified1))(p->handle);
+    ((fd_modified_fn)(fd.base + fd.profile->rva_modified2))(p->handle);
     /* Forge reapplies every live MV pose each tick. Keep this transient pose
        in sync; only the save copy receives the authored closed origin. */
     unsigned char *e = FD_ENTRY(fd.mv, p->entry);
     memcpy(e + 8, position, sizeof position);
     memcpy(e + 0x14, forward, sizeof forward); memcpy(e + 0x20, up, sizeof up);
     memcpy(p->last, position, sizeof position);
-    ((fd_dirty_fn)(fd.base + 0x4d1b70))((unsigned)p->entry, 2);
+    ((fd_dirty_fn)(fd.base + fd.profile->rva_dirty))((unsigned)p->entry, 2);
     return 1;
 }
 
@@ -216,7 +302,7 @@ static int fd_load(void) {
     for (int i = 0; i < fd.definitions; i++) if (matches[i] != 1) good = 0;
     if (!good) return 0;
     memset(fd.tags, 0xff, sizeof fd.tags);
-    unsigned char *table = *(unsigned char **)(fd.base + 0x182d1e8);
+    unsigned char *table = *(unsigned char **)(fd.base + fd.profile->rva_tag_table);
     unsigned char *data = table ? *(unsigned char **)(table + 0x50) : NULL;
     int count = table ? *(int *)(table + 0x44) : 0;
     if (!data || count < 0 || count > 65536) return 0;
@@ -237,7 +323,8 @@ static int fd_ready(unsigned char **tls_out) {
         if (!fd.base) return 0;
         IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(fd.base + ((IMAGE_DOS_HEADER *)fd.base)->e_lfanew);
         DWORD stamp = nt->FileHeader.TimeDateStamp;
-        fd.supported = stamp == 0x6a7a740a || stamp == 0x6a7a741d;
+        fd.profile = sim_runtime_profile_for_stamp(stamp);
+        fd.supported = fd.profile != NULL;
         fd.checked = 1;
         if (!fd.supported) fireteam_log("forge doors: unsupported simulation timestamp %08lx; disabled", stamp);
     }
@@ -246,7 +333,7 @@ static int fd_ready(unsigned char **tls_out) {
     if (!g || g[0] || !g[1] || g[0x10] != 3) {
         fd.mv = NULL; memset(fd.panels, 0, sizeof fd.panels); return 0;
     }
-    unsigned char *mv = ((fd_live_fn)(fd.base + 0x32b600))();
+    unsigned char *mv = ((fd_live_fn)(fd.base + fd.profile->rva_live_mv))();
     if (!mv) return 0;
     uint64_t instance = *(uint64_t *)(g + 0x18);
     if (fd.mv != mv || fd.instance != instance) {
@@ -299,12 +386,12 @@ static void fd_run(unsigned char *tls, float dt, int force_editing) {
     int pn = pt ? *(int *)(pt + 0x44) : 0;
     if (pn < 0 || pn > 16) return;
     for (int i = 0; pd && i < pn; i++) {
-        unsigned char *player = fd_slot(pt, (unsigned)i, 0x4b0, 16);
+        unsigned char *player = fd_player_slot(pt, (unsigned)i, 16);
         if (!player || !*(uint16_t *)player) continue;
         uint32_t unit = *(uint32_t *)(player + 0x28);
         if (!fd_object(tls, unit)) continue;
-        if (sandbox && ((fd_edit_fn)(fd.base + 0x2fe810))((unsigned)i)) { editing = 1; continue; }
-        ((fd_origin_fn)(fd.base + 0x5a6780))(unit, players[player_count]);
+        if (sandbox && ((fd_edit_fn)(fd.base + fd.profile->rva_sandbox_edit))((unsigned)i)) { editing = 1; continue; }
+        ((fd_origin_fn)(fd.base + fd.profile->rva_object_origin))(unit, players[player_count]);
         for (int k = 0; k < 3; k++) players[player_count][k] *= FD_METRES;
         player_count++;
     }

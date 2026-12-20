@@ -173,7 +173,7 @@ assert(NiagaraFx.applyParameters({ IsValid = function() return false end }, { Sp
 -- Lexical scoping & 200-local guard on MJOLNIRLevelLoader main.lua
 local mainChunk, loadErr = loadfile("mods/MJOLNIRLevelLoader/Scripts/main.lua")
 assert(mainChunk ~= nil, "main.lua failed Lua 5.4 loadfile: " .. tostring(loadErr))
-local mainSrc = assert(io.open("mods/MJOLNIRLevelLoader/Scripts/main.lua", "rb")):read("*a")
+local mainSrc = assert(io.open("mods/MJOLNIRLevelLoader/Scripts/main.lua", "rb")):read("*a"):gsub("\r\n", "\n")
 local declPos = mainSrc:find("\nlocal Effects\n", 1, true)
 local clearPos = mainSrc:find("\nlocal function clearActors%(%)")
 assert(declPos and clearPos and declPos < clearPos, "local Effects must be forward-declared before clearActors()")

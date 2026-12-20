@@ -188,11 +188,11 @@ export default function UpdaterBanner({ updater, onOpenUpdates }: UpdaterBannerP
   if (status === "idle" || status === "checking" || status === "dismissed" || !update) return null;
 
   return (
-    <div className="bg-mjolnir-gold/15 border-b border-mjolnir-gold/30 px-6 py-2.5 flex items-center justify-between">
+    <div className="notice">
       <div className="flex items-center gap-3">
         <span className="w-2 h-2 rounded-full bg-mjolnir-gold animate-pulse" />
         <span className="text-xs text-text-primary font-medium">
-          Update Available: <strong className="text-mjolnir-gold">v{update.version}</strong>
+          Launcher update <strong className="text-mjolnir-gold">v{update.version}</strong>
         </span>
         {status === "downloading" && totalBytes > 0 && (
           <span className="text-xs text-text-secondary">
@@ -201,11 +201,11 @@ export default function UpdaterBanner({ updater, onOpenUpdates }: UpdaterBannerP
         )}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 pl-5">
         {status === "available" && (
           <>
             <button
-              onClick={handleInstall}
+              onClick={() => void handleInstall().catch(console.error)}
               className="px-3 py-1 rounded bg-mjolnir-gold text-surface-primary text-xs font-bold hover:brightness-110 transition-all cursor-pointer"
             >
               Update Now
@@ -235,7 +235,7 @@ export default function UpdaterBanner({ updater, onOpenUpdates }: UpdaterBannerP
         )}
         {status === "error" && (
           <button
-            onClick={handleInstall}
+            onClick={() => void handleInstall().catch(console.error)}
             className="text-xs text-red-400 font-semibold hover:text-red-300 cursor-pointer"
           >
             Retry Update

@@ -106,4 +106,24 @@ eq(list[2].me, true, "local user 0 is")
 local unmarked = { seats = { [3] = { alive = true, at = { X = 0, Y = 0, Z = 0 } } } }
 eq(withRoster.fromRoster(match, unmarked, 3)[1].me, true, "the index when no seat is marked")
 
+-- The carrier's local seat can change as the roster fills in. Use the
+-- carrier's team for either objective, and no team in free-for-all.
+local function objective()
+    return { tick = function() end }
+end
+local objectives = dofile("mods/MJOLNIRHud/Scripts/markers.lua").new({
+    Hill = {}, FlagPose = {}, FlagMark = { new=objective, ball=objective },
+    OddballGrip = { new=function() return {} end },
+})
+for _, family in ipairs({ "ctf", "oddball" }) do
+    local round = { mode={ family=family, teams=true }, players={ [0]={team="Red"}, [4]={team="Blue"} } }
+    objectives.tick(round, 0, nil, false, 0)
+    eq(round.grip.team, "Red", family .. " host gloves")
+    objectives.tick(round, 1, nil, false, 4)
+    eq(round.grip.team, "Blue", family .. " guest gloves")
+end
+local free = { mode={ family="oddball", teams=false }, players={ [0]={team="Red"} } }
+objectives.tick(free, 0, nil, false, 0)
+eq(free.grip.team, nil, "free-for-all keeps the equipped armour")
+
 print("ok")

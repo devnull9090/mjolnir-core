@@ -33,6 +33,7 @@
 #include <tlhelp32.h>
 #include <io.h>
 #include <fcntl.h>
+#include "jip_core.h"
 
 typedef void *(__fastcall *fname_ctor_t)(void *self, const wchar_t *name, int find_type, void *unused);
 typedef void *(__fastcall *fweak_ctor_t)(void *self, const void *object);
@@ -64,6 +65,7 @@ enum {
     SCAN_GDK_INVITE,
     SCAN_GDK_TICK,
     SCAN_LEAVE_SESSION,
+    SCAN_EAC_DISABLED,
     SCAN_SOLO_SESSION,
     SCAN_PRE_LOGIN,
     SCAN_PAWN_BEGIN_PLAY,
@@ -104,6 +106,78 @@ static int scan_ready(int id);
 static int scans_ready_all(void);
 static unsigned char *scan_get(int id, int *hits);
 static void lg_travel_note(void); /* listener_guard.h */
+static void audio_block_forget(void);
+
+static unsigned pe_timestamp_of(const unsigned char *base) {
+    if (!base) return 0;
+    __try {
+        const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+        const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+        return nt->FileHeader.TimeDateStamp;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+static int is_cu5_exe(void) {
+    static LONG state = -1;
+    LONG s = InterlockedCompareExchange(&state, 0, 0);
+    if (s >= 0) return (int)s;
+    unsigned ts = pe_timestamp_of((const unsigned char *)GetModuleHandleA(NULL));
+    if (!ts) return 0;
+    /* Steam CU5, Steam 27436018, Game Pass CU5 1174353 */
+    s = (ts == 0x8b756d3eu || ts == 0x0d7796c2u || ts == 0xf254a089u) ? 1 : 0;
+    InterlockedExchange(&state, s);
+    return (int)s;
+}
+
+static int is_cu5_sim(void) {
+    static LONG state = -1;
+    LONG s = InterlockedCompareExchange(&state, 0, 0);
+    if (s >= 0) return (int)s;
+    const unsigned char *sim = (const unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
+    if (!sim) return 0;
+    unsigned ts = pe_timestamp_of(sim);
+    if (!ts) return 0;
+    /* Steam CU5, Steam 27436018, Game Pass CU5 1174353 (the same code as 27436018) */
+    s = (ts == 0x6b0f0a65u || ts == 0x6b21bb78u || ts == 0x6b21bd9au) ? 1 : 0;
+    InterlockedExchange(&state, s);
+    return (int)s;
+}
+
+static size_t sim_session_stride(void) { return is_cu5_sim() ? 0x5ae78u : 0x5b9e8u; }
+static size_t sim_session_life_off(void) { return is_cu5_sim() ? 0x5a8f0u : 0x5b460u; }
+static size_t sim_session_own_off(void) { return is_cu5_sim() ? 0x4104u : 0x3e04u; }
+static size_t sim_member_stride(void) { return is_cu5_sim() ? 0xc8u : 0xb0u; }
+static size_t sim_member_cfg_size(void) { return is_cu5_sim() ? 0xa8u : 0x90u; }
+static size_t sim_member_team_off(void) { return is_cu5_sim() ? 0xc0u : 0xa8u; }
+static size_t sim_member_desired_off(void) { return is_cu5_sim() ? 0x9eu : 0x86u; }
+static size_t sim_session_players_param_off(void) { return is_cu5_sim() ? 0x4858u : 0x44f8u; }
+static size_t sim_session_players_flag_off(void) { return is_cu5_sim() ? 0x48d8u : 0x4578u; }
+static size_t sim_session_players_present_off(void) { return is_cu5_sim() ? 0x48e0u : 0x4580u; }
+static size_t sim_session_players_hdr_off(void) { return is_cu5_sim() ? 0x48e4u : 0x4584u; }
+static size_t sim_session_players_list_off(void) { return is_cu5_sim() ? 0x4958u : 0x45f8u; }
+static size_t sim_session_players_dirty_off(void) { return is_cu5_sim() ? 0x4888u : 0x4528u; }
+static size_t sim_session_mode_flag_off(void) { return is_cu5_sim() ? 0x4690u : 0x4330u; }
+static size_t sim_session_mode_val_off(void) { return is_cu5_sim() ? 0x4698u : 0x4338u; }
+static size_t sim_session_map_param_off(void) { return is_cu5_sim() ? 0x46a0u : 0x4340u; }
+static size_t sim_session_gv_flag_off(void) { return is_cu5_sim() ? 0x6908u : 0x63c0u; }
+static size_t sim_session_gv_present_off(void) { return is_cu5_sim() ? 0x6910u : 0x63c8u; }
+static size_t sim_session_gv_data_off(void) { return is_cu5_sim() ? 0x6914u : 0x63ccu; }
+static size_t sim_session_gv_teams_off(void) { return is_cu5_sim() ? 0x18cu : 0x2bcu; }
+static size_t sim_session_mv_flag_off(void) { return is_cu5_sim() ? 0x30210u : 0x2fcc8u; }
+static size_t sim_session_mv_val_off(void) { return is_cu5_sim() ? 0x30218u : 0x2fcd0u; }
+static size_t sim_session_mv_data_off(void) { return is_cu5_sim() ? 0x30223u : 0x2fcdbu; }
+static size_t sim_session_param_list_off(void) { return is_cu5_sim() ? 0x4450u : 0x40f0u; }
+static size_t sim_param_list_entries_off(void) { return is_cu5_sim() ? 0x56380u : 0x57238u; }
+static int sim_param_count(void) { return is_cu5_sim() ? 0x22 : 0x25; }
+static size_t sim_g_end_flag_off(void) { return is_cu5_sim() ? 0x1e544u : 0x1ebccu; }
+static size_t sim_g_end_init_off(void) { return is_cu5_sim() ? 0x1e538u : 0x1ebc0u; }
+static size_t sim_player_stride(void) { return is_cu5_sim() ? 0x500u : 0x4b0u; }
+static size_t sim_player_team_off(void) { return is_cu5_sim() ? 0x4f4u : 0x4a4u; }
+static size_t sim_channel_state_off(void) { return is_cu5_sim() ? 0x110cu : 0x10ccu; }
 
 /* The directory this DLL sits in, with a trailing backslash. Every export
    asks for it first, so this also starts the code searches' worker thread
@@ -450,6 +524,18 @@ static void track_lobby(void *lobby, const char *how) {
     fireteam_log("lobby: %s %p", how, lobby);
 }
 
+static void mjolnir_set_join_time(void);
+static void hold_anti_cheat_kick(int on);
+
+/* The connection string mjolnir_join last queued: the anti-cheat kick is held
+   off only for the lobby it leads to. An official session's join is a
+   different string, so its shipped kick stays. */
+static char mjolnir_join_connect[4096];
+
+static int joining_our_lobby(const char *connection) {
+    return connection && mjolnir_join_connect[0] && strcmp(connection, mjolnir_join_connect) == 0;
+}
+
 /* PFMultiplayerJoinLobby(handle, newMember, connectionString, joinConfiguration,
    asyncContext, lobby). */
 static long __stdcall hook_join_lobby(void *handle, void *member, const char *connection, void *config, void *context,
@@ -458,7 +544,13 @@ static long __stdcall hook_join_lobby(void *handle, void *member, const char *co
                  connection ? (unsigned)strlen(connection) : 0u);
     long hr = real_join_lobby(handle, member, connection, config, context, lobby);
     fireteam_log("lobby: PFMultiplayerJoinLobby returned 0x%08lx", (unsigned long)hr);
-    if (hr >= 0 && lobby) track_lobby(*(void **)lobby, "joined");
+    if (hr >= 0 && lobby) {
+        track_lobby(*(void **)lobby, "joined");
+        int ours = joining_our_lobby(connection);
+        if (ours) mjolnir_set_join_time();
+        hold_anti_cheat_kick(ours);
+        if (ours) fireteam_log("session: joined a MJOLNIR lobby: the anti-cheat kick is held off");
+    }
     return hr;
 }
 
@@ -471,6 +563,9 @@ static volatile LONG keep_lobby;
    leave on the way back to the menu (exe 0x7abf235, the online session
    subsystem) retries without pause when refused: 9,172 times in 7 s. */
 static __declspec(thread) int in_leave_session;
+
+/* Record when the client joined a lobby so early LeaveSession calls can be identified. */
+static volatile ULONGLONG join_time_ms;
 #define KEEP_LOBBY_REFUSED ((long)0x80004005) /* E_FAIL */
 
 static long __stdcall hook_lobby_leave(void *lobby, void *user, void *context) {
@@ -941,14 +1036,19 @@ static void __fastcall hook_register_peer(void *transport, unsigned long long *i
 static const unsigned char REGISTER_PEER[] = {0x48, 0x8B, 0xC4, 0x4C, 0x89, 0x40, 0x18, 0x48, 0x89, 0x50, 0x10,
                                               0x55, 0x53, 0x48, 0x8D, 0x68, 0xA1, 0x48, 0x81, 0xEC, 0xC8, 0x00,
                                               0x00, 0x00, 0x48, 0x89, 0x70, 0xE8, 0x48, 0x8D, 0x59, 0x58};
+static const unsigned char REGISTER_PEER_CU5[] = {0x48, 0x8B, 0xC4, 0x4C, 0x89, 0x40, 0x18, 0x48, 0x89, 0x50, 0x10, 0x55,
+                                                  0x53, 0x48, 0x8D, 0x68, 0xA1, 0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00,
+                                                  0x48, 0x89, 0x70, 0xE8, 0x48, 0x8D, 0x99, 0x80, 0x00, 0x00, 0x00};
 
 static void *inline_hook(unsigned char *fn, size_t stolen, void *hook);
 
 static const char *hook_peer_table(void) {
     if (real_register_peer) return "already hooked";
     int hits;
-    unsigned char *fn = find_in_module((unsigned char *)GetModuleHandleA(NULL), REGISTER_PEER, NULL,
-                                       sizeof REGISTER_PEER, 1, &hits);
+    int cu5 = is_cu5_exe();
+    unsigned char *fn = find_in_module((unsigned char *)GetModuleHandleA(NULL),
+                                       cu5 ? REGISTER_PEER_CU5 : REGISTER_PEER, NULL,
+                                       cu5 ? sizeof REGISTER_PEER_CU5 : sizeof REGISTER_PEER, 1, &hits);
     if (!fn) return hits ? "peer registration matched more than once" : "peer registration not found";
     /* mov rax,rsp / mov [rax+18h],r8 / mov [rax+10h],rdx / push rbp / push rbx /
        lea rbp,[rax-5Fh]: 17 bytes, nothing position-dependent. */
@@ -2078,13 +2178,116 @@ static leave_session_public_t real_leave_session_public;
 static const unsigned char LEAVE_SESSION_PUBLIC_PROLOGUE[] = {0x40, 0x55, 0x53, 0x57, 0x41, 0x55, 0x41, 0x56,
                                                               0x48, 0x8D, 0x6C, 0x24, 0xC9};
 
+
+
+/* The public LeaveSession hands the caller a shared pointer pair in `out`:
+   the object (its vtable slot +0x28 is called with the caller's continuation)
+   and its reference controller. When the anti-cheat kick is refused, give the
+   caller an object whose slot does nothing; the caller frees its continuation
+   itself and the session stays joined. */
+typedef void *(__fastcall *leave_task_call_t)(void *task, void *continuation);
+static void *__fastcall ignore_leave_task(void *task, void *continuation) {
+    (void)task;
+    (void)continuation;
+    return NULL;
+}
+static leave_task_call_t fake_leave_task_vtable[6] = {ignore_leave_task, ignore_leave_task, ignore_leave_task,
+                                                      ignore_leave_task, ignore_leave_task, ignore_leave_task};
+static struct {
+    leave_task_call_t *vtable;
+} fake_leave_task = {fake_leave_task_vtable};
+
+static void mjolnir_set_join_time(void) {
+    join_time_ms = GetTickCount64();
+}
+
 static void *__fastcall hook_leave_session_public(void *self, void *out, unsigned char *params) {
     char line[CALLER_STACK];
     caller_stack(line);
-    drop_held_world("LeaveSession");
     fireteam_log("session: LeaveSession asked (name %u/%u destroy %u) from%s", params ? *(unsigned *)(params + 4) : 0u,
                  params ? *(unsigned *)(params + 8) : 0u, params ? params[0xc] : 0u, line);
+
+    /* Anti-cheat kicks happen ~2 seconds after join with -noeac. Block them,
+       for a join into a MJOLNIR lobby only (the join time is set there). */
+    ULONGLONG saved = join_time_ms;
+    if (saved) {
+        ULONGLONG now = GetTickCount64();
+        ULONGLONG elapsed = now - saved;
+        if (elapsed < 10000) {
+            fireteam_log("session: blocking early LeaveSession (anti-cheat kick, %llu ms after join)", elapsed);
+            if (out) {
+                *(void **)out = &fake_leave_task;
+                *((void **)out + 1) = NULL;
+            }
+            return out;
+        }
+        join_time_ms = 0;
+    }
+
+    /* A real leave: the CU5 kick hold, if this machine joined a MJOLNIR lobby,
+       ends with the session it was for. */
+    hold_anti_cheat_kick(0);
+    drop_held_world("LeaveSession");
     return real_leave_session_public(self, out, params);
+}
+
+/* CU5's anti-cheat readiness tick (exe 0x8050230, vtable slot +0x308) shows
+   the "Protected multiplayer is unavailable while Easy Anti-Cheat is
+   disabled." error when -noeac leaves its channel disabled. It builds the
+   error text and calls [rax+0xbb8] (exe 0x805057f); that call resolves through
+   the online services error flow to public LeaveSession (0x70ea46a) and the
+   frontend travel, kicking a joiner ~4 s after PFMultiplayerJoinLobby. The
+   pattern stops just before the call so the scan still verifies after the
+   call is patched; skipping the call leaves the error text's cleanup and the
+   tick's "handled" byte in place, so it never retries.
+   The call is only held off while this machine is in a join mjolnir_join
+   made, into a MJOLNIR lobby: an official session (Firefight matchmaking)
+   keeps the shipped call, and so keeps its own anti-cheat check.
+   The pattern starts at the store before it ([rbx+0x8e]; a twin error path
+   stores [rbx+0xa0]) and masks the global's displacement and the call's
+   target, so the one pattern finds the call in both Steam CU5 builds and the
+   Game Pass one (1174353). */
+static const unsigned char EAC_DISABLED_PRELUDE[] = {
+    0xC5, 0xFC, 0x11, 0x8B, 0x8E, 0x00, 0x00, 0x00,
+    0x48, 0x8B, 0x7E, 0x28, 0x48, 0x85, 0xFF, 0x74, 0x30, 0x48, 0x8B, 0x7F, 0x30, 0x48, 0x85, 0xFF, 0x74, 0x27,
+    0x80, 0x3D, 0x65, 0x16, 0xAF, 0x05, 0x00, 0x74, 0x0B, 0x48, 0x8B, 0xCF, 0xC5, 0xF8, 0x77, 0xE8, 0xCE, 0xB6,
+    0x9A, 0xFB, 0x48, 0x8B, 0x07, 0x48, 0x8D, 0x55, 0xD0, 0x48, 0x8B, 0xCF, 0xC5, 0xF8, 0x77};
+static const unsigned char EAC_DISABLED_MASK[] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+typedef char eac_disabled_mask_fits[sizeof EAC_DISABLED_MASK == sizeof EAC_DISABLED_PRELUDE ? 1 : -1];
+static const unsigned char EAC_DISABLED_CALL[] = {0xFF, 0x90, 0xB8, 0x0B, 0x00, 0x00};
+static const unsigned char EAC_DISABLED_SKIP[] = {0x33, 0xC0, 0x90, 0x90, 0x90, 0x90};
+typedef char eac_disabled_skip_fits[sizeof EAC_DISABLED_SKIP == sizeof EAC_DISABLED_CALL ? 1 : -1];
+
+static unsigned char *eac_disabled_call;
+
+/* The call's six bytes: skipped (on) while a MJOLNIR join is held, the
+   shipped call (off) otherwise. */
+static void hold_anti_cheat_kick(int on) {
+    unsigned char *at = eac_disabled_call;
+    if (!at) return;
+    const unsigned char *want = on ? EAC_DISABLED_SKIP : EAC_DISABLED_CALL;
+    if (memcmp(at, want, sizeof EAC_DISABLED_CALL) == 0) return;
+    DWORD old;
+    if (!VirtualProtect(at, sizeof EAC_DISABLED_CALL, PAGE_EXECUTE_READWRITE, &old)) return;
+    memcpy(at, want, sizeof EAC_DISABLED_CALL);
+    VirtualProtect(at, sizeof EAC_DISABLED_CALL, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, sizeof EAC_DISABLED_CALL);
+}
+
+static const char *suppress_eac_disabled_call(void) {
+    static char why[96];
+    int hits;
+    unsigned char *at = scan_get(SCAN_EAC_DISABLED, &hits);
+    if (!at) {
+        snprintf(why, sizeof why, "EAC-disabled error pattern matched %d times, left alone", hits);
+        return why;
+    }
+    unsigned char *call = at + sizeof EAC_DISABLED_PRELUDE;
+    if (memcmp(call, EAC_DISABLED_CALL, sizeof EAC_DISABLED_CALL) != 0) return "EAC-disabled call bytes differ, left alone";
+    eac_disabled_call = call;
+    return "held off only in a MJOLNIR lobby";
 }
 
 /* The public Online Services CreateSession (exe 0x69f0340 on CU4), two slots
@@ -2166,6 +2369,10 @@ static const unsigned char SOLO_SESSION_BRANCH[] = {0x83, 0xF8, 0x01, 0x7F, 0x6C
                                                     0x00, 0x00, 0x48, 0x8D, 0x55, 0xC8, 0x80, 0xA7, 0x70, 0x02};
 /* The jg as shipped (7F), or the jmp an earlier load of this DLL left (EB). */
 static const unsigned char SOLO_SESSION_MASK[] = {1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+static const unsigned char SOLO_SESSION_BRANCH_CU5[] = {0x83, 0xFE, 0x01, 0x7F, 0xB6, 0x44, 0x8B, 0x83, 0x50, 0x03,
+                                                        0x00, 0x00, 0x48, 0x8D, 0x55, 0xD8, 0x80, 0xA3, 0xD8, 0x02,
+                                                        0x00, 0x00, 0x7F};
+static const unsigned char SOLO_SESSION_MASK_CU5[] = {1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 static unsigned char *solo_session_branch;
 
 static const char *stay_online_alone(int on) {
@@ -2215,6 +2422,11 @@ static const unsigned char PRE_LOGIN[] = {0x40, 0x53, 0x56, 0x48, 0x83, 0xEC, 0x
 /* After the call: cmp dword [rbx+8], 1 / jg (an error already) ... lea r15, the refusal. */
 static const unsigned char PRE_LOGIN_AFTER[] = {0x83, 0x7B, 0x08, 0x01, 0x0F, 0x8F};
 #define PRE_LOGIN_REFUSAL_LEA 0x36
+static const unsigned char PRE_LOGIN_CU5[] = {0x48, 0x8B, 0xC4, 0x55, 0x48, 0x8D, 0x68, 0xA9, 0x48, 0x81,
+                                              0xEC, 0xA0, 0x00, 0x00, 0x00, 0x48, 0x89, 0x58, 0x08, 0x48};
+#define PRE_LOGIN_CALL_CU5 0xec
+static const unsigned char PRE_LOGIN_AFTER_CU5[] = {0x83, 0x7F, 0x08, 0x01, 0x0F, 0x8F};
+#define PRE_LOGIN_REFUSAL_LEA_CU5 0x173
 static const wchar_t IN_PROGRESS[] = L"Cannot join - game is already in progress";
 
 static volatile LONG join_in_progress;
@@ -2240,18 +2452,36 @@ static const char *hook_pre_login_slots(void) {
         snprintf(why, sizeof why, "PreLogin pattern matched %d times, left alone", hits);
         return why;
     }
-    unsigned char *after = fn + sizeof PRE_LOGIN + 4;
-    if (memcmp(after, PRE_LOGIN_AFTER, sizeof PRE_LOGIN_AFTER) != 0) return "PreLogin body differs, left alone";
-    unsigned char *lea = fn + PRE_LOGIN_REFUSAL_LEA;
-    if (lea[0] != 0x4C || lea[1] != 0x8D || lea[2] != 0x3D) return "PreLogin refusal not where expected, left alone";
-    const wchar_t *refusal = (const wchar_t *)(lea + 7 + *(int *)(lea + 3));
-    if (!in_image(refusal) || wcscmp(refusal, IN_PROGRESS) != 0) return "PreLogin refuses something else, left alone";
-    /* The stock PreLogin it calls first: the call's rel32 counts from `after`. It
-       is in the stock game modes' vtables, so it must be in at least one. */
-    unsigned char *stock = after + *(int *)(after - 4);
-    int stock_hits;
-    find_vtable_slot(stock, &stock_hits);
-    if (!in_image(stock) || stock_hits == 0) return "stock PreLogin not found, left alone";
+    unsigned char *after, *lea, *stock;
+    if (is_cu5_exe()) {
+        if (fn[PRE_LOGIN_CALL_CU5] != 0xE8) return "PreLogin call differs, left alone";
+        after = fn + PRE_LOGIN_CALL_CU5 + 5;
+        if (memcmp(after, PRE_LOGIN_AFTER_CU5, sizeof PRE_LOGIN_AFTER_CU5) != 0)
+            return "PreLogin body differs, left alone";
+        lea = fn + PRE_LOGIN_REFUSAL_LEA_CU5;
+        if (lea[0] != 0x48 || lea[1] != 0x8D || lea[2] != 0x05)
+            return "PreLogin refusal not where expected, left alone";
+        const wchar_t *refusal = (const wchar_t *)(lea + 7 + *(int *)(lea + 3));
+        if (!in_image(refusal) || wcscmp(refusal, IN_PROGRESS) != 0)
+            return "PreLogin refuses something else, left alone";
+        stock = after + *(int *)(after - 4);
+        if (!in_image(stock)) return "stock PreLogin not found, left alone";
+    } else {
+        after = fn + sizeof PRE_LOGIN + 4;
+        if (memcmp(after, PRE_LOGIN_AFTER, sizeof PRE_LOGIN_AFTER) != 0) return "PreLogin body differs, left alone";
+        lea = fn + PRE_LOGIN_REFUSAL_LEA;
+        if (lea[0] != 0x4C || lea[1] != 0x8D || lea[2] != 0x3D)
+            return "PreLogin refusal not where expected, left alone";
+        const wchar_t *refusal = (const wchar_t *)(lea + 7 + *(int *)(lea + 3));
+        if (!in_image(refusal) || wcscmp(refusal, IN_PROGRESS) != 0)
+            return "PreLogin refuses something else, left alone";
+        /* The stock PreLogin it calls first: the call's rel32 counts from `after`. It
+           is in the stock game modes' vtables, so it must be in at least one. */
+        stock = after + *(int *)(after - 4);
+        int stock_hits;
+        find_vtable_slot(stock, &stock_hits);
+        if (!in_image(stock) || stock_hits == 0) return "stock PreLogin not found, left alone";
+    }
     real_pre_login = (pre_login_t)fn;
     stock_pre_login = (pre_login_t)stock;
     /* Every class that inherits the override has it in its vtable. */
@@ -2290,6 +2520,24 @@ static const unsigned char PAWN_BEGIN_PLAY[] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x
 #define PAWN_ENGINE_READS 0x1b7
 /* mov r15, [rax+10h] / mov r13, [r15+40h] */
 static const unsigned char PAWN_ENGINE_READ_BYTES[] = {0x4C, 0x8B, 0x78, 0x10, 0x4D, 0x8B, 0x6F, 0x40};
+
+/* CU5 (0x8b756d3e): AMeteoritePawn::BeginPlay (0x7d90bc0) calls APawn::BeginPlay
+   at +0x78 and delegates the BlamEngine module lookup + registration to a helper
+   at +0x13f (0x7d90eb0). */
+static const unsigned char PAWN_BEGIN_PLAY_CU5[] = {
+    0x40, 0x53, 0x55, 0x56, 0x57, 0x48, 0x81, 0xEC, 0xB8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0,    0,    0,    0,
+    0x48, 0x33, 0xC4, 0x48, 0x89, 0x84, 0x24, 0xA0, 0x00, 0x00, 0x00, 0x33, 0xED, 0x48, 0x8B, 0xF9, 0x48, 0x85, 0xC9,
+    0x74, 0x4D, 0xE8, 0,    0,    0,    0,    0x48, 0x85, 0xC0, 0x74, 0x43, 0x0F, 0xB6, 0x88, 0x3A, 0x01, 0x00, 0x00};
+static const unsigned char PAWN_BEGIN_PLAY_MASK_CU5[] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+#define PAWN_PARENT_CALL_CU5 0x78
+#define PAWN_ENGINE_HELPER_CALL_CU5 0x13f
+#define PAWN_HELPER_MANAGER_CALL_CU5 0xa2
+#define PAWN_HELPER_GET_CALL_CU5 0xaf
+/* mov rbx, [rax+10h] at +0xb4 and mov rcx, [rbx+40h] at +0xdc in helper */
+static const unsigned char PAWN_HELPER_ENGINE_PTR_CU5[] = {0x48, 0x8B, 0x58, 0x10};
+static const unsigned char PAWN_HELPER_ENGINE_40_CU5[] = {0x48, 0x8B, 0x4B, 0x40};
 
 static unsigned char *call_target(unsigned char *call) {
     return call[0] == 0xE8 ? call + 5 + *(int *)(call + 1) : NULL;
@@ -2346,13 +2594,31 @@ static unsigned char *find_pawn_begin_play(const char **why) {
         *why = text;
         return NULL;
     }
-    unsigned char *parent = call_target(fn + PAWN_PARENT_CALL);
-    unsigned char *manager = call_target(fn + PAWN_MODULE_MANAGER_CALL);
-    unsigned char *get = call_target(fn + PAWN_GET_MODULE_CALL);
-    if (!parent || !manager || !get || !in_image(parent) || !in_image(manager) || !in_image(get) ||
-        memcmp(fn + PAWN_ENGINE_READS, PAWN_ENGINE_READ_BYTES, sizeof PAWN_ENGINE_READ_BYTES) != 0) {
-        *why = "pawn BeginPlay body differs, left alone";
-        return NULL;
+    unsigned char *parent, *manager, *get;
+    if (is_cu5_exe()) {
+        parent = call_target(fn + PAWN_PARENT_CALL_CU5);
+        unsigned char *helper = call_target(fn + PAWN_ENGINE_HELPER_CALL_CU5);
+        if (!helper || !in_image(helper)) {
+            *why = "pawn BeginPlay helper differs, left alone";
+            return NULL;
+        }
+        manager = call_target(helper + PAWN_HELPER_MANAGER_CALL_CU5);
+        get = call_target(helper + PAWN_HELPER_GET_CALL_CU5);
+        if (!parent || !manager || !get || !in_image(parent) || !in_image(manager) || !in_image(get) ||
+            memcmp(helper + 0xb4, PAWN_HELPER_ENGINE_PTR_CU5, sizeof PAWN_HELPER_ENGINE_PTR_CU5) != 0 ||
+            memcmp(helper + 0xdc, PAWN_HELPER_ENGINE_40_CU5, sizeof PAWN_HELPER_ENGINE_40_CU5) != 0) {
+            *why = "pawn BeginPlay CU5 body differs, left alone";
+            return NULL;
+        }
+    } else {
+        parent = call_target(fn + PAWN_PARENT_CALL);
+        manager = call_target(fn + PAWN_MODULE_MANAGER_CALL);
+        get = call_target(fn + PAWN_GET_MODULE_CALL);
+        if (!parent || !manager || !get || !in_image(parent) || !in_image(manager) || !in_image(get) ||
+            memcmp(fn + PAWN_ENGINE_READS, PAWN_ENGINE_READ_BYTES, sizeof PAWN_ENGINE_READ_BYTES) != 0) {
+            *why = "pawn BeginPlay body differs, left alone";
+            return NULL;
+        }
     }
     pawn_parent_begin_play = (begin_play_t)parent;
     module_manager_get = (module_manager_get_t)manager;
@@ -2419,6 +2685,7 @@ static void __fastcall hook_pre_client_travel(void *pc, struct fstring *url, int
     fstring_text(url, text, sizeof text);
     fireteam_log("travel: PreClientTravel \"%s\" type %d seamless %u", text, travel_type, seamless);
     lg_travel_note();
+    audio_block_forget();
     real_pre_client_travel(pc, url, travel_type, seamless);
 }
 
@@ -2660,6 +2927,8 @@ static unsigned char **sim_sessions;
 /* imul rcx, rbx, 5b9e8h / add rcx, [rip+d]: the displacement follows. */
 static const unsigned char SIM_SESSIONS[] = {0x48, 0x69, 0xCB, 0xE8, 0xB9, 0x05, 0x00, 0x48, 0x03, 0x0D, 0, 0, 0, 0};
 static const unsigned char SIM_SESSIONS_MASK[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0};
+static const unsigned char SIM_SESSIONS_CU5[] = {0x48, 0x69, 0xCB, 0x78, 0xAE, 0x05, 0x00, 0x48, 0x03, 0x0D, 0, 0, 0, 0};
+static const unsigned char SIM_SESSIONS_MASK_CU5[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0};
 
 static void find_sim_sessions(void) {
     static int tried;
@@ -2677,12 +2946,13 @@ static void sim_session_line(char *line, size_t size) {
     line[0] = 0;
     find_sim_sessions();
     if (!sim_sessions) return;
+    size_t s_stride = sim_session_stride(), s_life = sim_session_life_off();
     __try {
         for (int si = 0; si < 2 && at + 64 < size; si++) {
-            unsigned char *s = *sim_sessions + si * 0x5b9e8;
+            unsigned char *s = *sim_sessions + si * s_stride;
             unsigned mask = *(unsigned *)(s + 0x5c);
             at += (size_t)snprintf(line + at, size - at, "%s[%d] life %d mask %x hdr40 %d %d %d", si ? " " : "", si,
-                                   *(int *)(s + 0x5b460), mask, *(int *)(s + 0x40), *(int *)(s + 0x44),
+                                   *(int *)(s + s_life), mask, *(int *)(s + 0x40), *(int *)(s + 0x44),
                                    *(int *)(s + 0x48));
             for (int i = 0; i < 17 && at + 64 < size; i++) {
                 if (!(mask & (1u << i))) continue;
@@ -2706,9 +2976,10 @@ static void adopt_host_peer_properties(void) {
     static int adopted;
     static DWORD mismatch_since;
     if (adopted || !sim_sessions) return;
+    size_t s_stride = sim_session_stride();
     __try {
         for (int si = 0; si < 2; si++) {
-            unsigned char *s = *sim_sessions + si * 0x5b9e8;
+            unsigned char *s = *sim_sessions + si * s_stride;
             unsigned mask = *(unsigned *)(s + 0x5c);
             if (!mask) continue;
             /* The joining machine's entry carries +0x174 = 1 in both machines'
@@ -2812,9 +3083,10 @@ __declspec(dllexport) int mjolnir_sim_push_properties(void *L) {
         fireteam_log("props: no simulation sessions");
         return 0;
     }
+    size_t s_stride = sim_session_stride();
     __try {
         for (int si = 0; si < 2; si++) {
-            unsigned char *s = *sim_sessions + si * 0x5b9e8;
+            unsigned char *s = *sim_sessions + si * s_stride;
             unsigned mask = *(unsigned *)(s + 0x5c);
             if (!mask) continue;
             int local = -1;
@@ -2832,7 +3104,7 @@ __declspec(dllexport) int mjolnir_sim_push_properties(void *L) {
             unsigned char properties[0x110];
             memcpy(properties, mine + 0x10, sizeof properties);
             int asked = 0;
-            for (unsigned char *q = s; q < s + 0x5b9e8; q += 8) {
+            for (unsigned char *q = s; q < s + s_stride; q += 8) {
                 if (*(void **)q != vtable || *(unsigned char **)(q + 0x18) != s) continue;
                 fireteam_log("props: session %d local peer %d: asking %p (session +%llx) to send map %u inst %llx start %u",
                              si, local, (void *)q, (unsigned long long)(q - s), *(unsigned *)(mine + 0x10c),
@@ -2865,7 +3137,7 @@ __declspec(dllexport) int mjolnir_sim_push_properties(void *L) {
                 if (!shown) fireteam_log("props: no object with that vtable in the simulation's data");
                 /* Heap objects the session points to. */
                 int pointed = 0;
-                for (unsigned char *q = s; q < s + 0x5b9e8 && pointed < 12; q += 8) {
+                for (unsigned char *q = s; q < s + s_stride && pointed < 12; q += 8) {
                     unsigned char *target = *(unsigned char **)q;
                     if ((unsigned long long)target < 0x10000 || ((unsigned long long)target & 7)) continue;
                     MEMORY_BASIC_INFORMATION info;
@@ -2885,7 +3157,7 @@ __declspec(dllexport) int mjolnir_sim_push_properties(void *L) {
                 if (!pointed) fireteam_log("props: the session points to no object with that vtable");
                 /* Any word in the session that points into the vtable's neighbourhood. */
                 int nearby = 0;
-                for (unsigned char *q = s; q < s + 0x5b9e8 && nearby < 16; q += 8) {
+                for (unsigned char *q = s; q < s + s_stride && nearby < 16; q += 8) {
                     unsigned char *v = *(unsigned char **)q;
                     if (v >= (unsigned char *)vtable - 0x50 && v <= (unsigned char *)vtable + 0x50) {
                         nearby++;
@@ -2915,6 +3187,9 @@ static const unsigned char GAME_GLOBALS[] = {0x8B, 0x05, 0, 0, 0, 0, 0x89, 0x84,
 static const unsigned char GAME_GLOBALS_MASK[] = {1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1,
                                                   1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1,
                                                   1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1};
+static const unsigned char GAME_GLOBALS_CU5[] = {0x8B, 0x05, 0, 0, 0, 0, 0x89, 0x84, 0x24, 0xE4, 0x00, 0x00, 0x00,
+                                                 0x8B, 0x05, 0, 0, 0, 0, 0x89, 0x84, 0x24, 0xE8, 0x00, 0x00, 0x00,
+                                                 0x48, 0x8B, 0x05, 0, 0, 0, 0, 0x48, 0x89, 0x84, 0x24, 0xF0, 0x00, 0x00, 0x00};
 
 __declspec(dllexport) int mjolnir_sim_adopt_game(void *L) {
     (void)L;
@@ -2922,7 +3197,9 @@ __declspec(dllexport) int mjolnir_sim_adopt_game(void *L) {
     unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (!sim) return 0;
     int hits;
-    unsigned char *at = find_in_module(sim, GAME_GLOBALS, GAME_GLOBALS_MASK, sizeof GAME_GLOBALS, 1, &hits);
+    int cu5 = is_cu5_sim();
+    unsigned char *at = find_in_module(sim, cu5 ? GAME_GLOBALS_CU5 : GAME_GLOBALS, GAME_GLOBALS_MASK,
+                                       sizeof GAME_GLOBALS, 1, &hits);
     if (!at) {
         fireteam_log("game: globals code matched %d times", hits);
         return 0;
@@ -2933,9 +3210,10 @@ __declspec(dllexport) int mjolnir_sim_adopt_game(void *L) {
     find_sim_sessions();
     unsigned long long host_instance = 0;
     unsigned host_map = 0;
+    size_t s_stride = sim_session_stride();
     __try {
         for (int si = 0; si < 2 && sim_sessions && !host_instance; si++) {
-            unsigned char *s = *sim_sessions + si * 0x5b9e8;
+            unsigned char *s = *sim_sessions + si * s_stride;
             unsigned mask = *(unsigned *)(s + 0x5c);
             for (int i = 0; i < 17; i++)
                 if ((mask & (1u << i)) && *(unsigned *)(s + i * 0x128 + 0x174) == 0 &&
@@ -2964,9 +3242,10 @@ __declspec(dllexport) int mjolnir_sim_restore_own_entry(void *L) {
     (void)L;
     if (!dir[0]) find_dir();
     find_sim_sessions();
+    size_t s_stride = sim_session_stride();
     __try {
         for (int si = 0; si < 2 && sim_sessions; si++) {
-            unsigned char *s = *sim_sessions + si * 0x5b9e8;
+            unsigned char *s = *sim_sessions + si * s_stride;
             unsigned mask = *(unsigned *)(s + 0x5c);
             for (int i = 0; i < 17; i++)
                 if ((mask & (1u << i)) && *(unsigned *)(s + i * 0x128 + 0x174) == 1) {
@@ -3037,8 +3316,8 @@ __declspec(dllexport) int mjolnir_sim_game_globals(void *L) {
                 unsigned char *g = block ? *(unsigned char **)(block + 0x60) : NULL;
                 if (g) {
                     found++;
-                    fireteam_log("globals: thread %lu G %p [0]=%u [1]=%u [1ebc0]=%u state(+10)=%u instance(+18)=%llx",
-                                 entry.th32ThreadID, (void *)g, g[0], g[1], g[0x1ebc0], g[0x10],
+                    fireteam_log("globals: thread %lu G %p [0]=%u [1]=%u [end_init]=%u state(+10)=%u instance(+18)=%llx",
+                                 entry.th32ThreadID, (void *)g, g[0], g[1], g[sim_g_end_init_off()], g[0x10],
                                  *(unsigned long long *)(g + 0x18));
                     log_bytes("globals:   map +2c", g + 0x2c, 16);
                     log_bytes("globals:   map +3c", g + 0x3c, 16);
@@ -3051,14 +3330,15 @@ __declspec(dllexport) int mjolnir_sim_game_globals(void *L) {
     CloseHandle(snapshot);
     if (!found) fireteam_log("globals: no thread has game globals (tls index %u)", tls_index);
     find_sim_sessions();
+    size_t s_stride = sim_session_stride(), map_off = sim_session_map_param_off();
     __try {
         for (int si = 0; si < 2 && sim_sessions; si++) {
-            unsigned char *session = *sim_sessions + si * 0x5b9e8;
+            unsigned char *session = *sim_sessions + si * s_stride;
             if (!*(unsigned *)(session + 0x5c)) continue;
-            unsigned char *param = session + 0x4340;
+            unsigned char *param = session + map_off;
             typedef unsigned char *(__fastcall *get_t)(void *);
             unsigned char *value = (*(get_t **)param)[0x90 / 8](param);
-            fireteam_log("globals: session %d map parameter valid %u", si, session[0x43c0] & 1);
+            fireteam_log("globals: session %d map parameter valid %u", si, session[map_off + 0x80] & 1);
             if (value) log_bytes("globals:   session map", value, 32);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -3078,7 +3358,10 @@ static load_map_t load_map_trampoline;
 static const unsigned char LOAD_MAP[] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56,
                                          0x41, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xE8, 0x48, 0x81, 0xEC, 0x18,
                                          0x01, 0x00, 0x00, 0xC5, 0xF8, 0x29, 0xB4, 0x24, 0x00, 0x01};
+static const unsigned char LOAD_MAP_CU5[] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
+                                             0x57, 0x48, 0x8B, 0xEC, 0x48, 0x83, 0xEC, 0x78, 0x48, 0x8B, 0xF9, 0x45};
 #define LOAD_MAP_STOLEN 18
+#define LOAD_MAP_STOLEN_CU5 16
 
 static unsigned long long __fastcall hook_load_map(unsigned char *options) {
     void *frames[32];
@@ -3111,32 +3394,35 @@ __declspec(dllexport) int mjolnir_sim_watch_load_map(void *L) {
     }
     unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (!sim) return 0;
+    int cu5 = is_cu5_sim();
     int hits;
-    unsigned char *fn = find_in_module(sim, LOAD_MAP, NULL, sizeof LOAD_MAP, 1, &hits);
+    size_t stolen = cu5 ? LOAD_MAP_STOLEN_CU5 : LOAD_MAP_STOLEN;
+    unsigned char *fn = find_in_module(sim, cu5 ? LOAD_MAP_CU5 : LOAD_MAP, NULL,
+                                       cu5 ? sizeof LOAD_MAP_CU5 : sizeof LOAD_MAP, 1, &hits);
     if (!fn) {
         fireteam_log("game: main_game_load_map matched %d times", hits);
         return 0;
     }
     unsigned char *tramp = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!tramp) return 0;
-    memcpy(tramp, fn, LOAD_MAP_STOLEN);
-    unsigned char *j = tramp + LOAD_MAP_STOLEN;
+    memcpy(tramp, fn, stolen);
+    unsigned char *j = tramp + stolen;
     j[0] = 0xFF;
     j[1] = 0x25;
     memset(j + 2, 0, 4);
-    *(unsigned char **)(j + 6) = fn + LOAD_MAP_STOLEN;
+    *(unsigned char **)(j + 6) = fn + stolen;
     load_map_trampoline = (load_map_t)tramp;
     DWORD old;
-    if (!VirtualProtect(fn, LOAD_MAP_STOLEN, PAGE_EXECUTE_READWRITE, &old)) return 0;
-    unsigned char patch[LOAD_MAP_STOLEN];
-    memset(patch, 0x90, sizeof patch);
+    if (!VirtualProtect(fn, stolen, PAGE_EXECUTE_READWRITE, &old)) return 0;
+    unsigned char patch[32];
+    memset(patch, 0x90, stolen);
     patch[0] = 0xFF;
     patch[1] = 0x25;
     memset(patch + 2, 0, 4);
     *(void **)(patch + 6) = (void *)hook_load_map;
-    memcpy(fn, patch, sizeof patch);
-    VirtualProtect(fn, LOAD_MAP_STOLEN, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), fn, LOAD_MAP_STOLEN);
+    memcpy(fn, patch, stolen);
+    VirtualProtect(fn, stolen, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), fn, stolen);
     fireteam_log("game: load-map watch on");
     return 0;
 }
@@ -3159,13 +3445,25 @@ static void *volatile jip_start_session;
 static const unsigned char MAIN_TICK[] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
                                           0x57, 0x48, 0x8D, 0x6C, 0x24, 0xE1, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00};
 #define MAIN_TICK_STOLEN 18
+static const unsigned char MAIN_TICK_CU5[] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41,
+                                              0x56, 0x41, 0x57, 0x48, 0x8D, 0xAC, 0x24, 0x78, 0xFE, 0xFF,
+                                              0xFF, 0x48, 0x81, 0xEC, 0x88, 0x02, 0x00, 0x00};
+#define MAIN_TICK_STOLEN_CU5 21
 /* The main tick as an earlier copy of this DLL left it (install_main_tick). */
 static const unsigned char MAIN_TICK_PATCHED[] = {0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90,
                                                   0x48, 0x81, 0xEC, 0x88, 0x00, 0x00};
 static const unsigned char MAIN_TICK_PATCHED_MASK[] = {1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1,
                                                        1, 1, 1, 1, 1, 1};
+static const unsigned char MAIN_TICK_PATCHED_CU5[] = {0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+                                                      0x48, 0x81, 0xEC, 0x88, 0x02, 0x00, 0x00};
+static const unsigned char MAIN_TICK_PATCHED_MASK_CU5[] = {1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                           1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 static const unsigned char BUILD_GAME[] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
                                            0x57, 0x48, 0x8D, 0xAC, 0x24, 0x98, 0x09, 0xFE, 0xFF, 0xB8, 0x68, 0xF7};
+static const unsigned char BUILD_GAME_CU5[] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55,
+                                               0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0xAC, 0x24, 0x48,
+                                               0x18, 0xFE, 0xFF, 0xB8, 0xB8, 0xE8, 0x01, 0x00};
 
 /* The simulation's life-cycle manager (sim 0xca3428 on CU4): current state
    byte at +0, handlers at +8 + 8*state, the session at +0x58, a requested
@@ -3192,6 +3490,9 @@ static void teams_tick(void);
 static volatile LONG elite_capsule_armed;
 static unsigned char *elite_capsule_at;
 static void elite_capsule_tick(void);
+static volatile LONG sprint_off_wanted;
+static int sprint_cleared_count, sprint_nothing_to_clear;
+static void sprint_tick(void);
 static volatile LONG end_game_request;
 static void end_game_tick(void);
 static volatile DWORD sim_thread_id;
@@ -3254,6 +3555,20 @@ static void __fastcall hook_main_tick(void) {
             fireteam_log("bots: the elite capsule faulted (%08lx)", GetExceptionCode());
         }
     }
+    /* Every tick until this level's references are out (a player spawns
+       with what the tag names at that moment), then twice a second; twice a
+       second too on a build whose globals tag names no sprint. */
+    static unsigned sprint_ticks;
+    if ((sprint_off_wanted || sprint_cleared_count) &&
+        ((!sprint_cleared_count && !sprint_nothing_to_clear) || ++sprint_ticks % 30 == 0)) {
+        __try {
+            sprint_tick();
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            sprint_cleared_count = 0;
+            InterlockedExchange(&sprint_off_wanted, 0);
+            fireteam_log("sprint: faulted (%08lx); sprint stays as the game ships it", GetExceptionCode());
+        }
+    }
     if (InterlockedExchange(&end_game_request, 0)) {
         __try {
             end_game_tick();
@@ -3304,10 +3619,12 @@ static void __fastcall hook_main_tick(void) {
     }
     unsigned char *session = (unsigned char *)InterlockedExchangePointer(&jip_start_session, NULL);
     if (session && build_game_from_session) {
-        /* For a game variant of type 1 (+0x4338) the build refuses a session
-           whose +0x1408 is past 4: the life cycle beyond start-game, which is
-           where a joiner finds it. Present 4 for the call. */
-        int type = (session[0x4330] & 1) ? *(int *)(session + 0x4338) : -1;
+        size_t mode_flag = sim_session_mode_flag_off(), mode_val = sim_session_mode_val_off();
+        size_t mv_flag = sim_session_mv_flag_off(), mv_val = sim_session_mv_val_off(), mv_data = sim_session_mv_data_off();
+        size_t gv_flag = sim_session_gv_flag_off(), gv_present = sim_session_gv_present_off(),
+               gv_data = sim_session_gv_data_off();
+        int cu5 = is_cu5_sim();
+        int type = (session[mode_flag] & 1) ? *(int *)(session + mode_val) : -1;
         int stage = *(int *)(session + 0x1408);
         fireteam_log("game: on the simulation thread (%lu): session %p variant type %d stage %d", GetCurrentThreadId(),
                      (void *)session, type, stage);
@@ -3315,18 +3632,22 @@ static void __fastcall hook_main_tick(void) {
         __try {
             typedef void *(__fastcall *get_t)(void *);
 #define PARAM(off) ((*(get_t **)(session + (off)))[0x90 / 8](session + (off)))
-            void *map = PARAM(0x4340), *p5c70 = PARAM(0x5c70), *p5d08 = PARAM(0x5d08);
-            unsigned *p5eb8 = (unsigned *)PARAM(0x5eb8);
+            void *map = PARAM(sim_session_map_param_off());
+            void *p5c70 = PARAM(cu5 ? 0x6368u : 0x5c70u);
+            void *p5d08 = PARAM(cu5 ? 0x63f8u : 0x5d08u);
+            unsigned *p5eb8 = cu5 ? NULL : (unsigned *)PARAM(0x5eb8u);
             unsigned *map_ids = (unsigned *)map;
-            fireteam_log("game:   map %p ids %08x %08x %08x %08x; +5c70 %p +5d08 %p +5eb8 %p (%d)", map,
+            fireteam_log("game:   map %p ids %08x %08x %08x %08x; opt1 %p opt2 %p +5eb8 %p (%d)", map,
                          map_ids ? map_ids[4] : 0, map_ids ? map_ids[5] : 0, map_ids ? map_ids[6] : 0,
                          map_ids ? map_ids[7] : 0, p5c70, p5d08, (void *)p5eb8, p5eb8 ? (int)*p5eb8 : -1);
-            fireteam_log("game:   players +4578 %u +4580 %u mask %05x; +63c0 %u +63c8 %u +63cc %d; +2fcc8 %u +2fcd0 %u",
-                         session[0x4578] & 1, session[0x4580], *(unsigned *)(session + 0x4584) & 0x1ffff,
-                         session[0x63c0] & 1, session[0x63c8], *(int *)(session + 0x63cc), session[0x2fcc8] & 1,
-                         session[0x2fcd0]);
-            if ((session[0x2fcc8] & 1) && session[0x2fcd0]) {
-                unsigned *mv = (unsigned *)((uintptr_t)(session + 0x2fcdb) & ~(uintptr_t)3);
+            size_t pf = sim_session_players_flag_off(), pp = sim_session_players_present_off(),
+                   ph = sim_session_players_hdr_off();
+            fireteam_log("game:   players +%zx %u +%zx %u mask %05x; gv %u %u %d; mv %u %u",
+                         pf, session[pf] & 1, pp, session[pp], *(unsigned *)(session + ph) & 0x1ffff,
+                         session[gv_flag] & 1, session[gv_present], *(int *)(session + gv_data),
+                         session[mv_flag] & 1, session[mv_val]);
+            if ((session[mv_flag] & 1) && session[mv_val]) {
+                unsigned *mv = (unsigned *)((uintptr_t)(session + mv_data) & ~(uintptr_t)3);
                 fireteam_log("game:   map variant ids %08x %08x %08x %08x", mv[0x2b8 / 4], mv[0x2bc / 4], mv[0x2c0 / 4],
                              mv[0x2c4 / 4]);
             }
@@ -3336,14 +3657,14 @@ static void __fastcall hook_main_tick(void) {
         }
         int lowered = (type == 1 && stage > 4) || (type == 6 && stage > 8);
         if (lowered) *(int *)(session + 0x1408) = type == 1 ? 4 : 8;
-        /* Mode 3 refuses without a map variant (session +0x2fcc8), which a
+        /* Mode 3 refuses without a map variant (session +0x2fcc8 / CU5 +0x30210), which a
            running match no longer has on any peer; mode 2 skips that check
            and builds the same options with an empty variant, as the host's
            own options turn out to hold. Present 2 for the call. */
-        int no_variant = type == 3 && !((session[0x2fcc8] & 1) && session[0x2fcd0]);
-        if (no_variant) *(int *)(session + 0x4338) = 2;
+        int no_variant = type == 3 && !((session[mv_flag] & 1) && session[mv_val]);
+        if (no_variant) *(int *)(session + mode_val) = 2;
         char queued = build_game_from_session(session);
-        if (no_variant) *(int *)(session + 0x4338) = 3;
+        if (no_variant) *(int *)(session + mode_val) = type;
         if (lowered) *(int *)(session + 0x1408) = stage;
         fireteam_log("game: game change %s%s%s", queued ? "queued" : "refused", lowered ? " (stage lowered for the call)" : "",
                      no_variant ? " (mode 2 for the call: no map variant)" : "");
@@ -3527,17 +3848,20 @@ static const unsigned char CLEAR_MASK[] = {0x40, 0x53, 0x56, 0x57, 0x41, 0x56, 0
 #define CLEAR_MASK_STOLEN 15
 static const unsigned char CLEAR_ALL[] = {0x40, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x28, 0x45, 0x33,
                                           0xF6, 0x48, 0x8B, 0xF1, 0x4C, 0x89, 0xB1, 0x60, 0x73, 0x05, 0x00};
+static const unsigned char CLEAR_ALL_CU5[] = {0x40, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x28, 0x45, 0x33,
+                                              0xF6, 0x48, 0x8B, 0xF1, 0x4C, 0x89, 0xB1, 0x90, 0x64, 0x05, 0x00};
 #define CLEAR_ALL_STOLEN 16
 #define MAP_VARIANT_PARAMETER 20
 
 static void log_parameter_clear(const char *what, unsigned char *list, unsigned long long mask) {
     __try {
-        unsigned char *variant = *(unsigned char **)(list + 0x57238 + MAP_VARIANT_PARAMETER * 8);
+        unsigned char *variant = *(unsigned char **)(list + sim_param_list_entries_off() + MAP_VARIANT_PARAMETER * 8);
         if (!(mask & (1ull << MAP_VARIANT_PARAMETER)) || !(variant[0x80] & 1)) return;
         char line[32 * 16 + 1];
         sim_stack(line, sizeof line, 2);
         fireteam_log("param: %s mask %llx drops the map variant (session %p, has value %u, life cycle %d) from%s", what,
-                     mask, (void *)(list - 0x40f0), variant[0x88], life_cycle ? life_cycle[0] : -1, line);
+                     mask, (void *)(list - sim_session_param_list_off()), variant[0x88], life_cycle ? life_cycle[0] : -1,
+                     line);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
@@ -3568,20 +3892,26 @@ __declspec(dllexport) int mjolnir_sim_watch_param_clear(void *L) {
         fireteam_log("param: clear-by-mask watch %s (%d matches)", clear_mask_trampoline ? "on" : "failed", hits);
     }
     if (!clear_all_trampoline) {
-        unsigned char *fn = find_in_module(sim, CLEAR_ALL, NULL, sizeof CLEAR_ALL, 1, &hits);
+        int cu5 = is_cu5_sim();
+        unsigned char *fn = find_in_module(sim, cu5 ? CLEAR_ALL_CU5 : CLEAR_ALL, NULL,
+                                           cu5 ? sizeof CLEAR_ALL_CU5 : sizeof CLEAR_ALL, 1, &hits);
         if (fn) clear_all_trampoline = (clear_all_t)inline_hook(fn, CLEAR_ALL_STOLEN, (void *)hook_clear_all);
         fireteam_log("param: clear-all watch %s (%d matches)", clear_all_trampoline ? "on" : "failed", hits);
     }
     find_sim_sessions();
+    size_t s_stride = sim_session_stride(), plist_off = sim_session_param_list_off();
+    size_t pent_off = sim_param_list_entries_off(), mv_val_off = sim_session_mv_val_off();
+    int pcount = sim_param_count();
     __try {
         for (int si = 0; si < 2 && sim_sessions; si++) {
-            unsigned char *session = *sim_sessions + si * 0x5b9e8;
+            unsigned char *session = *sim_sessions + si * s_stride;
             if (!*(unsigned *)(session + 0x5c)) continue;
-            unsigned char *list = session + 0x40f0;
+            unsigned char *list = session + plist_off;
             unsigned long long valid = 0;
-            for (int i = 0; i < 0x25; i++)
-                if ((*(unsigned char **)(list + 0x57238 + i * 8))[0x80] & 1) valid |= 1ull << i;
-            fireteam_log("param: session %d valid parameters %llx (map variant has value %u)", si, valid, session[0x2fcd0]);
+            for (int i = 0; i < pcount; i++)
+                if ((*(unsigned char **)(list + pent_off + i * 8))[0x80] & 1) valid |= 1ull << i;
+            fireteam_log("param: session %d valid parameters %llx (map variant has value %u)", si, valid,
+                         session[mv_val_off]);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
@@ -3593,10 +3923,13 @@ static int install_main_tick(unsigned char *sim) {
     int hits;
     (void)sim;
     if (!main_tick_trampoline) {
+        int cu5 = is_cu5_sim();
+        size_t stolen = cu5 ? MAIN_TICK_STOLEN_CU5 : MAIN_TICK_STOLEN;
+        const unsigned char *orig = cu5 ? MAIN_TICK_CU5 : MAIN_TICK;
         unsigned char *tick = scan_get(SCAN_MAIN_TICK, &hits);
         if (!tick) {
             /* Already patched by an earlier copy of this DLL: jmp [rip+0] to
-               its hook, nops, then the original bytes from 18 on. Rebuild the
+               its hook, nops, then the original bytes after `stolen`. Rebuild the
                trampoline from the known original bytes and take the jump. */
             tick = scan_get(SCAN_MAIN_TICK_PATCHED, &hits);
             if (!tick) {
@@ -3605,20 +3938,20 @@ static int install_main_tick(unsigned char *sim) {
             }
             unsigned char *tramp = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
             if (!tramp) return 0;
-            memcpy(tramp, MAIN_TICK, MAIN_TICK_STOLEN);
-            tramp[MAIN_TICK_STOLEN] = 0xFF;
-            tramp[MAIN_TICK_STOLEN + 1] = 0x25;
-            memset(tramp + MAIN_TICK_STOLEN + 2, 0, 4);
-            *(unsigned char **)(tramp + MAIN_TICK_STOLEN + 6) = tick + MAIN_TICK_STOLEN;
+            memcpy(tramp, orig, stolen);
+            tramp[stolen] = 0xFF;
+            tramp[stolen + 1] = 0x25;
+            memset(tramp + stolen + 2, 0, 4);
+            *(unsigned char **)(tramp + stolen + 6) = tick + stolen;
             main_tick_trampoline = (main_tick_t)tramp;
             DWORD old;
-            if (!VirtualProtect(tick, MAIN_TICK_STOLEN, PAGE_EXECUTE_READWRITE, &old)) return 0;
+            if (!VirtualProtect(tick, stolen, PAGE_EXECUTE_READWRITE, &old)) return 0;
             *(void **)(tick + 6) = (void *)hook_main_tick;
-            VirtualProtect(tick, MAIN_TICK_STOLEN, old, &old);
-            FlushInstructionCache(GetCurrentProcess(), tick, MAIN_TICK_STOLEN);
+            VirtualProtect(tick, stolen, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), tick, stolen);
             fireteam_log("game: took over the main tick hook from an earlier copy");
         } else
-        main_tick_trampoline = (main_tick_t)inline_hook(tick, MAIN_TICK_STOLEN, (void *)hook_main_tick);
+        main_tick_trampoline = (main_tick_t)inline_hook(tick, stolen, (void *)hook_main_tick);
         if (!main_tick_trampoline) {
             fireteam_log("game: main tick hook failed");
             return 0;
@@ -3691,8 +4024,8 @@ static void trace_handler(void) {
             now.g0 = g[0];
             now.g1 = g[1];
             now.g10 = g[0x10];
-            now.g1ebc0 = g[0x1ebc0];
-            now.g1ebcc = g[0x1ebcc];
+            now.g1ebc0 = g[sim_g_end_init_off()];
+            now.g1ebcc = g[sim_g_end_flag_off()];
             now.instance = *(unsigned long long *)(g + 0x18);
         }
         if (memcmp(&now, &traced_handler, sizeof now)) {
@@ -3709,19 +4042,22 @@ static void trace_handler(void) {
 static void trace_tick(void) {
     if (!sim_sessions) return;
     trace_handler();
+    size_t s_stride = sim_session_stride(), s_life = sim_session_life_off();
+    size_t mode_flag = sim_session_mode_flag_off(), mode_val = sim_session_mode_val_off();
+    size_t mv_flag = sim_session_mv_flag_off(), mv_val = sim_session_mv_val_off();
     __try {
         for (int si = 0; si < 2; si++) {
-            unsigned char *session = *sim_sessions + si * 0x5b9e8;
+            unsigned char *session = *sim_sessions + si * s_stride;
             struct trace_state now;
             memset(&now, 0, sizeof now);
-            now.mode = (session[0x4330] & 1) ? *(int *)(session + 0x4338) : -1;
+            now.mode = (session[mode_flag] & 1) ? *(int *)(session + mode_val) : -1;
             now.stage = *(int *)(session + 0x1408);
-            now.variant_flags = session[0x2fcc8];
-            now.variant_value = session[0x2fcd0];
+            now.variant_flags = session[mv_flag];
+            now.variant_value = session[mv_val];
             now.life = life_cycle ? life_cycle[0] : 0xff;
             if (memcmp(&now, &traced[si], sizeof now)) {
                 fireteam_log("trace: session %d peers %x state %d: mode %d stage %d variant flags %02x value %u; life %u", si,
-                             *(unsigned *)(session + 0x5c), *(int *)(session + 0x5b460), now.mode, now.stage,
+                             *(unsigned *)(session + 0x5c), *(int *)(session + s_life), now.mode, now.stage,
                              now.variant_flags, now.variant_value, now.life);
                 traced[si] = now;
             }
@@ -3738,7 +4074,8 @@ static char __fastcall hook_build(void *at) {
     char line[32 * 16 + 1];
     sim_stack(line, sizeof line, 1);
     fireteam_log("trace: build(%p) mode %d variant flags %02x value %u stage %d from%s", at,
-                 (session[0x4330] & 1) ? *(int *)(session + 0x4338) : -1, session[0x2fcc8], session[0x2fcd0],
+                 (session[sim_session_mode_flag_off()] & 1) ? *(int *)(session + sim_session_mode_val_off()) : -1,
+                 session[sim_session_mv_flag_off()], session[sim_session_mv_val_off()],
                  *(int *)(session + 0x1408), line);
     char built = build_trampoline(at);
     fireteam_log("trace: build returned %d", built);
@@ -3782,7 +4119,9 @@ __declspec(dllexport) int mjolnir_sim_trace(void *L) {
     find_sim_sessions();
     if (!install_main_tick(sim)) return 0;
     if (!build_trampoline) {
-        unsigned char *fn = find_in_module(sim, BUILD_GAME, NULL, sizeof BUILD_GAME, 1, &hits);
+        int cu5 = is_cu5_sim();
+        unsigned char *fn = find_in_module(sim, cu5 ? BUILD_GAME_CU5 : BUILD_GAME, NULL,
+                                           cu5 ? sizeof BUILD_GAME_CU5 : sizeof BUILD_GAME, 1, &hits);
         if (fn) {
             build_trampoline = (build_game_t)inline_hook(fn, BUILD_GAME_STOLEN, (void *)hook_build);
             /* jip_start's own call goes through the hook's trampoline. */
@@ -3814,6 +4153,8 @@ typedef void(__fastcall *channel_close_t)(unsigned char *channel, int reason);
 static channel_close_t channel_close_trampoline;
 static const unsigned char CHANNEL_CLOSE[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x60, 0x83, 0xB9,
                                               0xCC, 0x10, 0x00, 0x00, 0x05, 0x8B, 0xFA, 0x48, 0x8B, 0xD9, 0x0F, 0x85};
+static const unsigned char CHANNEL_CLOSE_CU5[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x60, 0x83, 0xB9,
+                                                  0x0C, 0x11, 0x00, 0x00, 0x05, 0x8B, 0xFA, 0x48, 0x8B, 0xD9, 0x0F, 0x85};
 #define CHANNEL_CLOSE_STOLEN 17
 
 /* What a close reason means, as the CU4 code that passes it shows; NULL
@@ -3875,11 +4216,13 @@ static struct log_budget close_budget;
    reason. */
 static int peer_close_reason(const unsigned char *ret, const unsigned char *caller_rsp) {
     static const unsigned char compare[] = {0x39, 0x88, 0xC4, 0x10, 0x00, 0x00, 0x0F, 0x85};
+    static const unsigned char compare_cu5[] = {0x39, 0x88, 0x04, 0x11, 0x00, 0x00, 0x0F, 0x85};
     static const unsigned char close10[] = {0xBA, 0x0A, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xC8, 0xE8};
+    const unsigned char *cmp_pat = is_cu5_sim() ? compare_cu5 : compare;
     const unsigned char *at = ret - 32;
     int reason = -1;
     __try {
-        if (at[0] == 0x8B && at[1] == 0x8C && at[2] == 0x24 && !memcmp(at + 7, compare, sizeof compare) &&
+        if (at[0] == 0x8B && at[1] == 0x8C && at[2] == 0x24 && !memcmp(at + 7, cmp_pat, sizeof compare) &&
             !memcmp(at + 19, close10, sizeof close10))
             reason = *(const int *)(caller_rsp + *(const int *)(at + 3) + 8);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -3899,7 +4242,7 @@ static void __fastcall hook_channel_close(unsigned char *channel, int reason) {
         sim_stack(line, sizeof line, 1);
         int state = -1;
         __try {
-            state = *(int *)(channel + 0x10cc);
+            state = *(int *)(channel + sim_channel_state_off());
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
         if (peer >= 0)
@@ -3990,7 +4333,7 @@ static void view_describe(unsigned char *view, char *text, size_t size) {
     __try {
         type = *(int *)(view + 4);
         channel = *(unsigned char **)(view + 0x58);
-        if (channel) state = *(int *)(channel + 0x10cc);
+        if (channel) state = *(int *)(channel + sim_channel_state_off());
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
     snprintf(text, size, "view %p (type %d, channel %p state %d)", (void *)view, type, (void *)channel, state);
@@ -4124,10 +4467,11 @@ static char __fastcall hook_end_check(unsigned *winner, char *tie, unsigned *rea
             logged_reasons |= 1u << *out;
             char teams[200] = "";
             size_t at = 0;
+            size_t gp = sim_g_players_off(), ms = sim_member_stride(), mt = sim_member_team_off();
             for (int i = 0; g && i < 16; i++)
-                if (g[0x2e0 + i * 0xb0])
+                if (g[gp + i * ms])
                     at += (size_t)snprintf(teams + at, sizeof teams - at, " %d:t%d", i,
-                                           (signed char)g[0x2e0 + i * 0xb0 + 0xa8]);
+                                           (signed char)g[gp + i * ms + mt]);
             fireteam_log("game: the engine ends the match: reason %u, winner %d, tie %d; players%s", *out,
                          winner ? (int)*winner : -1, tie ? *tie : -1, at ? teams : " none");
         }
@@ -4173,6 +4517,9 @@ static game_end_t game_end_trampoline;
 static const unsigned char GAME_END[] = {0x44, 0x89, 0x44, 0x24, 0x18, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41,
                                          0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8B, 0xEC, 0x48, 0x83, 0xEC, 0x48,
                                          0x41, 0x8B, 0xF0, 0x8B, 0xD9};
+static const unsigned char GAME_END_CU5[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x44, 0x89, 0x44, 0x24, 0x18,
+                                             0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
+                                             0x57, 0x48, 0x8B, 0xEC, 0x48, 0x83, 0xEC, 0x40};
 #define GAME_END_STOLEN 17
 
 static void __fastcall hook_game_end(unsigned long long winner, char end_game, int reason) {
@@ -4188,11 +4535,11 @@ static void __fastcall hook_game_end(unsigned long long winner, char end_game, i
             m16 = *(unsigned short *)(e + 0x16);
             m18 = *(unsigned short *)(e + 0x18);
         }
-        size_t at = 0;
+        size_t at = 0, gp = sim_g_players_off(), ms = sim_member_stride(), mt = sim_member_team_off();
         for (int i = 0; g && i < 16; i++)
-            if (g[0x2e0 + i * 0xb0])
+            if (g[gp + i * ms])
                 at += (size_t)snprintf(teams + at, sizeof teams - at, " %d:t%d", i,
-                                       (signed char)g[0x2e0 + i * 0xb0 + 0xa8]);
+                                       (signed char)g[gp + i * ms + mt]);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
     fireteam_log("game: the match ends: reason %d, winner %d, end game %d; team masks +8 %04x +a %04x +16 %04x +18 "
@@ -4215,8 +4562,6 @@ static void hook_end_check_once(unsigned char *sim) {
     if (fn) end_check_trampoline = (end_check_t)inline_hook(fn, END_CHECK_STOLEN, (void *)hook_end_check);
     fireteam_log("game: end-of-match test %s (%d matches)", end_check_trampoline ? "hooked" : "not found", hits);
 }
-
-#include "jip_core.h"
 
 /* Join in progress, host side: put a joiner's players into the running game.
    A Blam game's machines and players come from its options at game start
@@ -4254,11 +4599,12 @@ static const unsigned char MACHINE_ID[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x45, 0
 
 static void log_game_players(const char *when, unsigned char *g) {
     char line[200];
-    size_t at = 0;
+    size_t at = 0, gp = sim_g_players_off(), ms = sim_member_stride();
     for (int i = 0; i < 16; i++)
-        if (g[0x2e0 + i * 0xb0]) at += (size_t)snprintf(line + at, sizeof line - at, " %d", i);
+        if (g[gp + i * ms]) at += (size_t)snprintf(line + at, sizeof line - at, " %d", i);
     line[at] = 0;
-    fireteam_log("inject: %s: machines %05x, players%s", when, *(unsigned *)(g + 0x26c), at ? line : " none");
+    fireteam_log("inject: %s: machines %05x, players%s", when, *(unsigned *)(g + sim_g_mach_mask_off()),
+                 at ? line : " none");
 }
 
 /* The live machine table (TLS +0xf0), which the machine-table update 0x183a00
@@ -4270,15 +4616,16 @@ static unsigned char *live_machines(void) {
     return sim_tls_slot(0xf0);
 }
 
-/* A bit per machine index a live player is on (player records 0x4b0 apart in
+/* A bit per machine index a live player is on (player records 0x4b0/CU5 0x500 apart in
    the players table, TLS +0x30; in use when the salt at +0 is set; machine
    index at +0x1a, -1 while detached). */
 static unsigned live_players_mask(void) {
     unsigned char *players = sim_tls_slot(0x30);
     unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
+    size_t p_stride = sim_player_stride();
     unsigned mask = 0;
     for (int p = 0; data && p < 16; p++) {
-        unsigned char *record = data + (size_t)p * 0x4b0;
+        unsigned char *record = data + (size_t)p * p_stride;
         short machine = *(short *)(record + 0x1a);
         if (*(unsigned short *)record && machine >= 0 && machine < JIP_PEERS) mask |= 1u << machine;
     }
@@ -4310,9 +4657,10 @@ static void line_add(char *line, size_t size, size_t *at, const char *format, ..
 static void log_machine_state(const char *why, unsigned char *session, unsigned char *g) {
     char line[1400];
     size_t at = 0;
-    unsigned peers = *(unsigned *)(session + 0x5c), options = *(unsigned *)(g + 0x26c);
+    unsigned peers = *(unsigned *)(session + 0x5c), options = *(unsigned *)(g + sim_g_mach_mask_off());
     unsigned char *live = live_machines();
     unsigned live_mask = live ? *(unsigned *)(live + 4) : 0;
+    size_t id_off = sim_g_mach_ids_off(), p_stride = sim_player_stride();
     line_add(line, sizeof line, &at, "inject: machines (%s): peers %05x, options %05x, live %05x, host machine %d;",
              why, peers, options, live_mask, host_machine_index());
     for (int i = 0; i < JIP_PEERS; i++) {
@@ -4325,7 +4673,7 @@ static void log_machine_state(const char *why, unsigned char *session, unsigned 
             line_add(line, sizeof line, &at, " peer %08x %04x", *(unsigned *)id, *(unsigned short *)(id + 4));
         }
         if (options & bit) {
-            unsigned char *id = g + 0x270 + i * JIP_ID_BYTES;
+            unsigned char *id = g + id_off + i * JIP_ID_BYTES;
             line_add(line, sizeof line, &at, " options %08x %04x", *(unsigned *)id, *(unsigned short *)(id + 4));
         }
         if (live_mask & bit) {
@@ -4337,7 +4685,7 @@ static void log_machine_state(const char *why, unsigned char *session, unsigned 
     unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
     line_add(line, sizeof line, &at, "; players");
     for (int p = 0; data && p < 16; p++) {
-        unsigned char *record = data + (size_t)p * 0x4b0;
+        unsigned char *record = data + (size_t)p * p_stride;
         if (*(unsigned short *)record) line_add(line, sizeof line, &at, " %d@%d", p, *(short *)(record + 0x1a));
     }
     fireteam_log("%s", line);
@@ -4354,9 +4702,10 @@ static void jip_watch_tick(void) {
     unsigned char *live = live_machines();
     if (!live) return;
     unsigned char *session = NULL;
+    size_t s_stride = sim_session_stride(), s_life = sim_session_life_off();
     for (int si = 0; si < 2; si++) {
-        unsigned char *s = *sim_sessions + si * 0x5b9e8;
-        if (*(int *)(s + 0x5b460) == 6 && *(unsigned *)(s + 0x5c)) session = s;
+        unsigned char *s = *sim_sessions + si * s_stride;
+        if (*(int *)(s + s_life) == 6 && *(unsigned *)(s + 0x5c)) session = s;
     }
     if (!session) return;
     static unsigned last_peers, last_live, last_with;
@@ -4383,13 +4732,14 @@ static int inject_needed(void) {
     unsigned char *live = live_machines();
     if (!live) return 0;
     unsigned live_mask = *(unsigned *)(live + 4), with_player = live_players_mask();
+    size_t s_stride = sim_session_stride(), s_life = sim_session_life_off(), ms = sim_member_stride();
     for (int si = 0; si < 2; si++) {
-        unsigned char *s = *sim_sessions + si * 0x5b9e8;
-        if (*(int *)(s + 0x5b460) != 6) continue;
+        unsigned char *s = *sim_sessions + si * s_stride;
+        if (*(int *)(s + s_life) != 6) continue;
         unsigned peers = *(unsigned *)(s + 0x5c);
         unsigned members = *(unsigned *)(s + 0x140c);
         for (int p = 0; p < 16; p++) {
-            unsigned char *member = s + 0x1410 + p * 0xb0;
+            unsigned char *member = s + 0x1410 + p * ms;
             int peer = *(int *)(member + 0xc);
             if (!(members & (1u << p)) || peer < 0 || peer >= JIP_PEERS || !(peers & (1u << peer)) ||
                 *(int *)(member + 0x1c) == -1)
@@ -4414,7 +4764,8 @@ static int lobby_team_game(unsigned char *session) {
         if (c == '1') return 1;
         if (c == '0') return 0;
     }
-    return session && session[0x63c8] && (session[0x63cc + 0x2bc] & 1);
+    size_t gv_p = sim_session_gv_present_off(), gv_d = sim_session_gv_data_off(), gv_t = sim_session_gv_teams_off();
+    return session && session[gv_p] && (session[gv_d + gv_t] & 1);
 }
 
 /* A team game's two teams: red (0) or blue (1), whichever has fewer of the
@@ -4424,9 +4775,10 @@ static int lobby_team_game(unsigned char *session) {
    as a draw (sim 0x2b1170, reason 13; #229). */
 static int smaller_team(unsigned char *g, int self) {
     int count[2] = {0, 0};
+    size_t gp = sim_g_players_off(), ms = sim_member_stride(), mt = sim_member_team_off();
     for (int i = 0; i < 16; i++) {
-        if (i == self || !g[0x2e0 + i * 0xb0]) continue;
-        signed char t = (signed char)g[0x2e0 + i * 0xb0 + 0xa8];
+        if (i == self || !g[gp + i * ms]) continue;
+        signed char t = (signed char)g[gp + i * ms + mt];
         if (t == 0 || t == 1) count[t]++;
     }
     return count[1] < count[0] ? 1 : 0;
@@ -4467,17 +4819,19 @@ static int smaller_team(unsigned char *g, int self) {
    team changes (sim 0x1823c0) see what they always did. A configuration
    update that puts the seat number back is undone on the next tick. */
 static unsigned char *players_list_session(void) {
-    /* The simulation session with peers and a players list (+0x4580 set),
-       the client's (state +0x5b460 == 4) first. Not joined_session(): its
+    /* The simulation session with peers and a players list (+0x4580 / CU5 +0x48e0 set),
+       the client's (state == 4) first. Not joined_session(): its
        own peer's +0x174 is 1 only while joining, and read 2 in a running
        game on one test copy, so that lookup found no session there. */
     find_sim_sessions();
     if (!sim_sessions || !*sim_sessions) return NULL;
     unsigned char *found = NULL;
+    size_t s_stride = sim_session_stride(), s_life = sim_session_life_off();
+    size_t pp = sim_session_players_present_off();
     for (int si = 0; si < 2; si++) {
-        unsigned char *s = *sim_sessions + si * 0x5b9e8;
-        if (!*(unsigned *)(s + 0x5c) || !s[0x4580]) continue;
-        if (*(int *)(s + 0x5b460) == 4) return s;
+        unsigned char *s = *sim_sessions + si * s_stride;
+        if (!*(unsigned *)(s + 0x5c) || !s[pp]) continue;
+        if (*(int *)(s + s_life) == 4) return s;
         if (!found) found = s;
     }
     return found;
@@ -4490,7 +4844,7 @@ static void client_teams_tick(void) {
     unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
     if (!data) return;
     unsigned char *session = players_list_session();
-    unsigned char *list = session ? session + 0x45f8 : NULL;
+    unsigned char *list = session ? session + sim_session_players_list_off() : NULL;
     /* The test copy fallback is for team games only. In a free-for-all
        nobody sets +0x4a4 (the balancer runs only with teams on), so it reads
        0 for every player and put them all on team 0: friends on the tracker.
@@ -4504,21 +4858,23 @@ static void client_teams_tick(void) {
         team_game = lobby_team_game(NULL);
     }
     static unsigned short said[16];
+    size_t p_stride = sim_player_stride(), p_team = sim_player_team_off();
+    size_t ms = sim_member_stride(), mt = sim_member_team_off();
     for (int i = 0; i < 16; i++) {
-        unsigned char *p = data + (size_t)i * 0x4b0;
+        unsigned char *p = data + (size_t)i * p_stride;
         if (!*(unsigned short *)p) continue;
         unsigned long long id = *(unsigned long long *)(p + 8);
         int team = -1;
         const char *from = "the host's players list";
         for (int e = 0; list && e < 16; e++) {
-            unsigned char *entry = list + e * 0xb0;
+            unsigned char *entry = list + e * ms;
             if (entry[0] && *(unsigned long long *)(entry + 0x12) == id) {
-                team = (signed char)entry[0xa8];
+                team = (signed char)entry[mt];
                 break;
             }
         }
         if (team < 0 && test_instance() && team_game && (*(unsigned *)(p + 4) & 0x8000)) {
-            int sent = *(int *)(p + 0x4a4);
+            int sent = *(int *)(p + p_team);
             if (sent == 0 || sent == 1) team = sent, from = "the test copy host's team";
         }
         if (team < 0 || team > 15 || p[0xad] == (unsigned char)team) continue;
@@ -4605,6 +4961,11 @@ static player_changed_t player_changed;
 /* mov [r8+rdx+4A4h], ecx; mov r8d, 1000h; movsx edx, r15w; mov ecx, r10d; call rel32 */
 static const unsigned char TEAM_SET[] = {0x41, 0x89, 0x8C, 0x10, 0xA4, 0x04, 0x00, 0x00, 0x41, 0xB8, 0x00,
                                          0x10, 0x00, 0x00, 0x41, 0x0F, 0xBF, 0xD7, 0x41, 0x8B, 0xCA, 0xE8};
+/* CU5: lea rdx, [rax+rax*4]; shl rdx, 8; mov [rdx+rcx+4F4h], eax; mov ecx, 7; movsx edx, bp; call rel32 */
+static const unsigned char TEAM_SET_CU5[] = {0x41, 0xB8, 0x00, 0x10, 0x00, 0x00, 0x48, 0x8D, 0x14, 0x80, 0x4B,
+                                             0x8B, 0x04, 0x2E, 0x48, 0xC1, 0xE2, 0x08, 0x48, 0x8B, 0x48, 0x50,
+                                             0x8B, 0x46, 0x04, 0x89, 0x84, 0x0A, 0xF4, 0x04, 0x00, 0x00, 0xB9,
+                                             0x07, 0x00, 0x00, 0x00, 0x0F, 0xBF, 0xD5, 0xE8};
 
 static unsigned long long __fastcall hook_player_new(int index, unsigned char *options, char joined_in_progress) {
     unsigned long long made = real_player_new(index, options, joined_in_progress);
@@ -4613,8 +4974,9 @@ static unsigned long long __fastcall hook_player_new(int index, unsigned char *o
         unsigned char *players = sim_tls_slot(0x30);
         unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
         int slot = (int)(made & 0xffff);
+        size_t p_stride = sim_player_stride(), p_team = sim_player_team_off();
         if (data && (int)made != -1) {
-            unsigned char *p = data + (size_t)slot * 0x4b0;
+            unsigned char *p = data + (size_t)slot * p_stride;
             int asked = (signed char)p[0xad];
             /* The host decides; every other copy gets the change as the
                player's update. A joining copy skips it: its team_game.txt can
@@ -4626,21 +4988,21 @@ static unsigned long long __fastcall hook_player_new(int index, unsigned char *o
             if (joined_in_progress && team_game && player_changed && !test_joiner) {
                 int count[2] = {0, 0};
                 for (int i = 0; i < 16; i++) {
-                    unsigned char *o = data + (size_t)i * 0x4b0;
+                    unsigned char *o = data + (size_t)i * p_stride;
                     if (i == slot || !*(unsigned short *)o) continue;
-                    int t = *(int *)(o + 0x4a4);
+                    int t = *(int *)(o + p_team);
                     if (t == 0 || t == 1) count[t]++;
                 }
                 int team = count[1] < count[0] ? 1 : 0;
-                if (*(int *)(p + 0x4a4) != team || asked != team) {
-                    *(int *)(p + 0x4a4) = team;
+                if (*(int *)(p + p_team) != team || asked != team) {
+                    *(int *)(p + p_team) = team;
                     p[0xad] = (unsigned char)team;
                     player_changed(7, (short)slot, 0x1000, 0);
                 }
             }
             fireteam_log("teams: player %d made%s%s: asked for team %d, on team %d", slot,
                          joined_in_progress ? " (joined in progress)" : "", team_game ? " in a team game" : "", asked,
-                         *(int *)(p + 0x4a4));
+                         *(int *)(p + p_team));
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         fireteam_log("teams: the new player was unreadable");
@@ -4655,9 +5017,11 @@ static const char *hook_player_new_install(void) {
     int hits;
     unsigned char *fn = find_in_module(sim, PLAYER_NEW, PLAYER_NEW_MASK, sizeof PLAYER_NEW, 1, &hits);
     if (!fn) return "player-new not found";
-    unsigned char *set = find_in_module(sim, TEAM_SET, NULL, sizeof TEAM_SET, 1, &hits);
+    int cu5 = is_cu5_sim();
+    size_t tlen = cu5 ? sizeof TEAM_SET_CU5 : sizeof TEAM_SET;
+    unsigned char *set = find_in_module(sim, cu5 ? TEAM_SET_CU5 : TEAM_SET, NULL, tlen, 1, &hits);
     if (!set) return "the balancer's team write not found";
-    player_changed = (player_changed_t)(set + sizeof TEAM_SET + 4 + *(int *)(set + sizeof TEAM_SET));
+    player_changed = (player_changed_t)(set + tlen + 4 + *(int *)(set + tlen));
     /* push rbx/rbp/rsi/rdi; sub rsp,28h (9 bytes), then mov r9d,[rip+X] (7):
        the trampoline loads the same dword through an absolute address
        (mov r9, imm64; mov r9d, [r9] zero-extends as the original does). */
@@ -4708,9 +5072,13 @@ static const char *hook_player_new_install(void) {
 static const unsigned char PROPS_REG[] = {0xC7, 0x80, 0x54, 0x07, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0xC7, 0x80,
                                           0x58, 0x07, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x0D, 0x00,
                                           0x00, 0x00, 0x00, 0x48, 0x89, 0x88, 0x60, 0x07, 0x00, 0x00};
+static const unsigned char PROPS_REG_CU5[] = {0xC7, 0x80, 0x54, 0x07, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0xC7, 0x80,
+                                              0x58, 0x07, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x0D, 0x00,
+                                              0x00, 0x00, 0x00, 0x48, 0x89, 0x88, 0x60, 0x07, 0x00, 0x00};
 static const unsigned char PROPS_REG_MASK[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
                                                1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1};
-typedef char props_reg_fits[sizeof PROPS_REG == TEAMS_PROPS_PATTERN && sizeof PROPS_REG_MASK == sizeof PROPS_REG
+typedef char props_reg_fits[sizeof PROPS_REG == TEAMS_PROPS_PATTERN && sizeof PROPS_REG_CU5 == TEAMS_PROPS_PATTERN &&
+                            sizeof PROPS_REG_MASK == sizeof PROPS_REG
                                 ? 1
                                 : -1];
 
@@ -4729,7 +5097,7 @@ static void teams_note(const char *message, unsigned char *config, unsigned char
        after a free-for-all's start (two PCs, 2026-11-30). A file, read only
        when one of these two messages goes out. */
     if (!lobby_team_game(NULL)) return;
-    if (!teams_mark(config, mask, wanted)) return;
+    if (!teams_mark_at(config, mask, wanted, is_cu5_sim() ? TEAMS_CONFIG_DESIRED_CU5 : TEAMS_CONFIG_DESIRED)) return;
     if (InterlockedExchange(&teams_sent, wanted) != wanted)
         fireteam_log("teams: this machine's %s asks the host for team %ld", message, wanted);
 }
@@ -4819,8 +5187,9 @@ static void lobby_team_tick(void) {
 static unsigned char *teams_member(unsigned char *e, unsigned char *session) {
     unsigned members = *(unsigned *)(session + 0x140c);
     unsigned long long id = *(unsigned long long *)(e + 0x12);
+    size_t ms = sim_member_stride();
     for (int p = 0; p < 16; p++) {
-        unsigned char *member = session + 0x1410 + p * 0xb0;
+        unsigned char *member = session + 0x1410 + p * ms;
         if ((members & (1u << p)) && *(unsigned long long *)(member + 4) == id) return member;
     }
     return NULL;
@@ -4834,38 +5203,40 @@ static unsigned char *teams_member(unsigned char *e, unsigned char *session) {
    (team_slayer, ctf) have two teams, so the engine's team test (sim
    0x2b1170) ends the game on its first update as a draw, reason 13: every
    team game with three or more players "returned everyone to the lobby"
-   (#229). A detour just before the publish (sim 0x55b803, `lea rcx,
-   [r13+0x44f8]; vzeroupper; call 0x4c1220`) hands the entries (rbp+0x40,
-   0xb0 apart, team at +0xa8) and the session (r13) to teams_balance, which
-   puts each player on the team they chose in the lobby (their desired
-   team, +0x86; the host's own from mjolnir_team_want) and the rest on red
-   and blue in turn (teams_assign). */
+   (#229). A detour just before the publish (sim 0x55b803 / CU5 0x55da59)
+   hands the entries and the session to teams_balance, which puts each
+   player on the team they chose in the lobby (their desired team) and the
+   rest on red and blue in turn (teams_assign). */
 static const unsigned char PUBLISH_AT[] = {0x83, 0xF9, 0xFF, 0x0F, 0x85, 0xB1, 0xFE, 0xFF, 0xFF, 0x49,
                                            0x8D, 0x8D, 0xF8, 0x44, 0x00, 0x00, 0xC5, 0xF8, 0x77, 0xE8};
 #define PUBLISH_SKIP 9 /* the cmp/jnz before the detoured lea */
+static const unsigned char PUBLISH_AT_CU5[] = {0x49, 0x8D, 0x8F, 0x58, 0x48, 0x00, 0x00, 0xC5, 0xF8, 0x77, 0xE8};
 
 static void __fastcall teams_balance(unsigned char *entries, unsigned char *session) {
     __try {
-        /* The game variant parameter (+0x63cc) is there when +0x63c8 is set;
-           its +0x2bc bit 0 is "teams on". */
+        /* The game variant parameter (+0x63cc / CU5 +0x6914) is there when +0x63c8/+0x6910 is set;
+           its +0x2bc (CU5 +0x18c) bit 0 is "teams on". */
+        size_t gv_p = sim_session_gv_present_off(), gv_d = sim_session_gv_data_off(),
+               gv_t = sim_session_gv_teams_off();
         if (!lobby_team_game(session)) {
             static DWORD last;
             if (GetTickCount() - last > 10000) {
                 last = GetTickCount();
                 fireteam_log("teams: players list published, teams off (variant present %d, flags %02x)",
-                             session[0x63c8], session[0x63cc + 0x2bc]);
+                             session[gv_p], session[gv_d + gv_t]);
             }
             return;
         }
         unsigned char present[TEAMS_SEATS], *member[TEAMS_SEATS];
         signed char desired[TEAMS_SEATS], teams[TEAMS_SEATS];
         LONG mine = InterlockedCompareExchange(&teams_wanted, 0, 0);
-        int own = *(int *)(session + 0x3e04);
+        int own = *(int *)(session + sim_session_own_off());
+        size_t ms = sim_member_stride(), md = sim_member_desired_off(), mt = sim_member_team_off();
         for (int i = 0; i < TEAMS_SEATS; i++) {
-            unsigned char *e = entries + i * 0xb0;
+            unsigned char *e = entries + i * ms;
             present[i] = e[0] != 0;
             member[i] = present[i] ? teams_member(e, session) : NULL;
-            desired[i] = present[i] ? (signed char)teams_desired(e[0x86]) : -1;
+            desired[i] = present[i] ? (signed char)teams_desired(e[md]) : -1;
             if (member[i] && (mine == 0 || mine == 1) && *(int *)(member[i] + 0xc) == own) desired[i] = (signed char)mine;
         }
         int kept = teams_assign(present, desired, teams);
@@ -4873,25 +5244,11 @@ static void __fastcall teams_balance(unsigned char *entries, unsigned char *sess
         size_t at = 0;
         line[0] = 0;
         for (int i = 0; i < TEAMS_SEATS; i++) {
-            unsigned char *e = entries + i * 0xb0;
+            unsigned char *e = entries + i * ms;
             if (!present[i]) continue;
-            signed char before = (signed char)e[0xa8];
-            e[0xa8] = (unsigned char)teams[i];
-            /* The session assigns teams again once the team variant is in
-               (sim 0x4ba330 -> 0x4bab20), and that assignment reaches the
-               running game as a team change: a valid desired team wins,
-               anyone else goes to the smaller team. The host never sends
-               itself a configuration, so its own player had none, and with
-               the joiner asking for red the session put the host on blue
-               while this list said red (two PCs, 2026-11-30). Every
-               member's team (+0xa8) and the assignment's scratch (+0xa9,
-               which it keeps for a player with no desired team, or when it
-               ignores desired teams) are set to the team given here. A
-               player who asked has that team as their desired team already,
-               so the session's answer is this list's and nothing changes.
-               The desired team itself is left alone: the next match's list
-               would read a written one as a lobby choice. */
-            if (member[i]) member[i][0xa8] = member[i][0xa9] = (unsigned char)teams[i];
+            signed char before = (signed char)e[mt];
+            e[mt] = (unsigned char)teams[i];
+            if (member[i]) member[i][mt] = member[i][mt + 1] = (unsigned char)teams[i];
             at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d%s", i, before, teams[i],
                                    desired[i] >= 0 ? "(lobby)" : "");
         }
@@ -4915,8 +5272,9 @@ static void teams_balance_once(void) {
         fireteam_log("teams: the players-list publish matched %d times; team games keep the game's numbering", hits);
         return;
     }
-    unsigned char *site = at + PUBLISH_SKIP;     /* lea rcx,[r13+0x44f8] */
-    unsigned char *call = site + 10;             /* call rel32 */
+    int cu5 = is_cu5_sim();
+    unsigned char *site = cu5 ? at : at + PUBLISH_SKIP; /* lea rcx,[r13+0x44f8] or [r15+0x4858] */
+    unsigned char *call = site + 10;                    /* call rel32 */
     unsigned char *target = call + 5 + *(int *)(call + 1);
     unsigned char *resume = call + 5;
     unsigned char *stub = (unsigned char *)VirtualAlloc(NULL, 128, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -4926,8 +5284,10 @@ static void teams_balance_once(void) {
     static const unsigned char save[] = {0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53,
                                          0x48, 0x83, 0xEC, 0x28};
     memcpy(p, save, sizeof save), p += sizeof save;
-    static const unsigned char args[] = {0x48, 0x8D, 0x4D, 0x40, 0x4C, 0x89, 0xEA}; /* lea rcx,[rbp+0x40]; mov rdx,r13 */
-    memcpy(p, args, sizeof args), p += sizeof args;
+    static const unsigned char args_cu4[] = {0x48, 0x8D, 0x4D, 0x40, 0x4C, 0x89, 0xEA}; /* lea rcx,[rbp+0x40]; mov rdx,r13 */
+    static const unsigned char args_cu5[] = {0x48, 0x8D, 0x8D, 0x80, 0x01, 0x00, 0x00, 0x4C, 0x89, 0xFA}; /* lea rcx,[rbp+0x180]; mov rdx,r15 */
+    if (cu5) memcpy(p, args_cu5, sizeof args_cu5), p += sizeof args_cu5;
+    else memcpy(p, args_cu4, sizeof args_cu4), p += sizeof args_cu4;
     *p++ = 0x48, *p++ = 0xB8; /* mov rax, imm64 */
     *(void **)p = (void *)teams_balance, p += 8;
     *p++ = 0xFF, *p++ = 0xD0; /* call rax */
@@ -4957,14 +5317,14 @@ static void teams_balance_once(void) {
 /* The players parameter, as the in-game handler republishes it: machine
    mask and ids, the local-machine fields cleared, then the entries. */
 static void publish_players(unsigned char *session, unsigned char *g) {
-    memcpy(session + 0x4584, g + 0x26c, 0x6a);
-    memset(session + 0x4584 + 0x6a, 0, 0x74 - 0x6a);
-    memcpy(session + 0x45f8, g + 0x2e0, 0xb00);
-    session[0x4580] = 1;
-    session[0x4578] |= 1;
-    *(unsigned long long *)(session + 0x4528) = 0;
+    size_t hdr = sim_session_players_hdr_off(), list = sim_session_players_list_off();
+    size_t param_off = sim_session_players_param_off();
+    jip_copy_players(session + hdr, session + list, g, sim_member_stride());
+    session[sim_session_players_present_off()] = 1;
+    session[sim_session_players_flag_off()] |= 1;
+    *(unsigned long long *)(session + sim_session_players_dirty_off()) = 0;
     typedef void(__fastcall * changed_t)(void *);
-    (*(changed_t *)*(void **)(session + 0x44f8))(session + 0x44f8);
+    (*(changed_t *)*(void **)(session + param_off))(session + param_off);
 }
 
 /* The host, in a running team game: the players list it publishes keeps
@@ -4975,17 +5335,19 @@ static void publish_players(unsigned char *session, unsigned char *g) {
    in the lobby, while the game put them on the smaller team: on two PCs
    (2026-11-30) the host's board had the joiner on blue and the joiner's own
    game, from the list, on red (#516). The entry, and its session member
-   (team +0xa8, the assignment's scratch +0xa9), take the game's team, and
-   the list is published again. */
+   (team +0xa8/+0xc0, the assignment's scratch +0xa9/+0xc1), take the game's
+   team, and the list is published again. */
 static void list_teams_tick(void) {
     static unsigned ticks;
     if (++ticks % 30) return;
+    if (life_cycle && life_cycle[0] != 3) return;
     unsigned char *g = sim_game_globals();
     if (!g || !g[1] || g[0x10] != 3 || !sim_sessions || !*sim_sessions) return;
     unsigned char *session = NULL;
+    size_t s_stride = sim_session_stride(), s_life = sim_session_life_off();
     for (int si = 0; si < 2; si++) {
-        unsigned char *s = *sim_sessions + si * 0x5b9e8;
-        if (*(int *)(s + 0x5b460) == 6 && *(unsigned *)(s + 0x5c)) session = s;
+        unsigned char *s = *sim_sessions + si * s_stride;
+        if (*(int *)(s + s_life) == 6 && *(unsigned *)(s + 0x5c)) session = s;
     }
     /* A team game as the lobby started it (team_game.txt, then the variant):
        the session's variant can say teams off in a team game even mid-match
@@ -5006,19 +5368,20 @@ static void list_teams_tick(void) {
     char line[160];
     size_t at = 0;
     line[0] = 0;
+    size_t p_stride = sim_player_stride(), gp = sim_g_players_off(), ms = sim_member_stride(), mt = sim_member_team_off();
     for (int p = 0; p < 16; p++) {
-        unsigned char *record = data + (size_t)p * 0x4b0;
+        unsigned char *record = data + (size_t)p * p_stride;
         if (!*(unsigned short *)record) continue;
         int team = (signed char)record[0xad];
         if (team != 0 && team != 1) continue;
         unsigned long long id = *(unsigned long long *)(record + 8);
         for (int e = 0; e < 16; e++) {
-            unsigned char *entry = g + 0x2e0 + e * 0xb0;
-            if (!entry[0] || *(unsigned long long *)(entry + 0x12) != id || entry[0xa8] == team) continue;
-            at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d", e, (signed char)entry[0xa8], team);
-            entry[0xa8] = (unsigned char)team;
+            unsigned char *entry = g + gp + e * ms;
+            if (!entry[0] || *(unsigned long long *)(entry + 0x12) != id || entry[mt] == team) continue;
+            at += (size_t)snprintf(line + at, sizeof line - at, " %d:t%d->t%d", e, (signed char)entry[mt], team);
+            entry[mt] = (unsigned char)team;
             unsigned char *member = teams_member(entry, session);
-            if (member) member[0xa8] = member[0xa9] = (unsigned char)team;
+            if (member) member[mt] = member[mt + 1] = (unsigned char)team;
         }
     }
     if (!at) return;
@@ -5052,21 +5415,26 @@ static void seat_reset_score(int p) {
 }
 
 static void seats_tick(void) {
+    /* The session can already describe the next round while the previous
+       game's options still exist. Never publish a handoff during travel. */
+    if (!life_cycle || life_cycle[0] != 3) return;
     unsigned char *g = sim_game_globals();
-    if (!g || !g[1] || !sim_sessions) return;
+    if (!g || !g[1] || g[0x10] != 3 || !sim_sessions || !*sim_sessions) return;
     unsigned long long instance = *(unsigned long long *)(g + 0x18);
     if (instance != seat_instance) {
         seat_instance = instance;
         seat_known = 0;
     }
     unsigned char *session = NULL;
+    size_t s_stride = sim_session_stride(), s_life = sim_session_life_off();
     for (int si = 0; si < 2; si++) {
-        unsigned char *s = *sim_sessions + si * 0x5b9e8;
-        if (*(int *)(s + 0x5b460) == 6 && *(unsigned *)(s + 0x5c)) session = s;
+        unsigned char *s = *sim_sessions + si * s_stride;
+        if (*(int *)(s + s_life) == 6 && *(unsigned *)(s + 0x5c)) session = s;
     }
     if (!session) return;
     unsigned members = *(unsigned *)(session + 0x140c);
     int republish = 0;
+    size_t gp = sim_g_players_off(), ms = sim_member_stride(), mt = sim_member_team_off(), csz = sim_member_cfg_size();
     /* native\seat_test.txt "<seat>": treat that seat as handed to another
        player once (the record's identifier is changed), for a test with one
        account per PC. Removed after use. */
@@ -5078,24 +5446,31 @@ static void seats_tick(void) {
         if (fscanf(tf, "%d", &t) != 1) t = -1;
         fclose(tf);
         DeleteFileA(test_path);
-        if (t >= 0 && t < 16 && g[0x2e0 + t * 0xb0]) {
-            *(unsigned long long *)(g + 0x2e0 + t * 0xb0 + 0x12) ^= 1;
+        if (t >= 0 && t < 16 && g[gp + t * ms]) {
+            *(unsigned long long *)(g + gp + t * ms + 0x12) ^= 1;
             fireteam_log("seats: test: seat %d's record now carries another identifier", t);
         }
     }
     for (int p = 0; p < 16; p++) {
-        unsigned char *entry = g + 0x2e0 + p * 0xb0;
+        unsigned char *entry = g + gp + p * ms;
         if (!entry[0]) continue;
         unsigned long long id = *(unsigned long long *)(entry + 0x12);
-        unsigned char *member = session + 0x1410 + p * 0xb0;
+        unsigned char *member = session + 0x1410 + p * ms;
         if ((members & (1u << p)) && *(int *)(member + 0x1c) != -1) {
             unsigned long long member_id = *(unsigned long long *)(member + 4);
             if (member_id && member_id != id) {
+                /* Membership alone is not a handoff. Wait until the game
+                   has actually attached this seat to the incoming peer. */
+                int peer = *(int *)(member + 0xc);
+                unsigned char *players = sim_tls_slot(0x30);
+                unsigned char *data = players ? *(unsigned char **)(players + 0x50) : NULL;
+                unsigned char *record = data ? data + (size_t)p * sim_player_stride() : NULL;
+                if (!jip_seat_attached(*(unsigned *)(session + 0x5c), peer, record)) continue;
                 /* A different player was handed this seat's record. */
-                unsigned char team = entry[0xa8];
+                unsigned char team = entry[mt];
                 memcpy(entry + 0x12, member + 4, 8);
-                memcpy(entry + 0x20, member + 0x20, 0x90);
-                entry[0xa8] = team;
+                memcpy(entry + 0x20, member + 0x20, csz);
+                entry[mt] = team;
                 seat_reset_score(p);
                 republish = 1;
                 fireteam_log("seats: seat %d went to another player (%016llx -> %016llx); its score is cleared", p, id,
@@ -5122,9 +5497,12 @@ static void inject_players(void) {
         return;
     }
     unsigned char *session = NULL;
+    size_t s_stride = sim_session_stride(), s_life = sim_session_life_off();
+    size_t gp = sim_g_players_off(), ms = sim_member_stride(), mt = sim_member_team_off(), csz = sim_member_cfg_size();
+    size_t mask_off = sim_g_mach_mask_off(), ids_off = sim_g_mach_ids_off();
     for (int si = 0; si < 2 && sim_sessions; si++) {
-        unsigned char *s = *sim_sessions + si * 0x5b9e8;
-        if (*(int *)(s + 0x5b460) == 6 && *(unsigned *)(s + 0x5c)) session = s;
+        unsigned char *s = *sim_sessions + si * s_stride;
+        if (*(int *)(s + s_life) == 6 && *(unsigned *)(s + 0x5c)) session = s;
     }
     if (!session) {
         fireteam_log("inject: no session hosted here");
@@ -5180,13 +5558,13 @@ static void inject_players(void) {
         }
         /* The options copy follows this machine, as it always has (the log
            and the players list read it); its stale entries are left alone. */
-        unsigned char *id = g + 0x270 + peer * JIP_ID_BYTES;
+        unsigned char *id = g + ids_off + peer * JIP_ID_BYTES;
         memcpy(id, fresh, JIP_ID_BYTES);
-        *(unsigned *)(g + 0x26c) |= 1u << peer;
+        *(unsigned *)(g + mask_off) |= 1u << peer;
         for (int p = 0; p < 16; p++) {
-            unsigned char *member = session + 0x1410 + p * 0xb0;
+            unsigned char *member = session + 0x1410 + p * ms;
             if (!(members & (1u << p)) || *(int *)(member + 0xc) != peer || *(int *)(member + 0x1c) == -1) continue;
-            unsigned char *entry = g + 0x2e0 + p * 0xb0;
+            unsigned char *entry = g + gp + p * ms;
             if (entry[0]) {
                 static DWORD taken_said[16];
                 if (GetTickCount() - taken_said[p] > 15000) {
@@ -5195,20 +5573,19 @@ static void inject_players(void) {
                 }
                 continue;
             }
-            memset(entry, 0, 0xb0);
+            memset(entry, 0, ms);
             entry[0] = 1;
             entry[8] = member[0x10];
             *(unsigned short *)(entry + 0xa) = *(unsigned short *)(member + 0x1c);
             memcpy(entry + 0xc, id, 6);
             memcpy(entry + 0x12, member + 4, 8);
-            memcpy(entry + 0x20, member + 0x20, 0x90);
-            /* Teams off in the game variant (session +0x63cc, byte +0x2bc
-               bit 0): each player is its own team, as the pre-game handler
-               numbers them. */
-            if (!lobby_team_game(session)) entry[0xa8] = (unsigned char)(p & 0xf);
-            else entry[0xa8] = (unsigned char)smaller_team(g, p);
+            memcpy(entry + 0x20, member + 0x20, csz);
+            /* Teams off in the game variant: each player is its own team,
+               as the pre-game handler numbers them. */
+            if (!lobby_team_game(session)) entry[mt] = (unsigned char)(p & 0xf);
+            else entry[mt] = (unsigned char)smaller_team(g, p);
             char made = player_new_jip(p, entry, 1);
-            fireteam_log("inject: player %d (peer %d, team %u) created -> %d", p, peer, entry[0xa8], made);
+            fireteam_log("inject: player %d (peer %d, team %u) created -> %d", p, peer, entry[mt], made);
             added++;
         }
     }
@@ -5390,6 +5767,9 @@ static const unsigned char AI_PLACE_GATE[] = {0x80, 0x78, 0x10, 0x01, 0x74, 0x22
                                               0x01, 0x00};
 /* The jump byte reads 0x74 as shipped, 0xEB once patched. */
 static const unsigned char AI_PLACE_GATE_MASK[] = {1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+static const unsigned char AI_PLACE_GATE_CU5[] = {0x80, 0x78, 0x10, 0x01, 0x74, 0x22, 0x48, 0x85,
+                                                  0xC0, 0x0F, 0x84, 0x55, 0x02, 0x00, 0x00};
+static const unsigned char AI_PLACE_GATE_MASK_CU5[] = {1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 #define AI_PLACE_JZ 4
 
 static void elite_capsule_arm(unsigned char *sim);
@@ -5485,7 +5865,7 @@ static void teams_players(int on) {
     int bound = *(int *)(players + 0x44);
     unsigned char *base = *(unsigned char **)(players + 0x50);
     unsigned *used = *(unsigned **)(players + 0x58);
-    if (size != 0x4b0 || !base || !used) return;
+    if ((size != 0x4b0 && size != 0x500) || !base || !used) return;
     if (bound > TEAM_PLAYERS) bound = TEAM_PLAYERS;
     for (int i = 0; i < TEAM_PLAYERS; i++) {
         unsigned char *p = i < bound && (used[i >> 5] >> (i & 31) & 1) ? base + i * size : NULL;
@@ -5655,7 +6035,7 @@ static unsigned char *module_global(int scan, const char *what) {
     int hits;
     unsigned char *at = scan_get(scan, &hits);
     if (!at) {
-        fireteam_log("bots: the %s matched %d times; elites keep their height", what, hits);
+        fireteam_log("tags: the %s matched %d times; no tag of the running game is changed", what, hits);
         return NULL;
     }
     /* `op [rip+d]`, seven bytes, d at +3. */
@@ -5724,6 +6104,143 @@ static unsigned char *elite_standing_pill(unsigned char **root_out, unsigned *ta
         return pill;
     }
     return NULL;
+}
+
+/* The host's SPRINT setting (docs/host_game_settings.md, "Sprint").
+
+   Sprint is not a variant field. It is an equipment tag (one whose `sprint`
+   block has an element) that the globals tag hands every player: each
+   player representation names an intrinsic primary and secondary equipment,
+   and a biped is given those two as it spawns. A representation with no
+   reference there spawns with none, which is how the game's own other
+   representations are. So SPRINT OFF takes the reference out of the loaded
+   globals tag for the match, on every machine (MJOLNIRLevelLoader calls
+   mjolnir_sprint_off or mjolnir_sprint_on as each stages its variant from
+   the same settings line), and a player then has no sprint to start: no
+   speed, no animation, nothing on the key. The variant's "ability usage"
+   trait was the first thing tried, and it stops sprint, but with it every
+   carried overshield and active camouflage.
+
+   Which reference is sprint is read from the tags: either slot of any
+   representation whose equipment has a sprint block, by no path or name.
+   A resident reference keeps its group at +0 and holds the tag's handle
+   (salt << 16 | slot) at +12, -1 for none. Nothing is written unless the
+   globals root, the block and the equipment all read as expected, and only
+   a handle this code took out is put back. The tag is found afresh on each
+   pass, as the elite's is: a level load builds it again. */
+#define GLOBALS_PLAYER_REPRESENTATIONS 184
+#define PLAYER_REPRESENTATION_SIZE 128
+#define PLAYER_REPRESENTATION_INTRINSIC 56
+#define EQUIPMENT_SPRINT_BLOCK 884
+#define SPRINT_SLOTS 16
+static unsigned char *sprint_globals_root;
+static unsigned sprint_globals_tag;
+static struct {
+    unsigned *handle;
+    unsigned was;
+} sprint_cleared[SPRINT_SLOTS];
+
+static unsigned char *tag_entries(int *high) {
+    unsigned char *table = tag_table ? *tag_table : NULL;
+    if (!table || *(unsigned *)(table + 0x20) != 0x30 || *(unsigned *)(table + 0x28) != 0x64407440) return NULL;
+    int maximum = *(int *)(table + 0x2c);
+    *high = *(int *)(table + 0x44);
+    unsigned char *entries = *(unsigned char **)(table + 0x50);
+    if (maximum > 0x10000 || *high < 0 || *high > maximum || !entries || !*(unsigned char **)(table + 0x58)) return NULL;
+    return entries;
+}
+
+/* Whether `handle` names a loaded equipment tag with a sprint block. */
+static int tag_is_sprint_equipment(unsigned char *entries, int high, unsigned handle) {
+    int slot = (int)(handle & 0xFFFF);
+    if (handle == 0xFFFFFFFFu || slot >= high) return 0;
+    unsigned char *e = entries + (size_t)slot * 0x30;
+    /* 'eqip', as the elite's 'bipd' reads. */
+    if (*(unsigned short *)e != handle >> 16 || *(unsigned *)(e + 4) != 0x65716970u) return 0;
+    unsigned char *root = *(unsigned *)(e + 0x18) == 1 ? tag_address(*(unsigned *)(e + 0x1c)) : NULL;
+    return root && *(unsigned *)(root + EQUIPMENT_SPRINT_BLOCK) == 1;
+}
+
+static void sprint_tick(void) {
+    unsigned char *g = sim_game_globals();
+    int off = sprint_off_wanted && g && g[1] && g[0x10] == 3, high = 0;
+    if (!off && !sprint_cleared_count) return;
+    unsigned char *entries = tag_entries(&high), *used = entries ? *(unsigned char **)(*tag_table + 0x58) : NULL;
+    unsigned char *root = NULL;
+    unsigned tag = 0;
+    for (int i = 0; entries && i < high; i++) {
+        unsigned char *e = entries + (size_t)i * 0x30;
+        if (!(used[i >> 3] >> (i & 7) & 1) || *(unsigned *)(e + 4) != 0x6D617467u) continue; /* 'matg' */
+        root = *(unsigned *)(e + 0x18) == 1 ? tag_address(*(unsigned *)(e + 0x1c)) : NULL;
+        tag = (unsigned)*(unsigned short *)e << 16 | (unsigned)i;
+        break;
+    }
+    /* What was taken out went with its level; the load names sprint again. */
+    if (sprint_cleared_count && (root != sprint_globals_root || tag != sprint_globals_tag)) sprint_cleared_count = 0;
+    if (!root) return;
+    if (!off) {
+        for (int i = 0; i < sprint_cleared_count; i++)
+            if (*sprint_cleared[i].handle == 0xFFFFFFFFu) *sprint_cleared[i].handle = sprint_cleared[i].was;
+        if (sprint_cleared_count) fireteam_log("sprint: back in the globals tag (%d reference(s))", sprint_cleared_count);
+        sprint_cleared_count = 0;
+        return;
+    }
+    if (sprint_cleared_count) return;
+    unsigned *block = (unsigned *)(root + GLOBALS_PLAYER_REPRESENTATIONS);
+    unsigned char *reps = block[0] >= 1 && block[0] <= 8 ? tag_address(block[1]) : NULL;
+    if (!reps) return;
+    for (unsigned r = 0; r < block[0]; r++) {
+        for (int slot = 0; slot < 2; slot++) {
+            unsigned *ref = (unsigned *)(reps + (size_t)r * PLAYER_REPRESENTATION_SIZE + PLAYER_REPRESENTATION_INTRINSIC + slot * 16);
+            if (ref[0] != 0x65716970u || !tag_is_sprint_equipment(entries, high, ref[3])) continue;
+            if (sprint_cleared_count == SPRINT_SLOTS) break;
+            sprint_cleared[sprint_cleared_count].handle = &ref[3];
+            sprint_cleared[sprint_cleared_count++].was = ref[3];
+            ref[3] = 0xFFFFFFFFu;
+        }
+    }
+    if (sprint_cleared_count) {
+        sprint_globals_root = root;
+        sprint_globals_tag = tag;
+        fireteam_log("sprint: off for this match (%d intrinsic equipment reference(s) out of the globals tag)",
+                     sprint_cleared_count);
+    } else if (!sprint_nothing_to_clear) {
+        sprint_nothing_to_clear = 1;
+        fireteam_log("sprint: the globals tag names no sprint equipment (%u player representation(s)); nothing to turn off",
+                     block[0]);
+    }
+}
+
+static int sprint_arm(void) {
+    unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
+    if (!sim) return 0;
+    if (!tag_table) tag_table = (unsigned char **)module_global(SCAN_TAG_TABLE_STORE, "tag table's store");
+    if (!tag_segments) tag_segments = (unsigned long long *)module_global(SCAN_SEGMENT_DECODE, "segment decode");
+    return tag_table && tag_segments && install_main_tick(sim);
+}
+
+/* MJOLNIRLevelLoader, as it stages a match whose settings say `sprint=0`. */
+__declspec(dllexport) int mjolnir_sprint_off(void *L) {
+    (void)L;
+    if (!dir[0]) find_dir();
+    if (!sprint_arm()) {
+        fireteam_log("sprint: the host turned sprint off, but this build's tags cannot be reached; sprint stays");
+        return 0;
+    }
+    sprint_nothing_to_clear = 0;
+    if (!InterlockedExchange(&sprint_off_wanted, 1)) fireteam_log("sprint: the host's settings turn it off");
+    return 0;
+}
+
+/* And for every other match: what was taken out goes back at the next tick
+   (a level load has usually replaced it already). */
+__declspec(dllexport) int mjolnir_sprint_on(void *L) {
+    (void)L;
+    if (InterlockedExchange(&sprint_off_wanted, 0)) {
+        if (!dir[0]) find_dir();
+        fireteam_log("sprint: the host's settings leave it on");
+    }
+    return 0;
 }
 
 /* On the simulation thread, every 30 ticks once armed: in a Megalo game the
@@ -5865,13 +6382,17 @@ static round_end_t round_end;
 static const unsigned char ROUND_END[] = {0x44, 0x89, 0x44, 0x24, 0x18, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41,
                                           0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8B, 0xEC, 0x48, 0x83, 0xEC, 0x48,
                                           0x41, 0x8B, 0xF0, 0x8B, 0xD9};
+static const unsigned char ROUND_END_CU5[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x44, 0x89, 0x44, 0x24, 0x18,
+                                              0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
+                                              0x57, 0x48, 0x8B, 0xEC, 0x48, 0x83, 0xEC, 0x40, 0x41, 0x8B, 0xF0};
 
 static void end_game_tick(void) {
     unsigned char *g = sim_game_globals();
     int hosting = 0;
+    size_t s_stride = sim_session_stride(), s_life = sim_session_life_off();
     for (int si = 0; si < 2 && sim_sessions; si++)
-        if (*(int *)(*sim_sessions + si * 0x5b9e8 + 0x5b460) == 6) hosting = 1;
-    if (!g || !g[1] || g[0x1ebcc] || !life_cycle || life_cycle[0] != 3 || !hosting) {
+        if (*(int *)(*sim_sessions + si * s_stride + s_life) == 6) hosting = 1;
+    if (!g || !g[1] || g[sim_g_end_flag_off()] || !life_cycle || life_cycle[0] != 3 || !hosting) {
         fireteam_log("game: end game refused (no running match hosted here)");
         return;
     }
@@ -5889,7 +6410,9 @@ __declspec(dllexport) int mjolnir_sim_end_game(void *L) {
        bytes are a jump: go through the hook, which calls the original. */
     if (!round_end && game_end_trampoline) round_end = (round_end_t)(void *)hook_game_end;
     if (!round_end) {
-        round_end = (round_end_t)find_in_module(sim, ROUND_END, NULL, sizeof ROUND_END, 1, &hits);
+        int cu5 = is_cu5_sim();
+        round_end = (round_end_t)find_in_module(sim, cu5 ? ROUND_END_CU5 : ROUND_END, NULL,
+                                                cu5 ? sizeof ROUND_END_CU5 : sizeof ROUND_END, 1, &hits);
         if (!round_end) {
             fireteam_log("game: round end matched %d times", hits);
             return 0;
@@ -5920,7 +6443,9 @@ __declspec(dllexport) int mjolnir_sim_jip_start(void *L) {
         else fireteam_log("game: life-cycle manager not found (%d matches)", hits);
     }
     if (!build_game_from_session) {
-        unsigned char *build = find_in_module(sim, BUILD_GAME, NULL, sizeof BUILD_GAME, 1, &hits);
+        int cu5 = is_cu5_sim();
+        unsigned char *build = find_in_module(sim, cu5 ? BUILD_GAME_CU5 : BUILD_GAME, NULL,
+                                              cu5 ? sizeof BUILD_GAME_CU5 : sizeof BUILD_GAME, 1, &hits);
         if (!build) {
             fireteam_log("game: build-game code matched %d times", hits);
             return 0;
@@ -5929,9 +6454,10 @@ __declspec(dllexport) int mjolnir_sim_jip_start(void *L) {
     }
     if (!install_main_tick(sim)) return 0;
     find_sim_sessions();
+    size_t s_stride = sim_session_stride();
     __try {
         for (int si = 0; si < 2 && sim_sessions; si++) {
-            unsigned char *s = *sim_sessions + si * 0x5b9e8;
+            unsigned char *s = *sim_sessions + si * s_stride;
             unsigned mask = *(unsigned *)(s + 0x5c);
             if (!mask) continue;
             for (int i = 0; i < 17; i++)
@@ -5955,11 +6481,12 @@ __declspec(dllexport) int mjolnir_sim_fade_in(void *L);
    is flagged joining (+0x174 == 1). */
 static unsigned char *joined_session(void) {
     find_sim_sessions();
+    size_t s_stride = sim_session_stride(), s_own = sim_session_own_off();
     __try {
         for (int si = 0; si < 2 && sim_sessions; si++) {
-            unsigned char *s = *sim_sessions + si * 0x5b9e8;
+            unsigned char *s = *sim_sessions + si * s_stride;
             unsigned mask = *(unsigned *)(s + 0x5c);
-            int own = *(int *)(s + 0x3e04);
+            int own = *(int *)(s + s_own);
             if (mask && own >= 0 && own < 17 && (mask & (1u << own)) && *(unsigned *)(s + own * 0x128 + 0x174) == 1)
                 return s;
         }
@@ -6014,9 +6541,10 @@ static void watch_loading(void) {
     static DWORD built_for;
     if (state == 0 && mode == 2 && built_for != watch_until) {
         unsigned char *joined = joined_session();
+        size_t pp = sim_session_players_present_off(), ph = sim_session_players_hdr_off(), s_own = sim_session_own_off();
         __try {
-            if (joined && joined[0x4580] &&
-                (*(unsigned *)(joined + 0x4584) & (1u << *(int *)(joined + 0x3e04)))) {
+            if (joined && joined[pp] &&
+                (*(unsigned *)(joined + ph) & (1u << *(int *)(joined + s_own)))) {
                 built_for = watch_until;
                 if (!life_cycle) {
                     int hits;
@@ -6461,6 +6989,8 @@ __declspec(dllexport) int mjolnir_join(void *L) {
         free(req);
         return 0;
     }
+    /* The join hook holds off CU5's anti-cheat kick only for this lobby. */
+    snprintf(mjolnir_join_connect, sizeof mjolnir_join_connect, "%s", req->connect);
     fireteam_log("join: queued, %u characters", (unsigned)strlen(req->connect));
     /* A test copy joining another takes its own machine identity, so its
        simulation joins the host's (sim_join_enabled). */
@@ -7013,6 +7543,7 @@ __declspec(dllexport) int mjolnir_fireteam_open(void *L) {
     else
         fireteam_log("OnlineTick (joins by connection string): %s", hook_online_tick_slot());
     fireteam_log("LeaveSession (solo starts keep a public lobby): %s", hook_leave_session_slot());
+    if (is_cu5_exe()) fireteam_log("EAC-disabled error call: %s", suppress_eac_disabled_call());
     fireteam_log("PreLogin (joins into a public match under way): %s", hook_pre_login_slots());
     fireteam_log("pawn BeginPlay (a joiner before its Blam game): %s", hook_pawn_begin_play_slot());
     fireteam_log("world NotifyBeginPlay (held for a joiner's Blam game): %s", hook_notify_begin_play_slots());
@@ -7301,7 +7832,9 @@ static const unsigned char EXE_OBJECT_PLAY[] = {0x40, 0x55, 0x53, 0x56, 0x41, 0x
 /* The block the sim's object play is given (`world` below): the audio layer's
    handle for the Blam game, which the game's start path binds to the current
    world (FUN_147544b80, from a world listener in the synchronization module)
-   and a joiner's never does. Kept for mjolnir_audio_bind. */
+   and a joiner's never does. Kept for mjolnir_audio_bind. The block is the
+   match's and is freed with it, and nothing says so here, so it is forgotten
+   at every travel and at the bind's first look at each world. */
 static volatile long long audio_play_block;
 
 /* The last block seen bound (+0x30 set) and the UWorld its listener held then
@@ -7313,13 +7846,26 @@ static volatile long long audio_play_block;
    2026-11-01: access violation in the interface's destructor). */
 static volatile long long audio_bound_block, audio_bound_world;
 
+/* At each travel: the blocks kept belong to the world being left. One kept
+   past here was bound to the next world once it was freed (a joiner in the
+   fireteam from the start, whose next map asked for no object sound in its
+   first ten seconds: the freed block read as never bound, the bind added its
+   listener to the new world's tracker, and the tracker's update pass called
+   it; hub crash report 2026-12-19, exe+7e1187a on Steam CU5, and most likely
+   what crashed #262's joiners on CU4 too). */
+static void audio_block_forget(void) {
+    audio_play_block = 0;
+    audio_bound_block = 0;
+    audio_bound_world = 0;
+}
+
 static unsigned long long __fastcall hook_exe_object_play(unsigned *request, long long world) {
     if (world) {
         audio_play_block = world;
         __try {
             if (*(long long *)(world + 0x30)) {
                 audio_bound_block = world;
-                audio_bound_world = *(long long *)(world - 0x20 + 0x78);
+                audio_bound_world = *(long long *)(world - 0x20 + (is_cu5_exe() ? 0x80 : 0x78));
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
@@ -7473,10 +8019,25 @@ static void audio_bind_run(unsigned long long world, unsigned long long subsyste
         out_printf(reply, "error the object play hook is not installed\n");
         return;
     }
+    int cu5 = is_cu5_exe();
+    const unsigned exe_ts = pe_timestamp_of(exe);
+    size_t rva_bind = cu5 ? 0x77ae210u : 0x754c410u;
+    size_t rva_world = cu5 ? 0x777d980u : 0x751be20u;
+    size_t rva_reg = cu5 ? 0xdbefe80u : 0xd577308u;
+    size_t rva_tracker = cu5 ? 0x7d9f410u : 0x7b20690u;
+    size_t rva_iface = cu5 ? 0x77a6ab0u : 0x7544b80u;
+    if (exe_ts == 0x0d7796c2u) { /* Steam 27436018 */
+        rva_bind = 0x77ae540u, rva_world = 0x777dcb0u, rva_reg = 0xdbf0e40u;
+        rva_tracker = 0x7d9fc80u, rva_iface = 0x77a6de0u;
+    } else if (exe_ts == 0xf254a089u) { /* Game Pass CU5 1174353, ported from 27436018 */
+        rva_bind = 0x73009a0u, rva_world = 0x72d0120u, rva_reg = 0xcb5b7b8u;
+        rva_tracker = 0x7900900u, rva_iface = 0x72f9240u;
+    }
+    size_t listener_world_off = cu5 ? 0x80u : 0x78u;
     /* The bind's own bytes may already be this DLL's trace hook (a jmp). */
-    if ((memcmp(exe + 0x754c410, AUDIO_BIND, sizeof AUDIO_BIND) != 0 && !audio_bind_tramp) ||
-        memcmp(exe + 0x751be20, AUDIO_WORLD, sizeof AUDIO_WORLD) != 0) {
-        out_printf(reply, "error this is not the CU4 exe the offsets were read from\n");
+    if ((memcmp(exe + rva_bind, AUDIO_BIND, sizeof AUDIO_BIND) != 0 && !audio_bind_tramp) ||
+        memcmp(exe + rva_world, AUDIO_WORLD, sizeof AUDIO_WORLD) != 0) {
+        out_printf(reply, "error this is not the CU4/CU5 exe the offsets were read from\n");
         return;
     }
     unsigned char *sim = (unsigned char *)GetModuleHandleA("HaloSimulation_tag_release.dll");
@@ -7489,8 +8050,20 @@ static void audio_bind_run(unsigned long long world, unsigned long long subsyste
            FUN_1802f8a40): the shell at *(sim 0x2c40028)+0x10, its vtable slot
            0xa0, that object's slot 0. The interface object is the `self` the
            game's start path binds; the registry route gives the UObject. */
-        long long registry = *(long long *)(exe + 0xd577308);
-        long long impl = ((audio_world_t)(exe + 0x751be20))(registry, (long long)world);
+        long long registry = *(long long *)(exe + rva_reg);
+        long long impl = ((audio_world_t)(exe + rva_world))(registry, (long long)world);
+        /* The first look at a world (Lua's comes ten seconds into it, when
+           the world before is gone) forgets whatever was captured until
+           then: only a block the sim asks a sound on from here on is this
+           world's for certain. A freed one from the match before reads like
+           one never bound. */
+        static long long asked_world;
+        if ((long long)world != asked_world) {
+            asked_world = (long long)world;
+            audio_block_forget();
+            out_printf(reply, "error first look at world %llx; waiting for its next object sound\n", (long long)world);
+            return;
+        }
         long long block = audio_play_block;
         out_printf(reply, "registry impl %llx (subsystem+0x30 = %llx) play block %llx\n", impl,
                 (long long)subsystem + 0x30, block);
@@ -7499,16 +8072,13 @@ static void audio_bind_run(unsigned long long world, unsigned long long subsyste
             return;
         }
         /* The listener holding the block keeps the UWorld it listens to at
-           +0x78 (0x7b20690 stores it). The block captured last may be an
-           earlier world's (a joiner who left and joined again, before the new
-           world's first object sound): bound or not, it is not this world's,
-           so wait for this world's. Bound means +0x30 set on this world's
-           block (two PCs, 2026-10-25: host and joiner both read +0x78 = the
-           match's UWorld once bound). */
+           +0x78 (CU5 +0x80). The block captured last may be an earlier
+           world's: bound or not, it is not this world's, so wait for this
+           world's. Bound means +0x30 set on this world's block. */
         long long before = *(long long *)(block + 0x30);
-        long long listening = *(long long *)(block - 0x20 + 0x78);
-        out_printf(reply, "block+0x30 before %llx; listener+0x78 %llx (this world %llx)\n", before, listening,
-                (long long)world);
+        long long listening = *(long long *)(block - 0x20 + listener_world_off);
+        out_printf(reply, "block+0x30 before %llx; listener+%zx %llx (this world %llx)\n", before, listener_world_off,
+                   listening, (long long)world);
         if (listening && listening != (long long)world) {
             out_printf(reply, "error the captured block is another world's; waiting for this world's first object sound\n");
             return;
@@ -7518,20 +8088,14 @@ static void audio_bind_run(unsigned long long world, unsigned long long subsyste
             out_printf(reply, "already bound\n");
             return;
         }
-        if (block == audio_bound_block && (long long)world == audio_bound_world) {
-            out_printf(reply, "refused: the game bound this block for this world and has unbound it (the match is "
-                           "ending); binding it again would leave it registered once it is freed\n");
+        /* Whatever world it was bound for: a block the game bound itself is
+           never a joiner's unbound one. */
+        if (block == audio_bound_block) {
+            out_printf(reply, "refused: the game bound this block (for world %llx) and has unbound it (the match is "
+                           "ending); binding it again would leave it registered once it is freed\n",
+                       (long long)audio_bound_world);
             return;
         }
-        /* What the game's world listener (exe 0x7b249f0) does on a host at
-           match start, on its own object, which holds the block at +0x20:
-           listen to the world's object tracker (0x7b20690, so Blam objects
-           reach the audio layer's actor lookup), then wait for pending
-           sound loads, find the audio world for this UWorld, register the
-           block with it and bind the audio interface (0x7544b80). */
-        /* Never the same block twice for one world: a joiner's log showed
-           pairs of forced binds a second apart on one block (2026-10-24),
-           each registering the game's world listener again. */
         static long long forced_block, forced_world;
         if (block == forced_block && (long long)world == forced_world) {
             out_printf(reply, "already bound (forced on this block before)\n");
@@ -7540,9 +8104,10 @@ static void audio_bind_run(unsigned long long world, unsigned long long subsyste
         forced_block = block;
         forced_world = (long long)world;
         long long listener = block - 0x20;
-        out_printf(reply, "listener %llx: +0x78 world before %llx\n", listener, *(long long *)(listener + 0x78));
-        ((audio_bind_t)(exe + 0x7b20690))(listener, (long long)world);
-        ((audio_bind_t)(exe + 0x7544b80))(block, (long long)world);
+        out_printf(reply, "listener %llx: +%zx world before %llx\n", listener, listener_world_off,
+                   *(long long *)(listener + listener_world_off));
+        ((audio_bind_t)(exe + rva_tracker))(listener, (long long)world);
+        ((audio_bind_t)(exe + rva_iface))(block, (long long)world);
         out_printf(reply, "ok block+0x30 after %llx\n", *(long long *)(block + 0x30));
         out_printf(reply, "block+8 registered with the audio interface: %s\n", audio_registered(impl, block + 8));
         sound_trace("audio bind forced on block %llx: +0x30 %llx -> %llx", block, before, *(long long *)(block + 0x30));
@@ -7976,6 +8541,8 @@ struct scan {
     int exe; /* 1: the game exe; 0: the simulation DLL */
     const unsigned char *pattern, *mask;
     size_t length;
+    const unsigned char *pattern2, *mask2;
+    size_t length2;
     int store; /* 0: both builds; STORE_STEAM or STORE_XBOX: only that one's exe has it */
     unsigned char *volatile at; /* the one match, or NULL */
     volatile LONG hits;
@@ -7984,55 +8551,69 @@ struct scan {
 
 #define STORE_STEAM 1
 #define STORE_XBOX 2
-#define SCAN_SIM(id, name, pattern, mask) [id] = {name, 0, pattern, mask, sizeof pattern, 0, NULL, 0, 0}
-#define SCAN_EXE(id, name, pattern, mask) [id] = {name, 1, pattern, mask, sizeof pattern, 0, NULL, 0, 0}
-#define SCAN_STORE(id, store, name, pattern, mask) [id] = {name, 1, pattern, mask, sizeof pattern, store, NULL, 0, 0}
+#define SCAN_SIM(id, name, pattern, mask) [id] = {name, 0, pattern, mask, sizeof pattern, NULL, NULL, 0, 0, NULL, 0, 0}
+#define SCAN_EXE(id, name, pattern, mask) [id] = {name, 1, pattern, mask, sizeof pattern, NULL, NULL, 0, 0, NULL, 0, 0}
+#define SCAN_SIM2(id, name, pat1, msk1, pat2, msk2) \
+    [id] = {name, 0, pat1, msk1, sizeof pat1, pat2, msk2, sizeof pat2, 0, NULL, 0, 0}
+#define SCAN_EXE2(id, name, pat1, msk1, pat2, msk2) \
+    [id] = {name, 1, pat1, msk1, sizeof pat1, pat2, msk2, sizeof pat2, 0, NULL, 0, 0}
+#define SCAN_STORE(id, store, name, pattern, mask) [id] = {name, 1, pattern, mask, sizeof pattern, NULL, NULL, 0, store, NULL, 0, 0}
 static struct scan scans[SCAN_COUNT] = {
     SCAN_STORE(SCAN_PRESENCE, STORE_STEAM, "presence session literals", PRESENCE, PRESENCE_MASK),
     SCAN_STORE(SCAN_ONLINE_TICK, STORE_STEAM, "OnlineTick", ONLINE_TICK, NULL),
     SCAN_STORE(SCAN_GDK_INVITE, STORE_XBOX, "GDK invite handler", GDK_INVITE, GDK_INVITE_MASK),
     SCAN_STORE(SCAN_GDK_TICK, STORE_XBOX, "GDK subsystem tick", GDK_TICK, GDK_TICK_MASK),
     SCAN_EXE(SCAN_LEAVE_SESSION, "LeaveSession", LEAVE_SESSION, NULL),
-    SCAN_EXE(SCAN_SOLO_SESSION, "SetSessionRunning branch", SOLO_SESSION_BRANCH, SOLO_SESSION_MASK),
-    SCAN_EXE(SCAN_PRE_LOGIN, "PreLogin", PRE_LOGIN, NULL),
-    SCAN_EXE(SCAN_PAWN_BEGIN_PLAY, "pawn BeginPlay", PAWN_BEGIN_PLAY, NULL),
+    SCAN_EXE(SCAN_EAC_DISABLED, "EAC-disabled error call", EAC_DISABLED_PRELUDE, EAC_DISABLED_MASK),
+    SCAN_EXE2(SCAN_SOLO_SESSION, "SetSessionRunning branch", SOLO_SESSION_BRANCH, SOLO_SESSION_MASK,
+              SOLO_SESSION_BRANCH_CU5, SOLO_SESSION_MASK_CU5),
+    SCAN_EXE2(SCAN_PRE_LOGIN, "PreLogin", PRE_LOGIN, NULL, PRE_LOGIN_CU5, NULL),
+    SCAN_EXE2(SCAN_PAWN_BEGIN_PLAY, "pawn BeginPlay", PAWN_BEGIN_PLAY, NULL,
+              PAWN_BEGIN_PLAY_CU5, PAWN_BEGIN_PLAY_MASK_CU5),
     SCAN_EXE(SCAN_NOTIFY_BEGIN_PLAY, "world NotifyBeginPlay", NOTIFY_BEGIN_PLAY_BODY, NULL),
     SCAN_EXE(SCAN_PRE_CLIENT_TRAVEL, "PreClientTravel", PRE_CLIENT_TRAVEL, NULL),
     SCAN_EXE(SCAN_EXE_OBJECT_PLAY, "exe object play", EXE_OBJECT_PLAY, NULL),
     SCAN_EXE(SCAN_TRACKER_TEST, "motion tracker's team test", TRACKER_TEST, NULL),
     SCAN_SIM(SCAN_SIM_SEND, "simulation send", SIM_SEND, NULL),
-    SCAN_SIM(SCAN_MAIN_TICK, "main tick", MAIN_TICK, NULL),
-    SCAN_SIM(SCAN_MAIN_TICK_PATCHED, "main tick (patched)", MAIN_TICK_PATCHED, MAIN_TICK_PATCHED_MASK),
+    SCAN_SIM2(SCAN_MAIN_TICK, "main tick", MAIN_TICK, NULL, MAIN_TICK_CU5, NULL),
+    SCAN_SIM2(SCAN_MAIN_TICK_PATCHED, "main tick (patched)", MAIN_TICK_PATCHED, MAIN_TICK_PATCHED_MASK,
+              MAIN_TICK_PATCHED_CU5, MAIN_TICK_PATCHED_MASK_CU5),
     SCAN_SIM(SCAN_LIFE_CYCLE, "life-cycle request", LIFE_CYCLE_REQUEST, LIFE_CYCLE_REQUEST_MASK),
-    SCAN_SIM(SCAN_SIM_SESSIONS, "simulation sessions", SIM_SESSIONS, SIM_SESSIONS_MASK),
-    SCAN_SIM(SCAN_PUBLISH_AT, "players-list publish", PUBLISH_AT, NULL),
+    SCAN_SIM2(SCAN_SIM_SESSIONS, "simulation sessions", SIM_SESSIONS, SIM_SESSIONS_MASK,
+              SIM_SESSIONS_CU5, SIM_SESSIONS_MASK_CU5),
+    SCAN_SIM2(SCAN_PUBLISH_AT, "players-list publish", PUBLISH_AT, NULL, PUBLISH_AT_CU5, NULL),
     SCAN_SIM(SCAN_PLAYER_NEW, "player-new", PLAYER_NEW, PLAYER_NEW_MASK),
     SCAN_SIM(SCAN_MACHINES_UPDATE, "machine table update", MACHINES_UPDATE, NULL),
     SCAN_SIM(SCAN_MACHINE_ID, "machine id", MACHINE_ID, NULL),
-    SCAN_SIM(SCAN_GAME_END, "match end", GAME_END, NULL),
+    SCAN_SIM2(SCAN_GAME_END, "match end", GAME_END, NULL, GAME_END_CU5, NULL),
     SCAN_SIM(SCAN_END_CHECK, "end-of-match test", END_CHECK, NULL),
     SCAN_SIM(SCAN_HS_EVALUATE, "script evaluator", HS_EVALUATE, HS_EVALUATE_MASK),
-    SCAN_SIM(SCAN_AI_PLACE_GATE, "ai_place gate", AI_PLACE_GATE, AI_PLACE_GATE_MASK),
+    SCAN_SIM2(SCAN_AI_PLACE_GATE, "ai_place gate", AI_PLACE_GATE, AI_PLACE_GATE_MASK,
+              AI_PLACE_GATE_CU5, AI_PLACE_GATE_MASK_CU5),
     SCAN_SIM(SCAN_TAG_TABLE_STORE, "tag table's store", TAG_TABLE_STORE, TAG_TABLE_STORE_MASK),
     SCAN_SIM(SCAN_SEGMENT_DECODE, "segment decode", SEGMENT_DECODE, SEGMENT_DECODE_MASK),
     SCAN_SIM(SCAN_AI_UNIT_TEAM, "unit team store", AI_UNIT_TEAM, NULL),
     SCAN_SIM(SCAN_LIFT_SET_VELOCITY, "object_set_velocity", LIFT_SET_VELOCITY, LIFT_SET_VELOCITY_MASK),
     SCAN_EXE(SCAN_LG_ADD, "world tracker add", LG_ADD, NULL),
-    SCAN_EXE(SCAN_LG_REMOVE, "world tracker remove", LG_REMOVE, NULL),
+    SCAN_EXE2(SCAN_LG_REMOVE, "world tracker remove", LG_REMOVE, NULL, LG_REMOVE_CU5, NULL),
     SCAN_EXE(SCAN_LG_WALK, "world tracker update pass", LG_WALK, NULL),
-    SCAN_EXE(SCAN_LG_WALK5, "world tracker slot-5 pass", LG_WALK5, NULL),
-    SCAN_SIM(SCAN_CHANNEL_CLOSE, "channel close", CHANNEL_CLOSE, NULL),
-    SCAN_SIM(SCAN_PROPS_REG, "session message table", PROPS_REG, PROPS_REG_MASK),
+    SCAN_EXE2(SCAN_LG_WALK5, "world tracker slot-5 pass", LG_WALK5, NULL, LG_WALK5_CU5, NULL),
+    SCAN_SIM2(SCAN_CHANNEL_CLOSE, "channel close", CHANNEL_CLOSE, NULL, CHANNEL_CLOSE_CU5, NULL),
+    SCAN_SIM2(SCAN_PROPS_REG, "session message table", PROPS_REG, PROPS_REG_MASK, PROPS_REG_CU5, PROPS_REG_MASK),
     SCAN_SIM(SCAN_VIEW_SET_MODE, "view mode setter", VIEW_SET_MODE, NULL),
     SCAN_SIM(SCAN_VIEW_KILL, "view kill", VIEW_KILL, NULL),
     SCAN_SIM(SCAN_MV_BUILD, "variant build from the scenario", MV_BUILD, MV_BUILD_MASK),
 };
 #undef SCAN_SIM
 #undef SCAN_EXE
+#undef SCAN_SIM2
+#undef SCAN_EXE2
 #undef SCAN_STORE
 /* A mask shorter than its pattern would be read past its end. */
 typedef char presence_mask_fits[sizeof PRESENCE_MASK == sizeof PRESENCE ? 1 : -1];
-typedef char solo_session_mask_fits[sizeof SOLO_SESSION_MASK == sizeof SOLO_SESSION_BRANCH ? 1 : -1];
+typedef char solo_session_mask_fits[sizeof SOLO_SESSION_MASK == sizeof SOLO_SESSION_BRANCH &&
+                                    sizeof SOLO_SESSION_MASK_CU5 == sizeof SOLO_SESSION_BRANCH_CU5 ? 1 : -1];
+typedef char pawn_begin_play_cu5_mask_fits[sizeof PAWN_BEGIN_PLAY_MASK_CU5 == sizeof PAWN_BEGIN_PLAY_CU5 ? 1 : -1];
 
 static volatile LONG scans_state; /* 0 not started, 1 running, 2 finished, -1 no worker */
 
@@ -8040,8 +8621,16 @@ static volatile LONG scans_state; /* 0 not started, 1 running, 2 finished, -1 no
 static int scan_one(struct scan *s) {
     unsigned char *base = (unsigned char *)GetModuleHandleA(s->exe ? NULL : SIM_DLL);
     if (!base) return 0;
+    const unsigned char *pat = s->pattern;
+    const unsigned char *mask = s->mask;
+    size_t len = s->length;
+    if (s->pattern2 && (s->exe ? is_cu5_exe() : is_cu5_sim())) {
+        pat = s->pattern2;
+        mask = s->mask2;
+        len = s->length2;
+    }
     int hits;
-    unsigned char *at = find_in_module(base, s->pattern, s->mask, s->length, 1, &hits);
+    unsigned char *at = find_in_module(base, pat, mask, len, 1, &hits);
     InterlockedExchange(&s->hits, hits);
     InterlockedExchangePointer((void *volatile *)&s->at, at);
     InterlockedExchange(&s->done, 1);
@@ -8061,8 +8650,12 @@ static int vtable_fns_find(void) {
     if ((at = scans[SCAN_LEAVE_SESSION].at)) fns[n++] = at - LEAVE_SESSION_BODY;
     if ((at = scans[SCAN_PRE_LOGIN].at)) {
         fns[n++] = at;
-        /* The stock PreLogin it calls: rel32 at the pattern's end. */
-        fns[n++] = at + sizeof PRE_LOGIN + 4 + *(int *)(at + sizeof PRE_LOGIN);
+        /* The stock PreLogin it calls: rel32 at the call site. */
+        if (is_cu5_exe()) {
+            fns[n++] = at + PRE_LOGIN_CALL_CU5 + 5 + *(int *)(at + PRE_LOGIN_CALL_CU5 + 1);
+        } else {
+            fns[n++] = at + sizeof PRE_LOGIN + 4 + *(int *)(at + sizeof PRE_LOGIN);
+        }
     }
     if ((at = scans[SCAN_PAWN_BEGIN_PLAY].at)) fns[n++] = at;
     if ((at = scans[SCAN_NOTIFY_BEGIN_PLAY].at)) fns[n++] = at - NOTIFY_BEGIN_PLAY_BODY_AT;
@@ -8178,8 +8771,16 @@ static unsigned char *scan_get(int id, int *hits) {
     unsigned char *at = done ? s->at : NULL;
     int count = done ? (int)s->hits : 0;
     if (at) {
-        for (size_t k = 0; k < s->length; k++)
-            if ((!s->mask || s->mask[k]) && at[k] != s->pattern[k]) {
+        const unsigned char *pat = s->pattern;
+        const unsigned char *mask = s->mask;
+        size_t len = s->length;
+        if (s->pattern2 && (s->exe ? is_cu5_exe() : is_cu5_sim())) {
+            pat = s->pattern2;
+            mask = s->mask2;
+            len = s->length2;
+        }
+        for (size_t k = 0; k < len; k++)
+            if ((!mask || mask[k]) && at[k] != pat[k]) {
                 fireteam_log("scans: the %s at %p has changed since the search; left alone", s->name, (void *)at);
                 at = NULL;
                 count = 0;

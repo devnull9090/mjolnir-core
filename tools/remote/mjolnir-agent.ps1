@@ -76,7 +76,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$AgentVersion = "15"
+$AgentVersion = "16"
 
 # --- Where things are --------------------------------------------------------
 
@@ -574,7 +574,25 @@ function Handle($request, $stream) {
                     param($m) if ([int]$m.Groups[2].Value -lt 120) { $m.Groups[1].Value + "120" } else { $m.Value } })
                 if ($raised -ne $text) { [System.IO.File]::WriteAllText($ini, $raised) }
             }
-            Start-Process "steam://rungameid/2806050"
+            $eacExe = Join-Path $GameDir "start_protected_game.exe"
+            $useNoEac = ($p["noeac"] -eq "1") -or (Test-Path -LiteralPath $eacExe)
+            if ($useNoEac) {
+                $win64 = Join-Path $GameDir "Meteorite\Binaries\Win64"
+                $exe = Join-Path $win64 "HaloCampaignEvolved.exe"
+                if (-not (Test-Path -LiteralPath $exe)) { throw "game executable not found: $exe" }
+                $psi = New-Object System.Diagnostics.ProcessStartInfo
+                $psi.FileName = $exe
+                $psi.Arguments = "-noeac"
+                $psi.WorkingDirectory = $win64
+                $psi.UseShellExecute = $false
+                $psi.EnvironmentVariables["SteamAppId"] = "2806050"
+                $psi.EnvironmentVariables["SteamGameId"] = "2806050"
+                [void][System.Diagnostics.Process]::Start($psi)
+                $note = if ($reporters.Count) { "launched direct -noeac (closed the crash reporter first)" } else { "launched direct -noeac" }
+            } else {
+                Start-Process "steam://rungameid/2806050"
+                $note = if ($reporters.Count) { "launched through Steam (closed the crash reporter first)" } else { "launched through Steam" }
+            }
             # A start that stalls before the engine's first tick leaves no
             # crash report, event or log: hangwatch.ps1 dumps it into hangs\.
             $watch = Join-Path $PSScriptRoot "hangwatch.ps1"
@@ -582,7 +600,6 @@ function Handle($request, $stream) {
                 Start-Process powershell -WindowStyle Hidden -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass",
                     "-File", "`"$watch`"", "-Log", "`"$(Join-Path $Ue4ss 'UE4SS.log')`"")
             }
-            $note = if ($reporters.Count) { "launched through Steam (closed the crash reporter first)" } else { "launched through Steam" }
             Send-Json $stream 200 @{ ok = $true; note = $note }
         }
         "POST /quit" {

@@ -23,12 +23,16 @@ local FlagMark = {}
 local CLASS_PATH = "/Game/Weapons/Melee/Skull/Blueprints/BP_SkullActor.BP_SkullActor_C"
 local CLASS = "BP_SkullActor_C"
 local FP_CLASS = "BP_FP_SkullActor_C"
+local FP_PATH = "/Game/Weapons/Melee/Skull/Blueprints/BP_FP_SkullActor.BP_FP_SkullActor_C"
 local MESH_SYNC = { "/Script/BlamSynchronization.BlamMeshSynchronizationComponentBase",
     "/Script/BlamSynchronization.BlamMeshSynchronizationComponent",
     "/Script/BlamEngine.BlamMeshSynchronizationComponentBase" }
 
 local EVERY = 0.2 -- seconds between updates
 local HEIGHT_CM = 120 -- the badge, above the flag's origin
+local CARRIED_CM = 220 -- leave the carrier's helmet clear of the distance label
+local HAND_CM = 145 -- from a standing unit's origin to the carry attachment
+local HELMET_GAP_CM = 145 -- height between the helmet and the badge anchor
 local NEAR_CM = 300 -- this close there is nothing to point at, and a carrier stands on it
 local PARKED_CM = 1 -- an actor no object uses waits at the origin
 
@@ -62,6 +66,68 @@ end
 -- Every flag actor since the mod started: the watch outlives a match, and an
 -- actor of an old world fails its check and goes.
 local actors, watching = {}, false
+local watchingFP, newFP = false, false
+
+-- Keep the game's own weapon icon material, tint and layout. Watch the HUD
+-- as it is created. Finding all weapon widgets mid-pickup cost 25 ms on CU5.
+local hud, watchingHud
+function FlagMark.watchHud()
+    if watchingHud then return end
+    watchingHud = pcall(NotifyOnNewObject, "/Game/UI/Hud/WBP_HUD_Main.WBP_HUD_Main_C",
+        function(widget) hud = widget end)
+end
+
+local function valid(obj) return obj and obj:IsValid() end
+
+-- CU5 builds the action, key and hold meter before the weapon reaches
+-- the cradle. Update just the visible flag prompt. The next interaction
+-- repopulates both widgets. Keep the weapon's shared data asset intact.
+local function pickupPrompt(pc, glyph, key)
+    if not valid(hud) then return end
+    local prompt = hud.InteractPrompt
+    if not valid(prompt) or not prompt:IsVisible() then return end
+    local image = prompt.UpperPromptIcon_Image
+    if not valid(image) or not image:IsVisible() then return end
+    local owner = prompt:GetOwningPlayer()
+    if not valid(owner) or owner:GetAddress() ~= pc:GetAddress() then return end
+    local material = prompt.PromptIconMaterialInstance
+    local current = valid(material) and material:K2_GetTextureParameterValue(key)
+    if not valid(current) or current:GetFName():ToString() ~= "T_UI_SkullBase" then return end
+    local label = prompt.InteractPromptTextBlock
+    if not valid(label) or not valid(glyph) then return end
+    local text, count = label:GetText():ToString():gsub("[Ss][Kk][Uu][Ll][Ll]", "FLAG")
+    label:SetText(FText(count > 0 and text or "PICK UP FLAG"))
+    prompt:UpdatePromptIconImage(glyph) -- uses the flag's square dimensions
+end
+
+local function weaponIcon(glyph, key)
+    local changed, skull
+    return function(pc)
+        if not pc then
+            local material, original = changed, skull
+            changed, skull = nil, nil
+            if valid(material) and valid(original) and valid(glyph) then
+                -- CU5 may already have switched to the next weapon.
+                local shown = material:K2_GetTextureParameterValue(key)
+                if valid(shown) and shown:GetAddress() == glyph:GetAddress() then
+                    material:SetTextureParameterValue(key, original)
+                end
+            end
+            return
+        end
+        if not valid(hud) or not valid(glyph) then return end
+        local cradle = hud.WeaponCradle
+        local owner = valid(cradle) and cradle:GetOwningPlayer()
+        if not valid(owner) or owner:GetAddress() ~= pc:GetAddress() then return end
+        local material = cradle.PrimaryWeaponDynamicMaterial
+        if not valid(material) then return end
+        local current = material:K2_GetTextureParameterValue(key)
+        if valid(current) and current:GetFName():ToString() == "T_UI_SkullBase" then
+            material:SetTextureParameterValue(key, glyph)
+            changed, skull = material, current
+        end
+    end
+end
 
 local function add(actor)
     local ok, name = pcall(function() return actor:GetFullName() end)
@@ -69,6 +135,7 @@ local function add(actor)
     local address = actor:GetAddress()
     -- The carrier's first-person copy stands at their camera: never a place.
     local fp = name:find(FP_CLASS, 1, true) ~= nil
+    if fp then newFP = true end
     for _, known in ipairs(actors) do
         if known.address == address then
             known.actor, known.fp = actor, fp
@@ -132,26 +199,19 @@ local function objectOf(actor)
     return nil
 end
 
---- Whether handle `a` is a later object than `b` in the same slot of the
---- object table: the salt (its high half) counts up each time the slot is
---- reused, and wraps.
-function FlagMark.newer(a, b)
-    if not (a and b) or a % 65536 ~= b % 65536 then return false end
+--- The high half (salt) advances on allocation and wraps. Compare across
+--- slots only for copies of the same objective. CU5 guests can keep both
+--- actors hidden, and the older actor can be reused for the live object.
+function FlagMark.newer(a, b, sameObjective)
+    if not (a and b) or (not sameObjective and a % 65536 ~= b % 65536) then return false end
     local sa, sb = math.floor(a / 65536), math.floor(b / 65536)
     return sa ~= sb and (sa - sb) % 65536 < 32768
 end
 
---- { Red = { x, y, z, r }, Blue = ... } for the flags out now. An actor gone
---- since the last look leaves the list. A fireteam client can keep the actor
---- of a flag the simulation deleted where it last stood, still showing its
---- colour, while the next flag takes the same slot (Assault on two PCs,
---- 2026-11-07: a second, blue marker at the stand just captured from). An
---- actor whose slot holds a later object is that leftover, and not a flag.
---- Every skull actor out now, but first-person copies: { actor, at, object,
---- team } (team from its model variant, nil without one). An actor gone
---- since the last look leaves the list, and so does one whose slot holds a
---- later object.
-local function skullsNow()
+--- Live world objectives, excluding first-person copies. Assault and
+--- Oddball have one objective. CTF has one per team. In all three, a
+--- newer object in the same slot always replaces the previous one.
+local function skullsNow(single)
     local found = {}
     for i = #actors, 1, -1 do
         local entry = actors[i]
@@ -170,7 +230,11 @@ local function skullsNow()
     for _, skull in ipairs(found) do
         local superseded = false
         for _, other in ipairs(found) do
-            if FlagMark.newer(other.object, skull.object) then superseded = true end
+            local same = single or (skull.team and skull.team == other.team)
+            if FlagMark.newer(other.object, skull.object, same) then
+                superseded = true
+                break
+            end
         end
         if not superseded then out[#out + 1] = skull end
     end
@@ -181,22 +245,73 @@ local function spot(skull)
     return { x = skull.at.X, y = skull.at.Y, z = skull.at.Z, r = NEAR_CM, actor = skull.actor }
 end
 
-local function flagsNow()
+local function flagsNow(oneFlag)
     local out = {}
-    for _, skull in ipairs(skullsNow()) do
-        if skull.team then out[skull.team] = spot(skull) end
+    local chosen
+    for _, skull in ipairs(skullsNow(oneFlag)) do
+        -- Without usable handles prefer a visible copy. On the host even
+        -- the live world actors can be hidden.
+        local previous = oneFlag and chosen or out[skull.team]
+        if skull.team and (not previous or (previous.actor.bHidden and not skull.actor.bHidden)) then
+            if oneFlag then chosen = skull else out[skull.team] = spot(skull) end
+        end
     end
+    if chosen then out[chosen.team] = spot(chosen) end
     return out
+end
+
+-- The attachment tells us who has it even when a guest stops moving
+-- the actor. Use the simulation for both distance and per-frame aim.
+-- Loose objectives and clients without a roster still follow the actor.
+local function locateCarrier(item, carrierByUnit)
+    local ok, parent = pcall(function() return item.actor:GetAttachParentActor() end)
+    item.carried = ok and parent ~= nil and parent:IsValid()
+    if not (item.carried and carrierByUnit) then return end
+    local unit = objectOf(parent)
+    if not unit then return end
+    local at, follow, mine = carrierByUnit(unit)
+    if at then
+        item.x, item.y, item.z = at.X, at.Y, at.Z
+        item.follow, item.mine = follow, mine
+    end
+end
+
+local function markObjective(Hill, field, pc, item, colour, icon, metres, level, now)
+    local height = item.carried and CARRIED_CM or HEIGHT_CM
+    if item.follow then height = height + HAND_CM end
+    local target = { x = item.x, y = item.y, z = item.z + height,
+        helmetGap = item.carried and HELMET_GAP_CM or nil }
+    field.mark(pc, target, colour, icon, Hill.Waypoint and Hill.Waypoint.label(metres, level) or "", now)
+    field.track(item.follow or item.actor, height)
+end
+
+local function watchGrip(grip)
+    if grip and not watchingFP then watchingFP = pcall(NotifyOnNewObject, FP_PATH, add) end
+end
+
+-- Bind on the first local frame after pickup. The normal HUD update
+-- handles late components, movement changes, drops and pooled reuse.
+local function onPickup(grip, now, pc)
+    if grip and (newFP or grip.pending) then
+        local spawned = newFP
+        newFP = false
+        grip.tick(now, pc, actors, spawned)
+    end
 end
 
 --- One match's markers. Scripts/hill.lua gives the drawing. `side` is Assault's:
 --- { seconds = a side's length, host = whether this machine is the host }.
-function FlagMark.new(Hill, side)
+function FlagMark.new(Hill, side, grip, carrierByUnit)
     local self = { next = 0 }
+    -- Already resident in the kill feed's palette. Never block on a load.
+    local glyph = watchingHud and StaticFindObject("/Game/MJOLNIR/UI/Icons/T_MJHud_Flag.T_MJHud_Flag")
+    local key = valid(glyph) and FName("InputTexture")
+    local icon = grip and key and weaponIcon(glyph, key)
     local fields = { Red = Hill.field("mjolnir_flag_red"), Blue = Hill.field("mjolnir_flag_blue") }
     local line = fields.Red -- one line, on either field
+    watchGrip(grip)
 
-    function self.hide()
+    local function hideMarkers()
         for _, field in pairs(fields) do
             field.track(nil)
             field.unmark()
@@ -204,8 +319,19 @@ function FlagMark.new(Hill, side)
         line.hideLine()
     end
 
+    function self.hide()
+        if grip then grip.stop() end
+        if icon then pcall(icon, nil) end
+        hideMarkers()
+    end
+
     function self.frame(pc, now)
+        onPickup(grip, now, pc)
+        if key then pcall(pickupPrompt, pc, glyph, key) end
         for _, field in pairs(fields) do field.frame(pc, now) end
+        if Hill.Waypoint and Hill.Waypoint.spaceFlags then
+            Hill.Waypoint.spaceFlags(fields.Red.marker, fields.Blue.marker, now)
+        end
     end
 
     --- Assault's line. Only one flag is out, and its team defends. Between a
@@ -228,23 +354,26 @@ function FlagMark.new(Hill, side)
 
     --- `mine` is the local player's team, Red or Blue, nil before it is known.
     function self.tick(now, pc, hidden, mine)
+        if grip then grip.tick(now, pc, actors) end
+        if icon then pcall(icon, grip.carrying and pc or nil) end
         if now < self.next then return end
         self.next = now + EVERY
-        if hidden then return self.hide() end
+        if hidden then return hideMarkers() end
         pcall(function()
             watch()
             local pawn = pc.Pawn
             local at = pawn and pawn:IsValid() and pawn:K2_GetActorLocation() or nil
-            local flags = flagsNow()
+            local flags = flagsNow(side ~= nil)
             if side then sayRole(now, pc, flags, mine) end
             for team, field in pairs(fields) do
                 local flag = flags[team]
                 local inside, metres, _, level = false, 0, nil, ""
-                if flag and at then inside, metres, _, level = Hill.bearing(flag, at, 0) end
-                if flag and at and not inside then
-                    field.mark(pc, { x = flag.x, y = flag.y, z = flag.z + HEIGHT_CM }, team, "Ctf",
-                        Hill.Waypoint and Hill.Waypoint.label(metres, level) or "", now)
-                    field.track(flag.actor, HEIGHT_CM)
+                if flag and at then
+                    locateCarrier(flag, carrierByUnit)
+                    inside, metres, _, level = Hill.bearing(flag, at, 0)
+                end
+                if flag and at and not (inside or flag.mine) then
+                    markObjective(Hill, field, pc, flag, team, "Ctf", metres, level, now)
                 else
                     field.track(nil)
                     field.unmark()
@@ -256,43 +385,45 @@ function FlagMark.new(Hill, side)
     return self
 end
 
---- Whether a skull actor hangs off another actor: a carrier.
-local function carried(actor)
-    local ok, parent = pcall(function() return actor:GetAttachParentActor() end)
-    return ok and parent ~= nil and parent:IsValid()
-end
-
 --- Oddball's ball: one marker, on the ball loose (gold) or carried (the
 --- carrier's colour: orange), and none on the carrier's own screen, where it
 --- is in their hands. Nothing else says where the ball is: the variant's
 --- waypoint never reaches Unreal (#352).
-function FlagMark.ball(Hill)
+function FlagMark.ball(Hill, grip, carrierByUnit)
     local self = { next = 0 }
     local field = Hill.field("mjolnir_ball")
+    watchGrip(grip)
 
-    function self.hide()
+    local function hideMarker()
         field.track(nil)
         field.unmark()
     end
 
+    function self.hide()
+        if grip then grip.stop() end
+        hideMarker()
+    end
+
     function self.frame(pc, now)
+        onPickup(grip, now, pc)
         field.frame(pc, now)
     end
 
     --- The ball now, as { x, y, z, r, actor, carried }, or nil.
     function self.find()
-        local skulls = skullsNow()
+        local skulls = skullsNow(true)
         local ball = skulls[1]
         if not ball then return nil end
         local out = spot(ball)
-        out.carried = carried(ball.actor)
+        locateCarrier(out, carrierByUnit)
         return out
     end
 
     function self.tick(now, pc, hidden)
+        if grip then grip.tick(now, pc, actors) end
         if now < self.next then return end
         self.next = now + EVERY
-        if hidden then return self.hide() end
+        if hidden then return hideMarker() end
         pcall(function()
             watch()
             local pawn = pc.Pawn
@@ -300,10 +431,8 @@ function FlagMark.ball(Hill)
             local ball = self.find()
             local inside, metres, _, level = false, 0, nil, ""
             if ball and at then inside, metres, _, level = Hill.bearing(ball, at, 0) end
-            if not (ball and at) or inside then return self.hide() end
-            field.mark(pc, { x = ball.x, y = ball.y, z = ball.z + HEIGHT_CM }, ball.carried and "other" or "empty",
-                "Oddball", Hill.Waypoint and Hill.Waypoint.label(metres, level) or "", now)
-            field.track(ball.actor, HEIGHT_CM)
+            if not (ball and at) or inside or ball.mine then return hideMarker() end
+            markObjective(Hill, field, pc, ball, ball.carried and "other" or "empty", "Oddball", metres, level, now)
         end)
     end
 

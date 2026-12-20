@@ -38,7 +38,7 @@ static struct {
     double worst_us, total_us;
 } lift_player[LIFT_PLAYERS];
 
-/* object_set_velocity's own body (sim 0x663b90 on CU4, Steam and Xbox alike):
+/* object_set_velocity's own body (sim 0x663b90 on CU4, 0x672a90 on CU5):
    object, then forward, left and up in the object's frame (lift_unit_frame).
    The script function's evaluator only reads its arguments and calls it, so
    calling it takes the same path without compiling a line a push. Found by
@@ -89,8 +89,8 @@ static unsigned char *lift_biped(unsigned char *tls, uint32_t handle) {
    builds they know (fd_ready); elsewhere an editor can be pushed. */
 static int lift_editing(unsigned char *tls, int i) {
     unsigned char *engine = *(unsigned char **)(tls + 0x38);
-    if (!engine || *(int *)(engine + 0x846c) != 1 || !fd.checked || !fd.supported || !fd.base) return 0;
-    return ((fd_edit_fn)(fd.base + 0x2fe810))((unsigned)i) != 0;
+    if (!engine || *(int *)(engine + 0x846c) != 1 || !fd.checked || !fd.supported || !fd.base || !fd.profile) return 0;
+    return ((fd_edit_fn)(fd.base + fd.profile->rva_sandbox_edit))((unsigned)i) != 0;
 }
 
 static int lift_vector_ok(const float *v, float limit) {
@@ -100,7 +100,7 @@ static int lift_vector_ok(const float *v, float limit) {
 }
 
 static void lifts_push_player(unsigned char *tls, unsigned char *users, int i, float dt) {
-    unsigned char *player = fd_slot(*(unsigned char **)(tls + 0x30), (unsigned)i, 0x4b0, LIFT_PLAYERS);
+    unsigned char *player = fd_player_slot(*(unsigned char **)(tls + 0x30), (unsigned)i, LIFT_PLAYERS);
     unsigned short salt = player ? *(uint16_t *)player : 0;
     int user = salt ? *(int32_t *)(users + 0x34 + (size_t)i * 4) : -1;
     unsigned char *unit = user >= 0 && user < 4 ? lift_biped(tls, *(uint32_t *)(player + 0x28)) : NULL;

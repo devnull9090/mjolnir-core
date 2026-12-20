@@ -96,20 +96,27 @@ end
 local function valid(w) return w and w:IsValid() end
 local function text(w, value) w:SetText(FText(value)) end
 
-local function teammateLabel(match, id)
+local function teammateLabel(match, id, displayName)
     local p=match.players[id % 65536]
     local label=p and (p.display or p.name) or "TEAMMATE"
-    return tostring(label):gsub("[%c]",""):sub(1,20)
+    label=displayName(tostring(label)):gsub("[%c]","")
+    if #label<=20 then return label end
+    local count=0
+    for at in label:gmatch("()[^\128-\191]") do
+        count=count+1
+        if count>20 then return label:sub(1,at-1) end
+    end
+    return label
 end
 
-local function teammateNames(s, match)
+local function teammateNames(s, match, displayName)
     -- Only the native snapshot's already team-filtered player IDs may supply
     -- labels. Do not enumerate the roster or reveal otherwise hidden names.
     local names={}
     if s then
         for _,m in ipairs(s.markers) do
             if m.kind=="player" then
-                local label=teammateLabel(match,m.id)
+                local label=teammateLabel(match,m.id,displayName)
                 names[#names+1]=tostring(m.id)..":"..#label..":"..label
                 if #names==16 then break end
             end
@@ -254,7 +261,7 @@ function Map.new(deps)
                 elseif m.kind == "base" then label=m.team==0 and "RED BASE" or "BLUE BASE"
                 elseif m.kind == "capture" then label=string.char(65+m.id)
                 elseif m.kind == "player" then
-                    label=teammateLabel(match,m.id)
+                    label=teammateLabel(match,m.id,deps.displayName)
                 end
                 if label ~= "" then
                     text(item.label,label)
@@ -286,7 +293,7 @@ function Map.new(deps)
         -- Native timestamps advance even when nothing visible moved. Avoid
         -- re-invalidating the entire Slate tree for an identical map frame.
         -- HUD identity can resolve independently of native pose telemetry.
-        local names=teammateNames(snapshot,match)
+        local names=teammateNames(snapshot,match,deps.displayName)
         if not self.drawn or self.lastZoom~=self.zoom or names~=self.lastNames or not sameContent(snapshot,self.lastDraw) then
             draw(w,snapshot,match)
             self.drawn,self.lastDraw,self.lastZoom,self.lastNames=true,snapshot,self.zoom,names

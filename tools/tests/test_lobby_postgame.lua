@@ -113,6 +113,7 @@ Games.status = function() return "" end
 local modules = {
     ui = UI, net = Net, maplive = MapLive, modes = Modes, games = Games,
     json = dofile("mods/MJOLNIRLobby/Scripts/json.lua"),
+    player_text = dofile("mods/MJOLNIRLobby/Scripts/player_text.lua"),
     settings = setmetatable({ variantLine = function() return "" end }, getmetatable(permissive())),
     class_lifetime = { new = function() return function(_, cls) return cls end end },
     gametype = { new = function() return permissive() end },
@@ -158,6 +159,8 @@ local env = setmetatable({
     FName = function(s) return s end,
     FText = function(s) return s end,
 }, { __index = _G })
+env._G = env -- the mod reads ModRef through rawget(_G, ...)
+modules.campaign_launch = assert(loadfile("mods/MJOLNIRLobby/Scripts/campaign_launch.lua", "t", env))()
 assert(loadfile("mods/MJOLNIRLobby/Scripts/main.lua", "t", env))()
 local initialize = assert(queued[1], "the deferred initializer")
 queued = {}
@@ -225,7 +228,7 @@ local QUIT_HOOK = "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:EndCampaign"
 local LEAVE_HOOK = "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:LeaveGame"
 eq(type(hooks[QUIT_HOOK]), "function", "SAVE AND EXIT (EndCampaign) is hooked")
 eq(type(hooks[LEAVE_HOOK]), "function", "LeaveGame is hooked")
-local resultsAt = os.time() - 1
+local resultsAt = os.time() - 20   -- later fixtures advance by one second per match
 local function standings(code, variant, endedAt)
     results = table.concat({ "match", code, variant, "Blood Gulch", "Slayer", "devnull", tostring(endedAt), "-" }, "\t")
         .. "\nplayer\tdevnull\t3\t3\t0\t-\t1\n"
@@ -243,6 +246,223 @@ end
 
 local readResults = upvalue(hostPostGame, "readResults")
 local Report = upvalue(postTick, "Report")
+-- CU5's host and client menu check for new results before the normal lobby
+-- poll. Drive the real hook callbacks, including the asynchronous path.
+do
+    local frontend = "/Game/Levels/UI/Frontend/BP_FrontendHUD.BP_FrontendHUD_C:"
+    local layout = assert(hooks[frontend .. "InitializeDefaultLayout"])
+    local menu = assert(hooks[frontend .. "CreateBackgroundWidget"])
+    local push = assert(hooks[frontend .. "CreateGameResultsWidget"])
+    local hostMenu = assert(hooks["/Game/UI/Frontend/MainMenu/Widgets/WBP_MainMenu.WBP_MainMenu_C:BP_OnActivated"])
+    local clientMenu = assert(hooks["/Game/UI/Frontend/ClientLobby/WBP_ClientLobby.WBP_ClientLobby_C:BP_OnActivated"])
+    local base = { opacity = 0.85, IsValid = function() return true end,
+        GetOwningPlayer = function() return pc end,
+        GetRenderOpacity = function(self) return self.opacity end,
+        SetRenderOpacity = function(self, value) self.opacity = value end }
+    local baseCtx = { get = function() return base end }
+    local activation = "/Game/UI/Frontend/PGCR/Widgets/Summary/WBP_PGCR_Summary_Screen.WBP_PGCR_Summary_Screen_C:BP_OnActivated"
+    local ctx = { get = function() return pc end }
+    local marker, cleared, closed = "", 0, 0
+    local originalFind, originalWidget = env.StaticFindObject, UI.liveWidget
+    local sub = { IsValid = function() return true end, NewGameResultsAvailable = true,
+        GameResults = { bPgcrAvailable = true },
+        ClearNewGameResults = function(self) cleared = cleared + 1; self.NewGameResultsAvailable = false end }
+    env.ModRef = {
+        GetSharedVariable = function(_, key) if key == "MJOLNIR.postgame" then return marker end end,
+        SetSharedVariable = function(_, key, value) if key == "MJOLNIR.postgame" then marker = value end end,
+    }
+    env.StaticFindObject = function(path)
+        if path == "/Script/Engine.Default__SubsystemBlueprintLibrary" then
+            return { IsValid = function() return true end,
+                GetGameInstanceSubsystem = function(_, context) if context == pc then return sub end end }
+        end
+        return originalFind(path)
+    end
+    UI.worldAddress = function() return worldAddress end
+    local function mark(endedAt)
+        standings("BGL", "slayer", endedAt or os.time() - 5)
+        marker = results:match("^[^\n]+")
+    end
+    mark()
+    marker = ""
+    Report.prepareReturn()
+    hostPostGame()
+    eq(postScreens, 0, "a quick restart ignores standings left on disk")
+    layout(ctx); menu(ctx)
+    eq(cleared, 0, "native match without in-process handoff")
+    hostMenu(baseCtx)
+    eq(base.opacity, 0.85, "normal launch leaves the menu alone")
+    mark(os.time() - 181); layout(ctx)
+    mark(os.time() + 60); layout(ctx)
+    hostPostGame()
+    eq(postScreens, 0, "future standings cannot open a host vote")
+    mark(); marker = "some other results"; menu(ctx)
+    eq(cleared, 0, "old, future and mismatched reports are not claimed")
+    setUpvalue(hostPostGame, "seenResults", nil)
+    mark()
+    worldName = "Firefight"
+    layout(ctx)
+    eq(cleared, 0, "never change in-game results")
+    worldName = "Frontend"
+    layout(ctx); menu(ctx)
+    eq(cleared, 1, "host acknowledges before the main menu checks")
+    worldAddress = worldAddress + 1
+    hostMenu(baseCtx)
+    eq(base.opacity, 0.85, "another frontend keeps its menu")
+    worldAddress = worldAddress - 1
+    hostMenu(baseCtx)
+    eq(base.opacity, 0, "hide the one-frame menu before the vote")
+    table.remove(queued)()
+    eq(base.opacity, 0.85, "restore the original opacity even without a vote")
+    hostMenu(baseCtx)
+    eq(base.opacity, 0.85, "subsequent menu visits stay visible")
+    eq(marker, "", "one frontend consumes the handoff")
+    eq(sub.GameResults.bPgcrAvailable, true, "previous report remains available")
+    sub.NewGameResultsAvailable = true
+    menu(ctx)
+    eq(cleared, 1, "later stock result left alone")
+    host = false
+    mark()
+    -- During seamless travel the client's poll may already be in
+    -- Frontend while its HUD is still building the initial menu.
+    hostPostGame()
+    menu(ctx)
+    eq(cleared, 2, "client acknowledges before the client lobby checks")
+    clientMenu(baseCtx)
+    eq(base.opacity, 0, "also hide the guest's brief client lobby")
+    base.opacity = 1
+    table.remove(queued)()
+    eq(base.opacity, 1, "do not override a newer opacity")
+    eq(postScreens, 0, "the guest still waits for the host")
+    host = true
+    setUpvalue(hostPostGame, "seenResults", nil)
+    -- No flag during layout. The later automatic push temporarily covers
+    -- the host's vote. Only this frontend's own summary may be popped.
+    mark(); layout(ctx)
+    hostPostGame()
+    eq(postScreens, 1, "the host opens our vote on return")
+    local savedStatus, summary, share = Report.readTheaterStatus
+    post().screen.ReplayBar = anything("replay")
+    post().screen.ReplaySummary = { SetText = function(_, text) summary = text end }
+    post().screen.ShareReplay = { SetVisibility = function(_, v) share = v end }
+    local state = { upload_state = "error:open_failed", last_decision = "optional_manual_share", compressed_bytes = 0 }
+    Report.readTheaterStatus = function() return state end
+    Report.drawReplayBar()
+    eq(summary, "Replay file unavailable for this match")
+    eq(share, 1, "cannot share an absent replay even with a stale share tier")
+    state.upload_state, state.compressed_bytes = "ready_for_optional_share", 2048
+    Report.drawReplayBar()
+    has(summary, "2 KiB")
+    eq(share, 0, "a saved film still offers sharing")
+    Report.readTheaterStatus = savedStatus
+    local vote = post().vote
+    local widgetWorld = worldAddress - 1
+    local native = { IsValid = function() return true end, IsActivated = function() return true end,
+        GetOwningPlayer = function() return { GetWorld = function() return {
+            GetAddress = function() return widgetWorld end } end } end,
+        DeactivateWidget = function() closed = closed + 1 end }
+    UI.liveWidget = function(name, predicate)
+        if name == "WBP_PGCR_Summary_Screen_C" and predicate(native) then return native end
+        return originalWidget(name, predicate)
+    end
+    push(ctx)
+    local activate = assert(hooks[activation])
+    local widgetCtx = { get = function() return native end }
+    activate(widgetCtx)
+    eq(closed, 0, "ignore a previous world's widget")
+    post().screen.IsActivated = function() return false end
+    postTick()
+    eq(post().vote, vote, "a streaming stock overlay does not cancel voting")
+    widgetWorld = worldAddress
+    UI.worldAddress = function() return nil end
+    activate(widgetCtx)
+    eq(closed, 0, "wait for the frontend controller to resolve")
+    UI.worldAddress = function() return worldAddress end
+    activate(widgetCtx)
+    eq(closed, 1, "dismiss the automatic report on activation")
+    postTick()
+    eq(post().vote, vote, "keep the vote while CommonUI is restoring it")
+    post().screen.IsActivated = function() return true end
+    postTick()
+    eq(post().vote, vote, "the restored vote continues")
+    activate(widgetCtx); menu(ctx)
+    eq(closed, 1, "manual report stays open")
+    eq(cleared, 2, "late arrival did not clear another result")
+    env.ModRef, env.StaticFindObject, UI.liveWidget = nil, originalFind, originalWidget
+    UI.worldAddress = nil
+    setUpvalue(hostPostGame, "seenResults", nil)
+    reset()
+end
+-- The host's vote can beat the client's menu stack into the frontend.
+-- A failed first push should retry on the next tick. An already opened
+-- screen that the base menu covered keeps the usual two-second interval.
+do
+    local show = upvalue(hostPostGame, "openPostGame")
+    local now, attempts = 100, 0
+    env.os = setmetatable({ clock = function() return now end }, { __index = os })
+    host = false
+    setUpvalue(hostPostGame, "openPostGame", function()
+        attempts = attempts + 1
+        if attempts == 1 then return nil, "stack" end
+        return show()
+    end)
+    local pkt = { "early", "19", "BGL:slayer:1", "0", "", "", "", "", "0" }
+    handlers.vote(pkt)
+    eq(attempts, 1, "first guest push tried immediately")
+    handlers.vote(pkt)
+    eq(attempts, 1, "repeated vote packet does not duplicate a push")
+    now = now + 0.25
+    postTick()
+    eq(postScreens, 1, "guest vote opens as soon as the stack is ready")
+    post().screen.IsActivated = function() return false end
+    now = now + 0.25
+    postTick()
+    eq(postScreens, 1, "covered screen is not repushed every tick")
+    now = now + 2
+    postTick()
+    eq(postScreens, 2, "a covered vote still comes back")
+    reset()
+    now, attempts = 200, 0
+    setUpvalue(hostPostGame, "openPostGame", function()
+        attempts = attempts + 1
+        return nil, "stack"
+    end)
+    handlers.vote(pkt)
+    for _ = 1, 8 do now = now + 0.25; postTick() end
+    eq(attempts, 7, "after 1.5 seconds a slow stack backs off")
+    now = now + 1.5
+    postTick()
+    eq(attempts, 8, "a slow stack still gets the normal retries")
+    reset()
+    attempts = 0
+    handlers.vote(pkt)
+    handlers.cancel({ "early" })
+    now = now + 0.5
+    postTick()
+    handlers.vote(pkt)
+    eq(attempts, 1, "cancelling the vote also stops its early retries")
+    reset()
+    attempts = 0
+    local showing = Live.showing
+    Live.showing = function() return "BGL" end
+    handlers.vote(pkt)
+    now = now + 0.5
+    postTick()
+    eq(attempts, 0, "the vote does not cover a download prompt")
+    Live.showing = showing
+    postTick()
+    eq(attempts, 1, "retry as soon as the prompt is gone")
+    reset()
+    attempts = 0
+    setUpvalue(hostPostGame, "openPostGame", function() attempts = attempts + 1 end)
+    handlers.vote(pkt)
+    now = now + 0.25
+    postTick()
+    eq(attempts, 1, "missing widget never retries at the fast rate")
+    setUpvalue(hostPostGame, "openPostGame", show)
+    env.os, host = nil, true
+    reset()
+end
 local medalSummary = Report.medalSummary
 -- The DLL's medal titles, stood in for.
 local TITLES = { headshot_kill = "Headshot", multikill_x2 = "Double Kill", revenge_kill = "Revenge",
@@ -417,7 +637,7 @@ eq(#sent, 0, "the fireteam is not told to start")
 
 -- A vote whose game is no longer there: everyone goes back to the lobby.
 reset()
-resultsAt = os.time() + 5
+resultsAt = os.time() - 10
 standings("BGL", "slayer", resultsAt)
 hostPostGame()
 v = post().vote
@@ -676,7 +896,7 @@ do
     descriptor.maps.QWR = nil
     reset()
     host, worldName, Live.quitAt = true, "Frontend", nil
-    standings("PWR", "warfare", os.time() + 20)
+    standings("PWR", "warfare", os.time() - 3)
     hostPostGame()
     local vote = post().vote
     eq(#vote.options, 1)

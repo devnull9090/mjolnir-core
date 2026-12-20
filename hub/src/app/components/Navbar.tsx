@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CU5_MULTIPLAYER_POST } from "./Cu5MultiplayerNotice";
 import { Logo } from "./Logo";
 import { Download } from "lucide-react";
 import { MobileNav } from "./MobileNav";
@@ -7,28 +8,27 @@ import { DiscordIcon, GitHubIcon } from "./icons";
 import { NavLinks } from "./NavLinks";
 import { NavbarShell } from "./NavbarShell";
 
-/* ── Alpha Banner ────────────────────────────────────────────────────── */
+/* ── Status Banner ───────────────────────────────────────────────────── */
 
 export function AlphaBanner() {
   return (
-    <div className="bg-gradient-to-r from-gold/12 via-gold/5 to-gold/12 border-b border-gold/20">
-      {/* One line on a phone: the sentence is the link there, and the
-          "Play the alpha" label joins it from sm up. */}
+    <div
+      role="status"
+      className="bg-gradient-to-r from-accent-green/15 via-accent-green/5 to-accent-green/15 border-b border-accent-green/25"
+    >
       <Link
-        href="/multiplayer"
-        className="group max-w-6xl mx-auto px-3 sm:w-fit sm:px-6 py-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs sm:text-sm text-center"
+        href={CU5_MULTIPLAYER_POST}
+        className="group max-w-6xl mx-auto px-3 sm:px-6 py-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-xs sm:text-sm text-center"
       >
-        <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
-          <span className="mj-live-ring absolute inline-flex size-full rounded-full bg-gold/75" />
-          <span className="relative inline-flex size-1.5 rounded-full bg-gold" />
+        <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-accent-green font-semibold">
+          Multiplayer is back
         </span>
-        <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-gold font-semibold">Alpha</span>
         <span className="text-text-muted hidden sm:inline">—</span>
-        <span className="text-text-muted">
-          Classic Halo multiplayer is here.
+        <span className="hidden text-slate-200 sm:inline">
+          Update the launcher and mods to join friends on CU5.
         </span>
-        <span className="text-gold group-hover:underline font-medium">
-          <span className="hidden sm:inline">Play the alpha </span>→
+        <span className="text-accent-green group-hover:text-white group-hover:underline font-semibold whitespace-nowrap">
+          Read update →
         </span>
       </Link>
     </div>

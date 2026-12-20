@@ -1,5 +1,6 @@
 import { cache } from "react";
 import Link from "next/link";
+import { isCandidate } from "@/lib/firefight-events";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { ArrowLeft, Clock, Crown, Flag, Users } from "lucide-react";
@@ -447,6 +448,14 @@ export default async function MatchPage({
         highlights={match.replay?.bookmarks ?? []}
       />
 
+      {match.events.some(isCandidate) && (
+        <p className="mt-3 text-sm text-text-muted">
+          Some kills have no victim seat.{" "}
+          <Link href={`/docs/firefight#review?match=${match.id}`} className="text-gold hover:underline">
+            Review enemy events
+          </Link>
+        </p>
+      )}
       <Chat match={match} />
     </PageShell>
   );
