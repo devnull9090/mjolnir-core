@@ -1,5 +1,5 @@
 {
-  "version": "0.46.3",
+  "version": "0.47.0",
   "summary": "Set up custom games, choose maps and rules, download missing maps and share match stats on Discord. Solo play and joining another PC work on CU5.",
   "category": "multiplayer",
   "settings": [

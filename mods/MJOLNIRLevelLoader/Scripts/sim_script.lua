@@ -64,6 +64,15 @@ function Script.request(file, name, text)
     return true
 end
 
+--- Call the DLL's `name` export, which takes nothing. False when
+--- MJOLNIRLobby's DLL, or that export, is not there.
+function Script.call(name)
+    local run = export(name)
+    if not run then return false end
+    pcall(run)
+    return true
+end
+
 --- Run one line, or a list of lines (16 at most), in the simulation. False
 --- when MJOLNIRLobby's DLL is not there.
 function Script.send(lines)
