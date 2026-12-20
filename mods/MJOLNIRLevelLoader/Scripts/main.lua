@@ -7896,6 +7896,14 @@ local function loadMegaloSwitch()
             -- simulation loads, so every machine runs the same rules.
             local settingsText = (not theaterInfo) and readFile(MOD_DIR .. "\\variant_settings.txt") or nil
             local parsed = VariantSettings.parse(settingsText)
+            -- The host's SPRINT. Sprint is an equipment tag the globals tag
+            -- hands every player, so no variant field reaches it: the DLL
+            -- takes the reference out of this match's tags, on this machine
+            -- as on every other, or leaves the game's own (every match
+            -- says which, so one match's choice never outlives it).
+            if not Teams.Script.call(VariantSettings.sprintExport(parsed)) and parsed.sprint == 0 then
+                Log("multiplayer switch: SPRINT is off, but this MJOLNIRLobby cannot turn it off (0.47.0 can)")
+            end
             -- The map's starting kit, which the source map's tags give per
             -- game type (level.starting_equipment): the variant's weapon and
             -- grenade traits for this match's family, written before the
