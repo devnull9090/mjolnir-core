@@ -148,6 +148,73 @@ is what the Steam build does with the same string.
 Verified 2026-10-10 between two real players: a Steam player joined a game
 hosted on the Xbox app.
 
+## CU5 (1.117.4353)
+
+The Xbox app's CU5 build is `2026.12.15.1174353.4`, the same build as Steam
+`27436018`.
+
+| | Steam 27436018 | Xbox app 1174353 |
+| --- | --- | --- |
+| Exe | PE timestamp `0x0d7796c2` | PE timestamp `0xf254a089` |
+| Simulation DLL | timestamp `0x6b21bb78` | timestamp `0x6b21bd9a` |
+
+- **The simulation DLL is the same code again.** The two copies differ in 34
+  bytes: the debug directory, the PDB id and a build-time string. Every
+  simulation profile for `0x6b21bb78` has a copy for `0x6b21bd9a`.
+- **The exe's addresses** were ported from Steam 27436018 with
+  `port_rvas.py`. As on CU4, `FModuleManager::Get` differs only in its
+  thread-local slot (`0x13c`). The levels glue `Get` matched three
+  functions. The one at the same distance from the row insert is
+  `0x79511b0`.
+
+| | Steam 27436018 | Xbox app 1174353 |
+| --- | --- | --- |
+| `FModuleManager::Get` | `0x3848F80` | `0x34039D0` |
+| `FModuleManager::GetModule` | `0x3849AD0` | `0x3404520` |
+| FName hash | `0x387FA60` | `0x3438E40` |
+| FName from a view | `0x38733D0` | `0x342DD70` |
+| `FCoreDelegates::MountPak` | `0xD9BF380` | `0xC936E00` |
+| `HandleMountPakDelegate` | `0x480B900` | `0x43509B0` |
+| `FCoreDelegates::OnUnmountPak` | `0xD9BF588` | `0xC937008` |
+| `HandleUnmountPakDelegate` | `0x480B9C0` | `0x4350A70` |
+| `GMalloc` | `0xDB2E9A8` | `0xCA995A0` |
+| levels glue `Get` | `0x7DF0410` | `0x79511B0` |
+| levels glue row insert | `0x7E0E0E0` | `0x796EE80` |
+| sound bind | `0x77AE540` | `0x73009A0` |
+| sound world | `0x777DCB0` | `0x72D0120` |
+| sound registry | `0xDBF0E40` | `0xCB5B7B8` |
+| sound tracker | `0x7D9FC80` | `0x7900900` |
+| sound interface | `0x77A6DE0` | `0x72F9240` |
+
+- **The EAC-disabled error call** (see `native/lobby`) is found by a pattern
+  that starts at the store before it and masks the global's displacement and
+  the call's target. Unmasked, it matched only the Steam builds. Without it,
+  a joiner on the Xbox app traveled to the host and was sent straight back to
+  the menu.
+
+### Starting it without Easy Anti-Cheat
+
+CU5 registers `start_protected_game.exe` as the app's executable. Starting
+the app by its id, with or without `-noeac` as an argument, starts
+`EasyAntiCheat_EOS.exe` and then the game. To run the game itself with
+`-noeac`, start it inside its package:
+
+```
+Invoke-CommandInDesktopPackage -PackageFamilyName Microsoft.198377053870B_8wekyb3d8bbwe `
+  -AppId AppHaloCampaignEvolvedShipping `
+  -Command "<install>\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe" -Args "-noeac"
+```
+
+The first such start on a PC may only run
+`gamelaunchhelper.exe repair_user_identity`: the Halo splash shows for about
+30 seconds and closes. Start it again. It signs in to Xbox Live as usual. On
+2026-12-19 it worked on a PC without Developer Mode.
+
+Verified 2026-12-19 between PC 1 (Xbox app) and PC 3 (Steam), each way:
+- **Xbox app host:** the Steam player joined, and both loaded Blood Gulch.
+- **Steam host:** the Xbox app player joined by connection string, and both
+  loaded Blood Gulch.
+
 ## Crossplay
 
 Steam and Xbox app players share one PlayFab lobby service, so either can

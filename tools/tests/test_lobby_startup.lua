@@ -82,6 +82,7 @@ local env = setmetatable({
     FName = function(s) return s end,
     ExecuteInGameThreadWithDelay = function(_, callback) queued[#queued+1] = callback end,
 }, { __index = _G })
+modules.campaign_launch = assert(loadfile("mods/MJOLNIRLobby/Scripts/campaign_launch.lua", "t", env))()
 assert(loadfile("mods/MJOLNIRLobby/Scripts/main.lua", "t", env))()
 eq(#queued, 1, "one deferred initializer")
 -- The title screen skip is armed at load, beside its settings file.
@@ -171,4 +172,44 @@ refused("returned title")
 widgets.WBP_MainMenu_C = nil
 widgets.WBP_TitleMenu_C = widget(false, false)
 refused("second login pending")
+
+-- CU5: BPFL_GameModeMenuHelpers populates BP_CampaignSetup fields and runs its own StartCountdown.
+local cu5DA = widget(true, true)
+local gmSetup = {
+    IsValid = function() return true end,
+    ScenarioRow = { ScenarioName = "" },
+    GetCampaignDataAssetForMode = function(_, out) out.CampaignDataAsset = cu5DA end,
+    CanLoadLevel = function(_, out) out.CanLoad = true end,
+}
+local gmHelpers = {
+    IsValid = function() return true end,
+    SetCampaignMode = function(_, _, _, _, out)
+        calls[#calls + 1] = "gm:SetCampaignMode"
+        out.CampaignSetup = gmSetup
+    end,
+    StartCountdown = function()
+        calls[#calls + 1] = "gm:StartCountdown"
+    end,
+}
+local origFind = env.StaticFindObject
+env.StaticFindObject = function(path)
+    if path == UI.GM_HELPERS then return gmHelpers end
+    return origFind(path)
+end
+widgets.WBP_MainMenu_C = widget(true, true)
+widgets.WBP_TitleMenu_C = nil
+worldName = "Frontend"
+eq(UI.startupReady(), true, "CU5 main menu ready")
+resetEffects()
+eq(startGame({ code = "BGL", title = "Blood Gulch" }, { id = "slayer", slot = 2, teams = false }), true, "CU5 startGame succeeds")
+eq(gmSetup.ScenarioRow.ScenarioName, "BGL", "CU5 ScenarioRow.ScenarioName set")
+eq(gmSetup.Difficulty, 1, "CU5 Difficulty set")
+eq(gmSetup.InsertionPoint, 2, "CU5 InsertionPoint set")
+eq(gmSetup.IsLASO, false, "CU5 IsLASO cleared")
+eq(gmSetup.ScoringEnabled, false, "CU5 ScoringEnabled cleared")
+eq(gmSetup.CampaignDataAsset, cu5DA, "CU5 CampaignDataAsset set")
+local gmCountdowns = 0
+for _, call in ipairs(calls) do if call == "gm:StartCountdown" then gmCountdowns = gmCountdowns + 1 end end
+eq(gmCountdowns, 1, "CU5 uses BPFL_GameModeMenuHelpers:StartCountdown")
+env.StaticFindObject = origFind
 print("Lobby startup readiness: " .. checks .. " checks passed")

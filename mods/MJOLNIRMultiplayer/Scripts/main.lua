@@ -153,11 +153,12 @@ end
 -- ---------------------------------------------------------------------------
 --
 -- `open` crashes from the frontend and is unsafe solo-to-solo (see
--- docs/game_automation.md). SetAndBeginCampaign is the route the game's own
--- hidden debug menu uses (main menu -> Test options -> Debug Level Select).
--- Unlike `open` it performs the full campaign setup and validates the target
--- synchronously: a scenario whose world is not cooked returns false rather
--- than crashing, which is what makes it safe to point at a custom world.
+-- docs/game_automation.md). SetAndStartGame (CU5) / SetAndBeginCampaign (CU4)
+-- is the route the game's own hidden debug menu uses (main menu -> Test
+-- options -> Debug Level Select). Unlike `open` it performs the full campaign
+-- setup and validates the target synchronously: a scenario whose world is not
+-- cooked returns false rather than crashing, which is what makes it safe to
+-- point at a custom world.
 --
 -- Scenario names come from DT_Scenarios (A15..D40, E10..E30) and
 -- DT_Test_Scenarios (testing_*, d40_warthog_testkit). The test worlds are not
@@ -211,10 +212,14 @@ local function launchMission(rawName)
         return
     end
 
-    local subsystem = firstValid(FindAllOf("BlamCampaignFlowGameSubsystem"))
+    local subsystem = firstValid(FindAllOf("BlamGameFlowSubsystem"))
+    local useGameFlow = subsystem ~= nil
+    if not subsystem then
+        subsystem = firstValid(FindAllOf("BlamCampaignFlowGameSubsystem"))
+    end
     local campaign = StaticFindObject(campaignPath)
     if not subsystem or not campaign or not campaign:IsValid() then
-        print("[MJOLNIR Multiplayer] Campaign flow subsystem or data asset unavailable.\n")
+        print("[MJOLNIR Multiplayer] Game/campaign flow subsystem or data asset unavailable.\n")
         return
     end
 
@@ -222,21 +227,27 @@ local function launchMission(rawName)
     -- A nil variant is fine: the campaign flow spawns its own default --
     -- verified launching A15 from the frontend with variant nil on CU3.
     local variant = firstValid(FindAllOf("BlamGameEngineCampaignVariant"))
+    local options = {
+        bLoadFromCoreSave = false,
+        SaveSlot = 0,
+        SavedFilmName = "",
+        CampaignDifficultyLevel = 1,
+        InsertionPoint = 0,
+        bFriendlyFireEnabled = true,
+        bIsLASO = false,
+        GameVariant = variant,
+    }
+    local launchFn = useGameFlow and "SetAndStartGame" or "SetAndBeginCampaign"
     local ok, accepted = pcall(function()
-        return subsystem:SetAndBeginCampaign(campaign, FName(scenario), {
-            bLoadFromCoreSave = false,
-            SaveSlot = 0,
-            SavedFilmName = "",
-            CampaignDifficultyLevel = 1,
-            InsertionPoint = 0,
-            bFriendlyFireEnabled = true,
-            bIsLASO = false,
-            GameVariant = variant,
-        })
+        if useGameFlow then
+            -- EBlamGuiGameMode::Campaign = 2
+            return subsystem:SetAndStartGame(2, campaign, FName(scenario), options)
+        end
+        return subsystem:SetAndBeginCampaign(campaign, FName(scenario), options)
     end)
 
     if not ok then
-        print(string.format("[MJOLNIR Multiplayer] SetAndBeginCampaign errored: %s\n", tostring(accepted)))
+        print(string.format("[MJOLNIR Multiplayer] %s errored: %s\n", launchFn, tostring(accepted)))
     elseif accepted then
         print(string.format(
             "[MJOLNIR Multiplayer] Mission '%s' accepted (variant %s). Loading...\n",

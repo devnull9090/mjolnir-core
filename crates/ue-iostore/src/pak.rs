@@ -406,17 +406,36 @@ pub fn read_file(
 /// An empty or index-less pak is normal in a shipped build; those are dropped
 /// rather than failing the whole load.
 pub fn load_all(paks_dir: impl AsRef<Path>) -> Result<Vec<PakArchive>, Error> {
+    load_filtered(paks_dir, false)
+}
+
+/// Load only shipped `.pak` archives, skipping mod overrides (`*_P`, `*mjolnir*`).
+pub fn load_shipped(paks_dir: impl AsRef<Path>) -> Result<Vec<PakArchive>, Error> {
+    load_filtered(paks_dir, true)
+}
+
+fn load_filtered(paks_dir: impl AsRef<Path>, skip_mods: bool) -> Result<Vec<PakArchive>, Error> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(paks_dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("pak"))
         .collect();
     paths.sort();
-    Ok(paths
-        .iter()
-        .filter_map(|p| load_pak(p).ok())
-        .filter(|p| !p.files.is_empty())
-        .collect())
+    let mut out = Vec::new();
+    for p in &paths {
+        if skip_mods && crate::is_mod_override_path(p) {
+            if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                eprintln!("note: skipping mod pak {name}");
+            }
+            continue;
+        }
+        if let Ok(archive) = load_pak(p) {
+            if !archive.files.is_empty() {
+                out.push(archive);
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn push_i32(out: &mut Vec<u8>, v: i32) {

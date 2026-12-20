@@ -304,12 +304,9 @@ local FP_FLAG_ACTOR_CLASS = "BP_FP_SkullActor_C"
 --- first-person actor too.
 local SKULL_PARTS = { "BP_SkullEffect", "HaloAudioTracking" }
 
---- The flag in first person: the carrier's own copy of the skull actor,
---- whose origin is the camera. Its skull is drawn by the first-person
---- renderer, which a mesh of ours does not take part in, so the flag is held
---- as an ordinary mesh at a fixed place before the camera: low on the right,
---- its pole leaning up and to the left, as in CE. Relative to the actor, X
---- is forward, Y up and Z left. Found by hand, holding the flag (2026-10-01).
+--- Fallback for a carrier without the HUD's Spartan grip. The HUD attaches
+--- just this pole and cloth to the hand and restores this transform on drop.
+--- Relative to the actor, X is forward, Y up and Z left.
 local FP_FLAG = { pos = { 65, -42, -28 }, rot = { -10, -20, 60 }, scale = 0.7 }
 
 local Flags = {
@@ -544,6 +541,10 @@ local function attachCloth(world, entry, comp, team)
             s:SetStaticMesh(plane)
             s:SetCollisionEnabled(COLLISION_NONE)
             s:SetCastShadow(false)
+            -- CU5 sometimes hides only the carrier's world pole on a
+            -- guest. Each cloth strip needs its own visibility rule or a
+            -- second banner can swing into the first-person camera.
+            if not entry.fp then s:SetOwnerNoSee(true) end
             s:K2_AttachToComponent(comp, FName("None"), 0, 0, 0, false)
             -- The plane is 100 units square: one strip's width, the height.
             s:SetRelativeScale3D({ X = CLOTH.width / CLOTH.strips / 100, Y = CLOTH.height / 100, Z = 1 })
@@ -582,6 +583,20 @@ local function turn(a, b)
     return (b - a + math.pi) % (2 * math.pi) - math.pi
 end
 
+--- World flags trail freely. On the local hand a full turn can wrap the
+--- cloth across the reticle and leave it there after a strafe. Keep the
+--- ripple, limit the deflection and let it settle as the carrier stops.
+function Teams.clothSwing(swing, firstPerson, vx, vy, yaw, dt)
+    local lx = -vx * math.cos(yaw) - vy * math.sin(yaw)
+    if firstPerson then
+        local want = 0.18 * math.max(-1, math.min(1, -lx / WAVE.fast))
+        return swing + (want - swing) * math.min(1, dt * WAVE.swing)
+    end
+    local ly = vx * math.sin(yaw) - vy * math.cos(yaw)
+    local want = math.atan(-lx, ly)
+    return swing + turn(swing, want) * math.min(1, dt * WAVE.swing)
+end
+
 --- Whether `strip` was drawn in the last WAVE.seen seconds (a pcall
 --- target, so the check makes no closure a pass).
 local function wasDrawn(strip)
@@ -604,6 +619,32 @@ local function clothDrawn(strips)
     return true
 end
 
+--- A score or side swap can put the stand straight through the camera.
+--- Hide only our pinned pole and cloth, locally. Check the camera at the
+--- moving cloth rate near a stand, with a little margin on the way out.
+function Teams.standView(entry, pawn, me)
+    local pole = entry.comp
+    if not (pole and pole:IsValid()) then return false end
+    local pos = entry.home and entry.home.pos
+    local near = me and pos and (me.X-pos[1])^2 + (me.Y-pos[2])^2 < 300^2
+        and math.abs(me.Z-pos[3]) < 400
+    local hide = false
+    if near then
+        local pc = pawn:GetController()
+        local camera = pc and pc:IsValid() and pc.PlayerCameraManager
+        if camera and camera:IsValid() then
+            local eye, at = camera:GetCameraLocation(), pole:K2_GetComponentLocation()
+            local radius = entry.atEye and 50 or 35
+            hide = (eye.X-at.X)^2 + (eye.Y-at.Y)^2 < radius^2 and math.abs(eye.Z-at.Z) < 200
+        end
+    end
+    if hide ~= (entry.atEye or false) then
+        pole:SetHiddenInGame(hide, true)
+        entry.atEye = hide
+    end
+    return near
+end
+
 --- Wave every dressed flag's cloth (MJOLNIRLevelLoader's flag cloth loop).
 --- Each flag's speed comes from its actor's travel since the last pass,
 --- turned into the flag mesh's own frame, so a carried flag streams out
@@ -615,6 +656,9 @@ function Teams.clothTick()
     local pawn = env.getPawn()
     local me = pawn and pawn:IsValid() and pawn:K2_GetActorLocation()
     local wait, gpu = CLOTH_MS.unseen, false
+    for _, home in pairs(Flags.homes) do
+        if Teams.standView(home, pawn, me) then wait = CLOTH_MS.moving end
+    end
     for _, entry in pairs(Flags.known) do
         local strips, comp = entry.cloth, entry.comp
         local at = strips and strips[1] and comp and entry.actor:IsValid() and comp:IsValid() and strips[1]:IsValid()
@@ -643,14 +687,11 @@ function Teams.clothTick()
             elseif wait > CLOTH_MS.rest and not wave.gpu then
                 wait = CLOTH_MS.rest
             end
-            if speed > 60 then
+            if speed > 60 or (entry.fp and math.abs(wave.swing) > 0.001) then
                 -- The way the flag trails, in the mesh's frame, where 0 is
                 -- straight out along +Y.
                 local yaw = math.rad(comp:K2_GetComponentRotation().Yaw)
-                local lx = -vx * math.cos(yaw) - vy * math.sin(yaw)
-                local ly = vx * math.sin(yaw) - vy * math.cos(yaw)
-                local want = math.atan(-lx, ly)
-                wave.swing = wave.swing + turn(wave.swing, want) * math.min(1, dt * WAVE.swing)
+                wave.swing = Teams.clothSwing(wave.swing, entry.fp, vx, vy, yaw, dt)
             end
             if wave.gpu then
                 -- Ripple and rate in quarter steps of speed, so a carrier's
@@ -694,6 +735,29 @@ local function quenchSkull(actor)
     end
 end
 
+-- Maps already in circulation name the same atlas for bright metal and
+-- the handle. Light those two surfaces where the flag is now, including
+-- the carrier's fill light. Leave the team enamel and custom flags alone.
+local POLE_LIT = "/Game/MJOLNIR/CETrial/M_CE_PropLit.M_CE_PropLit"
+local POLE_ATLAS = "/Game/MJOLNIR/CE/CTF/T_flag.T_flag"
+function Teams.flagMaterials(flag, team)
+    local list = type(flag.materials) == "table" and flag.materials[team]
+    if flag.mesh ~= "/Game/MJOLNIR/CTF/SM_CE_Flag.SM_CE_Flag" or type(list) ~= "table"
+        or #list ~= 3 then return list end
+    for i = 2, 3 do
+        local spec = list[i]
+        if type(spec) ~= "table" or not spec.textures or spec.textures.Base ~= POLE_ATLAS then return list end
+    end
+    if not env.resolveMesh(POLE_LIT) then return list end
+    return {
+        list[1],
+        { parent = POLE_LIT, textures = list[2].textures,
+            scalars = { AlbedoGain = 1.22, Metallic = 0.78, Roughness = 0.31 } },
+        { parent = POLE_LIT, textures = list[3].textures,
+            scalars = { AlbedoGain = 0.52, Metallic = 0.35, Roughness = 0.51 } },
+    }
+end
+
 --- Put CE's flag mesh on a skull actor, at `pos` (cm), `rot` (pitch, yaw,
 --- roll) and `scale` relative to it, in `team`'s colours. The skull's own
 --- meshes go (quenchSkull hides them, now and whenever the game shows them
@@ -711,6 +775,7 @@ local function attachFlagMesh(world, entry, ctf, team, pos, rot, scale)
     comp.Mobility = MOBILITY_MOVABLE
     comp:SetStaticMesh(mesh)
     comp:SetCollisionEnabled(COLLISION_NONE)
+    if not entry.fp then comp:SetOwnerNoSee(true) end
     comp:K2_SetRelativeLocationAndRotation({ X = pos[1], Y = pos[2], Z = pos[3] },
         { Pitch = rot[1], Yaw = rot[2], Roll = rot[3] }, false, env.Current.emptyHit(), false)
     comp:SetRelativeScale3D({ X = scale, Y = scale, Z = scale })
@@ -718,7 +783,7 @@ local function attachFlagMesh(world, entry, ctf, team, pos, rot, scale)
     local keep = { comp }
     for _, s in ipairs(attachCloth(world, entry, comp, team) or {}) do keep[#keep + 1] = s end
     hideSkull(actor, keep)
-    local materials = type(flag.materials) == "table" and flag.materials[team]
+    local materials = Teams.flagMaterials(flag, team)
     local applied, failed = env.applyMaterials(comp, materials, world, "flag_" .. team)
     Log(string.format("CTF: %s flag dressed%s (%d material(s), %d failed)", team,
         entry.fp and " in first person" or "", applied, failed))
@@ -739,6 +804,7 @@ local function unpin(entry, flag)
     entry.home = nil
     local comp = entry.comp
     if not (was and comp and comp:IsValid()) then return end
+    if entry.atEye then Teams.standView(entry) end
     local p = type(flag) == "table" and flag.pos or { 0, 0, 0 }
     comp:SetAbsolute(false, false, false)
     comp:K2_SetRelativeLocationAndRotation({ X = p[1], Y = p[2], Z = p[3] },
@@ -759,6 +825,8 @@ local function pin(entry, flag, stand)
     }, { Pitch = 0, Yaw = stand.yaw or 0, Roll = 0 }, false, env.Current.emptyHit(), false)
     entry.home = stand
     Flags.homes[entry.team] = entry
+    local pawn = env.getPawn()
+    Teams.standView(entry, pawn, pawn and pawn:IsValid() and pawn:K2_GetActorLocation())
 end
 
 --- Whether a flag hangs off another actor (a carrier).
@@ -854,14 +922,13 @@ local function dress(entry, tries)
     if not (comp and comp:IsValid()) then
         local f = entry.fp and FP_FLAG or { pos = ctf.flag.pos or { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = ctf.flag.scale or 1.0 }
         release(entry)
-        entry.home = nil
+        entry.home, entry.atEye = nil, nil
         entry.comp = attachFlagMesh(world, entry, ctf, team, f.pos, f.rot, f.scale)
         entry.team = team
         pcall(quenchSkull, actor)
         Log(describe(entry, team, read))
     elseif entry.team ~= team then
-        env.applyMaterials(comp, type(ctf.flag.materials) == "table" and ctf.flag.materials[team], world,
-            "flag_" .. team)
+        env.applyMaterials(comp, Teams.flagMaterials(ctf.flag, team), world, "flag_" .. team)
         attachCloth(world, entry, comp, team)
         Log(describe(entry, team, read) .. " (was " .. tostring(entry.team) .. ": recoloured)")
         release(entry)

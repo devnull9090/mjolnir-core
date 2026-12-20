@@ -47,7 +47,7 @@ function daysUntil(iso: string | null): number | null {
   return Number.isNaN(t) ? null : (t - Date.now()) / 86_400_000;
 }
 
-export default function SignInBanner() {
+export default function SignInBanner({ onPair }: { onPair: () => void }) {
   const { user, signIn } = useHub();
   const [session, setSession] = useState<HubSession | null>(null);
   const [dismissed, setDismissed] = useState(readDismissed);
@@ -96,15 +96,15 @@ export default function SignInBanner() {
   }
 
   return (
-    <div className="bg-accent-blue/10 border-b border-accent-blue/30 px-6 py-2.5 flex items-center justify-between gap-4">
+    <div className="notice">
       <div className="flex items-center gap-3">
-        <span className="w-2 h-2 rounded-full bg-accent-blue" />
+        <span className="w-2 h-2 rounded-full bg-accent-blue shrink-0" />
         <span className="text-xs text-text-primary">{message}</span>
       </div>
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-2 pl-5">
         <button
-          onClick={signIn}
-          className="px-3 py-1 rounded bg-accent-blue text-white text-xs font-bold hover:brightness-110 transition-all cursor-pointer"
+          onClick={() => { onPair(); signIn(); }}
+          className="px-3 py-1 rounded bg-accent-blue text-surface-primary text-xs font-bold hover:brightness-110 transition-all cursor-pointer"
         >
           {action}
         </button>

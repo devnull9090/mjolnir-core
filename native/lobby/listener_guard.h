@@ -18,18 +18,24 @@
 static const unsigned char LG_ADD[] = {0x48, 0x89, 0x54, 0x24, 0x10, 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41,
                                        0x55, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x70, 0x48, 0x8B, 0xD9, 0x4C, 0x8D};
 #define LG_ADD_STOLEN 15
-/* push rbx / sub rsp,20h / mov eax,[rcx+188h] / mov rbx,rdx: 15 bytes. */
+/* push rbx / sub rsp,20h / mov eax,[rcx+188h] / mov rbx,rdx: 15 bytes (CU5: +190h, +1BCh). */
 static const unsigned char LG_REMOVE[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x81, 0x88, 0x01, 0x00, 0x00,
                                           0x48, 0x8B, 0xDA, 0x4C, 0x8B, 0xC9, 0x3B, 0x81, 0xB4, 0x01, 0x00, 0x00};
+static const unsigned char LG_REMOVE_CU5[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x81, 0x90, 0x01, 0x00, 0x00,
+                                              0x48, 0x8B, 0xDA, 0x4C, 0x8B, 0xC9, 0x3B, 0x81, 0xBC, 0x01, 0x00, 0x00};
 #define LG_REMOVE_STOLEN 15
 /* push rbx,rbp,rsi,rdi,r12..r15 / sub rsp,88h: 20 bytes. */
 static const unsigned char LG_WALK[] = {0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
                                         0x57, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00, 0x41, 0x0F, 0xB6, 0xD8};
 #define LG_WALK_STOLEN 20
-/* push rbx,rbp,rsi,rdi,r12..r15 / sub rsp,78h: 17 bytes. */
+/* push rbx,rbp,rsi,rdi,r12..r15 / sub rsp,78h: 17 bytes (CU5: lea rdx, [rcx+198h]). */
 static const unsigned char LG_WALK5[] = {0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
                                          0x57, 0x48, 0x83, 0xEC, 0x78, 0x48, 0x8D, 0x91, 0x90, 0x01, 0x00, 0x00};
+static const unsigned char LG_WALK5_CU5[] = {0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
+                                             0x57, 0x48, 0x83, 0xEC, 0x78, 0x48, 0x8D, 0x91, 0x98, 0x01, 0x00, 0x00};
 #define LG_WALK5_STOLEN 17
+
+static volatile int lg_is_cu5;
 
 typedef void(__fastcall *lg_add_t)(unsigned long long tracker, unsigned long long element);
 typedef unsigned char(__fastcall *lg_remove_t)(unsigned long long tracker, unsigned long long element);
@@ -43,7 +49,7 @@ static SRWLOCK lg_lock = SRWLOCK_INIT;
 static lg_table lg_records;
 static volatile LONG lg_dropped, lg_quiet, lg_logged, lg_adds, lg_removes, lg_passes, lg_passes5, lg_selftest_armed;
 /* The last pass's tracker: the set's own count of listeners, and the guard's. */
-static volatile LONG lg_last_live = -1, lg_last_known = -1, lg_gaps_logged;
+static volatile LONG lg_last_live = -1, lg_last_known = -1, lg_gaps_logged, lg_dead_logged;
 
 static int lg_read(uint64_t element, uint64_t *vtable) {
     __try {
@@ -66,11 +72,20 @@ static void __fastcall lg_hook_add(unsigned long long tracker, unsigned long lon
     USHORT got = RtlCaptureStackBackTrace(1, LG_CALLERS, frames, NULL);
     uint32_t caller[LG_CALLERS] = {0};
     for (int k = 0; k < got && k < LG_CALLERS; k++) caller[k] = (uint32_t)lg_exe_offset((uint64_t)frames[k]);
+    /* Every listener's vtable is in the exe. One added with anything else
+       there was destroyed before the add, so its record can never be told
+       from a live one by a change: it is marked, and the next pass takes it
+       out. */
     uint64_t vtable = 0;
-    if (!lg_read(element, &vtable)) return;
+    int alive = lg_read(element, &vtable) && in_image((const void *)vtable);
     AcquireSRWLockExclusive(&lg_lock);
-    lg_added(&lg_records, tracker, element, vtable, caller);
+    lg_added(&lg_records, tracker, element, alive ? vtable : 0, caller);
+    if (!alive) lg_mark_dead(&lg_records, tracker, element);
     ReleaseSRWLockExclusive(&lg_lock);
+    if (!alive && InterlockedIncrement(&lg_dead_logged) <= 8)
+        fireteam_log("listeners: tracker %llx was given listener %llx already destroyed (it holds %llx, no vtable of "
+                     "the game's), from exe+%x <- exe+%x <- exe+%x; the next pass takes it out",
+                     tracker, element, (unsigned long long)vtable, caller[0], caller[1], caller[2]);
 }
 
 static unsigned char __fastcall lg_hook_remove(unsigned long long tracker, unsigned long long element) {
@@ -111,11 +126,13 @@ static int lg_take_out(uint64_t tracker, uint64_t element) {
     return removed;
 }
 
-/* The set's own count of listeners: its allocated slots (+0x188) less its
-   free ones (+0x1b4), the two fields the game's remove compares. */
+/* The set's own count of listeners: its allocated slots (+0x188; CU5 +0x190) less its
+   free ones (+0x1b4; CU5 +0x1bc), the two fields the game's remove compares. */
 static int lg_live_count(uint64_t tracker) {
+    unsigned alloc_off = lg_is_cu5 ? 0x190u : 0x188u;
+    unsigned free_off = lg_is_cu5 ? 0x1bcu : 0x1b4u;
     __try {
-        return *(volatile int *)(tracker + 0x188) - *(volatile int *)(tracker + 0x1b4);
+        return *(volatile int *)(tracker + alloc_off) - *(volatile int *)(tracker + free_off);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
@@ -134,7 +151,9 @@ static void lg_selftest(unsigned long long tracker) {
     unsigned long long *fake = (unsigned long long *)VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE,
                                                                   PAGE_READWRITE);
     if (!fake) return;
-    fake[0] = (unsigned long long)(fake + 64); /* a vtable address the pass never gets to use */
+    /* Added alive, with a vtable of the game's (the tracker's own) that the
+       pass never gets to use, then destroyed. */
+    fake[0] = *(unsigned long long *)tracker;
     lg_hook_add(tracker, (unsigned long long)fake);
     fake[0] = 0;
     lg_selftest_fake = (unsigned long long)fake;
@@ -250,6 +269,7 @@ static const char *hook_listener_guard(void) {
     /* Remove, then add, then the passes: a pass never meets an add the guard
        missed, except for listeners added before this, which it does not know
        and leaves to the game (the gap line says so). */
+    lg_is_cu5 = memcmp(remove, LG_REMOVE_CU5, sizeof LG_REMOVE_CU5) == 0;
     lg_remove_tramp = (lg_remove_t)inline_hook(remove, LG_REMOVE_STOLEN, (void *)lg_hook_remove);
     if (!lg_remove_tramp) return "remove could not be hooked";
     lg_add_tramp = (lg_add_t)inline_hook(add, LG_ADD_STOLEN, (void *)lg_hook_add);

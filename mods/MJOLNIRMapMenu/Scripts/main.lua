@@ -12,9 +12,10 @@
 --       CampaignData          BlamCampaignDataAsset
 --       StartingScenarioName  Name
 --   and clicking one calls
---       BlamCampaignFlowGameSubsystem:SetAndBeginCampaign(Campaign, Name, Options)
+--       BlamGameFlowSubsystem:SetAndStartGame(2, Campaign, Name, Options)   [CU5]
+--       BlamCampaignFlowGameSubsystem:SetAndBeginCampaign(Campaign, Name, Options) [CU4]
 --
--- The constraint that shapes this mod: SetAndBeginCampaign resolves the
+-- The constraint that shapes this mod: SetAndStartGame/SetAndBeginCampaign resolves the
 -- scenario NAME against Blam scenario tags, not against Unreal world packages.
 -- The build ships exactly 13 scenario tags -- one per campaign mission -- and
 -- none for the `testing_*` names, so a brand-new scenario name cannot be

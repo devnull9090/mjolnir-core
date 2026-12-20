@@ -39,7 +39,10 @@ local Variant = dofile(MOD_DIR .. "\\Scripts\\variant.lua")
 local BuildLine = dofile(MOD_DIR .. "\\Scripts\\buildline.lua")
 local MatchLog = dofile(MOD_DIR .. "\\Scripts\\matchlog.lua")
 local HubNames = dofile(MOD_DIR .. "\\Scripts\\hubnames.lua")
+local PlayerText = dofile(MOD_DIR .. "\\Scripts\\player_text.lua")
 local Rows = dofile(MOD_DIR .. "\\Scripts\\feed.lua")
+local Pve = dofile(MOD_DIR .. "\\Scripts\\pve.lua")
+local Settings = dofile(MOD_DIR .. "\\Scripts\\ModSettings.lua")
 local Anim = dofile(MOD_DIR .. "\\Scripts\\anim.lua")
 local Icons = dofile(MOD_DIR .. "\\Scripts\\hudicons.lua")
 local Relay = dofile(MOD_DIR .. "\\Scripts\\relay.lua")
@@ -99,22 +102,32 @@ local POLL_MS = 100
 --- The end of a match: the final standings stay up this long before the host
 --- takes the fireteam back to the lobby (docs/multiplayer_postgame.md).
 local FINAL_SECONDS = 7
+-- CU5's Game Over line lasts 1.25 seconds. Leave room for the guest's
+-- incident and HUD poll before seamless travel stops playback on both PCs.
+local GAME_OVER_SECONDS = 2
 --- The menu, reached by a seamless server travel: the fireteam clients follow
 --- the host still connected. The game's own return at a game's end sends
 --- each client to its own menu, out of the fireteam.
 local LOBBY_TRAVEL = "servertravel /Game/Levels/UI/Frontend/Frontend"
 local RESULTS_FILE = MOD_DIR .. "\\last_match.txt"
 local SCORE_ROWS = 19    -- 16 players plus Red, Blue and unassigned headings
-local SCORE_TRACK = 320  -- a score bar's full width (build_mjolnir_ui.py SCORE_TRACK)
---- A death is printed on its own ("X died.") only when no kill or suicide
---- line names its victim within this long: the incidents of one death arrive
---- together, in no promised order.
-local DEATH_GRACE = 0.4
---- On a fireteam client the death can come from its own handler while the
---- kill line comes from the host's relay a round trip later: from a host
---- ~200 ms away that passed 0.4 s, and one death drew "X died" and then the
---- kill line (#486).
-local DEATH_GRACE_CLIENT = 1.5
+local ScoreStrip = {
+    track = 218,  -- SCORE_TRACK minus both SCORE_INSETs in build_mjolnir_ui.py
+    compactTrack = 221,  -- earlier compact strip, 1.5 unit rim
+    oldTrack = 320,
+    -- The translucent energy sits over a blue lens. Give it a deeper
+    -- team colour while keeping the lighter label readable over terrain.
+    energy = {
+        Red = { R = 1, G = 0.095, B = 0.12, A = 1 },
+        Blue = { R = 0.052, G = 0.39, B = 1, A = 1 },
+        Left = { R = 0.095, G = 0.74, B = 1, A = 1 },
+        Right = { R = 1, G = 0.60, B = 0.14, A = 1 },
+    },
+    ffa = {
+        Left = { R = 0.36, G = 0.80, B = 1, A = 1 },
+        Right = { R = 1, G = 0.80, B = 0.35, A = 1 },
+    },
+}
 
 --- The local player's absolute index: 0 on the host, the joiner's own slot on
 --- a fireteam client. Refreshed each tick from the local controller's
@@ -153,6 +166,7 @@ local FEED = {
     spree = { R = 1.0, G = 0.56, B = 0.24, A = 1 },
     blood = { R = 0.95, G = 0.26, B = 0.24, A = 1 },
 }
+Pve.init(Icons, FEED, YOU, MOD_DIR)
 
 --------------------------------------------------------------------------------
 -- Helpers
@@ -220,6 +234,8 @@ local Markers = dofile(MOD_DIR .. "\\Scripts\\markers.lua").new({
     Race = dofile(MOD_DIR .. "\\Scripts\\race.lua"),
     Juggernaut = dofile(MOD_DIR .. "\\Scripts\\juggernaut.lua"),
     FlagMark = dofile(MOD_DIR .. "\\Scripts\\flagmark.lua"),
+    OddballGrip = dofile(MOD_DIR .. "\\Scripts\\oddball_grip.lua"),
+    FlagPose = dofile(MOD_DIR .. "\\Scripts\\flag_pose.lua"),
     Warfare = dofile(MOD_DIR .. "\\Scripts\\warfare.lua"),
     Canopy = dofile(MOD_DIR .. "\\Scripts\\warfare_canopy.lua"),
     Grips = dofile(MOD_DIR .. "\\Scripts\\warfare_grips.lua"),
@@ -320,7 +336,7 @@ local function refreshLocalPlayer()
     local ok, index = pcall(function()
         return playerController().PlayerState.BlamPlayerStateComponent.BlamAbsolutePlayerIndex
     end)
-    presencePlayerKnown = ok and type(index) == "number" and index >= 0
+    presencePlayerKnown = ok and type(index) == "number" and index >= 0 and index < Roster.SEATS and index % 1 == 0
     if presencePlayerKnown then LOCAL_PLAYER = index end
 end
 
@@ -395,7 +411,7 @@ local PRELOAD_SETTLE = 5
 local Preload = { done = 0, loaded = 0, menuSince = nil }
 
 local function preloadClasses(code)
-    if Preload.done >= #PRELOAD then return end
+    if Preload.done > #PRELOAD then return end
     if code ~= "FRONTEND" then
         Preload.menuSince = nil
         return
@@ -403,6 +419,10 @@ local function preloadClasses(code)
     Preload.menuSince = Preload.menuSince or now()
     if now() - Preload.menuSince < PRELOAD_SETTLE then return end
     Preload.done = Preload.done + 1
+    if Preload.done > #PRELOAD then
+        Markers.preload()
+        return
+    end
     local name = PRELOAD[Preload.done]
     local started = os.clock()
     if loadClass(UI_ROOT .. name .. "." .. name .. "_C") then Preload.loaded = Preload.loaded + 1 end
@@ -477,13 +497,11 @@ end
 
 --- The player controlling a biped actor, or nil (MJOLNIRLevelLoader's
 --- kill_floor.lua asks the same way).
-local unitComponent
 local function controllerOf(actor)
     local index
     pcall(function()
         if not actor:IsValid() then return end
-        unitComponent = unitComponent or StaticFindObject("/Script/BlamSynchronization.BlamUnitComponent")
-        local unit = actor:GetComponentByClass(unitComponent)
+        local unit = Bipeds.unitOf(actor)
         if not (unit and unit:IsValid() and unit:IsControlledByAnyPlayer()) then return end
         local datum = unit:GetControllingPlayerDatumIndex()
         if type(datum) == "number" and datum ~= -1 then index = math.floor(datum % 65536) end
@@ -574,19 +592,53 @@ local function stats(index)
     return p
 end
 
+--- A join or a spawn can arrive first. The previous player still owns the
+--- tallies until we learn who took this seat, but must not label its new row.
+local function arrive(p, moved)
+    if p.left or moved then
+        p.leftName = p.leftName or p.name
+        p.arriving, p.stateAddress = true, nil
+        p.name, p.display, p.userId, p.reports = nil, nil, nil, nil
+        boardDirty = true
+    end
+    p.left = false
+end
+
 --- Player names, by absolute index, from the game state's player states
 --- (each BlamPlayerState's BlamPlayerStateComponent carries the index).
 local function refreshNames()
+    if Match and Match.leaving then return end
     local pc = playerController()
     if not pc then return end
     pcall(function()
+        -- A joining PlayerState can briefly claim a seat already in use
+        -- (often index 0). Only unique assignments can settle a name. Keep
+        -- the last confirmed owner on a conflict until the next refresh.
         local players = pc:GetWorld().GameState.PlayerArray
+        local states, addresses, positions = {}, {}, {}
         players:ForEach(function(_, element)
             local ps = element:get()
-            local okI, index = pcall(function() return ps.BlamPlayerStateComponent.BlamAbsolutePlayerIndex end)
-            if okI and type(index) == "number" and index >= 0 then
+            local okI, index, address = pcall(function()
+                return ps.BlamPlayerStateComponent.BlamAbsolutePlayerIndex, ps:GetAddress()
+            end)
+            if okI and type(index) == "number" and index >= 0 and index < Roster.SEATS and index % 1 == 0 then
+                if address and address ~= 0 then positions[address] = index end
+                states[index] = states[index] == nil and ps or false
+                addresses[index] = address
+            end
+        end)
+        for index = 0, Roster.SEATS - 1 do
+            local ps, p = states[index], Match.players[index]
+            -- A state may have reported its previous index for a poll.
+            -- A move invalidates that binding even if its seat is now empty.
+            -- Compare the state itself, since names can be shared.
+            local movedTo = p and positions[p.stateAddress]
+            if movedTo and movedTo ~= index and not p.left then arrive(p, true) end
+            -- A new PlayerState may be present before the rejoin incident.
+            -- Until then keep the leaver's identity for the match record.
+            if ps and not (p and p.left) then
                 local okN, name = pcall(function() return ps:GetPlayerName():ToString() end)
-                local p = stats(index)
+                p = p or stats(index)
                 if okN and name and name ~= "" then
                     -- A seat someone left, now taken: by them again, their
                     -- tallies stand; by another player, the seat starts from
@@ -594,12 +646,13 @@ local function refreshNames()
                     if p.arriving and p.leftName and name ~= p.leftName then
                         Log(string.format("seat %d: %s took %s's seat; its tallies start again", index, name, p.leftName))
                         p.kills, p.rawKills, p.deaths, p.suicides, p.captures = 0, 0, 0, 0, 0
-                        p.objectiveScore = nil
+                        p.objectiveScore, p.medals = nil, nil
                         p.display, p.userId, p.reports, p.team = nil, nil, nil, nil
                         boardDirty = true
                     end
                     if p.arriving then p.arriving, p.leftName = nil, nil end
-                    p.name = name
+                    if p.name ~= name then boardDirty = true end
+                    p.name, p.stateAddress = name, addresses[index]
                 end
                 -- The hub account MJOLNIRLobby resolved for that name, shown
                 -- in its place (docs/player_identity.md). p.name stays the
@@ -617,14 +670,14 @@ local function refreshNames()
                 local own = p.biped and controllerOf(p.biped) == index and p.biped or nil
                 setTeam(p, bipedTeam(own) or (okP and bipedTeam(pawn)) or nil)
             end
-        end)
+        end
     end)
 end
 
 --- A fireteam client asks its host for the bots' names (Relay.BOTS_ASK)
 --- when it meets a bot seat it cannot name; a few times at most.
 local function askBotNames()
-    if not Match or Match.host or Match.botsHeard then return end
+    if not Match or Match.host or Match.botsHeard or Match.leaving then return end
     local t = now()
     if t < (Match.nextBotAsk or 0) or (Match.botAsks or 0) >= 5 then return end
     Match.nextBotAsk = t + 3
@@ -643,6 +696,7 @@ end
 
 --- A name as the feed shows it: at most 22 characters.
 local function short(name)
+    name = PlayerText.display(name)
     if type(name) ~= "string" or #name <= 22 then return name end
     local chars = {}
     for ch in name:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
@@ -664,6 +718,7 @@ end
 --- A player's hub avatar, as the scoreboard shows it: nil without a hub
 --- account or before MJOLNIRLobby has cached the picture.
 local function avatarOf(index)
+    if Match.leaving then return nil end
     local p = type(index) == "number" and Match.players[index]
     if not (p and p.userId) then return nil end
     local ok, tex = pcall(HubNames.avatar, p.userId, playerController())
@@ -742,26 +797,50 @@ HANDLERS.suicide = function(inc)
     boardDirty = true
 end
 
---- Medals (Scripts/medals.lua): the DLL settles them once a drain, after
---- the kill lines that earned them (they arrive before those, in the same
---- tick), best first. A feed medal is a line for everyone; the local
---- player's own come up in the middle of the screen, three from one burst.
-local function announceMedals(awards)
-    local callouts = {}
+--- One rocket can straddle the DLL's 50 ms settlement cutoff and reach
+--- the guest in two messages. Reuse the row and callout for a short
+--- burst, upgrading their text without restarting either animation.
+function MedalBook.mergeMultikill(award, rank, t, personal)
+    for _, row in ipairs(Match.feed.entries) do
+        if row.multiPlayer == award.cause and row.personal == personal and t - row.at <= 0.35 and t < row.leaveAt then
+            if rank > row.multiRank then
+                row.multiRank, row.tail, row.medal, row.fresh = rank, award.title, award.name, true
+                if row.callout then
+                    row.callout.title, row.callout.medal = string.upper(award.title), award.name
+                    row.callout.fresh = true
+                end
+            end
+            return true
+        end
+    end
+    return false
+end
+
+--- Draw only. The session token keeps a personal award and a nearby
+--- player multikill from upgrading one another. Credit stays in settle.
+function MedalBook.announce(awards, personal)
+    local callouts, t = {}, now()
     for _, a in ipairs(awards) do
         local colour = FEED[a.colour] or FEED.medal
         if type(a.cause) == "number" and a.cause >= 0 then
-            -- The tally the results carry to the post-game screen.
-            local p = stats(a.cause)
-            p.medals = p.medals or {}
-            p.medals[a.name] = (p.medals[a.name] or 0) + 1
-            if a.show == Medals.FEED then eventLine(a.cause, a.glyph, colour, a.title, colour) end
-            if a.show ~= Medals.HIDDEN and a.cause == LOCAL_PLAYER and #callouts < 3 then
-                callouts[#callouts + 1] = { title = string.upper(a.title), glyph = a.glyph, color = colour }
+            local rank = tonumber(a.name:match("^multikill_x(%d+)$"))
+            if not rank or not MedalBook.mergeMultikill(a, rank, t, personal) then
+                local callout
+                if a.show ~= Medals.HIDDEN and a.cause == LOCAL_PLAYER and #callouts < 3 then
+                    callout = { title = string.upper(a.title), medal = a.name, glyph = a.glyph, color = colour }
+                    callouts[#callouts + 1] = callout
+                end
+                if a.show == Medals.FEED then
+                    local row = lineFor(a.cause, a.glyph, colour, a.title, colour)
+                    row.medal, row.personal = a.name, personal
+                    if personal then row.lead, row.leadColor, row.leadAvatar = "You", YOU, nil end
+                    if rank then row.multiPlayer, row.multiRank, row.callout = a.cause, rank, callout end
+                    Rows.push(Match.feed, row, t)
+                end
             end
         end
     end
-    for _, c in ipairs(callouts) do Anim.callout(Match.anim, c, now()) end
+    for _, c in ipairs(callouts) do Anim.callout(Match.anim, c, t) end
 end
 
 HANDLERS.death = function(inc)
@@ -770,7 +849,7 @@ HANDLERS.death = function(inc)
     stats(victim).deaths = stats(victim).deaths + 1
     -- Dead on the scoreboard until the next spawn (#249).
     stats(victim).dead = true
-    Match.deaths[#Match.deaths + 1] = { victim = victim, at = inc.at, damage = inc.damage }
+    Match.deaths[#Match.deaths + 1] = { victim = victim, cause = inc.cause, at = inc.at, damage = inc.damage }
     if victim == LOCAL_PLAYER then
         Match.dead = true
         Match.respawnTicks = 0
@@ -839,7 +918,7 @@ HANDLERS.player_spawn = function(inc)
     -- The spawn names the player's new biped, which knows its team.
     if type(inc.cause) == "number" and inc.cause >= 0 and inc.biped then
         stats(inc.cause).biped = inc.biped
-        stats(inc.cause).left = false
+        arrive(stats(inc.cause))
         setTeam(stats(inc.cause), bipedTeam(inc.biped))
     end
     refreshNames()
@@ -874,11 +953,7 @@ local JOIN_WAIT = 8
 
 HANDLERS.player_joined = function(inc)
     if type(inc.cause) ~= "number" or inc.cause < 0 then return end
-    local seat = stats(inc.cause)
-    -- Whose seat this is now is settled by name once its player state has
-    -- one (refreshNames).
-    if seat.left then seat.arriving = true end
-    seat.left = false
+    arrive(stats(inc.cause))
     refreshNames()
     Match.joins = Match.joins or {}
     Match.joins[#Match.joins + 1] = { index = inc.cause, at = now() }
@@ -904,15 +979,15 @@ HANDLERS.player_rejoined = HANDLERS.player_joined
 --- The end of the match. MJOLNIR's variants give a match one round of 31,
 --- so the first `round_over` is the end (the game would reset the round in
 --- place). `game_over` comes from a variant of one round, whose end the game
---- would follow with its own return to the menu: the host travels at once to
---- beat it. Either way every machine freezes its tallies, shows the final
+--- would follow with its own return to the menu. The host travels promptly
+--- after the last relay. Every machine freezes its tallies, shows the final
 --- standings and writes them for the post-game screen; the host then takes
 --- the fireteam back to the lobby with a seamless travel.
 local function finishMatch(how)
     if Match.over then return end
     -- The incident can beat the next 500 ms native publication. Give the
     -- final authoritative score a short presentation-only grace period.
-    if Match.mode.family == "warfare" and not Match.warfareEnd then
+    if Match.mode.family == "warfare" and not Match.warfareEnd and not Match.leaving then
         Match.warfareEnd = { how = how, at = now() + 1.5 }
         return
     end
@@ -939,19 +1014,26 @@ local function finishMatch(how)
     logSafely("finish", MatchLog.finish, Match, Scoreboard, LOCAL_PLAYER, how == "game over" and "game_over" or "round_over", now())
     local f = io.open(RESULTS_FILE, "w")
     if f then
-        f:write(Scoreboard.results(Match, LOCAL_PLAYER, os.time(), Match.logId))
-        f:close()
+        local results = Scoreboard.results(Match, LOCAL_PLAYER, os.time(), Match.logId)
+        local written = f:write(results)
+        local closed = f:close()
+        -- Only a completed match in this process can claim CU5's automatic
+        -- report. A recent last_match.txt on disk alone is ambiguous.
+        if written and closed and Match.variant ~= "forge" and Match.variant ~= "theater" then
+            local mod = rawget(_G, "ModRef")
+            if mod then pcall(mod.SetSharedVariable, mod, "MJOLNIR.postgame", results:match("^[^\r\n]+")) end
+        end
     end
-    local host = false
-    pcall(function() host = playerController():GetWorld().AuthorityGameMode:IsValid() end)
+    if Match.leaving then return end
     -- hold_match.txt beside this mod keeps a finished match where it is, so
     -- its game state can be read (tools/remote/blam-arena.py).
     local hold = io.open(MOD_DIR .. "\\hold_match.txt", "r")
     if hold then
         hold:close()
         Log("hold_match.txt: staying in the finished match")
-    elseif host then
-        Match.travelAt = now() + (how == "game over" and 0 or FINAL_SECONDS)
+    elseif Match.host then
+        local delay = how == "game over" and GAME_OVER_SECONDS or FINAL_SECONDS
+        Match.travelAt = math.max(now() + delay, Match.announcerUntil or 0)
     end
     boardDirty = true
 end
@@ -1020,7 +1102,6 @@ HANDLERS.player_quit = function(inc)
         announceLeaves()
     end
     stats(inc.cause).left = true
-    stats(inc.cause).leftName = stats(inc.cause).name
     stats(inc.cause).biped = nil
     boardDirty = true
 end
@@ -1029,7 +1110,6 @@ HANDLERS.player_booted_player = function(inc)
     if type(inc.effect) ~= "number" or inc.effect < 0 then return end
     eventLine(inc.effect, "Kicked", FEED.kicked, "was kicked")
     stats(inc.effect).left = true
-    stats(inc.effect).leftName = stats(inc.effect).name
     stats(inc.effect).biped = nil
     boardDirty = true
 end
@@ -1051,7 +1131,10 @@ local function hookIncidents()
     nextIncidentTry = now() + 1
     incidentHooked = pcall(function()
         RegisterHook(INCIDENT_EVENT, function(_, incident)
-            if #Queue >= 64 then return end
+            if #Queue >= 64 then
+                if Match and Match.pve then Match.pve.dropped = Match.pve.dropped + 1 end
+                return
+            end
             pcall(function()
                 local i = incident:get()
                 local entry = {
@@ -1066,6 +1149,9 @@ local function hookIncidents()
                 pcall(function() entry.biped = i.CauseObjectActor end)
                 pcall(function() entry.victimBiped = i.EffectObjectActor end)
                 pcall(function() entry.damage = i.DamageReportingInfo.Type.TagName:ToString() end)
+                if Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown) then
+                    pcall(Pve.capture, Match.pve, entry, LOCAL_PLAYER, Bipeds)
+                end
                 if MatchLog.recording() then
                     pcall(function() entry.causePos = actorPosition(i.CauseObjectActor) end)
                     pcall(function() entry.effectPos = actorPosition(i.EffectObjectActor) end)
@@ -1115,14 +1201,60 @@ local function syncTeams()
     if message then pcall(Relay.syncTeams, message) end
 end
 
+--- Put the winning medals on the wire before the end marker. The
+--- marker freezes both local and guest tallies in finishMatch.
+function MedalBook.settle(outgoing, final)
+    if Match.over then return end
+    local t = now()
+    local awards = MedalBook.take(t, final)
+    for _, a in ipairs(awards) do
+        -- Only presentation collapses. Keep all tiers in the report
+        -- and in the relay, even when Overkill settles first.
+        if Match.host and not Relay.raw(a.name) then
+            outgoing[#outgoing + 1] = { name = a.name, cause = a.cause, effect = a.effect, value = 0 }
+        end
+        if type(a.cause) == "number" and a.cause >= 0 then
+            local p = stats(a.cause)
+            p.medals = p.medals or {}
+            p.medals[a.name] = (p.medals[a.name] or 0) + 1
+            -- CU5 speaks the earned tiers in order. On the guest a
+            -- Killing Frenzy queued behind Overkill started 6.6 s after
+            -- the shot. Give that burst time to finish before travel.
+            local rank = tonumber(a.name:match("^multikill_x(%d+)$"))
+            if rank and rank >= 4 and Match.host and not Bots.isBot(a.cause) then
+                Match.announcerUntil = t + 10
+            end
+        end
+    end
+    if #awards > 0 then MedalBook.announce(awards) end
+end
+
 local function drain()
     local queued = Queue
     Queue = {}
     local outgoing = {}
     local held = {}
-    for _, inc in ipairs(queued) do
+    local personal = #queued > 0 and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown)
+        and { token = Match.pve.token, kills = {}, candidates = {} }
+    local grace = Match and Match.host and Rows.DEATH_GRACE or Rows.DEATH_GRACE_CLIENT
+    -- CU5 can raise Kill before multikill_xN and a spree for the same
+    -- victim. Resolve the batch while its bipeds still have seats, before
+    -- botIncident retires the first one. Unseated AI stay at -1 (#491).
+    if #queued > 0 and Bots.active() then
+        for _, inc in ipairs(queued) do
+            if inc.cause == -1 then inc.cause = Bots.seatOf(inc.biped) or -1 end
+            if inc.effect == -1 then inc.effect = Bots.seatOf(inc.victimBiped) or -1 end
+            -- Team Slayer raises kill_betrayal instead of Kill for a
+            -- player killing a friendly bot. The board counts a betrayal.
+            if inc.name == "kill_betrayal" and Bots.isBot(inc.effect) then inc.name = "kill" end
+        end
+    end
+    for i, inc in ipairs(queued) do
+        -- Keep local observation data out of the relay, match log and medals.
+        local observed = inc.pve
+        inc.pve = nil
         -- A client's first bot line waits (3 s at most) for the bots' names.
-        local unnamed = Match and not Match.host and not Match.botsHeard and inc.relayed
+        local unnamed = Match and not Match.host and not Match.leaving and not Match.botsHeard and inc.relayed
             and (Bots.isBot(inc.cause) or Bots.isBot(inc.effect)) and now() - (inc.at or 0) < 3
         if unnamed then
             askBotNames()
@@ -1140,15 +1272,6 @@ local function drain()
             and (inc.name == "kill" or inc.name == "death") and (inc.cause == -1 or inc.effect == -1) then
             skip = true
         end
-        if not skip and Bots.active() then
-            -- An AI's incidents name it by player index -1 and its biped.
-            if inc.cause == -1 then inc.cause = Bots.seatOf(inc.biped) or -1 end
-            if inc.effect == -1 then inc.effect = Bots.seatOf(inc.victimBiped) or -1 end
-            -- A player who kills a bot of their own side raises `kill_betrayal`
-            -- and no `Kill` (Team Slayer on Blood Gulch, 2026-10-30): it is
-            -- the kill the board counts, as a betrayal.
-            if inc.name == "kill_betrayal" and Bots.isBot(inc.effect) then inc.name = "kill" end
-        end
         if not skip and Relay.carried(inc.name) then
             skip = Relay.seen(Match.recent, inc)
             -- Which sources bring copies of what, once a match each: a
@@ -1162,6 +1285,9 @@ local function drain()
                     Log("relay: " .. inc.name .. " came again from " .. from .. " (one incident, taken once)")
                 end
             end
+            if not skip and (inc.name == "round_over" or inc.name == "game_over") then
+                MedalBook.settle(outgoing, true)
+            end
             -- A medal crosses once settled (below); a capture as it comes.
             if not skip and not inc.relayed and Match.host and not Match.over
                 and (Relay.raw(inc.name) or not MedalBook.known(inc.name)) then
@@ -1174,10 +1300,17 @@ local function drain()
         if not Match.over and not inc.relayed and inc.name == "player_spawn"
             and type(inc.cause) == "number" and inc.cause >= 0 and inc.biped then
             stats(inc.cause).biped = inc.biped
-            stats(inc.cause).left = false
+            arrive(stats(inc.cause))
             setTeam(stats(inc.cause), bipedTeam(inc.biped))
         end
-        if not skip and not Match.over then MedalBook.add(inc) end
+        if not skip and not Match.over then
+            local taken = MedalBook.add(inc)
+            if personal and not taken and observed and observed.medal and observed.token == personal.token
+                and not inc.relayed and inc.cause == LOCAL_PLAYER and inc.effect == -1 then
+                observed.info = MedalBook.personalInfo(inc.name)
+                if observed.info then personal.candidates[i] = observed end
+            end
+        end
         -- After the end the tallies are final: the round the game resets in
         -- place behind the standings must not score.
         if not skip and not Match.over and not inc.relayed then logSafely("incident", MatchLog.incident, inc) end
@@ -1196,18 +1329,25 @@ local function drain()
             local ok, err = pcall(botIncident, inc)
             if not ok then Log("bots: " .. tostring(err)) end
         end
+        if observed and not observed.medal and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown) then
+            local ok, row, counted = pcall(Pve.observe, Match, observed, inc, LOCAL_PLAYER, grace, queued, i)
+            if ok and counted and personal then personal.kills[i] = observed end
+            if ok and row then feedPush(row) elseif not ok then Log("AI feed: " .. tostring(row)) end
+        end
         ::continue::
     end
     for _, inc in ipairs(held) do Queue[#Queue + 1] = inc end
     if not Match then return end
-    local awards = MedalBook.take(now())
-    if Match.over then awards = {} end
-    if Match.host then
-        for _, a in ipairs(awards) do
-            if not Relay.raw(a.name) then
-                outgoing[#outgoing + 1] = { name = a.name, cause = a.cause, effect = a.effect, value = 0 }
-            end
-        end
+    local won = botScoreReached()
+    MedalBook.settle(outgoing, won)
+    if personal and next(personal.candidates) and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown)
+        and personal.token == Match.pve.token then
+        local ok, awards = pcall(Pve.awards, queued, personal)
+        if ok then MedalBook.announce(awards, personal.token) else Log("AI medals: " .. tostring(awards)) end
+    end
+    if won then
+        finishMatch("round over")
+        outgoing[#outgoing + 1] = { name = "round_over", cause = -1, effect = -1 }
     end
     if #outgoing > 0 then
         -- A joiner has the bots' names before the first line that needs them.
@@ -1220,12 +1360,9 @@ local function drain()
             Log("relay: the feed to " .. tostring(sent) .. " player(s)")
         end
     end
-    if #awards > 0 then announceMedals(awards) end
-    if botScoreReached() then finishMatch("round over") end
     -- Deaths no kill or suicide line explained: a fall, the guardians.
     local t = now()
     local keep = {}
-    local grace = Match.host and DEATH_GRACE or DEATH_GRACE_CLIENT
     for _, d in ipairs(Match.deaths) do
         local p = stats(d.victim)
         local explained = p.lastLine and p.lastLine >= d.at - grace
@@ -1240,7 +1377,12 @@ local function drain()
                 elseif kind == "Teleporter" then
                     glyph, words = "Telefrag", "was telefragged"
                 end
-                eventLine(d.victim, glyph, FEED.words, words)
+                if d.pve and d.victim == LOCAL_PLAYER and Pve.enabled(Match, LOCAL_PLAYER, presencePlayerKnown)
+                    and d.pve.token == Match.pve.token then
+                    feedPush(Pve.death(Match.pve, d.pve))
+                else
+                    eventLine(d.victim, glyph, FEED.words, words)
+                end
             else
                 keep[#keep + 1] = d
             end
@@ -1375,14 +1517,12 @@ local function animate(t)
             setVisible(Feed.CalloutSub, (c.sub or "") ~= "")
             pcall(function()
                 Feed.CalloutTitle:SetColorAndOpacity({ SpecifiedColor = c.color or WHITE, ColorUseRule = 0 })
-                local tex = Icons.glyph(c.glyph)
-                if tex then
-                    Feed.CalloutIcon:SetBrushFromTexture(tex, false)
-                    Feed.CalloutIcon:SetColorAndOpacity(c.color or WHITE)
-                end
-                Feed.CalloutIconBox:SetVisibility(tex and VISIBLE or COLLAPSED)
+                local shown = Rows.badge(Feed.CalloutIcon, Icons, c, t)
+                Feed.CalloutIconBox:SetVisibility(shown and VISIBLE or COLLAPSED)
             end)
             setVisible(Feed.Callout, true)
+        elseif c.badgeWait then
+            Rows.finishBadge(Feed.CalloutIconBox, Feed.CalloutIcon, Icons, c, t)
         end
         pcall(function()
             Feed.Callout:SetRenderScale({ X = scale, Y = scale })
@@ -1407,8 +1547,17 @@ local function animate(t)
     for _, side in ipairs({ "Left", "Right" }) do
         local s = Anim.scale(a, side, t)
         pcall(function()
-            Feed["Score" .. side .. "Fill"]:SetWidthOverride(SCORE_TRACK * Anim.barAt(a, side, t))
-            Feed["Score" .. side .. "Value"]:SetRenderScale({ X = s, Y = s })
+            local prefix = "Score" .. side
+            local width = Match.scoreTrack * Anim.barAt(a, side, t)
+            Feed[prefix .. "Fill"]:SetWidthOverride(width)
+            if Match.visorMeter then
+                -- Keep the moving glint inside the angled caps. Let the
+                -- light take most of the pulse so the digits stay steady.
+                local fade = math.min(1, width / 8, (Match.scoreTrack - width) / 8)
+                Feed[prefix .. "Tip"]:SetRenderOpacity(fade * (0.64 + (s - 1)))
+                s = 1 + (s - 1) * 0.32
+            end
+            Feed[prefix .. "Value"]:SetRenderScale({ X = s, Y = s })
         end)
     end
     local s = Anim.scale(a, "Respawn", t)
@@ -1428,7 +1577,108 @@ local function boardHeld(pc)
     return held
 end
 
-local function drawScoreStrip()
+--- The compact strip and its portrait ship together. Older UI containers
+--- can move their original bars above the build line without a new cook.
+function ScoreStrip.setup()
+    local ok, compact = pcall(function() return Feed.ScoreLeaderAvatarBox:IsValid() end)
+    Match.compactScore = ok and compact
+    local hasTip, tip = pcall(function() return Feed.ScoreLeftTip:IsValid() end)
+    Match.visorMeter = Match.compactScore and hasTip and tip
+    Match.scoreTrack = Match.visorMeter and ScoreStrip.track
+        or Match.compactScore and ScoreStrip.compactTrack or ScoreStrip.oldTrack
+    Match.markedGoal, Match.scoreInk = nil, nil
+    Match.leaderId, Match.leaderRetry = false, nil
+    pcall(function()
+        local slot = Feed.MatchScore.Slot
+        if not Match.compactScore then
+            slot:SetAnchors({ Minimum = { X = 0.5, Y = 1 }, Maximum = { X = 0.5, Y = 1 } })
+            slot:SetAlignment({ X = 0.5, Y = 1 })
+        end
+        -- Center the taller digits and rails between the visor seam and
+        -- build line. Keep the earlier layouts at their original inset.
+        slot:SetPosition({ X = 0, Y = Match.visorMeter and -44 or -64 })
+    end)
+    setVisible(Feed.MatchScore, false)
+    Match.scoreVisible = false
+end
+
+--- Use the same ink as the live ammo counter, including a player's
+--- MJOLNIRHudColor preset. Copy only RGB, never change the shared style.
+--- The cooked cyan remains the fallback on builds without this class.
+function ScoreStrip.tint()
+    local style = Icons.load("/Game/UI/Hud/Shared/BP_Cradle_MainNumber_TextStyle.Default__BP_Cradle_MainNumber_TextStyle_C")
+    if not style then return end
+    local c = style.Color
+    if not c or type(c.R) ~= "number" then return end
+    local last = Match.scoreInk
+    if last and last.R == c.R and last.G == c.G and last.B == c.B then return end
+    local ink = { R = c.R, G = c.G, B = c.B, A = 1 }
+    for _, name in ipairs({ "ScoreLeftValue", "ScoreRightValue", "ScoreTarget", "ScoreTargetLabel", "MatchClock" }) do
+        local tint = name == "ScoreTargetLabel" and { R = ink.R, G = ink.G, B = ink.B, A = 0.84 } or ink
+        Feed[name]:SetColorAndOpacity({ SpecifiedColor = tint, ColorUseRule = 0 })
+    end
+    Match.scoreInk = ink
+end
+
+--- Each division is a whole number of points. Three flags get one
+--- section each, fifty kills get five sections of ten. Skip fractional
+--- divisions for limits like seven. Reposition only when the goal changes.
+function ScoreStrip.divisions(goal)
+    if not Match.visorMeter or Match.markedGoal == goal then return end
+    Match.markedGoal = goal
+    local count = 5
+    while count > 1 and goal % count ~= 0 do count = count - 1 end
+    for _, side in ipairs({ "Left", "Right" }) do
+        for i = 1, 4 do
+            local tick = Feed["Score" .. side .. "Tick" .. i]
+            setVisible(tick, i < count)
+            if i < count then
+                tick:SetRenderTranslation({ X = (i / count - 0.5) * Match.scoreTrack, Y = 0 })
+            end
+        end
+    end
+end
+
+--- Player spawns can precede the end of CU5's non-blocking loading screen.
+--- Check the widget as well as the counter during its minimum display time.
+function ScoreStrip.loading()
+    local lib = StaticFindObject("/Script/Engine.Default__SubsystemBlueprintLibrary")
+    local cls = StaticFindObject("/Script/Meteorite.MeteoriteLoadingScreenSubsystem")
+    local sub = lib:GetGameInstanceSubsystem(Feed, cls)
+    if sub:GetNonBlockingLoadScreenRefCount() > 0 then return true end
+    local w = sub.NonBlockingLoadScreenUWidget:Get()
+    return w:IsValid() and w:IsInViewport() and w:IsVisible()
+end
+
+function ScoreStrip.visibility()
+    if Match.variant == "forge" or not (Feed and Feed:IsValid()) then return end
+    if not Match.scoreReady then
+        local ok, loading = pcall(ScoreStrip.loading)
+        if ok and loading then return end
+        Match.scoreReady = true
+    end
+    local show = not boardShown
+    if show ~= Match.scoreVisible then
+        Match.scoreVisible = show
+        setVisible(Feed.MatchScore, show)
+    end
+end
+
+--- Lobby can cache a picture after a lead change. The regular roster
+--- refresh retries it once a second, even if the score never changes.
+function ScoreStrip.avatar(index, t)
+    if not Match.compactScore then return end
+    local p = Match.players[index]
+    local id = p and not p.arriving and not p.bot and p.userId or nil
+    if id == Match.leaderId and (not Match.leaderRetry or t < Match.leaderRetry) then return end
+    local tex = id and avatarOf(index)
+    local shown = tex and pcall(function() Feed.ScoreLeaderAvatar:SetBrushFromTexture(tex, false) end)
+    setVisible(Feed.ScoreLeaderAvatarBox, shown)
+    Match.leaderId = id
+    Match.leaderRetry = id and not shown and t + 1 or nil
+end
+
+function ScoreStrip.draw()
     if not (Feed and Feed:IsValid()) then return end
     -- A FORGE game (MJOLNIRForge) keeps no score: no strip.
     if Match.variant == "forge" then
@@ -1437,12 +1687,22 @@ local function drawScoreStrip()
     end
     local summary = Scoreboard.summary(Match, LOCAL_PLAYER)
     setText(Feed.ScoreLeftLabel, summary.leftLabel)
-    setText(Feed.ScoreRightLabel, summary.rightLabel)
-    setText(Feed.ScoreTarget, tostring(Match.mode.toWin))
     -- Each bar fills toward the score to win; a new score eases in and its
     -- number pops (animate). The feed demo holds its own for a while.
-    local t, toWin = now(), math.max(1, Match.mode.toWin or 1)
-    if not (Match.demoUntil and t < Match.demoUntil) then
+    local t = now()
+    local demo = Match.demoUntil and t < Match.demoUntil
+    local goal = demo and Match.demoGoal or Match.mode.toWin
+    local toWin = math.max(1, goal or 1)
+    setText(Feed.ScoreTarget, tostring(goal))
+    if Match.visorMeter then pcall(ScoreStrip.tint) end
+    ScoreStrip.divisions(toWin)
+    local leader = not demo and summary.leaderIndex or nil
+    local p = Match.players[leader]
+    -- A bot has no portrait. Its short roster name still identifies it.
+    local bot = Match.compactScore and p and p.bot and p.name
+    setText(Feed.ScoreRightLabel, bot and string.upper(bot) or summary.rightLabel)
+    ScoreStrip.avatar(leader, t)
+    if not demo then
         setText(Feed.ScoreLeftValue, tostring(summary.left))
         setText(Feed.ScoreRightValue, tostring(summary.right))
         Anim.bar(Match.anim, "Left", (tonumber(summary.left) or 0) / toWin, t)
@@ -1453,17 +1713,17 @@ local function drawScoreStrip()
     end
     for _, side in ipairs({ "Left", "Right" }) do
         local team = summary[string.lower(side) .. "Team"]
-        local color = TEAM_COLORS[team] or (side == "Left" and YOU or TEAM_COLORS.Unassigned)
+        local color = TEAM_COLORS[team] or ScoreStrip.ffa[side]
+        local energy = Match.visorMeter and ScoreStrip.energy[team or side] or color
         pcall(function()
-            Feed["Score" .. side .. "Accent"]:SetBrushColor(color)
+            Feed["Score" .. side .. "Accent"]:SetBrushColor(energy)
             Feed["Score" .. side .. "Label"]:SetColorAndOpacity({ SpecifiedColor = color, ColorUseRule = 0 })
         end)
     end
 end
 
---- The clock under TO WIN, `M:SS`, redrawn only when it changes; hidden
---- with no time limit (and in a runtime pack from before it, which has no
---- MatchClock).
+--- The clock above the target, `M:SS`, redrawn only when it changes.
+--- Hidden without a time limit or in a UI container without MatchClock.
 local function drawClock()
     if not (Feed and Feed:IsValid()) then return end
     local text = ""
@@ -1472,9 +1732,16 @@ local function drawClock()
         text = string.format("%d:%02d", math.floor(left / 60), left % 60)
     end
     if text == Match.clockText then return end
+    -- The lower visor seam sits just above the digits. With a clock,
+    -- line the time up with the scores and the target with the rails.
+    local shown = text ~= ""
+    if Match.visorMeter and shown ~= (Match.clockText ~= nil and Match.clockText ~= "") then
+        Feed.MatchClock:SetRenderTranslation({ X = 0, Y = shown and 13 or 0 })
+        Feed.ScoreTargetLine:SetRenderTranslation({ X = 0, Y = shown and 18 or 0 })
+    end
     Match.clockText = text
     setText(Feed.MatchClock, text)
-    setVisible(Feed.MatchClock, text ~= "")
+    setVisible(Feed.MatchClock, shown)
 end
 
 local function drawBoard()
@@ -1483,7 +1750,7 @@ local function drawBoard()
     if Match.over then
         -- The final standings: who won, over the game type and map.
         setText(Board.BoardLabel, "MULTIPLAYER  /  FINAL STANDINGS")
-        setText(Board.Title, Match.over.winner)
+        setText(Board.Title, string.upper(PlayerText.display(Match.over.winner)))
         setText(Board.Subtitle, mode.title .. "   /   " .. string.upper(Match.title or Match.code))
         setText(Board.BoardHint, "RETURNING TO THE LOBBY")
     else
@@ -1512,7 +1779,7 @@ local function drawBoard()
             local name = p and (p.display or p.name or ("Player " .. tostring(p.index + 1))) or
                 ((team == "Unassigned" and "AWAITING ASSIGNMENT" or string.upper(team) .. " TEAM") ..
                     "  /  " .. tostring(entry.count) .. (entry.count == 1 and " PLAYER" or " PLAYERS"))
-            setText(Board["Name" .. i], name)
+            setText(Board["Name" .. i], PlayerText.display(name))
             -- The hub avatar; a board from an older UI container has none.
             local okA, image = pcall(function() return Board["Avatar" .. i] end)
             if okA and image and image:IsValid() then
@@ -1599,24 +1866,39 @@ local function heardLeaveWord(pc, text)
 end
 
 --- What a client's game says as it leaves a match on purpose: the pause
---- menu's SAVE AND EXIT ends in EndCampaign, and MJOLNIRLobby leaves with
---- LeaveGame (a kick, a modded host). The notice goes before the leave.
+--- menu's SAVE AND EXIT ends in EndGame (CU5) / EndCampaign (CU4), and
+--- MJOLNIRLobby leaves with LeaveGame (a kick, a modded host). The notice goes
+--- before the leave.
 local leaveHooked = false
 local function hookLeaving()
     if leaveHooked then return end
     leaveHooked = true
-    for _, fn in ipairs({ "EndCampaign", "LeaveGame" }) do
-        local ok = pcall(RegisterHook, "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:" .. fn, function()
-            if not Match or Match.host or Match.over then return end
-            local pc = playerController()
-            local kick = Match.kickedFor and now() - (Match.kickedAt or 0) <= Leave.NOTICE_SECONDS and Match.kickedFor
-            local notice = Leave.noticeText(kick)
-            if pc and pcall(function() pc:ServerExecRPC(notice) end) then
-                Log("leave: told the host this player is leaving (" .. fn .. ", " .. notice .. ")")
+    local function hookGroup(paths, label)
+        local any = false
+        for _, path in ipairs(paths) do
+            local fn = path:match(":([^:]+)$") or label
+            if pcall(RegisterHook, path, function()
+                if not Match or Match.host or Match.over then return end
+                local pc = playerController()
+                local kick = Match.kickedFor and now() - (Match.kickedAt or 0) <= Leave.NOTICE_SECONDS and Match.kickedFor
+                local notice = Leave.noticeText(kick)
+                if pc and pcall(function() pc:ServerExecRPC(notice) end) then
+                    Log("leave: told the host this player is leaving (" .. fn .. ", " .. notice .. ")")
+                end
+            end) then
+                any = true
             end
-        end)
-        if not ok then Log("leave: " .. fn .. " not hooked, so that leave reads as a lost connection on the host") end
+        end
+        if not any then Log("leave: " .. label .. " not hooked, so that leave reads as a lost connection on the host") end
     end
+    hookGroup({
+        "/Script/BlamEngine.BlamGameFlowSubsystem:EndGame",
+        "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:EndCampaign",
+    }, "EndGame")
+    hookGroup({
+        "/Script/BlamEngine.BlamGameFlowSubsystem:LeaveGame",
+        "/Script/BlamEngine.BlamCampaignFlowGameSubsystem:LeaveGame",
+    }, "LeaveGame")
 end
 
 local function hookMatchLog()
@@ -1773,21 +2055,16 @@ local Tags = {}
 
 local function trackTag(tag)
     local ok, address = pcall(function() return tag:GetAddress() end)
-    if ok and address then Tags[address] = tag end
-end
-
-local function teamOfName(name)
-    for _, p in pairs(Match.players) do
-        if p.name == name or (p.display and p.display == name) then return p.team end
+    if ok and address then
+        local entry = { widget = tag }
+        Tags[address] = entry
+        return entry
     end
-    return nil
 end
 
---- A shown tag names the hub account in place of the in-game name.
-local function hubTag(tag, name)
-    local hub = HubNames.of(name)
-    if hub and hub.name ~= name then
-        pcall(function() tag.PlayerNameValue:SetText(FText(hub.name)) end)
+local function tagPlayer(name)
+    for _, p in pairs(Match.players) do
+        if p.name == name then return p end
     end
 end
 
@@ -1802,14 +2079,24 @@ local function hudShown(pc)
     return not ok or shown ~= false
 end
 
-local function applyTag(tag)
+local function applyTag(entry)
     if not Match then return end
+    local tag = entry.widget
     local show = false
     if Match.mode.teams and not HudHidden then
-        local okN, name = pcall(function() return tag.PlayerNameValue:GetText():ToString() end)
+        local okN, current = pcall(function() return tag.PlayerNameValue:GetText():ToString() end)
+        -- Remember whose tag we rewrote. Two different players can have
+        -- the same plain lettering, even on opposite teams.
+        if okN and current ~= entry.label then entry.name, entry.label = current, nil end
+        local player = okN and entry.name and tagPlayer(entry.name)
         local mine = Match.players[LOCAL_PLAYER] and Match.players[LOCAL_PLAYER].team
-        show = okN and mine ~= nil and teamOfName(name) == mine
-        if show then hubTag(tag, name) end
+        show = player and mine ~= nil and player.team == mine
+        if show then
+            local label = PlayerText.display(player.display or player.name)
+            if current ~= label and pcall(function() tag.PlayerNameValue:SetText(FText(label)) end) then
+                entry.label = label
+            end
+        end
     end
     pcall(function() tag:SetVisibility(show and NAVPOINT_SHOWN or COLLAPSED) end)
 end
@@ -1826,9 +2113,9 @@ local function armTagWatch()
     nextTagWatchTry = now() + 1
     tagWatch = pcall(function()
         NotifyOnNewObject(NAVPOINT_CLASS, function(tag)
-            trackTag(tag)
+            local entry = trackTag(tag)
             ExecuteInGameThreadWithDelay(50, function()
-                if tag:IsValid() then applyTag(tag) end
+                if entry and tag:IsValid() then applyTag(entry) end
             end)
         end)
     end)
@@ -1837,11 +2124,11 @@ local function armTagWatch()
     end
 end
 
-local function sweepTags()
-    if now() < nextTagSweep then return end
+local function sweepTags(force)
+    if not force and now() < nextTagSweep then return end
     nextTagSweep = now() + 1
-    for address, tag in pairs(Tags) do
-        if tag:IsValid() then applyTag(tag) else Tags[address] = nil end
+    for address, entry in pairs(Tags) do
+        if entry.widget:IsValid() then applyTag(entry) else Tags[address] = nil end
     end
 end
 
@@ -1863,6 +2150,8 @@ local function modeFor(variant)
 end
 
 local function startMatch(running, world)
+    local mod = rawget(_G, "ModRef")
+    if mod then pcall(mod.SetSharedVariable, mod, "MJOLNIR.postgame", "") end
     -- Nothing the DLL held from the last match (it outlives a Lua reload).
     MedalBook.reset()
     Match = {
@@ -1872,6 +2161,7 @@ local function startMatch(running, world)
         mode = modeFor(running.variant),
         players = {},
         feed = Rows.new(),
+        pve = Pve.new(Settings.load("MJOLNIRHud", { pve_feed = "off" }).pve_feed),
         anim = Anim.new(),
         recent = {},
         deaths = {},
@@ -1911,10 +2201,11 @@ local FONT_ROLES = {
     { "FeedNote", "NormativePro", "Medium", 0, true },
     { "CalloutTitle", "Oxanium", "ExtraBold", 60 }, { "CalloutSub", "NormativePro", "Medium", 0 },
     { "RespawnLabel", "Oxanium", "Bold", 220 }, { "Respawn", "Oxanium", "Bold", 0 },
-    { "ScoreLeftLabel", "Oxanium", "Bold", 90 }, { "ScoreRightLabel", "Oxanium", "Bold", 90 },
-    { "ScoreLeftValue", "Oxanium", "ExtraBold", 0 }, { "ScoreRightValue", "Oxanium", "ExtraBold", 0 },
-    { "MatchClock", "Oxanium", "SemiBold", 40 }, { "ScoreTargetLabel", "Oxanium", "Bold", 160 },
-    { "ScoreTarget", "Oxanium", "Bold", 40 },
+    -- Match CU5's ammo and grenade readouts, including their tracking.
+    { "ScoreLeftLabel", "Oxanium", "Medium", 67 }, { "ScoreRightLabel", "Oxanium", "Medium", 67 },
+    { "ScoreLeftValue", "Oxanium", "Medium", 67 }, { "ScoreRightValue", "Oxanium", "Medium", 67 },
+    { "MatchClock", "Oxanium", "Medium", 67 }, { "ScoreTargetLabel", "Oxanium", "Medium", 80 },
+    { "ScoreTarget", "Oxanium", "Medium", 67 },
 }
 
 local function applyFonts(w)
@@ -1934,8 +2225,13 @@ local function applyFonts(w)
                 pcall(function()
                     local size = block.Font.Size
                     if type(size) ~= "number" then return end
+                    -- SetFont replaces the cooked outline along with the face.
+                    local outline = { OutlineSize = 0 }
+                    if name:match("^Score") or name == "MatchClock" then
+                        outline = { OutlineSize = 1, OutlineColor = { R = 0.003, G = 0.012, B = 0.026, A = 0.80 } }
+                    end
                     block:SetFont({ FontObject = font, TypefaceFontName = FName(face), Size = size,
-                        LetterSpacing = spacing, SkewAmount = 0, OutlineSettings = { OutlineSize = 0 } })
+                        LetterSpacing = spacing, SkewAmount = 0, OutlineSettings = outline })
                 end)
             end
         end
@@ -1960,6 +2256,15 @@ local BOARD_FONT_ROLES = {
 }
 
 local function applyBoardFonts(w)
+    -- Existing UI packs need local clipping for Slate to ellipsize
+    -- against the name column instead of the entire board.
+    pcall(function()
+        w.Title:SetClipping(1)
+        w.Title:SetTextOverflowPolicy(3) -- MiddleEllipsis keeps " WINS".
+    end)
+    for i = 0, SCORE_ROWS - 1 do
+        pcall(function() w["Name" .. i]:SetClipping(1) end)
+    end
     local fonts = {}
     for _, role in ipairs(BOARD_FONT_ROLES) do
         local name, family, face, spacing, count = role[1], role[2], role[3], role[4], role[5]
@@ -2011,7 +2316,8 @@ local function ensureWidgets()
             -- A new widget starts bare: the rows come back from the model.
             if Match then
                 Match.feed = Rows.new()
-                Match.respawnShown, Match.respawnLabel = nil, nil
+                Match.respawnShown, Match.respawnLabel, Match.clockText = nil, nil, nil
+                ScoreStrip.setup()
                 boardDirty = true
             end
         end
@@ -2086,6 +2392,21 @@ local function ensureFrameHook()
 end
 
 local function endMatch()
+    -- Travel can beat a guest's next poll. Only an explicit end belongs
+    -- in the report. Replay the final scores with the saved seat data,
+    -- never actors from the departing world or the new menu's roster.
+    if Match and not Match.host and not Match.over then
+        local ending = Match.warfareEnd
+        for _, inc in ipairs(Queue) do
+            inc.biped, inc.victimBiped = nil, nil
+            if inc.name == "round_over" or inc.name == "game_over" then ending = true end
+        end
+        if ending then
+            Match.leaving = true
+            drain()
+            if Match.warfareEnd and not Match.over then finishMatch(Match.warfareEnd.how) end
+        end
+    end
     if Tactical then Tactical.close(true) end
     local okChat, errChat = pcall(Chat.finish)
     if not okChat then Log("chat: " .. tostring(errChat)) end
@@ -2138,10 +2459,11 @@ local function demoTick()
             elseif s[2] == "medal" or s[2] == "event" then
                 local c = FEED[s[5]]
                 if s[2] == "medal" then
-                    feedPush({ glyph = s[5], glyphColor = FEED[s[6]], lead = lead, leadColor = leadColor,
+                    feedPush({ medal = s[7], glyph = s[5], glyphColor = FEED[s[6]], lead = lead, leadColor = leadColor,
                         leadAvatar = leadAvatar, tail = s[4], tailColor = FEED[s[6]], accent = FEED[s[6]], you = you })
                     if you then
-                        Anim.callout(Match.anim, { title = string.upper(s[4]), glyph = s[5], color = FEED[s[6]] }, t)
+                        Anim.callout(Match.anim, { title = string.upper(s[4]), medal = s[7],
+                            glyph = s[5], color = FEED[s[6]] }, t)
                     end
                 else
                     feedPush({ glyph = s[4], glyphColor = c, lead = lead, leadColor = leadColor, tail = s[6],
@@ -2156,6 +2478,12 @@ local function demoTick()
                     Match.dead = false
                 end
             elseif s[2] == "bars" then
+                -- The preview specifies a fraction and a score together.
+                -- Match the target and ticks to them even in a flag game.
+                if s[3] > 0 then
+                    Match.demoGoal = math.floor(s[4] / s[3] + 0.5)
+                    boardDirty = true
+                end
                 Anim.bar(Match.anim, "Left", s[3], t); Anim.value(Match.anim, "Left", s[4], t)
                 Anim.bar(Match.anim, "Right", s[5], t); Anim.value(Match.anim, "Right", s[6], t)
                 setText(Feed.ScoreLeftValue, tostring(s[4])); setText(Feed.ScoreRightValue, tostring(s[6]))
@@ -2195,6 +2523,11 @@ local function startBots(count, kind, level)
     if not (Match and Match.host) or count <= 0 then return end
     Bots.begin(count, now(), function(index, name, side)
         local p = stats(index)
+        -- AI has no native spawn incident. Clear the remote board's dead
+        -- marker on re-entry, just as we do on the host.
+        if p.dead and not Match.over then
+            pcall(Relay.send, { { name = "player_spawn", cause = index, effect = -1 } })
+        end
         p.name, p.bot, p.dead, p.left = name, true, false, nil
         if side then p.team = side end
         boardDirty = true
@@ -2236,11 +2569,35 @@ pcall(RegisterConsoleCommandHandler, "mjolnir_bots", function(_, args, ar)
     return true
 end)
 
+-- Preview an incident through the real overlay without submitting a
+-- synthetic incident or changing the match, report, relay or announcer.
+pcall(RegisterConsoleCommandHandler, "mjolnir_medal_demo", function(_, args, ar)
+    local name = string.lower(args and args[1] or "multikill_x4")
+    if not Match or Match.over then
+        pcall(function() ar:Log("MJOLNIR HUD: start a MJOLNIR match to preview medals") end)
+        return true
+    end
+    local info = #name <= 64 and name:match("^[%w_]+$") and (MedalBook.info(name) or MedalBook.personalInfo(name))
+    if not info or info.show == Medals.HIDDEN then
+        pcall(function() ar:Log("MJOLNIR HUD: use a medal incident such as multikill_x4 or hero") end)
+        return true
+    end
+    local match = Match
+    ExecuteInGameThread(function()
+        if Match ~= match or Match.over then return end
+        MedalBook.announce({ { name = name, cause = LOCAL_PLAYER, title = info.title,
+            glyph = info.glyph, colour = info.colour, show = info.show } }, {})
+    end)
+    pcall(function() ar:Log("MJOLNIR HUD: previewing " .. info.title) end)
+    return true
+end)
+
 pcall(RegisterConsoleCommandHandler, "mjolnir_feed_demo", function(_, _, ar)
     local Demo = dofile(MOD_DIR .. "\\Scripts\\demo.lua")
     ExecuteInGameThread(function()
         if not Match then return end
         DemoRun.steps, DemoRun.at, Match.demoUntil = {}, now(), now() + Demo.SECONDS
+        boardDirty = true
         for _, s in ipairs(Demo.STEPS) do DemoRun.steps[#DemoRun.steps + 1] = s end
     end)
     pcall(function() ar:Log("MJOLNIR HUD: feed demo started") end)
@@ -2365,7 +2722,7 @@ local function tick()
     publishPresence(presencePlayerKnown and Match or nil, LOCAL_PLAYER)
     demoTick()
     if Match.demoUntil and now() >= Match.demoUntil then
-        Match.demoUntil = nil
+        Match.demoUntil, Match.demoGoal = nil, nil
         boardDirty = true
     end
     Steps.mark("samples and presence")
@@ -2389,8 +2746,8 @@ local function tick()
             Match.boardOpenAt = now()
         end
         setVisible(Board, held and not HudHidden)
-        if Feed and Feed:IsValid() then setVisible(Feed.MatchScore, not held and Match.variant ~= "forge") end
     end
+    ScoreStrip.visibility()
     -- The game's HUD hidden (MJOLNIRFlyCam's F7): ours goes with it, and
     -- comes back as it was.
     local hidden = not hudShown(pc)
@@ -2398,14 +2755,12 @@ local function tick()
         HudHidden = hidden
         if Feed and Feed:IsValid() then setVisible(Feed, not hidden) end
         if Board and Board:IsValid() then setVisible(Board, boardShown and not hidden) end
-        for address, tag in pairs(Tags) do
-            if tag:IsValid() then applyTag(tag) else Tags[address] = nil end
-        end
+        sweepTags(true)
     end
     Steps.mark("board state")
     if boardDirty then
         boardDirty = false
-        drawScoreStrip()
+        ScoreStrip.draw()
         if boardShown then drawBoard() end
         Steps.mark("board")
     end
@@ -2621,6 +2976,7 @@ end
 -- Match chat (Scripts/chat.lua): what it needs of the match, read as used.
 Chat.init({
     dir = MOD_DIR,
+    playerText = PlayerText,
     log = Log,
     now = now,
     pc = playerController,
@@ -2679,10 +3035,12 @@ Chat.init({
     hidden = function() return HudHidden end,
     bench = Bench.chat,
     setBots = setBots,
+    pve = function(arg) return Pve.command(Match, arg, LOCAL_PLAYER, presencePlayerKnown) end,
     botCount = function() return Bots.count() end,
 })
 logSafely("init", MatchLog.init, {
     modDir = MOD_DIR,
+    nameForHub = PlayerText.forHub,
     log = Log,
     version = (readFile(MOD_DIR .. "\\mod.json") or ""):match('"version"%s*:%s*"([^"]+)"'),
 })
@@ -2692,6 +3050,7 @@ do
     local pump = package.loadlib(nativeDir .. "\\mjolnir_lobby.dll", "mjolnir_warfare_map_pump")
     Tactical = TacticalMap.new({
         now=now, log=Log, createWidget=createWidget,
+        displayName=PlayerText.display,
         match=function() return Match end,
         hidden=function() return HudHidden end,
         blocked=Chat.inputActive,

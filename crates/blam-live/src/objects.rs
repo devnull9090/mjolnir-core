@@ -304,25 +304,53 @@ impl Reader {
 
 // --- PE parsing (minimal, enough to scan .text) ------------------------------
 
+/// The optional header and the complete set of 40-byte section headers.
+fn pe_headers(exe: &[u8]) -> Result<(&[u8], &[u8])> {
+    let bad = || crate::Error::TooSmall(exe.len());
+    let e_lfanew =
+        u32::from_le_bytes(exe.get(0x3C..0x40).ok_or_else(bad)?.try_into().unwrap()) as usize;
+    let pe = exe.get(e_lfanew..).ok_or_else(bad)?;
+    if !pe.starts_with(b"PE\0\0") {
+        return Err(bad());
+    }
+    let coff = pe.get(4..24).ok_or_else(bad)?;
+    let n_sections = u16::from_le_bytes(coff[2..4].try_into().unwrap()) as usize;
+    let opt_size = u16::from_le_bytes(coff[16..18].try_into().unwrap()) as usize;
+    let table = 24 + opt_size;
+    let sections = pe.get(table..table + n_sections * 40).ok_or_else(bad)?;
+    Ok((&pe[24..table], sections))
+}
+
+/// Validate a virtual range in the loaded module. A zero-filled section can
+/// extend far beyond its bytes on disk. PE SizeOfImage covers that memory.
+pub(crate) fn mapped_range(exe: &[u8], rva: u64, size: u64) -> Result<bool> {
+    let (optional, headers) = pe_headers(exe)?;
+    let bad = || crate::Error::TooSmall(exe.len());
+    let limit = u32::from_le_bytes(optional.get(56..60).ok_or_else(bad)?.try_into().unwrap());
+    let Some(end) = rva.checked_add(size).filter(|end| *end <= u64::from(limit)) else {
+        return Ok(false);
+    };
+    Ok(headers.chunks_exact(40).any(|s| {
+        let len = u32::from_le_bytes(s[8..12].try_into().unwrap()) as u64;
+        let start = u32::from_le_bytes(s[12..16].try_into().unwrap()) as u64;
+        size > 0 && rva >= start && end <= start + len
+    }))
+}
+
 /// `(text RVA, text file offset, text bytes)` for AOB scanning.
 pub(crate) fn text_section(exe: &[u8]) -> Result<(u64, usize, &[u8])> {
     let bad = || crate::Error::TooSmall(exe.len());
-    let e_lfanew = u32::from_le_bytes(exe.get(0x3C..0x40).ok_or_else(bad)?.try_into().unwrap()) as usize;
-    if exe.get(e_lfanew..e_lfanew + 4) != Some(b"PE\0\0") {
-        return Err(bad());
-    }
-    let coff = e_lfanew + 4;
-    let n_sections = u16::from_le_bytes(exe[coff + 2..coff + 4].try_into().unwrap()) as usize;
-    let opt_size = u16::from_le_bytes(exe[coff + 16..coff + 18].try_into().unwrap()) as usize;
-    let table = coff + 20 + opt_size;
-    for i in 0..n_sections {
-        let o = table + i * 40;
-        let name = &exe[o..o + 8];
-        if name.starts_with(b".text\0") {
-            let vaddr = u32::from_le_bytes(exe[o + 12..o + 16].try_into().unwrap()) as u64;
-            let rsize = u32::from_le_bytes(exe[o + 16..o + 20].try_into().unwrap()) as usize;
-            let raddr = u32::from_le_bytes(exe[o + 20..o + 24].try_into().unwrap()) as usize;
-            return Ok((vaddr, raddr, &exe[raddr..raddr + rsize]));
+    let (_, headers) = pe_headers(exe)?;
+    for s in headers.chunks_exact(40) {
+        if s.starts_with(b".text\0") {
+            let vaddr = u32::from_le_bytes(s[12..16].try_into().unwrap()) as u64;
+            let rsize = u32::from_le_bytes(s[16..20].try_into().unwrap()) as usize;
+            let raddr = u32::from_le_bytes(s[20..24].try_into().unwrap()) as usize;
+            let raw = exe
+                .get(raddr..)
+                .and_then(|data| data.get(..rsize))
+                .ok_or_else(bad)?;
+            return Ok((vaddr, raddr, raw));
         }
     }
     Err(bad())
@@ -339,11 +367,18 @@ pub(crate) fn find_unique(code: &[u8], sig: &str) -> Result<usize> {
     let n = pat.len();
     let mut hit = None;
     let mut count = 0usize;
-    for start in 0..=code.len().saturating_sub(n) {
+    if n == 0 {
+        return Err(crate::Error::Unverified {
+            candidates: 0,
+            best: 0.0,
+            need: 1.0,
+        });
+    }
+    for (start, window) in code.windows(n).enumerate() {
         if pat
             .iter()
             .enumerate()
-            .all(|(j, b)| b.is_none_or(|want| code[start + j] == want))
+            .all(|(j, b)| b.is_none_or(|want| window[j] == want))
         {
             count += 1;
             if hit.is_none() {
@@ -378,8 +413,25 @@ mod tests {
     #[test]
     fn aob_rejects_zero_and_many() {
         let code = vec![0x90u8; 64];
+        assert!(find_unique(&[0x90], " ").is_err());
+        assert!(find_unique(&[0x90], "90 90").is_err());
         assert!(find_unique(&code, "48 8D 05").is_err());
         assert!(find_unique(&code, "90 90").is_err());
+    }
+
+    #[test]
+    fn truncated_pe_metadata_returns_an_error() {
+        let mut pe = [0u8; 0x80];
+        pe[0x3c..0x40].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(text_section(&pe).is_err());
+        pe[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        pe[0x40..0x44].copy_from_slice(b"PE\0\0");
+        assert!(text_section(&pe[..0x44]).is_err());
+        pe[0x46..0x48].copy_from_slice(&1u16.to_le_bytes());
+        pe[0x58..0x5d].copy_from_slice(b".text");
+        pe[0x68..0x6c].copy_from_slice(&16u32.to_le_bytes());
+        pe[0x6c..0x70].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(text_section(&pe).is_err());
     }
 
     /// Resolve and walk GUObjectArray in the running game, grouping objects by

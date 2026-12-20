@@ -380,7 +380,7 @@ local SCREEN_FONTS = {
         { "Best", "Oxanium", "ExtraBold", 30, "Value", 4 },
         { "Best", "NormativePro", "Medium", 0, "Name", 4 },
         { "Pod", "Oxanium", "Bold", 80, "Place", 3 },
-        { "Pod", "NormativePro", "Bold", 0, "Name", 3 },
+        { "PodName", "NormativePro", "Bold", 0, nil, 3 },
         { "Pod", "Oxanium", "Bold", 30, "Score", 3 },
         { "Pod", "NormativePro", "Regular", 0, "Line", 3 },
         { "ReportKicker", "Oxanium", "Bold", 140 },
@@ -464,6 +464,7 @@ local SCREEN_FONTS = {
 --- giving way. build_mjolnir_ui.py cooks the same from now on.
 local SCREEN_CLIPS = {
     lobby = { { "Rule", "Label", 10 } },
+    postgame = { { "PodName", "", 3 }, { "Best", "Name", 4 }, { "Name", "", 18 } },
 }
 M.CLIP_TO_BOUNDS = 1 -- EWidgetClipping::ClipToBounds
 
@@ -630,6 +631,30 @@ function M.new(deps)
                 local okB, block = pcall(function() return screen[prefix .. i .. suffix] end)
                 if okB and valid(block) then pcall(function() block:SetClipping(M.CLIP_TO_BOUNDS) end) end
             end
+        end
+        if kind ~= "postgame" then return end
+        -- Shipped screens fix the page height. Reserve two caption lines
+        -- as in build_mjolnir_ui.py and let longer medals grow the panel.
+        pcall(function()
+            screen.PagesSize:ClearHeightOverride()
+            screen.PagesSize:SetMinDesiredHeight(608)
+        end)
+        -- Already shipped screens wrap the winner and give the timeline
+        -- names as much space as they ask for. Keep "WINS" on the same
+        -- line, with Slate shortening the name between its ends.
+        pcall(function()
+            screen.Winner:SetClipping(M.CLIP_TO_BOUNDS)
+            screen.Winner:SetTextOverflowPolicy(3) -- ETextOverflowPolicy::MiddleEllipsis
+            screen.Winner:SetAutoWrapText(false)
+        end)
+        for i = 0, 3 do
+            pcall(function()
+                screen["LegendSize" .. i]:SetMaxDesiredWidth(190)
+                local label = screen["Legend" .. i]
+                label.Slot:SetSize({ Value = 1, SizeRule = 1 }) -- ESlateSizeRule::Fill
+                label:SetClipping(M.CLIP_TO_BOUNDS)
+                label:SetTextOverflowPolicy(1) -- ETextOverflowPolicy::Ellipsis
+            end)
         end
     end
 

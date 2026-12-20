@@ -1,4 +1,5 @@
--- The announcer's lines one at a time.
+-- MJOLNIR's supplementary lines play one at a time. CU5 queues its own
+-- multikills, sprees and Game Over through Wwise.
 --
 -- A grenade into a squad raises several incidents in the same moment
 -- (multikill_x2, x3, x4, a spree), and each used to start its line at once:
@@ -6,8 +7,8 @@
 -- go through this queue:
 --
 --   - A line waits HOLD seconds before it plays, so a burst can settle. A newer
---     multi-kill replaces a waiting one if it ranks higher (one grenade, five
---     kills: "Overkill", not the four before it). Sprees work the same way.
+--     multi-kill replaces a waiting one if it ranks higher. Sprees work
+--     the same way on builds that need the CE fallback.
 --   - One line at a time, each for its own length (the wave's Duration), and
 --     never over MJOLNIRHud's Warfare voice: both keep the shared variable
 --     MJOLNIR.voiceUntil (os.clock seconds) up to date and wait for it.
@@ -28,6 +29,38 @@ local Announcer = {}
 Announcer.HOLD, Announcer.TTL, Announcer.GAP = 0.35, 2.5, 0.15
 Announcer.SETTLE_MAX = 1.0
 Announcer.FLOOR = "MJOLNIR.voiceUntil"
+
+-- These six CE calls overlap live CU5 audio on both host and guest.
+-- The four-kill and ten-streak names also differ between the two games.
+-- Keep the shared catalog intact on disk for CU4 and unidentified builds.
+local nativeVoices = {
+    "multikill_x2", "multikill_x3", "multikill_x4",
+    "5_in_a_row", "10_in_a_row", "game_over",
+}
+
+function Announcer.removeStockVoices(events, build)
+    local update = type(build) == "string" and tonumber(build:match("%-CU(%d+)$"))
+    if not update or update < 5 then return end
+    for _, name in ipairs(nativeVoices) do events[name] = nil end
+end
+
+-- An incident can arrive on the guest both locally and via ClientMessage,
+-- in either order. Match each copy once, preserving a real second incident
+-- (even two identical ticks) and future relay-only deliveries.
+function Announcer.duplicate(recent, event, now)
+    while recent[1] and now - recent[1].at > 0.5 do table.remove(recent, 1) end
+    for i, other in ipairs(recent) do
+        if other.relayed ~= event.relayed and other[1] == event[1] and other[2] == event[2]
+            and other[3] == event[3] and other[4] == event[4] then
+            table.remove(recent, i)
+            return true
+        end
+    end
+    if #recent >= 32 then table.remove(recent, 1) end
+    event.at = now
+    recent[#recent + 1] = event
+    return false
+end
 
 function Announcer.isVoice(path)
     return type(path) == "string" and path:find("sound_dialog_", 1, true) ~= nil

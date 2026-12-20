@@ -112,12 +112,26 @@ int main(void) {
     for (int k = 0; k < n; k++) lg_drop_index(&t, stale[k]);
     assert(lg_count_for(&t, T1) == 0 && lg_count_for(&t, T2) == 1);
 
+    /* Added already destroyed (the joiner audio bind's freed block, 2026-12-19):
+       what it holds never changes, so only the mark makes it stale. A live
+       listener added again at that address clears the mark. */
+    memset(&t, 0, sizeof t);
+    fake_set(0x8000, OTHER);
+    lg_added(&t, T1, 0x8000, OTHER, who);
+    fake_set(0x8100, 0x23c00000018);
+    lg_added(&t, T1, 0x8100, 0, who);
+    lg_mark_dead(&t, T1, 0x8100);
+    assert(lg_stale(&t, T1, fake_read, stale, 8) == 1 && t.e[stale[0]].element == 0x8100);
+    fake_set(0x8100, DERIVED);
+    lg_added(&t, T1, 0x8100, DERIVED, who);
+    assert(lg_stale(&t, T1, fake_read, stale, 8) == 0);
+
     /* A full table lets go of its oldest records, counting them. */
     memset(&t, 0, sizeof t);
     for (int k = 0; k < LG_MAX + 10; k++) lg_added(&t, T1, 0x100000 + 0x10 * (uint64_t)k, OTHER, NULL);
     assert(t.n == LG_MAX && t.evicted == 10 && lg_find(&t, T1, 0x100000) < 0
            && lg_find(&t, T1, 0x100000 + 0x10 * (uint64_t)(LG_MAX + 9)) >= 0);
 
-    printf("listener guard: records, removes, stale by vtable or unmapped, per tracker, re-add, order, eviction, a recycled tracker address passed\n");
+    printf("listener guard: records, removes, stale by vtable or unmapped, per tracker, re-add, order, added dead, eviction, a recycled tracker address passed\n");
     return 0;
 }

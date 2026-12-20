@@ -617,11 +617,14 @@ own.
 
 Detail sounds (random one-shots) are extracted but not yet played.
 
-**Event sounds.** The game engine still has Reach's event list:
-`game_engine_globals` holds 510 events, each with a sound and announcer line,
-and `megalogamengine_sounds` names 95 mode announcements. But 336 of the 339
-sound tags the events name were cut from the build, and 94 of the 95
-announcements are empty. The events themselves still fire, and they reach
+**Event sounds.** In CU4, `game_engine_globals` held 510 events and
+`megalogamengine_sounds` named 95 mode announcements. Only 3 of the 339
+event sound references resolved, and 94 of the 95 announcements were empty.
+In [CU5](cu5_multiplayer_ui.md), 63 of 341 references have matching stock
+sound tags. Six of those voices overlap the CE catalog. On CU5 the loader
+leaves multikills, sprees and Game Over to the game, before loading or
+relaying sounds. CU4 and unidentified builds keep the full catalog.
+The events themselves still fire, and they reach
 Unreal as `BlamIncident`s on the game state's
 `BPC_MeteoriteIncidentHandlerComponent` (`OnIncident_Event`, which can be
 hooked), for example:
@@ -635,19 +638,20 @@ hooked), for example:
 and writes `mods/MJOLNIRLevelLoader/events.json` (event name to waves).
 `build_ce_sounds.py` imports them under `/Game/MJOLNIR/Sounds/Events`, and
 the loader plays an event's sound on converted multiplayer levels only.
-Personal events (teleport, respawn ticks, multikills and sprees, and a
-health pack's `lap_complete`) play only for the player they concern: the
-incident's cause or effect must be the local player's absolute index, read
-from its `BlamPlayerStateComponent` (`BlamAbsolutePlayerIndex`: 0 on the
-host, the joiner's own slot on a fireteam client; 2026-10-01).
+Teleports, respawn ticks and health pack pickups (`lap_complete`) are
+personal. The loader reads `BlamAbsolutePlayerIndex` from the local
+`BlamPlayerStateComponent` to identify the player. The older multikill
+and spree voices require the local player to be the killer.
 
-The waves are loaded when the level is furnished, and the hook only queues
-the event; a 100 ms game-thread loop plays it. Voice lines (the tag's path is
-`sound\dialog\...`, cooked as `sound_dialog_*`) then go through the announcer
-queue (`MJOLNIRLevelLoader/Scripts/announcer.lua`):
-- **Bursts collapse.** A line waits 0.35 s, so a burst can settle. A
-  higher multi-kill or spree replaces a waiting one: one grenade into a
-  squad says "Overkill", not the four lines before it.
+The level setup loads the waves. The incident hook queues an event for
+the next game-thread tick. A guest can receive a native incident and a
+host relay in either order. The loader pairs them once within 500 ms by
+name, cause, value and effect. A later relay can still play on its own.
+MJOLNIR voice lines (`sound\dialog\...`, cooked as `sound_dialog_*`) use
+the announcer queue in `MJOLNIRLevelLoader/Scripts/announcer.lua`.
+
+- **Bursts collapse.** A line waits 0.35 s. On older builds a higher
+  multi-kill or spree replaces a waiting one. CU5 queues its own tiers.
 - **One at a time.** Lines play in turn, each for the wave's own `Duration`.
   The queue never talks over MJOLNIRHud's Warfare voice, because both keep
   the shared variable `MJOLNIR.voiceUntil`.
@@ -793,8 +797,10 @@ opening spawn raises no `player_spawn` (only respawns do), or at the first
 ### Capture the Flag
 
 A map whose CE scenario has a CTF flag for each team offers CTF in the
-multiplayer menu (`"modes": ["slayer", "ctf"]`). No CTF ships in this build:
-there is no variant, no flag object and no flag mesh, so each piece is ours.
+multiplayer menu (`"modes": ["slayer", "ctf"]`). CU5 includes a
+[CTF rules file](cu5_multiplayer_ui.md#cu5-megalo-variants-and-flag-pickup)
+whose object indices do not match its stock object list. MJOLNIR supplies
+the variant, flag objects and mesh used on these maps.
 
 - **The rules** are a Megalo variant, `variants/ctf.mglo`
   (`mjolnir megalo write --mode ctf`, `crates/blam-megalo/src/ctf.rs`). The
@@ -833,11 +839,17 @@ there is no variant, no flag object and no flag mesh, so each piece is ours.
   flag's team colour but never hands it to Unreal, while an object's model
   variant does reach the actor (`GetVariantName()` on its mesh
   synchronization component) on every machine, because a tag's default
-  comes with the tag ([game_modes.md](game_modes.md), 2.2). The mesh is
-  exported by halo2ue and rewritten into `/Game/MJOLNIR/CTF/SM_CE_Flag`;
-  its textures come from `tools/level/ce_flag_textures.py`. The stand needs
+  comes with the tag ([game_modes.md](game_modes.md), 2.2). The HUD
+  displays the flag name and icon on the local pickup prompt.
+  After halo2ue exports the model, `tools/level/ce_flag_pole.py` replaces
+  the handle and keeps the finial. The shared runtime packages the result
+  as `/Game/MJOLNIR/CTF/SM_CE_Flag` with the same three material slots.
+  Its textures come from `tools/level/ce_flag_textures.py`. The stand needs
   no mesh: CE's own flag base scenery sits at each flag and comes in with
-  the map.
+  the map. On the carrier's screen the HUD attaches the pole and cloth
+  to a [two-handed pose](cu5_multiplayer_ui.md#first-person-flag).
+  Keep the loader's camera-relative fallback for installs without the
+  grip or a compatible Spartan skeleton.
 - **Release order.** The variant names every object type it creates, and
   the simulation wipes a variant naming one the installed list lacks: no
   rules at all, not a colour bug. The CE runtime pack with

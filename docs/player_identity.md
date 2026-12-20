@@ -75,6 +75,16 @@ MJOLNIRHud reads that file; it never touches the hub itself.
 `p.name` stays the in-game name everywhere it is a key: match seats and
 claims, host bans, ballots. Only what is drawn changes.
 
+The HUD and Lobby keep the original UTF-8 in the roster and match records.
+The game's fonts lack the mathematical alphabets people use to style
+Discord names. Each mod's `player_text.lua` substitutes their ordinary
+letters and digits for display, so “𝙎𝙞𝙭 ツ” reads “Six ツ”. Name limits in
+hub requests count UTF-16 code units, matching the hub's validation.
+
+The scoreboards and post-game cards let Slate fit names to their own
+columns. The winner uses a middle ellipsis to keep “WINS” visible.
+The Lua scripts apply these settings to existing UI packs as well.
+
 ### Avatars
 
 The game's hub call reaches nothing but the hub (`mjolnir_lobby.c` refuses

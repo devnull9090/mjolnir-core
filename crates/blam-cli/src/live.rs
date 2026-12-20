@@ -68,7 +68,7 @@ enum LiveCommand {
     /// The simulation's data arrays: every table it keeps per game, with how full each is.
     Arrays,
     /// Which game engine the simulation is running: campaign, Megalo
-    /// (multiplayer), Forge or Firefight (docs/re/megalo_engine.md). CU4 only.
+    /// (multiplayer), Forge or Firefight (docs/re/megalo_engine.md). CU4 and CU5.
     Engine {
         /// Patch which engine the next map load asks for (the one constant in
         /// the load-map handler that is always 3, campaign): 2 is Megalo, 3
@@ -1273,74 +1273,162 @@ fn objects(
     Ok(())
 }
 
-/// Where the game-engine layer keeps its state, on the CU4 tag module
-/// (docs/re/megalo_engine.md). Static reading only until this command.
-mod engine_cu4 {
+/// One reversible byte-patch site in `HaloSimulation_tag_release.dll`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EnginePatchSite {
+    rva: u64,
+    shipped: &'static [u8],
+    skipped: &'static [u8],
+    what: &'static str,
+}
+
+/// Build-specific RVAs and byte patches for `mjolnir live engine`
+/// (`docs/re/megalo_engine.md`).
+#[derive(Debug, Clone, Copy)]
+struct EngineOffsets {
+    name: &'static str,
     /// The sim thread's TLS block holds a pointer to the game-engine globals here.
-    pub const TLS_ENGINE_GLOBALS: u64 = 0x38;
+    tls_engine_globals: u64,
     /// The running engine's index in the globals.
-    pub const ENGINE_INDEX: u64 = 0x846c;
+    engine_index: u64,
     /// The score block: 16 players of 8 bytes, then 8 teams of 8 bytes.
-    pub const SCORES: u64 = 0x32c0;
+    scores: u64,
     /// `game_engines[5]`: slot 0 empty, then one engine object per index.
-    pub const ENGINE_TABLE: u64 = 0xbd5210;
-    /// In the load-map handler (`0xf650`): `mov r8d, 3` feeding
-    /// `0x21c4f0(&variant, has_campaign_variant ? 3 : 0)`. The immediate is
-    /// at `+2`. The campaign fields are only copied in when the variant's
-    /// engine is 3, and the game mode after it is derived from the engine, so
-    /// this one constant is a self-consistent switch.
-    pub const LAUNCH_ENGINE_MOV: u64 = 0xf6db;
-    pub const LAUNCH_ENGINE_BYTES: [u8; 6] = [0x41, 0xb8, 0x03, 0x00, 0x00, 0x00];
-    /// The map-variant gate on a multiplayer session launch: (RVA, shipped
-    /// bytes, skipping bytes, what it is).
-    pub const MAP_VARIANT_GATE: [(u64, &[u8], &[u8], &str); 3] = [
-        // Session readiness (0x55a2a0), required-parameter mask for session
-        // modes 3/4: `movabs rax, 0x8001813e0`; bit 20 is the map variant
-        // ("no map selected"). 0x8000813e0 drops it and the map/game
-        // compatibility checks behind it; the engine-matches-mode bit stays.
-        (
-            0x55af56,
-            &[0x48, 0xb8, 0xe0, 0x13, 0x18, 0x00, 0x08, 0x00, 0x00, 0x00],
-            &[0x48, 0xb8, 0xe0, 0x13, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00],
-            "session readiness: map variant not required",
-        ),
-        // Options from session (0x55e1c0): `je 0x55e8fa` clears the ok flag
-        // when there is no map variant; `je 0x55e8fd` steps past the clear.
-        (
-            0x55e8c7,
-            &[0x74, 0x31],
-            &[0x74, 0x34],
-            "options builder: no map variant is not a failure",
-        ),
-        // In-game session step (0x55c730) checks the required parameters again
-        // through 0x45b160, with its own copy of the mask, before building the
-        // options; the same bit-20 edit. The third copy (0x55d2ff) is a resync
-        // that only runs once a game exists and fills the map variant in, so it
-        // is left alone.
-        (
-            0x45b1a3,
-            &[0x48, 0xb8, 0xe0, 0x13, 0x18, 0x00, 0x08, 0x00, 0x00, 0x00],
-            &[0x48, 0xb8, 0xe0, 0x13, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00],
-            "in-game parameter check: map variant not required",
-        ),
-    ];
-    /// The game engine's zone-set handler (`0x2ad2d0`): `je 0x2ad31a` skips
-    /// the map-variant object delete (`0x32c820`) and reset
-    /// (`0x32baf0(mv, -1)`) when there is no engine; `jmp` always skips them,
-    /// keeping the handler's enter/exit counter balanced.
-    pub const MAP_VARIANT_RESET: [(u64, &[u8], &[u8], &str); 1] = [(
-        0x2ad2e2,
-        &[0x74, 0x36],
-        &[0xeb, 0x36],
-        "zone-set switch: map variant kept",
-    )];
-    /// (index, name, engine object RVA, vtable RVA).
-    pub const ENGINES: [(u32, &str, u64, u64); 4] = [
+    engine_table: u64,
+    /// Campaign-path engine-index `mov` instruction inside the load-map handler.
+    launch_engine_mov: u64,
+    /// Byte offset of the immediate engine index within `launch_engine_bytes`.
+    launch_engine_imm_offset: usize,
+    launch_engine_bytes: &'static [u8],
+    /// The map-variant gate on a multiplayer session launch.
+    map_variant_gate: &'static [EnginePatchSite],
+    /// The game engine's zone-set handler reset branch.
+    map_variant_reset: &'static [EnginePatchSite],
+    /// `(index, name, engine object RVA, vtable RVA)`.
+    engines: [(u32, &'static str, u64, u64); 4],
+}
+
+const ENGINE_CU4: EngineOffsets = EngineOffsets {
+    name: "CU4",
+    tls_engine_globals: 0x38,
+    engine_index: 0x846c,
+    scores: 0x32c0,
+    engine_table: 0xbd5210,
+    // In load-map handler (`0xf650`): `mov r8d, 3` feeding `0x21c4f0`.
+    launch_engine_mov: 0xf6db,
+    launch_engine_imm_offset: 2,
+    launch_engine_bytes: &[0x41, 0xb8, 0x03, 0x00, 0x00, 0x00],
+    map_variant_gate: &[
+        // Session readiness (0x55a2a0), mask 0x8001813e0 -> 0x8000813e0 (drop bit 20).
+        EnginePatchSite {
+            rva: 0x55af56,
+            shipped: &[0x48, 0xb8, 0xe0, 0x13, 0x18, 0x00, 0x08, 0x00, 0x00, 0x00],
+            skipped: &[0x48, 0xb8, 0xe0, 0x13, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00],
+            what: "session readiness: map variant not required",
+        },
+        // Options from session (0x55e1c0): `je 0x55e8fa` -> `je 0x55e8fd`.
+        EnginePatchSite {
+            rva: 0x55e8c7,
+            shipped: &[0x74, 0x31],
+            skipped: &[0x74, 0x34],
+            what: "options builder: no map variant is not a failure",
+        },
+        // In-game session step (0x55c730) -> 0x45b160: same bit-20 edit.
+        EnginePatchSite {
+            rva: 0x45b1a3,
+            shipped: &[0x48, 0xb8, 0xe0, 0x13, 0x18, 0x00, 0x08, 0x00, 0x00, 0x00],
+            skipped: &[0x48, 0xb8, 0xe0, 0x13, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00],
+            what: "in-game parameter check: map variant not required",
+        },
+    ],
+    // Zone-set handler (`0x2ad2d0`): `je 0x2ad31a` -> `jmp 0x2ad31a`.
+    map_variant_reset: &[EnginePatchSite {
+        rva: 0x2ad2e2,
+        shipped: &[0x74, 0x36],
+        skipped: &[0xeb, 0x36],
+        what: "zone-set switch: map variant kept",
+    }],
+    engines: [
         (1, "sandbox (Forge)", 0xbd52d0, 0x85d740),
         (2, "Megalo (multiplayer)", 0xc7a7b8, 0x85dae8),
         (3, "campaign", 0x9cbdc0, 0x855b48),
         (4, "survival (Firefight)", 0x9b1f78, 0x845388),
-    ];
+    ],
+};
+
+const ENGINE_CU5: EngineOffsets = EngineOffsets {
+    name: "CU5",
+    tls_engine_globals: 0x38,
+    engine_index: 0x846c,
+    scores: 0x32c0,
+    engine_table: 0xba2460,
+    // In load-map handler (`0xfc10`): `mov edx, 3` feeding `0x220830` when `[rbx+0x5b] == 3`.
+    launch_engine_mov: 0xfdff,
+    launch_engine_imm_offset: 1,
+    launch_engine_bytes: &[0xba, 0x03, 0x00, 0x00, 0x00],
+    map_variant_gate: &[
+        // Load-map handler (`0xfc30`): skip CU5's `case 2` Megalo overrides (`je 0x10000fee0` -> 6-byte NOP).
+        EnginePatchSite {
+            rva: 0xfe20,
+            shipped: &[0x0f, 0x84, 0xba, 0x00, 0x00, 0x00],
+            skipped: &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
+            what: "map load: skip campaign-struct Megalo overrides",
+        },
+        // Session readiness (`0x55b980`), 32-bit mask `0x80060be0` -> `0x80020be0` (drop bit 18).
+        EnginePatchSite {
+            rva: 0x55c686,
+            shipped: &[0xb8, 0xe0, 0x0b, 0x06, 0x80],
+            skipped: &[0xb8, 0xe0, 0x0b, 0x02, 0x80],
+            what: "session readiness: map variant not required",
+        },
+        // Options from session (`0x560440`): `je 0x560945` -> `je 0x560948`.
+        EnginePatchSite {
+            rva: 0x56090f,
+            shipped: &[0x74, 0x34],
+            skipped: &[0x74, 0x37],
+            what: "options builder: no map variant is not a failure",
+        },
+        // In-game session step (`0x469980`): `mov edx, 0x80060be0` -> `0x80020be0` (drop bit 18).
+        EnginePatchSite {
+            rva: 0x4699cf,
+            shipped: &[0xba, 0xe0, 0x0b, 0x06, 0x80],
+            skipped: &[0xba, 0xe0, 0x0b, 0x02, 0x80],
+            what: "in-game parameter check: map variant not required",
+        },
+    ],
+    // Zone-set handler (`0x29bf30` / entry `0x29c7c0`): `je 0x29c80a` -> `jmp 0x29c80a`.
+    map_variant_reset: &[EnginePatchSite {
+        rva: 0x29c7d2,
+        shipped: &[0x74, 0x36],
+        skipped: &[0xeb, 0x36],
+        what: "zone-set switch: map variant kept",
+    }],
+    engines: [
+        (1, "sandbox (Forge)", 0xba84a8, 0x869a28),
+        (2, "Megalo (multiplayer)", 0xc46bd8, 0x869dd8),
+        (3, "campaign", 0x9d1578, 0x85ec80),
+        (4, "survival (Firefight)", 0x9b8660, 0x840c00),
+    ],
+};
+
+fn engine_offsets(profile: &tagtable::Profile) -> Result<&'static EngineOffsets> {
+    // Hotfixes can retain the CU label even when engine code moves.
+    if profile
+        .dll_sha256
+        .eq_ignore_ascii_case(tagtable::CU5.dll_sha256)
+    {
+        Ok(&ENGINE_CU5)
+    } else if profile
+        .dll_sha256
+        .eq_ignore_ascii_case(tagtable::CU4.dll_sha256)
+    {
+        Ok(&ENGINE_CU4)
+    } else {
+        anyhow::bail!(
+            "no verified engine diagnostic offsets for {}",
+            profile.label
+        );
+    }
 }
 
 fn engine(
@@ -1351,27 +1439,23 @@ fn engine(
     reset: Option<&str>,
 ) -> Result<()> {
     use blam_live::tagtable::Memory;
-    use engine_cu4::*;
-    if !attached.profile.label.contains("CU4") {
-        anyhow::bail!(
-            "the engine offsets are CU4's; this tag module is {}",
-            attached.profile.label
-        );
-    }
+    let offsets = engine_offsets(attached.profile)?;
     let base = attached.base;
-    let mov = base + LAUNCH_ENGINE_MOV;
-    let now = process.read(mov, 6)?;
-    let mut expect = LAUNCH_ENGINE_BYTES;
-    let launch_now = now[2];
-    expect[2] = launch_now;
+    let mov = base + offsets.launch_engine_mov;
+    let now = process.read(mov, offsets.launch_engine_bytes.len())?;
+    let mut expect = offsets.launch_engine_bytes.to_vec();
+    let launch_now = now[offsets.launch_engine_imm_offset];
+    expect[offsets.launch_engine_imm_offset] = launch_now;
     if now != expect || !(1..=4).contains(&launch_now) {
         anyhow::bail!(
-            "the load-map handler's bytes at +{LAUNCH_ENGINE_MOV:#x} are {} — not the CU4 `mov r8d, <engine>`",
-            now.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+            "the load-map handler's bytes at +{:#x} are {} — not the {} `mov`",
+            offsets.launch_engine_mov,
+            now.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" "),
+            offsets.name,
         );
     }
     if let Some(n) = launch {
-        process.write_code(mov + 2, &[n])?;
+        process.write_code(mov + offsets.launch_engine_imm_offset as u64, &[n])?;
         println!("next map load asks for engine {n} (was {launch_now})");
     } else {
         println!(
@@ -1384,15 +1468,16 @@ fn engine(
         );
     }
     let sets = [
-        (&MAP_VARIANT_GATE[..], gate, "map-variant gate"),
-        (&MAP_VARIANT_RESET[..], reset, "map-variant reset"),
+        (offsets.map_variant_gate, gate, "map-variant gate"),
+        (offsets.map_variant_reset, reset, "map-variant reset"),
     ];
     for (patches, choice, label) in sets {
-        for (rva, shipped, skipping, what) in patches.iter().copied() {
-            let now = process.read(base + rva, shipped.len())?;
-            let state = if now == shipped {
+        for site in patches {
+            let rva = site.rva;
+            let now = process.read(base + rva, site.shipped.len())?;
+            let state = if now == site.shipped {
                 "kept (as shipped)"
-            } else if now == skipping {
+            } else if now == site.skipped {
                 "SKIPPED"
             } else {
                 anyhow::bail!(
@@ -1400,15 +1485,15 @@ fn engine(
                 );
             };
             match choice {
-                Some("skip") if now != skipping => {
-                    process.write_code(base + rva, skipping)?;
-                    println!("{label} +{rva:#x}: skipped ({what})");
+                Some("skip") if now != site.skipped => {
+                    process.write_code(base + rva, site.skipped)?;
+                    println!("{label} +{rva:#x}: skipped ({})", site.what);
                 }
-                Some("keep") if now != shipped => {
-                    process.write_code(base + rva, shipped)?;
-                    println!("{label} +{rva:#x}: restored ({what})");
+                Some("keep") if now != site.shipped => {
+                    process.write_code(base + rva, site.shipped)?;
+                    println!("{label} +{rva:#x}: restored ({})", site.what);
                 }
-                _ => println!("{label} +{rva:#x}: {state} ({what})"),
+                _ => println!("{label} +{rva:#x}: {state} ({})", site.what),
             }
         }
     }
@@ -1416,8 +1501,8 @@ fn engine(
     println!("sim thread {} TLS block {:#x}", gs.tid, gs.block);
     // The table is static: check it first, so a wrong reading of the globals
     // cannot be mistaken for a wrong table.
-    for (i, name, object, vtable) in ENGINES {
-        let at = process.u64(base + ENGINE_TABLE + 8 * u64::from(i))?;
+    for (i, name, object, vtable) in offsets.engines {
+        let at = process.u64(base + offsets.engine_table + 8 * u64::from(i))?;
         let vt = process.u64(at).unwrap_or(0);
         println!(
             "  table[{i}] {:#x} (expect +{:#x}: {}), vtable +{:#x} (expect +{:#x}: {})  {name}",
@@ -1437,14 +1522,15 @@ fn engine(
             },
         );
     }
-    let globals = process.u64(gs.block + TLS_ENGINE_GLOBALS)?;
+    let globals = process.u64(gs.block + offsets.tls_engine_globals)?;
     println!("game engine globals {globals:#x}");
     if globals == 0 {
         println!("  none allocated (no game in progress)");
         return Ok(());
     }
-    let index = process.u32(globals + ENGINE_INDEX)?;
-    let name = ENGINES
+    let index = process.u32(globals + offsets.engine_index)?;
+    let name = offsets
+        .engines
         .iter()
         .find(|e| e.0 == index)
         .map_or("none", |e| e.1);
@@ -1457,11 +1543,11 @@ fn engine(
         Ok([0, 1, 2].map(|i| i16::from_le_bytes([b[2 * i], b[2 * i + 1]])))
     };
     for t in 0..2u64 {
-        let s = row(SCORES + 0x80 + t * 8)?;
+        let s = row(offsets.scores + 0x80 + t * 8)?;
         println!("team {t} score {} / {}, rounds won {}", s[0], s[1], s[2]);
     }
     for p in 0..4u64 {
-        let s = row(SCORES + p * 8)?;
+        let s = row(offsets.scores + p * 8)?;
         if s != [0, 0, 0] {
             println!("player {p} score {} / {}, rounds won {}", s[0], s[1], s[2]);
         }
@@ -1702,6 +1788,53 @@ mod tests {
         let back = unreal_to_halo_pos(ue, delta);
         for (a, b) in halo.iter().zip(back.iter()) {
             assert!((a - b).abs() < 1e-4, "halo={halo:?} back={back:?}");
+        }
+    }
+
+    #[test]
+    fn engine_offsets_select_cu4_and_cu5_and_validate_patches() {
+        let cu4 = engine_offsets(&tagtable::CU4).expect("CU4 offsets");
+        let cu5 = engine_offsets(&tagtable::CU5).expect("CU5 offsets");
+        assert_eq!(cu4.name, "CU4");
+        assert_eq!(cu5.name, "CU5");
+
+        for off in [cu4, cu5] {
+            assert_eq!(off.tls_engine_globals, 0x38);
+            assert_eq!(off.engine_index, 0x846c);
+            assert_eq!(off.scores, 0x32c0);
+            assert_eq!(off.launch_engine_bytes[off.launch_engine_imm_offset], 3);
+            assert_eq!(off.map_variant_reset.len(), 1);
+            for site in off.map_variant_gate.iter().chain(off.map_variant_reset.iter()) {
+                assert_eq!(site.shipped.len(), site.skipped.len(), "{}", site.what);
+                assert_ne!(site.shipped, site.skipped, "{}", site.what);
+            }
+            for (expected_idx, (_, _, obj, vt)) in (1u32..=4).zip(off.engines.iter()) {
+                let actual_idx = off.engines[(expected_idx - 1) as usize].0;
+                assert_eq!(actual_idx, expected_idx);
+                assert_ne!(*obj, 0);
+                assert_ne!(*vt, 0);
+            }
+        }
+
+        // CU4 gate has 3 sites and drops bit 20 (0x10_0000) in 64-bit movabs masks.
+        assert_eq!(cu4.map_variant_gate.len(), 3);
+        assert_eq!(cu4.map_variant_gate[0].shipped[4] ^ cu4.map_variant_gate[0].skipped[4], 0x10);
+        assert_eq!(cu4.map_variant_gate[2].shipped[4] ^ cu4.map_variant_gate[2].skipped[4], 0x10);
+        // CU5 gate adds 0xfe20 (`case 2` Megalo override skip) and drops bit 18 (0x04_0000) in 32-bit mov masks.
+        assert_eq!(cu5.map_variant_gate.len(), 4);
+        assert_eq!(cu5.map_variant_gate[0].rva, 0xfe20);
+        assert_eq!(cu5.map_variant_gate[1].shipped[3] ^ cu5.map_variant_gate[1].skipped[3], 0x04);
+        assert_eq!(cu5.map_variant_gate[3].shipped[3] ^ cu5.map_variant_gate[3].skipped[3], 0x04);
+        // Both zone-set resets convert `je +0x36` (0x74) -> `jmp +0x36` (0xeb).
+        assert_eq!(cu4.map_variant_reset[0].shipped, &[0x74, 0x36]);
+        assert_eq!(cu4.map_variant_reset[0].skipped, &[0xeb, 0x36]);
+        assert_eq!(cu5.map_variant_reset[0].shipped, &[0x74, 0x36]);
+        assert_eq!(cu5.map_variant_reset[0].skipped, &[0xeb, 0x36]);
+
+        assert!(engine_offsets(&tagtable::CU5_HOTFIX).is_err());
+        for mut unknown in [tagtable::CU4, tagtable::CU5] {
+            unknown.dll_sha256 = "0000";
+            assert!(engine_offsets(&unknown).is_err());
         }
     }
 }

@@ -20,6 +20,7 @@
  * same run in update mode (`mjolnir://update`), which first waits for the
  * game to close, since an update cannot replace files the game holds open.
  */
+import AffectedFiles from "../components/AffectedFiles";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -33,6 +34,8 @@ import {
   foldStep,
   formatSize,
   type CheckStep,
+  type EacSetAsideResult,
+  type EacStatus,
   repairsNotCovered,
   setAsideStep,
   type PreflightRequest,
@@ -45,6 +48,7 @@ type StepStatus = "pending" | "running" | "done" | "failed";
 
 type Phase =
   | { kind: "waiting-game" }
+  | { kind: "eac-blocked"; status: EacStatus; busy: boolean; error: string | null }
   | { kind: "checking" }
   | { kind: "review"; check: UpdateCheck; problems: Problem[] }
   | { kind: "applying"; steps: Step[]; status: Record<string, StepStatus>; errors: Record<string, string> }
@@ -154,8 +158,12 @@ export function PreflightProvider({
         // the game gets it.
         setChecks([]);
         setPhase({ kind: "rechecking" });
-        const left = await invoke<Problem[]>("preflight_verify").catch((): Problem[] => []);
-        if (left.length > 0) return setPhase({ kind: "recheck-failed", problems: left });
+        try {
+          const left = await invoke<Problem[]>("preflight_verify");
+          if (left.length > 0) return setPhase({ kind: "recheck-failed", problems: left });
+        } catch (e) {
+          return setPhase({ kind: "error", message: `Could not verify the repair. ${e}` });
+        }
       }
       return launch();
     },
@@ -178,6 +186,26 @@ export function PreflightProvider({
         return launch();
       }
       if (!live()) return;
+      // Rust resolves the installed build, saved preference and set-aside
+      // state together. Don't restore mods if that check failed.
+      let eacStatus: EacStatus;
+      try {
+        eacStatus = await invoke<EacStatus>("get_eac_status");
+      } catch (e) {
+        if (live()) setPhase({ kind: "error", message: String(e) });
+        return;
+      }
+      if (!live()) return;
+      if (!eacStatus.prepare_mods) {
+        if (!eacStatus.direct_launch && !eacStatus.safe_for_online) {
+          setPhase({ kind: "eac-blocked", status: eacStatus, busy: false, error: null });
+          return;
+        }
+        // Mods are already outside the install folder: skip unsupported_restore,
+        // preflight_check, and preflight_verify so online launches never put mod
+        // files back into the EAC-protected game directory.
+        return launch();
+      }
       setChecks([]);
       setPhase({ kind: "checking" });
       // Mods a previous session moved aside come back first, so the check
@@ -187,9 +215,12 @@ export function PreflightProvider({
         invoke<UpdateCheck>("preflight_check").catch(
           (e): UpdateCheck => ({ checked_at: 0, items: [], unreachable: [String(e)], unsupported: [] }),
         ),
-        invoke<Problem[]>("preflight_verify").catch((): Problem[] => []),
+        invoke<Problem[]>("preflight_verify").catch((e) => {
+          if (live()) setPhase({ kind: "error", message: `Could not check the game files. ${e}` });
+          return null;
+        }),
       ]);
-      if (!live()) return;
+      if (!live() || problems === null) return;
       const repairs = repairsNotCovered(problems, check.items);
       const found = check.items.length + repairs.length + check.unsupported.length;
       if (found === 0) return launch();
@@ -229,9 +260,38 @@ export function PreflightProvider({
     if (p) void start(p.request);
   };
 
+  const handleEacSetAside = async () => {
+    if (phase?.kind !== "eac-blocked" || phase.busy) return;
+    setPhase({ ...phase, busy: true, error: null });
+    try {
+      const res = await invoke<EacSetAsideResult>("eac_set_aside_all_mods");
+      appliedRef.current();
+      const next = await invoke<EacStatus>("get_eac_status");
+      if (res.failed.length > 0 || !next.safe_for_online) {
+        const msg =
+          res.failed.length > 0
+            ? `Could not move all mod files: ${res.failed.join("; ")}`
+            : "Some mod files remain in the game folder. Close any open tools or game windows and try again.";
+        setPhase({ kind: "eac-blocked", status: next, busy: false, error: msg });
+        return;
+      }
+      await launch();
+    } catch (e) {
+      setPhase((prev) =>
+        prev?.kind === "eac-blocked" ? { ...prev, busy: false, error: String(e) } : prev,
+      );
+    }
+  };
+
   // Escape closes the dialog when nothing is being written.
   useEffect(() => {
-    if (!phase || phase.kind === "applying" || phase.kind === "launching") return;
+    if (
+      !phase ||
+      phase.kind === "applying" ||
+      phase.kind === "launching" ||
+      (phase.kind === "eac-blocked" && phase.busy)
+    )
+      return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") cancel();
     };
@@ -263,7 +323,7 @@ export function PreflightProvider({
               onLaunch={(update) => {
                 if (phase.kind !== "review") return;
                 const { check, problems } = phase;
-                const fixes = update ? fixSteps(check.items, problems, installLauncherNow, true) : [];
+                const fixes = update ? fixSteps(check.items, problems, installLauncherNow, true, pending.current?.request.replay) : [];
                 // A launcher update ends the run; the restarted launcher
                 // asks about the unsupported mods itself.
                 const restarts = fixes.some((s) => s.restarts);
@@ -274,6 +334,7 @@ export function PreflightProvider({
                 void apply(steps);
               }}
               onRetry={retry}
+              onEacSetAside={() => void handleEacSetAside()}
             />
           </div>
         </div>
@@ -291,6 +352,7 @@ function Body({
   onCancel,
   onLaunch,
   onRetry,
+  onEacSetAside,
 }: {
   phase: Phase;
   checks: CheckStep[];
@@ -300,8 +362,35 @@ function Body({
   onCancel: () => void;
   onLaunch: (update: boolean) => void;
   onRetry: () => void;
+  onEacSetAside: () => void;
 }) {
   switch (phase.kind) {
+    case "eac-blocked": {
+      return (
+        <>
+          <div>
+            <h2 className="text-lg font-bold text-amber-400">Easy Anti-Cheat Safety</h2>
+            <p className="text-sm text-text-secondary mt-1">
+              CU5 added Easy Anti-Cheat for Steam and Game Pass launches. Launching with mods in
+              the game folder risks an integrity violation.
+            </p>
+          </div>
+          <AffectedFiles status={phase.status} />
+          <p className="text-xs text-text-secondary">
+            For MJOLNIR lobbies on Steam, cancel and choose Launch EXE directly in Launcher settings.
+          </p>
+          {phase.error && <ErrorNote>{phase.error}</ErrorNote>}
+          <div className="flex flex-wrap gap-2 pt-1">
+            <ActionButton tone="gold" disabled={phase.busy} onClick={onEacSetAside}>
+              {phase.busy ? "Setting Aside…" : "Set Aside Mods for Protected Play"}
+            </ActionButton>
+            <ActionButton tone="neutral" disabled={phase.busy} onClick={onCancel}>
+              Cancel
+            </ActionButton>
+          </div>
+        </>
+      );
+    }
     case "waiting-game":
       return (
         <>
@@ -363,7 +452,7 @@ function Body({
     case "launching":
       return (
         <p className="flex items-center gap-2 text-sm text-text-secondary">
-          <Spinner className="w-4 h-4" /> Starting the game…
+          <Spinner className="w-4 h-4" /> Starting the game… If Steam opens, finish signing in.
         </p>
       );
     case "error":
@@ -433,6 +522,8 @@ function Body({
     }
     case "review": {
       const { check, problems } = phase;
+      const multiplayer = problems.find((p) => p.kind === "multiplayer");
+      const damaged = problems.filter((p) => p.kind !== "multiplayer");
       const fixes = check.items.length + problems.length;
       const launcherFirst = check.items.some((o) => o.kind === "launcher");
       return (
@@ -462,11 +553,19 @@ function Body({
             </section>
           )}
 
-          {problems.length > 0 && (
+          {multiplayer && (
+            <section className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
+              <h3 className="text-sm font-semibold text-amber-400">Multiplayer needs a repair</h3>
+              <p className="mt-1 text-sm text-text-secondary">{multiplayer.detail}</p>
+              <p className="mt-2 text-xs text-text-secondary">Halo will start once these requirements are ready.</p>
+            </section>
+          )}
+
+          {damaged.length > 0 && (
             <section>
               <h3 className="text-sm font-semibold mb-1">Damaged installs</h3>
               <ul className="text-sm text-text-secondary space-y-0.5">
-                {problems.map((p) => (
+                {damaged.map((p) => (
                   <li key={`${p.kind}:${p.id}`}>
                     {p.name}: <span className="text-xs">{p.detail}</span>
                   </li>
@@ -525,7 +624,7 @@ function Body({
               // No "launch without updating": an out-of-date player splits
               // the fireteam. Being offline still launches (nothing found).
               <ActionButton onClick={() => onLaunch(true)}>
-                {launcherFirst ? "Update the launcher" : "Update and launch"}
+                {launcherFirst ? "Update the launcher" : multiplayer ? "Repair and launch" : "Update and launch"}
               </ActionButton>
             ) : (
               <ActionButton onClick={() => onLaunch(false)}>Launch</ActionButton>

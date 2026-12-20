@@ -124,6 +124,7 @@ local function renderRaw()
     return head..table.concat(rows,"\n")
 end
 local presenter=Map.new({
+    displayName=dofile("mods/MJOLNIRHud/Scripts/player_text.lua").display,
     now=function()return clock end,match=function()return liveMatch end,
     blocked=function()return typing end,hidden=function()return hudHidden end,
     localIndex=function()return 0 end,log=function(message)error(message)end,
@@ -293,6 +294,9 @@ eq(w.Label6.text,"Hub Display")
 liveMatch.players[2].display="Hub\n Display"
 clock=clock+.3;renderTick=renderTick+1;presenter.tick()
 eq(slateWrites,beforeWrites,"signature uses exact sanitized displayed label")
+liveMatch.players[2].display="𝙏"..string.rep("ツ",21)
+clock=clock+.3;renderTick=renderTick+1;presenter.tick()
+eq(w.Label6.text,"T"..string.rep("ツ",19),"20 complete characters in a teammate label")
 liveMatch.players[2]=nil
 clock=clock+.3;renderTick=renderTick+1;presenter.tick()
 assert(slateWrites>beforeWrites,"removed name must restore fallback");checks=checks+1

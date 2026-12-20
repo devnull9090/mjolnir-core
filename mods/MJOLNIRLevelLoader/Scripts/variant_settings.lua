@@ -198,9 +198,12 @@ function VariantSettings.forMode(settings, mode, descriptor)
         -- `vehicles.*` are the vehicle sets (vehicle_sets.lua), and `bots`
         -- `bot_type` and `bot_level` MJOLNIRHud's bots, not fields.
         -- `kit` is the host's starting equipment, which picks a kit of
-        -- the level's (kitSettings, kitTraits).
+        -- the level's (kitSettings, kitTraits). `sprint` is the host's
+        -- SPRINT, which MJOLNIRLobby's DLL applies to the globals tag
+        -- (VariantSettings.sprintExport).
         local bots = key == "bots" or key == "bot_type" or key == "bot_level"
-        if key:sub(1, 6) ~= "score." and key:sub(1, 9) ~= "vehicles." and not bots and key ~= "kit" then
+        if key:sub(1, 6) ~= "score." and key:sub(1, 9) ~= "vehicles." and not bots and key ~= "kit"
+            and key ~= "sprint" then
             out[key] = value
         end
     end
@@ -210,6 +213,13 @@ function VariantSettings.forMode(settings, mode, descriptor)
     -- condition. Preserve that variant's threshold, including dev variants.
     if descriptor and descriptor.lockScore then out.score = nil end
     return out
+end
+
+--- The export of MJOLNIRLobby's DLL that a match with these settings calls
+--- before it loads: `sprint=0` takes sprint out of the match, and anything
+--- else (no key, or no settings at all) leaves the game's own.
+function VariantSettings.sprintExport(settings)
+    return (settings or {}).sprint == 0 and "mjolnir_sprint_off" or "mjolnir_sprint_on"
 end
 
 --- The insertion point slot of every game type (MJOLNIRLobby's modes.lua).

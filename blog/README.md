@@ -46,7 +46,9 @@ New post images go in `hub/public/blog-images/<slug>/`. An image whose path
 ends `?before=<path>`, as in
 `![alt](/blog-images/<slug>/after.jpg?before=/blog-images/<slug>/before.jpg)`,
 draws a before-and-after slider. Its sides read Classic and Remastered unless
-the path adds `&labels=First%20boot,Now`.
+the path adds `&labels=First%20boot,Now`. Append `&start=after` to show the
+entire new image until the reader moves the divider. By default both halves
+are visible.
 
 A link whose title is an exact time, as in
 `[Saturday, November 7, 6 PM MST](https://discord.gg/x?event=1 "2026-11-08T01:00:00Z")`,

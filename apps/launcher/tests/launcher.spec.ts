@@ -1,0 +1,504 @@
+import { expect, test, type Page } from "@playwright/test";
+import { resolve } from "node:path";
+
+const open = async (page: Page, query = "") => {
+  await page.route("https://**/*", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (!pathname.startsWith("/fixtures/")) return route.abort();
+    const file = pathname.split("/").pop()!;
+    const folder = file === "crossline-overview.webp" ? "docs-images/forge-showcase"
+      : file === "valley.webp" ? "blog-images/pelican-warfare" : "blog-images/ce-maps-remastered";
+    return route.fulfill({ path: resolve("../../hub/public", folder, file) });
+  });
+  await page.goto("/tests/fixture.html?" + query);
+  await expect(page.getByRole("heading", { name: /Halo/ })).toBeVisible({ timeout: 15_000 });
+};
+
+const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("button", { name, exact: true });
+const snapshot = async (page: Page, name: string) => {
+  if (!process.env.LAUNCHER_PREVIEWS) return;
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all([...document.images].map((img) => img.decode().catch(() => {})));
+  });
+  await page.mouse.move(0, 0);
+  await page.screenshot({ path: resolve(process.env.LAUNCHER_PREVIEWS, name + ".png"), animations: "disabled" });
+};
+
+test.beforeEach(({page}) => {
+  page.on("pageerror", e => { throw e; });
+});
+test("desktop layout", async ({page}) => {
+  await open(page, "updates");
+  await expect(page.getByText("Modded play")).toBeVisible();
+  await expect(page.getByText("Pelican Warfare")).toBeVisible();
+  await snapshot(page, "Home");
+  for (const view of ["Theater", "Game settings", "My Mods", "Launcher settings", "Browse Hub", "Multiplayer", "Updates", "Tools"]) {
+    await nav(page, view).click();
+    await expect(page.locator("main h1, main h2").first()).toBeVisible();
+    await snapshot(page, view);
+  }
+});
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+type Command = { cmd: string; args: unknown };
+const calls = (page: Page, command: string) =>
+  page.evaluate((cmd) => (window as Window & { calls?: Command[] }).calls?.filter((c) => c.cmd === cmd) ?? [], command);
+
+test("one launch action, crash report behind the bell, no automatic report", async ({page}) => {
+  await open(page);
+  await expect(button(page, "Launch Game")).toHaveCount(1);
+  await expect(button(page, "Send report")).not.toBeVisible();
+  await button(page, "Notifications").click();
+  await expect(button(page, "Send report")).toBeVisible();
+  await button(page, "What's sent?").click();
+  await snapshot(page, "Notifications");
+  await page.keyboard.press("Escape");
+  expect(await calls(page, "crash_send")).toHaveLength(0);
+  await button(page, "Launch Game").click();
+  await expect.poll(() => calls(page, "launch_game")).toHaveLength(1);
+  expect(await calls(page, "preflight_verify")).toHaveLength(1);
+});
+
+test("Launch Game repairs a Core-only install, rechecks, then starts once", async ({page}) => {
+  await open(page, "coreOnly");
+  await button(page, "Launch Game").click();
+  await expect(page.getByText(/Install MJOLNIRLevelLoader, MJOLNIRLobby, MJOLNIRHud, CE runtime/)).toBeVisible();
+  await snapshot(page, "Multiplayer repair");
+  await button(page, "Cancel").click();
+  expect(await calls(page, "repair_multiplayer")).toHaveLength(0);
+  expect(await calls(page, "launch_game")).toHaveLength(0);
+  await nav(page, "My Mods").click();
+  await button(page, "Launch Game").click();
+  await button(page, "Repair and launch").click();
+  await expect.poll(() => calls(page, "launch_game")).toHaveLength(1);
+  const order = await page.evaluate(() => (window as Window & { calls?: Command[] }).calls?.map(c => c.cmd));
+  expect(order?.filter(c => ["repair_multiplayer", "preflight_verify", "launch_game"].includes(c))).toEqual(
+    ["preflight_verify", "preflight_verify", "repair_multiplayer", "preflight_verify", "launch_game"]);
+  expect(await calls(page, "hub_install_multiplayer")).toHaveLength(0);
+});
+
+test("failed, incomplete or unverifiable multiplayer repairs never launch", async ({page}) => {
+  for (const [param, message] of [
+    ["offline", "Cannot download the signed set."],
+    ["partial", "Some files still differ"],
+    ["verifyError", "Could not verify the repair."],
+  ]) {
+    await open(page, "coreOnly&" + param);
+    await button(page, "Launch Game").click();
+    await button(page, "Repair and launch").click();
+    await expect(page.getByText(message, { exact: false })).toBeVisible();
+    expect(await calls(page, "launch_game")).toHaveLength(0);
+  }
+});
+
+test("protected and already running games skip multiplayer changes", async ({page}) => {
+  for (const param of ["aside", "running"]) {
+    await open(page, "coreOnly&" + param);
+    await button(page, "Launch Game").click();
+    await expect.poll(() => calls(page, "launch_game")).toHaveLength(1);
+    expect(await calls(page, "preflight_verify")).toHaveLength(0);
+    expect(await calls(page, "repair_multiplayer")).toHaveLength(0);
+  }
+});
+
+test("Theater keeps older films visible and prevents an incompatible launch", async ({page}) => {
+  await open(page, "mixedBuilds");
+  await nav(page, "Theater").click();
+  await expect(page.getByText("Playback requires CU4")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Play Timberland from/ })).toBeDisabled();
+  await button(page, "Recording details for Timberland").click();
+  await expect(page.getByText(/This CU4 recording needs/)).toBeVisible();
+  await expect(button(page, "Play")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Filter recordings").selectOption("compatible");
+  await expect(page.getByRole("button", { name: /Play Timberland from/ })).toHaveCount(0);
+  expect(await calls(page, "play_local_replay")).toHaveLength(0);
+  await page.getByRole("button", { name: /Play Blood Gulch from/ }).click();
+  await expect.poll(() => calls(page, "play_local_replay")).toHaveLength(1);
+  expect((await calls(page, "play_local_replay"))[0].args).toMatchObject({
+    selection: {film_name: "blood-gulch.filmhce", profile: null},
+  });
+});
+
+test("protected play actions require intent, list appears only on request", async ({page}) => {
+  await open(page);
+  await button(page, "Modded play").click();
+  await expect(page.getByText(/2,460 mod files/)).toBeVisible();
+  const file = page.getByText("Meteorite/Content/Paks/packchunk-17.pak", {exact:true});
+  await expect(file).toHaveCount(0);
+  await snapshot(page, "Play options");
+  await page.getByText("Review affected files").click();
+  await expect(file).toHaveCount(1);
+  expect(await calls(page, "eac_set_aside_all_mods")).toHaveLength(0);
+  await button(page, "Set Aside Mods for Protected Play").click();
+  await expect(button(page, "Restore Mods")).toBeVisible();
+  await button(page, "Restore Mods").click();
+  await expect(page.getByText(/Restored 2462 items/)).toBeVisible();
+  await button(page, "Launch method").click();
+  await expect(page.getByText("Launch EXE directly", {exact:true})).toBeVisible();
+});
+
+test("search by shortcut or topic with keyboard navigation", async ({page}) => {
+  await open(page);
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("combobox", { name: "Search" });
+  await expect(search).toBeFocused();
+  await search.fill("blood");
+  await expect(page.getByRole("option", {name:/Blood Gulch/})).toHaveCount(1);
+  await search.fill("settings");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("option", { selected: true })).toContainText("Launcher settings");
+  await snapshot(page, "Search");
+  await search.fill("resolution");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Resolution", { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await calls(page, "launch_game")).toHaveLength(0);
+});
+
+test("display draft survives navigation, validates dimensions and only writes edits", async ({page}) => {
+  await open(page);
+  await nav(page, "Game settings").click();
+  await page.getByLabel("Resolution", {exact:true}).selectOption("custom");
+  const width = page.getByLabel("Width in pixels");
+  await width.fill("64");
+  await expect(button(page, "Save changes")).toBeDisabled();
+  await width.fill("2200");
+  await page.getByLabel("Height in pixels").fill("1100");
+  await page.getByLabel("Frame rate limit").selectOption("custom");
+  await page.getByLabel("Custom FPS").fill("0");
+  await expect(button(page, "Save changes")).toBeDisabled();
+  await page.getByLabel("Custom FPS").fill("72");
+  await snapshot(page, "Custom size");
+  await nav(page, "Home").click();
+  await button(page, "Edit game settings").click();
+  await expect(width).toHaveValue("2200");
+  await expect(page.getByLabel("Game edition")).toBeDisabled();
+  expect(await calls(page, "save_game_settings")).toHaveLength(0);
+  await button(page, "Save changes").click();
+  await expect(page.getByText("Saved for next launch")).toBeVisible();
+  expect((await calls(page, "save_game_settings"))[0].args).toEqual({
+    edition: "Windows", revision: "r1", changes: { ResolutionSizeX: "2200", ResolutionSizeY: "1100", FrameRateLimit: "72" },
+  });
+  await button(page, "Restore previous").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(await calls(page, "restore_game_settings")).toHaveLength(0);
+  await button(page, "Restore settings").click();
+  await expect(page.getByLabel("Resolution", {exact:true})).toHaveValue("1920x1080");
+});
+
+test("graphics preset, per-field override, audio and discard", async ({page}) => {
+  await open(page);
+  await nav(page, "Game settings").click();
+  await page.getByLabel("Game edition").selectOption("WinGDK");
+  await button(page, "Graphics").click();
+  await page.getByLabel("Quality preset").selectOption("2");
+  await page.getByLabel("Textures").selectOption("3");
+  await expect(page.getByLabel("Quality preset")).toHaveValue("custom");
+  await snapshot(page, "Graphics");
+  await button(page, "Audio").click();
+  await page.getByLabel("Master volume").fill("35");
+  await snapshot(page, "Audio");
+  await expect(page.getByText("11 unsaved changes")).toBeVisible();
+  await button(page, "Discard").click();
+  await expect(page.getByLabel("Master volume")).toHaveValue("72");
+  expect(await calls(page, "save_game_settings")).toHaveLength(0);
+  await button(page, "Display").click();
+  await page.getByRole("switch", { name: "VSync" }).click();
+  await button(page, "Reload settings").click();
+  await button(page, "Discard and reload").click();
+  await expect(page.getByRole("switch", { name: "VSync" })).not.toBeChecked();
+});
+
+test("running game and stale revision do not allow silent settings changes", async ({page}) => {
+  await open(page, "running");
+  await nav(page, "Game settings").click();
+  await page.getByRole("switch", {name:"VSync"}).click();
+  await expect(button(page, "Save changes")).toBeDisabled();
+  await expect(page.getByText(/Close Halo/)).toBeVisible();
+  await open(page, "stale");
+  await nav(page, "Game settings").click();
+  await page.getByRole("switch", {name:"VSync"}).click();
+  await button(page, "Save changes").click();
+  await expect(page.getByText(/changed on disk/)).toBeVisible();
+  await expect(page.getByText("1 unsaved change")).toBeVisible();
+});
+
+test("Theater distinguishes matching filenames in different save folders", async ({page}) => {
+  await open(page, "profiles");
+  await nav(page, "Theater").click();
+  const folders = page.getByLabel("Save folder", { exact: true });
+  await expect(page.getByRole("article")).toHaveCount(8);
+  await snapshot(page, "Save folders");
+  await folders.selectOption("Saved__mj2");
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await button(page, "Recording details for Blood Gulch").click();
+  await expect(page.getByRole("dialog")).toContainText("Saved__mj2");
+  await expect(page.getByRole("dialog")).toContainText("Double kill");
+  const expected = { filmName: "asq_megalo--1_bgl.film", profile: "Saved__mj2" };
+  expect((await calls(page, "local_replay_bookmarks"))[0].args).toEqual(expected);
+  await page.getByRole("dialog").getByRole("button", { name: "Upload to Hub" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Local save folder · Saved__mj2");
+  expect((await calls(page, "prepare_replay_upload"))[0].args).toEqual(expected);
+  await button(page, "Cancel").click();
+  expect(await calls(page, "upload_local_replay")).toHaveLength(0);
+  await page.setViewportSize({width:720, height:480});
+  await folders.selectOption("Saved_TestSessionWithLongName");
+  await expect(page.getByRole("article")).toHaveCount(1);
+  expect(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await snapshot(page, "Save folders 720");
+  await page.getByLabel("Search recordings").fill("absent");
+  await button(page, "Clear filters").click();
+  await expect(page.getByRole("article")).toHaveCount(8);
+});
+
+test("Theater search, local-only review, cancellation, bookmark choice and publish", async ({page}) => {
+  await open(page);
+  await nav(page, "Theater").click();
+  await page.getByLabel("Search recordings").fill("Timber");
+  await expect(page.getByLabel("Save folder", {exact:true})).toHaveCount(0);
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(button(page, "View on Hub")).toBeVisible();
+  await page.getByLabel("Search recordings").clear();
+  await page.getByLabel("Filter recordings").selectOption("bookmarks");
+  await expect(page.getByRole("article")).toHaveCount(3);
+  const upload = button(page, "Upload to Hub").first();
+  await upload.click();
+  await expect(page.getByRole("dialog")).toContainText("Anyone can download");
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await page.getByText("Review bookmark labels").click();
+  await expect(page.getByText(/Double kill/)).toBeVisible();
+  await snapshot(page, "Review upload");
+  await button(page, "Cancel").click();
+  expect(await calls(page, "upload_local_replay")).toHaveLength(0);
+  await expect.poll(() => calls(page, "discard_replay_upload")).toHaveLength(1);
+  await upload.click();
+  await page.getByRole("checkbox").check();
+  await button(page, "Publish recording").click();
+  await expect(page.getByText("Recording shared", {exact:true})).toBeVisible();
+  expect((await calls(page, "upload_local_replay")).map(c => c.args)).toEqual([
+    { account: "pilot", ticket: 123, includeBookmarks: true },
+  ]);
+  await button(page, "Done").click();
+  await expect(page.getByRole("article").first()).toContainText("View on Hub");
+});
+
+test("Theater never uploads in the background, including offline or failed shares", async ({page}) => {
+  await open(page, "signedout");
+  await nav(page, "Theater").click();
+  await expect(button(page, "Sign in to upload").first()).toBeVisible();
+  expect(await calls(page, "prepare_replay_upload")).toHaveLength(0);
+  await open(page, "fail");
+  await nav(page, "Theater").click();
+  await button(page, "Upload to Hub").first().click();
+  await button(page, "Publish recording").click();
+  await expect(page.getByRole("dialog")).toContainText("Hub unavailable");
+  expect((await calls(page, "upload_local_replay"))[0].args).toMatchObject({ includeBookmarks: false });
+  await button(page, "Review again").click();
+  await expect(button(page, "Publish recording")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await calls(page, "upload_local_replay")).toHaveLength(1);
+});
+
+test("Theater discovery and explicit installation without launching", async ({page}) => {
+  await open(page, "empty");
+  await nav(page, "Theater").click();
+  await expect(page.getByText("No recordings yet")).toBeVisible();
+  await button(page, "Browse community films").click();
+  await expect(page.getByText(/Blood Gulch · Capture the Flag/)).toBeVisible();
+  await snapshot(page, "Community films");
+  await page.getByText("View film").click();
+  await expect(page.getByRole("dialog")).toContainText("Double kill");
+  expect(await calls(page, "install_hub_replay")).toHaveLength(0);
+  await snapshot(page, "Install recording");
+  await button(page, "Install in Theater").click();
+  await expect(page.getByRole("dialog")).toContainText(/Installed .*\.film/);
+  expect(await calls(page, "install_hub_replay")).toHaveLength(1);
+  expect(await calls(page, "launch_game")).toHaveLength(0);
+  expect(await calls(page, "play_local_replay")).toHaveLength(0);
+});
+
+test("Theater Play confirms first setup, targets the selected save and cancels a queued film", async ({page}) => {
+  await open(page, "profiles&needsHelper&player=waiting");
+  await nav(page, "Theater").click();
+  await page.getByLabel("Save folder", { exact: true }).selectOption("Saved__mj2");
+  const play = page.getByRole("button", { name: /^Play Blood Gulch from Saved__mj2/ });
+  await play.click();
+  await expect(page.getByRole("dialog")).toContainText("MJOLNIRReplay");
+  await snapshot(page, "Enable Play");
+  await button(page, "Cancel").click();
+  expect(await calls(page, "play_local_replay")).toHaveLength(0);
+  expect(await calls(page, "preflight_verify")).toHaveLength(0);
+  await play.click();
+  await button(page, "Enable & play").click();
+  await expect(page.getByText(/Starting Halo\. Finish/)).toBeVisible();
+  await expect(play).toBeDisabled();
+  const selection = { film_name: "asq_megalo--1_bgl.film", profile: "Saved__mj2", revision: "other-2" };
+  expect((await calls(page, "check_replay_playback"))[0].args).toEqual({ selection });
+  expect((await calls(page, "play_local_replay")).map(c => c.args)).toEqual([{ selection, enableHelper: true }]);
+  expect(await calls(page, "preflight_verify")).toHaveLength(1);
+  expect(await calls(page, "launch_game")).toHaveLength(0);
+  expect(await calls(page, "upload_local_replay")).toHaveLength(0);
+  await snapshot(page, "Play pending");
+  await nav(page, "Home").click();
+  await button(page, "Cancel").click();
+  await expect(page.getByText(/Starting Halo\. Finish/)).toHaveCount(0);
+  expect((await calls(page, "cancel_replay_playback"))[0].args).toEqual({id: "request-1"});
+  await nav(page, "Theater").click();
+  await expect(play).toBeEnabled();
+});
+
+test("Theater details can play in the current game without restarting it", async ({page}) => {
+  await open(page, "running&player=waiting_menu");
+  await nav(page, "Theater").click();
+  await button(page, "Recording details for Blood Gulch").click();
+  await button(page, "Play").click();
+  await expect(page.getByText(/Return to Halo’s main menu to begin/)).toBeVisible();
+  expect((await calls(page, "play_local_replay"))[0].args).toEqual({
+    selection: { film_name: "asq_megalo--1_bgl.film", profile: null, revision: "clip-0" }, enableHelper: false,
+  });
+  expect(await calls(page, "launch_game")).toHaveLength(0);
+  expect(await calls(page, "preflight_verify")).toHaveLength(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("Theater community Play uses the actual filename returned by the installer", async ({page}) => {
+  await open(page, "empty");
+  await nav(page, "Theater").click();
+  await button(page, "Browse community films").click();
+  await page.getByText("View film").click();
+  await button(page, "Install & play").click();
+  await expect(page.getByText("Playing in Halo")).toBeVisible();
+  expect(await calls(page, "install_hub_replay")).toHaveLength(1);
+  expect((await calls(page, "play_local_replay"))[0].args).toEqual({
+    selection: { film_name: "replay-downloaded.film", profile: null, revision: "downloaded" }, enableHelper: false,
+  });
+  expect(await calls(page, "launch_game")).toHaveLength(0);
+  await button(page, "Dismiss playback status").click();
+  await expect(page.getByText("Playing in Halo")).toHaveCount(0);
+});
+
+test("Theater explains pre-launch and game-side playback failures", async ({page}) => {
+  for (const [params, message] of [
+    ["blocked", "Playback needs modded play"], ["gone", "Recording not found"],
+    ["player=missing_map", "This map is unavailable"], ["player=incompatible", "different game build"],
+  ]) {
+    await open(page, params);
+    await nav(page, "Theater").click();
+    const play = page.getByRole("button", { name: /^Play Blood Gulch/ });
+    await play.click();
+    await expect(page.getByRole("dialog")).toContainText(message);
+    expect(await calls(page, "play_local_replay")).toHaveLength(params.startsWith("player=") ? 1 : 0);
+    expect(await calls(page, "launch_game")).toHaveLength(0);
+    await button(page, "Done").click();
+    await expect(play).toBeEnabled();
+  }
+});
+
+test("moving a mod requires seeing its neighbors, configurable scripts are easy to reach", async ({page}) => {
+  await open(page, "updates");
+  await nav(page, "My Mods").click();
+  await page.getByLabel("Search content mods").fill("Sidewinder");
+  const move = button(page, "Move sidewinder-ring up");
+  await expect(move).toBeDisabled();
+  await expect(page.getByText(/1 of 5 shown/)).toBeVisible();
+  await button(page, "Clear filters").click();
+  await expect(move).toBeEnabled();
+  await page.getByLabel("Filter content mods").selectOption("updates");
+  await expect(page.getByText(/2 of 5 shown/)).toBeVisible();
+  await page.getByRole("button", {name:/Script mods/}).click();
+  await page.getByLabel("Search scripts").fill("theater");
+  await button(page, "Settings").click();
+  await expect(page.getByLabel("Configure mod")).toHaveValue("MJOLNIRTheater");
+  await expect(page.getByRole("switch", {name:"Record matches automatically"})).toBeChecked();
+  await snapshot(page, "Mod settings");
+  await nav(page, "Theater").click();
+  await button(page, "Recording settings").click();
+  await page.getByRole("switch", {name:"Bookmark kills and multikills"}).click();
+  await button(page, "Save settings").click();
+  expect((await calls(page, "save_mod_settings"))[0].args).toMatchObject({
+    modId: "MJOLNIRTheater", values: { bookmark_kills: false, auto_upload_replays: false },
+  });
+});
+
+test("offline and missing-game states preserve local access", async ({page}) => {
+  await open(page, "offline");
+  await expect(page.getByText("Hub offline", {exact:true})).toBeVisible();
+  await expect(button(page, "Launch Game")).toBeEnabled();
+  await snapshot(page, "Offline");
+  await nav(page, "Theater").click();
+  await expect(page.getByRole("article")).toHaveCount(5);
+  await button(page, "Review 3 bookmarks for Blood Gulch").click();
+  await expect(page.getByRole("dialog")).toContainText("Flag captured");
+  expect(await calls(page, "prepare_replay_upload")).toHaveLength(0);
+  await open(page, "missing");
+  await expect(button(page, "Find game")).toBeVisible();
+  await nav(page, "Game settings").click();
+  await expect(page.getByText("No settings file yet")).toBeVisible();
+  await expect(button(page, "Save changes")).toHaveCount(0);
+});
+
+for (const [width, height] of [[720, 480], [891, 552], [1000, 680], [1440, 900]]) {
+  test(`layout at ${width} × ${height} keeps navigation and actions in reach`, async ({page}) => {
+    await page.setViewportSize({width, height});
+    await open(page, "updates");
+    await expect(page.getByText("Modded play")).toBeVisible();
+    for (const view of ["Home", "Theater", "Game settings", "My Mods", "Launcher settings", "Browse Hub", "Multiplayer", "Updates", "Tools"]) {
+      await nav(page, view).click();
+      await expect(nav(page, view)).toHaveAttribute("aria-current", "page");
+      await expect(page.locator("main h1, main h2").first()).toBeVisible();
+      await expect(button(page, "Launch Game")).toHaveCount(1);
+      if ((width === 720 || width === 1440) && ["Home", "Theater", "Game settings"].includes(view)) {
+        await snapshot(page, `${view} ${width}`);
+      }
+      const sizes = await page.evaluate(() => [...document.querySelectorAll("nav,header,main")].map(el =>
+        [el.tagName, el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight] as const));
+      for (const [tag, horizontal, vertical] of sizes) {
+        expect(horizontal, `${view} ${tag} horizontal overflow`).toBeLessThanOrEqual(1);
+        if (tag === "NAV") expect(vertical, `${view} clipped sidebar`).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+}
+
+test("Updates keeps the remote launcher's button and heading contract", async ({page}) => {
+  await open(page, "updates");
+  const updates = page.locator("nav button").filter({hasText:/^Updates\s*\d*$/});
+  await expect(updates).toHaveText("Updates2");
+  await updates.click();
+  await expect(page.locator("h2").filter({ hasText: /^2 updates available/ })).toBeVisible();
+  await expect(page.locator("button").filter({ hasText: /^Update all/ })).toBeEnabled();
+});
+
+test("a protected store launch stays blocked and set-aside installs offer restore", async ({page}) => {
+  await open(page, "blocked");
+  await expect(page.getByText("Launch blocked")).toBeVisible();
+  await button(page, "Launch Game").click();
+  await expect(page.getByText("Easy Anti-Cheat Safety")).toBeVisible();
+  await expect(page.getByText(/Review affected files/)).toBeVisible();
+  expect(await calls(page, "launch_game")).toHaveLength(0);
+  await button(page, "Cancel").click();
+  await open(page, "aside");
+  await nav(page, "My Mods").click();
+  await expect(page.getByText("Mods set aside for protected play")).toBeVisible();
+  await button(page, "Protected play").click();
+  await button(page, "Restore Mods").click();
+  await expect(page.getByLabel("Search content mods")).toBeVisible();
+  expect(await calls(page, "install_modpack")).toHaveLength(0);
+});
+
+test("launcher preferences, setup and diagnostics are reachable", async ({page}) => {
+  await open(page);
+  await nav(page, "Launcher settings").click();
+  await expect(page.getByRole("radio", {name:/Launch EXE directly/})).toBeChecked();
+  await button(page, "Installation").click();
+  await expect(page.getByText("Install folder", {exact:true})).toBeVisible();
+  await button(page, "Support").click();
+  await expect(page.getByRole("switch", {name:"Show UE4SS console"})).toBeVisible();
+  await button(page, "About").click();
+  await page.getByText("Font and icon licenses").click();
+  await expect(page.getByText("Lucide", {exact:true})).toBeVisible();
+  expect(await calls(page, "save_settings")).toHaveLength(0);
+});

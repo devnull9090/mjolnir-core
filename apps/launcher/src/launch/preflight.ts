@@ -66,7 +66,7 @@ export function foldStep(list: CheckStep[], step: CheckStep): CheckStep[] {
 }
 
 export interface Problem {
-  kind: "core" | "code" | "content";
+  kind: "core" | "code" | "content" | "multiplayer";
   id: string;
   name: string;
   detail: string;
@@ -75,6 +75,31 @@ export interface Problem {
 
 export interface SetAsideResult {
   moved: number;
+  failed: string[];
+}
+
+export interface EacStatus {
+  eac_present: boolean;
+  direct_launch: boolean;
+  prepare_mods: boolean;
+  active_ue4ss_files: string[];
+  active_mod_paks: string[];
+  active_bytes: number;
+  set_aside_count: number;
+  set_aside_active: boolean;
+  set_aside_dir: string | null;
+  safe_for_online: boolean;
+}
+
+export interface EacSetAsideResult {
+  moved: number;
+  failed: string[];
+  backup_dir: string | null;
+}
+
+export interface EacRestoreResult {
+  restored: number;
+  kept: string[];
   failed: string[];
 }
 
@@ -121,13 +146,13 @@ export function updateStep(o: Outdated): Step {
  * with its own code. `resume_after_update_set` leaves it a note of what was
  * under way (`launch`: start the game after), read at startup (App.tsx).
  */
-export function launcherStep(o: Outdated, installLauncher: () => Promise<void>, launch: boolean): Step {
+export function launcherStep(o: Outdated, installLauncher: () => Promise<void>, launch: boolean, replay?: ReplaySelection): Step {
   return {
     key: `update:${o.kind}:${o.id}`,
     label: `Update ${o.name}${o.installed ? ` ${o.installed}` : ""} → ${o.latest}, then restart it`,
     restarts: true,
     run: async () => {
-      await invoke("resume_after_update_set", { launch, keys: [] });
+      await invoke("resume_after_update_set", { launch, keys: [], replay });
       try {
         await installLauncher();
       } catch (e) {
@@ -148,18 +173,27 @@ export function fixSteps(
   repairs: Problem[],
   installLauncher: () => Promise<void>,
   launch: boolean,
+  replay?: ReplaySelection,
 ): Step[] {
   const launcher = items.find((o) => o.kind === "launcher");
-  if (launcher) return [launcherStep(launcher, installLauncher, launch)];
+  if (launcher) return [launcherStep(launcher, installLauncher, launch, replay)];
   return [...items.map(updateStep), ...repairs.map(repairStep)];
 }
 
 export function repairStep(p: Problem): Step {
   const key = `repair:${p.kind}:${p.id}`;
+  const { kind } = p;
+  if (kind === "multiplayer") {
+    return {
+      key,
+      label: "Restore multiplayer requirements",
+      run: () => invoke<void>("repair_multiplayer", { task: key }),
+    };
+  }
   return {
     key,
     label: `Reinstall ${p.name}`,
-    run: () => install(p.kind, p.id, p.release_id, key),
+    run: () => install(kind, p.id, p.release_id, key),
   };
 }
 
@@ -186,7 +220,15 @@ export function repairsNotCovered(problems: Problem[], items: Outdated[]): Probl
   return problems.filter((p) => !items.some((o) => o.kind === p.kind && o.id === p.id));
 }
 
+export interface ReplaySelection {
+  film_name: string;
+  profile: string | null;
+  revision: string;
+}
+
 export interface PreflightRequest {
+  /** Preserve the exact film across a launcher update without storing a path. */
+  replay?: ReplaySelection;
   /** Starts the game (or hands a join over); runs once the checks pass. */
   launch: () => Promise<void>;
   /**

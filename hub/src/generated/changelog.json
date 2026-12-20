@@ -39,6 +39,563 @@
   ],
   "releases": [
     {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.74.0",
+      "tag": "mods-v0.74.0",
+      "title": "Medal icons join the kill feed and on-screen titles",
+      "date": "2026-12-20",
+      "summary": "Choose Update all in the launcher to see CU5 medal icons with your multiplayer awards and turn on a personal feed for AI encounters.",
+      "body": "### Added\n\n- **Medal icons in MJOLNIR matches.** Look above the title for the medal you earned. Shared awards such as First Blood also show a small badge in everyone’s feed. Only the player who earned the medal sees the large title.\n- **Personal AI encounters.** Type `/pve grouped` in match chat to combine similar kills into a row like **You → Grunt x3**. Use `/pve all` for one row per kill or `/pve` for your totals. The feed can also show which enemy killed you. Your personal rows and awards stay on your screen and leave the scoreboard alone.\n- **A saved preference.** To use the same setting next match, open **My Mods → MJOLNIRHud → Settings → Personal AI encounters** in the launcher. It starts off. Use `/pve off` to clear your totals and turn it off for the rest of the match.\n\n### Changed\n\n- HUD 0.33.1 loads medal images in the background. A late image can’t replace the next award. Sniper Headshot gets one title even when the game also reports a plain headshot.\n- These changes apply to MJOLNIR matches. Stock Firefight, Campaign and Theater keep their own displays.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Medal icons in MJOLNIR matches. Look above the title for the medal you earned. Shared awards such as First Blood also show a small badge in everyone’s feed. Only the player who earned the medal sees the large title.",
+            "Personal AI encounters. Type /pve grouped in match chat to combine similar kills into a row like You → Grunt x3. Use /pve all for one row per kill or /pve for your totals. The feed can also show which enemy killed you. Your personal rows and awards stay on your screen and leave the scoreboard alone.",
+            "A saved preference. To use the same setting next match, open My Mods → MJOLNIRHud → Settings → Personal AI encounters in the launcher. It starts off. Use /pve off to clear your totals and turn it off for the rest of the match."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "HUD 0.33.1 loads medal images in the background. A late image can’t replace the next award. Sniper Headshot gets one title even when the game also reports a plain headshot.",
+            "These changes apply to MJOLNIR matches. Stock Firefight, Campaign and Theater keep their own displays."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.74.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.74.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.74.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.30.0",
+      "tag": "launcher-v0.30.0",
+      "title": "Multiplayer repair, Theater and game settings",
+      "date": "2026-12-19",
+      "summary": "Launch Game can restore missing multiplayer mods. Play recordings from any Halo save folder, share films on the Hub and adjust game settings in the launcher.",
+      "body": "### Fixed\n\n- **Missing multiplayer mods.** Choose **Launch Game** with UE4SS on. If Core, Level Loader, Lobby, HUD or the shared CE runtime is missing or disabled, choose **Repair and launch**. The launcher checks the files again before starting Halo. Protected play keeps mods set aside.\n- **CU5 replay playback.** The launcher waits for Halo to open the film and start advancing before it reports playback. Older recordings that need a different game build stay visible with an explanation.\n\n### Added\n\n- **Theater.** Find local recordings across save folders, review bookmarks and play compatible films, including CU5 archives. On first use, choose **Enable & play** to install the bundled MJOLNIRReplay helper. Sign in to Halo and let shader compilation finish. Playback is solo and needs the matching map and Theater mod.\n- **Community films.** Install a public film from the Hub or review your own recording before publishing it. Playing a recording never uploads it.\n- **Game settings.** Change window mode, resolution, frame limit, graphics quality and audio with Halo closed. Restore the previous settings from a backup.\n\n### Changed\n\n- **Home and navigation.** Find Launch Game in one place on each screen. Search with **Ctrl+K**, open notifications from the bell and use play options to switch between modded and protected play.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Missing multiplayer mods. Choose Launch Game with UE4SS on. If Core, Level Loader, Lobby, HUD or the shared CE runtime is missing or disabled, choose Repair and launch. The launcher checks the files again before starting Halo. Protected play keeps mods set aside.",
+            "CU5 replay playback. The launcher waits for Halo to open the film and start advancing before it reports playback. Older recordings that need a different game build stay visible with an explanation."
+          ]
+        },
+        {
+          "heading": "Added",
+          "items": [
+            "Theater. Find local recordings across save folders, review bookmarks and play compatible films, including CU5 archives. On first use, choose Enable & play to install the bundled MJOLNIRReplay helper. Sign in to Halo and let shader compilation finish. Playback is solo and needs the matching map and Theater mod.",
+            "Community films. Install a public film from the Hub or review your own recording before publishing it. Playing a recording never uploads it.",
+            "Game settings. Change window mode, resolution, frame limit, graphics quality and audio with Halo closed. Restore the previous settings from a backup."
+          ]
+        },
+        {
+          "heading": "Changed",
+          "items": [
+            "Home and navigation. Find Launch Game in one place on each screen. Search with Ctrl+K, open notifications from the bell and use play options to switch between modded and protected play."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.30.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.30.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.30.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.29.4",
+      "tag": "launcher-v0.29.4",
+      "title": "Launch MJOLNIR on Game Pass CU5",
+      "date": "2026-12-19",
+      "summary": "If you play on PC Game Pass, Launch Game now starts the game with your mods and without Easy Anti-Cheat, so you can join MJOLNIR lobbies.",
+      "body": "### Changed\n\n- **MJOLNIR lobbies on Game Pass.** Keep your mods installed and choose **Launch Game**. The launcher starts the game with `-noeac` and you sign in to Xbox as usual. If you use Game Pass, install code mods 0.72.0 too.\n- **Firefight and other protected modes on Game Pass.** Choose **Set Aside Mods for Protected Play** on Home, then choose **Launch Game**. The launcher starts the game through the Xbox app with Easy Anti-Cheat.\n\n### Fixed\n\n- **First start on a new PC.** The game can show its splash screen and then close without starting. The launcher now detects this and starts the game once more.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "MJOLNIR lobbies on Game Pass. Keep your mods installed and choose Launch Game. The launcher starts the game with -noeac and you sign in to Xbox as usual. If you use Game Pass, install code mods 0.72.0 too.",
+            "Firefight and other protected modes on Game Pass. Choose Set Aside Mods for Protected Play on Home, then choose Launch Game. The launcher starts the game through the Xbox app with Easy Anti-Cheat."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "First start on a new PC. The game can show its splash screen and then close without starting. The launcher now detects this and starts the game once more."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.29.4",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.4.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.4"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.29.3",
+      "tag": "launcher-v0.29.3",
+      "title": "Choose the right launch mode for your match",
+      "date": "2026-12-19",
+      "summary": "The launcher now explains when to keep mods installed for MJOLNIR lobbies and when to set them aside for Firefight.",
+      "body": "### Changed\n\n- **MJOLNIR lobbies on Steam.** Keep mods installed and select **Launch EXE directly** in Settings. If you previously set your mods aside, choose **Restore Mods** on Home first.\n- **Firefight and other protected modes.** Choose **Set Aside Mods for Protected Play** on Home and select Steam or Game Pass in Settings. The same file checks still run before a protected launch.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "MJOLNIR lobbies on Steam. Keep mods installed and select Launch EXE directly in Settings. If you previously set your mods aside, choose Restore Mods on Home first.",
+            "Firefight and other protected modes. Choose Set Aside Mods for Protected Play on Home and select Steam or Game Pass in Settings. The same file checks still run before a protected launch."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.29.3",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.3.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.3"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.73.0",
+      "tag": "mods-v0.73.0",
+      "title": "Hosts can turn sprint off",
+      "date": "2026-12-19",
+      "summary": "Choose Update all in the launcher. A host can now turn sprint off for a match from GAME SETTINGS, for classic Halo 1 movement.",
+      "body": "### Added\n\n- **SPRINT in GAME SETTINGS.** The host’s PLAYERS page has a new SPRINT row, ON by default. With it OFF, nobody in the match can sprint: every player runs at Halo 1’s one speed, and the sprint key does nothing. Overshields, active camouflage and the flashlight work as before. The lobby card shows “SPRINT: OFF” to everyone, so players know the rules before the match starts. In Lobby 0.47.0 and Level Loader 0.27.0.\n\n### Good to know\n\n- Sprint is decided as a player spawns, so the setting is a rule for the whole match, not a switch during it.\n- Theater plays a sprint-off match back with sprint available, which can make a film drift from what happened.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "SPRINT in GAME SETTINGS. The host’s PLAYERS page has a new SPRINT row, ON by default. With it OFF, nobody in the match can sprint: every player runs at Halo 1’s one speed, and the sprint key does nothing. Overshields, active camouflage and the flashlight work as before. The lobby card shows “SPRINT: OFF” to everyone, so players know the rules before the match starts. In Lobby 0.47.0 and Level Loader 0.27.0."
+          ]
+        },
+        {
+          "heading": "Good to know",
+          "items": [
+            "Sprint is decided as a player spawns, so the setting is a rule for the whole match, not a switch during it.",
+            "Theater plays a sprint-off match back with sprint available, which can make a film drift from what happened."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.73.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.73.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.73.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.72.4",
+      "tag": "mods-v0.72.4",
+      "title": "Player names stay readable during and after matches",
+      "date": "2026-12-19",
+      "summary": "Choose Update all in the launcher to fix question marks in styled Discord names and keep long names inside the post-game standings.",
+      "body": "### Fixed\n\n- **Question marks in player names.** When the game font can’t show styled letters or numbers, HUD 0.30.4 and Lobby 0.46.3 use plain ones. For example, “𝙎𝙞𝙭 ツ” appears as “Six ツ” on screen. Your original name stays in the match record.\n- **Overlapping post-game names.** Long names now shorten with an ellipsis to fit each podium card, stat column, scoreboard row and timeline label. The winner headline keeps “WINS” visible, and the standings panel grows when medal captions wrap so the bottom row stays inside the border.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Question marks in player names. When the game font can’t show styled letters or numbers, HUD 0.30.4 and Lobby 0.46.3 use plain ones. For example, “𝙎𝙞𝙭 ツ” appears as “Six ツ” on screen. Your original name stays in the match record.",
+            "Overlapping post-game names. Long names now shorten with an ellipsis to fit each podium card, stat column, scoreboard row and timeline label. The winner headline keeps “WINS” visible, and the standings panel grows when medal captions wrap so the bottom row stays inside the border."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.72.4",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.4.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.4"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.72.3",
+      "tag": "mods-v0.72.3",
+      "title": "Keep the fireteam together between matches",
+      "date": "2026-12-19",
+      "summary": "Hosts and guests should choose Update all in the launcher to fix a roster error that could disconnect players when the next map loaded.",
+      "body": "### Fixed\n\n- **Disconnects after a map change.** The host could mistake a returning player for someone new and send the wrong player list to the fireteam. This could happen after a vote or when the host started the next match from the lobby.\n- **Rejoining a match in progress.** Lobby 0.46.2 keeps the correct game mode when you rejoin and waits for the game to confirm a seat change before it clears the previous player's score.\n- **Duplicate names on the scoreboard.** HUD 0.30.3 clears the old name and avatar when a player changes seats. You may briefly see a player number while the game confirms who took the seat.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Disconnects after a map change. The host could mistake a returning player for someone new and send the wrong player list to the fireteam. This could happen after a vote or when the host started the next match from the lobby.",
+            "Rejoining a match in progress. Lobby 0.46.2 keeps the correct game mode when you rejoin and waits for the game to confirm a seat change before it clears the previous player's score.",
+            "Duplicate names on the scoreboard. HUD 0.30.3 clears the old name and avatar when a player changes seats. You may briefly see a player number while the game confirms who took the seat."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.72.3",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.3.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.3"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.72.2",
+      "tag": "mods-v0.72.2",
+      "title": "A crash when joining a second match",
+      "date": "2026-12-19",
+      "summary": "Choose Update all in the launcher to fix a crash that could close the game a few seconds into a new map for players who joined someone else's game.",
+      "body": "### Fixed\n\n- **A crash a few seconds into a new map.** If you were in someone else's fireteam and the host started a second match, your game could close about ten seconds after the new map loaded. It happened most on maps that are quiet at the start, such as Guardian. Hosts were not affected. The Lobby mod (0.46.1) was reusing a piece of the previous match's sound setup after the game had already thrown it away.\n- This is the same crash several players reported during earlier playtests. Thank you to the player who sent a full crash report from the launcher: it showed exactly where the fault was.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "A crash a few seconds into a new map. If you were in someone else's fireteam and the host started a second match, your game could close about ten seconds after the new map loaded. It happened most on maps that are quiet at the start, such as Guardian. Hosts were not affected. The Lobby mod (0.46.1) was reusing a piece of the previous match's sound setup after the game had already thrown it away.",
+            "This is the same crash several players reported during earlier playtests. Thank you to the player who sent a full crash report from the launcher: it showed exactly where the fault was."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.72.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.2"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.72.1",
+      "tag": "mods-v0.72.1",
+      "title": "A new flagpole and a clearer pickup prompt",
+      "date": "2026-12-19",
+      "summary": "Choose Update all in the launcher to get the rebuilt flagpole, a better two-handed grip and the correct flag pickup prompt.",
+      "body": "### Changed\n\n- In Capture the Flag and Assault, the pole sits deeper in both palms. The new metal shaft has ribbed grips and bands that match the flag’s color. The cloth still ripples in the wind.\n- The new pole comes with CE runtime 1.35.0. **Update all** installs it alongside the code mods.\n\n### Fixed\n\n- Dropped flags now show a flag icon and “Pick up flag.” The skull icon and “Pick up skull” prompt still appear in Oddball.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "In Capture the Flag and Assault, the pole sits deeper in both palms. The new metal shaft has ribbed grips and bands that match the flag’s color. The cloth still ripples in the wind.",
+            "The new pole comes with CE runtime 1.35.0. Update all installs it alongside the code mods."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Dropped flags now show a flag icon and “Pick up flag.” The skull icon and “Pick up skull” prompt still appear in Oddball."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.72.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.72.0",
+      "tag": "mods-v0.72.0",
+      "title": "MJOLNIR mods on the Xbox app CU5 build",
+      "date": "2026-12-19",
+      "summary": "Play MJOLNIR custom games on the Xbox app (PC Game Pass) CU5 build and join Steam players in either direction.",
+      "body": "### Fixed\n\n- **Xbox app CU5 support.** Blam Console, Forge, Level Loader, Lobby and Theater now recognize the Xbox app's CU5 build (1.117.4353). Level Loader no longer reports \"executable timestamp is unsupported\" there.\n- **Join Steam games from the Xbox app.** Joining a Steam player's game from the Xbox app no longer returns you to the main menu. We tested both directions between two PCs: an Xbox app host with a Steam guest, and a Steam host with an Xbox app guest. Both loaded into Blood Gulch Slayer.\n\n### Known issues\n\n- **Starting the Xbox app version with mods.** The launcher cannot start the Xbox app version with mods yet. The Xbox app starts the game with Easy Anti-Cheat, which does not allow mods, so don't start it from the Xbox app while mods are installed. Instead, run this in PowerShell, changing the path if you installed the game elsewhere:\n\n  ```powershell\n  Invoke-CommandInDesktopPackage -PackageFamilyName Microsoft.198377053870B_8wekyb3d8bbwe -AppId AppHaloCampaignEvolvedShipping -Command \"C:\\XboxGames\\Halo- Campaign Evolved\\Content\\Meteorite\\Binaries\\WinGDK\\HaloCampaignEvolved.exe\" -Args \"-noeac\"\n  ```\n\n  The first time you run it, the game may show its splash screen and then close. Run the command again.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Xbox app CU5 support. Blam Console, Forge, Level Loader, Lobby and Theater now recognize the Xbox app's CU5 build (1.117.4353). Level Loader no longer reports \"executable timestamp is unsupported\" there.",
+            "Join Steam games from the Xbox app. Joining a Steam player's game from the Xbox app no longer returns you to the main menu. We tested both directions between two PCs: an Xbox app host with a Steam guest, and a Steam host with an Xbox app guest. Both loaded into Blood Gulch Slayer."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Starting the Xbox app version with mods. The launcher cannot start the Xbox app version with mods yet. The Xbox app starts the game with Easy Anti-Cheat, which does not allow mods, so don't start it from the Xbox app while mods are installed. Instead, run this in PowerShell, changing the path if you installed the game elsewhere:"
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.72.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.72.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.72.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.71.1",
+      "tag": "mods-v0.71.1",
+      "title": "More detailed gloves for the flag and Oddball skull",
+      "date": "2026-12-19",
+      "summary": "Your Spartan now wears detailed gloves when carrying the flag or skull, and the fingers and skull stay visible in shadow.",
+      "body": "### Changed\n\n- **Team colors.** In Capture the Flag, Assault and Team Oddball, the gloves and wrist armor match your team, even when you carry the opposing flag.\n- **Free-for-all Oddball.** Your equipped armor plates now move with your arms while you hold the skull.\n\n### Fixed\n\n- The skull could briefly appear at the camera on pickup. Your Spartan now grips it as soon as it attaches.\n- The hands and skull could turn into silhouettes against bright walls inside a base. Soft lighting keeps them visible in first person.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Team colors. In Capture the Flag, Assault and Team Oddball, the gloves and wrist armor match your team, even when you carry the opposing flag.",
+            "Free-for-all Oddball. Your equipped armor plates now move with your arms while you hold the skull."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "The skull could briefly appear at the camera on pickup. Your Spartan now grips it as soon as it attaches.",
+            "The hands and skull could turn into silhouettes against bright walls inside a base. Soft lighting keeps them visible in first person."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.71.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.71.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.71.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.71.0",
+      "tag": "mods-v0.71.0",
+      "title": "A lower score display and better flag and Oddball grips",
+      "date": "2026-12-19",
+      "summary": "Scores sit below the visor line, both hands grip the flagpole, and the skull stays clear of your crosshair in Oddball.",
+      "body": "### Changed\n\n- **Read the score at a glance.** The score bars sit between the grenade and ammo counters. In free-for-all, a clear leader gets a Discord portrait when one is available. The kill feed stays on the left.\n- **Carry the objective.** Your Spartan holds the full-size flagpole with both hands and carries the Oddball skull low in one hand. Sharper arrows point to objectives off screen. Nearby flag markers spread apart so you can read both distances.\n- **Get the new artwork.** Open Updates in the launcher and choose **Update all** to install the matching MJOLNIR CE runtime with these mods.\n\n### Fixed\n\n- **Oddball scoring on CU5.** Holding the ball advances your score again. Objective markers follow the carrier more closely.\n- **One call per medal.** CU5 handles Double Kill, Triple Kill, Overkill, Killing Spree, Killing Frenzy and Game Over. The postgame report still counts the medals you earned.\n- **One match report.** MJOLNIR lobbies go straight to the custom report and map vote. You can still open the game's own report manually.\n- **Fewer hitches.** The default HUD skips unnecessary color updates after grenade changes and pauses.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Read the score at a glance. The score bars sit between the grenade and ammo counters. In free-for-all, a clear leader gets a Discord portrait when one is available. The kill feed stays on the left.",
+            "Carry the objective. Your Spartan holds the full-size flagpole with both hands and carries the Oddball skull low in one hand. Sharper arrows point to objectives off screen. Nearby flag markers spread apart so you can read both distances.",
+            "Get the new artwork. Open Updates in the launcher and choose Update all to install the matching MJOLNIR CE runtime with these mods."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Oddball scoring on CU5. Holding the ball advances your score again. Objective markers follow the carrier more closely.",
+            "One call per medal. CU5 handles Double Kill, Triple Kill, Overkill, Killing Spree, Killing Frenzy and Game Over. The postgame report still counts the medals you earned.",
+            "One match report. MJOLNIR lobbies go straight to the custom report and map vote. You can still open the game's own report manually.",
+            "Fewer hitches. The default HUD skips unnecessary color updates after grenade changes and pauses."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.71.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.71.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.71.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.29.2",
+      "tag": "launcher-v0.29.2",
+      "title": "Launch CU5 mods directly with Steam sign-in",
+      "date": "2026-12-18",
+      "summary": "MJOLNIR now starts Steam if needed, waits for sign-in and launches Halo Campaign Evolved CU5 directly for modded play.",
+      "body": "### Changed\n\n- **Launch Game** now uses the game EXE when MJOLNIR finds your CU5 Steam install, even if you previously selected Steam. You can leave the custom EXE path blank.\n- For protected play, set aside your mods on **Home** and choose **Launch via Steam** or **Launch via Game Pass** in Settings. To play with mods again on Steam, restore them on Home and choose **Launch EXE directly**.\n\n### Fixed\n\n- If Steam takes longer than 30 seconds to sign in, MJOLNIR asks you to finish signing in and try again. This helps prevent the game's **Login Failed** message when Steam is still starting.\n- Direct launches always pass `-noeac`, even if MJOLNIR cannot find the Easy Anti-Cheat files. If you choose the protected launcher as a custom EXE, MJOLNIR asks you to select the game EXE instead.",
+      "sections": [
+        {
+          "heading": "Changed",
+          "items": [
+            "Launch Game now uses the game EXE when MJOLNIR finds your CU5 Steam install, even if you previously selected Steam. You can leave the custom EXE path blank.",
+            "For protected play, set aside your mods on Home and choose Launch via Steam or Launch via Game Pass in Settings. To play with mods again on Steam, restore them on Home and choose Launch EXE directly."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "If Steam takes longer than 30 seconds to sign in, MJOLNIR asks you to finish signing in and try again. This helps prevent the game's Login Failed message when Steam is still starting.",
+            "Direct launches always pass -noeac, even if MJOLNIR cannot find the Easy Anti-Cheat files. If you choose the protected launcher as a custom EXE, MJOLNIR asks you to select the game EXE instead."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.29.2",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.2.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.2"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.70.0",
+      "tag": "mods-v0.70.0",
+      "title": "Multiplayer joins work again after the CU5 update",
+      "date": "2026-12-18",
+      "summary": "Update your mods to join a friend's MJOLNIR lobby from another PC again on Halo: Campaign Evolved CU5.",
+      "body": "### Fixed\n\n- **Joining a game on another PC.** A guest that joined a MJOLNIR lobby was sent back to the menu a few seconds later on CU5. The join now holds: both players can move, see and fight each other. We tested Blood Gulch Slayer on two PCs.\n- **Leaving from the menu.** A guest that leaves a match returns to the frontend, and the host keeps playing.\n\n### Known issues\n\n- **Protected modes are unchanged.** Firefight and other protected modes keep their normal requirements; this update is for MJOLNIR lobbies.\n- Some PCs still spend several minutes loading shaders on each launch.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Joining a game on another PC. A guest that joined a MJOLNIR lobby was sent back to the menu a few seconds later on CU5. The join now holds: both players can move, see and fight each other. We tested Blood Gulch Slayer on two PCs.",
+            "Leaving from the menu. A guest that leaves a match returns to the frontend, and the host keeps playing."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Protected modes are unchanged. Firefight and other protected modes keep their normal requirements; this update is for MJOLNIR lobbies.",
+            "Some PCs still spend several minutes loading shaders on each launch."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.70.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.70.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.70.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.69.1",
+      "tag": "mods-v0.69.1",
+      "title": "Solo custom maps work again on the December 17 Steam update",
+      "date": "2026-12-17",
+      "summary": "Update your installed MJOLNIR mods to play solo custom maps on Steam build 27436018 and prevent a Theater crash when closing the game.",
+      "body": "### Fixed\n\n- **Custom maps and Slayer.** Open Multiplayer, choose a map and select Start Game to play solo. We tested Blood Gulch Slayer on two separate PCs.\n- **Forge.** Fixed a build check that kept the editor disabled. We verified that you can switch from Spartan to Monitor, open the object palette and switch back on Blood Gulch.\n- **Mod compatibility.** Blam Console, Forge, Level Loader, Lobby and Theater now recognize the updated game files. The console command list matches this build.\n- **Closing the game.** Fixed a crash that could occur when quitting a custom match with Theater loaded.\n\n### Known issues\n\n- **Joining a friend on CU5.** In 0.69.1, a guest could reach the lobby and still disconnect before gameplay. Code mods 0.70.0 fixed this. Choose **Update all** on both PCs. Firefight and other protected modes keep their normal requirements.\n- Some PCs still spend several minutes loading shaders on each launch.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "Custom maps and Slayer. Open Multiplayer, choose a map and select Start Game to play solo. We tested Blood Gulch Slayer on two separate PCs.",
+            "Forge. Fixed a build check that kept the editor disabled. We verified that you can switch from Spartan to Monitor, open the object palette and switch back on Blood Gulch.",
+            "Mod compatibility. Blam Console, Forge, Level Loader, Lobby and Theater now recognize the updated game files. The console command list matches this build.",
+            "Closing the game. Fixed a crash that could occur when quitting a custom match with Theater loaded."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Joining a friend on CU5. In 0.69.1, a guest could reach the lobby and still disconnect before gameplay. Code mods 0.70.0 fixed this. Choose Update all on both PCs. Firefight and other protected modes keep their normal requirements.",
+            "Some PCs still spend several minutes loading shaders on each launch."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.69.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.69.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.69.1"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.29.1",
+      "tag": "launcher-v0.29.1",
+      "title": "Fix CU5 main menu white box and Hub installs",
+      "date": "2026-12-16",
+      "summary": "Prevents CU4's stale main-menu override container from clobbering CU5's Firefight main menu and shader progress bar, and lets Hub installs and map sync complete cleanly on CU5.",
+      "body": "### Fixed\n\n- **CU5 main menu & shader-progress bar restored.** Automatically skips mounting `pakchunk985-MJOLNIRMENU` from CU4-era `mjolnir-ce-runtime` packs (and cleans up any copy already mounted in `Paks/`) whenever a CU5+ install (`pakchunk600-Windows.ucas`) is detected. CU5's redesigned main menu (`CAMPAIGN`, `PLAY CO-OP`, `FIREFIGHT`, `THEATER`, `PROFILE`, and the `Loading Shaders` progress bar) now renders cleanly with no white box while `MJOLNIRLobby` injects `MULTIPLAYER` and `MJOLNIR THEATER` with shader-lock parity.\n- **Clean Hub installs and map sync on CU5.** Updates `maps::sync` on CU5+ to keep `MJOLNIRMaps/maps.json` current for `mjolnir_map_registry.dll`'s in-memory registration and remove any stale launcher-owned `pakchunk996-MJOLNIRREG_P` instead of failing Hub mod installs against CU5's updated `DT_Scenarios` schema.",
+      "sections": [
+        {
+          "heading": "Fixed",
+          "items": [
+            "CU5 main menu & shader-progress bar restored. Automatically skips mounting pakchunk985-MJOLNIRMENU from CU4-era mjolnir-ce-runtime packs (and cleans up any copy already mounted in Paks/) whenever a CU5+ install (pakchunk600-Windows.ucas) is detected. CU5's redesigned main menu (CAMPAIGN, PLAY CO-OP, FIREFIGHT, THEATER, PROFILE, and the Loading Shaders progress bar) now renders cleanly with no white box while MJOLNIRLobby injects MULTIPLAYER and MJOLNIR THEATER with shader-lock parity.",
+            "Clean Hub installs and map sync on CU5. Updates maps::sync on CU5+ to keep MJOLNIRMaps/maps.json current for mjolnirmapregistry.dll's in-memory registration and remove any stale launcher-owned pakchunk996-MJOLNIRREGP instead of failing Hub mod installs against CU5's updated DTScenarios schema."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.29.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.1"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.29.0",
+      "tag": "launcher-v0.29.0",
+      "title": "CU5 Easy Anti-Cheat protection and safe solo modded launches",
+      "date": "2026-12-15",
+      "summary": "Protects your account from Easy Anti-Cheat on CU5 by setting mods aside before online play and launching solo modded sessions with -noeac.",
+      "body": "### Added\n\n- **Easy Anti-Cheat safety guard.** Detects Easy Anti-Cheat in the CU5 Firefight Update and blocks launching through Steam or the Xbox app while UE4SS, native DLLs, or mod containers remain inside the game folder, preventing accidental anti-cheat violations.\n- **One-click set-aside and restore for online play.** Safely moves conflicting mod files out of the game install directory so you can play official Firefight matchmaking and online co-op cleanly, then restores them in one click when you return to modding.\n- **Direct solo modded launches with `-noeac`.** Launching the game directly from the launcher now passes `-noeac` and configures Steam app environment variables automatically so your account signs in cleanly instead of hitting `LOGIN FAILED — Error code: Alpha`.\n\n### Fixed\n\n- **CU4→CU5 startup crash prevention.** Automatically clears stale custom-map registration packs built against older game updates when rebuilding fails, avoiding startup DataTable crashes while custom maps register cleanly in memory.\n\n### Known issues\n\n- **Joining a friend on CU5.** At the time of this release, guests could load solo maps but disconnected when they joined a MJOLNIR lobby. Code mods 0.70.0 fixed the disconnect. Choose **Update all** on both PCs. Firefight still requires a protected launch with mods set aside.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "Easy Anti-Cheat safety guard. Detects Easy Anti-Cheat in the CU5 Firefight Update and blocks launching through Steam or the Xbox app while UE4SS, native DLLs, or mod containers remain inside the game folder, preventing accidental anti-cheat violations.",
+            "One-click set-aside and restore for online play. Safely moves conflicting mod files out of the game install directory so you can play official Firefight matchmaking and online co-op cleanly, then restores them in one click when you return to modding.",
+            "Direct solo modded launches with -noeac. Launching the game directly from the launcher now passes -noeac and configures Steam app environment variables automatically so your account signs in cleanly instead of hitting LOGIN FAILED — Error code: Alpha."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "CU4→CU5 startup crash prevention. Automatically clears stale custom-map registration packs built against older game updates when rebuilding fails, avoiding startup DataTable crashes while custom maps register cleanly in memory."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Joining a friend on CU5. At the time of this release, guests could load solo maps but disconnected when they joined a MJOLNIR lobby. Code mods 0.70.0 fixed the disconnect. Choose Update all on both PCs. Firefight still requires a protected launch with mods set aside."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.29.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.29.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.29.0"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.69.0",
+      "tag": "mods-v0.69.0",
+      "title": "CU5 Firefight Update support for solo custom maps, Slayer, and Forge",
+      "date": "2026-12-15",
+      "summary": "Updates MJOLNIR Core mods for Halo: Campaign Evolved CU5 so solo custom maps, Slayer, and Forge run safely under -noeac.",
+      "body": "### Added\n\n- **CU5 engine and native mod support.** Updates the Blam console, FlyCam, Forge, Level Loader, Lobby, and Theater native modules and Lua scripts for Halo: Campaign Evolved's December 15 Firefight Update (`CU5`), keeping full backward compatibility with CU4 installs.\n- **Automatic CU4→CU5 game-mode transcoding.** Converts existing community `.mglo` game variants on the fly to match CU5's updated variant bitstream format, so existing custom maps and modes work without re-exporting.\n\n### Fixed\n\n- **CU5 menu shader-lock parity and match start.** Matches CU5's new main-menu shader pre-loading lock on the injected `MULTIPLAYER` and `MJOLNIR THEATER` buttons, updates match-start hooks for CU5's renamed game-flow subsystem, and skips CU5's campaign-struct Megalo override so solo Slayer and Forge load cleanly without ending early.\n\n### Known issues\n\n- **Joining a friend on CU5.** With code mods 0.69.0, solo maps worked but guests returned to the menu after joining a MJOLNIR lobby. We fixed this in 0.70.0. Choose **Update all** on both PCs to get the fix.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "CU5 engine and native mod support. Updates the Blam console, FlyCam, Forge, Level Loader, Lobby, and Theater native modules and Lua scripts for Halo: Campaign Evolved's December 15 Firefight Update (CU5), keeping full backward compatibility with CU4 installs.",
+            "Automatic CU4→CU5 game-mode transcoding. Converts existing community .mglo game variants on the fly to match CU5's updated variant bitstream format, so existing custom maps and modes work without re-exporting."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "CU5 menu shader-lock parity and match start. Matches CU5's new main-menu shader pre-loading lock on the injected MULTIPLAYER and MJOLNIR THEATER buttons, updates match-start hooks for CU5's renamed game-flow subsystem, and skips CU5's campaign-struct Megalo override so solo Slayer and Forge load cleanly without ending early."
+          ]
+        },
+        {
+          "heading": "Known issues",
+          "items": [
+            "Joining a friend on CU5. With code mods 0.69.0, solo maps worked but guests returned to the menu after joining a MJOLNIR lobby. We fixed this in 0.70.0. Choose Update all on both PCs to get the fix."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.69.0",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.69.0.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.69.0"
+    },
+    {
+      "product": "launcher",
+      "productName": "MJOLNIR Launcher",
+      "version": "0.28.1",
+      "tag": "launcher-v0.28.1",
+      "title": "Theater replay metadata and Hub catalog links",
+      "date": "2026-12-13",
+      "summary": "Saved Theater Replays now shows parsed map, mode, player roster, and tick metadata from local .film headers alongside direct links to Hub replays.",
+      "body": "### Improved\n\n- **Saved Theater Replays metadata (`replays.rs`, `Tools.tsx`).** Parses CU4 Saved Film BLF headers (`chdr` / `flmh` / player entries) for every film in `BlamData\\autosave` to display the map title, game mode, tick duration, and recorded player roster, paired with direct Hub catalog links.",
+      "sections": [
+        {
+          "heading": "Improved",
+          "items": [
+            "Saved Theater Replays metadata (replays.rs, Tools.tsx). Parses CU4 Saved Film BLF headers (chdr / flmh / player entries) for every film in BlamData\\autosave to display the map title, game mode, tick duration, and recorded player roster, paired with direct Hub catalog links."
+          ]
+        }
+      ],
+      "path": "/changelog/launcher/0.28.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/launcher/0.28.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/launcher-v0.28.1"
+    },
+    {
+      "product": "mods",
+      "productName": "MJOLNIR Code Mods",
+      "version": "0.68.1",
+      "tag": "mods-v0.68.1",
+      "title": "Live Theater playback, Saved Films browser, and Hub sharing",
+      "date": "2026-12-13",
+      "summary": "Watch historical and newly recorded .film captures live in 3D from the Main Menu or Lobby Theater browser, cycle cameras, and share directly to the Hub.",
+      "body": "### Added\n\n- **In-game Theater Browser (`MJOLNIRLobby` 0.42.1).** Adds **THEATER** to the Main Menu and Lobby, opening `WBP_MJOLNIRTheaterBrowser` (CE runtime `1.32.2`) to filter (`ALL FILMS`, `MULTIPLAYER`, `FORGE`, `ON HUB`, `BOOKMARKS`), search, preview `16:9` map covers, inspect rosters, share `.film` captures to `mjolnircore.com/replays`, and launch playback directly.\n- **Standalone Hub sharing (`MJOLNIRTheater` 0.2.0).** Enables uploading any local `.film` directly from the Theater Browser (`F7`) to the Hub replays catalog.\n\n### Fixed\n\n- **Saved Film 3D playback & controls (`MJOLNIRTheater` 0.2.0, `MJOLNIRLevelLoader` 0.24.1).** Redirects CU4 Saved Film pool allocations to `pool[1]` (`0xaa0908`) to prevent `pool[0]` OOM crashes, handles determinism out-of-sync checks during film playback (`world_type == 2`), preserves Megalo variant `.mglo` staging via `.film` header `engine_index` checks (`0x1ec8`), steps `F6` across the four interactive camera modes (`FirstPerson`, `Following`, `Orbiting`, `Flying`), hides the Theater HUD while paused, and relabels Pause Menu exit to `LEAVE THEATER`.",
+      "sections": [
+        {
+          "heading": "Added",
+          "items": [
+            "In-game Theater Browser (MJOLNIRLobby 0.42.1). Adds THEATER to the Main Menu and Lobby, opening WBPMJOLNIRTheaterBrowser (CE runtime 1.32.2) to filter (ALL FILMS, MULTIPLAYER, FORGE, ON HUB, BOOKMARKS), search, preview 16:9 map covers, inspect rosters, share .film captures to mjolnircore.com/replays, and launch playback directly.",
+            "Standalone Hub sharing (MJOLNIRTheater 0.2.0). Enables uploading any local .film directly from the Theater Browser (F7) to the Hub replays catalog."
+          ]
+        },
+        {
+          "heading": "Fixed",
+          "items": [
+            "Saved Film 3D playback & controls (MJOLNIRTheater 0.2.0, MJOLNIRLevelLoader 0.24.1). Redirects CU4 Saved Film pool allocations to pool[1] (0xaa0908) to prevent pool[0] OOM crashes, handles determinism out-of-sync checks during film playback (worldtype == 2), preserves Megalo variant .mglo staging via .film header engineindex checks (0x1ec8), steps F6 across the four interactive camera modes (FirstPerson, Following, Orbiting, Flying), hides the Theater HUD while paused, and relabels Pause Menu exit to LEAVE THEATER."
+          ]
+        }
+      ],
+      "path": "/changelog/mods/0.68.1",
+      "sourcePath": "https://github.com/devnull9090/mjolnir-core/blob/main/changelog/mods/0.68.1.md",
+      "releaseUrl": "https://github.com/devnull9090/mjolnir-core/releases/tag/mods-v0.68.1"
+    },
+    {
       "product": "cli",
       "productName": "MJOLNIR CLI",
       "version": "0.15.0",

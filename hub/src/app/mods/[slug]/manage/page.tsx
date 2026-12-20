@@ -15,6 +15,7 @@ import Link from "next/link";
 import { AlertTriangle, CheckCircle2, PackagePlus, Star, Trash2, UploadCloud } from "lucide-react";
 
 import type { FileRules, Media } from "@mjolnir/hub-kit";
+import { uploadReleaseArchive } from "@/lib/release-upload";
 import { Navbar } from "../../../components/Navbar";
 import { Footer } from "../../../components/Footer";
 import { FileDropzone, MediaUploader, useHub } from "../../../components/HubKit";
@@ -48,6 +49,8 @@ export default function ManagePage({ params }: { params: Promise<{ slug: string 
   /** Why the hub wouldn't list this mod's releases: signed out, or not yours. */
   const [denied, setDenied] = useState<401 | 403 | null>(null);
   const [version, setVersion] = useState("1.0.0");
+  const [notes, setNotes] = useState("");
+  const [upload, setUpload] = useState<{ id: string; message: string } | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -120,37 +123,37 @@ export default function ManagePage({ params }: { params: Promise<{ slug: string 
   const createRelease = async () => {
     setBusy(true);
     setBanner(null);
-    const res = await fetch(`/api/v1/mods/${slug}/releases`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ version }),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/v1/mods/${slug}/releases`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version, changelog_md: notes.trim() || undefined }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message ?? body.error ?? "Could not create release");
+      }
+      setNotes("");
       await loadReleases();
-    } else {
-      setBanner(body.message ?? body.error ?? "Could not create release");
+    } catch (e) {
+      setBanner(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   const uploadArchive = async (releaseId: string, file: File) => {
     setBusy(true);
     setBanner(null);
-    const put = await fetch(`/api/v1/releases/${releaseId}/archive`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/zip" },
-      body: file,
-    });
-    if (!put.ok) {
-      const b = await put.json().catch(() => ({}));
-      setBanner(b.message ?? b.error ?? "Archive upload failed");
+    try {
+      await uploadReleaseArchive(releaseId, file, (message) => setUpload({ id: releaseId, message }));
+    } catch (e) {
+      setBanner(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUpload(null);
+      await loadReleases();
       setBusy(false);
-      return;
     }
-    await fetch(`/api/v1/releases/${releaseId}/complete`, { method: "POST" });
-    await loadReleases();
-    setBusy(false);
   };
 
   if (mod === undefined) {
@@ -290,13 +293,25 @@ export default function ManagePage({ params }: { params: Promise<{ slug: string 
           )}
 
           {denied === null && (
-            <div className="flex items-center gap-2 mb-4">
+            <div className="flex flex-wrap items-start gap-2 mb-4">
               <input
+                aria-label="Release version"
+                disabled={busy}
                 value={version}
                 onChange={(e) => setVersion(e.target.value)}
                 pattern="\d+\.\d+\.\d+.*"
                 className="w-28 px-3 py-2 text-sm font-mono rounded-lg bg-background border border-border text-foreground focus:border-gold/60 focus:outline-none"
                 placeholder="1.0.0"
+              />
+              <textarea
+                aria-label="Release notes"
+                placeholder="Release notes (optional)"
+                rows={2}
+                maxLength={65536}
+                value={notes}
+                disabled={busy}
+                onChange={(e) => setNotes(e.target.value)}
+                className="min-w-48 flex-1 px-3 py-2 text-sm rounded-lg bg-background border border-border text-foreground focus:border-gold/60 focus:outline-none"
               />
               <button
                 onClick={createRelease}
@@ -323,6 +338,9 @@ export default function ManagePage({ params }: { params: Promise<{ slug: string 
                   />
                 </div>
 
+                {upload?.id === r.id && (
+                  <p role="status" className="mt-2 text-sm text-gold">{upload.message}</p>
+                )}
                 {(r.status === "pending" || r.status === "rejected") && (
                   <FileDropzone
                     className="mt-2"

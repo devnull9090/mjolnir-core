@@ -12,8 +12,11 @@
         "tag_editing_guide.md",
         "texture_swapping.md",
         "custom_hud_colors.md",
+        "firefight_feed.md",
+        "firefight_match_review.md",
         "mod_settings_api.md",
         "level_authoring.md",
+        "firefight_encounters.md",
         "custom_map_walkthrough.md",
         "forge_guide.md",
         "forge_pack_authoring.md",
@@ -32,6 +35,7 @@
         "custom_game_types.md",
         "multiplayer_hud.md",
         "multiplayer_postgame.md",
+        "cu5_multiplayer_ui.md",
         "match_stats.md",
         "theater_replays.md",
         "player_identity.md",
@@ -53,6 +57,16 @@
         "discord_presence.md",
         "game_pass.md",
         "fireteam_join_and_cap.md"
+      ]
+    },
+    {
+      "id": "firefight",
+      "title": "Firefight",
+      "blurb": "How CU5 selects squads, drives pursuits, counts survivors and turns combat into HUD events. Includes the data behind the wave planner.",
+      "docs": [
+        "cu5_firefight.md",
+        "firefight_ai.md",
+        "firefight_hud.md"
       ]
     },
     {
@@ -170,6 +184,7 @@
   ],
   "repoOnly": {
     "credits.md": "maintainer process",
+    "cu5_eac_and_readiness.md": "CU5 Easy Anti-Cheat readiness and release checklist",
     "forge_pack_validation.md": "evidence log",
     "full_parity_roadmap.md": "engineering gap inventory and parallel subagent execution plan",
     "h2_lifts_release.md": "release log",

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { PageShell } from "../components/ui";
+import { Cu5MultiplayerNotice } from "../components/Cu5MultiplayerNotice";
 import { GitHubIcon } from "../components/icons";
 import { Reveal, SpotlightCard } from "../components/Motion";
 import { PlaySteps } from "../components/MultiplayerMarketing";
@@ -48,6 +49,8 @@ export default function DownloadPage() {
           maps, community mods, and creator tools from one signed launcher.
         </p>
       </header>
+
+      <Cu5MultiplayerNotice className="mb-8" />
 
       {/* Primary Download Card */}
       <div className="mj-rise mj-rise-d3 mj-hud-corners relative mb-8 overflow-hidden rounded-2xl border border-gold/35 bg-gradient-to-b from-surface-card/90 to-surface p-6 shadow-[0_24px_56px_-28px_rgba(212,168,67,0.3)] sm:p-8">

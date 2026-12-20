@@ -2,8 +2,9 @@
 
 A custom game ends with everyone still together: the final standings in the
 map, then a post-game screen on the menu where the fireteam votes on the next
-game, and the host starts it. Nobody leaves the fireteam. Status as of
-2026-10-02; updated 2026-10-31.
+game, and the host starts it. Nobody leaves the fireteam. The
+[CU5 review](cu5_multiplayer_ui.md) covers the native report and the
+remaining live checks.
 
 ## What the game does on its own, and why we don't use it
 
@@ -26,8 +27,9 @@ game, and the host starts it. Nobody leaves the fireteam. Status as of
   of a game, and the next map"). That is why the vote happens on the menu.
 
 So MJOLNIR's variants give a game 31 rounds (`mjolnir megalo write
---rounds`, default 31), and a match is the first round. The game never
-reaches `game_over`, and the host ends the match itself.
+--rounds`, default 31), and a match is the first round. A normal score
+limit ends it on `round_over`. The host's END GAME can still produce a
+native `game_over`.
 
 ## The flow
 
@@ -56,16 +58,33 @@ reaches `game_over`, and the host ends the match itself.
 
    A medal is drawn as a disc and a notched rim in its colour with one of
    the feed's glyphs on it, or a numeral for a multi-kill (x2) or a spree
-   (5). The art is ours (`tools/ue/draw_hud_icons.py`); the game ships no
-   medal icons. A medal's title, glyph and class come from MJOLNIRLobby's
+   (5). We draw the report's icons with `tools/ue/draw_hud_icons.py`.
+   A medal's title, glyph and class come from MJOLNIRLobby's
    DLL. A UI container from before the pages has no tabs: there the screen
    shows the scoreboard, with the local player's medals as a line of text
    under the winner.
-2. **The host** waits 7 s (`FINAL_SECONDS`), then runs the seamless
-   `servertravel` to the frontend. A `game_over` (an older 1-round variant)
-   makes it travel at once, before the game's own return.
-3. **On the menu** (MJOLNIRLobby), the host finds fresh standings (under
-   180 s old, not shown yet) and pushes `WBP_MJOLNIRPostGame`. It holds the
+2. **The host** normally waits 7 s after `round_over` or 2 s after
+   `game_over`, then runs the seamless `servertravel` to the frontend.
+   The shorter wait lets CU5 finish its 1.25 s Game Over line on both
+   PCs. A human Overkill or higher keeps the host in the map until at
+   least 10 s after the award so queued lines can play. Before freezing
+   scores, each PC settles pending medals immediately. The final relay
+   carries the end event after the winning kills and medals, including
+   for a win on bot kills. If travel beats a guest's next HUD
+   poll, the guest drains a pending end using its saved roster. Leaving
+   without an end event does not produce a report.
+3. **On the menu**, MJOLNIRLobby checks for a completed custom match on
+   both host and guest. A matching HUD handoff lets the lobby acknowledge
+   CU5's automatic report before it opens. The first base menu stays
+   transparent during the handoff, with a timed restore in case the host
+   leaves. The handoff belongs to the current game process and is
+   consumed once, even if the guest saw the results during an earlier
+   poll. Manual access remains separate.
+   If the vote reaches a guest before the menu stack accepts the screen,
+   the guest retries every 250 ms for up to 1.5 s. A covered screen or
+   a longer delay uses the usual two-second retry interval.
+   The host finds unseen standings at most 180 s old and pushes
+   `WBP_MJOLNIRPostGame`. It holds the
    standings and the vote on four options: the same game again, then other
    maps in a random order with the same game type where they have it.
 4. **The vote** lasts 20 s. Everyone votes on their own copy of the screen.

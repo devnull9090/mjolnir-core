@@ -38,7 +38,7 @@ local CHECKPOINT_SECONDS = 30
 local MIN_ABANDONED_SECONDS = 60
 local ASK_SECONDS = 10
 
-local dir, lobbyDir, log, version
+local dir, lobbyDir, log, version, nameForHub
 local Rec = nil         -- the match being recorded (host)
 local Known = {}        -- match ids this client has claimed a seat in
 
@@ -185,7 +185,7 @@ local function encode(match, scoreboard, localPlayer, how, at)
             local team = scoreboard.team(p.team)
             players[#players + 1] = "{" .. table.concat({
                 '"index":' .. int(index),
-                '"name":' .. str((p.name or ("Player " .. tostring(index + 1))):sub(1, 64)),
+                '"name":' .. str(nameForHub(p.name or ("Player " .. tostring(index + 1)))),
                 '"team":' .. ((Rec.teams and team) and str(string.lower(team)) or "null"),
                 '"score":' .. int(scoreboard.score(p, match.mode)),
                 -- Not p.kills: that is Slayer's running score, which a suicide or
@@ -291,7 +291,7 @@ function MatchLog.told(text, ownIndex, ownName)
     if not index or index < 0 then index = ownIndex end
     if name == "" then name = ownName end
     if type(index) ~= "number" or index < 0 or index > 15 or not name or name == "" then return id, false end
-    local body = string.format('{"host_match_id":%s,"player_index":%s,"name":%s}', str(id), int(index), str(name:sub(1, 64)))
+    local body = string.format('{"host_match_id":%s,"player_index":%s,"name":%s}', str(id), int(index), str(nameForHub(name)))
     if writeFile(dir .. "\\claim_" .. id .. ".json", body) then
         Known[id] = true
         appendOutbox("claim", id)
@@ -308,9 +308,10 @@ function MatchLog.queue(kind, id)
     appendOutbox(kind, id)
 end
 
---- deps: { modDir, log, version }.
+--- deps: { modDir, log, version, nameForHub }.
 function MatchLog.init(deps)
     dir = deps.modDir
+    nameForHub = deps.nameForHub
     lobbyDir = (dir:match("^(.*)\\[^\\]*$") or dir) .. "\\MJOLNIRLobby"
     log = deps.log
     version = deps.version or ""

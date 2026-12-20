@@ -1,7 +1,7 @@
 -- Run from the repository root with Lua 5.4, or Python + lupa:
 --   lua5.4 tools/tests/test_hud_color.lua
 --
--- Pure-Lua unit tests for mods/MJOLNIRHudColor/Scripts/palette.lua:
+-- Pure-Lua tests for mods/MJOLNIRHudColor/Scripts/palette.lua and main.lua:
 -- sRGB <-> linear conversion, hex parsing, automatic palette derivation,
 -- preset lookup/cycling, shipped-cyan classification, and HUD material rules.
 -- Must load cleanly without UE4SS globals.
@@ -139,5 +139,76 @@ eq(Palette.paramsForMaterial("MI_MetUI_DamageIndicator"), nil,
     "Directional damage indicator excluded")
 eq(Palette.paramsForMaterial("MI_KillMarker"), nil,
     "Kill marker excluded")
+
+-- 8. Drive the real event handlers with a single live text style. The launcher
+-- can change the preset before the next hook, independently of console choices.
+local hooks, spawns, commands = {}, {}, {}
+local preset, scans, searches = "default", 0, 0
+local style = {
+    IsValid = function() return true end,
+    IsA = function() return true end,
+    GetFullName = function() return "/Game/UI/Hud/Example.Default__Example_C" end,
+    Color = { R = 0.084, G = 0.553, B = 0.684, A = 0.63 },
+}
+local original = style.Color
+local settings = dofile("mods/MJOLNIRHudColor/Scripts/ModSettings.lua")
+settings.load = function(_, defaults)
+    return settings.merge(defaults, { preset = preset }), preset
+end
+local env = setmetatable({
+    require = function(name) return assert(({ palette = Palette, ModSettings = settings })[name]) end,
+    print = function() end,
+    ExecuteInGameThread = function(fn) fn() end,
+    ExecuteInGameThreadWithDelay = function(_, fn) fn() end,
+    RegisterHook = function(path, fn) hooks[path:match(":(.+)$")] = fn end,
+    NotifyOnNewObject = function(path, fn) spawns[path:match("%.([^%.]+)$")] = fn end,
+    RegisterConsoleCommandHandler = function(name, fn) commands[name] = fn end,
+    StaticFindObject = function() searches = searches + 1; return style end,
+    FindFirstOf = function() searches = searches + 1 end,
+    FindAllOf = function() searches = searches + 1; return {} end,
+    ForEachUObject = function(fn) scans = scans + 1; fn(style) end,
+}, { __index = _G })
+assert(loadfile("mods/MJOLNIRHudColor/Scripts/main.lua", "t", env))()
+local function choose(name) commands.mjolnir_hud_color(nil, {name}) end
+local function exerciseHud()
+    hooks.ClientRestart()
+    spawns.WBP_HUD_Main_C()
+    hooks.OnGrenadeSwapAnimMiddlePoint()
+    spawns.WBP_PauseMenu_C()
+    hooks.BP_OnActivated()
+end
+exerciseHud()
+choose("reload")
+eq(scans, 0, "stock HUD never enumerates UObjects")
+eq(searches, 0, "stock HUD never searches for assets or widgets")
+choose("amber")
+assert(style.Color.R ~= original.R, "live theme still recolors text")
+eq(style.Color.A, original.A, "live theme preserves alpha")
+local beforeSwap = scans
+local beforeSearches = searches
+hooks.OnGrenadeSwapAnimMiddlePoint()
+eq(scans, beforeSwap, "grenade swap leaves text styles alone")
+assert(searches > beforeSearches, "custom swap still refreshes materials")
+local immediate, queued = env.ExecuteInGameThreadWithDelay, {}
+env.ExecuteInGameThreadWithDelay = function(_, fn) queued[#queued + 1] = fn end
+hooks.OnGrenadeSwapAnimMiddlePoint()
+hooks.ClientRestart()
+eq(#queued, 1, "swap and world updates share one callback")
+queued[1]()
+env.ExecuteInGameThreadWithDelay = immediate
+eq(scans, beforeSwap + 1, "world update takes priority over a pending swap")
+choose("default")
+for _, key in ipairs({"R", "G", "B", "A"}) do
+    eq(style.Color[key], original[key], "exact restoration of " .. key)
+end
+local restored = searches
+exerciseHud()
+eq(searches, restored, "restored HUD stays idle")
+preset = "emerald"
+hooks.OnGrenadeSwapAnimMiddlePoint()
+assert(style.Color.R ~= original.R, "a settings change on a swap still updates the whole HUD")
+preset = "default"
+hooks.ClientRestart()
+eq(style.Color.R, original.R, "launcher restores stock color")
 
 print("test_hud_color: all assertions passed")

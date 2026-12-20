@@ -1,11 +1,18 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { Folder, Info, LifeBuoy, Play } from "lucide-react";
+import { ErrorNote } from "@mjolnir/hub-kit";
+import Sections from "./Sections";
+import inter from "@fontsource-variable/inter/LICENSE?raw";
+import michroma from "@fontsource/michroma/LICENSE?raw";
+// Lucide's package exports omit the license file.
+import lucide from "../../node_modules/lucide-react/LICENSE?raw";
 import GameLocation from "./GameLocation";
 import CrashReports from "./CrashReports";
 
 interface LauncherSettings {
-  launch_method: string;
+  launch_method: "steam" | "steam_protected" | "gamepass" | "exe";
   custom_exe_path: string | null;
   install_path: string | null;
   show_ue4ss_console: boolean;
@@ -37,7 +44,15 @@ interface VerifyResult {
   missing: string[];
 }
 
+const methods = [
+  { value: "steam_protected", name: "Launch via Steam", detail: "For protected play on CU5, set aside mods in Home’s play options first." },
+  { value: "gamepass", name: "Launch via Game Pass", detail: "Open the Xbox app for a Game Pass or Microsoft Store installation." },
+  { value: "exe", name: "Launch EXE directly", detail: "Play MJOLNIR lobbies and solo mods with Easy Anti-Cheat off (-noeac). Steam handles sign-in on CU5." },
+] as const;
+type Tab = "launch" | "install" | "support" | "about";
+
 export default function Settings() {
+  const [tab, setTab] = useState<Tab>("launch");
   const [settings, setSettings] = useState<LauncherSettings>({
     launch_method: "steam",
     custom_exe_path: null,
@@ -46,6 +61,8 @@ export default function Settings() {
     skip_intro: true,
   });
   const [buildInfo, setBuildInfo] = useState<BuildInfo | null>(null);
+  const launchEdited = useRef(false);
+  const viaSteam = settings.launch_method === "steam" || settings.launch_method === "steam_protected";
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,9 +87,10 @@ export default function Settings() {
         invoke<BuildInfo>("get_build_info"),
       ]);
       setSettings(s);
+      launchEdited.current = false;
       setBuildInfo(b);
     } catch (err) {
-      console.error("Failed to load settings:", err);
+      setError(String(err));
     }
   }, []);
 
@@ -86,6 +104,7 @@ export default function Settings() {
     setError(null);
     try {
       await invoke("save_settings", { settings });
+      launchEdited.current = false;
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
@@ -102,13 +121,14 @@ export default function Settings() {
         filters: [{ name: "Executable", extensions: ["exe"] }],
       });
       if (selected) {
+        launchEdited.current = true;
         setSettings((prev) => ({
           ...prev,
           custom_exe_path: selected as string,
         }));
       }
     } catch (err) {
-      console.error("File dialog error:", err);
+      setError(String(err));
     }
   };
 
@@ -172,117 +192,50 @@ export default function Settings() {
   };
 
   return (
-    <div className="max-w-2xl">
-      <h2 className="text-xl font-bold text-text-primary mb-1">Settings</h2>
-      <p className="text-sm text-text-secondary mb-8">
-        Configure how MJOLNIR launches your game and view system info.
-      </p>
-
-      {/* ── Game Location ── */}
-      <div className="mb-8">
-        <GameLocation
-          onChanged={(status) => {
-            // Only the one field, so an unsaved launch-method edit sitting in
-            // this form is not thrown away by a reload.
-            setSettings((prev) => ({
-              ...prev,
-              install_path: status.source === "manual" ? status.install_path : null,
-            }));
-            void invoke<BuildInfo>("get_build_info").then(setBuildInfo).catch(() => {});
-          }}
-        />
+    <div className="settings-page">
+      <div className="view-top">
+        <h1 className="page-title">Launcher settings</h1>
+        {buildInfo && <span className="text-xs text-text-secondary">MJOLNIR v{buildInfo.launcher_version}</span>}
       </div>
+      <Sections<Tab>
+        label="Launcher settings" value={tab}
+        onSelect={(next) => { setTab(next); setConfirmUninstall(false); }}
+        options={[
+          { id: "launch", label: "Launch", icon: Play },
+          { id: "install", label: "Installation", icon: Folder },
+          { id: "support", label: "Support", icon: LifeBuoy },
+          { id: "about", label: "About", icon: Info },
+        ]}
+      />
+      {error && <ErrorNote>{error}</ErrorNote>}
+      {consoleError && <ErrorNote>{consoleError}</ErrorNote>}
 
-      <hr className="border-border-subtle mb-8" />
-
-      {/* ── Launch Configuration ── */}
-      <section className="mb-8">
-        <h3 className="text-sm font-semibold text-text-primary uppercase tracking-wider mb-4 flex items-center gap-2">
-          <svg className="w-4 h-4 text-mjolnir-gold" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          Launch Configuration
-        </h3>
-
-        <div className="space-y-3">
-          {/* Steam option */}
-          <label
-            className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition-all duration-200
-              ${settings.launch_method === "steam"
-                ? "bg-surface-card border-mjolnir-gold/40 shadow-sm shadow-mjolnir-gold/5"
-                : "bg-surface-primary border-border-subtle hover:border-border-subtle/80"
-              }`}
-          >
-            <input
-              type="radio"
-              name="launch_method"
-              value="steam"
-              checked={settings.launch_method === "steam"}
-              onChange={() => setSettings((prev) => ({ ...prev, launch_method: "steam" }))}
-              className="mt-0.5 accent-mjolnir-gold"
-            />
-            <div>
-              <span className="text-sm font-medium text-text-primary">Launch via Steam</span>
-              <p className="text-xs text-text-secondary mt-0.5">
-                Opens <code className="text-[11px] bg-surface-hover px-1 py-0.5 rounded">steam://rungameid/2806050</code> — recommended for Steam users
-              </p>
-            </div>
-          </label>
-
-          {/* Game Pass option */}
-          <label
-            className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition-all duration-200
-              ${settings.launch_method === "gamepass"
-                ? "bg-surface-card border-mjolnir-gold/40 shadow-sm shadow-mjolnir-gold/5"
-                : "bg-surface-primary border-border-subtle hover:border-border-subtle/80"
-              }`}
-          >
-            <input
-              type="radio"
-              name="launch_method"
-              value="gamepass"
-              checked={settings.launch_method === "gamepass"}
-              onChange={() => setSettings((prev) => ({ ...prev, launch_method: "gamepass" }))}
-              className="mt-0.5 accent-mjolnir-gold"
-            />
-            <div>
-              <span className="text-sm font-medium text-text-primary">Launch via Game Pass</span>
-              <p className="text-xs text-text-secondary mt-0.5">
-                Launches via Xbox app — for PC Game Pass / Microsoft Store users
-              </p>
-            </div>
-          </label>
-
-          {/* Direct EXE option */}
-          <label
-            className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition-all duration-200
-              ${settings.launch_method === "exe"
-                ? "bg-surface-card border-mjolnir-gold/40 shadow-sm shadow-mjolnir-gold/5"
-                : "bg-surface-primary border-border-subtle hover:border-border-subtle/80"
-              }`}
-          >
-            <input
-              type="radio"
-              name="launch_method"
-              value="exe"
-              checked={settings.launch_method === "exe"}
-              onChange={() => setSettings((prev) => ({ ...prev, launch_method: "exe" }))}
-              className="mt-0.5 accent-mjolnir-gold"
-            />
-            <div className="flex-1">
-              <span className="text-sm font-medium text-text-primary">Launch EXE directly</span>
-              <p className="text-xs text-text-secondary mt-0.5">
-                Run a specific game executable — useful for non-Steam installs or custom builds
-              </p>
-            </div>
-          </label>
-
+      <section hidden={tab !== "launch"}>
+        <div className="space-y-3" onChangeCapture={() => { launchEdited.current = true; setSaved(false); }}>
+          {methods.map((method) => {
+            const selected = method.value === "steam_protected" ? viaSteam : settings.launch_method === method.value;
+            return (
+              <label key={method.value}
+                className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition-colors ${
+                  selected ? "bg-surface-card border-mjolnir-gold/50" : "bg-surface-secondary border-border-subtle hover:border-text-secondary/50"
+                }`}
+              >
+                <input type="radio" name="launch_method" value={method.value} checked={selected}
+                  disabled={saving || !buildInfo}
+                  onChange={() => setSettings((prev) => ({ ...prev, launch_method: method.value }))}
+                  className="mt-1 accent-mjolnir-gold" />
+                <div>
+                  <span className="text-sm font-medium">{method.name}</span>
+                  <p className="text-xs text-text-secondary mt-0.5 leading-relaxed">{method.detail}</p>
+                </div>
+              </label>
+            );
+          })}
           {/* EXE path input */}
           {settings.launch_method === "exe" && (
             <div className="ml-7 mt-1 flex items-center gap-2">
               <input
-                type="text"
+                type="text" aria-label="Custom game executable"
                 value={settings.custom_exe_path ?? ""}
                 onChange={(e) =>
                   setSettings((prev) => ({
@@ -290,7 +243,7 @@ export default function Settings() {
                     custom_exe_path: e.target.value || null,
                   }))
                 }
-                placeholder="C:\...\HaloCampaignEvolved.exe"
+                placeholder="Auto-detect HaloCampaignEvolved.exe"
                 className="flex-1 px-3 py-2 rounded-lg text-sm bg-surface-primary border border-border-subtle
                   text-text-primary placeholder-text-secondary/50
                   focus:outline-none focus:border-mjolnir-gold/50 focus:ring-1 focus:ring-mjolnir-gold/20
@@ -307,233 +260,181 @@ export default function Settings() {
             </div>
           )}
         </div>
-
-        {/* Save button */}
-        <div className="mt-5 flex items-center gap-3">
-          <button
-            onClick={handleSave}
-            disabled={saving}
-            className="px-5 py-2.5 rounded-lg text-sm font-bold tracking-wide
-              bg-gradient-to-r from-mjolnir-gold to-mjolnir-gold-dim text-surface-primary
-              hover:brightness-110 active:brightness-90 disabled:opacity-50
-              transition-all duration-150 cursor-pointer
-              shadow-md shadow-mjolnir-gold/15"
-          >
-            {saving ? "Saving…" : "Save Settings"}
+        <div className="my-4 flex items-center justify-end gap-3">
+          {saved && <span role="status" className="text-xs text-accent-green">Launch settings saved</span>}
+          <button onClick={handleSave} disabled={saving || consoleSaving || !buildInfo} className="gold-button">
+            {saving ? "Saving…" : "Save launch settings"}
           </button>
-          {saved && (
-            <span className="text-xs text-accent-green font-medium animate-pulse">
-              ✓ Settings saved
-            </span>
-          )}
-          {error && (
-            <span className="text-xs text-accent-red font-medium">{error}</span>
-          )}
+        </div>
+        <div className="setting-list">
+          <div className="setting-row">
+            <div>Skip intro videos<small>Open the main menu directly. This setting saves immediately.</small></div>
+            <button role="switch" aria-checked={settings.skip_intro} aria-label="Skip intro videos"
+              onClick={handleIntroToggle} disabled={consoleSaving || saving || !buildInfo} className="switch shrink-0" />
+          </div>
         </div>
       </section>
 
-      <hr className="border-border-subtle mb-8" />
-
-      {/* ── Troubleshooting ── */}
-      <section className="mb-8">
-        <h3 className="text-sm font-semibold text-text-primary uppercase tracking-wider mb-4 flex items-center gap-2">
-          <svg className="w-4 h-4 text-mjolnir-gold" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-          </svg>
-          Troubleshooting
-        </h3>
-
-        <div className="flex items-start justify-between gap-4 p-4 rounded-xl border border-border-subtle bg-surface-primary">
-          <div>
-            <span className="text-sm font-medium text-text-primary">Show UE4SS console</span>
-            <p className="text-xs text-text-secondary mt-0.5">
-              Opens a log window beside the game while it runs. Useful when writing mods or
-              reporting a problem; the same log is always saved to{" "}
-              <code className="text-[11px] bg-surface-hover px-1 py-0.5 rounded">ue4ss/UE4SS.log</code>.
-              Takes effect the next time the game starts.
-            </p>
-            {consoleError && (
-              <p className="text-xs text-accent-red font-medium mt-2">{consoleError}</p>
-            )}
-          </div>
-          <button
-            role="switch"
-            aria-checked={settings.show_ue4ss_console}
-            aria-label="Show UE4SS console"
-            onClick={handleConsoleToggle}
-            disabled={consoleSaving}
-            className={`relative w-11 h-6 rounded-full transition-colors duration-200 cursor-pointer shrink-0 disabled:opacity-50
-              ${settings.show_ue4ss_console ? "bg-accent-green" : "bg-border-subtle"}`}
-          >
-            <span
-              className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow-md transition-transform duration-200
-                ${settings.show_ue4ss_console ? "translate-x-5" : "translate-x-0"}`}
-            />
-          </button>
+      <div hidden={tab !== "install"}>
+        {/* ── Game Location ── */}
+        <div className="mb-8">
+          <GameLocation
+            onChanged={(status) => {
+              setSettings((prev) => ({
+                ...prev,
+                install_path: status.source === "manual" ? status.install_path : null,
+              }));
+              // A newly located CU5 install can change the default. Preserve
+              // any launch method or EXE path the player is still editing.
+              void invoke<LauncherSettings>("get_settings").then((next) => {
+                if (!launchEdited.current) setSettings(next);
+              }).catch((err) => setError(String(err)));
+              void invoke<BuildInfo>("get_build_info").then(setBuildInfo).catch(() => {});
+            }}
+          />
         </div>
+        {/* ── Installation Management ── */}
+        <section className="mb-8">
+          <h3 className="text-sm font-semibold text-text-primary uppercase tracking-wider mb-4 flex items-center gap-2">
+            <svg className="w-4 h-4 text-mjolnir-gold" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+            </svg>
+            Installation Management
+          </h3>
 
-        <div className="flex items-start justify-between gap-4 p-4 rounded-xl border border-border-subtle bg-surface-primary mt-3">
-          <div>
-            <span className="text-sm font-medium text-text-primary">Skip intro videos</span>
-            <p className="text-xs text-text-secondary mt-0.5">
-              Goes straight to the main menu, about 20 seconds sooner, by setting the start-up logo
-              movie aside. Turn it off to see the logos again. Takes effect the next time the game
-              starts.
-            </p>
-          </div>
-          <button
-            role="switch"
-            aria-checked={settings.skip_intro}
-            aria-label="Skip intro videos"
-            onClick={handleIntroToggle}
-            disabled={consoleSaving}
-            className={`relative w-11 h-6 rounded-full transition-colors duration-200 cursor-pointer shrink-0 disabled:opacity-50
-              ${settings.skip_intro ? "bg-accent-green" : "bg-border-subtle"}`}
-          >
-            <span
-              className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow-md transition-transform duration-200
-                ${settings.skip_intro ? "translate-x-5" : "translate-x-0"}`}
-            />
-          </button>
-        </div>
-      </section>
-
-      <hr className="border-border-subtle mb-8" />
-
-      <CrashReports />
-
-      <hr className="border-border-subtle mb-8" />
-
-      {/* ── Installation Management ── */}
-      <section className="mb-8">
-        <h3 className="text-sm font-semibold text-text-primary uppercase tracking-wider mb-4 flex items-center gap-2">
-          <svg className="w-4 h-4 text-mjolnir-gold" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-          </svg>
-          Installation Management
-        </h3>
-
-        <div className="flex items-center gap-3 mb-4">
-          {/* Verify button */}
-          <button
-            onClick={handleVerify}
-            disabled={verifying}
-            className="px-4 py-2 rounded-lg text-sm font-medium bg-surface-card border border-border-subtle
-              text-text-secondary hover:text-text-primary hover:border-accent-blue/40
-              disabled:opacity-50 transition-all duration-150 cursor-pointer"
-          >
-            {verifying ? (
-              <span className="flex items-center gap-2">
-                <span className="w-3 h-3 border-2 border-accent-blue border-t-transparent rounded-full animate-spin" />
-                Verifying…
-              </span>
-            ) : (
-              "🔍 Verify Installation"
-            )}
-          </button>
-
-          {/* Uninstall button */}
-          {!confirmUninstall ? (
+          <div className="flex items-center gap-3 mb-4">
+            {/* Verify button */}
             <button
-              onClick={() => setConfirmUninstall(true)}
+              onClick={handleVerify}
+              disabled={verifying}
               className="px-4 py-2 rounded-lg text-sm font-medium bg-surface-card border border-border-subtle
-                text-text-secondary hover:text-accent-red hover:border-accent-red/40
-                transition-all duration-150 cursor-pointer"
+                text-text-secondary hover:text-text-primary hover:border-accent-blue/40
+                disabled:opacity-50 transition-all duration-150 cursor-pointer"
             >
-              🗑 Uninstall Mods
-            </button>
-          ) : (
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-accent-red font-medium">Are you sure?</span>
-              <button
-                onClick={handleUninstall}
-                disabled={uninstalling}
-                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-accent-red text-white
-                  hover:brightness-110 disabled:opacity-50 transition-all duration-150 cursor-pointer"
-              >
-                {uninstalling ? "Removing…" : "Yes, Uninstall"}
-              </button>
-              <button
-                onClick={() => setConfirmUninstall(false)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-hover text-text-secondary
-                  hover:text-text-primary transition-all duration-150 cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Verify results */}
-        {verifyResult && (
-          <div
-            className={`rounded-xl border p-4 text-sm ${
-              verifyResult.failed.length === 0 && verifyResult.missing.length === 0
-                ? "bg-accent-green/8 border-accent-green/30"
-                : "bg-accent-red/8 border-accent-red/30"
-            }`}
-          >
-            <div className="flex items-center gap-2 mb-2">
-              {verifyResult.failed.length === 0 && verifyResult.missing.length === 0 ? (
-                <>
-                  <svg className="w-5 h-5 text-accent-green" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                  </svg>
-                  <span className="font-semibold text-accent-green">
-                    All {verifyResult.passed} files verified
-                  </span>
-                </>
+              {verifying ? (
+                <span className="flex items-center gap-2">
+                  <span className="w-3 h-3 border-2 border-accent-blue border-t-transparent rounded-full animate-spin" />
+                  Verifying…
+                </span>
               ) : (
-                <>
-                  <svg className="w-5 h-5 text-accent-red" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                  </svg>
-                  <span className="font-semibold text-accent-red">
-                    {verifyResult.failed.length + verifyResult.missing.length} issue(s) found
-                  </span>
-                </>
+                "🔍 Verify Installation"
+              )}
+            </button>
+
+            {/* Uninstall button */}
+            {!confirmUninstall ? (
+              <button
+                onClick={() => setConfirmUninstall(true)}
+                className="px-4 py-2 rounded-lg text-sm font-medium bg-surface-card border border-border-subtle
+                  text-text-secondary hover:text-accent-red hover:border-accent-red/40
+                  transition-all duration-150 cursor-pointer"
+              >
+                🗑 Uninstall Mods
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-accent-red font-medium">Are you sure?</span>
+                <button
+                  onClick={handleUninstall}
+                  disabled={uninstalling}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-accent-red text-white
+                    hover:brightness-110 disabled:opacity-50 transition-all duration-150 cursor-pointer"
+                >
+                  {uninstalling ? "Removing…" : "Yes, Uninstall"}
+                </button>
+                <button
+                  onClick={() => setConfirmUninstall(false)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-hover text-text-secondary
+                    hover:text-text-primary transition-all duration-150 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Verify results */}
+          {verifyResult && (
+            <div
+              className={`rounded-xl border p-4 text-sm ${
+                verifyResult.failed.length === 0 && verifyResult.missing.length === 0
+                  ? "bg-accent-green/8 border-accent-green/30"
+                  : "bg-accent-red/8 border-accent-red/30"
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-2">
+                {verifyResult.failed.length === 0 && verifyResult.missing.length === 0 ? (
+                  <>
+                    <svg className="w-5 h-5 text-accent-green" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span className="font-semibold text-accent-green">
+                      All {verifyResult.passed} files verified
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <svg className="w-5 h-5 text-accent-red" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" />
+                    </svg>
+                    <span className="font-semibold text-accent-red">
+                      {verifyResult.failed.length + verifyResult.missing.length} issue(s) found
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <p className="text-xs text-text-secondary mb-1">
+                Checked: {verifyResult.checked} · Passed: {verifyResult.passed}
+              </p>
+
+              {verifyResult.missing.length > 0 && (
+                <div className="mt-2">
+                  <p className="text-xs font-medium text-accent-red mb-1">Missing files:</p>
+                  <ul className="text-xs text-text-secondary space-y-0.5 font-mono">
+                    {verifyResult.missing.map((f) => (
+                      <li key={f}>• {f}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {verifyResult.failed.length > 0 && (
+                <div className="mt-2">
+                  <p className="text-xs font-medium text-accent-red mb-1">Checksum mismatch:</p>
+                  <ul className="text-xs text-text-secondary space-y-0.5 font-mono">
+                    {verifyResult.failed.map((f) => (
+                      <li key={f}>• {f}</li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </div>
+          )}
 
-            <p className="text-xs text-text-secondary mb-1">
-              Checked: {verifyResult.checked} · Passed: {verifyResult.passed}
-            </p>
+          {verifyError && (
+            <div className="rounded-xl border border-accent-red/30 bg-accent-red/8 p-3 text-sm">
+              <p className="text-accent-red font-medium text-xs">{verifyError}</p>
+            </div>
+          )}
+        </section>
+      </div>
 
-            {verifyResult.missing.length > 0 && (
-              <div className="mt-2">
-                <p className="text-xs font-medium text-accent-red mb-1">Missing files:</p>
-                <ul className="text-xs text-text-secondary space-y-0.5 font-mono">
-                  {verifyResult.missing.map((f) => (
-                    <li key={f}>• {f}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {verifyResult.failed.length > 0 && (
-              <div className="mt-2">
-                <p className="text-xs font-medium text-accent-red mb-1">Checksum mismatch:</p>
-                <ul className="text-xs text-text-secondary space-y-0.5 font-mono">
-                  {verifyResult.failed.map((f) => (
-                    <li key={f}>• {f}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
+      <section hidden={tab !== "support"}>
+        <div className="setting-list mb-6">
+          <div className="setting-row">
+            <div>Show UE4SS console
+              <small>Open the log beside the game next launch. A copy is always saved to <code>ue4ss/UE4SS.log</code>.</small>
+            </div>
+            <button role="switch" aria-checked={settings.show_ue4ss_console} aria-label="Show UE4SS console"
+              onClick={handleConsoleToggle} disabled={consoleSaving || saving || !buildInfo} className="switch shrink-0" />
           </div>
-        )}
-
-        {verifyError && (
-          <div className="rounded-xl border border-accent-red/30 bg-accent-red/8 p-3 text-sm">
-            <p className="text-accent-red font-medium text-xs">{verifyError}</p>
-          </div>
-        )}
+        </div>
+        <CrashReports />
       </section>
 
-      <hr className="border-border-subtle mb-8" />
-
       {/* ── Build & System Info ── */}
-      <section>
+      <section hidden={tab !== "about"}>
         <h3 className="text-sm font-semibold text-text-primary uppercase tracking-wider mb-4 flex items-center gap-2">
           <svg className="w-4 h-4 text-mjolnir-gold" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -567,6 +468,15 @@ export default function Settings() {
             <div className="w-5 h-5 border-2 border-mjolnir-gold border-t-transparent rounded-full animate-spin" />
           </div>
         )}
+        <details className="mt-5 text-sm text-text-secondary">
+          <summary className="cursor-pointer">Font and icon licenses</summary>
+          {[["Inter", inter], ["Michroma", michroma], ["Lucide", lucide]].map(([name, text]) => (
+            <div key={name} className="mt-4">
+              <h3 className="font-semibold text-text-primary">{name}</h3>
+              <pre className="mt-2 whitespace-pre-wrap break-words select-text text-xs">{text}</pre>
+            </div>
+          ))}
+        </details>
       </section>
     </div>
   );
@@ -593,9 +503,9 @@ function InfoRow({
         last ? "" : "border-b border-border-subtle/50"
       }`}
     >
-      <span className="text-text-secondary">{label}</span>
+      <span className="text-text-secondary shrink-0">{label}</span>
       <span
-        className={`${
+        className={`ml-3 break-all select-text text-right ${
           highlight
             ? "text-mjolnir-gold font-semibold"
             : valueClass ?? "text-text-primary"

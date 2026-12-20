@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ActionButton, ErrorNote, RefreshIcon, Spinner } from "@mjolnir/hub-kit";
 
 interface ToolStatus {
@@ -23,38 +22,9 @@ interface ToolProgress {
   percent: number;
 }
 
-interface LocalReplayEntry {
-  film_name: string;
-  path: string;
-  bytes: number;
-  has_bookmarks: boolean;
-  map_code?: string | null;
-  game_type?: string | null;
-  duration_ms?: number | null;
-  tick_count?: number | null;
-  recorded_label?: string | null;
-  uploaded_url?: string | null;
-  bookmark_count?: number;
-}
-
-function replayDuration(ms?: number | null): string | null {
-  if (!ms || ms <= 0) return null;
-  const totalSec = Math.floor(ms / 1000);
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
-
 function humanSize(bytes: number): string {
   if (!bytes) return "";
   return `${(bytes / 1_048_576).toFixed(1)} MB`;
-}
-
-function replaySize(bytes: number): string {
-  if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(2)} MiB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
 }
 
 export default function Tools() {
@@ -63,17 +33,11 @@ export default function Tools() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [progress, setProgress] = useState<Record<string, ToolProgress>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [replays, setReplays] = useState<LocalReplayEntry[]>([]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [toolList, localReplays] = await Promise.all([
-        invoke<ToolStatus[]>("get_tools"),
-        invoke<LocalReplayEntry[]>("list_local_replays").catch(() => [] as LocalReplayEntry[]),
-      ]);
-      setTools(toolList);
-      setReplays(localReplays);
+      setTools(await invoke<ToolStatus[]>("get_tools"));
       setLoadError(null);
     } catch (e) {
       console.error(e);
@@ -139,14 +103,9 @@ export default function Tools() {
   }
 
   return (
-    <div className="space-y-4 max-w-5xl mx-auto">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold">Tools</h2>
-          <p className="text-sm text-text-secondary mt-0.5">
-            Companion apps, downloaded and kept up to date by the launcher.
-          </p>
-        </div>
+    <div className="collection-page">
+      <div className="view-top">
+        <h1 className="page-title">Tools</h1>
         <ActionButton
           tone="neutral"
           size="sm"
@@ -259,81 +218,6 @@ export default function Tools() {
           </div>
         );
       })}
-
-      <div className="pt-4 border-t border-border-subtle space-y-3">
-        <div>
-          <h3 className="text-lg font-bold">Saved Theater Replays</h3>
-          <p className="text-sm text-text-secondary mt-0.5">
-            Local `.film` files stored in Halo&apos;s SavedFilms directory (recorded matches and Hub installs).
-          </p>
-        </div>
-
-        {replays.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border-subtle bg-surface-secondary/50 p-5 text-sm text-text-secondary">
-            No local `.film` replays found yet. Recorded multiplayer matches and replays opened via Hub links appear here automatically.
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {replays.map((entry) => {
-              const duration = replayDuration(entry.duration_ms);
-              const bmCount = entry.bookmark_count ?? 0;
-              return (
-                <div
-                  key={entry.path}
-                  className="flex items-center justify-between gap-4 rounded-xl border border-border-subtle bg-surface-secondary px-4 py-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {entry.map_code && (
-                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono font-semibold">
-                          {entry.map_code}
-                        </span>
-                      )}
-                      {entry.game_type && (
-                        <span className="text-[11px] px-1.5 py-0.5 rounded border border-border-subtle text-text-secondary font-medium">
-                          {entry.game_type}
-                        </span>
-                      )}
-                      <span className="truncate font-semibold text-sm text-text-primary">{entry.film_name}</span>
-                      {(entry.has_bookmarks || bmCount > 0) && (
-                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-mjolnir-gold/15 text-mjolnir-gold font-medium">
-                          {bmCount > 0 ? `${bmCount} Bookmark${bmCount === 1 ? "" : "s"}` : "Bookmarks"}
-                        </span>
-                      )}
-                      {entry.uploaded_url && (
-                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-medium">
-                          On Hub
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-text-secondary mt-0.5 tabular-nums truncate">
-                      {[duration, replaySize(entry.bytes), entry.recorded_label].filter(Boolean).join(" · ")}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {entry.uploaded_url && (
-                      <button
-                        type="button"
-                        onClick={() => void openUrl(entry.uploaded_url!)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-medium border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 cursor-pointer"
-                      >
-                        View on Hub
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void revealItemInDir(entry.path)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium border border-border-subtle text-text-secondary hover:text-text-primary hover:border-mjolnir-gold/40 cursor-pointer"
-                    >
-                      Reveal
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

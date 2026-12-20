@@ -119,7 +119,8 @@ pass.
 
 ## Open questions
 
-- **Which listener leaks?** Not caught on BGL CTF with two players. The
+- **Which listener leaks?** Answered 2026-12-19 (below). The original note:
+  not caught on BGL CTF with two players. The
   crashes came from Pelican Warfare and the playtest maps, with more players
   and with joins in progress. The guard's log names the adder the first time
   it takes one out; read it from the next playtest's logs.
@@ -130,7 +131,40 @@ pass.
 - **Game Pass build:** untested. The patterns may not match its exe; the log
   says so if they don't.
 
+## The leak found: our own audio bind (2026-12-19)
+
+A hub crash report from Steam CU5 (a joiner, twelve seconds into the second
+map of a session) had the update pass's signature at its CU5 address, exe
+`+0x7e1187a`, with the guard hooked and its pass run. The player sent the
+full dump, and it holds the guard's records (**data**):
+
+- The tracker's set held five listeners and the guard knew all five.
+- The fifth record's listener held `0x23c00000018` when it was added, and
+  still did at the crash. It was added already destroyed, so its vtable
+  never changed and the guard took it for alive.
+- Its adder was the tracker listen call (CU5 `0x7d9fc80`) with no exe frame
+  above it: the lobby DLL's joiner audio bind, called from Lua. The DLL's
+  variables held that listener's block as the one it had just bound.
+
+So the listener that leaks is one the audio bind adds itself, from a block
+of the previous match that has been freed
+([client_sound_roles.md](client_sound_roles.md) has the mechanism and the
+fix). The bind shipped on 2026-10-24 and the hub's first report of this
+crash is from 2026-10-26, so the CU4 reports are most likely the same thing
+(**inferred**: no CU4 dump was read again).
+
+The guard changed with it (MJOLNIRLobby 0.46.1):
+
+- **Add:** every listener's vtable is in the exe. A listener added with
+  anything else there (or unreadable) is recorded as dead, logged with its
+  adder, and taken out before the next pass like any other stale one.
+- The self-test's fake listener is now added with a vtable of the game's
+  (the tracker's own), so it still tests a listener destroyed after its add.
+
 ## History
 
 - 2026-11-29: mechanism traced from PC 3's dump and the hub's reports; guard
   added in MJOLNIRLobby 0.38.7 (#262).
+- 2026-12-19: a CU5 report's full dump named the leak, the joiner audio bind
+  on a freed block. Fixed there, and the guard now catches a listener added
+  already destroyed (MJOLNIRLobby 0.46.1).

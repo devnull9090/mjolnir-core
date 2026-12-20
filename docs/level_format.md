@@ -428,6 +428,10 @@ shell's.
 
 ### `blam.bots` — AI bots ([bots.md](bots.md))
 
+Run [the encounter checks](firefight_encounters.md) with
+`level validate --encounters` before baking. Use `--baked-bots` to compare
+the result against the original input.
+
 ```jsonc
 "bots": {
   "squad": "insertion_cov_elites", // the canvas squad each bot is cloned from

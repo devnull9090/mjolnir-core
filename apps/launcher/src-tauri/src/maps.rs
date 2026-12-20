@@ -249,9 +249,14 @@ pub fn sync(paks: &Path, enabled: &[Enabled]) -> Result<Vec<String>, String> {
     let previous: Option<Record> = fs::read(&record_path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok());
+    let cu5 = crate::hub::is_cu5_or_newer(paks);
     let container_there = paks.join(format!("{REG_CONTAINER}.utoc")).is_file();
     let up_to_date = match &previous {
-        Some(p) => p.registers(&wanted) && (wanted.codes.is_empty() || container_there),
+        Some(p) => {
+            p.registers(&wanted)
+                && (wanted.codes.is_empty()
+                    || if cu5 { !container_there } else { container_there })
+        }
         // Never registered by this launcher, and nothing to register: leave a
         // registration somebody built by hand (`mjolnir level register`) alone.
         None => wanted.codes.is_empty(),
@@ -267,8 +272,39 @@ pub fn sync(paks: &Path, enabled: &[Enabled]) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     }
 
+    if cu5 {
+        // CU5 changed `FBlamScenarioDataTableRow` in `DT_Scenarios`, which the
+        // bundled CU3 `.usmap` cannot re-cook without causing a boot-time
+        // `Bad name index` fatal error. On CU5, `mjolnir_map_registry.dll` +
+        // `MJOLNIRLobby` register all installed maps in memory from
+        // `MJOLNIRMaps/maps.json`, so keep the menu list current and remove any
+        // stale launcher-owned `pakchunk996-MJOLNIRREG_P` without failing Hub
+        // installs or launches.
+        if previous.is_some() {
+            remove_reg_container(paks);
+        }
+        blam_pack::maps::write_menu_list(&layout)?;
+        write_record(&wanted)?;
+        return Ok(vec![
+            "CU5 detected: updated MJOLNIRMaps/maps.json for in-memory map registration".into(),
+        ]);
+    }
+
     let usmap = ue_asset::Usmap::parse(USMAP).map_err(|e| format!("bundled usmap: {e}"))?;
-    let done = blam_pack::maps::rebuild(&layout, &[], &usmap)?;
+    let done = match blam_pack::maps::rebuild(&layout, &[], &usmap) {
+        Ok(done) => done,
+        Err(e) => {
+            // When the game build updated (e.g., CU4 -> CU5) and rebuilding the
+            // registration container fails, remove the stale launcher-owned
+            // container so UE5 does not fatally crash at boot loading old
+            // DataTable rows (`DT_Scenarios: Bad name index`). Hand-built
+            // containers (`previous.is_none()`) are left untouched.
+            if previous.as_ref().is_some_and(|p| p.game != wanted.game) {
+                remove_reg_container(paks);
+            }
+            return Err(e);
+        }
+    };
     write_record(&wanted)?;
     Ok(done.log)
 }
@@ -292,6 +328,12 @@ pub fn add_live(paks: &Path, map: &Enabled) -> Result<(), String> {
     blam_pack::maps::write_menu_list(&layout).map(|_| ())
 }
 
+fn remove_reg_container(paks: &Path) {
+    for ext in ["utoc", "ucas", "pak", "sig"] {
+        let _ = fs::remove_file(paks.join(format!("{REG_CONTAINER}.{ext}")));
+    }
+}
+
 /// Before UE4SS is removed: take the registration this launcher built with
 /// it, so the game is left as shipped. A registration built by hand stays.
 pub fn forget(paks: &Path) {
@@ -299,9 +341,7 @@ pub fn forget(paks: &Path) {
     if !layout.maps.join(RECORD).is_file() {
         return;
     }
-    for ext in ["utoc", "ucas", "pak"] {
-        let _ = fs::remove_file(paks.join(format!("{REG_CONTAINER}.{ext}")));
-    }
+    remove_reg_container(paks);
 }
 
 #[cfg(test)]
@@ -532,5 +572,109 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn sync_removes_stale_launcher_registration_when_game_build_changes_and_rebuild_fails() {
+        let dir = std::env::temp_dir().join(format!("mjolnir-stale-reg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let paks = dir.join("Meteorite/Content/Paks");
+        let map_data = dir.join("map_data/BGL");
+        fs::create_dir_all(&paks).unwrap();
+        fs::create_dir_all(&map_data).unwrap();
+        fs::write(map_data.join("registration.json"), b"{}").unwrap();
+        fs::write(map_data.join("level.json"), b"{}").unwrap();
+
+        let layout = Layout::for_paks(&paks);
+        fs::create_dir_all(&layout.maps).unwrap();
+        let record = Record {
+            codes: vec!["BGL".into()],
+            game: "cu4-old-fingerprint".into(),
+            registrations: String::new(),
+            levels: String::new(),
+        };
+        fs::write(
+            layout.maps.join(RECORD),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+
+        for ext in ["utoc", "ucas", "pak", "sig"] {
+            fs::write(paks.join(format!("{REG_CONTAINER}.{ext}")), b"stale-cu4").unwrap();
+        }
+        // Fake a newer game build's shipped pak without full IoStore payload so rebuild fails.
+        fs::write(paks.join("pakchunk0-Windows.utoc"), b"not-a-valid-utoc").unwrap();
+
+        let enabled = [Enabled {
+            code: "BGL".into(),
+            data: map_data,
+        }];
+        let err = sync(&paks, &enabled).unwrap_err();
+        assert!(!err.is_empty());
+        for ext in ["utoc", "ucas", "pak", "sig"] {
+            assert!(
+                !paks.join(format!("{REG_CONTAINER}.{ext}")).exists(),
+                "stale {REG_CONTAINER}.{ext} must be removed on failed cross-build rebuild"
+            );
+        }
+
+        // Without a launcher record, a hand-built container is left untouched.
+        fs::remove_file(layout.maps.join(RECORD)).unwrap();
+        fs::write(paks.join(format!("{REG_CONTAINER}.utoc")), b"hand-built").unwrap();
+        assert!(sync(&paks, &enabled).is_err());
+        assert!(paks.join(format!("{REG_CONTAINER}.utoc")).exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_on_cu5_writes_menu_list_and_removes_stale_registration_without_failing() {
+        let dir = std::env::temp_dir().join(format!("mjolnir-cu5-reg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let paks = dir.join("Meteorite/Content/Paks");
+        let map_data = dir.join("map_data/BGL");
+        fs::create_dir_all(&paks).unwrap();
+        fs::create_dir_all(&map_data).unwrap();
+        fs::write(
+            map_data.join("registration.json"),
+            br#"{"code":"BGL","from":"A10","title":"Blood Gulch"}"#,
+        )
+        .unwrap();
+        fs::write(map_data.join("level.json"), br#"{"title":"Blood Gulch"}"#).unwrap();
+        // CU5 marker chunk.
+        fs::write(paks.join("pakchunk600-Windows.ucas"), b"cu5").unwrap();
+
+        let layout = Layout::for_paks(&paks);
+        fs::create_dir_all(&layout.maps).unwrap();
+        let record = Record {
+            codes: vec!["BGL".into()],
+            game: "cu4-old-fingerprint".into(),
+            registrations: String::new(),
+            levels: String::new(),
+        };
+        fs::write(
+            layout.maps.join(RECORD),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        for ext in ["utoc", "ucas", "pak", "sig"] {
+            fs::write(paks.join(format!("{REG_CONTAINER}.{ext}")), b"stale-cu4").unwrap();
+        }
+
+        let enabled = [Enabled {
+            code: "BGL".into(),
+            data: map_data,
+        }];
+        let log = sync(&paks, &enabled).expect("CU5 sync should succeed for in-memory registration");
+        assert!(!log.is_empty());
+        assert!(layout.maps.join(blam_pack::maps::MENU_LIST).is_file());
+        for ext in ["utoc", "ucas", "pak", "sig"] {
+            assert!(
+                !paks.join(format!("{REG_CONTAINER}.{ext}")).exists(),
+                "stale launcher-owned {REG_CONTAINER}.{ext} must be removed on CU5"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
