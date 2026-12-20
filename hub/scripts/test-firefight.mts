@@ -6,6 +6,8 @@ import {
   csvPath, defaultPlan, difficulties, mapNames, planHash, projectPool, readPlan, readTable, relatedRows, searchRows, waveProgress,
   type Dataset, type Plan, type Progress, type Row,
 } from "../src/lib/firefight";
+import { exampleReview, patterns, publicMatchId, reviewMatch, reviewSummary } from "../src/lib/firefight-events";
+import { readCheck } from "../src/lib/firefight-check";
 
 function read(key: Dataset, count: number) {
   const rows = readTable(readFileSync("public" + csvPath(key), "utf8"));
@@ -140,3 +142,85 @@ assert.equal(waveProgress({ ...grounded, current: 15 }).fraction, 0);
 assert.equal(waveProgress({ ...grounded, current: 2 }).fraction, 1);
 assert.equal(waveProgress({ ...grounded, current: 2, peak: 0 }).fraction, null);
 console.log("Firefight tables, joins, wave conditions and progress verified.");
+
+// Saved reports lack actor identities. The only output is a classification of
+// the ordered event window. Use invented events, including collisions.
+const kill = { type: "kill", cause: 0, effect: -1, t_ms: 1000, weapon: "TestWeapon" };
+const grunt = patterns.grunt.map((type) => ({ ...kill, type }));
+const ignored = { ...kill, type: "multikill_x2" };
+function hint(...rows: unknown[]) {
+  return reviewMatch([kill, ...rows]).candidates[0].hint;
+}
+for (const [kind, names] of Object.entries(patterns)) {
+  for (const name of names) assert(incidents.some((i) => i.incident === name), name);
+  assert.equal(hint(...names.map((type) => ({ ...kill, type, modifier: null }))), kind);
+}
+assert.equal(hint(...Array(7).fill(ignored), ...grunt.map((g) => ({ ...g, t_ms: 1010 }))), "grunt");
+assert.equal(hint(...Array(8).fill(ignored), ...grunt), undefined);
+assert.equal(hint(...grunt.map((g) => ({ ...g, t_ms: 1011 }))), undefined);
+assert.equal(hint({ ...ignored, t_ms: 999 }, ...grunt), undefined);
+for (const type of ["kill", "death", "suicide", "kill_betrayal", "player_spawn", "game_over", "round_over"]) {
+  assert.equal(hint({ ...kill, type }, ...grunt), undefined);
+}
+for (const other of [{ weapon: "Other" }, { cause: 2 }, { modifier: 1 }, { effect: 2 }]) {
+  const mismatch = { ...grunt[0], ...other };
+  assert.equal(hint(mismatch, grunt[1], grunt[2]), undefined);
+  assert.equal(hint(mismatch, ...grunt), "grunt");
+}
+for (const weapon of [null, undefined, "None", "Invalid"]) {
+  const rows = [kill, ...grunt].map((e) => ({ ...e, weapon }));
+  assert.equal(reviewMatch(rows).candidates[0].reason, "Missing damage type");
+}
+assert.equal(hint(grunt[1], grunt[0], grunt[2]), undefined);
+assert.equal(hint(...grunt, { ...kill, type: "kill_elite" }), undefined);
+assert.equal(hint(...grunt, ...grunt), undefined);
+const report = reviewMatch({
+  players: [{ name: "Discard" }], chat: ["Discard"], id: "Discard",
+  events: [
+    { ...kill, effect: 1 }, { ...kill, cause: -1 }, { ...kill, cause_pos: [123, 45, 6], name: "Discard" },
+    ...grunt, kill, ...grunt, { ...kill, cause: 15 }, { ...kill, type: "death", cause: -1, effect: 0 },
+  ],
+});
+assert.deepEqual(report.totals, {
+  events: 12, kills: 5, seatedTargets: 1, bothUnseated: 1, candidates: 3, grunt: 2, elite: 0,
+  specialist: 0, noHint: 1, sharedTime: 3, unseatedAttackerDeaths: 1,
+});
+assert.deepEqual(report.candidates.map((r) => r.number), [3, 7, 11]);
+assert.doesNotMatch(JSON.stringify(report), /Discard|cause_pos/);
+assert.doesNotMatch(JSON.stringify(reviewSummary(report)), /Discard|TestWeapon|t_ms|modifier|effect|cause|window/);
+assert.equal(exampleReview().totals.grunt, 4);
+assert.equal(exampleReview().totals.specialist, 1);
+assert.equal(exampleReview().totals.noHint, 2);
+assert.equal(reviewMatch({ events: [] }).totals.candidates, 0);
+assert.equal(reviewMatch(Array(20000).fill(kill)).totals.sharedTime, 20000);
+for (const broken of [null, {}, "[]", { events: {} }, [null], Array(20001).fill(kill)]) {
+  assert.throws(() => reviewMatch(broken));
+}
+for (const bad of [{ t_ms: -1 }, { t_ms: 21600001 }, { effect: -2 }, { effect: undefined }, { cause: 16 },
+  { cause: 0.5 }, { modifier: 65 }, { modifier: "0" }, { type: "bad name" }, { weapon: "bad/name" }]) {
+  assert.throws(() => reviewMatch([kill, { ...kill, ...bad }]), /event 2/);
+}
+const id = "98765432-abcd-4abc-9213-000000000001";
+assert.equal(publicMatchId(id), id);
+for (const invalid of [null, "", "other", "../" + id, id + "?b", "https://example.org/" + id]) {
+  assert.equal(publicMatchId(invalid), null);
+}
+console.log("Firefight review windows, collisions, report limits and summary projection verified.");
+
+// The real /pve save command produces this fixture in test_multiplayer_ui.lua.
+const snapshot = JSON.parse(readFileSync("src/app/docs/firefight/check-example.json", "utf8"));
+const hudCheck = readCheck({ ...snapshot, id: "Discard", check: { ...snapshot.check, address: "Discard" } });
+assert.doesNotMatch(JSON.stringify(hudCheck), /Discard/);
+assert.equal(hudCheck.paired, 3);
+assert.equal(hudCheck.repeatHints, 0);
+assert.equal(hudCheck.families.find((r) => r.unit === "Grunt")!.none, 1);
+assert.equal(readCheck({ ...snapshot, role: "guest", check: { ...snapshot.check, grunt: 2 } }).repeatHints, 1);
+for (const bad of [null, {}, { ...snapshot, format: "unrecognized" }, { ...snapshot, kills: 5 },
+  { ...snapshot, headshots: 5 }, { ...snapshot, deaths: -1 }, { ...snapshot, role: "invalid" },
+  { ...snapshot, check: { ...snapshot.check, handles: 6 } }, { ...snapshot, check: { ...snapshot.check, grunt: 3 } },
+  { ...snapshot, check: { ...snapshot.check, withoutBody: 2 } },
+  { ...snapshot, families: [] }, { ...snapshot, families: [...snapshot.families, snapshot.families[0]] },
+  ...[{ unit: "unknown" }, { unit: "Grunt" }, { kills: -1 }, { specialist: 1 }, { grunt: "0" }].map((change) => ({
+    ...snapshot, families: [{ ...snapshot.families[0], ...change }, ...snapshot.families.slice(1)],
+  }))]) assert.throws(() => readCheck(bad));
+console.log("HUD snapshot round trip, projection and counter consistency verified.");

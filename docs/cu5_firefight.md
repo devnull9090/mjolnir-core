@@ -2,7 +2,7 @@
 
 Start with a question. To find out why six enemies survived a wave, trace the [AI director](firefight_ai.md). To find out why four victims produced one medal, trace [incidents and the HUD](firefight_hud.md). To try the same ideas in a MJOLNIR match, turn on the [personal AI feed](firefight_feed.md).
 
-[Explore the wave planner and data tables](/docs/firefight) · [Download the data](#reference-tables) · [Repeat the checks](#repeat-the-checks)
+[Explore the wave planner and data tables](/docs/firefight) · [Review a recorded match](firefight_match_review.md) · [Download the data](#reference-tables) · [Repeat the checks](#repeat-the-checks)
 
 ## What the evidence covers
 
@@ -14,6 +14,7 @@ This study compares stock Windows **CU5, Steam build 27436018, revision 1174353*
 | Shipped HaloScript checked against compiled expressions | How the common director branches and where map scripts override it | Scheduler timing, path reachability and every engine-side adjustment |
 | Cooked Unreal Blueprint control flow | Event routing, visibility checks and display inputs | Which machines receive each event in a given mode |
 | MJOLNIR source, prior playtests and the Lua HUD test harness | What the existing framework consumes and what simulated inputs produce | Whether each live CU5 actor exposes enough identity at callback time |
+| [Public host records and personal HUD checks](firefight_match_review.md) | Which events appear together and how often a complete sequence follows a kill | Victim identity, bot attribution and the callbacks a guest actually receives |
 
 ## What changed
 
