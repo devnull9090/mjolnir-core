@@ -98,6 +98,40 @@ do
     Settings.reset()
 end
 
+-- SPRINT: ON writes nothing, so a line from before the option still means
+-- it; OFF writes `sprint=0`, which the loader keeps out of the variant's
+-- fields (it is the globals tag's, not the variant's) and turns into the
+-- call MJOLNIRLobby's DLL takes. A client reads it back from the line.
+do
+    Settings.reset()
+    local opt = Settings.option("sprint")
+    eq(opt.page, 2, "SPRINT on the PLAYERS page")
+    eq(Settings.text(opt), "ON", "sprint on by default")
+    assert(not Settings.variantLine():find("sprint", 1, true), "ON writes no key")
+    eq(VariantSettings.sprintExport(VariantSettings.parse(Settings.variantLine())), "mjolnir_sprint_on", "ON's call")
+    eq(VariantSettings.sprintExport(nil), "mjolnir_sprint_on", "no settings at all leave sprint on")
+    Settings.step(opt, 1)
+    eq(Settings.text(opt), "OFF", "stepped to OFF")
+    local off = Settings.variantLine()
+    assert((";" .. off .. ";"):find(";sprint=0;", 1, true), "OFF writes sprint=0: " .. off)
+    eq(table.concat(Settings.changes("slayer"), "|"), "SPRINT: OFF", "the lobby card names it")
+    local parsed = VariantSettings.parse(off)
+    eq(VariantSettings.sprintExport(parsed), "mjolnir_sprint_off", "OFF's call")
+    for _, id in ipairs({ "slayer", "ctf", "team_slayer", "koth", "oddball", "race" }) do
+        local fields = VariantSettings.forMode(parsed, id)
+        eq(fields.sprint, nil, id .. ": sprint is no variant field")
+        assert(VariantSettings.apply(read("tools/tests/fixtures/settings/slayer_default.mglo"), fields),
+            id .. ": the rest of the line still patches")
+    end
+    local kept = Settings.save()
+    Settings.reset()
+    eq(table.concat(Settings.describe(off, "slayer"), "|"), "SPRINT: OFF", "a client reads it back")
+    eq(#Settings.describe(Settings.variantLine(), "slayer"), 0, "and reads ON from a line without the key")
+    Settings.load(kept)
+    eq(Settings.variantLine(), off, "OFF saves and loads")
+    Settings.reset()
+end
+
 -- PRIMARY and SECONDARY WEAPON: MAP DEFAULT writes nothing, so the map's kit
 -- stands and a line from before the options means the same. A named weapon
 -- is the variant's own trait value, which the loader writes after the kit.
