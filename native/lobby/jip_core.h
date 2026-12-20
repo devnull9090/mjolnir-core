@@ -33,6 +33,33 @@
 #define JIP_ID_BYTES 6
 #define JIP_IDS_BYTES (JIP_PEERS * JIP_ID_BYTES)
 
+/* These offsets are relative to game globals (TLS +0x60). The embedded
+ * game options start 0x10 bytes later. CU5 changed the player stride, but
+ * both builds start the table in the same place. Steam CU5 27436018 reads
+ * the mask and IDs at sim+217413 and walks the players at sim+217442. */
+static size_t sim_g_mach_mask_off(void) { return 0x26cu; }
+static size_t sim_g_mach_ids_off(void) { return 0x270u; }
+static size_t sim_g_players_off(void) { return 0x2e0u; }
+
+/* The shared session parameter omits the options' local-machine fields. */
+static void jip_copy_players(unsigned char *header, unsigned char *players, const unsigned char *g, size_t stride) {
+    size_t shared = sizeof(unsigned) + JIP_IDS_BYTES;
+    memcpy(header, g + sim_g_mach_mask_off(), shared);
+    memset(header + shared, 0, 0x74 - shared);
+    memcpy(players, g + sim_g_players_off(), 16 * stride);
+}
+
+/* A session member can arrive before its simulation player, or while the
+ * old player's machine is still attached. A detached player's machine is -1. */
+static int jip_seat_attached(unsigned peers, int peer, const unsigned char *record) {
+    unsigned short salt;
+    short machine;
+    if (!record || peer < 0 || peer >= JIP_PEERS || !(peers & (1u << peer))) return 0;
+    memcpy(&salt, record, sizeof salt);
+    memcpy(&machine, record + 0x1a, sizeof machine);
+    return salt && machine == peer;
+}
+
 /* What a session peer needs. */
 enum jip_need {
     JIP_NOTHING,   /* its machine is live and a player is on it */
