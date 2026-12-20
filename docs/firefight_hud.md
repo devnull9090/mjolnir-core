@@ -62,6 +62,31 @@ All **112 preview commands** passed a live check of the title, the image bound t
 
 Let the previous row clear when comparing two commands with the same title. For example, `survival_30_in_a_row` and `15_in_a_row` both display **Running Riot**. Triggering them 2.6 seconds apart left two separate preview rows on screen. Each produced one row when replayed from an empty feed.
 
+### Two-player medal and feed check
+
+We tested three private Chill Out Slayer matches on CU5 build 1174353 with MJOLNIRHud 0.33.1 on two PCs and separate accounts. **Each of six sampled player kills produced one row on each PC.** Each match had a single First Blood badge per feed and a centre title only for the earner. Both PCs took a turn hosting.
+
+The first two matches used the same host. The second also enabled **Grouped** on both PCs and used unseated encounter Grunts. The table covers these first two matches.
+
+| Event | Host screen | Guest screen |
+|---|---|---|
+| Four player kills across the two matches | Four kill rows | The same four kill rows with the same killer, victim and modifier |
+| Guest earned First Blood and Headshot together | One First Blood badge in the feed | One First Blood badge in the feed, then First Blood and Headshot in the centre, one at a time |
+| Host earned First Blood | One First Blood badge in the feed and one matching centre callout | One First Blood badge in the feed |
+| Fifteen Grunt kills | Eight personal kill rows | Seven personal kill rows |
+| Personal AI medals | Two Double Kills, one Killing Spree and one Headshot | Two Double Kills and four Headshots |
+| Six deaths to Grunts captured on both screens | Three **Grunt → You** rows and three notices that the guest died | Three **Grunt → You** rows and three notices that the host died |
+
+For the personal AI medals, each Double Kill and Killing Spree had a feed badge and a matching centre callout. Headshot had a centre callout. Neither player's personal awards appeared on the other screen. During one exchange the host recorded both players killing a Grunt just 24 ms apart. Each player got their own row. Only the guest earned Headshot on those two kills.
+
+The host received all 15 AI kill incidents. The guest received the seven they earned. Counting both incident streams together would count the guest's kills twice. Match each local display to the earner and the victim. Two Grunt kills on the guest were about 0.97 seconds apart, outside the [grouping window](firefight_feed.md#turn-it-on-for-one-match). The two rows correctly accompanied a single Double Kill.
+
+**After swapping hosts**, the new guest earned First Blood with a sniper headshot. Both players saw the kill and First Blood badge. Only the guest saw **First Blood** followed by **Sniper Headshot** in the centre. The plain headshot incident produced no extra title. On the return kill both players saw one kill row. Only the new host saw **Headshot** followed by **Revenge**.
+
+**How to repeat the check.** Start with the feeds clear. Check the kill row, the award row and the centre separately. Count a row once as it slides in, acquires its texture and fades out. For a shared award, compare the icon on both PCs and check that only the earner gets the title. For a personal AI award, check that the other player gets neither the row nor the title. Wait for queued titles to clear and allow for the respawn delay when checking a death.
+
+Across **4,968 paired HUD samples**, each PC had one active MJOLNIR feed. The stock medal flag was off, the panel's parent and the banner were collapsed and the entry count was zero. Neither PC called the stock medal post, spawn or entry handlers. The samples include a separate local preview check. The kill totals exclude previews, three player kills and two deaths to AI outside the sampling windows. The first host's return sequence ended before we could verify its second title. We captured both titles on the return kill after swapping hosts.
+
 ### Stock Firefight comparison
 
 With the same MJOLNIRHud installation, a solo **Serverless** Firefight Classic game on Plague Ship used the stock panel. The Firefight banner and the parent of the medal panel were visible. No MJOLNIR kill feed was in the viewport. Three earned medal events produced three calls to `PostMedalMessage`, three calls to `SpawnNewMedal` and three entries.
@@ -74,7 +99,13 @@ With the same MJOLNIRHud installation, a solo **Serverless** Firefight Classic g
 
 The two multikill callbacks arrived about 3 ms apart. CU5 showed both tiers on the left. The two `multikill_comm` incidents added no entries. A monitor that counts every incident, banner and medal as a separate award will overcount. Compare the event name, earner and display path. In the First Strike trace the medal callback also preceded the corresponding `kill` callback by about 8 ms. These are local callback timings from one run.
 
-The tests cover a solo MJOLNIR host and a solo stock Firefight host. Repeat them on a guest and in any custom mode that also enables stock scoring before assuming the same visibility rules apply there.
+#### When both PCs join stock Firefight
+
+In private Serverless Firefight Classic on Plague Ship, one PC earned three stock medals as host and six as guest. Each local award produced one post, one spawn and one entry. The other PC received one medal callback in the first run and all six in the second, with **zero** local posts, spawns or entries for those awards. Neither machine showed a MJOLNIR feed.
+
+Two of those six awards had the same name, `medal_deadplayer_kill_player` (**From the Grave**). Two separate grenade kills after death each earned one. Deduplicating by title or texture would hide a legitimate award. Check the earner, distinct kills and actual entries on the local screen.
+
+**Coverage limit.** The second PC joined the stock session but never got a playable spawn in either role. The problem also occurred in Gruntpocalypse on Zero Four. Both PCs spawned and earned awards in MJOLNIR Slayer. The stock runs verified remote callbacks and one machine earning medals in both roles. Earning medals on the second machine in stock Firefight and custom modes that enable stock scoring still need separate checks.
 
 ### Track banners and wave state
 

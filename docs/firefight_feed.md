@@ -54,6 +54,12 @@ For a private playtest, use **`/pve save`** and open `pve_check.json` in [Match 
 
 See [how to review a match](firefight_match_review.md) for the full hint rules, the public host samples and how to tell a repeated callback from two kills in the same millisecond.
 
+## What the other player sees
+
+In [two-player testing](firefight_hud.md#two-player-medal-and-feed-check), a player kill showed once on both PCs. A shared First Blood badge also appeared once on both, with the large medal and title on the earner's screen. Each player's Grunt kills and personal awards stayed on their own screen. A Grunt killing the guest produced **Grunt → You** for the guest and a single death notice for the host.
+
+If you see two nearby Grunt rows and one Double Kill, compare the kill times. The grouping window lasts 0.8 seconds from the first kill. The game can award a Double Kill even when the two kills are far enough apart to need separate rows.
+
 ## Set a default
 
 In the launcher, open **My Mods → MJOLNIRHud → Settings → Personal AI encounters**. Select **Grouped** or **One row per kill**, then save. The HUD reads the setting when a match starts. The default is **Off**. A chat change lasts only for the current match.
