@@ -13,6 +13,7 @@ end
 FText = function(s) return tostring(s or "") end
 
 local Card = dofile("mods/MJOLNIRLobby/Scripts/player_card.lua")
+local PlayerText = dofile("mods/MJOLNIRLobby/Scripts/player_text.lua")
 
 -- Pure helpers: profileUrl, statsPath, formatStats
 check(Card.profileUrl({ userId = "abc-123", name = "chief" }) == "https://mjolnircore.com/users/abc-123",
@@ -79,6 +80,7 @@ local isHost = true
 local launched, hubCalls, kicked, banned, openedAnims, rmbCallback = {}, {}, {}, {}, 0, nil
 
 local pc = Card.new({
+    playerText = PlayerText,
     valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
     alive = function() return true end,
     clock = function() return t end,
@@ -99,7 +101,7 @@ check(pc.armRightClick() == true and rmbCallback ~= nil, "arms RMB keybind")
 
 pc.setRoster({
     ["FFA:0"] = { name = "DevNull", hubName = "devnull", userId = "u-self", reports = 0, group = "FFA", isLocal = true, isHost = true },
-    ["FFA:1"] = { name = "SpartanTwo", hubName = "Emile", userId = "u-guest", reports = 2, group = "FFA", isLocal = false, isHost = false },
+    ["FFA:1"] = { name = "SpartanTwo", hubName = "𝙀𝙢𝙞𝙡𝙚", userId = "u-guest", reports = 2, group = "FFA", isLocal = false, isHost = false },
 })
 check(lobby.FFAPlayerBadge0.text == "HOST", "host row receives HOST badge")
 check(lobby.FFAPlayerBadge1.text == "", "guest row badge empty")
@@ -142,6 +144,7 @@ check(#kicked == 1 and kicked[1].rp.name == "SpartanTwo", "kick callback invoked
 -- Report transition & submission
 check(pc.onEvent("pcard_report") == true, "pcard_report transitions to report modal")
 check(lobby.PlayerCard.vis == 1 and lobby.Report.vis == 0, "PlayerCard hides and Report opens")
+check(lobby.ReportName.text == "Emile", "report shows the same readable name as the card")
 check(lobby.ReportSend.enabled == false, "send disabled before reason chosen")
 check(pc.onEvent("reason:0") == true, "reason:0 selects cheating")
 check(lobby.ReportSend.enabled == true, "send enabled after reason chosen")
@@ -149,6 +152,7 @@ lobby.ReportText.text = "Aimbot in lobby test"
 check(pc.onEvent("report_send") == true, "report_send fires POST")
 check(#hubCalls == 2 and hubCalls[2].method == "POST" and hubCalls[2].path == "/players/reports", "POST /players/reports sent")
 check(hubCalls[2].body.subject_id == "u-guest" and hubCalls[2].body.reason == "cheating", "report payload matches")
+check(hubCalls[2].body.subject_name == "SpartanTwo", "report targets the original platform name")
 hubCalls[2].done(201, { id = "r-1" })
 check(lobby.ReportStatus.text:find("REPORT SENT", 1, true) ~= nil, "report confirmation shown")
 check(pc.onEvent("report_cancel") == true and not pc.isOpen(), "report_cancel closes modal")
@@ -179,6 +183,7 @@ function lobby.PlayerCardClose:IsHovered() return hovering end
 local groups = { DevNull = "Red", SpartanTwo = "Blue" }
 local joined, moved, delayed = {}, {}, {}
 local teamCard = Card.new({
+    playerText = PlayerText,
     valid = function(o) return type(o) == "table" and o.IsValid and o:IsValid() end,
     alive = function() return true end,
     clock = function() return t end,

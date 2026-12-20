@@ -288,6 +288,43 @@ other.Rule0Label = fakeWidget(19)
 q.adopt(other, "/Game/UI/MJOLNIR/WBP_MJOLNIRGameSettings.WBP_MJOLNIRGameSettings_C")
 check(other.Rule0Label.clip == nil, "another screen's blocks are left alone")
 
+-- A shipped post-game screen has wrapping on the headline and auto-sized
+-- legends. The other names already have ellipses but inherit the panel's
+-- clip rectangle, so they can draw over adjacent cards or columns.
+local results = fakeWidget()
+results.Winner = fakeWidget(46)
+results.Summary = fakeWidget(24)
+function results.Winner:SetAutoWrapText(on) self.wrap = on end
+function results.Winner:SetTextOverflowPolicy(policy) self.overflow = policy end
+for i = 0, 2 do results["PodName" .. i] = fakeWidget(25) end
+for i = 0, 17 do results["Name" .. i] = fakeWidget(24) end
+for i = 0, 3 do
+    results["Best" .. i .. "Name"] = fakeWidget(17)
+    local box, label = fakeWidget(), fakeWidget(17)
+    function box:SetMaxDesiredWidth(width) self.maxWidth = width end
+    label.Slot = {}
+    function label.Slot:SetSize(size) self.size = size end
+    function label:SetTextOverflowPolicy(policy) self.overflow = policy end
+    results["LegendSize" .. i], results["Legend" .. i] = box, label
+end
+q.adopt(results, "/Game/MJOLNIR/UI/WBP_MJOLNIRPostGame.WBP_MJOLNIRPostGame_C")
+check(results.Winner.clip == Polish.CLIP_TO_BOUNDS and results.Winner.wrap == false and results.Winner.overflow == 3,
+    "winner stays on one line with a middle ellipsis to keep WINS")
+check(results.Summary.clip == nil, "summary still wraps")
+for i = 0, 2 do
+    local name = results["PodName" .. i]
+    check(name.clip == Polish.CLIP_TO_BOUNDS, "podium name stays on its own card")
+    check(name.fontSet and name.fontSet.FontObject._name == "NormativePro", "podium name gets its player font")
+end
+for i = 0, 17 do check(results["Name" .. i].clip == Polish.CLIP_TO_BOUNDS, "scoreboard name stops before score") end
+for i = 0, 3 do
+    check(results["Best" .. i .. "Name"].clip == Polish.CLIP_TO_BOUNDS, "best name stays in its column")
+    local label = results["Legend" .. i]
+    check(results["LegendSize" .. i].maxWidth == 190 and label.Slot.size.SizeRule == 1,
+        "legend names share the row with the chart heading")
+    check(label.clip == Polish.CLIP_TO_BOUNDS and label.overflow == 1, "legend name has its own ellipsis")
+end
+
 -- A button the widget binds OnHovered alone on: the sound, and no pose that
 -- nothing would undo.
 check(Polish.hoverMoves("Start") and Polish.hoverMoves("Page0") and Polish.hoverMoves("PlayerCardKick"),

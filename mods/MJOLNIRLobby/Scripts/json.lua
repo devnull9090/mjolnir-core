@@ -1,9 +1,6 @@
--- Minimal JSON decoder (a copy of MJOLNIRLevelLoader's; each mod ships on its own).
+-- Minimal JSON decoder for MJOLNIRLobby's hub replies.
 --
--- Decode only: the loader reads .level.json files and never writes JSON.
--- Recursive descent over the grammar, erroring with a byte offset on any
--- malformed input so a bad level file names its own problem. No encoder, no
--- metatables, no dependencies.
+-- Recursive descent over the grammar, reporting malformed input by byte offset.
 --
 -- JSON arrays become Lua array tables, objects become string-keyed tables,
 -- and null becomes Json.null (a unique sentinel) so it survives in tables.
@@ -29,11 +26,34 @@ local function utf8Encode(cp)
         return string.char(cp)
     elseif cp < 0x800 then
         return string.char(0xC0 + math.floor(cp / 0x40), 0x80 + cp % 0x40)
-    else
+    elseif cp < 0x10000 then
         return string.char(0xE0 + math.floor(cp / 0x1000),
                            0x80 + math.floor(cp / 0x40) % 0x40,
                            0x80 + cp % 0x40)
+    else
+        return string.char(0xF0 + math.floor(cp / 0x40000),
+                           0x80 + math.floor(cp / 0x1000) % 0x40,
+                           0x80 + math.floor(cp / 0x40) % 0x40,
+                           0x80 + cp % 0x40)
     end
+end
+
+-- JSON escapes contain UTF-16 code units. A surrogate pair represents a
+-- single character, such as a styled letter in a player's display name.
+local function unicodeEscape(str, i)
+    local hex = str:match("^\\u(%x%x%x%x)", i)
+    if not hex then fail(str, i, "bad \\u escape") end
+    local cp = tonumber(hex, 16)
+    if cp >= 0xD800 and cp <= 0xDBFF then
+        local nextHex = str:match("^\\u(%x%x%x%x)", i + 6)
+        local low = nextHex and tonumber(nextHex, 16)
+        if not low or low < 0xDC00 or low > 0xDFFF then fail(str, i, "unpaired high surrogate") end
+        cp = 0x10000 + (cp - 0xD800) * 0x400 + (low - 0xDC00)
+        return utf8Encode(cp), i + 12
+    elseif cp >= 0xDC00 and cp <= 0xDFFF then
+        fail(str, i, "unpaired low surrogate")
+    end
+    return utf8Encode(cp), i + 6
 end
 
 local function parseString(str, i)
@@ -51,10 +71,7 @@ local function parseString(str, i)
                 out[#out + 1] = ESCAPES[e]
                 j = j + 2
             elseif e == "u" then
-                local hex = str:sub(j + 2, j + 5)
-                if not hex:match("^%x%x%x%x$") then fail(str, j, "bad \\u escape") end
-                out[#out + 1] = utf8Encode(tonumber(hex, 16))
-                j = j + 6
+                out[#out + 1], j = unicodeEscape(str, j)
             else
                 fail(str, j, "bad escape '\\" .. e .. "'")
             end

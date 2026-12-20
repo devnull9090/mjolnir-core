@@ -27,7 +27,8 @@ end
 
 local DIR = "mods\\MJOLNIRHud"
 files["mods\\MJOLNIRLobby\\listing.txt"] = "lobby-1"
-MatchLog.init({ modDir = DIR, log = function() end, version = "test" })
+MatchLog.init({ modDir = DIR, log = function() end, version = "test",
+    nameForHub = dofile("mods/MJOLNIRHud/Scripts/player_text.lua").forHub })
 
 local function player(index, team, kills, rawKills, suicides)
     return { index = index, team = team, kills = kills, rawKills = rawKills,
@@ -48,6 +49,11 @@ end
 local slayer = report({ variant = "slayer", teamKills = {}, teams = {},
     players = { [0] = player(0, nil, -1, 0, 1) } })
 eq(slayer:find('"score":-1,"kills":0', 1, true) ~= nil, true, "the penalty stays in the score")
+
+local guest = player(0, nil, 1, 1, 0)
+guest.name = string.rep("雪", 22)
+local wide = report({ variant = "slayer", teamKills = {}, teams = {}, players = { [0] = guest } })
+eq(wide:find('"name":"' .. guest.name .. '"', 1, true) ~= nil, true, "full UTF-8 name over 64 bytes")
 
 -- Kills survive the penalty: three kills and two suicides are three kills.
 local later = report({ variant = "slayer", teamKills = {}, teams = {},

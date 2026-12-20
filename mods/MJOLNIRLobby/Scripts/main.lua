@@ -36,6 +36,7 @@ end
 local MOD_DIR = modDirectory()
 local Json = dofile(MOD_DIR .. "\\Scripts\\json.lua")
 local UI = dofile(MOD_DIR .. "\\Scripts\\ui.lua")
+UI.playerText = dofile(MOD_DIR .. "\\Scripts\\player_text.lua")
 --- A module that only dresses the screens (ui_polish.lua, player_card.lua),
 --- held so that nothing in it can take a screen down: a call that fails, or
 --- names something the module lacks, does nothing and answers false.
@@ -1626,7 +1627,7 @@ local function drawLobby()
                     isHost = member.isHost,
                 }
             end
-            setText(Lobby[group .. "Player" .. i], member and member.name or "")
+            setText(Lobby[group .. "Player" .. i], member and UI.playerText.display(member.name) or "")
             setShown(Lobby[group .. "Player" .. i], member ~= nil)
             -- A UI container with hub avatars has a row around the name: it
             -- shows and hides, and holds the avatar.
@@ -3727,6 +3728,7 @@ end
 --- medals and the match over time.
 Report.view = dofile(MOD_DIR .. "\\Scripts\\postgame.lua").new({
     setText = setText, setShown = setShown, valid = UI.valid,
+    displayName = UI.playerText.display,
     info = function(name) return Report.medalInfo(name) end,
     avatar = function(image, userId) return Report.showAvatar(image, userId) end,
     tint = function(block, colour)
@@ -3756,7 +3758,7 @@ function Report.medalSummary(r, limit)
         lines[#lines + 1] = "YOUR MEDALS   " .. table.concat(parts, "   /   ")
     end
     if top and not (you == top and #r.players == 1) then
-        lines[#lines + 1] = "MOST MEDALS   " .. string.upper(top.hubName or top.name) .. "  (" ..
+        lines[#lines + 1] = "MOST MEDALS   " .. string.upper(UI.playerText.display(top.hubName or top.name)) .. "  (" ..
             tostring(top.medalCount) .. ")"
     end
     return table.concat(lines, "\n")
@@ -3918,7 +3920,7 @@ local function drawResults()
         for i = 0, RESULT_ROWS - 1 do setShown(s["Row" .. i], false) end
         return
     end
-    setText(s.Winner, r.winner or "")
+    setText(s.Winner, string.upper(UI.playerText.display(r.winner or "")))
     local summary = (r.modeTitle or "") .. "   /   " .. string.upper(r.title or r.code or "")
     if #r.teams > 0 then
         local totals = {}
@@ -3962,7 +3964,7 @@ local function drawResults()
             local tint = item.team and item.team ~= "Unassigned" and TEAM_TINT[item.team] or nil
             local heading = (item.team == "Unassigned" and "AWAITING ASSIGNMENT" or
                 string.upper(item.team or "") .. " TEAM") .. "  /  " .. tostring(item.count)
-            setText(s["Name" .. i], p and (p.hubName or p.name) or heading)
+            setText(s["Name" .. i], p and UI.playerText.display(p.hubName or p.name) or heading)
             -- The hub account's avatar, and a click to report anyone else
             -- with an account (docs/player_identity.md). A screen from an
             -- older UI container has neither.
@@ -4191,9 +4193,9 @@ function Report.draw()
     setShown(panel, rep_ ~= nil)
     if not rep_ then return end
     local p = rep_.player
-    setText(s.ReportName, p.hubName or p.name)
+    setText(s.ReportName, UI.playerText.display(p.hubName or p.name))
     local n = tonumber(p.reports or "") or 0
-    local seen = p.hubName and p.hubName ~= p.name and ("IN GAME AS " .. string.upper(p.name) .. "   /   ") or ""
+    local seen = p.hubName and p.hubName ~= p.name and ("IN GAME AS " .. string.upper(UI.playerText.display(p.name)) .. "   /   ") or ""
     setText(s.ReportCount, seen .. (n == 1 and "1 REPORT" or (tostring(n) .. " REPORTS")) .. " ON THE HUB")
     Report.showAvatar(s.ReportAvatar, p.userId)
     for k = 1, #Report.REASONS do
@@ -4245,7 +4247,7 @@ function Report.send()
     detail = tostring(detail or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if #detail > Report.DETAIL_MAX then detail = detail:sub(1, Report.DETAIL_MAX) end
     local p = rep_.player
-    local body = { subject_id = p.userId, reason = Report.REASONS[rep_.reason], subject_name = p.name:sub(1, 64) }
+    local body = { subject_id = p.userId, reason = Report.REASONS[rep_.reason], subject_name = UI.playerText.forHub(p.name) }
     if detail ~= "" then body.detail = detail end
     local matchId = Post.results and Post.results.matchId
     if matchId then body.host_match_id = matchId end
@@ -5287,6 +5289,7 @@ end)(pcall(dofile, MOD_DIR .. "\\Scripts\\team_picker.lua")) or false
 Pick.playerCard = UI.guarded((function(ok, m)
     if not ok then log("player_card.lua did not load: " .. tostring(m)) end
     return ok and type(m) == "table" and m.new and m.new({
+        playerText = UI.playerText,
         valid = UI.valid,
         alive = alive,
         log = log,
@@ -6022,6 +6025,7 @@ local function initialize()
     -- matchmaking back to their menu.
     Identity.init({
         Games = Games,
+        nameForHub = UI.playerText.forHub,
         Net = Net,
         log = log,
         modDir = MOD_DIR,
@@ -6051,7 +6055,7 @@ local function initialize()
     })
     SquadPanel.names(function(name)
         local hub = Identity.lookup(name)
-        return hub and hub.name or nil
+        return hub and UI.playerText.display(hub.name) or nil
     end)
     local function identityLoop()
         local started = os.clock()
