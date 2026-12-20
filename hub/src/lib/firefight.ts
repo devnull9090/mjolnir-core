@@ -33,6 +33,38 @@ export function csvPath(key: Dataset) {
   return `/firefight/cu5/${key}.csv`;
 }
 
+// Task indices restart inside every scenario objective. Names are labels and
+// may repeat even within the same objective. Keep all three fields in links.
+export function taskHash(row: Row) {
+  const query = new URLSearchParams({ map: row.scenario, objective: row.objective, task: row.task_index });
+  return `#tasks?${query}`;
+}
+
+export function taskTree(rows: Row[], params: URLSearchParams) {
+  const requested = params.has("map") || params.has("objective") || params.has("task");
+  const current = requested
+    ? rows.find((r) => r.scenario === params.get("map") && r.objective === params.get("objective") && r.task_index === params.get("task"))
+    : rows.find((r) => r.follow === "player" && r.filter !== "none" && r.exhaustion) ?? rows[0];
+  if (!current) return null;
+  const map = rows.filter((r) => r.scenario === current.scenario);
+  const objective = map.filter((r) => r.objective === current.objective);
+  const byID = new Map(objective.map((r) => ["#" + r.task_index, r]));
+  if (byID.size !== objective.length) return null;
+  const path = [current];
+  let node = current;
+  while (node.parent !== "none") {
+    const parent = byID.get(node.parent);
+    if (!parent || path.includes(parent)) return null;
+    path.unshift(parent);
+    node = parent;
+  }
+  return {
+    current, map, objective, path,
+    children: objective.filter((r) => r.parent === "#" + current.task_index),
+    siblings: objective.filter((r) => r !== current && r.parent === current.parent),
+  };
+}
+
 // These checked-in files are UTF-8, one record per line. Preserve empty
 // response indices, quoted bounds and literal zeroes. Reject schema drift.
 export function readTable(csv: string): Row[] {

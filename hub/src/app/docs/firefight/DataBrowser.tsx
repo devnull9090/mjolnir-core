@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowRight, ChevronDown, Download, Search, X } from "lucide-react";
-import { characterNames, csvPath, datasets, mapNames, relatedRows, searchRows, tables, type Dataset, type Row } from "@/lib/firefight";
+import { characterNames, csvPath, datasets, mapNames, relatedRows, searchRows, tables, taskHash, type Dataset, type Row } from "@/lib/firefight";
 import { buttonClass, caption, inputClass, panel, pretty, Select } from "./Fields";
 
 type View = {
@@ -76,6 +76,11 @@ function Related({ dataset, row }: { dataset: Dataset; row: Row }) {
   if (!links.length) return null;
   return (
     <div className="flex flex-wrap gap-x-5 gap-y-2 pb-4 text-sm">
+      {dataset === "ai-tasks" && (
+        <a className="inline-flex items-center gap-1 text-gold hover:underline" href={taskHash(row)}>
+          Trace task <ArrowRight size={14} aria-hidden />
+        </a>
+      )}
       {links.map(([key, field, value, title]) => (
         <a key={key + value} href={`#${key}?field=${field}&value=${encodeURIComponent(value)}`}
           className="inline-flex min-w-0 items-center gap-1 text-gold hover:underline">

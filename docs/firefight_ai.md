@@ -51,11 +51,23 @@ All **69 Flood specifications** in the standard set block dropships, as does the
 
 ### Reading the task tree
 
-The [task reference](/docs/firefight#ai-tasks) keeps parent indices local to the objective. Start at a task, follow each parent to its gate, then check the permitted group, filter and area count before interpreting priority. Priority alone cannot put a squad on a task that excludes it. A capacity pair of `(0, 0)` is shown literally in the reference. The table does not resolve its runtime meaning.
+Open the [AI task tree](/docs/firefight#tasks) or choose **Trace task** on a row in the [task reference](/docs/firefight#ai-tasks). A task belongs to one objective on one map. The link keeps all three identifiers. Zero Four alone has two objectives with their own task #0. Even names can repeat inside an objective.
+
+Start at the selected task and follow each parent. Check the permitted group, filter and area count before interpreting priority. Priority alone cannot put a squad on a task that excludes it. Compare tasks under the same parent first. The viewer keeps the authored row order. A capacity pair of `(0, 0)` is shown literally because the table does not resolve its runtime meaning.
+
+All 538 rows resolve to a root within their own objective. Across 12 objectives, 76 tasks have no parent, 160 have children and 378 have no children. Of the 149 rows with a `gate` flag, four have no children. Conversely, 15 parents have no gate flag. Build the tree from the parent field. Counting flags or interpreting an empty area list alone gives a different result.
+
+| Trace | What to compare |
+|---|---|
+| [High Roads · Sentinel pursuit](/docs/firefight#tasks?map=sur_two_bridges&objective=obj_two_bridges_survival&task=18) | Under #17, hero follow #18 has priority 100 and capacity `(0, 1)`. The sibling gate #19 has priority 99 and `(0, 6)`. Fallback #22 has priority 98. Hero follow calls `survival_sent_hero_refresh` on exhaustion. |
+| [Cesspool · main follow](/docs/firefight#tasks?map=sur_cesspool&objective=obj_sur_cesspool&task=27) | Walk up from #27 through #26 and #24 to #20. The top gate specifies group #2. The Sentinel task references nine areas. Its sibling #28 references 32. Both have the same capacity and refresh callback. |
+| [Ziggurat · backup route](/docs/firefight#tasks?map=sur_ziggurat&objective=obj_ziggurat_survival&task=66) | One of four six-level paths. Follow #28 → #46 → #47 → #64 → #65 → #66. Select #64 to compare the right and left gates. Both have capacity `(0, 6)`, under a parent with `(0, 12)`. Adding parent and child capacities would count the same branch twice. |
 
 On Cesspool, the main follow task has priority 99, capacity 0–4 and 32 area references. The hero follow task has capacity 0–1. A separate carrier task filters for carrier forms. When pursuit tasks exhaust, map callbacks wait and reset them. With ten or more non-swarm actors in the main group the shared wait samples 20–30 seconds on Normal, 10–20 on Heroic and 5–10 on Legendary. Below ten it waits 30 script ticks. The hero callback waits twice. This is a concrete way to change pressure without increasing movement speed or forcing every actor to chase every frame.
 
 Open the [Cesspool `main_follow` tasks](/docs/firefight#ai-tasks?q=sur_cesspool%20main_follow). The Sentinel-specific task has priority 100, and the regular task has 99. Both call `survival_refresh_follow` on exhaustion. Compare [the `hero_follow` group](/docs/firefight#ai-tasks?q=sur_cesspool%20hero_follow) with its one-slot capacity and `survival_hero_refresh_follow`. Some tasks have zero areas because their job is to gate other tasks. A common design for a custom map is one broad pursuit task, a limited high-priority flanking task and an overflow task with a route back to combat.
+
+For an encounter of your own, specify which branch a squad can enter, how many can take the narrow route, and what releases them when their job runs out. The [encounter checker](firefight_encounters.md) can verify authored holds and baked squads. A successful bake still needs a navigation and exhaustion test in the map.
 
 ### 3. Decide when reinforcements arrive
 

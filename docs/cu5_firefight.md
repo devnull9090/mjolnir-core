@@ -96,7 +96,7 @@ The CSV files contain derived metadata and reference names. No game scripts, tex
 | File | Rows | How to read it |
 |---|---:|---|
 | [Scenarios](/firefight/cu5/scenarios.csv) | 10 | AI authoring counts, team mask and membership in the local map/mode data. |
-| [AI tasks](/firefight/cu5/ai-tasks.csv) | 538 | Group by scenario and objective. Parent indices are local to that objective. Area references can overlap. |
+| [AI tasks](/firefight/cu5/ai-tasks.csv) | 538 | [Trace a task to its root](/docs/firefight#tasks). Parent indices are local to one of 12 map objectives. Area references can overlap. |
 | [Wave pools](/firefight/cu5/wave-pools.csv) | 179 | One row per specification across the 14 mode-referenced tags. Join to cells by `squad_tag`. |
 | [Squad cells](/firefight/cu5/squad-cells.csv) | 521 | One row per cell. The `xN` beside a choice is its chance weight. Use the count columns for quantity. Bounds are raw. |
 | [Characters](/firefight/cu5/characters.csv) | 37 | Direct character choices from those cells. Empty values mean no local field or block, so inspect the parent before inferring zero. |
