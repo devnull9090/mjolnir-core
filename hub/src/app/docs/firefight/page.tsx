@@ -27,7 +27,7 @@ export default function FirefightPage() {
         </div>
         <h1 className="text-3xl font-black sm:text-4xl">Firefight planner</h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-silver sm:text-base">
-          Trace a squad from its wave pool to the enemies it can request, check when reinforcements
+          Trace how a wave picks a squad, follow the AI task tree, check when reinforcements
           are due or review the events behind a kill in a saved match.
         </p>
         <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2">

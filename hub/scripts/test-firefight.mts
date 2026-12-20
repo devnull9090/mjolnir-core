@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  csvPath, defaultPlan, difficulties, mapNames, planHash, projectPool, readPlan, readTable, relatedRows, searchRows, waveProgress,
+  csvPath, defaultPlan, difficulties, mapNames, planHash, projectPool, readPlan, readTable, relatedRows, searchRows, taskHash, taskTree, waveProgress,
   type Dataset, type Plan, type Progress, type Row,
 } from "../src/lib/firefight";
 import { exampleReview, patterns, publicMatchId, reviewMatch, reviewSummary } from "../src/lib/firefight-events";
@@ -69,12 +69,38 @@ assert.equal(relatedRows(cells, "squad_tag", "sq_surv_cov_grunts_tier1").length,
 assert.equal(relatedRows(characters, "character", "grunt").length, 1);
 assert.ok(relatedRows(cells, "character_weights", "grunt").every((r) => /\bgrunt x/.test(r.character_weights)));
 const ids = unique(tasks, ["scenario", "objective", "task_index"]);
+const paths = [0, 0, 0, 0, 0, 0];
+let leaves = 0;
 for (const task of tasks) {
   assert.ok(maps.has(task.scenario));
+  const params = new URLSearchParams(taskHash(task).split("?")[1]);
+  const tree = taskTree(tasks, params)!;
+  assert.equal(tree.current, task);
+  assert.equal(tree.path.at(-1), task);
+  assert.equal(tree.path[0].parent, "none");
+  assert(tree.path.every((r, i) => tree.objective.includes(r) && (!i || r.parent === "#" + tree.path[i - 1].task_index)));
+  assert.deepEqual(tree.children, tree.objective.filter((r) => r.parent === "#" + task.task_index));
+  assert.deepEqual(tree.siblings, tree.objective.filter((r) => r.parent === task.parent && r !== task));
+  paths[tree.path.length - 1]++;
+  if (!tree.children.length) leaves++;
   if (task.parent !== "none") {
     assert.ok(ids.has([task.scenario, task.objective, task.parent.slice(1)].join("/")), "missing task parent");
   }
 }
+assert.deepEqual(paths, [76, 150, 205, 88, 15, 4]);
+assert.equal(leaves, 378);
+assert.equal(new Set(tasks.map((r) => r.scenario + "/" + r.objective)).size, 12);
+assert.equal(taskTree(tasks, new URLSearchParams())?.current.task, "sent_hero_follow");
+const zig = new URLSearchParams("map=sur_ziggurat&objective=obj_ziggurat_survival&task=66");
+assert.deepEqual(taskTree(tasks, zig)?.path.map((r) => r.task_index), ["28", "46", "47", "64", "65", "66"]);
+const invalidTasks = [{ ...tasks[0], parent: "#1" }, { ...tasks[1], parent: "#0" }];
+const rootTask = new URLSearchParams(taskHash(tasks[0]).split("?")[1]);
+assert.equal(taskTree(invalidTasks, rootTask), null, "parent cycle");
+assert.equal(taskTree(invalidTasks.slice(0, 1), rootTask), null, "missing parent");
+assert.equal(taskTree([tasks[0], tasks[0]], rootTask), null, "duplicate index");
+assert.equal(taskTree(tasks, new URLSearchParams("map=sur_cesspool&objective=obj_survival&task=0")), null);
+assert.equal(taskTree(tasks, new URLSearchParams("task=27")), null);
+assert.equal(taskTree([], new URLSearchParams()), null);
 for (const map of scenarios) {
   const local = tasks.filter((t) => t.scenario === map.scenario);
   assert.equal(local.length, Number(map.tasks));

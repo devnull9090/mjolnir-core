@@ -1,12 +1,13 @@
 "use client";
 
 import { Activity, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Database, Gauge, Layers, ListFilter, LoaderCircle } from "lucide-react";
+import { Database, Gauge, GitBranch, Layers, ListFilter, LoaderCircle } from "lucide-react";
 import { csvPath, datasets, readTable, tables, type Dataset, type Row } from "@/lib/firefight";
 import { publicMatchId } from "@/lib/firefight-events";
 import { DataBrowser } from "./DataBrowser";
 import { MatchReview } from "./MatchReview";
 import { ProgressCalculator } from "./ProgressCalculator";
+import { TaskTree } from "./TaskTree";
 import { WavePlanner } from "./WavePlanner";
 import { buttonClass, panel } from "./Fields";
 
@@ -70,40 +71,41 @@ export function FirefightExplorer() {
   const [tab, params] = (hash ?? "").slice(1).split("?");
   const dataset = datasets.find((key) => key === tab);
   const nav = useRef<HTMLElement>(null);
-  const [lastPlan, setLastPlan] = useState("#planner");
-  const [lastReview, setLastReview] = useState("#review");
+  const [previous, setPrevious] = useState<Record<string, string>>({});
   useEffect(() => {
     const remember = (event: HashChangeEvent) => {
-      const next = new URL(event.newURL).hash;
-      const previous = new URL(event.oldURL).hash;
-      if (!next.startsWith("#planner") && (previous === "#planner" || previous.startsWith("#planner?"))) setLastPlan(previous);
-      if (!next.startsWith("#review") && previous.startsWith("#review?")) setLastReview(previous);
-      if (next === "#review") setLastReview("#review");
+      const before = new URL(event.oldURL).hash;
+      const key = before.split("?")[0];
+      if (key !== new URL(event.newURL).hash.split("?")[0] && ["#planner", "#tasks", "#review"].includes(key)) {
+        setPrevious((last) => ({ ...last, [key]: before }));
+      }
     };
     window.addEventListener("hashchange", remember);
     return () => window.removeEventListener("hashchange", remember);
   }, []);
-  const planning = !dataset && tab !== "progress" && tab !== "review";
-  const reviewHref = tab === "review" ? hash! : lastReview;
+  const planning = !dataset && tab !== "progress" && tab !== "review" && tab !== "tasks";
+  const resume = (name: string) => hash && tab === name ? hash : previous["#" + name] || "#" + name;
+  const reviewHref = resume("review");
   const publicId = hash && window.location.protocol !== "file:"
     ? publicMatchId(new URLSearchParams(reviewHref.split("?")[1]).get("match")) : null;
-  const view = planning ? "planner" : dataset ? hash : tab;
+  const view = planning ? "planner" : dataset || tab === "tasks" ? hash : tab;
   useEffect(() => {
     const el = nav.current;
     if (el && el.getBoundingClientRect().top < 100) el.scrollIntoView({ block: "start" });
   }, [view]);
   const links = [
-    { href: planning ? hash || "#planner" : lastPlan, label: "Wave planner", icon: Layers, active: planning },
+    { href: resume("planner"), label: "Wave planner", icon: Layers, active: planning },
+    { href: resume("tasks"), label: "AI tasks", icon: GitBranch, active: tab === "tasks" },
     { href: "#progress", label: "Progress", icon: Gauge, active: tab === "progress" },
     { href: "#incidents", label: "Data browser", icon: Database, active: !!dataset },
     { href: reviewHref, label: "Match review", icon: ListFilter, active: tab === "review" },
   ];
   return (
     <div className="min-w-0">
-      <nav ref={nav} aria-label="Firefight tools" className="mb-5 grid scroll-mt-28 grid-cols-2 border-b border-border sm:grid-cols-4">
-        {links.map(({ href, label, icon: Icon, active }) => (
-          <a key={href} href={href} aria-current={active ? "page" : undefined}
-            className={`flex flex-col items-center justify-center gap-1 border-b-2 py-3 text-center text-xs font-semibold sm:flex-row sm:gap-2 sm:text-sm ${
+      <nav ref={nav} aria-label="Firefight tools" className="mb-5 grid scroll-mt-28 grid-cols-6 border-b border-border sm:grid-cols-5">
+        {links.map(({ href, label, icon: Icon, active }, i) => (
+          <a key={label} href={href} aria-current={active ? "page" : undefined}
+            className={`${i < 3 ? "col-span-2" : "col-span-3"} flex flex-col items-center justify-center gap-1 border-b-2 py-3 text-center text-xs font-semibold sm:col-span-1 sm:text-sm md:flex-row md:gap-2 ${
               active ? "border-gold bg-gold/5 text-gold" : "border-transparent text-text-muted hover:text-foreground"
             }`}>
             <Icon size={16} aria-hidden /> {label}
@@ -119,6 +121,10 @@ export function FirefightExplorer() {
       {hash === null ? <p className="py-12 text-sm text-text-muted" role="status">Loading tools…</p> : dataset ? (
         <TableData key={dataset} first={dataset}>
           {(rows) => <DataBrowser key={hash} dataset={dataset} rows={rows} params={new URLSearchParams(params)} />}
+        </TableData>
+      ) : tab === "tasks" ? (
+        <TableData key="tasks" first="ai-tasks">
+          {(rows) => <TaskTree rows={rows} params={new URLSearchParams(params)} />}
         </TableData>
       ) : planning && (
         <TableData key="planner" first="wave-pools" second="squad-cells">

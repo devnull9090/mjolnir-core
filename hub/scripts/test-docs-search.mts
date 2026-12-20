@@ -48,6 +48,7 @@ const expectations: Array<[string, string, number]> = [
   ["personal AI feed", "firefight-feed", 3],
   ["review Firefight match events", "firefight-match-review", 3],
   ["Firefight AI", "firefight-ai", 3],
+  ["AI task tree", "firefight-ai", 3],
   ["Firefight death recap", "firefight-hud", 3],
   ["CU5 Firefight", "cu5-firefight", 3],
   ["check AI encounters", "firefight-encounters", 3],
