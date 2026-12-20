@@ -37,6 +37,8 @@ use sha2::{Digest, Sha256};
 
 use crate::forge_packs::{self, Dependency, ForgePack};
 
+pub(crate) mod multiplayer;
+
 /// Where a release's cache keeps banks, by container: `banks/<container>/<id>.bnk`.
 const BANKS_DIR: &str = "banks";
 
@@ -265,7 +267,7 @@ pub(crate) const LAUNCHER_FEATURES: &[&str] = &["local-chunk-numbers"];
 /// The headers that tell the hub this is a launcher and what it supports.
 /// Launchers before these sent no headers at all, not even a User-Agent,
 /// which is how the hub tells them apart from browsers.
-fn launcher_headers() -> reqwest::header::HeaderMap {
+pub(crate) fn launcher_headers() -> reqwest::header::HeaderMap {
     let mut headers = reqwest::header::HeaderMap::new();
     if let Ok(v) = reqwest::header::HeaderValue::from_str(env!("CARGO_PKG_VERSION")) {
         headers.insert("X-MJOLNIR-Launcher", v);
@@ -2572,6 +2574,11 @@ pub(crate) fn auth_key() -> Option<String> {
     load_auth().map(|a| a.key)
 }
 
+/// Only share a recording under the account shown in the review dialog.
+pub(crate) fn replay_key(account: &str) -> Option<String> {
+    load_auth().filter(|a| a.user.id == account).map(|a| a.key)
+}
+
 /// Begin pairing: returns the code to show and the page to open.
 pub fn auth_start() -> Result<serde_json::Value, String> {
     let resp = http()?
@@ -3650,38 +3657,7 @@ const RUNTIME_SLUG: &str = "mjolnir-ce-runtime";
 pub fn multiplayer_ready() -> Result<PathBuf, String> {
     let (install, _) = crate::find_game_install().ok_or("The game was not found.")?;
     let mods_dir = crate::mods_dir(&install);
-    let listed = crate::list_script_mods(&mods_dir);
-    let missing: Vec<&str> = MAP_CODE_MODS
-        .iter()
-        .copied()
-        .filter(|id| {
-            !mods_dir.join(id).is_dir() || !listed.iter().any(|m| m.name == *id && m.enabled)
-        })
-        .collect();
-    if !missing.is_empty() {
-        return Err(format!(
-            "The multiplayer mods are not installed or are switched off: {}.",
-            missing.join(", ")
-        ));
-    }
-
-    let state = load_state();
-    let runtime = state
-        .installed
-        .iter()
-        .find(|m| m.slug == RUNTIME_SLUG && cache_complete(m));
-    let enabled = state
-        .profiles
-        .iter()
-        .find(|p| p.name == state.active)
-        .is_some_and(|p| {
-            p.entries
-                .iter()
-                .any(|e| e.slug == RUNTIME_SLUG && e.enabled)
-        });
-    if runtime.is_none() || !enabled {
-        return Err("The CE runtime pack the maps share is not installed or is switched off.".into());
-    }
+    multiplayer::check(&mods_dir)?;
     Ok(mods_dir.join("MJOLNIRLobby"))
 }
 

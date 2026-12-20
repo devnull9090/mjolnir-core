@@ -1,0 +1,167 @@
+// Test-only Vite entry. No Tauri filesystem, network, or process commands are run.
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+
+const params = new URLSearchParams(location.search);
+const calls: { cmd: string; args: unknown }[] = [];
+Object.assign(window, { calls });
+const account = { id: "pilot", username: "devnull", display_name: "devnull", avatar_url: null };
+const signedIn = !params.has("signedout");
+const running = params.has("running");
+const installed = !params.has("missing");
+const covers = ["blood-gulch-overview", "timberland-valley", "sidewinder-ring", "death-island-overview", "battle-creek-creek"];
+const maps = ["Blood Gulch", "Timberland", "Sidewinder", "Death Island", "Battle Creek"].map((title, i) => ({
+  title, slug: covers[i], cover_url: "/fixtures/" + covers[i] + ".jpg", code: ["BGL", "TMB", "SDW", "DTH", "BCK"][i],
+  official: true, game: "halo1", modes: [], tags: [], release: null,
+}));
+const mods = ["Pelican Warfare", "Crossline", "Timberland", "Blood Gulch", "Sidewinder"].map((name, i) => ({
+  id: String(i), name, slug: ["pelican", "crossline", covers[1], covers[0], covers[2]][i],
+  category: i ? "maps" : "gameplay", type: "content", nsfw: false, summary: name + " for Halo.",
+  author: ["Echo", "Forge Collective", "MJOLNIR Team", "MJOLNIR Team", "MJOLNIR Team"][i],
+  cover_url: ["/fixtures/valley.webp", "/fixtures/crossline-overview.webp", maps[1].cover_url, maps[0].cover_url, maps[2].cover_url][i],
+  map_code: [null, "CRL", "TMB", "BGL", "SDW"][i], download_count: [1378, 854, 2892, 1400, 100][i],
+  tags: [], rating_count: 0, rating_avg: null, latest_release: null,
+}));
+const entries = maps.map((map) => ({ slug: map.slug, name: map.title, version: "1.0", containers: [],
+  signature_verified: true, map_code: map.code, category: "maps", author: "MJOLNIR Team", release_id: "v1", container_hashes: {} }));
+const library = { active: "Default", profiles: [{ name: "Default", entries: entries.map(({ slug }) => ({ slug, enabled: true })) }], installed: entries };
+const films = maps.map((map, i) => ({
+  revision: "clip-" + i, profile: null,
+  recording_build: "CU5", play_issue: null,
+  film_name: `asq_megalo--${i + 1}_${map.code.toLowerCase()}.film`, map_code: map.code,
+  game_type: "Multiplayer", recorded_label: `Dec ${19 - i}, 2026 at 6:0${i} PM`, duration_ms: 854000 - i * 62000,
+  bytes: 10400000 - i * 67125, bookmark_count: [3, 0, 1, 0, 4][i], path: "autosave/" + map.code + ".film",
+  uploaded_url: i === 1 ? "https://mjolnircore.com/replays/tmb" : null, modified_at: 100 - i, upload_issue: null,
+}));
+const preview = {
+  ...films[0], compressed_bytes: 4392000, raw_bytes: films[0].bytes, sha256: "a".repeat(64),
+  bookmarks: ["Double kill", "Flag captured", "Triple kill"].map((label, i) => ({
+    label, kind: "event", t_ms: 137000 + i * 210000, tick: 8220 + i * 12600, player_index: 1,
+  })),
+};
+const publicFilm = {
+  ...preview, game_type: "ctf", id: "b".repeat(16), map_title: "Blood Gulch", cover_url: maps[0].cover_url, uploader: { name: "Echo" },
+  encoding: "gzip", downloads: 21, created_at: "2026-12-18 14:22:15", tick_rate: 60, tick_count: 51240, auto_uploaded: false,
+};
+const fields = {
+  FullscreenMode: "2", ResolutionSizeX: "1920", ResolutionSizeY: "1080", bUseVSync: "False", bUseDynamicResolution: "True",
+  FrameRateLimit: "-1", VolumeMaster: "0.72", VolumeMusicMenu: "0.4", VolumeSFXMenu: "0.8", ScreenReaderVolume: "0.65",
+  ScreenReaderEnabled: "False",
+  ...Object.fromEntries(["Texture", "Shadow", "ViewDistance", "AntiAliasing", "GlobalIllumination", "Reflection", "PostProcess",
+    "Effects", "Foliage", "Shading", "Landscape"].map((key) => ["sg." + key + "Quality", "3"])),
+};
+let config = { edition: "Windows", editions: ["Windows", "WinGDK"], fields, revision: "r1", has_backup: false, running,
+  path: params.has("missing") ? null : "C:\\Example\\Windows\\GameUserSettings.ini" };
+let backup = fields;
+let aside = params.has("aside");
+let needsMultiplayer = params.has("coreOnly");
+let repaired = false;
+
+mockWindows("main");
+mockIPC(async (cmd, raw) => {
+  const args = raw as Record<string, string>;
+  calls.push({ cmd, args });
+  switch (cmd) {
+    case "plugin:app|version": return "0.30.0";
+    case "hub_state": return library;
+    case "get_settings": return { launch_method: "exe", show_ue4ss_console: false, skip_intro: true, custom_exe_path: null, install_path: null };
+    case "get_build_info": return { launcher_version: "0.30.0", game_found: installed, install_source: "auto",
+      install_path: "C:\\Games\\Halo", ue4ss_installed: true, mods_count: 3, mods_path: "C:\\Games\\Halo\\Mods" };
+    case "hub_check_updates": return params.has("updates") ? entries.slice(0, 2).map((m) => ({
+      ...m, latest_version: "1.1", installed_version: "1.0", latest_release_id: "v2", channel: "stable", repair: null,
+    })) : [];
+    case "hub_verify_installed":
+    case "hub_missing_files":
+    case "get_tools": return [];
+    case "preflight_verify":
+      if (repaired && params.has("verifyError")) throw Error("The game folder is unreadable.");
+      return needsMultiplayer ? [{ kind: "multiplayer", id: "multiplayer", name: "Multiplayer requirements",
+        detail: "Install MJOLNIRLevelLoader, MJOLNIRLobby, MJOLNIRHud, CE runtime.", release_id: null }] : [];
+    case "repair_multiplayer":
+      if (params.has("offline")) throw Error("Cannot download the signed set.");
+      repaired = true;
+      needsMultiplayer = params.has("partial");
+      return;
+    case "preflight_check": return { items: [], unsupported: [], unreachable: [], checked_at: 0 };
+    case "hub_check_conflicts": return { pairs: [] };
+    case "check_modpack_update": return { update_available: false };
+    case "code_mods_status": return { mods: [], signature_verified: true };
+    case "get_mods": return aside ? [] : ["MJOLNIRTheater", "MJOLNIRMaps", "Gameplay"].map((name, i) => ({
+      name, enabled: i !== 2, version: "0.3.2", has_settings: i === 0, description: i === 0 ? "Record and review matches." : null,
+    }));
+    case "get_mod_settings":
+    case "save_mod_settings": {
+      const defaults = { auto_record_matches: true, auto_upload_replays: false, bookmark_kills: true };
+      const labels = ["Record matches automatically", "Auto-attach small replays to the Hub", "Bookmark kills and multikills"];
+      const schema = Object.keys(defaults).map((key, i) => ({ key, type: "boolean", label: labels[i], default: true }));
+      return { schema, values: args.values || defaults, defaults, mod_id: args.modId, file_path: "settings.json" };
+    }
+    case "get_install_status": return {
+      platform: "steam", source: "auto", game_found: installed, ue4ss_installed: installed && !aside, modpack_enabled: installed && !aside,
+      ue4ss_version: "3.0.1", install_path: installed ? "C:\\Games\\Halo" : null,
+    };
+    case "get_eac_status": return {
+      eac_present: true, direct_launch: !aside && !params.has("blocked"), prepare_mods: !aside && !params.has("blocked"),
+      safe_for_online: aside, set_aside_active: aside,
+      set_aside_count: aside ? 2462 : 0, set_aside_dir: "C:\\Example\\Backup",
+      active_mod_paks: aside ? [] : Array.from({ length: 2460 }, (_, i) => `Meteorite/Content/Paks/packchunk-${i}.pak`),
+      active_ue4ss_files: aside ? [] : ["UE4SS.dll", "dwmapi.dll"], active_bytes: aside ? 0 : 8912057139,
+    };
+    case "eac_set_aside_all_mods": aside = true; return { moved: 2462, failed: [] };
+    case "eac_restore_mods": aside = false; return { restored: 2462, failed: [], kept: [] };
+    case "game_is_running": return running;
+    case "crash_list": return params.has("quiet") ? [] : [
+      { id: "c", status: "new", crash_type: "Crash", map_name: "Blood Gulch", mode: "multiplayer", seconds_since_start: 780 },
+    ];
+    case "hub_session_check": return { state: signedIn ? "ok" : "signed_out", expires_at: null, missing_scopes: [] };
+    case "hub_api": {
+      if (params.has("offline")) throw Error("Offline");
+      const path = args.path.split("?")[0];
+      if (path === "/auth/me" && !signedIn) return { status: 401, body: {} };
+      const api: Record<string, unknown> = {
+        "/auth/me": account, "/mods": { mods }, "/maps": { maps }, "/lobbies": { lobbies: [] },
+        "/matches": { matches: [] }, "/matches/replays": { replays: [publicFilm], next: null },
+      };
+      return path in api ? { status: 200, body: api[path] } : { status: 404, body: { error: "Unknown test path" } };
+    }
+    case "list_local_replays":
+      if (params.has("mixedBuilds")) return [
+        { ...films[0], film_name: "blood-gulch.filmhce" },
+        { ...films[1], recording_build: "CU4", profile: "Saved_Previous", play_issue: "This CU4 recording needs a matching game build. You have CU5." },
+      ];
+      if (params.has("empty")) return [];
+      if (params.has("profiles")) return [
+        ...films,
+        { ...films[0], profile: "Saved__mj1", revision: "other-1", path: "Saved__mj1/autosave/bgl.film" },
+        { ...films[0], profile: "Saved__mj2", revision: "other-2", path: "Saved__mj2/autosave/bgl.film" },
+        { ...films[2], profile: "Saved_TestSessionWithLongName", path: "Saved_TestSessionWithLongName/autosave/sdw.film" },
+      ];
+      return films;
+    case "local_replay_bookmarks": return preview.bookmarks;
+    case "prepare_replay_upload": return { ...preview, ticket: 123, film_name: args.filmName };
+    case "upload_local_replay":
+      if (params.has("fail")) throw Error("Hub unavailable");
+      films[0].uploaded_url = "https://mjolnircore.com/replays/bgl";
+      return { url: films[0].uploaded_url, marker_saved: true };
+    case "fetch_hub_replay": return publicFilm;
+    case "install_hub_replay": return { ...publicFilm, film_name: "replay-downloaded.film", revision: "downloaded",
+      film_path: "autosave/replay-downloaded.film", bookmarks_path: "", bookmark_count: 3 };
+    case "check_replay_playback":
+      if (params.has("blocked")) throw Error("Playback needs modded play.");
+      if (params.has("gone")) throw Error("Recording not found. Refresh Theater.");
+      return params.has("needsHelper") ? "install" : "ready";
+    case "play_local_replay": return { id: "request-1", launched: !running };
+    case "replay_playback_status": return params.get("player") || "playing";
+    case "cancel_replay_playback": return true;
+    case "get_game_settings": return { ...config, edition: args.edition || config.edition };
+    case "save_game_settings":
+    case "restore_game_settings": {
+      if (params.has("stale")) throw Error("Settings changed on disk. Reload to continue.");
+      const next = cmd === "save_game_settings" ? Object.assign({}, config.fields, args.changes) : backup;
+      backup = config.fields;
+      config = { ...config, fields: next, has_backup: true, revision: "r2", edition: args.edition };
+      return config;
+    }
+    default: return null;
+  }
+}, { shouldMockEvents: true });
+void import("../src/main");

@@ -22,7 +22,7 @@ use crate::minidump;
 
 /// The Xbox app's package family. If its build is sandboxed, its crashes
 /// land under the package's own LocalAppData.
-const XBOX_PACKAGE: &str = "Microsoft.198377053870B_8wekyb3d8bbwe";
+pub(crate) const XBOX_PACKAGE: &str = "Microsoft.198377053870B_8wekyb3d8bbwe";
 /// How long a crash folder's files must sit unchanged before it is read: the
 /// dump takes a few seconds to write.
 const SETTLE: Duration = Duration::from_secs(15);

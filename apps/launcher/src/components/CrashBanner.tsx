@@ -25,7 +25,7 @@ const primary =
 const quiet =
   "px-2 py-1 rounded text-xs text-text-secondary hover:text-text-primary hover:bg-surface-hover disabled:opacity-50 transition-all cursor-pointer";
 
-export default function CrashBanner() {
+export default function CrashBanner({ onPair }: { onPair: () => void }) {
   const { user, signIn } = useHub();
   const { crashes } = useCrashes();
   const [busy, setBusy] = useState(false);
@@ -68,7 +68,7 @@ export default function CrashBanner() {
   if (!crash) return null;
 
   const signInButton = (
-    <button onClick={signIn} className={primary}>
+    <button onClick={() => { onPair(); signIn(); }} className={primary}>
       Sign in to send
     </button>
   );
@@ -193,12 +193,12 @@ export default function CrashBanner() {
 
 function Bar({ children, actions }: { children: ReactNode; actions: ReactNode }) {
   return (
-    <div className="bg-mjolnir-gold/10 border-b border-mjolnir-gold/30 px-6 py-2.5 flex items-start justify-between gap-4">
+    <div className="notice">
       <div className="flex items-start gap-3 min-w-0">
         <span className="w-2 h-2 rounded-full bg-mjolnir-gold mt-1 shrink-0" />
         {children}
       </div>
-      <div className="flex items-center gap-2 shrink-0">{actions}</div>
+      <div className="flex flex-wrap items-center gap-1.5 pl-5">{actions}</div>
     </div>
   );
 }
