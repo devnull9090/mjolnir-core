@@ -8,15 +8,29 @@ When one rocket downs four enemies, the useful count is four victim lives. A med
 
 CU4 already had an incident dispatcher, kill telemetry and four audience routes. CU5 adds distinct handling for Firefight events, HUD death banners, death audio and earned medals. The inspected Blueprint has no single callback that names every AI casualty. The useful data arrives through several paths.
 
-| Source and concrete entry point | Observed behavior | Recommended consumer |
-|---|---|---|
-| `BlamIncidentSubsystem.OnIncident` → `BPC_MeteoriteIncidentHandlerComponent.OnIncident_Event` | Both `kill` and `kill_betrayal` branch to `HandleKill`, which builds telemetry. The helper reads actor identities, locations, team relations and damage info if available. | Snapshot a combat event immediately. Do not send telemetry or depend on its routing. |
-| `death` → `HandleHudDeathMessage` | Requires valid game info, engine type 4 and a player state for the effect index. Formats `survival_player_died` with the victim's name and posts a banner. | A teammate-down message. It cannot supply a weapon, killer or arbitrary AI victim name. |
-| `BP_MeteoriteHUD.UnitAttackerDeathEventDelegate` | `OnUnitAttackerDeathEvent` goes through `IsScoring`, which tests valid game info and `bScoringEnabled`. `ShowDeathInfoWidget` passes `KilledBy` and `DamagedBy[]` to the recap. | Explain the local death and major damage sources. Test which modes and machines see it before general use. |
-| `BlamIncidentSubsystem.OnMedal` → `OnMedal_Event` | Resolves `MedalName` against `DT_Medals` for the local earner. In film playback it compares the viewed player. `WBP_HUD_Main` gates medal visibility on the Survival or scoring HUD. | Record awards by earner, separate from which widget displays them. Never credit a replay to the live match. |
-| `HudDataAssetMetagameState` | The main panel listens for player score and multiplier. `WBP_Firefight_FloatingScore` listens for `ChangedMetagamePlayerTransientScoreDelegate` and displays nonzero updates, including negatives. | Use authoritative totals for the scoreboard. A transient value may combine awards. Never sum repeated popups as kills or totals. |
-| Generic incident handling | `HandleHudBannerMessage` looks up `DT_IncidentBannerMessages` by incident name. `HandleFirefightEvents` separately forwards the name and Survival state to `WBP_HUD_Main.PostFirefightEvent`. | Deduplicate presentation per audience. Preserve the underlying incident even if no banner appears. |
-| `HudDataAssetSurvivalState` and the HUD | Delegates cover set, round, wave, lives, bonus flag and timer. The main panel binds `ChangedSurvivalEnemiesLeftUntilNextWaveCountDelegate` on the HUD. | Drive a wave strip from state changes. The stock boss announcement tests zero-based wave index 4. |
+### Capture the kill while the actor is available
+
+`BlamIncidentSubsystem.OnIncident` reaches `BPC_MeteoriteIncidentHandlerComponent.OnIncident_Event`. Both `kill` and `kill_betrayal` branch to `HandleKill`, which builds telemetry. Its helper reads actor identities, locations, team relations and damage information when available.
+
+Capture the combat facts you need during the incident. A pooled actor may represent another unit by the next update. Keep this observation local and independent of the telemetry path.
+
+### Distinguish a teammate banner from a death recap
+
+The `death` route calls `HandleHudDeathMessage`. It requires valid game information, engine type 4 and a player state for the effect index. It formats `survival_player_died` with the victim's name and posts a banner. That gives a teammate-down message. It cannot identify a weapon, killer or arbitrary AI victim.
+
+For a local player's death, follow `BP_MeteoriteHUD.UnitAttackerDeathEventDelegate`. The `OnUnitAttackerDeathEvent` handler calls `IsScoring`, which checks game information and `bScoringEnabled`. Then `ShowDeathInfoWidget` passes `KilledBy` and `DamagedBy[]` to the recap. Check which machines and modes receive the data before building an assist system around it.
+
+### Attribute medals and score separately
+
+`BlamIncidentSubsystem.OnMedal` reaches `OnMedal_Event`. It resolves `MedalName` against `DT_Medals` for the local earner. Film playback compares the viewed player. `WBP_HUD_Main` gates medal visibility on the Survival or scoring HUD. Store an award against its earner even when the widget stays hidden. Exclude film playback from live totals.
+
+The main panel reads player score and multiplier from `HudDataAssetMetagameState`. The floating widget `WBP_Firefight_FloatingScore` listens for `ChangedMetagamePlayerTransientScoreDelegate` and displays nonzero updates, including negatives. A popup can combine awards. Read authoritative totals for the scoreboard and count victim lives independently.
+
+### Track banners and wave state
+
+`HandleHudBannerMessage` looks up `DT_IncidentBannerMessages` by incident name. A separate path through `HandleFirefightEvents` forwards the name and Survival state to `WBP_HUD_Main.PostFirefightEvent`. Deduplicate what each audience sees. Preserve the underlying incident even when no banner appears.
+
+`HudDataAssetSurvivalState` exposes changes to set, round, wave, lives, bonus flag and timer. The main panel also binds `ChangedSurvivalEnemiesLeftUntilNextWaveCountDelegate` on the HUD. Drive a wave strip from these changes. The stock boss announcement tests zero-based wave index 4.
 
 ## Reading a death recap
 
@@ -49,7 +63,7 @@ The simulation separates raw incidents, their response conditions, medal IDs and
 
 ### Trace a double kill
 
-Search for `multikill_x2`. In the main incident table, definition 176 has Firefight responses for the public and matchmaking path and the custom game path. Keep the response number when comparing routes. Look up `medal_multikill_2` in the medal table to get `T_Medals_Kills_DoubleKill`. The incident name, engine event, string ID and texture are useful search terms for different stages of the same event.
+Open [the two `multikill_x2` responses](/docs/firefight#incidents?q=multikill_x2). Main definition 176 has responses 1 and 4 for Firefight. Compare the public and matchmaking path with the custom game path. Choose **Look up medal** in either record. Both lead to [the `medal_multikill_2` row](/docs/firefight#hud-lookup?field=row_key&value=medal_multikill_2) and its texture `T_Medals_Kills_DoubleKill`. The incident name, engine event, string ID and texture are useful search terms for different stages of the same event.
 
 A second comparison is `headshot_kill`. The response targets the ordinary `kill` with mask `0x1f`. The sniper headshot response targets `headshot_kill` with `0x3f` and `kill` with `0xf`. A suppression changes what can be shown or credited. Deleting all records of the underlying death would also erase the identity needed for attribution.
 
