@@ -2334,7 +2334,7 @@ def vote_tile(bp, i, parent, events):
 
 
 POST_TABS = ("OVERVIEW", "SCOREBOARD", "TIMELINE")
-POST_PAGE = 560            # the height of the page under the tabs
+POST_PAGE = 608            # minimum for two-line medal captions and the bests below them
 POD_MEDALS = 5             # medals on a podium card
 POD_MEDAL = 58             # a podium medal's side
 POD_INK = ((1.0, 0.80, 0.35, 1.0), (0.78, 0.84, 0.90, 1.0), (0.85, 0.56, 0.36, 1.0))  # gold, silver, bronze
@@ -2616,7 +2616,7 @@ def build_post_game(icons):
         events.append((f"Tab{i}", "OnClicked", f"tab:{i}"))
         events.append((f"Tab{i}", "OnHovered", f"btn_hover:Tab{i}"))
     gap(rule(bp, "TableRule", "ResultsStack"), bottom=14)
-    sized(bp, "PagesSize", "ResultsStack", height=POST_PAGE)
+    sized(bp, "PagesSize", "ResultsStack").set_min_desired_height(POST_PAGE)
     widget(bp, unreal.VerticalBox, "Pages", "PagesSize")
 
     post_overview(bp)

@@ -633,6 +633,12 @@ function M.new(deps)
             end
         end
         if kind ~= "postgame" then return end
+        -- Shipped screens fix the page height. Reserve two caption lines
+        -- as in build_mjolnir_ui.py and let longer medals grow the panel.
+        pcall(function()
+            screen.PagesSize:ClearHeightOverride()
+            screen.PagesSize:SetMinDesiredHeight(608)
+        end)
         -- Already shipped screens wrap the winner and give the timeline
         -- names as much space as they ask for. Keep "WINS" on the same
         -- line, with Slate shortening the name between its ends.
